@@ -15,6 +15,7 @@ ALPHA, RIM_ALPHA, BAND_ALPHA = 229, 127, 153
 FALL_SHEET = '_fall'
 FALL_RATE = [0, -0.25, 0, -0.125, 0, -0.225]
 POND = 6      # cells: a body of water no larger keeps its full colour up to the bank
+ROCK_IN = 0.1      # cells: how far a fall runs into the rock beside it in a made cave, whose face rises from the fall's own bed
 PICTURE_CELLS = 6.0
 BAND_ROWS = ((0.20, 0.15), (0.03, 0.54), (0.0, 0.85))      # (how far into the water, the picture's v)
 BAND_LIFT, BAND_UP, BAND_U = 0.02, 0.19, 0.7
@@ -132,7 +133,10 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None):
         def under(dx, dz, x=x, z=z, level=level):      # how far past its line the side toward (dx, dz) the water reaches
             if level is None:      # a fall: at its sides the water runs on to the rock's face, as its bed does (a strip of lawn lay open
                 nx, nz = x + dx, z + dz      # half a cell wide beside the Cape Brink fall, seen through the water's edge)
-                return lean if dz == 0 and inside(nx, nz) and rows[nz][nx] == '#' and (nx, nz) not in falls else 0.0
+                if not (dz == 0 and inside(nx, nz) and rows[nz][nx] == '#' and (nx, nz) not in falls):
+                    return 0.0
+                # half a cell into a cave's rock, which steps from cell to cell, cut the sheet's edge into stairs
+                return ROCK_IN if zone.get('kind') == 'cave' and rock else lean
             top, foot = (rock or {}).get((x + dx, z + dz)), height(x, z)
             return lean * (level - foot) / (top - foot) if top is not None and foot < level < top else 0.0
         out_x = lambda cx: -under(-1, 0) if cx == x else under(1, 0)
