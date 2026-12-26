@@ -1891,10 +1891,12 @@ def test_a_doubled_picture_keeps_the_files_times():
 
 def test_times_about_the_middle():
     """A mesh whose program lays its picture about the middle: the start of the reading is half of what the times add, in the
-    exported picture's own measure; a sheet and a mesh laid from the corner have none."""
+    exported picture's own measure; a sheet's is in one cell's measure (the program adds the cell after); a mesh laid from the
+    corner and a sheet its slot repeats have none."""
     e = _fin([1, 2], 'fin-1m', middle=[True, False])
     assert e['slide_at'] == [[-0.1, -0.05], [0.0, 0.0]] and 'middle' not in e
-    for other in (_fin([1, 2], 'fin-1m'), _fin([1, 1], 'fin', middle=[True, False], cells=4)):
+    assert _fin([1, 1], 'fin', middle=[True, False], cells=8)['slide_at'] == [[-0.1, -0.1], [0.0, 0.0]]
+    for other in (_fin([1, 2], 'fin-1m'), _fin([2, 1], 'fin', middle=[True, False], cells=4)):
         assert 'slide_at' not in other and 'middle' not in other
 
 
