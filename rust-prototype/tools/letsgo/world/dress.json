@@ -5,7 +5,7 @@
             "places": {"pokemon_mansion_": [50, 10], "rocket_hideout_": [48, 9], "silph_co_": [48, 9], "cerulean_gym": [34.5, 11.4],
                        "vermilion_gym": [20, 6.9], "ssanne_deck": [48, 13.7], "ssanne_1f_corridor": [20, 6.9]}},
   "ground_from": {"sand": {"from": "road020", "material": "cliff06_com_sand01_com"}, "plank": {"from": "town006", "material": "roadbrige01"}, "rock": {"from": "road022", "material": "cliff04_com_soil09_com"}, "ice": {"from": "r020d0101", "material": "cliff002", "sheet": true}},
-  "made": ["room_tanoby", "cave", "room", "room_center", "room_mart", "room_gym", "route", "town", "safari", "room_harbor", "mountain", "cave_seafoam", "room_hideout", "forest", "cave_cerulean", "cave_moon", "cave_diglett", "cave_navel", "room_museum", "room_gate", "room_lodge", "room_corner", "room_warden"],
+  "made": ["room_tanoby", "cave", "room", "room_center", "room_mart", "room_gym", "room_tower", "route", "town", "safari", "room_harbor", "mountain", "cave_seafoam", "room_hideout", "forest", "cave_cerulean", "cave_moon", "cave_diglett", "cave_navel", "room_museum", "room_gate", "room_lodge", "room_corner", "room_warden"],
   "skins": {"pale": [
     {"from": "town003", "picture": "cliff01_01_area03", "over": ["cliff001_01_t004d01", "cliff001_02_t004d01", "cliff001_03_t004d01"]},
     {"from": "town003", "picture": "rock01_02_area03", "gain": 1.5, "over": ["grass001_t004d01", "grass002_t004d01", "grd001_01_t004d01", "grd001_02_t004d01", "grd001_03_t004d01", "grd002_01_t004d01", "grd004_02_t004d01", "grd004_03_t004d01", "grd009_02_t004d01"]}]},

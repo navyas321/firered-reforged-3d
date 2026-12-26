@@ -134,3 +134,10 @@ def test_floor_marks_and_mats_are_laid():
 def test_no_piece_over_a_persons_cell():
     out = stood(layout(*[(x, 9, 0x2C5) for x in (2,)], (4, 9, 0x2CC), (14, 9, 0x2AE)))[0]
     assert out == [], 'no counter part is laid over the counter, the nurse or the clerk'
+
+
+def test_every_room_kind_a_tileset_wears_is_made():
+    """A kind left out of `made` is drawn in our own flat colours."""
+    with open(os.path.join(HERE, 'dress.json'), encoding='utf-8') as f:
+        table = json.load(f)
+    assert not {kind for kind in table['room_sets'].values() if kind.startswith('room')} - set(table['made'])
