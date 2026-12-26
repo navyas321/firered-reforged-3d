@@ -37,8 +37,9 @@ def _keys(b, where, wide):
 
 # how the picture is laid on what is behind it
 BLENDS = ('over', 'add', 'subtract', 'screen', 'multiply')
-# the volume particles are born in, by its number (circle: the edge; disc: all of it; ball: a filled sphere; drum: a filled cylinder)
-SHAPES = ('point', 'circle', 'circle', 'disc', 'sphere', 'sphere', 'sphere', 'ball', 'cylinder', 'drum', 'box', 'block', 'line', 'line',
+# the volume particles are born in, by its number (circle: the edge; disc: all of it; ball: a filled sphere; drum: a filled cylinder;
+# line_z: a line along the emitter's z, where Let's Go keeps a line's length, its x left at 1)
+SHAPES = ('point', 'circle', 'circle', 'disc', 'sphere', 'sphere', 'sphere', 'ball', 'cylinder', 'drum', 'box', 'block', 'line_z', 'line_z',
           'rectangle', 'mesh')
 
 
@@ -492,11 +493,14 @@ def own_turn(e, block):
     """A mesh's turn at birth is about its own axes (`turn3`), its z by chance turning it about its own length: left to the upright,
     a bolt made along z swung round and crossed the eye. About x and y the particle's turn (0x700, by chance 0x710) lies with the
     emitter's own (0x788, by chance 0x794, either way); about z the player turns it by the particle's turn and chance as it does a
-    card. A mesh born half turned has its `turn3` already."""
+    card. A mesh born half turned has its `turn3` already. The emitter's own turn is laid on a mesh only where its stand byte keeps
+    it in the emitter's frame (3 to 6); one that faces the eye (0, 2, 7: the stat rise's rings, which lie level) takes the
+    particle's turn and chance alone, and the emitter's turn places its births only."""
     if 'mesh' not in e or 'turn3' in e:
         return e
     born, chance = _three(block, 0x700), _three(block, 0x710)
-    emitter, either = _three(block, 0x788), _three(block, 0x794)
+    held = block[0x8aa] in (3, 4, 5, 6)
+    emitter, either = (_three(block, 0x788), _three(block, 0x794)) if held else ([0.0] * 3, [0.0] * 3)
     turn = []
     for k in (0, 1):
         high = born[k] + emitter[k] + abs(chance[k]) + abs(either[k])
