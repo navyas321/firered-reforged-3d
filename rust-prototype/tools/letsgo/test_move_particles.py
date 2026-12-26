@@ -688,8 +688,10 @@ def test_a_lets_go_trail_part_is_a_trail_as_long_as_it_says():
         struct.pack_into('<f', body, at, frames)
         made = lg_particles.read(with_part(plain, tag, body))[0]
         assert made['trail_part'] == tag.decode()
+        # (this made-up part's first word is 0: an EP03 stripe of word 0 also says its picture lies across, the file's own program)
+        lies = {'lay': 'across'} if tag == b'EP03' else {}
         assert made['trail'] == {'life': share, 'width': 1.0, 'colour': [[0.0, 1.0, 1.0, 1.0]], 'alpha': [[0.0, 1.0]],
-                                 'world': True, 'dies': True, 'inherit': True}, tag
+                                 'world': True, 'dies': True, 'inherit': True, **lies}, tag
 
 
 def test_a_layer_is_taken_only_when_the_mode_counts_it():

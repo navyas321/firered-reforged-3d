@@ -36,7 +36,10 @@ def test_a_stripe_says_how_its_picture_lies_and_turns():
         assert (trail.get('lay'), trail.get('facing')) == (lay, facing), (tag, word, trail)
     # the wind's: its two ends, its lie and its turn together
     assert striped('EP03', 3)['alpha'] == [[0.0, 1.0], [1.0, 0.0]]
-    # (a move's trail waits for its own step)
+    # a move's stripe of word 0 lies across as a world's does (EMBER's, SOLAR BEAM's, CALM MIND's kind); its turn by a formula and
+    # its two ends' alpha stay as they were
+    move = striped('EP03', 0, world=False)
+    assert (move.get('lay'), move['alpha']) == ('across', [[0.0, 1.0]]), move
     assert 'lay' not in striped('EP03', 3, world=False)
 
 

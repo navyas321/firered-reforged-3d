@@ -282,7 +282,7 @@ def trail(e, tag, body, world=False):
         # EP03's first word: with 0 and 3 the file's own program runs the picture's u across the strip and its v from head to tail,
         # and with 3 it turns the strip by a formula of its own. The other words' and EP02's lines are not traced.
         word = struct.unpack_from('<I', body)[0]
-        if world and tag == 'EP03' and word in (0, 3):
+        if tag == 'EP03' and (word == 0 or world and word == 3):      # (a move's word 3 waits: none is made)
             e['trail']['lay'] = 'across'
             if word == 3:
                 e['trail']['facing'] = 'ribbon'
