@@ -211,3 +211,15 @@ def test_a_motion_by_its_slot_in_the_models_clip_list_is_the_attack_or_the_speci
     assert made.lacks(other, {}, {}) == ['step clip_slot']           # a slot whose clip is not one of the two
     late = bd.convert([command(12, 'DprPokemonMotionIndex', trg='0', index='5', startTime='0.500000', duration='0.000000')], 7)
     assert made.lacks(late, {}, {}) == ['step clip_slot']            # a clip begun part way through is not played
+
+
+def test_a_model_at_a_standing_spot_is_read_as_a_particle_set_there_is():
+    move = bd.convert([command(1, 'ModelMoveSpecialPos', pos='2', ofs='0.000000,200.000000,-150.000000', move='0')], 7)
+    assert [(s['do'], s['spot'], s['pos']) for s in move['steps']] == [('model_spot', 2, [0, 200, -150])]
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'model_spot'}
+        assert made.lacks(move, {}, {}) == ['step model_spot']
+    finally:
+        made.lg_particles.ON = on
