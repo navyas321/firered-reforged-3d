@@ -1415,3 +1415,13 @@ def test_a_cards_hang_is_half_the_offset_word_and_can_be_switched_off(monkeypatc
     assert 'pivot' not in lg_particles.emitter('made', block())
     monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'card_hang'})
     assert 'pivot' not in lg_particles.emitter('made', b)
+
+
+def test_the_program_says_about_the_middle():
+    """The vertex program takes half a picture off the place before the file's times and puts it back after; another only multiplies."""
+    head = 'LDC.F32X4 R3, buf6[736];\n'
+    middle = head + 'MAD.F32 R0.y, R4, R0, {-0.5, 0, 0, 0}.x;\nMAD.F32 R0.y, R0, R0.w, -R2;\nADD.F32 result.attrib[2].y, R0, {0.5, 0, 0, 0}.x;\n'
+    corner = head + 'MUL.F32 R0.y, R4, R0;\nMAD.F32 result.attrib[2].y, R0, R0.w, -R2;\n'
+    assert lg_program.about_middle(middle) and not lg_program.about_middle(corner)
+    assert not lg_program.about_middle(None) and not lg_program.about_middle(middle.replace('736', '720'))
+    assert not lg_program.about_middle(middle, 816)

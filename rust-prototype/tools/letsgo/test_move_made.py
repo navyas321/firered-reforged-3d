@@ -1869,3 +1869,30 @@ def test_a_picture_the_emitters_program_squares_is_made_squared(tmp_path):
     a, b = files['f.ptcl']
     assert 'squared' not in a and b['picture']['file'] == 'pictures/puff.png'
     assert Image.open(tmp_path / a['picture']['file']).getpixel((0, 0)) == (64, 64, 64, 64)
+
+
+def _fin(repeat, file, middle=None, cells=1):
+    """One mesh's slot and record: the picture drawn `repeat` times, the file's times 1.2 each way."""
+    slot = {'slot': 0, 'picture': 'fin', 'file': file, 'across': 1, 'down': 1, 'cells': cells, 'frames': 1,
+            'wrap': ['mirror', 'mirror'], 'repeat': repeat}
+    record = {'name': 'a', 'mesh': {}, 'slide': [[1.2, 1.2, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0]]}
+    if middle:
+        record['middle'] = middle
+    e, = made.merge({'steps': []}, {'f': [record]}, {'f': {'emitters': [{'name': 'a', 'slots': [slot]}]}})['files']['f']
+    return e
+
+
+def test_a_doubled_picture_keeps_the_files_times():
+    """A whole picture the file draws twice is exported holding both copies: the file's times lie on it as they stand, and the
+    doubled axis, mirrored once already, repeats."""
+    e = _fin([1, 2], 'fin-1m')
+    assert e['slide'][0][:2] == [1.2, 1.2] and e['picture']['wrap'] == [['mirror', 'repeat']]
+
+
+def test_times_about_the_middle():
+    """A mesh whose program lays its picture about the middle: the start of the reading is half of what the times add, in the
+    exported picture's own measure; a sheet and a mesh laid from the corner have none."""
+    e = _fin([1, 2], 'fin-1m', middle=[True, False])
+    assert e['slide_at'] == [[-0.1, -0.05], [0.0, 0.0]] and 'middle' not in e
+    for other in (_fin([1, 2], 'fin-1m'), _fin([1, 1], 'fin', middle=[True, False], cells=4)):
+        assert 'slide_at' not in other and 'middle' not in other
