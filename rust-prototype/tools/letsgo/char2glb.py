@@ -256,6 +256,42 @@ def fx_shape(m, mat, texdir):
     return out
 
 
+def fx_two(m, mat, texdir):
+    """A piece whose picture picks between the two constants at its own places (`SubColor_Tex1Enable` with the constants as its
+    colour, `Tex01_Color_Choice` 1: a leaf's veins and darker rim): ConstantColor01 where the picture's first channel is white,
+    ConstantColor02 where it is black, written beside the picture with the card's shape as its alpha (`fx_shape`'s), else whole;
+    its path, or None."""
+    values, colours = mat.get('values') or {}, mat['colors']
+    one, two = colours.get('ConstantColor01'), colours.get('ConstantColor02')
+    if not ((mat['shader'] or '').startswith('Fx') and mat['switches'].get('Tex01Enable') and mat['switches'].get('SubColor_Tex1Enable')
+            and values.get('Tex01_Color_Choice') == 1 and values.get('Tex01_UVW') != 1 and one and two and list(one[:3]) != list(two[:3])):
+        return None
+    slot = next((s for s, _ in mat['maps'] if s.startswith('Tex01')), None)
+    name = tex_name(m, mat, slot) if slot else None
+    path = os.path.join(texdir, name + '.png') if name else None
+    if not (path and os.path.exists(path)):
+        return None
+    from PIL import Image
+    with Image.open(path) as img:
+        pick = img.convert('RGBA').split()[0]
+    if pick.getextrema()[0] >= 250:      # white all over: the first constant alone
+        return None
+
+    def stored(linear):      # a colour constant as a picture holds it (sRGB)
+        linear = min(max(linear, 0.0), 1.0)
+        return 255 * (12.92 * linear if linear <= 0.0031308 else 1.055 * linear ** (1 / 2.4) - 0.055)
+    bands = [pick.point([round(stored(b + (a - b) * v / 255)) for v in range(256)]) for a, b in zip(one[:3], two[:3])]
+    shaped = fx_shape(m, mat, texdir)
+    if shaped:
+        with Image.open(shaped) as img:
+            alpha = img.convert('RGBA').split()[3]
+    else:
+        alpha = Image.new('L', pick.size, 255)
+    out = os.path.join(texdir, name + '__two.png')
+    Image.merge('RGBA', (*bands, alpha)).save(out)
+    return out
+
+
 def fx_multi(m, mat, texdir):
     """The cover of a card or piece whose material lays several pictures (FxMulti01): their first channels laid over one
     another, written as white with that alpha beside the first; its path, or None. (A reading: one set of coordinates for all
@@ -1457,7 +1493,10 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 # opaque, the slime layer's clear texels covered the body almost black (look report, D-34). `cut` and
                 # `blend` come from material_rules: the switches for every model, the clearness rule for Pokemon only.
                 # A card drawn in one colour keeps its picture's shape (a leaf, not a square board).
-                card = (fx_shape(m, mat, texdir) or fx_multi(m, mat, texdir)) if fx_factor and not tn else None
+                two = fx_two(m, mat, texdir) if fx_factor and not tn else None
+                if two:
+                    fx_factor = (1.0, 1.0, 1.0)      # the colours are in the picture
+                card = two or ((fx_shape(m, mat, texdir) or fx_multi(m, mat, texdir)) if fx_factor and not tn else None)
                 if card:
                     ex['tex'][0] = g.wrapped(g.image(card), None)
                 mid = g.material(mat['name'] + ('__blend' if blend else ''), card or (os.path.join(texdir, tn + '.png') if tn else None),
