@@ -78,6 +78,26 @@ def tops(triangles, cells, heights):
     return [[x, z, round(h * 100)] for (x, z), h in sorted(found.items(), key=lambda i: (i[0][1], i[0][0]))]
 
 
+def raised(own, parts, named, cells, heights):
+    """`own` (tops) with those of the placed pieces over the shut cells a layer names (`named`), the higher where both have one: a part that
+    holds a thing is as often a piece of ours as the model's own. `parts`: [(material, [triangle])], stood where the pieces stand."""
+    wanted = {(x, z) for x, z in named if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#'}
+    if not wanted:
+        return own
+    mask = [''.join('#' if (x, z) in wanted else '.' for x in range(len(row))) for z, row in enumerate(cells)]
+    near = []
+    for material, triangles in parts:
+        for t in triangles:
+            t = [[float(v) for v in p] for p in t]
+            xs, zs = [p[0] for p in t], [p[2] for p in t]
+            if any(min(xs) <= x + 0.5 <= max(xs) and min(zs) <= z + 0.5 <= max(zs) for x, z in wanted):
+                near.append((material, t, [(0.0, 0.0)] * 3))
+    found = {(x, z): h for x, z, h in own}
+    for x, z, h in tops(near, mask, heights):
+        found[x, z] = max(h, found.get((x, z), h))
+    return [[x, z, h] for (x, z), h in sorted(found.items(), key=lambda i: (i[0][1], i[0][0]))]
+
+
 # D-1561: what a camera may pass through: water, sky, a forest's sheet of shade, and the tufts and grass cards one walks in. A walked cell's own ground is no solid either.
 THIN = ('FieldWater', 'FieldGrassShader', 'FieldEncGrassShader', 'FieldForestShadowShader')
 
