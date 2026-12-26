@@ -729,6 +729,8 @@ def bd_light(tables, lit, out_dir):
     os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
     for i, one in enumerate(tables):
         name = one['name'] if one else 'white'
+        if i == 1 and one and one['image'].size == (4, 4):      # `light_third`: its middle row, as a ramp
+            one, name = dict(one, image=one['image'].crop((0, 2, 4, 3)).resize((256, 1))), name + '_row'
         rel = 'made/pictures/bd-lt_%d_%s.png' % (i, name)
         (one['image'] if one else Image.new('RGBA', (256, 1), (255, 255, 255, 255))).save(os.path.join(out_dir, rel))
         # (the second's name says whether it is a shared ramp: a bound one is added as it is)

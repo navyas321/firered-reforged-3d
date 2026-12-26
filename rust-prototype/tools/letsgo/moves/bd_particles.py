@@ -276,8 +276,12 @@ def ice(e, floats, unread):
 
 
 def picture_second(tables):
-    """Whether the second table is a picture of its own (no 256 wide ramp): how it is read is not decided, so the emitter is held."""
-    return tables[1] is not None and tables[1]['image'].width != 256
+    """Whether the second table is a picture of its own that no rule reads, so the emitter is held: no 256 wide ramp, and not the
+    small 4 x 4 one (`light_third`, a reading: its middle row is what the light adds)."""
+    from . import lg_particles
+    if tables[1] is None or tables[1]['image'].width == 256:
+        return False
+    return not ('light_third' in lg_particles.ON and tables[1]['image'].size == (4, 4))
 
 
 def tables_of(bundles, material, tree):
