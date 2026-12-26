@@ -354,10 +354,24 @@ fn after_the_hall_of_fame_the_player_and_a_person_still_never_share_a_cell() {
     assert!(bad_step(1, at, true, &others_of(true, "indigo_plateau", 1, &here, at)).is_some(), "a person onto the player's cell");
 }
 
-/// Whether a step's cell holds the one who took it: floor, or any cell for those who fly in (Ho-Oh, Lugia).
+/// Whether a step's cell holds the one who took it: floor, or any cell for those who fly in (Ho-Oh, Lugia) and for the
+/// ferry, which moves on water.
 fn step_stands(graphics: &str, floor: bool) -> bool {
-    floor || matches!(graphics, "OBJ_EVENT_GFX_HO_OH" | "OBJ_EVENT_GFX_LUGIA")
+    floor || matches!(graphics, "OBJ_EVENT_GFX_HO_OH" | "OBJ_EVENT_GFX_LUGIA" | "OBJ_EVENT_GFX_SEAGALLOP")
 }
+/// Whether a `water` goal holds of one: on a made place he stands on water; FireRed's own maps are the measure and are not asked
+/// (Cinnabar's ferry lies past its map's edge, where no cell has a behaviour).
+fn stands_wet(made: bool, water: bool) -> bool {
+    water || !made
+}
+
+#[test]
+fn a_ferry_sails_and_water_is_asked_of_made_places_only() {
+    let at = Cell(1, 1);
+    assert_eq!(bad_step(4, at, step_stands("OBJ_EVENT_GFX_SEAGALLOP", false), &[]), None);
+    assert!(stands_wet(true, true) && !stands_wet(true, false) && stands_wet(false, false));
+}
+
 std::thread_local! {
     /// The people whose walk in hand FireRed ends unseen (set_invisible), by local id.
     static HIDES: std::cell::RefCell<Vec<u16>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -1561,7 +1575,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                     println!("PROOF TURNED person {id}: {}", cells.iter().map(|c| format!("{},{}", c.0, c.1)).collect::<Vec<_>>().join(" "));
                 }
                 let wet: Vec<u16> = app.world().resource::<Simulation>().world.maps.iter().find(|m| m.id == came.0)
-                    .map_or_else(Vec::new, |m| home.iter().filter(|p| firered_native_prototype::surfable_behavior(m.behavior(*p.1))).map(|p| *p.0).collect());
+                    .map_or_else(Vec::new, |m| home.iter().filter(|p| stands_wet(steps_are_judged(&app.world().resource::<Simulation>().world), firered_native_prototype::surfable_behavior(m.behavior(*p.1)))).map(|p| *p.0).collect());
                 let seen = Seen { battles: fought, said: !heard.is_empty(), ran: &ran, standing: &standing, map: &on, turned: &turned, last: &home, wet: &wet };
                 unmet(&expects, &seen, |f| session.state.events.flag_get(f), |item, n| session.data.ids.get(item).is_some_and(|&id| session.state.bag.has(&session.data, id, n)))
             }).flatten();
