@@ -812,7 +812,10 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             // A wearing picture: which way (2 once, 3 four times over) and the alpha that multiplies what is left, in 64ths.
             let worn_as: [u8; 2] = s.erode.map_or([0, 0], |[times, fade]| [if times > 1. { 3 } else { 2 }, (fade.clamp(0., 3.9) * 64.).round() as u8]);
             // A sliding picture's place, in steps of a 64th of it: one material for each step it stands at.
-            let lie = s.lie.unwrap_or([[1., 1., 0., 0.]; 2]);
+            let mut lie = s.lie.unwrap_or([[1., 1., 0., 0.]; 2]);
+            if picture.second.is_some() && s.lie.is_some() && light.is_none() && emitter.places.is_empty() {
+                lie[1] = made_move::second_lie(lie[1], picture.wraps(), emitter.mesh.is_some());
+            }
             let (third, turns) = s.apart.unwrap_or(([1., 1., 0., 0.], [0.; 3]));
             let stands: [i16; 15] = std::array::from_fn(|i| {
                 let v = match i {

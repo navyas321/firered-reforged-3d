@@ -990,6 +990,15 @@ pub fn about_middle([x, y, across, down]: [f32; 4], clamped: [bool; 2]) -> [f32;
     [x, y, across + if clamped[0] { (1. - x) * 0.5 } else { 0. }, down + if clamped[1] { (1. - y) * 0.5 } else { 0. }]
 }
 
+/// Where a mesh ring's second picture lies: one that is clamped is laid about the ring's middle, as a bent part's mask is (from the
+/// edge, a picture laid many times over shows its last column alone). `wraps`: as `Picture::wraps` gives them.
+pub fn second_lie(slid: [f32; 4], wraps: [f32; 4], ring: bool) -> [f32; 4] {
+    if !ring {
+        return slid;
+    }
+    about_middle(slid, [wraps[2] == 3., wraps[3] == 3.])
+}
+
 /// The colour of a bent part with two colours: the scene `seen` through it and its picture's colour, taken from `second` to
 /// `first` (`BEND_WGSL` does the same).
 pub fn bend_colour(seen: [f32; 3], picture: [f32; 3], first: [f32; 3], second: [f32; 3]) -> [f32; 3] {
