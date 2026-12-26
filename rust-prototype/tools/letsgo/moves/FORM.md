@@ -76,6 +76,7 @@ A reader passes over keys and kinds it does not know.
 | `particle_place` | handle, who, node, pos, rate, ease, `by_size` | where it stands or travels to. `by_size` 1 (word 7, a model's place too): `pos` and the set's scale are times that body's height |
 | `particle_move` | handle, pos, relative, ease | to a position: on from where it stands (`relative`), else in the field. Brilliant Diamond's `ParticleMovePosition`; Let's Go's 0x39 is taken for its twin by its layout, that of `model_move` (likely) |
 | `particle_scale`, `particle_turn` | handle, scale or rot, relative, ease | |
+| `particle_turn_offset` | handle, rot, relative, ease | degrees added to the set's turn, from the offset before it, over the step's span (a reading) |
 | `particle_turn_to`, `particle_follow`, `particle_shake` | handle and as above | it faces, follows, shakes. A `particle_follow` also carries `whom` (0 the user, 1 the target): a set with no place of its own stands at that one's point `node`, `offset` beside it |
 | `model` | handle, file | an effect model starts |
 | `model_place`, `model_move`, `model_scale`, `model_turn`, `model_visible` | handle and as the particle's | |

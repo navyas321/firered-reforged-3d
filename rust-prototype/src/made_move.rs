@@ -1885,7 +1885,7 @@ impl Made {
                         let at = anchor(p.toward.min(1), 0).pos;
                         (at[0] - world[0]).atan2(at[2] - world[2])
                     }
-                    None => facing + turn.map_or(0., |p| p.rot[1].to_radians()),
+                    None => facing + turn.map_or(0., |p| p.rot[1].to_radians()) + self.turn_offset(s.handle, f)[1],
                 };
                 // A shaking emitter goes from side to side.
                 if let Some(q) = held("particle_shake").filter(|q| f < q.to) {
@@ -2021,7 +2021,18 @@ impl Made {
     /// faces (`sprites`).
     fn set_roll(&self, handle: u32, frame: f32) -> [f32; 3] {
         let turn = self.steps.iter().rev().find(|p| p.what == "particle_turn" && p.handle == handle && p.at <= frame);
-        turn.map_or([0.; 3], |p| [p.rot[0].to_radians(), 0., p.rot[2].to_radians()])
+        let [x, y, z] = turn.map_or([0.; 3], |p| [p.rot[0].to_radians(), 0., p.rot[2].to_radians()]);
+        let [more_x, _, more_z] = self.turn_offset(handle, frame);
+        [x + more_x, y, z + more_z]
+    }
+
+    /// The turn (radians) added to a set's own by `frame`: each offset command goes from the offset before it to its own over
+    /// its span (a reading).
+    fn turn_offset(&self, handle: u32, frame: f32) -> [f32; 3] {
+        self.steps.iter().filter(|p| p.what == "particle_turn_offset" && p.handle == handle && p.at <= frame).fold([0.; 3], |was, p| {
+            let k = if p.to > p.at { ((frame - p.at) / (p.to - p.at)).clamp(0., 1.) } else { 1. };
+            std::array::from_fn(|i| was[i] + (p.rot[i].to_radians() - was[i]) * k)
+        })
     }
 
     /// The same, from its emitter's point and in the emitter's own units.
