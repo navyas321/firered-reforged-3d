@@ -1,0 +1,1 @@
+{"id": "ledge-rims-over-water", "areas": ["r020d0105_1", "t004d0101"], "changes": "No block stands on a ledge that drops into water", "gains": "Cave ledges over water keep their own edge, with no plain block on it", "at": "2.2.1"}
