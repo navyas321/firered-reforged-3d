@@ -20,7 +20,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own ru
 
 ### Update
 
-Open the new setup and click **Update**. If your Let's Go files are where they were, Setup makes Kanto's maps again from them by itself, with this version's changes. This takes much longer than a usual update (the maps alone took about 40 minutes on the PC they were made on). It needs about 12 GB of free disk and 3 GB of free memory, so close big programs first.
+Open the new setup and click **Update**. If your Let's Go files are where they were, Setup makes Kanto's maps again from them by itself, with this version's changes. This takes much longer than a usual update (the maps alone took about 40 minutes on the PC they were made on). It needs about 10 GB of free disk and 3 GB of free memory, so close big programs first.
 
 Your saves and settings are kept. The places have moved, so a save from before 2.0.0 wakes up where you last healed.
 
@@ -40,7 +40,7 @@ Outdoor battles are back on Let's Go's own field with a calm camera, more moves 
 - The ending's closing lines carry no speaker's name, a speaker's name stays on every page of his talk, and nobody is called WOMAN 2 or ROCKET M any more.
 - The Pokémon you ride or walk with stays in the picture until the battle opens.
 - At the Pokémon Center the healing machine and its screen play as in Let's Go: each Pokémon's own ball goes down and its picture rises on the screen.
-- A stat that rises or falls plays Let's Go's own effect, and rain, sun, hail and sandstorm are drawn over the battle.
+- A stat that rises or falls plays Let's Go's own effect.
 - A Pokémon that is hit no longer blinks out of the picture.
 - About thirty more moves play their games' own effects, Bite, Crunch, Double-Edge, Waterfall, Egg Bomb, Explosion, Leech Life and Powder Snow among them.
 - Moves and thrown Poké Balls sit at the right height on small and big Pokémon.
@@ -49,16 +49,19 @@ Outdoor battles are back on Let's Go's own field with a calm camera, more moves 
 - In the Pokémon Mansion the way to the SECRET KEY is open again, and its statues, like those in the gyms, answer when you stand right in front of them.
 - The RUBY and the SAPPHIRE lie in their rooms as a red and a blue gem instead of Poké Balls.
 - In Cerulean City the thief with TM28 can be reached.
-- Pewter's runner walks up to you wherever you cross his way.
+- Pewter's runner walks up to you wherever you cross his way, and the Museum sells its ticket at the counter.
 - People who walk up to you in a scene stop beside you and turn to face you.
 - Victory Road's switches open when the boulder rests on the plate.
 - You no longer walk through hedges in Celadon Gym or the counter in Cinnabar's Lab.
 - Counters, windows, stairs and statues in the added rooms keep their own shape, and posters are whole.
 - The leaves of trees and hedges have Let's Go's bright edge, and the S.S. ANNE leaves with her own smoke.
 - A cave's mist no longer hides you.
-- The waterfall at Icefall Cave's entrance and the falls at Ember Spa fall.
-- Outdoor waterfalls are seen falling, over rock rather than lawn.
 - Sea cliffs end as cliffs, with no flat wall or pale strip across them.
+- Battles in the Tanoby chambers are fought in a cave.
+- Vermilion City's Gym is reached only with Cut.
+- Brilliant Diamond's Pokémon open their mouths when they cry.
+- With MAP SCENES off, the game's own people stand on their maps.
+- A swimmer no longer challenges you from the water while you walk the shore.
 
 **Setup**
 

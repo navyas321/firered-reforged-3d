@@ -36,10 +36,31 @@ def shaper(slots):
     return second['file'] if second.get('slot') == 1 and second.get('file') and second.get('wrap') == ['clamp', 'clamp'] and one else None
 
 
+def doubled(s):
+    """(across, down) of a slot's exported picture: 2 where it holds both copies the file draws (its name ends with its form)."""
+    if not re.search(r'-[1mrc]{2}$', s.get('file') or ''):
+        return [1, 1]
+    return list(s.get('repeat') or [1, 1])
+
+
+def wraps_of(s):
+    """A slot's wraps on its exported picture: a doubled axis holds its mirror image already, so there mirrored repeats."""
+    return ['repeat' if n == 2 and w == 'mirror' else w for n, w in zip(doubled(s), s['wrap'])]
+
+
+def stretch(slide, slots):
+    """Each picture of `slide` as often as its slot draws it; a doubled export takes the file's times as they stand."""
+    for k, s in zip(slide, slots):
+        if doubled(s) == [1, 1]:
+            k[0] *= s.get('repeat', [1, 1])[0]
+            k[1] *= s.get('repeat', [1, 1])[1]
+
+
 def wear(e, slots):
     """A mesh that slides, or whose first picture tiles, wears its second picture over the first, each as it lies: the second goes
     into the emitter's `picture` with both wraps, and a slot drawn twice across or down lies twice as often."""
     picture = e['picture']
+    middle = e.pop('middle', None)
     if 'mesh' not in e or not (e.get('slide') or picture.get('tiles')):
         return
     two = [s for s in slots[:2] if s.get('file')]
@@ -48,13 +69,20 @@ def wear(e, slots):
                              'down': two[1].get('down') or 1, 'frames': two[1].get('frames') or 1}
         picture.pop('mask', None)
     if all(s.get('wrap') and None not in s['wrap'] for s in two):
-        picture['wrap'] = [s['wrap'] for s in two]
+        picture['wrap'] = [wraps_of(s) for s in two]
     slide = [list(k) for k in e.get('slide') or [[1.0, 1.0, 0.0, 0.0]] * 2]
-    for k, s in zip(slide, two):
-        k[0] *= s.get('repeat', [1, 1])[0]
-        k[1] *= s.get('repeat', [1, 1])[1]
+    stretch(slide, two)
     if slide != [[1.0, 1.0, 0.0, 0.0]] * 2:
         e['slide'] = slide
+    # About the middle: the reading starts half of what the times add before the corner, in the exported picture's own measure.
+    at = [[0.0, 0.0], [0.0, 0.0]]
+    for i, (k, s, about) in enumerate(zip(slide, two, middle or ())):
+        copies = doubled(s)
+        # (a sheet's too, in one cell's measure: its program adds the cell after)
+        if about and (copies != [1, 1] or list(s.get('repeat') or [1, 1]) == [1, 1]):
+            at[i] = [round((1 - k[n]) / (2 * copies[n]), 4) + 0.0 for n in range(2)]
+    if at != [[0.0, 0.0], [0.0, 0.0]]:
+        e['slide_at'] = at
 
 
 def tables(data, r):
@@ -128,6 +156,7 @@ def merge(move, records, manifest):
                           and (s.get('across') or 1, s.get('down') or 1) == (1, 1)]
                 if others and not mask and 'mesh' not in e and 'trail' not in e:
                     e['picture']['shapes'] = others
+            e.pop('middle', None)    # a mesh drawn any other way is laid from its corner, as before
             out.append(e)
         files[name] = out
     return {'format': FORMAT, 'move': move, 'files': files}
@@ -147,11 +176,9 @@ def bent(e, first, slots):
     if 'said' in e:     # the further pictures, joined by the block's words (`bend_join`)
         e['pictures'] = {s['slot']: named(s) for s in slots if s.get('file') and s.get('slot') in (1, 2)}
     if all(s.get('wrap') and None not in s['wrap'] for s in two):
-        e['picture']['wrap'] = [s['wrap'] for s in two]
+        e['picture']['wrap'] = [wraps_of(s) for s in two]
     slide = [list(k) for k in e.get('slide') or [[1.0, 1.0, 0.0, 0.0]] * 2]
-    for k, s in zip(slide, two):
-        k[0] *= s.get('repeat', [1, 1])[0]
-        k[1] *= s.get('repeat', [1, 1])[1]
+    stretch(slide, two)
     if slide != [[1.0, 1.0, 0.0, 0.0]] * 2:
         e['slide'] = slide
 
@@ -165,11 +192,9 @@ def shifted(e, seen, map_, slots=(), unnamed=()):
     e['picture'] = named(seen)
     e['picture']['second'] = named(map_)
     if all(s.get('wrap') and None not in s['wrap'] for s in (seen, map_)):
-        e['picture']['wrap'] = [seen['wrap'], map_['wrap']]
+        e['picture']['wrap'] = [wraps_of(seen), wraps_of(map_)]
     slide = [list(k) for k in e.get('slide') or [[1.0, 1.0, 0.0, 0.0]] * 2][::-1]
-    for k, s in zip(slide, (seen, map_)):
-        k[0] *= s.get('repeat', [1, 1])[0]
-        k[1] *= s.get('repeat', [1, 1])[1]
+    stretch(slide, (seen, map_))
     e['slide'] = slide
     third = next((s for s in slots if s.get('slot') == 2), None)
     if third is None and not any(k == 2 for k, _id in unnamed):
@@ -704,6 +729,8 @@ def bd_light(tables, lit, out_dir):
     os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
     for i, one in enumerate(tables):
         name = one['name'] if one else 'white'
+        if i == 1 and one and one['image'].size == (4, 4):      # `light_third`: its middle row, as a ramp
+            one, name = dict(one, image=one['image'].crop((0, 2, 4, 3)).resize((256, 1))), name + '_row'
         rel = 'made/pictures/bd-lt_%d_%s.png' % (i, name)
         (one['image'] if one else Image.new('RGBA', (256, 1), (255, 255, 255, 255))).save(os.path.join(out_dir, rel))
         # (the second's name says whether it is a shared ramp: a bound one is added as it is)
@@ -1370,14 +1397,31 @@ def black_part(models, held, materials):
     return False
 
 
-def unshaded_part(models, held, materials):
-    """Whether one of the move's `models` has a part shaded by a table of its own (`ShadowToonTable`), which is not read: its
-    picture is drawn flat, and a white one is lost in the light the move puts behind it."""
-    for name in models:
-        for m in materials(held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source']):
-            if (m.get('shader') or '').startswith('Fx') and any(slot == 'ShadowToonTable' for slot, *_ in m.get('maps', ())):
-                return True
+def unshaded_part(models, held, materials, out_dir=None):
+    """Whether one of the move's `models` has a part shaded by a table of its own (`ShadowToonTable`) that is not read: its
+    picture is drawn flat, and a white one is lost in the light the move puts behind it. A part with no picture of its own is
+    read: the made model under `out_dir` then carries the table's bands."""
+    for name, file in models.items():
+        shaded = [m for m in materials(held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source'])
+                  if (m.get('shader') or '').startswith('Fx') and any(slot == 'ShadowToonTable' for slot, *_ in m.get('maps', ()))]
+        if shaded and not all(drawn_by_table(out_dir, file, m) for m in shaded):
+            return True
     return False
+
+
+def drawn_by_table(out_dir, file, material):
+    """Whether the made model `file` draws `material` by its shade table: the table's bands are among its pictures and the
+    material wears no picture of its own."""
+    import struct
+    if out_dir is None or not os.path.isfile(os.path.join(out_dir, file)):
+        return False
+    with open(os.path.join(out_dir, file), 'rb') as f:
+        made = json.loads(f.read(struct.unpack_from('<I', f.read(20), 12)[0]))
+    table = next(material['textures'][i] for slot, i, *_ in material['maps'] if slot == 'ShadowToonTable')
+    if not any(table + '-bands' in (i.get('uri') or i.get('name') or '') for i in made.get('images', [])):
+        return False
+    worn = [m for m in made.get('materials', []) if m.get('name') == material.get('name')]
+    return bool(worn) and not any('baseColorTexture' in m.get('pbrMetallicRoughness', {}) for m in worn)
 
 
 def glint_part(models, held, materials, table=lambda source, name: None):
@@ -1672,6 +1716,8 @@ def bd_second(file, colour, alpha):
 
 # Brilliant Diamond's looping effect of each weather, by the name the player asks by (design: the field's middle, until it ends).
 WEATHERS = (('rain', 'et001_rain01'), ('sun', 'et004_sunny01'), ('hail', 'et002_hail01'), ('sand', 'et003_sandstorm01'))
+# The sequences that start a weather, show it and end it; Setup's lists name these and the effects above.
+WEATHER_SEQUENCES = ('et000', 'et001', 'et002', 'et003', 'et004')
 
 
 def make_weather(system, out_dir):
@@ -1685,6 +1731,7 @@ def make_weather(system, out_dir):
         try:
             emitters = system(stem, images)
         except FileNotFoundError:
+            print('  weather %s not made: the game holds no %s' % (weather, stem))
             continue
         files = {weather: [dict(e) for e in emitters]}
         for e in files[weather]:
@@ -1710,10 +1757,11 @@ def make_weather_moves(sequence, out_dir, sounds=None):
     stems written."""
     os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
     done = []
-    for stem in ('et000', 'et001', 'et002', 'et003', 'et004'):
+    for stem in WEATHER_SEQUENCES:
         try:
             commands = sequence(stem)
         except FileNotFoundError:
+            print('  sequence %s not made: the game holds no file of that name' % stem)
             continue
         move = bd.convert(commands, stem)
         if sounds:
@@ -1791,10 +1839,22 @@ def needed_bd(game):
         stem = 'ew%03d' % number
         want += [p for p in game.list(SEQUENCES + '/' + stem) if p.endswith(stem)]
         want += [p for p in game.list(assets + 'Effects/effect/prefab/battle/') if p.rsplit('/', 1)[-1].startswith(stem + '_')]
+    want += [p for stem in WEATHER_SEQUENCES for p in game.list(SEQUENCES + '/' + stem) if p.endswith(stem)]
+    standing = {stem for _, stem in WEATHERS}
+    want += [p for p in game.list(assets + 'Effects/effect/prefab/battle/') if p.rsplit('/', 1)[-1] in standing]
     want += game.list(assets + 'Effects/effmodel/')     # a move may wear another's model or a common one, and the folder is small
     if wwise.program():                                 # the sound banks; their waves follow once the banks say which
         want += [p for p in game.list(BD_BANKS + '/') if p.endswith('.bnk')]
     return want
+
+
+def sequence_of(romfs):
+    """Reads a sequence under `romfs`: a move's by its number, a weather's by its name."""
+    def commands(number):
+        path = SEQUENCES + '/' + number if isinstance(number, str) else bd.path(number)
+        with open(os.path.join(romfs, *path.split('/')), 'rb') as f:
+            return bd.load(f.read())
+    return commands
 
 
 def needed_bd_worn(game, romfs, commands=None):
@@ -1803,11 +1863,9 @@ def needed_bd_worn(game, romfs, commands=None):
     folder = 'Data/StreamingAssets/AssetAssistant/Effects/effect/prefab/battle/'
     there = {p.rsplit('/', 1)[-1].lower(): p for p in game.list(folder)}
     if commands is None:
-        def commands(number):
-            with open(os.path.join(romfs, bd.path(number)), 'rb') as f:
-                return bd.load(f.read())
+        commands = sequence_of(romfs)
     want = set()
-    for number in listed(game):
+    for number in list(listed(game)) + [n for n in WEATHER_SEQUENCES if SEQUENCES + '/' + n in game.files]:
         try:
             steps = bd.convert(commands(number), number)['steps']
         except Exception:                               # the move is said and left when it is made
@@ -1815,7 +1873,7 @@ def needed_bd_worn(game, romfs, commands=None):
         for step in steps:
             if step['do'] == 'particle':
                 stem = step['file'].rsplit('.', 1)[0].lower()
-                if not stem.startswith('ew%03d_' % number):     # its own are read by `needed_bd`
+                if isinstance(number, str) or not stem.startswith('ew%03d_' % number):     # a move's own are read by `needed_bd`
                     want.add(there.get(stem))
     return sorted(want - {None})
 
@@ -1827,12 +1885,10 @@ def needed_bd_waves(game, romfs, commands=None):
     if not sounds:
         return []
     if commands is None:
-        def commands(number):
-            with open(os.path.join(romfs, bd.path(number)), 'rb') as f:
-                return bd.load(f.read())
+        commands = sequence_of(romfs)
     there = {p.rsplit('/', 1)[-1]: p for p in game.list(BD_BANKS + '/')}
     want = set()
-    for number in listed(game):
+    for number in list(listed(game)) + [n for n in WEATHER_SEQUENCES if SEQUENCES + '/' + n in game.files]:
         try:
             steps = bd.convert(commands(number), number)['steps']
         except Exception:                               # the move is said and left when it is made
@@ -1933,7 +1989,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                                                      if black_part({n: made['models'][n]}, manifest.get('models', {}), lambda source: materials_of(waza, source))])
         if gated and (number in HELD or lacks(made['move'], made['files'], made['models'], made['states'],
                            black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
-                           unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
+                           unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source), out_dir),
                            'glint' not in stood and glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source),
                                                                lambda source, name: table_picture(waza, source, name, out_dir)))):
             held.add(number)

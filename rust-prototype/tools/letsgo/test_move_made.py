@@ -974,6 +974,26 @@ def test_a_lit_part_whose_shade_table_is_not_read_holds_its_move():
     assert made.lacks(move, {}, {}, unshaded=True) == ['a lit part whose shade table is not read']
 
 
+def test_a_bare_part_drawn_by_its_shade_table_holds_no_move(tmp_path):
+    # Celebrate's box since the converter draws a bare part by its own table: the made model carries the table's bands, so
+    # nothing of it is unread. A part with a picture of its own does not take the table, and is still held.
+    import json
+    import struct
+    def glb(base):
+        material = {'name': 'm', 'pbrMetallicRoughness': {'baseColorTexture': {'index': 0}} if base else {}}
+        text = json.dumps({'images': [{'uri': 'table-bands.png'}], 'materials': [material]}).encode()
+        text += b' ' * (-len(text) % 4)
+        with open(tmp_path / 'box.glb', 'wb') as f:
+            f.write(struct.pack('<4sIIII', b'glTF', 2, 20 + len(text), len(text), 0x4E4F534A) + text)
+    part = {'name': 'm', 'shader': 'FxDefault02', 'maps': [('ShadowToonTable', 0)], 'textures': ['table']}
+    held = {'box': {'source': 'box/box.gfbmdl'}}
+    shaded = lambda: made.unshaded_part({'box.gfbmdl': 'box.glb'}, held, lambda source: [part], str(tmp_path))
+    glb(base=False)
+    assert not shaded()
+    glb(base=True)
+    assert shaded()
+
+
 def test_a_card_whose_shape_is_in_a_later_picture_is_cut_by_it_and_no_longer_held(tmp_path):
     """moves-held-kinds (68 moves, 34 by this alone): the first picture shows at its card's border and a later picture of the same
     emitter, clamped, of one cell and clear at its border, is the shape. One that is solid at its border is no shape."""
@@ -1869,3 +1889,74 @@ def test_a_picture_the_emitters_program_squares_is_made_squared(tmp_path):
     a, b = files['f.ptcl']
     assert 'squared' not in a and b['picture']['file'] == 'pictures/puff.png'
     assert Image.open(tmp_path / a['picture']['file']).getpixel((0, 0)) == (64, 64, 64, 64)
+
+
+def _fin(repeat, file, middle=None, cells=1):
+    """One mesh's slot and record: the picture drawn `repeat` times, the file's times 1.2 each way."""
+    slot = {'slot': 0, 'picture': 'fin', 'file': file, 'across': 1, 'down': 1, 'cells': cells, 'frames': 1,
+            'wrap': ['mirror', 'mirror'], 'repeat': repeat}
+    record = {'name': 'a', 'mesh': {}, 'slide': [[1.2, 1.2, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0]]}
+    if middle:
+        record['middle'] = middle
+    e, = made.merge({'steps': []}, {'f': [record]}, {'f': {'emitters': [{'name': 'a', 'slots': [slot]}]}})['files']['f']
+    return e
+
+
+def test_a_doubled_picture_keeps_the_files_times():
+    """A whole picture the file draws twice is exported holding both copies: the file's times lie on it as they stand, and the
+    doubled axis, mirrored once already, repeats."""
+    e = _fin([1, 2], 'fin-1m')
+    assert e['slide'][0][:2] == [1.2, 1.2] and e['picture']['wrap'] == [['mirror', 'repeat']]
+
+
+def test_times_about_the_middle():
+    """A mesh whose program lays its picture about the middle: the start of the reading is half of what the times add, in the
+    exported picture's own measure; a sheet's is in one cell's measure (the program adds the cell after); a mesh laid from the
+    corner and a sheet its slot repeats have none."""
+    e = _fin([1, 2], 'fin-1m', middle=[True, False])
+    assert e['slide_at'] == [[-0.1, -0.05], [0.0, 0.0]] and 'middle' not in e
+    assert _fin([1, 1], 'fin', middle=[True, False], cells=8)['slide_at'] == [[-0.1, -0.1], [0.0, 0.0]]
+    for other in (_fin([1, 2], 'fin-1m'), _fin([2, 1], 'fin', middle=[True, False], cells=4)):
+        assert 'slide_at' not in other and 'middle' not in other
+
+
+def _doubled_slot(k, stem):
+    return {'slot': k, 'file': stem, 'across': 1, 'down': 1, 'cells': 1, 'frames': 1, 'wrap': ['mirror', 'mirror'], 'repeat': [1, 2]}
+
+
+def test_a_bent_card_keeps_a_doubled_pictures_times():
+    slots = [_doubled_slot(0, 'flow-1m'), _doubled_slot(1, 'disc-1m')]
+    e = {'slide': [[1.2, 1.2, 0.0, 0.0], [1.0, 1.5, 0.0, 0.0]]}
+    made.bent(e, slots[0], slots)
+    assert [k[:2] for k in e['slide']] == [[1.2, 1.2], [1.0, 1.5]]
+    assert e['picture']['wrap'] == [['mirror', 'repeat'], ['mirror', 'repeat']]
+
+
+def test_a_shifted_card_keeps_a_doubled_pictures_times():
+    """The first picture only shifts the second: the two change places, and each doubled one keeps its times."""
+    slots = [_doubled_slot(0, 'flow-1m'), dict(_doubled_slot(1, 'smoke'), repeat=[2, 1])]
+    e = {'slide': [[1.2, 1.2, 0.0, 0.0], [1.0, 1.5, 0.0, 0.0]]}
+    made.shifted(e, slots[1], slots[0], slots)
+    # (the second is not the doubled export: its repeat still multiplies)
+    assert [k[:2] for k in e['slide']] == [[2.0, 1.5], [1.2, 1.2]]
+    assert e['picture']['wrap'] == [['mirror', 'mirror'], ['mirror', 'repeat']]
+
+
+def test_a_small_third_picture_gives_its_middle_row_to_what_is_added(tmp_path, monkeypatch):
+    """`light_third` (a reading): ROCK SMASH and ROCK BLAST bind a 4 x 4 picture where the others bind the added ramp; its middle
+    row times the second number is what is added, the move no longer held. A larger picture stays held, and so does this one with
+    the switch off."""
+    from PIL import Image
+
+    from moves import bd_particles, lg_particles
+    small = Image.new('RGBA', (4, 4), (0, 0, 0, 255))
+    small.paste((200, 200, 200, 255), (0, 2, 4, 3))       # the row in the middle
+    white = {'image': Image.new('RGBA', (256, 1), (255, 255, 255, 255)), 'wrap': 'clamp', 'name': 'ramp'}
+    third = {'image': small, 'wrap': 'clamp', 'name': 'spot'}
+    assert not bd_particles.picture_second((white, third))
+    assert bd_particles.picture_second((white, dict(third, image=Image.new('RGBA', (64, 64)))))
+    held = made.bd_light((white, third), [0.0, 0.5], str(tmp_path))
+    with Image.open(tmp_path / held['file']) as img:
+        assert img.convert('RGB').getpixel((10, 0))[1] == 100 and img.convert('RGB').getpixel((250, 0))[1] == 100
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'light_third'})
+    assert bd_particles.picture_second((white, third))

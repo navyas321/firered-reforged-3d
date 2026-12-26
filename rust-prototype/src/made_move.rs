@@ -264,6 +264,10 @@ pub enum Blend {
     Subtract,
     Screen,
     Multiply,
+    /// The colour times itself, over what is behind by one less alpha (`made_material::file_blend`, as is the one below).
+    Squared,
+    /// What is behind by one less alpha, less the colour by its alpha.
+    Reverse,
 }
 
 /// A strip behind a particle: `life` its length as a share of the particle's life, `width` its width in the particle's sizes,
@@ -363,6 +367,10 @@ pub struct Emitter {
     pub rotation_random: f32,
     /// Let's Go: `[times across, times down, across a frame, down a frame]` of the first two pictures (`laid`); empty: once, still.
     pub slide: Vec<[f32; 4]>,
+    /// Let's Go, a mesh laid about its middle: where each of those two pictures starts to be read; empty: at the corner.
+    pub slide_at: Vec<[f32; 2]>,
+    /// Let's Go: the emitter of this file whose turns by chance are this one's too (born together: our grouping).
+    pub turns_with: Option<u32>,
     /// Let's Go, a card of two pictures kept apart: where each lies (`placed`); empty: the pictures of `slide`.
     pub places: Vec<Place>,
     /// Let's Go, a shifting card: where its third picture lies (its first two lie by `slide`).
@@ -829,9 +837,15 @@ pub fn placed(places: &[Place], age: f32, chance: f32, wraps: [f32; 6]) -> ([[f3
 /// How the first two pictures of `slide` lie at `age` frames: `[times across, times down, slid across, slid down]`, the slide kept
 /// within two pictures, so that a mirrored wrap comes round as well as a repeated one.
 pub fn laid(slide: &[[f32; 4]], age: f32) -> [[f32; 4]; 2] {
+    laid_from(slide, &[], age)
+}
+
+/// `laid`, each picture read from its own start in `at`.
+pub fn laid_from(slide: &[[f32; 4]], at: &[[f32; 2]], age: f32) -> [[f32; 4]; 2] {
     std::array::from_fn(|i| {
         let [across, down, x, y] = slide.get(i).copied().unwrap_or([1., 1., 0., 0.]);
-        [across, down, (x * age).rem_euclid(2.), (y * age).rem_euclid(2.)]
+        let [from_x, from_y] = at.get(i).copied().unwrap_or([0.; 2]);
+        [across, down, (x * age + from_x).rem_euclid(2.), (y * age + from_y).rem_euclid(2.)]
     })
 }
 
@@ -2052,8 +2066,11 @@ impl Made {
     fn emit(&self, frame: f32, s: &Step, n: usize, emitters: &[Emitter], origin: &dyn Fn(f32) -> ([f32; 3], f32), last: f32, out: &mut Vec<Sprite>) {
         let e = &emitters[n];
         let mut alive = 0;
-        // A child of an emitter that is no child itself is born from that one's particles; any other fires of itself.
-        let born_of = e.born_of.as_ref().and_then(|of| Some((of, emitters.get(of.emitter)?))).filter(|(of, parent)| of.emitter != n && parent.born_of.is_none());
+        // A child is born from its parent's particles, and a child of a child from its own parent's (two generations); any other
+        // fires of itself.
+        let above = |p: &Emitter| p.born_of.as_ref().and_then(|g| Some((g.clone(), emitters.get(g.emitter)?)));
+        let born_of = e.born_of.as_ref().and_then(|of| Some((of, emitters.get(of.emitter)?)))
+            .filter(|(of, parent)| of.emitter != n && above(parent).is_none_or(|(g, grand)| g.emitter != n && g.emitter != of.emitter && grand.born_of.is_none()));
         let Some((of, parent)) = born_of else {
             let mut fired = births(e, s.at - s.ahead + e.delay, frame, last, e.life * e.stays());
             fired.extend(trail(e, s.at - s.ahead + e.delay, frame, last, &|f| origin(f).0, e.life * e.stays()));
@@ -2061,9 +2078,39 @@ impl Made {
             return;
         };
         // The parent's particles, those gone too for as long as a child of theirs may still be seen.
-        let keep = parent.life + e.life + e.duration;
-        let mut held = births(parent, s.at - s.ahead + parent.delay, frame, last, keep);
-        held.extend(trail(parent, s.at - s.ahead + parent.delay, frame, last, &|f| origin(f).0, keep));
+        let Some((g, grand)) = above(parent) else {
+            let keep = parent.life + e.life + e.duration;
+            let mut held = births(parent, s.at - s.ahead + parent.delay, frame, last, keep);
+            held.extend(trail(parent, s.at - s.ahead + parent.delay, frame, last, &|f| origin(f).0, keep));
+            self.bear(frame, s, n, e, of, parent, held, origin, &mut alive, out);
+            return;
+        };
+        // A child of a child: its parent's particles are born from each of the grandparent's, where that one then is.
+        let keep = grand.life + parent.life + parent.duration + e.life + e.duration;
+        let mut first = births(grand, s.at - s.ahead + grand.delay, frame, last, keep);
+        first.extend(trail(grand, s.at - s.ahead + grand.delay, frame, last, &|f| origin(f).0, keep));
+        for (index, born) in first {
+            let gr = |d: u32| roll(s.handle, g.emitter as u32, index, d);
+            let life = grand.life * (1. - grand.life_random * gr(0));
+            let (start, end) = (born + life * g.at + parent.delay, born + life);
+            let until = if g.at < 1. { end } else { f32::INFINITY };
+            if life <= 0. || start > frame || start > until {
+                continue;
+            }
+            let at = |when: f32| self.flight(s, grand, &gr, born, origin, when, frame);
+            let there = |when: f32| (at(when.min(end)), origin(when.min(end)).1);
+            let mut held = births(parent, start, frame, until, keep);
+            held.extend(trail(parent, start, frame, until, &at, keep));
+            for particle in &mut held {
+                particle.0 = particle.0.wrapping_add(index.wrapping_mul(1_000_003));
+            }
+            self.bear(frame, s, n, e, of, parent, held, &there, &mut alive, out);
+        }
+    }
+
+    /// The particles of emitter `n` born from the parent's particles `held`, which fly from `origin`.
+    #[allow(clippy::too_many_arguments)]
+    fn bear(&self, frame: f32, s: &Step, n: usize, e: &Emitter, of: &BornOf, parent: &Emitter, held: Vec<(u32, f32)>, origin: &dyn Fn(f32) -> ([f32; 3], f32), alive: &mut usize, out: &mut Vec<Sprite>) {
         for (index, born) in held {
             let pr = |d: u32| roll(s.handle, of.emitter as u32, index, d);
             let life = parent.life * (1. - parent.life_random * pr(0));
@@ -2103,7 +2150,7 @@ impl Made {
                 let size = if takes("size") { at_keys(&parent.grow, t, 1, 1.) } else { 1. };
                 (colour, turn, size)
             };
-            self.particles(frame, s, n, e, fired, &there, &taken, &mut alive, out);
+            self.particles(frame, s, n, e, fired, &there, &taken, alive, out);
         }
     }
 
@@ -2121,7 +2168,9 @@ impl Made {
         let share = MOST as f32 / living.max(MOST) as f32;
         for (index, born) in fired {
             // (the second chance is the turn about the shape: in equal parts, each particle takes the next)
-            let r = |d: u32| if d == 2 && e.parts > 0 { (index % e.parts) as f32 / e.parts as f32 } else { roll(s.handle, n as u32, index, d) };
+            // (9, 11, 12, 16 to 18 and 20 are the turns: a part born with another takes that one's)
+            let turner = |d: u32| e.turns_with.filter(|_| matches!(d, 9 | 11 | 12 | 16..=18 | 20)).unwrap_or(n as u32);
+            let r = |d: u32| if d == 2 && e.parts > 0 { (index % e.parts) as f32 / e.parts as f32 } else { roll(s.handle, turner(d), index, d) };
             let life = e.life * (1. - e.life_random * r(0));
             let age = frame - born;
             // A trail that does not go with its particle is seen until its tail reaches the particle's end.
@@ -2270,7 +2319,7 @@ impl Made {
                 false => placed(&e.places, age, r(30), wraps),
             }
         });
-        let sprite = Sprite { apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| laid(&e.slide, age), |(lie, _)| [lie[0], lie[1]])) };
+        let sprite = Sprite { apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| laid_from(&e.slide, &e.slide_at, age), |(lie, _)| [lie[0], lie[1]])) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
@@ -3083,6 +3132,34 @@ mod tests {
               {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}}]}},"files":{{"f":[{emitter}]}}}}"#
         ))
         .expect("the made-up move reads")
+    }
+
+    #[test]
+    fn the_added_fins_alpha_falls_from_core_to_rim() {
+        // A picture doubled down the fin and laid 1.2 times about its middle: the core is read near the doubled picture's
+        // middle, the rim past its end. (The ramp is made up: brightest in the middle, gone toward the ends.)
+        let [first, _] = laid_from(&[[1.2, 1.2, 0., 0.]], &[[-0.1, -0.05]], 0.);
+        let alpha = |t: f32| (1.2 - 3.2 * (t.rem_euclid(1.) - 0.5).abs()).clamp(0., 1.);
+        let read = |v: f32| alpha(v * first[1] + first[3]);
+        assert!(read(0.5) > 0.8 && read(1.) < 0.1, "{} {}", read(0.5), read(1.));
+        // and a particle of an emitter that says so lies from there
+        let m = lone(r#"{"count":1,"life":50,"size":[5,5,5],"slide":[[1.2,1.2,0,0]],"slide_at":[[-0.1,-0.05],[0,0]]}"#);
+        let lie = m.sprites(1., |_, _| Anchor { pos: [0.; 3], yaw: 0. }).remove(0).lie.expect("a lie");
+        assert!((lie[0][2] - 1.9).abs() < 1e-4 && (lie[0][3] - 1.95).abs() < 1e-4, "{lie:?}");
+    }
+
+    #[test]
+    fn parts_born_together_turn_together() {
+        let part = |more: &str| format!(r#"{{"count":3,"life":50,"size":[5,5,5],"turn_random":6.2832{more}}}"#);
+        let turns = |more: &str| {
+            let m = lone(&format!("{},{}", part(""), part(more)));
+            let of = m.sprites(1., |_, _| Anchor { pos: [0.; 3], yaw: 0. });
+            [0, 1].map(|n| of.iter().filter(|s| s.emitter == n).map(|s| s.turn).collect::<Vec<f32>>())
+        };
+        let [first, second] = turns(r#","turns_with":0"#);
+        assert_eq!((first.len(), &first), (3, &second));
+        let [first, second] = turns("");
+        assert_ne!(first, second);
     }
 
     #[test]
@@ -4272,6 +4349,14 @@ mod tests {
     }
 
     #[test]
+    fn a_child_of_a_child_is_born_where_its_own_parents_particles_are() {
+        let m = parent_and(r#"{"born_of":{"emitter":0,"at":0},"count":1,"every":5,"duration":20,"life":30,"size":[1,1,1]},{"born_of":{"emitter":1,"at":0},"count":1,"every":50,"duration":20,"life":30,"size":[1,1,1]}"#);
+        let mut at: Vec<f32> = m.sprites(15., |_, _| Anchor { pos: [0.; 3], yaw: 0. }).iter().filter(|s| s.emitter == 2).map(|s| (s.pos[0] * 100.).round() / 100.).collect();
+        at.sort_by(f32::total_cmp);
+        assert_eq!(at, [0., 0.5, 1., 1.5]);
+    }
+
+    #[test]
     fn a_child_emitter_starts_at_its_share_of_the_parents_life() {
         let m = parent_and(r#"{"born_of":{"emitter":0,"at":1},"count":1,"every":50,"duration":20,"life":30,"size":[1,1,1]}"#);
         assert!(trail_at(&m, 19.).is_empty());
@@ -4738,6 +4823,22 @@ mod by_size_tests {
         let (plain, sized) = (of(0), of(1));
         assert!((sized.size[0] - plain.size[0] * 0.5).abs() < 1e-4, "{} of {}", sized.size[0], plain.size[0]);
         assert!((plain.pos[2] - 8.).abs() < 1e-4 && (sized.pos[2] - 7.).abs() < 1e-4, "{} {}", plain.pos[2], sized.pos[2]);
+    }
+
+    /// A stat's rise is born on its Pokemon: the folder's own file, taken for a rise's look, gives a particle at the place
+    /// of the Pokemon it is placed on; without the file, nothing.
+    #[test]
+    fn a_stat_rise_is_born_on_its_pokemon() {
+        let dir = std::env::temp_dir().join(format!("made-rise-born-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
+        let rise = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"},{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":5,"pos":[0,0,0]}]},"files":{"f":[{"count":1,"every":100,"duration":1,"life":100,"size":[100,100,100]}]}}"#;
+        std::fs::write(dir.join("letsgo_effects/made/es008.json"), rise).expect("file");
+        let found = read(&dir);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        let pokemon = |who: usize, _: u32| Anchor { pos: if who == 0 { [3., 1., 5.] } else { [0.; 3] }, yaw: 0. };
+        let born = made_for(&found, "STAT_UP_ATK").expect("the rise").sprites(10., pokemon);
+        assert_eq!(born.len(), 1);
+        assert_eq!(born[0].pos, [3., 1., 5.]);
     }
 
     #[test]

@@ -365,6 +365,12 @@ def material_animation(name, anim, idle0):
 UV_TRANSLATES = ('ColorUVTranslate', 'Layer1UVTranslate')
 
 
+def reads_face(name, ctx):
+    """Whether a material's cells are read from the motions: the pack steps eyes or mouths by a table clip, or the material is a mouth
+    and the pack's roar is at hand."""
+    return ctx.get('eye') is not None or ctx.get('mouth') is not None or ('mouth' in name.lower() and ctx.get('roar') is not None)
+
+
 def material_blink(anim, eye, rest):
     """BD-26: the UV translates of a material at eye01's shut frame, those that differ from rest: {property: base (u, v)}, or None where it does
     not blink. anim and rest as material_animation's input and result; eye: the eye01 clip or None. The shut frame is the colour translate's
@@ -434,7 +440,7 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, raw_uv1, raw_
     anim = ctx['cn'].get(key[:2], {})
     shut = material_blink(anim, ctx.get('eye'), rest)
     faces, shifts = None, {}
-    if 'ColorUVTranslate' in anim and (ctx.get('eye') is not None or ctx.get('mouth') is not None):
+    if 'ColorUVTranslate' in anim and reads_face(name, ctx):
         faces = bdsp_faces.values(anim['ColorUVTranslate'], ctx.get('clips', {}), ctx.get('eye'), ctx.get('mouth'),
                                   ctx.setdefault('sampled', {}),
                                   ctx.get('roar') if 'mouth' in name.lower() else None)      # no other part takes a cell from it

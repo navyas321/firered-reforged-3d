@@ -1809,7 +1809,10 @@ class Pieces:
 def screen_tracks(romfs):
     """The heal's screen: of the healing machine's clip `_s`, the slides of the first pictures across (`Tex01_Translate_U`), as the game plays a
     material's clip (scene_anim.rs): {frames, fps, materials}; None where the files hold no such clip."""
-    path = os.path.join(romfs, 'bin', 'field', 'model', 'anm', 'pc_machine_s.gfbanm')
+    folder = os.path.join(romfs, 'bin', 'field', 'model', 'anm')
+    if not os.path.isdir(folder):
+        print('world: no folder bin/field/model/anm in the Let\'s Go files: the healing machine\'s screen slides nothing')
+    path = os.path.join(folder, 'pc_machine_s.gfbanm')
     if not os.path.isfile(path):
         return None
     with open(path, 'rb') as f:
@@ -5524,6 +5527,8 @@ class Maker:
                     piece = water_piece(romfs, world, work, zone, set(lies), lakes, log, lies, rock)
                     if piece:
                         placed_, used = placed_ + [dict(model=piece[0], at=[0, 0, 0], turn=0, scale=[1, 1, 1])], used | piece[1]
+                if zone.get('south_walls') is not None and zone.get('kind') in OPEN:
+                    log("world: %s: %d of %d rock tops stand higher in FireRed's drawn order" % ((zone.get('zone'),) + made_ground.risen(made_ground.laid(zone, housed))))
                 outdoor = zone.get('kind') in skirt.OUTDOOR and zone.get('cells')
                 faces = list(triangles(own, zone['origin'])) if key and zone.get('cells') else []      # read once: the tops and the skirt
                 tops = stand.tops(faces, zone['cells'], zone.get('heights')) if faces else []

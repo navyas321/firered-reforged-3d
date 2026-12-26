@@ -1,0 +1,7 @@
+{
+  "id": "moves-weather-files",
+  "areas": ["moves"],
+  "changes": "Rain, sun, hail and sandstorm are read from your Brilliant Diamond files and stand on the battle's stage",
+  "gains": "the weathers, which no update so far had made",
+  "at": "2.2.2"
+}
