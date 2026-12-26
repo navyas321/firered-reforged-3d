@@ -1583,8 +1583,23 @@ mod tests {
         let (spot, own) = (Vec3::new(1., 0., 2.), Vec3::new(1., 1.6, 0.9));
         assert_eq!(anchor_at(spot, 0, 2., 2, Some(own)).pos, own.to_array());
         assert_eq!(anchor_at(spot, 0, 2., 2, None).pos, [1., 1.3, 2.]);
-        let names = ["EffMouth01", "EffOverHead01", "EffCenter01", "EffHeadCenter01", "EffEye01", "EffTail01"];
-        assert_eq!(names.map(point_of), [Some(2), Some(4), Some(5), Some(6), Some(7), None]);
+        // A made-up skeleton with a bone of every name: each number takes the bone of the game's own name for it (SEQ_DEF_NODE: 2
+        // SHOOT, 3 WAIST, 4 HEAD, 5 FRONT, 7 EYE, 8 MOUTH, 9 HORN, 10 TAIL, 11 to 14 the hands and feet, 15 CENTER).
+        let all = ["Origin", "Waist", "Head", "EffMouth01", "EffShoot01_01", "EffOverHead01", "EffFront01", "EffHeadCenter01", "EffEye01",
+                   "EffHorn01", "EffTail01", "EffHand01", "EffHand02", "EffFoot01", "EffFoot02", "EffCenter01"];
+        let taken = |bones: &[&'static str]| {
+            let (mut at, mut by_name) = ([None; 16], [false; 16]);
+            for name in bones {
+                take(&mut at, &mut by_name, name, *name);
+            }
+            at
+        };
+        assert_eq!(taken(&all), [None, None, Some("EffShoot01_01"), Some("Waist"), Some("Head"), Some("EffFront01"), Some("EffHeadCenter01"), Some("EffEye01"),
+                                 Some("EffMouth01"), Some("EffHorn01"), Some("EffTail01"), Some("EffHand01"), Some("EffHand02"), Some("EffFoot01"),
+                                 Some("EffFoot02"), Some("EffCenter01")]);
+        // A skeleton without the bone of the game's name keeps the bone the number took before, in whichever order they stand.
+        let old = taken(&["EffOverHead01", "EffCenter01", "EffMouth01"]);
+        assert_eq!((old[2], old[4], old[5], old[15]), (Some("EffMouth01"), Some("EffOverHead01"), Some("EffCenter01"), Some("EffCenter01")));
     }
 }
 
