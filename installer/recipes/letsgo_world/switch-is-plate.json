@@ -1,0 +1,11 @@
+{
+  "id": "switch-is-plate",
+  "areas": [
+    "r023d0101",
+    "r023d0102",
+    "r023d0103"
+  ],
+  "changes": "Where a boulder is to be pushed there is one switch, the steel plate you see",
+  "gains": "Victory Road's switches open when the boulder rests on the plate",
+  "at": "2.2.2"
+}
