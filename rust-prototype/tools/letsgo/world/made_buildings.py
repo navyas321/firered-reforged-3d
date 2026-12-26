@@ -17,6 +17,12 @@ def kind_of(to, dest):
     return next((kind for kind, word in KINDS if re.search(word, to)), 'house')
 
 
+def mostly_on(low, high, box):
+    """More than half of the ground a part (low, high) stands over lies on `box` (x0, z0, x1, z1)."""
+    on = max(0, min(high[0], box[2]) - max(low[0], box[0])) * max(0, min(high[2], box[3]) - max(low[2], box[1]))
+    return on * 2 > (high[0] - low[0]) * (high[2] - low[2])
+
+
 def cut(model, placed, door, ground=0.0):
     """(the model with only the building at `door` (x, z cell of its source zone, local units) kept, (x0, z0, x1, z1) of what it covers in cells
     about the door cell's corner); None where no building stands north of that cell. `placed(bone, point)` -> cells from the source zone's
@@ -46,8 +52,9 @@ def cut(model, placed, door, ground=0.0):
     grown = True
     while grown:
         box = [min(own[b][0][0] for b in chosen), min(own[b][0][2] for b in chosen), max(own[b][1][0] for b in chosen), max(own[b][1][2] for b in chosen)]
+        # a part of this house lies within it, or mostly on it (walls and roof standing further back than an entrance); the next house's does not
         more = {b for b, (low, high) in own.items() if box[0] - 0.6 <= low[0] and high[0] <= box[2] + 0.6
-                and box[1] - 0.6 <= low[2] and high[2] <= box[3] + 0.6}      # a part of this house lies within it, the next house's does not
+                and box[1] - 0.6 <= low[2] and high[2] <= box[3] + 0.6 or mostly_on(low, high, box)}
         grown = not more <= chosen
         chosen |= more
     kept = {}
