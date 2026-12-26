@@ -61,11 +61,8 @@ impl Timeline {
     pub fn placed_at(&self, k: usize) -> u64 {
         BALL_EVERY * k as u64
     }
-    /// How many balls stand on the machine at `frame` (all of them go when the effect lets them go).
+    /// How many balls stand on the machine at `frame`: as Let's Go's, they stay in their cups until the effect ends.
     pub fn balls(&self, frame: u64) -> usize {
-        if frame >= self.balls_go() {
-            return 0;
-        }
         (0..self.mons).filter(|k| frame >= self.placed_at(*k)).count()
     }
     /// The frame the jingle starts and the light with it.
@@ -105,9 +102,9 @@ impl Timeline {
         let together = frame.checked_sub(self.light_from()).map_or(0., |t| t as f32 / CARD_GO as f32);
         (together < 1.).then(|| (((frame - self.placed_at(k)) as f32 / CARD_RISE as f32).min(1.), together))
     }
-    /// The seconds into the screen's own heal clip at `frame`; None while the screen rests.
+    /// The seconds into the screen's own heal clip at `frame`, held at its end from `balls_go` on; None before the jingle.
     pub fn screen(&self, frame: u64) -> Option<f64> {
-        (frame >= self.light_from() && frame < self.balls_go()).then(|| (frame - self.light_from()) as f64 / 60.)
+        (frame >= self.light_from()).then(|| (frame.min(self.balls_go()) - self.light_from()) as f64 / 60.)
     }
     /// How bright the machine's monitor is at `frame`: its flicker, three loops, from the jingle's start.
     pub fn monitor(&self, frame: u64) -> f32 {
@@ -124,6 +121,66 @@ impl Timeline {
         }
         0.
     }
+}
+
+/// The part of the machine's model that is its screen's glass.
+pub const GLASS: &str = "com_pc_display_02";
+/// Let's Go's pictures on the glass, as shares of it, read off its own frames of the heal: how high a picture is, the middles of
+/// the three columns from the left and of the two rows from the top.
+const PICTURE_HIGH: f32 = 0.17;
+const PICTURE_COLUMNS: [f32; 3] = [0.22, 0.50, 0.79];
+const PICTURE_ROWS: [f32; 2] = [0.38, 0.85];
+/// A ball's width as a share of the distance from one cup to the next (Let's Go's frames).
+const BALL_OF_CUPS: f32 = 0.44;
+
+/// The box of the screen's glass in the world.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glass {
+    pub lo: [f32; 3],
+    pub hi: [f32; 3],
+}
+
+/// The box around every part of `parts` (name, lowest corner, highest) that is the glass; None with none.
+pub fn glass<'a>(parts: impl IntoIterator<Item = (&'a str, [f32; 3], [f32; 3])>) -> Option<Glass> {
+    parts.into_iter().filter(|(name, ..)| name.starts_with(GLASS)).fold(None, |held, (_, lo, hi)| {
+        let held = held.unwrap_or(Glass { lo, hi });
+        Some(Glass { lo: std::array::from_fn(|i| held.lo[i].min(lo[i])), hi: std::array::from_fn(|i| held.hi[i].max(hi[i])) })
+    })
+}
+
+/// Where the first `n` pictures lie on the glass, in the order their balls go down, and each one's side: just before the face of
+/// the glass toward `front` (x, z: from the glass to whoever watches), left to right as he sees it.
+pub fn card_boxes(g: &Glass, front: [f32; 2], n: usize) -> Vec<([f32; 3], f32)> {
+    let right = [front[1], -front[0]];
+    let size: [f32; 3] = std::array::from_fn(|i| g.hi[i] - g.lo[i]);
+    let across = right[0].abs() * size[0] + right[1].abs() * size[2];
+    let out = (front[0].abs() * size[0] + front[1].abs() * size[2]) / 2. + 0.005;
+    let middle = [(g.lo[0] + g.hi[0]) / 2., (g.lo[2] + g.hi[2]) / 2.];
+    (0..n.min(PLACES))
+        .map(|k| {
+            let a = (PICTURE_COLUMNS[k % 3] - 0.5) * across;
+            let at = [middle[0] + right[0] * a + front[0] * out, g.hi[1] - PICTURE_ROWS[k / 3] * size[1], middle[1] + right[1] * a + front[1] * out];
+            (at, PICTURE_HIGH * size[1])
+        })
+        .collect()
+}
+
+/// A picture's place and size: it grows at `spot` as it has `rise`n, and draws to `middle` growing small as it goes `together`
+/// (both 0 to 1).
+pub fn card_pose(spot: [f32; 3], middle: [f32; 3], rise: f32, together: f32) -> ([f32; 3], f32) {
+    (std::array::from_fn(|i| spot[i] + (middle[i] - spot[i]) * together), rise * (1. - together))
+}
+
+/// How wide a ball stands in the machine's cups, told by the first two of its places; None with fewer.
+pub fn ball_width(places: &[[f32; 3]]) -> Option<f32> {
+    let [a, b] = [places.first()?, places.get(1)?];
+    Some(BALL_OF_CUPS * (a[0] - b[0]).hypot(a[2] - b[2]))
+}
+
+/// The time the machine's screen clip stands at: the effect's own while it runs (`running`), then held at its end while the
+/// nurse's script goes on (`script_on`); None at rest.
+pub fn screen_time(running: Option<f64>, script_on: bool) -> Option<f64> {
+    running.or(script_on.then_some(f64::MAX))
 }
 
 /// The healing machine of a map: where its top lies on the plan, and the side it faces.
