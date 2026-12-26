@@ -994,3 +994,21 @@ def test_who_stands_at_the_player_s_side_in_a_scene_stands_there_on_the_made_flo
     walked = {(x, y) for x in range(8, 16) for y in range(10, 19)}
     assert anchors.at_the_players_side(place, cells, walked, found) == ["npc:8"] and cells["npc:8"] == (12, 14)
     assert anchors.at_the_players_side(place, cells, walked, found) == []
+
+
+def test_one_firered_stands_beside_a_trigger_stands_beside_the_made_one():
+    """The Fighting Dojo's master: between the two cells that start his battle in FireRed, a row north of both on the made floor, where
+    Let's Go's own person stands."""
+    fr = place(npcs=[npc(1, (6, 5))], coords=[{"at": [5, 5], "type": "trigger"}, {"at": [7, 5], "type": "trigger"}])
+    z = zone([spot("p", "person", (7, 4))], walked=room(10, 10))
+    rows = [{"event": "trigger:5,5", "cell": [6, 5]}, {"event": "trigger:7,5", "cell": [8, 5]}]
+    made = anchors.anchor(fr, z, fr_entrance=(6, 9), zone_entrance=(7, 9), fr_walked=room(10, 10), rows=rows)
+    assert made.cells["npc:1"] == (7, 5)
+
+
+def test_one_firered_stands_on_a_door_stands_on_the_made_door():
+    """Indigo Plateau's credits: BLUE is added in the doorway and walks a step down; laid aside, he walked that step from the grass."""
+    fr = place(npcs=[npc(1, (3, 0))], warps=[{"at": [3, 0], "map": "made_hall"}])
+    z = zone([spot("d", "warp", (5, 1), to="made002"), spot("p", "person", (1, 1))])
+    made = anchors.anchor(fr, z, fr_entrance=(3, 0), zone_entrance=(5, 1), fr_walked=room(), alias={"made_hall": "made002"})
+    assert made.cells["npc:1"] == made.cells["warp:3,0"] == (5, 1)
