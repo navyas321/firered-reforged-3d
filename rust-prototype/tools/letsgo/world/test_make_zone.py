@@ -5039,7 +5039,8 @@ def test_a_shut_cell_of_a_place_of_let_s_go_s_wears_that_place_s_own_wall(monkey
     for name, (kind, material) in wanted.items():
         for source in (dict(pack='p'), dict(room='r/r_00')):
             zone = dict(zone=name, kind=kind, cells=['.....', '..#..', '.....'], source=source)
-            rows, files = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], zone, Pieces(), print)
+            # (a cave's WALL row is Let's Go's own boulders since design 12-25, D-1891, no box: its other rows still wear the place's own)
+            rows, files = make_zone.made_blocked([dict(cell=[2, 1], what='rock' if kind == 'cave' else 'wall')], zone, Pieces(), print)
             assert [r['model'] for r in rows] == ['pieces/%s-%s.glb' % (name, material)] and 'a.png' in files, name
     made = dict(zone='path', kind='route', cells=['.....', '..#..', '.....'])
     rows, _ = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], made, Pieces(), print)
@@ -5271,6 +5272,7 @@ def test_grass_on_bare_stone_lies_in_the_brown_ground_and_stands_its_tufts(monke
     with open(make_zone.DRESS, encoding='utf-8') as f:
         entry = json.load(f)['kinds']['mountain']
     assert entry['tuft']['from'] == 'road003'
+    assert entry['tuft']['material'] == 'grass08_3_com'      # a material of road003's own: any other name stands no tuft and says nothing
     monkeypatch.setattr(make_zone, 'edge_source', lambda *a: None)
     monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [('brown', {'rock': (3, None, 1.0)})])
     monkeypatch.setattr(make_zone.made_ice, 'falls', lambda: (None, None, 'falls'))
@@ -5356,3 +5358,40 @@ def test_a_ferry_house_finds_the_water_past_the_pier_s_end_cells_and_hides_no_mo
     # and more south stays under the knee
     ridge = rows[0]['at'][1] + 4.2 * rows[0]['scale'][1]
     assert ridge <= 0.31 + 0.5 + 0.625 * 1.3
+
+
+def test_a_box_of_ours_wears_no_cliff_or_rock_blend(monkeypatch, tmp_path):
+    """A cliff's or a rock's look lives in its mesh: on a box it drew one flat tone."""
+    import numpy as np
+    (tmp_path / 'models').mkdir()
+    shaders = {'cliff_a': 'FieldCliffShader02', 'rooftop01': 'FieldObjectShader_room'}
+    j = json.dumps({'materials': [{'name': n, 'extras': {'lg': {'shader': s}}} for n, s in shaders.items()]}).encode()
+    j += b' ' * (-len(j) % 4)
+    (tmp_path / 'models' / 'z.glb').write_bytes(struct.pack('<4sII', b'glTF', 2, 20 + len(j)) + struct.pack('<I4s', len(j), b'JSON') + j)
+    wall = lambda n: np.array([[(3, 0, 2.0), (4, 0, 2.0), (4, 1, 2.0)]] * n, float)
+    parts = [('cliff_a', wall(9)), ('rooftop01', wall(2))]
+    monkeypatch.setattr(make_zone.unseen, 'parts', lambda path: parts)
+    assert make_zone.beside_material(str(tmp_path), 'z', [(3, 1), (4, 1)], 0.0) == 'rooftop01'
+    del parts[1]
+    assert make_zone.beside_material(str(tmp_path), 'z', [(3, 1), (4, 1)], 0.0) is None
+    monkeypatch.setattr(make_zone, 'material_faces', lambda world, name: {'cliff_a': 90, 'wall_b': 3, 'rock_c': 80})
+    assert make_zone.own_material(str(tmp_path), 'z') == 'wall_b'
+
+
+def test_a_wall_of_ours_in_a_cave_is_the_cave_s_own_boulders():
+    """A box of five flat faces cannot be a cave's rock: each cell takes one of the family's own boulders, the two in turn."""
+    class Pieces:
+        world, made, low = '', {}, {}
+
+        def worn_rule(self, *a, **k):
+            raise AssertionError('no box in a cave')
+
+        def part(self, zone, word, one=False):
+            names = {'r020d0101_00_iwa_08_001': ('a.glb', 1.4), 'r020d0101_00_iwa_03_028': ('b.glb', 0.7)}
+            uri, wide = names[word]
+            return uri, [], wide, False
+    zone = dict(zone='r020d0102', kind='cave', source=dict(pack='x'), cells=['......'] * 6, heights=[[0] * 6 for _ in range(6)])
+    rows = [dict(cell=[2, z], what='wall') for z in (1, 2, 3, 4)]
+    out, _ = make_zone.made_blocked(rows, zone, Pieces(), print)
+    assert [(r['model'], r['at'][0], r['at'][2], r['scale'][0], r['turn']) for r in out] == [
+        ('b.glb', 2.5, 1.5, 1, 270), ('a.glb', 2.5, 2.5, 0.7143, 0), ('b.glb', 2.5, 3.5, 1, 90), ('a.glb', 2.5, 4.5, 0.7143, 180)]

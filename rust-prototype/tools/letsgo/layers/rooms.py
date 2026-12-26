@@ -85,6 +85,49 @@ def own(place, cells, walked, triggers=(), held=()):
     return out
 
 
+APART = 4      # a thing lies so many cells nearer its own room's doors than any other's: two rooms' things are never side by side
+
+
+def keep_apart(place, cells, walked, held=()):
+    """Where FireRed's rooms are one piece of the made floor, each person and hidden thing lies in his own room's stretch of it: nearer, walked,
+    to his own doors than to another room's by `APART`, so that a wall can go between. Moves `cells`; -> the events moved."""
+    if place.get("map_type") in OUTDOORS or not run_together(place, cells, walked):
+        return []
+    theirs, floor = parts(their_floor(place)), set(walked)
+    far = {}      # FireRed's room -> {made cell: walk from its nearest made door}
+    for w in place.get("warps", []):
+        ident, room = "warp:%d,%d" % tuple(w["at"]), of(tuple(w["at"]), theirs)
+        if len(room) != 1 or ident not in cells:
+            continue
+        door = tuple(cells[ident])
+        start = door if door in floor else next(((door[0] + dx, door[1] + dy) for dx, dy in STEPS if (door[0] + dx, door[1] + dy) in floor), None)
+        if start:
+            best = far.setdefault(min(room), {})
+            for c, d in anchors.distances(floor, start).items():
+                best[c] = min(d, best.get(c, d))
+    if len(far) < 2:
+        return []
+
+    def mine(room, c):
+        return c in far[room] and all(far[room][c] + APART <= far[o].get(c, len(floor)) for o in far if o != room)
+
+    out = []
+    for e in sorted(anchors.events(place), key=lambda e: e["id"]):
+        ident, room = e["id"], of(tuple(e["at"]), theirs)
+        if e["kind"] in ("warp", "trigger", "sign") or ident not in cells or len(room) != 1 or min(room) not in far:
+            continue
+        room, here = min(room), tuple(cells[ident])
+        if here not in floor or mine(room, here):
+            continue
+        taken = {tuple(c) for i, c in cells.items() if i != ident} | {tuple(c) for c in held}
+        for cell in sorted((c for c in far[room] if c not in taken and mine(room, c)), key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0])):
+            if len(parts(floor - {cell})) <= len(parts(floor)):
+                cells[ident] = cell
+                out.append(ident)
+                break
+    return out
+
+
 GAP = 4  # the most cells a wall across a gap takes: more is no gap, and no cells are scattered to make one
 
 
