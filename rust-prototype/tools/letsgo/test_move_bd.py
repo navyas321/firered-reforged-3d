@@ -154,3 +154,161 @@ def test_a_particle_started_on_the_screen_says_so():
 def test_the_stencil_commands_are_steps_that_say_on_or_off():
     move = bd.convert([command(0, 'EffStencilBufferEnable'), command(52, 'EffStencilBufferDisable')], 7)
     assert [(s['at'], s['do'], s['on']) for s in move['steps']] == [(0, 'stencil', 1), (52, 'stencil', 0)] and move['unread'] == []
+
+
+def test_a_particle_put_at_a_standing_spot_is_read_and_can_be_switched_off():
+    move = bd.convert([command(6, 'ParticleCreate', group=2, end=30, file='made_hit.ptcl'),
+                       command(6, 'ParticleMoveSpecialPos', group=2, pos='2', ofs='0,5,700', move='0', isFlip='1', isRot='1')], 7)
+    assert move['unread'] == []
+    assert move['steps'][1] == {'at': 6, 'to': 6, 'do': 'particle_spot', 'handle': 2, 'spot': 2, 'pos': [0.0, 5.0, 700.0], 'ease': 0}
+    lacking = {'steps': [{'do': 'particle_spot', 'handle': 2}], 'unread': []}
+    assert made.lacks(lacking, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'particle_spot'}
+        assert made.lacks(lacking, {}, {}) == ['step particle_spot']
+    finally:
+        made.lg_particles.ON = on
+
+
+def test_the_hiding_of_the_scenes_own_effects_draws_nothing_and_can_be_switched_off():
+    move = bd.convert([command(0, 'SpecialObjectRenderVisible', end=40, background='1', fieldEff='0', groundEff='0', trgRender='0')], 7)
+    assert [u['code'] for u in move['unread']] == ['SpecialObjectRenderVisible']
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'scene_hidden'}
+        assert made.lacks(move, {}, {}) == ['unread SpecialObjectRenderVisible']
+    finally:
+        made.lg_particles.ON = on
+
+
+def test_the_scaling_of_a_blur_we_do_not_draw_holds_no_move_back_and_can_be_switched_off():
+    move = bd.convert([command(12, 'DprSetDOFSensorScale', move='0', scale='0.000000')], 7)
+    assert [u['code'] for u in move['unread']] == ['DprSetDOFSensorScale']
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'blur_not_drawn'}
+        assert made.lacks(move, {}, {}) == ['unread DprSetDOFSensorScale']
+    finally:
+        made.lg_particles.ON = on
+
+
+def test_a_motion_by_its_slot_in_the_models_clip_list_is_the_attack_or_the_special_clip():
+    # A Brilliant Diamond Pokemon's animation player holds its clips in fixed slots: 5 is ba20_buturi01, 8 is ba21_tokusyu01.
+    move = bd.convert([command(12, 'DprPokemonMotionIndex', trg='0', index='5', startTime='0.000000', duration='0.000000'),
+                       command(38, 'DprPokemonMotionIndex', trg='1', index='8', startTime='0.000000', duration='0.000000')], 7)
+    assert [(s['do'], s['who'], s['index']) for s in move['steps']] == [('clip_slot', 0, 5), ('clip_slot', 1, 8)]
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'clip_slot'}
+        assert made.lacks(move, {}, {}) == ['step clip_slot']
+    finally:
+        made.lg_particles.ON = on
+    other = bd.convert([command(12, 'DprPokemonMotionIndex', trg='0', index='24', startTime='0.000000', duration='0.000000')], 7)
+    assert made.lacks(other, {}, {}) == ['step clip_slot']           # a slot whose clip is not one of the two
+    late = bd.convert([command(12, 'DprPokemonMotionIndex', trg='0', index='5', startTime='0.500000', duration='0.000000')], 7)
+    assert made.lacks(late, {}, {}) == ['step clip_slot']            # a clip begun part way through is not played
+
+
+def test_a_model_at_a_standing_spot_is_read_as_a_particle_set_there_is():
+    move = bd.convert([command(1, 'ModelMoveSpecialPos', pos='2', ofs='0.000000,200.000000,-150.000000', move='0')], 7)
+    assert [(s['do'], s['spot'], s['pos']) for s in move['steps']] == [('model_spot', 2, [0, 200, -150])]
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'model_spot'}
+        assert made.lacks(move, {}, {}) == ['step model_spot']
+    finally:
+        made.lg_particles.ON = on
+
+
+def test_a_model_made_in_one_frame_stands_until_it_is_deleted():
+    move = bd.convert([command(9, 'ModelCreate', group=50, file='cmn_locator/cmn_locator.gfbmdl', drawType='0'),
+                       command(106, 'ModelDelete', group=50)], 7)
+    model = [s for s in move['steps'] if s['do'] == 'model']
+    assert [(s['at'], s['to'], s['handle']) for s in model] == [(9, 106, 50)]
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'model_delete'}
+        assert made.lacks(move, {}, {}) == ['step model_delete']
+    finally:
+        made.lg_particles.ON = on
+
+
+def test_the_order_of_a_bodys_turns_says_nothing_where_it_turns_about_one_axis_alone():
+    order = command(0, 'PokemonRotateOrder', rotOrder='3', trgPoke='0')
+    turn = lambda at, scale: command(at, 'PokemonRotate', end=at + 7, relative='1', scale=scale, trg='0')
+    move = bd.convert([order, turn(10, '0.000000,0.000000,-10.000000'), turn(20, '0.000000,0.000000,20.000000')], 7)
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'one_axis_order'}
+        assert made.lacks(move, {}, {}) == ['unread PokemonRotateOrder']
+    finally:
+        made.lg_particles.ON = on
+    two = bd.convert([order, turn(10, '0.000000,0.000000,-10.000000'), turn(20, '30.000000,0.000000,0.000000')], 7)
+    assert made.lacks(two, {}, {}) == ['unread PokemonRotateOrder']      # two axes: which is turned first is not read
+
+
+def test_a_colour_change_of_one_particle_set_fades_that_set_alone():
+    move = bd.convert([command(82, 'ParticleColorChange', group=10, end=90, col='0.000000,0.000000,0.000000', alpha='0.000000', reset='0', move='0')], 7)
+    assert [(s['do'], s['handle'], s['alpha'], s['reset']) for s in move['steps']] == [('particle_colour', 10, 0, 0)]
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'particle_colour'}
+        assert made.lacks(move, {}, {}) == ['step particle_colour']
+    finally:
+        made.lg_particles.ON = on
+
+
+def test_the_other_sides_trainer_can_be_put_out_of_sight_alone():
+    move = bd.convert([command(21, 'TrainerDispOther', isDisp='0'), command(60, 'TrainerDispOther', isDisp='1')], 7)
+    assert [(s['do'], s['visible']) for s in move['steps']] == [('trainers_other', 0), ('trainers_other', 1)]
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'trainers_other'}
+        assert made.lacks(move, {}, {}) == ['step trainers_other']
+    finally:
+        made.lg_particles.ON = on
+
+
+def test_a_motion_config_neither_game_holds_holds_no_move_back_and_can_be_switched_off():
+    move = bd.convert([command(32, 'PokemonSetAnimationConfig', trg='0', cfgfile='a.gfbanmcfg', pakfile='a.gfpak')], 291)
+    assert [u['code'] for u in move['unread']] == ['PokemonSetAnimationConfig']
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'animation_config'}
+        assert made.lacks(move, {}, {}) == ['unread PokemonSetAnimationConfig']
+    finally:
+        made.lg_particles.ON = on
+
+
+def test_every_pokemons_reset_by_brilliant_diamonds_name_is_read_and_can_be_switched_off():
+    move = bd.convert([command(97, 'DprPokemonMoveResetAll', place='0')], 237)
+    assert [(s['do'], s['at']) for s in move['steps']] == [('move_back_all', 97)] and move['unread'] == []
+    on = bd.lg_particles.ON
+    try:
+        bd.lg_particles.ON = on - {'move_reset_all'}
+        assert [u['code'] for u in bd.convert([command(97, 'DprPokemonMoveResetAll', place='0')], 237)['unread']] == ['DprPokemonMoveResetAll']
+    finally:
+        bd.lg_particles.ON = on
+
+
+def test_the_battles_fog_is_put_out_of_sight_and_back_by_its_command_and_can_be_switched_off():
+    move = bd.convert([command(33, 'EffFogFlg', visible='0', isReset='0', subCamera='1'),
+                       command(39, 'EffFogFlg', visible='0', isReset='1', subCamera='0')], 248)
+    assert [(s['do'], s['at'], s['visible'], s['reset'], s['sub_camera']) for s in move['steps']] == [('field_fog', 33, 0, 0, 1), ('field_fog', 39, 0, 1, 0)]
+    assert move['unread'] == [] and form.check(move) == [] and made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'field_fog'}
+        assert made.lacks(move, {}, {}) == ['step field_fog']
+    finally:
+        made.lg_particles.ON = on

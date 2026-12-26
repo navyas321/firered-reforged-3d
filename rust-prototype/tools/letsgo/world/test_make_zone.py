@@ -4866,6 +4866,25 @@ def test_a_thick_cave_wall_carries_boulders_along_its_middle():
     assert rows and all(3 <= r['at'][0] - 0.5 <= 10 and 3 <= r['at'][2] - 0.5 <= 10 for r in rows)
 
 
+def test_a_cave_s_rock_row_is_one_of_let_s_go_s_rocks_not_a_block():
+    """Cerulean Cave 2F: the rocks round a thing FireRed keeps behind rocks stood as nine plain boxes."""
+    asked = []
+
+    class Pieces:
+        low = {}
+
+        def boulder(self, source, n):
+            asked.append(source)
+            return 'pieces/b.glb', set(), 1.0, False
+
+        def part(self, source, name):
+            asked.append(source)
+            return 'pieces/b.glb', set(), 1.0, False
+    zone = dict(zone='t004d0102', kind='cave', source=dict(pack='t004d01/t004d0102_00'), cells=['...'] * 3, heights=[[0] * 3] * 3)
+    out, _ = make_zone.made_blocked([dict(cell=[1, 1], what='rock')], zone, Pieces(), print)
+    assert asked and [r['model'] for r in out] == ['pieces/b.glb']
+
+
 def test_a_cave_course_s_crest_wears_the_top_s_own_rim(tmp_path):
     """The donor's foot material up to the seam, the upper one above it with the rim at the crest: the piece's rim layer is the upper one's."""
     names = ('cliff_grd002', 'cliff_grd004')
@@ -5108,8 +5127,9 @@ def test_a_shut_cell_of_a_place_of_let_s_go_s_wears_that_place_s_own_wall(monkey
     for name, (kind, material) in wanted.items():
         for source in (dict(pack='p'), dict(room='r/r_00')):
             zone = dict(zone=name, kind=kind, cells=['.....', '..#..', '.....'], source=source)
-            # (a cave's WALL row is Let's Go's own boulders since design 12-25, D-1891, no box: its other rows still wear the place's own)
-            rows, files = make_zone.made_blocked([dict(cell=[2, 1], what='rock' if kind == 'cave' else 'wall')], zone, Pieces(), print)
+            # (a cave's WALL and ROCK rows are Let's Go's own boulders, design 12-25, D-1891, and Cerulean Cave's nine boxes of 12-26: what
+            # still takes a block there wears the place's own)
+            rows, files = make_zone.made_blocked([dict(cell=[2, 1], what='made_rock' if kind == 'cave' else 'wall')], zone, Pieces(), print)
             assert [r['model'] for r in rows] == ['pieces/%s-%s.glb' % (name, material)] and 'a.png' in files, name
     made = dict(zone='path', kind='route', cells=['.....', '..#..', '.....'])
     rows, _ = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], made, Pieces(), print)

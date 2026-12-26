@@ -4446,9 +4446,9 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         if made:
             out.append(dict(model=made[0], at=[x + (1.0 if long else 0.5), round(height(x, z) - pieces.low.get(made[0], 0), 4), z + 0.5], turn=0, scale=[1, 1, 1]))
             files.update([made[0], *made[1]])
-    # A wall of ours in a cave is no box: Let's Go's own boulders, the family's of this cave's area (dress.json `lone`), one a cell.
+    # A wall or a rock of ours in a cave is no box: Let's Go's own boulders, the family's of this cave's area (dress.json `lone`), one a cell.
     cave_lone = None
-    if zone.get('kind') == 'cave' and zone.get('source') and any(r['what'] == 'wall' for r in rows):
+    if zone.get('kind') == 'cave' and zone.get('source') and any(r['what'] in ('wall', 'rock') for r in rows):
         with open(DRESS, encoding='utf-8') as f:
             kinds = json.load(f)['kinds']
         area = (zone.get('zone') or '')[:7]
@@ -4457,7 +4457,7 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         (x, z), what = row['cell'], row['what']
         if what == QUIZ_DESK_ROW:
             continue
-        if what == 'wall' and cave_lone:
+        if what in ('wall', 'rock') and cave_lone:
             lone = cave_lone
             made = (pieces.boulder(lone['from'], x + z, *([lone['skin']] if 'skin' in lone else [])) if lone.get('boulder')
                     else pieces.part(lone['from'], lone['parts'][(x + z) % len(lone['parts'])]))
@@ -5490,7 +5490,8 @@ class Maker:
                 blind = unseen.cells(world, name, zone, placed_, solid, own=bool(key))      # a wall nobody sees is stood up
                 if blind:
                     rims = unseen.rims(world, name, zone, blind) if key else set()
-                    hedges, theirs = made_blocked([dict(cell=list(c), what='wall', rim=c in rims) for c in blind], zone, pieces, log)
+                    ground = unseen.on_ground(world, name, zone, blind) if key else zone      # on a ledge, not under it
+                    hedges, theirs = made_blocked([dict(cell=list(c), what='wall', rim=c in rims) for c in blind], ground, pieces, log)
                     placed_, used = placed_ + by_our_rule(hedges), used | set(theirs)
                     solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)
                 if outdoor:      # nobody stands in a tree's leaves
