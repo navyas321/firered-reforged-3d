@@ -35,9 +35,13 @@ pub fn smoke_effect(funnel: [f32; 3]) -> crate::world_effects::Placed {
 /// Let's Go's own water at her side and behind her in that scene.
 pub const WAKE_EFFECT: &str = "ev0440_WaterSplash";
 
-/// That water at her model's own place.
-pub fn wake_effect(ship: [f32; 3]) -> crate::world_effects::Placed {
-    crate::world_effects::Placed { name: WAKE_EFFECT.to_owned(), at: ship, turn: 0., scale: [1.; 3] }
+/// How far under the effect's own place its lowest water lies (the particle file's emitters: the stern's and the sides', metres).
+pub const WAKE_UNDER: f32 = 0.9;
+
+/// That water along her hull and astern of it, turned as she is and laid on the sea: her model stands sunk to its water line, so at
+/// the model's own place every part of it was born under the water.
+pub fn wake_effect(ship: [f32; 3], turn: f32, sea: f32) -> crate::world_effects::Placed {
+    crate::world_effects::Placed { name: WAKE_EFFECT.to_owned(), at: [ship[0], sea + WAKE_UNDER, ship[2]], turn, scale: [1.; 3] }
 }
 
 /// Task_SSAnneFinish's wait, in frames.
@@ -217,11 +221,21 @@ mod tests {
         assert_eq!((smoke.name.as_str(), smoke.at, smoke.turn, smoke.scale), ("ev0440_ShipSmoke", [3., 8., 25.], 0., [1.; 3]));
     }
 
-    /// Her wake is Let's Go's own effect of her leaving scene, at her model's place: no flat box of ours.
+    /// Her wake is Let's Go's own effect of her leaving scene, no flat box of ours: on the sea (her model is sunk under it), astern
+    /// of her hull (13 cells each way from her model's middle, the stern at its +x end), as she stands and turned half round.
     #[test]
-    fn her_wake_is_let_s_go_s_effect_at_her_model() {
-        let wake = wake_effect([3., 0., 25.]);
-        assert_eq!((wake.name.as_str(), wake.at, wake.turn, wake.scale), ("ev0440_WaterSplash", [3., 0., 25.], 0., [1.; 3]));
+    fn her_wake_is_let_s_go_s_effect_on_the_sea_astern_of_her() {
+        let (ship, sea) = ([41., -1.5, 25.], -0.5);
+        // Where the file's emitters lie, from the effect's place (metres): astern, along each side.
+        let parts = [[21., -0.9, 0.], [10.5, -0.6, -3.8], [10.5, -0.6, 3.8], [11., -0.9, 3.1]];
+        for (turn, astern) in [(0., 1.0_f32), (std::f32::consts::PI, -1.)] {
+            let wake = wake_effect(ship, turn, sea);
+            assert_eq!((wake.name.as_str(), wake.turn, wake.scale), ("ev0440_WaterSplash", turn, [1.; 3]));
+            let (s, c) = wake.turn.sin_cos();
+            let made = parts.map(|[x, y, z]: [f32; 3]| [wake.at[0] + x * c + z * s, wake.at[1] + y, wake.at[2] + z * c - x * s]);
+            assert!((made[0][0] - ship[0]) * astern > 13., "behind her stern: {made:?}");
+            assert!(made.iter().all(|p| p[1] > sea - 0.01 && p[1] < sea + 0.5), "on the sea: {made:?}");
+        }
     }
 
     /// A camera on the player puts a boat on the player's own tile at the screen's middle and each tile to its right 16 pixels on.

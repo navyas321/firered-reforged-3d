@@ -85,6 +85,22 @@ def test_no_person_is_behind_a_wall_firered_has_not_and_a_joined_road_is_walked_
     assert reach.unreached(maps, zones, layers, None) == [("road", 1, (3, 0), (2, 0))]
 
 
+def test_a_join_of_zones_that_lie_over_one_another_is_crossed_at_a_blank():
+    way = [{"at": [0, 0], "map": "town", "to": [0, 0]}]
+    man = {"local_id": 1, "at": [3, 0], "script": "s", "flag": "0", "graphics": "OBJ_EVENT_GFX_MAN"}
+    town = place("town", ["."], warps=[{"at": [0, 0], "map": "road", "to": [0, 0]}], map_type="MAP_TYPE_TOWN")
+    maps = {"road": place("road", ["....."], npcs=[man], warps=way, map_type="MAP_TYPE_INDOOR"), "town": town}
+    layers = [{"firered": "road", "zone": "one", "cells": {"warp:0,0": [0, 0]}}, {"firered": "road", "zone": "two", "cells": {"npc:1": [1, 0]}},
+              {"firered": "town", "zone": "t", "cells": {"warp:0,0": [0, 0]}}]
+    # "two" begins one column inside "one"'s own array, whose cells there are blank
+    zones = {"one": {"zone": "one", "width": 3, "cells": [".  "], "doors": [], "spots": [], "joins": [{"to": "two", "offset": [1, 0]}]},
+             "two": {"zone": "two", "width": 3, "cells": ["..."], "doors": [], "spots": [], "joins": [{"to": "one", "offset": [-1, 0]}]},
+             "t": {"zone": "t", "width": 1, "cells": ["."], "doors": [], "spots": [], "joins": []}}
+    assert reach.unreached(maps, zones, layers, None) == [], "the game crosses at the blank"
+    zones["one"]["cells"] = [".# "]
+    assert reach.unreached(maps, zones, layers, None) == [("road", 1, (3, 0), (1, 0))], "a wall of one's own is no seam"
+
+
 @pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
 def test_no_person_or_ball_stands_where_only_firered_s_walk_comes():
     data = os.path.join(WORLD, "..", "..", "..", "data")

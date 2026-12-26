@@ -142,7 +142,8 @@ def our_world(maps, zones, layers, targets, gone=frozenset()):
             for c in floors[name][0] if to in floors else ():
                 for dx, dy in STEPS:
                     x, y = c[0] + dx, c[1] + dy
-                    if not (0 <= x < len(rows[0]) and 0 <= y < len(rows)) and (x - ox, y - oz) in floors[to][0]:
+                    # past the grid's edge, or at a blank cell inside it where the neighbour lies over it (the game crosses both)
+                    if not (0 <= y < len(rows) and 0 <= x < len(rows[y]) and rows[y][x] != " ") and (x - ox, y - oz) in floors[to][0]:
                         jumps[name, c].append((to, (x - ox, y - oz)))
 
     lifts = collections.defaultdict(list)

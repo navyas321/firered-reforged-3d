@@ -668,9 +668,11 @@ fn run_frame(app: &mut App, press: bool) {
         }
     }
     boulders(app);
-    // (the dock's truck, pushed and at rest, gives its place to what lay under it, as `drive` does)
+    // (the dock's truck, pushed and at rest, gives its place to what lay under it: `drive`'s own step, so that the statue stands here as there)
     app.world_mut().resource_scope::<Session, _>(|app_world, mut session| {
-        firered_native_prototype::mew_truck::settle(&mut app_world.resource_mut::<Field>().actors, &mut session.state);
+        app_world.resource_scope::<Field, _>(|app_world, mut field| {
+            super::super::surf_field::truck_comes_to_rest(&mut field, &mut app_world.resource_mut::<Simulation>(), &mut session.state);
+        });
     });
     // (there is no sound device here: the sound player's clock is advanced by hand)
     app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(1. / 60.);
@@ -2606,6 +2608,17 @@ fn a_walk_that_sets_the_repel_count_has_used_the_repel_it_holds() {
     assert_eq!(state.last_repel, id);
 }
 #[test]
+fn a_walk_whose_scene_names_a_wild_pokemon_meets_it_and_gets_no_repel() {
+    let (mut app, _dir) = super::tower_tests::rig("route1", Cell(10, 10), false, &[]);
+    app.world_mut().resource_mut::<Session>().state.events.var_set(0x4020, 9999).unwrap();
+    FOUGHT.set(false);
+    meet_wild(&mut app, &state_maker::Wild { species: "PIDGEY".into(), level: 5, surfing: false }).expect("met");
+    assert!(battle_on(&app));
+    assert_eq!(app.world().resource::<Session>().state.events.var_get(0x4020), Ok(0));
+    key(&mut app, None, false, false);
+    assert!(FOUGHT.get() && !battle_on(&app));
+}
+#[test]
 fn nobody_stops_a_puzzle_walk() {
     let mut events = firered_native_prototype::core::Events::default();
     clear_the_road(&mut events, false);
@@ -3035,6 +3048,18 @@ fn repel_of_the_count(data: &firered_native_prototype::core::Data, state: &mut f
         }
     }
 }
+/// The scene's own wild Pokemon, met at once as the film meets it, with no REPEL over the walk: it is there to fight it.
+fn meet_wild(app: &mut App, wild: &state_maker::Wild) -> Result<(), String> {
+    app.world_mut().resource_mut::<Session>().state.events.var_set(0x4020, 0)?;
+    app.world_mut().resource_scope(|world, mut field: Mut<Field>| {
+        world.resource_scope(|world, mut sim: Mut<Simulation>| {
+            world.resource_scope(|world, mut session: Mut<Session>| {
+                let mut battle = world.resource_mut::<super::super::battle_screen::Screen>();
+                super::begin_wild_battle(&wild.species, wild.level, 0, &mut field, &mut sim, &mut session, &mut battle)
+            })
+        })
+    })
+}
 /// The bot's script `lines` fed to the rig from the start `spec`. A walk ends early where a script takes over, as the bot's does.
 fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
     let (mut app, _dir) = match stand(spec, on) {
@@ -3057,6 +3082,12 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
         (game.map.clone(), game.position)
     };
     settled(&mut app);
+    if let Some(wild) = state_maker::wild_of(spec) {
+        if let Err(e) = meet_wild(&mut app, &wild) {
+            return End::NotJudged(format!("the wild {} did not start: {e}", wild.species));
+        }
+        settled(&mut app);
+    }
     // A walk that stops at a wall goes on, so that the whole of it is read; the first stop is a fault whatever was answered later
     // (12-25: seven puzzles stood as PLAYED behind the answered talk about STRENGTH).
     let mut stopped_at: Option<String> = None;

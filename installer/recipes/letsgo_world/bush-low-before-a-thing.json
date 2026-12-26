@@ -1,0 +1,7 @@
+{
+  "id": "bush-low-before-a-thing",
+  "areas": "all",
+  "changes": "A bush just south of a person or an item is made low enough to see over",
+  "gains": "Nothing hides behind a bush, as the ball in Berry Forest did",
+  "at": "2.2.3"
+}
