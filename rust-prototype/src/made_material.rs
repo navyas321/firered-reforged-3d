@@ -867,6 +867,14 @@ mod cut_tests {
 
 #[cfg(test)]
 mod tests {
+    /// `_TexRgbPowRef` 2: a picture's 0.5 meets the two colours as 0.25.
+    #[test]
+    fn a_pictures_colour_is_raised_to_its_power_before_the_two_colours_meet() {
+        assert_eq!(super::powered(0.5, 2.), 0.25);
+        assert_eq!(super::powered(0.5, 0.), 0.5, "none said: the picture as it is");
+        assert!(super::WGSL.contains("pow(t.rgb"), "the shader raises it too");
+    }
+
     /// The floor of a part that takes away is drawn just after its part, in whatever order that part stands.
     #[test]
     fn a_sphere_maps_picture_is_read_where_the_surface_mirrors_the_eyes_ray() {

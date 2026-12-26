@@ -1090,6 +1090,13 @@ mod tests {
     /// HYPER BEAM's hit shot: the tubes' own places are behind the lens, the glow's on the target; the file's place orders both.
     /// HYPER BEAM's burst: its file lists the light (`flash`, added) after the smoke that covers, and Let's Go lays it over the
     /// clouds. By distance alone the clouds nearer the lens hid it.
+    /// FLAME WHEEL's black band (-5) is laid over its gold one (-1): the lower number the renderer says is drawn later.
+    #[test]
+    fn of_two_parts_at_one_place_the_lower_order_number_is_drawn_over() {
+        assert!(super::said_bias(-5) > super::said_bias(-1) && super::said_bias(-1) > super::said_bias(0));
+        assert_eq!(super::said_bias(0), 0., "a part that says none stands where its distance puts it");
+    }
+
     #[test]
     fn an_added_card_listed_after_a_covering_part_is_drawn_over_it() {
         let camera = Transform::from_xyz(0., 1., 6.).looking_at(Vec3::new(0., 1., 0.), Vec3::Y);
@@ -1293,16 +1300,56 @@ mod tests {
         let mut named = [None; 16];
         (named[2], named[6], named[5]) = (Some(mouth), Some(head), Some(Vec3::ONE));
         let mut held = HeldHead::default();
-        held.hold(1, named);
-        assert_eq!((held.point(2), held.point(6)), (Some(mouth), Some(head)));
-        assert_eq!(held.point(5), None, "the middle stays a share of the height");
+        held.hold(1, [named, [None; 16]]);
+        assert_eq!((held.point(0, 2), held.point(0, 6)), (Some(mouth), Some(head)));
+        assert_eq!(held.point(0, 5), Some(Vec3::ONE), "every number the model names is held, as the effects stand on it");
         named[2] = Some(mouth + Vec3::Y * 0.2);
-        held.hold(1, named);
-        assert_eq!(held.point(2), Some(mouth), "the same look: it rode the idle");
-        held.hold(2, named);
-        assert_eq!(held.point(2), Some(mouth + Vec3::Y * 0.2), "a new look takes the point anew");
-        held.hold(3, [None; 16]);
-        assert_eq!(held.point(2), None, "a model that names none keeps the share and its hover");
+        held.hold(1, [named, [None; 16]]);
+        assert_eq!(held.point(0, 2), Some(mouth), "the same look: it rode the idle");
+        held.hold(2, [named, [None; 16]]);
+        assert_eq!(held.point(0, 2), Some(mouth + Vec3::Y * 0.2), "a new look takes the point anew");
+        held.hold(3, [[None; 16]; 2]);
+        assert_eq!(held.point(0, 2), None, "a model that names none keeps the share and its hover");
+    }
+
+    /// SNORLAX's front point is 0.79 ahead of where it stands and 0.9 up, half its height is 1.01 up and 0 ahead.
+    #[test]
+    fn a_camera_placed_by_the_targets_front_is_measured_from_the_models_own_front_point() {
+        use super::HeldHead;
+        use bevy::prelude::Vec3;
+        let front = Vec3::new(0., 0.897, 0.79);
+        let mut named = [None; 16];
+        named[5] = Some(front);
+        let mut held = HeldHead::default();
+        held.hold(1, [[None; 16], named]);
+        assert_eq!((held.point(1, 5), held.point(0, 5)), (Some(front), None));
+    }
+
+    #[test]
+    fn a_camera_and_an_effect_on_one_node_stand_on_one_point() {
+        use super::{anchor_at, still_at, HeldHead};
+        use bevy::prelude::Vec3;
+        let (spot, front) = (Vec3::new(1., 0., 4.), Vec3::new(1., 0.897, 3.21));
+        let mut named = [None; 16];
+        named[5] = Some(front);
+        let mut held = HeldHead::default();
+        held.hold(1, [[None; 16], named]);
+        let effect = anchor_at(spot, 1, 2.03, 5, Some(front));
+        assert_eq!(still_at(&held, 1, 5, spot, 1, 2.03).pos, effect.pos);
+        assert_eq!(still_at(&held, 1, 0, spot, 1, 2.03).pos, spot.to_array(), "the ground stays where the Pokemon stands");
+    }
+
+    #[test]
+    fn a_held_point_keeps_still_while_its_bone_moves() {
+        use super::HeldHead;
+        use bevy::prelude::Vec3;
+        let mut named = [None; 16];
+        named[5] = Some(Vec3::ONE);
+        let mut held = HeldHead::default();
+        held.hold(1, [[None; 16], named]);
+        named[5] = Some(Vec3::ONE * 2.);
+        held.hold(1, [[None; 16], named]);
+        assert_eq!(held.point(1, 5), Some(Vec3::ONE));
     }
 
     /// A particle's picture is drawn far larger than its pixels: read with the loader's own default (nearest) its edges are steps.

@@ -3547,6 +3547,37 @@ mod tests {
         assert_eq!(m.camera(40.).to, None);
     }
 
+    /// SHARPEN's file shrinks PORYGON into the ball by ease 9: a body's step runs by its ease number as a camera's does (8 fast first,
+    /// 7 slow first).
+    #[test]
+    fn a_bodys_scale_step_runs_by_its_ease_number() {
+        let m = Made::parse(r#"{"format":1,"move":{"rate":30,"end":80,"steps":[{"at":4,"to":70,"do":"scale","who":0,"scale":[0.1,0.1,0.1],"ease":8}]},"files":{}}"#)
+            .expect("the made-up move reads");
+        assert!(m.stage(20., anchor).scale[0][0] < 0.5, "the even share would be 0.78");
+        assert_eq!(m.stage(70., anchor).scale[0], [0.1; 3]);
+    }
+
+    #[test]
+    fn a_bodys_move_and_turn_run_by_their_ease_numbers() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":40,"steps":[{"at":0,"to":10,"do":"move_pos","who":0,"pos":[0,0,100],"rate":100,"ease":7},
+                {"at":0,"to":10,"do":"turn","who":1,"rot":[0,90,0],"ease":7}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        let (half, whole) = (m.stage(5., anchor), m.stage(10., anchor));
+        assert!(whole.offset[0][2].abs() > 0.1 && (half.offset[0][2] - whole.offset[0][2] * 0.125).abs() < 1e-4);
+        assert!((half.turn[1][1] - whole.turn[1][1] * 0.125).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_bodys_tint_runs_by_its_ease_number() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":40,"steps":[{"at":0,"to":10,"do":"tint","who":0,"colour_from":[1,1,1],"power_from":0,"colour_to":[0,0,0],"power_to":0.8,"ease":8}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        assert!((m.stage(5., anchor).wash[0][3] - 0.7).abs() < 1e-4);
+    }
+
     #[test]
     fn a_move_darkens_the_screen_fades_it_and_hides_moves_and_washes_its_pokemon() {
         let m = Made::parse(
