@@ -574,6 +574,19 @@ fn ways_in(map: &firered_native_prototype::Map, to: Cell, stand: &std::collectio
 /// What a move of the party takes out of the way.
 const GIVES_WAY: [&str; 3] = ["CUT_TREE", "ROCK_SMASH_ROCK", "PUSHABLE_BOULDER"];
 
+/// No way at all reaches our start while one reaches FireRed's.
+fn shut_only_on_ours(made: &Reached, firered: &Reached) -> bool {
+    made.map == firered.map && !made.all.is_empty() && made.ways.is_empty() && !firered.ways.is_empty()
+}
+
+#[test]
+fn a_start_shut_on_both_is_judged_and_one_shut_only_on_ours_is_not() {
+    let shut = |ways: &[&str]| Reached { map: "room".to_owned(), all: ["town".to_owned()].into(), ways: ways.iter().map(|w| w.to_string()).collect(), ..Reached::default() };
+    assert!(shut_only_on_ours(&shut(&[]), &shut(&["town"])));
+    assert!(!shut_only_on_ours(&shut(&[]), &shut(&[])), "a gate both have");
+    assert!(!shut_only_on_ours(&shut(&["town"]), &shut(&["town"])));
+}
+
 /// The ways FireRed's start is reached by without a cut tree or a rock, where ours is reached that way only past one.
 fn ways_behind(made: &Reached, firered: &Reached) -> Vec<String> {
     if made.map != firered.map {
@@ -855,11 +868,7 @@ fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::Test
         return Err(End::NotJudged(format!("start cell not walked: {} {},{}", game.map, game.position.0, game.position.1)));
     }
     let reached = ways_in(map, game.position, &Default::default());
-    let nowhere = !reached.all.is_empty() && reached.ways.is_empty();
     STOOD.set(reached);
-    if nowhere && on.world.laid.is_some() {
-        return Err(End::NotJudged(format!("start not reachable: {} {},{} from no door or edge of its place", game.map, game.position.0, game.position.1)));
-    }
     // (an egg waiting at the Day Care, check C04: the party's first two are left there and the egg's number drawn, as the game keeps it)
     if egg_waits(spec) {
         let data = &session.data;
@@ -1090,12 +1099,13 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             let doors = seeds(map, &walled);
             let path = reached.ways.iter().filter(|w| !reached.stopped.contains_key(w.as_str()))
                 .find_map(|w| doors.get(w.as_str())?.iter().find_map(|&d| way_in(map, d, came.1, &stand, &acts)).map(|p| (w.clone(), p)));
-            STOOD.set(reached);
             if let Some((from, path)) = path.filter(|p| p.1.len() > 1) {
                 if let Some(at) = self::stand(spec, on).ok().and_then(|(mut other, _)| pressed_in(&mut other, &came.0, &path)) {
                     println!("PROOF WALK OFF {spec} | to be read: the keys pressed from {from} stop at {},{} before the start", at.0, at.1);
                 }
             }
+            // (after the second rig, whose standing recorded its own)
+            STOOD.set(reached);
         }
     }
     // The map's entry may have moved the person the talk is with: he is talked to where he stands.
@@ -1509,7 +1519,12 @@ fn a_walk_on_the_map_a_scene_warps_to_is_a_walk_and_the_warp_is_not() {
 /// The player is set beside the person a talk's recipe names, facing him, where the map's entry left him.
 fn go_to_the_person(app: &mut App, about: &str) {
     let Some(name) = about.split_once(" (press A)").and_then(|(head, _)| head.split_once(": ")).map(|(_, name)| name) else { return };
-    let people: Vec<(String, Cell)> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.script.clone(), a.at)).collect();
+    // (" [#3]": the third of several who hold the script)
+    let (name, one) = match name.split_once(" [#") {
+        Some((name, id)) => (name, id.trim_end_matches(']').parse::<u16>().ok()),
+        None => (name, None),
+    };
+    let people: Vec<(String, Cell)> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible && one.is_none_or(|id| a.object.local_id == id)).map(|a| (a.object.script.clone(), a.at)).collect();
     let Some(there) = people.iter().find(|p| p.0.ends_with(name)).map(|p| p.1) else { return go_to_the_sign(app, name) };
     // (not where a trainer looks on: his battle would come before the talk)
     let watched: Vec<Cell> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible && a.object.trainer_type != 0 && a.at != there)
@@ -1763,7 +1778,7 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
         let (spec, about) = (format!("{list}#{id}"), recipe["about"].as_str().unwrap_or(""));
         // (the list's cells are the made world's own; FireRed's grid is asked only what the script changed)
         println!("PROOF RUN made {spec}"); // (the WALK lines below are this run's)
-        let on_made = tried(&spec, about, seen.get(id).map_or(&[], Vec::as_slice), made);
+        let mut on_made = tried(&spec, about, seen.get(id).map_or(&[], Vec::as_slice), made);
         let walked_made = WALKED.take();
         let stood_made = STOOD.take();
         let beside = firered.filter(|_| !matches!(on_made, End::NotJudged(_))).map(|g| {
@@ -1777,6 +1792,11 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
         let walked_firered = if beside.is_some() { WALKED.take() } else { Vec::new() };
         judge_walks(&name, &walked_made, &walked_firered, made, firered);
         let stood_firered = STOOD.take();
+        // (no door reaches our start and one reaches FireRed's: the made world's way is shut. Where FireRed's is shut too it is a gate
+        // both have, a quiz door or a card key's, and the scene is judged)
+        if shut_only_on_ours(&stood_made, &stood_firered) {
+            on_made = End::NotJudged(format!("start not reachable from any door or edge of its place, and FireRed's is: {about}"));
+        }
         // A row enters its trigger line at one cell; each other cell a player can step onto is entered too and held to the same.
         if let (Some(theirs), false) = (&beside, matches!(on_made, End::NotJudged(_))) {
             for (x, y) in state_maker::other_line_cells(&spec, about, &made.world, &made.intro) {
