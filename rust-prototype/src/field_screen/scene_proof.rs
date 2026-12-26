@@ -1098,6 +1098,15 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     if talk {
         go_to_the_person(&mut app, about);
     }
+    // (a hidden item underfoot: USE on the ITEMFINDER, standing on it, as the Bag's Use starts it; the rig runs the search's own system)
+    if about.contains(" (use the Itemfinder)") && quiet(&app) {
+        use super::super::itemfinder_scene::{drive, ItemfinderScene};
+        app.init_resource::<ItemfinderScene>().add_systems(Update, drive);
+        app.world_mut().resource_mut::<ItemfinderScene>().begin();
+        for _ in 0..4 {
+            run_frame(&mut app, false);
+        }
+    }
     let switch = if talk { None } else { set_at_the_switch(&mut app, about) };
     if let Some(way) = switch {
         (facing, line) = (way, true);
