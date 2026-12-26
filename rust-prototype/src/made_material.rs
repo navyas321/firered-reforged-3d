@@ -102,7 +102,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // y 3: a lit mesh. What it wears is its light tables, read by how its face stands to the sun (1 facing it, 0 turned away),
     // not a picture laid on it.
     var table = vec2<f32>(0.0);
-    if (p.added.y > 2.5) {
+    if (p.added.y > 2.5 && p.added.y < 3.5) {
         var sun = vec3<f32>(0.0, 1.0, 0.0);
         if (lights.n_directional_lights > 0u) {
             sun = lights.directional_lights[0].direction_to_light;
@@ -150,7 +150,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     // y: how the two colours meet the picture: 0 mixed by it, 1 the first times it, 2 that plus the second.
     var colour = mix(p.second.rgb, p.first.rgb, t.rgb);
-    if (p.added.y > 2.5) {
+    if (p.added.y > 3.5) {
+        // y 4: the ice combiner (`ice_colour`): third holds the rim's edges, its power and its share; the second picture is
+        // added by the second colour's alpha, and only the first picture's alpha counts.
+        let facing = abs(dot(normalize(in.world_normal), normalize(view.world_position - in.world_position.xyz)));
+        let step = clamp((facing - p.third.x) / (p.third.y - p.third.x), 0.0, 1.0);
+        let rim = pow(step * step * (3.0 - 2.0 * step), p.third.z) * p.third.w;
+        colour = mix(p.second.rgb * 0.75, p.first.rgb, one.rgb) + two.rgb * p.second.a + p.second.rgb * rim;
+        t.a = one.a;
+    } else if (p.added.y > 2.5) {
         colour = mix(p.second.rgb, p.first.rgb, table.x) * t.rgb + vec3<f32>(table.y);
         if (p.join.z > 0.5) {
             colour += vec3<f32>(textureSampleLevel(shine, shine_sampler, in.uv, 0.0).r);
@@ -513,6 +521,16 @@ impl Glowing {
         self.gloss = Vec4::new(by.gloss_power, 0., 0., if by.gloss.is_some() { 1. } else { 0. });
         self
     }
+}
+
+/// The ice combiner's colour: the two colours mixed by the first picture (the second at three quarters), the second picture
+/// added by the second colour's alpha, and the second colour added as a rim by how squarely the face is to the eye (`facing`):
+/// a smooth step from `ice[0]` to `ice[1]`, to the power `ice[2]`, times `ice[3]`.
+pub(super) fn ice_colour(first: Vec3, second: Vec4, one: Vec3, two: Vec3, facing: f32, ice: [f32; 4]) -> Vec3 {
+    let step = ((facing - ice[0]) / (ice[1] - ice[0])).clamp(0., 1.);
+    let rim = (step * step * (3. - 2. * step)).powf(ice[2]) * ice[3];
+    let under = second.truncate();
+    (under * 0.75) * (Vec3::ONE - one) + first * one + two * second.w + under * rim
 }
 
 /// Where a sphere map is read, by the normal and the eye's ray in the view's space (the shader's `sphere_at`).

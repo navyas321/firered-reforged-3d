@@ -258,6 +258,19 @@ def sphere(e, floats, unread):
     unread.discard('keyword spheremapenabled_tex%d_on' % slots[0])
 
 
+def ice(e, floats, unread):
+    """`_COMBINER_ICE01` on a mesh: the four figures of Let's Go's program for it (its twins carry it as text): the two
+    `_FresnelAlphaRef` numbers the rim steps between, its power and its share (the first key's x and y). A card, or keys
+    that change over the life, is held."""
+    from . import lg_particles
+    keys, edge = floats.get('_dissolve_keys') or [], floats.get('_fresnel')
+    if (combiner_of(floats) != 'ice01' or 'ice01' not in lg_particles.ON or e.get('draw') != 'mesh' or not keys or not edge
+            or len({tuple(k[:2]) for k in keys}) != 1):
+        return
+    e['ice'] = [_n(edge[0]), _n(edge[1]), _n(keys[0][0]), _n(keys[0][1])]
+    unread.discard('combiner ice01')
+
+
 def picture_second(tables):
     """Whether the second table is a picture of its own (no 256 wide ramp): how it is read is not decided, so the emitter is held."""
     return tables[1] is not None and tables[1]['image'].width != 256
@@ -634,6 +647,7 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     renderer_said(e, renderer or {})
     light_bd(e, material or {}, unread, second)
     sphere(e, material or {}, unread)
+    ice(e, material or {}, unread)
     if start.get('rotation3D') and e.get('draw') == 'mesh':      # Unity's own three, in its order (z, x, y): the player mirrors them
         three = [list(map(_n, _ends(start[k]))) if k in start else [0.0, 0.0] for k in ('startRotationX', 'startRotationY', 'startRotation')]
         if any(axis[0] for axis in three):      # (about z alone too: without it the mesh is turned about the upright)
@@ -822,7 +836,7 @@ def apart_of(bundles, material, tree, floats, k):
     laid its own times over the mesh; None where none is bound or counted."""
     from PIL import Image
     env = dict(tree['m_SavedProperties']['m_TexEnvs']).get('_Texture%d' % k)
-    if '_Texture%d' % k not in multiplied(floats) or not env or not env['m_Texture']['m_PathID']:
+    if '_Texture%d' % k not in multiplied(floats) and combiner_of(floats) != 'ice01' or not env or not env['m_Texture']['m_PathID']:
         return None
     texture = bundles.ref(material, env['m_Texture'])
     if not texture:
@@ -1058,7 +1072,7 @@ def read(data, shared=(), images=None, grids=None):
             if moved:
                 image = placed(image, scale, offset, wrap)
                 suffix += '-st%g,%g,%g,%g,%d%d' % (*scale, *offset, *wrap)
-            apart = sphere_apart(floats) if t.get('m_RenderMode') == 4 else None
+            apart = (1 if combiner_of(floats) == 'ice01' else sphere_apart(floats)) if t.get('m_RenderMode') == 4 else None
             held_apart = apart and apart_of(bundles, material, tree, floats, apart)
             if held_apart:
                 name, sheet, *joins = held_apart

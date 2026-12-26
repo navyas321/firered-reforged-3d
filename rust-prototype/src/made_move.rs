@@ -394,6 +394,9 @@ pub struct Emitter {
     /// Brilliant Diamond, a mesh: which of its pictures are placed by the sphere map (0: the first).
     #[serde(default)]
     pub sphere: Vec<u32>,
+    /// Brilliant Diamond, a mesh under the ice combiner: the rim's two edges, its power and its share (empty: none).
+    #[serde(default)]
+    pub ice: Vec<f32>,
     /// Brilliant Diamond: the picture is no colour but an offset map, and the particle bends what is behind it, this strongly
     /// across and down.
     pub bend: Option<[f32; 2]>,
