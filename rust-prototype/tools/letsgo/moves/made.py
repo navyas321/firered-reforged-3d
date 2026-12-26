@@ -1229,7 +1229,7 @@ def split(numbers, lets_go_has, diamond_has):
 
 # What the game's player does with a step (src/made_move.rs, src/made_play.rs), and what the battle's own stands in for.
 PLAYED = frozenset('camera_look_at camera_spot camera_pan camera_orbit particle_lens particle_length particle_to_point away model_turn_to model_follow model_speed camera_to camera_reset camera_pos camera_shake camera_twist particle particle_place particle_move particle_scale particle_turn '
-                   'particle_turn_to particle_follow particle_shake particle_stop particle_auto_turn particle_to_model particle_follow_model model model_place model_move model_scale model_shake model_turn '
+                   'particle_turn_to particle_spot particle_follow particle_shake particle_stop particle_auto_turn particle_to_model particle_follow_model model model_place model_move model_scale model_shake model_turn '
                    'model_visible screen_colour screen_colour_on fade_in fade_out visible visible_others visible_all turn scale tint move_to move_pos feedback feedback_on '
                    'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back turn_to cry float blur blur_on background model_light tint_particles shadow_visible glare stencil'.split())
 STOOD_IN = frozenset(('damage',))
@@ -1404,6 +1404,8 @@ def bare_models(models, out_dir, held, materials):
 def lacks(move, files, models, states=None, black=False, unshaded=False, glinting=False):
     """What the player would leave out of a read `move` with its particle `files` and made `models`; empty: the move is whole."""
     out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING and NOTHING_READ.get(u['code']) not in lg_particles.ON}
+    if 'particle_spot' not in lg_particles.ON and any(s['do'] == 'particle_spot' for s in move['steps']):
+        out.add('step particle_spot')
     attacks = any(s['do'] == 'attack_motion' for s in move['steps'])
     if black:
         out.add('a black part with no picture')

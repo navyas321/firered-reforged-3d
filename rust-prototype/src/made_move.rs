@@ -1237,7 +1237,7 @@ impl Made {
     pub fn blink_secs(&self, turn: u8) -> f32 {
         let (from, to) = self.span(turn);
         let hit = from + self.hit_secs(turn) * self.rate;
-        let on_target = |handle: u32| self.steps.iter().any(|p| p.what == "particle_place" && p.handle == handle && p.who == 1 && p.at <= hit);
+        let on_target = |handle: u32| self.steps.iter().any(|p| (p.what == "particle_place" && p.who == 1 || p.what == "particle_spot" && p.spot == 1) && p.handle == handle && p.at <= hit);
         let marks: Vec<(bool, f32)> = self
             .steps
             .iter()
@@ -1700,6 +1700,12 @@ impl Made {
                 Some("_move") if s.relative != 0 => Anchor { pos: now.unwrap_or(user.pos), yaw }.place(s.pos),
                 Some("_move") => field.place(s.pos),
                 // To a point told from a Pokemon (the ball light's far point, beside and behind it).
+                // A standing spot: the user's on the ground, the target's, or between them (facing as the user does).
+                Some("_spot") => {
+                    let beside = if s.spot == 2 { Anchor { pos: field.pos, yaw: user.yaw } } else { anchor(s.spot.min(1) as usize, 0) };
+                    yaw = beside.yaw;
+                    beside.place(s.pos)
+                }
                 Some("_to_point") => {
                     let beside = anchor(s.who.min(1), 0);
                     yaw = beside.yaw;
@@ -1763,7 +1769,7 @@ impl Made {
 
     /// Whether no Pokemon's point and no model places the particle handle of `s`.
     fn unplaced(&self, s: &Step) -> bool {
-        !self.steps.iter().any(|p| p.handle == s.handle && matches!(p.what.as_str(), "particle_place" | "particle_follow_model"))
+        !self.steps.iter().any(|p| p.handle == s.handle && matches!(p.what.as_str(), "particle_place" | "particle_spot" | "particle_follow_model"))
     }
 
     /// Whether the step's file says it is drawn on the screen: type 1, or 2 with nothing placing it.
@@ -1856,7 +1862,7 @@ impl Made {
 
     /// Whether nothing but a follow record says where the particle handle stands.
     fn only_follows(&self, handle: u32) -> bool {
-        !self.steps.iter().any(|p| p.handle == handle && matches!(p.what.as_str(), "particle_place" | "particle_move" | "particle_to_point" | "particle_to_model" | "particle_follow_model"))
+        !self.steps.iter().any(|p| p.handle == handle && matches!(p.what.as_str(), "particle_place" | "particle_spot" | "particle_move" | "particle_to_point" | "particle_to_model" | "particle_follow_model"))
     }
 
     /// A particle whose length is stretched to a Pokemon's point (`particle_length`): its card starts where its place is, lies
