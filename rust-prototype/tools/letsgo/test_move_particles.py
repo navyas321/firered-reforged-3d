@@ -1185,6 +1185,50 @@ def test_a_part_that_fades_with_the_view_angle_says_its_two_numbers():
     assert of(0, 1.0, 0.0) is None
 
 
+def test_a_primitive_colour_of_one_leaves_the_particles_colour_out_and_keeps_its_alpha():
+    """`_ColorPrimitiveChannel` 1 (`_COLORPRIMITIVECHANNEL_ONE`): white stands where the particle's colour stood (our reading)."""
+    e = {'colour': [[0.0, 0.8, 0.6, 0.4]], 'colour_2': [[0.0, 0.5, 0.5, 0.5]], 'own_colours': True,
+         'tint': [[0.0, 1.0, 0.5, 0.0]], 'tint_alpha': [[0.0, 0.25]], 'tint_low': [[0.0, 0.0, 0.0, 0.0]]}
+    unread = set()
+    bd_particles.primitive(e, {'_ColorPrimitiveChannel': 1.0}, unread)
+    assert unread == set()
+    assert e == {'colour': [[0.0, 0.8, 0.6, 0.4]], 'colour_2': [[0.0, 0.5, 0.5, 0.5]], 'tint_alpha': [[0.0, 0.25]]}
+
+
+def test_a_primitive_colour_is_said_unread_where_the_colour_is_the_particles_own():
+    """With no custom data the colour over life is the particle's colour: what stands in its place under ONE is not read."""
+    e, unread = {'colour': [[0.0, 0.8, 0.6, 0.4]]}, set()
+    bd_particles.primitive(e, {'_ColorPrimitiveChannel': 1.0}, unread)
+    assert unread == {'primitive colour'} and e == {'colour': [[0.0, 0.8, 0.6, 0.4]]}
+    unread = set()
+    bd_particles.primitive(e, {'_ColorPrimitiveChannel': 0.0, '_ColorPrimitiveExpression': 0.0}, unread)
+    assert unread == set()
+
+
+def test_the_reader_reads_a_primitive_colour_of_one():
+    both = custom(color0={'minMaxState': 0, 'maxColor': one_colour(0.8, 0.6, 0.4), 'maxGradient': white_gradient()})
+    e = bd_particles.emitter('made', system(CustomDataModule=both), {'_ColorTextureExpression': 2.0, '_ColorPrimitiveChannel': 1.0})
+    assert 'primitive colour' not in e.get('unread', ()) and 'own_colours' not in e
+
+
+def test_a_primitive_colour_that_is_added_is_added_to_both_colours():
+    """`_ColorPrimitiveExpression` 1 (`_COLORPRIMITIVEEXPRESSION_PLUS`): where the particle's colour is white, one is added to each."""
+    e, unread = {'colour': [[0.0, 1.0, 0.5, 0.0]], 'colour_2': [[0.0, 0.25, 0.5, 0.0]], 'combine': 'mix', 'own_colours': True}, set()
+    bd_particles.primitive(e, {'_ColorPrimitiveExpression': 1.0}, unread)
+    assert unread == set()
+    assert (e['colour'], e['colour_2']) == ([[0.0, 2.0, 1.5, 1.0]], [[0.0, 1.25, 1.5, 1.0]])
+
+
+def test_an_added_primitive_colour_takes_the_pictures_colour_away_and_holds_where_it_cannot_be_said():
+    e, unread = {'colour': [[0.0, 1.0, 1.0, 1.0]], 'combine': 'picture', 'own_colours': True}, set()
+    bd_particles.primitive(e, {'_ColorPrimitiveExpression': 1.0}, unread)
+    assert unread == set() and (e['colour'], e['combine']) == ([[0.0, 2.0, 2.0, 2.0]], 'colour')
+    for other in ({'combine': 'picture', 'bright': 0.5}, {'combine': 'add'}, {'combine': 'mix', 'tint': [[0.0, 1.0, 0.0, 0.0]]}):
+        e, unread = dict({'colour': [[0.0, 1.0, 1.0, 1.0]], 'own_colours': True}, **other), set()
+        bd_particles.primitive(e, {'_ColorPrimitiveExpression': 1.0}, unread)
+        assert unread == {'primitive colour'} and e['colour'] == [[0.0, 1.0, 1.0, 1.0]], other
+
+
 def test_a_scenes_emitter_says_its_speed_outward_and_how_much_of_it_is_chance():
     """BILL's scene: a speed out from the emitter's upright axis at 0x97c, and at 0x98c the share of its first speed, in
     hundredths, that a card may lose by chance. Both only where the scene's own reading asks."""
