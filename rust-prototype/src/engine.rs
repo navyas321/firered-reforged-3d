@@ -17692,6 +17692,31 @@ pub(crate) mod tests {
         }
     }
 
+    /// The show is told when the weather changes its kind, once: RAIN DANCE says rain, its fifth turn end says none.
+    /// (The kinds are Brilliant Diamond's numbers: 1 sun, 2 rain, 3 hail, 4 sandstorm.)
+    #[test]
+    fn a_change_of_the_weathers_kind_is_said_to_the_show_once() {
+        let (d, all) = data();
+        let mut b = Battle::new(&d, 3);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Bulbasaur", 20, &["MOVE_RAIN_DANCE"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+        b.chosen_move = [Some("MOVE_RAIN_DANCE".into()), Some("MOVE_GROWL".into()), None, None];
+        let said = |b: &mut Battle| -> Vec<u8> {
+            let out = b.events.iter().filter_map(|e| match e { crate::show::ShowEvent::WeatherChanged { kind } => Some(*kind), _ => None }).collect();
+            b.events.clear();
+            out
+        };
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(said(&mut b), vec![2]);
+        for _ in 0..4 {
+            end_of_turn(&mut b, &all).unwrap();
+            assert!(said(&mut b).is_empty());
+        }
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(said(&mut b), vec![0]);
+    }
+
     /// M3: what weather changes. In CalculateBaseDamage rain boosts WATER and halves FIRE, sun the reverse, and any
     /// weather but sun halves SOLAR BEAM (CLOUD NINE or AIR LOCK anywhere stops it all). THUNDER cannot miss in
     /// rain (no draw) and has 50 accuracy in sun; SAND VEIL takes a fifth off accuracy in a sandstorm. Nothing
