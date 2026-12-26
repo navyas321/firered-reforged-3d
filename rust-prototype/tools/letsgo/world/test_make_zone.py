@@ -5587,6 +5587,16 @@ def test_a_donor_with_no_ladder_of_the_kind_wanted_leaves_it_to_the_cave_that_ho
     assert asked == [('t004d0103', True), ('r010d0101', True), ('t004d0103', False), ('r023d0101', False)]
 
 
+def test_a_hung_thing_does_not_go_over_a_picture_that_is_on_the_wall_itself():
+    """Saffron's house: the town map hung over Let's Go's painting, which lies flat on the wall face behind the row the furniture stands in."""
+    cells = ['##########', '##########', '..........']
+    painting = [[(6.0, 1.6, 1.52), (6.9, 1.6, 1.52), (6.9, 2.3, 1.52)]]
+    got, _ = make_zone.hung_place(painting, cells, 6, 2, 1.2)
+    assert got != 6
+    low = [[(6.0, 1.0, 1.52), (6.9, 1.0, 1.52), (6.9, 1.65, 1.52)]]      # a sill on the wall lifts nothing: it is no furniture
+    assert make_zone.hung_place(low, cells, 6, 2, 1.2) == (6, 1.2)
+
+
 def test_the_tower_floors_statues_are_let_s_go_s_own():
     """The six on each floor were our square pillar: three plain boxes on each other where Let's Go has a statue of its own."""
     with open(os.path.join(os.path.dirname(__file__), 'dress.json'), encoding='utf-8') as f:

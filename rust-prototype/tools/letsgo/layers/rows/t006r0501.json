@@ -1,1 +1,4 @@
-{"zone": "t006r0501", "firered": "vermilion_house3", "rows": []}
+{"zone": "t006r0501", "firered": "vermilion_house3", "rows": [
+ {"event": "npc:3", "cell": [7, 4], "why": "the letter lies on the table, as FireRed has it: on the floor it took the one cell the town map is read from"},
+ {"event": "sign:6,4", "cell": [7, 4], "why": "the letter is read where it lies"}
+ ]}
