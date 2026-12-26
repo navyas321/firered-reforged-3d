@@ -3047,6 +3047,28 @@ mod follower_dusk_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_healing_balls_colour_is_its_rimmed_picture_mixed_by_its_glow_over_one() {
+        let got = super::ball_glow([0.2; 3], 1.0, [0.5, 0.4, 0.4], [0.2, 1.0, 2.0], 0.4, 1.1, [0.6, 0.5, 0.5], 1.0);
+        assert!(got.iter().zip([1.37, 1.16, 1.16]).all(|(a, b)| (a - b).abs() < 1e-4), "{got:?}");
+    }
+
+    #[test]
+    fn the_screens_streak_is_laid_by_the_second_set_and_moves_with_the_eye() {
+        let got = super::streak_uv([0.4, 0.3], [0.0, 0.0, 1.0], [0.2, 0.0, 0.98], 1.0, 1.0);
+        assert!((got[0] - 1.2).abs() < 1e-4 && (got[1] - 0.72).abs() < 1e-4, "{got:?}");
+    }
+
+    #[test]
+    fn only_a_material_that_says_a_ball_or_a_pane_is_drawn_by_their_laws() {
+        let lg = |text: &str| serde_json::from_str::<serde_json::Value>(text).expect("made-up words");
+        assert_eq!(super::own_law(&lg(r#"{"ball":[1.3,1.0,0.4,0.0]}"#)), bevy::prelude::Vec4::new(1.3, 0.0, 0.0, 1.0));
+        assert_eq!(super::own_law(&lg(r#"{"pane":[0.7,1.2]}"#)), bevy::prelude::Vec4::new(0.0, 0.7, 1.2, 2.0));
+        assert_eq!(super::own_law(&lg("{}")), bevy::prelude::Vec4::ZERO);
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(shader.contains("fn machine_own(") && shader.contains("lg.own_law.w < 0.5"), "drawn by their own law and by nothing on top");
+    }
+
     use super::{CharShading, fire_mix, is_eye_material, keeps_painted_darks, tree_bits, uses_ramp, KIND_CHAR, KIND_TREE};
 
     #[test]
