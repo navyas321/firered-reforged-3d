@@ -1023,6 +1023,9 @@ def model_of(shapes, wear, donor):
         for q in quads:
             u, v = [q[1][i] - q[0][i] for i in range(3)], [q[2][i] - q[0][i] for i in range(3)]
             normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+            if not any(normal):      # the first three corners in one line: the quad's two diagonals say where it looks
+                u, v = [q[2][i] - q[0][i] for i in range(3)], [q[3][i] - q[1][i] for i in range(3)]
+                normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
             length = math.sqrt(sum(n * n for n in normal)) or 1.0
             flat = max(p[1] for p in q) - min(p[1] for p in q) < EDGE
             along = 0 if abs(normal[2]) >= abs(normal[0]) else 2      # the picture runs along the side the face looks to
