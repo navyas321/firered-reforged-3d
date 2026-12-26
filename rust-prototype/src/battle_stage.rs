@@ -2360,7 +2360,7 @@ pub(super) fn camera(
         arrives.then(|| shown("legend", 1, &|c| (time.elapsed_secs() - state.started) * c.fps)).flatten()
             .map(|p| battle_waiting::holds_head(p, (layout.battler(1) - STAGE).to_array(), heights.get(1).copied().unwrap_or(1.)))
     }).flatten();
-    let clip = own.or(clip);
+    let clip = own.or(clip).map(|p| if battle_strip::in_world() { p } else { battle_waiting::off_the_floor(p, 8.) });
     if let Some(p) = clip {
         eye = STAGE + Vec3::from(p.eye);
         look = eye + Vec3::from(p.forward) * 8.;
