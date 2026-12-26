@@ -112,8 +112,8 @@ def built(kind, blocks, textures, materials, cut=(), colours=None):
             cap = kind == 'dress_wall' and normal[1] and not colours
             for corner, (p, q) in zip(corners, ((0, 0), (1, 0), (1, 1), (0, 1))):
                 uv = (u0 + (u1 - u0) * p, v0 + (v1 - v0) * q)
-                if cap:      # a wall's top is its picture's top edge, along the run: the whole face laid flat showed stripe and skirting
-                    uv = (u0 + (u1 - u0) * q, v1 - (v1 - v0) * CAP * (1 - p))
+                if cap:      # a wall's top is its picture's crown, along the run: the whole face laid flat showed stripe and skirting
+                    uv = (u0 + (u1 - u0) * q, v0 + (v1 - v0) * CAP * p)
                 data += struct.pack('<8f', *[c * UNITS for c in corner], *normal, *uv)
                 if colours:
                     data += struct.pack('<4B', *colours[0 if normal[1] else 1])
