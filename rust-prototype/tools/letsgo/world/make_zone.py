@@ -3633,6 +3633,32 @@ def ground_wear(romfs, world, work, entry, table):
     return out
 
 
+def plain_patch(picture, side):
+    """(u, v) of the corner of the plainest square of `picture`, `side` of it wide: where its colours vary least."""
+    a = np.asarray(picture.convert('RGB'), dtype=float)
+    high, wide = a.shape[:2]
+    across, down, step = max(1, round(wide * side)), max(1, round(high * side)), max(1, wide // 32)
+    _, v, u = min((a[y:y + down, x:x + across].std(axis=(0, 1)).sum(), y, x)
+                  for y in range(0, high - down + 1, step) for x in range(0, wide - across + 1, step))
+    return u / wide, v / high
+
+
+def counter_patch(worn):
+    """(u, v, side) of the part of a counter's picture its made top wears, or None where its picture cannot be read. Let's Go paints the
+    shadows of what stood on its own counter into that picture; ours stands bare."""
+    if not worn:
+        return None
+    (_, settings, pictures), number, repeat = worn
+    maps = [m for m in settings[number].get('maps', ()) if m.get('picture')]
+    name = next((m['picture'] for m in maps if m['slot'] == 'Col0Tex'), maps[0]['picture'] if maps else None)
+    path = name and os.path.join(pictures.texdir, name + '.png')
+    if not (path and os.path.isfile(path)):
+        return None
+    side = min(repeat, 0.25)
+    with Image.open(path) as picture:
+        return (*plain_patch(picture, side), side)
+
+
 def room_wear(romfs, world, work, asked):
     """(donor, material, repeat) of the donor room's wall, or None."""
     source = edge_source(romfs, world, work, asked)
@@ -3776,7 +3802,8 @@ def room_walls(world, zone, dress, cells, stood=(), counters=()):
     with open(DRESS, encoding='utf-8') as f:
         pitch = json.load(f)['room_pitch']
     quads = {}
-    for quad in made_rooms.walls(rows, height, pitch, repeat, stood, shown=stood_of(world, zone.get('zone')), counters=counters):
+    for quad in made_rooms.walls(rows, height, pitch, repeat, stood, shown=stood_of(world, zone.get('zone')), counters=counters,
+                                 patch=counter_patch(dress.get('room_counter'))):
         quads.setdefault(quad[1], []).append(quad)
     out, files = [], set()
 
@@ -5268,6 +5295,19 @@ class Maker:
                     under_crowns.clear_layers(world, name, zone, placed_, own=bool(key))
                 shown, theirs = shown_pieces(zone, world, pieces)
                 shown, used = by_our_rule(shown) + ice_rows, used | theirs
+                path = os.path.join(world, 'layers', name + '.json')
+                if zone.get('cells') and os.path.isfile(path):      # a thing on a shut cell stands on a placed piece as on the model's part
+                    with open(path, encoding='utf-8') as f:
+                        said = json.load(f)
+                    layers = [said] + said.get('also', [])
+                    named = {tuple(c) for layer in layers for ident, c in layer.get('cells', {}).items() if ident.startswith('npc:')}
+                    blocked = {tuple(b['cell']) for layer in layers for b in layer.get('blocked', [])}
+                    grid = [''.join('#' if (x, z) in blocked else c for x, c in enumerate(row)) for z, row in enumerate(zone['cells'])]
+                    if any(grid[z][x] == '#' for x, z in named if 0 <= z < len(grid) and 0 <= x < len(grid[z])):
+                        glb = os.path.join(world, 'models', name + '.glb')
+                        stood_parts = unseen.parts(glb) if key and os.path.isfile(glb) else []
+                        stood_parts += [(m, unseen.stood(t, p)) for p in placed_ for m, t in unseen.parts(os.path.join(world, p['model']))]
+                        tops = stand.raised(tops, stood_parts, named, grid, zone.get('heights'))
                 if placed_ or tops or sea or solid or water or shown:
                     write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}), **({'sea': sea} if sea else {}),
                                                                                         **({'solid': solid} if solid else {}), **({'water': water} if water else {}),

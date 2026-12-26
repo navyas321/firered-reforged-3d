@@ -87,3 +87,11 @@ def test_no_place_of_the_table_is_cut_off_from_it():
     cut = [name for name, zones in table.zones_of.items()
            if ways(maps[name]) and not any(w in table.zone_of for w in ways(maps[name])) and not any(table.files[z].get("from") for z in zones)]
     assert cut == []
+
+
+def test_the_pieces_one_walked_through_are_shut():
+    """The Museum's case (but the cell the journal is read from), Cinnabar Lab's counter, the deck's piece, the Gym's greenery, the Mansion's shelf."""
+    shut = lambda z: {tuple(c) for r in alias.read().files[z]["rows"] if "block" in r for c in r["block"]}
+    assert {(20, 4), (20, 5), (21, 5)} <= shut("t003r0101") and (21, 4) not in shut("t003r0101")
+    assert {(12, 12), (13, 12), (12, 15)} <= shut("t009r0101") and (13, 4) in shut("t006r0306")
+    assert {(39, 13), (6, 17), (39, 20), (12, 22), (19, 27), (19, 28)} <= shut("t007gym01") and (6, 4) in shut("t009r0203")

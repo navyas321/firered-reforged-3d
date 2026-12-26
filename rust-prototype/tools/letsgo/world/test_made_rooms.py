@@ -258,3 +258,13 @@ def test_a_counter_that_ends_at_the_room_s_south_edge_is_closed_there():
     quads = made_rooms.walls(room, 2.0, 26.0, counters={(2, 1), (2, 2)})
     end = [corners for cell, kind, corners, way in quads if cell == (2, 2) and way == (0, 0, 1)]
     assert len(end) == 1 and {y for (_, y, _), _ in end[0]} == {0.0, made_rooms.COUNTER}
+
+
+def test_a_counter_s_top_wears_one_plain_patch_of_its_picture():
+    cells = ['#####', '#...#', '#.#.#', '#...#']
+    tops = [q for q in made_rooms.walls(cells, 2.0, 26.0, 0.4, counters=[(2, 2)], patch=(0.1, 0.5, 0.25)) if q[1] == 'counter' and q[3] == (0, 1, 0)]
+    assert tops
+    for _, _, corners, _ in tops:
+        assert {(round(u, 3), round(v, 3)) for _, (u, v) in corners} == {(0.1, 0.5), (0.35, 0.5), (0.35, 0.75), (0.1, 0.75)}
+    plain = [q for q in made_rooms.walls(cells, 2.0, 26.0, 0.4, counters=[(2, 2)]) if q[1] == 'counter' and q[3] == (0, 1, 0)]
+    assert any(max(u for _, (u, _) in c) > 1 for _, _, c, _ in plain)      # with no patch said, laid as before
