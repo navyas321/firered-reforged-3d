@@ -72,6 +72,15 @@ def named(world):
     return out
 
 
+# Effects a scene plays, which no zone places. The S.S. Anne's funnel smoke is her leaving demo's own (ev0440).
+SCENES = {'ev0440_ShipSmoke': 'bin/demo/res/effect/ev0440_ship/particle/ev0440_ShipSmoke.ptcl'}
+
+
+def all_effects(world):
+    """{effect name: its particle file} of everything effects.json is made with: the zones' effects and the scenes'."""
+    return {**named(world), **SCENES}
+
+
 def shapes_elsewhere(particles, data, r, out_dir):
     """`of_slot` for the second picture."""
     return of_slot(particles, data, r, out_dir, 1)
@@ -317,7 +326,7 @@ def effect_of(name, records, read):
 
 def make(romfs, world, log=print):
     """world/effects.json: {"effects": {name: {"emitters": the made moves' form of a particle file (moves/FORM.md, "Particle files"),
-    each with its set's name}}, "not_made": [names]}, for every effect a zone places; their pictures under world/effects, which an
+    each with its set's name}}, "not_made": [names]}, for every effect a zone places or a scene plays (SCENES); their pictures under world/effects, which an
     emitter's `picture.file` is said from."""
     import lg_particle
     import import_letsgo_effects      # the reader and the maker's steps the moves' effects use: need the tool folder on the path
@@ -326,7 +335,7 @@ def make(romfs, world, log=print):
     folder = os.path.join(out_dir, 'pictures')
     effects, seen, saved, not_made = {}, {}, {}, []
     add_falls(world)
-    for name, file in sorted(named(world).items()):
+    for name, file in sorted(all_effects(world).items()):
         path = os.path.join(romfs, *file.split('/'))
         if not os.path.isfile(path):
             log('world: the effect %s: no file %s, not made' % (name, file))

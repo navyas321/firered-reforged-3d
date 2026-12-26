@@ -140,7 +140,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 #ifdef VERTEX_COLORS
     colour *= in.color.rgb;
 #endif
-    let stood = max(colour.r, max(colour.g, colour.b));
     // z: the numbers are screen values: made linear light once put together.
     if (p.added.z > 0.5) {
         colour = pow(max(colour, vec3<f32>(0.0)), vec3<f32>(2.2));
@@ -183,13 +182,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         alpha = alpha * left;
         fade = fade * left;
     }
-    // What was cut off a world mist card's colour goes into its cover, so that the veil is as thick as its file is bright.
-    var more = 1.0;
-    if (p.soft.x > 0.0 && p.soft.y > 0.5 && (p.added.x < 0.5 || p.added.x > 2.5)) {
-        let was = alpha;
-        alpha = min(alpha * max(stood, 1.0), 1.0);
-        more = alpha / max(was, 0.000001);
-    }
     // 6: nothing, drawn with `floors`: what is behind is left as it is, and nothing of it below zero (a part takes it away first).
     if (p.added.x > 5.5) {
         return vec4<f32>(0.0);
@@ -204,7 +196,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(colour * alpha, alpha);
     }
     if (p.added.x > 2.5) {
-        return vec4<f32>(colour * p.first.a * fade * more, alpha);
+        return vec4<f32>(colour * p.first.a * fade, alpha);
     }
     if (p.added.x > 1.5) {
         return vec4<f32>(colour, 1.0);
@@ -271,13 +263,6 @@ mod turn_tests {
         }
         assert_eq!(super::turned([0.3, 0.7], 0.), [0.3, 0.7]);
     }
-}
-
-/// What `world_cut` takes off a world mist card's colour goes into its cover: cover times the largest channel as the colour
-/// stood, at most 1.
-#[cfg(test)]
-pub(super) fn world_cover(cover: f32, colour: [f32; 3], soft: f32, world: f32, laid: f32) -> f32 {
-    if soft > 0. && world > 0.5 && !(0.5..=2.5).contains(&laid) { (cover * colour.into_iter().fold(1., f32::max)).min(1.) } else { cover }
 }
 
 /// How much of a soft particle is left with the solid scene `behind` cells behind it along the eye's line, `distance` its own.
@@ -877,16 +862,11 @@ mod tests {
     }
 
     #[test]
-    fn a_world_mist_card_covers_as_much_more_as_its_colour_was_cut() {
-        let mist = [0.75, 1.02, 2.0];
-        assert_eq!(world_cover(0.1, mist, 1., 1., 0.), 0.2, "a soft card of the world, laid over");
-        assert_eq!(world_cover(0.1, mist, 1., 1., 3.), 0.2);
-        assert_eq!(world_cover(0.7, mist, 1., 1., 0.), 1.0, "at most whole");
-        assert_eq!(world_cover(0.4, [0.5, 0.5, 0.5], 1., 1., 0.), 0.4, "nothing was cut: nothing thinner");
-        assert_eq!(world_cover(0.1, mist, 1., 0., 0.), 0.1, "a move's soft card");
-        assert_eq!(world_cover(0.1, mist, 0., 1., 0.), 0.1, "a card that does not thin");
-        assert_eq!(world_cover(0.1, mist, 1., 1., 1.), 0.1, "an added card");
-        assert!(WGSL.contains("let stood = max(colour.r, max(colour.g, colour.b));") && WGSL.contains("alpha = min(alpha * max(stood, 1.0), 1.0);"));
+    fn a_world_mist_card_covers_what_its_file_gives_and_no_more() {
+        // the cover is the pictures' and the keys' of the file; no gain of ours for the colour cut at white
+        let soft = &WGSL[WGSL.find("if (p.soft.x > 0.0)").expect("the soft card's fade")..];
+        assert!(!soft.contains("stood") && !soft.contains("fade * more"), "no gain on the cover of a card that thins");
+        assert!(WGSL.contains("colour = min(colour, vec3<f32>(1.0));"), "the colour is still cut at white");
     }
 
     #[test]
