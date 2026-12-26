@@ -3104,6 +3104,12 @@ mod tests {
     }
 
     #[test]
+    fn the_streaks_way_up_is_the_materials_own_word() {
+        let lg = |text: &str| serde_json::from_str::<serde_json::Value>(text).expect("made-up words");
+        assert_eq!(super::own_law(&lg(r#"{"pane":[0.7,1.2],"streak_from_top":1}"#)), bevy::prelude::Vec4::new(1.0, 0.7, 1.2, 2.0));
+    }
+
+    #[test]
     fn only_a_material_that_says_a_ball_or_a_pane_is_drawn_by_their_laws() {
         let lg = |text: &str| serde_json::from_str::<serde_json::Value>(text).expect("made-up words");
         assert_eq!(super::own_law(&lg(r#"{"ball":[1.3,1.0,0.4,0.0]}"#)), bevy::prelude::Vec4::new(1.3, 0.0, 0.0, 1.0));

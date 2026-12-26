@@ -5685,3 +5685,19 @@ def test_the_healing_machines_ball_and_pane_hand_the_game_their_own_figures_uncu
         assert lg['tex'][5] >= 0 and lg['tex'][5] != base
     if name == 'disp_sha':      # the streak and its mask
         assert lg['tex'][1] >= 0 and lg['tex'][5] >= 0 and len({lg['tex'][1], lg['tex'][5], base}) == 3
+
+
+@pytest.mark.parametrize('switch', [True, False])
+def test_reading_the_panes_streak_from_the_top_is_said_by_a_switch_of_its_own(tmp_path, monkeypatch, switch):
+    """Which way up the streak's picture is read is our own reading, not the file's: the maker says it, and one switch takes it back."""
+    monkeypatch.setattr(make_zone, 'STREAK_FROM_TOP', switch, raising=False)
+    shader = 'FieldObjectShader_Emission'
+    slots = ['HighlightMap', 'Reflection_tex', 'Texture01']
+    data = b''.join(struct.pack('<3f4B2f', x, y, 0.0, 204, 255, 253, 255, 0.25, 0.75) for x, y in ((100, 100), (200, 100), (100, 200)))
+    mesh = dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=[dict(type=0, fmt=0, count=3), dict(type=7, fmt=3, count=4), dict(type=3, fmt=0, count=2)], data=data)
+    model = dict(textures=[s.lower() for s in slots], materials=[dict(name='disp_sha', shader=shader, maps=[(s, i) for i, s in enumerate(slots)], switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh])
+    settings = [dict(name='disp_sha', shader=shader, switches={}, values={}, colors={}, render={}, maps=[dict(slot=s, picture=s.lower(), sampler={}) for s in slots])]
+    tex = folder(tmp_path / 'tex', **{s.lower(): (10 + 20 * i, 240, 239, 255) for i, s in enumerate(slots)})
+    j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    assert j['materials'][0]['extras']['lg'].get('streak_from_top') == (1 if switch else None)
