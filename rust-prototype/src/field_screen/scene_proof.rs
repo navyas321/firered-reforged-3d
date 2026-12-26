@@ -654,10 +654,15 @@ fn ways_in(map: &firered_native_prototype::Map, to: Cell, stand: &std::collectio
 /// What a move of the party takes out of the way.
 const GIVES_WAY: [&str; 3] = ["CUT_TREE", "ROCK_SMASH_ROCK", "PUSHABLE_BOULDER"];
 
-/// Whether one of the map's people stays in a walk's way: one who does not wander, unless he is taken up on the way (a thing on the
-/// floor, and the foe that looks like one, both cleared by the press that meets them).
+/// Whether one of the map's people stays in a walk's way: one who does not wander, unless he is taken out on the way (a thing on the
+/// floor and the foe that looks like one, by the press that meets them; a tree or a rock by a move, which `ways_in` asks for `bare`).
 fn stands_in_the_way(graphics: &str, movement: u8) -> bool {
-    (0x07..=0x0a).contains(&movement) && !graphics.ends_with("ITEM_BALL")
+    (0x07..=0x0a).contains(&movement) && !taken_out(graphics)
+}
+
+/// What the player takes out of his way, each with a press.
+fn taken_out(graphics: &str) -> bool {
+    graphics.ends_with("ITEM_BALL") || GIVES_WAY.iter().any(|g| graphics.ends_with(g))
 }
 
 /// Ways there are, and none of them reaches.
@@ -667,7 +672,8 @@ fn shut(reached: &Reached) -> bool {
 
 #[test]
 fn a_ball_on_the_way_is_taken_up_and_a_thing_is_pressed_from_the_side_a_door_reaches() {
-    assert!(stands_in_the_way("OBJ_EVENT_GFX_CUT_TREE", 0x08) && !stands_in_the_way("OBJ_EVENT_GFX_ITEM_BALL", 0x08));
+    assert!(stands_in_the_way("OBJ_EVENT_GFX_ROCKET_M", 0x08) && !stands_in_the_way("OBJ_EVENT_GFX_ITEM_BALL", 0x08));
+    assert!(!stands_in_the_way("OBJ_EVENT_GFX_CUT_TREE", 0x08), "a tree is for `bare`");
     assert!(!stands_in_the_way("OBJ_EVENT_GFX_ROCKET_M", 0x02), "one who wanders walks out of the way");
     // A ball at 2,1 under a room that the door at 4,0 reaches; the pocket south of the ball is shut off.
     let mut map = firered_native_prototype::Map::empty("room", [".....", "##.##", "##.##"].iter().map(|s| s.to_string()).collect(), Cell(0, 0));
@@ -1233,7 +1239,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 .find_map(|w| doors.get(w.as_str())?.iter().find_map(|&d| way_in(map, d, came.1, &stand, &acts)).map(|p| (w.clone(), p)));
             // (the keys meet a gate the scene's own state has shut: such a walk is not pressed)
             let open_now = |c: &Cell| (shut_map.terrain_walkable(*c) || firered_native_prototype::surfable_behavior(shut_map.behavior(*c)))
-                && !field.actors.actors.iter().any(|a| a.present && a.visible && a.at == *c && a.object.graphics.ends_with("ITEM_BALL"));
+                && !field.actors.actors.iter().any(|a| a.present && a.visible && a.at == *c && taken_out(&a.object.graphics));
             if let Some((from, path)) = path.filter(|p| p.1.len() > 1 && p.1[1..].iter().all(open_now)) {
                 if let Some(at) = self::stand(spec, on).ok().and_then(|(mut other, _)| pressed_in(&mut other, &came.0, &path)) {
                     println!("PROOF WALK OFF {spec} | to be read: the keys pressed from {from} stop at {},{} before the start", at.0, at.1);
