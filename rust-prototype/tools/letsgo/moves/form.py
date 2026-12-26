@@ -39,7 +39,7 @@ def shaken(at=0):
 
 
 def placed():
-    return [who(0), ('node', 'i', 1, 'node'), ('pos', '3', 2, 'pos'), ('rate', 'i', 5, 'rate'), ease(6)]
+    return [who(0), ('node', 'i', 1, 'node'), ('pos', '3', 2, 'pos'), ('rate', 'i', 5, 'rate'), ease(6), ('by_size', 'i', 7, None)]
 
 
 KINDS = [
@@ -67,9 +67,16 @@ KINDS = [
     K('gauge', 0x7c, 'GaugeDisp', [who(), ('visible', 'i', 1, 'visible')]),
     K('gauges', 0x7d, 'GaugeDispAll', [('visible', 'i', 0, 'visible')], True),
     K('damage', 0x7e, 'GaugeDamage', [who()]),
+    # The trainer of the side that is not the user's (Brilliant Diamond's alone).
+    K('trainers_other', None, 'TrainerDispOther', [('visible', 'i', None, 'isDisp')]),
+    # One trainer by its number, then seen or not (Let's Go's, a reading: its twin TrainerDisp holds the same words).
+    K('trainer_seen', 0xa6, None, [('trainer', 'i', 0, 'trainer'), ('visible', 'i', 1, 'isDisp')], True),
+    # The scene's distance fog, out of sight or as the scene has it again (the second camera's word is kept, not acted on).
+    K('field_fog', None, 'EffFogFlg', [('visible', 'i', None, 'visible'), ('reset', 'i', None, 'isReset'), ('sub_camera', 'i', None, 'subCamera')]),
     K('trainers', 0xa7, 'TrainerDispAll', [('visible', 'i', 0, 'isDisp')], True),
     K('camera_to', 0x24, 'CameraMoveRelativePoke', [who(0, 'poke'), ('node', 'i', 1, 'node'), ('pos', '3', 2, 'pos'), ('look', '3', 5, 'trg'),
-                                                   ('fov', 'f', 8, 'fov'), ('rate', 'i', 9, 'rate'), ease(14)], True),
+                                                   ('fov', 'f', 8, 'fov'), ('rate', 'i', 9, 'rate'), ease(14),
+                                                   ('by_size', 'i', 11, None)], True),
     K('camera_pos', 0x23, 'CameraMovePosition', [('pos', '3', 0, 'pos'), ('look', '3', 3, 'trg'), ('fov', 'f', 6, 'fov'), ease(7),
                                                 ('relative', 'i', 8, 'relative')], True),
     K('camera_reset', 0x26, 'CameraReset', [ease(0)], True),
@@ -105,12 +112,16 @@ KINDS = [
                                                        ('pos', '3', 3, 'pos'), ('rate', 'i', 6, 'rate')], True),
     # Brilliant Diamond's lens command (a reading): the particle of its group stands before the camera (FORM.md).
     K('stencil', None, 'EffStencilBufferEnable', [('on', 'i', None, None)]),      # screen cards behind the Pokemon while on
+    K('particle_spot', None, 'ParticleMoveSpecialPos', [('spot', 'i', None, 'pos'), ('pos', '3', None, 'ofs'), ease(None)]),
+    # A clip by its slot in the model's own animation player (5 ba20_buturi01, 8 ba21_tokusyu01).
+    K('clip_slot', None, 'DprPokemonMotionIndex', [who(), ('index', 'i', None, 'index'), ('clip_start', 'f', None, 'startTime'),
+                                                   ('clip_frames', 'f', None, 'duration')]),
     K('particle_lens', None, 'ParticlCameraAutoRotate', [('length', 'f', None, 'length'), ('ofs', '3', None, 'ofs')]),
     K('particle_to_point', None, 'MadeParticleToPoint', [('point', '3', None, 'point'), ('waist', 'i', None, 'waist'),
                                                          ('frames', 'i', None, 'frames')]),
     # A reading for Let's Go: its 0x47 stands where Brilliant Diamond's same move has this (ABSORB, FLASH: the same moment).
     K('particle_auto_turn', 0x47, 'ParticleSetAutoRotate', [('on', 'i', 0, 'isEnable')], True),
-    K('particle_follow', 0x45, 'ParticleFollowPoke', [('on', 'i', 0, 'isEnable'), ('node', 'i', 2, 'node'), ('offset', '3', 3, 'posOfs')], True),
+    K('particle_follow', 0x45, 'ParticleFollowPoke', [('on', 'i', 0, 'isEnable'), ('whom', 'i', 1, None), ('node', 'i', 2, 'node'), ('offset', '3', 3, 'posOfs')], True),
     K('particle_shake', 0x4b, 'ParticleSpMoveShake', shaken()),
     K('particle_to_model', 0x3c, 'DprParticleMoveRelativeModel', [('model', 'i', 0, 'grpNo')], True),
     K('particle_follow_model', 0x44, 'DprParticleFollowModel', [('model', 'i', 0, 'grpNo'), ('on_pos', 'i', 9, 'isPos'), ('on_turn', 'i', 10, 'isRot'),
@@ -122,6 +133,11 @@ KINDS = [
     K('model_place', 0x51, 'ModelMoveRelativePoke', placed(), True),
     K('model_move', 0x50, 'ModelMovePosition', moved('pos')),
     K('model_scale', 0x54, 'ModelScale', scaled()),
+    # A model at a standing spot, as a particle set is put at one (`particle_spot`).
+    # The end of a model made in one frame: it stands until here.
+    K('model_delete', None, 'ModelDelete', []),
+    K('model_spot', None, 'ModelMoveSpecialPos', [('spot', 'i', None, 'pos'), ('pos', '3', None, 'ofs'), ease(None)]),
+    K('model_shake', 0x6e, 'ModelSpMoveShake', shaken()),
     K('model_turn', 0x55, 'ModelRotate', turned()),
     # The twin of 0x40 by place and length, with the very values of Brilliant Diamond's command in the same moves: the model turns to
     # face that Pokemon's point; `degrees` added to the turn (a reading), `vertical`: it tips up or down to it too.
@@ -145,11 +161,15 @@ KINDS = [
                                                 ('hue', 'Hue'))] + [('way', 'i', None, 'move')]),
     # The picture smeared out from a point: how strongly, over how many takes (`move` of it is not known).
     # Every particle of the move multiplied by a colour (Brilliant Diamond's alone).
+    # One particle set multiplied by a colour (that it multiplies, as the move's whole-screen command does, is a reading).
+    K('particle_colour', None, 'ParticleColorChange', [('colour', '3', None, 'col'), ('alpha', 'f', None, 'alpha'), ('reset', 'i', None, 'reset')]),
     K('tint_particles', None, 'DprParticleMultiplyColorSet', [('colour', '3', None, 'col'), ('alpha', 'f', None, 'alpha'), ('reset', 'i', None, 'reset')]),
     K('blur_on', None, 'PostEffectRadialBlurFlg', [('visible', 'i', None, 'isEnable')]),
     K('blur', None, 'PostEffectRadialBlurSet', [('pos', '3', None, 'center'), ('weight', 'f', None, 'intensity'), ('samples', 'i', None, 'numSamples')]),
     # The screen's glow (bloom): its strength and threshold from that step; `reset`: back to the game's own. Let's Go's words hold the very
     # values of Brilliant Diamond's command in the same moves (reset, luminance, threshold; its fourth, an ease, is always nothing here).
+    # Brilliant Diamond's weather sequences (et000 to et004): the weather that stands from here (1 sun, 2 rain, 3 hail, 4 sand; 0 none).
+    K('weather', None, 'SpecialChangeWeather', [('weather', 'i', None, 'type')]),
     K('glare', 0x8c, 'EffGlareControl', [('reset', 'i', 0, 'reset'), ('luminance', 'f', 1, 'luminance'), ('threshold', 'f', 2, 'threshold')]),
 ]
 BY_OP = {k.op: k for k in KINDS}

@@ -75,6 +75,10 @@ pub struct Row {
     /// A thing drawn as a flat picture lying on what its cell holds (0.10.5, BL-3184), by the picture's name: the TOWN MAP's `map`.
     #[serde(default)]
     pub flat: Option<String>,
+    /// A cut gem the game builds itself, in this colour (red, green, blue): the RUBY and the SAPPHIRE, of which Let's Go and
+    /// Brilliant Diamond have no model.
+    #[serde(default)]
+    pub gem: Option<[u8; 3]>,
     /// The kind of furniture of a built room that already is this thing (`town map`): where such a piece covers the thing's
     /// cell or a cell beside it, the thing is not drawn at all.
     #[serde(default)]
@@ -151,6 +155,8 @@ pub enum Drawn {
     WithPlace,
     /// A flat picture of this name lying where the thing is (a TOWN MAP: `map`).
     Flat(&'static str),
+    /// A cut gem of this colour, built by the game (the RUBY, the SAPPHIRE).
+    Gem([u8; 3]),
     /// Through a variable a script sets at play time (PM-8), this variable's id.
     Variable(u16),
     /// No row: the stand-in (PM-1).
@@ -170,7 +176,7 @@ pub fn parse(text: &str) -> Result<Table, String> {
     let mut kinds = file.kinds;
     let mut pics = file.pics;
     for (name, row) in kinds.iter_mut().chain(pics.iter_mut()) {
-        let sources = [row.pack.is_some(), row.kit.is_some(), row.object.is_some(), row.pokemon.is_some(), row.with.is_some(), row.variable.is_some(), row.flat.is_some()];
+        let sources = [row.pack.is_some(), row.kit.is_some(), row.object.is_some(), row.pokemon.is_some(), row.with.is_some(), row.variable.is_some(), row.flat.is_some(), row.gem.is_some()];
         // What the row says it is must fit its source: a Pokemon's model is a Pokemon's row and only that; a script's variable
         // picture is a person's; a flat picture, a kit piece, a field object and a "with" row are things.
         let fits = match row.kind {
@@ -182,7 +188,7 @@ pub fn parse(text: &str) -> Result<Table, String> {
             return Err(format!("{name}: the row says {:?}, which its source does not make it", row.kind));
         }
         if sources.iter().filter(|s| **s).count() != 1 {
-            return Err(format!("{name}: a row names exactly one of pack, kit, object, pokemon, with, variable, flat"));
+            return Err(format!("{name}: a row names exactly one of pack, kit, object, pokemon, with, variable, flat, gem"));
         }
         row.key = if let Some(pack) = &row.pack {
             let key = match &row.clip {
@@ -249,6 +255,7 @@ impl Table {
             None => Drawn::StandIn,
             Some(r) if r.with.is_some() => Drawn::WithPlace,
             Some(r) if r.flat.is_some() => Drawn::Flat(r.flat.as_deref().unwrap_or_default()),
+            Some(r) if r.gem.is_some() => Drawn::Gem(r.gem.unwrap_or_default()),
             Some(r) => match (&r.variable, r.key()) {
                 (Some(v), _) => Drawn::Variable(variable_id(v).expect("checked in parse")),
                 (None, Some(key)) => Drawn::Model(key),
@@ -418,6 +425,15 @@ mod seat_tests {
     }
 }
 
+/// The catalog key of the SEAGALLOP (people-models.json's `ferry` object).
+pub const BOAT_KEY: &str = "thing_ferry";
+
+/// Which way the SEAGALLOP's bow points: the way it sails; standing, or facing up or down (FireRed's picture is a side view), west, so
+/// that its long side lies east to west beside the pier.
+pub fn boat_heading(facing: (i32, i32)) -> (i32, i32) {
+    if facing.0 == 0 { (-1, 0) } else { facing }
+}
+
 /// How a thing or a Pokemon placed as an object is drawn: the decision, apart from the drawing (presentation.rs carries it out).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Plan {
@@ -427,6 +443,8 @@ pub enum Plan {
     Model { key: &'static str, pokemon: bool },
     /// A plain slab of this name lying where the thing is (the TOWN MAP).
     Flat(&'static str),
+    /// A cut gem of this colour lying where the thing is.
+    Gem([u8; 3]),
     /// A small neutral post: a graphic with no row, or a model the player does not have.
     Post,
 }
@@ -439,6 +457,7 @@ pub fn plan(graphics: &str, room_has_it: bool, has: impl Fn(&str) -> bool) -> Pl
         Drawn::WithPlace => Plan::Nothing,
         _ if room_has_it => Plan::Nothing,
         Drawn::Flat(name) => Plan::Flat(name),
+        Drawn::Gem(colour) => Plan::Gem(colour),
         Drawn::Model(_) => match model_key_in(graphics, &has).filter(|k| has(k)) {
             Some(key) => Plan::Model { key, pokemon: row.kind == Kind::Pokemon },
             None => Plan::Post,
@@ -498,7 +517,7 @@ pub fn stand_in_reason(graphics: &str, has: impl Fn(&str) -> bool, failed: impl 
                 failed(key).then(|| format!("{key} failed to load"))
             }
         }
-        Drawn::WithPlace | Drawn::Flat(_) | Drawn::Variable(_) => None,
+        Drawn::WithPlace | Drawn::Flat(_) | Drawn::Gem(_) | Drawn::Variable(_) => None,
     }
 }
 #[cfg(test)]
@@ -619,6 +638,25 @@ mod tests {
     /// Test 1 (PM-1): no placed object on the game's maps is drawn as the stand-in, given every model the table
     /// names. The count per map is printed (cargo test -- --nocapture); it is zero for all of them, so it can
     /// only stay there.
+    /// The boats of the made world: the SEAGALLOP's object is drawn by the ferry's model (Let's Go's ship, import_letsgo_things.py), and every row
+    /// that leaves its drawing to the place is one something else in the game draws.
+    #[test]
+    fn the_seagallop_is_drawn_and_only_what_something_draws_is_left_to_its_place() {
+        assert!(matches!(table().drawn("OBJ_EVENT_GFX_SEAGALLOP"), Drawn::Model(key) if key == BOAT_KEY));
+        let file: serde_json::Value = serde_json::from_str(include_str!("../people-models.json")).unwrap();
+        let mut left: Vec<&str> = file["kinds"].as_object().unwrap().iter().filter(|(_, r)| r.get("with").is_some()).map(|(k, _)| k.as_str()).collect();
+        left.sort_unstable();
+        // (ss_anne_screen.rs, truck_draw.rs, desk_egg.rs, legend_look.rs)
+        assert_eq!(left, ["METEORITE", "MEW_GATE", "MEW_SWITCH", "MEW_TRUCK", "MEW_TRUCK_TAIL", "REMAKER_DESK", "SS_ANNE"]);
+    }
+
+    #[test]
+    fn a_boat_keeps_its_long_side_east_to_west_and_turns_with_its_sailing() {
+        assert_eq!(boat_heading((0, 1)), (-1, 0), "a harbour's boat faces down in FireRed's map");
+        assert_eq!(boat_heading((-1, 0)), (-1, 0));
+        assert_eq!(boat_heading((1, 0)), (1, 0), "leaving east, bow first");
+    }
+
     #[test]
     fn no_placed_object_is_the_stand_in() {
         let t = table();
@@ -703,7 +741,7 @@ mod tests {
         for m in actors.maps.values() {
             for o in &m.objects {
                 let person = t.is_person(&o.graphics);
-                let thing = matches!(t.drawn(&o.graphics), Drawn::Model(_) | Drawn::Flat(_) | Drawn::WithPlace);
+                let thing = matches!(t.drawn(&o.graphics), Drawn::Model(_) | Drawn::Flat(_) | Drawn::Gem(_) | Drawn::WithPlace);
                 assert!(person || thing, "{}: drawn as neither a person nor a thing", o.graphics);
             }
         }
@@ -744,8 +782,11 @@ mod tests {
     #[test]
     fn the_things_importer_makes_what_the_table_names() {
         let source = std::fs::read_to_string("tools/letsgo/import_letsgo_things.py").unwrap();
-        let listed = source.split("THINGS = [").nth(1).and_then(|r| r.split(']').next()).unwrap();
-        let mut made: Vec<&str> = listed.split('(').skip(1).filter_map(|r| r.split('\'').nth(1)).collect();
+        // THINGS, and SHIPS: the ferry is a row of the table, the liner is the ship the S.S. Anne's screen sails.
+        let mut made: Vec<&str> = ["THINGS = [", "SHIPS = ["].iter().flat_map(|head| {
+            let listed = source.split(head).nth(1).and_then(|r| r.split(']').next()).unwrap();
+            listed.split('(').skip(1).filter_map(|r| r.split('\'').nth(1))
+        }).filter(|name| *name != "liner").collect();
         made.sort();
         let mut named: Vec<&str> = table().kinds.values().filter_map(|r| r.object.as_deref()).collect();
         named.sort();
@@ -762,6 +803,18 @@ mod tests {
             let row = table().kinds.values().find(|r| r.object.as_deref() == Some(name)).unwrap();
             assert_eq!(row.key(), Some(format!("thing_{name}").as_str()));
             assert_eq!(row.kind, Kind::Thing);
+        }
+    }
+
+    /// BUG-5e1a7ba9: the RUBY and the SAPPHIRE lay on their rocks as Poke Balls.
+    #[test]
+    fn the_ruby_and_the_sapphire_ask_for_no_ball() {
+        assert_eq!(plan("OBJ_EVENT_GFX_SAPPHIRE", false, |_| true), Plan::Gem([40, 90, 230]), "a blue gem");
+        assert_eq!(plan("OBJ_EVENT_GFX_RUBY", false, |_| true), Plan::Gem([225, 35, 55]), "a red gem");
+        let ball = model_key("OBJ_EVENT_GFX_ITEM_BALL");
+        assert!(ball.is_some());
+        for gem in ["OBJ_EVENT_GFX_RUBY", "OBJ_EVENT_GFX_SAPPHIRE"] {
+            assert_ne!(model_key(gem), ball, "{gem} is drawn as the ball");
         }
     }
 

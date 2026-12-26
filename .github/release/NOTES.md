@@ -1,4 +1,4 @@
-## FireRed Reforged 3D 2.2.0 for Windows
+## FireRed Reforged 3D 2.2.2 for Windows
 
 Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own rules and story, Let's Go's look, battles right where you stand. 2.0.0 rebuilds Kanto on Let's Go's own towns, routes, caves and rooms. The whole story is in it, from Pallet Town to the Hall of Fame, then the Sevii Islands and MEWTWO.
 
@@ -20,7 +20,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own ru
 
 ### Update
 
-Open the new setup and click **Update**. If your Let's Go files are where they were, Setup makes Kanto's maps again from them by itself, with this version's changes. This takes much longer than a usual update (the maps alone took about 40 minutes on the PC they were made on). It needs about 12 GB of free disk and 3 GB of free memory, so close big programs first.
+Open the new setup and click **Update**. If your Let's Go files are where they were, Setup makes Kanto's maps again from them by itself, with this version's changes. This takes much longer than a usual update (the maps alone took about 40 minutes on the PC they were made on). It needs about 10 GB of free disk and 3 GB of free memory, so close big programs first.
 
 Your saves and settings are kept. The places have moved, so a save from before 2.0.0 wakes up where you last healed.
 
@@ -28,49 +28,42 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in 2.2.0: Battles open cleanly, and water and light follow Let's Go
+### What's new in 2.2.2: Battles outdoors settle down, and more of the story plays as it should
 
-A battle now opens as Let's Go's does, the water and the outdoor light take its look, and Pokemon show their mood on their faces. The list below is everything that changed.
+Outdoor battles are back on Let's Go's own field with a calm camera, more moves play their games' own effects, and many scenes and places from Pewter City to Mt. Ember were put right. The list below is everything that changed.
 
 **Game**
 
-- The elevators work again: Celadon's department store, the Rocket Hideout, Silph Co. and Trainer Tower.
-- A battle opens as in Let's Go: the rows of Poke Balls, then both name cards together just after the last Pokemon stands.
-- When a Pokemon is switched in battle, no name card hangs over the empty place; it comes back when the new one stands.
-- When a Pokemon faints, its name card slides off its own side of the picture and the row of balls stays in place.
-- A Pokemon called back or fainting goes into its ball in Let's Go's beam of light, with the camera watching it, and ends in a small puff of smoke.
-- A Pokemon's eyes and mouth follow what it is doing, and its mouth opens when it cries.
-- Pokemon blink with a half-shut moment, each in its own time, and not while attacking, hit or fainted.
-- Blastoise, Arcanine, Gyarados, Onix and others look straight ahead again: a Pokemon's two eyes no longer show two different pictures.
-- A follower you talk to shows that it is happy, puzzled, lonely or cross, by how close you are.
-- Howl, Lock-On, Baton Pass, Mind Reader, Arm Thrust, Poison Fang, Overheat and Synthesis now play Brilliant Diamond's own effects.
-- Sky Attack plays as Let's Go made it.
-- Swords Dance, Bind, Horn Attack, Wrap, Seismic Toss, Withdraw, Lick, Clamp, Kinesis and Crabhammer play with Let's Go's own effects; Bone Club, Sharpen and Iron Tail gain their shine, and Pay Day's coins glint.
-- 22 moves that neither Let's Go nor Brilliant Diamond animates now borrow a like move's effect: Return plays Body Slam's, and Spider Web plays String Shot's.
-- In caves a rock wall stands behind the battle instead of black.
-- Hyper Beam's burst, Confusion and Teleport bend the air behind them; Poison Powder, Stun Spore and Sleep Powder show a wavering grain.
-- Thunderbolt's camera no longer flies through its own bolt, and Harden turns its user dark as the move plays.
-- The thin dark line across the battle field while a move darkens the background is gone.
-- Water moves in one calm loop, takes the sky and the deeper blue as Let's Go's does, with white streaks on the waves and a soft white edge at sand, rock and banks.
-- Outdoors, Pokemon no longer glow at their edges at dusk and night; fir trees and flower bushes are dark with green tips; the far sides of buildings are shaded; windows look like glass.
-- Pokemon Tower, Seafoam and the League rooms have thin wisps of mist where a veil filled the room.
-- Swimmers stand upright in the water, head and shoulders out, send out thin rings, and one swimming over to you glides instead of walking.
-- In the first scene you walk right up to PROF. OAK instead of stopping at the side of the lab.
-- In PROF. OAK's lab BLUE stands beside you in the first scene.
-- In a scene the camera turns to the people talking only when it can see both of them; PROF. OAK is no longer hidden behind a roof when he calls you back.
-- On the S.S. Anne, your rival comes out of the door at the head of the corridor instead of appearing in the middle of it; after the League, he and PROF. OAK come out of the League's door.
-- Someone who leaves after talking to you now walks on until out of view, or out through the door, instead of vanishing in front of you.
-- The Game Corner's coin clerk, the Prize Room's clerks, the Safari Zone's entrance clerks and the Pewter Museum's ticket clerk are dressed as clerks, not engineers.
-- BILL's scene: the smoke spreads outward, and a puff right in front of the camera melts away.
-- A hole a boulder fell through can be stepped into at once (Victory Road, Seafoam).
-- Fuchsia Gym is no longer filled with white blocks: find the gaps in its walls, as Koga intends.
-- In Fuchsia's zoo, each Pokemon stands in its own pen.
-- Shut barriers stand straight or in one clean slant, and on Victory Road 2F the second barrier can no longer be walked round by the ladder.
-- Many people and item balls that stood hidden behind trees, walls and furniture now stand where they are seen.
-- In the Prize Room and at Route 16's gate the people behind the counter answer.
-- A shop or Pokemon Center sign two tiles wide is one board, and no board stands over a doorway.
-- The scenes at Silph Co. 7F and Pokemon Tower 2F start where FireRed's do.
-- Route 12's bank and islet are whole, with no square hole.
-- Route 17's wind streaks fade toward their tails.
-- With Brilliant Diamond, an updated game no longer draws two rooms through each other in the Tanoby chambers.
-- After an update, you can no longer surf round Seafoam Islands without going through them.
+- Battles outdoors are fought on Let's Go's field again: no more jumping camera, and both Pokémon are in the picture.
+- In battle the camera no longer dips under the floor, and a blow stays in the picture.
+- A tall trainer's head is no longer cut off when he challenges you.
+- The ending's closing lines carry no speaker's name, a speaker's name stays on every page of his talk, and nobody is called WOMAN 2 or ROCKET M any more.
+- The Pokémon you ride or walk with stays in the picture until the battle opens.
+- At the Pokémon Center the healing machine and its screen play as in Let's Go: each Pokémon's own ball goes down and its picture rises on the screen.
+- A stat that rises or falls plays Let's Go's own effect.
+- A Pokémon that is hit no longer blinks out of the picture.
+- About thirty more moves play their games' own effects, Bite, Crunch, Double-Edge, Waterfall, Egg Bomb, Explosion, Leech Life and Powder Snow among them.
+- Moves and thrown Poké Balls sit at the right height on small and big Pokémon.
+- GIOVANNI no longer steps onto you at Silph Co., its last floor can be finished, and each key room is shut by its own door.
+- BILL walks into his teleporter, his boat waits at Cinnabar's shore, and the crossing to the Sevii Islands is shown.
+- In the Pokémon Mansion the way to the SECRET KEY is open again, and its statues, like those in the gyms, answer when you stand right in front of them.
+- The RUBY and the SAPPHIRE lie in their rooms as a red and a blue gem instead of Poké Balls.
+- In Cerulean City the thief with TM28 can be reached.
+- Pewter's runner walks up to you wherever you cross his way, and the Museum sells its ticket at the counter.
+- People who walk up to you in a scene stop beside you and turn to face you.
+- Victory Road's switches open when the boulder rests on the plate.
+- You no longer walk through hedges in Celadon Gym or the counter in Cinnabar's Lab.
+- Counters, windows, stairs and statues in the added rooms keep their own shape, and posters are whole.
+- The leaves of trees and hedges have Let's Go's bright edge, and the S.S. ANNE leaves with her own smoke.
+- A cave's mist no longer hides you.
+- Sea cliffs end as cliffs, with no flat wall or pale strip across them.
+- Battles in the Tanoby chambers are fought in a cave.
+- Vermilion City's Gym is reached only with Cut.
+- Brilliant Diamond's Pokémon open their mouths when they cry.
+- With MAP SCENES off, the game's own people stand on their maps.
+- A swimmer no longer challenges you from the water while you walk the shore.
+
+**Setup**
+
+- Setup asks for about 10 GB of free space instead of 13.
+- Updating from an earlier version no longer stops while building the world.

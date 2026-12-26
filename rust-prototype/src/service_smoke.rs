@@ -357,7 +357,7 @@ pub(super) fn drive(
                     seen.started && seen.balls == want.len() && seen.keys == want,
                     format!("{seen:?}, wanted {want:?}"),
                 );
-                sm.check("the machine pulses and the balls glow", seen.glow > 0.9 && seen.pad > 0.4, format!("glow {} pad {}", seen.glow, seen.pad));
+                sm.check("the balls' waves of light run", seen.glow > 0.9, format!("glow {}", seen.glow));
                 sm.check(
                     "the nurse bows once and turns to the machine (her model is in the game)",
                     seen.bows == 1 && seen.person && seen.turned,

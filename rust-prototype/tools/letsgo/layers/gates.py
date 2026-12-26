@@ -1,5 +1,6 @@
 """What a script opens or shuts (the game's `gates`): the FireRed cells its set-tile commands change the walking of, side by side as one
 gate on the zone's cells, with the zone's own piece that stands there; a gate with no piece says so (`model` None)."""
+import itertools
 import json
 import os
 import re
@@ -18,6 +19,84 @@ MAKES = {"cave": "rock_barrier", "mart": "counter", "vermilion_gym": "electric_b
 
 def made(tilesets):
     return next((MAKES[t.split("/")[-1]] for t in tilesets or () if t.split("/")[-1] in MAKES), "barrier")
+
+
+def doorways(spots, ground):
+    """The cells of each of the zone's own shutting doors: the door spot's cell and the one beside it that its turn reaches (turned a
+    quarter it runs north and south), those that are walked."""
+    out = []
+    for s in spots:
+        if s["kind"] == "object" and "door01" in str(s.get("model")) and s.get("conditioned"):
+            x, z = s["cell"]
+            out.append({c for c in ((x, z), (x, z - 1) if s.get("turn") == 90.0 else (x - 1, z)) if c in ground})
+    return out
+
+
+def _joined(cells):
+    """`cells` as its parts, each of cells side by side."""
+    left, out = set(cells), []
+    while left:
+        stack = [min(left)]
+        left.discard(stack[0])
+        for x, y in stack:
+            for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                if n in left:
+                    left.discard(n)
+                    stack.append(n)
+        out.append(set(stack))
+    return out
+
+
+def _sides(doors, ground, warps):
+    """For each of `doors`, what the rooms beside it are with every door shut: (where the room's ways lead, how many doors it has)."""
+    beside = lambda room, cells: any(n in room for x, y in cells for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)))
+    told = []
+    for room in _joined(set(ground) - set().union(set(), *doors)):
+        leads = frozenset(to for c, to in warps if c in room or beside(room, [c]))
+        told.append((room, (leads, sum(1 for d in doors if beside(room, d)))))
+    return [[what for room, what in told if beside(room, d)] for d in doors]
+
+
+def pair_doors(flags, walked, warps, own, ground, own_warps):
+    """A key door stands in the room's own doorway. `flags`: {FireRed cell: the flag that opens it}; `walked` and `warps` ([(cell, the
+    place it leads to)]) are FireRed's; `own` (doorways()), `ground` and `own_warps` the zone's. Each FireRed door takes the doorway whose two rooms read as its own (where their ways lead, how many doors they
+    have), rooms that read alike by where the door lies in its own floor's span (FireRed's cells and the zone's differ in count).
+    -> what lay() takes as `said`, or {} where the zone has not one doorway for each door."""
+    doors = []
+    for flag in sorted(set(flags.values())):
+        doors += sorted(_joined(c for c, f in flags.items() if f == flag), key=min)
+    if not doors or len(doors) != len(own):
+        return {}
+    theirs, ours = _sides(doors, walked, warps), _sides(own, ground, own_warps)
+
+    def apart_by(a, b):
+        one = lambda x, y: len(x[0] ^ y[0]) + abs(x[1] - y[1])
+        return min(sum(map(one, a, order)) for order in (b, b[::-1])) + 100 * abs(len(a) - len(b))
+
+    def at(cells, floor):
+        span = lambda i: (min(c[i] for c in floor), max(c[i] for c in floor))
+        return [(sum(c[i] for c in cells) / len(cells) - span(i)[0]) / max(1, span(i)[1] - span(i)[0]) for i in (0, 1)]
+
+    def far(d, o):
+        return sum(abs(a - b) for a, b in zip(at(d, walked), at(o, ground)))
+
+    best = min(itertools.permutations(range(len(own))),
+               key=lambda p: (sum(apart_by(theirs[i], ours[j]) for i, j in enumerate(p)), sum(far(doors[i], own[j]) for i, j in enumerate(p))))
+    return {c: {"cells": [list(x) for x in sorted(own[best[i]], key=lambda x: (x[1], x[0]))]} for i, d in enumerate(doors) for c in d}
+
+
+def by_rooms(place, zone, opened, walked, zones_of):
+    """pair_doors() of a place and its zone: `opened` what its on-load script opens by cell (walks.opened), `zones_of` {FireRed place: its zones}."""
+    sides = {}
+    for o in opened.values():
+        sides.setdefault(o.get("flag"), set()).add(o.get("set"))
+    # a key opens its doors and no others; a flag that opens some as it shuts the rest is a switch's (the Mansion's statues), laid as gates
+    flags = {c: o["flag"] for c, o in opened.items() if "flag" in o and len(sides[o["flag"]]) == 1}
+    ground = {(x, z) for z, row in enumerate(zone.get("cells", ())) for x, c in enumerate(row) if c in ".~"}
+    named_by = {z: m for m, zones in zones_of.items() for z in zones}
+    own_warps = [(tuple(c), named_by.get(d["to"], d["to"])) for d in zone.get("doors", ()) for c in d["cells"]]
+    return pair_doors(flags, walked, [(tuple(w["at"]), w["map"]) for w in place.get("warps", ())], doorways(zone.get("spots", ()), ground),
+                      ground, own_warps)
 
 
 def together(piece, to, ground, pieces, taken, watched=()):
@@ -241,15 +320,45 @@ def posts(tiles, named, piece, to, ground, walked):
                 break
 
 
-def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watched=(), said=None):
+def lifted(zone, gated):
+    """A room's shutters of Let's Go's that no gate wears: they stand open for good (the maker stands none)."""
+    worn = {g.get("spot") for g in gated}
+    return [s["id"] for s in zone.get("spots", []) if zone.get("kind") == "room" and s["kind"] == "object" and "door01" in str(s.get("model"))
+            and "gym_door" not in str(s.get("model")) and s.get("conditioned") and s["id"] not in worn]
+
+
+def seen_and_shut(layer, zone):
+    """What a gate state shows against what it shuts, the statues' flag off and on: [("unseen", cell)] a shut cell under no drawn piece,
+    [("walked through", spot, cell)] a drawn shutter over a walked cell, [("wall", cell)] a wall of ours beside a gate's doorway."""
+    ground = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in ".~"}
+    ways = {s["id"]: doorways([s], ground) for s in zone.get("spots", []) if s["kind"] == "object" and "door01" in str(s.get("model")) and s.get("conditioned")}
+    ways = {i: {c for way in w for c in way} for i, w in ways.items()}
+    gates_, lifted = layer.get("gates", []), set(layer.get("lifted", []))
+    worn = {g["spot"] for g in gates_ if g.get("spot") in ways}
+    out = []
+    for flag in (False, True):
+        shut_now = [g for g in gates_ if any(o.get("set", flag) != flag for o in g.get("opens", ())) or (g.get("shut") and not g.get("opens"))]
+        shut = {tuple(c) for g in shut_now for c in g["cells"]}
+        under = {c for g in shut_now for c in (ways[g["spot"]] if g.get("spot") in ways else map(tuple, g["cells"]))}
+        drawn = [i for i in ways if i not in lifted and (i not in worn or any(g.get("spot") == i for g in shut_now))]
+        out += [("unseen", c) for c in sorted(shut - under)]
+        out += [("walked through", i, c) for i in drawn for c in sorted(ways[i] - shut)]
+    walls = {tuple(b["cell"]) for b in layer.get("blocked", []) if b.get("what") == "wall"}
+    beside = {(x + dx, z + dz) for g in gates_ if g.get("spot") in ways for x, z in ways[g["spot"]] for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))}
+    out += [("wall", c) for c in sorted(walls & beside)]
+    return sorted(set(out), key=str)
+
+
+def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watched=(), said=None, kept=()):
     """`tiles`: {FireRed cell: the shut bits scripts set there}; `named`: [[FireRed x, y, zone x, z]]; `walked`: FireRed's walked cells.
+    `kept`: [(FireRed cell, zone cell)] of doors and stairs: a gate lies over one only if the cell is its own in FireRed.
     A gate of more than one cell is laid as one, and `named` follows it: the script sets the cells the gate stands on.
     `said`: {a FireRed cell of a door: its row {"cells": the zone cells it stands on, "drawn": false where Let's Go's own piece is it}}."""
     to = {(n[0], n[1]): (n[2], n[3]) for n in named}
     changed = {c for c, bits in tiles.items() if c in to and any(bit in (0, 1) and bool(bit) != (c not in walked) for bit in bits)}
     ground = {(x, z) for z, row in enumerate(zone.get("cells", ())) for x, c in enumerate(row) if c in ".~"}
     doors = [tuple(s["cell"]) for s in zone["spots"] if s["kind"] == "object" and any(word in str(s.get("model")) for word in PIECES)]
-    out = []
+    out, worn = [], set()
     while changed:
         piece = [min(changed)]
         changed.discard(piece[0])
@@ -266,23 +375,32 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watch
                     n[2], n[3] = own[min(sorted(piece).index((n[0], n[1])), len(own) - 1)]
             to.update({c: own[min(i, len(own) - 1)] for i, c in enumerate(sorted(piece))})
         if len(piece) > 1 and not exact and not row:
-            moved = together(piece, to, ground, doors, {z for c, z in to.items() if c not in piece}, watched)
+            moved = together(piece, to, ground, doors, {z for c, z in to.items() if c not in piece} | {z for at, z in kept if at not in piece}, watched)
             for n in named:
                 if (n[0], n[1]) in moved:
                     n[2], n[3] = moved[(n[0], n[1])]
             to.update(moved)
         cells = sorted({tuple(c) for c in row["cells"]} if row else {to[c] for c in piece}, key=lambda c: (c[1], c[0]))
         near = [(min(abs(s["cell"][0] - x) + abs(s["cell"][1] - z) for x, z in cells), s["id"], s) for s in zone["spots"]
-                if s["kind"] == "object" and any(word in str(s.get("model")) for word in PIECES)]
+                if s["kind"] == "object" and any(word in str(s.get("model")) for word in PIECES) and s["id"] not in worn]
         gate = {"cells": [list(c) for c in cells], "model": None}
         if row and row.get("drawn") is False:
             pass
         elif near and min(near)[0] <= (0 if row else NEAR):
             s = min(near)[2]
             gate.update(model=s["model"], spot=s["id"], at=s.get("at"), turn=s.get("turn", 0))
+            door = [c for way in doorways([s], ground) for c in way]
+            if door and not row:      # Let's Go's own shutter shuts its doorway and no more: FireRed's row says which door and state
+                worn.add(s["id"])
+                door.sort(key=lambda c: (c[1], c[0]))
+                gate["cells"] = [list(c) for c in door]
+                for n in named:
+                    if (n[0], n[1]) in piece:
+                        n[2], n[3] = door[min(sorted(piece).index((n[0], n[1])), len(door) - 1)]
+                        to[n[0], n[1]] = (n[2], n[3])
         else:
             gate["make"] = made(tilesets)
-        if not row and (gate.get("make") in ("shutter", "electric_beam") or "door" in str(gate.get("model"))):      # a beam shuts the whole way it stands in
+        if not row and gate.get("spot") not in worn and (gate.get("make") in ("shutter", "electric_beam") or "door" in str(gate.get("model"))):      # a beam shuts the whole way it stands in
             gate["cells"] = [list(c) for c in across(cells, ground)]
         if len(piece) > 1 and not row:
             posts(tiles, named, piece, to, ground, walked)

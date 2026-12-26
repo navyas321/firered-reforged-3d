@@ -110,6 +110,16 @@ def test_a_row_may_say_where_a_walk_ends_on_the_zone():
     assert laid.walks[0]["ends"] == [{"from": [1, 1], "to": [2, 2]}]
 
 
+def test_a_walk_from_a_cell_a_row_names_starts_there():
+    """Cinnabar's BILL: the script sets him on a cell a row lays, and his walk starts from it, not from the cell the nearest anchor gives."""
+    fr = place(warps=[{"at": [3, 3], "map": "a"}])
+    plan = anchors.Anchored({"warp:3,3": (1, 1)}, {}, [])
+    zone = {"walked": {(x, z) for x in range(12) for z in range(12)}, "spots": []}
+    walk = {"actor": 1, "movement": 0, "label": "M", "kind": "straight", "steps": ["right"] * 3, "ends": [((4, 4), (7, 4))]}
+    laid = walks.lay(walks.Found([walk], [(4, 4)]), fr, zone, plan, rows=[{"named": [4, 4], "to": [2, 1]}, {"walk": "M", "actor": 1, "to": [8, 1]}])
+    assert laid.walks[0]["ends"] == [{"from": [2, 1], "to": [8, 1]}]
+
+
 def test_a_short_walk_keeps_its_steps_and_no_walk_ends_on_a_blocked_cell():
     """Wave 0's real lab, a room laid out another way: a two-step walk's two ends were tied to two anchors far apart, and ends lay on the table."""
     fr = place(warps=[{"at": [3, 3], "map": "a"}, {"at": [6, 3], "map": "b"}])
@@ -304,6 +314,31 @@ def test_a_row_may_say_where_a_named_cell_lies_on_the_zone():
     assert walks.lay(found, fr, zone, plan, rows=[{"named": [3, 3], "to": [6, 4]}]).named == [[3, 3, 6, 4], [5, 3, 3, 1]]
 
 
+def test_a_boat_sails_its_own_steps_from_where_it_is_set():
+    """Cinnabar's SEAGALLOP was given ends on the road: a boat is on the water, and the game plays its steps as written."""
+    fr = place(npcs=[{"local_id": 1, "at": [3, 3], "graphics": "OBJ_EVENT_GFX_SEAGALLOP"}])
+    plan = anchors.Anchored({"npc:1": (3, 3)}, {}, [])
+    zone = {"walked": {(x, z) for x in range(12) for z in range(12)}, "spots": []}
+    found = walks.Found([{"actor": 1, "movement": 1, "label": "Sail", "kind": "straight", "steps": ["left", "left"], "ends": [((7, 3), (5, 3))]}], [])
+    assert walks.lay(found, fr, zone, plan).walks[0]["ends"] == []
+
+
+def test_cinnabar_s_boat_lies_on_the_water_east_of_the_walk_that_boards_it():
+    """The boat was set on land behind the Gym's sign and the two walked west along the road and vanished there. The sea east of the Gym
+    is from x 29 (road020_2), the zone's last walked column x 28: the boat sails five cells left and both walk to the shore beside it."""
+    with open(os.path.join(os.path.dirname(__file__), "rows", "town009.json"), encoding="utf-8") as f:
+        rows = json.load(f)["rows"]
+    set_at = {tuple(r["named"]): tuple(r["to"]) for r in rows if "named" in r and r["named"][0] == 30}  # the boat's cells (a row names BILL's too)
+    assert set(set_at) == {(30, 8), (30, 12)}, "both places FireRed sets the boat"
+    assert len(set(set_at.values())) == 2, "one cell for both: the pass that seats two apart moved one onto the road"
+    moored = {(x - 5, z) for x, z in set_at.values()}
+    ends = {(r["walk"].split("Movement_")[1], r["actor"]): tuple(r["to"]) for r in rows if "walk" in r}
+    boarding = [end for (label, actor), end in ends.items() if "BoardBoat" in label]
+    assert len(boarding) == 4
+    for x, z in boarding:
+        assert x == 28 and any(bx == 29 and abs(bz - z) <= 1 for bx, bz in moored), (x, z)
+
+
 def test_the_made_cottages_rows_lay_firereds_machines_on_lets_gos_doors():
     """Let's Go's doors have their middles at x 6 and x 10; BILL the Pokemon, two cells under the right one, walks straight into it."""
     with open(os.path.join(os.path.dirname(__file__), "rows", "r025r0101.json"), encoding="utf-8") as f:
@@ -461,3 +496,82 @@ def test_one_turned_from_both_sides_of_him_says_that_firered_has_them_side_by_si
         parts["Made_Movement_Turn"] = other
         laid = walks.lay(walks.read(fr, build(parts)), fr, {"walked": walked, "spots": []}, made)
         assert not any("turned_beside" in w for w in laid.walks), other
+
+
+def test_a_walk_the_script_plays_from_his_own_cell_starts_where_the_layer_has_left_him():
+    """Six Island's rival, Silph 7F's, the S.S. Anne's (12-25): a later pass moved them and their rows still started on the old cell."""
+    theirs = [{"actor": 2, "movement": 9, "ends": {((5, 5), (5, 6))}},       # from his own cell: one step
+              {"actor": 3, "movement": 8, "ends": {((2, 2), (2, 5))}},       # from his own cell: he walks off to a door
+              {"actor": 4, "movement": 7, "ends": {((7, 7), (7, 8))}},       # a script set him elsewhere first
+              {"actor": 5, "movement": 6, "ends": {((9, 9), (9, 10))}}]      # he comes out of the door he stands on in FireRed
+    laid = [{"actor": 2, "movement": 9, "kind": "short", "ends": [{"from": [5, 9], "to": [5, 10]}]},
+            {"actor": 3, "movement": 8, "kind": "turn", "ends": [{"from": [12, 2], "to": [14, 9]}]},
+            {"actor": 4, "movement": 7, "kind": "short", "ends": [{"from": [1, 1], "to": [1, 2]}]},
+            {"actor": 5, "movement": 6, "kind": "short", "ends": [{"from": [12, 2], "to": [12, 3]}]}]
+    walked = {(x, y) for x in range(20) for y in range(20)}
+    walks.restand(laid, theirs, {"npc:2": [5, 10], "npc:3": [8, 4], "npc:4": [3, 3], "npc:5": [8, 4]}, {2: (5, 5), 3: (2, 2), 4: (6, 6), 5: (9, 9)}, walked, {(9, 9)})
+    assert laid[0]["ends"] == [{"from": [5, 10], "to": [5, 11]}]
+    assert laid[1]["ends"] == [{"from": [8, 4], "to": [14, 9]}]
+    assert laid[2]["ends"] == [{"from": [1, 1], "to": [1, 2]}]
+    assert laid[3]["ends"] == [{"from": [12, 2], "to": [12, 3]}]
+
+
+def test_one_who_comes_to_the_player_from_a_ball_stands_on_firereds_side_of_him():
+    """Oak's lab (12-26): the rival walks to RED, who stands before a ball; the made end fell on another side of him."""
+    parts = {"Made_EventScript_Ball": [move(1, "Made_Movement_Come"), ("end",)], "Made_Movement_Come": [DOWN, DOWN, DOWN, 0xFE]}
+    fr = wide(npcs=[{"local_id": 1, "at": [3, 4], "script": "0x0"}], signs=[{"at": [4, 6], "script": "Made_EventScript_Ball"}])
+    for x, z in ((4, 5), (3, 6), (5, 6)):      # the table: RED stands south of the ball only
+        fr["cells"][z * len(fr["tiles"][0]) + x] = 0x0400
+    made = anchors.Anchored({"npc:1": (9, 2), "sign:4,6": (12, 8)}, {}, [])
+    zone = {"walked": {(x, y) for x in range(17) for y in range(13)} - {(12, 8)}, "spots": []}
+    assert [w.get("beside") for w in walks.lay(walks.read(fr, build(parts)), fr, zone, made).walks] == [[-1, 0]]
+
+
+def test_a_boat_s_walk_is_no_walk_that_cannot_be_reached():
+    """Nothing is walked under a boat: its ends were already dropped, and the fault was still said of it."""
+    fr = place(npcs=[{"local_id": 1, "at": [3, 3], "graphics": "OBJ_EVENT_GFX_SEAGALLOP"}])
+    plan = anchors.Anchored({"npc:1": (3, 3)}, {}, [])
+    zone = {"walked": {(x, z) for x in range(5) for z in range(8)}, "spots": []}
+    found = walks.Found([{"actor": 1, "movement": 1, "label": "Sail", "kind": "straight", "steps": ["left"] * 4, "ends": [((7, 3), (3, 3))]}], [])
+    assert walks.lay(found, fr, zone, plan, [{"named": [7, 3], "to": [11, 3]}]).faults == [], "set out on the water by a row"
+
+
+def test_a_step_from_water_onto_water_ends_on_the_water_one_step_on():
+    """Seafoam's B4F pushes the surfing player one cell up a current: the end was laid on the shore, which no step reaches."""
+    fr = place(warps=[{"at": [3, 6], "map": "a"}])
+    plan = anchors.Anchored({"warp:3,6": (3, 6)}, {}, [])
+    zone = {"walked": {(x, z) for x in range(8) for z in (6, 7)}, "water": {(x, z) for x in range(8) for z in range(0, 5)}, "spots": []}
+    walk = {"actor": 255, "movement": 0, "label": "Push", "kind": "short", "steps": ["up"], "ends": [((3, 3), (3, 2))]}
+    laid = walks.lay(walks.Found([walk], []), fr, zone, plan, [{"named": [3, 3], "to": [3, 3]}])
+    assert laid.faults == [] and laid.walks[0]["ends"] == [{"from": [3, 3], "to": [3, 2]}]
+
+
+def test_the_museum_s_aerodactyl_fossil_lies_on_let_s_go_s_case_in_the_west_room():
+    """It was laid on the front door's side of the ticket line, read from the line itself. FireRed reads both fossils in the room one
+    comes to from upstairs: Let's Go's hanging skeleton stands over (3, 5), examined from (3, 6), north of Kabutops' stand at (9, 8)."""
+    with open(os.path.join(os.path.dirname(__file__), "rows", "t003r0101.json"), encoding="utf-8") as f:
+        rows = json.load(f)["rows"]
+    assert {r["event"]: r["cell"] for r in rows if str(r.get("event", "")).startswith("sign:4,")} == {"sign:4,4": [3, 5], "sign:4,7": [9, 8]}
+
+
+def test_one_who_walks_from_beside_the_player_to_a_thing_keeps_his_own_end():
+    """BILL's cottage: talked to from the cell north of him, he walks round it to his teleporter. His walk ends beside that cell too, and
+    he was laid on FireRed's side of RED: into the wall. One who starts beside RED does not come to him."""
+    parts = {"Made_EventScript_Bill": [move(1, "Made_Movement_Machine"), ("end",)], "Made_Movement_Machine": [LEFT, UP, UP, RIGHT, 0xFE]}
+    fr = wide(npcs=[{"local_id": 1, "at": [3, 4], "script": "Made_EventScript_Bill"}])
+    for x, z in ((4, 4), (3, 5)):      # RED talks to him from the north
+        fr["cells"][z * len(fr["tiles"][0]) + x] = 0x0400
+    made = anchors.Anchored({"npc:1": (9, 4)}, {}, [])
+    zone = {"walked": {(x, y) for x in range(17) for y in range(13)}, "spots": []}
+    assert [w.get("beside") for w in walks.lay(walks.read(fr, build(parts)), fr, zone, made).walks] == [None]
+
+
+def test_one_called_up_by_a_sign_stands_where_the_script_turns_red():
+    """Cinnabar's quiz: the machine is a sign, the script turns RED east and the trainer walks to her there. The sign can be read from
+    two cells, so no side came of its cells and he ended cornerwise of her."""
+    parts = {"Made_EventScript_Quiz": [move(0xFF, "Made_Movement_Turn"), move(1, "Made_Movement_Come"), ("end",)],
+             "Made_Movement_Turn": [0x30, 0xFE], "Made_Movement_Come": [LEFT, LEFT, 0xFE]}
+    fr = wide(npcs=[{"local_id": 1, "at": [6, 5], "script": "0x0"}], signs=[{"at": [3, 4], "script": "Made_EventScript_Quiz"}])
+    made = anchors.Anchored({"npc:1": (9, 2), "sign:3,4": (12, 8)}, {}, [])
+    zone = {"walked": {(x, y) for x in range(17) for y in range(13)} - {(12, 8)}, "spots": []}
+    assert [w.get("beside") for w in walks.lay(walks.read(fr, build(parts)), fr, zone, made).walks if w["actor"] == 1] == [[1, 0]]

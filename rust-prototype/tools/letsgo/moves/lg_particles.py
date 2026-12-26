@@ -65,7 +65,7 @@ def said(block):
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`), 'bend' (a distortion emitter, 0x908 = 1: it paints nothing and bends what is behind it).
 # A kind that is not here is read and changes nothing (a distortion emitter then keeps its move from being made).
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'child_size'))
 # How far a distortion's shift reaches: the number its program adds to the projected place, in units of the game's world.
 BEND_REACH = 25.0
 
@@ -159,6 +159,13 @@ def places_of(block):
     return out if any(out) else None
 
 
+def read_places(where, vertex):
+    """`where` (`places_of`) with only the sets the vertex program `vertex` reads (each from its own place in the emitter's numbers,
+    0x2c0 + 0x50 k); None where it reads none that says a place, or no program is read."""
+    out = [one if vertex and 'buf6[%d]' % (0x2c0 + 0x50 * k) in vertex else {} for k, one in enumerate(where)]
+    return out if any(out) else None
+
+
 def emitter(name, block):
     e = {'name': name, 'delay': _i(block, 0x7f4), 'duration': _i(block, 0x7fc), 'count': _f(block, 0x800), 'every': _i(block, 0x808) + 1,
          'life': _i(block, 0x8b8), 'life_random': round(_i(block, 0x8bc) / 100, 4),
@@ -181,6 +188,8 @@ def emitter(name, block):
             e['parts'] = _i(block, 0x880)
     if _f(block, 0xd8):         # the particle is drawn this far (game units) toward the eye: its program adds it to the view depth
         e['toward_eye'] = round(_f(block, 0xd8), 3)
+    if 'card_hang' in ON and (_f(block, 0xd0) or _f(block, 0xd4)):    # the card hangs by half this share of its size
+        e['pivot'] = [round(_f(block, 0xd0) / 2, 3), round(_f(block, 0xd4) / 2, 3), 0.0]
     if block[0x899] == 0:       # no depth test (the render state from 0x898: blend on, depth test, its way, depth write): a reading
         e['through'] = True
     # The turn a particle is born with, three angles from 0x700. Only the half turn about the line of sight is read (the lower jaw
@@ -246,6 +255,7 @@ def emitter(name, block):
 # start is 0 to 60 where Diamond's is born with its parent, 90 to 100 where it is born at the parent's death; the byte at 0x7da goes
 # with Diamond's "takes the rotation" (123 of 135) and 0x7de with "takes the colour" (120 of 135). Both are readings.
 CHILD_AT = 0x7f8
+CHILD_SCALED, CHILD_RATE = 0x7d9, 0x7ec
 TAKES = ((0x7da, 'rotation'), (0x7de, 'colour'))
 
 
@@ -278,11 +288,18 @@ def trail(e, tag, body, world=False):
                 e['trail']['facing'] = 'ribbon'
 
 
-def child(e, block, parent, life):
+def child(e, block, parent, life, size):
     """Adds to the record of a child emitter whose particles bear it (`born_of`, moves/FORM.md): `parent` the parent's place in the
-    file's list, `life` the frames that one's particles live, which is as long as the child goes on from each."""
+    file's list, `life` the frames that one's particles live, which is as long as the child goes on from each, `size` the parent's.
+    With the byte at `CHILD_SCALED` the child is as large as its parent's particle times the rate at `CHILD_RATE`, and its own size
+    is not read (a reading: the byte stands between the velocity's and the turn's, and the children that have it mostly say no size
+    of their own, one unit)."""
     e['born_of'] = {'emitter': parent, 'at': round(min(max(_i(block, CHILD_AT), 0), 100) / 100, 4),
                     'inherit': [what for at, what in TAKES if block[at]]}
+    if 'child_size' in ON and block[CHILD_SCALED]:
+        e['size'] = [round(v * _f(block, CHILD_RATE), 4) for v in size]
+        e.pop('size_random', None)
+        e['born_of']['inherit'].append('size')      # and it grows with the parent's as that stands at the birth
     e['duration'] = life
 
 
@@ -532,6 +549,31 @@ def spun(e, raw):
         e['orbit'] = [round(turn, 5) if k == axis else 0.0 for k in range(3)]
 
 
+def times_read(e, vertex):
+    """A picture's times that the mesh's own program never takes are not applied: that picture lies once. No program read: the
+    file's numbers as they stand."""
+    for slide, at in zip(e.get('slide') or (), (736, 816)):
+        if vertex and not lg_program.reads_times(vertex, at):
+            slide[0] = slide[1] = 1.0
+
+
+def born_together(emitters, blocks):
+    """Mesh parts of one file born alike (as many, as often, when and as long) with the same turn by chance (the block's twelve
+    bytes from 0x710): each after the first says the first's place (`turns_with`), whose chance turns are then its own. The
+    grouping is ours, from how the parts lie on each other (no seed word was found): the kind `born_together` switches it."""
+    if 'born_together' not in ON:
+        return
+    first = {}
+    for i, (e, block) in enumerate(zip(emitters, blocks)):
+        chance = block[0x710:0x71c]
+        if 'mesh' in e and any(chance) and 'born_of' not in e:
+            key = (e.get('count'), e.get('every'), e.get('delay'), e.get('duration'), e.get('life'), bytes(chance))
+            if key in first:
+                e['turns_with'] = first[key]
+            else:
+                first[key] = i
+
+
 def read(data, world=False, spins=False, first_speed=False, places=False):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
     world, whose emitters go on (`kept_going`). `spins`: a spin field (`FSPN`) is read (`spun`).
@@ -541,7 +583,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
     if data[:4] != b'VFXB':
         raise lg_particle.ParticleError('not VFXB')
     flat = lg_particle.flatten(lg_particle.walk(data, 0x40))
-    out = []
+    out, own = [], []                                       # the emitters, and each one's block
     meshes = _meshes(data, flat)
     archive = next((s for s in flat if s['tag'] == 'GRSN'), None)
     programs = lg_program.programs(data[archive['data']:archive['at'] + archive['size']]) if archive else []
@@ -563,24 +605,37 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
                     spun(made, data[part['data']:part['at'] + part['size']])
             if first_speed and _f(block, 0x98c):
                 made['speed_random'] = round(_f(block, 0x98c) / 100, 4)
+            number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
+            if 'squared' in ON and number < len(programs) and lg_program.squares(programs[number][1]):
+                made['squared'] = True
             mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
             if mesh:
                 made['mesh'] = mesh
                 at_second_places(made, block, programs)
                 own_colour(made, block, programs)
+                vertex = programs[number][0] if number < len(programs) else None
+                times_read(made, vertex)
+                middle = [lg_program.about_middle(vertex), lg_program.about_middle(vertex, 816)]
+                if any(middle):     # its first two pictures lie about their middles (`made.wear`)
+                    made['middle'] = middle
                 if 'light' in ON:
                     # What the mesh's own program reads of its light tables: how far on the first is read, how much of the
                     # second is added.
                     made['lit'] = [_f(block, 0x680), _f(block, 0x684)]
             if parents.get(e['at']) in placed:
-                child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'])
+                child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'], out[placed[parents[e['at']]]]['size'])
             if places:
                 where = places_of(block)
+                # (a streak's program may read fewer sets than its block holds; a card's are taken as they stand)
+                if where and made.get('draw') == 'stretched':
+                    number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
+                    where = read_places(where, programs[number][0] if number < len(programs) else None)
                 if where:
                     made['places'] = where
                 if block[0x908] == 2:
                     made['shifted'] = True
             placed[e['at']] = len(out)
+            own.append(block)
             picked(made, block)
             if world:
                 stand(made, block)
@@ -588,4 +643,5 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
             elif 'stand' in ON:
                 turned(stand(made, block), block)
             out.append(cards_stand(own_turn(half_turned(made), block)))
+    born_together(out, own)
     return out

@@ -430,6 +430,43 @@ impl Zone {
                 faces.push(door.face.step());
             }
         }
+        // Out of doors a step-on door takes its whole doorway, when the walked run across the way in is 3 cells or less and shut at
+        // both ends: else one walks in beside it and stands under the roof (the gates of Route 23 and Viridian Forest).
+        if matches!(self.kind.as_str(), "route" | "town" | "wood") {
+            for door in self.doors.iter().filter(|d| d.dir.is_none()) {
+                let across = match door.face {
+                    Side::North | Side::South => EAST,
+                    Side::East | Side::West => SOUTH,
+                };
+                for &at in &door.cells {
+                    let Some(taken) = warps.iter().position(|w| w.at == at && w.map == door.to) else { continue };
+                    if !index(at).is_some_and(|i| walked(&cells, i)) {
+                        continue;
+                    }
+                    let mut beside = Vec::new();
+                    for way in [across, Cell(-across.0, -across.1)] {
+                        let mut c = at.offset(way);
+                        while beside.len() < 3 && index(c).is_some_and(|i| walked(&cells, i)) {
+                            beside.push(c);
+                            c = c.offset(way);
+                        }
+                    }
+                    if beside.len() > 2 {
+                        continue;
+                    }
+                    for c in beside {
+                        if warps.iter().any(|w| w.at == c) {
+                            continue;
+                        }
+                        let Some(i) = index(c) else { continue };
+                        behaviors[i] = DOOR_ANY_STEP;
+                        let like = &warps[taken];
+                        warps.push(Warp { at: c, map: like.map.clone(), to: like.to, source_index: warps.len(), to_indoor: None });
+                        faces.push(faces[taken]);
+                    }
+                }
+            }
+        }
         let (mut connections, mut joined) = (Vec::new(), Vec::new());
         for join in &self.joins {
             let Some(other) = named(&join.to) else { continue };
@@ -820,25 +857,30 @@ pub struct Ship {
     pub at: [f32; 3],
     pub lo: [f32; 3],
     pub hi: [f32; 3],
+    /// Where her smoke comes out, in her model's own place: the top middle of her funnel (the nodes named `..._chimney...`), where
+    /// Let's Go's leaving scene stands its smoke's locator. None for a model without one.
+    pub funnel: Option<[f32; 3]>,
 }
 
 /// The ship among the zone's pieces (her parts are named `..._ship_body...`), None where the zone stands none.
 pub fn ship(folder: &Path, zone: &str, offset: Cell) -> Option<Ship> {
     drawing(folder, zone, offset).ok()?.into_iter().filter(|p| p.file.starts_with("pieces/")).find_map(|p| {
-        let (lo, hi) = hull(&folder.join(&p.file))?;
-        Some(Ship { file: p.file, at: p.at, lo, hi })
+        let (lo, hi, funnel) = hull(&folder.join(&p.file))?;
+        Some(Ship { file: p.file, at: p.at, lo, hi, funnel })
     })
 }
 
 /// The box of a model that holds a ship's hull, None for any other model.
-fn hull(file: &Path) -> Option<([f32; 3], [f32; 3])> {
+fn hull(file: &Path) -> Option<([f32; 3], [f32; 3], Option<[f32; 3]>)> {
     let json = glb_json(file)?;
     let nodes = json["nodes"].as_array()?;
     if !nodes.iter().any(|n| n["name"].as_str().is_some_and(|n| n.contains("_ship_body"))) {
         return None;
     }
     let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
     for node in nodes {
+        let chimney = node["name"].as_str().is_some_and(|n| n.contains("_chimney"));
         let Some(mesh) = node["mesh"].as_u64() else { continue };
         for part in json["meshes"][mesh as usize]["primitives"].as_array()? {
             let accessor = &json["accessors"][part["attributes"]["POSITION"].as_u64()? as usize];
@@ -846,10 +888,15 @@ fn hull(file: &Path) -> Option<([f32; 3], [f32; 3])> {
                 let shift = node["translation"][k].as_f64().unwrap_or(0.) as f32;
                 lo[k] = lo[k].min(accessor["min"][k].as_f64()? as f32 + shift);
                 hi[k] = hi[k].max(accessor["max"][k].as_f64()? as f32 + shift);
+                if chimney {
+                    low[k] = low[k].min(accessor["min"][k].as_f64()? as f32 + shift);
+                    high[k] = high[k].max(accessor["max"][k].as_f64()? as f32 + shift);
+                }
             }
         }
     }
-    (lo[0] <= hi[0]).then_some((lo, hi))
+    let funnel = (low[0] <= high[0]).then(|| [(low[0] + high[0]) / 2., high[1], (low[2] + high[2]) / 2.]);
+    (lo[0] <= hi[0]).then_some((lo, hi, funnel))
 }
 
 #[cfg(test)]
@@ -863,6 +910,18 @@ mod ship_tests {
         out.extend(b"JSON");
         out.extend(json.as_bytes());
         std::fs::write(path, out).unwrap();
+    }
+
+    /// Her smoke comes out at the top middle of her funnel, where Let's Go's leaving scene stands its smoke's locator.
+    #[test]
+    fn the_ship_s_funnel_is_the_top_middle_of_her_chimney() {
+        let dir = crate::TestPath::new(format!("zone-funnel-{}", crate::test_run_id()));
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        std::fs::create_dir_all(dir.join("pieces")).unwrap();
+        glb(&dir.join("pieces").join("anne.glb"), r#"{"name":"h_00_ship_body_001","mesh":0},{"name":"h_00_ship_chimney_001","mesh":0,"translation":[7,2,0]}"#);
+        std::fs::write(dir.join("models").join("h.json"), r#"{"pieces":[{"model":"pieces/anne.glb","at":[40,0,25]}]}"#).unwrap();
+        assert_eq!(ship(&dir, "h", Cell::default()).expect("the ship").funnel, Some([7., 12., 0.]));
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 
     /// The ground of the harbour is named `field_ship_...`: it is no ship.
@@ -1281,6 +1340,18 @@ pub fn solid_triangles(folder: &Path, drawn: &[(String, Cell)]) -> Vec<[[f32; 3]
     drawn.iter().flat_map(|(zone, by)| stood(folder, &drawing(folder, zone, *by).unwrap_or_default())).collect()
 }
 
+/// Each thing the drawn zones stand, with its solid faces: whether it is a zone's own model, where it stands, its triangles.
+pub fn solid_pieces(folder: &Path, drawn: &[(String, Cell)]) -> Vec<(bool, [f32; 3], Vec<[[f32; 3]; 3]>)> {
+    drawn
+        .iter()
+        .flat_map(|(zone, by)| {
+            let model = format!("models/{zone}.glb");
+            drawing(folder, zone, *by).unwrap_or_default().into_iter().map(move |p| (p.file == model, p))
+        })
+        .map(|(model, p)| (model, p.at, stood(folder, std::slice::from_ref(&p))))
+        .collect()
+}
+
 /// `solid_triangles` in two lots: Let's Go's (the zone's model and what it placed) and ours (RED hidden, D-1848: whose piece hides him).
 pub fn solid_lots(folder: &Path, drawn: &[(String, Cell)]) -> [Vec<[[f32; 3]; 3]>; 2] {
     let mut lots: [Vec<[[f32; 3]; 3]>; 2] = Default::default();
@@ -1369,8 +1440,36 @@ pub fn height_at(map: &Map, x: f32, z: f32) -> Option<f32> {
     Some(row(z0) * (1. - fz) + row(z1) * fz)
 }
 
+/// Where a boat floats at `x`, `z` of a zone: the water's own height on a water cell, else (past the zone's edge, where the boat of
+/// Cinnabar lies) the sea's, the lowest water of the zone. None for a place with no heights or no water.
+pub fn float_level(map: &Map, x: f32, z: f32) -> Option<f32> {
+    if map.heights.is_empty() {
+        return None;
+    }
+    let at = crate::Cell(x.round() as i32, z.round() as i32);
+    if map.water(at) {
+        return height_at(map, x, z);
+    }
+    let cells = (0..map.height() as i32).flat_map(|y| (0..map.width() as i32).map(move |x| crate::Cell(x, y)));
+    cells.filter(|c| map.water(*c)).filter_map(|c| height_at(map, c.0 as f32, c.1 as f32)).reduce(f32::min)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_boat_past_the_zone_s_edge_floats_on_its_sea() {
+        // Three cells: land at 0, the sea at -0.5, a pond at 1.
+        let mut map = crate::Map::empty("z", vec!["...".into()], crate::Cell(0, 0));
+        map.heights = vec![0., -0.5, 1.];
+        map.behaviors = vec![0, 0x15, 0x10];
+        assert_eq!(super::float_level(&map, 1., 0.), Some(-0.5), "on the water");
+        assert_eq!(super::float_level(&map, 2., 0.), Some(1.), "on a pond");
+        assert_eq!(super::float_level(&map, 7., 0.), Some(-0.5), "past the edge: the sea, not the edge's ground");
+        assert_eq!(super::float_level(&map, 0., 0.), Some(-0.5), "a shore cell");
+        map.heights = Vec::new();
+        assert_eq!(super::float_level(&map, 1., 0.), None);
+    }
+
     /// BUG (the A/B's row 10, 12-25): a battle on the spot on the S.S. ANNE's deck looked past the model into a room's black.
     #[test]
     fn a_deck_is_told_by_its_stage() {
@@ -2063,6 +2162,41 @@ mod kept_glb_tests {
 mod camera_tests {
     use crate::riding::camera_in;
     use crate::Cell;
+
+    /// How many ways in a made place has: `cells` its rows, one door on `at` to the place itself, `dir` and `face` as written.
+    fn doors_of(kind: &str, cells: &[&str], at: (i32, i32), dir: Option<&str>, face: &str) -> usize {
+        let heights = vec![vec![0; cells[0].len()]; cells.len()];
+        let zone: super::Zone = serde_json::from_value(serde_json::json!({"zone": "made", "kind": kind, "cells": cells, "heights": heights,
+            "doors": [{"cells": [[at.0, at.1]], "dir": dir, "to": "made", "arrive": [1, 1], "face": face}]})).unwrap();
+        zone.map(std::slice::from_ref(&zone)).unwrap().warps.len()
+    }
+
+    const DOORWAY: [&str; 5] = [".....", ".....", ".....", "#...#", "....."];
+
+    #[test]
+    fn an_outdoor_step_on_door_takes_its_doorway() {
+        assert_eq!(doors_of("route", &DOORWAY, (2, 3), None, "north"), 3);
+    }
+
+    #[test]
+    fn a_door_in_a_wide_way_stays_one_cell() {
+        assert_eq!(doors_of("route", &[".......", ".......", "#.....#", "......."], (3, 2), None, "north"), 1);
+    }
+
+    #[test]
+    fn a_room_s_or_a_cave_s_step_on_door_stays_as_written() {
+        assert_eq!((doors_of("room", &DOORWAY, (2, 3), None, "north"), doors_of("cave", &DOORWAY, (2, 3), None, "north")), (1, 1));
+    }
+
+    #[test]
+    fn a_door_with_a_direction_stays_as_written() {
+        assert_eq!(doors_of("route", &DOORWAY, (2, 3), Some("north"), "north"), 1);
+    }
+
+    #[test]
+    fn a_door_entered_from_the_side_takes_its_column() {
+        assert_eq!(doors_of("route", &["..#..", ".....", ".....", ".....", "..#.."], (2, 2), None, "east"), 3);
+    }
 
     /// A zone file's own camera is in force on the cells whose middle its box holds, the smaller of two where they overlap, and on no other.
     #[test]

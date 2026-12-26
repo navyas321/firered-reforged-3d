@@ -1049,10 +1049,31 @@ fn beside(about: &str, session: &mut Session, game: &mut Game, world: &World) {
     let map = world.map(&game.map);
     // (on land: a start in the water beside him is no talk a player without a surfer can make: Articuno's was set two cells off, in the sea)
     let free = |c: Cell| map.terrain_walkable(c) && !firered_native_prototype::surfable_behavior(map.behavior(c)) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
-    let found = clear_start(person.at, game.facing, |c| map.behavior(c) == firered_native_prototype::MB_COUNTER, |c| map.terrain_walkable(c), free, &watched(people, &session.state, person.at));
+    // The ways in: the doors, and the rim where another map joins.
+    let mut ins: Vec<Cell> = map.warps.iter().map(|w| w.at).collect();
+    if !map.connections.is_empty() {
+        let (w, h) = (map.width() as i32, map.height() as i32);
+        ins.extend((0..w).flat_map(|x| [Cell(x, 0), Cell(x, h - 1)]).chain((0..h).flat_map(|y| [Cell(0, y), Cell(w - 1, y)])).filter(|&c| free(c)));
+    }
+    let found = start_beside(person.at, game.facing, |c| map.behavior(c) == firered_native_prototype::MB_COUNTER, |c| map.terrain_walkable(c), free, &watched(people, &session.state, person.at), &ins);
     if let Some((at, facing)) = found {
         (game.position, game.facing, game.elevation) = (at, facing, map.elevation(at));
     }
+}
+
+/// `clear_start` on the cells one can walk to from `ins`: a free cell in a closed pocket (behind the thing talked to) is no
+/// start. Where the walk reaches no side of the spot (a ledge, the water), the rule over every free cell stands.
+fn start_beside(spot: Cell, facing: Cell, counter: impl Fn(Cell) -> bool, walkable: impl Fn(Cell) -> bool, free: impl Fn(Cell) -> bool, watched: &[Cell], ins: &[Cell]) -> Option<(Cell, Cell)> {
+    let mut reached: std::collections::HashSet<(i32, i32)> = ins.iter().map(|c| (c.0, c.1)).collect();
+    let mut todo = ins.to_vec();
+    while let Some(c) = todo.pop() {
+        for n in [Cell(c.0 + 1, c.1), Cell(c.0 - 1, c.1), Cell(c.0, c.1 + 1), Cell(c.0, c.1 - 1)] {
+            if free(n) && reached.insert((n.0, n.1)) {
+                todo.push(n);
+            }
+        }
+    }
+    clear_start(spot, facing, &counter, &walkable, |c| free(c) && reached.contains(&(c.0, c.1)), watched).or_else(|| clear_start(spot, facing, &counter, &walkable, &free, watched))
 }
 
 /// The cells a scene does not start on where it can help it: those a trainer looks along, from where he stands as far as he sees
@@ -1132,7 +1153,8 @@ pub(super) fn other_line_cells(spec: &str, about: &str, world: &World, intro: &I
     let Some(people) = data.maps.get(&game.map) else { return Vec::new() };
     let map = world.map(&game.map);
     let line: Vec<Cell> = people.coords.iter().filter(|c| c.script.ends_with(name)).map(|c| c.at).collect();
-    let free = |c: Cell| map.terrain_walkable(c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
+    // (no line cell in the water for one who does not surf: a player cannot be there that early, cerulean-1)
+    let free = |c: Cell| map.terrain_walkable(c) && (game.surf.is_some() || !firered_native_prototype::surfable_behavior(map.behavior(c))) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
     let ahead = game.position.offset(game.facing);
     enterable(&line, free).into_iter().filter(|&c| c != ahead).map(|c| (c.0, c.1)).collect()
 }
@@ -1434,6 +1456,17 @@ mod tests {
         assert_eq!(clear_start(spot, Cell(0, -1), none, floor, floor, &every), Some((Cell(5, 6), Cell(0, -1))), "watched all round: still beside it");
         let wall = |c: Cell| c != Cell(5, 6);
         assert_eq!(clear_start(spot, Cell(0, -1), none, wall, |c| c == Cell(5, 7), &[]), Some((Cell(5, 7), Cell(0, -1))), "two cells off, the wall between");
+    }
+
+    /// The Fighting Dojo's ball: the side behind it is free and out of every step box, and no way leads there.
+    #[test]
+    fn a_scene_is_not_started_in_a_closed_pocket() {
+        let (spot, none, floor) = (Cell(6, 3), |_: Cell| false, |_: Cell| true);
+        let walls = [Cell(5, 2), Cell(5, 3), Cell(9, 2), Cell(9, 3), Cell(6, 1), Cell(7, 1), Cell(8, 1), Cell(6, 3), Cell(8, 3), Cell(7, 4)];
+        let free = |c: Cell| (3..12).contains(&c.0) && (1..10).contains(&c.1) && !walls.contains(&c);
+        let boxed = [Cell(6, 4)];
+        assert_eq!(start_beside(spot, Cell(0, -1), none, floor, free, &boxed, &[Cell(7, 9)]), Some((Cell(6, 4), Cell(0, -1))), "south of it, where the way leads");
+        assert_eq!(start_beside(spot, Cell(0, -1), none, floor, free, &boxed, &[]), Some((Cell(6, 2), Cell(0, 1))), "no way known: every free cell");
     }
 
     #[test]

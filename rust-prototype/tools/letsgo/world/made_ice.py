@@ -155,19 +155,6 @@ def step_edge():
     return model, settings, saved(dict(step_edge=Image.new('RGBA', (8, 8), (78, 54, 36, 255))))
 
 
-def falls():
-    """(model, settings, texture folder) of a waterfall's water (made_ground's `waterfall`): blue with white streaks the way it falls."""
-    rng = random.Random(17)
-    light = Image.new('L', (SIZE, SIZE), 0)
-    draw = ImageDraw.Draw(light)
-    for _ in range(46):
-        x, y, long = rng.randrange(SIZE), rng.randrange(SIZE), rng.randrange(40, 140)
-        _around(draw, [(x, y), (x, y + long)], rng.randrange(110, 256), rng.randrange(2, 9))
-    sheet = Image.composite(Image.new('RGB', light.size, (242, 250, 255)), Image.new('RGB', light.size, (74, 150, 222)), light).convert('RGBA')
-    model, settings = _model([_entry('falls', [('Texture01', 'falls')])])
-    return model, settings, saved(dict(falls=sheet))
-
-
 def own(kind):
     """(model, settings, texture folder) of `ice_cracked`: one face over the cell, a hair over the sheet."""
     import made_ground

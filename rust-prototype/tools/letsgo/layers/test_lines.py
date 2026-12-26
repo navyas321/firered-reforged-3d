@@ -317,3 +317,14 @@ def test_a_line_beside_somebody_keeps_firered_s_distance_from_where_he_stands():
     near = [{"events": ["trigger:17,5"], "cells": [(17, 4), (18, 4)]}]
     lines.near_its_person(near, place, plan, {(x, y) for x in range(24) for y in range(10)})
     assert near[0]["cells"] == [(17, 4), (18, 4)]
+
+
+def test_a_line_on_a_wider_road_gives_firereds_rows_in_order():
+    """FireRed's three trigger rows on a made road four wide: each event fires on its own row and the fourth is the last's, so a scene's walk,
+    as long as FireRed's for that row, ends by the player (Pewter's aide)."""
+    z = zone([], walked=wall({2, 3, 4, 5}))
+    plan = anchors.Anchored({"npc:1": (6, 1), "trigger:2,3": (2, 3), "trigger:3,3": (3, 3), "trigger:4,3": (4, 3)}, {}, [])
+    got = lines.lay(FR, z, plan, wall({2, 3, 4}), (3, 7), (3, 7))
+    assert got[0]["cells"] == [(2, 3), (3, 3), (4, 3), (5, 3)]
+    assert [plan.cells["trigger:%d,3" % x] for x in (2, 3, 4)] == [(2, 3), (3, 3), (4, 3)]
+    assert [lines.event_of(k, 3, 4) for k in range(4)] == [0, 1, 2, 2]

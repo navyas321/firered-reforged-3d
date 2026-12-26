@@ -42,6 +42,12 @@ pub struct Battler {
 /// The clips as this battle can play them, one for each of the table's, and whether it may: an arena clip as it is, if it keeps every
 /// Pokemon; a Pokemon's or a trainer's carried to that one's place, if it keeps that one.
 pub fn fitted(clips: &[Clip], battlers: &[Battler], safe: Safe, walls: &[[[f32; 3]; 3]]) -> (Vec<Clip>, Vec<bool>) {
+    fitted_by(clips, battlers, safe, walls, &|clip, _| (clip.clone(), true))
+}
+
+/// `fitted`, each clip also asked of the place the battle stands in: `also` is given the clip and the ones it must keep, and returns
+/// it as it will play and whether it may (out of doors: `battle_sight`, D-1815).
+pub fn fitted_by(clips: &[Clip], battlers: &[Battler], safe: Safe, walls: &[[[f32; 3]; 3]], also: &dyn Fn(&Clip, &[Battler]) -> (Clip, bool)) -> (Vec<Clip>, Vec<bool>) {
     // Only what stands high enough to stand in front of a body: the floor and what lies on it hide no one.
     let walls: Vec<[[f32; 3]; 3]> = walls.iter().copied().filter(|t| t.iter().any(|v| v[1] > WALL_OVER)).collect();
     let pokemon: Vec<([f32; 3], f32)> = battlers.iter().filter(|b| !b.trainer).map(|b| (b.at, b.height)).collect();
@@ -49,19 +55,24 @@ pub fn fitted(clips: &[Clip], battlers: &[Battler], safe: Safe, walls: &[[[f32; 
         .iter()
         .map(|clip| {
             if clip.subject == 0 {
-                let clip = if clip.name == FIRST && !keeps(clip, &pokemon, safe) { drawn_back(clip, &pokemon) } else { clip.clone() };
-                let may = keeps(&clip, &pokemon, safe) && clear(&clip, &pokemon, &walls);
-                return (clip, may);
+                // The first view draws back from a tall head (the line's rule), and the sight test then judges what will be played.
+                let drawn = if clip.name == FIRST && !keeps(clip, &pokemon, safe) { drawn_back(clip, &pokemon) } else { clip.clone() };
+                let all: Vec<Battler> = battlers.iter().filter(|b| !b.trainer).copied().collect();
+                let (played, may) = also(&drawn, &all);
+                return (played, may && keeps(&drawn, &pokemon, safe) && clear(&drawn, &pokemon, &walls));
             }
             let (trainer, side) = (clip.subject % 2 == 0, (clip.subject - 1) / 2);
             let may = |b: &&Battler| b.trainer == trainer && (side >= 2 || b.own == (side == 0));
             // Either side's: the foe's first, whom the player looks at.
             let by = battlers.iter().filter(may).filter(|b| !b.own).chain(battlers.iter().filter(may).filter(|b| b.own));
             for b in by {
-                let mut carried = carry(clip, b);
+                let carried = carry(clip, b);
                 if inside(&carried, &[(b.at, b.height)], safe, false) && clear(&carried, &[(b.at, b.height)], &walls) {
-                    carried.cuts_head = !inside(&carried, &[(b.at, b.height)], safe, true);
-                    return (carried, true);
+                    let (mut played, may) = also(&carried, std::slice::from_ref(b));
+                    if may {
+                        played.cuts_head = !inside(&carried, &[(b.at, b.height)], safe, true);
+                        return (played, true);
+                    }
                 }
             }
             (clip.clone(), false)
@@ -158,6 +169,21 @@ pub struct Pose {
     pub eye: [f32; 3],
     pub forward: [f32; 3],
     pub fov: f32,
+}
+
+/// The least height of the eye over the arena's floor, metres (`battle_sight`'s EYE_HEIGHT).
+const OVER_FLOOR: f32 = 0.5;
+
+/// `pose` with its eye no lower than the arena's lawn allows, still aimed through the point `ahead` metres along its own view. Some
+/// of Let's Go's clips stand a hand under the floor, where the grass covers the picture.
+pub fn off_the_floor(pose: Pose, ahead: f32) -> Pose {
+    if pose.eye[1] >= OVER_FLOOR {
+        return pose;
+    }
+    let eye = [pose.eye[0], OVER_FLOOR, pose.eye[2]];
+    let to: [f32; 3] = std::array::from_fn(|a| pose.eye[a] + pose.forward[a] * ahead - eye[a]);
+    let long = to.iter().map(|v| v * v).sum::<f32>().sqrt();
+    Pose { eye, forward: to.map(|v| v / long), fov: pose.fov }
 }
 
 /// The clips of `battle/waiting.json` that can be played, by name; none for a text that is not the table.
@@ -380,6 +406,21 @@ impl Waiting {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_waiting_clip_never_puts_the_eye_under_the_floor() {
+        let low = Pose { eye: [-1.86, -0.021, 0.73], forward: [0.8, 0.15, 0.58], fov: 0.8 };
+        let long = low.forward.iter().map(|v| v * v).sum::<f32>().sqrt();
+        let low = Pose { forward: low.forward.map(|v| v / long), ..low };
+        let up = off_the_floor(low, 8.);
+        assert!(up.eye[1] >= OVER_FLOOR, "the eye at {}", up.eye[1]);
+        assert_eq!((up.eye[0], up.eye[2], up.fov), (low.eye[0], low.eye[2], low.fov));
+        let aim: [f32; 3] = std::array::from_fn(|a| low.eye[a] + low.forward[a] * 8.);
+        let far = (0..3).map(|a| (aim[a] - up.eye[a]).powi(2)).sum::<f32>().sqrt();
+        assert!((0..3).all(|a| (up.eye[a] + up.forward[a] * far - aim[a]).abs() < 0.001), "still aimed at {aim:?}: {up:?}");
+        let high = Pose { eye: [0., 1.2, 3.], ..low };
+        assert_eq!(off_the_floor(high, 8.), high);
+    }
+
     /// Between two frames of a clip the camera has turned part of the way, as it has moved part of the way: 30 degrees between
     /// two frames is 15 half-way, by the shorter arc whichever sign the file's quaternion has.
     #[test]

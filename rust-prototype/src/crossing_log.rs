@@ -23,6 +23,8 @@ pub struct Row {
     pub spawn_ms: f32,
     pub scenes_ready: usize,
     pub nodes: usize,
+    /// Materials the render world has prepared since the frame before (less than 0: it let more go than it made).
+    pub prepared: i64,
     pub meshes: usize,
     pub mesh_bytes: u64,
     pub images: usize,
@@ -52,9 +54,21 @@ pub fn line(map: &str, k: i64, r: &Row) -> String {
     let k = if k == 0 { "0".to_string() } else { format!("{k:+}") };
     format!(
         "[XFRAME] {map} k={k} frame={:.2} rebuild={:.2} keep_scenes={:.2} release_pieces={:.2} settle={:.2} spawn={:.2} scenes_ready={} nodes={} \
-         meshes={}/{}B images={}/{}B upload_busy={} held_back={} unprepared={} unmade={} pending={}",
+         meshes={}/{}B images={}/{}B upload_busy={} held_back={} unprepared={} unmade={} pending={} prepared={}",
         r.frame_ms, r.rebuild, r.keep_scenes, r.release_pieces, r.settle, r.spawn_ms, r.scenes_ready, r.nodes, r.meshes, r.mesh_bytes, r.images,
-        r.image_bytes, u8::from(r.busy), r.held_back, r.unprepared, r.unmade, r.pending
+        r.image_bytes, u8::from(r.busy), r.held_back, r.unprepared, r.unmade, r.pending, r.prepared
+    )
+}
+
+/// A frame at or over this many milliseconds is told wherever it falls: the long frames of a walk came seconds after a crossing,
+/// past its window, while the neighbours' maps were still being prepared.
+pub const LONG_FRAME_MS: f32 = 100.0;
+
+/// The text of one `[LONG]` line: what stood in a long frame's way.
+pub fn long_line(r: &Row) -> String {
+    format!(
+        "[LONG] frame={:.2} rebuild={:.2} spawn={:.2} scenes_ready={} nodes={} upload_busy={} held_back={} unprepared={} unmade={} pending={} prepared={}",
+        r.frame_ms, r.rebuild, r.spawn_ms, r.scenes_ready, r.nodes, u8::from(r.busy), r.held_back, r.unprepared, r.unmade, r.pending, r.prepared
     )
 }
 
@@ -69,6 +83,9 @@ impl Window {
     /// The frame that is over. Returns the lines to print for it.
     pub fn end_frame(&mut self, row: Row) -> Vec<String> {
         let mut out = Vec::new();
+        if row.frame_ms >= LONG_FRAME_MS && self.armed.is_none() {
+            out.push(long_line(&row));
+        }
         if let Some((map, k)) = self.armed.take() {
             if k == 0 {
                 // the window opens: the rows kept before the crossing frame, then the crossing frame itself
@@ -102,13 +119,15 @@ struct State {
     cur: Row,
     last: Option<Instant>,
     spawn_from: Option<Instant>,
+    /// The render world's count of prepared materials at the last frame's end.
+    materials: usize,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
     let mut g = STATE.lock().ok()?;
-    let s = g.get_or_insert_with(|| State { window: Window::default(), cur: Row::default(), last: None, spawn_from: None });
+    let s = g.get_or_insert_with(|| State { window: Window::default(), cur: Row::default(), last: None, spawn_from: None, materials: 0 });
     Some(f(s))
 }
 
@@ -163,6 +182,8 @@ pub fn frame_end(meshes: Res<Assets<Mesh>>, images: Res<Assets<Image>>, uploads:
             s.cur.held_back = u.held_back;
             s.cur.unprepared = u.unprepared;
             s.cur.unmade = u.unmade;
+            s.cur.prepared = u.prepared as i64 - s.materials as i64;
+            s.materials = u.prepared;
         }
         let row = std::mem::take(&mut s.cur);
         s.window.end_frame(row)
@@ -174,3 +195,18 @@ pub fn frame_end(meshes: Res<Assets<Mesh>>, images: Res<Assets<Image>>, uploads:
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_frame_outside_a_crossing_says_how_many_materials_were_prepared() {
+        let mut w = Window::default();
+        assert!(w.end_frame(Row { frame_ms: LONG_FRAME_MS - 1.0, ..Default::default() }).is_empty());
+        let lines = w.end_frame(Row { frame_ms: 140.0, prepared: 37, unprepared: 240, ..Default::default() });
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].starts_with("[LONG] frame=140.00 ") && lines[0].ends_with("unprepared=240 unmade=0 pending=0 prepared=37"), "{}", lines[0]);
+        assert!(line("route1", 1, &Row { prepared: -3, ..Default::default() }).ends_with("pending=0 prepared=-3"));
+    }
+}

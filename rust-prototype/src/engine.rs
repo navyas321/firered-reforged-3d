@@ -1194,6 +1194,8 @@ struct Run {
     stat: (u8, i8),
     /// gBattleScripting.animArg1 (Cmd_setgraphicalstatchangevalues): the argument of the next animation that asks for it.
     anim_arg1: u8,
+    /// The animation gBattleScripting.animArg1 names, for a script that plays the variable (playanimation_var).
+    anim_named: Option<&'static str>,
     /// gBattleTextBuff1 and 2 (the stat's name; "fell!", "harshly fell!", "rose!" or "sharply rose!").
     buff1: String,
     buff2: String,
@@ -3531,6 +3533,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         recoil_share: None,
         stat: (0, 0),
         anim_arg1: 0,
+        anim_named: None,
         buff1: String::new(),
         buff2: String::new(),
         scr: actor,
@@ -5544,7 +5547,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let side = who(&r, arg(0));
                 let anim_arg = if arg(2) == "sB_ANIM_ARG1" { r.anim_arg1 } else { 0 };
                 // B_ANIM_TURN_TRAP plays the trapping move's own look (General_TurnTrap reads gBattleStruct->wrappedMove).
-                let anim = match (arg(1), b.wrapped_move[side].as_ref()) {
+                let named = match arg(1) {
+                    "sB_ANIM_ARG1" => r.anim_named.unwrap_or("sB_ANIM_ARG1"),
+                    a => a,
+                };
+                let anim = match (named, b.wrapped_move[side].as_ref()) {
                     ("B_ANIM_TURN_TRAP", Some(m)) => format!("B_ANIM_TURN_TRAP:{m}"),
                     (a, _) => a.to_owned(),
                 };
@@ -8226,6 +8233,7 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
         };
         let mut r = script_run(data, label, order[0], 0)?;
         r.chooser = 0; // B_MSG_SANDSTORM
+        r.anim_named = Some("B_ANIM_SANDSTORM_CONTINUES"); // battle_util.c 667
         r.turn_order = order.clone();
         interpret(b, data, r, 0)?;
     }
@@ -8247,6 +8255,7 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
         };
         let mut r = script_run(data, label, order[0], 0)?;
         r.chooser = 1; // B_MSG_HAIL
+        r.anim_named = Some("B_ANIM_HAIL_CONTINUES"); // battle_util.c 705
         r.turn_order = order.clone();
         interpret(b, data, r, 0)?;
     }
@@ -17664,6 +17673,50 @@ pub(crate) mod tests {
         assert_eq!(b.weather, 0);
     }
 
+    /// At a sandstorm's and a hail's turn end FireRed plays the weather's own animation: DoFieldEndTurnEffects names it in
+    /// gBattleScripting.animArg1 and the script plays that variable (playanimation_var). The variable's own name is no animation.
+    #[test]
+    fn a_sandstorms_and_a_hails_turn_end_ask_for_their_own_animation() {
+        let (d, all) = data();
+        for (m, want) in [("MOVE_SANDSTORM", "B_ANIM_SANDSTORM_CONTINUES"), ("MOVE_HAIL", "B_ANIM_HAIL_CONTINUES")] {
+            let mut b = Battle::new(&d, 3);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 20, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            b.chosen_move = [Some(m.into()), Some("MOVE_GROWL".into()), None, None];
+            run_move(&mut b, &all, 0, 0).unwrap();
+            b.events.clear();
+            end_of_turn(&mut b, &all).unwrap();
+            let asked: Vec<&str> = b.events.iter().filter_map(|e| match e { crate::show::ShowEvent::PlayAnimation { anim, .. } => Some(anim.as_str()), _ => None }).collect();
+            assert_eq!(asked, vec![want], "{m}");
+        }
+    }
+
+    /// The show is told when the weather changes its kind, once: RAIN DANCE says rain, its fifth turn end says none.
+    /// (The kinds are Brilliant Diamond's numbers: 1 sun, 2 rain, 3 hail, 4 sandstorm.)
+    #[test]
+    fn a_change_of_the_weathers_kind_is_said_to_the_show_once() {
+        let (d, all) = data();
+        let mut b = Battle::new(&d, 3);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Bulbasaur", 20, &["MOVE_RAIN_DANCE"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+        b.chosen_move = [Some("MOVE_RAIN_DANCE".into()), Some("MOVE_GROWL".into()), None, None];
+        let said = |b: &mut Battle| -> Vec<u8> {
+            let out = b.events.iter().filter_map(|e| match e { crate::show::ShowEvent::WeatherChanged { kind } => Some(*kind), _ => None }).collect();
+            b.events.clear();
+            out
+        };
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(said(&mut b), vec![2]);
+        for _ in 0..4 {
+            end_of_turn(&mut b, &all).unwrap();
+            assert!(said(&mut b).is_empty());
+        }
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(said(&mut b), vec![0]);
+    }
+
     /// M3: what weather changes. In CalculateBaseDamage rain boosts WATER and halves FIRE, sun the reverse, and any
     /// weather but sun halves SOLAR BEAM (CLOUD NINE or AIR LOCK anywhere stops it all). THUNDER cannot miss in
     /// rain (no draw) and has 50 accuracy in sun; SAND VEIL takes a fifth off accuracy in a sandstorm. Nothing
@@ -18125,6 +18178,67 @@ pub(crate) mod tests {
         b.log.clear();
         run_move(&mut b, &all, 0, 1).unwrap();
         assert_eq!(flat(&b.log), vec!["BULBASAUR used MUD-SLAP!", "Foe PIDGEY makes GROUND moves miss with LEVITATE!"]);
+    }
+
+    /// A charge stopped on its second turn by a flinch or full paralysis brings its user back, and the show is told: what a made
+    /// move's file hid on the first turn is seen again. Sleep's canceller ends nothing, as FireRed's.
+    #[test]
+    fn a_stopped_second_turn_shows_the_user_again() {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        for (way, said) in [("flinch", "flinched"), ("sleep", "asleep"), ("paralysis", "paralyzed")] {
+            // (full paralysis is one turn in four: the first seed that draws it)
+            let stopped = (1..200).find_map(|seed| {
+                let (mut b, d2) = engine_battle(&d, &all, seed, &["MOVE_FLY", "MOVE_GROWL"], &["MOVE_GROWL", "MOVE_TWISTER"]);
+                b.mons[0].stats[0] = 999;
+                b.mons[0].hp = 999;
+                b.mons[1].status2 |= 1 << 12; // (locked: the AI is not asked)
+                b.locked_move[1] = Some("MOVE_GROWL".into());
+                b.play(&d2, 0).unwrap();
+                assert_ne!(b.mons[0].status3 & (1 << 6), 0, "{way}: up in the air");
+                match way {
+                    // (a flinch is this turn's: a faster foe's TWISTER, which reaches one in the air)
+                    "flinch" => {
+                        b.mons[1].stats[3] = 999;
+                        b.mons[1].status2 |= 1 << 12; // (locked: the AI is not asked)
+                        b.locked_move[1] = Some("MOVE_TWISTER".into());
+                    }
+                    "sleep" => b.mons[0].status = 3,
+                    _ => b.mons[0].status |= 1 << 6,
+                }
+                b.log.clear();
+                b.events.clear();
+                b.play(&d2, 1).unwrap();
+                b.log.iter().any(|l| l.contains(said)).then_some(b)
+            });
+            let b = stopped.unwrap_or_else(|| panic!("{way}: never stopped the move"));
+            // (CANCELLER_ASLEEP ends no charge, battle_util.c 1289-1296: every way of falling asleep has ended it before; the flinch's
+            // canceller, 1366, and the paralysis script's cancelmultiturnmoves do)
+            if way == "sleep" {
+                assert_ne!(b.mons[0].status3 & battle::SEMI_INVULNERABLE, 0, "{way}");
+                continue;
+            }
+            assert_eq!(b.mons[0].status3 & battle::SEMI_INVULNERABLE, 0, "{way}");
+            assert!(b.events.iter().any(|e| matches!(e, crate::show::ShowEvent::AwayChanged { side: 0, away: false })), "{way}: {:?}", b.events);
+        }
+    }
+
+    /// The user of a two-turn move faints of poison while it is away: whoever is sent in for it is there to be seen.
+    #[test]
+    fn a_user_fainting_while_away_leaves_its_replacement_seen() {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        let (mut b, d2) = engine_battle(&d, &all, 1, &["MOVE_FLY", "MOVE_GROWL"], &["MOVE_GROWL"]);
+        b.mons[0].status = 1 << 3;
+        b.mons[0].hp = 1;
+        b.play(&d2, 0).unwrap();
+        assert_eq!(b.mons[0].hp, 0, "{:?}", b.log);
+        let next = mon(&d2, "Ivysaur", 30, &["MOVE_GROWL"], &all);
+        b.send_in(&d2, 0, next).unwrap();
+        b.sync_away();
+        assert_eq!(b.mons[0].status3 & battle::SEMI_INVULNERABLE, 0);
+        let last = b.events.iter().rev().find_map(|e| match e { crate::show::ShowEvent::AwayChanged { side: 0, away } => Some(*away), _ => None });
+        assert_ne!(last, Some(true), "{:?}", b.events);
     }
 
     /// M3: FLY, DIG, DIVE and BOUNCE. The first turn says only where the user went and puts it out of reach: the foe's

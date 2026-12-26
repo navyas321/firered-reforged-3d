@@ -73,8 +73,9 @@ REFUSED = re.compile(r'^world: (\S+) refused: (.*)$', re.S)
 
 
 def reader(romfs, world, say):
-    from world import read
+    from world import plates, read
     read.make(romfs, world, read.all_zones(romfs), say=say)
+    plates.write(romfs, world)
 
 
 def layers(world, data, only=None):
@@ -142,6 +143,7 @@ def added(world, data, say):
                 if json.load(f)['kind'] in ('town', 'route'):
                     open_air.append(maps[name])
     topped = wall_kinds.tops(open_air)      # the tiles of a mass of rock's flat top, by these places' own cells
+    southed = wall_kinds.south_walls(open_air)      # and of its south wall
     for name in lacking:      # each added place: the light of its kind, and what FireRed draws on each blocked cell of an open-air one (the maker's edges)
         path = os.path.join(world, 'zones', name + '.json')
         if not os.path.isfile(path):
@@ -152,6 +154,11 @@ def added(world, data, say):
         if name not in rooms and zone['kind'] in ('town', 'route'):
             zone['walls'] = wall_kinds.of(maps[name], zone['cells'])
             zone['tops'] = wall_kinds.top_rows(maps[name], zone['cells'], topped)
+            rows = wall_kinds.south_rows(maps[name], zone['cells'], southed)
+            if any('S' in row for row in rows):      # where the tiles split: the tops stand in their order (made_ground.tiered)
+                zone['south_walls'] = rows
+            elif any('T' in row for row in zone['tops']):
+                print('world: %s: FireRed draws no south wall of its own here: its tops stand as they are' % name)
         if name not in rooms and zone['kind'] in skirt.OUTDOOR and (block := wall_kinds.border(maps[name], game['metatile_attributes'])):
             zone['border'] = block      # what FireRed draws past its edge (world/skirt.py past)
         if name not in rooms:      # its ground's kind, its heights and a cave's walls, by FireRed's own cells (world/added_cells.py)
@@ -187,6 +194,38 @@ def level_seams(world, names):
 
 
 ENVIRONMENTS = 'Data/StreamingAssets/AssetAssistant/Environments'
+
+
+DIAMOND_EFFECTS = 'Data/StreamingAssets/AssetAssistant/Effects/'
+DIAMOND_FALL = DIAMOND_EFFECTS + 'effect/prefab/field/ef_f_bg_waterfall_01'
+
+
+def diamond_fall(second, work, say):
+    """Brilliant Diamond's outdoor fall as (its prefab, the bundles its materials lie in), in bytes, or None without its files: from
+    `second` (the unpacked files), else from the player's own game file as Setup hands it (`bd_files`), these files alone written under `work`."""
+    wanted = [DIAMOND_FALL] + [DIAMOND_EFFECTS + name for name in ('effect_common', 'fxparticle')]
+    root = second
+    if not root:
+        game_file, keys = os.environ.get('FR3D_BD_GAME'), os.environ.get('FR3D_BD_KEYS')
+        if not (game_file and keys):
+            return None
+        import bdsp_nsp
+        try:
+            game = bdsp_nsp.open_game(game_file, keys, update_nsp=os.environ.get('FR3D_BD_UPDATE') or None)
+            game.materialize([p for p in wanted if p in game.files], work)
+        except (bdsp_nsp.NspError, OSError) as e:
+            say('world: your Brilliant Diamond files could not be read (%s)' % type(e).__name__)
+            return None
+        root = work
+    found = [os.path.join(root, *p.split('/')) for p in wanted]
+    if not os.path.isfile(found[0]):
+        return None
+    held = []
+    for path in found:
+        if os.path.isfile(path):
+            with open(path, 'rb') as f:
+                held.append(f.read())
+    return held[0], held[1:]
 
 
 def bd_files(second, work, say):
@@ -366,6 +405,12 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     room()
     refused += [name for name in dress_places(second, world, say, **(dict(only=only) if only is not None else {})) if name not in refused]
     if make_models is maker:      # everyone shows from play's camera: judged once, after every piece stands
+        from world import made_effects
+        bd = os.path.join(world, '.bd')
+        try:      # the outdoor falls: Diamond's where the player has it
+            made_effects.falls(world, diamond_fall(second, bd, say))
+        finally:
+            shutil.rmtree(bd, ignore_errors=True)
         import sight
         for line in sight.judge(world, data):
             say(line)

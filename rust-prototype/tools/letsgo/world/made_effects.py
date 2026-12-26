@@ -1,6 +1,8 @@
 """Let's Go's environment effects (cave drips, mists, torch fires, a fountain's jet): where its placement list 9 sets them down, as a zone file
 writes them (`effects`), and their particle files read by the reader the moves' effects use, as world/effects.json and world/effects/pictures."""
+import copy
 import json
+import math
 import os
 
 from .zones import CELL
@@ -8,6 +10,237 @@ from .placing import EFFECTS as LIST, effects as placed, NONE      # noqa: F401 
 
 PARTICLES = 'bin/field/effect/particle'
 BATTLE_PARTICLES = 'bin/battle/waza/particle'
+
+
+# A waterfall (BUG-5e1a7b92): Let's Go's cave water falls as a sheet of its own with sliding pictures. A zone's fall cells place
+# that effect, whole (its sheets, foam and ripple), stretched over the cells.
+FALL = 'ef_env_cave_water_fall'
+FALL_FILE = 'bin/field/effect/particle/ef_env_cave/ef_env_cave_water.ptcl'
+SHEET = (0.1062, 0.388, 0.2774)      # its sheet as the file places it, in cells: wide, tall, long (its mesh at the particles' unit)
+# The made slope under a fall runs on the very plane from the top line to the foot line, and the shore beside the foot stands over its
+# water: a fall on that plane was drawn inside the ground and not seen. Our own figure, cells.
+LIFT = 0.15
+
+
+def falls_rows(zone, log=print):
+    """The effect rows of a zone's waterfalls: one for each block of its fall cells, with the line it tops on (`top`: [y, z], the water
+    above, the block's north edge), the line it lands on (`foot`, its south edge) and how many cells it is wide. Nothing of the file is
+    stretched (`scale` 1). A block with no drop (water level above and below) has no water to fall: no row."""
+    import made_ground
+    left = dict(made_ground.flights(zone, 'waterfall')) if zone.get('cells') else {}
+    rows = []
+    while left:
+        block, todo = {}, [min(left, key=lambda c: (c[1], c[0]))]
+        while todo:
+            c = todo.pop()
+            if c in left:
+                block[c] = left.pop(c)
+                todo += [(c[0] + dx, c[1] + dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+        xs, zs = [x for x, _ in block], [z for _, z in block]
+        wide, long_ = max(xs) - min(xs) + 1, max(zs) - min(zs) + 1
+        # from the water above (the row north of the block) to the water below (the row south of it); where rock stands there instead,
+        # the block's own edge (a fall out of the rock)
+        def level(x, z, other, edge):
+            if not (0 <= z < len(zone['heights']) and 0 <= x < len(zone['heights'][z])):
+                return other
+            if 0 <= z < len(zone['cells']) and x < len(zone['cells'][z]) and zone['cells'][z][x] == '#' and (x, z) not in block:
+                return edge
+            return zone['heights'][z][x] / 100
+        top = max(level(x, min(zs) - 1, h + climb / 4, h + climb / 2) for (x, z), (h, climb) in block.items() if z == min(zs))
+        foot = min(level(x, max(zs) + 1, h - climb / 4, h - climb / 2) for (x, z), (h, climb) in block.items() if z == max(zs))
+        if top <= foot:
+            log('world: %s: the fall cells at (%d, %d) lie level: no falling water there' % (zone.get('zone'), min(xs), min(zs)))
+            continue
+        top, foot = round(top + LIFT, 4), round(foot + LIFT, 4)
+        rows.append(dict(name=FALL, file=FALL_FILE, at=[min(xs) + wide / 2, round(foot, 4), min(zs) + long_ / 2], turn=0.0, scale=[1, 1, 1],
+                         top=[round(top, 4), float(min(zs))], foot=[round(foot, 4), float(max(zs) + 1)], wide=wide))
+    return rows
+
+
+DIAMOND = 'ef_f_bg_waterfall_01'
+
+
+def falls_table(world, effects, parts):
+    """Names every zone's fall row by its own block (wide, drop, long) and writes what each plays into `effects` ({name: {"emitters"}}):
+    Diamond's parts (`parts`: bd_particles.field's, their pictures said) where they are at hand, else Let's Go's cave fall taken apart
+    (`effects[FALL]`: its records): its sheets on a face of that block, its other emitters at each foot cell. The name `FALL` is left
+    nowhere: what it played was the file's sheet as a thread in the middle of the block."""
+    records = effects.get(FALL, {}).get('emitters')
+    if not parts and records is None:
+        return
+    top = os.path.join(world, 'zones')
+    for f in sorted(os.listdir(top)):
+        if not f.endswith('.json'):
+            continue
+        path = os.path.join(top, f)
+        with open(path, encoding='utf-8') as fh:
+            zone = json.load(fh)
+        falls = [r for r in zone.get('effects', []) if r['name'] == FALL]
+        if not falls:
+            continue
+        rows = [r for r in zone['effects'] if r['name'] != FALL]
+        for row in falls:
+            wide, drop, long_ = row['wide'], round(row['top'][0] - row['foot'][0], 4), round(row['foot'][1] - row['top'][1], 4)
+            name = '%s_%g_%g_%g' % (DIAMOND if parts else FALL, wide, drop, long_)
+            rows.append(dict(row, name=name, **({'file': 'bd'} if parts else {})))
+            effects[name] = dict(emitters=diamond_over(parts, wide, drop, long_) if parts else sheets_over(records, wide, drop, long_))
+            if not parts:
+                rows += foot_rows(row)
+                effects[FALL_FOOT] = dict(emitters=foot_of(records))
+        zone['effects'] = rows
+        with open(path, 'w', encoding='utf-8', newline='\n') as fh:
+            json.dump(zone, fh, separators=(',', ':'))
+    effects.pop(FALL, None)
+
+
+# Where only Let's Go is at hand, its cave fall is taken apart: the two sheets lie on a flat face over the fall cells, the rest stands at
+# the foot, once per cell.
+FALL_FOOT = FALL + '_foot'
+SHEETS = ('basecolor', 'center')
+
+
+def sheets_over(records, wide, drop, long_):
+    """The cave fall's two sheets on a flat face over a block `wide` by `long_` cells that drops `drop`: from the top line (north, up) to
+    the foot line (south), about the block's middle at the foot's height. One thread in each cell's middle, the file's own width, its
+    picture once across and repeated along the slope at the file's length: streaks on the water (tiled across it was a faint film), in
+    the particles' units (a hundredth of a cell)."""
+    out = []
+    for e in records:
+        if e['name'] not in SHEETS:
+            continue
+        had = e['mesh']
+        high = [p[1] for p in had['pos']]
+        us = [u for u, _ in had['uv']]
+        v_top = had['uv'][high.index(max(high))][1]
+        v_foot = had['uv'][high.index(min(high))][1]
+        v_end = v_top + (v_foot - v_top) * math.hypot(drop, long_) / math.hypot(SHEET[1], SHEET[2])
+        pos, uv, tris = [], [], []
+        for i in range(max(1, round(wide))):
+            x0, x1 = (-wide / 2 + i + 0.5 + side * SHEET[0] / 2 for side in (-1, 1))
+            at = len(pos)
+            for x, u in ((x0, min(us)), (x1, max(us))):
+                pos += [[x * 100, drop * 100, -long_ * 50], [x * 100, 0.0, long_ * 50]]
+                uv += [[u, v_top], [u, v_end]]
+            tris += [at, at + 1, at + 2, at + 2, at + 1, at + 3]
+        out.append(dict(e, mesh=dict(had, pos=pos, uv=uv, tris=tris, alpha=[1.0] * len(pos))))
+    return out
+
+
+def foot_of(records):
+    """What the cave fall does at its foot: every emitter but its two sheets."""
+    return [e for e in records if e['name'] not in SHEETS]
+
+
+def foot_rows(row):
+    """The rows of the foot's emitters for one fall (`row`: falls_rows'): one at the middle of each of its foot cells, on the foot line."""
+    x, foot_y, foot_z = row['at'][0] - row['wide'] / 2, row['foot'][0], row['foot'][1]
+    return [dict(name=FALL_FOOT, file=FALL_FILE, at=[x + i + 0.5, foot_y, foot_z], turn=0.0, scale=[1, 1, 1]) for i in range(row['wide'])]
+
+
+# Where Diamond's files are at hand, its own outdoor fall (`ef_f_bg_waterfall_01`, read by moves/bd_particles.field): every part at its
+# own size, only the sheet laid from the foot line to the top line.
+SHEET_WIDE, SHEET_HIGH = 3.0, 4.75      # its sheet, in cells
+FRAMES = 60      # the world's effects play at 60 a second (src/world_effects.rs RATE), Diamond's scrolls are by the second
+
+
+def at_rate(e, rate):
+    """An emitter said in frames of a file that counts `rate` a second (moves/FORM.md `rate`), said in the world's `FRAMES`."""
+    k = FRAMES / rate
+    if k == 1:
+        return e
+    out = dict(e)
+    for key in ('delay', 'duration', 'every', 'life'):
+        if key in out:
+            out[key] = round(out[key] * k)
+    for key in ('speed', 'spin', 'rate', 'push', 'outward'):
+        if key in out:
+            out[key] = round(out[key] / k, 6)
+    if 'velocity' in out:
+        out['velocity'] = [round(v / k, 6) for v in out['velocity']]
+    if 'fall' in out:
+        out['fall'] = [round(v / k / k, 6) for v in out['fall']]
+    if 'drag' in out:
+        out['drag'] = round(out['drag'] ** (1 / k), 6)
+    if 'more_bursts' in out:
+        out['more_bursts'] = [[round(at * k), n] for at, n in out['more_bursts']]
+    if 'path' in out:
+        out['path'] = [[round(p[0] * k), *p[1:]] for p in out['path']]
+    return out
+
+
+def diamond_over(parts, wide, drop, long_):
+    """Diamond's parts over a block `wide` by `long_` cells that drops `drop`, about the block's middle at the foot's height, in the
+    particles' units. Sheet (`base*`): upright in the file, laid on the slope from the foot line (south) to the top line (north); the lip
+    (`edge`) hangs on the top line, the wave lies level from the foot line, the rest stands at the foot, as far in front of it as the file
+    stands it behind its root. A wider fall takes the whole set again, round(wide / 3) times, each scaled across to fit.
+    A READING OF OURS: a part's picture runs toward the foot at the fastest of its controller's scrolls down the picture (the file has two
+    lists for each picture, taken as where it starts and how fast it moves)."""
+    from moves import bd_particles
+    copies = max(1, round(wide / SHEET_WIDE))
+    across = wide / (SHEET_WIDE * copies)
+    foot, top = long_ * 50, -long_ * 50
+    out = []
+    for i in range(copies):
+        middle = (-wide / 2 + wide * (i + 0.5) / copies) * 100
+        for part in parts:
+            e = at_rate({k: v for k, v in part.items() if k not in ('at', 'scroll')}, bd_particles.RATE)
+            if 'mesh' in part:
+                if part['name'].startswith('base'):
+                    up = lambda y: (y / 100 + SHEET_HIGH / 2) / SHEET_HIGH      # 0 at its foot, 1 at its top
+                    pos = [[x * across + middle, up(y) * drop * 100, foot - up(y) * long_ * 100] for x, y, _ in part['mesh']['pos']]
+                else:
+                    y0, z0 = (drop * 100, top) if part['name'] == 'edge' else (0.0, foot)
+                    pos = [[x * across + middle, y + y0, z + z0] for x, y, z in part['mesh']['pos']]
+                e['mesh'] = dict(part['mesh'], pos=[[round(c, 4) + 0.0 for c in p] for p in pos])
+                speed = max((abs(v) for _u, v in part.get('scroll', [[], []])[1]), default=0.0)
+                if speed:
+                    e['slide'] = [[1.0, 1.0, 0.0, round(speed / FRAMES, 4)]]
+            else:
+                e['path'] = [[0, middle + 0.0, 0.0, round(foot - part['at'][2] * 100, 4) + 0.0]]
+            out.append(e)
+    return out
+
+
+def falls(world, diamond):
+    """world/effects.json's falls, and every zone's fall rows: `diamond`: (its outdoor fall's prefab, the shared bundles) as bytes, where
+    the player has Diamond's files, else None and Let's Go's cave fall is taken apart (`falls_table`)."""
+    from moves import bd_particles
+    path = os.path.join(world, 'effects.json')
+    with open(path, encoding='utf-8') as f:
+        table = json.load(f)
+    parts = None
+    if diamond:
+        images = {}
+        parts = bd_particles.field(*diamond, images=images)
+        folder = os.path.join(world, 'effects', 'made', 'pictures')
+        os.makedirs(folder, exist_ok=True)
+        for e in parts:
+            name, (across, down) = e.pop('texture', None), e.pop('sheet', (1, 1))
+            linear = e.pop('linear', False)
+            if name:
+                rel = 'made/pictures/bd-%s.png' % name
+                images[name].save(os.path.join(world, 'effects', rel))
+                e['picture'] = dict(file=rel, across=across, down=down, frames=across * down, **({'linear': True} if linear else {}))
+    falls_table(world, table['effects'], parts)
+    with open(path, 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(table, f, separators=(',', ':'))
+
+
+def add_falls(world, log=print):
+    """Each zone file's falls, placed once: a second run changes nothing."""
+    top = os.path.join(world, 'zones')
+    for f in sorted(os.listdir(top)):
+        if not f.endswith('.json'):
+            continue
+        path = os.path.join(top, f)
+        with open(path, encoding='utf-8') as fh:
+            zone = json.load(fh)
+        had = zone.get('effects', [])
+        now = [e for e in had if not e['name'].startswith((FALL, DIAMOND))] + falls_rows(zone, log)
+        if now != had:
+            zone['effects'] = now
+            with open(path, 'w', encoding='utf-8', newline='\n') as fh:
+                json.dump(zone, fh, separators=(',', ':'))
 
 
 def named(world):
@@ -19,6 +252,15 @@ def named(world):
             with open(os.path.join(top, f), encoding='utf-8') as fh:
                 out.update({e['name']: e['file'] for e in json.load(fh).get('effects', [])})
     return out
+
+
+# Effects a scene plays, which no zone places. The S.S. Anne's funnel smoke and water are her leaving demo's own (ev0440).
+SCENES = {name: 'bin/demo/res/effect/ev0440_ship/particle/%s.ptcl' % name for name in ('ev0440_ShipSmoke', 'ev0440_WaterSplash')}
+
+
+def all_effects(world):
+    """{effect name: its particle file} of everything effects.json is made with: the zones' effects and the scenes'."""
+    return {**named(world), **SCENES}
 
 
 def shapes_elsewhere(particles, data, r, out_dir):
@@ -90,7 +332,8 @@ def grain(made, e, slots, infos, out_dir, shift=False):
     """A card of two pictures, one a shape and one a tiling grain, is drawn as the one laid over the other. Where the first is a shape
     drawn once (the forest's light shafts) the grain lies over it; where the first tiles and the second is a sheet of several shapes
     (Pokemon Tower's mist) the sheet's cells are what is drawn, each broken by the grain. One picture alone is a solid beam with cut
-    ends, or a slab with straight edges. How Let's Go slides the grain is not read: the grain lies still. `shift`: the emitter's program
+    ends, or a slab with straight edges. A grain laid here lies still: a shape drawn once
+    whose further pictures have their own scale or slide is kept apart instead (`laid_apart`). `shift`: the emitter's program
     reads the first picture only to shift where the sheet is read, and the card's cover is the sheet times the third picture.
     The shafts' own program (read): the colour is the shape times the grain plus the third picture, and the cover is the shape's
     alone."""
@@ -178,6 +421,48 @@ def grain(made, e, slots, infos, out_dir, shift=False):
     picture['file'] = rel
 
 
+def laid_apart(made, name, e, read, slots, infos, out_dir):
+    """The record of a card of two or three pictures, one of which slides, with the pictures kept apart, each by the file's own
+    scale and speed (moves/FORM.md, `places`); so is a shape drawn once under a grain the file lays at its own scale. `read` is the
+    emitter as `lg_particles.read(places=True)` gives it. None where nothing slides (one still picture says the same) or where the
+    pictures cannot be kept apart: that card is laid as one still picture (`grain`)."""
+    places = read.get('places') or []
+    by_slot = {s.get('slot'): s for s in slots if s.get('file')}
+    if 'mesh' in e or 'trail' in e or len(by_slot) < 2 or 0 not in by_slot:
+        return None
+    of = lambda k: places[k] if k < len(places) else {}
+    slides = any('slide' in of(k) for k in by_slot)
+    if 'shift' in read:
+        return _apart_shifted(made, name, e, read, by_slot, [of(1), of(0), of(2)], infos, out_dir) if slides else None
+    shape = (by_slot[0].get('wrap') == ['clamp', 'clamp'] and by_slot.get(1, {}).get('wrap') == ['repeat', 'repeat']
+             and any('times' in of(k) for k in (1, 2)))
+    if not (slides or shape):
+        return None
+    told = dict(name=e.get('name'), slots=slots, unnamed=[])
+    return made._apart_one(name, {**e, 'said': read.get('said'), 'places': places}, told, infos, out_dir)
+
+
+def _apart_shifted(made, name, e, read, by_slot, places, infos, out_dir):
+    """A card whose program reads its first picture only to shift where the second is read: the second is the card's picture, the
+    first and third are worn by the player, and `places` are in that order. Where the sheet lies in another field effect's file the
+    moves' maker left the card one picture: it is built here the same way. A picture drawn twice under a shift is left as it was."""
+    first, seen = by_slot[0], by_slot.get(1)
+    if not seen or any(list(s.get('repeat') or [1, 1]) != [1, 1] for s in (first, seen)):
+        return None
+    r = copy.deepcopy(e)
+    # Built anew with the file's own words: they say how the third joins (added for a flame, not multiplied) and which channel
+    # is its see-through; the effect's records are read without them.
+    r.update(shift=read['shift'], bend_over=read.get('bend_over'), said=read.get('said'))
+    made.shifted(r, seen, first, [by_slot[k] for k in sorted(by_slot)], [])
+    if r.get('unmasked'):
+        return None
+    made.lay({name: [r]}, {name: infos}, out_dir)
+    r.pop('said', None)
+    r.pop('mask', None)
+    r['places'] = places
+    return r
+
+
 def bare(e):
     """A world effect's stripe is drawn alone: the card at its head is the picture the stripe takes, and Let's Go shows no head (the
     Cycling Road's wind: one thin line a streak)."""
@@ -216,9 +501,14 @@ def white(e, out_dir):
     picture['file'] = rel
 
 
+def effect_of(name, records, read):
+    """The made effect's table row: its records, each with its set's name as the file says it (`read`)."""
+    return {'emitters': [dict(e, set=t['set']) for e, t in zip(records, read)]}
+
+
 def make(romfs, world, log=print):
     """world/effects.json: {"effects": {name: {"emitters": the made moves' form of a particle file (moves/FORM.md, "Particle files"),
-    each with its set's name}}, "not_made": [names]}, for every effect a zone places; their pictures under world/effects, which an
+    each with its set's name}}, "not_made": [names]}, for every effect a zone places or a scene plays (SCENES); their pictures under world/effects, which an
     emitter's `picture.file` is said from."""
     import lg_particle
     import import_letsgo_effects      # the reader and the maker's steps the moves' effects use: need the tool folder on the path
@@ -226,7 +516,8 @@ def make(romfs, world, log=print):
     out_dir = os.path.join(world, 'effects')
     folder = os.path.join(out_dir, 'pictures')
     effects, seen, saved, not_made = {}, {}, {}, []
-    for name, file in sorted(named(world).items()):
+    add_falls(world, log)
+    for name, file in sorted(all_effects(world).items()):
         path = os.path.join(romfs, *file.split('/'))
         if not os.path.isfile(path):
             log('world: the effect %s: no file %s, not made' % (name, file))
@@ -249,6 +540,7 @@ def make(romfs, world, log=print):
             # The moves' own words for joining an emitter's pictures (`said`) are a move's: a field effect keeps its pictures as
             # they are, shaped by the grain or sheet laid over them.
             records = [{k: v for k, v in e.items() if k != 'said'} for e in lg_particles.read(data, world=True)]
+            own = None      # each picture's own place, read only for a card that may be kept apart
             laid = made.merge(0, {key: records}, {key: {'emitters': told}})['files']
             for (i, emitter), picture in lent.items():
                 if i < len(laid[key]) and laid[key][i]['name'] == emitter:
@@ -264,7 +556,14 @@ def make(romfs, world, log=print):
                     slots = sorted(told[i]['slots'] + [shapes[i]], key=lambda s: s.get('slot', 0)) if i in shapes else told[i]['slots']
                     if i in thirds and slots and slots[0].get('wrap') == ['clamp', 'clamp']:      # a shape drawn once
                         slots = slots + [thirds[i]]
-                    grain(made, e, slots, {**r['pictures'], **more}, out_dir, shift=bool(told[i].get('first_shifts')))
+                    apart = None
+                    if len(slots) > 1:
+                        own = own or lg_particles.read(data, world=True, places=True)
+                        apart = laid_apart(made, key, e, own[i], slots, {**r['pictures'], **more}, out_dir)
+                    if apart is None:
+                        grain(made, e, slots, {**r['pictures'], **more}, out_dir, shift=bool(told[i].get('first_shifts')))
+                    else:
+                        laid[key][i] = apart
             steps = made.tables(data, r)
             for i, e in enumerate(laid[key]):
                 unpack(e, out_dir)
@@ -277,7 +576,7 @@ def make(romfs, world, log=print):
             for e, said in zip(laid[key], told):
                 if 'mesh' in e and 'picture' not in e and e['name'] == said['name'] and not said['slots'] and not said.get('unnamed'):
                     e['picture'] = plain(out_dir)
-            effects[name] = {'emitters': [dict(e, set=t['set']) for e, t in zip(laid[key], r['emitters'])]}
+            effects[name] = effect_of(name, laid[key], r['emitters'])
         except MemoryError:
             raise
         except Exception as e:      # that effect is not drawn; the world stage goes on

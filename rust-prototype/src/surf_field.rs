@@ -59,6 +59,16 @@ pub(super) fn land_from_fall(field: &mut field_screen::Field, s: &mut Simulation
     s.game.mount = None;
 }
 
+/// D-570(1): the truck of the empty dock has been pushed and stands still: its place shows what lay under it (mew_truck.rs). What
+/// the flag stands there comes in this frame and shuts its cells: no script runs, so the script loop's remaking never would.
+pub(super) fn truck_comes_to_rest(field: &mut field_screen::Field, s: &mut Simulation, state: &mut firered_native_prototype::core::State) {
+    if firered_native_prototype::mew_truck::settle(&mut field.actors, state) {
+        field.actors.spawn_cleared(state);
+        field.actors.sync(&mut s.world, state);
+        s.dirty = true;
+    }
+}
+
 pub(super) fn drive(
     mut s: ResMut<Simulation>,
     mut session: ResMut<persistence::Session>,
@@ -82,7 +92,7 @@ pub(super) fn drive(
         }
     }
     // D-570(1): the truck of the empty dock has been pushed and stands still: its place now shows what lay under it (mew_truck.rs).
-    firered_native_prototype::mew_truck::settle(&mut field.actors, &mut session.state);
+    truck_comes_to_rest(&mut field, s, &mut session.state);
     // A at the waterfall (GetInteractedWaterScript): Modern: the badge and the HM (FH-15) and a surfer moving north start the climb with
     // FH-17's Pokemon, one press, no question (FH-5); anything else is FireRed's own wall of water (EventScript_CantUseWaterfall).
     // FireRed original: FireRed's own scripts as GetInteractedWaterScript picks them: with FLAG_BADGE07_GET and a surfer moving north,

@@ -167,3 +167,27 @@ def test_a_cave_under_the_open_sky_is_not_fought_on_the_caves_ground(tmp_path):
     zone(tmp_path, 'navel_rock_1f', kind='cave', sky=False, floor_kinds={'f': 'a_piece'}, floor=['f'], cells=['.'])
     arenas.name_zones(str(tmp_path), dict(TABLE, mountain='btl_N_mountain'))
     assert read(tmp_path, 'navel_rock_summit')['arena'] == 'btl_N_mountain' and read(tmp_path, 'navel_rock_1f')['arena'] == 'btl_N_cave'
+
+
+def test_the_grass_arena_stands_in_the_ring_that_holds_the_firs_and_rocky_hills(tmp_path, monkeypatch):
+    """Let's Go's picture of Route 22's battle: firs and rocky hills behind the grass arena. The ring of the arena's own name has neither."""
+    import json
+    import import_letsgo_battle as battle
+    (tmp_path / 'bin' / 'archive' / 'background').mkdir(parents=True)
+    for ring in ('btl_F_grass', 'btl_F_mountain', 'btl_F_cave'):
+        (tmp_path / 'bin' / 'archive' / 'background' / (ring + '.gfpak')).write_bytes(b'x')
+
+    def made(romfs, name, dst):
+        with open(dst, 'wb') as f:
+            f.write(name.encode())
+        return {}
+
+    monkeypatch.setattr(battle, 'convert_stage', made)
+    monkeypatch.setattr(battle.arenas, 'read', lambda romfs: {'grass': 'btl_N_grass', 'cave': 'btl_N_cave', 'mountain': 'btl_N_mountain'})
+    monkeypatch.setattr(battle.battle_waiting, 'write', lambda *a: None)
+    out = tmp_path / 'out'
+    battle.main(str(tmp_path), str(out))
+    manifest = json.loads((out / 'battle' / 'battle.json').read_text())
+    assert manifest['btl_N_grass']['far'] == 'letsgo/battle/btl_F_mountain.glb'
+    assert manifest['btl_N_cave']['far'] == 'letsgo/battle/btl_F_cave.glb', 'another arena keeps the ring of its name'
+    assert (out / 'battle' / 'btl_F_mountain.glb').read_bytes() == b'btl_F_mountain'

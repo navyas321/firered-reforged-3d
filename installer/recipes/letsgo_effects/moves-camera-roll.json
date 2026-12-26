@@ -1,0 +1,7 @@
+{
+  "id": "moves-camera-roll",
+  "areas": "all",
+  "changes": "A move's camera rolls where Let's Go rolls it",
+  "gains": "A move whose Let's Go file tilts the camera can now be played from that file",
+  "at": "2.2.1"
+}

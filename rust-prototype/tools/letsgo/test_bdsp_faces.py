@@ -37,6 +37,23 @@ def test_the_block_lists_the_clips_that_move_a_face():
     assert bu.face_clips(parts + [dict()]) == 2
 
 
+def test_a_kind_with_no_numbered_mouth_takes_the_mouth_its_roar_holds_longest():
+    """These packs hold no mouth01: the mouth a cry shows is the cell the kind's own roar clip holds longest, away from rest."""
+    roar = Held(7, [0.0] * 5 + [0.0025] * 3 + [0.005] * 10 + [0.0] * 20)
+
+    def part(mouth, roar):
+        v = bdsp_faces.values(ANIM['ColorUVTranslate'], {}, HOLDS, mouth, {}, roar)
+        shifts = {k: ey.closed_step((0.0, 0.0), at) or (0.0, 0.0) for k, at in bdsp_faces.wanted(v).items()}
+        return bdsp_faces.face((0.0, 0.0), (1.0, 1.0), v, shifts)
+    assert part(None, roar)['mouth'] == {'1': [0.0, 0.0], '2': [0.0, -0.5]}
+    assert part(HOLDS, roar)['mouth'] == {'1': [0.0, 0.0], '2': [0.0, -0.25], '3': [0.0, -0.5]}, 'numbered mouths stand'
+    assert part(None, Held(7, [0.0] * 30))['mouth'] == {}, 'a roar that keeps it shut'
+    assert part(None, None)['mouth'] == {}
+    assert part(None, roar)['tracks'] == {}, 'the roar is no motion the game plays'
+    brief = bdsp_faces.values(ANIM['ColorUVTranslate'], {}, None, None, {}, Held(7, [0.0] * 5 + [0.0025] + [0.005] * 10))
+    assert len(bdsp_faces.wanted(brief)) == 2, 'a step of one frame asks no cell of its own'
+
+
 def test_cells_are_stacked_one_row_each():
     pics = [ey.Pic('e', 2, 2, [(n, 0, 0, 255)] * 4, (1, 1), 1) for n in range(3)]
     pic, steps = ey.stack_rows(pics)
@@ -88,3 +105,35 @@ def test_the_block_is_written_into_the_model_s_scene():
     data, _ = br.write_model(sk, [mesh], [eye], {})
     faces = br.parse_glb(data)[0]['scenes'][0]['extras']['lg_faces']
     assert faces['blink'] == [[0.0, -0.5, 2]] and list(faces['parts']) == ['Eye']
+
+
+# The layer's node of TREECKO's eye (CusAnimMat_LEye_UV_Layer1UVTranslate), as a clip keys it: aside for ten frames, then back.
+ASIDE = Held(8, [0.0] * 10 + [0.0005] * 10 + [0.0] * 10)
+
+
+def test_treecko_s_iris_moves_in_its_attack_and_not_at_rest():
+    v = bdsp_faces.values((8, (0.0, 0.0), [0.0] * 3, 'Layer1UVTranslate'), {'Attack': ASIDE, 'Idle': Held(8, [0.0] * 30)}, None, None, {})
+    got = bdsp_faces.iris_clips(v, (0.0, 0.0))
+    assert list(got) == ['Attack'] and got['Attack']['fps'] == 30
+    moved = bdsp_faces.layer_shift((0.0, 0.0), v['tracks']['Attack'][10])
+    assert moved != [0.0, 0.0] and got['Attack']['keys'] == [[0, 0.0, 0.0], [10, moved[0], -moved[1]], [20, 0.0, 0.0]]
+
+
+def test_the_iris_record_lays_the_game_s_compose_over_the_baked_cells():
+    # covering: a raw (u, v) to the baked picture's glTF (u, v) is (au * u + bu, av * v + bv), V down (bdsp_eyes.baked_uv)
+    got = bdsp_faces.iris_record((0.5, 0.25, -0.5, 0.75), [(0.0, 0.0), (1.0, 0.5)], layer_scale=(2.0, 2.0), layer_at=(0.1, 0.2),
+                                 layer_wrap=(1, 2), under=False, lerp=0.8, tint=(1.0, 0.5, 0.25),
+                                 rows=[(0, (0.1, 0.2)), (36, (0.1, 0.45))], row_h=32)
+    assert got['scale'] == [0.5, 0.5] and got['written'] == [0.25, 0.25] and got['range'] == [0.0, 0.0, 1.0, 0.5]
+    assert got['rows'] == [[0, 0.0, 0.0], [36, 0.0, 0.25]] and got['row_h'] == 32 and got['flip_v'] is True
+    assert got['layer_scale'] == [2.0, 2.0] and got['layer_translate'] == [0.1, 0.2] and got['wrap'] == [1, 1] and got['layer_wrap'] == [1, 2]
+    assert got['under'] is False and got['lerp'] == 0.8 and got['tint'] == [1.0, 0.5, 0.25] and got['add'] == [0.0, 0.0, 0.0]
+
+
+def test_a_mouth_that_only_its_roar_moves_is_read_too():
+    """A kind whose pack holds neither eye01 nor mouth01 can still open its mouth: the roar's cell and its motions' own."""
+    roar_alone = dict(eye=None, mouth=None, roar=object())
+    assert bu.reads_face('pm0302_00_00-Mouth', roar_alone)
+    assert not bu.reads_face('pm0302_00_00-Eye', roar_alone), 'an eye takes nothing from the roar'
+    assert bu.reads_face('Eye', dict(eye=object(), mouth=None))
+    assert not bu.reads_face('Mouth', dict(eye=None, mouth=None, roar=None))

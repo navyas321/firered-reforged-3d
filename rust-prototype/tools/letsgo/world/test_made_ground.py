@@ -110,15 +110,15 @@ def test_a_ladder_cell_has_let_s_go_s_ladder_and_thin_ice_its_states(tmp_path, m
     pieces = make_zone.Pieces('romfs', str(tmp_path), str(tmp_path))
     asked = []
 
-    def ladder(donor):
-        asked.append(donor)
-        if donor != make_zone.LADDER_FROM:
-            return None      # the kind's donor has none: Victory Road's
+    def ladder(donor, down=False):
+        asked.append((donor, down))
+        if donor != make_zone.LADDER_DOWN_FROM:
+            return None
         pieces.low['pieces/ladder.glb'], pieces.size['pieces/ladder.glb'] = -1.0, (0.6, 0.4)
         return 'pieces/ladder.glb', {'pieces/ladder.png'}, 0.6, False
     monkeypatch.setattr(pieces, 'ladder', ladder)
     placed_, shown, files = make_zone.cell_things(zone, pieces)
-    assert asked == ['r010d0101', 'r023d0101'] and placed_[0] == dict(model='pieces/ladder.glb', at=[0.5, 0.0, 0.2], turn=0, scale=[1, 1, 1])
+    assert asked == [(make_zone.LADDER_DOWN_FROM, True)] and placed_[0] == dict(model='pieces/ladder.glb', at=[0.5, 0.0, 0.2], turn=0, scale=[1, 1, 1])
     assert placed_[1]['at'] == [1.5, 0.5, 0.5] and placed_[0]['model'] != placed_[1]['model']
     assert [r['shown_when'] for r in shown] == [[dict(cell=[2, 0], ice=state)] for state in ('cracked', 'broken')]
     assert len({r['model'] for r in shown}) == 2 and {p['model'] for p in placed_ + shown} | {'pieces/ladder.png'} <= files
@@ -261,9 +261,10 @@ def test_a_fall_is_a_slope_of_water_between_two_levels():
     zone = dict(kind='route', cells=['~', '.', '~'], walls=[' '] * 3, floor=['g', 'a', 'g'], floor_kinds={'g': 'grass', 'a': 'waterfall'},
                 heights=[[300], [150], [0]])
     half = made_ground.surface(zone, {'r': 1.0})
-    assert [half[0, 2], half[0, 3]] == [(2.25, 'waterfall'), (0.75, 'waterfall')]
+    bed = made_ground.BED      # the fall's ground is a bed under the water's line, as a pool's
+    assert [half[0, 2], half[0, 3]] == [(round(2.25 - bed, 4), 'waterfall'), (round(0.75 - bed, 4), 'waterfall')]
     top = [q for q in made_ground.faces(zone, {'r': 1.0})['waterfall'] if len({p[1] for p in q}) == 2 and len({p[2] for p in q}) == 2]
-    assert {p[1] for q in top for p in q} == {3.0, 1.5, 0.0}      # one slope, the upper water's edge to the lower's
+    assert {p[1] for q in top for p in q} == {round(h - bed, 4) for h in (3.0, 1.5, 0.0)}      # one slope, under the water's
     assert not made_ground.flights(zone), 'no stone stair is laid on a fall'
 
 
@@ -313,6 +314,38 @@ def test_two_sides_in_a_valley_share_every_row_point():
     other = made_ground.banded([(2, 0.0, 2.0), (2.5, 1.0, 1.5)], [(2, 0.0, 4.0), (2.5, 1.0, 4.0)], [a_profile()])
     edge = lambda bands: sorted(p for p in rows_of(bands) if abs((p[0] - 2) + (p[2] - 2)) < 1e-3)
     assert edge(one) == edge(other) and len(edge(one)) == 6
+
+
+def test_a_cave_s_mass_is_not_brought_down_where_a_floor_at_its_own_height_ends():
+    """Seafoam B4F: the rock at an opening's side came down to the lower floor, and the ledge floor's corner stood over it as a white point."""
+    zone = _cave('....', '....', '....', '..##', '....', heights=[[100] * 4, [100] * 4, [75, 75, 100, 100], [25, 25, 0, 0], [0] * 4],
+                 floor=['gggg'] * 5, floor_kinds={'g': 'ground'})
+    got = made_ground.faces(zone, TOPS)
+    # the mass's own face starts at the floor's corner and runs south of it
+    assert any((2.0, 1.0, 3.0) in q and max(p[2] for p in q) > 3 for role, quads in got.items() if role != 'lid' for q in quads)
+
+
+def test_a_crest_that_faces_north_lays_the_cliff_s_lip_on_the_land():
+    """Sevault Canyon: the camera looks north, so a north face is never seen and its crest was a bare edge; Let's Go's own lip strip shows there."""
+    donor = dict(textures=[], materials=[dict(name='cliff03')])
+    wear = {'course_grass': (None, dict(whole=dict(a_profile(), material=0), half=None), 1.0)}
+    north = ([(1, 0.0, 2.0), (1, 1.0, 2.0)], [(0, 0.0, 2.0), (0, 1.0, 2.0)])
+    south = ([(0, 0.0, 4.0), (0, 1.0, 4.0)], [(1, 0.0, 4.0), (1, 1.0, 4.0)])
+
+    def points(side):
+        mesh = made_ground.model_of({'course_grass': [side]}, wear, donor)['meshes'][0]
+        return [(p[0] / 100, p[1] / 100, p[2] / 100) for p in struct.iter_unpack('<12f4B', mesh['data'])]
+    out = [p for p in points(north) if p[2] < 1.95]      # north of the crest's line, over the low side
+    assert out and all(p[1] > 0.95 for p in out) and min(p[2] for p in out) >= 1.83, 'the lip, lying out from the crest'
+    mesh = made_ground.model_of({'course_grass': [north]}, wear, donor)['meshes'][0]
+    at = points(north)
+    for poly in mesh['polys']:
+        for n in range(0, len(poly['faces']), 3):
+            a, b, c = (at[k] for k in poly['faces'][n:n + 3])
+            if min(a[2], b[2], c[2]) < 1.95:      # a triangle of the laid lip: its front looks up
+                u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+                assert u[2] * v[0] - u[0] * v[2] >= 0
+    assert not [p for p in points(south) if abs(p[2] - 4.0) > 0.01], 'a face the camera sees keeps its own lip'
 
 
 def test_a_side_beside_a_slope_follows_its_foot():
@@ -805,7 +838,6 @@ def test_a_road_with_no_material_of_its_own_wears_the_floors_soil_layer(monkeypa
     monkeypatch.setattr(make_zone, 'worn_of', lambda world, m, s, t, found: (('donor',), found, 1.0))
     monkeypatch.setattr(make_zone.made_land, 'sample', lambda m, wanted: (0, {3: 'uv', 5: 'band'}))
     monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [])
-    monkeypatch.setattr(make_zone.made_ice, 'falls', lambda: ({'textures': [], 'materials': []}, {}, 'x'))
     monkeypatch.setattr(make_zone, 'Pictures', lambda *a: None)
     got = make_zone.ground_wear('r', 'w', 'k', {'from': 'road001', 'floor': 'grass01_com_soil01_com', 'path': 'soil01_com'}, {})
     roles = got[0][1]
@@ -1308,3 +1340,83 @@ def test_a_bare_mass_south_of_a_walk_leaves_who_walks_there_seen_and_a_walked_on
     got = made_ground.walk_seen(zone, dict(half))
     assert got[0, 2][0] == 1.5 and got[0, 4][0] == math.floor((1.5 + math.tan(math.radians(32))) * 100) / 100
     assert got[2, 2][0] == got[3, 4][0] == 3.0, 'walked on at that height behind: it is land'
+
+
+def test_a_harbour_hall_s_cells_are_laid_as_pier_at_the_door_s_height():
+    """The Sevii ferry house stood in the sea with no floor: its hall (FireRed's shut block) is a deck at the door cell's height."""
+    zone = dict(zone='isle', kind='town', cells=['~...~', '~###~', '~~~~~'], walls=['     ', ' www ', '     '], floor=['ggggg', 'ggggg', 'ggggg'],
+                floor_kinds={'g': 'grass'}, heights=[[0, 31, 31, 31, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]],
+                hall_deck=[[x, 1, 31] for x in (1, 2, 3)])
+    half = made_ground.surface(made_ground.laid(zone), {})
+    assert {half[i, j] for i in range(2, 8) for j in (2, 3)} == {(0.31, 'plank')}
+    assert {half[i, j][1] for i in range(2, 8) for j in (4, 5)} == {'bed'}, 'the water south stays water'
+    assert zone['cells'][1] == '~###~', 'the zone itself is not changed'
+
+
+def test_two_places_that_share_one_deck_show_no_pier_wall_on_their_join():
+    """One Island: the hall's deck lies half in the town and half in Treasure Beach: no wood wall stands across it."""
+    def place(cells, row):
+        return dict(zone='z', kind='town', cells=cells, walls=[' ' * 5] * 2, tops=[' ' * 5] * 2, floor=['ggggg'] * 2, floor_kinds={'g': 'grass'},
+                    heights=[[0] * 5] * 2, hall_deck=[[x, row, 31] for x in (1, 2, 3)])
+    for zone, edge in ((place(['~~~~~', '~###~'], 1), 2.0), (place(['~###~', '~~~~~'], 0), 0.0)):
+        strips = made_ground.faces(made_ground.laid(zone), {}, lambda role: 'grass').get('pier', [])
+        assert not [q for q in strips if all(abs(p[2] - edge) < 0.25 for p in q)], edge
+        assert strips, 'the deck still has its wood toward the water'
+
+
+def a_mass():
+    """A mass of rock 4 by 4 with a flat top 2 by 2 (tiles at a top's four corners touch it by a corner alone): walks at 0 north, east and
+    south, at 1.0 west, and a flight at the south-east corner."""
+    cells = ['.......', '.####..', '.####..', '.####..', '.####..', '.......', '.......']
+    heights = [[0] * 7 for _ in cells]
+    for z in range(1, 5):
+        heights[z][0] = 100
+    floor = ['ggggggg'] * 7
+    heights[3][5], heights[4][5] = 100, 50
+    floor[4] = 'gggggxg'
+    return dict(zone='z', kind='route', width=7, height=7, cells=cells, walls=[''.join('r' if c == '#' else ' ' for c in row) for row in cells],
+                tops=['       ', '       ', '  TT   ', '  TT   ', '       ', '       ', '       '], heights=heights, floor=floor,
+                floor_kinds={'g': 'grass', 'x': 'stairs'})
+
+
+def test_a_mass_a_stair_and_a_step_meet_whole():
+    zone = a_mass()
+    top, face = made_ground.rock_field(zone)
+    high = max(top.values())
+    assert not [c for c in [(1, 1), (4, 1), (1, 4), (4, 4)] if face[c][0] != high], 'a corner of the mass under its top'
+    faces = made_ground.faces(zone, TOPS, lambda role: 'grass')
+    assert not unshared(triangles(faces), (0.5, 0.5, 5.5, 5.5))
+    wear = {role: (None, dict(whole=dict(a_profile(), material=0), half=None), 1.0) for role in faces if role.startswith('course_')}
+    donor = dict(textures=[], materials=[dict(name='cliff03')])
+    for role, sides in faces.items():
+        for side in sides if role.startswith('course_') else ():
+            mesh = made_ground.model_of({role: [side]}, wear, donor)['meshes'][0]
+            xs, zs = ([p[k] for line in side for p in line] for k in (0, 2))
+            for p in struct.iter_unpack('<12f4B', mesh['data']):
+                far = max(min(xs) - p[0] / 100, p[0] / 100 - max(xs), min(zs) - p[2] / 100, p[2] / 100 - max(zs), 0)
+                assert far <= made_ground.LIP_BAND + 0.01, (side, far)
+
+
+def test_a_cell_at_a_top_s_corner_stands_at_the_top():
+    """Ruin Valley (20,12): FireRed draws a mass with top tiles and corner tiles; a corner cell touches no top by a side, took the walk
+    beside it and left a notch 1.5 deep."""
+    top, face = made_ground.rock_field(a_mass())
+    assert face[4, 1] == (max(top.values()), 'rock')      # the north-east corner: walks at 0 lie on two sides of it
+
+
+def test_a_lip_lies_on_a_level_crest_alone():
+    """Ruin Valley (20..21, 10): where three heights meet, one line of a north side ends lower than the other; turned out by one height
+    for both, its point was thrown a cell and more north, a sliver hanging over the grass."""
+    donor = dict(textures=[], materials=[dict(name='cliff03')])
+    wear = {'course_grass': (None, dict(whole=dict(a_profile(), material=0), half=None), 1.0)}
+    uneven = ([(1, 0.0, 2.0), (1, 1.0, 2.0)], [(0, 0.0, 2.0), (0, 0.6, 2.0)])
+    mesh = made_ground.model_of({'course_grass': [uneven]}, wear, donor)['meshes'][0]
+    assert min(p[2] / 100 for p in struct.iter_unpack('<12f4B', mesh['data'])) >= 2.0 - made_ground.LIP_BAND - 0.01
+
+
+def test_the_ground_under_a_fall_is_a_bed_under_the_water_s_line():
+    zone = dict(kind='town', cells=['...', '...', '...'], floor=['ggg', 'aaa', 'ggg'], floor_kinds={'g': 'grass', 'a': 'waterfall'},
+                heights=[[300] * 3, [275] * 3, [250] * 3])
+    half = made_ground.surface(zone, {})
+    assert half[2, 2] == (round(2.875 - made_ground.BED, 4), 'waterfall')
+    assert half[2, 3] == (round(2.625 - made_ground.BED, 4), 'waterfall')

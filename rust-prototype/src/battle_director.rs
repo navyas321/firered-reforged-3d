@@ -35,6 +35,8 @@ use std::collections::VecDeque;
 pub(super) enum Act {
     /// The attacker plays its own clip.
     Attack { side: usize, class: AttackClass, at_self: bool, move_id: String },
+    /// A body plays one of its model's clips, asked by the move's own file.
+    Clip { side: usize, clip: usize },
     /// The target plays its hurt clip (and the camera shakes).
     Hit { side: usize },
     /// The Pokemon plays its faint clip and stays down.
@@ -130,6 +132,8 @@ pub(super) enum Beat {
     Hp { side: usize, to: u16, max: u16 },
     /// The status icons change now: (side, status1, status2).
     Icons(Vec<(u8, u32, u32)>),
+    /// The weather's kind from here on (`ShowEvent::WeatherChanged`).
+    Weather(u8),
     /// The Pokemon went back into its ball (the ball's item number).
     Recall(usize, u16),
     /// The fainted Pokemon on a side is taken back into its ball, as Let's Go shows it; a wild one has none.
@@ -391,6 +395,27 @@ fn status_look_of(e: &ShowEvent) -> Option<Beat> {
     Some(Beat::MoveLook { side, target: side, move_id: key.into(), class: AttackClass::Status, at_self: true, plays: true, charging: false, turn: 0, size: 1 })
 }
 
+/// The weather's own sequence (Brilliant Diamond's, made under these names): at the line that starts or ends it, and again at
+/// each turn end that says it goes on. Nothing is played where it is not made (`Beat::MoveLook`'s own rule below).
+fn weather_look(id: &str) -> Beat {
+    Beat::MoveLook { side: 0, target: 0, move_id: id.into(), class: AttackClass::Status, at_self: true, plays: true, charging: false, turn: 0, size: 1 }
+}
+
+/// The name of the sequence a change of the weather plays (`ShowEvent::WeatherChanged`'s kinds).
+fn weather_sequence(kind: u8) -> &'static str {
+    ["B_ANIM_WEATHER_END", "B_ANIM_SUN_CONTINUES", "B_ANIM_RAIN_CONTINUES", "B_ANIM_HAIL_CONTINUES", "B_ANIM_SANDSTORM_CONTINUES"].get(usize::from(kind)).copied().unwrap_or("B_ANIM_WEATHER_END")
+}
+
+/// Whether a look id is a weather sequence's.
+pub(super) fn is_weather_look(id: &str) -> bool {
+    (0..5).any(|k| weather_sequence(k) == id)
+}
+
+/// Whether a weather sequence's look is switched off: the kind it names, or for the end's the kind that ended.
+pub(super) fn weather_held(id: &str, ended: u8, switches: [bool; 4]) -> bool {
+    (0..5u8).find(|&k| weather_sequence(k) == id).is_some_and(|k| !crate::battle_stage::weather_on(if k == 0 { ended } else { k }, switches))
+}
+
 /// event_sounds before the side's pan.
 fn plain_event_sounds(e: &ShowEvent) -> Vec<Beat> {
     let hook = |h: &'static str| Beat::Sound(Ask::Hook(h), 0.);
@@ -452,7 +477,7 @@ fn plain_event_sounds(e: &ShowEvent) -> Vec<Beat> {
 impl Beat {
     /// Takes no time: the player applies it and goes on to the next at once.
     fn instant(&self) -> bool {
-        matches!(self, Beat::Act(_) | Beat::Moment(_) | Beat::MoveLook { .. } | Beat::Away { .. } | Beat::View(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. })
+        matches!(self, Beat::Act(_) | Beat::Moment(_) | Beat::MoveLook { .. } | Beat::Away { .. } | Beat::View(_) | Beat::Weather(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. })
     }
 }
 
@@ -761,15 +786,21 @@ const RECALL_ABSORB_SECS: f32 = 0.3;
 /// A send-out is the trainer's throw: the ball leaves the hand at the Throw clip's release time (`Player::release`),
 /// flies this long to the Pokemon's spot, and opens there (OPEN_SECS); the Pokemon stands when it has opened.
 const FLIGHT_SECS: f32 = 0.45;
-/// How long the follower takes to walk into its place at a battle's start, and how far behind its place it begins, metres.
+/// How long the follower takes to walk into its place at a battle's start, and how far behind its place a foe's begins, metres.
+/// The player's begins beside RED, this far to his side of the foe's: where it stood with him on the field.
 const WALK_IN_SECS: f32 = 0.9;
 const WALK_IN_M: f32 = 1.8;
 const WALK_IN_ASIDE: f32 = 0.7;
-/// Where a Pokemon walking in still is from its spot, `k` (0 to 1) of the way through.
-fn walk_in_off(side: usize, k: f32) -> Vec3 {
-    // From behind its own side's spot and a step to the far side of its trainer, who stands left of the player's and right of the foe's.
-    let back = if side == 0 { 1. } else { -1. };
-    Vec3::new(WALK_IN_ASIDE, 0., WALK_IN_M) * (back * (1. - k))
+/// Where a Pokemon walking in (battler `b`) still is from its spot, `k` (0 to 1) of the way through.
+fn walk_in_off(double: bool, side: usize, b: usize, k: f32) -> Vec3 {
+    let from = if side == 0 {
+        let layout = super::battle_stage::Layout { double, ..Default::default() };
+        layout.person(0) + Vec3::X * WALK_IN_ASIDE - layout.battler(b)
+    } else {
+        // (a foe's: from behind its own spot and a step to the far side of its trainer, who stands right of it)
+        Vec3::new(-WALK_IN_ASIDE, 0., -WALK_IN_M)
+    };
+    from * (1. - k)
 }
 
 /// Which clip of the ball the stage plays, and (in `Player::ball_clip`) how far into it.
@@ -785,15 +816,11 @@ pub(super) enum BallClip {
 /// The longest the stage is given for a clip it was asked to play; and how long a beat waits to learn that there is
 /// no stage (no model on it) to wait for.
 const ACT_MAX_SECS: f32 = 4.0;
-/// FireRed's hit: DoHitAnimBlinkSpriteEffect (battle_controller_opponent.c 343-360, and the player's) blinks the sprite, toggling it every 4 frames,
-/// for 32 frames; the hit's wait (waitstate) ends there, and the health bar (healthbarupdate) starts after it. Frames, as FireRed counts them.
+/// FireRed's hit: DoHitAnimBlinkSpriteEffect (battle_controller_opponent.c 343-360, and the player's) blinks its sprite for 32 frames (not done
+/// here: a model is never hidden by a hit); the hit's wait (waitstate) ends there, and the health bar (healthbarupdate) starts after it. Frames, as FireRed counts them.
 pub const HIT_BLINK_FRAMES: u32 = 32;
 /// The hit's wait in seconds: the same whatever length the model's hurt clip is.
 pub const HIT_BLINK_SECS: f32 = HIT_BLINK_FRAMES as f32 / 60.;
-/// Whether the sprite of a hit target is hidden `frames` frames after the hit began (the 4-frame toggle, hidden first).
-pub fn hit_blink_hidden(frames: u32) -> bool {
-    frames < HIT_BLINK_FRAMES && (frames / 4) % 2 == 0
-}
 const ACT_NO_STAGE_SECS: f32 = 0.3;
 
 /// The shakes FireRed's catch line stands for (0 to 3), or 4 for "Gotcha!" (battle.rs `catch`). The smokes read the
@@ -1051,6 +1078,8 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
     // A catch has its own song; the experience it gives (Modern) does not start the victory music over it.
     let caught_turn = events.iter().any(|e| matches!(e, ShowEvent::BallClick));
     let mut drop_wait = false;
+    // A change of the weather shows from the line that says it.
+    let mut weather = None;
     // The hit that ends the battle is the turn's last (MO-22).
     let last_hit = if over { events.iter().rposition(|e| matches!(e, ShowEvent::HitAnimation { plays: true, .. })) } else { None };
     for (i, e) in events.iter().enumerate() {
@@ -1063,7 +1092,20 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
             beats.push(look);
             beats.push(Beat::UntilLookEnd);
         }
+        if matches!(e, ShowEvent::Line { .. }) {
+            if let Some(kind) = weather.take() {
+                beats.push(Beat::Weather(kind));
+                // An ability's weather has its sequence from its own command after this line: it plays there, once.
+                let own = kind != 0 && events[i + 1..].iter().take_while(|next| !matches!(next, ShowEvent::Line { .. }))
+                    .any(|next| matches!(next, ShowEvent::PlayAnimation { anim, .. } if anim == weather_sequence(kind)));
+                if !own {
+                    beats.extend([weather_look(weather_sequence(kind)), Beat::UntilLookEnd]);
+                }
+            }
+        }
         match e {
+            ShowEvent::WeatherChanged { kind } => weather = Some(*kind),
+            ShowEvent::PlayAnimation { anim, .. } if anim != "B_ANIM_WEATHER_END" && is_weather_look(anim) => beats.extend([weather_look(anim), Beat::UntilLookEnd]),
             ShowEvent::Line { text, .. } if text.trim().is_empty() => {}
             ShowEvent::Line { text, id } => {
                 // The victory music at FireRed's place: a wild battle's first experience line, a trainer's defeat line.
@@ -1206,6 +1248,7 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
             ShowEvent::PlayFaintCry { side } => beats.push(Beat::Cry(usize::from(*side), CryMode::Faint)),
         }
     }
+    beats.extend(weather.map(Beat::Weather));
     beats.push(if over { Beat::Return } else { Beat::Choose });
     gate_looks(beats)
 }
@@ -1349,6 +1392,10 @@ pub(super) struct Player {
     lit: u8,
     /// The second of two lights at once (a double's second send-out): the same kind of look, drawn and posed beside the first.
     pub second_look: Option<Look>,
+    /// The weather's kind the stage shows (`Beat::Weather`).
+    pub weather: u8,
+    /// The kind that last ended, which its end's sequence is switched by.
+    pub weather_ended: u8,
     /// How long the next sparkle waits (a send-out with a light says when the Pokemon was first seen).
     sparkle_wait: Option<f32>,
     queue: VecDeque<Beat>,
@@ -1534,6 +1581,8 @@ pub(super) struct Player {
     look_view: Option<Option<View>>,
     /// The attack clip of a move played as its game made it, waiting for its frame: the look's serial, its seconds, the act.
     attack_later: Option<(u32, f32, Act)>,
+    /// The other body's clip that a made move asks for, at its own time.
+    clip_later: Option<(u32, f32, Act)>,
     pub taken: u32,
     /// A hit landed (the camera shakes), counting up.
     pub shake_serial: u32,
@@ -1727,6 +1776,17 @@ impl Player {
     }
     /// The battlers that come out together with a line: a double's pair of the side (FireRed sends both flanks out at once,
     /// Task_StartSendOutAnim, battle_controller_opponent.c 1653-1671, and the player's the same), else the one.
+    /// A following lead stands beside RED from the opening's first frame, where the field had it, and walks from there: held in
+    /// its ball until the walk, it appeared at full size in an empty spot in the middle of the view (BUG-5e1a7b90).
+    fn await_walk_in(&mut self) {
+        if !self.queue.iter().any(|b| matches!(b, Beat::WalkIn(0))) {
+            return;
+        }
+        for &b in self.out_with(0) {
+            self.inside[b] = 0.;
+            self.enter[b] = walk_in_off(self.double, 0, b, 0.);
+        }
+    }
     fn out_with(&self, side: usize) -> &'static [usize] {
         match (self.double, side) {
             (true, 0) => &[0, 2],
@@ -2129,6 +2189,9 @@ impl Player {
                 if self.battle_scenes == firered_native_prototype::big_moments::Scenes::Off {
                     return;
                 }
+                if is_weather_look(&move_id) && (weather_held(&move_id, self.weather_ended, crate::battle_stage::BATTLE_WEATHER) || firered_native_prototype::made_move::plays(&move_id, false).is_none()) {
+                    return;
+                }
                 // The view the battle had comes back when the look ends or is cut (one rule, at the end of a step).
                 if self.look_view.is_none() {
                     self.look_view = Some(self.view);
@@ -2159,7 +2222,8 @@ impl Player {
                 // The effect leaves the attacker only when the attacker's own clip lets the move go (never at the move's start).
                 let release = self.model_kind(side).and_then(|k| self.attack_release.get(&k).copied()).map_or(0., |r| if matches!(class, AttackClass::Physical) { r[0] } else { r[1] });
                 // A move played as its game made it (made_move.rs) has its own times from the first frame on.
-                let made = firered_native_prototype::made_move::plays(&move_id, charging).filter(|_| !own);
+                // A stat change's look, though it is no attack, plays its game's own effect where it is made.
+                let made = firered_native_prototype::made_move::plays(&move_id, charging).filter(|_| !own || firered_native_prototype::move_looks::is_stat_look(&move_id));
                 let delay = match row.as_ref().and_then(|r| r.launch_secs()) {
                     // No clip plays for a look of its own: nothing to wait for.
                     _ if own || made.is_some() => 0.,
@@ -2192,6 +2256,8 @@ impl Player {
                 }
                 self.look = Some(Look { serial: self.look_serial, side, target, move_id, at_self, charging, turn, t: 0., length, row_length, hit_secs, delay });
                 self.attack_later = late.map(|act| (self.look_serial, attack_secs, act));
+                let other = if at_self { side } else { target };
+                self.clip_later = made.and_then(|m| m.slot_clip(turn, 1)).map(|(secs, clip)| (self.look_serial, secs, Act::Clip { side: other, clip }));
             }
             // A critical hit or the hit that ends the battle (MO-22): the hold, a push in on the target and a ring of dust (FULL only).
             Beat::Moment(kind) => {
@@ -2231,6 +2297,8 @@ impl Player {
                 }
                 match &act {
                     Act::Attack { side, .. } => self.view = Some(View::Side(*side)),
+                    // The move's own camera and view stand.
+                    Act::Clip { .. } => {}
                     Act::Hit { side } => {
                         self.hit_at = Some(self.wall);
                         self.view = Some(View::Main);
@@ -2259,6 +2327,12 @@ impl Player {
                     b.hp = to;
                     b.max = max;
                 }
+            }
+            Beat::Weather(kind) => {
+                if kind == 0 {
+                    self.weather_ended = self.weather;
+                }
+                self.weather = kind;
             }
             Beat::Icons(icons) => {
                 for (side, status, _) in icons {
@@ -2429,6 +2503,13 @@ impl Player {
             match self.look.as_ref().filter(|l| l.serial == serial).map(|l| l.delay <= 0. && l.t >= secs) {
                 Some(true) => self.apply(Beat::Act(act)),
                 Some(false) => self.attack_later = Some((serial, secs, act)),
+                None => {}
+            }
+        }
+        if let Some((serial, secs, act)) = self.clip_later.take() {
+            match self.look.as_ref().filter(|l| l.serial == serial).map(|l| l.delay <= 0. && l.t >= secs) {
+                Some(true) => self.apply(Beat::Act(act)),
+                Some(false) => self.clip_later = Some((serial, secs, act)),
                 None => {}
             }
         }
@@ -2747,7 +2828,7 @@ impl Player {
                 let k = (self.t / WALK_IN_SECS).min(1.);
                 for b in self.out_with(*side).to_vec() {
                     self.inside[b] = 0.;
-                    self.enter[b] = walk_in_off(*side, k);
+                    self.enter[b] = walk_in_off(self.double, *side, b, k);
                     self.walking[b] = k < 1.;
                 }
                 if *side == 0 && self.staged {
@@ -3071,7 +3152,7 @@ impl Player {
                 self.come_out(&[b.side], self.t);
                 self.t >= self.send_out_secs(b.side)
             }
-            Beat::Act(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. } => true,
+            Beat::Act(_) | Beat::Weather(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. } => true,
             Beat::Return => {
                 // A battle that is over shows nobody away (a flee or a catch while a Pokemon was held gone).
                 self.held_gone = [false; 4];
@@ -3339,6 +3420,7 @@ pub(super) fn run(
         // Their Pokemon come out of their balls in the opening's lines; a wild one is on the stage from the start.
         let foes_in = if trainer { 1. } else { 0. };
         d.player.inside = [1., foes_in, 1., foes_in];
+        d.player.await_walk_in();
         // The Safari Zone game has no Pokemon of the player's on the stage.
         if screen.battle.safari.is_some() {
             d.player.gone[0] = true;
@@ -3943,7 +4025,8 @@ fainted!".into(), id: None },
                 let what = format!("{holder} vs {foe_ability:?}, {}: {beats:?}", if coming_in { "coming in" } else { "at the start" });
                 let said = lines(&beats);
                 let at = said.iter().position(|l| l.contains(word)).unwrap_or_else(|| panic!("its line, {word}, is played: {what}"));
-                let look = beats.iter().position(|b| matches!(b, Beat::MoveLook { .. }));
+                // (a weather ability's own sequence, FireRed's playanimation, is no stat's arrows)
+                let look = beats.iter().position(|b| matches!(b, Beat::MoveLook { move_id, .. } if !is_weather_look(move_id)));
                 // A TRACEd INTIMIDATE acts at the battle's start (INTIMIDATE1 then TRACE, then it is marked and acts after the next action); one that
                 // traces it coming in only copies it (battle_util.c 1791-1797: the copied ability acts at HandleFaintedMonActions).
                 let arrows = arrows && !(coming_in && holder == "TRACE");
@@ -5846,18 +5929,51 @@ fainted!".into(), id: None },
                 let (spot, foe) = (layout.battler(b), layout.battler(1 - side));
                 let mut last = f32::MAX;
                 for step in 0..=60 {
-                    let at = spot + walk_in_off(side, step as f32 / 60.);
+                    let at = spot + walk_in_off(double, side, b, step as f32 / 60.);
                     let far = (at - foe).xz().length();
                     assert!(far < last, "double {double}, battler {b}, step {step}: it walks away from the foe ({far:.2} after {last:.2})");
                     last = far;
                     assert!((at - red).xz().length() >= 0.6, "double {double}, battler {b}, step {step}: inside RED");
                 }
-                let start = walk_in_off(side, 0.);
-                let own = if side == 0 { Vec3::new(0.7, 0., 1.8) } else { Vec3::new(-0.7, 0., -1.8) };
-                assert!(start.distance(own) < 1e-4, "side {side} starts {start}, behind its own spot: the player's side is +z, the foe's -z");
-                assert_eq!(walk_in_off(side, 1.), Vec3::ZERO, "it ends on its spot");
+                let start = spot + walk_in_off(double, side, b, 0.);
+                // (BUG-5e1a7b90: the player's starts beside RED, where it stood with him; it started behind its own spot)
+                if side == 0 {
+                    assert!((start - red).xz().length() <= 1., "double {double}, battler {b} starts {start}, more than a cell from RED");
+                } else {
+                    assert!((start - spot).distance(Vec3::new(-0.7, 0., -1.8)) < 1e-4, "side {side} starts {start}, behind its own spot");
+                }
+                assert_eq!(walk_in_off(double, side, b, 1.), Vec3::ZERO, "it ends on its spot");
             }
         }
+    }
+
+    /// BUG-5e1a7b90: the follower was held undrawn through the opening and appeared in an empty spot when its walk began.
+    #[test]
+    fn a_following_lead_is_drawn_beside_red_from_the_first_frame() {
+        use super::super::battle_stage::Layout;
+        for double in [false, true] {
+            let layout = Layout { double, ..Layout::default() };
+            let mut p = Player { double, ..Default::default() };
+            p.begin(start_beats_entering(&opening_lines(None, "Pidgey"), "PIKACHU", &[], false, true));
+            (p.double, p.inside) = (double, [1.; 4]);
+            p.await_walk_in();
+            assert_eq!(p.inside[0], 0., "drawn");
+            let first = layout.battler(0) + p.enter[0];
+            assert!((first - layout.person(0)).xz().length() <= 1., "double {double}: first drawn at {first}, more than a cell from RED");
+            while !p.walking[0] {
+                p.step(1. / 60., p.waiting_for_button(), false);
+                assert_eq!(p.inside[0], 0., "never taken out of view ahead of its walk");
+                assert!(!p.choosing(), "it walks in ahead of the buttons");
+            }
+            let walked = layout.battler(0) + p.enter[0];
+            assert!(walked.distance(first) < 0.1, "double {double}: the walk begins where it stood, not at {walked}");
+        }
+        // One that is thrown stays in its ball.
+        let mut q = Player::default();
+        q.begin(start_beats_entering(&opening_lines(None, "Pidgey"), "PIKACHU", &[], false, false));
+        q.inside = [1.; 4];
+        q.await_walk_in();
+        assert_eq!((q.inside[0], q.enter[0]), (1., Vec3::ZERO));
     }
 
     /// The follower beside the player that fights first walks into its place: no ball is ever drawn for it, no "Go!" line is said, its
@@ -6550,9 +6666,6 @@ RATTATA") } else { name.to_string() };
         let gap = bar - hit;
         // FireRed's blink task completes on its 33rd call (data[1] == 32), and the bar's task starts on a following one: 32 to 34 frames.
         assert!((HIT_BLINK_FRAMES..=HIT_BLINK_FRAMES + 2).contains(&gap), "the bar starts {gap} frames after the hit, FireRed's is {HIT_BLINK_FRAMES}");
-        let hidden: Vec<bool> = (0..36).map(hit_blink_hidden).collect();
-        assert!(hidden[0..4].iter().all(|h| *h) && hidden[4..8].iter().all(|h| !*h) && hidden[8..12].iter().all(|h| *h), "hidden 4 frames, shown 4, hidden 4");
-        assert!(hidden[28..].iter().all(|h| !*h), "shown again at the end: the 8th toggle (frame 28) shows it, and it stays shown");
     }
 
     /// The prize money counts up in PRIZE_COUNT_SECS, easing out: it starts fast, lands exactly on the amount, and never passes it.

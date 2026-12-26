@@ -16,7 +16,7 @@ ROWS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rows", "t009gym
 # Let's Go's walked cells, by row: the raised stage (10, 11), the carpet, the back strip (18, 19) and the door
 WALKED = {(x, z) for z, xs in {10: range(11, 22), 11: [*range(11, 16), *range(17, 22)], 13: range(15, 18), 14: range(15, 18), 15: range(15, 18),
                                 16: range(15, 18), 17: range(15, 18), 18: range(11, 22), 19: range(12, 21), 20: range(15, 18)}.items() for x in xs}
-STATUES = {(14, 18), (18, 18)}
+STATUES = {(14, 17), (18, 17)}      # FireRed's two statue cells
 ENTRY = (16, 20)
 # what play's view shows (the design's probe): x 10..22 of rows 9..19 (west is Let's Go's black surround, east its side wall) and the door
 SEEN = {(x, z) for x in range(10, 23) for z in range(9, 20)} - {(23, 9)} | {(15, 20), (16, 20), (17, 20)}
@@ -132,6 +132,28 @@ def test_every_quiz_walk_ends_beside_the_reader_on_shown_floor():
             if abs(end[0] - read[0]) + abs(end[1] - read[1]) != 1 or end not in SEEN or end not in floor():
                 bad.append((k, read, end))
     assert bad == []
+
+
+def test_avery_ends_east_of_the_reader_as_in_firered():
+    """His two walks end one cell east of the tile RED presses, the statue's side of her for the right tile."""
+    assert ends(2) == [(x + 1, z) for x, z in reading(2)]
+
+
+def test_the_two_statues_stand_on_firered_s_statue_cells():
+    """The pair is one part of Let's Go's room: it moves a cell north, and FireRed's two statue signs lie on it."""
+    moved = [r for r in rows() if "part" in r]
+    assert moved == [dict(moved[0], part=["obje_1", "obje_2", "obje_3", "obje_4"], by=[0, -1])]
+    assert {cell_of("sign:23,20"), cell_of("sign:27,20")} == STATUES
+    assert STATUES & {c for r in rows() if "block" in r for c in map(tuple, r["block"])} == set()
+
+
+def test_a_quiz_trainer_stands_on_firered_s_cell_beside_his_machine_where_that_is_floor():
+    """As far from his machine's left tile as FireRed stands him from it: a row of ours moves him off it only where that cell is no floor,
+    a door's or a reading one."""
+    at = {1: (25, 11), 2: (17, 5), 3: (16, 11), 4: (16, 18), 5: (4, 19), 6: (4, 11)}      # world.json: cinnabar_gym's six
+    taken = {c for k in QUIZZES for c in door(k)} | {c for k in QUIZZES for c in reading(k)}
+    theirs = {k: (tiles(k)[0][0] + at[k][0] - QUIZZES[k][1][0][0], tiles(k)[0][1] + at[k][1] - QUIZZES[k][1][0][1]) for k in QUIZZES}
+    assert [(k, home(k), c) for k, c in theirs.items() if c in floor() - taken and home(k) != c] == []
 
 
 def test_with_doors_1_to_k_open_exactly_machines_1_to_k_plus_1_can_be_read():

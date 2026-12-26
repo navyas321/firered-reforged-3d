@@ -73,6 +73,50 @@ WALLED = 6  # the most cells of a gap a wall may take beside those who hold it
 NEAR = 24  # cells round what shuts there now that a widened gate may reach
 
 
+def _walled_runs(more, now, floor, left):
+    """In rooms a key door's added cells are a straight run that, with the door's own cells in line, meets a wall at both ends: those of
+    `more` that are; the others are left and said in `left`."""
+    kept, todo = set(), set(more)
+    while todo:
+        run = [todo.pop()]
+        for x, y in run:
+            for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                if n in todo:
+                    todo.discard(n)
+                    run.append(n)
+
+        def walled(axis):
+            if len({c[1 - axis] for c in run}) > 1:
+                return False
+            line = set(run)
+            for step in (-1, 1):
+                end = min(line, key=lambda c: -step * c[axis])
+                nxt = lambda c: (c[0] + step, c[1]) if axis == 0 else (c[0], c[1] + step)
+                while nxt(end) in now:
+                    end = nxt(end)
+                if nxt(end) in floor:
+                    return False
+            return True
+
+        if walled(0) or walled(1):
+            kept |= set(run)
+        else:
+            left.append("a run of %d cells at %s is not walled at both ends" % (len(run), min(run)))
+    return kept
+
+
+def _on_their_doors(layer, cells):
+    """Each of `cells` shuts with the gate it lies nearest to, on that door's own flag."""
+    doors = list(layer["gates"])
+    by = {}
+    for c in sorted(cells):
+        n = min(range(len(doors)), key=lambda i: min(abs(c[0] - x) + abs(c[1] - y) for x, y in doors[i]["cells"]))
+        by.setdefault(n, []).append(list(c))
+    for n, mine in sorted(by.items()):
+        more_of = {k: v for k, v in doors[n].items() if k in ("opens", "make", "shut")}
+        layer["gates"].append(dict(dict({"model": None, "make": "barrier"}, **more_of), cells=mine))
+
+
 def _holders(case):
     """What of the layer shuts for the case's kind: (its cells now, how it takes more, None where only people hold it)."""
     layer, kind = case["layer"], case["kind"]
@@ -451,6 +495,14 @@ def widen_one(case):
         _hold(layer, case["people"], held)
         # the rest of the gap is shut for good: FireRed's way is as wide as those who hold it, and stays open when they leave
         stood = {c: what or ("wall" if c in gaps[len(case["people"]):] else None) for c, what in stood.items()}
+    elif case.get("rooms") and case.get("gate") == case["kind"]:  # key doors: the room's own shut it; no wall is made
+        said = []
+        more = _walled_runs(more, set(now), case["floor"], said)
+        left += said
+        _on_their_doors(layer, more)
+        stood = {}
+        if said and not more:
+            return left
     else:
         stood = {c: case.get("fr_shut", lambda c: None)(c) for c in more}
         # FireRed's own stands for good only where nothing is lost by it once the gate is open: else the cell is the gate's
@@ -963,16 +1015,17 @@ def seal(leak, water=()):
     return sorted(more)
 
 
-def trim_lines(maps, zones, layer):
+def trim_lines(maps, zones, layer, rowed=()):
     """A story line's cell the ways are parted without comes off, the farthest from the line's own first: the scene starts where FireRed's
-    line lies, not far down the made ground beside it. A line FireRed parts nothing with cannot be judged and keeps its cells."""
+    line lies, not far down the made ground beside it. A line FireRed parts nothing with cannot be judged and keeps its cells, and so does
+    one a row lays (`rowed`: the events of each, as a tuple)."""
     import held
 
     for line in layer.get("triggers", []):
         own = {tuple(layer["cells"][e]) for e in line["events"] if e in layer["cells"]}
         leaks = lambda: any(g["line"] in line["events"] for g in held.story_leaks(maps, zones, [layer]))
         laid = line["cells"]
-        if not own or leaks():
+        if not own or tuple(line["events"]) in rowed or leaks():
             continue
         line["cells"] = [list(c) for c in sorted(own)]
         judged, line["cells"] = leaks(), laid
@@ -998,6 +1051,39 @@ def walked_round(maps, zones, layers, gates):
     return [(place, kind, "%s (%d in all)" % (lines[0], len(lines))) for (place, kind), lines in found.items() if lines]
 
 
+def turned_to_floor(layer, place, zone):
+    """A trainer whose face looks at no floor, by every wall, stand and person the layer holds now, is turned (anchors.turns)."""
+    walked = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in ".~"} | {tuple(c) for c in layer.get("open", [])}
+    held = [tuple(c) for c in layer.get("stands", []) + layer.get("trees", [])] + [tuple(b["cell"]) for b in layer.get("blocked", [])]
+    held += [tuple(c) for g in layer.get("gates", []) if g.get("shut") for c in g["cells"]] + [tuple(d["cell"]) for d in layer.get("doors_made", [])]
+    spots = {s["id"]: s for s in zone.get("spots", [])}
+    for ident, way in anchors.turns(place, {k: tuple(v) for k, v in layer["cells"].items()}, walked - set(held),
+                                    {i: layer.get("faces", {}).get(i) or spots.get(layer.get("spots", {}).get(i), {}).get("facing") for i in layer["cells"]}):
+        layer.setdefault("faces", {})[ident] = way
+
+
+def turned_world(world, maps):
+    """turned_to_floor over every written layer, after the passes that move a person or shut a cell. -> report lines."""
+    folder, out = os.path.join(world, "layers"), []
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        path = os.path.join(folder, name)
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        before = json.dumps(data, sort_keys=True)
+        for layer in [data] + data.get("also", []):
+            zone = os.path.join(world, "zones", "%s.json" % layer.get("zone"))
+            if layer.get("firered") in maps and os.path.isfile(zone):
+                with open(zone, encoding="utf-8") as f:
+                    turned_to_floor(layer, maps[layer["firered"]], json.load(f))
+        if json.dumps(data, sort_keys=True) != before:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, separators=(",", ":"))
+            out.append("%s: a trainer who faced a wall is turned to floor" % name[:-5])
+    return out
+
+
 def seen_again(layer, place, zone, holders=()):
     """A trainer this step's walls and moves left looking into one of them goes to floor he sees (anchors.seeing, which the plan ran
     before them). `holders`: who holds a way stays."""
@@ -1021,9 +1107,7 @@ def seen_again(layer, place, zone, holders=()):
     cells = {k: tuple(v) for k, v in layer["cells"].items() if not k.startswith("trigger")}
     for ident in anchors.unblocked(place, cells, floor - {(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c == "~"}):
         layer["cells"][ident] = list(cells[ident])
-    for ident, way in anchors.turns(place, {k: tuple(v) for k, v in layer["cells"].items()}, floor,
-                                    {i: layer.get("faces", {}).get(i) or spots.get(layer.get("spots", {}).get(i), {}).get("facing") for i in layer["cells"]}):
-        layer.setdefault("faces", {})[ident] = way
+    turned_to_floor(layer, place, zone)
     for ident in anchors.underfoot_found(place, cells, floor):
         layer["cells"][ident] = list(cells[ident])
     for ident in spun.seen_all(place, cells, walked - {tuple(c) for c in held}, zone_form.movers([s for s in zone.get("spots", []) if s.get("kind") == "mover"]).movers,
@@ -1038,9 +1122,14 @@ def seen_again(layer, place, zone, holders=()):
 
 
 def keep_rowed(layers, table):
-    """Who a zone's row says stays does so: the widening takes a holder into its gap, and the way past him is judged without it."""
+    """Who a zone's row says stays does so: the widening takes a holder into its gap, and the way past him is judged without it.
+    A row {"clear": [cells]} takes back what the widening laid there."""
     for layer in layers:
         for row in table.files.get(layer["zone"], {}).get("rows", ()):
+            gone = [list(c) for c in row.get("clear", ())]
+            if gone:
+                layer["trees"] = [c for c in layer.get("trees", []) if list(c) not in gone]
+                layer["blocked"] = [b for b in layer.get("blocked", []) if list(b["cell"]) not in gone]
             if row.get("stays") and row["event"] in layer["cells"]:
                 layer["cells"][row["event"]] = list(row["cell"])
 
@@ -1109,6 +1198,7 @@ def lay(world, maps, field=None, hand=None, only=None):
         stand = stands_for(maps[case["place"]], case["layer"])
         case["own"] = {c: {way for way, ground in case.get("fr_ground", {}).items() if stand(c) in ground} for c in case["floor"]}
         case["fr_shut"] = stands_on(maps[case["place"]], case["layer"])
+        case["rooms"] = case["kind"] == "cardkey"      # Silph: a key door stands in a room's own doorway
         case["watched"] = checks.watched(maps[case["place"]], case["layer"]["cells"])
         case["under"] = underfoot(maps[case["place"]], case["layer"], case["people"])
         case["furnished"] = anchors.furnished(zones[case["layer"]["zone"]].get("furniture", []))
@@ -1169,7 +1259,7 @@ def lay(world, maps, field=None, hand=None, only=None):
             layer.clear()
             layer.update(kept)      # he holds something after all
         kept = copy.deepcopy(layer)
-        trim_lines(maps, zones, layer)
+        trim_lines(maps, zones, layer, {tuple(r["line"]) for r in alias.read(hand or alias.ROWS).files.get(layer["zone"], {}).get("rows", ()) if "line" in r})
         if layer != kept and set(walked_round(maps, zones, [layer], gates)) - set(walked_round(maps, zones, [kept], gates)):
             layer.clear()
             layer.update(kept)      # a gate's own line holds by those cells
@@ -1186,6 +1276,13 @@ def lay(world, maps, field=None, hand=None, only=None):
         if seats:
             ground = {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "."} - {tuple(b["cell"]) for b in layer.get("blocked", [])}
             anchors.reseat(place, layer["cells"], layer["named"], seats, ground)
+    for layer in mine:  # the passes above lay rocks, trees and room walls, and move people: the faces are read once more
+        turned_to_floor(layer, maps[layer["firered"]], zones[layer["zone"]])
+        place = maps[layer["firered"]]
+        if field and layer.get("walks"):
+            walked = {(x, z) for z, row in enumerate(zones[layer["zone"]]["cells"]) for x, c in enumerate(row) if c == "."} - {tuple(b["cell"]) for b in layer.get("blocked", [])}
+            walks.restand(layer["walks"], walks.read(place, field).walks, layer["cells"], {n["local_id"]: tuple(n["at"]) for n in place.get("npcs", [])}, walked,
+                          {tuple(w["at"]) for w in place.get("warps", [])})
     if only is None:      # a report of the whole world
         left += walked_round(maps, zones, layers, gates)
     for name, data in files.items():

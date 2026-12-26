@@ -123,6 +123,8 @@ def zone(place, dress, sizes=None, inside=(), opened=()):
     width, height = len(cells[0]), len(cells)
     grass = [[x, y] for y in range(height) for x in range(width) if place["behaviors"][y * width + x] == TALL_GRASS]
     hot = [[x, y] for y in range(height) for x in range(width) if place["behaviors"][y * width + x] in (HOT_SPRING, PUDDLE) and cells[y][x] == "."]
+    # the spring's shut cells are FireRed's water too (Ember Spa's two pools, where its falls land): a pool, not rock
+    pools = [[x, y] for y in range(height) for x in range(width) if place["behaviors"][y * width + x] == HOT_SPRING and cells[y][x] == "#"]
     forms = {a["name"]: {"cells": _cells(dict(place, cells=a["cells"], behaviors=a["behaviors"], terrains=a.get("terrains", place["terrains"])))}
              for a in place.get("alt_layouts") or () if len(a["cells"]) == len(place["cells"])}
     tilesets = place.get("tilesets") or ()      # FireRed's second tileset says which kind of room it is: the maker's wall goes by it
@@ -130,7 +132,7 @@ def zone(place, dress, sizes=None, inside=(), opened=()):
     floor = ["".join(" " if c == "#" else "p" if kind in ("town", "route") and c == "." and wall_kinds.path(place, y * width + x) else "f"
                      for x, c in enumerate(row)) for y, row in enumerate(cells)]
     pathed = {"p": "path"} if any("p" in row for row in floor) else {}
-    return {**({"hot": hot} if hot else {}), **({"forms": forms} if forms else {}), **({"tileset": tilesets[1].split("/")[-1]} if len(tilesets) > 1 else {}), "format": 1, "zone": name, "area": name, "kind": kind, "origin": [0, 0],
+    return {**({"hot": hot} if hot else {}), **({"pools": pools} if pools else {}), **({"forms": forms} if forms else {}), **({"tileset": tilesets[1].split("/")[-1]} if len(tilesets) > 1 else {}), "format": 1, "zone": name, "area": name, "kind": kind, "origin": [0, 0],
             "width": width, "height": height, "cells": cells, "floor_kinds": {"f": dress["floor"], **pathed},
             "floor": floor, "heights": [[0] * width for _ in range(height)],
             "grass": grass, "doors": [dict(d, arrive=list(inside[d["to"]][0]), face=inside[d["to"]][1]) if d["to"] in dict(inside) else d for d in _doors(place, name, opened)], "joins": _joins(place, width, height, sizes or {}), "spots": _spots(place, name), "light": dress["light"],
@@ -203,11 +205,13 @@ def shut_rows(place, rows):
     for other in place.get("alt_layouts") or ():
         if len(other.get("cells", ())) == len(place["cells"]):
             held |= {(i % width, i // width) for i, c in enumerate(other["cells"]) if not c & 0x0C00}
+    # the water a boat lies on (two cells off its own, in its column) is drawn by the boat
+    hull = {(n["at"][0], n["at"][1] + d) for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith("SEAGALLOP") for d in (-2, -1, 1, 2)}
     out = []
     for x, y in sorted(wet, key=lambda c: (c[1], c[0])):
         if rows[y][x] != "~":
             continue
-        if any((x + a, y + b) in free for a, b in anchors.STEPS):
+        if (x, y) not in hull and any((x + a, y + b) in free for a, b in anchors.STEPS):
             out.append({"cell": [x, y], "what": "rock"})
         elif (x, y) not in held:
             out.append({"cell": [x, y], "what": BEHIND})
@@ -288,6 +292,12 @@ def behind(folder, names):
         if len(island) >= ISLAND:
             sources |= island
     reached = flood(sources, floor)
+    for name, layer in layers.items():      # where FireRed's own walks take a person: floor, whatever a door's ground reaches
+        for walk in layer.get("walks", []):
+            for end in walk["ends"] if walk["actor"] != walks.CAMERA else []:
+                reached.add((name, tuple(end["from"])))
+                for i in range(len(walk["steps"])):
+                    reached.add((name, walks._after(end["from"], walk["steps"][:i + 1])))
     for name in names:
         if name not in zones:
             continue

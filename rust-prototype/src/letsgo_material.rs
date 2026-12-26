@@ -296,6 +296,10 @@ pub(super) struct LgParams {
     /// and Intensity of its sheen from the side.
     glass_top: Vec4,
     glass_edge: Vec4,
+    /// The healing machine's ball or pane, drawn by its own program's law (`own_law`): x the ball's glow strength, y and z the
+    /// pane's streak level and size (x there 1: the streak's picture read from the top, OUR READING), w 1 the ball, 2 the pane; zero on
+    /// every other material.
+    own_law: Vec4,
 }
 
 /// S-12: the fade's line, in ONE buffer every field material reads (a = eye and strength, b = head and radius): the system
@@ -1070,18 +1074,17 @@ pub(super) fn glb_info(path: &std::path::Path) -> Result<GlbInfo, String> {
         }
     }
     for m in v["materials"].as_array().into_iter().flatten() {
-        let mut lg = &m["extras"]["lg"];
-        let parsed;
-        if let Some(text) = m["extras"].as_str() {
-            parsed = serde_json::from_str::<serde_json::Value>(text).unwrap_or_default();
-            lg = &parsed["lg"];
-        }
+        let said = match m["extras"].as_str() {
+            Some(text) => serde_json::from_str::<serde_json::Value>(text).unwrap_or_default(),
+            None => m["extras"].clone(),
+        };
+        let lg = &said["lg"];
         if !lg.is_object() {
             continue;
         }
         let slot = |i: usize| lg["tex"].as_array().and_then(|a| a.get(i)).and_then(|x| x.as_i64()).filter(|x| *x >= 0).map(|x| x as usize);
         let kind = lg["kind"].as_u64().unwrap_or(0) as u32;
-        for t in (0..6).filter_map(slot).chain(lg["cloud"].as_i64().filter(|x| *x >= 0).map(|x| x as usize)) {
+        for t in (0..6).filter_map(slot).chain(lg["cloud"].as_i64().filter(|x| *x >= 0).map(|x| x as usize)).chain(leaf_mark(&said)) {
             if !info.named.contains(&t) {
                 info.named.push(t);
             }
@@ -1276,7 +1279,10 @@ pub(super) fn swap(
         let waiting = glb.waiting.contains(&key);
         let file = glb.files.get_mut(&key);
         let (own, wraps) = file.as_ref().map(|f| (f.own.clone(), f.wraps.clone())).unwrap_or_default();
-        let wanted: Vec<i64> = (0..6).map(|i| *slots.get(i).unwrap_or(&-1)).chain([if sky { lg["cloud"].as_i64().unwrap_or(-1) } else { -1 }]).collect();
+        let mut wanted: Vec<i64> = (0..6).map(|i| *slots.get(i).unwrap_or(&-1)).chain([if sky { lg["cloud"].as_i64().unwrap_or(-1) } else { -1 }]).collect();
+        if let Some(mark) = leaf_mark(&json).filter(|_| wanted[1] < 0) {
+            wanted[1] = mark as i64;      // a leaf's rim is marked by its HighlightMap, read at slot 1
+        }
         let found: Vec<Option<Tex>> = wanted.iter().map(|&i| (i >= 0).then(|| texture_source(file.as_deref(), waiting, i as usize))).collect();
         if found.iter().any(|t| matches!(t, Some(Tex::Wait))) {
             if let Some(f) = file {
@@ -1363,8 +1369,12 @@ pub(super) fn swap(
             flags |= F_CARD;
         }
         // A made world's water reads Let's Go's own numbers into fields it has no other use for (`water_fields`).
-        let [rim_color, rim, scroll_b] = water_fields(kind, lg, [v4(&lg["rim_color"], 1.), v4(&lg["rim"], own_shading(lg)), Vec4::new(sc(4), sc(5), sc(6), sc(7))]);
+        let [rim_color, rim, scroll_b] = water_fields(kind, lg, [v4(&lg["rim_color"], 1.), v4(&lg["rim"], own_shading_of(lg)), Vec4::new(sc(4), sc(5), sc(6), sc(7))]);
         let light = lights_only(std.alpha_mode);
+        // The ball's glow is its emission as the file has it (the clip moves it so): its strength is the law's own figure.
+        if let Some(e) = ball_emission(lg) {
+            std.emissive = e;
+        }
         let handle = field.add(FieldMaterial {
             base: std,
             extension: LgExt {
@@ -1396,6 +1406,7 @@ pub(super) fn swap(
                     auto_range: auto_shadow(&json).map_or(Vec4::ZERO, |(_, [min, max, _])| Vec4::new(min, max, 0., 0.)),
                     glass_top: pane(&json).map_or(Vec4::ZERO, |(top, _)| Vec3::from(top).extend(1.)),
                     glass_edge: pane(&json).map_or(Vec4::ZERO, |(_, [min, max, intensity])| Vec4::new(min, max, intensity, 0.)),
+                    own_law: own_law(lg),
                 },
                 t0: tex[0].clone(),
                 t1: tex[1].clone(),
@@ -1495,6 +1506,7 @@ pub(super) fn fade_made_rock(
                             auto_range: Vec4::ZERO,
                             glass_top: Vec4::ZERO,
                             glass_edge: Vec4::ZERO,
+                            own_law: Vec4::ZERO,
                         },
                         fade: fade_buffer.0.clone(),
                         ..default()
@@ -1685,6 +1697,7 @@ pub(super) fn pool_water(
                         auto_range: Vec4::ZERO,
                         glass_top: Vec4::ZERO,
                         glass_edge: Vec4::ZERO,
+                        own_law: Vec4::ZERO,
                     },
                     t0: None,
                     t1: None,
@@ -1835,6 +1848,13 @@ pub(super) fn water_light(light: [f32; 3], open_sky: bool) -> [f32; 3] {
     if open_sky { light } else { light.map(|c| c / most) }
 }
 
+/// The level water is drawn at: under an open sky the field's overall gain (tune.z); with none, 1, as Let's Go's water program has it
+/// (its shade table is all 255): no gain of ours takes from a cave's sheet (the shader's `own_water` branch).
+#[allow(dead_code)]
+pub(super) fn water_level(open_sky: bool) -> f32 {
+    if open_sky { TUNE.z } else { 1. }
+}
+
 /// How much of the mirrored sky the water shows at `ndv` (the eye against the sheet's own normal): the shader's `sky_share`.
 #[allow(dead_code)]
 pub(super) fn water_sky_share(ndv: f32, fleck: [f32; 3]) -> f32 {
@@ -1931,6 +1951,16 @@ fn own_shading(lg: &serde_json::Value) -> f32 {
     if lg["toon"].as_u64() == Some(1) { 2. } else { soil_mask(lg) }
 }
 
+/// `rim.w` of a material: as `own_shading`, but -1 where Let's Go's program adds the rim colour plain and shades it with the leaf (the
+/// hedge, the broadleaf crowns, the second grass card's).
+fn own_shading_of(lg: &serde_json::Value) -> f32 {
+    let own = own_shading(lg);
+    match lg["shader"].as_str() {
+        Some("FieldTreeShader01" | "FieldTreeShader04" | "FieldTreeShader05" | "FieldGrassShader02") if own == 0. => -1.,
+        _ => own,
+    }
+}
+
 /// 2.0.0: what `shadow.w` says, which no kind reads otherwise: 2 the file carries the shade tint (make_zone: `tint`), 1 it does not.
 fn shade_says(lg: &serde_json::Value) -> f32 {
     if lg["tint"].as_u64() == Some(1) { 2. } else { 1. }
@@ -1940,6 +1970,40 @@ fn shade_says(lg: &serde_json::Value) -> f32 {
 fn gleam_of(lg: &serde_json::Value) -> Vec4 {
     let at = |i: usize| lg["gleam"][i].as_f64().unwrap_or(0.) as f32;
     Vec4::new(at(0), at(1), at(2), at(3))
+}
+
+/// The healing machine's own laws (make_zone: `ball`, `pane`), as `LgParams::own_law` holds them.
+fn own_law(lg: &serde_json::Value) -> Vec4 {
+    let at = |key: &str, i: usize| lg[key][i].as_f64().unwrap_or(0.) as f32;
+    if lg["ball"].is_array() {
+        Vec4::new(at("ball", 0), 0., 0., 1.)
+    } else if lg["pane"].is_array() {
+        Vec4::new(f32::from(u8::from(lg["streak_from_top"].as_u64() == Some(1))), at("pane", 0), at("pane", 1), 2.)
+    } else {
+        Vec4::ZERO
+    }
+}
+
+fn ball_emission(lg: &serde_json::Value) -> Option<LinearRgba> {
+    let at = |i: usize| lg["ball"][i].as_f64().unwrap_or(0.) as f32;
+    lg["ball"].is_array().then(|| LinearRgba::new(at(1), at(2), at(3), 1.))
+}
+
+/// Let's Go's own program for the healing machine's balls (letsgo_field.wgsl `machine_own`): the picture, plus its rim colour where
+/// the face turns from the eye, mixed by the emission's mask toward that times the strength plus the emission. No room light.
+#[allow(dead_code, clippy::too_many_arguments)]
+pub(super) fn ball_glow(picture: [f32; 3], mask: f32, rim_colour: [f32; 3], [min, max, strength]: [f32; 3], v_dot_n: f32, intensity: f32, emission: [f32; 3], glows: f32) -> [f32; 3] {
+    let rim = ((1. - v_dot_n - min) / (max - min).max(1e-4)).clamp(0., 1.) * strength;
+    std::array::from_fn(|i| {
+        let c = picture[i] + mask * rim_colour[i] * rim;
+        c + (intensity * c + emission[i] - c) * glows
+    })
+}
+
+/// Where the screen pane's program reads its streak: by the model's second set, the face's way and the way to the eye.
+#[allow(dead_code)]
+pub(super) fn streak_uv(second: [f32; 2], normal: [f32; 3], eye: [f32; 3], level: f32, size: f32) -> [f32; 2] {
+    [size * second[0] + normal[0] + level * (1. - eye[0]), normal[2] + level * (1. - eye[2]) - size * second[1]]
 }
 
 /// 2.0.0: what `deep.w` says, which no kind reads otherwise: 2 a cliff's edge band (make_zone: `edge`), 1 anything else.
@@ -2091,6 +2155,24 @@ pub(super) fn conifer(body: [f32; 3], mask: f32, vertex: [f32; 4], c: &Conifer, 
         let seen = c.green[i] + (vertex[i] * sum - c.green[i]) * vertex[3];
         seen * (c.shade[i] + (1. - c.shade[i]) * lit)
     })
+}
+
+/// Let's Go's own program for a leaf under FieldObjectShader (the shader's `object_shading`): the rim colour is added plain to the
+/// picture, at the file's own band and strength, where the material's HighlightMap marks it; the shade then dims the sum.
+#[allow(dead_code)]
+pub(super) fn leaf(body: [f32; 3], rim_colour: [f32; 3], [min, max, strength]: [f32; 3], mask: f32, v_dot_n: f32, shade: [f32; 3], lit: f32) -> [f32; 3] {
+    let rim = ((1. - v_dot_n - min) / (max.max(min) - min).max(1e-4)).clamp(0., 1.) * strength;
+    std::array::from_fn(|i| (body[i] + rim_colour[i] * rim * mask) * (shade[i] + (1. - shade[i]) * lit))
+}
+
+/// The picture a leaf's rim is marked by: the HighlightMap of a made world's plant under the object shader (the made file lists it
+/// with its other pictures, and gives it no slot of its own).
+pub(super) fn leaf_mark(said: &serde_json::Value) -> Option<usize> {
+    let lg = &said["lg"];
+    if lg["foliage"].as_u64() != Some(1) || own_shading(lg) <= 1.5 {
+        return None;
+    }
+    said["lg_world"]["maps"].as_array()?.iter().find(|m| m["slot"] == "HighlightMap")?["texture"].as_u64().map(|t| t as usize)
 }
 
 fn tree_bits(kind: u32, shader: &str, flags: u32) -> u32 {
@@ -2297,6 +2379,14 @@ impl Upright {
 }
 
 /// Whether a field material is drawn with its picture turned (`picture_turn`): scene_anim.rs keeps the turn on a moving picture.
+/// A field material's rim colour, and its setting by a scene's clip.
+pub(super) fn rim_of(m: &FieldMaterial) -> Vec3 {
+    m.extension.p.rim_color.truncate()
+}
+pub(super) fn set_rim(m: &mut FieldMaterial, rim: Vec3) {
+    m.extension.p.rim_color = rim.extend(m.extension.p.rim_color.w);
+}
+
 pub(super) fn v_turned(m: &FieldMaterial) -> bool {
     m.extension.p.flags & F_V_TURNED != 0
 }
@@ -3032,6 +3122,34 @@ mod follower_dusk_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_healing_balls_colour_is_its_rimmed_picture_mixed_by_its_glow_over_one() {
+        let got = super::ball_glow([0.2; 3], 1.0, [0.5, 0.4, 0.4], [0.2, 1.0, 2.0], 0.4, 1.1, [0.6, 0.5, 0.5], 1.0);
+        assert!(got.iter().zip([1.37, 1.16, 1.16]).all(|(a, b)| (a - b).abs() < 1e-4), "{got:?}");
+    }
+
+    #[test]
+    fn the_screens_streak_is_laid_by_the_second_set_and_moves_with_the_eye() {
+        let got = super::streak_uv([0.4, 0.3], [0.0, 0.0, 1.0], [0.2, 0.0, 0.98], 1.0, 1.0);
+        assert!((got[0] - 1.2).abs() < 1e-4 && (got[1] - 0.72).abs() < 1e-4, "{got:?}");
+    }
+
+    #[test]
+    fn the_streaks_way_up_is_the_materials_own_word() {
+        let lg = |text: &str| serde_json::from_str::<serde_json::Value>(text).expect("made-up words");
+        assert_eq!(super::own_law(&lg(r#"{"pane":[0.7,1.2],"streak_from_top":1}"#)), bevy::prelude::Vec4::new(1.0, 0.7, 1.2, 2.0));
+    }
+
+    #[test]
+    fn only_a_material_that_says_a_ball_or_a_pane_is_drawn_by_their_laws() {
+        let lg = |text: &str| serde_json::from_str::<serde_json::Value>(text).expect("made-up words");
+        assert_eq!(super::own_law(&lg(r#"{"ball":[1.3,1.0,0.4,0.0]}"#)), bevy::prelude::Vec4::new(1.3, 0.0, 0.0, 1.0));
+        assert_eq!(super::own_law(&lg(r#"{"pane":[0.7,1.2]}"#)), bevy::prelude::Vec4::new(0.0, 0.7, 1.2, 2.0));
+        assert_eq!(super::own_law(&lg("{}")), bevy::prelude::Vec4::ZERO);
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(shader.contains("fn machine_own(") && shader.contains("lg.own_law.w < 0.5"), "drawn by their own law and by nothing on top");
+    }
+
     use super::{CharShading, fire_mix, is_eye_material, keeps_painted_darks, tree_bits, uses_ramp, KIND_CHAR, KIND_TREE};
 
     #[test]
@@ -5260,6 +5378,43 @@ mod picture_turn_tests {
         assert!(block.contains("|| plant)"), "takes the crown's way: {block}");
     }
 
+    /// A leaf under the object shader takes Let's Go's rim: added plain, marked by its HighlightMap, shaded with the leaf.
+    #[test]
+    fn a_broadleaf_crown_of_the_fifth_program_adds_its_rim_plain_and_shades_it() {
+        use super::own_shading_of;
+        for yes in ["FieldTreeShader01", "FieldTreeShader04", "FieldTreeShader05", "FieldGrassShader02"] {
+            assert_eq!(own_shading_of(&serde_json::json!({"shader": yes})), -1.0, "{yes}: the mark the shader reads");
+        }
+        // The firs' masked program, the first grass card's (no rim in it) and an object are as before.
+        for no in ["FieldTreeShader02", "FieldGrassShader01", "FieldObjectShader"] {
+            assert_eq!(own_shading_of(&serde_json::json!({"shader": no})), 0.0, "{no}");
+        }
+        assert_eq!(own_shading_of(&serde_json::json!({"shader": "FieldTreeShader04", "toon": 1})), 2.0, "object shading keeps its own mark");
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let crown = shader.split("fn foliage_shading(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        let (before_shade, _) = crown.split_once("let sdw = col * tint * FOLIAGE_SHADE;").expect("the shade");
+        assert!(before_shade.contains("var added = lg.rim_color.rgb * band;") && before_shade.contains("col = col + added;"), "added plain (a hedge's times its vertex colour), ahead of the shade: {before_shade}");
+        assert!(shader.contains("edge = vec3<f32>(0.0);      // this crown's rim is in its own colour"), "and not a second time");
+    }
+
+    #[test]
+    fn a_leaf_s_rim_is_added_plain_and_shaded_with_it() {
+        let (body, rim_colour, band) = ([0.02, 0.07, 0.04], [0.0, 0.53, 0.381], [0.511, 1.0, 1.0]);
+        let shadow = [0.109, 0.216, 0.231];
+        let lit = leaf(body, rim_colour, band, 1.0, 0.2, shadow, 1.0);
+        let shaded = leaf(body, rim_colour, band, 1.0, 0.2, shadow, 0.0);
+        assert!((lit[1] - 0.383).abs() < 0.002, "{lit:?}");
+        assert!((shaded[1] - 0.083).abs() < 0.002, "{shaded:?}");
+        assert_eq!(leaf(body, rim_colour, band, 0.0, 0.2, shadow, 1.0), body, "no rim where the mark has none");
+        let said = serde_json::json!({"lg": {"foliage": 1, "toon": 1, "kind": 0}, "lg_world": {"maps": [{"slot": "Texture01", "texture": 9}, {"slot": "HighlightMap", "texture": 10}]}});
+        assert_eq!(leaf_mark(&said), Some(10));
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn object_shading(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        let (before_shade, _) = body.split_once("let base = col * mix(lg.shadow.rgb").expect("the shade");
+        assert!(before_shade.contains("F_LEAVES") && before_shade.contains("col + lg.rim_color.rgb * band * mark"), "added plain, ahead of the shade: {before_shade}");
+        assert!(shader.contains("edge = vec3<f32>(0.0);      // a leaf's rim is in its own colour"), "and not a second time, times the leaf's colour");
+    }
+
     /// vp-hedge-cards (G8): a hedge (FieldTreeShader01) is the one foliage that takes the material's own rim colour, and the shader adds it from
     /// `rim_color` at the edge facing away, at the leaf's level; a tree (04, 05), a conifer (02) and the grass cards keep what they had.
     #[test]
@@ -5270,15 +5425,12 @@ mod picture_turn_tests {
         }
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         assert!(shader.contains(&format!("const F_HEDGE: u32 = {}u;", F_HEDGE)), "the shader holds F_HEDGE with Rust's value");
+        // Restated: the hedge's own program adds its rim in the band between the file's edges, plain, times the vertex colour, and then
+        // shades (it was the rim times the leaf's level with a power of 3, after the shade).
         let body = shader.split("fn foliage_shading(").nth(1).expect("foliage_shading").split("\n}\n").next().unwrap();
-        let rim = body.split("F_HEDGE").nth(1).expect("the hedge's rim line");
-        assert!(rim.contains("lg.rim_color.rgb"), "the rim is the material's rim colour: {rim}");
-        // The file's strength setting is RimLight_Strength (rim.z); rim.x is RimLight_Min, where the band starts.
-        assert!(rim.contains("lg.rim.z"), "at the strength the file gives: {rim}");
-        assert!(rim.contains("pow(1.0 - ndv, 3.0)"), "at the edge, as the other rims: {rim}");
-        assert!(rim.contains("level"), "at the leaf's own level: {rim}");
-        let crown = body.split("F_T1").nth(1).unwrap().split("let lit").next().unwrap();
-        assert!(!crown.contains("F_HEDGE"), "a crown's own block is not touched: {crown}");
+        let (before_shade, after) = body.split_once("let sdw = col * tint * FOLIAGE_SHADE;").expect("the shade");
+        assert!(before_shade.contains("added = added * in.color.rgb;") && before_shade.contains("F_HEDGE"), "times the vertex colour: {before_shade}");
+        assert!(!after.contains("lg.rim_color"), "and not after the shade: {after}");
     }
 
     /// wall-ornaments-missing: an object's second picture (slot 2, the maker's: TextureBlendType 2) is multiplied over its first, as strongly as
@@ -6063,10 +6215,19 @@ mod foam_order_tests {
         assert!(shader.contains("if (fade_data.f.x >= 1.0) {\n            light = light / max(max(light.r, max(light.g, light.b)), 1e-4);"), "no sky only");
     }
 
+    /// Let's Go's water program has no level of ours under a roof (its shade table is all 255): a cave's sheet is its file's numbers and no more.
+    #[test]
+    fn a_closed_over_map_s_water_takes_no_gain_of_ours() {
+        assert_eq!(super::water_level(false), 1.0);
+        assert_eq!(super::water_level(true), super::TUNE.z, "out of doors as before");
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("var level = lg.tune.z;") && shader.contains("light = light / max(max(light.r, max(light.g, light.b)), 1e-4);\n            level = 1.0;"), "no sky: the level is 1");
+    }
+
     #[test]
     fn water_takes_the_same_light_level_as_every_other_surface() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        assert!(shader.contains("var light = char_light(pbr_input).full / lg.light_ref;") && shader.contains("out.color = vec4<f32>(water.rgb * light * lg.tune.z, water.a);"), "the sea's light level");
+        assert!(shader.contains("var light = char_light(pbr_input).full / lg.light_ref;") && shader.contains("out.color = vec4<f32>(water.rgb * light * level, water.a);"), "the sea's light level");
     }
 
     /// Cerulean gym: the glass walkway stands 0.28 over the pool and both are blended; the pool, one wide sheet, was drawn after the

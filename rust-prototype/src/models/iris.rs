@@ -30,6 +30,10 @@ pub(crate) struct Record {
     tint: [f32; 3],
     add: [f32; 3],
     flip_v: bool,
+    /// Brilliant Diamond: the sheet's cells stand one under another, `row_h` texels each; a row is (its top texel, how far the layer it was
+    /// made with lies from the resting one, u and v). Empty: Let's Go's sheet, stepped by whole cells.
+    rows: Vec<[f32; 3]>,
+    row_h: usize,
     picture: usize,
     layer: usize,
     clips: HashMap<String, Clip>,
@@ -100,23 +104,29 @@ fn raws(size: usize, cells: i32, scale: f32, written: f32, low: f32, high: f32, 
 /// no shift it is the picture the model came with.
 pub(crate) fn compose(eye: &Texels, layer: &Texels, r: &Record, shift: Vec2) -> Vec<u8> {
     let (w, h) = (eye.width, eye.height);
-    let cells_u = (r.scale[0].round() as i32).max(1);
-    let cells_v = (h / (w / cells_u as usize).max(1)).max(1) as i32;
+    let stacked = !r.rows.is_empty();
+    let cells_u = if stacked { 1 } else { (r.scale[0].round() as i32).max(1) };
+    let cells_v = if stacked { 1 } else { (h / (w / cells_u as usize).max(1)).max(1) as i32 };
+    let row_h = if stacked { r.row_h.min(h) } else { h };
+    let rows: Vec<[f32; 3]> = if stacked { r.rows.clone() } else { vec![[0.; 3]] };
     let us = raws(w, cells_u, r.scale[0], r.written[0], r.range[0], r.range[2], r.wrap[0], false);
-    let vs = raws(h, cells_v, r.scale[1], r.written[1], r.range[1], r.range[3], r.wrap[1], r.flip_v);
+    let vs = raws(row_h, cells_v, r.scale[1], r.written[1], r.range[1], r.range[3], r.wrap[1], r.flip_v);
     let mut out = eye.data.to_vec();
-    for (y, v) in vs.iter().enumerate() {
+    for (y, v, du, more) in rows.iter().flat_map(|row| vs.iter().enumerate().map(move |(y, v)| (row[0] as usize + y, v, row[1], row[2]))) {
         let Some(v) = v else { continue };
+        if y >= h {
+            continue;
+        }
         // (the shift is said in the model's own V, turned already where the pictures' is)
         let dv = if r.flip_v { -shift.y } else { shift.y };
-        let mut lv = wrapped(v * r.layer_scale[1] + r.layer_translate[1] + dv, r.layer_wrap[1]);
+        let mut lv = wrapped(v * r.layer_scale[1] + r.layer_translate[1] + more + dv, r.layer_wrap[1]);
         if r.flip_v {
             lv = 0.999999 - lv;
         }
         let row = ((lv * layer.height as f32) as usize).min(layer.height - 1);
         for (x, u) in us.iter().enumerate() {
             let Some(u) = u else { continue };
-            let lu = wrapped(u * r.layer_scale[0] + r.layer_translate[0] + shift.x, r.layer_wrap[0]);
+            let lu = wrapped(u * r.layer_scale[0] + r.layer_translate[0] + du + shift.x, r.layer_wrap[0]);
             let from = (row * layer.width + ((lu * layer.width as f32) as usize).min(layer.width - 1)) * 4;
             let at = (y * w + x) * 4;
             let under: [f32; 4] = std::array::from_fn(|i| f32::from(layer.data[from + i]) / 255.);
@@ -130,6 +140,20 @@ pub(crate) fn compose(eye: &Texels, layer: &Texels, r: &Record, shift: Vec2) -> 
                 out[at + i] = ((over[i] * (1. - share) + said[i] * share).clamp(0., 1.) * 255. + 0.5) as u8;
             }
             out[at + 3] = (alpha * 255. + 0.5) as u8;
+        }
+    }
+    // Between two cells each half repeats its own cell's edge row (bdsp_eyes.stack_rows), as composed.
+    for pair in r.rows.windows(2) {
+        let (from, to) = (pair[0][0] as usize + row_h, (pair[1][0] as usize).min(h));
+        if from == 0 || from >= to {
+            continue;
+        }
+        let middle = from + (to - from) / 2;
+        for y in from..to {
+            let like = if y < middle { from - 1 } else { to };
+            if like < h {
+                out.copy_within(like * w * 4..(like + 1) * w * 4, y * w * 4);
+            }
         }
     }
     out
@@ -278,5 +302,26 @@ mod tests {
     #[test]
     fn the_iris_systems_run_in_the_game() {
         assert!(include_str!("../main.rs").contains("(models::iris_scan, models::iris_play).chain()"));
+    }
+
+    /// Brilliant Diamond's sheet: the cells one under another with rows between them; the iris slides in every cell, and the rows
+    /// between stay their neighbour's edge.
+    #[test]
+    fn a_stacked_sheet_slides_its_iris_in_every_cell() {
+        let (eye, layer) = pictures();
+        let tall = N * 2 + 2;
+        let mut sheet = eye.clone();
+        sheet.extend_from_slice(&eye[(N - 1) * N * 4..]);
+        sheet.extend_from_slice(&eye[..N * 4]);
+        sheet.extend_from_slice(&eye);
+        let mut r = record();
+        r.rows = vec![[0., 0., 0.], [(N + 2) as f32, 0., 0.]];
+        r.row_h = N;
+        let got = compose(&Texels { data: &sheet, width: N, height: tall }, &Texels { data: &layer, width: N, height: N }, &r, Vec2::new(0.125, 0.));
+        let red: Vec<(usize, usize)> = (0..tall).flat_map(|y| (0..N).map(move |x| (x, y)))
+            .filter(|&(x, y)| got[(y * N + x) * 4..][..3] == [255, 0, 0]).collect();
+        assert_eq!(red, [(1, 2), (1, N + 2 + 2)]);
+        assert_eq!(got[(N * N + 3) * 4..][..4], got[((N - 1) * N + 3) * 4..][..4], "the row under the first cell");
+        assert_eq!(got[((N + 1) * N + 3) * 4..][..4], got[((N + 2) * N + 3) * 4..][..4], "the row over the second");
     }
 }

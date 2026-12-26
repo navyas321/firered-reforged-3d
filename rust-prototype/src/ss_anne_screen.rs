@@ -9,10 +9,9 @@ use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use firered_native_prototype::ss_anne_scene::TILE;
 
-/// The asset path of Let's Go's own ship (the demo's ev0440_bg02_ship: the S.S. ANNE of Let's Go; the `t006r0301_00` the facts took for it is
-/// the pier), named here once: when the import made it (V-1: Vermilion's scenery), it is the ship; the game's own hull is drawn until then.
-/// The import made it 8 tiles long (the picture's), its middle on its origin, its bow to the west.
-pub(super) const LETS_GO_SHIP: &str = "letsgo/vermilion_ship_leaving.glb";
+/// The catalog key of Let's Go's own ship, the liner (the demo's ev0440_bg02_ship, made by import_letsgo_things.py): 8 tiles long (the
+/// picture's), its middle on its origin, its bow to the west. Named here once; the game's own hull is drawn where the models lack it.
+pub(super) const LETS_GO_SHIP: &str = "thing_liner";
 /// The map the ship stands in, and FireRed's picture for it (OBJ_EVENT_GFX_SS_ANNE).
 const HARBOUR: &str = "ssanne_exterior";
 const PICTURE: &str = "OBJ_EVENT_GFX_SS_ANNE";
@@ -20,7 +19,7 @@ const PICTURE: &str = "OBJ_EVENT_GFX_SS_ANNE";
 /// long, four deep. The hull lies in that box, its bow to the west (the way the ship goes).
 const LENGTH: f32 = 8.;
 const DEPTH: f32 = 4.;
-/// Where the smoke's puffs and the wake lie from the ship's middle (FireRed's 49 and 80 pixels), in tiles.
+/// Where the plain hull's funnel lies from the ship's middle (FireRed's 49 pixels, its smoke sprite's), in tiles.
 const FUNNEL: f32 = 49. / TILE as f32;
 
 #[derive(Component)]
@@ -28,16 +27,17 @@ pub(super) struct ShipPart;
 
 #[derive(Resource, Default)]
 pub(super) struct ShipDraw {
-    /// The ship (its hull is made of children), the wake and the puffs of smoke, while the harbour has them.
+    /// The ship (its hull is made of children) and the wake, while the harbour has them.
     parts: Option<Parts>,
+    /// Let's Go's smoke at her funnel while she sails: the made world's effects draw it (zone_effects.rs).
+    pub(super) smoke: Option<firered_native_prototype::world_effects::Placed>,
+    /// Let's Go's water at the made ship while she sails, drawn the same way.
+    pub(super) water: Option<firered_native_prototype::world_effects::Placed>,
 }
 struct Parts {
     ship: Entity,
     wake: Entity,
-    puffs: Vec<Entity>,
 }
-/// How many puffs are alive at once: one every 70 frames, each for 80.
-const PUFFS: usize = 3;
 
 fn solid(materials: &mut Assets<StandardMaterial>, c: [f32; 3]) -> Handle<StandardMaterial> {
     materials.add(StandardMaterial { base_color: Color::srgb(c[0], c[1], c[2]), perceptual_roughness: 0.7, ..default() })
@@ -53,7 +53,7 @@ pub(super) fn update(
     field: Res<Field>,
     s: Res<Simulation>,
     scenery: Res<models::Scenery>,
-    server: Res<AssetServer>,
+    catalog: Res<models::Catalog>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut placed: Query<(&mut Transform, &mut Visibility), With<ShipPart>>,
@@ -72,18 +72,24 @@ pub(super) fn update(
     let gone = preferences.actor_scenes && preferences.field_scripts
         && field.actor_data.maps.get(HARBOUR).is_some_and(|m| m.objects.iter().any(|o| o.graphics == PICTURE && o.flag != 0 && session.state.events.flag_get(o.flag)));
     let slid = scenery.berths.get(HARBOUR).filter(|_| field.departure.begun()).map_or(0., |b| field.departure.boat_offset() as f32 / TILE as f32 * b.length / LENGTH);
+    draw.smoke = None;
+    draw.water = None;
     for (ship, mut t, mut visibility) in &mut zone_ships {
         let shown = !gone || field.departure.active();
         t.translation.x = ship.0 + slid;
         *visibility = if shown { Visibility::Inherited } else { Visibility::Hidden };
         present |= shown;
+        if shown && field.departure.active() {
+            draw.water = Some(firered_native_prototype::ss_anne_scene::wake_effect(t.translation.to_array()));
+            draw.smoke = ship.1.map(|funnel| firered_native_prototype::ss_anne_scene::smoke_effect(t.transform_point(funnel).to_array()));
+        }
     }
     scenery.hull_gone.store(!present, std::sync::atomic::Ordering::Relaxed);
     let boat = (s.game.map == HARBOUR).then(|| field.actors.actors.iter().find(|a| a.present && a.object.graphics == PICTURE)).flatten();
     let Some(boat) = boat else {
         applied.clear();
         if let Some(old) = draw.parts.take() {
-            for e in [old.ship, old.wake].into_iter().chain(old.puffs) {
+            for e in [old.ship, old.wake] {
                 c.entity(e).despawn();
             }
         }
@@ -93,8 +99,8 @@ pub(super) fn update(
         let hidden = || (ShipPart, NotShadowCaster, NotShadowReceiver, Visibility::Hidden);
         let cube = meshes.add(Cuboid::new(1., 1., 1.));
         let ship = c.spawn((Transform::default(), Visibility::Inherited, ShipPart)).id();
-        if scenery.leaving_ships.contains(LETS_GO_SHIP) {
-            let scene = models::load_glb(&server, bevy::gltf::GltfAssetLabel::Scene(0).from_asset(LETS_GO_SHIP.to_owned()));
+        if catalog.has(LETS_GO_SHIP) {
+            let scene = catalog.scene(LETS_GO_SHIP);
             let model = c.spawn((SceneRoot(scene), Transform::default())).id();
             c.entity(ship).add_child(model);
         } else {
@@ -115,10 +121,7 @@ pub(super) fn update(
             });
         }
         let wake = c.spawn((Mesh3d(cube.clone()), MeshMaterial3d(soft(&mut materials, [1., 1., 1.], 0.5)), Transform::default(), hidden())).id();
-        let puff_mesh = meshes.add(Sphere::new(0.5).mesh().build());
-        let puff_material = soft(&mut materials, [0.8, 0.8, 0.8], 0.6);
-        let puffs = (0..PUFFS).map(|_| c.spawn((Mesh3d(puff_mesh.clone()), MeshMaterial3d(puff_material.clone()), Transform::default(), hidden())).id()).collect();
-        draw.parts = Some(Parts { ship, wake, puffs });
+        draw.parts = Some(Parts { ship, wake });
     }
     let Some(parts) = &draw.parts else { return };
     let d = &field.departure;
@@ -158,23 +161,18 @@ pub(super) fn update(
     };
     // The harbour's own scenery draws a ship at the berth, the one whose gangway meets the dock's warp: this model shows only while the
     // ship sails (the scenery's ship is then taken away, presentation::scene_gone), so the harbour never holds two.
-    let shown = !scenery.sails(HARBOUR) && (d.begun() || !scenery.berths_ship(HARBOUR));
+    let shown = own_ship_shown(scenery.sails(HARBOUR), scenery.berths_ship(HARBOUR), d.begun(), !zone_ships.is_empty());
     place(parts.ship, Vec3::new(middle + along(d.boat_offset()), 0., z), None, shown);
-    match d.wake_offset() {
+    // the plain box is the wake of a ship that is no made one: hers has Let's Go's water (above)
+    match d.wake_offset().filter(|_| zone_ships.is_empty()) {
         Some(px) => place(parts.wake, Vec3::new(middle + along(px), 0.03, z), Some(Vec3::new(2.4, 0.02, DEPTH * 0.6) * k), true),
         None => place(parts.wake, Vec3::ZERO, None, false),
     }
-    let puffs = d.smoke_offsets();
-    for (i, e) in parts.puffs.iter().enumerate() {
-        match puffs.get(i) {
-            Some((px, age)) => {
-                // The smoke rises as it drifts east, and grows.
-                let life = *age as f32 / firered_native_prototype::ss_anne_scene::SMOKE_LIFE as f32;
-                place(*e, Vec3::new(middle + along(*px), (2.6 + life * 1.2) * k, z), Some(Vec3::splat(0.35 + life * 0.55) * k), true);
-            }
-            None => place(*e, Vec3::ZERO, None, false),
-        }
-    }
+}
+
+/// Whether this screen's own ship is drawn: never beside the scenery's ship that sails.
+fn own_ship_shown(sails: bool, berths_ship: bool, begun: bool, made: bool) -> bool {
+    !made && !sails && (begun || !berths_ship)
 }
 
 /// S10: the hull's middle (x, z) while the departure runs, for the camera (`presentation::camera`); None when no ship stands at the berth or
@@ -183,4 +181,14 @@ pub(super) fn camera_ship(scenery: &models::Scenery, field: &Field, map: &str) -
     let d = &field.departure;
     let b = scenery.berths.get(HARBOUR)?;
     (map == HARBOUR && d.active()).then(|| (firered_native_prototype::ss_anne_scene::hull_middle_x(b.at[0], b.length / LENGTH, d.boat_offset()), b.at[1] + b.depth / 2.))
+}
+
+#[cfg(test)]
+mod made_ship_tests {
+    #[test]
+    fn the_made_harbour_s_ship_is_the_only_one_that_sails() {
+        assert!(!super::own_ship_shown(false, false, true, true), "the zone's own ship is leaving: no second one");
+        assert!(!super::own_ship_shown(false, false, false, true));
+        assert!(super::own_ship_shown(false, false, true, false));
+    }
 }

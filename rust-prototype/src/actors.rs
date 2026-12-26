@@ -145,6 +145,11 @@ impl Data {
         static SET: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
         SET.get_or_init(|| Self::file_source().inanimate.into_iter().collect()).contains(graphics)
     }
+    /// Whether a script sets this one on a walked cell: a person is; a thing is laid where the map's data lays it.
+    pub fn is_walker(graphics: &str) -> bool {
+        // FireRed calls no boat inanimate, and a boat lies on the water.
+        !Self::is_inanimate(graphics) && !graphics.ends_with("SEAGALLOP") && !graphics.ends_with("SS_ANNE")
+    }
     /// FireRed's own actor data as the file has it, before the game's own scenes' people are merged in.
     pub fn file_source() -> Self {
         serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/actors.json"))).expect("Original actor data")
@@ -634,6 +639,8 @@ pub struct Actors {
     /// Which mark the player's emote shows (EMOTE_EXCLAMATION for a script's movement; EMOTE_SMILEY for the slot machines' effect).
     pub player_emote_kind: u8,
     last_moving: u16,
+    /// Those whose list in hand takes a step: they are leaving their cells, and no walk goes round them (`sets_off`).
+    leaving: Vec<u16>,
     /// Loaded from the exploration fixture (MAP SCENES off): the people move by their types, but no
     /// script moves, adds or removes them.
     pub fixture: bool,
@@ -746,6 +753,26 @@ impl Actors {
                 n.at = object.at;
                 self.actors.push(Actor::new(object.clone(), true, !n.invisible));
             }
+        }
+    }
+    /// The game's own people of the fixture's map. The world data holds FireRed's people alone, and MAP SCENES off turns
+    /// off FireRed's map scenes, not what this game adds: each one that is here by its own rule stands on the map.
+    pub fn add_own(&mut self, data: &Data, state: &State, world: &mut World) {
+        let Some(source) = data.maps.get(&self.map) else {
+            return;
+        };
+        let own: Vec<u16> = crate::own_scenes::file().people.iter().filter(|p| p.built && p.map == self.map).map(|p| p.local_id).collect();
+        let Some(i) = world.maps.iter().position(|m| m.id == self.map) else {
+            return;
+        };
+        // (From the start each time: one that stands there from the last load may have gone since.)
+        self.actors.retain(|a| !own.contains(&a.object.local_id));
+        world.maps[i].npcs.retain(|n| !own.contains(&n.local_id));
+        for object in source.objects.iter().filter(|o| own.contains(&o.local_id) && o.here(state)) {
+            let actor = Actor::new(object.clone(), true, object.movement != 0x4c);
+            let npc = self.npc_of(&actor, &world.maps[i], state);
+            world.maps[i].npcs.push(npc);
+            self.actors.push(actor);
         }
     }
     /// The fixture's people where they stand now (only their cells change).
@@ -922,9 +949,16 @@ impl Actors {
             id => self.actors.iter().find(|a| a.object.local_id == u16::from(id) && a.present).map(|a| a.at),
         }
     }
+    /// The list just given to `id` takes a step, or none: said with every list, ahead of the next one's way being laid.
+    pub fn sets_off(&mut self, id: u16, steps: bool) {
+        self.leaving.retain(|&l| l != id);
+        if steps {
+            self.leaving.push(id);
+        }
+    }
     /// The cells of the other people who stand still and are seen: whom a scripted walk of `id` goes round on a made room.
     pub fn others_standing(&self, id: u16) -> Vec<Cell> {
-        self.actors.iter().filter(|a| a.object.local_id != id && a.present && a.visible && a.task.as_ref().map_or(true, |t| t.remaining == 0) && a.walk.step.is_none()).map(|a| a.at).collect()
+        self.actors.iter().filter(|a| a.object.local_id != id && a.present && a.visible && !(a.task.is_some() && self.leaving.contains(&a.object.local_id)) && a.task.as_ref().map_or(true, |t| t.remaining == 0) && a.walk.step.is_none()).map(|a| a.at).collect()
     }
     /// A trainer that has seen the player walks up to it (trainer_see.c TrainerMoveToPlayer): `steps` tiles the way
     /// it faces, at walking pace (16 frames a tile), the look having proved the way free.
@@ -965,6 +999,10 @@ impl Actors {
     /// Frames the person's "!" still shows (0 when none).
     pub fn emote_of(&self, id: u16) -> u16 {
         self.actors.iter().find(|a| a.object.local_id == id && a.present).map_or(0, |a| a.emote)
+    }
+    /// A SEAGALLOP that is shown and walking: a script sails it.
+    pub fn boat_walking(&self) -> Option<u16> {
+        self.actors.iter().find(|a| a.present && a.visible && a.task.is_some() && a.object.graphics.ends_with("SEAGALLOP")).map(|a| a.object.local_id)
     }
     /// The person is walking a script's or the game's walk.
     pub fn moving(&self, id: u16) -> bool {
@@ -1009,6 +1047,28 @@ impl Actors {
     pub fn busy(&self) -> bool {
         self.player.is_some() || self.actors.iter().any(|a| a.task.is_some())
     }
+    /// The person as the map's own list holds it (what the field draws and the player talks to).
+    fn npc_of(&self, a: &Actor, here: &crate::Map, state: &State) -> Npc {
+        Npc {
+            at: a.at,
+            // A person drawn by a variable has no name of their own: no speaker's tag (as `World::load_keeping`).
+            name: if a.object.graphics.starts_with("OBJ_EVENT_GFX_VAR_") { String::new() } else { crate::tag_of(&self.map, a.object.local_id, &a.object.graphics.replace("OBJ_EVENT_GFX_", "").replace('_', " "), &a.object.script) },
+            lines: Vec::new(),
+            script: a.object.script.clone(),
+            // The elevation the person has on its cell now (BUG-77067ad1), not its template's.
+            elevation: a.current_elevation(here),
+            movement: format!("{}", a.object.movement),
+            graphics: counter_dress(here, a.at, own_class_graphics(&self.map, &a.object, {
+                let table = crate::people_models::table();
+                table.on_map(&self.map, &table.resolve(&a.object.graphics, |v| state.events.var_get(v).ok()))
+            })),
+            local_id: a.object.local_id,
+            leaving: a.also(),
+            invisible: !a.visible,
+            // Its presence is already the flag rule's answer (filter above).
+            flag: String::new(),
+        }
+    }
     /// The map's people as the field draws them. A picture a script sets through a variable (PM-8, BL-3109) is
     /// the one the variable holds now, looked up in the people table.
     pub fn sync(&self, world: &mut World, state: &State) {
@@ -1020,25 +1080,7 @@ impl Actors {
             .actors
             .iter()
             .filter(|a| a.present)
-            .map(|a| Npc {
-                at: a.at,
-                // A person drawn by a variable has no name of their own: no speaker's tag (as `World::load_keeping`).
-                name: if a.object.graphics.starts_with("OBJ_EVENT_GFX_VAR_") { String::new() } else { a.object.graphics.replace("OBJ_EVENT_GFX_", "").replace('_', " ") },
-                lines: Vec::new(),
-                script: a.object.script.clone(),
-                // The elevation the person has on its cell now (BUG-77067ad1), not its template's.
-                elevation: a.current_elevation(here),
-                movement: format!("{}", a.object.movement),
-                graphics: counter_dress(here, a.at, own_class_graphics(&self.map, &a.object, {
-                    let table = crate::people_models::table();
-                    table.on_map(&self.map, &table.resolve(&a.object.graphics, |v| state.events.var_get(v).ok()))
-                })),
-                local_id: a.object.local_id,
-                leaving: a.also(),
-                invisible: !a.visible,
-                // Its presence is already the flag rule's answer (filter above).
-                flag: String::new(),
-            })
+            .map(|a| self.npc_of(a, here, state))
             .collect();
         map.npcs = npcs;
         // The hidden items by the same rule: there while their flag is clear (field_control_avatar.c 503); underfoot
@@ -1456,6 +1498,12 @@ fn turn(action: u8, face: &mut Cell, at: Cell, original: Cell, player: Cell) {
     }
 }
 
+/// Whether the movement list at `pc` takes a step: a walk, run, slide or jump to another cell (never a face, a delay, an emote or a
+/// walk or jump in place).
+pub fn takes_a_step(bytes: &[u8], pc: u32) -> bool {
+    bytes.get(pc as usize..).unwrap_or(&[]).iter().take_while(|&&a| a != 0xfe).any(|a| matches!(a, 0x08..=0x17 | 0x1d..=0x20 | 0x35..=0x40 | 0x9b..=0x9e))
+}
+
 /// A zone's way with the delays of FireRed's own movement list (`bytes` from `pc`) kept in it: each of the list's delay actions
 /// (MOVEMENT_ACTION_DELAY_1 to _16) holds the walker after as many of the way's cells as the list had stepped before it, one
 /// entry of no direction a frame. Those who walk out one behind the other, as FireRed's delays set them, do not meet. Its
@@ -1490,6 +1538,43 @@ pub fn keep_delays(way: Vec<Cell>, bytes: &[u8], pc: u32) -> Vec<Cell> {
     }
     out.extend(last_turn.map(turned));
     out
+}
+
+/// The way the list leaves its walker looking: its last step or turn. None where it has neither, or turns him by the player's place.
+pub fn list_faces(bytes: &[u8], pc: u32) -> Option<Cell> {
+    let mut faces = None;
+    for &a in bytes.get(pc as usize..).unwrap_or(&[]).iter().take_while(|&&a| a != 0xfe) {
+        let code = match a {
+            0x00..=0x07 => a % 4,
+            0x08..=0x13 => (a - 0x08) % 4,
+            0x14..=0x17 => a - 0x14,
+            0x1d..=0x20 => a - 0x1d,
+            0x21..=0x30 => (a - 0x21) % 4,
+            0x35..=0x40 => (a - 0x35) % 4,
+            0x9b..=0x9e => a - 0x9b,
+            0x4a | 0x4b | 0x5a => {
+                faces = None;
+                continue;
+            }
+            _ => continue,
+        };
+        faces = direction(code + 1).ok();
+    }
+    faces
+}
+
+/// Where a made way from `from` ends: its steps, without its delays, turns and marks.
+pub fn way_end(from: Cell, way: &[Cell]) -> Cell {
+    way.iter().filter(|d| !is_mark(**d)).fold(from, |at, d| at.offset(*d))
+}
+
+/// One who comes to the player ends right beside him: the face action that turns him to the player and, where that is not the way
+/// FireRed's list leaves him looking (`faces`: he ends on another side of him than there), the way the player turns to him.
+pub fn meet(end: Cell, him: Cell, faces: Option<Cell>) -> Option<(u8, Option<Cell>)> {
+    let toward = Cell(him.0 - end.0, him.1 - end.1);
+    let faces = faces?;
+    let action = (0..4).find(|&code| direction(code + 1).ok() == Some(toward))?;
+    Some((action, (faces != toward).then(|| Cell(-toward.0, -toward.1))))
 }
 
 fn step_pace(from: Cell, to: Cell, duration: u16) -> Option<f32> {
@@ -1743,7 +1828,31 @@ pub fn hop_lift(frame: u16) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    /// BUG (Cinnabar, 12-26): FireRed does not call its ferry inanimate, so the boat was set on a walked cell and sailed over the lawn.
+    #[test]
+    fn a_boat_is_set_where_the_map_lays_it_and_a_person_on_a_walked_cell() {
+        for thing in ["OBJ_EVENT_GFX_SEAGALLOP", "OBJ_EVENT_GFX_SS_ANNE", "OBJ_EVENT_GFX_ITEM_BALL"] {
+            assert!(!super::Data::is_walker(thing), "{thing}");
+        }
+        assert!(super::Data::is_walker("OBJ_EVENT_GFX_BILL"));
+    }
+
     /// Of FireRed's WORKER_M, the ones who serve across a counter are drawn as the Mart's clerk and every other one stays the engineer.
+    // FireRed's list comes to RED from the north and ends walking in place east: BLUE west of him, looking at him. A made row whose
+    // side is shut puts BLUE north of RED; both turn to each other.
+    #[test]
+    fn one_who_comes_to_red_on_another_side_than_firered_s_turns_to_him_and_he_to_them() {
+        let list = [0x08, 0x08, 0x30, 0xfe];
+        let east = list_faces(&list, 0);
+        assert_eq!(east, Some(Cell(1, 0)));
+        assert_eq!(list_faces(&[0x08, 0x0b, 0x19, 0xfe], 0), Some(Cell(1, 0)), "a delay turns nobody");
+        assert_eq!(list_faces(&[0x08, 0x4a, 0xfe], 0), None, "he faces the player by himself");
+        assert_eq!(way_end(Cell(5, 0), &[Cell(0, 1), Cell(0, 0), turned(0x30)]), Cell(5, 1));
+        assert_eq!(meet(Cell(27, 14), Cell(28, 14), east), Some((3, None)), "FireRed's side: he faces RED, RED keeps his own list");
+        assert_eq!(meet(Cell(28, 13), Cell(28, 14), east), Some((0, Some(Cell(0, -1)))), "north of RED: south, and RED north");
+        assert_eq!(meet(Cell(27, 13), Cell(28, 14), east), None, "not beside him");
+    }
+
     #[test]
     fn a_worker_behind_a_counter_wears_the_clerk_s_model() {
         let data = super::Data::source();
@@ -1886,6 +1995,32 @@ mod tests {
             }
         }
         assert_eq!((game.position, actors.actors[0].at), (Cell(11, 3), Cell(12, 3)), "both walks done when the wait ends");
+    }
+
+    /// Pallet's lab door (12-26): OAK, given his step into it, still counted as standing under it, and RED was led round him.
+    #[test]
+    fn one_given_a_walk_no_longer_stands_in_another_s_way() {
+        use super::{Actor, Actors, Around, Object};
+        use crate::Cell;
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
+        let object = serde_json::from_value::<Object>(serde_json::json!({
+            "local_id": 1, "at": [5, 5], "movement": 8, "graphics": "0", "script": "0", "flag": 0, "trainer_type": 0, "trainer_sight": 0, "range": [0, 0], "elevation": 3
+        })).unwrap();
+        let mut actors = Actors::default();
+        actors.actors = vec![Actor::new(object, true, true)];
+        let mut game = crate::Game::new(&world, "pallet");
+        assert_eq!(actors.others_standing(0xff), vec![Cell(5, 5)]);
+        actors.apply_way(1, vec![Cell(1, 0)], &game);
+        actors.sets_off(1, true);
+        assert!(actors.others_standing(0xff).is_empty(), "he is leaving it");
+        let scripts = crate::field::Data::source();
+        for _ in 0..40 {
+            actors.tick(&scripts, &mut game, &Around { world: &world, frozen: true, selected: 0 }).unwrap();
+        }
+        assert_eq!(actors.others_standing(0xff), vec![Cell(6, 5)], "arrived, he stands again");
+        actors.apply_way(1, vec![crate::actors::turned(0x30)], &game);
+        actors.sets_off(1, false);
+        assert_eq!(actors.others_standing(0xff), vec![Cell(6, 5)], "a turn leaves no cell");
     }
 
     /// The same scene: `waitmovement 0` waited for the player, moved last, and BLUE's box opened while he was still out of the picture.
@@ -2353,10 +2488,45 @@ mod tests {
             game.pending_script
         };
         assert_eq!(talk(&world, 4), Some(("ViridianCity_EventScript_TutorialOldMan".to_owned(), String::new())), "no tag at all");
-        assert_eq!(talk(&world, 5).map(|(_, speaker)| speaker), Some("WOMAN 3".to_owned()), "a person with a picture of their own keeps the name");
+        assert_eq!(talk(&world, 5).map(|(_, speaker)| speaker), Some("WOMAN".to_owned()), "a person with a picture of their own keeps the name, less the file's number");
     }
 
     /// The rule for every map, not Viridian's alone: the Trainer Tower's trainers, the Union Room's people, the old man and the rest.
+    /// BUG-5e1a7b93: a story game's people are the actors, and their boxes read the picture's name (WOMAN 2 over SELPHY's first words).
+    #[test]
+    fn no_actor_s_tag_is_a_word_of_the_files() {
+        const NEVER: [&str; 11] = ["MEW TRUCK", "MEW GATE", "MEW SWITCH", "REMAKER DESK", "SEAGALLOP", "SS ANNE", "HO OH", "MR FUJI", "PROF OAK", "LT SURGE", "DUDE"];
+        let data = Data::source();
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
+        let state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let mut seen = 0;
+        let mut wrong = std::collections::BTreeSet::new();
+        let maps: Vec<String> = data.maps.keys().filter(|id| world.maps.iter().any(|m| &m.id == *id)).cloned().collect();
+        for id in maps {
+            let mut actors = Actors::default();
+            actors.load(&data, &id, &state, &[]).unwrap();
+            actors.actors.iter_mut().for_each(|a| a.present = true);
+            actors.sync(&mut world, &state);
+            for n in &world.map(&id).npcs {
+                seen += 1;
+                let last = n.name.rsplit(' ').next().unwrap_or("");
+                let files = !n.name.is_empty() && (last.len() < 2 || last.chars().any(|c| c.is_ascii_digit()));
+                if files || NEVER.iter().any(|w| n.name.contains(w)) || n.name.contains("DELIVERYMAN") || n.name.contains("GBA") || n.name.contains("UNION ROOM") {
+                    wrong.insert(n.name.clone());
+                }
+            }
+        }
+        assert!(seen > 1000 && wrong.is_empty(), "{seen} actors: {wrong:?}");
+        let said = |map: &str, local: u16, world: &mut World| {
+            let mut actors = Actors::default();
+            actors.load(&data, map, &state, &[]).unwrap();
+            actors.actors.iter_mut().for_each(|a| a.present = true);
+            actors.sync(world, &state);
+            world.map(map).npcs.iter().find(|n| n.local_id == local).map(|n| n.name.clone())
+        };
+        assert_eq!(said("lost_cave_room10", 1, &mut world).as_deref(), Some("SELPHY"), "her object has no script of its own");
+    }
+
     #[test]
     fn no_person_drawn_by_a_variable_is_named_after_it() {
         let data = Data::source();

@@ -54,6 +54,7 @@ impl Battle {
             caught: _,
             log_starts: _,
             events: _,
+            shown_weather: _,
             events_synced: _,
             away,
             show_trace: _,

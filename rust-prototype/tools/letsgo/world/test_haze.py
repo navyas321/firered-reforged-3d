@@ -1,0 +1,47 @@
+"""Let's Go's fog volume as a zone's `fog`, in the zone's cells."""
+import json
+
+from world import haze
+
+
+def test_a_floor_s_fog_is_written_in_the_zone_s_cells():
+    row = {'at': (1100.0, 0.0, 950.0),
+           'fog': {'half': (1200.0, 1000.0, 1000.0), 'near': 970.0, 'far': 10000.0, 'colour': (0.541, 0.342, 0.71)}}
+    assert haze.placed([None, row], (-2.0, -1.0)) == {'colour': [0.541, 0.342, 0.71], 'near': 9.7, 'far': 100.0,
+                                                          'box': {'at': [13.0, 0.0, 10.5], 'half': [12.0, 10.0, 10.0]}}
+    assert haze.placed([], (0.0, 0.0)) is None
+
+
+def test_a_zone_with_a_haze_read_off_a_frame_takes_it_as_its_fog_and_one_without_is_unchanged():
+    """Let's Go's haze over a whole place is a pass of its engine whose figures are in no file: a row holds what was read off a frame.
+    It fills the zone; `density`, the most it hides at `far`, stretches the far end, as the fog we draw reaches all it hides at its end."""
+    table = {'wood': {'colour': [0.6, 0.8, 0.7], 'near': 10.0, 'far': 30.0, 'density': 0.5, 'read off a frame': 'made up'}}
+    got = haze.zone_fog(None, 'wood', 40, 20, table)
+    assert got == {'colour': [0.6, 0.8, 0.7], 'near': 10.0, 'far': 50.0, 'box': {'at': [20.0, 0.0, 10.0], 'half': [20.0, 1000.0, 10.0]}}
+    assert haze.zone_fog(None, 'field', 40, 20, table) is None
+    own = dict(colour=[1, 0, 1], near=1.0, far=2.0, box={})
+    assert haze.zone_fog(own, 'wood', 40, 20, table) is own      # Let's Go's own volume is not painted over
+    empty = {'wood': {'colour': None, 'near': None, 'far': None, 'density': None}}
+    assert haze.zone_fog(None, 'wood', 40, 20, empty) is None      # not read yet: no figure of ours
+    with open(haze.HAZE, encoding='utf-8') as fh:
+        assert 'forest001' in json.load(fh)['zones']
+
+
+def test_viridian_forest_and_the_cerulean_cave_s_floors_hold_the_veil_read_off_their_frames():
+    for zone in ('forest001', 't004d0101', 't004d0102', 't004d0103'):
+        fog = haze.zone_fog(None, zone, 40, 30, haze.rows())
+        assert fog and fog['near'] < fog['far'] and all(0 <= c <= 1 for c in fog['colour']), zone
+    assert haze.rows()['t004d0101']['colour'][2] > haze.rows()['t004d0101']['colour'][0], 'blue violet'
+    assert haze.rows()['forest001']['colour'][1] > haze.rows()['forest001']['colour'][0], 'teal'
+
+
+SEAFOAM = ('r020d0101', 'r020d0102', 'r020d0103', 'r020d0104_1', 'r020d0104_2', 'r020d0105_1', 'r020d0105_2')
+
+
+def test_the_seafoam_floors_hold_the_pale_veil_read_off_their_frames():
+    """Let's Go's cave is pale and misty at play's view, the floor round the player too; ours was navy."""
+    for zone in SEAFOAM:
+        fog = haze.zone_fog(None, zone, 40, 30, haze.rows())
+        assert fog and fog['near'] < 10 < fog['far'], zone      # nothing on screen is clear of it
+        red, green, blue = fog['colour']
+        assert red < green <= blue and green > 0.7, 'pale cyan: %s' % zone

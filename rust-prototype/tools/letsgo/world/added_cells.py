@@ -176,6 +176,43 @@ def _bodies(wet):
         yield body
 
 
+def _fall_blocks(place, width, height):
+    """FireRed's falls, open and shut cells alike, each joined block once, the southernmost first."""
+    left = {(x, z) for z in range(height) for x in range(width) if BY_BEHAVIOUR.get(place['behaviors'][z * width + x]) == 'waterfall'}
+    return sorted(_bodies(left), key=lambda b: (-max(z for _, z in b), min(x for x, _ in b)))
+
+
+def _lift_falls(place, zone, heights, blocks):
+    """A fall is a flight of water: half a cell for each of its rows. A block that the made heights give no drop, under water or walked
+    ground, gets it here: all that is joined to its head is lifted, and its cells take the slope. One that land or water leads round is
+    left as it is (made_effects.falls_rows says so). -> the blocks under shut rock, which `table` slopes after the rock has its heights."""
+    width, height, rows = zone['width'], zone['height'], zone['cells']
+    rock = []
+    for block in blocks:
+        xs, z0, z1 = {x for x, _ in block}, min(z for _, z in block), max(z for _, z in block)
+        head = [(x, z0 - 1) for x in xs if (x, z0 - 1) in heights]
+        foot = [(x, z1 + 1) for x in xs if (x, z1 + 1) in heights]
+        if not head:
+            if z0 > 0:
+                rock.append(block)
+            continue
+        if not foot or max(heights[c] for c in head) > min(heights[c] for c in foot):
+            continue
+        up, todo, inside = set(head), list(head), set(block)
+        while todo:
+            for x, z in _around(todo.pop()):
+                if 0 <= x < width and 0 <= z < height and (x, z) not in up and (x, z) not in inside and rows[z][x] not in '# ':
+                    up.add((x, z))
+                    todo.append((x, z))
+        if up & set(foot):
+            continue
+        low = min(heights[c] for c in foot)
+        by = low + OPEN_STEP * (z1 - z0 + 1) - max(heights[c] for c in head)
+        heights.update({c: heights[c] + by for c in up if c in heights})
+        heights.update({(x, z): round(low + OPEN_STEP * (z1 - z + 0.5)) for x, z in block if (x, z) in heights})
+    return rock
+
+
 def table(place, zone):
     """The zone file's keys for an added place: `floor`, `floor_kinds`, `heights` (a shut cell takes the highest walked level nearest it, so
     that a mass of rock between two levels takes the higher) and, for a cave, `walls` (a town's and a route's are written with the zone)."""
@@ -206,9 +243,15 @@ def table(place, zone):
             if (x, z0 - 1) in wet and (x, z1 + 1) in wet:
                 upper, lower = heights[x, z0 - 1], heights[x, z1 + 1]
                 heights.update({(x, z): round(lower + (upper - lower) * (z1 - z + 0.5) / (z1 - z0 + 1)) for z in range(z0, z1 + 1)})
+    pools = {tuple(c) for c in zone.get('pools', ())}
+    falling = {c for c in walked if kinds[c] == 'waterfall'}
+    for body in _bodies(pools):      # a shut pool lies as one water, a bank under its lowest walk (else each cell took a walk's height)
+        shore = [heights[n] for c in body for n in _around(c) if n in heights and n not in pools and n not in falling]
+        heights.update({c: max(min(shore) - BANK, 0) if shore else 0 for c in body})
+    under_rock = _lift_falls(place, zone, heights, _fall_blocks(place, width, height))
     walls = zone.get('walls')
     # outwards, a ring at a time: first from the walked cells through the shut ones, then from the water what no walk reaches (a rock in the sea)
-    for ring, reaches in ((set(heights) - wet, lambda c: not (walls and walls[c[1]][c[0]] == 'w')), (None, lambda c: True)):
+    for ring, reaches in ((set(heights) - wet - pools, lambda c: not (walls and walls[c[1]][c[0]] == 'w')), (None, lambda c: True)):
         ring = set(heights) if ring is None else ring
         while ring:
             found = {}
@@ -218,6 +261,13 @@ def table(place, zone):
                         found[c] = max(found.get(c, 0), heights[a])
             heights.update(found)
             ring = set(found)
+    shut = []
+    for block in under_rock:      # water out of the rock: its own cells carry the slope, up from what it lands on
+        z1 = max(z for _, z in block)
+        below = [heights[x, z1 + 1] for x, _ in block if (x, z1 + 1) in heights]
+        low = min(below) if below else 0
+        heights.update({(x, z): round(low + OPEN_STEP * (z1 - z + 0.5)) for x, z in block})
+        shut += [(x, z) for x, z in block if rows[z][x] == '#']
     bath = sorted((c for c in walked if place['behaviors'][c[1] * width + c[0]] == MB_HOT_SPRINGS), key=lambda c: (c[1], c[0]))
     heights.update({c: heights.get(c, 0) - BATH for c in bath})
     plain = PLAIN.get(zone.get('kind'), 'ground')
@@ -225,6 +275,8 @@ def table(place, zone):
     used = {c for row in letters for c in row} - {' '}
     out = {'floor': [''.join(row) for row in letters], 'floor_kinds': {letter: kind for kind, letter in LETTERS.items() if letter in used},
            'heights': [[heights.get((x, z), 0) for x in range(width)] for z in range(height)]}
+    if shut:
+        out['fall_shut'] = [list(c) for c in sorted(shut, key=lambda c: (c[1], c[0]))]
     if bath:
         out['bath'] = [list(c) for c in bath]
     if rocks:

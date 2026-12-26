@@ -45,6 +45,8 @@ TYPE_MIN_MOVES = 2         # a picture counts for a type only when at least this
 # Let's Go's own effects of the status conditions, each a sequence with a particle file, both named es00N: asleep, poisoned, burned,
 # frozen, paralysed, confused, infatuated. No file of a curse or a nightmare was found.
 STATUS_SEQUENCES = tuple('es%03d' % n for n in range(1, 8))
+# Let's Go's own effects of a stat's change, one each for every stat: es008 a rise, es009 a fall (read and made as a status's).
+STAT_SEQUENCES = ('es008', 'es009')
 # The ball's light (moves/events.py): the two sides' send-outs, the one of mid battle, the recall and the faint.
 EVENT_SEQUENCES = ('ee410', 'ee420', 'ee630', 'ee610', 'ee620')
 
@@ -80,7 +82,7 @@ def read_timelines(romfs):
 
 
 def read_status_timelines(romfs, not_read):
-    return read_sequence_timelines(romfs, STATUS_SEQUENCES, not_read)
+    return read_sequence_timelines(romfs, STATUS_SEQUENCES + STAT_SEQUENCES, not_read)
 
 
 def read_sequence_timelines(romfs, stems, not_read):
@@ -211,6 +213,11 @@ def state_anims(names, stem, main):
     return sorted(n[:-len('.gfbanm')] for n in names if n.startswith(stem) and n.endswith('.gfbanm') and n != main)
 
 
+def named_motions(clips):
+    """The motions of a model's .glb a `model_state` can name: all, unless the one it holds is the model's own (`Play`)."""
+    return [] if list(clips) == ['Play'] else list(clips)
+
+
 def convert_model(romfs, model_rel, anim_rel, out_path):
     """One effect model (+ its animation) to .glb through the Pokemon/people path (char2glb.convert): a pack of the model and the
     pictures of its folder stands in for the .gfpak the path reads. Returns (the convert's info dict, the model's pictures that
@@ -317,7 +324,7 @@ def build(romfs, out_dir):
                         models[stem] = dict(file=f'models/{stem}.glb', source=md['file'], animation=md['animation'],
                                             complete=not gaps, textures_not_made=gaps)
                         # The motions the .glb holds, in its order: a move's `model_state` names one.
-                        if len(_info.get('clips', ())) > 1:
+                        if named_motions(_info.get('clips', ())):
                             models[stem]['clips'] = _info['clips']
                         model_records.keep(out_dir, 'lg-' + stem, models[stem], [models[stem]['file']])
                     except MemoryError:

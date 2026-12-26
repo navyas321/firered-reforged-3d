@@ -1,0 +1,1 @@
+{"id": "fall-over-rock", "areas": ["cape_brink", "icefall_cave_entrance", "kindle_road_ember_spa"], "changes": "The slope under an outdoor waterfall is rock", "gains": "The slope under a waterfall is rock, not lawn", "at": "2.2.2"}

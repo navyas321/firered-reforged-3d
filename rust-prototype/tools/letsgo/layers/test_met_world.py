@@ -9,8 +9,9 @@ import audience
 import met
 import pads
 
-RUN = os.environ.get("FIRERED_MADE_WORLD") or os.path.join(*[os.path.dirname(os.path.abspath(__file__))] + [".."] * 5 + ["runs", "fixer2-w8"])
-WORLD, DATA = os.path.join(RUN, "assets", "letsgo", "world"), os.path.join(RUN, "data")
+# FIRERED_MADE_WORLD names the made `world` folder, as for every other test of a made world (read as a run's root, all of these skipped)
+WORLD = os.environ.get("FIRERED_MADE_WORLD") or os.path.join(*[os.path.dirname(os.path.abspath(__file__))] + [".."] * 5 + ["runs", "fixer2-w8", "assets", "letsgo", "world"])
+DATA = os.path.join(WORLD, "..", "..", "..", "data")
 
 
 @pytest.mark.skipif(not os.path.isdir(os.path.join(WORLD, "layers")), reason="no made world here")
