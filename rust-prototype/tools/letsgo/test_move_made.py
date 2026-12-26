@@ -1424,6 +1424,23 @@ def test_a_one_picture_card_with_times_or_a_place_is_laid_by_its_own_set(tmp_pat
     assert 'second' not in e['picture']
 
 
+def test_a_card_whose_picture_another_file_holds_is_laid_by_its_own_set(tmp_path):
+    # CRUNCH's teeth: their one picture lies in another particle file, so the list names no slot for them.
+    place = {'at': [0.5, 0.0], 'times': [2.0, 1.0]}
+    files, before, manifest, infos = _sky(tmp_path, places=[place, {}])
+    for record in (files['f.ptcl'][0], before['f.ptcl'][0]):
+        record.pop('pictures', None), record.pop('open_card', None)
+    files['f.ptcl'][0]['places'] = [place, {}]
+    emitter = manifest['f/f.ptcl']['emitters'][0]
+    lent = {'f.ptcl': {(0, emitter['name']): emitter['slots'][0]}}
+    emitter['slots'] = []
+    told = made.with_lent(manifest, lent)
+    assert emitter['slots'] == [], 'the list given is left as it was'
+    made.apart(files, before, told, infos, str(tmp_path))
+    e = files['f.ptcl'][0]
+    assert e['places'] == [place] and e['picture']['wrap'] == [['mirror', 'mirror']]
+
+
 def test_a_one_picture_card_that_only_turns_keeps_its_record(tmp_path):
     for place in ({'turn': [0.0, 0.0, 1.0]}, {'chance': [1.0, 1.0]}):
         e = _one_card(tmp_path, place)
