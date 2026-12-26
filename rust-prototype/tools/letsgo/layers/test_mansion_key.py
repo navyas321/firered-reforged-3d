@@ -42,6 +42,11 @@ def walk():
             gated = {tuple(c): open_(g, on) for g in layer.get("gates", []) for c in g["cells"]}
             ground[zone, on] = floor - {c for c, o in gated.items() if not o} | {c for c, o in gated.items() if o}
     doors = {(z, tuple(c)): (d["to"], tuple(d["arrive"])) for z in by_zone for d in zones[z]["doors"] if d["to"] in by_zone for c in d["cells"]}
+    for z, x in by_zone.items():      # a cell FireRed only lands on takes nobody anywhere
+        for w in maps[x["firered"]].get("warps", []):
+            key = "warp:%d,%d" % tuple(w["at"])
+            if key in x["cells"] and not gates.anchors.fires(maps[x["firered"]], w):
+                doors.pop((z, tuple(x["cells"][key])), None)
     signs = {z: {tuple(v) for k, v in x["cells"].items() if k.startswith("sign:")} for z, x in by_zone.items()}
     # in by the front door: the cells of 1F beside a door out of the Mansion
     out = [tuple(c) for d in zones[floors["1f"]["zone"]]["doors"] if d["to"] not in by_zone for c in d["cells"]]

@@ -91,7 +91,8 @@ def their_world(maps, field, targets, gone=frozenset()):
                 lifts[other].append((name, at))
             if other in maps and w.get("to"):
                 to = (other, tuple(w["to"]))
-                jumps[name, at].append(to)
+                if anchors.fires(place, w):
+                    jumps[name, at].append(to)
                 if place.get("map_type") in OUTDOORS and maps[other].get("map_type") not in OUTDOORS:
                     starts.append(to)
     ride(jumps, lifts)
@@ -153,7 +154,7 @@ def our_world(maps, zones, layers, targets, gone=frozenset()):
             if other in LIFTS:
                 lifts[other].append(here)
             there = w.get("to") and laid(other, tuple(w["to"]))
-            if there:
+            if there and anchors.fires(place, w):
                 jumps[here].append(there)
                 if place.get("map_type") in OUTDOORS and maps[other].get("map_type") not in OUTDOORS:
                     starts.append(there)
