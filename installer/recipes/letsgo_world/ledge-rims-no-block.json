@@ -1,0 +1,1 @@
+{"id": "ledge-rims-no-block", "areas": ["r004d0103", "r020d0104_1", "r020d0105_1", "t007gym01", "town011"], "changes": "No block stands on the lip of a ledge", "gains": "Ledges in caves and towns keep their own edge, with no plain block or white slit on it", "at": "2.2.1"}

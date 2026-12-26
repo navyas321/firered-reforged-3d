@@ -225,6 +225,8 @@ To check in the game's code (seat of the game): that a zone with no `models/<zon
 - Water that touches no edge of the zone is a pool: all its walls wear one row, that of most of its wet sides (sand loses a tie).
 
 **A made cave's walls** (design 12-25) are the sides of the made ground itself, worn by the course of the cave's own rock (`cliff001_01`, rows `CLIFF_ROWS['cave']`): the kind by FireRed's tileset (`cave_sets`). A shut cell stands one course 1 step from a walked cell, two at 2 and 3, three from 4 on (`COURSES`), and the top goes on past the grid (`skirt.BORDER_REACH`). A side is a slope from its foot on the cell's line to a crest half a cell in (upright at a door); corners and stubs are folds that come to points (`slope_sides`); the picture runs by (x - z) of each line's foot, so two faces read one value where they meet. A hot spring's water and foam run in under the slope. Three steps and more from any walk, one shut cell in five carries one of the kind's boulders (`top_rocks`). Such a cave stands no cuts of its rock. A flight of steps is a slope of the floor.
+
+**A wall of ours** (design 12-25, cave made walls): a goal a boulder already reaches opens no wall (`boulders.place_goals`). A box of ours (`dress_wall`) wears no cliff or rock blend. In a cave a `wall` row is no box: one of the family's own boulders a cell (dress.json `lone`).
 Where the donor gives no course (the maker writes the line), the wall is the plain slope with the cut course standing on its back line: a cut is a box, only what looks out of the wall, from the crest's line to 0.1 in front of the foot's; nothing is squeezed.
 
 A thing moored on the water (4 cells wide or more: the S.S. Anne) stands `DRAFT` deep in it, against its pier.
