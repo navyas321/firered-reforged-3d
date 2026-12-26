@@ -215,6 +215,8 @@ pub(super) struct StageState {
     drawn_hold: Vec<(f32, f32)>,
     /// The place the camera chose in place of a view a body spoils.
     kept: Held,
+    /// The bodies drawn this frame, in the stage's frame, each with the battler it is: what a move's own shot is asked about.
+    pub(super) bodies: Vec<(Option<usize>, Stand)>,
 }
 
 /// One look's camera path: key 0 and key 1 as (eye, look) in the stage's frame, fitted once when the look began (BC-16).
@@ -2287,6 +2289,8 @@ pub(super) fn camera(
             drawn.push(Drawn { feet: frame.to_stage(stands.translation()), reach: PERSON_RADIUS / frame.scale, top: trainer_height(None), stands_by: true });
         }
     }
+    let battlers = (0..layout.count()).filter(|b| !director.player.gone[*b]).map(Some).chain(std::iter::repeat(None));
+    state.bodies = battlers.zip(&drawn).map(|(b, d)| (b, Stand { feet: d.feet, height: d.top, radius: d.reach })).collect();
     let kept_cards = layout.double.then(|| card_columns_for(window_size().0, window_size().1));
     // The intro film's own shots; at its end the eye goes half the way in on the two.
     if let Some(frame) = screen.film {

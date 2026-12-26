@@ -111,14 +111,41 @@ pub enum Taken {
 
 /// The order a move's cut goes: the file's shot, the other camera of its pair, the shot turned about `about` (smallest turn
 /// first; the file's distance, height and lens kept), the home view. Each is asked by the same `passes`.
-pub fn taken(shot: View, pair: Option<View>, about: Vec3, passes: impl Fn(View) -> bool) -> Taken {
-    if passes(shot) {
+pub fn taken(shot: &[View], pair: Option<&[View]>, about: Vec3, passes: impl Fn(View) -> bool) -> Taken {
+    let all = |clip: &[View]| clip.iter().all(|v| passes(*v));
+    if all(shot) {
         return Taken::Stands;
     }
-    if pair.is_some_and(&passes) {
+    if pair.is_some_and(&all) {
         return Taken::Pair;
     }
-    turns().filter(|d| *d != 0.).find(|d| passes(turned(&[shot], about, *d)[0])).map_or(Taken::Home, Taken::Turned)
+    turns().filter(|d| *d != 0.).find(|d| all(&turned(shot, about, *d))).map_or(Taken::Home, Taken::Turned)
+}
+
+/// What was taken for the cut in hand: decided once, when the cut is made, and kept whatever moves after it.
+pub struct Cut<K>(Option<(K, Taken)>);
+
+impl<K> Default for Cut<K> {
+    fn default() -> Self {
+        Cut(None)
+    }
+}
+
+impl<K: PartialEq + Copy> Cut<K> {
+    pub fn hold(&mut self, key: K, decide: impl FnOnce() -> Taken) -> Taken {
+        match self.0 {
+            Some((held, taken)) if held == key => taken,
+            _ => {
+                let taken = decide();
+                self.0 = Some((key, taken));
+                taken
+            }
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.0 = None;
+    }
 }
 
 /// The faces about a battle, kept by the cells their spread covers.
@@ -523,7 +550,7 @@ mod tests {
         let user = stand(1.6, 1.83, 1.49);
         assert!(share(view, user.feet, user.radius, user.height) > CROWD);
         assert!(!open.shot_by(&[view], target, &[user], 0.));
-        let other = taken(view, None, target.feet + Vec3::Y * 1.05, |v| open.shot_by(&[v], target, &[user], 0.));
+        let other = taken(&[view], None, target.feet + Vec3::Y * 1.05, |v| open.shot_by(&[v], target, &[user], 0.));
         assert!(matches!(other, Taken::Turned(_)), "turned about the target until the user is out of it: {other:?}");
     }
 
@@ -535,18 +562,26 @@ mod tests {
         let view = View { eye: Vec3::new(2.2, 1.1, -5.7), look: Vec3::new(-0.8, 0.6, 0.8), lens: 34.5 };
         let open = Sight::new(Vec::new(), Vec3::ZERO);
         assert!(share(view, target.feet, target.radius, target.height) > CROWD, "it is large on purpose");
-        assert_eq!(taken(view, None, target.feet + Vec3::Y * 0.8, |v| open.shot_by(&[v], target, &[user], 0.)), Taken::Stands);
+        assert_eq!(taken(&[view], None, target.feet + Vec3::Y * 0.8, |v| open.shot_by(&[v], target, &[user], 0.)), Taken::Stands);
         assert!(!open.shot_by(&[view], user, &[target], 0.), "were it not the one the shot is placed by");
+    }
+
+    #[test]
+    fn a_cut_keeps_what_was_taken_when_it_was_made() {
+        let mut cut = Cut::default();
+        assert_eq!(cut.hold(1, || Taken::Turned(24.)), Taken::Turned(24.));
+        assert_eq!(cut.hold(1, || Taken::Stands), Taken::Turned(24.), "a body that moved off does not move the eye back");
+        assert_eq!(cut.hold(2, || Taken::Stands), Taken::Stands, "the next cut is asked anew");
     }
 
     #[test]
     fn a_crowded_cut_goes_to_its_pair_then_turns_then_the_home_view() {
         let shot = View { eye: Vec3::new(0., 1., 5.), look: Vec3::new(0., 0.5, 0.), lens: 42. };
         let other = View { eye: Vec3::new(3., 1., 4.), ..shot };
-        assert_eq!(taken(shot, Some(other), Vec3::ZERO, |_| true), Taken::Stands);
-        assert_eq!(taken(shot, Some(other), Vec3::ZERO, |v| v.eye != shot.eye), Taken::Pair);
-        assert_eq!(taken(shot, None, Vec3::ZERO, |v| v.eye.x.abs() > 1.), Taken::Turned(16.));
-        assert_eq!(taken(shot, None, Vec3::ZERO, |_| false), Taken::Home);
+        assert_eq!(taken(&[shot], Some(&[other]), Vec3::ZERO, |_| true), Taken::Stands);
+        assert_eq!(taken(&[shot], Some(&[other]), Vec3::ZERO, |v| v.eye != shot.eye), Taken::Pair);
+        assert_eq!(taken(&[shot], None, Vec3::ZERO, |v| v.eye.x.abs() > 1.), Taken::Turned(16.));
+        assert_eq!(taken(&[shot], None, Vec3::ZERO, |_| false), Taken::Home);
     }
 
     #[test]
