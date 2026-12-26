@@ -373,6 +373,8 @@ def renderer_said(e, renderer):
         return
     if draw != 'billboard':
         e['draw'] = draw
+    if draw == 'mesh' and renderer.get('m_RenderAlignment') == 0:    # Unity's View: the mesh turns with the camera
+        e['stands'] = 'view'
     pivot = [_n((renderer.get('m_Pivot') or {}).get(a, 0.0)) for a in 'xyz']
     if any(pivot):
         e['pivot'] = pivot
@@ -610,6 +612,10 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
         e['travels'], e['per_unit'] = True, _n(far / UNIT)
     if t.get('looping'):
         e['loop'] = True
+        if t.get('prewarm'):            # it starts as if it had already played a loop
+            e['prewarm'] = True
+    if start.get('maxNumParticles'):    # the system's own limit of particles alive
+        e['most'] = int(start['maxNumParticles'])
     force = t.get('ForceModule') or {}
     pull = [_ends(force[a])[0] if force.get('enabled') else 0.0 for a in 'xyz']
     fall = [round(f * UNIT / RATE / RATE, 2) + 0.0 for f in pull]
@@ -712,6 +718,8 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
             e['arc'] = _n(arc * 3.14159265 / 180)
         r = shape['radius']['value'] * UNIT
         e['radius'] = [_n(r * shape['m_Scale'][a]) for a in 'xyz']
+        if shape.get('type') in (5, 15, 16):    # a box: the unit cube by the scale, its radius no part of it
+            e['radius'] = [_n(0.5 * UNIT * abs(shape['m_Scale'][a])) for a in 'xyz']
         e['position_random'] = _n(shape.get('randomPositionAmount', 0.0) * UNIT)
         at = shape.get('m_Position') or {}
         place = [round(at.get(a, 0.0) * UNIT * m, 4) + 0.0 for a, m in zip('xyz', (-1, 1, 1))]     # x mirrored, as every place is
@@ -723,7 +731,7 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
             e['angle'] = _n(shape.get('angle', 25.0) * 3.14159265 / 180)
             e['hollow'] = _n(1 - shape.get('radiusThickness', 1.0))
             if shape.get('type') == 8:                  # born all along it, not only at its mouth
-                e['length'] = _n(shape.get('length', 5.0) * UNIT)
+                e['length'] = _n(shape.get('length', 5.0) * UNIT * abs(shape.get('m_Scale', {}).get('z', 1.0)))
             turn = shape.get('m_Rotation') or {}
             tilt = [_n(turn.get(a, 0.0) * 3.14159265 / 180) for a in 'xyz']
             if any(tilt):
@@ -915,12 +923,22 @@ def apart_of(bundles, material, tree, floats, k):
             getattr(held, 'm_ColorSpace', 1) == 0)
 
 
-def mesh_of(pos, uv, tris):
+def mesh_of(pos, uv, tris, colours=()):
     """A mesh particle's mesh as the made file holds it, from Unity's own values: in our right-handed space, the picture's
-    points from its top, `tris` in one list."""
+    points from its top, `tris` in one list; `colours`: the points' own, r g b a each (bytes or shares of one), which the
+    particle's colour is multiplied by (the sun's dome fades its rim so). A mesh whole everywhere says neither."""
     import bdsp_reader as br
-    return {'pos': [[_n(c) for c in br.convert_vertex(p)] for p in pos], 'uv': [[_n(u[0]), _n(1.0 - u[1])] for u in uv],
+    mesh = {'pos': [[_n(c) for c in br.convert_vertex(p)] for p in pos], 'uv': [[_n(u[0]), _n(1.0 - u[1])] for u in uv],
             'tris': [i for t in br.convert_triangles(tris) for i in t]}
+    if colours is not None and len(colours) == len(mesh['pos']) and len(colours):
+        whole = 255.0 if max(max(c) for c in colours) > 1.5 else 1.0
+        alpha = [round(c[3] / whole, 4) + 0.0 for c in colours]
+        rgb = [[round(c[k] / whole, 4) + 0.0 for k in range(3)] for c in colours]
+        if min(alpha) < 1.0:
+            mesh['alpha'] = alpha
+        if min(map(min, rgb)) < 0.98:
+            mesh['colour'] = rgb
+    return mesh
 
 
 def born_points(shape, vertices, normals):
@@ -967,7 +985,7 @@ def renderer_mesh(bundles, renderer, t):
         first = sm.firstByte // step
         indices = [h.m_IndexBuffer[first + k] + sm.baseVertex for k in range(sm.indexCount)]
         tris += [(indices[k], indices[k + 1], indices[k + 2]) for k in range(0, len(indices) - 2, 3)]
-    return mesh_of(h.m_Vertices, [(u[0], u[1]) for u in h.m_UV0], tris)
+    return mesh_of(h.m_Vertices, [(u[0], u[1]) for u in h.m_UV0], tris, h.m_Colors)
 
 
 def fires(e):
@@ -1078,17 +1096,19 @@ def _joined(q, r):
     return (d * x + a * w + b * z - c * y, d * y - a * z + b * w + c * x, d * z + a * y - b * x + c * w, d * w - a * x - b * y - c * z)
 
 
-def chains(bundles):
+def chains(bundles, root=False):
     """{game object's id: (place, turn, scale)} inside its effect: its transform and its parents', the effect's root left out (the move's
-    steps place that one)."""
+    steps place that one). With `root` (a standing effect, which no step places) the root's own turn and scale are laid on too."""
     trees = {o.path_id: bundles.typetree(o) for o in bundles.of_type('Transform')}
     out = {}
     for tree in trees.values():
         place, turn, scale, t = (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), (1.0, 1.0, 1.0), tree
-        while t and t['m_Father']['m_PathID']:
+        while t and (root or t['m_Father']['m_PathID']):
             p, q, c = t['m_LocalPosition'], tuple(t['m_LocalRotation'][a] for a in 'xyzw'), [t['m_LocalScale'][a] for a in 'xyz']
             moved = _turned_by(q, [place[i] * c[i] for i in range(3)])
-            place = tuple(p[a] + moved[i] for i, a in enumerate('xyz'))
+            # (where the root itself stands is the field's to say)
+            own = p if t['m_Father']['m_PathID'] else {'x': 0.0, 'y': 0.0, 'z': 0.0}
+            place = tuple(own[a] + moved[i] for i, a in enumerate('xyz'))
             turn = _joined(q, turn)
             scale = tuple(scale[i] * c[i] for i in range(3))
             t = trees.get(t['m_Father']['m_PathID'])
@@ -1141,11 +1161,12 @@ def switched_off(bundles):
     return {go for go in on if off(go)}
 
 
-def read(data, shared=(), images=None, grids=None, colour=False):
+def read(data, shared=(), images=None, grids=None, colour=False, standing=False):
     """The emitters of a particle bundle's bytes (the root object that only holds the others is left out). With `images` (a dict),
     each emitter names its main picture in `texture` and `images` gets the pictures by name; `shared` are the bundles its
     materials and pictures may lie in (effect_common, fxparticle). With `colour` (a field effect), a flow map is no part's picture
-    (colour_env), and a mesh whose pictures shape each other (`shaped`) is left out, a mesh here being drawn with one."""
+    (colour_env), and a mesh whose pictures shape each other (`shaped`) is left out, a mesh here being drawn with one. A
+    `standing` effect keeps its root's turn and scale (`chains`)."""
     import bdsp_unity
     bundles = bdsp_unity.Bundles([data, *shared])
     names = {o.path_id: o for o in bundles.of_type('GameObject')}
@@ -1279,7 +1300,7 @@ def read(data, shared=(), images=None, grids=None, colour=False):
                 made['unread'] = [u for u in made.get('unread', ()) if u != 'collision']
                 if not made['unread']:
                     del made['unread']
-    where = chains(bundles) if 'stand' in lg_particles.ON else {}
+    where = chains(bundles, standing) if 'stand' in lg_particles.ON else {}
     at = {o: t['m_GameObject']['m_PathID'] for o, t, _made in out}
     fired = children(out)
     for i, _t, made in out:

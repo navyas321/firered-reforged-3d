@@ -228,6 +228,20 @@ def test_a_pond_of_a_few_cells_is_solid_up_to_its_bank():
 
 
 
+def test_in_a_cave_a_fall_s_water_hardly_runs_into_the_rock_beside_it():
+    """Ember Spa: run half a cell into rock that stands in cell-high blocks, the sheet's edge was cut into steps."""
+    zone = dict(cells=['###', '#.#', '#.#', '~~~'], floor=['   ', ' a ', ' a ', '   '], floor_kinds={'a': 'waterfall'}, fall_shut=[],
+                heights=[[300] * 3, [300, 175, 300], [300, 125, 300], [100] * 3], kind='cave', origin=[0, 0])
+    zone['cells'] = ['###', '#.#', '#.#', '~~~']
+    fall = []
+    lids = {(x, z): 3.0 for x in (0, 2) for z in (1, 2)}
+    made_water.shapes(zone, {(1, 1), (1, 2)}, lies={(1, 1): 1.75, (1, 2): 1.25}, rock=lids, fall=fall)
+    assert {round(p[0], 3) for p, _, _ in fall} == {round(1 - made_water.ROCK_IN, 3), round(2 + made_water.ROCK_IN, 3)}
+    fall = []
+    made_water.shapes(dict(zone, kind='route'), {(1, 1), (1, 2)}, lies={(1, 1): 1.75, (1, 2): 1.25}, fall=fall)
+    assert {round(p[0], 3) for p, _, _ in fall} == {0.5, 2.5}, 'outdoors it runs on to the leaning face as before'
+
+
 def test_a_pond_s_outer_corners_are_round_and_the_sea_s_stay():
     """A pond of a few cells ran into the lawn with square corners (ponds-flat-panes)."""
     zone = dict(cells=['....', '.~~.', '.~~.', '....'], heights=[[0] * 4 for _ in range(4)], origin=[0, 0])

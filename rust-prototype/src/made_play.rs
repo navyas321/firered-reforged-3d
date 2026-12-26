@@ -150,6 +150,17 @@ fn move_view(eye: Vec3, look: Vec3, near: f32, on_field: bool) -> Transform {
     Transform::from_translation(battle_stage::over_lawn(eye, near, on_field)).looking_at(look, Vec3::Y)
 }
 
+/// A shot told as an offset (SPORE's, ACID ARMOR's) is the battle's own camera moved by it: from the wide view, which a turn is told
+/// from, both its eye and its aim keep their places beside that view and its lens.
+#[test]
+fn a_shot_told_as_an_offset_moves_the_battle_s_own_camera() {
+    let wide = (Vec3::new(1., 1.3, 8.8), Vec3::new(-0.5, 0.9, 1.), 0.75);
+    let spore = Shot { who: 0, node: 0, eye: [0., 20., 100.], look: [0.; 3], fov: 0., own: true };
+    let (eye, look, lens) = shot_pose(Some(spore), |_, _| Anchor { pos: [3., 0., -2.], yaw: 0. }, wide);
+    assert!(eye.distance(wide.0 + Vec3::new(0., 20., 100.) * made_move::UNIT) < 0.001, "{eye}");
+    assert!(look.distance(wide.1) < 0.001 && lens == wide.2, "{look} {lens}");
+}
+
 #[test]
 fn a_move_camera_s_last_key_under_the_floor_is_drawn_over_it() {
     let (floor, near) = (super::battle_strip::STAGE.y, super::battle_stage::BATTLE_NEAR);
@@ -805,7 +816,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let (shape, place) = match &emitter.mesh {
             _ if strip => ({ let mut laid = strip_mesh(&s, turned * Vec3::Z, emitter.trail.as_ref().is_some_and(|t| t.lay == "across"), emitter.trail.as_ref().is_some_and(|t| t.facing == "ribbon"), emitter.trail.as_ref().is_some_and(|t| t.first == "tail")); if let Some(scale) = emitter.trail.as_ref().and_then(|t| t.scale) { scale_picture(&mut laid, scale); } meshes.add(laid) }, Transform::from_translation(Vec3::from(s.pos))),
             Some(data) => {
-                let rotation = mesh_turn(&emitter.draw, &s, turned, camera.translation - Vec3::from(s.pos));
+                let rotation = stood(&emitter.stands, turned, mesh_turn(&emitter.draw, &s, turned, camera.translation - Vec3::from(s.pos)));
                 (
                     made.meshes.entry((s.file.clone(), s.emitter)).or_insert_with(|| meshes.add(particle_mesh(data))).clone(),
                     Transform { translation: Vec3::from(s.pos), rotation, scale: mesh_scale(&s) },
@@ -1117,6 +1128,11 @@ fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat, to_eye: Vec3) -> Quat
     }
     // Before the lens a mesh turns with the camera.
     if s.lens { eye * rotation } else { rotation }
+}
+
+/// A mesh that faces the view (`view`) is turned with the camera, its own up the camera's; any other stands in the world.
+fn stood(stands: &str, eye: Quat, turn: Quat) -> Quat {
+    if stands == "view" { eye * turn } else { turn }
 }
 
 /// How the own material lays a particle on (`made_material`): 0 over, 1 added, 2 solid, 3 premultiplied, 4 multiplied,
@@ -1901,6 +1917,18 @@ mod view_fade_tests {
         // The marker of "made linear" is the step that does it (a gain on a mist card's cover, which stood ahead of it, is gone).
         let (tinted, lit) = (shader.find("colour *= in.color.rgb;"), shader.find("colour = pow(max(colour, vec3<f32>(0.0)), vec3<f32>(2.2));"));
         assert!(tinted.is_some() && tinted < lit, "the colour is multiplied among screen values, before they are made linear");
+    }
+
+    #[test]
+    fn a_view_aligned_mesh_turns_with_the_camera() {
+        use bevy::prelude::{Quat, Vec3};
+        // The camera looks 20 degrees down: a view mesh's own up is the camera's up, one that stands in the world keeps the world's.
+        let eye = Quat::from_rotation_x(-20f32.to_radians());
+        let up = |stands| super::stood(stands, eye, Quat::IDENTITY) * Vec3::Y;
+        assert!((up("view") - eye * Vec3::Y).length() < 1e-5 && (up("view") - Vec3::Y).length() > 0.3);
+        assert!((up("") - Vec3::Y).length() < 1e-5);
+        let made: super::made_move::Emitter = serde_json::from_str(r#"{"stands":"view"}"#).unwrap();
+        assert_eq!(made.stands, "view");
     }
 
     #[test]
