@@ -3829,10 +3829,16 @@ pub(super) fn update(
                             AttackClass::Physical => 3,
                             AttackClass::Special | AttackClass::Status => 6,
                         };
-                        let clip = attack_clip(move_id, class_clip);
+                        // A made move that names the user's clip by its slot has that one.
+                        let asked = firered_native_prototype::made_move::plays(move_id, false).and_then(|m| m.slot_clip(0, 0));
+                        let clip = asked.map_or_else(|| attack_clip(move_id, class_clip), |(_, clip)| clip);
                         let _ = at_self;
                         // Its whole clip: it ends by itself (`finished` below), or at this limit.
                         root.action = Some((clip, now + ATTACK_LIMIT_SECS));
+                        root.acting = true;
+                    }
+                    Some(battle_director::Act::Clip { side, clip }) if *side == i => {
+                        root.action = Some((*clip, now + ATTACK_LIMIT_SECS));
                         root.acting = true;
                     }
                     // The battle's own blink comes with every hit; a made move's own hurt clip stands in for ours.

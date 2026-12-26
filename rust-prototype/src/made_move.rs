@@ -33,6 +33,8 @@ pub struct Step {
     pub what: String,
     pub who: usize,
     pub node: u32,
+    /// `clip_slot`: the clip's slot in the model's own animation player (5 the attack, 8 the special attack).
+    pub index: u32,
     pub pos: [f32; 3],
     pub look: [f32; 3],
     /// Let's Go: this place or camera is times the size of the body it stands on (`body_size`).
@@ -1408,7 +1410,20 @@ impl Made {
         let in_look = |s: &&Step| s.who == 0 && s.at >= from && s.at <= to;
         // Without an attack step, a clip asked by an attack's number (30 to 42, those the attack steps name) is the attack.
         let asked = self.steps.iter().filter(in_look).find(|s| s.what == "motion" && ATTACK_MOTIONS.contains(&s.motion));
-        self.steps.iter().filter(in_look).find(|s| s.what == "attack_motion").or(asked).map_or(0., |s| (s.at - from) / self.rate)
+        let slotted = self.steps.iter().filter(in_look).find(|s| s.what == "clip_slot");
+        self.steps.iter().filter(in_look).find(|s| s.what == "attack_motion").or(slotted).or(asked).map_or(0., |s| (s.at - from) / self.rate)
+    }
+
+    /// The first clip a body is asked by its slot in this turn: when, and which of the model's clips (3 attack, 6 special).
+    pub fn slot_clip(&self, turn: u8, who: usize) -> Option<(f32, usize)> {
+        let (from, to) = self.span(turn);
+        let step = self.steps.iter().find(|s| s.what == "clip_slot" && s.who == who && s.at >= from && s.at <= to)?;
+        let clip = match step.index {
+            5 => 3,
+            8 => 6,
+            _ => return None,
+        };
+        Some(((step.at - from) / self.rate, clip))
     }
 
     fn shaking(&self, frame: f32) -> Option<&Step> {
