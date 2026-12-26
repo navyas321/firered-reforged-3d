@@ -3,14 +3,14 @@
  "zones": {
   "forest001": {
    "colour": [
-    0.231,
+    0.047,
     0.51,
     0.459
    ],
    "near": 13.5,
    "far": 23.5,
    "density": 0.95,
-   "read off a frame": "Viridian Forest, teal toward 59,130,117: nothing at the player's depth, a third at 6 cells behind, two thirds at 8 to 9, nearly whole at 12 to 13"
+   "read off a frame": "Viridian Forest, teal toward 12,130,117 (red from the darkest tenth by distance, BUG-06b96b5f: Let's Go adds green and blue, no red): nothing at the player's depth, a third at 6 cells behind, two thirds at 8 to 9, nearly whole at 12 to 13"
   },
   "t004d0101": {
    "colour": [
