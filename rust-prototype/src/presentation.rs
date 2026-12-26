@@ -5934,8 +5934,10 @@ fn scene_maps_via(world: &firered_native_prototype::World, map: &str, via: &str,
 }
 /// The neighbour across the nearest border a player at `at` on `map` is within `AHEAD_FAR` tiles of; `held_via`'s own border is let go
 /// only beyond `AHEAD_FAR_DROP`.
-pub(super) fn border_ahead(world: &firered_native_prototype::World, map: &str, at: (i32, i32), held_via: Option<&str>) -> Option<String> {
-    nearest_border(world, map, at, held_via, &|via| if held_via == Some(via) { AHEAD_FAR_DROP } else { AHEAD_FAR })
+pub(super) fn border_ahead(world: &firered_native_prototype::World, map: &str, at: (i32, i32), held_via: Option<&str>, duration: u8) -> Option<String> {
+    // The line lies farther the faster he goes (design crossing-pause, card D): the files get the time a walk gives them.
+    let line = ahead_reach(AHEAD_FAR, duration);
+    nearest_border(world, map, at, held_via, &|via| if held_via == Some(via) { line + AHEAD_SWITCH } else { line })
 }
 /// The maps whose scene files are asked ahead for a player at `at` on `map`: those in view of the neighbour across the NEAREST border he is
 /// within its line of (`limit_for`: 16 to ask, 20 to let go, per border), not in view of `map`, that have scene files. Nothing indoors.
@@ -6113,7 +6115,7 @@ pub(super) fn rebuild(
     mut shift: ResMut<WorldShift>,
     kit: Res<models::Kit>,
     (mut clear, mut sun, mut roles, look): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>, Query<&mut models::Character>, Res<super::daynight_scene::DayLook>),
-    (field, session, residency, zones, server, stood): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, Option<Res<super::zone_scene::ZoneScenes>>, Res<AssetServer>, Query<(Entity, &super::zone_scene::Stood)>),
+    (field, session, residency, zones, server, stood): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, Option<Res<super::zone_scene::ZoneScenes>>, Res<AssetServer>, Query<(Entity, &super::zone_scene::Stood, Has<super::zone_scene::MadeAhead>)>),
     (mut trees, fade, mut ahead, mut scene_ahead, mut border_ahead): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>, ResMut<BorderAhead>),
 ) {
     let _slow = Slow::new("rebuild");
@@ -6381,11 +6383,15 @@ pub(super) fn rebuild(
     }
     // What stands of the made world is kept where it is still drawn; the rest of it goes.
     let mut standing: std::collections::HashMap<String, Vec<Entity>> = Default::default();
-    for (e, thing) in &stood {
+    let mut ahead: std::collections::HashSet<Entity> = Default::default();
+    for (e, thing, waits) in &stood {
         standing.entry(thing.0.clone()).or_default().push(e);
+        if waits {
+            ahead.insert(e);
+        }
     }
     if let (true, Some(zones)) = (zone, &zones) {
-        super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref(), &mut standing, s.game.position);
+        super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref(), &mut standing, &ahead, s.game.position);
     }
     for e in standing.into_values().flatten() {
         c.entity(e).despawn();
