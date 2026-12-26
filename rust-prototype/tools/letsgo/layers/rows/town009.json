@@ -1,5 +1,5 @@
 {"zone": "town009", "firered": "cinnabar_island", "rows": [
-  {"named": [30, 8], "to": [34, 13], "why": "the sea east of the Gym is the nearest water beside a walked shore: the boat is set past the zone's east edge and sails five cells left to x 29"},
+  {"named": [30, 8], "to": [34, 14], "why": "the sea east of the Gym is the nearest water beside a walked shore: the boat is set past the zone's east edge and sails five cells left to x 29"},
   {"named": [30, 12], "to": [34, 13], "why": "the sea east of the Gym is the nearest water beside a walked shore: the boat is set past the zone's east edge and sails five cells left to x 29"},
   {"walk": "CinnabarIsland_Movement_ApproachShore", "actor": 3, "to": [27, 13], "why": "to the shore beside the boat"},
   {"walk": "CinnabarIsland_Movement_ApproachShore", "actor": 255, "to": [27, 14], "why": "to the shore beside the boat"},

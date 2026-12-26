@@ -69,6 +69,15 @@ pub(super) fn sea_out(m: &firered_native_prototype::Map, sides: &[Side]) -> Opti
     Some((level, cells))
 }
 
+/// How far under the water's height the maker lays a zone's own sheet (made_water.SINK).
+const SHEET_SINK: f32 = 0.12;
+
+/// The height the sea carried past a side is laid at: `level`, the water's own, or with `held` (a zone's model holds the sheet) where
+/// that sheet lies.
+pub(super) fn carried_level(level: f32, held: bool) -> f32 {
+    if held { level - SHEET_SINK } else { level }
+}
+
 /// A made zone's model or piece, with the tag of the place it was drawn for (`presentation::map_tag`): the place's scenery
 /// (scenery_loaded.rs). Its `MapPiece` stays the one of no map, so that every rebuild makes the zones anew.
 #[derive(Component)]
@@ -1733,6 +1742,15 @@ mod tests {
         assert!(far(&|p| p.x < -30.), "out past the west side");
         assert!(far(&|p| p.x < -30. && p.z > size.1 + 30.), "and over the corner between them");
         assert!(!far(&|p| p.z < -1. || p.x > size.0), "not past a side that is not named");
+    }
+
+    /// BUG-5e1a7b36: the sea carried past a zone that holds its own sheet lies with that sheet, which the maker lays 0.12 under
+    /// the water's height (made_water.SINK); laid at the height itself its edge stood over the sheet, a pale line across the sea.
+    #[test]
+    fn the_sea_carried_past_a_zone_s_own_sheet_lies_with_it() {
+        assert_eq!(carried_level(0., true), -0.12);
+        assert_eq!(carried_level(1., true), 0.88);
+        assert_eq!(carried_level(1., false), 1.);
     }
 
     /// BUG-5e1a7b36: a zone that meets the place has its own sea carried out past its own end, however far past the place it runs.

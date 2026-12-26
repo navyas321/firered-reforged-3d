@@ -172,7 +172,9 @@ try {
         if ($Update) { $a += @('--update', $Update) }
         $r = Invoke-Setup $Setup $a
         Test-Check "Let's Go import" ($r.Code -eq 0 -and $r.Json.ok) "(exit $($r.Code))"
-        Test-Check "Let's Go scenery imported" (Test-Path (Join-Path $dir 'assets\letsgo\scenery.json'))
+        # (the made world Setup writes: its index names its zones)
+        $index = Join-Path $dir 'assets\letsgo\world\index.json'
+        Test-Check "Let's Go world made" ((Test-Path $index) -and @((Get-Content $index -Raw -Encoding UTF8 | ConvertFrom-Json).zones).Count -gt 0)
         Test-Check "Let's Go models imported" (Test-Path (Join-Path $dir 'assets\models\slice-models.json'))
         $log = Get-Content (Join-Path $dir 'setup-log.txt') -Raw
         Test-Check 'no key material in the setup log' ($log -notmatch '[0-9a-fA-F]{32}')

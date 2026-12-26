@@ -78,12 +78,34 @@ def laid(zone, under=(), taken=(), wells=()):
     """`zone` as its ground and its rock are laid: closed(), and floor under the cells `under` a building stands on, so no mass shows inside its
     arch (a hall may reach over water or past the zone: its shut cells alone), and under the cells `taken` by furniture; no face at all over the
     cells `wells` (a stair down)."""
-    zone = closed(zone)
+    zone = decked(closed(zone))
     cells = zone.get('cells', [])
     shut = {(x, z) for x, z in (*under, *taken) if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#'}
     if shut:
         zone = dict(zone, cells=[''.join('.' if (x, z) in shut else c for x, c in enumerate(row)) for z, row in enumerate(cells)])
     return dict(zone, wells=sorted(wells)) if wells else zone
+
+
+def decked(zone):
+    """`zone` with the cells of a harbour's hall (`hall_deck` [[x, z, height]]) as pier: walked, planks, at that height, no rock on them.
+    FireRed's roof there is Let's Go's house; without a floor it stood in the sea."""
+    deck = zone.get('hall_deck')
+    if not deck:
+        return zone
+    kinds = zone.get('floor_kinds', {})
+    letter = next((k for k, v in kinds.items() if v == 'plank'), 'Y')
+    cells = [list(row) for row in zone['cells']]
+    floor = [list(row) for row in zone.get('floor') or ['.' * len(row) for row in zone['cells']]]
+    heights = [list(row) for row in zone.get('heights') or [[0] * len(row) for row in zone['cells']]]
+    walls = [list(row) for row in zone['walls']] if zone.get('walls') else None
+    for x, z, h in deck:
+        cells[z][x], floor[z][x], heights[z][x] = '.', letter, h
+        if walls:
+            walls[z][x] = ' '
+    out = dict(zone, cells=[''.join(r) for r in cells], floor=[''.join(r) for r in floor], heights=heights, floor_kinds=dict(kinds, **{letter: 'plank'}))
+    if walls:
+        out['walls'] = [''.join(r) for r in walls]
+    return out
 
 
 def flights(zone, of='stairs'):
@@ -644,6 +666,10 @@ def faces(zone, tops, row=None):
         if not cave or half[q][1] != 'lid':
             return here
         round_ = [(a, b) for a in (vi - 1, vi) for b in (vj - 1, vj) if (a, b) in half]
+        # a floor at the mass's own height ends at this point: the mass stays up to it (brought down, the floor's corner stood alone over
+        # the sloped rock at an opening's side, a white point)
+        if any(half[o][1] not in ('lid', 'pit') and level(o, vj) >= here - EDGE for o in round_):
+            return here
         # a blank cell is open sky: the mass comes down to its height too, else its side stood open to it
         sky = [blank[a // 2, b // 2] for a in (vi - 1, vi) for b in (vj - 1, vj) if (a // 2, b // 2) in blank]
         return min([here] + sky + [level(o, vj) for o in round_ if half[o][1] != 'pit' and (o[0] // 2, o[1] // 2) not in upright])
@@ -931,7 +957,7 @@ def course_mesh(courses, wear):
     past = 1 + math.ceil(max([(line[0][2] + line[-1][2] - line[0][0] - line[-1][0]) / 2 for side in courses.get('course_cave', ()) for line in side], default=0))
     for role, sides_ in sorted(courses.items()):
         profiles = wear[role][1]
-        faces_, normals = [], {}
+        faces_, lips, normals = [], [], {}
         for side in sides_:
             left, right = side
             made = stacked(role, left, right)
@@ -958,7 +984,18 @@ def course_mesh(courses, wear):
                 # line two faces share, and lines that start at one point of an inside corner still differ (no level stripes)
                 feet = [[(side[i][0][k] + side[i][-1][k]) / 2 for k in range(3)] for i in (0, 1, 1, 0)] if role == 'course_cave' else None
                 faces_.append((q, rows, worn, along, made[band['course']], feet))
-        for q, rows, worn, along, profile, feet in faces_:
+                # the camera looks north: a face that looks north is never seen, and its lip with it. The lip's own band is laid again,
+                # turned out on its crest, where Let's Go's strip shows on a north edge
+                top = max(p[1] for p in q)
+                if (role != 'course_cave' and band['course'] == len(made) - 1 and n[2] < 0 and -n[2] >= abs(n[0])
+                        and (1 - rows[0]['up']) * made[-1]['high'] <= LIP_BAND):
+                    flat = math.hypot(n[0], n[2])
+                    turned = [(round(p[0] + n[0] / flat * (top - p[1]), 4), round(top - (top - p[1]) * LIP_FALL, 4),
+                               round(p[2] + n[2] / flat * (top - p[1]), 4)) for p in q]
+                    for p in set(turned):
+                        normals.setdefault(p, [n[0] / flat, 4.0, n[2] / flat])      # up and out, held to a side's limit below
+                    lips.append((turned, rows, worn, along, made[band['course']], None))
+        for q, rows, worn, along, profile, feet in faces_ + lips:
             for i, (p, row) in enumerate(zip(q, (rows[0], rows[0], rows[1], rows[1]))):
                 n = normals[p]
                 length = math.sqrt(sum(c * c for c in n)) or 1.0
@@ -979,6 +1016,8 @@ def course_mesh(courses, wear):
     return dict(polys=[dict(material=m, faces=f) for m, f in sorted(polys.items())], attrs=attrs, data=bytes(data))
 
 
+LIP_BAND = 0.17      # cells under a crest that are its lip (made_edges.LIP and a hair)
+LIP_FALL = 0.25      # how far the laid-out lip falls, a cell of its width
 CUT_FOOT = 0.1      # a cut bank's side goes this far under the water
 
 

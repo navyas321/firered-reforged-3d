@@ -606,6 +606,8 @@ pub(super) fn draw(
         if let Projection::Perspective(p) = &mut *camera.1 {
             p.fov = from.2 + (to.2 - from.2) * k;
         }
+        // The move's roll, about the view axis of the camera just placed.
+        camera.0.rotate_local_z(m.roll(frame).to_radians());
     }
 
     // The effect models: one entity each while its step holds it, its own animation held by `pose`.
