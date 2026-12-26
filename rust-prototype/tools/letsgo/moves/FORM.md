@@ -143,7 +143,8 @@ not give, or the reader does not know in that game, is left out.
 | `parts` | Let's Go: the circle in this many equal parts, a particle to each in turn (said with `outward`) |
 | `outward` | Let's Go: units a frame out from the emitter's upright axis, before its tilt, worn by the drag (a reading) |
 | `fall` | `[x, y, z]` units a frame added to the speed each frame (falling, or rising) |
-| `drag` | Let's Go: the share of its speed a particle keeps each frame |
+| `drag` | the share of its speed a particle keeps each frame (Let's Go; Brilliant Diamond: its limit of nothing, `1 - dampen`) |
+| `damps_all` | Brilliant Diamond: `drag` is of the speed laid on over the life (`velocity`, `radial`) too |
 | `spin`, `spin_random`, `spin_drag` | Let's Go: radians a frame, the width of the random part about it, the share kept each frame |
 | `spin_across` | a mesh's spin about x and y, `[[a frame, by chance], [the same]]` (read; the player does not turn by it yet) |
 | `blend` | how the picture is laid on: `over`, `add`, `subtract`, `screen`, `multiply` |

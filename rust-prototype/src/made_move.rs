@@ -477,6 +477,8 @@ pub struct Emitter {
     pub stretch: [f32; 2],
     /// Brilliant Diamond, a mesh: its start turn as (radians, share it may fall short) about x, y and z, Unity's values.
     pub turn3: Option<[[f32; 2]; 3]>,
+    /// Brilliant Diamond: `drag` (the share of its speed kept a frame) is of what is laid on over its life too.
+    pub damps_all: bool,
     /// Brilliant Diamond: units a frame along the emitter's axes and out from it, radians a frame about its axes, Unity's
     /// values; and the low end of the share of its speed a particle keeps.
     pub velocity: [f32; 3],
@@ -2091,11 +2093,13 @@ impl Made {
         // Unity's axes are mirrored as the game's points are: x turns over, and with it the turns about y and z.
         let (velocity, orbit) = ([-e.velocity[0], e.velocity[1], e.velocity[2]], [e.orbit[0], -e.orbit[1], -e.orbit[2]]);
         let (run, fell) = travel(e.drag, age);
+        // (a speed limit takes its share off what is laid on over the life as well)
+        let laid = if e.damps_all { run } else { age };
         // Where the emitter itself has moved to: by the particle's birth, or by now where the particle goes with it.
         let moved = along_path(&e.path, if follows { when } else { born } - s.at - e.delay);
         let mut own: [f32; 3] = std::array::from_fn(|a| {
             let speed = (out_of[a] * keeps + e.direction[a] * e.push) * kept + outward[a];
-            start[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + velocity[a] * age + from_middle[a] / far * e.radial * age
+            start[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + velocity[a] * laid + from_middle[a] / far * e.radial * laid
         });
         if orbit != [0.; 3] {
             own = tilted(own, orbit.map(|v| v * age));
@@ -4457,6 +4461,16 @@ mod tests {
         let mut at: Vec<f32> = m.sprites(15., |_, _| Anchor { pos: [0.; 3], yaw: 0. }).iter().filter(|s| s.emitter == 2).map(|s| (s.pos[0] * 100.).round() / 100.).collect();
         at.sort_by(f32::total_cmp);
         assert_eq!(at, [0., 0.5, 1., 1.5]);
+    }
+
+    #[test]
+    fn a_damped_particle_loses_its_share_of_the_speed_laid_on_over_its_life_too() {
+        let at = |damped: &str| {
+            let m = lone(&format!(r#"{{"count":1,"life":50,"size":[1,1,1],"velocity":[0,10,0],"drag":0.5{damped}}}"#));
+            m.sprites(3., anchor)[0].pos[1]
+        };
+        assert!((at("") - 0.3).abs() < 1e-4, "{}", at(""));
+        assert!((at(r#","damps_all":true"#) - 0.175).abs() < 1e-4, "{}", at(r#","damps_all":true"#));
     }
 
     #[test]

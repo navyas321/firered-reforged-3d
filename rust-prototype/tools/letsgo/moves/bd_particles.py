@@ -556,6 +556,17 @@ def worn(e, keys):
     return True
 
 
+def damps(module):
+    """The share of its speed a particle keeps each frame under a limit of nothing (Unity's limit velocity over lifetime: the file's
+    `dampen` of the speed over the limit is taken off a step, the whole speed here, what is laid on over its life with it); None
+    where the limit is something, is by axis, changes, or is a drag."""
+    most, drag = module.get('magnitude') or {}, module.get('drag') or {}
+    if (not module.get('enabled') or module.get('separateAxis') or most.get('minMaxState', 0) != 0 or most.get('scalar', 1.0) != 0
+            or drag.get('scalar', 0) != 0 or not module.get('dampen')):
+        return None
+    return _n(max(1.0 - module['dampen'], 0.001))
+
+
 def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     """One emitter's record of a system `t`, its `material`'s numbers, its `renderer`'s record, its picture's size and what turns its first
     picture (`turned`, `trail_lay`)."""
@@ -578,6 +589,9 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
          'life': round(life * RATE), 'life_random': life_random,
          'size': [_n(s * UNIT) for s, _ in sizes], 'size_random': [r for _, r in sizes],
          'speed': _n(_ends(start['startSpeed'])[0] * UNIT / RATE), 'follows': t['moveWithTransform'] == 0, 'unread': unread}
+    damp = damps(t.get('ClampVelocityModule') or {})
+    if damp:
+        e['drag'], e['damps_all'] = damp, True
     # (Unity's simulation space: 0 local, born particles go with their system; 1 world, they stay where born; 2 a transform of its own)
     if t['moveWithTransform'] == 2:
         unread.add('simulation space')

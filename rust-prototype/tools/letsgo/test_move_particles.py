@@ -1496,3 +1496,12 @@ def test_the_reader_asks_each_meshs_program_which_times_it_reads(monkeypatch):
     monkeypatch.setattr(lg_particles, 'times_read', lambda e, vertex: asked.append(vertex))
     lg_particles.read(vfxb(block(), block()))
     assert asked == [None, None]
+
+
+def test_a_speed_limit_of_nothing_takes_the_files_share_off_every_step():
+    def limited(dampen=0.12, limit=0.0, separate=False, drag=0.0):
+        return system(ClampVelocityModule={'enabled': True, 'separateAxis': separate, 'magnitude': constant(limit), 'dampen': dampen, 'drag': constant(drag)})
+    e = bd_particles.emitter('splash', limited())
+    assert e['drag'] == 0.88 and e['damps_all'] is True
+    for other in (limited(dampen=0.0), limited(limit=2.0), limited(separate=True), limited(drag=0.5), system()):
+        assert 'damps_all' not in bd_particles.emitter('x', other)
