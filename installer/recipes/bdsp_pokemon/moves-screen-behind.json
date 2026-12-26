@@ -1,0 +1,7 @@
+{
+  "id": "moves-screen-behind",
+  "areas": ["moves"],
+  "changes": "Brilliant Diamond's screen parts lie behind the Pokemon while its moves hold them there",
+  "gains": "Moves' screen bands no longer darken the Pokemon",
+  "at": "2.2.1"
+}

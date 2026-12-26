@@ -149,3 +149,8 @@ def test_a_particle_started_on_the_screen_says_so():
     of = lambda kind: bd.convert([command(1, 'ParticleCreate', group=3, end=9, file='made_screen.ptcl', drawType=kind)], 7)['steps'][0]
     assert of('1')['draw_type'] == 1 and of('2')['draw_type'] == 2
     assert 'draw_type' not in of('0')
+
+
+def test_the_stencil_commands_are_steps_that_say_on_or_off():
+    move = bd.convert([command(0, 'EffStencilBufferEnable'), command(52, 'EffStencilBufferDisable')], 7)
+    assert [(s['at'], s['do'], s['on']) for s in move['steps']] == [(0, 'stencil', 1), (52, 'stencil', 0)] and move['unread'] == []

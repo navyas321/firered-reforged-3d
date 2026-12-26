@@ -1128,7 +1128,7 @@ def split(numbers, lets_go_has, diamond_has):
 PLAYED = frozenset('camera_look_at camera_spot camera_pan camera_orbit particle_lens particle_length particle_to_point away model_turn_to model_follow model_speed camera_to camera_reset camera_pos camera_shake particle particle_place particle_move particle_scale particle_turn '
                    'particle_turn_to particle_follow particle_shake particle_stop particle_auto_turn particle_to_model particle_follow_model model model_place model_move model_scale model_turn '
                    'model_visible screen_colour screen_colour_on fade_in fade_out visible visible_others visible_all turn scale tint move_to move_pos feedback feedback_on '
-                   'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back turn_to cry float blur blur_on background model_light tint_particles shadow_visible glare'.split())
+                   'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back turn_to cry float blur blur_on background model_light tint_particles shadow_visible glare stencil'.split())
 STOOD_IN = frozenset(('damage',))
 # What the game's player draws of an emitter's further keys (moves/FORM.md, "Particle files"): the words of `draw`, `combine` and a
 # sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
@@ -1144,7 +1144,7 @@ PLAYS_CHILDREN = True
 # which are the particle's own (a reading too). Settled by that; off again if a look at the game says wrong.
 TRAIL_PARTS_SETTLED = True
 # Records with nothing to show.
-NOTHING = frozenset(('0x78', '0xa4', '0xba', '0xcc', 'EffStencilBufferDisable', 'EffStencilBufferEnable', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
+NOTHING = frozenset(('0x78', '0xa4', '0xba', '0xcc', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
 
 
 # THE ONE SWITCH for Setup's list: 'three', the test moves above (D-1522); 'gated', every move of each game's own that the gate passes

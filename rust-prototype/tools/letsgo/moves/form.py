@@ -104,6 +104,7 @@ KINDS = [
     K('trainer_place', 0xa2, 'TrainerMoveRelativePoke', [('trainer', 'i', 0, 'trainer'), who(1, 'trg'), ('node', 'i', 2, 'node'),
                                                        ('pos', '3', 3, 'pos'), ('rate', 'i', 6, 'rate')], True),
     # Brilliant Diamond's lens command (a reading): the particle of its group stands before the camera (FORM.md).
+    K('stencil', None, 'EffStencilBufferEnable', [('on', 'i', None, None)]),      # screen cards behind the Pokemon while on
     K('particle_lens', None, 'ParticlCameraAutoRotate', [('length', 'f', None, 'length'), ('ofs', '3', None, 'ofs')]),
     K('particle_to_point', None, 'MadeParticleToPoint', [('point', '3', None, 'point'), ('waist', 'i', None, 'waist'),
                                                          ('frames', 'i', None, 'frames')]),

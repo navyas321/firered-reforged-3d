@@ -40,6 +40,8 @@ pub struct Step {
     pub file: String,
     /// `particle`: the frames its file has already run when it starts.
     pub ahead: f32,
+    /// `particle`: how its file is drawn: 1 on the screen; 2 by what places it; 0 not said (the world).
+    pub draw_type: u32,
     pub scale: Option<[f32; 3]>,
     pub variant: u32,
     /// The one side of the user this step plays for (0 the player's, 1 the foe's); none: both.
@@ -844,6 +846,10 @@ pub struct Sprite {
     pub bend: f32,
     /// Its places are the lens's own (x right, y up, z ahead of the camera), not the world's (`before_lens`).
     pub lens: bool,
+    /// A card of Brilliant Diamond's screen: its places and sizes are a view 200 cm tall, the middle at 0, not metres of a space.
+    pub view: bool,
+    /// A screen card while the move's stencil is on: behind the Pokemon, where the back colour lies.
+    pub behind: bool,
     /// A trail: its points in the world from head to tail with their colours; `size[0]` is its width. Empty: a particle.
     pub strip: Vec<([f32; 3], [f32; 4])>,
     /// A mesh whose pictures are laid more than once or slide: how each lies now (`laid`).
@@ -1711,10 +1717,20 @@ impl Made {
         self.steps.iter().rev().find(|p| p.what == "particle_lens" && p.handle == handle && p.at <= frame)
     }
 
-    /// Whether a particle step's effect stands in the lens's own space: a camera file's (`_cam`), which the game puts a hand's
-    /// breadth ahead of the camera, and which no Pokemon's point places.
+    /// Whether no Pokemon's point and no model places the particle handle of `s`.
+    fn unplaced(&self, s: &Step) -> bool {
+        !self.steps.iter().any(|p| p.handle == s.handle && matches!(p.what.as_str(), "particle_place" | "particle_follow_model"))
+    }
+
+    /// Whether the step's file says it is drawn on the screen: type 1, or 2 with nothing placing it.
+    fn on_screen(&self, s: &Step) -> bool {
+        s.draw_type == 1 || s.draw_type == 2 && self.unplaced(s)
+    }
+
+    /// Whether a particle step's effect stands in the lens's own space: the lens command's, a screen kind (`on_screen`), or with no
+    /// such word a camera file's (`_cam`) that no Pokemon's point places.
     fn before_lens(&self, s: &Step, frame: f32) -> bool {
-        self.lens_step(s.handle, frame).is_some() || s.file.contains("_cam") && !self.steps.iter().any(|p| p.handle == s.handle && matches!(p.what.as_str(), "particle_place" | "particle_follow_model"))
+        self.lens_step(s.handle, frame).is_some() || self.on_screen(s) || s.file.contains("_cam") && self.unplaced(s)
     }
 
     /// Every particle alive at a frame. `anchor` gives a Pokemon's point (the user 0, the target 1; the game's node number).
@@ -1771,7 +1787,11 @@ impl Made {
                 }
                 self.emit(frame, s, n, emitters, &origin, last, &mut out);
             }
-            out[first..].iter_mut().for_each(|one| one.lens = lens);
+            // Brilliant Diamond's screen is its own view; Let's Go's places are the lens's centimetres already.
+            let view = self.screen && self.on_screen(s) && self.lens_step(s.handle, frame).is_none();
+            // The latest stencil command by now.
+            let behind = view && self.steps.iter().rev().find(|p| p.what == "stencil" && p.at <= frame).is_some_and(|p| p.on != 0);
+            out[first..].iter_mut().for_each(|one| (one.lens, one.view, one.behind) = (lens, view, behind));
             // A tube aimed at a target has its own place far up the beam, behind the lens in a shot at the target: the parts of its
             // file are ordered in the draw from where the file stands.
             if !lens && emitters.iter().any(|e| e.mesh.is_some() && e.draw == "stretched") {
@@ -2111,7 +2131,7 @@ impl Made {
                 false => placed(&e.places, age, r(30), wraps),
             }
         });
-        let sprite = Sprite { apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| laid(&e.slide, age), |(lie, _)| [lie[0], lie[1]])) };
+        let sprite = Sprite { apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| laid(&e.slide, age), |(lie, _)| [lie[0], lie[1]])) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
@@ -4235,6 +4255,35 @@ mod tests {
         assert_eq!(of("ew000_cam_line.ptcl", "particle_move"), (true, [0., 0., 0.16]));
         assert!(!of("ew000_hit.ptcl", "particle_move").0);
         assert!(!of("ew000_cam.ptcl", "particle_place").0);
+    }
+
+    /// A particle its file draws on the screen stands before the lens whatever its name; type 2 only where nothing places it.
+    #[test]
+    fn a_screen_particle_stands_before_the_lens_by_its_files_word() {
+        let of = |game: &str, kind: u32, file: &str, how: &str| {
+            let text = format!(
+                r#"{{"format":1,"move":{{"game":"{game}","rate":30,"end":60,"steps":[{{"at":0,"to":60,"do":"particle","handle":1,"file":"{file}","draw_type":{kind}}},
+                  {{"at":0,"to":0,"do":"{how}","handle":1,"who":1,"node":2,"pos":[0,0,20],"relative":1}}]}},"files":{{"{file}":[{{"count":1,"life":20,"size":[1,1,1]}}]}}}}"#
+            );
+            let s = Made::parse(&text).expect("the made-up move reads").sprites(0., anchor).remove(0);
+            (s.lens, s.view, s.pos)
+        };
+        assert!(matches!(of("bdsp", 1, "ew000_screen_pink.ptcl", "particle_scale"), (true, true, _)));
+        assert!(matches!(of("bdsp", 2, "ew000_screen_wh.ptcl", "particle_scale"), (true, true, _)));
+        assert!(matches!(of("bdsp", 2, "ew000_hit.ptcl", "particle_place"), (false, false, _)));
+        assert!(matches!(of("bdsp", 0, "ew000_hit.ptcl", "particle_move"), (false, false, _)));
+        // Let's Go's own places are the lens's centimetres: before the lens, and no view of 200.
+        assert_eq!(of("letsgo", 1, "ew153_gamen_bom.ptcl", "particle_move"), (true, false, [0., 0., 0.2]));
+    }
+
+    /// While the stencil is on a screen card is behind the Pokemon, and over them again once it is off.
+    #[test]
+    fn a_screen_card_is_behind_the_pokemon_while_the_stencil_is_on() {
+        let made = Made::parse(r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":90,"steps":[{"at":0,"to":0,"do":"stencil","on":1},
+            {"at":0,"to":80,"do":"particle","handle":1,"file":"f","draw_type":1},{"at":52,"to":52,"do":"stencil","on":0}]},
+            "files":{"f":[{"count":1,"life":90,"size":[1,1,1]}]}}"#).expect("the made-up move reads");
+        assert!(made.sprites(10., anchor)[0].behind);
+        assert!(!made.sprites(60., anchor)[0].behind);
     }
 
     #[test]

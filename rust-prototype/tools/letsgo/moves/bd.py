@@ -7,6 +7,7 @@ from . import form
 LEFT = ('DummyLabel',)                                  # marks of the game's own tool: nothing to play
 # commands of Brilliant Diamond's own whose names say which kind they are: (kind, what is added)
 ALSO = {'CameraResetFieldAll': ('CameraReset', {'all': 1}), 'DprPokemonVisibleOther': ('PokemonVisibleOther', {}),
+        'EffStencilBufferEnable': ('EffStencilBufferEnable', {'on': 1}), 'EffStencilBufferDisable': ('EffStencilBufferEnable', {'on': 0}),
         'TrainerDisp': ('TrainerDispAll', {})}       # one trainer's place (`trg`), taken for them all: a reading
 VOICE = 'Sound3DPlayVoice'
 SOUND = 'Sound3DPostEvent', 'SoundPostEvent'            # kept as times only; the rest of the sound commands are the sound's set-up
