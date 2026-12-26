@@ -384,6 +384,9 @@ def _lay(key, place, table, zone_id, data, firered, field):
         blocked.append((cell, "let's go's own"))
         zone["walked"] -= {cell}
     anchors.computers(place, made.cells, made.spot_of, data[zone_id].get("furniture", ()))
+    walled = {(x, z) for z, row in enumerate(data[zone_id]["cells"]) for x, c in enumerate(row) if c == "#"} - zone["walked"] | {c for c, _ in blocked}
+    for ident in anchors.on_pieces(place, made.cells, zone["walked"], walled, {r.get("event") for r in file["rows"]}):
+        made.spot_of.pop(ident, None)
     hand_placed = final_rows(file, made.cells, made.spot_of)
     things = ["npc:%d" % n["local_id"] for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith(anchors.THINGS + anchors.OBSTACLES)]
     lines.near_its_person(triggers, place, made, zone["walked"])

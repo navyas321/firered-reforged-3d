@@ -1269,6 +1269,28 @@ def statues(place, cells, spot_of, spots, furniture=(), shut=None):
     return out
 
 
+def on_pieces(place, cells, walked, walled, kept=()):
+    """In a room, a sign FireRed puts on a shut cell lies on the cell of the thing it belongs to: one laid on the floor goes onto the shut
+    cell beside it (`walled`: the made shut cells), the one north, else the only one there is. Out of doors (the post is the cell's own),
+    read only from the side, across a counter, a hand row's (`kept`) and a piece something else holds: as they are. Moves `cells`;
+    -> the events moved."""
+    width = len(place["tiles"][0]) if place.get("tiles") else 0
+    out = []
+    for s in place.get("signs", []):
+        ident, (x, y) = "sign:%d,%d" % tuple(s["at"]), s["at"]
+        here, i = cells.get(ident), y * width + x
+        if here is None or ident in kept or not width or not place.get("indoor") or s.get("facing", "north") != "north":
+            continue
+        if not (place["cells"][i] >> 10) & 3 or place["behaviors"][i] == COUNTER:
+            continue
+        taken = {tuple(c) for c in cells.values()}
+        beside = [c for c in ((here[0] + dx, here[1] + dz) for dx, dz in ((0, -1), (0, 1), (-1, 0), (1, 0))) if c in walled and c not in taken]
+        if tuple(here) in walked and beside and ((here[0], here[1] - 1) == beside[0] or len(beside) == 1 and "facing" not in s):
+            cells[ident] = beside[0]
+            out.append(ident)
+    return out
+
+
 def computers(place, cells, spot_of, furniture):
     """A computer one reads with no piece of the room at it or beside it is read before the nearest computer the zone draws (`bm_pc`), a free
     cell. Moves `cells`; -> the events moved."""
