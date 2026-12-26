@@ -2363,7 +2363,7 @@ pub(super) fn camera(
             .map(|i| battle_waiting::Battler { at: (layout.person(i) - STAGE).to_array(), yaw: turned(i == 0), height: trainer_height(heads.0[i]), own: i == 0, trainer: true }));
         let safe = battle_waiting::Safe { aspect: win_w / win_h.max(1.), bottom: safe_bottom(), cards: card_columns_for(win_w, win_h).columns };
         (state.wait_clips, state.wait_ok) = match state.outdoor.as_ref() {
-            Some(o) => battle_waiting::fitted_by(&stages.waiting, &battlers, safe, &[], &|clip, keep| o.clip(frame, clip, keep, &[])),
+            Some(o) => battle_waiting::fitted_by(&stages.waiting, &battlers, safe, &[], &|clip, keep| o.clip(frame, clip, keep, &[], None)),
             None => battle_waiting::fitted(&stages.waiting, &battlers, safe, &state.wait_walls),
         };
     }
@@ -2452,11 +2452,14 @@ pub(super) fn camera(
     let own = (!barred && director.player.battle_camera).then(|| {
         let by = |b: usize, height: f32| battle_waiting::Battler { at: (layout.battler(b) - STAGE).to_array(), yaw: if b % 2 == 0 { std::f32::consts::PI } else { 0. }, height, own: b % 2 == 0, trainer: false };
         // One of Let's Go's clips about Pokemon `b`, at its frame `n`: out of doors only where the whole of it sees him.
-        let held = |track: &battle_waiting::Clip, b: usize, n: f32| {
+        let held = |track: &battle_waiting::Clip, b: usize, n: f32, until: usize| {
             let one = by(b, heights.get(b).copied().unwrap_or(1.));
             let mut played = battle_waiting::carry(track, &one);
             if let Some(o) = outdoor {
-                let (as_here, may) = o.clip(row, &played, &[one], &[]);
+                // (that side's trainer, where the side has one in the picture: RED, or the foe's person of a trainer's battle)
+                let person = director.player.person_of(b);
+                let with = (b % 2 == 0 || screen.trainer_graphics.is_some()).then(|| (battle_waiting::Battler { at: (layout.person(person) - STAGE).to_array(), yaw: 0., height: trainer_height(heads.0[person]), own: b % 2 == 0, trainer: true }, until));
+                let (as_here, may) = o.clip(row, &played, &[one], &[], with);
                 if !may {
                     return None;
                 }
@@ -2464,19 +2467,19 @@ pub(super) fn camera(
             }
             Some(battle_waiting::at(&played, n))
         };
-        let shown = |name: &str, b: usize, frame: &dyn Fn(&battle_waiting::Clip) -> f32| {
+        let shown = |name: &str, b: usize, frame: &dyn Fn(&battle_waiting::Clip) -> f32, until: &dyn Fn(&battle_waiting::Clip) -> usize| {
             let track = stages.views.iter().find(|c| c.name == name)?;
             let n = frame(track);
-            (n < track.position.len() as f32).then(|| held(track, b, n)).flatten()
+            (n < track.position.len() as f32).then(|| held(track, b, n, until(track))).flatten()
         };
         if let Some((b, track, n)) = director.player.light_view() {
-            return held(track, b, n);
+            return held(track, b, n, track.position.len());
         }
         if let Some((b, t, release, opens)) = director.player.coming_out() {
-            return shown(battle_waiting::send_out_name(b, heights.get(b).copied().unwrap_or(1.)), b, &|c| battle_waiting::send_out_frame(c, t, release, opens));
+            return shown(battle_waiting::send_out_name(b, heights.get(b).copied().unwrap_or(1.)), b, &|c| battle_waiting::send_out_frame(c, t, release, opens), &|c| if c.appear > 0. { c.appear as usize } else { c.position.len() });
         }
         let arrives = screen.battle.is_wild && director.player.boxes[1].as_ref().is_some_and(|m| battle_waiting::legend(&m.species));
-        arrives.then(|| shown("legend", 1, &|c| (time.elapsed_secs() - state.started) * c.fps)).flatten()
+        arrives.then(|| shown("legend", 1, &|c| (time.elapsed_secs() - state.started) * c.fps, &|_| 0)).flatten()
             .map(|p| battle_waiting::holds_head(p, (layout.battler(1) - STAGE).to_array(), heights.get(1).copied().unwrap_or(1.)))
     }).flatten();
     let light = director.player.light_view().is_some();
@@ -2507,6 +2510,8 @@ pub(super) fn camera(
         let aimed = director.player.look.as_ref().filter(|l| l.side == side && !l.at_self && l.target != side && l.target < layout.count()).map(|l| l.target);
         state.side_target = aimed.unwrap_or(side ^ 1);
     }
+    // (those an ease must keep: the Pokemon that are out, where they stand)
+    let out: Vec<(Vec3, f32)> = (0..layout.count()).filter(|b| !director.player.gone[*b]).map(|b| (real.battler(b), heights[b])).collect();
     state.side = side.min(layout.count() - 1);
     let (side, target) = (state.side, state.side_target.min(layout.count() - 1));
     let rate = 1. - (-time.delta_secs() * 7.).exp();
@@ -2529,8 +2534,12 @@ pub(super) fn camera(
             Some(o) => o.view(frame, (side_eye, side_look), FOV_Y_DEGREES, &[(real.battler(side), heights[side]), (real.battler(target), heights[target])], &[], &[]).unwrap_or(main),
             None => (side_eye, side_look),
         };
-        eye = eye.lerp(side_eye, state.side_k);
-        look = look.lerp(side_look, state.side_k);
+        let (from, k) = ((eye, look), state.side_k);
+        let blend = |k: f32| (from.0.lerp(side_eye, k), from.1.lerp(side_look, k));
+        (eye, look) = match state.outdoor.as_mut() {
+            Some(o) => o.eased(frame, k, &out, &blend),
+            None => blend(k),
+        };
     }
     // BC-9 to BC-16: the path of the look playing, one continuous move picked by the kind of move, no cuts: a Contact move runs in with its
     // user, a Travel shot is followed, a Target move leans in, a Self move turns slowly round its user, a Field move rises and draws
@@ -2597,7 +2606,12 @@ pub(super) fn camera(
         if let (true, Some((pe, pl))) = (state.path.move_k > 0.001, state.path.last) {
             let m = state.path.move_k;
             let k = m * m * m * (m * (m * 6. - 15.) + 10.);
-            (eye, look) = swung_v(eye, look, pe, pl, k, layout.aim());
+            let from = (eye, look);
+            let blend = |k: f32| swung_v(from.0, from.1, pe, pl, k, layout.aim());
+            (eye, look) = match state.outdoor.as_mut() {
+                Some(o) => o.eased(frame, k, &out, &blend),
+                None => blend(k),
+            };
         }
     }
     // THE HIDDEN TARGET RULE: a move on the other side is seen past its user. The camera's paths are still in pictures and with a small
@@ -2625,7 +2639,12 @@ pub(super) fn camera(
         let step = time.delta_secs() / 0.5;
         state.clear_k = (state.clear_k + if want { step } else { -step }).clamp(0., 1.);
         if let (true, Some((e, l))) = (state.clear_k > 0., state.clear.1) {
-            (eye, look) = swung_v(eye, look, e, l, smoothstep_k(state.clear_k), layout.aim());
+            let (from, k) = ((eye, look), state.clear_k);
+            let blend = |k: f32| swung_v(from.0, from.1, e, l, smoothstep_k(k), layout.aim());
+            (eye, look) = match state.outdoor.as_mut() {
+                Some(o) => o.eased(frame, k, &out, &blend),
+                None => blend(k),
+            };
         }
     }
     // MO-20, MO-28 (step O2): a big move's three shots (close and low on the user, wide, the target) or a moment's one, blended by the
@@ -2676,8 +2695,12 @@ pub(super) fn camera(
         // The last shot is blended in by how far the camera has eased to it; once the shots are over it eases back to the battle's own view.
         if big.0 > 0.001 {
             let k = big.0 * big.0 * (3. - 2. * big.0);
-            eye = eye.lerp(big.1, k);
-            look = look.lerp(big.2, k);
+            let (from, to) = ((eye, look), (big.1, big.2));
+            let blend = |k: f32| (from.0.lerp(to.0, k), from.1.lerp(to.1, k));
+            (eye, look) = match state.outdoor.as_mut() {
+                Some(o) => o.eased(frame, k, &out, &blend),
+                None => blend(k),
+            };
         }
     }
     if let Some(super::battle_director::View::Front(b)) = director.player.view {
@@ -2786,7 +2809,7 @@ pub(super) fn sync(
             .map(|m| zone_solid.as_ref().map_or_else(Default::default, |z| tall_cells(m, &z.beside)));
         let mut sight = None;
         state.world = world_frame(&p, &s, &scenery, &screen, &field, zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path()), &catalog, &mut sight);
-        state.outdoor = sight.zip(state.world).map(|((sight, cleared, tall, watching), frame)| Outdoor { tall, watching, sight, floor: frame.origin.y, seen: HashMap::new(), cleared });
+        state.outdoor = sight.zip(state.world).map(|((sight, cleared, tall, watching), frame)| Outdoor { tall, watching, eases: HashMap::new(), sight, floor: frame.origin.y, seen: HashMap::new(), cleared });
         let surface = state.world.and(sea_level());
         if let Some(sea) = sea.as_mut() {
             let map = s.world.maps.iter().find(|m| m.id == s.game.map);
@@ -3142,6 +3165,8 @@ struct Outdoor {
     /// The tallest each side may put out, and those of the map who stand by (step 5).
     tall: [f32; 2],
     watching: Vec<Vec3>,
+    /// The eases asked already, and whether each plays.
+    eases: HashMap<[i32; 18], bool>,
     sight: Sight,
     floor: f32,
     seen: HashMap<[i32; 8], Option<(Vec3, Vec3)>>,
@@ -3172,9 +3197,33 @@ impl Outdoor {
         found
     }
 
+    /// The view `k` of the way through an ease (`blend`, in the stage's own frame). It plays only if every step of it passes the
+    /// one test for each of `shown`; else the camera cuts at its middle.
+    fn eased(&mut self, frame: Frame, k: f32, shown: &[(Vec3, f32)], blend: &dyn Fn(f32) -> (Vec3, Vec3)) -> (Vec3, Vec3) {
+        if k <= 0. || k >= 1. {
+            return blend(k);
+        }
+        let near = |v: f32| (v * 10.).round() as i32;
+        let [a, b, c] = [blend(0.), blend(0.5), blend(1.)];
+        let points = [a.0, a.1, b.0, b.1, c.0, c.1];
+        let key: [i32; 18] = std::array::from_fn(|i| near(points[i / 3][i % 3]));
+        let passes = match self.eases.get(&key) {
+            Some(known) => *known,
+            None => {
+                let shown: Vec<Stand> = shown.iter().map(|(feet, height)| Stand { feet: *feet, height: *height, radius: half_width(*height) }).collect();
+                let bodies: Vec<Stand> = shown.iter().copied().chain(self.watching.iter().map(|&feet| onlooker(feet))).collect();
+                let frames: Vec<Sighted> = (0..=8).map(|i| blend(i as f32 / 8.)).map(|(eye, look)| Sighted { eye: frame.from_stage(eye), look: frame.from_stage(look), lens: FOV_Y_DEGREES }).collect();
+                let passes = self.sight.shot(&frames, &shown, &bodies, self.floor);
+                self.eases.insert(key, passes);
+                passes
+            }
+        };
+        blend(if passes { k } else if k < 0.5 { 0. } else { 1. })
+    }
+
     /// Let's Go's `clip` as this place plays it, and whether it may: its whole slide clear to each it must keep. A clip by one
     /// Pokemon or person is carried to that one's place unscaled; an arena clip is drawn in with a squeezed row, as the places are.
-    fn clip(&self, frame: Frame, clip: &battle_waiting::Clip, keep: &[battle_waiting::Battler], points: &[Vec3]) -> (battle_waiting::Clip, bool) {
+    fn clip(&self, frame: Frame, clip: &battle_waiting::Clip, keep: &[battle_waiting::Battler], points: &[Vec3], with: Option<(battle_waiting::Battler, usize)>) -> (battle_waiting::Clip, bool) {
         let mut played = clip.clone();
         if let (false, [one]) = (clip.subject == 0, keep) {
             for p in &mut played.position {
@@ -3187,11 +3236,17 @@ impl Outdoor {
             let eye = STAGE + Vec3::from(pose.eye);
             Sighted { eye: frame.from_stage(eye), look: frame.from_stage(eye + Vec3::from(pose.forward)), lens: pose.fov.to_degrees() }
         }).collect();
-        let bodies: Vec<Stand> = shown.iter().copied().chain(self.watching.iter().map(|&feet| onlooker(feet))).collect();
+        // (the clip's trainer is of its cast for the frames given: the thrower until the ball opens)
+        let trainer = with.map(|(b, until)| (Stand { feet: frame.from_stage(STAGE + Vec3::from(b.at)), height: b.height, radius: PERSON_RADIUS }, until.min(frames.len())));
+        let bodies: Vec<Stand> = shown.iter().copied().chain(trainer.map(|t| t.0)).chain(self.watching.iter().map(|&feet| onlooker(feet))).collect();
         // (a refused clip is first turned about those it keeps, smallest turn first; only then does the next clip take its place)
         let at: Vec<Vec3> = shown.iter().map(|s| s.feet).chain(points.iter().copied()).collect();
         let middle = at.iter().sum::<Vec3>() / at.len().max(1) as f32;
-        let Some((_, degrees)) = self.sight.choose_with(std::slice::from_ref(&frames), middle, &shown, points, &bodies, self.floor) else { return (played, false) };
+        let passes = |degrees: f32| {
+            let turned = super::battle_sight::turned(&frames, middle, degrees);
+            self.sight.shot_with(&turned, &shown, points, &bodies, self.floor) && trainer.is_none_or(|(one, until)| self.sight.shot_with(&turned[..until], &[one], &[], &bodies, self.floor))
+        };
+        let Some(degrees) = super::battle_sight::turns().find(|d| passes(*d)) else { return (played, false) };
         if degrees != 0. {
             let (turn, about) = (Quat::from_rotation_y(degrees.to_radians()), frame.to_stage(middle) - STAGE);
             for p in &mut played.position {
@@ -4918,7 +4973,7 @@ mod tests {
         use super::{home_on_field, Frame, Outdoor, Sight, Stand, STAGE};
         let at = |x: f32, y: f32, z: f32| [STAGE.x + x, STAGE.y + y, STAGE.z + z];
         let wall = [[at(-0.8, 0., 3.), at(0.8, 0., 3.), at(0.8, 3., 3.)], [at(-0.8, 0., 3.), at(0.8, 3., 3.), at(-0.8, 3., 3.)]];
-        let mut o = Outdoor { tall: [0.7; 2], watching: Vec::new(), sight: Sight::new(wall, STAGE), floor: STAGE.y, seen: Default::default(), cleared: Vec::new() };
+        let mut o = Outdoor { tall: [0.7; 2], watching: Vec::new(), eases: Default::default(), sight: Sight::new(wall, STAGE), floor: STAGE.y, seen: Default::default(), cleared: Vec::new() };
         let home = (STAGE + Vec3::new(0., 1.5, 7.), STAGE + Vec3::new(0., 0.8, 0.));
         let shown = [(STAGE + Vec3::new(-0.5, 0., 0.), 1.), (STAGE + Vec3::new(0.5, 0., 0.), 1.)];
         let stands: Vec<Stand> = shown.iter().map(|(feet, height)| Stand { feet: *feet, height: *height, radius: 0.2 }).collect();
@@ -4936,7 +4991,7 @@ mod tests {
         let mut app = App::new();
         let under: Vec<Vec3> = (0..4).map(|i| STAGE + Vec3::X * i as f32).collect();
         let mut state = StageState::default();
-        state.outdoor = Some(Outdoor { tall: [0.7; 2], watching: Vec::new(), sight: Sight::default(), floor: STAGE.y, seen: Default::default(), cleared: under.clone() });
+        state.outdoor = Some(Outdoor { tall: [0.7; 2], watching: Vec::new(), eases: Default::default(), sight: Sight::default(), floor: STAGE.y, seen: Default::default(), cleared: under.clone() });
         app.insert_resource(state);
         let mut spawn = |at: Vec3| app.world_mut().spawn((super::super::zone_scene::ZonePiece(0), Transform::from_translation(at), Visibility::Inherited)).id();
         let pieces: Vec<_> = under.iter().copied().chain([STAGE + Vec3::Z * 3.]).map(&mut spawn).collect();
@@ -4949,6 +5004,36 @@ mod tests {
         assert_eq!(shown(&app), [true; 5]);
     }
 
+    /// An ease between two good views plays only if its steps pass; with a fir in its way the camera cuts instead.
+    #[test]
+    fn an_ease_plays_only_if_its_frames_pass_else_a_cut() {
+        use super::{Frame, Outdoor, Sight, STAGE};
+        let at = |x: f32, y: f32, z: f32| [STAGE.x + x, STAGE.y + y, STAGE.z + z];
+        let wall = [[at(-0.3, 0., 2.), at(0.3, 0., 2.), at(0.3, 4., 2.)], [at(-0.3, 0., 2.), at(0.3, 4., 2.), at(-0.3, 4., 2.)]];
+        let made = |faces: Vec<[[f32; 3]; 3]>| Outdoor { tall: [0.7; 2], watching: Vec::new(), eases: Default::default(), sight: Sight::new(faces, STAGE), floor: STAGE.y, seen: Default::default(), cleared: Vec::new() };
+        let (from, to) = (STAGE + Vec3::new(-6., 1., 7.), STAGE + Vec3::new(6., 1., 7.));
+        let blend = |k: f32| (from.lerp(to, k), STAGE + Vec3::Y * 0.5);
+        let shown = [(STAGE, 1.)];
+        assert_eq!(made(Vec::new()).eased(Frame::STAGE, 0.4, &shown, &blend), blend(0.4), "nothing in the way: it eases");
+        let mut o = made(wall.to_vec());
+        assert_eq!(o.eased(Frame::STAGE, 0.4, &shown, &blend), blend(0.), "not yet half way: the view it leaves");
+        assert_eq!(o.eased(Frame::STAGE, 0.6, &shown, &blend), blend(1.), "past half way: the view it goes to");
+    }
+
+    /// The thrower is of a send-out clip's cast until the ball opens: a clip that has him behind its eye is not played.
+    #[test]
+    fn a_send_out_clip_holds_the_thrower_until_the_ball_opens() {
+        use super::{Frame, Outdoor, Sight, STAGE};
+        use firered_native_prototype::battle_waiting::{Battler, Clip, Lens};
+        let o = Outdoor { tall: [0.7; 2], watching: Vec::new(), eases: Default::default(), sight: Sight::new(Vec::new(), STAGE), floor: STAGE.y, seen: Default::default(), cleared: Vec::new() };
+        let clip = Clip { name: "w".into(), fps: 30., fov: Lens::One(0.7), position: vec![[0., 1., 4.]], rotation: vec![[0., 0., 0., 1.]], ..Clip::default() };
+        let one = Battler { at: [0., 0., 0.], yaw: 0., height: 1., own: true, trainer: false };
+        let behind = Battler { at: [0., 0., 12.], yaw: 0., height: 1.6, own: true, trainer: true };
+        assert!(o.clip(Frame::STAGE, &clip, &[one], &[], None).1, "the Pokemon alone is held");
+        assert!(!o.clip(Frame::STAGE, &clip, &[one], &[], Some((behind, 1))).1, "the thrower is out of the picture");
+        assert!(o.clip(Frame::STAGE, &clip, &[one], &[], Some((behind, 0))).1, "once the ball is open he is not asked for");
+    }
+
     /// A waiting or send-out clip behind something is turned about the one it keeps before another takes its place.
     #[test]
     fn a_refused_waiting_clip_is_turned_before_it_is_given_up() {
@@ -4956,10 +5041,10 @@ mod tests {
         use firered_native_prototype::battle_waiting::{Battler, Clip, Lens};
         let at = |x: f32, y: f32, z: f32| [STAGE.x + x, STAGE.y + y, STAGE.z + z];
         let wall = [[at(-0.3, 0., 2.), at(0.3, 0., 2.), at(0.3, 4., 2.)], [at(-0.3, 0., 2.), at(0.3, 4., 2.), at(-0.3, 4., 2.)]];
-        let o = Outdoor { tall: [0.7; 2], watching: Vec::new(), sight: Sight::new(wall.to_vec(), STAGE), floor: STAGE.y, seen: Default::default(), cleared: Vec::new() };
+        let o = Outdoor { tall: [0.7; 2], watching: Vec::new(), eases: Default::default(), sight: Sight::new(wall.to_vec(), STAGE), floor: STAGE.y, seen: Default::default(), cleared: Vec::new() };
         let clip = Clip { name: "w".into(), fps: 30., fov: Lens::One(0.7), position: vec![[0., 1., 4.]], rotation: vec![[0., 0., 0., 1.]], ..Clip::default() };
         let one = Battler { at: [0., 0., 0.], yaw: 0., height: 1., own: true, trainer: false };
-        let (played, may) = o.clip(Frame::STAGE, &clip, &[one], &[]);
+        let (played, may) = o.clip(Frame::STAGE, &clip, &[one], &[], None);
         assert!(may, "some turn sees past the wall");
         assert!(played.position[0] != clip.position[0] && played.rotation[0] != clip.rotation[0], "and the clip that plays is that turn");
     }
@@ -4972,7 +5057,7 @@ mod tests {
         let side = |a: (f32, f32), b: (f32, f32)| [at(a.0, 0., a.1), at(b.0, 0., b.1), at(b.0, 4., b.1), at(a.0, 4., a.1)];
         let round = [(-0.5, 7.5), (0.5, 7.5), (0.5, 8.5), (-0.5, 8.5)];
         let fir: Vec<[[f32; 3]; 3]> = (0..4).map(|i| side(round[i], round[(i + 1) % 4])).flat_map(|q| [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]).collect();
-        let o = Outdoor { tall: [0.7; 2], watching: Vec::new(), sight: Sight::new(fir, STAGE), floor: STAGE.y, seen: Default::default(), cleared: Vec::new() };
+        let o = Outdoor { tall: [0.7; 2], watching: Vec::new(), eases: Default::default(), sight: Sight::new(fir, STAGE), floor: STAGE.y, seen: Default::default(), cleared: Vec::new() };
         let one = Stand { feet: STAGE, height: 1., radius: 0.3 };
         let asked = (STAGE + Vec3::new(0., 1.5, 4.), STAGE + Vec3::Y * 0.5);
         let wide = (STAGE + Vec3::new(9., 3., 0.), STAGE);

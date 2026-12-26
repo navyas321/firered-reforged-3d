@@ -94,6 +94,10 @@ pub fn cells_under(cast: &[Stand]) -> Vec<(i32, i32)> {
 
 /// A refused shot is turned by this many degrees at a time, to nine of them either side.
 const TURN: f32 = 8.;
+/// The turns a refused shot is tried at, in order: as it stands, then the smallest first, either way.
+pub fn turns() -> impl Iterator<Item = f32> {
+    (0..=9i32).flat_map(|k| [k, -k].into_iter().take(if k == 0 { 1 } else { 2 })).map(|k| k as f32 * TURN)
+}
 
 impl Sight {
     pub fn new(faces: impl IntoIterator<Item = [[f32; 3]; 3]>, about: Vec3) -> Self {
@@ -234,18 +238,6 @@ impl Sight {
         picture(view).all(|to| !self.crosses_off(view.eye, to, off))
     }
 
-    /// A camera's slide, one view a frame: (a) and (b) at every sixth frame and the last, (c) at the first and the last (D-1815,
-    /// step 6). (a) is measured over the ground that is really under the lens: Let's Go's low clips skim a floor as flat as the
-    /// battlers' own, so that floor is no face the lens must keep clear of; where the ground rises under a low lens the slide is
-    /// not played.
-    pub fn sweep(&self, frames: &[View], shown: &[Stand], points: &[Vec3], floor: f32) -> bool {
-        let last = frames.len().saturating_sub(1);
-        let off = self.blocks_on(&cells_under(shown));
-        frames.iter().enumerate().filter(|(i, _)| i % 6 == 0 || *i == last).all(|(i, v)| {
-            self.lens_stands(v.eye, floor, &off) && self.sees_past(v.eye, shown, points, &[], &off) && (i != 0 && i != last || self.picture_free_over(*v, floor, &off))
-        })
-    }
-
     /// Whether a shot may be shown: at every frame of the eye as drawn, each of `cast` is in the picture (foot, middle and head);
     /// the eye has room, ground under it and no face between it and the last frame's eye; its lines to each of `cast` pass every
     /// face and every other of `bodies`; and nothing stands close in the picture.
@@ -276,9 +268,7 @@ impl Sight {
     /// `choose`, with `points` as `shot_with` takes them.
     pub fn choose_with(&self, clips: &[Vec<View>], middle: Vec3, cast: &[Stand], points: &[Vec3], bodies: &[Stand], floor: f32) -> Option<(usize, f32)> {
         clips.iter().enumerate().find_map(|(i, clip)| {
-            (0..=9i32)
-                .flat_map(|k| [k, -k].into_iter().take(if k == 0 { 1 } else { 2 }))
-                .map(|k| k as f32 * TURN)
+            turns()
                 .find(|degrees| self.shot_with(&turned(clip, middle, *degrees), cast, points, bodies, floor))
                 .map(|degrees| (i, degrees))
         })
@@ -419,6 +409,10 @@ mod tests {
     const VIEW: View = View { eye: EYE, look: Vec3::new(0., 0.45, -1.), lens: 42. };
     fn mon(z: f32, height: f32) -> Stand {
         Stand { feet: Vec3::new(0., 0., z), height, radius: 0.4 }
+    }
+    /// The two things a slide is asked at every frame, as `shot_with` asks them: the lens has room and ground, and sees each.
+    fn slides(sight: &Sight, frames: &[View], shown: &[Stand]) -> bool {
+        frames.iter().all(|v| sight.lens_stands(v.eye, 0., &[]) && sight.sees_past(v.eye, shown, &[], &[], &[]))
     }
     /// Whether the home view over these faces is clear.
     fn sees(faces: Vec<[[f32; 3]; 3]>, shown: &[Stand]) -> bool {
@@ -601,10 +595,10 @@ mod tests {
         let f101 = slide(Vec3::new(7.97, 0.39, 2.39), Vec3::new(7.97, 0.39, -1.63), -95., 4.0, (22., 40.), 300);
         let both = [mon(1.6, 0.4), mon(-2.2, 0.7)];
         let open = Sight::default();
-        assert!(open.sweep(&default, &both, &[], 0.) && open.sweep(&f102, &both, &[], 0.), "open ground");
+        assert!(slides(&open, &default, &both) && slides(&open, &f102, &both), "open ground");
         let wall = Sight::new(block(Vec3::new(6., 0., -6.), Vec3::new(6.1, 3., 10.)), Vec3::ZERO);
-        assert!(wall.sweep(&default, &both, &[], 0.) && wall.sweep(&f102, &both, &[], 0.), "the wall stands beside these two");
-        assert!(!wall.sweep(&f101, &both, &[], 0.), "behind the wall");
+        assert!(slides(&wall, &default, &both) && slides(&wall, &f102, &both), "the wall stands beside these two");
+        assert!(!slides(&wall, &f101, &both), "behind the wall");
     }
 
     /// Step 6: the films' low clip (its eye 0.39 m over the ground) plays on flat ground and not where the ground rises 0.3 m under it.
@@ -616,10 +610,10 @@ mod tests {
         }).collect();
         let both = [mon(1.6, 0.4), mon(-2.2, 0.7)];
         let flat = block(Vec3::new(-10., -0.2, -10.), Vec3::new(12., 0., 12.));
-        assert!(Sight::new(flat.clone(), Vec3::ZERO).sweep(&eyes, &both, &[], 0.), "flat ground");
+        assert!(slides(&Sight::new(flat.clone(), Vec3::ZERO), &eyes, &both), "flat ground");
         let mut risen = flat;
         risen.extend(block(Vec3::new(7.5, 0., -1.), Vec3::new(8.5, 0.3, 0.)));
-        assert!(!Sight::new(risen, Vec3::ZERO).sweep(&eyes, &both, &[], 0.), "a 0.3 m rise under its path");
+        assert!(!slides(&Sight::new(risen, Vec3::ZERO), &eyes, &both), "a 0.3 m rise under its path");
     }
 
     /// Step 6: the game's own arc ends where a wall crosses it.
