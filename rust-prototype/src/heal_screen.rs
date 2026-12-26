@@ -40,9 +40,24 @@ const SCREEN_HALF: f32 = 2.09;
 const SCREEN_FOOT: f32 = 0.67;
 const SCREEN_HEAD: f32 = 2.9;
 
-/// The camera while the machine works.
-fn heal_view(_origin: Vec3, _balls: &[[f32; 3]], _aspect: f32) -> Option<Closeup> {
-    None
+/// Let's Go's eye while the machine works (its own frames of the heal): over the nurse's head, this far above the floor and from the
+/// screen, looking down this much at the screen's middle. From there the six places lie at the picture's lower edge and whoever stands
+/// behind the counter is under it: nobody is hidden.
+const EYE_UP: f32 = 3.15;
+const EYE_BACK: f32 = 3.4;
+const EYE_DOWN_DEGREES: f32 = 24.;
+
+/// The camera while the machine works: straight before the screen from the player's side. The screen's side is told by where the
+/// places lie from the piece's origin, so a turned machine is followed; a picture narrower than 16:9 stands further back. None with
+/// no place to tell the side by.
+fn heal_view(origin: Vec3, balls: &[[f32; 3]], aspect: f32) -> Option<Closeup> {
+    let middle = balls.iter().map(|b| Vec3::from(*b)).sum::<Vec3>() / balls.len().max(1) as f32;
+    let back = Vec3::new(origin.x - middle.x, 0., origin.z - middle.z).try_normalize()?;
+    let down = EYE_DOWN_DEGREES.to_radians();
+    let target = Vec3::new(origin.x, origin.y + EYE_UP - EYE_BACK * down.tan(), origin.z);
+    let look = back * down.cos() - Vec3::Y * down.sin();
+    let far = EYE_BACK / down.cos() * (16. / 9. / aspect.max(0.1)).max(1.);
+    Some(Closeup { eye: target - look * far, target })
 }
 
 /// A ball is put down over this many frames (it grows from nothing to its size).
@@ -121,6 +136,8 @@ struct Show {
     /// The way she faces while the machine works.
     face: Cell,
     machine: Machine,
+    /// The machine's piece's origin and its places: the view while it works is told by them.
+    stood: (Vec3, Vec<[f32; 3]>),
     top: f32,
     spots: Vec<[f32; 2]>,
     balls: Vec<Ball>,
@@ -183,6 +200,7 @@ pub(super) fn update(
     mut lights: Query<&mut PointLight, With<HealPart>>,
     mut people: Query<(&models::Character, &mut Transform), Without<HealPart>>,
     (server, mut screens): (Res<AssetServer>, Query<(&ZoneHeal, Option<&mut SceneAnimRoot>)>),
+    (mut view, windows): (ResMut<exhibit::View>, Query<&Window, With<bevy::window::PrimaryWindow>>),
 ) {
     let heal = &mut *heal;
     let map = s.world.map(&s.game.map);
@@ -276,7 +294,7 @@ pub(super) fn update(
                     ))
                     .id();
                 let [nx, nz] = [nurse.at.0 as f32, nurse.at.1 as f32];
-                heal.scene = Some(Show { timeline, map: s.game.map.clone(), nurse: nurse.local_id, face: heal_scene::facing_toward([nx, nz], [cx, cz]), machine, cards, top, spots, balls, pad, pad_material, light });
+                heal.scene = Some(Show { timeline, map: s.game.map.clone(), nurse: nurse.local_id, face: heal_scene::facing_toward([nx, nz], [cx, cz]), machine, stood: (Vec3::from(said.at), said.balls.clone()), cards, top, spots, balls, pad, pad_material, light });
             }
         }
     }
@@ -351,6 +369,13 @@ pub(super) fn update(
         if let Ok(mut l) = lights.get_mut(sc.light) {
             l.intensity = 260_000. * (pulse * 0.6 + lit * 0.5).min(1.);
         }
+    }
+    // From the first ball to the balls' leaving the view is Let's Go's, not the speaker's.
+    let aspect = windows.single().map_or(16. / 9., |w| w.width() / w.height().max(1.));
+    let watched = heal.scene.as_ref().zip(frame).filter(|(sc, f)| *f < sc.timeline.balls_go());
+    let framed = watched.and_then(|(sc, _)| heal_view(sc.stood.0, &sc.stood.1, aspect));
+    if view.framed != framed {
+        view.framed = framed;
     }
     // The nurse's bow (Movement_Bow) is her model's own Bow clip, played where her script's movement makes her bow (models.rs: the
     // action 0x5b, for anyone); here it is only counted, for the run that checks the scene.
@@ -460,10 +485,16 @@ mod tests {
             seen.extend(balls.iter().map(|b| Vec3::from(*b)));
             for point in seen {
                 let at = exhibit::ndc(view.eye, view.target, point, aspect).expect("in front of the eye");
-                assert!(at.x.abs() <= 1. && at.y <= 1. && at.y >= -1. + 2. * exhibit::text_top(), "{point} at {at} (turn {turn})");
+                assert!(at.x.abs() <= 1. && at.y.abs() <= 1., "{point} at {at} (turn {turn})");
             }
             let edge = exhibit::ndc(view.eye, view.target, origin + turned * Vec3::new(SCREEN_HALF, 1.8, 0.), aspect).unwrap();
             assert!(edge.x.abs() > 0.5, "the screen fills the picture: its edge at {edge}");
+            let y_of = |p: Vec3| exhibit::ndc(view.eye, view.target, p, aspect).map(|at| at.y);
+            let lowest = balls.iter().filter_map(|b| y_of(Vec3::from(*b))).fold(1., f32::min);
+            assert!(lowest < -0.7, "the six places are at the lower edge: {lowest}");
+            // The made Centers' nurse stands on cell (9, 5), her machine's piece at (9, 2.96); a head 1.7 up is under the picture.
+            let head = origin + turned * Vec3::new(0., 1.7, 5. - 2.96);
+            assert!(y_of(head).is_none_or(|y| y < -1.), "she is under the picture, not hidden: {:?}", y_of(head));
         }
     }
 
