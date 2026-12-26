@@ -23,8 +23,8 @@ pub struct Placed {
 /// The effects `zones/<zone>.json` places, the zone lying `offset` cells from the one that is drawn. One that carries a condition mark
 /// is left out: what sets it is not read.
 pub fn placed(folder: &Path, zone: &str, offset: Cell) -> Vec<Placed> {
-    let Ok(text) = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))) else { return Vec::new() };
-    let Ok(zone) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
+    // (parsed once and kept: the ahead work has read it, so the frame of a crossing does not)
+    let Ok(zone) = crate::world_zone::kept_json(&folder.join("zones").join(format!("{zone}.json"))) else { return Vec::new() };
     let three = |v: &Value| serde_json::from_value::<[f32; 3]>(v.clone()).ok();
     zone["effects"]
         .as_array()
@@ -104,6 +104,21 @@ pub fn sprites(made: &Made, secs: f32, place: &Placed) -> Vec<Sprite> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The crossing's frame reads no zone file the ahead work has read: a file unchanged by its length and time is taken from what is kept.
+    #[test]
+    fn a_zone_file_read_once_is_not_read_again_while_it_stays() {
+        let dir = crate::TestPath::new(format!("effects-kept-{}", crate::test_run_id()));
+        std::fs::create_dir_all(dir.join("zones")).unwrap();
+        let file = dir.join("zones").join("a.json");
+        let says = |name: &str| format!(r#"{{"effects":[{{"name":"{name}","at":[0,0,0]}}]}}"#);
+        std::fs::write(&file, says("aa")).unwrap();
+        let when = std::fs::metadata(&file).unwrap().modified().unwrap();
+        assert_eq!(placed(&dir, "a", Cell::default())[0].name, "aa");
+        std::fs::write(&file, says("bb")).unwrap();
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(when).unwrap();
+        assert_eq!(placed(&dir, "a", Cell::default())[0].name, "aa");
+    }
 
     fn folder(zone: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("world-effects-{}-{zone}", std::process::id()));

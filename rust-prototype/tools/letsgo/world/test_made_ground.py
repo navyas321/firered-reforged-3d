@@ -240,6 +240,14 @@ def test_a_slope_s_picture_runs_along_the_side_it_looks_to():
     assert us == [0.0, 0.0, 0.5, 0.5]
 
 
+def test_a_level_corner_piece_with_three_corners_in_line_still_looks_up():
+    """Ruin Valley's notch (BUG-5e1a7b8c): the top beside a corner is a level quad whose first three corners lie in one line. The normal of
+    those three was nothing, the piece writer took the corner for a wall and gave it one pale texel of the wall picture."""
+    quad = [(1.5, 1.0, 0.75), (1.5, 1.0, 1.0), (1.5, 1.0, 0.5), (1.0, 1.0, 0.5)]
+    mesh = made_ground.model_of({'wall': [quad]}, {'wall': (0, None, 1.0)}, dict(textures=[], materials=[]))['meshes'][0]
+    assert [struct.unpack_from('<3f', mesh['data'], n * 32 + 12) for n in range(4)] == [(0.0, 1.0, 0.0)] * 4
+
+
 def test_a_pier_that_runs_into_a_house_front_is_planked_to_it():
     """One Island: the harbour house's front, below a south door, lay as a strip of lawn with bushes across the pier."""
     zone = dict(zone='z', kind='town', cells=['~...~', '~###~'], walls=['     ', ' hhh '], heights=[[31] * 5, [31] * 5], floor=['gkkkg', 'ggggg'],

@@ -86,6 +86,24 @@ pub(super) struct Stood(pub String);
 #[derive(Component)]
 pub(super) struct ZoneLater(Handle<Scene>, bool);
 
+type Clips = std::collections::HashMap<std::path::PathBuf, (std::time::SystemTime, u64, Option<std::sync::Arc<super::scene_anim::SceneAnimData>>)>;
+
+/// The zone's own moving materials, read once and kept while the file stays as it is.
+fn clip_of(folder: &std::path::Path, zone: &str) -> Option<std::sync::Arc<super::scene_anim::SceneAnimData>> {
+    static KEPT: std::sync::LazyLock<std::sync::Mutex<Clips>> = std::sync::LazyLock::new(Default::default);
+    let path = folder.join("models").join(format!("{zone}.anim.json"));
+    let now = std::fs::metadata(&path).and_then(|m| Ok((m.modified()?, m.len()))).ok()?;
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((when, long, clip)) = kept.get(&path) && (*when, *long) == now {
+        return clip.clone();
+    }
+    let clip = std::fs::read_to_string(&path).ok().and_then(|text| {
+        super::scene_anim::parse(&text).map_err(|e| error!("zone {zone}: its animation: {e}")).ok().map(std::sync::Arc::new)
+    });
+    kept.insert(path, (now.0, now.1, clip.clone()));
+    clip
+}
+
 /// The pieces one frame gives their scenes; a zone's own model is the only thing in its frame.
 const ROOTS_A_FRAME: usize = 8;
 
@@ -266,9 +284,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     placed.iter_mut().filter(|p| p.file == model).for_each(|p| p.file = shaped.clone());
                     model = shaped;
                 }
-                let clip = std::fs::read_to_string(folder.join("models").join(format!("{zone}.anim.json"))).ok().and_then(|text| {
-                    super::scene_anim::parse(&text).map_err(|e| error!("zone {zone}: its animation: {e}")).ok().map(std::sync::Arc::new)
-                });
+                let clip = clip_of(folder, &zone);
                 let doors = leaves(folder, &zone, offset).unwrap_or_else(|e| {
                     error!("zone {zone}: its doors' leaves: {e}");
                     Vec::new()
@@ -300,7 +316,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     .then(|| firered_native_prototype::world_zone::ship(folder, &zone, offset)).flatten().map(|s| s.file);
                 reads += from.elapsed();
                 for p in placed {
-                    let key = piece_key(&zone, &p, offset);
+                    let key = stood_key(&zone, &p, offset);
                     let gate = barred.iter().chain(&gates).find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01);
                     let door = doors.iter().find(|(stand, _)| *stand == p.at);
                     let thing = taken.iter().find(|(stand, _)| p.file != model && Vec3::from(*stand).distance(Vec3::from(p.at)) < 0.01)
@@ -798,7 +814,7 @@ pub(super) struct MadeAhead;
 const AHEAD_TAG: u64 = u64::MAX;
 
 /// Which of a zone's drawn things this is, wherever the zone lies from the player's place (`Stood`).
-fn piece_key(zone: &str, p: &firered_native_prototype::world_zone::Placed, offset: Cell) -> String {
+pub(super) fn stood_key(zone: &str, p: &firered_native_prototype::world_zone::Placed, offset: Cell) -> String {
     format!("{zone} {} {:.3} {:.3} {:.3} {:.3} {:?}", p.file, p.at[0] - offset.0 as f32, p.at[1], p.at[2] - offset.1 as f32, p.turn, p.scale)
 }
 
@@ -850,6 +866,8 @@ pub(super) fn make_zones_ahead(mut c: Commands, ahead: Res<ZonesAhead>, scenes: 
 /// scene is ready (a door's leaf, a gate, the healing machine, a model that moves), which the crossing makes as before.
 fn can_wait(folder: &std::path::Path, zone: &str, offset: Cell, gates: &[Vec3]) -> Vec<firered_native_prototype::world_zone::Placed> {
     let model = format!("models/{zone}.glb");
+    // (read now, on the way to the border, so that the crossing finds it kept)
+    clip_of(folder, zone);
     let moves = folder.join("models").join(format!("{zone}.anim.json")).is_file();
     let mut stands: Vec<Vec3> = gates.to_vec();
     stands.extend(leaves(folder, zone, offset).unwrap_or_default().into_iter().map(|(at, _)| Vec3::from(at)));
@@ -906,7 +924,7 @@ pub(super) fn ask_zones_ahead(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>
                 }
                 let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
                 waiting.push(Waiting {
-                    key: piece_key(&zone, &p, offset),
+                    key: stood_key(&zone, &p, offset),
                     scene: server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file))),
                     far: (at.translation + off).distance_squared(player),
                     at,
@@ -1717,6 +1735,28 @@ mod tests {
         assert!(!far(&|p| p.z < -1. || p.x > size.0), "not past a side that is not named");
     }
 
+    /// BUG-5e1a7b36: a zone that meets the place has its own sea carried out past its own end, however far past the place it runs.
+    #[test]
+    fn the_sea_carried_past_a_joined_zone_reaches_beyond_that_zone_s_own_end() {
+        use crate::presentation::OuterWater;
+        let mut end = 0.0_f32;
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |pallet, world| {
+            let south = pallet.height() as i32;
+            end = south as f32;
+            pallet.joined = vec![("route21_north".into(), Cell(0, south))];
+            std::fs::write(world.join("models").join("route21_north.glb"), b"fixture").unwrap();
+            std::fs::write(world.join("models").join("route21_north.json"), r#"{"pieces": [], "sea": ["south"]}"#).unwrap();
+        });
+        end += app.world().resource::<crate::Simulation>().world.map("route21_north").height() as f32;
+        let w = app.world_mut();
+        let sheets: Vec<(Handle<Mesh>, Vec3)> = w.query_filtered::<(&Mesh3d, &Transform), With<OuterWater>>().iter(w).map(|(m, t)| (m.0.clone(), t.translation)).collect();
+        let meshes = w.resource::<Assets<Mesh>>();
+        let reaches = sheets.iter().any(|(mesh, at)| {
+            meshes.get(mesh).unwrap().attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().iter().any(|p| p[2] + at.z > end + 30.)
+        });
+        assert!(reaches, "the joined zone's sea stops short of {} cells past its own end", 30);
+    }
+
     /// FORM.md's `models/<zone>.anim.json`: the zone's moving materials play on its model, as a scenery file's do.
     #[test]
     fn a_zone_s_model_plays_its_material_animation() {
@@ -2032,7 +2072,7 @@ mod tests {
         let (mut app, _dir) = five_frames_of(world, "pallet", Default::default(), dir);
         assert_eq!(standing(&mut app).len(), 1, "route1 is not in view");
         let piece = super::drawing(&folder, "route1", Cell::default()).unwrap().remove(0);
-        let made = app.world_mut().spawn((super::Stood(super::piece_key("route1", &piece, Cell::default())), SceneRoot(Default::default()),
+        let made = app.world_mut().spawn((super::Stood(super::stood_key("route1", &piece, Cell::default())), SceneRoot(Default::default()),
             ZonePiece(super::AHEAD_TAG), super::MadeAhead, Transform::default(), Visibility::Hidden)).id();
         app.init_resource::<Spawned>().add_observer(|_: On<Add, Stood>, mut spawned: ResMut<Spawned>| spawned.0 += 1);
         app.world_mut().resource_mut::<Simulation>().game.map = "route1".into();
