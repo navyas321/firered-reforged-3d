@@ -2181,6 +2181,23 @@ fn a_recipe_names_what_is_used_after_its_first_script() {
     assert!(then_of("m: Bill (press A) | SEE: person 2 to [11,5]").is_empty());
 }
 
+/// Why the game's frame cannot be put in order, if it cannot: the game then stops at its first frame (12-25, a system ordered against
+/// its own place in the chain), and the scenes here, which call the game's rules and never build that schedule, would all still play.
+fn unordered(systems: bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem>) -> Option<String> {
+    let mut frame = bevy::ecs::schedule::Schedule::new(bevy::app::Update);
+    frame.add_systems(systems);
+    frame.initialize(&mut bevy::ecs::world::World::new()).err().map(|e| format!("{e:?}"))
+}
+
+#[test]
+fn a_frame_that_cannot_be_put_in_order_is_told() {
+    use bevy::ecs::schedule::IntoScheduleConfigs;
+    fn first() {}
+    fn second() {}
+    assert!(unordered((first, second.before(first)).chain()).is_some());
+    assert_eq!(unordered(crate::frame_chain()), None);
+}
+
 #[test]
 fn the_story_is_played_scene_by_scene() {
     let Ok(lists) = std::env::var("FR3D_PROOF") else { return };
@@ -2191,6 +2208,10 @@ fn the_story_is_played_scene_by_scene() {
     let only = std::env::var("FR3D_PROOF_ONLY").ok().map(|f| std::fs::read_to_string(f).unwrap().split_whitespace().map(str::to_owned).collect());
     let seen = std::env::var("FR3D_PROOF_SEEN").ok().map(|f| seen_after(&std::fs::read_to_string(f).unwrap())).unwrap_or_default();
     let mut counts = [0usize; 4];
+    if let Some(why) = unordered(crate::frame_chain()) {
+        println!("PROOF GAME FAULT game-start | made: the game does not start, its frame cannot be put in order: {}", why.replace('\n', " "));
+        counts[Verdict::GameFault as usize] += 1;
+    }
     for list in lists.split(';').filter(|l| !l.is_empty()) {
         for (v, _) in prove(list, only.as_ref(), &seen, &made, firered.as_ref()) {
             counts[v as usize] += 1;
