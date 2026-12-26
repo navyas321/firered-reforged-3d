@@ -18127,6 +18127,67 @@ pub(crate) mod tests {
         assert_eq!(flat(&b.log), vec!["BULBASAUR used MUD-SLAP!", "Foe PIDGEY makes GROUND moves miss with LEVITATE!"]);
     }
 
+    /// A charge stopped on its second turn by a flinch or full paralysis brings its user back, and the show is told: what a made
+    /// move's file hid on the first turn is seen again. Sleep's canceller ends nothing, as FireRed's.
+    #[test]
+    fn a_stopped_second_turn_shows_the_user_again() {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        for (way, said) in [("flinch", "flinched"), ("sleep", "asleep"), ("paralysis", "paralyzed")] {
+            // (full paralysis is one turn in four: the first seed that draws it)
+            let stopped = (1..200).find_map(|seed| {
+                let (mut b, d2) = engine_battle(&d, &all, seed, &["MOVE_FLY", "MOVE_GROWL"], &["MOVE_GROWL", "MOVE_TWISTER"]);
+                b.mons[0].stats[0] = 999;
+                b.mons[0].hp = 999;
+                b.mons[1].status2 |= 1 << 12; // (locked: the AI is not asked)
+                b.locked_move[1] = Some("MOVE_GROWL".into());
+                b.play(&d2, 0).unwrap();
+                assert_ne!(b.mons[0].status3 & (1 << 6), 0, "{way}: up in the air");
+                match way {
+                    // (a flinch is this turn's: a faster foe's TWISTER, which reaches one in the air)
+                    "flinch" => {
+                        b.mons[1].stats[3] = 999;
+                        b.mons[1].status2 |= 1 << 12; // (locked: the AI is not asked)
+                        b.locked_move[1] = Some("MOVE_TWISTER".into());
+                    }
+                    "sleep" => b.mons[0].status = 3,
+                    _ => b.mons[0].status |= 1 << 6,
+                }
+                b.log.clear();
+                b.events.clear();
+                b.play(&d2, 1).unwrap();
+                b.log.iter().any(|l| l.contains(said)).then_some(b)
+            });
+            let b = stopped.unwrap_or_else(|| panic!("{way}: never stopped the move"));
+            // (CANCELLER_ASLEEP ends no charge, battle_util.c 1289-1296: every way of falling asleep has ended it before; the flinch's
+            // canceller, 1366, and the paralysis script's cancelmultiturnmoves do)
+            if way == "sleep" {
+                assert_ne!(b.mons[0].status3 & battle::SEMI_INVULNERABLE, 0, "{way}");
+                continue;
+            }
+            assert_eq!(b.mons[0].status3 & battle::SEMI_INVULNERABLE, 0, "{way}");
+            assert!(b.events.iter().any(|e| matches!(e, crate::show::ShowEvent::AwayChanged { side: 0, away: false })), "{way}: {:?}", b.events);
+        }
+    }
+
+    /// The user of a two-turn move faints of poison while it is away: whoever is sent in for it is there to be seen.
+    #[test]
+    fn a_user_fainting_while_away_leaves_its_replacement_seen() {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        let (mut b, d2) = engine_battle(&d, &all, 1, &["MOVE_FLY", "MOVE_GROWL"], &["MOVE_GROWL"]);
+        b.mons[0].status = 1 << 3;
+        b.mons[0].hp = 1;
+        b.play(&d2, 0).unwrap();
+        assert_eq!(b.mons[0].hp, 0, "{:?}", b.log);
+        let next = mon(&d2, "Ivysaur", 30, &["MOVE_GROWL"], &all);
+        b.send_in(&d2, 0, next).unwrap();
+        b.sync_away();
+        assert_eq!(b.mons[0].status3 & battle::SEMI_INVULNERABLE, 0);
+        let last = b.events.iter().rev().find_map(|e| match e { crate::show::ShowEvent::AwayChanged { side: 0, away } => Some(*away), _ => None });
+        assert_ne!(last, Some(true), "{:?}", b.events);
+    }
+
     /// M3: FLY, DIG, DIVE and BOUNCE. The first turn says only where the user went and puts it out of reach: the foe's
     /// move misses without a draw, unless it is one that reaches it (GUST in the air, SURF underwater), which
     /// hits for double. The second turn comes back and hits, with no PP spent. A cancel (a stop on the second

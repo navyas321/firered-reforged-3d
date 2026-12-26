@@ -19,6 +19,41 @@ pub const LEAN: f32 = 0.21;
 pub fn feet(map: &Map, cell: Cell, height: f32, surface: f32, dry: f32) -> f32 {
     sink(map, cell, height).map_or(dry, |depth| surface - depth)
 }
+/// With Let's Go's own treading clip (`Float`, lent by Setup) the body is set by the waist: the water line is this share of the
+/// height over the clip's mean waist height, the same line as `SINK` standing (design step 5).
+pub const OVER_WAIST: f32 = 0.11;
+/// The seconds the change between the standing stance and the treading clip takes.
+pub const BLEND_SECS: f32 = 0.25;
+
+/// How far under the surface the origin of a person playing `Float` stands: his waist in the clip and `OVER_WAIST` of his height.
+pub fn float_depth(height: f32, waist_m: f32) -> f32 {
+    waist_m + height.max(0.5) * OVER_WAIST
+}
+
+/// The treading person's origin height between the standing stance `stood` (share 0) and the clip's own place (share 1).
+pub fn float_y(stood: f32, height: f32, waist_m: f32, share: f32) -> f32 {
+    stood - (float_depth(height, waist_m) - height.max(0.5) * SINK) * share
+}
+
+/// `share` moved `dt` seconds toward the clip (`on`) or back to standing.
+pub fn blend(share: f32, on: bool, dt: f32) -> f32 {
+    let step = dt / BLEND_SECS;
+    (share + if on { step } else { -step }).clamp(0., 1.)
+}
+
+/// A tuber sits a little higher in his swim ring: half his height under the water (swimmers-design-1225.md step 6).
+pub const TUBE_SINK: f32 = 0.50;
+/// His ring's outer radius and its thickness, shares of the height he is drawn at.
+pub const TUBE_RADIUS: f32 = 0.34;
+pub const TUBE_THICKNESS: f32 = 0.09;
+
+/// The colour of the swim ring of a person whose object picture is `graphics` (FireRed's two tuber pictures: the boy's purple, the
+/// girl's red); None for anyone who is no tuber.
+pub fn tube_of(graphics: &str) -> Option<[f32; 3]> {
+    let kind = graphics.split_once("TUBER_")?.1;
+    Some(if kind.starts_with('F') { [0.85, 0.16, 0.16] } else { [0.52, 0.28, 0.72] })
+}
+
 /// A room's pool surface lies this far below its walkways (presentation.rs RC-27).
 pub const POOL_DEPTH: f32 = 0.3;
 
@@ -126,6 +161,24 @@ mod tests {
         }
     }
 
+    /// Step 5's numbers: a man of 1.65 m whose clip has its waist 1.10 m up stands 1.2815 m under the surface in it and 0.957 m
+    /// standing; the water line is 0.18 m over the waist either way; the change takes a quarter of a second.
+    #[test]
+    fn the_treading_clip_sets_the_body_by_its_waist() {
+        let stood = stance(0., 1.65, 0., 0.).y;
+        assert!((stood - -0.957).abs() < 1e-3, "standing {stood}");
+        assert!((float_y(stood, 1.65, 1.10, 1.) - -1.2815).abs() < 1e-4, "floating {}", float_y(stood, 1.65, 1.10, 1.));
+        assert!((float_y(stood, 1.65, 1.10, 0.) - stood).abs() < 1e-6);
+        assert!((float_depth(1.65, 1.10) - 1.10 - 0.1815).abs() < 1e-4);
+        let mut share = 0.;
+        for _ in 0..15 {
+            share = blend(share, true, 1. / 60.);
+        }
+        assert!((share - 1.).abs() < 1e-4, "{share}");
+        assert!((blend(share, false, 0.125) - 0.5).abs() < 1e-4);
+        assert_eq!((blend(1., true, 1.), blend(0., false, 1.)), (1., 0.));
+    }
+
     /// 6 cm in all over 2.7 s, and a sway within 2 degrees over 5.4 s.
     #[test]
     fn a_swimmer_rises_and_falls_six_centimetres_and_sways_two_degrees() {
@@ -152,5 +205,16 @@ mod tests {
             assert_ne!(pose(kind, true), Pose::Tread, "{kind} on water");
             assert_eq!(pose(kind, false), Pose::Land, "{kind} on land");
         }
+    }
+
+    /// Step 6: the two tuber pictures wear their rings' colours, a swimmer wears none, and a tuber's water line is half his height.
+    #[test]
+    fn a_tuber_wears_a_ring_of_his_picture_s_colour_and_a_swimmer_none() {
+        let boy = tube_of("OBJ_EVENT_GFX_TUBER_M_WATER").expect("a boy's ring");
+        let girl = tube_of("OBJ_EVENT_GFX_TUBER_F").expect("a girl's ring");
+        assert!(boy[2] > boy[0] && girl[0] > girl[2] + 0.5 && boy != girl, "{boy:?} {girl:?}");
+        assert_eq!(tube_of("OBJ_EVENT_GFX_SWIMMER_M_WATER"), None);
+        assert_eq!(TUBE_SINK, 0.50);
+        assert!(TUBE_SINK < SINK);
     }
 }
