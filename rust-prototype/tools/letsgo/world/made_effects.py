@@ -2,7 +2,6 @@
 writes them (`effects`), and their particle files read by the reader the moves' effects use, as world/effects.json and world/effects/pictures."""
 import copy
 import json
-import math
 import os
 
 from .zones import CELL
@@ -16,7 +15,6 @@ BATTLE_PARTICLES = 'bin/battle/waza/particle'
 # that effect, whole (its sheets, foam and ripple), stretched over the cells.
 FALL = 'ef_env_cave_water_fall'
 FALL_FILE = 'bin/field/effect/particle/ef_env_cave/ef_env_cave_water.ptcl'
-SHEET = (0.1062, 0.388, 0.2774)      # its sheet as the file places it, in cells: wide, tall, long (its mesh at the particles' unit)
 # The made slope under a fall runs on the very plane from the top line to the foot line, and the shore beside the foot stands over its
 # water: a fall on that plane was drawn inside the ground and not seen. Our own figure, cells.
 LIFT = 0.15
@@ -61,10 +59,9 @@ DIAMOND = 'ef_f_bg_waterfall_01'
 
 
 def falls_table(world, effects, parts):
-    """Names every zone's fall row by its own block (wide, drop, long) and writes what each plays into `effects` ({name: {"emitters"}}):
-    Diamond's parts (`parts`: bd_particles.field's, their pictures said) where they are at hand, else Let's Go's cave fall taken apart
-    (`effects[FALL]`: its records): its sheets on a face of that block, its other emitters at each foot cell. The name `FALL` is left
-    nowhere: what it played was the file's sheet as a thread in the middle of the block."""
+    """Turns every zone's fall rows into what plays and writes it into `effects` ({name: {"emitters"}}): Diamond's parts (`parts`:
+    bd_particles.field's, their pictures said) on a face of the fall's own block (wide, drop, long) where they are at hand; else Let's Go's
+    cave fall's foot (`effects[FALL]`'s emitters but its two sheets) once at each foot cell. The name `FALL` is left nowhere."""
     records = effects.get(FALL, {}).get('emitters')
     if not parts and records is None:
         return
@@ -81,49 +78,24 @@ def falls_table(world, effects, parts):
         rows = [r for r in zone['effects'] if r['name'] != FALL]
         for row in falls:
             wide, drop, long_ = row['wide'], round(row['top'][0] - row['foot'][0], 4), round(row['foot'][1] - row['top'][1], 4)
-            name = '%s_%g_%g_%g' % (DIAMOND if parts else FALL, wide, drop, long_)
-            rows.append(dict(row, name=name, **({'file': 'bd'} if parts else {})))
-            effects[name] = dict(emitters=diamond_over(parts, wide, drop, long_) if parts else sheets_over(records, wide, drop, long_))
             if not parts:
                 rows += foot_rows(row)
                 effects[FALL_FOOT] = dict(emitters=foot_of(records))
+                continue
+            name = '%s_%g_%g_%g' % (DIAMOND, wide, drop, long_)
+            rows.append(dict(row, name=name, file='bd'))
+            effects[name] = dict(emitters=diamond_over(parts, wide, drop, long_))
         zone['effects'] = rows
         with open(path, 'w', encoding='utf-8', newline='\n') as fh:
             json.dump(zone, fh, separators=(',', ':'))
     effects.pop(FALL, None)
 
 
-# Where only Let's Go is at hand, its cave fall is taken apart: the two sheets lie on a flat face over the fall cells, the rest stands at
-# the foot, once per cell.
+# Where only Let's Go is at hand the fall is the zone's own water on its slope, and of its cave fall only what stands at the foot is laid, once
+# per foot cell. Its two sheets are a wall trickle's parts (a hair a tenth of a cell wide, one needing rock right behind it): laid over open
+# water they read as two dark hairlines (seen), so no fall wears them.
 FALL_FOOT = FALL + '_foot'
 SHEETS = ('basecolor', 'center')
-
-
-def sheets_over(records, wide, drop, long_):
-    """The cave fall's two sheets on a flat face over a block `wide` by `long_` cells that drops `drop`: from the top line (north, up) to
-    the foot line (south), about the block's middle at the foot's height. One thread in each cell's middle, the file's own width, its
-    picture once across and repeated along the slope at the file's length: streaks on the water (tiled across it was a faint film), in
-    the particles' units (a hundredth of a cell)."""
-    out = []
-    for e in records:
-        if e['name'] not in SHEETS:
-            continue
-        had = e['mesh']
-        high = [p[1] for p in had['pos']]
-        us = [u for u, _ in had['uv']]
-        v_top = had['uv'][high.index(max(high))][1]
-        v_foot = had['uv'][high.index(min(high))][1]
-        v_end = v_top + (v_foot - v_top) * math.hypot(drop, long_) / math.hypot(SHEET[1], SHEET[2])
-        pos, uv, tris = [], [], []
-        for i in range(max(1, round(wide))):
-            x0, x1 = (-wide / 2 + i + 0.5 + side * SHEET[0] / 2 for side in (-1, 1))
-            at = len(pos)
-            for x, u in ((x0, min(us)), (x1, max(us))):
-                pos += [[x * 100, drop * 100, -long_ * 50], [x * 100, 0.0, long_ * 50]]
-                uv += [[u, v_top], [u, v_end]]
-            tris += [at, at + 1, at + 2, at + 2, at + 1, at + 3]
-        out.append(dict(e, mesh=dict(had, pos=pos, uv=uv, tris=tris, alpha=[1.0] * len(pos))))
-    return out
 
 
 def foot_of(records):

@@ -66,23 +66,6 @@ def _sheet(name):
     return dict(name=name, slide=[[0.7, 1.0, 0.0, 0.002]], mesh=dict(pos=pos, uv=uv, tris=[0, 2, 1, 1, 2, 3], alpha=[1.0, 0.0, 1.0, 0.0]))
 
 
-def test_let_s_go_s_sheet_is_one_thread_a_cell_with_its_picture_once_across():
-    """Five cells wide: five strips, each the file's own width in its cell's middle, the picture's whole width once across it, lying on the
-    face from the top line to the foot line. Tiled across the block it was an even faint film and no water (seen wrong)."""
-    records = [_sheet('basecolor'), _sheet('center'), dict(name='waterfall'), dict(name='float_tubu'), dict(name='hamon')]
-    got = made_effects.sheets_over(records, 5, 1.5, 3)
-    assert [(e['name'], e['slide']) for e in got] == [('basecolor', records[0]['slide']), ('center', records[1]['slide'])]
-    mesh = got[0]['mesh']
-    pos = [[c / 100 for c in p] for p in mesh['pos']]
-    assert len(pos) == 4 * 5 and len(mesh['tris']) == 6 * 5 and set(mesh['alpha']) == {1.0}
-    wide = made_effects.SHEET[0]
-    for i in range(5):
-        xs = sorted({round(p[0], 4) for p in pos[4 * i:4 * i + 4]})
-        middle = -2.5 + i + 0.5
-        assert xs == [round(middle - wide / 2, 4), round(middle + wide / 2, 4)], (i, xs)
-    assert all(abs((y - 0.75) * 3 + z * 1.5) < 1e-4 for _, y, z in pos), 'a flat face, from the top line to the foot line'
-    assert {u for u, _ in mesh['uv']} == {0.07, 0.96}
-
 def test_the_cave_fall_s_three_foot_emitters_stand_once_per_foot_cell():
     row = made_effects.falls_rows(_zone())[0]
     got = made_effects.foot_rows(row)
@@ -201,16 +184,25 @@ def test_where_diamond_is_at_hand_the_fall_is_diamond_s_and_the_old_name_is_nowh
     assert [e['name'] for e in effects[name]['emitters']] == ['base', 'edge', 'wave', 'splash', 'mist']
 
 
-def test_without_diamond_the_fall_is_let_s_go_s_face_and_feet_under_names_of_their_own(tmp_path):
+def test_let_s_go_s_branch_lays_no_thread_sheet_on_a_fall(tmp_path):
     effects = _world(tmp_path)
     made_effects.falls_table(str(tmp_path), effects, None)
-    face, foot = made_effects.FALL + '_3_1.5_3', made_effects.FALL_FOOT
-    assert [r['name'] for r in _rows(tmp_path)] == [face, foot, foot, foot]
-    assert sorted(effects) == [face, foot]
-    assert [e['name'] for e in effects[face]['emitters']] == ['basecolor', 'center']
+    foot = made_effects.FALL_FOOT
+    assert [r['name'] for r in _rows(tmp_path)] == [foot] * 3 and list(effects) == [foot]
     assert [e['name'] for e in effects[foot]['emitters']] == ['waterfall', 'float_tubu', 'hamon']
+
+
+def test_the_fall_step_without_diamond_ends_with_foot_rows_alone_and_changes_nothing_the_second_time(tmp_path):
+    first = _world(tmp_path)
+    records = dict(first[made_effects.FALL])
+    made_effects.falls_table(str(tmp_path), first, None)
+    once, said = _rows(tmp_path), dict(first)
     made_effects.add_falls(str(tmp_path))
     assert [r['name'] for r in _rows(tmp_path)] == [made_effects.FALL], 'a second make starts from the fall cells again'
+    again = {made_effects.FALL: records}
+    made_effects.falls_table(str(tmp_path), again, None)
+    assert _rows(tmp_path) == once and again == said
+    assert all(r['scale'] == [1, 1, 1] for r in once)
 
 
 def test_the_world_s_effects_take_diamond_s_fall_with_its_pictures(tmp_path, monkeypatch):
