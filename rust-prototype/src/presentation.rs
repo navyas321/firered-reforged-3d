@@ -96,6 +96,7 @@ impl Art {
 #[derive(Resource, Default)]
 pub(super) struct Art {
     cube: Handle<Mesh>,
+    gem: Handle<Mesh>,
     kit_grass: Handle<StandardMaterial>,
     kit_path: Handle<StandardMaterial>,
     /// Soil laid over the grass with its alpha from the mesh's colours: soft path edges (owner).
@@ -654,6 +655,7 @@ pub(super) fn setup(
         beam_core: materials.add(StandardMaterial { base_color: Color::srgb(1., 0.98, 0.85), unlit: true, ..default() }),
         beam_half: materials.add(StandardMaterial { base_color: Color::srgb(0.85, 0.5, 0.12), unlit: true, ..default() }),
         mat_border: materials.add(StandardMaterial { base_color: Color::srgb(0.96, 0.84, 0.70), perceptual_roughness: 1., reflectance: 0., ..default() }),
+        gem: meshes.add(gem_mesh()),
         thing_map: materials.add(StandardMaterial { base_color: Color::srgb(0.77, 0.84, 0.63), perceptual_roughness: 1., reflectance: 0., ..default() }),
     });
     c.insert_resource(AmbientLight {
@@ -1175,6 +1177,44 @@ fn furniture(c: &mut Commands, a: &Art, p: &Prop) {
         _ => {}
     }
 }
+/// A cut gem 0.34 across and 0.28 high, its point at the origin: eight sides, a flat table on top, the crown down to the girdle and
+/// the pavilion down to the point. Every face has its own corners, so that each catches the light on its own.
+fn gem_mesh() -> Mesh {
+    const SIDES: usize = 8;
+    const GIRDLE: (f32, f32) = (0.17, 0.17);
+    const TABLE: (f32, f32) = (0.095, 0.28);
+    let ring = |(radius, height): (f32, f32), i: usize| {
+        let turn = i as f32 / SIDES as f32 * std::f32::consts::TAU;
+        Vec3::new(radius * turn.cos(), height, radius * turn.sin())
+    };
+    let mut faces: Vec<[Vec3; 3]> = Vec::new();
+    for i in 0..SIDES {
+        let (g0, g1) = (ring(GIRDLE, i), ring(GIRDLE, i + 1));
+        let (t0, t1) = (ring(TABLE, i), ring(TABLE, i + 1));
+        faces.push([Vec3::ZERO, g0, g1]);
+        faces.push([g0, t0, t1]);
+        faces.push([g0, t1, g1]);
+        faces.push([Vec3::new(0., TABLE.1, 0.), t1, t0]);
+    }
+    let positions: Vec<[f32; 3]> = faces.iter().flatten().map(|v| v.to_array()).collect();
+    let normals: Vec<[f32; 3]> = faces.iter().flat_map(|[a, b, c]| [(*b - *a).cross(*c - *a).normalize().to_array(); 3]).collect();
+    let uvs = vec![[0.0f32, 0.0]; positions.len()];
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+}
+
+#[test]
+fn a_gem_s_faces_all_look_outward() {
+    let mesh = gem_mesh();
+    let of = |name| mesh.attribute(name).and_then(|a| a.as_float3()).expect("made with it").to_vec();
+    for (at, normal) in of(Mesh::ATTRIBUTE_POSITION).iter().zip(of(Mesh::ATTRIBUTE_NORMAL)) {
+        let outward = Vec3::from_array(*at) - Vec3::new(0., 0.15, 0.);
+        assert!(outward.dot(Vec3::from_array(normal)) > 0., "a face at {at:?} looks inward");
+    }
+}
+
 /// BL-3184 (people-models.json, one table): a thing or a Pokemon FireRed places, drawn as what it is and never as a person. What is
 /// drawn is `people_models::plan`'s decision, carried out here: its model where the player has it, a flat slab (the TOWN MAP: a plain
 /// slab the game draws, not a picture of a map), or a small neutral post. A Pokemon also gets the post, shown while the POKEMON
@@ -1198,6 +1238,25 @@ fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, i
         (pokemon, model) = (true, Some(entity));
     }
     if matches!(drawn, Plan::Nothing) {
+        return None;
+    }
+    if let Plan::Gem([r, g, b]) = drawn {
+        // A gem lies with its point on what holds it, as high as a ball lies.
+        let offset = Vec3::new(shift.x, at.y + rest + firered_native_prototype::furniture_plan::thing_lift(rest), shift.y);
+        let base = Vec3::new(at.x - shift.x, 0., at.z - shift.y);
+        let colour = Color::srgb_u8(r, g, b);
+        // (a little of its own light, so that it reads as blue or red in a cave)
+        let part = c.spawn((geo(), Mesh3d(a.gem.clone()), Transform::from_translation(base + offset + origin()))).id();
+        c.queue(move |world: &mut World| {
+            let material = world.resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial {
+                base_color: colour,
+                emissive: colour.to_linear() * 0.35,
+                perceptual_roughness: 0.15,
+                ..default()
+            });
+            world.entity_mut(part).insert(MeshMaterial3d(material));
+        });
+        c.entity(part).try_insert(NpcPart { id, offset, emote: false, kind: 0, tilt: 0., marker: false, model: None, pokemon: false });
         return None;
     }
     // A slab or a post (and a Pokemon's, for when its models are off): they stand on the ground, rest on their furniture, and follow

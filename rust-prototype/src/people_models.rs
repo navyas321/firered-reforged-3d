@@ -75,6 +75,10 @@ pub struct Row {
     /// A thing drawn as a flat picture lying on what its cell holds (0.10.5, BL-3184), by the picture's name: the TOWN MAP's `map`.
     #[serde(default)]
     pub flat: Option<String>,
+    /// A cut gem the game builds itself, in this colour (red, green, blue): the RUBY and the SAPPHIRE, of which Let's Go and
+    /// Brilliant Diamond have no model.
+    #[serde(default)]
+    pub gem: Option<[u8; 3]>,
     /// The kind of furniture of a built room that already is this thing (`town map`): where such a piece covers the thing's
     /// cell or a cell beside it, the thing is not drawn at all.
     #[serde(default)]
@@ -151,6 +155,8 @@ pub enum Drawn {
     WithPlace,
     /// A flat picture of this name lying where the thing is (a TOWN MAP: `map`).
     Flat(&'static str),
+    /// A cut gem of this colour, built by the game (the RUBY, the SAPPHIRE).
+    Gem([u8; 3]),
     /// Through a variable a script sets at play time (PM-8), this variable's id.
     Variable(u16),
     /// No row: the stand-in (PM-1).
@@ -170,7 +176,7 @@ pub fn parse(text: &str) -> Result<Table, String> {
     let mut kinds = file.kinds;
     let mut pics = file.pics;
     for (name, row) in kinds.iter_mut().chain(pics.iter_mut()) {
-        let sources = [row.pack.is_some(), row.kit.is_some(), row.object.is_some(), row.pokemon.is_some(), row.with.is_some(), row.variable.is_some(), row.flat.is_some()];
+        let sources = [row.pack.is_some(), row.kit.is_some(), row.object.is_some(), row.pokemon.is_some(), row.with.is_some(), row.variable.is_some(), row.flat.is_some(), row.gem.is_some()];
         // What the row says it is must fit its source: a Pokemon's model is a Pokemon's row and only that; a script's variable
         // picture is a person's; a flat picture, a kit piece, a field object and a "with" row are things.
         let fits = match row.kind {
@@ -182,7 +188,7 @@ pub fn parse(text: &str) -> Result<Table, String> {
             return Err(format!("{name}: the row says {:?}, which its source does not make it", row.kind));
         }
         if sources.iter().filter(|s| **s).count() != 1 {
-            return Err(format!("{name}: a row names exactly one of pack, kit, object, pokemon, with, variable, flat"));
+            return Err(format!("{name}: a row names exactly one of pack, kit, object, pokemon, with, variable, flat, gem"));
         }
         row.key = if let Some(pack) = &row.pack {
             let key = match &row.clip {
@@ -249,6 +255,7 @@ impl Table {
             None => Drawn::StandIn,
             Some(r) if r.with.is_some() => Drawn::WithPlace,
             Some(r) if r.flat.is_some() => Drawn::Flat(r.flat.as_deref().unwrap_or_default()),
+            Some(r) if r.gem.is_some() => Drawn::Gem(r.gem.unwrap_or_default()),
             Some(r) => match (&r.variable, r.key()) {
                 (Some(v), _) => Drawn::Variable(variable_id(v).expect("checked in parse")),
                 (None, Some(key)) => Drawn::Model(key),
@@ -436,6 +443,8 @@ pub enum Plan {
     Model { key: &'static str, pokemon: bool },
     /// A plain slab of this name lying where the thing is (the TOWN MAP).
     Flat(&'static str),
+    /// A cut gem of this colour lying where the thing is.
+    Gem([u8; 3]),
     /// A small neutral post: a graphic with no row, or a model the player does not have.
     Post,
 }
@@ -448,6 +457,7 @@ pub fn plan(graphics: &str, room_has_it: bool, has: impl Fn(&str) -> bool) -> Pl
         Drawn::WithPlace => Plan::Nothing,
         _ if room_has_it => Plan::Nothing,
         Drawn::Flat(name) => Plan::Flat(name),
+        Drawn::Gem(colour) => Plan::Gem(colour),
         Drawn::Model(_) => match model_key_in(graphics, &has).filter(|k| has(k)) {
             Some(key) => Plan::Model { key, pokemon: row.kind == Kind::Pokemon },
             None => Plan::Post,
@@ -507,7 +517,7 @@ pub fn stand_in_reason(graphics: &str, has: impl Fn(&str) -> bool, failed: impl 
                 failed(key).then(|| format!("{key} failed to load"))
             }
         }
-        Drawn::WithPlace | Drawn::Flat(_) | Drawn::Variable(_) => None,
+        Drawn::WithPlace | Drawn::Flat(_) | Drawn::Gem(_) | Drawn::Variable(_) => None,
     }
 }
 #[cfg(test)]
@@ -731,7 +741,7 @@ mod tests {
         for m in actors.maps.values() {
             for o in &m.objects {
                 let person = t.is_person(&o.graphics);
-                let thing = matches!(t.drawn(&o.graphics), Drawn::Model(_) | Drawn::Flat(_) | Drawn::WithPlace);
+                let thing = matches!(t.drawn(&o.graphics), Drawn::Model(_) | Drawn::Flat(_) | Drawn::Gem(_) | Drawn::WithPlace);
                 assert!(person || thing, "{}: drawn as neither a person nor a thing", o.graphics);
             }
         }
@@ -799,6 +809,8 @@ mod tests {
     /// BUG-5e1a7ba9: the RUBY and the SAPPHIRE lay on their rocks as Poke Balls.
     #[test]
     fn the_ruby_and_the_sapphire_ask_for_no_ball() {
+        assert_eq!(plan("OBJ_EVENT_GFX_SAPPHIRE", false, |_| true), Plan::Gem([40, 90, 230]), "a blue gem");
+        assert_eq!(plan("OBJ_EVENT_GFX_RUBY", false, |_| true), Plan::Gem([225, 35, 55]), "a red gem");
         let ball = model_key("OBJ_EVENT_GFX_ITEM_BALL");
         assert!(ball.is_some());
         for gem in ["OBJ_EVENT_GFX_RUBY", "OBJ_EVENT_GFX_SAPPHIRE"] {
