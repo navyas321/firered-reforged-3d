@@ -10,7 +10,7 @@ use firered_native_prototype::camera_measure;
 use std::collections::HashMap;
 
 pub(super) use super::battle_strip::{world_battle, STAGE};
-use super::battle_sight::{ball_points, search, Sight, Stand, View as Sighted};
+use super::battle_sight::{ball_points, search as sight_search, Sight, Stand, View as Sighted};
 use super::battle_strip::{self, Frame};
 /// The stage GLBs already carry the 0.01 (cm to tile) root scale.
 const LG_SCALE: f32 = 1.0;
@@ -3036,6 +3036,7 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
         let folder = zones?;
         let drawn = s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.drawn(&map.id, Cell::default()));
         let beside = map.joined.iter().filter(|(id, _)| drawn.iter().all(|(z, _)| z != id)).cloned().collect::<Vec<_>>();
+        let tall = |x: i32, z: i32| map.encounter_type(Cell(x, z)) == 1;
         let sight = sight_of(folder, &[drawn, beside].concat(), red, &tall);
         // At sea the row's floor is the water's face, and its cells the open water on RED's level.
         // (the water's level: under RED on his ride, else of the cell he fishes)
@@ -3169,7 +3170,7 @@ pub(super) fn outdoor_row(red: Vec3, way: Vec2, double: bool, trainer: bool, mon
             let subjects: Vec<(Vec3, f32)> = shown.iter().map(|s| (s.feet, s.height)).collect();
             let first = Sighted { eye: frame.world(wide.eye()), look: frame.world(wide.look), lens: wide.lens };
             // (nothing is ever taken away: a turn with no clear view is left, and no turn at all is the arena)
-            let found = search(first, |v| {
+            let found = sight_search(first, |v| {
                 // (the main view backs away as far as they all need: what is asked is what will be shown)
                 let (eye, look) = main_view(v.eye, v.look, &subjects, cards.as_ref());
                 if !(sight.clear(Sighted { eye, look, lens: v.lens }, &shown, &shown, ground(eye.x, eye.z)) && fits(eye, look, &subjects, cards.as_ref())) {
