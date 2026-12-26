@@ -3125,6 +3125,33 @@ impl Outdoor {
     }
 }
 
+/// A big move's cut as it will be drawn: `asked` drawn back, raised and tilted by the move's own `pull` (back, up, tilt, the two
+/// last by `height`).
+fn pulled((eye, look): (Vec3, Vec3), (back, up, tilt): (f32, f32, f32), height: f32) -> (Vec3, Vec3) {
+    (look + (eye - look) * (1. + back) + Vec3::Y * up * height, look + Vec3::Y * tilt * height)
+}
+
+/// The cut to draw. On the field the eye that is tested is the eye that is drawn: the pulled one, turned about `middle` until it
+/// passes, and the `wide` view where none does.
+fn big_cut(o: Option<&Outdoor>, asked: (Vec3, Vec3), pull: (f32, f32, f32), height: f32, subject: Stand, middle: Vec3, wide: (Vec3, Vec3)) -> (Vec3, Vec3) {
+    let (eye, look) = pulled(asked, pull, height);
+    let Some(o) = o else { return (eye, look) };
+    let clip = vec![Sighted { eye, look, lens: FOV_Y_DEGREES }];
+    match o.sight.choose(std::slice::from_ref(&clip), middle, &[subject], &[], o.floor) {
+        Some((_, degrees)) => {
+            let turned = super::battle_sight::turned(&clip, middle, degrees)[0];
+            (turned.eye, turned.look)
+        }
+        None => wide,
+    }
+}
+
+/// Whether a light's hiding applies: only while its own clip is the shot played (`chosen`: which of the allowed clips and how far
+/// turned, its own first; None is the wide view).
+pub(super) fn light_hides(light: bool, chosen: Option<(usize, f32)>) -> bool {
+    light && matches!(chosen, Some((0, _)))
+}
+
 /// The home view as it is played: on the field it passes the sight test as every other shot does (the spot was chosen by another view
 /// of the row, and the arc's start is its own place).
 fn home_on_field(outdoor: Option<&mut Outdoor>, frame: Frame, home: (Vec3, Vec3), shown: &[(Vec3, f32)]) -> (Vec3, Vec3) {
@@ -4841,6 +4868,56 @@ mod tests {
         app.world_mut().resource_mut::<StageState>().outdoor = None;
         app.update();
         assert_eq!(shown(&app), [true; 5]);
+    }
+
+    /// A move's cut is drawn back and raised after it is chosen: what is tested is where the eye ends.
+    #[test]
+    fn a_move_s_eye_with_back_and_rise_never_ends_in_the_fir() {
+        use super::{big_cut, Outdoor, Sight, Stand, STAGE};
+        let at = |x: f32, y: f32, z: f32| [STAGE.x + x, STAGE.y + y, STAGE.z + z];
+        let side = |a: (f32, f32), b: (f32, f32)| [at(a.0, 0., a.1), at(b.0, 0., b.1), at(b.0, 4., b.1), at(a.0, 4., a.1)];
+        let round = [(-0.5, 7.5), (0.5, 7.5), (0.5, 8.5), (-0.5, 8.5)];
+        let fir: Vec<[[f32; 3]; 3]> = (0..4).map(|i| side(round[i], round[(i + 1) % 4])).flat_map(|q| [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]).collect();
+        let o = Outdoor { sight: Sight::new(fir, STAGE), floor: STAGE.y, seen: Default::default(), taken: Vec::new(), home_off: Vec::new(), cleared: Vec::new() };
+        let one = Stand { feet: STAGE, height: 1., radius: 0.3 };
+        let asked = (STAGE + Vec3::new(0., 1.5, 4.), STAGE + Vec3::Y * 0.5);
+        let wide = (STAGE + Vec3::new(9., 3., 0.), STAGE);
+        let (eye, _) = big_cut(Some(&o), asked, (1., 0.5, 0.), 1., one, STAGE, wide);
+        let from = eye - STAGE;
+        assert!(from.x.abs() > 1.1 || from.z < 6.9 || from.z > 9.1, "the eye ends in the fir: {from}");
+        let (open, _) = big_cut(None, asked, (1., 0.5, 0.), 1., one, STAGE, wide);
+        assert_eq!(open, STAGE + Vec3::new(0., 3., 8.), "the arena draws the cut as pulled");
+    }
+
+    /// The pair between a wall, a row of firs and the water: no view of them without taking a fir away, so no row at all.
+    #[test]
+    fn a_pair_between_wall_firs_and_water_takes_the_arena() {
+        use super::{outdoor_row, Sight};
+        let block = |x0: f32, x1: f32, z0: f32, z1: f32| {
+            let side = |a: (f32, f32), b: (f32, f32)| [[a.0, 0., a.1], [b.0, 0., b.1], [b.0, 6., b.1], [a.0, 6., a.1]];
+            let round = [(x0, z0), (x1, z0), (x1, z1), (x0, z1)];
+            (0..4).map(|i| side(round[i], round[(i + 1) % 4])).flat_map(|q| [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]).collect::<Vec<_>>()
+        };
+        let walkable = |x: i32, z: i32| x.abs() <= 1 && (-8..=1).contains(&z);
+        let ground = |_: f32, _: f32| 0.;
+        let row = |sight: &Sight| outdoor_row(Vec3::ZERO, Vec2::new(0., -1.), false, false, &[0.7, 0.7], sight, &walkable, &ground);
+        assert!(row(&Sight::default()).is_some(), "the strip alone holds a row");
+        let mut shut = Sight::new([block(-2.2, -2., -12., 0.6), block(2., 2.2, -12., 0.6)].concat(), Vec3::ZERO);
+        for x in -2..=2 {
+            let x = x as f32;
+            shut.add_piece(block(x - 0.5, x + 0.5, 0.5, 0.7), Vec3::new(x, 0., 0.6), Vec3::ZERO, true);
+        }
+        assert!(row(&shut).is_none(), "seen only with a fir taken away");
+    }
+
+    /// A light that hides the others for its own camera hides nobody under another view.
+    #[test]
+    fn a_light_hides_others_only_while_its_own_clip_plays() {
+        use super::light_hides;
+        assert!(light_hides(true, Some((0, 0.))) && light_hides(true, Some((0, 8.))), "its own clip, turned or not");
+        assert!(!light_hides(true, Some((1, 0.))), "another clip");
+        assert!(!light_hides(true, None), "the wide view");
+        assert!(!light_hides(false, Some((0, 0.))), "no light");
     }
 
     /// COMET PUNCH's blows landed out of the picture: at the hit of every class of path that strikes another, the one struck is in
