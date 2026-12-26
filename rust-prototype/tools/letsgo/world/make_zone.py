@@ -71,7 +71,7 @@ MADE = 56
 COUNTER_BEHAVIOUR = 0x80      # FireRed's counter cell (a layer's act)
 ROOM_COUNTER = {'from': 't007r0601', 'material': 'bm_counter02_01'}      # a counter where the room's kind names none: the Game Corner's
 ROOMS = 4      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 33      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 34      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -3109,7 +3109,9 @@ def boulder_blocks(zone):
     shut = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#'}
     walked = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '# ~'
     water = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '~'
+    drawn = [({(x + i, z + k) for i in range(wide) for k in range(deep)}, x, z, wide) for x, z, wide, deep in zone.get('boulders', ())]
     found, seen = [], set()
+    shut -= set().union(set(), *(group for group, _, _, _ in drawn))
     for start in sorted(shut, key=lambda c: (c[1], c[0])):
         if start in seen:
             continue
@@ -3133,7 +3135,7 @@ def boulder_blocks(zone):
         if (walls[z][x] == 'w' and any(walked(x + a, z + b) for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)))
                 and not any(water(x + a, z + b) for a in (-1, 0, 1) for b in (-1, 0, 1))):
             found.append(({(x, z)}, x, z, 1))
-    return found
+    return [d for d in drawn if d[0] <= {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#'}] + found
 
 
 def under_boulders(zone):
@@ -3142,7 +3144,7 @@ def under_boulders(zone):
     for group, _, _, _ in boulder_blocks(zone):
         beside = sorted(n for x, z in group for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if n not in group)
         worn = [floor[z][x] for x, z in beside if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '# ~']
-        for x, z in group:
+        for x, z in group if worn else ():
             floor[z][x] = max(sorted(set(worn)), key=worn.count)
     return [''.join(row) for row in floor]
 
@@ -3153,9 +3155,9 @@ def boulder_heights(zone):
     if not heights:
         return heights
     for group, _, _, _ in boulder_blocks(zone):
-        high = max(zone['heights'][z + b][x + a] for x, z in group for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))
-                   if 0 <= z + b < len(cells) and 0 <= x + a < len(cells[z + b]) and cells[z + b][x + a] not in '# ~')
-        for x, z in group:
+        high = max((zone['heights'][z + b][x + a] for x, z in group for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                   if 0 <= z + b < len(cells) and 0 <= x + a < len(cells[z + b]) and cells[z + b][x + a] not in '# ~'), default=None)
+        for x, z in group if high is not None else ():
             heights[z][x] = high
     return heights
 
@@ -3173,7 +3175,9 @@ def mounds(zone, kind, pieces, log):
         uri, used, wide, _ = made
         scale = round(side / wide, 4) if wide else 1
         floor = boulder_heights(zone)[z0][x0] / 100 if 'heights' in zone else 0.0
-        out.append(dict(model=uri, at=[x0 + side / 2, round(floor - pieces.low.get(uri, 0) * scale, 4), z0 + side / 2], turn=0, scale=[scale, scale, scale]))
+        deep = max(z for _, z in group) - z0 + 1      # a tall boulder is one rock drawn out
+        out.append(dict(model=uri, at=[x0 + side / 2, round(floor - pieces.low.get(uri, 0) * scale, 4), z0 + deep / 2], turn=0,
+                        scale=[scale, scale, round(scale * deep / side, 4)]))
         files |= {uri, *used}
         taken |= group
     cells = zone.get('cells', []) if lone else []
@@ -4536,7 +4540,8 @@ def shown_pieces(zone, world, pieces):
 # The layers' word for what shuts a cell -> the edge of dress.json that stands on it in a town or on a route ('wall' there is a hedge)
 LAND_BOULDER = 'r023d0101'      # whose boulder stands on a cell the layers shut with rock on land (Route 23's own mountain)
 FIELD_BOULDER = 'r004d0101'      # Let's Go's brown rock (Mt. Moon): no open-air model of its holds a boulder, and the grey one is a cave's
-FIELD_GROUP = 12      # cells: FireRed's boulders and pebbles stand in groups no larger (Kindle Road's field); its cliffs' are far larger
+LAND_BOULDER = 'r023d0101'      # whose boulder stands on a cell the layers shut with rock on land (Route 23's own mountain)
+FIELD_BOULDER = 'r004d0101'      # Let's Go's brown rock (Mt. Moon): no open-air model of its holds a boulder, and the grey one is a cave's
 
 
 def land_boulder(zone):
@@ -4544,24 +4549,6 @@ def land_boulder(zone):
     Victory Road's."""
     return FIELD_BOULDER if zone.get('kind') in ('town', 'route') and zone.get('walls') else LAND_BOULDER
 
-
-def field_rocks(zone):
-    """{(x, z)}: the shut cells FireRed draws as boulders: rock (`walls` 'r' or 'w') in a group of FIELD_GROUP cells at most."""
-    cells, walls = zone.get('cells') or (), zone.get('walls')
-    if not walls:
-        return set()
-    left = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#' and walls[z][x] in 'rw'}
-    out = set()
-    while left:
-        group = [left.pop()]
-        for x, z in group:
-            for near in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
-                if near in left:
-                    left.remove(near)
-                    group.append(near)
-        if len(group) <= FIELD_GROUP:
-            out.update(group)
-    return out
 
 SHUT_EDGES = {'fence': 'f', 'rock': 'w', 'made_rock': 'w', 'bush': 'b', 'wall': 'b'}
 
@@ -4756,7 +4743,7 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         return dresses[kind]
 
     out, files, lines, at_sea, walls = [], set(), {}, [], {}
-    loose = field_rocks(zone)
+    masses = None
     outdoor = zone.get('kind') in ('town', 'route')
     cells = zone.get('cells') or ()
     wet = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '~'
@@ -4795,9 +4782,16 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         (x, z), what = row['cell'], row['what']
         if what == QUIZ_DESK_ROW:
             continue
-        # FireRed's rock or boulder that the unseen pass stands up is rock, never the town's hedge (BUG-5e1a7bbb)
-        if what == 'wall' and outdoor and (x, z) in loose:      # a cliff's or a bank's cell keeps what it wore
-            what = 'boulder' if zone['walls'][z][x] == 'r' else 'rock'
+        # FireRed's rock that the unseen pass stands up is never the town's hedge (BUG-5e1a7bbb): a ledge's corner and side run are the ledge,
+        # which the ground draws; only rock the ground lays flat takes a rock
+        if what == 'wall' and outdoor and zone.get('walls') and zone['walls'][z][x] in 'rw':
+            if zone['walls'][z][x] == 'r':
+                if masses is None:
+                    masses = set().union(*made_ground.rock_field(zone)) if 'heights' in zone else set()
+                if (x, z) in masses or any(cells[b][a] != '#' and abs(height(a, b) - height(x, z)) > 0.05 for a, b in
+                                           ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if 0 <= b < len(cells) and 0 <= a < len(cells[b])):
+                    continue
+            what = 'boulder'      # on land, beside water too
         if what in ('wall', 'rock') and cave_lone:
             lone = cave_lone
             made = (pieces.boulder(lone['from'], x + z, *([lone['skin']] if 'skin' in lone else [])) if lone.get('boulder')
