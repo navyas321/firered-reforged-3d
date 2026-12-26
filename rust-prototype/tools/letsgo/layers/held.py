@@ -496,9 +496,9 @@ def _beat(need):
     return next(i for i, (_, adds) in enumerate(STAGES) if need in adds)
 
 
-def late(maps, zones, layers):
-    """The whole world walked from Pallet's two doors (and every harbour once there is a ferry; Fly left out): what the layers' plan reaches
-    later than FireRed, or never. -> {(place, id): (FireRed's step, the plan's step or None)}; those nobody talks to and who see nobody need no way."""
+def order(maps, zones, layers):
+    """The whole world walked from Pallet's two doors (and every harbour once there is a ferry; Fly left out). -> (earlier, later) as `walk`
+    gives them; those nobody talks to and who see nobody need no way."""
     gates = {}
     for layer in layers:
         back = {(x[2], x[3]): (x[0], x[1]) for x in layer.get("named", [])}
@@ -518,9 +518,32 @@ def late(maps, zones, layers):
                     out.append(cellof[(name, ident)])
         return out
 
-    _, later = walk(lambda held: fr_world({k: v for k, v in maps.items() if k in laid}, gates, held), lambda held: plan_world(maps, zones, layers, held), seeds)
+    got = walk(lambda held: fr_world({k: v for k, v in maps.items() if k in laid}, gates, held), lambda held: plan_world(maps, zones, layers, held), seeds)
     mute = {(n, "npc:%d" % p["local_id"]) for n in maps for p in maps[n].get("npcs", []) if p.get("script") == "0x0" and not int(p.get("trainer_sight") or 0)}
-    return {key: step for key, step in later.items() if key not in mute}
+    return tuple({key: step for key, step in half.items() if key not in mute} for half in got)
+
+
+def late(maps, zones, layers):
+    """What the layers' plan reaches later than FireRed, or never. -> {(place, id): (FireRed's step, the plan's step or None)}."""
+    return order(maps, zones, layers)[1]
+
+
+def gate_faults(maps, zones, layers):
+    """One line for each thing the plan reaches in an earlier step of the story than FireRed does: a tree, guard or line walked round. What
+    FireRed's own walk never reaches (our own people, scenery) is not asked; nor is a gate that opens by hand (open in both walks)."""
+    steps = [s[0] for s in STAGES]
+    return ["GAME FAULT gate walked round: %s %s reached at '%s' (FireRed: '%s')" % (place, ident, steps[ours], steps[theirs])
+            for (place, ident), (ours, theirs) in sorted(order(maps, zones, layers)[0].items()) if theirs is not None]
+
+
+if __name__ == "__main__":  # python held.py <world folder> <data folder>
+    import sys
+
+    import things
+
+    _, maps, zones, layers = things.read(sys.argv[1], sys.argv[2])
+    found = gate_faults(maps, zones, layers)
+    print("\n".join(found + ["gate walked round: %d" % len(found)]))
 
 
 def live_cells(maps, gates, held):
