@@ -3272,6 +3272,8 @@ fn a_walk_picks_the_pokemon_a_chooser_asks_for() {
     std::fs::write(&list, r#"{"scenes": {"still": {"about": "a test", "steps": [], "place": {"map": "pallet", "cell": [10, 8], "facing": [0, 1]}}}}"#).unwrap();
     let quiet = walk(&format!("{}#still", list.display()), &bot_lines("wait 2\ngoal battle\n").unwrap(), &on);
     assert!(matches!(&quiet, End::Failed(why) if why.contains("no battle")), "{quiet:?}");
+    // (west and north of where he began are fewer cells: the figures are signed)
+    assert!(bot_lines("goal moved -3 -1\n").is_ok(), "a walk that went west and north names its goal");
     let still = |goal: &str| walk(&format!("{}#still", list.display()), &bot_lines(&format!("wait 2\n{goal}\n")).unwrap(), &on);
     let (stayed, gone) = (still("goal moved 0 0"), still("goal moved 1 0"));
     let nobody = still("goal beside pallet npc:99");
