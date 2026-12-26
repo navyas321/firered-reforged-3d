@@ -6695,8 +6695,13 @@ pub(super) fn rebuild(
                 } else if !m.terrain_walkable(n.at) {
                     let (made, cell) = laid.map_or((m.id.as_str(), n.at), |l| l.file_at(&m.id, n.at));
                     let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path());
-                    let top = folder.and_then(|f| firered_native_prototype::world_zone::top(f, made, cell));
-                    rest = top.map_or(rest, |t| t - ground);
+                    if let Some((top, on)) = folder.and_then(|f| firered_native_prototype::world_zone::rest_top(f, made, cell, ground, n.is_doll())) {
+                        // (a doll in the wall row is drawn on the piece south of it)
+                        let drawn = Cell(n.at.0 + on.0 - cell.0, n.at.1 + on.1 - cell.1);
+                        ground = scenery.ground(preferences.letsgo_scenery, &m.id, drawn.0 as f32, drawn.1 as f32);
+                        shift = Vec2::new((drawn.0 - n.at.0) as f32, (drawn.1 - n.at.1) as f32);
+                        rest = top - ground;
+                    }
                 }
             }
             thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::new(shift.x, ground, shift.y), rest, plan.as_ref().filter(|_| firered_native_prototype::furniture_plan::built(m)), n.is_doll(), seat, shift, m.indoor);

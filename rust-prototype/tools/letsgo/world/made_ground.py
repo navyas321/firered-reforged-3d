@@ -125,6 +125,11 @@ def flights(zone, of='stairs'):
     return {(x, z): (heights[z][x] / 100, FALL_ROW if x in under else stair_rise(zone, stairs, x, z)) for x, z in stairs}
 
 
+def sunk_bed(zone):
+    """How far under its water's line a fall's ground lies: a bed, as under a pool; nothing where no water can be made (`dry_falls`)."""
+    return 0.0 if zone.get('dry_falls') else BED
+
+
 def carried(zone):
     """{(x, z) outside the grid: the edge cell it lies past} where a cave's rock goes on to where the camera stops seeing: past a shut edge
     cell alone."""
@@ -219,6 +224,28 @@ def tiered(tops, rock, south):
     return {cell: high[top_of(n)] for cell, n in of.items()}
 
 
+def own_tops(zone, rock):
+    """{top cell: height} as each patch of the zone's `tops` stands by itself: a course over the highest walk nearest it."""
+    heights = zone.get('heights') or [[0] * len(row) for row in zone['cells']]
+    marked = zone.get('tops') or [' ' * len(row) for row in zone['cells']]
+    tops = {}
+    for patch in components({(x, z) for x, z in rock if marked[z][x] == 'T'}):
+        high = round(max(heights[z][x] for x, z in patch) / 100 + TOP, 4)
+        tops.update({cell: high for cell in patch})
+    return tops
+
+
+def risen(zone):
+    """(how many of the zone's tops FireRed's drawn order stands higher, how many tops it has)."""
+    rock = rocks(zone)
+    before = own_tops(zone, rock) if rock else {}
+    patches = components(set(before))
+    if zone.get('south_walls') is None:
+        return 0, len(patches)
+    after = tiered(before, rock, zone['south_walls'])
+    return sum(after[min(p)] > before[min(p)] for p in patches), len(patches)
+
+
 def rock_field(zone):
     """({top cell: its height}, {face cell: (its height, the ground it wears)}) of a town's or a route's rock. A cell of the zone's `tops` is a
     top: flat, all that touch at one height, a course over the highest walk nearest any of them (a rock cell's own height). Every other rock
@@ -233,11 +260,8 @@ def rock_field(zone):
     marked = zone.get('tops') or [' ' * len(row) for row in cells]
     floor, kinds = zone.get('floor'), zone.get('floor_kinds', {})
     plain = added_cells.PLAIN.get(zone.get('kind'), 'ground')
-    top = {(x, z) for x, z in rock if marked[z][x] == 'T'}
-    tops = {}
-    for patch in components(top):
-        high = round(max(heights[z][x] for x, z in patch) / 100 + TOP, 4)
-        tops.update({cell: high for cell in patch})
+    tops = own_tops(zone, rock)
+    top = set(tops)
     if zone.get('south_walls') is not None:
         tops = tiered(tops, rock, zone['south_walls'])
     face = rock - top
@@ -363,7 +387,8 @@ def surface(zone, tops):
             elif (x, z) in stairs or (x, z) in falls:      # the north half higher; the cell's middle height between them
                 quarter = (stairs.get((x, z)) or falls[x, z])[1] / 4
                 role = 'waterfall' if (x, z) in falls else plain      # a flight is a slope of the ground, a fall a slope of water
-                here = [(h + quarter, role), (h - quarter, role)]
+                under = h - sunk_bed(zone) if (x, z) in falls else h      # whose ground is a bed under the water's line
+                here = [(under + quarter, role), (under - quarter, role)]
             else:
                 here = [(h, kind_at(x, z))] * 2
                 if cave and kind_at(x, z) == 'ladder':      # a ladder down stands in a pit in the cell's north half
@@ -723,7 +748,8 @@ def faces(zone, tops, row=None):
                 return
     across, down = len(zone['cells'][0]), len(zone['cells'])
     cave = zone.get('kind') == 'cave'
-    slopes = {**flights(zone), **flights(zone, 'waterfall')}
+    falls = flights(zone, 'waterfall')
+    slopes = {**flights(zone), **{c: (middle - sunk_bed(zone), rise) for c, (middle, rise) in falls.items()}}
     upright = doorways(zone)
     rock = rocks(zone)      # whose sides lean
     blank = {(x, z): zone['heights'][z][x] / 100 if zone.get('heights') else 0.0

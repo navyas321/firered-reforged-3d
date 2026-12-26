@@ -2079,8 +2079,11 @@ impl Made {
     fn emit(&self, frame: f32, s: &Step, n: usize, emitters: &[Emitter], origin: &dyn Fn(f32) -> ([f32; 3], f32), last: f32, out: &mut Vec<Sprite>) {
         let e = &emitters[n];
         let mut alive = 0;
-        // A child of an emitter that is no child itself is born from that one's particles; any other fires of itself.
-        let born_of = e.born_of.as_ref().and_then(|of| Some((of, emitters.get(of.emitter)?))).filter(|(of, parent)| of.emitter != n && parent.born_of.is_none());
+        // A child is born from its parent's particles, and a child of a child from its own parent's (two generations); any other
+        // fires of itself.
+        let above = |p: &Emitter| p.born_of.as_ref().and_then(|g| Some((g.clone(), emitters.get(g.emitter)?)));
+        let born_of = e.born_of.as_ref().and_then(|of| Some((of, emitters.get(of.emitter)?)))
+            .filter(|(of, parent)| of.emitter != n && above(parent).is_none_or(|(g, grand)| g.emitter != n && g.emitter != of.emitter && grand.born_of.is_none()));
         let Some((of, parent)) = born_of else {
             let mut fired = births(e, s.at - s.ahead + e.delay, frame, last, e.life * e.stays());
             fired.extend(trail(e, s.at - s.ahead + e.delay, frame, last, &|f| origin(f).0, e.life * e.stays()));
@@ -2088,9 +2091,39 @@ impl Made {
             return;
         };
         // The parent's particles, those gone too for as long as a child of theirs may still be seen.
-        let keep = parent.life + e.life + e.duration;
-        let mut held = births(parent, s.at - s.ahead + parent.delay, frame, last, keep);
-        held.extend(trail(parent, s.at - s.ahead + parent.delay, frame, last, &|f| origin(f).0, keep));
+        let Some((g, grand)) = above(parent) else {
+            let keep = parent.life + e.life + e.duration;
+            let mut held = births(parent, s.at - s.ahead + parent.delay, frame, last, keep);
+            held.extend(trail(parent, s.at - s.ahead + parent.delay, frame, last, &|f| origin(f).0, keep));
+            self.bear(frame, s, n, e, of, parent, held, origin, &mut alive, out);
+            return;
+        };
+        // A child of a child: its parent's particles are born from each of the grandparent's, where that one then is.
+        let keep = grand.life + parent.life + parent.duration + e.life + e.duration;
+        let mut first = births(grand, s.at - s.ahead + grand.delay, frame, last, keep);
+        first.extend(trail(grand, s.at - s.ahead + grand.delay, frame, last, &|f| origin(f).0, keep));
+        for (index, born) in first {
+            let gr = |d: u32| roll(s.handle, g.emitter as u32, index, d);
+            let life = grand.life * (1. - grand.life_random * gr(0));
+            let (start, end) = (born + life * g.at + parent.delay, born + life);
+            let until = if g.at < 1. { end } else { f32::INFINITY };
+            if life <= 0. || start > frame || start > until {
+                continue;
+            }
+            let at = |when: f32| self.flight(s, grand, &gr, born, origin, when, frame);
+            let there = |when: f32| (at(when.min(end)), origin(when.min(end)).1);
+            let mut held = births(parent, start, frame, until, keep);
+            held.extend(trail(parent, start, frame, until, &at, keep));
+            for particle in &mut held {
+                particle.0 = particle.0.wrapping_add(index.wrapping_mul(1_000_003));
+            }
+            self.bear(frame, s, n, e, of, parent, held, &there, &mut alive, out);
+        }
+    }
+
+    /// The particles of emitter `n` born from the parent's particles `held`, which fly from `origin`.
+    #[allow(clippy::too_many_arguments)]
+    fn bear(&self, frame: f32, s: &Step, n: usize, e: &Emitter, of: &BornOf, parent: &Emitter, held: Vec<(u32, f32)>, origin: &dyn Fn(f32) -> ([f32; 3], f32), alive: &mut usize, out: &mut Vec<Sprite>) {
         for (index, born) in held {
             let pr = |d: u32| roll(s.handle, of.emitter as u32, index, d);
             let life = parent.life * (1. - parent.life_random * pr(0));
@@ -2130,7 +2163,7 @@ impl Made {
                 let size = if takes("size") { at_keys(&parent.grow, t, 1, 1.) } else { 1. };
                 (colour, turn, size)
             };
-            self.particles(frame, s, n, e, fired, &there, &taken, &mut alive, out);
+            self.particles(frame, s, n, e, fired, &there, &taken, alive, out);
         }
     }
 
@@ -4326,6 +4359,14 @@ mod tests {
         assert_eq!(trail_at(&m, 15.), [0., 0.5, 1., 1.5]);
         // Its particles outlive the parent's, which is gone at 20 and bears no more.
         assert_eq!(trail_at(&m, 25.), [0., 0.5, 1., 1.5]);
+    }
+
+    #[test]
+    fn a_child_of_a_child_is_born_where_its_own_parents_particles_are() {
+        let m = parent_and(r#"{"born_of":{"emitter":0,"at":0},"count":1,"every":5,"duration":20,"life":30,"size":[1,1,1]},{"born_of":{"emitter":1,"at":0},"count":1,"every":50,"duration":20,"life":30,"size":[1,1,1]}"#);
+        let mut at: Vec<f32> = m.sprites(15., |_, _| Anchor { pos: [0.; 3], yaw: 0. }).iter().filter(|s| s.emitter == 2).map(|s| (s.pos[0] * 100.).round() / 100.).collect();
+        at.sort_by(f32::total_cmp);
+        assert_eq!(at, [0., 0.5, 1., 1.5]);
     }
 
     #[test]

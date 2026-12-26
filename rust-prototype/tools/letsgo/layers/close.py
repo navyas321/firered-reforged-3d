@@ -1062,6 +1062,28 @@ def turned_to_floor(layer, place, zone):
         layer.setdefault("faces", {})[ident] = way
 
 
+def turned_world(world, maps):
+    """turned_to_floor over every written layer, after the passes that move a person or shut a cell. -> report lines."""
+    folder, out = os.path.join(world, "layers"), []
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        path = os.path.join(folder, name)
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        before = json.dumps(data, sort_keys=True)
+        for layer in [data] + data.get("also", []):
+            zone = os.path.join(world, "zones", "%s.json" % layer.get("zone"))
+            if layer.get("firered") in maps and os.path.isfile(zone):
+                with open(zone, encoding="utf-8") as f:
+                    turned_to_floor(layer, maps[layer["firered"]], json.load(f))
+        if json.dumps(data, sort_keys=True) != before:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, separators=(",", ":"))
+            out.append("%s: a trainer who faced a wall is turned to floor" % name[:-5])
+    return out
+
+
 def seen_again(layer, place, zone, holders=()):
     """A trainer this step's walls and moves left looking into one of them goes to floor he sees (anchors.seeing, which the plan ran
     before them). `holders`: who holds a way stays."""

@@ -64,6 +64,24 @@ fn nickname(typed: &str, species_name: &str) -> Option<String> {
     (!typed.is_empty() && !typed.eq_ignore_ascii_case(species_name)).then(|| typed.to_string())
 }
 
+/// The keys on the Dex page and on the nickname question: the answer that ends the screen, if this press gave one. YES opens the
+/// naming screen, which `drive` runs.
+fn answered(flow: &mut Flow, zoomed: bool, a: bool, b: bool, up: bool, down: bool) -> Option<Option<String>> {
+    match flow.stage {
+        // A or B closes it once the zoom has ended (pokedex_screen.c: the input waits for the zoom).
+        FlowStage::Dex => ((a || b) && zoomed).then_some(None),
+        FlowStage::Ask if up || down => {
+            flow.cursor = usize::from(down);
+            None
+        }
+        FlowStage::Ask if a && flow.cursor == 0 => {
+            flow.entry = Some(Entry::new("", POKEMON_NAME_MAX));
+            None
+        }
+        FlowStage::Ask => (a || b).then_some(None),
+    }
+}
+
 /// Opens the screen the director waits at, takes the player's answers, and lets the director go on when it is answered.
 pub(super) fn drive(mut screen: ResMut<Screen>, mut director: ResMut<Director>, session: Res<Session>, keys: Res<ButtonInput<KeyCode>>, mut typed: MessageReader<KeyboardInput>, time: Res<Time<Real>>, mut page: ResMut<DexPage>) {
     let typed: Vec<KeyboardInput> = typed.read().cloned().collect();
@@ -98,41 +116,23 @@ pub(super) fn drive(mut screen: ResMut<Screen>, mut director: ResMut<Director>, 
     let up = [KeyCode::ArrowUp, KeyCode::KeyW].iter().any(|k| keys.just_pressed(*k));
     let down = [KeyCode::ArrowDown, KeyCode::KeyS].iter().any(|k| keys.just_pressed(*k));
     let mut answer: Option<Option<String>> = None;
-    match flow.stage {
-        FlowStage::Dex => {
-            // A or B closes it once the zoom has ended (pokedex_screen.c: the input waits for the zoom).
-            if (a || b) && page.age >= DEX_OPEN {
-                answer = Some(None);
-            }
-        }
-        FlowStage::Ask => {
-            if let Some(entry) = flow.entry.as_mut() {
-                for press in super::team_screen::name_presses(&keys, &typed) {
-                    match entry.press(press) {
-                        Outcome::Open => {}
-                        Outcome::Done(name) => {
-                            answer = Some(name.and_then(|n| nickname(&n, &super::team_screen::species_name(&session.data, flow.species))));
-                            break;
-                        }
-                        // The naming screen left as it was: no nickname.
-                        Outcome::Cancelled => {
-                            answer = Some(None);
-                            break;
-                        }
-                    }
+    if let (FlowStage::Ask, Some(entry)) = (flow.stage, flow.entry.as_mut()) {
+        for press in super::team_screen::name_presses(&keys, &typed) {
+            match entry.press(press) {
+                Outcome::Open => {}
+                Outcome::Done(name) => {
+                    answer = Some(name.and_then(|n| nickname(&n, &super::team_screen::species_name(&session.data, flow.species))));
+                    break;
                 }
-            } else if up || down {
-                flow.cursor = usize::from(down);
-            } else if a {
-                if flow.cursor == 0 {
-                    flow.entry = Some(Entry::new("", POKEMON_NAME_MAX));
-                } else {
+                // The naming screen left as it was: no nickname.
+                Outcome::Cancelled => {
                     answer = Some(None);
+                    break;
                 }
-            } else if b {
-                answer = Some(None);
             }
         }
+    } else {
+        answer = answered(flow, page.age >= DEX_OPEN, a, b, up, down);
     }
     if let Some(nick) = answer {
         if flow.stage == FlowStage::Ask {
@@ -305,12 +305,28 @@ pub(super) fn draw(
 
 #[cfg(test)]
 mod tests {
-    use super::{dex_zoom, nickname, page_panel, DEX_FADE, DEX_ZOOM_STEP};
+    use super::{answered, dex_zoom, nickname, page_panel, Flow, FlowStage, DEX_FADE, DEX_ZOOM_STEP};
     use crate::{ui_parts, ui_tokens as t};
     use bevy::prelude::*;
 
     /// BL-3292: the page's last line never runs under the button. The cue as the game spawns it stands over the panel's
     /// bottom edge; the room the panel keeps under its text is at least as high as the cue's top at the top of its bob.
+    #[test]
+    fn every_screen_of_a_catch_ends_by_the_keys() {
+        let flow = |stage| Flow { stage, species: 1, name: "BULBASAUR".into(), key: String::new(), cursor: 0, entry: None };
+        let mut dex = flow(FlowStage::Dex);
+        assert_eq!(answered(&mut dex, false, true, false, false, false), None, "the page waits for its zoom");
+        assert_eq!(answered(&mut dex, true, true, false, false, false), Some(None));
+        assert_eq!(answered(&mut dex, true, false, true, false, false), Some(None));
+        let mut ask = flow(FlowStage::Ask);
+        assert_eq!(answered(&mut ask, true, false, true, false, false), Some(None), "B is NO");
+        assert_eq!(answered(&mut ask, true, false, false, false, true), None);
+        assert_eq!(answered(&mut ask, true, true, false, false, false), Some(None), "NO chosen");
+        let mut yes = flow(FlowStage::Ask);
+        assert_eq!(answered(&mut yes, true, true, false, false, false), None);
+        assert!(yes.entry.is_some(), "YES opens the naming screen");
+    }
+
     #[test]
     fn the_page_keeps_the_button_s_room_under_its_text() {
         let mut world = World::new();

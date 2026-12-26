@@ -67,6 +67,13 @@ def their_ground(maps):
     return out
 
 
+def _over(data, other, offset, cell):
+    """Whether `cell` of a zone lies outside its own ground and on ground of the neighbour that lies at `offset`."""
+    def at(rows, x, y):
+        return rows[y][x] if 0 <= y < len(rows) and 0 <= x < len(rows[y]) else " "
+    return at(data["cells"], *cell) == " " and at(other["cells"], cell[0] - offset[0], cell[1] - offset[1]) in ".~"
+
+
 def our_ground(zones, layers):
     """zone -> what is walked, on foot and surfing, from any way into it, with every gate open."""
     arrive = collections.defaultdict(set)
@@ -92,6 +99,10 @@ def our_ground(zones, layers):
         edges = {"east": lambda c: c[0] == wide - 1, "west": lambda c: c[0] == 0, "south": lambda c: c[1] == high - 1, "north": lambda c: c[1] == 0}
         for j in data.get("joins", []):
             seeds |= {c for c in walk if edges[j["side"]](c)}
+            # two zones lie over each other: the seam between them need not be this one's own edge (Route 20's east zone begins columns
+            # inside its array, where the west one ends), and every step from here into the neighbour's ground is a way in
+            if j["to"] in zones:
+                seeds |= {c for c in walk if any(_over(data, zones[j["to"]], j["offset"], (c[0] + x, c[1] + y)) for x, y in STEPS)}
         # (a lift's made door is a way in: the ride sets him down on it, and the zone need have no door there)
         seeds |= {tuple(d["cell"]) for layer in by_zone[name] for d in layer.get("doors_made", []) if str(d.get("to")).endswith("_elevator")}
         out[name] = flood(walk, seeds or walk, zone["ledges"])

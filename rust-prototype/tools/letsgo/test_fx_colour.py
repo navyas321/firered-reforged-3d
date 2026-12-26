@@ -90,3 +90,32 @@ def test_a_picture_looked_up_by_facing_takes_the_second_constant_as_its_colour(t
     mat['switches']['SubColor_Tex1Enable'] = True
     mat['values'] = {'Tex01_UVW': 1, 'Tex01_Color_Choice': 1}
     assert char2glb.fx_colour(m, mat, str(tmp_path)) == (None, (0.032, 0.032, 0.032))
+
+
+def test_a_picture_that_picks_between_two_constants_is_baked_with_both(tmp_path):
+    """A leaf's veins and rim: with `SubColor_Tex1Enable` the picture's first channel picks ConstantColor01 (white in it) or
+    ConstantColor02 (black), on the mesh's own places; a two-channel picture's second channel stays its shape."""
+    light, dark = (1.0, 1.0, 1.0), (0.0, 0.214, 0.0)
+    pick = Image.new('L', (4, 4), 255)
+    pick.paste(0, (0, 0, 2, 4))         # the left half is vein
+    shape = Image.new('L', (4, 4), 255)
+    shape.paste(0, (0, 0, 4, 1))        # the top row is off the leaf
+    Image.merge('RGBA', (pick, shape, Image.new('L', (4, 4), 0), Image.new('L', (4, 4), 255))).save(os.path.join(tmp_path, 'leaf_a.png'))
+    m = {'textures': ['leaf_a']}
+    mat = material([('Tex01WRAP', 0)], {'ConstantColor01': light, 'ConstantColor02': dark}, tex01=True)
+    mat['switches']['SubColor_Tex1Enable'] = True
+    mat['values'] = {'Tex01_Color_Choice': 1, 'R0_A1_Tex01_Alpha': 1.0}
+    with Image.open(char2glb.fx_two(m, mat, str(tmp_path))) as out:
+        out = out.convert('RGBA')
+        assert out.getpixel((3, 2)) == (255, 255, 255, 255), 'the first constant'
+        assert out.getpixel((0, 2)) == (0, 127, 0, 255), 'the second, as the picture is stored (sRGB of 0.214)'
+        assert out.getpixel((3, 0))[3] == 0, 'the shape'
+    mat['values'] = {'Tex01_Color_Choice': 1}
+    with Image.open(char2glb.fx_two(m, mat, str(tmp_path))) as out:
+        assert out.convert('RGBA').getpixel((3, 0))[3] == 255, 'no clearness taken from the picture'
+    mat['values'] = {'Tex01_Color_Choice': 1, 'Tex01_UVW': 1}
+    assert char2glb.fx_two(m, mat, str(tmp_path)) is None, 'looked up by facing: another rule'
+    mat['values'] = {'Tex01_Color_Choice': 0}
+    assert char2glb.fx_two(m, mat, str(tmp_path)) is None, "the picture's own colour is asked"
+    mat['values'], mat['switches']['SubColor_Tex1Enable'] = {'Tex01_Color_Choice': 1}, False
+    assert char2glb.fx_two(m, mat, str(tmp_path)) is None

@@ -128,3 +128,12 @@ def test_the_iris_record_lays_the_game_s_compose_over_the_baked_cells():
     assert got['rows'] == [[0, 0.0, 0.0], [36, 0.0, 0.25]] and got['row_h'] == 32 and got['flip_v'] is True
     assert got['layer_scale'] == [2.0, 2.0] and got['layer_translate'] == [0.1, 0.2] and got['wrap'] == [1, 1] and got['layer_wrap'] == [1, 2]
     assert got['under'] is False and got['lerp'] == 0.8 and got['tint'] == [1.0, 0.5, 0.25] and got['add'] == [0.0, 0.0, 0.0]
+
+
+def test_a_mouth_that_only_its_roar_moves_is_read_too():
+    """A kind whose pack holds neither eye01 nor mouth01 can still open its mouth: the roar's cell and its motions' own."""
+    roar_alone = dict(eye=None, mouth=None, roar=object())
+    assert bu.reads_face('pm0302_00_00-Mouth', roar_alone)
+    assert not bu.reads_face('pm0302_00_00-Eye', roar_alone), 'an eye takes nothing from the roar'
+    assert bu.reads_face('Eye', dict(eye=object(), mouth=None))
+    assert not bu.reads_face('Mouth', dict(eye=None, mouth=None, roar=None))
