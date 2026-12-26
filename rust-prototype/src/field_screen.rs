@@ -130,7 +130,7 @@ fn person_name(map: &firered_native_prototype::Map, id: u16) -> Option<String> {
 /// person, one name, so the box reads what the line says, on every map, and the other lines of his scene read the same (the map's PROF OAK
 /// is the line's OAK). A box with no speaker (a sign, the game's own line) stays without one unless the line's name is a person's there.
 fn line_speaker(page: &str, map: &firered_native_prototype::Map, names: &[String; 2], rule: &str) -> String {
-    let as_lines = |name: &str| if name.eq_ignore_ascii_case("prof oak") { "OAK".to_string() } else { name.to_string() };
+    let as_lines = |name: &str| if name.replace('.', "").eq_ignore_ascii_case("prof oak") { "OAK".to_string() } else { name.to_string() };
     let Some((said, _)) = page.split_once(": ") else { return as_lines(rule) };
     let rival = said.eq_ignore_ascii_case(&names[1]);
     let capitals = said.len() <= 16 && said.chars().any(char::is_alphabetic) && said.chars().all(|c| c.is_uppercase() || " .'\u{2019}".contains(c));

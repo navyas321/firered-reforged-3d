@@ -1032,7 +1032,7 @@ impl Actors {
             .map(|a| Npc {
                 at: a.at,
                 // A person drawn by a variable has no name of their own: no speaker's tag (as `World::load_keeping`).
-                name: if a.object.graphics.starts_with("OBJ_EVENT_GFX_VAR_") { String::new() } else { a.object.graphics.replace("OBJ_EVENT_GFX_", "").replace('_', " ") },
+                name: if a.object.graphics.starts_with("OBJ_EVENT_GFX_VAR_") { String::new() } else { crate::tag_of(&self.map, a.object.local_id, &a.object.graphics.replace("OBJ_EVENT_GFX_", "").replace('_', " "), &a.object.script) },
                 lines: Vec::new(),
                 script: a.object.script.clone(),
                 // The elevation the person has on its cell now (BUG-77067ad1), not its template's.
@@ -2429,10 +2429,45 @@ mod tests {
             game.pending_script
         };
         assert_eq!(talk(&world, 4), Some(("ViridianCity_EventScript_TutorialOldMan".to_owned(), String::new())), "no tag at all");
-        assert_eq!(talk(&world, 5).map(|(_, speaker)| speaker), Some("WOMAN 3".to_owned()), "a person with a picture of their own keeps the name");
+        assert_eq!(talk(&world, 5).map(|(_, speaker)| speaker), Some("WOMAN".to_owned()), "a person with a picture of their own keeps the name, less the file's number");
     }
 
     /// The rule for every map, not Viridian's alone: the Trainer Tower's trainers, the Union Room's people, the old man and the rest.
+    /// BUG-5e1a7b93: a story game's people are the actors, and their boxes read the picture's name (WOMAN 2 over SELPHY's first words).
+    #[test]
+    fn no_actor_s_tag_is_a_word_of_the_files() {
+        const NEVER: [&str; 11] = ["MEW TRUCK", "MEW GATE", "MEW SWITCH", "REMAKER DESK", "SEAGALLOP", "SS ANNE", "HO OH", "MR FUJI", "PROF OAK", "LT SURGE", "DUDE"];
+        let data = Data::source();
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
+        let state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let mut seen = 0;
+        let mut wrong = std::collections::BTreeSet::new();
+        let maps: Vec<String> = data.maps.keys().filter(|id| world.maps.iter().any(|m| &m.id == *id)).cloned().collect();
+        for id in maps {
+            let mut actors = Actors::default();
+            actors.load(&data, &id, &state, &[]).unwrap();
+            actors.actors.iter_mut().for_each(|a| a.present = true);
+            actors.sync(&mut world, &state);
+            for n in &world.map(&id).npcs {
+                seen += 1;
+                let last = n.name.rsplit(' ').next().unwrap_or("");
+                let files = !n.name.is_empty() && (last.len() < 2 || last.chars().any(|c| c.is_ascii_digit()));
+                if files || NEVER.iter().any(|w| n.name.contains(w)) || n.name.contains("DELIVERYMAN") || n.name.contains("GBA") || n.name.contains("UNION ROOM") {
+                    wrong.insert(n.name.clone());
+                }
+            }
+        }
+        assert!(seen > 1000 && wrong.is_empty(), "{seen} actors: {wrong:?}");
+        let said = |map: &str, local: u16, world: &mut World| {
+            let mut actors = Actors::default();
+            actors.load(&data, map, &state, &[]).unwrap();
+            actors.actors.iter_mut().for_each(|a| a.present = true);
+            actors.sync(world, &state);
+            world.map(map).npcs.iter().find(|n| n.local_id == local).map(|n| n.name.clone())
+        };
+        assert_eq!(said("lost_cave_room10", 1, &mut world).as_deref(), Some("SELPHY"), "her object has no script of its own");
+    }
+
     #[test]
     fn no_person_drawn_by_a_variable_is_named_after_it() {
         let data = Data::source();
