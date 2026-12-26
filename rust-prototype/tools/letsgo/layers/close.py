@@ -73,6 +73,50 @@ WALLED = 6  # the most cells of a gap a wall may take beside those who hold it
 NEAR = 24  # cells round what shuts there now that a widened gate may reach
 
 
+def _walled_runs(more, now, floor, left):
+    """In rooms a key door's added cells are a straight run that, with the door's own cells in line, meets a wall at both ends: those of
+    `more` that are; the others are left and said in `left`."""
+    kept, todo = set(), set(more)
+    while todo:
+        run = [todo.pop()]
+        for x, y in run:
+            for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                if n in todo:
+                    todo.discard(n)
+                    run.append(n)
+
+        def walled(axis):
+            if len({c[1 - axis] for c in run}) > 1:
+                return False
+            line = set(run)
+            for step in (-1, 1):
+                end = min(line, key=lambda c: -step * c[axis])
+                nxt = lambda c: (c[0] + step, c[1]) if axis == 0 else (c[0], c[1] + step)
+                while nxt(end) in now:
+                    end = nxt(end)
+                if nxt(end) in floor:
+                    return False
+            return True
+
+        if walled(0) or walled(1):
+            kept |= set(run)
+        else:
+            left.append("a run of %d cells at %s is not walled at both ends" % (len(run), min(run)))
+    return kept
+
+
+def _on_their_doors(layer, cells):
+    """Each of `cells` shuts with the gate it lies nearest to, on that door's own flag."""
+    doors = list(layer["gates"])
+    by = {}
+    for c in sorted(cells):
+        n = min(range(len(doors)), key=lambda i: min(abs(c[0] - x) + abs(c[1] - y) for x, y in doors[i]["cells"]))
+        by.setdefault(n, []).append(list(c))
+    for n, mine in sorted(by.items()):
+        more_of = {k: v for k, v in doors[n].items() if k in ("opens", "make", "shut")}
+        layer["gates"].append(dict(dict({"model": None, "make": "barrier"}, **more_of), cells=mine))
+
+
 def _holders(case):
     """What of the layer shuts for the case's kind: (its cells now, how it takes more, None where only people hold it)."""
     layer, kind = case["layer"], case["kind"]
@@ -451,6 +495,14 @@ def widen_one(case):
         _hold(layer, case["people"], held)
         # the rest of the gap is shut for good: FireRed's way is as wide as those who hold it, and stays open when they leave
         stood = {c: what or ("wall" if c in gaps[len(case["people"]):] else None) for c, what in stood.items()}
+    elif case.get("rooms") and case.get("gate") == case["kind"]:  # key doors: the room's own shut it; no wall is made
+        said = []
+        more = _walled_runs(more, set(now), case["floor"], said)
+        left += said
+        _on_their_doors(layer, more)
+        stood = {}
+        if said and not more:
+            return left
     else:
         stood = {c: case.get("fr_shut", lambda c: None)(c) for c in more}
         # FireRed's own stands for good only where nothing is lost by it once the gate is open: else the cell is the gate's
@@ -1118,6 +1170,7 @@ def lay(world, maps, field=None, hand=None, only=None):
         stand = stands_for(maps[case["place"]], case["layer"])
         case["own"] = {c: {way for way, ground in case.get("fr_ground", {}).items() if stand(c) in ground} for c in case["floor"]}
         case["fr_shut"] = stands_on(maps[case["place"]], case["layer"])
+        case["rooms"] = case["kind"] == "cardkey"      # Silph: a key door stands in a room's own doorway
         case["watched"] = checks.watched(maps[case["place"]], case["layer"]["cells"])
         case["under"] = underfoot(maps[case["place"]], case["layer"], case["people"])
         case["furnished"] = anchors.furnished(zones[case["layer"]["zone"]].get("furniture", []))
