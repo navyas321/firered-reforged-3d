@@ -482,6 +482,7 @@ def test_a_weathers_stretched_sheet_is_laid_as_its_own_grid_says():
     """The sun's shafts hold one cell of a sheet two across and three down (`sun`, stretched; no other emitter lays that
     picture): the tiles are Unity's own, in the picture's space, so the grid is taken as the emitter says it."""
     import json
+    import os
     import tempfile
     from PIL import Image
     from moves import lg_particles, made

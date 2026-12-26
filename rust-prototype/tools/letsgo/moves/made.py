@@ -1688,6 +1688,10 @@ def make_weather(system, out_dir):
             continue
         files = {weather: [dict(e) for e in emitters]}
         for e in files[weather]:
+            # A stretched sheet square neither way, which no other emitter of the file says: Unity's tiles are the picture's own
+            # (a reading of which way they run along the streak; the cells of the sun's sheet are much alike).
+            if e.pop('grid_of', None) and 'own_grid' in lg_particles.ON:
+                e['unread'] = [n for n in e['unread'] if n != 'sheet grid']
             if any(bd_particles.holds(n) for n in e.get('unread', ())):
                 print('  weather %s: %s is not drawn (%s)' % (weather, e.get('name'), ', '.join(e['unread'])))
                 for key in ('count', 'rate', 'per_unit'):
