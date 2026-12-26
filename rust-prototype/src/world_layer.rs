@@ -583,6 +583,12 @@ impl Laid {
         walked_near(map, found).unwrap_or(found)
     }
 
+    /// Where a script sets a person or a thing (`setobjectxy`, `setobjectxyperm`): a person on a walked cell (`cell`); a thing
+    /// that is no walker where the layer lays it, walked or not (Cinnabar's boat on the sea east of the map).
+    pub fn object_cell(&self, map: &Map, at: Cell, walker: bool) -> Cell {
+        if walker { self.cell(map, at) } else { self.exact(&map.id, at) }
+    }
+
     /// Where a scene starts that begins at FireRed's cell `at`, looking or walking `facing` (`walked_before`).
     pub fn cell_before(&self, map: &Map, at: Cell, facing: Cell) -> Cell {
         let Some(known) = self.known.get(&map.id) else { return at };
@@ -2592,6 +2598,18 @@ mod tests {
         assert_eq!(turn.iter().fold(Cell(3, 3), |at, d| at.offset(*d)), Cell(3, 1), "the end written for the nearest start");
         assert_eq!(turn.len(), 2);
         assert_eq!(walk(99, Cell(0, 1)), None, "a list the layer does not name");
+    }
+
+    /// Cinnabar's boat (12-26): the layer lays FireRed's sea cell past the zone's east edge; moved to the nearest walked cell it
+    /// started on the shore and its five steps west ran over the lawn into the Poke Mart.
+    #[test]
+    fn a_script_sets_the_boat_on_the_sea_the_layer_names_past_the_edge() {
+        let world = laid_world();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.known.get_mut("town").unwrap().push((Cell(30, 8), Cell(34, 1)));
+        let map = world.map("town");
+        assert_eq!(laid.object_cell(map, Cell(30, 8), false), Cell(34, 1), "the boat: the sea the layer names");
+        assert!(map.terrain_walkable(laid.object_cell(map, Cell(30, 8), true)), "a person is set on a walked cell");
     }
 
     /// Viridian's tutorial man (12-25): FireRed turns him beside RED; laid one cell further off, he spoke across the gap.
