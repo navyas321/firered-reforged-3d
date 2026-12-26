@@ -4512,8 +4512,9 @@ mod tests {
             let m = lone(&format!(r#"{{"count":1,"life":50,"size":[1,1,1],"velocity":[0,10,0],"drag":0.5{damped}}}"#));
             m.sprites(3., anchor)[0].pos[1]
         };
-        assert!((at("") - 0.3).abs() < 1e-4, "{}", at(""));
-        assert!((at(r#","damps_all":true"#) - 0.175).abs() < 1e-4, "{}", at(r#","damps_all":true"#));
+        // (the user stands 1 up: the rest is how far it has gone)
+        assert!((at("") - 1.3).abs() < 1e-4, "{}", at(""));
+        assert!((at(r#","damps_all":true"#) - 1.175).abs() < 1e-4, "{}", at(r#","damps_all":true"#));
     }
 
     #[test]
