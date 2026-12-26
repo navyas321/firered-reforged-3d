@@ -127,5 +127,8 @@ def test_every_silph_floor_is_shut_and_opened_by_its_doors_as_fire_red_s():
         if layer["firered"].startswith("silph_co_") and layer["firered"] != "silph_co_elevator":
             place = maps[layer["firered"]]
             said += [layer["firered"] + " " + f for f in key_door_faults(place, zones[layer["zone"]], layer, plan.opened_of(place, field))]
-            assert not [b for b in layer.get("blocked", []) if b.get("what") == "wall"], layer["firered"] + " has a wall of ours"
+            path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rows", layer["zone"] + ".json")
+            with open(path, encoding="utf-8") as f:     # a row's wall is FireRed's own (11F's doorway side)
+                rowed = {tuple(c) for r in json.load(f)["rows"] if r.get("what") == "wall" for c in r.get("block", ())}
+            assert not [b for b in layer.get("blocked", []) if b.get("what") == "wall" and tuple(b["cell"]) not in rowed], layer["firered"] + " has a wall of ours"
     assert said == []
