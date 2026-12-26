@@ -307,8 +307,19 @@ def holds(name):
     return name in HOLDS or name.startswith('distortion ') or name.startswith('keyword ') or name.startswith('combiner ') and name != 'combiner motion'
 MODULES = (('SubModule', 'sub-emitter'), ('NoiseModule', 'noise'), ('CollisionModule', 'collision'))
 # (the start of a material number's name, the values that ask nothing, what is said of any other)
-NUMBERS = (('_TexRgbPowRef', (0, 1), 'picture power'), ('_CombinerAnim', (0,), 'combiner motion'), ('_UvScroll', (0,), 'picture scroll'),
+NUMBERS = (('_CombinerAnim', (0,), 'combiner motion'), ('_UvScroll', (0,), 'picture scroll'),
            ('_SoftParticlesEnabled', (0,), 'soft particle'))
+
+
+def numbers_of(tree):
+    """A material's numbers: its plain ones, and those of `NUMBERS`' names and the picture's power that the file keeps among its
+    colours (their first number)."""
+    held = tree['m_SavedProperties']
+    out = dict(held['m_Floats'])
+    for name, colour in dict(held.get('m_Colors') or ()).items():
+        if name in ('_TexRgbPowRef', '_CombinerAnim') or name.startswith('_UvScroll'):
+            out[name] = colour['r']
+    return out
 
 
 def trail_lay(e, turned):
@@ -354,6 +365,8 @@ def trail_said(e, trail, turned=None):
 
 def renderer_said(e, renderer):
     """How a particle is drawn, by its renderer's record; a billboard is not said."""
+    if renderer.get('m_SortingFudge'):      # of one file's parts the lower number is drawn over
+        e['order'] = round(renderer['m_SortingFudge'])
     draw = DRAWS.get(renderer.get('m_RenderMode', 0))
     if draw is None:
         e['unread'].add('render mode')
@@ -601,6 +614,8 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
         else:
             unread.add('blend pair')
         unread |= unknown_keywords(material.get('_keywords', ()))
+        if material.get('_TexRgbPowRef', 1) not in (0, 1):
+            e['picture_power'] = _n(material['_TexRgbPowRef'])
         for start_of, asks_nothing, said in NUMBERS:
             if any(k.startswith(start_of) and v not in asks_nothing for k, v in material.items()):
                 unread.add(said)
@@ -1106,7 +1121,7 @@ def read(data, shared=(), images=None, grids=None, colour=False):
         if not material:
             continue
         tree, picture, linear, raw = bundles.typetree(material), None, False, None
-        floats = dict(tree['m_SavedProperties']['m_Floats'])
+        floats = numbers_of(tree)
         floats['_keywords'] = set(tree.get('m_ValidKeywords') or (tree.get('m_ShaderKeywords') or '').split())
         anim = dict(tree['m_SavedProperties'].get('m_Colors') or ())
         if '_FresnelAlphaRef' in anim:

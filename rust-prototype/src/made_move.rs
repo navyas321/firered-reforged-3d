@@ -441,6 +441,12 @@ pub struct Emitter {
     /// Let's Go: the part fades by how squarely its face is to the eye, between these two numbers (`view_fade_at`).
     #[serde(default)]
     pub view_fade: Option<[f32; 2]>,
+    /// Brilliant Diamond: the renderer's sorting number: of one file's parts the lower one is drawn over (0: none).
+    #[serde(default)]
+    pub order: i32,
+    /// Brilliant Diamond: the picture's colour is raised to this before the two colours meet (`_TexRgbPowRef`; 0: not said).
+    #[serde(default)]
+    pub picture_power: f32,
     /// Let's Go: a mesh's light tables put together (moves/made.py, `light_picture`): read across by how its face stands to the
     /// light, red mixes the second colour into the first and green is added.
     #[serde(default)]
@@ -1513,6 +1519,8 @@ impl Made {
         for s in self.steps.iter().filter(|s| s.at <= frame) {
             let who = s.who.min(1);
             let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            // A body's step runs by its ease number, as a camera's does.
+            let k = if matches!(s.what.as_str(), "scale" | "tint" | "turn" | "move_to" | "move_pos" | "move_back") { eased(s.ease, k) } else { k };
             let mix = |a: f32, b: f32| a + (b - a) * k;
             let mixed = |a: [f32; 3], b: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| mix(a[i], b[i])) };
             match s.what.as_str() {
