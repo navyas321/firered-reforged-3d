@@ -3,5 +3,5 @@
   "areas": ["moves"],
   "changes": "A particle set that a move puts at a standing spot is now placed there",
   "gains": "More moves from Brilliant Diamond are played as that game draws them",
-  "at": "2.2.1"
+  "at": "2.2.2"
 }

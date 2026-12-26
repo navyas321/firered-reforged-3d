@@ -3,5 +3,5 @@
   "areas": ["moves"],
   "changes": "A particle whose own alpha the material leaves out or adds one to is now read",
   "gains": "More moves from Brilliant Diamond are played as that game draws them",
-  "at": "2.2.1"
+  "at": "2.2.2"
 }
