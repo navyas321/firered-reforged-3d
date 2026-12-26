@@ -69,8 +69,6 @@ pub const SYSTEM_TEXTS: &[&str] = &[
     "Text_FirstShouldRestoreMonsHealth",
     "Text_MonsHealedShouldBuyPotions",
     "Text_MonsHealed",
-    "Text_HadQuiteAnExperienceTakeRest",
-    "Text_MomExplainHPGetPotions",
     "Text_WhitedOutLostMoney",
     "Text_WhitedOut",
     "Text_BootedUpPC",
@@ -2541,6 +2539,13 @@ pub(crate) mod tests {
         for label in ["Route15_WestEntrance_2F_Text_ExplainExpShare", "Route11_EastEntrance_2F_Text_ExplainItemfinder"] {
             assert!(!field.is_system_text(field.labels[label]), "{label} is a person's line");
         }
+        // A line that names its speaker is that person's, in whatever file it stands (BUG-5e1a7b9f: MOM's, in white_out.inc, showed
+        // her tag on the first page only).
+        let named: Vec<&str> = SYSTEM_TEXTS.iter().copied().filter(|l| {
+            let text = field.labels.get(*l).and_then(|at| field.text(*at).ok()).unwrap_or("");
+            text.split_once(": ").is_some_and(|(who, _)| !who.is_empty() && who.len() <= 12 && who.chars().all(|c| c.is_uppercase() || " .".contains(c)))
+        }).collect();
+        assert_eq!(named, Vec::<&str>::new(), "named lines listed as the game's own");
     }
 
     /// OW-4: every label of the own-words table is a text of FireRed's, and the field shows the table's line for it: the bedroom's

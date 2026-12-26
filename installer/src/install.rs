@@ -16,9 +16,13 @@ pub const CANCELLED: &str = "Cancelled.";
 pub const ALREADY_ADDED: &str = "Already added from these files. Nothing new to add.";
 /// The FireRed import's scripts in the order they run (recipes.json names each group's).
 pub const FIRERED_STAGES: [&str; 4] = ["import_battle_art.py", "import_music.py", "import_sound.py", "import_item_icons.py"];
-/// What Let's Go's import makes, on the drive at once: the scenery and rooms (3,247 MiB) and the models (1,478 MiB) of a 1.3.3 install. An update
-/// holds the same in the work folder, as a copy of what the game has. The 180: the arenas made since (about 5 MiB each).
-const LETSGO_MADE: u64 = (3_247 + 1_478 + 180) << 20;
+/// The Pokémon's and people's models on the drive (measured on a 1.3.3 install).
+const LETSGO_MODELS: u64 = 1_478 << 20;
+/// The battle arenas (about 5 MiB each).
+const LETSGO_ARENAS: u64 = 180 << 20;
+/// What Let's Go's import makes beside the moves and the world, which are counted by their own stages. An update holds the same in the
+/// work folder, as a copy of what the game has. No maps or rooms of the old kind: no stage makes them since the made world.
+const LETSGO_MADE: u64 = LETSGO_MODELS + LETSGO_ARENAS;
 /// The moves made as their games made them (stage "move effects and sounds"): the files the made moves' own lists name of Let's Go's,
 /// sounds, pictures and parts. Brilliant Diamond's (about 60 MiB) are inside the room its own sentence rounds up to.
 const LETSGO_MOVES: u64 = 100 << 20;
@@ -3045,16 +3049,15 @@ mod tests {
     #[test]
     fn lets_gos_disk_figure_is_counted_from_the_parts() {
         let program = 4_294u64 << 20;
-        // Nothing kept: the unpacked game and what is made are more than the two copies at the unpack.
+        // Nothing kept: the two copies of the program files at the unpack are more than the unpacked game and what is made.
         // (2.0.0: the made world is one of the parts Setup makes, so a whole import counts it beside the rest: 10 and 6 GB before.)
-        // (The made moves are counted too: with these program files the worst moment passes 12 GB.)
         let made = letsgo_made(&LETSGO_SCRIPTS);
         assert!(made > LETSGO_MADE);
-        assert_eq!(letsgo_peak(program, false), program + made + LETSGO_SPARE);
-        assert_eq!(letsgo_peak(program, false).div_ceil(1 << 30), 13);
+        assert_eq!(letsgo_peak(program, false), 2 * program + LETSGO_SPARE);
+        assert_eq!(letsgo_peak(program, false).div_ceil(1 << 30), 10);
         // The unpacked game is kept: only what is made.
         assert_eq!(letsgo_peak(program, true), made + LETSGO_SPARE);
-        assert_eq!(letsgo_peak(program, true).div_ceil(1 << 30), 8);
+        assert_eq!(letsgo_peak(program, true).div_ceil(1 << 30), 5);
         // Larger program files: the unpack is the peak.
         assert_eq!(letsgo_peak(8 << 30, false), (16 << 30) + LETSGO_SPARE);
     }
@@ -3065,9 +3068,9 @@ mod tests {
     fn what_setup_says_of_lets_gos_disk_counts_the_made_world() {
         let program = 4_294u64 << 20;
         let note = letsgo_note(program);
-        // (13 and 12 since the made moves are counted: 12 and 11 without them.)
-        assert!(note.contains("needs about 13 GB of free space while it unpacks and is made"), "{note}");
-        assert!(note.contains("Afterwards it uses about 12 GB"), "{note}");
+        // (The old maps' and rooms' 3 GB are no longer counted: 13 and 12 before.)
+        assert!(note.contains("needs about 10 GB of free space while it unpacks and is made"), "{note}");
+        assert!(note.contains("Afterwards it uses about 8 GB"), "{note}");
         let fresh = letsgo_space_message(false, 12 << 30);
         assert!(fresh.contains("needs about 12 GB while it unpacks and is made"), "{fresh}");
     }
@@ -4526,9 +4529,9 @@ mod tests {
     }
 
     #[test]
-    fn every_arena_counts_on_the_drive() {
-        // 35 arenas more than the four the 3,247 + 1,478 MB were measured with, about 5 MB each (measured on those four)
-        assert_eq!(LETSGO_MADE, (3_247 + 1_478 + 180) << 20);
+    fn the_disk_figure_is_the_sum_of_what_setup_makes_today() {
+        // Models, arenas, moves and the world, each a part of its own; nothing for the maps and rooms no stage makes any more.
+        assert_eq!(super::letsgo_made(&super::LETSGO_SCRIPTS), LETSGO_MODELS + LETSGO_ARENAS + LETSGO_MOVES + (2_060 << 20));
     }
 
     /// The moves made as their games made them are files too (their sounds, pictures and parts: about 100 MiB of Let's Go's).
