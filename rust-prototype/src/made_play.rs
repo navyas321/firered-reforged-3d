@@ -148,6 +148,17 @@ fn move_view(eye: Vec3, look: Vec3, near: f32, on_field: bool) -> Transform {
     Transform::from_translation(battle_stage::over_lawn(eye, near, on_field)).looking_at(look, Vec3::Y)
 }
 
+/// A shot told as an offset (SPORE's, ACID ARMOR's) is the battle's own camera moved by it: from the wide view, which a turn is told
+/// from, both its eye and its aim keep their places beside that view and its lens.
+#[test]
+fn a_shot_told_as_an_offset_moves_the_battle_s_own_camera() {
+    let wide = (Vec3::new(1., 1.3, 8.8), Vec3::new(-0.5, 0.9, 1.), 0.75);
+    let spore = Shot { who: 0, node: 0, eye: [0., 20., 100.], look: [0.; 3], fov: 0., own: true };
+    let (eye, look, lens) = shot_pose(Some(spore), |_, _| Anchor { pos: [3., 0., -2.], yaw: 0. }, wide);
+    assert!(eye.distance(wide.0 + Vec3::new(0., 20., 100.) * made_move::UNIT) < 0.001, "{eye}");
+    assert!(look.distance(wide.1) < 0.001 && lens == wide.2, "{look} {lens}");
+}
+
 #[test]
 fn a_move_camera_s_last_key_under_the_floor_is_drawn_over_it() {
     let (floor, near) = (super::battle_strip::STAGE.y, super::battle_stage::BATTLE_NEAR);
