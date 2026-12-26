@@ -1871,8 +1871,16 @@ impl Made {
     /// Where a particle of `e` born at `born` (its own numbers `r`) is at frame `when`, in the world. `now`: the frame drawn.
     #[allow(clippy::too_many_arguments)]
     fn flight(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, origin: &dyn Fn(f32) -> ([f32; 3], f32), when: f32, now: f32) -> [f32; 3] {
-        let (world, yaw) = origin(if self.goes_with(s, e, now) { when } else { born });
-        Anchor { pos: world, yaw }.place(self.flown(s, e, r, born, when, now))
+        let from = if self.goes_with(s, e, now) { when } else { born };
+        let (world, yaw) = origin(from);
+        Anchor { pos: world, yaw }.place(tilted(self.flown(s, e, r, born, when, now), self.set_roll(s.handle, from)))
+    }
+
+    /// The turn about x and z (radians) a set's latest turn command gives it by `frame`; its turn about the upright is the way it
+    /// faces (`sprites`).
+    fn set_roll(&self, handle: u32, frame: f32) -> [f32; 3] {
+        let turn = self.steps.iter().rev().find(|p| p.what == "particle_turn" && p.handle == handle && p.at <= frame);
+        turn.map_or([0.; 3], |p| [p.rot[0].to_radians(), 0., p.rot[2].to_radians()])
     }
 
     /// The same, from its emitter's point and in the emitter's own units.
@@ -2004,7 +2012,8 @@ impl Made {
             let flight: Option<([f32; 3], f32)> = (e.draw == "stretched").then(|| {
                 let (a, b) = (self.flown(s, e, &r, born, born + (age - 1.).max(0.), frame), self.flown(s, e, &r, born, born + age.max(1.), frame));
                 let yaw = origin(if follows { frame } else { born }).1;
-                let way = Anchor { pos: [0.; 3], yaw }.place(std::array::from_fn(|i| b[i] - a[i]));
+                let roll = self.set_roll(s.handle, if follows { frame } else { born });
+                let way = Anchor { pos: [0.; 3], yaw }.place(tilted(std::array::from_fn(|i| b[i] - a[i]), roll));
                 let far = way.iter().map(|v| v * v).sum::<f32>().sqrt();
                 (far > 1e-8).then(|| (way.map(|v| v / far), far))
             }).flatten();
@@ -2110,7 +2119,9 @@ impl Made {
             let yaw = origin(if follows { frame } else { born }).1;
             let still = if e.mesh.is_some() { [0., turn, 0.] } else { [0., 0., turn] };
             let [x, y, z] = turn3.unwrap_or(still);
-            Some([x, y + yaw, z])
+            // (and the set's own roll, which its place above took too)
+            let [roll_x, _, roll_z] = self.set_roll(s.handle, if follows { frame } else { born });
+            Some([x + roll_x, y + yaw, z + roll_z])
         } else {
             turn3
         };
