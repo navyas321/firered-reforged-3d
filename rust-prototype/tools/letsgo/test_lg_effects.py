@@ -324,6 +324,29 @@ class Statuses(unittest.TestCase):
             self.assertEqual(list(manifest['statuses']), ['es006', 'es008', 'es009'])
             self.assertEqual(manifest['statuses']['es009']['parts']['main']['particles'][0]['file'], 'es009/es009_down.ptcl')
 
+    def test_setups_own_run_writes_both_of_a_stat_changes_made_files(self):
+        """The manifest naming a sequence is not the made file: the maker Setup runs, with its gate, writes es008 and es009."""
+        import tempfile
+        from moves import made
+        with tempfile.TemporaryDirectory() as tmp:
+            root, out = os.path.join(tmp, 'romfs'), os.path.join(tmp, 'out')
+            status_romfs(root)
+            waza = os.path.join(root, E.WAZA)
+            with open(os.path.join(waza, 'particle', 'es006', 'es006_confusion.ptcl'), 'rb') as f:
+                particles = f.read()
+            for stem, name in (('es008', 'es008_up'), ('es009', 'es009_down')):
+                os.makedirs(os.path.join(waza, 'particle', stem))
+                with open(os.path.join(waza, 'particle', stem, name + '.ptcl'), 'wb') as f:
+                    f.write(particles)
+                with open(os.path.join(waza, 'sequence', stem + '.bseq'), 'wb') as f:
+                    f.write(timeline([particle(0, 61, 0, '%s/%s.ptcl' % (stem, name)), place(0, 0, 1, 5)]))
+            os.makedirs(out)
+            manifest, _seconds, _tl = E.build(root, out)
+            done = made.make(waza, out, manifest)
+            for stem in ('es008', 'es009'):
+                self.assertIn(stem, done)
+                self.assertTrue(os.path.isfile(os.path.join(out, 'made', stem + '.json')), stem)
+
     def test_a_statuss_made_file_is_written_under_its_sequences_name(self):
         import tempfile
         from moves import made
