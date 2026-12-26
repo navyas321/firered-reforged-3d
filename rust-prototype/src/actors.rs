@@ -1032,7 +1032,7 @@ impl Actors {
             .map(|a| Npc {
                 at: a.at,
                 // A person drawn by a variable has no name of their own: no speaker's tag (as `World::load_keeping`).
-                name: if a.object.graphics.starts_with("OBJ_EVENT_GFX_VAR_") { String::new() } else { a.object.graphics.replace("OBJ_EVENT_GFX_", "").replace('_', " ") },
+                name: if a.object.graphics.starts_with("OBJ_EVENT_GFX_VAR_") { String::new() } else { crate::tag_of(&self.map, a.object.local_id, &a.object.graphics.replace("OBJ_EVENT_GFX_", "").replace('_', " "), &a.object.script) },
                 lines: Vec::new(),
                 script: a.object.script.clone(),
                 // The elevation the person has on its cell now (BUG-77067ad1), not its template's.
