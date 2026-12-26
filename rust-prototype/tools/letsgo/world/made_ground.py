@@ -181,6 +181,44 @@ def components(cells):
     return out
 
 
+def tiered(tops, rock, south):
+    """`tops` {top cell: height} stood in FireRed's drawn order: a patch is over another where a column runs from it down to that one over
+    nothing but rock, a south-wall row ('S' in `south`) among it, and stands TOP over the highest top under it, never under its own height.
+    Patches a run of bare rock joins with no such column stand level, at the higher; so do two each over the other."""
+    patches = components(set(tops))
+    of = {cell: n for n, patch in enumerate(patches) for cell in patch}
+    over, level = set(), set()
+    for (x, z), n in of.items():
+        for dx, dz in ((1, 0), (0, 1)):
+            a, b, wall = x + dx, z + dz, False
+            while (a, b) in rock and (a, b) not in of:
+                wall = wall or bool(dz) and south[b][a] == 'S'
+                a, b = a + dx, b + dz
+            if (a, b) != (x + dx, z + dz) and of.get((a, b), n) != n:
+                (over if wall else level).add((n, of[a, b]))
+    group = list(range(len(patches)))
+
+    def top_of(n):
+        while group[n] != n:
+            n = group[n]
+        return n
+    for a, b in level:
+        if (a, b) not in over and (b, a) not in over:
+            group[top_of(a)] = top_of(b)
+    for a, b in over:
+        if (b, a) in over:
+            group[top_of(a)] = top_of(b)
+    high = {}
+    for n, patch in enumerate(patches):
+        high[top_of(n)] = max(high.get(top_of(n), tops[min(patch)]), tops[min(patch)])
+    for _ in patches:      # as many rounds as there are patches: a ring of three ends there too
+        for a, b in over:
+            a, b = top_of(a), top_of(b)
+            if a != b:
+                high[a] = max(high[a], round(high[b] + TOP, 4))
+    return {cell: high[top_of(n)] for cell, n in of.items()}
+
+
 def rock_field(zone):
     """({top cell: its height}, {face cell: (its height, the ground it wears)}) of a town's or a route's rock. A cell of the zone's `tops` is a
     top: flat, all that touch at one height, a course over the highest walk nearest any of them (a rock cell's own height). Every other rock
@@ -200,6 +238,8 @@ def rock_field(zone):
     for patch in components(top):
         high = round(max(heights[z][x] for x, z in patch) / 100 + TOP, 4)
         tops.update({cell: high for cell in patch})
+    if zone.get('south_walls') is not None:
+        tops = tiered(tops, rock, zone['south_walls'])
     face = rock - top
     stairs, falls = flights(zone), flights(zone, 'waterfall')
     near = lambda x, z: ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))
@@ -331,7 +371,28 @@ def surface(zone, tops):
             for half, (high, role) in enumerate(here):
                 for i in (2 * x, 2 * x + 1):
                     out[i, 2 * z + half] = round(high, 4), role
-    return walk_seen(zone, seen_over(zone, out))
+    return sea_past(zone, walk_seen(zone, seen_over(zone, out)))
+
+
+def sea_past(zone, half):
+    """`half` and, where sea lies past the rim (FireRed's border is water there), one ring of bed half cells past the rim beside the rock, at
+    the bed of the zone's nearest water: the mass ends there as the same cliff in water (sides()), not as a flat wall on nothing."""
+    if 'border' not in zone or 'width' not in zone:
+        return half
+    cells, heights = zone['cells'], zone.get('heights')
+    water = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~']
+    if not water:
+        return half
+    ring = {}
+    for x, z, letter, _ in skirt.past(zone):
+        if letter != '~':
+            continue
+        for i in (2 * x, 2 * x + 1):
+            for j in (2 * z, 2 * z + 1):
+                if any(half.get((i + a, j + b), (0, ''))[1] in ('rock', 'lid') for a in (-1, 0, 1) for b in (-1, 0, 1)):
+                    near = min(water, key=lambda w: (max(abs(w[0] - x), abs(w[1] - z)), w[1], w[0]))
+                    ring[i, j] = round((heights[near[1]][near[0]] / 100 if heights else 0.0) - BED, 4), 'bed'
+    return {**ring, **half}
 
 
 SHOWN_LINE = 0.0      # over the floor of one who stands: what is seen over the rock south of him is all of him, a ball to its foot
@@ -636,6 +697,10 @@ def slope_sides(corners):
     return out
 
 
+class OwnRock(tuple):
+    """A banded side (left line, right line) whose low side is rock of the same mass: no lip is laid out past its crest."""
+
+
 def faces(zone, tops, row=None):
     """{role: [four corners (x, y, z) in cells, round the face, its front the way they turn]}: the ground's roles, 'wall' and 'shore' (a wall
     that stands in water). With `row` (a high side's ground role -> its cliff row), a town's or a route's sides are not walls: they are
@@ -819,7 +884,7 @@ def faces(zone, tops, row=None):
 
     none = (0.0, 'out')
 
-    def strip(role, coursed, left, right, ground):
+    def strip(role, coursed, left, right, ground, own=False):
         """The face between two lines that run upward: into the courses, or as triangles. A course that climbs nothing is none: nothing where
         both lines are a point, else it lies level and wears `ground`."""
         if coursed and left[-1][1] - left[0][1] < EDGE and right[-1][1] - right[0][1] < EDGE:
@@ -827,7 +892,7 @@ def faces(zone, tops, row=None):
                 return
             coursed, role = False, ground
         if coursed:
-            out.setdefault(role, []).append((left, right))
+            out.setdefault(role, []).append(OwnRock((left, right)) if own else (left, right))
         elif len(left) == 2 and len(right) == 2:
             quad = [left[0], right[0], right[1], left[1]]
             if right[0] == right[1]:      # it comes to a point at its far end: start at the near one, so that it says which way it looks
@@ -864,15 +929,16 @@ def faces(zone, tops, row=None):
         course, bank = (('bare', name) if name == 'sand' else (name, name)) if name else (None, None)      # Let's Go has no sand cliff
         bank = name and pooled.get((qh, a if rising else b), bank)      # a pool's one row dresses its water walls alone
         face = ('course_' + course, True) if name else (role, False)
+        own = low[1] in ('rock', 'lid')
         if len(left) == len(right) == 4:      # a low shore: the bank, the level strip at the land's height, the cliff
             strip(*(('bank_' + bank, True) if name else (role, False)), left[:2], right[:2], high[1])
             strip(high[1], False, left[1:3], right[1:3], high[1])
-            strip(*face, left[2:], right[2:], high[1])
+            strip(*face, left[2:], right[2:], high[1], own)
         elif len(left) == len(right) == 6:      # a pier's deck: wood from the deck to the bed
             for n in range(5):
                 strip('pier' if n < 4 else high[1], False, left[n:n + 2], right[n:n + 2], 'pier')      # the last: the deck's own strip
         else:
-            strip(*face, left, right, high[1])
+            strip(*face, left, right, high[1], own)
 
     # the caps: what the four lines round one corner point leave open
     for vi, vj in sorted({(q[0] + dx, q[1] + dz) for q in half for dx in (0, 1) for dz in (0, 1)}, key=lambda v: (v[1], v[0])):
@@ -996,12 +1062,12 @@ def course_mesh(courses, wear):
                 feet = [[(side[i][0][k] + side[i][-1][k]) / 2 for k in range(3)] for i in (0, 1, 1, 0)] if role == 'course_cave' else None
                 faces_.append((q, rows, worn, along, made[band['course']], feet))
                 # the camera looks north: a face that looks north is never seen, and its lip with it. The lip's own band is laid again,
-                # turned out on its crest, where Let's Go's strip shows on a north edge
+                # turned out on its crest, where Let's Go's strip shows on a north edge: only where the mass ends there (OwnRock)
                 top = max(p[1] for p in q)
                 # (a lip lies on a level crest alone: where one line ends lower, its point was thrown out by the difference)
                 crest = (q[2][0] - q[3][0], q[2][2] - q[3][2])      # the crest's line: the lip turns out at right angles to it
                 long_ = math.hypot(*crest)
-                if (role != 'course_cave' and band['course'] == len(made) - 1 and n[2] < 0 and -n[2] >= abs(n[0])
+                if (not isinstance(side, OwnRock) and role != 'course_cave' and band['course'] == len(made) - 1 and n[2] < 0 and -n[2] >= abs(n[0])
                         and abs(q[2][1] - q[3][1]) < EDGE and long_ > EDGE and (1 - rows[0]['up']) * made[-1]['high'] <= LIP_BAND):
                     out_ = (-crest[1] / long_, crest[0] / long_)
                     if out_[0] * n[0] + out_[1] * n[2] < 0:

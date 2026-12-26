@@ -1019,6 +1019,7 @@ impl Field {
             if self.actors.map != map || !self.actors.fixture || warped {
                 self.actors.send_home(&mut simulation.world);
                 self.actors.load_fixture(&self.actor_data, &map, &mut simulation.world);
+                self.actors.add_own(&self.actor_data, &session.state, &mut simulation.world);
                 simulation.dirty = true;
             }
             self.taken_in = map;
@@ -3289,6 +3290,12 @@ fn first_seeing(actors: &Actors, data: &Data, world: &firered_native_prototype::
         for d in 1..=actor.object.trainer_sight as i32 {
             let check = firered_native_prototype::Cell(actor.at.0 + actor.facing.0 * d, actor.at.1 + actor.facing.1 * d);
             if check == player {
+                // CheckPathBetweenTrainerAndPlayer's last cell: an elevation mismatch is answered before who stands there.
+                let m = world.map(map);
+                let (his, theirs) = (actor.current_elevation(m), m.elevation(player));
+                if his != 0 && theirs != 0 && theirs != 15 && his != theirs {
+                    break;
+                }
                 return Some((i, d));
             }
             let step = firered_native_prototype::Cell(actor.at.0 + actor.facing.0 * (d - 1), actor.at.1 + actor.facing.1 * (d - 1));
@@ -11640,6 +11647,24 @@ pub(crate) mod chooser_tests {
         assert!(session.state.party.iter().all(|m| m.ot_name.is_none()) && !session.state.events.flag_get(FLAG_DID_MIMIEN_TRADE));
     }
 
+    /// MAP SCENES off turns off FireRed's map scenes and nothing this game adds: its own people stand on the map as the
+    /// world is loaded (the REMAKER at his desk, the two halves of the desk beside him that the egg rests on).
+    #[test]
+    fn with_map_scenes_off_the_games_own_people_stand_on_the_map() {
+        let mut app = app_in("CeladonCity_Condominiums_3F", &[("CHARMANDER", 12)], &[], &[]);
+        for _ in 0..2 {
+            app.update();
+        }
+        let field = app.world().resource::<Field>();
+        for id in [742, 743, 744] {
+            assert!(field.actors.displayed(id).is_some(), "{id} is not loaded");
+        }
+        let people = &app.world().resource::<Simulation>().world.map("celadon_condo_3f").npcs;
+        let remaker = people.iter().filter(|n| n.local_id == 742).collect::<Vec<_>>();
+        assert_eq!(remaker.len(), 1, "{:?}", people.iter().map(|n| n.local_id).collect::<Vec<_>>());
+        assert_eq!((remaker[0].at, remaker[0].invisible), (firered_native_prototype::Cell(6, 14), false));
+    }
+
     /// Puts the game's own people of the map the player stands on among its people (what the field's actors do each frame with the
     /// scenes on), under the rules the session holds.
     fn own_people_in(app: &mut App) {
@@ -14196,6 +14221,8 @@ mod gym_leader_text_tests {
 
 #[cfg(test)]
 mod tower_tests;
+#[cfg(test)]
+mod swimmer_sight_tests;
 #[cfg(test)]
 mod scene_proof;
 
