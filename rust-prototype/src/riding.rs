@@ -113,10 +113,11 @@ pub fn bike_song_allowed(region_section: &str) -> bool {
     !rules().no_song_sections.iter().any(|m| m == region_section)
 }
 
-/// Whether RED is drawn on his mount: not in a battle (it starts with RED off and the mount away; FireRed's avatar flags are
-/// untouched by a battle, so he is on again after it, with no further step).
-pub fn rider_shown(mounted: bool, battle_active: bool) -> bool {
-    mounted && !battle_active
+/// Whether RED is drawn on his mount: not once a battle has put the field away (it starts with RED off and the mount away; FireRed's
+/// avatar flags are untouched by a battle, so he is on again after it, with no further step). While the battle's opening is still
+/// drawn over the field he rides on.
+pub fn rider_shown(mounted: bool, field_away: bool) -> bool {
+    mounted && !field_away
 }
 
 /// The ride button (D-565, the owner: "make the text and function only ride"): Y reads RIDE and does only that. A press answers when it is let

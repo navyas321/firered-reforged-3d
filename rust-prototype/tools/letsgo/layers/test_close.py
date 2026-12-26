@@ -1182,3 +1182,17 @@ def test_a_tree_a_row_clears_is_taken_back_and_no_other():
     layer = {"zone": "z", "cells": {}, "trees": [[3, 3], [4, 4]], "blocked": [{"cell": [3, 3], "what": "tree"}, {"cell": [4, 4], "what": "tree"}]}
     close.keep_rowed([layer], SimpleNamespace(files={"z": {"rows": [{"clear": [[3, 3]], "why": "holds nothing"}]}}))
     assert layer["trees"] == [[4, 4]] and layer["blocked"] == [{"cell": [4, 4], "what": "tree"}]
+
+
+def test_a_line_a_row_lays_loses_no_cell_to_the_trim(monkeypatch):
+    """Pewter's Museum (12-26): the ticket line's row reached the counter and the trim took the cells by it off again."""
+    import held
+    monkeypatch.setattr(held, "story_leaks", lambda maps, zones, layers: [] if [2, 1] in layers[0]["triggers"][0]["cells"] else [{"line": "trigger:1,1"}])
+    made = lambda: {"zone": "z", "cells": {"trigger:1,1": [1, 1]}, "triggers": [{"events": ["trigger:1,1"], "cells": [[1, 1], [2, 1], [3, 1]]}]}
+    zones = {"z": {"cells": [".....", ".....", "....."]}}
+    layer = made()
+    close.trim_lines({}, zones, layer)
+    assert layer["triggers"][0]["cells"] == [[1, 1], [2, 1]]
+    layer = made()
+    close.trim_lines({}, zones, layer, {("trigger:1,1",)})
+    assert layer["triggers"][0]["cells"] == [[1, 1], [2, 1], [3, 1]]
