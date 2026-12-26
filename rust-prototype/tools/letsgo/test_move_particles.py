@@ -1514,3 +1514,13 @@ def test_a_child_born_where_its_parents_particle_hits_the_floor():
     # with no plane read (a world's collision, or particles that bounce on) the child is still not played
     stone, dust = read(None)
     assert 'sub-emitter' in stone['unread'] and 'born_of' not in dust
+
+
+def test_one_level_plane_that_takes_a_particles_whole_life_is_its_floor():
+    def module(loss=1.0, kind=0, planes=(7,)):
+        return dict({'enabled': True, 'type': kind, 'm_EnergyLossOnCollision': constant(loss)},
+                    **{'plane%d' % k: {'m_PathID': p} for k, p in enumerate(planes)})
+    level = {7: ([0.0, -0.5, 0.0], [0.0, 0.0, 0.0, 1.0], [1.0, 1.0, 1.0]), 8: ([0.0] * 3, [0.7071, 0.0, 0.0, 0.7071], [1.0] * 3)}
+    assert bd_particles.floor_of(module(), level) == -50.0
+    for other in (module(loss=0.5), module(kind=1), module(planes=(8,)), module(planes=(7, 8)), module(planes=())):
+        assert bd_particles.floor_of(other, level) is None
