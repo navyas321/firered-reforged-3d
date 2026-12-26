@@ -998,6 +998,23 @@ def stand(e, chain):
     return e
 
 
+def switched_off(bundles):
+    """The game objects that are switched off (`m_IsActive`), themselves or by one they hang under."""
+    on = {o.path_id: bundles.typetree(o).get('m_IsActive', True) for o in bundles.of_type('GameObject')}
+    places = {o.path_id: bundles.typetree(o) for o in bundles.of_type('Transform')}
+    over = {t['m_GameObject']['m_PathID']: places[t['m_Father']['m_PathID']]['m_GameObject']['m_PathID']
+            for t in places.values() if t['m_Father']['m_PathID'] in places}
+
+    def off(go):
+        while go is not None:
+            if not on.get(go, True):
+                return True
+            go = over.get(go)
+        return False
+
+    return {go for go in on if off(go)}
+
+
 def read(data, shared=(), images=None, grids=None):
     """The emitters of a particle bundle's bytes (the root object that only holds the others is left out). With `images` (a dict),
     each emitter names its main picture in `texture` and `images` gets the pictures by name; `shared` are the bundles its
@@ -1064,9 +1081,11 @@ def read(data, shared=(), images=None, grids=None):
             continue
         if t.get('_UvRotation') and t.get('_UvScale0'):
             turns[t['m_GameObject']['m_PathID']] = t['_UvRotation'][0]['x'], t['_UvScale0'][0]['x'], t['_UvScale0'][0]['y']
-    out = []
+    out, off = [], switched_off(bundles)
     for o in bundles.of_type('ParticleSystem'):
         t = bundles.typetree(o)
+        if t['m_GameObject']['m_PathID'] in off:            # Unity draws nothing of a switched-off object
+            continue
         go = names.get(t['m_GameObject']['m_PathID'])
         floats, picture, linear, mesh, renderer, size, raw = worn.get(t['m_GameObject']['m_PathID'], (None, None, False, None, None, None, None))
         made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats, renderer, size, turns.get(t['m_GameObject']['m_PathID']))
