@@ -79,6 +79,8 @@ def _ground(layer, zone, arrivals):
     taken = {tuple(v) for v in layer.get("cells", {}).values()} | doors | set(arrivals.get(layer["zone"], ()))
     taken |= {tuple(c) for t in layer.get("triggers", []) for c in t["cells"]}
     taken |= {tuple(c) for c in layer.get("trees", [])} | {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
+    # where a script walks the player to (the Museum's way back out from the counter)
+    taken |= {tuple(e["to"]) for w in layer.get("walks", []) if w["actor"] == 255 for e in w.get("ends", [])}
     # as FireRed's own (anchors.off_furniture): nobody in the furniture, a seat is for one who sits
     under = anchors.furnished(zone.get("furniture", [])) | {tuple(s["cell"]) for s in zone.get("spots", []) if str(s.get("pose", "")).startswith("chair")}
     return walk, _flood(walk, seeds or walk), taken | under
