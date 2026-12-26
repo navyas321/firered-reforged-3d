@@ -8,7 +8,7 @@ use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin}
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
 use bevy::shader::{Shader, ShaderRef};
-use firered_native_prototype::made_move::LitBy;
+use firered_native_prototype::made_move::{Blend, LitBy};
 
 const SHADER: Handle<Shader> = uuid_handle!("2f8a6d51-7c34-4b0e-9d18-5a63c2e91b47");
 
@@ -309,11 +309,12 @@ pub(super) struct TwoKey {
     through: bool,
     takes: bool,
     floors: bool,
+    blend: Blend,
 }
 
 impl From<&TwoColour> for TwoKey {
     fn from(m: &TwoColour) -> Self {
-        TwoKey { through: m.through, takes: m.particle.added.x > 4.5 && m.particle.added.x < 5.5, floors: m.particle.added.x > 5.5 }
+        TwoKey { through: m.through, takes: m.particle.added.x > 4.5 && m.particle.added.x < 5.5, floors: m.particle.added.x > 5.5, blend: m.blend }
     }
 }
 
@@ -338,6 +339,8 @@ pub(super) struct TwoColour {
     pub last: Option<Handle<Image>>,
     /// No depth test.
     pub through: bool,
+    /// The part's blend: the pipeline's own where the file states one (`file_blend`).
+    pub blend: Blend,
     /// The scene's depth (`scene_depth`), read by a soft particle alone.
     #[texture(5, sample_type = "depth", dimension = "2d_array")]
     pub depth: Handle<Image>,
@@ -381,6 +384,11 @@ impl Material for TwoColour {
                 target.blend = Some(takes_away());
             }
         }
+        if let Some(state) = file_blend(key.bind_group_data.blend) && let Some(fragment) = descriptor.fragment.as_mut() {
+            for target in fragment.targets.iter_mut().flatten() {
+                target.blend = Some(state);
+            }
+        }
         if key.bind_group_data.floors && let Some(fragment) = descriptor.fragment.as_mut() {
             for target in fragment.targets.iter_mut().flatten() {
                 target.blend = Some(floors());
@@ -388,6 +396,21 @@ impl Material for TwoColour {
         }
         Ok(())
     }
+}
+
+/// The blends a material of the effect files states that no alpha mode gives: none for the others. What covers what is behind
+/// (its alpha) is left as it is.
+pub(super) fn file_blend(blend: Blend) -> Option<bevy::render::render_resource::BlendState> {
+    use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState};
+    let (src_factor, dst_factor, operation) = match blend {
+        Blend::Squared => (BlendFactor::Src, BlendFactor::OneMinusSrcAlpha, BlendOperation::Add),
+        Blend::Reverse => (BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha, BlendOperation::ReverseSubtract),
+        Blend::Over | Blend::Add | Blend::Screen | Blend::Subtract | Blend::Multiply => return None,
+    };
+    Some(BlendState {
+        color: BlendComponent { src_factor, dst_factor, operation },
+        alpha: BlendComponent { src_factor: BlendFactor::Zero, dst_factor: BlendFactor::One, operation: BlendOperation::Add },
+    })
 }
 
 /// The blend of a part that takes light away: what is behind, less the colour times the alpha; what covers it is left as it is.
