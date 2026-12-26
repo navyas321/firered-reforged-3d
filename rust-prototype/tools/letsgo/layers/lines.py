@@ -75,11 +75,16 @@ def _shut_in_place(place, found, others, zone, plan, fr_walked, fr_entrance, zon
     wet = {(x, y) for y, row in enumerate(place.get("tiles") or ()) for x, c in enumerate(row) if c == "W"}
     both, swum = zone, fr_walked
     for block in (e for e in found if e["kind"] in checks.BLOCKS and e["id"] in plan.cells and e["id"] not in hand):      # a row's blocker stays
-        # CUT comes before SURF: a tree shuts what it shuts on foot (a way round by water, FireRed's or the zone's, is not there yet)
-        tree = block["kind"] == "cut_tree"
-        fr_walked = swum - wet if tree else swum
-        zone = dict(both, walked=both["walked"] - both.get("water", set())) if tree else both
-        parted = _parted(fr_walked, fr_ledges, {block["at"]}, tuple(fr_entrance), {e["id"]: e["at"] for e in others if e["id"] in plan.cells})
+        fr_walked, zone = swum, both
+        ways = {e["id"]: e["at"] for e in others if e["id"] in plan.cells}
+        parted = _parted(fr_walked, fr_ledges, {block["at"]}, tuple(fr_entrance), ways)
+        # CUT comes before SURF: a tree that shuts nothing only for a way round by water, and a door on foot, shuts that door
+        if block["kind"] == "cut_tree" and not parted and wet:
+            fr_walked = swum - wet
+            dry = _parted(fr_walked, fr_ledges, {block["at"]}, tuple(fr_entrance), ways)
+            if any(ident.startswith("warp:") for ident in dry):
+                parted = dry
+                zone = dict(both, walked=both["walked"] - both.get("water", set()))
         there = {e["id"]: plan.cells[e["id"]] for e in others if e["id"] in plan.cells}
         here = plan.cells[block["id"]]
 
