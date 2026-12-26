@@ -2956,7 +2956,11 @@ pub(super) fn sync(
             .map(|m| zone_solid.as_ref().map_or_else(Default::default, |z| tall_cells(m, &z.beside)));
         let mut sight = None;
         state.world = world_frame(&p, &s, &scenery, &screen, &field, zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path()), &catalog, &mut sight);
-        state.outdoor = sight.zip(state.world).map(|((sight, cleared, tall, watching), frame)| Outdoor { tall, watching, eases: HashMap::new(), sight, floor: frame.origin.y, seen: HashMap::new(), cleared });
+        state.outdoor = sight.zip(state.world).map(|((sight, cleared, tall, watching), frame)| {
+            let real = Layout { double: screen.battle.double, pair: screen.second_person(), frame };
+            let watching = with_foes(watching, real, screen.trainer_graphics.is_some());
+            Outdoor { tall, watching, eases: HashMap::new(), sight, floor: frame.origin.y, seen: HashMap::new(), cleared }
+        });
         let surface = state.world.and(sea_level());
         if let Some(sea) = sea.as_mut() {
             let map = s.world.maps.iter().find(|m| m.id == s.game.map);
@@ -3037,7 +3041,7 @@ fn outdoor_arc(o: &Outdoor, screen: &battle_screen::Screen, frame: Frame) -> f32
         .chain(screen.trainer_graphics.is_some().then(|| (local.person(1), real.person(1), FOE_PERSON_HEIGHT)))
         .collect();
     let shown: Vec<Stand> = places.iter().map(|&(_, feet, height)| Stand { feet, height, radius: half_width(height) }).collect();
-    let bodies: Vec<Stand> = shown.iter().copied().chain(o.watching.iter().map(|&feet| onlooker(feet))).collect();
+    let bodies: Vec<Stand> = shown.iter().copied().chain(bystanders(&o.watching, &shown)).collect();
     let subjects: Vec<(Vec3, f32)> = places.iter().map(|&(at, _, height)| (at, height)).collect();
     let cards = local.double.then(|| card_columns_for(window_size().0, window_size().1));
     let range = arc_range(local);
@@ -3283,6 +3287,19 @@ fn onlooker(feet: Vec3) -> Stand {
     Stand { feet, height: trainer_height(None), radius: PERSON_RADIUS }
 }
 
+/// Those who stand by a battle out of doors, for its views: the map's people (`watching`) and the foe's trainer, both of a pair.
+fn with_foes(mut watching: Vec<Vec3>, real: Layout, trainer: bool) -> Vec<Vec3> {
+    if trainer {
+        watching.extend((1..=if real.pair { 2 } else { 1 }).map(|i| real.person(i)));
+    }
+    watching
+}
+
+/// The bodies of those who stand by, without whom the view holds (`shown`): nobody is counted against himself.
+fn bystanders<'a>(watching: &'a [Vec3], shown: &'a [Stand]) -> impl Iterator<Item = Stand> + 'a {
+    watching.iter().filter(|&&feet| shown.iter().all(|one| one.feet.distance(feet) > 0.5)).map(|&feet| onlooker(feet))
+}
+
 /// The tallest each side may put out: every Pokemon of its party and those out now, by the drawn height `height` gives its
 /// model (0.7 m without one). The player's side first.
 fn tallest(battle: &firered_native_prototype::battle::Battle, height: impl Fn(&str) -> Option<f32>) -> [f32; 2] {
@@ -3333,7 +3350,7 @@ impl Outdoor {
         let stand = |(feet, height): &(Vec3, f32)| Stand { feet: *feet, height: *height, radius: half_width(*height) };
         let shown: Vec<Stand> = shown.iter().map(stand).collect();
         // (the map's people who stand by are looked past as well)
-        let bodies: Vec<Stand> = shown.iter().copied().chain(bodies.iter().map(stand)).chain(self.watching.iter().map(|&feet| onlooker(feet))).collect();
+        let bodies: Vec<Stand> = shown.iter().copied().chain(bodies.iter().map(stand)).chain(bystanders(&self.watching, &shown)).collect();
         let points: Vec<Vec3> = points.iter().map(|p| frame.from_stage(*p)).collect();
         let at: Vec<Vec3> = shown.iter().map(|s| s.feet).chain(points.iter().copied()).collect();
         let middle = at.iter().sum::<Vec3>() / at.len().max(1) as f32;
@@ -3359,7 +3376,7 @@ impl Outdoor {
             Some(known) => *known,
             None => {
                 let shown: Vec<Stand> = shown.iter().map(|(feet, height)| Stand { feet: *feet, height: *height, radius: half_width(*height) }).collect();
-                let bodies: Vec<Stand> = shown.iter().copied().chain(self.watching.iter().map(|&feet| onlooker(feet))).collect();
+                let bodies: Vec<Stand> = shown.iter().copied().chain(bystanders(&self.watching, &shown)).collect();
                 let frames: Vec<Sighted> = (0..=8).map(|i| blend(i as f32 / 8.)).map(|(eye, look)| Sighted { eye: frame.from_stage(eye), look: frame.from_stage(look), lens: FOV_Y_DEGREES }).collect();
                 let passes = self.sight.shot(&frames, &shown, &bodies, self.floor);
                 self.eases.insert(key, passes);
@@ -3386,7 +3403,8 @@ impl Outdoor {
         }).collect();
         // (the clip's trainer is of its cast for the frames given: the thrower until the ball opens)
         let trainer = with.map(|(b, until)| (Stand { feet: frame.from_stage(STAGE + Vec3::from(b.at)), height: b.height, radius: PERSON_RADIUS }, until.min(frames.len())));
-        let bodies: Vec<Stand> = shown.iter().copied().chain(trainer.map(|t| t.0)).chain(self.watching.iter().map(|&feet| onlooker(feet))).collect();
+        let cast: Vec<Stand> = shown.iter().copied().chain(trainer.map(|t| t.0)).collect();
+        let bodies: Vec<Stand> = cast.iter().copied().chain(bystanders(&self.watching, &cast)).collect();
         // (a refused clip is first turned about those it keeps, smallest turn first; only then does the next clip take its place)
         let at: Vec<Vec3> = shown.iter().map(|s| s.feet).chain(points.iter().copied()).collect();
         let middle = at.iter().sum::<Vec3>() / at.len().max(1) as f32;
