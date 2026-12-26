@@ -308,6 +308,7 @@ def shut_ways(place, zone, layer, opened=()):
     """-> [(warp, warp)]: two ways of one FireRed room walked between without the made walls and parted by them. A wall parts rooms
     FireRed parts and never closes a way of his."""
     walls_ = {tuple(b["cell"]) for b in layer.get("blocked", []) if b.get("what") == "wall"}
+    walls_ -= {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}      # an open gate is walked, whatever a row walls there
     if not walls_:
         return []
     floor = ground(zone, dict(layer, blocked=[b for b in layer["blocked"] if b.get("what") != "wall"]))

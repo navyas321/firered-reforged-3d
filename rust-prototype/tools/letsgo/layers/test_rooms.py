@@ -189,6 +189,8 @@ def test_a_wall_that_parts_two_ways_of_one_room_is_named():
     assert rooms.shut_ways(fr, zone, layer) == []
     layer["blocked"].append({"cell": [1, 1], "what": "wall"})
     assert rooms.shut_ways(fr, zone, layer) == [("warp:0,0", "warp:2,0")]
+    layer["gates"] = [{"cells": [[1, 1]], "shut": True}]
+    assert rooms.shut_ways(fr, zone, layer) == [], "a gate that opens frees its cell, whatever a row walls there"
 
 
 @pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
