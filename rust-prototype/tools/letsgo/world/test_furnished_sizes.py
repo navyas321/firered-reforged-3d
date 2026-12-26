@@ -16,13 +16,13 @@ SIZES = {
     ('t005r0101', 'box01_1'): (0.68, 0.51), ('t007r0401', 'door01_t007r0401'): (0.09, 1.0), ('t007r0601', 'bm_counter02_1'): (7.01, 2.24),
     ('t007r0601', 'poster_01'): (0.66, 0.0), ('t007r0601', 'poster_02'): (0.64, 0.0), ('t007r0601', 'table1'): (1.32, 1.90),
     ('four_island_mart', 'counter_01'): (0.80, 2.80), ('t004r0101', 'window05_01'): (0.0, 0.81), ('t001r0102', 'floor_stairs'): (1.50, 1.50),
-    ('t007r0801', 'stairs_01_02_002'): (1.50, 2.50),
+    ('t007r0801', 'stairs_01_02_002'): (1.50, 2.50), ('t011r0501', 'statue01_02'): (0.71, 0.66),
+    # the room holds no such part: a row that names it stands nothing
+    ('t009r0201', 'statue01'): (),
     # the wide ones: they fit few rows or none
     ('t007r0601', 'bm_counter01_1'): (0.63, 11.00), ('t007r0601', 'window_00_'): (0.06, 2.79),
     ('t011r0402', 'stairsup_1'): (3.41, 5.65), ('t011r0402', 'stairsdown_1'): (3.40, 6.01),
 }
-# two rows whose part is named by hashes, measured so too, and Saffron's statue, which no zone holds (its rows stand nothing: its own card)
-ELSEWHERE = ('statue01',)
 
 
 def test_no_furnished_piece_is_shrunk_under_sixty_in_a_hundred():
@@ -34,11 +34,14 @@ def test_no_furnished_piece_is_shrunk_under_sixty_in_a_hundred():
             continue
         for row in rows:
             part = row.get('part')
-            if 'rule' in row or not isinstance(part, str) or part in ELSEWHERE:
+            if 'rule' in row or not isinstance(part, str):
                 continue
             own = SIZES.get((row['from'], part))
             if own is None:
                 unknown.append((room, row['from'], part))
+                continue
+            if not own:
+                unknown.append((room, row['from'], part, 'the room holds no such part'))
                 continue
             _, _, w, d = row['cells']
             turn = row.get('turn', 0)
@@ -46,5 +49,5 @@ def test_no_furnished_piece_is_shrunk_under_sixty_in_a_hundred():
             fit = min(min(1, have / size) if size > 0.01 else 1 for have, size in zip((wide, deep), own))
             if fit < LEAST:
                 under.append((room, part, row['cells'], round(fit, 3)))
-    assert not unknown, 'no size written for %s' % unknown[:5]
+    assert not unknown, '%d rows with no size or no part: %s' % (len(unknown), unknown[:5])
     assert not under, '%d rows: %s' % (len(under), under[:6])

@@ -2867,7 +2867,7 @@ def test_every_added_room_of_fire_red_s_furniture_is_furnished_and_what_let_s_go
     rug = next(r for r in made['resort_gorgeous_house'] if r['model'] == uri('rug'))
     assert rug['scale'] == [6, 1, 4] and rug['at'] == [6.0, 0.0, 5.0]
     # the floors' six were a made square pillar (BUG-5e1a7b85): Let's Go has a statue of its own there
-    assert sum(r['model'] == pieces.part('t009r0201', 'statue01')[0] for r in made['trainer_tower_5f']) == 6
+    assert sum(r['model'] == pieces.part('t011r0501', 'statue01_02')[0] for r in made['trainer_tower_5f']) == 6
     assert any(r['model'] == uri('floor_arrow') and r['turn'] == 270 for r in made['rocket_warehouse'])
     for kind in ('doll', 'curtain', 'statue', 'lift_panel'):
         assert uri(kind), kind
@@ -5567,12 +5567,12 @@ def test_a_wall_on_a_ledge_s_rim_over_water_is_a_rock_or_nothing_never_a_block(t
 
 
 def test_the_tower_lobby_s_statues_are_let_s_go_s_own():
-    """Three plain stone boxes stood where Let's Go has a statue of its own (its gyms' t009r02_statue01): no row lays our box figure."""
+    """Three plain stone boxes stood where Let's Go has a statue of its own (its room of t011r0501; Silph's holds none): no row lays our box figure."""
     with open(os.path.join(os.path.dirname(__file__), 'dress.json'), encoding='utf-8') as f:
         furnished = json.load(f)['furnished']
     assert not [z for z, rows in furnished.items() if isinstance(rows, list) and any(r.get('rule') == 'statue' for r in rows)]
     lobby = [r for r in furnished['trainer_tower_lobby'] if 'statue' in str(r.get('part'))]
-    assert [(r['cells'], r['from']) for r in lobby] == [([7, 8, 1, 2], 't009r0201'), ([10, 8, 1, 2], 't009r0201'), ([15, 9, 1, 1], 't009r0201')]
+    assert [(r['cells'], r['from']) for r in lobby] == [([7, 8, 1, 2], 't011r0501'), ([10, 8, 1, 2], 't011r0501'), ([15, 9, 1, 1], 't011r0501')]
 
 
 def test_a_harbour_hall_is_fire_red_s_whole_shut_block_followed_over_the_south_join():
@@ -5663,7 +5663,7 @@ def test_the_tower_floors_statues_are_let_s_go_s_own():
         furnished = json.load(f)['furnished']
     rows = furnished['trainer_tower_1f']
     assert not [r for r in rows if r.get('rule') == 'column']
-    assert [(r['cells'][0], r['cells'][1], r['from']) for r in rows if r.get('part') == 'statue01'] == [(x, z, 't009r0201') for x in (3, 9, 15) for z in (10, 14)]
+    assert [(r['cells'][0], r['cells'][1], r['from']) for r in rows if r.get('part') == 'statue01_02'] == [(x, z, 't011r0501') for x in (3, 9, 15) for z in (10, 14)]
     assert [furnished['trainer_tower_%df' % n] for n in range(2, 9)] == ['trainer_tower_1f'] * 7
 
 
