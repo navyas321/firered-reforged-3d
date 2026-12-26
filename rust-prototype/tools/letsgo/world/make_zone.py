@@ -5490,7 +5490,8 @@ class Maker:
                 blind = unseen.cells(world, name, zone, placed_, solid, own=bool(key))      # a wall nobody sees is stood up
                 if blind:
                     rims = unseen.rims(world, name, zone, blind) if key else set()
-                    hedges, theirs = made_blocked([dict(cell=list(c), what='wall', rim=c in rims) for c in blind], zone, pieces, log)
+                    ground = unseen.on_ground(world, name, zone, blind) if key else zone      # on a ledge, not under it
+                    hedges, theirs = made_blocked([dict(cell=list(c), what='wall', rim=c in rims) for c in blind], ground, pieces, log)
                     placed_, used = placed_ + by_our_rule(hedges), used | set(theirs)
                     solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)
                 if outdoor:      # nobody stands in a tree's leaves
