@@ -89,3 +89,41 @@ def test_from_every_state_the_walk_comes_to_the_front_door_is_reached_again():
                 free.add(p)
                 todo.append(p)
     assert not seen - free, "%d states locked in: %s" % (len(seen - free), sorted(seen - free)[:6])
+
+
+WALK = os.environ.get("FIRERED_STORY_WALK")      # the story test's own command list of the walk to the SECRET KEY (puzzle-17)
+
+
+@MADE
+@pytest.mark.skipif(not WALK, reason="FIRERED_STORY_WALK names no walk")
+def test_the_story_s_walk_to_the_secret_key_walks_the_made_floors():
+    """Cell by cell, as the story test presses it: no gate, wall or person stands in its way."""
+    _, zones, floors = mansion()
+    by_zone = {x["zone"]: x for x in floors.values()}
+    zone = floors["1f"]["zone"]
+    x, y = zones[zone]["doors"][0]["cells"][0]      # in by the front door
+    on, face, steps = False, "down", {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
+    with open(WALK, encoding="utf-8") as f:
+        lines = [w.split() for w in f]
+    for n, words in enumerate(lines, 1):
+        if words[:1] == ["walk"]:
+            face = words[1]
+            for _ in range(int(words[2])):
+                c = (x + steps[face][0], y + steps[face][1])
+                door = next((d for d in zones[zone]["doors"] if list(c) in d["cells"] and d["to"] in by_zone), None)
+                if door:
+                    zone, (x, y) = door["to"], door["arrive"]
+                    continue
+                layer, rows = by_zone[zone], zones[zone]["cells"]
+                shut = {tuple(b["cell"]) for b in layer.get("blocked", [])} | {tuple(v) for k, v in layer["cells"].items() if k.startswith("npc:")}
+                shut |= {tuple(cell) for g in layer.get("gates", []) if any(o.get("set", on) != on for o in g.get("opens", ())) for cell in g["cells"]}
+                assert (rows[c[1]][c[0]] == "." or list(c) in layer.get("open", [])) and c not in shut, "line %d: %s shut at %s, switch %s" % (n, zone, c, on)
+                x, y = c
+        elif words[:1] == ["face"]:
+            face = words[1]
+        elif words[:1] == ["a"]:
+            ahead = [x + steps[face][0], y + steps[face][1]]
+            if any(k.startswith("sign:") and list(v) == ahead for k, v in by_zone[zone]["cells"].items()):
+                on = not on
+        elif words[:2] == ["goal", "at"]:
+            assert (words[2], [x, y]) == ("pokemon_mansion_b1f", [int(v) for v in words[3].split(",")]) and zone == floors["b1f"]["zone"]
