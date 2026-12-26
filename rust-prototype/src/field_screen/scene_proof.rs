@@ -53,7 +53,12 @@ fn walks_off(made: &[Walk], firered: &[Walk], door: &dyn Fn(&str, Cell) -> Optio
     let (mut judged, mut off) = (0, Vec::new());
     for (n, f) in firered.iter().enumerate() {
         let same = |w: &&Walk| w.who == f.who && w.map == f.map;
-        let Some(i) = made.iter().enumerate().filter(|(_, w)| same(w)).map(|(i, _)| i).nth(firered[..n].iter().filter(same).count()) else { continue };
+        // A walk into a way in that is FireRed's last for this one there is paired with ours' last: he is gone after it, and two
+        // walks of ours can be one of FireRed's (no frame stands between them there).
+        let mut ours = made.iter().enumerate().filter(|(_, w)| same(w)).map(|(i, _)| i);
+        let into = door(&f.map, f.end).is_some() && !firered[n + 1..].iter().any(|w| same(&w));
+        let found = if into { ours.next_back() } else { ours.nth(firered[..n].iter().filter(same).count()) };
+        let Some(i) = found else { continue };
         let m = &made[i];
         // Where the player stands when his own walk beside this one has ended (the guide arrives first, the player a step behind).
         let settled = made[i + 1..].iter().find(|w| w.who == 0xff && w.map == m.map).map_or(m.player, |w| w.end);
@@ -167,6 +172,9 @@ fn a_walk_is_judged_by_where_it_ends() {
     let late = Walk { who: 0xff, end: Cell(14, 20), player: Cell(14, 20), ..at(0, 0) };
     let fr = [came(Cell(3, 3), Cell(3, 4))];
     assert_eq!(walks_off(&[guide, late], &fr, &door), (1, Vec::new()));
+    // Two walks here that FireRed's run sees as one (Pallet: up to the lab's door, then in): the walk into the door is the last.
+    let two = [red(Cell(10, 6), Vec::new()), red(Cell(10, 4), Vec::new())];
+    assert_eq!(walks_off(&two, &[red(Cell(10, 3), Vec::new())], &door), (1, Vec::new()));
 }
 
 /// Where the list says one of a scene's people (None is the player) is seen after it: any of the cells, or beside the player.
