@@ -5644,16 +5644,17 @@ def test_a_stand_row_s_kind_goes_with_its_ask_and_its_cell_stays_the_place_s_own
     assert make_zone.busy_of(str(tmp_path), 'z') == {(2, 1)}
 
 
-@pytest.mark.parametrize('alpha, mode', [(76, 'BLEND'), (255, 'MASK')])
-def test_a_faint_pane_the_game_blends_is_not_cut_away(tmp_path, alpha, mode):
-    """The Center's screen wears a pane of dots whose corners are three tenths there (BlendMode 5): cut at half it drew nothing."""
+@pytest.mark.parametrize('name, mode', [('disp_sha', 'BLEND'), ('glass_case', 'MASK')])
+def test_the_healing_screens_pane_is_blended_and_no_other_faint_pane(tmp_path, name, mode):
+    """The Center's screen wears a pane of dots whose corners are three tenths there (BlendMode 5): cut at half it drew nothing. The
+    pane is taken by its material's name: no other faint pane changes."""
     shader = 'FieldObjectShader_Emission'
     switches, values = {'DiscardEnable': True}, {'BlendMode': 5}
-    data = b''.join(struct.pack('<3f4B2f', x, y, 0.0, 204, 255, 253, alpha, 0.25, 0.75) for x, y in ((100, 100), (200, 100), (100, 200)))
+    data = b''.join(struct.pack('<3f4B2f', x, y, 0.0, 204, 255, 253, 76, 0.25, 0.75) for x, y in ((100, 100), (200, 100), (100, 200)))
     pane = dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=[dict(type=0, fmt=0, count=3), dict(type=7, fmt=3, count=4), dict(type=3, fmt=0, count=2)], data=data)
-    model = dict(textures=['dots'], materials=[dict(name='disp', shader=shader, maps=[('Texture01', 0)], switches=switches, values=values, colors={})],
+    model = dict(textures=['dots'], materials=[dict(name=name, shader=shader, maps=[('Texture01', 0)], switches=switches, values=values, colors={})],
                  groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[pane])
-    settings = [dict(name='disp', shader=shader, switches=switches, values=values, colors={}, render={}, maps=[dict(slot='Texture01', picture='dots', sampler={})])]
+    settings = [dict(name=name, shader=shader, switches=switches, values=values, colors={}, render={}, maps=[dict(slot='Texture01', picture='dots', sampler={})])]
     tex = folder(tmp_path / 'tex', dots=(239, 240, 239, 255))
     j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
     assert j['materials'][0]['alphaMode'] == mode
