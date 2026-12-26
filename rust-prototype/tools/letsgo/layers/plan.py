@@ -25,7 +25,6 @@ import meadow
 import split
 import walks
 import zone_form
-from world import plates
 
 
 class Place(NamedTuple):
@@ -513,7 +512,6 @@ def run(folder, firered, rows=alias.ROWS, field=None, only=None):
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
                 data[zone] = json.load(f)
-            data[zone]["plates"] = sorted(plates.of(folder, zone))
     asked = {zone: [{"cell": r["ledge"], "way": r["way"]} for r in file["rows"] if "ledge" in r] for zone, file in table.files.items()}
     for zone in data:
         if asked[zone]:

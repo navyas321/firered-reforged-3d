@@ -4733,7 +4733,7 @@ def by_our_rule(rows):
 
 def make_things(asked, zone, model, materials, pictures, pieces, world, log, planted=frozenset()):
     """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone."""
-    asked = plates.unmade(asked, plates.of(world, zone.get('zone')))      # Let's Go's own switch plate is the switch
+    asked = plates.unmade(asked, {tuple(c) for c in zone.get('plates', ())})      # Let's Go's own switch plate is the switch
     out, files = [], set()
     hung_at = set()      # columns of the back wall that hung things have
     furnished = furnished_cells(zone)
