@@ -1,5 +1,5 @@
 {"zone": "t009gym01", "firered": "cinnabar_gym", "final": true, "rows": [
- {"event": "npc:1", "cell": [18, 19], "why": "QUINN behind the reader of machine 1"},
+ {"event": "npc:1", "cell": [19, 18], "why": "QUINN as far from machine 1 as FireRed stands him"},
  {"event": "npc:2", "cell": [13, 16], "why": "ERIK in the west strip"},
  {"event": "npc:3", "cell": [12, 19], "why": "AVERY under machine 2"},
  {"event": "npc:4", "cell": [19, 16], "why": "RAMON at the right of machine 3"},
