@@ -1,4 +1,6 @@
 """A thing FireRed has on something (its cell shut, floor beside it: a table, a desk) stands on a made part that holds a thing."""
+import json
+
 import off_table
 
 PLACE = {'tiles': ['XXXX', '.X..', '....'], 'npcs': [{'local_id': 1, 'graphics': 'X_ITEM_BALL', 'at': [1, 1]}, {'local_id': 2, 'graphics': 'X_SCIENTIST', 'at': [1, 0]},
@@ -19,3 +21,24 @@ def test_a_thing_on_a_holder_and_one_on_the_floor_are_not():
 
 def test_a_thing_the_layer_has_no_cell_for_is_left_to_the_layer_s_own_count():
     assert off_table.off(PLACE, {'cells': {}}, {'furniture': []}) == []
+
+
+def test_a_thing_firered_has_on_something_and_that_would_lie_on_the_floor_gets_a_stand_of_its_own(tmp_path):
+    """The Museum's Old Amber and two balls of the Hideout B4F lay on bare floor: the cell is shut as the table it was, and the maker stands
+    one there. A thing on a shut cell is drawn on the top that stands there, and stays; a cell the floor needs stays walked."""
+    (tmp_path / "layers").mkdir()
+    (tmp_path / "zones").mkdir()
+    (tmp_path / "zones" / "z.json").write_text(json.dumps({"cells": [".....", "....#", "....."]}))
+    layer = {"zone": "z", "firered": "m", "cells": {"npc:1": [1, 1], "npc:2": [4, 1], "npc:3": [3, 2]},
+             "blocked": [{"cell": [3, 2], "what": "under"}]}
+    (tmp_path / "layers" / "z.json").write_text(json.dumps(layer))
+    maps = {"m": {"tiles": ["....."], "npcs": [{"local_id": i, "at": [i, 1], "graphics": "OBJ_EVENT_GFX_ITEM_BALL"} for i in (1, 2, 3)]}}
+    maps["m"]["tiles"] = [".....", ".XXX.", "....."]
+    assert off_table.stand_under(str(tmp_path), maps) == ["m: a stand is made under npc:1, npc:3"]
+    got = json.loads((tmp_path / "layers" / "z.json").read_text())["blocked"]
+    assert sorted((b["cell"], b["what"]) for b in got) == [([1, 1], off_table.LIES_ON), ([3, 2], off_table.LIES_ON)]
+    assert off_table.stand_under(str(tmp_path), maps) == [], "once"
+    (tmp_path / "zones" / "z.json").write_text(json.dumps({"cells": ["#.###", "....#", "#.###"]}))
+    layer["blocked"] = []
+    (tmp_path / "layers" / "z.json").write_text(json.dumps(dict(layer, cells={"npc:1": [1, 1]})))
+    assert off_table.stand_under(str(tmp_path), maps) == [], "the way goes through it"
