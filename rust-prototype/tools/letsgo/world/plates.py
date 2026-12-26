@@ -38,6 +38,8 @@ def write(romfs, world):
         path = os.path.join(folder, name)
         with open(path, encoding='utf-8') as f:
             zone = json.load(f)
+        if 'source' not in zone:      # a place of our own, in an update's world: Let's Go has no model of it
+            continue
         found = of_zone(romfs, zone['source'], zone['origin'])
         if found == zone.get('plates', []):
             continue
