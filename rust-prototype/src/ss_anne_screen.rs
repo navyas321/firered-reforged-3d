@@ -19,7 +19,7 @@ const PICTURE: &str = "OBJ_EVENT_GFX_SS_ANNE";
 /// long, four deep. The hull lies in that box, its bow to the west (the way the ship goes).
 const LENGTH: f32 = 8.;
 const DEPTH: f32 = 4.;
-/// Where the smoke's puffs and the wake lie from the ship's middle (FireRed's 49 and 80 pixels), in tiles.
+/// Where the plain hull's funnel lies from the ship's middle (FireRed's 49 pixels, its smoke sprite's), in tiles.
 const FUNNEL: f32 = 49. / TILE as f32;
 
 #[derive(Component)]
@@ -27,16 +27,15 @@ pub(super) struct ShipPart;
 
 #[derive(Resource, Default)]
 pub(super) struct ShipDraw {
-    /// The ship (its hull is made of children), the wake and the puffs of smoke, while the harbour has them.
+    /// The ship (its hull is made of children) and the wake, while the harbour has them.
     parts: Option<Parts>,
+    /// Let's Go's smoke at her funnel while she sails: the made world's effects draw it (zone_effects.rs).
+    pub(super) smoke: Option<firered_native_prototype::world_effects::Placed>,
 }
 struct Parts {
     ship: Entity,
     wake: Entity,
-    puffs: Vec<Entity>,
 }
-/// How many puffs are alive at once: one every 70 frames, each for 80.
-const PUFFS: usize = 3;
 
 fn solid(materials: &mut Assets<StandardMaterial>, c: [f32; 3]) -> Handle<StandardMaterial> {
     materials.add(StandardMaterial { base_color: Color::srgb(c[0], c[1], c[2]), perceptual_roughness: 0.7, ..default() })
@@ -71,18 +70,22 @@ pub(super) fn update(
     let gone = preferences.actor_scenes && preferences.field_scripts
         && field.actor_data.maps.get(HARBOUR).is_some_and(|m| m.objects.iter().any(|o| o.graphics == PICTURE && o.flag != 0 && session.state.events.flag_get(o.flag)));
     let slid = scenery.berths.get(HARBOUR).filter(|_| field.departure.begun()).map_or(0., |b| field.departure.boat_offset() as f32 / TILE as f32 * b.length / LENGTH);
+    draw.smoke = None;
     for (ship, mut t, mut visibility) in &mut zone_ships {
         let shown = !gone || field.departure.active();
         t.translation.x = ship.0 + slid;
         *visibility = if shown { Visibility::Inherited } else { Visibility::Hidden };
         present |= shown;
+        if shown && field.departure.active() {
+            draw.smoke = ship.1.map(|funnel| firered_native_prototype::ss_anne_scene::smoke_effect(t.transform_point(funnel).to_array()));
+        }
     }
     scenery.hull_gone.store(!present, std::sync::atomic::Ordering::Relaxed);
     let boat = (s.game.map == HARBOUR).then(|| field.actors.actors.iter().find(|a| a.present && a.object.graphics == PICTURE)).flatten();
     let Some(boat) = boat else {
         applied.clear();
         if let Some(old) = draw.parts.take() {
-            for e in [old.ship, old.wake].into_iter().chain(old.puffs) {
+            for e in [old.ship, old.wake] {
                 c.entity(e).despawn();
             }
         }
@@ -114,10 +117,7 @@ pub(super) fn update(
             });
         }
         let wake = c.spawn((Mesh3d(cube.clone()), MeshMaterial3d(soft(&mut materials, [1., 1., 1.], 0.5)), Transform::default(), hidden())).id();
-        let puff_mesh = meshes.add(Sphere::new(0.5).mesh().build());
-        let puff_material = soft(&mut materials, [0.8, 0.8, 0.8], 0.6);
-        let puffs = (0..PUFFS).map(|_| c.spawn((Mesh3d(puff_mesh.clone()), MeshMaterial3d(puff_material.clone()), Transform::default(), hidden())).id()).collect();
-        draw.parts = Some(Parts { ship, wake, puffs });
+        draw.parts = Some(Parts { ship, wake });
     }
     let Some(parts) = &draw.parts else { return };
     let d = &field.departure;
@@ -162,17 +162,6 @@ pub(super) fn update(
     match d.wake_offset() {
         Some(px) => place(parts.wake, Vec3::new(middle + along(px), 0.03, z), Some(Vec3::new(2.4, 0.02, DEPTH * 0.6) * k), true),
         None => place(parts.wake, Vec3::ZERO, None, false),
-    }
-    let puffs = d.smoke_offsets();
-    for (i, e) in parts.puffs.iter().enumerate() {
-        match puffs.get(i) {
-            Some((px, age)) => {
-                // The smoke rises as it drifts east, and grows.
-                let life = *age as f32 / firered_native_prototype::ss_anne_scene::SMOKE_LIFE as f32;
-                place(*e, Vec3::new(middle + along(*px), (2.6 + life * 1.2) * k, z), Some(Vec3::splat(0.35 + life * 0.55) * k), true);
-            }
-            None => place(*e, Vec3::ZERO, None, false),
-        }
     }
 }
 

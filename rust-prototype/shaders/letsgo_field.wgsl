@@ -430,6 +430,18 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
         let mid = textureSampleLevel(t1_tex, t1_smp, vec2<f32>(at.x, 0.5), 0.0).rgb;
         col = max(ramp + (col - mid) * 0.5, vec3<f32>(0.0));
     }
+    // rim.w -1 (FieldTreeShader01, 04, 05): the program adds the rim colour in its band, plain (the hedge times the vertex colour), then shades.
+    if (lg.rim.w < -0.5) {
+        let ndv = saturate(abs(dot(p.N, pbr_input.V)));
+        let band = saturate((1.0 - ndv - lg.rim.x) / max(max(lg.rim.x, lg.rim.y) - lg.rim.x, 1e-4)) * lg.rim.z;
+        var added = lg.rim_color.rgb * band;
+#ifdef VERTEX_COLORS
+        if ((lg.flags & F_HEDGE) != 0u) {
+            added = added * in.color.rgb;
+        }
+#endif
+        col = col + added;
+    }
     let lit = 1.0 - smoothstep(0.3, 0.7, l.turn);
     let s = lg.shadow.rgb;
     let tint = s / max(dot(s, LUMA), 1e-4);
@@ -445,12 +457,6 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
         let at = vec2<f32>(clamp(1.0 - l.turn, 0.002, 0.998), 0.5);
         let high = srgb_encode(textureSampleLevel(t3_tex, t3_smp, at, 0.0).rgb).r;
         seen = col * mix(lg.shadow.rgb, vec3<f32>(1.0), high) * level;
-    }
-    if ((lg.flags & F_HEDGE) != 0u) {
-        // vp-hedge-cards: a hedge's picture has no baked ramp, so its cards are the dark atlas; the file's own rim colour (yellow-green) is
-        // added at the edge facing away, as the character rim is, at the leaf's own level (both faces of a card count).
-        let ndv = saturate(abs(dot(p.N, pbr_input.V)));
-        seen = seen + col * lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * clamp(lg.rim.z, 0.0, 1.0) * level;
     }
     return seen;
 }
@@ -565,6 +571,19 @@ fn object_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     // Under an open sky the picture of a face turned from AutoShadow's way goes toward its ShadowColor, ahead of every light.
     if (fade_data.f.x < 1.0) {
         col = col * mix(vec3<f32>(1.0), lg.auto_colour.rgb, auto_shade(normalize(in.world_normal)));
+    }
+    // A leaf's rim, as Let's Go's program adds it: the material's rim colour, plain, where its HighlightMap (slot 1) marks it, at the
+    // file's band and strength, and shaded below with the leaf.
+    if ((lg.flags & F_LEAVES) != 0u && (lg.flags & F_CARD) == 0u && (lg.flags & F_ON) != 0u) {
+        let ndv = saturate(abs(dot(normalize(pbr_input.N), normalize(pbr_input.V))));
+        let band = saturate((1.0 - ndv - lg.rim.x) / max(max(lg.rim.x, lg.rim.y) - lg.rim.x, 1e-4)) * lg.rim.z;
+        var mark = 1.0;
+#ifdef VERTEX_UVS_B
+        if ((lg.flags & F_T1) != 0u) {
+            mark = textureSampleBias(t1_tex, t1_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y), lg.mip_bias).a;
+        }
+#endif
+        col = col + lg.rim_color.rgb * band * mark;
     }
     let l = char_light(pbr_input);
     let h = clamp(1.0 - l.turn, 0.002, 0.998);
@@ -1273,6 +1292,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // shaded sides read its shade colour with nothing added, and ours read lighter by each material's own rim colour.
         if (lg.kind == 0u && lg.rim.w > 1.5 && !plant) {
             edge = rim * object_lit(char_light(pbr_input));
+        }
+        if (lg.kind == 0u && lg.rim.w > 1.5 && (lg.flags & F_LEAVES) != 0u && (lg.flags & F_CARD) == 0u) {
+            edge = vec3<f32>(0.0);      // a leaf's rim is in its own colour
+        }
+        if (lg.rim.w < -0.5) {
+            edge = vec3<f32>(0.0);      // this crown's rim is in its own colour (foliage_shading)
+            if ((lg.flags & F_FOLIAGE) == 0u) {
+                // FieldGrassShader02's cards are lit elsewhere: the rim is added here, in its band, at the lit share.
+                let band = saturate((1.0 - ndv - lg.rim.x) / max(max(lg.rim.x, lg.rim.y) - lg.rim.x, 1e-4)) * lg.rim.z;
+                edge = lg.rim_color.rgb * band * object_lit(char_light(pbr_input));
+            }
         }
         if (lg.kind == KIND_CHAR && (lg.flags & F_CLASSIC_COLOUR) != 0u) {
             lit = classic_colour(lit, in, pbr_input);
