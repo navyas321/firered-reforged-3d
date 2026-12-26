@@ -184,3 +184,16 @@ def test_every_way_from_the_museum_s_door_to_its_exhibits_crosses_the_ticket_lin
     people = {tuple(c) for k, c in layer["cells"].items() if k.startswith("npc:")}
     ends = [tuple(e["to"]) for w in walks for e in w["ends"]]
     assert ends and not [c for c in ends if c not in floor or c in people], ends
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_vermilion_s_cut_tree_stands_clear_of_ours_and_no_way_is_opened():
+    """A fir lay diagonal of the cut tree at (38, 27) and grew into it (a0bc4907): the gates hold without it."""
+    import held
+
+    data = os.path.join(WORLD, "..", "..", "..", "data")
+    _, maps, zones, layers = things.read(WORLD, data)
+    mine = [x for x in layers if x["firered"] == "vermilion"]
+    assert [39, 28] not in [b["cell"] for x in mine for b in x.get("blocked", [])]
+    found = held.leaks({"vermilion": maps["vermilion"]}, zones, mine, {"vermilion": set()}, [])
+    assert not {k: v[:3] for k, v in found.items() if v}

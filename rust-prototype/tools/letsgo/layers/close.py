@@ -1047,9 +1047,14 @@ def seen_again(layer, place, zone, holders=()):
 
 
 def keep_rowed(layers, table):
-    """Who a zone's row says stays does so: the widening takes a holder into its gap, and the way past him is judged without it."""
+    """Who a zone's row says stays does so: the widening takes a holder into its gap, and the way past him is judged without it.
+    A row {"clear": [cells]} takes back what the widening laid there."""
     for layer in layers:
         for row in table.files.get(layer["zone"], {}).get("rows", ()):
+            gone = [list(c) for c in row.get("clear", ())]
+            if gone:
+                layer["trees"] = [c for c in layer.get("trees", []) if list(c) not in gone]
+                layer["blocked"] = [b for b in layer.get("blocked", []) if list(b["cell"]) not in gone]
             if row.get("stays") and row["event"] in layer["cells"]:
                 layer["cells"][row["event"]] = list(row["cell"])
 

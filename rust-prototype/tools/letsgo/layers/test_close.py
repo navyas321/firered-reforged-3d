@@ -1151,3 +1151,12 @@ def test_a_trainer_a_pass_after_the_turning_walls_off_is_turned_at_the_end(tmp_p
     close.lay(str(tmp_path), {"made": place})
     layer = json.loads((tmp_path / "layers" / "z.json").read_text())
     assert layer["cells"]["npc:1"] == [2, 1] and layer["faces"] == {"npc:1": "west"}
+
+
+def test_a_tree_a_row_clears_is_taken_back_and_no_other():
+    """Vermilion (checker, 12-25 18:08): the small cut tree grew into a tree of ours that holds no way."""
+    from types import SimpleNamespace
+
+    layer = {"zone": "z", "cells": {}, "trees": [[3, 3], [4, 4]], "blocked": [{"cell": [3, 3], "what": "tree"}, {"cell": [4, 4], "what": "tree"}]}
+    close.keep_rowed([layer], SimpleNamespace(files={"z": {"rows": [{"clear": [[3, 3]], "why": "holds nothing"}]}}))
+    assert layer["trees"] == [[4, 4]] and layer["blocked"] == [{"cell": [4, 4], "what": "tree"}]
