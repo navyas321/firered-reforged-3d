@@ -1348,6 +1348,31 @@ def at_the_players_side(place, cells, walked, found, held=()):
     return out
 
 
+def where_firered_has_them(place, cells, walked, found, held=(), laid=()):
+    """One FireRed stands beside a trigger's cell, and a script only turns, stands on that side of the made trigger cell where every such
+    cell says the same (the Dojo's master stood a row north of both cells that start his battle). Never onto a line laid across the floor: the player walks into that (Route 23's
+    guards). -> the events moved."""
+    out = []
+    turned = {w["actor"] for w in found.walks if not w.get("steps")} - {w["actor"] for w in found.walks if w.get("steps")}      # one who walks has his walks
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        if ident not in cells or "at" not in n:
+            continue
+        if n["local_id"] in turned:
+            at, wants = tuple(n["at"]), set()
+            for c in place.get("coords", []):
+                trig = tuple(c["at"])
+                made = cells.get("trigger:%d,%d" % trig)
+                if made is not None and abs(trig[0] - at[0]) + abs(trig[1] - at[1]) == 1:
+                    wants.add((made[0] + at[0] - trig[0], made[1] + at[1] - trig[1]))
+            want = wants.pop() if len(wants) == 1 else None
+            taken = {tuple(c) for i, c in cells.items() if i != ident} | {tuple(c) for c in held} | {tuple(c) for t in laid for c in t["cells"]}
+            if want in walked and want not in taken and want != tuple(cells[ident]):
+                cells[ident] = want
+                out.append(ident)
+    return out
+
+
 # FireRed's Pokemon that only stand about (no script), by their graphics' names, with their numbers.
 PENNED = {"SLOWPOKE": 79, "VOLTORB": 100, "CHANSEY": 113, "KANGASKHAN": 115, "LAPRAS": 131}
 

@@ -1,6 +1,13 @@
 """A road with check lines, cut into bands."""
+import json
+import os
+
+import pytest
+
 import anchors
 import bands
+
+WORLD = os.environ.get("FIRERED_MADE_WORLD")
 
 # FireRed: a road up the column, three checks across it, water between the second and the third, the way in at the bottom
 FR = {(x, y) for x in range(4) for y in range(20)}
@@ -87,3 +94,65 @@ def test_a_check_s_guard_with_no_dry_ground_in_his_band_stands_on_made_land():
     rows = ["....", "~~~~", "~~~~"]
     assert bands.pedestals(p, rows, {"npc:5": (2, 1), "npc:6": (1, 2)}) == [[2, 1]]
     assert bands.pedestals(p, rows, {"npc:5": (2, 0)}) == []
+
+
+def test_a_line_lies_on_the_row_of_let_s_go_s_guard_and_fire_red_s_guard_stands_at_its_end():
+    """Route 23's badge lines lay by proportion, 2 to 7 rows off the gate posts Let's Go stands its guards at (128 for 126, 13 for 6)."""
+    walked = {(x, z) for x in range(8) for z in range(30)}
+    zone = {"walked": walked, "water": set(), "spots": [{"kind": "person", "cell": [3, z]} for z in (20, 13, 4)]}
+    p = place({})
+    p["npcs"] = [{"local_id": n, "at": [4, y], "graphics": "OBJ_EVENT_GFX_POLICEMAN", "script": "Route_EventScript_%sBadgeGuard" % badge}
+                 for n, badge, y in ((5, "Cascade", 15), (6, "Thunder", 10), (7, "Rainbow", 5))]
+    cells = {"npc:%d" % n: (2, 2) for n in (5, 6, 7)}
+    cells.update({"trigger:%d,%d" % tuple(c["at"]): (0, 0) for c in p["coords"]})
+    made = plan(cells)
+    lines = bands.lay(p, zone, made, FR, (1, 19), (1, 29))
+    assert [sorted({c[1] for c in line["cells"]}) for line in lines] == [[20], [13], [4]], lines
+    assert [made.cells["npc:%d" % n] for n in (5, 6, 7)] == [(7, 20), (7, 13), (7, 4)], "on his line's row, at the end FireRed has him"
+    assert all(sorted(c[0] for c in line["cells"]) == list(range(7)) for line in lines), "the rest of the row is the line"
+    zone["spots"] = [{"kind": "person", "cell": [3, -5]}]  # his guard spot is off the made floor (the last check's)
+    made = plan(cells)
+    lines = bands.lay(p, zone, made, FR, (1, 19), (1, 29))
+    for n, line in zip((5, 6, 7), lines):
+        assert made.cells["npc:%d" % n] == (7, line["cells"][0][1]), "the line cannot come to him: he comes to the line"
+
+
+def test_a_gate_s_line_takes_the_guard_s_row_and_he_stands_at_the_end_of_the_passage_not_of_a_side_booth():
+    """Route 22's gate: the passage four wide, a booth cell beside it on the row."""
+    passage = {(x, z) for x in range(2, 6) for z in range(10)}
+    walked = passage | {(7, 3), (2, 10)} | {(6, 0), (7, 0), (7, 1), (7, 2)}
+    zone = {"walked": walked, "water": set(), "spots": [{"kind": "person", "cell": [6, 3]}]}
+    fr = {(x, y) for x in range(2) for y in range(6)}
+    p = {"coords": [{"at": [0, 2], "script": "Gate_EventScript_BoulderBadgeGuardTrigger"}, {"at": [1, 2], "script": "Gate_EventScript_BoulderBadgeGuardTrigger"}],
+         "npcs": [{"local_id": 1, "at": [2, 2], "script": "Gate_EventScript_BoulderBadgeGuard"}], "warps": [], "signs": [], "hidden_items": []}
+    cells = {"npc:1": (4, 4), "trigger:0,2": (0, 0), "trigger:1,2": (0, 0)}
+    made = plan(cells)
+    lines = bands.lay(p, zone, made, fr | {(2, 2)}, (0, 5), (3, 9))
+    assert {c[1] for c in lines[0]["cells"]} == {3} and made.cells["npc:1"] == (5, 3), (lines, made.cells["npc:1"])
+    assert (5, 3) not in lines[0]["cells"]
+    assert made.cells["trigger:1,2"] == (4, 3), "the step FireRed has beside him is beside him"
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_route_23_s_guards_stand_on_their_lines_and_every_line_is_crossed_on_the_one_way_north():
+    with open(os.path.join(WORLD, "layers", "road023.json"), encoding="utf-8") as f:
+        layer = json.load(f)
+    with open(os.path.join(WORLD, "zones", "road023.json"), encoding="utf-8") as f:
+        zone = json.load(f)
+    floor = {(x, y) for y, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in ".~"}
+    checks = [t for t in layer["triggers"] if len(t["cells"]) > 1]
+    assert len(checks) == 7, len(checks)
+    guards = {tuple(layer["cells"]["npc:%d" % n]) for n in range(1, 8)}
+    for line in checks:
+        row = {c[1] for c in line["cells"]}
+        assert any(g[1] in row for g in guards), line["cells"][:2]  # close.py may add a cell round him
+        rest = floor - {tuple(c) for c in line["cells"]} - guards
+        seen, todo = {max(rest, key=lambda c: (c[1], c[0]))}, [max(rest, key=lambda c: (c[1], c[0]))]
+        while todo:
+            x, y = todo.pop()
+            for c in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                if c in rest and c not in seen:
+                    seen.add(c)
+                    todo.append(c)
+        assert min(y for _, y in seen) > min(row), "the way north goes round the line at row %d" % min(row)
+
