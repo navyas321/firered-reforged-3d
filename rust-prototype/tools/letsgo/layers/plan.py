@@ -353,7 +353,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
         made.spot_of.pop(ident, None)
     for ident in anchors.at_the_players_side(place, made.cells, zone["walked"], found_walks, held):      # the scene's picture
         made.spot_of.pop(ident, None)
-    for ident in anchors.where_firered_has_them(place, made.cells, zone["walked"], found_walks, held, triggers):      # beside his trigger
+    for ident in anchors.where_firered_has_them(place, made.cells, zone["walked"], found_walks, held, triggers,
+                                                 {r.get("event") for r in file["rows"] if "cell" in r}):      # beside his trigger
         made.spot_of.pop(ident, None)
     if field:  # again, now that everybody stands where he stays: a walk starts from its actor's own cell
         again = walks.lay(found_walks, place, zone, made, file["rows"])
