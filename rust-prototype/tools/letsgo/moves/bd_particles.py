@@ -373,6 +373,8 @@ def renderer_said(e, renderer):
         return
     if draw != 'billboard':
         e['draw'] = draw
+    if draw == 'mesh' and renderer.get('m_RenderAlignment') == 0:    # Unity's View: the mesh turns with the camera
+        e['stands'] = 'view'
     pivot = [_n((renderer.get('m_Pivot') or {}).get(a, 0.0)) for a in 'xyz']
     if any(pivot):
         e['pivot'] = pivot

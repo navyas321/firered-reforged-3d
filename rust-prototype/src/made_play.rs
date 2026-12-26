@@ -761,7 +761,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let (shape, place) = match &emitter.mesh {
             _ if strip => ({ let mut laid = strip_mesh(&s, turned * Vec3::Z, emitter.trail.as_ref().is_some_and(|t| t.lay == "across"), emitter.trail.as_ref().is_some_and(|t| t.facing == "ribbon"), emitter.trail.as_ref().is_some_and(|t| t.first == "tail")); if let Some(scale) = emitter.trail.as_ref().and_then(|t| t.scale) { scale_picture(&mut laid, scale); } meshes.add(laid) }, Transform::from_translation(Vec3::from(s.pos))),
             Some(data) => {
-                let rotation = mesh_turn(&emitter.draw, &s, turned, camera.translation - Vec3::from(s.pos));
+                let rotation = stood(&emitter.stands, turned, mesh_turn(&emitter.draw, &s, turned, camera.translation - Vec3::from(s.pos)));
                 (
                     made.meshes.entry((s.file.clone(), s.emitter)).or_insert_with(|| meshes.add(particle_mesh(data))).clone(),
                     Transform { translation: Vec3::from(s.pos), rotation, scale: mesh_scale(&s) },
@@ -1073,6 +1073,11 @@ fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat, to_eye: Vec3) -> Quat
     }
     // Before the lens a mesh turns with the camera.
     if s.lens { eye * rotation } else { rotation }
+}
+
+/// A mesh that faces the view (`view`) is turned with the camera, its own up the camera's; any other stands in the world.
+fn stood(stands: &str, eye: Quat, turn: Quat) -> Quat {
+    if stands == "view" { eye * turn } else { turn }
 }
 
 /// How the own material lays a particle on (`made_material`): 0 over, 1 added, 2 solid, 3 premultiplied, 4 multiplied,
@@ -1859,6 +1864,17 @@ mod view_fade_tests {
         // The marker of "made linear" is the step that does it (a gain on a mist card's cover, which stood ahead of it, is gone).
         let (tinted, lit) = (shader.find("colour *= in.color.rgb;"), shader.find("colour = pow(max(colour, vec3<f32>(0.0)), vec3<f32>(2.2));"));
         assert!(tinted.is_some() && tinted < lit, "the colour is multiplied among screen values, before they are made linear");
+    }
+
+    #[test]
+    fn a_view_aligned_mesh_turns_with_the_camera() {
+        // The camera looks 20 degrees down: a view mesh's own up is the camera's up, one that stands in the world keeps the world's.
+        let eye = Quat::from_rotation_x(-20f32.to_radians());
+        let up = |stands| super::stood(stands, eye, Quat::IDENTITY) * Vec3::Y;
+        assert!((up("view") - eye * Vec3::Y).length() < 1e-5 && (up("view") - Vec3::Y).length() > 0.3);
+        assert!((up("") - Vec3::Y).length() < 1e-5);
+        let made: super::made_move::Emitter = serde_json::from_str(r#"{"stands":"view"}"#).unwrap();
+        assert_eq!(made.stands, "view");
     }
 
     #[test]

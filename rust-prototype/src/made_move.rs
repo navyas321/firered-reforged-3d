@@ -477,6 +477,8 @@ pub struct Emitter {
     /// Brilliant Diamond, when not a billboard: `stretched`, `flat`, `upright`, `mesh`, `none`; the quad moved by these shares of
     /// its size; a stretched one's length in its own sizes and the frames of flight added to it.
     pub draw: String,
+    /// Brilliant Diamond: "view" where its mesh is turned with the camera, as its renderer says; else it stands in the world.
+    pub stands: String,
     pub pivot: [f32; 3],
     pub stretch: [f32; 2],
     /// Brilliant Diamond, a mesh: its start turn as (radians, share it may fall short) about x, y and z, Unity's values.

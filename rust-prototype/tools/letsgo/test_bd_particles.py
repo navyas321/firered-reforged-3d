@@ -57,3 +57,15 @@ def test_a_mesh_particle_keeps_its_points_colours():
     for none in ([(255, 255, 255, 255)] * 3, None, []):
         got = bd_particles.mesh_of(pos, uv, tris, none)
         assert 'alpha' not in got and 'colour' not in got
+
+
+def test_a_renderer_says_how_its_mesh_stands():
+    def said(**renderer):
+        e = {'unread': set()}
+        bd_particles.renderer_said(e, dict({'m_RenderMode': 4}, **renderer))
+        return e.get('stands')
+
+    assert said(m_RenderAlignment=0) == 'view'
+    # in the world or by its own transform: as before. A billboard faces the view by itself.
+    assert said(m_RenderAlignment=1) is None and said(m_RenderAlignment=2) is None and said() is None
+    assert said(m_RenderMode=0, m_RenderAlignment=0) is None
