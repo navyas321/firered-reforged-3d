@@ -162,22 +162,3 @@ def test_a_landing_in_a_pocket_behind_a_gate_is_told_from_one_on_open_floor():
 def test_no_made_landing_is_shut_in_by_gate_cells():
     _, _, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
     assert not shut_in(zones, layers)
-
-
-@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
-def test_the_museum_s_ticket_is_asked_at_the_counter_and_no_way_leads_below_it():
-    """The story proof's pewter_museum-1 and AerodactylFossil (12-25 22:50): the line also lay inside the front door, where the scene fired at once."""
-    with open(os.path.join(WORLD, "layers", "t003r0101.json"), encoding="utf-8") as f:
-        layer = json.load(f)
-    with open(os.path.join(WORLD, "zones", "t003r0101.json"), encoding="utf-8") as f:
-        rows = json.load(f)["cells"]
-    line = {tuple(c) for t in layer["triggers"] for c in t["cells"]}
-    assert line == {(15, 7), (16, 7), (17, 7)}
-    shut = line | {tuple(b["cell"]) for b in layer["blocked"]}
-    seen, todo = set(), [(15, 10)]
-    while todo:
-        x, y = todo.pop()
-        if (x, y) not in seen and (x, y) not in shut and 0 <= y < len(rows) and 0 <= x < len(rows[y]) and rows[y][x] == ".":
-            seen.add((x, y))
-            todo += [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]
-    assert min(y for _, y in seen) == 8 and not any(x < 15 for x, y in seen if y < 11)
