@@ -320,6 +320,7 @@ def test_cinnabar_s_boat_lies_on_the_water_east_of_the_walk_that_boards_it():
         rows = json.load(f)["rows"]
     set_at = {tuple(r["named"]): tuple(r["to"]) for r in rows if "named" in r}
     assert set(set_at) == {(30, 8), (30, 12)}, "both places FireRed sets the boat"
+    assert len(set(set_at.values())) == 2, "one cell for both: the pass that seats two apart moved one onto the road"
     moored = {(x - 5, z) for x, z in set_at.values()}
     ends = {(r["walk"].split("Movement_")[1], r["actor"]): tuple(r["to"]) for r in rows if "walk" in r}
     boarding = [end for (label, actor), end in ends.items() if "BoardBoat" in label]

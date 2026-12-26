@@ -328,6 +328,32 @@ fn bump_line(map: &str, who: u16, to: Cell, here: &[(u16, Cell)], player: Cell) 
     let all: Vec<String> = here.iter().map(|p| format!("{}@{},{}", p.0, p.1 .0, p.1 .1)).collect();
     format!("PROOF BUMP {map} person {who} at {},{} | people there {on:?}, player there {} | all {}", to.0, to.1, player == to, all.join(" "))
 }
+/// The cells a step may not end on: for the player everybody's, for a person the others' and the player's. The credits' people
+/// start on one cell and leave the Plateau's one door together (FireRed's HallOfFame lists), so there, after the HALL OF FAME,
+/// a person on a person says nothing of a world; the player on a person, or a person on the player, still does.
+fn others_of(credits: bool, map: &str, who: u16, here: &[(u16, Cell)], player: Cell) -> Vec<Cell> {
+    if who == 0xff {
+        return here.iter().map(|p| p.1).collect();
+    }
+    let stacked = credits && map == "indigo_plateau";
+    here.iter().filter(|p| !stacked && p.0 != who).map(|p| p.1).chain([player]).collect()
+}
+
+#[test]
+fn after_the_hall_of_fame_a_person_may_stand_on_a_person_on_the_plateau() {
+    let (at, here) = (Cell(12, 2), [(1, Cell(12, 2)), (2, Cell(12, 2))]);
+    assert_eq!(bad_step(2, at, true, &others_of(true, "indigo_plateau", 2, &here, Cell(9, 9))), None);
+    assert!(bad_step(2, at, true, &others_of(false, "indigo_plateau", 2, &here, Cell(9, 9))).is_some(), "not the credits");
+    assert!(bad_step(2, at, true, &others_of(true, "pallet", 2, &here, Cell(9, 9))).is_some(), "not the Plateau");
+}
+
+#[test]
+fn after_the_hall_of_fame_the_player_and_a_person_still_never_share_a_cell() {
+    let (at, here) = (Cell(12, 2), [(1, Cell(12, 2))]);
+    assert!(bad_step(0xff, at, true, &others_of(true, "indigo_plateau", 0xff, &here, at)).is_some(), "the player onto a person");
+    assert!(bad_step(1, at, true, &others_of(true, "indigo_plateau", 1, &here, at)).is_some(), "a person onto the player's cell");
+}
+
 /// Whether a step's cell holds the one who took it: floor, or any cell for those who fly in (Ho-Oh, Lugia).
 fn step_stands(graphics: &str, floor: bool) -> bool {
     floor || matches!(graphics, "OBJ_EVENT_GFX_HO_OH" | "OBJ_EVENT_GFX_LUGIA")
@@ -1077,6 +1103,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     };
     let before = events(&app);
     let mut stood: std::collections::HashMap<u16, Cell> = Default::default();
+    // (where each of the start's map was last seen on it: a warp's map numbers its own people alike)
+    let mut home: std::collections::HashMap<u16, Cell> = Default::default();
     let mut on_map = String::new();
     let mut stepped = None;
     HIDES.with_borrow_mut(Vec::clear);
@@ -1122,7 +1150,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         if battle_on(&app) {
             battles.push(foe(&app));
             fought += 1;
-            end_battle(&mut app, 0);
+            end_battle(&mut app, won_as(about));
         }
         // A line said, or the player moved with no input: a script of the map's entry has him (it may say nothing).
         let game = &app.world().resource::<Simulation>().game;
@@ -1230,6 +1258,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     // Things the player uses after the first script has ended (`| THEN: script, script`): a PC, a machine, the same person again.
     let mut then: std::collections::VecDeque<&str> = then_of(about).into();
     let mut since = 0;
+    let mut credits = false; // (the HALL OF FAME has been gone through: what follows on the Plateau is the credits)
     for n in 0..CAP {
         started |= !idle(&app) || battle_on(&app);
         if !expects.is_empty() && app.world().resource::<Field>().active() {
@@ -1239,6 +1268,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         // (the HALL OF FAME's record screen is not in the rig: gone through with A, it is put away as the screen itself does)
         if n % 4 == 0 && app.world().resource::<Field>().hall_of_fame != 0 {
             app.world_mut().resource_mut::<Field>().hall_of_fame = 0;
+            credits = true;
         }
         {
             let game = &app.world().resource::<Simulation>().game;
@@ -1250,8 +1280,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 let sim = app.world().resource::<Simulation>();
                 if let Some(m) = sim.world.maps.iter().find(|m| m.id == game.map) {
                     let floor = m.terrain_walkable(game.position) || m.warps.iter().any(|w| w.at == game.position);
-                    let others: Vec<Cell> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible).map(|a| a.at).collect();
-                    stepped = bad_step(0xff, game.position, floor, &others);
+                    let people: Vec<(u16, Cell)> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
+                    stepped = bad_step(0xff, game.position, floor, &others_of(credits, &game.map, 0xff, &people, game.position));
                     if stepped.is_some() {
                         // (the player's too: the map and who stood there, without which a fault on each map cannot be told apart)
                         let here: Vec<(u16, Cell)> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
@@ -1335,13 +1365,15 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             stepped = stepped.or(left);
             for &(id, at) in &here {
                 first.entry(id).or_insert(at);
+                if sim.game.map == came.0 {
+                    home.insert(id, at);
+                }
                 if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() && (steps_are_judged(&on.world) || OVERLAPS_TOO.get()) {
                     // (FireRed's floor is the measure: only who stands on whom is asked of it)
                     // (a door's own cell is floor to a walker too, and so is the way through a machine's door the script has opened)
                     let floor = !steps_are_judged(&on.world) || through_opened(|c| field.teleporter.opened(c), at) || sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at) || m.warps.iter().any(|w| w.at == at));
                     let flies = field.actors.actors.iter().any(|a| a.object.local_id == id && step_stands(&a.object.graphics, false));
-                    let others: Vec<Cell> = here.iter().filter(|p| p.0 != id).map(|p| p.1).chain([sim.game.position]).collect();
-                    stepped = bad_step(id, at, floor || flies, &others);
+                    stepped = bad_step(id, at, floor || flies, &others_of(credits, &sim.game.map, id, &here, sim.game.position));
                     if stepped.is_some() {
                         println!("{}", bump_line(&sim.game.map, id, at, &here, sim.game.position));
                     }
@@ -1358,7 +1390,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             // The battle is not what is proven here (only which Pokemon it is against): the player wins it.
             battles.push(foe(&app));
             fought += 1;
-            end_battle(&mut app, 0);
+            end_battle(&mut app, won_as(about));
         }
         let asked = asked(&app);
         if let Some(request) = asked.as_ref().filter(|_| n % 4 == 0) {
@@ -1471,7 +1503,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 for (id, cells) in path.iter().filter(|(id, _)| turned.contains(id) && expects.iter().any(|e| e.starts_with("onward"))) {
                     println!("PROOF TURNED person {id}: {}", cells.iter().map(|c| format!("{},{}", c.0, c.1)).collect::<Vec<_>>().join(" "));
                 }
-                let seen = Seen { battles: fought, said: !heard.is_empty(), ran: &ran, standing: &standing, map: &on, turned: &turned };
+                let wet: Vec<u16> = app.world().resource::<Simulation>().world.maps.iter().find(|m| m.id == came.0)
+                    .map_or_else(Vec::new, |m| home.iter().filter(|p| firered_native_prototype::surfable_behavior(m.behavior(*p.1))).map(|p| *p.0).collect());
+                let seen = Seen { battles: fought, said: !heard.is_empty(), ran: &ran, standing: &standing, map: &on, turned: &turned, last: &home, wet: &wet };
                 unmet(&expects, &seen, |f| session.state.events.flag_get(f), |item, n| session.data.ids.get(item).is_some_and(|&id| session.state.bag.has(&session.data, id, n)))
             }).flatten();
             if let Some(why) = tagged.or_else(|| stepped.take()).or(cut).or(missed) {
@@ -1536,6 +1570,9 @@ struct Seen<'a> {
     map: &'a str,
     /// The people who stepped straight back onto the cell they had just left, by local id.
     turned: &'a [u16],
+    /// Where each person of the start's map was last seen on it, and those of them whose cell there is water.
+    last: &'a std::collections::HashMap<u16, Cell>,
+    wet: &'a [u16],
 }
 
 /// A scene that is walked into a line, a boulder's push or a sight is stood before it. One that "plays on arrival" is not: the map's
@@ -1562,10 +1599,24 @@ fn unmet(expects: &[&str], seen: &Seen, flag: impl Fn(u16) -> bool, has: impl Fn
             "ran" => seen.ran.iter().any(|s| s.ends_with(a)),
             "said" => seen.said,
             "map" => seen.map == a,
+            // (`water 4`: a boat ends on water. `beside 3 4`: one is last seen within two cells of another: he boards it)
+            "water" => a.parse().is_ok_and(|id: u16| seen.wet.contains(&id)),
+            "beside" => a.parse().ok().zip(b.parse().ok()).and_then(|(x, y): (u16, u16)| seen.last.get(&x).zip(seen.last.get(&y))).is_some_and(|(p, q)| (p.0 - q.0).abs() + (p.1 - q.1).abs() <= 2),
             "onward" => a.parse().is_ok_and(|id| !seen.turned.contains(&id)),
             _ => false,
         }
     }).map(|e| format!("not so after it: {e}"))
+}
+
+#[test]
+fn a_boat_is_on_water_and_is_boarded_beside_it() {
+    let (ran, last): (_, std::collections::HashMap<u16, Cell>) = (Default::default(), [(3, Cell(17, 7)), (4, Cell(19, 8))].into());
+    let seen = Seen { battles: 0, said: false, ran: &ran, standing: &[], map: "m", turned: &[], last: &last, wet: &[4] };
+    let no = |e: &str, seen: &Seen| unmet(&[e], seen, |_| false, |_, _| false).is_some();
+    assert!(!no("water 4", &seen) && no("water 3", &seen));
+    assert!(no("beside 3 4", &seen), "three cells off");
+    let near: std::collections::HashMap<u16, Cell> = [(3, Cell(18, 7)), (4, Cell(19, 8))].into();
+    assert!(!no("beside 3 4", &Seen { last: &near, ..seen }));
 }
 
 /// Whether the player moved between two frames on one map (a warp is no walk).
@@ -1579,6 +1630,17 @@ fn a_walk_on_the_map_a_scene_warps_to_is_a_walk_and_the_warp_is_not() {
     assert!(stepped_on_a_map(&at("center", 9), &at("center", 10)), "walked, on a map that is not the start's");
     assert!(!stepped_on_a_map(&at("harbour", 8), &at("center", 14)), "set down there by the warp");
     assert!(!stepped_on_a_map(&at("center", 9), &at("center", 9)));
+}
+
+/// How a scene's battles end: won, or for a row that says "(catch)" with the wild Pokemon caught.
+fn won_as(about: &str) -> usize {
+    if about.contains(" (catch)") { 7 } else { 0 }
+}
+
+#[test]
+fn a_row_that_says_catch_ends_its_battle_caught() {
+    assert_eq!(won_as("route12: Route12_EventScript_Snorlax (press A) (catch)"), 7);
+    assert_eq!(won_as("route12: Route12_EventScript_Snorlax (press A)"), 0);
 }
 
 /// The player is set beside the person a talk's recipe names, facing him, where the map's entry left him.
@@ -1674,9 +1736,12 @@ fn go_to_the_sign(app: &mut App, name: &str) {
     let people: Vec<Cell> = actors.iter().filter(|a| a.present && a.visible).map(|a| a.at).collect();
     let watched: Vec<Cell> = actors.iter().filter(|a| a.present && a.visible && a.object.trainer_type != 0)
         .flat_map(|a| (1..=i32::from(a.object.trainer_sight)).map(|k| Cell(a.at.0 + a.facing.0 * k, a.at.1 + a.facing.1 * k))).collect();
-    let mut sim = app.world_mut().resource_mut::<Simulation>();
+    let sim = app.world().resource::<Simulation>();
     let map = sim.world.map(&sim.game.map);
-    let signs = signs_of(map.signs.iter().map(|s| (s.script.as_str(), (s.at, s.facing.as_deref()))), name);
+    let mut signs = signs_of(map.signs.iter().map(|s| (s.script.as_str(), (s.at, s.facing.as_deref()))), name);
+    // (of several signs that say one script, the one the scene starts beside)
+    let here = sim.game.position;
+    signs.sort_by_key(|(at, _)| (at.0 - here.0).abs() + (at.1 - here.1).abs());
     // (where a made room has no floor on the side FireRed asks, the player stands on another: the game presses a sign from any side)
     let any = [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)];
     let mut sides: Vec<(Cell, Cell)> = Vec::new();
@@ -1692,13 +1757,32 @@ fn go_to_the_sign(app: &mut App, name: &str) {
             sides.extend(ways.iter().map(|&d| (Cell(at.0 - d.0, at.1 - d.1), d)).filter(|(c, _)| map.terrain_walkable(*c) && !people.contains(c)));
         }
     }
-    let found = sides.iter().find(|s| !watched.contains(&s.0)).or_else(|| sides.first()).copied();
-    if let Some((near, d)) = found {
+    // (nor on a step box: its script would run in the press's place, as at the museum's Aerodactyl, whose south side is the
+    // entrance's own box on the made floor)
+    let (state, game_map) = (&app.world().resource::<Session>().state, sim.game.map.clone());
+    let line = app.world().resource::<Field>().line_map(&game_map);
+    let boxed: Vec<Cell> = sides.iter().map(|s| s.0).filter(|c| line.is_some_and(|m| !matches!(m.coord_at(*c, map.elevation(*c), state), Ok(None)))).collect();
+    if let Some((near, d)) = side_of_a_sign(&sides, &watched, &boxed) {
         let elevation = map.elevation(near);
+        let mut sim = app.world_mut().resource_mut::<Simulation>();
         (sim.game.position, sim.game.facing, sim.game.elevation) = (near, d, elevation);
         let free = firered_native_prototype::free::Controller::new(&sim.game);
         sim.free = free;
     }
+}
+
+/// The side a sign is pressed from: the first nobody looks on and that is no step box; else the first that is no step box.
+fn side_of_a_sign(sides: &[(Cell, Cell)], watched: &[Cell], boxed: &[Cell]) -> Option<(Cell, Cell)> {
+    let open = |s: &&(Cell, Cell)| !boxed.contains(&s.0);
+    sides.iter().find(|s| open(s) && !watched.contains(&s.0)).or_else(|| sides.iter().find(open)).or_else(|| sides.first()).copied()
+}
+
+#[test]
+fn a_sign_is_not_pressed_from_a_step_box() {
+    let (south, west) = ((Cell(5, 7), Cell(0, -1)), (Cell(4, 6), Cell(1, 0)));
+    assert_eq!(side_of_a_sign(&[south, west], &[], &[south.0]), Some(west));
+    assert_eq!(side_of_a_sign(&[south, west], &[west.0], &[south.0]), Some(west));
+    assert_eq!(side_of_a_sign(&[south, west], &[], &[]), Some(south));
 }
 
 /// The signs a recipe's `name` names: those of that very script; else (a recipe numbers the second of two signs with one script:
@@ -1954,7 +2038,7 @@ fn a_person_who_steps_straight_back_is_told() {
     assert!(turns_to_a_line("safari_zone_entrance: EntryTriggerMid (walk into the line)", true) && turns_to_a_line("x: push the boulder", false));
     assert!(!turned_back(&[Cell(10, 6), Cell(11, 6), Cell(11, 5), Cell(11, 4), Cell(10, 4), Cell(10, 3)]));
     let ran = Default::default();
-    let seen = Seen { battles: 0, said: false, ran: &ran, standing: &[], map: "m", turned: &[2] };
+    let seen = Seen { battles: 0, said: false, ran: &ran, standing: &[], map: "m", turned: &[2], last: &Default::default(), wet: &[] };
     assert_eq!(unmet(&["onward 2"], &seen, |_| false, |_, _| false).as_deref(), Some("not so after it: onward 2"));
     assert_eq!(unmet(&["onward 1"], &seen, |_| false, |_, _| false), None);
 }
@@ -1966,7 +2050,7 @@ fn a_scene_s_expectations_are_read_and_judged() {
     assert_eq!(expects.len(), 6);
     let ran = ["X_EventScript_Sign".to_string()].into();
     let standing = ["X_EventScript_Other".to_string()];
-    let seen = Seen { battles: 1, said: true, ran: &ran, standing: &standing, map: "silph_co_1f", turned: &[2] };
+    let seen = Seen { battles: 1, said: true, ran: &ran, standing: &standing, map: "silph_co_1f", turned: &[2], last: &Default::default(), wet: &[] };
     assert_eq!(unmet(&expects, &seen, |f| f == 0x5a1, |i, _| i == "ITEM_POTION"), None);
     assert_eq!(unmet(&expects, &seen, |_| false, |_, _| true).as_deref(), Some("not so after it: flag 0x5a1"));
     assert_eq!(unmet(&["battle 1"], &Seen { battles: 2, ..seen }, |_| true, |_, _| true).as_deref(), Some("not so after it: battle 1"));
