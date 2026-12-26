@@ -4312,6 +4312,14 @@ def made_blocked(rows, zone, pieces, log, hops=None):
     made_shut = {tuple(r['cell']) for r in rows}
     seen_over = {(x, z) for x, z in made_shut if zone.get('kind') == 'room' and 0 < z <= len(cells) and x < len(cells[z - 1])
                  and cells[z - 1][x] in '.~' and (x, z - 1) not in made_shut}
+    # the whole wall with it: two heights in one wall read as steps (BUG-20759543)
+    walls_of_ours, todo = {tuple(r['cell']) for r in rows if r['what'] == 'wall'}, list(seen_over)
+    while todo:
+        x, z = todo.pop()
+        for near in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+            if near in walls_of_ours and near not in seen_over:
+                seen_over.add(near)
+                todo.append(near)
     desks = sorted((tuple(r['cell']) for r in rows if r['what'] == QUIZ_DESK_ROW), key=lambda c: (c[1], c[0]))
     while desks:
         x, z = desks.pop(0)

@@ -3313,7 +3313,7 @@ def test_wall_cells_side_by_side_are_one_length(tmp_path):
 
 def test_a_room_s_wall_with_walked_floor_north_of_it_stands_low_enough_to_be_seen_over(tmp_path):
     """RED stood behind our own block in the Rocket Hideout B4F and the Mansion 2F: a wall FireRed draws across a room hides him to the knee at
-    most (made_rooms.PARTITION). Only where someone can stand behind it: the rest of the run keeps the block's height."""
+    most (made_rooms.PARTITION). A wall anyone can stand behind is that low all along: two heights in one wall read as steps (BUG-20759543)."""
     (tmp_path / 'models').mkdir()
     materials = [dict(name='wall02')]
     body = json.dumps(dict(materials=materials, accessors=[dict(count=6)], meshes=[dict(primitives=[dict(indices=0, material=0)])])).encode()
@@ -3330,13 +3330,12 @@ def test_a_room_s_wall_with_walked_floor_north_of_it_stands_low_enough_to_be_see
     room = dict(zone='silph', kind='room', source=dict(room='t011r04/t011r0405_00'), cells=['###..#', '......', '......'])
     rows = [dict(cell=[x, 1], what='wall') for x in range(1, 5)]
     out, _ = make_zone.made_blocked(rows, room, Pieces(), print)
-    got = sorted((r['at'][0], r['model'], r['scale']) for r in out)
     low = round(make_zone.made_rooms.PARTITION / 1.2, 4)
-    assert got == [(2.0, 'pieces/dress_wall-2.glb', [1, 1, 1]), (4.0, 'pieces/dress_wall-2.glb', [1, low, 1])]
-    # two walls one behind the other: nobody stands between them, so only the north one is low
-    rows = [dict(cell=[4, z], what='wall') for z in (1, 2)]
+    assert [(r['at'][0], r['model'], r['scale']) for r in out] == [(3.0, 'pieces/dress_wall-4.glb', [1, low, 1])], 'one run, one height'
+    # an arm of the same wall nobody stands behind is as low; a wall apart with nobody behind it keeps the block's height
+    rows = [dict(cell=c, what='wall') for c in ([4, 1], [4, 2], [1, 0])]
     out, _ = make_zone.made_blocked(rows, room, Pieces(), print)
-    assert sorted((r['at'][2], r['scale'][1]) for r in out) == [(1.5, low), (2.5, 1)]
+    assert sorted((r['at'][0], r['at'][2], r['scale'][1]) for r in out) == [(1.5, 0.5, 1), (4.5, 2.0, low)]
 
 
 def test_a_mesh_s_vertices_stood_at_once_are_the_same_numbers_to_the_last_bit():
