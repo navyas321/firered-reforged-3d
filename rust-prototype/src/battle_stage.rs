@@ -4200,8 +4200,14 @@ mod tests {
                         ("side", side_view(Body::new(at, h, Some(sizes[user].1)), other, &beside, None)),
                         ("home", (layout.eye(), layout.aim())),
                     ];
-                    for (name, (eye, look)) in views {
-                        held += usize::from(drawn.iter().any(|d| d.holds(eye)));
+                    // Each view as it stands, then with one more body drawn at its own eye: whatever the places are, the rule is put to use.
+                    for ((name, (eye, look)), planted) in views.into_iter().flat_map(|v| [(v, false), (v, true)]) {
+                        let mut drawn = drawn.clone();
+                        if planted {
+                            let feet = eye.with_y(layout.battler(0).y);
+                            drawn.push(Drawn { feet, reach: PERSON_RADIUS, top: eye.y - feet.y + 0.3, stands_by: false });
+                        }
+                        held += usize::from(planted && drawn.iter().any(|d| d.holds(eye)));
                         let keep = [(at, h)];
                         let (e, l) = kept_out(eye, look, &drawn, &keep, None);
                         assert!(e.is_finite() && l.is_finite());
@@ -5067,8 +5073,11 @@ mod tests {
             // (BC-30: an arc turned for RED starts past home; its reach is counted from home.)
             if !layout.double && people_n == 1 && heights.iter().all(|h| (0.6..=0.7).contains(h)) {
                 // D-1051: RED stays whole, so the eye stands far back and BC-2's eye speed limit shortens the arc to 14 degrees from home for these
-                // sizes (BC-30's 24 counted a RED out of the picture as clear).
-                assert!(table.near + table.far >= 14., "{what}: near {} far {}", table.near, table.far);
+                // sizes (BC-30's 24 counted a RED out of the picture as clear). With the foe 5.4 m from the player's Pokemon, Let's Go's
+                // distance, the eye stands a little farther back still and the same speed limit leaves 12: every other rule of the arc
+                // still allows 14 and more, which the first line holds.
+                assert!(table.near + table.before_speed >= 14., "{what}: something else than the eye's speed ends the arc: {}", table.before_speed);
+                assert!(table.near + table.far >= 12., "{what}: near {} far {}", table.near, table.far);
             }
             // Sixty seconds at sixty frames a second.
             let aim = layout.aim();
