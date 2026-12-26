@@ -13994,6 +13994,9 @@ mod safari_tests;
 
 #[cfg(test)]
 mod lift_tests;
+#[cfg(test)]
+#[path = "field_screen/heal_tests.rs"]
+mod heal_tests;
 
 #[cfg(test)]
 mod puzzle_cells;

@@ -449,6 +449,17 @@ mod tests {
         assert_eq!(kinds[1], super::super::models::pokemon_key(&data, &team[1]));
     }
 
+    /// The screen's picture of a member is FireRed's party icon, its first frame, never the battle portrait, and opaque.
+    #[test]
+    fn a_screen_picture_is_the_party_icons_first_frame() {
+        let all = |_: &str| true;
+        assert_eq!(card_picture(&all, "pikachu"), Some("battle/pikachu_icon.png".into()));
+        assert_eq!(card_picture(&|_: &str| false, "pikachu"), None);
+        let m = card_material(Handle::default());
+        assert_eq!(m.base_color.alpha(), 1.);
+        assert_eq!(m.uv_transform.transform_point2(Vec2::ONE), Vec2::new(1., 0.5), "the upper of its two frames");
+    }
+
     #[test]
     fn each_ball_is_the_model_of_the_kind_its_pokemon_was_caught_in() {
         let all = |_: &str| true;
