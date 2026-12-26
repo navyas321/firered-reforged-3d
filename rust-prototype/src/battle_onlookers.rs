@@ -134,7 +134,7 @@ pub(super) fn ring(people: &[(i32, i32)], red: (i32, i32), toward: (i32, i32), v
     }).collect();
     row.sort_by(|a, b| a.1.total_cmp(&b.1));
     let step = 0.5_f32.to_radians();
-    let clear = |_: Vec3| true;
+    let clear = |at: Vec3| view.shots.iter().all(|s| share(s.0, s.1, view.lens, at, view.body) <= ONLOOKER_SHARE);
     let open = |at: Vec3, placed: &[(usize, Vec3, f32)]| placed.iter().all(|p| p.1.distance(at) >= APART) && view.battlers.iter().all(|b| (at.x - b.x).hypot(at.z - b.z) >= FROM_BATTLERS);
     let free = |at: Vec3, placed: &[(usize, Vec3, f32)]| clear(at) && open(at, placed);
     // From the left, each at its bearing or the next free one to the right of the one before in the picture.
