@@ -1381,6 +1381,28 @@ pub(super) fn past_the_user(eye: Vec3, look: Vec3, blockers: &[Body], target: Bo
     (eye, look)
 }
 
+/// How near a drawn body the eye may come: a hand.
+const HAND: f32 = 0.2;
+
+/// The room a drawn Pokemon or person takes, for the eye alone: a cylinder on its feet by the model's own reach and top, with no cap.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Drawn {
+    pub feet: Vec3,
+    pub reach: f32,
+    pub top: f32,
+}
+impl Drawn {
+    /// Is the eye within a hand of it?
+    fn holds(&self, eye: Vec3) -> bool {
+        Vec2::new(eye.x - self.feet.x, eye.z - self.feet.z).length() < self.reach + HAND && eye.y > self.feet.y - HAND && eye.y < self.feet.y + self.top + HAND
+    }
+}
+
+/// No battle view has its eye within a hand of a drawn body.
+pub(super) fn kept_out(eye: Vec3, look: Vec3, _drawn: &[Drawn], _keep: &[(Vec3, f32)], _cards: Option<&CardColumns>) -> (Vec3, Vec3) {
+    (eye, look)
+}
+
 /// The widest a body is taken to be, a side: the import's turning reach (RAPIDASH's is 2.7 m, flames and all) is more than the body.
 const MAX_RADIUS: f32 = 1.2;
 /// The farthest the camera stands from the middle of the stage, sideways, in a side view.
@@ -3466,6 +3488,47 @@ pub(super) fn hud_style(
 #[cfg(test)]
 mod tests {
     /// DRAGONITE hovers in its idle: the battle's views took it to be as tall as it rests and its head left the frame.
+    /// (height, the model's own reach): VENUSAUR, SNORLAX, ONIX, GYARADOS and a WAILORD-sized one, the widest and longest.
+    const BIG: [(f32, f32); 5] = [(1.79, 1.43), (2.02, 1.18), (2.2, 1.49), (2.2, 3.26), (2.2, 2.6)];
+    const SMALL: (f32, f32) = (0.36, 0.25);
+
+    #[test]
+    fn no_battle_view_has_its_eye_in_a_drawn_body() {
+        use super::{close_view, fits, front_view, kept_out, side_view, Body, Drawn, Layout, PERSON_RADIUS};
+        let layout = Layout { double: false, pair: false, frame: super::Frame::STAGE };
+        let mut held = 0;
+        for big in BIG {
+            for big_side in 0..2 {
+                let sizes = if big_side == 0 { [big, SMALL] } else { [SMALL, big] };
+                let mut drawn: Vec<Drawn> = (0..2).map(|b| Drawn { feet: layout.battler(b), reach: sizes[b].1, top: sizes[b].0 }).collect();
+                drawn.extend((0..2).map(|i| Drawn { feet: layout.person(i), reach: PERSON_RADIUS, top: 1.7 }));
+                for user in 0..2 {
+                    let (at, other, h) = (layout.battler(user), layout.battler(user ^ 1), sizes[user].0);
+                    let beside: Vec<Body> = vec![Body::new(other, sizes[user ^ 1].0, Some(sizes[user ^ 1].1))];
+                    let views = [
+                        ("front", front_view(at, other, h)),
+                        ("close", close_view(at, other, h)),
+                        ("side", side_view(Body::new(at, h, Some(sizes[user].1)), other, &beside, None)),
+                        ("home", (layout.eye(), layout.aim())),
+                    ];
+                    for (name, (eye, look)) in views {
+                        held += usize::from(drawn.iter().any(|d| d.holds(eye)));
+                        let keep = [(at, h)];
+                        let (e, l) = kept_out(eye, look, &drawn, &keep, None);
+                        assert!(e.is_finite() && l.is_finite());
+                        for (i, d) in drawn.iter().enumerate() {
+                            assert!(!d.holds(e), "{name} of battler {user}, sizes {sizes:?}: the eye {e} is within a hand of body {i} at {}", d.feet);
+                        }
+                        if (e, l) != (eye, look) {
+                            assert!(fits(e, l, &keep, None), "{name} of battler {user}, sizes {sizes:?}: the moved view does not hold its subject whole");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(held > 0, "no view stood in a body to begin with: the test holds nothing");
+    }
+
     #[test]
     fn a_hovering_models_head_is_in_the_battles_view() {
         use bevy::prelude::Vec3;
