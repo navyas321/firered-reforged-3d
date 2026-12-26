@@ -107,6 +107,9 @@ KINDS = [
     # Brilliant Diamond's lens command (a reading): the particle of its group stands before the camera (FORM.md).
     K('stencil', None, 'EffStencilBufferEnable', [('on', 'i', None, None)]),      # screen cards behind the Pokemon while on
     K('particle_spot', None, 'ParticleMoveSpecialPos', [('spot', 'i', None, 'pos'), ('pos', '3', None, 'ofs'), ease(None)]),
+    # A clip by its slot in the model's own animation player (5 ba20_buturi01, 8 ba21_tokusyu01).
+    K('clip_slot', None, 'DprPokemonMotionIndex', [who(), ('index', 'i', None, 'index'), ('clip_start', 'f', None, 'startTime'),
+                                                   ('clip_frames', 'f', None, 'duration')]),
     K('particle_lens', None, 'ParticlCameraAutoRotate', [('length', 'f', None, 'length'), ('ofs', '3', None, 'ofs')]),
     K('particle_to_point', None, 'MadeParticleToPoint', [('point', '3', None, 'point'), ('waist', 'i', None, 'waist'),
                                                          ('frames', 'i', None, 'frames')]),
