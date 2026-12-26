@@ -6020,7 +6020,8 @@ mod door_moving_tests {
 }
 
 /// People FireRed names in their lines and draws with a picture many share: their script carries the name.
-const NAMED_BY_SCRIPT: [&str; 2] = ["Selphy", "Lostelle"];
+/// (how the script's name ends, the name on the box): the 3D REMAKER of the GAME FREAK room is drawn as an engineer and is none.
+const NAMED_BY_SCRIPT: [(&str, &str); 3] = [("_Selphy", "Selphy"), ("_Lostelle", "Lostelle"), ("OwnScene_GameFreak_Remaker", "3D Remaker")];
 
 /// People FireRed names whose own object holds no script of theirs: (map, local id, name). SELPHY waits in the last room of
 /// Lost Cave.
@@ -6041,7 +6042,7 @@ fn tag_of(map: &str, local_id: u16, name: &str, script: &str) -> String {
 fn speaker_tag(name: &str, script: &str) -> String {
     let capitals = !name.chars().any(char::is_lowercase);
     let said = |own: &str| if capitals { own.to_uppercase() } else { own.to_owned() };
-    if let Some(own) = NAMED_BY_SCRIPT.iter().find(|own| script.ends_with(&format!("_{own}"))) {
+    if let Some((_, own)) = NAMED_BY_SCRIPT.iter().find(|(end, _)| script.ends_with(end)) {
         return said(own);
     }
     if let Some((_, own)) = SAID_OTHERWISE.iter().find(|w| w.0.eq_ignore_ascii_case(name)) {
@@ -6078,6 +6079,13 @@ mod speaker_tag_tests {
         assert_eq!(speaker_tag("Rocket F", "x"), "Rocket Grunt");
         assert_eq!(speaker_tag("Tuber M Water", "x"), "Tuber");
         assert_eq!(speaker_tag("Black Belt", "x"), "Black Belt");
+    }
+
+    #[test]
+    fn the_3d_remaker_s_box_reads_who_he_is_and_his_desk_none() {
+        assert_eq!(speaker_tag("WORKER M", "OwnScene_GameFreak_Remaker"), "3D REMAKER");
+        assert_eq!(speaker_tag("Worker M", "OwnScene_GameFreak_Remaker"), "3D Remaker");
+        assert_eq!(speaker_tag("Remaker Desk", "OwnScene_GameFreak_Desk"), "");
     }
 
     /// A person drawn by a variable (FireRed's `OBJ_EVENT_GFX_VAR_0` and on) has no name of his own: the speaker's tag over the old
