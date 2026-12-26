@@ -121,3 +121,20 @@ def test_a_block_stands_on_the_ground_let_s_go_draws_in_a_shut_cell(tmp_path, mo
     assert stood['heights'] == [[91, 0, 40]], 'raised to the drawn ground, never lowered, left where nothing is drawn'
     assert zone['heights'] == [[0, 0, 40]], 'the zone of the world is not changed'
     assert unseen.on_ground(str(tmp_path), 'none', zone, [(0, 0)]) is zone, 'a place with no model of its own stands its blocks as before'
+
+
+def test_nothing_of_ours_stands_up_a_wall_under_a_harbour_s_deck(tmp_path):
+    """Birth Island: a hedge grew through the plank deck behind the ferry house: its hall's cell was a wall nobody saw (BUG-4fde4428)."""
+    os.makedirs(tmp_path / 'layers')
+    (tmp_path / 'layers' / 'z.json').write_text('{}', encoding='utf-8')
+    door = dict(id='d', cells=[[1, 0]], dir='south', to='x_harbor')
+    zone = dict(cells=['...', '.##', '...'], doors=[door])
+    drawn = [dict(model='floor', at=[x, 0, 1]) for x in range(3)]
+    real, unseen.parts = unseen.parts, lambda path: [('grass', flat(0, 0))]
+    try:
+        assert unseen.cells(str(tmp_path), 'z', zone, drawn, [], own=False) == []
+        assert unseen.cells(str(tmp_path), 'z', dict(zone, doors=[], hall_deck=[[1, 1, 0]]), drawn, [], own=False) == []
+        assert unseen.cells(str(tmp_path), 'z', dict(zone, doors=[]), drawn, [], own=False) == [(1, 1)]
+    finally:
+        unseen.parts = real
+

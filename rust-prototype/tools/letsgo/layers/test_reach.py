@@ -13,13 +13,6 @@ WORLD = os.environ.get("FIRERED_MADE_WORLD")
 SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "reference", "pokefirered", "data", "event_scripts.s")
 
 
-def doorways(maps):
-    """Give each warp its warp tile: a warp on plain floor is only arrived at (lib.rs `fires`)."""
-    for m in maps.values():
-        for w in m["warps"]:
-            m["behaviors"][w["at"][1] * len(m["tiles"][0]) + w["at"][0]] = 0x69
-
-
 def test_a_leader_past_an_arrow_and_one_past_a_person_who_stays():
     door = [{"at": [0, 0], "map": "town", "to": [0, 0]}]
     boss = {"local_id": 1, "at": [3, 0], "script": "A_Gym_EventScript_Brock", "flag": "0"}
@@ -27,7 +20,6 @@ def test_a_leader_past_an_arrow_and_one_past_a_person_who_stays():
     gym = place("gym", ["...."], npcs=[boss], warps=door, map_type="MAP_TYPE_INDOOR")
     town = place("town", ["."], warps=[{"at": [0, 0], "map": "gym", "to": [0, 0]}], map_type="MAP_TYPE_TOWN")
     maps = {"gym": gym, "town": town}
-    doorways(maps)
     floors = reach.their_world(maps, None, {("gym", 1)})
     assert ("gym", (2, 0)) in reach.flood(*floors)
     gym["npcs"].append(guard)
@@ -42,7 +34,6 @@ def test_a_stair_a_made_wall_cuts_off_is_named():
     gym = place("gym", ["...."], warps=stair, map_type="MAP_TYPE_INDOOR")
     town = place("town", ["."], warps=[{"at": [0, 0], "map": "gym", "to": [0, 0]}], map_type="MAP_TYPE_TOWN")
     maps = {"gym": gym, "town": town}
-    doorways(maps)
     layers = [{"firered": "gym", "zone": "g", "cells": {"warp:0,0": [0, 0], "warp:3,0": [3, 0]}},
               {"firered": "town", "zone": "t", "cells": {"warp:0,0": [0, 0]}}]
     zones = {"g": dict(zone(["...."]), zone="g"), "t": dict(zone(["."]), zone="t")}
@@ -73,7 +64,6 @@ def test_no_person_is_behind_a_wall_firered_has_not_and_a_joined_road_is_walked_
     man = {"local_id": 1, "at": [3, 0], "script": "s", "flag": "0", "graphics": "OBJ_EVENT_GFX_MAN"}
     town = place("town", ["."], warps=[{"at": [0, 0], "map": "road", "to": [0, 0]}], map_type="MAP_TYPE_TOWN")
     maps = {"road": place("road", ["....."], npcs=[man], warps=way, map_type="MAP_TYPE_INDOOR"), "town": town}
-    doorways(maps)
     layers = [{"firered": "road", "zone": "one", "cells": {"warp:0,0": [0, 0]}}, {"firered": "road", "zone": "two", "cells": {"npc:1": [1, 0]}},
               {"firered": "town", "zone": "t", "cells": {"warp:0,0": [0, 0]}}]
     zones = {"one": {"zone": "one", "width": 2, "cells": [".."], "doors": [], "spots": [], "joins": [{"to": "two", "offset": [2, 0]}]},
@@ -92,7 +82,6 @@ def test_a_join_of_zones_that_lie_over_one_another_is_crossed_at_a_blank():
     maps = {"road": place("road", ["....."], npcs=[man], warps=way, map_type="MAP_TYPE_INDOOR"), "town": town}
     layers = [{"firered": "road", "zone": "one", "cells": {"warp:0,0": [0, 0]}}, {"firered": "road", "zone": "two", "cells": {"npc:1": [1, 0]}},
               {"firered": "town", "zone": "t", "cells": {"warp:0,0": [0, 0]}}]
-    doorways(maps)
     # "two" begins one column inside "one"'s own array, whose cells there are blank
     zones = {"one": {"zone": "one", "width": 3, "cells": [".  "], "doors": [], "spots": [], "joins": [{"to": "two", "offset": [1, 0]}]},
              "two": {"zone": "two", "width": 3, "cells": ["..."], "doors": [], "spots": [], "joins": [{"to": "one", "offset": [-1, 0]}]},
@@ -332,16 +321,3 @@ def test_in_each_state_of_the_switches_alone_all_fire_red_reaches_in_the_mansion
             if any((x["firered"], c) in theirs for c in there) and not any((x["zone"], c) in ours for c in here):
                 lost.append((x["firered"], ident, tuple(cell)))
     assert not lost, "%d: %s" % (len(lost), lost)
-
-
-def test_a_cell_firered_only_lands_on_is_no_way_up():
-    """The Mansion's 3F drops the player on a 1F cell that is plain floor: standing there again takes him nowhere (lib.rs `fires`)."""
-    drop = {"tiles": [[0, 0, 0]], "behaviors": [0x65, 0, 0], "cells": [0, 0, 0], "terrains": [1, 1, 1], "npcs": [], "map_type": "MAP_TYPE_INDOOR"}
-    up = dict(drop, warps=[{"at": [0, 0], "map": "down", "to": [2, 0]}])      # a warp tile: it takes him down
-    down = dict(drop, behaviors=[0, 0, 0], warps=[{"at": [2, 0], "map": "up", "to": [0, 0]}])      # where he lands: plain floor
-    maps = {"up": up, "down": down}
-    layers = [{"firered": "up", "zone": "u", "cells": {"warp:0,0": [0, 0]}}, {"firered": "down", "zone": "d", "cells": {"warp:2,0": [2, 0]}}]
-    zones = {name: {"zone": name, "width": 3, "cells": ["..."], "doors": [], "spots": [], "joins": []} for name in ("u", "d")}
-    for world in (reach.our_world(maps, zones, layers, set()), reach.their_world(maps, None, set())):
-        jumps = world[1]
-        assert [k for k, v in jumps.items() if v] and all(k[0] in ("u", "up") for k, v in jumps.items() if v), dict(jumps)

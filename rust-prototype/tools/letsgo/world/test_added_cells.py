@@ -164,3 +164,12 @@ def test_a_shut_pool_lies_at_one_height_a_bank_under_its_lowest_walk(monkeypatch
     monkeypatch.setattr(added_cells, '_walked_heights', lambda *a: {(0, 0): 100, (3, 0): 50})
     got = added_cells.table(place(['    '], {}), dict(zone(['.##.']), pools=[[1, 0], [2, 0]]))
     assert got['heights'][0][1:3] == [50 - added_cells.BANK] * 2
+
+
+def test_a_pond_walked_through_is_a_hollow_with_its_water_under_the_lawn():
+    """Four Island: FireRed's small ponds (MB_PUDDLE) lay as flat panes on the lawn (BUG-5e1a7bba)."""
+    got = added_cells.applied(place(['...'], {(1, 0): 0x16}), dict(zone(['...']), spots=[{'cell': [1, 0], 'at': [1.5, 0, 0.5]}]))
+    assert got['heights'] == [[0, -added_cells.BATH, 0]]
+    assert got['spots'][0]['at'][1] == -added_cells.BATH / 100
+    assert 'bath' not in got, 'its water lies over the sunk floor, under the lawn, not at the rim'
+

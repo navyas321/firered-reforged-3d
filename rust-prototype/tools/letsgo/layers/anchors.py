@@ -54,19 +54,6 @@ def events(place):
     return out
 
 
-def fires(place, warp):
-    """Whether a step onto FireRed's warp takes anybody (lib.rs `fires`): a warp tile, a cell nobody walks on, or a door mat beside its warp
-    tile. Any other is a landing: one only arrives there."""
-    if "behaviors" not in place:
-        return True
-    width = len(place["tiles"][0])
-    cell = lambda w: w["at"][1] * width + w["at"][0]
-    tile = lambda w: place["behaviors"][cell(w)] in WARP_TILES
-    return tile(warp) or bool(place["cells"][cell(warp)] & 0x400) or any(
-        w.get("map") == warp.get("map") and abs(w["at"][0] - warp["at"][0]) + abs(w["at"][1] - warp["at"][1]) == 1 and tile(w)
-        for w in place.get("warps", []))
-
-
 class Ledges(dict):
     """A place's ledges {cell: way}, with `walls`: the (cell, way) steps a cell's one-way wall shuts (from either side), and
     `movers`: {cell: (way or None for a stop tile, "arrow" or "current"; None, "ice")}."""

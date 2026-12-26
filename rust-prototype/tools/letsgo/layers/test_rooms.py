@@ -4,7 +4,6 @@ import random
 
 import pytest
 
-import gates
 import plan
 import rooms
 import things
@@ -113,16 +112,8 @@ def test_rooms_firered_parts_are_parted_on_the_made_floor():
         ground = {(x, y) for y, row in enumerate(z["cells"]) for x, c in enumerate(row) if c in ".~"}
         ground |= {tuple(c) for key in ("open", "land") for c in layer.get(key, [])}
         ground -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
-        states = None
-        if layer["firered"] in gates.MANSION:      # the statues' gates: FireRed's rooms and ours in each state of the switch
-            with open(os.path.join(WORLD, "..", "..", "..", "data", "field.json"), encoding="utf-8") as f:
-                cut = gates.mansion_shut(maps, json.load(f))
-            layout = rooms.their_floor(place)
-            states = [((layout | {c for p in (False, True) for c in cut[p, layer["firered"]]}) - cut[on, layer["firered"]],
-                       ground - {tuple(c) for g in layer.get("gates", []) if any(o.get("set", on) != on for o in g.get("opens", ())) for c in g["cells"]})
-                      for on in (False, True)]
         ground -= {tuple(c) for g in layer.get("gates", []) if g.get("shut") for c in g["cells"]}
-        got = rooms.run_together(place, {k: tuple(c) for k, c in layer["cells"].items()}, ground, states)
+        got = rooms.run_together(place, {k: tuple(c) for k, c in layer["cells"].items()}, ground)
         if got:
             out.append((layer["firered"], got))
     assert not out, out
@@ -370,14 +361,3 @@ def test_a_wall_s_sign_is_read_from_the_side_fire_red_reads_it():
     assert rooms.own(fr, cells, walked) == ["sign:5,0"]
     x, y = cells["sign:5,0"]
     assert x >= 5 and y == 0 and (x, y + 1) in walked, "on a wall before its own room's floor"
-
-
-def test_firered_s_rooms_are_read_in_each_switch_state():
-    """A gate FireRed opens when the switch is pressed (the Mansion 3F's) is no wall of its rooms then."""
-    fr = place(["..#.."], [(0, 0), (4, 0)], [])
-    cells = {"warp:0,0": (0, 0), "warp:4,0": (4, 0)}
-    rest = {(x, 0) for x in (0, 1, 3, 4)}
-    pressed, joined = rest | {(2, 0)}, {(x, 0) for x in range(5)}
-    apart = [[[(0, 0)], [(4, 0)]]]
-    assert rooms.run_together(fr, cells, None, [(rest, joined), (pressed, joined)]) == apart
-    assert rooms.run_together(fr, cells, None, [(rest, rest), (pressed, joined)]) == []
