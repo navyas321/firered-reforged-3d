@@ -173,3 +173,14 @@ def test_a_made_gate_takes_no_gap_that_parts_what_firered_s_does_not():
     run = gates.passage(piece, to, ground, set(), (5, 6), marks, fr_walked)
     floor = ground - set(run.values())
     assert rooms.of((0, 0), rooms.parts(floor)) & rooms.of((4, 5), rooms.parts(floor)), run
+
+
+def test_no_wall_parts_the_two_sides_of_a_switch_gate(monkeypatch):
+    """They are one walk while it is open: a wall there stays shut for good (the Mansion's 1F was cut in two)."""
+    seen = []
+    monkeypatch.setattr(rooms, "walls", lambda place, *a, **k: seen.append(place["cells"]) or set())
+    gate = lambda s, x: {"cells": [[x, 0]], "opens": [{"flag": FLAG, "set": s}]}
+    fr = {"tiles": [[0] * 3], "cells": [0, 0x400, 0x400]}      # FireRed shuts (1, 0), the gate's, and (2, 0), its own wall
+    layer = {"zone": "z", "firered": "m", "cells": {}, "gates": [gate(True, 1), gate(False, 0)], "named": [[1, 0, 1, 0]]}
+    rooms.part({"m": fr}, {"z": {"cells": ["..."], "source": "x"}}, [layer])
+    assert seen == [[0, 0, 0x400]]

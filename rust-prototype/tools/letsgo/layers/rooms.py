@@ -374,6 +374,16 @@ def part(maps, zones, layers):
             continue
         floor = ground(zone, layer)
         gates = layer.get("gates", [])
+        ways = {}
+        for g in gates:
+            for o in g.get("opens", ()):
+                ways.setdefault(o.get("flag"), set()).add(o.get("set"))
+        # a switch gate's two sides are one walk while it is open: no wall of ours parts them, FireRed's own walls stay
+        switched = {tuple(c) for g in gates for c in g["cells"] if any(len(ways[o.get("flag")]) > 1 for o in g.get("opens", ()) if o.get("flag") is not None)}
+        joined_ = {(n[0], n[1]) for n in layer.get("named", []) if (n[2], n[3]) in switched}
+        if joined_:
+            width = len(place["tiles"][0])
+            place = dict(place, cells=[w & ~0x0C00 if (i % width, i // width) in joined_ else w for i, w in enumerate(place["cells"])])
         gated = {tuple(c) for g in gates for c in g["cells"]}
         start = floor - {tuple(c) for g in gates if g.get("shut") for c in g["cells"]}
         cells = {i: tuple(c) for i, c in layer["cells"].items()}
