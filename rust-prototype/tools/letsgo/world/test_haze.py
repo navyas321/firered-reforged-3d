@@ -33,3 +33,15 @@ def test_viridian_forest_and_the_cerulean_cave_s_floors_hold_the_veil_read_off_t
         assert fog and fog['near'] < fog['far'] and all(0 <= c <= 1 for c in fog['colour']), zone
     assert haze.rows()['t004d0101']['colour'][2] > haze.rows()['t004d0101']['colour'][0], 'blue violet'
     assert haze.rows()['forest001']['colour'][1] > haze.rows()['forest001']['colour'][0], 'teal'
+
+
+SEAFOAM = ('r020d0101', 'r020d0102', 'r020d0103', 'r020d0104_1', 'r020d0104_2', 'r020d0105_1', 'r020d0105_2')
+
+
+def test_the_seafoam_floors_hold_the_pale_veil_read_off_their_frames():
+    """Let's Go's cave is pale and misty at play's view, the floor round the player too; ours was navy."""
+    for zone in SEAFOAM:
+        fog = haze.zone_fog(None, zone, 40, 30, haze.rows())
+        assert fog and fog['near'] < 10 < fog['far'], zone      # nothing on screen is clear of it
+        red, green, blue = fog['colour']
+        assert red < green <= blue and green > 0.7, 'pale cyan: %s' % zone
