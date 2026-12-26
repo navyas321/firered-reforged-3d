@@ -31,6 +31,8 @@ pub(super) struct ShipDraw {
     parts: Option<Parts>,
     /// Let's Go's smoke at her funnel while she sails: the made world's effects draw it (zone_effects.rs).
     pub(super) smoke: Option<firered_native_prototype::world_effects::Placed>,
+    /// Let's Go's water at the made ship while she sails, drawn the same way.
+    pub(super) water: Option<firered_native_prototype::world_effects::Placed>,
 }
 struct Parts {
     ship: Entity,
@@ -71,12 +73,14 @@ pub(super) fn update(
         && field.actor_data.maps.get(HARBOUR).is_some_and(|m| m.objects.iter().any(|o| o.graphics == PICTURE && o.flag != 0 && session.state.events.flag_get(o.flag)));
     let slid = scenery.berths.get(HARBOUR).filter(|_| field.departure.begun()).map_or(0., |b| field.departure.boat_offset() as f32 / TILE as f32 * b.length / LENGTH);
     draw.smoke = None;
+    draw.water = None;
     for (ship, mut t, mut visibility) in &mut zone_ships {
         let shown = !gone || field.departure.active();
         t.translation.x = ship.0 + slid;
         *visibility = if shown { Visibility::Inherited } else { Visibility::Hidden };
         present |= shown;
         if shown && field.departure.active() {
+            draw.water = Some(firered_native_prototype::ss_anne_scene::wake_effect(t.translation.to_array()));
             draw.smoke = ship.1.map(|funnel| firered_native_prototype::ss_anne_scene::smoke_effect(t.transform_point(funnel).to_array()));
         }
     }
@@ -159,7 +163,8 @@ pub(super) fn update(
     // ship sails (the scenery's ship is then taken away, presentation::scene_gone), so the harbour never holds two.
     let shown = own_ship_shown(scenery.sails(HARBOUR), scenery.berths_ship(HARBOUR), d.begun(), !zone_ships.is_empty());
     place(parts.ship, Vec3::new(middle + along(d.boat_offset()), 0., z), None, shown);
-    match d.wake_offset() {
+    // the plain box is the wake of a ship that is no made one: hers has Let's Go's water (above)
+    match d.wake_offset().filter(|_| zone_ships.is_empty()) {
         Some(px) => place(parts.wake, Vec3::new(middle + along(px), 0.03, z), Some(Vec3::new(2.4, 0.02, DEPTH * 0.6) * k), true),
         None => place(parts.wake, Vec3::ZERO, None, false),
     }
