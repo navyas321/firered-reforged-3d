@@ -141,3 +141,35 @@ def test_cape_brink_s_hidden_item_keeps_its_land_side():
     people = {tuple(c) for l in layers for k, c in l.get('cells', {}).items() if k.startswith('npc:')}
     assert zone['cells'][13][14] == '.'
     assert (14, 13) not in behind.closed(zone['cells'], walked, behind.needed(zone, layers), people)
+
+
+@pytest.mark.skipif(not os.environ.get('FIRERED_MADE_WORLD'), reason='no made world named')
+def test_the_way_from_safari_west_s_entrances_to_the_secret_house_s_door_stays():
+    """The secret house's giver (npc:1) stands in a room reached only over Safari West's ground: the door at (12,7) stays reached from the
+    zone's ways in, over land round the people and with SURF, as far as it was."""
+    world = os.environ['FIRERED_MADE_WORLD']
+    with open(os.path.join(world, 'zones', 'safari_zone_west.json'), encoding='utf-8') as f:
+        zone = json.load(f)
+    with open(os.path.join(world, 'layers', 'safari_zone_west.json'), encoding='utf-8') as f:
+        layer = json.load(f)
+    layers = [layer] + layer.get('also', [])
+    walked = {(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c in '.~'}
+    people = {tuple(c) for l in layers for k, c in l.get('cells', {}).items() if k.startswith('npc:')}
+    ways_in = [tuple(c) for d in zone['doors'] if d['to'].startswith('safari_zone_') for c in d['cells']]
+    (door,), = [d['cells'] for d in zone['doors'] if d['to'] == 'safari_secret_house']
+
+    def reached(ground):
+        todo = [c for w in ways_in for c in [w] + [(w[0] + x, w[1] + z) for x, z in behind.NEAR] if c in ground]
+        seen = set(todo)
+        for x, z in todo:
+            for c in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if c in ground and c not in seen:
+                    seen.add(c)
+                    todo.append(c)
+        return any(c in seen for c in [tuple(door)] + [(door[0] + x, door[1] + z) for x, z in behind.NEAR])
+
+    shut = behind.closed(zone['cells'], set(walked), behind.needed(zone, layers), people)
+    land = {(x, z) for x, z in walked if zone['cells'][z][x] == '.'} - people
+    assert reached(walked)
+    for ground in (walked, land):
+        assert not reached(ground) or reached(ground - shut)
