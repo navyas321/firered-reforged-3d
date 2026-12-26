@@ -3490,6 +3490,8 @@ pub(super) fn update(
     mut cue: Local<BattleCue>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
+    // Until the battle's own scene is up (its rings and smear are still over the field) the field is drawn as it stood.
+    let away = battle_stage::scene_up(&battle, &director);
     // What the director has asked the stage for since the last frame (W-1): its events are the only thing the stage
     // reacts to; no HP number and no line's text is read here.
     let directed = battle.active && director.directing();
@@ -3582,7 +3584,7 @@ pub(super) fn update(
                 transform.rotation = if root.previous.is_none() { goal }
                     else { transform.rotation.slerp(goal, 1. - (-16. * time.delta_secs()).exp()) };
                 // Not drawn while the camera is pushed right up to him (presentation (MIN_BOOM: it never is)).
-                p.red_model && !close.0 && !field.warp_hidden() && !s.game.door_hidden && !(battle.active && battle_stage::world_battle())
+                p.red_model && !close.0 && !field.warp_hidden() && !s.game.door_hidden && !(away && battle_stage::world_battle())
             }
             Role::FieldMove => {
                 let Some(fx) = field.fx.as_ref() else {
@@ -3610,7 +3612,7 @@ pub(super) fn update(
                     root.action = Some((3, now + ATTACK_LIMIT_SECS));
                     root.acting = true;
                 }
-                p.pokemon_models && !battle.active
+                p.pokemon_models && !away
             }
             Role::Npc(id) => {
                 // Every person is drawn where its own movement or a script has it (PA-5: MAP SCENES no
@@ -3738,11 +3740,11 @@ pub(super) fn update(
                 };
                 // A battle on the world draws the foe's person as its own (the stage's person stands where the strip puts it): the one
                 // the field draws is not drawn twice.
-                shown &= !(battle.active && battle_stage::world_battle() && battle.trainer_graphics.is_some() && field.selected_person() == id);
+                shown &= !(away && battle_stage::world_battle() && battle.trainer_graphics.is_some() && field.selected_person() == id);
                 // The person who walked up to the player is the foe of the battle: his field model is not drawn beside the stage's, whichever
                 // object the script was about (C9: his shoes showed at the camera). Another person of his kind standing close to the player
                 // is the one: a person of the foe's own model within three cells of the player (`foe_is_here`).
-                shown &= !(battle.active && battle_stage::world_battle() && foe_is_here(foe_trainer, &root.key, transform.translation, s.displayed));
+                shown &= !(away && battle_stage::world_battle() && foe_is_here(foe_trainer, &root.key, transform.translation, s.displayed));
                 // A tree being cut (MOVEMENT_ACTION_CUT_TREE): it splits and falls over the animation's frames, then blinks away.
                 if let Some(f) = field.actors.cut_frames(id) {
                     let split = (f as f32 / firered_native_prototype::actors::CUT_TREE_ANIMATION as f32).min(1.);
@@ -4069,7 +4071,7 @@ pub(super) fn update(
         root.mover = mover;
         // Riding (R6): RED plays his rider motion for the mount, raised to sit on it (the mount follows him, ride_mount).
         if matches!(root.role, Role::Player) {
-            match firered_native_prototype::riding::rider_shown(true, battle.active).then(|| catalog.carrier(&s.game)).flatten() {
+            match firered_native_prototype::riding::rider_shown(true, away).then(|| catalog.carrier(&s.game)).flatten() {
                 Some((species, r)) => {
                     let (lift, native) = (catalog.lift_of(r.lift, &root.key), r.speed);
                     let walking = root.motion != 0;
@@ -4324,6 +4326,7 @@ pub(super) fn ride_mount(
     s: Res<Simulation>,
     catalog: Res<Catalog>,
     battle: Res<battle_screen::Screen>,
+    director: Res<super::battle_director::Director>,
     mut roots: Query<(Entity, &mut Character, &mut Transform, &mut Visibility)>,
 ) {
     let wanted = catalog.carrier(&s.game).map(|(_, r)| r);
@@ -4345,7 +4348,7 @@ pub(super) fn ride_mount(
                 transform.translation = at.translation - Vec3::Y * *lift;
                 transform.rotation = at.rotation;
                 transform.scale = Vec3::splat(*scale);
-                *visibility = if !firered_native_prototype::riding::rider_shown(true, battle.active) || *shown == Visibility::Hidden { Visibility::Hidden } else { Visibility::Inherited };
+                *visibility = mount_visibility(*shown, &battle, &director);
                 root.ride = Some((if walking.unwrap_or(false) { "RideWalk" } else { "RideIdle" }.to_owned(), None));
                 root.ride_rate = *rate;
             }
@@ -4357,6 +4360,24 @@ pub(super) fn ride_mount(
         c.entity(e).try_insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(r.scale)));
     }
 }
+/// Whether the ridden Pokemon is drawn: with its rider, until the battle's own scene is up.
+fn mount_visibility(rider: Visibility, battle: &battle_screen::Screen, director: &super::battle_director::Director) -> Visibility {
+    let away = battle_stage::scene_up(battle, director);
+    if !firered_native_prototype::riding::rider_shown(true, away) || rider == Visibility::Hidden { Visibility::Hidden } else { Visibility::Inherited }
+}
+
+/// A battle asked for while he surfs, the field still drawn: the ride stays under him until the battle's scene is up.
+#[test]
+fn the_ride_is_drawn_while_the_field_still_is_at_a_battle_s_start() {
+    let mut screen = battle_screen::Screen::new(true);
+    let director = super::battle_director::Director::default();
+    screen.integrated = true;
+    assert_eq!(mount_visibility(Visibility::Inherited, &screen, &director), Visibility::Inherited, "the opening has not covered the field");
+    assert_eq!(mount_visibility(Visibility::Hidden, &screen, &director), Visibility::Hidden, "no rider, no ride");
+    screen.integrated = false;
+    assert_eq!(mount_visibility(Visibility::Inherited, &screen, &director), Visibility::Hidden, "the battle's own scene is up");
+}
+
 /// The pair moves on one clock (BUG-63a0ecd6): RED's riding clip and the mount's are one take of Let's Go's, the same length, and
 /// each bobs (10 cm idle, 21 cm moving, on LAPRAS). The mount's player starts its clip when its own model is ready, later than
 /// RED's, so left to itself it runs out of step and there is air under him, or he sinks into it. It is put at RED's moment of the clip.

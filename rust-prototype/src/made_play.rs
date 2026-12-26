@@ -141,11 +141,10 @@ fn shot_pose(shot: Option<Shot>, anchor: impl Fn(usize, u32) -> Anchor, own: (Ve
     })
 }
 
-/// The camera a move's own shot places: on the arena its eye stands over the floor by at least what the camera sees near (`near`,
-/// read from the battle's camera as it was made), else the floor is cut out of the picture; its aim is as the file says.
+/// The camera a move's own shot places: its eye keeps the arena's one floor (`battle_stage::over_lawn`, with what this camera sees
+/// near, read from it as it was made); its aim is as the file says.
 fn move_view(eye: Vec3, look: Vec3, near: f32, on_field: bool) -> Transform {
-    let eye = if on_field { eye } else { eye.with_y(eye.y.max(battle_strip::STAGE.y + near)) };
-    Transform::from_translation(eye).looking_at(look, Vec3::Y)
+    Transform::from_translation(battle_stage::over_lawn(eye, near, on_field)).looking_at(look, Vec3::Y)
 }
 
 #[test]
@@ -154,7 +153,7 @@ fn a_move_camera_s_last_key_under_the_floor_is_drawn_over_it() {
     // The eye the camera log showed after GIGA IMPACT: under the ground.
     let (low, look) = (super::battle_strip::STAGE + Vec3::new(-1.86, -0.024, 0.73), super::battle_strip::STAGE + Vec3::Y);
     let drawn = move_view(low, look, near, false);
-    assert!(drawn.translation.y >= floor + near, "the eye at {}", drawn.translation.y - floor);
+    assert!(drawn.translation.y >= floor + super::battle_stage::LAWN_TOP + near, "the eye at {}", drawn.translation.y - floor);
     assert!(drawn.forward().dot((look - drawn.translation).normalize()) > 0.999, "still aimed where the file says");
     assert_eq!(move_view(low, look, near, true).translation, low, "out of doors the ground is the place's own");
 }
