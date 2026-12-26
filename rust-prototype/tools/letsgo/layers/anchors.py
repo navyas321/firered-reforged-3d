@@ -1374,6 +1374,43 @@ def _flanked(place, cells, walked, ident, held, laid):
     return out
 
 
+def flanked_world(world, maps):
+    """_flanked over every written layer of the world, after the passes that move a person: whoever FireRed flanks with two one-cell triggers
+    is flanked by them where he ended up. -> [report line]."""
+    folder, out = os.path.join(world, "layers"), []
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            data = json.load(f)
+        said = len(out)
+        for layer in [data] + data.get("also", []):
+            path = os.path.join(world, "zones", "%s.json" % layer["zone"])
+            place = maps.get(layer.get("firered"))
+            if not place or not place.get("coords") or not os.path.exists(path):
+                continue
+            with open(path, encoding="utf-8") as f:
+                zone = json.load(f)
+            held = {tuple(c) for k in ("stands", "trees") for c in layer.get(k, [])} | {tuple(b["cell"]) for b in layer.get("blocked", [])}
+            walked = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "."} - held
+            walks_ = layer.get("walks", [])
+            turned = {w["actor"] for w in walks_ if not w.get("steps")} - {w["actor"] for w in walks_ if w.get("steps")}
+            cells = {k: tuple(v) for k, v in layer.get("cells", {}).items()}
+            for n in place.get("npcs", []):
+                ident = "npc:%d" % n["local_id"]
+                if n["local_id"] not in turned or ident not in cells or "at" not in n:
+                    continue
+                moved = _flanked(place, cells, walked, ident, held, layer.get("triggers", []))
+                if moved:
+                    for m in moved:
+                        layer["cells"][m] = list(cells[m])
+                    out.append("%s: %s laid at the two sides of %s" % (layer["firered"], ", ".join(moved), ident))
+        if len(out) > said:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, separators=(",", ":"))
+    return out
+
+
 def where_firered_has_them(place, cells, walked, found, held=(), laid=()):
     """One FireRed stands beside a trigger's cell, and a script only turns, stands on that side of the made trigger cell where every such
     cell says the same (the Dojo's master stood a row north of both cells that start his battle). Never onto a line laid across the floor: the player walks into that (Route 23's
