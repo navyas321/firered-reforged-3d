@@ -1082,6 +1082,71 @@ fn laid_with(blend: Blend, premultiplied: bool, solid: bool) -> u8 {
 
 #[cfg(test)]
 mod tests {
+    /// Every made move's every camera cut and the pair's other, the user and the target each the catalogue's tallest, widest and
+    /// smallest box: how many stand, take the pair, turn or go home, by three figures of CROWD. Bodies alone: no faces.
+    #[test]
+    #[ignore = "reads the player's made files: FR3D_CENSUS_ASSETS=<assets folder>, then -- --ignored --nocapture"]
+    fn census_of_made_cuts_against_a_nearer_body() {
+        use super::*;
+        use crate::battle_sight::{crowded, taken, Stand, Taken, View};
+        let assets = std::path::PathBuf::from(std::env::var("FR3D_CENSUS_ASSETS").expect("the assets folder"));
+        let models: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(assets.join("models/slice-models.json")).expect("the models' list")).expect("json");
+        // (reach, top, the model's height)
+        let mut boxes: Vec<(f32, f32, f32)> = Vec::new();
+        let mut walk = vec![&models];
+        while let Some(v) = walk.pop() {
+            if let (Some(r), Some(t), Some(h)) = (v["turn_radius_m"].as_f64(), v["turn_high_m"].as_f64(), v["height"].as_f64()) {
+                boxes.push((r as f32, t as f32, h as f32));
+            }
+            match v {
+                serde_json::Value::Object(o) => walk.extend(o.values()),
+                serde_json::Value::Array(a) => walk.extend(a),
+                _ => {}
+            }
+        }
+        let by = |key: fn(&(f32, f32, f32)) -> f32| *boxes.iter().max_by(|a, b| key(a).total_cmp(&key(b))).expect("a box");
+        let sizes = [by(|b| b.1), by(|b| b.0), by(|b| -(b.0 * b.1))];
+        let spots = [Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -2.2)];
+        let people = [Vec3::new(-0.3, 0., 3.9), Vec3::new(0.3, 0., -4.5)];
+        let made = made_move::read(&assets);
+        let mut names: Vec<&&str> = made.keys().collect();
+        names.sort_unstable();
+        for crowd in [0.10_f32, 0.15, 0.20] {
+            let mut count = [0_usize; 4];
+            for name in &names {
+                let m = &made[**name];
+                for (shot, other) in m.cuts() {
+                    for (mine, theirs) in sizes.iter().flat_map(|a| sizes.iter().map(move |b| (a, b))) {
+                        for user in [0_usize, 1] {
+                            let sides = [user, 1 - user];
+                            let size = [mine, theirs];
+                            let anchor = |who: usize, node: u32| anchor_at(spots[sides[who.min(1)]], sides[who.min(1)], size[who.min(1)].2, node & !made_move::AHEAD, None);
+                            let view = |s: made_move::Shot| {
+                                let (eye, look, lens) = shot_pose(Some(s), anchor, (Vec3::ZERO, Vec3::Z, 42_f32.to_radians()));
+                                View { eye, look, lens: lens.to_degrees() }
+                            };
+                            let stand = |who: usize| Stand { feet: spots[sides[who]], height: size[who].1, radius: size[who].0 };
+                            let own = stand(shot.who.min(1));
+                            let mut others: Vec<Stand> = people.iter().map(|&feet| Stand { feet, height: 1.7, radius: 0.35 }).collect();
+                            if shot.who < 2 {
+                                others.push(stand(1 - shot.who));
+                            }
+                            let pair = other.map(view);
+                            let about = own.feet + Vec3::Y * own.height * 0.5;
+                            count[match taken(view(shot), pair, about, |v| !crowded(v, own, &others, crowd)) {
+                                Taken::Stands => 0,
+                                Taken::Pair => 1,
+                                Taken::Turned(_) => 2,
+                                Taken::Home => 3,
+                            }] += 1;
+                        }
+                    }
+                }
+            }
+            println!("CENSUS crowd {crowd}: stands {} pair {} turned {} home {} ({} moves)", count[0], count[1], count[2], count[3], names.len());
+        }
+    }
+
 
 
     /// HYPER BEAM's hit shot: the tubes' own places are behind the lens, the glow's on the target; the file's place orders both.

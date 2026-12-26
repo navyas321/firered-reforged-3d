@@ -2,7 +2,7 @@
 //! model, its pieces and the drawn neighbours (`world_zone::solid_triangles`), in the drawn place's frame (tiles, y up). Cells cannot
 //! say it: a treetop or an arch over a cell is not in a low line.
 
-use bevy::math::Vec3;
+use bevy::math::{Vec2, Vec3};
 use std::collections::{HashMap, HashSet};
 
 /// Faces further than this from the battle are not kept.
@@ -58,6 +58,67 @@ pub struct View {
     pub eye: Vec3,
     pub look: Vec3,
     pub lens: f32,
+}
+
+/// The share of the picture a body may take in a move's shot that is not placed by it. Ours: Let's Go's figure was not found.
+pub const CROWD: f32 = 0.15;
+
+/// The share of the picture the box round a drawn body takes: `reach` either side of its feet, `top` high. 1 with the eye inside it.
+pub fn share(view: View, feet: Vec3, reach: f32, top: f32) -> f32 {
+    let out = view.eye - feet;
+    if Vec2::new(out.x, out.z).length() < reach && out.y >= 0. && out.y <= top {
+        return 1.;
+    }
+    let ahead = (view.look - view.eye).normalize();
+    let right = ahead.cross(Vec3::Y).normalize();
+    let up = right.cross(ahead);
+    let half = (view.lens.to_radians() / 2.).tan();
+    if (feet + Vec3::Y * 0.5 * top - view.eye).dot(ahead) <= 0. {
+        return 0.;
+    }
+    let (mut low, mut high) = (Vec2::ONE, -Vec2::ONE);
+    for (side, rise) in [(-reach, 0.), (reach, 0.), (-reach, top), (reach, top)] {
+        let v = feet + right * side + Vec3::Y * rise - view.eye;
+        let far = v.dot(ahead).max(0.1) * half;
+        let at = Vec2::new(v.dot(right) / (far * ASPECT), v.dot(up) / far).clamp(-Vec2::ONE, Vec2::ONE);
+        (low, high) = (low.min(at), high.max(at));
+    }
+    ((high.x - low.x) * (high.y - low.y) / 4.).max(0.)
+}
+
+/// Whether a body a shot is not placed by spoils it: nearer the eye than the middle of `own` (the one it is placed by, which is
+/// never measured), it takes more than `crowd` of the picture or stands across a line to `own`'s foot, middle or head.
+pub fn crowded(view: View, own: Stand, others: &[Stand], crowd: f32) -> bool {
+    let near = view.eye.distance(own.feet + Vec3::Y * own.height * 0.5);
+    others.iter().any(|o| {
+        view.eye.distance(o.feet + Vec3::Y * o.height * 0.5) < near
+            && (share(view, o.feet, o.radius, o.height) > crowd || PARTS.iter().any(|k| o.crosses(view.eye, own.feet + Vec3::Y * own.height * *k)))
+    })
+}
+
+/// How a move's cut is shown.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Taken {
+    /// As the move's file has it.
+    Stands,
+    /// By the other camera of its pair.
+    Pair,
+    /// Turned about the one it is placed by, this many degrees.
+    Turned(f32),
+    /// On the battle's home view.
+    Home,
+}
+
+/// The order a move's cut goes: the file's shot, the other camera of its pair, the shot turned about `about` (smallest turn
+/// first; the file's distance, height and lens kept), the home view. Each is asked by the same `passes`.
+pub fn taken(shot: View, pair: Option<View>, about: Vec3, passes: impl Fn(View) -> bool) -> Taken {
+    if passes(shot) {
+        return Taken::Stands;
+    }
+    if pair.is_some_and(&passes) {
+        return Taken::Pair;
+    }
+    turns().filter(|d| *d != 0.).find(|d| passes(turned(&[shot], about, *d)[0])).map_or(Taken::Home, Taken::Turned)
 }
 
 /// The faces about a battle, kept by the cells their spread covers.
@@ -420,6 +481,38 @@ mod tests {
     }
 
     /// The design's numbers: the eye looking straight along its line to the foe, a block 1 by 1 by 3 m centred 2 m ahead.
+    /// BUG-5e1a7b8f (EGG BOMB by EXEGGUTOR): the eye stood outside the body's box and the body filled the lower left of the picture.
+    #[test]
+    fn a_big_box_beside_the_eye_takes_more_than_its_share() {
+        let eye = View { eye: Vec3::new(0., 1.2, 0.), look: Vec3::new(0., 1.2, -5.), lens: 42. };
+        let by = |z: f32| share(eye, Vec3::new(-1.99, 0., z), 1.49, 1.83);
+        assert!(by(-2.) > CROWD, "half a metre beside the line of the lens: {}", by(-2.));
+        assert!(by(-30.) < CROWD, "far off: {}", by(-30.));
+        assert_eq!(by(2.), 0., "behind the eye");
+        assert_eq!(share(eye, Vec3::new(0.5, 0., 0.), 1.49, 1.83), 1., "the eye inside it");
+    }
+
+    #[test]
+    fn only_a_nearer_body_that_is_not_the_shot_s_own_crowds_it() {
+        let eye = View { eye: Vec3::new(0., 1.2, 0.), look: Vec3::new(0., 0.9, -6.), lens: 42. };
+        let at = |x: f32, z: f32, radius: f32, height: f32| Stand { feet: Vec3::new(x, 0., z), height, radius };
+        let own = at(0., -6., 0.5, 1.);
+        assert!(!crowded(eye, own, &[], CROWD), "the shot's own is never measured");
+        assert!(crowded(eye, own, &[at(-1.99, -2., 1.49, 1.83)], CROWD), "a big one beside the lens");
+        assert!(!crowded(eye, own, &[at(-1.99, -12., 1.49, 1.83)], CROWD), "behind the one the shot is by");
+        assert!(crowded(eye, own, &[at(0., -3., 0.2, 1.7)], CROWD), "a small one across the line to it");
+    }
+
+    #[test]
+    fn a_crowded_cut_goes_to_its_pair_then_turns_then_the_home_view() {
+        let shot = View { eye: Vec3::new(0., 1., 5.), look: Vec3::new(0., 0.5, 0.), lens: 42. };
+        let other = View { eye: Vec3::new(3., 1., 4.), ..shot };
+        assert_eq!(taken(shot, Some(other), Vec3::ZERO, |_| true), Taken::Stands);
+        assert_eq!(taken(shot, Some(other), Vec3::ZERO, |v| v.eye != shot.eye), Taken::Pair);
+        assert_eq!(taken(shot, None, Vec3::ZERO, |v| v.eye.x.abs() > 1.), Taken::Turned(16.));
+        assert_eq!(taken(shot, None, Vec3::ZERO, |_| false), Taken::Home);
+    }
+
     #[test]
     fn a_block_before_the_lens_hides_and_one_beside_does_not() {
         let foe = mon(-2.2, 0.7);
