@@ -150,7 +150,7 @@ pub(super) fn tall_of(head: f32, tops: impl Iterator<Item = f32>) -> f32 {
 }
 
 /// The trainer's height for its shots: its own head bone, else a grown person's.
-fn trainer_height(head: Option<f32>) -> f32 {
+pub(super) fn trainer_height(head: Option<f32>) -> f32 {
     head.map_or(FALLBACK_HEIGHT, |y| (y + HEAD_TOP).clamp(0.5, 4.))
 }
 
@@ -167,6 +167,15 @@ pub(super) struct Stages {
     /// Its send-out and entrance tracks (the same file).
     views: Vec<battle_waiting::Clip>,
 }
+/// Each weather's standing effect is drawn on the field and its own sequences play: one switch a kind, in the order sun, rain,
+/// hail, sandstorm (`ShowEvent::WeatherChanged`'s 1 to 4). Off, that weather is its lines alone.
+pub(super) const BATTLE_WEATHER: [bool; 4] = [true; 4];
+
+/// Whether weather `kind` is shown under `switches`; none (0) is not.
+pub(super) fn weather_on(kind: u8, switches: [bool; 4]) -> bool {
+    usize::from(kind).checked_sub(1).and_then(|k| switches.get(k)).copied().unwrap_or(false)
+}
+
 #[derive(Component)]
 pub(super) struct StagePart;
 #[derive(Resource, Default)]
@@ -1324,7 +1333,7 @@ pub(super) fn close_view(feet: Vec3, toward: Vec3, height: f32) -> (Vec3, Vec3) 
 }
 
 /// How tall the battle's views take a Pokemon to be: from the ground to its head where it floats in its idle.
-fn subject_height(rest: f32, float: f32) -> f32 {
+pub(super) fn subject_height(rest: f32, float: f32) -> f32 {
     rest + float
 }
 
@@ -1664,6 +1673,42 @@ pub(super) fn main_subjects(layout: Layout) -> Vec<(Vec3, f32)> {
     let mut subjects: Vec<(Vec3, f32)> = (0..layout.count()).map(|b| (layout.battler(b), 0.7)).collect();
     subjects.push((layout.person(0), red_height()));
     subjects
+}
+
+/// Every view the moves' own shots cut to on a Pokemon of one of `heights` (the player's side, the foe's), as (eye, look) in the
+/// stage's own frame, each after the quarters of the camera's way to it from the home view. The wide view is the home view, where
+/// those who watch are meant to be seen, and is not among them itself.
+pub(super) fn shot_views(layout: Layout, heights: [&[f32]; 2]) -> Vec<(Vec3, Vec3)> {
+    use firered_native_prototype::big_moments::{self, Pick, ShotMod};
+    let layout = layout.local();
+    let mut mods: Vec<ShotMod> = Vec::new();
+    for style in big_moments::STYLES {
+        for (turn, face) in [(0, false), (1, false), (0, true)] {
+            for m in big_moments::style_mods(style, turn, face) {
+                if m.pick != Pick::Wide && !mods.contains(&m) {
+                    mods.push(m);
+                }
+            }
+        }
+    }
+    let mut views = Vec::new();
+    for b in 0..layout.count() {
+        for &h in heights[b & 1] {
+            for m in &mods {
+                // (a shot on the target is a front view of the Pokemon at `b` when it is the one aimed at)
+                let (eye, mut look) = match m.pick {
+                    Pick::Side => close_view(layout.battler(b), layout.battler(b ^ 1), h),
+                    _ => front_view(layout.battler(b), layout.battler(b ^ 1), h),
+                };
+                let mut eye = look + (eye - look) * (1. + m.back);
+                eye.y += m.up * h;
+                look.y += m.tilt * h;
+                // The camera eases between the home view and the cut: the way there is asked at its quarters.
+                views.extend([0.25, 0.5, 0.75, 1.].map(|k| (layout.eye().lerp(eye, k), layout.aim().lerp(look, k))));
+            }
+        }
+    }
+    views
 }
 
 /// The main view with every Pokemon on the stage whole above the text box: the given view backed away along its own
@@ -2077,6 +2122,15 @@ const PATH_EASE: f32 = 1.4;
 fn smoothstep_k(x: f32) -> f32 {
     battle_camera::smoothstep(x)
 }
+
+/// Contact's second key as it is asked of the view fit: the side view carried in with the lunge, and who it must show (the
+/// user first, where the lunge takes him).
+fn contact_ask(side: (Vec3, Vec3), d: Vec3, r: Vec3, gap: f32, hu: f32, tgt_mid: Vec3, lunge: f32, mut need: Vec<(Vec3, f32)>) -> (Vec3, Vec3, Vec<(Vec3, f32)>) {
+    let eye = side.0 + d * (0.35 * lunge) + r * (0.32 * gap) + Vec3::Y * (0.25 * hu);
+    need[0].0 += d * lunge;
+    (eye, side.1.lerp(tgt_mid, 0.6), need)
+}
+
 pub(super) fn path_keys(class: battle_camera::Class, layout: Layout, heights: &[f32], who: PathWho, main: (Vec3, Vec3), side_pose: (Vec3, Vec3), others: &[Body], cards: Option<&CardColumns>) -> [(Vec3, Vec3); 2] {
     use battle_camera::Class;
     let (user, tgt) = (who.user, who.target);
@@ -2103,10 +2157,8 @@ pub(super) fn path_keys(class: battle_camera::Class, layout: Layout, heights: &[
             let k0 = side_pose;
             let k1 = match class {
                 Class::Contact => {
-                    let eye = k0.0 + d * (0.35 * who.lunge) + r * (0.32 * gap) + Vec3::Y * (0.25 * hu);
-                    let mut need = pair(user, tgt);
-                    need[0].0 += d * who.lunge;
-                    fit(eye, k0.1.lerp(tgt_mid, 0.6), &need)
+                    let (eye, look, need) = contact_ask(k0, d, r, gap, hu, tgt_mid, who.lunge, pair(user, tgt));
+                    fit(eye, look, &need)
                 }
                 Class::Travel => fit(k0.0 + r * (0.30 * gap) + Vec3::Y * (0.25 * hu) - d * (0.15 * gap), k0.1.lerp(tgt_mid, 0.7), &pair(user, tgt)),
                 _ => {
@@ -4762,6 +4814,20 @@ mod tests {
     /// C4 (BC-16, BC-19): for every pair of the sizes, either way round, in a single battle and a double, every class's second key is finite
     /// and, where it is not the first (the camera held), shows every battler whole; and a path run at 60 frames a second (eased in at
     /// 7 a second, the weight of its class, eased out) never turns the view faster than 140 degrees a second nor 45 degrees in half a second.
+    /// Asked of the key itself: where no view fits it, another stands in its place and a fault in it is not seen.
+    #[test]
+    fn contact_s_second_key_goes_in_with_the_lunge() {
+        let side = (Vec3::new(4., 2., 0.), Vec3::ZERO);
+        let need = vec![(Vec3::ZERO, 1.), (Vec3::Z * 3., 1.)];
+        for lunge in [0., 2.5] {
+            let (eye, look, need) = super::contact_ask(side, Vec3::Z, Vec3::X, 3., 1., Vec3::new(0., 0.5, 3.), lunge, need.clone());
+            assert!(eye.is_finite() && look.is_finite(), "lunge {lunge}: {eye} {look}");
+            assert!(((eye - side.0).z - 0.35 * lunge).abs() < 1e-5, "lunge {lunge}: the eye went in {}", (eye - side.0).z);
+            assert_eq!(need[0].0, Vec3::Z * lunge, "the user is asked for where the lunge takes him");
+            assert_eq!(need[1].0, Vec3::Z * 3., "the one struck stays");
+        }
+    }
+
     #[test]
     fn every_path_key_fits_and_a_path_never_turns_too_fast() {
         use battle_camera::Class;
@@ -4795,9 +4861,13 @@ mod tests {
             let main = arc_view(&table, layout, 0., 0., &subjects);
             let others: Vec<Body> = (0..layout.count()).filter(|b| *b != user).map(|b| Body::new(layout.battler(b), heights[b], sizes[b].1)).chain(people.iter().copied()).collect();
             let side = if layout.double { side_view(Body::new(layout.battler(user), heights[user], sizes[user].1), layout.battler(target), &others, cards.as_ref()) } else { close_view(layout.battler(user), layout.battler(target), heights[user]) };
-            for class in classes {
-                let what = format!("{class:?} {sizes:?} {user} to {target} double {}", layout.double);
-                let keys = path_keys(class, layout, &heights, PathWho { user, target, lunge: 1.0 }, main, side, &others, cards.as_ref());
+            // The lunge's two ends (move_look::body_offsets): none (a move that only steps, casts or stands), and the whole way to
+            // striking distance by both models' sizes. It moves Contact's second key.
+            let apart = layout.battler(target) - layout.battler(user);
+            let whole = (apart.x.hypot(apart.z) - (0.35 * heights[user] + 0.35 * heights[target] + 0.25)).max(0.);
+            for (class, lunge) in classes.into_iter().flat_map(|c| if c == Class::Contact { vec![(c, 0.), (c, whole)] } else { vec![(c, 1.)] }) {
+                let what = format!("{class:?} {sizes:?} {user} to {target} double {} lunge {lunge}", layout.double);
+                let keys = path_keys(class, layout, &heights, PathWho { user, target, lunge }, main, side, &others, cards.as_ref());
                 for k in keys {
                     assert!(k.0.is_finite() && k.1.is_finite(), "{what}: a key is not finite");
                 }

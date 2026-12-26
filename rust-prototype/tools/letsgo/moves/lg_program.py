@@ -37,6 +37,15 @@ def programs(section):
         return []
 
 
+# The first picture read, and within a few lines it times itself.
+SQUARED = re.compile(r'TEX\S* (R\d)\.\w+, fragment\.attrib\[\d\], handle\(\S+\), 2D;\s*(?:(?!TEX)[^\n]*\n){0,3}?MUL\.F32 R\d\.\w+, \1, \1;')
+
+
+def squares(fragment):
+    """Whether an emitter's fragment program takes its picture times itself: the colour mix and the alpha come from the square."""
+    return bool(fragment and SQUARED.search(fragment.replace('\r', '')))
+
+
 def _followed(text, seed):
     """Runs through a program's lines in order, carrying which components hold something worked out from `seed`. Gives the
     components so held at the end and the picture slots read at such a place. A write inside an IF leaves what was held."""

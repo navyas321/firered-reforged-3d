@@ -1,14 +1,1 @@
-{
- "id": "trainers-face-floor",
- "areas": [
-  "road009",
-  "road010_2",
-  "road017",
-  "sevault_canyon_entrance",
-  "t002gym01",
-  "t011r0501"
- ],
- "changes": "A trainer keeps floor in the cell he faces",
- "gains": "Trainers on Routes 9, 10 and 17 and in Sevault Canyon, Viridian Gym and the Dojo no longer face a wall or a tree",
- "at": "2.1.5"
-}
+{"id": "trainers-face-floor", "areas": ["road012", "road017", "t007r0804"], "changes": "A trainer faces floor where FireRed's does, not a wall laid after he was turned", "gains": "Trainers look down their own way", "at": "2.2.2"}

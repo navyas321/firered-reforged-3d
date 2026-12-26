@@ -1,0 +1,7 @@
+{
+  "id": "battle-weather",
+  "areas": ["moves"],
+  "changes": "Brilliant Diamond's standing effects of rain, sun, hail and sandstorm are made, and the sequences they start and end with",
+  "gains": "A battle under a weather shows Brilliant Diamond's rain, sunlight, hail or sand on the field",
+  "at": "2.2.2"
+}

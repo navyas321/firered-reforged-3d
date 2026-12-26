@@ -37,9 +37,9 @@ pub(super) fn draw(
     (mut made, scene_depth): (Local<made_play::Made>, Option<Res<super::scene_depth::SceneDepth>>),
     mut state: Local<State>,
     camera: Single<&Transform, (With<SceneCamera>, Without<InWorld>)>,
-    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, With<InWorld>, Without<super::cell_screen::InCell>)>,
-    mut live_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>, With<InWorld>, Without<super::cell_screen::InCell>)>,
-    mut live_bend: Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, With<InWorld>, Without<super::cell_screen::InCell>)>,
+    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, With<InWorld>, Without<super::cell_screen::InCell>, Without<super::battle_weather::Weathered>)>,
+    mut live_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>, With<InWorld>, Without<super::cell_screen::InCell>, Without<super::battle_weather::Weathered>)>,
+    mut live_bend: Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, With<InWorld>, Without<super::cell_screen::InCell>, Without<super::battle_weather::Weathered>)>,
 ) {
     let Some((folder, name)) = zones.as_ref().and_then(|z| z.0.as_ref()) else { return };
     if state.folder.as_ref() != Some(folder) {
