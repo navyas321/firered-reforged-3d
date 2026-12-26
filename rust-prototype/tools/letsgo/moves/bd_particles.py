@@ -558,6 +558,17 @@ def worn(e, keys):
     return True
 
 
+def damps(module):
+    """The share of its speed a particle keeps each frame under a limit of nothing (Unity's limit velocity over lifetime: the file's
+    `dampen` of the speed over the limit is taken off a step, the whole speed here, what is laid on over its life with it); None
+    where the limit is something, is by axis, changes, or is a drag."""
+    most, drag = module.get('magnitude') or {}, module.get('drag') or {}
+    if (not module.get('enabled') or module.get('separateAxis') or most.get('minMaxState', 0) != 0 or most.get('scalar', 1.0) != 0
+            or drag.get('scalar', 0) != 0 or not module.get('dampen')):
+        return None
+    return _n(max(1.0 - module['dampen'], 0.001))
+
+
 def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     """One emitter's record of a system `t`, its `material`'s numbers, its `renderer`'s record, its picture's size and what turns its first
     picture (`turned`, `trail_lay`)."""
@@ -580,6 +591,9 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
          'life': round(life * RATE), 'life_random': life_random,
          'size': [_n(s * UNIT) for s, _ in sizes], 'size_random': [r for _, r in sizes],
          'speed': _n(_ends(start['startSpeed'])[0] * UNIT / RATE), 'follows': t['moveWithTransform'] == 0, 'unread': unread}
+    damp = damps(t.get('ClampVelocityModule') or {})
+    if damp:
+        e['drag'], e['damps_all'] = damp, True
     # (Unity's simulation space: 0 local, born particles go with their system; 1 world, they stay where born; 2 a transform of its own)
     if t['moveWithTransform'] == 2:
         unread.add('simulation space')
@@ -984,6 +998,20 @@ EVENTS = {0: 0.0, 2: 1.0}
 INHERITS = ((1, 'colour'), (2, 'size'), (4, 'rotation'))
 
 
+def floor_of(module, planes):
+    """The height of the one level plane that ends a particle of this collision module, in the record's units from the effect's
+    root; None where the particle goes on (a world's collision, a bounce that keeps life) or the plane is not level or not one.
+    `planes`: {a transform's id: (place, turn, scale)} (`chains`)."""
+    loss = module.get('m_EnergyLossOnCollision') or {}
+    if not module.get('enabled') or module.get('type', 0) != 0 or loss.get('minMaxState', 0) != 0 or loss.get('scalar', 0.0) < 1.0:
+        return None
+    held = [(module.get('plane%d' % k) or {}).get('m_PathID', 0) for k in range(6)]
+    held = [planes.get(p) for p in held if p]
+    if len(held) != 1 or held[0] is None or abs(held[0][1][3]) <= 0.99996:
+        return None
+    return round(held[0][0][1] * UNIT, 4) + 0.0
+
+
 def children(systems):
     """The emitters that fire, of `[(a particle system's id, its tree, its read record)]`, each child saying whose particles bear
     it (`born_of`, moves/FORM.md). A parent keeps `sub-emitter` unread where a child is not one the player bears: at another
@@ -1004,10 +1032,13 @@ def children(systems):
         for s in subs[i]:
             child = s['emitter']['m_PathID']
             # (two generations are played: a child of a child bears none)
-            if s.get('type', 0) not in EVENTS or named.count(child) > 1 or above.get(i) in borne:
+            # (type 1, the collision: borne where the parent's one floor is read; its child is born where the particle ends there)
+            hit = s.get('type', 0) == 1 and 'floor' in made
+            if not (hit or s.get('type', 0) in EVENTS) or named.count(child) > 1 or above.get(i) in borne:
                 whole = False
             elif child in place:
-                out[place[child]][2]['born_of'] = {'emitter': place[i], 'at': EVENTS[s.get('type', 0)],
+                out[place[child]][2]['born_of'] = {'emitter': place[i], 'at': 1.0 if hit else EVENTS[s.get('type', 0)],
+                                                   **({'hit': True} if hit else {}),
                                                    'inherit': [what for bit, what in INHERITS if s.get('properties', 0) & bit]}
         if whole and 'sub-emitter' in made.get('unread', ()):
             made['unread'].remove('sub-emitter')
@@ -1258,6 +1289,17 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
                     made['linear'] = True
         out.append((o.path_id, t, made))
     from . import lg_particles                              # (it imports this module)
+    colliding = [(t, made) for _i, t, made in out if (t.get('CollisionModule') or {}).get('enabled')]
+    if colliding:
+        stands = chains(bundles)
+        planes = {o.path_id: stands.get(bundles.typetree(o)['m_GameObject']['m_PathID']) for o in bundles.of_type('Transform')}
+        for t, made in colliding:
+            floor = floor_of(t['CollisionModule'], planes)
+            if floor is not None:
+                made['floor'] = floor
+                made['unread'] = [u for u in made.get('unread', ()) if u != 'collision']
+                if not made['unread']:
+                    del made['unread']
     where = chains(bundles, standing) if 'stand' in lg_particles.ON else {}
     at = {o: t['m_GameObject']['m_PathID'] for o, t, _made in out}
     fired = children(out)

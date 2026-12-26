@@ -5885,6 +5885,20 @@ def test_a_third_switch_is_a_copy_of_the_zone_s_own_plate_standing_on_its_floor(
     assert stood['at'][1] + box[2] == pytest.approx(1.0)      # its foot on the cell's floor
 
 
+def test_a_way_out_has_no_plant_on_or_past_it_and_the_path_runs_on_to_it():
+    """Bond Bridge's way into Berry Forest: two round bushes across it and the path ending short of it (BUG-5e1a7bc4)."""
+    zone = dict(zone='z', kind='route', cells=['####', '....', '....'], walls=['bbbb', '    ', '    '], floor=['    ', 'gggg', 'gppg'],
+                floor_kinds={'g': 'grass', 'p': 'path'}, doors=[dict(cells=[[1, 1], [2, 1]], dir='north', to='w')])
+    assert make_zone.way_cells(zone) == {(1, 1), (2, 1), (1, 0), (2, 0)}
+    assert make_zone.way_open(zone)['floor'] == ['    ', 'gppg', 'gppg'] and zone['floor'][1] == 'gggg'
+    house = dict(zone, doors=[dict(cells=[[1, 1]], dir=None, to='house')])
+    assert make_zone.way_cells(house) == set() and make_zone.way_open(house) is house, 'a house door is no way out'
+    dress = dict(floor=dict(g='pieces/f.glb', p='pieces/p.glb'), wall='pieces/block.glb', edges=dict(b=dict(model='pieces/bush.glb', length=1, top=0)))
+    stood = make_zone.dressed(zone, dress, ground=False)
+    plants = sorted(int(p['at'][0]) for p in stood if p['model'] in ('pieces/bush.glb', 'pieces/block.glb'))
+    assert plants and set(plants) == {0, 3}, (plants, stood)
+
+
 @pytest.mark.parametrize('south, stands', [(3, 'low'), (8, 'tall')])
 def test_a_house_that_hides_a_door_south_of_it_is_let_s_go_s_one_storey_house(tmp_path, south, stands):
     """Seven Island: the two-storey house 3 cells south of the Center's door hid the door and the Center's lower half from play's camera, and the
@@ -5922,3 +5936,46 @@ def test_a_house_that_hides_a_door_south_of_it_is_let_s_go_s_one_storey_house(tm
     house = next(row for row in rows if row.get('house') == 'isle:door:0')
     assert house['model'] == 'pieces/%s.glb' % stands
     assert house['at'][0] == 4.5      # its own door cell and plot
+
+
+def test_a_cave_gate_stands_in_the_rock_and_is_dark_inside():
+    """Three Isle Port and Kindle Road: the grey gate stood free before the rock, lawn ran on inside it and a ledge's end showed in the dark.
+    Let's Go's own gate stands with its back in the cliff; FireRed draws a hole in the rock face."""
+    cells = ['#' * 9] * 4 + ['####.####'] + ['.' * 9] * 2
+    zone = dict(zone='isle', kind='route', width=9, height=7, cells=cells, walls=['r' * 9] * 4 + ['rrrr rrrr'] + [' ' * 9] * 2,
+                doors=[dict(id='isle:door:0', cells=[[4, 4]], to='isle_cave')])
+
+    class Gates:
+        def building(self, source, to, *cut):
+            return 'pieces/gate.glb', set(), (-2.16, -3.16, 2.16, 0.72), 0.0, None
+
+        def doorway(self, *a):
+            return 'pieces/dark.glb', {'pictures/dark.ktx2'}, -1.05
+
+        def piece(self, *a, **k):
+            return None
+    rows, files, taken = make_zone.buildings(zone, {'isle': zone, 'isle_cave': dict(kind='cave')}, Gates())
+    assert not [c for c in taken if c[1] <= 2] and (4, 3) in taken and (2, 4) in taken      # the rock closes over its back
+    dark = next(r for r in rows if r['model'] == 'pieces/dark.glb')
+    middle, depth = dark['at'][0], dark['scale'][2] * 1.02
+    assert middle == pytest.approx(4.0) and 1.6 < dark['scale'][0] < 1.77      # the gate's own mouth, not past its posts
+    assert 3.0 <= dark['at'][2] - depth / 2 < 3.5 and 4.5 < dark['at'][2] + depth / 2 < 4.72      # from the rock's face to the gate's front
+    assert 'pictures/dark.ktx2' in files
+
+
+def test_let_s_go_s_doorway_is_shaded_by_its_second_picture(tmp_path):
+    """The piece's first picture is pale grey; its second, on the second coordinates, says where no light reaches. Without it the doorway stood
+    as a pale slab at Mt. Ember, and a cave gate would have held a pale box."""
+    mask = Image.new('L', (4, 1), 0)
+    mask.putpixel((0, 0), 255)      # dark inside at u 0, lit at the opening
+    mask.save(tmp_path / 'doorway02.png')
+    colours, second = struct.pack('<8f', 1, 1, 1, 1, 0.5, 0.25, 1, 0), struct.pack('<4f', 0.05, 1.0, 0.7, 1.0)
+    said = json.dumps(dict(asset=dict(version='2.0'), meshes=[dict(primitives=[dict(attributes=dict(COLOR_0=0, TEXCOORD_1=1), material=0)])],
+                           materials=[dict(extras=dict(lg_world=dict(maps=[dict(slot='LightMask_uv1', name='doorway02')])))],
+                           bufferViews=[dict(buffer=0, byteOffset=0, byteLength=32), dict(buffer=0, byteOffset=32, byteLength=16)],
+                           accessors=[dict(bufferView=0, componentType=5126, count=2, type='VEC4'), dict(bufferView=1, componentType=5126, count=2, type='VEC2')])).encode()
+    said += b' ' * (-len(said) % 4)
+    body = colours + second
+    glb = struct.pack('<4sII', b'glTF', 2, 28 + len(said) + len(body)) + struct.pack('<I4s', len(said), b'JSON') + said + struct.pack('<I4s', len(body), b'BIN\0') + body
+    got = make_zone.shaded_by_mask(glb, str(tmp_path))
+    assert struct.unpack('<8f', got[-48:-16]) == (0, 0, 0, 1, 0.5, 0.25, 1, 0) and got[:-48] == glb[:-48] and got[-16:] == glb[-16:]

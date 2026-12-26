@@ -1,0 +1,7 @@
+{
+  "id": "moves-damped-particles",
+  "areas": ["moves"],
+  "changes": "Brilliant Diamond's particles slow as their files say",
+  "gains": "Bursts, splashes and sprays stay near where they are born instead of flying off",
+  "at": "2.2.3"
+}
