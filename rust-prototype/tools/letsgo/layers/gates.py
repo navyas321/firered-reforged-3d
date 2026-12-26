@@ -7,11 +7,13 @@ import re
 
 import anchors
 import close
-import rooms
+import things
+import walks
 import zone_form
 
 PIECES = ("door", "wall", "curtain", "gimmick")  # the zone's object models that shut a way
 NEAR = 2
+MANSION = ("pokemon_mansion_1f", "pokemon_mansion_2f", "pokemon_mansion_3f", "pokemon_mansion_b1f")
 REACH = 4  # cells round the matched ones a gate is set in
 # What FireRed shows where Let's Go has no piece, by the place's second tileset: seat 2 makes it (nothing shuts unseen, nothing dropped).
 MAKES = {"cave": "rock_barrier", "mart": "counter", "vermilion_gym": "electric_beam", "silph_co": "shutter",
@@ -318,80 +320,93 @@ def off_gates(layer, place, zone):
     return moved
 
 
-def freed(layer, place, zone, theirs):
-    """What FireRed reaches from a way of the place in a state of its switches, we reach in that state from one of those ways: a ball or a
-    sign that a gate of ours (Let's Go's own shutter among them) shuts off where FireRed's leaves it free takes the nearest free floor that
-    is reached so. `theirs`: FireRed's walked cells. -> [(id, from, to)]; changes layer["cells"]."""
-    sets_ = {}
-    for g in layer.get("gates", []):
-        for o in g.get("opens", ()):
-            sets_.setdefault(o.get("flag"), set()).add(o.get("set"))
-    switched = [f for f, sets in sets_.items() if f is not None and len(sets) > 1]
-    if not switched:
-        return []
-    back = {(n[2], n[3]): (n[0], n[1]) for n in layer.get("named", [])}
-    at = {"npc:%d" % n["local_id"]: tuple(n["at"]) for n in place.get("npcs", [])}
-    cells = {i: tuple(c) for i, c in layer.get("cells", {}).items()}
-    for ident in cells:
-        kind, _, rest = ident.partition(":")
-        if kind in ("sign", "hidden", "warp"):
-            at[ident] = tuple(map(int, rest.split(",")))
+def mansion_shut(maps, field):
+    """{(pressed, floor): FireRed's cells shut in that state} of the Pokemon Mansion: at rest the layout's own, pressed what each floor's
+    switch sets."""
+    out = {}
+    for name, script in zip(MANSION, ("1F", "2F", "3F", "B1F")):
+        place, tiles = maps[name], {}
+        size = len(place["tiles"][0]), len(place["tiles"])
+        walks._explore(field, field["labels"]["PokemonMansion_EventScript_PressSwitch_" + script], (0, 0), None, {}, size, {}, set(), set(), tiles=tiles)
+        ground = zone_form.fr_grid(place)[0]
+        out[False, name] = {c for c in tiles if c not in ground}
+        out[True, name] = {c for c, bits in tiles.items() if (1 in bits) or (0 not in bits and c not in ground)}
+    return out
+
+
+def freed(layer, zone, ident, wanted):
+    """`ident` takes the nearest free floor that is walked to in every state FireRed reaches it (`wanted`: [our reached cells] of each), one
+    cell beside it or on it, shutting no way. -> (id, from, to), or None; changes layer["cells"]."""
+    cells = {i: tuple(c) for i, c in layer["cells"].items()}
+    shut = {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
     walked = {(x, y) for y, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "."} | {tuple(c) for c in layer.get("open", [])}
-    walked -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
-    states = []
-    for flag in switched:
-        for is_set in (False, True):
-            shut = {tuple(c) for g in layer["gates"] if any(o.get("flag") == flag and o.get("set") != is_set for o in g.get("opens", ()))
-                    for c in g["cells"]}
-            states.append((rooms.parts(walked - shut), rooms.parts(theirs - {back[c] for c in shut if c in back}), shut))
-    warps = [i for i in sorted(cells) if i.startswith("warp:")]
-
-    def ways(ident):      # per state, the ways FireRed reaches it from
-        out = {n: [w for w in warps if rooms.of(at[w], fr) & rooms.of(at[ident], fr)] for n, (_, fr, _) in enumerate(states)}
-        return {n: ws for n, ws in out.items() if ws}
-
-    def reaches(cell, want):
-        return all(any(rooms.of(cells[w], states[n][0]) & rooms.of(cell, states[n][0]) for w in ws) for n, ws in want.items())
-
-    shut_ever = set().union(set(), *(s for _, _, s in states))
+    walked -= {tuple(b["cell"]) for b in layer.get("blocked", [])} | shut
     talk = lambda c: {(c[0] + dx, c[1] + dy) for dx, dy in anchors.STEPS}
-    moved = []
-    for ident in [i for i in sorted(cells) if i in at and not i.startswith("warp:") and i not in layer.get("hand", ())]:
-        want = ways(ident)
-        if reaches(cells[ident], want):
-            continue
-        others = {c for i, c in cells.items() if i != ident}
-        goals = {i: {c} if i.startswith("warp:") else talk(c) for i, c in cells.items() if i != ident}
-        floor = walked - shut_ever - (others - {cells[w] for w in warps})
-        x, y = cells[ident]
-        for c in sorted(walked - shut_ever - others, key=lambda c: (abs(c[0] - x) + abs(c[1] - y), c[1], c[0])):
-            if reaches(c, want) and not close.shuts_a_way(floor, goals, c):
-                moved.append((ident, list(cells[ident]), list(c)))
-                cells[ident], layer["cells"][ident] = c, list(c)
-                layer.get("spots", {}).pop(ident, None)
-                break
-    return moved
+    others = {c for i, c in cells.items() if i != ident}
+    goals = {i: {c} if i.startswith("warp:") else talk(c) for i, c in cells.items() if i != ident}
+    floor = walked - {c for i, c in cells.items() if i != ident and i.startswith("npc:")}
+    x, y = cells[ident]
+    for c in sorted(walked - others, key=lambda c: (abs(c[0] - x) + abs(c[1] - y), c[1], c[0])):
+        if all(c in got and talk(c) & got for got in wanted) and not close.shuts_a_way(floor, goals, c):
+            old, layer["cells"][ident] = list(cells[ident]), list(c)
+            layer.get("spots", {}).pop(ident, None)
+            return ident, old, list(c)
+    return None
 
 
-def freed_of(world, maps):
-    """freed over every written layer of the world. -> report lines."""
-    folder, out = os.path.join(world, "layers"), []
-    for name in sorted(os.listdir(folder)):
-        if not name.endswith(".json"):
-            continue
-        with open(os.path.join(folder, name), encoding="utf-8") as f:
-            data = json.load(f)
+def freed_of(world, maps, field, data):
+    """What FireRed reaches of the Mansion in a state of its switches, the made floors reach in that state: a ball or a sign that a gate of
+    ours (Let's Go's own shutter among them) shuts off where FireRed's leaves it free is moved to the side that is walked to. -> report
+    lines."""
+    import reach
+    if not all(n in maps for n in MANSION):
+        return []
+    _, _, zones, layers = things.read(world, data)
+    mine = [x for x in layers if x["firered"] in MANSION]
+    if not mine:
+        return []
+    targets = {(m, n["local_id"]) for m in MANSION for n in maps[m].get("npcs", [])}
+    cut = mansion_shut(maps, field)
+    states = []
+    for pressed in (False, True):
+        floors, jumps, starts = reach.their_world(maps, field, targets)
+        for n in MANSION:
+            floors[n] = (floors[n][0] - cut[pressed, n], floors[n][1])
+        theirs = reach.flood(floors, jumps, starts)
+        floors, jumps, starts = reach.our_world(maps, zones, layers, targets)
+        closed = {(x["zone"], tuple(c)) for x in layers for g in x.get("gates", [])
+                  if any(o.get("set", pressed) != pressed for o in g.get("opens", ())) or (g.get("shut") and not g.get("opens")) for c in g["cells"]}
+        ours = reach.flood({n: ({c for c in cells if (n, c) not in closed}, ledges) for n, (cells, ledges) in floors.items()}, jumps, starts)
+        states.append((theirs, ours))
+    out = []
+    for layer in mine:
+        name, zone = layer["firered"], layer["zone"]
+        npcs = {n["local_id"]: tuple(n["at"]) for n in maps[name].get("npcs", [])}
         moved = []
-        for layer in [data] + data.get("also", []):
-            path = os.path.join(world, "zones", "%s.json" % layer["zone"])
-            if layer.get("firered") in maps and os.path.isfile(path):
-                with open(path, encoding="utf-8") as f:
-                    zone = json.load(f)
-                moved += freed(layer, maps[layer["firered"]], zone, zone_form.fr_grid(maps[layer["firered"]])[0])
+        for ident, cell in sorted(layer["cells"].items()):
+            kind, _, rest = ident.partition(":")
+            at = npcs.get(int(rest)) if kind == "npc" else tuple(map(int, rest.split(","))) if kind in ("sign", "hidden") else None
+            if at is None:
+                continue
+            here = reach.talked_from(tuple(cell))
+            wanted = [ours for theirs, ours in states if any((name, c) in theirs for c in reach.talked_from(at))]
+            if all(any((zone, c) in ours for c in here) for ours in wanted):
+                continue
+            got = freed(layer, zones[zone], ident, [{c for z, c in ours if z == zone} for ours in wanted])
+            if got:
+                moved.append(got)
         if moved:
-            with open(os.path.join(folder, name), "w", encoding="utf-8", newline=chr(10)) as f:
-                json.dump(data, f, separators=(",", ":"))
-            out += ["%s: %s reached again %s -> %s" % (name[:-5], i, a, b) for i, a, b in moved]
+            path = os.path.join(world, "layers", "%s.json" % zone)
+            with open(path, encoding="utf-8") as f:
+                raw = json.load(f)
+            for one in [raw] + raw.get("also", []):
+                if one.get("firered") == name:
+                    for ident, _, to in moved:
+                        one["cells"][ident] = to
+                        one.get("spots", {}).pop(ident, None)
+            with open(path, "w", encoding="utf-8", newline=chr(10)) as f:
+                json.dump(raw, f, separators=(",", ":"))
+            out += ["%s: %s reached again %s -> %s" % (zone, i, a, b) for i, a, b in moved]
     return out
 
 
