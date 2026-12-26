@@ -1759,3 +1759,24 @@ def test_stretched_cards_and_meshes_take_the_component_scale_as_cards_do():
     assert all(bd_particles.component_applies(mode, 0.0, 2.0, 1.0) for mode in (0, 1, 4))
     assert not bd_particles.component_applies(0, 1.5708, 2.0, 1.0), 'a turn is not read for a card'
     assert not bd_particles.component_applies(5, 0.0, 2.0, 1.0), 'an emitter that draws nothing has no picture to lay'
+
+
+def test_a_light_table_read_past_its_end_is_wrapped_as_its_slot_says(tmp_path):
+    """PAY DAY's coin reads its step table 0.9 further on, and the file wraps that table by mirroring: past the end it comes back
+    down to the dark part, where the second colour (deep orange) shows. Held at the end it was the first colour everywhere."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    step = Image.new('RGBA', (256, 1), (0, 0, 0, 255))
+    step.paste((253, 0, 0, 255), (144, 0, 256, 1))
+    step.save(tmp_path / 'pictures' / 'lt.png')
+
+    def read(wrap):
+        one = {'file': 'pictures/lt.png', **({'wrap': [wrap, wrap]} if wrap else {})}
+        got = made.light_picture(one, None, [0.9, 0.6], str(tmp_path))
+        with Image.open(tmp_path / got['file']) as img:
+            return [img.convert('RGB').getpixel((x, 0))[0] for x in (0, 25, 100, 170, 255)]
+
+    # x + 0.9: 230, 255, 330, 400 and 485 of 255; mirrored 230, 255, 180, 110 and 25; repeated 230, 255, 74, 144 and 229
+    assert read('mirror') == [253, 253, 253, 0, 0]
+    assert read('clamp') == read(None) == [253, 253, 253, 253, 253]
+    assert read('repeat') == [253, 253, 0, 253, 253]

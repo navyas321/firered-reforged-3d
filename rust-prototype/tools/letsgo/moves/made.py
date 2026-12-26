@@ -689,11 +689,15 @@ def light_picture(first, second, lit, out_dir):
         return [red.getpixel((x, 0)) for x in range(256)]
 
     shift, strength = lit
+    # Past its end the first table is read as its slot wraps it (the program adds the shift and samples): mirrored or repeated,
+    # else held at the end.
+    wrap = (first.get('wrap') or ['clamp'])[0]
+    at = lambda i: 510 - i if i > 255 and wrap == 'mirror' else i - 256 if i > 255 and wrap == 'repeat' else min(i, 255)
     mix = row(first)
     added = row(second) if second and is_ramp(second) else [0] * 256
     out = Image.new('RGB', (256, 1))
-    out.putdata([(mix[min(round(x + shift * 255), 255)], min(round(added[x] * strength), 255), 0) for x in range(256)])
-    told = '%s %s %g %g' % (first['file'], second and second['file'], shift, strength)
+    out.putdata([(mix[at(round(x + shift * 255))], min(round(added[x] * strength), 255), 0) for x in range(256)])
+    told = '%s %s %g %g' % (first['file'], second and second['file'], shift, strength) + ('' if wrap == 'clamp' else ' ' + wrap)
     rel = 'made/pictures/light-%s.png' % hashlib.md5(told.encode()).hexdigest()[:8]
     os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
     out.save(os.path.join(out_dir, rel))
