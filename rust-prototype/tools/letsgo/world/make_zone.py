@@ -3006,7 +3006,7 @@ def mounds(zone, kind, pieces, log):
         lone = json.load(f)['kinds'].get(kind, {}).get('lone')
     out, files, taken = [], set(), set()
     for group, x0, z0, side in [] if lone else boulder_blocks(zone):      # outdoors: FireRed's lone boulder is one rock, no mass with a lawn on it
-        made = pieces.boulder(LAND_BOULDER, x0 + z0)
+        made = pieces.boulder(land_boulder(zone), x0 + z0)
         if not made:
             continue
         uri, used, wide, _ = made
@@ -4373,6 +4373,34 @@ def shown_pieces(zone, world, pieces):
     return rows, files
 # The layers' word for what shuts a cell -> the edge of dress.json that stands on it in a town or on a route ('wall' there is a hedge)
 LAND_BOULDER = 'r023d0101'      # whose boulder stands on a cell the layers shut with rock on land (Route 23's own mountain)
+FIELD_BOULDER = 'r004d0101'      # Let's Go's brown rock (Mt. Moon): no open-air model of its holds a boulder, and the grey one is a cave's
+FIELD_GROUP = 12      # cells: FireRed's boulders and pebbles stand in groups no larger (Kindle Road's field); its cliffs' are far larger
+
+
+def land_boulder(zone):
+    """Whose boulder stands for rock on land: the brown one on a place of ours under the sky (it says what FireRed draws: `walls`), else
+    Victory Road's."""
+    return FIELD_BOULDER if zone.get('kind') in ('town', 'route') and zone.get('walls') else LAND_BOULDER
+
+
+def field_rocks(zone):
+    """{(x, z)}: the shut cells FireRed draws as boulders: rock (`walls` 'r' or 'w') in a group of FIELD_GROUP cells at most."""
+    cells, walls = zone.get('cells') or (), zone.get('walls')
+    if not walls:
+        return set()
+    left = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#' and walls[z][x] in 'rw'}
+    out = set()
+    while left:
+        group = [left.pop()]
+        for x, z in group:
+            for near in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if near in left:
+                    left.remove(near)
+                    group.append(near)
+        if len(group) <= FIELD_GROUP:
+            out.update(group)
+    return out
+
 SHUT_EDGES = {'fence': 'f', 'rock': 'w', 'made_rock': 'w', 'bush': 'b', 'wall': 'b'}
 
 
@@ -4566,6 +4594,7 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         return dresses[kind]
 
     out, files, lines, at_sea, walls = [], set(), {}, [], {}
+    loose = field_rocks(zone)
     outdoor = zone.get('kind') in ('town', 'route')
     cells = zone.get('cells') or ()
     wet = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '~'
@@ -4605,8 +4634,8 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         if what == QUIZ_DESK_ROW:
             continue
         # FireRed's rock or boulder that the unseen pass stands up is rock, never the town's hedge (BUG-5e1a7bbb)
-        if what == 'wall' and outdoor and zone.get('walls') and zone['walls'][z][x] in 'rw':
-            what = 'rock'
+        if what == 'wall' and outdoor and (x, z) in loose:      # a cliff's or a bank's cell keeps what it wore
+            what = 'boulder' if zone['walls'][z][x] == 'r' else 'rock'
         if what in ('wall', 'rock') and cave_lone:
             lone = cave_lone
             made = (pieces.boulder(lone['from'], x + z, *([lone['skin']] if 'skin' in lone else [])) if lone.get('boulder')
@@ -4643,8 +4672,8 @@ def made_blocked(rows, zone, pieces, log, hops=None):
             if lip and lip.get('model'):
                 out.append(dict(model=lip['model'], at=[x + 0.5, round(height(x, z) + lip.get('lift', 0), 4), z + 0.5], turn=turn, scale=[1, 1, 1]))
                 continue
-        if outdoor and what in ('rock', 'made_rock') and dry(x, z):      # on land a boulder: the sea's rocks lie half sunk, splinters in a lawn
-            found = pieces.boulder(LAND_BOULDER, x + z)
+        if outdoor and (what == 'boulder' or what in ('rock', 'made_rock') and dry(x, z)):      # on land a boulder: the sea's rocks lie half sunk
+            found = pieces.boulder(land_boulder(zone), x + z)
             if found:
                 uri, used, wide, _ = found
                 scale = min(1, round(1 / wide, 4)) if wide else 1
