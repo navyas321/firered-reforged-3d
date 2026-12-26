@@ -92,7 +92,10 @@ def key_door_faults(place, zone, layer, opened):
     card = {c: o["flag"] for c, o in opened.items() if "flag" in o}
     theirs = zone_form.fr_grid(place)[0] | set(card)
     ours = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "."} - {tuple(b["cell"]) for b in layer.get("blocked", [])}
-    events = [(e["id"], tuple(e["at"])) for e in anchors.events(place) if e["kind"] not in ("warp", "trigger") and e["id"] in layer["cells"]]
+    events = [(e["id"], tuple(e["at"])) for e in anchors.events(place) if e["kind"] not in ("warp", "trigger") and e["id"] in layer["cells"]
+              # not the card reader on a door itself: the made doorway is one cell deep and is pressed from both sides, where each of
+              # FireRed's two rows is pressed from one (rooms.own holds it on the doorway, test_rooms)
+              and tuple(e["at"]) not in card]
     out = []
     for have in [set(), set(card.values())] + [{f} for f in sorted(set(card.values()))]:
         fr = reach(theirs - {c for c, f in card.items() if f not in have}, [tuple(w["at"]) for w in place.get("warps", [])], events)
