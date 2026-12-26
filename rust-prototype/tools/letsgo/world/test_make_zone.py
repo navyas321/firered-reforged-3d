@@ -5294,3 +5294,65 @@ def test_a_wall_of_ours_wears_what_stands_upright_beside_it_at_wall_height(monke
     monkeypatch.setattr(make_zone.unseen, 'parts', lambda path: parts)
     assert make_zone.beside_material(str(tmp_path), 'z', [(3, 1), (4, 1)], 0.0) == 'rooftop01'
     assert make_zone.beside_material(str(tmp_path), 'z', [(20, 1)], 0.0) is None, 'nothing beside it: the old choice'
+
+
+def test_the_tower_s_floor_is_a_floor_and_the_counters_are_let_s_go_s():
+    """The tower's floor wore a strip of the gym's trim and read as a flight of steps; four rest houses and the Prize Room's ends
+    were bare plain blocks."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    assert table['kinds']['room_gym']['floor'] == 'floor01_01_t009gym'
+    for room, counters in (('safari_center_rest_house', 2), ('celadon_prize_room', 2)):
+        rows = table['furnished'][room]
+        assert not [r for r in rows if r.get('rule') == 'counter'], room
+        assert sum(r.get('part') == 'bm_counter01_1' for r in rows) == counters, room
+
+
+def test_the_secret_house_s_computers_stand_on_desks():
+    """FireRed draws desks under them; the computer's piece alone begins at the height of a desk top and hung in the air."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        rows = json.load(f)['furnished']['safari_secret_house']
+    cells = lambda part: [r['cells'] for r in rows if r.get('part') == part]
+    assert cells('pc01_') and cells('bm_desk02_1') == cells('pc01_')
+
+
+
+def test_a_room_s_light_on_the_floor_ends_where_its_floor_ends(monkeypatch):
+    """The Mansion's window light reached past the front wall and lay over the dark outside; a wall's own light stays."""
+    monkeypatch.setattr(make_zone, 'is_light_patch', lambda path: path.endswith('beam.png'))
+    u = make_zone.UNITS
+    corners = [(0, 0, 2), (2, 0, 2), (2, 0, 5), (0, 0, 5), (0, 0, 5), (2, 0, 5), (2, 2, 5), (0, 2, 5)]
+    data = b''.join(struct.pack('<3f', x * u, y * u, z * u) for x, y, z in corners)
+    mesh = dict(attrs=[dict(type=0, fmt=0, count=3)], data=data,
+                polys=[dict(material=0, faces=[0, 1, 2, 0, 2, 3]), dict(material=0, faces=[4, 5, 6, 4, 6, 7])])
+    model = dict(bones=[made_gates.BONE], meshes=[mesh], groups=[dict(bone=0, mesh=0)],
+                 materials=[dict(name='light01', shader='FieldObjectShader')])
+    settings = [dict(values={'BlendMode': 5}, maps=[dict(slot='Texture01', picture='beam')])]
+    out = make_zone.lights_ended(model, settings, 'pictures', {0: 4, 1: 5})      # a door's carpet: that column's floor goes on
+    reach = lambda poly, m: max(make_zone.gf2glb.decoded(m)[1][0][v][2] / u for v in poly['faces'])
+    drawn = [(p, out['meshes'][g['mesh']]) for g in out['groups'] for p in out['meshes'][g['mesh']]['polys']]
+    west = lambda p, m: min(make_zone.gf2glb.decoded(m)[1][0][v][0] / u for v in p['faces'])
+    assert {(west(p, m), reach(p, m)) for p, m in drawn if max(make_zone.gf2glb.decoded(m)[1][0][v][1] for v in p['faces']) == 0} == {(0.0, 4.0), (1.0, 5.0)}
+    assert max(reach(p, m) for p, m in drawn) == 5.0
+    assert make_zone.lights_ended(model, settings, 'pictures', {0: 6, 1: 6}) is model
+
+
+
+def test_a_ferry_house_finds_the_water_past_the_pier_s_end_cells_and_hides_no_more_than_shins():
+    """One Island's hall has walked cells beside it, not water: it stood a pier's step high, and its red roof covered RED on the pier."""
+    cells = ['~~~~~...~~~~~'] * 4 + ['~~~~.###.~~~~'] + ['~~~~~~~~~~~~~'] * 6
+    heights = [[31 if c in '.#' else 0 for c in row] for row in cells]
+    zone = dict(zone='isle', kind='town', width=13, height=11, cells=cells, heights=heights, doors=[dict(id='isle:door:0', cells=[[6, 3]], to='isle_harbor', dir='south')])
+
+    class Houses:
+        def building(self, source, to, *cut):
+            return 'pieces/house.glb', set(), (-2.0, -3.0, 3.0, 1.0), 0.0, None
+
+        def piece(self, *a, **k):
+            return None
+    rows, _, _ = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Houses())
+    assert rows[0]['at'][1] == round(-make_zone.FERRY_SINK * rows[0]['scale'][1], 4), 'from the sea (0)'
+    # Let's Go's house is 4.2 high and its north side at the door: from a pier cell 0.31 up, looking 32 degrees down, its ridge a cell
+    # and more south stays under the knee
+    ridge = rows[0]['at'][1] + 4.2 * rows[0]['scale'][1]
+    assert ridge <= 0.31 + 0.5 + 0.625 * 1.3

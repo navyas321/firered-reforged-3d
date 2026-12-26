@@ -4343,12 +4343,15 @@ mod chain_tests {
     /// it is bound to the picture the card then holds. One that holds no such picture is left alone.
     #[test]
     fn a_material_is_marked_changed_when_its_picture_gets_its_chain() {
-        let (mut app, dir, _file, leaf, _ramp) = tree_app("--write-old", true);
+        let (mut app, dir, _file, leaf, _ramp) = tree_app("--write-old", false);
+        // (the chain starts only once the material is held: with it on from the start the chain could come back while the file was
+        // still being read, and the mark then fell in the first frame watched, red on a loaded machine)
         let (held, other) = {
             let mut materials = app.world_mut().resource_mut::<Assets<StandardMaterial>>();
             (materials.add(StandardMaterial { base_color_texture: Some(leaf.clone()), ..default() }), materials.add(StandardMaterial::default()))
         };
         app.world_mut().resource_mut::<LgImages>().seen.insert(leaf.id());
+        app.insert_resource(ImagesOn(true));
         app.update();
         let (mut for_held, mut for_other, mut chained) = (false, false, false);
         let started = std::time::Instant::now();
