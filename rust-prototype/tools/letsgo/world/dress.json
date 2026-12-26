@@ -6,10 +6,12 @@
                        "vermilion_gym": [20, 6.9], "ssanne_deck": [48, 13.7], "ssanne_1f_corridor": [20, 6.9]}},
   "ground_from": {"sand": {"from": "road020", "material": "cliff06_com_sand01_com"}, "plank": {"from": "town006", "material": "roadbrige01"}, "rock": {"from": "road022", "material": "cliff04_com_soil09_com"}, "ice": {"from": "r020d0101", "material": "cliff002", "sheet": true}},
   "made": ["room_tanoby", "cave", "room", "room_center", "room_mart", "room_gym", "room_tower", "route", "town", "safari", "room_harbor", "mountain", "cave_seafoam", "room_hideout", "forest", "cave_cerulean", "cave_moon", "cave_diglett", "cave_navel", "room_museum", "room_gate", "room_lodge", "room_corner", "room_warden"],
-  "skins": {"pale": [
+  "skins": {"tanoby": [
+    {"from": "road019", "picture": "rock01_com", "over": ["floor01_t005r03"]},
+    {"from": "t004d0101", "picture": "grd009_03_t004d01", "gain": [0.8, 0.78, 0.78], "over": ["wall01_t005r03"]}], "pale": [
     {"from": "town003", "picture": "cliff01_01_area03", "over": ["cliff001_01_t004d01", "cliff001_02_t004d01", "cliff001_03_t004d01"]},
     {"from": "town003", "picture": "rock01_02_area03", "gain": 1.5, "over": ["grass001_t004d01", "grass002_t004d01", "grd001_01_t004d01", "grd001_02_t004d01", "grd001_03_t004d01", "grd002_01_t004d01", "grd004_02_t004d01", "grd004_03_t004d01", "grd009_02_t004d01"]}]},
-  "kinds": {"room_tanoby": {"from": "t005r0303", "floor": "floor01_t005r03_ref", "wall": "wall01_t005r03"}, 
+  "kinds": {"room_tanoby": {"from": "t005r0303", "skin": "tanoby", "floor": "floor01_t005r03_ref", "wall": "wall01_t005r03"}, 
     "cave": {"from": "r010d0101", "lone": {"from": "r010d0101", "boulder": true}, "floor": "greenblend01_com", "wall": "cliff002_01_r020d01_grd004", "rock": {"from": "r010d0101", "material": "cliff001_01", "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0}, "litter": {"from": "r004d0101", "spot": "rockmask02_r004d01", "patch": "grd007_r004d01"}},
     "room_museum": {"cap": "frame01_t003r01", "from": "t003r0102", "floor": "floor01_t003r01", "wall": "wall02_t003r01", "rock": {"from": "t003r0102", "material": ["wall02_t003r01"], "lengths": [2, 1], "variants": 2, "tall": 3.0, "foot": 0, "top": 0, "faces": [0, 90, 270], "low": 0.46}},
     "room_gate": {"cap": "frame11_t010champ", "from": "r022g0101", "floor": "floor11_t010champ", "wall": "wall11_t010champ"},
