@@ -1021,10 +1021,32 @@ def apart(files, before, manifest, infos, out_dir, stood=()):
                 emitters[i] = e = r
                 print('  card laid apart: %s %s; largest alpha at its left %.2f, right %.2f, top %.2f, bottom %.2f'
                       % (name, e['name'], *edges(e, out_dir)))
-            else:
+            elif not (i < len(told) and told[i]['name'] == e.get('name') and _lay_one(e, told[i])):
                 e.pop('places', None)
             e.pop('shifted', None)
             e.pop('unmasked', None)
+
+
+def _lay_one(e, told):
+    """A card with one picture whose own set lays it more or less than once, or away from the middle: its record takes that set as
+    `places` and its slot's wraps, as the game reads the picture (CRUNCH's five teeth lie twice across, mirrored: ten). Whether it did.
+    A sheet of cells is left as it was: how a set lies on one is not read."""
+    places, picture = e.get('places') or [], e.get('picture') or {}
+    slots = [s for s in told.get('slots', ()) if s.get('file')]
+    if not places or not ('times' in places[0] or 'at' in places[0]) or not card(e) or 'second' in picture or picture.get('drawn'):
+        return False
+    if len(slots) != 1 or slots[0]['slot'] != 0 or e.get('blend', 'over') not in ('over', 'add', 'screen'):
+        return False
+    s = slots[0]
+    repeat = list(s.get('repeat') or [1, 1])
+    if (s.get('across') or 1, s.get('down') or 1) != (1, 1) or not s.get('wrap') or None in s['wrap']:
+        return False
+    if repeat != [1, 1] and (s.get('cells', 1) != 1 or any(key in places[0] for key in ('slide', 'at', 'chance'))):
+        return False
+    # (a picture drawn twice is exported doubled, as `_apart_one` takes it)
+    picture['wrap'] = [['repeat' if n == 2 and w == 'mirror' else w for n, w in zip(repeat, s['wrap'])]]
+    e['places'] = places[:1]
+    return True
 
 
 def card(e):

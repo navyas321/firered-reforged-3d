@@ -427,6 +427,23 @@ def _after(start, moved):
     return (x, z)
 
 
+def _aside(a, way, start, walks, ground):
+    """A step out of the way of one who comes off the player's own cell, where the made floor has no cell for it: the nearest free cell
+    off the comer's way, FireRed's side first. None: nobody comes past him, or no such cell."""
+    for comer in walks:
+        if comer["actor"] in (PLAYER, CAMERA) or not comer["steps"] or not any(tuple(s) == tuple(start) for s, _ in comer["ends"]):
+            continue
+        ahead, side = STEPS[comer["steps"][0]], STEPS[way]
+        if ahead[0] * side[0] + ahead[1] * side[1]:  # a step along his way is none out of it
+            continue
+        for k in range(NEAR):
+            for d in (1, -1):
+                cell = (a[0] + k * ahead[0] + d * side[0], a[1] + k * ahead[1] + d * side[1])
+                if cell in ground:
+                    return cell
+    return None
+
+
 def _floor_side(side, lines, came, walked):
     """FireRed's side of the player, or, where the made room has no floor there beside any cell of the line (Silph 11F is drawn the other way
     round), the side nearest to where the one who comes stands. None: no side holds every cell."""
@@ -543,6 +560,8 @@ def lay(found, place, zone, plan, rows=()):
             # FireRed walks him into a door: the made door, wherever the steps from his start would lead (the Safari gate).
             door = plan.cells.get("warp:%d,%d" % tuple(end)) if who == PLAYER else None
             b = said or door or b
+            if who == PLAYER and not said and len(walk["steps"]) == 1 and a is not None and b is not None and b not in ground:
+                b = _aside(a, walk["steps"][0], start, found.walks, ground) or b
             if b is not None and b not in ground and not stays:
                 b = anchors._free(ground, set(), b)  # a walk ends where one can stand (an anchor may be a thing on a table)
             if a is None or b is None:

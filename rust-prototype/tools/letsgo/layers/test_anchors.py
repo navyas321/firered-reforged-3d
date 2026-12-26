@@ -1012,3 +1012,14 @@ def test_one_firered_stands_beside_a_trigger_stands_beside_the_made_one():
     cells = {"npc:1": (7, 4), "trigger:5,5": (6, 5), "trigger:7,5": (8, 5)}
     across = [{"events": ["trigger:5,5", "trigger:7,5"], "cells": [[x, 5] for x in range(3, 10)]}]
     assert anchors.where_firered_has_them(fr, cells, room(10, 10), found, laid=across) == [], "a line laid across the floor: nobody stands on it"
+
+
+def test_a_person_two_cells_off_is_talked_to_only_across_a_counter():
+    """Three Island's biker stands past the CUT tree, as in FireRed; two cells off with no counter between is not talked to, so the tree
+    closes no way when he stands a cell farther here."""
+    place = {"tiles": ["......."], "cells": [0] * 7, "behaviors": [0] * 7,
+             "npcs": [{"local_id": 9, "at": [3, 0], "graphics": "OBJ_EVENT_GFX_CUT_TREE"}, {"local_id": 10, "at": [4, 0], "graphics": "OBJ_EVENT_GFX_BIKER"}]}
+    walked = {(x, 0) for x in range(7)}
+    cells = {"npc:9": (3, 0), "npc:10": (5, 0)}
+    assert anchors.open_ways(place, cells, walked, (0, 0), walked, (0, 0)) == []
+    assert cells["npc:9"] == (3, 0)
