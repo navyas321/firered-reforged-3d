@@ -17664,6 +17664,25 @@ pub(crate) mod tests {
         assert_eq!(b.weather, 0);
     }
 
+    /// At a sandstorm's and a hail's turn end FireRed plays the weather's own animation: DoFieldEndTurnEffects names it in
+    /// gBattleScripting.animArg1 and the script plays that variable (playanimation_var). The variable's own name is no animation.
+    #[test]
+    fn a_sandstorms_and_a_hails_turn_end_ask_for_their_own_animation() {
+        let (d, all) = data();
+        for (m, want) in [("MOVE_SANDSTORM", "B_ANIM_SANDSTORM_CONTINUES"), ("MOVE_HAIL", "B_ANIM_HAIL_CONTINUES")] {
+            let mut b = Battle::new(&d, 3);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 20, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            b.chosen_move = [Some(m.into()), Some("MOVE_GROWL".into()), None, None];
+            run_move(&mut b, &all, 0, 0).unwrap();
+            b.events.clear();
+            end_of_turn(&mut b, &all).unwrap();
+            let asked: Vec<&str> = b.events.iter().filter_map(|e| match e { crate::show::ShowEvent::PlayAnimation { anim, .. } => Some(anim.as_str()), _ => None }).collect();
+            assert_eq!(asked, vec![want], "{m}");
+        }
+    }
+
     /// M3: what weather changes. In CalculateBaseDamage rain boosts WATER and halves FIRE, sun the reverse, and any
     /// weather but sun halves SOLAR BEAM (CLOUD NINE or AIR LOCK anywhere stops it all). THUNDER cannot miss in
     /// rain (no draw) and has 50 accuracy in sun; SAND VEIL takes a fifth off accuracy in a sandstorm. Nothing
