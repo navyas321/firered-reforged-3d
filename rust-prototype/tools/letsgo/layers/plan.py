@@ -301,7 +301,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
     blank = {(x, z) for z, row in enumerate(data[zone_id]["cells"]) for x, c in enumerate(row) if c == " " and (part is None or inside((x, z)))}
     pushed = []  # walls of the zone that are walked here: a boulder's push way (D-1546)
     goals, set_on, unsolved, holes = boulders.lay(place, zone["walked"], made.cells, laid.named, field, walls, pushed, blank,
-                                                  functools.partial(joins_levels, data[zone_id]))
+                                                  functools.partial(joins_levels, data[zone_id]),
+                                                  {tuple(c) for c in data[zone_id].get("plates", ())})
     zone["walked"] |= set(pushed)
     opened += pushed
     for ident, cell in set_on.items():
@@ -354,7 +355,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
         made.spot_of.pop(ident, None)
     for ident in anchors.at_the_players_side(place, made.cells, zone["walked"], found_walks, held):      # the scene's picture
         made.spot_of.pop(ident, None)
-    for ident in anchors.where_firered_has_them(place, made.cells, zone["walked"], found_walks, held, triggers):      # beside his trigger
+    for ident in anchors.where_firered_has_them(place, made.cells, zone["walked"], found_walks, held, triggers,
+                                                 {r.get("event") for r in file["rows"] if "cell" in r}):      # beside his trigger
         made.spot_of.pop(ident, None)
     if field:  # again, now that everybody stands where he stays: a walk starts from its actor's own cell
         again = walks.lay(found_walks, place, zone, made, file["rows"])

@@ -145,6 +145,11 @@ impl Data {
         static SET: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
         SET.get_or_init(|| Self::file_source().inanimate.into_iter().collect()).contains(graphics)
     }
+    /// Whether a script sets this one on a walked cell: a person is; a thing is laid where the map's data lays it.
+    pub fn is_walker(graphics: &str) -> bool {
+        // FireRed calls no boat inanimate, and a boat lies on the water.
+        !Self::is_inanimate(graphics) && !graphics.ends_with("SEAGALLOP") && !graphics.ends_with("SS_ANNE")
+    }
     /// FireRed's own actor data as the file has it, before the game's own scenes' people are merged in.
     pub fn file_source() -> Self {
         serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/actors.json"))).expect("Original actor data")
@@ -1460,6 +1465,12 @@ fn turn(action: u8, face: &mut Cell, at: Cell, original: Cell, player: Cell) {
     }
 }
 
+/// Whether the movement list at `pc` takes a step: a walk, run, slide or jump to another cell (never a face, a delay, an emote or a
+/// walk or jump in place).
+pub fn takes_a_step(bytes: &[u8], pc: u32) -> bool {
+    bytes.get(pc as usize..).unwrap_or(&[]).iter().take_while(|&&a| a != 0xfe).any(|a| matches!(a, 0x08..=0x17 | 0x1d..=0x20 | 0x35..=0x40 | 0x9b..=0x9e))
+}
+
 /// A zone's way with the delays of FireRed's own movement list (`bytes` from `pc`) kept in it: each of the list's delay actions
 /// (MOVEMENT_ACTION_DELAY_1 to _16) holds the walker after as many of the way's cells as the list had stepped before it, one
 /// entry of no direction a frame. Those who walk out one behind the other, as FireRed's delays set them, do not meet. Its
@@ -1494,6 +1505,43 @@ pub fn keep_delays(way: Vec<Cell>, bytes: &[u8], pc: u32) -> Vec<Cell> {
     }
     out.extend(last_turn.map(turned));
     out
+}
+
+/// The way the list leaves its walker looking: its last step or turn. None where it has neither, or turns him by the player's place.
+pub fn list_faces(bytes: &[u8], pc: u32) -> Option<Cell> {
+    let mut faces = None;
+    for &a in bytes.get(pc as usize..).unwrap_or(&[]).iter().take_while(|&&a| a != 0xfe) {
+        let code = match a {
+            0x00..=0x07 => a % 4,
+            0x08..=0x13 => (a - 0x08) % 4,
+            0x14..=0x17 => a - 0x14,
+            0x1d..=0x20 => a - 0x1d,
+            0x21..=0x30 => (a - 0x21) % 4,
+            0x35..=0x40 => (a - 0x35) % 4,
+            0x9b..=0x9e => a - 0x9b,
+            0x4a | 0x4b | 0x5a => {
+                faces = None;
+                continue;
+            }
+            _ => continue,
+        };
+        faces = direction(code + 1).ok();
+    }
+    faces
+}
+
+/// Where a made way from `from` ends: its steps, without its delays, turns and marks.
+pub fn way_end(from: Cell, way: &[Cell]) -> Cell {
+    way.iter().filter(|d| !is_mark(**d)).fold(from, |at, d| at.offset(*d))
+}
+
+/// One who comes to the player ends right beside him: the face action that turns him to the player and, where that is not the way
+/// FireRed's list leaves him looking (`faces`: he ends on another side of him than there), the way the player turns to him.
+pub fn meet(end: Cell, him: Cell, faces: Option<Cell>) -> Option<(u8, Option<Cell>)> {
+    let toward = Cell(him.0 - end.0, him.1 - end.1);
+    let faces = faces?;
+    let action = (0..4).find(|&code| direction(code + 1).ok() == Some(toward))?;
+    Some((action, (faces != toward).then(|| Cell(-toward.0, -toward.1))))
 }
 
 fn step_pace(from: Cell, to: Cell, duration: u16) -> Option<f32> {
@@ -1747,7 +1795,31 @@ pub fn hop_lift(frame: u16) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    /// BUG (Cinnabar, 12-26): FireRed does not call its ferry inanimate, so the boat was set on a walked cell and sailed over the lawn.
+    #[test]
+    fn a_boat_is_set_where_the_map_lays_it_and_a_person_on_a_walked_cell() {
+        for thing in ["OBJ_EVENT_GFX_SEAGALLOP", "OBJ_EVENT_GFX_SS_ANNE", "OBJ_EVENT_GFX_ITEM_BALL"] {
+            assert!(!super::Data::is_walker(thing), "{thing}");
+        }
+        assert!(super::Data::is_walker("OBJ_EVENT_GFX_BILL"));
+    }
+
     /// Of FireRed's WORKER_M, the ones who serve across a counter are drawn as the Mart's clerk and every other one stays the engineer.
+    // FireRed's list comes to RED from the north and ends walking in place east: BLUE west of him, looking at him. A made row whose
+    // side is shut puts BLUE north of RED; both turn to each other.
+    #[test]
+    fn one_who_comes_to_red_on_another_side_than_firered_s_turns_to_him_and_he_to_them() {
+        let list = [0x08, 0x08, 0x30, 0xfe];
+        let east = list_faces(&list, 0);
+        assert_eq!(east, Some(Cell(1, 0)));
+        assert_eq!(list_faces(&[0x08, 0x0b, 0x19, 0xfe], 0), Some(Cell(1, 0)), "a delay turns nobody");
+        assert_eq!(list_faces(&[0x08, 0x4a, 0xfe], 0), None, "he faces the player by himself");
+        assert_eq!(way_end(Cell(5, 0), &[Cell(0, 1), Cell(0, 0), turned(0x30)]), Cell(5, 1));
+        assert_eq!(meet(Cell(27, 14), Cell(28, 14), east), Some((3, None)), "FireRed's side: he faces RED, RED keeps his own list");
+        assert_eq!(meet(Cell(28, 13), Cell(28, 14), east), Some((0, Some(Cell(0, -1)))), "north of RED: south, and RED north");
+        assert_eq!(meet(Cell(27, 13), Cell(28, 14), east), None, "not beside him");
+    }
+
     #[test]
     fn a_worker_behind_a_counter_wears_the_clerk_s_model() {
         let data = super::Data::source();
