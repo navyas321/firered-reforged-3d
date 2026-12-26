@@ -4757,6 +4757,7 @@ pub(super) fn hands(
     roots: Query<(Entity, &Character)>,
     children: Query<&Children>,
     bones: Query<(&Name, &GlobalTransform)>,
+    drawn: Query<(&bevy::camera::primitives::Aabb, &GlobalTransform), With<Mesh3d>>,
 ) {
     let mut found = [None; 3];
     let mut tall = [None; 3];
@@ -4783,6 +4784,10 @@ pub(super) fn hands(
             }
         }
         found[side] = hand;
+        // (hair or a hat over the head: the drawn meshes' highest points)
+        let tops = children.iter_descendants(entity).filter_map(|mesh| drawn.get(mesh).ok())
+            .map(|(aabb, at)| at.transform_point(Vec3::from(aabb.center + aabb.half_extents)).y - battle_stage::current_origin_y());
+        tall[side] = tall[side].map(|head| battle_stage::tall_of(head, tops));
     }
     if hands.0 != found {
         hands.0 = found;
