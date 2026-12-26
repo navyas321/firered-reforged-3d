@@ -48,7 +48,7 @@ def wanted(v):
     """Every value the block will name, each once, in the order first asked: the blink's, the expressions', the motions'."""
     out = {}
     for value in ([v['eye'][i] for i, _ in BLINK if i < len(v['eye'])] + v['eye'] + v['mouth'] + [x for t in v['tracks'].values() for x in t]
-                  + v.get('roar', [])):
+                  + holds(v.get('roar', []))):
         out.setdefault(key(value), value)
     return out
 

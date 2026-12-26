@@ -436,7 +436,8 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, raw_uv1, raw_
     faces, shifts = None, {}
     if 'ColorUVTranslate' in anim and (ctx.get('eye') is not None or ctx.get('mouth') is not None):
         faces = bdsp_faces.values(anim['ColorUVTranslate'], ctx.get('clips', {}), ctx.get('eye'), ctx.get('mouth'),
-                                  ctx.setdefault('sampled', {}), ctx.get('roar'))
+                                  ctx.setdefault('sampled', {}),
+                                  ctx.get('roar') if 'mouth' in name.lower() else None)      # no other part takes a cell from it
     iris = None
     closed, why = None, ('no eye clip' if ctx.get('eye') is None else 'clip does not move it' if not any(p in anim for p in UV_TRANSLATES)
                          else 'no shut cell, or it rests shut')

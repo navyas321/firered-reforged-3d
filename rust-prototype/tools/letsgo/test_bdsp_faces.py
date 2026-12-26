@@ -50,6 +50,8 @@ def test_a_kind_with_no_numbered_mouth_takes_the_mouth_its_roar_holds_longest():
     assert part(None, Held(7, [0.0] * 30))['mouth'] == {}, 'a roar that keeps it shut'
     assert part(None, None)['mouth'] == {}
     assert part(None, roar)['tracks'] == {}, 'the roar is no motion the game plays'
+    brief = bdsp_faces.values(ANIM['ColorUVTranslate'], {}, None, None, {}, Held(7, [0.0] * 5 + [0.0025] + [0.005] * 10))
+    assert len(bdsp_faces.wanted(brief)) == 2, 'a step of one frame asks no cell of its own'
 
 
 def test_cells_are_stacked_one_row_each():
