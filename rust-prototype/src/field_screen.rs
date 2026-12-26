@@ -9,12 +9,53 @@ use firered_native_prototype::{
     field::{Data, Host, Step, Vm},
 };
 
+/// What took the last Pokemon: FireRed words each loss on its own (battle_message.c: PLAYERWHITEOUT2 after a wild one,
+/// PLAYERPAIDPRIZEMONEY after a trainer; white_out.inc's Text_WhitedOutLostMoney when the poison does it in the field).
+#[derive(Clone, Copy)]
+pub(super) enum Lost {
+    Wild,
+    Trainer,
+    Poison,
+}
+
+/// FireRed's pages of a whiteout that took `loss` (none taken: it says only that he whited out). After a battle the battle
+/// itself has said that he is out of usable Pokemon; the poison's whiteout says it here.
+fn whiteout_lines(player: &str, lost: Lost, loss: u32) -> Vec<String> {
+    let mut pages = Vec::new();
+    if matches!(lost, Lost::Poison) {
+        pages.push(format!("{player} is out of usable\nPOKéMON!"));
+    }
+    if loss > 0 {
+        let sum = firered_native_prototype::money(loss);
+        pages.push(match lost {
+            Lost::Trainer => format!("{player} paid {sum} as the prize\nmoney…"),
+            Lost::Wild | Lost::Poison => format!("{player} panicked and lost {sum}…"),
+        });
+        pages.push("… … … …".to_owned());
+    }
+    pages.push(format!("{player} whited out!"));
+    pages
+}
+
+#[test]
+fn each_whiteout_says_firered_s_own_lines() {
+    let sum = firered_native_prototype::money(16);
+    let after = |first: String| vec![first, "… … … …".to_owned(), "AAA whited out!".to_owned()];
+    assert_eq!(whiteout_lines("AAA", Lost::Wild, 16), after(format!("AAA panicked and lost {sum}…")));
+    assert_eq!(whiteout_lines("AAA", Lost::Trainer, 16), after(format!("AAA paid {sum} as the prize\nmoney…")));
+    let out = "AAA is out of usable\nPOKéMON!".to_owned();
+    assert_eq!(whiteout_lines("AAA", Lost::Poison, 16), [vec![out.clone()], after(format!("AAA panicked and lost {sum}…"))].concat());
+    assert_eq!(whiteout_lines("AAA", Lost::Wild, 0), ["AAA whited out!"]);
+    assert_eq!(whiteout_lines("AAA", Lost::Trainer, 0), ["AAA whited out!"]);
+    assert_eq!(whiteout_lines("AAA", Lost::Poison, 0), [out, "AAA whited out!".to_owned()]);
+}
+
 /// heal_location.c:sWhiteoutRespawnHealCenterMapIdxs and
 /// SetWhiteoutRespawnWarpAndHealerNpc. Unsupported locations stay explicit until
 /// their source maps are imported.
 /// The one whiteout (BL-2926), for a lost wild battle, a lost trainer battle and poison alike:
 /// money by FireRed's rule, the team healed, the player moved to the last place they healed
-/// through Simulation::place, and FireRed's two lines.
+/// through Simulation::place, and FireRed's lines (`whiteout_lines`), then where he ran to.
 /// A healing problem is returned for the text box, and the player is still moved. A respawn place that
 /// is not loaded is returned the same way, as the only page, and nothing is moved, healed or charged.
 pub(super) fn white_out(
@@ -22,6 +63,7 @@ pub(super) fn white_out(
     state: &mut firered_native_prototype::core::State,
     data: &firered_native_prototype::core::Data,
     field: &mut Field,
+    lost: Lost,
 ) -> (Vec<String>, Option<String>) {
     // The place first: a heal location whose map is not loaded stops here by name; nothing is moved, healed or charged.
     let (map, cell) = match simulation.world.respawn(state.respawn) {
@@ -42,14 +84,14 @@ pub(super) fn white_out(
     field.after_whiteout = Some(if home { "EventScript_AfterWhiteOutMomHeal" } else { "EventScript_AfterWhiteOutHeal" }.into());
     // The player's own name, as every line says it (#114): the save's, RED only by default.
     let player = state.player_name().to_string();
-    let pages = vec![
-        format!("{player} paid {} as prize money… {player} whited out!", firered_native_prototype::money(loss)),
+    let mut pages = whiteout_lines(&player, lost, loss);
+    pages.push(
         if home {
             format!("{player} scurried back home, protecting the exhausted and fainted Pokémon from further harm…")
         } else {
             format!("{player} scurried to a Pokémon Center, protecting the exhausted and fainted Pokémon from further harm…")
         },
-    ];
+    );
     (pages, problem)
 }
 
@@ -4514,7 +4556,7 @@ pub(super) fn step_events(
                     if session.state.party.iter().all(|mon| mon.hp == 0) {
                         let (more, problem) = {
                             let Session { data, state, .. } = &mut **session;
-                            white_out(&mut simulation, state, data, &mut field)
+                            white_out(&mut simulation, state, data, &mut field, Lost::Poison)
                         };
                         pages.extend(more);
                         if let Some(e) = problem {
@@ -5187,7 +5229,7 @@ pub(super) fn update(
                     }
                 }
             } else if winner == 1 {
-                let (pages, problem) = white_out(&mut simulation, state, core_data, &mut field);
+                let (pages, problem) = white_out(&mut simulation, state, core_data, &mut field, Lost::Wild);
                 simulation.game.dialogue = Some(whiteout_box(pages));
                 if let Some(e) = problem {
                     session.error = e;
@@ -5471,7 +5513,7 @@ pub(super) fn update(
                             } else {
                                 let (pages, problem) = {
                                     let Session { data, state, .. } = &mut *session;
-                                    white_out(&mut simulation, state, data, &mut field)
+                                    white_out(&mut simulation, state, data, &mut field, Lost::Trainer)
                                 };
                                 if let Some(e) = problem {
                                     session.error = e;
@@ -7467,7 +7509,7 @@ pub(super) fn check_whiteout(world: &firered_native_prototype::World) -> Result<
         let mut field = Field::new(0);
         let (pages, problem) = {
             let Session { data, state, .. } = &mut session;
-            white_out(&mut simulation, state, data, &mut field)
+            white_out(&mut simulation, state, data, &mut field, Lost::Wild)
         };
         let (map, cell) = match world.respawn(respawn) {
             Ok(place) => place,
@@ -7487,7 +7529,8 @@ pub(super) fn check_whiteout(world: &firered_native_prototype::World) -> Result<
         if g.facing != Cell(0, -1) {
             return Err(format!("whiteout {respawn}: FireRed turns him north, not {:?}", g.facing));
         }
-        if g.map != map || g.position != cell || pages.len() != 2 || problem.is_some() {
+        // FireRed's pages of a wild loss that took money (the sum, the dots, whited out), then where he ran to.
+        if g.map != map || g.position != cell || pages.len() != 4 || problem.is_some() {
             return Err(format!("whiteout {respawn}: at {} {:?}, {} lines, {problem:?}", g.map, g.position, pages.len()));
         }
         if session.state.party.iter().any(|m| m.hp == 0) {
