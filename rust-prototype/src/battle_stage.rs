@@ -2477,6 +2477,9 @@ pub(super) fn sync(
     mut state: ResMut<StageState>,
     zone_solid: Option<Res<super::zone_scene::ZoneSolid>>,
     zones: Option<Res<super::zone_scene::ZoneScenes>>,
+    catalog: Res<models::Catalog>,
+    session: Option<Res<super::persistence::Session>>,
+    mut sea: Option<ResMut<models::SeaStage>>,
 ) {
     if !screen.active || !enabled(&p, &stages) {
         if state.decided || state.world.is_some() {
@@ -2485,6 +2488,9 @@ pub(super) fn sync(
         }
         battle_strip::set(None);
         battle_strip::set_world_battle(false);
+        if let Some(sea) = sea.as_mut().filter(|sea| sea.0.is_some()) {
+            sea.0 = None;
+        }
         return;
     }
     if !state.decided {
@@ -2497,6 +2503,19 @@ pub(super) fn sync(
         if let Some(o) = state.outdoor.as_mut() {
             let eye = Layout::of(&screen).eye();
             o.taken.push((eye, o.home_off.clone()));
+        }
+        state.world = world_frame(&p, &s, &scenery, &screen, &field, zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path()));
+        let surface = state.world.and(sea_level());
+        if let Some(sea) = sea.as_mut() {
+            let map = s.world.maps.iter().find(|m| m.id == s.game.map);
+            sea.0 = surface.zip(session.as_ref()).zip(state.world).zip(map).map(|(((surface, session), frame), map)| {
+                // Each stands by the cell under it: in the water as its kind does there, on land on its feet.
+                let wet = |b: usize| {
+                    let (x, z) = cell_under(frame, battle_strip::aside(b), screen.battle.double, b);
+                    map.water(firered_native_prototype::Cell(x, z))
+                };
+                sea_row(surface, &session.data, &catalog, &screen, &wet)
+            });
         }
         battle_strip::set_lifts(state.world.map_or([0.; 8], |frame| place_lifts(&p, &s, &scenery, &screen, frame)));
         battle_strip::set_back_room(state.world.map_or(f32::MAX, |frame| back_room_for(&s, &p, &scenery, &screen, frame)));
@@ -2517,6 +2536,33 @@ pub(super) fn sync(
     let covered = director.covered();
     battle_strip::set(state.world.filter(|_| !versus && covered));
     battle_strip::set_world_battle(state.world.is_some() && covered);
+}
+
+/// What a battle on the water says of its stage (battles at sea): the face's level and each battler's kind and measures.
+fn sea_row(surface: f32, data: &firered_native_prototype::core::Data, catalog: &models::Catalog, screen: &battle_screen::Screen, wet: &dyn Fn(usize) -> bool) -> models::SeaRow {
+    use firered_native_prototype::battle_sea;
+    /// FireRed's LEVITATE and the machine number of HM03 (SURF).
+    const LEVITATE: u8 = 26;
+    const SURF_MACHINE: usize = 52;
+    let mut battlers = [None; 4];
+    for (slot, mon) in screen.battle.mons.iter().take(4).enumerate().filter(|(slot, _)| wet(*slot)) {
+        let key = mon.kind_key();
+        let id = data.ids.get(&format!("SPECIES_{}", key.to_uppercase())).copied();
+        let walk = catalog.walk_low(&key);
+        let kind = battle_sea::Kind {
+            types: mon.types,
+            levitates: mon.ability == LEVITATE,
+            learns_surf: id.is_some_and(|id| data.can_learn_tmhm(id, SURF_MACHINE)),
+            float_m: catalog.float_height(&key),
+            field_low_m: catalog.field_idle(&key).unwrap_or(0.),
+            walk_low_m: walk.unwrap_or(0.),
+            measured: walk.is_some(),
+        };
+        let rider = id.and_then(|id| data.species.get(&id)).is_some_and(|s| catalog.water_mount(s.dex).is_some());
+        battlers[slot] = Some(models::SeaBattler { kind, height_m: catalog.height(&key), turn_radius_m: catalog.turn_envelope(&key).map(|t| t.0), rider });
+    }
+    // (RED on a raft of his own, his carrier fighting, is step 5)
+    models::SeaRow { surface, bed: None, battlers, red_raft: false }
 }
 
 /// How far the idle arc may go on the ground this battle stands on (BC-8, `battle_strip::arc_room_of`): tested with the finder's own ground, at
@@ -2554,9 +2600,12 @@ fn back_room_for(s: &Simulation, p: &Preferences, scenery: &models::Scenery, scr
 /// either way: every Pokemon and person stands on the ground under it, not on the origin's level.
 fn place_lifts(p: &Preferences, s: &Simulation, scenery: &models::Scenery, screen: &battle_screen::Screen, frame: Frame) -> [f32; 8] {
     let layout = Layout { double: screen.battle.double, pair: screen.second_person(), frame };
+    let map = s.world.maps.iter().find(|m| m.id == s.game.map);
     let on = |place: usize, local: Vec3| {
         let w = frame.world(local + Vec3::X * battle_strip::aside(place));
-        (scenery.ground(p.letsgo_scenery, &s.game.map, w.x, w.z) - frame.origin.y).clamp(-1., 1.)
+        let wet = map.is_some_and(|m| m.water(firered_native_prototype::Cell(w.x.round() as i32, w.z.round() as i32)));
+        let under = sea_level().filter(|_| wet).unwrap_or_else(|| scenery.ground(p.letsgo_scenery, &s.game.map, w.x, w.z));
+        (under - frame.origin.y).clamp(-1., 1.)
     };
     let mut lifts = [0.; 8];
     for b in 0..layout.count() {
@@ -2585,7 +2634,11 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
     // Every map: a cave, a tower or a hideout stands the battle on its own floor between its own walls, as a route does (a place with no
     // room for the row gets the far set of its own kind, `far_set`, never the outdoor one).
     let map = s.world.maps.iter().find(|m| m.id == s.game.map)?;
-    if !on_the_field(map, s.game.surf.is_some()) {
+    // Step 7: a battle fished from the bank stands across the shore (out of doors only, as every battle on the field).
+    let surfing = s.game.surf.is_some();
+    let shore = !surfing && screen.battle.catch_context.on_water && !map.heights.is_empty();
+    *SEA_LEVEL.write().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    if !on_the_field(map) {
         return None;
     }
     let red = s.displayed;
@@ -2599,12 +2652,31 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
         let folder = zones?;
         let drawn = s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.drawn(&map.id, Cell::default()));
         let beside = map.joined.iter().filter(|(id, _)| drawn.iter().all(|(z, _)| z != id)).cloned().collect::<Vec<_>>();
-        let walkable = |x: i32, z: i32| map.terrain_walkable(Cell(x, z));
+        // (water counts as walked here: a rock in the sea is never taken away, it would leave a hole in the sheet)
+        let kept = |x: i32, z: i32| map.terrain_walkable(Cell(x, z)) || map.water(Cell(x, z));
         let doors: Vec<(i32, i32)> = map.warps.iter().map(|w| (w.at.0, w.at.1)).collect();
-        let sight = sight_of(folder, &[drawn, beside].concat(), red, &walkable, &doors);
-        let ground = |x: f32, z: f32| scenery.ground(p.letsgo_scenery, &map.id, x, z);
+        let sight = sight_of(folder, &[drawn, beside].concat(), red, &kept, &doors);
+        // At sea the row's floor is the water's face, and its cells the open water on RED's level.
+        // (the water's level: under RED on his ride, else of the cell he fishes)
+        let fished = s.game.position.offset(s.game.facing);
+        let cast = if surfing { (red.x, red.z) } else { (fished.0 as f32, fished.1 as f32) };
+        let surface = (surfing || shore).then(|| scenery.afloat(p.letsgo_scenery, &map.id, cast.0, cast.1).unwrap_or(red.y));
+        let red = surface.filter(|_| surfing).map_or(red, |y| Vec3::new(red.x, y, red.z));
+        let water = |x: i32, z: i32| map.water(Cell(x, z)) && (shore || map.elevation(Cell(x, z)) == s.game.elevation);
+        let near = |at: Vec3, r: f32| sight.near(at, r);
+        let walkable = |x: i32, z: i32| match surface {
+            Some(y) => battle_strip::open_water(x, z, y, &water, &near) || (shore && map.terrain_walkable(Cell(x, z))),
+            None => map.terrain_walkable(Cell(x, z)),
+        };
+        let ground = |x: f32, z: f32| {
+            let on_water = surfing || shore && water(x.round() as i32, z.round() as i32);
+            surface.filter(|_| on_water).unwrap_or_else(|| scenery.ground(p.letsgo_scenery, &map.id, x, z))
+        };
         let mons = vec![0.7; if double { 4 } else { 2 }];
         let found = outdoor_row(red, way, double, person.is_some(), &mons, &sight, &walkable, &ground);
+        // (what was hooked comes up in the water, or there is no row)
+        let found = found.filter(|row| !shore || on_cell(*row, double, 1, &water));
+        *SEA_LEVEL.write().unwrap_or_else(std::sync::PoisonError::into_inner) = surface.filter(|_| found.is_some());
         eprintln!("[battle-strip] {} ({}): outdoor row {:?}", map.id, map.map_type, found);
         let off = found.as_ref().map_or_else(Vec::new, |row| row.off.iter().map(|id| sight.piece_at(*id)).collect());
         *faces = Some((sight, off));
@@ -2635,6 +2707,23 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
         "the row stands on the world".to_string()
     });
     found
+}
+
+/// The water's face a battle on the water (or across the shore) stands by: set when its row is chosen.
+static SEA_LEVEL: std::sync::RwLock<Option<f32>> = std::sync::RwLock::new(None);
+fn sea_level() -> Option<f32> {
+    *SEA_LEVEL.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The cell under battler `b`'s place in `row`.
+fn cell_under(frame: Frame, aside: f32, double: bool, b: usize) -> (i32, i32) {
+    let at = if double { DOUBLE_SPOTS[b] } else { SINGLE_SPOTS[b] };
+    let w = frame.world(at + Vec3::X * aside);
+    (w.x.round() as i32, w.z.round() as i32)
+}
+fn on_cell(row: Row, double: bool, b: usize, water: &dyn Fn(i32, i32) -> bool) -> bool {
+    let (x, z) = cell_under(row.frame, row.aside[b], double, b);
+    water(x, z)
 }
 
 /// Step 3 of the outdoor camera (D-1815): the row about RED, who never moves: turned towards the foe (`way`), else 15 to 75 degrees
@@ -3053,15 +3142,15 @@ pub(super) fn strip_census_run(p: Res<Preferences>, s: Res<Simulation>, scenery:
     exit.write(AppExit::Success);
 }
 
-/// The mix (D-1812): an old map's battle stands on its field; a made place's on its own floor out of doors (a town, a route, a wood:
-/// `far_set`), never on water. Gyms, caves, houses, gates, ships and a surfer keep Let's Go's arena.
-fn stands_on_field(map: &firered_native_prototype::Map, surfing: bool) -> bool {
-    map.heights.is_empty() || (!surfing && far_set(map) == FarSet::Outdoor)
+/// The mix (D-1812, D-1823): an old map's battle stands on its field; a made place's on its own floor, or on the water where RED surfs,
+/// out of doors (a town, a route, a wood: `far_set`). Gyms, caves, houses, gates and ships keep Let's Go's arena.
+fn stands_on_field(map: &firered_native_prototype::Map) -> bool {
+    map.heights.is_empty() || far_set(map) == FarSet::Outdoor
 }
 
 /// Whether a battle may be fought on the field of `map`.
-pub(super) fn on_the_field(map: &firered_native_prototype::Map, surfing: bool) -> bool {
-    stands_on_field(map, surfing)
+pub(super) fn on_the_field(map: &firered_native_prototype::Map) -> bool {
+    stands_on_field(map)
 }
 
 /// Whether a battle may stand in a row that breaks something: on an old map yes (the turn that breaks least), on a made zone never:
@@ -3617,6 +3706,21 @@ mod tests {
         assert!(!takes_forced_row(&map), "a made zone's forced row falls to the arena");
     }
 
+    #[test]
+    fn a_fished_battle_crosses_the_shore_with_nothing_set() {
+        let mut map = firered_native_prototype::Map::empty("route1", vec![".".into()], firered_native_prototype::Cell(0, 0));
+        assert!(stands_on_field(&map), "an old map's");
+        map.heights = vec![0.];
+        assert!(stands_on_field(&map), "a made route with nothing set: the battle is on it, surfing or not");
+        // Step 7: fished facing north from a bank, the hooked Pokemon stands on a water cell.
+        let water = |_: i32, z: i32| z < 0;
+        let sight = Sight::new(Vec::new(), Vec3::ZERO);
+        let ground = |_: f32, z: f32| if z.round() < 0. { -0.2 } else { 0. };
+        let row = outdoor_row(Vec3::ZERO, Vec2::new(0., -1.), false, false, &[0.7, 0.7], &sight, &|_, _| true, &ground).expect("an open shore has a row");
+        assert!(on_cell(row, false, 1, &water), "the foe is in the water: {:?}", cell_under(row.frame, row.aside[1], false, 1));
+        assert!(!on_cell(row, false, 0, &water), "and his own Pokemon on the bank");
+    }
+
     /// Step 1 of the outdoor camera (D-1815): every made zone by its own kind. A town, route or wood stands on the spot; every cave, room
     /// and gate (the harbour and the S.S. ANNE's deck among them) takes its arena. Over the small world kept with the tests, or the one
     /// FR3D_WORLD_ZONES names.
@@ -3629,8 +3733,7 @@ mod tests {
         for zone in &made.zones {
             let map = zone.map(&made.zones).unwrap();
             let outdoors = matches!(zone.kind.as_str(), "town" | "route" | "wood");
-            assert_eq!(stands_on_field(&map, false), outdoors, "{} ({})", zone.zone, zone.kind);
-            assert!(!stands_on_field(&map, true), "{}: surfing takes the arena", zone.zone);
+            assert_eq!(stands_on_field(&map), outdoors, "{} ({})", zone.zone, zone.kind);
             *(if outdoors { &mut stands } else { &mut arena }) += 1;
         }
         println!("outdoor zones {stands}, arena zones {arena}");
@@ -3731,17 +3834,16 @@ mod tests {
         assert_eq!(tall_cells(&map, &tops), std::collections::HashSet::from([(1, 0), (9, 0)]), "a wall and a neighbour's tree, not a counter");
     }
 
-    /// The mix (D-1812): an old map's battle stands on the field, a made place's too when it is out of doors and dry; a surfer's and a
-    /// cave's take the arena.
+    /// The mix (D-1812, D-1823): an old map's battle stands on the field, a made place's too when it is out of doors, a surfer's on the
+    /// water; a cave's takes the arena. Nothing is set: it is what a player gets.
     #[test]
     fn a_made_zone_s_battle_is_on_its_floor_only_out_of_doors() {
         let mut map = firered_native_prototype::Map::empty("route1", vec![".".into()], firered_native_prototype::Cell(0, 0));
-        assert!(on_the_field(&map, false) && on_the_field(&map, true), "an old map's either way");
+        assert!(on_the_field(&map), "an old map's");
         map.heights = vec![0.];
-        assert!(on_the_field(&map, false), "out of doors: on its floor");
-        assert!(!on_the_field(&map, true), "surfing: the arena");
+        assert!(on_the_field(&map), "out of doors, a surfer's battle too: on its floor or on the water");
         map.map_type = "MAP_TYPE_UNDERGROUND".into();
-        assert!(!on_the_field(&map, false), "a cave: the arena");
+        assert!(!on_the_field(&map), "a cave: the arena");
     }
 
     // Changed: the choice was by the kind of place and by names; Let's Go chooses by the ground, and the zone's file says it.
