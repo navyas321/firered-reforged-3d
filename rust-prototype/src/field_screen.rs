@@ -222,8 +222,8 @@ pub(super) struct Field {
     moved: u16,
     /// The person the running script last WALKED (an `applymovement` of a person; a turn is not one): who came to RED, for the camera.
     came: u16,
-    /// The way RED turns once one who came up to him on another side than FireRed's has stopped.
-    meet: Option<firered_native_prototype::Cell>,
+    /// One who came up to RED on another side than FireRed's and the way RED looks at him, until one of the two steps (`met`).
+    meet: Option<(u16, firered_native_prototype::Cell)>,
     /// Who a script's movement has walked, and the one walking out of view before the script takes them away.
     walked: Vec<u16>,
     leaving: Option<u16>,
@@ -2521,6 +2521,17 @@ fn on_zone(world: &firered_native_prototype::World, map: &str, x: u16, y: u16) -
 
 /// Whether the script's next command, at `pc`, walks the player away: applymovement LOCALID_PLAYER with a list that takes a step.
 /// BUG-5e1a7b9a: a turn on the spot leaves no cell (Silph Co. 11F, RED faces GIOVANNI), so nobody may walk into his.
+/// What is left of a held meeting once the list of `walker` steps: nothing where he is RED or the one who came up.
+fn met<T>(held: Option<(u16, T)>, walker: u16) -> Option<(u16, T)> {
+    held.filter(|(who, _)| walker != 0xff && walker != *who)
+}
+
+#[test]
+fn a_meeting_is_held_until_one_of_the_two_steps() {
+    assert_eq!(met(Some((3, ())), 5), Some((3, ())), "somebody else walks");
+    assert_eq!((met(Some((3, ())), 3), met(Some((3, ())), 0xff)), (None, None));
+}
+
 fn player_walks_next(handlers: &[String], bytes: &[u8], pc: Option<u32>) -> bool {
     let next = pc.and_then(|at| bytes.get(at as usize..at as usize + 7));
     next.is_some_and(|b| {
@@ -5235,7 +5246,7 @@ pub(super) fn update(
                     if !field.actors.finished(id) || field.meet.is_some() && !field.actors.finished(0xff) {
                         return Ok(());
                     }
-                    if let Some(red) = field.meet.take() {
+                    if let Some((_, red)) = field.meet {
                         simulation.game.facing = red;
                     }
                 }
@@ -5641,6 +5652,9 @@ pub(super) fn update(
                             }
                         }
                         field.count_bows(id, address);
+                        if firered_native_prototype::actors::takes_a_step(&field.data.bytes, address) {
+                            field.meet = met(field.meet, u16::from(id as u8));
+                        }
                         field.moves(id);
                         field.came = id;
                         field.walked.push(u16::from(id as u8));
@@ -5674,7 +5688,7 @@ pub(super) fn update(
                                     let end = comes.then(|| field.actors.stands(id, &simulation.game)).flatten().map(|from| way_end(from, &way));
                                     if let Some((action, red)) = end.and_then(|end| meet(end, simulation.game.position, list_faces(&field.data.bytes, address))) {
                                         way.push(turned(action));
-                                        field.meet = red;
+                                        field.meet = red.map(|red| (u16::from(id as u8), red));
                                     }
                                     field.actors.apply_way(id, way, &simulation.game)
                                 }
