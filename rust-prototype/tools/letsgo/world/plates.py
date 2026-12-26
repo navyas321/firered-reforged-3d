@@ -1,6 +1,7 @@
-"""Let's Go's own STRENGTH switches: the steel plates of a zone's model (materials `switch01_*`). The read step writes their cells into the
-zone file (`plates`), so the layers and the maker read one thing, on a new install as on an updated one; the plan's switch is laid on the
+"""Let's Go's own STRENGTH switches: the steel plates of a zone's model (materials `switch01_*`). `write`, run after the read step, puts their cells into
+the zone file (`plates`), so the layers and the maker read one thing, on a new install as on an updated one; the plan's switch is laid on the
 plate where one lies within a cell (boulders.onto_plates), and no square of ours is made on it."""
+import json
 import os
 import sys
 
@@ -25,6 +26,27 @@ def of_zone(romfs, where, origin):
         if any(n.startswith(PLATE) for n in names):
             found |= {tuple(c) for c in cells((names[m], corners) for m, corners, _ in triangles(model, origin))}
     return [list(c) for c in sorted(found, key=lambda c: (c[1], c[0]))]
+
+
+def write(romfs, world):
+    """Every zone file of `world` that has a plate gets `plates`: a pass of its own after the reading (the reading itself loads no model
+    parser for a place without water), ahead of the layers."""
+    folder = os.path.join(world, 'zones')
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith('.json'):
+            continue
+        path = os.path.join(folder, name)
+        with open(path, encoding='utf-8') as f:
+            zone = json.load(f)
+        found = of_zone(romfs, zone['source'], zone['origin'])
+        if found == zone.get('plates', []):
+            continue
+        zone.pop('plates', None)
+        if found:
+            zone['plates'] = found
+        with open(path + '.part', 'w', encoding='utf-8', newline='\n') as f:
+            json.dump(zone, f, separators=(',', ':'))
+        os.replace(path + '.part', path)
 
 
 def unmade(asked, found):

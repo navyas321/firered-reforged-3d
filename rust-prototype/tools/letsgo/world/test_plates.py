@@ -15,3 +15,14 @@ def test_no_switch_of_ours_is_made_on_a_plate():
 
 def test_a_room_with_its_collision_alone_holds_no_plate(tmp_path):
     assert plates.of_zone(str(tmp_path), {"room": "a/room_of_no_model"}, [0, 0]) == []
+
+
+def test_the_pass_after_the_reading_writes_each_zone_s_plates(tmp_path, monkeypatch):
+    import json
+    (tmp_path / "zones").mkdir()
+    for name, origin in (("a", [1, 0]), ("b", [0, 0])):
+        (tmp_path / "zones" / (name + ".json")).write_text(json.dumps({"zone": name, "origin": origin, "source": {}}), encoding="utf-8")
+    monkeypatch.setattr(plates, "of_zone", lambda romfs, where, origin: [[5, 32]] if origin[0] else [])
+    plates.write("romfs", str(tmp_path))
+    read = lambda n: json.loads((tmp_path / "zones" / (n + ".json")).read_text(encoding="utf-8"))
+    assert read("a")["plates"] == [[5, 32]] and "plates" not in read("b")

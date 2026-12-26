@@ -73,8 +73,9 @@ REFUSED = re.compile(r'^world: (\S+) refused: (.*)$', re.S)
 
 
 def reader(romfs, world, say):
-    from world import read
+    from world import plates, read
     read.make(romfs, world, read.all_zones(romfs), say=say)
+    plates.write(romfs, world)
 
 
 def layers(world, data, only=None):
