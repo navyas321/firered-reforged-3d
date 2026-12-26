@@ -3644,6 +3644,16 @@ mod tests {
 
     /// HYPER BEAM's mask is laid 16 to 9 across its card, about the card's middle: a round disc as wide as the card is high.
     #[test]
+    fn a_mesh_rings_second_picture_laid_many_times_over_is_read_about_its_middle() {
+        // Twenty times across, clamped: laid from the edge the whole ring reads the picture's last column.
+        let slid = [20., 1., 0., 0.];
+        let [across, down, x, y] = second_lie(slid, [3., 3., 3., 3.], true);
+        assert!((across * 0.5 + x - 0.5).abs() < 1e-6 && (down * 0.5 + y - 0.5).abs() < 1e-6, "{across} {x} {down} {y}");
+        assert_eq!(second_lie(slid, [3., 3., 2., 3.], true), slid, "a repeating one lies as it says");
+        assert_eq!(second_lie(slid, [3., 3., 3., 3.], false), slid, "a card keeps its own lie");
+    }
+
+    #[test]
     fn a_bent_parts_clamped_mask_lies_about_its_cards_middle() {
         let [x, y, across, down] = about_middle([1.7778, 1., 0., 0.], [true, true]);
         assert!((x - 1.7778).abs() < 1e-4 && y == 1. && (across + 0.3889).abs() < 1e-4 && down == 0.);
