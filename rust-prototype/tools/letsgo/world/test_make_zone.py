@@ -5883,3 +5883,17 @@ def test_a_third_switch_is_a_copy_of_the_zone_s_own_plate_standing_on_its_floor(
     out, _ = make_zone.make_things([('act', dict(cell=[1, 1], behavior=0x20))], zone, None, [], None, pieces, str(tmp_path), lambda *a: None)
     stood = next(p for p in out if p['model'] == made[0])
     assert stood['at'][1] + box[2] == pytest.approx(1.0)      # its foot on the cell's floor
+
+
+def test_a_way_out_has_no_plant_on_or_past_it_and_the_path_runs_on_to_it():
+    """Bond Bridge's way into Berry Forest: two round bushes across it and the path ending short of it (BUG-5e1a7bc4)."""
+    zone = dict(zone='z', kind='route', cells=['####', '....', '....'], walls=['bbbb', '    ', '    '], floor=['    ', 'gggg', 'gppg'],
+                floor_kinds={'g': 'grass', 'p': 'path'}, doors=[dict(cells=[[1, 1], [2, 1]], dir='north', to='w')])
+    assert make_zone.way_cells(zone) == {(1, 1), (2, 1), (1, 0), (2, 0)}
+    assert make_zone.way_open(zone)['floor'] == ['    ', 'gppg', 'gppg'] and zone['floor'][1] == 'gggg'
+    house = dict(zone, doors=[dict(cells=[[1, 1]], dir=None, to='house')])
+    assert make_zone.way_cells(house) == set() and make_zone.way_open(house) is house, 'a house door is no way out'
+    dress = dict(floor=dict(g='pieces/f.glb', p='pieces/p.glb'), wall='pieces/block.glb', edges=dict(b=dict(model='pieces/bush.glb', length=1, top=0)))
+    stood = make_zone.dressed(zone, dress, ground=False)
+    plants = sorted(int(p['at'][0]) for p in stood if p['model'] in ('pieces/bush.glb', 'pieces/block.glb'))
+    assert plants and set(plants) == {0, 3}, (plants, stood)
