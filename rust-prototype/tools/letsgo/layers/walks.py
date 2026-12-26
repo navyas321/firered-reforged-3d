@@ -643,9 +643,12 @@ def lay(found, place, zone, plan, rows=()):
         if "beside" not in laid and walk["actor"] != PLAYER and not shared and walk["steps"] and pairs:
             on_line = {t for line in lines_of.values() for t in line}
             doors = {tuple(w["at"]) for w in place.get("warps", [])}      # a scene run on the way in says nothing of where RED stands
-            met = [(p, [t for t in by.get(p, ()) if t not in doors and abs(p[1][0] - t[0]) + abs(p[1][1] - t[1]) == 1]) for p in pairs if p not in also]
+            near = lambda a, t: abs(a[0] - t[0]) + abs(a[1] - t[1]) == 1
+            met = [(p, [t for t in by.get(p, ()) if t not in doors and near(p[1], t)]) for p in pairs if p not in also]
+            # One who starts beside RED does not come to her: BILL, talked to, walks round her to his teleporter.
+            came = not any(near(p[0], t) for p, ts in met for t in ts)
             sides = {(p[1][0] - t[0], p[1][1] - t[1]) for p, ts in met for t in ts}
-            if met and len(sides) == 1 and all(ts and not on_line & set(by[p]) for p, ts in met):
+            if came and met and len(sides) == 1 and all(ts and not on_line & set(by[p]) for p, ts in met):
                 stood = [c for c in (_laid(t, events, plan, walked) for _, ts in met for t in ts) if c]
                 side = _floor_side(list(sides.pop()), stood, _laid(pairs[0][0], events, plan, walked), walked)
                 if side:
