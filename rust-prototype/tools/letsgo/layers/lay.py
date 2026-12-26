@@ -50,8 +50,9 @@ def lay(world, data, read, rows=alias.ROWS, only=None):
 
 def _read(world):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from world import read
+    from world import plates, read
     read.make(os.environ["FIRERED_LETSGO_ROMFS"], world)
+    plates.write(os.environ["FIRERED_LETSGO_ROMFS"], world)
 
 
 if __name__ == "__main__":

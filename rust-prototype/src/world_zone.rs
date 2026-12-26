@@ -857,25 +857,30 @@ pub struct Ship {
     pub at: [f32; 3],
     pub lo: [f32; 3],
     pub hi: [f32; 3],
+    /// Where her smoke comes out, in her model's own place: the top middle of her funnel (the nodes named `..._chimney...`), where
+    /// Let's Go's leaving scene stands its smoke's locator. None for a model without one.
+    pub funnel: Option<[f32; 3]>,
 }
 
 /// The ship among the zone's pieces (her parts are named `..._ship_body...`), None where the zone stands none.
 pub fn ship(folder: &Path, zone: &str, offset: Cell) -> Option<Ship> {
     drawing(folder, zone, offset).ok()?.into_iter().filter(|p| p.file.starts_with("pieces/")).find_map(|p| {
-        let (lo, hi) = hull(&folder.join(&p.file))?;
-        Some(Ship { file: p.file, at: p.at, lo, hi })
+        let (lo, hi, funnel) = hull(&folder.join(&p.file))?;
+        Some(Ship { file: p.file, at: p.at, lo, hi, funnel })
     })
 }
 
 /// The box of a model that holds a ship's hull, None for any other model.
-fn hull(file: &Path) -> Option<([f32; 3], [f32; 3])> {
+fn hull(file: &Path) -> Option<([f32; 3], [f32; 3], Option<[f32; 3]>)> {
     let json = glb_json(file)?;
     let nodes = json["nodes"].as_array()?;
     if !nodes.iter().any(|n| n["name"].as_str().is_some_and(|n| n.contains("_ship_body"))) {
         return None;
     }
     let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
     for node in nodes {
+        let chimney = node["name"].as_str().is_some_and(|n| n.contains("_chimney"));
         let Some(mesh) = node["mesh"].as_u64() else { continue };
         for part in json["meshes"][mesh as usize]["primitives"].as_array()? {
             let accessor = &json["accessors"][part["attributes"]["POSITION"].as_u64()? as usize];
@@ -883,10 +888,15 @@ fn hull(file: &Path) -> Option<([f32; 3], [f32; 3])> {
                 let shift = node["translation"][k].as_f64().unwrap_or(0.) as f32;
                 lo[k] = lo[k].min(accessor["min"][k].as_f64()? as f32 + shift);
                 hi[k] = hi[k].max(accessor["max"][k].as_f64()? as f32 + shift);
+                if chimney {
+                    low[k] = low[k].min(accessor["min"][k].as_f64()? as f32 + shift);
+                    high[k] = high[k].max(accessor["max"][k].as_f64()? as f32 + shift);
+                }
             }
         }
     }
-    (lo[0] <= hi[0]).then_some((lo, hi))
+    let funnel = (low[0] <= high[0]).then(|| [(low[0] + high[0]) / 2., high[1], (low[2] + high[2]) / 2.]);
+    (lo[0] <= hi[0]).then_some((lo, hi, funnel))
 }
 
 #[cfg(test)]
@@ -900,6 +910,18 @@ mod ship_tests {
         out.extend(b"JSON");
         out.extend(json.as_bytes());
         std::fs::write(path, out).unwrap();
+    }
+
+    /// Her smoke comes out at the top middle of her funnel, where Let's Go's leaving scene stands its smoke's locator.
+    #[test]
+    fn the_ship_s_funnel_is_the_top_middle_of_her_chimney() {
+        let dir = crate::TestPath::new(format!("zone-funnel-{}", crate::test_run_id()));
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        std::fs::create_dir_all(dir.join("pieces")).unwrap();
+        glb(&dir.join("pieces").join("anne.glb"), r#"{"name":"h_00_ship_body_001","mesh":0},{"name":"h_00_ship_chimney_001","mesh":0,"translation":[7,2,0]}"#);
+        std::fs::write(dir.join("models").join("h.json"), r#"{"pieces":[{"model":"pieces/anne.glb","at":[40,0,25]}]}"#).unwrap();
+        assert_eq!(ship(&dir, "h", Cell::default()).expect("the ship").funnel, Some([7., 12., 0.]));
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 
     /// The ground of the harbour is named `field_ship_...`: it is no ship.

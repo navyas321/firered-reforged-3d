@@ -879,13 +879,21 @@ def test_a_swimmer_beside_a_sea_rock_takes_clear_water():
     assert cells["npc:1"] == (4, 1) and cells["npc:2"] == (8, 1)
 
 
-def test_a_statue_one_presses_is_read_before_the_statue_the_zone_draws():
+def test_a_statue_one_presses_is_read_on_the_statue_the_zone_draws():
+    """FireRed reads the switch on the statue's own cell, which is shut; read on the floor before it, the player walked through the statue,
+    stood under it and pressed nothing (the Mansion's five)."""
     signs = [{"at": [2, 16], "script": "Mansion_EventScript_Statue"}, {"at": [6, 31], "script": "Mansion_EventScript_Diary"}]
-    cells, spot_of = {"sign:2,16": (29, 3), "sign:6,31": (5, 18)}, {"sign:2,16": "a:0", "sign:6,31": "a:2"}
+    cells, spot_of = {"sign:2,16": (29, 3), "sign:6,31": (5, 17)}, {"sign:2,16": "a:0", "sign:6,31": "a:2"}
     spots = [{"kind": "object", "cell": [5, 17], "model": "t009r02_statue01.gfbmdl"}, {"kind": "object", "cell": [9, 9], "model": "t009r02_door01.gfbmdl"}]
-    assert anchors.statues(place(signs=signs), cells, spot_of, spots) == ["sign:2,16"]
-    assert cells == {"sign:2,16": (5, 18), "sign:6,31": (29, 3)} and spot_of == {}, "what held the cell takes the old one"
-    assert anchors.statues(place(signs=signs), cells, spot_of, []) == []
+    shut = []
+    assert anchors.statues(place(signs=signs), cells, spot_of, spots, shut=shut) == ["sign:2,16"]
+    assert cells == {"sign:2,16": (5, 17), "sign:6,31": (29, 3)} and spot_of == {}, "what held the cell takes the old one"
+    assert shut == [(5, 17)]
+    # the layer as made: the sign was already under the statue
+    cells = {"sign:2,16": (5, 18)}
+    anchors.statues(place(signs=signs), cells, {}, spots, shut=(shut := []))
+    assert cells == {"sign:2,16": (5, 17)} and shut == [(5, 17)]
+    assert anchors.statues(place(signs=signs), cells, spot_of, [], shut=(shut := [])) == [] and shut == []
 
 
 def test_a_trainer_keeps_floor_in_the_cell_he_faces():
@@ -907,12 +915,12 @@ def test_a_gym_s_statue_sign_is_read_at_the_statue_the_zone_draws_as_a_piece_of_
     signs = [{"at": [x, 17], "script": "Gym_EventScript_GymStatue"} for x in (6, 10)]
     furniture = [{"name": "alp/statue_A", "cells": [[12, 19]]}, {"name": "alp/statue_B", "cells": [[12, 19]]}, {"name": "alp/statue_C", "cells": [[16, 19]]}]
     cells = {"sign:6,17": (12, 20), "sign:10,17": (15, 21)}
-    assert anchors.statues(place(signs=signs), cells, {}, [], furniture) == ["sign:10,17"]
-    assert cells == {"sign:6,17": (12, 20), "sign:10,17": (16, 20)}
+    anchors.statues(place(signs=signs), cells, {}, [], furniture, shut=(shut := []))
+    assert cells == {"sign:6,17": (12, 19), "sign:10,17": (16, 19)} and sorted(shut) == [(12, 19), (16, 19)]
     wide = [{"name": "statue_set", "cells": [[29, 57], [30, 57], [33, 57], [34, 57]]}]
     cells = {"sign:6,17": (31, 55), "sign:10,17": (34, 55)}
     anchors.statues(place(signs=signs), cells, {}, [], wide)
-    assert cells == {"sign:6,17": (30, 58), "sign:10,17": (34, 58)}
+    assert cells == {"sign:6,17": (30, 57), "sign:10,17": (34, 57)}
 
 
 def test_a_computer_read_at_bare_floor_is_read_at_the_zone_s_own_computer():
@@ -1130,3 +1138,49 @@ def test_no_step_trigger_of_a_made_place_lies_under_a_person():
     _, maps, _, layers = things.read(world, os.path.join(world, "..", "..", "..", "data"))
     bad = ["%s: %s %s under %s %s" % (x["firered"], x["zone"], n, who, c) for x in layers for who, n, c in trodden(maps[x["firered"]], x)]
     assert not bad, "%d: %s" % (len(bad), bad)
+
+
+def test_a_sign_fire_red_puts_on_a_shut_cell_lies_on_the_piece_north_of_it():
+    """A computer, a bookshelf, a floor's sign: FireRed reads it on the thing's own cell. Laid on the floor before the piece, the player
+    stood on it and, pressing at the piece, read nothing."""
+    width = 6
+    cells = [0] * width * 3
+    for x in range(5):
+        cells[1 * width + x] = 1 << 10      # FireRed's row 1 is shut
+    signs = [{"at": [0, 1]}, {"at": [1, 1]}, {"at": [2, 1], "facing": "east"}, {"at": [3, 1]}, {"at": [4, 1]}, {"at": [5, 1]}]
+    there = dict(place(signs=signs), indoor=True, tiles=["......"] * 3, cells=cells, behaviors=[0] * width + [0, 0, 0, 0, anchors.COUNTER, 0] + [0] * width)
+    laid = {"sign:%d,1" % x: (x, 5) for x in range(6)} | {"npc:1": (3, 4)}
+    walled = {(0, 4), (2, 4), (3, 4), (4, 4), (5, 4)}
+    walked = {(x, 5) for x in range(6)} | {(1, 4)}
+    assert anchors.on_pieces(there, laid, walked, walled) == ["sign:0,1"]
+    assert laid["sign:0,1"] == (0, 4)
+    assert [laid["sign:%d,1" % x] for x in range(1, 6)] == [(x, 5) for x in range(1, 6)], \
+        "floor north; read from the side; the piece is taken; a counter; FireRed walks the cell"
+    laid = {"sign:0,1": (0, 5)}
+    assert anchors.on_pieces(there, laid, walked, walled, kept={"sign:0,1"}) == [], "a hand row's stays"
+    there = dict(there, signs=[{"at": [0, 1]}], indoor=False)
+    assert anchors.on_pieces(there, {"sign:0,1": (0, 5)}, walked, walled) == [], "out of doors"
+    there["indoor"] = True
+    assert anchors.on_pieces(there, laid := {"sign:0,1": (1, 4)}, walked, {(1, 5)}) == ["sign:0,1"], "the one shut cell beside it"
+    assert laid["sign:0,1"] == (1, 5)
+    assert anchors.on_pieces(there, {"sign:0,1": (1, 4)}, walked, {(1, 5), (0, 4)}) == [], "two, neither north: not told which"
+
+
+def test_an_outdoor_sign_on_let_s_go_s_own_sign_cell_is_shut_with_floor_to_read_it_from():
+    """Let's Go draws a board and marks its talk point; FireRed shuts the sign's cell, so ours is shut too."""
+    width = 9
+    cells = [0] * width * 3
+    for x in range(width):
+        cells[width + x] = 1 << 10
+    signs = [{"at": [x, 1]} for x in range(8)]
+    signs[3]["facing"] = "north"
+    there = dict(place(signs=signs), indoor=False, tiles=["........."] * 3, cells=cells, behaviors=[0] * width * 3)
+    at = {0: (1, 1), 1: (4, 1), 2: (6, 1), 3: (8, 1), 4: (10, 1), 5: (12, 1), 6: (14, 1), 7: (16, 5)}
+    laid = {"sign:%d,1" % x: c for x, c in at.items()}
+    walked = {(x, z) for x in range(20) for z in (1, 2)}
+    walked -= {(8, 2), (9, 1)}                            # 3 reads from the south only; 
+    walked |= {(16, 4), (16, 5), (16, 6)}                 # 7 stands in a passage one wide
+    talk = set(at.values())
+    talk.discard(at[2])                                   # nothing of Let's Go's stands there
+    got = anchors.posts_shut(there, laid, walked, talk, {at[4]})
+    assert got == [at[0], at[1], at[5], at[6]], "no talk point; a door or gate; a cell that would cut a passage"

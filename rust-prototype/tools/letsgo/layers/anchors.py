@@ -321,6 +321,8 @@ def along(events_, cells, spot_of, here, there):
     order (nobody stands on a new cell), each with its spot. `here`, `there`: the steps from the entrance to each walked cell, FireRed's and the
     zone's."""
     stood = [e for e in events_ if e["kind"] == "trainer" and e["id"] in cells]
+    # those on Let's Go's spots whom in_line has in order: the walk's order does not undo it (Route 19, two more swimmers beside them)
+    ordered = [r for r in runs([e for e in stood if e["id"] in spot_of]) if not disordered(r, cells)]
     for run in runs(stood):
         if not disordered(run, cells):
             continue
@@ -331,6 +333,9 @@ def along(events_, cells, spot_of, here, there):
         order = sorted(run, key=lambda e: (theirs[e["id"]], e["at"][1], e["at"][0]))
         places = sorted(((ours[e["id"]], cells[e["id"]][1], cells[e["id"]][0], e["id"]) for e in run))
         dealt = [(cells[i], spot_of.get(i)) for *_, i in places]
+        new = dict(cells, **{e["id"]: cell for e, (cell, _) in zip(order, dealt)})
+        if any(disordered(r, new) for r in ordered):
+            continue
         for e, (cell, spot) in zip(order, dealt):
             cells[e["id"]] = cell
             if spot:
@@ -1222,11 +1227,12 @@ def _own_places(row, cells, out):
             return
 
 
-def statues(place, cells, spot_of, spots, furniture=()):
+def statues(place, cells, spot_of, spots, furniture=(), shut=None):
     """A statue one presses (FireRed's `EventScript_Statue`, the Mansion's switch; `EventScript_GymStatue`) is read where the zone draws its
-    statue: the cell before it, whatever Let's Go's sign spot the order gave it (2F's switch was read 24 cells from its statue). The zone draws
+    statue: on the statue's own cell, its front one, which is shut (FireRed reads it so; read on the floor before the statue, the player
+    walked through it and, standing under it, pressed nothing), whatever Let's Go's sign spot the order gave it (2F's switch was read 24 cells from its statue). The zone draws
     one as an object's spot or as a piece of the room (`furniture`: each block of its cells a statue); a sign already on a piece's cell stays.
-    What held the cell takes the old one. Nearest pairing; nothing where the zone draws fewer statues than FireRed has. Moves `cells`;
+    `shut` (a list) gets the signs' cells, which the layer shuts. What held the cell takes the old one. Nearest pairing; nothing where the zone draws fewer statues than FireRed has. Moves `cells`;
     -> the events moved."""
     ids = sorted({"sign:%d,%d" % tuple(s["at"]) for s in place.get("signs", []) if str(s.get("script", "")).endswith(("EventScript_Statue", "EventScript_GymStatue"))} & set(cells))
     drawn = [({tuple(s["cell"])}, False) for s in spots if s.get("kind") == "object" and "statue" in str(s.get("model"))]
@@ -1247,13 +1253,15 @@ def statues(place, cells, spot_of, spots, furniture=()):
     def best(ident, statue):
         block, piece = statue
         was = tuple(cells[ident])
-        front = [(x, max(z for a, z in block if a == x) + 1) for x in {x for x, _ in block}]
-        to = was if was in front or piece and was in block else min(front, key=lambda c: (abs(c[0] - was[0]) + abs(c[1] - was[1]), c))
+        front = [(x, max(z for a, z in block if a == x)) for x in {x for x, _ in block}]
+        to = was if piece and was in block else min(front, key=lambda c: (abs(c[0] - was[0]) + abs(c[1] - was[1]), c))
         return abs(to[0] - was[0]) + abs(to[1] - was[1]), to
 
     pick = min(itertools.permutations(drawn, len(ids)), key=lambda pick: sum(best(i, d)[0] for i, d in zip(ids, pick)))
     out = []
     for ident, to in [(i, best(i, d)[1]) for i, d in zip(ids, pick)]:
+        if shut is not None:
+            shut.append(to)
         was = tuple(cells[ident])
         if to == was:
             continue
@@ -1263,6 +1271,53 @@ def statues(place, cells, spot_of, spots, furniture=()):
         cells[ident] = to
         spot_of.pop(ident, None)
         out.append(ident)
+    return out
+
+
+def on_pieces(place, cells, walked, walled, kept=()):
+    """In a room, a sign FireRed puts on a shut cell lies on the cell of the thing it belongs to: one laid on the floor goes onto the shut
+    cell beside it (`walled`: the made shut cells), the one north, else the only one there is. Out of doors (the post is the cell's own),
+    read only from the side, across a counter, a hand row's (`kept`) and a piece something else holds: as they are. Moves `cells`;
+    -> the events moved."""
+    width = len(place["tiles"][0]) if place.get("tiles") else 0
+    out = []
+    for s in place.get("signs", []):
+        ident, (x, y) = "sign:%d,%d" % tuple(s["at"]), s["at"]
+        here, i = cells.get(ident), y * width + x
+        if here is None or ident in kept or not width or not place.get("indoor") or s.get("facing", "north") != "north":
+            continue
+        if not (place["cells"][i] >> 10) & 3 or place["behaviors"][i] == COUNTER:
+            continue
+        taken = {tuple(c) for c in cells.values()}
+        beside = [c for c in ((here[0] + dx, here[1] + dz) for dx, dz in ((0, -1), (0, 1), (-1, 0), (1, 0))) if c in walled and c not in taken]
+        if tuple(here) in walked and beside and ((here[0], here[1] - 1) == beside[0] or len(beside) == 1 and "facing" not in s):
+            cells[ident] = beside[0]
+            out.append(ident)
+    return out
+
+
+def posts_shut(place, cells, walked, talk, held=()):
+    """Out of doors Let's Go draws a sign's board and marks the cell it is read at (`talk`): where FireRed shuts the sign's own cell, ours
+    stays on it and is shut too, read from the cell before it. A door's or a gate's cell (`held`), a cell with no floor to read it from
+    and one whose loss would part the floor round it are left walked. -> the cells to shut, in the signs' order."""
+    width = len(place["tiles"][0]) if place.get("tiles") else 0
+    out, floor = [], set(walked)
+    for s in place.get("signs", []):
+        here, (x, y) = cells.get("sign:%d,%d" % tuple(s["at"])), s["at"]
+        if here is None or not width or place.get("indoor"):
+            continue
+        here, i = tuple(here), y * width + x
+        if not (place["cells"][i] >> 10) & 3 or place["behaviors"][i] == COUNTER or here not in talk or here in held or here not in floor:
+            continue
+        near = [c for c in ((here[0] + dx, here[1] + dz) for dx, dz in ((0, -1), (0, 1), (-1, 0), (1, 0))) if c in floor]
+        front = (here[0], here[1] + 1)
+        if not near or s.get("facing") == "north" and front not in near:
+            continue
+        rest = floor - {here}
+        reached = distances(rest, near[0])
+        if all(c in reached for c in near):
+            out.append(here)
+            floor = rest
     return out
 
 

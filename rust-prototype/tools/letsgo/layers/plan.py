@@ -56,6 +56,7 @@ class Place(NamedTuple):
     off: dict = {}  # keepers drawn off their cell's middle, where Let's Go's own stands: {event: [dx, dz]}
     things: list = []  # events of what lies or is in the way (balls, trees, rocks): no crown moves them (crowns.py)
     hand: list = []  # events a final rows file placed: no later step moves them
+    parts: list = []  # parts of the room's own model a zone's rows move for the maker: [{"part": [names], "by": [dx, dz]}]
 
 
 class Plan(NamedTuple):
@@ -300,7 +301,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
     blank = {(x, z) for z, row in enumerate(data[zone_id]["cells"]) for x, c in enumerate(row) if c == " " and (part is None or inside((x, z)))}
     pushed = []  # walls of the zone that are walked here: a boulder's push way (D-1546)
     goals, set_on, unsolved, holes = boulders.lay(place, zone["walked"], made.cells, laid.named, field, walls, pushed, blank,
-                                                  functools.partial(joins_levels, data[zone_id]))
+                                                  functools.partial(joins_levels, data[zone_id]),
+                                                  {tuple(c) for c in data[zone_id].get("plates", ())})
     zone["walked"] |= set(pushed)
     opened += pushed
     for ident, cell in set_on.items():
@@ -363,7 +365,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     posts = walks.posted(field, "%s_OnTransition" % place.get("source")) if field else {}
     for ident in anchors.aside(place, made.cells, posts, laid.named, zone["walked"], held):
         made.spot_of.pop(ident, None)
-    gated = gates.started(gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field), watched=checks.watched(place, made.cells), said={**key_doors, **{tuple(r["door"]): r for r in file["rows"] if "door" in r}}), laid.named, walked)
+    gated = gates.started(gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field), watched=checks.watched(place, made.cells), kept=[(tuple(map(int, k.split(':')[1].split(','))), tuple(v)) for k, v in made.cells.items() if k.startswith('warp:')], said={**key_doors, **{tuple(r["door"]): r for r in file["rows"] if "door" in r}}), laid.named, walked)
     # a shut gate is a wall to a trainer too: FireRed's own door may lie further from him than the zone's does
     shut = [c for g in gated if g.get("shut") for c in g["cells"]]
     for ident in anchors.seeing(place, made.cells, zone["walked"], data[zone_id]["cells"], tuple(zone_from), held + shut, triggers, under=anchors.furnished(data[zone_id].get("furniture", ()))):
@@ -377,8 +379,18 @@ def _lay(key, place, table, zone_id, data, firered, field):
         made.spot_of.pop(ident, None)
     for ident in anchors.off_rocks(made.cells, zone.get("water", set()), data[zone_id].get("rocks", ()), held):  # a swimmer clear of the model's rocks
         made.spot_of.pop(ident, None)
-    anchors.statues(place, made.cells, made.spot_of, data[zone_id]["spots"], data[zone_id].get("furniture", ()))
+    anchors.statues(place, made.cells, made.spot_of, data[zone_id]["spots"], data[zone_id].get("furniture", ()), shut=(statues := []))
+    for cell in sorted(set(statues) - {c for c, _ in blocked}):  # one presses a statue from before it and never stands in it
+        blocked.append((cell, "let's go's own"))
+        zone["walked"] -= {cell}
     anchors.computers(place, made.cells, made.spot_of, data[zone_id].get("furniture", ()))
+    walled = {(x, z) for z, row in enumerate(data[zone_id]["cells"]) for x, c in enumerate(row) if c == "#"} - zone["walked"] | {c for c, _ in blocked}
+    for ident in anchors.on_pieces(place, made.cells, zone["walked"], walled, {r.get("event") for r in file["rows"]}):
+        made.spot_of.pop(ident, None)
+    for cell in anchors.posts_shut(place, made.cells, zone["walked"], {tuple(s["cell"]) for s in data[zone_id]["spots"] if s["kind"] == "a"},
+                                   {tuple(c) for g in gated for c in g["cells"]} | {tuple(v) for k, v in made.cells.items() if k.startswith("warp:")}):
+        blocked.append((cell, "let's go's own"))      # its board is drawn: the maker stands none over it
+        zone["walked"] -= {cell}
     hand_placed = final_rows(file, made.cells, made.spot_of)
     things = ["npc:%d" % n["local_id"] for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith(anchors.THINGS + anchors.OBSTACLES)]
     lines.near_its_person(triggers, place, made, zone["walked"])
@@ -536,7 +548,8 @@ def run(folder, firered, rows=alias.ROWS, field=None, only=None):
                 # a way round that no event of FireRed's names: a barrier a row stands in it until FireRed's flag
                 barriers = [{"cells": r["gate"], "model": None, "make": "barrier", "opens": r["opens"], "shut": True}
                             for r in table.files[zone_id]["rows"] if "gate" in r]
-                places[key] = got._replace(ledges=asked[zone_id], gates=list(got.gates) + barriers)
+                places[key] = got._replace(ledges=asked[zone_id], gates=list(got.gates) + barriers,
+                                           parts=[{"part": r["part"], "by": r["by"]} for r in table.files[zone_id]["rows"] if "part" in r])
             else:
                 (not_made if got[0] == "not made" else no_way).append(got[1])
     for _, one, two, cells in doors.agree([(key.split("@")[0], p.anchored.cells, p.doors_made) for key, p in places.items()], firered):
@@ -557,6 +570,8 @@ def write(got, folder):
                 "stands": [list(c) for c in p.stands], "trees": [list(c) for c in p.anchored.trees], "faces": p.faces, "doors_made": [dict(d, cell=list(d["cell"])) for d in p.doors_made], "pc": p.pc}
         if p.opened:
             made["open"] = p.opened
+        if p.parts:
+            made["moved"] = p.parts
         if p.acts:
             made["acts"] = p.acts
         if p.gates:
