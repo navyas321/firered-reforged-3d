@@ -47,7 +47,8 @@ import moved  # noqa: E402
 import made_land  # noqa: E402
 import made_water  # noqa: E402
 import made_ground  # noqa: E402
-import made_rooms  # noqa: E402
+import made_rooms
+import made_tiled  # noqa: E402
 import par  # noqa: E402
 import skirt  # noqa: E402
 import make_materials  # noqa: E402
@@ -2716,32 +2717,42 @@ def south_face(cells, x, z, stood=()):
     return z
 
 
-def furnished(zone, pieces, log, solid=None):
+def furniture_rows(zone):
+    """The furniture rows of `zone`: dress.json `furnished`'s, and those its tiles name (made_tiled.py, `tiled_rows`)."""
+    with open(DRESS, encoding='utf-8') as f:
+        furnishing = json.load(f).get('furnished', {})
+    rows = furnishing.get(zone.get('zone'), [])
+    rows = furnishing[rows] if isinstance(rows, str) else rows      # a room FireRed draws on another's layout (the harbours, the lifts)
+    return list(rows) + list(zone.get('tiled_rows', ()))
+
+
+def furnished(zone, pieces, log, solid=None, held=()):
     """(pieces, files, shut cells they stand in) for an added room FireRed furnishes and Let's Go has no copy of (dress.json `furnished`): Let's Go's own things
     of the nearest rooms on FireRed's plan (R15). A row: `cells` [x, z, w, d], the FireRed cells the thing stands on (made no wider or deeper
     than they are); `takes`, the shut cells that are floored under it in place of a wall block (else `cells`); `wall`: a flat thing on the
     wall face along the north edge of `cells`. A row with `rule` in place of `from` and `part` is a kind Let's Go has no part of, made by rule
     (made_gates.parts): `length` cells of it, else one; the rug is stretched over its cells."""
-    with open(DRESS, encoding='utf-8') as f:
-        furnishing = json.load(f).get('furnished', {})
-    rows = furnishing.get(zone.get('zone'), [])
-    rows = furnishing[rows] if isinstance(rows, str) else rows      # a room FireRed draws on another's layout (the harbours, the lifts)
+    rows = furniture_rows(zone)
     out, files, taken = [], set(), set()
     cells = zone.get('cells', [])
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
     for row in rows:
         x, z, w, d = row['cells']
         turn = row.get('turn', 0)
-        if not (row.get('rule') or row.get('wall') or row.get('sunk')):      # FireRed lets its furniture's front be walked: it stands behind that
+        if any((cx, cz) in held for cx in range(x, x + w) for cz in range(z, z + max(d, 1))):      # one maker for one thing
+            continue
+        if not (row.get('rule') or row.get('wall') or row.get('sunk') or row.get('on')):      # FireRed lets its furniture's front be walked: it stands behind that
             back = d
             while back > 1 and all(cells[z + back - 1][cx] == '.' for cx in range(x, x + w)):
                 back -= 1
             if all(cells[cz][cx] == '#' for cz in range(z, z + back) for cx in range(x, x + w)):      # a stair or a seat walked through stays
                 d = back
+        if 'rule' in row and 'of' not in row and row['rule'] not in FLAT and str(zone.get('zone')).startswith('trainer_tower'):
+            row = dict(row, of=['t002pc01', 'counter02_com_pc'])      # never our flat colour in the Tower (its lift's panel and rail)
         if 'rule' in row:
             kind = row['rule']
             length = row.get('length', (d if turn in (90, 270) else w) if kind in made_gates.LONG else 1)
-            made = pieces.worn_rule(kind, *row['of']) if 'of' in row else pieces.by_rule(kind, length)
+            made = pieces.worn_rule(kind, *row['of'], length=length) if 'of' in row else pieces.by_rule(kind, length)
         else:
             made = pieces.part(row['from'], row['part'])
         if not made:
@@ -2754,7 +2765,10 @@ def furnished(zone, pieces, log, solid=None):
         else:
             sx, sz = (min(1, round(have / size, 4)) if size else 1 for have, size in zip(room, pieces.size[uri]))
         face = south_face(cells, x, z, furnished_cells(zone)) if row.get('wall') and zone.get('kind') == 'room' else z
-        at = [x + w / 2, height(x, z), face + 0.06 if row.get('wall') else z + d / 2]
+        foot = height(x, z)
+        if row.get('on') == 'counter':      # its foot on the counter's top, never hung over it or sunk in it
+            foot = round(foot + made_rooms.COUNTER - pieces.low.get(uri, 0), 4)
+        at = [x + w / 2, foot, face + 0.06 if row.get('wall') else z + d / 2]
         out.append(dict(model=uri, at=at, turn=turn, scale=[sx, 1, sz]))
         files |= {uri, *used}
         if solid is not None and not (row.get('wall') or row.get('sunk') or row.get('rule') in FLAT):      # what a walker would pass through
@@ -2763,7 +2777,7 @@ def furnished(zone, pieces, log, solid=None):
             else:
                 long_, deep = pieces.size[uri][0] * sx, pieces.size[uri][1] * sz
                 solid[len(out) - 1] = (deep, long_) if turn in (90, 270) else (long_, deep)
-        if row.get('wall') or row.get('sunk'):      # a stair down takes no floor (stairwells())
+        if row.get('wall') or row.get('sunk') or row.get('on'):      # a stair down takes no floor (stairwells()); a counter stays one
             continue
         x, z, w, d = row.get('takes', row['cells'])
         for cz in range(z, z + d):
@@ -2772,6 +2786,7 @@ def furnished(zone, pieces, log, solid=None):
 
 
 FLAT = ('rug', 'floor_arrow', 'floor_switch')      # made by rule, and walked over
+WELL = 1.2      # cells: how deep the stair that goes down stands (its well is closed from there)
 
 
 def seated(zone, room, solid, world, name, log):
@@ -3045,21 +3060,15 @@ def top_rocks(zone, kind, pieces, tops, taken):
 def stairwells(zone):
     """The cells under a stair that goes down (dress.json `furnished` rows with `sunk`): dressed() lays no floor and stands no wall there, so
     the steps below the floor are seen."""
-    with open(DRESS, encoding='utf-8') as f:
-        furnishing = json.load(f).get('furnished', {})
-    rows = furnishing.get(zone.get('zone'), [])
-    rows = furnishing[rows] if isinstance(rows, str) else rows
+    rows = furniture_rows(zone)
     return {(cx, cz) for row in rows if row.get('sunk') for x, z, w, d in [row['cells']] for cx in range(x, x + w) for cz in range(z, z + d)}
 
 
 def furniture_cells(zone):
     """The shut cells furniture stands in (dress.json `furnished`: what hangs on a wall and a stair down take none), which are floor."""
-    with open(DRESS, encoding='utf-8') as f:
-        furnishing = json.load(f).get('furnished', {})
-    rows = furnishing.get(zone.get('zone'), [])
-    rows = furnishing[rows] if isinstance(rows, str) else rows
+    rows = furniture_rows(zone)
     cells = zone.get('cells', [])
-    return {(cx, cz) for row in rows if not (row.get('wall') or row.get('sunk')) for x, z, w, d in [row.get('takes', row['cells'])]
+    return {(cx, cz) for row in rows if not (row.get('wall') or row.get('sunk') or row.get('on')) for x, z, w, d in [row.get('takes', row['cells'])]
             for cz in range(z, z + d) for cx in range(x, x + w) if 0 <= cz < len(cells) and 0 <= cx < len(cells[cz]) and cells[cz][cx] == '#'}
 
 
@@ -3989,7 +3998,17 @@ def stood_of(world, zone):
     return {tuple(v) for each in [layer] + layer.get('also', []) for k, v in each.get('cells', {}).items() if k.startswith('npc:')}
 
 
-def room_walls(world, zone, dress, cells, stood=(), counters=()):
+def tiles_of(world, name):
+    """(the tile numbers of the place's cells, {form: the same of its other layouts}) as layers/<name>.json holds them; empty where none."""
+    path = os.path.join(world, 'layers', name + '.json')
+    if not os.path.isfile(path):
+        return (), {}
+    with open(path, encoding='utf-8') as f:
+        layer = json.load(f)
+    return layer.get('tiles', ()), layer.get('tiles_forms', {})
+
+
+def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells=()):
     """(the pieces of a room's walls by rule (made_rooms.py), their files, the shut cells they draw) or ([], set(), set()). A room's every
     shut cell is drawn by the one rule; elsewhere the outline of `cells` alone. `counters`: the cells of FireRed's counter behaviour."""
     worn_, height = dress.get('room_wall'), dress.get('edges', {}).get('r', {}).get('tall') or made_rooms.TALL
@@ -4001,8 +4020,11 @@ def room_walls(world, zone, dress, cells, stood=(), counters=()):
     with open(DRESS, encoding='utf-8') as f:
         pitch = json.load(f)['room_pitch']
     quads = {}
-    for quad in made_rooms.walls(rows, height, pitch, repeat, stood, shown=stood_of(world, zone.get('zone')), counters=counters,
-                                 patch=counter_patch(dress.get('room_counter'))):
+    sky, cap = bool(zone.get('sky')), counter_patch(dress.get('room_cap'))
+    stands = {(x, z) for x, z, _, _ in posts}
+    drawn = made_rooms.walls(rows, height, pitch, repeat, set(stood) | stands, shown=stood_of(world, zone.get('zone')), counters=counters,
+                             patch=counter_patch(dress.get('room_counter')), cap_patch=cap, sky=sky, beside=zone.get('tileset') not in made_tiled.SETS)
+    for quad in drawn + made_rooms.posts(posts, repeat, cap) + made_rooms.wells(wells, WELL):
         quads.setdefault(quad[1], []).append(quad)
     out, files = [], set()
 
@@ -4027,7 +4049,8 @@ def room_walls(world, zone, dress, cells, stood=(), counters=()):
                             ('black', black, 'bm_combg_made')):
         if quads.get(kind):
             piece(quads[kind], worn, own)
-    piece(made_rooms.lid(rows, height, skirt.BORDER_REACH, skirt.BORDER_REACH_SOUTH, pitch, stood, stood_of(world, zone.get('zone'))), black, 'bm_combg_made')
+    if not sky:      # a roof is open
+        piece(made_rooms.lid(rows, height, skirt.BORDER_REACH, skirt.BORDER_REACH_SOUTH, pitch, stood, stood_of(world, zone.get('zone'))), black, 'bm_combg_made')
     return out, files, found
 
 
@@ -4253,6 +4276,19 @@ def made_gate(gate, zone, model, materials, pictures, world, fences=()):
         floor = zone['heights'][run[0][1]][run[0][0]] / 100 if 'heights' in zone else 0.0
         out.append(dict(model=uri, at=[x, floor, z], turn=turn, scale=[1, 1, 1], gate=[list(c) for c in run]))
         files |= {uri, *worn(data)}
+    return out, files
+
+
+def worn_gate(gate, zone, pieces):
+    """made_gate()'s barrier in the counter's material of the Center, for a made room whose things are read from its tiles."""
+    out, files = [], set()
+    for (x, z), turn, length, run in lengths(gate.get('cells', []), slanted=True):
+        made = pieces.worn_rule('barrier', 't002pc01', 'counter02_com_pc', length=length)
+        if not made:
+            continue
+        floor = zone['heights'][run[0][1]][run[0][0]] / 100 if 'heights' in zone else 0.0
+        out.append(dict(model=made[0], at=[x, floor, z], turn=turn, scale=[1, 1, 1], gate=[list(c) for c in run]))
+        files |= {made[0], *made[1]}
     return out, files
 
 
@@ -4560,6 +4596,9 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         (x, z), what = row['cell'], row['what']
         if what == QUIZ_DESK_ROW:
             continue
+        # FireRed's rock or boulder that the unseen pass stands up is rock, never the town's hedge (BUG-5e1a7bbb)
+        if what == 'wall' and outdoor and zone.get('walls') and zone['walls'][z][x] in 'rw':
+            what = 'rock'
         if what in ('wall', 'rock') and cave_lone:
             lone = cave_lone
             made = (pieces.boulder(lone['from'], x + z, *([lone['skin']] if 'skin' in lone else [])) if lone.get('boulder')
@@ -4657,11 +4696,8 @@ def made_blocked(rows, zone, pieces, log, hops=None):
 
 
 def furnished_cells(zone):
-    """The cells the zone's own furniture rows (dress.json `furnished`, not those made by rule) stand on."""
-    with open(DRESS, encoding='utf-8') as f:
-        furnishing = json.load(f).get('furnished', {})
-    rows = furnishing.get(zone.get('zone'), [])
-    rows = furnishing[rows] if isinstance(rows, str) else rows
+    """The cells the zone's own furniture rows (furniture_rows(), not those made by rule) stand on."""
+    rows = furniture_rows(zone)
     return {(cx, cz) for row in rows if 'rule' not in row for x, z, w, d in [row['cells']] for cx in range(x, x + w) for cz in range(z, z + d)}
 
 
@@ -4956,6 +4992,11 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
             continue
         if what == 'gate':
             if cell.get('model'):      # it is the zone's own object spot: place() names its cells on that spot's piece
+                continue
+            if not model and zone.get('tileset') in made_tiled.SETS and cell.get('make') == 'barrier':      # never our flat colour in a made room
+                made_, used_ = worn_gate(cell, zone, pieces)
+                out += made_
+                files.update(used_)
                 continue
             made_, used_ = (made_gate(cell, zone, model, materials, pictures, world) if cell.get('make') in made_gates.KINDS
                             else gate_pieces(cell, zone, pieces, log))
@@ -5506,7 +5547,15 @@ class Maker:
                     housed = set(taken)
                     stall, stall_files, stocked = goods(zone, pieces, log)
                     solid_rows = {}
-                    room, room_files, filled = furnished(zone, pieces, log, solid_rows)
+                    tiles, tiles_of_form = tiles_of(world, name)
+                    tiled = made_tiled.of_tiles(tiles, zone.get('tileset'))
+                    if tiles and zone.get('tiled_rows') != tiled['rows']:      # in the zone's file: a later stage reads the same rows
+                        zones[name] = zone = dict(zone, tiled_rows=tiled['rows'])
+                        write(os.path.join(world, 'zones', name + '.json'), json.dumps(zone).encode())
+                    by_layers = {tuple(a['cell']) for what, a in asked[name] if what == 'act' and a['behavior'] != COUNTER_BEHAVIOUR}
+                    by_layers |= {tuple(c) for what, c in asked[name] if what == 'pc'}
+                    by_layers |= {(c[0] + k, c[1]) for what, c in asked[name] if what == 'healer' for k in (0, 1)}
+                    room, room_files, filled = furnished(zone, pieces, log, solid_rows, by_layers)
                     if solid_rows and zone.get('kind') == 'room':
                         room, rows, moved_to = seated(zone, room, solid_rows, world, name, log)
                         filled = filled | moved_to
@@ -5526,10 +5575,12 @@ class Maker:
                     busy = busy_of(world, name)
                     dry_falls = bool(made_water.falls_of(zone)) and not water_at_hand(romfs, work, zone, lakes)
                     walled_in = lift_dress(romfs, world, work, name, zones, dress)
-                    def whole(cells):      # the place's pieces over one layout of its cells: the dress's, on the made ground or between the made walls
+                    def whole(cells, tiles):      # the place's pieces over one layout of its cells: the dress's, on the made ground or between the made walls
                         wet = harbour_feet(zone) - {(x, z) for x, z, _ in zone.get('hall_deck', ())}      # (the hall itself is a deck)
                         cells = made_water.under_rocks(dict(zone, cells=cells))['cells'] if sea or zone.get('pools') else cells      # a whole rock: no side under it
-                        laid = dict(zone, cells=flooded(floored(cells, filled), wet))
+                        here = made_tiled.of_tiles(tiles, zone.get('tileset'))      # this layout's own posts and counters
+                        stands = {(x, z) for x, z, _, _ in here['posts']}
+                        laid = dict(zone, cells=flooded(floored(cells, filled | stands), wet))
                         if zone.get('hall_over') and 'walls' in laid:      # no side or rock of FireRed's shut cells under the hall
                             over = {tuple(c) for c in zone['hall_over']}
                             laid['walls'] = [''.join(' ' if (x, z) in over else c for x, c in enumerate(row)) for z, row in enumerate(laid['walls'])]
@@ -5542,16 +5593,17 @@ class Maker:
                             laid = dict(laid, dry_falls=True)
                         base, theirs = ground_of_place(world, laid, dress, under=housed - wet)
                         walls_, their_walls, walled = room_walls(world, laid, walled_in, laid['cells'], set(taken),
-                                                             {tuple(a['cell']) for what, a in asked[name] if what == 'act' and a['behavior'] == COUNTER_BEHAVIOUR})
+                                                             {tuple(a['cell']) for what, a in asked[name] if what == 'act' and a['behavior'] == COUNTER_BEHAVIOUR} | here['counters'],
+                                                             here['posts'], stairwells(zone))
                         return base + walls_ + dressed(laid, dress, set(taken) | walled, busy, ground=not base, under=housed), theirs | their_walls
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
-                        of_form, theirs = whole(other['cells'])
+                        of_form, theirs = whole(other['cells'], tiles_of_form.get(form, ()))
                         files |= theirs
                         of_form = of_form + placed_
                         solid = solid_of(world, dict(zone, cells=other['cells']), None, of_form)
                         write(os.path.join(world, 'models', '%s@%s.json' % (name, form)), json.dumps(dict(pieces=of_form, **({'solid': solid} if solid else {}))).encode())
                         files.add('models/%s@%s.json' % (name, form))
-                    of_place, theirs = whole(zone['cells'])
+                    of_place, theirs = whole(zone['cells'], tiles)
                     cell_pieces, ice_rows, cell_files = cell_things(zone, pieces)
                     placed_, used = of_place + cell_pieces + placed_, used | worn_dress | theirs | cell_files
                 water = None      # every water cell under a sheet, Let's Go's or one made in its form: the game lays none of its own
