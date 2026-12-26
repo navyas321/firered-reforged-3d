@@ -219,3 +219,10 @@ def test_the_water_step_runs_to_its_end_over_a_fall_and_twice_gives_the_same_pie
         j, _ = read((tmp_path / first[0]).read_bytes())
         assert 'sea_com2' + made_water.FALL_SHEET in {m['name'] for m in j['materials']}
 
+
+def test_a_pond_of_a_few_cells_is_solid_up_to_its_bank():
+    """Every corner of a small pond touches land, so all of it faded to the grass under it (BUG-5e1a7bba)."""
+    zone = dict(cells=['....', '.~~.', '.~~.', '....'], heights=[[0] * 4 for _ in range(4)], origin=[0, 0])
+    sheet, _ = made_water.shapes(zone, {(1, 1), (2, 1), (1, 2), (2, 2)}, lies={c: 0.1 for c in ((1, 1), (2, 1), (1, 2), (2, 2))})
+    assert {a for _, _, a in sheet} == {made_water.ALPHA}
+

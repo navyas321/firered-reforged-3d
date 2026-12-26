@@ -14,6 +14,7 @@ ALPHA, RIM_ALPHA, BAND_ALPHA = 229, 127, 153
 # r020d0105_1 `sea_com2`), where the still sea's three cross each other on a diagonal and ran up the slope.
 FALL_SHEET = '_fall'
 FALL_RATE = [0, -0.25, 0, -0.125, 0, -0.225]
+POND = 6      # cells: a body of water no larger keeps its full colour up to the bank
 PICTURE_CELLS = 6.0
 BAND_ROWS = ((0.20, 0.15), (0.03, 0.54), (0.0, 0.85))      # (how far into the water, the picture's v)
 BAND_LIFT, BAND_UP, BAND_U = 0.02, 0.19, 0.7
@@ -107,6 +108,10 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None):
     height = lambda x, z: heights[z][x] / 100 if heights else 0.0
     sheet, band, lies = [], [], lies or levels(zone)
     falls = {c: v for c, v in falls_of(zone).items() if c in cells}
+    import made_ground      # (here: it imports this file)
+    # a pond of a few cells is all rim: faded there it was a pane with the grass showing through (BUG-5e1a7bba)
+    wet = set(cells) | {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == '~'}
+    pond = {c for patch in made_ground.components(wet) if len(patch) <= POND for c in patch}
 
     def slope(x, z):      # the water's height at the north and south edge of a fall's cell, from the head's to the foot's
         z0 = z1 = z
@@ -139,7 +144,7 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None):
             y = falling[cz - z] if falling else level
             down = math.hypot(pz - from_, high - y) if falling else None
             uv = ((ox + px) / PICTURE_CELLS, down / PICTURE_CELLS if falling else -(oz + pz) / PICTURE_CELLS)
-            return ((px, y, pz), uv, RIM_ALPHA if rim and not falling else ALPHA)      # a fall has no band over its rim
+            return ((px, y, pz), uv, RIM_ALPHA if rim and not falling and (x, z) not in pond else ALPHA)      # a fall has no band over its rim
         a, b, c, d = corner(x, z), corner(x, z + 1), corner(x + 1, z + 1), corner(x + 1, z)
         (sheet if fall is None or not falling else fall).extend([a, b, c, a, c, d])
         for dx, dz in shores:
