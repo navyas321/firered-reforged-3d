@@ -761,15 +761,21 @@ const RECALL_ABSORB_SECS: f32 = 0.3;
 /// A send-out is the trainer's throw: the ball leaves the hand at the Throw clip's release time (`Player::release`),
 /// flies this long to the Pokemon's spot, and opens there (OPEN_SECS); the Pokemon stands when it has opened.
 const FLIGHT_SECS: f32 = 0.45;
-/// How long the follower takes to walk into its place at a battle's start, and how far behind its place it begins, metres.
+/// How long the follower takes to walk into its place at a battle's start, and how far behind its place a foe's begins, metres.
+/// The player's begins beside RED, this far to his side of the foe's: where it stood with him on the field.
 const WALK_IN_SECS: f32 = 0.9;
 const WALK_IN_M: f32 = 1.8;
 const WALK_IN_ASIDE: f32 = 0.7;
-/// Where a Pokemon walking in still is from its spot, `k` (0 to 1) of the way through.
-fn walk_in_off(side: usize, k: f32) -> Vec3 {
-    // From behind its own side's spot and a step to the far side of its trainer, who stands left of the player's and right of the foe's.
-    let back = if side == 0 { 1. } else { -1. };
-    Vec3::new(WALK_IN_ASIDE, 0., WALK_IN_M) * (back * (1. - k))
+/// Where a Pokemon walking in (battler `b`) still is from its spot, `k` (0 to 1) of the way through.
+fn walk_in_off(double: bool, side: usize, b: usize, k: f32) -> Vec3 {
+    let from = if side == 0 {
+        let layout = super::battle_stage::Layout { double, ..Default::default() };
+        layout.person(0) + Vec3::X * WALK_IN_ASIDE - layout.battler(b)
+    } else {
+        // (a foe's: from behind its own spot and a step to the far side of its trainer, who stands right of it)
+        Vec3::new(-WALK_IN_ASIDE, 0., -WALK_IN_M)
+    };
+    from * (1. - k)
 }
 
 /// Which clip of the ball the stage plays, and (in `Player::ball_clip`) how far into it.
@@ -1727,6 +1733,17 @@ impl Player {
     }
     /// The battlers that come out together with a line: a double's pair of the side (FireRed sends both flanks out at once,
     /// Task_StartSendOutAnim, battle_controller_opponent.c 1653-1671, and the player's the same), else the one.
+    /// A following lead stands beside RED from the opening's first frame, where the field had it, and walks from there: held in
+    /// its ball until the walk, it appeared at full size in an empty spot in the middle of the view (BUG-5e1a7b90).
+    fn await_walk_in(&mut self) {
+        if !self.queue.iter().any(|b| matches!(b, Beat::WalkIn(0))) {
+            return;
+        }
+        for &b in self.out_with(0) {
+            self.inside[b] = 0.;
+            self.enter[b] = walk_in_off(self.double, 0, b, 0.);
+        }
+    }
     fn out_with(&self, side: usize) -> &'static [usize] {
         match (self.double, side) {
             (true, 0) => &[0, 2],
@@ -2747,7 +2764,7 @@ impl Player {
                 let k = (self.t / WALK_IN_SECS).min(1.);
                 for b in self.out_with(*side).to_vec() {
                     self.inside[b] = 0.;
-                    self.enter[b] = walk_in_off(*side, k);
+                    self.enter[b] = walk_in_off(self.double, *side, b, k);
                     self.walking[b] = k < 1.;
                 }
                 if *side == 0 && self.staged {
@@ -3339,6 +3356,7 @@ pub(super) fn run(
         // Their Pokemon come out of their balls in the opening's lines; a wild one is on the stage from the start.
         let foes_in = if trainer { 1. } else { 0. };
         d.player.inside = [1., foes_in, 1., foes_in];
+        d.player.await_walk_in();
         // The Safari Zone game has no Pokemon of the player's on the stage.
         if screen.battle.safari.is_some() {
             d.player.gone[0] = true;
@@ -5846,18 +5864,51 @@ fainted!".into(), id: None },
                 let (spot, foe) = (layout.battler(b), layout.battler(1 - side));
                 let mut last = f32::MAX;
                 for step in 0..=60 {
-                    let at = spot + walk_in_off(side, step as f32 / 60.);
+                    let at = spot + walk_in_off(double, side, b, step as f32 / 60.);
                     let far = (at - foe).xz().length();
                     assert!(far < last, "double {double}, battler {b}, step {step}: it walks away from the foe ({far:.2} after {last:.2})");
                     last = far;
                     assert!((at - red).xz().length() >= 0.6, "double {double}, battler {b}, step {step}: inside RED");
                 }
-                let start = walk_in_off(side, 0.);
-                let own = if side == 0 { Vec3::new(0.7, 0., 1.8) } else { Vec3::new(-0.7, 0., -1.8) };
-                assert!(start.distance(own) < 1e-4, "side {side} starts {start}, behind its own spot: the player's side is +z, the foe's -z");
-                assert_eq!(walk_in_off(side, 1.), Vec3::ZERO, "it ends on its spot");
+                let start = spot + walk_in_off(double, side, b, 0.);
+                // (BUG-5e1a7b90: the player's starts beside RED, where it stood with him; it started behind its own spot)
+                if side == 0 {
+                    assert!((start - red).xz().length() <= 1., "double {double}, battler {b} starts {start}, more than a cell from RED");
+                } else {
+                    assert!((start - spot).distance(Vec3::new(-0.7, 0., -1.8)) < 1e-4, "side {side} starts {start}, behind its own spot");
+                }
+                assert_eq!(walk_in_off(double, side, b, 1.), Vec3::ZERO, "it ends on its spot");
             }
         }
+    }
+
+    /// BUG-5e1a7b90: the follower was held undrawn through the opening and appeared in an empty spot when its walk began.
+    #[test]
+    fn a_following_lead_is_drawn_beside_red_from_the_first_frame() {
+        use super::super::battle_stage::Layout;
+        for double in [false, true] {
+            let layout = Layout { double, ..Layout::default() };
+            let mut p = Player { double, ..Default::default() };
+            p.begin(start_beats_entering(&opening_lines(None, "Pidgey"), "PIKACHU", &[], false, true));
+            (p.double, p.inside) = (double, [1.; 4]);
+            p.await_walk_in();
+            assert_eq!(p.inside[0], 0., "drawn");
+            let first = layout.battler(0) + p.enter[0];
+            assert!((first - layout.person(0)).xz().length() <= 1., "double {double}: first drawn at {first}, more than a cell from RED");
+            while !p.walking[0] {
+                p.step(1. / 60., p.waiting_for_button(), false);
+                assert_eq!(p.inside[0], 0., "never taken out of view ahead of its walk");
+                assert!(!p.choosing(), "it walks in ahead of the buttons");
+            }
+            let walked = layout.battler(0) + p.enter[0];
+            assert!(walked.distance(first) < 0.1, "double {double}: the walk begins where it stood, not at {walked}");
+        }
+        // One that is thrown stays in its ball.
+        let mut q = Player::default();
+        q.begin(start_beats_entering(&opening_lines(None, "Pidgey"), "PIKACHU", &[], false, false));
+        q.inside = [1.; 4];
+        q.await_walk_in();
+        assert_eq!((q.inside[0], q.enter[0]), (1., Vec3::ZERO));
     }
 
     /// The follower beside the player that fights first walks into its place: no ball is ever drawn for it, no "Go!" line is said, its
