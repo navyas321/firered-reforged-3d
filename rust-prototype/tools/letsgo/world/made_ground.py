@@ -291,7 +291,12 @@ def rock_field(zone):
             top = heights[z][x] / 100 + abs(stairs[x, z][1]) / 2
             # its middle is written in hundredths: beside the walk at its head, that walk's height is the flight's top
             head = [heights[n][x] / 100 for n in (z - 1, z + 1) if 0 <= n < len(cells) and cells[n][x] not in '#~ ' and (x, n) not in stairs]
-            return round(next((h for h in head if abs(h - top) < 0.02), top), 4), plain
+            # and wears the ground of the walk at its head: lawn beside a flight that leaves rock was green shelves across it
+            z0 = z
+            while (x, z0 - 1) in stairs:
+                z0 -= 1
+            led = z0 - 1 >= 0 and floor and cells[z0 - 1][x] not in '#~ '
+            return round(next((h for h in head if abs(h - top) < 0.02), top), 4), kinds.get(floor[z0 - 1][x], plain) if led else plain
         return round(heights[z][x] / 100, 4), plain if not floor else kinds.get(floor[z][x], plain)
 
     def water(x, z):      # the height of the water's land beside, which keeps a patch from being a lump of one height
@@ -362,6 +367,9 @@ def rocks(zone):
     if not walls or zone.get('kind') not in ('town', 'route'):
         return set()
     return {(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c == '#' and walls[z][x] == 'r'}
+
+
+LEDGE = 0.5      # cells: the rise of a walk's own bank
 
 
 def lean_of(high, low, low_role):
@@ -537,6 +545,13 @@ def runs_of(sides_, slopes, stairs=(), half=()):
         for s in members[1:] + [None]:
             if s is not None and s['start'] - run[-1]['start'] - run[-1]['length'] < EDGE:
                 run.append(s)
+                continue
+            # half a course of rock that wears the lawn is the lawn's edge: it stands as the walk's own bank beside it does, or the
+            # edge is torn where a leaning piece meets an upright one (BUG-5e1a7bc1)
+            if all(m['high_role'] == 'grass' and m['low_role'] != 'bed' and m['high'] - m['low'] <= LEDGE + EDGE for m in run):
+                for m in run:
+                    m['rock'] = False
+                run = [s]
                 continue
             cell = lambda m: (m['lo'][0] // 2, m['lo'][1] // 2)
             foot = min(land_over(m['low'], m['low_role']) for m in run)
