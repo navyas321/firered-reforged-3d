@@ -682,6 +682,21 @@ def is_ramp(one):
     return one['file'].rsplit('/', 1)[-1].startswith('fxpt_cmn_lt')
 
 
+def bd_light(tables, lit, out_dir):
+    """`light_picture` of Brilliant Diamond's two tables (`bd_particles.tables_of`), an unbound one white."""
+    from PIL import Image
+    ones = []
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    for i, one in enumerate(tables):
+        name = one['name'] if one else 'white'
+        rel = 'made/pictures/bd-lt_%d_%s.png' % (i, name)
+        (one['image'] if one else Image.new('RGBA', (256, 1), (255, 255, 255, 255))).save(os.path.join(out_dir, rel))
+        # (the second's name says whether it is a shared ramp: a bound one is added as it is)
+        ones.append({'file': rel, 'wrap': [one['wrap'] if one else 'clamp']})
+    second = dict(ones[1], file=ones[1]['file'])
+    return light_picture(ones[0], second, lit, out_dir, added_as_ramp=True)
+
+
 def shine_picture(own, strength, out_dir):
     """A mesh's own highlight picture as grey, its red times `strength`: added where the mesh's places say."""
     from PIL import Image
@@ -694,7 +709,7 @@ def shine_picture(own, strength, out_dir):
     return dict(file=rel, across=1, down=1, frames=1, linear=True)
 
 
-def light_picture(first, second, lit, out_dir):
+def light_picture(first, second, lit, out_dir, added_as_ramp=False):
     """One 256 x 1 picture of a mesh's light tables, read across by how the face stands to the light: red, how much of the first
     colour (the first table, read `lit[0]` further on); green, what is added (the second table times `lit[1]`)."""
     from PIL import Image
@@ -710,7 +725,7 @@ def light_picture(first, second, lit, out_dir):
     wrap = (first.get('wrap') or ['clamp'])[0]
     at = lambda i: 510 - i if i > 255 and wrap == 'mirror' else i - 256 if i > 255 and wrap == 'repeat' else min(i, 255)
     mix = row(first)
-    added = row(second) if second and is_ramp(second) else [0] * 256
+    added = row(second) if second and (added_as_ramp or is_ramp(second)) else [0] * 256
     out = Image.new('RGB', (256, 1))
     out.putdata([(mix[at(round(x + shift * 255))], min(round(added[x] * strength), 255), 0) for x in range(256)])
     told = '%s %s %g %g' % (first['file'], second and second['file'], shift, strength) + ('' if wrap == 'clamp' else ' ' + wrap)
@@ -1583,6 +1598,9 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
                     e = emitters[i] = dict(e)
                     name, (across, down) = e.pop('texture', None), e.pop('sheet', (1, 1))
                     linear = e.pop('linear', False)
+                    lit, tables = e.pop('lit', None), e.pop('light_tables', None)
+                    if lit and tables:
+                        e['light'] = bd_light(tables, lit, out_dir)
                     cells = {k: e.pop(k) for k in ('quarter', 'reversed', 'play', 'first', 'frames_at', 'first_random', 'fps') if k in e}
                     if name:
                         rel = 'made/pictures/bd-%s.png' % name

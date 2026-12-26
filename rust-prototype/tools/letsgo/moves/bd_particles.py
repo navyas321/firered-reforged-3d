@@ -220,6 +220,37 @@ def combiner_of(floats):
     return next((w[len('_COMBINER_'):].lower() for w in sorted(said_words(floats.get('_keywords', ()))) if w.startswith('_COMBINER_')), None)
 
 
+def light_bd(e, floats, unread, second):
+    """`_COMBINER_LIGHTPARAM01` on a mesh (`light_bd`): as Let's Go's lit meshes, whose twins hold the same numbers, the first light
+    table is read `x` further on and `y` of the second is added, `x`, `y` of the first key `_CombinerAnim0_0`. The second colour is
+    kept. Keys that differ over the life, or an emitter that is no mesh, are not read."""
+    from . import lg_particles
+    keys = floats.get('_dissolve_keys') or ()
+    if (combiner_of(floats) != 'lightparam01' or 'light_bd' not in lg_particles.ON or e.get('draw') != 'mesh' or not keys
+            or len({(round(k[0], 4), round(k[1], 4)) for k in keys}) != 1):
+        return
+    e['lit'] = [_n(keys[0][0]), _n(keys[0][1])]
+    e.update(second)
+    unread.discard('combiner lightparam01')
+
+
+def tables_of(bundles, material, tree):
+    """The two light tables of a `lightparam01` material, Texture1's and Texture2's, as {image, wrap, name}; None where a slot is
+    unbound (the game reads it white)."""
+    envs = dict(tree['m_SavedProperties']['m_TexEnvs'])
+    out = []
+    for name in ('_Texture1', '_Texture2'):
+        env = envs.get(name)
+        texture = bundles.ref(material, env['m_Texture']) if env and env['m_Texture']['m_PathID'] else None
+        if not texture:
+            out.append(None)
+            continue
+        held = texture.read()
+        wrap = {0: 'repeat', 1: 'clamp', 2: 'mirror'}.get(placing(env, held)[2][0], 'clamp')
+        out.append({'image': picture_held(held).convert('RGBA'), 'wrap': wrap, 'name': held.m_Name})
+    return tuple(out)
+
+
 def holds(name):
     """Whether what is said of an emitter keeps its move from being made (moves/made.py `lacks`)."""
     return name in HOLDS or name.startswith('distortion ') or name.startswith('keyword ') or name.startswith('combiner ') and name != 'combiner motion'
@@ -572,6 +603,7 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
                 if 'colour_2' in e:
                     e['combine'], e['mix'] = 'mix', True
     renderer_said(e, renderer or {})
+    light_bd(e, material or {}, unread, second)
     if start.get('rotation3D') and e.get('draw') == 'mesh':      # Unity's own three, in its order (z, x, y): the player mirrors them
         three = [list(map(_n, _ends(start[k]))) if k in start else [0.0, 0.0] for k in ('startRotationX', 'startRotationY', 'startRotation')]
         if any(axis[0] for axis in three):      # (about z alone too: without it the mesh is turned about the upright)
@@ -921,6 +953,7 @@ def read(data, shared=(), images=None, grids=None):
     import bdsp_unity
     bundles = bdsp_unity.Bundles([data, *shared])
     names = {o.path_id: o for o in bundles.of_type('GameObject')}
+    tables = {}      # a lit material's two light tables, by its game object
     worn = {}                                           # a game object's first material: its numbers and its picture's name
     for o in bundles.of_type('ParticleSystemRenderer'):
         t = bundles.typetree(o)
@@ -962,6 +995,8 @@ def read(data, shared=(), images=None, grids=None):
             linear = getattr(held, 'm_ColorSpace', 1) == 0      # Unity: 0 its values are linear ones
             images.setdefault(picture, image)
         worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t), t, picture and images[picture].size, raw
+        if images is not None and combiner_of(floats) == 'lightparam01':
+            tables[t['m_GameObject']['m_PathID']] = tables_of(bundles, material, tree)
     turns = {}                  # a game object's `MaterialController`: its first picture's turn and scale
     for o in bundles.of_type('MonoBehaviour'):
         try:
@@ -994,6 +1029,12 @@ def read(data, shared=(), images=None, grids=None):
                     picture = worn_as
             else:
                 made['unapplied'] = True
+        if 'lit' in made:
+            if mesh and picture:
+                made['light_tables'] = tables.get(t['m_GameObject']['m_PathID'], (None, None))
+            else:
+                made['unread'] = sorted({*made.get('unread', ()), 'combiner lightparam01'})
+                del made['lit']
         if fires(made):
             if mesh:
                 made['mesh'] = mesh
