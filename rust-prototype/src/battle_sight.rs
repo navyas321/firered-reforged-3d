@@ -516,6 +516,20 @@ mod tests {
     fn slides(sight: &Sight, frames: &[View], shown: &[Stand]) -> bool {
         frames.iter().all(|v| sight.lens_stands(v.eye, 0., &[]) && sight.sees_past(v.eye, shown, &[], &[], &[]))
     }
+    /// A trainer's hat and net close at the picture's edge, on no line to anyone shown, spoiled a view the test let through: the
+    /// share a near body takes was asked of a move's own camera only.
+    #[test]
+    fn a_near_body_at_the_edge_spoils_any_view() {
+        let eye = View { eye: Vec3::new(0., 1.2, 0.), look: Vec3::new(0., 0.9, -6.), lens: 42. };
+        let cast = [mon(-6., 1.)];
+        let near = Stand { feet: Vec3::new(-0.9, 0., -1.6), height: 1.7, radius: 0.4 };
+        let far = Stand { feet: Vec3::new(-0.9, 0., -9.), ..near };
+        let shown = |other: Stand| Sight::default().shot(&[eye], &cast, &[cast[0], other], 0.);
+        assert!(share(eye, near.feet, near.radius, near.height) > CROWD, "the set-up's body is a big one");
+        assert!(shown(far), "a body behind the one shown");
+        assert!(!shown(near), "a body close before the lens");
+    }
+
     /// Whether the home view over these faces is clear.
     fn sees(faces: Vec<[[f32; 3]; 3]>, shown: &[Stand]) -> bool {
         Sight::new(faces, Vec3::ZERO).clear(VIEW, shown, shown, 0.)
