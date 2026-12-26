@@ -34,6 +34,9 @@ def stair_rise(zone, stairs, x, z):
     return (north - south) / (z1 - z0 + 1)
 
 
+FALL_ROW = added_cells.OPEN_STEP / 100
+
+
 def closed(zone):
     """`zone` with every walk that rock walls in on all sides made rock too, as high as what stands beside it (FireRed lets cells inside a
     cliff be walked that nothing comes to): such a cell was a square pit. A walk with a door or a thing in it, or that reaches anything but
@@ -42,6 +45,7 @@ def closed(zone):
     if not walls:
         return zone
     held = {tuple(s['cell']) for s in zone.get('spots', []) if s.get('cell')} | {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', [])}
+    held |= set(flights(zone, 'waterfall'))
     heights = zone.get('heights') or [[0] * len(row) for row in cells]
     out, letters, high = [list(r) for r in cells], [list(r) for r in walls], [list(r) for r in heights]
     seen = set()
@@ -114,7 +118,11 @@ def flights(zone, of='stairs'):
     plain = added_cells.PLAIN.get(zone.get('kind'), 'ground')
     stairs = {(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c not in '#~ ' and floor and kinds.get(floor[z][x], plain) == of}
     heights = zone.get('heights') or [[0] * len(row) for row in zone['cells']]
-    return {(x, z): (heights[z][x] / 100, stair_rise(zone, stairs, x, z)) for x, z in stairs}
+    # a fall out of the rock (FORM.md `fall_shut`): its shut cells are water too, and its column climbs half a cell a row
+    shut = {tuple(c) for c in zone.get('fall_shut', ())} if of == 'waterfall' else set()
+    stairs |= shut
+    under = {x for x, _ in shut}
+    return {(x, z): (heights[z][x] / 100, FALL_ROW if x in under else stair_rise(zone, stairs, x, z)) for x, z in stairs}
 
 
 def carried(zone):
@@ -299,7 +307,7 @@ def surface(zone, tops):
             h = heights[z][x] / 100
             if c == '~':
                 here = [(h - BED, 'bed')] * 2
-            elif c == '#':
+            elif c == '#' and (x, z) not in falls:
                 letter = walls[z][x] if walls else ' '
                 if letter == ' ' and zone.get('kind') == 'cave':
                     letter = 'r'
