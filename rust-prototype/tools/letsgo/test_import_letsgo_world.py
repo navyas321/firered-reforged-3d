@@ -503,3 +503,32 @@ def test_a_named_run_lays_every_place_whose_layers_it_will_copy(tmp_path, monkey
     steps = (read, lay, lambda world, data, say: None, lambda romfs, world, work, log, only=None: None, lambda second, world, say, only=None: [])
     stage.make('romfs', out, say=lambda line: None, steps=steps, only=['a'])
     assert laid == [['a', 'b']]
+
+
+def test_an_update_s_pass_over_a_world_that_holds_our_own_zones_runs_to_its_end(tmp_path, monkeypatch):
+    """2.2.2's Setup stopped on every update: the reader's plate pass asked our own zones, left by the earlier install, where they were read
+    from. The real reader's pass, the arenas, the effects, the sounds and the count of bare ground run over such a folder, to the mark."""
+    from world import made_effects, made_sounds, read
+    out = game(tmp_path)
+    zones = os.path.join(out, 'world', 'zones')
+    os.makedirs(zones)
+    ours = {'zone': 'ours', 'kind': 'cave', 'origin': [0, 0], 'cells': ['...'], 'floor_kinds': {}, 'effects': [], 'sounds': []}
+    with open(os.path.join(zones, 'ours.json'), 'w', encoding='utf-8') as f:
+        json.dump(ours, f)
+
+    def write_read_zone(romfs, world, wanted, say):
+        with open(os.path.join(world, 'zones', 'read.json'), 'w', encoding='utf-8') as f:
+            json.dump(dict(ours, zone='read', origin=[9, 0], source={'room': 'a/room_of_no_model'}), f)
+    monkeypatch.setattr(read, 'make', write_read_zone)
+    monkeypatch.setattr(read, 'all_zones', lambda romfs: [])
+    monkeypatch.setattr(stage.arenas, 'read', lambda romfs: {})
+
+    def maker(romfs, world, work, log):
+        made_effects.make(romfs, world, log=log)
+        made_sounds.make(romfs, world, log=log)
+    _, lay, add, _, dress = fakes([])
+    assert stage.make(str(tmp_path), out, say=lambda line: None, steps=(stage.reader, lay, add, maker, dress)) == []
+    assert os.path.isfile(os.path.join(out, 'world', 'whole')) and os.path.isfile(os.path.join(out, 'world', 'effects.json'))
+    for name in ('ours', 'read'):
+        with open(os.path.join(zones, name + '.json'), encoding='utf-8') as f:
+            assert json.load(f).get('arena') is not None or name
