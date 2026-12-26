@@ -1563,6 +1563,33 @@ def whole_list(numbers, lets_go_has, diamond_has, read):
     return tuple(out)
 
 
+def bd_pictures(files, images, out_dir):
+    """Saves the pictures Brilliant Diamond's emitters of `files` name (`images`, by name) under `out_dir` and hands each emitter
+    the player's own form of them and of its light tables."""
+    for emitters in files.values():
+        for i, e in enumerate(emitters):
+            e = emitters[i] = dict(e)
+            name, (across, down) = e.pop('texture', None), e.pop('sheet', (1, 1))
+            linear = e.pop('linear', False)
+            lit, tables = e.pop('lit', None), e.pop('light_tables', None)
+            if lit and tables:
+                e['light'] = bd_light(tables, lit, out_dir)
+            apart = e.pop('apart', None)
+            cells = {k: e.pop(k) for k in ('quarter', 'reversed', 'play', 'first', 'frames_at', 'first_random', 'fps') if k in e}
+            if name:
+                rel = 'made/pictures/bd-%s.png' % name
+                images[name].save(os.path.join(out_dir, rel))
+                e['picture'] = {'file': rel, 'across': across, 'down': down, 'frames': across * down, **cells}
+                if linear:
+                    e['picture']['linear'] = True
+                if apart:
+                    other, colour, alpha, linear_too = apart
+                    images[other].save(os.path.join(out_dir, 'made/pictures/bd-%s.png' % other))
+                    e['picture']['second'] = bd_second('made/pictures/bd-%s.png' % other, colour, alpha)
+                    if linear_too:
+                        e['picture']['second']['linear'] = True
+
+
 def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, gated=False, grids=None):
     """Writes made/<number>.json for Brilliant Diamond's `moves`: `sequence(number)` gives a move's commands (bd.load),
     `system(stem, images)` a particle system's emitters and, into `images`, their pictures by name. Returns the numbers made; a
@@ -1608,28 +1635,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
                         absent.add(stem)
                         files[step['file']] = []
             os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
-            for emitters in files.values():
-                for i, e in enumerate(emitters):
-                    e = emitters[i] = dict(e)
-                    name, (across, down) = e.pop('texture', None), e.pop('sheet', (1, 1))
-                    linear = e.pop('linear', False)
-                    lit, tables = e.pop('lit', None), e.pop('light_tables', None)
-                    if lit and tables:
-                        e['light'] = bd_light(tables, lit, out_dir)
-                    apart = e.pop('apart', None)
-                    cells = {k: e.pop(k) for k in ('quarter', 'reversed', 'play', 'first', 'frames_at', 'first_random', 'fps') if k in e}
-                    if name:
-                        rel = 'made/pictures/bd-%s.png' % name
-                        images[name].save(os.path.join(out_dir, rel))
-                        e['picture'] = {'file': rel, 'across': across, 'down': down, 'frames': across * down, **cells}
-                        if linear:
-                            e['picture']['linear'] = True
-                        if apart:
-                            other, colour, alpha, linear_too = apart
-                            images[other].save(os.path.join(out_dir, 'made/pictures/bd-%s.png' % other))
-                            e['picture']['second'] = bd_second('made/pictures/bd-%s.png' % other, colour, alpha)
-                            if linear_too:
-                                e['picture']['second']['linear'] = True
+            bd_pictures(files, images, out_dir)
         except Exception as e:                          # the move keeps our look; Setup goes on
             print('  move not made:', number, type(e).__name__, e)
             continue
@@ -1662,6 +1668,37 @@ def bd_second(file, colour, alpha):
         if blend in words:
             out[key] = words[blend]
     return out
+
+
+# Brilliant Diamond's looping effect of each weather, by the name the player asks by (design: the field's middle, until it ends).
+WEATHERS = (('rain', 'et001_rain01'), ('sun', 'et004_sunny01'), ('hail', 'et002_hail01'), ('sand', 'et003_sandstorm01'))
+
+
+def make_weather(system, out_dir):
+    """Writes weather.json: the standing effect of each weather in effects.json's form. An emitter with something we do not draw
+    bears nothing (it keeps its place: others are born of emitters by it). Returns the weathers written."""
+    from . import bd_particles
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    effects = {}
+    for weather, stem in WEATHERS:
+        images = {}
+        try:
+            emitters = system(stem, images)
+        except FileNotFoundError:
+            continue
+        files = {weather: [dict(e) for e in emitters]}
+        for e in files[weather]:
+            if any(bd_particles.holds(n) for n in e.get('unread', ())):
+                print('  weather %s: %s is not drawn (%s)' % (weather, e.get('name'), ', '.join(e['unread'])))
+                for key in ('count', 'rate', 'per_unit'):
+                    e.pop(key, None)
+        bd_pictures(files, images, out_dir)
+        square_ends(files, out_dir)
+        open_cards(files, out_dir, unity=True)
+        effects[weather] = {'emitters': files[weather]}
+    with open(os.path.join(out_dir, 'weather.json'), 'w', encoding='utf-8', newline='\n') as f:
+        json.dump({'effects': effects}, f, separators=(',', ':'))
+    return list(effects)
 
 
 def make_bd_from(romfs, out_dir, moves=None):
@@ -1706,6 +1743,7 @@ def make_bd_from(romfs, out_dir, moves=None):
                    sounds=wwise.of_game(os.path.join(romfs, *BD_BANKS.split('/')), "Brilliant Diamond's"), grids=grids)
     if setups:
         prune(out_dir, 'bdsp', set(done))
+        make_weather(system, out_dir)
     return done
 
 
