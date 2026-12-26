@@ -974,6 +974,26 @@ def test_a_lit_part_whose_shade_table_is_not_read_holds_its_move():
     assert made.lacks(move, {}, {}, unshaded=True) == ['a lit part whose shade table is not read']
 
 
+def test_a_bare_part_drawn_by_its_shade_table_holds_no_move(tmp_path):
+    # Celebrate's box since the converter draws a bare part by its own table: the made model carries the table's bands, so
+    # nothing of it is unread. A part with a picture of its own does not take the table, and is still held.
+    import json
+    import struct
+    def glb(base):
+        material = {'name': 'm', 'pbrMetallicRoughness': {'baseColorTexture': {'index': 0}} if base else {}}
+        text = json.dumps({'images': [{'uri': 'table-bands.png'}], 'materials': [material]}).encode()
+        text += b' ' * (-len(text) % 4)
+        with open(tmp_path / 'box.glb', 'wb') as f:
+            f.write(struct.pack('<4sIIII', b'glTF', 2, 20 + len(text), len(text), 0x4E4F534A) + text)
+    part = {'name': 'm', 'shader': 'FxDefault02', 'maps': [('ShadowToonTable', 0)], 'textures': ['table']}
+    held = {'box': {'source': 'box/box.gfbmdl'}}
+    shaded = lambda: made.unshaded_part({'box.gfbmdl': 'box.glb'}, held, lambda source: [part], str(tmp_path))
+    glb(base=False)
+    assert not shaded()
+    glb(base=True)
+    assert shaded()
+
+
 def test_a_card_whose_shape_is_in_a_later_picture_is_cut_by_it_and_no_longer_held(tmp_path):
     """moves-held-kinds (68 moves, 34 by this alone): the first picture shows at its card's border and a later picture of the same
     emitter, clamped, of one cell and clear at its border, is the shape. One that is solid at its border is no shape."""
@@ -1920,3 +1940,23 @@ def test_a_shifted_card_keeps_a_doubled_pictures_times():
     # (the second is not the doubled export: its repeat still multiplies)
     assert [k[:2] for k in e['slide']] == [[2.0, 1.5], [1.2, 1.2]]
     assert e['picture']['wrap'] == [['mirror', 'mirror'], ['mirror', 'repeat']]
+
+
+def test_a_small_third_picture_gives_its_middle_row_to_what_is_added(tmp_path, monkeypatch):
+    """`light_third` (a reading): ROCK SMASH and ROCK BLAST bind a 4 x 4 picture where the others bind the added ramp; its middle
+    row times the second number is what is added, the move no longer held. A larger picture stays held, and so does this one with
+    the switch off."""
+    from PIL import Image
+
+    from moves import bd_particles, lg_particles
+    small = Image.new('RGBA', (4, 4), (0, 0, 0, 255))
+    small.paste((200, 200, 200, 255), (0, 2, 4, 3))       # the row in the middle
+    white = {'image': Image.new('RGBA', (256, 1), (255, 255, 255, 255)), 'wrap': 'clamp', 'name': 'ramp'}
+    third = {'image': small, 'wrap': 'clamp', 'name': 'spot'}
+    assert not bd_particles.picture_second((white, third))
+    assert bd_particles.picture_second((white, dict(third, image=Image.new('RGBA', (64, 64)))))
+    held = made.bd_light((white, third), [0.0, 0.5], str(tmp_path))
+    with Image.open(tmp_path / held['file']) as img:
+        assert img.convert('RGB').getpixel((10, 0))[1] == 100 and img.convert('RGB').getpixel((250, 0))[1] == 100
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'light_third'})
+    assert bd_particles.picture_second((white, third))
