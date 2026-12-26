@@ -2593,7 +2593,9 @@ pub(super) fn camera(
         let spot = state.outdoor.is_some();
         let StageState { wait, wait_clips, wait_ok, .. } = &mut *state;
         wait.spot = spot;
-        wait.beside(event, wait_clips, wait_ok, if running { dt } else { 0. })
+        // (and only while the battle waits: its clock stands while a turn is told)
+        let may = director.player.waiting_views_play();
+        wait.beside(event, wait_clips, wait_ok, if running && may { dt } else { 0. }).filter(|_| may)
     };
     // A send-out, and a legendary's arrival, have Let's Go's own camera: it cuts there, told from the Pokemon it is about.
     let (outdoor, row) = (state.outdoor.as_ref(), frame);
@@ -5014,6 +5016,25 @@ mod tests {
                 let aim = layout.aim();
                 let (e0, l0, _) = least_back(arc_eye(layout, 0., table.range), aim, &subjects, None);
                 assert!(!red_clear(e0, l0, red, &subjects, None), "{what}: RED is clear at home already (the case does not show the fault)");
+            }
+        }
+    }
+
+    /// The view a turn is told from (the wide one) holds a small Pokemon beside a very tall one, whichever side is which: the one
+    /// whose HP bar falls is whole in it and above the text box.
+    #[test]
+    fn the_wide_view_holds_a_small_pokemon_beside_a_tall_one() {
+        for heights in [[8.8, 0.3], [0.3, 8.8]] {
+            let layout = Layout::SINGLE;
+            let subjects: Vec<(Vec3, f32)> = heights.iter().enumerate().map(|(b, h)| (layout.battler(b), *h)).collect();
+            let people = [Body::new(layout.person(0), red_height(), Some(PERSON_RADIUS))];
+            let table = arc_table(layout, &subjects, &people, None);
+            assert!(!table.dist.is_empty(), "{heights:?}");
+            for n in 0..table.dist.len() {
+                let (eye, look) = arc_view(&table, layout, n as f32 * battle_camera::ARC_STEP, 0., &subjects);
+                for one in &subjects {
+                    assert!(fits(eye, look, std::slice::from_ref(one), None), "{heights:?}: the one {} tall is cut at step {n}", one.1);
+                }
             }
         }
     }
