@@ -73,13 +73,23 @@ fn laid(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(wrapped(at.x, wrap.x), wrapped(at.y, wrap.y));
 }
 
+// A card's own place, held inside the card: at its edge a pixel whose centre lies outside the triangle reads a place past 0 to 1,
+// which an atlas's cell or a repeated wrap answers with the neighbouring cell or the far side: a dashed line round the card.
+fn held(uv: vec2<f32>, card: f32) -> vec2<f32> {
+    if (card > 0.5) {
+        return clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0));
+    }
+    return uv;
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    let own_place = held(in.uv, p.turn.w);
     // A shaped part's second places (places.x: the first picture is read at them; places.y: the second).
 #ifdef VERTEX_UVS_B
     let second = in.uv_b;
 #else
-    let second = in.uv;
+    let second = own_place;
 #endif
     // With no second picture the texture is plain white and changes nothing.
     // Where the sphere map reads: z 1 places the first picture by it, z 2 the one worn over it.
@@ -88,7 +98,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let n = normalize((view.view_from_world * vec4<f32>(normalize(in.world_normal), 0.0)).xyz);
         ball = sphere_at(n, normalize((view.view_from_world * vec4<f32>(in.world_position.xyz, 1.0)).xyz));
     }
-    var own = select(in.uv, second, p.places.y > 0.5);
+    var own = select(own_place, second, p.places.y > 0.5);
     if (p.places.z > 1.5) {
         own = ball;
     }
@@ -112,13 +122,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         two = vec4<f32>(1.0);
     }
     // z 1: the first picture is placed by the sphere map (`ball`), then laid by its own numbers as any other.
-    var first = select(in.uv, second, p.places.x > 0.5);
+    var first = select(own_place, second, p.places.x > 0.5);
     if (p.places.z > 0.5 && p.places.z < 1.5) {
         first = ball;
     }
     let one = textureSample(picture, picture_sampler, laid(turned(first, p.turn.x), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy) * p.cell.zw + p.cell.xy);
     // (plain white where there is none)
-    let three = textureSample(last, last_sampler, laid(turned(in.uv, p.turn.z), p.third, p.third_wrap.xy));
+    let three = textureSample(last, last_sampler, laid(turned(own_place, p.turn.z), p.third, p.third_wrap.xy));
     var t = one * two;
     // x: the second picture's alpha is added to the first's (1) or taken from it (2), not multiplied.
     if (p.join.x > 1.5) {
@@ -867,6 +877,16 @@ mod cut_tests {
 
 #[cfg(test)]
 mod tests {
+    /// Cerulean Cave's mist, HYPER BEAM and CONFUSION wore a dashed one-pixel line round their cards.
+    #[test]
+    fn a_card_s_pictures_are_read_inside_the_card() {
+        let fragment = &super::WGSL[super::WGSL.find("fn fragment(").expect("the card's fragment")..];
+        assert!(fragment.contains("let own_place = held(in.uv, p.turn.w);"), "the card's place is not held");
+        for line in fragment.lines().filter(|l| l.contains("textureSample(")) {
+            assert!(!line.contains("in.uv"), "a picture is read past the card: {line}");
+        }
+    }
+
     /// The floor of a part that takes away is drawn just after its part, in whatever order that part stands.
     #[test]
     fn a_sphere_maps_picture_is_read_where_the_surface_mirrors_the_eyes_ray() {
