@@ -5272,6 +5272,7 @@ def test_grass_on_bare_stone_lies_in_the_brown_ground_and_stands_its_tufts(monke
     with open(make_zone.DRESS, encoding='utf-8') as f:
         entry = json.load(f)['kinds']['mountain']
     assert entry['tuft']['from'] == 'road003'
+    assert entry['tuft']['material'] == 'grass08_3_com'      # a material of road003's own: any other name stands no tuft and says nothing
     monkeypatch.setattr(make_zone, 'edge_source', lambda *a: None)
     monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [('brown', {'rock': (3, None, 1.0)})])
     monkeypatch.setattr(make_zone.made_ice, 'falls', lambda: (None, None, 'falls'))
