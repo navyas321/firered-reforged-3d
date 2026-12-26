@@ -110,6 +110,11 @@ def test_a_line_lies_on_the_row_of_let_s_go_s_guard_and_fire_red_s_guard_stands_
     assert [sorted({c[1] for c in line["cells"]}) for line in lines] == [[20], [13], [4]], lines
     assert [made.cells["npc:%d" % n] for n in (5, 6, 7)] == [(7, 20), (7, 13), (7, 4)], "on his line's row, at the end FireRed has him"
     assert all(sorted(c[0] for c in line["cells"]) == list(range(7)) for line in lines), "the rest of the row is the line"
+    zone["spots"] = [{"kind": "person", "cell": [3, -5]}]  # his guard spot is off the made floor (the last check's)
+    made = plan(cells)
+    lines = bands.lay(p, zone, made, FR, (1, 19), (1, 29))
+    for n, line in zip((5, 6, 7), lines):
+        assert made.cells["npc:%d" % n] == (7, line["cells"][0][1]), "the line cannot come to him: he comes to the line"
 
 
 def test_a_gate_s_line_takes_the_guard_s_row_and_he_stands_at_the_end_of_the_passage_not_of_a_side_booth():
