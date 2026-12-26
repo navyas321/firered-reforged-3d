@@ -128,6 +128,8 @@ KINDS = [
     K('model_move', 0x50, 'ModelMovePosition', moved('pos')),
     K('model_scale', 0x54, 'ModelScale', scaled()),
     # A model at a standing spot, as a particle set is put at one (`particle_spot`).
+    # The end of a model made in one frame: it stands until here.
+    K('model_delete', None, 'ModelDelete', []),
     K('model_spot', None, 'ModelMoveSpecialPos', [('spot', 'i', None, 'pos'), ('pos', '3', None, 'ofs'), ease(None)]),
     K('model_shake', 0x6e, 'ModelSpMoveShake', shaken()),
     K('model_turn', 0x55, 'ModelRotate', turned()),

@@ -76,6 +76,10 @@ def convert(commands, number):
             if 'trg' in values:
                 base['who'] = _number('i', values['trg'])
         steps.append(base)
+    for gone in (s for s in steps if s['do'] == 'model_delete'):
+        for s in steps:
+            if s['do'] == 'model' and s['handle'] == gone['handle'] and s['at'] <= gone['at']:
+                s['to'] = max(s['to'], gone['at'])
     move = form.move(number, 'bdsp', end, steps, unread)
     if hits:
         move['hits'] = hits
