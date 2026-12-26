@@ -350,3 +350,14 @@ def test_every_scripted_walk_of_every_made_place_reaches_where_it_ends():
         field = json.load(f)
     got = plan.run(world, maps, field=field)
     assert sorted("%s: %s" % (k, f) for k, p in got.places.items() for f in p.faults if "cannot be reached" in f) == []
+
+
+def test_a_wall_s_sign_is_read_from_the_side_fire_red_reads_it():
+    """Pewter's Museum: the journal of the back room lay on the wall before the front room, and was read there without CUT."""
+    fr = dict(place(["###.###", "...#...", "...#..."], [(0, 2), (6, 2)], []), map_type="MAP_TYPE_INDOOR")
+    fr["signs"] = [{"at": [5, 0], "facing": "north", "script": "x"}]
+    walked = {(x, y) for x in (0, 1, 2) for y in (1, 3)} | {(x, y) for x in (0, 1, 2) for y in (2,)} | {(x, y) for x in (5, 6, 7) for y in (1, 2, 3)}
+    cells = {"warp:0,2": (0, 3), "warp:6,2": (7, 3), "sign:5,0": (1, 0)}
+    assert rooms.own(fr, cells, walked) == ["sign:5,0"]
+    x, y = cells["sign:5,0"]
+    assert x >= 5 and y == 0 and (x, y + 1) in walked, "on a wall before its own room's floor"
