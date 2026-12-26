@@ -185,10 +185,10 @@ pub(super) fn set(frame: Option<Frame>) {
     }
 }
 
-/// How far the row reaches from its origin: behind the camera's place (z = +MAIN_EYE.z) and past the foe's person (z = -6.5 at most), with the
+/// How far the row reaches from its origin: behind the camera's place (z = +MAIN_EYE.z) and past the foe's person (z = -4.7), with the
 /// camera's drift and the people's bodies.
 pub(super) const REACH_BACK: f32 = 6.4;
-pub(super) const REACH_FRONT: f32 = -7.0;
+pub(super) const REACH_FRONT: f32 = -5.4;
 /// How far to each side of the row's middle a single battle needs, and a double's (its pair stand 2 m apart; the camera's side views
 /// stand off to the side of the row).
 pub(super) const HALF_WIDTH: f32 = 1.4;
@@ -238,8 +238,8 @@ pub(super) struct Pass {
     pub half: [f32; 2],
     pub front: f32,
 }
-/// The foe's Pokemon stands at z = -3.8 and its person at -6.1; the shortest row still holds the Pokemon and a metre round it.
-pub(super) const REACH_FRONT_SHORT: f32 = -4.8;
+/// The foe's Pokemon stands at z = -2.2 and its person at -4.5; the shortest row still holds the Pokemon and a metre round it.
+pub(super) const REACH_FRONT_SHORT: f32 = -3.2;
 /// The thinnest row holds the two places of a double (x = 1 m each side) and a Pokemon's width.
 pub(super) const HALF_WIDTH_THIN: f32 = 0.5;
 pub(super) const HALF_WIDTH_DOUBLE_THIN: f32 = 1.3;
