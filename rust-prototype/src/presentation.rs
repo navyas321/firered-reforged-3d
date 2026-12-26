@@ -1247,7 +1247,7 @@ fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, i
         let colour = Color::srgb_u8(r, g, b);
         // (a little of its own light, so that it reads as blue or red in a cave)
         let part = c.spawn((geo(), Mesh3d(a.gem.clone()), Transform::from_translation(base + offset + origin()))).id();
-        c.queue(move |world: &mut World| {
+        c.queue(move |world: &mut bevy::ecs::world::World| {
             let material = world.resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial {
                 base_color: colour,
                 emissive: colour.to_linear() * 0.35,
