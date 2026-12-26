@@ -1774,6 +1774,10 @@ class Pieces:
                     self.made[key] = uri, worn(data), covers, -ground, leaf
         return self.made[key]
 
+    def triangles(self, uri):
+        """The triangles, in cells, of the piece `uri` of this world."""
+        return [t for _, t in unseen.parts(os.path.join(self.world, uri))]
+
     def doorway(self, zone='road002_2', material='doorway01_com'):
         """(the piece of one of Let's Go's dark doorways, its pictures, the lift that stands its foot on the ground): open to the south as it
         lies; None where the world or the model has none."""
@@ -2200,8 +2204,30 @@ def buildings(zone, zones, pieces, log=print, warps=()):
     if zone.get('kind') not in ('town', 'route'):
         return rows, files, cells
     with open(DRESS, encoding='utf-8') as f:
-        table = json.load(f).get('buildings', {})
+        said = json.load(f)
+    table, pitch = said.get('buildings', {}), said['views']['open'][0]
     heights = zone.get('heights')
+    # the doors of this place's buildings: no house south of one may hide it from play's camera
+    entries = {door['id']: tuple(door['cells'][0]) for door in zone.get('doors', []) if door.get('cells') and door.get('dir') in (None, 'north') and
+               (made_buildings.kind_of(door.get('to', ''), zones.get(door.get('to'))) or zones.get(door.get('to'), {}).get('kind') == 'cave')}
+
+    def hides(uri, row, own=None):
+        """The doors, but `own`, that the piece `uri` stood as `row` hides."""
+        others = {c for name, c in entries.items() if name != own}
+        if not others or 'house_low' not in table:
+            return set()
+        return behind.hidden([unseen.stood(t, row) for t in pieces.triangles(uri)], others,
+                             lambda x, z: heights[z][x] / UNITS if heights else 0.0, pitch)
+
+    def low_house(uri, row, own=None):
+        """Let's Go's one-storey house where `uri` stood as `row` is a house that hides a door, else None."""
+        hidden = hides(uri, row, own)
+        return pieces.building(table['house_low']['from'], table['house_low']['door']) if hidden else None
+
+    def still(uri, row, own=None):
+        for x, z in sorted(hides(uri, row, own)):
+            log('world: %s: the one-storey house still hides the door at %d, %d: that place wants a design' % (zone['zone'], x, z))
+
     for door in zone.get('doors', []):
         dest = zones.get(door.get('to'))
         kind = door.get('dir') in (None, 'north') and door.get('cells') and made_buildings.kind_of(door.get('to', ''), dest)
@@ -2242,8 +2268,16 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             continue
         height = heights[z][x] / UNITS if heights else 0.0
         ways = {tuple(c) for other in zone.get('doors', []) if other is not door for c in other.get('cells', [])}
-        size, south = made_buildings.fit(zone.get('cells', []), (x, z), covers, leaf[1][2] if leaf else -0.5, cells | ways)
-        rows.append(dict(model=uri, at=[x + 0.5, round(height + lift * size, 4), round(z + 0.5 + south, 4)], turn=0, scale=[size, size, size], house=door['id']))
+
+        def stood_at(covers, lift, leaf, uri):
+            size, south = made_buildings.fit(zone.get('cells', []), (x, z), covers, leaf[1][2] if leaf else -0.5, cells | ways)
+            return size, south, dict(model=uri, at=[x + 0.5, round(height + lift * size, 4), round(z + 0.5 + south, 4)], turn=0, scale=[size, size, size], house=door['id'])
+        size, south, row = stood_at(covers, lift, leaf, uri)
+        low = kind == 'house' and low_house(uri, row, door['id'])
+        if low:      # the same plot and door cell, a storey less
+            uri, pictures, covers, lift, leaf = low
+            size, south, row = stood_at(covers, lift, leaf, uri)
+        rows.append(row)
         files |= {uri, *pictures}
         cells |= made_buildings.covered((x, z + south), [v * size for v in covers])
         made = leaf and pieces.piece(leaf[0], opens=True)
@@ -2292,6 +2326,17 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             continue
         uri, pictures, covers, lift, leaf = found
         way = next((c for c in map(tuple, warps) if c in group and leaf), None)
+        if kind == 'house':
+            if way:
+                size, south = made_buildings.fit(zone.get('cells', []), way, covers, leaf[1][2], cells)
+                at = [way[0] + 0.5, round((heights[way[1]][way[0]] / UNITS if heights else 0.0) + lift * size, 4), round(way[1] + 0.5 + south, 4)]
+            else:
+                (at_x, at_z), _, _ = free_place(zone.get('cells', []), covers, group, cells)
+                size, at = 1, [at_x + 0.5, round((heights[zs[-1]][xs[0]] / UNITS if heights else 0.0) + lift, 4), at_z + 0.5]
+            low = low_house(uri, dict(at=at, scale=[size, size, size]))
+            if low:
+                uri, pictures, covers, lift, leaf = low
+                way = way if leaf else None
         if way:
             size, south = made_buildings.fit(zone.get('cells', []), way, covers, leaf[1][2], cells)
             height = heights[way[1]][way[0]] / UNITS if heights else 0.0
@@ -2311,6 +2356,10 @@ def buildings(zone, zones, pieces, log=print, warps=()):
         rows.append(dict(model=uri, at=[at_x + 0.5, round(height + lift, 4), at_z + 0.5], turn=0, scale=[1, 1, 1]))
         files |= {uri, *pictures}
         cells |= under
+    small = 'house_low' in table and entries and pieces.building(table['house_low']['from'], table['house_low']['door'])
+    for row in rows:
+        if small and row['model'] == small[0]:
+            still(row['model'], row, row.get('house'))
     return rows, files, cells
 
 
@@ -3034,7 +3083,7 @@ def mounds(zone, kind, pieces, log):
         lone = json.load(f)['kinds'].get(kind, {}).get('lone')
     out, files, taken = [], set(), set()
     for group, x0, z0, side in [] if lone else boulder_blocks(zone):      # outdoors: FireRed's lone boulder is one rock, no mass with a lawn on it
-        made = pieces.boulder(LAND_BOULDER, x0 + z0)
+        made = pieces.boulder(land_boulder(zone), x0 + z0)
         if not made:
             continue
         uri, used, wide, _ = made
@@ -4402,6 +4451,34 @@ def shown_pieces(zone, world, pieces):
     return rows, files
 # The layers' word for what shuts a cell -> the edge of dress.json that stands on it in a town or on a route ('wall' there is a hedge)
 LAND_BOULDER = 'r023d0101'      # whose boulder stands on a cell the layers shut with rock on land (Route 23's own mountain)
+FIELD_BOULDER = 'r004d0101'      # Let's Go's brown rock (Mt. Moon): no open-air model of its holds a boulder, and the grey one is a cave's
+FIELD_GROUP = 12      # cells: FireRed's boulders and pebbles stand in groups no larger (Kindle Road's field); its cliffs' are far larger
+
+
+def land_boulder(zone):
+    """Whose boulder stands for rock on land: the brown one on a place of ours under the sky (it says what FireRed draws: `walls`), else
+    Victory Road's."""
+    return FIELD_BOULDER if zone.get('kind') in ('town', 'route') and zone.get('walls') else LAND_BOULDER
+
+
+def field_rocks(zone):
+    """{(x, z)}: the shut cells FireRed draws as boulders: rock (`walls` 'r' or 'w') in a group of FIELD_GROUP cells at most."""
+    cells, walls = zone.get('cells') or (), zone.get('walls')
+    if not walls:
+        return set()
+    left = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#' and walls[z][x] in 'rw'}
+    out = set()
+    while left:
+        group = [left.pop()]
+        for x, z in group:
+            for near in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if near in left:
+                    left.remove(near)
+                    group.append(near)
+        if len(group) <= FIELD_GROUP:
+            out.update(group)
+    return out
+
 SHUT_EDGES = {'fence': 'f', 'rock': 'w', 'made_rock': 'w', 'bush': 'b', 'wall': 'b'}
 
 
@@ -4595,6 +4672,7 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         return dresses[kind]
 
     out, files, lines, at_sea, walls = [], set(), {}, [], {}
+    loose = field_rocks(zone)
     outdoor = zone.get('kind') in ('town', 'route')
     cells = zone.get('cells') or ()
     wet = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '~'
@@ -4634,8 +4712,8 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         if what == QUIZ_DESK_ROW:
             continue
         # FireRed's rock or boulder that the unseen pass stands up is rock, never the town's hedge (BUG-5e1a7bbb)
-        if what == 'wall' and outdoor and zone.get('walls') and zone['walls'][z][x] in 'rw':
-            what = 'rock'
+        if what == 'wall' and outdoor and (x, z) in loose:      # a cliff's or a bank's cell keeps what it wore
+            what = 'boulder' if zone['walls'][z][x] == 'r' else 'rock'
         if what in ('wall', 'rock') and cave_lone:
             lone = cave_lone
             made = (pieces.boulder(lone['from'], x + z, *([lone['skin']] if 'skin' in lone else [])) if lone.get('boulder')
@@ -4672,8 +4750,8 @@ def made_blocked(rows, zone, pieces, log, hops=None):
             if lip and lip.get('model'):
                 out.append(dict(model=lip['model'], at=[x + 0.5, round(height(x, z) + lip.get('lift', 0), 4), z + 0.5], turn=turn, scale=[1, 1, 1]))
                 continue
-        if outdoor and what in ('rock', 'made_rock') and dry(x, z):      # on land a boulder: the sea's rocks lie half sunk, splinters in a lawn
-            found = pieces.boulder(LAND_BOULDER, x + z)
+        if outdoor and (what == 'boulder' or what in ('rock', 'made_rock') and dry(x, z)):      # on land a boulder: the sea's rocks lie half sunk
+            found = pieces.boulder(land_boulder(zone), x + z)
             if found:
                 uri, used, wide, _ = found
                 scale = min(1, round(1 / wide, 4)) if wide else 1
