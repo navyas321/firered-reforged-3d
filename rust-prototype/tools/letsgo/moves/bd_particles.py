@@ -216,7 +216,6 @@ def holds(name):
 MODULES = (('SubModule', 'sub-emitter'), ('NoiseModule', 'noise'), ('CollisionModule', 'collision'))
 # (the start of a material number's name, the values that ask nothing, what is said of any other)
 NUMBERS = (('_TexRgbPowRef', (0, 1), 'picture power'), ('_CombinerAnim', (0,), 'combiner motion'), ('_UvScroll', (0,), 'picture scroll'),
-           ('_AlphaPrimitive', (0,), 'primitive alpha'),
            ('_SoftParticlesEnabled', (0,), 'soft particle'))
 
 
@@ -372,8 +371,32 @@ def primitive(e, floats, unread):
         unread.add('primitive colour')
 
 
+def primitive_alpha(e, floats, unread):
+    """The particle's own alpha in the shader's sum (`_AlphaPrimitiveChannel` 0 its alpha, 1 its colour's red, 2 one;
+    `_AlphaPrimitiveExpression` 0 times, 1 plus; our reading of the keywords' names, as `primitive`'s is). Read where the two
+    colours come from the custom data, so that the particle's own alpha is the tint's."""
+    channel, plus = floats.get('_AlphaPrimitiveChannel', 0), floats.get('_AlphaPrimitiveExpression', 0)
+    if not channel and not plus:
+        return
+    if not e.get('own_colours') or channel not in (0, 1, 2) or plus not in (0, 1):
+        unread.add('primitive alpha')
+    elif not plus:                      # the particle's alpha is left out: one, or its colour's red
+        tint, low = e.get('tint'), e.get('tint_low')
+        for key in ('tint_alpha', 'tint_alpha_low'):
+            e.pop(key, None)
+        if channel == 1 and tint:
+            e['tint_alpha'] = [[k[0], k[1]] for k in tint]
+            if low:
+                e['tint_alpha_low'] = [[k[0], k[1]] for k in low]
+    elif not channel and 'tint_alpha' not in e and 'tint_alpha_low' not in e:
+        e['solid'] = True               # one more on the finished alpha: never under one
+    else:
+        unread.add('primitive alpha')
+
+
 def words(e, floats, unread):
     """The colour word and the alpha word as the game's material names them (`floats`), onto `e`: both games' emitters go through this one."""
+    primitive_alpha(e, floats, unread)
     # what the shader makes of the picture and the two colours: 2 is the first where it is light and the second where dark
     expression = floats.get('_ColorTextureExpression')
     if expression is not None:
