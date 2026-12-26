@@ -710,6 +710,19 @@ def main_env(material):
     return None
 
 
+def colour_env(material, name_of, part, log=print):
+    """The picture a field effect's part is coloured with: its bound one, or, where that is a flow map (`_n`: how the other pictures
+    move, no colour), the first of its material that is not one; None, with one line, where it has a flow map alone."""
+    envs = [e for _, e in material['m_SavedProperties']['m_TexEnvs'] if e['m_Texture']['m_PathID']]
+    bound = main_env(material)
+    for env in ([bound] if bound else []) + envs:
+        if not name_of(env).endswith('_n'):
+            return env
+    if envs:
+        log('world: the fall part %s has a flow map alone: left out' % part)
+    return None
+
+
 def main_texture(material):
     """The pointer of a material's main picture, or None."""
     env = main_env(material)
@@ -1038,16 +1051,17 @@ def switched_off(bundles):
     return {go for go in on if off(go)}
 
 
-def read(data, shared=(), images=None, grids=None):
+def read(data, shared=(), images=None, grids=None, colour=False):
     """The emitters of a particle bundle's bytes (the root object that only holds the others is left out). With `images` (a dict),
     each emitter names its main picture in `texture` and `images` gets the pictures by name; `shared` are the bundles its
-    materials and pictures may lie in (effect_common, fxparticle)."""
+    materials and pictures may lie in (effect_common, fxparticle). With `colour`, a flow map is no part's picture (colour_env)."""
     import bdsp_unity
     bundles = bdsp_unity.Bundles([data, *shared])
     names = {o.path_id: o for o in bundles.of_type('GameObject')}
     tables = {}      # a lit material's two light tables, by its game object
     aparts = {}      # a picture held apart from the first (the sphere map's), by its game object
     worn = {}                                           # a game object's first material: its numbers and its picture's name
+    flow_only = set()                                   # game objects left out: nothing to colour them with
     for o in bundles.of_type('ParticleSystemRenderer'):
         t = bundles.typetree(o)
         material = next((m for m in (bundles.ref(o, p) for p in t['m_Materials']) if m), None)
@@ -1063,6 +1077,12 @@ def read(data, shared=(), images=None, grids=None):
             floats['_stripe'] = [tuple(anim[k][c] for c in 'rgba') for k in ('_StripeColor0', '_StripeColor1')]
         floats['_dissolve_keys'] = [tuple(anim[k][c] for c in 'rgba') for k in ('_CombinerAnim0_%d' % i for i in range(8)) if k in anim]
         bound, moved = main_env(tree), False
+        if colour and images is not None and bound:
+            go = t['m_GameObject']['m_PathID']
+            bound = colour_env(tree, lambda env: bundles.ref(material, env['m_Texture']).read().m_Name,
+                               bundles.typetree(names[go])['m_Name'] if go in names else str(go))
+            if bound is None:
+                flow_only.add(go)
         pointer = bound and bound['m_Texture']
         texture = bundles.ref(material, pointer) if pointer and images is not None else None
         if texture and floats.get('_Distortion') == 1:      # an offset map: its values as they are, no colour made of them
@@ -1107,7 +1127,7 @@ def read(data, shared=(), images=None, grids=None):
     out, off = [], switched_off(bundles)
     for o in bundles.of_type('ParticleSystem'):
         t = bundles.typetree(o)
-        if t['m_GameObject']['m_PathID'] in off:            # Unity draws nothing of a switched-off object
+        if t['m_GameObject']['m_PathID'] in off or t['m_GameObject']['m_PathID'] in flow_only:            # Unity draws nothing of a switched-off object
             continue
         go = names.get(t['m_GameObject']['m_PathID'])
         floats, picture, linear, mesh, renderer, size, raw = worn.get(t['m_GameObject']['m_PathID'], (None, None, False, None, None, None, None))
@@ -1162,7 +1182,7 @@ def field(data, shared=(), images=None):
     prefab in cells, and `scroll`, its material controller's two scroll lists as the file holds them ([[u, v] per picture] each), where it
     has one. What the two lists are to each other is not read here."""
     import bdsp_unity
-    out = read(data, shared, images)
+    out = read(data, shared, images, colour=True)
     bundles = bdsp_unity.Bundles([data, *shared])
     names = {o.path_id: bundles.typetree(o)['m_Name'] for o in bundles.of_type('GameObject')}
     places = {names.get(g): [round(v, 4) + 0.0 for v in place] for g, (place, _turn, _scale) in chains(bundles).items()}
