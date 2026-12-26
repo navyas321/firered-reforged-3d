@@ -177,8 +177,8 @@ def keep(maps, zones, layers):
                 out_of = [{there for w in groups[side] if w in WAY for _, there in over(place, w, floor_of, off, zones)} for side in (0, 1)]
                 cells = close.cut(floor | out_of[0] | out_of[1], sources | out_of[0], sinks | out_of[1], allowed)
                 if cells is not None:
-                    tried.append((len(cells), cells))
-            found = min(tried, key=lambda t: t[0])[1] if tried else None
+                    tried.append((len(cells), cells, pair))
+            _, found, laid = min(tried, key=lambda t: t[0]) if tried else (0, None, None)
             if not found:
                 if found is None:
                     out.append((name, a, b, None))
@@ -186,7 +186,12 @@ def keep(maps, zones, layers):
             out.append((name, a, b, len(found)))
             floor -= found
             # A thing lies on the side FireRed comes to it from: one the cut left on the other goes to the nearest free cell of its own
-            # that shuts nothing (Route 20's Camper lay beside the wrong cave door and no cut could give him both).
+            # that shuts nothing (Route 20's Camper lay beside the wrong cave door and no cut could give him both). Which made side is
+            # a FireRed door's is the pairing the cut took, not the door's name: Seafoam's two are crossed, and the side of FireRed's
+            # west door is the one that holds its edges and the made door paired with it.
+            def side_of_door(n):
+                seeds = made(laid[n]).union(*(made(w) for w in groups[n] if w in WAY))
+                return set().union(set(), *(anchors.distances(floor, s) for s in seeds if s in floor))
             for layer in mine:
                 zone = layer["zone"]
                 if zone not in off:
@@ -197,8 +202,8 @@ def keep(maps, zones, layers):
                     if len(doors_) != 1:
                         continue
                     here = shift(zone, tuple(c))
-                    mine_side = set().union(set(), *(anchors.distances(floor, s) for s in made(doors_[0]) if s in floor))
-                    theirs_side = set().union(set(), *(anchors.distances(floor, s) for s in made(b if doors_[0] == a else a) if s in floor))
+                    n = (a, b).index(doors_[0])
+                    mine_side, theirs_side = side_of_door(n), side_of_door(1 - n)
                     by = {here} | {(here[0] + x, here[1] + y) for x, y in STEPS}
                     if by & mine_side or not by & theirs_side:
                         continue
