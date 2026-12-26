@@ -157,7 +157,7 @@ pub(super) fn update(
     };
     // The harbour's own scenery draws a ship at the berth, the one whose gangway meets the dock's warp: this model shows only while the
     // ship sails (the scenery's ship is then taken away, presentation::scene_gone), so the harbour never holds two.
-    let shown = !scenery.sails(HARBOUR) && (d.begun() || !scenery.berths_ship(HARBOUR));
+    let shown = own_ship_shown(scenery.sails(HARBOUR), scenery.berths_ship(HARBOUR), d.begun(), !zone_ships.is_empty());
     place(parts.ship, Vec3::new(middle + along(d.boat_offset()), 0., z), None, shown);
     match d.wake_offset() {
         Some(px) => place(parts.wake, Vec3::new(middle + along(px), 0.03, z), Some(Vec3::new(2.4, 0.02, DEPTH * 0.6) * k), true),
@@ -176,10 +176,25 @@ pub(super) fn update(
     }
 }
 
+/// Whether this screen's own ship is drawn: never beside the scenery's ship that sails.
+fn own_ship_shown(sails: bool, berths_ship: bool, begun: bool, made: bool) -> bool {
+    !made && !sails && (begun || !berths_ship)
+}
+
 /// S10: the hull's middle (x, z) while the departure runs, for the camera (`presentation::camera`); None when no ship stands at the berth or
 /// the departure is not running.
 pub(super) fn camera_ship(scenery: &models::Scenery, field: &Field, map: &str) -> Option<(f32, f32)> {
     let d = &field.departure;
     let b = scenery.berths.get(HARBOUR)?;
     (map == HARBOUR && d.active()).then(|| (firered_native_prototype::ss_anne_scene::hull_middle_x(b.at[0], b.length / LENGTH, d.boat_offset()), b.at[1] + b.depth / 2.))
+}
+
+#[cfg(test)]
+mod made_ship_tests {
+    #[test]
+    fn the_made_harbour_s_ship_is_the_only_one_that_sails() {
+        assert!(!super::own_ship_shown(false, false, true, true), "the zone's own ship is leaving: no second one");
+        assert!(!super::own_ship_shown(false, false, false, true));
+        assert!(super::own_ship_shown(false, false, true, false));
+    }
 }
