@@ -1627,10 +1627,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         if n % 4 == 2 && app.world().resource::<super::super::shop_screen::ShopScreen>().shop.open {
             app.world_mut().resource_mut::<super::super::shop_screen::ShopScreen>().shop.open = false;
         }
-        // (a script's chooser is the team screen's, which the rig has not: it is left with B, a player who picks nobody, on both grids)
-        if n % 4 == 2 && app.world().resource::<super::super::team_screen::Team>().open {
-            app.world_mut().resource_mut::<super::super::team_screen::Team>().open = false;
-            super::super::team_screen::answer_choice(&mut app.world_mut().resource_mut::<Session>().state, &super::super::team_screen::Effect::Cancelled);
+        if n % 4 == 2 {
+            answer_team(&mut app);
         }
         // (a walk the script gave the player is moved by the game's own ticks)
         if app.world().resource::<Simulation>().game.motion.is_some() {
@@ -2765,6 +2763,23 @@ fn spin(app: &mut App) -> Result<(), String> {
     }
 }
 
+/// A script's chooser (the Day Care's, a trade's) is the team screen, which the rig does not draw. A row the scene named (`choose`
+/// in a walk, `| CHOOSE:` in a scene) answers it: that slot of the party, in its order. With none, or one past the party (CANCEL),
+/// it is left with B, a player who picks nobody.
+fn answer_team(app: &mut App) {
+    use super::super::team_screen::{answer_choice, Effect, Team};
+    if !app.world().resource::<Team>().open {
+        return;
+    }
+    app.world_mut().resource_mut::<Team>().open = false;
+    let party = app.world().resource::<Session>().state.party.len();
+    let effect = match CHOSEN.with_borrow_mut(|rows| rows.pop_front()) {
+        Some(row) if usize::from(row) < party => Effect::Chosen(usize::from(row)),
+        _ => Effect::Cancelled,
+    };
+    answer_choice(&mut app.world_mut().resource_mut::<Session>().state, &effect);
+}
+
 /// Until the player stands and the field is quiet, A on what is said. False at the cap.
 fn settled(app: &mut App) -> bool {
     let mut boxes = 0;
@@ -2778,6 +2793,9 @@ fn settled(app: &mut App) -> bool {
             boxes += 1;
             let value = chosen(request, boxes - 1);
             app.world_mut().resource_mut::<Field>().answer_choice(value, true);
+        }
+        if n % 4 == 2 {
+            answer_team(app);
         }
         let screen = matches!(app.world().resource::<Field>().waiting, Some(Host::WaitState));
         let press = asked.is_none() && n % 4 == 0 && (screen || app.world().resource::<Simulation>().game.dialogue.is_some());
@@ -3192,6 +3210,31 @@ fn a_walk_into_a_boulder_pushes_it_and_goes_on() {
         End::Ran(_) => {}
         End::Failed(why) | End::NotJudged(why) | End::Unlisted { why, .. } => panic!("{why}"),
     }
+}
+
+/// The Day Care's man takes the Pokemon a walk names on the team screen (his `special ChooseSendDaycareMon`); unnamed, nobody is
+/// picked, as before.
+#[test]
+fn a_walk_picks_the_pokemon_a_chooser_asks_for() {
+    let on = ground(None);
+    let map = on.world.map("route5_daycare");
+    let man = Cell(4, 4);
+    let way = [Cell(0, -1), Cell(0, 1), Cell(1, 0), Cell(-1, 0)].into_iter().find(|d| map.terrain_walkable(man.offset(Cell(-d.0, -d.1)))).expect("a floor cell beside the man");
+    let from = man.offset(Cell(-way.0, -way.1));
+    let list = std::env::temp_dir().join(format!("fr3d-proof-chooser-{}.json", std::process::id()));
+    std::fs::write(&list, format!(
+        r#"{{"scenes": {{"care": {{"about": "a test", "money": 3000, "party": [{{"species": "SPECIES_CHARIZARD", "level": 40}}, {{"species": "SPECIES_LAPRAS", "level": 40}}],
+"steps": [{{"beat": "a party of two", "flags": [["FLAG_SYS_POKEMON_GET", "0x828"]]}}],
+"place": {{"map": "route5_daycare", "cell": [{}, {}], "facing": [{}, {}]}}}}}}}}"#, from.0, from.1, way.0, way.1)).unwrap();
+    let spec = format!("{}#care", list.display());
+    let picked = walk(&spec, &bot_lines("choose 1\na\ntalk 30\ngoal var 0x8004 1\n").unwrap(), &on);
+    let left = walk(&spec, &bot_lines("a\ntalk 30\ngoal var 0x8004 1\n").unwrap(), &on);
+    std::fs::remove_file(&list).unwrap();
+    match picked {
+        End::Ran(_) => {}
+        End::Failed(why) | End::NotJudged(why) | End::Unlisted { why, .. } => panic!("{why}"),
+    }
+    assert!(matches!(&left, End::Failed(why) if why.contains("0x8004")), "{left:?}");
 }
 
 /// The story proof of 12-25 (17 scenes of Tanoby Key and Victory Road): the boulder brought to its switch was not in the player's way.
