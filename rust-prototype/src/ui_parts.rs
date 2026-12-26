@@ -32,7 +32,7 @@ impl Kit<'_> {
 }
 
 /// A rounded box's corner radius: half its height (a capsule) or the panel radius.
-fn round(r: f32) -> BorderRadius {
+pub fn round(r: f32) -> BorderRadius {
     BorderRadius::all(px(r))
 }
 

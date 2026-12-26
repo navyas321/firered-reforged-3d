@@ -1,16 +1,16 @@
-//! The HELP SYSTEM's screen (help_system.c), step H4: FireRed's blue help window over the game. It draws what `help_flow::Flow` says (the welcome, the main topics, a
+//! The HELP SYSTEM's screen (help_system.c), step H4, in this game's own look: the header, paper panels and the prompt bar of every screen. It draws what `help_flow::Flow` says (the welcome, the main topics, a
 //! topic's questions, the answer's pages) and feeds it the keys (the controller's buttons arrive as the same keys, gamepad.rs). L or R in the field, and the START menu's
 //! HELP row, open it (`open`); B in the main list closes it. The words are FireRed's (help_texts.rs).
 use super::help_flow::{self as flow, Flow, Key, Know, Level, Step};
 use super::persistence;
-use super::ui_tokens::{Fonts, Type, MENU_Z};
+use super::gamepad::Pad;
+use super::ui_icons::{Icon, Icons};
+use super::ui_parts::{self, Kit};
+use super::ui_tokens::{self as t, Accent, Fonts, MENU_Z};
+use bevy::input::gamepad::GamepadButton as Gb;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 
-const BLUE: Color = Color::srgb(0.16, 0.30, 0.62);
-const BAR: Color = Color::srgb(0.08, 0.16, 0.40);
-const INK: Color = Color::srgb(0.95, 0.97, 1.0);
-const CURSOR: Color = Color::srgb(1.0, 0.85, 0.30);
 /// How many rows the submenu shows at once (FireRed's list shows seven).
 const SHOWN: usize = 7;
 
@@ -91,6 +91,42 @@ pub(super) fn shown(f: &Flow) -> Shown {
             Shown { title: String::new(), rows: vec![], body: pages.get(f.page).cloned().unwrap_or_default(), footer }
         }
     }
+}
+
+/// FireRed's words with the Game Boy's buttons named as the player has them: L or R is the help's own key (or button), A is OK,
+/// B is BACK (BUG-5e1a7bb8).
+pub(super) fn keyed(words: &str, pad: Option<&Pad>) -> String {
+    let (help, ok, back) = match pad {
+        Some(p) => (p.name(Gb::RightTrigger2), p.name(Gb::South), p.name(Gb::East)),
+        None => ("F", super::prompt_keys::OK, super::prompt_keys::BACK),
+    };
+    let kind = if pad.is_some() { "Button" } else { "Key" };
+    let mut out = words.to_string();
+    for (theirs, ours) in [("L or R", help), ("A", ok), ("B", back)] {
+        // (a line may end between the letter and "Button")
+        for gap in [" ", "\n"] {
+            out = out.replace(&format!("the {theirs}{gap}Button"), &format!("the {ours}{gap}{kind}"));
+        }
+    }
+    out
+}
+
+/// The prompt bar's pairs for a footer of FireRed's words ("up/down: PICK  A: OK  B: END").
+pub(super) fn bar_items(footer: &str, pad: Option<&Pad>) -> Vec<(String, String)> {
+    let glyph = |g: &str| -> String {
+        match (g, pad) {
+            ("up/down", Some(_)) => "D-pad".into(),
+            ("up/down", None) => "Up / Down".into(),
+            ("A", Some(p)) => p.name(Gb::South).into(),
+            ("A", None) => super::prompt_keys::OK.into(),
+            ("B", Some(p)) => p.name(Gb::East).into(),
+            ("B", None) => super::prompt_keys::BACK.into(),
+            ("A/B", Some(p)) => format!("{} / {}", p.name(Gb::South), p.name(Gb::East)),
+            ("A/B", None) => format!("{} / {}", super::prompt_keys::OK, super::prompt_keys::BACK),
+            (other, _) => other.into(),
+        }
+    };
+    footer.split("  ").filter_map(|pair| pair.split_once(": ")).map(|(g, action)| (glyph(g), action.to_string())).collect()
 }
 
 /// The keys of the screen: up, down, A (Enter, Space, Z), B (Escape, Backspace, X).
@@ -236,7 +272,7 @@ pub(super) fn take_keys(flow: &mut Option<Flow>, keys: &mut ButtonInput<KeyCode>
 }
 
 /// Draws the help while it is open, takes it down when it closes.
-pub(super) fn draw(mut c: Commands, mut screen: ResMut<HelpScreen>, fonts: Option<Res<Fonts>>) {
+pub(super) fn draw(mut c: Commands, mut screen: ResMut<HelpScreen>, fonts: Option<Res<Fonts>>, icons: Option<Res<Icons>>, pad: Option<Res<Pad>>) {
     let Some(f) = screen.flow.as_ref() else {
         if let Some(root) = screen.root.take() {
             c.entity(root).despawn();
@@ -244,39 +280,44 @@ pub(super) fn draw(mut c: Commands, mut screen: ResMut<HelpScreen>, fonts: Optio
         screen.drawn = None;
         return;
     };
-    let Some(fonts) = fonts else { return };
+    let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let view = shown(f);
-    let signature = format!("{view:?}");
+    let pad = pad.as_deref().filter(|p| p.shows_pad());
+    let body = keyed(&view.body, pad);
+    let prompts = bar_items(view.footer, pad);
+    let signature = format!("{view:?} {prompts:?}");
     if screen.drawn.as_deref() == Some(signature.as_str()) {
         return;
     }
     if let Some(root) = screen.root.take() {
         c.entity(root).despawn();
     }
-    let text = |size: f32| fonts.font(Type { bold: false, size });
+    let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
+    let title = if view.title.is_empty() { TITLE } else { view.title.as_str() };
     let root = c
         .spawn((
             Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), flex_direction: FlexDirection::Column, ..default() },
-            BackgroundColor(BLUE),
+            BackgroundColor(t::PAPER_SOFT),
             GlobalZIndex(MENU_Z + 5),
             // a click on the help reaches nothing under it
             bevy::ui::FocusPolicy::Block,
         ))
         .with_children(|root| {
-            root.spawn((Node { width: percent(100.), padding: UiRect::all(px(12.)), ..default() }, BackgroundColor(BAR))).with_children(|bar| {
-                bar.spawn((Text::new(view.title.clone()), text(26.), TextColor(INK)));
-            });
-            root.spawn(Node { flex_direction: FlexDirection::Column, padding: UiRect::all(px(24.)), row_gap: px(10.), flex_grow: 1., ..default() }).with_children(|body| {
+            ui_parts::header(root, &kit, Accent::Teal, Icon::Place, title, |_| {});
+            let area = Node { flex_direction: FlexDirection::Column, margin: UiRect::all(px(t::MARGIN)), padding: UiRect::all(px(t::HELP_PAD)), row_gap: px(t::PROMPT_INNER_GAP), ..default() };
+            ui_parts::panel(root, area, |panel| {
                 for (label, on) in &view.rows {
-                    body.spawn((Text::new(format!("{} {}", if *on { ">" } else { " " }, label)), text(24.), TextColor(if *on { CURSOR } else { INK })));
+                    let row = Node { padding: UiRect::axes(px(t::HELP_PAD), px(t::PROMPT_INNER_GAP)), ..default() };
+                    let fill = if *on { Accent::Teal.fill().1 } else { t::PAPER };
+                    let ink = if *on { kit.on_fill(Accent::Teal) } else { t::INK };
+                    panel.spawn((row, BackgroundColor(fill), ui_parts::round(t::PANEL_RADIUS))).with_child(kit.text(t::BODY, label.clone(), ink));
                 }
-                if !view.body.is_empty() {
-                    body.spawn((Text::new(view.body.clone()), text(24.), TextColor(INK)));
+                if !body.is_empty() {
+                    panel.spawn(kit.text(t::BODY, body.clone(), t::INK));
                 }
             });
-            root.spawn((Node { width: percent(100.), padding: UiRect::all(px(10.)), justify_content: JustifyContent::FlexEnd, ..default() }, BackgroundColor(BAR))).with_children(|foot| {
-                foot.spawn((Text::new(view.footer), text(20.), TextColor(INK)));
-            });
+            let items: Vec<(&str, &str)> = prompts.iter().map(|(g, a)| (g.as_str(), a.as_str())).collect();
+            ui_parts::prompt_bar(root, &kit, &items);
         })
         .id();
     screen.root = Some(root);
@@ -379,6 +420,16 @@ mod tests {
         let v = shown(s.flow.as_ref().unwrap());
         assert_eq!(v.rows.first().map(|r| r.1), Some(true));
         assert_eq!(v.rows.last().map(|r| r.0.as_str()), Some("EXIT"));
+    }
+
+    #[test]
+    fn the_help_names_the_player_s_own_keys() {
+        let said = keyed("by pressing the L or R Button.\nPress the A Button, the B\nButton.", None);
+        assert_eq!(said, "by pressing the F Key.\nPress the Space / Enter Key, the Esc / Shift\nKey.");
+        assert!(!keyed(super::super::help_texts::HELP_TEXT_GREETINGS, None).contains("L or R"));
+        let bar = bar_items("up/down: PICK  A: OK  B: CANCEL", None);
+        assert_eq!(bar.iter().map(|(g, a)| (g.as_str(), a.as_str())).collect::<Vec<_>>(), [("Up / Down", "PICK"), ("Space / Enter", "OK"), ("Esc / Shift", "CANCEL")]);
+        assert_eq!(bar_items("A/B: CANCEL", None), [("Space / Enter / Esc / Shift".to_string(), "CANCEL".to_string())]);
     }
 
     #[test]
