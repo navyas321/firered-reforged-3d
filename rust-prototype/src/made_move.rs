@@ -348,6 +348,8 @@ pub struct Emitter {
     pub arc_from: f32,
     /// Let's Go: a circle in this many equal parts, one particle to each in turn (0: each by chance).
     pub parts: u32,
+    /// The `points` shape: where particles are born and the way they fly, [x, y, z, nx, ny, nz] each.
+    pub points: Vec<[f32; 6]>,
     /// A donut: units from its ring to the skin of its tube.
     pub tube: f32,
     /// A cone: radians its sides lean from its axis (+z), units it is filled along the axis, the share of the radius in from
@@ -439,6 +441,12 @@ pub struct Emitter {
     /// Let's Go: the part fades by how squarely its face is to the eye, between these two numbers (`view_fade_at`).
     #[serde(default)]
     pub view_fade: Option<[f32; 2]>,
+    /// Brilliant Diamond: the renderer's sorting number: of one file's parts the lower one is drawn over (0: none).
+    #[serde(default)]
+    pub order: i32,
+    /// Brilliant Diamond: the picture's colour is raised to this before the two colours meet (`_TexRgbPowRef`; 0: not said).
+    #[serde(default)]
+    pub picture_power: f32,
     /// Let's Go: a mesh's light tables put together (moves/made.py, `light_picture`): read across by how its face stands to the
     /// light, red mixes the second colour into the first and green is added.
     #[serde(default)]
@@ -939,6 +947,13 @@ fn travel(keep: f32, age: f32) -> (f32, f32) {
     }
     let run = (1. - keep.powf(age)) / (1. - keep);
     (run, (age - run) / (1. - keep))
+}
+
+/// The point of a `points` shape the particle of chance `r` (0 to 1) takes, and its way out; the middle where it has none.
+fn point_of(points: &[[f32; 6]], r: f32) -> ([f32; 3], [f32; 3]) {
+    let at = ((r * points.len() as f32) as usize).min(points.len().saturating_sub(1));
+    let Some(p) = points.get(at) else { return ([0.; 3], [0.; 3]) };
+    ([p[0], p[1], p[2]], [p[3], p[4], p[5]])
 }
 
 /// Where on an emitter's shape a particle is born, in shares of the radius per axis, and the way it flies from there. `r` are its
@@ -1517,6 +1532,8 @@ impl Made {
         for s in self.steps.iter().filter(|s| s.at <= frame) {
             let who = s.who.min(1);
             let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            // A body's step runs by its ease number, as a camera's does.
+            let k = if matches!(s.what.as_str(), "scale" | "tint" | "turn" | "move_to" | "move_pos" | "move_back") { eased(s.ease, k) } else { k };
             let mix = |a: f32, b: f32| a + (b - a) * k;
             let mixed = |a: [f32; 3], b: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| mix(a[i], b[i])) };
             match s.what.as_str() {
@@ -1898,7 +1915,7 @@ impl Made {
                         let at = anchor(p.toward.min(1), 0).pos;
                         (at[0] - world[0]).atan2(at[2] - world[2])
                     }
-                    None => facing + turn.map_or(0., |p| p.rot[1].to_radians()),
+                    None => facing + turn.map_or(0., |p| p.rot[1].to_radians()) + self.turn_offset(s.handle, f)[1],
                 };
                 // A shaking emitter goes from side to side.
                 if let Some(q) = held("particle_shake").filter(|q| f < q.to) {
@@ -2034,7 +2051,18 @@ impl Made {
     /// faces (`sprites`).
     fn set_roll(&self, handle: u32, frame: f32) -> [f32; 3] {
         let turn = self.steps.iter().rev().find(|p| p.what == "particle_turn" && p.handle == handle && p.at <= frame);
-        turn.map_or([0.; 3], |p| [p.rot[0].to_radians(), 0., p.rot[2].to_radians()])
+        let [x, y, z] = turn.map_or([0.; 3], |p| [p.rot[0].to_radians(), 0., p.rot[2].to_radians()]);
+        let [more_x, _, more_z] = self.turn_offset(handle, frame);
+        [x + more_x, y, z + more_z]
+    }
+
+    /// The turn (radians) added to a set's own by `frame`: each offset command goes from the offset before it, over its span, to
+    /// its own, or on by its own where it is relative, as the set's turns are (a reading).
+    fn turn_offset(&self, handle: u32, frame: f32) -> [f32; 3] {
+        self.steps.iter().filter(|p| p.what == "particle_turn_offset" && p.handle == handle && p.at <= frame).fold([0.; 3], |was, p| {
+            let k = if p.to > p.at { ((frame - p.at) / (p.to - p.at)).clamp(0., 1.) } else { 1. };
+            std::array::from_fn(|i| was[i] + (p.rot[i].to_radians() - if p.relative != 0 { 0. } else { was[i] }) * k)
+        })
     }
 
     /// The same, from its emitter's point and in the emitter's own units.
@@ -2044,7 +2072,7 @@ impl Made {
         let age = when - born;
         // Where it is born and the way out of the emitter, the same all its life.
         let own = [r(1), r(2), r(3), r(10)];
-        let (from, way) = if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else { birth(&e.shape, e.arc, e.arc_from, own) };
+        let (from, way) = if e.shape == "points" { point_of(&e.points, own[0]) } else if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else { birth(&e.shape, e.arc, e.arc_from, own) };
         // Where on the shape, and its speed out of it, turn with the shape.
         let mut start: [f32; 3] = std::array::from_fn(|a| from[a] * e.radius[a] + way[a] * e.length * r(11));
         let mut out_of: [f32; 3] = way.map(|w| w * e.speed);
@@ -3221,6 +3249,17 @@ mod tests {
     }
 
     #[test]
+    fn particles_of_a_points_shape_are_born_at_its_points_and_fly_out_along_their_ways() {
+        let m = lone(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"points","radius":[1,1,1],"speed":10,"points":[[100,0,0,1,0,0],[-100,0,0,-1,0,0]]}"#);
+        let from = anchor(0, 0);
+        let out = |frame: f32| m.sprites(frame, anchor).iter().map(|s| (s.pos[0] - from.pos[0]).abs()).collect::<Vec<f32>>();
+        let born = out(0.);
+        assert!(born.len() == 40 && born.iter().all(|x| (x - 1.).abs() < 1e-3), "{born:?}");
+        let flown = out(10.);
+        assert!(flown.iter().all(|x| (x - 2.).abs() < 1e-3), "each flies on out along its own way: {flown:?}");
+    }
+
+    #[test]
     fn particles_of_a_cone_are_born_in_its_mouth_and_lean_out_of_it_as_the_shape_is_turned() {
         let made = |emitter: &str| {
             Made::parse(&format!(
@@ -3319,6 +3358,26 @@ mod tests {
         // the metre that stood above the point lies beside it (the user faces the other way, which mirrors x)
         assert!((rolled.pos[0] - 1.).abs() < 1e-4 && (rolled.pos[1] - 1.).abs() < 1e-4, "{:?}", rolled.pos);
         assert!((rolled.turn3.expect("a card of its own plane")[2] - std::f32::consts::FRAC_PI_2).abs() < 1e-4, "{:?}", rolled.turn3);
+    }
+
+    /// A set's turn offset stands apart from its turn and is added to it, reached over the step's span (a reading).
+    #[test]
+    fn a_set_s_turn_offset_adds_to_its_turn_over_the_step_s_span() {
+        let made = |step: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[{{"at":0,"to":50,"do":"particle","handle":1,"file":"f"}},
+                  {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}}{step}]}},
+                  "files":{{"f":[{{"count":1,"life":60,"size":[1,1,1],"draw":"own","follows":true,"path":[[0,0,100,0]]}}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let turn = r#",{"at":0,"to":0,"do":"particle_turn","handle":1,"rot":[0,0,30]}"#;
+        let offset = r#",{"at":0,"to":10,"do":"particle_turn_offset","handle":1,"rot":[0,0,60]}"#;
+        let roll = |step: &str, frame: f32| made(step).sprites(frame, anchor)[0].turn3.expect("a card of its own plane")[2];
+        assert!((roll(&format!("{turn}{offset}"), 20.) - std::f32::consts::FRAC_PI_2).abs() < 1e-4, "30 and 60 together");
+        assert!((roll(offset, 5.) - 30f32.to_radians()).abs() < 1e-4, "half way at half its span");
+        let on = r#",{"at":10,"to":20,"do":"particle_turn_offset","handle":1,"rot":[0,0,2],"relative":1}"#;
+        assert!((roll(&format!("{offset}{on}"), 20.) - 62f32.to_radians()).abs() < 1e-4, "MORNING SUN: on from where it stands");
     }
 
     #[test]
@@ -3507,6 +3566,37 @@ mod tests {
         assert_eq!((shot.own, shot.eye, shot.look, shot.fov), (true, [0., 50., 80.], [0., -10., 0.], 30.));
         assert!((m.camera(5.).k - 0.5).abs() < 1e-4 && m.holds_camera(5.));
         assert_eq!(m.camera(40.).to, None);
+    }
+
+    /// SHARPEN's file shrinks PORYGON into the ball by ease 9: a body's step runs by its ease number as a camera's does (8 fast first,
+    /// 7 slow first).
+    #[test]
+    fn a_bodys_scale_step_runs_by_its_ease_number() {
+        let m = Made::parse(r#"{"format":1,"move":{"rate":30,"end":80,"steps":[{"at":4,"to":70,"do":"scale","who":0,"scale":[0.1,0.1,0.1],"ease":8}]},"files":{}}"#)
+            .expect("the made-up move reads");
+        assert!(m.stage(20., anchor).scale[0][0] < 0.5, "the even share would be 0.78");
+        assert!(m.stage(70., anchor).scale[0].iter().all(|v| (v - 0.1).abs() < 1e-6), "there at the step's end");
+    }
+
+    #[test]
+    fn a_bodys_move_and_turn_run_by_their_ease_numbers() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":40,"steps":[{"at":0,"to":10,"do":"move_pos","who":0,"pos":[0,0,100],"rate":100,"ease":7},
+                {"at":0,"to":10,"do":"turn","who":1,"rot":[0,90,0],"ease":7}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        let (half, whole) = (m.stage(5., anchor), m.stage(10., anchor));
+        assert!(whole.offset[0][2].abs() > 0.1 && (half.offset[0][2] - whole.offset[0][2] * 0.125).abs() < 1e-4);
+        assert!((half.turn[1][1] - whole.turn[1][1] * 0.125).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_bodys_tint_runs_by_its_ease_number() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":40,"steps":[{"at":0,"to":10,"do":"tint","who":0,"colour_from":[1,1,1],"power_from":0,"colour_to":[0,0,0],"power_to":0.8,"ease":8}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        assert!((m.stage(5., anchor).wash[0][3] - 0.7).abs() < 1e-4);
     }
 
     #[test]

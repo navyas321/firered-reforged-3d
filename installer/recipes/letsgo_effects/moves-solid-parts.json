@@ -1,0 +1,7 @@
+{
+  "id": "moves-solid-parts",
+  "areas": "all",
+  "changes": "A move's solid part is drawn solid: Jump Kick's foot has a smooth rim",
+  "gains": "parts of one full colour that showed their far sides through their near ones",
+  "at": "2.2.3"
+}
