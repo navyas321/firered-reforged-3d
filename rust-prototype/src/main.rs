@@ -1715,6 +1715,7 @@ fn main() {
         .init_resource::<zone_scene::ZonesAhead>()
         .add_systems(Update, zone_scene::ask_zones_ahead.after(presentation::rebuild))
         .add_systems(Update, zone_scene::give_zone_scenes.after(presentation::rebuild))
+        .add_systems(Update, zone_scene::make_zones_ahead.after(zone_scene::ask_zones_ahead))
         .add_observer(zone_scene::count_piece)
         .init_resource::<zone_scene::ZoneSolid>()
         .add_systems(Update, zone_scene::zone_solid.after(field_screen::update))

@@ -242,7 +242,7 @@ pub(super) fn shown(m: &firered_native_prototype::Map, laid: Option<&firered_nat
 /// A zone's own drawing: its model and pieces, and those of the zones that meet it. `presentation::rebuild` asks for it in place of
 /// everything it builds from FireRed's cells, after it has cleared what stood before.
 pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>,
-    standing: &mut std::collections::HashMap<String, Vec<Entity>>, at: Cell) {
+    standing: &mut std::collections::HashMap<String, Vec<Entity>>, ahead: &std::collections::HashSet<Entity>, at: Cell) {
     let Some((folder, name)) = &zones.0 else { return };
     let _slow = super::presentation::Slow::new("zone_spawn");
     // A gate with a model is the zone's own object, which stands there as a piece.
@@ -300,14 +300,17 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     .then(|| firered_native_prototype::world_zone::ship(folder, &zone, offset)).flatten().map(|s| s.file);
                 reads += from.elapsed();
                 for p in placed {
-                    let key = format!("{zone} {} {:.3} {:.3} {:.3} {:.3} {:?}", p.file, p.at[0] - offset.0 as f32, p.at[1], p.at[2] - offset.1 as f32, p.turn, p.scale);
+                    let key = piece_key(&zone, &p, offset);
                     let gate = barred.iter().chain(&gates).find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01);
                     let door = doors.iter().find(|(stand, _)| *stand == p.at);
                     let thing = taken.iter().find(|(stand, _)| p.file != model && Vec3::from(*stand).distance(Vec3::from(p.at)) < 0.01)
                         .map(|(_, cell)| ZoneThing { cell: *cell, at: Vec3::from(p.at) });
                     let appears = later.iter().find(|(name, stand, _)| *name == p.file && Vec3::from(*stand).distance(Vec3::from(p.at)) < 0.01)
                         .map(|(_, _, when)| ZoneAppears(when.clone()));
-                    if let Some(e) = standing.get_mut(&key).and_then(Vec::pop) {
+                    // One made ahead of the border (`make_zones_ahead`) has its scene already and is dressed below as a new one.
+                    let mut made = standing.get_mut(&key).and_then(Vec::pop);
+                    let waited = made.is_some_and(|e| ahead.contains(&e));
+                    if let Some(e) = made.take_if(|_| !waited) {
                         // It stands already: only where it lies from the player's place, and the cells named from there, are new.
                         let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
                         let mut root = c.entity(e);
@@ -339,15 +342,26 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                         }
                         continue;
                     }
-                    let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file)));
                     let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
-                    let mut root = c.spawn((super::presentation::geo(), ZonePiece(super::presentation::map_tag(&m.id)), Stood(key), at, Visibility::default()));
-                    // What stands on his own place is given at once; a neighbour's waits its turn (`give_zone_scenes`).
-                    if beside {
-                        root.insert(ZoneLater(scene, p.file == model));
-                    } else {
-                        root.insert(SceneRoot(scene));
-                    }
+                    let tag = ZonePiece(super::presentation::map_tag(&m.id));
+                    let mut root = match made {
+                        Some(e) => {
+                            let mut root = c.entity(e);
+                            root.remove::<MadeAhead>().insert((super::presentation::geo(), tag, at, Visibility::Inherited));
+                            root
+                        }
+                        None => {
+                            let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file)));
+                            let mut root = c.spawn((super::presentation::geo(), tag, Stood(key), at, Visibility::default()));
+                            // What stands on his own place is given at once; a neighbour's waits its turn (`give_zone_scenes`).
+                            if beside {
+                                root.insert(ZoneLater(scene, p.file == model));
+                            } else {
+                                root.insert(SceneRoot(scene));
+                            }
+                            root
+                        }
+                    };
                     if p.file == model {
                         root.insert(ZoneShell);
                     }
@@ -764,6 +778,87 @@ fn swing(player: &mut AnimationPlayer, node: AnimationNodeIndex, open: bool, end
 pub(super) struct ZonesAhead {
     of: Option<(String, String)>,
     held: Vec<Handle<Scene>>,
+    /// The next view's pieces that can be made before they are seen, nearest first.
+    waiting: Vec<Waiting>,
+}
+
+/// A piece of the next view: its `Stood` key, its scene and where it would stand seen from the next place.
+pub(super) struct Waiting {
+    key: String,
+    scene: Handle<Scene>,
+    at: Transform,
+    far: f32,
+}
+
+/// A piece made ahead of a border: hidden, of no place's tag, until the crossing takes it (`spawn`).
+#[derive(Component)]
+pub(super) struct MadeAhead;
+
+/// The `ZonePiece` tag of a piece made ahead: no place's, so no door's fade waits for it.
+const AHEAD_TAG: u64 = u64::MAX;
+
+/// Which of a zone's drawn things this is, wherever the zone lies from the player's place (`Stood`).
+fn piece_key(zone: &str, p: &firered_native_prototype::world_zone::Placed, offset: Cell) -> String {
+    format!("{zone} {} {:.3} {:.3} {:.3} {:.3} {:?}", p.file, p.at[0] - offset.0 as f32, p.at[1], p.at[2] - offset.1 as f32, p.turn, p.scale)
+}
+
+/// Which of `wanted` (key and node count, nearest first) get made in this frame: those not made yet, as many of them as stay within
+/// `budget` nodes (the first always). `made` counts what stands made ahead by key; a count of `None` is a scene not loaded yet,
+/// which waits: a root given before its file has landed would be made with all the others in the frame they land.
+fn to_make(wanted: &[(&str, Option<usize>)], made: &std::collections::HashMap<&str, usize>, budget: usize) -> Vec<usize> {
+    let mut have = made.clone();
+    let open: Vec<(usize, usize)> = wanted.iter().enumerate().filter_map(|(i, (key, nodes))| {
+        if let Some(n) = have.get_mut(key).filter(|n| **n > 0) {
+            *n -= 1;
+            return None;
+        }
+        nodes.map(|nodes| (i, nodes))
+    }).collect();
+    let count = super::presentation::pieces_within_budget(open.iter().map(|(_, nodes)| *nodes), budget);
+    open.into_iter().take(count).map(|(i, _)| i).collect()
+}
+
+/// Makes the next view's pieces, hidden, a node budget a frame, and takes away those of a view he has turned from.
+pub(super) fn make_zones_ahead(mut c: Commands, ahead: Res<ZonesAhead>, scenes: Res<Assets<Scene>>, made: Query<(Entity, &Stood), With<MadeAhead>>) {
+    if ahead.waiting.is_empty() && made.is_empty() {
+        return;
+    }
+    let _slow = super::presentation::Slow::new("zones_ahead");
+    let mut wanted: std::collections::HashMap<&str, usize> = Default::default();
+    for w in &ahead.waiting {
+        *wanted.entry(w.key.as_str()).or_default() += 1;
+    }
+    let mut kept: std::collections::HashMap<&str, usize> = Default::default();
+    for (e, stood) in &made {
+        match wanted.get_mut(stood.0.as_str()).filter(|n| **n > 0) {
+            Some(n) => {
+                *n -= 1;
+                *kept.entry(stood.0.as_str()).or_default() += 1;
+            }
+            None => c.entity(e).despawn(),
+        }
+    }
+    let list: Vec<(&str, Option<usize>)> = ahead.waiting.iter()
+        .map(|w| (w.key.as_str(), scenes.get(&w.scene).map(|s| s.world.iter_entities().count().max(1)))).collect();
+    for i in to_make(&list, &kept, super::presentation::PIECE_NODES_PER_FRAME) {
+        let w = &ahead.waiting[i];
+        c.spawn((ZonePiece(AHEAD_TAG), MadeAhead, Stood(w.key.clone()), SceneRoot(w.scene.clone()), w.at, Visibility::Hidden));
+    }
+}
+
+/// The pieces of `zone` (lying at `offset`) that can be made before they are seen: not the ones something is done to when their
+/// scene is ready (a door's leaf, a gate, the healing machine, a model that moves), which the crossing makes as before.
+fn can_wait(folder: &std::path::Path, zone: &str, offset: Cell, gates: &[Vec3]) -> Vec<firered_native_prototype::world_zone::Placed> {
+    let model = format!("models/{zone}.glb");
+    let moves = folder.join("models").join(format!("{zone}.anim.json")).is_file();
+    let mut stands: Vec<Vec3> = gates.to_vec();
+    stands.extend(leaves(folder, zone, offset).unwrap_or_default().into_iter().map(|(at, _)| Vec3::from(at)));
+    stands.extend(gate_pieces(folder, zone, offset).unwrap_or_default().into_iter().map(|(at, _)| Vec3::from(at)));
+    stands.extend(firered_native_prototype::world_zone::machines(folder, zone, offset).into_iter().map(Vec3::from));
+    stands.extend(firered_native_prototype::world_zone::heals(folder, zone, offset).unwrap_or_default().into_iter().map(|h| Vec3::from(h.at)));
+    drawing(folder, zone, offset).unwrap_or_default().into_iter()
+        .filter(|p| if p.file == model { !moves } else { !stands.iter().any(|at| at.distance(Vec3::from(p.at)) < 0.01) })
+        .collect()
 }
 
 /// Asks for the models and pieces of the zones a walk over the nearest border would bring into view.
@@ -793,11 +888,79 @@ pub(super) fn ask_zones_ahead(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>
     }).unwrap_or_default();
     // (the same paths `spawn` asks, so what has landed is what it draws)
     ahead.held = files.into_iter().map(|file| server.load(GltfAssetLabel::Scene(0).from_asset(file))).collect();
+    let mut waiting = Vec::new();
+    if let Some((here, via)) = &of {
+        let next = s.world.map(via);
+        let off = map.joined.iter().find(|(id, _)| id == via).map_or(Vec3::ZERO, |(_, o)| Vec3::new(o.0 as f32, 0., o.1 as f32));
+        let player = Vec3::new(cell.0 as f32, 0., cell.1 as f32);
+        let gates: Vec<Vec3> = laid.into_iter().flat_map(|l| l.gates(via)).filter(|g| g.model.is_some())
+            .map(|g| Vec3::from(firered_native_prototype::world_zone::placed(g.at))).collect();
+        let stands = drawn(here, cell);
+        let mut seen = std::collections::HashSet::new();
+        for (zone, offset) in shown(next, laid, Cell::default()).into_iter().filter(|s| !stands.contains(&s.0) && seen.insert(s.clone())) {
+            let model = format!("models/{zone}.glb");
+            let shaped = next.layout_showing().map(|form| format!("models/{zone}@{form}.glb")).filter(|f| folder.join(f).is_file());
+            for mut p in can_wait(folder, &zone, offset, &gates) {
+                if let Some(shaped) = shaped.as_ref().filter(|_| p.file == model) {
+                    p.file = shaped.clone();
+                }
+                let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
+                waiting.push(Waiting {
+                    key: piece_key(&zone, &p, offset),
+                    scene: server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file))),
+                    far: (at.translation + off).distance_squared(player),
+                    at,
+                });
+            }
+        }
+    }
+    waiting.sort_by(|a, b| a.far.total_cmp(&b.far));
+    ahead.waiting = waiting;
     ahead.of = of;
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_next_view_is_made_a_budget_a_frame_and_nothing_twice() {
+        let wanted = [("a", Some(900)), ("b", Some(900)), ("c", Some(900)), ("d", None), ("a", Some(900))];
+        let none = Default::default();
+        assert_eq!(super::to_make(&wanted, &none, 2000), [0, 1]);
+        let two = std::collections::HashMap::from([("a", 1), ("b", 1)]);
+        // (`c` and the second `a`; `d` waits for its file)
+        assert_eq!(super::to_make(&wanted, &two, 2000), [2, 4]);
+        let all = std::collections::HashMap::from([("a", 2), ("b", 1), ("c", 1)]);
+        assert_eq!(super::to_make(&wanted, &all, 2000), Vec::<usize>::new());
+        // (a scene over the whole budget still goes, alone)
+        assert_eq!(super::to_make(&[("e", Some(5000)), ("f", Some(1))], &none, 2000), [0]);
+    }
+
+    #[test]
+    fn a_frame_makes_its_budget_of_the_next_view_and_a_view_turned_from_goes() {
+        use bevy::prelude::*;
+        let mut app = App::new();
+        app.init_resource::<Assets<Scene>>().init_resource::<super::ZonesAhead>().add_systems(Update, super::make_zones_ahead);
+        let scene = |app: &mut App, nodes: usize| {
+            let mut world = World::new();
+            (0..nodes).for_each(|_| {
+                world.spawn_empty();
+            });
+            app.world_mut().resource_mut::<Assets<Scene>>().add(Scene::new(world))
+        };
+        let waiting = [("a", 1200), ("b", 1200), ("c", 300)].map(|(key, nodes)| {
+            super::Waiting { key: key.to_string(), scene: scene(&mut app, nodes), at: Transform::default(), far: 0. }
+        });
+        app.world_mut().resource_mut::<super::ZonesAhead>().waiting = waiting.into();
+        let made = |app: &mut App| {
+            app.update();
+            app.world_mut().query_filtered::<(), With<super::MadeAhead>>().iter(app.world()).count()
+        };
+        // (1200 alone; then 1200 and 300; then nothing)
+        assert_eq!([made(&mut app), made(&mut app), made(&mut app)], [1, 3, 3]);
+        app.world_mut().resource_mut::<super::ZonesAhead>().waiting.clear();
+        assert_eq!(made(&mut app), 0);
+    }
+
     use super::*;
     use std::path::Path;
 
@@ -1845,6 +2008,38 @@ mod tests {
         let asked = |duration| super::super::presentation::border_ahead(&world, "route17", at, None, duration);
         assert_eq!(asked(16), None);
         assert_eq!(asked(4).as_deref(), Some("route18"));
+    }
+
+    /// A crossing whose next view was made ahead takes what was made: that zone's root is the one made, shown, and no new one is given.
+    #[test]
+    fn a_crossing_takes_the_pieces_made_ahead() {
+        use crate::Simulation;
+        #[derive(Resource, Default)]
+        struct Spawned(usize);
+        let dir = firered_native_prototype::TestPath::new(format!("zone-ahead-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(dir.join("world").join("models")).unwrap();
+        for zone in ["pallet", "route1"] {
+            std::fs::write(dir.join("world").join("models").join(format!("{zone}.glb")), b"fixture").unwrap();
+        }
+        let folder = dir.join("world");
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for (id, joined) in [("pallet", vec![]), ("route1", vec![("pallet".to_string(), Cell(0, 40))])] {
+            let map = world.maps.iter_mut().find(|m| m.id == id).unwrap();
+            map.heights = vec![0.; map.width() * map.height()];
+            map.connections.clear();
+            map.joined = joined;
+        }
+        let (mut app, _dir) = five_frames_of(world, "pallet", Default::default(), dir);
+        assert_eq!(standing(&mut app).len(), 1, "route1 is not in view");
+        let piece = super::drawing(&folder, "route1", Cell::default()).unwrap().remove(0);
+        let made = app.world_mut().spawn((super::Stood(super::piece_key("route1", &piece, Cell::default())), SceneRoot(Default::default()),
+            ZonePiece(super::AHEAD_TAG), super::MadeAhead, Transform::default(), Visibility::Hidden)).id();
+        app.init_resource::<Spawned>().add_observer(|_: On<Add, Stood>, mut spawned: ResMut<Spawned>| spawned.0 += 1);
+        app.world_mut().resource_mut::<Simulation>().game.map = "route1".into();
+        app.update();
+        assert_eq!((app.world().resource::<Spawned>().0, standing(&mut app).len()), (0, 2));
+        let w = app.world();
+        assert_eq!((w.get::<super::MadeAhead>(made).is_some(), *w.get::<Visibility>(made).unwrap()), (false, Visibility::Inherited));
     }
 
     #[test]
