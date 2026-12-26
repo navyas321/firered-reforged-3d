@@ -623,6 +623,23 @@ fn a_shut_gate_is_walked_and_a_fall_is_a_way_in() {
     assert!(reach(&opened(&map, &[], vec![fall]), Cell(4, 1), &nobody).ways.contains("upstairs"));
 }
 
+/// The floor round `at`, a row a slash: `.` walked, `~` surfed, `#` shut, `p` one who stands, `D` a way out, `S` the cell itself.
+fn floor_about(map: &firered_native_prototype::Map, at: Cell, stand: &std::collections::HashSet<(i32, i32)>) -> String {
+    let mark = |c: Cell| {
+        if c == at { 'S' } else if !map.in_bounds(c) { ' ' } else if stand.contains(&(c.0, c.1)) { 'p' } else if map.warps.iter().any(|w| w.at == c) { 'D' }
+        else if firered_native_prototype::surfable_behavior(map.behavior(c)) { '~' } else if map.terrain_walkable(c) { '.' } else { '#' }
+    };
+    (-6..=6).map(|y| (-6..=6).map(|x| mark(Cell(at.0 + x, at.1 + y))).collect::<String>()).collect::<Vec<_>>().join("/")
+}
+
+#[test]
+fn a_shut_start_s_floor_is_drawn() {
+    let mut map = firered_native_prototype::Map::empty("room", ["..#"].iter().map(|s| s.to_string()).collect(), Cell(0, 0));
+    map.cells = map.tiles.concat().bytes().map(|b| if b == b'#' { 0x0400 } else { 0 }).collect();
+    let row = floor_about(&map, Cell(0, 0), &std::collections::HashSet::from([(1, 0)]));
+    assert_eq!(row.split('/').nth(6), Some("      Sp#    "));
+}
+
 /// The ways into `map` from which a player walks to `to`, each named by where it leads (a door's or a pad's place, a joined edge's
 /// neighbour). The ground, and the people who `stand` on it: story gates are not asked (they give way in play); cut trees and rocks
 /// are not asked for `ways` and are for `bare`,
@@ -1199,9 +1216,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             let stand = field.actors.actors.iter().filter(|a| a.present && a.visible && stands_in_the_way(&a.object.graphics, a.object.movement) && a.at != came.1)
                 .map(|a| (a.at.0, a.at.1)).collect();
             // (what the story opens stands open for the walks: a gate, a quiz door, a card's; a fall arrives where no door is)
-            let shut = map;
-            let map = &ground_walked_in(&sim.world, shut, false);
-            let mut reached = ways_in(&ground_walked_in(&sim.world, shut, true), came.1, &stand);
+            let shut_map = map;
+            let map = &ground_walked_in(&sim.world, shut_map, false);
+            let mut reached = ways_in(&ground_walked_in(&sim.world, shut_map, true), came.1, &stand);
             let mut acts: std::collections::HashSet<(i32, i32)> = field.actors.actors.iter().filter(|a| a.present && a.visible && a.object.trainer_type != 0)
                 .flat_map(|a| (1..=i32::from(a.object.trainer_sight)).map(|k| (a.at.0 + a.facing.0 * k, a.at.1 + a.facing.1 * k))).collect();
             if let Some(line) = field.line_map(&came.0) {
@@ -1215,12 +1232,16 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             let path = reached.ways.iter().filter(|w| !reached.stopped.contains_key(w.as_str()))
                 .find_map(|w| doors.get(w.as_str())?.iter().find_map(|&d| way_in(map, d, came.1, &stand, &acts)).map(|p| (w.clone(), p)));
             // (the keys meet a gate the scene's own state has shut: such a walk is not pressed)
-            let open_now = |c: &Cell| (shut.terrain_walkable(*c) || firered_native_prototype::surfable_behavior(shut.behavior(*c)))
+            let open_now = |c: &Cell| (shut_map.terrain_walkable(*c) || firered_native_prototype::surfable_behavior(shut_map.behavior(*c)))
                 && !field.actors.actors.iter().any(|a| a.present && a.visible && a.at == *c && a.object.graphics.ends_with("ITEM_BALL"));
             if let Some((from, path)) = path.filter(|p| p.1.len() > 1 && p.1[1..].iter().all(open_now)) {
                 if let Some(at) = self::stand(spec, on).ok().and_then(|(mut other, _)| pressed_in(&mut other, &came.0, &path)) {
                     println!("PROOF WALK OFF {spec} | to be read: the keys pressed from {from} stop at {},{} before the start", at.0, at.1);
                 }
+            }
+            // (a start shut: the floor as the walks see it round it, `S` the start, `p` one who stands, so its cause is read from the log)
+            if shut(&reached) {
+                println!("PROOF SHUT {spec} | start {},{} | {}", came.1 .0, came.1 .1, floor_about(&ground_walked_in(&sim.world, shut_map, false), came.1, &stand));
             }
             // (after the second rig, whose standing recorded its own)
             STOOD.set(reached);
