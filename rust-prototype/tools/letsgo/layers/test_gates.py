@@ -370,3 +370,9 @@ def test_in_every_made_place_a_gate_that_wears_a_shutter_has_its_doorway():
             if door and {tuple(c) for c in g["cells"]} != door:
                 bad.append((data.get("firered"), g["spot"], g["cells"]))
     assert not bad, "%d: %s" % (len(bad), bad)
+
+
+def test_a_shutter_s_doorway_is_the_walked_run_through_its_cell():
+    """The Mansion's 2F (15,8)-(15,9): turned a quarter, the spot's other cell to the north is wall, the doorway runs south."""
+    spot = {"kind": "object", "model": "t_door01.gfbmdl", "cell": [1, 1], "turn": 90.0, "conditioned": True}
+    assert gates.doorways([spot], {(0, 1), (1, 1), (1, 2), (2, 2)}) == [{(1, 1), (1, 2)}]

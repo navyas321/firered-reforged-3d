@@ -128,19 +128,25 @@ def test_a_door_firered_takes_the_player_from_never_moves():
     assert layer["cells"]["warp:4,0"] == [1, 0]
 
 
-def test_a_doorway_two_cells_wide_beside_a_shutter_takes_a_barrier_in_the_other():
-    """The Mansion's 2F: Let's Go's shutter stands in one cell, and the cell under it was a way round it."""
-    things = {"npc:1": ((0, 0), (0, 1)), "npc:2": ((4, 0), (4, 1))}
-    rows = ["..#..", ".....", ".....", "..#.."]
-    layer, zone, theirs = lay(["....."], [((2, 0), True)], rows, things, [([(2, 1)], [(2, 0)], True)], spot="s")
-    assert {tuple(c) for g in layer["gates"] for c in g["cells"]} == {(2, 1), (2, 2)}
+def test_a_cut_is_weighed_by_the_things_that_never_move():
+    """The Mansion's 2F: a hall's person laid on the stair's side of a cut made its barrier read as no gain, and he, at home with no barrier,
+    was not moved."""
+    things = {"warp:0,0": ((0, 0), (0, 0)), "npc:2": ((4, 0), (1, 2)), "npc:3": ((5, 0), (0, 2)), "warp:5,0": ((5, 0), (4, 0))}
+    rows = ["..#..", ".....", "..#.."]
+    layer, zone, theirs = lay(["......"], [((2, 0), False)], rows, things, [([(4, 1)], [(2, 0)], False)], doors=[(0, 0), (5, 0)])
     same_as_fire_red(layer, zone, theirs, things)
 
 
-def test_a_person_on_the_wrong_side_of_a_cut_does_not_stop_its_barrier():
-    """The Mansion's 2F: FireRed's person is on the main floor when the switch is pressed, ours lies on the stair's side of the doorway, so the
-    barrier there was weighed as no gain (one pair right, one wrong) and he, reading as at home with no barrier, was not moved."""
-    things = {"npc:1": ((0, 0), (0, 1)), "npc:2": ((4, 0), (1, 2)), "npc:3": ((5, 0), (4, 1))}
-    rows = ["..#..", ".....", ".....", "..#.."]
-    layer, zone, theirs = lay(["......"], [((2, 0), False)], rows, things, [([(2, 1)], [(2, 0)], False)], spot="s")
-    same_as_fire_red(layer, zone, theirs, things)
+def test_a_room_with_no_door_of_its_own_is_the_piece_across_its_gate():
+    """The Mansion's July 10th diary: it lay outside its room, and the rule shut it in where it lay."""
+    things = {"warp:0,0": ((0, 0), (0, 0)), "sign:4,0": ((4, 0), (2, 0))}
+    layer, zone, theirs = lay(["....."], [((3, 0), True)], ["......"], things, [([(4, 0)], [(3, 0)], True)], doors=[(0, 0)], spot="s")
+    assert [g["cells"] for g in layer["gates"]] == [[[4, 0]]] and layer["cells"]["sign:4,0"] == [5, 0]
+
+
+def test_a_gate_beside_an_empty_hall_stands_in_that_hall_at_firered_s_length():
+    """The Mansion's 1F: FireRed's second gate of a chain, two cells and more, shrank to one cell in the stairs' room."""
+    things = {"warp:0,0": ((0, 0), (0, 0))}
+    theirs_rows = [".....", "....."]
+    layer, _, _ = lay(theirs_rows, [((2, 0), True), ((2, 1), True)], ["..#...", "..#..."], things, [([(1, 0)], [(2, 0), (2, 1)], True)], doors=[(0, 0)])
+    assert {tuple(c) for g in layer["gates"] for c in g["cells"]} == {(3, 0), (3, 1)}
