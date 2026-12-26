@@ -181,3 +181,15 @@ def test_the_hiding_of_the_scenes_own_effects_draws_nothing_and_can_be_switched_
         assert made.lacks(move, {}, {}) == ['unread SpecialObjectRenderVisible']
     finally:
         made.lg_particles.ON = on
+
+
+def test_the_scaling_of_a_blur_we_do_not_draw_holds_no_move_back_and_can_be_switched_off():
+    move = bd.convert([command(12, 'DprSetDOFSensorScale', move='0', scale='0.000000')], 7)
+    assert [u['code'] for u in move['unread']] == ['DprSetDOFSensorScale']
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'blur_not_drawn'}
+        assert made.lacks(move, {}, {}) == ['unread DprSetDOFSensorScale']
+    finally:
+        made.lg_particles.ON = on
