@@ -14,7 +14,7 @@ def gate(cells, sense):
     return {"cells": [list(c) for c in cells], "make": "mansion_gate", "opens": [{"flag": FLAG, "set": sense}]}
 
 
-def lay(fr_rows, fr_gates, rows, things, gates_):
+def lay(fr_rows, fr_gates, rows, things, gates_, doors=()):
     """`fr_gates`: [(FireRed cell, sense)]; `things`: {id: (FireRed cell, made cell)}; `gates_`: [(made cells, FireRed cells, sense)]."""
     theirs = [grid(*fr_rows) - {c for c, s in fr_gates if s != on} for on in (False, True)]
     layer = {"cells": {i: list(m) for i, (_, m) in things.items()},
@@ -23,6 +23,9 @@ def lay(fr_rows, fr_gates, rows, things, gates_):
     for i, (f, _) in things.items():
         assert i.startswith("npc:") or tuple(map(int, i.split(":")[1].split(","))) == tuple(f)
     zone = {"cells": list(rows)}
+    size = len(fr_rows[0]) * len(fr_rows)      # every warp a landing, but the `doors`
+    place.update(warps=[{"at": list(f), "map": "m"} for i, (f, _) in things.items() if i.startswith("warp:")], tiles=[[0] * len(fr_rows[0])] * len(fr_rows),
+                 cells=[0] * size, behaviors=[0x69 if (k % len(fr_rows[0]), k // len(fr_rows[0])) in doors else 0 for k in range(size)])
     gates.settle(layer, place, zone, theirs)
     return layer, zone, theirs
 
@@ -114,3 +117,10 @@ def test_the_rule_is_the_last_mover_of_a_lay(tmp_path, monkeypatch):
     lay.lay(str(tmp_path), str(tmp_path), None)
     done = [d for d in done if d != "plan.report"]
     assert done[-2:] == ["gates.settle_of", "gates.mark_ours"], done[-4:]
+
+
+def test_a_door_firered_takes_the_player_from_never_moves():
+    """The Mansion's stairs are Let's Go's own doors: the rule moves what is beside them, never them."""
+    things = {"warp:0,0": ((0, 0), (0, 0)), "warp:4,0": ((4, 0), (1, 0))}
+    layer, _, _ = lay(["....."], [((2, 0), True)], ["......"], things, [([(3, 0)], [(2, 0)], True)], doors=[(0, 0), (4, 0)])
+    assert layer["cells"]["warp:4,0"] == [1, 0]

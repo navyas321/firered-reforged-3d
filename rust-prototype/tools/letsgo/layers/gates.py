@@ -464,9 +464,10 @@ def settle(layer, place, zone, theirs):
             home[room] = min(free, key=lambda p: (-votes.get(p, 0), -len(pieces[p]), p))
             held[home[room]] = room
     talk = lambda c: {(c[0] + dx, c[1] + dy) for dx, dy in anchors.STEPS}
+    doors = {"warp:%d,%d" % tuple(w["at"]) for w in place.get("warps", []) if anchors.fires(place, w)}      # Let's Go's own never move
     for ident in ids:
         room = room_of[ident]
-        if room not in home or there(pieces, cells[ident]) == {home[room]}:
+        if ident in doors or room not in home or there(pieces, cells[ident]) == {home[room]}:
             continue
         others = {c for i, c in cells.items() if i != ident}
         goals = {i: {c} if i.startswith("warp:") else talk(c) for i, c in cells.items() if i != ident}

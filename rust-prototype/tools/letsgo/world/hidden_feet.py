@@ -108,6 +108,7 @@ def cells(zone, layers, drawn, views):
     named = unseen.held(layers, zone) | {tuple(s['cell']) for s in zone.get('spots', [])}
     gates = [g for layer in layers for g in layer.get('gates', [])]
     states = [set()] + [{tuple(c) for g in gates if any(o.get('set', on) != on for o in g.get('opens', ())) for c in g['cells']} for on in (False, True)]
+    states = [gone | {tuple(b['cell']) for layer in layers for b in layer.get('blocked', [])} for gone in states]      # a row's wall is no way
     shut = []
     for x, z in asked:
         own = boxed(zone.get('cameras', []), x + .5, z + .5) or (pitch, view[1])
