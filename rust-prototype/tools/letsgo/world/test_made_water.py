@@ -141,3 +141,15 @@ def test_a_fall_out_of_the_rock_has_its_water_sheet_too():
 def test_a_zone_s_pools_are_water_to_the_maker_and_stay_shut_to_the_walker():
     zone = dict(zone='spa', kind='cave', cells=['###', '###'], pools=[[1, 0]])
     assert made_water.under_rocks(zone)['cells'] == ['#~#', '###'] and zone['cells'] == ['###', '###']
+
+
+def test_a_fall_s_water_runs_on_to_the_rock_faces_at_its_sides():
+    # Cape Brink: rock on both sides of the fall, its faces standing half a cell back from the cell's line, the bed carried to them.
+    zone = dict(kind='route', cells=['#~#', '#.#', '#~#'], floor=['ggg', 'gfg', 'ggg'], floor_kinds={'g': 'grass', 'f': 'waterfall'},
+                heights=[[331, 300, 331], [331, 225, 331], [331, 150, 331]])
+    sheet, band = made_water.shapes(zone, {(1, 1)})
+    xs = {p[0] for p, _, _ in sheet}
+    assert xs == {0.5, 2.5}, xs
+    assert {a for _, _, a in sheet} == {made_water.ALPHA} and not band, 'no band lies over a fall: its sides are no thinner than its middle'
+    open_side = dict(zone, cells=['#~.', '#..', '#~.'])
+    assert {p[0] for p, _, _ in made_water.shapes(open_side, {(1, 1)})[0]} == {0.5, 2.0}, 'no face there: the water keeps the line'
