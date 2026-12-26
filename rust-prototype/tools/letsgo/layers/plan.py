@@ -387,6 +387,10 @@ def _lay(key, place, table, zone_id, data, firered, field):
     walled = {(x, z) for z, row in enumerate(data[zone_id]["cells"]) for x, c in enumerate(row) if c == "#"} - zone["walked"] | {c for c, _ in blocked}
     for ident in anchors.on_pieces(place, made.cells, zone["walked"], walled, {r.get("event") for r in file["rows"]}):
         made.spot_of.pop(ident, None)
+    for cell in anchors.posts_shut(place, made.cells, zone["walked"], {tuple(s["cell"]) for s in data[zone_id]["spots"] if s["kind"] == "a"},
+                                   {tuple(c) for g in gated for c in g["cells"]} | {tuple(v) for k, v in made.cells.items() if k.startswith("warp:")}):
+        blocked.append((cell, "a sign's board"))
+        zone["walked"] -= {cell}
     hand_placed = final_rows(file, made.cells, made.spot_of)
     things = ["npc:%d" % n["local_id"] for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith(anchors.THINGS + anchors.OBSTACLES)]
     lines.near_its_person(triggers, place, made, zone["walked"])

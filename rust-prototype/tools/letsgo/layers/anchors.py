@@ -1291,6 +1291,31 @@ def on_pieces(place, cells, walked, walled, kept=()):
     return out
 
 
+def posts_shut(place, cells, walked, talk, held=()):
+    """Out of doors Let's Go draws a sign's board and marks the cell it is read at (`talk`): where FireRed shuts the sign's own cell, ours
+    stays on it and is shut too, read from the cell before it. A door's or a gate's cell (`held`), a cell with no floor to read it from
+    and one whose loss would part the floor round it are left walked. -> the cells to shut, in the signs' order."""
+    width = len(place["tiles"][0]) if place.get("tiles") else 0
+    out, floor = [], set(walked)
+    for s in place.get("signs", []):
+        here, (x, y) = cells.get("sign:%d,%d" % tuple(s["at"])), s["at"]
+        if here is None or not width or place.get("indoor"):
+            continue
+        here, i = tuple(here), y * width + x
+        if not (place["cells"][i] >> 10) & 3 or place["behaviors"][i] == COUNTER or here not in talk or here in held or here not in floor:
+            continue
+        near = [c for c in ((here[0] + dx, here[1] + dz) for dx, dz in ((0, -1), (0, 1), (-1, 0), (1, 0))) if c in floor]
+        front = (here[0], here[1] + 1)
+        if not near or s.get("facing") == "north" and front not in near:
+            continue
+        rest = floor - {here}
+        reached = distances(rest, near[0])
+        if all(c in reached for c in near):
+            out.append(here)
+            floor = rest
+    return out
+
+
 def computers(place, cells, spot_of, furniture):
     """A computer one reads with no piece of the room at it or beside it is read before the nearest computer the zone draws (`bm_pc`), a free
     cell. Moves `cells`; -> the events moved."""

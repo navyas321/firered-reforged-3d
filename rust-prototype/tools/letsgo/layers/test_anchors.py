@@ -1164,3 +1164,23 @@ def test_a_sign_fire_red_puts_on_a_shut_cell_lies_on_the_piece_north_of_it():
     assert anchors.on_pieces(there, laid := {"sign:0,1": (1, 4)}, walked, {(1, 5)}) == ["sign:0,1"], "the one shut cell beside it"
     assert laid["sign:0,1"] == (1, 5)
     assert anchors.on_pieces(there, {"sign:0,1": (1, 4)}, walked, {(1, 5), (0, 4)}) == [], "two, neither north: not told which"
+
+
+def test_an_outdoor_sign_on_let_s_go_s_own_sign_cell_is_shut_with_floor_to_read_it_from():
+    """Let's Go draws a board and marks its talk point; FireRed shuts the sign's cell, so ours is shut too."""
+    width = 9
+    cells = [0] * width * 3
+    for x in range(width):
+        cells[width + x] = 1 << 10
+    signs = [{"at": [x, 1]} for x in range(8)]
+    signs[3]["facing"] = "north"
+    there = dict(place(signs=signs), indoor=False, tiles=["........."] * 3, cells=cells, behaviors=[0] * width * 3)
+    at = {0: (1, 1), 1: (4, 1), 2: (6, 1), 3: (8, 1), 4: (10, 1), 5: (12, 1), 6: (14, 1), 7: (16, 5)}
+    laid = {"sign:%d,1" % x: c for x, c in at.items()}
+    walked = {(x, z) for x in range(20) for z in (1, 2)}
+    walked -= {(8, 2), (9, 1)}                            # 3 reads from the south only; 
+    walked |= {(16, 4), (16, 5), (16, 6)}                 # 7 stands in a passage one wide
+    talk = set(at.values())
+    talk.discard(at[2])                                   # nothing of Let's Go's stands there
+    got = anchors.posts_shut(there, laid, walked, talk, {at[4]})
+    assert got == [at[0], at[1], at[5], at[6]], "no talk point; a door or gate; a cell that would cut a passage"

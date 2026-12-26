@@ -50,3 +50,20 @@ def test_no_room_s_sign_of_a_thing_lies_on_the_floor_before_its_piece():
             if (x, z) in floor and (x, z - 1) not in floor and zone["cells"][z - 1][x] == "#" and (x, z - 1) not in held:
                 bad.append((layer["firered"], tuple(sign["at"]), (x, z)))
     assert not bad, "%d: %s" % (len(bad), bad)
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_no_outdoor_sign_s_board_is_walked():
+    """anchors.posts_shut: FireRed shuts the sign's cell and Let's Go marks its board on ours; a gate's and a door's cells open and shut."""
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    bad = []
+    for layer in layers:
+        place, zone = maps.get(layer["firered"], {}), zones[layer["zone"]]
+        if not place.get("tiles") or place.get("indoor"):
+            continue
+        floor = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "."} | {tuple(c) for c in layer.get("open", [])}
+        floor -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+        held = {tuple(c) for g in layer.get("gates", []) for c in g["cells"]} | {tuple(v) for k, v in layer["cells"].items() if k.startswith("warp:")}
+        talk = {tuple(s["cell"]) for s in zone["spots"] if s["kind"] == "a"}
+        bad += [(layer["firered"], c) for c in anchors.posts_shut(place, layer["cells"], floor, talk, held)]
+    assert not bad, "%d: %s" % (len(bad), bad)
