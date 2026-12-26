@@ -187,6 +187,8 @@ pub(super) fn end_battle(app: &mut App, winner: usize) {
         2 => {
             screen.battle.run();
         }
+        // (B_OUTCOME_CAUGHT: won with the wild Pokemon in the ball; the field takes it into the party or the boxes)
+        7 => (screen.battle.winner, screen.battle.caught) = (Some(0), true),
         w => screen.battle.winner = Some(w),
     }
     screen.active = false;

@@ -1122,7 +1122,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         if battle_on(&app) {
             battles.push(foe(&app));
             fought += 1;
-            end_battle(&mut app, 0);
+            end_battle(&mut app, won_as(about));
         }
         // A line said, or the player moved with no input: a script of the map's entry has him (it may say nothing).
         let game = &app.world().resource::<Simulation>().game;
@@ -1358,7 +1358,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             // The battle is not what is proven here (only which Pokemon it is against): the player wins it.
             battles.push(foe(&app));
             fought += 1;
-            end_battle(&mut app, 0);
+            end_battle(&mut app, won_as(about));
         }
         let asked = asked(&app);
         if let Some(request) = asked.as_ref().filter(|_| n % 4 == 0) {
@@ -1581,6 +1581,17 @@ fn a_walk_on_the_map_a_scene_warps_to_is_a_walk_and_the_warp_is_not() {
     assert!(!stepped_on_a_map(&at("center", 9), &at("center", 9)));
 }
 
+/// How a scene's battles end: won, or for a row that says "(catch)" with the wild Pokemon caught.
+fn won_as(about: &str) -> usize {
+    if about.contains(" (catch)") { 7 } else { 0 }
+}
+
+#[test]
+fn a_row_that_says_catch_ends_its_battle_caught() {
+    assert_eq!(won_as("route12: Route12_EventScript_Snorlax (press A) (catch)"), 7);
+    assert_eq!(won_as("route12: Route12_EventScript_Snorlax (press A)"), 0);
+}
+
 /// The player is set beside the person a talk's recipe names, facing him, where the map's entry left him.
 fn go_to_the_person(app: &mut App, about: &str) {
     let Some(name) = about.split_once(" (press A)").and_then(|(head, _)| head.split_once(": ")).map(|(_, name)| name) else { return };
@@ -1676,7 +1687,10 @@ fn go_to_the_sign(app: &mut App, name: &str) {
         .flat_map(|a| (1..=i32::from(a.object.trainer_sight)).map(|k| Cell(a.at.0 + a.facing.0 * k, a.at.1 + a.facing.1 * k))).collect();
     let mut sim = app.world_mut().resource_mut::<Simulation>();
     let map = sim.world.map(&sim.game.map);
-    let signs = signs_of(map.signs.iter().map(|s| (s.script.as_str(), (s.at, s.facing.as_deref()))), name);
+    let mut signs = signs_of(map.signs.iter().map(|s| (s.script.as_str(), (s.at, s.facing.as_deref()))), name);
+    // (of several signs that say one script, the one the scene starts beside)
+    let here = sim.game.position;
+    signs.sort_by_key(|(at, _)| (at.0 - here.0).abs() + (at.1 - here.1).abs());
     // (where a made room has no floor on the side FireRed asks, the player stands on another: the game presses a sign from any side)
     let any = [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)];
     let mut sides: Vec<(Cell, Cell)> = Vec::new();
