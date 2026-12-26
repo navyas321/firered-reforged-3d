@@ -1,0 +1,7 @@
+{
+  "id": "moves-screen-kind-lg",
+  "areas": "all",
+  "changes": "A move's particle now carries whether its file draws it on the screen",
+  "gains": "Moves' screen parts are told from parts in the world",
+  "at": "2.2.1"
+}

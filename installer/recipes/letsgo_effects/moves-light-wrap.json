@@ -1,0 +1,7 @@
+{
+  "id": "moves-light-wrap",
+  "areas": "all",
+  "changes": "A move model's light table is read past its end as Let's Go wraps it",
+  "gains": "Pay Day's coins turn gold and deep orange as they tumble",
+  "at": "2.2.1"
+}
