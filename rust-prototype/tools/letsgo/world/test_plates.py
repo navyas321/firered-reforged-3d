@@ -26,3 +26,15 @@ def test_the_pass_after_the_reading_writes_each_zone_s_plates(tmp_path, monkeypa
     plates.write("romfs", str(tmp_path))
     read = lambda n: json.loads((tmp_path / "zones" / (n + ".json")).read_text(encoding="utf-8"))
     assert read("a")["plates"] == [[5, 32]] and "plates" not in read("b")
+
+
+def test_an_update_s_world_holds_our_own_zones_and_the_pass_leaves_them(tmp_path, monkeypatch):
+    import json
+    (tmp_path / "zones").mkdir()
+    zones = {"read": {"zone": "read", "origin": [1, 0], "source": {}}, "ours": {"zone": "ours", "kind": "cave"}}
+    for name, zone in zones.items():
+        (tmp_path / "zones" / (name + ".json")).write_text(json.dumps(zone), encoding="utf-8")
+    monkeypatch.setattr(plates, "of_zone", lambda romfs, where, origin: [[5, 32]])
+    plates.write("romfs", str(tmp_path))
+    read = lambda n: json.loads((tmp_path / "zones" / (n + ".json")).read_text(encoding="utf-8"))
+    assert read("read")["plates"] == [[5, 32]] and read("ours") == zones["ours"]
