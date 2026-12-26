@@ -1383,3 +1383,12 @@ def test_the_reading_of_a_primitive_alpha_can_be_switched_off():
         assert unread == {'primitive alpha'}
     finally:
         lg_particles.ON = on
+
+
+def test_a_cards_hang_is_half_the_offset_word_and_can_be_switched_off(monkeypatch):
+    # 0x0d0 and 0x0d4 beside the toward-eye word: Brilliant Diamond's twin teeth say their `pivot` is half that word.
+    b = block(floats=[(0xd0, 0.5), (0xd4, 1.0)])
+    assert lg_particles.emitter('made', b)['pivot'] == [0.25, 0.5, 0.0]
+    assert 'pivot' not in lg_particles.emitter('made', block())
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'card_hang'})
+    assert 'pivot' not in lg_particles.emitter('made', b)
