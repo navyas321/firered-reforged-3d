@@ -2636,6 +2636,22 @@ mod tests {
         assert_eq!(walk(99, Cell(0, 1)), None, "a list the layer does not name");
     }
 
+    /// Pewter Museum (12-26): RED's two free steps to the counter ended one cell short of it on the made room.
+    #[test]
+    fn a_short_walk_whose_free_steps_miss_its_end_goes_the_layer_s_way() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 1, "movement": 25, "kind": "short", "steps": ["right", "right"], "ends": [{"from": [0, 1], "to": [3, 1]}]},
+            {"actor": 1, "movement": 26, "kind": "short", "steps": ["right", "right"], "ends": [{"from": [0, 1], "to": [2, 1]}]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let way = laid.walk(&world, "town", 1, 25, Cell(0, 1), 3).expect("the layer's way");
+        assert_eq!(way.iter().fold(Cell(0, 1), |at, d| at.offset(*d)), Cell(3, 1), "it ends at the counter");
+        assert_eq!(laid.walk(&world, "town", 1, 26, Cell(0, 1), 3), None, "steps that meet its end are stepped as before");
+    }
+
     /// Cinnabar's boat (12-26): the layer lays FireRed's sea cell past the zone's east edge; moved to the nearest walked cell it
     /// started on the shore and its five steps west ran over the lawn into the Poke Mart.
     #[test]
