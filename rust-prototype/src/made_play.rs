@@ -574,7 +574,7 @@ pub(super) fn draw(
     let stage = m.stage(frame, anchor);
     for (_, mut ch) in &mut pokemon {
         let who = ch.battle_side().and_then(|b| sides.iter().position(|&s| s == b));
-        let wanted = (who.map_or(1., |w| stage.speed[w]), who.map_or(0., |w| stage.turn[w][0]), ch.is_trainer() && !stage.trainers);
+        let wanted = (who.map_or(1., |w| stage.speed[w]), who.map_or(0., |w| stage.turn[w][0]), ch.is_trainer() && !stage.trainers && !battle_stage::light_refused());
         if (ch.pace, ch.lean, ch.veiled) != wanted {
             (ch.pace, ch.lean, ch.veiled) = wanted;
         }
