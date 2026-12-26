@@ -5510,3 +5510,12 @@ def test_a_wall_on_a_ledge_s_rim_over_water_is_a_rock_or_nothing_never_a_block(t
     assert [r['model'] for r in out] == ['pieces/rock.glb'], 'the rock stays'
     out, files = make_zone.made_blocked(row, dict(cave, source={}), Pieces(), print)
     assert out == [] and not files
+
+
+def test_the_tower_lobby_s_statues_are_let_s_go_s_own():
+    """Three plain stone boxes stood where Let's Go has a statue of its own (its gyms' t009r02_statue01): no row lays our box figure."""
+    with open(os.path.join(os.path.dirname(__file__), 'dress.json'), encoding='utf-8') as f:
+        furnished = json.load(f)['furnished']
+    assert not [z for z, rows in furnished.items() if isinstance(rows, list) and any(r.get('rule') == 'statue' for r in rows)]
+    lobby = [r for r in furnished['trainer_tower_lobby'] if 'statue' in str(r.get('part'))]
+    assert [(r['cells'], r['from']) for r in lobby] == [([7, 8, 1, 2], 't009r0201'), ([10, 8, 1, 2], 't009r0201'), ([15, 9, 1, 1], 't009r0201')]
