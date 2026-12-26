@@ -1371,6 +1371,22 @@ def test_the_heal_screen_slides_the_way_a_still_picture_is_moved(tmp_path, monke
     assert keys == [[0, -0.0625], [59, -1.0]]
 
 
+def test_the_heal_screen_keeps_the_colours_its_clip_turns(tmp_path, monkeypatch):
+    """The ball and its rings turn cyan with the screen: the clip's `EmissionColor` and `RimColor` go to the game as the file has them
+    (only a coordinate's move is turned in sign)."""
+    anm = tmp_path / 'bin' / 'field' / 'model' / 'anm'
+    anm.mkdir(parents=True)
+    (anm / 'pc_machine_s.gfbanm').write_bytes(b'x')
+    colour = dict(kind=2, keys=[[0, [1.0, 0.443, 0.0]], [59, [0.0, 0.635, 1.0]]])
+    monkeypatch.setattr(make_zone.material_anim, 'decode', lambda data: dict(frames=60, fps=30, materials={
+        'ball_sha': {'Tex01_Translate_U': dict(kind=2, keys=[[0, 0.04], [59, 1.0]]), 'EmissionColor': colour, 'RimColor': colour,
+                     'Tex01_Translate_V': dict(kind=2, keys=[[0, 0.0], [59, 0.0]])}}))
+    ball = make_zone.screen_tracks(str(tmp_path))['materials']['ball_sha']
+    assert sorted(ball) == ['EmissionColor', 'RimColor', 'Tex01_Translate_U']
+    assert ball['EmissionColor'] == colour and ball['RimColor'] == colour
+    assert ball['Tex01_Translate_U']['keys'] == [[0, -0.04], [59, -1.0]]
+
+
 @pytest.mark.parametrize('glow, shaded', [(None, True), ([1.0, 0.5, 0.0], False)])
 def test_an_emission_object_that_glows_nowhere_is_shaded_as_an_object(tmp_path, glow, shaded):
     """BUG-7387c648, the Center's counter salmon for Let's Go's deep red: FieldObjectShader_Emission wears the object's shadow ramp, and
@@ -5702,6 +5718,65 @@ def test_a_stand_row_s_kind_goes_with_its_ask_and_its_cell_stays_the_place_s_own
     (tmp_path / 'layers' / 'z.json').write_text(json.dumps({'zone': 'z', 'blocked': [{'cell': [2, 1], 'what': make_zone.LIES_ON, 'piece': 'table'}]}))
     assert ('stand:table', [2, 1]) in make_zone.asked_of(str(tmp_path), 'z')
     assert make_zone.busy_of(str(tmp_path), 'z') == {(2, 1)}
+
+
+@pytest.mark.parametrize('name, mode', [('disp_sha', 'BLEND'), ('glass_case', 'MASK')])
+def test_the_healing_screens_pane_is_blended_and_no_other_faint_pane(tmp_path, name, mode):
+    """The Center's screen wears a pane of dots whose corners are three tenths there (BlendMode 5): cut at half it drew nothing. The
+    pane is taken by its material's name: no other faint pane changes."""
+    shader = 'FieldObjectShader_Emission'
+    switches, values = {'DiscardEnable': True}, {'BlendMode': 5}
+    data = b''.join(struct.pack('<3f4B2f', x, y, 0.0, 204, 255, 253, 76, 0.25, 0.75) for x, y in ((100, 100), (200, 100), (100, 200)))
+    pane = dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=[dict(type=0, fmt=0, count=3), dict(type=7, fmt=3, count=4), dict(type=3, fmt=0, count=2)], data=data)
+    model = dict(textures=['dots'], materials=[dict(name=name, shader=shader, maps=[('Texture01', 0)], switches=switches, values=values, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[pane])
+    settings = [dict(name=name, shader=shader, switches=switches, values=values, colors={}, render={}, maps=[dict(slot='Texture01', picture='dots', sampler={})])]
+    tex = folder(tmp_path / 'tex', dots=(239, 240, 239, 255))
+    j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    assert j['materials'][0]['alphaMode'] == mode
+
+
+@pytest.mark.parametrize('name', ['ball_sha', 'disp_sha', 'glass_case'])
+def test_the_healing_machines_ball_and_pane_hand_the_game_their_own_figures_uncut(tmp_path, name):
+    """The ball's program adds a rim to its picture and mixes that by its emission; the pane's lays a streak by the eye's direction. Both
+    figures go to the game as the file has them (a strength over 1 is not cut), for those two materials by name and for no other."""
+    shader = 'FieldObjectShader_Emission'
+    slots = {'ball_sha': ['HighlightMap', 'Texture01', 'EmissionMap'], 'disp_sha': ['HighlightMap', 'Reflection_tex', 'Texture01'],
+             'glass_case': ['HighlightMap', 'Reflection_tex', 'Texture01', 'EmissionMap']}[name]
+    values = {'Emissive_Intensity': 1.3, 'Reflection_Level': 0.7, 'Reflection_tex_size': 1.2}
+    colors = {'EmissionColor': [1.0, 0.4, 0.0], 'RimColor': [0.7, 0.1, 0.1]}
+    data = b''.join(struct.pack('<3f4B2f', x, y, 0.0, 204, 255, 253, 255, 0.25, 0.75) for x, y in ((100, 100), (200, 100), (100, 200)))
+    mesh = dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=[dict(type=0, fmt=0, count=3), dict(type=7, fmt=3, count=4), dict(type=3, fmt=0, count=2)], data=data)
+    pictures = [slot.lower() for slot in slots]
+    model = dict(textures=pictures, materials=[dict(name=name, shader=shader, maps=[(slot, i) for i, slot in enumerate(slots)], switches={}, values=values, colors=colors)],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh])
+    settings = [dict(name=name, shader=shader, switches={}, values=values, colors=colors, render={}, maps=[dict(slot=slot, picture=slot.lower(), sampler={}) for slot in slots])]
+    tex = folder(tmp_path / 'tex', **{p: (10 + 20 * i, 240, 239, 255) for i, p in enumerate(pictures)})
+    j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    lg = j['materials'][0]['extras']['lg']
+    assert lg.get('ball') == ([1.3, 1.0, 0.4, 0.0] if name == 'ball_sha' else None)
+    assert lg.get('pane') == ([0.7, 1.2] if name == 'disp_sha' else None)
+    base = j['materials'][0]['pbrMetallicRoughness']['baseColorTexture']['index']
+    if name == 'ball_sha':      # the rim's mask
+        assert lg['tex'][5] >= 0 and lg['tex'][5] != base
+    if name == 'disp_sha':      # the streak and its mask
+        assert lg['tex'][1] >= 0 and lg['tex'][5] >= 0 and len({lg['tex'][1], lg['tex'][5], base}) == 3
+
+
+@pytest.mark.parametrize('switch', [True, False])
+def test_reading_the_panes_streak_from_the_top_is_said_by_a_switch_of_its_own(tmp_path, monkeypatch, switch):
+    """Which way up the streak's picture is read is our own reading, not the file's: the maker says it, and one switch takes it back."""
+    monkeypatch.setattr(make_zone, 'STREAK_FROM_TOP', switch, raising=False)
+    shader = 'FieldObjectShader_Emission'
+    slots = ['HighlightMap', 'Reflection_tex', 'Texture01']
+    data = b''.join(struct.pack('<3f4B2f', x, y, 0.0, 204, 255, 253, 255, 0.25, 0.75) for x, y in ((100, 100), (200, 100), (100, 200)))
+    mesh = dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=[dict(type=0, fmt=0, count=3), dict(type=7, fmt=3, count=4), dict(type=3, fmt=0, count=2)], data=data)
+    model = dict(textures=[s.lower() for s in slots], materials=[dict(name='disp_sha', shader=shader, maps=[(s, i) for i, s in enumerate(slots)], switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh])
+    settings = [dict(name='disp_sha', shader=shader, switches={}, values={}, colors={}, render={}, maps=[dict(slot=s, picture=s.lower(), sampler={}) for s in slots])]
+    tex = folder(tmp_path / 'tex', **{s.lower(): (10 + 20 * i, 240, 239, 255) for i, s in enumerate(slots)})
+    j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    assert j['materials'][0]['extras']['lg'].get('streak_from_top') == (1 if switch else None)
 
 
 def test_the_trainer_tower_s_computers_stand_on_a_counter():
