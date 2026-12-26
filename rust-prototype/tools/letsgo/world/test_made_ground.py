@@ -1362,3 +1362,53 @@ def test_two_places_that_share_one_deck_show_no_pier_wall_on_their_join():
         strips = made_ground.faces(made_ground.laid(zone), {}, lambda role: 'grass').get('pier', [])
         assert not [q for q in strips if all(abs(p[2] - edge) < 0.25 for p in q)], edge
         assert strips, 'the deck still has its wood toward the water'
+
+
+def a_mass():
+    """A mass of rock 4 by 4 with a flat top 2 by 2 (tiles at a top's four corners touch it by a corner alone): walks at 0 north, east and
+    south, at 1.0 west, and a flight at the south-east corner."""
+    cells = ['.......', '.####..', '.####..', '.####..', '.####..', '.......', '.......']
+    heights = [[0] * 7 for _ in cells]
+    for z in range(1, 5):
+        heights[z][0] = 100
+    floor = ['ggggggg'] * 7
+    heights[3][5], heights[4][5] = 100, 50
+    floor[4] = 'gggggxg'
+    return dict(zone='z', kind='route', width=7, height=7, cells=cells, walls=[''.join('r' if c == '#' else ' ' for c in row) for row in cells],
+                tops=['       ', '       ', '  TT   ', '  TT   ', '       ', '       ', '       '], heights=heights, floor=floor,
+                floor_kinds={'g': 'grass', 'x': 'stairs'})
+
+
+def test_a_mass_a_stair_and_a_step_meet_whole():
+    zone = a_mass()
+    top, face = made_ground.rock_field(zone)
+    high = max(top.values())
+    assert not [c for c in [(1, 1), (4, 1), (1, 4), (4, 4)] if face[c][0] != high], 'a corner of the mass under its top'
+    faces = made_ground.faces(zone, TOPS, lambda role: 'grass')
+    assert not unshared(triangles(faces), (0.5, 0.5, 5.5, 5.5))
+    wear = {role: (None, dict(whole=dict(a_profile(), material=0), half=None), 1.0) for role in faces if role.startswith('course_')}
+    donor = dict(textures=[], materials=[dict(name='cliff03')])
+    for role, sides in faces.items():
+        for side in sides if role.startswith('course_') else ():
+            mesh = made_ground.model_of({role: [side]}, wear, donor)['meshes'][0]
+            xs, zs = ([p[k] for line in side for p in line] for k in (0, 2))
+            for p in struct.iter_unpack('<12f4B', mesh['data']):
+                far = max(min(xs) - p[0] / 100, p[0] / 100 - max(xs), min(zs) - p[2] / 100, p[2] / 100 - max(zs), 0)
+                assert far <= made_ground.LIP_BAND + 0.01, (side, far)
+
+
+def test_a_cell_at_a_top_s_corner_stands_at_the_top():
+    """Ruin Valley (20,12): FireRed draws a mass with top tiles and corner tiles; a corner cell touches no top by a side, took the walk
+    beside it and left a notch 1.5 deep."""
+    top, face = made_ground.rock_field(a_mass())
+    assert face[4, 1] == (max(top.values()), 'rock')      # the north-east corner: walks at 0 lie on two sides of it
+
+
+def test_a_lip_lies_on_a_level_crest_alone():
+    """Ruin Valley (20..21, 10): where three heights meet, one line of a north side ends lower than the other; turned out by one height
+    for both, its point was thrown a cell and more north, a sliver hanging over the grass."""
+    donor = dict(textures=[], materials=[dict(name='cliff03')])
+    wear = {'course_grass': (None, dict(whole=dict(a_profile(), material=0), half=None), 1.0)}
+    uneven = ([(1, 0.0, 2.0), (1, 1.0, 2.0)], [(0, 0.0, 2.0), (0, 0.6, 2.0)])
+    mesh = made_ground.model_of({'course_grass': [uneven]}, wear, donor)['meshes'][0]
+    assert min(p[2] / 100 for p in struct.iter_unpack('<12f4B', mesh['data'])) >= 2.0 - made_ground.LIP_BAND - 0.01
