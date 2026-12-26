@@ -609,13 +609,14 @@ def lay(found, place, zone, plan, rows=()):
     return Laid([out[i] for i in sorted(out)], named, sorted(set(faults)))
 
 
-def restand(laid, theirs, cells, templates, walked):
+def restand(laid, theirs, cells, templates, walked, doors=()):
     """A list the script plays from where FireRed's object stands starts on the cell the walker holds here, whatever pass moved him
-    after the walks were laid (`theirs`: the scripts' walks, FireRed's cells). Changes `laid`."""
+    after the walks were laid (`theirs`: the scripts' walks, FireRed's cells). One whose object stands on a way in (`doors`) comes out
+    of it, and keeps his rows. Changes `laid`."""
     for walk in laid:
         who, own = walk["actor"], templates.get(walk["actor"])
         cell = cells.get("npc:%d" % who)
-        if who in (PLAYER, CAMERA) or cell is None or len(walk.get("ends", ())) != 1:
+        if who in (PLAYER, CAMERA) or own in doors or cell is None or len(walk.get("ends", ())) != 1:
             continue
         pairs = [p for w in theirs if w["actor"] == who and w.get("movement") == walk.get("movement") for p in w["ends"]]
         end = walk["ends"][0]

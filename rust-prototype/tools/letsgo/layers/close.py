@@ -1205,7 +1205,8 @@ def lay(world, maps, field=None, hand=None, only=None):
         place = maps[layer["firered"]]
         if field and layer.get("walks"):
             walked = {(x, z) for z, row in enumerate(zones[layer["zone"]]["cells"]) for x, c in enumerate(row) if c == "."} - {tuple(b["cell"]) for b in layer.get("blocked", [])}
-            walks.restand(layer["walks"], walks.read(place, field).walks, layer["cells"], {n["local_id"]: tuple(n["at"]) for n in place.get("npcs", [])}, walked)
+            walks.restand(layer["walks"], walks.read(place, field).walks, layer["cells"], {n["local_id"]: tuple(n["at"]) for n in place.get("npcs", [])}, walked,
+                          {tuple(w["at"]) for w in place.get("warps", [])})
     if only is None:      # a report of the whole world
         left += walked_round(maps, zones, layers, gates)
     for name, data in files.items():
