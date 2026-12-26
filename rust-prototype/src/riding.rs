@@ -241,8 +241,24 @@ pub struct PlaceCamera {
     pub eye: [f32; 3],
     pub look: [f32; 2],
     pub fov: f32,
+    /// The eye and the point looked at from there at the box's north end, where Let's Go slides between two (its kind 2 box).
+    #[serde(default)]
+    pub north: Option<CameraEnd>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+pub struct CameraEnd {
+    pub eye: [f32; 3],
+    pub look: [f32; 2],
 }
 impl PlaceCamera {
+    /// The camera at the height `z` of the map (cells, southward): a box of two eyes gives its own at the south end, the second at the
+    /// north end and between them what lies between.
+    pub fn seen(&self, z: f32) -> PlaceCamera {
+        let Some(north) = self.north else { return *self };
+        let part = ((self.area[3] - z) / (self.area[3] - self.area[1]).max(f32::EPSILON)).clamp(0., 1.);
+        let mix = |a: f32, b: f32| a + (b - a) * part;
+        PlaceCamera { eye: std::array::from_fn(|i| mix(self.eye[i], north.eye[i])), look: std::array::from_fn(|i| mix(self.look[i], north.look[i])), ..*self }
+    }
     pub fn view(&self) -> View {
         // The file's eye is measured from the player's feet, as `look` is: from the point looked at it is nearer by that much.
         let [x, y, z] = self.eye;
@@ -354,7 +370,7 @@ mod tests {
         for (eye, look, pitch, boom) in [([0.0f32, 7.95, 8.3], [1.4f32, 0.], 38.3f32, 10.57f32), ([0., 3.506, 6.469], [0.395, -3.803], 16.9, 10.73),
             ([0., 6.42, 3.012], [-5.136, -3.556], 60.4, 13.29)]
         {
-            let view = super::PlaceCamera { area: [0.; 4], eye, look, fov: 35. }.view();
+            let view = super::PlaceCamera { area: [0.; 4], eye, look, fov: 35., north: None }.view();
             assert!((view.pitch.to_degrees() - pitch).abs() < 0.1 && (view.boom - boom).abs() < 0.01, "{eye:?} {look:?}: {} {}", view.pitch.to_degrees(), view.boom);
             // (the eye, from the feet, up and south: where the file puts it)
             let at = (look[0] + view.boom * view.pitch.sin(), look[1] + view.boom * view.pitch.cos());
