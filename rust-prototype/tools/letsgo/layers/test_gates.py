@@ -1,4 +1,5 @@
 """Gates on made-up scripts and a made-up zone: FireRed's set-tile commands give the cells, the zone's object spots the piece."""
+import glob
 import json
 import os
 import pytest
@@ -135,7 +136,9 @@ def test_a_beam_shuts_the_whole_way_it_stands_in():
 
 WORLD = os.environ.get("FIRERED_MADE_WORLD")
 # each boulder switch and the landings FireRed presses it from (Victory Road)
-SWITCHES = {"r023d0101": ((23, 21), [(14, 24)]), "r023d0102": ((5, 31), [(4, 20)]), "r023d0103": ((10, 15), None)}
+# 3F: the two ladders from 2F that FireRed can solve from; its ladders (39,17) and (37,10) lie in a pocket its own boulder (35,13) shuts
+# from inside too, and ours keeps that shape
+SWITCHES = {"r023d0101": ((23, 21), [(14, 24)]), "r023d0102": ((5, 31), [(4, 20)]), "r023d0103": ((10, 15), [(36, 18), (8, 10)])}
 
 
 def floor_of(layers, zones, layer, open_vars=()):
@@ -298,3 +301,71 @@ def test_a_statue_s_switch_doors_are_no_key_doors():
     opened = {(1, 2): {"flag": 620, "set": True}, (7, 2): {"flag": 620, "set": False}}
     assert gates.by_rooms({"warps": []}, zone, opened, _floor(), {}) == {}
     assert gates.by_rooms({"warps": []}, zone, {c: dict(o, flag=o["flag"] + i) for i, (c, o) in enumerate(opened.items())}, _floor(), {}), "two keys' doors are paired"
+
+
+def shutter(ident, cell, turn=90.0):
+    return {"id": ident, "kind": "object", "model": "t009r02_door01.gfbmdl", "conditioned": True, "cell": list(cell), "at": [cell[0] + 0.5, 0.0, cell[1] + 0.5], "turn": turn}
+
+
+def test_a_gate_that_wears_let_s_go_s_shutter_shuts_exactly_its_doorway():
+    """Mansion 2F (D-1937): FireRed's row, carried two cells east of the shutter, was shut there and the shutter's own cell walked."""
+    rows = ["." * 20 if z != 7 else "." * 15 + "#" + "." * 4 for z in range(12)]      # (15, 7) wall: the doorway is (15, 8) alone
+    walked = {(x, y) for x in range(20) for y in range(12)}
+    tiles = {(1, y): {1, 0} for y in range(4, 9)}
+    named = [[1, y, 17, y] for y in range(4, 9)]
+    got = gates.lay(tiles, named, {"spots": [shutter("z:object:3", (15, 8))], "cells": rows}, walked)
+    assert [(g["cells"], g.get("spot")) for g in got] == [([[15, 8]], "z:object:3")]
+    assert {(n[2], n[3]) for n in named} == {(15, 8)}, "the script's set-tile commands reach the doorway"
+
+
+def test_what_is_seen_shut_is_shut_in_both_states_of_the_switch():
+    """gates.seen_and_shut: a shut cell lies under a drawn piece, a drawn shutter stands on shut cells, and no wall of ours stands
+    beside a gate's doorway."""
+    zone = {"cells": ["." * 30] * 20, "spots": [shutter("z:object:3", (15, 8)), shutter("z:object:4", (28, 15))]}
+    gate = {"cells": [[17, 8]], "model": "t009r02_door01.gfbmdl", "spot": "z:object:3", "shut": False, "opens": [{"flag": 620, "set": False}]}
+    layer = {"gates": [gate], "blocked": [{"cell": [15, 9], "what": "wall", "ours": True}]}
+    got = gates.seen_and_shut(layer, zone)
+    assert ("unseen", (17, 8)) in got, "shut with nothing drawn on it"
+    assert ("walked through", "z:object:3", (15, 8)) in got and ("walked through", "z:object:4", (28, 15)) in got
+    assert ("wall", (15, 9)) in got
+    good = {"gates": [dict(gate, cells=[[15, 8], [15, 7]])], "lifted": ["z:object:4"]}
+    assert gates.seen_and_shut(good, zone) == []
+
+
+def test_a_gate_s_cells_matched_onto_a_stair_fire_red_leaves_open_are_set_off_it():
+    """Matched cell by cell, the Mansion's 1F barrier landed on the west stairs: pressing a statue shut the way up."""
+    rows = ["#" * 9] + ["#.......#" for _ in range(6)] + ["#" * 9]
+    piece = [(20, 20), (21, 20), (20, 21), (21, 21)]
+    named = [[x, y, x - 16, y - 18] for x, y in piece]                # matched onto (4,2)..(5,3)
+    zone = {"spots": [], "cells": rows}
+    stair = [((10, 10), (5, 2))]
+    got = gates.lay({c: {1} for c in piece}, [list(n) for n in named], zone, set(piece), kept=stair)
+    assert [5, 2] not in got[0]["cells"] and len(got[0]["cells"]) == 4
+    own = gates.lay({c: {1} for c in piece}, [list(n) for n in named], zone, set(piece), kept=[((21, 20), (5, 2))])
+    assert own == gates.lay({c: {1} for c in piece}, [list(n) for n in named], zone, set(piece)), "a door among FireRed's own cells moves no gate"
+
+
+def test_only_a_room_s_shutter_no_gate_wears_is_lifted():
+    door = shutter("z:object:4", (28, 15))
+    town = dict(shutter("z:object:5", (3, 3)), model="town002_gym_door01.gfbmdl")
+    zone = {"kind": "room", "spots": [shutter("z:object:3", (15, 8)), door, town]}
+    assert gates.lifted(zone, [{"spot": "z:object:3"}]) == ["z:object:4"]
+    assert gates.lifted(dict(zone, kind="town"), []) == []
+
+
+@pytest.mark.skipif(not os.environ.get("FIRERED_MADE_WORLD"), reason="FIRERED_MADE_WORLD names no made world")
+def test_in_every_made_place_a_gate_that_wears_a_shutter_has_its_doorway():
+    world = os.environ["FIRERED_MADE_WORLD"]
+    bad = []
+    for path in glob.glob(os.path.join(world, "layers", "*.json")):
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        with open(os.path.join(world, "zones", "%s.json" % data.get("zone")), encoding="utf-8") as f:
+            zone = json.load(f)
+        ground = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in ".~"}
+        spots = {s["id"]: s for s in zone.get("spots", []) if s["kind"] == "object" and "door01" in str(s.get("model")) and s.get("conditioned")}
+        for g in data.get("gates", []):
+            door = {c for way in gates.doorways([spots[g["spot"]]], ground) for c in way} if g.get("spot") in spots else set()
+            if door and {tuple(c) for c in g["cells"]} != door:
+                bad.append((data.get("firered"), g["spot"], g["cells"]))
+    assert not bad, "%d: %s" % (len(bad), bad)

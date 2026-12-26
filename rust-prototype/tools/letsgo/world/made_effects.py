@@ -19,10 +19,10 @@ FALL_FILE = 'bin/field/effect/particle/ef_env_cave/ef_env_cave_water.ptcl'
 SHEET = (0.1062, 0.388, 0.2774)      # its sheet as the file places it, in cells: wide, tall, long (its mesh at the particles' unit)
 
 
-def falls_rows(zone):
+def falls_rows(zone, log=print):
     """The effect rows of a zone's waterfalls: one for each block of its fall cells, with the line it tops on (`top`: [y, z], the water
     above, the block's north edge), the line it lands on (`foot`, its south edge) and how many cells it is wide. Nothing of the file is
-    stretched (`scale` 1). A block with no drop is a fault of the place and stops the maker."""
+    stretched (`scale` 1). A block with no drop (water level above and below) has no water to fall: no row."""
     import made_ground
     left = dict(made_ground.flights(zone, 'waterfall')) if zone.get('cells') else {}
     rows = []
@@ -40,7 +40,8 @@ def falls_rows(zone):
         top = max(level(x, min(zs) - 1, h + climb / 4) for (x, _), (h, climb) in block.items())
         foot = min(level(x, max(zs) + 1, h - climb / 4) for (x, _), (h, climb) in block.items())
         if top <= foot:
-            raise ValueError('%s: the fall at (%d, %d) has no drop' % (zone.get('zone'), min(xs), min(zs)))
+            log('world: %s: the fall cells at (%d, %d) lie level: no falling water there' % (zone.get('zone'), min(xs), min(zs)))
+            continue
         rows.append(dict(name=FALL, file=FALL_FILE, at=[min(xs) + wide / 2, round(foot, 4), min(zs) + long_ / 2], turn=0.0, scale=[1, 1, 1],
                          top=[round(top, 4), float(min(zs))], foot=[round(foot, 4), float(max(zs) + 1)], wide=wide))
     return rows
@@ -215,7 +216,7 @@ def falls(world, diamond):
         json.dump(table, f, separators=(',', ':'))
 
 
-def add_falls(world):
+def add_falls(world, log=print):
     """Each zone file's falls, placed once: a second run changes nothing."""
     top = os.path.join(world, 'zones')
     for f in sorted(os.listdir(top)):
@@ -225,7 +226,7 @@ def add_falls(world):
         with open(path, encoding='utf-8') as fh:
             zone = json.load(fh)
         had = zone.get('effects', [])
-        now = [e for e in had if not e['name'].startswith((FALL, DIAMOND))] + falls_rows(zone)
+        now = [e for e in had if not e['name'].startswith((FALL, DIAMOND))] + falls_rows(zone, log)
         if now != had:
             zone['effects'] = now
             with open(path, 'w', encoding='utf-8', newline='\n') as fh:
@@ -505,7 +506,7 @@ def make(romfs, world, log=print):
     out_dir = os.path.join(world, 'effects')
     folder = os.path.join(out_dir, 'pictures')
     effects, seen, saved, not_made = {}, {}, {}, []
-    add_falls(world)
+    add_falls(world, log)
     for name, file in sorted(all_effects(world).items()):
         path = os.path.join(romfs, *file.split('/'))
         if not os.path.isfile(path):

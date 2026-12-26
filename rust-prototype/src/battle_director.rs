@@ -816,15 +816,11 @@ pub(super) enum BallClip {
 /// The longest the stage is given for a clip it was asked to play; and how long a beat waits to learn that there is
 /// no stage (no model on it) to wait for.
 const ACT_MAX_SECS: f32 = 4.0;
-/// FireRed's hit: DoHitAnimBlinkSpriteEffect (battle_controller_opponent.c 343-360, and the player's) blinks the sprite, toggling it every 4 frames,
-/// for 32 frames; the hit's wait (waitstate) ends there, and the health bar (healthbarupdate) starts after it. Frames, as FireRed counts them.
+/// FireRed's hit: DoHitAnimBlinkSpriteEffect (battle_controller_opponent.c 343-360, and the player's) blinks its sprite for 32 frames (not done
+/// here: a model is never hidden by a hit); the hit's wait (waitstate) ends there, and the health bar (healthbarupdate) starts after it. Frames, as FireRed counts them.
 pub const HIT_BLINK_FRAMES: u32 = 32;
 /// The hit's wait in seconds: the same whatever length the model's hurt clip is.
 pub const HIT_BLINK_SECS: f32 = HIT_BLINK_FRAMES as f32 / 60.;
-/// Whether the sprite of a hit target is hidden `frames` frames after the hit began (the 4-frame toggle, hidden first).
-pub fn hit_blink_hidden(frames: u32) -> bool {
-    frames < HIT_BLINK_FRAMES && (frames / 4) % 2 == 0
-}
 const ACT_NO_STAGE_SECS: f32 = 0.3;
 
 /// The shakes FireRed's catch line stands for (0 to 3), or 4 for "Gotcha!" (battle.rs `catch`). The smokes read the
@@ -6670,9 +6666,6 @@ RATTATA") } else { name.to_string() };
         let gap = bar - hit;
         // FireRed's blink task completes on its 33rd call (data[1] == 32), and the bar's task starts on a following one: 32 to 34 frames.
         assert!((HIT_BLINK_FRAMES..=HIT_BLINK_FRAMES + 2).contains(&gap), "the bar starts {gap} frames after the hit, FireRed's is {HIT_BLINK_FRAMES}");
-        let hidden: Vec<bool> = (0..36).map(hit_blink_hidden).collect();
-        assert!(hidden[0..4].iter().all(|h| *h) && hidden[4..8].iter().all(|h| !*h) && hidden[8..12].iter().all(|h| *h), "hidden 4 frames, shown 4, hidden 4");
-        assert!(hidden[28..].iter().all(|h| !*h), "shown again at the end: the 8th toggle (frame 28) shows it, and it stays shown");
     }
 
     /// The prize money counts up in PRIZE_COUNT_SECS, easing out: it starts fast, lands exactly on the amount, and never passes it.

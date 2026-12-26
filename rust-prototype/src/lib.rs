@@ -802,7 +802,7 @@ impl World {
                 if n.graphics.starts_with("OBJ_EVENT_GFX_VAR_") {
                     n.name.clear();
                 }
-                n.name = speaker_tag(&n.name, &n.script);
+                n.name = tag_of(&m.id, n.local_id, &n.name, &n.script);
                 n.graphics = people_models::table().on_map(&m.id, &n.graphics);
             }
         }
@@ -6022,18 +6022,43 @@ mod door_moving_tests {
 /// People FireRed names in their lines and draws with a picture many share: their script carries the name.
 const NAMED_BY_SCRIPT: [&str; 2] = ["Selphy", "Lostelle"];
 
-/// The name on a speaker's box. The import names a person after his picture file, with its number or letter (WOMAN 2, OLD MAN 1,
+/// People FireRed names whose own object holds no script of theirs: (map, local id, name). SELPHY waits in the last room of
+/// Lost Cave.
+const NAMED_BY_PLACE: [(&str, u16, &str); 1] = [("lost_cave_room10", 1, "Selphy")];
+
+/// `speaker_tag`, one named by where he stands first.
+fn tag_of(map: &str, local_id: u16, name: &str, script: &str) -> String {
+    let placed = NAMED_BY_PLACE.iter().find(|p| p.0 == map && p.1 == local_id);
+    match placed {
+        Some(p) if name.chars().any(char::is_lowercase) => p.2.to_owned(),
+        Some(p) => p.2.to_uppercase(),
+        None => speaker_tag(name, script),
+    }
+}
+
+/// The name on a speaker's box, in the letters it came in (the world's people read `Woman 2`, a story game's `WOMAN 2`). The import names a person after his picture file, with its number or letter (WOMAN 2, OLD MAN 1,
 /// WORKER M, TUBER M WATER): those are dropped; TEAM ROCKET's are its grunts; one his script names wears that name.
 fn speaker_tag(name: &str, script: &str) -> String {
+    let capitals = !name.chars().any(char::is_lowercase);
+    let said = |own: &str| if capitals { own.to_uppercase() } else { own.to_owned() };
     if let Some(own) = NAMED_BY_SCRIPT.iter().find(|own| script.ends_with(&format!("_{own}"))) {
-        return (*own).to_owned();
+        return said(own);
     }
-    if matches!(name, "Rocket M" | "Rocket F") {
-        return "Rocket Grunt".to_owned();
+    if let Some((_, own)) = SAID_OTHERWISE.iter().find(|w| w.0.eq_ignore_ascii_case(name)) {
+        return said(own);
     }
-    let files_own = |w: &str| w.len() == 1 || w.chars().all(|c| c.is_ascii_digit()) || w == "Land" || w == "Water";
+    let files_own = |w: &str| w.len() == 1 || w.chars().all(|c| c.is_ascii_digit()) || w.eq_ignore_ascii_case("land") || w.eq_ignore_ascii_case("water");
     name.split(' ').filter(|w| !files_own(w)).collect::<Vec<_>>().join(" ")
 }
+
+/// Pictures whose file's name is no word for a box: a thing that only speaks wears none, names are spelled as FireRed spells
+/// them, and the files' own words are said plainly.
+const SAID_OTHERWISE: [(&str, &str); 17] = [
+    ("Rocket M", "Rocket Grunt"), ("Rocket F", "Rocket Grunt"),
+    ("Mew Truck", ""), ("Mew Truck Tail", ""), ("Mew Gate", ""), ("Mew Switch", ""), ("Remaker Desk", ""), ("Seagallop", ""), ("SS Anne", ""),
+    ("Ho Oh", "Ho-Oh"), ("Mr Fuji", "Mr. Fuji"), ("Prof Oak", "Prof. Oak"), ("Lt Surge", "Lt. Surge"),
+    ("MG Deliveryman", "Man"), ("GBA Kid", "Boy"), ("Trainer Tower Dude", "Man"), ("Union Room Receptionist", "Receptionist"),
+];
 
 #[cfg(test)]
 mod speaker_tag_tests {
