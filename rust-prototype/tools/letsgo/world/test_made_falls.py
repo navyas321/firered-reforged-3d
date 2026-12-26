@@ -119,7 +119,7 @@ def _field_bundle(monkeypatch):
 
     monkeypatch.setattr(bdsp_unity, 'Bundles', Bundles)
     mesh = dict(pos=[[-1.5, -2.375, 0.0], [1.5, 2.375, 0.0]])
-    monkeypatch.setattr(bd_particles, 'read', lambda data, shared=(), images=None, grids=None: [dict(name='base', blend='over', mesh=mesh), dict(name='splash', blend='over')])
+    monkeypatch.setattr(bd_particles, 'read', lambda data, shared=(), images=None, grids=None, colour=False: [dict(name='base', blend='over', mesh=mesh), dict(name='splash', blend='over')])
 
 
 def test_a_field_prefab_s_parts_say_their_mesh_their_place_their_blend_and_their_scroll(monkeypatch):

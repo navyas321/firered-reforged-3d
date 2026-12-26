@@ -1268,7 +1268,8 @@ def statues(place, cells, spot_of, spots, furniture=(), shut=None):
         return abs(to[0] - was[0]) + abs(to[1] - was[1]), to
 
     pick = min(itertools.permutations(drawn, len(ids)), key=lambda pick: sum(best(i, d)[0] for i, d in zip(ids, pick)))
-    out = []
+    out, left_behind = [], []
+    near_statue = {(x + dx, z + dz) for block, _ in drawn for x, z in block for dx, dz in ((0, 0),) + STEPS}
     for ident, to in [(i, best(i, d)[1]) for i, d in zip(ids, pick)]:
         if shut is not None:
             shut.append(to)
@@ -1279,8 +1280,21 @@ def statues(place, cells, spot_of, spots, furniture=(), shut=None):
             cells[other] = was
             spot_of.pop(other, None)
         cells[ident] = to
-        spot_of.pop(ident, None)
+        spot = spot_of.pop(ident, None)
+        if spot and was not in near_statue and any(s.get("id") == spot and s["kind"] in ("sign", "a") for s in spots):
+            left_behind.append((was, spot))
         out.append(ident)
+    # the piece the statue's sign leaves is read by nobody: a sign FireRed has on a piece, and which got none of its own, takes it
+    # (Vermilion Gym's fifth can lay on open floor beside its bin once a person stood on the statue's spot)
+    width = len(place["tiles"][0]) if place.get("tiles") else 0
+    for was, spot in left_behind:
+        bare = ["sign:%d,%d" % tuple(s["at"]) for s in place.get("signs", [])
+                if "sign:%d,%d" % tuple(s["at"]) in cells and "sign:%d,%d" % tuple(s["at"]) not in ids and "sign:%d,%d" % tuple(s["at"]) not in spot_of
+                and width and (place["cells"][s["at"][1] * width + s["at"][0]] >> 10) & 3]
+        if bare and was not in {tuple(c) for c in cells.values()}:
+            ident = min(bare, key=lambda i: (abs(cells[i][0] - was[0]) + abs(cells[i][1] - was[1]), i))
+            cells[ident], spot_of[ident] = was, spot
+            out.append(ident)
     return out
 
 

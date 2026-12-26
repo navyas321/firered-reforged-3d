@@ -254,8 +254,8 @@ def named(world):
     return out
 
 
-# Effects a scene plays, which no zone places. The S.S. Anne's funnel smoke is her leaving demo's own (ev0440).
-SCENES = {'ev0440_ShipSmoke': 'bin/demo/res/effect/ev0440_ship/particle/ev0440_ShipSmoke.ptcl'}
+# Effects a scene plays, which no zone places. The S.S. Anne's funnel smoke and water are her leaving demo's own (ev0440).
+SCENES = {name: 'bin/demo/res/effect/ev0440_ship/particle/%s.ptcl' % name for name in ('ev0440_ShipSmoke', 'ev0440_WaterSplash')}
 
 
 def all_effects(world):
