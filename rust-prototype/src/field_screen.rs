@@ -2520,6 +2520,29 @@ fn on_zone(world: &firered_native_prototype::World, map: &str, x: u16, y: u16) -
     world.laid.as_ref().map_or(at, |laid| laid.exact(map, at))
 }
 
+/// The closing lines: nobody speaks them, so they wear no name (BUG-5e1a7b9f: PROF. OAK's stayed on them); whoever spoke last
+/// (`speaker`, `auto`) is let go of.
+fn credits_lines(speaker: &mut String, auto: &mut bool, player: &str) -> (String, Vec<String>, usize) {
+    speaker.clear();
+    *auto = false;
+    let pages = vec![
+        "THE END".to_string(),
+        format!("{player} is the POKéMON LEAGUE CHAMPION!"),
+        "POKéMON FIRERED REFORGED 3D, a fan-made game with FireRed's own world, people and rules.".to_string(),
+        "The world is read from the pret/pokefirered decompilation.".to_string(),
+        format!("Thank you for playing, {player}!"),
+    ];
+    (speaker.clone(), pages, 0)
+}
+
+#[test]
+fn the_credits_lines_wear_no_name() {
+    let (mut speaker, mut auto) = ("PROF. OAK".to_string(), true);
+    let (name, pages, at) = credits_lines(&mut speaker, &mut auto, "RED");
+    assert_eq!((name.as_str(), speaker.as_str(), auto, at), ("", "", false, 0));
+    assert_eq!((pages.len(), pages[4].as_str()), (5, "Thank you for playing, RED!"));
+}
+
 /// What is left of a held meeting once the list of `walker` steps: nothing where he is RED or the one who came up.
 fn met<T>(held: Option<(u16, T)>, walker: u16) -> Option<(u16, T)> {
     held.filter(|(who, _)| walker != 0xff && walker != *who)
@@ -7224,14 +7247,8 @@ pub(super) fn update(
                         // soft reset, which here is the player's own door in Pallet Town (the HEAL_LOCATION_PALLET_TOWN of the Hall of Fame's setrespawn).
                         "DoCredits" => {
                             let player = session.state.player_name().to_string();
-                            let pages = vec![
-                                "THE END".to_string(),
-                                format!("{player} is the POKéMON LEAGUE CHAMPION!"),
-                                "POKéMON FIRERED REFORGED 3D, a fan-made game with FireRed's own world, people and rules.".to_string(),
-                                "The world is read from the pret/pokefirered decompilation.".to_string(),
-                                format!("Thank you for playing, {player}!"),
-                            ];
-                            simulation.game.dialogue = Some((field.name.clone(), pages, 0));
+                            let Field { name, name_auto, .. } = &mut *field;
+                            simulation.game.dialogue = Some(credits_lines(name, name_auto, &player));
                             field.message_ack = false;
                             field.card_armed = true;
                             field.waiting = Some(Host::WaitButton);
