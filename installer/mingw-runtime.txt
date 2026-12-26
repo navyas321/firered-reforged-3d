@@ -2,6 +2,6 @@
 # libwinpthread-1.dll), as `pacman -Q` prints it. CI fails when MSYS2 moves these packages, so a new
 # runtime (and its licence texts, copied at packaging time) never ships unnoticed: test the build, then
 # update this list in the same pull request.
-mingw-w64-x86_64-libgcc 16.2.0-8
-mingw-w64-x86_64-libstdc++ 16.2.0-8
+mingw-w64-x86_64-libgcc 16.2.0-9
+mingw-w64-x86_64-libstdc++ 16.2.0-9
 mingw-w64-x86_64-libwinpthread 14.0.0.r777.g38da246f8-2
