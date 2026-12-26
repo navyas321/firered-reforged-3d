@@ -6001,3 +6001,24 @@ def test_let_s_go_s_doorway_is_shaded_by_its_second_picture(tmp_path):
     glb = struct.pack('<4sII', b'glTF', 2, 28 + len(said) + len(body)) + struct.pack('<I4s', len(said), b'JSON') + said + struct.pack('<I4s', len(body), b'BIN\0') + body
     got = make_zone.shaded_by_mask(glb, str(tmp_path))
     assert struct.unpack('<8f', got[-48:-16]) == (0, 0, 0, 1, 0.5, 0.25, 1, 0) and got[:-48] == glb[:-48] and got[-16:] == glb[-16:]
+
+
+def test_trainer_tower_s_floor_marks_are_balls_not_mats():
+    """FireRed draws three Poke Balls on the lobby's floor; they were plain red mats (BUG-5e1a7b85)."""
+    tiles = [[0, 0, 0], [0, 0x2D3, 0]]
+    assert [r['rule'] for r in made_tiled.of_tiles(tiles, 'trainer_tower')['rows']] == ['ball_mark']
+    parts = made_gates.parts('ball_mark', 1)
+    assert all(y1 <= 0.02 and x0 ** 2 + z0 ** 2 <= 0.5 and x1 ** 2 + z1 ** 2 <= 0.5 for _, (x0, x1, _, y1, z0, z1) in parts), 'flat and round'
+    assert {c for c, _ in parts} == {'mark_top', 'mark_low', 'mark_band'} and 'ball_mark' in make_zone.FLAT
+    assert max(x1 for _, (_, x1, _, _, _, z1) in parts) - min(x0 for _, (x0, *_) in parts) > 0.9
+
+
+def test_lorelei_s_house_has_her_bed_cabinet_drawers_and_bookcase():
+    """FireRed's three pieces on her wall were five of one locker-like shelf, and she had no bed (BUG-5e1a7b85)."""
+    rows = [r for r in make_zone.furniture_rows(dict(zone='four_island_lorelei_house')) if 'part' in r]
+    by_cell = {(x, z): r['part'] for r in rows for x in range(r['cells'][0], r['cells'][0] + r['cells'][2]) for z in range(r['cells'][1], r['cells'][1] + r['cells'][3])}
+    named = [by_cell.get(c) for c in ((3, 1), (8, 1), (9, 1), (1, 2))]
+    assert None not in named and len(set(named)) == 4 and 'bed' in by_cell[(1, 2)], named
+    asked = [('act', dict(cell=[x, 1], behavior=b)) for x, b in ((3, 0x89), (8, 0x8B), (9, 0x81), (5, 0x97))] + [('pc', [2, 2])]
+    left = make_zone.given_way(dict(zone='four_island_lorelei_house'), asked)
+    assert left == asked[3:], 'a named piece stands alone on its cells; every other thing stays'

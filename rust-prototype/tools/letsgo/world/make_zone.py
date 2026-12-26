@@ -2895,6 +2895,13 @@ def furniture_rows(zone):
     return list(rows) + list(zone.get('tiled_rows', ()))
 
 
+def given_way(zone, asked):
+    """`asked` (the layers' answers for the zone) without the ones a row of `zone` marked `replaces` stands for: FireRed's one cabinet over two
+    cells was two of the behaviour's shelves, each squeezed into its cell, and the row's own piece was dropped for them (BUG-5e1a7b85)."""
+    cells = {(cx, cz) for row in furniture_rows(zone) if row.get('replaces') for x, z, w, d in [row['cells']] for cx in range(x, x + w) for cz in range(z, z + d)}
+    return [a for a in asked if not (a[0] == 'act' and tuple(a[1]['cell']) in cells)]
+
+
 def furnished(zone, pieces, log, solid=None, held=()):
     """(pieces, files, shut cells they stand in) for an added room FireRed furnishes and Let's Go has no copy of (dress.json `furnished`): Let's Go's own things
     of the nearest rooms on FireRed's plan (R15). A row: `cells` [x, z, w, d], the FireRed cells the thing stands on (made no wider or deeper
@@ -2930,7 +2937,7 @@ def furnished(zone, pieces, log, solid=None, held=()):
         uri, used, _, _ = made
         room = (99 if row.get('wall') else d, w) if turn in (90, 270) else (w, 99 if row.get('wall') else d)      # for its own x and z
         if 'rule' in row:
-            sx, sz = (w, d) if kind == 'rug' else (1, 1)
+            sx, sz = (w, d) if kind == 'rug' else (min(w, d) * 0.85,) * 2 if kind == 'ball_mark' else (1, 1)
         else:
             sx, sz = (min(1, round(have / size, 4)) if size else 1 for have, size in zip(room, pieces.size[uri]))
         face = south_face(cells, x, z, furnished_cells(zone)) if row.get('wall') and zone.get('kind') == 'room' else z
@@ -2954,7 +2961,7 @@ def furnished(zone, pieces, log, solid=None, held=()):
     return out, files, taken
 
 
-FLAT = ('rug', 'floor_arrow', 'floor_switch')      # made by rule, and walked over
+FLAT = ('rug', 'ball_mark', 'floor_arrow', 'floor_switch')      # made by rule, and walked over
 WELL = 1.2      # cells: how deep the stair that goes down stands (its well is closed from there)
 
 
@@ -5735,7 +5742,7 @@ class Maker:
                     shut_rows = marked
                 signs = any(what == 'act' and a['behavior'] in made_furniture.SIGNS for what, a in asked[name])
                 planted = planted_cells(placed_, world, own, list(triangles(own, zones[name]['origin']))) if signs and key else frozenset()
-                things, theirs = make_things(asked[name], zones[name], model if key else None, materials if key else None,
+                things, theirs = make_things(given_way(zones[name], asked[name]), zones[name], model if key else None, materials if key else None,
                                              pictures if key else None, pieces, world, log, planted)
                 placed_, used = placed_ + by_our_rule(things), used | theirs
                 zone = zones[name]
@@ -5756,7 +5763,7 @@ class Maker:
                     if tiles and zone.get('tiled_rows') != tiled['rows']:      # in the zone's file: a later stage reads the same rows
                         zones[name] = zone = dict(zone, tiled_rows=tiled['rows'])
                         write(os.path.join(world, 'zones', name + '.json'), json.dumps(zone).encode())
-                    by_layers = {tuple(a['cell']) for what, a in asked[name] if what == 'act' and a['behavior'] != COUNTER_BEHAVIOUR}
+                    by_layers = {tuple(a['cell']) for what, a in given_way(zone, asked[name]) if what == 'act' and a['behavior'] != COUNTER_BEHAVIOUR}
                     by_layers |= {tuple(c) for what, c in asked[name] if what == 'pc'}
                     by_layers |= {(c[0] + k, c[1]) for what, c in asked[name] if what == 'healer' for k in (0, 1)}
                     room, room_files, filled = furnished(zone, pieces, log, solid_rows, by_layers)
