@@ -1751,6 +1751,7 @@ fn unmet(expects: &[&str], seen: &Seen, flag: impl Fn(u16) -> bool, has: impl Fn
     expects.iter().find(|e| {
         let mut words = e.split_whitespace();
         let (what, a, b) = (words.next().unwrap_or(""), words.next().unwrap_or(""), words.next().unwrap_or(""));
+        let reach: i32 = words.next().and_then(|w| w.parse().ok()).unwrap_or(2);
         !match what {
             "flag" => u16::from_str_radix(a.trim_start_matches("0x"), 16).is_ok_and(&flag),
             "battle" => a.parse() == Ok(seen.battles),
@@ -1759,9 +1760,10 @@ fn unmet(expects: &[&str], seen: &Seen, flag: impl Fn(u16) -> bool, has: impl Fn
             "ran" => seen.ran.iter().any(|s| s.ends_with(a)),
             "said" => seen.said,
             "map" => seen.map == a,
-            // (`water 4`: a boat ends on water. `beside 3 4`: one is last seen within two cells of another: he boards it)
+            // (`water 4`: a boat ends on water. `beside 3 4`: one is last seen within two cells of another, or within a third
+            // number: he boards it. FireRed's own BILL ends three cells from where his ferry lies.)
             "water" => a.parse().is_ok_and(|id: u16| seen.wet.contains(&id)),
-            "beside" => a.parse().ok().zip(b.parse().ok()).and_then(|(x, y): (u16, u16)| seen.last.get(&x).zip(seen.last.get(&y))).is_some_and(|(p, q)| (p.0 - q.0).abs() + (p.1 - q.1).abs() <= 2),
+            "beside" => a.parse().ok().zip(b.parse().ok()).and_then(|(x, y): (u16, u16)| seen.last.get(&x).zip(seen.last.get(&y))).is_some_and(|(p, q)| (p.0 - q.0).abs() + (p.1 - q.1).abs() <= reach),
             "onward" => a.parse().is_ok_and(|id| !seen.turned.contains(&id)),
             _ => false,
         }
@@ -1775,6 +1777,7 @@ fn a_boat_is_on_water_and_is_boarded_beside_it() {
     let no = |e: &str, seen: &Seen| unmet(&[e], seen, |_| false, |_, _| false).is_some();
     assert!(!no("water 4", &seen) && no("water 3", &seen));
     assert!(no("beside 3 4", &seen), "three cells off");
+    assert!(!no("beside 3 4 3", &seen), "the reach the row names");
     let near: std::collections::HashMap<u16, Cell> = [(3, Cell(18, 7)), (4, Cell(19, 8))].into();
     assert!(!no("beside 3 4", &Seen { last: &near, ..seen }));
 }
@@ -1983,13 +1986,16 @@ fn tried(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     })
 }
 
-/// One walk a script gave: who, which movement, from where, and the end of the way the zone's layer gave in its place.
+/// One walk a script gave: who, which movement, from where, and the end of the way (steps) the zone's layer gave in its place.
 pub(super) fn walk_line(who: u16, movement: u32, from: Option<Cell>, way: Option<&[Cell]>) -> String {
     let who = if who == 0xff { "the player".to_owned() } else { format!("person {who}") };
     let cell = |c: Cell| format!("{},{}", c.0, c.1);
-    let from = from.map_or_else(|| "nowhere".to_owned(), cell);
-    let how = way.and_then(|w| w.last()).map_or_else(|| "as FireRed steps it".to_owned(), |&end| format!("on the layer's way to {}", cell(end)));
-    format!("WALK {who} movement {movement:#x} from {from} {how}")
+    let (start, from) = (from, from.map_or_else(|| "nowhere".to_owned(), cell));
+    let how = way.map(|w| match start {
+        Some(at) => format!("on the layer's way to {}", cell(firered_native_prototype::actors::way_end(at, w))),
+        None => "on the layer's way".to_owned(),
+    });
+    format!("WALK {who} movement {movement:#x} from {from} {}", how.unwrap_or_else(|| "as FireRed steps it".to_owned()))
 }
 
 /// The S.S. Anne after a scene that could move it: whether it sailed and whether her object is gone; None for a scene elsewhere.
@@ -3425,7 +3431,7 @@ fn the_hall_of_fame_is_gone_through() {
 
 #[test]
 fn a_walk_and_the_ship_are_said_in_a_line() {
-    let way = [Cell(2, 3), Cell(2, 4)];
+    let way = [Cell(1, 0), Cell(0, 1)];
     assert_eq!(walk_line(4, 9, Some(Cell(1, 3)), Some(&way)), "WALK person 4 movement 0x9 from 1,3 on the layer's way to 2,4");
     assert_eq!(walk_line(255, 9, None, None), "WALK the player movement 0x9 from nowhere as FireRed steps it");
     assert_eq!(ship_line("ssanne_exterior", true, Some(true)).as_deref(), Some("SHIP sailed, her object gone"));
