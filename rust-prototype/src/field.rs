@@ -2910,6 +2910,43 @@ pub(crate) mod tests {
         assert!(state.party[0].pp[0] > 0);
     }
 
+    /// No text box is drawn while the Center's machine is watched (main.rs hud), so the nurse's words must lie outside the effect:
+    /// each of her four lines is said once, the one ahead of the effect waited for, none from the effect's start to its end.
+    #[test]
+    fn every_line_of_the_nurses_heal_is_said_once_and_none_while_the_machine_works() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let mut state = State::new(&core, 42, 1234);
+        let mon = crate::core::Pokemon::create(&core, &mut state.rng, core.ids["SPECIES_CHARMANDER"], 5, 32, None, crate::core::OtId::Player, state.trainer_id).unwrap();
+        state.add_party(mon).unwrap();
+        let mut vm = Vm::start(&field, "ViridianCity_PokemonCenter_1F_EventScript_Nurse").unwrap();
+        let (mut said, mut marks) = (Vec::new(), Vec::new());
+        for steps in 0.. {
+            assert!(steps < 200, "the nurse's script did not end");
+            match vm.run(&field, &core, &mut state, 32).unwrap() {
+                Step::End => break,
+                Step::Budget => {}
+                Step::Host(Host::Message(address)) => {
+                    said.push(address);
+                    marks.push("line");
+                }
+                Step::Host(Host::WaitMessage) => marks.push("waited"),
+                Step::Host(Host::DoFieldEffect(_)) => marks.push("machine"),
+                Step::Host(Host::WaitFieldEffect(_)) => marks.push("done"),
+                Step::Host(Host::Choice(Request::Multichoice { .. })) => state.events.var_set(0x800d, 0).unwrap(),
+                Step::Host(Host::Special { name, destination }) if name == "IsPlayerNotInTrainerTowerLobby" => state.events.var_set(destination.unwrap_or(0x800d), 1).unwrap(),
+                Step::Host(Host::Special { name, destination }) if name == "BufferUnionRoomPlayerName" => state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap(),
+                Step::Host(_) => {}
+            }
+        }
+        let mut each = said.clone();
+        each.sort_unstable();
+        each.dedup();
+        assert_eq!((said.len(), each.len()), (4, 4), "welcome, I'll take them, restored, come again: {said:?}");
+        let machine = marks.iter().position(|m| *m == "machine").expect("the machine works");
+        assert_eq!(&marks[machine - 2..machine + 2], ["line", "waited", "machine", "done"], "{marks:?}");
+    }
+
 
     /// S-7 pick-ups: one pick-up script run to its end as the field runs it: the item specials by `item_special`,
     /// removeobject by `Actors::remove` (its flag set), no question asked. The texts shown (by address) and the strings.
