@@ -292,7 +292,8 @@ def test_a_cards_picture_that_lies_in_another_file_reaches_the_card(tmp_path, mo
     monkeypatch.setattr(made.lg_particles, 'read', lambda data, **_: [{'name': 'cloud', 'life': 16, 'size': [1.0, 1.0, 1.0]}])
     monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: {'pictures': {}, 'emitters': [{'name': 'cloud', 'slots': [sheet]}]})
 
-    def lend(waza, data, out_dir, infos, folder=None, further=None):
+    # (the maker also asks for the lent first pictures' own slots: none here)
+    def lend(waza, data, out_dir, infos, folder=None, further=None, first=None):
         assert folder is None
         further[(0, 'cloud')] = [away]
         return {}

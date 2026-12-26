@@ -253,6 +253,18 @@ def with_further(particles, further):
     return out
 
 
+def with_lent(particles, lent):
+    """Setup's list with the first slot of `lent` {file name: {(emitter's number, name): the slot}} put on each of those emitters
+    that the list names no slot for: a picture another file holds lies by its own wrap like any other."""
+    own = {}
+    for rel, entry in particles.items():
+        name = rel.replace('\\', '/').rsplit('/', 1)[-1]
+        for (i, emitter), slot in lent.get(name, {}).items():
+            if i < len(entry['emitters']) and not entry['emitters'][i].get('slots'):
+                own.setdefault(name, {})[(i, emitter)] = [slot]
+    return with_further(particles, own)
+
+
 def holders(folder, ids, elsewhere=None):
     """{picture id: the particle file under `folder` (the first by its path) whose table names it}; what none of them names is
     looked for under `elsewhere` in the same way."""
@@ -288,7 +300,7 @@ def own_unnamed(missing, named, pictures):
     return {next(iter(missing)): spare[0]} if len(missing) == 1 and len(spare) == 1 else {}
 
 
-def give_borrowed(waza, data, out_dir, infos, folder=None, further=None):
+def give_borrowed(waza, data, out_dir, infos, folder=None, further=None, first=None):
     """`borrowed` for the particle file of bytes `data`, its pictures saved under `out_dir`/pictures; what `lay` needs of
     them is added to `infos` {picture name: its row}. `folder`: where the other files lie, else the moves' own."""
     import import_letsgo_effects as effects
@@ -327,7 +339,11 @@ def give_borrowed(waza, data, out_dir, infos, folder=None, further=None):
     again = lg_particle.read(data, rows)
     if further is not None:
         further.update(borrowed_further(own, again, export))
-    return borrowed(own, again, export)
+    out = borrowed(own, again, export)
+    if first is not None:       # the lent first pictures' own slots, for `with_lent`
+        for (i, name), picture in out.items():
+            first[(i, name)] = dict(again['emitters'][i]['slots'][0], file=picture['file'])
+    return out
 
 
 def materials_of(waza, source):
@@ -1703,7 +1719,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             event = stem if stem in events.EVENTS else None
             if event:
                 move, marks = events.shape(event, move, bytes_)
-            records, infos, lent, further, steps = {}, {}, {}, {}, {}
+            records, infos, lent, further, steps, lies = {}, {}, {}, {}, {}, {}
             for step in move['steps']:
                 if step['do'] == 'particle' and step['file'] not in records:
                     rel = next(r for r in manifest['particles'] if r.replace('\\', '/').rsplit('/', 1)[-1] == step['file'])
@@ -1714,7 +1730,8 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                     infos[step['file']] = dict(reading['pictures'])
                     steps[step['file']] = tables(data, reading)
                     further[step['file']] = {}
-                    lent[step['file']] = give_borrowed(waza, data, out_dir, infos[step['file']], further=further[step['file']])
+                    lies[step['file']] = {}
+                    lent[step['file']] = give_borrowed(waza, data, out_dir, infos[step['file']], further=further[step['file']], first=lies[step['file']])
             points.bake(move, waza)
             made = merge(move, records, with_further(manifest['particles'], further))
             for file, pictures in lent.items():
@@ -1737,7 +1754,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             stretched = {s['handle'] for s in move['steps'] if s['do'] == 'particle_length'}
             open_cards(made['files'], out_dir, {s['file'] for s in move['steps'] if s['do'] == 'particle' and s['handle'] in stretched},
                        **screens_of(move))
-            apart(made['files'], before, told, infos, out_dir, events.STAND_INS.get(number, ()) if stem else STAND_INS.get(number, ()) + (('open',) if number in AWAITS_A_FRAME else ()))
+            apart(made['files'], before, with_lent(told, lies), infos, out_dir, events.STAND_INS.get(number, ()) if stem else STAND_INS.get(number, ()) + (('open',) if number in AWAITS_A_FRAME else ()))
             if event:
                 made['marks'] = marks
                 if event in events.RETURNS:
