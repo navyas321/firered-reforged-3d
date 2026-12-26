@@ -517,3 +517,15 @@ def test_a_boulder_standing_on_the_other_floor_parts_the_ladders_it_parts_for_th
             "up": place("up", ["..."], npcs=[stone])}
     assert held.round_ways(maps["a"], maps, set()) == {}
     assert held.round_ways(maps["a"], maps, {"strength"}) == {"warp:1,0": {"warp:3,0"}, "warp:3,0": {"warp:1,0"}}
+
+
+def test_a_gate_with_an_open_cell_beside_it_is_a_game_fault_and_one_walled_is_not():
+    """Pallet made of one row, a CUT tree in it: the plan has a second open row beside the tree, so what lies past it is reached at the
+    start of the story, not at CUT."""
+    maps = {"pallet": place("pallet", ["....."], npcs=[thing(1, 2, 0, "OBJ_EVENT_GFX_CUT_TREE"), thing(2, 4, 0)], warps=[{"at": [0, 0], "map": "b"}])}
+    zones = {"z": zone("z", [".....", "....."])}
+    layer = {"zone": "z", "firered": "pallet", "cells": {"warp:0,0": [0, 0], "npc:1": [2, 0], "npc:2": [4, 0]}}
+    found = held.gate_faults(maps, zones, [layer])
+    assert "GAME FAULT gate walked round: pallet npc:2 reached at 'the start' (FireRed: 'CUT and the bicycle')" in found, found
+    walled = dict(layer, blocked=[{"cell": [x, 1], "what": "wall"} for x in range(5)], trees=[[2, 0]])
+    assert held.gate_faults(maps, zones, [walled]) == []
