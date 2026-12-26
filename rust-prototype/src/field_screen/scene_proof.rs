@@ -444,6 +444,21 @@ fn stands_wet(made: bool, water: bool) -> bool {
     water || !made
 }
 
+/// Whether the cell `p` of `map` is water: past the map's own cells it is the joined neighbour's that holds it (the boat off Cinnabar
+/// lies in the next zone's sea).
+fn water_at(world: &firered_native_prototype::World, map: &str, p: Cell) -> bool {
+    world.destination(map, p).is_some_and(|(to, at)| firered_native_prototype::surfable_behavior(world.map(&to).behavior(at)))
+}
+
+#[test]
+fn a_boat_past_the_map_s_edge_is_on_the_neighbour_s_water() {
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/world.json");
+    let world = firered_native_prototype::World::load(&data).unwrap();
+    let east = world.map("cinnabar_island").width() as i32;
+    assert!(water_at(&world, "cinnabar_island", Cell(east, 8)), "the sea of the route east of Cinnabar");
+    assert!(!water_at(&world, "cinnabar_island", Cell(-200, 8)), "no map holds it");
+}
+
 #[test]
 fn a_ferry_sails_and_water_is_asked_of_made_places_only() {
     let at = Cell(1, 1);
@@ -1698,7 +1713,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                     println!("PROOF TURNED person {id}: {}", cells.iter().map(|c| format!("{},{}", c.0, c.1)).collect::<Vec<_>>().join(" "));
                 }
                 let wet: Vec<u16> = app.world().resource::<Simulation>().world.maps.iter().find(|m| m.id == came.0)
-                    .map_or_else(Vec::new, |m| home.iter().filter(|p| stands_wet(steps_are_judged(&app.world().resource::<Simulation>().world), firered_native_prototype::surfable_behavior(m.behavior(*p.1)))).map(|p| *p.0).collect());
+                    .map_or_else(Vec::new, |m| home.iter().filter(|p| stands_wet(steps_are_judged(&app.world().resource::<Simulation>().world), water_at(&app.world().resource::<Simulation>().world, &m.id, *p.1))).map(|p| *p.0).collect());
                 let seen = Seen { battles: fought, said: !heard.is_empty(), ran: &ran, standing: &standing, map: &on, turned: &turned, last: &home, wet: &wet };
                 unmet(&expects, &seen, |f| session.state.events.flag_get(f), |item, n| session.data.ids.get(item).is_some_and(|&id| session.state.bag.has(&session.data, id, n)))
             }).flatten();
