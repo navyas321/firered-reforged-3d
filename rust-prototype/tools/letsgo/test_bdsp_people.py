@@ -43,9 +43,9 @@ def h(trs, name):
     return bc.crc_path(tpath(trs, pid))
 
 
-def test_the_class_table_is_eleven_distinct_people_of_the_battle_model_names():
-    assert len(bp.CLASSES) == 11
-    assert len({c[0] for c in bp.CLASSES}) == len({c[1] for c in bp.CLASSES}) == len({c[2] for c in bp.CLASSES}) == 11
+def test_the_class_table_is_ten_distinct_people_of_the_battle_model_names():
+    assert len(bp.CLASSES) == 10
+    assert len({c[0] for c in bp.CLASSES}) == len({c[1] for c in bp.CLASSES}) == len({c[2] for c in bp.CLASSES}) == 10
     for pic, key, model, label in bp.CLASSES:
         assert pic.startswith('TRAINER_PIC_') and key.startswith(bp.BD_PREFIX) and model.startswith('tr') and label.endswith('_01')
         assert bp.field_model(model) == 'fc' + model[2:]
@@ -252,3 +252,14 @@ def test_make_people_lists_a_person_that_fails_and_keeps_the_others():
             bdsp_measure.own_height, bdsp_stages.measured_fields = sm, sf
     finally:
         bp.read_person = saved_read
+
+
+def test_a_lady_is_the_young_woman_she_is_on_the_field():
+    """FireRed's class LADY is a rich girl. She is no Brilliant Diamond class (its MADAM is an old lady): her battle draws the person
+    she is on the field (LADY SELPHY wears WOMAN_2), and a battle with no person there the same model."""
+    import json
+    assert 'TRAINER_PIC_LADY' not in {c[0] for c in bp.CLASSES}
+    with open(os.path.join(os.path.dirname(__file__), '..', '..', 'people-models.json'), encoding='utf-8') as f:
+        table = json.load(f)
+    row = table['pics']['TRAINER_PIC_LADY']
+    assert 'bd' not in row and row['pack'] == table['kinds']['WOMAN_2']['pack']
