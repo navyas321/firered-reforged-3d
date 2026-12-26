@@ -2555,6 +2555,20 @@ fn a_turn_on_the_spot_is_no_walk_of_red_s() {
     for at in sites {
         assert!(!player_walks_next(&scripts.handlers, &scripts.bytes, Some(at as u32)), "a turn leaves no cell (at {at:#x})");
     }
+    // Every pair in FireRed's scripts, another's movement and then the player's: what is taken walks, what is refused watches.
+    let lists: std::collections::HashMap<u32, &str> = scripts.labels.iter().filter(|(n, _)| n.contains("Movement")).map(|(n, &at)| (at, n.as_str())).collect();
+    let (mut taken, mut refused) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
+    for (at, w) in scripts.bytes.windows(14).enumerate() {
+        let list = u32::from_le_bytes([w[10], w[11], w[12], w[13]]);
+        let pair = w[0] == op && w[1..3] != [0xff, 0] && w[7..10] == [op, 0xff, 0];
+        if let Some(&name) = pair.then(|| lists.get(&list)).flatten() {
+            if player_walks_next(&scripts.handlers, &scripts.bytes, Some(at as u32 + 7)) { taken.insert(name) } else { refused.insert(name) };
+        }
+    }
+    println!("walks away: {taken:?}\nstays: {refused:?}");
+    assert!(refused.contains("SilphCo_11F_Movement_PlayerFaceGiovanni") && !taken.is_empty());
+    assert!(refused.iter().all(|n| n.contains("Watch") || n.contains("Face") || n.contains("WalkInPlace")), "stays: {refused:?}");
+    assert!(taken.iter().all(|n| !n.contains("WalkInPlace")), "walks away: {taken:?}");
 }
 
 fn warp_by_script(field: &mut Field, simulation: &mut Simulation, session: &mut Session, number: [u8; 2], x: u16, y: u16) -> Result<(), String> {
