@@ -5612,6 +5612,10 @@ pub(super) fn both_seen(top: impl Fn(Cell) -> Option<f32>, view: super::battle_s
         .iter()
         .all(|&(point, other)| in_picture(point) && !body(other).crosses(view.eye, point) && heads_seen(&top, view.eye, &[point]))
 }
+/// `both_seen` of the camera as the game has it: `lens` is its field of view in radians, a sight's `View` counts in degrees.
+pub(super) fn talk_sees(top: impl Fn(Cell) -> Option<f32>, eye: Vec3, look: Vec3, lens: f32, heads: [Vec3; 2]) -> bool {
+    both_seen(top, super::battle_sight::View { eye, look, lens: lens.to_degrees() }, heads)
+}
 /// The view a talk is held in (design of the talk camera, 12-26): the first that shows both, `sees(turn, pitch, boom)`, in this
 /// order. Play's own; a turn of 1 to 90 degrees, the side `first` turns to ahead of the other; a rise at play's angle in 14 steps
 /// to the steepest; a turn with the camera drawn in to what stands clear (`clear(turn)`), never under the shortest boom; the other
@@ -5663,6 +5667,16 @@ mod talk_view_tests {
         assert!(turn != 0. && turn.abs() < std::f32::consts::FRAC_PI_2 && (pitch, boom) == PLAY, "{turn} {pitch} {boom}");
         let beside = Vec3::new(1., HEAD_POINT, 0.);
         assert_eq!(talk_view(PLAY.0, PLAY.1, 1., |_| PLAY.1, |t, p, b| sees(beside, t, p, b, open)), (0., PLAY.0, PLAY.1), "play's view stays");
+    }
+
+    #[test]
+    fn the_game_s_own_lens_sees_two_who_stand_side_by_side() {
+        let (red, beside) = (Vec3::Y * HEAD_POINT, Vec3::new(1., HEAD_POINT, 0.));
+        let aim = sighting_goal(red, beside);
+        for row in [None, Some(firered_native_prototype::riding::View { fov: firered_native_prototype::riding::CAMERA_FOV_MADE, pitch: PLAY.0, boom: PLAY.1, measured: false })] {
+            let lens = firered_native_prototype::riding::camera_fov(row);
+            assert!(talk_sees(|_| None, aim + boom_direction(0., PLAY.0) * PLAY.1, aim, lens, [red, beside]), "{lens}");
+        }
     }
 
     #[test]
@@ -6906,7 +6920,7 @@ pub(super) fn animate(
                 clear_boom_up_to(&s.world, &s.game.map, &scenery, p.letsgo_scenery && !scenery.scenes.is_empty(), aim, boom_direction(p.angle + turn + add_angle, pitch + add_pitch), frame_boom + add_boom) - add_boom
             }, |turn, up, boom| {
                 let eye = drawn_eye([red, other], p.angle + turn, up, boom, wanted, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
-                both_seen(|cell| tops.and_then(|solid| solid.tops.get(&cell).copied()), super::battle_sight::View { eye, look: aim, lens }, [red, other])
+                talk_sees(|cell| tops.and_then(|solid| solid.tops.get(&cell).copied()), eye, aim, lens, [red, other])
             });
             (turn, up - pitch, boom - frame_boom)
         });

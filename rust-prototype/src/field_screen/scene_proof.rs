@@ -485,14 +485,14 @@ pub(super) fn hide_due(who: u16, hides: bool) {
 /// drawn place's solid heights). `red` and `other`: ground position and
 /// the ground's height there; `view`: the place's pitch and boom.
 fn speaker_hidden(top: impl Fn(Cell) -> Option<f32>, red: ([f32; 2], f32), other: ([f32; 2], f32), view: (f32, f32)) -> bool {
-    use crate::presentation::{boom_direction, both_seen, eye_of, pair_turn, sighting_goal, talk_view};
+    use crate::presentation::{boom_direction, eye_of, pair_turn, sighting_goal, talk_sees, talk_view};
     let head = |(at, ground): ([f32; 2], f32)| Vec3::new(at[0], ground + 1.15, at[1]);
     let (r, o) = (head(red), head(other));
     let aim = sighting_goal(r, o);
     let lens = firered_native_prototype::riding::camera_fov(None);
     let seen = |turn: f32, pitch: f32, boom: f32| {
         let eye = eye_of(aim, boom_direction(turn, pitch), boom, |_, _| 0.);
-        both_seen(&top, crate::battle_sight::View { eye, look: aim, lens }, [r, o])
+        talk_sees(&top, eye, aim, lens, [r, o])
     };
     let (turn, pitch, boom) = talk_view(view.0, view.1, pair_turn(0., red.0, other.0), |_| view.1, seen);
     !seen(turn, pitch, boom)
