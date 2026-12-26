@@ -2536,8 +2536,10 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
                     size, lift = (dress['wall_big']['scale'], dress['wall_big']['lift']) if (x, z) in firs else (dress['wall_scale'], dress.get('wall_lift', 0))
                     out.append(dict(model=dress['wall'], at=[x + 0.5, round(height(x, z) + lift, 4), z + 0.5], turn=0, scale=[size, size, size], dress=True))
                 if (x, z) in low:
-                    out += [dict(model=uri, at=[x + 0.5, round(height(x, z) + up, 4), z + 0.5], turn=(x * 3 + z + n) % 4 * 90, scale=[1, 1, 1], dress=True)
-                            for n, (uri, up) in enumerate(dress['cover'])]
+                    out += [dict(model=uri, at=[round(x + dx, 4), round(height(x, z) + up, 4), round(z + dz, 4)], turn=turn, scale=[1, 1, 1], dress=True)
+                            for uri, up, dx, dz, reach, turn in cover_at(dress['cover'], x, z)
+                            if not any((u, v) in open_ for u in range(math.floor(x + dx - reach), math.floor(x + dx + reach) + 1)
+                                       for v in range(math.floor(z + dz - reach), math.floor(z + dz + reach) + 1) if (u, v) != (x, z))]
                 continue
             deep = 'wall_scale' in dress and walls and walls[z][x] == 't'      # a wood: a tree on every cell of it, not only its edge
             deep = deep or around is not None and c == '#' and (x, z) not in around
@@ -3224,6 +3226,55 @@ def whole_tree(faces):
 TREES_BACK = 4      # cells south of a walked cell that stand no tree, only the forest's cover
 
 
+def cover_at(cover, x, z):
+    """[(piece, lift, dx, dz, half its width, turn)] of a forest's low cover (forest_cover) on the wood cell (x, z): the patch of Let's Go's
+    repeats every `period` cells, each repeat a quarter turn or more round."""
+    n = cover['period']
+    quarters = (x // n * 3 + z // n) % 4
+    i, j = x % n, z % n
+    for _ in range(quarters):
+        i, j = j, n - 1 - i
+    out = []
+    for uri, up, dx, dz, reach in cover['cells'].get((i, j), ()):
+        for _ in range(quarters):
+            dx, dz = 1 - dz, dx
+        out.append((uri, up, dx, dz, reach, quarters * 90))
+    return out
+
+
+def forest_cover(romfs, world, work, asked):
+    """(the low cover of a forest as Let's Go lays it, its files) from `asked` (dress.json `cover`): every clump of `materials` no taller than
+    `low` cells in the `window` [x, z, cells a side] of the zone `from`, each a piece of its own at its own place in its cell, set on the floor.
+    ({"period", "cells": {(i, j): [(piece, lift, dx, dz, half its width)]}}, files); None where the world or the model holds none."""
+    source = edge_source(romfs, world, work, dict(asked, material=asked['materials'][0]))
+    if not source:
+        return None, set()
+    model, settings, texdir = source[:3]
+    x0, z0, n = asked['window']
+    pictures, cells, files = Pictures(world, texdir), {}, set()
+    for material in asked['materials']:
+        index = next((i for i, m in enumerate(model['materials']) if m['name'] == material), None)
+        if index is None:
+            continue
+        faces, runs = runs_of(model, model['groups'], index)
+        for run in sorted(runs, key=min):
+            points = [p for k in run for p in faces[k][3]]
+            span = [(min(p[a] for p in points), max(p[a] for p in points)) for a in range(3)]
+            mx, mz = sum(span[0]) / 2, sum(span[2]) / 2
+            i, j = math.floor(mx) - x0, math.floor(mz) - z0
+            if not (0 <= i < n and 0 <= j < n) or span[1][1] - span[1][0] > asked['low']:
+                continue
+            cut, (cx, cz), bottom = alone(model, faces, run)
+            data, _ = zone_glb(cut, settings, pictures, 'piece', {'piece': (cx, cz, 1, 1)})
+            uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+            write(os.path.join(world, uri), data)
+            files |= {uri, *worn(data)}
+            half = max(span[0][1] - span[0][0], span[2][1] - span[2][0]) / 2
+            cells.setdefault((i, j), []).append((uri, round(0.014 - bottom, 4), round(mx - math.floor(mx), 4), round(mz - math.floor(mz), 4), round(half, 4)))
+    let_go(source)
+    return (dict(period=n, cells=cells) if cells else None), files
+
+
 def forest_rooms(wood, wide, deep, low=frozenset()):
     """(the cells of a wood that stand a big tree, those that stand a small one). A cell's room is the steps (a diagonal counts one) to the nearest
     cell that is no tree cell; the grid's edge is none. Big trees stand where the room is 2 or more, never beside each other; every other tree cell with no big trunk within
@@ -3541,9 +3592,10 @@ def kind_dress(romfs, world, work, kind):
             extra['litter'] = made
             files |= theirs
     if 'cover' in entry:
-        found = [flower_piece(romfs, world, work, asked) for asked in entry['cover']]
-        extra['cover'] = [made for made, _ in found if made]
-        files |= {uri for _, theirs in found for uri in theirs}
+        made, theirs = forest_cover(romfs, world, work, entry['cover'])
+        if made:
+            extra['cover'] = made
+            files |= theirs
     if 'tuft' in entry:
         made, theirs = flower_piece(romfs, world, work, entry['tuft'])
         if made:
