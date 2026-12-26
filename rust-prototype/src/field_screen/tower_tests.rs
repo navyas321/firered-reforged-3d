@@ -180,15 +180,37 @@ pub(super) fn flag(app: &App, id: u16) -> bool {
     app.world().resource::<Session>().state.events.flag_get(id)
 }
 
+/// A "(catch)" row: the catch by the game's own path. A MASTER BALL goes into the BAG, is the chosen ball, and the battle's ball
+/// button throws it (the one path the BAG's choice takes too); the field then takes the Pokemon as in play. The rig runs no
+/// battle director, so the Dex page and the nickname question are not shown: it is kept with no nickname, as after "No".
+fn catch_battle(app: &mut App) {
+    app.world_mut().resource_scope(|world, mut screen: Mut<super::super::battle_screen::Screen>| {
+        let mut session = world.resource_mut::<Session>();
+        let session = &mut *session;
+        let ball = *session.data.ids.get("ITEM_MASTER_BALL").expect("the game's data names the MASTER BALL");
+        {
+            let Session { data, state, .. } = &mut *session;
+            let firered_native_prototype::core::State { bag, events, .. } = &mut *state;
+            assert!(bag.add(data, events, ball, 1).is_ok(), "no room in the BAG for the ball");
+        }
+        session.state.selected_ball = ball;
+        screen.act(super::super::battle_screen::Action::Catch, session);
+        assert!(screen.battle.caught, "the ball did not catch: {}", screen.error);
+        screen.active = false;
+    });
+}
+
 /// The battle on screen is over with `winner` (0 the player's, 2 a run), as the battle screen leaves it when it closes.
 pub(super) fn end_battle(app: &mut App, winner: usize) {
+    // (B_OUTCOME_CAUGHT)
+    if winner == 7 {
+        return catch_battle(app);
+    }
     let mut screen = app.world_mut().resource_mut::<super::super::battle_screen::Screen>();
     match winner {
         2 => {
             screen.battle.run();
         }
-        // (B_OUTCOME_CAUGHT: won with the wild Pokemon in the ball; the field takes it into the party or the boxes)
-        7 => (screen.battle.winner, screen.battle.caught) = (Some(0), true),
         w => screen.battle.winner = Some(w),
     }
     screen.active = false;
@@ -365,4 +387,32 @@ fn mr_fuji_is_rescued_and_the_player_is_taken_to_his_house() {
     let sim = app.world().resource::<Simulation>();
     assert_eq!((sim.game.map.as_str(), sim.game.position), ("lavender_volunteer_house", Cell(4, 7)));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A story battle that ends in "caught": the ball is thrown by the game's own code and the field keeps the Pokemon.
+#[test]
+fn a_battle_a_row_catches_is_thrown_and_the_pokemon_is_kept() {
+    let map = "pokemon_tower_3f";
+    let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+    let m = world.map(map);
+    let (a, b) = (0..m.height() as i32)
+        .flat_map(|y| (0..m.width() as i32 - 1).map(move |x| (Cell(x, y), Cell(x + 1, y))))
+        .find(|(a, b)| m.encounter_type(*a) == 1 && m.encounter_type(*b) == 1)
+        .expect("the Tower's 3F has cells with wild encounters");
+    let (mut app, _dir) = rig(map, a, true, &[]);
+    for n in 0..40_000u32 {
+        at(&mut app, if n % 2 == 0 { b } else { a });
+        frame(&mut app, false);
+        if battle_on(&app) {
+            break;
+        }
+    }
+    assert!(battle_on(&app), "no encounter in 40000 steps");
+    end_battle(&mut app, 7);
+    let screen = app.world().resource::<super::super::battle_screen::Screen>();
+    assert!(screen.battle.log.iter().any(|l| l.ends_with("used MASTER BALL!")), "{:?}", screen.battle.log);
+    for _ in 0..8 {
+        frame(&mut app, false);
+    }
+    assert_ne!(app.world().resource::<Session>().state.party[1].species, 0, "the caught Pokemon is in the team");
 }
