@@ -501,3 +501,24 @@ def test_a_weathers_stretched_sheet_is_laid_as_its_own_grid_says():
             sun = json.load(f)['effects']['sun']['emitters'][0]
     assert sun['count'] == 1.0 and (sun['picture']['across'], sun['picture']['down']) == (2, 3)
     assert 'grid_of' not in sun and sun['unread'] == ['soft particle']
+
+
+def test_the_weathers_start_and_end_sequences_are_made_with_their_weather_step():
+    """et000 to et004: the backdrop darkens, `SpecialChangeWeather` says at its frame which weather stands from there (0: it
+    ends), and each is made under its sequence's name for the player. One the game does not hold is left out."""
+    import json
+    import os
+    import tempfile
+    from moves import made
+
+    def sequence(stem):
+        if stem != 'et001':
+            raise FileNotFoundError(stem)
+        return [{'IsActive': 1, 'StartFrame': 20, 'EndFrame': 20, 'group': 0,
+                 'Macro': {'Name': 'SpecialChangeWeather', 'Values': [{'Name': 'type', 'Values': ['2']}]}}]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        assert made.make_weather_moves(sequence, tmp) == ['et001']
+        with open(os.path.join(tmp, 'made', 'et001.json'), encoding='utf-8') as f:
+            move = json.load(f)['move']
+    assert [(s['do'], s['at'], s['weather']) for s in move['steps']] == [('weather', 20, 2)] and move['unread'] == []

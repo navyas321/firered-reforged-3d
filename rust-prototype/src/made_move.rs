@@ -2674,6 +2674,22 @@ mod tests {
         assert!(made_for(&none, "STAT_DOWN_EVA").is_none());
     }
 
+    /// Brilliant Diamond's weather sequences are played under the names the battle asks by.
+    #[test]
+    fn a_weathers_made_file_is_taken_under_the_name_the_battle_asks_by() {
+        let dir = std::env::temp_dir().join(format!("made-weathers-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
+        let one = r#"{"format":1,"move":{"rate":60,"end":1,"steps":[]},"files":{}}"#;
+        for n in 0..5 {
+            std::fs::write(dir.join(format!("letsgo_effects/made/et{n:03}.json")), one).expect("file");
+        }
+        let found = read(&dir);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        let mut names: Vec<_> = found.keys().copied().collect();
+        names.sort_unstable();
+        assert_eq!(names, ["B_ANIM_HAIL_CONTINUES", "B_ANIM_RAIN_CONTINUES", "B_ANIM_SANDSTORM_CONTINUES", "B_ANIM_SUN_CONTINUES", "B_ANIM_WEATHER_END"]);
+    }
+
     /// A move that brings its own sounds gives each at its step's time, by the folder they lie in; one that lacks a wave
     /// for any of them gives none, so that ours plays. A wave is made when its file is in the folder: the files are written
     /// here since the reader began asking for them (before, the names alone did).

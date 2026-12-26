@@ -62,6 +62,32 @@ mod tests {
     use crate::battle_director::{self, Beat, Player};
     use firered_native_prototype::show::ShowEvent;
 
+    /// Let's Go has no weather; Brilliant Diamond's sequence of the weather's start plays at the line that starts it, again at
+    /// each turn end that says it goes on, and its ending sequence at the line that ends it.
+    #[test]
+    fn a_weathers_own_sequence_plays_at_its_start_each_turn_end_and_its_end() {
+        let looks = |events: &[ShowEvent]| -> Vec<String> {
+            battle_director::turn_beats(events, false, "", true).iter().filter_map(|b| match b { Beat::MoveLook { move_id, .. } => Some(move_id.clone()), _ => None }).collect()
+        };
+        let line = |text: &str| ShowEvent::Line { text: text.into(), id: None };
+        assert_eq!(looks(&[ShowEvent::WeatherChanged { kind: 2 }, line("It started to rain!")]), ["B_ANIM_RAIN_CONTINUES"]);
+        assert_eq!(looks(&[line("The sandstorm rages."), ShowEvent::PlayAnimation { side: 0, anim: "B_ANIM_SANDSTORM_CONTINUES".into(), arg: 0 }]), ["B_ANIM_SANDSTORM_CONTINUES"]);
+        assert_eq!(looks(&[ShowEvent::WeatherChanged { kind: 0 }, line("The rain stopped.")]), ["B_ANIM_WEATHER_END"]);
+    }
+
+    /// At its end a standing effect bears no more, and what is in the air lives out its life.
+    #[test]
+    fn an_ended_weather_bears_no_more_and_its_particles_live_out() {
+        let file = r#"{"effects":{"rain":{"emitters":[{"name":"drop","count":1.0,"every":1,"duration":1000,"life":30,"loop":true,"picture":{"file":"a.png","across":1,"down":1,"frames":1}}]}}}"#;
+        let effect = &world_effects::parse(file)["rain"];
+        let place = world_effects::Placed { name: String::new(), at: [0.; 3], turn: 0., scale: [1.; 3] };
+        let count = |m: &made_move::Made, frame: f32| world_effects::sprites(m, frame / m.rate, &place).len();
+        let ended = effect.stopped_at(60.);
+        assert!(count(effect, 80.) > 0 && count(&ended, 80.) > 0, "what was born lives on");
+        assert!(count(&ended, 80.) < count(effect, 80.), "nothing new is born");
+        assert_eq!(count(&ended, 120.), 0);
+    }
+
     /// The rules' weather reaches the stage through the real path (their event, the beats, the player stepping them): rain set
     /// asks for the rain's effect until the rules end it, ahead of the line that says so.
     #[test]
