@@ -404,6 +404,18 @@ def test_a_walk_of_the_players_that_ends_on_a_door_ends_on_the_made_door():
     assert laid.walks[0]["ends"] == [{"from": [10, 6], "to": [9, 4]}]
 
 
+def test_a_push_out_of_the_way_into_a_wall_ends_aside_of_the_comers_way():
+    """The credits at the Plateau's door: the player steps left as two come out past him. The made door has wall on both sides: he ends on
+    the nearest free cell off their way, the side FireRed names first."""
+    parts = {"Made_EventScript_Trigger": [move(1, "Made_Movement_Out"), move(0xFF, "Made_Movement_Aside"), ("end",)],
+             "Made_Movement_Out": [DOWN, 0xFE], "Made_Movement_Aside": [LEFT, 0xFE]}
+    fr = wide(npcs=[{"local_id": 1, "at": [4, 3], "script": "0x0"}], coords=[{"at": [4, 3], "script": "Made_EventScript_Trigger"}])
+    made = anchors.Anchored({"npc:1": (9, 4), "trigger:4,3": (9, 4)}, {}, [])
+    walked = {(x, y) for x in range(17) for y in range(13)} - {(8, 4), (10, 4)}
+    laid = walks.lay(walks.read(fr, build(parts)), fr, {"walked": walked, "spots": []}, made)
+    assert [w["ends"] for w in laid.walks if w["actor"] == 0xFF] == [[{"from": [9, 4], "to": [8, 5]}]]
+
+
 def test_the_middle_one_of_three_trigger_cells_keeps_his_side_of_the_player():
     """Route 22: BLUE ends north of the player on the line's last cell, which is beside its two neighbours too; only that cell plays it."""
     parts = {"Made_EventScript_Other": [("end",)],
