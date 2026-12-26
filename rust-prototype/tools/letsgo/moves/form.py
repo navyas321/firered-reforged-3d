@@ -67,6 +67,10 @@ KINDS = [
     K('gauge', 0x7c, 'GaugeDisp', [who(), ('visible', 'i', 1, 'visible')]),
     K('gauges', 0x7d, 'GaugeDispAll', [('visible', 'i', 0, 'visible')], True),
     K('damage', 0x7e, 'GaugeDamage', [who()]),
+    # The trainer of the side that is not the user's (Brilliant Diamond's alone).
+    K('trainers_other', None, 'TrainerDispOther', [('visible', 'i', None, 'isDisp')]),
+    # One trainer by its number, then seen or not (Let's Go's, a reading: its twin TrainerDisp holds the same words).
+    K('trainer_seen', 0xa6, None, [('trainer', 'i', 0, 'trainer'), ('visible', 'i', 1, 'isDisp')], True),
     K('trainers', 0xa7, 'TrainerDispAll', [('visible', 'i', 0, 'isDisp')], True),
     K('camera_to', 0x24, 'CameraMoveRelativePoke', [who(0, 'poke'), ('node', 'i', 1, 'node'), ('pos', '3', 2, 'pos'), ('look', '3', 5, 'trg'),
                                                    ('fov', 'f', 8, 'fov'), ('rate', 'i', 9, 'rate'), ease(14),

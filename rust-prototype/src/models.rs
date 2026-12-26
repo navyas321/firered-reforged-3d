@@ -4731,6 +4731,13 @@ impl Character {
     pub(super) fn is_trainer(&self) -> bool {
         matches!(self.role, Role::Trainer(_))
     }
+    /// The side a trainer's model stands on: 0 RED's, 1 the other (the person the battle is with, a double's second foe).
+    pub(super) fn trainer_side(&self) -> Option<usize> {
+        match self.role {
+            Role::Trainer(i) => Some(usize::from(i != 0)),
+            _ => None,
+        }
+    }
     pub(super) fn battle_side(&self) -> Option<usize> {
         match self.role {
             Role::Battle(i) => Some(i),

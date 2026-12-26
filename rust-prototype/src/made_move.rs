@@ -65,6 +65,8 @@ pub struct Step {
     pub twist: f32,
     pub rot: [f32; 3],
     pub visible: u32,
+    /// A trainer's number (`trainer_seen`).
+    pub trainer: u32,
     pub colour: [f32; 3],
     pub alpha: f32,
     pub colour_from: [f32; 3],
@@ -690,6 +692,8 @@ pub struct Stage {
     pub turn: [[f32; 3]; 2],
     /// Whether the trainers are seen.
     pub trainers: bool,
+    /// Whether the trainers of the user's side and of the other are each seen.
+    pub trainer_seen: [bool; 2],
     /// Whether the user's and the target's health boxes are seen, and the other Pokemon's.
     pub boxes: [bool; 2],
     pub other_boxes: bool,
@@ -1456,7 +1460,7 @@ impl Made {
 
     /// The screen and the two Pokemon at a frame. `anchor` as in `sprites`.
     pub fn stage(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Stage {
-        let mut out = Stage { tint: [0.; 4], on_backdrop: false, wash: [[0.; 4]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], turn: [[0.; 3]; 2], trainers: true, boxes: [true; 2], other_boxes: true, others: true };
+        let mut out = Stage { tint: [0.; 4], on_backdrop: false, wash: [[0.; 4]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], turn: [[0.; 3]; 2], trainers: true, trainer_seen: [true; 2], boxes: [true; 2], other_boxes: true, others: true };
         let (mut back, mut back_on, mut fade) = ([0.; 4], true, [0.; 4]);
         let mut arena = true;
         // Let off the ground (`float`), a Pokemon moves in height too.
@@ -1486,6 +1490,8 @@ impl Made {
                 "visible_all" => (out.visible, out.others) = ([s.visible != 0; 2], s.visible != 0),
                 "motion_speed" => out.speed[who] = s.speed.max(0.),
                 "trainers" => out.trainers = s.visible != 0,
+                "trainers_other" => out.trainer_seen[1] = s.visible != 0 || frame >= self.end,
+                "trainer_seen" => out.trainer_seen[(s.trainer & 1) as usize] = s.visible != 0 || frame >= self.end,
                 "gauge" => out.boxes[who] = s.visible != 0,
                 "gauges" => (out.boxes, out.other_boxes) = ([s.visible != 0; 2], s.visible != 0),
                 // Degrees in the file; a relative turn goes on from where it stands. Which way each angle goes is not read.
