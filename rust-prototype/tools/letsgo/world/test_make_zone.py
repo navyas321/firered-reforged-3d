@@ -5605,3 +5605,24 @@ def test_the_tower_floors_statues_are_let_s_go_s_own():
     assert not [r for r in rows if r.get('rule') == 'column']
     assert [(r['cells'][0], r['cells'][1], r['from']) for r in rows if r.get('part') == 'statue01'] == [(x, z, 't009r0201') for x in (3, 9, 15) for z in (10, 14)]
     assert [furnished['trainer_tower_%df' % n] for n in range(2, 9)] == ['trainer_tower_1f'] * 7
+
+
+@pytest.mark.parametrize("kind", ["round_table", "table", "display_stand", "stone_stand"])
+def test_a_thing_s_stand_of_a_named_kind_is_let_s_go_s_piece_of_it(kind, tmp_path):
+    asked = []
+
+    class Pieces:
+        def part(self, zone, word, one=False):
+            asked.append((zone, word, one))
+            return 'pieces/%s.glb' % kind, set(), 1.0, False
+    (tmp_path / 'layers').mkdir()
+    zone = dict(zone='z', origin=[0, 0], cells=['.' * 5] * 5, heights=[[0] * 5] * 5)
+    out, files = make_zone.make_things([('stand:' + kind, [2, 3])], zone, {'materials': []}, None, None, Pieces(), str(tmp_path), print)[:2]
+    assert [(p['model'], p['at']) for p in out] == [('pieces/%s.glb' % kind, [2.5, 0.0, 3.5])] and asked == [make_zone.STANDS[kind] + (True,)]
+
+
+def test_a_stand_row_s_kind_goes_with_its_ask_and_its_cell_stays_the_place_s_own(tmp_path):
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps({'zone': 'z', 'blocked': [{'cell': [2, 1], 'what': make_zone.LIES_ON, 'piece': 'table'}]}))
+    assert ('stand:table', [2, 1]) in make_zone.asked_of(str(tmp_path), 'z')
+    assert make_zone.busy_of(str(tmp_path), 'z') == {(2, 1)}
