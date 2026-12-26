@@ -5541,10 +5541,10 @@ class Maker:
                     tiled = made_tiled.of_tiles(tiles, zone.get('tileset'))
                     if tiles:
                         zone = dict(zone, tiled_rows=tiled['rows'])
-                    held = {tuple(a['cell']) for what, a in asked[name] if what == 'act' and a['behavior'] != COUNTER_BEHAVIOUR}
-                    held |= {tuple(c) for what, c in asked[name] if what == 'pc'}
-                    held |= {(c[0] + k, c[1]) for what, c in asked[name] if what == 'healer' for k in (0, 1)}
-                    room, room_files, filled = furnished(zone, pieces, log, solid_rows, held)
+                    by_layers = {tuple(a['cell']) for what, a in asked[name] if what == 'act' and a['behavior'] != COUNTER_BEHAVIOUR}
+                    by_layers |= {tuple(c) for what, c in asked[name] if what == 'pc'}
+                    by_layers |= {(c[0] + k, c[1]) for what, c in asked[name] if what == 'healer' for k in (0, 1)}
+                    room, room_files, filled = furnished(zone, pieces, log, solid_rows, by_layers)
                     if solid_rows and zone.get('kind') == 'room':
                         room, rows, moved_to = seated(zone, room, solid_rows, world, name, log)
                         filled = filled | moved_to
