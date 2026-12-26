@@ -389,7 +389,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
         made.spot_of.pop(ident, None)
     for cell in anchors.posts_shut(place, made.cells, zone["walked"], {tuple(s["cell"]) for s in data[zone_id]["spots"] if s["kind"] == "a"},
                                    {tuple(c) for g in gated for c in g["cells"]} | {tuple(v) for k, v in made.cells.items() if k.startswith("warp:")}):
-        blocked.append((cell, "a sign's board"))
+        blocked.append((cell, "let's go's own"))      # its board is drawn: the maker stands none over it
         zone["walked"] -= {cell}
     hand_placed = final_rows(file, made.cells, made.spot_of)
     things = ["npc:%d" % n["local_id"] for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith(anchors.THINGS + anchors.OBSTACLES)]
