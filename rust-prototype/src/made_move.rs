@@ -2625,6 +2625,27 @@ mod tests {
         assert_eq!(names, want);
     }
 
+    /// Let's Go's own effects of a stat's change, es008 (a rise) and es009 (a fall), are one each for every stat: every stat
+    /// look of that way plays it, one stage or two, and a folder without them leaves the look ours.
+    #[test]
+    fn a_stat_changes_own_effect_is_taken_for_every_stat_of_its_way() {
+        let dir = std::env::temp_dir().join(format!("made-stats-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
+        let one = |end: u32| format!(r#"{{"format":1,"move":{{"rate":60,"end":{end},"steps":[]}},"files":{{}}}}"#);
+        let none = read(&dir);
+        std::fs::write(dir.join("letsgo_effects/made/es008.json"), one(61)).expect("file");
+        std::fs::write(dir.join("letsgo_effects/made/es009.json"), one(91)).expect("file");
+        let found = read(&dir);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        let end = |id: &str| made_for(&found, id).map(|m| m.secs(0));
+        assert_eq!(end("STAT_UP_ATK"), Some(61. / 60.), "a rise");
+        assert_eq!(end("STAT_UP2_SPE"), end("STAT_UP_ATK"));
+        assert_eq!(end("STAT_UP_ALL"), end("STAT_UP_ATK"));
+        assert_eq!(end("STAT_DOWN_EVA"), Some(91. / 60.), "a fall");
+        assert_eq!(end("STAT_DOWN2_DEF"), end("STAT_DOWN_EVA"));
+        assert!(made_for(&none, "STAT_DOWN_EVA").is_none());
+    }
+
     /// A move that brings its own sounds gives each at its step's time, by the folder they lie in; one that lacks a wave
     /// for any of them gives none, so that ours plays. A wave is made when its file is in the folder: the files are written
     /// here since the reader began asking for them (before, the names alone did).

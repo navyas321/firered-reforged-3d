@@ -941,6 +941,17 @@ mod tests {
         assert!(battlers.iter().all(|(depth, height)| front < depth - height), "in front of everything: {front}");
     }
 
+    /// Where Let's Go's own effect of the change is made, it plays on that Pokemon and FireRed's stripes are not drawn; without
+    /// it they are.
+    #[test]
+    fn a_stat_changes_stripes_give_way_to_its_games_own_effect() {
+        let made = firered_native_prototype::made_move::Made::parse(r#"{"format":1,"move":{"rate":60,"end":61,"steps":[]},"files":{}}"#).expect("made");
+        assert!(stripes_of("STAT_DOWN_DEF", Some(&made)).is_none(), "a fall: its own effect alone");
+        assert!(stripes_of("STAT_UP2_ATK", Some(&made)).is_none(), "a rise too");
+        assert_eq!(stripes_of("STAT_DOWN_DEF", None), move_looks::stat_stripe_of("STAT_DOWN_DEF"));
+        assert!(stripes_of("MOVE_GROWL", None).is_none());
+    }
+
     /// A stat change's look is FireRed's stripes over the Pokemon, through the real path (the engine's event, the beats, the player
     /// stepping them): a fall (GROWL-like: DEFENSE down) shows downward stripes that run down, a rise two stages up (ATTACK sharply) shows
     /// upward ones that run up, each in the stat's own colours, blended as FireRed blends them (10/16 at most, 13/16 sharply) and gone
