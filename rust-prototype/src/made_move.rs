@@ -2977,6 +2977,26 @@ mod tests {
         assert!(m.sprites(30., anchor).is_empty());
     }
 
+    /// A set turned about z rolls with it what stands off its point (a path, a shape) and a card of its own plane: CRUNCH's rows of
+    /// teeth slope. About the upright it goes on turning as before.
+    #[test]
+    fn a_set_rolled_about_z_rolls_its_row_and_path() {
+        let made = |step: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[{{"at":0,"to":50,"do":"particle","handle":1,"file":"f"}},
+                  {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}}{step}]}},
+                  "files":{{"f":[{{"count":1,"life":60,"size":[1,1,1],"draw":"own","path":[[0,0,100,0]]}}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let flat = made("").sprites(2., anchor)[0].clone();
+        assert!(flat.pos[0].abs() < 1e-4 && (flat.pos[1] - 2.).abs() < 1e-4, "{:?}", flat.pos);
+        let rolled = made(r#",{"at":0,"to":0,"do":"particle_turn","handle":1,"rot":[0,0,90]}"#).sprites(2., anchor)[0].clone();
+        // the metre that stood above the point lies beside it (the user faces the other way, which mirrors x)
+        assert!((rolled.pos[0] - 1.).abs() < 1e-4 && (rolled.pos[1] - 1.).abs() < 1e-4, "{:?}", rolled.pos);
+        assert!((rolled.turn3.expect("a card of its own plane")[2] - std::f32::consts::FRAC_PI_2).abs() < 1e-4, "{:?}", rolled.turn3);
+    }
+
     #[test]
     fn a_step_can_make_particles_follow_turn_and_shake_them() {
         let emitter = r#"{"count":1,"life":100,"size":[50,50,50],"push":10,"direction":[0,0,1]}"#;
