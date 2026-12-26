@@ -147,7 +147,7 @@ def test_diamond_s_sheet_is_laid_from_the_top_line_to_the_foot_line_and_runs_dow
     assert _box(base) == [(-150.0, 150.0), (0.0, 150.0), (-150.0, 150.0)]
     assert {(round(y), round(z)) for _, y, z in base['mesh']['pos']} == {(0, 150), (150, -150)}
     (across, down, u, v), = base['slide']
-    assert (across, down, u) == (1.0, 1.0, 0.0) and v == round(3.0 / 30, 4), 'the fastest of its scrolls, toward the foot'
+    assert (across, down, u) == (1.0, 1.0, 0.0) and v == round(3.0 / 60, 4), 'the fastest of its scrolls, toward the foot'
 
 
 def test_diamond_s_lip_and_foot_wave_keep_their_own_size_and_go_to_their_lines():

@@ -93,7 +93,7 @@ def foot_rows(row):
 # Where Diamond's files are at hand, its own outdoor fall (`ef_f_bg_waterfall_01`, read by moves/bd_particles.field): every part at its
 # own size, only the sheet laid from the foot line to the top line.
 SHEET_WIDE, SHEET_HIGH = 3.0, 4.75      # its sheet, in cells
-FRAMES = 30      # Diamond's frames a second (moves/FORM.md `rate`)
+FRAMES = 60      # the world's effects play at 60 a second (src/world_effects.rs RATE), Diamond's scrolls are by the second
 
 
 def diamond_over(parts, wide, drop, long_):
