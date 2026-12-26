@@ -57,6 +57,8 @@ Outdoor battles are back on Let's Go's own field with a calm camera, more moves 
 - The leaves of trees and hedges have Let's Go's bright edge, and the S.S. ANNE leaves with her own smoke.
 - A cave's mist no longer hides you.
 - The waterfall at Icefall Cave's entrance and the falls at Ember Spa fall.
+- Outdoor waterfalls are seen falling, over rock rather than lawn.
+- Sea cliffs end as cliffs, with no flat wall or pale strip across them.
 
 **Setup**
 
