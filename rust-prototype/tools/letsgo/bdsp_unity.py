@@ -436,7 +436,7 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, raw_uv1, raw_
     faces, shifts = None, {}
     if 'ColorUVTranslate' in anim and (ctx.get('eye') is not None or ctx.get('mouth') is not None):
         faces = bdsp_faces.values(anim['ColorUVTranslate'], ctx.get('clips', {}), ctx.get('eye'), ctx.get('mouth'),
-                                  ctx.setdefault('sampled', {}))
+                                  ctx.setdefault('sampled', {}), ctx.get('roar'))
     iris = None
     closed, why = None, ('no eye clip' if ctx.get('eye') is None else 'clip does not move it' if not any(p in anim for p in UV_TRANSLATES)
                          else 'no shut cell, or it rests shut')
@@ -833,7 +833,7 @@ def read_kind(romfs, row, shared=None):
     ckey = (tuple(sorted((cab_of(o.assets_file.name), o.path_id) for o in B.of_type('AnimationClip'))), tuple(sorted(f for f in files if f not in own)))
     hit = shared.get('clips') if shared is not None else None
     if hit is not None and hit['key'] == ckey and hit['trs'] == trs:
-        chosen, missing, idle0, sk, eye, mouth = hit['chosen'], hit['missing'], hit['idle0'], hit['sk'], hit['eye'], hit['mouth']
+        chosen, missing, idle0, sk, eye, mouth, roar = hit['chosen'], hit['missing'], hit['idle0'], hit['sk'], hit['eye'], hit['mouth'], hit['roar']
         geometry = shared.setdefault('geometry', {})
     else:
         # The names first, then only the clips a role picks are decoded (about nine of a kind's many): the names come from the type tree, which
@@ -848,6 +848,7 @@ def read_kind(romfs, row, shared=None):
         chosen = {role: (code, bc.Clip(B.typetree(o))) for role, (code, o) in picked.items()}
         eye = bc.Clip(B.typetree(codes['eye01'])) if 'eye01' in codes else None      # BD-26: which cell is the shut eye
         mouth = bc.Clip(B.typetree(codes['mouth01'])) if 'mouth01' in codes else None
+        roar = bc.Clip(B.typetree(codes['ba02_roar01'])) if 'ba02_roar01' in codes else None      # the cry's mouth
         # A role with no clip is the game's own only if no file of the kind holds a clip of its codes made for this model: one that does is a clip
         # not found, and fails the kind. Another form's clip (same folders, another owner) is not this model's.
         elsewhere = role_clips_elsewhere(base, row['MonsNo'], files, missing, owners)
@@ -861,9 +862,9 @@ def read_kind(romfs, row, shared=None):
         sk = br.Skeleton(trs, idle0.get(origin_hash, {}).get('scale'))
         geometry = None
         if shared is not None:
-            shared['clips'] = dict(key=ckey, trs=trs, chosen=chosen, missing=missing, idle0=idle0, sk=sk, eye=eye, mouth=mouth)
+            shared['clips'] = dict(key=ckey, trs=trs, chosen=chosen, missing=missing, idle0=idle0, sk=sk, eye=eye, mouth=mouth, roar=roar)
             shared['geometry'] = geometry = {}
-    ctx = dict(prefab_context(romfs, B, battle_cab, trs, idle0), eye=eye, mouth=mouth,
+    ctx = dict(prefab_context(romfs, B, battle_cab, trs, idle0), eye=eye, mouth=mouth, roar=roar,
                clips={role: clip for role, (code, clip) in chosen.items()})
     report = dict(kind=row['MonsNo'], bundle=row['AssetBundleName'], missing_roles=missing, materials=[], undrawn_submeshes=[])
     meshes, materials = read_meshes(B, battle_cab, sk, ctx, report, geometry)
