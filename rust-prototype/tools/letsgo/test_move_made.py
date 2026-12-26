@@ -1829,3 +1829,9 @@ def test_a_light_table_read_past_its_end_is_wrapped_as_its_slot_says(tmp_path):
     assert read('mirror') == [253, 253, 253, 0, 0]
     assert read('clamp') == read(None) == [253, 253, 253, 253, 253]
     assert read('repeat') == [253, 253, 0, 253, 253]
+
+
+def test_the_sounds_companion_record_draws_nothing():
+    # 0x79 stands only beside a sound's cue, on its frame and track (18 of 18 in Let's Go's timelines): no picture, no place.
+    move = {'steps': [{'do': 'sound', 'waves': ['made/sounds/lg-1.wav']}], 'unread': [{'code': '0x79', 'count': 1, 'frames': [58]}]}
+    assert made.lacks(move, {}, {}) == []

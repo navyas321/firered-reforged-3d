@@ -1246,8 +1246,9 @@ PLAYS_CHILDREN = True
 # tail, line and stripe; the length is the part's float of frames (a reading of which word); no word is known for the width or the colours,
 # which are the particle's own (a reading too). Settled by that; off again if a look at the game says wrong.
 TRAIL_PARTS_SETTLED = True
-# Records with nothing to show.
-NOTHING = frozenset(('0x78', '0xa4', '0xba', '0xcc', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
+# Records with nothing to show. (0x79 stands only beside a sound's cue, on its frame and track: what it does to the sound is not
+# named by any file; it places and draws nothing.)
+NOTHING = frozenset(('0x78', '0x79', '0xa4', '0xba', '0xcc', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
 
 
 # THE ONE SWITCH for Setup's list: 'three', the test moves above (D-1522); 'gated', every move of each game's own that the gate passes
