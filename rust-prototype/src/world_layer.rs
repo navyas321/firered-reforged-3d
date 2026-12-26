@@ -599,7 +599,7 @@ impl Laid {
     }
 
     /// The way to walk in place of a script's movement list, or None to play the list as it is: `still` always; `short` while the
-    /// cells its own steps cross are walked; else to the end written for the nearest start, by the path finder.
+    /// cells its own steps cross are walked and they arrive at the end written for that start; else to the end written for the nearest start, by the path finder.
     pub fn walk(&self, world: &World, place: &str, actor: u16, movement: u32, from: Cell, elevation: u8) -> Option<Vec<Cell>> {
         self.path(world, place, actor, movement, from, elevation, None, &[])
     }
@@ -643,7 +643,11 @@ impl Laid {
                 // Nor through one who stands there now: on a made room the list's cells are not FireRed's.
                 map.terrain_walkable(at) && !others.contains(&at) && player != Some(at)
             });
-            if free {
+            // The list is stepped as written only where it arrives: an end written for this very start, on a walked cell the
+            // steps do not reach, is walked to instead (Pewter Museum's counter).
+            let own = walk.ends.iter().any(|e| e.from == from);
+            let missed = end_from(&walk.ends, from).is_some_and(|to| own && to != at && map.terrain_walkable(to));
+            if free && !missed {
                 return None;
             }
         }
@@ -2619,7 +2623,8 @@ mod tests {
         let mut world = laid_world();
         let walks: Vec<Walk> = serde_json::from_value(json!([
             {"actor": 1, "movement": 10, "kind": "still", "steps": [], "ends": []},
-            {"actor": 1, "movement": 20, "kind": "short", "steps": ["right"], "ends": [{"from": [0, 1], "to": [0, 3]}]},
+            // (its end is where its one step goes: an end the step does not reach is walked to, the next test)
+            {"actor": 1, "movement": 20, "kind": "short", "steps": ["right"], "ends": [{"from": [0, 1], "to": [1, 1]}]},
             {"actor": 1, "movement": 30, "kind": "turn", "steps": ["up", "left"], "ends": [{"from": [0, 1], "to": [2, 3]}, {"from": [3, 3], "to": [3, 1]}]}
         ])).unwrap();
         let mut laid = (**world.laid.as_ref().unwrap()).clone();
