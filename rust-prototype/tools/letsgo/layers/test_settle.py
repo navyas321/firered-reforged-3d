@@ -135,3 +135,12 @@ def test_a_doorway_two_cells_wide_beside_a_shutter_takes_a_barrier_in_the_other(
     layer, zone, theirs = lay(["....."], [((2, 0), True)], rows, things, [([(2, 1)], [(2, 0)], True)], spot="s")
     assert {tuple(c) for g in layer["gates"] for c in g["cells"]} == {(2, 1), (2, 2)}
     same_as_fire_red(layer, zone, theirs, things)
+
+
+def test_a_person_on_the_wrong_side_of_a_cut_does_not_stop_its_barrier():
+    """The Mansion's 2F: FireRed's person is on the main floor when the switch is pressed, ours lies on the stair's side of the doorway, so the
+    barrier there was weighed as no gain (one pair right, one wrong) and he, reading as at home with no barrier, was not moved."""
+    things = {"npc:1": ((0, 0), (0, 1)), "npc:2": ((4, 0), (1, 2)), "npc:3": ((5, 0), (4, 1))}
+    rows = ["..#..", ".....", ".....", "..#.."]
+    layer, zone, theirs = lay(["......"], [((2, 0), False)], rows, things, [([(2, 1)], [(2, 0)], False)], spot="s")
+    same_as_fire_red(layer, zone, theirs, things)
