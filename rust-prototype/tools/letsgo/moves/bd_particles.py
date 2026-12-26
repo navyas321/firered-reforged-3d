@@ -164,6 +164,18 @@ KEYWORDS = frozenset(('_ALPHABLEND_ON', '_CASCADE_SINGLE', '_STRIPEENABLED_OFF',
                       '_SPHEREMAPENABLED_TEX1_OFF', '_SPHEREMAPENABLED_TEX2_OFF'))
 
 
+def component_picture(image, sx, sy):
+    """A card's picture as its component's scale shows it: that share of it about its middle (both within 1), mirrored below 0."""
+    from PIL import Image
+    width, height = image.size
+    wide, high = max(1, round(width * abs(sx))), max(1, round(height * abs(sy)))
+    left, top = (width - wide) // 2, (height - high) // 2
+    out = image.crop((left, top, left + wide, top + high))
+    if sx < 0:
+        out = out.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    return out.transpose(Image.Transpose.FLIP_TOP_BOTTOM) if sy < 0 else out
+
+
 def unknown_keywords(words):
     """What is said of the keywords the reader has no row for: a combiner by its name, any other as a keyword."""
     return {'combiner ' + w[len('_COMBINER_'):].lower() if w.startswith('_COMBINER_') else 'keyword ' + w.lstrip('_').lower()
@@ -887,6 +899,17 @@ def read(data, shared=(), images=None, grids=None):
                 made['sheet_of'] = raw          # its picture's name, for a card its own grid leaves open (made.open_cards)
             if raw and 'sheet grid' in made.get('unread', ()) and renderer.get('m_RenderMode') == 1:
                 made['grid_of'] = [raw, t['UVModule']['tilesX'], t['UVModule']['tilesY']]
+        part = turns.get(t['m_GameObject']['m_PathID'])
+        if part and picture and renderer and renderer.get('m_RenderMode') == 0 and (part[0] or (part[1], part[2]) != (1, 1)):
+            turn, sx, sy = part
+            sheet = t.get('UVModule') or {}
+            if not turn and 0 < abs(sx) <= 1 and 0 < abs(sy) <= 1 and not (sheet.get('enabled') and sheet.get('tilesX', 1) * sheet.get('tilesY', 1) > 1):
+                worn_as = '%s-part%g,%g' % (picture, sx, sy)
+                if images is not None:
+                    images.setdefault(worn_as, component_picture(images[picture], sx, sy))
+                    picture = worn_as
+            else:
+                made['unapplied'] = True
         if fires(made):
             if mesh:
                 made['mesh'] = mesh

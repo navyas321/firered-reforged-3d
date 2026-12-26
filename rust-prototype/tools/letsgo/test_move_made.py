@@ -1653,3 +1653,58 @@ def test_a_solid_card_the_lens_carries_is_a_tint_over_the_view(tmp_path):
     solid = {'picture': ringed(tmp_path, 255, 255)}
     made.open_cards({'a': [solid]}, str(tmp_path), lens={'a'})
     assert 'open_card' not in solid and opened(tmp_path, picture=ringed(tmp_path, 255, 255))
+
+
+def screen(tmp_path, size, scale=(1, 1, 1), place=(0, 0, 0), picture=None, **more):
+    """One screen card of `size` metres, its particle step scaled by `scale` and moved to `place` (centimetres): open or not."""
+    e = dict(picture=picture or ringed(tmp_path, 255, 255), size=[*size, size[1]], **more)
+    move = {'steps': [{'at': 0, 'to': 30, 'do': 'particle', 'handle': 1, 'file': 'a', 'draw_type': 1},
+                      {'at': 0, 'to': 0, 'do': 'particle_scale', 'handle': 1, 'scale': list(scale)},
+                      {'at': 0, 'to': 0, 'do': 'particle_move', 'handle': 1, 'pos': list(place)}]}
+    made.open_cards({'a': [e]}, str(tmp_path), screens=made.screen_cards(move))
+    return bool(e.get('open_card'))
+
+
+def test_a_screen_cards_edge_outside_the_view_is_not_seen(tmp_path):
+    """The view is 2 m tall and 3.56 wide at the card: a 4 x 2 m card has no edge in it, a 2 x 2 m card shows its sides."""
+    assert not screen(tmp_path, (2, 2), scale=(2, 1.01, 1))
+    assert screen(tmp_path, (2, 2))
+
+
+def test_a_screen_card_rooted_outside_the_view_shows_only_the_edge_inside(tmp_path):
+    """A picture full at its lower border alone, the card 7 x 1.5 m rooted (pivot) there: the root above the view, unseen; inside, seen."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures', exist_ok=True)
+    img = Image.new('RGBA', (4, 4), (255, 255, 255, 0))
+    img.paste((255, 255, 255, 255), (0, 3, 4, 4))
+    img.save(tmp_path / 'pictures' / 'ramp.png')
+    ramp = {'file': 'pictures/ramp.png', 'across': 1, 'down': 1}
+    assert not screen(tmp_path, (7, 1.5), place=(0, 160, 0), picture=dict(ramp), pivot=[0, 0.5, 0])
+    assert screen(tmp_path, (7, 1.5), place=(0, 10, 0), picture=dict(ramp), pivot=[0, 0.5, 0])
+
+
+def test_a_screen_card_with_no_placing_over_the_whole_view_is_not_open(tmp_path):
+    e = {'picture': ringed(tmp_path, 255, 255), 'size': [4, 4, 4]}
+    move = {'steps': [{'at': 0, 'to': 30, 'do': 'particle', 'handle': 1, 'file': 'a', 'draw_type': 2}]}
+    assert made.screen_cards(move) == {'a': [((0, 0), (1, 1))]}
+    made.open_cards({'a': [e]}, str(tmp_path), screens=made.screen_cards(move))
+    assert 'open_card' not in e
+    move['steps'].append({'at': 0, 'to': 0, 'do': 'particle_place', 'handle': 1, 'who': 1, 'node': 0, 'pos': [0, 0, 0]})
+    assert made.screen_cards(move) == {}
+
+
+def test_a_brilliant_diamond_world_card_is_drawn_whole_unless_something_of_its_picture_is_not_applied(tmp_path):
+    plain = {'picture': ringed(tmp_path, 255, 255), 'size': [1, 1, 1]}
+    left = {'picture': ringed(tmp_path, 255, 255), 'size': [1, 1, 1], 'unapplied': True}
+    made.open_cards({'a': [plain, left]}, str(tmp_path), unity=True)
+    assert 'open_card' not in plain and left.get('open_card') and 'unapplied' not in left
+
+
+def test_a_cards_component_scale_shows_that_share_of_its_picture_about_the_middle():
+    from PIL import Image
+    from moves import bd_particles
+    img = Image.new('RGBA', (10, 10), (0, 0, 0, 0))
+    img.putpixel((4, 5), (255, 0, 0, 255))
+    out = bd_particles.component_picture(img, 0.2, 0.2)
+    assert out.size == (2, 2) and out.getpixel((0, 1)) == (255, 0, 0, 255)
+    assert bd_particles.component_picture(img, -0.2, 0.2).getpixel((1, 1)) == (255, 0, 0, 255), 'below 0 it is mirrored'
