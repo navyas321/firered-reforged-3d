@@ -363,6 +363,10 @@ pub struct Emitter {
     pub rotation_random: f32,
     /// Let's Go: `[times across, times down, across a frame, down a frame]` of the first two pictures (`laid`); empty: once, still.
     pub slide: Vec<[f32; 4]>,
+    /// Let's Go, a mesh laid about its middle: where each of those two pictures starts to be read; empty: at the corner.
+    pub slide_at: Vec<[f32; 2]>,
+    /// Let's Go: the emitter of this file whose turns by chance are this one's too (born together: our grouping).
+    pub turns_with: Option<u32>,
     /// Let's Go, a card of two pictures kept apart: where each lies (`placed`); empty: the pictures of `slide`.
     pub places: Vec<Place>,
     /// Let's Go, a shifting card: where its third picture lies (its first two lie by `slide`).
@@ -829,9 +833,15 @@ pub fn placed(places: &[Place], age: f32, chance: f32, wraps: [f32; 6]) -> ([[f3
 /// How the first two pictures of `slide` lie at `age` frames: `[times across, times down, slid across, slid down]`, the slide kept
 /// within two pictures, so that a mirrored wrap comes round as well as a repeated one.
 pub fn laid(slide: &[[f32; 4]], age: f32) -> [[f32; 4]; 2] {
+    laid_from(slide, &[], age)
+}
+
+/// `laid`, each picture read from its own start in `at`.
+pub fn laid_from(slide: &[[f32; 4]], at: &[[f32; 2]], age: f32) -> [[f32; 4]; 2] {
     std::array::from_fn(|i| {
         let [across, down, x, y] = slide.get(i).copied().unwrap_or([1., 1., 0., 0.]);
-        [across, down, (x * age).rem_euclid(2.), (y * age).rem_euclid(2.)]
+        let [from_x, from_y] = at.get(i).copied().unwrap_or([0.; 2]);
+        [across, down, (x * age + from_x).rem_euclid(2.), (y * age + from_y).rem_euclid(2.)]
     })
 }
 
@@ -2121,7 +2131,9 @@ impl Made {
         let share = MOST as f32 / living.max(MOST) as f32;
         for (index, born) in fired {
             // (the second chance is the turn about the shape: in equal parts, each particle takes the next)
-            let r = |d: u32| if d == 2 && e.parts > 0 { (index % e.parts) as f32 / e.parts as f32 } else { roll(s.handle, n as u32, index, d) };
+            // (9, 11, 12, 16 to 18 and 20 are the turns: a part born with another takes that one's)
+            let turner = |d: u32| e.turns_with.filter(|_| matches!(d, 9 | 11 | 12 | 16..=18 | 20)).unwrap_or(n as u32);
+            let r = |d: u32| if d == 2 && e.parts > 0 { (index % e.parts) as f32 / e.parts as f32 } else { roll(s.handle, turner(d), index, d) };
             let life = e.life * (1. - e.life_random * r(0));
             let age = frame - born;
             // A trail that does not go with its particle is seen until its tail reaches the particle's end.
@@ -2270,7 +2282,7 @@ impl Made {
                 false => placed(&e.places, age, r(30), wraps),
             }
         });
-        let sprite = Sprite { apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| laid(&e.slide, age), |(lie, _)| [lie[0], lie[1]])) };
+        let sprite = Sprite { apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| laid_from(&e.slide, &e.slide_at, age), |(lie, _)| [lie[0], lie[1]])) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)

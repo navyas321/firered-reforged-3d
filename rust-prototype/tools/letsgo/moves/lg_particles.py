@@ -65,7 +65,7 @@ def said(block):
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`), 'bend' (a distortion emitter, 0x908 = 1: it paints nothing and bends what is behind it).
 # A kind that is not here is read and changes nothing (a distortion emitter then keeps its move from being made).
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together'))
 # How far a distortion's shift reaches: the number its program adds to the projected place, in units of the game's world.
 BEND_REACH = 25.0
 
@@ -541,6 +541,23 @@ def spun(e, raw):
         e['orbit'] = [round(turn, 5) if k == axis else 0.0 for k in range(3)]
 
 
+def born_together(emitters, blocks):
+    """Mesh parts of one file born alike (as many, as often, when and as long) with the same turn by chance (the block's twelve
+    bytes from 0x710): each after the first says the first's place (`turns_with`), whose chance turns are then its own. The
+    grouping is ours, from how the parts lie on each other (no seed word was found): the kind `born_together` switches it."""
+    if 'born_together' not in ON:
+        return
+    first = {}
+    for i, (e, block) in enumerate(zip(emitters, blocks)):
+        chance = block[0x710:0x71c]
+        if 'mesh' in e and any(chance) and 'born_of' not in e:
+            key = (e.get('count'), e.get('every'), e.get('delay'), e.get('duration'), e.get('life'), bytes(chance))
+            if key in first:
+                e['turns_with'] = first[key]
+            else:
+                first[key] = i
+
+
 def read(data, world=False, spins=False, first_speed=False, places=False):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
     world, whose emitters go on (`kept_going`). `spins`: a spin field (`FSPN`) is read (`spun`).
@@ -550,7 +567,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
     if data[:4] != b'VFXB':
         raise lg_particle.ParticleError('not VFXB')
     flat = lg_particle.flatten(lg_particle.walk(data, 0x40))
-    out = []
+    out, own = [], []                                       # the emitters, and each one's block
     meshes = _meshes(data, flat)
     archive = next((s for s in flat if s['tag'] == 'GRSN'), None)
     programs = lg_program.programs(data[archive['data']:archive['at'] + archive['size']]) if archive else []
@@ -601,6 +618,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
                 if block[0x908] == 2:
                     made['shifted'] = True
             placed[e['at']] = len(out)
+            own.append(block)
             picked(made, block)
             if world:
                 stand(made, block)
