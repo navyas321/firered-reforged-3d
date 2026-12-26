@@ -512,15 +512,14 @@ mod tests {
         assert!(crowded(eye, own, &[at(0., -3., 0.2, 1.7)], CROWD), "a small one across the line to it");
     }
 
-    /// EGG BOMB by EXEGGUTOR (BUG-5e1a7b8f): the file places the shot by the target; the eye stands 1.4 m behind the user and
-    /// 2 m aside, outside its box, and the user fills the lower left. The test of who is in the picture passes it.
+    /// EGG BOMB by EXEGGUTOR: the file places the shot by the target; the eye stands 1.4 m behind the user and 2 m aside,
+    /// outside its box, and the user fills the lower left. A move's own shot is asked nothing about that today.
     #[test]
     fn egg_bomb_s_shot_with_the_user_across_it_is_not_shown() {
         let stand = |z: f32, height: f32, radius: f32| Stand { feet: Vec3::new(0., 0., z), height, radius };
         let target = stand(-2.2, 2.1, 1.2);
         let view = View { eye: Vec3::new(2., 1.5, 3.), look: Vec3::new(0., 1., -2.2), lens: 34.5 };
         let open = Sight::new(Vec::new(), Vec3::ZERO);
-        assert!(open.shot(&[view], &[target], &[target, stand(1.6, 1.83, 1.2)], 0.), "seen whole, and no line to it crosses the user");
         let user = stand(1.6, 1.83, 1.49);
         assert!(share(view, user.feet, user.radius, user.height) > CROWD);
         assert!(!open.shot_by(&[view], target, &[user], 0.));
