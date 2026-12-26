@@ -682,6 +682,21 @@ def is_ramp(one):
     return one['file'].rsplit('/', 1)[-1].startswith('fxpt_cmn_lt')
 
 
+def bd_light(tables, lit, out_dir):
+    """`light_picture` of Brilliant Diamond's two tables (`bd_particles.tables_of`), an unbound one white."""
+    from PIL import Image
+    ones = []
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    for i, one in enumerate(tables):
+        name = one['name'] if one else 'white'
+        rel = 'made/pictures/bd-lt_%d_%s.png' % (i, name)
+        (one['image'] if one else Image.new('RGBA', (256, 1), (255, 255, 255, 255))).save(os.path.join(out_dir, rel))
+        # (the second's name says whether it is a shared ramp: a bound one is added as it is)
+        ones.append({'file': rel, 'wrap': [one['wrap'] if one else 'clamp']})
+    second = dict(ones[1], file=ones[1]['file'])
+    return light_picture(ones[0], second, lit, out_dir, added_as_ramp=True)
+
+
 def shine_picture(own, strength, out_dir):
     """A mesh's own highlight picture as grey, its red times `strength`: added where the mesh's places say."""
     from PIL import Image
@@ -694,7 +709,7 @@ def shine_picture(own, strength, out_dir):
     return dict(file=rel, across=1, down=1, frames=1, linear=True)
 
 
-def light_picture(first, second, lit, out_dir):
+def light_picture(first, second, lit, out_dir, added_as_ramp=False):
     """One 256 x 1 picture of a mesh's light tables, read across by how the face stands to the light: red, how much of the first
     colour (the first table, read `lit[0]` further on); green, what is added (the second table times `lit[1]`)."""
     from PIL import Image
@@ -710,7 +725,7 @@ def light_picture(first, second, lit, out_dir):
     wrap = (first.get('wrap') or ['clamp'])[0]
     at = lambda i: 510 - i if i > 255 and wrap == 'mirror' else i - 256 if i > 255 and wrap == 'repeat' else min(i, 255)
     mix = row(first)
-    added = row(second) if second and is_ramp(second) else [0] * 256
+    added = row(second) if second and (added_as_ramp or is_ramp(second)) else [0] * 256
     out = Image.new('RGB', (256, 1))
     out.putdata([(mix[at(round(x + shift * 255))], min(round(added[x] * strength), 255), 0) for x in range(256)])
     told = '%s %s %g %g' % (first['file'], second and second['file'], shift, strength) + ('' if wrap == 'clamp' else ' ' + wrap)
@@ -1229,7 +1244,7 @@ def split(numbers, lets_go_has, diamond_has):
 
 # What the game's player does with a step (src/made_move.rs, src/made_play.rs), and what the battle's own stands in for.
 PLAYED = frozenset('camera_look_at camera_spot camera_pan camera_orbit particle_lens particle_length particle_to_point away model_turn_to model_follow model_speed camera_to camera_reset camera_pos camera_shake camera_twist particle particle_place particle_move particle_scale particle_turn '
-                   'particle_turn_to particle_follow particle_shake particle_stop particle_auto_turn particle_to_model particle_follow_model model model_place model_move model_scale model_turn '
+                   'particle_turn_to particle_spot particle_follow particle_shake particle_stop particle_auto_turn particle_to_model particle_follow_model model model_place model_move model_scale model_shake model_spot model_delete particle_colour field_fog trainers_other trainer_seen model_turn clip_slot '
                    'model_visible screen_colour screen_colour_on fade_in fade_out visible visible_others visible_all turn scale tint move_to move_pos feedback feedback_on '
                    'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back turn_to cry float blur blur_on background model_light tint_particles shadow_visible glare stencil'.split())
 STOOD_IN = frozenset(('damage',))
@@ -1248,6 +1263,15 @@ PLAYS_CHILDREN = True
 TRAIL_PARTS_SETTLED = True
 # Records with nothing to show.
 NOTHING = frozenset(('0x78', '0xa4', '0xba', '0xcc', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
+# Records read as showing nothing, each under a kind of `lg_particles.ON` so it can be switched off. 0x79 stands only beside a
+# sound's cue, on its frame and track; no file names what it does to the sound.
+NOTHING_READ = {'0x79': 'sound_companion',
+                # (the scene's own field and ground effects hidden for a move, by the command's names: we have none to hide)
+                'SpecialObjectRenderVisible': 'scene_hidden',
+                # (a blur we do not draw: how much of the camera's background blur there is, scaled during a move)
+                'DprSetDOFSensorScale': 'blur_not_drawn',
+                # It names a motion table and a pack that neither game holds.
+                'PokemonSetAnimationConfig': 'animation_config'}
 
 
 # THE ONE SWITCH for Setup's list: 'three', the test moves above (D-1522); 'gated', every move of each game's own that the gate passes
@@ -1313,7 +1337,7 @@ def own_clip(step, steps):
     own = model['file'].rsplit('/', 1)[-1].rsplit('.', 1)[0]
     if step['do'] == 'model_state':
         return step.get('state') == own
-    started = step['do'] == 'model_config' and any(s['do'] == 'model_state' and s.get('handle') == step.get('handle') and s['at'] == step['at']
+    started = step['do'] in ('model_config', 'model_clip') and any(s['do'] == 'model_state' and s.get('handle') == step.get('handle') and s['at'] == step['at']
                                                    and s.get('state') == own for s in steps)
     if model['at'] != step['at'] and not started:
         return False
@@ -1400,7 +1424,28 @@ def bare_models(models, out_dir, held, materials):
 
 def lacks(move, files, models, states=None, black=False, unshaded=False, glinting=False):
     """What the player would leave out of a read `move` with its particle `files` and made `models`; empty: the move is whole."""
-    out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING}
+    out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING and NOTHING_READ.get(u['code']) not in lg_particles.ON}
+    # The order a body's turns are applied in says nothing where all of them are about one axis.
+    if 'one_axis_order' in lg_particles.ON and len({i for s in move['steps'] if s['do'] == 'turn' for i, v in enumerate(s.get('rot', ())) if v}) <= 1:
+        out.discard('unread PokemonRotateOrder')
+    if 'particle_spot' not in lg_particles.ON and any(s['do'] == 'particle_spot' for s in move['steps']):
+        out.add('step particle_spot')
+    if 'model_spot' not in lg_particles.ON and any(s['do'] == 'model_spot' for s in move['steps']):
+        out.add('step model_spot')
+    if 'model_delete' not in lg_particles.ON and any(s['do'] == 'model_delete' for s in move['steps']):
+        out.add('step model_delete')
+    if 'particle_colour' not in lg_particles.ON and any(s['do'] == 'particle_colour' for s in move['steps']):
+        out.add('step particle_colour')
+    if 'field_fog' not in lg_particles.ON and any(s['do'] == 'field_fog' for s in move['steps']):
+        out.add('step field_fog')
+    if 'trainers_other' not in lg_particles.ON and any(s['do'] == 'trainers_other' for s in move['steps']):
+        out.add('step trainers_other')
+    if 'trainer_seen' not in lg_particles.ON and any(s['do'] == 'trainer_seen' for s in move['steps']):
+        out.add('step trainer_seen')
+    # A clip by its slot: the two slots the player has a clip for, played whole from their start.
+    if any(s['do'] == 'clip_slot' and ('clip_slot' not in lg_particles.ON or s.get('index') not in (5, 8) or s.get('clip_start') or s.get('clip_frames'))
+           for s in move['steps']):
+        out.add('step clip_slot')
     attacks = any(s['do'] == 'attack_motion' for s in move['steps'])
     if black:
         out.add('a black part with no picture')
@@ -1553,6 +1598,9 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
                     e = emitters[i] = dict(e)
                     name, (across, down) = e.pop('texture', None), e.pop('sheet', (1, 1))
                     linear = e.pop('linear', False)
+                    lit, tables = e.pop('lit', None), e.pop('light_tables', None)
+                    if lit and tables:
+                        e['light'] = bd_light(tables, lit, out_dir)
                     cells = {k: e.pop(k) for k in ('quarter', 'reversed', 'play', 'first', 'frames_at', 'first_random', 'fps') if k in e}
                     if name:
                         rel = 'made/pictures/bd-%s.png' % name
@@ -1721,6 +1769,10 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             event = stem if stem in events.EVENTS else None
             if event:
                 move, marks = events.shape(event, move, script)
+            # (a place or a camera the file sizes by the body it stands on: the player's `body_measure`)
+            if 'by_size' not in lg_particles.ON:
+                for step in move['steps']:
+                    step.pop('by_size', None)
             records, infos, lent, further, steps, lies = {}, {}, {}, {}, {}, {}
             for step in move['steps']:
                 if step['do'] == 'particle' and step['file'] not in records:
