@@ -1,0 +1,7 @@
+{
+  "id": "moves-pieces-ride",
+  "areas": "all",
+  "changes": "The solid pieces of a move's shapes go with the motion their file gives them",
+  "gains": "Sharpen's folding cube and the other moving shapes of Let's Go's moves",
+  "at": "2.2.2"
+}
