@@ -14,22 +14,23 @@ use super::battle_sight::{ball_points, search as sight_search, Sight, Stand, Vie
 use super::battle_strip::{self, Frame};
 /// The stage GLBs already carry the 0.01 (cm to tile) root scale.
 const LG_SCALE: f32 = 1.0;
-/// A single battle's places (stage-local metres): the player's Pokemon and the foe's. A person stands behind its Pokemon and a
+/// A single battle's places (stage-local metres): the player's Pokemon and the foe's, 5.4 m apart (the middle of nine frames
+/// of Let's Go, 4.0 to 7.3; the player's side keeps its place before the camera). A person stands behind its Pokemon and a
 /// little to its side as Let's Go places it: RED 2.3 behind his and 0.3 to the side, the foe's trainer the same behind the
 /// foe's, on the far side (to the right as the player sees it), facing the player's side.
-const SINGLE_SPOTS: [Vec3; 2] = [Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -2.2)];
-const SINGLE_PEOPLE: [Vec3; 2] = [Vec3::new(-0.3, 0., 3.9), Vec3::new(0.3, 0., -4.5)];
+const SINGLE_SPOTS: [Vec3; 2] = [Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -3.8)];
+const SINGLE_PEOPLE: [Vec3; 2] = [Vec3::new(-0.3, 0., 3.9), Vec3::new(0.3, 0., -6.1)];
 /// A double battle's four, by FireRed's battler number (0 the player's left, 1 the foe's left, 2 the player's right, 3 the foe's
 /// right; R-2 section 4): 2.0 m between partners, the right one of the player's 0.4 m nearer the camera and the foe's right 0.4 m
 /// farther (FireRed draws them lower and higher, sBattlerCoords, battle_anim_mons.c 39-45). The foe's left stands at the screen's
 /// right: the foes face the player, so their left is his right.
-const DOUBLE_SPOTS: [Vec3; 4] = [Vec3::new(-1.0, 0., 1.6), Vec3::new(1.0, 0., -2.2), Vec3::new(1.0, 0., 2.0), Vec3::new(-1.0, 0., -2.6)];
+const DOUBLE_SPOTS: [Vec3; 4] = [Vec3::new(-1.0, 0., 1.6), Vec3::new(1.0, 0., -3.8), Vec3::new(1.0, 0., 2.0), Vec3::new(-1.0, 0., -4.2)];
 /// A double's people: RED 2.3 m behind his row and beside the pair, 1.8 m outside his left Pokemon (BC-30, the lead 12-09: standing behind
 /// it, 0.2 m out, he stood over it in every wide view and no place of the arc cleared him); each foe person 2.3 m behind its own Pokemon and
 /// 0.3 m outward (the single rule, twice): the one talked to behind the foe's left, the other behind its right.
-const DOUBLE_PEOPLE: [Vec3; 3] = [Vec3::new(-2.8, 0., 3.9), Vec3::new(1.3, 0., -4.5), Vec3::new(-1.3, 0., -4.9)];
+const DOUBLE_PEOPLE: [Vec3; 3] = [Vec3::new(-2.8, 0., 3.9), Vec3::new(1.3, 0., -6.1), Vec3::new(-1.3, 0., -6.5)];
 /// A double whose trainer has no second person on the map draws the trainer's picture once, behind the middle of the foe's pair.
-const DOUBLE_LONE_PERSON: Vec3 = Vec3::new(0., 0., -4.7);
+const DOUBLE_LONE_PERSON: Vec3 = Vec3::new(0., 0., -6.3);
 
 /// Where a battle's Pokemon and people stand and where its camera looks from: a single battle's two and two, or a double's four and
 /// three. `pair`: the foe's two people are both on the stage (a double with a second person on the map).
