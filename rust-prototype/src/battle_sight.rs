@@ -319,6 +319,15 @@ impl Sight {
         })
     }
 
+    /// Whether a move's own shot may be shown as its file has it: at every frame of the eye as drawn the eye stands, crosses no
+    /// face from the frame before, and no nearer body of `others` crowds it (`crowded`). `own`, whom the file places the shot by,
+    /// is never measured.
+    pub fn shot_by(&self, frames: &[View], own: Stand, others: &[Stand], floor: f32) -> bool {
+        frames.iter().enumerate().all(|(i, v)| {
+            self.lens_stands(v.eye, floor, &[]) && (i == 0 || !self.crosses_off(frames[i - 1].eye, v.eye, &[])) && !crowded(*v, own, others, CROWD)
+        })
+    }
+
     /// The order a refused shot goes: each of `clips` in turn (the one asked first, then the others allowed of its kind), as it
     /// stands and then turned about `middle`, the smallest turn first. Which clip and how far turned; None where none passes, and
     /// then the wide view is shown, which passed when the place was chosen. Nothing untested is ever shown.
@@ -501,6 +510,34 @@ mod tests {
         assert!(crowded(eye, own, &[at(-1.99, -2., 1.49, 1.83)], CROWD), "a big one beside the lens");
         assert!(!crowded(eye, own, &[at(-1.99, -12., 1.49, 1.83)], CROWD), "behind the one the shot is by");
         assert!(crowded(eye, own, &[at(0., -3., 0.2, 1.7)], CROWD), "a small one across the line to it");
+    }
+
+    /// EGG BOMB by EXEGGUTOR (BUG-5e1a7b8f): the file places the shot by the target; the eye stands 1.4 m behind the user and
+    /// 2 m aside, outside its box, and the user fills the lower left. The test of who is in the picture passes it.
+    #[test]
+    fn egg_bomb_s_shot_with_the_user_across_it_is_not_shown() {
+        let stand = |z: f32, height: f32, radius: f32| Stand { feet: Vec3::new(0., 0., z), height, radius };
+        let target = stand(-2.2, 2.1, 1.2);
+        let view = View { eye: Vec3::new(2., 1.5, 3.), look: Vec3::new(0., 1., -2.2), lens: 34.5 };
+        let open = Sight::new(Vec::new(), Vec3::ZERO);
+        assert!(open.shot(&[view], &[target], &[target, stand(1.6, 1.83, 1.2)], 0.), "seen whole, and no line to it crosses the user");
+        let user = stand(1.6, 1.83, 1.49);
+        assert!(share(view, user.feet, user.radius, user.height) > CROWD);
+        assert!(!open.shot_by(&[view], target, &[user], 0.));
+        let other = taken(view, None, target.feet + Vec3::Y * 1.05, |v| open.shot_by(&[v], target, &[user], 0.));
+        assert!(matches!(other, Taken::Turned(_)), "turned about the target until the user is out of it: {other:?}");
+    }
+
+    /// DISABLE (50.json, frame 106, camera 112): the target's back large before the lens is the file's own shot.
+    #[test]
+    fn disable_s_shot_over_the_target_s_shoulder_stands() {
+        let stand = |z: f32| Stand { feet: Vec3::new(0., 0., z), height: 1.6, radius: 1. };
+        let (user, target) = (stand(1.6), stand(-2.2));
+        let view = View { eye: Vec3::new(2.2, 1.1, -5.7), look: Vec3::new(-0.8, 0.6, 0.8), lens: 34.5 };
+        let open = Sight::new(Vec::new(), Vec3::ZERO);
+        assert!(share(view, target.feet, target.radius, target.height) > CROWD, "it is large on purpose");
+        assert_eq!(taken(view, None, target.feet + Vec3::Y * 0.8, |v| open.shot_by(&[v], target, &[user], 0.)), Taken::Stands);
+        assert!(!open.shot_by(&[view], user, &[target], 0.), "were it not the one the shot is placed by");
     }
 
     #[test]
