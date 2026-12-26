@@ -626,4 +626,5 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
             elif 'stand' in ON:
                 turned(stand(made, block), block)
             out.append(cards_stand(own_turn(half_turned(made), block)))
+    born_together(out, own)
     return out
