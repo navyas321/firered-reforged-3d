@@ -5,6 +5,8 @@ import pytest
 
 import reach
 import things
+import walks
+import zone_form
 from test_things import place, zone
 
 WORLD = os.environ.get("FIRERED_MADE_WORLD")
@@ -253,3 +255,53 @@ def test_by_the_statues_switches_the_mansion_s_secret_key_and_everyone_and_every
     key = next(n["local_id"] for n in maps["pokemon_mansion_b1f"]["npcs"] if tuple(n["at"]) == (5, 7))      # the SECRET KEY's ball
     assert ("pokemon_mansion_b1f", "npc:%d" % key) not in {(m, i) for m, i, _, _ in lost}, "the SECRET KEY"
     assert not lost
+
+
+def mansion_states(maps, field):
+    """{(flag, floor): FireRed's cells shut in that state}: at rest the layout's own, pressed what each floor's switch sets."""
+    out = {}
+    for name, script in zip(MANSION, ("1F", "2F", "3F", "B1F")):
+        place, tiles = maps[name], {}
+        size = len(place["tiles"][0]), len(place["tiles"])
+        walks._explore(field, field["labels"]["PokemonMansion_EventScript_PressSwitch_" + script], (0, 0), None, {}, size, {}, set(), set(), tiles=tiles)
+        ground = zone_form.fr_grid(place)[0]
+        out[False, name] = {c for c in tiles if c not in ground}
+        out[True, name] = {c for c, bits in tiles.items() if (1 in bits) or (0 not in bits and c not in ground)}
+    return out
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+@pytest.mark.parametrize("pressed", (False, True))
+def test_in_each_state_of_the_switches_alone_all_fire_red_reaches_in_the_mansion_is_reached(pressed):
+    """The statue test floods both states together, so a way one state cuts (1F's gate over the west stairs) went unseen."""
+    data = os.path.join(WORLD, "..", "..", "..", "data")
+    _, maps, zones, layers = things.read(WORLD, data)
+    with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
+        field = json.load(f)
+    targets = {(m, n["local_id"]) for m in MANSION for n in maps[m]["npcs"]}
+    shut = mansion_states(maps, field)
+    floors, jumps, starts = reach.their_world(maps, field, targets)
+    for name in MANSION:
+        floors[name] = (floors[name][0] - shut[pressed, name], floors[name][1])
+    theirs = reach.flood(floors, jumps, starts)
+    floors, jumps, starts = reach.our_world(maps, zones, layers, targets)
+    closed = {(x["zone"], tuple(c)) for x in layers for g in x.get("gates", [])
+              if any(o.get("set", pressed) != pressed for o in g.get("opens", ())) or (g.get("shut") and not g.get("opens")) for c in g["cells"]}
+    ours = reach.flood({n: ({c for c in cells if (n, c) not in closed}, ledges) for n, (cells, ledges) in floors.items()}, jumps, starts)
+    lost = []
+    for x in (x for x in layers if x["firered"] in MANSION):
+        for ident, cell in x["cells"].items():
+            kind, _, rest = ident.partition(":")
+            if kind == "npc":
+                at = next((tuple(n["at"]) for n in maps[x["firered"]]["npcs"] if n["local_id"] == int(rest)), None)
+                if at is None:
+                    continue      # one of our own people
+            elif kind in ("warp", "sign"):
+                at = tuple(map(int, rest.split(",")))
+            else:
+                continue
+            there = [at] if kind == "warp" else reach.talked_from(at)
+            here = [tuple(cell)] if kind == "warp" else reach.talked_from(tuple(cell))
+            if any((x["firered"], c) in theirs for c in there) and not any((x["zone"], c) in ours for c in here):
+                lost.append((x["firered"], ident, tuple(cell)))
+    assert not lost, "%d: %s" % (len(lost), lost)
