@@ -629,6 +629,8 @@ pub struct Made {
     foe: Option<Box<Made>>,
     /// A two-turn move's first turn, made from its own file; the rest of this is its strike.
     charge: Option<Box<Made>>,
+    /// The cameras of a pair that are not played (`variant` 112 or 113).
+    pair: Vec<Step>,
 }
 
 /// An effect model as it is drawn: whose step holds it, its file, and where, which way and how large it stands.
@@ -1182,6 +1184,7 @@ impl Made {
             .iter()
             .map(|s| !steps.iter().any(|o| o.what == s.what && o.at == s.at && o.handle == s.handle && o.variant != s.variant && (far(o), o.variant) < (far(s), s.variant)))
             .collect();
+        let pair: Vec<Step> = steps.iter().zip(&lowest).filter(|(s, kept)| !**kept && matches!(s.variant, 112 | 113)).map(|(s, _)| s.clone()).collect();
         let mut keep = lowest.into_iter();
         steps.retain(|_| keep.next() == Some(true));
         steps.retain(|s| s.user.is_none_or(|u| u == user));
@@ -1195,7 +1198,7 @@ impl Made {
                 scale.screen = screen;
             }
         }
-        Ok(Made { screen, rate, end, steps, hits, marks: file.marks, view: file.view, files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None, charge: None })
+        Ok(Made { pair, screen, rate, end, steps, hits, marks: file.marks, view: file.view, files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None, charge: None })
     }
 
     /// The frames the look of the engine's hit number `turn` plays: the whole move, or a chain attack's window for that hit (the last
@@ -1293,6 +1296,16 @@ impl Made {
     /// from the battle's home view for its length (D-1725).
     pub fn places_camera(&self) -> bool {
         self.steps.iter().any(|s| matches!(s.what.as_str(), "camera_to" | "camera_spot" | "camera_pos" | "camera_pan" | "camera_orbit" | "camera_look_at"))
+    }
+
+    /// Each camera the file places by a Pokemon or a standing place, with the other camera of its pair.
+    pub fn cuts(&self) -> Vec<(Shot, Option<Shot>)> {
+        let of = |s: &Step| match s.what.as_str() {
+            "camera_to" => Some(Shot { who: s.who, node: if s.by_size != 0 { s.node | SIZE } else { s.node }, eye: s.pos, look: s.look, fov: s.fov, own: false }),
+            "camera_spot" => Some(Shot { who: s.spot.min(2) as usize, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false }),
+            _ => None,
+        };
+        self.steps.iter().filter_map(|s| Some((of(s)?, self.pair.iter().find(|o| o.what == s.what && o.at == s.at).and_then(&of)))).collect()
     }
 
     /// The camera at a frame: a step that takes no time is a cut.
