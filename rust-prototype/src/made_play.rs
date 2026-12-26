@@ -1726,7 +1726,8 @@ mod view_fade_tests {
         let shader = crate::made_material::WGSL;
         assert!(shader.contains("var first = select(in.uv, second, p.places.x > 0.5);"));
         assert!(shader.contains("laid(turned(first, p.turn.x), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy)"));
-        assert!(shader.contains("laid(turned(select(in.uv, second, p.places.y > 0.5), p.turn.y), p.over, p.wrap.zw)"));
+        assert!(shader.contains("var own = select(in.uv, second, p.places.y > 0.5);"));
+        assert!(shader.contains("laid(turned(own, p.turn.y), p.over, p.wrap.zw)"));
         // The third joins what the first two made, after them.
         let joins = |text: &str| shader.find(text).unwrap_or_else(|| panic!("{text}"));
         assert!(joins("var t = one * two;") < joins("let joined = t;") && joins("let joined = t;") < joins("t.a = joined.a * three.a;"));
