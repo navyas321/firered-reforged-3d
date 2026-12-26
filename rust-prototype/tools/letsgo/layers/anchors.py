@@ -1566,6 +1566,70 @@ def where_firered_has_them(place, cells, walked, found, held=(), laid=(), placed
     return out
 
 
+def off_walk_ends(place, layer, floor, theirs):
+    """Nobody is left on a cell a step trigger's script walks the player to, unless FireRed has him there: he cannot walk onto a person, so
+    the scene stands still (Vermilion's sailor east of the ticket line: water on the made pier, and he was laid where the refusal walks RED).
+    He goes to the nearest free floor that is no such end and no trigger line, and cuts nothing off. `floor`: the made zone's walked cells;
+    `theirs`: the scripts' walks, FireRed's cells (walks.read). Changes `layer`. -> the events moved."""
+    cells = {k: tuple(v) for k, v in layer.get("cells", {}).items()}
+    starts = {tuple(c["at"]) for c in place.get("coords", [])}
+    triggers = {v for k, v in cells.items() if k.startswith("trigger:")}
+    walked_to = {tuple(e["to"]): tuple(e["from"]) for w in layer.get("walks", []) if w["actor"] == 255
+                 for e in w.get("ends", ()) if tuple(e["from"]) in triggers}
+    stands = {tuple(e) for w in theirs if w["actor"] == 255 for s, e in w["ends"] if tuple(s) in starts}
+    lines = triggers | {tuple(c) for t in layer.get("triggers", []) for c in t["cells"]}
+    moved = []
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        here = cells.get(ident)
+        if here not in walked_to or tuple(n.get("at", ())) in stands:
+            continue
+        taken = {c for k, c in cells.items() if k != ident and not k.startswith("trigger:")}
+        start = walked_to[here]
+        reached = len(distances(floor - taken, start))
+        for c in sorted(floor - taken - lines - set(walked_to), key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0])):
+            if len(distances(floor - taken - {c}, start)) >= reached - 1:
+                cells[ident] = c
+                layer["cells"][ident] = list(c)
+                moved.append(ident)
+                break
+    return moved
+
+
+def walk_ends_world(world, maps, theirs_of):
+    """off_walk_ends over every written layer of the world, after the passes that move a person. `theirs_of(place)`: walks.read's walks.
+    -> [report line]."""
+    folder, out = os.path.join(world, "layers"), []
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            data = json.load(f)
+        said = len(out)
+        for layer in [data] + data.get("also", []):
+            path = os.path.join(world, "zones", "%s.json" % layer["zone"])
+            place = maps.get(layer.get("firered"))
+            if not place or not layer.get("walks") or not place.get("coords") or not os.path.exists(path):
+                continue
+            with open(path, encoding="utf-8") as f:
+                zone = json.load(f)
+            held = {tuple(c) for k in ("stands", "trees") for c in layer.get(k, [])} | {tuple(b["cell"]) for b in layer.get("blocked", [])}
+            floor = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "."} - held
+            theirs = theirs_of(place)
+            moved = off_walk_ends(place, layer, floor, theirs)
+            if moved:
+                walks_ = [n["local_id"] for n in place.get("npcs", []) if "npc:%d" % n["local_id"] in moved]
+                out.append("%s: %s moved off a cell a script walks the player to" % (layer["firered"], ", ".join(moved)))
+                import walks       # walks imports this module
+                walks.restand([w for w in layer["walks"] if w["actor"] in walks_], theirs, layer["cells"],
+                              {n["local_id"]: tuple(n["at"]) for n in place.get("npcs", []) if "at" in n}, floor,
+                              {tuple(w["at"]) for w in place.get("warps", [])})
+        if len(out) > said:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, separators=(",", ":"))
+    return out
+
+
 # FireRed's Pokemon that only stand about (no script), by their graphics' names, with their numbers.
 PENNED = {"SLOWPOKE": 79, "VOLTORB": 100, "CHANSEY": 113, "KANGASKHAN": 115, "LAPRAS": 131}
 
