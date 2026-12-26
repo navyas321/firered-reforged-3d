@@ -355,6 +355,12 @@ def game_blends(lg, made):
         made.pop('alphaCutoff', None)
 
 
+# The healing machine's screen pane, by its material's name.
+PANE = 'disp_sha'
+# OUR READING, not the file's: the pane's streak picture is read from the top (1 - v), as the first set is. False takes it back.
+STREAK_FROM_TOP = True
+BALL = 'ball_sha'      # and its balls' material, whose program adds a rim to the picture and mixes that by its emission
+
 # What makes ground; how near its cell's height a face is the ground walked on, and how far above it one hides the player. Cells.
 GROUND_SHADERS = ('FieldGroundShader', 'FieldCliffShader', 'FieldRockShader')
 AT_WALK, OVERHEAD = 0.3, 0.9
@@ -816,6 +822,17 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             if at >= 0:
                 lg['tex'][3 if lg['kind'] == gf2glb.KIND_CLIFF else 5] = at
                 lg['gleam'] = [*light[:3], values.get('HighrightMap_Val', values.get('Hilight_Strength', 1.0))]
+        # The healing machine's ball and pane, by name: what their own programs read, as the file has it (letsgo_field.wgsl).
+        own = {m['slot']: m for m in s['maps'] if m['picture']}
+        if s['name'] == BALL and 'HighlightMap' in own:
+            lg['tex'][5] = texture(own['HighlightMap']['picture'], wraps_of(own['HighlightMap']['sampler']))
+            lg['ball'] = [round(values.get('Emissive_Intensity', 1.0), 4), *(round(v, 4) for v in s['colors']['EmissionColor'][:3])]
+        if s['name'] == PANE and 'HighlightMap' in own and 'Reflection_tex' in own:
+            lg['tex'][1] = texture(own['Reflection_tex']['picture'], wraps_of(own['Reflection_tex']['sampler']))
+            lg['tex'][5] = texture(own['HighlightMap']['picture'], wraps_of(own['HighlightMap']['sampler']))
+            lg['pane'] = [round(values.get('Reflection_Level', 1.0), 4), round(values.get('Reflection_tex_size', 1.0), 4)]
+            if STREAK_FROM_TOP:      # our reading (above)
+                lg['streak_from_top'] = 1
         if values.get('MipMapBias'):      # how much sharper the material's pictures are read (the game: `mip_bias`)
             lg['mip_bias'] = values['MipMapBias']
         pbr = dict(metallicFactor=0.0, roughnessFactor=1.0)
@@ -1045,6 +1062,12 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             elif colours:
                 attributes['COLOR_0'] = acc([(*colours[v][:3], max(0.0, min(1.0, colours[v][0])) if soil else colours[v][3]) for v in order], 4,
                                             target=34962)
+            # The healing machine's screen pane (its material by name): the file's blend word is BlendMode 5 and its corners are three
+            # tenths there, so the cut left none of its dots. It is blended.
+            worn_ = j['materials'][material(index, first)]
+            if model['materials'][index]['name'] == PANE and worn_.get('alphaMode') == 'MASK':
+                worn_['alphaMode'] = 'BLEND'
+                del worn_['alphaCutoff']
             if card(index) and first == card(index)[0]:
                 attributes['TEXCOORD_0'] = attributes['TEXCOORD_1']
             source = model['materials'][index]
@@ -1791,11 +1814,12 @@ def screen_tracks(romfs):
         return None
     with open(path, 'rb') as f:
         read = material_anim.decode(f.read())
-    kept = {m: {t: v for t, v in tracks.items() if re.fullmatch(r'Tex01_Translate_U', t)} for m, tracks in read['materials'].items()}
+    kept = {m: {t: v for t, v in tracks.items() if re.fullmatch(r'Tex01_Translate_U|EmissionColor|RimColor', t)} for m, tracks in read['materials'].items()}
     # A still material's move is taken from the coordinate (its made offset is minus the file's value): the clip is handed over the same way.
     for tracks in kept.values():
-        for track in tracks.values():
-            track['keys'] = [[k[0], -k[1], *k[2:]] for k in track['keys']]
+        for name, track in tracks.items():
+            if name == 'Tex01_Translate_U':
+                track['keys'] = [[k[0], -k[1], *k[2:]] for k in track['keys']]
     return dict(frames=read['frames'], fps=read['fps'], materials={m: t for m, t in kept.items() if t})
 
 
@@ -3823,10 +3847,13 @@ def made_piece(world, model, donor, zone):
 
 
 def wear_of(chosen, role):
-    """The dress's row a face's `role` wears (`chosen`: {role: row}): its own, a pier's planks, the wall's for a pit and for the slope
-    under a fall (rock: what falls is drawn over it), and the floor's for a kind with no row of its own."""
+    """The dress's row a face's `role` wears (`chosen`: {role: row}): its own, a pier's planks, the wall's for a pit, the mass top's rock
+    for the slope under a fall (what falls is drawn over it; a cliff's wall laid level shows its grass), and the floor's for a kind with no
+    row of its own."""
     if chosen.get(role) or role == 'pier' and chosen.get('plank'):
         return chosen.get(role) or chosen.get('plank')
+    if role == 'waterfall' and chosen.get('rock'):
+        return chosen['rock']
     if role in ('pit', 'waterfall'):
         return chosen.get('wall')
     return None if role in ('wall', 'lid', 'shore', 'frost') else chosen.get('ground')

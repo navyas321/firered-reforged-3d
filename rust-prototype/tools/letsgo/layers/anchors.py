@@ -841,7 +841,8 @@ def unblocked(place, cells, floor):
 def swimmers(place, cells, walked, grid, faced, held=(), part=None):
     """A trainer FireRed has in water whom the zone has on land, or in water with no water before him, is put on the nearest water with water
     before him and floor beside him (to talk from), turned to that water: Let's Go's pools are channels, and FireRed's own facing may look
-    at their side. `faced` {event: side}. -> [(event, cell, side)]."""
+    at their side. One FireRed has with water on every side is reached by SURF alone: he takes water with no floor beside it, where the
+    zone has any. `faced` {event: side}. -> [(event, cell, side)]."""
     rows, sides = place.get("tiles") or [], {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}
     water = {(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c == "~"}
     land = {tuple(c) for c in walked} - water
@@ -858,11 +859,20 @@ def swimmers(place, cells, walked, grid, faced, held=(), part=None):
         open_water, here = water - taken, tuple(here)
         step = lambda c, w: (c[0] + w[0], c[1] + w[1])
         face = sides.get(faced.get(ident))
-        if here in water and face and step(here, face) in open_water:
+        wide, high = len(rows[0]), len(rows)
+        alone = all(place["terrains"][b * wide + a] & 2 for a, b in (step(n["at"], d) for d in sides.values()) if 0 <= a < wide and 0 <= b < high)
+        beached = lambda c: any(step(c, d) in land for d in sides.values())
+        if here in water and face and step(here, face) in open_water and not (alone and beached(here)):
             continue
         looks = list(ways(n.get("movement"))) + [w for w in sides.values() if w not in ways(n.get("movement"))]
         best = [(abs(c[0] - here[0]) + abs(c[1] - here[1]), looks.index(w), c[1], c[0], w) for c in open_water for w in looks
                 if step(c, w) in open_water and any(step(c, d) in land - taken for d in sides.values())]
+        if alone:
+            far = [(abs(c[0] - here[0]) + abs(c[1] - here[1]), looks.index(w), c[1], c[0], w) for c in open_water for w in looks
+                   if step(c, w) in open_water and not beached(c)]
+            if not far and here in water and face and step(here, face) in open_water:
+                continue
+            best = far or best
         if best:
             _, _, z, x, way = min(best)
             out.append((ident, (x, z), next(name for name, w in sides.items() if w == way)))

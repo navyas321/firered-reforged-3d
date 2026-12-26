@@ -30,3 +30,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 ### What's new in <version>
 - Sea cliffs end as cliffs, with no flat wall or pale strip across them.
+
+- The waterfall at Icefall Cave's entrance and the falls at Ember Spa fall.
+- Outdoor waterfalls are seen falling, over rock rather than lawn.

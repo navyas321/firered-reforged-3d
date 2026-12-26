@@ -558,6 +558,7 @@ def lay(files, infos, out_dir):
                 e.pop('lit', None)
                 continue
             words, further = e.pop('said', None), e.pop('pictures', {})
+            squared = e.pop('squared', False)
             if 'shift' in e:
                 sampled(e['picture'], infos.get(name, {}), out_dir)
                 sampled(e['picture']['second'], infos.get(name, {}), out_dir)
@@ -580,13 +581,13 @@ def lay(files, infos, out_dir):
                 continue
             apart = {k: v for k, v in (words or {}).items() if 'BlendType' not in k}
             if apart == (words or {}):
-                draw_picture(name, e, words, further, infos.get(name, {}), out_dir)
+                draw_picture(name, e, words, further, infos.get(name, {}), out_dir, squared)
                 continue
             # D-1713: a card the joined pictures would leave with a straight edge keeps its picture as without the join.
             kept = copy.deepcopy(e)
-            draw_picture(name, e, words, further, infos.get(name, {}), out_dir)
+            draw_picture(name, e, words, further, infos.get(name, {}), out_dir, squared)
             if card(e) and shows_at_border(name, e, out_dir):
-                draw_picture(name, kept, apart, further, infos.get(name, {}), out_dir)
+                draw_picture(name, kept, apart, further, infos.get(name, {}), out_dir, squared)
                 if not shows_at_border(name, kept, out_dir):
                     e.clear()
                     e.update(kept)
@@ -646,7 +647,19 @@ def bend_join(e, words, further, infos, out_dir):
         picture['scale'] = saved(Image.merge('RGBA', (*[grey(product)] * 3, grey(product))), name + '-scale')
 
 
-def draw_picture(name, e, words, further, infos, out_dir):
+def _squared(picture, out_dir):
+    """The picture `picture` with every channel times itself, in its own copy under made/pictures."""
+    from PIL import Image
+    stem = picture['file'].rsplit('/', 1)[-1][:-len('.png')]
+    rel = 'made/pictures/%s-squared.png' % stem
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    with Image.open(os.path.join(out_dir, picture['file'])) as img:
+        channels = img.convert('RGBA').split()
+    Image.merge('RGBA', [c.point([round(v * v / 255) for v in range(256)]) for c in channels]).save(os.path.join(out_dir, rel))
+    picture.update(file=rel, linear=True)
+
+
+def draw_picture(name, e, words, further, infos, out_dir, squared=False):
     """The picture of one emitter `e` of the particle file `name`, as its block's `words` say (`lay`)."""
     picture = e['picture']
     if two_colours(e):      # a record with no word of its own
@@ -657,6 +670,8 @@ def draw_picture(name, e, words, further, infos, out_dir):
     for one in (picture, picture.get('second')):
         if one:
             sampled(one, infos, out_dir, mixed)
+    if squared:      # its program takes the picture times itself (lg_program.squares)
+        _squared(picture, out_dir)
     if words:
         if any('BlendType' in k for k in words):      # the file says how its pictures join: none is picked for it
             mask, shapes = None, ()
@@ -682,6 +697,21 @@ def is_ramp(one):
     return one['file'].rsplit('/', 1)[-1].startswith('fxpt_cmn_lt')
 
 
+def bd_light(tables, lit, out_dir):
+    """`light_picture` of Brilliant Diamond's two tables (`bd_particles.tables_of`), an unbound one white."""
+    from PIL import Image
+    ones = []
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    for i, one in enumerate(tables):
+        name = one['name'] if one else 'white'
+        rel = 'made/pictures/bd-lt_%d_%s.png' % (i, name)
+        (one['image'] if one else Image.new('RGBA', (256, 1), (255, 255, 255, 255))).save(os.path.join(out_dir, rel))
+        # (the second's name says whether it is a shared ramp: a bound one is added as it is)
+        ones.append({'file': rel, 'wrap': [one['wrap'] if one else 'clamp']})
+    second = dict(ones[1], file=ones[1]['file'])
+    return light_picture(ones[0], second, lit, out_dir, added_as_ramp=True)
+
+
 def shine_picture(own, strength, out_dir):
     """A mesh's own highlight picture as grey, its red times `strength`: added where the mesh's places say."""
     from PIL import Image
@@ -694,7 +724,7 @@ def shine_picture(own, strength, out_dir):
     return dict(file=rel, across=1, down=1, frames=1, linear=True)
 
 
-def light_picture(first, second, lit, out_dir):
+def light_picture(first, second, lit, out_dir, added_as_ramp=False):
     """One 256 x 1 picture of a mesh's light tables, read across by how the face stands to the light: red, how much of the first
     colour (the first table, read `lit[0]` further on); green, what is added (the second table times `lit[1]`)."""
     from PIL import Image
@@ -710,7 +740,7 @@ def light_picture(first, second, lit, out_dir):
     wrap = (first.get('wrap') or ['clamp'])[0]
     at = lambda i: 510 - i if i > 255 and wrap == 'mirror' else i - 256 if i > 255 and wrap == 'repeat' else min(i, 255)
     mix = row(first)
-    added = row(second) if second and is_ramp(second) else [0] * 256
+    added = row(second) if second and (added_as_ramp or is_ramp(second)) else [0] * 256
     out = Image.new('RGB', (256, 1))
     out.putdata([(mix[at(round(x + shift * 255))], min(round(added[x] * strength), 255), 0) for x in range(256)])
     told = '%s %s %g %g' % (first['file'], second and second['file'], shift, strength) + ('' if wrap == 'clamp' else ' ' + wrap)
@@ -1231,13 +1261,13 @@ def split(numbers, lets_go_has, diamond_has):
 PLAYED = frozenset('camera_look_at camera_spot camera_pan camera_orbit particle_lens particle_length particle_to_point away model_turn_to model_follow model_speed camera_to camera_reset camera_pos camera_shake camera_twist particle particle_place particle_move particle_scale particle_turn '
                    'particle_turn_to particle_spot particle_follow particle_shake particle_stop particle_auto_turn particle_to_model particle_follow_model model model_place model_move model_scale model_shake model_spot model_delete particle_colour field_fog trainers_other trainer_seen model_turn clip_slot '
                    'model_visible screen_colour screen_colour_on fade_in fade_out visible visible_others visible_all turn scale tint move_to move_pos feedback feedback_on '
-                   'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back turn_to cry float blur blur_on background model_light tint_particles shadow_visible glare stencil'.split())
+                   'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back turn_to cry float blur blur_on background model_light tint_particles shadow_visible glare stencil weather'.split())
 STOOD_IN = frozenset(('damage',))
 # What the game's player draws of an emitter's further keys (moves/FORM.md, "Particle files"): the words of `draw`, `combine` and a
 # sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
 DRAWN = frozenset(('slide', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
                    'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'through',
-                   'stretched', 'flat', 'upright', 'own', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'places', 'light', 'shine', 'bend', 'bend_over', 'bend_reach', 'bend_masked', 'shift'))
+                   'stretched', 'flat', 'upright', 'own', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'places', 'light', 'shine', 'bend', 'bend_over', 'bend_reach', 'bend_masked', 'shift', 'sphere', 'ice'))
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
         'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied', 'alpha_gain', 'alpha_cut', 'alpha_erode')
 # Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).
@@ -1533,6 +1563,33 @@ def whole_list(numbers, lets_go_has, diamond_has, read):
     return tuple(out)
 
 
+def bd_pictures(files, images, out_dir):
+    """Saves the pictures Brilliant Diamond's emitters of `files` name (`images`, by name) under `out_dir` and hands each emitter
+    the player's own form of them and of its light tables."""
+    for emitters in files.values():
+        for i, e in enumerate(emitters):
+            e = emitters[i] = dict(e)
+            name, (across, down) = e.pop('texture', None), e.pop('sheet', (1, 1))
+            linear = e.pop('linear', False)
+            lit, tables = e.pop('lit', None), e.pop('light_tables', None)
+            if lit and tables:
+                e['light'] = bd_light(tables, lit, out_dir)
+            apart = e.pop('apart', None)
+            cells = {k: e.pop(k) for k in ('quarter', 'reversed', 'play', 'first', 'frames_at', 'first_random', 'fps') if k in e}
+            if name:
+                rel = 'made/pictures/bd-%s.png' % name
+                images[name].save(os.path.join(out_dir, rel))
+                e['picture'] = {'file': rel, 'across': across, 'down': down, 'frames': across * down, **cells}
+                if linear:
+                    e['picture']['linear'] = True
+                if apart:
+                    other, colour, alpha, linear_too = apart
+                    images[other].save(os.path.join(out_dir, 'made/pictures/bd-%s.png' % other))
+                    e['picture']['second'] = bd_second('made/pictures/bd-%s.png' % other, colour, alpha)
+                    if linear_too:
+                        e['picture']['second']['linear'] = True
+
+
 def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, gated=False, grids=None):
     """Writes made/<number>.json for Brilliant Diamond's `moves`: `sequence(number)` gives a move's commands (bd.load),
     `system(stem, images)` a particle system's emitters and, into `images`, their pictures by name. Returns the numbers made; a
@@ -1578,18 +1635,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
                         absent.add(stem)
                         files[step['file']] = []
             os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
-            for emitters in files.values():
-                for i, e in enumerate(emitters):
-                    e = emitters[i] = dict(e)
-                    name, (across, down) = e.pop('texture', None), e.pop('sheet', (1, 1))
-                    linear = e.pop('linear', False)
-                    cells = {k: e.pop(k) for k in ('quarter', 'reversed', 'play', 'first', 'frames_at', 'first_random', 'fps') if k in e}
-                    if name:
-                        rel = 'made/pictures/bd-%s.png' % name
-                        images[name].save(os.path.join(out_dir, rel))
-                        e['picture'] = {'file': rel, 'across': across, 'down': down, 'frames': across * down, **cells}
-                        if linear:
-                            e['picture']['linear'] = True
+            bd_pictures(files, images, out_dir)
         except Exception as e:                          # the move keeps our look; Setup goes on
             print('  move not made:', number, type(e).__name__, e)
             continue
@@ -1610,6 +1656,71 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
         done.append(number)
     if absent:
         print('  named by moves and not in the game, so nothing is shown for them (%d): %s' % (len(absent), ', '.join(sorted(absent))))
+    return done
+
+
+def bd_second(file, colour, alpha):
+    """The player's second picture of a material's further one held apart, joined by its blends (0 multiplied, 1 added, 2 taken
+    away)."""
+    words = {1: 'add', 2: 'subtract'}
+    out = {'file': file, 'across': 1, 'down': 1, 'frames': 1}
+    for key, blend in (('colour_join', colour), ('join', alpha)):
+        if blend in words:
+            out[key] = words[blend]
+    return out
+
+
+# Brilliant Diamond's looping effect of each weather, by the name the player asks by (design: the field's middle, until it ends).
+WEATHERS = (('rain', 'et001_rain01'), ('sun', 'et004_sunny01'), ('hail', 'et002_hail01'), ('sand', 'et003_sandstorm01'))
+
+
+def make_weather(system, out_dir):
+    """Writes weather.json: the standing effect of each weather in effects.json's form. An emitter with something we do not draw
+    bears nothing (it keeps its place: others are born of emitters by it). Returns the weathers written."""
+    from . import bd_particles
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    effects = {}
+    for weather, stem in WEATHERS:
+        images = {}
+        try:
+            emitters = system(stem, images)
+        except FileNotFoundError:
+            continue
+        files = {weather: [dict(e) for e in emitters]}
+        for e in files[weather]:
+            # A stretched sheet square neither way, which no other emitter of the file says: Unity's tiles are the picture's own
+            # (a reading of which way they run along the streak; the cells of the sun's sheet are much alike).
+            if e.pop('grid_of', None) and 'own_grid' in lg_particles.ON:
+                e['unread'] = [n for n in e['unread'] if n != 'sheet grid']
+            if any(bd_particles.holds(n) for n in e.get('unread', ())):
+                print('  weather %s: %s is not drawn (%s)' % (weather, e.get('name'), ', '.join(e['unread'])))
+                for key in ('count', 'rate', 'per_unit'):
+                    e.pop(key, None)
+        bd_pictures(files, images, out_dir)
+        square_ends(files, out_dir)
+        open_cards(files, out_dir, unity=True)
+        effects[weather] = {'emitters': files[weather]}
+    with open(os.path.join(out_dir, 'weather.json'), 'w', encoding='utf-8', newline='\n') as f:
+        json.dump({'effects': effects}, f, separators=(',', ':'))
+    return list(effects)
+
+
+def make_weather_moves(sequence, out_dir, sounds=None):
+    """Writes made/et00N.json from Brilliant Diamond's weather sequences: `sequence(stem)` gives one's commands. Returns the
+    stems written."""
+    os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
+    done = []
+    for stem in ('et000', 'et001', 'et002', 'et003', 'et004'):
+        try:
+            commands = sequence(stem)
+        except FileNotFoundError:
+            continue
+        move = bd.convert(commands, stem)
+        if sounds:
+            wwise.give_waves(move, *sounds, out_dir, 'bd')
+        with open(os.path.join(out_dir, 'made', stem + '.json'), 'w', encoding='utf-8', newline='\n') as f:
+            json.dump({'format': FORMAT, 'move': move, 'files': {}, 'models': {}, 'animated': []}, f, separators=(',', ':'))
+        done.append(stem)
     return done
 
 
@@ -1655,6 +1766,14 @@ def make_bd_from(romfs, out_dir, moves=None):
                    sounds=wwise.of_game(os.path.join(romfs, *BD_BANKS.split('/')), "Brilliant Diamond's"), grids=grids)
     if setups:
         prune(out_dir, 'bdsp', set(done))
+        make_weather(system, out_dir)
+
+        def weather_sequence(stem):
+            with open(os.path.join(romfs, *SEQUENCES.split('/'), stem), 'rb') as f:
+                return bd.load(f.read())
+
+        make_weather_moves(weather_sequence, out_dir,
+                           sounds=wwise.of_game(os.path.join(romfs, *BD_BANKS.split('/')), "Brilliant Diamond's"))
     return done
 
 

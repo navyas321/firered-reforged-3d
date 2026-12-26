@@ -45,6 +45,8 @@ TYPE_MIN_MOVES = 2         # a picture counts for a type only when at least this
 # Let's Go's own effects of the status conditions, each a sequence with a particle file, both named es00N: asleep, poisoned, burned,
 # frozen, paralysed, confused, infatuated. No file of a curse or a nightmare was found.
 STATUS_SEQUENCES = tuple('es%03d' % n for n in range(1, 8))
+# Let's Go's own effects of a stat's change, one each for every stat: es008 a rise, es009 a fall (read and made as a status's).
+STAT_SEQUENCES = ('es008', 'es009')
 # The ball's light (moves/events.py): the two sides' send-outs, the one of mid battle, the recall and the faint.
 EVENT_SEQUENCES = ('ee410', 'ee420', 'ee630', 'ee610', 'ee620')
 
@@ -80,7 +82,7 @@ def read_timelines(romfs):
 
 
 def read_status_timelines(romfs, not_read):
-    return read_sequence_timelines(romfs, STATUS_SEQUENCES, not_read)
+    return read_sequence_timelines(romfs, STATUS_SEQUENCES + STAT_SEQUENCES, not_read)
 
 
 def read_sequence_timelines(romfs, stems, not_read):
