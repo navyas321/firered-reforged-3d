@@ -8684,7 +8684,14 @@ mod map_load_tests {
         let mut field = Field::new(0);
         field.scene(&mut simulation, &mut session, true).unwrap();
         simulation.place(mew_truck::DOCK, Cell(54, 3), None);
-        field.scene(&mut simulation, &mut session, true).unwrap();
+        // (The player is held until the map's entry scripts have been looked at: no push before that.)
+        for _ in 0..32 {
+            field.scene(&mut simulation, &mut session, true).unwrap();
+            if !field.active() && !simulation.game.script_locked {
+                break;
+            }
+        }
+        assert!(!simulation.game.script_locked, "the dock's entry ends");
         simulation.game.strength = true;
         simulation.game.facing = EAST;
         simulation.game.tick(&simulation.world, Input { direction: Some(EAST), run: false, interact: false });
