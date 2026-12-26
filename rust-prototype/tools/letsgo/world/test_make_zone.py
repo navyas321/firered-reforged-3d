@@ -5456,3 +5456,30 @@ def test_a_thing_with_nothing_beside_it_to_copy_gets_a_low_stand_of_our_own(tmp_
     out, files = make_zone.make_things([('stand', [2, 3])], zone, {'materials': []}, None, None, Pieces(), str(tmp_path), print)[:2]
     assert [(p['model'], p['at']) for p in out] == [('pieces/plinth.glb', [2.5, 0.0, 3.5])] and files == {'pieces/plinth.glb'}
     assert [b for _, b in make_zone.made_gates.parts('plinth', 1)][0][3] <= 0.5, 'low: the thing on it is seen'
+
+
+def test_a_wall_on_a_ledge_s_rim_over_water_is_a_rock_or_nothing_never_a_block(tmp_path):
+    """BUG-5e1a7b72: Let's Go's ledge is seen there by its drop; where its own rock stands for the wall, the rock stays."""
+    (tmp_path / 'models').mkdir()
+
+    class Pieces:
+        world = str(tmp_path)
+
+        def boulder(self, zone, which, skin=None):
+            return ('pieces/rock.glb', set(), 1.0, True) if zone == 'r010d0101' else None
+
+        def part(self, zone, word, one=False):
+            return 'pieces/rock.glb', set(), 1.0, True
+
+        def worn_rule(self, *a, **k):
+            raise AssertionError('a block: %r' % (a,))
+
+        def piece(self, *a):
+            raise AssertionError('a block: %r' % (a,))
+        low = {}
+    row = [dict(cell=[1, 1], what='wall', rim=True)]
+    cave = dict(zone='r010d0101', kind='cave', source=dict(room='x'), cells=['...'] * 3)
+    out, _ = make_zone.made_blocked(row, cave, Pieces(), print)
+    assert [r['model'] for r in out] == ['pieces/rock.glb'], 'the rock stays'
+    out, files = make_zone.made_blocked(row, dict(cave, source={}), Pieces(), print)
+    assert out == [] and not files
