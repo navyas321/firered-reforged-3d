@@ -1,0 +1,1 @@
+{"id": "rooms-apart", "areas": ["cerulean_cave_2f", "rocket_hideout_b4f", "saffron_gym", "ssanne_exterior"], "changes": "Where one floor holds two of FireRed's rooms, each person and hidden item stands nearer his own room's doors", "gains": "People and items of two rooms no longer stand side by side in the Cerulean Cave, the Rocket Hideout and the Saffron Gym", "at": "2.2.1"}
