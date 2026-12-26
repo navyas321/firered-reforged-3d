@@ -196,22 +196,24 @@ mod tests {
         (world, id)
     }
 
-    /// The man's side as the own script makes it: FireRed's movement labels in order, one step each, as cell steps.
+    /// The man's side as the own script makes it, as cell steps: the walking actions of each movement list it applies, read from the
+    /// list's own bytes (a list's name does not say how far it walks: FireRed's "UnusedWalkLeft" takes two steps).
     fn script_moves(label: &str) -> Vec<Cell> {
         let script = crate::own_scenes::file().scripts.iter().find(|s| s.label == label).unwrap_or_else(|| panic!("{label} is in own-scenes.json"));
+        let data = crate::field::Data::source();
+        let ways = [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)]; // down, up, left, right
         script
             .commands
             .iter()
             .filter_map(|c| c.strip_prefix("applymovement 1, "))
-            .map(|m| match m {
-                "Route23_Movement_WalkDown" => Cell(0, 1),
-                "Common_Movement_WalkUp" => Cell(0, -1),
-                "Route16_NorthEntrance_1F_Movement_WalkRight" => Cell(1, 0),
-                "FourIsland_IcefallCave_Back_Movement_UnusedWalkLeft" => Cell(-1, 0),
-                "Common_Movement_FaceDown" => Cell(0, 0),
-                other => panic!("{label}: a movement the test does not know: {other}"),
+            .flat_map(|list| {
+                let at = data.label(list).unwrap() as usize;
+                data.bytes[at..].iter().take_while(|&&a| a != 0xfe).filter_map(|&a| match a {
+                    0x08..=0x13 => Some(ways[usize::from((a - 0x08) % 4)]),
+                    0x1d..=0x20 => Some(ways[usize::from(a - 0x1d)]),
+                    _ => None,
+                }).collect::<Vec<_>>()
             })
-            .filter(|d| *d != Cell(0, 0))
             .collect()
     }
 
