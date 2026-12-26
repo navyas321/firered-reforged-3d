@@ -439,7 +439,8 @@ def primitive(e, floats, unread):
     one, plus = floats.get('_ColorPrimitiveChannel', 0) == 1, floats.get('_ColorPrimitiveExpression', 0) == 1
     if not one and not plus and floats.get('_ColorPrimitiveChannel', 0) == 0 and floats.get('_ColorPrimitiveExpression', 0) == 0:
         return
-    added = plus and not one and own and 'tint' not in e and 'tint_low' not in e and (
+    white = all(v == 1.0 for low in ('tint', 'tint_low') for k in e.get(low, ()) for v in k[1:])     # a tint of white is none
+    added = plus and not one and own and white and (
         e.get('combine') in ('mix', 'colour') or e.get('combine') == 'picture' and e.get('bright', 1.0) >= 1.0)
     if one and not plus and own:
         e.pop('tint', None)
