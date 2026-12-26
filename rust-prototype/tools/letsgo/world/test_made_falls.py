@@ -160,3 +160,18 @@ def test_diamond_s_lip_and_foot_wave_keep_their_own_size_and_go_to_their_lines()
 def test_a_wider_fall_is_diamond_s_sheet_more_than_once():
     got = [e for e in made_effects.diamond_over(_diamond(), 7, 1.5, 3) if e['name'] == 'base']
     assert [_box(e)[0] for e in got] == [(-350.0, 0.0), (0.0, 350.0)]
+
+
+def test_diamond_s_particles_are_told_at_the_world_s_sixty_frames_a_second():
+    """Its file counts 30 a second (moves/FORM.md `rate`): what counts frames is doubled, what moves by the frame halved, a fall by the
+    frame each frame quartered, a share kept each frame rooted; sizes, shares over a life and counts stay."""
+    e = dict(name='splash', delay=3, duration=30, every=4, life=30, more_bursts=[[10, 2.0]], path=[[0, 1.0, 2.0, 3.0], [6, 1.0, 2.0, 3.0]],
+             speed=4.0, velocity=[2.0, 0.0, 0.0], spin=0.2, rate=1.0, fall=[0.0, -4.0, 0.0], drag=0.81, count=4.0, size=[200.0] * 3, alpha=[[0.0, 1.0]])
+    got = made_effects.at_rate(e, 30)
+    assert [got[k] for k in ('delay', 'duration', 'every', 'life', 'more_bursts')] == [6, 60, 8, 60, [[20, 2.0]]]
+    assert got['path'] == [[0, 1.0, 2.0, 3.0], [12, 1.0, 2.0, 3.0]]
+    assert (got['speed'], got['velocity'], got['spin'], got['rate'], got['fall'], got['drag']) == (2.0, [1.0, 0.0, 0.0], 0.1, 0.5, [0.0, -1.0, 0.0], 0.9)
+    assert (got['count'], got['size'], got['alpha']) == (4.0, [200.0] * 3, [[0.0, 1.0]]) and e['life'] == 30
+    assert made_effects.at_rate(e, 60) == e
+    splash = next(p for p in made_effects.diamond_over([dict(e, at=[0, 0, 0])], 3, 1.5, 3) if p['name'] == 'splash')
+    assert splash['life'] == 60

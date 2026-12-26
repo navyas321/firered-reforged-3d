@@ -96,6 +96,31 @@ SHEET_WIDE, SHEET_HIGH = 3.0, 4.75      # its sheet, in cells
 FRAMES = 60      # the world's effects play at 60 a second (src/world_effects.rs RATE), Diamond's scrolls are by the second
 
 
+def at_rate(e, rate):
+    """An emitter said in frames of a file that counts `rate` a second (moves/FORM.md `rate`), said in the world's `FRAMES`."""
+    k = FRAMES / rate
+    if k == 1:
+        return e
+    out = dict(e)
+    for key in ('delay', 'duration', 'every', 'life'):
+        if key in out:
+            out[key] = round(out[key] * k)
+    for key in ('speed', 'spin', 'rate', 'push', 'outward'):
+        if key in out:
+            out[key] = round(out[key] / k, 6)
+    if 'velocity' in out:
+        out['velocity'] = [round(v / k, 6) for v in out['velocity']]
+    if 'fall' in out:
+        out['fall'] = [round(v / k / k, 6) for v in out['fall']]
+    if 'drag' in out:
+        out['drag'] = round(out['drag'] ** (1 / k), 6)
+    if 'more_bursts' in out:
+        out['more_bursts'] = [[round(at * k), n] for at, n in out['more_bursts']]
+    if 'path' in out:
+        out['path'] = [[round(p[0] * k), *p[1:]] for p in out['path']]
+    return out
+
+
 def diamond_over(parts, wide, drop, long_):
     """Diamond's parts over a block `wide` by `long_` cells that drops `drop`, about the block's middle at the foot's height, in the
     particles' units. Sheet (`base*`): upright in the file, laid on the slope from the foot line (south) to the top line (north); the lip
@@ -103,6 +128,7 @@ def diamond_over(parts, wide, drop, long_):
     stands it behind its root. A wider fall takes the whole set again, round(wide / 3) times, each scaled across to fit.
     A READING OF OURS: a part's picture runs toward the foot at the fastest of its controller's scrolls down the picture (the file has two
     lists for each picture, taken as where it starts and how fast it moves)."""
+    from moves import bd_particles
     copies = max(1, round(wide / SHEET_WIDE))
     across = wide / (SHEET_WIDE * copies)
     foot, top = long_ * 50, -long_ * 50
@@ -110,7 +136,7 @@ def diamond_over(parts, wide, drop, long_):
     for i in range(copies):
         middle = (-wide / 2 + wide * (i + 0.5) / copies) * 100
         for part in parts:
-            e = {k: v for k, v in part.items() if k not in ('at', 'scroll')}
+            e = at_rate({k: v for k, v in part.items() if k not in ('at', 'scroll')}, bd_particles.RATE)
             if 'mesh' in part:
                 if part['name'].startswith('base'):
                     up = lambda y: (y / 100 + SHEET_HIGH / 2) / SHEET_HIGH      # 0 at its foot, 1 at its top
