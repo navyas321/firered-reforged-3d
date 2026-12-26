@@ -1,0 +1,7 @@
+{
+  "id": "moves-turn-order",
+  "areas": ["moves"],
+  "changes": "A move whose turns are all about one axis is no longer held back for the order of turns",
+  "gains": "More moves from Brilliant Diamond are played as that game draws them",
+  "at": "2.2.2"
+}

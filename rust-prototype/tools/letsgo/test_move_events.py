@@ -152,3 +152,12 @@ def test_a_stretched_card_is_open_only_where_it_shows_at_two_borders(tmp_path):
     files = {n: [dict(name=n, picture=dict(file=n + '.png', across=1, down=1, frames=1))] for n in ('one', 'two')}
     made.open_cards(files, str(tmp_path), stretched={'one', 'two'})
     assert [files[n][0].get('open_card', False) for n in ('one', 'two')] == [False, True]
+
+
+@there
+def test_an_events_places_keep_their_size_by_body_word(built):
+    """The five events' records carry the same size word as the moves' (word 7 of a place, word 11 of a camera): one rule for all."""
+    _, held = built
+    for name, one in held.items():
+        assert any(s.get('by_size') for s in one['move']['steps'] if s['do'] == 'particle_place'), name
+    assert any(s.get('by_size') for s in held['ee630']['move']['steps'] if s['do'] == 'camera_to')

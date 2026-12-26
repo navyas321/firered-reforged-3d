@@ -2065,8 +2065,12 @@ pub(super) fn camera(
     // The stage's camera waits while the field's picture is still under the opening's rings, smear and white.
     let on = scene_up(&screen, &director) && enabled(&p, &stages) && state.spawned;
     // The backdrop reaches ~90 units and the sky ~100: push the field fog out while on the far stage (the world keeps its own).
+    // A move may put the scene's fog out of sight for a stretch of its own (`field_fog`): pushed past everything that is drawn.
+    let cleared = director.player.look.as_ref().filter(|l| screen.active && l.delay <= 0.).is_some_and(|l| {
+        firered_native_prototype::made_move::plays(&l.move_id, l.charging).map(|m| m.seen_by(l.side)).is_some_and(|m| !m.fog_drawn(m.frame(l.turn, l.t)))
+    });
     if let Some(fog) = camera.2.as_mut() {
-        let falloff = if on && !battle_strip::in_world() { FogFalloff::Linear { start: 60., end: 260. } } else { FogFalloff::Linear { start: 28., end: 120. } };
+        let falloff = if cleared { FogFalloff::Linear { start: 1e6, end: 2e6 } } else if on && !battle_strip::in_world() { FogFalloff::Linear { start: 60., end: 260. } } else { FogFalloff::Linear { start: 28., end: 120. } };
         if format!("{:?}", fog.falloff) != format!("{falloff:?}") { fog.falloff = falloff; }
     }
     // A new battle starts with no height kept from the last one's views.
