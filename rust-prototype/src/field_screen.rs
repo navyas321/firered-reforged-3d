@@ -2527,7 +2527,7 @@ fn whiteout_box(pages: Vec<String>) -> (String, Vec<String>, usize) {
 
 #[test]
 fn the_whiteout_s_lines_wear_no_name() {
-    assert_eq!(whiteout_box(vec!["RED whited out!".into()]), (String::new(), vec!["RED whited out!".to_owned()], 0));
+    assert_eq!(whiteout_box(vec!["AAA whited out!".into()]), (String::new(), vec!["AAA whited out!".to_owned()], 0));
 }
 
 /// The closing lines: nobody speaks them, so they wear no name (BUG-5e1a7b9f: PROF. OAK's stayed on them); whoever spoke last
@@ -2548,9 +2548,9 @@ fn credits_lines(speaker: &mut String, auto: &mut bool, player: &str) -> (String
 #[test]
 fn the_credits_lines_wear_no_name() {
     let (mut speaker, mut auto) = ("PROF. OAK".to_string(), true);
-    let (name, pages, at) = credits_lines(&mut speaker, &mut auto, "RED");
+    let (name, pages, at) = credits_lines(&mut speaker, &mut auto, "AAA");
     assert_eq!((name.as_str(), speaker.as_str(), auto, at), ("", "", false, 0));
-    assert_eq!((pages.len(), pages[4].as_str()), (5, "Thank you for playing, RED!"));
+    assert_eq!((pages.len(), pages[4].as_str()), (5, "Thank you for playing, AAA!"));
 }
 
 /// What is left of a held meeting once the list of `walker` steps: nothing where he is RED or the one who came up.
