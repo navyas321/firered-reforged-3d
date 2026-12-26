@@ -349,10 +349,11 @@ def _lay(key, place, table, zone_id, data, firered, field):
             line["cells"] = got
             for ident, cell in zip(line["events"], got):
                 made.cells[ident] = cell
-    key_doors = gates.by_rooms(place, data[zone_id], opened_of(place, field), zone_form.fr_grid(place)[0], table.zones_of)
+    puzzle = file.get("puzzle")      # Let's Go's own shutters and statues work this floor: FireRed's rooms and set-tile cells say nothing of it
+    key_doors = {} if puzzle else gates.by_rooms(place, data[zone_id], opened_of(place, field), zone_form.fr_grid(place)[0], table.zones_of)
     for ident in rooms.own(place, made.cells, zone["walked"] | zone["water"], triggers, held, key_doors):  # each in the room his own way leads to
         made.spot_of.pop(ident, None)
-    for ident in rooms.keep_apart(place, made.cells, zone["walked"] | zone["water"], held):  # two rooms on one made floor: apart
+    for ident in [] if puzzle else rooms.keep_apart(place, made.cells, zone["walked"] | zone["water"], held):  # two rooms on one made floor: apart
         made.spot_of.pop(ident, None)
     for ident in anchors.at_the_players_side(place, made.cells, zone["walked"], found_walks, held):      # the scene's picture
         made.spot_of.pop(ident, None)
@@ -366,7 +367,11 @@ def _lay(key, place, table, zone_id, data, firered, field):
     posts = walks.posted(field, "%s_OnTransition" % place.get("source")) if field else {}
     for ident in anchors.aside(place, made.cells, posts, laid.named, zone["walked"], held):
         made.spot_of.pop(ident, None)
-    gated = gates.started(gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field), watched=checks.watched(place, made.cells), kept=[(tuple(map(int, k.split(':')[1].split(','))), tuple(v)) for k, v in made.cells.items() if k.startswith('warp:')], said={**key_doors, **{tuple(r["door"]): r for r in file["rows"] if "door" in r}}), laid.named, walked)
+    if puzzle:
+        gated, named = gates.lets_go(data[zone_id], puzzle, found_walks.tiles, laid.named)
+        laid = walks.Laid(laid.walks, named, laid.faults)
+    else:
+        gated = gates.started(gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field), watched=checks.watched(place, made.cells), kept=[(tuple(map(int, k.split(':')[1].split(','))), tuple(v)) for k, v in made.cells.items() if k.startswith('warp:')], said={**key_doors, **{tuple(r["door"]): r for r in file["rows"] if "door" in r}}), laid.named, walked)
     # a shut gate is a wall to a trainer too: FireRed's own door may lie further from him than the zone's does
     shut = [c for g in gated if g.get("shut") for c in g["cells"]]
     for ident in anchors.seeing(place, made.cells, zone["walked"], data[zone_id]["cells"], tuple(zone_from), held + shut, triggers, under=anchors.furnished(data[zone_id].get("furniture", ()))):

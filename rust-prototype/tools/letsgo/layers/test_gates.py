@@ -369,3 +369,39 @@ def test_in_every_made_place_a_gate_that_wears_a_shutter_has_its_doorway():
             if door and {tuple(c) for c in g["cells"]} != door:
                 bad.append((data.get("firered"), g["spot"], g["cells"]))
     assert not bad, "%d: %s" % (len(bad), bad)
+
+
+def _puzzle_floor():
+    spot = lambda i, x, y: {"id": "z:object:%d" % i, "kind": "object", "model": "t_door01.gfbmdl", "conditioned": True, "cell": [x, y], "at": [x, 0, y]}
+    return {"cells": ["......", "......"], "spots": [spot(1, 2, 0), spot(2, 5, 1), {"id": "z:a:1", "kind": "a", "cell": [0, 0]}]}
+
+
+def test_a_let_s_go_puzzle_lays_one_gate_for_each_shutter_and_names_no_cell():
+    named = [[9, 9, 0, 0], [8, 8, 1, 1]]
+    laid, left = gates.lets_go(_puzzle_floor(), {"of": "letsgo", "flag": 620, "open_at_rest": ["z:object:2"]}, {(9, 9): {1}}, named)
+    assert [(g["spot"], g["cells"]) for g in laid] == [("z:object:1", [[1, 0], [2, 0]]), ("z:object:2", [[4, 1], [5, 1]])]
+    assert left == [[8, 8, 1, 1]] and not any(g.get("make") for g in laid)
+
+
+def test_a_shutter_open_at_rest_opens_with_the_flag_clear_and_the_others_with_it_set():
+    laid, _ = gates.lets_go(_puzzle_floor(), {"of": "letsgo", "flag": 620, "open_at_rest": ["z:object:2"]}, {}, [])
+    assert [(g["shut"], g["opens"]) for g in laid] == [(True, [{"flag": 620, "set": True}]), (False, [{"flag": 620, "set": False}])]
+
+
+def test_no_wall_and_no_mover_of_firered_s_rooms_touches_a_let_s_go_puzzle(monkeypatch):
+    import rooms
+    monkeypatch.setattr(rooms, "walls", lambda *a, **k: {(2, 0)})
+    monkeypatch.setattr(rooms, "own", lambda *a, **k: [])
+    layer = {"zone": "z", "firered": "f", "cells": {}, "gates": [{"cells": [[1, 0]], "letsgo": True, "shut": True}]}
+    was = json.loads(json.dumps(layer))
+    rooms.part({"f": {"map_type": "MAP_TYPE_INDOOR"}}, {"z": {"source": {"of": "letsgo"}, "cells": ["..."]}}, [layer])
+    assert layer == was
+
+
+def test_one_of_ours_stands_where_the_zone_s_rows_say():
+    import own_people
+    zone = {"zone": "z", "cells": ["......"] * 3}
+    layer = {"zone": "z", "cells": {"npc:1": [0, 0]}}
+    ours = [{"id": "X", "local_id": 237, "at": [0, 0], "script": "s", "kind": "k"}]
+    own_people.lay_place(ours, {"npcs": [{"local_id": 1, "at": [0, 0]}]}, layer, zone, {}, {237: [4, 2]})
+    assert layer["cells"]["npc:237"] == [4, 2]
