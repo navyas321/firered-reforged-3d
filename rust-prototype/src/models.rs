@@ -3984,7 +3984,6 @@ pub(super) fn update(
             }
         };
         // (a person made ahead of a border stays hidden until the crossing: `presentation::AheadPerson`)
-        // FireRed's hit blink (DoHitAnimBlinkSpriteEffect): hidden and shown every 4 frames for 32, from the frame of the hit sound.
         *visibility = body_visibility(&root, enabled, held.contains(entity));
         let distance = root.previous.map_or(0., |at| {
             let delta = transform.translation - at;
