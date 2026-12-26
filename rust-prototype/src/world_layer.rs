@@ -749,7 +749,8 @@ impl Laid {
         into_the_door().or_else(by_the_run).or_else(|| go(to)).or_else(|| {
             let door = map.warps.iter().any(|w| w.at == to);
             let mut sides = [NORTH, SOUTH, WEST, EAST].map(|d| (to.offset(d), d));
-            sides.sort_by_key(|(c, _)| (c.0 - from.0).abs() + (c.1 - from.1).abs());
+            // RED is walked off where he stands: "beside" that cell is no walk at all (the S.S. ANNE's SAILOR, who turns him back).
+            sides.sort_by_key(|(c, _)| (actor == 0xff && *c == from, (c.0 - from.0).abs() + (c.1 - from.1).abs()));
             sides.into_iter().filter(|(c, _)| map.terrain_walkable(*c) && !others.contains(c) && him != Some(*c)).find_map(|(side, d)| {
                 let mut way = if side == from { Vec::new() } else { go(side)? };
                 if door {
@@ -994,6 +995,16 @@ fn stand_things(map: &mut Map, layer: &Layer) -> Result<(), String> {
         map.behaviors[i] = crate::MB_PC;
     }
     Ok(())
+}
+
+/// Whether the zone's way `out` of `place` goes back up a way FireRed has in one direction only: FireRed takes one from there to
+/// `place` at the very cell the way arrives on, and no warp of `place` FireRed takes leads back.
+fn only_lands(place: &Map, out: &crate::Warp, present: &World, layers: &[Layer]) -> bool {
+    let Some(from) = present.maps.iter().find(|m| m.id == out.map) else { return false };
+    !place.warps.iter().any(|w| w.map == from.id && place.fires(w))
+        && from.warps.iter().any(|w| {
+            w.map == place.id && from.fires(w) && layers.iter().filter(|l| l.firered == from.id).any(|l| l.cells.get(&event("warp", w.at)) == Some(&out.to))
+        })
 }
 
 /// A made cell holds one warp. A door of the zone's can be two cells wide with one of them the made door's cell (Silph Co.'s 10th
@@ -1603,6 +1614,16 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
             (map.spawn, std::mem::take(&mut map.tiles), std::mem::take(&mut map.cells), std::mem::take(&mut map.behaviors), std::mem::take(&mut map.encounter_types));
         (new.warps, new.door_faces, new.connections, new.joined, new.heights) =
             (std::mem::take(&mut map.warps), std::mem::take(&mut map.door_faces), std::mem::take(&mut map.connections), std::mem::take(&mut map.joined), std::mem::take(&mut map.heights));
+        // A way FireRed only brings one in by takes nobody back (the Mansion: FireRed drops from 3F, Let's Go climbs there by a ladder).
+        for i in (0..new.warps.len()).rev() {
+            if only_lands(place, &new.warps[i], present, &laid.layers) {
+                new.warps.remove(i);
+                if i < new.door_faces.len() {
+                    new.door_faces.remove(i);
+                }
+            }
+        }
+        new.warps.iter_mut().enumerate().filter(|(_, w)| w.source_index != LANE).for_each(|(i, w)| w.source_index = i);
         new.arenas = std::mem::take(&mut map.arenas);
         // (and Let's Go's own cameras of its parts: their boxes are of the zone's cells)
         new.cameras = std::mem::take(&mut map.cameras);
@@ -1829,6 +1850,23 @@ mod tests {
     fn laid_world() -> World {
         let (zones, layers, present) = made();
         lay(zones, layers, &present, &HashMap::from([("mh".to_owned(), Cell(3, 1))]), &HashMap::new()).unwrap()
+    }
+
+    /// D-1961, the Mansion's ladder: FireRed only drops one from the house into the town, so the town's way up to where the drop
+    /// begins takes nobody anywhere; with a way of FireRed's own back it stands.
+    #[test]
+    fn a_way_firered_only_brings_one_in_by_takes_nobody_back() {
+        for both_ways in [false, true] {
+            let (zones, layers, mut present) = made();
+            let warp = |x: i32, map: &str| crate::Warp { at: Cell(x, 0), map: map.into(), to: Cell(0, 0), source_index: 0, to_indoor: None };
+            present.maps[1].warps = vec![warp(9, "town")];
+            present.maps[1].behaviors[9] = 0x66;
+            present.maps[0].warps = if both_ways { vec![warp(8, "house")] } else { Vec::new() };
+            present.maps[0].behaviors[8] = 0x66;
+            let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+            assert_eq!(world.map("town").warps.iter().any(|w| w.map == "house"), both_ways, "the way up");
+            assert!(world.map("house").warps.iter().any(|w| w.map == "town"), "the drop stays");
+        }
     }
 
     /// D-1666 (the Centers' upper floors): a place no zone holds is not in the game, no way leads to it, and the log names both.
@@ -2755,6 +2793,23 @@ mod tests {
         // (two cells beside her are as near to him: either will do)
         let beside = end(&world, 70);
         assert!(beside == Some(Cell(2, 2)) || beside == Some(Cell(1, 3)), "beside the one who stands there, on his own side: {beside:?}");
+    }
+
+    /// The S.S. ANNE's SAILOR stood on the cell RED is walked back to, so "beside it" was RED's own cell and he stayed past the line.
+    #[test]
+    fn the_player_is_walked_away_when_one_stands_where_his_walk_ends() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 255, "movement": 31, "kind": "short", "steps": ["down"], "ends": [{"from": [2, 2], "to": [2, 3]}]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let stands: crate::Npc = serde_json::from_value(json!({"at": [2, 3], "name": "x", "lines": [], "script": "", "elevation": 3, "movement": "", "graphics": ""})).unwrap();
+        world.maps.iter_mut().find(|m| m.id == "town").unwrap().npcs.push(stands);
+        let way = laid.walk(&world, "town", 255, 31, Cell(2, 2), 3).expect("a way of the layer's");
+        let end = way.iter().fold(Cell(2, 2), |at, d| at.offset(*d));
+        assert!(end != Cell(2, 2) && end != Cell(2, 3) && (end.0 - 2).abs() + (end.1 - 3).abs() == 1, "beside the one who stands there, and away from where he was: {end:?}");
     }
 
     /// A walk into a door ends by FireRed's own last step into it, and the one who goes in ahead of him holds the cell below only
