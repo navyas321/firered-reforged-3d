@@ -1193,8 +1193,9 @@ fn walked_into(about: &str, session: &Session, game: &mut Game, world: &World) {
     let event: Vec<Cell> = people.coords.iter().filter(|c| c.script.ends_with(name)).map(|c| c.at).collect();
     let near = |c: &Cell| (c.0 - game.position.0).abs() + (c.1 - game.position.1).abs();
     let asked = ENTER_AT.get().map(|(x, y)| Cell(x, y)).filter(|c| event.contains(c));
-    // (a cell stepped onto from the side the start walks to, without crossing the line, goes first: the other side is past it)
-    let walks = walked_from(game.position, |c| !event.contains(&c) && map.terrain_walkable(c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state)));
+    // (a cell stepped onto from the side the start walks to, without crossing the line, goes first: the other side is past it; no
+    // way round by water for one who does not surf, vermilion-2)
+    let walks = walked_from(game.position, |c| !event.contains(&c) && map.terrain_walkable(c) && (game.surf.is_some() || !firered_native_prototype::surfable_behavior(map.behavior(c))) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state)));
     let past = |c: &Cell| ![game.facing, Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().any(|d| walks.contains(&Cell(c.0 - d.0, c.1 - d.1)));
     let cells: Vec<Cell> = asked.or_else(|| event.iter().copied().min_by_key(|c| (map.elevation(*c) == 1, past(c), event.first() != Some(c), near(c)))).into_iter().collect();
     // (nor on a trigger of another name: a step along its own line fires nothing, ssanne_2f_corridor-3)
