@@ -3,7 +3,7 @@
 //! jingle plays; the nurse turned to the machine, and her bow. The rules and FireRed's frame counts are heal_scene.rs;
 //! the clock is the sound player's own (sound.rs `heal_frame`): the sight and the sounds begin and end together, and
 //! nothing the player holds hurries them. The healing itself, the words and the sounds stay the nurse's script's.
-use super::{field_screen::Field, models, persistence::Session, scene_anim::SceneAnimRoot, sound_device::SoundPlayer, zone_scene::ZoneHeal, Preferences, Simulation};
+use super::{exhibit::{self, Closeup}, field_screen::Field, models, persistence::Session, scene_anim::SceneAnimRoot, sound_device::SoundPlayer, zone_scene::ZoneHeal, Preferences, Simulation};
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use firered_native_prototype::heal_scene::{self, Machine, Timeline};
@@ -33,6 +33,16 @@ fn made_machine<'a>(rows: impl Iterator<Item = &'a firered_native_prototype::wor
     rows.filter(|h| flat(h) < HEAL_REACH && !h.balls.is_empty())
         .min_by(|a, b| flat(a).total_cmp(&flat(b)))
         .map(|h| (Machine { rect: around(&h.balls), front: firered_native_prototype::floor_geom::Side::South }, h))
+}
+
+/// The machine's screen from its piece's own origin: half its width, its foot and its head (metres; Let's Go's `display01_com_pc`).
+const SCREEN_HALF: f32 = 2.09;
+const SCREEN_FOOT: f32 = 0.67;
+const SCREEN_HEAD: f32 = 2.9;
+
+/// The camera while the machine works.
+fn heal_view(_origin: Vec3, _balls: &[[f32; 3]], _aspect: f32) -> Option<Closeup> {
+    None
 }
 
 /// A ball is put down over this many frames (it grows from nothing to its size).
@@ -429,6 +439,32 @@ mod tests {
         assert_eq!(ball_models(&[3, 2], &no_great), [Some("ball_poke"), Some("ball_ultra")]);
         assert_eq!(ball_models(&[3], &|_: &str| false), [None]);
         assert!(ball_models(&[], &all).is_empty());
+    }
+
+    /// BUG-5e1a7b8b: while the machine works the view is Let's Go's, straight before the screen, the screen whole and all six places in
+    /// it above the text box, however the machine is turned. The speaker's camera stood to the nurse's side and cut the screen.
+    #[test]
+    fn the_heal_is_seen_straight_before_the_screen_with_every_place_in_it() {
+        let aspect = 16. / 9.;
+        for turn in [0., std::f32::consts::FRAC_PI_2] {
+            let (origin, turned) = (Vec3::new(9., 0., 2.96), Quat::from_rotation_y(turn));
+            // Viridian City's machine: its six places from the piece's origin.
+            let places = [[-0.46, 0.73, 0.62], [0., 0.73, 0.62], [0.46, 0.73, 0.62], [-0.46, 0.73, 1.], [0., 0.73, 1.], [0.46, 0.73, 1.]];
+            let balls: Vec<[f32; 3]> = places.iter().map(|b| (origin + turned * Vec3::from(*b)).to_array()).collect();
+            let view = heal_view(origin, &balls, aspect).expect("the heal has a view of its own");
+            let ahead = turned * Vec3::NEG_Z;
+            let right = ahead.cross(Vec3::Y);
+            assert!((view.eye - origin).dot(right).abs() < 0.01 && (view.target - origin).dot(right).abs() < 0.01, "straight before the screen's middle: {view:?}");
+            assert!((view.eye - origin).dot(ahead) < 0., "from the player's side");
+            let mut seen: Vec<Vec3> = [-1., 1.].iter().flat_map(|x| [SCREEN_FOOT, SCREEN_HEAD].map(|y| origin + turned * Vec3::new(x * SCREEN_HALF, y, 0.))).collect();
+            seen.extend(balls.iter().map(|b| Vec3::from(*b)));
+            for point in seen {
+                let at = exhibit::ndc(view.eye, view.target, point, aspect).expect("in front of the eye");
+                assert!(at.x.abs() <= 1. && at.y <= 1. && at.y >= -1. + 2. * exhibit::text_top(), "{point} at {at} (turn {turn})");
+            }
+            let edge = exhibit::ndc(view.eye, view.target, origin + turned * Vec3::new(SCREEN_HALF, 1.8, 0.), aspect).unwrap();
+            assert!(edge.x.abs() > 0.5, "the screen fills the picture: its edge at {edge}");
+        }
     }
 
 }
