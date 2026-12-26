@@ -5510,3 +5510,14 @@ def test_a_wall_on_a_ledge_s_rim_over_water_is_a_rock_or_nothing_never_a_block(t
     assert [r['model'] for r in out] == ['pieces/rock.glb'], 'the rock stays'
     out, files = make_zone.made_blocked(row, dict(cave, source={}), Pieces(), print)
     assert out == [] and not files
+
+
+def test_a_harbour_hall_is_fire_red_s_whole_shut_block_followed_over_the_south_join():
+    """One Island: one row of the hall lies in the town and two in Treasure Beach: together 5 by 3, and no rock beside them is the hall's."""
+    town = dict(zone='isle', width=9, height=3, cells=['~~~~.~~~~', '~~~~.~~~~', '~~.###.~~'],
+                doors=[dict(cells=[[4, 1]], to='isle_harbor', dir='south')], joins=[dict(to='beach', side='south', offset=[0, 3])])
+    beach = dict(zone='beach', width=9, height=4, cells=['#~#####~~', '~~#####~~', '~~~~~~~~~', '~~#~~~~~~'], joins=[])
+    got = make_zone.hall_block(dict(isle=town, beach=beach), town, town['doors'][0])
+    assert got == dict(isle={(x, 2) for x in range(2, 7)}, beach={(x, z) for x in range(2, 7) for z in (0, 1)})
+    lone = dict(town, joins=[])
+    assert make_zone.hall_block(dict(isle=lone), lone, lone['doors'][0]) == dict(isle={(x, 2) for x in range(2, 7)})

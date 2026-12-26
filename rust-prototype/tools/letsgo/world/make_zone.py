@@ -2727,6 +2727,33 @@ def hall_cells(cells, x, z):
                   and all(at(u + du, v + dv) in '#~' for du, dv in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
 
 
+def hall_block(zones, zone, door):
+    """{zone's name: cells}: FireRed's whole shut block of the hall below the harbour door `door` of `zone`, with its end cells, followed
+    down its own columns over the south join into the next place's shut cells (One Island: two of its three rows lie in Treasure Beach)."""
+    foot, ends = hall_cells(zone.get('cells', []), *door['cells'][0])
+    out = {zone['zone']: foot | ends}
+    if not foot:
+        return out
+    top = min(z for _, z in foot)
+    for join in zone.get('joins', []):
+        other = zones.get(join['to'])
+        if join['side'] != 'south' or not other:
+            continue
+        ox, oz = join['offset']
+        more = set()
+        for x in sorted({x for x, _ in foot | ends}):
+            if (x, zone['height'] - 1) not in foot | ends:
+                continue
+            for z in range(zone['height'], top + HALL_DEEP):
+                u, v = x - ox, z - oz
+                if not (0 <= v < len(other['cells']) and 0 <= u < len(other['cells'][v]) and other['cells'][v][u] == '#'):
+                    break
+                more.add((u, v))
+        if more:
+            out[join['to']] = more
+    return out
+
+
 def harbour_feet(zone):
     """The cells a harbour's hall fills, south of its door (buildings()): FireRed draws its roof over the sea there. The walked cells beside it
     that nobody can reach were lawn at the pier's corners."""
