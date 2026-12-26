@@ -58,10 +58,11 @@ def field(cells, counters, height, pitch, shown=()):
     return out
 
 
-def walls(cells, height, pitch, repeat=1.0, stood=(), shown=(), counters=()):
+def walls(cells, height, pitch, repeat=1.0, stood=(), shown=(), counters=(), patch=None):
     """[(shut cell, 'wall' | 'cap' | 'counter' | 'black', [(point, picture point)] x 4, the way it looks)] of a room whose rows are `cells`:
     '.' floor, '~' water (floor too, but with no wall at the grid's edge), any other shut. `stood`, `shown`: shut cells a thing takes, or
-    somebody or a ball stands on: nothing is drawn over them. The second item is the picture a quad wears."""
+    somebody or a ball stands on: nothing is drawn over them. The second item is the picture a quad wears. `patch` (u, v, side): the part
+    of its picture every counter's top wears, a cell each."""
     rows, wide = len(cells), max((len(row) for row in cells), default=0)
     water = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~'}
     heights = field(cells, counters, height, pitch, set(stood) | set(shown))
@@ -96,7 +97,11 @@ def walls(cells, height, pitch, repeat=1.0, stood=(), shown=(), counters=()):
             else:
                 wears = 'cap'
             top = [(x, z + 1), (x + 1, z + 1), (x + 1, z), (x, z)]
-            out.append(((x, z), wears, [((px, high, pz), (px * repeat, pz * repeat)) for px, pz in top], (0, 1, 0)))
+            if wears == 'counter' and patch:
+                laid = [(patch[0] + (px - x) * patch[2], patch[1] + (pz - z) * patch[2]) for px, pz in top]
+            else:
+                laid = [(px * repeat, pz * repeat) for px, pz in top]
+            out.append(((x, z), wears, [((px, high, pz), uv) for (px, pz), uv in zip(top, laid)], (0, 1, 0)))
     return out
 
 
