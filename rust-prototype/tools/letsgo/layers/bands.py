@@ -7,6 +7,7 @@ import checks
 import held
 
 CHECKS = re.compile(r"BadgeGuard|NeedBike")  # a guard's check on a road or in its gate house: no story line of a town
+POST = 8  # cells a line may lie from its proportional row to be at its guard's post (Route 23's last check: 7)
 
 
 def _lines(place):
@@ -76,6 +77,12 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
     ends = (sign * start[axis], max(here))
     theirs = (sign * entrance[axis], max(sign * c[axis] for c in fr_walked))
     doors = {sign * plan.cells[e["id"]][axis] for e in anchors.events(place) if e["kind"] == "warp" and e["id"] in plan.cells}
+    guards = {}  # FireRed's guard who stands on a row of his own line: need -> his npc
+    for n in place.get("npcs", []):
+        need = held.line_needs(n.get("script")) if CHECKS.search(n.get("script") or "") else None
+        if need in lines and "npc:%d" % n["local_id"] in plan.cells and n["at"][axis] in {at[axis] for _, at in lines[need]}:
+            guards[need] = n
+    posts = [sign * s["cell"][axis] for s in zone.get("spots", []) if s["kind"] == "person"]  # where Let's Go stands its people
     rows, last = [], ends[0] + 1
     for k, need in enumerate(order):
         want = ends[0] + round((sign * mean[need][axis] - theirs[0]) * (ends[1] - ends[0]) / max(1, theirs[1] - theirs[0]))
@@ -83,6 +90,8 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
         free = [r for r in range(last, max(last, room) + 1) if r in here and r not in doors]
         if not free:
             return []
+        if need in guards:  # the line is at his post: the row of Let's Go's guard spot nearest the proportional one
+            free = [r for r in posts if r in free and abs(r - want) <= POST] or free
         row = min(free, key=lambda r: (abs(r - want), r))
         rows.append(row)
         last = row + 2
@@ -107,7 +116,19 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
         ids = [ident for ident, _ in sorted(lines[need], key=lambda e: (e[1][1], e[1][0])) if ident in plan.cells]
         if not ids or not across:
             continue
+        if need in guards:  # FireRed's guard stands on the line's own row: at the end of the passage, on his side of his line
+            n, other = guards[need], 1 - axis
+            runs = [[across[0]]]
+            for c in across[1:]:
+                runs.append([c]) if c[other] != runs[-1][-1][other] + 1 else runs[-1].append(c)
+            run = max(runs, key=len)
+            end = run[-1] if n["at"][other] > sum(at[other] for _, at in lines[need]) / len(lines[need]) else run[0]
+            plan.cells["npc:%d" % n["local_id"]] = end
+            across = [c for c in across if c != end]
         for i, ident in enumerate(ids):
             plan.cells[ident] = across[min(len(across) - 1, i * len(across) // len(ids))]
+        if need in guards:
+            beside = min((e for e in lines[need] if e[0] in ids), key=lambda e: (abs(e[1][0] - n["at"][0]) + abs(e[1][1] - n["at"][1]), e[1]))[0]
+            plan.cells[beside] = min(across, key=lambda c: (abs(c[0] - end[0]) + abs(c[1] - end[1]), c[1], c[0]))  # the step beside him, as there
         out.append({"events": ids, "cells": across})
     return out

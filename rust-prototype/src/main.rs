@@ -1714,6 +1714,8 @@ fn main() {
         .add_systems(Update, zone_scene::retry_failed_zone_files.after(field_screen::update))
         .init_resource::<zone_scene::ZonesAhead>()
         .add_systems(Update, zone_scene::ask_zones_ahead.after(presentation::rebuild))
+        .add_systems(Update, zone_scene::give_zone_scenes.after(presentation::rebuild))
+        .add_systems(Update, zone_scene::make_zones_ahead.after(zone_scene::ask_zones_ahead))
         .add_observer(zone_scene::count_piece)
         .init_resource::<zone_scene::ZoneSolid>()
         .add_systems(Update, zone_scene::zone_solid.after(field_screen::update))
@@ -2822,6 +2824,7 @@ fn hud(
         Query<&mut Node, (With<TextPanel>, Without<SpeakerChip>)>,
     ),
     (time, keys, replay, mut printer): (Res<Time>, Res<ButtonInput<KeyCode>>, Res<smoke::Replay>, ResMut<field_hud::BoxPrinter>),
+    view: Option<Res<exhibit::View>>,
 ) {
     // The text box shows only while there is something to read (D-102); the field's place, keys and hint
     // are field_hud's. The start menu and the POKéMON screen cover it (BL-2977, BL-2978).
@@ -2834,7 +2837,8 @@ fn hud(
             }
         }
     }
-    let show = text_box_needed(&p, &s, &session, &field) && !menu.open && !team.open && !p.menu && !p.title;
+    // (while the Center's machine is watched no box is over it, as in Let's Go)
+    let show = text_box_needed(&p, &s, &session, &field) && !menu.open && !team.open && !p.menu && !p.title && view.is_none_or(|v| v.framed.is_none());
     if shown.0 != show {
         shown.0 = show;
     }

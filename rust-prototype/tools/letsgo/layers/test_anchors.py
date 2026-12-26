@@ -6,6 +6,7 @@ import sys
 import pytest
 
 import anchors
+import walks
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import game_data  # noqa: E402
@@ -994,6 +995,23 @@ def test_who_stands_at_the_player_s_side_in_a_scene_stands_there_on_the_made_flo
     walked = {(x, y) for x in range(8, 16) for y in range(10, 19)}
     assert anchors.at_the_players_side(place, cells, walked, found) == ["npc:8"] and cells["npc:8"] == (12, 14)
     assert anchors.at_the_players_side(place, cells, walked, found) == []
+
+
+def test_one_firered_stands_beside_a_trigger_stands_beside_the_made_one():
+    """The Fighting Dojo's master: between the two cells that start his battle in FireRed, a row north of both on the made floor, where
+    Let's Go's own person stands."""
+    fr = place(npcs=[npc(1, (6, 5))], coords=[{"at": [5, 5]}, {"at": [7, 5]}])
+    cells = {"npc:1": (7, 4), "trigger:5,5": (6, 5), "trigger:7,5": (8, 5)}
+    found = walks.Found([{"actor": 1, "steps": [], "ends": []}], [])
+    assert anchors.where_firered_has_them(fr, cells, room(10, 10), found) == ["npc:1"] and cells["npc:1"] == (7, 5)
+    cells = {"npc:1": (7, 4), "trigger:5,5": (6, 5), "trigger:7,5": (9, 5)}
+    assert anchors.where_firered_has_them(fr, cells, room(10, 10), found) == [], "the two say different cells: he stays"
+    assert anchors.where_firered_has_them(fr, cells, room(10, 10), walks.Found([], [])) == [], "nobody turns him: Let's Go's spot"
+    walks_too = walks.Found([{"actor": 1, "steps": [], "ends": []}, {"actor": 1, "steps": ["left"], "ends": []}], [])
+    assert anchors.where_firered_has_them(fr, cells, room(10, 10), walks_too) == [], "one who walks to the player is not moved"
+    cells = {"npc:1": (7, 4), "trigger:5,5": (6, 5), "trigger:7,5": (8, 5)}
+    across = [{"events": ["trigger:5,5", "trigger:7,5"], "cells": [[x, 5] for x in range(3, 10)]}]
+    assert anchors.where_firered_has_them(fr, cells, room(10, 10), found, laid=across) == [], "a line laid across the floor: nobody stands on it"
 
 
 def test_a_thing_firered_has_on_something_goes_on_a_part_that_holds_it():

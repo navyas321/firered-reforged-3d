@@ -45,7 +45,8 @@ def cameras(rows, origin, walked=()):
             hx, hz = hz, hx
         box = [(x - hx) / CELL - origin[0], (z - hz) / CELL - origin[1], (x + hx) / CELL - origin[0], (z + hz) / CELL - origin[1]]
         out.append({'box': [round(v, 3) for v in box], 'eye': [round(v / CELL, 3) for v in cam['eye']],
-                    'look': [round(v / CELL, 3) for v in cam['look']], 'fov': round(cam['fov'], 1)})
+                    'look': [round(v / CELL, 3) for v in cam['look']], 'fov': round(cam['fov'], 1),
+                    **({'north': {k: [round(v / CELL, 3) for v in cam['north'][k]] for k in ('eye', 'look')}} if 'north' in cam else {})})
     for said, box in zip(out, grown([c['box'] for c in out], walked)):
         said['box'] = box
     return out

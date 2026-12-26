@@ -5871,6 +5871,17 @@ pub(super) fn update(
                             field.waiting = Some(Host::Delay(frames as u16));
                             return Ok(());
                         }
+                        // Any other door of a made place: its leaf moves, with the door's sound, and the script waits its frames.
+                        let sim = &mut *simulation;
+                        if sim.world.laid.is_some() && sim.game.script_door(&sim.world, open, cell) {
+                            if open {
+                                sound.sounds.effect("SE_DOOR");
+                            }
+                            let frames = firered_native_prototype::door_anim::ANIMATION_FRAMES;
+                            field.remaining = f64::from(frames) / firered_native_prototype::TICK_HZ;
+                            field.waiting = Some(Host::Delay(frames as u16));
+                            return Ok(());
+                        }
                     }
                     Host::ShowMonPic { species, .. } => {
                         field.mon_pic = Some(species);
