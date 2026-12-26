@@ -1791,11 +1791,12 @@ def screen_tracks(romfs):
         return None
     with open(path, 'rb') as f:
         read = material_anim.decode(f.read())
-    kept = {m: {t: v for t, v in tracks.items() if re.fullmatch(r'Tex01_Translate_U', t)} for m, tracks in read['materials'].items()}
+    kept = {m: {t: v for t, v in tracks.items() if re.fullmatch(r'Tex01_Translate_U|EmissionColor|RimColor', t)} for m, tracks in read['materials'].items()}
     # A still material's move is taken from the coordinate (its made offset is minus the file's value): the clip is handed over the same way.
     for tracks in kept.values():
-        for track in tracks.values():
-            track['keys'] = [[k[0], -k[1], *k[2:]] for k in track['keys']]
+        for name, track in tracks.items():
+            if name == 'Tex01_Translate_U':
+                track['keys'] = [[k[0], -k[1], *k[2:]] for k in track['keys']]
     return dict(frames=read['frames'], fps=read['fps'], materials={m: t for m, t in kept.items() if t})
 
 

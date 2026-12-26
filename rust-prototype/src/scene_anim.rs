@@ -50,6 +50,9 @@ pub struct MatAnim {
     pub alpha: Option<Track>,
     /// `Emissive_Intensity`: the strength of the glow of the material's own picture.
     pub glow: Option<Track>,
+    /// `EmissionColor` and `RimColor`: a track for each of red, green and blue.
+    pub emission: Option<[Track; 3]>,
+    pub rim: Option<[Track; 3]>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -83,7 +86,16 @@ impl SceneAnimData {
                 base.emissive_texture = base.base_color_texture.clone();
             }
         }
+        if let Some(c) = &m.emission {
+            base.emissive = LinearRgba::new(c[0].value(frame), c[1].value(frame), c[2].value(frame), 1.);
+        }
         before != (base.uv_transform, base.base_color, base.emissive, base.alpha_mode)
+    }
+    /// The rim colour of a material at `seconds`; None where the clip has none.
+    pub fn rim(&self, material: &str, seconds: f64) -> Option<Vec3> {
+        let c = self.materials.get(material)?.rim.as_ref()?;
+        let frame = ((seconds * self.fps as f64) % self.frames as f64) as f32;
+        Some(Vec3::new(c[0].value(frame), c[1].value(frame), c[2].value(frame)))
     }
     /// The UV offset of a material at `seconds` since the scene instance was ready; None when the file has nothing of that material.
     pub fn offset(&self, material: &str, seconds: f64) -> Option<Vec2> {
@@ -117,6 +129,21 @@ pub fn parse(text: &str) -> Result<SceneAnimData, String> {
         for (name, t) in tracks.as_object().ok_or_else(|| format!("{m}: tracks are not an object"))? {
             let kind = t["kind"].as_u64().filter(|k| (2..=3).contains(k)).ok_or_else(|| format!("{m} {name}: kind {}", t["kind"]))? as u8;
             let lower = name.to_ascii_lowercase();
+            if lower == "emissioncolor" || lower == "rimcolor" {
+                let mut of: [Vec<(u32, f32)>; 3] = Default::default();
+                for k in t["keys"].as_array().ok_or_else(|| format!("{m} {name}: no keys"))? {
+                    let f = k[0].as_u64().ok_or_else(|| format!("{m} {name}: a key without a frame"))? as u32;
+                    for (i, list) in of.iter_mut().enumerate() {
+                        list.push((f, k[1][i].as_f64().ok_or_else(|| format!("{m} {name}: a key without a colour"))? as f32));
+                    }
+                }
+                if of[0].is_empty() {
+                    return Err(format!("{m} {name}: no keys"));
+                }
+                let entry = out.materials.entry(m.clone()).or_default();
+                *(if lower == "rimcolor" { &mut entry.rim } else { &mut entry.emission }) = Some(of.map(|keys| Track { kind, keys }));
+                continue;
+            }
             let axis = match slot_one_uv(name) {
                 Some(axis) => axis,
                 None if lower == "transparent" => 'A',
@@ -251,6 +278,11 @@ pub(super) fn play(
             let turned = super::letsgo_material::v_turned(field.get(handle).expect("read above"));
             if r.data.apply(name, now - b.start, turned, &mut wanted) {
                 field.get_mut(handle).expect("the material was just read").base = wanted;
+            }
+            if let Some(rim) = r.data.rim(name, now - b.start) {
+                if super::letsgo_material::rim_of(field.get(handle).expect("read above")) != rim {
+                    super::letsgo_material::set_rim(field.get_mut(handle).expect("the material was just read"), rim);
+                }
             }
         }
     }

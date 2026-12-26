@@ -2304,6 +2304,14 @@ impl Upright {
 }
 
 /// Whether a field material is drawn with its picture turned (`picture_turn`): scene_anim.rs keeps the turn on a moving picture.
+/// A field material's rim colour, and its setting by a scene's clip.
+pub(super) fn rim_of(m: &FieldMaterial) -> Vec3 {
+    m.extension.p.rim_color.truncate()
+}
+pub(super) fn set_rim(m: &mut FieldMaterial, rim: Vec3) {
+    m.extension.p.rim_color = rim.extend(m.extension.p.rim_color.w);
+}
+
 pub(super) fn v_turned(m: &FieldMaterial) -> bool {
     m.extension.p.flags & F_V_TURNED != 0
 }

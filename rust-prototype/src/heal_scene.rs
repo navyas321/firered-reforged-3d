@@ -43,8 +43,27 @@ const MONITOR_GLOW: [f32; 4] = [0., 0.4, 0.75, 1.];
 
 /// A card of Let's Go's screen rises to its place over these frames (pc_poke01 to 06: five frames at 30 a second).
 pub const CARD_RISE: u64 = 10;
-/// The cards draw together and fade over these frames from the jingle (pc_poke_s: 60 frames at 30 a second).
-pub const CARD_GO: u64 = 120;
+/// The cards' own clip (pc_poke_s: 60 frames at 30 a second) holds them at their places, whole, until its frame 54, then draws them
+/// toward the middle, small and faded, by its frame 59: these, at 60 a second from the jingle.
+pub const CARD_HOLD: u64 = 108;
+pub const CARD_GO: u64 = 10;
+/// How far toward the glass's middle a card has gone when it has vanished (its clip's last key: a fifth of its way out left).
+const CARD_TRAVEL: f32 = 0.8;
+
+/// How much larger a card stands `since` frames after the jingle: 1.07 and back every third of a second while it waits (the clip's
+/// keys to its frame 40).
+pub fn card_bounce(since: u64) -> f32 {
+    if since >= 80 {
+        return 1.;
+    }
+    let at = (since % 20) as f32;
+    1. + 0.07 * if at <= 10. { at / 10. } else { (20. - at) / 10. }
+}
+
+/// A card's alpha as it goes `together` (0 to 1): the clip's `OnGameAlpha`, a smooth step.
+pub fn card_alpha(together: f32) -> f32 {
+    1. - together * together * (3. - 2. * together)
+}
 
 /// What the effect does at each frame for a team of `mons` (1 to 6; a team of none is a team of one: FireRed's
 /// script plays the effect anyway).
@@ -99,7 +118,7 @@ impl Timeline {
         if k >= self.mons || frame < self.placed_at(k) || frame >= self.balls_go() {
             return None;
         }
-        let together = frame.checked_sub(self.light_from()).map_or(0., |t| t as f32 / CARD_GO as f32);
+        let together = frame.checked_sub(self.light_from() + CARD_HOLD).map_or(0., |t| t as f32 / CARD_GO as f32);
         (together < 1.).then(|| (((frame - self.placed_at(k)) as f32 / CARD_RISE as f32).min(1.), together))
     }
     /// The seconds into the screen's own heal clip at `frame`, held at its end from `balls_go` on; None before the jingle.
@@ -125,9 +144,9 @@ impl Timeline {
 
 /// The part of the machine's model that is its screen's glass.
 pub const GLASS: &str = "com_pc_display_02";
-/// Let's Go's pictures on the glass, as shares of it, read off its own frames of the heal: how high a picture is, the middles of
-/// the three columns from the left and of the two rows from the top.
-const PICTURE_HIGH: f32 = 0.17;
+/// Let's Go's pictures on the glass, as shares of it, read off its own frames of the heal: the side of the icon's frame (its drawing,
+/// about six tenths of it, is then as high as Let's Go's), the middles of the three columns from the left and of the two rows from the top.
+const PICTURE_HIGH: f32 = 0.29;
 const PICTURE_COLUMNS: [f32; 3] = [0.22, 0.50, 0.79];
 const PICTURE_ROWS: [f32; 2] = [0.38, 0.85];
 /// A ball's width as a share of the distance from one cup to the next (Let's Go's frames).
@@ -168,7 +187,14 @@ pub fn card_boxes(g: &Glass, front: [f32; 2], n: usize) -> Vec<([f32; 3], f32)> 
 /// A picture's place and size: it grows at `spot` as it has `rise`n, and draws to `middle` growing small as it goes `together`
 /// (both 0 to 1).
 pub fn card_pose(spot: [f32; 3], middle: [f32; 3], rise: f32, together: f32) -> ([f32; 3], f32) {
-    (std::array::from_fn(|i| spot[i] + (middle[i] - spot[i]) * together), rise * (1. - together))
+    (std::array::from_fn(|i| spot[i] + (middle[i] - spot[i]) * together * CARD_TRAVEL), rise * (1. - together))
+}
+
+/// The floor of the screen's shell (walls and a back, no floor): flat at its foot, from its back to the glass, so that an eye above
+/// looks at the screen's own colour and not under the room.
+pub fn shell_floor(shell: &Glass, glass: &Glass) -> Glass {
+    let y = shell.lo[1];
+    Glass { lo: [shell.lo[0].min(glass.lo[0]), y, shell.lo[2].min(glass.lo[2])], hi: [shell.hi[0].max(glass.hi[0]), y, shell.hi[2].max(glass.hi[2])] }
 }
 
 /// How wide a ball stands in the machine's cups, told by the first two of its places; None with fewer.
