@@ -4275,7 +4275,7 @@ mod tests {
         // Let's Go's own places are the lens's centimetres: before the lens, and no view of 200.
         let (lens, view, pos) = of("letsgo", 1, "ew153_gamen_bom.ptcl", "particle_move");
         // (centimetres to metres leaves the last bit of the 0.2)
-        assert!(lens && !view && (Vec3::from(pos) - Vec3::new(0., 0., 0.2)).length() < 1e-6, "{pos:?}");
+        assert!(lens && !view && pos.iter().zip([0., 0., 0.2]).all(|(a, b)| (a - b).abs() < 1e-6), "{pos:?}");
     }
 
     /// While the stencil is on a screen card is behind the Pokemon, and over them again once it is off.
