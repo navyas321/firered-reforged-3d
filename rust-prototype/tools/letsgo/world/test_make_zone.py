@@ -5977,6 +5977,7 @@ def test_a_cave_gate_stands_in_the_rock_and_is_dark_inside():
             return None
     rows, files, taken = make_zone.buildings(zone, {'isle': zone, 'isle_cave': dict(kind='cave')}, Gates())
     assert not [c for c in taken if c[1] <= 2] and (4, 3) in taken and (2, 4) in taken      # the rock closes over its back
+    assert zone['mouths'] == [[4, 4]]      # the rock about it stands as tall as the gate
     dark = next(r for r in rows if r['model'] == 'pieces/dark.glb')
     middle, depth = dark['at'][0], dark['scale'][2] * 1.02
     assert middle == pytest.approx(4.0) and 1.6 < dark['scale'][0] < 1.77      # the gate's own mouth, not past its posts
