@@ -86,6 +86,15 @@ pub fn share(view: View, feet: Vec3, reach: f32, top: f32) -> f32 {
     ((high.x - low.x) * (high.y - low.y) / 4.).max(0.)
 }
 
+/// Whether someone not shown by a view, nearer the eye than all who are, takes more than `CROWD` of its picture (a hat or a net
+/// at the edge crosses no line to anyone and still fills the near part).
+fn near_body_takes(view: View, cast: &[Stand], framed: &[Stand], bodies: &[Stand]) -> bool {
+    let far = |one: &Stand| view.eye.distance(one.feet + Vec3::Y * one.height * 0.5);
+    let nearest = cast.iter().map(far).fold(f32::MAX, f32::min);
+    let counted = |b: &Stand| cast.iter().chain(framed).all(|one| one.feet.distance(b.feet) >= 0.01);
+    bodies.iter().any(|b| counted(b) && far(b) < nearest && share(view, b.feet, b.radius, b.height) > CROWD)
+}
+
 /// Whether a body a shot is not placed by spoils it: nearer the eye than the middle of `own` (the one it is placed by, which is
 /// never measured), it takes more than `crowd` of the picture or stands across a line to `own`'s foot, middle or head.
 pub fn crowded(view: View, own: Stand, others: &[Stand], crowd: f32) -> bool {
@@ -335,11 +344,13 @@ impl Sight {
     /// the eye has room, ground under it and no face between it and the last frame's eye; its lines to each of `cast` pass every
     /// face and every other of `bodies`; and nothing stands close in the picture.
     pub fn shot(&self, frames: &[View], cast: &[Stand], bodies: &[Stand], floor: f32) -> bool {
-        self.shot_with(frames, cast, &[], bodies, floor)
+        self.shot_with(frames, cast, &[], &[], bodies, floor)
     }
 
     /// `shot`, with `points` that are in the picture and seen as well (a ball has no height to take three of).
-    pub fn shot_with(&self, frames: &[View], cast: &[Stand], points: &[Vec3], bodies: &[Stand], floor: f32) -> bool {
+    /// `framed`: those the view is also of without having to hold them whole (a clip's thrower once the ball is open): their share
+    /// of the picture is not counted against it.
+    pub fn shot_with(&self, frames: &[View], cast: &[Stand], points: &[Vec3], framed: &[Stand], bodies: &[Stand], floor: f32) -> bool {
         let off = self.blocks_on(&cells_under(cast));
         frames.iter().enumerate().all(|(i, v)| {
             cast.iter().all(|one| PARTS.iter().all(|k| in_picture(*v, one.feet + Vec3::Y * one.height * *k)))
@@ -348,6 +359,7 @@ impl Sight {
                 && (i == 0 || !self.crosses_off(frames[i - 1].eye, v.eye, &off))
                 && self.sees_past(v.eye, cast, points, bodies, &off)
                 && self.picture_free_over(*v, floor, &off)
+                && !near_body_takes(*v, cast, framed, bodies)
         })
     }
 
@@ -371,7 +383,7 @@ impl Sight {
     pub fn choose_with(&self, clips: &[Vec<View>], middle: Vec3, cast: &[Stand], points: &[Vec3], bodies: &[Stand], floor: f32) -> Option<(usize, f32)> {
         clips.iter().enumerate().find_map(|(i, clip)| {
             turns()
-                .find(|degrees| self.shot_with(&turned(clip, middle, *degrees), cast, points, bodies, floor))
+                .find(|degrees| self.shot_with(&turned(clip, middle, *degrees), cast, points, &[], bodies, floor))
                 .map(|degrees| (i, degrees))
         })
     }
@@ -516,6 +528,21 @@ mod tests {
     fn slides(sight: &Sight, frames: &[View], shown: &[Stand]) -> bool {
         frames.iter().all(|v| sight.lens_stands(v.eye, 0., &[]) && sight.sees_past(v.eye, shown, &[], &[], &[]))
     }
+    /// A trainer's hat and net close at the picture's edge, on no line to anyone shown, spoiled a view the test let through: the
+    /// share a near body takes was asked of a move's own camera only.
+    #[test]
+    fn a_near_body_at_the_edge_spoils_any_view() {
+        let eye = View { eye: Vec3::new(0., 1.2, 0.), look: Vec3::new(0., 0.9, -6.), lens: 42. };
+        let cast = [mon(-6., 1.)];
+        let near = Stand { feet: Vec3::new(-0.9, 0., -1.6), height: 1.7, radius: 0.4 };
+        let far = Stand { feet: Vec3::new(-0.9, 0., -9.), ..near };
+        let shown = |other: Stand| Sight::default().shot(&[eye], &cast, &[cast[0], other], 0.);
+        assert!(share(eye, near.feet, near.radius, near.height) > CROWD, "the set-up's body is a big one");
+        assert!(shown(far), "a body behind the one shown");
+        assert!(!shown(near), "a body close before the lens");
+        assert!(Sight::default().shot_with(&[eye], &cast, &[], &[near], &[cast[0], near], 0.), "the one the view frames is never counted");
+    }
+
     /// Whether the home view over these faces is clear.
     fn sees(faces: Vec<[[f32; 3]; 3]>, shown: &[Stand]) -> bool {
         Sight::new(faces, Vec3::ZERO).clear(VIEW, shown, shown, 0.)

@@ -1462,6 +1462,14 @@ def water_at_hand(romfs, work, zone, lakes):
     return made_water.worn(model, made_water.SHEET) is not None
 
 
+def pool_rock(zone, dress, housed):
+    """{cell: the height of its top} of a made cave's rock, for water that meets it, else None."""
+    if not coursed_cave(zone, dress):
+        return None
+    surface = made_ground.surface(made_ground.laid(made_water.under_rocks(zone), housed), made_ground.tops_of(dress))
+    return {(i // 2, j // 2): h for (i, j), (h, role) in surface.items() if role == 'lid'}
+
+
 def water_piece(romfs, world, work, zone, cells, lakes, log, lies=None, rock=None):
     """(piece, its files) of the sheet and band made for the water cells `cells` of `zone` (made_water), in Let's Go's materials for the zone's
     kind of water, or None where they cannot be had (named in a line: the game keeps its own sheet)."""
@@ -5612,7 +5620,7 @@ class Maker:
                 wet |= set(made_water.falls_of(run)) if run.get('cells') else set()      # a fall is the zone's water too
                 if wet:
                     missing = wet - (made_water.covered(whole, placed, zone['origin']) if key else set())
-                    piece = water_piece(romfs, world, work, run, missing, lakes, log) if missing else None
+                    piece = water_piece(romfs, world, work, run, missing, lakes, log, rock=pool_rock(run, dress, housed) if not key and made_water.falls_of(run) else None) if missing else None
                     if piece:
                         placed_, used = placed_ + [dict(model=piece[0], at=[0, 0, 0], turn=0, scale=[1, 1, 1])], used | piece[1]
                     water = 1 if piece or not missing else None
@@ -5620,10 +5628,7 @@ class Maker:
                     heights = zone.get('heights')
                     bath = {tuple(c) for c in zone.get('bath', ())}      # sunk under its rim: the water still lies at the rim
                     lies = {(x, z): round((heights[z][x] / 100 if heights else 0.0) + SPA_DEPTH + (added_cells.BATH / 100 if (x, z) in bath else 0), 4) for x, z in zone['hot']}
-                    rock = None
-                    if not key and coursed_cave(zone, dress):      # the slope round a made cave's pool: the water runs in under it
-                        surface = made_ground.surface(made_ground.laid(made_water.under_rocks(zone), housed), made_ground.tops_of(dress))
-                        rock = {(i // 2, j // 2): h for (i, j), (h, role) in surface.items() if role == 'lid'}
+                    rock = None if key else pool_rock(zone, dress, housed)
                     piece = water_piece(romfs, world, work, zone, set(lies), lakes, log, lies, rock)
                     if piece:
                         placed_, used = placed_ + [dict(model=piece[0], at=[0, 0, 0], turn=0, scale=[1, 1, 1])], used | piece[1]

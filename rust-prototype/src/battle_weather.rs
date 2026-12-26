@@ -81,6 +81,17 @@ mod tests {
     use crate::battle_director::{self, Beat, Player};
     use firered_native_prototype::show::ShowEvent;
 
+    /// Rain's own numbers (six a frame, sixty frames each, the system's limit a thousand) stand 360 in the air, at the start of
+    /// the weather and a whole turn later.
+    #[test]
+    fn a_standing_effect_keeps_its_files_count_alive_60_frames_in_and_at_a_turns_end() {
+        let made = firered_native_prototype::world_effects::parse(r#"{"rate":30,"effects":{"rain":{"emitters":[{"count":6,"every":1,"duration":2,"life":60,"loop":true,"most":1000,"size":[2,3,3]}]}}}"#);
+        let place = firered_native_prototype::world_effects::Placed { name: String::new(), at: [0.; 3], turn: 0., scale: [1.; 3] };
+        for secs in [2., 600.] {
+            assert_eq!(firered_native_prototype::world_effects::sprites(&made["rain"], secs, &place).len(), 360, "{secs} s in");
+        }
+    }
+
     /// The drawing itself, a battle's frames: with rain set the standing effect's drops are born at the field's middle, on
     /// entities of the weather's own; with no weather, or battle scenes off, none. (The made file is a made-up one; the game
     /// takes a folder's made files once, and no other test takes any.)
