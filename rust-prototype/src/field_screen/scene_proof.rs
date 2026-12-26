@@ -549,6 +549,8 @@ struct Reached {
     all: std::collections::BTreeSet<String>,
     /// The ways that reach the start with every cut tree and rock still standing.
     bare: std::collections::BTreeSet<String>,
+    /// The ways whose every walk to the start crosses a cell that acts first, with that cell.
+    stopped: std::collections::BTreeMap<String, Cell>,
 }
 
 thread_local! {
@@ -592,8 +594,8 @@ fn a_way_that_needs_a_tree_cut_only_on_ours_is_named() {
     assert!(ways_behind(&firered, &firered).is_empty(), "open on both");
 }
 
-fn reach(map: &firered_native_prototype::Map, to: Cell, stand: &std::collections::HashSet<(i32, i32)>) -> Reached {
-    let walked = |c: Cell| map.in_bounds(c) && !stand.contains(&(c.0, c.1)) && (map.terrain_walkable(c) || firered_native_prototype::surfable_behavior(map.behavior(c)));
+/// Where a player comes into `map`, by where each way leads: its doors and pads, and the walked cells of a joined edge.
+fn seeds<'a>(map: &'a firered_native_prototype::Map, walked: &dyn Fn(Cell) -> bool) -> std::collections::BTreeMap<&'a str, Vec<Cell>> {
     let mut seeds = std::collections::BTreeMap::<&str, Vec<Cell>>::new();
     for warp in &map.warps {
         seeds.entry(&warp.map).or_default().push(warp.at);
@@ -603,6 +605,12 @@ fn reach(map: &firered_native_prototype::Map, to: Cell, stand: &std::collections
         let edge = (0..w).flat_map(|x| [Cell(x, 0), Cell(x, h - 1)]).chain((0..h).flat_map(|y| [Cell(0, y), Cell(w - 1, y)]));
         seeds.entry(&joined.map).or_default().extend(edge.filter(|&c| walked(c)));
     }
+    seeds
+}
+
+fn reach(map: &firered_native_prototype::Map, to: Cell, stand: &std::collections::HashSet<(i32, i32)>) -> Reached {
+    let walked = |c: Cell| map.in_bounds(c) && !stand.contains(&(c.0, c.1)) && (map.terrain_walkable(c) || firered_native_prototype::surfable_behavior(map.behavior(c)));
+    let seeds = seeds(map, &walked);
     let mut reached = Reached { map: map.id.clone(), ..Reached::default() };
     for (name, from) in seeds {
         reached.all.insert(name.to_owned());
@@ -697,6 +705,53 @@ fn a_walk_in_stops_at_what_acts_and_never_goes_through_another_door() {
     assert_eq!(walk(&wide, &gap), WalkedIn::Reached, "a way round it");
     map.warps.push(door(2, 1, "cellar"));
     assert_eq!(walk(&map, &nobody), WalkedIn::Shut, "the second door takes the player away");
+}
+
+/// The ways in from which no walk gets to `to` before something acts, each with the first acting cell on the way.
+fn stops_in(map: &firered_native_prototype::Map, to: Cell, stand: &std::collections::HashSet<(i32, i32)>, acts: &std::collections::HashSet<(i32, i32)>) -> std::collections::BTreeMap<String, Cell> {
+    let walked = |c: Cell| map.in_bounds(c) && !stand.contains(&(c.0, c.1)) && (map.terrain_walkable(c) || firered_native_prototype::surfable_behavior(map.behavior(c)));
+    let mut out = std::collections::BTreeMap::new();
+    for (name, from) in seeds(map, &walked) {
+        let mut first = None;
+        let through = from.iter().any(|&f| match walked_in(map, f, to, stand, acts) {
+            WalkedIn::Reached => true,
+            WalkedIn::Stopped(at) => {
+                first.get_or_insert(at);
+                false
+            }
+            WalkedIn::Shut => false,
+        });
+        if let (false, Some(at)) = (through, first) {
+            out.insert(name.to_owned(), at);
+        }
+    }
+    out
+}
+
+/// The ways our walk in is stopped from and FireRed's gets through, where both starts are of one map.
+fn ways_stopped(made: &Reached, firered: &Reached) -> Vec<(String, Cell)> {
+    if made.map != firered.map {
+        return Vec::new();
+    }
+    made.stopped.iter().filter(|(w, _)| firered.ways.contains(*w) && !firered.stopped.contains_key(*w)).map(|(w, at)| (w.clone(), *at)).collect()
+}
+
+#[test]
+fn a_walk_in_stopped_only_on_ours_is_named_by_its_way() {
+    // Two doors: the town's way to the start crosses the one gap, the cellar's lies on the start's side of the wall.
+    let mut map = firered_native_prototype::Map::empty("room", ["..#..", ".....", "..#.."].iter().map(|s| s.to_string()).collect(), Cell(0, 0));
+    map.cells = map.tiles.concat().bytes().map(|b| if b == b'#' { 0x0400 } else { 0 }).collect();
+    let door = |x: i32, y: i32, to: &str| serde_json::from_value(serde_json::json!({"at": [x, y], "map": to, "to": [0, 0], "source_index": 0})).unwrap();
+    map.warps = vec![door(0, 1, "town"), door(4, 0, "cellar")];
+    let (nobody, gap) = (std::collections::HashSet::new(), std::collections::HashSet::from([(2, 1)]));
+    let at = |acts: &std::collections::HashSet<(i32, i32)>| {
+        let mut r = reach(&map, Cell(4, 1), &nobody);
+        r.stopped = stops_in(&map, Cell(4, 1), &nobody, acts);
+        r
+    };
+    let (made, firered) = (at(&gap), at(&nobody));
+    assert_eq!(ways_stopped(&made, &firered), [("town".to_owned(), Cell(2, 1))]);
+    assert!(ways_stopped(&made, &made).is_empty(), "FireRed stops it too");
 }
 
 /// The ways FireRed's start is reached by that ours is not (ways our map has at all), where both starts are of one map.
@@ -925,6 +980,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     // (the entry's own script may walk him before the scene's step is looked at: the Safari's way out. It is a walk of the scene's
     // on either grid: a second ask on one of them only was read as a walk the other lacks, safari_zone_entrance-4)
     let mut entry_walked = false;
+    // The state the scene is given, for what acts on a walk in (the entry's own run may move its variables on).
+    let given = (app.world().resource::<Session>().state.clone(), app.world().resource::<Simulation>().game.elevation);
     // Who the frame before showed (for one taken away in view), and the speakers already looked for from play's view.
     let (mut shown, mut looked) = (Vec::<(u16, Cell)>::new(), std::collections::BTreeSet::<(String, u16)>::new());
     for n in 0..6000u32 {
@@ -953,7 +1010,15 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         if let Some(map) = sim.world.maps.iter().find(|m| m.id == came.0 && sim.game.map == came.0) {
             let stand = field.actors.actors.iter().filter(|a| a.present && a.visible && (0x07..=0x0a).contains(&a.object.movement) && a.at != came.1)
                 .map(|a| (a.at.0, a.at.1)).collect();
-            STOOD.set(ways_in(map, came.1, &stand));
+            let mut reached = ways_in(map, came.1, &stand);
+            let mut acts: std::collections::HashSet<(i32, i32)> = field.actors.actors.iter().filter(|a| a.present && a.visible && a.object.trainer_type != 0)
+                .flat_map(|a| (1..=i32::from(a.object.trainer_sight)).map(|k| (a.at.0 + a.facing.0 * k, a.at.1 + a.facing.1 * k))).collect();
+            if let Some(line) = field.line_map(&came.0) {
+                let live = |c: &&firered_native_prototype::actors::Coord| matches!(line.coord_at(c.at, if c.elevation == 0 { given.1 } else { c.elevation }, &given.0), Ok(Some(_)));
+                acts.extend(line.coords.iter().filter(live).map(|c| (c.at.0, c.at.1)));
+            }
+            reached.stopped = stops_in(map, came.1, &stand, &acts);
+            STOOD.set(reached);
         }
     }
     // The map's entry may have moved the person the talk is with: he is talked to where he stands.
@@ -1636,6 +1701,9 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
         }
         for to in ways_lost(&stood_made, &stood_firered) {
             println!("PROOF WALK OFF {name} | to be read: the start on {} is not reached from the way to {to}, which reaches it on FireRed's maps", stood_made.map);
+        }
+        for (to, at) in ways_stopped(&stood_made, &stood_firered) {
+            println!("PROOF WALK OFF {name} | to be read: the walk in from {to} stops at {},{} on {} before the scene's start, and not on FireRed's maps", at.0, at.1, stood_made.map);
         }
         let v = verdict(&on_made, beside.as_ref());
         let said = line(&name, v, &on_made, beside.as_ref());
