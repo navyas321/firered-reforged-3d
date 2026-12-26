@@ -155,7 +155,7 @@ pub(crate) fn face_scan(mut c: Commands, scenes: Query<(Entity, &GltfSceneExtras
 }
 
 /// The motions whose face the clip now playing may be listed under, the first the block has.
-fn playing_names(pb: &Playback) -> [&str; 2] {
+pub(super) fn playing_names(pb: &Playback) -> [&str; 2] {
     if let Some(name) = &pb.riding {
         return [name, name];
     }

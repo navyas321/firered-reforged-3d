@@ -419,6 +419,23 @@ def test_a_material_looked_up_by_facing_wears_the_first_constant_as_a_glint_down
     assert made.look_of([whip]) == {'sh_base01': {'rim': [0.968, 0.968, 0.968], 'power': 4.0, 'inner': True}}
 
 
+def test_a_material_reads_every_table_its_file_switches_on():
+    # Iron Tail's tube is looked up by facing and names both tables: the look left before them, so neither was read.
+    tube = lit_part(maps=[('LightTableTex', 0), ('HighLightTableTex', 1)], values={'Tex01_UVW': 1},
+                    switches={'Tex01Enable': True, 'SubColor_Tex1Enable': True, 'FresnelEnable': False},
+                    colors={'ConstantColor01': (1.0, 1.0, 1.0), 'ConstantColor02': (0.032, 0.032, 0.032)})
+    look = made.look_of([tube], lambda name: name)['m']
+    assert look['rim'] == [0.968, 0.968, 0.968] and look['inner'] is True and look['power'] == 4.0
+    assert look['lit']['shade_table'] == 'lt' and look['lit']['glint_table'] == 'ht'
+    # A shade table with the highlight switched off shades all the same, and adds no glint.
+    shade = lit_part(switches={'HighLightTableEnable': False, 'FresnelEnable': False})
+    lit = made.look_of([shade], lambda name: name)['m']['lit']
+    assert lit['shade_table'] == 'lt' and lit['glint'] == [0.0, 0.0, 0.0] and lit['shade'] == [0.557, 0.557, 0.557]
+    # Nothing darkens by a white shadow colour: no table is asked for.
+    white = lit_part(switches={'HighLightTableEnable': False, 'FresnelEnable': False}, colors={'Shadow_Color': (1.0, 1.0, 1.0)})
+    assert 'lit' not in made.look_of([white], lambda name: name).get('m', {})
+
+
 def test_an_effect_models_fading_sheet_keeps_its_alpha_keys_and_draws_over():
     sheet = {'name': 'sh_base02', 'shader': 'FxMulti01', 'switches': {'DepthTest': False}, 'values': {'Alpha_Multiply': 0}, 'colors': {}}
     other = {'name': 'sh_base03', 'shader': 'FxMulti01', 'switches': {}, 'values': {}, 'colors': {}}
@@ -1179,6 +1196,24 @@ def test_a_trail_that_fades_out_at_its_tail_is_not_held_for_that_end(tmp_path):
         return 'solid_edge' in files['a.ptcl'][0]['trail']
 
     assert marked([[0.0, 1.0]]) and not marked([[0.0, 1.0], [1.0, 0.0]])
+
+
+def test_a_trail_that_starts_at_its_tail_has_its_pictures_top_there(tmp_path):
+    """Lying across, a trail's two ends are the picture's top and bottom; which of them is at the head is the trail's `first`."""
+    from PIL import Image
+    (tmp_path / 'made' / 'pictures').mkdir(parents=True)
+    top = Image.new('RGBA', (4, 4), (0, 0, 0, 0))
+    for x in range(1, 3):
+        top.putpixel((x, 0), (255, 255, 255, 255))
+    top.save(tmp_path / 'made' / 'pictures' / 'top.png')
+
+    def marked(**more):
+        trail = {'life': 0.5, 'alpha': [[0.0, 1.0], [1.0, 0.0]], 'lay': 'across', **more}
+        files = {'a.ptcl': [{'trail': trail, 'blend': 'over', 'picture': {'file': 'made/pictures/top.png'}}]}
+        made.square_ends(files, str(tmp_path))
+        return 'solid_edge' in files['a.ptcl'][0]['trail']
+
+    assert marked() and not marked(first='tail')
 
 
 def test_the_game_is_said_to_play_a_models_turn_to_a_pokemon_and_no_longer_a_drawing_mode():
