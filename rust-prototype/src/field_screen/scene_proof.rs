@@ -980,6 +980,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     // (the entry's own script may walk him before the scene's step is looked at: the Safari's way out. It is a walk of the scene's
     // on either grid: a second ask on one of them only was read as a walk the other lacks, safari_zone_entrance-4)
     let mut entry_walked = false;
+    let mut entry_was = came.clone();
     // The state the scene is given, for what acts on a walk in (the entry's own run may move its variables on).
     let given = (app.world().resource::<Session>().state.clone(), app.world().resource::<Simulation>().game.elevation);
     // Who the frame before showed (for one taken away in view), and the speakers already looked for from play's view.
@@ -999,7 +1000,10 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         // A line said, or the player moved with no input: a script of the map's entry has him (it may say nothing).
         let game = &app.world().resource::<Simulation>().game;
         started |= said(&app).is_some() || (game.map.clone(), game.position) != came;
-        entry_walked |= game.map == came.0 && game.position != came.1;
+        // (on any map the entry's script takes him to: the harbour's arrival plays to its end here on one grid and past it on the other)
+        let now = (game.map.clone(), game.position);
+        entry_walked |= stepped_on_a_map(&entry_was, &now);
+        entry_was = now;
         if n > 4 && quiet(&app) && !battle_on(&app) {
             break;
         }
@@ -1405,6 +1409,19 @@ fn unmet(expects: &[&str], seen: &Seen, flag: impl Fn(u16) -> bool, has: impl Fn
             _ => false,
         }
     }).map(|e| format!("not so after it: {e}"))
+}
+
+/// Whether the player moved between two frames on one map (a warp is no walk).
+fn stepped_on_a_map(was: &(String, Cell), now: &(String, Cell)) -> bool {
+    was.0 == now.0 && was.1 != now.1
+}
+
+#[test]
+fn a_walk_on_the_map_a_scene_warps_to_is_a_walk_and_the_warp_is_not() {
+    let at = |map: &str, x| (map.to_owned(), Cell(x, 7));
+    assert!(stepped_on_a_map(&at("center", 9), &at("center", 10)), "walked, on a map that is not the start's");
+    assert!(!stepped_on_a_map(&at("harbour", 8), &at("center", 14)), "set down there by the warp");
+    assert!(!stepped_on_a_map(&at("center", 9), &at("center", 9)));
 }
 
 /// The player is set beside the person a talk's recipe names, facing him, where the map's entry left him.
