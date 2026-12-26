@@ -5803,3 +5803,12 @@ def test_no_fir_grows_out_of_a_harbour_hall_s_deck():
     beach = dict(zone='beach', kind='route', cells=['#####', '~~~~~'], walls=['     ', '     '], hall_deck=[[x, 0, 0] for x in (1, 2, 3)])
     out = make_zone.dressed(beach, dict(floor={'grass': 'g.glb'}, wall='fir.glb'))
     assert sorted(int(p['at'][0]) for p in out if p['model'] == 'fir.glb') == [0, 4], out
+
+
+def test_a_folder_with_no_clips_says_the_heals_screen_slides_nothing(tmp_path, capsys):
+    # A copy of Let's Go without bin/field/model/anm: the world is made, and the loss is said.
+    assert make_zone.screen_tracks(str(tmp_path)) is None
+    assert 'bin/field/model/anm' in capsys.readouterr().out
+    (tmp_path / 'bin' / 'field' / 'model' / 'anm').mkdir(parents=True)
+    assert make_zone.screen_tracks(str(tmp_path)) is None
+    assert capsys.readouterr().out == ''
