@@ -822,6 +822,23 @@ pub fn appearing(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<(String,
 }
 
 #[cfg(test)]
+mod statue_tests {
+    use super::*;
+
+    #[test]
+    fn the_statue_is_the_mansion_s_own_piece_as_tall_as_its_cell_says() {
+        let dir = crate::TestPath::new(format!("zone-statue-{}", crate::test_run_id()));
+        for part in ["zones", "models"] {
+            std::fs::create_dir_all(dir.join(part)).unwrap();
+        }
+        assert_eq!(statue(&dir), None, "no made world");
+        std::fs::write(dir.join("zones").join("t009r0201.json"), r#"{"spots":[{"model":"door.gfbmdl","cell":[1,1],"at":[1.0,0.0,1.5]},{"model":"t009r02_statue01.gfbmdl","cell":[7,6],"at":[7.0,0.0,6.5]}]}"#).unwrap();
+        std::fs::write(dir.join("models").join("t009r0201.json"), r#"{"pieces":[{"model":"pieces/door.glb","at":[1.0,0.0,1.5]},{"model":"pieces/statue.glb","at":[7.0,0.0,6.5]}],"solid":[[1,1,200],[7,6,182]]}"#).unwrap();
+        assert_eq!(statue(&dir), Some(("pieces/statue.glb".to_string(), 1.82)));
+    }
+}
+
+#[cfg(test)]
 mod appearing_tests {
     use super::*;
 
@@ -1141,6 +1158,17 @@ pub fn machines(folder: &Path, zone: &str, offset: Cell) -> Vec<[f32; 3]> {
     let spots = kept_json(&folder.join("zones").join(format!("{zone}.json"))).ok().and_then(|j| j["spots"].as_array().cloned()).unwrap_or_default();
     spots.iter().filter(|s| s["model"] == "pc_machine.gfbmdl").filter_map(|s| serde_json::from_value::<[f32; 3]>(s["at"].clone()).ok())
         .map(|at| placed([at[0] + offset.0 as f32, at[1], at[2] + offset.1 as f32])).collect()
+}
+
+/// Let's Go's Pokemon Mansion statue, the one a secret switch is read on: its piece's file in the made world and how tall it stands,
+/// by the Mansion's own zone (its spot names the model, its piece stands there, its `solid` says the height). None with no made world.
+pub fn statue(folder: &Path) -> Option<(String, f32)> {
+    let zone = kept_json(&folder.join("zones").join("t009r0201.json")).ok()?;
+    let spot = zone["spots"].as_array()?.iter().find(|s| s["model"] == "t009r02_statue01.gfbmdl")?;
+    let list = kept_json(&folder.join("models").join("t009r0201.json")).ok()?;
+    let file = list["pieces"].as_array()?.iter().find(|p| p["at"] == spot["at"])?["model"].as_str()?.to_string();
+    let high = list["solid"].as_array()?.iter().find(|s| s[0] == spot["cell"][0] && s[1] == spot["cell"][1])?[2].as_f64()? as f32 / 100.;
+    (high > 0.).then_some((file, high))
 }
 
 /// What a healing machine's piece says of the heal (FORM.md `heal`), in the game's places: where the piece stands, the balls' places on the

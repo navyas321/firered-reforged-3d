@@ -142,6 +142,15 @@ def test_a_cave_s_mouth_wears_the_ground_that_leads_into_it():
     assert plain['floor_kinds'][plain['floor'][0][1]] == 'grass', 'on lawn it stays lawn'
 
 
+def test_a_sand_edge_tile_takes_sand_and_never_a_third_ground():
+    """Treasure Beach: FireRed's edges between sand and lawn were laid as path, hard brown squares in the grass (BUG-5e1a7bc6)."""
+    was = dict(zone(['...']), floor_kinds={'p': 'path'}, floor=['ppp'])
+    got = added_cells.table(place(['...'], {}, metatiles={(0, 0): 0x1E5, (1, 0): 0x1E6, (2, 0): 0x1E7}), was)
+    assert [got['floor_kinds'][c] for c in got['floor'][0]] == ['sand'] * 3
+    road = added_cells.table(place(['...'], {}, metatiles={(0, 0): 0xDC}), was)
+    assert road['floor_kinds'][road['floor'][0][0]] == 'path', 'a path stays one'
+
+
 def test_two_joined_places_meet_level_where_one_walks_across():
     """Cape Brink stood at 0.31 and Two Island's sand at 1.81 across their seam: one walked up a wall that hid him."""
     a = {'cells': ['~~~', '#.#'], 'heights': [[0, 0, 0], [31, 31, 31]], 'joins': [{'to': 'b', 'side': 'south', 'offset': [0, 2]}],
@@ -173,3 +182,17 @@ def test_a_pond_walked_through_is_a_hollow_with_its_water_under_the_lawn():
     assert got['spots'][0]['at'][1] == -added_cells.BATH / 100
     assert 'bath' not in got, 'its water lies over the sunk floor, under the lawn, not at the rim'
 
+
+
+def test_a_walk_nothing_comes_to_at_the_edge_takes_the_height_of_the_rock_it_lies_in():
+    """Mt. Ember's way up to MOLTRES: four cells FireRed draws walked at the top edge, joined to nothing, lay at 0 and pulled the rock about
+    them down: the way out stood as an upright slab before open sky."""
+    rows = ['##.##', '#####', '#...#', '#.###', '#...#']
+    fm = place(['XX XX', 'XXXXX', 'X   X', 'X XXX', 'X   X'], {(1, 3): STAIRS})
+    fm['warps'] = [{'at': [1, 4], 'map': 'below'}]
+    got = added_cells.table(fm, zone(rows, 'cave'))
+    upper = got['heights'][2][2]
+    assert upper > got['heights'][4][2] and got['heights'][0] == [upper] * 5 and got['heights'][1] == [upper] * 5
+    # on a side another map joins, the walk goes on there: it keeps its own height
+    fm['connections'] = [{'direction': 'north', 'map': 'beyond'}]
+    assert added_cells.table(fm, zone(rows, 'cave'))['heights'][0][2] == 0

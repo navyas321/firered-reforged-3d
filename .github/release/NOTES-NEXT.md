@@ -28,12 +28,15 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: The dock's truck and the Day Care man stay where they belong
+### What's new in <version>: The Pokémon Mansion works like Let's Go's, and nobody walks past the Elite Four
 
-Scenes and people that stood in the wrong place are put right. The list below is everything that changed.
+The Mansion has Let's Go's own puzzle, the League can't be walked through, and people who stood in the wrong place are put right. The list below is everything that changed.
 
 **Game**
 
+- The Pokémon Mansion has Let's Go's shutters and statues: each floor's statues open and shut that floor's own shutters. FireRed's trainers and items are all still there.
+- At the League, the way on opens only once you have beaten the Elite Four member in the room.
+- SUNNY DAY's light stays over the battle while the sun lasts.
 - The Day Care man comes back to his own spot after you hand him a Pokémon.
 - The truck you push at Vermilion's dock stays in sight, and what lay under it shows at once.
 - On Route 20 the swimmers and trainers stand on the side of the rocks where you can reach them.
