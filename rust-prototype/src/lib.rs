@@ -802,6 +802,7 @@ impl World {
                 if n.graphics.starts_with("OBJ_EVENT_GFX_VAR_") {
                     n.name.clear();
                 }
+                n.name = speaker_tag(&n.name, &n.script);
                 n.graphics = people_models::table().on_map(&m.id, &n.graphics);
             }
         }
@@ -6018,9 +6019,41 @@ mod door_moving_tests {
     }
 }
 
+/// People FireRed names in their lines and draws with a picture many share: their script carries the name.
+const NAMED_BY_SCRIPT: [&str; 2] = ["Selphy", "Lostelle"];
+
+/// The name on a speaker's box. The import names a person after his picture file, with its number or letter (WOMAN 2, OLD MAN 1,
+/// WORKER M, TUBER M WATER): those are dropped; TEAM ROCKET's are its grunts; one his script names wears that name.
+fn speaker_tag(name: &str, script: &str) -> String {
+    if let Some(own) = NAMED_BY_SCRIPT.iter().find(|own| script.ends_with(&format!("_{own}"))) {
+        return (*own).to_owned();
+    }
+    if matches!(name, "Rocket M" | "Rocket F") {
+        return "Rocket Grunt".to_owned();
+    }
+    let files_own = |w: &str| w.len() == 1 || w.chars().all(|c| c.is_ascii_digit()) || w == "Land" || w == "Water";
+    name.split(' ').filter(|w| !files_own(w)).collect::<Vec<_>>().join(" ")
+}
+
 #[cfg(test)]
 mod speaker_tag_tests {
     use super::*;
+
+    /// BUG-5e1a7b93: the box read the picture file's name (WOMAN 2 over SELPHY's first words).
+    #[test]
+    fn no_speaker_s_tag_ends_in_a_number_or_a_lone_letter() {
+        let world = World::load(&game_data("world.json")).unwrap();
+        for n in world.maps.iter().flat_map(|m| &m.npcs) {
+            let last = n.name.rsplit(' ').next().unwrap_or("");
+            assert!(n.name.is_empty() || (last.len() > 1 && !last.chars().any(|c| c.is_ascii_digit())), "{} {}: {:?}", n.script, n.graphics, n.name);
+        }
+        assert_eq!(speaker_tag("Woman 2", "FiveIsland_ResortGorgeous_House_EventScript_Selphy"), "Selphy");
+        assert_eq!(speaker_tag("Woman 2", "Route1_EventScript_Woman"), "Woman");
+        assert_eq!(speaker_tag("Old Man 1", "x"), "Old Man");
+        assert_eq!(speaker_tag("Rocket F", "x"), "Rocket Grunt");
+        assert_eq!(speaker_tag("Tuber M Water", "x"), "Tuber");
+        assert_eq!(speaker_tag("Black Belt", "x"), "Black Belt");
+    }
 
     /// A person drawn by a variable (FireRed's `OBJ_EVENT_GFX_VAR_0` and on) has no name of his own: the speaker's tag over the old
     /// man's lines in Viridian read the variable's name.
