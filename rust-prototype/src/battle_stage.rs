@@ -2431,7 +2431,7 @@ pub(super) fn camera(
                         let eye = Vec3::from(p.eye);
                         Sighted { eye: frame.from_stage(eye), look: frame.from_stage(eye + Vec3::from(p.forward)), lens: p.fov.to_degrees() }
                     }).collect();
-                    if !o.sight.shot_with(&frames, &[], &ball_points(spot).map(|p| frame.from_stage(p)), &[], o.floor) {
+                    if !o.sight.shot_with(&frames, &[], &ball_points(spot).map(|p| frame.from_stage(p)), &[], &[], o.floor) {
                         return None;
                     }
                 }
@@ -2959,7 +2959,11 @@ pub(super) fn sync(
             .map(|m| zone_solid.as_ref().map_or_else(Default::default, |z| tall_cells(m, &z.beside)));
         let mut sight = None;
         state.world = world_frame(&p, &s, &scenery, &screen, &field, zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path()), &catalog, &mut sight);
-        state.outdoor = sight.zip(state.world).map(|((sight, cleared, tall, watching), frame)| Outdoor { tall, watching, eases: HashMap::new(), sight, floor: frame.origin.y, seen: HashMap::new(), cleared });
+        state.outdoor = sight.zip(state.world).map(|((sight, cleared, tall, watching), frame)| {
+            let real = Layout { double: screen.battle.double, pair: screen.second_person(), frame };
+            let watching = with_foes(watching, real, screen.trainer_graphics.is_some());
+            Outdoor { tall, watching, eases: HashMap::new(), sight, floor: frame.origin.y, seen: HashMap::new(), cleared }
+        });
         let surface = state.world.and(sea_level());
         if let Some(sea) = sea.as_mut() {
             let map = s.world.maps.iter().find(|m| m.id == s.game.map);
@@ -3040,7 +3044,7 @@ fn outdoor_arc(o: &Outdoor, screen: &battle_screen::Screen, frame: Frame) -> f32
         .chain(screen.trainer_graphics.is_some().then(|| (local.person(1), real.person(1), FOE_PERSON_HEIGHT)))
         .collect();
     let shown: Vec<Stand> = places.iter().map(|&(_, feet, height)| Stand { feet, height, radius: half_width(height) }).collect();
-    let bodies: Vec<Stand> = shown.iter().copied().chain(o.watching.iter().map(|&feet| onlooker(feet))).collect();
+    let bodies: Vec<Stand> = shown.iter().copied().chain(bystanders(&o.watching, &shown)).collect();
     let subjects: Vec<(Vec3, f32)> = places.iter().map(|&(at, _, height)| (at, height)).collect();
     let cards = local.double.then(|| card_columns_for(window_size().0, window_size().1));
     let range = arc_range(local);
@@ -3286,6 +3290,19 @@ fn onlooker(feet: Vec3) -> Stand {
     Stand { feet, height: trainer_height(None), radius: PERSON_RADIUS }
 }
 
+/// Those who stand by a battle out of doors, for its views: the map's people (`watching`) and the foe's trainer, both of a pair.
+fn with_foes(mut watching: Vec<Vec3>, real: Layout, trainer: bool) -> Vec<Vec3> {
+    if trainer {
+        watching.extend((1..=if real.pair { 2 } else { 1 }).map(|i| real.person(i)));
+    }
+    watching
+}
+
+/// The bodies of those who stand by, without whom the view holds (`shown`): nobody is counted against himself.
+fn bystanders<'a>(watching: &'a [Vec3], shown: &'a [Stand]) -> impl Iterator<Item = Stand> + 'a {
+    watching.iter().filter(|&&feet| shown.iter().all(|one| one.feet.distance(feet) > 0.5)).map(|&feet| onlooker(feet))
+}
+
 /// The tallest each side may put out: every Pokemon of its party and those out now, by the drawn height `height` gives its
 /// model (0.7 m without one). The player's side first.
 fn tallest(battle: &firered_native_prototype::battle::Battle, height: impl Fn(&str) -> Option<f32>) -> [f32; 2] {
@@ -3336,7 +3353,7 @@ impl Outdoor {
         let stand = |(feet, height): &(Vec3, f32)| Stand { feet: *feet, height: *height, radius: half_width(*height) };
         let shown: Vec<Stand> = shown.iter().map(stand).collect();
         // (the map's people who stand by are looked past as well)
-        let bodies: Vec<Stand> = shown.iter().copied().chain(bodies.iter().map(stand)).chain(self.watching.iter().map(|&feet| onlooker(feet))).collect();
+        let bodies: Vec<Stand> = shown.iter().copied().chain(bodies.iter().map(stand)).chain(bystanders(&self.watching, &shown)).collect();
         let points: Vec<Vec3> = points.iter().map(|p| frame.from_stage(*p)).collect();
         let at: Vec<Vec3> = shown.iter().map(|s| s.feet).chain(points.iter().copied()).collect();
         let middle = at.iter().sum::<Vec3>() / at.len().max(1) as f32;
@@ -3362,7 +3379,7 @@ impl Outdoor {
             Some(known) => *known,
             None => {
                 let shown: Vec<Stand> = shown.iter().map(|(feet, height)| Stand { feet: *feet, height: *height, radius: half_width(*height) }).collect();
-                let bodies: Vec<Stand> = shown.iter().copied().chain(self.watching.iter().map(|&feet| onlooker(feet))).collect();
+                let bodies: Vec<Stand> = shown.iter().copied().chain(bystanders(&self.watching, &shown)).collect();
                 let frames: Vec<Sighted> = (0..=8).map(|i| blend(i as f32 / 8.)).map(|(eye, look)| Sighted { eye: frame.from_stage(eye), look: frame.from_stage(look), lens: FOV_Y_DEGREES }).collect();
                 let passes = self.sight.shot(&frames, &shown, &bodies, self.floor);
                 self.eases.insert(key, passes);
@@ -3389,13 +3406,14 @@ impl Outdoor {
         }).collect();
         // (the clip's trainer is of its cast for the frames given: the thrower until the ball opens)
         let trainer = with.map(|(b, until)| (Stand { feet: frame.from_stage(STAGE + Vec3::from(b.at)), height: b.height, radius: PERSON_RADIUS }, until.min(frames.len())));
-        let bodies: Vec<Stand> = shown.iter().copied().chain(trainer.map(|t| t.0)).chain(self.watching.iter().map(|&feet| onlooker(feet))).collect();
+        let cast: Vec<Stand> = shown.iter().copied().chain(trainer.map(|t| t.0)).collect();
+        let bodies: Vec<Stand> = cast.iter().copied().chain(bystanders(&self.watching, &cast)).collect();
         // (a refused clip is first turned about those it keeps, smallest turn first; only then does the next clip take its place)
         let at: Vec<Vec3> = shown.iter().map(|s| s.feet).chain(points.iter().copied()).collect();
         let middle = at.iter().sum::<Vec3>() / at.len().max(1) as f32;
         let passes = |degrees: f32| {
             let turned = super::battle_sight::turned(&frames, middle, degrees);
-            self.sight.shot_with(&turned, &shown, points, &bodies, self.floor) && trainer.is_none_or(|(one, until)| self.sight.shot_with(&turned[..until], &[one], &[], &bodies, self.floor))
+            self.sight.shot_with(&turned, &shown, points, trainer.map(|t| t.0).as_slice(), &bodies, self.floor) && trainer.is_none_or(|(one, until)| self.sight.shot_with(&turned[..until], &[one], &[], &shown, &bodies, self.floor))
         };
         let Some(degrees) = super::battle_sight::turns().find(|d| passes(*d)) else { return (played, false) };
         if degrees != 0. {
@@ -5251,6 +5269,21 @@ mod tests {
         let (eye, look) = big_cut(None, Frame::STAGE, asked, (0.5, 0.2, 0.1), 2., one, STAGE, home);
         assert!((eye - (asked.1 + (asked.0 - asked.1) * 1.5 + Vec3::Y * 0.4)).length() < 1e-5, "{eye}");
         assert!((look - (asked.1 + Vec3::Y * 0.2)).length() < 1e-5, "{look}");
+    }
+
+    /// The foe's trainer stands by every view out of doors, the second one of a pair too: his hat is a body near the lens as anyone's
+    /// is. He is not counted against a view that holds him.
+    #[test]
+    fn the_foe_s_trainer_stands_by_every_view_but_one_that_holds_him() {
+        use super::{bystanders, with_foes, Frame, Layout, Stand};
+        let real = Layout { double: true, pair: true, frame: Frame::STAGE };
+        assert_eq!(with_foes(Vec::new(), real, false), Vec::<Vec3>::new(), "a wild battle");
+        assert_eq!(with_foes(vec![Vec3::ZERO], real, true), [Vec3::ZERO, real.person(1), real.person(2)]);
+        let alone = Layout { double: false, pair: false, frame: Frame::STAGE };
+        let watching = with_foes(Vec::new(), alone, true);
+        let held = Stand { feet: alone.person(1), height: 1.7, radius: 0.35 };
+        assert_eq!(bystanders(&watching, &[]).count(), 1);
+        assert_eq!(bystanders(&watching, &[held]).count(), 0);
     }
 
     /// An ease between two good views plays only if its steps pass; with a fir in its way the camera cuts instead.
