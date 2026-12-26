@@ -1,0 +1,7 @@
+{
+  "id": "moves-alpha-colour",
+  "areas": ["moves"],
+  "changes": "A part whose colour Brilliant Diamond takes from its own alpha is read so",
+  "gains": "Destiny Bond plays as Brilliant Diamond draws it",
+  "at": "2.2.2"
+}

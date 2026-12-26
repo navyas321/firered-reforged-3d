@@ -444,6 +444,10 @@ def primitive(e, floats, unread):
     if one and not plus and own:
         e.pop('tint', None)
         e.pop('tint_low', None)
+    elif floats.get('_ColorPrimitiveChannel', 0) == 3 and not plus and own:     # ALPHA: the particle's alpha stands for its colour
+        for low in ('', '_low'):
+            if 'tint_alpha' + low in e:
+                e['tint' + low] = [[k[0], k[1], k[1], k[1]] for k in e['tint_alpha' + low]]
     elif added:                         # the particle's colour is white: one more on each colour, before the colour's gain
         for key in ('colour', 'colour_low', 'colour_2', 'colour_2_low'):
             if key in e:
