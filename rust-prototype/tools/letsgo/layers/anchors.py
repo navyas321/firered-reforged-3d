@@ -321,6 +321,8 @@ def along(events_, cells, spot_of, here, there):
     order (nobody stands on a new cell), each with its spot. `here`, `there`: the steps from the entrance to each walked cell, FireRed's and the
     zone's."""
     stood = [e for e in events_ if e["kind"] == "trainer" and e["id"] in cells]
+    # those on Let's Go's spots whom in_line has in order: the walk's order does not undo it (Route 19, two more swimmers beside them)
+    ordered = [r for r in runs([e for e in stood if e["id"] in spot_of]) if not disordered(r, cells)]
     for run in runs(stood):
         if not disordered(run, cells):
             continue
@@ -331,6 +333,9 @@ def along(events_, cells, spot_of, here, there):
         order = sorted(run, key=lambda e: (theirs[e["id"]], e["at"][1], e["at"][0]))
         places = sorted(((ours[e["id"]], cells[e["id"]][1], cells[e["id"]][0], e["id"]) for e in run))
         dealt = [(cells[i], spot_of.get(i)) for *_, i in places]
+        new = dict(cells, **{e["id"]: cell for e, (cell, _) in zip(order, dealt)})
+        if any(disordered(r, new) for r in ordered):
+            continue
         for e, (cell, spot) in zip(order, dealt):
             cells[e["id"]] = cell
             if spot:
