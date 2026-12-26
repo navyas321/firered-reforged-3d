@@ -9,6 +9,7 @@ SHEET, BAND = 'FieldWaterShader01', 'FieldWaterShader02'
 # Let's Go's sheet: vertex alpha 229, 127 at its rim; one picture is 6 cells. Its band: three rows 0.20 wide, the first two lying 0.02 over the
 # sheet, the third up the bank by no more than 0.19; 0.7 of a picture a cell along the shore; alpha 153.
 ALPHA, RIM_ALPHA, BAND_ALPHA = 229, 127, 153
+POND = 6      # cells: a body of water no larger keeps its full colour up to the bank
 PICTURE_CELLS = 6.0
 BAND_ROWS = ((0.20, 0.15), (0.03, 0.54), (0.0, 0.85))      # (how far into the water, the picture's v)
 BAND_LIFT, BAND_UP, BAND_U = 0.02, 0.19, 0.7
@@ -100,6 +101,10 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5):
     height = lambda x, z: heights[z][x] / 100 if heights else 0.0
     sheet, band, lies = [], [], lies or levels(zone)
     falls = {c: v for c, v in falls_of(zone).items() if c in cells}
+    import made_ground      # (here: it imports this file)
+    # a pond of a few cells is all rim: faded there it was a pane with the grass showing through (BUG-5e1a7bba)
+    wet = set(cells) | {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == '~'}
+    pond = {c for patch in made_ground.components(wet) if len(patch) <= POND for c in patch}
 
     def slope(x, z):      # the water's height at the north and south edge of a fall's cell, from the head's to the foot's
         z0 = z1 = z
@@ -127,7 +132,7 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5):
         def corner(cx, cz):
             rim = any(land(cx + i, cz + j) for i in (-1, 0) for j in (-1, 0))
             px, pz = round(cx + out_x(cx), 4), round(cz + out_z(cz), 4)
-            return ((px, falling[cz - z] if falling else level, pz), ((ox + px) / PICTURE_CELLS, -(oz + pz) / PICTURE_CELLS), RIM_ALPHA if rim and not falling else ALPHA)      # a fall has no band over its rim
+            return ((px, falling[cz - z] if falling else level, pz), ((ox + px) / PICTURE_CELLS, -(oz + pz) / PICTURE_CELLS), RIM_ALPHA if rim and not falling and (x, z) not in pond else ALPHA)      # a fall has no band over its rim
         a, b, c, d = corner(x, z), corner(x, z + 1), corner(x + 1, z + 1), corner(x + 1, z)
         sheet += [a, b, c, a, c, d]
         for dx, dz in shores:
