@@ -143,6 +143,12 @@ const FALLBACK_HEIGHT: f32 = 1.6;
 /// How far a person's body reaches from their feet, sideways.
 pub(super) const PERSON_RADIUS: f32 = 0.35;
 
+/// The height kept for a trainer (`Heads`): his head bone's, or higher where hair or a hat stands more than HEAD_TOP over it
+/// (`tops`, his drawn meshes' highest points), so that `trainer_height` reaches his very top (BUG-5e1a7b95).
+pub(super) fn tall_of(head: f32, tops: impl Iterator<Item = f32>) -> f32 {
+    tops.fold(head, |held, top| held.max(top - HEAD_TOP))
+}
+
 /// The trainer's height for its shots: its own head bone, else a grown person's.
 fn trainer_height(head: Option<f32>) -> f32 {
     head.map_or(FALLBACK_HEIGHT, |y| (y + HEAD_TOP).clamp(0.5, 4.))
@@ -216,6 +222,8 @@ pub(super) struct StageState {
     /// What each drawn model has taken past its feet of late (sideways, up), battlers first, then people: eased down slowly, so a
     /// clip's swing does not move the camera to and fro.
     drawn_hold: Vec<(f32, f32)>,
+    /// The place the camera chose in place of a view a body spoils.
+    kept: Held,
 }
 
 /// One look's camera path: key 0 and key 1 as (eye, look) in the stage's frame, fitted once when the look began (BC-16).
@@ -1430,11 +1438,29 @@ impl Drawn {
 /// No battle view has its eye within a hand of a drawn body: the view itself when its eye is free, else the nearest free one that
 /// shows `keep` whole, turned about the point looked at, raised, drawn back; with no such place, straight up over what holds it.
 pub(super) fn kept_out(eye: Vec3, look: Vec3, drawn: &[Drawn], keep: &[(Vec3, f32)], cards: Option<&CardColumns>) -> (Vec3, Vec3) {
-    let free = |e: Vec3| drawn.iter().all(|d| !d.spoils(e, keep));
-    if free(eye) {
+    if drawn.iter().all(|d| !d.spoils(eye, keep)) {
         return (eye, look);
     }
-    let mut tries: Vec<(f32, f32, f32)> = Vec::new();
+    search(eye, look, drawn, keep, cards).map_or_else(|| over(eye, look, drawn), |(_, view)| view)
+}
+
+/// A free place near a spoiled view: turned about the point looked at (degrees), raised, drawn back (times).
+type Turned = (f32, f32, f32);
+
+/// The view from the place `t`, where its eye is free and it shows `keep` whole.
+fn placed((degrees, rise, back): Turned, eye: Vec3, look: Vec3, drawn: &[Drawn], keep: &[(Vec3, f32)], cards: Option<&CardColumns>) -> Option<(Vec3, Vec3)> {
+    let free = |e: Vec3| drawn.iter().all(|d| !d.spoils(e, keep));
+    let from = look + Quat::from_rotation_y(degrees.to_radians()) * (eye - look) * back + Vec3::Y * rise;
+    if !free(from) {
+        return None;
+    }
+    let (e, l) = main_view(from, look, keep, cards);
+    (e.is_finite() && l.is_finite() && free(e) && fits(e, l, keep, cards)).then_some((e, l))
+}
+
+/// The nearest such place.
+fn search(eye: Vec3, look: Vec3, drawn: &[Drawn], keep: &[(Vec3, f32)], cards: Option<&CardColumns>) -> Option<(Turned, (Vec3, Vec3))> {
+    let mut tries: Vec<Turned> = Vec::new();
     for turn in 0..=18 {
         for side in [1_f32, -1.] {
             for rise in 0..=4 {
@@ -1444,42 +1470,98 @@ pub(super) fn kept_out(eye: Vec3, look: Vec3, drawn: &[Drawn], keep: &[(Vec3, f3
             }
         }
     }
-    let cost = |t: &(f32, f32, f32)| t.0.abs() / 10. + t.1 / 0.4 + (t.2 - 1.) * 4.;
+    let cost = |t: &Turned| t.0.abs() / 10. + t.1 / 0.4 + (t.2 - 1.) * 4.;
     tries.sort_by(|a, b| cost(a).total_cmp(&cost(b)));
-    for (degrees, rise, back) in tries {
-        let from = look + Quat::from_rotation_y(degrees.to_radians()) * (eye - look) * back + Vec3::Y * rise;
-        if !free(from) {
-            continue;
-        }
-        let (e, l) = main_view(from, look, keep, cards);
-        if e.is_finite() && l.is_finite() && free(e) && fits(e, l, keep, cards) {
-            return (e, l);
-        }
-    }
-    let over = drawn
+    tries.into_iter().find_map(|t| placed(t, eye, look, drawn, keep, cards).map(|view| (t, view)))
+}
+
+/// With no free place: straight up over what holds the eye.
+fn over(eye: Vec3, look: Vec3, drawn: &[Drawn]) -> (Vec3, Vec3) {
+    let up = drawn
         .iter()
         .filter(|d| Vec2::new(eye.x - d.feet.x, eye.z - d.feet.z).length() < d.reach + HAND)
         .fold(eye.y, |y, d| y.max(d.feet.y + d.top + HAND + 0.05));
-    (Vec3::new(eye.x, over, eye.z), look)
+    (Vec3::new(eye.x, up, eye.z), look)
+}
+
+/// How long the view asked for must have been free before the camera leaves the place it chose, in seconds.
+const BACK_AFTER: f32 = 1.;
+/// The view asked for has cut to another when its eye moves farther than this between two frames, in metres.
+const CUT: f32 = 0.5;
+
+/// The place the camera chose instead of a spoiled view, and for how long that view has been free again.
+#[derive(Default)]
+pub(super) struct Held {
+    place: Option<Turned>,
+    clear: f32,
+    asked: Option<Vec3>,
+}
+
+/// `kept_out` from frame to frame: the place once chosen is kept while it stays free, so that a body at the edge of the view does
+/// not throw the camera to and fro a picture at a time. It is left when it is free no more, when the view asked for has been free
+/// for `BACK_AFTER`, or when that view cuts to another.
+pub(super) fn kept_held(held: &mut Held, dt: f32, eye: Vec3, look: Vec3, drawn: &[Drawn], keep: &[(Vec3, f32)], cards: Option<&CardColumns>) -> (Vec3, Vec3) {
+    if held.asked.is_some_and(|was| was.distance(eye) > CUT) {
+        held.place = None;
+    }
+    held.asked = Some(eye);
+    let free = drawn.iter().all(|d| !d.spoils(eye, keep));
+    held.clear = if free { held.clear + dt } else { 0. };
+    if free && held.clear >= BACK_AFTER {
+        held.place = None;
+    }
+    if let Some(view) = held.place.and_then(|t| placed(t, eye, look, drawn, keep, cards)) {
+        return view;
+    }
+    held.place = None;
+    if free {
+        return (eye, look);
+    }
+    match search(eye, look, drawn, keep, cards) {
+        Some((t, view)) => {
+            held.place = Some(t);
+            view
+        }
+        None => over(eye, look, drawn),
+    }
 }
 
 /// `kept_out` for a view as it stands: what it shows whole now is what the moved one must show, else the subject nearest the point
 /// looked at.
-fn kept_of(eye: Vec3, look: Vec3, drawn: &[Drawn], subjects: &[(Vec3, f32)], cards: Option<&CardColumns>) -> (Vec3, Vec3) {
+fn to_keep(eye: Vec3, look: Vec3, subjects: &[(Vec3, f32)]) -> Vec<(Vec3, f32)> {
     let mut keep: Vec<(Vec3, f32)> = subjects.iter().copied().filter(|s| fits(eye, look, &[*s], None)).collect();
     if keep.is_empty() {
         let off = |s: &(Vec3, f32)| (s.0 + Vec3::Y * 0.5 * s.1 - look).length_squared();
         keep.extend(subjects.iter().copied().min_by(|a, b| off(a).total_cmp(&off(b))));
     }
-    kept_out(eye, look, drawn, &keep, cards)      // the view itself where nobody spoils it
+    keep
 }
 
-/// How far a model's surface is taken to lie past its outermost bone.
+fn kept_of(eye: Vec3, look: Vec3, drawn: &[Drawn], subjects: &[(Vec3, f32)], cards: Option<&CardColumns>) -> (Vec3, Vec3) {
+    kept_out(eye, look, drawn, &to_keep(eye, look, subjects), cards) // the view itself where nobody spoils it
+}
+
+/// How far a surface is taken to lie past its outermost bone where the model carries no measure of its own.
 const SKIN: f32 = 0.25;
 
-/// What each model drawn now takes past its feet, by its bones as its clip has posed them: the farthest sideways and the highest.
-/// A Pokemon or person belongs to the place it stands nearest; whatever else wears bones (scenery) is not asked.
-fn posed(feet: &[Vec3], frame: Frame, models: &DrawnModels) -> Vec<(f32, f32)> {
+/// What one posed body takes past `at`: the farthest sideways and the highest. `measured` is the model's own radius and height (the
+/// import's turning envelope): what of them lies past its bones is carried with the bones wherever its clip takes them, so a round
+/// body that leaps or lunges is as large there as at home.
+fn body_of(bones: &[Vec3], at: Vec3, measured: Option<(f32, f32)>) -> (f32, f32) {
+    if bones.is_empty() {
+        return (0., 0.);
+    }
+    let flat = |a: Vec3, b: Vec3| Vec2::new(a.x - b.x, a.z - b.z).length();
+    let centre = bones.iter().copied().sum::<Vec3>() / bones.len() as f32;
+    let spread = bones.iter().map(|b| flat(*b, centre)).fold(0., f32::max);
+    let (low, high) = bones.iter().fold((f32::MAX, f32::MIN), |(l, h), b| (l.min(b.y), h.max(b.y)));
+    let (side, above) = measured.map_or((SKIN, SKIN), |(radius, height)| ((radius - spread).max(0.), (height - (high - low)).max(0.)));
+    (bones.iter().map(|b| flat(*b, at)).fold(0., f32::max) + side, high - at.y + above)
+}
+
+/// What each model drawn now takes past its feet, by its bones as its clip has posed them (`body_of`, with `measured` for each
+/// place). A Pokemon or person belongs to the place it stands nearest; whatever else wears bones (scenery) is not asked.
+fn posed(feet: &[Vec3], measured: &[Option<(f32, f32)>], frame: Frame, models: &DrawnModels) -> Vec<(f32, f32)> {
     let (characters, children, skins, joints) = models;
     let flat = |a: Vec3, b: Vec3| Vec2::new(a.x - b.x, a.z - b.z).length();
     let mut out = vec![(0_f32, 0_f32); feet.len()];
@@ -1492,11 +1574,10 @@ fn posed(feet: &[Vec3], frame: Frame, models: &DrawnModels) -> Vec<(f32, f32)> {
         if flat(root, at) > 3. {
             continue;
         }
-        for skin in children.iter_descendants(entity).filter_map(|child| skins.get(child).ok()) {
-            for bone in skin.joints.iter().filter_map(|&j| joints.get(j).ok()).map(|g| frame.to_stage(g.translation())) {
-                out[i] = (out[i].0.max(flat(bone, at) + SKIN), out[i].1.max(bone.y - at.y + SKIN));
-            }
-        }
+        let bones: Vec<Vec3> = children.iter_descendants(entity).filter_map(|child| skins.get(child).ok())
+            .flat_map(|skin| skin.joints.iter().filter_map(|&j| joints.get(j).ok()).map(|g| frame.to_stage(g.translation()))).collect();
+        let (reach, top) = body_of(&bones, at, measured.get(i).copied().flatten());
+        out[i] = (out[i].0.max(reach), out[i].1.max(top));
     }
     out
 }
@@ -1626,6 +1707,8 @@ const VERSUS_FOV_DEGREES: f32 = 9.9;
 const VERSUS_PLAYER_AT: f32 = 0.2;
 pub(super) const VERSUS_FEET_AT: f32 = 0.62;
 const VERSUS_FOE_AT: f32 = 0.74;
+/// The most of the picture's height a single foe stands: his feet at VERSUS_FEET_AT, his top 0.05 under the top edge.
+const VERSUS_TALLEST: f32 = 0.57;
 /// How far behind the player's trainer the versus camera stands, in metres.
 const VERSUS_BEHIND: f32 = 3.6;
 /// A double's: farther back, so the cap and back of RED (whose place is off to the side) are not the picture, and the eye is well clear of him.
@@ -1670,7 +1753,7 @@ pub(super) fn trainer_shot(view: super::battle_director::View, heights: [f32; 3]
         }
         // Behind the player's trainer, his back and cap near at the left, the foe's trainer (the middle of two) across from him at the right.
         View::Versus => {
-            let fov = VERSUS_FOV_DEGREES.to_radians();
+            let mut fov = VERSUS_FOV_DEGREES.to_radians();
             let (th, tw) = ((fov / 2.).tan(), (fov / 2.).tan() * aspect);
             let me = layout.person(0);
             let foe = middle;
@@ -1686,6 +1769,12 @@ pub(super) fn trainer_shot(view: super::battle_director::View, heights: [f32; 3]
                 foe_at = 0.97 - half / (((ez - foe.z) * 2. * tw).max(1e-3));
             }
             let (dz1, dz2) = (ez - me.z, ez - foe.z);
+            // A tall foe (hair, a hat) takes a wider lens from the same spot, so that he is whole from his top to his shoes above
+            // the line box.
+            if !layout.pair {
+                fov = fov.max(2. * (tallest / (VERSUS_TALLEST * 2. * dz2)).atan());
+            }
+            let (th, tw) = ((fov / 2.).tan(), (fov / 2.).tan() * aspect);
             // The eye's sideways place and the view's sideways slope that put the two at their places across the picture:
             // a point `dz` ahead and `x` across lands at 0.5 + ((x - eye) / dz - slope) / (2 tw).
             let (a, b) = ((player_at - 0.5) * 2. * tw, (foe_at - 0.5) * 2. * tw);
@@ -1955,6 +2044,34 @@ pub(super) struct PathWho {
     pub lunge: f32,
 }
 
+/// How near a battle's camera sees, metres: no eye stands less than this over the floor, or the floor is cut out of the picture.
+pub(super) const BATTLE_NEAR: f32 = 0.05;
+
+/// How high the arena's lawn is drawn over its floor about the middle, where the cameras stand (the grass arena's tufts, measured
+/// once: the highest of them). Under it the grass covers the picture.
+pub(super) const LAWN_TOP: f32 = 0.17;
+
+/// The one floor of every arena view, the battle's own and a move's camera alike: the eye no lower than the drawn lawn's top plus
+/// what the camera sees near (`near`), so neither the grass nor the floor is cut through (the aim stays). On the field the ground is
+/// the place's own, held elsewhere.
+pub(super) fn over_lawn(eye: Vec3, near: f32, on_field: bool) -> Vec3 {
+    if on_field {
+        eye
+    } else {
+        eye.with_y(eye.y.max(STAGE.y + LAWN_TOP + near))
+    }
+}
+
+#[test]
+fn no_shot_s_eye_lies_under_the_arena_s_lawn() {
+    // The eye the camera log showed after a hit: two hundredths under the floor.
+    let low = STAGE + Vec3::new(-1.86, -0.021, 0.73);
+    let up = over_lawn(low, BATTLE_NEAR, false);
+    assert!(up.y >= STAGE.y + LAWN_TOP + BATTLE_NEAR && (up.x, up.z) == (low.x, low.z), "{up:?}");
+    let high = STAGE + Vec3::new(0., 1.2, 3.);
+    assert_eq!((over_lawn(high, BATTLE_NEAR, false), over_lawn(low, BATTLE_NEAR, true)), (high, low));
+}
+
 /// The two keys of a look's path, (eye, look) each, fitted once when the look begins (BC-10 to BC-16). Key 0 is the side view (`side_pose`) for
 /// Contact, Travel and Self and the arc pose `main` for the others; key 1 is the class's own place, passed through `main_view` with the
 /// battlers it must show whole (in a double also breaking none of the side view's conditions: `others` are the bodies in the way), else
@@ -1990,7 +2107,7 @@ pub(super) fn path_keys(class: battle_camera::Class, layout: Layout, heights: &[
         let (e, l) = main_view(eye, look, need, cards);
         (e.is_finite() && l.is_finite() && fits(e, l, need, cards) && clear(e)).then_some((e, l))
     };
-    match class {
+    let keys = match class {
         Class::Contact | Class::Travel | Class::SelfView => {
             let k0 = side_pose;
             let k1 = match class {
@@ -2027,6 +2144,24 @@ pub(super) fn path_keys(class: battle_camera::Class, layout: Layout, heights: &[
             });
             [main, found.unwrap_or(main)]
         }
+    };
+    if class == Class::SelfView {
+        return keys;
+    }
+    // At a blow the one struck is in the picture: a shot that would lose it is turned to hold it beside the one who strikes, else
+    // by itself, else the wide view stands.
+    let struck = [(layout.battler(tgt), heights[tgt])];
+    // (drawn back along a line that looks up, the eye would sink under the floor: such a shot is none)
+    let over = |k: &(Vec3, Vec3)| k.0.y > 0.3;
+    let holds = keys.map(|(e, l)| fits(e, l, &struck, cards));
+    // Where either key would lose the one struck, ONE view stands for the whole path: a blend between a swapped view and the other
+    // key is a turn of any size at the blow.
+    let swapped = |(e, l): (Vec3, Vec3)| fit(e, l, &pair(user, tgt)).filter(over).or_else(|| fit(e, l, &struck).filter(over)).unwrap_or(main);
+    match holds {
+        [true, true] => keys,
+        [false, true] => [keys[1]; 2],
+        [true, false] => [keys[0]; 2],
+        [false, false] => [swapped(keys[1]); 2],
     }
 }
 
@@ -2096,7 +2231,11 @@ pub(super) fn camera(
     // What the drawn Pokemon and people take this frame, for the eye: by the import's reach and by the bones as they are posed.
     let people_here = if layout.pair { 3 } else { 2 };
     let spots: Vec<Vec3> = (0..layout.count()).map(|b| frame.to_stage(real.battler(b))).chain((0..people_here).map(|i| frame.to_stage(real.person(i)))).collect();
-    let now = posed(&spots, frame, &models_drawn);
+    let measured: Vec<Option<(f32, f32)>> = (0..layout.count()).map(|b| {
+        let key = director.player.kind_on(b, director.directing(), &screen.battle);
+        catalog.turn_envelope(&key).map(|e| (e.0 / frame.scale, (e.2 - e.1) / frame.scale))
+    }).collect();
+    let now = posed(&spots, &measured, frame, &models_drawn);
     let ease = time.delta_secs().min(0.1) * 0.5;
     state.drawn_hold.resize(spots.len(), (0., 0.));
     for (held, now) in state.drawn_hold.iter_mut().zip(&now) {
@@ -2131,7 +2270,7 @@ pub(super) fn camera(
             (push > 0.).then(|| ((STAGE + MAIN_EYE).lerp(aim, 0.5 * push), aim, CATCH_FOV_DEGREES.to_radians()))
         });
         if let Some((eye, look, fov)) = shot {
-            *camera.0 = Transform::from_translation(world(eye)).looking_at(world(look), Vec3::Y);
+            *camera.0 = Transform::from_translation(world(over_lawn(eye, BATTLE_NEAR, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
             *camera.1 = Projection::Perspective(PerspectiveProjection { fov, near: 0.01, far: 600., ..default() });
             return;
         }
@@ -2180,7 +2319,7 @@ pub(super) fn camera(
                 fov = p.fov;
             }
             let (eye, aim) = kept_of(eye, aim, &drawn, &mons, kept_cards.as_ref());
-            *camera.0 = Transform::from_translation(world(eye)).looking_at(world(aim), Vec3::Y);
+            *camera.0 = Transform::from_translation(world(over_lawn(eye, BATTLE_NEAR, battle_strip::in_world()))).looking_at(world(aim), Vec3::Y);
             *camera.1 = Projection::Perspective(PerspectiveProjection { fov, near: 0.01, far: 600., ..default() });
             return;
         }
@@ -2208,8 +2347,8 @@ pub(super) fn camera(
             let home = (layout.eye(), layout.aim());
             (shot.eye, shot.look) = o.view(frame, (shot.eye, shot.look), shot.fov.to_degrees(), &shown, &[], &[]).unwrap_or(home);
         }
-        *camera.0 = Transform::from_translation(world(shot.eye)).looking_at(world(shot.look), Vec3::Y);
-        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: shot.fov, near: 0.05, far: 600., ..default() });
+        *camera.0 = Transform::from_translation(world(over_lawn(shot.eye, BATTLE_NEAR, battle_strip::in_world()))).looking_at(world(shot.look), Vec3::Y);
+        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: shot.fov, near: BATTLE_NEAR, far: 600., ..default() });
         return;
     }
     // Each Pokemon's own height (the drawn size the import gave it), so every view keeps the subject whole.
@@ -2308,10 +2447,13 @@ pub(super) fn camera(
     // side view, would leave its pieces out of sight or across the lens.
     let held = director.player.look.as_ref().filter(|l| l.delay <= 0.).and_then(|l| firered_native_prototype::made_move::plays(&l.move_id, l.charging).map(|m| m.seen_by(l.side)));
     if held.is_some_and(|m| !m.places_camera() && m.view.is_none()) {
-        let (eye, look) = arc_view(&state.arc.table, layout, 0., 0., &subjects);
-        let (eye, look) = kept_of(eye, look, &drawn, &mons, kept_cards.as_ref());
-        *camera.0 = Transform::from_translation(world(eye)).looking_at(world(look), Vec3::Y);
-        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: FOV_Y_DEGREES.to_radians(), near: 0.05, far: 600., ..default() });
+        let home = arc_view(&state.arc.table, layout, 0., 0., &subjects);
+        let shown: Vec<(Vec3, f32)> = (0..layout.count()).filter(|b| !director.player.gone[*b]).map(|b| (real.battler(b), heights[b])).collect();
+        let (eye, look) = home_on_field(state.outdoor.as_mut(), frame, home, &shown);
+        let keep = to_keep(eye, look, &mons);
+        let (eye, look) = kept_held(&mut state.kept, time.delta_secs(), eye, look, &drawn, &keep, kept_cards.as_ref());
+        *camera.0 = Transform::from_translation(world(over_lawn(eye, BATTLE_NEAR, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
+        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: FOV_Y_DEGREES.to_radians(), near: BATTLE_NEAR, far: 600., ..default() });
         return;
     }
     // Between moves the arena plays Let's Go's own waiting clips, where Setup made them (D-1564 is the decision; our arc stands in without
@@ -2359,7 +2501,7 @@ pub(super) fn camera(
         arrives.then(|| shown("legend", 1, &|c| (time.elapsed_secs() - state.started) * c.fps)).flatten()
             .map(|p| battle_waiting::holds_head(p, (layout.battler(1) - STAGE).to_array(), heights.get(1).copied().unwrap_or(1.)))
     }).flatten();
-    let clip = own.or(clip);
+    let clip = own.or(clip).map(|p| if battle_strip::in_world() { p } else { battle_waiting::off_the_floor(p, 8.) });
     if let Some(p) = clip {
         eye = STAGE + Vec3::from(p.eye);
         look = eye + Vec3::from(p.forward) * 8.;
@@ -2444,6 +2586,13 @@ pub(super) fn camera(
                         };
                         let who = PathWho { user, target: tgt, lunge: lung };
                         state.path.keys = path_keys(class, layout, &heights, who, main, side_pose, &others, cards.as_ref());
+                        // Out of doors the key the blow is seen from passes the sight test as the waiting shots do.
+                        let keys = state.path.keys;
+                        if let (Some(o), false) = (state.outdoor.as_mut(), class == battle_camera::Class::SelfView) {
+                            let both = [(real.battler(user), hu), (real.battler(tgt), heights[tgt])];
+                            let tried = keys.map(|key| o.view(frame, key, FOV_Y_DEGREES, &both, &[], &[]).unwrap_or(main));
+                            state.path.keys = tried;
+                        }
                     }
                 }
             }
@@ -2588,7 +2737,8 @@ pub(super) fn camera(
     let shake = director.player.screen_fx.camera;
     eye += right * shake[0] + up * shake[1] - forward * shake[2];
     // Last of all, whatever view it is: the eye stands in nobody's drawn body.
-    let (eye, look) = kept_of(eye, look, &drawn, &mons, kept_cards.as_ref());
+    let keep = to_keep(eye, look, &mons);
+    let (eye, look) = kept_held(&mut state.kept, time.delta_secs(), eye, look, &drawn, &keep, kept_cards.as_ref());
     // BC-28: `--battle-camera-log <file>` writes one line a frame for the checker (hidden runs).
     let sink = log.get_or_insert_with(|| {
         let args: Vec<String> = std::env::args().collect();
@@ -2621,11 +2771,11 @@ pub(super) fn camera(
         );
         let _ = out.flush();
     }
-    *camera.0 = Transform::from_translation(world(eye)).looking_at(world(look), Vec3::Y);
+    *camera.0 = Transform::from_translation(world(over_lawn(eye, BATTLE_NEAR, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
     let front = matches!(director.player.view, Some(super::battle_director::View::Front(_)));
     let away = if front { 1. } else { state.side_k.max(state.path.move_k).max(big.0) };
     let fov = battle_waiting::lens(clip.map(|p| p.fov), FOV_Y_DEGREES.to_radians(), away);
-    *camera.1 = Projection::Perspective(PerspectiveProjection { fov, near: 0.05, far: 600., ..default() });
+    *camera.1 = Projection::Perspective(PerspectiveProjection { fov, near: BATTLE_NEAR, far: 600., ..default() });
 }
 
 /// Settles where the battle stands (BS-1, BS-2) at its first frame and keeps the frame in use up to date every frame: outdoors the
@@ -3015,6 +3165,15 @@ impl Outdoor {
         }).collect();
         let may = self.sight.sweep(&frames, &shown, points, self.floor);
         (played, may)
+    }
+}
+
+/// The home view as it is played: on the field it passes the sight test as every other shot does (the spot was chosen by another view
+/// of the row, and the arc's start is its own place).
+fn home_on_field(outdoor: Option<&mut Outdoor>, frame: Frame, home: (Vec3, Vec3), shown: &[(Vec3, f32)]) -> (Vec3, Vec3) {
+    match outdoor {
+        Some(o) => o.view(frame, home, FOV_Y_DEGREES, shown, &[], &[]).unwrap_or(home),
+        None => home,
     }
 }
 
@@ -3770,6 +3929,40 @@ mod tests {
             }
         }
         assert!(held > 0, "no view stood in a body to begin with: the test holds nothing");
+    }
+
+    /// COMET PUNCH: a body at the edge of the view threw the camera to another place and back, a picture at a time.
+    #[test]
+    fn a_moved_view_keeps_its_place_while_it_stays_free() {
+        use super::{kept_held, Drawn, Held};
+        let (eye, look, subject) = (Vec3::new(0., 1., 6.), Vec3::new(0., 0.8, 0.), (Vec3::ZERO, 1.6));
+        let body = |z: f32| [Drawn { feet: Vec3::new(0., 0., z), reach: 0.6, top: 1.7, stands_by: false }];
+        let mut held = Held::default();
+        let dt = 1. / 60.;
+        let moved = kept_held(&mut held, dt, eye, look, &body(6.), &[subject], None);
+        assert_ne!(moved.0, eye, "a body holds the eye");
+        for z in [3., 6., 3., 6., 3.] {
+            assert_eq!(kept_held(&mut held, dt, eye, look, &body(z), &[subject], None), moved, "the body at {z}");
+        }
+        for _ in 0..61 {
+            kept_held(&mut held, dt, eye, look, &body(3.), &[subject], None);
+        }
+        assert_eq!(kept_held(&mut held, dt, eye, look, &body(3.), &[subject], None), (eye, look), "long free: back");
+        assert_ne!(kept_held(&mut held, dt, eye, look, &body(6.), &[subject], None).0, eye);
+        let cut = Vec3::new(4., 1., 4.);
+        assert_eq!(kept_held(&mut held, dt, cut, look, &body(3.), &[subject], None), (cut, look), "another view is taken as it is");
+    }
+
+    /// CLEFAIRY and SNORLAX: the surface lies far past the bones, and a quarter metre did not reach it.
+    #[test]
+    fn a_body_is_measured_by_its_model_not_by_a_fixed_skin() {
+        use super::{body_of, SKIN};
+        let bones = |x: f32| [Vec3::new(x - 0.1, 0.3, 0.), Vec3::new(x + 0.1, 0.8, 0.)];
+        let (reach, top) = body_of(&bones(0.), Vec3::ZERO, Some((0.7, 1.2)));
+        assert!((reach - 0.7).abs() < 0.001 && (top - 1.5).abs() < 0.001, "{reach} {top}");
+        let (leapt, _) = body_of(&bones(0.8), Vec3::ZERO, Some((0.7, 1.2)));
+        assert!((leapt - 1.5).abs() < 0.001, "carried with its bones: {leapt}");
+        assert_eq!(body_of(&bones(0.), Vec3::ZERO, None), (0.1 + SKIN, 0.8 + SKIN));
     }
 
     /// Three Island's Bikers: the camera stood behind two of the onlookers, their backs across the picture.
@@ -4649,6 +4842,66 @@ mod tests {
         assert!(bad.is_empty(), "{} runs turn too fast; first ones: {:#?}", bad.len(), &bad[..bad.len().min(6)]);
     }
 
+    /// A made move whose file places no camera is seen from the home view: on the field a wall between that view and the two is
+    /// turned past, as for every other shot.
+    #[test]
+    fn a_made_move_s_home_view_passes_the_field_s_sight_test() {
+        use super::{home_on_field, Frame, Outdoor, Sight, Stand, STAGE};
+        let at = |x: f32, y: f32, z: f32| [STAGE.x + x, STAGE.y + y, STAGE.z + z];
+        let wall = [[at(-0.8, 0., 3.), at(0.8, 0., 3.), at(0.8, 3., 3.)], [at(-0.8, 0., 3.), at(0.8, 3., 3.), at(-0.8, 3., 3.)]];
+        let mut o = Outdoor { sight: Sight::new(wall, STAGE), floor: STAGE.y, seen: Default::default(), taken: Vec::new(), home_off: Vec::new() };
+        let home = (STAGE + Vec3::new(0., 1.5, 7.), STAGE + Vec3::new(0., 0.8, 0.));
+        let shown = [(STAGE + Vec3::new(-0.5, 0., 0.), 1.), (STAGE + Vec3::new(0.5, 0., 0.), 1.)];
+        let stands: Vec<Stand> = shown.iter().map(|(feet, height)| Stand { feet: *feet, height: *height, radius: 0.2 }).collect();
+        assert!(!o.sight.sees(home.0, &stands, &[], &[], o.floor, &[]), "the wall hides them from home");
+        let (eye, _) = home_on_field(Some(&mut o), Frame::STAGE, home, &shown);
+        assert!(o.sight.sees(eye, &stands, &[], &[], o.floor, &[]), "seen from {eye}");
+        assert_eq!(home_on_field(None, Frame::STAGE, home, &shown), home, "the arena keeps its home");
+    }
+
+    /// COMET PUNCH's blows landed out of the picture: at the hit of every class of path that strikes another, the one struck is in
+    /// view, for every pair of the sizes, either way round, singly and doubly.
+    #[test]
+    fn at_a_blow_every_class_path_holds_the_one_struck() {
+        use battle_camera::Class;
+        let (w, h) = window_size();
+        let cards = card_columns_for(w, h);
+        let mut cases: Vec<(Layout, Vec<(f32, Option<f32>)>, usize, usize)> = Vec::new();
+        for a in SIZES {
+            for b in SIZES {
+                for (user, target) in [(0, 1), (1, 0)] {
+                    cases.push((Layout::SINGLE.local(), vec![a, b], user, target));
+                }
+            }
+        }
+        for sizes in [[SIZES[0], SIZES[2], SIZES[1], SIZES[3]], [SIZES[5]; 4], [SIZES[6], SIZES[5], SIZES[0], SIZES[5]]] {
+            for (user, target) in [(0, 1), (1, 0), (0, 3), (2, 1), (3, 2)] {
+                cases.push((Layout { double: true, pair: false, frame: Frame::STAGE }, sizes.to_vec(), user, target));
+            }
+        }
+        let mut lost: Vec<String> = Vec::new();
+        for (layout, sizes, user, target) in cases {
+            let heights: Vec<f32> = sizes.iter().map(|s| s.0).collect();
+            let subjects: Vec<(Vec3, f32)> = heights.iter().enumerate().map(|(b, h)| (layout.battler(b), *h)).collect();
+            let cards = layout.double.then_some(cards);
+            let people: Vec<Body> = (0..2).map(|i| Body::new(layout.person(i), [1.7, 1.7][i], Some(PERSON_RADIUS))).collect();
+            let table = arc_table(layout, &subjects, &people, cards.as_ref());
+            let main = arc_view(&table, layout, 0., 0., &subjects);
+            let others: Vec<Body> = (0..layout.count()).filter(|b| *b != user).map(|b| Body::new(layout.battler(b), heights[b], sizes[b].1)).chain(people.iter().copied()).collect();
+            let side = if layout.double { side_view(Body::new(layout.battler(user), heights[user], sizes[user].1), layout.battler(target), &others, cards.as_ref()) } else { close_view(layout.battler(user), layout.battler(target), heights[user]) };
+            for class in [Class::Contact, Class::Travel, Class::Target, Class::Stream, Class::Field] {
+                let keys = path_keys(class, layout, &heights, PathWho { user, target, lunge: 1.0 }, main, side, &others, cards.as_ref());
+                // (the hit a second into a look of three, as the path's own run has it)
+                let weight = battle_camera::weight(class, 1., 1., 3.).unwrap_or_else(|| super::super::move_look::lunge_k(1. / 3., 0.33, false));
+                let (eye, look) = (keys[0].0.lerp(keys[1].0, weight), keys[0].1.lerp(keys[1].1, weight));
+                if !fits(eye, look, &[(layout.battler(target), heights[target])], cards.as_ref()) {
+                    lost.push(format!("{class:?} {sizes:?} {user} to {target} double {}: eye {eye:?} look {look:?}", layout.double));
+                }
+            }
+        }
+        assert!(lost.is_empty(), "{} blows out of the picture; first ones: {:#?}", lost.len(), &lost[..lost.len().min(6)]);
+    }
+
     /// A side view of battler N has nothing between the eye and N and the eye starts inside no one's bounds (a Pokemon's or a person's),
     /// no nearer thing fills the picture, and N stands whole between the cards and the text box: for each of the four towards each of
     /// the other three, for the real sizes (ONIX beside SNORLAX the widest) and the extremes, with the foe's two people or the one.
@@ -4748,6 +5001,30 @@ mod tests {
                 let (x0, x1) = across(&people[i]);
                 assert!(x0 > red.1 && x1 < 0.98, "versus {heights:?}: person {i} across {x0:.2} to {x1:.2}, RED {:.2} to {:.2}", red.0, red.1);
             }
+        }
+    }
+
+    /// BUG-5e1a7b95: SELPHY's hair and BLUE's spikes were cut by the top edge. Hair over the head bone counts in the height, and a
+    /// single foe of any height stands whole between the top edge and the line box.
+    #[test]
+    fn a_single_foe_of_any_height_is_whole_from_hair_to_shoes_in_the_challenge_shot() {
+        use super::super::battle_director::View;
+        assert_eq!(trainer_height(Some(tall_of(1.5, [0.9, 2.1].into_iter()))), 2.1, "hair over the bone");
+        assert_eq!(trainer_height(Some(tall_of(1.5, [1.55].into_iter()))), 1.5 + HEAD_TOP, "nothing higher than a head");
+        let layout = Layout { double: false, pair: false, frame: Frame::STAGE };
+        for tenths in 8..=30 {
+            let h = tenths as f32 / 10.;
+            let shot = trainer_shot(View::Versus, [1.7, h, h], layout);
+            let tan = (shot.fov / 2.).tan();
+            let forward = (shot.look - shot.eye).normalize();
+            let up = forward.cross(Vec3::Y).normalize().cross(forward);
+            let at = |p: Vec3| {
+                let v = p - shot.eye;
+                0.5 - v.dot(up) / v.dot(forward) / (2. * tan)
+            };
+            let middle = layout.foe_people();
+            let (feet, head) = (at(middle), at(middle + Vec3::Y * h));
+            assert!(head >= 0.03 - 1e-3 && feet <= 0.63, "{h}: from {head:.2} to {feet:.2}");
         }
     }
 

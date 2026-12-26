@@ -3070,6 +3070,7 @@ mod test_run_tests {
             assert!(run(&["game.exe", flag]), "{flag} is not a test run");
         }
         assert!(run(&["game.exe", "--battle-smoke"]) && run(&["game.exe", "--battle-turns"]));
+        assert!(run(&["game.exe", "--check"]), "the install check shows no message box");
         assert!(!run(&["game.exe"]));
         assert!(!run(&["game.exe", "--fullscreen"]) && !run(&["game.exe", "--windowed"]));
     }

@@ -564,3 +564,14 @@ def test_one_who_walks_from_beside_the_player_to_a_thing_keeps_his_own_end():
     made = anchors.Anchored({"npc:1": (9, 4)}, {}, [])
     zone = {"walked": {(x, y) for x in range(17) for y in range(13)}, "spots": []}
     assert [w.get("beside") for w in walks.lay(walks.read(fr, build(parts)), fr, zone, made).walks] == [None]
+
+
+def test_one_called_up_by_a_sign_stands_where_the_script_turns_red():
+    """Cinnabar's quiz: the machine is a sign, the script turns RED east and the trainer walks to her there. The sign can be read from
+    two cells, so no side came of its cells and he ended cornerwise of her."""
+    parts = {"Made_EventScript_Quiz": [move(0xFF, "Made_Movement_Turn"), move(1, "Made_Movement_Come"), ("end",)],
+             "Made_Movement_Turn": [0x30, 0xFE], "Made_Movement_Come": [LEFT, LEFT, 0xFE]}
+    fr = wide(npcs=[{"local_id": 1, "at": [6, 5], "script": "0x0"}], signs=[{"at": [3, 4], "script": "Made_EventScript_Quiz"}])
+    made = anchors.Anchored({"npc:1": (9, 2), "sign:3,4": (12, 8)}, {}, [])
+    zone = {"walked": {(x, y) for x in range(17) for y in range(13)} - {(12, 8)}, "spots": []}
+    assert [w.get("beside") for w in walks.lay(walks.read(fr, build(parts)), fr, zone, made).walks if w["actor"] == 1] == [[1, 0]]

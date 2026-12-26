@@ -80,10 +80,10 @@ def _explore(field, entry, player, talked, templates, grid, walks, named, seen, 
     names = [h.replace("ScrCmd_", "") for h in field["handlers"]]
     start = dict(templates)
     start[PLAYER] = player
-    todo = [(entry, (), {}, start, None)]
+    todo = [(entry, (), {}, start, None, None)]
     visited = set()
     while todo:
-        pc, stack, known, at, compared = todo.pop()
+        pc, stack, known, at, compared, looked = todo.pop()      # looked: the way the script has turned RED; no part of the path's key
         while 0 <= pc < len(data):
             key = (pc, stack, tuple(sorted(known.items())), tuple(sorted(at.items())), compared)
             if key in visited or len(visited) > 20000:
@@ -119,7 +119,7 @@ def _explore(field, entry, player, talked, templates, grid, walks, named, seen, 
                 seen.add(target)  # a script another names is no script of the map's own, taken here or not
                 holds = None if compared is None else [compared < 0, compared == 0, compared > 0, compared <= 0, compared >= 0, compared != 0][condition]
                 if holds is None:
-                    todo.append((jump[0], jump[1], dict(known), dict(at), compared))
+                    todo.append((jump[0], jump[1], dict(known), dict(at), compared, looked))
                 elif holds:
                     pc, stack = jump
                     continue
@@ -127,7 +127,7 @@ def _explore(field, entry, player, talked, templates, grid, walks, named, seen, 
                 mode = arg(0, 1)
                 after = pc + 1 + 5 + 4 * TRAINER_POINTERS[mode]
                 if mode in TRAINER_GOES_ON:
-                    todo.append((arg(1 + 4 + 4 * (TRAINER_POINTERS[mode] - 1), 4), stack, dict(known), dict(at), None))
+                    todo.append((arg(1 + 4 + 4 * (TRAINER_POINTERS[mode] - 1), 4), stack, dict(known), dict(at), None, looked))
             elif name == "setvar":
                 known[arg(0)] = arg(2)
             elif name == "copyvar":
@@ -158,6 +158,8 @@ def _explore(field, entry, player, talked, templates, grid, walks, named, seen, 
                 movement = arg(2, 4)
                 moved = steps(data, movement)
                 walk = walks.setdefault((who, movement), {"kind": kind(moved), "steps": moved, "ends": set()})
+                if who == PLAYER and not moved:      # the script turns RED where she stands: the way she looks from here on
+                    looked = _turned(data, movement) or looked
                 # one turned where he stands beside the player: the two stand beside each other in the made room too
                 if not moved and who != PLAYER and who in at and abs(at[who][0] - player[0]) + abs(at[who][1] - player[1]) == 1:
                     walk.setdefault("faces", set()).add((at[who], player))
@@ -173,6 +175,8 @@ def _explore(field, entry, player, talked, templates, grid, walks, named, seen, 
                     else:
                         walk["ends"].add((at[who], (x, z)))
                         walk.setdefault("by", {}).setdefault((at[who], (x, z)), set()).add(player)      # the cell its script ran for
+                        if who != PLAYER and looked:
+                            walk.setdefault("toward", {}).setdefault((at[who], (x, z)), set()).add(looked)
                         if who != PLAYER:  # the walk of this run that brought him where this one starts (known[-1 - who])
                             if -1 - who in known:
                                 walk.setdefault("after", set()).add((at[who],) + known[-1 - who])
@@ -180,6 +184,18 @@ def _explore(field, entry, player, talked, templates, grid, walks, named, seen, 
                         at = dict(at)
                         at[who] = (x, z)
             pc = after
+
+
+def _turned(data, movement):
+    """The way a list of turns alone leaves one looking; None where it says none (face the player, a jump, a pause)."""
+    way = None
+    for code in data[movement:movement + 256]:
+        if code == STEP_END:
+            break
+        for first, last in ((0x00, 0x08), (0x21, 0x31)):      # face, walk in place: runs of four, down up left right
+            if first <= code < last:
+                way = list(STEPS)[(code - first) % 4]
+    return way
 
 
 OPS = ("<", "==", ">", "<=", ">=", "!=")
@@ -398,7 +414,7 @@ def read(place, field):
                     walks[key]["approach"] = True
     _came(field, [(c.get("script"), tuple(c["at"])) for c in place.get("coords", []) if c.get("script") in labels], templates, grid, walks, named)
     by_offset = {offset: label for label, offset in labels.items()}
-    out = [{"actor": who, "movement": movement, "label": by_offset.get(movement, ""), "kind": w["kind"], "steps": w["steps"], "ends": sorted(w["ends"]), **{k: w[k] for k in ("by", "also", "faces", "turns") if w.get(k)}, **({"after": sorted(w["after"])} if w.get("after") else {})} for (who, movement), w in sorted(walks.items())]
+    out = [{"actor": who, "movement": movement, "label": by_offset.get(movement, ""), "kind": w["kind"], "steps": w["steps"], "ends": sorted(w["ends"]), **{k: w[k] for k in ("by", "also", "faces", "turns", "toward") if w.get(k)}, **({"after": sorted(w["after"])} if w.get("after") else {})} for (who, movement), w in sorted(walks.items())]
     tiles = {}  # every script of the map, the ones only loading it plays too
     for label, offset in sorted(labels.items(), key=lambda item: item[1]):
         first = label[len(own):].split("_")[0] if label.startswith(own) else ""
@@ -653,7 +669,19 @@ def lay(found, place, zone, plan, rows=()):
                 side = _floor_side(list(sides.pop()), stood, _laid(pairs[0][0], events, plan, walked), walked)
                 if side:
                     laid["beside"] = side
-        for k in ("after", "by", "also", "faces", "turns"):
+        # The script itself turns RED to him before he walks (Cinnabar's quiz, begun at a sign): he ends on the side she looks, where each
+        # walk ends on that side of a cell the script ran for and he did not start beside it.
+        turned = walk.get("toward", {})
+        looks = {d for p in pairs if p not in also for d in turned.get(p, ())}
+        if walk["actor"] != PLAYER and not shared and walk["steps"] and pairs and len(looks) == 1:
+            side = STEPS[next(iter(looks))]
+            stand = [(p, (p[1][0] - side[0], p[1][1] - side[1])) for p in pairs if p not in also]
+            if stand and all(t in by.get(p, ()) and abs(p[0][0] - t[0]) + abs(p[0][1] - t[1]) != 1 for p, t in stand):
+                cells = [c for c in (_laid(t, events, plan, walked) for _, t in stand) if c]
+                got = _floor_side(list(side), cells, _laid(pairs[0][0], events, plan, walked), walked)
+                if got:
+                    laid["beside"] = got
+        for k in ("after", "by", "also", "faces", "turns", "toward"):
             laid.pop(k, None)
         out[index] = laid
     # He cannot then be laid beside both: the walk says so, and the game closes the one cell left between them.
