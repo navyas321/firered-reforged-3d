@@ -428,3 +428,33 @@ def test_an_object_switched_off_in_its_file_or_under_one_that_is_holds_no_emitte
     files = Files(GameObject=[thing(1, True), thing(2, False), thing(3, True), thing(4, True)],
                   Transform=[place(11, 1, 0), place(12, 2, 11), place(13, 3, 12), place(14, 4, 11)])
     assert bd_particles.switched_off(files) == {2, 3}
+
+
+def test_the_four_weathers_standing_effects_are_written_for_the_player():
+    """Brilliant Diamond stands one looping effect in the field for each weather. They are written as the world's effects are
+    (effects.json's form), by the weather's name; an emitter with something we cannot draw bears nothing and keeps its place
+    (another is born of emitters by their place); a weather whose file the game does not hold is left out."""
+    import json
+    import os
+    import tempfile
+    from PIL import Image
+    from moves import made
+    asked = []
+
+    def system(stem, images):
+        asked.append(stem)
+        if stem == 'et004_sunny01':
+            raise FileNotFoundError(stem)
+        images['drop'] = Image.new('RGBA', (4, 4), (255, 255, 255, 255))
+        one = {'name': 'drop', 'count': 1.0, 'life': 30, 'texture': 'drop'}
+        return [dict(one), dict(one, name='ice', unread=['combiner ice01'])]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        done = made.make_weather(system, tmp)
+        with open(os.path.join(tmp, 'weather.json'), encoding='utf-8') as f:
+            out = json.load(f)['effects']
+        assert os.path.isfile(os.path.join(tmp, out['rain']['emitters'][0]['picture']['file']))
+    assert asked == ['et001_rain01', 'et004_sunny01', 'et002_hail01', 'et003_sandstorm01']
+    assert done == ['rain', 'hail', 'sand'] == list(out)
+    drop, ice = out['rain']['emitters']
+    assert drop['count'] == 1.0 and 'count' not in ice
