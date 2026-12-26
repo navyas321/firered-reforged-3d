@@ -1063,7 +1063,9 @@ def apart(files, before, manifest, infos, out_dir, stood=()):
         told = by_name.get(name, [])
         for i, e in enumerate(emitters):
             r = None
-            if held and i < len(told) and told[i]['name'] == e.get('name'):
+            # (a card whose pictures the file gives their own places is laid so in any move: baked into one they were lost)
+            placed = 'places' in lg_particles.ON and e.get('draw') != 'stretched' and any(e.get('places') or ())
+            if (held or placed) and i < len(told) and told[i]['name'] == e.get('name'):
                 r = _apart_one(name, before[name][i], told[i], infos.get(name, {}), out_dir)
             if r is not None:
                 emitters[i] = e = r
@@ -1081,7 +1083,7 @@ def _lay_one(e, told):
     A sheet of cells is left as it was: how a set lies on one is not read."""
     places, picture = e.get('places') or [], e.get('picture') or {}
     slots = [s for s in told.get('slots', ()) if s.get('file')]
-    if not places or not ('times' in places[0] or 'at' in places[0]) or not card(e) or 'second' in picture or picture.get('drawn'):
+    if 'lay' not in lg_particles.ON or not places or not ('times' in places[0] or 'at' in places[0]) or not card(e) or 'second' in picture or picture.get('drawn'):
         return False
     if len(slots) != 1 or slots[0]['slot'] != 0 or e.get('blend', 'over') not in ('over', 'add', 'screen'):
         return False
