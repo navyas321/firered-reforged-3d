@@ -1481,6 +1481,8 @@ def water_piece(romfs, world, work, zone, cells, lakes, log, lies=None, rock=Non
             raise ValueError('its model has no water sheet')
         falling = []
         pools, bank = made_water.shapes(zone, cells, lies, rock, fall=falling)
+        if falling and band is None:
+            log('world: the fall of %s wears no foam: its water s model has no %s' % (zone.get('zone'), made_water.BAND))
         parts = [(pools, sheet), (bank, band)]
         if falling:      # a fall's own sheet: the zone's, at the current's pace
             named = settings[sheet]['name'] + made_water.FALL_SHEET
