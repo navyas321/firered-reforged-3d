@@ -2106,6 +2106,15 @@ pub(super) fn auto_shade(normal: [f32; 3], min: f32, max: f32, strength: f32) ->
     (((1. - toward).clamp(0., 1.) - min) / (max.max(min) - min).max(1e-4)).clamp(0., 1.) * strength
 }
 
+/// What an object's picture is multiplied by (the shader's `object_shading`): AutoShadow's ShadowColor by the share `taken` the face
+/// gives it, and the light's Shadow_Color where `lit` says shade, but only on what AutoShadow left. The two colours one on the other
+/// stood the S.S. Anne's shaded side 2.4 times darker than Let's Go's picture of it (BUG-06b96b5f's family).
+#[allow(dead_code)]
+pub(super) fn one_shade(auto: [f32; 3], taken: f32, shadow: [f32; 3], lit: f32) -> [f32; 3] {
+    let held = lit.max(taken);
+    std::array::from_fn(|i| (1. + (auto[i] - 1.) * taken) * (shadow[i] + (1. - shadow[i]) * held))
+}
+
 /// A pane's (FieldWindowShader) Color01 less Color02, then Min, Max and Intensity, as its file says them. The base picture is Color02
 /// and the pane already (make_zone: `glass_picture`), so the program's gradient is the difference laid on it.
 fn pane(said: &serde_json::Value) -> Option<([f32; 3], [f32; 3])> {
@@ -4920,6 +4929,19 @@ mod plain_tree_tests {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let body = shader.split("fn object_shading(").nth(1).unwrap().split("\n}\n").next().unwrap();
         assert!(body.contains("if (fade_data.f.x < 1.0) {\n        col = col * mix(vec3<f32>(1.0), lg.auto_colour.rgb, auto_shade(normalize(in.world_normal)));"), "{body}");
+    }
+
+    /// The ship's own two colours: a face turned from both lights takes one of them, not their product.
+    #[test]
+    fn a_face_auto_shadow_has_taken_is_not_shaded_a_second_time() {
+        let (auto, shadow) = ([0.2345, 0.3613, 0.3916], [0.1754, 0.2702, 0.2929]);
+        assert_eq!(super::one_shade(auto, 1., shadow, 0.), auto, "shaded by both: once");
+        assert_eq!(super::one_shade(auto, 0., shadow, 0.), shadow, "in a cast shadow only: the light's shade as before");
+        assert_eq!(super::one_shade(auto, 1., shadow, 1.), auto);
+        assert_eq!(super::one_shade(auto, 0., shadow, 1.), [1.; 3]);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn object_shading(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(body.contains("mix(lg.shadow.rgb, vec3<f32>(1.0), max(object_lit(l), taken))"), "{body}");
     }
 
     /// Let's Go's own program for FieldTreeShader02, with the files' own numbers (a flower bush, a route's fir, Pewter's fir).
