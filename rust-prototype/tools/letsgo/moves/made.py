@@ -1246,9 +1246,11 @@ PLAYS_CHILDREN = True
 # tail, line and stripe; the length is the part's float of frames (a reading of which word); no word is known for the width or the colours,
 # which are the particle's own (a reading too). Settled by that; off again if a look at the game says wrong.
 TRAIL_PARTS_SETTLED = True
-# Records with nothing to show. (0x79 stands only beside a sound's cue, on its frame and track: what it does to the sound is not
-# named by any file; it places and draws nothing.)
-NOTHING = frozenset(('0x78', '0x79', '0xa4', '0xba', '0xcc', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
+# Records with nothing to show.
+NOTHING = frozenset(('0x78', '0xa4', '0xba', '0xcc', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
+# Records read as showing nothing, each under a kind of `lg_particles.ON` so it can be switched off. 0x79 stands only beside a
+# sound's cue, on its frame and track; no file names what it does to the sound.
+NOTHING_READ = {'0x79': 'sound_companion'}
 
 
 # THE ONE SWITCH for Setup's list: 'three', the test moves above (D-1522); 'gated', every move of each game's own that the gate passes
@@ -1401,7 +1403,7 @@ def bare_models(models, out_dir, held, materials):
 
 def lacks(move, files, models, states=None, black=False, unshaded=False, glinting=False):
     """What the player would leave out of a read `move` with its particle `files` and made `models`; empty: the move is whole."""
-    out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING}
+    out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING and NOTHING_READ.get(u['code']) not in lg_particles.ON}
     attacks = any(s['do'] == 'attack_motion' for s in move['steps'])
     if black:
         out.add('a black part with no picture')

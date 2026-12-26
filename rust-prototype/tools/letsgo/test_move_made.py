@@ -1835,3 +1835,10 @@ def test_the_sounds_companion_record_draws_nothing():
     # 0x79 stands only beside a sound's cue, on its frame and track (18 of 18 in Let's Go's timelines): no picture, no place.
     move = {'steps': [{'do': 'sound', 'waves': ['made/sounds/lg-1.wav']}], 'unread': [{'code': '0x79', 'count': 1, 'frames': [58]}]}
     assert made.lacks(move, {}, {}) == []
+    # It is a reading, so it is a kind of its own that can be switched off: then the move is held again.
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'sound_companion'}
+        assert made.lacks(move, {}, {}) == ['unread 0x79']
+    finally:
+        made.lg_particles.ON = on
