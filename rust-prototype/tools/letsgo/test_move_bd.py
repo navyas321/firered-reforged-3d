@@ -312,3 +312,14 @@ def test_the_battles_fog_is_put_out_of_sight_and_back_by_its_command_and_can_be_
         assert made.lacks(move, {}, {}) == ['step field_fog']
     finally:
         made.lg_particles.ON = on
+
+
+def test_a_keyword_the_shader_holds_no_variant_of_asks_nothing_and_can_be_switched_off(monkeypatch):
+    """WHIRLPOOL's and HYDRO CANNON's materials say `_COMBINER_ZOFFSET_WATER_ALPHA`; no variant of the game's shader has it, so it
+    changes nothing on screen: the emitter is drawn as any other and holds its move for nothing."""
+    from moves import bd_particles, lg_particles
+    words = {'_COMBINER_ZOFFSET_WATER_ALPHA'}
+    assert bd_particles.unknown_keywords(words) == set() and bd_particles.combiner_of({'_keywords': words}) is None
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'no_variant'})
+    assert bd_particles.unknown_keywords(words) == {'combiner zoffset_water_alpha'}
+    assert bd_particles.combiner_of({'_keywords': words}) == 'zoffset_water_alpha'
