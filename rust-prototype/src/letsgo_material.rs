@@ -1583,7 +1583,9 @@ pub(super) fn record_made_water(
 /// (`<zone> <file> <x> <y> <z> ...`): the sheet is the water laid at the zone's origin; a placed thing's water is not the zone's sea.
 pub(super) fn note_zone_water(made: &mut MadeWater, stood: &str, field: &Handle<FieldMaterial>, kind: u32) {
     let parts: Vec<&str> = stood.split(' ').collect();
-    if kind == KIND_WATER && parts.len() > 4 && parts[2..5] == ["0.000"; 3] {
+    // (the zone's origin as the game places it: a file's 0 stands half a cell off, world_zone::placed)
+    let origin = firered_native_prototype::world_zone::placed([0.; 3]).map(|v| format!("{v:.3}"));
+    if kind == KIND_WATER && parts.len() > 4 && parts[2..5] == origin {
         made.sea.entry(parts[0].to_string()).or_insert_with(|| field.clone());
     }
 }
@@ -5881,11 +5883,35 @@ mod made_water_look_tests {
         let (sheet, band) = (materials.add(look(None)), materials.add(look(None)));
         let mut made = MadeWater::default();
         // (a made zone's sheet is a piece, pieces/<hash>.glb, laid at the zone's origin: its root's `Stood` names the zone)
-        note_zone_water(&mut made, "rock pieces/aa.glb 4.000 0.000 7.000 0.000 [1.0, 1.0, 1.0]", &sheet, KIND_WATER);
-        note_zone_water(&mut made, "route19 pieces/bb.glb 0.000 0.000 0.000 0.000 [1.0, 1.0, 1.0]", &band, KIND_WAVE);
+        let stood = |zone: &str, file: &str, x: f32, z: f32| {
+            let at = firered_native_prototype::world_zone::placed([x, 0., z]);
+            let piece = firered_native_prototype::world_zone::Placed { file: file.into(), at, turn: 0., scale: [1.; 3] };
+            super::super::zone_scene::stood_key(zone, &piece, firered_native_prototype::Cell::default())
+        };
+        note_zone_water(&mut made, &stood("rock", "pieces/aa.glb", 4., 7.), &sheet, KIND_WATER);
+        note_zone_water(&mut made, &stood("route19", "pieces/bb.glb", 0., 0.), &band, KIND_WAVE);
         assert!(made.sea_of("rock").is_none() && made.sea_of("route19").is_none(), "a placed thing's water and a band are no sea");
-        note_zone_water(&mut made, "route19 pieces/bb.glb 0.000 0.000 0.000 0.000 [1.0, 1.0, 1.0]", &sheet, KIND_WATER);
+        note_zone_water(&mut made, &stood("route19", "pieces/bb.glb", 0., 0.), &sheet, KIND_WATER);
         assert_eq!(made.sea_of("route19"), Some(&sheet));
+    }
+
+    /// The Memorial Pillar's water is a piece its made file lays at the zone's zero (the row is that file's own): the key the game keeps for
+    /// it, the zone drawn here or as a neighbour, is read as the zone's own sheet (BUG-5e1a7b36: the sea past its sides stayed plain).
+    #[test]
+    fn a_water_piece_at_the_made_file_s_zero_is_the_zone_s_own_sheet() {
+        let folder = std::env::temp_dir().join(format!("sea-strip-key-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("models")).unwrap();
+        std::fs::write(folder.join("models").join("memorial_pillar.json"),
+            r#"{"pieces":[{"model":"pieces/b59371913cdf7fc65e6331ae.glb","at":[0,0,0],"turn":0,"scale":[1,1,1]}],"water":1}"#).unwrap();
+        for offset in [firered_native_prototype::Cell(0, 0), firered_native_prototype::Cell(-24, 60)] {
+            let drawn = firered_native_prototype::world_zone::drawing(&folder, "memorial_pillar", offset).unwrap();
+            let key = super::super::zone_scene::stood_key("memorial_pillar", &drawn[0], offset);
+            let sheet = Assets::<FieldMaterial>::default().add(look(None));
+            let mut made = MadeWater::default();
+            note_zone_water(&mut made, &key, &sheet, KIND_WATER);
+            assert_eq!(made.sea_of("memorial_pillar"), Some(&sheet), "{key}");
+        }
+        std::fs::remove_dir_all(&folder).ok();
     }
 
     /// The sheet laid for a map that borrows a donor's water is dressed plain first; it takes the donor's look when it is recorded AND its pictures are in, not before.
