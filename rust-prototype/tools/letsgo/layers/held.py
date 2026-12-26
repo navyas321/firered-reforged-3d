@@ -255,6 +255,16 @@ def plan_world(maps, zones, layers, held):
             for ident, script in scripts.items():
                 if line_needs(script) and line_needs(script) not in held and ident in layer["cells"]:
                     shut.add(tuple(layer["cells"][ident]))
+            # who stands beside a shut line closes its last cell, as in FireRed's walk (fr_world: checks.closers)
+            line_cells = {tuple(t["at"]) for t in place.get("coords", []) if line_needs(t.get("script")) and line_needs(t.get("script")) not in held}
+            beside = {tuple(n["at"]) for n in place.get("npcs", []) if any(abs(n["at"][0] - x) + abs(n["at"][1] - y) == 1 for x, y in line_cells)}
+            for t in place.get("coords", []):
+                if tuple(t["at"]) in line_cells:
+                    beside |= checks.closers(place, [{"at": tuple(t["at"]), "kind": "trigger"}])
+            for n in place.get("npcs", []):
+                at = layer["cells"].get("npc:%d" % n["local_id"])
+                if at and tuple(n["at"]) in beside:
+                    shut.add(tuple(at))
         grids[name] = (walked - shut, _flow(z["ledges"], by_zone.get(name, []), "waterfall" in held))
     for (place, ident), where in cell_of.items():
         events[(place, ident)] = where
@@ -532,8 +542,12 @@ def gate_faults(maps, zones, layers):
     """One line for each thing the plan reaches in an earlier step of the story than FireRed does: a tree, guard or line walked round. What
     FireRed's own walk never reaches (our own people, scenery) is not asked; nor is a gate that opens by hand (open in both walks)."""
     steps = [s[0] for s in STAGES]
+    # a step's line is where the walk is stopped, not a thing past it; a sign laid on a card key door's cell is read from outside
+    doors = {(l["firered"], "sign:%d,%d" % (x[0], x[1])) for l in layers if gate_needs(l["firered"])
+             for x in l.get("named", []) if [x[2], x[3]] in [c for g in l.get("gates", []) for c in g["cells"]]}
     return ["GAME FAULT gate walked round: %s %s reached at '%s' (FireRed: '%s')" % (place, ident, steps[ours], steps[theirs])
-            for (place, ident), (ours, theirs) in sorted(order(maps, zones, layers)[0].items()) if theirs is not None]
+            for (place, ident), (ours, theirs) in sorted(order(maps, zones, layers)[0].items())
+            if theirs is not None and not ident.startswith("trigger:") and (place, ident) not in doors]
 
 
 if __name__ == "__main__":  # python held.py <world folder> <data folder>
