@@ -2509,6 +2509,28 @@ fn on_zone(world: &firered_native_prototype::World, map: &str, x: u16, y: u16) -
     world.laid.as_ref().map_or(at, |laid| laid.exact(map, at))
 }
 
+/// Whether the script's next command, at `pc`, is a movement of the player's own (applymovement LOCALID_PLAYER).
+fn player_walks_next(handlers: &[String], bytes: &[u8], pc: Option<u32>) -> bool {
+    let next = pc.and_then(|at| bytes.get(at as usize..at as usize + 3));
+    next.is_some_and(|b| handlers.get(usize::from(b[0])).is_some_and(|h| h == "ScrCmd_applymovement") && u16::from_le_bytes([b[1], b[2]]) == 0xff)
+}
+
+/// BUG-5e1a7b8a: the credits on the Plateau order BLUE out of the door and RED out of his way in two commands, one after the other.
+#[cfg(test)]
+#[test]
+fn a_walk_of_red_s_that_comes_next_is_seen_ahead_of_it() {
+    let scripts = firered_native_prototype::field::Data::source();
+    let op = scripts.handlers.iter().position(|h| h == "ScrCmd_applymovement").expect("FireRed has applymovement") as u8;
+    let start = scripts.label("IndigoPlateau_Exterior_EventScript_Credits").expect("the credits' script") as usize;
+    // The first pair: the rival's command (7 bytes), then the player's.
+    let first = (start..start + 200).find(|&at| scripts.bytes[at] == op && scripts.bytes[at + 7] == op && scripts.bytes[at + 8] == 0xff).expect("the two movements");
+    let next = |at: usize| player_walks_next(&scripts.handlers, &scripts.bytes, Some(at as u32));
+    assert!(next(first + 7), "after BLUE's command RED's comes");
+    assert!(!next(first + 14), "after RED's, the wait");
+    assert!(!next(first), "a person's is none of his");
+    assert!(!player_walks_next(&scripts.handlers, &scripts.bytes, None));
+}
+
 fn warp_by_script(field: &mut Field, simulation: &mut Simulation, session: &mut Session, number: [u8; 2], x: u16, y: u16) -> Result<(), String> {
     let mut target_map = field.actor_data.map_id(number)?.to_string();
     field.league_light = None;
@@ -5580,8 +5602,14 @@ pub(super) fn update(
                             }
                         } else {
                             // On a laid zone a walk that leaves FireRed's cells goes to its end on the zone instead (world_layer.rs).
+                            // RED, walked away by the script's next command, is in nobody's way (BUG-5e1a7b8a: BLUE comes out of the
+                            // LEAGUE's door onto the cell RED is leaving, and was stopped short in the door).
+                            let leaving = id != 0xff && player_walks_next(&field.data.handlers, &field.data.bytes, field.vm.as_ref().and_then(|vm| vm.pc));
                             let way = simulation.world.laid.as_ref().zip(field.actors.stands(id, &simulation.game)).and_then(|(laid, from)| {
-                                laid.walk_to(&simulation.world, &simulation.game.map, u16::from(id as u8), address, from, simulation.game.elevation, simulation.game.position, &field.actors.others_standing(u16::from(id as u8)))
+                                let others = field.actors.others_standing(u16::from(id as u8));
+                                let to = |him| laid.walk_to(&simulation.world, &simulation.game.map, u16::from(id as u8), address, from, simulation.game.elevation, him, &others);
+                                // (his list's own steps, when only RED was in them)
+                                to(simulation.game.position).filter(|_| !(leaving && to(firered_native_prototype::Cell(-99, -99)).is_none()))
                             });
                             #[cfg(test)]
                             println!("{}", scene_proof::walk_line(u16::from(id as u8), address, field.actors.stands(id, &simulation.game), way.as_deref()));
