@@ -1456,26 +1456,36 @@ fn kept_of(eye: Vec3, look: Vec3, drawn: &[Drawn], subjects: &[(Vec3, f32)], car
 const SKIN: f32 = 0.25;
 
 /// What each model drawn now takes past its feet, by its bones as its clip has posed them: the farthest sideways and the highest.
-/// A model belongs to the place its first bone is nearest.
-fn posed(feet: &[Vec3], frame: Frame, skins: &Query<(&SkinnedMesh, &InheritedVisibility)>, joints: &Query<&GlobalTransform>) -> Vec<(f32, f32)> {
+/// A Pokemon or person belongs to the place it stands nearest; whatever else wears bones (scenery) is not asked.
+fn posed(feet: &[Vec3], frame: Frame, models: &DrawnModels) -> Vec<(f32, f32)> {
+    let (characters, children, skins, joints) = models;
     let flat = |a: Vec3, b: Vec3| Vec2::new(a.x - b.x, a.z - b.z).length();
     let mut out = vec![(0_f32, 0_f32); feet.len()];
-    for (skin, seen) in skins.iter() {
-        if !seen.get() {
+    for (entity, one, stands, seen) in characters.iter() {
+        if one.stands().is_none() || !seen.get() {
             continue;
         }
-        let bones: Vec<Vec3> = skin.joints.iter().filter_map(|&j| joints.get(j).ok()).map(|g| frame.to_stage(g.translation())).collect();
-        let Some(&root) = bones.first() else { continue };
+        let root = frame.to_stage(stands.translation());
         let Some((i, at)) = feet.iter().copied().enumerate().min_by(|a, b| flat(root, a.1).total_cmp(&flat(root, b.1))) else { continue };
         if flat(root, at) > 3. {
             continue;
         }
-        for &bone in &bones {
-            out[i] = (out[i].0.max(flat(bone, at) + SKIN), out[i].1.max(bone.y - at.y + SKIN));
+        for skin in children.iter_descendants(entity).filter_map(|child| skins.get(child).ok()) {
+            for bone in skin.joints.iter().filter_map(|&j| joints.get(j).ok()).map(|g| frame.to_stage(g.translation())) {
+                out[i] = (out[i].0.max(flat(bone, at) + SKIN), out[i].1.max(bone.y - at.y + SKIN));
+            }
         }
     }
     out
 }
+
+/// The Pokemon and people drawn, their parts, and the bones of those that wear any.
+type DrawnModels<'w, 's> = (
+    Query<'w, 's, (Entity, &'static models::Character, &'static GlobalTransform, &'static InheritedVisibility)>,
+    Query<'w, 's, &'static Children>,
+    Query<'w, 's, &'static SkinnedMesh>,
+    Query<'w, 's, &'static GlobalTransform>,
+);
 
 /// The widest a body is taken to be, a side: the import's turning reach (RAPIDASH's is 2.7 m, flames and all) is more than the body.
 const MAX_RADIUS: f32 = 1.2;
@@ -2021,8 +2031,7 @@ pub(super) fn camera(
     time: Res<Time>,
     mut camera: Single<(&mut Transform, &mut Projection, Option<&mut DistanceFog>), With<SceneCamera>>,
     ball: Query<(&BallPart, &Transform), Without<SceneCamera>>,
-    skins: Query<(&SkinnedMesh, &InheritedVisibility)>,
-    joints: Query<&GlobalTransform>,
+    models_drawn: DrawnModels,
 ) {
     // `--battle-flow-ball-close` (hidden runs only): the camera stands near the ball while one is shown, to take its pictures.
     if std::env::args().any(|a| a == "--battle-flow-ball-close") && screen.active && director.player.ball.is_some() {
@@ -2061,7 +2070,7 @@ pub(super) fn camera(
     // What the drawn Pokemon and people take this frame, for the eye: by the import's reach and by the bones as they are posed.
     let people_here = if layout.pair { 3 } else { 2 };
     let spots: Vec<Vec3> = (0..layout.count()).map(|b| frame.to_stage(real.battler(b))).chain((0..people_here).map(|i| frame.to_stage(real.person(i)))).collect();
-    let now = posed(&spots, frame, &skins, &joints);
+    let now = posed(&spots, frame, &models_drawn);
     let ease = time.delta_secs().min(0.1) * 0.5;
     state.drawn_hold.resize(spots.len(), (0., 0.));
     for (held, now) in state.drawn_hold.iter_mut().zip(&now) {
