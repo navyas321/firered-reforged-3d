@@ -2520,6 +2520,16 @@ fn on_zone(world: &firered_native_prototype::World, map: &str, x: u16, y: u16) -
     world.laid.as_ref().map_or(at, |laid| laid.exact(map, at))
 }
 
+/// The whiteout's two lines ("... whited out!", "... scurried back home ..."): nobody speaks them, so no name tag (BUG-5e1a7b9f).
+fn whiteout_box(pages: Vec<String>) -> (String, Vec<String>, usize) {
+    (String::new(), pages, 0)
+}
+
+#[test]
+fn the_whiteout_s_lines_wear_no_name() {
+    assert_eq!(whiteout_box(vec!["RED whited out!".into()]), (String::new(), vec!["RED whited out!".to_owned()], 0));
+}
+
 /// The closing lines: nobody speaks them, so they wear no name (BUG-5e1a7b9f: PROF. OAK's stayed on them); whoever spoke last
 /// (`speaker`, `auto`) is let go of.
 fn credits_lines(speaker: &mut String, auto: &mut bool, player: &str) -> (String, Vec<String>, usize) {
@@ -5171,7 +5181,7 @@ pub(super) fn update(
                 }
             } else if winner == 1 {
                 let (pages, problem) = white_out(&mut simulation, state, core_data, &mut field);
-                simulation.game.dialogue = Some(("Whiteout".into(), pages, 0));
+                simulation.game.dialogue = Some(whiteout_box(pages));
                 if let Some(e) = problem {
                     session.error = e;
                 }
@@ -5459,7 +5469,7 @@ pub(super) fn update(
                                 if let Some(e) = problem {
                                     session.error = e;
                                 }
-                                simulation.game.dialogue = Some(("Whiteout".into(), pages, 0));
+                                simulation.game.dialogue = Some(whiteout_box(pages));
                                 field.stop();
                                 simulation.game.script_locked = false;
                                 mirror(&session, &mut simulation.game);
