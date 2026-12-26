@@ -256,8 +256,9 @@ fn ribbon_side(way: Vec3, eye: Vec3) -> Vec3 {
 }
 
 /// A trail's strip about its first point, each cross-piece its width wide: a ribbon by its own formula, any other turned to the eye
-/// (`back`: toward it). `across`: the picture's u runs from side to side and its v from head to tail.
-fn strip_mesh(s: &made_move::Sprite, back: Vec3, across: bool, ribbon: bool) -> Mesh {
+/// (`back`: toward it). `across`: the picture's u runs from side to side and its v from head to tail; `from_tail`: the picture's
+/// long way starts at the tail.
+fn strip_mesh(s: &made_move::Sprite, back: Vec3, across: bool, ribbon: bool, from_tail: bool) -> Mesh {
     let head = Vec3::from(s.pos);
     let points: Vec<Vec3> = s.strip.iter().map(|p| Vec3::from(p.0) - head).collect();
     let (mut at, mut uv, mut colours, mut tris) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -270,7 +271,8 @@ fn strip_mesh(s: &made_move::Sprite, back: Vec3, across: bool, ribbon: bool) -> 
         let lit = |v: f32| if s.screen { v.powf(2.2) } else { v };
         for (edge, v) in [(*point + side, 0.), (*point - side, 1.)] {
             at.push(edge.to_array());
-            uv.push(if across { [v, along] } else { [along, v] });
+            let laid = if from_tail { 1. - along } else { along };
+            uv.push(if across { [v, laid] } else { [laid, v] });
             colours.push([lit(r), lit(g), lit(b), a.min(1.)]);
         }
         if i + 1 < points.len() {
@@ -650,7 +652,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         // A mesh lies as it was made and turns about the upright, or as its whole start turn says; a sprite stands as its
         // emitter says (`drawn`).
         let (shape, place) = match &emitter.mesh {
-            _ if strip => (meshes.add(strip_mesh(&s, turned * Vec3::Z, emitter.trail.as_ref().is_some_and(|t| t.lay == "across"), emitter.trail.as_ref().is_some_and(|t| t.facing == "ribbon"))), Transform::from_translation(Vec3::from(s.pos))),
+            _ if strip => (meshes.add(strip_mesh(&s, turned * Vec3::Z, emitter.trail.as_ref().is_some_and(|t| t.lay == "across"), emitter.trail.as_ref().is_some_and(|t| t.facing == "ribbon"), emitter.trail.as_ref().is_some_and(|t| t.first == "tail"))), Transform::from_translation(Vec3::from(s.pos))),
             Some(data) => {
                 let rotation = mesh_turn(&emitter.draw, &s, turned, camera.translation - Vec3::from(s.pos));
                 (
@@ -1220,8 +1222,16 @@ mod tests {
     fn a_trail_said_to_lie_across_has_the_pictures_long_way_along_it() {
         use bevy::prelude::Vec3;
         let s = strip_of([-1., 0., 0.]);
-        assert_eq!(points(&super::strip_mesh(&s, Vec3::Z, true, false)).0, [[0., 0.], [1., 0.], [0., 1.], [1., 1.]]);
-        assert_eq!(points(&super::strip_mesh(&s, Vec3::Z, false, false)).0, [[0., 0.], [0., 1.], [1., 0.], [1., 1.]]);
+        assert_eq!(points(&super::strip_mesh(&s, Vec3::Z, true, false, false)).0, [[0., 0.], [1., 0.], [0., 1.], [1., 1.]]);
+        assert_eq!(points(&super::strip_mesh(&s, Vec3::Z, false, false, false)).0, [[0., 0.], [0., 1.], [1., 0.], [1., 1.]]);
+    }
+
+    /// A trail whose picture starts at its tail has the picture's top row there.
+    #[test]
+    fn a_trail_that_starts_at_its_tail_has_the_pictures_top_row_there() {
+        use bevy::prelude::Vec3;
+        let s = strip_of([-1., 0., 0.]);
+        assert_eq!(points(&super::strip_mesh(&s, Vec3::Z, true, false, true)).0, [[0., 1.], [1., 1.], [0., 0.], [1., 0.]]);
     }
 
     /// A ribbon turns by its program's formula (up for the vector the file does not say): flying east, seen 48 degrees down, its
@@ -1230,7 +1240,7 @@ mod tests {
     fn a_ribbon_turns_by_its_programs_formula_not_flat_to_the_eye() {
         use bevy::prelude::Vec3;
         let s = strip_of([-1.8, 0., 0.]);
-        let at = points(&super::strip_mesh(&s, Vec3::new(0., 0.743, 0.669), true, true)).1;
+        let at = points(&super::strip_mesh(&s, Vec3::new(0., 0.743, 0.669), true, true, false)).1;
         for pair in at.chunks(2) {
             let cross = (pair[0] - pair[1]).normalize();
             assert!(cross.dot(Vec3::new(0., 0.940, 0.342)).abs() > 0.999, "{cross}");

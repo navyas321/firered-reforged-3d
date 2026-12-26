@@ -778,6 +778,8 @@ def square_ends(files, out_dir):
             top, bottom = (0, 0, width, 1), (0, height - 1, width, height)
             left, right = (0, 0, 1, height), (width - 1, 0, width, height)
             sides, ends = ([left, right], [top, bottom]) if e['trail'].get('lay') == 'across' else ([top, bottom], [left, right])
+            if e['trail'].get('first') == 'tail':               # the picture's start lies at the tail
+                ends = ends[::-1]
             sides += [end for end, key in zip(ends, (keys[0], keys[-1])) if key[1] > 0]
             if any(alpha.crop(side).getextrema()[1] > 127 for side in sides):
                 e['trail'] = {**e['trail'], 'solid_edge': True}

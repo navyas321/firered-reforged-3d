@@ -268,6 +268,18 @@ pub struct Trail {
     pub lay: String,
     /// How the strip turns: "ribbon": by its program's formula. No word: flat to the eye.
     pub facing: String,
+    /// Which end of the strip takes the picture's top row (its left column where it lies along): "tail"; no word: the head.
+    pub first: String,
+    /// The strip's colour and alpha over its particle's life: the whole strip at the particle's age.
+    pub over_life: OverLife,
+}
+
+/// Keys over a particle's life; none: white.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct OverLife {
+    pub colour: Vec<[f32; 4]>,
+    pub alpha: Vec<[f32; 2]>,
 }
 
 /// The points of a trail's strip.
@@ -2112,8 +2124,9 @@ impl Made {
                         point = std::array::from_fn(|a| point[a] + is[a] - was[a]);
                     }
                     let own = if trail.inherit { sprite.rgba } else { [1.; 4] };
-                    let colour = |a: usize| own[a - 1] * at_keys(&trail.colour, u, a, 1.);
-                    (point, [colour(1), colour(2), colour(3), own[3] * at_keys(&trail.alpha, u, 1, 1.)])
+                    let aged = (age / life.max(f32::EPSILON)).clamp(0., 1.);
+                    let colour = |a: usize| own[a - 1] * at_keys(&trail.colour, u, a, 1.) * at_keys(&trail.over_life.colour, aged, a, 1.);
+                    (point, [colour(1), colour(2), colour(3), own[3] * at_keys(&trail.alpha, u, 1, 1.) * at_keys(&trail.over_life.alpha, aged, 1, 1.)])
                 })
                 .collect();
             let wide = sprite.size[0] * trail.width;
@@ -4034,6 +4047,17 @@ mod tests {
         assert!(strip.second.is_some() && strip.combine == Combine::Add, "{:?} {:?}", strip.second, strip.combine);
         let trail = made.files["f"][0].trail.as_ref().expect("read");
         assert_eq!((trail.lay.as_str(), trail.facing.as_str()), ("across", "ribbon"));
+    }
+
+    /// The trail's own colour over its particle's life, over the colour along it: a fade in and out of the whole strip.
+    #[test]
+    fn a_trails_colour_over_life_is_the_whole_strips_at_the_particles_age() {
+        let made = brilliant(r#"{"count":1,"life":20,"size":[1,1,1],"direction":[0,0,1],"push":0.5,"trail":{"life":0.5,"width":2,"world":true,"alpha":[[0,1],[1,0]],"over_life":{"alpha":[[0,0],[0.5,1],[1,0]]}}}"#);
+        for (frame, head) in [(5., 0.5), (10., 1.)] {
+            let drawn = made.sprites(frame, anchor);
+            let strip = &drawn.iter().find(|s| !s.strip.is_empty()).expect("the trail").strip;
+            assert!((strip[0].1[3] - head).abs() < 1e-3 && strip[11].1[3].abs() < 1e-3, "frame {frame}: {:?} {:?}", strip[0].1, strip[11].1);
+        }
     }
 
     #[test]

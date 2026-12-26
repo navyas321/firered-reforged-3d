@@ -154,7 +154,7 @@ BLENDS = {(5, 1, 0): ('add', None), (5, 10, 0): ('over', None), (5, 1, 2): ('sub
           (4, 1, 0): ('screen', None), (1, 0, 0): ('over', 'solid'), (1, 10, 0): ('over', 'premultiplied'), (1, 1, 0): ('add', 'solid')}
 # What the reader does not read, by name. HOLDS: the move keeps our look (moves/made.py `lacks`). Every other name is only said.
 HOLDS = ('colour state', 'combine', 'blend pair', 'render mode', 'sheet grid', 'sheet time', 'sub-emitter', 'trail', 'primitive colour',
-         'primitive alpha', 'alpha expression', 'fresnel', 'starting half turn', 'picture channel')
+         'primitive alpha', 'alpha expression', 'fresnel', 'starting half turn', 'picture channel', 'trail picture scale')
 # The names a material's keywords may carry (the shader's own): these start the ones whose number is read, or asks nothing we miss...
 KEYWORD_STARTS = ('_ALPHAEXPRESSION_', '_ALPHAPRIMITIVE', '_COLORPRIMITIVE', '_ALPHATEXTURE', '_COLORTEXTURE', '_MULTITEXTUREMODE_',
                   '_DISTORTION_', '_FRESNELALPHATYPE_', '_SOFTPARTICLESENABLED_', '_MESHENABLED_', '_MULCOLORENABLED_', '_ALPHATEST_',
@@ -185,7 +185,21 @@ NUMBERS = (('_TexRgbPowRef', (0, 1), 'picture power'), ('_CombinerAnim', (0,), '
           ('_SoftParticlesEnabled', (0,), 'soft particle'))
 
 
-def trail_said(e, trail):
+def trail_lay(e, turned):
+    """How a trail's picture lies, by the component that turns its first picture (`turned`: its turn in radians, its scale across and
+    down). A quarter turn either way lays the picture's long way along the strip ("across"); which end takes its top row is a
+    reading: turned first, then scaled, the picture's start at the head. A scale other than one either way is not drawn."""
+    turn, across, down = turned
+    if abs(abs(across) - 1.0) > 0.001 or abs(abs(down) - 1.0) > 0.001:
+        e['unread'].add('trail picture scale')
+    quarters = round(turn / (math.pi / 2)) % 4
+    if quarters % 2:
+        e['trail']['lay'] = 'across'
+        if (quarters == 1) != (down > 0):
+            e['trail']['first'] = 'tail'
+
+
+def trail_said(e, trail, turned=None):
     """A trail drawn behind each particle (`trail`, moves/FORM.md). A ribbon through the particles, a life or a width said as a
     curve and a ratio under one are unread."""
     life, width = trail.get('lifetime') or {}, trail.get('widthOverTrail') or {}
@@ -200,6 +214,15 @@ def trail_said(e, trail):
     e['trail'] = {'life': _n(life.get('scalar', 1.0)), 'width': _n(width.get('scalar', 1.0)), 'colour': colour, 'alpha': alpha,
                   'world': bool(trail.get('worldSpace')), 'dies': bool(trail.get('dieWithParticles')),
                   'inherit': bool(trail.get('inheritParticleColor'))}
+    aging = trail.get('colorOverLifetime') or {}
+    if aging:
+        got = colour_record(aging)
+        if got is None:
+            e['unread'].add('colour state')
+        elif any(v != 1.0 for keys in got[:2] for key in keys for v in key[1:]):
+            e['trail']['over_life'] = {'colour': got[0], 'alpha': got[1]}
+    if turned:
+        trail_lay(e, turned)
 
 
 def renderer_said(e, renderer):
@@ -338,8 +361,9 @@ def worn(e, keys):
     return True
 
 
-def emitter(name, t, material=None, renderer=None, picture=None):
-    """One emitter's record of a system `t`, its `material`'s numbers, its `renderer`'s record and its picture's size."""
+def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
+    """One emitter's record of a system `t`, its `material`'s numbers, its `renderer`'s record, its picture's size and what turns its first
+    picture (`turned`, `trail_lay`)."""
     start, out = t['InitialModule'], t['EmissionModule']
     life, life_random = _ends(start['startLifetime'])
     if math.isinf(life):                # it never dies: its normalised age stays at the start, as with a life far past any move
@@ -461,7 +485,7 @@ def emitter(name, t, material=None, renderer=None, picture=None):
     if sheet.get('enabled'):
         sheet_said(e, sheet, picture)
     if (t.get('TrailModule') or {}).get('enabled'):
-        trail_said(e, t['TrailModule'])
+        trail_said(e, t['TrailModule'], turned)
     for module, said in MODULES:
         if (t.get(module) or {}).get('enabled'):
             unread.add(said)
@@ -842,12 +866,20 @@ def read(data, shared=(), images=None, grids=None):
             linear = getattr(held, 'm_ColorSpace', 1) == 0      # Unity: 0 its values are linear ones
             images.setdefault(picture, image)
         worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t), t, picture and images[picture].size, raw
+    turns = {}                  # a game object's `MaterialController`: its first picture's turn and scale
+    for o in bundles.of_type('MonoBehaviour'):
+        try:
+            t = bundles.typetree(o)
+        except Exception:       # (a component whose own script's fields the bundle does not carry)
+            continue
+        if t.get('_UvRotation') and t.get('_UvScale0'):
+            turns[t['m_GameObject']['m_PathID']] = t['_UvRotation'][0]['x'], t['_UvScale0'][0]['x'], t['_UvScale0'][0]['y']
     out = []
     for o in bundles.of_type('ParticleSystem'):
         t = bundles.typetree(o)
         go = names.get(t['m_GameObject']['m_PathID'])
         floats, picture, linear, mesh, renderer, size, raw = worn.get(t['m_GameObject']['m_PathID'], (None, None, False, None, None, None, None))
-        made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats, renderer, size)
+        made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats, renderer, size, turns.get(t['m_GameObject']['m_PathID']))
         if grids is not None:
             grid_said(grids, raw, t, renderer)
             if raw and renderer and renderer.get('m_RenderMode') != 1:

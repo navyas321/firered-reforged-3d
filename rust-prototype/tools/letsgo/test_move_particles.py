@@ -1267,3 +1267,36 @@ def test_a_striped_meshs_colour_over_life_is_counted_once():
 def test_the_first_stripe_colours_alpha_is_the_alpha():
     e = striped(2, (1.0, 1.0, 1.0, 0.2), (0.0, 0.0, 0.0, 1.0))
     assert e['alpha'] == [[0.0, 0.2]]
+
+
+def trail_of(more=None, turned=None):
+    trail = {'enabled': True, 'mode': 0, 'ratio': 1.0, 'lifetime': constant(0.5), 'widthOverTrail': constant(1.0), **(more or {})}
+    return bd_particles.emitter('made', system(TrailModule=trail), turned=turned)
+
+
+def four_keys(colours, colour_times, alphas, alpha_times):
+    keys = {'key%d' % k: one_colour(*colours[k], a=alphas[k]) for k in range(4)}
+    times = {'ctime%d' % k: int(colour_times[k] * 65535) for k in range(4)}
+    times.update({'atime%d' % k: int(alpha_times[k] * 65535) for k in range(4)})
+    return {'minMaxState': 1, 'maxGradient': {'m_NumColorKeys': 4, 'm_NumAlphaKeys': 4, **keys, **times}}
+
+
+def test_a_trails_colour_over_its_particles_life_is_read():
+    aging = four_keys([(0.0, 0.0, 0.0), (0.2846, 0.0, 1.0), (1.0, 0.0, 0.6998), (0.0, 0.0, 0.0)], [0.0, 0.12, 0.28, 0.5],
+                      [0.0, 0.2647, 1.0, 0.0], [0.0, 0.21, 0.68, 1.0])
+    got = trail_of({'colorOverLifetime': aging})['trail']['over_life']
+    assert [k[1:] for k in got['colour']] == [[0.0, 0.0, 0.0], [0.2846, 0.0, 1.0], [1.0, 0.0, 0.6998], [0.0, 0.0, 0.0]]
+    assert [round(k[0], 2) for k in got['alpha']] == [0.0, 0.21, 0.68, 1.0] and [k[1] for k in got['alpha']] == [0.0, 0.2647, 1.0, 0.0]
+    white = {'minMaxState': 0, 'maxColor': one_colour(1.0, 1.0, 1.0)}
+    assert 'over_life' not in trail_of({'colorOverLifetime': white})['trail'] and 'over_life' not in trail_of()['trail']
+
+
+def test_a_trails_picture_lies_and_starts_as_its_component_turns_it():
+    quarter = 1.570796
+    for turned, lay, first in (((quarter, 1.0, -1.0), 'across', 'tail'), ((-quarter, 1.0, 1.0), 'across', 'tail'),
+                               ((quarter, 1.0, 1.0), 'across', None), ((-quarter, 1.0, -1.0), 'across', None),
+                               ((0.0, 1.0, 1.0), None, None), (None, None, None)):
+        trail = trail_of(turned=turned)['trail']
+        assert (trail.get('lay'), trail.get('first')) == (lay, first), turned
+    scaled = trail_of(turned=(quarter, 1.0, 0.94))
+    assert 'trail picture scale' in scaled['unread'] and bd_particles.holds('trail picture scale')

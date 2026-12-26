@@ -1181,6 +1181,24 @@ def test_a_trail_that_fades_out_at_its_tail_is_not_held_for_that_end(tmp_path):
     assert marked([[0.0, 1.0]]) and not marked([[0.0, 1.0], [1.0, 0.0]])
 
 
+def test_a_trail_that_starts_at_its_tail_has_its_pictures_top_there(tmp_path):
+    """Lying across, a trail's two ends are the picture's top and bottom; which of them is at the head is the trail's `first`."""
+    from PIL import Image
+    (tmp_path / 'made' / 'pictures').mkdir(parents=True)
+    top = Image.new('RGBA', (4, 4), (0, 0, 0, 0))
+    for x in range(1, 3):
+        top.putpixel((x, 0), (255, 255, 255, 255))
+    top.save(tmp_path / 'made' / 'pictures' / 'top.png')
+
+    def marked(**more):
+        trail = {'life': 0.5, 'alpha': [[0.0, 1.0], [1.0, 0.0]], 'lay': 'across', **more}
+        files = {'a.ptcl': [{'trail': trail, 'blend': 'over', 'picture': {'file': 'made/pictures/top.png'}}]}
+        made.square_ends(files, str(tmp_path))
+        return 'solid_edge' in files['a.ptcl'][0]['trail']
+
+    assert marked() and not marked(first='tail')
+
+
 def test_the_game_is_said_to_play_a_models_turn_to_a_pokemon_and_no_longer_a_drawing_mode():
     assert 'model_turn_to' in made.PLAYED and 'model_mode' not in made.PLAYED
 
