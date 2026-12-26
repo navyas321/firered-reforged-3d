@@ -5527,6 +5527,8 @@ class Maker:
                     piece = water_piece(romfs, world, work, zone, set(lies), lakes, log, lies, rock)
                     if piece:
                         placed_, used = placed_ + [dict(model=piece[0], at=[0, 0, 0], turn=0, scale=[1, 1, 1])], used | piece[1]
+                if zone.get('south_walls') is not None and zone.get('kind') in OPEN:
+                    log("world: %s: %d of %d rock tops stand higher in FireRed's drawn order" % ((zone.get('zone'),) + made_ground.risen(made_ground.laid(zone, housed))))
                 outdoor = zone.get('kind') in skirt.OUTDOOR and zone.get('cells')
                 faces = list(triangles(own, zone['origin'])) if key and zone.get('cells') else []      # read once: the tops and the skirt
                 tops = stand.tops(faces, zone['cells'], zone.get('heights')) if faces else []

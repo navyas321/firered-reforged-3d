@@ -34,3 +34,9 @@ def test_every_top_stands_a_course_for_each_south_wall_row_under_it():
     zone['south_walls'] = ['   ', '   ', 'SSS', '   ', 'SSS', '   ', '   ']
     tops, _ = made_ground.rock_field(zone)
     assert (tops[1, 5], tops[1, 3], tops[1, 1]) == (1.0, 2.0, 3.0)
+
+
+def test_the_maker_says_how_many_of_a_place_s_tops_rose():
+    zone = tiered(0, 100, 'S')
+    assert made_ground.risen(zone) == (1, 2)
+    assert made_ground.risen(tiered(50, 0, None)) == (0, 2)

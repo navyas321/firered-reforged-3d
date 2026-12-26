@@ -219,6 +219,28 @@ def tiered(tops, rock, south):
     return {cell: high[top_of(n)] for cell, n in of.items()}
 
 
+def own_tops(zone, rock):
+    """{top cell: height} as each patch of the zone's `tops` stands by itself: a course over the highest walk nearest it."""
+    heights = zone.get('heights') or [[0] * len(row) for row in zone['cells']]
+    marked = zone.get('tops') or [' ' * len(row) for row in zone['cells']]
+    tops = {}
+    for patch in components({(x, z) for x, z in rock if marked[z][x] == 'T'}):
+        high = round(max(heights[z][x] for x, z in patch) / 100 + TOP, 4)
+        tops.update({cell: high for cell in patch})
+    return tops
+
+
+def risen(zone):
+    """(how many of the zone's tops FireRed's drawn order stands higher, how many tops it has)."""
+    rock = rocks(zone)
+    before = own_tops(zone, rock) if rock else {}
+    patches = components(set(before))
+    if zone.get('south_walls') is None:
+        return 0, len(patches)
+    after = tiered(before, rock, zone['south_walls'])
+    return sum(after[min(p)] > before[min(p)] for p in patches), len(patches)
+
+
 def rock_field(zone):
     """({top cell: its height}, {face cell: (its height, the ground it wears)}) of a town's or a route's rock. A cell of the zone's `tops` is a
     top: flat, all that touch at one height, a course over the highest walk nearest any of them (a rock cell's own height). Every other rock
@@ -233,11 +255,8 @@ def rock_field(zone):
     marked = zone.get('tops') or [' ' * len(row) for row in cells]
     floor, kinds = zone.get('floor'), zone.get('floor_kinds', {})
     plain = added_cells.PLAIN.get(zone.get('kind'), 'ground')
-    top = {(x, z) for x, z in rock if marked[z][x] == 'T'}
-    tops = {}
-    for patch in components(top):
-        high = round(max(heights[z][x] for x, z in patch) / 100 + TOP, 4)
-        tops.update({cell: high for cell in patch})
+    tops = own_tops(zone, rock)
+    top = set(tops)
     if zone.get('south_walls') is not None:
         tops = tiered(tops, rock, zone['south_walls'])
     face = rock - top
