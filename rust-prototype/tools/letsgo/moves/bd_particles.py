@@ -83,9 +83,11 @@ def _times(a, b):
 WHITE = ([[0.0, 1.0, 1.0, 1.0]], [[0.0, 1.0]], None, False)
 
 
-def colours(e, t):
+def colours(e, t, stripe=None):
     """The colours of a system: the game's own shader takes its two from the system's custom data where that is on; the start
-    colour and the colour over life are then a tint over the finished colour (without custom data the colour over life is the colour)."""
+    colour and the colour over life are then a tint over the finished colour (without custom data the colour over life is the colour).
+    A material that says stripe takes its own two colours (`stripe`: `_StripeColor0` and `_StripeColor1` as rgba) in place of the
+    custom data: a trail cannot carry the particle's two."""
     custom, over = t.get('CustomDataModule') or {}, t.get('ColorModule') or {}
 
     def numbers(x):
@@ -112,8 +114,11 @@ def colours(e, t):
             e['colour_pick'] = True
 
     on = custom.get('enabled')
-    for key, name in (('', 'color0'), ('_2', 'color1')):
-        got = read(custom[name]) if on and custom.get(name) else None
+    for n, (key, name) in enumerate((('', 'color0'), ('_2', 'color1'))):
+        if stripe:
+            got = read({'minMaxState': 0, 'maxColor': dict(zip('rgba', stripe[n]))})
+        else:
+            got = read(custom[name]) if on and custom.get(name) else None
         if got:
             put(key, got)
     life = read(over['gradient']) if over.get('enabled') and over.get('gradient') else None
@@ -155,7 +160,7 @@ KEYWORD_STARTS = ('_ALPHAEXPRESSION_', '_ALPHAPRIMITIVE', '_COLORPRIMITIVE', '_A
                   '_DISTORTION_', '_FRESNELALPHATYPE_', '_SOFTPARTICLESENABLED_', '_MESHENABLED_', '_MULCOLORENABLED_', '_ALPHATEST_',
                   '_LIGHTCOLORENABLED_')
 # ...and these stand alone. Any other keyword is one the reader has no row for: it holds its move.
-KEYWORDS = frozenset(('_ALPHABLEND_ON', '_CASCADE_SINGLE', '_STRIPEENABLED_OFF', '_COMBINERANIM0', '_SPHEREMAPENABLED_TEX0_OFF',
+KEYWORDS = frozenset(('_ALPHABLEND_ON', '_CASCADE_SINGLE', '_STRIPEENABLED_OFF', '_STRIPEENABLED_ON', '_COMBINERANIM0', '_SPHEREMAPENABLED_TEX0_OFF',
                       '_SPHEREMAPENABLED_TEX1_OFF', '_SPHEREMAPENABLED_TEX2_OFF'))
 
 
@@ -423,7 +428,12 @@ def emitter(name, t, material=None, renderer=None, picture=None):
             e['grow'] = [[at] + [_n(_at(axis, at)[0]) for axis in axes] for at in sorted({k[0] for axis in axes for k in axis})]
         elif keys:
             e['grow'] = [[at, v, v, v] for at, v in keys]
-    colours(e, t)
+    stripe = None
+    if '_STRIPEENABLED_ON' in (material or {}).get('_keywords', ()):
+        stripe = material.get('_stripe')
+        if not stripe:                      # the switch is on and the file holds no pair: none is made up
+            unread.add('keyword stripeenabled_on')
+    colours(e, t, stripe)
     second = {k: e[k] for k in ('colour_2', 'colour_2_low') if k in e}       # as the file holds it: a dissolve keeps it
     words(e, material or {}, unread)
     # A combiner is not drawn: its stand-in is the first picture whole times the first colour. A dissolve with keys also wears away.
@@ -803,6 +813,8 @@ def read(data, shared=(), images=None, grids=None):
         anim = dict(tree['m_SavedProperties'].get('m_Colors') or ())
         if '_FresnelAlphaRef' in anim:
             floats['_fresnel'] = [anim['_FresnelAlphaRef'][c] for c in 'rg']
+        if '_StripeColor0' in anim and '_StripeColor1' in anim:
+            floats['_stripe'] = [tuple(anim[k][c] for c in 'rgba') for k in ('_StripeColor0', '_StripeColor1')]
         floats['_dissolve_keys'] = [tuple(anim[k][c] for c in 'rgba') for k in ('_CombinerAnim0_%d' % i for i in range(8)) if k in anim]
         bound, moved = main_env(tree), False
         pointer = bound and bound['m_Texture']

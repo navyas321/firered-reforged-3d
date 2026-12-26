@@ -1228,3 +1228,42 @@ def test_the_third_pictures_set_is_read_at_0x360():
 def test_pictures_that_lie_once_and_stand_are_given_no_place():
     assert lg_particles.places_of(block(floats=[(0x2e0, 1.0), (0x2e4, 1.0), (0x330, 1.0), (0x334, 1.0)])) is None
     assert lg_particles.places_of(block()) is None
+
+
+def striped(expression, colour_0, colour_1, custom_data=None, **over):
+    """A system whose material says stripe, with the material's two colours."""
+    t = system(CustomDataModule=custom_data or {'enabled': False}, **over)
+    words = {'_ColorTextureExpression': float(expression), '_keywords': {'_STRIPEENABLED_ON'}, '_stripe': [colour_0, colour_1]}
+    return bd_particles.emitter('made', t, words)
+
+
+def one_key(r, g, b, a=1.0):
+    return {'minMaxState': 0, 'maxColor': one_colour(r, g, b, a)}
+
+
+def test_a_stripe_switch_is_no_unread_keyword():
+    assert bd_particles.unknown_keywords({'_STRIPEENABLED_ON'}) == set()
+
+
+def test_a_striped_material_takes_its_own_two_colours_not_the_custom_data():
+    data = {'enabled': True, 'color0': one_key(1.0, 0.9524, 0.702), 'color1': one_key(1.0, 0.7094, 0.298)}
+    e = striped(2, (1.0, 1.0, 1.0, 1.0), (1.0, 0.6053, 0.0433, 1.0), data)
+    assert e['colour'] == [[0.0, 1.0, 1.0, 1.0]] and e['alpha'] == [[0.0, 1.0]]
+    assert e['colour_2'] == [[0.0, 1.0, 0.6053, 0.0433]] and e['combine'] == 'mix' and e['mix'] is True
+    assert not e['unread']
+
+
+def test_a_striped_meshs_colour_over_life_is_counted_once():
+    keys = {'m_NumColorKeys': 1, 'm_NumAlphaKeys': 2, 'key0': one_colour(0.7605, 0.7233, 0.6878, 1.0),
+            'key1': one_colour(0.7605, 0.7233, 0.6878, 0.0), 'ctime0': 0, 'atime0': int(0.33 * 65535), 'atime1': 65535}
+    data = {'enabled': True, 'color0': {'minMaxState': 1, 'maxGradient': keys}}
+    e = striped(1, (1.0, 1.0, 1.0, 1.0), (0.0, 0.0, 0.0, 1.0), data,
+                ColorModule={'enabled': True, 'gradient': {'minMaxState': 1, 'maxGradient': keys}})
+    assert e['colour'] == [[0.0, 1.0, 1.0, 1.0]] and e['alpha'] == [[0.0, 1.0]] and 'colour_2' not in e
+    assert e['tint'] == [[0.0, 0.7605, 0.7233, 0.6878]]
+    assert [k[1] for k in e['tint_alpha']] == [1.0, 0.0] and abs(e['tint_alpha'][0][0] - 0.33) < 0.001
+
+
+def test_the_first_stripe_colours_alpha_is_the_alpha():
+    e = striped(2, (1.0, 1.0, 1.0, 0.2), (0.0, 0.0, 0.0, 1.0))
+    assert e['alpha'] == [[0.0, 0.2]]
