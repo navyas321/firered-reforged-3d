@@ -2876,6 +2876,23 @@ def test_the_trainer_tower_s_stairs_stand_where_fire_red_s_do_and_a_stair_down_h
     assert make_zone.stairwells(dict(zone='trainer_tower_lobby')) == set()
 
 
+def test_a_rail_closes_the_shut_cells_under_the_trainer_tower_lobby_s_stairs():
+    """The lobby's two shut cells south of its stairs (10..11,3) held floor and nothing on it: bare floor nobody can walk on."""
+    class Pieces:
+        size = {}
+
+        def part(self, zone, word):
+            self.size['pieces/%s.glb' % word] = [3.0, 6.0]
+            return 'pieces/%s.glb' % word, set(), 3.0, False
+
+        def by_rule(self, kind, length=1):
+            self.size['pieces/%s.glb' % kind] = [float(length), 1.0]
+            return 'pieces/%s.glb' % kind, set(), 0, True
+    rows, _, taken = make_zone.furnished(dict(zone='trainer_tower_lobby', width=19, height=17, cells=['#' * 19] * 17), Pieces(), print)
+    assert [(r['at'][0], r['at'][2]) for r in rows if r['model'] == 'pieces/rail.glb' and r['at'][0] == 11.0] == [(11.0, 3.5)]
+    assert {(10, 3), (11, 3)} <= taken
+
+
 def test_pattern_bush_and_berry_forest_wear_viridian_forest_and_a_clump_of_one_material_is_taken_once():
     for name in ('pattern_bush', 'berry_forest'):
         assert make_zone.dress_kind(dict(zone=name, kind='route')) == 'forest'
