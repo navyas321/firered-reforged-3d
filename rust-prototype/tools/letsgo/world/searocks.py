@@ -25,15 +25,14 @@ def cells(triangles, water, heights):
     return [list(c) for c in sorted(out, key=lambda c: (c[1], c[0]))]
 
 
-def of_zone(romfs, where, origin, water, heights):
-    """`cells` of a zone read from the game's files: its model's triangles (every pack of a long zone), no picture read."""
+def models(romfs, where):
+    """[(model, its material names)] of a zone's own model, every pack of a long zone."""
     import gfbmdl
     import gfpak
 
     here = os.path.dirname(os.path.abspath(__file__))      # the maker imports its neighbours by their own names
     if here not in sys.path:
         sys.path.append(here)
-    from .meshes import triangles
 
     def data(source):
         if 'pack' in source:
@@ -44,10 +43,21 @@ def of_zone(romfs, where, origin, water, heights):
         with open(os.path.join(romfs, 'bin', 'field', 'model', folder, name + '.gfbmdl'), 'rb') as f:
             return f.read()
 
-    found = set()
+    out = []
     for source in [where] + [dict(pack=part) for part in where.get('more', ())]:
+        if 'room' in source and not os.path.isfile(os.path.join(romfs, 'bin', 'field', 'model', *source['room'].split('/')) + '.gfbmdl'):
+            continue      # a room with its collision alone has no model
         model = gfbmdl.load(data(source))
-        names = [m['name'] for m in model['materials']]
+        out.append((model, [m['name'] for m in model['materials']]))
+    return out
+
+
+def of_zone(romfs, where, origin, water, heights):
+    """`cells` of a zone read from the game's files: its model's triangles (every pack of a long zone), no picture read."""
+    from .meshes import triangles
+
+    found = set()
+    for model, names in models(romfs, where):
         if not any(n.startswith(ROCK) for n in names):
             continue
         found |= {tuple(c) for c in cells(((names[m], corners) for m, corners, _ in triangles(model, origin)), water, heights)}

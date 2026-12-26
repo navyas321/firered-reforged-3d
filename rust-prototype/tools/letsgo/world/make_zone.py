@@ -51,7 +51,7 @@ import made_rooms  # noqa: E402
 import par  # noqa: E402
 import skirt  # noqa: E402
 import make_materials  # noqa: E402
-from world import made_furniture, through  # noqa: E402
+from world import made_furniture, plates, through  # noqa: E402
 from world.meshes import UNITS, stood_all, triangles  # noqa: E402
 from world import behind, under_crowns, unseen  # noqa: E402
 from world import stood  # noqa: E402
@@ -1988,7 +1988,29 @@ def asked_of(world, zone):
     grass = [('grass', c) for each in [layer] + layer.get('also', []) for c in each.get('grass', [])]
     grass += [('land', c) for each in [layer] + layer.get('also', []) for c in each.get('land', [])]
     ledges = [('ledge', r) for r in layer.get('ledges', [])]
-    return grass + [('stand', c) for c in layer.get('stands', [])] + doors + pc + gates + answers + lain + shut + ledges
+    moved = [('moved', r) for each in [layer] + layer.get('also', []) for r in each.get('moved', [])]
+    return grass + [('stand', c) for c in layer.get('stands', [])] + doors + pc + gates + answers + lain + shut + ledges + moved
+
+
+def moved_parts(model, rows):
+    """`model` (a room of Let's Go's) with the parts each `moved` row names moved by its whole cells ({"part": [names], "by": [dx, dz]}):
+    a part of the room's own that stands where FireRed does not have it. A name the room has not, or a part hung under a turned or scaled
+    one (its move would not be the room's), stops the maker by name. The model given is not changed."""
+    if not rows:
+        return model
+    bones = list(model['bones'])
+    named = {b['name']: i for i, b in enumerate(bones)}
+    for row in rows:
+        for name in row['part']:
+            i = named.get(name)
+            up = bones[i]['parent'] if i is not None else -1
+            while 0 <= up and not any(bones[up]['rot']) and tuple(bones[up]['scale']) == (1, 1, 1):
+                up = bones[up]['parent']
+            if i is None or up >= 0:
+                raise ValueError('the room has no part %s that can be moved' % name)
+            x, y, z = bones[i]['trans']
+            bones[i] = dict(bones[i], trans=(x + row['by'][0] * UNITS, y, z + row['by'][1] * UNITS))
+    return dict(model, bones=bones)
 
 
 # FireRed's way hopped -> (the zone's own ledge mark, the hop's behaviour: its lip and turn are a hop's)
@@ -4757,6 +4779,7 @@ def by_our_rule(rows):
 
 def make_things(asked, zone, model, materials, pictures, pieces, world, log, planted=frozenset()):
     """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone."""
+    asked = plates.unmade(asked, {tuple(c) for c in zone.get('plates', ())})      # Let's Go's own switch plate is the switch
     out, files = [], set()
     hung_at = set()      # columns of the back wall that hung things have
     furnished = furnished_cells(zone)
@@ -4871,7 +4894,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
             out.append(dict(model=made[0], at=[x + 0.5, floor, z + 0.5], turn=0, scale=[1, 1, 1]))
             files.update([made[0], *made[1]])
     for what, cell in asked:
-        if what in ('act', 'blocked', 'grass', 'land', 'ledge'):
+        if what in ('act', 'blocked', 'grass', 'land', 'ledge', 'moved'):
             continue
         if what == 'gate':
             if cell.get('model'):      # it is the zone's own object spot: place() names its cells on that spot's piece
@@ -5325,6 +5348,7 @@ class Maker:
                 if key:
                     motion = room_motion(romfs, json.loads(key))
                     own, built = built_gates(model, zones[name]['origin'])      # Let's Go's own gates: a piece each
+                    own = moved_parts(own, [row for what, row in asked_of(world, name) if what == 'moved'])
                     whole, wears = own, materials
                     said_ = json.loads(key)
                     if 'pack' in said_:      # the area's sea and rivers lie in packs of their own, over several zones: this zone's part

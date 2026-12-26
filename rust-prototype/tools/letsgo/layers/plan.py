@@ -56,6 +56,7 @@ class Place(NamedTuple):
     off: dict = {}  # keepers drawn off their cell's middle, where Let's Go's own stands: {event: [dx, dz]}
     things: list = []  # events of what lies or is in the way (balls, trees, rocks): no crown moves them (crowns.py)
     hand: list = []  # events a final rows file placed: no later step moves them
+    parts: list = []  # parts of the room's own model a zone's rows move for the maker: [{"part": [names], "by": [dx, dz]}]
 
 
 class Plan(NamedTuple):
@@ -300,7 +301,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
     blank = {(x, z) for z, row in enumerate(data[zone_id]["cells"]) for x, c in enumerate(row) if c == " " and (part is None or inside((x, z)))}
     pushed = []  # walls of the zone that are walked here: a boulder's push way (D-1546)
     goals, set_on, unsolved, holes = boulders.lay(place, zone["walked"], made.cells, laid.named, field, walls, pushed, blank,
-                                                  functools.partial(joins_levels, data[zone_id]))
+                                                  functools.partial(joins_levels, data[zone_id]),
+                                                  {tuple(c) for c in data[zone_id].get("plates", ())})
     zone["walked"] |= set(pushed)
     opened += pushed
     for ident, cell in set_on.items():
@@ -536,7 +538,8 @@ def run(folder, firered, rows=alias.ROWS, field=None, only=None):
                 # a way round that no event of FireRed's names: a barrier a row stands in it until FireRed's flag
                 barriers = [{"cells": r["gate"], "model": None, "make": "barrier", "opens": r["opens"], "shut": True}
                             for r in table.files[zone_id]["rows"] if "gate" in r]
-                places[key] = got._replace(ledges=asked[zone_id], gates=list(got.gates) + barriers)
+                places[key] = got._replace(ledges=asked[zone_id], gates=list(got.gates) + barriers,
+                                           parts=[{"part": r["part"], "by": r["by"]} for r in table.files[zone_id]["rows"] if "part" in r])
             else:
                 (not_made if got[0] == "not made" else no_way).append(got[1])
     for _, one, two, cells in doors.agree([(key.split("@")[0], p.anchored.cells, p.doors_made) for key, p in places.items()], firered):
@@ -557,6 +560,8 @@ def write(got, folder):
                 "stands": [list(c) for c in p.stands], "trees": [list(c) for c in p.anchored.trees], "faces": p.faces, "doors_made": [dict(d, cell=list(d["cell"])) for d in p.doors_made], "pc": p.pc}
         if p.opened:
             made["open"] = p.opened
+        if p.parts:
+            made["moved"] = p.parts
         if p.acts:
             made["acts"] = p.acts
         if p.gates:

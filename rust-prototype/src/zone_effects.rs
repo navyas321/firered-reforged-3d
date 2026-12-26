@@ -27,7 +27,7 @@ pub(super) fn draw(
     mut c: Commands,
     s: Res<Simulation>,
     zones: Option<Res<ZoneScenes>>,
-    screen: Res<super::battle_screen::Screen>,
+    (screen, ship): (Res<super::battle_screen::Screen>, Option<Res<super::ss_anne_screen::ShipDraw>>),
     time: Res<Time>,
     mut kit: ResMut<super::move_kit::Kit>,
     server: Res<AssetServer>,
@@ -71,7 +71,9 @@ pub(super) fn draw(
     state.secs += time.delta_secs();
     let state = &*state;
     let near = |p: &&world_effects::Placed| !screen.active && (p.at[0] - s.displayed.x).hypot(p.at[2] - s.displayed.z) <= REACH;
-    let sprites = state.placed.iter().filter(near).filter_map(|p| Some((p, state.effects.get(&p.name)?))).flat_map(|(p, effect)| {
+    // (the S.S. ANNE's smoke moves with her: not a zone's row)
+    let smoke = ship.as_ref().and_then(|ship| ship.smoke.as_ref()).filter(|_| !screen.active);
+    let sprites = state.placed.iter().filter(near).chain(smoke).filter_map(|p| Some((p, state.effects.get(&p.name)?))).flat_map(|(p, effect)| {
         world_effects::sprites(effect, state.secs, p).into_iter().map(move |sprite| (sprite, &effect.files))
     });
     made_play::lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, &format!("{name}/effects"), sprites, &camera, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), InWorld, (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), true, true));
