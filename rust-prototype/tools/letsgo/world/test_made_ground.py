@@ -1420,3 +1420,15 @@ def test_the_ground_under_a_fall_is_a_bed_under_the_water_s_line():
     half = made_ground.surface(zone, {})
     assert half[2, 2] == (round(2.875 - made_ground.BED, 4), 'waterfall')
     assert half[2, 3] == (round(2.625 - made_ground.BED, 4), 'waterfall')
+
+
+def test_no_face_cell_stands_in_a_three_sided_hole_of_the_rock():
+    """Sevault Canyon and Mt. Ember: a face cell took the walk's height two cells in from it while the mass on three sides stood a course or
+    more over it: a dark square hole in the rock's top (BUG-5e1a7b8c)."""
+    zone = rock_zone(['#####', '####.', '#####'], [[131, 131, 131, 131, 131], [131, 131, 131, 131, 131], [131, 131, 131, 131, 131]],
+                     ['TT   ', 'TT   ', 'TT   '])
+    tops, faces = made_ground.rock_field(zone)
+    high = {**{c: v[0] for c, v in faces.items()}, **tops}
+    holes = [c for c, h in high.items() if sum(high.get(n, h) >= h + 0.5 for n in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1))) >= 3]
+    assert not holes, holes
+

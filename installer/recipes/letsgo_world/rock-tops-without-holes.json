@@ -1,0 +1,7 @@
+{
+  "id": "rock-tops-without-holes",
+  "areas": "all",
+  "changes": "A cell of rock walled by higher rock on three sides stands level with it",
+  "gains": "No dark square holes in the tops of the rock",
+  "at": "2.2.3"
+}
