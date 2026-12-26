@@ -1364,7 +1364,7 @@ def at_the_players_side(place, cells, walked, found, held=()):
     return out
 
 
-def _flanked(place, cells, walked, ident, held, laid):
+def _flanked(place, cells, walked, ident, held, laid, placed=()):
     """The one-cell triggers on two opposite sides of `ident` in FireRed, laid on the same sides of his made cell (the Dojo's master turns
     to the side its script names). Nothing moves unless every one of them has floor there. -> the events moved."""
     at = next(tuple(n["at"]) for n in place["npcs"] if "npc:%d" % n["local_id"] == ident)
@@ -1374,6 +1374,8 @@ def _flanked(place, cells, walked, ident, held, laid):
         name = "trigger:%d,%d" % trig
         if name in cells and abs(trig[0] - at[0]) + abs(trig[1] - at[1]) == 1:
             mine[name] = (trig[0] - at[0], trig[1] - at[1])
+    if set(mine) & set(placed):     # a row's cell is where its event lies: the flank is not laid over it (Cerulean's grunt stood on his)
+        return []
     sides = set(mine.values())
     lines = [t for t in laid if set(t["events"]) & set(mine)]
     if not any((-x, -y) in sides for x, y in sides) or any(len(t["events"]) > 1 or len(t["cells"]) > 1 for t in lines):
@@ -1390,9 +1392,9 @@ def _flanked(place, cells, walked, ident, held, laid):
     return out
 
 
-def flanked_world(world, maps):
+def flanked_world(world, maps, rows=None):
     """_flanked over every written layer of the world, after the passes that move a person: whoever FireRed flanks with two one-cell triggers
-    is flanked by them where he ended up. -> [report line]."""
+    is flanked by them where he ended up. `rows`: the rows' table (alias.read): a cell a row places stays. -> [report line]."""
     folder, out = os.path.join(world, "layers"), []
     for name in sorted(os.listdir(folder)):
         if not name.endswith(".json"):
@@ -1416,7 +1418,8 @@ def flanked_world(world, maps):
                 ident = "npc:%d" % n["local_id"]
                 if n["local_id"] not in turned or ident not in cells or "at" not in n:
                     continue
-                moved = _flanked(place, cells, walked, ident, held, layer.get("triggers", []))
+                file = rows.files.get(layer["zone"], {}) if rows else {}
+                moved = _flanked(place, cells, walked, ident, held, layer.get("triggers", []), {r.get("event") for r in file.get("rows", ()) if "cell" in r})
                 if moved:
                     for m in moved:
                         layer["cells"][m] = list(cells[m])
@@ -1427,7 +1430,7 @@ def flanked_world(world, maps):
     return out
 
 
-def where_firered_has_them(place, cells, walked, found, held=(), laid=()):
+def where_firered_has_them(place, cells, walked, found, held=(), laid=(), placed=()):
     """One FireRed stands beside a trigger's cell, and a script only turns, stands on that side of the made trigger cell where every such
     cell says the same (the Dojo's master stood a row north of both cells that start his battle). Never onto a line laid across the floor: the player walks into that (Route 23's
     guards). -> the events moved."""
@@ -1445,7 +1448,7 @@ def where_firered_has_them(place, cells, walked, found, held=(), laid=()):
                 if made is not None and abs(trig[0] - at[0]) + abs(trig[1] - at[1]) == 1:
                     wants.add((made[0] + at[0] - trig[0], made[1] + at[1] - trig[1]))
             if len(wants) > 1:      # no one side holds them all: where FireRed's cells flank him, the cells come to him
-                out += _flanked(place, cells, walked, ident, held, laid)
+                out += _flanked(place, cells, walked, ident, held, laid, placed)
             want = wants.pop() if len(wants) == 1 else None
             taken = {tuple(c) for i, c in cells.items() if i != ident} | {tuple(c) for c in held} | {tuple(c) for t in laid for c in t["cells"]}
             if want in walked and want not in taken and want != tuple(cells[ident]):
