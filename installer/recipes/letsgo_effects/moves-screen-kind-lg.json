@@ -1,5 +1,5 @@
 {
-  "id": "moves-screen-kind",
+  "id": "moves-screen-kind-lg",
   "areas": ["moves"],
   "changes": "A move's particle now carries whether its file draws it on the screen",
   "gains": "Moves' screen parts are told from parts in the world",
