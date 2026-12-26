@@ -240,3 +240,11 @@ def test_3f_s_8_3_meets_the_row_18_stairs_exactly_when_firered_s_do():
     high = next(k for k in things_["3f"] if k.endswith(":8,3"))
     assert low
     assert not [(k, on) for k in low for on in (False, True) if apart("3f", on, states, things_, high, k)]
+
+
+@MADE
+def test_every_drawn_shutter_of_the_mansion_shuts_its_own_doorway_and_nothing_shut_is_undrawn():
+    """The statues' flag off and on: no shutter is drawn over a walked cell, no walked cell stops the player under nothing."""
+    _, zones, floors = mansion()
+    said = [(name, *row) for name, layer in floors.items() for row in gates.seen_and_shut(layer, zones[layer["zone"]])]
+    assert not said, "%d: %s" % (len(said), said[:8])
