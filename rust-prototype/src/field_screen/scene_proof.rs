@@ -181,7 +181,7 @@ fn a_walk_is_judged_by_where_it_ends() {
     assert_eq!(walks_off(&[turned(Cell(35, 3), Cell(28, 11), 0), came(Cell(8, 7), Cell(8, 8))], &fr, &door), (1, Vec::new()));
     // Two walks here that FireRed's run sees as one (Pallet: up to the lab's door, then in): the walk into the door is the last.
     let two = [red(Cell(10, 6), Vec::new()), red(Cell(10, 4), Vec::new())];
-    assert_eq!(walks_off(&two, &[red(Cell(10, 3), Vec::new())], &door), (1, Vec::new()));
+    assert_eq!(walks_off(&two, &[red(Cell(10, 3), Vec::new())], &warp), (1, Vec::new()));
 }
 
 /// Where the list says one of a scene's people (None is the player) is seen after it: any of the cells, or beside the player.
