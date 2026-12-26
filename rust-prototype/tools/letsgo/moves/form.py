@@ -103,6 +103,8 @@ KINDS = [
     K('particle_scale', 0x3e, 'ParticleScale', scaled()),
     K('particle_turn', 0x3f, 'ParticleRotate', turned()),
     K('particle_turn_to', 0x40, 'ParticleRotatePoke', [('toward', 'i', 0, 'dirPoke')]),
+    # A set's turn kept apart from its turn and added to it (Brilliant Diamond's; a reading of its name, by its fields).
+    K('particle_turn_offset', None, 'ParticleRotateOffset', turned()),
     # The ball's light (ee610, ee620): the beam stretched to reach a node (Brilliant Diamond's `ParticleLengthScale`, LIKELY by
     # that twin), a particle put at or sent to a trainer's joint (Let's Go's own, a reading) and that trainer, unseen, placed
     # from the Pokemon. `particle_to_point` is what the event maker makes of the last two (moves/events.py).

@@ -608,14 +608,29 @@ def lay(files, infos, out_dir):
             if apart == (words or {}):
                 draw_picture(name, e, words, further, infos.get(name, {}), out_dir, squared)
                 continue
-            # D-1713: a card the joined pictures would leave with a straight edge keeps its picture as without the join.
-            kept = copy.deepcopy(e)
+            # A card the joined pictures would leave with a straight edge (D-1713), where its own picture alone would not: the join
+            # is held within that picture.
+            alone = copy.deepcopy(e)
             draw_picture(name, e, words, further, infos.get(name, {}), out_dir, squared)
             if card(e) and shows_at_border(name, e, out_dir):
-                draw_picture(name, kept, apart, further, infos.get(name, {}), out_dir, squared)
-                if not shows_at_border(name, kept, out_dir):
-                    e.clear()
-                    e.update(kept)
+                draw_picture(name, alone, apart, further, infos.get(name, {}), out_dir, squared)
+                if not shows_at_border(name, alone, out_dir):
+                    held_within(e, alone, out_dir)
+
+
+def held_within(e, alone, out_dir):
+    """The joined picture of `e` with its alpha held to twice that of `alone` (the same card without the join): the further picture
+    breaks the edge, and nothing shows where the first picture is clear."""
+    from PIL import Image, ImageChops
+    with Image.open(os.path.join(out_dir, e['picture']['file'])) as img:
+        joined = img.convert('RGBA')
+    with Image.open(os.path.join(out_dir, alone['picture']['file'])) as img:
+        first = img.convert('RGBA').getchannel('A').resize(joined.size)
+    joined.putalpha(ImageChops.darker(joined.getchannel('A'), ImageChops.add(first, first)))
+    rel = 'made/pictures/%s-held.png' % e['picture']['file'].rsplit('/', 1)[-1][:-len('.png')]
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    joined.save(os.path.join(out_dir, rel))
+    e['picture']['file'] = rel
 
 
 def bend_join(e, words, further, infos, out_dir):
@@ -1285,7 +1300,7 @@ def split(numbers, lets_go_has, diamond_has):
 
 
 # What the game's player does with a step (src/made_move.rs, src/made_play.rs), and what the battle's own stands in for.
-PLAYED = frozenset('camera_look_at camera_spot camera_pan camera_orbit particle_lens particle_length particle_to_point away model_turn_to model_follow model_speed camera_to camera_reset camera_pos camera_shake camera_twist particle particle_place particle_move particle_scale particle_turn '
+PLAYED = frozenset('camera_look_at camera_spot camera_pan camera_orbit particle_lens particle_length particle_to_point away model_turn_to model_follow model_speed camera_to camera_reset camera_pos camera_shake camera_twist particle particle_place particle_move particle_scale particle_turn particle_turn_offset '
                    'particle_turn_to particle_spot particle_follow particle_shake particle_stop particle_auto_turn particle_to_model particle_follow_model model model_place model_move model_scale model_shake model_spot model_delete particle_colour field_fog trainers_other trainer_seen model_turn clip_slot '
                    'model_visible screen_colour screen_colour_on fade_in fade_out visible visible_others visible_all turn scale tint move_to move_pos feedback feedback_on '
                    'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back turn_to cry float blur blur_on background model_light tint_particles shadow_visible glare stencil weather'.split())
@@ -1294,7 +1309,7 @@ STOOD_IN = frozenset(('damage',))
 # sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
 DRAWN = frozenset(('slide', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
                    'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'through',
-                   'stretched', 'flat', 'upright', 'own', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'places', 'light', 'shine', 'bend', 'bend_over', 'bend_reach', 'bend_masked', 'shift', 'sphere', 'ice'))
+                   'stretched', 'flat', 'upright', 'own', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'places', 'light', 'shine', 'points', 'bend', 'bend_over', 'bend_reach', 'bend_masked', 'shift', 'sphere', 'ice', 'order', 'picture_power'))
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
         'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied', 'alpha_gain', 'alpha_cut', 'alpha_erode')
 # Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).
@@ -1617,6 +1632,14 @@ def bd_pictures(files, images, out_dir):
             linear = e.pop('linear', False)
             lit, tables = e.pop('lit', None), e.pop('light_tables', None)
             if lit and tables:
+                own, strength = tables[1], lit[1]
+                if own and own['image'].width != 256 and own['image'].size != (4, 4):      # a picture of its own
+                    if strength:        # `light_shine`: as a Let's Go mesh's own highlight, not read across
+                        rel = 'made/pictures/bd-own_%s.png' % own['name']
+                        os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+                        own['image'].save(os.path.join(out_dir, rel))
+                        e['shine'] = shine_picture({'file': rel}, strength, out_dir)
+                    tables, lit = (tables[0], None), [lit[0], 0.0]
                 e['light'] = bd_light(tables, lit, out_dir)
             apart = e.pop('apart', None)
             cells = {k: e.pop(k) for k in ('quarter', 'reversed', 'play', 'first', 'frames_at', 'first_random', 'fps') if k in e}
