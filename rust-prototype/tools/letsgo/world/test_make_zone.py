@@ -5535,3 +5535,43 @@ def test_no_rock_or_wall_piece_stands_on_a_harbour_hall_s_deck():
     make_zone.hall_over(zones)
     assert zones['isle']['searocks'] == [[8, 0]] and zones['isle']['walls'][2] == '         '
     assert town['walls'][2] == '    www  ', 'the zone read is not changed'
+
+
+def test_a_way_down_takes_let_s_go_s_short_ladder_and_a_way_up_its_tall_one(tmp_path, monkeypatch):
+    """A down ladder was the donor's up ladder sunk by the pit: posts 2.2 cells over the hole at Navel Rock. Let's Go's own stand 0.47 over it."""
+    def upright(x, high):
+        data, faces = b'', []
+        for a, b, c in [((x, 0, 0), (x + 80, 0, 0), (x, high, 0))] * (2 if high < 200 else 1):
+            for point in (a, b, c):
+                faces.append(len(faces))
+                data += struct.pack('<3f2f', *point, 0.25, 0.75)
+        return dict(polys=[dict(material=0, faces=faces)], attrs=[dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)], data=data)
+    model = dict(materials=[dict(name='ladder001_x')], meshes=[upright(0, 147), upright(1000, 322)], groups=[dict(bone=0, mesh=0), dict(bone=0, mesh=1)],
+                 bones=[part()])
+    monkeypatch.setattr(make_zone, 'edge_source', lambda *a: (model, {}, 'tex', lambda bone, point, normal=False: point[:3]))
+    monkeypatch.setattr(make_zone, 'let_go', lambda source: None)
+
+    def stands(self, cut, materials, texdir):
+        ys = [c[1] for _, corners, _ in make_zone.triangles(cut, (0, 0)) for c in corners]
+        uri = 'pieces/%d.glb' % round((max(ys) - min(ys)) * 100)
+        self.tall[uri] = max(ys) - min(ys)
+        return uri, set(), 0, False
+    monkeypatch.setattr(make_zone.Pieces, '_stands', stands)
+    pieces = make_zone.Pieces('r', str(tmp_path), 'w')
+    assert pieces.ladder('a', down=True)[0] == 'pieces/147.glb'
+    assert pieces.ladder('a', down=False)[0] == 'pieces/322.glb'
+    model['groups'] = model['groups'][1:]
+    assert pieces.ladder('b', down=True) is None, 'a donor with no short ladder gives none, so the next donor is asked'
+
+
+def test_a_donor_with_no_ladder_of_the_kind_wanted_leaves_it_to_the_cave_that_holds_it():
+    """Navel Rock's donor holds only the tall ladder, and so does Victory Road: a way down takes it from a cave that stands one in a hole."""
+    asked = []
+
+    class Pieces(make_zone.Pieces):
+        def ladder(self, zone, down=False):
+            asked.append((zone, down))
+            return None if zone == 't004d0103' else zone
+    pieces = Pieces('r', 'w', 'w')
+    assert (pieces.way_ladder('t004d0103', True), pieces.way_ladder('t004d0103', False)) == ('r010d0101', 'r023d0101')
+    assert asked == [('t004d0103', True), ('r010d0101', True), ('t004d0103', False), ('r023d0101', False)]
