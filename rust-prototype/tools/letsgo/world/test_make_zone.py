@@ -6047,3 +6047,15 @@ def test_a_place_that_is_not_made_again_keeps_its_path_to_the_way_out(tmp_path):
     make_zone.lay_again(str(tmp_path), 'z', zone, None, None)
     with open(tmp_path / 'zones' / 'z.json', encoding='utf-8') as f:
         assert json.load(f)['floor'] == ['p', 'p']
+def test_a_made_top_s_patch_is_cut_from_the_material_s_colour_picture_never_its_toon_table(tmp_path):
+    """The Tower's cap material lists its toon tables first and its picture as Texture01: the patch was cut from the shadow table, and the
+    roof and the lobby's blocks wore dark bands like stands (BUG-5e1a7b85)."""
+    class Seen:
+        texdir = str(tmp_path)
+    table = Image.new('RGB', (64, 64), (40, 40, 40))      # plain at its top left
+    table.save(tmp_path / 'shadowtable.png')
+    colour = Image.new('RGB', (64, 64))
+    colour.putdata([(200, 200, 200) if x >= 48 and y >= 48 else ((x * 37 + y * 91) % 256,) * 3 for y in range(64) for x in range(64)])
+    colour.save(tmp_path / 'frame.png')
+    maps = [dict(picture='shadowtable', slot='ShadowToonTable'), dict(picture='frame', slot='Texture01')]
+    assert make_zone.counter_patch((('m', [dict(maps=maps)], Seen), 0, 1.0)) == (0.75, 0.75, 0.25)

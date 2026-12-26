@@ -4050,7 +4050,9 @@ def counter_patch(worn):
         return None
     (_, settings, pictures), number, repeat = worn
     maps = [m for m in settings[number].get('maps', ()) if m.get('picture')]
-    name = next((m['picture'] for m in maps if m['slot'] == 'Col0Tex'), maps[0]['picture'] if maps else None)
+    # its colour picture, never a toon table or the depth buffer: the Tower's cap lists those first, and its top wore the shadow table's bands
+    maps = [m for m in maps if not m['slot'].endswith('ToonTable') and m['slot'] != 'DepthBuffer']
+    name = next((m['picture'] for slot in ('Col0Tex', 'Texture01') for m in maps if m['slot'] == slot), maps[0]['picture'] if maps else None)
     path = name and os.path.join(pictures.texdir, name + '.png')
     if not (path and os.path.isfile(path)):
         return None
