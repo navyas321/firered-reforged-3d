@@ -6,6 +6,7 @@ import sys
 import pytest
 
 import anchors
+import walks
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import game_data  # noqa: E402
@@ -999,16 +1000,19 @@ def test_who_stands_at_the_player_s_side_in_a_scene_stands_there_on_the_made_flo
 def test_one_firered_stands_beside_a_trigger_stands_beside_the_made_one():
     """The Fighting Dojo's master: between the two cells that start his battle in FireRed, a row north of both on the made floor, where
     Let's Go's own person stands."""
-    fr = place(npcs=[npc(1, (6, 5))], coords=[{"at": [5, 5], "type": "trigger"}, {"at": [7, 5], "type": "trigger"}])
-    z = zone([spot("p", "person", (7, 4))], walked=room(10, 10))
-    rows = [{"event": "trigger:5,5", "cell": [6, 5]}, {"event": "trigger:7,5", "cell": [8, 5]}]
-    made = anchors.anchor(fr, z, fr_entrance=(6, 9), zone_entrance=(7, 9), fr_walked=room(10, 10), rows=rows)
-    assert made.cells["npc:1"] == (7, 5)
+    fr = place(npcs=[npc(1, (6, 5))], coords=[{"at": [5, 5]}, {"at": [7, 5]}])
+    cells = {"npc:1": (7, 4), "trigger:5,5": (6, 5), "trigger:7,5": (8, 5)}
+    found = walks.Found([{"actor": 1, "steps": [], "ends": []}], [])
+    assert anchors.where_firered_has_them(fr, cells, room(10, 10), found) == ["npc:1"] and cells["npc:1"] == (7, 5)
+    cells = {"npc:1": (7, 4), "trigger:5,5": (6, 5), "trigger:7,5": (9, 5)}
+    assert anchors.where_firered_has_them(fr, cells, room(10, 10), found) == [], "the two say different cells: he stays"
+    assert anchors.where_firered_has_them(fr, cells, room(10, 10), walks.Found([], [])) == [], "nobody turns him: Let's Go's spot"
+    walks_too = walks.Found([{"actor": 1, "steps": [], "ends": []}, {"actor": 1, "steps": ["left"], "ends": []}], [])
+    assert anchors.where_firered_has_them(fr, cells, room(10, 10), walks_too) == [], "one who walks to the player is not moved"
 
 
 def test_one_firered_stands_on_a_door_stands_on_the_made_door():
     """Indigo Plateau's credits: BLUE is added in the doorway and walks a step down; laid aside, he walked that step from the grass."""
     fr = place(npcs=[npc(1, (3, 0))], warps=[{"at": [3, 0], "map": "made_hall"}])
-    z = zone([spot("d", "warp", (5, 1), to="made002"), spot("p", "person", (1, 1))])
-    made = anchors.anchor(fr, z, fr_entrance=(3, 0), zone_entrance=(5, 1), fr_walked=room(), alias={"made_hall": "made002"})
-    assert made.cells["npc:1"] == made.cells["warp:3,0"] == (5, 1)
+    cells = {"npc:1": (1, 1), "warp:3,0": (5, 1)}
+    assert anchors.where_firered_has_them(fr, cells, room(), walks.Found([], [])) == ["npc:1"] and cells["npc:1"] == (5, 1)
