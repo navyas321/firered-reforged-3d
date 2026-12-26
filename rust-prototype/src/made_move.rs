@@ -391,6 +391,9 @@ pub struct Emitter {
     pub mesh: Option<MeshData>,
     /// Let's Go, a mesh: which of its pictures (0 the first, 1 the second) its own program reads at the mesh's second places.
     pub second_places: Vec<u32>,
+    /// Brilliant Diamond, a mesh: which of its pictures are placed by the sphere map (0: the first).
+    #[serde(default)]
+    pub sphere: Vec<u32>,
     /// Brilliant Diamond: the picture is no colour but an offset map, and the particle bends what is behind it, this strongly
     /// across and down.
     pub bend: Option<[f32; 2]>,

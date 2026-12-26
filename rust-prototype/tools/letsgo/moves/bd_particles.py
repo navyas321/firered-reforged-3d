@@ -234,6 +234,17 @@ def light_bd(e, floats, unread, second):
     unread.discard('combiner lightparam01')
 
 
+def sphere(e, floats, unread):
+    """A mesh's first picture on the sphere map (`sphere`): the player places it by how the surface mirrors the eye's ray (the formula
+    of Let's Go's bubbles, whose twins say the same word; taken as Brilliant Diamond's: a reading). A card, or another slot, is held."""
+    from . import lg_particles
+    on = {w for w in floats.get('_keywords', ()) if w.startswith('_SPHEREMAPENABLED_') and w.endswith('_ON')}
+    if on != {'_SPHEREMAPENABLED_TEX0_ON'} or e.get('draw') != 'mesh' or 'sphere' not in lg_particles.ON:
+        return
+    e['sphere'] = [0]
+    unread.discard('keyword spheremapenabled_tex0_on')
+
+
 def picture_second(tables):
     """Whether the second table is a picture of its own (no 256 wide ramp): how it is read is not decided, so the emitter is held."""
     return tables[1] is not None and tables[1]['image'].width != 256
@@ -609,6 +620,7 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
                     e['combine'], e['mix'] = 'mix', True
     renderer_said(e, renderer or {})
     light_bd(e, material or {}, unread, second)
+    sphere(e, material or {}, unread)
     if start.get('rotation3D') and e.get('draw') == 'mesh':      # Unity's own three, in its order (z, x, y): the player mirrors them
         three = [list(map(_n, _ends(start[k]))) if k in start else [0.0, 0.0] for k in ('startRotationX', 'startRotationY', 'startRotation')]
         if any(axis[0] for axis in three):      # (about z alone too: without it the mesh is turned about the upright)

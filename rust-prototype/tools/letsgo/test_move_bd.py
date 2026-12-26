@@ -369,6 +369,7 @@ def test_a_second_table_that_is_a_picture_of_its_own_holds_the_emitter():
 def test_a_meshs_first_picture_on_the_sphere_map_is_said_and_a_card_is_held(monkeypatch):
     """`_SPHEREMAPENABLED_TEX0_ON` on a mesh: the player places the first picture by the surface. A card, or a sphere map on another
     slot, is not read; the switch takes it back."""
+    from moves import bd_particles, lg_particles
     floats = {'_keywords': ['_SPHEREMAPENABLED_TEX0_ON']}
     said = 'keyword spheremapenabled_tex0_on'
     e, unread = {'draw': 'mesh'}, {said}

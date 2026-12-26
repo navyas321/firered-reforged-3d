@@ -34,6 +34,15 @@ struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: v
 @group(#{MATERIAL_BIND_GROUP}) @binding(8) var last: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(9) var last_sampler: sampler;
 
+// Where a sphere map is read (made_material.rs `sphere_at`): by the normal and the eye's ray in the view's space, the normal's depth
+// held between 0.2 and 1.
+fn sphere_at(n: vec3<f32>, e: vec3<f32>) -> vec2<f32> {
+    let h = vec3<f32>(n.x, n.y, clamp(n.z, 0.2, 1.0));
+    let r = e - 2.0 * dot(h, e) * h;
+    let m = 2.0 * length(r + vec3<f32>(0.0, 0.0, 1.0));
+    return vec2<f32>(0.5 + r.x / m, 0.5 - r.y / m);
+}
+
 // The card's corner turned by minus `angle` about its middle, before a picture is laid on it.
 fn turned(uv: vec2<f32>, angle: f32) -> vec2<f32> {
     if (angle == 0.0) {
@@ -92,7 +101,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         table = textureSampleLevel(worn, worn_sampler, vec2<f32>(across, 0.5), 0.0).rg;
         two = vec4<f32>(1.0);
     }
-    let one = textureSample(picture, picture_sampler, laid(turned(select(in.uv, second, p.places.x > 0.5), p.turn.x), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy) * p.cell.zw + p.cell.xy);
+    // z above a half: the first picture is placed by the sphere map, then laid by its own numbers as any other.
+    var first = select(in.uv, second, p.places.x > 0.5);
+    if (p.places.z > 0.5) {
+        let n = normalize((view.view_from_world * vec4<f32>(normalize(in.world_normal), 0.0)).xyz);
+        first = sphere_at(n, normalize((view.view_from_world * vec4<f32>(in.world_position.xyz, 1.0)).xyz));
+    }
+    let one = textureSample(picture, picture_sampler, laid(turned(first, p.turn.x), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy) * p.cell.zw + p.cell.xy);
     // (plain white where there is none)
     let three = textureSample(last, last_sampler, laid(turned(in.uv, p.turn.z), p.third, p.third_wrap.xy));
     var t = one * two;
@@ -489,6 +504,15 @@ impl Glowing {
         self.gloss = Vec4::new(by.gloss_power, 0., 0., if by.gloss.is_some() { 1. } else { 0. });
         self
     }
+}
+
+/// Where a sphere map is read, by the normal and the eye's ray in the view's space (the shader's `sphere_at`).
+#[allow(dead_code)]
+pub(super) fn sphere_at(n: Vec3, e: Vec3) -> Vec2 {
+    let h = Vec3::new(n.x, n.y, n.z.clamp(0.2, 1.));
+    let r = e - 2. * h.dot(e) * h;
+    let m = 2. * (r + Vec3::Z).length();
+    Vec2::new(0.5 + r.x / m, 0.5 - r.y / m)
 }
 
 /// The gloss added at a point: the picture times the mirrored light met by the eye, to `power`, times how squarely it faces the light.
