@@ -379,6 +379,7 @@
   "buildings": {
     "cave": {"from": "road010_1", "door": "r010d0101"},
     "house": {"from": "town001", "door": "t001r0101"},
+    "house_low": {"from": "road016_1", "door": "r016r0101"},
     "center": {"from": "town002", "door": "t002pc01"},
     "mart": {"from": "town002", "door": "t002fs01"},
     "hall": {"from": "town002", "door": "t002gym01"}, "ferry": {"from": "town001", "door": "t001r0101"}

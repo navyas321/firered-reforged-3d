@@ -5863,3 +5863,42 @@ def test_a_third_switch_is_a_copy_of_the_zone_s_own_plate_standing_on_its_floor(
     out, _ = make_zone.make_things([('act', dict(cell=[1, 1], behavior=0x20))], zone, None, [], None, pieces, str(tmp_path), lambda *a: None)
     stood = next(p for p in out if p['model'] == made[0])
     assert stood['at'][1] + box[2] == pytest.approx(1.0)      # its foot on the cell's floor
+
+
+@pytest.mark.parametrize('south, stands', [(3, 'low'), (8, 'tall')])
+def test_a_house_that_hides_a_door_south_of_it_is_let_s_go_s_one_storey_house(tmp_path, south, stands):
+    """Seven Island: the two-storey house 3 cells south of the Center's door hid the door and the Center's lower half from play's camera, and the
+    Center read as sunk into the ground. One 8 cells south hides nothing of it."""
+    import numpy as np
+
+    def box(tall):      # a house's north wall, top and south wall, cells about its door cell's middle: z from -3.5 to 0
+        quad = lambda a, b, c, d: [[a, b, c], [a, c, d]]
+        return np.array(quad([-2.6, 0, -3.5], [2.6, 0, -3.5], [2.6, tall, -3.5], [-2.6, tall, -3.5]) +
+                        quad([-2.6, tall, -3.5], [2.6, tall, -3.5], [2.6, tall, 0], [-2.6, tall, 0]) +
+                        quad([-2.6, 0, 0], [2.6, 0, 0], [2.6, tall, 0], [-2.6, tall, 0]), float)
+
+    class Houses:
+        def building(self, source, to, *cut):
+            with open(make_zone.DRESS, encoding='utf-8') as f:
+                low = json.load(f)['buildings']['house_low']
+            name = 'low' if (source, to) == (low['from'], low['door']) else 'tall'
+            return 'pieces/%s.glb' % name, set(), (-2.5, -3.0, 2.5, 0.5), 0.0, None
+
+        def triangles(self, uri):
+            return [box(4.2 if 'tall' in uri else 2.4)]
+
+        def piece(self, *a, **k):
+            return None
+
+        def doorway(self, *a):
+            return None
+    door_z = 2
+    house_z = door_z + south + 4      # the house's door cell: its north wall `south` cells from the other door
+    cells = ['#' * 9] * (house_z + 2)      # nothing walked: the house keeps its full size
+    zone = dict(zone='isle', kind='town', width=9, height=len(cells), cells=cells,
+                doors=[dict(id='isle:door:0', cells=[[4, house_z]], to='isle_house'), dict(id='isle:door:1', cells=[[4, door_z]], to='isle_pc01')])
+    zones = {'isle': zone, 'isle_house': dict(kind='room'), 'isle_pc01': dict(kind='room')}
+    rows, _, _ = make_zone.buildings(zone, zones, Houses())
+    house = next(row for row in rows if row.get('house') == 'isle:door:0')
+    assert house['model'] == 'pieces/%s.glb' % stands
+    assert house['at'][0] == 4.5      # its own door cell and plot
