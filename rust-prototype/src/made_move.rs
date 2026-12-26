@@ -4784,6 +4784,22 @@ mod by_size_tests {
         assert!((plain.pos[2] - 8.).abs() < 1e-4 && (sized.pos[2] - 7.).abs() < 1e-4, "{} {}", plain.pos[2], sized.pos[2]);
     }
 
+    /// A stat's rise is born on its Pokemon: the folder's own file, taken for a rise's look, gives a particle at the place
+    /// of the Pokemon it is placed on; without the file, nothing.
+    #[test]
+    fn a_stat_rise_is_born_on_its_pokemon() {
+        let dir = std::env::temp_dir().join(format!("made-rise-born-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
+        let rise = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"},{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":5,"pos":[0,0,0]}]},"files":{"f":[{"count":1,"every":100,"duration":1,"life":100,"size":[100,100,100]}]}}"#;
+        std::fs::write(dir.join("letsgo_effects/made/es008.json"), rise).expect("file");
+        let found = read(&dir);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        let pokemon = |who: usize, _: u32| Anchor { pos: if who == 0 { [3., 1., 5.] } else { [0.; 3] }, yaw: 0. };
+        let born = made_for(&found, "STAT_UP_ATK").expect("the rise").sprites(10., pokemon);
+        assert_eq!(born.len(), 1);
+        assert_eq!(born[0].pos, [3., 1., 5.]);
+    }
+
     #[test]
     fn a_followed_particle_stands_at_its_pokemons_point() {
         let at = made(r#"{"at":0,"to":60,"do":"particle_follow","handle":1,"on":1,"whom":1,"node":5,"offset":[0,0,0]}"#).sprites(10., anchor).remove(0).pos;
