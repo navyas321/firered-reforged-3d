@@ -5231,6 +5231,21 @@ mod tests {
         assert!((look - (asked.1 + Vec3::Y * 0.2)).length() < 1e-5, "{look}");
     }
 
+    /// The foe's trainer stands by every view out of doors, the second one of a pair too: his hat is a body near the lens as anyone's
+    /// is. He is not counted against a view that holds him.
+    #[test]
+    fn the_foe_s_trainer_stands_by_every_view_but_one_that_holds_him() {
+        use super::{bystanders, with_foes, Frame, Layout};
+        let real = Layout { double: true, pair: true, frame: Frame::STAGE };
+        assert_eq!(with_foes(Vec::new(), real, false), Vec::<Vec3>::new(), "a wild battle");
+        assert_eq!(with_foes(vec![Vec3::ZERO], real, true), [Vec3::ZERO, real.person(1), real.person(2)]);
+        let alone = Layout { double: false, pair: false, frame: Frame::STAGE };
+        let watching = with_foes(Vec::new(), alone, true);
+        let held = Stand { feet: alone.person(1), height: 1.7, radius: 0.35 };
+        assert_eq!(bystanders(&watching, &[]).count(), 1);
+        assert_eq!(bystanders(&watching, &[held]).count(), 0);
+    }
+
     /// An ease between two good views plays only if its steps pass; with a fir in its way the camera cuts instead.
     #[test]
     fn an_ease_plays_only_if_its_frames_pass_else_a_cut() {
