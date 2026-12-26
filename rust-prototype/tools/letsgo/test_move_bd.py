@@ -528,3 +528,15 @@ def test_a_particle_sets_turn_offset_is_read_as_a_turn_of_its_own():
     move = bd.convert([command(15, 'ParticleRotateOffset', scale='-660.000000,400.000000,0.000000', relative='0', move='0')], 7)
     assert [(s['do'], s['rot']) for s in move['steps']] == [('particle_turn_offset', [-660, 400, 0])]
     assert made.lacks(move, {}, {}) == []
+
+
+def test_particles_born_on_a_mesh_are_born_at_its_points_and_fly_out_along_them():
+    """IRON DEFENSE, EARTHQUAKE, SURF: a shape of type 6, by its vertices (place 0): each vertex, scaled as the shape says, in our
+    mirrored space, with its normal for the way out. Another placing, or a turned shape, is not read."""
+    from moves import bd_particles
+    shape = {'type': 6, 'placementMode': 0, 'm_Scale': {'x': 0.01, 'y': 0.02, 'z': 0.01},
+             'm_Rotation': {'x': 0.0, 'y': 0.0, 'z': 0.0}}
+    got = bd_particles.born_points(shape, [(100.0, 100.0, 300.0)], [(1.0, 0.0, 0.0)])
+    assert got == [[-100.0, 200.0, 300.0, -1.0, 0.0, 0.0]]
+    assert bd_particles.born_points(dict(shape, placementMode=1), [(1, 1, 1)], [(0, 1, 0)]) is None
+    assert bd_particles.born_points(dict(shape, m_Rotation={'x': 90.0, 'y': 0.0, 'z': 0.0}), [(1, 1, 1)], [(0, 1, 0)]) is None

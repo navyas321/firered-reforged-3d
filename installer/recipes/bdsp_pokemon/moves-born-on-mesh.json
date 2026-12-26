@@ -1,0 +1,7 @@
+{
+  "id": "moves-born-on-mesh",
+  "areas": ["moves"],
+  "changes": "Brilliant Diamond's particles born on a shape are born at the shape's points",
+  "gains": "Iron Defense, Earthquake and Surf made from Brilliant Diamond's files",
+  "at": "2.2.2"
+}

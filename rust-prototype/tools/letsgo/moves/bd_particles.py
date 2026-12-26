@@ -875,6 +875,35 @@ def mesh_of(pos, uv, tris):
             'tris': [i for t in br.convert_triangles(tris) for i in t]}
 
 
+def born_points(shape, vertices, normals):
+    """Where particles born on a mesh (`ShapeModule` type 6, `placementMode` 0: at its vertices) are born and the way they fly,
+    [x, y, z, nx, ny, nz] each in our space and units, or None: another placing, or a turned shape, is not read."""
+    import bdsp_reader as br
+    turned = shape.get('m_Rotation') or {}
+    if shape.get('placementMode', 0) != 0 or any(turned.get(a, 0.0) for a in 'xyz'):
+        return None
+    scale = [shape.get('m_Scale', {}).get(a, 1.0) for a in 'xyz']
+    out = []
+    for p, n in zip(vertices, normals):
+        way = [n[a] / (scale[a] or 1.0) for a in range(3)]
+        long = sum(w * w for w in way) ** 0.5 or 1.0
+        out.append([_n(c * UNIT) for c in br.convert_vertex([p[a] * scale[a] for a in range(3)])]
+                   + [_n(c) for c in br.convert_vertex([w / long for w in way])])
+    return out
+
+
+def shape_points(bundles, system, shape):
+    """`born_points` of the mesh a particle system's shape names, or None."""
+    import bdsp_unity
+    source = bundles.ref(system, shape['m_Mesh']) if shape.get('type') == 6 and shape.get('m_Mesh', {}).get('m_PathID') else None
+    if source is None:
+        return None
+    _, MeshHandler = bdsp_unity._unitypy()
+    h = MeshHandler(source.read())
+    h.process()
+    return born_points(shape, h.m_Vertices, h.m_Normals) if h.m_Normals else None
+
+
 def renderer_mesh(bundles, renderer, t):
     """mesh_of the mesh a particle renderer draws its particles as (`m_RenderMode` 4), or None."""
     import bdsp_unity
@@ -1121,6 +1150,9 @@ def read(data, shared=(), images=None, grids=None):
         go = names.get(t['m_GameObject']['m_PathID'])
         floats, picture, linear, mesh, renderer, size, raw = worn.get(t['m_GameObject']['m_PathID'], (None, None, False, None, None, None, None))
         made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats, renderer, size, turns.get(t['m_GameObject']['m_PathID']))
+        points = shape_points(bundles, o, t.get('ShapeModule') or {}) if made.get('shape') == 'mesh' else None
+        if points:                          # born at its vertices (moves/FORM.md, `points`)
+            made.update(shape='points', points=points, radius=[1.0, 1.0, 1.0])
         if grids is not None:
             grid_said(grids, raw, t, renderer)
             if raw and renderer and renderer.get('m_RenderMode') != 1:

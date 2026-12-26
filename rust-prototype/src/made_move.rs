@@ -348,6 +348,8 @@ pub struct Emitter {
     pub arc_from: f32,
     /// Let's Go: a circle in this many equal parts, one particle to each in turn (0: each by chance).
     pub parts: u32,
+    /// The `points` shape: where particles are born and the way they fly, [x, y, z, nx, ny, nz] each.
+    pub points: Vec<[f32; 6]>,
     /// A donut: units from its ring to the skin of its tube.
     pub tube: f32,
     /// A cone: radians its sides lean from its axis (+z), units it is filled along the axis, the share of the radius in from
@@ -937,6 +939,13 @@ fn travel(keep: f32, age: f32) -> (f32, f32) {
     }
     let run = (1. - keep.powf(age)) / (1. - keep);
     (run, (age - run) / (1. - keep))
+}
+
+/// The point of a `points` shape the particle of chance `r` (0 to 1) takes, and its way out; the middle where it has none.
+fn point_of(points: &[[f32; 6]], r: f32) -> ([f32; 3], [f32; 3]) {
+    let at = ((r * points.len() as f32) as usize).min(points.len().saturating_sub(1));
+    let Some(p) = points.get(at) else { return ([0.; 3], [0.; 3]) };
+    ([p[0], p[1], p[2]], [p[3], p[4], p[5]])
 }
 
 /// Where on an emitter's shape a particle is born, in shares of the radius per axis, and the way it flies from there. `r` are its
@@ -2042,7 +2051,7 @@ impl Made {
         let age = when - born;
         // Where it is born and the way out of the emitter, the same all its life.
         let own = [r(1), r(2), r(3), r(10)];
-        let (from, way) = if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else { birth(&e.shape, e.arc, e.arc_from, own) };
+        let (from, way) = if e.shape == "points" { point_of(&e.points, own[0]) } else if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else { birth(&e.shape, e.arc, e.arc_from, own) };
         // Where on the shape, and its speed out of it, turn with the shape.
         let mut start: [f32; 3] = std::array::from_fn(|a| from[a] * e.radius[a] + way[a] * e.length * r(11));
         let mut out_of: [f32; 3] = way.map(|w| w * e.speed);
@@ -3216,6 +3225,17 @@ mod tests {
         let out = |p: &[f32; 3]| p[0].hypot(p[2]);
         assert!(at.iter().all(|p| (out(p) - 1.).hypot(p[1]) <= 0.2501), "{at:?}");
         assert!(at.iter().any(|p| p[1].abs() > 0.05) && at.iter().any(|p| out(p) < 0.95) && at.iter().any(|p| out(p) > 1.05), "{at:?}");
+    }
+
+    #[test]
+    fn particles_of_a_points_shape_are_born_at_its_points_and_fly_out_along_their_ways() {
+        let m = lone(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"points","radius":[1,1,1],"speed":10,"points":[[100,0,0,1,0,0],[-100,0,0,-1,0,0]]}"#);
+        let from = anchor(0, 0);
+        let out = |frame: f32| m.sprites(frame, anchor).iter().map(|s| (s.pos[0] - from.pos[0]).abs()).collect::<Vec<f32>>();
+        let born = out(0.);
+        assert!(born.len() == 40 && born.iter().all(|x| (x - 1.).abs() < 1e-3), "{born:?}");
+        let flown = out(10.);
+        assert!(flown.iter().all(|x| (x - 2.).abs() < 1e-3), "each flies on out along its own way: {flown:?}");
     }
 
     #[test]
