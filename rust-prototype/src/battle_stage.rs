@@ -2395,7 +2395,9 @@ pub(super) fn camera(
     // side view, would leave its pieces out of sight or across the lens.
     let held = director.player.look.as_ref().filter(|l| l.delay <= 0.).and_then(|l| firered_native_prototype::made_move::plays(&l.move_id, l.charging).map(|m| m.seen_by(l.side)));
     if held.is_some_and(|m| !m.places_camera() && m.view.is_none()) {
-        let (eye, look) = arc_view(&state.arc.table, layout, 0., 0., &subjects);
+        let home = arc_view(&state.arc.table, layout, 0., 0., &subjects);
+        let shown: Vec<(Vec3, f32)> = (0..layout.count()).filter(|b| !director.player.gone[*b]).map(|b| (real.battler(b), heights[b])).collect();
+        let (eye, look) = home_on_field(state.outdoor.as_mut(), frame, home, &shown);
         let keep = to_keep(eye, look, &mons);
         let (eye, look) = kept_held(&mut state.kept, time.delta_secs(), eye, look, &drawn, &keep, kept_cards.as_ref());
         *camera.0 = Transform::from_translation(world(eye)).looking_at(world(look), Vec3::Y);
@@ -3109,6 +3111,15 @@ impl Outdoor {
         }).collect();
         let may = self.sight.sweep(&frames, &shown, points, self.floor);
         (played, may)
+    }
+}
+
+/// The home view as it is played: on the field it passes the sight test as every other shot does (the spot was chosen by another view
+/// of the row, and the arc's start is its own place).
+fn home_on_field(outdoor: Option<&mut Outdoor>, frame: Frame, home: (Vec3, Vec3), shown: &[(Vec3, f32)]) -> (Vec3, Vec3) {
+    match outdoor {
+        Some(o) => o.view(frame, home, FOV_Y_DEGREES, shown, &[], &[]).unwrap_or(home),
+        None => home,
     }
 }
 
@@ -4762,6 +4773,23 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{} runs turn too fast; first ones: {:#?}", bad.len(), &bad[..bad.len().min(6)]);
+    }
+
+    /// A made move whose file places no camera is seen from the home view: on the field a wall between that view and the two is
+    /// turned past, as for every other shot.
+    #[test]
+    fn a_made_move_s_home_view_passes_the_field_s_sight_test() {
+        use super::{home_on_field, Frame, Outdoor, Sight, Stand, STAGE};
+        let at = |x: f32, y: f32, z: f32| [STAGE.x + x, STAGE.y + y, STAGE.z + z];
+        let wall = [[at(-0.8, 0., 3.), at(0.8, 0., 3.), at(0.8, 3., 3.)], [at(-0.8, 0., 3.), at(0.8, 3., 3.), at(-0.8, 3., 3.)]];
+        let mut o = Outdoor { sight: Sight::new(wall, STAGE), floor: STAGE.y, seen: Default::default(), taken: Vec::new(), home_off: Vec::new() };
+        let home = (STAGE + Vec3::new(0., 1.5, 7.), STAGE + Vec3::new(0., 0.8, 0.));
+        let shown = [(STAGE + Vec3::new(-0.5, 0., 0.), 1.), (STAGE + Vec3::new(0.5, 0., 0.), 1.)];
+        let stands: Vec<Stand> = shown.iter().map(|(feet, height)| Stand { feet: *feet, height: *height, radius: 0.2 }).collect();
+        assert!(!o.sight.sees(home.0, &stands, &[], &[], o.floor, &[]), "the wall hides them from home");
+        let (eye, _) = home_on_field(Some(&mut o), Frame::STAGE, home, &shown);
+        assert!(o.sight.sees(eye, &stands, &[], &[], o.floor, &[]), "seen from {eye}");
+        assert_eq!(home_on_field(None, Frame::STAGE, home, &shown), home, "the arena keeps its home");
     }
 
     /// COMET PUNCH's blows landed out of the picture: at the hit of every class of path that strikes another, the one struck is in
