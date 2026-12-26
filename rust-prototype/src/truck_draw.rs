@@ -13,6 +13,10 @@ pub(super) struct DockPart {
     id: u16,
 }
 
+/// The switch on the statue's plinth.
+#[derive(Component)]
+pub(super) struct Switch(bool);
+
 /// One part of a drawn thing: its middle (the thing's own frame, +z the way it faces), its size and its colour.
 type Part = (Vec3, Vec3, [f32; 3]);
 
@@ -36,11 +40,11 @@ const GATE: [Part; 3] = [
     (Vec3::new(0.45, 0.30, 0.), Vec3::new(0.10, 0.60, 0.10), [0.30, 0.30, 0.32]),
     (Vec3::new(0., 0.50, 0.), Vec3::new(0.90, 0.07, 0.05), [0.85, 0.20, 0.18]),
 ];
-/// The statue: a stone step with a small figure and a round red switch on its front.
+/// The statue where there is no made world: a stone step with a small figure and a red switch on its front.
 const STATUE: [Part; 3] = [
     (Vec3::new(0., 0.12, 0.), Vec3::new(0.56, 0.24, 0.56), [0.55, 0.56, 0.58]),
     (Vec3::new(0., 0.42, 0.), Vec3::new(0.28, 0.36, 0.28), [0.62, 0.63, 0.66]),
-    (Vec3::new(0., 0.18, 0.30), Vec3::new(0.12, 0.12, 0.05), [0.85, 0.15, 0.12]),
+    (Vec3::new(0., 0.18, 0.305), Vec3::new(0.12, 0.12, 0.05), [0.85, 0.15, 0.12]),
 ];
 
 pub(super) fn update(
@@ -54,6 +58,8 @@ pub(super) fn update(
     mut nodes: Query<(&Name, &ChildOf, &Children, &mut Transform), Without<DockPart>>,
     stands: Query<&GlobalTransform>,
     boxes: Query<&Aabb>,
+    (zones, server): (Option<Res<crate::zone_scene::ZoneScenes>>, Res<AssetServer>),
+    mut switches: Query<(&mut Switch, &mut Transform, &MeshMaterial3d<StandardMaterial>), (Without<DockPart>, Without<Name>)>,
 ) {
     let table = firered_native_prototype::people_models::table();
     // What is to be drawn now: the truck's and the statue's objects of the map the player is on, where they are.
@@ -86,6 +92,10 @@ pub(super) fn update(
             wanted.push((p.local_id, shapes, Vec3::new(p.at.0 as f32, 0.0, p.at.1 as f32), facing));
         }
     }
+    // The statue's front and its switch look at the player, who stands behind the way its object faces.
+    for w in wanted.iter_mut().filter(|w| w.1 == STATUE.as_slice()) {
+        w.3 = firered_native_prototype::mew_truck::statue_turn((w.3.sin().round() as i32, w.3.cos().round() as i32));
+    }
     // The harbour's own truck: its box is that of its two nodes' meshes, in the zone's cells.
     let theirs = |name: &Name| matches!(name.as_str(), "truck_main" | "truck_glass");
     let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
@@ -116,8 +126,20 @@ pub(super) fn update(
     }
     for (entity, part, mut transform) in &mut parts {
         match wanted.iter().find(|w| w.0 == part.id) {
-            Some(w) => *transform = Transform::from_translation(w.2).with_rotation(Quat::from_rotation_y(w.3)),
+            Some(w) => *transform = Transform { translation: w.2, rotation: Quat::from_rotation_y(w.3), scale: transform.scale },
             None => c.entity(entity).despawn(),
+        }
+    }
+    let pressed = firered_native_prototype::own_scenes::term("FLAG_GAME_MEW_SWITCH").is_ok_and(|t| session.state.events.flag_get(t.0 as u16));
+    let (knob, knob_size, knob_colour) = firered_native_prototype::mew_truck::switch(pressed);
+    let painted = |colour: [f32; 3]| StandardMaterial { base_color: Color::srgb(colour[0], colour[1], colour[2]), perceptual_roughness: 0.7, ..default() };
+    for (mut switch, mut transform, material) in &mut switches {
+        if switch.0 != pressed {
+            switch.0 = pressed;
+            *transform = Transform::from_translation(Vec3::from(knob)).with_scale(Vec3::from(knob_size));
+            if let Some(material) = materials.get_mut(&material.0) {
+                *material = painted(knob_colour);
+            }
         }
     }
     let mut cube: Option<Handle<Mesh>> = None;
@@ -126,6 +148,19 @@ pub(super) fn update(
             continue;
         }
         let cube = cube.get_or_insert_with(|| meshes.add(Cuboid::new(1., 1., 1.))).clone();
+        // In the made world the statue is Let's Go's own of the Mansion, where the same question is asked, small enough to lie under the truck.
+        let statue = (shapes == STATUE.as_slice()).then(|| zones.as_deref().and_then(|z| z.0.as_ref())).flatten()
+            .and_then(|(folder, name)| firered_native_prototype::world_zone::statue(folder).map(|(file, high)| (format!("{name}/{file}"), high)));
+        if let Some((file, high)) = statue {
+            let size = firered_native_prototype::mew_truck::STATUE_HIGH / high;
+            let scene: Handle<Scene> = server.load(bevy::gltf::GltfAssetLabel::Scene(0).from_asset(file));
+            let at = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw)).with_scale(Vec3::splat(size));
+            c.spawn((DockPart { id }, crate::presentation::geo(), SceneRoot(scene), at, Visibility::default())).with_children(|p| {
+                let place = Transform::from_translation(Vec3::from(knob)).with_scale(Vec3::from(knob_size));
+                p.spawn((Switch(pressed), Mesh3d(cube.clone()), MeshMaterial3d(materials.add(painted(knob_colour))), place));
+            });
+            continue;
+        }
         c.spawn((DockPart { id }, Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw)), Visibility::default())).with_children(|p| {
             for (middle, size, colour) in shapes {
                 let material = materials.add(StandardMaterial { base_color: Color::srgb(colour[0], colour[1], colour[2]), perceptual_roughness: 0.7, ..default() });
