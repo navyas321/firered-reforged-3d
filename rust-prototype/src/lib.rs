@@ -523,7 +523,7 @@ impl Map {
 /// The bed in the player's room (TD-5): the cells of its Let's Go model's piece (room-plans.json, PalletTown_PlayersHouse_2F "bed"),
 /// which the player faces from the east; A on it runs the own script that offers a rest until night or morning.
 pub const BED_SCRIPT: &str = "OwnScene_PlayersHouse_Bed";
-/// The bed's cells of `map` in `world`: a made room's from its layer, FireRed's own room's from `bed_cells`.
+/// The bed's cells of `map` in `world`: the made room's layer's where it names them, else `bed_cells`.
 pub fn beds(world: &World, map: &str) -> Vec<Cell> {
     world.laid.as_ref().and_then(|l| l.bed(map)).unwrap_or_else(|| bed_cells(map).to_vec())
 }

@@ -368,11 +368,10 @@ impl Laid {
         self.layers.iter().filter(|l| l.firered == place).filter_map(|l| l.pc.as_ref()).find(|pc| pc.cell == cell).and_then(|pc| pc.from)
     }
 
-    /// The bed's cells of `place` as made; none of a place no layer lays (FireRed's own room: `crate::beds`).
+    /// The bed's cells of `place` where its layers name one (`crate::beds`).
     pub fn bed(&self, place: &str) -> Option<Vec<Cell>> {
-        let mut of = self.layers.iter().filter(|l| l.firered == place).peekable();
-        of.peek()?;
-        Some(of.flat_map(|l| l.bed.iter().copied()).collect())
+        let cells: Vec<Cell> = self.layers.iter().filter(|l| l.firered == place).flat_map(|l| l.bed.iter().copied()).collect();
+        (!cells.is_empty()).then_some(cells)
     }
 
     /// Whether the Safari game counts a step taken on `place`.
@@ -2523,6 +2522,11 @@ mod tests {
         let mut first = Layer::default();
         absorb(&mut first, row, Cell(0, 5));
         assert_eq!(first.bed, [Cell(1, 6)], "a cut place's second grid moves it");
+        // A made room whose layer names no bed keeps FireRed's cells: it never answers nowhere.
+        let (zones, layers, present) = made();
+        let bare = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        assert_eq!(crate::beds(&bare, "bedroom"), crate::bed_cells("bedroom"));
+        assert!(crate::beds(&bare, "town").is_empty(), "no bed where FireRed has none");
     }
 
     /// FORM.md's `also` (D-1537): a zone that holds two FireRed places is one map for each, with its own cells and its own person 1.
