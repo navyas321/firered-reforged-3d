@@ -6700,8 +6700,9 @@ pub(super) fn animate(
         });
         rig.4 += (turn - rig.4) * (1. - (-4. * time.delta_secs().min(0.1)).exp());
         // Let's Go's own camera of the spot he stands on, where the place has one: our figures give way to it, eased over the step.
-        let boxed = made.and_then(|_| firered_native_prototype::riding::camera_in(&s.world.map(&s.game.map).cameras, s.game.position));
-        let wanted = boxed.zip(row).map_or([0.; 6], |(c, row)| box_adds(c, row, pitch - firered_native_prototype::riding::camera_pitch(p.pitch, Some(row)) - sky_pitch));
+        // (a box of two eyes slides between them as he walks it: by where he is drawn, not by the cell's step)
+        let boxed = made.and_then(|_| firered_native_prototype::riding::camera_in(&s.world.map(&s.game.map).cameras, s.game.position)).map(|c| c.seen(s.displayed.z + 0.5));
+        let wanted = boxed.zip(row).map_or([0.; 6], |(c, row)| box_adds(&c, row, pitch - firered_native_prototype::riding::camera_pitch(p.pitch, Some(row)) - sky_pitch));
         // (walking over a join is no cut: the camera eases from one box to the next)
         let snap = cut || rig.0.is_none() || rig.2 != s.game.map && !(shift.is_changed() && shift.0 != Vec3::ZERO);
         let part = if snap { 1. } else { 1. - (-8. * time.delta_secs().min(0.1)).exp() };
@@ -7585,7 +7586,7 @@ mod solid_camera_tests {
     fn a_spot_s_own_camera_takes_the_place_of_its_view() {
         use firered_native_prototype::riding::{camera_fov, PlaceCamera};
         let row = seen_as("a_house");
-        let spot = PlaceCamera { area: [0., 0., 4., 4.], eye: [0., 7., 7.], look: [1., 0.], fov: 35. };
+        let spot = PlaceCamera { area: [0., 0., 4., 4.], eye: [0., 7., 7.], look: [1., 0.], fov: 35., north: None };
         let [pitch, boom, fov, up, south, turn] = box_adds(&spot, row, 0.1);
         // (the eye is the file's from his feet: 6 up and 7 south of the point looked at, which is 1 above them)
         assert!((row.pitch + 0.1 + pitch - (6f32 / 7.).atan()).abs() < 1e-5, "the box's angle, whatever the room had added");
