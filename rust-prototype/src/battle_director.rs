@@ -4023,7 +4023,8 @@ fainted!".into(), id: None },
                 let what = format!("{holder} vs {foe_ability:?}, {}: {beats:?}", if coming_in { "coming in" } else { "at the start" });
                 let said = lines(&beats);
                 let at = said.iter().position(|l| l.contains(word)).unwrap_or_else(|| panic!("its line, {word}, is played: {what}"));
-                let look = beats.iter().position(|b| matches!(b, Beat::MoveLook { .. }));
+                // (a weather ability's own sequence, FireRed's playanimation, is no stat's arrows)
+                let look = beats.iter().position(|b| matches!(b, Beat::MoveLook { move_id, .. } if !is_weather_look(move_id)));
                 // A TRACEd INTIMIDATE acts at the battle's start (INTIMIDATE1 then TRACE, then it is marked and acts after the next action); one that
                 // traces it coming in only copies it (battle_util.c 1791-1797: the copied ability acts at HandleFaintedMonActions).
                 let arrows = arrows && !(coming_in && holder == "TRACE");

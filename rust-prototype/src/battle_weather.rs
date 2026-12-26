@@ -101,6 +101,11 @@ mod tests {
         assert_eq!(looks(&[ShowEvent::WeatherChanged { kind: 2 }, line("It started to rain!")]), ["B_ANIM_RAIN_CONTINUES"]);
         assert_eq!(looks(&[line("The sandstorm rages."), ShowEvent::PlayAnimation { side: 0, anim: "B_ANIM_SANDSTORM_CONTINUES".into(), arg: 0 }]), ["B_ANIM_SANDSTORM_CONTINUES"]);
         assert_eq!(looks(&[ShowEvent::WeatherChanged { kind: 0 }, line("The rain stopped.")]), ["B_ANIM_WEATHER_END"]);
+        // An ability's weather plays its sequence by its own command after the line (BattleScript_DrizzleActivates): once.
+        let rain = || ShowEvent::PlayAnimation { side: 0, anim: "B_ANIM_RAIN_CONTINUES".into(), arg: 0 };
+        assert_eq!(looks(&[ShowEvent::WeatherChanged { kind: 2 }, line("EKANS's DRIZZLE made it rain!"), rain()]), ["B_ANIM_RAIN_CONTINUES"]);
+        // A turn's end later in the same events is its own: the start still plays.
+        assert_eq!(looks(&[ShowEvent::WeatherChanged { kind: 2 }, line("It started to rain!"), line("Rain continues to fall."), rain()]).len(), 2);
     }
 
     /// At its end a standing effect bears no more, and what is in the air lives out its life.
