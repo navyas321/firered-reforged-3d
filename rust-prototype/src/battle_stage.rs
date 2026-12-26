@@ -2113,6 +2113,15 @@ const PATH_EASE: f32 = 1.4;
 fn smoothstep_k(x: f32) -> f32 {
     battle_camera::smoothstep(x)
 }
+
+/// Contact's second key as it is asked of the view fit: the side view carried in with the lunge, and who it must show (the
+/// user first, where the lunge takes him).
+fn contact_ask(side: (Vec3, Vec3), d: Vec3, r: Vec3, gap: f32, hu: f32, tgt_mid: Vec3, lunge: f32, mut need: Vec<(Vec3, f32)>) -> (Vec3, Vec3, Vec<(Vec3, f32)>) {
+    let eye = side.0 + d * (0.35 * lunge) + r * (0.32 * gap) + Vec3::Y * (0.25 * hu);
+    need[0].0 += d * lunge;
+    (eye, side.1.lerp(tgt_mid, 0.6), need)
+}
+
 pub(super) fn path_keys(class: battle_camera::Class, layout: Layout, heights: &[f32], who: PathWho, main: (Vec3, Vec3), side_pose: (Vec3, Vec3), others: &[Body], cards: Option<&CardColumns>) -> [(Vec3, Vec3); 2] {
     use battle_camera::Class;
     let (user, tgt) = (who.user, who.target);
@@ -2139,10 +2148,8 @@ pub(super) fn path_keys(class: battle_camera::Class, layout: Layout, heights: &[
             let k0 = side_pose;
             let k1 = match class {
                 Class::Contact => {
-                    let eye = k0.0 + d * (0.35 * who.lunge) + r * (0.32 * gap) + Vec3::Y * (0.25 * hu);
-                    let mut need = pair(user, tgt);
-                    need[0].0 += d * who.lunge;
-                    fit(eye, k0.1.lerp(tgt_mid, 0.6), &need)
+                    let (eye, look, need) = contact_ask(k0, d, r, gap, hu, tgt_mid, who.lunge, pair(user, tgt));
+                    fit(eye, look, &need)
                 }
                 Class::Travel => fit(k0.0 + r * (0.30 * gap) + Vec3::Y * (0.25 * hu) - d * (0.15 * gap), k0.1.lerp(tgt_mid, 0.7), &pair(user, tgt)),
                 _ => {
@@ -4946,6 +4953,20 @@ mod tests {
     /// C4 (BC-16, BC-19): for every pair of the sizes, either way round, in a single battle and a double, every class's second key is finite
     /// and, where it is not the first (the camera held), shows every battler whole; and a path run at 60 frames a second (eased in at
     /// 7 a second, the weight of its class, eased out) never turns the view faster than 140 degrees a second nor 45 degrees in half a second.
+    /// Asked of the key itself: where no view fits it, another stands in its place and a fault in it is not seen.
+    #[test]
+    fn contact_s_second_key_goes_in_with_the_lunge() {
+        let side = (Vec3::new(4., 2., 0.), Vec3::ZERO);
+        let need = vec![(Vec3::ZERO, 1.), (Vec3::Z * 3., 1.)];
+        for lunge in [0., 2.5] {
+            let (eye, look, need) = super::contact_ask(side, Vec3::Z, Vec3::X, 3., 1., Vec3::new(0., 0.5, 3.), lunge, need.clone());
+            assert!(eye.is_finite() && look.is_finite(), "lunge {lunge}: {eye} {look}");
+            assert!(((eye - side.0).z - 0.35 * lunge).abs() < 1e-5, "lunge {lunge}: the eye went in {}", (eye - side.0).z);
+            assert_eq!(need[0].0, Vec3::Z * lunge, "the user is asked for where the lunge takes him");
+            assert_eq!(need[1].0, Vec3::Z * 3., "the one struck stays");
+        }
+    }
+
     #[test]
     fn every_path_key_fits_and_a_path_never_turns_too_fast() {
         use battle_camera::Class;
@@ -4979,9 +5000,13 @@ mod tests {
             let main = arc_view(&table, layout, 0., 0., &subjects);
             let others: Vec<Body> = (0..layout.count()).filter(|b| *b != user).map(|b| Body::new(layout.battler(b), heights[b], sizes[b].1)).chain(people.iter().copied()).collect();
             let side = if layout.double { side_view(Body::new(layout.battler(user), heights[user], sizes[user].1), layout.battler(target), &others, cards.as_ref()) } else { close_view(layout.battler(user), layout.battler(target), heights[user]) };
-            for class in classes {
-                let what = format!("{class:?} {sizes:?} {user} to {target} double {}", layout.double);
-                let keys = path_keys(class, layout, &heights, PathWho { user, target, lunge: 1.0 }, main, side, &others, cards.as_ref());
+            // The lunge's two ends (move_look::body_offsets): none (a move that only steps, casts or stands), and the whole way to
+            // striking distance by both models' sizes. It moves Contact's second key.
+            let apart = layout.battler(target) - layout.battler(user);
+            let whole = (apart.x.hypot(apart.z) - (0.35 * heights[user] + 0.35 * heights[target] + 0.25)).max(0.);
+            for (class, lunge) in classes.into_iter().flat_map(|c| if c == Class::Contact { vec![(c, 0.), (c, whole)] } else { vec![(c, 1.)] }) {
+                let what = format!("{class:?} {sizes:?} {user} to {target} double {} lunge {lunge}", layout.double);
+                let keys = path_keys(class, layout, &heights, PathWho { user, target, lunge }, main, side, &others, cards.as_ref());
                 for k in keys {
                     assert!(k.0.is_finite() && k.1.is_finite(), "{what}: a key is not finite");
                 }
