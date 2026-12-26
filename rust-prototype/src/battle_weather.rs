@@ -37,9 +37,9 @@ pub(super) fn draw(
     mut state: Local<(Option<&'static str>, f32)>,
     mut ended: Local<Option<(made_move::Made, f32, f32)>>,
     camera: Single<&Transform, (With<SceneCamera>, Without<InWorld>)>,
-    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, With<Weathered>)>,
-    mut live_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>, With<Weathered>)>,
-    mut live_bend: Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, With<Weathered>)>,
+    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, With<Weathered>, Without<SceneCamera>)>,
+    mut live_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>, With<Weathered>, Without<SceneCamera>)>,
+    mut live_bend: Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, With<Weathered>, Without<SceneCamera>)>,
 ) {
     let shown = screen.active && director.player.battle_scenes != firered_native_prototype::big_moments::Scenes::Off;
     let mut name = asked(director.player.weather, shown);

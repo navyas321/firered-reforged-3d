@@ -477,7 +477,7 @@ fn plain_event_sounds(e: &ShowEvent) -> Vec<Beat> {
 impl Beat {
     /// Takes no time: the player applies it and goes on to the next at once.
     fn instant(&self) -> bool {
-        matches!(self, Beat::Act(_) | Beat::Moment(_) | Beat::MoveLook { .. } | Beat::Away { .. } | Beat::View(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. })
+        matches!(self, Beat::Act(_) | Beat::Moment(_) | Beat::MoveLook { .. } | Beat::Away { .. } | Beat::View(_) | Beat::Weather(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. })
     }
 }
 
@@ -1098,7 +1098,13 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
         }
         if matches!(e, ShowEvent::Line { .. }) {
             if let Some(kind) = weather.take() {
-                beats.extend([Beat::Weather(kind), weather_look(weather_sequence(kind)), Beat::UntilLookEnd]);
+                beats.push(Beat::Weather(kind));
+                // An ability's weather has its sequence from its own command after this line: it plays there, once.
+                let own = kind != 0 && events[i + 1..].iter().take_while(|next| !matches!(next, ShowEvent::Line { .. }))
+                    .any(|next| matches!(next, ShowEvent::PlayAnimation { anim, .. } if anim == weather_sequence(kind)));
+                if !own {
+                    beats.extend([weather_look(weather_sequence(kind)), Beat::UntilLookEnd]);
+                }
             }
         }
         match e {
