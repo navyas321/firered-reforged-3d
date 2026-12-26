@@ -339,7 +339,7 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
     // The leg ends where its play would have left the player: the map's own spawn (the cell the game puts him on arriving).
     if let Some(map) = place {
         let m = world.maps.iter().find(|m| m.id == map).ok_or_else(|| format!("{map} is no map"))?;
-        recipe.place = Some(Place { map, cell: [m.spawn.0, m.spawn.1], facing: [0, 1], made: None });
+        recipe.place = Some(Place { map, cell: [m.spawn.0, m.spawn.1], facing: [0, 1], made: None, made_facing: None });
     }
     Ok(recipe)
 }
