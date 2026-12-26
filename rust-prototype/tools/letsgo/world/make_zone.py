@@ -1809,7 +1809,10 @@ class Pieces:
 def screen_tracks(romfs):
     """The heal's screen: of the healing machine's clip `_s`, the slides of the first pictures across (`Tex01_Translate_U`), as the game plays a
     material's clip (scene_anim.rs): {frames, fps, materials}; None where the files hold no such clip."""
-    path = os.path.join(romfs, 'bin', 'field', 'model', 'anm', 'pc_machine_s.gfbanm')
+    folder = os.path.join(romfs, 'bin', 'field', 'model', 'anm')
+    if not os.path.isdir(folder):
+        print('world: no folder bin/field/model/anm in the Let\'s Go files: the healing machine\'s screen slides nothing')
+    path = os.path.join(folder, 'pc_machine_s.gfbanm')
     if not os.path.isfile(path):
         return None
     with open(path, 'rb') as f:
@@ -3847,10 +3850,13 @@ def made_piece(world, model, donor, zone):
 
 
 def wear_of(chosen, role):
-    """The dress's row a face's `role` wears (`chosen`: {role: row}): its own, a pier's planks, the wall's for a pit and for the slope
-    under a fall (rock: what falls is drawn over it), and the floor's for a kind with no row of its own."""
+    """The dress's row a face's `role` wears (`chosen`: {role: row}): its own, a pier's planks, the wall's for a pit, the mass top's rock
+    for the slope under a fall (what falls is drawn over it; a cliff's wall laid level shows its grass), and the floor's for a kind with no
+    row of its own."""
     if chosen.get(role) or role == 'pier' and chosen.get('plank'):
         return chosen.get(role) or chosen.get('plank')
+    if role == 'waterfall' and chosen.get('rock'):
+        return chosen['rock']
     if role in ('pit', 'waterfall'):
         return chosen.get('wall')
     return None if role in ('wall', 'lid', 'shore', 'frost') else chosen.get('ground')

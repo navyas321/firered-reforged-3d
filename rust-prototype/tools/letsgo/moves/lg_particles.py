@@ -65,7 +65,7 @@ def said(block):
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`), 'bend' (a distortion emitter, 0x908 = 1: it paints nothing and bends what is behind it).
 # A kind that is not here is read and changes nothing (a distortion emitter then keeps its move from being made).
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'child_size'))
 # How far a distortion's shift reaches: the number its program adds to the projected place, in units of the game's world.
 BEND_REACH = 25.0
 
@@ -255,6 +255,7 @@ def emitter(name, block):
 # start is 0 to 60 where Diamond's is born with its parent, 90 to 100 where it is born at the parent's death; the byte at 0x7da goes
 # with Diamond's "takes the rotation" (123 of 135) and 0x7de with "takes the colour" (120 of 135). Both are readings.
 CHILD_AT = 0x7f8
+CHILD_SCALED, CHILD_RATE = 0x7d9, 0x7ec
 TAKES = ((0x7da, 'rotation'), (0x7de, 'colour'))
 
 
@@ -287,11 +288,18 @@ def trail(e, tag, body, world=False):
                 e['trail']['facing'] = 'ribbon'
 
 
-def child(e, block, parent, life):
+def child(e, block, parent, life, size):
     """Adds to the record of a child emitter whose particles bear it (`born_of`, moves/FORM.md): `parent` the parent's place in the
-    file's list, `life` the frames that one's particles live, which is as long as the child goes on from each."""
+    file's list, `life` the frames that one's particles live, which is as long as the child goes on from each, `size` the parent's.
+    With the byte at `CHILD_SCALED` the child is as large as its parent's particle times the rate at `CHILD_RATE`, and its own size
+    is not read (a reading: the byte stands between the velocity's and the turn's, and the children that have it mostly say no size
+    of their own, one unit)."""
     e['born_of'] = {'emitter': parent, 'at': round(min(max(_i(block, CHILD_AT), 0), 100) / 100, 4),
                     'inherit': [what for at, what in TAKES if block[at]]}
+    if 'child_size' in ON and block[CHILD_SCALED]:
+        e['size'] = [round(v * _f(block, CHILD_RATE), 4) for v in size]
+        e.pop('size_random', None)
+        e['born_of']['inherit'].append('size')      # and it grows with the parent's as that stands at the birth
     e['duration'] = life
 
 
@@ -615,7 +623,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
                     # second is added.
                     made['lit'] = [_f(block, 0x680), _f(block, 0x684)]
             if parents.get(e['at']) in placed:
-                child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'])
+                child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'], out[placed[parents[e['at']]]]['size'])
             if places:
                 where = places_of(block)
                 # (a streak's program may read fewer sets than its block holds; a card's are taken as they stand)
