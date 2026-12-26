@@ -43,8 +43,9 @@ def covered(model, placed, origin):
 
 
 def under_rocks(zone):
-    """`zone` with the water running under its rocks (`searocks`): the cells its ground and sheet are made by. The walking keeps its own."""
-    rocks = {(x, z) for x, z in zone.get('searocks', ())}
+    """`zone` with the water running under its rocks (`searocks`) and lying in its shut pools (`pools`): the cells its ground and sheet are
+    made by. The walking keeps its own."""
+    rocks = {(x, z) for key in ('searocks', 'pools') for x, z in zone.get(key, ())}
     if not rocks:
         return zone
     return dict(zone, cells=[''.join('~' if (x, z) in rocks else c for x, c in enumerate(row)) for z, row in enumerate(zone['cells'])])

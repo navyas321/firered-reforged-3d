@@ -136,3 +136,8 @@ def test_a_fall_out_of_the_rock_has_its_water_sheet_too():
     sheet, _ = made_water.shapes(zone, {(1, 1), (1, 2)})
     assert len(sheet) == 12
     assert {round(y, 3) for _, y, _ in [c[0] for c in sheet]} == {2.0, 1.5, 1.0}
+
+
+def test_a_zone_s_pools_are_water_to_the_maker_and_stay_shut_to_the_walker():
+    zone = dict(zone='spa', kind='cave', cells=['###', '###'], pools=[[1, 0]])
+    assert made_water.under_rocks(zone)['cells'] == ['#~#', '###'] and zone['cells'] == ['###', '###']
