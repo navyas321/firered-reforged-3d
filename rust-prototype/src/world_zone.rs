@@ -430,6 +430,43 @@ impl Zone {
                 faces.push(door.face.step());
             }
         }
+        // Out of doors a step-on door takes its whole doorway, when the walked run across the way in is 3 cells or less and shut at
+        // both ends: else one walks in beside it and stands under the roof (the gates of Route 23 and Viridian Forest).
+        if matches!(self.kind.as_str(), "route" | "town" | "wood") {
+            for door in self.doors.iter().filter(|d| d.dir.is_none()) {
+                let across = match door.face {
+                    Side::North | Side::South => EAST,
+                    Side::East | Side::West => SOUTH,
+                };
+                for &at in &door.cells {
+                    let Some(taken) = warps.iter().position(|w| w.at == at && w.map == door.to) else { continue };
+                    if !index(at).is_some_and(|i| walked(&cells, i)) {
+                        continue;
+                    }
+                    let mut beside = Vec::new();
+                    for way in [across, Cell(-across.0, -across.1)] {
+                        let mut c = at.offset(way);
+                        while beside.len() < 3 && index(c).is_some_and(|i| walked(&cells, i)) {
+                            beside.push(c);
+                            c = c.offset(way);
+                        }
+                    }
+                    if beside.len() > 2 {
+                        continue;
+                    }
+                    for c in beside {
+                        if warps.iter().any(|w| w.at == c) {
+                            continue;
+                        }
+                        let Some(i) = index(c) else { continue };
+                        behaviors[i] = DOOR_ANY_STEP;
+                        let like = &warps[taken];
+                        warps.push(Warp { at: c, map: like.map.clone(), to: like.to, source_index: warps.len(), to_indoor: None });
+                        faces.push(faces[taken]);
+                    }
+                }
+            }
+        }
         let (mut connections, mut joined) = (Vec::new(), Vec::new());
         for join in &self.joins {
             let Some(other) = named(&join.to) else { continue };
@@ -1281,6 +1318,18 @@ pub fn solid_triangles(folder: &Path, drawn: &[(String, Cell)]) -> Vec<[[f32; 3]
     drawn.iter().flat_map(|(zone, by)| stood(folder, &drawing(folder, zone, *by).unwrap_or_default())).collect()
 }
 
+/// Each thing the drawn zones stand, with its solid faces: whether it is a zone's own model, where it stands, its triangles.
+pub fn solid_pieces(folder: &Path, drawn: &[(String, Cell)]) -> Vec<(bool, [f32; 3], Vec<[[f32; 3]; 3]>)> {
+    drawn
+        .iter()
+        .flat_map(|(zone, by)| {
+            let model = format!("models/{zone}.glb");
+            drawing(folder, zone, *by).unwrap_or_default().into_iter().map(move |p| (p.file == model, p))
+        })
+        .map(|(model, p)| (model, p.at, stood(folder, std::slice::from_ref(&p))))
+        .collect()
+}
+
 /// `solid_triangles` in two lots: Let's Go's (the zone's model and what it placed) and ours (RED hidden, D-1848: whose piece hides him).
 pub fn solid_lots(folder: &Path, drawn: &[(String, Cell)]) -> [Vec<[[f32; 3]; 3]>; 2] {
     let mut lots: [Vec<[[f32; 3]; 3]>; 2] = Default::default();
@@ -2063,6 +2112,41 @@ mod kept_glb_tests {
 mod camera_tests {
     use crate::riding::camera_in;
     use crate::Cell;
+
+    /// How many ways in a made place has: `cells` its rows, one door on `at` to the place itself, `dir` and `face` as written.
+    fn doors_of(kind: &str, cells: &[&str], at: (i32, i32), dir: Option<&str>, face: &str) -> usize {
+        let heights = vec![vec![0; cells[0].len()]; cells.len()];
+        let zone: super::Zone = serde_json::from_value(serde_json::json!({"zone": "made", "kind": kind, "cells": cells, "heights": heights,
+            "doors": [{"cells": [[at.0, at.1]], "dir": dir, "to": "made", "arrive": [1, 1], "face": face}]})).unwrap();
+        zone.map(std::slice::from_ref(&zone)).unwrap().warps.len()
+    }
+
+    const DOORWAY: [&str; 5] = [".....", ".....", ".....", "#...#", "....."];
+
+    #[test]
+    fn an_outdoor_step_on_door_takes_its_doorway() {
+        assert_eq!(doors_of("route", &DOORWAY, (2, 3), None, "north"), 3);
+    }
+
+    #[test]
+    fn a_door_in_a_wide_way_stays_one_cell() {
+        assert_eq!(doors_of("route", &[".......", ".......", "#.....#", "......."], (3, 2), None, "north"), 1);
+    }
+
+    #[test]
+    fn a_room_s_or_a_cave_s_step_on_door_stays_as_written() {
+        assert_eq!((doors_of("room", &DOORWAY, (2, 3), None, "north"), doors_of("cave", &DOORWAY, (2, 3), None, "north")), (1, 1));
+    }
+
+    #[test]
+    fn a_door_with_a_direction_stays_as_written() {
+        assert_eq!(doors_of("route", &DOORWAY, (2, 3), Some("north"), "north"), 1);
+    }
+
+    #[test]
+    fn a_door_entered_from_the_side_takes_its_column() {
+        assert_eq!(doors_of("route", &["..#..", ".....", ".....", ".....", "..#.."], (2, 2), None, "east"), 3);
+    }
 
     /// A zone file's own camera is in force on the cells whose middle its box holds, the smaller of two where they overlap, and on no other.
     #[test]
