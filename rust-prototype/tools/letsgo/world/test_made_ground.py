@@ -1432,3 +1432,11 @@ def test_no_face_cell_stands_in_a_three_sided_hole_of_the_rock():
     holes = [c for c, h in high.items() if sum(high.get(n, h) >= h + 0.5 for n in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1))) >= 3]
     assert not holes, holes
 
+
+def test_a_flight_with_a_shut_cell_at_one_end_climbs_as_the_column_beside_it():
+    """One Island: a sign stone stands at the head of one column of the steps before the Center; that column climbed a whole step more than
+    its neighbours and the flight split in two, with a green gap between (BUG-5e1a7bc1)."""
+    zone = dict(cells=['..#.', '....', '....'], floor=['gg g', 'xxxg', 'gggg'], floor_kinds={'g': 'grass', 'x': 'stairs'},
+                heights=[[131, 131, 131, 0], [106] * 4, [81] * 4])
+    stairs = {(x, 1) for x in range(3)}
+    assert [made_ground.stair_rise(zone, stairs, x, 1) for x in range(3)] == [0.5] * 3

@@ -29,9 +29,23 @@ def stair_rise(zone, stairs, x, z):
         z1 += 1
     high = lambda zz: zone['heights'][zz][x] / 100 if 'heights' in zone and 0 <= zz < len(zone['cells']) and zone['cells'][zz][x] != '#' else None
     north, south = high(z0 - 1), high(z1 + 1)
-    if north is None or south is None:
-        return 1.0
-    return (north - south) / (z1 - z0 + 1)
+    if north is not None and south is not None:
+        return (north - south) / (z1 - z0 + 1)
+    # an end is shut (a sign stone at the head): the column beside it in the same flight says the climb, or one flight had two heights
+    for way in (-1, 1):
+        n = x + way
+        while (n, z) in stairs:
+            a, b = z, z
+            while (n, a - 1) in stairs:
+                a -= 1
+            while (n, b + 1) in stairs:
+                b += 1
+            top = zone['heights'][a - 1][n] if 'heights' in zone and a > 0 and zone['cells'][a - 1][n] != '#' else None
+            foot = zone['heights'][b + 1][n] if 'heights' in zone and b + 1 < len(zone['cells']) and zone['cells'][b + 1][n] != '#' else None
+            if top is not None and foot is not None:
+                return (top - foot) / 100 / (b - a + 1)
+            n += way
+    return 1.0
 
 
 FALL_ROW = added_cells.OPEN_STEP / 100
