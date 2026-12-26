@@ -1440,3 +1440,10 @@ def test_mesh_parts_born_together_say_whose_chance_turn_is_theirs(monkeypatch):
     out = [part(), part()]
     lg_particles.born_together(out, [turned, turned])
     assert [e.get('turns_with') for e in out] == [None, None]
+
+
+def test_the_reader_asks_which_parts_are_born_together(monkeypatch):
+    asked = []
+    monkeypatch.setattr(lg_particles, 'born_together', lambda out, blocks: asked.append((len(out), [len(b) for b in blocks])))
+    lg_particles.read(vfxb(block(), block()))
+    assert asked == [(2, [lg_particles.BLOCK] * 2)]
