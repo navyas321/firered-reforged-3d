@@ -287,3 +287,14 @@ def test_the_doorways_are_said_from_the_place_and_its_zone():
     zone["cells"][2] = "#..####.."
     said = gates.by_rooms(place, zone, opened, _floor(), {"up": ["z_up"]})
     assert said == {(1, 2): {"cells": [[7, 2], [8, 2]]}, (7, 2): {"cells": [[1, 2], [2, 2]]}}
+
+
+def test_a_statue_s_switch_doors_are_no_key_doors():
+    # The Mansion (12-26): one flag opens some barriers when set and others when clear. Laid as key doors, each took one doorway with the
+    # other side's state and the SECRET KEY could not be reached. A key door is opened by its key alone.
+    zone = {"cells": ["".join("." if (x, y) in _floor() else "#" for x in range(9)) for y in range(5)],
+            "spots": [{"kind": "object", "model": "t_door01.gfbmdl", "cell": [x, 2], "turn": 0.0, "conditioned": True} for x in (2, 8)],
+            "doors": []}
+    opened = {(1, 2): {"flag": 620, "set": True}, (7, 2): {"flag": 620, "set": False}}
+    assert gates.by_rooms({"warps": []}, zone, opened, _floor(), {}) == {}
+    assert gates.by_rooms({"warps": []}, zone, {c: dict(o, flag=o["flag"] + i) for i, (c, o) in enumerate(opened.items())}, _floor(), {}), "two keys' doors are paired"
