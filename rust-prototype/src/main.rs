@@ -5,6 +5,7 @@
 extern crate fr3d_app_base;
 mod asset_read;
 mod zone_effects;
+mod battle_weather;
 mod cell_screen;
 mod zone_scene;
 mod bag_draw;
@@ -1886,7 +1887,7 @@ fn update_systems(app: &mut App) {
         // The screen's feedback of a made move (feedback.rs).
         .add_systems(Update, feedback::update.after(made_play::draw))
         .add_systems(Update, made_play::glare)
-        .add_systems(Update, zone_effects::draw.after(made_play::draw))
+        .add_systems(Update, (zone_effects::draw, battle_weather::draw).after(made_play::draw))
         .add_systems(Update, cell_screen::update.after(presentation::animate).after(battle_stage::camera).after(zone_effects::draw).after(models::update).after(models::ride_mount).after(models::follower_ball).before(teleporter_screen::update))
         .add_systems(Update, move_look::tint_look_models.after(move_look::models_on_look))
         .add_systems(Update, pc_screen::update.after(models::update))

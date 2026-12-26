@@ -103,6 +103,7 @@ A reader passes over keys and kinds it does not know.
 | `tint_particles` | colour, alpha, reset | every particle of the move is multiplied by it from that step, gliding over its frames; `reset`: back to none (a reading) |
 | `shadow_visible` | who, visible | whether that Pokemon casts its shadow |
 | `blur_on`, `blur` | visible; pos, weight, samples | the picture smeared out from `pos` (0 to 1, from the bottom left): Brilliant Diamond's radial blur (a reading) |
+| `weather` | weather | Brilliant Diamond's weather sequences: the weather that stands from the step (1 sun, 2 rain, 3 hail, 4 sand; 0: none) |
 | `glare` | luminance, threshold, reset | the screen's glow: that strength and threshold from the step, gliding over its frames, until the next; `reset`: back to the game's own (a reading; how strong a luminance looks is a stand-in). Let's Go's 0x8c (words: reset, luminance, threshold) |
 | `background` | visible | the arena behind, hidden: painted black under the move's own screen colour (a reading) |
 | `sound` | cue | the game's sound at this frame: a time mark only, the sound itself is not taken |

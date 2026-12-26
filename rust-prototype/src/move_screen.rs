@@ -351,7 +351,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
     player.mon_pose = out.pose;
     player.boxes_hidden = out.boxes_hidden;
     // A stat change's look is stripes over its Pokemon (FireRed's own: `move_looks::stat_stripe_of`), blended as FireRed blends them.
-    let stripe = move_looks::stat_stripe_of(&look.move_id).map(|stripe| {
+    let stripe = stripes_of(&look.move_id, firered_native_prototype::made_move::plays(&look.move_id, false)).map(|stripe| {
         let (alpha, scroll_px) = move_looks::stat_stripe_at(&stripe, look.t * move_tasks::FRAMES_PER_SEC);
         battle_director::Stripe { side: look.side, stripe, alpha, scroll_px }
     });
@@ -637,6 +637,11 @@ pub(super) fn apply_wash(
 pub(super) struct Striped {
     original: Handle<letsgo_material::FieldMaterial>,
     copy: Handle<letsgo_material::FieldMaterial>,
+}
+
+/// The stripes a look shows: a stat change's own (FireRed's), unless its game's effect of the change plays (`made`).
+fn stripes_of(id: &str, made: Option<&firered_native_prototype::made_move::Made>) -> Option<move_looks::StatStripe> {
+    move_looks::stat_stripe_of(id).filter(|_| made.is_none())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -939,6 +944,17 @@ mod tests {
         assert!(battlers.iter().all(|(depth, height)| behind > depth + height), "behind both models: {behind}");
         let front = tint_distance(whole.tint_on_backdrop, &battlers, f32::MAX);
         assert!(battlers.iter().all(|(depth, height)| front < depth - height), "in front of everything: {front}");
+    }
+
+    /// Where Let's Go's own effect of the change is made, it plays on that Pokemon and FireRed's stripes are not drawn; without
+    /// it they are.
+    #[test]
+    fn a_stat_changes_stripes_give_way_to_its_games_own_effect() {
+        let made = firered_native_prototype::made_move::Made::parse(r#"{"format":1,"move":{"rate":60,"end":61,"steps":[]},"files":{}}"#).expect("made");
+        assert!(stripes_of("STAT_DOWN_DEF", Some(&made)).is_none(), "a fall: its own effect alone");
+        assert!(stripes_of("STAT_UP2_ATK", Some(&made)).is_none(), "a rise too");
+        assert_eq!(stripes_of("STAT_DOWN_DEF", None), move_looks::stat_stripe_of("STAT_DOWN_DEF"));
+        assert!(stripes_of("MOVE_GROWL", None).is_none());
     }
 
     /// A stat change's look is FireRed's stripes over the Pokemon, through the real path (the engine's event, the beats, the player

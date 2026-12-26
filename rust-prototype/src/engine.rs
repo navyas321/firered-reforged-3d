@@ -1194,6 +1194,8 @@ struct Run {
     stat: (u8, i8),
     /// gBattleScripting.animArg1 (Cmd_setgraphicalstatchangevalues): the argument of the next animation that asks for it.
     anim_arg1: u8,
+    /// The animation gBattleScripting.animArg1 names, for a script that plays the variable (playanimation_var).
+    anim_named: Option<&'static str>,
     /// gBattleTextBuff1 and 2 (the stat's name; "fell!", "harshly fell!", "rose!" or "sharply rose!").
     buff1: String,
     buff2: String,
@@ -3531,6 +3533,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         recoil_share: None,
         stat: (0, 0),
         anim_arg1: 0,
+        anim_named: None,
         buff1: String::new(),
         buff2: String::new(),
         scr: actor,
@@ -5544,7 +5547,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let side = who(&r, arg(0));
                 let anim_arg = if arg(2) == "sB_ANIM_ARG1" { r.anim_arg1 } else { 0 };
                 // B_ANIM_TURN_TRAP plays the trapping move's own look (General_TurnTrap reads gBattleStruct->wrappedMove).
-                let anim = match (arg(1), b.wrapped_move[side].as_ref()) {
+                let named = match arg(1) {
+                    "sB_ANIM_ARG1" => r.anim_named.unwrap_or("sB_ANIM_ARG1"),
+                    a => a,
+                };
+                let anim = match (named, b.wrapped_move[side].as_ref()) {
                     ("B_ANIM_TURN_TRAP", Some(m)) => format!("B_ANIM_TURN_TRAP:{m}"),
                     (a, _) => a.to_owned(),
                 };
@@ -8226,6 +8233,7 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
         };
         let mut r = script_run(data, label, order[0], 0)?;
         r.chooser = 0; // B_MSG_SANDSTORM
+        r.anim_named = Some("B_ANIM_SANDSTORM_CONTINUES"); // battle_util.c 667
         r.turn_order = order.clone();
         interpret(b, data, r, 0)?;
     }
@@ -8247,6 +8255,7 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
         };
         let mut r = script_run(data, label, order[0], 0)?;
         r.chooser = 1; // B_MSG_HAIL
+        r.anim_named = Some("B_ANIM_HAIL_CONTINUES"); // battle_util.c 705
         r.turn_order = order.clone();
         interpret(b, data, r, 0)?;
     }
@@ -17662,6 +17671,50 @@ pub(crate) mod tests {
         }
         assert_eq!(ends(&mut b), vec!["The hail stopped."]);
         assert_eq!(b.weather, 0);
+    }
+
+    /// At a sandstorm's and a hail's turn end FireRed plays the weather's own animation: DoFieldEndTurnEffects names it in
+    /// gBattleScripting.animArg1 and the script plays that variable (playanimation_var). The variable's own name is no animation.
+    #[test]
+    fn a_sandstorms_and_a_hails_turn_end_ask_for_their_own_animation() {
+        let (d, all) = data();
+        for (m, want) in [("MOVE_SANDSTORM", "B_ANIM_SANDSTORM_CONTINUES"), ("MOVE_HAIL", "B_ANIM_HAIL_CONTINUES")] {
+            let mut b = Battle::new(&d, 3);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 20, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            b.chosen_move = [Some(m.into()), Some("MOVE_GROWL".into()), None, None];
+            run_move(&mut b, &all, 0, 0).unwrap();
+            b.events.clear();
+            end_of_turn(&mut b, &all).unwrap();
+            let asked: Vec<&str> = b.events.iter().filter_map(|e| match e { crate::show::ShowEvent::PlayAnimation { anim, .. } => Some(anim.as_str()), _ => None }).collect();
+            assert_eq!(asked, vec![want], "{m}");
+        }
+    }
+
+    /// The show is told when the weather changes its kind, once: RAIN DANCE says rain, its fifth turn end says none.
+    /// (The kinds are Brilliant Diamond's numbers: 1 sun, 2 rain, 3 hail, 4 sandstorm.)
+    #[test]
+    fn a_change_of_the_weathers_kind_is_said_to_the_show_once() {
+        let (d, all) = data();
+        let mut b = Battle::new(&d, 3);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Bulbasaur", 20, &["MOVE_RAIN_DANCE"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+        b.chosen_move = [Some("MOVE_RAIN_DANCE".into()), Some("MOVE_GROWL".into()), None, None];
+        let said = |b: &mut Battle| -> Vec<u8> {
+            let out = b.events.iter().filter_map(|e| match e { crate::show::ShowEvent::WeatherChanged { kind } => Some(*kind), _ => None }).collect();
+            b.events.clear();
+            out
+        };
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(said(&mut b), vec![2]);
+        for _ in 0..4 {
+            end_of_turn(&mut b, &all).unwrap();
+            assert!(said(&mut b).is_empty());
+        }
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(said(&mut b), vec![0]);
     }
 
     /// M3: what weather changes. In CalculateBaseDamage rain boosts WATER and halves FIRE, sun the reverse, and any
