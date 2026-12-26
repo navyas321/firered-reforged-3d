@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turns a reader's reply on one map-tour batch (see rust-prototype/playtest-fable-read-prompt.md (copy at FB/playtest/fable-read-prompt.md)) into look records.
+"""Turns a reader's reply on one map-tour batch (see FB/playtest/fable-read-prompt.md) into look records.
 
   tour_read_import.py REPLY.txt [--queue DIR] [--sheets DIR] [--out faults.json]
 
