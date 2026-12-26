@@ -5356,3 +5356,22 @@ def test_a_ferry_house_finds_the_water_past_the_pier_s_end_cells_and_hides_no_mo
     # and more south stays under the knee
     ridge = rows[0]['at'][1] + 4.2 * rows[0]['scale'][1]
     assert ridge <= 0.31 + 0.5 + 0.625 * 1.3
+
+
+def test_no_stand_is_made_for_a_thing_that_lies_on_the_room_s_own_table(tmp_path, monkeypatch):
+    """Oak's lab: the layers shut the cell a ball is drawn in; Let's Go's table already stands under the ball, so no second one is made."""
+    top = [(14.6, 0.52, 11.0), (16.4, 0.52, 11.0), (16.4, 0.52, 12.0), (14.6, 0.52, 12.0)]
+    table = [(0, (top[0], top[1], top[2]), ((0, 0), (1, 0), (1, 1))), (0, (top[0], top[2], top[3]), ((0, 0), (1, 1), (0, 1)))]
+    monkeypatch.setattr(make_zone, 'triangles', lambda model, origin: table)
+    monkeypatch.setattr(make_zone.stand, 'stand', lambda *a: None)
+    monkeypatch.setattr(make_zone, 'zone_glb', lambda *a, **k: (b'piece', None))
+    monkeypatch.setattr(make_zone, 'worn', lambda data: set())
+    (tmp_path / 'layers').mkdir()
+    zone = dict(zone='t001r0301', origin=[0, 0], cells=['.' * 20] * 20, heights=[[0] * 20] * 20)
+
+    def made(point):
+        (tmp_path / 'layers' / 't001r0301.json').write_text(json.dumps(dict(shown={'npc:5': point})), encoding='utf-8')
+        return make_zone.make_things([('stand', [14, 11])], zone, {'materials': []}, None, None, None, str(tmp_path), None)[0]
+
+    assert made([14.85, 0.52, 11.51]) == []
+    assert [p['at'] for p in made([14.3, 0.52, 11.51])] == [[14.5, 0.0, 11.5]]      # off the table: the thing still gets one
