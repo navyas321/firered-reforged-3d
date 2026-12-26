@@ -1920,3 +1920,23 @@ def test_a_shifted_card_keeps_a_doubled_pictures_times():
     # (the second is not the doubled export: its repeat still multiplies)
     assert [k[:2] for k in e['slide']] == [[2.0, 1.5], [1.2, 1.2]]
     assert e['picture']['wrap'] == [['mirror', 'mirror'], ['mirror', 'repeat']]
+
+
+def test_a_small_third_picture_gives_its_middle_row_to_what_is_added(tmp_path, monkeypatch):
+    """`light_third` (a reading): ROCK SMASH and ROCK BLAST bind a 4 x 4 picture where the others bind the added ramp; its middle
+    row times the second number is what is added, the move no longer held. A larger picture stays held, and so does this one with
+    the switch off."""
+    from PIL import Image
+
+    from moves import bd_particles, lg_particles
+    small = Image.new('RGBA', (4, 4), (0, 0, 0, 255))
+    small.paste((200, 200, 200, 255), (0, 2, 4, 3))       # the row in the middle
+    white = {'image': Image.new('RGBA', (256, 1), (255, 255, 255, 255)), 'wrap': 'clamp', 'name': 'ramp'}
+    third = {'image': small, 'wrap': 'clamp', 'name': 'spot'}
+    assert not bd_particles.picture_second((white, third))
+    assert bd_particles.picture_second((white, dict(third, image=Image.new('RGBA', (64, 64)))))
+    held = made.bd_light((white, third), [0.0, 0.5], str(tmp_path))
+    with Image.open(tmp_path / held['file']) as img:
+        assert img.convert('RGB').getpixel((10, 0))[1] == 100 and img.convert('RGB').getpixel((250, 0))[1] == 100
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'light_third'})
+    assert bd_particles.picture_second((white, third))
