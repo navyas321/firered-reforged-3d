@@ -4,6 +4,7 @@ import numpy as np
 
 LOOK = 1.15      # cells above the floor: the point the camera looks at, hidden with it is all of RED but his cap
 NEAR = ((1, 0), (-1, 0), (0, 1), (0, -1))
+FACING_NORTH = (0x86, 0x87, 0x88, 0x8D, 0x8E)      # layers/acts.py's: read only by one who faces north
 
 
 def hidden(houses, walked, height, pitch):
@@ -41,6 +42,7 @@ def needed(zone, layers):
         out |= {tuple(c) for c in layer.get('cells', {}).values()}
         out |= {tuple(c) for c in layer.get('stands', []) + layer.get('open', [])}
         out |= {tuple(a['cell']) for a in layer.get('acts', [])}
+        out |= {(a['cell'][0], a['cell'][1] + 1) for a in layer.get('acts', []) if a.get('behavior') in FACING_NORTH}
         out |= {tuple(c) for row in layer.get('triggers', []) + layer.get('gates', []) for c in row.get('cells', [])}
         out |= {(x, z) for x0, z0, x1, z1 in layer.get('named', []) for x in range(x0, x1 + 1) for z in range(z0, z1 + 1)}
         for walk in layer.get('walks', []):

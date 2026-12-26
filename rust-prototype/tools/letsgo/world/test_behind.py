@@ -115,3 +115,10 @@ def test_on_the_row_s_places_every_door_person_sign_and_hidden_item_keeps_each_w
         for ground in (walked, land):
             lost += [(name, thing) for thing in need if not reaches(ground, thing, need) - shut <= reaches(ground - shut, thing, need)]
     assert not lost, lost[:12]
+
+
+def test_what_is_read_from_the_south_alone_keeps_the_cell_south_of_it():
+    """Seven Island Center's sign: FireRed reads it only facing north, and the rule kept it another side."""
+    zone = dict(cells=['.....'] * 4, doors=[])
+    need = behind.needed(zone, [dict(cells={}, acts=[dict(cell=[2, 1], behavior=0x87), dict(cell=[4, 1], behavior=0x9B)])])
+    assert (2, 2) in need and (4, 2) not in need
