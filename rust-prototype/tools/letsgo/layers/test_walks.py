@@ -110,6 +110,16 @@ def test_a_row_may_say_where_a_walk_ends_on_the_zone():
     assert laid.walks[0]["ends"] == [{"from": [1, 1], "to": [2, 2]}]
 
 
+def test_a_walk_from_a_cell_a_row_names_starts_there():
+    """Cinnabar's BILL: the script sets him on a cell a row lays, and his walk starts from it, not from the cell the nearest anchor gives."""
+    fr = place(warps=[{"at": [3, 3], "map": "a"}])
+    plan = anchors.Anchored({"warp:3,3": (1, 1)}, {}, [])
+    zone = {"walked": {(x, z) for x in range(12) for z in range(12)}, "spots": []}
+    walk = {"actor": 1, "movement": 0, "label": "M", "kind": "straight", "steps": ["right"] * 3, "ends": [((4, 4), (7, 4))]}
+    laid = walks.lay(walks.Found([walk], [(4, 4)]), fr, zone, plan, rows=[{"named": [4, 4], "to": [2, 1]}, {"walk": "M", "actor": 1, "to": [8, 1]}])
+    assert laid.walks[0]["ends"] == [{"from": [2, 1], "to": [8, 1]}]
+
+
 def test_a_short_walk_keeps_its_steps_and_no_walk_ends_on_a_blocked_cell():
     """Wave 0's real lab, a room laid out another way: a two-step walk's two ends were tied to two anchors far apart, and ends lay on the table."""
     fr = place(warps=[{"at": [3, 3], "map": "a"}, {"at": [6, 3], "map": "b"}])
@@ -318,7 +328,7 @@ def test_cinnabar_s_boat_lies_on_the_water_east_of_the_walk_that_boards_it():
     is from x 29 (road020_2), the zone's last walked column x 28: the boat sails five cells left and both walk to the shore beside it."""
     with open(os.path.join(os.path.dirname(__file__), "rows", "town009.json"), encoding="utf-8") as f:
         rows = json.load(f)["rows"]
-    set_at = {tuple(r["named"]): tuple(r["to"]) for r in rows if "named" in r}
+    set_at = {tuple(r["named"]): tuple(r["to"]) for r in rows if "named" in r and r["named"][0] == 30}  # the boat's cells (a row names BILL's too)
     assert set(set_at) == {(30, 8), (30, 12)}, "both places FireRed sets the boat"
     assert len(set(set_at.values())) == 2, "one cell for both: the pass that seats two apart moved one onto the road"
     moored = {(x - 5, z) for x, z in set_at.values()}
