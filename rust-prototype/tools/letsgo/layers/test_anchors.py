@@ -1028,6 +1028,24 @@ def test_the_two_cells_that_flank_a_person_in_firered_flank_him_on_the_made_floo
     assert anchors.where_firered_has_them(fr, cells, room(10, 10), found, laid=long_) == [], "a line across the floor shuts a way: not moved"
 
 
+def test_the_flanked_cells_are_laid_again_after_every_pass_that_moves_a_person(tmp_path):
+    """The Dojo again: the plan had him flanked, a later pass moved him a cell north and its line with him, and both cells lay at one side."""
+    world = tmp_path
+    (world / "layers").mkdir()
+    (world / "zones").mkdir()
+    (world / "zones" / "z.json").write_text(json.dumps({"cells": ["." * 10] * 10}))
+    layer = {"zone": "z", "firered": "dojo", "cells": {"npc:1": [7, 4], "trigger:5,5": [6, 5], "trigger:7,5": [6, 4]}, "stands": [], "trees": [],
+             "walks": [{"actor": 1, "steps": []}],
+             "triggers": [{"events": ["trigger:5,5"], "cells": [[6, 5]]}, {"events": ["trigger:7,5"], "cells": [[6, 4]]}]}
+    (world / "layers" / "z.json").write_text(json.dumps(layer))
+    maps = {"dojo": place(npcs=[npc(1, (6, 5))], coords=[{"at": [5, 5]}, {"at": [7, 5]}])}
+    assert anchors.flanked_world(str(world), maps) == ["dojo: trigger:5,5, trigger:7,5 laid at the two sides of npc:1"]
+    got = json.loads((world / "layers" / "z.json").read_text())
+    assert got["cells"] == {"npc:1": [7, 4], "trigger:5,5": [6, 4], "trigger:7,5": [8, 4]}
+    assert [t["cells"] for t in got["triggers"]] == [[[6, 4]], [[8, 4]]]
+    assert anchors.flanked_world(str(world), maps) == [], "laid once"
+
+
 def test_a_thing_firered_has_on_something_goes_on_a_part_that_holds_it():
     """A lab's Pokedex set on a chair, a museum's amber on the bare floor."""
     cells = [".....", ".#.#.", "....."]
