@@ -86,6 +86,14 @@ pub fn share(view: View, feet: Vec3, reach: f32, top: f32) -> f32 {
     ((high.x - low.x) * (high.y - low.y) / 4.).max(0.)
 }
 
+/// Whether someone not shown by a view, nearer the eye than all who are, takes more than `CROWD` of its picture (a hat or a net
+/// at the edge crosses no line to anyone and still fills the near part).
+fn near_body_takes(view: View, cast: &[Stand], bodies: &[Stand]) -> bool {
+    let far = |one: &Stand| view.eye.distance(one.feet + Vec3::Y * one.height * 0.5);
+    let nearest = cast.iter().map(far).fold(f32::MAX, f32::min);
+    bodies.iter().any(|b| cast.iter().all(|one| one.feet.distance(b.feet) >= 0.01) && far(b) < nearest && share(view, b.feet, b.radius, b.height) > CROWD)
+}
+
 /// Whether a body a shot is not placed by spoils it: nearer the eye than the middle of `own` (the one it is placed by, which is
 /// never measured), it takes more than `crowd` of the picture or stands across a line to `own`'s foot, middle or head.
 pub fn crowded(view: View, own: Stand, others: &[Stand], crowd: f32) -> bool {
@@ -348,6 +356,7 @@ impl Sight {
                 && (i == 0 || !self.crosses_off(frames[i - 1].eye, v.eye, &off))
                 && self.sees_past(v.eye, cast, points, bodies, &off)
                 && self.picture_free_over(*v, floor, &off)
+                && !near_body_takes(*v, cast, bodies)
         })
     }
 
