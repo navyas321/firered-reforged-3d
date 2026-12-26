@@ -3125,7 +3125,7 @@ mod tests {
         laid.lay_actors(&mut data);
         let mut cells: Vec<(i32, &str)> = data.maps["town"].coords.iter().map(|c| (c.at.0, c.script.as_str())).collect();
         cells.sort();
-        assert_eq!(cells, [(1, "Left"), (2, "Left"), (3, "Right")], "a line shorter than twice FireRed's: each event its own row in order, the rest the last's");
+        assert_eq!(cells, [(1, "Left"), (2, "Right"), (3, "Right")], "a line shorter than twice FireRed's: each event its own row in order, the rest the last's");
     }
 
     /// A place of our own (OWN_PLACES: the Safari Zone's meadow) has no script of FireRed's: the entry asks find none, instead of an
