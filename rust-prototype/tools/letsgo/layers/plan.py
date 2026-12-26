@@ -291,6 +291,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
         made.spot_of.pop(ident, None)
     shown = anchors.on_points(place, made.cells, data[zone_id].get("furniture", ()), unmatched)
     shown.update(anchors.papers(place, made.cells, data[zone_id]["spots"]))
+    shown.update(anchors.on_tables(place, made.cells, data[zone_id].get("furniture", ()), shown))
     # the furniture's end: shut as the table it was, where the thing is drawn on that cell (drawn on a neighbour's, its own is bare floor)
     for cell in sorted({(int(at[0]), int(at[2])) for at in shown.values()} & zone["walked"]):
         blocked.append((cell, "what the thing lies on"))
@@ -345,7 +346,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
             line["cells"] = got
             for ident, cell in zip(line["events"], got):
                 made.cells[ident] = cell
-    for ident in rooms.own(place, made.cells, zone["walked"] | zone["water"], triggers, held):  # each in the room his own way leads to
+    key_doors = gates.by_rooms(place, data[zone_id], opened_of(place, field), zone_form.fr_grid(place)[0], table.zones_of)
+    for ident in rooms.own(place, made.cells, zone["walked"] | zone["water"], triggers, held, key_doors):  # each in the room his own way leads to
         made.spot_of.pop(ident, None)
     for ident in rooms.keep_apart(place, made.cells, zone["walked"] | zone["water"], held):  # two rooms on one made floor: apart
         made.spot_of.pop(ident, None)
@@ -360,7 +362,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     posts = walks.posted(field, "%s_OnTransition" % place.get("source")) if field else {}
     for ident in anchors.aside(place, made.cells, posts, laid.named, zone["walked"], held):
         made.spot_of.pop(ident, None)
-    gated = gates.started(gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field), watched=checks.watched(place, made.cells), said={tuple(r["door"]): r for r in file["rows"] if "door" in r}), laid.named, walked)
+    gated = gates.started(gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field), watched=checks.watched(place, made.cells), said={**key_doors, **{tuple(r["door"]): r for r in file["rows"] if "door" in r}}), laid.named, walked)
     # a shut gate is a wall to a trainer too: FireRed's own door may lie further from him than the zone's does
     shut = [c for g in gated if g.get("shut") for c in g["cells"]]
     for ident in anchors.seeing(place, made.cells, zone["walked"], data[zone_id]["cells"], tuple(zone_from), held + shut, triggers, under=anchors.furnished(data[zone_id].get("furniture", ()))):

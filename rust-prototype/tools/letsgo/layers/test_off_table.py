@@ -83,3 +83,18 @@ def test_no_thing_of_a_made_place_takes_the_only_cell_something_is_read_from():
                 if len(free) == 1 and free <= things:
                     taken.append((layer["firered"], sorted(free)))
     assert not taken, taken
+
+
+def test_the_stand_is_of_the_kind_fire_red_s_own_tile_shows_under_the_thing(tmp_path):
+    """The Museum's amber stands on a display stand, the Ruby on a stone one; the gem's cell is shut in the zone already."""
+    (tmp_path / "layers").mkdir()
+    (tmp_path / "zones").mkdir()
+    (tmp_path / "zones" / "z.json").write_text(json.dumps({"cells": [".....", "..#..", "....."]}))
+    (tmp_path / "layers" / "z.json").write_text(json.dumps({"zone": "z", "firered": "m", "cells": {"npc:1": [2, 1], "npc:2": [4, 1]}, "blocked": []}))
+    cells = [0] * 15
+    cells[6], cells[8] = 852, 688 | 0x400
+    maps = {"m": {"tiles": [".....", ".X.X.", "....."], "cells": cells, "tilesets": ["primary/general", "secondary/mt_ember"],
+                  "npcs": [{"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_RUBY"}, {"local_id": 2, "at": [3, 1], "graphics": "OBJ_EVENT_GFX_ITEM_BALL"}]}}
+    off_table.stand_under(str(tmp_path), maps)
+    got = json.loads((tmp_path / "layers" / "z.json").read_text())["blocked"]
+    assert [(b["cell"], b.get("piece")) for b in got] == [([2, 1], "stone_stand"), ([4, 1], None)]
