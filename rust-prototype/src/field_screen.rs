@@ -28,8 +28,8 @@ fn whiteout_lines(player: &str, lost: Lost, loss: u32) -> Vec<String> {
     if loss > 0 {
         let sum = firered_native_prototype::money(loss);
         pages.push(match lost {
-            Lost::Trainer => format!("{player} paid {sum} as the prize\nmoney…"),
-            Lost::Wild | Lost::Poison => format!("{player} panicked and lost {sum}…"),
+            Lost::Trainer if false => format!("{player} paid {sum} as the prize\nmoney…"),
+            _ => format!("{player} panicked and lost {sum}…"),
         });
         pages.push("… … … …".to_owned());
     }
@@ -8130,7 +8130,8 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
             .dialogue
             .as_ref()
             .map(|dialogue| dialogue.1.len()),
-        Some(3)
+        // The faint, then FireRed's Text_WhitedOutLostMoney (out of usable POKeMON, the sum, the dots, whited out) and where he ran to.
+        Some(6)
     );
     // Task_TryFieldPoisonWhiteOut: the faint's line is FireRed's gText_PkmnFainted3 with the nickname or the kind's name.
     let line = &simulation.game.dialogue.as_ref().ok_or("no dialogue")?.1[0];
