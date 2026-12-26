@@ -1153,15 +1153,18 @@ def test_a_lets_go_sliding_mesh_says_how_its_second_pictures_alpha_joins(tmp_pat
     assert laid({'_ColorTexture1BlendType': 2}) == (None, 'subtract')
 
 
-def test_a_join_that_would_leave_a_card_open_at_its_edge_keeps_that_pieces_picture(tmp_path):
-    """D-1713: TRI ATTACK, MEGAHORN and SUPERPOWER each hold a card ('tubu') whose joined second picture leaves it cut straight at its
-    edge: that piece keeps its picture as before, and every other piece of the move is joined as its file says."""
+def test_a_join_that_would_leave_a_card_open_at_its_edge_is_held_within_its_first_picture(tmp_path):
+    """TRI ATTACK, MEGAHORN and SUPERPOWER each hold a card ('tubu') whose cloud picture, added to the alpha of a round one, would
+    draw it as a square. D-1713 dropped that whole join, which left a smooth ball: the joined alpha is held within twice the first
+    picture's own instead, so the cloud breaks the edge and nothing shows outside the first picture."""
     from PIL import Image
     os.makedirs(tmp_path / 'pictures')
     round_ = Image.new('RGBA', (8, 8), (100, 100, 100, 0))
     round_.paste((100, 100, 100, 100), (2, 2, 6, 6))
     round_.save(tmp_path / 'pictures' / 'p.png')
-    Image.new('RGBA', (8, 8), (100, 100, 100, 100)).save(tmp_path / 'pictures' / 'full.png')
+    cloud = Image.new('RGBA', (8, 8), (100, 100, 100, 200))
+    cloud.paste((100, 100, 100, 20), (4, 0, 8, 8))
+    cloud.save(tmp_path / 'pictures' / 'full.png')
     infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in ('p', 'full')}
     one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1}
     said = {'_AlphaTexture1BlendType': 1}
@@ -1170,7 +1173,11 @@ def test_a_join_that_would_leave_a_card_open_at_its_edge_keeps_that_pieces_pictu
     files = {'ew161_fire_tail.ptcl': [tubu, other]}
     made.lay(files, {'ew161_fire_tail.ptcl': infos}, str(tmp_path))
     made.open_cards(files, str(tmp_path))
-    assert tubu['picture']['file'] == 'pictures/p.png'
+    assert tubu['picture']['file'].startswith('made/pictures/p-x') and tubu['picture']['file'].endswith('-held.png')
+    with Image.open(tmp_path / tubu['picture']['file']) as img:
+        alpha = img.convert('RGBA').getchannel('A')
+    # thick cloud: twice the first's 100; thin cloud: the sum; outside the first picture: nothing
+    assert (alpha.getpixel((2, 3)), alpha.getpixel((5, 3)), alpha.getpixel((0, 3)), alpha.getpixel((3, 0))) == (200, 120, 0, 0)
     assert other['picture']['file'].startswith('made/pictures/p-x')
     assert not any(e.get('open_card') for e in (tubu, other))
 
