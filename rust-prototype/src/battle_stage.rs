@@ -3149,7 +3149,8 @@ impl Outdoor {
         }
         let stand = |(feet, height): &(Vec3, f32)| Stand { feet: *feet, height: *height, radius: half_width(*height) };
         let shown: Vec<Stand> = shown.iter().map(stand).collect();
-        let bodies: Vec<Stand> = shown.iter().copied().chain(bodies.iter().map(stand)).collect();
+        // (the map's people who stand by are looked past as well)
+        let bodies: Vec<Stand> = shown.iter().copied().chain(bodies.iter().map(stand)).chain(self.watching.iter().map(|&feet| onlooker(feet))).collect();
         let points: Vec<Vec3> = points.iter().map(|p| frame.from_stage(*p)).collect();
         let at: Vec<Vec3> = shown.iter().map(|s| s.feet).chain(points.iter().copied()).collect();
         let middle = at.iter().sum::<Vec3>() / at.len().max(1) as f32;
@@ -3176,7 +3177,8 @@ impl Outdoor {
             let eye = STAGE + Vec3::from(pose.eye);
             Sighted { eye: frame.from_stage(eye), look: frame.from_stage(eye + Vec3::from(pose.forward)), lens: pose.fov.to_degrees() }
         }).collect();
-        let may = self.sight.shot_with(&frames, &shown, points, &[], self.floor);
+        let bodies: Vec<Stand> = shown.iter().copied().chain(self.watching.iter().map(|&feet| onlooker(feet))).collect();
+        let may = self.sight.shot_with(&frames, &shown, points, &bodies, self.floor);
         (played, may)
     }
 }
