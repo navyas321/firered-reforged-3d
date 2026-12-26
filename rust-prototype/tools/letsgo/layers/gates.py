@@ -7,8 +7,8 @@ import re
 
 import anchors
 import close
-import zone_form
 import walks
+import zone_form
 
 PIECES = ("door", "wall", "curtain", "gimmick")  # the zone's object models that shut a way
 NEAR = 2
@@ -230,6 +230,40 @@ def off_gates(layer, place, zone):
                 layer.get("spots", {}).pop(ident, None)
                 break
     return moved
+
+
+def unwritten(layer, rows, solid):
+    """The layer's `named` less every row whose FireRed cell a script writes solid (`solid`) where the made cell is walked floor off every
+    gate: the game would shut it there with nothing drawn. -> the rows taken out."""
+    gate = {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
+    out = [n for n in layer.get("named", []) if (n[0], n[1]) in solid and (n[2], n[3]) not in gate
+           and 0 <= n[3] < len(rows) and 0 <= n[2] < len(rows[n[3]]) and rows[n[3]][n[2]] != "#"]
+    if out:
+        layer["named"] = [n for n in layer["named"] if n not in out]
+    return out
+
+
+def unwritten_of(world, maps, field):
+    """`unwritten` over every written layer of the world, after every pass that moves a gate or shuts a cell. -> report lines."""
+    folder, lines = os.path.join(world, "layers"), []
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            data = json.load(f)
+        out = []
+        for layer in [data] + data.get("also", []):
+            path = os.path.join(world, "zones", "%s.json" % layer.get("zone"))
+            if layer.get("firered") not in maps or not layer.get("named") or not os.path.isfile(path):
+                continue
+            solid = {c for c, bits in walks.read(maps[layer["firered"]], field).tiles.items() if 1 in bits}
+            with open(path, encoding="utf-8") as f:
+                out += unwritten(layer, json.load(f)["cells"], solid)
+        if out:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline=chr(10)) as f:
+                json.dump(data, f, separators=(",", ":"))
+            lines.append("%s: %d cells a script writes solid are laid nowhere (open floor off a gate)" % (name[:-5], len(out)))
+    return lines
 
 
 def ways_shut(layer, place, zone, bits):
