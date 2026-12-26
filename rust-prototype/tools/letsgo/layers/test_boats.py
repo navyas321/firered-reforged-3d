@@ -61,7 +61,9 @@ def test_every_harbour_s_boat_lies_on_water_and_is_boarded_from_beside_it():
             for walk in layer.get("walks", []):
                 if "BoardBoat" in walk["label"]:
                     wrong += ["%s: %s ends at %s, not beside the boat %s" % (layer["firered"], walk["label"], end["to"], sorted(lies)) for end in walk["ends"]
-                              if not any(abs(end["to"][0] - x) == 1 and abs(end["to"][1] - z) <= 1 for x, z in lies)]
+                              # (the ferry is 4 cells long, so where the sea is off a beach its middle is out from the boarding cell: up to 2 cells beyond its
+                              # half length, BUG-5e1a7b96)
+                              if not any(1 <= abs(end["to"][0] - x) <= 4 and abs(end["to"][1] - z) <= 1 for x, z in lies)]
     assert len(harbours) == 10, sorted(harbours)
     assert not wrong, "\n".join(sorted(set(wrong)))
 
