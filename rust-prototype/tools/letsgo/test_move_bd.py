@@ -299,3 +299,16 @@ def test_every_pokemons_reset_by_brilliant_diamonds_name_is_read_and_can_be_swit
         assert [u['code'] for u in bd.convert([command(97, 'DprPokemonMoveResetAll', place='0')], 237)['unread']] == ['DprPokemonMoveResetAll']
     finally:
         bd.lg_particles.ON = on
+
+
+def test_the_battles_fog_is_put_out_of_sight_and_back_by_its_command_and_can_be_switched_off():
+    move = bd.convert([command(33, 'EffFogFlg', visible='0', isReset='0', subCamera='1'),
+                       command(39, 'EffFogFlg', visible='0', isReset='1', subCamera='0')], 248)
+    assert [(s['do'], s['at'], s['visible'], s['reset'], s['sub_camera']) for s in move['steps']] == [('field_fog', 33, 0, 0, 1), ('field_fog', 39, 0, 1, 0)]
+    assert move['unread'] == [] and form.check(move) == [] and made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'field_fog'}
+        assert made.lacks(move, {}, {}) == ['step field_fog']
+    finally:
+        made.lg_particles.ON = on

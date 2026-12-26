@@ -3192,6 +3192,17 @@ mod tests {
     }
 
     #[test]
+    fn the_battles_fog_is_not_drawn_while_a_move_puts_it_out_of_sight() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":90,"steps":[{"at":33,"to":33,"do":"field_fog","visible":0,"reset":0},{"at":39,"to":39,"do":"field_fog","visible":0,"reset":1},{"at":50,"to":50,"do":"field_fog","visible":0}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        assert!(m.fog_drawn(10.) && !m.fog_drawn(35.) && m.fog_drawn(45.) && !m.fog_drawn(60.));
+        // At the move's end the fog is the scene's own again, whatever the file leaves.
+        assert!(m.fog_drawn(90.));
+    }
+
+    #[test]
     fn a_particle_at_a_standing_spot_is_on_the_users_the_targets_or_between_them() {
         let at = |spot: u32| {
             let text = format!(r#"{{"format":1,"move":{{"rate":30,"end":60,"steps":[{{"at":0,"to":0,"do":"particle_spot","handle":2,"spot":{spot},"pos":[0,100,200]}}]}},"files":{{}}}}"#);
