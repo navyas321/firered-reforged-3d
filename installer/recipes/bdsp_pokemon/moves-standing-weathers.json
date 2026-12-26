@@ -1,0 +1,7 @@
+{
+  "id": "moves-standing-weathers",
+  "areas": ["moves"],
+  "changes": "The weathers are read again: their own speed, their own number of drops, and full from the start",
+  "gains": "Rain, sun, hail and sandstorm fall and shine as Brilliant Diamond's files have them",
+  "at": "2.2.3"
+}

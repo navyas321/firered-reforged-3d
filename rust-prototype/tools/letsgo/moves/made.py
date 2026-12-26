@@ -1771,7 +1771,8 @@ def make_weather(system, out_dir):
         open_cards(files, out_dir, unity=True)
         effects[weather] = {'emitters': files[weather]}
     with open(os.path.join(out_dir, 'weather.json'), 'w', encoding='utf-8', newline='\n') as f:
-        json.dump({'effects': effects}, f, separators=(',', ':'))
+        # (its frames are the reader's own count of a second)
+        json.dump({'effects': effects, 'rate': bd_particles.RATE}, f, separators=(',', ':'))
     return list(effects)
 
 
@@ -1810,9 +1811,9 @@ def make_bd_from(romfs, out_dir, moves=None):
 
     grids = {}
 
-    def system(stem, images):
+    def system(stem, images, standing=False):
         shared = [held('Effects', name) for name in SHARED if os.path.exists(os.path.join(assets, 'Effects', name))]
-        return bd_particles.read(held('Effects', 'effect', 'prefab', 'battle', stem), shared, images, grids)
+        return bd_particles.read(held('Effects', 'effect', 'prefab', 'battle', stem), shared, images, grids, standing=standing)
 
     def model(stem):
         from . import bd_model
@@ -1837,7 +1838,7 @@ def make_bd_from(romfs, out_dir, moves=None):
                    sounds=wwise.of_game(os.path.join(romfs, *BD_BANKS.split('/')), "Brilliant Diamond's"), grids=grids)
     if setups:
         prune(out_dir, 'bdsp', set(done))
-        make_weather(system, out_dir)
+        make_weather(lambda stem, images: system(stem, images, standing=True), out_dir)
 
         def weather_sequence(stem):
             with open(os.path.join(romfs, *SEQUENCES.split('/'), stem), 'rb') as f:
