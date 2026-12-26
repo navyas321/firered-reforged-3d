@@ -8694,12 +8694,17 @@ mod map_load_tests {
         for _ in 0..firered_native_prototype::strength::PUSH_FRAMES + 8 {
             simulation.game.tick(&simulation.world, Input::default());
             field.scene(&mut simulation, &mut session, true).unwrap();
+            // (the field moves its people once a frame, then surf_field asks after the truck)
+            let around = firered_native_prototype::actors::Around { world: &simulation.world, frozen: false, selected: 0 };
+            let Field { data, actors, .. } = &mut field;
+            actors.tick(data, &mut simulation.game, &around).unwrap();
             super::super::surf_field::truck_comes_to_rest(&mut field, &mut simulation, &mut session.state);
             if session.state.events.flag_get(mew_truck::MOVED_FLAG) {
                 break;
             }
         }
         assert!(session.state.events.flag_get(mew_truck::MOVED_FLAG), "the truck came to rest");
+        assert!(!field.active(), "with no script running");
         assert_eq!(stands(&field, "OwnScene_MewSwitch"), Some(Cell(55, 3)), "the statue, at once");
         assert_eq!(stands(&field, "OwnScene_MewTruck_Moved"), Some(Cell(56, 3)), "the moved truck, at once");
         let npcs = &simulation.world.map(mew_truck::DOCK).npcs;
