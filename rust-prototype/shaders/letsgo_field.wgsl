@@ -1280,7 +1280,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             }
         }
     }
-    if (lg.kind != KIND_SKY && on && !toon && !own_water && lg.conifer_green.w < 0.5 && lg.glass_top.w < 0.5 && lg.own_law.w < 0.5) {
+    if (lg.kind != KIND_SKY && on && !toon && !own_water && lg.conifer_green.w < 0.5 && lg.own_law.w < 0.5 && lg.glass_top.w < 0.5) {
         // A leaf face turned from the eye is an edge, not a face with the whole rim.
         let facing_eye = dot(normalize(pbr_input.N), normalize(pbr_input.V));
         let ndv = saturate(select(facing_eye, abs(facing_eye), (lg.flags & F_FOLIAGE) != 0u));
