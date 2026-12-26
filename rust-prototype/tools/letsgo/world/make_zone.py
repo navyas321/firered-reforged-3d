@@ -3847,10 +3847,13 @@ def made_piece(world, model, donor, zone):
 
 
 def wear_of(chosen, role):
-    """The dress's row a face's `role` wears (`chosen`: {role: row}): its own, a pier's planks, the wall's for a pit and for the slope
-    under a fall (rock: what falls is drawn over it), and the floor's for a kind with no row of its own."""
+    """The dress's row a face's `role` wears (`chosen`: {role: row}): its own, a pier's planks, the wall's for a pit, the mass top's rock
+    for the slope under a fall (what falls is drawn over it; a cliff's wall laid level shows its grass), and the floor's for a kind with no
+    row of its own."""
     if chosen.get(role) or role == 'pier' and chosen.get('plank'):
         return chosen.get(role) or chosen.get('plank')
+    if role == 'waterfall' and chosen.get('rock'):
+        return chosen['rock']
     if role in ('pit', 'waterfall'):
         return chosen.get('wall')
     return None if role in ('wall', 'lid', 'shore', 'frost') else chosen.get('ground')
