@@ -564,12 +564,16 @@ def lay(found, place, zone, plan, rows=()):
             b = said or door or b
             if who == PLAYER and not said and len(walk["steps"]) == 1 and a is not None and b is not None and b not in ground:
                 b = _aside(a, walk["steps"][0], start, found.walks, ground) or b
-            if b is not None and b not in ground and not stays:
+            water = zone.get("water", set())
+            over = not said and a is not None and a in water and _walks(a, walk["steps"], water)
+            if over:  # on the water from first step to last: the steps themselves, no cell ashore (Seafoam's upward current)
+                b = (a[0] + end[0] - start[0], a[1] + end[1] - start[1])
+            if b is not None and b not in ground and not stays and not over:
                 b = anchors._free(ground, set(), b)  # a walk ends where one can stand (an anchor may be a thing on a table)
             if a is None or b is None:
                 faults.append(label + " ends near no anchor: a hand row")
                 continue
-            if anchors._met(anchors.distances(ground, a, zone.get("ledges")), b) >= anchors.FAR:
+            if who not in boats and anchors._met(anchors.distances(ground | water if over else ground, a, zone.get("ledges")), b) >= anchors.FAR:
                 faults.append("%s: %s cannot be reached from %s" % (label, b, a))
             reached[who, walk.get("movement"), tuple(start)] = b
             if {"from": list(a), "to": list(b)} not in ends:

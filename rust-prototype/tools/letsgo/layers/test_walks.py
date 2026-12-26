@@ -525,3 +525,22 @@ def test_one_who_comes_to_the_player_from_a_ball_stands_on_firereds_side_of_him(
     made = anchors.Anchored({"npc:1": (9, 2), "sign:4,6": (12, 8)}, {}, [])
     zone = {"walked": {(x, y) for x in range(17) for y in range(13)} - {(12, 8)}, "spots": []}
     assert [w.get("beside") for w in walks.lay(walks.read(fr, build(parts)), fr, zone, made).walks] == [[-1, 0]]
+
+
+def test_a_boat_s_walk_is_no_walk_that_cannot_be_reached():
+    """Nothing is walked under a boat: its ends were already dropped, and the fault was still said of it."""
+    fr = place(npcs=[{"local_id": 1, "at": [3, 3], "graphics": "OBJ_EVENT_GFX_SEAGALLOP"}])
+    plan = anchors.Anchored({"npc:1": (3, 3)}, {}, [])
+    zone = {"walked": {(x, z) for x in range(5) for z in range(8)}, "spots": []}
+    found = walks.Found([{"actor": 1, "movement": 1, "label": "Sail", "kind": "straight", "steps": ["left"] * 4, "ends": [((7, 3), (3, 3))]}], [])
+    assert walks.lay(found, fr, zone, plan, [{"named": [7, 3], "to": [11, 3]}]).faults == [], "set out on the water by a row"
+
+
+def test_a_step_from_water_onto_water_ends_on_the_water_one_step_on():
+    """Seafoam's B4F pushes the surfing player one cell up a current: the end was laid on the shore, which no step reaches."""
+    fr = place(warps=[{"at": [3, 6], "map": "a"}])
+    plan = anchors.Anchored({"warp:3,6": (3, 6)}, {}, [])
+    zone = {"walked": {(x, z) for x in range(8) for z in (6, 7)}, "water": {(x, z) for x in range(8) for z in range(0, 5)}, "spots": []}
+    walk = {"actor": 255, "movement": 0, "label": "Push", "kind": "short", "steps": ["up"], "ends": [((3, 3), (3, 2))]}
+    laid = walks.lay(walks.Found([walk], []), fr, zone, plan, [{"named": [3, 3], "to": [3, 3]}])
+    assert laid.faults == [] and laid.walks[0]["ends"] == [{"from": [3, 3], "to": [3, 2]}]

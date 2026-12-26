@@ -337,3 +337,16 @@ def test_silph_11f_s_giovanni_is_laid_where_his_walks_reach_the_player():
         field = json.load(f)
     got = plan.run(world, maps, field=field, only={"t011r0411"})
     assert [f for f in got.places["silph_co_11f"].faults if "cannot be reached" in f] == []
+
+
+@pytest.mark.skipif(not os.environ.get("FIRERED_MADE_WORLD"), reason="FIRERED_MADE_WORLD names no made world")
+def test_every_scripted_walk_of_every_made_place_reaches_where_it_ends():
+    """Silph 11F was caught by nothing: the maker says a walk that cannot be walked, and no test asked any place."""
+    world = os.environ["FIRERED_MADE_WORLD"]
+    data = os.path.join(world, "..", "..", "..", "data")
+    with open(os.path.join(data, "world.json"), encoding="utf-8") as f:
+        maps = {m["id"]: m for m in json.load(f)["maps"]}
+    with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
+        field = json.load(f)
+    got = plan.run(world, maps, field=field)
+    assert sorted("%s: %s" % (k, f) for k, p in got.places.items() for f in p.faults if "cannot be reached" in f) == []
