@@ -1734,7 +1734,7 @@ mod tests {
     fn a_laid_place_keeps_its_zone_s_cameras() {
         let (_, layers, present) = made();
         let mut town = zone("mt", &["....#", ".....", ".....", "....."]);
-        let held = crate::riding::PlaceCamera { area: [1., 1., 3., 3.], eye: [0., 3., 4.], look: [1., 0.], fov: 35. };
+        let held = crate::riding::PlaceCamera { area: [1., 1., 3., 3.], eye: [0., 3., 4.], look: [1., 0.], fov: 35., north: None };
         town.cameras = vec![held];
         let zones = ZonePlaces(vec![town, zone("mh", &["....", "....", "...."])]).world(&|_, _| true).unwrap();
         let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
@@ -1747,7 +1747,7 @@ mod tests {
         let half = |x: f32| {
             let mut map = Map::empty("half", vec![".".into()], Cell(0, 0));
             map.heights = vec![0.];
-            map.cameras = vec![crate::riding::PlaceCamera { area: [x, 0., x + 1., 1.], eye: [0., 3., 4.], look: [1., 0.], fov: 35. }];
+            map.cameras = vec![crate::riding::PlaceCamera { area: [x, 0., x + 1., 1.], eye: [0., 3., 4.], look: [1., 0.], fov: 35., north: None }];
             map
         };
         let mut whole = half(0.);

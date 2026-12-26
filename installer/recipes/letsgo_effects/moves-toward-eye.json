@@ -1,0 +1,7 @@
+{
+  "id": "moves-toward-eye",
+  "areas": "all",
+  "changes": "Let's Go's effect parts are drawn as far nearer the eye as their files say: a hit's spark shows in front of the foe",
+  "gains": "hit sparks and glows in front of the Pokemon",
+  "at": "2.2.1"
+}
