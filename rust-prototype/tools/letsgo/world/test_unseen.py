@@ -46,6 +46,9 @@ def test_no_made_place_has_a_wall_one_cannot_see():
         with open(os.path.join(MADE, 'zones', file), encoding='utf-8') as f:
             zone = json.load(f)
         left = unseen.cells(MADE, name, zone, made.get('pieces', []), made.get('solid', []))
+        # a ledge's rim over water is seen by its drop and takes no block (the maker passes it on as `rim`), so it is no unseen wall
+        rimmed = unseen.rims(MADE, name, zone, left) if left else set()
+        left = [c for c in left if c not in rimmed]
         if left:
             found[name] = len(left)
     assert not found, '%d cells in %d places: %s' % (sum(found.values()), len(found), sorted(found.items(), key=lambda i: -i[1]))
@@ -106,3 +109,15 @@ def test_a_rim_of_let_s_go_s_own_ledge_over_water_is_seen_by_its_drop(tmp_path, 
     assert unseen.rims(str(tmp_path), 'cave', zone, cells) == {(0, 0), (2, 0)}, '(4, 0) lies level with its water'
     assert unseen.rims(str(tmp_path), 'cave', dict(zone, kind='town'), cells) == set(), 'out of doors the shore keeps its hedge'
     assert unseen.rims(str(tmp_path), 'none', zone, cells) == set(), 'a place with no model of its own has no ledge of its own'
+
+
+def test_a_block_stands_on_the_ground_let_s_go_draws_in_a_shut_cell(tmp_path, monkeypatch):
+    """Seafoam B3F (10, 5): a shut cell's height is 0, Let's Go's ledge there stands 0.91: the block stood at 0 was buried under it."""
+    (tmp_path / 'models').mkdir()
+    (tmp_path / 'models' / 'cave.glb').write_bytes(b'')
+    monkeypatch.setattr(unseen, 'parts', lambda path: [('ledge', np.concatenate([flat(0, 0, 0.91), flat(1, 0, -0.5)]))])
+    zone = dict(kind='cave', cells=['###'], heights=[[0, 0, 40]])
+    stood = unseen.on_ground(str(tmp_path), 'cave', zone, [(0, 0), (1, 0), (2, 0)])
+    assert stood['heights'] == [[91, 0, 40]], 'raised to the drawn ground, never lowered, left where nothing is drawn'
+    assert zone['heights'] == [[0, 0, 40]], 'the zone of the world is not changed'
+    assert unseen.on_ground(str(tmp_path), 'none', zone, [(0, 0)]) is zone, 'a place with no model of its own stands its blocks as before'
