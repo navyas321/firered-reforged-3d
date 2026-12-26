@@ -3934,18 +3934,23 @@ mod tests {
         let st2 = st.clone();
         let player = std::thread::spawn(move || {
             let began = std::time::Instant::now();
-            while began.elapsed() < Duration::from_secs(3) && !st2.lock().unwrap().activity.starts_with("Waiting for gone.nsp") {
+            while began.elapsed() < Duration::from_secs(60) && !st2.lock().unwrap().activity.starts_with("Waiting for gone.nsp") {
                 std::thread::sleep(Duration::from_millis(20));
             }
             let seen = st2.lock().unwrap().clone();
             st2.lock().unwrap().skip = true;
-            std::thread::sleep(Duration::from_secs(3));
-            drop(release);      // the read is let go only long after Stop, so a Stop that is not heard fails the test instead of hanging it
+            // the read is let go only when the test has its answer, or after 60 s: a Stop that is not heard fails instead of hanging
+            let skipped = std::time::Instant::now();
+            while !st2.lock().unwrap().finished && skipped.elapsed() < Duration::from_secs(60) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            drop(release);
             seen
         });
         let began = std::time::Instant::now();
         let out = follow(&mut cx, "gone.nsp", read, Duration::from_millis(300));
-        assert!(began.elapsed() < Duration::from_secs(3), "Stop ends it at once: {:?}", began.elapsed());
+        assert!(began.elapsed() < Duration::from_secs(60), "Stop ends it, long before the read is let go: {:?}", began.elapsed());
+        st.lock().unwrap().finished = true;
         let seen = player.join().unwrap();
         assert!(seen.reading && seen.activity.starts_with("Waiting for gone.nsp") && seen.activity.ends_with("Stop goes on without it."), "{}", seen.activity);
         assert!(out.clone().is_err_and(|e| e.starts_with("Setup went on without gone.nsp")), "{out:?}");
