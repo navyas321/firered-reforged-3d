@@ -549,6 +549,8 @@ def lay_again(world, name, zone, rows, drawn):
     new = dict(zone, **(drawn or {}))
     if rows:
         new['cells'] = rows
+    if not new.get('source') and new.get('cells'):      # a place Let's Go lacks: its path to each way out, as make() lays it
+        new = way_open(new)
     if new != zone:
         write(os.path.join(world, 'zones', name + '.json'), json.dumps(new).encode())
     if new.get('kind') in skirt.OUTDOOR and new.get('cells'):
@@ -2630,18 +2632,45 @@ def way_cells(zone):
     return out
 
 
+WAY_REACH = 6      # how far from a way out its path is looked for
+
+
 def way_open(zone):
-    """`zone` with its path run on to every way out: a way's cell of lawn whose cell before is trodden takes that ground. Two round
-    bushes across Berry Forest's way in, the path ending short of it, read as shut (BUG-5e1a7bc4)."""
-    floor, kinds = zone.get('floor'), zone.get('floor_kinds', {})
+    """`zone` with its path run on to every way out: a way's cell of lawn takes the trodden ground nearest it over walked cells, and so does the
+    lawn between. Two round bushes across Berry Forest's way in, the path ending short of it, read as shut; Green Path's lay three cells
+    beside its ways into Pattern Bush (BUG-5e1a7bc4)."""
+    floor, kinds, cells = zone.get('floor'), zone.get('floor_kinds', {}), zone.get('cells')
     if not floor:
         return zone
     rows = [list(r) for r in floor]
+
+    def at(x, z):
+        return 0 <= z < len(rows) and 0 <= x < len(rows[z])
+
     for d in zone.get('doors', ()):
-        for x, z in d['cells'] if d.get('dir') else ():
+        for door in d['cells'] if d.get('dir') else ():
             dx, dz = WAY[d['dir']]
-            if 0 <= z - dz < len(rows) and 0 <= x - dx < len(rows[0]) and kinds.get(rows[z][x]) == 'grass' and kinds.get(rows[z - dz][x - dx]) in TRODDEN:
-                rows[z][x] = rows[z - dz][x - dx]
+            start = tuple(door)
+            if not at(*start) or kinds.get(floor[start[1]][start[0]]) != 'grass':
+                continue
+            seen, queue, found = {start: None}, [(start, 0)], None
+            for (x, z), far in queue:      # (the queue grows as it is read: nearest first, straight back from the way before sideways)
+                for near in ((x - dx, z - dz), (x - dz, z - dx), (x + dz, z + dx), (x + dx, z + dz)):
+                    if near in seen or not at(*near) or (cells and cells[near[1]][near[0]] != '.'):
+                        continue
+                    kind = kinds.get(floor[near[1]][near[0]])
+                    if kind in TRODDEN:
+                        found = (x, z), floor[near[1]][near[0]]
+                        break
+                    if kind == 'grass' and far + 1 < WAY_REACH:
+                        seen[near] = (x, z)
+                        queue.append((near, far + 1))
+                if found:
+                    break
+            cell, ground = found or (None, None)
+            while cell:
+                rows[cell[1]][cell[0]] = ground
+                cell = seen[cell]
     out = [''.join(r) for r in rows]
     return zone if out == list(floor) else dict(zone, floor=out)
 
