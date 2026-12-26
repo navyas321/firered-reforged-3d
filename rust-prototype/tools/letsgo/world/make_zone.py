@@ -4729,8 +4729,10 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
                 beside = [stand.surface(triangles(model, zone['origin']), x + dx + 0.5, z + dz + 0.5, floor + 0.2, floor + 1.5)
                           for dx, dz in ((-1, 0), (1, 0), (0, -1), (0, 1))]
                 found = max((b for b in beside if b), key=lambda b: b[2], default=None)
-            if not found:
-                log('world: nothing beside %s to make a stand of' % (cell,))
+            if not found:      # nothing to copy: a low stone block of our own
+                made = pieces.by_rule('plinth')
+                out.append(dict(model=made[0], at=[x + 0.5, floor, z + 0.5], turn=0, scale=[1, 1, 1]))
+                files.update([made[0], *made[1]])
                 continue
             data, _ = zone_glb(stand.stand(model, found[0], found[1], found[2] - floor), materials, pictures, 'piece', {'piece': (0, 0, 1, 1)})
             uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]

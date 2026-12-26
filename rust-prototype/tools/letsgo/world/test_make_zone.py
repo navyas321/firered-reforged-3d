@@ -5470,6 +5470,21 @@ def test_the_plain_patch_of_a_picture_holds_none_of_the_spot_painted_on_it():
     assert picture.crop((round(u * 64), round(v * 64), round(u * 64) + 16, round(v * 64) + 16)).getcolors() == [(256, (80, 180, 170))]
 
 
+def test_a_thing_with_nothing_beside_it_to_copy_gets_a_low_stand_of_our_own(tmp_path, monkeypatch):
+    """The Ruby's cave and a bare room have no table to make a second of: the stand is a low stone block."""
+    monkeypatch.setattr(make_zone, 'triangles', lambda model, origin: [])
+    (tmp_path / 'layers').mkdir()
+    zone = dict(zone='z', origin=[0, 0], cells=['.' * 5] * 5, heights=[[0] * 5] * 5)
+
+    class Pieces:
+        def by_rule(self, kind, length=1):
+            assert kind == 'plinth'
+            return 'pieces/plinth.glb', set()
+    out, files = make_zone.make_things([('stand', [2, 3])], zone, {'materials': []}, None, None, Pieces(), str(tmp_path), print)[:2]
+    assert [(p['model'], p['at']) for p in out] == [('pieces/plinth.glb', [2.5, 0.0, 3.5])] and files == {'pieces/plinth.glb'}
+    assert [b for _, b in make_zone.made_gates.parts('plinth', 1)][0][3] <= 0.5, 'low: the thing on it is seen'
+
+
 def test_a_wall_on_a_ledge_s_rim_over_water_is_a_rock_or_nothing_never_a_block(tmp_path):
     """BUG-5e1a7b72: Let's Go's ledge is seen there by its drop; where its own rock stands for the wall, the rock stays."""
     (tmp_path / 'models').mkdir()
