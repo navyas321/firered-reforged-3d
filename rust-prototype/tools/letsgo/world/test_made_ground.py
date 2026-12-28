@@ -182,6 +182,15 @@ def _cave(*cells, **more):
     return dict(zone='z', kind='cave', width=len(cells[0]), height=len(cells), cells=list(cells), walls=[''.join('r' if c == '#' else ' ' for c in row) for row in cells], **more)
 
 
+def test_no_rock_stands_over_a_hole_in_the_floor():
+    """BUG-5e1a7c14: Dotted Hole B1F's south rock stood as a wedge over the hole FireRed draws at its foot: the hole's cell did not bring
+    the mass down, so its foot kept a point a course high over the hole's south edge."""
+    zone = _cave('...', '###', floor=['coc', '   '], floor_kinds={'c': 'cave', 'o': 'pit'})
+    faces = made_ground.faces(zone, {'r': 1.0})
+    foot = [p[1] for qs in faces.values() for q in qs for p in q if p[2] == 1 and 1 <= p[0] <= 2]
+    assert foot and max(foot) == 0, max(foot)
+
+
 def test_a_cave_s_top_is_carried_past_the_grid_and_a_town_s_is_not():
     cells = ('.######', '.######', '.######')
     got = made_ground.faces(_cave(*cells), TOPS)
