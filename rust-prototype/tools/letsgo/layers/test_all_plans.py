@@ -96,6 +96,9 @@ def key_door_faults(place, zone, layer, opened):
               # not the card reader on a door itself: the made doorway is one cell deep and is pressed from both sides, where each of
               # FireRed's two rows is pressed from one (rooms.own holds it on the doorway, test_rooms)
               and tuple(e["at"]) not in card]
+    # nor one FireRed's ground never reaches, with every card: who is spoken to over a counter (1F's receptionist), wherever she stands
+    spoken = reach(theirs, [tuple(w["at"]) for w in place.get("warps", [])], events)
+    events = [e for e in events if e[0] in spoken]
     out = []
     for have in [set(), set(card.values())] + [{f} for f in sorted(set(card.values()))]:
         fr = reach(theirs - {c for c, f in card.items() if f not in have}, [tuple(w["at"]) for w in place.get("warps", [])], events)
