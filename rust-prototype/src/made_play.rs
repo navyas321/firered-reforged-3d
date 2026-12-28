@@ -317,7 +317,13 @@ pub(super) fn wear_programs(
     mut shaders: ResMut<Assets<Shader>>,
     mut made: ResMut<Assets<ProgramPart>>,
     server: Res<AssetServer>,
+    suns: Query<&Transform, With<SceneSun>>,
+    lights: Query<&made_light::Lit>,
+    cameras: Query<&Transform, With<SceneCamera>>,
 ) {
+    let sun = suns.iter().next().map_or(Vec3::NEG_Y, |t| *t.forward());
+    let way_of = |root: Entity| lit_way(lights.get(root).ok().and_then(|l| l.0), sun);
+    let eye = cameras.iter().next().map_or(Vec3::ZERO, |t| t.translation);
     for root in &roots {
         let Ok(model) = models_up.get(root) else { continue };
         for part in children.iter_descendants(root) {
@@ -335,22 +341,32 @@ pub(super) fn wear_programs(
                     s.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor { address_mode_u: mode(wrap[0]), address_mode_v: mode(wrap[1]), ..bevy::image::ImageSamplerDescriptor::linear() });
                 })
             });
+            let mut worn = worn;
+            worn.held = worn.held.fed(way_of(root), eye);
             let material = made.add(worn);
             c.entity(part).try_remove::<MeshMaterial3d<StandardMaterial>>().try_insert((MeshMaterial3d(material), Programmed(program), LgSeen, bevy::light::NotShadowCaster));
         }
     }
 }
 
-/// The numbers a model's animation moves in its parts' programs.
-pub(super) fn program_pose(models_up: Query<(Entity, &MadeModel)>, children: Query<&Children>, parts: Query<(&MeshMaterial3d<ProgramPart>, &Programmed)>, mut made: ResMut<Assets<ProgramPart>>) {
+/// The numbers a model's animation moves in its parts' programs, and the light and the eye where a program reads them.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn program_pose(models_up: Query<(Entity, &MadeModel)>, children: Query<&Children>, parts: Query<(&MeshMaterial3d<ProgramPart>, &Programmed)>, mut made: ResMut<Assets<ProgramPart>>, suns: Query<&Transform, With<SceneSun>>, lights: Query<&made_light::Lit>, cameras: Query<&Transform, With<SceneCamera>>) {
+    let sun = suns.iter().next().map_or(Vec3::NEG_Y, |t| *t.forward());
+    let eye = cameras.iter().next().map_or(Vec3::ZERO, |t| t.translation);
     for (root, model) in &models_up {
         for part in children.iter_descendants(root) {
             let Ok((worn, program)) = parts.get(part) else { continue };
-            if program.0.tracks.is_empty() {
+            let feeds = program.0.shader.contains("feeds[");
+            if program.0.tracks.is_empty() && !feeds {
                 continue;
             }
-            if let Some(mut material) = made.get_mut(&worn.0) {
-                material.held = Held::of(&program.0.numbers_at(model.secs), &program.0.colours);
+            let way = lit_way(lights.get(root).ok().and_then(|l| l.0), sun);
+            let held = Held::of(&program.0.numbers_at(model.secs), &program.0.colours).fed(way, eye);
+            if made.get(&worn.0).is_some_and(|m| m.held.numbers != held.numbers || m.held.feeds != held.feeds)
+                && let Some(mut material) = made.get_mut(&worn.0)
+            {
+                material.held = held;
             }
         }
     }

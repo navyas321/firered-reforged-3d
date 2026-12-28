@@ -177,7 +177,8 @@ def test_a_part_with_a_program_keeps_its_colours_and_is_not_baked(tmp_path):
     for name, blend in (('M_space', 'BLEND'), ('M_star', 'BLEND'), ('M_glow', 'BLEND')):
         assert materials[name].get('alphaMode') == blend and 'baseColorTexture' not in materials[name].get('pbrMetallicRoughness', {}), name
         assert 'COLOR_0' in prims[name]['attributes'], name
-    assert 'baseColorTexture' in materials['M_earth']['pbrMetallicRoughness'], 'one with no program is drawn as before'
+    # (M_earth's program reads the light, which the player feeds: blended, and no baked picture either)
+    assert materials['M_earth'].get('alphaMode') == 'BLEND' and 'baseColorTexture' not in materials['M_earth']['pbrMetallicRoughness']
 
 
 def test_a_moving_number_of_a_program_is_carried(monkeypatch):
@@ -187,3 +188,16 @@ def test_a_moving_number_of_a_program_is_carried(monkeypatch):
     moving = {'fps': 30, 'materials': {'m': {'ColorUVScrollU': {'kind': 2, 'keys': [[0, 0.0], [30, 1.0]]}}}}
     out = made.looks_of({'a.gfbmdl': 'a.glb'}, {'a': {'source': 'a'}}, lambda source: [material], lambda name: moving)
     assert out['a.glb']['m']['program']['tracks'] == {'1': [[0.0, 0.0], [1.0, 1.0]]}
+
+
+def test_a_program_that_reads_the_light_or_the_eye_names_them():
+    """EARTHQUAKE's ground and dome read a third buffer: the way the light travels (it meets the normal in a DP3), or the eye's
+    place (the fragment's world place is taken from it). Any other read keeps the look of today."""
+    lit = chr(10).join(['LDC.F32X4 R0.xyz, buf2[0];', 'DP3.F32 R1.x, fragment.attrib[1], -R0;', 'LDC.F32 R2.x, buf0[0];', 'LDC.F32X4 R3.xyz, buf1[0];',
+                        'MUL.F32 result_color0.xyz, R1.x, R3;'])
+    assert mp.feeds(lit) == {2: {0: 'light'}}
+    shader = mp.shader_of(lit)
+    assert 'feeds[0]' in shader and 'colours[0]' in shader, shader
+    seen = lit.replace('DP3.F32 R1.x, fragment.attrib[1], -R0;', 'ADD.F32 R1.xyz, R0, -fragment.attrib[2];')
+    assert mp.feeds(seen) == {2: {0: 'eye'}} and 'feeds[1]' in mp.shader_of(seen)
+    assert mp.shader_of(lit.replace('DP3.F32 R1.x, fragment.attrib[1], -R0;', 'MUL.F32 R1.x, R0, R0;')) is None

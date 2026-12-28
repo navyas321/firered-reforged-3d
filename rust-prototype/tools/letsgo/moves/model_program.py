@@ -111,6 +111,35 @@ def buffers(text):
     return numbers, numbers + 1, sorted(every - {numbers, numbers + 1, 14})
 
 
+FED = ('light', 'eye')
+
+
+def feeds(text):
+    """{buffer: {byte: 'light' or 'eye'}} of the reads a fragment program makes of buffers beyond its numbers' and colours': a
+    three-number direction whose first use meets another in a DP3 is the way the light travels; one whose first use takes a
+    fragment input from it (or it from one) is the eye's place. None where a read is neither."""
+    held = buffers(text)
+    if held is None:
+        return None
+    lines = [line.strip() for line in text.split(chr(10))]
+    out = {}
+    for at, line in enumerate(lines):
+        read = re.match(r'LDC\.F32X4 (R\d+)[.\w]*, buf(\d+)\[(\d+)\];', line)
+        if not read or int(read.group(2)) not in held[2]:
+            continue
+        register, buffer, byte = read.group(1), int(read.group(2)), int(read.group(3))
+        use = next((l for l in lines[at + 1:] if re.search(r'[ -]%s\b' % register, l.split(',', 1)[-1])), '')
+        kind = 'light' if use.startswith('DP3') else 'eye' if use.startswith('ADD') and 'fragment.attrib' in use else None
+        if kind is None:
+            return None
+        out.setdefault(buffer, {})[byte] = kind
+    # (a buffer read in another way, or not through one of these, is not fed)
+    others = {int(b) for l in lines for b in re.findall(r'LDC\.\w+ [^,]*, buf(\d+)\[', l) if not l.startswith('LDC.F32X4')}
+    if set(held[2]) - set(out) or others & set(held[2]):
+        return None
+    return out
+
+
 def worked(text, values, colours, picture, attributes):
     """The four numbers a fragment program writes, with `values` in its numbers' buffer, `colours` in the next, `picture(slot, u,
     v)` for its pictures and `attributes` {place: four numbers} as its inputs."""
@@ -175,7 +204,8 @@ def shader_of(text):
     """The program as one shader function `program(a)`, `a` its inputs; it reads `numbers`, `colours`, `picture0..` and `sample0..`
     of the player's own head. None where the program is not read (`parse`, `buffers`)."""
     instructions, held = parse(text), buffers(text)
-    if instructions is None or held is None or held[2]:
+    fed = feeds(text) if held else None
+    if instructions is None or held is None or fed is None:
         return None
     name = lambda register: 'colour0' if register == 'result_color0' else 'r' + register[1:]
     used = sorted({i[2][0] for i in instructions} | {s[1] for i in instructions for s in i[3] if s[0] == 'register'},
@@ -187,7 +217,8 @@ def shader_of(text):
         if op == 'LDC':
             value = 'vec4<f32>(numbers[%d][%d])' % (extra[1] // 16, extra[1] % 16 // 4)
         elif op == 'LDC4':
-            value = 'colours[%d]' % (extra[1] // 16)
+            kind = fed.get(extra[0], {}).get(extra[1])
+            value = 'feeds[%d]' % FED.index(kind) if kind else 'colours[%d]' % (extra[1] // 16)
         elif op == 'TEX':
             value = 'textureSample(picture%d, sample%d, %s.xy)' % (extra, extra, got[0])
         elif op == 'MAD':

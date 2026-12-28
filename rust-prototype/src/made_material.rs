@@ -1176,7 +1176,7 @@ mod tests {
 /// The head of a shader made from a material's own program (`made_move::Program`): what it reads, under the names the maker's
 /// text calls them by.
 const PROGRAM_HEAD: &str = r#"#import bevy_pbr::forward_io::VertexOutput
-struct Held { numbers: array<vec4<f32>, 16>, colours: array<vec4<f32>, 8> };
+struct Held { numbers: array<vec4<f32>, 16>, colours: array<vec4<f32>, 8>, feeds: array<vec4<f32>, 2> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> held: Held;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture0: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var sample0: sampler;
@@ -1197,7 +1197,7 @@ pub(super) fn program_source(text: &str, inputs: &std::collections::HashMap<Stri
     let mut places: Vec<(usize, &str)> = inputs.iter().filter_map(|(at, kind)| Some((at.parse().ok().filter(|at| *at < 8)?, kind.as_str()))).collect();
     places.sort_unstable();
     // (`program` names the numbers and the colours as the head holds them)
-    let body = text.replace("numbers[", "held.numbers[").replace("colours[", "held.colours[");
+    let body = text.replace("numbers[", "held.numbers[").replace("colours[", "held.colours[").replace("feeds[", "held.feeds[");
     let mut fill = String::new();
     for (at, kind) in places {
         let (value, needs) = match kind {
@@ -1250,6 +1250,7 @@ pub(super) fn program_blend(blend: &str) -> Option<bevy::render::render_resource
 pub(super) struct Held {
     pub numbers: [Vec4; 16],
     pub colours: [Vec4; 8],
+    pub feeds: [Vec4; 2],
 }
 
 impl Held {
@@ -1263,6 +1264,12 @@ impl Held {
             *into = Vec4::from(*colour);
         }
         held
+    }
+
+    /// With the two things of the scene a program may read: the way the light travels and the eye's place (`model_program.feeds`).
+    pub(super) fn fed(mut self, light: Vec3, eye: Vec3) -> Held {
+        self.feeds = [light.extend(0.), eye.extend(1.)];
+        self
     }
 }
 
@@ -1384,6 +1391,14 @@ mod program_tests {
         assert_eq!(asked, [("a.png".to_string(), [1, 0]), ("b.png".to_string(), [0, 0])]);
         assert_eq!((part.blend.as_str(), part.through, part.held.numbers[1].x), ("premultiplied", true, 7.));
         assert!(part.picture1.is_some() && part.picture2.is_none());
+    }
+
+    #[test]
+    fn a_program_part_is_fed_the_light_and_the_eye() {
+        let text = TEXT.replace("held_tint()", "feeds[0] * feeds[1]");
+        assert!(super::program_source(&text, &places()).contains("held.feeds[0] * held.feeds[1]"));
+        let held = super::Held::of(&[], &[]).fed(Vec3::new(0., -1., 0.), Vec3::new(1., 2., 3.));
+        assert_eq!((held.feeds[0], held.feeds[1]), (Vec4::new(0., -1., 0., 0.), Vec4::new(1., 2., 3., 1.)));
     }
 
     /// The whole source parses and is valid WGSL, with the engine's vertex output stood in for and every input filled.
