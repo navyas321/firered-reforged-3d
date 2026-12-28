@@ -42,6 +42,7 @@ from import_letsgo_kit import leaf_bone  # noqa: E402
 import hidden_feet  # noqa: E402
 import made_buildings  # noqa: E402
 import made_ice  # noqa: E402
+import floor_chunks  # noqa: E402
 import made_edges  # noqa: E402
 import made_gates  # noqa: E402
 import made_helpers  # noqa: E402
@@ -7001,6 +7002,12 @@ class Maker:
                         stood_parts = unseen.parts(glb) if key and os.path.isfile(glb) else []
                         stood_parts += [(m, unseen.stood(t, p)) for p in placed_ for m, t in unseen.parts(os.path.join(world, p['model']))]
                         tops = stand.raised(tops, stood_parts, named, grid, zone.get('heights'))
+                if outdoor:      # last: every reading of the pieces above has been made (BUG-24511ded)
+                    placed_, chunks, joined = floor_chunks.join(world, placed_, write,
+                                                                  {(x, z) for z, row in enumerate(zone.get('floor') or ()) for x, c in enumerate(row) if c == 't'})
+                    if joined:
+                        used = used | chunks
+                        log('world: %s: %d floor pieces joined into %d' % (name, joined, len(chunks)))
                 if placed_ or tops or sea or solid or water or shown:
                     write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}), **({'sea': sea} if sea else {}),
                                                                                         **({'solid': solid} if solid else {}), **({'water': water} if water else {}),
