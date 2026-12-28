@@ -60,3 +60,19 @@ def test_the_second_dress_lays_no_floor_over_that_lawn(monkeypatch):
         drawn = sinnoh_dress.tiled(zone, [piece], lambda mesh: dict(triangles=[[(0, 1, 2)]]))
         seen.append(sorted({p[0] for _, positions, *_ in drawn for p in positions}))
     assert seen[0] == [2.0, 3.0] and seen[1] == [0.0, 1.0, 2.0, 3.0]
+
+
+def test_what_a_layer_stands_on_a_dressed_place_is_all_still_there(tmp_path):
+    """People, items, signs and doors stand in world.json, which no dress writes; in the piece list only floor pieces and the walls a room of
+    the dress's own replaces leave, so whatever stands on the furniture (a counter's ball, a lamp, a door's own leaf) stays."""
+    world = tmp_path / 'world.json'
+    world.write_text(json.dumps(dict(people=[1], items=[2], signs=[3], doors=[dict(id='d')])), encoding='utf-8')
+    things = [dict(model='pieces/%s.glb' % n, at=[1.5, 1, 1.5], turn=0, scale=[1, 1, 1], **more)
+              for n, more in (('counter', {}), ('ball', {}), ('lamp', dict(ours=True)), ('leaf', dict(door='d')))]
+    floor = dict(model='pieces/floor.glb', at=[1.5, 0, 1.5], turn=0, scale=[1, 1, 1], dress='floor')
+    listed = tmp_path / 'models' / 'hall.json'
+    listed.parent.mkdir()
+    listed.write_text(json.dumps(dict(pieces=[floor, *things])), encoding='utf-8')
+    before = world.read_bytes()
+    sinnoh_dress.undressed(str(tmp_path), 'hall')
+    assert json.loads(listed.read_text(encoding='utf-8'))['pieces'] == things and world.read_bytes() == before
