@@ -843,7 +843,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                 let rotation = stood(&emitter.stands, turned, mesh_turn(&emitter.draw, &s, turned, camera.translation - Vec3::from(s.pos)));
                 (
                     made.meshes.entry((s.file.clone(), s.emitter)).or_insert_with(|| meshes.add(particle_mesh(data))).clone(),
-                    Transform { translation: Vec3::from(s.pos), rotation, scale: mesh_scale(&s) },
+                    mesh_place(Vec3::from(s.pos), rotation, mesh_scale(&s), if s.screen { emitter.pivot } else { [0.; 3] }),
                 )
             }
             None => (quad.clone(), drawn(&emitter.draw, emitter.pivot, picture.quarter, &s, turned)),
@@ -1143,6 +1143,12 @@ fn nearest_cover(covers: &HashMap<String, Vec<(usize, f32)>>, file: &str, emitte
 
 /// How large a particle's mesh is made: each of Let's Go's three sizes its own way (a beam grows ten times as long as it grows wide); a file of
 /// Brilliant Diamond's (`screen`) keeps the one size it was looked at with.
+/// A mesh particle's place: Brilliant Diamond's pivot, in shares of its size, moves it in its own frame as it does a card (its x
+/// the other way round: the mesh is mirrored from Unity's hand, `bdsp_reader.convert_vertex`).
+fn mesh_place(pos: Vec3, rotation: Quat, scale: Vec3, [x, y, z]: [f32; 3]) -> Transform {
+    Transform { translation: pos + rotation * (Vec3::new(-x, y, z) * scale), rotation, scale }
+}
+
 fn mesh_scale(s: &made_move::Sprite) -> Vec3 {
     if s.screen { Vec3::splat(s.size[0]) } else { Vec3::new(s.size[0], s.size[1], s.deep) }
 }
@@ -1718,8 +1724,10 @@ mod tests {
         let (made, lets_go) = laid_of(&mut app, &depth, made, false, Blend::Subtract);
         // (a part that takes away stands twice: its shape, and the floor that holds the picture above nothing there)
         assert_eq!(lets_go, [(0., false, false); 2], "the entity kept from the frame before leaves the layer");
-        let (_, multiplied) = laid_of(&mut app, &depth, made, true, Blend::Multiply);
+        let (made, multiplied) = laid_of(&mut app, &depth, made, true, Blend::Multiply);
         assert_eq!(multiplied, [(2., true, true)], "a multiplying part wears the own material too");
+        let (_, taking) = laid_of(&mut app, &depth, made, true, Blend::Subtract);
+        assert_eq!(taking, [(2., true, true); 2], "a part that takes away stands twice on the layer");
     }
 
     /// The made-up Diamond move of the maker's test (tools/letsgo/test_bd_particles.py, one emitter for each way it lays a part),
@@ -2138,5 +2146,19 @@ mod by_size_tests {
         let of = |node| shot_pose(Some(Shot { who: 1, node, eye: [300., 30., 350.], look: [0., 0., 0.], fov: 30., own: false }), anchor, (Vec3::ZERO, Vec3::ZERO, 1.)).0;
         let (plain, sized) = (of(5), of(5 | 0x200));
         assert!((sized - plain * 0.5).length() < 1e-4, "{plain:?} {sized:?}");
+    }
+}
+
+#[cfg(test)]
+mod mesh_pivot_tests {
+    use super::{mesh_place, Quat, Vec3};
+
+    #[test]
+    fn a_meshs_pivot_moves_it_by_shares_of_its_size() {
+        let at = |turn, pivot| mesh_place(Vec3::new(1., 2., 3.), turn, Vec3::splat(2.), pivot).translation;
+        assert_eq!(at(Quat::IDENTITY, [0., 0., 0.]), Vec3::new(1., 2., 3.));
+        assert_eq!(at(Quat::IDENTITY, [0.5, 0.5, 0.]), Vec3::new(0., 3., 3.), "RAPID SPIN's bands, half their height up");
+        let turned = at(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2), [0., 0.5, 0.]);
+        assert!((turned - Vec3::new(0., 2., 3.)).length() < 1e-5, "in its own frame: {turned}");
     }
 }

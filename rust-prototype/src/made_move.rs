@@ -1730,10 +1730,12 @@ impl Made {
             }
             out.under[..3].iter_mut().for_each(|v| *v = screen_value(*v));
         }
-        // Brilliant Diamond lays its black veil over screen values; ours is laid over light: the alpha that leaves the same.
+        // Brilliant Diamond lays its black veil over screen values; ours is laid over light: the alpha that leaves the same. A veil
+        // near black (PSYCH UP's night blue, 0.05) is the same: its colour adds next to nothing, and at its own alpha the scene
+        // showed through dull.
         if self.screen {
             for veil in [&mut out.tint, &mut out.under] {
-                if veil[..3].iter().all(|&v| v <= 0.) {
+                if veil[..3].iter().all(|&v| v <= 0.1) {
                     veil[3] = 1. - (1. - veil[3].clamp(0., 1.)).powf(2.2);
                 }
             }
@@ -5625,5 +5627,20 @@ mod stop_fade_tests {
         assert!(fading.sprites(50., anchor).is_empty());
         let unmarked = of("");
         assert_eq!(unmarked.sprites(50., anchor).iter().map(|s| s.rgba[3]).collect::<Vec<_>>(), [1.]);
+    }
+}
+
+#[cfg(test)]
+mod dim_veil_tests {
+    use super::{Anchor, Made};
+
+    #[test]
+    fn diamonds_near_black_veil_is_as_dark_over_light_as_over_screen_values() {
+        let of = |colour: &str| {
+            let text = format!(r#"{{"format":1,"move":{{"game":"bdsp","rate":30,"end":100,"steps":[{{"at":0,"to":0,"do":"screen_colour","colour":{colour},"alpha":0.7}}]}},"files":{{}}}}"#);
+            Made::parse(&text).expect("the made-up move reads").stage(10., |_, _| Anchor { pos: [0.; 3], yaw: 0. }).tint[3]
+        };
+        assert!((of("[0.0,0.0,0.05]") - (1. - 0.3_f32.powf(2.2))).abs() < 1e-4, "night blue: {}", of("[0.0,0.0,0.05]"));
+        assert!((of("[1.0,0.2,0.0]") - 0.7).abs() < 1e-4, "a bright one is as it was");
     }
 }
