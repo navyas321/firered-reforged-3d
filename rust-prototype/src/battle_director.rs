@@ -411,6 +411,16 @@ pub(super) fn is_weather_look(id: &str) -> bool {
     (0..5).any(|k| weather_sequence(k) == id)
 }
 
+/// (length, row length, hit) of a look in seconds: a weather's sequence that is drawn from its made file (`drawn`) lasts that file.
+/// It has no row, so it was cut at the short plain beat: its screen darkened, stayed four pictures and was bright again from one
+/// picture to the next (BUG-5e1a7ba7).
+fn weather_lengths(id: &str, drawn: Option<&firered_native_prototype::made_move::Made>, turn: u8, ours: (f32, f32, f32)) -> (f32, f32, f32) {
+    match drawn.filter(|_| is_weather_look(id)) {
+        Some(m) => (m.secs(turn), m.secs(turn), m.hit_secs(turn).min(m.secs(turn))),
+        None => ours,
+    }
+}
+
 /// Whether a weather sequence's look is switched off: the kind it names, or for the end's the kind that ended.
 pub(super) fn weather_held(id: &str, ended: u8, switches: [bool; 4]) -> bool {
     (0..5u8).find(|&k| weather_sequence(k) == id).is_some_and(|k| !crate::battle_stage::weather_on(if k == 0 { ended } else { k }, switches))
@@ -2248,6 +2258,7 @@ impl Player {
                 let hit_secs = row.as_ref().map_or(0., |r| if plain && !charging { r.plain_hit_secs() } else { r.hit_secs() }).min(length);
                 // A move played as its game made it is as long as its game's and lands where it does.
                 let (length, row_length, hit_secs) = made.map_or((length, row_length, hit_secs), |m| (m.secs(turn), m.secs(turn), m.hit_secs(turn).min(m.secs(turn))));
+                let (length, row_length, hit_secs) = weather_lengths(&move_id, firered_native_prototype::made_move::plays(&move_id, charging), turn, (length, row_length, hit_secs));
                 // FULL: the big moment's staging (the hold at the hit, the three shots, the mark) is kept for the look's serial.
                 self.big = None;
                 if self.battle_scenes == Scenes::Full && !own && made.is_none() {
@@ -3617,6 +3628,17 @@ pub(super) fn play(sounds: &mut firered_native_prototype::sound::Sounds, data: &
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// BUG-5e1a7ba7: a weather's sequence lasts its made file, so the light comes back over the frames the file gives.
+    #[test]
+    fn a_weathers_look_lasts_its_made_file() {
+        let made = firered_native_prototype::made_move::Made::parse(r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":80,"steps":[]},"files":{}}"#).expect("reads");
+        let ours = (0.4, 0.4, 0.2);
+        let (length, row, hit) = weather_lengths("B_ANIM_RAIN_CONTINUES", Some(&made), 0, ours);
+        assert!((length - 80. / 30.).abs() < 1e-4 && row == length && hit <= length, "{length} {row} {hit}");
+        assert_eq!(weather_lengths("B_ANIM_RAIN_CONTINUES", None, 0, ours), ours);
+        assert_eq!(weather_lengths("B_ANIM_STATUS_BRN", Some(&made), 0, ours), ours);
+    }
 
     #[test]
     fn the_leap_wears_horn_attack_s_own_look() {
