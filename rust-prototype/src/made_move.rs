@@ -522,6 +522,61 @@ pub struct Emitter {
     pub near_fade: Option<[f32; 2]>,
     /// Its particles thin where the solid scene is closer than this many cells behind them (Let's Go's mist).
     pub soft: Option<f32>,
+    /// Brilliant Diamond: the field its particles drift by.
+    pub noise: Option<Noise>,
+}
+
+/// Brilliant Diamond's drifting field (`NoiseModule`, moves/FORM.md, `noise`).
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct Noise {
+    /// Keys of (share of life, x, y, z): units a frame the field pushes along each axis.
+    pub over: Vec<[f32; 4]>,
+    /// Its cells a unit, and the cells a frame it moves through itself.
+    pub frequency: f32,
+    pub scroll: f32,
+    /// [layers, strength of each next, fineness of each next].
+    pub octaves: Option<[f32; 3]>,
+}
+
+impl Noise {
+    /// The field at `p` (in its cells), each axis within -1 to 1 for one layer. Its shape is ours: a smooth value noise.
+    fn at(&self, p: [f32; 3]) -> [f32; 3] {
+        let [layers, weaker, finer] = self.octaves.unwrap_or([1., 0., 1.]);
+        std::array::from_fn(|axis| (0..layers as u32).map(|k| weaker.powi(k as i32) * smooth_noise(p.map(|v| v * finer.powi(k as i32)), axis as u32 + 3 * k)).sum())
+    }
+
+    /// How far the field has carried a particle of `age` frames off the way `base` gives it, stepping frame by frame as it goes.
+    fn drift(&self, age: f32, life: f32, own: [f32; 3], base: &dyn Fn(f32) -> [f32; 3]) -> [f32; 3] {
+        let mut off = [0.; 3];
+        let step = (age / 60.).max(1.);
+        let mut done = 0.;
+        while done < age {
+            let dt = step.min(age - done);
+            let middle = done + dt * 0.5;
+            let (at, t) = (base(middle), (middle / life.max(1e-3)).min(1.));
+            let way = self.at(std::array::from_fn(|a| (at[a] + off[a]) * self.frequency + own[a] + self.scroll * middle));
+            for a in 0..3 {
+                off[a] += way[a] * at_keys(&self.over, t, a + 1, 0.) * dt;
+            }
+            done += dt;
+        }
+        off
+    }
+}
+
+/// Smooth noise of -1 to 1 over the whole cells: a chance at each corner, eased between them.
+fn smooth_noise(p: [f32; 3], lane: u32) -> f32 {
+    let low = p.map(f32::floor);
+    let ease: [f32; 3] = std::array::from_fn(|a| {
+        let f = p[a] - low[a];
+        f * f * (3. - 2. * f)
+    });
+    (0..8).map(|corner| {
+        let at: [u32; 3] = std::array::from_fn(|a| (low[a] as i32 + (corner >> a & 1)) as u32);
+        let share: f32 = (0..3).map(|a| if corner >> a & 1 == 1 { ease[a] } else { 1. - ease[a] }).product();
+        share * (roll(at[0], at[1], at[2], lane) * 2. - 1.)
+    }).sum()
 }
 
 /// How a particle's picture and its two colours make its colour.
@@ -2232,7 +2287,15 @@ impl Made {
         if orbit != [0.; 3] {
             own = tilted(own, orbit.map(|v| v * age));
         }
-        std::array::from_fn(|a| scale[a] * (moved[a] + own[a] + e.fall[a] * fell))
+        // The drifting field, read along the particle's way; each particle reads it at a place of its own (ours).
+        let drift = e.noise.as_ref().map_or([0.; 3], |n| {
+            let life = e.life * (1. - e.life_random * r(0));
+            n.drift(age, life, [r(23), r(24), r(25)].map(|v| v * 64.), &|a| {
+                let gone = travel(e.drag, a).0;
+                std::array::from_fn(|i| start[i] + (out_of[i] * keeps + e.direction[i] * e.push) * kept * gone + velocity[i] * keeps * a)
+            })
+        });
+        std::array::from_fn(|a| scale[a] * (moved[a] + own[a] + e.fall[a] * fell + drift[a]))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -4942,6 +5005,26 @@ mod tests {
         // (the user stands 1 up: the rest is how far it has gone)
         assert!((at("") - 1.3).abs() < 1e-4, "{}", at(""));
         assert!((at(r#","damps_all":true"#) - 1.175).abs() < 1e-4, "{}", at(r#","damps_all":true"#));
+    }
+
+    #[test]
+    fn a_noise_field_strays_each_particle_from_its_straight_way_and_no_farther_than_its_strength_carries() {
+        // PRESENT's sparks: Brilliant Diamond's noise module. Two born at one place with one speed take two ways.
+        let at = |more: &str| {
+            let m = brilliant(&format!(r#"{{"count":2,"life":50,"size":[1,1,1],"velocity":[0,10,0]{more}}}"#));
+            m.sprites(20., anchor).iter().map(|s| s.pos).collect::<Vec<_>>()
+        };
+        let straight = at("");
+        assert_eq!(straight[0], straight[1], "nothing else parts them");
+        assert_eq!(at(r#","noise":{"over":[[0,0,0,0]],"frequency":0.05}"#), straight, "a field of no strength moves nothing");
+        let strayed = at(r#","noise":{"over":[[0,5,5,5]],"frequency":0.05}"#);
+        let off = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt();
+        for p in &strayed {
+            let far = off(*p, straight[0]);
+            assert!(far > 0.02, "it strays: {far} m");
+            assert!(far <= 3f32.sqrt() * 5. * 20. * UNIT + 1e-4, "no farther than the strength carries in its age: {far} m");
+        }
+        assert!(off(strayed[0], strayed[1]) > 0.01, "each its own way: {strayed:?}");
     }
 
     #[test]

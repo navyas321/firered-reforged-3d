@@ -191,6 +191,7 @@ not give, or the reader does not know in that game, is left out.
 | `turns_with` | Let's Go: the place in this file of the emitter whose turns by chance this one's particles take too: mesh parts born alike. The grouping is ours (the kind `born_together`) |
 | `turn3` | A mesh: the start turn about its own axes (Brilliant Diamond; Let's Go with its emitter's own turn about x and y) `[[x, share], [y, share], [z, share]]` in radians, Unity's own values (turned z, then x, then y; the player mirrors them) |
 | `velocity`, `radial`, `orbit` | Brilliant Diamond: units a frame along the emitter's axes, units a frame out from it, radians a frame about its axes |
+| `noise` | Brilliant Diamond: the engine's drifting field (`NoiseModule`): `over`, keys of (share of life, x, y, z) units a frame it pushes along each axis; `frequency`, its cells a unit; `scroll`, cells a frame it moves through itself; `octaves` [layers, strength of each next, fineness of each next] past one layer. The field's shape is ours (a smooth value noise), and that the strength is a speed is a reading |
 | `speed_share` | Brilliant Diamond: each particle keeps between this share and the whole of its speed |
 | `sheet`, `quarter` | a system read alone, before the maker lays it into `picture`: the cells across and down; `quarter`: the picture's across runs along the quad's length (a stretched particle, a reading) |
 | `reversed` | Brilliant Diamond, with `quarter`: the cells count from the far end of the sheet (a reading) |
