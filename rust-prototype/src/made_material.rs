@@ -1652,7 +1652,7 @@ impl Material for ProgramPart {
         // Both sides are drawn, as the models' flat parts want (made_light.rs).
         descriptor.primitive.cull_mode = None;
         if let Some(write) = program_writes_depth(&key.blend, key.depth) && let Some(depth) = descriptor.depth_stencil.as_mut() {
-            depth.depth_write_enabled = Some(write);
+            depth.depth_write_enabled = write;
         }
         if let Some(fragment) = descriptor.fragment.as_mut() {
             fragment.shader = key.shader;

@@ -2072,7 +2072,7 @@ mod tests {
     }
 
     fn part(file: &str, emitter: usize, pos: [f32; 3]) -> made_move::Sprite {
-        made_move::Sprite { water: None, file_place: None, file: file.into(), emitter, pos, size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: if emitter == 2 { Blend::Add } else { Blend::Over },
+        made_move::Sprite { dissolve: None, strip_wide: Vec::new(), water: None, file_place: None, file: file.into(), emitter, pos, size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: if emitter == 2 { Blend::Add } else { Blend::Over },
             second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), plus: [0.; 4], apart: None, lie: None, bend: 0. }
     }
 
@@ -2422,7 +2422,7 @@ mod tests {
             mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap();
             let files = std::collections::HashMap::from([("mist".to_string(), vec![made_move::Emitter { picture: Some(picture), ..Default::default() }])]);
-            let sprites: Vec<_> = boxes.iter().map(|&water| made_move::Sprite { water, file_place: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
+            let sprites: Vec<_> = boxes.iter().map(|&water| made_move::Sprite { dissolve: None, strip_wide: Vec::new(), water, file_place: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
                 second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), plus: [0.; 4], apart: None, lie: None, bend: 0. }).collect();
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", sprites.into_iter().map(|s| (s, &files)), &Transform::IDENTITY,
