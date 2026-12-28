@@ -182,7 +182,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if (p.added.y > 2.5) {
         colour = mix(p.second.rgb, p.first.rgb, table.x) * t.rgb + vec3<f32>(table.y);
         if (p.join.z > 0.5) {
-            colour += vec3<f32>(textureSampleLevel(shine, shine_sampler, own_place, 0.0).r);
+            // Its own highlight, as on the models (their gloss power, 3): added all over, a coin was white.
+            var sun = vec3<f32>(0.0, 1.0, 0.0);
+            if (lights.n_directional_lights > 0u) {
+                sun = lights.directional_lights[0].direction_to_light;
+            }
+            let n = normalize(in.world_normal);
+            let eye = normalize(view.world_position - in.world_position.xyz);
+            let mirrored = reflect(-sun, n);
+            let gloss = pow(clamp(dot(mirrored, eye), 0.0, 1.0), 3.0) * clamp(dot(n, sun), 0.0, 1.0);
+            colour += vec3<f32>(textureSampleLevel(shine, shine_sampler, own_place, 0.0).r * gloss);
         }
     } else if (p.added.y > 1.5) {
         colour = p.first.rgb * t.rgb + p.second.rgb;
@@ -952,6 +961,14 @@ mod tests {
         // A face turned away is taken as one seen nearly edge on: the normal's depth is held at 0.2.
         assert_eq!(sphere_at(Vec3::new(0.6, 0., -0.5), Vec3::new(0., 0., -1.)), sphere_at(Vec3::new(0.6, 0., 0.2), Vec3::new(0., 0., -1.)));
         assert!(WGSL.contains("fn sphere_at(") && WGSL.contains("p.places.z > 0.5"));
+    }
+
+    /// PAY DAY's shower was white flecks (BUG-5e1a7b75): a lit mesh's own highlight was added all over it, wherever its picture is
+    /// bright. As on the models, it shows only where the light mirrored at the face meets the eye.
+    #[test]
+    fn a_lit_mesh_s_highlight_shows_only_where_the_light_mirrored_meets_the_eye() {
+        assert!(WGSL.contains("reflect(-sun, n)") && WGSL.contains("pow(clamp(dot(mirrored, eye), 0.0, 1.0), 3.0)"));
+        assert!(WGSL.contains("textureSampleLevel(shine, shine_sampler, own_place, 0.0).r * gloss"));
     }
 
     /// The ice combiner's colour, from Let's Go's own program: a face seen edge on takes the whole rim of the second colour,
