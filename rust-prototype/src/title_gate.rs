@@ -285,7 +285,7 @@ fn update(
     s: Res<Simulation>,
     time: Res<Time<Real>>,
     (server, residency, music, launcher): (Res<AssetServer>, Res<models::SceneResidency>, Res<super::music::Music>, Res<Launcher>),
-    (roots, people, deferred): (Query<&SceneRoot>, Query<&models::Character>, Query<(), With<super::presentation::Deferred>>),
+    (roots, people, deferred, later): (Query<&SceneRoot>, Query<&models::Character>, Query<(), With<super::presentation::Deferred>>, Query<(), With<super::zone_scene::ZoneLater>>),
     mut limit: ResMut<bevy::render::render_asset::RenderAssetBytesPerFrame>,
 ) {
     if !gate.held {
@@ -295,7 +295,7 @@ fn update(
     if limit.max_bytes != Some(super::DARK_ASSET_BYTES_PER_FRAME) {
         limit.max_bytes = Some(super::DARK_ASSET_BYTES_PER_FRAME);
     }
-    let snap = snapshot(&server, &residency, &roots, &people);
+    let snap = snapshot(&server, &residency, &roots, &people).and_waiting(later.iter().count());
     let world = !s.dirty && residency.pending(&s.game.map, &|h| models::load_over(&server, h)) == 0;
     let drawn = !launcher.open || launcher.root().is_some();
     let song = music.read_over();
@@ -447,12 +447,19 @@ pub(super) struct Snap {
     pub people_over: usize,
     pub roots: usize,
     pub roots_over: usize,
+    /// Zone pieces not yet given their files (zone_scene `ZoneLater`, a few a frame): they have no scene root to be counted by yet.
+    pub later: usize,
 }
 
 impl Snap {
     /// Files and people not over yet.
     pub fn pending(&self) -> usize {
-        (self.scenes - self.scenes_over) + (self.people - self.people_over) + (self.roots - self.roots_over)
+        (self.scenes - self.scenes_over) + (self.people - self.people_over) + (self.roots - self.roots_over) + self.later
+    }
+    /// With `later` zone pieces still to be asked for: they are waited for too (BUG-5e1a7c19: the S.S. ANNE's dock was uncovered
+    /// with its foam rings on the water and the sea's rocks, a neighbour zone's pieces, still to come).
+    pub fn and_waiting(self, later: usize) -> Snap {
+        Snap { later, ..self }
     }
     /// Everything that is over, counted: only ever grows while the same things are held.
     pub fn over(&self) -> usize {
@@ -715,6 +722,16 @@ mod tests {
             app.world_mut().resource_mut::<TitleGate>().step(true);
         }
         assert!(allows(app.world().get_resource::<TitleGate>()), "the lift lets input and the music through");
+    }
+
+    /// BUG-5e1a7c19: a zone piece not yet given its file (the sea's rocks of a neighbour zone) is among what the cover waits for.
+    #[test]
+    fn a_zone_piece_not_yet_asked_for_keeps_the_cover_up() {
+        use super::super::zone_scene::{ZoneLater, held_back};
+        let mut world = World::new();
+        world.spawn(held_back());
+        let mut waiting = world.query_filtered::<(), With<ZoneLater>>();
+        assert_eq!(Snap::default().and_waiting(waiting.iter(&world).count()).pending(), 1);
     }
 
     /// The no-progress cap and the bar: a start that stops getting anything new opens after NO_PROGRESS seconds, and the bar never goes back.
