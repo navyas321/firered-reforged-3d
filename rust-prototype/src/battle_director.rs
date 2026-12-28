@@ -1898,6 +1898,11 @@ impl Player {
             _ => None,
         }
     }
+    /// The battle has said its first line, or is saying it: from then its box stands (FireRed's window stands the whole battle and keeps a
+    /// line until the next is printed over it).
+    pub fn box_up(&self) -> bool {
+        !self.shown.is_empty() || self.showing_line()
+    }
     /// A line is on screen (for model warming: a calm moment, D-35).
     pub fn showing_line(&self) -> bool {
         self.line().is_some()
@@ -4988,6 +4993,21 @@ fainted!".into(), id: None },
     /// steps): his first talk does not pass by itself, only the button passes a page (one a press); so does every narrated
     /// line whose FireRed string holds a page wait (BL-3226); and the plain lines of a turn ("CHARMANDER used SCRATCH!", the
     /// foe's reply) still pass by themselves, in the quicker time.
+    /// BUG-5e1a7c28's second find: between two lines of a battle's opening the box went for a picture. From the first line on it stands.
+    #[test]
+    fn between_two_lines_of_an_opening_the_box_stands() {
+        let mut p = Player::default();
+        p.begin(start_beats_from(&opening_lines(None, "Pidgey"), "Charmander", &[]));
+        assert!(!p.box_up(), "no line yet: no box in the wipe");
+        let (mut said, mut gaps) = (false, 0);
+        for n in 0..3600 {
+            p.step(1. / 30., n % 60 == 59, false);
+            said |= p.showing_line();
+            gaps += u32::from(said && !p.showing_line());
+            assert!(!said || p.box_up(), "picture {n}: the box went");
+        }
+        assert!(p.shown.len() >= 2 && gaps > 0, "two lines with a picture between them that holds none: {:?}, {gaps}", p.shown);
+    }
     #[test]
     fn oak_waits_for_the_button_and_a_plain_line_does_not() {
         let after = oak_first_battle_start("RED");

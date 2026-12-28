@@ -76,7 +76,13 @@ pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32, own: Op
     Anchor { pos: at.to_array(), yaw }
 }
 
-/// What a length sized by a body is times: the body's height in metres (a reading that one picture of the real game fits).
+/// What a move's set or model sized by a body is times: the Pokemon's battle size where its file says one, else the height it is
+/// drawn at, and no more than 1.
+fn effect_measure(height: f32, battle: Option<f32>) -> f32 {
+    battle.unwrap_or(height).min(1.)
+}
+
+/// What a camera sized by a body is times: the body's height in metres (a reading that one picture of the real game fits).
 fn body_measure(height: f32) -> f32 {
     height
 }
@@ -133,6 +139,56 @@ const AHEAD_M: f32 = 4.;
 /// Let's Go's own lens, the height of its view: what a record that says none means. Read from pictures of its field (one lens everywhere);
 /// its battle's is taken to be the same.
 const GAME_LENS_DEGREES: f32 = 34.5;
+
+/// Every view a made move's camera cuts to (both of a near and a far pair, and the quarters of the way there from the home view) with
+/// `user` acting, in the stage's own frame: (eye, what it looks at, lens in degrees). `heights`: the user's and the other's.
+pub(super) fn camera_views(layout: battle_stage::Layout, made: &made_move::Made, user: usize, heights: [f32; 2]) -> Vec<(Vec3, Vec3, f32)> {
+    let sides = [user, user ^ 1];
+    let anchor = |who: usize, node: u32| {
+        let who = who.min(1);
+        let spot = layout.battler(sides[who]);
+        let at = anchor_at(spot, sides[who], heights[who], node & !made_move::AHEAD, None);
+        // (in the stage's own frame the foe faces +Z, the player's side -Z, whatever a strip is turned by)
+        Anchor { yaw: if sides[who] & 1 == 1 { 0. } else { std::f32::consts::PI }, ..at }
+    };
+    let home = (layout.eye(), layout.aim(), layout.lens().to_radians());
+    let mut views = Vec::new();
+    for (shot, other) in made.cuts() {
+        for s in [Some(shot), other].into_iter().flatten() {
+            let (eye, look, lens) = shot_pose(Some(s), anchor, home);
+            views.extend([0.25, 0.5, 0.75, 1.].map(|k| (home.0.lerp(eye, k), home.1.lerp(look, k), (home.2 + (lens - home.2) * k).to_degrees())));
+        }
+    }
+    views
+}
+
+/// `camera_views` for every move the Pokemon of this battle know. `sides`: of the player's side and the foe's, each Pokemon's height
+/// and moves. A user's shots are asked with every height the other side has; views within 0.1 m of one another are asked once.
+pub(super) fn made_cameras(layout: battle_stage::Layout, sides: &[Vec<(f32, Vec<String>)>; 2]) -> Vec<(Vec3, Vec3, f32)> {
+    let mut views = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for user in 0..layout.count() {
+        let mut others: Vec<f32> = sides[(user & 1) ^ 1].iter().map(|(h, _)| *h).collect();
+        others.sort_by(f32::total_cmp);
+        others.dedup();
+        for (height, moves) in &sides[user & 1] {
+            for id in moves {
+                for charging in [false, true] {
+                    let Some(made) = made_move::plays(id, charging) else { continue };
+                    for &other in &others {
+                        for view in camera_views(layout, made.seen_by(user), user, [*height, other]) {
+                            let key = [view.0.x, view.0.y, view.0.z, view.1.x, view.1.y, view.1.z, view.2 / 10.].map(|v| (v * 10.).round() as i32);
+                            if seen.insert(key) {
+                                views.push(view);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    views
+}
 
 /// Where the camera stands, what it looks at and its lens for a move's shot; the battle's own (`own`) with none.
 fn shot_pose(shot: Option<Shot>, anchor: impl Fn(usize, u32) -> Anchor, own: (Vec3, Vec3, f32)) -> (Vec3, Vec3, f32) {
@@ -699,6 +755,7 @@ pub(super) fn draw(
         let key = director.player.kind_on(b, director.directing(), &screen.battle);
         if catalog.has(&key) { catalog.float_height(&key) } else { 0. }
     });
+    let battle_sizes = sides.map(|b| catalog.battle_size(&director.player.kind_on(b, director.directing(), &screen.battle)));
     // Beside each point the way its node faces (its own forward in the model's file).
     let mut ways = [[None; 16]; 2];
     let mut who = 0;
@@ -728,6 +785,9 @@ pub(super) fn draw(
     let anchor = |who: usize, node: u32| {
         let who = who.min(1);
         let (ahead, node) = (node & made_move::AHEAD != 0, node & !made_move::AHEAD);
+        if node & made_move::BATTLE != 0 {
+            return Anchor { pos: [0., effect_measure(heights[who], battle_sizes[who]), 0.], yaw: 0. };
+        }
         let own = points[who].get(node as usize).copied().flatten();
         let own = if who == 1 { unpushed(own, by) } else { own };
         let mut at = anchor_at(hovering(layout.battler(sides[who]), floats[who], node), sides[who], heights[who], node, own);
@@ -786,7 +846,10 @@ pub(super) fn draw(
                     let open = battle_sight::Sight::default();
                     let (sight, floor) = stage.faces().unwrap_or((&open, own.feet.y));
                     let clear = |clip: &[View]| clip.iter().all(|v| !battle_sight::crowded(*v, own, &others, battle_sight::CROWD));
-                    battle_sight::taken(&clip, pair.as_ref().map(|p| &p[..]), about, clear, |c| clear(c) && sight.shot(c, &cast, &bodies, floor))
+                    let taken = battle_sight::taken(&clip, pair.as_ref().map(|p| &p[..]), about, clear, |c| clear(c) && sight.shot(c, &cast, &bodies, floor));
+                    // (which view a cut got: a film's picture alone does not say)
+                    info!("move camera: {taken:?}, eye {:.1} {:.1} {:.1} at frame {frame:.0}", clip[1].eye.x, clip[1].eye.y, clip[1].eye.z);
+                    taken
                 });
                 match taken {
                     Taken::Stands => {}
@@ -897,7 +960,11 @@ pub(super) fn draw(
         let key = director.player.kind_on(side, director.directing(), &screen.battle);
         let (height, float) = if catalog.has(&key) { (catalog.height(&key), catalog.float_height(&key)) } else { (HEIGHT_M, 0.) };
         let spot = layout.battler(side);
-        two.sprites(at, move |_, node| anchor_at(hovering(spot, float, node), side, height, node, None)).into_iter().map(move |s| (s, &two.files))
+        let battle = catalog.battle_size(&key);
+        two.sprites(at, move |_, node| match node & made_move::BATTLE {
+            0 => anchor_at(hovering(spot, float, node), side, height, node, None),
+            _ => Anchor { pos: [0., effect_measure(height, battle), 0.], yaw: 0. },
+        }).into_iter().map(move |s| (s, &two.files))
     }));
     lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", drawn, &camera.0, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), MOVES_FADE, false));
 }
@@ -1571,6 +1638,17 @@ mod tests {
     }
     /// A model that stands 2.2 m tall and idles 0.6 m up: a camera placed by its mouth with no named point counts from where it
     /// floats, so its head is inside the lens (30 degrees) of HYPER BEAM's first shot.
+    #[test]
+    fn an_effects_measure_is_the_bodys_battle_size_and_no_more_than_1() {
+        use super::{body_measure, effect_measure};
+        assert_eq!(effect_measure(0.63, Some(0.81)), 0.81);
+        assert_eq!(effect_measure(1.37, Some(1.19)), 1.0);
+        assert_eq!(effect_measure(2.2, Some(2.8)), 1.0);
+        assert_eq!(effect_measure(0.63, None), 0.63);
+        // the camera's measure stays the drawn height
+        assert_eq!((body_measure(0.63), body_measure(1.37)), (0.63, 1.37));
+    }
+
     #[test]
     fn a_hovering_models_points_are_counted_from_where_it_floats() {
         use super::{anchor_at, hovering};
@@ -2550,6 +2628,27 @@ mod bend_edge_tests {
         for branch in [lets_go, diamond] {
             let at = branch.find("in.color.a").expect("the point's alpha");
             assert!(branch[..at].rfind("#ifdef VERTEX_COLORS").is_some_and(|open| !branch[open..at].contains("#endif")));
+        }
+    }
+}
+
+#[cfg(test)]
+mod onlooker_view_tests {
+    use super::*;
+
+    /// BUG-5e1a7c0a: the cameras a made move cuts to are asked of those who watch: the foe's shot lies at the foe, from either side.
+    #[test]
+    fn a_made_moves_camera_is_asked_from_both_sides() {
+        let layout = battle_stage::Layout::SINGLE.local();
+        let made = made_move::Made::parse(r#"{"format":1,"move":{"rate":60,"end":90,"game":"lgpe","steps":[
+            {"at":46,"to":70,"do":"camera_to","who":1,"node":5,"pos":[150,80,280],"look":[0,50,50],"by_size":1}]},"files":{}}"#).expect("reads");
+        for user in [0, 1] {
+            let views = camera_views(layout, &made, user, [0.7, 0.7]);
+            assert_eq!(views.len(), 4, "the quarters of the way there");
+            let (eye, look, lens) = views[3];
+            let (target, other) = (layout.battler(user ^ 1), layout.battler(user));
+            assert!(look.distance(target) < look.distance(other), "user {user}: {look} is not at the one shot");
+            assert!(eye.distance(target) > 0.5 && (lens - GAME_LENS_DEGREES).abs() < 1e-3, "{eye} {lens}");
         }
     }
 }
