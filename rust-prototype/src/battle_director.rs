@@ -1253,6 +1253,13 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
     gate_looks(beats)
 }
 
+/// The frame of a ball's light's own view `t` seconds in: to the file's last, which is its last spark's (the Pokemon is unseen
+/// well before it); after that there is none, and home is back (D-2023).
+fn light_frame(t: f32, fps: f32, frames: usize) -> Option<f32> {
+    let frame = t * fps;
+    (frame < frames as f32).then(|| frame.min(frames.saturating_sub(1) as f32))
+}
+
 /// Beats that must not begin while a look is playing: text, buttons, the balls, another look, a send-out, the status looks.
 fn waits_for_look(b: &Beat) -> bool {
     matches!(
@@ -2002,7 +2009,7 @@ impl Player {
         let look = self.look.as_ref().filter(|_| self.scenes && self.battle_scenes == firered_native_prototype::big_moments::Scenes::Full)?;
         let id = ["ee610", "ee620"].into_iter().find(|id| *id == look.move_id)?;
         let view = self.light_file(id)?.view.as_ref()?;
-        Some((look.side, view, (look.t * view.fps).min(view.position.len().saturating_sub(1) as f32)))
+        Some((look.side, view, light_frame(look.t, view.fps, view.position.len())?))
     }
     fn light_file(&self, id: &'static str) -> Option<&'static firered_native_prototype::made_move::Made> {
         match self.light_files {
@@ -3621,6 +3628,16 @@ pub(super) fn play(sounds: &mut firered_native_prototype::sound::Sounds, data: &
 
 #[cfg(test)]
 pub(crate) mod tests {
+    /// Design 12-28 test 11: the faint's own view runs to its last spark (ee620: unseen at frame 89, its sparks to 150); from
+    /// the next frame, at most a sixtieth of a second on, there is no such view and home shows whoever stands.
+    #[test]
+    fn a_view_of_one_who_fell_ends_with_it() {
+        let at = |frame: f32| super::light_frame(frame / 60., 60., 151);
+        assert!(at(89.).is_some() && at(149.5).is_some(), "unseen at 89: its sparks still fly to 150");
+        assert_eq!(at(151.5), None, "home from frame 151");
+        assert_eq!(at(600.), None, "a line that stands longer is not read over bare ground");
+    }
+
     use super::*;
 
     #[test]

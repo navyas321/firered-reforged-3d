@@ -1244,6 +1244,17 @@ const FOV_Y_DEGREES: f32 = WIDE_SINGLE.lens;
 /// How long home is watched before Let's Go's clips take their turn (ours: no file says).
 const HOME_FIRST_SECS: f32 = 4.;
 
+/// A made move whose file places no camera (only `camera_reset`, or none) and brings no view of its own.
+fn told_from_home(made: Option<&firered_native_prototype::made_move::Made>) -> bool {
+    made.is_some_and(|m| !m.places_camera() && m.view.is_none())
+}
+
+/// Which of home's two views shows the moment: while something is told (a line that names an act, a falling bar) home as it
+/// stands, while the battle only waits the slow turn from it.
+fn from_home((still, turning): ((Vec3, Vec3), (Vec3, Vec3)), telling: bool) -> (Vec3, Vec3) {
+    if telling { still } else { turning }
+}
+
 /// What the waiting clips are fitted by: the heights of all, who STANDS, and the battle's shape and window. A new key, a new fit.
 fn clips_key(tall: &[f32], stand: &[bool], shape: [i32; 6]) -> Vec<i32> {
     tall.iter().map(|h| (h * 100.).round() as i32).chain(stand.iter().map(|s| i32::from(*s))).chain(shape).collect()
@@ -2647,8 +2658,8 @@ pub(super) fn camera(
         let still = pose(battle_seen::home(&row, home_safe()));
         (still, battle_seen::home_turned(&row, turn, home_safe()).map_or(still, pose))
     });
-    if let Some((_, turning)) = home {
-        (eye, look) = turning;
+    if let Some(home) = home {
+        (eye, look) = from_home(home, !director.player.waiting_views_play());
     }
     if camera_measure::on() {
         let moving = director.player.look.as_ref().map(|l| l.move_id.as_str());
@@ -2667,14 +2678,14 @@ pub(super) fn camera(
     // A made move whose file places no camera is seen from the home view for its length (D-1725): a close waiting clip, or the
     // side view, would leave its pieces out of sight or across the lens.
     let held = director.player.look.as_ref().filter(|l| l.delay <= 0.).and_then(|l| firered_native_prototype::made_move::plays(&l.move_id, l.charging).map(|m| m.seen_by(l.side)));
-    if let (Some(((eye, look), _)), true) = (home, held.is_some_and(|m| !m.places_camera() && m.view.is_none())) {
+    if let (Some(((eye, look), _)), true) = (home, told_from_home(held)) {
         let shown: Vec<(Vec3, f32)> = (0..layout.count()).filter(|b| !director.player.gone[*b]).map(|b| (real.battler(b), heights[b])).collect();
         let (eye, look) = home_on_field(state.outdoor.as_mut(), frame, (eye, look), &shown);
         *camera.0 = Transform::from_translation(world(over_lawn(eye, BATTLE_NEAR, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection { fov: battle_seen::HOME_FOV, near: BATTLE_NEAR, far: 600., ..default() });
         return;
     }
-    if held.is_some_and(|m| !m.places_camera() && m.view.is_none()) {
+    if told_from_home(held) {
         let home = arc_view(&state.arc.table, layout, 0., 0., &subjects);
         let shown: Vec<(Vec3, f32)> = (0..layout.count()).filter(|b| !director.player.gone[*b]).map(|b| (real.battler(b), heights[b])).collect();
         let (mut eye, mut look) = home_on_field(state.outdoor.as_mut(), frame, home, &shown);
@@ -4345,6 +4356,21 @@ pub(super) fn hud_style(
 
 #[cfg(test)]
 mod tests {
+    /// Design 12-28 test 4: a made move with only `camera_reset`, and a bar's beat, are shown from home as it stands.
+    #[test]
+    fn a_move_with_no_camera_and_a_falling_bar_are_seen_from_home() {
+        use firered_native_prototype::made_move::Made;
+        let made = |steps: &str| Made::parse(&format!(r#"{{"format":1,"move":{{"format":1,"move":1,"game":"letsgo","rate":60,"end":60,"steps":[{steps}]}},"files":{{}}}}"#)).unwrap();
+        let reset = made(r#"{"at":0,"to":0,"do":"camera_reset"}"#);
+        assert!(super::told_from_home(Some(&reset)), "a reset places no camera");
+        let placed = made(r#"{"at":0,"to":0,"do":"camera_to","who":1,"node":5,"pos":[0,0,100],"look":[0,0,0]}"#);
+        assert!(!super::told_from_home(Some(&placed)));
+        let still = (bevy::math::Vec3::X, bevy::math::Vec3::Y);
+        let turning = (bevy::math::Vec3::Z, bevy::math::Vec3::Y);
+        assert_eq!(super::from_home((still, turning), true), still, "a bar falls in home as it stands");
+        assert_eq!(super::from_home((still, turning), false), turning, "the battle only waits");
+    }
+
     /// Design 12-28 test 7: the clips are fitted again when someone comes out or falls.
     #[test]
     fn the_clips_are_fitted_again_when_someone_comes_out_or_falls() {
