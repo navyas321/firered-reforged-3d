@@ -546,6 +546,20 @@ def test_a_state_named_beside_a_one_clip_models_own_motion_is_that_motion():
     assert left(dict(settings, file='anm/made_other.gfbanmcfg'), state) == ['step model_config', 'step model_state']
 
 
+def test_a_late_clip_of_the_models_own_settings_passes_with_a_state_the_model_holds():
+    """GUILLOTINE (ew012): the claws are unseen until frame 91 of 60 a second, where the move shows them, asks for the clip of the
+    model's own settings file and, in the same frame, for the state that opens them."""
+    model = {'do': 'model', 'at': 10, 'to': 90, 'handle': 4, 'file': 'x/made.gfbmdl'}
+    clip = {'do': 'model_clip', 'at': 40, 'to': 40, 'handle': 4, 'file': 'made.gfbanmcfg'}
+    state = {'do': 'model_state', 'at': 40, 'to': 40, 'handle': 4, 'state': 'made_open'}
+    held = {'x/made.gfbmdl': ['made_close', 'made_open']}
+    left = lambda states, *steps: made.lacks({'steps': [model, *steps], 'unread': []}, {}, {'x/made.gfbmdl': 'models/made.glb'}, states)
+    assert left(held, clip, state) == []
+    assert left({}, clip, state) == ['step model_clip', 'step model_state']
+    assert left(held, clip, dict(state, at=41, to=41)) == ['step model_clip']
+    assert left(held, dict(clip, file='made_foot.gfbanmcfg'), state) == ['step model_clip']
+
+
 def test_a_picture_that_lies_in_another_particle_file_is_given_to_its_emitter():
     slot = lambda k, name: {'slot': k, 'picture': name, 'across': 2, 'down': 1, 'frames': 2}
     own = {'emitters': [{'name': 'all here', 'slots': [slot(0, 'a')]},

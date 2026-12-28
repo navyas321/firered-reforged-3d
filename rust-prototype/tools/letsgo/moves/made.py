@@ -1418,10 +1418,11 @@ def prune(out_dir, game, kept):
             os.remove(os.path.join(sounds, name))
 
 
-def own_clip(step, steps):
+def own_clip(step, steps, states=None):
     """Whether a `model_clip` or `model_state` step asks for what the player does anyway: the model's one animation, its own by
     name (Let's Go) or the first (Brilliant Diamond), from the frame the model starts. A state of the model's own name is
-    done at any frame: the player starts its motion over there. So is a settings file sent with such a state."""
+    done at any frame: the player starts its motion over there. So is a settings file sent with such a state. So is a late clip of
+    the model's own settings file that comes with a state the model holds (GUILLOTINE): the player starts that state there."""
     held = [m for m in steps if m['do'] == 'model' and m.get('handle') == step.get('handle')]
     model = next((m for m in held if m['at'] == step['at']), None) or next((m for m in reversed(held) if m['at'] <= step['at']), None)
     if not model:
@@ -1431,6 +1432,8 @@ def own_clip(step, steps):
         return step.get('state') == own
     started = step['do'] in ('model_config', 'model_clip') and any(s['do'] == 'model_state' and s.get('handle') == step.get('handle') and s['at'] == step['at']
                                                    and s.get('state') == own for s in steps)
+    started = started or step['do'] == 'model_clip' and 'file' in step and any(
+        s['do'] == 'model_state' and s.get('handle') == step.get('handle') and s['at'] == step['at'] and has_state(s, steps, states) for s in steps)
     if model['at'] != step['at'] and not started:
         return False
     return step['file'].rsplit('/', 1)[-1].rsplit('.', 1)[0] == own if 'file' in step else step.get('index') == 0
@@ -1610,7 +1613,7 @@ def lacks(move, files, models, states=None, black=False, unshaded=False, glintin
         if do == 'sound':
             if not step.get('waves'):
                 out.add('a sound not made')
-        elif do in ('model_clip', 'model_state', 'model_config') and (own_clip(step, move['steps']) or has_state(step, move['steps'], states)
+        elif do in ('model_clip', 'model_state', 'model_config') and (own_clip(step, move['steps'], states) or has_state(step, move['steps'], states)
                                                                     or names_its_one_motion(step, move['steps'], states)):
             pass
         elif do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)) and not (
