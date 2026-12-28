@@ -1716,8 +1716,6 @@ pub(super) fn look_pictures_loaded(m: &FieldMaterial, images: &Assets<Image>) ->
     let e = &m.extension;
     [&e.t0, &e.t1, &e.t2, &e.t3, &e.t4, &e.t5, &e.cloud].into_iter().flatten().all(|h| images.get(h).is_some())
 }
-/// How far under a zone's own sheet the sea past its edge lies.
-const FAR_UNDER: f32 = 0.002;
 /// Gives the water laid past a map's edge its map's own made water once that is drawn: the sheet the sea's field material (as the map's own sea), the bed the map's
 /// sand and shown. Until then (and for good where the map has none) the plain colour stays.
 pub(super) fn outer_water_look(
@@ -1736,8 +1734,9 @@ pub(super) fn outer_water_look(
             continue;
         }
         if let Some(level) = made.level_of(&water.map) {
-            // (a hair under the zone's own sheet, so that where both lie the zone's is seen)
-            at.translation.y = level - FAR_UNDER - sea.level;
+            // (at the zone's own height: the covered cells are left out, so the two sheets share their edge; a hair under it, a thin
+            // pale line ran along that edge, BUG-5e1a7bcd)
+            at.translation.y = level - sea.level;
         }
         let Some(meshes) = meshes.as_mut() else { continue };
         if water.bed {
