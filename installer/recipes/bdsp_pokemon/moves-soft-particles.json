@@ -1,0 +1,7 @@
+{
+  "id": "moves-soft-particles",
+  "areas": ["moves"],
+  "changes": "Brilliant Diamond's particles that thin near what is behind them do so",
+  "gains": "spray and smoke no longer end in hard lines where they meet the ground",
+  "at": "2.2.5"
+}
