@@ -512,6 +512,18 @@ def own_turn(e, block):
     return e
 
 
+def faces_eye(e, block):
+    """A mesh whose stand byte is 1 is turned to the eye: Brilliant Diamond's twins of 19 such meshes in the same effect files all
+    say render alignment 3, Unity's Facing. A card faces the eye already."""
+    if 'mesh' not in e or block[0x8aa] != 1:
+        return e
+    e['stands'] = 'view'            # the turn Brilliant Diamond's view-aligned meshes get
+    unread = [u for u in e.pop('unread', ()) if u != 'stand 1']
+    if unread:
+        e['unread'] = unread
+    return e
+
+
 def cards_stand(e):
     """Only a mesh is drawn sliding: a card's slide is left out."""
     if 'mesh' not in e:
@@ -646,6 +658,6 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
                 kept_going(made, block)
             elif 'stand' in ON:
                 turned(stand(made, block), block)
-            out.append(cards_stand(own_turn(half_turned(made), block)))
+            out.append(faces_eye(cards_stand(own_turn(half_turned(made), block)), block))
     born_together(out, own)
     return out

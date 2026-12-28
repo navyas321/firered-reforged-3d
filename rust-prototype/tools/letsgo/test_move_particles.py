@@ -1066,6 +1066,16 @@ def test_a_lets_go_trails_alpha_runs_from_its_parts_head_to_its_tail(monkeypatch
         assert lg_particles.read(with_part(plain, tag, body))[0]['trail']['alpha'] == [[0.0, 1.0], [1.0, 0.0]], tag
 
 
+def test_a_mesh_of_stand_one_says_it_faces_the_eye():
+    one = block(bytes_=[(0x8aa, 1)])
+    mesh = lg_particles.faces_eye({'mesh': {}, 'unread': ['picture channel', 'stand 1']}, one)
+    assert mesh['stands'] == 'view' and mesh['unread'] == ['picture channel']
+    assert lg_particles.faces_eye({'mesh': {}, 'unread': ['stand 1']}, one) == {'mesh': {}, 'stands': 'view'}
+    # a card faces the eye already, and a mesh of another byte stands as it did
+    assert lg_particles.faces_eye({'unread': ['stand 1']}, one) == {'unread': ['stand 1']}
+    assert lg_particles.faces_eye({'mesh': {}}, block(bytes_=[(0x8aa, 2)])) == {'mesh': {}}
+
+
 def test_a_card_whose_standing_is_not_known_says_so(monkeypatch):
     monkeypatch.setattr(lg_particles, 'ON', frozenset())
     e = lg_particles.emitter('made', block(bytes_=[(0x8aa, 6)]))
