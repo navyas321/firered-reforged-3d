@@ -1279,6 +1279,14 @@ def rooted(name, e, out_dir):
 VIEW_HALF = (16.0 / 9.0, 1.0)
 
 
+def stand_edges(files):
+    """The 'edges' stand-in: cards marked open and trails on a picture solid to its edge are drawn as the file has them."""
+    for emitters in files.values():
+        for e in emitters:
+            e.pop('open_card', None)
+            e.get('trail', {}).pop('solid_edge', None)
+
+
 def screen_cards(move):
     """{particle file: [(place, scale)]}: the screen particles of `move` (draw type 1, or 2 with nothing placing it) and how they can
     stand in the view: every size a scale step gives (x, y) and every place a move step gives (x, y, centimetres)."""
@@ -1550,6 +1558,10 @@ STAND_INS = {86: ('0x1b',),             # THUNDER WAVE
              159: ('black',),           # SHARPEN
              57: ('0x3b', '0x77'),      # SURF: two commands with no name (a reading that the move shows without them)
              153: ('edges',),           # EXPLOSION: its screen glow's card spans the screen (a reading)
+             # Frames of the real game (reference/lookup-1228) show what these three were held for:
+             2: ('edges',),             # KARATE CHOP: the streak's far end is cut straight in its first picture
+             19: ('edges',),            # FLY: no cut end is seen; its screen lines run off the view
+             115: ('edges',),           # REFLECT: square glass tiles with straight edges
              # One command nothing names, left out (a reading, D-2032; its arguments in the row moves-unnamed-command-left-out).
              58: ('0xa6',), 65: ('0x42',), 90: ('0xa3',), 105: ('0xa3',), 417: ('0x0b',),
              # Held by open cards alone; each keeps most of its parts without them (reports/held-moves-causes-1225).
@@ -2139,9 +2151,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                     if e.pop('open_card', False):
                         e['draw'] = 'none'
         if 'edges' in stood:
-            for emitters in made['files'].values():
-                for e in emitters:
-                    e.pop('open_card', None)
+            stand_edges(made['files'])
         if 'black' in stood:
             leave_out(made['move'], made['models'], [n for n in made['models']
                                                      if black_part({n: made['models'][n]}, manifest.get('models', {}), lambda source: materials_of(waza, source))])

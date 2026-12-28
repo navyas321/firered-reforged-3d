@@ -490,6 +490,14 @@ def test_what_a_picture_takes_from_an_added_card_is_kept_below_nothing(tmp_path)
     assert 'signed' in made.DRAWN and 'signed' in made.ASKS
 
 
+def test_a_move_whose_edges_the_real_game_shows_is_drawn_with_them():
+    """KARATE CHOP, FLY and REFLECT: frames show a straight-cut end, no cut where one was feared and square tiles."""
+    files = {'a.ptcl': [{'open_card': True}, {'trail': {'width': 1.0, 'solid_edge': True}}, {}]}
+    made.stand_edges(files)
+    assert files == {'a.ptcl': [{}, {'trail': {'width': 1.0}}, {}]}
+    assert [made.STAND_INS.get(n) for n in (2, 19, 115)] == [('edges',)] * 3
+
+
 def test_a_meshes_light_tables_are_put_together_as_its_own_program_reads_them(tmp_path):
     """The stone's program reads its first ramp the emitter's number further on (0.3) and adds the second times the other (0.3)."""
     from PIL import Image
