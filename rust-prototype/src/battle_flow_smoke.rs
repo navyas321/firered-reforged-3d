@@ -50,7 +50,7 @@ enum Case {
     /// D-42 3a: the lead faints with two healthy left: "Who will you send in?", no way back, the
     /// cursor on the first healthy one; A sends it.
     Choose,
-    /// D-42: a switch, the newcomer faints, the last one goes in by itself and faints: a loss.
+    /// D-42: a switch, the newcomer faints, the last one is picked on the team screen and faints: a loss.
     LoseAfterSwitch,
     /// D-44: the lead, carrying experience banked before levelling existed (a 0.3.0 save), is switched
     /// out; the newcomer wins; the lead's share takes it up two levels, stats with them.
