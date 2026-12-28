@@ -1490,6 +1490,9 @@ def test_the_corner_of_a_ledge_is_no_pit():
     """Two Island (18,10): the cell where the ledge turns lay at the lawn below, a square pit in the corner of the lawn above (BUG-5e1a7bc1)."""
     zone = dict(kind='town', cells=['.#..', '.##.', '....'], walls=[' r  ', ' rr ', '    '], heights=[[31, 81, 81, 81], [31, 31, 81, 81], [31] * 4])
     assert made_ground.laid(zone)['heights'][1][1] == 81
+    stands = dict(zone, floor=['gggg'] * 3, floor_kinds={'g': 'grass'})
+    _, faces = made_ground.rock_field(made_ground.laid(stands))
+    assert faces[1, 1][0] == 0.81, 'and its face is drawn that high: the side run is one wall'
     flat = dict(zone, heights=[[31, 181, 181, 181], [31, 31, 181, 181], [31] * 4])
     assert made_ground.laid(flat)['heights'][1][1] == 31, 'a cliff\'s foot is no ledge\'s corner'
 
@@ -1514,3 +1517,21 @@ def test_a_shut_cell_on_a_beach_is_sand_and_on_a_lawn_stays_lawn():
     gate = made_ground.laid(zone, under=[(1, 1)])
     assert (gate['cells'][1], gate['floor'][1]) == ('...', 'sss'), 'under a gate too'
 
+
+
+def test_a_made_beach_s_fence_sign_and_ledge_top_are_drawn_on_its_sand_and_rock():
+    """Three Isle Port's fence by the sea, Kindle Road's sign stone, Mt. Ember's jump ledge: each still wore a strip of lawn, since a shut
+    cell was drawn with the zone's plain ground whatever it stood on, the sea's cells counted as a second ground, and a ledge's own cell
+    came with the grass letter (BUG-5e1a7bd1)."""
+    zone = dict(zone='x', kind='route', width=4, height=4,
+                cells=['...~', '.#.~', '.#.~', '...~'], walls=['    ', ' s  ', ' f  ', '    '],
+                floor=['sssg', 's sg', 's sg', 'sssg'], floor_kinds={'s': 'sand', 'g': 'grass'}, heights=[[31] * 4 for _ in range(4)])
+    drawn = lambda z: {role for role, high in ((r, h) for h, r in made_ground.surface(made_ground.laid(z), {}).values()) if role != 'bed'}
+    assert drawn(zone) == {'sand'}, 'the sign, the fence, and no grass from the water beside them'
+    ledge = dict(zone, cells=['.....', 'vvvv>', '.....'], walls=['     '] * 3, floor=['rrrrr', 'ggggg', 'rrrrr'],
+                 floor_kinds={'r': 'rock', 'g': 'grass'}, heights=[[81] * 5, [56] * 5, [31] * 5], width=5, height=3)
+    assert drawn(ledge) == {'rock'}, 'a ledge on rock is rock on top'
+    meadow = dict(ledge, floor=['rrrrr', 'ggggg', 'ggggg'])
+    assert drawn(meadow) == {'rock', 'grass'}, 'a ledge between two grounds keeps its own'
+    lawn = dict(zone, floor=['gggg', 'g gg', 'g gg', 'gggg'])
+    assert drawn(lawn) == {'grass'}
