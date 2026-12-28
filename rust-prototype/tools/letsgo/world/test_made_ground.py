@@ -192,6 +192,16 @@ def test_no_rock_stands_over_a_hole_in_the_floor():
     assert foot and max(foot) == 0, max(foot)
 
 
+def test_the_wall_behind_a_hole_at_its_foot_is_whole():
+    """BUG-5e1a7c14: a hole in Dotted Hole's floor is a door too, and the north wall stood upright beside it as beside a mouth: the point
+    over the hole's edge stayed a course high between two faces at the floor, a wedge with a dark spike in it."""
+    hole = dict(floor=['   ', 'coc'], floor_kinds={'c': 'cave', 'o': 'pit'})
+    door = [{'id': 'z:door:0', 'cells': [[1, 1]]}]
+    plain = made_ground.faces(_cave('###', '...', **hole), {'r': 1.0})
+    with_door = made_ground.faces(_cave('###', '...', doors=door, **hole), {'r': 1.0})
+    assert with_door == plain
+
+
 def test_a_cave_s_top_is_carried_past_the_grid_and_a_town_s_is_not():
     cells = ('.######', '.######', '.######')
     got = made_ground.faces(_cave(*cells), TOPS)
@@ -1858,3 +1868,50 @@ def test_the_made_ground_s_path_meets_lawn_through_a_hand_wide_leaf_band():
         assert any(v[2] == leaf for v in every)
         lines = [(a, b) for a in rim for b in rim if a < b and math.dist(a, b) <= 1.5 and (a[0] == b[0] or a[1] == b[1] or abs(a[0] - b[0]) == abs(a[1] - b[1]))]      # sides and slants
         assert all(v[2] in (soil, grass) for v in every if rim_far(v[0], v[1], lines) > 0.36), 'clear soil inside the band, lawn past a slant'
+
+
+def test_nothing_stands_above_a_flight_s_sides():
+    """BUG-5e1a7c08: Mt. Ember (29,12): the rock beside a flight took the height of the top beyond it, a course over the flight's head: the
+    head was a notch with a dark floor and the notch's sides stood up as two thin boards. The rock beside a flight and its head stands no
+    higher than the head."""
+    zone = dict(kind='route', cells=['.....', '##.##', '##.##', '.....'], walls=['     ', 'rr rr', 'rr rr', '     '], tops=['     ', 'T   T', 'T   T', '     '],
+                floor=['ggggg', '  g  ', '  x  ', 'ggggg'], floor_kinds={'g': 'ground', 'x': 'stairs'},
+                heights=[[100] * 5, [100] * 5, [100, 100, 50, 100, 100], [0] * 5])
+    half = made_ground.surface(zone, {'r': 1.0})
+    beside = [half[i, j][0] for x in (1, 3) for z in (1, 2) for i in (2 * x, 2 * x + 1) for j in (2 * z, 2 * z + 1)]
+    assert max(beside) <= 1.0, sorted(set(beside))
+
+
+def test_a_path_s_corner_is_rounded_not_cut_across_the_cell():
+    """Let's Go's way ends square with rounded corners (reference 124): the chamfer cut half of the whole cell away."""
+    grass, leaf, soil = (round(1.0 - row, 4) for row in (made_land.MASK_GRASS, made_land.RIM, made_land.MASK_SOIL))
+    q = [(0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 1.0), (1.0, 0.0, 0.0)]
+    at = {(round(p[0], 3), round(p[2], 3)): round(row, 4) for piece, band in made_ground.rim_pieces(q, [True, True, False, True])
+          for p, row in zip(piece, band)}      # inner corner (1, 1): the outline runs x 0 and z 0
+    assert at[0.0, 0.0] == grass, 'the very corner is lawn'
+    assert at[0.0, 1.0] == leaf and at[1.0, 0.0] == leaf, 'the sides keep their outline'
+    assert min(row for (x, z), row in at.items() if x >= 0.4 and z >= 0.4) == soil, 'whole soil well inside: no slant across the cell'
+
+
+
+def test_path_cells_that_touch_are_one_piece_with_no_rim_between_them():
+    """BUG-5e1a7c21, Memorial Pillar: two corners of a shared edge each touch lawn, and the edge was taken for outline: a ring one cell wide
+    stood as separate squares, a strip of lawn between every two."""
+    floor = ['ggggg', 'gpppg', 'gp gg'.replace(' ', 'g'), 'gpppg', 'ggggg']
+    floor[2] = 'gpgpg'
+    zone = dict(zone='z', kind='route', cells=['.....', '.....', '..#..', '.....', '.....'], floor=floor, floor_kinds={'g': 'grass', 'p': 'path'},
+                heights=[[0] * 5 for _ in range(5)])
+    soil = round(1.0 - made_land.MASK_SOIL, 4)
+    every = [v for soiled, corners in rim_model(zone) if soiled for v in corners]
+    shared = [(2.0, 1.5), (3.0, 1.5), (1.5, 2.0), (3.5, 2.0), (1.5, 3.0), (3.5, 3.0), (2.0, 3.5), (3.0, 3.5)]      # the ring's eight joints' middles
+    for x, z in shared:
+        rows = [v[2] for v in every if math.dist((v[0], v[1]), (x, z)) <= 0.13]
+        assert rows and set(rows) == {soil}, ((x, z), sorted(set(rows)))
+
+
+def test_the_memorial_pillar_s_ring_of_path_goes_on_through_the_pillar_s_corners():
+    import added_cells
+    """FireRed draws its sand on the pillar base's two walked corner tiles too (BUG-5e1a7c21)."""
+    for metatile, kind in ((0x2C2, 'path'), (0x2CA, 'path'), (0x2C3, 'grass')):
+        place = dict(behaviors=[0], cells=[metatile], tilesets=['primary/general', 'secondary/sevii_islands_45'])
+        assert added_cells._ground(place, dict(width=1, kind='route'), 0, 0) == kind, hex(metatile)

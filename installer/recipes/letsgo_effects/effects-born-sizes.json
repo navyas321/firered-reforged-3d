@@ -1,0 +1,7 @@
+{
+  "id": "effects-born-sizes",
+  "areas": "all",
+  "changes": "A move's rings, sparks and balls are born at the size their emitter has at that moment",
+  "gains": "SOLAR BEAM's rings round the foe stay inside the picture, and other moves' rings and sparks grow and shrink as they are born",
+  "at": "2.2.8"
+}
