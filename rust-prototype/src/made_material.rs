@@ -87,11 +87,21 @@ fn laid(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(wrapped(at.x, wrap.x), wrapped(at.y, wrap.y));
 }
 
+// Where a picture of cells is read. A SHEET'S TIMES AND SLIDE ARE THE WHOLE PICTURE'S, as the game's program lays them: along an axis with
+// several cells, laid other than once with nothing offset, the place runs on over the neighbouring cells and is wrapped over the whole.
+fn sheet_place(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>, cell: vec4<f32>) -> vec2<f32> {
+    let one = laid(uv, lie, wrap) * cell.zw + cell.xy;
+    let at = uv * lie.xy * cell.zw + lie.zw + cell.xy;
+    let whole = vec2<f32>(wrapped(at.x, wrap.x), wrapped(at.y, wrap.y));
+    let sheet = (cell.zw < vec2<f32>(1.0)) & ((lie.xy != vec2<f32>(1.0)) | (lie.zw != vec2<f32>(0.0)));
+    return select(one, whole, sheet);
+}
+
 // A laid picture, read with the slopes of its place before the wrap: `fract` jumps from 1 to 0 on a line, and slopes taken across the
 // jump ask for the picture's smallest level.
 fn read_laid(t: texture_2d<f32>, s: sampler, uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>, cell: vec4<f32>) -> vec4<f32> {
     let at = uv * lie.xy + lie.zw;
-    return textureSampleGrad(t, s, laid(uv, lie, wrap) * cell.zw + cell.xy, dpdx(at) * cell.zw, dpdy(at) * cell.zw);
+    return textureSampleGrad(t, s, sheet_place(uv, lie, wrap, cell), dpdx(at) * cell.zw, dpdy(at) * cell.zw);
 }
 
 // A card's own place, held inside the card: at its edge a pixel whose centre lies outside the triangle reads a place past 0 to 1,
@@ -684,6 +694,18 @@ pub(super) fn lit_mesh_colour(first: Vec3, second: Vec3, picture: Vec3, table: V
     second.lerp(first, table.x) * picture + Vec3::splat(table.y)
 }
 
+/// The shaders' `sheet_place`: where a picture of cells is read.
+#[cfg(test)]
+pub(super) fn sheet_place(uv: Vec2, lie: Vec4, wrap: Vec2, cell: Vec4) -> Vec2 {
+    let wrapped = |x: f32, mode: f32| if mode > 2.5 { x.clamp(0., 1.) } else if mode > 1.5 { x - x.floor() } else if mode > 0.5 { 1. - ((x * 0.5 - (x * 0.5).floor()) * 2. - 1.).abs() } else { x };
+    let at = uv * Vec2::new(lie.x, lie.y) * Vec2::new(cell.z, cell.w) + Vec2::new(lie.z, lie.w) + Vec2::new(cell.x, cell.y);
+    let one = uv * Vec2::new(lie.x, lie.y) + Vec2::new(lie.z, lie.w);
+    let one = Vec2::new(wrapped(one.x, wrap.x), wrapped(one.y, wrap.y)) * Vec2::new(cell.z, cell.w) + Vec2::new(cell.x, cell.y);
+    let x = if cell.z < 1. && (lie.x != 1. || lie.z != 0.) { wrapped(at.x, wrap.x) } else { one.x };
+    let y = if cell.w < 1. && (lie.y != 1. || lie.w != 0.) { wrapped(at.y, wrap.y) } else { one.y };
+    Vec2::new(x, y)
+}
+
 /// Where a sphere map is read, by the normal and the eye's ray in the view's space (the shader's `sphere_at`).
 #[allow(dead_code)]
 pub(super) fn sphere_at(n: Vec3, e: Vec3) -> Vec2 {
@@ -845,11 +867,21 @@ fn laid(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(wrapped(at.x, wrap.x), wrapped(at.y, wrap.y));
 }
 
+// Where a picture of cells is read. A SHEET'S TIMES AND SLIDE ARE THE WHOLE PICTURE'S, as the game's program lays them: along an axis with
+// several cells, laid other than once with nothing offset, the place runs on over the neighbouring cells and is wrapped over the whole.
+fn sheet_place(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>, cell: vec4<f32>) -> vec2<f32> {
+    let one = laid(uv, lie, wrap) * cell.zw + cell.xy;
+    let at = uv * lie.xy * cell.zw + lie.zw + cell.xy;
+    let whole = vec2<f32>(wrapped(at.x, wrap.x), wrapped(at.y, wrap.y));
+    let sheet = (cell.zw < vec2<f32>(1.0)) & ((lie.xy != vec2<f32>(1.0)) | (lie.zw != vec2<f32>(0.0)));
+    return select(one, whole, sheet);
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let screen = (in.position.xy - view.viewport.xy) / view.viewport.zw;
     if (p.strength.w > 0.0) {
-        let t = textureSample(picture, picture_sampler, laid(in.uv, p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
+        let t = textureSample(picture, picture_sampler, sheet_place(in.uv, p.lie, p.wrap.xy, p.cell));
         // (the mask is read at the mesh's second places where its program reads it there)
         var at = in.uv;
 #ifdef VERTEX_UVS_B
@@ -1072,6 +1104,24 @@ mod tests {
         }
         let read = &super::WGSL[super::WGSL.find("fn read_laid(").expect("the one read of a laid picture")..];
         assert!(read.contains("let at = uv * lie.xy + lie.zw;") && read.contains("textureSampleGrad(") && read.contains("dpdx(at)") && read.contains("dpdy(at)"));
+    }
+
+    /// DARK PULSE's comb band (1 by 8 cells, laid 4 by 2): the game's program lays a sheet's times and slide on the whole picture;
+    /// ours tiled one cell inside itself, so the strips stood still and short.
+    #[test]
+    fn a_sheets_times_and_slide_are_the_whole_pictures() {
+        let (lie, row) = (Vec4::new(4., 2., -1.5, -0.5), Vec4::new(0., 0., 1., 0.125));
+        let down = |v: f32, lie: Vec4| super::sheet_place(Vec2::new(0., v), lie, Vec2::ZERO, row).y;
+        assert_eq!([down(0., lie), down(1., lie)], [-0.5, -0.25]);
+        assert!((down(0., lie + Vec4::new(0., 0., 0., 0.1)) + 0.4).abs() < 1e-6, "the slide is of the whole picture too");
+        // A sheet laid once with nothing offset, and a picture of one cell along an axis, read as before.
+        let once = super::sheet_place(Vec2::new(0.25, 0.5), Vec4::new(1., 1., 0., 0.), Vec2::splat(2.), Vec4::new(0.375, 0., 0.125, 1.));
+        assert_eq!(once, Vec2::new(0.25 * 0.125 + 0.375, 0.5));
+        let across = super::sheet_place(Vec2::new(0.5, 0.), lie, Vec2::splat(2.), row).x;
+        assert_eq!(across, 0.5, "one cell across: wrapped, as before");
+        for wgsl in [super::WGSL, super::BEND_WGSL] {
+            assert!(wgsl.contains("fn sheet_place(") && wgsl.contains("let at = uv * lie.xy * cell.zw + lie.zw + cell.xy;") && wgsl.matches("sheet_place(").count() > 1);
+        }
     }
 
     /// The floor of a part that takes away is drawn just after its part, in whatever order that part stands.

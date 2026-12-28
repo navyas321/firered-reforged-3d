@@ -2395,3 +2395,20 @@ def test_jump_kicks_foot_is_told_to_be_sized_by_its_foe():
     move = made.fitted({'steps': [{'do': 'model', 'file': 'ew026_foot_u.gfbmdl'}, {'do': 'model', 'file': 'other.gfbmdl'}]})
     assert move['steps'][0]['of_body'] == 1.8 and move['steps'][0]['tall'] == 1.66
     assert 'of_body' not in move['steps'][1]
+
+
+def test_a_squared_parts_worn_picture_is_squared_ahead_of_its_word(tmp_path):
+    """A program that takes its pictures times themselves does so for the worn second picture too, before the file's "one less" word:
+    half comes out three quarters, not half."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for name in ('p', 'q'):
+        Image.new('RGBA', (8, 16), (128, 128, 128, 255)).save(tmp_path / 'pictures' / (name + '.png'))
+    infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in 'pq'}
+    one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1}
+    e = {'name': 'a', 'mesh': {}, 'squared': True, 'said': {'_ColorTexture1BlendType': 0, '_AlphaTexture1Channel': 4},
+         'picture': {**one('p'), 'frames': 1, 'second': one('q'), 'wrap': [['repeat', 'clamp'], ['repeat', 'repeat']]},
+         'pictures': {1: one('q')}}
+    made.lay({'f.ptcl': [e]}, {'f.ptcl': infos}, str(tmp_path))
+    with Image.open(tmp_path / e['picture']['second']['file']) as img:
+        assert abs(img.convert('RGBA').getpixel((0, 0))[3] - 191) <= 1, e['picture']['second']['file']

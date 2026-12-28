@@ -461,13 +461,18 @@ def _model_mesh(d, model, base):
         stored, full = _PICTURE[form]
         mesh['uv2'] = [[round(v / full, 4) + 0.0 for v in struct.unpack_from(stored, d, first + stride * i)] for i in range(count)]
     # The points' own alpha (four bytes, the last): a mesh fades where its file says, the beam to nothing at its end on the target.
-    if b'_c0' in found and found[b'_c0'][0] == 0x010b:
-        _, first, stride = found[b'_c0']
-        alpha = [round(d[first + stride * i + 3] / 255, 4) + 0.0 for i in range(count)]
+    # Unsigned (255 is one), or signed (127 is one, below nothing is nothing): a ground ring, a cylinder, a bowl.
+    if b'_c0' in found and found[b'_c0'][0] in (0x010b, 0x020b):
+        form, first, stride = found[b'_c0']
+        signed = form == 0x020b
+        def of(i, k):
+            byte = d[first + stride * i + k]
+            return max(byte - 256 if byte > 127 else byte, 0) / 127 if signed else byte / 255
+        alpha = [round(of(i, 3), 4) + 0.0 for i in range(count)]
         if min(alpha) < 1.0:
             mesh['alpha'] = alpha
         # The first three bytes: the point's own colour, kept for the emitters whose program multiplies by it (`own_colour`).
-        colour = [[round(d[first + stride * i + k] / 255, 4) + 0.0 for k in range(3)] for i in range(count)]
+        colour = [[round(of(i, k), 4) + 0.0 for k in range(3)] for i in range(count)]
         if min(map(min, colour)) < 0.98:
             mesh['colour'] = colour
     return mesh

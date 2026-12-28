@@ -89,7 +89,7 @@ def wear(e, slots):
     for i, (k, s) in enumerate(zip(slide, two)):
         copies = doubled(s)
         about = bool(middle) and i < len(middle) and middle[i]
-        # (a sheet's too, in one cell's measure: its program adds the cell after)
+        # (a sheet's too: the player takes its times and slide of the whole picture, and adds the cell)
         if about and (copies != [1, 1] or list(s.get('repeat') or [1, 1]) == [1, 1]):
             at[i] = [(1 - k[n]) / (2 * copies[n]) for n in range(2)]
         place = places[i] if i < len(places) else {}
@@ -766,7 +766,7 @@ def draw_picture(name, e, words, further, infos, out_dir, squared=False):
     if words:
         if any('BlendType' in k for k in words):      # the file says how its pictures join: none is picked for it
             mask, shapes = None, ()
-        bake(e, words, further, infos, out_dir)
+        bake(e, words, further, infos, out_dir, squared)
     if mask:
         shape(picture, mask, infos.get(mask.split('-')[0]), out_dir)
     elif shapes and shows_at_border(name, e, out_dir):
@@ -843,7 +843,7 @@ def light_picture(first, second, lit, out_dir, added_as_ramp=False):
     return dict(file=rel, across=1, down=1, frames=1, linear=True)
 
 
-def bake(e, words, further, infos, out_dir):
+def bake(e, words, further, infos, out_dir, squared=False):
     """The emitter's picture by its block's words, as Brilliant Diamond's: each picture's channels (`bd_particles.picture_of`), the further
     ones joined to the first (`combined`). A mesh whose pictures slide apart cannot be joined: it is marked (`lacks`)."""
     from PIL import Image
@@ -879,6 +879,8 @@ def bake(e, words, further, infos, out_dir):
                 worn = picture['third'] = {'file': one['file'], 'across': one['across'], 'down': one['down'], 'frames': one['across'] * one['down']}
                 picture['wrap'] = picture['wrap'] + [one['wrap']]
             else:
+                if squared:      # its program takes each picture times itself, ahead of the picture's own word
+                    _squared(worn, out_dir)
                 _shaped(worn, words, 1, infos, out_dir)      # (JUMP KICK's crown: its second picture's alpha counts as one)
             for key, blend in (('colour_join', blends[0]), ('join', blends[1])):
                 if blend:

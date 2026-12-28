@@ -1310,14 +1310,15 @@ pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res
     }
 }
 
-/// Mesh parts of one file that stand at one and the same place (to the millimetre) are painted in the order their file lists them, the
+/// Mesh parts and flat cards of one file that stand at one and the same place (to the millimetre) are painted in the order their file lists them, the
 /// later over the earlier (BUG-5e1a7bfd: PSYBEAM's three tubes drew in no order, by turns streaked and flat magenta): for each sprite, what
-/// is added to its view depth, 0.01 m toward the lens for each emitter number; none for a card, a part alone at its place, and a part of a
+/// is added to its view depth, 0.01 m toward the lens for each emitter number; none for a card facing the eye or stretched, a part alone at its place, and a part of a
 /// file that holds a stretched mesh (ordered as a whole already).
 fn tied_order<'a>(sprites: &[(made_move::Sprite, &'a std::collections::HashMap<String, Vec<made_move::Emitter>>)]) -> Vec<Option<f32>> {
     let shared: Vec<Option<(&str, [i64; 3])>> = sprites.iter().map(|(s, files)| {
-        let mesh = s.file_place.is_none() && files.get(&s.file).and_then(|f| f.get(s.emitter)).is_some_and(|e| e.mesh.is_some());
-        mesh.then(|| (s.file.as_str(), s.pos.map(|v| (v * 1000.).round() as i64)))
+        // (a flat card lies at its place as a mesh does: one not stretched along its flight)
+        let laid = s.file_place.is_none() && files.get(&s.file).and_then(|f| f.get(s.emitter)).is_some_and(|e| e.mesh.is_some() || e.draw == "flat" && s.along.is_none());
+        laid.then(|| (s.file.as_str(), s.pos.map(|v| (v * 1000.).round() as i64)))
     }).collect();
     let mut at: HashMap<(&str, [i64; 3]), usize> = HashMap::new();
     for place in shared.iter().flatten() {
@@ -1438,7 +1439,7 @@ mod tests {
             mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
             let files = std::collections::HashMap::from([("mist".to_string(), vec![emitter.clone()])]);
             let sprites = rgbas.iter().map(|rgba| made_move::Sprite { water: None, file_place: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: *rgba, cell: 0, turn: 0., blend: Blend::Over,
-                second: None, combine: Combine::Product, screen, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4] });
+                second: None, combine: Combine::Product, screen, along: None, turn3: None, cut: emitter.alpha_cut, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4] });
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", sprites.map(|s| (s, &files)), &Transform::IDENTITY,
                 std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
@@ -1459,6 +1460,18 @@ mod tests {
         assert_eq!(worn.len(), 1, "the sprite wears the own material: {worn:?}");
         assert_eq!(worn[0], (2., AlphaMode::Opaque));
         assert!(app.world().resource::<Assets<StandardMaterial>>().is_empty(), "not the plain blended one");
+    }
+
+    /// DARK PULSE's comb band is a solid mesh with a second picture, cut at its test.
+    #[test]
+    fn a_solid_part_keeps_its_cut_and_its_test() {
+        let emitter: made_move::Emitter = serde_json::from_str(r#"{"count":1,"life":100,"size":[1,1,1],"draw":"own","solid":true,"alpha_cut":true,"alpha_test":0.5,
+            "mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]},
+            "picture":{"file":"mist.png","across":1,"down":1,"frames":1,"second":{"file":"mist.png","across":1,"down":1,"frames":1}}}"#).unwrap();
+        let app = laid_made(emitter, &[[0.5, 0.4, 0.3, 1.]], false);
+        let twos = app.world().resource::<Assets<TwoColour>>();
+        let worn: Vec<_> = twos.iter().map(|(_, m)| (bevy::pbr::Material::alpha_mode(m), m.particle.kill.x, m.particle.added.w)).collect();
+        assert_eq!(worn, [(AlphaMode::Opaque, 0.5, 1.)]);
     }
 
     /// BUG-b2c8d680: a colour rounded in sixteenths of light turned a dark warm brown (0.048, 0.038, 0.021) olive.
@@ -2114,6 +2127,20 @@ mod tests {
             let depth = (camera.rotation.inverse() * (Vec3::from(here) - camera.translation)).z;
             assert!(depth + got[1].unwrap() < depth + got[2].unwrap() && depth + got[2].unwrap() < depth + got[0].unwrap());
         }
+    }
+
+    /// DARK PULSE's pool and ring are flat cards laid at one place with its mesh band: painted by the file's order, not by chance.
+    #[test]
+    fn flat_cards_of_one_file_at_one_place_are_painted_in_the_files_order() {
+        let mesh = r#""mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]},"picture":{"file":"a.png","across":1,"down":1,"frames":1}"#;
+        let flat = r#"{"count":1,"life":120,"size":[1,1,1],"draw":"flat","picture":{"file":"a.png","across":1,"down":1,"frames":1}}"#;
+        let rows = [flat.to_string(), flat.to_string(), format!(r#"{{"count":1,"life":120,"size":[1,1,1],"draw":"own",{mesh}}}"#), flat.to_string(),
+            r#"{"count":1,"life":120,"size":[1,1,1],"picture":{"file":"a.png","across":1,"down":1,"frames":1}}"#.to_string()];
+        let files = std::collections::HashMap::from([("f".to_string(), rows.iter().map(|r| serde_json::from_str(r).unwrap()).collect::<Vec<made_move::Emitter>>()),
+            ("g".to_string(), vec![serde_json::from_str(flat).unwrap()])]);
+        let here = [1., 2., 3.];
+        let sprites = [part("f", 0, here), part("f", 1, here), part("f", 3, here), part("f", 2, here), part("f", 4, here), part("g", 0, here), part("f", 1, [2., 2., 3.])].map(|s| (s, &files));
+        assert_eq!(super::tied_order(&sprites), [Some(0.), Some(0.01), Some(0.03), Some(0.02), None, None, None], "a card facing the eye, another file and a card alone are left");
     }
 
     #[test]
