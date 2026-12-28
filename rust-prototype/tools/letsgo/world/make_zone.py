@@ -4846,6 +4846,15 @@ def ground_wear(romfs, world, work, entry, table):
             out.append((donor, roles))
         let_go(source)
     out += kind_ground(romfs, world, work, entry, table)
+    source = 'beach' in entry and edge_source(romfs, world, work, entry['beach'])
+    if source:      # Let's Go's own lawn-to-sand material: the sand is its second layer, opened whole as a road's soil is
+        model, settings, texdir = source[:3]
+        found = material_of(model, entry['beach']['material'])
+        if found is not None and model['materials'][found].get('values', {}).get('UV_tex02') == 2:
+            said = made_land.sample(model, lambda m, name=model['materials'][found]['name']: m['name'] == name)
+            donor, material, repeat = worn_of(world, model, settings, texdir, found)
+            out.append((donor, {'beach': (material, said and made_land.soil_rows(said[1]), repeat)}))
+        let_go(source)
     if 'lawn' in entry:      # FireRed draws these grass cells as lawn, not bare stone: Let's Go's lawn, and the tufts stand on it
         source = edge_source(romfs, world, work, entry['lawn'])
         if source:
@@ -4955,6 +4964,7 @@ def wear_of(chosen, role):
 
 
 SLAB_TALL = 1.48      # cells: the height of the slab (Let's Go's kairiki_wall, one cell wide) that shuts a door in its mound
+MOUTH_PROUD = 0.02      # cells: how far the mouth's cut and a brick front reach past the mound's face, which lies on the door row's north edge
 
 
 def mound_door(zone, door, pieces, posts=True):
@@ -4969,7 +4979,7 @@ def mound_door(zone, door, pieces, posts=True):
         rows.append(dict(model=dark[0], at=[x + 0.5, round(height + dark[2] * SLAB_TALL / DARK_TALL + 0.02, 4), z - 0.5], turn=0,
                          scale=[1.0, round(SLAB_TALL / DARK_TALL, 4), round(1 / DARK_DEEP, 4)], way=door['id']))
         files |= {dark[0], *dark[1]}
-    zone.setdefault('mouth_boxes', []).append([float(x), x + 1.0, height, round(height + SLAB_TALL, 4), z - 1.0, float(z)])
+    zone.setdefault('mouth_boxes', []).append([float(x), x + 1.0, height, round(height + SLAB_TALL, 4), z - 1.0, z + MOUTH_PROUD])
     zone.setdefault('mouth_darks', []).append(z - 1.0)
     zone.setdefault('mound_doors', []).append([x, z])
     for a in (-1, 1):
@@ -4989,7 +4999,7 @@ def temple_front(zone, door, pillars, pieces):
     letter = zone['floor'][z][x] if zone.get('floor') else ' '
     rows, files, posted = mound_door(zone, door, pieces, posts=False)
     # each pillar stands in the inner half of its cell, its north side on the face
-    stands = [('temple_front', (x + 0.5, z)), ('temple_steps', (x + 0.5, z))] + [('temple_pillar', (x + 0.5 + 0.75 * (a - x), b + 0.25)) for a, b in pillars]
+    stands = [('temple_front', (x + 0.5, z + MOUTH_PROUD)), ('temple_steps', (x + 0.5, z))] + [('temple_pillar', (x + 0.5 + 0.75 * (a - x), b + 0.25)) for a, b in pillars]
     for kind, at in stands:
         uri, used, _, _ = pieces.by_rule(kind)
         rows.append(dict(model=uri, at=[at[0], height, at[1]], turn=0, scale=[1, 1, 1]))
@@ -5033,10 +5043,13 @@ def ground_of_place(world, zone, dress, under=(), cut=None):
         return name if {'whole', 'half'} & set(cliffs.get(course, ())) and 'wall' in cliffs.get(bank, ()) else None
     row = (lambda role: 'cave') if coursed_cave(zone, dress) else cliff if cliffs else None
     shapes = made_ground.faces(zone, tops, row) if dress.get('ground') else {}
-    rim = made_ground.path_rim(made_ground.surface(zone, tops)) if 'path' in shapes else set()
     chosen = {}      # role -> (donor, how it is worn): a later row of the dress says more than an earlier one
     for donor, wear in dress.get('ground') or ():
         chosen.update({role: (donor, worn_) for role, worn_ in wear.items()})
+    half = made_ground.surface(zone, tops) if shapes else {}
+    beach = made_ground.beaches(half) if 'beach' in chosen else set()      # sand against lawn wears the lawn's leaf rim (BUG-5e1a7c26)
+    shapes = made_ground.beach_faces(shapes, beach)
+    rim = made_ground.path_rim(half, beach) if 'path' in shapes or beach else set()
     by_donor = {}
     for role in shapes:
         found = wear_of(chosen, role)

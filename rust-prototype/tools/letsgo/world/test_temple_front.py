@@ -1,6 +1,7 @@
 """Tanoby's seven fronts: FireRed builds them of yellow brick, so no Let's Go gatehouse stands there (BUG-5e1a7c0b, R15).
 All places made up."""
 import added_cells
+import made_edges
 import made_gates
 import made_ground
 import make_zone
@@ -77,11 +78,13 @@ def test_a_temple_door_gets_a_brick_front_and_no_gatehouse():
     rows, _, cells = make_zone.buildings(zone, zones, Ruled(), log=lambda line: None)
     assert not [r for r in rows if r.get('house')], 'no gatehouse'
     [face] = [r for r in rows if r['model'] == 'pieces/temple_front.glb']
-    assert face['at'] == [4.5, 0.31, 5]
+    # BUG-5e1a7c0b, the second look: the mound's face lies on the door row's north edge. The brick stands proud of it (coplanar, the rock
+    # showed through the front), and the mouth's cut takes it (else it walled up the dark doorway)
+    assert face['at'] == [4.5, 0.31, 5.02]
     assert len([r for r in rows if r['model'] == 'pieces/temple_pillar.glb']) == 2
     [way] = [r for r in rows if r.get('way')]
     assert way['scale'][0] == 1.0
-    assert zone['mouth_boxes'] == [[4.0, 5.0, 0.31, round(0.31 + make_zone.SLAB_TALL, 4), 4.0, 5.0]]
+    assert zone['mouth_boxes'] == [[4.0, 5.0, 0.31, round(0.31 + make_zone.SLAB_TALL, 4), 4.0, 5.02]]
     assert not zone.get('mouths') and zone['mound_doors'] == [[4, 5]]
     assert {(3, 5), (5, 5)} <= cells
     laid = made_ground.laid(zone, cells)
@@ -101,3 +104,15 @@ def test_the_mound_round_a_temple_front_stands_whole():
     assert free and {c: got.get(c) for c in free} == {c: want for c in free}
     assert all(got.get((u, v), 0) <= 0.32 for u in range(9) for v in (0, 6)), 'the sand ring stays'
     assert all(got.get(c, 0) <= 0.32 for c in ((3, 5), (5, 5)))
+
+
+def test_the_mound_s_face_does_not_wall_up_a_temple_s_doorway():
+    zone, zones = fronted()
+    make_zone.buildings(zone, zones, Ruled(), log=lambda line: None)
+    units = made_ground.UNITS
+    face = [[x, y, 5.0] for x, y in ((4.0, 0.31), (5.0, 0.31), (5.0, 1.7), (4.0, 1.7))]
+    model = made_ground.model_of({'wall': [face]}, {'wall': (0, None, 1.0)}, {'textures': [], 'materials': [{'name': 'rock'}]})
+    cut = make_zone.clear_of_gates(model, zone)
+    cells = lambda bone, point, normal=False: list(point) if normal else [v / units for v in point]
+    over = [p for f in made_edges.faced(cut, cells, '') for p in f[6] if p[1] > 0.33]
+    assert not over, 'the face on the mouth plane stays: %s' % over[:4]
