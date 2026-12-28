@@ -2231,6 +2231,12 @@ FERRY_SINK = 3.2       # and stands this far under the water (cells at its full 
 WAYS = dict(north=(0, -1), south=(0, 1), west=(-1, 0), east=(1, 0))      # the way an arrow door is walked through
 
 
+def stair_beyond(zone, x, z):
+    """Whether the zone's floor at cell (x, z) is a stair lying there."""
+    floor = zone.get('floor') or ()
+    return 0 <= z < len(floor) and 0 <= x < len(floor[z]) and zone.get('floor_kinds', {}).get(floor[z][x]) == 'stairs'
+
+
 def behind_houses(world, name, zone, rows):
     """The walked cells of `zone` to close behind the houses among its placed pieces `rows` (behind.py)."""
     houses = [unseen.stood(t, row) for row in rows if row.get('house') and not row.get('turn')
@@ -2372,6 +2378,8 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             continue
         uri, pictures, lift = found
         dx, dz = WAYS[door['dir']]
+        if all(stair_beyond(zone, x + dx, z + dz) for x, z in door['cells']):
+            continue      # FireRed's stair runs on there (BUG-5e1a7bc7): a doorway would stand upright across it
         turn = next(t for side, t in made_edges.SIDES if side == (-dx, -dz))
         for x, z in door['cells']:
             height = heights[z][x] / UNITS if heights else 0.0
@@ -4070,7 +4078,17 @@ def plain_patch(picture, side):
     return u / wide, v / high
 
 
-def counter_patch(worn):
+def band_patch(picture, side):
+    """(u, v) of the corner of the orangest square of `picture`, `side` of it wide; None where it holds no orange."""
+    a = np.asarray(picture.convert('RGB'), dtype=float)
+    high, wide = a.shape[:2]
+    across, down, step = max(1, round(wide * side)), max(1, round(high * side)), max(1, wide // 64)
+    found = max(((a[y:y + down, x:x + across].mean(axis=(0, 1)) @ (1.0, -0.5, -0.5), y, x)
+                 for y in range(0, high - down + 1, step) for x in range(0, wide - across + 1, step)), default=None)
+    return (found[2] / wide, found[1] / high) if found and found[0] > 60 else None
+
+
+def counter_patch(worn, pick=None):
     """(u, v, side) of the part of a counter's picture its made top wears, or None where its picture cannot be read. Let's Go paints the
     shadows of what stood on its own counter into that picture; ours stands bare."""
     if not worn:
@@ -4083,9 +4101,10 @@ def counter_patch(worn):
     path = name and os.path.join(pictures.texdir, name + '.png')
     if not (path and os.path.isfile(path)):
         return None
-    side = min(repeat, 0.25)
+    side = min(repeat, 0.25) if pick is None else min(repeat, 0.25) / 4      # a stripe is narrow
     with Image.open(path) as picture:
-        return (*plain_patch(picture, side), side)
+        found = (pick or plain_patch)(picture, side)
+        return found and (*found, side)
 
 
 def room_wear(romfs, world, work, asked):
@@ -4258,7 +4277,7 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
     stands = {(x, z) for x, z, _, _ in posts}
     drawn = made_rooms.walls(rows, height, pitch, repeat, set(stood) | stands, shown=stood_of(world, zone.get('zone')), counters=counters,
                              patch=counter_patch(dress.get('room_counter')), cap_patch=cap, sky=sky, beside=zone.get('tileset') not in made_tiled.SETS)
-    for quad in drawn + made_rooms.posts(posts, repeat) + made_rooms.wells(wells, WELL):
+    for quad in drawn + made_rooms.posts(posts, repeat, posts and counter_patch(dress.get('room_counter'), band_patch) or None) + made_rooms.wells(wells, WELL):
         quads.setdefault(quad[1], []).append(quad)
     out, files = [], set()
 
