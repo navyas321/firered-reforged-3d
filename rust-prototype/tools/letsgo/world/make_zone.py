@@ -104,7 +104,7 @@ def dressed_then(record):
 SKIPPED = gf2glb.SKIP_SHADERS
 SHADE_CARD = 'FieldForestShadowShader'      # a cut-out over the trees: its holes are the sun's flecks on the forest's floor
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
-OBJECT_SHADERS = ('FieldObjectShader', 'FieldObjectShader_room', 'FieldDefaultShader')
+OBJECT_SHADERS = gf2glb.OBJECT_SHADERS
 # A vertex attribute's kind in the source, and its name and width in the made file.
 ATTRIBUTES = {3: ('TEXCOORD_0', 2), 4: ('TEXCOORD_1', 2), 5: ('_UV2', 2), 6: ('_UV3', 2)}
 
@@ -879,13 +879,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             lg['tint'] = 1
         # Let's Go's own object shading (letsgo_material: `toon`): slot 3 the shadow ramp, 4 the light ramp; neither need be named. The emission
         # shader is an object too where nothing of it glows (the Center's counter); a glowing one keeps the lighting that draws its glow.
-        glows = shader == 'FieldObjectShader_Emission' and any((s['colors'].get('EmissionColor') or [0, 0, 0])[:3])
-        if shader in OBJECT_SHADERS or (shader == 'FieldObjectShader_Emission' and 'ShadowToonTable' in ramps and not glows):
-            for at, slot in ((3, 'ShadowToonTable'), (4, 'lightToonTable')):
-                if slot in ramps:
-                    lg['tex'][at] = texture(ramps[slot]['picture'], (mips.CLAMP_TO_EDGE,) * 2)
-            lit = s['colors'].get('lightColor') if switches.get('LightDir_Hilight') else None
-            lg.update(toon=1, deep_color=list(lit[:3]) if lit else [0.0, 0.0, 0.0])
+        gf2glb.object_toon(lg, shader, switches, s['colors'],
+                           {slot: lambda p=r['picture']: texture(p, (mips.CLAMP_TO_EDGE,) * 2) for slot, r in ramps.items()})
         glow = s['colors'].get('EmissionColor')      # Let's Go's emission (the Center's golden screen, crystals, lamps): its picture and colour
         lamp = next((m for m in s['maps'] if m['slot'] == 'EmissionMap' and m['picture']), None)
         if shader == 'FieldObjectShader_Emission' and lamp and glow and any(glow[:3]):
