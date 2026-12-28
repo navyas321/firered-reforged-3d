@@ -1,6 +1,7 @@
 """Setup made Let's Go's moves one after another (10.6 minutes on an update). Side by side they write the same files."""
 import hashlib
 import os
+import sys
 
 from moves import made
 from test_move_lg import record, timeline
@@ -100,3 +101,17 @@ def test_pictures_decoded_side_by_side_are_the_ones_decoded_one_by_one(tmp_path,
         got[name] = named, list(saved.items()), files(out), said
     assert got['four'] == got['one']
     assert len(got['one'][2]) == 3 and any("picture not made: odd" in line for line in got["one"][3])
+
+
+def test_the_sounds_setup_hands_over_reach_the_workers(tmp_path, monkeypatch, capsys):
+    """Setup gives make() the decoder of the game's own banks (wwise.of_game): functions made inside it, which no process can be handed. The
+    workers, started afresh on this PC, make it again from the banks' folder; the whole step runs to its end."""
+    banks = tmp_path / 'banks'
+    banks.mkdir()
+    (banks / 'one.bnk').write_bytes(b'')
+    monkeypatch.setenv(made.wwise.DECODER, sys.executable)
+    monkeypatch.setattr(made, 'SETUP_MOVES', 'gated')
+    waza, manifest = game(tmp_path)
+    sounds = made.wwise.of_game(str(banks))
+    assert sounds and made.make(str(waza), str(tmp_path / 'out'), manifest, sounds=sounds, sounds_in=str(banks), workers=2)
+    assert 'move not made: ew054' in capsys.readouterr().out
