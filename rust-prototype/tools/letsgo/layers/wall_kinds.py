@@ -32,6 +32,7 @@ LOOKED_AT = {('secondary/fuchsia_city', 0x304): 'b', ('secondary/sevii_islands_1
              **{('secondary/sevii_islands_67', m): 'h' for m in (0x29d,)},
              **{('secondary/fuchsia_city', m): 'h' for m in (0x2c4, 0x2c6, 0x2cc, 0x2ce)},
              **{('primary/general', m): 'g' for m in (0xe4, 0x1e6)},
+             ('secondary/sevii_islands_123', 0x385): 'g',      # Mt. Ember's plain sand past its flight
              **{('primary/general', m): 'f' for m in (0xe8, 0xeb)},
              **{('secondary/sevii_islands_123', m): 'f' for m in (0x327,)},
              **{('secondary/sevii_islands_67', m): 'r' for m in (0x31d, 0x31f)},

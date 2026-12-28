@@ -116,3 +116,9 @@ def test_a_blocked_cell_drawn_with_a_path_s_tile_is_sand_whatever_tile_it_is():
     """Kindle Road's way past the flight: metatile 0d9, sand no list and no look had named, was '?' and laid as lawn (BUG-5e1a7bc4)."""
     place = dict(cells=[0x0D9 | 1 << 10, 0x001 | 1 << 10, 0x0D9], tilesets=['primary/general'], behaviors=[0, 0, 0])
     assert wall_kinds.of(place, ['##.']) == ['g? ']
+
+
+def test_mt_ember_s_plain_sand_past_its_flight_is_sand():
+    """Metatile 385 of the Sevii's second tileset, in no list of paths: eight blocked cells past Mt. Ember's flight were lawn (BUG-5e1a7bc4)."""
+    place = dict(cells=[0x385 | 1 << 10], tilesets=['primary/general', 'secondary/sevii_islands_123'], behaviors=[0])
+    assert wall_kinds.of(place, ['#']) == ['g']
