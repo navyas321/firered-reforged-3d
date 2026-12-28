@@ -1858,3 +1858,15 @@ def test_the_made_ground_s_path_meets_lawn_through_a_hand_wide_leaf_band():
         assert any(v[2] == leaf for v in every)
         lines = [(a, b) for a in rim for b in rim if a < b and math.dist(a, b) <= 1.5 and (a[0] == b[0] or a[1] == b[1] or abs(a[0] - b[0]) == abs(a[1] - b[1]))]      # sides and slants
         assert all(v[2] in (soil, grass) for v in every if rim_far(v[0], v[1], lines) > 0.36), 'clear soil inside the band, lawn past a slant'
+
+
+def test_a_path_s_corner_is_rounded_not_cut_across_the_cell():
+    """Let's Go's way ends square with rounded corners (reference 124): the chamfer cut half of the whole cell away."""
+    grass, leaf, soil = (round(1.0 - row, 4) for row in (made_land.MASK_GRASS, made_land.RIM, made_land.MASK_SOIL))
+    q = [(0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 1.0), (1.0, 0.0, 0.0)]
+    at = {(round(p[0], 3), round(p[2], 3)): round(row, 4) for piece, band in made_ground.rim_pieces(q, [True, True, False, True])
+          for p, row in zip(piece, band)}      # inner corner (1, 1): the outline runs x 0 and z 0
+    assert at[0.0, 0.0] == grass, 'the very corner is lawn'
+    assert at[0.0, 1.0] == leaf and at[1.0, 0.0] == leaf, 'the sides keep their outline'
+    assert min(row for (x, z), row in at.items() if x >= 0.4 and z >= 0.4) == soil, 'whole soil well inside: no slant across the cell'
+
