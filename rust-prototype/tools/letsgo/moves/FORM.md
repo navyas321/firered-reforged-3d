@@ -144,6 +144,7 @@ not give, or the reader does not know in that game, is left out.
 | `most` | Brilliant Diamond: the system's own limit of particles alive (none said: 200) |
 | `life`, `life_random` | frames a particle lives, and the share a particle may live shorter |
 | `size`, `size_random` | `[x, y, z]`, and the share each may fall short |
+| `size_over` | Let's Go: `[[frame, x, y, z], ...]`, the emitter's own size keys by its frames since it began: a particle born at one has that size in place of `size` (a reading: taken at birth) |
 | `speed` | units a frame outward from its shape |
 | `push`, `direction` | Let's Go: units a frame along `direction` |
 | `parts` | Let's Go: the circle in this many equal parts, a particle to each in turn (said with `outward`) |

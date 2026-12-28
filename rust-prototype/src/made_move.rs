@@ -564,6 +564,8 @@ pub struct Emitter {
     pub speed_over: Vec<[f32; 2]>,
     /// Brilliant Diamond: what a particle's size is times by when in the emitter's run it is born [share of the run, times].
     pub size_birth: Vec<[f32; 2]>,
+    /// Let's Go: the emitter's own size keys [its frame, x, y, z]: a particle born at one has that size in place of `size`.
+    pub size_over: Vec<[f32; 4]>,
     /// Let's Go: a speed out from the emitter's upright axis, a particle's own at birth.
     pub outward: f32,
     /// Let's Go: a card nearer the lens than these two numbers melts (`near_fade_at`).
@@ -2629,7 +2631,8 @@ impl Made {
                 let far = way.iter().map(|v| v * v).sum::<f32>().sqrt();
                 (far > 1e-8).then(|| (way.map(|v| v / far), far))
             }).flatten();
-            let grown = |a: usize| e.size[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * born_size * scale[a] * UNIT * sized;
+            let born_as: [f32; 3] = std::array::from_fn(|a| at_keys(&e.size_over, born - (s.at - s.ahead), a + 1, e.size[a]));
+            let grown = |a: usize| born_as[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * born_size * scale[a] * UNIT * sized;
             let bright = if e.bright > 0. { e.bright } else { 1. };
             // Where in its keys a particle reads its colours, and its share between the two ends of a colour said as two.
             let (at, share) = (if e.colour_pick { r(14) } else { t }, r(13));
@@ -5874,6 +5877,16 @@ mod tests {
         let mut sizes: Vec<f32> = m.sprites(20., anchor).iter().map(|s| s.size[0]).collect();
         sizes.sort_by(f32::total_cmp);
         assert!(sizes.len() > 1 && sizes[0] < sizes[sizes.len() - 1] * 0.7, "{sizes:?}");
+    }
+
+    /// SOLAR BEAM's rings at the foe: the emitter's own size keys, by its frame, stand for its size at each birth.
+    #[test]
+    fn a_particles_size_is_the_emitters_own_at_its_birth() {
+        let m = brilliant(r#"{"count":1,"delay":4,"every":4,"duration":6,"life":60,"size":[10,1,10],"size_over":[[4,6,1,6],[10,15,1,15]]}"#);
+        let mut wide: Vec<f32> = m.sprites(20., anchor).iter().map(|s| s.size[0]).collect();
+        wide.sort_by(f32::total_cmp);
+        assert_eq!(wide.len(), 2);
+        assert!((wide[1] / wide[0] - 2.).abs() < 1e-3, "born at 4 and 8: 6 and 12: {wide:?}");
     }
 
     #[test]

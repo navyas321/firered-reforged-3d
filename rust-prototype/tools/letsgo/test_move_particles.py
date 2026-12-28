@@ -1866,3 +1866,26 @@ def test_a_card_in_its_emitter_s_plane_holds_its_emitter_s_turn_once(monkeypatch
     assert made['plane'] == pytest.approx([0.6632, 1.5708, 0.0], abs=1e-4)
     meshed = lg_particles.own_turn({'mesh': {}}, block(floats=turn, bytes_=[(0x8aa, 3)]))
     assert meshed['turn3'][0] == [0.6632, 0.0] and meshed['turn3'][1] == [1.5708, 0.0] and 'plane' not in meshed
+
+
+def test_an_emitters_own_size_keys_are_read():
+    """SOLAR BEAM's rings at the foe: the emitter's size goes from 0.6 to 1.5 over the six frames it bears in (the EASL part: a
+    switch, a number of keys, a loop, then x, y, z and the emitter's frame for each)."""
+    body = struct.pack('<3I8f', 1, 2, 0, 0.6, 0.1, 0.6, 74, 1.5, 0.1, 1.5, 80)
+    e = {}
+    lg_particles.sized_over(e, body)
+    assert e['size_over'] == [[74.0, 0.6, 0.1, 0.6], [80.0, 1.5, 0.1, 1.5]]
+    for other in (struct.pack('<3I', 0, 0, 0), struct.pack('<3I4f', 65537, 1, 0, 2, 2, 2, 0)):
+        e = {}
+        lg_particles.sized_over(e, other)
+        assert e == {}
+
+
+def test_solar_beams_rings_at_the_foe_say_their_sizes():
+    path = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'),
+                        'bin', 'battle', 'waza', 'particle', 'ew076', 'ew076_hitbeam.ptcl')
+    if not os.path.isfile(path):
+        pytest.skip('no Let\'s Go files here')
+    with open(path, 'rb') as f:
+        ring = {e['name']: e for e in lg_particles.read(f.read())}['ring']
+    assert ring['size_over'] == [[74.0, 0.6, 0.1, 0.6], [80.0, 1.5, 0.1, 1.5]]
