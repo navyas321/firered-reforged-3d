@@ -4,6 +4,7 @@ one reading, and no hand row names a cell. What a behaviour, the computer or the
 The tiles come from the zone's layers file (`tiles`, `tiles_forms`: layers/added/make.py)."""
 
 _COUNTER_STAND = (0x2EB, 0x390, 0x2ED, 0x2F3, 0x398, 0x2F5, 0x2FB, 0x382, 0x2FD)      # the stand with the button, a counter like the others
+_FLOOR_LAMPS = tuple(range(0x392, 0x398)) + tuple(range(0x399, 0x3A0))      # the same stand with another floor's lamps lit
 _FLOOR_POST = (0.18, 0.55)      # (radius, height) in cells: FireRed draws a short round post, one a cell
 
 # tileset -> (tile numbers, what stands there). 'region': one thing over the touching cells; 'cell': one a cell; 'pair': one over the cell and
@@ -25,7 +26,7 @@ SETS = {
         ((0x380, 0x388, 0x389, 0x38B), 'post', _FLOOR_POST),
         ((0x2B9,), 'post', (0.12, 0.9)),      # the lobby's white post
         ((0x369, 0x36A), 'post', (0.04, 1.2)),      # the roof's aerials
-        (_COUNTER_STAND + (0x2A8, 0x2A9, 0x2AA, 0x2AB, 0x2F0), 'counter', None),
+        (_COUNTER_STAND + _FLOOR_LAMPS + (0x2A8, 0x2A9, 0x2AA, 0x2AB, 0x2F0), 'counter', None),
     ],
     'safari_zone_building': [
         ((0x296,), 'cell', {'from': 'r025r0101', 'part': 'plant01'}),

@@ -609,6 +609,18 @@ def summit_edge(zone):
     return max((z for z, row in enumerate(zone['cells']) if any(c not in '# ' for c in row)), default=None)
 
 
+def flight_end(zone, stairs, x, z, step, plain):
+    """The ground of the walk at one end of the flight through (x, z) (`step` -1 its north end, 1 its south), if it is sand or rock; else the
+    zone's `plain` ground."""
+    cells, floor, kinds = zone['cells'], zone.get('floor'), zone.get('floor_kinds', {})
+    while (x, z) in stairs:
+        z += step
+    if not floor or not (0 <= z < len(cells)) or cells[z][x] in '#~ ':
+        return plain
+    kind = kinds.get(floor[z][x], plain)
+    return kind if kind in BARE else plain
+
+
 def surface(zone, tops):
     """{(i, j) of a half cell: (height in cells, role)}. A role is a kind of ground, 'lid' (the top of a mass: a shut cell whose letter has a
     height in `tops` {letter: cells}; in a cave a shut cell of no letter is rock too) or 'bed'."""
@@ -656,9 +668,11 @@ def surface(zone, tops):
                 here = [(h + top, 'lid') if top else (h, 'plank' if (x, z) in heads else under)] * 2
             elif (x, z) in stairs or (x, z) in falls:      # the north half higher; the cell's middle height between them
                 quarter = (stairs.get((x, z)) or falls[x, z])[1] / 4
-                role = 'waterfall' if (x, z) in falls else plain      # a flight is a slope of the ground, a fall a slope of water
                 under = h - sunk_bed(zone) if (x, z) in falls else stairs[x, z][0]      # whose ground is a bed under the water's line
-                here = [(under + quarter, role), (under - quarter, role)]
+                # a flight is a slope of the ground and each end of it wears that end's walk: lawn under a stair between sand showed as a
+                # green line at its foot (BUG-5e1a7bd1); a fall is a slope of water
+                north, south = ('waterfall', 'waterfall') if (x, z) in falls else (flight_end(zone, stairs, x, z, step, plain) for step in (-1, 1))
+                here = [(under + quarter, north), (under - quarter, south)]
             else:
                 here = [(h, kind_at(x, z))] * 2
                 if cave and kind_at(x, z) == 'ladder':      # a ladder down stands in a pit in the cell's north half
