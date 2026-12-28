@@ -3,8 +3,6 @@ import hashlib
 import os
 import sys
 
-import pytest
-
 from moves import made
 from test_move_lg import record, timeline
 
@@ -130,10 +128,11 @@ def test_every_move_left_out_is_named_and_the_step_counts_them(tmp_path, monkeyp
         assert 'moves: %d made of 7 given' % len(done) in said, said
 
 
-def test_a_move_that_is_neither_made_nor_named_ends_the_step(tmp_path, monkeypatch):
+def test_a_move_that_is_neither_made_nor_named_is_printed_and_counted(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(made, 'SETUP_MOVES', 'gated')
     waza, manifest = game(tmp_path)
     real = made._side_by_side
     monkeypatch.setattr(made, '_side_by_side', lambda given, units, workers: real(given, units, workers)[1:])
-    with pytest.raises(SystemExit, match='26'):
-        made.make(str(waza), str(tmp_path / 'out'), manifest, workers=1)
+    done = made.make(str(waza), str(tmp_path / 'out'), manifest, workers=1)
+    said = capsys.readouterr().out
+    assert 26 not in done and 'move 26 lost: no gate names it' in said and ', 1 lost' in said, said

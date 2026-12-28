@@ -2383,14 +2383,15 @@ def make(waza, out_dir, manifest, moves=None, sounds=None, sounds_in=None, worke
                 os.remove(os.path.join(out_dir, 'made', name))
     done = [n for n in done if not (n in halved and n in held)]
     given_count = len(units)
-    silent = [n for n, parts in units if n not in seen or n not in done and n not in held
-              or n in done and not all(os.path.isfile(os.path.join(out_dir, 'made', into + '.json')) for _s, into in parts)]
-    if silent:
-        raise SystemExit('moves neither made nor named: %s' % ', '.join(map(str, silent)))
+    lost = [n for n, parts in units if n not in seen or n not in done and n not in held
+            or n in done and not all(os.path.isfile(os.path.join(out_dir, 'made', into + '.json')) for _s, into in parts)]
+    for n in lost:      # named, never a stop (R14): a move the step dropped itself keeps our look
+        print('  move %s lost: no gate names it' % n)
+    done = [n for n in done if n not in lost]
     if setups:
         lent = lend_moves(out_dir, done)
         done += lent
         prune(out_dir, 'letsgo', set(done))
-        print('  moves: %d made of %d given (%d lent from a like move), %d left out, each named above'
-              % (len(done), given_count, len(lent), len(held - set(lent))))
+        print('  moves: %d made of %d given (%d lent from a like move), %d held by name, %d lost'
+              % (len(done), given_count, len(lent), len(held - set(lent) - set(lost)), len(lost)))
     return done
