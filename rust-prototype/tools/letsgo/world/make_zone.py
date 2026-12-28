@@ -5165,7 +5165,7 @@ def plain_wall(faces, x, z, floor):
 def on_wall(triangles_, hang, instead=None):
     """(middle x, origin's height, origin's z, scale) of a piece (its triangles about its own origin, in cells) hung in the layer's rectangle
     [x0, x1, y0, y1, z]: fitted inside it, its back on the face; before Let's Go's own picture where it takes that one's rectangle."""
-    points = [p for t in triangles_ for p in t]
+    points = [p for t in triangles_ for p in np.asarray(t).reshape(-1, 3).tolist()]      # (a triangle, or a part's (n, 3, 3) of them)
     low, high = [[f(p[i] for p in points) for i in range(3)] for f in (min, max)]
     x0, x1, y0, y1, z = hang
     scale = round(min(1.0, (x1 - x0) / max(high[0] - low[0], 1e-6), (y1 - y0) / max(high[1] - low[1], 1e-6)), 4)
