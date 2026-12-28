@@ -42,6 +42,7 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - PAY DAY's coins are gold again, and the rocks and spikes of nine other moves are no longer washed white.
 - The gate on the S.S. ANNE's empty dock now closes the whole gangway.
 - On Route 23 and the Sevii Islands, where a rock or a house stood between you and the camera, the view rises until you are seen from the waist up.
+- Walking into such a spot, the view starts to rise a step earlier, so the ledge no longer covers you on the way.
 - In the Trainer Tower lobby the white partition stands on its arm of the counter, where a post stood on the floor.
 - The flap in the Trainer Tower lobby's counter is whole, with nothing poking through it.
 - Dirt paths have a clean, narrow leafy edge: no more thin stripes beside them.
