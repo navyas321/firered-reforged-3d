@@ -375,7 +375,10 @@ def test_a_meshs_first_picture_on_the_sphere_map_is_said_and_a_card_is_held(monk
     e, unread = {'draw': 'mesh'}, {said}
     bd_particles.sphere(e, floats, unread)
     assert e['sphere'] == [0] and unread == set()
-    for held, words in (({'draw': 'billboard'}, floats), ({'draw': 'mesh'}, {'_keywords': ['_SPHEREMAPENABLED_TEX0_ON', '_SPHEREMAPENABLED_TEX1_ON']})):
+    card, unread = {}, {said}
+    bd_particles.sphere(card, floats, unread)
+    assert card['sphere'] == [0] and unread == set()       # a card is a flat mesh: read by its own face (a reading)
+    for held, words in (({'draw': 'mesh'}, {'_keywords': ['_SPHEREMAPENABLED_TEX0_ON', '_SPHEREMAPENABLED_TEX1_ON']}),):
         unread = {said}
         bd_particles.sphere(held, words, unread)
         assert 'sphere' not in held and unread == {said}
@@ -397,6 +400,14 @@ def test_a_further_picture_on_the_sphere_map_is_held_apart_and_joined_by_its_own
     assert bd_particles.sphere_apart({'_keywords': ['_SPHEREMAPENABLED_TEX0_ON']}) is None
     assert bd_particles.multiplied(floats, bd_particles.sphere_apart(floats)) == []
     assert made.bd_second('made/pictures/bd-x.png', 2, 0) == {'file': 'made/pictures/bd-x.png', 'across': 1, 'down': 1, 'frames': 1, 'colour_join': 'subtract'}
+
+
+def test_the_ice_combiners_second_picture_is_held_apart_on_a_card_as_on_a_mesh():
+    """The ice combiner adds its second picture by itself, so it is never joined into the first, whatever draws it."""
+    from moves import bd_particles
+    assert bd_particles.apart_slot({'_keywords': ['_COMBINER_ICE01']}) == 1
+    assert bd_particles.apart_slot({'_keywords': ['_SPHEREMAPENABLED_TEX1_ON']}) == 1
+    assert bd_particles.apart_slot({'_keywords': ['_SPHEREMAPENABLED_TEX0_ON']}) is None
 
 
 def test_an_object_switched_off_in_its_file_or_under_one_that_is_holds_no_emitter_that_plays():
@@ -517,15 +528,23 @@ def test_a_standing_effects_root_scale_is_laid_on_its_emitters():
 def test_the_ice_combiners_four_figures_go_to_the_player_from_a_mesh():
     """`_COMBINER_ICE01` (hail's stones) as Let's Go's twin emitters' program computes it: a rim of the second colour by how
     squarely the face is to the eye (a smooth step between the two `_FresnelAlphaRef` numbers, to the power of the first key,
-    times the second key), over the two colours mixed by the first picture, plus the second picture. A card, or keys that
-    change over the life, are held."""
+    times the second key), over the two colours mixed by the first picture, plus the second picture. Keys that settle at the
+    start of the life are read as held. A card faces the eye: where the rim is nothing there, the card is drawn with no rim
+    (a reading); a card that would show a rim, or keys that change later in the life, are held."""
     from moves import bd_particles, lg_particles
     floats = {'_keywords': ['_COMBINER_ICE01'], '_fresnel': [1.0, 0.0], '_dissolve_keys': [(2.0, 1.0, 2.0, 0.0)] * 8}
     e, unread = {'draw': 'mesh'}, {'combiner ice01'}
     bd_particles.ice(e, floats, unread)
     assert e['ice'] == [1.0, 0.0, 2.0, 1.0] and unread == set()
-    moving = dict(floats, _dissolve_keys=[(2.0, 1.0, 0.0, 0.0)] * 7 + [(3.0, 1.0, 0.0, 0.0)])
-    for held, words in (({'draw': 'billboard'}, floats), ({'draw': 'mesh'}, moving)):
+    settling = dict(floats, _dissolve_keys=[(1.0, 1.0, 2.0, 0.0)] * 2 + [(2.0, 1.0, 2.0, 0.0)] * 6)
+    e, unread = {'draw': 'mesh'}, {'combiner ice01'}
+    bd_particles.ice(e, settling, unread)
+    assert e['ice'] == [1.0, 0.0, 2.0, 1.0] and unread == set()
+    e, unread = {}, {'combiner ice01'}
+    bd_particles.ice(e, floats, unread)
+    assert e['ice'] == [1.0, 0.0, 2.0, 0.0] and unread == set()
+    moving = dict(floats, _dissolve_keys=[(2.0, 1.0, 0.0, 0.0)] * 7 + [(3.0, 1.0, 0.0, 0.5)])
+    for held, words in (({}, dict(floats, _fresnel=[0.0, 1.0])), ({'draw': 'mesh'}, moving)):
         unread = {'combiner ice01'}
         bd_particles.ice(held, words, unread)
         assert 'ice' not in held and unread == {'combiner ice01'}
