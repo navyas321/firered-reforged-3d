@@ -27,6 +27,7 @@ import contextlib
 import re
 import shutil
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)      # before the importer's own modules: Setup starts a stage isolated (test_isolated_start.py)
@@ -384,6 +385,23 @@ def forget(world, areas):
             f.write(areas)
 
 
+@contextlib.contextmanager
+def temp_in(folder):
+    """Every temp folder made meanwhile, by this process and its workers, is made in `folder`."""
+    names = ('TEMP', 'TMP', 'TMPDIR')
+    before, own = {n: os.environ.get(n) for n in names}, tempfile.tempdir
+    os.environ.update(dict.fromkeys(names, folder))
+    tempfile.tempdir = folder
+    try:
+        yield
+    finally:
+        tempfile.tempdir = own
+        for n, value in before.items():
+            os.environ.pop(n, None)
+            if value is not None:
+                os.environ[n] = value
+
+
 @claimed()
 def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), second=None, only=None):
     """The world under `out`/world; `second`: Brilliant Diamond's unpacked files, where the player has them. Returns the zones that could not
@@ -449,7 +467,8 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     os.makedirs(work, exist_ok=True)
     beside = start_beside(second, world) if make_models is maker and dress_places is dress else None
     try:
-        make_models(romfs, world, work, log, **(dict(only=only) if only is not None else {}), **(dict(beside=beside) if beside else {}))
+        with temp_in(work):      # what a stopped run leaves of the maker's own folders goes with `work`, not left in the temp root
+            make_models(romfs, world, work, log, **(dict(only=only) if only is not None else {}), **(dict(beside=beside) if beside else {}))
     finally:
         if beside:
             beside.close()

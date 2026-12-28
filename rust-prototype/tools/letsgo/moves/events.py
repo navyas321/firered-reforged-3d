@@ -72,8 +72,8 @@ def shape(stem, move, data):
 
 
 def view(stem, data, waza, camera):
-    """The return's own camera: its clip from frame 0 to where the file gives the camera back, baked as the battle's views are.
-    `camera(folder, leaf)` reads a clip."""
+    """A file's own camera (a return's, or a move's that names a camera file): its clip from the frame the file takes the camera to
+    where it gives it back, baked as the battle's views are. `camera(folder, leaf)` reads a clip."""
     named = None
     for r in lg_timeline.parse(data)[2]:
         at = r.params.find(lg_timeline.CAMERA_DIR.encode())
@@ -83,7 +83,10 @@ def view(stem, data, waza, camera):
     if not named:
         raise ValueError(stem + ' names no camera clip')
     from moves import lg
-    end = min(s['at'] for s in lg.read(data, int(stem[2:]))['steps'] if s['do'] == 'camera_reset')
+    steps = lg.read(data, int(stem[2:]))['steps']
+    start = min((s['at'] for s in steps if s['do'] == 'camera_file'), default=0)
+    # (a reset at the file's own frame clears what stood before it, TELEPORT and SELF-DESTRUCT: the next one gives the camera back)
+    end = min(s['at'] for s in steps if s['do'] == 'camera_reset' and s['at'] > start)
     folder, _, leaf = named.rpartition('/')
-    track = battle_views.bake(camera(os.path.join(waza, 'camera', folder), leaf), 0, [], end)
+    track = battle_views.bake(camera(os.path.join(waza, 'camera', folder), leaf), start, [], end)
     return dict(track, name=stem, avoid=[], anchor=battle_views.FEET, throw=0, appear=0)

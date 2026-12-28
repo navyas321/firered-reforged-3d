@@ -1664,3 +1664,16 @@ def test_a_ladder_in_a_notch_has_no_fin_beside_it(flank):
             if max(p[2] for p in q) - min(p[2] for p in q) < 1e-6 and max(p[1] for p in q) - min(p[1] for p in q) > 0.5
             and min(p[0] for p in q) >= line - 0.6 and max(p[0] for p in q) <= line + 0.6 and 3.4 < q[0][2] < 4.1]
     assert not fins, fins
+
+
+def test_a_corner_read_once_is_the_corner_read_every_time(monkeypatch):
+    """`faces` keeps each flat's corner once read (the second dress spent most of its time reading them again): a rocky zone of every side
+    comes out the same as with every read made anew."""
+    wide, down = 7, 6
+    cells = [''.join('#' if (x * 5 + z * 3) % 7 < 2 else '.' for x in range(wide)) for z in range(down)]
+    zone = dict(kind='cave', width=wide, height=down, cells=cells, walls=[''.join('r' if c == '#' else ' ' for c in r) for r in cells],
+                heights=[[100 * ((x // 2 + z // 3) % 3) for x in range(wide)] for z in range(down)])
+    kept = made_ground.faces(zone, {'r': 1.0})
+    monkeypatch.setattr(made_ground, 'cache', lambda f: f)
+    anew = made_ground.faces(zone, {'r': 1.0})
+    assert kept == anew and kept.get('wall')

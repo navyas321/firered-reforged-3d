@@ -32,6 +32,6 @@ def test_the_second_dress_leaves_the_stand_s_lamps_standing(tmp_path):
     pieces, _ = make_zone.tower_lamps(str(tmp_path), dict(zone='trainer_tower_5f'), tiles())
     listed = tmp_path / 'models' / 'trainer_tower_5f.json'
     listed.parent.mkdir(exist_ok=True)
-    listed.write_text(json.dumps(dict(pieces=[dict(model='floor.glb', dress=True), *pieces])), encoding='utf-8')
+    listed.write_text(json.dumps(dict(pieces=[dict(model='floor.glb', dress='floor'), *pieces])), encoding='utf-8')
     sinnoh_dress.undressed(str(tmp_path), 'trainer_tower_5f', shell=False)
     assert json.loads(listed.read_text(encoding='utf-8'))['pieces'] == pieces

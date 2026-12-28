@@ -4324,7 +4324,7 @@ def test_a_room_with_no_cut_named_still_has_full_walls_and_a_black_lid(tmp_path)
 
 
 def test_a_made_cave_with_a_ladder_a_flight_and_a_second_dress_is_made_to_its_end(tmp_path, monkeypatch):
-    """D-1665 through the maker's own place step and the second dress: the walls stay Let's Go's, the floor is the set's."""
+    """D-1665 through the maker's own place step and the second dress: the walls and what stands stay Let's Go's, the floor is the set's."""
     import sinnoh_dress
     from test_sinnoh_dress import MESHES, piece
     names = ('greenblend01_com', 'cliff001_01_x', 'ladder001_r023d01', 'cliff002_01_r020d01_grd004')      # the last: the kind's block
@@ -4348,7 +4348,7 @@ def test_a_made_cave_with_a_ladder_a_flight_and_a_second_dress_is_made_to_its_en
     assert sinnoh_dress.make(str(tmp_path), 'cavern', scene, said.append), said
     left = json.loads((tmp_path / 'models' / 'cavern.json').read_text())['pieces']
     worn_by = {name for p in left for name in box_of(tmp_path / p['model'])[1]}
-    assert worn_by == {'cliff001_01_x', 'ladder001_r023d01'}, (worn_by, said)
+    assert worn_by == {'cliff001_01_x', 'ladder001_r023d01', 'cliff002_01_r020d01_grd004'}, (worn_by, said)      # the floor alone left (BUG-5e1a7bf0)
 
 
 def test_a_cave_s_corner_cut_is_not_buried_in_the_slope():
