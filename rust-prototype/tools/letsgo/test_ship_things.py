@@ -89,3 +89,51 @@ def test_each_thing_a_place_names_is_made_by_the_people_s_stage_and_has_a_row_in
         assert 'import_letsgo_trainers.py' in json.load(f)['stages']
     with open(os.path.join(tools, 'import_letsgo_trainers.py'), encoding='utf8') as f:
         assert 'import_letsgo_things.main(romfs)' in f.read()
+
+
+def test_the_ship_is_made_to_take_let_s_go_s_object_shading(monkeypatch):
+    seen, _ = made(monkeypatch, 'liner')
+    assert seen['shade'] is True
+
+
+def material(shader, **said):
+    """A source material of one still picture, its ramps named as Let's Go's files name them."""
+    return dict(name=shader, shader=shader, maps=[('Texture01', 0), ('ShadowToonTable', 1), ('lightToonTable', 2)],
+                switches=said.get('switches', {}), values=dict(Shadow_Min=0.0), colors=said.get('colors', {}))
+
+
+def converted(tmp_path, monkeypatch, mats, **how):
+    """The converter run to its end on a made-up model of one triangle a material: the made file's materials."""
+    from PIL import Image
+    for name in ('white', 'ramp', 'light'):
+        Image.new('RGBA', (4, 4), (255, 255, 255, 255)).save(tmp_path / (name + '.png'))
+    tri = [(0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (0.0, 0.0, 100.0)]
+    model = dict(textures=['white', 'ramp', 'light'], materials=mats, bones=[dict(name='hull', parent=-1, trans=(0, 0, 0), rot=(0, 0, 0), scale=(1, 1, 1))],
+                 groups=[dict(mesh=i, material=i, bone=0) for i in range(len(mats))], meshes=[dict(attrs=[], data=b'', polys=[dict(material=i, faces=[0, 1, 2])]) for i in range(len(mats))])
+    monkeypatch.setattr(things.gf2glb.gfbmdl, 'load', lambda d: model)
+    monkeypatch.setattr(things.gf2glb, 'decode_vertices', lambda mesh: (3, {0: tri, 1: [(0.0, 1.0, 0.0)] * 3, 3: [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)]}))
+    source = tmp_path / 'in.gfbmdl'
+    source.write_bytes(b'x')
+    out = tmp_path / 'out.glb'
+    things.gf2glb.convert(str(source), str(tmp_path), str(out), **how)
+    raw = out.read_bytes()
+    said = json.loads(raw[20:20 + int.from_bytes(raw[12:16], 'little')])
+    return {m['name'].split('|')[0]: m for m in said['materials']}
+
+
+def test_a_thing_s_faces_turned_from_the_light_take_the_material_s_own_shade_colour(tmp_path, monkeypatch):
+    """The S.S. ANNE's side turned from the light was lit by nothing but the sky's ambient, near black, where Let's Go's program gives it
+    the picture times the material's Shadow_Color."""
+    hull = material('FieldObjectShader_Emission', switches=dict(LightDir_Hilight=True, AutoShadow=False),
+                    colors=dict(Shadow_Color=[0.128, 0.258, 0.271], lightColor=[0.9, 0.9, 0.9]))
+    lamp = material('FieldObjectShader_Emission', colors=dict(EmissionColor=[1.0, 0.9, 0.5]))
+    deck = material('FieldObjectShader', switches=dict(AutoShadow=True), colors=dict(Shadow_Color=[0.23, 0.36, 0.39], ShadowColor=[0.2, 0.3, 0.4]))
+    hull['name'], lamp['name'], deck['name'] = 'hull', 'lamp', 'deck'
+    mats = converted(tmp_path, monkeypatch, [hull, lamp, deck], shade=True)
+    lg = mats['hull']['extras']['lg']
+    assert (lg['toon'], lg['tint'], lg['deep_color'], lg['shadow']) == (1, 1, [0.9, 0.9, 0.9], [0.128, 0.258, 0.271])
+    assert lg['tex'][3] >= 0 and lg['tex'][4] >= 0 and lg['tex'][3] != lg['tex'][0], "the shade ramp and the light ramp, in their slots"
+    assert 'toon' not in mats['lamp']['extras']['lg'], "a glowing lamp keeps the lighting that draws its glow"
+    assert mats['deck']['extras']['lg_world']['switches']['AutoShadow'] is True, "and AutoShadow where the material says so"
+    plain = converted(tmp_path, monkeypatch, [hull])['hull']['extras']
+    assert 'toon' not in plain['lg'] and 'lg_world' not in plain, "no other made file changes"
