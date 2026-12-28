@@ -1,0 +1,1 @@
+{"id": "moves-pieces-along-flight", "areas": "all", "changes": "A move's strips and pieces that the game lays along their flight lie so, and do not turn to the camera", "gains": "Sparks, lines and shards in about fifty moves lie along the way they fly", "at": "2.2.5"}
