@@ -104,4 +104,4 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - A move effect's later size steps are taken times the size that stands.
 - Flames and glows of move effects square their pictures and add their colours as the game's program does.
 - With Let's Go's files, TAKE DOWN's comet is drawn once and is gone after the hit.
-- With Let's Go's files, hit sparks, beams and glows are no longer paler than the game's.
+- With Let's Go's files, hit sparks, beams and glows deepen their colours where the game does.
