@@ -3333,6 +3333,64 @@ mod tests {
         }
     }
 
+    /// The turn a sprite hands on, as `made_play` lays a card or a mesh by it (y, then x, then z).
+    fn laid_turn(turn3: [f32; 3]) -> bevy::math::Quat {
+        use bevy::math::Quat;
+        let [x, y, z] = turn3;
+        Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z)
+    }
+
+    /// The sprites of one set at the origin heading `yaw`, ten frames in.
+    fn standing(emitters: &str, yaw: f32) -> Vec<Sprite> {
+        let text = r#"{"format":1,"move":{"rate":30,"end":100,"steps":[{"at":0,"to":50,"do":"particle","handle":1,"file":"f"},
+            {"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}]},"files":{"f":[EMITTERS]}}"#;
+        Made::parse(&text.replace("EMITTERS", emitters)).expect("the made-up move reads").sprites(10., |_, _| Anchor { pos: [0.; 3], yaw })
+    }
+
+    const GLOW: &str = r#"{"count":1,"life":120,"size":[100,500,100],"draw":"own","pivot":[0,0.4,0],"turn3":[[1.5708,0],[1.5708,0],[0,0]]}"#;
+
+    /// PSYBEAM's glow (BUG-5e1a7bfd, design part D): born a quarter about x and a quarter about y, it lies along the beam.
+    #[test]
+    fn a_card_in_its_emitters_plane_is_laid_by_its_turn_at_birth() {
+        use bevy::math::Vec3;
+        let corners = |emitter: &str| -> [[f32; 2]; 3] {
+            let s = standing(emitter, 0.).remove(0);
+            let (q, [w, l]) = (laid_turn(s.turn3.expect("laid in its plane")), s.size);
+            let pivot = Vec3::new(0., 0.4, 0.);
+            let middle = Vec3::from(s.pos) + q * (pivot * Vec3::new(w, l, w));
+            let all: Vec<Vec3> = [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]].iter().map(|[a, b]| middle + q * Vec3::new(a * w, b * l, 0.)).collect();
+            std::array::from_fn(|k| [all.iter().map(|c| c[k]).fold(f32::MAX, f32::min), all.iter().map(|c| c[k]).fold(f32::MIN, f32::max)])
+        };
+        let near = |a: [[f32; 2]; 3], b: [[f32; 2]; 3]| (0..3).all(|k| (0..2).all(|n| (a[k][n] - b[k][n]).abs() < 1e-3));
+        let turned = corners(GLOW);
+        assert!(near(turned, [[0., 0.], [-0.5, 0.5], [-0.5, 4.5]]), "{turned:?}");
+        let upright = corners(&GLOW.replace(r#","turn3":[[1.5708,0],[1.5708,0],[0,0]]"#, ""));
+        assert!(near(upright, [[-0.5, 0.5], [-0.5, 4.5], [0., 0.]]), "{upright:?}");
+    }
+
+    #[test]
+    fn a_cards_turn_goes_about_y_then_z_then_x() {
+        use bevy::math::Vec3;
+        let s = standing(&GLOW.replace("[[1.5708,0],[1.5708,0],[0,0]]", "[[0.3,0],[0.5,0],[0.7,0]]"), 0.).remove(0);
+        let q = laid_turn(s.turn3.expect("laid in its plane"));
+        let (a, c, b) = (0.3_f32, 0.5_f32, 0.7_f32);
+        let up = Vec3::new(-b.sin(), a.cos() * b.cos(), a.sin() * b.cos());
+        let across = Vec3::new(c.cos() * b.cos(), b.sin() * c.cos() * a.cos() + a.sin() * c.sin(), a.sin() * c.cos() * b.sin() - a.cos() * c.sin());
+        assert!((q * Vec3::Y - up).length() < 1e-4 && (q * Vec3::X - across).length() < 1e-4, "{} {}", q * Vec3::Y, q * Vec3::X);
+    }
+
+    #[test]
+    fn a_card_and_a_mesh_laid_by_a_quarter_about_x_lie_on_one_axis() {
+        use bevy::math::Vec3;
+        let card = r#"{"count":1,"life":120,"size":[100,500,100],"draw":"own","turn3":[[1.5708,0],[0,0],[0,0]]}"#;
+        let mesh = r#"{"count":1,"life":120,"size":[1,1,1],"draw":"own","turn3":[[1.5708,0],[0,0],[0,0]],"mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}}"#;
+        for yaw in [0., -std::f32::consts::FRAC_PI_2] {
+            let long: Vec<Vec3> = standing(&format!("{card},{mesh}"), yaw).iter().map(|s| laid_turn(s.turn3.expect("laid")) * Vec3::Y).collect();
+            assert_eq!(long.len(), 2);
+            assert!((long[0] - long[1]).length() < 1e-4 && long[0].y.abs() < 1e-3, "{long:?}");
+        }
+    }
+
     /// JUMP KICK's rays (BUG-5e1a7be5): the file's ball in equal parts, twenty streaks to every side, not by chance.
     #[test]
     fn a_ball_in_equal_parts_spreads_its_births_evenly() {

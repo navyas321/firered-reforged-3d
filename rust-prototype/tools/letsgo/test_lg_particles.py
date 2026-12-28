@@ -76,3 +76,35 @@ def test_a_ball_in_equal_parts_bears_one_particle_to_each_part(monkeypatch):
 def test_sphere_parts_is_a_drawn_word():
     move = {'steps': [{'do': 'particle', 'file': 'f'}], 'unread': []}
     assert made.lacks(move, {'f': [{'sphere_parts': 20, 'count': 20.0}]}, {}) == []
+
+
+def born_card(stand, born, chance=(0.0, 0.0, 0.0), mesh=False):
+    block = bytearray(0xb00)
+    block[0x8aa] = stand
+    struct.pack_into('<3f', block, 0x700, *born)
+    struct.pack_into('<3f', block, 0x710, *chance)
+    e = {'mesh': {}} if mesh else {}
+    return block, e
+
+
+def test_a_standing_card_is_born_turned_by_its_three_angles():
+    """PSYBEAM's glow (BUG-5e1a7bfd, design part D): a card in its emitter's plane (0x8aa 3) is born turned by its block's angles at
+    0x700, by chance at 0x710."""
+    for stand in (3, 4):
+        block, e = born_card(stand, (1.5708, 1.5708, 0.0))
+        assert lg_particles.born_turned(e, block)['turn3'] == [[1.5708, 0.0], [1.5708, 0.0], [0.0, 0.0]]
+    block, e = born_card(3, (1.5708, 1.5708, 0.0), (0.0, 0.5, 0.0))
+    assert lg_particles.born_turned(e, block)['turn3'][1] == [1.8208, 0.2746]
+    for stand, born in ((3, (0.0, 0.0, 0.0)), (0, (1.5708, 1.5708, 0.0))):
+        block, e = born_card(stand, born)
+        assert 'turn3' not in lg_particles.born_turned(e, block)
+    block, e = born_card(3, (0.0, 0.0, 0.7))
+    e['rotation'] = 0.7
+    assert lg_particles.born_turned(e, block) == {'rotation': 0.7}
+    block, e = born_card(3, (1.5708, 0.0, 3.1416), mesh=True)
+    assert 'turn3' not in lg_particles.born_turned(e, block)
+
+
+def test_a_mesh_born_turned_about_x_and_z_keeps_both():
+    block, e = born_card(3, (1.5708, 0.0, 3.1416), mesh=True)
+    assert lg_particles.own_turn(e, bytes(block))['turn3'] == [[1.5708, 0.0], [0.0, 0.0], [3.1416, 0.0]]

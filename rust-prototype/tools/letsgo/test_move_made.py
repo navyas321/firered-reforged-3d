@@ -2183,3 +2183,9 @@ def test_solar_beam_is_watched_from_the_far_camera_of_each_pair():
     other = {'steps': list(steps)}
     made.far_cameras(other, 161)
     assert other['steps'] == steps
+
+
+def test_a_turned_standing_card_is_whole():
+    move = {'steps': [{'do': 'particle', 'file': 'f'}], 'unread': []}
+    card = {'draw': 'own', 'turn3': [[1.5708, 0.0], [1.5708, 0.0], [0.0, 0.0]], 'count': 1.0}
+    assert made.lacks(move, {'f': [card]}, {}) == []
