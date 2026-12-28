@@ -45,6 +45,7 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - In the Trainer Tower lobby the white partition stands on its arm of the counter, where a post stood on the floor.
 - The flap in the Trainer Tower lobby's counter is whole, with nothing poking through it.
 - Dirt paths have a clean, narrow leafy edge: no more thin stripes beside them.
+- Dirt paths that touch are one piece again, with no strips of lawn between their cells (the Memorial Pillar's ring, the Green Path).
 - In Vermilion City the person in the house who could not be reached can be walked up to, and the TV in the Cerulean City house answers again.
 - The Ruby and the Sapphire lie on their flat square stones, not on rocks.
 - With Brilliant Diamond's files, a waterfall's mist fades out at the edge of its water instead of lying over rock and floor.
