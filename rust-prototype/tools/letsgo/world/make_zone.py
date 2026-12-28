@@ -4787,7 +4787,9 @@ def temple_front(zone, door, pillars, pieces):
     height = zone['heights'][z][x] / UNITS if zone.get('heights') else 0.0
     letter = zone['floor'][z][x] if zone.get('floor') else ' '
     rows, files, posted = mound_door(zone, door, pieces, posts=False)
-    for kind, at in [('temple_front', (x + 0.5, z))] + [('temple_pillar', (a + 0.5, b + 0.5)) for a, b in pillars]:
+    # each pillar stands in the inner half of its cell, its north side on the face
+    stands = [('temple_front', (x + 0.5, z)), ('temple_steps', (x + 0.5, z))] + [('temple_pillar', (x + 0.5 + 0.75 * (a - x), b + 0.25)) for a, b in pillars]
+    for kind, at in stands:
         uri, used, _, _ = pieces.by_rule(kind)
         rows.append(dict(model=uri, at=[at[0], height, at[1]], turn=0, scale=[1, 1, 1]))
         files |= {uri, *used}

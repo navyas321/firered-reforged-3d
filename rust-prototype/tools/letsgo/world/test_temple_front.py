@@ -30,19 +30,46 @@ def test_a_temple_door_says_its_front_and_its_pillars():
     assert 'fronts' not in added_cells.table(fm, born)
 
 
+def named(kind, material):
+    return sorted(b for name, b in made_gates.parts(kind, 1) if name == material)
+
+
 def test_the_temple_front_is_three_wide_with_a_doorway():
     front = made_gates.parts('temple_front', 1)
-    assert {name for name, _ in front} == {'temple_brick'}
     boxes = [b for _, b in front]
     assert min(b[0] for b in boxes) == -1.5 and max(b[1] for b in boxes) == 1.5
     assert not [b for b in boxes if b[0] < 0.5 and b[1] > -0.5 and b[2] < 1.48 and b[3] > 0], 'the doorway stays open'
-    top = max(boxes, key=lambda b: b[3])
-    assert top[3] == 2.6 and top[1] - top[0] < 3
-    pillar = made_gates.parts('temple_pillar', 1)
-    assert max(b[3] for _, b in pillar) == 1.75 and {b[1] - b[0] for _, b in pillar} == {0.6}
-    assert [name for name, b in pillar if b[2] == 0.0] == ['temple_panel']
-    for kind in ('temple_front', 'temple_pillar'):
+    top = sorted(b for b in boxes if b[3] == 3.5)
+    assert max(b[3] for b in boxes) == 3.5 and len(top) == 2 and top[0][1] == -0.2 and top[1][0] == 0.2, 'a notch in the top'
+    wide = [max(b[1] for b in boxes if b[2] == y) - min(b[0] for b in boxes if b[2] == y) for y in (1.65, 2.4, 2.95)]
+    assert wide == sorted(wide, reverse=True) and len(set(wide)) == 3, wide
+    [ledge] = named('temple_front', 'temple_ledge')
+    assert ledge[2:4] == (1.5, 1.65) and ledge[5] > 0, 'the cornice stands proud'
+    windows = named('temple_front', 'temple_lattice')
+    assert [(round((b[0] + b[1]) / 2, 2), round(b[1] - b[0], 2), round(b[3] - b[2], 2)) for b in windows] == [(-1.25, 0.3, 0.6), (1.25, 0.3, 0.6)]
+    assert min(b[4] for _, b in front) == -1.0, 'one cell into the mound'
+    for kind in ('temple_front', 'temple_pillar', 'temple_steps'):
         assert made_gates.own(kind, 1)[0]['meshes']
+
+
+def test_the_pillars_stand_in_the_inner_halves_of_their_cells():
+    zone, zones = fronted()
+    rows, _, _ = make_zone.buildings(zone, zones, Ruled(), log=lambda line: None)
+    assert sorted(r['at'] for r in rows if r['model'] == 'pieces/temple_pillar.glb') == [[3.75, 0.31, 5.25], [5.25, 0.31, 5.25]]
+    boxes = [b for _, b in made_gates.parts('temple_pillar', 1)]
+    assert (min(b[0] for b in boxes), max(b[1] for b in boxes), max(b[3] for b in boxes)) == (-0.25, 0.25, 1.5)
+    assert min(b[4] for b in boxes) == -0.25, 'its north side on the face'
+    [foot], [shaft] = named('temple_pillar', 'temple_foot'), named('temple_pillar', 'temple_shaft')
+    assert foot[2:4] == (0.0, 0.5) and shaft[2:4] == (0.5, 1.5)
+
+
+def test_three_steps_lead_into_a_temple_s_doorway():
+    zone, zones = fronted()
+    rows, _, _ = make_zone.buildings(zone, zones, Ruled(), log=lambda line: None)
+    assert [r['at'] for r in rows if r['model'] == 'pieces/temple_steps.glb'] == [[4.5, 0.31, 5]]
+    steps = sorted((b for _, b in made_gates.parts('temple_steps', 1)), key=lambda b: b[3])
+    assert [(b[0], b[1], b[3]) for b in steps] == [(-0.5, 0.5, 0.15), (-0.5, 0.5, 0.3), (-0.5, 0.5, 0.45)]
+    assert [b[5] for b in steps] == [0.45, 0.3, 0.15] and {b[4] for b in steps} == {0.0}, 'the door cell\'s middle is clear'
 
 
 def test_a_temple_door_gets_a_brick_front_and_no_gatehouse():
@@ -51,7 +78,7 @@ def test_a_temple_door_gets_a_brick_front_and_no_gatehouse():
     assert not [r for r in rows if r.get('house')], 'no gatehouse'
     [face] = [r for r in rows if r['model'] == 'pieces/temple_front.glb']
     assert face['at'] == [4.5, 0.31, 5]
-    assert sorted(r['at'] for r in rows if r['model'] == 'pieces/temple_pillar.glb') == [[3.5, 0.31, 5.5], [5.5, 0.31, 5.5]]
+    assert len([r for r in rows if r['model'] == 'pieces/temple_pillar.glb']) == 2
     [way] = [r for r in rows if r.get('way')]
     assert way['scale'][0] == 1.0
     assert zone['mouth_boxes'] == [[4.0, 5.0, 0.31, round(0.31 + make_zone.SLAB_TALL, 4), 4.0, 5.0]]
