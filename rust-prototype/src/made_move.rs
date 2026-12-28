@@ -1659,7 +1659,7 @@ impl Made {
             let who = s.who.min(1);
             let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
             // A body's step runs by its ease number, as a camera's does.
-            let k = if matches!(s.what.as_str(), "scale" | "tint" | "turn" | "move_to" | "move_pos" | "move_back") { eased(s.ease, k) } else { k };
+            let k = if matches!(s.what.as_str(), "scale" | "tint" | "turn" | "turn_to" | "turn_special" | "move_to" | "move_pos" | "move_back") { eased(s.ease, k) } else { k };
             let mix = |a: f32, b: f32| a + (b - a) * k;
             let mixed = |a: [f32; 3], b: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| mix(a[i], b[i])) };
             match s.what.as_str() {
@@ -4183,6 +4183,17 @@ mod tests {
         assert_eq!(m.run(0, 100.), Some((0, 0.7)));
         // It is no hurt and no wait.
         assert_eq!(m.clips(0, 100.), [None, None]);
+    }
+
+    #[test]
+    fn a_turn_to_face_runs_by_its_steps_ease() {
+        let m = Made::parse(r#"{"format":1,"move":{"rate":30,"end":90,"steps":[{"at":10,"to":20,"do":"turn_to","who":0,"toward":1,"ease":7}]},"files":{}}"#)
+            .expect("the made-up move reads");
+        let aside = |who: usize, _: u32| {
+            if who == 0 { Anchor { pos: [0., 1., 1.], yaw: std::f32::consts::PI } } else { Anchor { pos: [3., 1., -2.], yaw: 0. } }
+        };
+        // Ease 7 runs slow first: half way through its time it has turned an eighth of the way, not half of it.
+        assert!((m.stage(15., aside).turn[0][1] + std::f32::consts::FRAC_PI_4 / 8.).abs() < 1e-5);
     }
 
     #[test]

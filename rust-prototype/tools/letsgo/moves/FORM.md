@@ -43,7 +43,7 @@ A reader passes over keys and kinds it does not know.
 | `move_to` | who, toward, node, offset, rate, ease | the body travels to a place measured from a Pokemon |
 | `move_pos` | who, pos, ease | the body travels to a spot |
 | `move_back`, `move_back_all` | who, ease | back to its place |
-| `turn_to` | who, toward | turns to face |
+| `turn_to` | who, toward, ease | turns to face, by its ease number (Let's Go: word 4, the values its ease numbers take; Brilliant Diamond: `move`). `turn_special` takes Brilliant Diamond's `move` the same way |
 | `turn` | who, rot, relative, ease | turns by angles in degrees: x leans, y turns, z rolls (which way each goes is not read) |
 | `turn_special` | who, spot | turns to face a special spot. Spot 1 is taken for the middle of the other side (a reading: the moves that have it, GROWL, ACID, EARTHQUAKE, HEAT WAVE and the like, hit that whole side); Spot 2 is taken to be between the two, as `camera_spot`'s is (a reading): a body turned to it faces as to spot 1. Any other spot's place is not known |
 | `scale` | who, scale, relative, ease | the body grows or shrinks |

@@ -246,3 +246,9 @@ def test_one_trainer_is_put_out_of_sight_by_its_number_and_shown_again():
         assert made.lacks(move, {}, {}) == ['step trainer_seen']
     finally:
         made.lg_particles.ON = on
+
+
+def test_a_turn_to_face_runs_by_the_ease_its_record_holds():
+    # Word 4, the number Brilliant Diamond's same command calls `move`.
+    move = lg.read(timeline(record(5, 16, 0, 0x09, words=(0, 1, 0, 0, 9))), 18)
+    assert move['steps'] == [{'at': 5, 'to': 16, 'do': 'turn_to', 'who': 0, 'toward': 1, 'ease': 9}]
