@@ -558,7 +558,14 @@ def looks_of(models, held, materials, animation=lambda name: None, table=lambda 
                 continue
             if m.get('switches', {}).get('DepthTest') is False:
                 look[m['name']]['through'] = True
-            track = ((moving or {}).get('materials', {}).get(m['name'], {})).get('Alpha_Multiply')
+            tracks = (moving or {}).get('materials', {}).get(m['name'], {})
+            if 'program' in look[m['name']]:
+                # Its own numbers that the animation moves, by their place among them.
+                moved = {str(at): [[round(f / moving['fps'], 3), round(v, 4)] for f, v in tracks[value]['keys']]
+                         for at, value in enumerate(m.get('values', {})) if value in tracks and not isinstance(tracks[value]['keys'][0][1], list)}
+                if moved:
+                    look[m['name']]['program'] = dict(look[m['name']]['program'], tracks=moved)
+            track = tracks.get('Alpha_Multiply')
             if track:
                 look[m['name']]['alpha'] = [[round(f / moving['fps'], 3), round(v, 4)] for f, v in track['keys']]
         if look:

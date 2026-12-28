@@ -7,7 +7,7 @@ import struct
 
 import pytest
 
-from moves import model_program as mp
+from moves import made, model_program as mp
 
 FRAGMENT = """!!NVfp5.0
 OPTION NV_bindless_texture;
@@ -178,3 +178,12 @@ def test_a_part_with_a_program_keeps_its_colours_and_is_not_baked(tmp_path):
         assert materials[name].get('alphaMode') == blend and 'baseColorTexture' not in materials[name].get('pbrMetallicRoughness', {}), name
         assert 'COLOR_0' in prims[name]['attributes'], name
     assert 'baseColorTexture' in materials['M_earth']['pbrMetallicRoughness'], 'one with no program is drawn as before'
+
+
+def test_a_moving_number_of_a_program_is_carried(monkeypatch):
+    """The model's animation moves a value the program reads: the look says it at that value's place among the numbers."""
+    material = {'name': 'm', 'shader': 'FxMulti01', 'values': {'BlendMode': 5, 'ColorUVScrollU': 0.0}, 'switches': {}, 'colors': {}, 'maps': []}
+    monkeypatch.setattr(made, 'look_of', lambda read, table, program: {'m': {'rim': [0, 0, 0], 'power': 1.0, 'program': {'shader': ''}}})
+    moving = {'fps': 30, 'materials': {'m': {'ColorUVScrollU': {'kind': 2, 'keys': [[0, 0.0], [30, 1.0]]}}}}
+    out = made.looks_of({'a.gfbmdl': 'a.glb'}, {'a': {'source': 'a'}}, lambda source: [material], lambda name: moving)
+    assert out['a.glb']['m']['program']['tracks'] == {'1': [[0.0, 0.0], [1.0, 1.0]]}
