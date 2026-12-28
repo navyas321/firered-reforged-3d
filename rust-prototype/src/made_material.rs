@@ -8,7 +8,7 @@ use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin}
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
 use bevy::shader::{Shader, ShaderRef};
-use firered_native_prototype::made_move::{Blend, LitBy};
+use firered_native_prototype::made_move::{Blend, LitBy, Program};
 
 const SHADER: Handle<Shader> = uuid_handle!("2f8a6d51-7c34-4b0e-9d18-5a63c2e91b47");
 
@@ -903,6 +903,27 @@ pub(super) fn setup(mut shaders: ResMut<Assets<Shader>>) {
     let _ = shaders.insert(GLOW_SHADER.id(), Shader::from_wgsl(GLOW_WGSL, "made_glow.wgsl"));
 }
 
+pub(super) fn program_plugin() -> MaterialPlugin<ProgramPart> {
+    MaterialPlugin::<ProgramPart>::default()
+}
+
+/// The material of a part drawn by `program`, its pictures loaded by `load` (the file and how it lies past its edge).
+pub(super) fn program_part(program: &Program, shaders: &mut Assets<Shader>, mut load: impl FnMut(&str, [u8; 2]) -> Handle<Image>) -> ProgramPart {
+    let mut pictures = program.pictures.iter().enumerate().map(|(at, file)| load(file, program.wraps.get(at).copied().unwrap_or([0, 0])));
+    ProgramPart {
+        shader: program_shader(shaders, &program.shader, &program.inputs),
+        blend: program.blend.clone(),
+        through: program.through,
+        held: Held::of(&program.numbers, &program.colours),
+        picture0: pictures.next(),
+        picture1: pictures.next(),
+        picture2: pictures.next(),
+        picture3: pictures.next(),
+        picture4: pictures.next(),
+        picture5: pictures.next(),
+    }
+}
+
 pub(super) fn glow_plugin() -> MaterialPlugin<Glow> {
     MaterialPlugin::<Glow>::default()
 }
@@ -1341,6 +1362,28 @@ mod program_tests {
         assert_eq!(program_blend("solid"), None);
         let held = Held::of(&[1., 2., 3., 4., 5.], &[[0.5; 4]]);
         assert_eq!((held.numbers[0], held.numbers[1], held.colours[0]), (Vec4::new(1., 2., 3., 4.), Vec4::new(5., 0., 0., 0.), Vec4::splat(0.5)));
+    }
+
+    #[test]
+    fn a_models_part_with_a_program_wears_it() {
+        let program = firered_native_prototype::made_move::Program {
+            shader: TEXT.replace("held_tint()", "numbers[0]"),
+            numbers: vec![0., 0., 0., 0., 7.],
+            pictures: vec!["a.png".into(), "b.png".into()],
+            wraps: vec![[1, 0]],
+            inputs: places(),
+            blend: "premultiplied".into(),
+            through: true,
+            ..Default::default()
+        };
+        let mut asked = Vec::new();
+        let part = super::program_part(&program, &mut Assets::default(), |file, wrap| {
+            asked.push((file.to_string(), wrap));
+            Handle::default()
+        });
+        assert_eq!(asked, [("a.png".to_string(), [1, 0]), ("b.png".to_string(), [0, 0])]);
+        assert_eq!((part.blend.as_str(), part.through, part.held.numbers[1].x), ("premultiplied", true, 7.));
+        assert!(part.picture1.is_some() && part.picture2.is_none());
     }
 
     /// The whole source parses and is valid WGSL, with the engine's vertex output stood in for and every input filled.
