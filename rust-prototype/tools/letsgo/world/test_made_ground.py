@@ -1535,3 +1535,16 @@ def test_a_made_beach_s_fence_sign_and_ledge_top_are_drawn_on_its_sand_and_rock(
     assert drawn(meadow) == {'rock', 'grass'}, 'a ledge between two grounds keeps its own'
     lawn = dict(zone, floor=['gggg', 'g gg', 'g gg', 'gggg'])
     assert drawn(lawn) == {'grass'}
+
+
+def test_a_rock_cell_no_walk_touches_is_drawn_as_rock_not_as_the_beach():
+    """Navel Rock: FireRed draws tall rock both sides of the way to the gate; the cells no walk touches were laid as sand level with a walk
+    and the player met a wall he could not see (BUG-5e1a7bd7)."""
+    zone = dict(zone='x', kind='route', width=5, height=4, cells=['.....', '###..', '###..', '###..'], walls=['     ', 'rrr  ', 'rrr  ', 'rrr  '],
+                floor=['sssss', '   ss', '   ss', '   ss'], floor_kinds={'s': 'sand'}, heights=[[81] * 5] + [[31] * 5 for _ in range(3)])
+    tops, faces = made_ground.rock_field(zone)
+    inner, edge = [(0, 2), (1, 2), (0, 3), (1, 3)], (2, 2)
+    assert [faces[c][1] for c in inner] == ['rock'] * 4, 'the cells no walk touches'
+    assert faces[edge][1] == 'sand', 'the one a walk touches goes on as its ground: the maker stands a rock on it'
+    lawn = dict(zone, floor=['ggggg'] + ['   gg'] * 3, floor_kinds={'g': 'grass'})
+    assert made_ground.rock_field(lawn)[1][0, 3][1] == 'grass', 'a lawn carried over rock is as before'
