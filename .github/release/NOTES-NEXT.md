@@ -37,11 +37,15 @@ Boulders on the Sevii Islands, the Safari Zone's rest houses and the Trainer Tow
 - FireRed's small round boulders are low round rocks. They stood as high as a person.
 - The switch under the truck by the S.S. Anne lies on its statue's plinth, not in the air beside it.
 - Water in a dim cave is as dim as the cave around it.
+- Eight cave ladders that lead up, on Navel Rock and in three other caves, are drawn going up.
+- Mt. Ember's summit has rock all round it, not open sky.
 
 **Rooms**
 
 - Trainer Tower: the round posts are pale and domed, as FireRed draws them.
 - Safari Zone: the counter in each rest house is a counter, not a plain block.
+- Celadon's Prize Room: one whole counter with a clean top, from wall to wall.
+- Saffron City: the town map in a house hangs above the television, not over it.
 
 **Battles**
 
