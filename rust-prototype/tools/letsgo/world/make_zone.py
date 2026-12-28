@@ -3734,8 +3734,12 @@ def boulder_blocks(zone):
     cells, walls = zone.get('cells', []), zone.get('walls')
     if zone.get('kind') == 'cave':      # a cave: FireRed's drawn boulders alone, one beside the wall too (BUG-5e1a7c05)
         walked = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '# ~'
-        return [({(x, z)}, x, z, 1) for x, z, _, _ in zone.get('boulders', ())
-                if cells[z][x] == '#' and any(walked(x + a, z + b) for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)))]
+        sides = ((1, 0), (-1, 0), (0, 1), (0, -1))
+        left = [(x, z) for x, z, _, _ in zone.get('boulders', ()) if cells[z][x] == '#']
+        found = [(x, z) for x, z in left if any(walked(x + a, z + b) for a, b in sides)]
+        for x, z in found:      # and one behind it, in a corner of the wall (grows as it goes; BUG-5e1a7c2b): nearest the floor first
+            found += [(x + a, z + b) for a, b in sides if (x + a, z + b) in left and (x + a, z + b) not in found]
+        return [({(x, z)}, x, z, 1) for x, z in found]
     if not walls or zone.get('kind') not in ('town', 'route'):
         return []
     shut = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#'}
@@ -3774,11 +3778,13 @@ def boulder_blocks(zone):
 def under_boulders(zone):
     """The zone's `floor` with a lone boulder's cells wearing the floor beside it: their own letter is FireRed's rock, laid as lawn."""
     cells, floor = zone.get('cells', []), [list(row) for row in zone.get('floor', [])]
+    laid = set()
     for group, _, _, _ in boulder_blocks(zone):
         beside = sorted(n for x, z in group for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if n not in group)
-        worn = [floor[z][x] for x, z in beside if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '# ~']
+        worn = [floor[z][x] for x, z in beside if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and (cells[z][x] not in '# ~' or (x, z) in laid)]
         for x, z in group if worn else ():
             floor[z][x] = max(sorted(set(worn)), key=worn.count)
+            laid.add((x, z))
     return [''.join(row) for row in floor]
 
 
@@ -3787,11 +3793,14 @@ def boulder_heights(zone):
     cells, heights = zone.get('cells', []), [list(row) for row in zone.get('heights', [])]
     if not heights:
         return heights
+    laid = set()
     for group, _, _, _ in boulder_blocks(zone):
-        high = max((zone['heights'][z + b][x + a] for x, z in group for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))
-                   if 0 <= z + b < len(cells) and 0 <= x + a < len(cells[z + b]) and cells[z + b][x + a] not in '# ~'), default=None)
+        high = max((heights[z + b][x + a] for x, z in group for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                    if 0 <= z + b < len(cells) and 0 <= x + a < len(cells[z + b]) and (cells[z + b][x + a] not in '# ~' or (x + a, z + b) in laid)),
+                   default=None)
         for x, z in group if high is not None else ():
             heights[z][x] = high
+            laid.add((x, z))
     return heights
 
 

@@ -55,6 +55,7 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - The Ruby's and the Sapphire's rooms have FireRed's pale ring round the stone, and the Sapphire Room's floor is pale ice.
 - On Six Island no tree of a wood stands half sunk at a step.
 - The doorways of Tanoby's brick temples are dark, and the mound's rock no longer shows through their fronts.
+- Rocks against a corner of the wall in Lost Cave are rocks, and its reward rooms have their yellow patch of sand.
 - In Lost Cave the ways out to the sides are holes in the wall's face, and the way south has its light on the floor.
 - In a Saffron City house the Pidgey no longer hides behind the sofa, and a house with a Pokémon of its own no longer has a second one of its kind beside it.
 - In the Resort Gorgeous house the two tall pieces are now yellow, and the joints along the foot of its wall stay inside the skirting.
