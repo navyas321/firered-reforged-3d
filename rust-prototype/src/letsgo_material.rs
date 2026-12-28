@@ -3290,6 +3290,30 @@ mod follower_dusk_tests {
 mod tests {
     /// BUG-5e1a7bdf: Seafoam's floor under grass and the cliff top it lies on wear the same two pictures; the top placed its blend picture by
     /// the world, the floor by its first coordinates, and a straight step in tone ran along the floor's edge.
+    /// TOXIC washes its foe magenta: the wash is laid as the material's own light (`move_screen::washed`), and the hue rebuild that keeps a
+    /// Pokemon's colour takes every hue from the pictures, so a pale foe stayed pale (BUG-ad706e76). The rebuild runs on the light without
+    /// the wash, and the wash is added after it. A twin of the sum, in linear light under white light.
+    #[test]
+    fn a_washed_pokemon_keeps_the_washs_colour() {
+        const LUMA: [f32; 3] = [0.2126, 0.7152, 0.0722];
+        let luma = |c: [f32; 3]| c.iter().zip(LUMA).map(|(a, b)| a * b).sum::<f32>();
+        let rebuilt = |c: [f32; 3], tint: [f32; 3]| tint.map(|v| v * luma(c) / luma(tint));
+        let (tint, wash) = ([0.9, 0.85, 0.8], [0.36_f32, 0.008, 0.17]);
+        // The wash is light of its own, added whole whichever way a side faces; the Pokemon's own share of the light (0.2) falls with it, so
+        // a shaded side takes the wash's hue no less than a lit one. 1: a side fully lit; 0.3: a side turned from the sun.
+        for side in [1.0_f32, 0.3] {
+            let own = tint.map(|v| v * 0.2 * side);
+            let lit: [f32; 3] = std::array::from_fn(|i| own[i] + wash[i]);
+            let washed: [f32; 3] = std::array::from_fn(|i| rebuilt(std::array::from_fn(|k| lit[k] - wash[k]), tint)[i] + wash[i]);
+            assert!(washed[0] / washed[1] > 2. && washed[2] / washed[1] > 1.5, "side {side}: {washed:?}");
+        }
+        // As it stood: the foe's own hue.
+        let lit: [f32; 3] = std::array::from_fn(|i| tint[i] * 0.2 + wash[i]);
+        assert!(rebuilt(lit, tint)[0] / rebuilt(lit, tint)[1] < 1.1);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("let laid = pbr_input.material.emissive.rgb * mix(1.0, view_bindings::view.exposure, pbr_input.material.emissive.a);\n            lit = classic_colour(lit - laid, in, pbr_input) + laid;"));
+    }
+
     #[test]
     fn a_level_cliff_top_that_lays_the_lawn_is_shaded_as_the_ground_beside_it() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
