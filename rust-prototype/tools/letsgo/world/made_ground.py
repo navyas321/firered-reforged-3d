@@ -636,9 +636,26 @@ def gate_body(x, z, size=1.0):
     return [x + 1.0 - 2.56 * size, x + 1.0 + 1.56 * size, z + 0.5 - 3.66 * size, z + 0.5 - 1.25 * size, size, x, z]
 
 
+def unlike_box(a, b):
+    """(x0, x1, z0, z1): the smallest box on the half cells round every face that one of the made grounds `a` and `b` (faces()) has and
+    the other has not, and half a cell more on every side; None where the two are the same (tall-corners-design-2, rule A)."""
+    def points(item):
+        if len(item) == 3 and all(isinstance(v, (int, float)) for v in item):
+            yield tuple(round(v, 3) for v in item)
+        else:
+            for part in item:
+                yield from points(part)
+    keyed = lambda ground: {(role, tuple(points(face))) for role, found in ground.items() for face in found}
+    unlike = [p for _, face in keyed(a) ^ keyed(b) for p in face]
+    if not unlike:
+        return None
+    ends = lambda axis: (math.floor(2 * min(p[axis] for p in unlike)) / 2 - 0.5, math.ceil(2 * max(p[axis] for p in unlike)) / 2 + 0.5)
+    return (*ends(0), *ends(2))
+
+
 def shut_face(zone, door):
     """`zone` with the way at `door` never opened: its cell shut rock as high as the cell beside it, no mouth and no way cut for it. FireRed
-    draws it as rock until a script lays the hole (make_zone.plug_of stands this face over the gate)."""
+    draws it as rock until a script lays the hole (make_zone.grounds_of draws this face's ground there)."""
     x, z = door
     walls = zone['walls']
     beside = x - 1 if x > 0 and walls[z][x - 1] == 'r' else x + 1

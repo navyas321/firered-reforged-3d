@@ -1,9 +1,12 @@
 """Where a cave gate stands: the floor under its feet, and a gate in a mound of its own (BUG-5e1a7bc5). All places made up."""
 import json
 
+from PIL import Image
+
 import made_ground
 import make_zone
 import sinnoh_dress
+import unseen
 from test_gate_maps import FACE, Gates, face
 
 DOOR = 5, FACE
@@ -109,21 +112,50 @@ def test_a_mound_joined_to_rock_behind_is_still_a_mound():
     assert made_ground.mound_of(one_side, DOOR) is None, 'a walk at one side only (Kindle Road)'
 
 
-def test_the_dress_keeps_a_plug_whole(tmp_path):
-    """A plug's top is a floor row: taken with the floors, the shut way showed its leaning sides and sky (Mt. Ember (41,41))."""
-    plain = dict(model='pieces/floor.glb', at=[1.5, 0, 1.5], turn=0, scale=[1, 1, 1], dress='floor')
-    top = dict(model='pieces/top.glb', at=[2.5, 0, 2.5], turn=0, scale=[1, 1, 1], dress='floor', gate=[[2, 2]])
-    side = dict(model='pieces/side.glb', at=[2.5, 0, 2.5], turn=0, scale=[1, 1, 1], dress='wall', gate=[[2, 2]])
-    when = dict(plain, model='pieces/when.glb', at=[3.5, 0, 3.5], shown_when=[{'flag': 1, 'set': True}])
-    listed = tmp_path / 'models' / 'ember.json'
-    listed.parent.mkdir()
-    listed.write_text(json.dumps(dict(pieces=[plain, top, side, when])), encoding='utf-8')
-    sinnoh_dress.undressed(str(tmp_path), 'ember', shell=True)
-    assert json.loads(listed.read_text(encoding='utf-8'))['pieces'] == [top, side, when]
+def test_the_dress_draws_a_state_s_floor_in_that_state(tmp_path):
+    """BUG-5e1a7bc1: the dress left a gate's states in the first dress whole, so the shut way's floor at Mt. Ember lay pale among Diamond's
+    brown one. A state's floor wears the set's floor on its own faces, in its state; its wall stays the first dress's; the always drawn floor
+    holds no face of a state."""
+    from test_sinnoh_dress import MESHES, piece
+    world = tmp_path
+    for folder in ('zones', 'layers', 'models', 'pieces', 'pictures'):
+        (world / folder).mkdir()
+
+    def made(name, x):      # a piece of one flat cell of the first dress's rock top
+        corners = [(x, 1.0, 1.0), (x + 1, 1.0, 1.0), (x + 1, 1.0, 2.0), (x, 1.0, 2.0)]
+        drawn = [(dict(name='first_rock', pictures={'_MainTex': 7}), corners, [(0, 1, 0)] * 4, [(0, 0)] * 4, [(0, 1, 2), (0, 2, 3)])]
+        work = tmp_path / ('work_' + name)
+        work.mkdir()
+        model, settings = sinnoh_dress.as_model(drawn, lambda p: Image.new('RGBA', (8, 8), (200, 190, 180, 255)), str(work))
+        data, _ = make_zone.zone_glb(model, settings, make_zone.Pictures(str(world), str(work)), 'piece', {'piece': (0, 0, 8, 4)})
+        make_zone.write(str(world / 'pieces' / (name + '.glb')), data)
+        return dict(model='pieces/%s.glb' % name, at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress='floor')
+    plain = made('plain', 1)
+    top = dict(made('top', 3), gate=[[3, 1]])
+    side = dict(made('side', 3), gate=[[3, 1]], dress='wall')
+    opened = dict(made('opened', 5), shown_when=[{'flag': 1, 'set': True}])
+    (world / 'models' / 'ember.json').write_text(json.dumps(dict(pieces=[plain, top, side], shown=[opened])), encoding='utf-8')
+    cells = ['########', '#......#', '#......#', '########']
+    zone = dict(zone='ember', kind='route', origin=[0, 0], width=8, height=4, cells=cells, walls=[''.join('r' if c == '#' else ' ' for c in row) for row in cells])
+    (world / 'zones' / 'ember.json').write_text(json.dumps(zone), encoding='utf-8')
+    (world / 'layers' / 'ember.json').write_text(json.dumps(dict(dress2=dict(set='ruin_room', grade='B'))), encoding='utf-8')
+    scene = lambda bundle: ([piece('P_D_004_Floor_01_1F_02', 1)], MESHES.__getitem__, lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255)))
+    said = []
+    assert sinnoh_dress.make(str(world), 'ember', scene, said.append), said
+    played = json.loads((world / 'models' / 'ember.json').read_text(encoding='utf-8'))
+
+    def drawn(row):
+        parts = unseen.parts(str(world / row['model']))
+        return {m for m, _ in parts}, {tuple(round(float(v), 3) for v in p) for _, t in parts for triangle in unseen.stood(t, row) for p in triangle}
+    for old, where, mark in ((top, 'pieces', 'gate'), (opened, 'shown', 'shown_when')):
+        [new] = [r for r in played[where] if r.get(mark) == old[mark] and r.get('dress') == 'floor']
+        worn, points = drawn(new)
+        assert points == drawn(old)[1] and all('Floor_01' in m for m in worn), (worn, mark)
+    assert all('first_rock' not in m for r in played['pieces'] + played['shown'] if r.get('dress') == 'floor' for m in drawn(r)[0])
+    assert side in played['pieces'] and plain not in played['pieces']
     listed = tmp_path / 'models' / 'shut.json'
-    listed.write_text(json.dumps(dict(pieces=[top, when])), encoding='utf-8')
-    assert sinnoh_dress.floored_by(str(tmp_path), 'shut') == set()
-    assert sinnoh_dress.first_floor(str(tmp_path), 'shut') == []
+    listed.write_text(json.dumps(dict(pieces=[top, opened])), encoding='utf-8')
+    assert sinnoh_dress.floored_by(str(tmp_path), 'shut') == set() and sinnoh_dress.first_floor(str(tmp_path), 'shut') == []
 
 
 def test_out_of_doors_the_dress_lays_no_floor_of_its_own(monkeypatch):
