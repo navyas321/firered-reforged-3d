@@ -722,9 +722,17 @@ fn falls(lets_go: bool, tint: [f32; 4]) -> bool {
     lets_go && tint[3] < 0.5 && most > 0. && most <= 0.1 + f32::EPSILON
 }
 
+/// Whether a move's model is ground the Pokemon are seen on, by its file's name (EARTHQUAKE's and FISSURE's floors, SEISMIC
+/// TOSS's earth): the files have no word for it, so the name is our reading.
+fn own_ground(file: &str) -> bool {
+    file.contains("floor") || file.contains("earth")
+}
+
 /// What a made move does to the screen and to its two Pokemon (the user 0, the target 1) at a frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Stage {
+    /// The move hides the arena and shows ground of its own (`own_ground`): the arena is taken away, and no black veil is laid.
+    pub own_stage: bool,
     /// A colour over the view: behind the Pokemon, or over everything.
     pub tint: [f32; 4],
     pub on_backdrop: bool,
@@ -1648,8 +1656,10 @@ impl Made {
             let side = Anchor { pos: [0.; 3], yaw: anchor(who, 0).yaw }.place([SHAKE_M / UNIT * side_of(s, frame), 0., 0.]);
             out.offset[who] = std::array::from_fn(|i| out.offset[who][i] + side[i]);
         }
-        // The arena hidden: black behind the Pokemon, under the move's own screen colour.
-        if !arena {
+        out.own_stage = !arena && self.steps.iter().any(|s| s.what == "model" && s.at <= frame && frame < s.to && own_ground(&s.file));
+        // The arena hidden: black behind the Pokemon, under the move's own screen colour. A move's own ground stands past them, so
+        // the arena itself goes there (`battle_stage::move_stage`): the veil would black that ground out too.
+        if !arena && !out.own_stage {
             let share = if back_on { back[3] } else { 0. };
             (back, back_on) = ([back[0] * share, back[1] * share, back[2] * share, 1.], true);
         }
@@ -5249,5 +5259,20 @@ mod by_size_tests {
     fn a_followed_particle_stands_at_its_pokemons_point() {
         let at = made(r#"{"at":0,"to":60,"do":"particle_follow","handle":1,"on":1,"whom":1,"node":5,"offset":[0,0,0]}"#).sprites(10., anchor).remove(0).pos;
         assert!((at[1] - 1.).abs() < 1e-4 && (at[2] - 6.).abs() < 1e-4, "{at:?}");
+    }
+
+    /// EARTHQUAKE brings the ground it plays on: the black that stands for a hidden arena would cover that ground past the target.
+    #[test]
+    fn a_move_with_ground_of_its_own_lays_no_black_over_it() {
+        let made = |file: &str| {
+            let json = r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":40,"steps":[{"at":10,"to":30,"do":"background","visible":0},
+                {"at":30,"to":30,"do":"background","visible":1},{"at":10,"to":30,"do":"model","handle":1,"file":"FILE"}]},"files":{}}"#;
+            Made::parse(&json.replace("FILE", file)).expect("the made-up move reads")
+        };
+        let own = made("ew089_floor.gfbmdl").stage(20., anchor);
+        assert!(own.own_stage && own.tint[3] == 0., "{own:?}");
+        let boxed = made("ew606_box01.gfbmdl").stage(20., anchor);
+        assert!(!boxed.own_stage && boxed.tint == [0., 0., 0., 1.], "a move with no ground keeps the black: {boxed:?}");
+        assert!(!made("ew089_floor.gfbmdl").stage(35., anchor).own_stage, "the arena is back");
     }
 }
