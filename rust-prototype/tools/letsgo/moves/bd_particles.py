@@ -282,6 +282,12 @@ def ice(e, floats, unread):
     unread.discard('combiner ice01')
 
 
+def iced(e, both):
+    """The ice combiner mixes with the second colour and adds its second picture by that colour's alpha, whatever the word for the
+    colour picture says: with them taken away the player mixed with black and added the picture whole (HAIL's striped flakes)."""
+    e.update(both)
+
+
 def picture_second(tables, lit=None):
     """Whether the second table is a picture of its own that no rule reads, so the emitter is held: no 256 wide ramp, and not the
     small 4 x 4 one (`light_third`, a reading: its middle row is what the light adds). With the key `lit` given: it is only ever
@@ -684,6 +690,7 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
             unread.add('keyword stripeenabled_on')
     colours(e, t, stripe)
     second = {k: e[k] for k in ('colour_2', 'colour_2_low') if k in e}       # as the file holds it: a dissolve keeps it
+    both = {k: e[k] for k in ('colour_2', 'colour_2_low', 'alpha_2', 'alpha_2_low') if k in e}      # the ice combiner uses them
     words(e, material or {}, unread)
     primitive(e, material or {}, unread)
     # A combiner is not drawn: its stand-in is the first picture whole times the first colour. A dissolve with keys also wears away.
@@ -705,6 +712,8 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     light_bd(e, material or {}, unread, second)
     sphere(e, material or {}, unread)
     ice(e, material or {}, unread)
+    if 'ice' in e:
+        iced(e, both)
     if start.get('rotation3D') and e.get('draw') == 'mesh':      # Unity's own three, in its order (z, x, y): the player mirrors them
         three = [list(map(_n, _ends(start[k]))) if k in start else [0.0, 0.0] for k in ('startRotationX', 'startRotationY', 'startRotation')]
         if any(axis[0] for axis in three):      # (about z alone too: without it the mesh is turned about the upright)

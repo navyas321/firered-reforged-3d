@@ -179,3 +179,13 @@ def test_the_ways_the_maker_lays_a_part_are_the_ones_the_player_s_made_up_diamon
     """The maker's half of made_play.rs `a_made_up_diamond_move_is_made_and_played_to_its_end`."""
     from moves import bd_particles
     assert {way for way, _ in bd_particles.BLENDS.values()} == {'add', 'over', 'subtract', 'multiply', 'screen', 'squared', 'reverse'}
+
+
+def test_an_iced_mesh_keeps_the_second_colour_the_colour_word_takes_from_others():
+    from moves import bd_particles
+    both = {'colour_2': [[0.0, 0.39, 0.68, 1.0]], 'alpha_2': [[0.0, 0.0], [0.26, 0.68]]}
+    e = {'combine': 'picture', 'ice': [1.0, 0.0, 2.0, 1.0], **both}
+    bd_particles.words(e, {'_ColorTextureExpression': 0.0}, set())
+    assert 'colour_2' not in e and 'alpha_2' not in e, 'the word takes them'
+    bd_particles.iced(e, both)
+    assert e['colour_2'] == both['colour_2'] and e['alpha_2'] == both['alpha_2']

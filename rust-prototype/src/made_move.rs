@@ -2336,12 +2336,14 @@ impl Made {
             let own: [f32; 3] = std::array::from_fn(|i| colour(&e.colour, &e.colour_low, i + 1) * bright * tinted_by[i]);
             let mut rgba = [own[0] * over[0], own[1] * over[1], own[2] * over[2], if e.solid { 1. } else { alpha(&e.alpha, &e.alpha_low) * alpha(&e.tint_alpha, &e.tint_alpha_low) * gain() } * over[3]];
             // A wearing picture: the particle's own alpha says how much is worn; every fade multiplies what is left.
-            let erode = (e.alpha_erode > 0 && !e.solid).then(|| {
+            // (an iced mesh wears nothing: the pair carries its second colour's own alpha beside a 0)
+            let iced = e.ice.len() == 4;
+            let erode = if iced { Some([0., alpha(&e.alpha_2, &e.alpha_2_low)]) } else { (e.alpha_erode > 0 && !e.solid).then(|| {
                 let worn = alpha(&e.alpha, &e.alpha_low);
                 let fade = alpha(&e.alpha_2, &e.alpha_2_low) * alpha(&e.tint_alpha, &e.tint_alpha_low) * over[3];
                 rgba[3] = worn;
                 [f32::from(e.alpha_erode), fade]
-            });
+            }) };
             let cell = e.picture.as_ref().map_or(0, |p| {
                 let cells = (p.across * p.down).max(1);
                 // A quarter-turned sheet's cells count from the far end (a reading).
@@ -2370,6 +2372,8 @@ impl Made {
             let (combine, used) = match e.combine.as_str() {
                 // A lit mesh: its light tables mix its two colours, whatever its picture's word says.
                 _ if e.light.is_some() && e.mesh.is_some() => (Combine::Mix, true),
+                // The ice combiner mixes its two colours whatever the word says.
+                _ if iced => (Combine::Mix, true),
                 "add" => (Combine::Add, true),
                 "mix" => (Combine::Mix, true),
                 "colour" | "picture" => (Combine::Product, false),
@@ -2379,7 +2383,7 @@ impl Made {
             };
             let second = (used && !e.colour_2.is_empty())
                 .then(|| std::array::from_fn(|i| colour(&e.colour_2, &e.colour_2_low, i + 1) * bright * tinted_by[i] * over[i]))
-                .filter(|c: &[f32; 3]| if combine == Combine::Add { c.iter().any(|a| *a > 0.02) } else { c.iter().zip(&rgba).any(|(a, b)| (a - b).abs() > 0.02) });
+                .filter(|c: &[f32; 3]| iced || if combine == Combine::Add { c.iter().any(|a| *a > 0.02) } else { c.iter().zip(&rgba).any(|(a, b)| (a - b).abs() > 0.02) });
             // Nothing to add, or nothing that differs, leaves the first colour times the picture, or the mix of one colour.
             let combine = if combine == Combine::Add && second.is_none() { Combine::Product } else { combine };
         let (all, set) = (self.particle_tint(frame), self.set_colour(s.handle, frame));
@@ -5249,5 +5253,13 @@ mod by_size_tests {
     fn a_followed_particle_stands_at_its_pokemons_point() {
         let at = made(r#"{"at":0,"to":60,"do":"particle_follow","handle":1,"on":1,"whom":1,"node":5,"offset":[0,0,0]}"#).sprites(10., anchor).remove(0).pos;
         assert!((at[1] - 1.).abs() < 1e-4 && (at[2] - 6.).abs() < 1e-4, "{at:?}");
+    }
+
+    /// HAIL's pieces: pale ice, the white line picture added by the second colour's own alpha, never whole over black.
+    #[test]
+    fn an_iced_mesh_keeps_its_second_colour_and_that_colours_alpha() {
+        let s = brilliant(r#"{"count":1,"life":20,"size":[1,1,1],"combine":"picture","ice":[1,0,2,1],"colour":[[0,0.9,1,1]],"colour_2":[[0,0.4,0.7,1]],"alpha_2":[[0,0.5]]}"#).sprites(0., anchor)[0].clone();
+        assert_eq!(s.second, Some([0.4, 0.7, 1.]));
+        assert_eq!(s.erode, Some([0., 0.5]));
     }
 }
