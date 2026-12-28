@@ -4364,6 +4364,25 @@ mod tests {
         assert_eq!((at(48.).clip, at(48.).secs), (0, Some(0.1)));
     }
 
+    /// GUILLOTINE: the claws are unseen until the frame that shows them and names their state, and that state starts there.
+    #[test]
+    fn a_model_unseen_until_its_state_is_asked_is_not_drawn_sooner() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":220,"steps":[
+                {"at":55,"to":205,"do":"model","handle":4,"file":"made/x.gfbmdl"},
+                {"at":55,"to":55,"do":"model_visible","handle":4,"visible":0},
+                {"at":91,"to":91,"do":"model_visible","handle":4,"visible":1},
+                {"at":91,"to":91,"do":"model_clip","handle":4,"file":"x.gfbanmcfg"},
+                {"at":91,"to":91,"do":"model_state","handle":4,"state":"x_open"}]},
+              "files":{},"models":{"made/x.gfbmdl":"models/x.glb"},"animated":["models/x.glb"],
+              "states":{"made/x.gfbmdl":["x_close","x_open"]}}"#,
+        )
+        .expect("the made-up move reads");
+        assert!(m.models(60., anchor).is_empty());
+        let shown = m.models(97., anchor).remove(0);
+        assert_eq!((shown.clip, shown.secs), (1, Some(0.1)));
+    }
+
     /// The move's tint multiplies every particle from its frame, glides over the step's frames and ends at a reset.
     #[test]
     fn the_moves_tint_multiplies_its_particles() {
