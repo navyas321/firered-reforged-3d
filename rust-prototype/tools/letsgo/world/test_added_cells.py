@@ -276,3 +276,16 @@ def test_a_fir_at_the_edge_of_a_lawn_over_a_cliff_lies_at_the_lawn_and_is_no_pit
     added_cells._lawn_pits(rows, walls, heights)
     assert [heights[1, 1], heights[1, 2]] == [81, 81]
     assert [heights[x, 3] for x in range(3)] == [31] * 3      # the cliff's rock is left to the rock's own rules
+
+
+def test_a_cave_s_pale_ground_is_a_paler_floor_and_the_dotted_hole_s_is_icy():
+    """BUG-5e1a7c22: FireRed lays a broad pale ring round the gem's stone, and the Sapphire Room's whole floor is pale blue."""
+    def kinds(name, tileset, metatiles, kind='cave'):
+        made = place(['.....'], {}, metatiles, tilesets=('primary/general', tileset))
+        got = added_cells.table(dict(made, id=name), zone(['.....'], kind))
+        return [kind_of(got, x, 0) for x in range(5)]
+    plain = {(x, 0): 0x281 for x in range(5)}
+    assert kinds('mt_ember_ruby_path_b5f', 'secondary/mt_ember', {**plain, (1, 0): 0x2F4, (3, 0): 0x300}) == ['cave', 'sand', 'cave', 'sand', 'cave']
+    assert kinds('dotted_hole_sapphire_room', 'secondary/navel_rock', {**plain, (1, 0): 0x346, (3, 0): 0x2F4}) == ['ice', 'sand', 'ice', 'sand', 'ice']
+    assert kinds('navel_rock_fork', 'secondary/navel_rock', plain) == ['cave'] * 5      # Navel Rock's own halls stay as they are
+    assert kinds('mt_ember_exterior', 'secondary/mt_ember', {**plain, (1, 0): 0x2F4}, 'route') == ['grass'] * 5
