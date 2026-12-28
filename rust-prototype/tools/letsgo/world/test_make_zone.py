@@ -7001,7 +7001,7 @@ def test_a_braille_slab_stands_at_the_foot_of_its_wall_and_the_wall_stays():
             return 'pieces/%s.glb' % kind, set(), 1.0, False
     zone = dict(zone='dotted_hole_sapphire_room', kind='cave', cells=['###', '...'], heights=[[0] * 3, [50] * 3], wall_slabs=[[1, 0, 1]])
     rows, files, taken = make_zone.mounds(zone, 'cave_seafoam', Pieces(), lambda line: None)
-    assert [(r['model'], r['at']) for r in rows] == [('pieces/wall_braille.glb', [1.5, 0.5, 1.0])] and taken == set()
+    assert [(r['model'], r['at']) for r in rows] == [('pieces/wall_braille_sapphire.glb', [1.5, 0.5, 1.0])] and taken == set()
     boxes = made_gates.parts('wall_braille', 1)
     x0, x1, y0, y1, z0, z1 = boxes[0][1]
     assert x1 - x0 >= 0.6 and y1 - y0 >= 0.4 and y0 >= 0.2 and 0 <= z0 < z1 <= 0.1, 'a plate on the face, off the floor: %s' % (boxes[0],)
@@ -7030,6 +7030,23 @@ def test_a_three_cell_braille_plate_is_one_piece_with_yellow_dots_and_floor_unde
     assert r > 180 and g > 140 and b < 130, 'FireRed\'s yellow'
 
 
+def test_a_braille_plate_is_drawn_as_fire_red_s_tile_his_dots_in_their_places_on_a_pale_plate():
+    """BUG-5e1a7c2a: metatiles 350 to 353: one uneven run of yellow dots in rows 8 to 11, a pale plate, no grid and no grey slab."""
+    spots = dict(long=[(7, 8), (12, 8), (41, 8), (6, 9), (11, 9), (40, 9), (15, 10), (31, 10), (6, 11), (40, 11)],
+                 single=[(7, 8), (9, 8), (6, 9), (8, 9), (7, 10), (9, 10), (6, 11), (8, 11)])
+    for kind, length, count, at in (('braille_slab', 3, 56, spots['long']), ('braille_slab', 1, 8, spots['single']),
+                                    ('wall_braille', 1, 8, spots['single']), ('wall_braille_sapphire', 1, 7, [(7, 8), (9, 10)])):
+        boxes = made_gates.parts(kind, length)
+        dots = [b for name, b in boxes if name == 'braille_dot']
+        assert len(dots) == count, (kind, length, len(dots))
+        lying = kind == 'braille_slab'
+        where = {(round((b[0] + length / 2) * 16), round((b[4] + 0.5) * 16) if lying else round((1.05 - b[3]) / 0.05)) for b in dots}
+        assert set(at) <= where and {row for _, row in where} == {8, 9, 10, 11}, (kind, sorted(where))
+    for name, his in (('braille_plate', (205, 205, 180)), ('braille_dot', (255, 230, 65)), ('braille_lip', (230, 230, 205))):
+        assert all(abs(a - b) <= 8 for a, b in zip(made_gates.OWN[name][:3], his)), name
+    assert boxes[0][0] == 'braille_plate' and not [n for n, _ in boxes if n.startswith('socket')]
+
+
 def test_the_lobby_s_flap_wears_the_counter_s_own_front(monkeypatch):
     """BUG-5e1a7b85: it stood flat white-blue in the grey counter."""
     asked = {}
@@ -7049,3 +7066,23 @@ def test_the_rocket_warehouse_s_crate_stacks_stand_let_s_go_s_crate_on_each_cell
     """FireRed draws them with two tiles of its Silph Co. rooms (0x99 of the building set, 0x395): no rule read them and the wall stood bare."""
     rows = made_tiled.of_tiles([[0x395, 0x281, 0x99]], 'silph_co')['rows']
     assert [(r['from'], r['part'], r['cells']) for r in rows] == [('t005r0101', 'box01_1', [0, 0, 1, 1]), ('t005r0101', 'box01_1', [2, 0, 1, 1])]
+
+
+def test_a_walked_cell_under_a_drawn_lawn_is_stood_on_the_lawn(tmp_path, monkeypatch):
+    """BUG-5e1a7c3a: Route 23 draws a lawn half a cell over walked cells whose floor is read at 0, so RED walked with no legs (18,33). A
+    walked cell's own ground is the top surface over the whole of it; its rounded lip counts, a next cell's lip and a roof do not."""
+    import numpy as np
+    def flat(x0, x1, y, y1=None):
+        y1 = y if y1 is None else y1
+        a, b, c, d = (x0, y, 0), (x1, y1, 0), (x1, y1, 1), (x0, y, 1)
+        return [[a, b, c], [a, c, d]]
+    drawn = [('grass01', flat(0, 6, 0.0)), ('grass01', flat(1, 2, 0.5)), ('grass01', flat(2, 2.4, 0.5)), ('cliff', flat(3, 4, 2.5)),
+             ('grass01', flat(4, 5, 0.46, 0.5)), ('tree', flat(5, 6, 0.5))]
+    monkeypatch.setattr(make_zone, 'drawn_around', lambda *a: [(m, np.array(t, float)) for m, t in drawn])
+    (tmp_path / 'zones').mkdir()
+    zone = {'cells': ['.....#'], 'heights': [[0, 0, 0, 0, 0, 0]]}
+    said = []
+    out = make_zone.stood_on_lawn(str(tmp_path), 'town', zone, said.append)
+    assert out['heights'] == [[0, 50, 0, 0, 48, 0]] and zone['heights'] == [[0, 0, 0, 0, 0, 0]]
+    assert json.loads((tmp_path / 'zones' / 'town.json').read_text())['heights'] == out['heights']
+    assert any('2 walked cells' in line for line in said), said
