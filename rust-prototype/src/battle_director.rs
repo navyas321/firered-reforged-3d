@@ -6838,20 +6838,24 @@ RATTATA") } else { name.to_string() };
     /// release, with no look of that side, shows it where the engine said). A hit on a Pokemon that is away shows no hit animation.
     #[test]
     fn a_pokemon_away_between_its_turns_is_drawn_in_no_view_of_the_foe_s_move() {
-        // BUG-5e1a7bf5: SANDSLASH stood on the field through METAPOD's HARDEN while it was under the ground.
-        let mut p = Player::default();
-        p.begin(vec![Beat::Choose]);
-        p.step(0.01, false, false);
-        p.chosen(vec![Beat::Away { side: 0, away: true }, Beat::Choose]);
-        for _ in 0..30 {
-            p.step(1. / 60., false, false);
+        // BUG-5e1a7bf5: SANDSLASH stood on the field through METAPOD's HARDEN while it was under the ground. FLY, DIG, DIVE and BOUNCE say one
+        // away state (battle.rs sync_away), on either side.
+        for side in [0, 1] {
+            let mut p = Player::default();
+            p.begin(vec![Beat::Choose]);
+            p.step(0.01, false, false);
+            p.chosen(vec![Beat::Away { side, away: true }, Beat::Choose]);
+            for _ in 0..30 {
+                p.step(1. / 60., false, false);
+            }
+            let foe = 1 - side;
+            assert!(p.held_gone[side] && p.away_unseen(side) && !p.away_unseen(foe));
+            let look = |by| Look { serial: 1, side: by, target: 1 - by, move_id: "m".into(), at_self: false, charging: false, turn: 0, t: 0., length: 1., row_length: 1., hit_secs: 0., delay: 0. };
+            p.look = Some(look(foe));
+            assert!(p.away_unseen(side), "the foe's move shows nothing of the one away");
+            p.look = Some(look(side));
+            assert!(!p.away_unseen(side), "its own release shows it coming back");
         }
-        assert!(p.held_gone[0] && p.away_unseen(0) && !p.away_unseen(1));
-        let look = |side| Look { serial: 1, side, target: 1 - side, move_id: "m".into(), at_self: false, charging: false, turn: 0, t: 0., length: 1., row_length: 1., hit_secs: 0., delay: 0. };
-        p.look = Some(look(1));
-        assert!(p.away_unseen(0), "the foe's move shows nothing of the one away");
-        p.look = Some(look(0));
-        assert!(!p.away_unseen(0), "its own release shows it coming back");
     }
 
     #[test]
