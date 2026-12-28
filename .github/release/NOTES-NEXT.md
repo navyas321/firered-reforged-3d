@@ -47,6 +47,7 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - In the Trainer Tower lobby the white partition stands on its arm of the counter, where a post stood on the floor.
 - The flap in the Trainer Tower lobby's counter is whole, with nothing poking through it.
 - Dirt paths have a clean, narrow leafy edge: no more thin stripes beside them.
+- Dirt paths that touch are one piece again, with no strips of lawn between their cells (the Memorial Pillar's ring, the Green Path).
 - In Vermilion City the person in the house who could not be reached can be walked up to, and the TV in the Cerulean City house answers again.
 - The Ruby and the Sapphire lie on their flat square stones, not on rocks.
 - With Brilliant Diamond's files, a waterfall's mist fades out at the edge of its water instead of lying over rock and floor.
@@ -58,6 +59,7 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - In Lost Cave the ways out to the sides are holes in the wall's face, and the way south has its light on the floor.
 - In a Saffron City house the Pidgey no longer hides behind the sofa, and a house with a Pokémon of its own no longer has a second one of its kind beside it.
 - In the Resort Gorgeous house the two tall pieces are now yellow, and the joints along the foot of its wall stay inside the skirting.
+- Trees stand whole: a fir's lower boughs reach its neighbour's, and a wood's edge has ferns and grass at its feet.
 - In Dotted Hole the wall behind a hole in the floor no longer stands open in a wedge.
 - At the head of a flight of steps on the Sevii Islands and in the Safari Zone there is no longer a dark square between two thin boards.
 - At the foot of Navel Rock no near-black sheets lie on the floor of the cave any more.

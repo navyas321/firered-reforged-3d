@@ -1894,6 +1894,29 @@ def test_a_path_s_corner_is_rounded_not_cut_across_the_cell():
 
 
 
+def test_path_cells_that_touch_are_one_piece_with_no_rim_between_them():
+    """BUG-5e1a7c21, Memorial Pillar: two corners of a shared edge each touch lawn, and the edge was taken for outline: a ring one cell wide
+    stood as separate squares, a strip of lawn between every two."""
+    floor = ['ggggg', 'gpppg', 'gp gg'.replace(' ', 'g'), 'gpppg', 'ggggg']
+    floor[2] = 'gpgpg'
+    zone = dict(zone='z', kind='route', cells=['.....', '.....', '..#..', '.....', '.....'], floor=floor, floor_kinds={'g': 'grass', 'p': 'path'},
+                heights=[[0] * 5 for _ in range(5)])
+    soil = round(1.0 - made_land.MASK_SOIL, 4)
+    every = [v for soiled, corners in rim_model(zone) if soiled for v in corners]
+    shared = [(2.0, 1.5), (3.0, 1.5), (1.5, 2.0), (3.5, 2.0), (1.5, 3.0), (3.5, 3.0), (2.0, 3.5), (3.0, 3.5)]      # the ring's eight joints' middles
+    for x, z in shared:
+        rows = [v[2] for v in every if math.dist((v[0], v[1]), (x, z)) <= 0.13]
+        assert rows and set(rows) == {soil}, ((x, z), sorted(set(rows)))
+
+
+def test_the_memorial_pillar_s_ring_of_path_goes_on_through_the_pillar_s_corners():
+    import added_cells
+    """FireRed draws its sand on the pillar base's two walked corner tiles too (BUG-5e1a7c21)."""
+    for metatile, kind in ((0x2C2, 'path'), (0x2CA, 'path'), (0x2C3, 'grass')):
+        place = dict(behaviors=[0], cells=[metatile], tilesets=['primary/general', 'secondary/sevii_islands_45'])
+        assert added_cells._ground(place, dict(width=1, kind='route'), 0, 0) == kind, hex(metatile)
+
+
 def test_a_crest_that_faces_north_wears_the_cliff_s_lit_rock_not_its_shaded_brow():
     """SAFARI ZONE EAST (36,16): the lip turned to the sky took the crest rows' shade and read as a dark ruled line (BUG-5e1a7c25)."""
     profile = a_profile()
