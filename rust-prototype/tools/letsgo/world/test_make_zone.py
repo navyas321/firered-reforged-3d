@@ -6406,3 +6406,43 @@ def test_no_tree_stands_between_the_camera_and_who_walks_a_way_between_trees():
     walls = gap_map()['walls'][:8] + ['          '] * 3
     low = make_zone.way_open(gap_map(cells=cells, walls=walls))
     assert not [r for r in _firs(low) if 4 <= r['at'][0] <= 6 and 7 <= r['at'][2] < 8], _firs(low)
+
+
+def test_a_thing_against_a_made_room_s_wall_stands_before_its_face(tmp_path):
+    """BUG-5e1a7bf2: a made room's wall is drawn with its face at the south edge of its shut cell, and the 32 bookshelves of eight rooms stood
+    at that cell's middle, inside the wall, unseen; a picture hung on the face itself flickered. A thing stands with its back at the face, its
+    depth its own model's; a hung one a hair before it."""
+    class Pieces:
+        low, size = {}, {'pieces/shelf.glb': (1.0, 0.5), 'pieces/card.glb': (1.0, 0.02)}
+
+        def part(self, zone, word, one=False, run=False):
+            return ('pieces/card.glb', set(), 1.0, True) if 'screen' in word else ('pieces/shelf.glb', set(), 1.0, False)
+
+        def by_rule(self, kind, length=1):
+            return None
+    zone = dict(zone='z', kind='room', cells=['####', '####', '....'])
+    acts = [('act', dict(cell=[1, 1], behavior=0x81)), ('act', dict(cell=[2, 1], behavior=0x8D))]
+    made, _ = make_zone.make_things(acts, zone, None, None, None, Pieces(), str(tmp_path), lambda line: None)
+    at = {r['model']: r['at'][2] for r in made}
+    assert at['pieces/shelf.glb'] == 2.25 and at['pieces/card.glb'] == 2.02, at
+    let_s_go_s, _ = make_zone.make_things(acts[:1], dict(zone, source=dict(pack='made/up')), None, None, None, Pieces(), str(tmp_path), lambda line: None)
+    assert let_s_go_s[0]['at'][2] == 1.5, let_s_go_s      # a room of Let's Go's has its own walls
+
+
+def test_a_desk_a_row_stands_is_not_given_up_to_the_computer_on_it():
+    """BUG-5e1a7bf3: FireRed's computer in a room was left to the room's row (its desk and computer) by the maker of things, and the row was
+    left to the computer by the maker of rows: neither stood, and the secret house's two desks were bare floor."""
+    zone = dict(zone='safari_secret_house', kind='room', cells=['#' * 13] * 2 + ['.' * 13] * 9)
+    held = make_zone.held_by_layers(zone, [('act', dict(cell=[3, 5], behavior=0x97)), ('act', dict(cell=[1, 1], behavior=0x81)), ('pc', [6, 3]),
+                                           ('healer', [8, 7])])
+    assert held == {(1, 1), (6, 3), (8, 7), (9, 7)}, held
+
+
+def test_a_telephone_a_small_thing_or_a_folded_picture_takes_no_row_s_cell():
+    """R15: a row of dress.json stands aside for an act on its cell, but for the telephone on a desk, the cutting board on a fridge and the
+    cells of a picture run that make no piece of their own the act stands no furniture: the desk, the fridge and two pictures were dropped."""
+    zone = dict(zone='z', kind='room', cells=['#' * 10] * 2 + ['.' * 10] * 3)
+    acts = [('act', dict(cell=[x, 1], behavior=0x94)) for x in (5, 6, 7)]
+    acts += [('act', dict(cell=[1, 3], behavior=0x96)), ('act', dict(cell=[2, 3], behavior=0x90)), ('act', dict(cell=[3, 3], behavior=0x81))]
+    held = make_zone.held_by_layers(zone, acts)
+    assert held == {(5, 1), (3, 3)}, held

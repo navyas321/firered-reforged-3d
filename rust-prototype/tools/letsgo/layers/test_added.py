@@ -451,3 +451,12 @@ def test_a_hot_spring_s_shut_cells_are_a_pool_and_not_rock():
     z = make.zone(dict(PLACE, behaviors=behaviors), {"floor": "f", "light": "l"})
     assert z["pools"] == [[x, y]] and z["cells"][y][x] == "#", "shut to the walker as before"
     assert "pools" not in make.zone(PLACE, {"floor": "f", "light": "l"})
+
+
+def test_the_safari_s_secret_house_gets_no_healing_machine():
+    """BUG-5e1a7bf3: tile 0x2C5 is the west cell of the Trainer Tower's healing machine; in the Safari Zone's buildings it is a corner of a
+    desk, and the secret house stood a Center's machine and its great screen there."""
+    tiles = [[0, 0x2C5]]
+    place = lambda second: {"tilesets": ["primary/building", "secondary/" + second], "npcs": []}
+    assert make.healer_cell(tiles, place("safari_zone_building"), [], {}, set()) is None
+    assert make.healer_cell(tiles, place("trainer_tower"), [], {}, set()) == [1, 0]
