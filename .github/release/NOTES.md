@@ -1,4 +1,4 @@
-## FireRed Reforged 3D 2.2.6 for Windows
+## FireRed Reforged 3D 2.2.7 for Windows
 
 Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own rules and story, Let's Go's look, battles right where you stand. 2.0.0 rebuilds Kanto on Let's Go's own towns, routes, caves and rooms. The whole story is in it, from Pallet Town to the Hall of Fame, then the Sevii Islands and MEWTWO.
 
@@ -28,7 +28,7 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in 2.2.6: the Sevii Islands' cliffs stand up
+### What's new in 2.2.7: the Sevii Islands' cliffs stand up
 
 Rock you cannot walk on now looks like rock on the Sevii Islands, and Silph Co.'s seventh floor is put in order.
 
@@ -43,3 +43,9 @@ Rock you cannot walk on now looks like rock on the Sevii Islands, and Silph Co.'
 - On the Sevii Islands no strip of lawn lies at the foot of stairs and walls on sand any more.
 - By the stairs that lead up to MOLTRES no sky shows through Mt. Ember's rock any more.
 - A Pokémon that has dug itself in or flown up stays out of sight until it strikes.
+- Earth paths meet the grass with a ragged rim of leaves and round corners, not as flat brown rectangles.
+- With Brilliant Diamond's files, the foam at a waterfall is the size of the fall and no longer lies over you.
+- A wild Pokémon that faints stays down.
+- Bookcases on the islands, in the Safari rest houses and in LORELEI's house are wooden and full of books.
+- Boulders on Mt. Ember, in the Dotted Hole, the Lost Cave and the Altering Cave are loose rocks, not pieces of wall.
+- RED's legs are seen in Four Island's pond.
