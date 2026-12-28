@@ -2263,7 +2263,7 @@ impl Made {
                 };
                 let turn = if takes("rotation") {
                     let spin = parent.spin + (pr(11) - 0.5) * parent.spin_random;
-                    parent.turn_random * pr(9) + parent.rotation * (1. - parent.rotation_random * pr(12)) + spin * travel(parent.spin_drag, when - born).0
+                    parent.turn_random * (pr(9) - 0.5) + parent.rotation * (1. - parent.rotation_random * pr(12)) + spin * travel(parent.spin_drag, when - born).0
                 } else {
                     0.
                 };
@@ -2363,7 +2363,7 @@ impl Made {
                 })
             });
             let spin = e.spin + (r(11) - 0.5) * e.spin_random;
-            let turn = e.turn_random * r(9) + e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0 + turned;
+            let turn = e.turn_random * (r(9) - 0.5) + e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0 + turned;
             // A card stretched along its flight stands by that flight: only a half turn at birth turns it, end for end.
             let turn = if e.draw != "stretched" { turn } else if e.rotation.cos() < -0.999 { std::f32::consts::PI } else { 0. };
             // The material's word says whether the second colour is used; without it, a mask picture's or a mixing material's.

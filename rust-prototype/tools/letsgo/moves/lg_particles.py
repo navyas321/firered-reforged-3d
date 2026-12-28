@@ -101,10 +101,10 @@ def _motion(block):
         e['drag'] = _f(block, 0xc0)
     spin, more = _f(block, 0x728), _f(block, 0x738)
     if spin or more:
-        e['spin'], e['spin_random'] = spin, more
+        e['spin'], e['spin_random'] = spin, 2 * more      # either way by the filed figure
         if 0 < _f(block, 0x72c) < 1:
             e['spin_drag'] = _f(block, 0x72c)
-    across = [[_f(block, 0x720 + 4 * i), _f(block, 0x730 + 4 * i)] for i in range(2)]
+    across = [[_f(block, 0x720 + 4 * i), 2 * _f(block, 0x730 + 4 * i)] for i in range(2)]
     if any(v for axis in across for v in axis):     # about x and y: what a mesh tumbles by (PAY DAY's coins)
         e['spin_across'] = across
     size = _three(block, 0x9c0)
@@ -575,7 +575,7 @@ def own_turn(e, block):
     emitter, either = (_three(block, 0x788), _three(block, 0x794)) if held else ([0.0] * 3, [0.0] * 3)
     turn = []
     for k in (0, 1):
-        high = born[k] + emitter[k] + abs(chance[k]) + abs(either[k])
+        high = born[k] + emitter[k] + abs(chance[k]) / 2 + abs(either[k])      # the particle's chance lies either way
         wide = abs(chance[k]) + 2 * abs(either[k])
         high = high if high or not wide else wide / 2
         turn.append([round(high, 4) + 0.0, round(wide / high, 4) if wide else 0.0])

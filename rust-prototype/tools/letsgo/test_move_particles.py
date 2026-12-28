@@ -1563,14 +1563,14 @@ def test_a_mesh_that_faces_the_eye_takes_no_turn_of_its_emitter():
     floats = [(0x788, -1.5708), (0x710, 0.349), (0x714, 6.283), (0x718, 0.524)]
     for stand in (0, 2, 7):
         got = lg_particles.own_turn({'mesh': {}, 'tilt': [-1.5708, 0.0, 0.0]}, block(floats=floats, bytes_=[(0x8aa, stand)]))
-        assert got['turn3'][0] == [0.349, 1.0] and got['tilt'] == [-1.5708, 0.0, 0.0], stand
+        assert got['turn3'][0] == [0.1745, 2.0] and got['tilt'] == [-1.5708, 0.0, 0.0], stand
 
 
 def test_a_mesh_in_its_emitters_plane_keeps_the_emitters_turn():
     floats = [(0x788, -1.5708), (0x710, 0.349)]
     for stand in (3, 4, 5, 6):
         got = lg_particles.own_turn({'mesh': {}}, block(floats=floats, bytes_=[(0x8aa, stand)]))
-        assert got['turn3'][0][0] == round(-1.5708 + 0.349, 4), stand
+        assert got['turn3'][0][0] == round(-1.5708 + 0.1745, 4), stand
 
 
 def test_a_line_of_births_says_its_length_along_the_emitters_z():
