@@ -244,6 +244,19 @@ pub enum Must {
     One,
 }
 
+/// Whether a waiting view may be shown, the wild one `far` and the own one `near` standing or not.
+pub fn waiting_may_show(view: View, opening: bool, near: Option<Body>, far: Option<Body>, red: Option<Body>, by: &[Body], safe: Safe) -> bool {
+    // (RED stands before a Pokemon as much as anyone does: one behind him is not in the picture)
+    let by: Vec<Body> = by.iter().copied().chain(red).collect();
+    let by = by.as_slice();
+    // (in the opening, before the own one is out, the one who stands is the moment: whole, or home is shown)
+    if opening && near.is_none() {
+        return may_show(view, Must::Whole, &far.into_iter().collect::<Vec<_>>(), by, safe);
+    }
+    let stand: Vec<Body> = near.into_iter().chain(far).collect();
+    may_show(view, Must::One, &stand, by, safe)
+}
+
 /// Whether `view`, with its own lens, shows its moment: a view that fails is not shown, home is.
 pub fn may_show(view: View, must: Must, subjects: &[Body], others: &[Body], safe: Safe) -> bool {
     let but = |s: Body| -> Vec<Body> { others.iter().copied().filter(|o| *o != s).collect() };
@@ -273,6 +286,19 @@ mod tests {
     }
     fn row(p: [f32; 2], others: &[Body]) -> Row<'_> {
         Row { near_spot: NEAR, far_spot: FAR, near: Some(body(NEAR, p[0])), far: Some(body(FAR, p[1])), red: Some(red()), others }
+    }
+
+    /// BUG-5e1a7b81, every height: where a tall foe's head would stand under its card the opening clip is refused (battle_waiting.rs)
+    /// and the battle opens on home. Home holds the whole of it, under the card's lower edge and clear of the text box, to 3.7 m.
+    #[test]
+    fn home_holds_the_whole_head_of_every_foe_the_opening_clip_is_refused_for() {
+        for own in [0.3, 1.0, 2.0] {
+            for tenths in 21..=37 {
+                let far = tenths as f32 / 10.;
+                let view = home(&row([own, far], &[]), safe());
+                assert!(seen(view, body(FAR, far), &[body(NEAR, own), red()], safe()), "a foe of {far} m before an own of {own} m: {view:?}");
+            }
+        }
     }
 
     #[test]
@@ -354,6 +380,33 @@ mod tests {
             assert!(view.on_screen(red().feet, safe().aspect).is_some_and(|(x, y)| (0. ..=1.).contains(&x) && y < 0.5), "RED's feet in the top half, sizes {p:?}");
             assert!(!may_show(view, Must::One, &[n, f], &[red()], safe()), "a view of the floor is shown, sizes {p:?}");
         }
+    }
+
+    #[test]
+    fn until_the_own_one_is_out_a_battle_s_opening_shows_the_one_standing_whole() {
+        // BUG-5e1a7bb6: from the field's first picture to the button the wild one whole. A waiting view that only keeps it (its
+        // feet under the text box) is one for later, between the moves of two who stand.
+        for p in PAIRS {
+            let foe = body(FAR, p[1]);
+            let home = home(&Row { near: None, ..row(p, &[]) }, safe());
+            let cut = (1..60).map(|n| View { forward: unit([home.forward[0], home.forward[1] + n as f32 * 0.005, home.forward[2]]), ..home })
+                .find(|v| !seen(*v, foe, &[], safe()) && kept(*v, foe, &[], safe()))
+                .unwrap_or_else(|| panic!("no view cuts it, sizes {p:?}"));
+            assert!(!waiting_may_show(cut, true, None, Some(foe), None, &[], safe()), "the opening shows it cut, sizes {p:?}");
+            assert!(waiting_may_show(home, true, None, Some(foe), None, &[], safe()), "home is refused, sizes {p:?}");
+            assert!(waiting_may_show(cut, false, None, Some(foe), None, &[], safe()), "between moves the one kept is enough, sizes {p:?}");
+        }
+    }
+
+    #[test]
+    fn a_waiting_view_whose_only_pokemon_stands_behind_red_is_not_shown() {
+        // BUG-5e1a7bb6 (program 95): as the move buttons came up RED alone stood in the picture for four seconds; the wild RATTATA was
+        // counted as held though RED stood between it and the eye.
+        let foe = body(FAR, 0.3);
+        let red = Body { feet: [FAR[0], 0., FAR[2] + 2.], reach: 0.35, top: 1.6 };
+        let view = View { eye: [FAR[0], 0.4, FAR[2] + 6.], forward: [0., 0., -1.], fov: HOME_FOV };
+        assert!(waiting_may_show(view, false, None, Some(foe), None, &[], safe()), "the foe is held with no one before it");
+        assert!(!waiting_may_show(view, false, None, Some(foe), Some(red), &[], safe()), "RED stands before the only Pokemon in it");
     }
 
     #[test]

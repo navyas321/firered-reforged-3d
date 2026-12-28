@@ -1,6 +1,9 @@
 """Both games' particle emitters read into one record (moves/FORM.md, "Particle files"), on made-up emitters: nothing here is from
 either game."""
+import os
 import struct
+
+import pytest
 
 from moves import bd_particles, lg_particles, lg_program
 
@@ -157,9 +160,20 @@ def test_lets_gos_falling_and_drag():
     assert 'fall' not in still and 'drag' not in still
 
 
+def test_what_the_program_itself_does_with_the_alpha_and_the_fall():
+    """The programs' own lines: the picture program kills a texel whose alpha is at most the block's figure at 0x5e8; a vertex program
+    that loads the gravity (0xb0) works the fall out itself, over the frames as a whole, not frame by frame."""
+    fragment = 'LDC.F32X4 R0.z, buf6[1504];\nSLE.F32 R0.y, R0.x, R0.z;\nKIL NE.x;'
+    vertex = 'LDC.F32X4 R1.xyz, buf6[176];'
+    said = lg_particles.program_says({'fall': [0.0, -1.0, 0.0]}, block(floats=[(0x5e8, 0.5)]), vertex, fragment)
+    assert said == {'alpha_test': 0.5, 'fall_whole': True}
+    assert lg_particles.program_says({}, block(), vertex, fragment) == {}
+    assert lg_particles.program_says({'fall': [0.0, -1.0, 0.0]}, block(floats=[(0x5e8, 0.5)]), None, 'MOV.F R0, R1;') == {}
+
+
 def test_lets_gos_turning_over_a_life():
     e = lg_particles.emitter('made', block(floats=[(0x728, 0.0436), (0x72c, 0.98), (0x738, 0.1745)]))
-    assert (e['spin'], e['spin_random'], e['spin_drag']) == (0.0436, 0.1745, 0.98)
+    assert (e['spin'], e['spin_random'], e['spin_drag']) == (0.0436, 0.349, 0.98)      # either way by 0.1745: the whole width
     assert not {'spin', 'spin_random', 'spin_drag'} & set(lg_particles.emitter('made', block(floats=[(0x72c, 1.0)])))
 
 
@@ -890,6 +904,7 @@ def test_a_lets_go_emitters_byte_says_how_its_cards_stand():
     draw = lambda kind: lg_particles.emitter('made', block(bytes_=[(0x8aa, kind)], floats=[(0x9c0, 1.0), (0x9c4, 8.0)])).get('draw')      # a long card
     assert [draw(k) for k in (0, 2, 4, 5)] == [None, 'upright', 'flat', 'stretched']      # 5: its long side lies along its flight
     assert draw(3) == 'own'                                                               # in its emitter's own plane (the kind 'own')
+    assert draw(6) == 'along'                     # its program lays it along its flight, on the level across it, never turned to the eye
 
 
 def test_a_square_card_that_goes_along_its_flight_keeps_facing_the_eye():
@@ -1111,8 +1126,8 @@ def test_a_mesh_of_stand_one_says_it_faces_the_eye():
 
 def test_a_card_whose_standing_is_not_known_says_so(monkeypatch):
     monkeypatch.setattr(lg_particles, 'ON', frozenset())
-    e = lg_particles.emitter('made', block(bytes_=[(0x8aa, 6)]))
-    assert 'stand 6' in e['unread'] and 'draw' not in e
+    e = lg_particles.emitter('made', block(bytes_=[(0x8aa, 7)], floats=[(0x704, 1.571)]))     # turned from the camera's yaw by its own angle
+    assert 'stand 7' in e['unread'] and 'draw' not in e
     assert 'unread' not in lg_particles.emitter('made', block(bytes_=[(0x8aa, 2)]))
     own = block(bytes_=[(0x8aa, 3)])
     assert 'draw' not in lg_particles.emitter('made', own) and 'stand 3' in lg_particles.emitter('made', own)['unread']
@@ -1130,7 +1145,7 @@ def test_a_lets_go_mesh_turns_at_birth_about_its_own_axes():
     assert own([(0x718, 6.2832)], turn_random=6.2832)['turn3'] == [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]
     lying = own([(0x788, 0.2618), (0x798, 3.1416)])['turn3']
     assert lying[0] == [0.2618, 0.0] and lying[1] == [3.1416, 2.0], 'any way round the upright, tipped as the emitter is'
-    assert own([(0x714, 6.2832)])['turn3'][1] == [6.2832, 1.0]
+    assert own([(0x714, 6.2832)])['turn3'][1] == [3.1416, 2.0], 'either way of the born angle, half the chance each'
     assert 'turn3' not in own([]), 'a mesh that is born as it was made is left so'
     assert 'turn3' not in lg_particles.own_turn({'turn_random': 1.0}, block(floats=[(0x798, 3.1416)])), 'a card turns on the screen'
     half = {'mesh': {}, 'turn3': [[0, 0], [0, 0], [3.1416, 3.1416]]}
@@ -1163,7 +1178,7 @@ def test_a_meshs_spin_about_its_other_two_axes_is_read():
     # PAY DAY's coin: 0.0873 a frame about x, y and z, by chance 0.1396 either way; only z was read, so no coin ever tumbled.
     floats = [(0x720, 0.0873), (0x724, 0.0873), (0x728, 0.0873), (0x730, 0.1396), (0x734, 0.1396), (0x738, 0.1396)]
     e = lg_particles.emitter('koban', block(floats=floats))
-    assert [[round(v, 4) for v in axis] for axis in e['spin_across']] == [[0.0873, 0.1396], [0.0873, 0.1396]]
+    assert [[round(v, 4) for v in axis] for axis in e['spin_across']] == [[0.0873, 0.2792], [0.0873, 0.2792]]      # either way by 0.1396
     assert 'spin_across' not in lg_particles.emitter('card', block(floats=[(0x728, 0.0873)]))
 
 
@@ -1194,9 +1209,9 @@ def test_a_moves_emitter_stands_at_its_own_place_and_turned_as_it_says():
     assert [round(v, 2) for v in one((0.0, 1.0, 0.0), (1.571, 0.0, 0.0))['direction']] == [0.0, 0.0, 1.0]
     plain = one((0.0, 1.0, 0.0), (0.0, 0.0, 0.0))
     assert 'tilt' not in plain and 'path' not in plain
-    # a placed effect is as it was
+    # a placed effect's emitter is turned the same way (test_a_world_emitter_is_turned_as_its_file_says)
     torch = one((0.0, 1.0, 0.0), (1.571, 0.0, 0.0), world=True)
-    assert 'tilt' not in torch and torch['direction'] == [0.0, 1.0, 0.0]
+    assert [round(v, 2) for v in torch['direction']] == [0.0, 0.0, 1.0]
 
 
 def test_a_brilliant_diamond_emitter_stands_where_its_transforms_put_it_and_turned_as_they_say(monkeypatch):
@@ -1284,10 +1299,34 @@ def test_a_primitive_colour_of_the_alpha_dims_by_the_particles_own_alpha():
     plain, unread = {'own_colours': True}, set()
     bd_particles.primitive(plain, {'_ColorPrimitiveChannel': 3.0}, unread)
     assert not unread and 'tint' not in plain
-    for floats in ({'_ColorPrimitiveChannel': 3.0, '_ColorPrimitiveExpression': 1.0}, {'_ColorPrimitiveChannel': 3.0}):
-        other, unread = {} if floats.get('_ColorPrimitiveExpression') is None else {'own_colours': True}, set()
-        bd_particles.primitive(other, floats, unread)
-        assert unread == {'primitive colour'}, floats
+    other, unread = {}, set()
+    bd_particles.primitive(other, {'_ColorPrimitiveChannel': 3.0}, unread)
+    assert unread == {'primitive colour'}
+
+
+def test_every_word_of_the_primitive_colour_is_read_as_the_shader_names_it():
+    """`_ColorPrimitiveChannel` Rgb, One, OneMinusRgb, Alpha, OneMinusAlpha and `_ColorPrimitiveExpression` Mul, Plus, Minus, as the
+    shader's own property list names them."""
+    def said(channel, expression, **more):
+        e, unread = {'own_colours': True, 'combine': 'mix', 'colour': [[0.0, 0.5, 0.5, 0.5]], 'tint': [[0.0, 1.0, 0.25, 0.0]],
+                     'tint_alpha': [[0.0, 0.25]], **more}, set()
+        bd_particles.primitive(e, {'_ColorPrimitiveChannel': float(channel), '_ColorPrimitiveExpression': float(expression)}, unread)
+        assert unread == set(), (channel, expression)
+        return e.get('tint'), e.get('plus_colour'), e['colour']
+    grey = [[0.0, 0.5, 0.5, 0.5]]
+    assert said(2, 0) == ([[0.0, 0.0, 0.75, 1.0]], None, grey)
+    assert said(4, 0) == ([[0.0, 0.75, 0.75, 0.75]], None, grey)
+    assert said(0, 1) == (None, [[0.0, 1.0, 0.25, 0.0]], grey)
+    assert said(0, 2) == (None, [[0.0, -1.0, -0.25, 0.0]], grey)
+    assert said(3, 1) == (None, [[0.0, 0.25, 0.25, 0.25]], grey)
+    assert said(4, 2) == (None, [[0.0, -0.75, -0.75, -0.75]], grey)
+    assert said(1, 2) == (None, [[0.0, -1.0, -1.0, -1.0]], grey)
+    assert said(2, 1, tint=[[0.0, 1.0, 1.0, 1.0]]) == (None, None, grey)          # nothing is added
+    assert said(1, 1) == (None, None, [[0.0, 1.5, 1.5, 1.5]])                     # white added: one more on each colour
+    low = {'tint_low': [[0.0, 0.0, 0.0, 0.0]]}
+    e = {'own_colours': True, 'tint': [[0.0, 1.0, 0.25, 0.0]], **low}
+    bd_particles.primitive(e, {'_ColorPrimitiveExpression': 1.0}, set())
+    assert e['plus_colour_low'] == [[0.0, 0.0, 0.0, 0.0]] and 'tint_low' not in e
 
 
 def test_the_reader_reads_a_primitive_colour_of_one():
@@ -1304,14 +1343,15 @@ def test_a_primitive_colour_that_is_added_is_added_to_both_colours():
     assert (e['colour'], e['colour_2']) == ([[0.0, 2.0, 1.5, 1.0]], [[0.0, 1.25, 1.5, 1.0]])
 
 
-def test_an_added_primitive_colour_takes_the_pictures_colour_away_and_holds_where_it_cannot_be_said():
+def test_an_added_primitive_colour_takes_the_pictures_colour_away_or_is_added_to_what_is_finished():
     e, unread = {'colour': [[0.0, 1.0, 1.0, 1.0]], 'combine': 'picture', 'own_colours': True}, set()
     bd_particles.primitive(e, {'_ColorPrimitiveExpression': 1.0}, unread)
     assert unread == set() and (e['colour'], e['combine']) == ([[0.0, 2.0, 2.0, 2.0]], 'colour')
     for other in ({'combine': 'picture', 'bright': 0.5}, {'combine': 'add'}, {'combine': 'mix', 'tint': [[0.0, 1.0, 0.0, 0.0]]}):
         e, unread = dict({'colour': [[0.0, 1.0, 1.0, 1.0]], 'own_colours': True}, **other), set()
+        added = other.get('tint', [[0.0, 1.0, 1.0, 1.0]])
         bd_particles.primitive(e, {'_ColorPrimitiveExpression': 1.0}, unread)
-        assert unread == {'primitive colour'} and e['colour'] == [[0.0, 1.0, 1.0, 1.0]], other
+        assert unread == set() and e['colour'] == [[0.0, 1.0, 1.0, 1.0]] and e['plus_colour'] == added, other
 
 
 def test_a_white_tint_is_no_tint_to_an_added_primitive_colour():
@@ -1458,13 +1498,36 @@ def test_an_added_primitive_alpha_of_a_white_particle_makes_it_solid_and_is_unre
     e, unread = {'own_colours': True}, set()
     bd_particles.words(e, {'_AlphaPrimitiveExpression': 1.0}, unread)
     assert unread == set() and e['solid'] is True
-    e = {'own_colours': True, 'tint': [[0.0, 1.0, 1.0, 1.0]], 'tint_alpha': [[0.0, 0.25]]}
+    e = {'own_colours': True, 'tint': [[0.0, 1.0, 1.0, 1.0]], 'tint_alpha': [[0.0, 0.25], [1.0, 1.0]]}
     bd_particles.words(e, {'_AlphaPrimitiveExpression': 1.0}, unread)
-    assert unread == {'primitive alpha'}
+    assert unread == set() and e['plus_alpha'] == [[0.0, 0.25], [1.0, 1.0]] and 'tint_alpha' not in e
     # With no custom data the particle's alpha is the alpha itself: what would stand in its place is not read.
     e, unread = {'alpha': [[0.0, 0.5]]}, set()
     bd_particles.words(e, {'_AlphaPrimitiveChannel': 2.0}, unread)
     assert unread == {'primitive alpha'}
+
+
+def test_every_word_of_the_primitive_alpha_is_read_as_the_shader_names_it():
+    """`_AlphaPrimitiveChannel` Alpha, R, One, OneMinusAlpha, OneMinusR and `_AlphaPrimitiveExpression` Mul, Plus, Minus, as the
+    shader's own property list names them."""
+    def said(channel, expression):
+        e, unread = {'own_colours': True, 'tint': [[0.0, 0.8, 1.0, 1.0]], 'tint_alpha': [[0.0, 0.25]]}, set()
+        bd_particles.words(e, {'_AlphaPrimitiveChannel': float(channel), '_AlphaPrimitiveExpression': float(expression)}, unread)
+        assert unread == set(), (channel, expression)
+        return e.get('tint_alpha'), e.get('plus_alpha'), e.get('solid')
+    assert said(3, 0) == ([[0.0, 0.75]], None, None)
+    assert said(4, 0) == ([[0.0, 0.2]], None, None)
+    assert said(0, 2) == (None, [[0.0, -0.25]], None)
+    assert said(1, 1) == (None, [[0.0, 0.8]], None)
+    assert said(2, 1) == (None, None, True)
+    assert said(2, 2) == (None, [[0.0, -1.0]], None)
+    assert said(4, 1) == (None, [[0.0, 0.2]], None)
+    # The colour's ALPHA word still sees the particle's own alpha, whatever the alpha word made of it.
+    e = {'own_colours': True, 'tint': [[0.0, 0.8, 1.0, 1.0]], 'tint_alpha': [[0.0, 0.25]]}
+    floats = {'_AlphaPrimitiveChannel': 2.0, '_ColorPrimitiveChannel': 3.0}
+    bd_particles.words(e, floats, set())
+    bd_particles.primitive(e, floats, set())
+    assert e['tint'] == [[0.0, 0.25, 0.25, 0.25]] and 'particle_alpha' not in e
 
 
 def test_the_reading_of_a_primitive_alpha_can_be_switched_off():
@@ -1586,14 +1649,14 @@ def test_a_mesh_that_faces_the_eye_takes_no_turn_of_its_emitter():
     floats = [(0x788, -1.5708), (0x710, 0.349), (0x714, 6.283), (0x718, 0.524)]
     for stand in (0, 2, 7):
         got = lg_particles.own_turn({'mesh': {}, 'tilt': [-1.5708, 0.0, 0.0]}, block(floats=floats, bytes_=[(0x8aa, stand)]))
-        assert got['turn3'][0] == [0.349, 1.0] and got['tilt'] == [-1.5708, 0.0, 0.0], stand
+        assert got['turn3'][0] == [0.1745, 2.0] and got['tilt'] == [-1.5708, 0.0, 0.0], stand
 
 
 def test_a_mesh_in_its_emitters_plane_keeps_the_emitters_turn():
     floats = [(0x788, -1.5708), (0x710, 0.349)]
     for stand in (3, 4, 5, 6):
         got = lg_particles.own_turn({'mesh': {}}, block(floats=floats, bytes_=[(0x8aa, stand)]))
-        assert got['turn3'][0][0] == round(-1.5708 + 0.349, 4), stand
+        assert got['turn3'][0][0] == round(-1.5708 + 0.1745, 4), stand
 
 
 def test_a_line_of_births_says_its_length_along_the_emitters_z():
@@ -1628,22 +1691,17 @@ def test_a_meshs_picture_slides_the_way_its_program_takes_it():
     assert seen[1] < seen[0], seen                  # toward 0, the top
 
 
-def test_a_moves_own_sparkles_are_not_hidden_by_the_body_they_are_born_in():
-    """HARDEN's large stars (a reading): born standing in a filled ball about KINGLER, added, depth tested, so those born
-    inside the body were never seen; the real game shows them in front of it. A part that flies, a shell or a ring of
-    births and a smoke laid over keep their depth test."""
-    def of(shape=7, blend=1, radius=20.0, mesh=False, **floats):
-        e = lg_particles.emitter('made', block(floats=[(0x85c, radius), (0x860, radius), (0x864, radius)] + [(int(k[1:], 16), v) for k, v in floats.items()],
-                                               bytes_=[(0x838, shape), (0x89e, blend), (0x899, 1)]))
-        if mesh:
-            e['mesh'] = {}
-        return lg_particles.sparkles_unhidden(e).get('through', False)
-    assert of()
-    assert not of(shape=4), 'born on a sphere'
-    assert not of(blend=0), 'laid over'
-    assert not of(x964=2.5), 'flies'
-    assert not of(radius=1.0), 'born at a point'
-    assert not of(mesh=True)
+def test_a_field_that_draws_particles_to_the_middle_is_read():
+    """PSYCHIC's ball_fly: born 1.8 m out (3.6 as the move scales it) and drawn in by its `FCOV` field (the share of the way to the
+    middle covered each frame at byte 16). Unread, they stayed out among the trees as solid discs; and drawn in, they keep their
+    depth test ."""
+    import struct
+    field = bytearray(200)
+    struct.pack_into('<f', field, 16, 0.0915)
+    e = {'shape': 'ball', 'blend': 'add', 'radius': [180.0] * 3}
+    lg_particles.converged(e, bytes(field))
+    assert e['converge'] == 0.0915
+    assert 'converge' not in lg_particles.converged({}, bytes(200))
 
 
 def test_a_cards_place_names_its_pictures_copies():
@@ -1678,6 +1736,26 @@ def test_an_emitter_born_on_a_mesh_is_born_at_its_points():
         assert held['shape'] == 'mesh', 'the ways of its points, or the mesh itself, are not read'
 
 
+def test_a_world_emitter_is_turned_as_its_file_says():
+    def read(world, turn, own=False):
+        floats = [(0x810, 1.0)] + [(0x970 - 4 * 2 + 4 * i, v) for i, v in enumerate((0.0, 1.0, 0.0))]
+        floats += [(0x788 + 4 * i, v) for i, v in enumerate(turn)]
+        return lg_particles.read(vfxb(block(floats=floats, bytes_=[(0x8aa, 3)] if own else []), block()), world=world)[0]
+    assert read(True, (0.0, 1.5708, 0.0))['tilt'] == [0.0, 1.5708, 0.0]
+    assert [round(v, 4) for v in read(True, (-0.6109, 0.0, 0.0), own=True)['plane']] == [-0.6109, 0.0, 0.0]
+    # a move's card keeps its plane's turn too (BUG-5e1a7bfd, PSYBEAM's lines); a card of no plane has none
+    assert [round(v, 4) for v in read(False, (-0.6109, 0.0, 0.0), own=True)['plane']] == [-0.6109, 0.0, 0.0]
+    assert 'plane' not in read(True, (-0.6109, 0.0, 0.0))
+
+
+def test_a_world_part_marked_never_to_die_is_born_once_and_stays():
+    def read(endless):
+        made = block(ints=[(0x8b8, 100)], bytes_=[(0x7f0, 1), (0x8a8, endless)])
+        return lg_particles.read(vfxb(made, block()), world=True)[0]
+    assert read(1)['endless'] is True and 'loop' not in read(1)
+    assert 'endless' not in read(0) and 'loop' not in read(0)
+
+
 def test_an_emitter_born_on_a_mesh_flies_out_the_way_each_point_faces():
     """EXPLOSION's dust: born on a mesh, with a speed out of it."""
     import struct
@@ -1701,3 +1779,68 @@ def test_an_emitter_whose_mesh_the_file_does_not_name_is_born_on_the_files_only_
         e = {'shape': 'mesh', 'speed': 0.0}
         L.born_on(e, block, meshes)
         assert e['shape'] == shape
+
+
+def test_nothing_of_what_is_behind_under_an_alpha_test_is_a_cut_out_that_replaces():
+    def read(**floats):
+        return bd_particles.emitter('made', system(), material=dict(_SrcColor=5.0, _DestColor=0.0, _BlendOpColor=0.0, **floats))
+    cut = read(_AlphaTest=7.0, _AlphaRef=0.5)
+    assert (cut['blend'], cut['solid'], cut['alpha_ref']) == ('over', True, 0.5)
+    assert 'alpha_ref' not in read(_AlphaTest=0.0, _AlphaRef=0.0)
+
+
+def test_an_emitter_marked_to_fade_at_a_stop_says_over_how_many_frames():
+    marked = lg_particles.emitter('made', block(ints=[(0x768, 30)], bytes_=[(0x755, 1)]))
+    assert marked['fade_out'] == 30
+    assert 'fade_out' not in lg_particles.emitter('made', block(ints=[(0x768, 30)]))
+    waza = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'), 'bin', 'battle', 'waza', 'particle', 'ew093')
+    if not os.path.isdir(waza):
+        pytest.skip('no Let\'s Go files here')
+    def emitters(name):
+        with open(os.path.join(waza, name), 'rb') as f:
+            return {e['name']: e for e in lg_particles.read(f.read())}
+    bending, hit = emitters('ew093_dist_hit01.ptcl'), emitters('ew093_hit.ptcl')
+    assert (bending['dist_prim_sph01']['fade_out'], bending['dist_prim_ring01']['fade_out']) == (30, 30)
+    assert 'fade_out' not in hit['flash_hit']
+
+
+def test_a_picture_scale_of_nothing_by_nothing_is_no_scale_given(monkeypatch):
+    """A component's first picture scale of 0 by 0 is taken as none given (1 by 1): read flat, the emitter would draw its picture's
+    middle point alone, and a twin of a drawn ring would draw nothing (Disarming Voice). A scale on one axis only stays as it is said."""
+    from types import SimpleNamespace
+    import bdsp_unity
+
+    def part(game_object, x, y):
+        return {'m_GameObject': {'m_PathID': game_object}, '_UvRotation': [{'x': 0.0}], '_UvScale0': [{'x': x, 'y': y}]}
+
+    trees = {'GameObject': {n: {'m_Name': 'e%d' % n} for n in (1, 2, 3)},
+             'ParticleSystem': {20 + n: {'m_GameObject': {'m_PathID': n}} for n in (1, 2, 3)},
+             'MonoBehaviour': {31: part(1, 0.0, 0.0), 32: part(2, 2.0, 1.0), 33: part(3, 0.0, 1.0)}}
+
+    class Bundles:
+        def __init__(self, data):
+            pass
+
+        def of_type(self, kind):
+            return [SimpleNamespace(path_id=i, tree=t) for i, t in trees.get(kind, {}).items()]
+
+        def typetree(self, o):
+            return o.tree
+
+    turned = {}
+    monkeypatch.setattr(bdsp_unity, 'Bundles', Bundles)
+    monkeypatch.setattr(bd_particles, 'emitter', lambda name, t, *held: turned.setdefault(name, held[-1]) and {'name': name})
+    monkeypatch.setattr(bd_particles, 'fires', lambda made: True)
+    monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
+    bd_particles.read(b'')
+    assert turned == {'e1': (0.0, 1.0, 1.0), 'e2': (0.0, 2.0, 1.0), 'e3': (0.0, 0.0, 1.0)}
+
+
+def test_a_standing_cards_turn_at_birth_by_chance_is_kept():
+    from moves import lg_particles
+    block = bytearray(0xac0)
+    block[0x8aa] = 3
+    struct.pack_into('<3f', block, 0x710, 0.0, 6.2832, 0.0)
+    e = lg_particles.own_turn({'draw': 'own'}, bytes(block))
+    assert e['turn3'][1] == [3.1416, 2.0], e     # (a full turn, lying either way)
+    assert 'turn3' not in lg_particles.own_turn({'draw': 'upright'}, bytes(block))

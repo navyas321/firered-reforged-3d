@@ -7,6 +7,7 @@ encounter grass, flowers, the cut-able tree, Route 1's signpost and the ground t
 """
 import os, sys, json, math, shutil, struct
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import stopped
 import gfpak, bntx, gfbmdl, gf2glb, scenery_kinds
 from gf2glb import GLB, decode_vertices, tex_name, choose, tree_texture, lg_extras
 
@@ -312,6 +313,23 @@ def one_tree(mdl, texdir, out, materials, near):
     piece_from_tris(m, texdir, pick, out, (bx, min(ys), bz))
     return dict(triangles=len(pick), height=round((max(ys) - min(ys)) * S, 2))
 
+def build_pieces(files, wanted, texdir, work, kit):
+    """{name: entry} of the build pieces `wanted` ({bone: name}) found among `files`; one the file lacks is named."""
+    manifest = {}
+    for _, d in files:
+        if d[:4] != b'\x20\x00\x00\x00':
+            continue
+        m = gfbmdl.load(d)
+        name = m['bones'][0]['name'] if m['bones'] else ''
+        if name in wanted:
+            dst = os.path.join(kit, wanted[name] + '.glb')
+            # flower-beds: the kit's flower stands on FireRed's flower beds alone, so it takes their colours
+            pictures = bed_textures(texdir, os.path.join(work, 'tex', 'kit_bed')) if name == 'flower01' else texdir
+            manifest[wanted[name]] = dict(path='letsgo/kit/%s.glb' % wanted[name], source='buildmodel/' + name, **whole_model(d, pictures, dst))
+    stopped.left_out('kit', wanted.values(), manifest)
+    return manifest
+
+
 def main(romfs, out):
     field = os.path.join(romfs, 'bin', 'archive', 'field')
     work = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'work')
@@ -328,16 +346,7 @@ def main(romfs, out):
     area_pictures_beside(field, work, texdir)
     area = area_tex(field, work, 'area02')      # the trees, the sign, the fence and the ground pictures read it
     wanted = {'enc_grass01': 'grass', 'flower01': 'flower', 'flowers03': 'flowers', 'iaigiri_tree01': 'cut_tree', 'kairiki_rock': 'boulder'}
-    for _, d in files:
-        if d[:4] != b'\x20\x00\x00\x00':
-            continue
-        m = gfbmdl.load(d)
-        name = m['bones'][0]['name'] if m['bones'] else ''
-        if name in wanted:
-            dst = os.path.join(kit, wanted[name] + '.glb')
-            # flower-beds: the kit's flower stands on FireRed's flower beds alone, so it takes their colours
-            pictures = bed_textures(texdir, os.path.join(work, 'tex', 'kit_bed')) if name == 'flower01' else texdir
-            manifest[wanted[name]] = dict(path='letsgo/kit/%s.glb' % wanted[name], source='buildmodel/' + name, **whole_model(d, pictures, dst))
+    manifest.update(build_pieces(files, wanted, texdir, work, kit))
     # tree from Pallet's cluster
     tfiles = gfpak.read(os.path.join(field, 'area02', 'town001_00.gfpak'))
     mdl = max(tfiles, key=lambda f: len(f[1]))[1]

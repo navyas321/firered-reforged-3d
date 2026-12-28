@@ -8,7 +8,7 @@ import sys
 
 import numpy as np
 
-from . import furniture, gfbcol, grid, haze, moved, placing, searocks, source, spots, zones
+from . import furniture, gfbcol, grid, haze, moved, placing, searocks, sightline, source, spots, terrace, zones
 
 WAVE0 = ('town001', 'road001', 't001r0101', 't001r0102', 't001r0201', 't001r0301')
 START = 't001r0102'                                     # the bedroom: a walk of the world alone begins here
@@ -89,6 +89,21 @@ def shut(name, g, walked):
     if not re.match(r'[a-z]\d{3}gym|gogo_park', name):
         return []
     return [[x, z] for z, row in enumerate(g['free']) for x, free in enumerate(row) if free and (x, z) not in walked]
+
+
+def _furniture(unit):
+    """(the furniture of a zone, the wall faces of a room): its own model alone is read, so several processes take the zones side by side
+    and the reading is the same."""
+    romfs, where, origin, width, height, heights, room = unit
+    parts = furniture.model_parts(romfs, where)
+    if not parts:
+        return [], []
+    return furniture.of(parts, origin, width, height, heights), furniture.walls(parts, origin) if room else []
+
+
+def _side_by_side(units, n=None):
+    import par
+    return par.run_ordered(_furniture, units, n=par.workers(len(units), memory_each=1 << 29) if n is None else n)
 
 
 def make(romfs, out, zones_wanted=None, say=print, start=START):
@@ -176,6 +191,8 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
     joined = {name: [j for j in ways if j['to'] in wanted] for name, ways in joined.items()}
     lights = source.lights(romfs)
     hazes = haze.rows()
+    inside = dict(zip(wanted, _side_by_side([(romfs, where[n], frames[n]['origin'], frames[n]['width'], frames[n]['height'], grids[n]['heights'],
+                                              kind_of(n, where[n]) == 'room') for n in wanted])))
     for name in wanted:
         g, f = grids[name], frames[name]
         cells, kinds, floor_rows = grid.write_rows(g, walked[name])
@@ -186,20 +203,28 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
         kind = kind_of(name, where[name])
         made = moved.spots(name, spots.spots(name, lists.get(name, {}), f['origin'], f['width'], f['height'], grass_of, dex, people))
         cells = spots.shut_under(cells, made)
+        under = terrace.of_zone(romfs, where[name], f['origin'], cells, g['heights'], doors[name])
+        if under:
+            cells = [''.join('#' if (x, z) in under else c for x, c in enumerate(row)) for z, row in enumerate(cells)]
+            say('%s: %d cells under a terrace closed' % (name, len(under)))
+        views = placing.cameras(lists.get(name, {}).get(placing.CAMERAS, []), f['origin'], walked[name] | {tuple(c) for c in shut(name, g, walked[name])})
+        if kind in ('town', 'route') and (added := sightline.of_zone(terrace.ground(romfs, where[name], f['origin'], level=False), cells, g['heights'], kind, views)):
+            say('%s: %d camera boxes over walked cells its ground hides' % (name, len(added)))
+            views = views + added
         _write(os.path.join(out, 'zones', name + '.json'), {
             'format': 1, 'zone': name, 'area': f['area'], 'kind': kind, 'origin': f['origin'], 'width': f['width'], 'height': f['height'],
             'cells': cells, 'floor_kinds': kinds, 'floor': floor_rows, 'heights': g['heights'],
             **({'middle_shut': held} if kind == 'room' and (held := [[x, z] for z, row in enumerate(cells) for x, c in enumerate(row) if c == '.' and g['samples'][z * 4 + 1:z * 4 + 3, x * 4 + 1:x * 4 + 3].sum() < 4]) else {}),
-            'grass': sorted([list(c) for c in g['grass'] if c in walked[name]]),
+            'grass': grid.met_grass(g['grass'], walked[name], under, cells),
             **({'water_kind': water} if (water := water_of(meshes[name][0])) else {}),      # whose arena a battle on its water takes (arenas.py)
             **({'effects': found} if (found := placing.effects(lists.get(name, {}).get(placing.EFFECTS, []), f['origin'])) else {}),
             **({'fog': fog} if (fog := haze.zone_fog(placing.fog(lists.get(name, {}).get(placing.FOG, []), f['origin']), name, f['width'], f['height'], hazes)) else {}),
             **({'sounds': heard} if (heard := placing.sounds(lists.get(name, {}).get(placing.SOUNDS, []), f['origin'])) else {}),
-            **({'cameras': views} if (views := placing.cameras(lists.get(name, {}).get(placing.CAMERAS, []), f['origin'], walked[name] | {tuple(c) for c in shut(name, g, walked[name])})) else {}),
+            **({'cameras': views} if views else {}),
             'doors': doors[name], 'joins': joined[name], **({'shut': closed} if (closed := shut(name, g, walked[name])) else {}),
             'spots': made,
-            **({'furniture': pieces} if (pieces := furniture.of(parts, f['origin'], f['width'], f['height'], g['heights']) if (parts := furniture.model_parts(romfs, where[name])) else []) else {}),
-            **({'wall_faces': faces} if kind == 'room' and parts and (faces := furniture.walls(parts, f['origin'])) else {}),
+            **({'furniture': inside[name][0]} if inside[name][0] else {}),
+            **({'wall_faces': inside[name][1]} if inside[name][1] else {}),
             **light_keys(kind, lights['sets'], name),
             **({'rocks': found} if any(map(any, g['water'])) and (found := searocks.of_zone(romfs, where[name], f['origin'], g['water'], g['heights'])) else {}),
             'model': 'models/%s.glb' % name, 'source': where[name]})

@@ -1,6 +1,7 @@
 """Brilliant Diamond's move sequence (Battle/btlv/waza/sequence/ew<number>) read into the move form (FORM.md). The pure half takes
 the commands; load() takes them from the game's file through bdsp_unity."""
 import os
+import re
 
 from . import form, lg_particles
 
@@ -11,12 +12,20 @@ ALSO = {'CameraResetFieldAll': ('CameraReset', {'all': 1}), 'DprPokemonVisibleOt
         'TrainerDisp': ('TrainerDispAll', {}),       # one trainer's place (`trg`), taken for them all: a reading
         'DispEffectDispBackGroundAll': ('EffDispBg', {})}       # the whole background, by its name and its switch: a reading
 VOICE = 'Sound3DPlayVoice'
+# The floor of one numbered arena, which a move lays over it (hiding the background and tinting what is behind) in that arena alone.
+# Ours is never one of them, so the whole group that lays one is left out: the real move in another arena shows its own ground, its
+# background and no tint (frames of MUDDY WATER; a reading).
+ARENA_FLOOR = re.compile(r'ef_b_bg_cmn_g\d+_floor\.ptcl$')
 SOUND = 'Sound3DPostEvent', 'SoundPostEvent'            # kept as times only; the rest of the sound commands are the sound's set-up
 
 
 def _values(command):
     return {v['Name']: v['Values'] for v in command['Macro']['Values']}
 
+
+# A colour correction's figures that leave the colours as they are.
+CORRECTION_AS_IT_IS = (('brightness', 1.0), ('colorBias', 0.0), ('colorScale', 1.0), ('contrast', 1.0), ('saturation', 1.0), ('sepiaTone', 0.0),
+                       ('temperature', 6500.0))
 
 def _number(sort, parts):
     if sort == 'i':
@@ -36,7 +45,9 @@ def empty(commands):
 def convert(commands, number):
     """The move of a sequence's commands, each as the file has it plus 'group' (its group's number: a particle's or model's handle)."""
     steps, unread, end, hits = [], [], 0, []
-    for command in sorted((c for c in commands if c['IsActive']), key=lambda c: (c['StartFrame'], c['group'])):
+    floors = {c['group'] for c in commands if c['IsActive'] and c['Macro']['Name'] == 'ParticleCreate'
+              and ARENA_FLOOR.search(_values(c)['file'][0])}
+    for command in sorted((c for c in commands if c['IsActive'] and c['group'] not in floors), key=lambda c: (c['StartFrame'], c['group'])):
         name, at, to = command['Macro']['Name'], command['StartFrame'], command['EndFrame']
         end = max(end, to)
         base = {'at': at, 'to': to}
@@ -48,6 +59,8 @@ def convert(commands, number):
             if cue and not cue.startswith('Play_PV_'):
                 steps.append(dict(base, do='sound', cue=cue))
             continue
+        if name == 'Sound3DPlayPokeVoice':     # HYPER VOICE's own name for the Pokemon's voice: its cry, as the other name plays it
+            name = VOICE
         if name in LEFT or name.startswith('Sound') and name != VOICE:
             continue
         if name == 'SpecialChainAttakDefine':     # a chain attack's own frames of each hit; an end of 0 is no hit (a reading)
@@ -61,6 +74,8 @@ def convert(commands, number):
         same, more = ALSO.get(name, (name, {}))
         if name == 'DprPokemonMoveResetAll' and 'move_reset_all' in lg_particles.ON:      # both Pokemon back, by its name
             same = 'PokemonMoveResetAll'
+        if name == 'DprPokemonMoveReset' and 'move_reset_all' in lg_particles.ON:         # and one of them, by the same name
+            same = 'PokemonMoveReset'
         # A scale of the model's node 0, or of 15 (the waist a hit is placed at), is taken for the whole Pokemon's (a reading:
         # GYRO BALL draws its user small while it spins, WILD CHARGE to a tenth inside its ball; another node stays unread).
         if name == 'PokemonScaleNode' and values.get('node', ['0'])[0] in ('0', '15'):
@@ -68,6 +83,18 @@ def convert(commands, number):
         # The reset of the Pokemon's special moves stands beside its ordinary move reset, which puts it back: nothing of its own
         # to show (a reading).
         if name == 'PokemonSpMoveReset':
+            continue
+        # A Pokemon's light turned to come from above for a while (its direction, its Pokemon and a kind are all it says): ours
+        # keeps its own light, so the move's effects play without it (a reading: it holds EXTRASENSORY's own back for nothing).
+        if name == 'EffPokeLightDirection':
+            continue
+        # (a model that goes with a point of another, not its place, is not read)
+        if name.startswith('DprModelFollowModel') and values.get('nodeIndex', ['0'])[0] != '0':
+            unread.append((name, at))
+            continue
+        # (of a colour correction only the turning over is played: one that changes another colour figure is not read)
+        if name == 'EffColorCorrectionSet' and any(k in values and [float(v) for v in values[k]] != [n] * len(values[k]) for k, n in CORRECTION_AS_IT_IS):
+            unread.append((name, at))
             continue
         kind = form.BY_COMMAND.get(same)
         if kind is None:
@@ -84,6 +111,8 @@ def convert(commands, number):
         # Its point on the model, by a number that is not read; 0 is taken for the model's own place.
         if kind.do == 'particle_follow_model' and values.get('nodeIndex', ['0'])[0] != '0' and base.get('model', -1) >= 0:
             base['point_of'] = '#' + values['nodeIndex'][0]
+        if base.get('axes') == [1.0] * 3:       # every axis: the usual, not said
+            del base['axes']
         if base.get('draw_type') == 0:          # the world's, as a particle with no word is
             del base['draw_type']
         if name in ALSO:

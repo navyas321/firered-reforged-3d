@@ -202,6 +202,14 @@ def by_facing(mat):
                 and (mat.get('values') or {}).get('Tex01_UVW') == 1 and mat['colors'].get('ConstantColor02'))
 
 
+def own_tint(mat, cols):
+    """(r, g, b, 1) by point of an effect material that says it holds its own colour by point (`VertexColorEnable`), else None.
+    Its alpha is left out: what thins a part is read elsewhere."""
+    if not (mat.get('shader') or '').startswith('FxDefault') or not (mat.get('switches') or {}).get('VertexColorEnable') or 7 not in cols:
+        return None
+    return [(c[0] / 255, c[1] / 255, c[2] / 255, 1.0) for c in cols[7]]
+
+
 def fx_colour(m, mat, texdir):
     """Let's Go's effect shaders (FxDefault01, FxMulti01 ...) keep a piece's colour where the character reader does not look, so the effect
     models came out white. In this order: the colour constant ConstantColor01 where it is not white (the whips, the hands, the tail, the
@@ -236,6 +244,16 @@ def fx_colour(m, mat, texdir):
             if constant('Tex01_Multiply_Color'):
                 return None, constant('Tex01_Multiply_Color')
     return None, constant('ConstantColor02')
+
+
+def fx_tile(mat, drawn):
+    """How many times across and down an effect material's first picture is laid (`Tex01ScaleU`, `Tex01ScaleV`), where that picture
+    is the one drawn (`drawn`); else None. One laid by the mesh's second coordinates (`Tex01UvIndex` 1) is not read."""
+    values = mat.get('values') or {}
+    if not drawn or not (mat.get('shader') or '').startswith('Fx') or not mat['switches'].get('Tex01Enable') or values.get('Tex01UvIndex'):
+        return None
+    tile = values.get('Tex01ScaleU', 1.0), values.get('Tex01ScaleV', 1.0)
+    return tile if tile != (1.0, 1.0) and min(tile) > 0 else None
 
 
 def fx_shape(m, mat, texdir):
@@ -330,12 +348,13 @@ def fx_streak(m, mat, texdir):
 
 def fx_multi(m, mat, texdir):
     """The cover of a card or piece whose material lays several pictures (FxMulti01): their first channels laid over one
-    another, written as white with that alpha beside the first; its path, or None. (A reading: one set of coordinates for all
-    of them, no scroll and no scale.)"""
+    another, written as white with that alpha beside the first; its path, or None. A first picture that holds a colour (not
+    grey) keeps it, and the others alone are the cover: EARTHQUAKE's rock rim was drawn in the pale colour constant without
+    its own dark brown. (A reading: one set of coordinates for all of them, no scroll and no scale.)"""
     if mat['shader'] != 'FxMulti01':
         return None
     from PIL import Image, ImageChops
-    cover, first = None, None
+    cover, first, colour = None, None, None
     for slot, _ in mat['maps']:
         if 'Table' in slot:
             continue
@@ -344,14 +363,23 @@ def fx_multi(m, mat, texdir):
         if not (path and os.path.exists(path)):
             continue
         with Image.open(path) as img:
-            one = img.convert('RGB').split()[0]
+            whole = img.convert('RGB')
+        if first is None:
+            first = name
+            bands = whole.split()
+            if any(ImageChops.difference(bands[0], b).getextrema()[1] > 8 for b in bands[1:]):
+                colour = whole
+                continue
+        one = whole.split()[0]
         cover = one if cover is None else ImageChops.multiply(cover, one.resize(cover.size))
-        first = first or name
-    if cover is None:
+    if first is None:
         return None
-    white = Image.new('L', cover.size, 255)
+    if colour is None:
+        colour = Image.new('RGB', cover.size, (255, 255, 255))
+    elif cover is None:
+        cover = Image.new('L', colour.size, 255)
     out = os.path.join(texdir, '%s__%s__multi.png' % (first, mat.get('name', 'card')))
-    Image.merge('RGBA', (white, white, white, cover)).save(out)
+    Image.merge('RGBA', (*colour.resize(cover.size).split(), cover)).save(out)
     return out
 
 
@@ -1555,6 +1583,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             tn, (tu, tv), cut, blend = material_rules(m, mat, texdir, tn, poly, cols, flip_v,
                                                       file_rest(mat) if listed else pair_rests.get(poly['material']),
                                                       face_offsets(mat, face_motion['tables'].get('eye01')) if listed else None)
+            card = None
             fx_picture, fx_factor = (None, None) if tn else fx_colour(m, mat, texdir)
             tn = tn or fx_picture
             ex = char_extras(g, m, mat, texdir, tn)
@@ -1621,6 +1650,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                     pbr['baseColorTexture']['index'] = g.wrapped(pbr['baseColorTexture']['index'], wrap)
             pa = attrs
             su, sv = mat['values'].get('ColorUVScaleU', 1.0), mat['values'].get('ColorUVScaleV', 1.0)
+            su, sv = fx_tile(mat, (fx_picture is not None and tn == fx_picture) or (card or '').endswith('__shape.png')) or (su, sv)
             # (what a sliding iris is composed by: the translate written and the eye's own coordinates)
             iris_written[mat['name']] = (tu, tv)
             iris_raws.setdefault(mat['name'], []).extend(cols[3][vx] for vx in set(poly['faces']) if 3 in cols)
@@ -1633,6 +1663,9 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 wraps = mat.get('wraps', {})
                 face_seen.setdefault(mat['name'], []).append((tuv if (su, sv, tu, tv) != (1.0, 1.0, 0.0, 0.0) else uv, poly['faces'],
                                                              os.path.join(texdir, tn + '.png'), wraps.get('L0ColTex') or wraps.get('Col0Tex') or (0, 0)))
+            tint = own_tint(mat, cols)
+            if tint:
+                pa = dict(pa, COLOR_0=g.acc(tint, 'VEC4'))
             prims.append(dict(attributes=pa, indices=g.acc(poly['faces'], 'SCALAR', comp=5125, target=34963), material=mid))
         g.j['meshes'].append(dict(name=bones[grp['bone']]['name'], primitives=prims))
         node = dict(name='mesh_' + bones[grp['bone']]['name'], mesh=len(g.j['meshes']) - 1)

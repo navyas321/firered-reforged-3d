@@ -1,6 +1,6 @@
-"""A mesh whose first picture repeats across is read with V turned (TRI ATTACK's rings were thick and flat; the real game draws them
-thin). A reading from 34 faded-edge meshes of the moves: 16 of 16 with a repeating first picture fit only turned, 14 of 14 with a clamped
-one only as they are. Needs FIRERED_LETSGO_ROMFS; skipped without it. Run: python -m pytest tools/letsgo/test_move_mesh_v.py"""
+"""A move's mesh is read with U and V as its file holds them: every mesh program takes V as it stands, and nothing turns it (design 12-28,
+part C). Needs FIRERED_LETSGO_ROMFS; skipped without it. Run: python -m pytest tools/letsgo/test_move_mesh_v.py"""
+import glob
 import math
 import os
 import struct
@@ -8,7 +8,7 @@ import struct
 import pytest
 
 import lg_particle
-from moves import lg_particles
+from moves import lg_particles, lg_program, made
 
 ROMFS = os.environ.get('FIRERED_LETSGO_ROMFS', '')
 PARTICLE = os.path.join(ROMFS, 'bin', 'battle', 'waza', 'particle')
@@ -27,12 +27,6 @@ def rows_by_radius(m):
                  for edge in (min(far), max(far)))
 
 
-@needs_files
-def test_tri_attack_s_ring_is_thin_and_outer():
-    inner, outer = rows_by_radius(mesh('ew161', 'ew161_fire_tail', 'ring'))
-    assert inner < 0.1 and outer > 0.9, (inner, outer)      # its picture is opaque below 0.6 of V
-
-
 def as_filed(move, name, emitter):
     """The same mesh's picture places as the file holds them."""
     with open(os.path.join(PARTICLE, move, name + '.ptcl'), 'rb') as f:
@@ -46,12 +40,107 @@ def as_filed(move, name, emitter):
 
 
 @needs_files
-def test_a_repeating_picture_s_mesh_is_turned():
-    of = ('ew014', 'ew014_up', 'ring_under_wind_Copy1')
-    assert mesh(*of)['uv'] == [[u, pytest.approx(1.0 - v, abs=1e-3)] for u, v in as_filed(*of)]
-
-
-@needs_files
 def test_a_clamped_picture_s_mesh_is_as_filed():
     of = ('ew030', 'ew030_df_hit', 'roll')
     assert mesh(*of)['uv'] == as_filed(*of)
+
+
+def middle_v(m):
+    """(V of the points on the axis, V of the outermost ones) of a dish."""
+    far = [math.hypot(p[0], p[1]) for p in m['pos']]
+    edge = max(far)
+    return (sum(uv[1] for r, uv in zip(far, m['uv']) if r < 0.5) / sum(r < 0.5 for r in far),
+            sum(uv[1] for r, uv in zip(far, m['uv']) if abs(r - edge) < 0.5) / sum(abs(r - edge) < 0.5 for r in far))
+
+
+@needs_files
+def test_a_clamped_picture_with_a_start_or_a_sheet_is_as_filed():
+    """A picture clamped down whose file gives it a start or a slide down, or whose sheet has cells under one another, is laid as the file
+    lays the mesh (design 12-28, rings and bursts: TRI ATTACK's rings, JUMP KICK's crown)."""
+    inner, outer = rows_by_radius(mesh('ew161', 'ew161_fire_tail', 'ring'))
+    assert inner > 0.9 and outer < 0.1, (inner, outer)
+    for name in ('hit_ring_back2', 'hit_ring'):
+        at_axis, at_rim = middle_v(mesh('ew026', 'ew026_foot', name))
+        assert at_axis > 0.99 and at_rim < 0.01, (name, at_axis, at_rim)
+
+
+def lit_to(move, name, emitter, age, step=0.570):
+    """The largest radius of the ring the picture lights `age` frames on: the maker's own record (`made.merge`), the player's sum (V times
+    the down times, plus the slide by age, plus where it starts), the clamped picture whole from `step` down (measured in its file)."""
+    with open(os.path.join(PARTICLE, move, name + '.ptcl'), 'rb') as f:
+        record = next(e for e in lg_particles.read(f.read(), places=True) if e['name'] == emitter and 'mesh' in e)
+    slot = {'slot': 0, 'picture': 'p', 'file': 'p', 'across': 1, 'down': 1, 'frames': 1, 'wrap': ['repeat', 'clamp'], 'repeat': [1, 1]}
+    e, = made.merge({'steps': []}, {'f': [record]}, {'f': {'emitters': [{'name': emitter, 'slots': [slot]}]}})['files']['f']
+    m = e['mesh']
+    times, slid = e['slide'][0][1], e['slide'][0][3]
+    start = e.get('slide_at', [[0, 0]])[0][1]
+    lit = [math.hypot(p[0], p[1]) for p, uv in zip(m['pos'], m['uv']) if min(max(uv[1] * times + slid * age + start, 0.0), 1.0) >= step]
+    rows = sorted({(round(math.hypot(p[0], p[1]), 2), uv[1]) for p, uv in zip(m['pos'], m['uv'])})
+    # between two rows the step falls where V meets it
+    found = max(lit, default=0.0)
+    for (r0, v0), (r1, v1) in zip(rows, rows[1:]):
+        a, b = (min(max(v * times + slid * age + start, 0.0), 1.0) for v in (v0, v1))
+        if a >= step > b:
+            found = max(found, r0 + (r1 - r0) * (a - step) / (a - b))
+    return found
+
+
+@needs_files
+def test_tri_attack_s_ring_is_a_thin_line_over_its_life():
+    of = ('ew161', 'ew161_fire_tail', 'ring')
+    assert 21.5 < lit_to(*of, 0) < 22.5, lit_to(*of, 0)
+    assert lit_to(*of, 8) < 19.5, lit_to(*of, 8)
+    assert lit_to(*of, 12) == 0.0, lit_to(*of, 12)
+
+
+@needs_files
+def test_every_mesh_is_read_as_its_file_holds_it():
+    for of in (('ew063', 'ew063_hitbeam', 'hit'), ('ew034', 'ew034_jump', 'nor_circle01'), ('ew076', 'ew076_beam', 'ring_add'),
+               ('ew161', 'ew161_fire_tail', 'ring'), ('ew026', 'ew026_foot', 'hit_ring'), ('ew030', 'ew030_df_hit', 'roll')):
+        assert mesh(*of)['uv'] == as_filed(*of), of
+
+
+@needs_files
+def test_hyper_beam_s_hit_wears_its_torn_tips_on_its_rim():
+    m = mesh('ew063', 'ew063_hitbeam', 'hit')
+    inner = [uv[1] for p, uv in zip(m['pos'], m['uv']) if p[2] == 0 and math.hypot(p[0], p[1]) < 232]
+    rim = [uv[1] for p, uv in zip(m['pos'], m['uv']) if math.hypot(p[0], p[1]) > 300]
+    assert inner and 0.5 < sum(inner) / len(inner) < 0.6, inner[:8]
+    assert rim and max(rim) < 0.2, max(rim)
+
+
+@needs_files
+def test_no_mesh_program_turns_v_but_by_its_chance_flag():
+    """Why the rule is the file's: a mesh's V is turned in a program only inside two IFs (a bit of the word at 0x50 and the particle's
+    chance), and no mesh emitter of the moves sets either bit."""
+    seen = 0
+    for path in glob.glob(os.path.join(PARTICLE, '*', '*.ptcl')):
+        with open(path, 'rb') as f:
+            data = f.read()
+        flat = lg_particle.flatten(lg_particle.walk(data, 0x40))
+        texts = lg_program.programs(data)
+        for k in (k for k in flat if k['tag'] == 'EMTR'):
+            block = data[k['data']:]
+            if not struct.unpack_from('<Q', block, lg_particles.PRIMITIVE)[0]:
+                continue
+            program = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
+            if program >= len(texts):
+                continue
+            seen += 1
+            assert not struct.unpack_from('<I', block, 0x50)[0] & (3 << 19), path
+            depth = 0
+            for line in texts[program][0].splitlines():
+                word = line.strip()
+                depth += word.startswith('IF ') - word.startswith('ENDIF')
+                assert '-vertex.attrib[1].y' not in word or depth >= 2, (path, line)
+    assert seen > 500, seen
+
+
+@needs_files
+def test_a_move_s_card_in_its_emitter_s_plane_leans_as_the_emitter_is_turned():
+    """PSYBEAM's white lines (BUG-5e1a7bfd) are cards in their emitter's plane (0x8aa 3) of an emitter turned a quarter about x, so they
+    lie along the beam; a move's card kept no plane and stood upright."""
+    with open(os.path.join(PARTICLE, 'ew060', 'ew060_at_beam.ptcl'), 'rb') as f:
+        cards = {e['name']: e for e in lg_particles.read(f.read())}
+    assert cards['lines']['plane'] == [1.5708, 0.0, 0.0], cards['lines'].get('plane')
+    assert 'plane' not in cards['glow']

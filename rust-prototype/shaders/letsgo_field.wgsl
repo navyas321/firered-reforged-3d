@@ -138,6 +138,7 @@ struct FadeData {
     e: vec4<f32>, // x how far everything is faded toward red (SWEET SCENT: BeginNormalPaletteFade), 0 to 1
     shade: vec4<f32>, // the field weather's shade (field_weather.c ApplyGammaShift): x taken off by the normal gamma table (the world), y by the alt table (object events)
     f: vec4<f32>, // x how far a solid thing on the line may be thinned: 0.85 under an open sky, 1 in a map with no sky (letsgo_material::fade_most)
+    sea: vec4<f32>, // xy what a world position is moved by to read the made sea's picture (zone_scene::sea_frames)
     others: array<vec4<f32>, 12>, // people and items near RED that are looked at as he is (cutaway::others): xyz the point, w 1 when used
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(115) var<storage, read> fade_data: FadeData;
@@ -594,7 +595,9 @@ fn object_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     }
     // In light, once, as the ground, the cliffs and the crowns take theirs: to the power 2.2 first it was about laid on twice, and a
     // sign's board in a tree's shadow came out almost black where Let's Go's stays brown.
-    let base = col * mix(lg.shadow.rgb, vec3<f32>(1.0), object_lit(l));
+    // One shade, not two (`one_shade`): a face AutoShadow has taken toward its ShadowColor is not taken again by the light's shade colour.
+    let taken = select(0.0, auto_shade(normalize(in.world_normal)), fade_data.f.x < 1.0);
+    let base = col * mix(lg.shadow.rgb, vec3<f32>(1.0), max(object_lit(l), taken));
     return (base + col * lg.deep.rgb * high * l.open) * (l.full / lg.light_ref);
 }
 
@@ -720,12 +723,22 @@ fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 // by half the eye's x, shown by Fresnel between the material's Min and Max times its Strength. Which speed goes with which read is
 // a reading of the constants' order.
 const SKY_SCALE: f32 = 0.1;
-fn own_water_colour(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
+// Where the sea's picture is read (letsgo_material::sea_place): a made sea under the sky by its place in the world, moved by the frame
+// its zones share, so that two sheets that meet read one picture; every other water by its own coordinates.
+fn sea_place(in: VertexOutput) -> vec2<f32> {
+    if (lg.glass_edge.w > 0.5) {
+        let at = in.world_position.xz + fade_data.sea.xy;
+        return vec2<f32>(at.x / 6.0, -at.y / 6.0);
+    }
 #ifdef VERTEX_UVS_A
-    let uv = in.uv;
+    return in.uv;
 #else
-    let uv = vec2<f32>(0.0);
+    return vec2<f32>(0.0);
 #endif
+}
+
+fn own_water_colour(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
+    let uv = sea_place(in);
     let t = globals.time;
     let s1 = lg.scroll_a.xy;
     let s3 = lg.scroll_b.xy;
@@ -977,6 +990,14 @@ fn ground_whole(in: VertexOutput) -> vec3<f32> {
 #endif
 #endif
 
+// A level face of a cliff that lays the lawn again (white.w 1) is the ground: it lies beside floors of the same two pictures (Seafoam B3F's
+// floor under its grass), so it places the blend picture as they do, by the first coordinates the file names for it (Tex00_UV 0); by the
+// world's, the two soil pictures mixed otherwise on each side and a straight step in tone ran along the floor's edge (BUG-5e1a7bdf). Its
+// rim light stays: the cliff's file switches RimLight on.
+fn lawn_top(kind: u32, mixed: f32, normal: vec3<f32>) -> bool {
+    return kind == KIND_CLIFF && mixed > 0.5 && mixed < 1.5 && normalize(normal).y > 0.99;
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
@@ -1025,7 +1046,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if (lg.kind == KIND_BLEND2) {
             at = in.world_position.xz * GROUND_BLEND_REPEAT / 3.0;
         }
-        if (lg.kind == 1u) {
+        if (lg.kind == 1u || lawn_top(lg.kind, lg.white.w, in.world_normal)) {
             at = ground_blend_at(in.uv);
         }
 #ifdef VERTEX_UVS_B

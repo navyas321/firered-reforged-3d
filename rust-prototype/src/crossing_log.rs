@@ -45,6 +45,12 @@ pub struct Row {
     /// The render world's whole `Render` schedule, and its `Render` set (the graph, submit and present): the last one that ended.
     pub render_ms: f32,
     pub graph_ms: f32,
+    /// The hand-over from the main world to the render world, and the render world's stages ahead of the graph, in ms: the upload of
+    /// meshes, pictures and materials; pipeline specialization; queueing and sorting; and the prepare that makes the bind groups.
+    pub extract_ms: f32,
+    pub stages: [f32; STAGES],
+    /// Pipelines asked of the engine's cache since the frame before (each is compiled once).
+    pub pipelines_new: usize,
     pub spawned: usize,
     pub despawned: usize,
     /// Asset events of the frame: meshes, images, materials, scenes.
@@ -68,15 +74,27 @@ impl Row {
     }
 }
 
+/// The render world's timed stages (`Row::stages`), by their names in the line: each runs from its own mark to the next one's.
+const STAGE_NAMES: [&str; 4] = ["assets", "specialize", "queue", "prepare"];
+pub const STAGES: usize = STAGE_NAMES.len();
+
 /// The text of one `[XFRAME]` line: `k` is the frame's place against the crossing (-2 .. 30; 0 is the frame that changed the map).
 pub fn line(map: &str, k: i64, r: &Row) -> String {
     let k = if k == 0 { "0".to_string() } else { format!("{k:+}") };
     format!(
-        "[XFRAME] {map} k={k} frame={:.2} rebuild={:.2} keep_scenes={:.2} release_pieces={:.2} settle={:.2} spawn={:.2} scenes_ready={} nodes={} \
+        "[XFRAME] {map} k={k} frame={:.2} rebuild={:.2} keep_scenes={:.2} release_pieces={:.2} settle={:.2} other={} spawn={:.2} scenes_ready={} nodes={} \
          meshes={}/{}B images={}/{}B upload_busy={} held_back={} unprepared={} unmade={} pending={} prepared={}",
-        r.frame_ms, r.rebuild, r.keep_scenes, r.release_pieces, r.settle, r.spawn_ms, r.scenes_ready, r.nodes, r.meshes, r.mesh_bytes, r.images,
+        r.frame_ms, r.rebuild, r.keep_scenes, r.release_pieces, r.settle, other(r), r.spawn_ms, r.scenes_ready, r.nodes, r.meshes, r.mesh_bytes, r.images,
         r.image_bytes, u8::from(r.busy), r.held_back, r.unprepared, r.unmade, r.pending, r.prepared
     )
+}
+
+/// The two slowest timed systems that have no column of their own on an `[XFRAME]` line, `name:ms`.
+fn other(r: &Row) -> String {
+    let mut rest: Vec<_> = r.systems.iter().filter(|(n, _)| !["rebuild", "keep_scenes", "release_pieces", "settle"].contains(n)).collect();
+    rest.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let top: Vec<String> = rest.iter().take(2).map(|(n, ms)| format!("{n}:{ms:.1}")).collect();
+    if top.is_empty() { "none".to_string() } else { top.join(",") }
 }
 
 /// A frame at or over this many milliseconds is told wherever it falls: the long frames of a walk came seconds after a crossing,
@@ -98,9 +116,10 @@ fn parts(r: &Row) -> String {
     let top: Vec<String> = by_time.iter().take(3).map(|(n, ms)| format!("{n}:{ms:.1}")).collect();
     let top = if top.is_empty() { "none".to_string() } else { top.join(",") };
     let [mesh, image, material, scene] = r.events;
+    let stages: String = STAGE_NAMES.iter().zip(r.stages).map(|(name, ms)| format!(" {name}={ms:.2}")).collect();
     format!(
-        " top={top} main={:.2} outside_main={:.2} render={:.2} render_graph={:.2} entities=+{}/-{} events=mesh:{mesh},image:{image},material:{material},scene:{scene}",
-        r.main_ms, (r.frame_ms - r.main_ms).max(0.), r.render_ms, r.graph_ms, r.spawned, r.despawned
+        " top={top} main={:.2} outside_main={:.2} render={:.2} render_graph={:.2} entities=+{}/-{} events=mesh:{mesh},image:{image},material:{material},scene:{scene} extract={:.2}{stages} pipelines_new={}",
+        r.main_ms, (r.frame_ms - r.main_ms).max(0.), r.render_ms, r.graph_ms, r.spawned, r.despawned, r.extract_ms, r.pipelines_new
     )
 }
 
@@ -127,6 +146,11 @@ impl Window {
                 }
             }
             out.push(line(&map, k, &row));
+            // The crossing frame's parts are told however long it took: a pause of 75 ms is under the long frame's line. A long frame
+            // after it is told as any other: a picture of 1319 ms in Fuchsia's window said nothing of where its time went.
+            if k == 0 || row.frame_ms >= LONG_FRAME_MS {
+                out.push(long_line(&row));
+            }
             if k < AFTER {
                 self.armed = Some((map, k + 1));
             }
@@ -156,6 +180,13 @@ struct State {
     graph_from: Option<Instant>,
     render_ms: f32,
     graph_ms: f32,
+    extract_ms: f32,
+    /// The mark the stage in hand began at, the stages of the render frame in hand, and those of the last one that ended.
+    mark: Option<Instant>,
+    stages_now: [f32; STAGES],
+    stages: [f32; STAGES],
+    pipelines_new: usize,
+    pipelines: usize,
     /// The render world's count of prepared materials at the last frame's end.
     materials: usize,
 }
@@ -164,7 +195,7 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
     let mut g = STATE.lock().ok()?;
-    let s = g.get_or_insert_with(|| State { window: Window::default(), cur: Row::default(), last: None, spawn_from: None, main_from: None, render_from: None, graph_from: None, render_ms: 0., graph_ms: 0., materials: 0 });
+    let s = g.get_or_insert_with(|| State { window: Window::default(), cur: Row::default(), last: None, spawn_from: None, main_from: None, render_from: None, graph_from: None, render_ms: 0., graph_ms: 0., extract_ms: 0., mark: None, stages_now: [0.; STAGES], stages: [0.; STAGES], pipelines_new: 0, pipelines: 0, materials: 0 });
     Some(f(s))
 }
 
@@ -220,6 +251,43 @@ fn graph_start() {
 fn graph_end() {
     with(|s| s.graph_from.take().map(|t| s.graph_ms = ms_since(t)));
 }
+/// The stage `ended` (by its place in `STAGE_NAMES`) is over, or none at the first mark; the next begins here.
+fn mark(ended: Option<usize>) {
+    with(|s| {
+        let now = Instant::now();
+        if let (Some(i), Some(from)) = (ended, s.mark) {
+            s.stages_now[i] = now.duration_since(from).as_secs_f32() * 1000.;
+        }
+        s.mark = Some(now);
+    });
+}
+fn stage_assets() {
+    mark(None);
+}
+fn stage_specialize() {
+    mark(Some(0));
+}
+fn stage_views() {
+    mark(Some(1));
+}
+fn stage_queue() {
+    mark(None);
+}
+fn stage_prepare() {
+    mark(Some(2));
+}
+fn stage_graph() {
+    mark(Some(3));
+    with(|s| s.stages = s.stages_now);
+}
+fn count_pipelines(cache: Res<bevy::render::render_resource::PipelineCache>) {
+    let held = cache.pipelines().count();
+    with(|s| {
+        // (summed until the main world's frame takes it)
+        s.pipelines_new += held.saturating_sub(s.pipelines);
+        s.pipelines = held;
+    });
+}
 /// What the frame made, dropped and was told about its assets.
 fn count_changes(
     spawned: Query<(), Added<Transform>>,
@@ -249,6 +317,26 @@ pub fn install(app: &mut App) {
                 graph_end.after(RenderSystems::Render).before(RenderSystems::Cleanup),
             ),
         );
+        render.add_systems(
+            Render,
+            (
+                stage_assets.after(RenderSystems::ExtractCommands).before(RenderSystems::PrepareAssets),
+                stage_specialize.after(RenderSystems::PrepareAssets).before(RenderSystems::PrepareMeshes),
+                stage_views.after(RenderSystems::PrepareMeshes).before(RenderSystems::ManageViews),
+                stage_queue.after(RenderSystems::ManageViews).before(RenderSystems::Queue),
+                stage_prepare.after(RenderSystems::PhaseSort).before(RenderSystems::Prepare),
+                stage_graph.after(RenderSystems::Prepare).before(RenderSystems::Render),
+                count_pipelines.after(RenderSystems::Render).before(RenderSystems::Cleanup),
+            ),
+        );
+        // The hand-over is no system of either world: the engine's own function is run inside a clock.
+        if let Some(mut hand_over) = render.take_extract() {
+            render.set_extract(move |main, sub| {
+                let from = Instant::now();
+                hand_over(main, sub);
+                with(|s| s.extract_ms = ms_since(from));
+            });
+        }
     }
 }
 
@@ -274,6 +362,7 @@ pub fn frame_end(meshes: Res<Assets<Mesh>>, images: Res<Assets<Image>>, uploads:
         }
         s.cur.main_ms = s.main_from.take().map_or(0., ms_since);
         (s.cur.render_ms, s.cur.graph_ms) = (s.render_ms, s.graph_ms);
+        (s.cur.extract_ms, s.cur.stages, s.cur.pipelines_new) = (s.extract_ms, s.stages, std::mem::take(&mut s.pipelines_new));
         let row = std::mem::take(&mut s.cur);
         s.window.end_frame(row)
     }) else {
@@ -291,12 +380,12 @@ mod tests {
 
     #[test]
     fn a_long_frame_names_its_three_slowest_systems_and_the_parts_beside_them() {
-        let mut r = Row { frame_ms: 200.0, main_ms: 40.0, render_ms: 150.0, graph_ms: 140.0, spawned: 3, despawned: 1, events: [2, 0, 4, 1], ..Default::default() };
+        let mut r = Row { frame_ms: 200.0, main_ms: 40.0, render_ms: 150.0, graph_ms: 140.0, spawned: 3, despawned: 1, events: [2, 0, 4, 1], extract_ms: 4.0, stages: [12.0, 30.0, 2.0, 7.5], pipelines_new: 3, prepared: 16, ..Default::default() };
         for (name, ms) in [("zone_spawn", 6.0), ("rebuild", 9.0), ("hold_textures", 1.0), ("zone_spawn", 5.0), ("settle", 2.0)] {
             r.note(name, ms);
         }
         let line = long_line(&r);
-        assert!(line.ends_with(" top=zone_spawn:11.0,rebuild:9.0,settle:2.0 main=40.00 outside_main=160.00 render=150.00 render_graph=140.00 entities=+3/-1 events=mesh:2,image:0,material:4,scene:1"), "{line}");
+        assert!(line.ends_with(" top=zone_spawn:11.0,rebuild:9.0,settle:2.0 main=40.00 outside_main=160.00 render=150.00 render_graph=140.00 entities=+3/-1 events=mesh:2,image:0,material:4,scene:1 extract=4.00 assets=12.00 specialize=30.00 queue=2.00 prepare=7.50 pipelines_new=3"), "{line}");
         assert!(long_line(&Row::default()).contains(" top=none "));
         assert!(Window::default().end_frame(Row { frame_ms: LONG_FRAME_MS - 1.0, ..r }).is_empty());
     }
@@ -309,5 +398,25 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert!(lines[0].starts_with("[LONG] frame=140.00 ") && lines[0].contains("unprepared=240 unmade=0 pending=0 prepared=37 top="), "{}", lines[0]);
         assert!(line("route1", 1, &Row { prepared: -3, ..Default::default() }).ends_with("pending=0 prepared=-3"));
+    }
+    #[test]
+    fn the_crossing_frame_s_parts_are_told_however_long_it_took() {
+        let mut w = Window::default();
+        w.arm("vermilion");
+        let lines = w.end_frame(Row { frame_ms: 75.0, ..Default::default() });
+        assert!(lines.len() == 2 && lines[0].starts_with("[XFRAME] vermilion k=0 ") && lines[1].starts_with("[LONG] frame=75.00 "), "{lines:?}");
+        assert_eq!(w.end_frame(Row { frame_ms: 75.0, ..Default::default() }).len(), 1, "the frames after it: their own line alone");
+        let long = w.end_frame(Row { frame_ms: 1319.0, ..Default::default() });
+        assert!(long.len() == 2 && long[0].starts_with("[XFRAME] vermilion k=+2 ") && long[1].starts_with("[LONG] frame=1319.00 "), "{long:?}");
+    }
+
+    #[test]
+    fn a_crossing_line_names_the_two_slowest_systems_without_a_column() {
+        let mut r = Row::default();
+        for (name, ms) in [("rebuild", 30.0), ("zone_spawn", 6.0), ("own_ground", 1.0), ("zones_ahead", 9.0), ("zone_spawn", 5.0)] {
+            r.note(name, ms);
+        }
+        assert!(line("vermilion", 0, &r).contains(" settle=0.00 other=zone_spawn:11.0,zones_ahead:9.0 spawn="), "{}", line("vermilion", 0, &r));
+        assert!(line("vermilion", 0, &Row::default()).contains(" other=none "));
     }
 }

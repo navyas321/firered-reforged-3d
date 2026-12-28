@@ -19,6 +19,7 @@ use super::{battle_director, battle_screen, battle_stage, letsgo_material, model
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use firered_native_prototype::{move_looks, move_tasks};
+use firered_native_prototype::made_move::Asked;
 
 /// The tint quad of the whole view (spawned on first use).
 #[derive(Component)]
@@ -239,13 +240,13 @@ fn hurt_stood_down(target: usize, shows: bool) -> [bool; move_tasks::SIDES] {
 
 /// Hands each clip the made move asks for (`Made::clips`: the user's, the target's) to its battler once, as its step comes; a look on
 /// the user alone has one Pokemon.
-fn hand_clips(side: usize, target: usize, at_self: bool, asked: [Option<(usize, bool)>; 2], last: &mut [Option<usize>; 2], clip: &mut [(u32, bool); move_tasks::SIDES]) {
+fn hand_clips(side: usize, target: usize, at_self: bool, asked: [Option<(usize, Asked)>; 2], last: &mut [Option<usize>; 2], clip: &mut [(u32, Asked); move_tasks::SIDES]) {
     for (who, asked) in asked.into_iter().enumerate().take(if at_self { 1 } else { 2 }) {
-        let Some((step, hurt)) = asked else { continue };
+        let Some((step, asked)) = asked else { continue };
         if last[who] != Some(step) {
             last[who] = Some(step);
             let b = [side, target][who];
-            clip[b] = (clip[b].0.wrapping_add(1), hurt);
+            clip[b] = (clip[b].0.wrapping_add(1), asked);
         }
     }
 }
@@ -287,6 +288,7 @@ fn made_out(made: &firered_native_prototype::made_move::Made, frame: f32, sides:
         let [_, yaw, roll] = stage.turn[who];
         out.pose[sides[who]] = move_tasks::Pose { offset: stage.offset[who], scale: stage.scale[who], yaw, roll, visible };
         out.battler_tint[sides[who]] = made_wash(stage.wash[who], who == 0);
+        out.battler_shade[sides[who]] = made_shade(stage.wash[who]);
         out.boxes_hidden[sides[who]] = !stage.boxes[who];
     }
     out
@@ -377,7 +379,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         let (alpha, scroll_px) = move_looks::stat_stripe_at(&stripe, look.t * move_tasks::FRAMES_PER_SEC);
         battle_director::Stripe { side: look.side, stripe, alpha, scroll_px }
     });
-    player.screen_fx = battle_director::ScreenFx { tint: out.tint, battler_tint: out.battler_tint, camera: out.camera, ground: out.ground, backdrop: out.backdrop, stripe };
+    player.screen_fx = battle_director::ScreenFx { tint: out.tint, battler_tint: out.battler_tint, battler_shade: out.battler_shade, camera: out.camera, ground: out.ground, backdrop: out.backdrop, stripe };
     out
 }
 
@@ -400,6 +402,48 @@ fn spawn_tint(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Asset
     // The ground's veil has a mesh of its own: it is laid over the ground corner by corner (`draped`).
     let lying = meshes.add(veil_mesh(draped(&Transform::default(), &|_, _| 0.)));
     c.spawn((veil(TintQuad), on_the_ground(), Mesh3d(lying), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
+}
+
+/// A sheet like the veils', drawn covering nothing all through a battle. A sheet's render pipeline is built the first time one
+/// is drawn, which can take seconds, and nothing of that kind shows until then: the first darkening of a run stood out in one
+/// picture, half way through its look, after a whole move's light had shown nothing (BUG-5e1a7ba7).
+#[derive(Component)]
+pub(super) struct WarmVeil;
+
+fn stand_warm(c: &mut Commands, battle: bool, standing: Option<(Entity, &mut Visibility)>, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
+    let want = if battle { Visibility::Visible } else { Visibility::Hidden };
+    match standing {
+        Some((_, shown)) => {
+            if *shown != want {
+                *shown = want;
+            }
+        }
+        None if battle => {
+            let mesh = meshes.add(veil_mesh(draped(&Transform::default(), &|_, _| 0.)));
+            let material = materials.add(StandardMaterial { depth_bias: VEIL_FIRST, ..sheet() });
+            // (never culled: a mesh out of the view asks for no pipeline)
+            c.spawn((veil(WarmVeil), bevy::camera::visibility::NoFrustumCulling, Mesh3d(mesh), MeshMaterial3d(material), Transform::default(), want));
+        }
+        None => {}
+    }
+}
+
+/// `stand_warm` as the game runs it.
+pub(super) fn keep_warm(mut c: Commands, screen: Res<battle_screen::Screen>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut warm: Query<(Entity, &mut Visibility), With<WarmVeil>>) {
+    let mut standing = warm.iter_mut().next();
+    stand_warm(&mut c, screen.active, standing.as_mut().map(|(e, v)| (*e, &mut **v)), &mut meshes, &mut materials);
+}
+
+/// Writes `mesh` over `id` where its corners differ. A changed mesh is taken off the card at once and waits its turn to go on
+/// again behind whatever else the frame uploads (the trail pass's two pictures of the view): the veil was gone for two
+/// pictures in the middle of HAIL's look (BUG-5e1a7ba7). A change of its colour alone is its material's.
+fn write_veil(meshes: &mut Assets<Mesh>, id: &Handle<Mesh>, mesh: Mesh) -> bool {
+    let at = |m: &Mesh| m.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()).map(<[_]>::to_vec);
+    if meshes.get(id).is_some_and(|old| at(old) == at(&mesh)) {
+        return false;
+    }
+    let _ = meshes.insert(id, mesh);
+    true
 }
 
 /// The veil behind the Pokemon under a tint of the whole view (spawned on first use, with `TintQuad` as the tint's).
@@ -498,13 +542,13 @@ pub(super) fn update(
                                 let height = |x: f32, z: f32| if battle_strip::world_battle() { scenery.ground(prefs.letsgo_scenery, &sim.game.map, x, z) } else { flat_under(&lying, x, z) };
                                 let (corners, tris) = darkening(&lying, &height, pos, rot, tint_at, size);
                                 let (place, corners) = from_middle(lying.translation, corners);
-                                let _ = meshes.insert(&mesh.0, veil_mesh((corners, tris)));
+                                write_veil(&mut meshes, &mesh.0, veil_mesh((corners, tris)));
                                 place
                             }
                             None => Transform::from_translation(pos + rot * (Vec3::NEG_Z * tint_at)).with_rotation(rot).with_scale(Vec3::new(size, size, 1.)),
                         };
                         if !on_ground {
-                            let _ = meshes.insert(&mesh.0, if falls { fall_mesh(size, half_view) } else { Rectangle::new(1., 1.).into() });
+                            write_veil(&mut meshes, &mesh.0, if falls { fall_mesh(size, half_view) } else { Rectangle::new(1., 1.).into() });
                         }
                         if let Some(mat) = materials.get_mut(&m.0) {
                             let strength = if falls { (w[3] * FALL_TOP).min(1.) } else { w[3] };
@@ -577,15 +621,27 @@ pub(super) fn update(
 /// The wash a made move's `tint` puts on a Pokemon.
 fn made_wash(w: [f32; 4], user: bool) -> [f32; 4] {
     // Bounded as our own moves' washes are (move_tasks: at most 0.65 of the colour).
-    // But a made move's own darkening of its user goes as far as its file says (Harden turns it black); light does not.
-    let most = if user { 0.65 + 0.35 * (1. - w[0].max(w[1]).max(w[2]).clamp(0., 1.)) } else { 0.65 };
-    [w[0], w[1], w[2], w[3].min(most)]
+    // But a made move's own darkening of its user goes as far as its file says (Harden turns it black), and so does a colour on either
+    // side (TOXIC's magenta at 0.8 on its foe); white light does not.
+    let (high, low) = (w[0].max(w[1]).max(w[2]), w[0].min(w[1]).min(w[2]));
+    let hue = if high > 0. { ((high - low) / high).clamp(0., 1.) } else { 0. };
+    let dark = if user { 1. - high.clamp(0., 1.) } else { 0. };
+    [w[0], w[1], w[2], w[3].min(0.65 + 0.35 * hue.max(dark))]
+}
+
+/// The colour of a made move's `tint` also multiplies the Pokemon's own, and its power then lays the colour flat over it: with no
+/// power (SUPERPOWER's gold, BULK UP's red) that is all it does. (A reading: those files give a colour and no power at either end.)
+fn made_shade(w: [f32; 4]) -> [f32; 3] {
+    let c = Color::srgb(w[0], w[1], w[2]).to_linear();
+    let left = 1. - w[3].clamp(0., 1.);
+    [(1. - c.red).clamp(0., 1.) * left, (1. - c.green).clamp(0., 1.) * left, (1. - c.blue).clamp(0., 1.) * left]
 }
 
 /// (the colour, the light to add, and the share of its own light and shine the material keeps: all of it up to the bound, none
 /// under a whole black)
-fn washed(c: [f32; 4], base: Color) -> (Color, LinearRgba, f32) {
-    let b = base.to_linear();
+fn washed(c: [f32; 4], shade: [f32; 3], base: Color) -> (Color, LinearRgba, f32) {
+    let mut b = base.to_linear();
+    (b.red, b.green, b.blue) = (b.red * (1. - shade[0]), b.green * (1. - shade[1]), b.blue * (1. - shade[2]));
     let a = c[3].clamp(0., 1.);
     let tint = Color::srgb(c[0], c[1], c[2]).to_linear();
     // The wash is the colour drawn mixed to the tint: its own gives way by `a` and the tint's light stands in for it. (Mixing its own colour
@@ -613,40 +669,42 @@ pub(super) fn apply_wash(
     washed_q: Query<(Entity, &Washed)>,
     mut std_assets: ResMut<Assets<StandardMaterial>>,
     mut field_assets: ResMut<Assets<letsgo_material::FieldMaterial>>,
-    mut state: Local<[[f32; 4]; move_tasks::SIDES]>,
+    mut state: Local<([[f32; 4]; move_tasks::SIDES], [[f32; 3]; move_tasks::SIDES])>,
 ) {
-    let want = if screen.active { director.player.screen_fx.battler_tint } else { [[0.; 4]; move_tasks::SIDES] };
-    if want == *state {
+    let fx = &director.player.screen_fx;
+    let now = if screen.active { (fx.battler_tint, fx.battler_shade) } else { Default::default() };
+    if now == *state {
         return;
     }
-    *state = want;
+    *state = now;
+    let (want, shaded) = now;
     for (root, ch) in &roots {
         let Some(side) = ch.battle_side() else { continue };
-        let w = want[side];
+        let (w, shade) = (want[side], shaded[side]);
         let mut stack = vec![root];
         while let Some(e) = stack.pop() {
             if let Ok(kids) = children.get(e) {
                 stack.extend(kids.iter());
             }
-            if w[3] > 0.002 {
+            if w[3] > 0.002 || shade.iter().any(|x| *x > 0.002) {
                 if let Ok((m, had)) = standard.get(e) {
                     match had.and_then(|h| h.standard.as_ref()) {
                         Some((_, copy)) => {
                             let original = had.and_then(|h| h.standard.as_ref()).map(|(o, _)| o.clone());
                             if let (Some(original), Some(mat)) = (original.and_then(|o| std_assets.get(&o).map(|o| (o.base_color, o.emissive, o.reflectance))), std_assets.get_mut(copy)) {
-                                let (col, em, keep) = washed(w, original.0);
+                                let (col, em, keep) = washed(w, shade, original.0);
                                 mat.base_color = col;
                                 mat.reflectance = original.2 * keep;
-                                mat.emissive = LinearRgba::new(original.1.red * keep + em.red, original.1.green * keep + em.green, original.1.blue * keep + em.blue, 1.);
+                                mat.emissive = LinearRgba::new(original.1.red * keep * (1. - shade[0]) + em.red, original.1.green * keep * (1. - shade[1]) + em.green, original.1.blue * keep * (1. - shade[2]) + em.blue, 1.);
                             }
                         }
                         None => {
                             let Some(src) = std_assets.get(&m.0).cloned() else { continue };
-                            let (col, em, keep) = washed(w, src.base_color);
+                            let (col, em, keep) = washed(w, shade, src.base_color);
                             let mut copy = src.clone();
                             copy.base_color = col;
                             copy.reflectance = src.reflectance * keep;
-                            copy.emissive = LinearRgba::new(src.emissive.red * keep + em.red, src.emissive.green * keep + em.green, src.emissive.blue * keep + em.blue, 1.);
+                            copy.emissive = LinearRgba::new(src.emissive.red * keep * (1. - shade[0]) + em.red, src.emissive.green * keep * (1. - shade[1]) + em.green, src.emissive.blue * keep * (1. - shade[2]) + em.blue, 1.);
                             let copy = std_assets.add(copy);
                             c.entity(e).try_insert((Washed { standard: Some((m.0.clone(), copy.clone())), field: None }, MeshMaterial3d(copy)));
                         }
@@ -657,19 +715,19 @@ pub(super) fn apply_wash(
                         Some((original, copy)) => {
                             let src = field_assets.get(original).map(|o| (o.base.base_color, o.base.emissive, o.base.reflectance));
                             if let (Some(src), Some(mat)) = (src, field_assets.get_mut(copy)) {
-                                let (col, em, keep) = washed(w, src.0);
+                                let (col, em, keep) = washed(w, shade, src.0);
                                 mat.base.base_color = col;
                                 mat.base.reflectance = src.2 * keep;
-                                mat.base.emissive = LinearRgba::new(src.1.red * keep + em.red, src.1.green * keep + em.green, src.1.blue * keep + em.blue, 1.);
+                                mat.base.emissive = LinearRgba::new(src.1.red * keep * (1. - shade[0]) + em.red, src.1.green * keep * (1. - shade[1]) + em.green, src.1.blue * keep * (1. - shade[2]) + em.blue, 1.);
                             }
                         }
                         None => {
                             let Some(src) = field_assets.get(&m.0).cloned() else { continue };
-                            let (col, em, keep) = washed(w, src.base.base_color);
+                            let (col, em, keep) = washed(w, shade, src.base.base_color);
                             let mut copy = src.clone();
                             copy.base.base_color = col;
                             copy.base.reflectance = src.base.reflectance * keep;
-                            copy.base.emissive = LinearRgba::new(src.base.emissive.red * keep + em.red, src.base.emissive.green * keep + em.green, src.base.emissive.blue * keep + em.blue, 1.);
+                            copy.base.emissive = LinearRgba::new(src.base.emissive.red * keep * (1. - shade[0]) + em.red, src.base.emissive.green * keep * (1. - shade[1]) + em.green, src.base.emissive.blue * keep * (1. - shade[2]) + em.blue, 1.);
                             let copy = field_assets.add(copy);
                             c.entity(e).try_insert((Washed { standard: None, field: Some((m.0.clone(), copy.clone())) }, MeshMaterial3d(copy)));
                         }
@@ -798,6 +856,47 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use super::*;
 
+    /// BUG-5e1a7ba7: from a battle's start a sheet of the veils' own kind is drawn covering nothing, so that its pipeline is
+    /// there when a look first darkens; outside a battle it is not drawn.
+    #[test]
+    fn a_battle_draws_a_veil_that_covers_nothing_from_its_start() {
+        let mut world = bevy::ecs::world::World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        let stand = |world: &mut bevy::ecs::world::World, battle: bool| {
+            world
+                .run_system_once(move |mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut warm: Query<(Entity, &mut Visibility), With<WarmVeil>>| {
+                    let mut standing = warm.iter_mut().next();
+                    stand_warm(&mut c, battle, standing.as_mut().map(|(e, v)| (*e, &mut **v)), &mut meshes, &mut materials);
+                })
+                .expect("the system runs");
+            let mut q = world.query_filtered::<(&Visibility, &MeshMaterial3d<StandardMaterial>), With<WarmVeil>>();
+            q.iter(world).map(|(v, m)| (*v, m.0.clone())).collect::<Vec<_>>()
+        };
+        assert!(stand(&mut world, false).is_empty(), "nothing outside a battle");
+        let drawn = stand(&mut world, true);
+        assert_eq!(drawn.len(), 1, "one sheet in a battle");
+        assert_eq!(drawn[0].0, Visibility::Visible, "and drawn");
+        let material = world.resource::<Assets<StandardMaterial>>().get(&drawn[0].1).expect("its material");
+        // (what picks the pipeline is the veils' own)
+        assert_eq!((material.base_color.alpha(), material.unlit, material.depth_bias), (0., true, VEIL_FIRST));
+        assert_eq!(stand(&mut world, true).len(), 1, "still one");
+        assert_eq!(stand(&mut world, false)[0].0, Visibility::Hidden, "and put away after");
+    }
+
+    /// BUG-5e1a7ba7: a veil whose corners stand is not uploaded again, so a change of its light alone never takes it off the
+    /// card; a veil laid elsewhere is.
+    #[test]
+    fn a_veil_is_uploaded_again_only_when_its_corners_move() {
+        let mut meshes = Assets::<Mesh>::default();
+        let at = |y: f32| veil_mesh(draped(&Transform::from_xyz(0., y, 0.), &|_, _| 0.));
+        let lifted = |y: f32| veil_mesh(draped(&Transform::from_xyz(y, 0., 0.), &|_, _| 0.));
+        let id = meshes.add(at(0.));
+        assert!(!write_veil(&mut meshes, &id, at(0.)), "the same corners");
+        assert!(write_veil(&mut meshes, &id, lifted(1.)), "others");
+        assert!(!write_veil(&mut meshes, &id, lifted(1.)));
+    }
+
     /// BUG-5e1a7b44: no sheet of a look's darkening or backdrop, as the game spawns them, casts a shadow (where one did, the floor
     /// behind it fell by two shares and the wall and the near floor by one) or can take one (it is unlit).
     #[test]
@@ -848,19 +947,61 @@ mod tests {
     /// stands for the user's darkening. A wash of light on it, and any wash on the other side, keep the bound.
     #[test]
     fn a_made_move_darkens_its_user_as_far_as_its_file_says() {
-        let (colour, _, keep) = washed(made_wash([0., 0., 0., 1.], true), Color::WHITE);
+        let (colour, _, keep) = washed(made_wash([0., 0., 0., 1.], true), [0.; 3], Color::WHITE);
         let c = colour.to_linear();
         assert!(c.red < 1e-6 && c.green < 1e-6 && c.blue < 1e-6 && keep < 1e-6, "flat black: {c:?} {keep}");
         assert_eq!(made_wash([1., 1., 1., 1.], true)[3], 0.65, "a flash of white keeps the bound");
         assert_eq!(made_wash([0., 0., 0., 1.], false)[3], 0.65, "the other side keeps it");
         assert_eq!(made_wash([0.2, 0., 0.8, 0.4], true), [0.2, 0., 0.8, 0.4], "a wash under the bound is as the file says");
-        assert_eq!(washed([0., 0., 0., 0.65], Color::WHITE).2, 1., "up to the bound its own light and shine stay");
+        assert_eq!(washed([0., 0., 0., 0.65], [0.; 3], Color::WHITE).2, 1., "up to the bound its own light and shine stay");
+    }
+
+    /// TOXIC's file lays (0.7, 0.1, 0.5) at power 0.8 on its foe: a yellow body comes out that share of the way to it.
+    #[test]
+    fn a_made_colour_on_the_foe_goes_as_far_as_its_file_says() {
+        let body = Color::srgb(0.98, 0.82, 0.24);
+        let (own, light, _) = washed(made_wash([0.7, 0.1, 0.5, 0.8], false), made_shade([0.7, 0.1, 0.5, 0.8]), body);
+        let (own, body, tint) = (own.to_linear(), body.to_linear(), Color::srgb(0.7, 0.1, 0.5).to_linear());
+        let shown = [own.red + light.red, own.green + light.green, own.blue + light.blue];
+        let asked = [(body.red, tint.red), (body.green, tint.green), (body.blue, tint.blue)].map(|(b, t)| b * 0.2 + t * 0.8);
+        assert!(shown.iter().zip(asked).all(|(s, a)| (s - a).abs() < 0.03), "{shown:?} for {asked:?}");
+    }
+
+    /// SUPERPOWER's file gives its user a gold and no power: the grey body takes the colour. No tint at all changes nothing.
+    #[test]
+    fn a_made_colour_with_no_power_multiplies_the_pokemons_own() {
+        let grey = Color::srgb(0.6, 0.6, 0.6);
+        let (own, light, _) = washed(made_wash([1., 0.6, 0.3, 0.], true), made_shade([1., 0.6, 0.3, 0.]), grey);
+        let (own, was) = (own.to_linear(), grey.to_linear());
+        assert!((own.red - was.red).abs() < 1e-4 && own.green < was.green * 0.5 && own.blue < was.blue * 0.2, "{own:?}");
+        assert_eq!(light, LinearRgba::new(0., 0., 0., 1.));
+        assert_eq!(made_shade([1., 1., 1., 0.]), [0.; 3]);
+    }
+
+    /// DIG's SANDSLASH went down and came up pitch black (5a311030f): a Pokemon no step tints takes no shade. A tint with no power still
+    /// multiplies its own colour.
+    #[test]
+    fn a_pokemon_no_step_tints_is_not_darkened() {
+        let made = |steps: &str| firered_native_prototype::made_move::Made::parse(&format!(r#"{{"format":1,"move":{{"rate":30,"end":20,"steps":[{steps}]}},"files":{{}}}}"#)).expect("the made-up move reads");
+        let out = |m: &firered_native_prototype::made_move::Made| made_out(m, 5., [0, 1], [1.; move_tasks::SIDES], &[Vec3::ZERO; 4], false);
+        let none = out(&made(r#"{"at":0,"to":10,"do":"move_back","who":0}"#));
+        assert_eq!([none.battler_shade[0], none.battler_shade[1]], [[0.; 3]; 2], "neither is darkened");
+        assert_eq!([none.battler_tint[0][3], none.battler_tint[1][3]], [0.; 2]);
+        let gold = out(&made(r#"{"at":0,"to":10,"do":"tint","who":0,"colour_from":[1,0.6,0.3],"power_from":0,"colour_to":[1,0.6,0.3],"power_to":0}"#));
+        assert_eq!(gold.battler_shade[0], made_shade([1., 0.6, 0.3, 0.]), "the user takes its gold");
+        assert_eq!(gold.battler_shade[1], [0.; 3], "the other, untouched, keeps its own");
+        // (a tint that starts later leaves the colours until its frame, one on the foe alone leaves the user, and black with no
+        // power is nothing)
+        let late = out(&made(r#"{"at":10,"to":12,"do":"tint","who":1,"colour_from":[1,1,1],"power_from":0,"colour_to":[0,0,0],"power_to":1}"#));
+        assert_eq!([late.battler_shade[0], late.battler_shade[1]], [[0.; 3]; 2]);
+        let nothing = out(&made(r#"{"at":0,"to":10,"do":"tint","who":0,"colour_from":[0,0,0],"power_from":0,"colour_to":[0,0,0],"power_to":0}"#));
+        assert_eq!(nothing.battler_shade[0], [0.; 3]);
     }
 
     /// TOXIC's foe: the share that is washed is the tint's, not its own colour.
     #[test]
     fn a_wash_takes_its_share_of_the_own_colour_away() {
-        let (colour, light, _) = washed([1., 0., 0., 0.5], Color::WHITE);
+        let (colour, light, _) = washed([1., 0., 0., 0.5], [0.; 3], Color::WHITE);
         let c = colour.to_linear();
         assert!((c.red - 0.5).abs() < 1e-4 && (c.green - 0.5).abs() < 1e-4, "{c:?}");
         assert!((light.red - 0.5).abs() < 1e-4 && light.green == 0., "{light:?}");
@@ -868,19 +1009,24 @@ mod tests {
 
     #[test]
     fn a_made_moves_clips_go_to_its_two_battlers_and_in_a_double_battle_the_others_are_left_alone() {
-        let (mut last, mut clip) = ([None; 2], [(0u32, false); 4]);
+        let (mut last, mut clip) = ([None; 2], [(0u32, Asked::Wait); 4]);
         // Side 0's move at battler 3: the user waits (step 0), the target is hurt (step 1).
-        hand_clips(0, 3, false, [Some((0, false)), Some((1, true))], &mut last, &mut clip);
-        assert_eq!(clip, [(1, false), (0, false), (0, false), (1, true)]);
+        hand_clips(0, 3, false, [Some((0, Asked::Wait)), Some((1, Asked::Hurt))], &mut last, &mut clip);
+        assert_eq!(clip, [(1, Asked::Wait), (0, Asked::Wait), (0, Asked::Wait), (1, Asked::Hurt)]);
         // The same step is handed on once; the next hurt again.
-        hand_clips(0, 3, false, [Some((0, false)), Some((1, true))], &mut last, &mut clip);
-        assert_eq!(clip[3], (1, true));
-        hand_clips(0, 3, false, [Some((0, false)), Some((4, true))], &mut last, &mut clip);
-        assert_eq!((clip[3], clip[1], clip[2]), ((2, true), (0, false), (0, false)));
+        hand_clips(0, 3, false, [Some((0, Asked::Wait)), Some((1, Asked::Hurt))], &mut last, &mut clip);
+        assert_eq!(clip[3], (1, Asked::Hurt));
+        hand_clips(0, 3, false, [Some((0, Asked::Wait)), Some((4, Asked::Hurt))], &mut last, &mut clip);
+        assert_eq!((clip[3], clip[1], clip[2]), ((2, Asked::Hurt), (0, Asked::Wait), (0, Asked::Wait)));
         // A look on the user alone has one Pokemon.
-        let (mut last, mut clip) = ([None; 2], [(0u32, false); 4]);
-        hand_clips(2, 2, true, [None, Some((3, true))], &mut last, &mut clip);
-        assert_eq!(clip, [(0, false); 4]);
+        let (mut last, mut clip) = ([None; 2], [(0u32, Asked::Wait); 4]);
+        hand_clips(2, 2, true, [None, Some((3, Asked::Hurt))], &mut last, &mut clip);
+        assert_eq!(clip, [(0, Asked::Wait); 4]);
+        // A named clip counts up once and is handed on.
+        let (mut last, mut clip) = ([None; 2], [(0u32, Asked::Wait); 4]);
+        hand_clips(0, 3, false, [None, Some((0, Asked::Special))], &mut last, &mut clip);
+        hand_clips(0, 3, false, [None, Some((0, Asked::Special))], &mut last, &mut clip);
+        assert_eq!(clip[3], (1, Asked::Special));
         // Only the target's battle hurt stands down: a second target of a spread move keeps the battle's own.
         assert_eq!(hurt_stood_down(3, true), [false, false, false, true]);
         assert_eq!(hurt_stood_down(3, false), [false; 4]);

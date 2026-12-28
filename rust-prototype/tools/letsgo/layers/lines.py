@@ -27,9 +27,10 @@ def _narrowest(walked, parted, there, start, here, held, ledges):
     return None
 
 
-def _parted(walked, ledges, shut, start, cells):
-    """Which of `cells` (by name) `shut` cuts off from `start`."""
-    open_, closed = anchors.distances(walked, start, ledges), anchors.distances(walked - shut, start, ledges)
+def _parted(walked, ledges, shut, start, cells, open_=None):
+    """Which of `cells` (by name) `shut` cuts off from `start`. `open_`: the distances with nothing shut, where the caller holds them."""
+    open_ = anchors.distances(walked, start, ledges) if open_ is None else open_
+    closed = anchors.distances(walked - shut, start, ledges)
 
     def met(far, c):  # a join is met by standing on one of its border cells, not beside it
         return min(far.get(x, anchors.FAR) for x in c) if isinstance(c, frozenset) else anchors._met(far, c)
@@ -88,8 +89,12 @@ def _shut_in_place(place, found, others, zone, plan, fr_walked, fr_entrance, zon
         there = {e["id"]: plan.cells[e["id"]] for e in others if e["id"] in plan.cells}
         here = plan.cells[block["id"]]
 
+        unshut = []      # (asked for every cell that might take it, the same each time)
+
         def parts(cell):
-            return _parted(zone["walked"], zone.get("ledges"), {cell}, tuple(zone_entrance), there) == parted
+            if not unshut:
+                unshut.append(anchors.distances(zone["walked"], tuple(zone_entrance), zone.get("ledges")))
+            return _parted(zone["walked"], zone.get("ledges"), {cell}, tuple(zone_entrance), there, unshut[0]) == parted
 
         doors = [tuple(zone_entrance)] + [plan.cells[e["id"]] for e in found if e["kind"] == "warp" and e["id"] in plan.cells]
         taken = set(plan.cells.values()) | set(doors) | {(x + dx, y + dy) for x, y in doors for dx, dy in anchors.STEPS}  # never on a doorstep

@@ -2755,6 +2755,11 @@ pub(super) fn camera(
             (n < track.position.len() as f32).then(|| held(track, b, n, until(track))).flatten()
         };
         if let Some((b, track, n)) = director.player.light_view() {
+            // A move's own camera passes the player's Pokemon on its right in Let's Go, where its file's runs on the left: mirrored
+            // for that side. The foe's side is not seen; unmirrored, it passes on the same side of the arena (a reading).
+            if director.player.moves_view() && b % 2 == 0 {
+                return held(&battle_waiting::mirrored(track), b, n, track.position.len());
+            }
             return held(track, b, n, track.position.len());
         }
         if let Some((b, t, release, opens)) = director.player.coming_out() {
@@ -2769,8 +2774,10 @@ pub(super) fn camera(
     let clip = own.or(clip).map(|p| if battle_strip::in_world() { p } else { battle_waiting::off_the_floor(p, 8.) });
     // D-2023: a view that fails its moment is not shown, home is: a send-out's sees the thrower until the ball opens and the
     // Pokemon after, a legendary's the legendary, and none has one who stands by across its subject.
+    let moves_view = director.player.moves_view() && own.is_some();
     let clip = clip.filter(|p| {
-        let Some((near, far, red, by)) = stood.as_ref() else { return true };
+        // (a move's own camera file is the move's: it plays as the file has it, a person across the user's place or not; a reading)
+        let Some((near, far, red, by)) = stood.as_ref().filter(|_| !moves_view) else { return true };
         // (a ball's light is told from the Pokemon it is about, standing or not)
         let thrown = director.player.coming_out().map(|(b, t, _, opens)| match t < opens {
             true => Some(seen_body(layout.person(director.player.person_of(b)), PERSON_RADIUS, trainer_height(heads.0[director.player.person_of(b)]))),
@@ -2786,12 +2793,18 @@ pub(super) fn camera(
         if thrown.is_some() || own.is_some() {
             return battle_seen::may_show(view, battle_seen::Must::Whole, &subjects, &others, home_safe());
         }
-        let stand: Vec<battle_seen::Body> = near.iter().chain(far).copied().collect();
-        battle_seen::may_show(view, battle_seen::Must::One, &stand, by, home_safe())
+        battle_seen::waiting_may_show(view, director.player.in_opening(), *near, *far, Some(*red), by, home_safe())
     });
     if let Some(p) = clip {
         eye = STAGE + Vec3::from(p.eye);
         look = eye + Vec3::from(p.forward) * 8.;
+        // (no side view, arc path or shot over a move's own camera)
+        if moves_view {
+            (state.side_k, state.path.move_k, big.0) = (0., 0., 0.);
+            *camera.0 = Transform::from_translation(world(over_lawn(eye, BATTLE_NEAR, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
+            *camera.1 = Projection::Perspective(PerspectiveProjection { fov: p.fov, near: BATTLE_NEAR, far: 600., ..default() });
+            return;
+        }
     }
     let main = (eye, look);
     // BC-20: the pose a look is sized from is the wide view's place when the look began (no look: the place now).
@@ -3991,15 +4004,26 @@ pub(super) fn made_arena(map: &firered_native_prototype::Map, cell: usize, surfi
     ground.or_else(|| kin.iter().copied().find(|n| made(n))).map(str::to_string)
 }
 
-/// Holds the reveal of the stage until every scene of it is in (or has failed: a battle never waits for a file that will not come).
-pub(super) fn hold_reveal(parts: Query<&SceneRoot, With<StagePart>>, server: Res<AssetServer>, scenes: Res<Assets<Scene>>, mut director: ResMut<super::battle_director::Director>) {
+/// A made zone's own pieces where the battle stands: not the neighbours, nor what is loaded ahead, nor one given up on.
+type OwnField = (With<super::zone_scene::ZonePiece>, Without<super::zone_scene::Neighbour>, Without<super::zone_scene::MadeAhead>, Without<super::zone_scene::GivenUp>);
+
+/// The longest the reveal waits for a field whose files are in and that still is not on the screen (seconds).
+const FIELD_HOLD_MAX: f32 = 10.;
+
+/// Holds the reveal of the stage until every scene of it, and of the field it stands on, is in (or has failed: a battle never
+/// waits for a file that will not come). A battle begun as the game started showed its first line over plain sky for six seconds.
+pub(super) fn hold_reveal(parts: Query<&SceneRoot, With<StagePart>>, field: Query<&SceneRoot, OwnField>, server: Res<AssetServer>, scenes: Res<Assets<Scene>>, drawn: Option<Res<super::scenery_loaded::SceneryLoaded>>, time: Option<Res<Time<Real>>>, mut waited: Local<f32>, mut director: ResMut<super::battle_director::Director>) {
     use bevy::asset::RecursiveDependencyLoadState::Failed;
-    let hold = parts.iter().any(|root| {
+    let coming = parts.iter().chain(field.iter()).any(|root| {
         let id = root.0.id();
         // A scene the server never loaded (made in code) is in once the store holds it.
         let made = server.get_load_state(id).is_none() && scenes.contains(id);
         !(made || server.is_loaded_with_dependencies(id) || matches!(server.get_recursive_dependency_load_state(id), Some(Failed(_))))
     });
+    // The files are in; the field is on the screen only once the card has drawn it (flat blue stood under the first printed line).
+    let undrawn = !coming && drawn.is_some_and(|d| !d.room_up(&d.map));
+    *waited = if undrawn { *waited + time.map_or(0., |t| t.delta_secs()) } else { 0. };
+    let hold = coming || undrawn && *waited < FIELD_HOLD_MAX;
     if director.player.hold_reveal != hold {
         director.player.hold_reveal = hold;
     }
@@ -5667,6 +5691,13 @@ mod tests {
 
     /// A light that hides the others for its own camera hides nobody under another view.
     #[test]
+    fn a_move_with_a_view_is_not_seen_from_home() {
+        let made = |view: &str| firered_native_prototype::made_move::Made::parse(&format!(r#"{{"format":1,{view}"move":{{"rate":60,"end":60,"steps":[]}},"files":{{}}}}"#)).expect("the made-up move reads");
+        let with = made(r#""view":{"name":"ew100","fps":60,"avoid":[],"fov":[0.5],"position":[[0,1,5]],"rotation":[[0,0,0,1]]},"#);
+        assert!(super::told_from_home(Some(&made(""))) && !super::told_from_home(Some(&with)));
+    }
+
+    #[test]
     fn a_light_hides_others_only_while_its_own_clip_plays() {
         use super::light_hides;
         assert!(light_hides(true, Some((0, 0.))) && light_hides(true, Some((0, 8.))), "its own clip, turned or not");
@@ -6252,3 +6283,7 @@ mod model_piece_view_tests {
         assert!(seen.z < 0. && seen.y.abs() < half * -seen.z && seen.x.abs() < half * 16. / 9. * -seen.z, "{seen:?}");
     }
 }
+
+#[cfg(test)]
+#[path = "battle_stage_field_hold_tests.rs"]
+mod field_hold_tests;

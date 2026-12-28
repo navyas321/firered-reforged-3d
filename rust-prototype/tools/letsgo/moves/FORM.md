@@ -40,10 +40,10 @@ A reader passes over keys and kinds it does not know.
 | `attack_motion` | who, motion | the Pokemon's own attack clip; `motion` is the kind of attack (30 to 42), the same in both games |
 | `motion` | who, motion | any clip by number (16 hurt, 0 wait; 8 of the user is its run, a reading: until the last of its moves from there ends) |
 | `motion_speed` | who, speed | the clip's speed |
-| `move_to` | who, toward, node, offset, rate, ease | the body travels to a place measured from a Pokemon |
+| `move_to` | who, toward, node, offset, rate, ease, `axes` | the body travels to a place measured from a Pokemon. `axes` (Brilliant Diamond's `enableElem`; Let's Go: words 12 to 14): three switches for x, y and z, said only where one is off; the body keeps where it is on that axis, so a jump is one step along the ground and one up |
 | `move_pos` | who, pos, ease | the body travels to a spot |
 | `move_back`, `move_back_all` | who, ease | back to its place |
-| `turn_to` | who, toward | turns to face |
+| `turn_to` | who, toward, ease | turns to face, by its ease number (Let's Go: word 4, the values its ease numbers take; Brilliant Diamond: `move`). `turn_special` takes Brilliant Diamond's `move` the same way |
 | `turn` | who, rot, relative, ease | turns by angles in degrees: x leans, y turns, z rolls (which way each goes is not read) |
 | `turn_special` | who, spot | turns to face a special spot. Spot 1 is taken for the middle of the other side (a reading: the moves that have it, GROWL, ACID, EARTHQUAKE, HEAT WAVE and the like, hit that whole side); Spot 2 is taken to be between the two, as `camera_spot`'s is (a reading): a body turned to it faces as to spot 1. Any other spot's place is not known |
 | `scale` | who, scale, relative, ease | the body grows or shrinks |
@@ -85,6 +85,8 @@ A reader passes over keys and kinds it does not know.
 | `particle_lens` | handle, `length`, `ofs` | the particle of that handle stands in the lens's own space (x right, y up, z ahead) at (ofs x, ofs y, length less ofs z) in the move's centimetres, with its own scale and moves on top, from `at` on. Brilliant Diamond's `ParticlCameraAutoRotate` (a reading: a 16 x 9 card at length 17 is the view's own shape) |
 | `particle_to_point` | handle, `point`, `waist`, `frames` | the particle at the subject's place plus `point` (in its own facing), its height a trainer's waist where `waist` is 1; it gets there over `frames` |
 | `particle_to_model`, `particle_follow_model` | handle, `model`, `on_pos`, `on_turn`, `on_scale`, `offset` | it goes to a model; it moves with a model (`model` -1: the model lets it go, and it stays where it then was) |
+| `model_to_model`, `model_follow_model` | handle, `model`, `on_pos`, `on_turn`, `on_scale`, `offset` | a model the same way: it goes to another model; it moves with another model, which need not be drawn |
+| `screen_correct`, `screen_correct_on` | `inversion`; `visible` | the screen's colours turned over by that share, while it is on |
 | `model_speed` | handle, `speed` | the model's own motion plays this many times as fast (a reading) |
 | `away` | who, visible | that Pokemon is unseen from this step on (0), also between a two-turn move's turns, or seen again (1). Let's Go's 0xb9, Brilliant Diamond's `SpecialTameVisible` |
 | `model_follow` | handle, `on`, `who`, `node`, `offset` | the model goes with that Pokemon's point, `offset` beside it, while `on` is 1; at 0 it is let go and stays (likely: named by its twin, `particle_follow`) |
@@ -136,6 +138,8 @@ not give, or the reader does not know in that game, is left out.
 | `travels`, `per_unit` | it fires by the distance it goes; particles a unit (Brilliant Diamond alone gives the spacing) |
 | `more_bursts` | Brilliant Diamond: `[[frame, count], ...]` after the first |
 | `loop` | Brilliant Diamond: it starts over |
+| `plane` | Let's Go's world effects: an `own` card's plane, turned about z, then x, then y, radians, the file's own (a world emitter's `direction` and `tilt` are turned as a move's) |
+| `endless` | Let's Go's world effects (byte 0x8a8, a reading): the particle never dies; what runs over its life starts over each `life` frames |
 | `prewarm` | Brilliant Diamond: a looping system starts as if it had played a loop |
 | `most` | Brilliant Diamond: the system's own limit of particles alive (none said: 200) |
 | `life`, `life_random` | frames a particle lives, and the share a particle may live shorter |
@@ -145,6 +149,8 @@ not give, or the reader does not know in that game, is left out.
 | `parts` | Let's Go: the circle in this many equal parts, a particle to each in turn (said with `outward`) |
 | `outward` | Let's Go: units a frame out from the emitter's upright axis, before its tilt, worn by the drag (a reading) |
 | `fall` | `[x, y, z]` units a frame added to the speed each frame (falling, or rising) |
+| `fall_whole` | the emitter's own program works the fall out: over the frames as a whole (g t^2/2; with drag its integral), not frame by frame |
+| `alpha_test` | a texel whose alpha is at most this is not drawn (the picture program's kill); left out where there is none |
 | `drag` | the share of its speed a particle keeps each frame (Let's Go; Brilliant Diamond: its limit of nothing, `1 - dampen`) |
 | `damps_all` | Brilliant Diamond: `drag` is of the speed laid on over the life (`velocity`, `radial`) too |
 | `spin`, `spin_random`, `spin_drag` | Let's Go: radians a frame, the width of the random part about it, the share kept each frame |
@@ -156,8 +162,8 @@ not give, or the reader does not know in that game, is left out.
 | `shape`, `arc` | born in a `point`, on a `circle`, in a `disc`, on a `sphere`, in a `ball`, on a `cylinder`, in a `drum`, on a `box`, in a `block`, on a `line` (`line_z`: Let's Go's, along the emitter's z) or `rectangle` (Brilliant Diamond also `hemisphere`, `cone`, `donut`), a `mesh`, at its `points`; `arc` radians of the round ones, when not the whole way, and `arc_from` the angle it starts at (none: straight ahead) |
 | `points` | Brilliant Diamond's shape mesh, born at its vertices: each [x, y, z, nx, ny, nz], units from the emitter and the way it flies (radius 1); each particle takes one by chance |
 | `angle`, `length`, `hollow`, `tilt` | Brilliant Diamond's `cone`: radians its sides lean from its axis (+z), units it is filled along the axis, the share of the radius in from the edge that is empty, the shape's own turn in radians (z, then x, then y). Let's Go: `tilt` is a move emitter's own turn (0x788), its `direction` turned with it |
-| `rotation`, `rotation_random`, `spin` | Brilliant Diamond: radians at birth, the share it may fall short, radians a frame |
-| `turn_random` | Let's Go: each particle starts turned by up to this many radians |
+| `rotation`, `rotation_random`, `spin` | radians at birth (Let's Go: a card's turn about the line of sight, any size; a mesh's only a half turn), the share it may fall short (Brilliant Diamond), radians a frame |
+| `turn_random` | Let's Go: each particle starts turned from its born angle by chance, this many radians wide, either way |
 | `radius`, `position_random` | how far about the emitter a particle is born, per axis; and a further scatter |
 | `follows` | the particles move with the emitter |
 | `distorts`, `bend` | Brilliant Diamond: the material bends what is behind it (`_Distortion` 1): its picture is an offset map, `bend` its strength across and down. Let's Go (byte 0x908 = 1) says `bend` too, the emitter's own strength, with the three keys below; its `picture` is the map and `picture.second` the mask, both as stored. Where the block joins further pictures, `second`'s alpha is their join over 1, its colour the first further picture's, and `picture.scale` the product of their alphas, which scales the shift where it is masked |
@@ -176,15 +182,18 @@ not give, or the reader does not know in that game, is left out.
 | `colour_low`, `alpha_low`, `colour_2_low`, `alpha_2_low`, `tint_low`, `tint_alpha_low` | Brilliant Diamond: a colour said as two: each particle takes its own share between these and the keys without `_low`, for its whole life |
 | `colour_pick` | each particle takes one colour of the keys (both games) |
 | `combine` | Brilliant Diamond: `colour` (the first, the picture white), `picture` (the first times the picture), `mix` (that plus the second times one less the picture), `add` (that plus the second) (the shader's own four, by `_ColorTextureExpression`); Let's Go: the block's own word (0x8f8, the same numbers) for a kind that is switched on (`lg_particles.ON`); until then `mix`, set by `made.lay` on a record with no word, a picture and a second colour that differs. A picture's `linear` says how its numbers are stored, nothing about colours |
-| `draw`, `pivot` | when not a billboard (Let's Go: `upright`, `flat`, `stretched` by its own byte; a picture that tiles is shaped by the clamped one laid over it, made into one by `made.lay`): `stretched` (along its flight), `flat` (in the ground plane), `upright` (faces the eye, stays upright), `mesh`, `none` (no sprite); `pivot` the quad moved by these shares of its size |
+| `draw`, `pivot` | when not a billboard (Let's Go: `upright`, `flat`, `stretched` by its own byte; a picture that tiles is shaped by the clamped one laid over it, made into one by `made.lay`): `stretched` (along its flight), `flat` (in the ground plane), `upright` (faces the eye, stays upright), `along` (Let's Go's byte 6: its long side its flight, its width level across it, never turned to the eye), `mesh`, `none` (no sprite); `pivot` the quad moved by these shares of its size |
 | `stretch` | Brilliant Diamond, `stretched`: `[length, speed]`: its length in its own sizes, and the frames of flight added |
 | `places_by_life` | Brilliant Diamond (`_Distortion` 2): the steps of `places` (`slide`, `times_step`, the first number of `turn`) are per life of the particle, not per frame (a reading). `picture` is what is seen (slot 1), `picture.second` the map that shifts it (slot 0), `picture.third` slot 2; `shift` and `bend_over` as Let's Go's |
 | `places` | Let's Go, a card of two pictures where any of them says a place of its own, or of a held move (`made.apart`): each picture's own place, `[first, second, third]` (a shifting card's third picture is `picture.third`, laid by its `mask`, one such place), each with only what is not once and still: `times` across and down, `slide` a frame, `at` the start, `chance` (that much either way, one number a particle r), `copies` (how often the made picture holds the file's: the place is then divided by it, about the first copy's middle), `turn` (radians: a frame, at start, by chance x (1 + r)), `times_step` a frame and `times_chance` x (1 + r) added to `times`. The card's corner is turned by minus the turn before it is laid. A picture is laid about the card's middle and its place is taken away: across = 0.5 + times x (u - 0.5) - (at + chance x (1 - 2r) + slide x age), down the same with v. The second and third pictures are in `picture.second` and `picture.third`, their wraps in `picture.wrap`; nothing is baked into the first |
 | `slide` | Let's Go: `[[times across, times down, across a frame, down a frame]]` of the first two pictures, where either lies more than once or moves (a reading). The steps are as the player adds them: the program takes `slide x age` away, so the reader writes the file's numbers negated. A mesh only: it wears the two multiplied (`picture.second`, with both wraps in `picture.wrap`), each laid that often and sliding by its own steps with the particle's age; over, added and screen blends; `picture.second.colour_join` says the same of the colour; `picture.second.join` `add` or `subtract` where the file joins the second picture's alpha that way (the `join` kind), else the alphas are multiplied. A third picture is not worn |
+| `slide_chance` | Let's Go: a mesh's pictures' chance, `[[across, down], [across, down]]` in the exported picture's measure: each particle takes its own place that much either way; else absent |
+| `erode_points` | Let's Go: `true` where the wearing program multiplies the picture by the point's alpha before it takes the wear off; else absent |
 | `slide_at` | Let's Go: a mesh whose program lays a picture about its middle: where each of the two pictures of `slide` starts to be read, `[[across, down], [across, down]]` in the exported picture's measure (a sheet's: in one cell's); else absent (from the corner) |
 | `turns_with` | Let's Go: the place in this file of the emitter whose turns by chance this one's particles take too: mesh parts born alike. The grouping is ours (the kind `born_together`) |
 | `turn3` | A mesh: the start turn about its own axes (Brilliant Diamond; Let's Go with its emitter's own turn about x and y) `[[x, share], [y, share], [z, share]]` in radians, Unity's own values (turned z, then x, then y; the player mirrors them) |
 | `velocity`, `radial`, `orbit` | Brilliant Diamond: units a frame along the emitter's axes, units a frame out from it, radians a frame about its axes |
+| `noise` | Brilliant Diamond: the engine's drifting field (`NoiseModule`): `over`, keys of (share of life, x, y, z) units a frame it pushes along each axis; `frequency`, its cells a unit; `scroll`, cells a frame it moves through itself; `octaves` [layers, strength of each next, fineness of each next] past one layer. The field's shape is ours (a smooth value noise), and that the strength is a speed is a reading |
 | `speed_share` | Brilliant Diamond: each particle keeps between this share and the whole of its speed |
 | `sheet`, `quarter` | a system read alone, before the maker lays it into `picture`: the cells across and down; `quarter`: the picture's across runs along the quad's length (a stretched particle, a reading) |
 | `reversed` | Brilliant Diamond, with `quarter`: the cells count from the far end of the sheet (a reading) |
@@ -195,7 +204,7 @@ not give, or the reader does not know in that game, is left out.
 | `second_places` | Let's Go, a mesh: which of its two pictures (0 the first, 1 the second) its own program reads at the mesh's second set of places (`uv2`) |
 | `pivot` (Let's Go) | the card hangs by this share of its size: half the block's words 0x0d0 and 0x0d4 (two Diamond twins) |
 | `toward_eye` | Let's Go: the particle is drawn this many units nearer the eye than it stands (negative: farther), along the view |
-| `through` | no depth test: laid over whatever stands before it (a camera flash, the jaws of a bite); also, a reading, on Let's Go's standing added sparkles born in a filled ball, which the real game shows over the body they are born in |
+| `through` | no depth test: laid over whatever stands before it (a camera flash, the jaws of a bite) |
 | `combiner` | Brilliant Diamond: the material's combiner, by its keyword's name; it keeps the move's look until it has a drawing. A dissolve whose material has keys is drawn by a stand-in: its picture wears away (`alpha_erode`), as much as the second key has fallen or, where it does not fall, by the reader's own curve, and the second colour draws the dark parts |
 | `play`, `first` | how a sheet's cells are played when not once through: `held` (the cell `first`), `random` (one cell a particle) |
 | `unread` | the names of what the file says and the reader does not read. The move keeps our look for `colour state` (a colour record of an unknown state, or a number without end; "not a number" is read as 0, a reading), `combine`, `blend pair`, `render mode`, `sheet grid`, `fresnel`, `sub-emitter`, `trail`, `primitive colour`, `primitive alpha`, `alpha expression`, `picture channel` (a channel number past the known ones), `combiner <name>` and `keyword <name>` (a material keyword the reader has no row for); the others are only said |
@@ -233,6 +242,8 @@ and 1 on the steps, in place of `variant`). (110,111) stand mostly on whom the u
 target (`who` 1), and neither mirrors: a thing of the Pokemon shown (its size is the likeliest) that no field of the record names
 and whose direction the files do not settle: the second stands nearer about twice as often as farther, not always.
 
+Since D-2063 (12-28) the maker keeps of each such pair the far camera alone (`far_cameras`), a reading from Let's Go's films.
+
 ## The ball's light (events.py)
 
 Five made files by name, `made/ee410.json` (the player's send-out), `ee420` (a trainer's), `ee630` (in mid battle), `ee610` (the recall)
@@ -243,3 +254,9 @@ and `ee620` (the faint): a made move (`move`, `files`, `models`), and beside it
   the Pokemon).
 The Pokemon is `who` 0. The throw, the balls, the sounds, the cry, the Pokemon's own motions and the two starts' camera are not in
 the file: the battle plays them itself.
+
+`signed` (true, on an emitter): its picture's colour may be below nothing, stored as half of it about 128 (colour = (v * 510 - 256) / 255).
+An added card of it takes from what is behind where it is below nothing, and the picture is held at nothing after it.
+
+`converge` (Let's Go, the field `FCOV`): the share of its way to its emitter's middle a particle covers each frame; its offset is
+multiplied by (1 - converge) to the power of its age.

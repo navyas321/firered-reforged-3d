@@ -228,3 +228,157 @@ def test_a_sheet_played_by_speed_or_by_one_row():
 
 def test_adding_by_the_backs_alpha_is_adding_over_a_solid_back():
     assert bd_particles.BLENDS[(1, 7, 0)] == bd_particles.BLENDS[(1, 1, 0)]
+
+
+def test_a_card_its_file_turns_over_at_birth_hangs_the_other_way_from_its_pivot():
+    """A half turn about x at birth turns a card over: its pivot's up is down (RETALIATE: the two black bars before the lens, one
+    pivot, one turned over, close from the top and the bottom alike)."""
+    from test_move_particles import system
+    renderer = {'m_RenderMode': 0, 'm_Pivot': {'x': 0.0, 'y': 0.5, 'z': 0.0}}
+
+    def pivot(x, three=True):
+        t = system()
+        t['InitialModule'] = dict(t['InitialModule'], rotation3D=three, startRotationX={'scalar': x, 'minScalar': x, 'minMaxState': 0})
+        return bd_particles.emitter('made', t, renderer=renderer)['pivot']
+
+    assert pivot(0.0) == [0.0, 0.5, 0.0]
+    assert pivot(3.1415925) == [0.0, -0.5, 0.0] and pivot(-3.1415925) == [0.0, -0.5, 0.0]
+    assert pivot(3.1415925, three=False) == [0.0, 0.5, 0.0], 'without the three axes the file means no turn about x'
+    assert pivot(1.0) == [0.0, 0.5, 0.0], 'another turn is not read'
+
+
+def test_a_card_aligned_to_its_emitter_or_its_flight_keeps_its_plane_and_its_turn_at_birth():
+    """Unity's render alignment (`m_RenderAlignment`): 0 View and 3 Facing face the eye; 2 Local lies in the emitter's own plane,
+    turned as the particle is born (a quarter about x lays a ring level); 4 Velocity takes its plane from the particle's flight."""
+    import math
+    from test_move_particles import system
+    quarter = {'scalar': math.pi / 2, 'minScalar': math.pi / 2, 'minMaxState': 0}
+
+    def card(alignment, mode=0):
+        t = system()
+        t['InitialModule'] = dict(t['InitialModule'], rotation3D=True, startRotationX=quarter,
+                                  startRotationY={'scalar': 0.0, 'minScalar': 0.0, 'minMaxState': 0})
+        return bd_particles.emitter('made', t, renderer={'m_RenderMode': mode, 'm_RenderAlignment': alignment})
+
+    for faces in (0, 3):
+        assert 'draw' not in card(faces) and 'turn3' not in card(faces)
+    for alignment, draw in ((2, 'own'), (4, 'heading')):
+        e = card(alignment)
+        assert e['draw'] == draw and e['turn3'] == [[round(math.pi / 2, 4), 0.0], [0.0, 0.0], [0.0, 0.0]], e
+    assert card(2, mode=1)['draw'] == 'stretched', 'only a card takes its plane from the alignment'
+    # A transform that turns the emitter turns a card of its own plane with it: about x and y in the three, about z in its roll.
+    half = math.sin(math.pi / 4)
+    for q, turn3, roll in (((half, 0.0, 0.0, math.cos(math.pi / 4)), [round(math.pi, 4), 0.0], 0.0),
+                           ((0.0, 0.0, half, math.cos(math.pi / 4)), [round(math.pi / 2, 4), 0.0], round(math.pi / 2, 4))):
+        e = card(2)
+        was = e.get('rotation', 0.0)
+        bd_particles.stand(e, ((0.0, 0.0, 0.0), q, (1.0, 1.0, 1.0)))
+        assert e['turn3'][0] == turn3 and round(e.get('rotation', 0.0) - was, 4) == roll, e
+
+
+def test_a_quarter_turned_transform_leaves_nothing_about_y_and_z():
+    """At a quarter about x the other two turns are one: said as a half each, a part born turned on top of it was turned wrong
+    (the file's own quarter is a float a hair over, which gave the half turns)."""
+    import math
+    x = 0.7071068
+    for sign in (1, -1):
+        e = {'mesh': {}, 'turn3': [[1.0, 0.0], [0.0, 0.0], [0.0, 0.0]]}
+        bd_particles.stand(e, ((0.0, 0.0, 0.0), (sign * x, 0.0, 0.0, x), (1.0, 1.0, 1.0)))
+        assert e['turn3'] == [[round(1.0 + sign * math.pi / 2, 4), 0.0], [0.0, 0.0], [0.0, 0.0]] and e['tilt'][1:] == [0.0, 0.0], e
+
+
+def test_a_rim_combiner_the_real_move_shows_no_rim_of_is_read_as_its_pictures_multiplied(monkeypatch):
+    """BLAST BURN's smoke ring: `_COMBINER_FRESNEL_ONECOLOR_TEX2MULTIPLY`. The real move shows each puff one dark colour thinning at
+    its soft edge and no other-coloured rim (a reading borne out by that one frame), so the combiner no longer holds its move; it is
+    drawn as every combiner's stand-in, the first picture alone."""
+    from moves import lg_particles
+    floats = {'_keywords': {'_COMBINER_FRESNEL_ONECOLOR_TEX2MULTIPLY'}, '_MultiTextureMode': 6.0}
+    assert bd_particles.unknown_keywords(floats['_keywords']) == set()
+    assert bd_particles.combiner_of(floats) == 'fresnel_onecolor_tex2multiply'
+    assert bd_particles.multiplied(floats) == []
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'rim_unseen'})
+    assert bd_particles.unknown_keywords(floats['_keywords']) == {'combiner fresnel_onecolor_tex2multiply'}
+
+
+def test_a_curve_runs_between_its_keys_by_their_slopes():
+    """Unity's curve is smooth from key to key (Hermite), by each key's slopes; straight lines alone are slopes that say so."""
+    key = lambda time, value, into=0.0, out=0.0: dict(time=time, value=value, inSlope=into, outSlope=out)
+    curve = lambda *keys: bd_particles._curve(dict(scalar=2.0, maxCurve=dict(m_Curve=list(keys))))
+    flat = curve(key(0.0, 0.0), key(1.0, 1.0))                          # flat at both ends: slow, fast, slow
+    assert flat[0] == (0.0, 0.0) and flat[-1] == (1.0, 2.0) and (0.25, 0.3125) in flat, flat
+    assert curve(key(0.0, 0.0, out=1.0), key(1.0, 1.0, into=1.0)) == [(0.0, 0.0), (1.0, 2.0)], 'a straight one needs no point between'
+    step = curve(key(0.0, 0.0, out=float('inf')), key(1.0, 1.0))
+    assert step == [(0.0, 0.0), (1.0, 0.0), (1.0, 2.0)], 'held until the next key'
+
+
+def test_a_spin_taken_between_two_numbers_is_taken_by_chance():
+    from test_move_particles import system
+    t = system()
+    t['RotationModule'] = dict(enabled=True, curve=dict(minMaxState=3, scalar=6.0, minScalar=-6.0))
+    e = bd_particles.emitter('made', t)
+    assert (e['spin'], e['spin_random']) == (0.0, 0.4)
+
+
+def test_a_share_of_a_systems_particles_turns_the_other_way():
+    from test_move_particles import system
+    t = system()
+    t['InitialModule']['randomizeRotationDirection'] = 0.5
+    assert bd_particles.emitter('made', t)['spin_flip'] == 0.5
+    assert 'spin_flip' not in bd_particles.emitter('made', system())
+
+
+def test_a_size_that_changes_as_the_emitter_runs_is_kept_by_its_keys():
+    from test_move_particles import system
+    t = system()
+    key = lambda time, value: dict(time=time, value=value, inSlope=1.0, outSlope=1.0)
+    t['InitialModule']['startSize'] = dict(minMaxState=1, scalar=4.0, minScalar=4.0, maxCurve=dict(m_Curve=[key(0.0, 0.0), key(1.0, 1.0)]))
+    e = bd_particles.emitter('made', t)
+    assert e['size_birth'] == [(0.0, 0.0), (1.0, 1.0)] and e['size'][0] == bd_particles._n(4.0 * bd_particles.UNIT)
+    assert 'start size curve' not in e.get('unread', ())
+
+
+def test_a_speed_that_changes_over_a_life_is_kept_by_its_keys():
+    from test_move_particles import system
+    t = system()
+    key = lambda time, value: dict(time=time, value=value, inSlope=-1.0, outSlope=-1.0)
+    t['VelocityModule'] = dict(enabled=True, speedModifier=dict(minMaxState=1, scalar=2.0, minScalar=2.0, maxCurve=dict(m_Curve=[key(0.0, 1.0), key(1.0, 0.0)])))
+    e = bd_particles.emitter('made', t)
+    assert e['speed_over'] == [(0.0, 2.0), (1.0, 0.0)] and 'speed_share' not in e
+    assert 'speed modifier' not in e.get('unread', ())
+
+
+def _noise(**over):
+    """A particle system whose noise module is on, as PRESENT's sparks' (a curve of the strength, one octave)."""
+    curve = lambda top, keys=(): {'minMaxState': 1 if keys else 0, 'scalar': top, 'minScalar': top,
+                                  'maxCurve': {'m_Curve': [{'time': t, 'value': v} for t, v in keys]}}
+    noise = {'enabled': True, 'separateAxes': False, 'strength': curve(5.0, ((0.0, 0.1), (1.0, 0.01))),
+             'strengthY': curve(0.0), 'strengthZ': curve(0.0), 'frequency': 5.0, 'scrollSpeed': curve(0.0), 'octaves': 1,
+             'octaveMultiplier': 0.5, 'octaveScale': 2.0, 'damping': True, 'remapEnabled': False, 'positionAmount': curve(1.0)}
+    noise.update(over)
+    from test_move_particles import system
+    return bd_particles.emitter('made', dict(system(), NoiseModule=noise))
+
+
+def test_a_noise_module_s_figures_are_written_into_the_emitter():
+    made = _noise()
+    # strength 0.5 m/s at birth, 0.05 at the end of its life: units a frame (100 a metre, 30 frames a second); frequency per unit
+    assert made['noise'] == {'over': [[0.0, 1.6667, 1.6667, 1.6667], [1.0, 0.1667, 0.1667, 0.1667]], 'frequency': 0.05}
+    assert 'noise' not in made.get('unread', ())
+
+
+def test_a_noise_module_s_own_axes_scroll_and_octaves_are_kept():
+    curve = lambda v: {'minMaxState': 0, 'scalar': v, 'minScalar': v}
+    made = _noise(separateAxes=True, strength=curve(0.3), strengthY=curve(0.6), strengthZ=curve(0.0), scrollSpeed=curve(3.0),
+                  octaves=2, positionAmount=curve(0.5))
+    assert made['noise'] == {'over': [[0.0, 0.5, 1.0, 0.0]], 'frequency': 0.05, 'scroll': 0.1, 'octaves': [2, 0.5, 2.0]}
+
+
+def test_a_noise_module_of_no_strength_or_switched_off_writes_nothing():
+    still = {'minMaxState': 0, 'scalar': 0.0, 'minScalar': 0.0}
+    assert 'noise' not in _noise(strength=still)
+    assert 'noise' not in _noise(enabled=False)
+
+
+def test_a_noise_remap_is_said_and_its_field_still_drifts():
+    made = _noise(remapEnabled=True)
+    assert 'noise' in made and 'noise remap' in made.get('unread', ()) and not bd_particles.holds('noise remap')

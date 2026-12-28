@@ -10,6 +10,7 @@ MB_LADDER, MB_FALL_WARP = 0x61, 0x66
 MB_HOT_SPRINGS = 0x28
 MB_PUDDLE = 0x16      # FireRed's small ponds, walked through (Four Island)
 BATH = 40      # in hundredths of a cell: a hot spring's floor lies so far under its rim, the bathers' legs under the water
+PUDDLE_DEPTH = 10      # a pond that is waded: feet wet, the water just under the lawn (BUG-5e1a7bc1: at the spa's depth the bank hid RED to the knees)
 MB_WATERFALL = 0x13
 MB_OPEN_WATER = (0x10, 0x11, 0x12, 0x15)      # a shut cell of one of these is a rock standing in the water (R15: by itself, no land)
 MB_CAVE_DOOR = 0x60
@@ -124,9 +125,27 @@ def _flights(stairs):
     return out
 
 
+def _lawn_pits(rows, walls, heights):
+    """Raises in `heights` a shut cell of a town or a route that is no rock and has higher ground on two or more sides, to the lowest of
+    those: a fir or a hedge at a lawn's edge took the height of the walk below the cliff and lay as a square pit in the lawn (Five Isle
+    Meadow (16, 21), BUG-5e1a7bfb)."""
+    pits = [(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == '#' and walls[z][x] not in 'r w' and (x, z) in heights]
+    moved = True
+    while moved:
+        moved = False
+        for c in pits:
+            higher = [heights[n] for n in _around(c) if heights.get(n, 0) > heights[c] and 0 <= n[1] < len(rows) and 0 <= n[0] < len(rows[0])
+                      and rows[n[1]][n[0]] != '~']
+            if len(higher) > 1:
+                heights[c] = min(higher)
+                moved = True
+
+
 def _raised(asked):
     """{level: its height over the lowest}: each (low, high, climb, step) sets the high one `step` over the low one where it does not already
-    stand `climb` over it. An asking that would put a level above itself is left out."""
+    stand `climb` over it. An asking that would put a level above itself is left out. A level that stands over none and is joined to one
+    other alone lies a `step` under it (Mt. Ember's terrace: its one flight goes up to ground raised by other ways, and it lay at 0, six
+    cells down a pit with the camera in its wall, BUG-5e1a7bf9)."""
     above, kept = {}, []
     for low, high, climb, step in asked:
         seen, stack = set(), [high]
@@ -145,6 +164,14 @@ def _raised(asked):
             if heights.get(high, 0) - heights.get(low, 0) < climb:
                 heights[high] = heights.get(low, 0) + step
                 moved = True
+    over = {high for _, high, _, _ in kept}
+    for level in {low for low, _, _, _ in kept} - over:
+        joined = {(high, step) for low, high, _, step in kept if low == level}
+        if len({high for high, _ in joined}) == 1:
+            high = next(iter(joined))[0]
+            under = heights.get(high, 0) - max(step for _, step in joined)
+            if under > heights.get(level, 0):
+                heights[level] = under
     return heights
 
 
@@ -303,6 +330,43 @@ def _east_corners(place, width, height, rows, heights):
     return out
 
 
+def _lying_heights(rows, walls, lying, heights, dead):
+    """{cell: height} of the shut stair cells past a way out and of the ground behind them: a flight climbs OPEN_STEP a row, the north end
+    higher as FireRed draws every stair, from the row beside a walk that is reached; what lies past its far end stands at the far end's level,
+    so no flight ends in the air (BUG-5e1a7bc7, BUG-5e1a7bdb)."""
+    height, width = len(rows), len(rows[0])
+    inside = lambda x, z: 0 <= z < height and 0 <= x < width
+    live = lambda x, z: inside(x, z) and rows[z][x] not in '#~ ' and (x, z) not in dead and (x, z) not in lying
+    out = {}
+    for flight in _bodies(lying):
+        xs, zs = {x for x, _ in flight}, {z for _, z in flight}
+        south, north = [(x, max(zs) + 1) for x in xs if live(x, max(zs) + 1)], [(x, min(zs) - 1) for x in xs if live(x, min(zs) - 1)]
+        if not south and not north:
+            continue
+        up = 1 if south else -1
+        anchor = max(heights.get(c, 0) for c in south or north)
+        for x, z in flight:
+            k = max(zs) - z if south else z - min(zs)
+            out[x, z] = round(anchor + up * OPEN_STEP * (k + 0.5))
+        far = anchor + up * OPEN_STEP * len(zs)
+        past = min(zs) - 1 if south else max(zs) + 1
+        todo, seen = [(x, past) for x in xs], set()
+        while todo:
+            x, z = todo.pop()
+            if (x, z) in seen or (x, z) in flight or not inside(x, z) or (min(zs) <= z if south else z <= max(zs)):
+                continue
+            if not (rows[z][x] not in '#~ ' and (x, z) in dead or rows[z][x] == '#' and walls and walls[z][x] != 'r'):
+                continue
+            seen.add((x, z))
+            out[x, z] = far
+            todo += _around((x, z))
+    return out
+
+
+# The metatiles of a brick temple's door and the pillar at each side of it (Monean's stand on another ground: other numbers).
+TEMPLE = {'secondary/sevii_islands_67': dict(door=(0x2E1, 0x33D), pillar=(0x2E0, 0x2E2, 0x33C, 0x33E))}
+
+
 def table(place, zone):
     """The zone file's keys for an added place: `floor`, `floor_kinds`, `heights` (a shut cell takes the highest walked level nearest it, so
     that a mass of rock between two levels takes the higher) and, for a cave, `walls` (a town's and a route's are written with the zone)."""
@@ -341,10 +405,12 @@ def table(place, zone):
     under_rock = _lift_falls(place, zone, heights, _fall_blocks(place, width, height))
     walls = zone.get('walls')
     # outwards, a ring at a time: first from the walked cells through the shut ones, then from the water what no walk reaches (a rock in the sea)
-    for c in _dead_ends(place, zone, walked, wet):      # they take the height of the mass they lie in
+    dead = _dead_ends(place, zone, walked, wet)
+    for c in dead:      # they take the height of the mass they lie in
         heights.pop(c, None)
     heights.update(_under_banks(place, width, height, rows, heights))
-    heights.update(_behind_faces(place, width, height, rows, heights))
+    behind = _behind_faces(place, width, height, rows, heights)
+    heights.update(behind)
     for ring, reaches in ((set(heights) - wet - pools, lambda c: not (walls and walls[c[1]][c[0]] == 'w')), (None, lambda c: True)):
         ring = set(heights) if ring is None else ring
         while ring:
@@ -355,7 +421,15 @@ def table(place, zone):
                         found[c] = max(found.get(c, 0), heights[a])
             heights.update(found)
             ring = set(found)
+    if walls and zone.get('kind') in ('town', 'route'):
+        _lawn_pits(rows, walls, heights)
     heights.update(_east_corners(place, width, height, rows, heights))
+    # FireRed's rock stair runs on past a way out that nobody walks on beyond: a shut stair cell is a flight, never rock (BUG-5e1a7bc7)
+    lying = {(x, z) for x, z in every if rows[z][x] == '#' and place['behaviors'][z * width + x] == MB_ROCK_STAIRS}
+    shut_walls = zone.get('walls') or ([''.join('r' if c == '#' else ' ' for c in row) for row in rows] if zone.get('kind') == 'cave' else None)
+    if shut_walls:
+        shut_walls = [''.join(' ' if (x, z) in lying else c for x, c in enumerate(row)) for z, row in enumerate(shut_walls)]
+    heights.update(_lying_heights(rows, shut_walls, lying, heights, dead))
     shut = []
     for block in under_rock:      # water out of the rock: its own cells carry the slope, up from what it lands on
         z1 = max(z for _, z in block)
@@ -366,16 +440,16 @@ def table(place, zone):
     bath = sorted((c for c in walked if place['behaviors'][c[1] * width + c[0]] == MB_HOT_SPRINGS), key=lambda c: (c[1], c[0]))
     heights.update({c: heights.get(c, 0) - BATH for c in bath})
     # a pond walked through is sunk the same way; its water lies over its own floor, so under the lawn (BUG-5e1a7bba)
-    heights.update({c: heights.get(c, 0) - BATH for c in walked if place['behaviors'][c[1] * width + c[0]] == MB_PUDDLE})
+    heights.update({c: heights.get(c, 0) - PUDDLE_DEPTH for c in walked if place['behaviors'][c[1] * width + c[0]] == MB_PUDDLE})
     plain = PLAIN.get(zone.get('kind'), 'ground')
     letters = [[' ' if rows[z][x] == '#' else LETTERS[kinds.get((x, z), plain)] for x in range(width)] for z in range(height)]
-    # FireRed's rock stair runs on past a way out that nobody walks on beyond: a shut stair cell is a stair lying, never rock (BUG-5e1a7bc7)
-    lying = {(x, z) for x, z in every if rows[z][x] == '#' and place['behaviors'][z * width + x] == MB_ROCK_STAIRS}
     for x, z in lying:
         letters[z][x] = LETTERS['stairs']
     used = {c for row in letters for c in row} - {' '}
     out = {'floor': [''.join(row) for row in letters], 'floor_kinds': {letter: kind for kind, letter in LETTERS.items() if letter in used},
            'heights': [[heights.get((x, z), 0) for x in range(width)] for z in range(height)]}
+    if behind:      # the rock's field takes a face from its neighbours; these keep the upper ground's height (made_ground.rock_field)
+        out['upper'] = [list(c) for c in sorted(behind, key=lambda c: (c[1], c[0]))]
     if shut:
         out['fall_shut'] = [list(c) for c in sorted(shut, key=lambda c: (c[1], c[0]))]
     if bath:
@@ -386,9 +460,40 @@ def table(place, zone):
         out['walls'] = [''.join('r' if c == '#' else ' ' for c in row) for row in rows]
     if lying and (walls := out.get('walls') or zone.get('walls')):
         out['walls'] = [''.join(' ' if (x, z) in lying else c for x, c in enumerate(row)) for z, row in enumerate(walls)]
+    if ways := _shut_ways(place, zone):
+        out['shut_ways'] = ways
+    if fronts := _fronts(place, zone):
+        out['fronts'] = fronts
     tiles = place.get('tiles') or ()
     if flowers := [[x, z] for z, row in enumerate(tiles[:height]) for x, c in enumerate(row[:width]) if c == 'f' and (x, z) in walked]:
         out['flowers'] = flowers      # FireRed's flower beds (R15): Let's Go's own flowers stand on them
+    return out
+
+
+def _fronts(place, zone):
+    """[[x, z, 'temple', [the pillar cells beside it in its row]]] for each door with no arrow that FireRed draws as a brick temple's
+    (Tanoby's seven, BUG-5e1a7c0b): make_zone stands that front there and no gatehouse."""
+    width, out = zone['width'], []
+    for name, front in TEMPLE.items():
+        if name not in place.get('tilesets', ()):
+            continue
+        tile = lambda x, z: place['cells'][z * width + x] & 0x3FF
+        for door in zone.get('doors', []):
+            for x, z in [] if door.get('dir') else door.get('cells', [])[:1]:
+                if tile(x, z) in front['door']:
+                    out.append([x, z, 'temple', [[x + a, z] for a in (-1, 1) if 0 <= x + a < width and tile(x + a, z) in front['pillar']]])
+    return out
+
+
+def _shut_ways(place, zone):
+    """[[x, z, 'rock' | 'door']] for each door of `zone` with no arrow whose cell FireRed lets nobody into as it stands (behaviour 0): 'rock'
+    where it is drawn as a cell beside it in its row, else 'door', a drawing of its own. A script lays the hole there, or opens the door."""
+    width, out = zone['width'], []
+    tile = lambda x, z: place['cells'][z * width + x] & 0x3FF
+    for door in zone.get('doors', []):
+        for x, z in [] if door.get('dir') else door.get('cells', [])[:1]:
+            if place['behaviors'][z * width + x] == 0:
+                out.append([x, z, 'rock' if any(tile(x, z) == tile(x + a, z) for a in (-1, 1) if 0 <= x + a < width) else 'door'])
     return out
 
 

@@ -586,6 +586,7 @@ pub(super) struct Look {
 pub(super) struct ScreenFx {
     pub tint: [f32; 4],
     pub battler_tint: [[f32; 4]; firered_native_prototype::move_tasks::SIDES],
+    pub battler_shade: [[f32; 3]; firered_native_prototype::move_tasks::SIDES],
     pub camera: [f32; 3],
     pub ground: [f32; 3],
     pub backdrop: Option<firered_native_prototype::move_tasks::Backdrop>,
@@ -1498,6 +1499,8 @@ pub(super) struct Player {
     ghost_cry: Option<String>,
     /// Each side's Pokemon has fainted and is gone from the stage.
     pub gone: [bool; 4],
+    /// Each side's Pokemon has begun its fall and no other has been sent out there.
+    pub down: [bool; 4],
     /// A trainer's Pokemon that has not been sent out yet in the opening: its card is not shown until its send-out begins (FireRed shows the
     /// healthbox with the Pokemon, after the trainer's ball row).
     pub unsent: [bool; 4],
@@ -1580,10 +1583,12 @@ pub(super) struct Player {
     pub boxes_hidden: [bool; 4],
     /// The clip a made move last asked of each battler (a count that goes up with each asking; hurt, else wait), and whose hurt the
     /// move itself shows, so the battle's own hurt clip stands down.
-    pub made_clip: [(u32, bool); 4],
+    pub made_clip: [(u32, firered_native_prototype::made_move::Asked); 4],
     pub made_hurt: [bool; 4],
     /// The run a made move last asked of each battler (a count that goes up with each asking, and its seconds).
     pub made_run: [(u32, f32); 4],
+    /// A side's Pokemon has just come out of its ball and lands (its own motion): from the opening to the send-out's end.
+    pub landing: [bool; 4],
     pub screen_fx: ScreenFx,
     /// A side whose charge turn took it off the stage stays gone until its release turn's look has played (or the battle,
     /// a faint or a switch ends it): never left hidden otherwise.
@@ -1818,6 +1823,11 @@ impl Player {
     }
     /// Whether Let's Go's waiting views may play: while the battle opens or waits for the player. A turn being told is seen from the
     /// view that holds both sides: a waiting view is often by one Pokemon alone, and stood on it while the other's HP bar fell.
+    /// Battler `b` is away between a two-turn move's turns (FLY, DIG, DIVE, BOUNCE) and no look of its own side is playing (the release's
+    /// shows it coming back): its model is drawn in no view, whatever the other side's move looks at (BUG-5e1a7bf5).
+    pub fn away_unseen(&self, b: usize) -> bool {
+        self.held_gone[b] && !self.look.as_ref().is_some_and(|l| l.side == b)
+    }
     /// Battler `b` STANDS (D-2023): out of its ball and drawn, not fainted or away, and a send-out of its own past the ball's opening.
     pub fn stands(&self, b: usize) -> bool {
         let opened = self.coming_out().is_none_or(|(c, t, _, opens)| c != b || t >= opens);
@@ -2016,10 +2026,25 @@ impl Player {
     /// The camera Let's Go baked for the light of a return, while it plays under BATTLE SCENES FULL: the battler it is
     /// about, the track and where it stands in it.
     pub fn light_view(&self) -> Option<(usize, &'static firered_native_prototype::battle_waiting::Clip, f32)> {
-        let look = self.look.as_ref().filter(|_| self.scenes && self.battle_scenes == firered_native_prototype::big_moments::Scenes::Full)?;
-        let id = ["ee610", "ee620"].into_iter().find(|id| *id == look.move_id)?;
-        let view = self.light_file(id)?.view.as_ref()?;
+        use firered_native_prototype::big_moments::Scenes;
+        let look = self.look.as_ref().filter(|_| self.scenes)?;
+        // A return's own camera is BATTLE SCENES FULL's; a move's plays wherever the move's made file does.
+        let file = match ["ee610", "ee620"].into_iter().find(|id| *id == look.move_id) {
+            Some(id) => self.light_file(id).filter(|_| self.battle_scenes == Scenes::Full),
+            None => self.moves_file(&look.move_id, look.charging),
+        };
+        let view = file?.view.as_ref()?;
         Some((look.side, view, light_frame(look.t, view.fps, view.position.len())?))
+    }
+    fn moves_file(&self, id: &str, charging: bool) -> Option<&'static firered_native_prototype::made_move::Made> {
+        match self.light_files {
+            Some(files) => files.get(id),
+            None => firered_native_prototype::made_move::plays(id, charging),
+        }
+    }
+    /// Whether the view `light_view` gives is a move's own camera file.
+    pub fn moves_view(&self) -> bool {
+        self.light_view().is_some() && self.look.as_ref().is_some_and(|l| !matches!(l.move_id.as_str(), "ee610" | "ee620"))
     }
     fn light_file(&self, id: &'static str) -> Option<&'static firered_native_prototype::made_move::Made> {
         match self.light_files {
@@ -2088,6 +2113,7 @@ impl Player {
                 view.clip = Some((BallClip::Open, o * OPEN_SECS));
                 self.inside[side] = 1. - o;
             }
+            self.landing[side] = t >= opens && t < self.send_out_secs(side);
             if t >= self.send_out_secs(side) {
                 view = BallView { side, from: side, item: self.balls[side], ..Default::default() };
                 self.inside[side] = 0.;
@@ -2285,7 +2311,9 @@ impl Player {
                 self.look = Some(Look { serial: self.look_serial, side, target, move_id, at_self, charging, turn, t: 0., length, row_length, hit_secs, delay });
                 self.attack_later = late.map(|act| (self.look_serial, attack_secs, act));
                 let other = if at_self { side } else { target };
-                self.clip_later = made.and_then(|m| m.slot_clip(turn, 1)).map(|(secs, clip)| (self.look_serial, secs, Act::Clip { side: other, clip }));
+                // (the target's asked clip, or else the user's further one: one is held at a time)
+                self.clip_later = made.and_then(|m| m.slot_clip(turn, 1).map(|c| (c, other)).or_else(|| m.again_clip(turn).map(|c| (c, side))))
+                    .map(|((secs, clip), side)| (self.look_serial, secs, Act::Clip { side, clip }));
             }
             // A critical hit or the hit that ends the battle (MO-22): the hold, a push in on the target and a ring of dust (FULL only).
             Beat::Moment(kind) => {
@@ -2337,6 +2365,7 @@ impl Player {
                         // A trainer's Pokemon and the player's own go back in Let's Go's light as they fall; a wild one has no ball.
                         let lit = !(self.wild && *side & 1 == 1) && self.start_light("ee620", *side);
                         self.faints_shown[*side] += 1;
+                        self.down[*side] = true;
                         self.view = Some(View::Main);
                         self.held_gone[*side] = false;
                         // MO-22: wide and a little low; no hold. No ring under it as it falls: its marks are cleared.
@@ -2643,6 +2672,7 @@ impl Player {
                     self.balls[side] = ball;
                     self.boxes[side] = Some(b);
                     self.gone[side] = false;
+                    self.down[side] = false;
                     self.inside[side] = 1.;
                 }
                 _ => {}
@@ -2704,6 +2734,7 @@ impl Player {
                     self.lunge.swap(a, b);
                     self.walking.swap(a, b);
                     self.gone.swap(a, b);
+                    self.down.swap(a, b);
                     self.unsent.swap(a, b);
                     self.held_gone.swap(a, b);
                     self.mon_pose.swap(a, b);
@@ -3648,6 +3679,10 @@ pub(super) fn play(sounds: &mut firered_native_prototype::sound::Sounds, data: &
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "landing_tests.rs"]
+mod landing_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -5591,6 +5626,29 @@ fainted!".into(), id: None },
         assert!(both, "two lights at once");
     }
 
+    /// A move whose made file holds a view (TELEPORT, SELF-DESTRUCT: their camera file) is seen from it while its look plays, under
+    /// any BATTLE SCENES row that plays the move at all; one with no view is not.
+    #[test]
+    fn a_moves_own_view_is_played_for_its_look() {
+        use firered_native_prototype::big_moments::Scenes;
+        let still = |one: &str| vec![one; 10].join(",");
+        let view = format!(r#""view":{{"name":"ew100","fps":60,"avoid":[],"fov":[{}],"position":[{}],"rotation":[{}]}},"#, still("0.5"), still("[0,1,5]"), still("[0,0,0,1]"));
+        for (view, seen) in [(view, true), (String::new(), false)] {
+            let text = format!(r#"{{"format":1,{view}"move":{{"rate":60,"end":60,"steps":[]}},"files":{{}}}}"#);
+            let made = firered_native_prototype::made_move::Made::parse(&text).expect("the made-up move reads");
+            let files: &'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made> = Box::leak(Box::new([("MOVE_TELEPORT", made)].into_iter().collect()));
+            let mut p = Player { light_files: Some(files), ..Default::default() };
+            (p.scenes, p.battle_scenes) = (true, Scenes::Plain);
+            p.chosen(vec![Beat::MoveLook { side: 1, target: 1, move_id: "MOVE_TELEPORT".into(), class: AttackClass::Status, at_self: true, plays: true, charging: false, turn: 0, size: 1 }, Beat::Choose]);
+            p.step(1. / 60., false, false);
+            assert!(p.look.is_some());
+            assert_eq!(p.light_view().map(|(side, ..)| side), seen.then_some(1));
+            assert_eq!(p.moves_view(), seen);
+            p.look.as_mut().expect("the look plays").t = 11. / 60.;
+            assert!(p.light_view().is_none(), "past the view's last frame");
+        }
+    }
+
     /// BATTLE SCENES below FULL: the light of a return plays and its own camera is not taken.
     #[test]
     fn a_returns_camera_is_taken_only_under_the_full_battle_scenes_row() {
@@ -6410,6 +6468,19 @@ RATTATA") } else { name.to_string() };
 
     /// A double battle has four battlers (0 and 2 the player's, 1 and 3 the foe's): the second Pokemon of either side faints like the first.
     #[test]
+    fn a_pokemon_is_down_from_its_fall_until_another_is_sent_out_there() {
+        let mut p = Player::default();
+        p.begin(vec![Beat::Act(Act::Faint { side: 1 }), Beat::Choose]);
+        for _ in 0..600 {
+            p.step(1. / 60., false, false);
+        }
+        assert_eq!(p.down, [false, true, false, false], "the fall has begun");
+        p.chosen(vec![Beat::SendOut(BoxMon { side: 1, name: "PIDGEY".into(), species: "Pidgey".into(), level: 3, hp: 1, max: 1, status: 0, form: None }, 4), Beat::Choose]);
+        p.step(1. / 60., false, false);
+        assert_eq!(p.down, [false; 4], "a new one stands");
+    }
+
+    #[test]
     fn each_of_a_double_battle_s_four_faints() {
         let mut p = Player::default();
         p.begin((0..4).map(|side| Beat::Act(Act::Faint { side })).chain([Beat::Choose]).collect());
@@ -6831,6 +6902,28 @@ RATTATA") } else { name.to_string() };
 
     /// The engine says a side is back before its release look; the Pokemon is shown after that look, not before it (and a cancelled
     /// release, with no look of that side, shows it where the engine said). A hit on a Pokemon that is away shows no hit animation.
+    #[test]
+    fn a_pokemon_away_between_its_turns_is_drawn_in_no_view_of_the_foe_s_move() {
+        // BUG-5e1a7bf5: SANDSLASH stood on the field through METAPOD's HARDEN while it was under the ground. FLY, DIG, DIVE and BOUNCE say one
+        // away state (battle.rs sync_away), on either side.
+        for side in [0, 1] {
+            let mut p = Player::default();
+            p.begin(vec![Beat::Choose]);
+            p.step(0.01, false, false);
+            p.chosen(vec![Beat::Away { side, away: true }, Beat::Choose]);
+            for _ in 0..30 {
+                p.step(1. / 60., false, false);
+            }
+            let foe = 1 - side;
+            assert!(p.held_gone[side] && p.away_unseen(side) && !p.away_unseen(foe));
+            let look = |by| Look { serial: 1, side: by, target: 1 - by, move_id: "m".into(), at_self: false, charging: false, turn: 0, t: 0., length: 1., row_length: 1., hit_secs: 0., delay: 0. };
+            p.look = Some(look(foe));
+            assert!(p.away_unseen(side), "the foe's move shows nothing of the one away");
+            p.look = Some(look(side));
+            assert!(!p.away_unseen(side), "its own release shows it coming back");
+        }
+    }
+
     #[test]
     fn a_side_that_is_away_comes_back_after_its_release_look_and_is_not_shown_being_hit() {
         let look = |side: usize| Beat::MoveLook { side, target: 1 - side, move_id: "MOVE_DIG".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 1, size: 1 };

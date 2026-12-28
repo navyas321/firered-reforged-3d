@@ -34,8 +34,36 @@ pub(super) fn asset_path(folder: &Path, asset_root: &Path) -> Option<String> {
 pub(super) fn heights(s: Res<Simulation>, mut scenery: ResMut<super::models::Scenery>, folder: Option<Res<ZoneScenes>>) {
     scenery.zones = s.world.maps.iter().filter(|m| !m.heights.is_empty()).map(|m| (m.id.clone(), m.clone())).collect();
     if let Some((folder, _)) = folder.as_ref().and_then(|z| z.0.as_ref()) {
-        scenery.area = scenery.zones.keys().map(|id| (id.clone(), firered_native_prototype::world_zone::origin(folder, id))).collect();
+        let zones: Vec<_> = scenery.zones.values().map(|m| (m.id.clone(), firered_native_prototype::world_zone::origin(folder, &m.id), m.joined.clone())).collect();
+        scenery.sea_frame = sea_frames(&zones);
     }
+}
+
+/// What moves each zone's cells into one frame with the zones joined to it, so that the sea's picture runs on over their edges: taken
+/// by name, a zone with no frame yet keeps its own origin in its area, and what is joined to it (where it lies in its cells) is moved
+/// from that. `zones`: each zone's id, origin and joined zones.
+pub(super) fn sea_frames(zones: &[(String, [i32; 2], Vec<(String, Cell)>)]) -> std::collections::HashMap<String, [i32; 2]> {
+    let mut by_name: Vec<_> = zones.iter().collect();
+    by_name.sort_by(|a, b| a.0.cmp(&b.0));
+    let joined: std::collections::HashMap<&str, &[(String, Cell)]> = by_name.iter().map(|z| (z.0.as_str(), z.2.as_slice())).collect();
+    let mut frames = std::collections::HashMap::new();
+    for (name, origin, _) in by_name {
+        if frames.contains_key(name) {
+            continue;
+        }
+        frames.insert(name.clone(), *origin);
+        let mut next = std::collections::VecDeque::from([name.as_str()]);
+        while let Some(zone) = next.pop_front() {
+            let from: [i32; 2] = frames[zone];
+            for (other, at) in joined.get(zone).copied().unwrap_or_default() {
+                if joined.contains_key(other.as_str()) && !frames.contains_key(other) {
+                    frames.insert(other.clone(), [from[0] + at.0, from[1] + at.1]);
+                    next.push_back(other);
+                }
+            }
+        }
+    }
+    frames
 }
 
 /// A zone's water cells by their height (`height_at` is what a surfer stands on): the game lays a sheet over those of a zone whose model
@@ -72,13 +100,50 @@ pub(super) fn sea_out(m: &firered_native_prototype::Map, sides: &[Side]) -> Opti
     Some((level, cells))
 }
 
-/// How far under the water's height the maker lays a zone's own sheet (made_water.SINK).
-const SHEET_SINK: f32 = 0.12;
+/// A drawn zone as the far sea knows it: where it lies in the place's frame, its size, the sea carried past its sides (`sea_out`, its
+/// own cells) and the water cells of its own at that height.
+pub(super) struct SeaZone {
+    pub at: Cell,
+    pub width: i32,
+    pub height: i32,
+    pub out: Option<(f32, Vec<(i32, i32)>)>,
+    pub own: Vec<(i32, i32)>,
+}
 
-/// The height the sea carried past a side is laid at: `level`, the water's own, or with `held` (a zone's model holds the sheet) where
-/// that sheet lies.
-pub(super) fn carried_level(level: f32, held: bool) -> f32 {
-    if held { level - SHEET_SINK } else { level }
+/// Cells of the place's frame by their height, each cell once: the first to name it gives its height.
+fn once_each(cells: impl Iterator<Item = (f32, (i32, i32))>) -> Vec<(f32, Vec<(i32, i32)>)> {
+    let mut seen = std::collections::HashSet::new();
+    let mut sheets: Vec<(f32, Vec<(i32, i32)>)> = Vec::new();
+    for (level, cell) in cells {
+        if !seen.insert(cell) {
+            continue;
+        }
+        match sheets.iter_mut().find(|(at, _)| *at == level) {
+            Some((_, cells)) => cells.push(cell),
+            None => sheets.push((level, vec![cell])),
+        }
+    }
+    sheets
+}
+
+fn moved(at: Cell, level: f32, cells: &[(i32, i32)]) -> impl Iterator<Item = (f32, (i32, i32))> + '_ {
+    cells.iter().map(move |&(x, z)| (level, (x + at.0, z + at.1)))
+}
+
+/// The sea past the edges of the drawn zones, as one: every zone's carried cells in the place's frame, none inside a drawn zone, none
+/// twice. Two zones' strips laid over each other were two see-through sheets, darker where they crossed (BUG-5e1a7bcd).
+pub(super) fn far_sea(zones: &[SeaZone]) -> Vec<(f32, Vec<(i32, i32)>)> {
+    let inside = |(x, z): (i32, i32)| zones.iter().any(|a| x >= a.at.0 && z >= a.at.1 && x < a.at.0 + a.width && z < a.at.1 + a.height);
+    once_each(zones.iter().filter_map(|a| a.out.as_ref().map(|(level, cells)| moved(a.at, *level, cells))).flatten().filter(|&(_, cell)| !inside(cell)))
+}
+
+/// The bed under the far sea and under the drawn zones' own sea, as one: seen through open water the ground is the same on both sides
+/// of a zone's edge.
+pub(super) fn sea_bed(zones: &[SeaZone]) -> Vec<(f32, Vec<(i32, i32)>)> {
+    let far = far_sea(zones);
+    let far = far.iter().flat_map(|(level, cells)| cells.iter().map(move |&cell| (*level, cell)));
+    let own = zones.iter().filter_map(|a| a.out.as_ref().map(|(level, _)| moved(a.at, *level, &a.own))).flatten();
+    once_each(far.chain(own))
 }
 
 /// A made zone's model or piece, with the tag of the place it was drawn for (`presentation::map_tag`): the place's scenery
@@ -186,16 +251,6 @@ pub(super) fn retry_failed_zone_files(mut c: Commands, time: Res<Time<bevy::time
     }
 }
 const TRIES: u8 = 3;
-
-/// The cells of a sea strip (a zone's frame, the zone lying at `at`) that lie in none of the drawn zones `zones` (where each lies,
-/// its width and height, in the place's frame).
-pub(super) fn outside_zones(mut cells: Vec<(i32, i32)>, at: Cell, zones: &[(Cell, i32, i32)]) -> Vec<(i32, i32)> {
-    cells.retain(|&(x, z)| {
-        let (x, z) = (x + at.0, z + at.1);
-        !zones.iter().any(|&(from, width, height)| x >= from.0 && z >= from.1 && x < from.0 + width && z < from.1 + height)
-    });
-    cells
-}
 
 /// A model or piece of a zone that only meets the place stood on: its meshes are not drawn until they are dressed.
 #[derive(Component)]
@@ -656,7 +711,8 @@ pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut s
     fog.set_if_neq_fog(said_fog_at(&s, *said_fog));
     let said = zone.as_deref().zip(folder).and_then(|(zone, folder)| firered_native_prototype::world_zone::sun(folder, zone));
     sun.0 = said.map(Vec3::from);
-    sun.1 = zone.is_some() && map.indoor && !map.on_the_sea();
+    // (under a roof of rock too: a cave or a Tanoby chamber kept the open day's split, strong sun and little even light)
+    sun.1 = zone.is_some() && (map.indoor && !map.on_the_sea() || map.closed_over());
     sun.2 = zone.as_deref().zip(folder).filter(|(zone, folder)| !firered_native_prototype::world_zone::lit_whole(folder, zone)).and_then(|(zone, folder)| firered_native_prototype::world_zone::light_level(folder, zone));
     *read = zone;
 }
@@ -810,6 +866,15 @@ pub(super) struct ZonesAhead {
     held: Vec<Handle<Scene>>,
     /// The next view's pieces that can be made before they are seen, nearest first.
     waiting: Vec<Waiting>,
+    /// The next view's files being read on a background task: what stands made ahead is left as it is until they are.
+    reading: Option<bevy::tasks::Task<NextView>>,
+}
+
+/// What the task has read of the next view: the model files of the zones new to it, and its pieces that can be made ahead as
+/// (`Stood` key, asset file, where, how far).
+struct NextView {
+    files: std::collections::BTreeSet<String>,
+    pieces: Vec<(String, String, Transform, f32)>,
 }
 
 /// A piece of the next view: its `Stood` key, its scene and where it would stand seen from the next place.
@@ -850,7 +915,7 @@ fn to_make(wanted: &[(&str, Option<usize>)], made: &std::collections::HashMap<&s
 
 /// Makes the next view's pieces, hidden, a node budget a frame, and takes away those of a view he has turned from.
 pub(super) fn make_zones_ahead(mut c: Commands, ahead: Res<ZonesAhead>, scenes: Res<Assets<Scene>>, made: Query<(Entity, &Stood), With<MadeAhead>>) {
-    if ahead.waiting.is_empty() && made.is_empty() {
+    if ahead.reading.is_some() || ahead.waiting.is_empty() && made.is_empty() {
         return;
     }
     let _slow = super::presentation::Slow::new("zones_ahead");
@@ -897,6 +962,16 @@ fn can_wait(folder: &std::path::Path, zone: &str, offset: Cell, gates: &[Vec3]) 
 pub(super) fn ask_zones_ahead(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, server: Res<AssetServer>, mut ahead: ResMut<ZonesAhead>,
     mut at: Local<Option<(String, i32, i32, u8)>>) {
     let Some((folder, name)) = zones.as_ref().and_then(|z| z.0.as_ref()) else { return };
+    // What the task has read is taken up first, also while he stands: only the asking of the files is left for the frame.
+    if let Some(read) = ahead.reading.as_mut().and_then(|task| bevy::tasks::block_on(bevy::tasks::futures_lite::future::poll_once(task))) {
+        ahead.reading = None;
+        // (the same paths `spawn` asks, so what has landed is what it draws)
+        ahead.held = read.files.into_iter().map(|file| server.load(GltfAssetLabel::Scene(0).from_asset(file))).collect();
+        let mut waiting: Vec<Waiting> = read.pieces.into_iter()
+            .map(|(key, file, at, far)| Waiting { key, scene: server.load(GltfAssetLabel::Scene(0).from_asset(file)), at, far }).collect();
+        waiting.sort_by(|a, b| a.far.total_cmp(&b.far));
+        ahead.waiting = waiting;
+    }
     let cell = s.game.position;
     let pace = super::presentation::ticks_a_tile(s.free_active.then_some(s.free.pace), s.game.motion.as_ref().map(|m| m.duration)).unwrap_or(16);
     let state = (s.game.map.clone(), cell.0, cell.1, pace);
@@ -911,45 +986,48 @@ pub(super) fn ask_zones_ahead(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>
     if of == ahead.of {
         return;
     }
+    ahead.of = of;
+    let Some((here, via)) = ahead.of.clone() else {
+        (ahead.reading, ahead.held, ahead.waiting) = Default::default();
+        return;
+    };
+    // Only what the game itself knows is gathered here; every file of the next view is read and parsed on the task.
     let laid = s.world.laid.as_deref();
     let drawn = |id: &str, from: Cell| shown(s.world.map(id), laid, from).into_iter().map(|(zone, _)| zone).collect::<std::collections::BTreeSet<_>>();
-    let files: std::collections::BTreeSet<String> = of.as_ref().map(|(here, via)| {
-        drawn(via, Cell::default()).difference(&drawn(here, cell))
-            .flat_map(|zone| drawing(folder, zone, Cell::default()).unwrap_or_default())
-            .map(|p| format!("{name}/{}", p.file)).collect()
-    }).unwrap_or_default();
-    // (the same paths `spawn` asks, so what has landed is what it draws)
-    ahead.held = files.into_iter().map(|file| server.load(GltfAssetLabel::Scene(0).from_asset(file))).collect();
-    let mut waiting = Vec::new();
-    if let Some((here, via)) = &of {
-        let next = s.world.map(via);
-        let off = map.joined.iter().find(|(id, _)| id == via).map_or(Vec3::ZERO, |(_, o)| Vec3::new(o.0 as f32, 0., o.1 as f32));
-        let player = Vec3::new(cell.0 as f32, 0., cell.1 as f32);
-        let gates: Vec<Vec3> = laid.into_iter().flat_map(|l| l.gates(via)).filter(|g| g.model.is_some())
-            .map(|g| Vec3::from(firered_native_prototype::world_zone::placed(g.at))).collect();
-        let stands = drawn(here, cell);
-        let mut seen = std::collections::HashSet::new();
-        for (zone, offset) in shown(next, laid, Cell::default()).into_iter().filter(|s| !stands.contains(&s.0) && seen.insert(s.clone())) {
+    let fresh: Vec<String> = drawn(&via, Cell::default()).difference(&drawn(&here, cell)).cloned().collect();
+    let next = s.world.map(&via);
+    let off = map.joined.iter().find(|(id, _)| *id == via).map_or(Vec3::ZERO, |(_, o)| Vec3::new(o.0 as f32, 0., o.1 as f32));
+    let player = Vec3::new(cell.0 as f32, 0., cell.1 as f32);
+    let gates: Vec<Vec3> = laid.into_iter().flat_map(|l| l.gates(&via)).filter(|g| g.model.is_some())
+        .map(|g| Vec3::from(firered_native_prototype::world_zone::placed(g.at))).collect();
+    let stands = drawn(&here, cell);
+    let mut seen = std::collections::HashSet::new();
+    let beyond: Vec<(String, Cell)> = shown(next, laid, Cell::default()).into_iter().filter(|s| !stands.contains(&s.0) && seen.insert(s.clone())).collect();
+    let form = next.layout_showing().map(str::to_owned);      // (the task outlives the borrow of the game)
+    let (folder, name) = (folder.clone(), name.clone());
+    ahead.reading = Some(bevy::tasks::AsyncComputeTaskPool::get().spawn(async move {
+        let files = fresh.iter().flat_map(|zone| drawing(&folder, zone, Cell::default()).unwrap_or_default()).map(|p| format!("{name}/{}", p.file)).collect();
+        let mut pieces = Vec::new();
+        for (zone, offset) in beyond {
             let model = format!("models/{zone}.glb");
-            let shaped = next.layout_showing().map(|form| format!("models/{zone}@{form}.glb")).filter(|f| folder.join(f).is_file());
-            for mut p in can_wait(folder, &zone, offset, &gates) {
+            let shaped = form.as_ref().map(|form| format!("models/{zone}@{form}.glb")).filter(|f| folder.join(f).is_file());
+            // (what else `spawn` reads of a zone, so that the crossing frame finds it parsed)
+            let _ = (removable(&folder, &zone, offset), appearing(&folder, &zone, offset), firered_native_prototype::world_zone::light(&folder, &zone));
+            for mut p in can_wait(&folder, &zone, offset, &gates) {
                 if let Some(shaped) = shaped.as_ref().filter(|_| p.file == model) {
                     p.file = shaped.clone();
                 }
                 let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
-                waiting.push(Waiting {
-                    key: stood_key(&zone, &p, offset),
-                    scene: server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file))),
-                    far: (at.translation + off).distance_squared(player),
-                    at,
-                });
+                pieces.push((stood_key(&zone, &p, offset), format!("{name}/{}", p.file), at, (at.translation + off).distance_squared(player)));
             }
         }
-    }
-    waiting.sort_by(|a, b| a.far.total_cmp(&b.far));
-    ahead.waiting = waiting;
-    ahead.of = of;
+        NextView { files, pieces }
+    }));
 }
+
+#[cfg(test)]
+#[path = "zones_ahead_test.rs"]
+mod zones_ahead_test;
 
 #[cfg(test)]
 mod tests {
@@ -1043,7 +1121,7 @@ mod tests {
     }
 
     /// The same, after `shape` has had the made-up Pallet and the made world's folder.
-    fn five_frames_of_pallet_shaped(scenery: super::super::models::Scenery, shape: impl FnOnce(&mut firered_native_prototype::Map, &Path)) -> (App, firered_native_prototype::TestPath) {
+    pub(super) fn five_frames_of_pallet_shaped(scenery: super::super::models::Scenery, shape: impl FnOnce(&mut firered_native_prototype::Map, &Path)) -> (App, firered_native_prototype::TestPath) {
         use crate::{Preferences, Simulation, daynight_scene, fade, field_screen, models, persistence, presentation};
         use bevy::scene::ScenePlugin;
         let dir = firered_native_prototype::TestPath::new(format!("zone-draw-{}", firered_native_prototype::test_run_id()));
@@ -1059,7 +1137,7 @@ mod tests {
     }
 
     /// The game's own drawing systems on `place` of `world`, its made world in `dir`'s "world".
-    fn five_frames_of(world: firered_native_prototype::World, place: &str, scenery: super::super::models::Scenery, dir: firered_native_prototype::TestPath) -> (App, firered_native_prototype::TestPath) {
+    pub(super) fn five_frames_of(world: firered_native_prototype::World, place: &str, scenery: super::super::models::Scenery, dir: firered_native_prototype::TestPath) -> (App, firered_native_prototype::TestPath) {
         use crate::{Preferences, Simulation, daynight_scene, fade, field_screen, models, persistence, presentation};
         use bevy::scene::ScenePlugin;
         let mut game = firered_native_prototype::Game::new(&world, place);
@@ -1134,6 +1212,11 @@ mod tests {
         let mut held_at = |x: i32, y: i32| {
             app.world_mut().resource_mut::<crate::Simulation>().game.position = firered_native_prototype::Cell(x, y);
             app.update();
+            // (the next view's files are read on a task)
+            while app.world().resource::<ZonesAhead>().reading.is_some() {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                app.update();
+            }
             let server = app.world().resource::<AssetServer>();
             app.world().resource::<ZonesAhead>().held.iter().filter_map(|h| server.get_path(h.id()).map(|p| p.path().to_string_lossy().replace('\\', "/"))).collect::<Vec<_>>()
         };
@@ -1165,14 +1248,6 @@ mod tests {
         assert_eq!(shown(&mut app, None), ["pieces/whole.glb"]);
         assert_eq!(shown(&mut app, Some(CRACKED_ICE)), ["pieces/cracked.glb"]);
         assert_eq!(shown(&mut app, Some(ICE_HOLE)), ["pieces/hole.glb"]);
-    }
-
-    /// A zone's sea is carried out past its sides, and a neighbour's must not lie over this zone's own ground at the sea's height.
-    #[test]
-    fn a_neighbour_s_sea_leaves_the_cells_of_the_other_drawn_zones() {
-        // The neighbour lies 3 east of a 4 by 4 place: its strip to the west, in the place's frame, runs back over it.
-        let strip = vec![(-3, 0), (-1, 0), (-4, 1), (0, -1)];
-        assert_eq!(outside_zones(strip, Cell(3, 0), &[(Cell(0, 0), 4, 4)]), [(-4, 1), (0, -1)]);
     }
 
     /// Walked toward over an edge there is no darkness: a zone that meets the place is not drawn in the file's plain material
@@ -1754,15 +1829,6 @@ mod tests {
         assert!(!far(&|p| p.z < -1. || p.x > size.0), "not past a side that is not named");
     }
 
-    /// BUG-5e1a7b36: the sea carried past a zone that holds its own sheet lies with that sheet, which the maker lays 0.12 under
-    /// the water's height (made_water.SINK); laid at the height itself its edge stood over the sheet, a pale line across the sea.
-    #[test]
-    fn the_sea_carried_past_a_zone_s_own_sheet_lies_with_it() {
-        assert_eq!(carried_level(0., true), -0.12);
-        assert_eq!(carried_level(1., true), 0.88);
-        assert_eq!(carried_level(1., false), 1.);
-    }
-
     /// BUG-5e1a7b36: a zone that meets the place has its own sea carried out past its own end, however far past the place it runs.
     #[test]
     fn the_sea_carried_past_a_joined_zone_reaches_beyond_that_zone_s_own_end() {
@@ -2146,3 +2212,11 @@ mod tests {
         assert_eq!(ZoneScenes::new(None, &dir.join("assets")).0, None, "the zones off: nothing is drawn by this");
     }
 }
+
+#[cfg(test)]
+#[path = "zone_scene_far_sea_tests.rs"]
+mod far_sea_tests;
+
+#[cfg(test)]
+#[path = "zone_scene_roof_tests.rs"]
+mod roof_tests;

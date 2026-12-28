@@ -32,6 +32,7 @@ LOOKED_AT = {('secondary/fuchsia_city', 0x304): 'b', ('secondary/sevii_islands_1
              **{('secondary/sevii_islands_67', m): 'h' for m in (0x29d,)},
              **{('secondary/fuchsia_city', m): 'h' for m in (0x2c4, 0x2c6, 0x2cc, 0x2ce)},
              **{('primary/general', m): 'g' for m in (0xe4, 0x1e6)},
+             ('secondary/sevii_islands_123', 0x385): 'g',      # Mt. Ember's plain sand past its flight
              **{('primary/general', m): 'f' for m in (0xe8, 0xeb)},
              **{('secondary/sevii_islands_123', m): 'f' for m in (0x327,)},
              **{('secondary/sevii_islands_67', m): 'r' for m in (0x31d, 0x31f)},
@@ -39,6 +40,10 @@ LOOKED_AT = {('secondary/fuchsia_city', 0x304): 'b', ('secondary/sevii_islands_1
              **{('primary/general', m): 't' for m in (0x1b,)},
              **{('secondary/sevii_islands_67', m): 't' for m in (0x363, 0x364, 0x365)},
              **{('secondary/sevii_islands_123', m): 't' for m in (0x340, 0x343)},
+             # shut cells no list named, drawn as bare lawn: tree crowns, fence posts, a stall's crate
+             **{('secondary/fuchsia_city', m): 't' for m in (0x325, 0x31d)}, **{('secondary/sevii_islands_67', m): 't' for m in (0x300, 0x301, 0x302, 0x303, 0x30b, 0x35c, 0x361)},
+             **{('secondary/sevii_islands_123', m): 't' for m in (0x330, 0x331, 0x332, 0x333, 0x33b)}, **{('secondary/sevii_islands_123', m): 'f' for m in (0x324, 0x32c)},
+             ('secondary/sevii_islands_45', 0x2bf): 'f', ('secondary/sevii_islands_123', 0x2a1): 'm',
              # a market's awning, a shop with a blue roof, the pillar at Memorial Pillar, Trainer Tower's foot, a ruin's door, more Sevii houses
              **{('secondary/fuchsia_city', m): 'h' for m in (0x2c7, 0x2d1, 0x2d3, 0x2d7)},
              **{('secondary/sevii_islands_67', m): 'h' for m in (0x34b, 0x31b, 0x2c3)},
@@ -68,6 +73,9 @@ SECONDARY = 640      # the first metatile number of a map's second tileset
 
 TOP_BESIDE, TOP_CELLS = 2, 20      # a rock tile is a top when at most 2 in 100 of its 20 or more cells lie beside a walked or water cell
 WET_BEHAVIOURS = (0x10, 0x11, 0x12, 0x13, 0x15)
+# Tiles that draw the plain flat top, looked at in FireRed's own pictures, which the count of tops() cannot tell: too few cells of a tile,
+# or a few of them beside a walked cell.
+TOP_PICTURES = {('primary/general', m) for m in (0x6b, 0xba, 0xbb)} | {('secondary/sevii_islands_123', m) for m in (0x33c, 0x33d, 0x36b)}
 
 
 def _rock(place, index):
@@ -98,7 +106,7 @@ def tops(places):
                     continue
                 seen[key] = seen.get(key, 0) + 1
                 beside[key] = beside.get(key, 0) + any(open_(x + a, z + b) for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)))
-    return {key for key, n in seen.items() if n >= TOP_CELLS and 100 * beside[key] <= TOP_BESIDE * n}
+    return {key for key, n in seen.items() if key in TOP_PICTURES or n >= TOP_CELLS and 100 * beside[key] <= TOP_BESIDE * n}
 
 
 def south_walls(places):
@@ -179,7 +187,11 @@ def border(place, attributes):
 # The tiles FireRed draws a single boulder with (BUG-5e1a7bbb): one of a cell each, and a block two wide of rounded corners, its sides between
 # them where it is taller than two. A cliff's own corner or side run has no other half beside it.
 STONES = {('primary/general', m) for m in (0x9f, 0xaf, 0xb7)} | {('secondary/sevii_islands_123', m) for m in (0x344, 0x356, 0x357)} \
-    | {('secondary/sevii_islands_45', m) for m in (0x309, 0x30a)} | {('secondary/sevii_islands_67', 0x35b)}
+    | {('secondary/sevii_islands_45', m) for m in (0x309, 0x30a)} | {('secondary/sevii_islands_67', 0x35b)} \
+    | {('secondary/' + t, m) for t in ('cave', 'navel_rock', 'rock_tunnel') for m in (0x282, 0x283)}      # a cave's boulder and its pebbles
+# A thing FireRed draws on a cell of rock, looked at in its tiles: the two stone posts beside the Dotted Hole's door. No mass of rock is raised
+# over one (R15): it takes 'w', as a boulder's cell does.
+POSTS = {('secondary/sevii_islands_67', m) for m in (0x32e, 0x367)}
 BLOCKS = [((0x98, 0x9a), (0xa0, 0xa2), (0xa8, 0xaa)), ((0x68, 0x6a), (0x70, 0x72), (0x78, 0x7a)), ((0x80, 0x82), (0x88, 0x8a), (0x90, 0x92))]
 
 
@@ -205,6 +217,8 @@ def bouldered(place, cells, walls):
                 if (tile(x, last), tile(x + 1, last)) == foot:
                     found.append([x, z, 2, last - z + 1])
     letters = [list(row) for row in walls]
+    for x, z in ((x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if any((t, tile(x, z)) in POSTS for t in tilesets)):
+        letters[z][x] = 'w'
     for x, z, wide, deep in found:
         for k in range(deep):
             letters[z + k][x:x + wide] = 'w' * wide
@@ -225,6 +239,7 @@ def of(place, cells):
             kind = next((k for k, key in LISTS if mid in (place.get(key) or ())), None) \
                 or (BEHAVES.get(behaviors[y * width + x]) if behaviors else None) or next((LOOKED_AT[t, mid] for t in tilesets if (t, mid) in LOOKED_AT), None)
             wet = any(0 <= y + b < len(cells) and 0 <= x + a < width and cells[y + b][x + a] == '~' for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)))
-            line += kind or ('w' if wet else '?')
+            # sand by its tile: FireRed's path on a blocked cell is the path's end, seen on past a way out (BUG-5e1a7bc4)
+            line += kind or ('w' if wet else 'g' if path(place, y * width + x) else '?')
         out.append(line)
     return out

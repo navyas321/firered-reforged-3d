@@ -136,3 +136,25 @@ def test_a_walk_rock_walls_in_on_every_side_is_rock_and_owes_no_floor(tmp_path):
     assert bare.report(str(world), [].append) == {}
     (world / 'zones' / 'cave.json').write_text(json.dumps(zone(['####', '#..~', '####'])))      # a walk that reaches water is walked
     assert bare.report(str(world), [].append) == {'cave': 3}
+
+
+def test_a_waterfall_s_flight_is_water_and_owes_no_land():
+    """Icefall Cave: 35 cells of the fall one climbs were counted as land with nothing under them."""
+    zone = dict(cells=['...'], floor=['aag'], floor_kinds={'a': 'waterfall', 'g': 'grass'})
+    assert bare.floored(zone) == {(2, 0)}
+
+
+def test_a_flight_s_steep_face_is_drawn_under_its_cell(tmp_path, monkeypatch):
+    """Mt. Ember's flight of 2.17 cells a cell: Let's Go draws it with faces steeper than 60 degrees, and its six cells were counted bare."""
+    world = tmp_path / 'world'
+    for folder in ('models', 'zones'):
+        (world / folder).mkdir(parents=True)
+    (world / 'models' / 'here.glb').write_bytes(b'')
+    steep = np.array([[(0, 0, 0), (1, 0, 0), (0, 2.2, 1)], [(1, 0, 0), (1, 2.2, 1), (0, 2.2, 1)]], float)
+    monkeypatch.setattr(bare, 'triangles', lambda path: (steep, np.zeros(2, bool)))
+    zone = dict(zone='here', area='a', origin=[0, 0], kind='route', cells=['.'], floor=['x'], floor_kinds={'x': 'stairs'})
+    (world / 'zones' / 'here.json').write_text(json.dumps(zone))
+    assert bare.report(str(world), [].append) == {}
+    (world / 'zones' / 'here.json').write_text(json.dumps(dict(zone, floor_kinds={'x': 'grass'})))      # flat ground owes a flat face
+    said = []
+    assert bare.report(str(world), said.append) == {'here': 1}
