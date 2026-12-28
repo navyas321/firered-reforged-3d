@@ -78,6 +78,17 @@ def test_sphere_parts_is_a_drawn_word():
     assert made.lacks(move, {'f': [{'sphere_parts': 20, 'count': 20.0}]}, {}) == []
 
 
+def test_a_card_that_stands_by_the_camera_s_yaw_and_turns_by_nothing_stands_upright():
+    """0x8aa 7 (FLY's line, the pillars): its program turns the card about the upright by the camera's yaw, plus its own angles."""
+    def read(born=(0.0, 0.0, 0.0), chance=(0.0, 0.0, 0.0), emitter=(0.0, 0.0, 0.0)):
+        block, _ = born_card(7, born, chance)
+        struct.pack_into('<3f', block, 0x788, *emitter)
+        return lg_particles._motion(bytes(block))
+    assert read()['draw'] == 'upright'
+    for turned in ({'born': (0.0, 1.0, 0.0)}, {'chance': (0.0, 3.14, 0.0)}, {'emitter': (1.571, 0.0, 0.0)}):
+        assert 'draw' not in read(**turned)     # turned from the camera's yaw: not read, the card faces the eye
+
+
 def born_card(stand, born, chance=(0.0, 0.0, 0.0), mesh=False):
     block = bytearray(0xb00)
     block[0x8aa] = stand

@@ -93,6 +93,12 @@ def baked(words):
     return {k: words[k] for k in keys}
 
 
+def stands_by_yaw(block):
+    """0x8aa 7: the program turns the card about the upright by the camera's own yaw, plus the card's angles. With none (born,
+    by chance, the emitter's) it is an upright card that faces the eye's yaw; with any, how they add is not read."""
+    return block[0x8aa] == 7 and not any(_three(block, 0x700) + _three(block, 0x710) + _three(block, 0x788))
+
+
 def _motion(block):
     """Falling, drag, turning, laying on and the shape of birth: what an emitter says only where it is not the usual."""
     e = {}
@@ -114,6 +120,8 @@ def _motion(block):
     if block[0x8aa] in stands and (stands[block[0x8aa]] != 'stretched' or size[1] > size[0]):
         # (A square card along its flight keeps facing the eye: which way its sheet turns then is not read, and it was seen right so.)
         e['draw'] = stands[block[0x8aa]]
+    if stands_by_yaw(block):
+        e['draw'] = 'upright'
     e['blend'] = BLENDS[block[0x89e]] if block[0x89e] < len(BLENDS) else 'over'
     if _f(block, 0x3b0) not in (0.0, 1.0):
         e['bright'] = _f(block, 0x3b0)
@@ -246,7 +254,7 @@ def emitter(name, block):
     if second not in ([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]):
         e.setdefault('colour_2', [[0.0] + second])
     unread = set()
-    if block[0x8aa] and block[0x8aa] not in STANDS and not (block[0x8aa] == 3 and 'own' in ON):
+    if block[0x8aa] and block[0x8aa] not in STANDS and not (block[0x8aa] == 3 and 'own' in ON) and not stands_by_yaw(block):
         unread.add('stand %d' % block[0x8aa])      # only said: the card faces the eye
     # 0x908: 1 the first picture is a map that shifts the scene behind the part (its program's text); 2 it shifts where the second
     # picture is read, in shares of that picture, by the same strength with no other factor (its program's text). Its strength: 0x100, 0x104; over the life: the keys from 0x680, their
