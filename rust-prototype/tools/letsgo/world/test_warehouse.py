@@ -40,3 +40,25 @@ def test_a_cage_is_posts_and_rails_round_two_cells_and_wire_on_its_four_sides():
     assert len(wire) == 4 and all(min(b[1] - b[0], b[5] - b[4]) <= 0.03 for _, b in wire)
     assert sum(b[3] - b[2] > 0.9 for _, b in frame) == 8, 'a post at each corner and at each side s middle'
     assert max(b[3] for _, b in frame) <= 1.3
+
+
+def test_a_cage_has_fire_red_s_flat_orange_top_and_bars_on_its_front():
+    """FireRed draws it two cells wide and two deep: the upper cells its flat top, the lower its barred front."""
+    assert len([r for r in rows() if r.get('rule') == 'cage_top']) == 7
+    parts = made_gates.parts('cage_top', 1)
+    [top] = [b for n, b in parts if n == 'cage_orange' and b[5] - b[4] > 1.5]
+    assert top[1] - top[0] > 1.5 and top[3] - top[2] < 0.1 and top[2] >= 1.1
+    bars = [b for n, b in parts if n == 'cage_bar']
+    assert len(bars) >= 7 and all(b[4] > 0.7 and b[3] - b[2] > 0.7 and b[1] - b[0] < 0.06 for b in bars), 'upright, on the south face'
+    r, g, b = made_gates.OWN['cage_orange'][:3]
+    assert r > 200 and 120 < g < 190 and b < 110
+
+
+def test_three_island_lab_s_display_case_is_a_stand_with_a_round_brown_thing_on_it():
+    mine = [r for r in make_zone.furniture_rows(dict(zone='three_island_house1')) if cells_of(r) == {(2, 1)}]
+    assert [(r.get('part'), r.get('rule')) for r in mine] == [('stand1', None), (None, 'case_thing')]
+    boxes = made_gates.parts('case_thing', 1)
+    assert min(b[2] for _, b in boxes) >= 0.75, 'it lies on the stand s top, 0.77 high'
+    assert len({b[1] - b[0] for _, b in boxes}) >= 2, 'round: its middle wider than its foot and crown'
+    r, g, b = made_gates.OWN[boxes[0][0]][:3]
+    assert r > g > b, 'brown'
