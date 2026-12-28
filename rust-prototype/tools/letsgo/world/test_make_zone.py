@@ -6178,6 +6178,14 @@ def test_a_patch_of_a_picture_the_game_turns_is_written_turned(tmp_path):
     assert v + side <= 0.5 and (tu, tv) == (u, 1.0 - v - side)
 
 
+def test_the_ground_under_a_cave_s_grass_is_no_leaves():
+    """Seafoam's paler squares (BUG-5e1a7bdf): shadowtable02_t is a tree's shade outdoors and a cave's floor here."""
+    ground = [dict(slot='GroundTex01', picture='grd002')]
+    assert make_zone.scenery_kinds.is_foliage('shadowtable02_t')
+    assert not make_zone.leaves('shadowtable02_t', ground)
+    assert make_zone.leaves('shadowtable02_t', [dict(slot='ShadowToonTable', picture='x')])
+
+
 def test_a_hung_thing_is_fitted_from_the_piece_s_own_file_as_the_game_s_world_holds_it(tmp_path):
     """BUG-893e1a13: the run stopped at Silph 7F ("truth value of an array"): a piece's triangles are read part by part, each part an array, and
     the test above handed the step a flat list. Here the piece is a made .glb on disk, read by Pieces' own reader."""

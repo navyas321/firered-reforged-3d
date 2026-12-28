@@ -11,6 +11,7 @@ import numpy as np
 BACKDROP = 'bm_combg'      # Let's Go's black plane under and over what a room does not show
 
 NEAR = ((1, 0), (-1, 0), (0, 1), (0, -1))
+DIAGONAL = ((1, 1), (1, -1), (-1, 1), (-1, -1))
 LEVEL = 0.2         # cells: tops this far apart or farther are a step one sees
 # the layers' blocked cells something else lies over: the dock's truck, the sea's rocks, the computer's desk (make_zone.made_blocked)
 LAIN = ('truck', 'water behind the rocks', 'under the computer')
@@ -35,13 +36,15 @@ def rows_of(zone, layers):
     return walked, ({at for at, c in every if c == '#'} - opened) | blocked
 
 
-def alike(candidates, walked, tops):
+def alike(candidates, walked, tops, diagonal=False):
     """Those of `candidates` whose top ({cell: (material, height)}) is a walked neighbour's, and which have no walked neighbour LEVEL or more
-    below them: there the cell is a ledge's rim, seen by its drop (Let's Go's own: Seafoam B4F)."""
+    below them: there the cell is a ledge's rim, seen by its drop (Let's Go's own: Seafoam B4F). `diagonal`: a drop on a diagonal shows a ledge's
+    side run too."""
     same = lambda a, b: a in tops and b in tops and tops[a][0] == tops[b][0] and abs(tops[a][1] - tops[b][1]) < LEVEL
     drop = lambda a, b: a in tops and b in tops and tops[a][1] - tops[b][1] >= LEVEL
     near = lambda x, z: [c for c in ((x + dx, z + dz) for dx, dz in NEAR) if c in walked]
-    return [a for a in candidates if any(same(a, b) for b in near(*a)) and not any(drop(a, b) for b in near(*a))]
+    corners = lambda x, z: [c for c in ((x + dx, z + dz) for dx, dz in DIAGONAL) if c in walked] if diagonal else []
+    return [a for a in candidates if any(same(a, b) for b in near(*a)) and not any(drop(a, b) for b in near(*a) + corners(*a))]
 
 
 def parts(path):
@@ -137,7 +140,7 @@ def on_ground(world, name, zone, cells):
     return dict(zone, heights=heights)
 
 
-def cells(world, name, zone, rows, solid, own=True):
+def cells(world, name, zone, rows, solid, own=True, diagonal=False):
     """The unseen shut cells of the zone `name`, in reading order: `rows` its placed pieces, `solid` its stand.solids, `own` whether it has a
     model of its own (models/<name>.glb)."""
     path = os.path.join(world, 'layers', name + '.json')
@@ -163,5 +166,5 @@ def cells(world, name, zone, rows, solid, own=True):
         if row['model'] not in read:
             read[row['model']] = parts(os.path.join(world, row['model']))
         drawn += [(material, stood(t, row)) for material, t in read[row['model']]]
-    near = {(c[0] + dx, c[1] + dz) for c in some for dx, dz in NEAR} & walked
-    return sorted(alike(some, walked, tops(drawn, some | near)), key=lambda c: (c[1], c[0]))
+    near = {(c[0] + dx, c[1] + dz) for c in some for dx, dz in NEAR + (DIAGONAL if diagonal else ())} & walked
+    return sorted(alike(some, walked, tops(drawn, some | near), diagonal), key=lambda c: (c[1], c[0]))

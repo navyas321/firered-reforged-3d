@@ -724,6 +724,13 @@ def sister_of(source):
     return dict(pack='%s_%s_%s' % (head, '2' if half == '1' else '1', tail)) if mark and half in ('1', '2') else None
 
 
+def leaves(name, maps):
+    """Whether the source material `name` with its `maps` is leaves (scenery_kinds.is_foliage). A surface that lays ground pictures
+    (GroundTex01) is none: a cave's floor under its tall grass wears the name of a tree's shade (`shadowtable02_t`), was lit as leaves
+    beside the floor lit flat, and stood as a paler square round every grass (BUG-5e1a7bdf)."""
+    return scenery_kinds.is_foliage(name) and not any(m['slot'] == 'GroundTex01' and m.get('picture') for m in maps)
+
+
 def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom=False, walk=None, below=(), banks=None, currents=None):
     """(the bytes of models/<zone>.glb, the names of the pictures it could not find). `model`: gfbmdl.load's; `materials`: make_materials.settings
     of the same file; `boxes`: {zone: (x0, z0, width, height) in the area's cells} of every zone drawn from this model. `motion` ({clip name:
@@ -810,7 +817,7 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
         if shader.startswith('FieldGrassShader') and lg['kind'] == gf2glb.KIND_BLEND2 and lg['tex'][1] >= 0 and lg['tex'][4] >= 0 \
                 and not is_shape(pictures.texdir, gf2glb.tex_name(model, source, 'TextureMap02')):
             lg['mix'] = 1
-        if scenery_kinds.is_foliage(source['name']):
+        if leaves(source['name'], s['maps']):
             lg['foliage'] = 1
         if sampler == 'GroundTex01' and lg['kind'] == gf2glb.KIND_CLIFF and lg['tex'][1] >= 0 and lg['tex'][4] >= 0:
             lg['mix'] = 1      # a cliff's top is the lawn again: GroundTex02 over GroundTex01 by BlendTex (GroundBlend 2)

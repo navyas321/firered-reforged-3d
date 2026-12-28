@@ -1,0 +1,1 @@
+{"id": "cave-floor-no-leaves", "areas": ["forest001", "r020d0101", "r020d0102", "r020d0103", "r020d0104_1", "r020d0104_2", "r020d0105_1", "r020d0105_2"], "changes": "A floor under tall grass is lit as floor, not as leaves", "gains": "No paler squares round the grass in Seafoam", "at": "2.2.5"}
