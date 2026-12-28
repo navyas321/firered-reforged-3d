@@ -5785,10 +5785,11 @@ OFF_THE_FACE = 0.01      # cells: a picture's back this far before its wall's fa
 
 
 def against_made_wall(zone, x, z):
-    """Whether (x, z) is a wall cell of a made room with floor south of it: its wall's face is that cell's south edge (made_rooms.walls)."""
+    """Whether (x, z) is a wall cell of a made room with floor south of it: its wall's face is that cell's south edge (made_rooms.walls).
+    A shut cell walked round on both sides is a thing of its own, not a wall."""
     cells = zone.get('cells') or ()
     return (zone.get('kind') == 'room' and not zone.get('source') and 0 <= z < len(cells) - 1 and x < len(cells[z + 1])
-            and cells[z][x] == '#' and cells[z + 1][x] == '.')
+            and cells[z][x] == '#' and cells[z + 1][x] == '.' and not (z and x < len(cells[z - 1]) and cells[z - 1][x] == '.'))
 
 
 def by_our_rule(rows):
