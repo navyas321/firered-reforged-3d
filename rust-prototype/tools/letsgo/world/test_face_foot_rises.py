@@ -21,3 +21,19 @@ def test_a_cell_firered_draws_as_sand_beside_a_boulder_is_not_raised():
     zone = dict(ZONE, floor=['   ', '   ', 'ss ', 'sss'], boulders=[[0, 2, 1, 1]])
     tops, faces = made_ground.rock_field(zone)
     assert faces.get((1, 2), (3.31,))[0] < 3.31 + 0.5
+
+
+# a lawn, as FireRed lays it at most of its cliffs' feet: with a marked top behind two rows of face, and with a higher walk behind one
+LAWN = dict(ZONE, floor=['   '] * 3 + ['ggg'], floor_kinds={'g': 'grass'})
+BETWEEN = dict(kind='route', cells=['...', '###', '###', '###', '...'], walls=['   ', 'rrr', 'rrr', 'rrr', '   '], tops=['   '] * 5,
+               floor=['ggg', '   ', '   ', '   ', 'ggg'], floor_kinds={'g': 'grass'}, heights=[[431] * 3] + [[331] * 3] * 4)
+
+
+def test_a_cliff_s_foot_beside_a_lawn_rises_and_wears_rock():
+    tops, faces = made_ground.rock_field(dict(LAWN))
+    assert faces[1, 2] == (faces[1, 1][0], 'rock') and faces[1, 2][0] > 3.31 + 0.5
+
+
+def test_a_foot_with_one_row_of_higher_rock_behind_rises_too():
+    tops, faces = made_ground.rock_field(dict(BETWEEN))
+    assert faces[1, 3] == (faces[1, 2][0], 'rock') and faces[1, 3][0] > 3.31 + 0.5
