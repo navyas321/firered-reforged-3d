@@ -1296,8 +1296,10 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
     }
 }
 
-/// How much a luminance of 50, the most a move asks, adds to the bloom's strength. A stand-in: the game's scale is not read.
-const GLARE_AT_50: f32 = 0.4;
+/// The added light a glare's luminance gives the bloom, and how much more each wider octave of it weighs than the one before.
+/// A reading from SOLAR BEAM's strike and HYDRO PUMP's halo in Let's Go: the game's own glow program is not in its files.
+const GLOW_PER_LUMINANCE: f32 = 0.0057;
+const GLOW_OCTAVE: f32 = 1.3;
 
 /// The screen's glow while a move sets it: the camera's own bloom is changed and given back. With bloom switched off in the
 /// settings there is none to change.
@@ -1312,10 +1314,20 @@ pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res
             continue;
         };
         let was = own.get_or_insert_with(|| bloom.clone()).clone();
-        bloom.intensity = was.intensity + share * (luminance / 50. * GLARE_AT_50 - was.intensity);
-        bloom.prefilter.threshold = was.prefilter.threshold + share * (threshold - was.prefilter.threshold);
-        bloom.composite_mode = BloomCompositeMode::Additive;
+        *bloom = glow_set(&was, share, luminance, threshold);
     }
+}
+
+/// The camera's own glow `was`, as a move's glare sets it over it.
+fn glow_set(was: &Bloom, share: f32, luminance: f32, threshold: f32) -> Bloom {
+    let mut bloom = was.clone();
+    // (the share glides the strength alone: a threshold glided from nought lit the whole arena as the glide began)
+    bloom.intensity = share * luminance * GLOW_PER_LUMINANCE;
+    bloom.prefilter.threshold = threshold;
+    bloom.prefilter.threshold_softness = 0.;
+    bloom.low_frequency_boost = GLOW_OCTAVE - bloom.intensity;
+    bloom.composite_mode = BloomCompositeMode::Additive;
+    bloom
 }
 
 /// What is added to a part's view depth for the order number its renderer says: the lower number is drawn later, whatever
@@ -2536,6 +2548,72 @@ mod bend_edge_tests {
         for branch in [lets_go, diamond] {
             let at = branch.find("in.color.a").expect("the point's alpha");
             assert!(branch[..at].rfind("#ifdef VERTEX_COLORS").is_some_and(|open| !branch[open..at].contains("#endif")));
+        }
+    }
+}
+
+#[cfg(test)]
+mod glare_tests {
+    use super::*;
+
+    fn standing() -> Bloom {
+        Bloom { intensity: 0.08, ..Bloom::NATURAL }
+    }
+
+    /// Bevy's `compute_blend_factor`, which is private, written out for Additive.
+    fn weight(b: &Bloom, mip: f32) -> f32 {
+        let boost = (1. - (1. - mip / 7.).powf(1. / (1. - b.low_frequency_boost_curvature))) * b.low_frequency_boost;
+        let high = 1. - ((mip / 7. - b.high_pass_frequency) / b.high_pass_frequency).clamp(0., 1.);
+        (b.intensity + boost) * high
+    }
+
+    /// What the glow adds to a field that all passes its threshold, in that field's own light.
+    fn whole_picture_gain(glow: &Bloom) -> f32 {
+        let (mut sum, mut octave) = (1., 1.);
+        for mip in 1..=7 {
+            octave *= weight(glow, mip as f32);
+            sum += octave;
+        }
+        glow.intensity * sum
+    }
+
+    /// BUG-5e1a7c02: HYDRO PUMP's ball had no halo. The glow's strength is the file's luminance.
+    #[test]
+    fn a_glare_sets_the_glow_by_its_luminance() {
+        for (share, luminance, want) in [(1., 20., 0.114), (0.5, 20., 0.057), (1., 50., 0.285), (1., 0.5, 0.00285)] {
+            let got = glow_set(&standing(), share, luminance, 0.8);
+            assert!((got.intensity - want).abs() < 0.001, "{share} of {luminance}: {}", got.intensity);
+            assert!(matches!(got.composite_mode, BloomCompositeMode::Additive));
+        }
+    }
+
+    /// A glide begun at threshold nought lit the whole arena for its first frames.
+    #[test]
+    fn a_glare_gliding_in_keeps_its_threshold() {
+        let got = glow_set(&standing(), 0.1, 20., 0.8);
+        assert_eq!((got.prefilter.threshold, got.prefilter.threshold_softness), (0.8, 0.));
+        assert!((got.intensity - 0.0114).abs() < 0.001, "{}", got.intensity);
+    }
+
+    /// The halo of the real ball is wide.
+    #[test]
+    fn a_glare_weighs_each_wider_octave_one_and_three_tenths() {
+        for (luminance, strength) in [(20., 0.114), (50., 0.285), (200., 1.14)] {
+            let b = glow_set(&standing(), 1., luminance, 0.8);
+            assert!((weight(&b, 0.) - strength).abs() < 0.001, "{luminance}: {}", weight(&b, 0.));
+            assert!((1.24..=1.30).contains(&weight(&b, 1.)), "{luminance}: {}", weight(&b, 1.));
+            for mip in 2..=7 {
+                assert!((weight(&b, mip as f32) - 1.3).abs() < 0.01, "{luminance}, octave {mip}: {}", weight(&b, mip as f32));
+            }
+        }
+    }
+
+    /// SOLAR BEAM's strike and HYPER BEAM's end: the field is lifted, not washed white.
+    #[test]
+    fn a_glare_of_ten_at_threshold_nothing_lifts_a_field_by_about_its_own_light() {
+        for (luminance, least, most) in [(10., 1.1, 1.5), (0.5, 0., 0.1), (4., 0.4, 0.65)] {
+            let got = whole_picture_gain(&glow_set(&standing(), 1., luminance, 0.));
+            assert!((least..=most).contains(&got), "{luminance}: {got}");
         }
     }
 }
