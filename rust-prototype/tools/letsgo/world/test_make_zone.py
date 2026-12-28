@@ -3116,7 +3116,7 @@ def test_the_safari_houses_have_fire_red_s_furniture():
     boxes = [(x, 7) for x in (11, 12)] + [(x, 8) for x in (10, 11, 12)] + [(x, 9) for x in (10, 11, 12)]
     rows, _, taken = of('safari_center_rest_house', tiled_rows=tiled((0x296, [(0, 2), (1, 2), (7, 2), (8, 2)]), (0x291, [(2, 4), (5, 4), (2, 7), (5, 7)]),
                                                                      (0x2AF, boxes), wide=13, deep=11, tileset='safari_zone_building'))
-    assert sum(r['model'] == 'plant01' for r in rows) == 4 and sum(r['model'] == 'chair08_1' for r in rows) == 4
+    assert sum(r['model'] == 'plant01' for r in rows) == 4 and sum(r['model'] == 'chair05_01' for r in rows) == 4
     assert set(boxes) <= taken
     rows, _, taken = of('safari_secret_house')
     assert sum(r['model'] == 'pc01_' for r in rows) == 2 and {(3, 5), (9, 5), (0, 9), (12, 5)} <= taken and not said
@@ -6148,3 +6148,51 @@ def test_a_patch_of_a_picture_the_game_turns_is_written_turned(tmp_path):
         return make_zone.counter_patch((('m', [dict(shader=shader, maps=maps)], Seen), 0, 1.0), make_zone.band_patch)
     (u, v, side), (tu, tv, _) = patch('FieldCliffShader'), patch('FieldObjectShader_Emission')
     assert v + side <= 0.5 and (tu, tv) == (u, 1.0 - v - side)
+
+
+def test_no_rock_stands_on_a_fall_s_cells():
+    """Ember Spa: a boulder hung in the great fall (BUG-5e1a7be2); its shut cells are water."""
+    class Pieces:
+        low = {}
+
+        def boulder(self, zone, which, skin=None, small=False):
+            return 'pieces/b.glb', set(), 2.0, False
+
+        def part(self, zone, word):
+            return 'pieces/p.glb', set(), 2.0, False
+    zone = dict(zone='z', kind='cave', cells=['.' + '#' * 11] + ['#' * 12] * 11)
+    rows, _ = make_zone.top_rocks(zone, 'cave', Pieces(), {'r': 1.0}, set())
+    fall = (int(rows[0]['at'][0]), int(rows[0]['at'][2]))
+    again, _ = make_zone.top_rocks(dict(zone, fall_shut=[list(fall)]), 'cave', Pieces(), {'r': 1.0}, set())
+    assert len(again) == len(rows) - 1 and fall not in {(int(r['at'][0]), int(r['at'][2])) for r in again}
+
+
+def test_a_house_s_front_beside_its_door_takes_no_fir():
+    """One Island's Center: a fir stood before its window (BUG-5e1a7be1)."""
+    zone = dict(zone='z', kind='town', walls=['tthh ?htt'], doors=[dict(cells=[[4, 0]], dir=None, to='z_center')])
+    assert make_zone.house_fronts(zone)['walls'] == ['tthh hhtt']
+    assert make_zone.house_fronts(dict(zone, walls=['tthh ??tt']))['walls'] == ['tthh ??tt']
+    assert make_zone.house_fronts(dict(zone, doors=[dict(cells=[[4, 0]], dir='south', to='z')]))['walls'] == ['tthh ?htt']
+
+
+def test_a_skinned_room_s_walls_and_their_top_wear_the_skin_too(tmp_path, monkeypatch):
+    """The Tanoby chambers' wall tops were no paler than their faces: only the floor wore the skin (BUG-5e1a7bb9)."""
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'z.json').write_text(json.dumps(dict(source=dict(pack='made/up'))))
+    few = tmp_path / 'dress.json'
+    few.write_text(json.dumps(dict(made=['room'], skins=dict(s=[]), kinds=dict(room={'from': 'z', 'skin': 's', 'floor': 'f', 'wall': 'w', 'cap': 'c'}))))
+    monkeypatch.setattr(make_zone, 'DRESS', str(few))
+    model = dict(materials=[dict(name=n) for n in ('f', 'w', 'c')], textures=[])
+    asked = []
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, [], str(tmp_path)))
+    monkeypatch.setattr(make_zone, 'room_wear', lambda romfs, world, work, row: asked.append(row))
+    monkeypatch.setattr(make_zone, 'Pictures', lambda world, texdir: None)
+    monkeypatch.setattr(make_zone, 'triangles', lambda *a: [])
+    monkeypatch.setattr(make_zone, 'repeat_of', lambda *a: 1.0)
+    monkeypatch.setattr(make_zone.made_gates, 'parts', lambda kind, n: [(0, None)])
+    monkeypatch.setattr(make_zone.made_gates, 'built', lambda kind, blocks, textures, materials: blocks[0][0])
+    monkeypatch.setattr(make_zone, 'zone_glb', lambda built, *a: (b'm', []))
+    monkeypatch.setattr(make_zone, 'write', lambda path, data: None)
+    monkeypatch.setattr(make_zone, 'worn', lambda data: set())
+    make_zone.kind_dress('romfs', str(tmp_path), str(tmp_path), 'room')
+    assert [(row['material'], row.get('skin')) for row in asked[:2]] == [('w', 's'), ('c', 's')]
