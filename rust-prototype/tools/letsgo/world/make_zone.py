@@ -2254,6 +2254,7 @@ def behind_houses(world, name, zone, rows):
 
 # Inside Let's Go's cave gate, cells about its middle as it stands: (its middle across, the width, the height, from how far in, to how near)
 GATE_MOUTH = (-0.5, 1.74, 1.76, -1.3, 0.15)
+GATE_EAST = -GATE_MOUTH[0]      # cells, at size 1: what puts the gate's mouth on its door cell (BUG-5e1a7bc5)
 DARK_TALL, DARK_DEEP = 1.8, 1.02      # cells: Let's Go's dark doorway, one wide
 
 
@@ -2338,9 +2339,12 @@ def buildings(zone, zones, pieces, log=print, warps=()):
         if low:      # the same plot and door cell, a storey less
             uri, pictures, covers, lift, leaf = low
             size, south, row = stood_at(covers, lift, leaf, uri)
+        # Let's Go's gate has its mouth half a cell west of its door cell, FireRed's hole is on it: the gate and its dark move east
+        east = GATE_EAST * size if cave else 0
+        row['at'][0] = round(row['at'][0] + east, 4)
         rows.append(row)
         files |= {uri, *pictures}
-        stands = made_buildings.covered((x, z + south), [v * size for v in covers])
+        stands = made_buildings.covered((x + east, z + south), [v * size for v in covers])
         if cave:
             # its back stands in the rock, as Let's Go's gate stands in its cliff: only its front two rows are free of it
             stands = {c for c in stands if c[1] >= z - 1}
@@ -2348,13 +2352,13 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             dark = pieces.doorway()
             if dark:      # inside it Let's Go's dark: floor, walls and roof, where lawn and the rock's foot showed
                 middle, wide, high, far, near = GATE_MOUTH
-                rows.append(dict(model=dark[0], at=[round(x + 0.5 + middle * size, 4), round(height + (dark[2] * high / DARK_TALL + 0.02) * size, 4), round(z + 0.5 + south + (far + near) / 2 * size, 4)],
+                rows.append(dict(model=dark[0], at=[round(x + 0.5 + middle * size + east, 4), round(height + (dark[2] * high / DARK_TALL + 0.02) * size, 4), round(z + 0.5 + south + (far + near) / 2 * size, 4)],
                                  turn=0, scale=[round(wide * size, 4), round(high / DARK_TALL * size, 4), round((near - far) / DARK_DEEP * size, 4)], way=door['id']))
                 files |= {dark[0], *dark[1]}
         cells |= stands
         made = leaf and pieces.piece(leaf[0], opens=True)
         if made:
-            at = [round(x + 0.5 + leaf[1][0] * size, 4), round(height + leaf[1][1] * size, 4), round(z + 0.5 + south + leaf[1][2] * size, 4)]
+            at = [round(x + 0.5 + leaf[1][0] * size + east, 4), round(height + leaf[1][1] * size, 4), round(z + 0.5 + south + leaf[1][2] * size, 4)]
             rows.append(dict(model=made[0], at=at, turn=leaf[2], scale=[size, size, size], door=door['id']))
             files |= {made[0], *made[1]}
     # a way through nothing else stands at (an arrow door): Let's Go's dark doorway beyond each of its cells, open to the cell

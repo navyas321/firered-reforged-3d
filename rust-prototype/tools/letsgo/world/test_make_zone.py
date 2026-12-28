@@ -1163,7 +1163,7 @@ def test_an_added_route_s_door_into_a_cave_gets_let_s_go_s_cave_gate(tmp_path, m
     pieces = json.loads((tmp_path / 'models' / 'isle.json').read_text())['pieces']
     worn_by = {p['model']: tuple(box_of(tmp_path / p['model'])[1]) for p in pieces}
     gates = [p for p in pieces if 'cavegate01' in worn_by[p['model']]]
-    assert [(p['at'], p['house']) for p in gates] == [([6.5, 0.0, 6.5], 'isle:door:0')]      # one, for the cave door alone
+    assert [(p['at'], p['house']) for p in gates] == [([7.0, 0.0, 6.5], 'isle:door:0')]      # one, for the cave door alone, its mouth on the door
     box, _ = box_of(tmp_path / gates[0]['model'])
     assert -1.7 < box[0] < -1.5 and 1.5 < box[1] < 1.7      # this door's gate about its own cell, not the far one
 
@@ -6046,7 +6046,9 @@ def test_a_cave_gate_stands_in_the_rock_and_is_dark_inside():
     assert zone['mouths'] == [[4, 4]]      # the rock about it stands as tall as the gate
     dark = next(r for r in rows if r['model'] == 'pieces/dark.glb')
     middle, depth = dark['at'][0], dark['scale'][2] * 1.02
-    assert middle == pytest.approx(4.0) and 1.6 < dark['scale'][0] < 1.77      # the gate's own mouth, not past its posts
+    assert middle == pytest.approx(4.5) and 1.6 < dark['scale'][0] < 1.77      # on the door cell, not past the gate's posts
+    gate = next(r for r in rows if r['model'] == 'pieces/gate.glb')
+    assert gate['at'][0] == pytest.approx(4.5 + make_zone.GATE_EAST * gate['scale'][0]) and dark['at'][0] == pytest.approx(4.5 + (make_zone.GATE_EAST + make_zone.GATE_MOUTH[0]) * gate['scale'][0])
     assert 3.0 <= dark['at'][2] - depth / 2 < 3.5 and 4.5 < dark['at'][2] + depth / 2 < 4.72      # from the rock's face to the gate's front
     assert 'pictures/dark.ktx2' in files
 
