@@ -1584,6 +1584,8 @@ pub(super) struct Player {
     pub made_hurt: [bool; 4],
     /// The run a made move last asked of each battler (a count that goes up with each asking, and its seconds).
     pub made_run: [(u32, f32); 4],
+    /// A side's Pokemon has just come out of its ball and lands (its own motion): from the opening to the send-out's end.
+    pub landing: [bool; 4],
     pub screen_fx: ScreenFx,
     /// A side whose charge turn took it off the stage stays gone until its release turn's look has played (or the battle,
     /// a faint or a switch ends it): never left hidden otherwise.
@@ -2088,6 +2090,7 @@ impl Player {
                 view.clip = Some((BallClip::Open, o * OPEN_SECS));
                 self.inside[side] = 1. - o;
             }
+            self.landing[side] = t >= opens && t < self.send_out_secs(side);
             if t >= self.send_out_secs(side) {
                 view = BallView { side, from: side, item: self.balls[side], ..Default::default() };
                 self.inside[side] = 0.;
@@ -3648,6 +3651,10 @@ pub(super) fn play(sounds: &mut firered_native_prototype::sound::Sounds, data: &
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "landing_tests.rs"]
+mod landing_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {
