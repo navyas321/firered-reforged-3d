@@ -1358,14 +1358,14 @@ pub(super) fn swap(
         if material_name.is_some_and(|n| is_flat_ground(&n.0)) { flags |= F_FLAT; }
         flags = tree_bits(kind, shader, flags);
         let discard = lg["discard"].as_f64().unwrap_or(0.) as f32;
-        let discard = if kind == KIND_WATER { 0. } else if matches!(base.alpha_mode, AlphaMode::Mask(_)) { discard.clamp(0.0, 0.6).max(if discard > 0. { 0.35 } else { 0. }) } else { 0. };
+        let discard = if kind == KIND_WATER || kind == KIND_WAVE { 0. } else if matches!(base.alpha_mode, AlphaMode::Mask(_)) { discard.clamp(0.0, 0.6).max(if discard > 0. { 0.35 } else { 0. }) } else { 0. };
         let scroll: Vec<f32> = lg["scroll"].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
         let sc = |i: usize| *scroll.get(i).unwrap_or(&0.);
         let mut std = base.clone();
         let turn = picture_turn(shader, kind, material_name.map_or("", |n| n.0.as_str()), &path.to_string(), upright());
         if turn { flags |= F_V_TURNED; }
         std.uv_transform = turned_uv_transform(turn, std.uv_transform);
-        std.alpha_mode = whole_water(kind, std.alpha_mode);
+        std.alpha_mode = band_blend(kind, whole_water(kind, std.alpha_mode));
         std.depth_bias += priority_bias(lg) + band_bias(kind) + sea_bias(kind, flags);
         if eye {
             std.reflectance = 0.;
@@ -2024,28 +2024,26 @@ pub(super) fn water_colour(deep: [f32; 3], base: [f32; 3], nets: [f32; 2], net_c
     [lit(0), lit(1), lit(2), vertex[3]]
 }
 
-/// Where the white band's picture is read `t` seconds on: its two layers, each laid where its own offset says (`at`: u, v, u, v) and both
-/// slid along the strip at `BAND_RATE`; across the strip nothing moves (BUG-da3d236c).
+/// Where the white band's picture is read `t` seconds on, as Let's Go's own program reads it (wave_com.bnsh_fsh): its two layers, each less
+/// its own offsets (`at`: u, v, u, v), from the bottom of the picture (1 - v), both slid along the strip at `BAND_RATE`; across the strip
+/// nothing moves (BUG-da3d236c).
 #[allow(dead_code)]
 pub(super) fn band_uv(uv: [f32; 2], offsets: [f32; 4], t: f32) -> ([f32; 2], [f32; 2]) {
-    let at = |u: f32, v: f32| [uv[0] + u + t * BAND_RATE, uv[1] + v];
+    let at = |u: f32, v: f32| [uv[0] - u - t * BAND_RATE, 1.0 - uv[1] + v];
     (at(offsets[0], offsets[1]), at(offsets[2], offsets[3]))
 }
 
-/// The white band's see-through: its two layers added, times the vertex's own.
+/// The white band's added light: its two layers' colours summed, times the vertex's colour, times both covers summed (no cap) and the
+/// vertex's alpha (BUG-5e1a7bd0).
 #[allow(dead_code)]
-pub(super) fn band_alpha(a1: f32, a2: f32, vertex: f32) -> f32 {
-    (a1 + a2).min(1.0) * vertex
+pub(super) fn band_light(c1: [f32; 3], a1: f32, c2: [f32; 3], a2: f32, vertex: [f32; 4]) -> [f32; 3] {
+    let cover = (a1 + a2) * vertex[3];
+    std::array::from_fn(|i| (c1[i] + c2[i]) * vertex[i] * cover)
 }
 
-#[allow(dead_code)]
-pub(super) fn band_light(c1: [f32; 3], a1: f32, _c2: [f32; 3], a2: f32, vertex: [f32; 4]) -> [f32; 3] {
-    let _ = c1;
-    [band_alpha(a1, a2, vertex[3]); 3]
-}
-
-pub(crate) fn band_blend(_kind: u32, mode: AlphaMode) -> AlphaMode {
-    mode
+/// Let's Go writes the white band with alpha 0 over one, one less the alpha: added light. Ours is drawn premultiplied with alpha 0.
+pub(crate) fn band_blend(kind: u32, mode: AlphaMode) -> AlphaMode {
+    if kind == KIND_WAVE && matches!(mode, AlphaMode::Blend | AlphaMode::Mask(_)) { AlphaMode::Premultiplied } else { mode }
 }
 
 /// Picture widths a second the white band slides along its strip: Let's Go's own clips of it move Tex01 and Tex02_Translate_U by 0.25.
