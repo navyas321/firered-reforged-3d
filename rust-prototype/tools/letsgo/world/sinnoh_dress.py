@@ -130,6 +130,8 @@ def tiled(zone, pieces, mesh_of, floored=(), things=()):
     # the first dress's ground (made_ground.laid): a cell furniture takes is floor, a stair down is open
     wells = make_zone.stairwells(zone)
     plan, outdoor = zone, zone.get('kind') in ('town', 'route') and bool(zone.get('walls'))
+    if zone.get('boulders') and 'heights' in zone:      # a boulder's cell lies level with the floor beside it, as the first dress lays it (BUG-5e1a7c08)
+        zone = dict(zone, heights=make_zone.boulder_heights(zone))
     zone = made_ground.laid(made_water.under_rocks(zone) if outdoor else zone, (), make_zone.furniture_cells(zone), wells)
     cells = zone['cells']
     near = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '# '}
