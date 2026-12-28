@@ -95,3 +95,10 @@ def test_a_boulder_is_the_tile_fire_red_draws_as_one_and_never_a_cliff_s_corner(
     walls, boulders = wall_kinds.bouldered(place, cells, ['rr r', 'rr r', 'rr  ', 'rr r'])
     assert boulders == [[0, 0, 2, 3], [3, 0, 1, 1], [3, 1, 1, 1]]
     assert walls == ['ww w', 'ww w', 'ww  ', 'rr r']
+
+
+def test_tanoby_s_temple_tiles_are_rock():
+    """BUG-5e1a7bc5: eight tiles of the temple's roof and front were in no list, and its mound had a hole in its middle."""
+    for mid in (0x2c8, 0x2c9, 0x2ca, 0x2d0, 0x2d1, 0x2d2, 0x2d8, 0x2da):
+        assert wall_kinds.LOOKED_AT['secondary/sevii_islands_67', mid] == 'r', hex(mid)
+

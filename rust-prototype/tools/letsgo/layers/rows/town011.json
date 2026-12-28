@@ -1,5 +1,6 @@
 {"zone": "town011", "firered": "saffron", "rows": [
  {"event": "npc:1", "cell": [29, 27], "why": "the grunt FireRed stands beside the Copycat's house shuts it, standing still"},
+ {"what": "wall", "block": [[54, 27]], "why": "the Gym's door is two cells wide at Let's Go's: the cell beside its way in is shut, so its grunt shuts it"},
  {"event": "npc:3", "cell": [53, 28], "why": "the grunt beside the Gym in FireRed shuts it"},
  {"event": "npc:4", "cell": [30, 38], "why": "the grunt beside the house in FireRed shuts it, standing still"},
  {"event": "npc:2", "cell": [57, 41], "why": "the one who walks about shuts no door"}
