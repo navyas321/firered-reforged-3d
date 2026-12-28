@@ -393,6 +393,7 @@ def child(e, block, parent, life, size):
         e.pop('size_random', None)
         e['born_of']['inherit'].append('size')      # and it grows with the parent's as that stands at the birth
     e['duration'] = life
+    e.pop('tilt_frame', None)
     for field, _ in ANIMATION.values():     # keys are by the emitter's frames, and a child's emitter is its parent's particle
         e.pop(field, None)
 
@@ -737,6 +738,15 @@ def faces_eye(e, block):
     return e
 
 
+def framed(e, block):
+    """Says which part stands in its emitter's own frame (a card in its plane, a mesh its stand byte holds there), where the emitter
+    turns by the frame: the player turns that part's picture with `tilt_over` (`tilt_frame`)."""
+    held = block[0x8aa] in (3, 4, 5, 6) if 'mesh' in e else block[0x8aa] == 3
+    if 'tilt_over' in e and held:
+        e['tilt_frame'] = True
+    return e
+
+
 def converged(e, field):
     """An emitter's `FCOV` field draws its particles to its middle, the share at byte 16 of the way each frame (a reading: the field
     of the game's own effect tool; its first sixteen bytes, where a middle would stand, are nothing in all 39 such emitters)."""
@@ -925,6 +935,6 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                 turned(stand(made, block), block)
             if not world and 'stand' in ON:
                 plane(made, block)
-            out.append(faces_eye(cards_stand(lies_level(own_turn(half_turned(born_turned(card_turn(made, block), block)), block), block)), block))
+            out.append(framed(faces_eye(cards_stand(lies_level(own_turn(half_turned(born_turned(card_turn(made, block), block)), block), block)), block), block))
     born_together(out, own)
     return [e for e in out if not guide(e['name'])]

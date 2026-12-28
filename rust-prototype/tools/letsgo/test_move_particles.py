@@ -1996,6 +1996,14 @@ def test_an_emitters_turn_keys_are_radians():
     assert e['tilt_over'] == [[0.0, 1.5708, 0.0, 0.0], [180.0, 1.5708, 0.0, 9.4248]]
 
 
+def test_a_part_in_its_emitters_frame_says_so_where_the_emitter_turns():
+    card, mesh = bytearray(block()), bytearray(block())
+    card[0x8aa], mesh[0x8aa] = 3, 5
+    turns = {'tilt_over': [[0.0, 0.0, 0.0, 0.0]]}
+    assert lg_particles.framed(dict(turns), bytes(card))['tilt_frame'] and lg_particles.framed(dict(turns, mesh={}), bytes(mesh))['tilt_frame']
+    assert 'tilt_frame' not in lg_particles.framed(dict(turns), bytes(mesh)) and 'tilt_frame' not in lg_particles.framed({}, bytes(card))
+
+
 def test_a_child_keeps_none_of_the_lists():
     e = {'size_over': [[0, 1, 1, 1]], 'scale_over': [[0, 1, 1, 1]], 'own_alpha': [[0, 1]]}
     lg_particles.child(e, block(), 0, 10, [1.0, 1.0, 1.0])

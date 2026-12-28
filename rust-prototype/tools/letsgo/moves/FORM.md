@@ -155,6 +155,7 @@ not give, or the reader does not know in that game, is left out.
 | `own_colour_2` | Let's Go: the second colour, as `own_colour` |
 | `own_alpha_2` | Let's Go: the second alpha, as `own_alpha` |
 | `tilt_over` | Let's Go: the emitter's turn by those frames, `[[frame, x, y, z]]` in radians; with it `direction` is the block's own and there is no `tilt` |
+| `tilt_frame` | Let's Go: the card or mesh stands in its emitter's frame and turns with `tilt_over` |
 | `fall_over` | Let's Go: `fall` by those frames, `[[frame, x, y, z]]`, on every living particle |
 | `life_over` | Let's Go: a particle's life by those frames, `[[frame, life]]`, at birth |
 | `speed` | units a frame outward from its shape |
