@@ -136,3 +136,19 @@ def test_a_cell_something_stands_on_is_floored_and_gets_no_second_thing(tmp_path
     assert not put and {(2, 2), (3, 1)} <= floored
     sinnoh_dress.tiled(zone, [piece], lambda mesh: dict(triangles=[[(0, 1, 2)]]))
     assert put == [(2, 2)], 'a free shut cell with nothing on it still wears one of the set\'s things'
+
+
+def test_out_of_doors_the_second_floor_is_drawn_on_every_face_the_first_one_s_has(monkeypatch):
+    """Mt. Ember: laid again from the plan, the second dress's floor left half cells bare that the first one's covered, and the sky showed
+    through east of the flight (BUG-5e1a7bf0). Made up: a rim that leans back from a shut cell, its floor reaching half the cell."""
+    monkeypatch.setattr(sinnoh_dress, 'props', lambda pieces, mesh_of: [])
+    monkeypatch.setattr(sinnoh_dress, 'repeat_of', lambda *a: 1.0)
+    monkeypatch.setattr(sinnoh_dress, 'stood', lambda surface, world: ([], None))
+    monkeypatch.setattr(sinnoh_dress, 'pictured', lambda material: material)
+    monkeypatch.setattr(sinnoh_dress, 'role_of', lambda name: 'floor')
+    piece = dict(name='floor01', mesh=0, world=None, materials=[dict(name='m')])
+    zone = dict(zone='mountain', kind='route', cells=['.#'], walls=[' r'], heights=[[100, 100]])
+    half = [(1.5, 1.0, 0.0), (2.0, 1.0, 0.0), (2.0, 1.0, 1.0)]      # the far half of the shut cell, drawn by the first dress's floor
+    drawn = sinnoh_dress.tiled(zone, [piece], lambda mesh: dict(triangles=[[(0, 1, 2)]]), first=[half])
+    faces = [[positions[i] for i in t] for _, positions, _, _, triangles in drawn for t in triangles]
+    assert faces == [half], faces
