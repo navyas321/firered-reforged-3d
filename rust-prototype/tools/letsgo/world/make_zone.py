@@ -511,31 +511,6 @@ def heights_at(a, b, c, cells):
                     yield (x, z), u * ay + v * by + (1 - u - v) * cy
 
 
-TERRACE = (0.3, 0.9)      # cells: ground this far over a walked cell's height, with ground at it too, is a terrace's top
-
-
-def under_terrace(model, faces, zone, keep):
-    """The walked cells of `zone` wholly under flat ground drawn TERRACE over their height while ground lies at it as well: Let's Go's
-    collision runs on under Route 23's terraces, where a ledge face stands at the edge. `faces`: triangles() of its model in the zone's
-    cells; `keep`: cells that must stay walked (FireRed's own events). A door stays."""
-    flat = [corners for material, corners, _ in faces if (model['materials'][material]['shader'] or '').startswith(GROUND_SHADERS)
-            and max(p[1] for p in corners) - min(p[1] for p in corners) < 0.02]
-    keep = set(keep) | {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', [])}
-    heights = zone.get('heights')
-    walked = [(x, z) for z, row in enumerate(zone.get('cells', ())) for x, c in enumerate(row) if c == '.' and (x, z) not in keep]
-    if not flat or not walked:
-        return set()
-    drawn = [('ground', np.array(flat, float))]
-    under = set(walked)
-    for point in unseen.QUARTERS:
-        for cell, found in unseen.hits(drawn, sorted(under), point).items():
-            base = heights[cell[1]][cell[0]] / 100 if heights else 0.0
-            over = any(TERRACE[0] < y - base <= TERRACE[1] for y, _ in found)
-            if not (over and any(abs(y - base) <= 0.1 for y, _ in found)):
-                under.discard(cell)
-    return under
-
-
 def under_a_bank(zone, faces, model, surfaces=None):
     """The water cells ('~') of `zone` with ground drawn more than UNDER_BANK over their water's surface (0 where the model draws no water
     there). `faces`: triangles() of the model drawn for it, in the zone's cells. `surfaces` takes each one's water height."""
@@ -2578,27 +2553,6 @@ def busy_of(world, zone):
     with open(path, encoding='utf-8') as f:
         cells = json.load(f).get('cells', {})
     return {tuple(c) for c in cells.values()} | {tuple(c) for what, c in asked_of(world, zone) if what.split(':')[0] == 'stand'}
-
-
-def scripted_of(world, zone):
-    """The cells FireRed's scripts of an added place use: every cell of a trigger line, the cells the player is walked over from one, and
-    the cells each walk of a scene ends on. busy_of() holds only the one cell an event is laid on."""
-    path = os.path.join(world, 'layers', zone + '.json')
-    if not os.path.isfile(path):
-        return set()
-    with open(path, encoding='utf-8') as f:
-        data = json.load(f)
-    lines = {tuple(c) for t in data.get('triggers', []) for c in t.get('cells', [])}
-    cells = set(lines)
-    for walk in data.get('walks', []):
-        cells |= {tuple(end[key]) for end in walk.get('ends', []) for key in ('from', 'to') if key in end}
-        if walk.get('actor') == 255:
-            for x, z in lines:
-                for step in walk.get('steps', []):
-                    dx, dz = {'up': (0, -1), 'down': (0, 1), 'left': (-1, 0), 'right': (1, 0)}.get(step, (0, 0))
-                    x, z = x + dx, z + dz
-                    cells.add((x, z))
-    return cells
 
 
 QUAY = 1.22      # a wall block (1.2 high) sunk this far stands under the floor tile's underside
@@ -6370,11 +6324,6 @@ class Maker:
                     log("world: %s: %d of %d rock tops stand higher in FireRed's drawn order" % ((zone.get('zone'),) + made_ground.risen(made_ground.laid(zone, housed))))
                 outdoor = (zone.get('kind') in skirt.OUTDOOR or 'border' in zone) and zone.get('cells')
                 faces = list(triangles(own, zone['origin'])) if key and zone.get('cells') else []      # read once: the tops and the skirt
-                if faces and (terrace := under_terrace(own, faces, zone, busy_of(world, name) | scripted_of(world, name) | {tuple(s['cell']) for s in zone.get('spots', [])})):
-                    rows = [''.join('#' if (x, z) in terrace else c for x, c in enumerate(row)) for z, row in enumerate(zone['cells'])]
-                    zones[name] = zone = dict(zone, cells=rows)
-                    write(os.path.join(world, 'zones', name + '.json'), json.dumps(zone).encode())
-                    log('world: %s: %d cells under a terrace closed' % (name, len(terrace)))
                 tops = stand.tops(faces, zone['cells'], zone.get('heights')) if faces else []
                 sea = []
                 if outdoor:      # D-1557: a side nothing lies past is carried on
