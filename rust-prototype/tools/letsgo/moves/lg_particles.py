@@ -39,7 +39,7 @@ def _keys(b, where, wide):
 # how the picture is laid on what is behind it
 BLENDS = ('over', 'add', 'subtract', 'screen', 'multiply')
 # the volume particles are born in, by its number (circle: the edge; disc: all of it; ball: a filled sphere; drum: a filled cylinder;
-# line_z: a line along the emitter's z, where Let's Go keeps a line's length, its x left at 1)
+# line_z: a line along the emitter's z, in equal parts (13) or by chance (12); its length, centre and parts are words of its own)
 SHAPES = ('point', 'circle', 'circle', 'disc', 'sphere', 'sphere', 'sphere', 'ball', 'cylinder', 'drum', 'box', 'block', 'line_z', 'line_z',
           'rectangle', 'mesh')
 
@@ -208,6 +208,12 @@ def emitter(name, block):
         # (a reading: JUMP KICK's twenty rays; Brilliant Diamond's twins: the byte in 49 of 110 pairs, the count word in 25).
         e['count'], e['sphere_parts'] = float(block[0x83d]), block[0x83d]
     e.update(_motion(block))
+    if block[0x838] in (12, 13):
+        # A line has words of its own, its length and its centre (-1: from the node on, 0: about it, 1: up to it); the radius is
+        # not the line's. Kind 13 stands in equal parts (their number), kind 12 by chance.
+        e['line'] = [_f(block, 0x858), _f(block, 0x854)]
+        if block[0x838] == 13 and _i(block, 0x888) > 0:
+            e['line_parts'] = _i(block, 0x888)
     if block[0x995] in (1, 2) and 'fade' in ON:
         # A part fades by how squarely its face is to the eye: a smooth step from the first number to the second (the file's
         # own program). Kinds 1 and 2 do the same sum.
@@ -325,6 +331,18 @@ def trail(e, tag, body, world=False):
                 e['trail']['facing'] = 'ribbon'
 
 
+def sized_over(e, body):
+    """Adds the emitter's own size keys (`size_over`, moves/FORM.md), the EASL part: a switch, a number of keys, a loop, then x,
+    y, z and the emitter's frame for each. A particle born then has that size in place of the block's (a reading: taken at its
+    birth). A looping one or another switch word is left."""
+    if len(body) < 12:
+        return
+    on, many, loop = struct.unpack_from('<3I', body)
+    if on == 1 and not loop and many and len(body) >= 12 + 16 * many:
+        keys = [struct.unpack_from('<4f', body, 12 + 16 * i) for i in range(many)]
+        e['size_over'] = [[round(f, 2), round(x, 4), round(y, 4), round(z, 4)] for x, y, z, f in keys]
+
+
 def strip_alone(e, vertex):
     """An emitter whose own program is a strip program (it reads the strip's numbers, buf9, and builds no card's corners) draws its strip
     and no card (BUG-5e1a7bf6: SUPERPOWER's black zigzags hung in the air)."""
@@ -345,6 +363,7 @@ def child(e, block, parent, life, size):
         e.pop('size_random', None)
         e['born_of']['inherit'].append('size')      # and it grows with the parent's as that stands at the birth
     e['duration'] = life
+    e.pop('size_over', None)        # its keys are by the emitter's frames, and a child's emitter is its parent's particle
 
 
 def takes_colour(e, parent):
@@ -809,6 +828,8 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                 if path:
                     made['path'] = path
                 trail(made, part['tag'], data[part['data']:part['at'] + part['size']], world)
+                if part['tag'] == 'EASL' and not world:
+                    sized_over(made, data[part['data']:part['at'] + part['size']])
                 if part['tag'] == 'FCOV':
                     converged(made, data[part['data']:part['at'] + part['size']])
                 if spins and part['tag'] == 'FSPN':
