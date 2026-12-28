@@ -43,3 +43,7 @@ Rock you cannot walk on now looks like rock on the Sevii Islands, and Silph Co.'
 - On the Sevii Islands no strip of lawn lies at the foot of stairs and walls on sand any more.
 - By the stairs that lead up to MOLTRES no sky shows through Mt. Ember's rock any more.
 - A Pokémon that has dug itself in or flown up stays out of sight until it strikes.
+- A wild Pokémon that faints stays down.
+- Bookcases on the islands, in the Safari rest houses and in LORELEI's house are wooden and full of books.
+- Boulders on Mt. Ember, in the Dotted Hole, the Lost Cave and the Altering Cave are loose rocks, not pieces of wall.
+- RED's legs are seen in Four Island's pond.
