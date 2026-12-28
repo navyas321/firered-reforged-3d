@@ -1463,6 +1463,12 @@ pub(super) fn past_the_user(eye: Vec3, look: Vec3, blockers: &[Body], target: Bo
     (eye, look)
 }
 
+/// The home view a made move with no camera of its own is played from (D-1725), turned past its user where he would hide the one it
+/// lands on (BUG-5e1a7b98: COMET PUNCH by SNORLAX, the fist and the burst behind its own back).
+fn held_view(eye: Vec3, look: Vec3, _user: Body, _target: Body, _red: Body, _others: Vec<Body>, _on_spot: bool, _cards: Option<&CardColumns>) -> (Vec3, Vec3) {
+    (eye, look)
+}
+
 /// How near a drawn body the eye may come: a hand.
 const HAND: f32 = 0.2;
 
@@ -2572,7 +2578,19 @@ pub(super) fn camera(
     if held.is_some_and(|m| !m.places_camera() && m.view.is_none()) {
         let home = arc_view(&state.arc.table, layout, 0., 0., &subjects);
         let shown: Vec<(Vec3, f32)> = (0..layout.count()).filter(|b| !director.player.gone[*b]).map(|b| (real.battler(b), heights[b])).collect();
-        let (eye, look) = home_on_field(state.outdoor.as_mut(), frame, home, &shown);
+        let (mut eye, mut look) = home_on_field(state.outdoor.as_mut(), frame, home, &shown);
+        let at_other = director.player.look.as_ref().filter(|l| !l.at_self && l.target != l.side && l.side < layout.count() && l.target < layout.count());
+        if let Some(l) = at_other {
+            let body = |b: usize| Body::new(layout.battler(b), heights[b], None);
+            let red = Body::new(layout.person(0), trainer_height(heads.0[0]), Some(PERSON_RADIUS));
+            let others = (0..layout.count()).filter(|b| *b != l.side && *b != l.target && !director.player.gone[*b]).map(&body);
+            let others = others.chain((1..if layout.pair { 3 } else { 2 }).filter(|i| heads.0[*i].is_some()).map(|i| Body::new(layout.person(i), trainer_height(heads.0[i]), Some(PERSON_RADIUS))));
+            let found = held_view(eye, look, body(l.side), body(l.target), red, others.collect(), battle_strip::in_world(), cards.as_ref());
+            if found != (eye, look) {
+                let both = [(real.battler(l.side), heights[l.side]), (real.battler(l.target), heights[l.target])];
+                (eye, look) = state.outdoor.as_mut().map_or(Some(found), |o| o.view(frame, found, FOV_Y_DEGREES, &both, &[], &[])).unwrap_or((eye, look));
+            }
+        }
         let keep = to_keep(eye, look, &mons);
         let (eye, look) = if state.outdoor.is_some() { (eye, look) } else { kept_held(&mut state.kept, time.delta_secs(), eye, look, &drawn, &keep, kept_cards.as_ref()) };
         *camera.0 = Transform::from_translation(world(over_lawn(eye, BATTLE_NEAR, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
@@ -4397,6 +4415,23 @@ mod tests {
             }
         }
         assert!(moved_on_spot > 0, "the person in the way moves no view on the spot either: the case shows nothing");
+    }
+
+    /// BUG-5e1a7b98: COMET PUNCH only resets the camera, so it is played from the home view, and SNORLAX's own back stood between
+    /// that eye and the SNORLAX it punched: neither the fist nor the burst was seen.
+    #[test]
+    fn a_held_move_s_view_shows_its_target_past_a_big_user() {
+        let layout = super::Layout::SINGLE;
+        let user = super::Body::new(layout.battler(0), 2.1, None);
+        let target = super::Body::new(layout.battler(1), 2.1, None);
+        let red = super::Body::new(layout.person(0), super::red_height(), Some(super::PERSON_RADIUS));
+        let keep = [(user.feet, user.height), (target.feet, target.height), (red.feet, red.height)];
+        let (eye, look) = super::main_view(layout.eye(), layout.aim(), &keep, None);
+        let seen = |eye: bevy::math::Vec3| [0.5, 0.9].iter().all(|k| [user, red].iter().all(|b| !b.blocks(eye, target.feet + bevy::math::Vec3::Y * target.height * k)));
+        assert!(!seen(eye), "the user hides it from the home view");
+        let (turned, at) = super::held_view(eye, look, user, target, red, Vec::new(), false, None);
+        assert!(seen(turned), "still hidden from {turned:?}");
+        assert!(super::fits(turned, at, &keep, None), "all whole");
     }
 
     /// WOOD HAMMER by a VENUSAUR at a MANKEY: the user's body stood between the main view and the target for the whole move.
