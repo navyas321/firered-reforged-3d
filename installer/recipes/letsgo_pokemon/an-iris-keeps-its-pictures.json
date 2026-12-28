@@ -1,0 +1,7 @@
+{
+  "id": "an-iris-keeps-its-pictures",
+  "areas": "all",
+  "changes": "A Pokémon whose irises slide keeps the pictures they are drawn with, so it is drawn with its own shading",
+  "gains": "Pokémon that look aside are no longer drawn flat",
+  "at": "2.2.5"
+}
