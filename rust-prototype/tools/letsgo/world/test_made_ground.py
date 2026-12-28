@@ -1744,9 +1744,14 @@ def a_corner_on_one_line():
     return dict(zone, walls=['    ', '  rr', '  r ', '  r '], floor=['rrrr', 'xx  ', 'xx r', 'gg g'], floor_kinds={'g': 'grass', 'r': 'rock', 'x': 'stairs'})
 
 
+def low_corner():
+    """mt_ember_corner() with its tall block 1.4 cells high: a corner that stays a cap."""
+    return rock_zone(['##..', '##..', '....', '....'], [[100, 100, 140, 140], [100, 100, 140, 140], [100, 100, 0, 0], [100, 100, 0, 0]])
+
+
 def test_a_cap_s_two_lines_end_in_one_top():
     """BUG-5e1a7bc1: Mt. Ember (41,40): a cap with lines climbing 1 and 4 cells ran every row slanted from one to the other: thin brown boards."""
-    caps = caps_of(mt_ember_corner())
+    caps = caps_of(low_corner())
     assert caps and all(abs(left[-1][1] - right[-1][1]) < 1e-3 for left, right in caps), caps
 
 
@@ -1759,7 +1764,8 @@ def test_a_cap_of_no_area_is_no_piece():
 
 
 def test_a_cap_s_rows_lie_level():
-    for left, right in caps_of(mt_ember_corner()):
+    assert caps_of(low_corner())
+    for left, right in caps_of(low_corner()):
         courses = [a_profile()] * int(round(max(left[-1][1] - left[0][1], right[-1][1] - right[0][1])))
         for band in made_ground.banded(left, right, courses):
             assert len({round(p[1], 3) for p in band['points']}) <= 2, band['points']
@@ -1893,6 +1899,47 @@ def test_a_path_s_corner_is_rounded_not_cut_across_the_cell():
     assert min(row for (x, z), row in at.items() if x >= 0.4 and z >= 0.4) == soil, 'whole soil well inside: no slant across the cell'
 
 
+def test_the_box_of_two_grounds_is_round_what_only_one_has():
+    """BUG-5e1a7bc1: a shut way's two grounds part only inside the smallest half-cell box round every face they do not share, and half a
+    cell more."""
+    quad = lambda x, z, y=0.0: [(x, y, z), (x, y, z + .5), (x + .5, y, z + .5), (x + .5, y, z)]
+    a = {'ground': [quad(0, 0), quad(4, 2), quad(6, 6)], 'course_r': [([(2, 0, 2), (2, 1, 2)], [(2.5, 0, 2), (2.5, 1, 2)])]}
+    b = {'ground': [quad(0, 0), quad(4, 2, 1.0), quad(6, 6)]}
+    assert made_ground.unlike_box(a, b) == (1.5, 5.0, 1.5, 3.0)
+    assert made_ground.unlike_box(a, dict(a)) is None
+
+
+def beach_map():
+    """A route: lawn, a patch of sand against it, and a second patch of sand past a path that meets no lawn."""
+    floor = ['gggppsp', 'gssppsp', 'gssppsp', 'gggppsp']
+    return dict(zone='z', kind='route', cells=['.......'] * 4, floor=floor, floor_kinds={'g': 'grass', 'p': 'path', 's': 'sand'}, heights=[[0] * 7] * 4)
+
+
+def test_sand_that_meets_lawn_is_a_beach_with_a_rim():
+    """Bond Bridge: the pale sand ended against the lawn in square corners with no edge (BUG-5e1a7c26)."""
+    half = made_ground.surface(made_ground.laid(beach_map()), {})
+    beach = made_ground.beaches(half)
+    assert beach == {(i, j) for i in range(2, 6) for j in range(2, 6)}, 'the patch against lawn whole, the other none'
+    rim = made_ground.path_rim(half, beach)
+    assert (1.0, 2.0) in rim and (3.0, 2.0) not in rim and (6.0, 2.0) not in rim, 'against the lawn, not against the path'
+    shapes = made_ground.faces(made_ground.laid(beach_map()), {})
+    made = made_ground.beach_faces(shapes, beach)
+    area = lambda quads: sum((max(p[0] for p in q) - min(p[0] for p in q)) * (max(p[2] for p in q) - min(p[2] for p in q)) for q in quads)
+    assert round(area(made['beach']), 4) == 4.0 and round(area(made['sand']), 4) == 4.0
+    assert set(made) == set(shapes) | {'beach'} and area(shapes['sand']) == 8.0, 'the faces handed in are left as they were'
+
+
+def test_no_sand_at_all_leaves_the_faces_alone():
+    shapes = {'grass': [[(0, 0, 0), (0, 0, 1), (1, 0, 1), (1, 0, 0)]]}
+    assert made_ground.beach_faces(shapes, set()) == shapes
+
+
+def test_a_town_and_a_route_wear_let_s_go_s_lawn_to_sand_material():
+    with open(os.path.join(os.path.dirname(__file__), 'dress.json'), encoding='utf-8') as f:
+        kinds = json.load(f)['kinds']
+    for name in ('town', 'route'):
+        assert kinds[name]['beach'] == {'from': 'road019', 'material': 'grass01_com_sand02_com'}, name
+
 
 def test_path_cells_that_touch_are_one_piece_with_no_rim_between_them():
     """BUG-5e1a7c21, Memorial Pillar: two corners of a shared edge each touch lawn, and the edge was taken for outline: a ring one cell wide
@@ -1915,6 +1962,71 @@ def test_the_memorial_pillar_s_ring_of_path_goes_on_through_the_pillar_s_corners
     for metatile, kind in ((0x2C2, 'path'), (0x2CA, 'path'), (0x2C3, 'grass')):
         place = dict(behaviors=[0], cells=[metatile], tilesets=['primary/general', 'secondary/sevii_islands_45'])
         assert added_cells._ground(place, dict(width=1, kind='route'), 0, 0) == kind, hex(metatile)
+
+
+def test_a_piece_on_one_foot_takes_its_picture_along_its_rows():
+    """BUG-5e1a7bc1: Mt. Ember (45,38): a strip 0.25 wide that leans back 0.5 took its picture up its face: one column smeared over every row."""
+    strip = ([(2.5, 1.0, 2.0), (2.25, 4.0, 1.5)], [(2.5, 1.0, 2.0), (2.5, 4.0, 1.5)])
+    wear = {'course_grass': (None, dict(whole=dict(a_profile(), material=0), half=dict(a_profile(*HALF_ROWS), material=0)), 1.0)}
+    mesh = made_ground.course_mesh({'course_grass': [strip]}, wear)
+    top = [p for p in struct.iter_unpack('<12f4B', mesh['data']) if abs(p[1] / made_ground.UNITS - 4.0) < 1e-3]
+    assert len({round(p[8], 4) for p in top}) > 1, top
+
+
+def ember_field(monkeypatch):
+    """Mt. Ember (41,40) as its surface stands: 1.0 north-west, 4.0 north-east, 1.0 south-west, 0.0 south-east, all rock."""
+    return block_field(monkeypatch, [(1.0, 'rock'), (4.0, 'rock'), (1.0, 'rock'), (0.0, 'rock')])
+
+
+def test_a_tall_corner_has_no_cap(monkeypatch):
+    """BUG-5e1a7bc1: Mt. Ember (41,40) and (45,38): at a corner 1.5 cells tall or more the cap was a leaning board of its own."""
+    assert caps_of(ember_field(monkeypatch)) == []
+
+
+def test_at_a_tall_corner_the_ground_between_stands_on_the_corner_line(monkeypatch):
+    built = made_ground.faces(ember_field(monkeypatch), {'r': 1.0}, lambda role: 'grass')
+    flats = {p for role, quads in built.items() if not role.startswith('course_') for quad in quads for p in quad if abs(p[1] - 1.0) < 1e-3}
+    crests = {line[-1] for role, sides in built.items() if role.startswith('course_') for side in sides for line in side if abs(line[-1][1] - 4.0) < 1e-3}
+    foot = (2.0, 0.0, 2.0)
+    on = lambda p, c: all(abs(p[i] - (foot[i] + (c[i] - foot[i]) * 0.25)) < 2e-3 for i in (0, 2))
+    assert any(on(p, c) for p in flats for c in crests if c != (2.0, 4.0, 2.0)), (sorted(flats), sorted(crests))
+
+
+def test_no_tall_piece_stands_on_one_foot(monkeypatch):
+    """The 256 fields of four blocks: a coursed piece whose two lines start at one point stands under 1.5 cells, but where the two
+    highest blocks lie cornerwise; no edge is left without a partner."""
+    bad, open_ = [], []
+    for heights in itertools.product((0, 1, 2.5, 4), repeat=4):
+        zone = block_field(monkeypatch, [(float(h), 'rock') for h in heights])
+        top = max(heights)
+        cornerwise = [n for n in range(4) if heights[n] == top] in ([0, 3], [1, 2])
+        if not cornerwise:
+            for left, right in caps_of(zone):
+                a, b, c = left[0], left[-1], right[-1]
+                u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+                area = sum((u[i - 2] * v[i - 1] - u[i - 1] * v[i - 2]) ** 2 for i in range(3))
+                if max(b[1], c[1]) - a[1] >= 1.5 - 1e-3 and (area > 1e-8 or len(left) > 2 or len(right) > 2):
+                    bad.append((heights, left, right))
+        gaps = holes(zone, (0.5, 0.5, 3.5, 3.5), lambda role: 'grass')
+        if gaps:
+            open_.append((heights, gaps[:3]))
+    assert not open_, (len(open_), open_[:5])
+    assert not bad, (len(bad), bad[:3])
+
+
+def test_a_tall_corner_loses_its_cap_though_the_ground_between_lies_near_the_top(monkeypatch):
+    """BUG-5e1a7bc1: 3.0 between 4.0 and 0.0: measured from the lowest ground, not from the 3.0 itself (tall-corners design 2, section 8)."""
+    zone = block_field(monkeypatch, [(3.0, 'rock'), (4.0, 'rock'), (3.0, 'rock'), (0.0, 'rock')])
+    assert caps_of(zone) == []
+
+
+def test_at_a_shore_the_ground_near_the_top_keeps_its_corner(monkeypatch):
+    """The lowest ground is the sea's bed: measured from the ground itself, so one under 1.5 below the top stays."""
+    zone = block_field(monkeypatch, [(3.0, 'rock'), (4.0, 'rock'), (3.0, 'rock'), (0.1, 'bed')])
+    built = made_ground.faces(zone, {'r': 1.0}, lambda role: 'grass')
+    monkeypatch.setattr(made_ground, 'TALL', 99.0)
+    assert made_ground.faces(zone, {'r': 1.0}, lambda role: 'grass') == built
+
 
 
 def test_a_crest_that_faces_north_wears_the_cliff_s_lit_rock_not_its_shaded_brow():

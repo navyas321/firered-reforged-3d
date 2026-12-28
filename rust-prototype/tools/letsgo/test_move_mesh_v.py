@@ -144,3 +144,71 @@ def test_a_move_s_card_in_its_emitter_s_plane_leans_as_the_emitter_is_turned():
         cards = {e['name']: e for e in lg_particles.read(f.read())}
     assert cards['lines']['plane'] == [1.5708, 0.0, 0.0], cards['lines'].get('plane')
     assert 'plane' not in cards['glow']
+
+
+EFFECTS = os.environ.get('FIRERED_LETSGO_EFFECTS', '')      # a made `letsgo_effects` folder: its effects.json and its pictures
+needs_effects = pytest.mark.skipif(not (ROMFS and os.path.isfile(os.path.join(EFFECTS, 'effects.json'))),
+                                   reason="needs the player's Let's Go files and the effects made of them (FIRERED_LETSGO_EFFECTS)")
+
+
+def lit_share(e, out, row):
+    """The share of a flat mesh's area that shows (alpha over a half) at the sheet's cell `row`: the two pictures as the player lays
+    them, the second by its own keys (else in the first's cell), then the cut's sum with the particle's alpha one."""
+    from PIL import Image
+    worn = [e['picture'], e['picture']['second']]
+    images = []
+    for one in worn:
+        with Image.open(os.path.join(out, one['file'])) as img:
+            images.append(img.convert('RGBA').getchannel('A'))
+    age = next(t for t, at in worn[0]['frames_at'] if int(at * worn[0]['down']) == row)
+    rows = [row, row]
+    if 'frames_at' in worn[1]:
+        rows[1] = int([at for t, at in worn[1]['frames_at'] if t <= age][-1] * worn[1]['down'])
+    wraps, slides = e['picture']['wrap'], e.get('slide') or [[1.0, 1.0, 0.0, 0.0]] * 2
+
+    def read(k, u, v):
+        tx, ty, sx, sy = slides[k]
+        at = [u * tx + sx * age, v * ty + sy * age]
+        at = [x % 1.0 if wrap == 'repeat' else min(max(x, 0.0), 0.999) for x, wrap in zip(at, wraps[k])]
+        width, height = images[k].size
+        cell = height / worn[k]['down']
+        return images[k].getpixel((int(at[0] * width), int((rows[k] + at[1]) * cell))) / 255.0
+
+    m = e['mesh']
+    shown = whole = 0.0
+    for i in range(0, len(m['tris']), 3):
+        corners = m['tris'][i:i + 3]
+        a, b, c = (m['pos'][n] for n in corners)
+        side = [[p[n] - a[n] for n in range(3)] for p in (b, c)]
+        cross = [side[0][1] * side[1][2] - side[0][2] * side[1][1], side[0][2] * side[1][0] - side[0][0] * side[1][2],
+                 side[0][0] * side[1][1] - side[0][1] * side[1][0]]
+        area = math.sqrt(sum(x * x for x in cross)) / 2
+        # six places inside each triangle
+        places = ((4, 1, 1), (1, 4, 1), (1, 1, 4), (3, 2, 1), (1, 3, 2), (2, 1, 3))
+        for share in places:
+            mixed = lambda of: sum(w * of[n] for w, n in zip(share, corners)) / 6
+            u = sum(w * m['uv'][n][0] for w, n in zip(share, corners)) / 6
+            v = sum(w * m['uv'][n][1] for w, n in zip(share, corners)) / 6
+            alpha = 2 * (read(0, u, v) * read(1, u, v) * mixed(m['alpha']))
+            shown += area * (alpha > 0.5)
+            whole += area
+    return shown / whole
+
+
+@needs_effects
+def test_jump_kick_s_crown_is_seen(tmp_path):
+    """BUG-5e1a7be5: the torn burst behind the sole was in none of our pictures: its second picture hid all but specks (the game's
+    share of the dish that shows is 0.09 at the sheet's third cell, by the design's sum; ours was 0.004)."""
+    import json
+    import shutil
+    import import_letsgo_effects
+    shutil.copytree(os.path.join(EFFECTS, 'pictures'), tmp_path / 'pictures')
+    with open(os.path.join(EFFECTS, 'effects.json'), encoding='utf-8') as f:
+        manifest = json.load(f)
+    assert made.make(os.path.join(ROMFS, import_letsgo_effects.WAZA), str(tmp_path), manifest, moves=[26]) == [26]
+    with open(tmp_path / 'made' / '26.json', encoding='utf-8') as f:
+        files = json.load(f)['files']
+    e, = [e for e in files['ew026_foot.ptcl'] if e['name'] == 'hit_ring']
+    shares = [lit_share(e, str(tmp_path), row) for row in (3, 4)]
+    print('lit share of the crown at cells 3 and 4: %.4f, %.4f' % tuple(shares))
+    assert min(shares) >= 0.045, shares

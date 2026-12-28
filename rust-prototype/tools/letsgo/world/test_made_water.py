@@ -154,7 +154,8 @@ def test_a_fall_s_water_runs_on_to_the_rock_faces_at_its_sides():
     xs = {p[0] for p, _, _ in sheet}
     assert xs == {0.5, 2.5}, xs
     assert {a for _, _, a in sheet} == {made_water.ALPHA}, 'its sides are no thinner than its middle'
-    assert {p[0] for p, _, _ in band} <= {0.5, 2.5}, 'the foam across it ends at the faces too'
+    across = {p[0] for p, _, _ in band}
+    assert (min(across), max(across)) == (0.5, 2.5), 'the foam across it ends at the faces too'
     open_side = dict(zone, cells=['#~.', '#..', '#~.'])
     assert {p[0] for p, _, _ in made_water.shapes(open_side, {(1, 1)})[0]} == {0.5, 2.0}, 'no face there: the water keeps the line'
 
@@ -214,7 +215,27 @@ def test_a_fall_wears_the_shore_band_across_its_lip_and_every_row_line():
     for z in (1, 2, 3):
         got = line(z)
         assert {round(p[0]) for p, _, _ in got} >= {0, 1, 2, 3}, (z, got)
-        assert all(abs(p[2] - (z + 0.2)) < 1e-6 for p, (_, v), _ in got if v == 0.15), 'the crest lies downhill'
+        assert all(abs(p[2] - (z + 0.2)) <= made_water.WAVE + 1e-6 for p, (_, v), _ in got if v == 0.15), 'the crest lies downhill'
+
+
+def test_a_fall_s_row_band_bends_at_both_edges_and_thins_to_nothing_at_both():
+    """FireRed's band at a fall's row is wavy and soft (BUG-5e1a7c23): neither edge is one height along the fall, both bend together
+    about 0.12 of a cell, and the strip ends in nothing above and below."""
+    zone = dict(zone='isle', kind='town', origin=[0, 0], cells=['~~~', '...', '...', '...', '~~~'], floor=['ggg', 'aaa', 'aaa', 'aaa', 'ggg'],
+                floor_kinds={'g': 'grass', 'a': 'waterfall'}, heights=[[300] * 3, [275] * 3, [250] * 3, [225] * 3, [200] * 3])
+    _, band = made_water.shapes(zone, {(x, z) for z in range(5) for x in range(3)})
+    columns = {}
+    for p, _, alpha in band:
+        if abs(p[2] - 2.0) < 0.45 and 0 <= p[0] <= 3:
+            columns.setdefault(p[0], []).append((p[2], alpha))
+    top, low = ({x: f(z for z, _ in got) for x, got in columns.items()} for f in (min, max))
+    for edge in (top, low):
+        assert max(edge.values()) - min(edge.values()) >= 0.1, 'no straight edge'
+    wide = [low[x] - top[x] for x in columns]
+    assert max(wide) - min(wide) < 1e-3, 'both edges bend together'
+    assert len(columns) >= 3 * 5, 'short pieces, to bend smoothly'
+    for x, got in columns.items():
+        assert dict(got)[top[x]] == 0 == dict(got)[low[x]], 'thinned to nothing at both sides'
 
 
 def test_the_foot_s_foam_covers_the_fall_s_last_row_at_the_picture_s_whole_alpha():

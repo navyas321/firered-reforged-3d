@@ -220,8 +220,18 @@ def test_a_row_places_firered_s_door_on_its_own_cells_and_the_script_s_cells_fol
     tiles, named = {(2, 3): {1, 0}, (3, 3): {1, 0}}, [[2, 3, 6, 3], [3, 3, 2, 8]]
     got = gates.lay(tiles, named, {"spots": []}, walked, ["secondary/cinnabar_gym"], said={(2, 3): {"door": [2, 3], "cells": [[14, 19]]}})
     assert got == [{"cells": [[14, 19]], "model": None, "make": "gym_barrier"}] and [n[2:] for n in named] == [[14, 19], [14, 19]]
-    bare = gates.lay({(2, 3): {1}}, [[2, 3, 6, 3]], {"spots": []}, walked, said={(2, 3): {"door": [2, 3], "cells": [[20, 10], [21, 10]], "drawn": False}})
-    assert bare == [{"cells": [[20, 10], [21, 10]], "model": None}]
+    bare = gates.lay({(2, 3): {1}}, [[2, 3, 6, 3]], {"spots": []}, walked, said={(2, 3): {"door": [2, 3], "cells": [[20, 10], [21, 10]]}})
+    assert bare == [{"cells": [[20, 10], [21, 10]], "model": None, "make": "barrier"}]
+
+
+def test_the_sixth_door_is_let_s_go_s_curtain_and_goes_with_its_cells():
+    """BUG-5e1a7c30: the curtain stood on after the quiz gate opened and hid BLAINE. A gate that opens cells names the piece drawn over
+    them, so the game takes it away with them; its row says nothing that leaves the piece."""
+    row = next(r for r in rows() if tuple(r.get("door", ())) == QUIZZES[6][2])
+    curtain = {"id": "z:object:1", "kind": "object", "cell": [21, 10], "at": [21.72, 0.0, 10.28], "model": "t009gym_curtain01.gfbmdl", "turn": -45.0}
+    tiles, named = {(5, 9): {1, 0}, (6, 9): {1, 0}}, [[5, 9, 1, 1], [6, 9, 2, 1]]
+    got = gates.lay(tiles, named, {"spots": [curtain]}, {(x, y) for x in range(30) for y in range(30)}, ["secondary/cinnabar_gym"], said={(5, 9): row})
+    assert [(g["cells"], g["model"], g["spot"], g["at"]) for g in got] == [([[20, 10], [21, 10]], curtain["model"], curtain["id"], curtain["at"])]
 
 
 def test_a_row_s_person_is_not_moved_by_the_camera_s_judge_or_off_a_gate():
