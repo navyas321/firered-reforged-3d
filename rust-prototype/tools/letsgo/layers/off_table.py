@@ -32,6 +32,7 @@ def off(place, layer, zone):
 
 LIES_ON = 'what the thing lies on'      # layers/plan.py's word for a cell the maker stands a table in (make_zone.LIES_ON)
 STEPS = ((1, 0), (-1, 0), (0, 1), (0, -1))
+TOPS = {'stone_stand': 0.26}      # how high the thing lies on its stand, over the floor (made_gates.parts 'stone_socket')
 # What FireRed's own picture shows under a thing: (the place's second tileset, the metatile on the thing's cell) -> the kind of stand the maker
 # lays (make_zone.STANDS). Read from the tiles: the Museum's amber on its display stand, the clipboards on their tables, the two gems on a
 # flat stone.
