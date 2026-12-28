@@ -245,7 +245,10 @@ pub enum Must {
 }
 
 /// Whether a waiting view may be shown, the wild one `far` and the own one `near` standing or not.
-pub fn waiting_may_show(view: View, opening: bool, near: Option<Body>, far: Option<Body>, _red: Option<Body>, by: &[Body], safe: Safe) -> bool {
+pub fn waiting_may_show(view: View, opening: bool, near: Option<Body>, far: Option<Body>, red: Option<Body>, by: &[Body], safe: Safe) -> bool {
+    // (RED stands before a Pokemon as much as anyone does: one behind him is not in the picture)
+    let by: Vec<Body> = by.iter().copied().chain(red).collect();
+    let by = by.as_slice();
     // (in the opening, before the own one is out, the one who stands is the moment: whole, or home is shown)
     if opening && near.is_none() {
         return may_show(view, Must::Whole, &far.into_iter().collect::<Vec<_>>(), by, safe);
