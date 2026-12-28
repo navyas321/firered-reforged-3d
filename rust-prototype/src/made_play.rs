@@ -1713,7 +1713,8 @@ mod tests {
         let (made, diamond) = laid_of(&mut app, &depth, Made::default(), true, Blend::Add);
         assert_eq!(diamond, [(2., true, true)]);
         let (made, lets_go) = laid_of(&mut app, &depth, made, false, Blend::Subtract);
-        assert_eq!(lets_go, [(0., false, false)], "the entity kept from the frame before leaves the layer");
+        // (a part that takes away stands twice: its shape, and the floor that holds the picture above nothing there)
+        assert_eq!(lets_go, [(0., false, false); 2], "the entity kept from the frame before leaves the layer");
         let (_, multiplied) = laid_of(&mut app, &depth, made, true, Blend::Multiply);
         assert_eq!(multiplied, [(2., true, true)], "a multiplying part wears the own material too");
     }
