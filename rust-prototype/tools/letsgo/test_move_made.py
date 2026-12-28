@@ -2161,3 +2161,25 @@ def test_splash_hops_three_times_where_its_one_unnamed_command_stands():
     other = {'unread': [{'code': '0x0b', 'count': 1, 'frames': [122]}], 'steps': []}
     made.hops(other, 417)
     assert other['unread'] and not other['steps'], "NASTY PLOT's frames show nothing done three times"
+
+
+def camera(at, to, variant, pos, look, do='camera_to'):
+    return {'at': at, 'to': to, 'do': do, 'handle': 0, 'pos': pos, 'look': look, 'variant': variant}
+
+
+def test_solar_beam_is_watched_from_the_far_camera_of_each_pair():
+    """In Let's Go the camera at SOLAR BEAM's hit stands far from every foe seen, and the sky part is seen from a far point (lookup
+    section 78, D-2062); the file holds a near and a far camera and the game's code picks. Of each pair the far one is kept."""
+    steps = [camera(0, 0, 110, [200, 20, 450], [0, 80, 0]), camera(0, 0, 111, [200, 10, 300], [0, 40, 0]),
+             camera(92, 145, 110, [200, 20, 450], [0, 280, 50]), camera(92, 145, 111, [300, -100, 450], [-30, 120, 50]),
+             camera(190, 190, 112, [200, 200, 350], [0, 30, 0]), camera(190, 190, 113, [100, 100, 250], [0, 30, 0]),
+             camera(190, 277, 112, [200, 60, 400], [0, 30, 0]), camera(190, 277, 113, [120, 40, 260], [0, 20, 0]),
+             {'at': 30, 'to': 190, 'do': 'particle', 'handle': 0, 'file': 'a', 'variant': 110},
+             {'at': 30, 'to': 190, 'do': 'particle', 'handle': 0, 'file': 'a', 'variant': 111}]
+    move = {'steps': list(steps)}
+    made.far_cameras(move, 76)
+    assert [(x['at'], x['to'], x['variant']) for x in move['steps'] if x['do'] == 'camera_to'] == [(0, 0, 110), (92, 145, 111), (190, 190, 112), (190, 277, 112)]
+    assert [x for x in move['steps'] if x['do'] == 'particle'] == steps[-2:]
+    other = {'steps': list(steps)}
+    made.far_cameras(other, 161)
+    assert other['steps'] == steps
