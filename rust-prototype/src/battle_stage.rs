@@ -1244,6 +1244,19 @@ const FOV_Y_DEGREES: f32 = WIDE_SINGLE.lens;
 /// How long home is watched before Let's Go's clips take their turn (ours: no file says).
 const HOME_FIRST_SECS: f32 = 4.;
 
+/// What the waiting clips are fitted by: the heights of all, who STANDS, and the battle's shape and window. A new key, a new fit.
+fn clips_key(tall: &[f32], stand: &[bool], shape: [i32; 6]) -> Vec<i32> {
+    tall.iter().map(|h| (h * 100.).round() as i32).chain(stand.iter().map(|s| i32::from(*s))).chain(shape).collect()
+}
+
+/// The legendaries' arrival begins when its picture is first seen, not while the rings and the white still cover the field.
+fn legend_begins(from: &mut Option<f32>, now: f32, over_field: bool) -> f32 {
+    if !over_field {
+        from.get_or_insert(now);
+    }
+    from.unwrap_or(now)
+}
+
 fn front_now(view: Option<super::battle_director::View>) -> bool {
     matches!(view, Some(super::battle_director::View::Front(_)))
 }
@@ -2553,7 +2566,9 @@ pub(super) fn camera(
     let people_n = if layout.pair { 3 } else { 2 };
     let people: Vec<Body> = (0..people_n).filter(|i| *i == 0 || heads.0[*i].is_some()).map(|i| Body::new(layout.person(i), trainer_height(heads.0[i]), Some(PERSON_RADIUS))).collect();
     let (win_w, win_h) = window_size();
-    let key: Vec<i32> = heights.iter().chain(people.iter().map(|b| &b.height)).map(|h| (h * 100.).round() as i32).chain((0..layout.count()).map(|b| i32::from(director.player.stands(b)))).chain([i32::from(layout.double), i32::from(layout.pair), people.len() as i32, win_w as i32, win_h as i32, battle_strip::arc_room().min(1000.) as i32]).collect();
+    let tall: Vec<f32> = heights.iter().chain(people.iter().map(|b| &b.height)).copied().collect();
+    let stand: Vec<bool> = (0..layout.count()).map(|b| director.player.stands(b)).collect();
+    let key = clips_key(&tall, &stand, [i32::from(layout.double), i32::from(layout.pair), people.len() as i32, win_w as i32, win_h as i32, battle_strip::arc_room().min(1000.) as i32]);
     let dt = time.delta_secs().min(0.1);
     if state.arc.key != key {
         let fresh = arc_table(layout, &subjects, &people, cards.as_ref());
@@ -2703,10 +2718,7 @@ pub(super) fn camera(
         wait.beside(event, wait_clips, wait_ok, if running && may && turn { dt } else { 0. }).filter(|_| may && turn)
     };
     // A send-out, and a legendary's arrival, have Let's Go's own camera: it cuts there, told from the Pokemon it is about.
-    if !director.player.over_field {
-        state.legend_from.get_or_insert(time.elapsed_secs());
-    }
-    let legend_from = state.legend_from.unwrap_or(time.elapsed_secs());
+    let legend_from = legend_begins(&mut state.legend_from, time.elapsed_secs(), director.player.over_field);
     let (outdoor, row) = (state.outdoor.as_ref(), frame);
     let own = (!barred && director.player.battle_camera).then(|| {
         let by = |b: usize, height: f32| battle_waiting::Battler { at: (layout.battler(b) - STAGE).to_array(), yaw: if b % 2 == 0 { std::f32::consts::PI } else { 0. }, height, own: b % 2 == 0, trainer: false, stands: true };
@@ -2748,11 +2760,13 @@ pub(super) fn camera(
     // Pokemon after, a legendary's the legendary, and none has one who stands by across its subject.
     let clip = clip.filter(|p| {
         let Some((near, far, red, by)) = stood.as_ref() else { return true };
+        // (a ball's light is told from the Pokemon it is about, standing or not)
         let thrown = director.player.coming_out().map(|(b, t, _, opens)| match t < opens {
             true => Some(seen_body(layout.person(director.player.person_of(b)), PERSON_RADIUS, trainer_height(heads.0[director.player.person_of(b)]))),
             false => if b == 0 { *near } else { *far },
         });
-        let subjects: Vec<battle_seen::Body> = match thrown {
+        let lit = director.player.light_view().map(|(b, ..)| seen_body(layout.battler(b), half_width(heights[b]), heights[b]));
+        let subjects: Vec<battle_seen::Body> = match lit.map(Some).or(thrown) {
             Some(subject) => subject.into_iter().collect(),
             None => far.iter().copied().collect(),
         };
@@ -4331,6 +4345,26 @@ pub(super) fn hud_style(
 
 #[cfg(test)]
 mod tests {
+    /// Design 12-28 test 7: the clips are fitted again when someone comes out or falls.
+    #[test]
+    fn the_clips_are_fitted_again_when_someone_comes_out_or_falls() {
+        let shape = [0, 0, 1, 1280, 720, 0];
+        let key = |stand: [bool; 2]| super::clips_key(&[0.3, 2.0, 1.6], &stand, shape);
+        assert_ne!(key([true, true]), key([false, true]), "the own one in its ball");
+        assert_ne!(key([true, true]), key([true, false]), "the foe fallen");
+    }
+
+    /// Design 12-28 test 10: the legendaries' track is at its frame 0 at the first picture the camera draws of the arena.
+    #[test]
+    fn the_legendaries_track_begins_when_its_picture_is_first_seen() {
+        let mut from = None;
+        for now in [10., 10.5, 11.] {
+            assert_eq!(super::legend_begins(&mut from, now, true), now, "covered: still at its beginning");
+        }
+        assert_eq!(super::legend_begins(&mut from, 11.5, false), 11.5);
+        assert_eq!(super::legend_begins(&mut from, 12., false), 11.5, "its clock runs from the first picture");
+    }
+
     /// DRAGONITE hovers in its idle: the battle's views took it to be as tall as it rests and its head left the frame.
     /// (height, the model's own reach): VENUSAUR, SNORLAX, ONIX, GYARADOS and a WAILORD-sized one, the widest and longest.
     const BIG: [(f32, f32); 5] = [(1.79, 1.43), (2.02, 1.18), (2.2, 1.49), (2.2, 3.26), (2.2, 2.6)];
