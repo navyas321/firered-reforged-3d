@@ -5301,7 +5301,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
             kind = made_furniture.MADE_BY_RULE[behavior]      # a switch where Let's Go has no plate is a copy of the zone's own plate
             made = kind == 'floor_switch' and pieces.plate(zone['zone']) or pieces.by_rule(kind)
         else:
-            source = made_furniture.source(behavior, (x, z), zone, furnished)
+            source = made_furniture.source(behavior, (x, z), zone, furnished, bool(stands_at.get(((x, z), behavior), {}).get('hang')))
             if source is None and behavior == made_furniture.acts.COMPUTER:
                 continue
             if source == 'pc':
