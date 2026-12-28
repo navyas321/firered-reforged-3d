@@ -1308,6 +1308,11 @@ class OwnRock(tuple):
     """A banded side (left line, right line) whose low side is rock of the same mass: no lip is laid out past its crest."""
 
 
+class DirtTop(tuple):
+    """A banded side under a path's or a beach's edge: its lip turned out on the crest wears no grass fringe, which lay on the dirt in
+    square green tabs (SAFARI ZONE EAST, BUG-5e1a7c25)."""
+
+
 def faces(zone, tops, row=None):
     """{role: [four corners (x, y, z) in cells, round the face, its front the way they turn]}: the ground's roles, 'wall' and 'shore' (a wall
     that stands in water). With `row` (a high side's ground role -> its cliff row), a town's or a route's sides are not walls: they are
@@ -1558,7 +1563,8 @@ def faces(zone, tops, row=None):
                 return
             coursed, role = False, ground
         if coursed:
-            out.setdefault(role, []).append(OwnRock((left, right)) if own else (left, right))
+            side = OwnRock((left, right)) if own else DirtTop((left, right)) if ground in ('path', 'sand') else (left, right)
+            out.setdefault(role, []).append(side)
         elif len(left) == 2 and len(right) == 2:
             quad = [left[0], right[0], right[1], left[1]]
             if right[0] == right[1]:      # it comes to a point at its far end: start at the near one, so that it says which way it looks
@@ -1761,7 +1767,12 @@ def course_mesh(courses, wear):
                                round(p[2] + out_[1] * (top - p[1]), 4)) for p in q]
                     for p in set(turned):
                         normals.setdefault(p, [n[0] / flat, 4.0, n[2] / flat])      # up and out, held to a side's limit below
-                    lips.append((turned, rows, worn, along, made[band['course']], None))
+                    # (its own two rows are the face's shaded brow: turned to the sky with no fringe over them they read as a dark ruled
+                    # line, BUG-5e1a7c25; it wears the face's lit rock)
+                    lit = max((r for c in made for r in c['rows']), key=lambda r: sum(r['colour']))
+                    span = rows[1]['up_value'] - rows[0]['up_value']
+                    worn_lit = [dict(rows[i], colour=lit['colour'], up_value=lit['up_value'] + span * i) for i in (0, 1)]
+                    lips.append((turned, worn_lit, worn and not isinstance(side, DirtTop), along, made[band['course']], None))
         for q, rows, worn, along, profile, feet in faces_ + lips:
             for i, (p, row) in enumerate(zip(q, (rows[0], rows[0], rows[1], rows[1]))):
                 n = normals[p]

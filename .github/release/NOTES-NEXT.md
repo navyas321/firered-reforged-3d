@@ -43,7 +43,9 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - The gate on the S.S. ANNE's empty dock now closes the whole gangway.
 - On Route 23 and the Sevii Islands, where a rock or a house stands between you and the camera, the view now rises higher.
 - In the Trainer Tower lobby the white partition stands on its arm of the counter, where a post stood on the floor.
-- The flap in the Trainer Tower lobby's counter stands as one part on its own cell, its top whole and its front in the counter's line.
+- The flap in the Trainer Tower lobby's counter stands as one part on its own cell, its top whole and its front in the counter's line, in the counter's own front with a white lip and a red line.
+- Walking into such a spot, the view starts to rise a step earlier.
+- Where the ground steps up toward you, the ledge's far edge is drawn as rock instead of a dark line.
 - Dirt paths have a clean, narrow leafy edge: no more thin stripes beside them.
 - Dirt paths that touch now wear their leafy edge round the outside, with none between their cells.
 - In Vermilion City the person in the house who could not be reached can be walked up to, and the TV in the Cerulean City house answers again.
