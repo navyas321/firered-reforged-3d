@@ -205,7 +205,7 @@ not give, or the reader does not know in that game, is left out.
 | `sheet`, `quarter` | a system read alone, before the maker lays it into `picture`: the cells across and down; `quarter`: the picture's across runs along the quad's length (a stretched particle, a reading) |
 | `reversed` | Brilliant Diamond, with `quarter`: the cells count from the far end of the sheet (a reading) |
 | `alpha_gain` | Brilliant Diamond, and Let's Go (0x8f9) for a kind that is on: the second colour's alpha multiplies the alpha too (`_AlphaExpression` ComboAMulA0MulA1) |
-| `alpha_cut` | Brilliant Diamond, and Let's Go (0x8f9) for a kind that is on: the alpha is the particle's less twice what the picture's lacks of 1 (`_AlphaExpression` ComboAMinusOneMinusA0MulTwo, the order read from the names) |
+| `alpha_cut` | Brilliant Diamond, and Let's Go (0x8f9) for a kind that is on: the alpha is twice what the picture's and the particle's together have over 1 (`_AlphaExpression` ComboAMinusOneMinusA0MulTwo; Let's Go's programs: sat(2 (picture + particle) - 2), and where an emitter's program does not work it, it is not cut) |
 | `alpha_erode` | Brilliant Diamond, and Let's Go (0x8f9) for a kind that is on: 1 or 4: the alpha is the pictures' less the first colour's (times this), clamped, times the second colour's (`_AlphaExpression` ComboAMinusA0MulA1, ClampComboAMinusA0MulFourMulA1; read from the names and from the keys, whose first alpha grows from 0) |
 | `colour` of a mesh | Let's Go: red, green and blue of each point, where the emitter's program multiplies the picture by them |
 | `second_places` | Let's Go, a mesh: which of its two pictures (0 the first, 1 the second) its own program reads at the mesh's second set of places (`uv2`) |

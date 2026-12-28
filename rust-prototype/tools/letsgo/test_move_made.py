@@ -2502,3 +2502,10 @@ def test_a_dissolve_passes_the_gate_only_under_its_switch(monkeypatch):
     assert held({}) != []
 
 
+
+
+def test_an_emitter_whose_program_reads_no_third_picture_wears_none():
+    e = {'no_third': True, 'picture': {'file': 'pictures/a.png', 'second': {'file': 'pictures/b.png'}, 'third': {'file': 'pictures/c.png'},
+                                      'wrap': [['repeat', 'repeat']] * 3}, 'pictures': {2: {'file': 'pictures/c.png'}}}
+    made.wear_read(e, e['pictures'])
+    assert 'third' not in e['picture'] and len(e['picture']['wrap']) == 2 and 2 not in e['pictures'] and 'no_third' not in e

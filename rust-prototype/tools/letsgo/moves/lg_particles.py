@@ -737,6 +737,20 @@ def at_second_places(made, block, programs):
         made['mesh'] = {k: v for k, v in mesh.items() if k != 'uv2'}
 
 
+def as_program(made, block, programs):
+    """What the emitter's own program does stands over what its bytes say: the cut alpha stays only where the program cuts, and a
+    third picture is worn only where the program reads one (BUG-5e1a7c2f: FIRE SPIN's ring says cut and holds three pictures; its
+    program multiplies two and cuts nothing)."""
+    number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
+    vertex, fragment = programs[number] if number < len(programs) else (None, None)
+    if not fragment:
+        return
+    if made.get('alpha_cut') and not lg_program.cuts(fragment):
+        del made['alpha_cut']
+    if not lg_program.reads_third(vertex or '', fragment):
+        made['no_third'] = True
+
+
 def own_colour(made, block, programs):
     """A mesh's colour by point goes on only where the emitter's program multiplies by it."""
     mesh = made.get('mesh')
@@ -861,6 +875,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                     # What the mesh's own program reads of its light tables: how far on the first is read, how much of the
                     # second is added.
                     made['lit'] = [_f(block, 0x680), _f(block, 0x684)]
+            as_program(made, block, programs)
             if parents.get(e['at']) in placed:
                 child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'], out[placed[parents[e['at']]]]['size'])
                 takes_colour(made, out[placed[parents[e['at']]]])

@@ -918,7 +918,7 @@ def test_a_picture_of_sixteen_bits_a_channel_is_read():
 
 
 def test_the_cut_alpha_expression_is_said_for_the_player():
-    """`_AlphaExpression` 2, ComboAMinusOneMinusA0MulTwo: the particle's alpha less twice what the picture's alpha lacks of 1 (the names
+    """`_AlphaExpression` 2, ComboAMinusOneMinusA0MulTwo: twice what the picture's alpha and the particle's together have over 1 (the names
     read as the shader's other expressions do: Mul before Minus)."""
     e = bd_particles.emitter('made', system(), {'_AlphaExpression': 2.0})
     assert e['alpha_cut'] is True and 'unread' not in e and 'alpha_gain' not in e
@@ -2150,3 +2150,27 @@ def test_a_strip_emitter_draws_no_card():
     for held, vertex in ((dict(trail, draw='own'), 'vec4 v = buf6[32];'), (dict(trail, draw='own'), None), ({'draw': 'own'}, 'buf9[32]')):
         lg_particles.strip_alone(held, vertex)
         assert held['draw'] == 'own'
+
+
+# BUG-5e1a7c2f (FIRE SPIN's ring of fire): what an emitter's own program does stands over what its bytes say
+_CUT = 'ADD.F32 R0.z, R1.x, fragment.attrib[0].w;\nMAD.F32.SAT R1.w, R0.z, {2, 0, 0, 0}.x, -{2, 0, 0, 0}.x;\n'
+_PLAIN = 'MUL.F32 R1.x, fragment.attrib[0].w, R0.w;\nMAD.F32 R1.y, -R2.x, {2, 3, 0, 0}.x, {2, 3, 0, 0};\n'
+_TWO = 'LDC.U64 D1.x, buf14[0];\nLDC.U64 D0.x, buf14[8];\n'
+
+
+def _as_program(fragment):
+    from moves import lg_particles, lg_program
+    block = bytearray(lg_program.PROGRAM + 4)
+    made = {'alpha_cut': True}
+    lg_particles.as_program(made, bytes(block), [('', fragment)])
+    return made
+
+
+def test_an_alpha_is_cut_only_where_the_program_cuts_it():
+    assert _as_program(_CUT + _TWO)['alpha_cut'] is True
+    assert 'alpha_cut' not in _as_program(_PLAIN + _TWO)
+
+
+def test_a_third_picture_is_worn_only_where_the_program_reads_one():
+    assert _as_program(_CUT + _TWO)['no_third'] is True
+    assert 'no_third' not in _as_program(_CUT + _TWO + 'LDC.U64 D0.x, buf14[16];\n')

@@ -643,11 +643,22 @@ def two_colours(e):
     return any(abs(_at(e.get('colour'), k / 10, c) - _at(e['colour_2'], k / 10, c)) > 0.02 for k in range(11) for c in (1, 2, 3))
 
 
+def wear_read(e, further):
+    """A third picture the emitter's program reads none of (`lg_particles.as_program`) is not worn, nor joined on."""
+    if not e.pop('no_third', False):
+        return
+    further.pop(2, None)
+    picture = e.get('picture') or {}
+    if picture.pop('third', None) and len(picture.get('wrap') or ()) == 3:
+        del picture['wrap'][2]
+
+
 def lay(files, infos, out_dir):
     """The pictures of `files` that the game samples other than as stored (one channel as colour and alpha, two as colour and
     alpha) get their own copy under made/pictures; `infos` {particle file: {texture: {map, fmt}}}."""
     for name, emitters in files.items():
         for e in emitters:
+            wear_read(e, e.get('pictures') or {})
             if not e.get('picture'):
                 e.pop('lit', None)
                 continue
@@ -1017,8 +1028,8 @@ def borders(name, e, out_dir):
 
 
 def _drawn(red, green, blue, alpha, e):
-    """How much each point of a card shows, as it is drawn: its alpha (under the cut word the particle's alpha less twice what the
-    picture's lacks of one), and where it is added, taken away or multiplied, the colour that is drawn there: the picture times the
+    """How much each point of a card shows, for the open-card check: its alpha (under the cut word the particle's alpha less twice
+    what the picture's lacks of one: stricter than the player's twice (picture + particle - 1), so that a faint border holds no move), and where it is added, taken away or multiplied, the colour that is drawn there: the picture times the
     first colour, or the two colours mixed by it, or that plus the second (the largest of each colour over its life)."""
     from PIL import ImageChops
     most = lambda keys, none: [min(max((k[c] for k in keys), default=none), 1.0) if keys else none for c in (1, 2, 3)]
