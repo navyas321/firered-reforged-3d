@@ -6241,7 +6241,7 @@ def test_a_patch_of_a_picture_the_game_turns_is_written_turned(tmp_path):
     maps = [dict(picture='counter', slot='Texture01')]
 
     def patch(shader):
-        return make_zone.counter_patch((('m', [dict(shader=shader, maps=maps)], Seen), 0, 1.0), make_zone.band_patch)
+        return make_zone.counter_patch((('m', [dict(shader=shader, maps=maps)], Seen), 0, 1.0), lambda picture, side: (0.0, 0.0))
     (u, v, side), (tu, tv, _) = patch('FieldCliffShader'), patch('FieldObjectShader_Emission')
     assert v + side <= 0.5 and (tu, tv) == (u, 1.0 - v - side)
 

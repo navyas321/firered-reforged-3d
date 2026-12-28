@@ -72,20 +72,28 @@ def test_every_post_cell_wears_one_post():
         assert {kind for _, kind, _, _ in quads} == {'wall'}, 'pale as FireRed draws its pillars, never the dark top of a low wall'
 
 
-def test_a_post_is_domed_and_ringed_in_the_counter_s_orange():
+def test_a_post_is_domed_and_ringed_in_orange(tmp_path, monkeypatch):
+    """The rings wore the counter's picture, which its material tints red; FireRed draws them orange (BUG-5e1a7b85)."""
+    import made_gates
     import made_rooms
     import make_zone
-    from PIL import Image
-    quads = made_rooms.posts([(1, 1, 0.3, 1.0)], 1.0, (0.1, 0.2, 0.05))
-    ring = [p for _, kind, corners, _ in quads if kind == 'counter' for p, _ in corners]
+    from test_make_zone import folder, made_up
+    quads = made_rooms.posts([(1, 1, 0.3, 1.0)], 1.0, True)
+    ring = [p for _, kind, corners, _ in quads if kind == 'band' for p, _ in corners]
     assert ring and all(0.2 < p[1] < 0.8 for p in ring), 'a band round its middle'
     top = [p for _, _, corners, look in quads if look == (0, 1, 0) for p, _ in corners]
     assert max(abs(p[0] - 1.5) for p in top) < 0.2, 'a top narrower than the post: domed'
-    picture = Image.new('RGB', (64, 64), (220, 220, 220))
-    picture.paste((240, 110, 70), (0, 32, 64, 40))
-    u, v = make_zone.band_patch(picture, 1 / 16)
-    assert 0.5 <= v <= 0.5625
-    assert make_zone.band_patch(Image.new('RGB', (64, 64), (220, 220, 220)), 1 / 16) is None
+    model, settings, _ = made_up()
+    (tmp_path / 'pieces').mkdir()
+    donor = (dict(textures=model['textures'], materials=model['materials']), settings, make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', brick=(90, 60, 40, 255))))
+    asked, real = [], made_gates.own
+    monkeypatch.setattr(made_gates, 'own', lambda kind, length: asked.append(kind) or real(kind, length))
+    zone = dict(zone='trainer_tower_1f', kind='room', cells=['#####', '#...#', '#.#.#', '#...#', '#####'])
+    dress = dict(room_wall=(donor, 0, 1.0), room_counter=(donor, 0, 1.0), edges=dict(r=dict(tall=2.0)))
+    make_zone.room_walls(str(tmp_path), zone, dress, zone['cells'], posts=[(2, 2, 0.3, 1.0)])
+    assert 'floor_lamp' in asked, 'our own orange, as the lamps on the stand wear'
+    r, g, b, _ = made_gates.OWN['lamp_orange']
+    assert r > 200 and 90 < g < 180 and b < 80
 
 
 def test_a_rest_house_s_counter_is_the_dressed_one():
