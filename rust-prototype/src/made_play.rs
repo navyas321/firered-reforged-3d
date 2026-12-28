@@ -2508,6 +2508,16 @@ mod tests {
         assert_eq!(at[2], Some("EffShoot01_01"));
     }
 
+    /// BUG-5e1a7c27: DIG's earth, laid at the user's point 16, hung in the air at half its height.
+    #[test]
+    fn point_16_is_the_ground_where_a_pokemon_stands_as_point_0_is() {
+        let spot = Vec3::new(1., 0., 2.);
+        for node in [0, 16] {
+            assert_eq!(anchor_at(hovering(spot, 0.4, node), 0, 1.2, node, None).pos, spot.to_array(), "point {node}");
+        }
+        assert!(anchor_at(hovering(spot, 0.4, 5), 0, 1.2, 5, None).pos[1] > 0.9, "a point of the body stays on the body");
+    }
+
     #[test]
     fn a_number_stands_at_the_models_own_point_of_its_name() {
         let (spot, own) = (Vec3::new(1., 0., 2.), Vec3::new(1., 1.6, 0.9));
