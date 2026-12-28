@@ -1590,7 +1590,7 @@ impl Made {
                 }
                 // To face the Pokemon the step names, from where the two stand (nothing to do where they stand across from each other).
                 // (A special turn to spot 1 faces the other side's middle: in a single battle, the other Pokemon.)
-                what @ ("turn_to" | "turn_special") if (what == "turn_to" && s.toward.min(1) != who) || (what == "turn_special" && s.spot == 1) => {
+                what @ ("turn_to" | "turn_special") if (what == "turn_to" && s.toward.min(1) != who) || (what == "turn_special" && matches!(s.spot, 1 | 2)) => {
                     let other = if what == "turn_to" { s.toward.min(1) } else { 1 - who };
                     let (from, to) = (anchor(who, 0), anchor(other, 0).pos);
                     // Where the two have got to by now.
@@ -3927,7 +3927,10 @@ mod tests {
         };
         assert!((turn(0, 1) + std::f32::consts::FRAC_PI_4).abs() < 1e-5);
         assert!((turn(1, 1) + std::f32::consts::FRAC_PI_4).abs() < 1e-5);
-        assert!(turn(0, 2).abs() < 1e-5);
+        // Spot 2 is between the two (as a camera's and a particle's spot 2 are): the way to it is the way to the other. ICY WIND,
+        // BOOMBURST and VENOM DRENCH ask it. Spot 0, the body's own place, turns nothing.
+        assert!((turn(0, 2) - turn(0, 1)).abs() < 1e-5);
+        assert!(turn(0, 0).abs() < 1e-5);
     }
 
     /// An emitter told to turn itself faces the way it is travelling, so what it pushes out goes that way; standing, it keeps its place's way.

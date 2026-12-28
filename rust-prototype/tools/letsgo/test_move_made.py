@@ -205,9 +205,10 @@ def test_only_a_whole_move_goes_on_the_widened_list():
     assert made.lacks(move(('visible_all', {'visible': 0})), {}, {}) == []
     assert made.lacks(move(('particle_follow_model', {'model': 3, 'on_pos': 1})), {}, {}) == []      # drawn (made_move.rs)
     assert made.lacks(move(('feedback_on', {'visible': 1}), ('feedback', {'weight': 0.5})), {}, {}) == []      # drawn (feedback.rs)
-    # A turn to a special spot is played for spot 1 alone (the other side's middle); another spot's place is not known.
+    # A turn to a special spot is played for spot 1 (the other side's middle) and 2 (between the two: the same way from either).
     assert made.lacks(move(('turn_special', {'who': 0, 'spot': 1})), {}, {}) == []
-    assert made.lacks(move(('turn_special', {'who': 0, 'spot': 2})), {}, {}) == ['step turn_special']
+    assert made.lacks(move(('turn_special', {'who': 0, 'spot': 2})), {}, {}) == []
+    assert made.lacks(move(('turn_special', {'who': 0, 'spot': 0})), {}, {}) == ['step turn_special']
 
     # Let's Go has 1 and 2, Brilliant Diamond 2, 3 and 4; 2 has a record nobody reads in Let's Go's, 4 does not read at all.
     def read(number, game):
