@@ -36,9 +36,9 @@ def test_the_second_dresss_floor_takes_a_cast_shadow_as_ground_does_not_as_an_ob
 
 def test_the_second_dresss_floor_under_a_boulder_lies_level_with_the_floor_beside_it():
     """BUG-5e1a7c08: the layout held the boulder's cell a quarter higher than the walk round it; the first dress levels it, the second laid its
-    floor there at that height: a square plate under Mt. Ember's boulder at (31,14)."""
+    floor there at that height: a square plate under Mt. Ember's boulder at (31,14). (Out of doors the floor is now the first dress's own faces; a cave's is laid from the plan.)"""
     cells = ['#######', '#.....#', '#..#..#', '#.....#', '#######']
-    zone = dict(zone='c', kind='route', cells=cells, walls=['rrrrrrr', 'r     r', 'r  w  r', 'r     r', 'rrrrrrr'],
+    zone = dict(zone='c', kind='cave', cells=cells, walls=['rrrrrrr', 'r     r', 'r  w  r', 'r     r', 'rrrrrrr'],
                 floor=['ggggggg'] * 5, floor_kinds={'g': 'rock'}, heights=[[650] * 7, [650] * 7, [650, 650, 650, 675, 650, 650, 650], [650] * 7, [650] * 7],
                 boulders=[[3, 2, 1, 1]])
     pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)]
