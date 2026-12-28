@@ -1905,9 +1905,29 @@ def test_a_further_picture_the_controller_does_not_scale_shows_once_on_the_card(
     strip = Image.new('RGBA', (64, 16), (0, 0, 0, 0))
     for frame in range(4):
         ImageDraw.Draw(strip).rectangle((frame * 16 + 2, 2, frame * 16 + 3, 3), fill=(255, 255, 255, (frame + 1) * 60))
-    out = bd_particles.laid_apart(first, [(strip, (1, 1), 0, 0)], [(math.pi / 2, 1.0, 1.0)], 2.0, 2.0, 1, 4, math.pi / 2)
+    out = bd_particles.laid_apart(first, [(strip, (1, 1), 0, 0)], [(math.pi / 2, 1.0, 1.0, (0, 0))], 2.0, 2.0, 1, 4, math.pi / 2)
     assert out.size == (16, 64)
     for row in range(4):
         cell = out.getchannel('A').crop((0, row * 16, 16, row * 16 + 16))
         lit = [v for v in cell.getdata() if v]
         assert lit == [(4 - row) * 60] * 4, (row, lit)      # one mark, the frames from the foot up
+
+
+def test_a_further_picture_clamped_in_its_file_is_not_repeated_above_its_edge():
+    """A further picture whose slot scales it above 1 on a clamped axis holds its edge there (BUG-5e1a7c1b's rule): it was laid as a
+    repeated picture. A repeating axis repeats as before, and a quarter turn takes the clamped axis with it."""
+    import math
+
+    from PIL import Image
+
+    def laid(wrap, turn=0.0, times=(2.0, 1.0)):
+        layer = Image.new('RGBA', (4, 4), (255, 255, 255, 0))
+        layer.putpixel((1, 1), (255, 255, 255, 255))
+        first = Image.new('RGBA', (8, 8), (255, 255, 255, 255))
+        return bd_particles.laid_apart(first, [(layer, (1, 1), 0, 0)], [(turn, *times, wrap)], 1.0, 1.0, 1, 1, 0.0).getchannel('A')
+
+    lit = lambda a: sum(1 for v in a.getdata() if v > 200)
+    repeated, held = laid((0, 0)), laid((1, 0))
+    assert lit(held) * 2 == lit(repeated), (lit(held), lit(repeated))
+    assert lit(laid((0, 1))) == lit(repeated)                                   # the clamped axis is not the one scaled
+    assert lit(laid((0, 1), math.pi / 2)) * 2 == lit(laid((0, 0), math.pi / 2))     # turned, the clamped axis lies across

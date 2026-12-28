@@ -228,6 +228,22 @@ def slot_said(controller, k):
     return (turns_[k]['x'] if k < len(turns_) else 0.0, *(scale_said(scales[k]) if k < len(scales) else (1.0, 1.0)))
 
 
+def held_at_edge(image, sx, sy, wrap):
+    """(picture, across, down): a picture clamped on an axis (`wrap` 1 across, down) holds its edge above 1 there instead of
+    repeating, from the lower left as `component_picture` lays it; the axis that is so filled is then laid once."""
+    w, h = image.size
+    if wrap[0] == 1 and sx > 1:
+        out = image.crop((0, 0, max(w, round(w * sx)), h))
+        out.paste(image.crop((w - 1, 0, w, h)).resize((out.width - w, h)), (w, 0))
+        image, sx, w = out, 1.0, out.width
+    if wrap[1] == 1 and sy > 1:
+        out = image.crop((0, 0, w, max(h, round(h * sy))))
+        out.paste(image, (0, out.height - h))
+        out.paste(image.crop((0, 0, w, 1)).resize((w, out.height - h)), (0, 0))
+        image, sy = out, 1.0
+    return image, sx, sy
+
+
 def laid_apart(first, layers, own, sx, sy, across, down, turn):
     """The joined picture where a further picture's slot says other than the first's: each is laid by its own (`own`, as
     `slot_said` gives them) and they are joined then. A further picture's quarter turn turns it whole, not cell by cell: the
@@ -236,11 +252,14 @@ def laid_apart(first, layers, own, sx, sy, across, down, turn):
     from PIL import Image
     base = component_picture(first, sx, sy, across, down, turn)
     laid, turned = [], False
-    for (layer, times, *blends), (its_turn, x, y) in zip(layers, own):
+    for (layer, times, *blends), (its_turn, x, y, wrap) in zip(layers, own):
         quarters = round(its_turn / (math.pi / 2)) % 4
         if quarters:
             layer = layer.transpose((None, Image.Transpose.ROTATE_90, Image.Transpose.ROTATE_180, Image.Transpose.ROTATE_270)[quarters])
             turned = True
+            wrap = wrap[::-1] if quarters % 2 else wrap
+        if across * down == 1:
+            layer, x, y = held_at_edge(layer, x, y, wrap)
         if (x, y) != (1.0, 1.0):
             layer = component_picture(layer, x, y, across, down)
         laid.append((layer, times, *blends))
@@ -1664,9 +1683,10 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
                 steers = controllers.get(t['m_GameObject']['m_PathID'])
                 if steers and t['m_GameObject']['m_PathID'] not in pushes:
                     envs = dict(tree['m_SavedProperties']['m_TexEnvs'])
-                    own = [slot_said(steers, int(n[-1])) for n in multiplied(floats, (apart, further))
+                    own = [(*slot_said(steers, int(n[-1])), placing(envs[n], bundles.ref(material, envs[n]['m_Texture']).read())[2])
+                           for n in multiplied(floats, (apart, further))
                            if envs.get(n) and envs[n]['m_Texture']['m_PathID'] and bundles.ref(material, envs[n]['m_Texture'])]
-                    if any(o != slot_said(steers, 0) for o in own):
+                    if any(o[:3] != slot_said(steers, 0) for o in own):
                         apart_laid[t['m_GameObject']['m_PathID']] = image, layers, own
                 image = combined(image, layers)
             picture = held.m_Name + suffix + more
