@@ -122,7 +122,9 @@ def walls(cells, height, pitch, repeat=1.0, stood=(), shown=(), counters=(), pat
         off = not (0 <= z < rows and 0 <= x < len(cells[z]))
         for dx, dz in NEAR:
             near = (x + dx, z + dz)
-            if near in heights:
+            if kind in ('counter', 'partition') and dz == 1 and near == (x, rows - 1) and near in heights:
+                low = 0.0      # its end against the room's south wall, which is not seen from the south: one looked into the block (BUG-5e1a7b85)
+            elif near in heights:
                 low = heights[near][1]
             elif -1 <= near[0] <= wide and -1 <= near[1] < rows:      # floor
                 if off and near in water:      # a harbour's hall stands open to the sea: no wall at its water's edge
