@@ -986,6 +986,16 @@ def test_a_scenery_pokemon_stands_in_lets_gos_pen_of_its_kind(tmp_path, stood):
         assert layer["spots"] == {"npc:%d" % (i + 1): "z:person:%d" % i for i in range(5)}
 
 
+def test_a_layer_names_the_creatures_firered_has_in_its_place(tmp_path):
+    at = place(npcs=[npc(1, (0, 5), graphics="OBJ_EVENT_GFX_PIDGEY"), npc(2, (4, 4), graphics="OBJ_EVENT_GFX_LASS"),
+                     npc(3, (1, 1), graphics="OBJ_EVENT_GFX_PIDGEY")])
+    os.makedirs(tmp_path / "layers")
+    (tmp_path / "layers" / "z.json").write_text(json.dumps({"zone": "z", "firered": "p", "cells": {}, "also": [{"zone": "z", "firered": "q", "cells": {}}]}))
+    anchors.creatures_world(str(tmp_path), {"p": at, "q": place(npcs=[npc(1, (0, 0), graphics="OBJ_EVENT_GFX_MEOWTH")])})
+    layer = json.loads((tmp_path / "layers" / "z.json").read_text())
+    assert layer["creatures"] == [16] and layer["also"][0]["creatures"] == [52]
+
+
 def test_a_person_stands_in_no_wall_part_named_with_its_zone():
     grid = ["....#", "....#", "....#"]
     place = {"tiles": [[0] * 5] * 3, "npcs": [{"local_id": 1, "at": [4, 1], "graphics": "OBJ_EVENT_GFX_WORKER_F"}]}

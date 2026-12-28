@@ -1671,6 +1671,31 @@ def walk_ends_world(world, maps, theirs_of):
 PENNED = {"SLOWPOKE": 79, "VOLTORB": 100, "CHANSEY": 113, "KANGASKHAN": 115, "LAPRAS": 131}
 
 
+# FireRed's creatures by their graphics' names, with their numbers (stood.py lays no copy of Let's Go's beside one in a room).
+CREATURES = dict(PENNED, PIDGEY=16, PIDGEOT=18, SPEAROW=21, FEAROW=22, PIKACHU=25, NIDORAN_F=29, NIDORAN_M=32, NIDORINO=33, CLEFAIRY=35,
+                 JIGGLYPUFF=39, WIGGLYTUFF=40, MEOWTH=52, PSYDUCK=54, POLIWRATH=62, MACHOP=66, MACHOKE=67, SLOWBRO=80, DODUO=84, SEEL=86,
+                 CUBONE=104, SNORLAX=143)
+
+
+def creatures_world(world, maps):
+    """Each layer of `world` names the numbers of the creatures FireRed has in its place (`creatures`), for stood.py."""
+    folder = os.path.join(world, "layers")
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            data = json.load(f)
+        changed = False
+        for layer in [data] + data.get("also", []):
+            npcs = (maps.get(layer.get("firered")) or {}).get("npcs", [])
+            here = sorted({CREATURES[g] for g in (str(n.get("graphics", "")).replace("OBJ_EVENT_GFX_", "") for n in npcs) if g in CREATURES})
+            if here:
+                layer["creatures"], changed = here, True
+        if changed:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, separators=(",", ":"))
+
+
 def scenery_pokemon(place):
     """[(number, "npc:<id>")] of FireRed's Pokemon of this place that only stand about."""
     found = [(PENNED.get(str(n.get("graphics", "")).replace("OBJ_EVENT_GFX_", "")), n) for n in place.get("npcs", [])]
