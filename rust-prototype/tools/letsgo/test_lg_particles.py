@@ -85,8 +85,10 @@ def test_a_card_that_stands_by_the_camera_s_yaw_and_turns_by_nothing_stands_upri
         struct.pack_into('<3f', block, 0x788, *emitter)
         return lg_particles._motion(bytes(block))
     assert read()['draw'] == 'upright'
-    for turned in ({'born': (0.0, 1.0, 0.0)}, {'chance': (0.0, 3.14, 0.0)}, {'emitter': (1.571, 0.0, 0.0)}):
-        assert 'draw' not in read(**turned)     # turned from the camera's yaw: not read, the card faces the eye
+    # the program adds the card's own angles to the camera's yaw and reads no turn of the emitter's (PSYBEAM's lines_Copy1)
+    assert read(emitter=(1.571, 0.0, 0.0))['draw'] == 'upright'
+    for turned in ({'born': (0.0, 1.0, 0.0)}, {'chance': (0.0, 3.14, 0.0)}):
+        assert 'draw' not in read(**turned)     # turned from the camera's yaw by its own angles: not built, the card faces the eye
 
 
 def born_card(stand, born, chance=(0.0, 0.0, 0.0), mesh=False):

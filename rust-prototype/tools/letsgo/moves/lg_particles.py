@@ -94,9 +94,10 @@ def baked(words):
 
 
 def stands_by_yaw(block):
-    """0x8aa 7: the program turns the card about the upright by the camera's own yaw, plus the card's angles. With none (born,
-    by chance, the emitter's) it is an upright card that faces the eye's yaw; with any, how they add is not read."""
-    return block[0x8aa] == 7 and not any(_three(block, 0x700) + _three(block, 0x710) + _three(block, 0x788))
+    """0x8aa 7: the program turns the card's corner by the particle's own angles with the camera's yaw added about the upright,
+    and reads no turn of the emitter's. With no angle of its own (born, by chance) it is an upright card that faces the eye's
+    yaw; with one the card is not built (none of FireRed's moves' cards)."""
+    return block[0x8aa] == 7 and not any(_three(block, 0x700) + _three(block, 0x710))
 
 
 def _motion(block):

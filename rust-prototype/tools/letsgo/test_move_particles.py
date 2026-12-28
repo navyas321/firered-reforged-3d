@@ -1126,7 +1126,7 @@ def test_a_mesh_of_stand_one_says_it_faces_the_eye():
 
 def test_a_card_whose_standing_is_not_known_says_so(monkeypatch):
     monkeypatch.setattr(lg_particles, 'ON', frozenset())
-    e = lg_particles.emitter('made', block(bytes_=[(0x8aa, 7)], floats=[(0x788, 1.571)]))     # turned from the camera's yaw
+    e = lg_particles.emitter('made', block(bytes_=[(0x8aa, 7)], floats=[(0x704, 1.571)]))     # turned from the camera's yaw by its own angle
     assert 'stand 7' in e['unread'] and 'draw' not in e
     assert 'unread' not in lg_particles.emitter('made', block(bytes_=[(0x8aa, 2)]))
     own = block(bytes_=[(0x8aa, 3)])
