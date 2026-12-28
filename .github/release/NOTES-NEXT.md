@@ -28,8 +28,11 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: Silph Co. 7F put in order
+### What's new in <version>: the Sevii Islands' cliffs stand up
 
-The things on Silph Co.'s seventh floor now look like what they are and stand where they should.
+Rock you cannot walk on now looks like rock on the Sevii Islands, and Silph Co.'s seventh floor is put in order.
 
 - On Silph Co. 7F the two computers are lit screens on the wall, the machines stand whole on the reception desk, and one telephone hangs by the door instead of two.
+- On the Sevii Islands the low rock beside a path stands up as a cliff, so you can see where you can walk. Navel Rock's boulders and sandy paths are back.
+- In Pattern Bush and Berry Forest no flat dark shape lies on the grass under the firs any more.
+- The second Pokédex on Professor Oak's desk no longer lies under the tea cup.

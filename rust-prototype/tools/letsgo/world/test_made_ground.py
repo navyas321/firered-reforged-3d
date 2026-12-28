@@ -1634,6 +1634,38 @@ def test_a_gate_s_foot_on_a_beach_is_sand_though_one_lawn_cell_lies_two_off():
     assert made_ground.laid(zone)['floor'][2][2] == 's'
 
 
+@pytest.mark.parametrize('flank, face', [('east', 'north'), ('west', 'north'), ('east', 'south'), ('west', 'south')])
+def test_the_rock_beside_a_way_has_one_even_side(flank, face):
+    """BUG-5e1a7bee, seen wrong twice: a way's flank stood upright while the rock beside it on the same line leaned, and two upright
+    three-cornered fins stood across the line, a sawtooth at the ladder's right. The way here is a ladder in open floor with rock beside it."""
+    cells = ['######', '#...##', '#...##', '#...##', '######']
+    way = [3, 2]
+    if flank == 'west':
+        cells = [r[::-1] for r in cells]
+        way = [2, 2]
+    zone = _cave(*cells, doors=[dict(cells=[way], face=face)])
+    line = way[0] + (1 if flank == 'east' else 0)      # the way's side the rock is on
+    got = made_ground.faces(zone, TOPS)
+    fins = [q for quads in got.values() for q in quads
+            if max(p[2] for p in q) - min(p[2] for p in q) < 1e-6 and max(p[1] for p in q) - min(p[1] for p in q) > 0.5
+            and min(p[0] for p in q) >= line - 0.6 and max(p[0] for p in q) <= line + 0.6 and 1.4 < q[0][2] < 3.1]
+    assert not fins, fins
+
+
+@pytest.mark.parametrize('flank', ['east', 'west'])
+def test_a_ladder_in_a_notch_has_no_fin_beside_it(flank):
+    """Navel Rock's summit path 5F (BUG-5e1a7bee, the judge's second look): rock north, south and east of the ladder's cell, the floor west."""
+    cells = ['#####', '#..##', '#..##', '#...#', '#####']
+    way, line = [3, 3], 4
+    if flank == 'west':
+        cells, way, line = [r[::-1] for r in cells], [1, 3], 1
+    got = made_ground.faces(_cave(*cells, doors=[dict(cells=[way], face='north')]), TOPS)
+    fins = [q for quads in got.values() for q in quads
+            if max(p[2] for p in q) - min(p[2] for p in q) < 1e-6 and max(p[1] for p in q) - min(p[1] for p in q) > 0.5
+            and min(p[0] for p in q) >= line - 0.6 and max(p[0] for p in q) <= line + 0.6 and 3.4 < q[0][2] < 4.1]
+    assert not fins, fins
+
+
 def test_a_corner_read_once_is_the_corner_read_every_time(monkeypatch):
     """`faces` keeps each flat's corner once read (the second dress spent most of its time reading them again): a rocky zone of every side
     comes out the same as with every read made anew."""

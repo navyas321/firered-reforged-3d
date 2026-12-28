@@ -19,6 +19,7 @@ PIT = 1.0      # cells: how deep the pit of a ladder down lies
 BED = 0.4      # cells: how far under the water's height its bed lies
 COURSED = ("course_", "bank_")      # roles whose sides are banded as Let's Go's courses
 WALL_OUT = 0.2      # cells: how far out from its line a town's or a route's side in water stands: the land runs out to the upright wall there
+NARROW = 0.35      # cells: a piece between two feet of walls under one crest that would stand narrower is none (the higher ground's corner stands on the lower wall's line)
 EDGE = 1e-6
 
 
@@ -574,6 +575,17 @@ def doorways(zone):
     return {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', [])}
 
 
+def flank(zone, way, dx):
+    """Whether the rock `dx` cells east (1) or west (-1) of the way cell `way` leans: standing upright beside the way alone, with leaning rock
+    going on beside it, it left two upright fins across the line (BUG-5e1a7bee). It does where rock lies south of the way (a ladder in a
+    notch: that rock comes down to the floor) or where the line goes on as a floor's side of the same rock. A mouth's sides stay upright."""
+    cells = zone.get('cells', [])
+    at = lambda x, z: cells[z][x] if 0 <= z < len(cells) and 0 <= x < len(cells[z]) else ' '
+    x, z = way
+    return at(x + dx, z) == '#' and (at(x, z + 1) == '#' or any(
+        at(x, z + d) not in '#~ ' and (x, z + d) not in doorways(zone) and at(x + dx, z + d) == '#' for d in (-1, 1)))
+
+
 def pier_heads(zone):
     """The cells of a building's front (`walls` 'h') that a walked pier runs into (One Island's harbour, below a south door): planks, no bush."""
     cells, walls, floor, kinds = zone.get('cells', []), zone.get('walls'), zone.get('floor'), zone.get('floor_kinds', {})
@@ -868,7 +880,8 @@ def sides(zone, tops, half=None):
                 turn = (0 if first else 180) if along_x else (90 if first else 270)
                 lean, stony = 0, False
                 # (not the camera's side of a way, the face looking north: it stood alone among leaning ones, BUG-5e1a7bee)
-                if low[1] not in ('out', 'pit') and (turn == 180 or (lo[0] // 2, lo[1] // 2) not in upright):
+                way = lo[0] // 2, lo[1] // 2
+                if low[1] not in ('out', 'pit') and (turn == 180 or way not in upright or (cave and turn in (90, 270) and flank(zone, way, hi[0] // 2 - way[0]))):
                     if cave and high[1] == 'lid':
                         lean = LEAN
                     elif (hi[0] // 2, hi[1] // 2) in rock:
@@ -1086,7 +1099,8 @@ def faces(zone, tops, row=None):
         sky = [blank[a // 2, b // 2] for a in (vi - 1, vi) for b in (vj - 1, vj) if (a // 2, b // 2) in blank]
         # a way's quarters do not bring the mass down (its sides stand upright), but for the rock south of them, the camera's side, which leans
         # like the rock beside it and so comes down too (BUG-5e1a7bee)
-        return min([here] + sky + [level(o, vj) for o in round_ if half[o][1] != 'pit' and ((o[0] // 2, o[1] // 2) not in upright or q[1] > o[1])])
+        leaning = lambda o: q[1] > o[1] or q[0] // 2 != o[0] // 2 and flank(zone, (o[0] // 2, o[1] // 2), q[0] // 2 - o[0] // 2)
+        return min([here] + sky + [level(o, vj) for o in round_ if half[o][1] != 'pit' and ((o[0] // 2, o[1] // 2) not in upright or leaning(o))])
     ring = lambda i, j: ((i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j))      # a quarter's corners, round the face that looks up
     heights = {q: tuple(corner(q, *v) for v in ring(*q)) for q in half}
 
@@ -1119,7 +1133,7 @@ def faces(zone, tops, row=None):
         return round(x, 4), h, round(z, 4)
 
     @cache      # read over and over from the same quarter and point (15 million times in the second dress's 51 places)
-    def flat_point(q, vi, vj):
+    def base_point(q, vi, vj):
         """Where the corner of the flat that `q` belongs to stands over the lattice point (vi, vj): moved back at right angles to each line on
         which THAT flat drops, by that run's lean. A side that rises from it moves nothing of it; beside a slope, the slope's own ground is
         carried under the face to the crest's line."""
@@ -1153,6 +1167,52 @@ def faces(zone, tops, row=None):
         x, z = (round(v[axis] / 2 - move[axis][0] + move[axis][1], 4) for axis in (0, 1))
         return x, h, z
 
+    @cache
+    def flat_point(q, vi, vj):
+        """The one point of quarter `q` over the lattice point: today's (base_point), but a ground's corner under a crest that goes on down to a
+        lower foot stands on that lower wall's line where the piece between the two feet would be narrower than NARROW (BUG-5e1a7bc1)."""
+        p = base_point(q, vi, vj)
+        return spine(q, (vi, vj), p) or p
+
+    def spine(q, v, p):
+        if q not in half or zone.get('kind') not in ('town', 'route') or half[q][1] in ('bed', 'waterfall', 'pit'):
+            return None
+        h = p[1]
+        beside = lambda g: ((2 * v[0] - 1 - g[0], g[1]), (g[0], 2 * v[1] - 1 - g[1]))      # across the line x = vi / 2, across z = vj / 2
+        sloped = lambda g: (g[0] // 2, g[1] // 2) in slopes
+        flat, todo = {q}, [q]      # the quarters of this flat round the point
+        while todo:
+            for n in beside(todo.pop()):
+                if n in half and n not in flat and half[n][1] != 'bed' and abs(high_of(n, v) - h) < EDGE:
+                    flat.add(n)
+                    todo.append(n)
+        if any(sloped(g) or base_point(g, *v)[::2] != (v[0] / 2, v[1] / 2) for g in flat):
+            return None      # a slope, or a flat that leans back here: its own corner stays
+        found = None
+        for g in sorted(flat):
+            for t in beside(g):
+                if not (t in half and side_at.get((t, g)) and high_of(t, v) > h + EDGE) or sloped(t):
+                    continue
+                top = high_of(t, v)
+                crest = [t] + [n for n in beside(t) if n in half and n not in flat and abs(high_of(n, v) - top) < EDGE]
+                feet = [o for n in crest for o in beside(n) if o in half and o not in flat and not sloped(o) and high_of(o, v) < h - EDGE and side_at.get((n, o))
+                        and (half[o][1] != 'bed' or (half[n][1] != 'plank' and cliff_in_water(half[n][0], half[o][0])))]
+                if not feet:
+                    continue
+                o = min(feet, key=lambda o: (high_of(o, v), o))
+                F, C = base_point(o, *v), base_point(t, *v)
+                if found is None or (F[1], F, C) < (found[0][1], found[0], found[1]):
+                    found = (F, C)
+        if not found:
+            return None
+        F, C = found
+        k = (h - F[1]) / (C[1] - F[1])
+        on = round(F[0] + (C[0] - F[0]) * k, 4), h, round(F[2] + (C[2] - F[2]) * k, 4)
+        d, m = [C[n] - F[n] for n in range(3)], [p[n] - F[n] for n in range(3)]
+        off = [d[1] * m[2] - d[2] * m[1], d[2] * m[0] - d[0] * m[2], d[0] * m[1] - d[1] * m[0]]
+        wide = math.sqrt(sum(c * c for c in off) / sum(c * c for c in d))      # how wide the piece between the two feet would stand
+        return on if wide < NARROW else None
+
     def point(q, v):
         """The one point of quarter `q` over the lattice point `v`; past the grid's rim the lattice point at the lowest ground's height."""
         return flat_point(q, *v) if q in half else (v[0] / 2, 0.0, v[1] / 2)
@@ -1166,16 +1226,21 @@ def faces(zone, tops, row=None):
         (high, qh, top_point), (low, ql, foot_point) = (((second, b, ends[1]), (first, a, ends[0])) if swapped
                                                         else ((first, a, ends[0]), (second, b, ends[1])))
         run = [foot_point, top_point]
+        whole = True      # one straight stretch from foot to top
         if low[1] == 'bed' and high[1] != 'bed' and zone.get('kind') in ('town', 'route') and qh in half:
             bed_y = high_of(ql, v)
             top = high_of(qh, v)
             if high[1] == 'plank':
                 edge = round(top - PIER_EDGE, 4)
                 run = [foot_point, (v[0] / 2, bed_y, v[1] / 2), (v[0] / 2, edge, v[1] / 2), wall_point(*v, edge), wall_point(*v, top), top_point]
+                whole = False
             elif not cliff_in_water(high[0], low[0]):
                 land = min(land_over(bed_y, 'bed'), top)
-                run = [foot_point, wall_point(*v, land), (v[0] / 2, land, v[1] / 2), top_point]
-        else:      # every other quarter's point that lies on the line is a point of it
+                moved = top_point[::2] != (v[0] / 2, v[1] / 2) and base_point(qh, *v)[::2] == (v[0] / 2, v[1] / 2)      # carried onto a spine
+                under = (top_point[0], land, top_point[2]) if moved else (v[0] / 2, land, v[1] / 2)
+                run = [foot_point, wall_point(*v, land), under, top_point]
+                whole = False
+        if whole:      # every other quarter's point that lies on the line is a point of it
             (ax, ay, az), (bx, by, bz) = run
             d = (bx - ax, by - ay, bz - az)
             long_ = sum(c * c for c in d)
