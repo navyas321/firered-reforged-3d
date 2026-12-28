@@ -4431,6 +4431,11 @@ mod tests {
         assert!(!seen(eye), "the user hides it from the home view");
         let (turned, at) = super::held_view(eye, look, user, target, red, Vec::new(), false, None);
         assert!(seen(turned), "still hidden from {turned:?}");
+        // Side by side, as Let's Go's own view has the two: the user's body hides neither flank of the one it punches.
+        let across = (at - turned).cross(bevy::math::Vec3::Y).normalize() * target.radius * 0.7;
+        for flank in [across, -across] {
+            assert!(!user.blocks(turned, target.feet + flank + bevy::math::Vec3::Y * target.height * 0.5), "a flank is behind the user from {turned:?}");
+        }
         assert!(super::fits(turned, at, &keep, None), "all whole");
     }
 
