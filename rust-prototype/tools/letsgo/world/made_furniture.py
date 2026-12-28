@@ -115,16 +115,6 @@ def face(behavior, cell, zone):
     return (*open_side(rows, x, z), z)
 
 
-def cleared(middle, wide, taken):
-    """Where a thing `wide` cells wide hangs: its `middle` along the wall, moved by the fewest whole cells that leave it over none of the
-    columns `taken` by other hung things (to the west where both sides are as near); where no near place is free it stays."""
-    for step in sorted(range(-4, 5), key=lambda k: (abs(k), k)):
-        left, right = middle + step - wide / 2, middle + step + wide / 2
-        if left >= 0 and not any(column < right and column + 1 > left for column in taken):
-            return middle + step
-    return middle
-
-
 COUNTER_COLOUR = 7      # a point's own colour, where Let's Go paints the shadow of what stands on its counter
 
 

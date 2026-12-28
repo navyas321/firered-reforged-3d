@@ -555,7 +555,7 @@ def test_past_an_edge_the_top_goes_on_at_its_height():
     zone = dict(rock_zone(['.##'], [[31, 31, 31]], [' TT']), width=3, height=1, border='rrrr', zone='t')
     seen = []
     keep = make_zone.dressed
-    make_zone.dressed = lambda ring, dress: seen.append(ring) or []
+    make_zone.dressed = lambda ring, dress, **kw: seen.append(ring) or []
     try:
         make_zone.bordered(zone, 'tile', {}, {})
     finally:
@@ -781,7 +781,7 @@ def test_past_an_edge_the_top_is_the_laid_ground_s_not_the_zone_s_as_written():
     zone = dict(rock_zone(['#####'], [[31, 31, 31, 31, 181]], ['TTTTT']), width=5, height=1, border='rrrr', zone='t')
     seen = []
     keep = make_zone.dressed
-    make_zone.dressed = lambda ring, dress: seen.append(ring) or []
+    make_zone.dressed = lambda ring, dress, **kw: seen.append(ring) or []
     try:
         make_zone.bordered(zone, 'tile', {}, {}, housed={(3, 0)})
     finally:
@@ -798,13 +798,28 @@ def test_past_an_edge_a_rock_cell_wears_one_plate_and_a_face_where_the_heights_d
     monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor: seen.update(shapes) or {})
     monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='made', at=[0, 0, 0]), set()))
     dress = dict(floor=dict(grass='lawn'), ground=[((None,), dict(rock=1, wall=2))])
-    monkeypatch.setattr(make_zone, 'dressed', lambda ring, dress: [dict(model='lawn', at=[0.5 + x, 2.31, 0.5 + z]) for z in range(ring['height']) for x in range(ring['width']) if ring['walls'][z][x] == 'r'])
+    monkeypatch.setattr(make_zone, 'dressed', lambda ring, dress, **kw: [dict(model='lawn', at=[0.5 + x, 2.31, 0.5 + z]) for z in range(ring['height']) for x in range(ring['width']) if ring['walls'][z][x] == 'r'])
     pieces, _ = make_zone.bordered(zone, 'tile', {}, dress, housed={(3, 0)}, world='w', files=set())
     assert [p['model'] for p in pieces] == ['made'], 'no lawn plate over or under a rock cell'
     steps = [q for q in seen['wall'] if {p[1] for p in q} == {1.31, 2.81}]
     assert steps and all(len({p[0] for p in q}) == 1 or len({p[2] for p in q}) == 1 for q in steps)
     cells = [(min(p[0] for p in q), min(p[2] for p in q)) for q in seen['rock']]
     assert len(cells) == len(set(cells)), 'one plate a cell'
+
+
+def test_past_an_edge_rock_that_has_its_own_sides_wears_no_cliff_cut(monkeypatch):
+    """Two Island's west edge: grass cliff cuts stood on the ring's rock sides, their fringe torn over the face, sky through them
+    (BUG-5e1a7bc1)."""
+    import make_zone
+    zone = dict(rock_zone(['#####'], [[31, 31, 31, 31, 181]], ['TTTTT']), width=5, height=1, border='rrrr', zone='t', kind='town')
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor: {})
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='made', at=[0, 0, 0]), set()))
+    cut = dict(model='cut', length=1, top=1.0)
+    dress = dict(floor=dict(grass='lawn'), wall='wall', edges=dict(r=cut), ground=[((None,), dict(rock=1, wall=2))])
+    pieces, _ = make_zone.bordered(zone, 'tile', {}, dress, housed={(3, 0)}, world='w', files=set())
+    assert {p['model'] for p in pieces} == {'made'}, 'the ring\'s rock is its plate and sides alone'
+    bare, _ = make_zone.bordered(zone, 'tile', {}, dict(dress, ground=[]), housed={(3, 0)})
+    assert 'cut' in {p['model'] for p in bare}, 'a ring with no rock of its own keeps the cut'
 
 
 def sloped_wall():
@@ -1535,3 +1550,25 @@ def test_a_made_beach_s_fence_sign_and_ledge_top_are_drawn_on_its_sand_and_rock(
     assert drawn(meadow) == {'rock', 'grass'}, 'a ledge between two grounds keeps its own'
     lawn = dict(zone, floor=['gggg', 'g gg', 'g gg', 'gggg'])
     assert drawn(lawn) == {'grass'}
+
+
+def test_a_rock_cell_no_walk_touches_is_drawn_as_rock_not_as_the_beach():
+    """Navel Rock: FireRed draws tall rock both sides of the way to the gate; the cells no walk touches were laid as sand level with a walk
+    and the player met a wall he could not see (BUG-5e1a7bd7)."""
+    zone = dict(zone='x', kind='route', width=5, height=4, cells=['.....', '###..', '###..', '###..'], walls=['     ', 'rrr  ', 'rrr  ', 'rrr  '],
+                floor=['sssss', '   ss', '   ss', '   ss'], floor_kinds={'s': 'sand'}, heights=[[81] * 5] + [[31] * 5 for _ in range(3)])
+    tops, faces = made_ground.rock_field(zone)
+    inner, edge = [(0, 2), (1, 2), (0, 3), (1, 3)], (2, 2)
+    assert [faces[c][1] for c in inner] == ['rock'] * 4, 'the cells no walk touches'
+    assert faces[edge][1] == 'sand', 'the one a walk touches goes on as its ground: the maker stands a rock on it'
+    lawn = dict(zone, floor=['ggggg'] + ['   gg'] * 3, floor_kinds={'g': 'grass'})
+    assert made_ground.rock_field(lawn)[1][0, 3][1] == 'grass', 'a lawn carried over rock is as before'
+
+
+def test_two_columns_of_one_flight_climb_alike_where_the_ground_at_one_foot_lies_lower():
+    """Four Island (33,26): the sand south of one column lay at the water's height, that column climbed nearly a cell to its neighbour's half
+    and the flight stood as two halves at two heights (BUG-5e1a7bc1)."""
+    zone = dict(cells=['..', '..', '..'], floor=['gg', 'xx', 'gs'], floor_kinds={'g': 'grass', 'x': 'stairs', 's': 'sand'},
+                heights=[[81, 81], [56, 56], [31, -9]], kind='route')
+    stairs = {(0, 1), (1, 1)}
+    assert [made_ground.stair_rise(zone, stairs, x, 1) for x in (0, 1)] == [0.5, 0.5]
