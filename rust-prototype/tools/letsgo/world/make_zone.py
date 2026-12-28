@@ -2721,10 +2721,35 @@ def way_shades(zone, pieces):
     return rows, files
 
 
+def way_flanked(zone):
+    """`zone` with a fir on each side of every way out that runs between trees, as far in as its shade reaches: where FireRed's side cells
+    were left open rock the gap read wider than one tree and its dark as a mat on a lawn (BUG-5e1a7bc4)."""
+    walls, cells = zone.get('walls'), zone.get('cells')
+    if not walls or not cells:
+        return zone
+    rows = [list(r) for r in walls]
+    for d in zone.get('doors', ()):
+        if not d.get('dir') or not d.get('cells'):
+            continue
+        dx, dz = WAY[d['dir']]
+        xs, zs = [c[0] for c in d['cells']], [c[1] for c in d['cells']]
+        sides = [(min(xs) - 1, min(zs)), (max(xs) + 1, min(zs))] if dz else [(min(xs), min(zs) - 1), (min(xs), max(zs) + 1)]
+        inside = lambda x, z: 0 <= z < len(rows) and 0 <= x < len(rows[z])
+        if not all(inside(x, z) and walls[z][x] == 't' for x, z in sides):
+            continue
+        for k in range(1, made_gates.SHADE_DEEP):
+            for x, z in ((x + dx * k, z + dz * k) for x, z in sides):
+                if inside(x, z) and cells[z][x] == '#' and walls[z][x] in '? ':
+                    rows[z][x] = 't'
+    out = [''.join(r) for r in rows]
+    return zone if out == list(walls) else dict(zone, walls=out)
+
+
 def way_open(zone):
     """`zone` with its path run on to every way out: a way's cell of lawn takes the trodden ground nearest it over walked cells, and so does the
     lawn between. Two round bushes across Berry Forest's way in, the path ending short of it, read as shut; Green Path's lay three cells
     beside its ways into Pattern Bush (BUG-5e1a7bc4)."""
+    zone = way_flanked(zone)
     floor, kinds, cells = zone.get('floor'), zone.get('floor_kinds', {}), zone.get('cells')
     if not floor:
         return zone

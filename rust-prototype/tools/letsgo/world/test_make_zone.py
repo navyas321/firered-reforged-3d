@@ -6111,3 +6111,20 @@ def test_a_way_in_between_firs_goes_dark_towards_the_edge_of_the_map(tmp_path):
     assert make_zone.shade_picture(os.path.join(folder, 'way_shade.png'))
     data, missing = make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path), folder), 'piece', {'piece': (0, 0, 1, 1)})
     assert not missing and b'"BLEND"' in data.replace(b' ', b'')
+
+
+def test_a_way_in_is_one_tree_wide_and_its_dark_has_no_hard_edge():
+    """Green Path's ways into Pattern Bush: the cells beside the gap were no trees, so the dark lay as a mat on open lawn (BUG-5e1a7bc4)."""
+    cells = ['######', '######', '##..##', '......']
+    walls = ['t????t', 't????t', 'tt  tt', '      ']
+    zone = dict(zone='z', kind='route', cells=cells, walls=walls, doors=[dict(cells=[[2, 2], [3, 2]], dir='north', to='w')])
+    got = make_zone.way_flanked(zone)
+    assert got['walls'] == ['tt??tt', 'tt??tt', 'tt  tt', '      '], got['walls']
+    assert make_zone.way_flanked(got) is got and zone['walls'] == walls
+    far = dict(zone, walls=['t????t', 't????t', 't   ?t', '      '])
+    assert make_zone.way_flanked(far) is far, 'a way between no trees is left'
+
+    band = make_zone.made_gates.shade_band()
+    alpha, (w, h) = band.getchannel('A'), band.size
+    assert all(alpha.getpixel((x, y)) == 0 for x in range(w) for y in (0, h - 1)), 'no edge at the sides'
+    assert alpha.getpixel((w - 1, h // 2)) == 0 and alpha.getpixel((0, h // 2)) < alpha.getpixel((w // 8, h // 2)), 'soft at the far end'
