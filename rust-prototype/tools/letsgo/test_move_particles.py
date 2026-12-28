@@ -1287,10 +1287,34 @@ def test_a_primitive_colour_of_the_alpha_dims_by_the_particles_own_alpha():
     plain, unread = {'own_colours': True}, set()
     bd_particles.primitive(plain, {'_ColorPrimitiveChannel': 3.0}, unread)
     assert not unread and 'tint' not in plain
-    for floats in ({'_ColorPrimitiveChannel': 3.0, '_ColorPrimitiveExpression': 1.0}, {'_ColorPrimitiveChannel': 3.0}):
-        other, unread = {} if floats.get('_ColorPrimitiveExpression') is None else {'own_colours': True}, set()
-        bd_particles.primitive(other, floats, unread)
-        assert unread == {'primitive colour'}, floats
+    other, unread = {}, set()
+    bd_particles.primitive(other, {'_ColorPrimitiveChannel': 3.0}, unread)
+    assert unread == {'primitive colour'}
+
+
+def test_every_word_of_the_primitive_colour_is_read_as_the_shader_names_it():
+    """`_ColorPrimitiveChannel` Rgb, One, OneMinusRgb, Alpha, OneMinusAlpha and `_ColorPrimitiveExpression` Mul, Plus, Minus, as the
+    shader's own property list names them."""
+    def said(channel, expression, **more):
+        e, unread = {'own_colours': True, 'combine': 'mix', 'colour': [[0.0, 0.5, 0.5, 0.5]], 'tint': [[0.0, 1.0, 0.25, 0.0]],
+                     'tint_alpha': [[0.0, 0.25]], **more}, set()
+        bd_particles.primitive(e, {'_ColorPrimitiveChannel': float(channel), '_ColorPrimitiveExpression': float(expression)}, unread)
+        assert unread == set(), (channel, expression)
+        return e.get('tint'), e.get('plus_colour'), e['colour']
+    grey = [[0.0, 0.5, 0.5, 0.5]]
+    assert said(2, 0) == ([[0.0, 0.0, 0.75, 1.0]], None, grey)
+    assert said(4, 0) == ([[0.0, 0.75, 0.75, 0.75]], None, grey)
+    assert said(0, 1) == (None, [[0.0, 1.0, 0.25, 0.0]], grey)
+    assert said(0, 2) == (None, [[0.0, -1.0, -0.25, 0.0]], grey)
+    assert said(3, 1) == (None, [[0.0, 0.25, 0.25, 0.25]], grey)
+    assert said(4, 2) == (None, [[0.0, -0.75, -0.75, -0.75]], grey)
+    assert said(1, 2) == (None, [[0.0, -1.0, -1.0, -1.0]], grey)
+    assert said(2, 1, tint=[[0.0, 1.0, 1.0, 1.0]]) == (None, None, grey)          # nothing is added
+    assert said(1, 1) == (None, None, [[0.0, 1.5, 1.5, 1.5]])                     # white added: one more on each colour
+    low = {'tint_low': [[0.0, 0.0, 0.0, 0.0]]}
+    e = {'own_colours': True, 'tint': [[0.0, 1.0, 0.25, 0.0]], **low}
+    bd_particles.primitive(e, {'_ColorPrimitiveExpression': 1.0}, set())
+    assert e['plus_colour_low'] == [[0.0, 0.0, 0.0, 0.0]] and 'tint_low' not in e
 
 
 def test_the_reader_reads_a_primitive_colour_of_one():
@@ -1307,14 +1331,15 @@ def test_a_primitive_colour_that_is_added_is_added_to_both_colours():
     assert (e['colour'], e['colour_2']) == ([[0.0, 2.0, 1.5, 1.0]], [[0.0, 1.25, 1.5, 1.0]])
 
 
-def test_an_added_primitive_colour_takes_the_pictures_colour_away_and_holds_where_it_cannot_be_said():
+def test_an_added_primitive_colour_takes_the_pictures_colour_away_or_is_added_to_what_is_finished():
     e, unread = {'colour': [[0.0, 1.0, 1.0, 1.0]], 'combine': 'picture', 'own_colours': True}, set()
     bd_particles.primitive(e, {'_ColorPrimitiveExpression': 1.0}, unread)
     assert unread == set() and (e['colour'], e['combine']) == ([[0.0, 2.0, 2.0, 2.0]], 'colour')
     for other in ({'combine': 'picture', 'bright': 0.5}, {'combine': 'add'}, {'combine': 'mix', 'tint': [[0.0, 1.0, 0.0, 0.0]]}):
         e, unread = dict({'colour': [[0.0, 1.0, 1.0, 1.0]], 'own_colours': True}, **other), set()
+        added = other.get('tint', [[0.0, 1.0, 1.0, 1.0]])
         bd_particles.primitive(e, {'_ColorPrimitiveExpression': 1.0}, unread)
-        assert unread == {'primitive colour'} and e['colour'] == [[0.0, 1.0, 1.0, 1.0]], other
+        assert unread == set() and e['colour'] == [[0.0, 1.0, 1.0, 1.0]] and e['plus_colour'] == added, other
 
 
 def test_a_white_tint_is_no_tint_to_an_added_primitive_colour():
@@ -1461,13 +1486,36 @@ def test_an_added_primitive_alpha_of_a_white_particle_makes_it_solid_and_is_unre
     e, unread = {'own_colours': True}, set()
     bd_particles.words(e, {'_AlphaPrimitiveExpression': 1.0}, unread)
     assert unread == set() and e['solid'] is True
-    e = {'own_colours': True, 'tint': [[0.0, 1.0, 1.0, 1.0]], 'tint_alpha': [[0.0, 0.25]]}
+    e = {'own_colours': True, 'tint': [[0.0, 1.0, 1.0, 1.0]], 'tint_alpha': [[0.0, 0.25], [1.0, 1.0]]}
     bd_particles.words(e, {'_AlphaPrimitiveExpression': 1.0}, unread)
-    assert unread == {'primitive alpha'}
+    assert unread == set() and e['plus_alpha'] == [[0.0, 0.25], [1.0, 1.0]] and 'tint_alpha' not in e
     # With no custom data the particle's alpha is the alpha itself: what would stand in its place is not read.
     e, unread = {'alpha': [[0.0, 0.5]]}, set()
     bd_particles.words(e, {'_AlphaPrimitiveChannel': 2.0}, unread)
     assert unread == {'primitive alpha'}
+
+
+def test_every_word_of_the_primitive_alpha_is_read_as_the_shader_names_it():
+    """`_AlphaPrimitiveChannel` Alpha, R, One, OneMinusAlpha, OneMinusR and `_AlphaPrimitiveExpression` Mul, Plus, Minus, as the
+    shader's own property list names them."""
+    def said(channel, expression):
+        e, unread = {'own_colours': True, 'tint': [[0.0, 0.8, 1.0, 1.0]], 'tint_alpha': [[0.0, 0.25]]}, set()
+        bd_particles.words(e, {'_AlphaPrimitiveChannel': float(channel), '_AlphaPrimitiveExpression': float(expression)}, unread)
+        assert unread == set(), (channel, expression)
+        return e.get('tint_alpha'), e.get('plus_alpha'), e.get('solid')
+    assert said(3, 0) == ([[0.0, 0.75]], None, None)
+    assert said(4, 0) == ([[0.0, 0.2]], None, None)
+    assert said(0, 2) == (None, [[0.0, -0.25]], None)
+    assert said(1, 1) == (None, [[0.0, 0.8]], None)
+    assert said(2, 1) == (None, None, True)
+    assert said(2, 2) == (None, [[0.0, -1.0]], None)
+    assert said(4, 1) == (None, [[0.0, 0.2]], None)
+    # The colour's ALPHA word still sees the particle's own alpha, whatever the alpha word made of it.
+    e = {'own_colours': True, 'tint': [[0.0, 0.8, 1.0, 1.0]], 'tint_alpha': [[0.0, 0.25]]}
+    floats = {'_AlphaPrimitiveChannel': 2.0, '_ColorPrimitiveChannel': 3.0}
+    bd_particles.words(e, floats, set())
+    bd_particles.primitive(e, floats, set())
+    assert e['tint'] == [[0.0, 0.25, 0.25, 0.25]] and 'particle_alpha' not in e
 
 
 def test_the_reading_of_a_primitive_alpha_can_be_switched_off():

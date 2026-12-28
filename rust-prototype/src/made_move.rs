@@ -482,6 +482,11 @@ pub struct Emitter {
     pub tint_low: Vec<[f32; 4]>,
     pub tint_alpha: Vec<[f32; 2]>,
     pub tint_alpha_low: Vec<[f32; 2]>,
+    /// Brilliant Diamond's primitive words Plus and Minus: added to (or, under zero, taken from) the finished colour and alpha.
+    pub plus_colour: Vec<[f32; 4]>,
+    pub plus_colour_low: Vec<[f32; 4]>,
+    pub plus_alpha: Vec<[f32; 2]>,
+    pub plus_alpha_low: Vec<[f32; 2]>,
     /// Brilliant Diamond's blend pairs beyond the five words: the alpha taken for 1 (lying over, a solid thing), and a picture
     /// whose colour already carries its alpha.
     pub solid: bool,
@@ -946,6 +951,8 @@ pub struct Sprite {
     pub view_fade: Option<[f32; 2]>,
     /// A bent part's strength now (`bend_share` of its life).
     pub bend: f32,
+    /// Added to the finished colour (r, g, b) and alpha.
+    pub plus: [f32; 4],
     /// Its places are the lens's own (x right, y up, z ahead of the camera), not the world's (`before_lens`).
     pub lens: bool,
     /// A card of Brilliant Diamond's screen: its places and sizes are a view 200 cm tall, the middle at 0, not metres of a space.
@@ -2430,6 +2437,13 @@ impl Made {
             let tinted_by: [f32; 3] = std::array::from_fn(|i| colour(&e.tint, &e.tint_low, i + 1));
             let own: [f32; 3] = std::array::from_fn(|i| colour(&e.colour, &e.colour_low, i + 1) * bright * tinted_by[i]);
             let mut rgba = [own[0] * over[0], own[1] * over[1], own[2] * over[2], if e.solid { 1. } else { alpha(&e.alpha, &e.alpha_low) * alpha(&e.tint_alpha, &e.tint_alpha_low) * gain() } * over[3]];
+            let mut plus = [0.; 4];
+            if !e.plus_colour.is_empty() {
+                plus[..3].copy_from_slice(&std::array::from_fn::<f32, 3, _>(|i| colour(&e.plus_colour, &e.plus_colour_low, i + 1)));
+            }
+            if !e.plus_alpha.is_empty() {
+                plus[3] = alpha(&e.plus_alpha, &e.plus_alpha_low) * over[3];
+            }
             // A wearing picture: the particle's own alpha says how much is worn; every fade multiplies what is left.
             // (an iced mesh wears nothing: the pair carries its second colour's own alpha beside a 0)
             let iced = e.ice.len() == 4;
@@ -2491,6 +2505,7 @@ impl Made {
             Some([way, left]) if !iced => Some([way, left * faded]),
             other => {
                 rgba[3] *= faded;
+                plus[3] *= faded;
                 other
             }
         };
@@ -2552,7 +2567,7 @@ impl Made {
                 false => placed(&e.places, if e.places_by_life { t } else { age }, r(30), wraps),
             }
         });
-        let sprite = Sprite { apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| laid_from(&e.slide, &e.slide_at, age), |(lie, _)| [lie[0], lie[1]])) };
+        let sprite = Sprite { plus, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| laid_from(&e.slide, &e.slide_at, age), |(lie, _)| [lie[0], lie[1]])) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
@@ -5137,6 +5152,14 @@ mod tests {
         // One that does not die with its particle goes on until its tail has reached the particle's end.
         let stays = r#","trail":{"life":0.5,"width":2,"world":true}"#;
         assert_eq!((of(stays, 24.).len(), of(stays, 30.).len(), of(trail, 24.).len()), (1, 0, 0));
+    }
+
+    #[test]
+    fn a_primitive_word_of_plus_or_minus_is_handed_on_beside_the_colour_it_leaves_alone() {
+        let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"colour":[[0,0.5,0.5,0.5]],"alpha":[[0,0.25]]{more}}}"#)).sprites(0., anchor)[0].clone();
+        let added = of(r#","plus_colour":[[0,-1,-0.5,0]],"plus_alpha":[[0,0.5]]"#);
+        assert_eq!((added.plus, added.rgba), ([-1., -0.5, 0., 0.5], [0.5, 0.5, 0.5, 0.25]));
+        assert_eq!(of("").plus, [0.; 4]);
     }
 
     #[test]

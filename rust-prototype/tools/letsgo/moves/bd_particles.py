@@ -286,10 +286,15 @@ def sphere_slots(floats):
 
 def sphere_apart(floats):
     """The further picture the sphere map places, None else: it is read at another place than the first, so it is not joined
-    into it (`apart_of`)."""
+    into it (`apart_of`). Of two, the first; the other is `apart_second`."""
     from . import lg_particles
-    slots = sphere_slots(floats)
-    return slots[0] if len(slots) == 1 and slots[0] in (1, 2) and 'sphere' in lg_particles.ON else None
+    slots = [s for s in sphere_slots(floats) if s in (1, 2)]
+    return slots[0] if slots and 'sphere' in lg_particles.ON else None
+
+
+def apart_second(floats):
+    """The third picture, where the sphere map places it and the second both."""
+    return 2 if sphere_apart(floats) == 1 and 2 in sphere_slots(floats) and combiner_of(floats) != 'ice01' else None
 
 
 def apart_slot(floats):
@@ -300,13 +305,13 @@ def apart_slot(floats):
 def sphere(e, floats, unread):
     """A picture on the sphere map (`sphere`, the slot): the player places it by how the surface mirrors the eye's ray (the formula
     of Let's Go's bubbles, whose twins say the same word; taken as Brilliant Diamond's: a reading). A card is a flat mesh and is
-    read by its own face (a reading). Two slots are held."""
+    read by its own face (a reading). Each picture switched on is read so, on its own."""
     from . import lg_particles
     slots = sphere_slots(floats)
-    if len(slots) != 1 or 'sphere' not in lg_particles.ON:
+    if not slots or any(s > 2 for s in slots) or 'sphere' not in lg_particles.ON:
         return
     e['sphere'] = slots
-    unread.discard('keyword spheremapenabled_tex%d_on' % slots[0])
+    unread.difference_update('keyword spheremapenabled_tex%d_on' % s for s in slots)
 
 
 def ice(e, floats, unread):
@@ -524,57 +529,100 @@ SHAPES = {0: 'sphere', 2: 'hemisphere', 4: 'cone', 8: 'cone', 5: 'block', 15: 'b
 
 
 def primitive(e, floats, unread):
-    """The particle's own colour in the shader's sum (`_ColorPrimitiveChannel`, `_ColorPrimitiveExpression`; reading it as the
-    colour handed in with each point is ours, until a frame of the game agrees). RGB times the finished colour is what is drawn
-    already. ONE: white stands in its place, its alpha kept. PLUS: it is added to the finished colour. Read only where the two colours come from the custom data: without
-    it the particle's colour is the colour itself. `own_colours`, set by `colours` and taken away here, says so."""
-    own = e.pop('own_colours', False)
-    one, plus = floats.get('_ColorPrimitiveChannel', 0) == 1, floats.get('_ColorPrimitiveExpression', 0) == 1
-    if not one and not plus and floats.get('_ColorPrimitiveChannel', 0) == 0 and floats.get('_ColorPrimitiveExpression', 0) == 0:
+    """The particle's own colour in the shader's sum, by the words the shader's property list names: `_ColorPrimitiveChannel`
+    Rgb, One, OneMinusRgb, Alpha, OneMinusAlpha and `_ColorPrimitiveExpression` Mul, Plus, Minus (that the particle's colour is the
+    one handed in with each point is ours, until a frame of the game agrees). Mul: it stands where the tint stood. Plus, Minus: it
+    is added to, or taken from, the finished colour (`plus_colour`), the tint no longer multiplied. Read only where the two colours
+    come from the custom data: without it the particle's colour is the colour itself. `own_colours`, set by `colours` and taken
+    away here, says so."""
+    own, held = e.pop('own_colours', False), e.pop('particle_alpha', None)
+    channel, expression = floats.get('_ColorPrimitiveChannel', 0), floats.get('_ColorPrimitiveExpression', 0)
+    if not channel and not expression:
         return
-    white = all(v == 1.0 for low in ('tint', 'tint_low') for k in e.get(low, ()) for v in k[1:])     # a tint of white is none
-    added = plus and not one and own and white and (
-        e.get('combine') in ('mix', 'colour') or e.get('combine') == 'picture' and e.get('bright', 1.0) >= 1.0)
-    if one and not plus and own:
-        e.pop('tint', None)
-        e.pop('tint_low', None)
-    elif floats.get('_ColorPrimitiveChannel', 0) == 3 and not plus and own:     # ALPHA: the particle's alpha stands for its colour
-        for low in ('', '_low'):
-            if 'tint_alpha' + low in e:
-                e['tint' + low] = [[k[0], k[1], k[1], k[1]] for k in e['tint_alpha' + low]]
-    elif added:                         # the particle's colour is white: one more on each colour, before the colour's gain
+    if channel not in (0, 1, 2, 3, 4) or expression not in (0, 1, 2) or not own:
+        unread.add('primitive colour')
+        return
+    alphas = held if held is not None else (e.get('tint_alpha'), e.get('tint_alpha_low'))
+    tint, low = e.pop('tint', None), e.pop('tint_low', None)
+    white = [[0.0, 1.0, 1.0, 1.0]]
+
+    def said(colour, alpha):
+        if channel == 0:
+            return colour or white
+        if channel == 1:
+            return white
+        if channel == 2:
+            return [[k[0]] + [_n(1.0 - v) for v in k[1:]] for k in colour or white]
+        rows = alpha or [[0.0, 1.0]]
+        return [[t] + [v if channel == 3 else _n(1.0 - v)] * 3 for t, v in rows]
+
+    both = [said(tint, alphas[0])]
+    if low and channel in (0, 2) or alphas[1] and channel in (3, 4):
+        both.append(said(low or tint, alphas[1] or alphas[0]))
+    flat = lambda value: all(v == value for keys in both for k in keys for v in k[1:])
+    if not expression:
+        if not flat(1.0):
+            e['tint'] = both[0]
+            if len(both) > 1:
+                e['tint_low'] = both[1]
+    elif expression == 1 and flat(1.0) and (e.get('combine') in ('mix', 'colour')
+                                            or e.get('combine') == 'picture' and e.get('bright', 1.0) >= 1.0):
+        # one more on each colour, before the colour's gain
         for key in ('colour', 'colour_low', 'colour_2', 'colour_2_low'):
             if key in e:
                 e[key] = [[k[0]] + [_n(v + 1.0) for v in k[1:]] for k in e[key]]
         if e['combine'] == 'picture':   # white or more everywhere: the picture's colour shows nowhere
             e['combine'] = 'colour'
-    else:
-        unread.add('primitive colour')
+    elif not flat(0.0):
+        sign = 1.0 if expression == 1 else -1.0
+        for key, keys in zip(('plus_colour', 'plus_colour_low'), both):
+            e[key] = [[k[0]] + [_n(sign * v) for v in k[1:]] for k in keys]
 
 
 def primitive_alpha(e, floats, unread):
-    """The particle's own alpha in the shader's sum (`_AlphaPrimitiveChannel` 0 its alpha, 1 its colour's red, 2 one;
-    `_AlphaPrimitiveExpression` 0 times, 1 plus; our reading of the keywords' names, as `primitive`'s is). Read where the two
-    colours come from the custom data, so that the particle's own alpha is the tint's."""
-    channel, plus = floats.get('_AlphaPrimitiveChannel', 0), floats.get('_AlphaPrimitiveExpression', 0)
-    if not channel and not plus:
+    """The particle's own alpha in the shader's sum, by the words the shader's property list names: `_AlphaPrimitiveChannel`
+    Alpha, R, One, OneMinusAlpha, OneMinusR and `_AlphaPrimitiveExpression` Mul, Plus, Minus. Mul: it stands where the tint's alpha
+    stood. Plus, Minus: it is added to, or taken from, the finished alpha (`plus_alpha`). Read where the two colours come from the
+    custom data, so that the particle's own alpha is the tint's."""
+    channel, expression = floats.get('_AlphaPrimitiveChannel', 0), floats.get('_AlphaPrimitiveExpression', 0)
+    if not channel and not expression:
         return
     from . import lg_particles
-    known = 'primitive_alpha' in lg_particles.ON and channel in (0, 1, 2) and plus in (0, 1)
+    known = 'primitive_alpha' in lg_particles.ON and channel in (0, 1, 2, 3, 4) and expression in (0, 1, 2)
     if not known or not e.get('own_colours'):
         unread.add('primitive alpha')
-    elif not plus:                      # the particle's alpha is left out: one, or its colour's red
-        tint, low = e.get('tint'), e.get('tint_low')
-        for key in ('tint_alpha', 'tint_alpha_low'):
-            e.pop(key, None)
-        if channel == 1 and tint:
-            e['tint_alpha'] = [[k[0], k[1]] for k in tint]
-            if low:
-                e['tint_alpha_low'] = [[k[0], k[1]] for k in low]
-    elif not channel and 'tint_alpha' not in e and 'tint_alpha_low' not in e:
+        return
+    tint, low = e.get('tint'), e.get('tint_low')
+    alphas = e.pop('tint_alpha', None), e.pop('tint_alpha_low', None)
+    if floats.get('_ColorPrimitiveChannel', 0) in (3, 4):
+        e['particle_alpha'] = alphas        # the colour's word reads it as it was
+
+    def said(colour, alpha):
+        if channel == 2:
+            return [[0.0, 1.0]]
+        if channel in (1, 4):
+            rows = [[k[0], k[1]] for k in colour or [[0.0, 1.0]]]
+        else:
+            rows = alpha or [[0.0, 1.0]]
+        return [[t, _n(1.0 - v)] for t, v in rows] if channel >= 3 else rows
+
+    both = [said(tint, alphas[0])]
+    if low and channel in (1, 4) or alphas[1] and channel in (0, 3):
+        both.append(said(low or tint, alphas[1] or alphas[0]))
+    flat = lambda value: all(k[1] == value for keys in both for k in keys)
+    if not expression:
+        names, sign = ('tint_alpha', 'tint_alpha_low'), 1.0
+        if flat(1.0):
+            return
+    elif expression == 1 and flat(1.0):
         e['solid'] = True               # one more on the finished alpha: never under one
+        return
+    elif flat(0.0):
+        return
     else:
-        unread.add('primitive alpha')
+        names, sign = ('plus_alpha', 'plus_alpha_low'), 1.0 if expression == 1 else -1.0
+    for key, keys in zip(names, both):
+        e[key] = [[k[0], _n(sign * k[1])] for k in keys]
 
 
 def words(e, floats, unread):
@@ -934,11 +982,12 @@ def picture_of(image, floats, k=0):
 def multiplied(floats, apart=None):
     """The further pictures the material's mode counts (`_MultiTextureMode`: Tex1 0 and 1, one picture; Tex2 2 to 5, two; Tex3 6 to
     13, three). One bound past the count is left over from the effect tool and is not drawn. None where a combiner keyword is in
-    force: its pictures are not layers. Without `apart`, which is read at a place of its own."""
+    force: its pictures are not layers. Without `apart` (one or several), which is read at a place of its own."""
     if combiner_of(floats):
         return []
     mode = int(floats.get('_MultiTextureMode', 0))
-    return ['_Texture%d' % k for k in range(1, 1 if mode < 2 else 2 if mode < 6 else 3) if k != apart]
+    return ['_Texture%d' % k for k in range(1, 1 if mode < 2 else 2 if mode < 6 else 3)
+            if k not in (apart if isinstance(apart, tuple) else (apart,))]
 
 
 def combined(image, layers):
@@ -1320,6 +1369,7 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
     names = {o.path_id: o for o in bundles.of_type('GameObject')}
     tables = {}      # a lit material's two light tables, by its game object
     aparts = {}      # a picture held apart from the first (the sphere map's), by its game object
+    furthers = {}    # and a second one so held
     worn = {}                                           # a game object's first material: its numbers and its picture's name
     flow_only = set()                                   # game objects left out: nothing of ours can colour them
     from . import lg_particles                          # (it imports this module)
@@ -1383,13 +1433,18 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             if moved:
                 image = placed(image, scale, offset, wrap)
                 suffix += '-st%g,%g,%g,%g,%d%d' % (*scale, *offset, *wrap)
-            apart = apart_slot(floats)
+            apart, further = apart_slot(floats), apart_second(floats)
             held_apart = apart and apart_of(bundles, material, tree, floats, apart)
             if held_apart:
                 name, sheet, *joins = held_apart
                 images.setdefault(name, sheet)
                 aparts[t['m_GameObject']['m_PathID']] = [name, *joins]
-            more, layers = layers_of(bundles, material, tree, floats, apart)
+            held_further = held_apart and further and apart_of(bundles, material, tree, floats, further)
+            if held_further:
+                name, sheet, *joins = held_further
+                images.setdefault(name, sheet)
+                furthers[t['m_GameObject']['m_PathID']] = [name, *joins]
+            more, layers = layers_of(bundles, material, tree, floats, (apart, further))
             if layers:
                 image = combined(image, layers)
             picture = held.m_Name + suffix + more
@@ -1444,6 +1499,8 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
                 made['texture'] = picture
                 if t['m_GameObject']['m_PathID'] in aparts:
                     made['apart'] = aparts[t['m_GameObject']['m_PathID']]
+                if t['m_GameObject']['m_PathID'] in furthers:
+                    made['further'] = furthers[t['m_GameObject']['m_PathID']]
                 if linear:
                     made['linear'] = True
         if picture and t['m_GameObject']['m_PathID'] in pushes:

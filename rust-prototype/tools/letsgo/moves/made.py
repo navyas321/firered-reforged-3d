@@ -1340,9 +1340,11 @@ STOOD_IN = frozenset(('damage',))
 # sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
 DRAWN = frozenset(('slide', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
                    'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'through',
-                   'stretched', 'flat', 'upright', 'own', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'places', 'light', 'shine', 'points', 'bend', 'bend_over', 'bend_reach', 'bend_masked', 'shift', 'sphere', 'ice', 'order', 'picture_power', 'alpha_ref', 'fade_out'))
+                   'stretched', 'flat', 'upright', 'own', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'places', 'light', 'shine', 'points', 'bend', 'bend_over', 'bend_reach', 'bend_masked', 'shift', 'sphere', 'ice', 'order', 'picture_power', 'alpha_ref', 'fade_out',
+                   'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low'))
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
-        'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied', 'alpha_gain', 'alpha_cut', 'alpha_erode')
+        'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied', 'alpha_gain', 'alpha_cut', 'alpha_erode',
+        'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low')
 # Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).
 PLAYS_CHILDREN = True
 # Whether Let's Go's trail parts (`trail_part`, moves/lg_particles.py TRAILS) are read for certain. Their emitters' own names say
@@ -1705,7 +1707,7 @@ def bd_pictures(files, images, out_dir):
                         e['shine'] = shine_picture({'file': rel}, strength, out_dir)
                     tables, lit = (tables[0], None), [lit[0], 0.0]
                 e['light'] = bd_light(tables, lit, out_dir)
-            apart = e.pop('apart', None)
+            apart, further = e.pop('apart', None), e.pop('further', None)
             under, third, wraps = (e.pop(k, None) for k in ('map', 'third', 'wraps'))
             cells = {k: e.pop(k) for k in ('quarter', 'reversed', 'play', 'first', 'frames_at', 'first_random', 'fps') if k in e}
             if name:
@@ -1730,6 +1732,12 @@ def bd_pictures(files, images, out_dir):
                     e['picture']['second'] = bd_second('made/pictures/bd-%s.png' % other, colour, alpha)
                     if linear_too:
                         e['picture']['second']['linear'] = True
+                if further:
+                    other, colour, alpha, linear_too = further
+                    images[other].save(os.path.join(out_dir, 'made/pictures/bd-%s.png' % other))
+                    e['picture']['third'] = bd_second('made/pictures/bd-%s.png' % other, colour, alpha)
+                    if linear_too:
+                        e['picture']['third']['linear'] = True
 
 
 def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, gated=False, grids=None):

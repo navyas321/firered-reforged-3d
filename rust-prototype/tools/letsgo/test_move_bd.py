@@ -366,7 +366,7 @@ def test_a_second_table_that_is_a_picture_of_its_own_holds_the_emitter():
     assert [bd_particles.picture_second(t) for t in ((ramp, ramp), (ramp, None), (None, None), (ramp, own))] == [False, False, False, True]
 
 
-def test_a_meshs_first_picture_on_the_sphere_map_is_said_and_a_card_is_held(monkeypatch):
+def test_every_picture_switched_on_for_the_sphere_map_is_said(monkeypatch):
     """`_SPHEREMAPENABLED_TEX0_ON` on a mesh: the player places the first picture by the surface. A card, or a sphere map on another
     slot, is not read; the switch takes it back."""
     from moves import bd_particles, lg_particles
@@ -378,10 +378,10 @@ def test_a_meshs_first_picture_on_the_sphere_map_is_said_and_a_card_is_held(monk
     card, unread = {}, {said}
     bd_particles.sphere(card, floats, unread)
     assert card['sphere'] == [0] and unread == set()       # a card is a flat mesh: read by its own face (a reading)
-    for held, words in (({'draw': 'mesh'}, {'_keywords': ['_SPHEREMAPENABLED_TEX0_ON', '_SPHEREMAPENABLED_TEX1_ON']}),):
-        unread = {said}
-        bd_particles.sphere(held, words, unread)
-        assert 'sphere' not in held and unread == {said}
+    words = {'_keywords': ['_SPHEREMAPENABLED_TEX0_ON', '_SPHEREMAPENABLED_TEX1_ON', '_SPHEREMAPENABLED_TEX2_ON']}
+    three, unread = {'draw': 'mesh'}, {'keyword spheremapenabled_tex%d_on' % k for k in (0, 1, 2)}
+    bd_particles.sphere(three, words, unread)
+    assert three['sphere'] == [0, 1, 2] and unread == set()       # each picture switched on is read so, on its own
     monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'sphere'})
     e, unread = {'draw': 'mesh'}, {said}
     bd_particles.sphere(e, floats, unread)
@@ -408,6 +408,16 @@ def test_the_ice_combiners_second_picture_is_held_apart_on_a_card_as_on_a_mesh()
     assert bd_particles.apart_slot({'_keywords': ['_COMBINER_ICE01']}) == 1
     assert bd_particles.apart_slot({'_keywords': ['_SPHEREMAPENABLED_TEX1_ON']}) == 1
     assert bd_particles.apart_slot({'_keywords': ['_SPHEREMAPENABLED_TEX0_ON']}) is None
+
+
+def test_two_pictures_on_the_sphere_map_are_both_held_apart():
+    from moves import bd_particles
+    floats = {'_keywords': ['_SPHEREMAPENABLED_TEX1_ON', '_SPHEREMAPENABLED_TEX2_ON'], '_MultiTextureMode': 6.0}
+    assert (bd_particles.apart_slot(floats), bd_particles.apart_second(floats)) == (1, 2)
+    assert bd_particles.multiplied(floats, (1, 2)) == []
+    one = {'_keywords': ['_SPHEREMAPENABLED_TEX2_ON'], '_MultiTextureMode': 6.0}
+    assert (bd_particles.apart_slot(one), bd_particles.apart_second(one)) == (2, None)
+    assert bd_particles.apart_second({'_keywords': ['_COMBINER_ICE01']}) is None
 
 
 def test_an_object_switched_off_in_its_file_or_under_one_that_is_holds_no_emitter_that_plays():
