@@ -3280,6 +3280,15 @@ mod follower_dusk_tests {
 
 #[cfg(test)]
 mod tests {
+    /// BUG-5e1a7bdf: Seafoam's floor under grass and the cliff top it lies on wear the same two pictures; the top placed its blend picture by
+    /// the world, the floor by its first coordinates, and a straight step in tone ran along the floor's edge.
+    #[test]
+    fn a_level_cliff_top_that_lays_the_lawn_is_shaded_as_the_ground_beside_it() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("return kind == KIND_CLIFF && mixed > 0.5 && mixed < 1.5 && normalize(normal).y > 0.99;"));
+        assert!(shader.contains("if (lg.kind == 1u || lawn_top(lg.kind, lg.white.w, in.world_normal)) {\n            at = ground_blend_at(in.uv);"));
+    }
+
     #[test]
     fn a_healing_balls_colour_is_its_rimmed_picture_mixed_by_its_glow_over_one() {
         let got = super::ball_glow([0.2; 3], 1.0, [0.5, 0.4, 0.4], [0.2, 1.0, 2.0], 0.4, 1.1, [0.6, 0.5, 0.5], 1.0);
@@ -6486,7 +6495,7 @@ mod lawn_tests {
         assert!(shader.contains("const GROUND_BLEND_REPEAT: f32 = 0.3;"));
         assert!(shader_of_the_lawn().contains("ground_blend_at(in.uv)") && !shader_of_the_lawn().contains("world_position"));
         let old = shader.split("var second: vec3<f32>;").next().unwrap().rsplit("lg.white.w > 0.5").next().unwrap().to_owned();
-        assert!(old.contains("if (lg.kind == 1u) {\n            at = ground_blend_at(in.uv);"), "{old}");
+        assert!(old.contains("if (lg.kind == 1u || lawn_top(lg.kind, lg.white.w, in.world_normal)) {\n            at = ground_blend_at(in.uv);"), "{old}");
     }
 
     #[test]
