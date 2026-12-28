@@ -338,7 +338,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 mod alpha_test_tests {
     #[test]
     fn a_texel_at_or_under_the_emitters_alpha_figure_is_not_drawn() {
-        assert!(super::WGSL.contains("if (p.join.w > 0.0 && alpha <= p.join.w) {\n        discard;"));
+        assert!(super::WGSL.contains("if (p.kill.x > 0.0 && alpha <= p.kill.x) {\n        discard;"));
     }
 }
 
