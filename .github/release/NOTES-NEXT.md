@@ -43,3 +43,4 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - The gate on the S.S. ANNE's empty dock now closes the whole gangway.
 - In Vermilion City the person in the house who could not be reached can be walked up to, and the TV in the Cerulean City house answers again.
 - On Six Island no tree of a wood stands half sunk at a step.
+- In Lost Cave the ways out to the sides are holes in the wall's face, and the way south has its light on the floor.
