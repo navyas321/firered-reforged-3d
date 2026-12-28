@@ -134,3 +134,13 @@ def test_no_mesh_program_turns_v_but_by_its_chance_flag():
                 depth += word.startswith('IF ') - word.startswith('ENDIF')
                 assert '-vertex.attrib[1].y' not in word or depth >= 2, (path, line)
     assert seen > 500, seen
+
+
+@needs_files
+def test_a_move_s_card_in_its_emitter_s_plane_leans_as_the_emitter_is_turned():
+    """PSYBEAM's white lines (BUG-5e1a7bfd) are cards in their emitter's plane (0x8aa 3) of an emitter turned a quarter about x, so they
+    lie along the beam; a move's card kept no plane and stood upright."""
+    with open(os.path.join(PARTICLE, 'ew060', 'ew060_at_beam.ptcl'), 'rb') as f:
+        cards = {e['name']: e for e in lg_particles.read(f.read())}
+    assert cards['lines']['plane'] == [1.5708, 0.0, 0.0], cards['lines'].get('plane')
+    assert 'plane' not in cards['glow']
