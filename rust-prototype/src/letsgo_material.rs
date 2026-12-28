@@ -5095,9 +5095,9 @@ mod plain_tree_tests {
     #[test]
     fn a_face_auto_shadow_has_taken_is_not_shaded_a_second_time() {
         let (auto, shadow) = ([0.2345, 0.3613, 0.3916], [0.1754, 0.2702, 0.2929]);
-        assert_eq!(super::one_shade(auto, 1., shadow, 0.), auto, "shaded by both: once");
+        assert!(super::one_shade(auto, 1., shadow, 0.).iter().zip(auto).all(|(a, b)| (a - b).abs() < 1e-6), "shaded by both: once");
         assert_eq!(super::one_shade(auto, 0., shadow, 0.), shadow, "in a cast shadow only: the light's shade as before");
-        assert_eq!(super::one_shade(auto, 1., shadow, 1.), auto);
+        assert!(super::one_shade(auto, 1., shadow, 1.).iter().zip(auto).all(|(a, b)| (a - b).abs() < 1e-6));
         assert_eq!(super::one_shade(auto, 0., shadow, 1.), [1.; 3]);
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let body = shader.split("fn object_shading(").nth(1).unwrap().split("\n}\n").next().unwrap();
@@ -5362,7 +5362,7 @@ mod picture_turn_tests {
         let block = shader.split("var edge = rim;").nth(1).expect("the rim block").split("out.color = vec4<f32>((lit + edge)").next().unwrap();
         assert!(block.contains("if (lg.kind == 0u && lg.rim.w > 1.5 && !plant) {") && block.contains("edge = rim * object_lit(char_light(pbr_input));"), "the rim times the lit share: {block}");
         // (the surface's line as it reads since the shadow colour is used once, with no name of its own)
-        assert!(shader.contains("let base = col * mix(lg.shadow.rgb, vec3<f32>(1.0), object_lit(l));"), "the same share the surface is shaded by");
+        assert!(shader.contains("let base = col * mix(lg.shadow.rgb, vec3<f32>(1.0), max(object_lit(l), taken));"), "the surface is shaded by the light's share, more only where AutoShadow already shaded it");
     }
 
     #[test]
