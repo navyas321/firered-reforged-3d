@@ -110,3 +110,16 @@ def test_a_tile_that_draws_the_flat_top_is_a_top_however_few_its_cells_are():
     place = dict(rock_place(['...', 'XXX', 'XXX'], {(0, 1): 0xba, (1, 1): 0xba, (1, 2): 0x73}), stone_metatiles=[0x73, 0xba])
     assert wall_kinds.tops([place]) == {('primary/general', 0xba)}
     assert wall_kinds.top_rows(place, ['...', '###', '###'], wall_kinds.tops([place]))[1] == 'TT '
+
+
+def test_trees_fence_posts_and_a_stall_s_crate_no_list_named_are_named():
+    """FireRed's own tiles on shut cells of made towns and routes that stood as bare lawn: tree crowns (Safari Zone, Green Path, Bond Bridge,
+    Birth Island), fence posts (Four Island, Three Isle Port) and a market stall's crate (Two Island)."""
+    named = {'t': {'secondary/fuchsia_city': (0x325, 0x31d), 'secondary/sevii_islands_67': (0x300, 0x301, 0x302, 0x303, 0x30b, 0x35c, 0x361),
+                   'secondary/sevii_islands_123': (0x330, 0x331, 0x332, 0x333, 0x33b)},
+             'f': {'secondary/sevii_islands_45': (0x2bf,), 'secondary/sevii_islands_123': (0x324, 0x32c)},
+             'm': {'secondary/sevii_islands_123': (0x2a1,)}}
+    for letter, sets in named.items():
+        for tileset, mids in sets.items():
+            for mid in mids:
+                assert wall_kinds.LOOKED_AT.get((tileset, mid)) == letter, (letter, tileset, hex(mid))
