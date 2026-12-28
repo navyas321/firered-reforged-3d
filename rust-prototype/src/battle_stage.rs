@@ -5948,11 +5948,6 @@ mod tests {
             assert!(!scene_is_up(true, true, waiting.directing(), waiting.player.over_field), "frame {frame} of the trainer's words");
         }
     }
-}
-
-/// Why a battle that was to have the 3D stage is drawn on the flat panel instead, for the log.
-pub(super) fn no_stage_reason(battle_3d: bool, files: usize) -> Option<&'static str> {
-    (battle_3d && files == 0).then_some("no arena files under assets/letsgo/battle (Setup makes them): the battle is drawn on the flat panel")
 
     #[test]
     fn the_arena_goes_while_a_move_shows_ground_of_its_own_and_comes_back() {
@@ -5969,6 +5964,11 @@ pub(super) fn no_stage_reason(battle_3d: bool, files: usize) -> Option<&'static 
         app.update();
         assert_eq!([arena, scenery, other].map(|e| seen(&app, e)), [true, true, true]);
     }
+}
+
+/// Why a battle that was to have the 3D stage is drawn on the flat panel instead, for the log.
+pub(super) fn no_stage_reason(battle_3d: bool, files: usize) -> Option<&'static str> {
+    (battle_3d && files == 0).then_some("no arena files under assets/letsgo/battle (Setup makes them): the battle is drawn on the flat panel")
 }
 
 #[cfg(test)]
