@@ -18,6 +18,10 @@ def _values(command):
     return {v['Name']: v['Values'] for v in command['Macro']['Values']}
 
 
+# A colour correction's figures that leave the colours as they are.
+CORRECTION_AS_IT_IS = (('brightness', 1.0), ('colorBias', 0.0), ('colorScale', 1.0), ('contrast', 1.0), ('saturation', 1.0), ('sepiaTone', 0.0),
+                       ('temperature', 6500.0))
+
 def _number(sort, parts):
     if sort == 'i':
         return int(float(parts[0]))
@@ -71,6 +75,10 @@ def convert(commands, number):
             continue
         # (a model that goes with a point of another, not its place, is not read)
         if name.startswith('DprModelFollowModel') and values.get('nodeIndex', ['0'])[0] != '0':
+            unread.append((name, at))
+            continue
+        # (of a colour correction only the turning over is played: one that changes another colour figure is not read)
+        if name == 'EffColorCorrectionSet' and any(k in values and [float(v) for v in values[k]] != [n] * len(values[k]) for k, n in CORRECTION_AS_IT_IS):
             unread.append((name, at))
             continue
         kind = form.BY_COMMAND.get(same)

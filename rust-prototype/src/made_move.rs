@@ -65,6 +65,8 @@ pub struct Step {
     pub twist: f32,
     pub rot: [f32; 3],
     pub visible: u32,
+    /// How far `screen_correct` turns the screen's colours over (0 to 1).
+    pub inversion: f32,
     /// A trainer's number (`trainer_seen`).
     pub trainer: u32,
     pub colour: [f32; 3],
@@ -1462,6 +1464,14 @@ impl Made {
             }
         }
         (share > 0.).then_some((share, set.0, set.1))
+    }
+    /// How far the screen's colours are turned over at `frame` (`screen_correct`, while `screen_correct_on`).
+    pub fn inversion(&self, frame: f32) -> f32 {
+        let last = |what: &str| self.steps.iter().filter(|s| s.what == what && s.at <= frame).last();
+        if last("screen_correct_on").is_none_or(|s| s.visible == 0) {
+            return 0.;
+        }
+        last("screen_correct").map_or(0., |s| s.inversion.clamp(0., 1.))
     }
 
     /// The radial blur at `frame`: (the point it spreads from, across and down the picture; how strongly; over how many takes).
@@ -5473,5 +5483,23 @@ mod model_follows_model_tests {
         assert!((at(5.).pos[2] + 2.).abs() < 1e-4, "where the other stands: {:?}", at(5.).pos);
         let led = made.placed("model", 50, 30., &anchor).0;
         assert!((at(30.).pos[0] - led[0]).abs() < 1e-4 && led[0].abs() > 1., "and where it goes: {:?}", at(30.).pos);
+    }
+}
+
+#[cfg(test)]
+mod screen_correction_tests {
+    use super::*;
+
+    /// THROAT CHOP's screen is turned over from the frame its correction is shown to the frame it is hidden.
+    #[test]
+    fn the_screen_is_turned_over_only_while_the_correction_is_on() {
+        let made = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":100,"steps":[
+                {"at":28,"to":28,"do":"screen_correct_on","visible":1},
+                {"at":28,"to":28,"do":"screen_correct","inversion":1},
+                {"at":49,"to":49,"do":"screen_correct_on","visible":0}]},"files":{},"models":{}}"#,
+        )
+        .expect("the made-up move reads");
+        assert_eq!([0., 28., 48., 49.].map(|f| made.inversion(f)), [0., 1., 1., 0.]);
     }
 }

@@ -86,6 +86,7 @@ A reader passes over keys and kinds it does not know.
 | `particle_to_point` | handle, `point`, `waist`, `frames` | the particle at the subject's place plus `point` (in its own facing), its height a trainer's waist where `waist` is 1; it gets there over `frames` |
 | `particle_to_model`, `particle_follow_model` | handle, `model`, `on_pos`, `on_turn`, `on_scale`, `offset` | it goes to a model; it moves with a model (`model` -1: the model lets it go, and it stays where it then was) |
 | `model_to_model`, `model_follow_model` | handle, `model`, `on_pos`, `on_turn`, `on_scale`, `offset` | a model the same way: it goes to another model; it moves with another model, which need not be drawn |
+| `screen_correct`, `screen_correct_on` | `inversion`; `visible` | the screen's colours turned over by that share, while it is on |
 | `model_speed` | handle, `speed` | the model's own motion plays this many times as fast (a reading) |
 | `away` | who, visible | that Pokemon is unseen from this step on (0), also between a two-turn move's turns, or seen again (1). Let's Go's 0xb9, Brilliant Diamond's `SpecialTameVisible` |
 | `model_follow` | handle, `on`, `who`, `node`, `offset` | the model goes with that Pokemon's point, `offset` beside it, while `on` is 1; at 0 it is let go and stays (likely: named by its twin, `particle_follow`) |
