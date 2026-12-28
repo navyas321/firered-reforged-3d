@@ -174,6 +174,7 @@ def test_a_level_up_is_made_with_its_sound(built):
 @there
 def test_hp_coming_back_is_lets_gos_heal_with_its_dome_and_sparkles():
     """es010 holds the sound and the particle file (the dome and the sparkles); ee016 the sound alone."""
+    import import_letsgo_effects as imp
     assert imp.HEAL_SEQUENCES == ('es010',)
     moves = imp.read_sequence_timelines(os.path.dirname(os.path.dirname(os.path.dirname(WAZA))), imp.HEAL_SEQUENCES, [])
     told = str(moves['es010'])
