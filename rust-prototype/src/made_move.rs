@@ -3845,6 +3845,38 @@ mod tests {
     }
 
     #[test]
+    fn a_brilliant_diamond_scatter_spreads_each_axis_by_its_own_number() {
+        let over = born_over(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"point","scatter":[5,0,50]}"#);
+        assert!(over[0] > 0.05 && over[0] <= 0.10 && over[1] < 0.001 && over[2] > 0.5 && over[2] <= 1.0, "{over:?}"); // metres
+    }
+
+    #[test]
+    fn a_brilliant_diamond_scatter_turns_with_its_shape() {
+        let over = born_over(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"point","scatter":[0,0,50],"tilt":[-1.5708,0,0]}"#);
+        assert!(over[1] > 0.5 && over[2] < 0.01, "{over:?}"); // metres
+    }
+
+    #[test]
+    fn rapid_spins_upper_bands_are_born_at_one_point() {
+        let at: Vec<[f32; 3]> = lone(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"sphere","radius":[0.0001,0.0001,0.0001],"scatter":[5,5,5],"path":[[0,0,22.7,0]]}"#)
+            .sprites(0., anchor)
+            .iter()
+            .map(|s| s.pos)
+            .collect();
+        let under = anchor(0, 0).pos;
+        for p in &at {
+            let off = [p[0] - under[0], p[1] - under[1] - 0.227, p[2] - under[2]];
+            assert!(off.iter().map(|v| v * v).sum::<f32>().sqrt() < 0.09, "{off:?}");
+        }
+    }
+
+    #[test]
+    fn lets_gos_position_random_plays_as_it_did() {
+        let over = born_over(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"point","position_random":300}"#);
+        assert!(over.iter().all(|&v| v > 2. && v <= 3.), "{over:?}"); // metres
+    }
+
+    #[test]
     fn brilliant_diamonds_line_lies_along_x_as_before() {
         let over = born_over(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"line","radius":[180,0,0]}"#);
         assert!(over[0] > 3. && over[1] < 0.01 && over[2] < 0.01, "{over:?}"); // metres

@@ -139,7 +139,7 @@ def test_every_key_an_emitter_can_have_stands_on_the_page():
                                   'm_Bursts': [{'time': 0.0, 'countCurve': constant(1.0), 'cycleCount': 1, 'repeatInterval': 0.1}] * 2},
                   RotationModule={'enabled': True, 'curve': constant(1.0)}, looping=True,
                   SizeModule={'enabled': True, 'curve': {'scalar': 1.0, 'maxCurve': {'m_Curve': [{'time': 0.0, 'value': 1.0}]}}},
-                  ShapeModule={'enabled': True, 'radius': {'value': 1.0}, 'm_Scale': {'x': 1, 'y': 1, 'z': 1}})
+                  ShapeModule={'enabled': True, 'radius': {'value': 1.0}, 'm_Scale': {'x': 1, 'y': 1, 'z': 1}, 'randomPositionAmount': 1.0})
     full['InitialModule'].update(gravityModifier=constant(1.0), startRotation=constant(1.0))
     full['ForceModule'] = {'enabled': True, 'x': constant(1.0), 'y': constant(1.0), 'z': constant(1.0)}
     full['ShapeModule'].update(type=10, arc={'value': 90.0})
@@ -207,6 +207,30 @@ def test_lets_gos_arc_stands_as_its_blocks_byte_says_about_the_angle_it_names():
     assert 'arc_from' not in of(3.1416, 1.5708)
     assert 'arc_from' not in of(6.2832, 0.0)
     assert 'arc_from' not in of(4.7124, 0.0, random=1)
+
+
+def scattered(amount, scale):
+    shape = {'enabled': True, 'type': 0, 'radius': {'value': 0.0001}, 'm_Scale': dict(zip('xyz', scale)), 'randomPositionAmount': amount}
+    return bd_particles.emitter('made', system(ShapeModule=shape))
+
+
+def test_brilliant_diamonds_random_position_is_scaled_by_its_shape():
+    # RAPID SPIN's `up_wind`: Unity multiplies the amount by the shape's Scale, so 5 under 0.01 is 5 units (5 cm), not 500.
+    e = scattered(5.0, (0.01, 0.01, 0.01))
+    assert e['scatter'] == [5.0, 5.0, 5.0] and 'position_random' not in e
+
+
+def test_a_flat_shapes_random_position_stays_in_its_plane():
+    assert scattered(10.0, (0.01, 0.0, 0.01))['scatter'] == [10.0, 0.0, 10.0]
+
+
+def test_a_random_position_under_a_scale_of_one_is_the_amount():
+    assert scattered(0.1, (1, 1, 1))['scatter'] == [10.0, 10.0, 10.0]
+
+
+def test_no_random_position_writes_no_scatter():
+    e = scattered(0.0, (0.01, 0.01, 0.01))
+    assert 'scatter' not in e and 'position_random' not in e
 
 
 def test_brilliant_diamonds_falling_shape_and_blend():
