@@ -4638,6 +4638,8 @@ def kind_dress(romfs, world, work, kind):
     elif 'rock' in entry or 'wall' in entry:      # D-1665: every made room has its full walls, in its wall's material where no cut is named
         own = {'from': entry['from'], **({'skin': entry['skin']} if 'skin' in entry else {})}      # each read is the donor's pictures anew: skinned too
         extra['room_wall'] = room_wear(romfs, world, work, entry.get('rock') or dict(own, material=entry['wall']))
+        if entry.get('wall_bands'):
+            extra['room_bands'] = entry['wall_bands']
         sill = pictured(model, settings, index, texdir, entry.get('wall'), entry.get('sill'))
         if sill:      # the top of a low wall in the wall's own material and a picture of its own
             donor = dict(textures=sill[0]['textures'], materials=sill[0]['materials'])
@@ -5087,7 +5089,8 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
     sky, cap = bool(zone.get('sky')), counter_patch(dress.get('room_cap'), small=True)
     stands = {(x, z) for x, z, _, _ in posts}
     drawn = made_rooms.walls(rows, height, pitch, repeat, set(stood) | stands, shown=stood_of(world, zone.get('zone')), counters=counters,
-                             patch=counter_patch(dress.get('room_counter')), cap_patch=cap, sky=sky, beside=zone.get('tileset') not in made_tiled.SETS)
+                             patch=counter_patch(dress.get('room_counter')), cap_patch=cap, sky=sky, beside=zone.get('tileset') not in made_tiled.SETS,
+                             bands=dress.get('room_bands') or ())
     north = dress.get('room_north')
     if north:      # the faces that look south off the outline's north edge: the brick run, or a pillar in FireRed's column
         first = min((z for z, row in enumerate(cells) if set(row) & set('.~')), default=0)

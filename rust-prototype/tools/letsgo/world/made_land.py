@@ -65,6 +65,7 @@ MASK_SOIL = 0.01      # the blend picture's row (from its top) where it is clear
 MASK_GRASS = 0.09      # past its leaf band: the grass whole
 RIM = 0.06      # its row at the leaf rim, Let's Go's own along a way (forest001: 398 corners at 0.06)
 MASK_ALONG = 0.24      # the picture's width a cell takes, as Let's Go lays it
+RIM_WIDE = 0.2      # cells: the leaf band inside a path's outline, a hand wide: the rows from the rim to clear soil at MASK_ALONG a cell
 
 
 def soil_rows(rows):
