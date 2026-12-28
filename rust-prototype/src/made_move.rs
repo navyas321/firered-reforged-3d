@@ -2389,8 +2389,9 @@ impl Made {
             };
             let second = (used && !e.colour_2.is_empty())
                 .then(|| std::array::from_fn(|i| colour(&e.colour_2, &e.colour_2_low, i + 1) * bright * tinted_by[i] * over[i]))
-                .filter(|c: &[f32; 3]| if combine == Combine::Add { c.iter().any(|a| *a > 0.02) } else { c.iter().zip(&rgba).any(|(a, b)| (a - b).abs() > 0.02) });
-            // Nothing to add, or nothing that differs, leaves the first colour times the picture, or the mix of one colour.
+                .filter(|c: &[f32; 3]| combine != Combine::Add || c.iter().any(|a| *a > 0.02));
+            // Nothing to add leaves the first colour times the picture. Two colours that are one stay a mix: that one colour,
+            // whatever the picture's own (times the picture, a bolt of THUNDERBOLT's was black where its picture is).
             let combine = if combine == Combine::Add && second.is_none() { Combine::Product } else { combine };
         let (all, set) = (self.particle_tint(frame), self.set_colour(s.handle, frame));
         let tint: [f32; 4] = std::array::from_fn(|i| all[i] * set[i]);
@@ -5274,5 +5275,14 @@ mod by_size_tests {
         let boxed = made("ew606_box01.gfbmdl").stage(20., anchor);
         assert!(!boxed.own_stage && boxed.tint == [0., 0., 0., 1.], "a move with no ground keeps the black: {boxed:?}");
         assert!(!made("ew089_floor.gfbmdl").stage(35., anchor).own_stage, "the arena is back");
+    }
+
+    /// THUNDERBOLT's black strand: an emitter that mixes two equal colours is that colour, not the colour times the picture.
+    #[test]
+    fn a_mix_of_one_colour_is_still_a_mix() {
+        let one = brilliant(r#"{"count":1,"life":20,"size":[1,1,1],"combine":"mix","mix":true,"colour":[[0,1,1,0]],"colour_2":[[0,1,1,0]]}"#).sprites(0., anchor)[0].clone();
+        assert_eq!((one.second, one.combine), (Some([1., 1., 0.]), Combine::Mix));
+        let none = brilliant(r#"{"count":1,"life":20,"size":[1,1,1],"combine":"add","colour":[[0,1,1,0]],"colour_2":[[0,0,0,0]]}"#).sprites(0., anchor)[0].clone();
+        assert_eq!((none.second, none.combine), (None, Combine::Product), "nothing to add");
     }
 }
