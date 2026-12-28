@@ -679,6 +679,16 @@ def test_a_statuss_spin_field_takes_its_particles_round_the_upright_axis():
     assert 'orbit' not in lg_particles.read(held)[0]
 
 
+def test_a_moves_emitter_not_marked_to_fire_once_fires_until_its_step_ends():
+    """TRI ATTACK's three balls fired one burst of eight frames and were gone for the rest of the ninety they are held."""
+    held = block(floats=[(0x800, 1.0)], ints=[(0x7fc, 2), (0x808, 7), (0x8b8, 8)])
+    once = block(floats=[(0x800, 1.0)], ints=[(0x7fc, 2), (0x808, 7), (0x8b8, 8)], bytes_=[(0x7f0, 1)])
+    e = lg_particles.read(vfxb(held, block()), goes_on=True)[0]
+    assert (e['loop'], e['every'], e['duration']) == (True, 8, 8)
+    assert 'loop' not in lg_particles.read(vfxb(once, block()), goes_on=True)[0]
+    assert 'loop' not in lg_particles.read(vfxb(held, block()))[0]
+
+
 def test_a_lets_go_trail_part_is_a_trail_as_long_as_it_says():
     plain = vfxb(block(ints=[(0x8b8, 40)]), block(ints=[(0x7f8, 100)]))
     assert 'trail' not in lg_particles.read(plain)[0]

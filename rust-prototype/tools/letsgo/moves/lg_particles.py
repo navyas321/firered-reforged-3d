@@ -627,11 +627,12 @@ def born_together(emitters, blocks):
                 first[key] = i
 
 
-def read(data, world=False, spins=False, first_speed=False, places=False):
+def read(data, world=False, spins=False, first_speed=False, places=False, goes_on=False):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
     world, whose emitters go on (`kept_going`). `spins`: a spin field (`FSPN`) is read (`spun`).
     `first_speed`: the share of its first speed a card may lose by chance (`speed_random`, at 0x98c in hundredths) is read: only
     BILL's scene asks, the number being unread elsewhere.
+    `goes_on`: a move's emitters not marked to fire once fire every `every` frames until their step ends or stops them.
     `places`: each picture's own place (`places_of`) and whether the first only shifts the second (`shifted`), for `made.apart`."""
     if data[:4] != b'VFXB':
         raise lg_particle.ParticleError('not VFXB')
@@ -696,6 +697,11 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
             if world:
                 stand(made, block)
                 kept_going(made, block)
+            elif goes_on and not block[ONCE] and made.get('count', 0) > 0 and 'born_of' not in made:
+                made['loop'] = True
+                made['duration'] = made['every']
+                if 'stand' in ON:
+                    turned(stand(made, block), block)
             elif 'stand' in ON:
                 turned(stand(made, block), block)
             if not world and 'sparkles' in ON:
