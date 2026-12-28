@@ -2180,9 +2180,9 @@ def test_every_move_is_watched_from_the_far_camera_of_each_pair():
              camera(300, 350, 112, [0, 0, 120], [0, 0, 0]), camera(300, 350, 113, [0, 0, 110], [0, 0, 0]),
              {'at': 30, 'to': 190, 'do': 'particle', 'handle': 0, 'file': 'a', 'variant': 110},
              {'at': 30, 'to': 190, 'do': 'particle', 'handle': 0, 'file': 'a', 'variant': 111}]
-    for number in (76, 11, 35):
+    for number in (76, 11, 35):      # SOLAR BEAM and two more of the fifty
         move = {'steps': list(steps)}
-        made.far_cameras(move, number)
+        made.far_cameras(move)
         kept = [(x['at'], x['to'], x['variant']) for x in move['steps'] if x['do'] == 'camera_to']
         assert kept == [(0, 0, 110), (92, 145, 111), (190, 190, 112), (190, 277, 112), (300, 300, 113), (300, 350, 113)], (number, kept)
         assert [x for x in move['steps'] if x['do'] == 'particle'] == steps[-2:]

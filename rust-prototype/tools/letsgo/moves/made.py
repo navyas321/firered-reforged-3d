@@ -2039,25 +2039,23 @@ def needed_bd_waves(game, romfs, commands=None):
     return sorted(want - {None})
 
 
-# Moves whose real game was looked up and stands at the far camera of each pair (SOLAR BEAM: lookup section 78, D-2062). Of the other
-# moves with such pairs the player takes the nearer camera (moves/FORM.md, `variant`) until their own frames are read.
-FAR_CAMERAS = frozenset((76,))
-
-
-def far_cameras(move, number):
-    """Of each pair of cameras of one frame and span numbered 110 and 111, or 112 and 113, keeps the one farther from the point it
-    looks at, for a move of FAR_CAMERAS."""
-    if number not in FAR_CAMERAS:
-        return
-    far = lambda s: math.dist(s.get('pos', (0, 0, 0)), s.get('look', (0, 0, 0)))
-    pair = lambda s: (s['do'], s['at'], s.get('to'), s.get('handle'), s['variant'] // 2)
-    held = {}
-    for s in move['steps']:
-        if s['do'] in ('camera_to', 'camera_spot') and s.get('variant') in (110, 111, 112, 113):
-            if pair(s) not in held or far(s) > far(held[pair(s)]):
-                held[pair(s)] = s
-    move['steps'] = [s for s in move['steps'] if not (s['do'] in ('camera_to', 'camera_spot') and s.get('variant') in (110, 111, 112, 113))
-                     or s is held[pair(s)]]
+def far_cameras(move):
+    """The file holds a near and a far camera in pairs numbered 110 and 111, 112 and 113, and the game's code picks. In every use of
+    Let's Go found the camera stood at a middle distance or farther, whatever the foe's size (lookup sections 78 and 81, D-2063: a
+    reading). Of each pair of one frame the number whose camera stands farthest from the point it looks at is kept, with all its
+    records; the player then finds no pair."""
+    pair = lambda s: (s['do'], s['at'], s.get('handle'), s['variant'] // 2)
+    cameras = [s for s in move['steps'] if s['do'] in ('camera_to', 'camera_spot') and s.get('variant') in (110, 111, 112, 113)]
+    far = {}
+    for s in cameras:
+        d = math.dist(s.get('pos', (0, 0, 0)), s.get('look', (0, 0, 0)))
+        key = pair(s), s['variant']
+        far[key] = max(d, far.get(key, 0.0))
+    kept = {}
+    for (of, variant), d in sorted(far.items(), key=lambda item: item[0][1]):
+        if of not in kept or d > far[of, kept[of]]:
+            kept[of] = variant
+    move['steps'] = [s for s in move['steps'] if not any(s is c for c in cameras) or kept[pair(s)] == s['variant']]
 
 
 def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
@@ -2069,7 +2067,7 @@ def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
         move = lg.read(script, int(stem[2:]) if stem else number)
         if not stem:
             hops(move, number)
-            far_cameras(move, number)
+            far_cameras(move)
         event = stem if stem in events.EVENTS else None
         if event:
             move, marks = events.shape(event, move, script)
