@@ -111,6 +111,17 @@ def under(place, zone, sets):
     return dict(zone, sky=sky, **light_keys(kind, sets))
 
 
+def ring_of(zone, place, attributes):
+    """FireRed's border block as the made zone carries it past its edge (world/skirt.py past), or None: an open-air town, route or wood, and
+    a cave under the open sky (a crag's summit) whose border is land, not sky."""
+    import open_sky
+    import wall_kinds
+    from world import skirt
+    if zone['kind'] in skirt.OUTDOOR or zone['kind'] == 'cave' and zone.get('sky') and not open_sky.border(place):
+        return wall_kinds.border(place, attributes)
+    return None
+
+
 def added(world, data, say):
     """The places FireRed has and Let's Go lacks (layers/added/make.py `write`), a room Let's Go has a twin of as a copy of that room."""
     import alias
@@ -164,7 +175,7 @@ def added(world, data, say):
                 zone['south_walls'] = rows
             elif any('T' in row for row in zone['tops']):
                 print('world: %s: FireRed draws no south wall of its own here: its tops stand as they are' % name)
-        if name not in rooms and zone['kind'] in skirt.OUTDOOR and (block := wall_kinds.border(maps[name], game['metatile_attributes'])):
+        if name not in rooms and (block := ring_of(zone, maps[name], game['metatile_attributes'])):
             zone['border'] = block      # what FireRed draws past its edge (world/skirt.py past)
         if name not in rooms:      # its ground's kind, its heights and a cave's walls, by FireRed's own cells (world/added_cells.py)
             zone = added_cells.applied(maps[name], zone)
