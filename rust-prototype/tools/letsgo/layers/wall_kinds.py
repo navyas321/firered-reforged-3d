@@ -233,6 +233,7 @@ def of(place, cells):
             kind = next((k for k, key in LISTS if mid in (place.get(key) or ())), None) \
                 or (BEHAVES.get(behaviors[y * width + x]) if behaviors else None) or next((LOOKED_AT[t, mid] for t in tilesets if (t, mid) in LOOKED_AT), None)
             wet = any(0 <= y + b < len(cells) and 0 <= x + a < width and cells[y + b][x + a] == '~' for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)))
-            line += kind or ('w' if wet else '?')
+            # sand by its tile: FireRed's path on a blocked cell is the path's end, seen on past a way out (BUG-5e1a7bc4)
+            line += kind or ('w' if wet else 'g' if path(place, y * width + x) else '?')
         out.append(line)
     return out

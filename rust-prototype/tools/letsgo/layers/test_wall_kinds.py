@@ -110,3 +110,9 @@ def test_a_tile_that_draws_the_flat_top_is_a_top_however_few_its_cells_are():
     place = dict(rock_place(['...', 'XXX', 'XXX'], {(0, 1): 0xba, (1, 1): 0xba, (1, 2): 0x73}), stone_metatiles=[0x73, 0xba])
     assert wall_kinds.tops([place]) == {('primary/general', 0xba)}
     assert wall_kinds.top_rows(place, ['...', '###', '###'], wall_kinds.tops([place]))[1] == 'TT '
+
+
+def test_a_blocked_cell_drawn_with_a_path_s_tile_is_sand_whatever_tile_it_is():
+    """Kindle Road's way past the flight: metatile 0d9, sand no list and no look had named, was '?' and laid as lawn (BUG-5e1a7bc4)."""
+    place = dict(cells=[0x0D9 | 1 << 10, 0x001 | 1 << 10, 0x0D9], tilesets=['primary/general'], behaviors=[0, 0, 0])
+    assert wall_kinds.of(place, ['##.']) == ['g? ']

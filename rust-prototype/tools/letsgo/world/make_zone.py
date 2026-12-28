@@ -2330,7 +2330,7 @@ def stair_beyond(zone, x, z):
 def kept_open(zone, blind):
     """`blind` (the shut cells nobody sees, to be walled) without a way out between trees and without a stair lying past a way out: nothing
     stands there (BUG-5e1a7bc4, BUG-5e1a7bc7)."""
-    open_ = way_cleared(zone) | made_ground.shut_flights(zone)
+    open_ = way_cleared(zone) | made_ground.shut_flights(zone) | made_ground.shut_sand(zone)
     return [c for c in blind if tuple(c) not in open_]
 
 
@@ -2956,20 +2956,21 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     cells, out = zone.get('cells', []), []
     # a way out takes no plant, neither the kind's own length nor its block: its cell and the one past it stay open lawn or path
     open_ways = {(x, z) for x, z in way_cells(zone) if zone.get('walls') and 0 <= z < len(zone['walls']) and 0 <= x < len(zone['walls'][z]) and zone['walls'][z][x] in PLANTS}
-    cleared = way_cleared(zone)
+    cleared = way_cleared(zone) | made_ground.shut_sand(zone)
     taken = set(taken) | open_ways | cleared | made_ground.pier_heads(zone) | made_ground.shut_flights(zone) | {(x, z) for x, z, _ in zone.get('hall_deck', ())}      # (a harbour hall's deck is pier: no wall piece)
     open_ = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '# ~'}
     wet = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~'}
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
-    for x, z in sorted(open_, key=lambda c: (c[1], c[0])):
-        kind = zone.get('floor_kinds', {}).get(zone['floor'][z][x]) if 'floor' in zone else None
+    sand = made_ground.shut_sand(zone)      # path as far as the side strips go; nothing else of the dress is laid on it (BUG-5e1a7bc4)
+    for x, z in sorted(open_ | sand, key=lambda c: (c[1], c[0])):
+        kind = 'path' if (x, z) in sand else zone.get('floor_kinds', {}).get(zone['floor'][z][x]) if 'floor' in zone else None
         model = dress['floor'].get(kind) or next(iter(dress['floor'].values()))
         if kind == 'path' and dress.get('path_sides'):      # its strips on the sides that meet grass: a neighbour in the zone that is no path and no water
             sides = sum(1 << i for i, (dx, dz) in enumerate(made_land.PATH_SIDES)
                         if 0 <= z + dz < len(cells) and 0 <= x + dx < len(cells[z + dz]) and cells[z + dz][x + dx] != '~'
-                        and zone['floor_kinds'].get(zone['floor'][z + dz][x + dx]) != 'path')
+                        and (x + dx, z + dz) not in sand and zone['floor_kinds'].get(zone['floor'][z + dz][x + dx]) != 'path')
             model = dress['path_sides'].get(sides, model)
-        if ground or model in dress.get('path_sides', {}).values():
+        if ground and (x, z) not in sand or model in dress.get('path_sides', {}).values():
             out.append(dict(model=model, at=[x + 0.5, height(x, z) if ground else round(height(x, z) + 0.01, 4), z + 0.5], turn=0, scale=[1, 1, 1], dress=True))
     if dress.get('litter'):
         kept = set(busy) | {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', [])} | {tuple(t['cell']) for t in zone.get('spots', [])}
