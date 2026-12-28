@@ -1,0 +1,7 @@
+{
+  "id": "effects-pull-and-ground",
+  "areas": ["moves"],
+  "changes": "a particle's pull turns with its emitter where Let's Go's file says so, and it lies on the file's ground",
+  "gains": "PAY DAY's coins fall and lie on the ground",
+  "at": "2.2.8"
+}

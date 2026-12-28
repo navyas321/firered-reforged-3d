@@ -1,0 +1,7 @@
+{
+  "id": "moves-mesh-along-flight",
+  "areas": ["moves"],
+  "changes": "Brilliant Diamond's meshes that its renderer turns to their flight stand along it",
+  "gains": "EARTH POWER's and STONE EDGE's rocks are turned as Brilliant Diamond turns them",
+  "at": "2.2.8"
+}
