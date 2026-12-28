@@ -53,9 +53,12 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - The parts of one move effect are painted in their own order, not by chance: SUPERPOWER's yellow burst lies over its shards.
 - Moves with streaking strips, SUPERPOWER among them, no longer hang extra marks in the air beside the strips, and the strips show their own two colours.
 - On Six Island no tree of a wood stands half sunk at a step.
+- The doorways of Tanoby's brick temples are dark, and the mound's rock no longer shows through their fronts.
 - In Lost Cave the ways out to the sides are holes in the wall's face, and the way south has its light on the floor.
 - In a Saffron City house the Pidgey no longer hides behind the sofa, and a house with a Pokémon of its own no longer has a second one of its kind beside it.
 - In the Resort Gorgeous house the two tall pieces are now yellow, and the joints along the foot of its wall stay inside the skirting.
+- Trainer Tower's posts have FireRed's dark ring with a small orange mark at the front.
+- A waterfall's white bands are wavy and soft at every row, not straight strips.
 - Trees stand whole: a fir's lower boughs reach its neighbour's, and a wood's edge has ferns and grass at its feet.
 - In Dotted Hole the wall behind a hole in the floor no longer stands open in a wedge.
 - At the head of a flight of steps on the Sevii Islands and in the Safari Zone there is no longer a dark square between two thin boards.
@@ -68,5 +71,6 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - The rings, sparks and balls of many moves, EXPLOSION, FIRE SPIN and DOUBLE-EDGE among them, now appear at the sizes the game's own files give them.
 - The rings of a stat going up climb from the body's middle to over the head, and no ring lies on the ground.
 - After your Pokémon faints, "Use next POKéMON?" is now written once.
+- Mt. Ember's shut cave way has no dark gap and no pale piece round it.
 - While your Pokémon faints, the foe stays where it stands.
 - Setup no longer loses a move's effect when two moves share a picture.
