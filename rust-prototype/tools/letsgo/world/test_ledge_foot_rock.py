@@ -53,3 +53,14 @@ def test_a_fall_s_cell_beside_a_rim_shows_nothing_of_it(monkeypatch):
     zone = dict(zone='z', kind='route', cells=['###', '##.', '.##'], walls=['rrr', 'rr ', ' rr'], floor=['ggg', 'ggg', 'fgg'],
                 floor_kinds={'g': 'grass', 'f': 'waterfall'}, heights=[[31] * 3, [31] * 3, [94, 31, 31]])
     assert left(monkeypatch, zone, {(1, 1): (0.31, 'grass')}) == ['pieces/boulder.glb']
+
+
+def test_a_cell_under_a_gate_s_footprint_shows_no_mass_so_it_takes_a_rock(monkeypatch):
+    """The ground is laid as floor under a building, so the mass rock_field stands there is never drawn: the shut cells beside a cave
+    gate's feet lay bare (sevault_canyon (6, 17), (8, 17))."""
+    zone = dict(zone='z', kind='route', cells=['###', '.#.', '...'], walls=['rrr', ' r ', '   '], heights=[[31] * 3] * 3)
+    monkeypatch.setattr(made_ground, 'rock_field', lambda z: ({}, {(1, 1): (4.31, 'rock')}))
+    rows = [dict(cell=[1, 1], what='wall')]
+    assert make_zone.made_blocked(rows, zone, Pieces(), lambda line: None)[0] == [], 'a mass the ground draws with a step is seen'
+    made, _ = make_zone.made_blocked(rows, zone, Pieces(), lambda line: None, under={(1, 1)})
+    assert [p['model'] for p in made] == ['pieces/boulder.glb']

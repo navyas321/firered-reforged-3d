@@ -14,4 +14,4 @@ def test_nothing_of_the_rock_stands_in_the_mouth_of_a_cave_gate():
     tops, faces = made_ground.rock_field(beach())
     stand = {**faces, **{c: (h, 'rock') for c, h in tops.items()}}
     assert [stand[3, z][0] for z in (3, 2)] == [0.31, 0.31], 'the arch is open down to the floor, where the dark stands'
-    assert stand[3, 1][0] > 2 and stand[2, 3][0] > 2 and stand[4, 3][0] > 2, 'the rock behind and beside stays as tall as the gate'
+    assert stand[3, 1][0] > 2 and stand[2, 2][0] > 2 and stand[4, 2][0] > 2, 'the rock behind and beside stays as tall as the gate'

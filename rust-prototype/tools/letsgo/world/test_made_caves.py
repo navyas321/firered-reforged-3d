@@ -56,7 +56,8 @@ def faults(zone, tris, pieces):
     high = zone.get("heights") or [[0] * len(row) for row in cells]
     inside = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z])
     walked = lambda x, z: inside(x, z) and cells[z][x] != "#"
-    shut = lambda x, z: inside(x, z) and cells[z][x] == "#"
+    edge = made_ground.summit_edge(zone)      # past a summit's last floor the flank falls on purpose: no wall to rise there
+    shut = lambda x, z: inside(x, z) and cells[z][x] == "#" and (edge is None or z <= edge)
     out = {"under": [], "torn": [], "corner": [], "rim": [], "boulder": []}
     top, at = {}, {}
     for name, points, third in tris:
@@ -74,7 +75,7 @@ def faults(zone, tris, pieces):
     wet = {tuple(c) for c in [*zone.get("pools", ()), *zone.get("fall_shut", ())]}
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
-            if c == "#":
+            if c in "# ":      # a blank cell holds nothing (FORM.md)
                 continue
             floor = high[z][x] / 100
             for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
@@ -134,6 +135,16 @@ def test_a_torn_wall_is_found():
     low = ("edge_wall", [(0.0, 0.0, 0.0), (0.0, 1.0, 0.0), (1.0, 1.0, 0.0)], [(-0.05, 0.0)] * 3)
     got = faults(zone, [line, point, low], [{"at": [0.5, 1.9, 0.5]}])
     assert len(got["torn"]) == 1 and len(got["rim"]) == 1 and got["boulder"] == [(0, 0)] and got["corner"] == [(1, 1)]
+
+
+def test_a_summit_s_falling_flank_and_the_void_are_no_torn_wall():
+    """Navel Rock's summit: the mountain's flank falls south of the last floor on purpose (made_ground.summit_edge) and a blank cell
+    holds nothing, so neither is rock lying under a floor or a corner the rock must rise at."""
+    zone = {"zone": "s", "kind": "cave", "sky": True, "cells": [".. #", "####"], "heights": [[0] * 4] * 2}
+    down = [("wall", [(x, -1.0, 1.0), (x + 1.0, -1.0, 1.0), (x + 1.0, -1.0, 2.0)], [(0, 0)] * 3) for x in range(4)]
+    got = faults(zone, down, [])
+    assert got["under"] == [] and got["corner"] == []
+    assert faults(dict(zone, sky=False), down, [])["under"], "a cave of rock keeps its wall up"
 
 
 def test_water_and_a_drop_are_no_torn_corner():
