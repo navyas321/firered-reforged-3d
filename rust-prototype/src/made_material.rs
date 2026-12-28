@@ -1485,6 +1485,19 @@ mod tests {
         assert_eq!(water_share(Vec3::new(99., 9., 99.), None), 1.);
         assert!(WGSL.contains("if (p.water_y.z > 0.5)") && WGSL.contains("fn water_share(at: vec3<f32>) -> f32"));
     }
+
+    /// BUG-5e1a7bcc: a pale strip with ruler-straight edges lay across the pool beside the fall's foot: the box took the fall's sides north
+    /// of the foot line and the pool's south of it at once, and the mist's card was cut flat by the water.
+    #[test]
+    fn a_card_has_no_straight_edge_beside_the_foot_or_at_the_water() {
+        let west = Some([[6., 8., 5., 8.], [4., 5., 7., 0.], [0., 1., 1., 0.]]);
+        let at = |x: f32, y: f32, z: f32| water_share(Vec3::new(x, y, z), west);
+        let steps: Vec<f32> = (0..=200).map(|i| at(5.5, 0.4, 4.5 + i as f32 * 0.01)).collect();
+        assert!(steps.windows(2).all(|w| (w[1] - w[0]).abs() < 0.08), "a jump beside the foot: {steps:?}");
+        assert!(at(5.5, 0.4, 6.) > 0.5 && at(5.5, 0.4, 4.9) == 0.);
+        assert!(at(6.5, 0.005, 6.) < 0.05, "thins to nothing at the water");
+        assert_eq!(at(6.5, 0.2, 6.), 1.);
+    }
 }
 
 /// The head of a shader made from a material's own program (`made_move::Program`): what it reads, under the names the maker's
