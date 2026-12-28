@@ -12,6 +12,7 @@ from moves import bd_particles, lg_particles, lg_program
 def block(floats=(), ints=(), bytes_=()):
     b = bytearray(lg_particles.BLOCK)
     b[0x898] = 1                                # blending on, as most of the game's emitters have it
+    b[0x8b0] = b[0x8b1] = b[0x8b2] = 1          # every axis turns, as the made-up turns of these tests say
     for at, v in floats:
         struct.pack_into('<f', b, at, v)
     for at, v in ints:
@@ -920,7 +921,7 @@ def test_a_picture_of_sixteen_bits_a_channel_is_read():
 
 
 def test_the_cut_alpha_expression_is_said_for_the_player():
-    """`_AlphaExpression` 2, ComboAMinusOneMinusA0MulTwo: the particle's alpha less twice what the picture's alpha lacks of 1 (the names
+    """`_AlphaExpression` 2, ComboAMinusOneMinusA0MulTwo: twice what the picture's alpha and the particle's together have over 1 (the names
     read as the shader's other expressions do: Mul before Minus)."""
     e = bd_particles.emitter('made', system(), {'_AlphaExpression': 2.0})
     assert e['alpha_cut'] is True and 'unread' not in e and 'alpha_gain' not in e
@@ -1928,6 +1929,7 @@ def test_a_standing_cards_turn_at_birth_by_chance_is_kept():
     block = bytearray(0xac0)
     block[0x8aa] = 3
     struct.pack_into('<3f', block, 0x710, 0.0, 6.2832, 0.0)
+    block[0x8b1] = 1            # that axis turns
     e = lg_particles.own_turn({'draw': 'own'}, bytes(block))
     assert e['turn3'][1] == [3.1416, 2.0], e     # (a full turn, lying either way)
     assert 'turn3' not in lg_particles.own_turn({'draw': 'upright'}, bytes(block))
@@ -2280,7 +2282,59 @@ def test_the_stat_falls_cones_stand_up():
         found = {e['name']: e for e in lg_particles.read(f.read(), spins=True, places=True, goes_on=True)}
     for name in ('down', 'down_add', 'glow'):
         assert found[name]['rotation'] == 3.1416, name
-        assert found[name]['turn3'] == [[0.4766, 2.0], [3.1416, 2.0], [3.1416, 0.0]], name
+        # (their x and y are switched off, 0x8b0 and 0x8b1: the chance the block still holds for them is not taken, D-2127)
+        assert found[name]['turn3'] == [[0.0, 0.0], [0.0, 0.0], [3.1416, 0.0]], name
+
+
+# BUG-5e1a7c2f (FIRE SPIN's ring of fire): what an emitter's own program does stands over what its bytes say
+_CUT = 'ADD.F32 R0.z, R1.x, fragment.attrib[0].w;\nMAD.F32.SAT R1.w, R0.z, {2, 0, 0, 0}.x, -{2, 0, 0, 0}.x;\n'
+_PLAIN = 'MUL.F32 R1.x, fragment.attrib[0].w, R0.w;\nMAD.F32 R1.y, -R2.x, {2, 3, 0, 0}.x, {2, 3, 0, 0};\n'
+_TWO = 'LDC.U64 D1.x, buf14[0];\nLDC.U64 D0.x, buf14[8];\n'
+
+
+def _as_program(fragment):
+    from moves import lg_particles, lg_program
+    block = bytearray(lg_program.PROGRAM + 4)
+    made = {'alpha_cut': True}
+    lg_particles.as_program(made, bytes(block), [('', fragment)])
+    return made
+
+
+def test_an_alpha_is_cut_only_where_the_program_cuts_it():
+    assert _as_program(_CUT + _TWO)['alpha_cut'] is True
+    assert 'alpha_cut' not in _as_program(_PLAIN + _TWO)
+
+
+def test_a_third_picture_is_worn_only_where_the_program_reads_one():
+    assert _as_program(_CUT + _TWO)['no_third'] is True
+    assert 'no_third' not in _as_program(_CUT + _TWO + 'LDC.U64 D0.x, buf14[16];\n')
+
+
+# BUG-5e1a7c33 (PAY DAY's coins hang in the air): the pull turns with the emitter, and the ground the file says holds them
+def test_a_pull_in_the_emitters_own_axes_turns_with_it_and_one_in_the_worlds_does_not():
+    from moves import lg_particles
+    block = bytearray(0x900)
+    struct.pack_into('<3f', block, lg_particles.TURN, -math.pi / 2, 0.0, 0.0)
+    of = lambda fall: lg_particles.turned({'direction': [0.0, 0.0, 1.0], 'fall': list(fall)}, bytes(block))
+    coins = of((0.0, 0.0, -0.15))
+    assert coins['direction'] == [0.0, 1.0, 0.0] and coins['fall'] == [0.0, -0.15, 0.0]      # up, and down again
+    block[lg_particles.WORLD_PULL] = 1
+    assert of((0.0, -0.01, 0.0))['fall'] == [0.0, -0.01, 0.0]                                  # said in the world's: as it stands
+
+
+def test_a_mesh_unity_turns_to_its_flight_stands_along_it():
+    # BUG-5e1a7c35: EARTH POWER's rocks stood all one way in a ring; in Brilliant Diamond they lean in over the foe
+    from moves import bd_particles
+    said = lambda mode, alignment: (lambda e: (bd_particles.renderer_said(e, {'m_RenderMode': mode, 'm_RenderAlignment': alignment}), e.get('stands'))[1])({'unread': set()})
+    assert said(4, 4) == 'way' and said(4, 0) == 'view' and said(4, 2) is None
+
+
+def test_a_ground_stop_is_read_whole():
+    from moves import lg_particles
+    said = lambda head, height, keep, hits, slide: lg_particles.collided({}, 'FCOL', bytes(head) + struct.pack('<ffif', height, keep, hits, slide))
+    assert said((0, 1, 0, 0), 0.0, 1.0, 1, 1.0) == {'ground': {'at': 0.0, 'keep': 1.0, 'hits': 1, 'slide': 1.0, 'kind': 0, 'world': True}}   # PAY DAY
+    assert said((1, 0, 0, 0), 21.0, 0.0, -1, 0.5) == {'ground': {'at': 21.0, 'keep': 0.0, 'hits': -1, 'slide': 0.5, 'kind': 1, 'world': False}}
+    assert lg_particles.collided({}, 'CSDP', bytes(20)) == {}
 
 
 def test_an_emitter_whose_blending_is_off_is_a_solid_thing_lying_over():
@@ -2323,3 +2377,53 @@ def test_point_alpha_in_the_signed_form_is_read():
     at = lambda radius: [a for r, a in zip(far, ring['alpha']) if abs(r - radius) < 2.0]
     assert max(at(47.8)) == 0 and max(at(94)) > 0.75 and max(at(162.1)) == 0      # (the points of a ring differ round it)
     assert 'alpha' not in under['Up_under_ring2_p']['mesh']
+
+
+def real_emitters(move, name):
+    waza = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'), 'bin', 'battle', 'waza', 'particle', move)
+    if not os.path.isdir(waza):
+        pytest.skip('no Let\'s Go files here')
+    with open(os.path.join(waza, name), 'rb') as f:
+        return {e['name']: e for e in lg_particles.read(f.read())}
+
+
+def test_an_axis_switched_off_takes_no_turn():
+    chance = [(0x710 + 4 * i, 6.2832) for i in range(3)]
+    b = block(floats=chance, bytes_=[(0x8aa, 3), (0x8b0, 0), (0x8b1, 1), (0x8b2, 0)])
+    e = lg_particles.emitter('made', b)
+    e['mesh'] = {'pos': []}
+    e = lg_particles.own_turn(e, b)
+    assert e['turn3'] == [[0.0, 0.0], [3.1416, 2.0], [0.0, 0.0]] and 'turn_random' not in e
+
+
+def test_a_spin_about_an_axis_switched_off_is_not_read():
+    b = block(floats=[(0x720, -0.0873)], bytes_=[(0x8b0, 0), (0x8b1, 0), (0x8b2, 1)])
+    assert 'spin_across' not in lg_particles.emitter('made', b)
+
+
+def test_a_fixed_turn_on_an_axis_switched_off_is_not_read():
+    b = block(floats=[(0x708, 3.1416)], bytes_=[(0x8b2, 0)])
+    assert 'rotation' not in lg_particles.card_turn(lg_particles.emitter('made', b), b)
+
+
+def test_digs_heap_turns_about_the_upright_alone():
+    rock = real_emitters('ew091', 'ew091_rock_ground.ptcl')['rock1']
+    assert rock['turn3'] == [[0.0, 0.0], [3.1416, 2.0], [0.0, 0.0]] and 'turn_random' not in rock
+
+
+def test_growls_rings_do_not_tumble():
+    ring = real_emitters('ew045', 'ew045_voice.ptcl')['ring_nor']
+    assert 'spin_across' not in ring and ring['turn3'][0] == ring['turn3'][1] == [0.0, 0.0]
+
+
+def test_pay_days_coins_still_tumble():
+    coin = real_emitters('ew006', 'ew006_koban.ptcl')['koban']
+    assert coin['spin_across'] == [[0.0873, 0.2792], [0.0873, 0.2792]] and coin['turn3'][1] == [3.1416, 2.0]
+
+
+def test_hardens_star_keeps_its_eighth_turn():
+    assert real_emitters('ew106', 'ew106_release.ptcl')['kirakira']['rotation'] == 0.7854
+
+
+def test_psybeams_glow_keeps_its_quarter_turns():
+    assert real_emitters('ew060', 'ew060_at_beam.ptcl')['glow']['turn3'] == [[1.5708, 0.0], [1.5708, 0.0], [0.0, 0.0]]

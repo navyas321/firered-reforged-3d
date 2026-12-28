@@ -37,6 +37,20 @@ def programs(section):
         return []
 
 
+# The cut alpha as a program works it: the picture's alpha and the particle's added, twice over, less two, held to 0 to 1.
+CUT = re.compile(r'MAD\.F32\.SAT \w+\.\w, \w+(\.\w)?, \{2, 0, 0, 0\}(\.x)?, -\{2, 0, 0, 0\}')
+# The handle of the third picture's slot.
+THIRD = 'buf14[16]'
+
+
+def cuts(fragment):
+    return bool(CUT.search(fragment))
+
+
+def reads_third(vertex, fragment):
+    return THIRD in vertex + fragment
+
+
 # The first picture read, and within a few lines it times itself.
 SQUARED = re.compile(r'TEX\S* (R\d)\.\w+, fragment\.attrib\[\d\], handle\(\S+\), 2D;\s*(?:(?!TEX)[^\n]*\n){0,3}?MUL\.F32 R\d\.\w+, \1, \1;')
 

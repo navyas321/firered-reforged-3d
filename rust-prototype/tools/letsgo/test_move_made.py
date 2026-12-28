@@ -1296,6 +1296,28 @@ def test_a_lets_go_sliding_mesh_says_how_its_second_pictures_alpha_joins(tmp_pat
     assert laid({'_ColorTexture1BlendType': 2}) == (None, 'subtract')
 
 
+def test_a_sliding_meshs_second_picture_is_sampled_by_its_own_channels(tmp_path):
+    """HYPER BEAM's star (ew063_hitbeam hit_ring): 0x904 says 2, the second picture's alpha is not read (its program takes .xyz of it);
+    worn as stored its alpha multiplied the first's at another place, and the star was a torn ring with gaps."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for name in ('p', 'q'):
+        Image.new('RGBA', (2, 1), (100, 100, 100, 40)).save(tmp_path / 'pictures' / (name + '.png'))
+    infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in 'pq'}
+    one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1}
+
+    def laid(channel):
+        said = {'_AlphaTexture1BlendType': 0, '_AlphaTexture1Channel': channel}
+        e = {'name': 'a', 'mesh': {}, 'said': said, 'picture': {**one('p'), 'frames': 1, 'second': one('q')}, 'pictures': {1: one('q')}}
+        made.lay({'f.ptcl': [e]}, {'f.ptcl': infos}, str(tmp_path))
+        return [Image.open(tmp_path / e['picture'][k]['file'] if k else tmp_path / e['picture']['file']).convert('RGBA').getpixel((0, 0))[3]
+                for k in (None,)] + [Image.open(tmp_path / e['picture']['second']['file']).convert('RGBA').getpixel((0, 0))[3]]
+
+    assert laid(2) == [40, 255]      # not read: whole
+    assert laid(1) == [40, 100]      # its alpha is its red
+    assert laid(0) == [40, 40]
+
+
 def test_a_join_that_would_leave_a_card_open_at_its_edge_is_held_within_its_first_picture(tmp_path):
     """TRI ATTACK, MEGAHORN and SUPERPOWER each hold a card ('tubu') whose cloud picture, added to the alpha of a round one, would
     draw it as a square. D-1713 dropped that whole join, which left a smooth ball: the joined alpha is held within twice the first
@@ -2611,6 +2633,13 @@ def test_a_dissolve_passes_the_gate_only_under_its_switch(monkeypatch):
     assert held({'_dissolve_keys': [(0.9, 1.84, 1.0, 0.0)]}) == []
     monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'dissolve'})
     assert held({}) != []
+
+
+def test_an_emitter_whose_program_reads_no_third_picture_wears_none():
+    e = {'no_third': True, 'picture': {'file': 'pictures/a.png', 'second': {'file': 'pictures/b.png'}, 'third': {'file': 'pictures/c.png'},
+                                      'wrap': [['repeat', 'repeat']] * 3}, 'pictures': {2: {'file': 'pictures/c.png'}}}
+    made.wear_read(e, e['pictures'])
+    assert 'third' not in e['picture'] and len(e['picture']['wrap']) == 2 and 2 not in e['pictures'] and 'no_third' not in e
 
 
 def test_a_squared_parts_worn_picture_is_squared_ahead_of_its_word(tmp_path):

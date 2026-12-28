@@ -1,6 +1,7 @@
 """A Brilliant Diamond effect model (a Unity prefab: transforms, meshes with one picture, at most one clip) made into a .glb the
 game loads as it loads Let's Go's effect models: in metres (a Unity unit is a metre), unlit, see-through by its picture."""
 import io
+import os
 import struct
 
 import bdsp_clips as bc
@@ -42,7 +43,48 @@ def own_look(tree):
         rim = [round(linear(colours['_RimColor'][c]) * floats.get('_RimScale', 0.0), 4) for c in 'rgb']
         if any(rim):
             look = {'rim': rim, 'power': round(floats.get('_RimPower', 1.0), 4)}
+    # A material with a shadow's share has a lit side and a shaded one (the shader's own text is not read; the real frames show
+    # HAMMER ARM's arm darker under): lit from above, the side away keeps one less the share.
+    share = floats.get('_BlendShadowScale', 0.0)
+    if share:
+        shade = round(1.0 - share, 4)
+        look = dict(look or {'rim': [0.0, 0.0, 0.0], 'power': 1.0},
+                    lit={'shade': [shade] * 3, 'shade_range': 1.0, 'glint': [0.0, 0.0, 0.0], 'glint_range': 1.0, 'glint_table': NO_GLINT})
+        # (the count of the flat steps from the lit side to the shaded one; a reading of `_Cascade`'s name)
+        steps = int(floats.get('_Cascade', 0.0))
+        if steps > 1:
+            look['lit']['shade_table'] = STEPS % steps
     return colour, look
+
+
+#: A lit look names a highlight's table; a part with no highlight wears this black one.
+NO_GLINT = 'made/pictures/bd-no-glint.png'
+#: A ramp of so many flat steps, read across by half the surface's facing to the light plus a half.
+STEPS = 'made/pictures/bd-steps-%d.png'
+
+
+def step_ramp(steps):
+    """The ramp's 256 greys: what faces away is the first step, the rest of the facing shared evenly."""
+    facing = [max(2 * (x + 0.5) / 256 - 1, 0.0) for x in range(256)]
+    return [round(255 * min(int(f * steps), steps - 1) / (steps - 1)) for f in facing]
+
+
+def lit_tables(out_dir, looks):
+    """Writes the tables `looks` ({part: look}) name that no game file holds."""
+    if any((look.get('lit') or {}).get('glint_table') == NO_GLINT for look in looks.values()):
+        from PIL import Image
+        path = os.path.join(out_dir, NO_GLINT)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        Image.new('RGBA', (2, 2), (0, 0, 0, 255)).save(path)
+    for name in sorted({(look.get('lit') or {}).get('shade_table', '') for look in looks.values()}):
+        steps = name.startswith(STEPS.split('%')[0]) and int(name[len(STEPS.split('%')[0]):-len('.png')])
+        if steps:
+            from PIL import Image
+            path = os.path.join(out_dir, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            ramp = Image.new('L', (256, 1))
+            ramp.putdata(step_ramp(steps))
+            ramp.convert('RGBA').save(path)
 
 
 def glb(nodes, meshes, tracks=None):

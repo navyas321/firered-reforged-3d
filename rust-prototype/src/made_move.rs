@@ -57,6 +57,9 @@ pub struct Step {
     /// Set as a particle is drawn: what its set's scale is times (its place's `by_size`; 0: nothing).
     #[serde(skip)]
     pub sized: f32,
+    /// Set as a particle is drawn: the height in the world of the ground its foe stands on (`Emitter::ground`).
+    #[serde(skip)]
+    pub floor_at: f32,
     pub fov: f32,
     pub handle: u32,
     pub file: String,
@@ -354,11 +357,27 @@ pub struct BornOf {
     pub inherit: Vec<String>,
 }
 
+/// Let's Go's stop on a plane (`FCOL`): `at` record units over the battle floor (`world`) or over the emitter's own point; `kind`
+/// 1 rests at the first hit, else `hits` of them (under nought: no end), each keeping `keep` of the upright way and `slide` of
+/// the level.
+#[derive(Clone, Copy, Debug, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct Ground {
+    pub at: f32,
+    pub keep: f32,
+    pub hits: i32,
+    pub slide: f32,
+    pub kind: u8,
+    pub world: bool,
+}
+
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
 pub struct Emitter {
     /// The height (record units, from its effect's root) of the level plane a particle ends on; none: it flies its whole life.
     pub floor: Option<f32>,
+    /// Let's Go's stop on a plane (`FCOL`): a particle that comes down there bounces or rests on it, to the end of its life.
+    pub ground: Option<Ground>,
     /// With `floor`, `[speed kept, life lost]`: a particle that comes down there hops once by that share of its speed, then lies,
     /// and each meeting with the floor takes that share of its life.
     pub bounce: Option<[f32; 2]>,
@@ -517,7 +536,7 @@ pub struct Emitter {
     /// Brilliant Diamond: the second colour's alpha multiplies the alpha too (`_AlphaExpression`).
     #[serde(default)]
     pub alpha_gain: bool,
-    /// Brilliant Diamond: the particle's alpha less twice what the picture's lacks of one, texel by texel (`_AlphaExpression`).
+    /// Twice what the picture's alpha and the particle's together have over one, texel by texel (`_AlphaExpression`).
     #[serde(default)]
     pub alpha_cut: bool,
     /// Brilliant Diamond: the alpha test of a part that shows nothing of what is behind: texels under it are not drawn.
@@ -2449,7 +2468,7 @@ impl Made {
         let mut out = Vec::new();
         for s in self.steps.iter().filter(|s| s.what == "particle" && s.at <= frame && s.from <= frame && (frame <= s.to.max(s.at) || self.outlives && !self.lets_go())) {
             let Some(emitters) = self.files.get(&s.file) else { continue };
-            let s = &Step { sized: self.sized_by("particle_place", s.handle, frame, &anchor), ..s.clone() };
+            let s = &Step { sized: self.sized_by("particle_place", s.handle, frame, &anchor), floor_at: anchor(1, 0).pos[1], ..s.clone() };
             let lens = self.before_lens(s, frame);
             let middle = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
             let origin = |f: f32| {
@@ -2641,9 +2660,80 @@ impl Made {
     /// Where a particle of `e` born at `born` (its own numbers `r`) is at frame `when`, in the world. `now`: the frame drawn.
     #[allow(clippy::too_many_arguments)]
     fn flight(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, origin: &dyn Fn(f32) -> ([f32; 3], f32), when: f32, now: f32) -> [f32; 3] {
+        match e.ground {
+            Some(g) => self.grounded(s, e, r, born, origin, when, now, g),
+            None => self.placed(s, e, r, born, origin, when, now),
+        }
+    }
+
+    /// `flight` with no ground to stop it.
+    #[allow(clippy::too_many_arguments)]
+    fn placed(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, origin: &dyn Fn(f32) -> ([f32; 3], f32), when: f32, now: f32) -> [f32; 3] {
         let from = if self.goes_with(s, e, now) { when } else { born };
         let (world, yaw) = origin(from);
         Anchor { pos: world, yaw }.place(tilted(self.flown(s, e, r, born, when, now), self.set_roll(s.handle, from)))
+    }
+
+    /// `flight` over Let's Go's plane (`Ground`): a hit is the first whole frame at or under it after being over it. At the hit
+    /// where its hits run out, or any hit of kind 1, the particle rests on the plane where it hit; before that it bounces, its
+    /// last frame's upright part turned over times `keep` and its level parts times `slide`, then on with its drag and pull.
+    #[allow(clippy::too_many_arguments)]
+    fn grounded(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, origin: &dyn Fn(f32) -> ([f32; 3], f32), when: f32, now: f32, g: Ground) -> [f32; 3] {
+        let follows = self.goes_with(s, e, now);
+        let plane = |w: f32| {
+            let from = if follows { w } else { born };
+            let base = if g.world { s.floor_at } else { origin(from).0[1] };
+            base + g.at * self.emitter_scale(s, from, now)[1] * UNIT
+        };
+        let age = (when - born).max(0.);
+        let (mut over, mut last) = (false, None);
+        for k in 0..=age.floor() as u32 {
+            let w = born + k as f32;
+            let (at, level) = (self.placed(s, e, r, born, origin, w, now), plane(w));
+            if over && at[1] <= level {
+                let was: [f32; 3] = last.unwrap_or(at);
+                let way: [f32; 3] = std::array::from_fn(|a| at[a] - was[a]);
+                return self.after_hit(s, e, born, origin, g, follows, [at[0], level, at[2]], way, age - k as f32, now);
+            }
+            over |= at[1] > level;
+            last = Some(at);
+        }
+        let mut at = self.placed(s, e, r, born, origin, when, now);
+        if over {
+            at[1] = at[1].max(plane(when));
+        }
+        at
+    }
+
+    /// Where a particle that hit the plane at `hit` going `way` (a frame) is `left` frames on.
+    #[allow(clippy::too_many_arguments)]
+    fn after_hit(&self, s: &Step, e: &Emitter, born: f32, origin: &dyn Fn(f32) -> ([f32; 3], f32), g: Ground, follows: bool, hit: [f32; 3], way: [f32; 3], left: f32, now: f32) -> [f32; 3] {
+        let spent = |hits: i32| g.kind == 1 || (g.hits >= 0 && hits >= g.hits);
+        if spent(1) {
+            return hit;
+        }
+        // The pull in the world, a frame: the emitter's fall turned as its set is.
+        let from = if follows { now } else { born };
+        let scale = self.emitter_scale(s, from, now);
+        let pull = Anchor { pos: [0.; 3], yaw: origin(from).1 }.place(tilted(std::array::from_fn(|a| scale[a] * e.fall[a]), self.set_roll(s.handle, from)));
+        let drag = if e.drag > 0. && e.drag < 1. { e.drag } else { 1. };
+        let bounced = |v: [f32; 3]| [v[0] * g.slide, -v[1] * g.keep, v[2] * g.slide];
+        let (mut at, mut v, mut hits) = (hit, bounced(way), 1);
+        for _ in 0..left.floor() as u32 {
+            at = std::array::from_fn(|a| at[a] + v[a]);
+            if at[1] <= hit[1] && v[1] <= 0. {
+                hits += 1;
+                at[1] = hit[1];
+                if spent(hits) {
+                    return at;
+                }
+                v = bounced(v);
+            } else {
+                v = std::array::from_fn(|a| v[a] * drag + pull[a]);
+            }
+        }
+        let frac = left - left.floor();
+        [at[0] + v[0] * frac, (at[1] + v[1] * frac).max(hit[1]), at[2] + v[2] * frac]
     }
 
     /// The turn about x and z (radians) a set's latest turn command gives it by `frame`; its turn about the upright is the way it
@@ -2970,8 +3060,13 @@ impl Made {
             let pos = place(age);
             // The way it flies, from a frame of its own path about its emitter: a beam flies 0.00002 m a frame only to say its way, less than the
             // sway of the node it goes with, and lost in a battle's own numbers (its stage stands 4000 m off).
-            let flight: Option<([f32; 3], f32)> = (e.draw == "stretched" || e.draw == "heading" || e.draw == "along").then(|| {
-                let (a, b) = (self.flown(s, e, &r, born, born + (age - 1.).max(0.), frame), self.flown(s, e, &r, born, born + age.max(1.), frame));
+            let flight: Option<([f32; 3], f32)> = (e.draw == "stretched" || e.draw == "heading" || e.draw == "along" || e.stands == "way").then(|| {
+                let step = |from: f32, to: f32| (self.flown(s, e, &r, born, born + from, frame), self.flown(s, e, &r, born, born + to, frame));
+                let (mut a, mut b) = step((age - 1.).max(0.), age.max(1.));
+                // (a mesh that has stopped stands on as it set out)
+                if e.stands == "way" && (0..3).all(|i| (b[i] - a[i]).abs() < 1e-3) {
+                    (a, b) = step(0., 1.);
+                }
                 let yaw = origin(if follows { frame } else { born }).1;
                 let roll = self.set_roll(s.handle, if follows { frame } else { born });
                 let way = Anchor { pos: [0.; 3], yaw }.place(tilted(std::array::from_fn(|i| b[i] - a[i]), roll));
@@ -6188,6 +6283,73 @@ mod tests {
 
     /// HAIL while it stands: its stones hop on the ground and lie there for a while (Brilliant Diamond's collision: an eighth of
     /// the speed kept, a tenth of the life lost each time). Flown on through the ground, almost none was in any picture.
+    /// BUG-5e1a7c35 (EARTH POWER's rocks stood apart, all one way): a mesh that stands along its flight is told the way it left the ring.
+    #[test]
+    fn a_mesh_that_stands_along_its_flight_is_told_its_way_also_once_it_has_stopped() {
+        let made = Made::parse(r#"{"format":1,"move":{"rate":30,"end":90,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+            {"count":4,"parts":4,"duration":1,"life":60,"speed":10,"drag":0.5,"shape":"circle","radius":[100,100,100],"size":[1,1,1],"draw":"mesh","stands":"way",
+             "mesh":{"pos":[[0,0,0],[1,0,0],[0,0,1]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}}]}}"#).expect("reads");
+        for frame in [3., 50.] {
+            let rocks = made.sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. });
+            assert_eq!(rocks.len(), 4);
+            for rock in rocks {
+                let (way, out) = (rock.along.expect("its way"), [rock.pos[0], rock.pos[2]]);
+                let far = (out[0] * out[0] + out[1] * out[1]).sqrt();
+                assert!((way[0] * out[0] + way[2] * out[1]) / far > 0.999, "straight out from the ring's middle at {frame}: {way:?} {out:?}");
+            }
+        }
+    }
+
+    /// BUG-5e1a7c33 (PAY DAY's coins hang in the air): a particle pulled down comes down, and its file's ground holds it.
+    #[test]
+    fn a_pulled_particle_comes_down_and_rests_on_its_ground() {
+        let made = |ground: &str| Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":90,"steps":[{{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}}]}},"files":{{"f":[
+            {{"count":1,"life":60,"push":5,"direction":[0,1,0],"fall":[0,-0.5,0]{ground},"size":[1,1,1]}}]}}}}"#)).expect("reads");
+        let y = |m: &Made, frame: f32| m.sprites(frame, |_, _| Anchor { pos: [0., 0.3, 0.], yaw: 0. })[0].pos[1];
+        let held = made(r#","ground":{"at":0,"keep":1,"hits":1,"slide":1,"world":true}"#);
+        assert!(y(&held, 10.) > 0.3, "up first: {}", y(&held, 10.));
+        assert_eq!([y(&held, 40.), y(&held, 55.)], [0., 0.], "then on the ground, and it lies there");
+        assert!(y(&made(""), 55.) < 0., "with no ground said it falls on through");
+        // PAY DAY's coins by their own rows (METAPOD: its middle 0.3 m up): no higher than the rows carry them, and all lie at the end
+        let coins = Made::parse(r#"{"format":1,"move":{"rate":60,"end":200,"steps":[{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+            {"count":30,"duration":2,"every":22,"life":100,"speed":7.5,"push":5,"direction":[0,1,0],"radius":[3.22,3.22,3.22],"shape":"ball","arc":4.1888,"arc_from":-2.0944,
+             "tilt":[-1.5708,0,0],"fall":[0,-0.15,0],"drag":0.95,"ground":{"at":0,"keep":1,"hits":1,"slide":1,"world":true},"size":[0.5,0.5,0.5]}]}}"#).expect("reads");
+        let heights = |frame: f32| -> Vec<f32> { coins.sprites(frame, |_, node| Anchor { pos: [0., if node == 0 { 0. } else { 0.3 }, 0.], yaw: 0. }).iter().map(|s| s.pos[1]).collect() };
+        let most = (1..100).flat_map(|f| heights(f as f32)).fold(0., f32::max);
+        assert!(most > 0.6 && most < 2.2, "they spray up and come down: {most}");
+        assert!(heights(95.).len() >= 30 && heights(95.).iter().all(|&y| y == 0.), "and lie on the ground: {:?}", heights(95.));
+        // (the design's pay_days_coins_lie_on_the_floor_to_the_end: at 80 of 100 every coin on the floor, none moved since 75)
+        let places = |frame: f32| -> Vec<[f32; 3]> { coins.sprites(frame, |_, node| Anchor { pos: [0., if node == 0 { 0. } else { 0.3 }, 0.], yaw: 0. }).iter().map(|s| s.pos).collect() };
+        assert!(places(80.).len() >= 30 && places(80.).iter().all(|p| p[1] == 0.) && places(75.) == places(80.), "they lie still: {:?}", places(80.));
+    }
+
+    /// A particle thrown up from 0.3 m over a floor at nought, over Let's Go's plane `ground`; its height at `frame`.
+    fn over_ground(ground: &str, frame: f32) -> f32 {
+        let m = Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":300,"steps":[{{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}}]}},"files":{{"f":[
+            {{"count":1,"life":200,"push":5,"direction":[0,1,0],"fall":[0,-0.5,0],"ground":{ground},"size":[1,1,1]}}]}}}}"#)).expect("reads");
+        m.sprites(frame, |who, _| Anchor { pos: [0., if who == 1 { 0. } else { 0.3 }, 0.], yaw: 0. })[0].pos[1]
+    }
+
+    #[test]
+    fn a_ground_with_two_hits_bounces_once() {
+        let two = r#"{"at":0,"keep":0.5,"hits":2,"slide":1,"world":true}"#;
+        let heights: Vec<f32> = (0..150).map(|f| over_ground(two, f as f32)).collect();
+        let first = heights.iter().position(|&y| y == 0.).expect("comes down");
+        let top = heights[first..].iter().copied().fold(0., f32::max);
+        assert!(top > 0.02 && top < heights[..first].iter().copied().fold(0., f32::max), "it rises again, lower: {top}");
+        assert_eq!(heights[120..], [0.; 30], "and rests at the second hit");
+        let stuck = r#"{"at":0,"keep":0.5,"hits":2,"slide":1,"kind":1,"world":true}"#;
+        assert!((first..150).all(|f| over_ground(stuck, f as f32) == 0.), "kind 1 rests at the first");
+    }
+
+    #[test]
+    fn a_ground_of_the_world_is_the_floor_not_the_emitters_point() {
+        let floor = r#"{"at":0,"keep":1,"hits":1,"slide":1,"world":true}"#;
+        assert_eq!(over_ground(floor, 150.), 0., "on the battle floor");
+        let own = r#"{"at":0,"keep":1,"hits":1,"slide":1,"world":false}"#;
+        assert_eq!(over_ground(own, 150.), 0.3, "at the emitter's own height");
+    }
+
     #[test]
     fn a_particle_that_keeps_part_of_its_life_on_its_floor_hops_and_lies_there() {
         let text = r#"{"format":1,"move":{"rate":60,"end":90,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[

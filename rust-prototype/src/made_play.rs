@@ -119,8 +119,8 @@ fn still_at(held: &HeldHead, who: usize, node: u32, spot: Vec3, side: usize, hei
 
 /// Where a Pokemon's points are counted from when the model names none.
 fn hovering(spot: Vec3, float: f32, node: u32) -> Vec3 {
-    // (point 0 is the ground under it)
-    if node == 0 { spot } else { spot + Vec3::Y * float }
+    // (the ground under it does not float with it)
+    if on_ground(node) { spot } else { spot + Vec3::Y * float }
 }
 
 /// How far a push (in shares of the target's own size) has thrown the target's body, away from the user.
@@ -517,6 +517,18 @@ mod moves_stage_tests {
     /// BUG-c6de142b: the arena left as soon as the file hid it, some pictures ahead of the move's own floor, and the bare blue sky
     /// showed with both Pokemon in it. It stays until the stage's models are in the world; once gone, a part that comes later does
     /// not bring it back, and the next look begins again.
+    /// BUG-5e1a7c35: Unity turns a mesh aligned to its velocity so that its own forward lies along the flight, its start turn inside.
+    #[test]
+    fn a_mesh_of_a_way_is_turned_along_it() {
+        let turned = |stands: &str, way: Option<[f32; 3]>| stood(stands, Quat::IDENTITY, Quat::IDENTITY, way) * Vec3::Z;
+        for way in [Vec3::X, -Vec3::X, Vec3::Z, -Vec3::Z] {
+            assert!(turned("way", Some(way.to_array())).distance(way) < 1e-4, "{way}");
+            assert!((stood("way", Quat::IDENTITY, Quat::IDENTITY, Some(way.to_array())) * Vec3::Y).distance(Vec3::Y) < 1e-4, "upright: {way}");
+        }
+        assert_eq!(turned("", Some([1., 0., 0.])), Vec3::Z);
+        assert_eq!(turned("way", None), Vec3::Z, "no way known: as its turn says");
+    }
+
     #[test]
     fn the_arena_stays_until_the_moves_stage_can_stand() {
         let mut held = None;
@@ -836,11 +848,17 @@ fn cell_of(picture: &made_move::Picture, cell: u32) -> (Vec2, Vec2) {
     (size, Vec2::new((cell % across) as f32, (cell / across % down) as f32) * size)
 }
 
-/// The game's numbers for a Pokemon's points are not named: 0 is taken for the ground under it, 2 for its mouth, any other for
-/// its middle.
+/// The points on the ground under a Pokemon: 0, and Let's Go's 16 (no name of either game's; its moves lay earth and landing
+/// dust there and stand a mover on it: DIG's heap, BUG-5e1a7c27).
+fn on_ground(node: u32) -> bool {
+    node == 0 || node == 16
+}
+
+/// The game's numbers for a Pokemon's points are not named: 0 and 16 are taken for the ground under it, 2 for its mouth, any
+/// other for its middle.
 fn node_height(node: u32) -> f32 {
     match node {
-        0 => 0.,
+        _ if on_ground(node) => 0.,
         2 => 0.65,
         _ => 0.5,
     }
@@ -1206,7 +1224,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let (shape, place) = match &emitter.mesh {
             _ if strip => ({ let mut laid = strip_mesh(&s, turned * Vec3::Z, emitter.trail.as_ref().is_some_and(|t| t.lay == "across"), emitter.trail.as_ref().is_some_and(|t| t.facing == "ribbon"), emitter.trail.as_ref().is_some_and(|t| t.first == "tail")); if let Some(scale) = emitter.trail.as_ref().and_then(|t| t.scale) { scale_picture(&mut laid, scale); } meshes.add(laid) }, Transform::from_translation(Vec3::from(s.pos))),
             Some(data) => {
-                let rotation = stood(&emitter.stands, turned, mesh_turn(&emitter.draw, &s, turned, camera.translation - Vec3::from(s.pos)));
+                let rotation = stood(&emitter.stands, turned, mesh_turn(&emitter.draw, &s, turned, camera.translation - Vec3::from(s.pos)), s.along);
                 (
                     made.meshes.entry((s.file.clone(), s.emitter)).or_insert_with(|| meshes.add(particle_mesh(data))).clone(),
                     mesh_place(Vec3::from(s.pos), rotation, mesh_scale(&s), if s.screen { emitter.pivot } else { [0.; 3] }),
@@ -1583,9 +1601,17 @@ fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat, to_eye: Vec3) -> Quat
     if s.lens { eye * rotation } else { rotation }
 }
 
-/// A mesh that faces the view (`view`) is turned with the camera, its own up the camera's; any other stands in the world.
-fn stood(stands: &str, eye: Quat, turn: Quat) -> Quat {
-    if stands == "view" { eye * turn } else { turn }
+/// A mesh that faces the view (`view`) is turned with the camera, its own up the camera's; one that stands along its flight (`way`,
+/// Unity's velocity alignment) has its own forward there, up kept up; any other stands in the world.
+fn stood(stands: &str, eye: Quat, turn: Quat, way: Option<[f32; 3]>) -> Quat {
+    match (stands, way.and_then(|w| Vec3::from(w).try_normalize())) {
+        ("view", _) => eye * turn,
+        ("way", Some(way)) => {
+            let right = Vec3::Y.cross(way).try_normalize().unwrap_or(Vec3::X);
+            Quat::from_mat3(&Mat3::from_cols(right, way.cross(right), way)) * turn
+        }
+        _ => turn,
+    }
 }
 
 /// How the own material lays a particle on (`made_material`): 0 over, 1 added, 2 solid, 3 premultiplied, 4 multiplied,
@@ -2806,6 +2832,16 @@ mod tests {
         take(&mut at, &mut by_name, "EffShoot01_01", "EffShoot01_01");
         mouth_for_2(&mut at, true);
         assert_eq!(at[2], Some("EffShoot01_01"));
+    }
+
+    /// BUG-5e1a7c27: DIG's earth, laid at the user's point 16, hung in the air at half its height.
+    #[test]
+    fn point_16_is_the_ground_where_a_pokemon_stands_as_point_0_is() {
+        let spot = Vec3::new(1., 0., 2.);
+        for node in [0, 16] {
+            assert_eq!(anchor_at(hovering(spot, 0.4, node), 0, 1.2, node, None).pos, spot.to_array(), "point {node}");
+        }
+        assert!(anchor_at(hovering(spot, 0.4, 5), 0, 1.2, 5, None).pos[1] > 0.9, "a point of the body stays on the body");
     }
 
     #[test]

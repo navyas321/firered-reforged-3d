@@ -657,11 +657,22 @@ def two_colours(e):
     return any(abs(_at(e.get('colour'), k / 10, c) - _at(e['colour_2'], k / 10, c)) > 0.02 for k in range(11) for c in (1, 2, 3))
 
 
+def wear_read(e, further):
+    """A third picture the emitter's program reads none of (`lg_particles.as_program`) is not worn, nor joined on."""
+    if not e.pop('no_third', False):
+        return
+    further.pop(2, None)
+    picture = e.get('picture') or {}
+    if picture.pop('third', None) and len(picture.get('wrap') or ()) == 3:
+        del picture['wrap'][2]
+
+
 def lay(files, infos, out_dir):
     """The pictures of `files` that the game samples other than as stored (one channel as colour and alpha, two as colour and
     alpha) get their own copy under made/pictures; `infos` {particle file: {texture: {map, fmt}}}."""
     for name, emitters in files.items():
         for e in emitters:
+            wear_read(e, e.get('pictures') or {})
             if not e.get('picture'):
                 e.pop('lit', None)
                 continue
@@ -925,6 +936,7 @@ def bake(e, words, further, infos, out_dir, squared=False, slots=()):
                 if 2 in slots:
                     _squared(worn, out_dir)
                 _shaped(worn, words, 2, infos, out_dir)
+                continue
             continue
         other, more, layer = held(one, k)
         # once on each card: a card shows one cell of the first sheet, so the further picture lies as many times as that sheet has cells
@@ -1486,7 +1498,7 @@ STOOD_IN = frozenset(('damage',))
 DRAWN = frozenset(('slide', 'slide_chance', 'erode_points', 'points_added', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
                    'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'through',
                    'stretched', 'flat', 'upright', 'own', 'heading', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'places', 'light', 'shine', 'points', 'bend', 'bend_over', 'bend_reach', 'bend_masked', 'shift', 'sphere', 'ice', 'order', 'picture_power', 'alpha_ref', 'cover', 'tone', 'normal', 'rim', 'fade_out',
-                   'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge', 'dissolve', 'sphere_parts', 'line', 'line_parts', 'scatter', 'way_out', 'way_random'))
+                   'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge', 'dissolve', 'sphere_parts', 'line', 'line_parts', 'scatter', 'way_out', 'way_random', 'ground'))
 DRAWN |= {'along'}      # stand byte 6: the game lays the card along its flight (made_play.rs)
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
         'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'cover', 'tone', 'premultiplied', 'alpha_gain', 'alpha_cut', 'alpha_erode',
@@ -1745,6 +1757,12 @@ def bare_models(models, out_dir, held, materials, looks=()):
     return bare
 
 
+def points_only(name):
+    """A model the game names a locator or a null is one flat piece that carries points particles go with: nothing of it is
+    drawn, so it need not be made, and one that does not convert is no model lost."""
+    return 'locator' in name or '_null' in name
+
+
 def lacks(move, files, models, states=None, black=False, unshaded=False, glinting=False):
     """What the player would leave out of a read `move` with its particle `files` and made `models`; empty: the move is whole."""
     out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING and NOTHING_READ.get(u['code']) not in lg_particles.ON}
@@ -1796,7 +1814,7 @@ def lacks(move, files, models, states=None, black=False, unshaded=False, glintin
             out.add('step ' + do)
         # A model the game names a locator or a null is one flat piece that carries points particles go with: nothing of it
         # is drawn, so it need not be made. Its place is in the steps, its points' on the steps that follow them.
-        if do == 'model' and step['file'] not in models and not ('locator' in step['file'] or '_null' in step['file']):
+        if do == 'model' and step['file'] not in models and not points_only(step['file']):
             out.add('a model not made')
         if do == 'particle_follow_model':
             if 'model' not in step:
@@ -1952,7 +1970,8 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
                 try:
                     made = model(stem)
                 except Exception as e:                  # the move is made without this model
-                    print('  model not made:', stem, type(e).__name__, e)
+                    if not points_only(stem):
+                        print('  model not made:', stem, type(e).__name__, e)
                     continue
                 if not made:
                     continue
@@ -1966,6 +1985,8 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
                     animated.append(rel)
                 if len(made) > 2 and made[2]:
                     looks[rel] = made[2]
+                    from . import bd_model
+                    bd_model.lit_tables(out_dir, made[2])
             points.bake_glb(move, glbs)
             if sounds:
                 wwise.give_waves(move, *sounds, out_dir, 'bd')

@@ -393,6 +393,7 @@ def build(romfs, out_dir):
             for md in s['models']:
                 wanted_models.setdefault(os.path.splitext(os.path.basename(md['file']))[0], md)
     made_models, not_made = make_models(romfs, out_dir, wanted_models)
+    from moves import made
     for number, kind, parts in wanted_moves + wanted_statuses:
         entry = dict(type=kind, parts={}) if kind else dict(parts={})
         pics = set()
@@ -412,7 +413,7 @@ def build(romfs, out_dir):
                 stem = os.path.splitext(os.path.basename(md['file']))[0]
                 if stem in made_models:
                     models.setdefault(stem, made_models[stem])
-                elif stem not in failed_models:
+                elif stem not in failed_models and not made.points_only(stem):
                     failed_models.append(stem)
                     print('  model not made:', stem, not_made[stem])
             for k, v in s['skipped'].items():
