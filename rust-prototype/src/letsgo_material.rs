@@ -1919,10 +1919,10 @@ pub(super) fn band_uv(uv: [f32; 2], offsets: [f32; 4], t: f32) -> ([f32; 2], [f3
     (at(offsets[0], offsets[1]), at(offsets[2], offsets[3]))
 }
 
-/// The white band's see-through: the stronger of its two layers, times the vertex's own.
+/// The white band's see-through: its two layers added, times the vertex's own.
 #[allow(dead_code)]
 pub(super) fn band_alpha(a1: f32, a2: f32, vertex: f32) -> f32 {
-    a1.max(a2) * vertex
+    (a1 + a2).min(1.0) * vertex
 }
 
 /// Picture widths a second the white band slides along its strip: Let's Go's own clips of it move Tex01 and Tex02_Translate_U by 0.25.
