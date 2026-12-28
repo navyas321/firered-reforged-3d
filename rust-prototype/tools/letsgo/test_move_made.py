@@ -2221,6 +2221,26 @@ def test_every_move_is_watched_from_the_far_camera_of_each_pair():
         assert [x for x in move['steps'] if x['do'] == 'particle'] == steps[-2:]
 
 
+def test_a_places_side_is_the_side_of_the_camera_that_films_it():
+    """SOLAR BEAM's sky: only number 111 has the camera that climbs, so the ball and its locator are 111's too (node 6). The lower
+    number's place (node 5, 100 higher) stood the ball over the picture's edge. Records that read the same stay as they are."""
+    def place(at, variant, node, y):
+        return {'at': at, 'to': at, 'do': 'model_place', 'handle': 20, 'node': node, 'pos': [0, y, 0], 'variant': variant}
+    steps = [camera(0, 0, 110, [200, 20, 450], [0, 80, 0]),
+             camera(92, 145, 111, [300, -100, 450], [-30, 120, 50]),
+             place(30, 110, 15, 150), place(30, 111, 6, 150), place(92, 110, 5, 400), place(92, 111, 6, 300),
+             {'at': 93, 'to': 93, 'do': 'particle_move', 'handle': 0, 'pos': [0, 400, 0], 'variant': 110},
+             {'at': 93, 'to': 93, 'do': 'particle_move', 'handle': 0, 'pos': [0, 400, 0], 'variant': 111}]
+    move = {'steps': list(steps)}
+    made.far_cameras(move)
+    assert [(x['at'], x['node'], x['variant']) for x in move['steps'] if x['do'] == 'model_place'] == [(30, 6, 111), (92, 6, 111)]
+    assert [x for x in move['steps'] if x['do'] == 'particle_move'] == steps[-2:]
+    # A move whose cameras are of the lower number keeps the lower number's places for the player to take.
+    move = {'steps': [steps[0]] + steps[2:6]}
+    made.far_cameras(move)
+    assert [(x['node'], x['variant']) for x in move['steps'] if x['do'] == 'model_place'] == [(15, 110), (5, 110)]
+
+
 def test_a_turned_standing_card_is_whole():
     move = {'steps': [{'do': 'particle', 'file': 'f'}], 'unread': []}
     card = {'draw': 'own', 'turn3': [[1.5708, 0.0], [1.5708, 0.0], [0.0, 0.0]], 'count': 1.0}
