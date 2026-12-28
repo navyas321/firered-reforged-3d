@@ -43,7 +43,7 @@ def test_a_foot_with_one_row_of_higher_rock_behind_rises_too():
 def test_a_stone_post_beside_a_door_at_a_cliff_s_foot_is_not_raised():
     """Ruin Valley's Dotted Hole (23,24), (25,24): FireRed draws a stone post on each side of the door: a thing, not rock's to raise."""
     for tile in (0x32E, 0x367):
-        place = dict(tilesets=['primary/general', 'secondary/sevii_islands_67'], cells=[0x70] * 9 + [0x70, tile, 0x70] + [0] * 3)
+        place = dict(tilesets=['primary/general', 'secondary/sevii_islands_67'], cells=[0x70] * 7 + [tile, 0x70] + [0] * 3)
         walls, boulders = wall_kinds.bouldered(place, ZONE['cells'], ZONE['walls'])
         assert walls[2] == 'rwr' and boulders == []
         _, faces = made_ground.rock_field(dict(ZONE, walls=walls, floor=['   '] * 3 + ['ggg'], floor_kinds={'g': 'grass'}))
