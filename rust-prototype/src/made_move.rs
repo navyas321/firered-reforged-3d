@@ -713,12 +713,21 @@ pub struct Shot {
     pub own: bool,
 }
 
+/// Let's Go's thin dark tint behind the Pokemon falls from the sky: SWORDS DANCE's red is near black at the top and leaves the walls
+/// as they are (a reading of its frame: the command names one colour and nothing else). A black or a thick one lies flat.
+fn falls(lets_go: bool, tint: [f32; 4]) -> bool {
+    let most = tint[0].max(tint[1]).max(tint[2]);
+    lets_go && tint[3] < 0.5 && most > 0. && most <= 0.1 + f32::EPSILON
+}
+
 /// What a made move does to the screen and to its two Pokemon (the user 0, the target 1) at a frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Stage {
     /// A colour over the view: behind the Pokemon, or over everything.
     pub tint: [f32; 4],
     pub on_backdrop: bool,
+    /// The colour behind the Pokemon is strongest at the top of the view and gone at the arena's walls (`falls`).
+    pub falls: bool,
     /// A colour on a Pokemon's model, and how much of it.
     pub wash: [[f32; 4]; 2],
     /// Metres from its place, in the world.
@@ -1540,7 +1549,7 @@ impl Made {
 
     /// The screen and the two Pokemon at a frame. `anchor` as in `sprites`.
     pub fn stage(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Stage {
-        let mut out = Stage { tint: [0.; 4], on_backdrop: false, wash: [[0.; 4]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], turn: [[0.; 3]; 2], trainers: true, trainer_seen: [true; 2], boxes: [true; 2], other_boxes: true, others: true };
+        let mut out = Stage { tint: [0.; 4], on_backdrop: false, falls: false, wash: [[0.; 4]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], turn: [[0.; 3]; 2], trainers: true, trainer_seen: [true; 2], boxes: [true; 2], other_boxes: true, others: true };
         let (mut back, mut back_on, mut fade) = ([0.; 4], true, [0.; 4]);
         let mut arena = true;
         // Let off the ground (`float`), a Pokemon moves in height too.
@@ -1632,6 +1641,7 @@ impl Made {
             (back, back_on) = ([back[0] * share, back[1] * share, back[2] * share, 1.], true);
         }
         (out.tint, out.on_backdrop) = if fade[3] > 0. { (fade, false) } else if back_on && back[3] > 0. { (back, true) } else { ([0.; 4], false) };
+        out.falls = out.on_backdrop && falls(self.lets_go(), out.tint);
         out
     }
 
@@ -3666,6 +3676,19 @@ mod tests {
         )
         .expect("the made-up move reads");
         assert!((m.stage(5., anchor).wash[0][3] - 0.7).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_thin_dark_tint_of_lets_go_falls_from_the_sky_and_a_black_one_lies_flat() {
+        let made = |game: &str, colour: &str| {
+            let json = r#"{"format":1,"move":{"game":"GAME","rate":60,"end":20,"steps":[{"at":0,"to":0,"do":"screen_colour_on","visible":1},
+                {"at":0,"to":10,"do":"screen_colour","colour":[COLOUR],"alpha":0.4}]},"files":{}}"#;
+            Made::parse(&json.replace("GAME", game).replace("COLOUR", colour)).expect("the made-up tint reads").stage(10., anchor)
+        };
+        assert!(made("letsgo", "0.1,0,0").falls, "SWORDS DANCE's dark red");
+        assert!(!made("letsgo", "0,0,0").falls, "a black");
+        assert!(!made("bdsp", "0.1,0,0").falls, "Brilliant Diamond's");
+        assert!(!made("letsgo", "0.5,0.3,0.3").falls, "a bright colour");
     }
 
     #[test]
