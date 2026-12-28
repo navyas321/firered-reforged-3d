@@ -3762,7 +3762,8 @@ mod film_flags_tests {
     #[test]
     fn a_film_keeps_free_movement_and_the_walking_pokemon_only_when_asked() {
         let made = |args: &[&str]| {
-            let mut p = Preferences { free_move: false, third_person: false, wild_encounters: false, roaming: false, ..Preferences::default() };
+            let mut p = Preferences::load(std::path::PathBuf::from("no-such-config.ini"));
+            (p.free_move, p.third_person, p.wild_encounters, p.roaming) = (false, false, false, false);
             film_flags(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &mut p);
             (p.free_move, p.third_person, p.wild_encounters, p.roaming)
         };
