@@ -1,6 +1,9 @@
 """Where a cave gate stands: the floor under its feet, and a gate in a mound of its own (BUG-5e1a7bc5). All places made up."""
+import json
+
 import made_ground
 import make_zone
+import sinnoh_dress
 from test_gate_maps import FACE, Gates, face
 
 DOOR = 5, FACE
@@ -104,3 +107,56 @@ def test_a_mound_joined_to_rock_behind_is_still_a_mound():
     one_side = face({5: 'cave'})[0]
     one_side['walls'] = [row[:6] + ' ' * (len(row) - 6) if z < FACE else row for z, row in enumerate(one_side['walls'])]
     assert made_ground.mound_of(one_side, DOOR) is None, 'a walk at one side only (Kindle Road)'
+
+
+def test_the_dress_keeps_a_plug_whole(tmp_path):
+    """A plug's top is a floor row: taken with the floors, the shut way showed its leaning sides and sky (Mt. Ember (41,41))."""
+    plain = dict(model='pieces/floor.glb', at=[1.5, 0, 1.5], turn=0, scale=[1, 1, 1], dress='floor')
+    top = dict(model='pieces/top.glb', at=[2.5, 0, 2.5], turn=0, scale=[1, 1, 1], dress='floor', gate=[[2, 2]])
+    side = dict(model='pieces/side.glb', at=[2.5, 0, 2.5], turn=0, scale=[1, 1, 1], dress='wall', gate=[[2, 2]])
+    when = dict(plain, model='pieces/when.glb', at=[3.5, 0, 3.5], shown_when=[{'flag': 1, 'set': True}])
+    listed = tmp_path / 'models' / 'ember.json'
+    listed.parent.mkdir()
+    listed.write_text(json.dumps(dict(pieces=[plain, top, side, when])), encoding='utf-8')
+    sinnoh_dress.undressed(str(tmp_path), 'ember', shell=True)
+    assert json.loads(listed.read_text(encoding='utf-8'))['pieces'] == [top, side, when]
+    listed = tmp_path / 'models' / 'shut.json'
+    listed.write_text(json.dumps(dict(pieces=[top, when])), encoding='utf-8')
+    assert sinnoh_dress.floored_by(str(tmp_path), 'shut') == set()
+    assert sinnoh_dress.first_floor(str(tmp_path), 'shut') == []
+
+
+def test_out_of_doors_the_dress_lays_no_floor_of_its_own(monkeypatch):
+    """The dress laid its floor from the zone file, which knows no gate: a sheet at the rock's height across the arch (Mt. Ember (14,24))."""
+    monkeypatch.setattr(sinnoh_dress, 'props', lambda pieces, mesh_of: [])
+    monkeypatch.setattr(sinnoh_dress, 'repeat_of', lambda *a: 1.0)
+    monkeypatch.setattr(sinnoh_dress, 'stood', lambda surface, world: ([], None))
+    monkeypatch.setattr(sinnoh_dress, 'pictured', lambda material: material)
+    monkeypatch.setattr(sinnoh_dress, 'role_of', lambda name: 'floor')
+    piece = dict(name='floor01', mesh=0, world=None, materials=[dict(name='m')])
+    zone = dict(zone='mountain', kind='route', cells=['...'], walls=['rrr'], floor=['fff'], floor_kinds={'f': 'ground'})
+    mesh = lambda mesh: dict(triangles=[[(0, 1, 2)]])
+    face_ = [(0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)]
+    said = []
+    assert not [m for m in sinnoh_dress.tiled(zone, [piece], mesh, log=said.append) if m[4]], 'no floor of its own'
+    assert any('mountain' in line for line in said)
+    drawn = sinnoh_dress.tiled(zone, [piece], mesh, first=[face_], log=said.append)
+    assert sum(len(t) for *_, t in drawn) == 1
+
+
+def test_out_of_doors_the_dress_is_handed_the_first_dress_s_floor_faces(monkeypatch, tmp_path):
+    """outdoor_floor() is what make() draws the second floor on: with nothing handed over, the dressed place would have no floor."""
+    listed = tmp_path / 'models' / 'ember.letsgo.json'
+    listed.parent.mkdir()
+    floor = dict(model='pieces/floor.glb', at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress='floor')
+    listed.write_text(json.dumps(dict(pieces=[floor, dict(floor, model='pieces/wall.glb', dress='wall')])), encoding='utf-8')
+    import numpy
+    import unseen
+    read = []
+    face_ = numpy.array([[(0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)]])
+    monkeypatch.setattr(unseen, 'parts', lambda path: read.append(path.replace('\\', '/').split('/')[-1]) or [('m', face_)])
+    monkeypatch.setattr(unseen, 'stood', lambda t, row: t)
+    for kind in ('route', 'town'):
+        assert sinnoh_dress.outdoor_floor(str(tmp_path), 'ember', dict(kind=kind)) == [[(0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)]]
+    assert read == ['floor.glb', 'floor.glb']
+    assert sinnoh_dress.outdoor_floor(str(tmp_path), 'ember', dict(kind='cave')) == []

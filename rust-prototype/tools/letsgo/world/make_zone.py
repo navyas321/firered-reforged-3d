@@ -56,7 +56,7 @@ import skirt  # noqa: E402
 import make_materials  # noqa: E402
 from world import made_furniture, plates, through  # noqa: E402
 from world.meshes import UNITS, stood_all, triangles  # noqa: E402
-from world import behind, under_crowns, unseen  # noqa: E402
+from world import behind, sightline, under_crowns, unseen  # noqa: E402
 from world import stood  # noqa: E402
 from world import source as source_  # noqa: E402
 import material_anim  # noqa: E402
@@ -2336,7 +2336,8 @@ def kept_open(zone, blind):
 
 
 def behind_houses(world, name, zone, rows):
-    """The walked cells of `zone` to close behind the houses among its placed pieces `rows` (behind.py)."""
+    """The walked cells of `zone` to close behind the houses among its placed pieces `rows` (behind.py): those no camera box can
+    show RED on (D-2074; viewed_over_houses gives the others theirs)."""
     houses = [unseen.stood(t, row) for row in rows if row.get('house') and not row.get('turn')
               for _, t in unseen.parts(os.path.join(world, row['model']))]
     if not houses or zone.get('kind') not in ('town', 'route'):
@@ -2353,6 +2354,7 @@ def behind_houses(world, name, zone, rows):
         pitch = json.load(f)['views']['open'][0]
     hid = behind.hidden(houses, walked, lambda x, z: heights[z][x] / 100 if heights else 0.0, pitch)
     people = {tuple(c) for layer in layers for k, c in layer.get('cells', {}).items() if k.startswith('npc:')}
+    hid -= sightline.reached([tri for part in houses for tri in part], sorted(hid), heights)
     return behind.closed(zone['cells'], hid, behind.needed(zone, layers), people)
 
 
@@ -2360,6 +2362,40 @@ def behind_houses(world, name, zone, rows):
 GATE_MOUTH = (-0.5, 1.74, 1.76, -2.3, -1.25)
 GATE_EAST = -GATE_MOUTH[0]      # cells, at size 1: what puts the gate's mouth on its door cell (BUG-5e1a7bc5)
 DARK_TALL, DARK_DEEP = 1.8, 1.02      # cells: Let's Go's dark doorway, one wide
+WAY_IN = 0.25      # cells: the cut of a cave's side way reaches this far into the way's own cell
+
+
+def cave_ways(zone, pieces, log=print):
+    """(rows, files, no cells) of a cave room's ways out through its west, east and south sides, which the room's rock hid (BUG-5e1a7c11):
+    at a side way Let's Go's dark doorway in the rock cell beyond, open to the room, the zone saying the box the rock is cut by (`side_boxes`);
+    at a south way, which the camera looks away from, FireRed's strip of light on the floor at the wall's foot."""
+    rows, files = [], set()
+    heights = zone.get('heights')
+    for door in zone.get('doors', []):
+        way = door.get('dir')
+        if way not in ('west', 'east', 'south') or not door.get('cells'):
+            continue
+        dx, dz = WAYS[way]
+        if all(stair_beyond(zone, x + dx, z + dz) for x, z in door['cells']):
+            continue      # FireRed's stair runs on there
+        found = pieces.by_rule('way_light') if way == 'south' else pieces.doorway(black=True)
+        if not found:
+            log('world: %s: no doorway is cut: the way through %s stands bare' % (zone['zone'], door['id']))
+            continue
+        uri, pictures, lift = found[:3]
+        files |= {uri, *pictures}
+        for x, z in door['cells']:
+            height = heights[z][x] / UNITS if heights else 0.0
+            if way == 'south':
+                rows.append(dict(model=uri, at=[x + 0.5, round(height, 4), z + 1.0], turn=0, scale=[1, 1, 1], way=door['id']))
+                continue
+            turn = next(t for side, t in made_edges.SIDES if side == (-dx, -dz))
+            rows.append(dict(model=uri, at=[x + 0.5 + dx, round(height + lift * SLAB_TALL / DARK_TALL + 0.02, 4), z + 0.5], turn=turn,
+                             scale=[1.0, round(SLAB_TALL / DARK_TALL, 4), round(1 / DARK_DEEP, 4)], way=door['id']))
+            face = x if dx < 0 else x + 1
+            low, high = sorted((face + dx, face - dx * WAY_IN))
+            zone.setdefault('side_boxes', []).append([float(low), float(high), height, round(height + SLAB_TALL, 4), float(z), z + 1.0])
+    return rows, files, set()
 
 
 def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, plug=None):
@@ -2369,6 +2405,8 @@ def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, plug=None):
     `shuts`: {cell: the `opens` of the layers' gate on it}; a cave's way FireRed draws as rock (the zone's `shut_ways`) shows its gate only
     then (the row's `shown_when`), and `plug(zone, door, (x0, x1, z0, z1))` stands the rock over it while shut."""
     rows, files, cells = [], set(), set()
+    if zone.get('kind') == 'cave':
+        return cave_ways(zone, pieces, log)
     if zone.get('kind') not in ('town', 'route'):
         return rows, files, cells
     with open(DRESS, encoding='utf-8') as f:
@@ -2409,6 +2447,13 @@ def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, plug=None):
             foot, ends = hall_cells(zone.get('cells', []), x, z)
             if foot:
                 kind = 'ferry'
+        front = next((f for f in zone.get('fronts', ()) if f[:2] == [x, z]), None) if cave else None
+        if front:      # FireRed builds it of brick: no gatehouse
+            theirs, used, posted = temple_front(zone, door, front[3], pieces)
+            rows += theirs
+            files |= used
+            cells |= posted
+            continue
         if cave and [x, z, 'door'] in zone.get('shut_ways', ()):      # a door of its own in FireRed's mound: no gatehouse in either state
             theirs, used, posted = mound_door(zone, door, pieces)
             rows += theirs
@@ -2858,6 +2903,22 @@ WAY_REACH = 6      # how far from a way out its path is looked for
 
 
 WOODS = ('berry_forest', 'viridian_forest')      # FireRed's tilesets of a wood: the inside of a way, not its mouth
+
+
+def viewed_over_houses(world, name, zone, placed, log):
+    """`zone` with the camera boxes its houses ask for (sightline.of_houses) added to those its ground asked for, the higher eye
+    first: a cell in two takes the one that sees over both."""
+    houses = [unseen.stood(t, p) for p in placed if p.get('house') for _, t in unseen.parts(os.path.join(world, p['model']))]
+    views = sightline.of_houses([tri for part in houses for tri in part], zone['cells'], zone.get('heights')) if houses else []
+    had = zone.get('cameras', [])
+    both = sorted([v for v in views if v not in had] + had, key=lambda v: -v['eye'][1])
+    if both == had:
+        return zone
+    out = dict(zone, cameras=both)
+    if views:
+        log('world: %s: %d camera boxes over walked cells its houses hide' % (name, len(views)))
+    write(os.path.join(world, 'zones', name + '.json'), json.dumps(out).encode())
+    return out
 
 
 def way_shades(zone, pieces):
@@ -4335,6 +4396,16 @@ def sea_rocks(zone, dress, pieces, log):
     return out, files
 
 
+SKIRT = 0.13      # cells: a boulder's lowest band, painted with its donor's own ground
+
+
+def without_skirt(faces, run):
+    """`run` of `faces` less the band round a boulder's foot: that band wears the donor's ground, a square of another picture on FireRed's
+    floor, where FireRed draws the same sand under a boulder as round it (BUG-5e1a7c08)."""
+    low = min(p[1] for n in run for p in faces[n][3])
+    return [n for n in run if not low + 1e-3 < max(p[1] for p in faces[n][3]) <= low + SKIRT]      # (a flat underside stays)
+
+
 def boulders(model, small=False):
     """Up to two of Let's Go's own boulders out of a cave model's merged rock meshes (parts named iwa or stone), as `alone` gives one, the
     tallest first, no two of one size: a run of faces sharing corners, about a cell wide, that stands up. `small`: the two that stand
@@ -4353,7 +4424,7 @@ def boulders(model, small=False):
                 found.setdefault(key, (faces, run))
                 flat.setdefault(key, high / max(wide, deep))
     keys = sorted(found, key=flat.get)[:2] if small else sorted(found, reverse=True)[:2]
-    return [alone(model, *found[key]) for key in keys]
+    return [alone(model, found[key][0], without_skirt(*found[key])) for key in keys]      # (stood on the floor by what is kept)
 
 
 def own_dress(zone):
@@ -4745,8 +4816,9 @@ def made_piece(world, model, donor, zone):
 
 
 def clear_of_gates(model, zone):
-    """The ground's `model` with nothing in a cave gate's own way through (the zone's `mouth_boxes`, buildings())."""
-    boxes = zone.get('mouth_boxes')
+    """The ground's `model` with nothing in a cave gate's own way through (the zone's `mouth_boxes`) or a cave room's side way (its
+    `side_boxes`, both from buildings())."""
+    boxes = [*zone.get('mouth_boxes', ()), *zone.get('side_boxes', ())]
     if not boxes:
         return model
     return made_edges.hollowed(model, lambda bone, point, normal=False: list(point) if normal else [v / made_ground.UNITS for v in point], boxes)
@@ -4767,7 +4839,7 @@ def wear_of(chosen, role):
 SLAB_TALL = 1.48      # cells: the height of the slab (Let's Go's kairiki_wall, one cell wide) that shuts a door in its mound
 
 
-def mound_door(zone, door, pieces):
+def mound_door(zone, door, pieces, posts=True):
     """(rows, files, the cells the posts stand in) of a way FireRed draws as a door of its own in a mound: Let's Go's dark doorway, the slab's
     size, in the cell north of the door cell (its mouth on the door cell's north edge), and a post on each cell beside it that FireRed draws
     one (`walls` w). The layers' slab stands in the mouth until the gate opens; the zone says the box the ground is cut by."""
@@ -4783,11 +4855,30 @@ def mound_door(zone, door, pieces):
     zone.setdefault('mouth_darks', []).append(z - 1.0)
     zone.setdefault('mound_doors', []).append([x, z])
     for a in (-1, 1):
-        if 0 <= x + a < len(zone['walls'][z]) and zone['walls'][z][x + a] == 'w':
+        if posts and 0 <= x + a < len(zone['walls'][z]) and zone['walls'][z][x + a] == 'w':
             uri, used, _, _ = pieces.by_rule('stone_post')
             rows.append(dict(model=uri, at=[x + a + 0.5, height, z + 0.65], turn=0, scale=[1, 1, 1]))
             files |= {uri, *used}
             posted.add((x + a, z))
+    return rows, files, posted
+
+
+def temple_front(zone, door, pillars, pieces):
+    """(rows, files, the pillar cells) of a brick temple's front (Tanoby, BUG-5e1a7c0b): the dark doorway of a door in a mound, FireRed's
+    brick face on the door row's north edge round it and a pillar on each cell of `pillars`, which lie at the door's height."""
+    x, z = door['cells'][0]
+    height = zone['heights'][z][x] / UNITS if zone.get('heights') else 0.0
+    letter = zone['floor'][z][x] if zone.get('floor') else ' '
+    rows, files, posted = mound_door(zone, door, pieces, posts=False)
+    # each pillar stands in the inner half of its cell, its north side on the face
+    stands = [('temple_front', (x + 0.5, z)), ('temple_steps', (x + 0.5, z))] + [('temple_pillar', (x + 0.5 + 0.75 * (a - x), b + 0.25)) for a, b in pillars]
+    for kind, at in stands:
+        uri, used, _, _ = pieces.by_rule(kind)
+        rows.append(dict(model=uri, at=[at[0], height, at[1]], turn=0, scale=[1, 1, 1]))
+        files |= {uri, *used}
+    for a, b in pillars:
+        posted.add((a, b))
+        zone.setdefault('gate_floors', []).append([a, b, zone['heights'][z][x] if zone.get('heights') else None, letter])
     return rows, files, posted
 
 
@@ -5289,7 +5380,9 @@ TALL_GRASS = 'enc_grass01.gfbmdl'      # Let's Go's tall grass, for a zone that 
 LIES_ON = 'what the thing lies on'      # layers/plan.py's word for it
 # A stand of a named kind (layers/off_table.py KINDS, what FireRed's tile shows under the thing): the (Let's Go zone, part) that is one.
 STANDS = {'round_table': ('r002g0101', 'table_base|table_glass'), 'table': ('t006r0308', 'table05'),
-          'display_stand': ('t009r0103', 'stand1'), 'stone_stand': ('t008r0201', 'stone2')}
+          'display_stand': ('t009r0103', 'stand1')}
+# A stand Let's Go has no part for, of our own shape: FireRed's flat socket stone (its `stone2` is a pointed rock).
+OWN_STANDS = {'stone_stand': 'stone_socket'}
 # What FireRed's scripts make appear on a cell (setmetatile) and Let's Go has no part for: zone -> (FireRed cell, our made piece, when it shows,
 # the form of a layer gate's `opens`). Flags: TRAINER_TEAM_ROCKET_ADMIN beaten 1823, FLAG_SYS_CAN_LINK_WITH_RS 2116; var 16502 is One Island
 # Center's scene. A row is written beside `pieces`, in `shown`: the game draws it only when it reads that key.
@@ -5984,7 +6077,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
             files.update([made[0]], made[1])
             continue
         if what.startswith('stand:'):
-            made = pieces.part(*STANDS[what[6:]], one=True)
+            made = pieces.by_rule(OWN_STANDS[what[6:]]) if what[6:] in OWN_STANDS else pieces.part(*STANDS[what[6:]], one=True)
             if made is None:      # nothing shuts unseen: the low stone of our own
                 log('world: no %s part for %s: a plinth' % (what[6:], cell))
                 made = pieces.by_rule('plinth')
@@ -6656,6 +6749,8 @@ class Maker:
                     solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)
                 if outdoor:      # nobody stands in a tree's leaves
                     under_crowns.clear_layers(world, name, zone, placed_, own=bool(key))
+                if outdoor and not key:      # a house we stood hides no walked cell from play's view (BUG-5e1a7c0f)
+                    zones[name] = zone = viewed_over_houses(world, name, zone, placed_, log)
                 shown, theirs = shown_pieces(zone, world, pieces)
                 shown, used = by_our_rule(shown) + ice_rows + held_back, used | theirs
                 path = os.path.join(world, 'layers', name + '.json')

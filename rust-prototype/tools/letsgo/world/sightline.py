@@ -5,7 +5,9 @@ import math
 
 # riding.rs: CAMERA_PITCH_OUT, CAMERA_BOOM_OUT, CAMERA_TARGET, CAMERA_FOV_MADE and RED_LINES' lowest; the feet are a little over the floor
 PITCH, BOOM, TARGET, FOV, MIDDLE, FEET = 32, 10.5, 1.15, 34.5, 0.6, 0.1
-STEEPEST = 55
+CHEST = 0.9      # what a box must show at least: RED from the chest up (BUG-5e1a7c0f)
+FEET_UP_TO = 55      # as steep as a box goes to see the feet
+STEEPEST = 60        # and as steep as it goes where less would not show RED from the chest up (Route 23's rock, BUG-5e1a7bf8)
 # how far south of RED's cell middle the ground is read, from the cell's own south edge
 NEAR = [0.51 + 0.25 * k for k in range(30)]
 
@@ -30,12 +32,15 @@ def rises(flat, cells, heights):
     return out
 
 
-def pitches(found):
-    """{cell: degrees} for the cells whose middle play's view cannot see: the first angle that sees the feet, STEEPEST at most."""
+def pitches(found, middle=MIDDLE, feet=FEET):
+    """{cell: degrees} for the cells whose middle play's view cannot see (`middle` over the floor): the first angle that sees `feet`,
+    STEEPEST at most."""
     out = {}
     for cell, rows in found.items():
-        if any(top > MIDDLE + d * slope(PITCH, MIDDLE) for d, top in rows):
-            out[cell] = next((p for p in range(PITCH + 1, STEEPEST) if all(top <= FEET + d * slope(p, FEET) for d, top in rows)), STEEPEST)
+        if any(top > middle + d * slope(PITCH, middle) for d, top in rows):
+            sees = lambda p, at: all(top <= at + d * slope(p, at) for d, top in rows)
+            out[cell] = next((p for p in range(PITCH + 1, FEET_UP_TO) if sees(p, feet)),
+                             next((p for p in range(FEET_UP_TO, STEEPEST) if sees(p, CHEST)), STEEPEST))
     return out
 
 
@@ -59,6 +64,28 @@ def boxes(asked):
         out.append({'box': [min(xs), min(zs), max(xs) + 1, max(zs) + 1], 'eye': [0.0, round(TARGET + BOOM * math.sin(pitch), 3), round(BOOM * math.cos(pitch), 3)],
                     'look': [TARGET, 0.0], 'fov': FOV})
     return out
+
+
+
+
+def of_houses(drawn, cells, heights):
+    """The camera boxes over the walked cells of a place we made that the houses we stood there hide: `drawn`, their triangles as they
+    stand (cells)."""
+    walked = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '.']
+    return boxes(pitches(rises(drawn, walked, heights), CHEST, CHEST))
+
+
+def reached(drawn, cells, heights):
+    """Those of the walked `cells` a camera box can show RED on from the chest up (D-2074): the steepest one sees over every roof of
+    `drawn` south of it, and none lies over the cell itself."""
+    import numpy as np
+    from . import terrace
+    if not len(drawn):
+        return set(cells)
+    over = terrace.heights_over(np.array(drawn, float), list(cells), (0.5, 0.5))
+    return {c for c, rows in rises(drawn, cells, heights).items()
+            if all(top <= CHEST + d * slope(STEEPEST, CHEST) for d, top in rows)
+            and all(y - (heights[c[1]][c[0]] / 100 if heights else 0.0) <= CHEST for y in over.get(c, ()))}
 
 
 def of_zone(flat, cells, heights, kind, own):

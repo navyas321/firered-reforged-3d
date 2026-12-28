@@ -1853,7 +1853,7 @@ impl Made {
 
     /// The screen and the two Pokemon at a frame. `anchor` as in `sprites`.
     pub fn stage(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Stage {
-        let mut out = Stage { own_stage: false, arena_gone: false, under: [0.; 4], tint: [0.; 4], on_backdrop: false, falls: false, wash: [[0.; 4]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], turn: [[0.; 3]; 2], trainers: true, trainer_seen: [true; 2], boxes: [true; 2], other_boxes: true, others: true };
+        let mut out = Stage { own_stage: false, arena_gone: false, under: [0.; 4], tint: [0.; 4], on_backdrop: false, falls: false, wash: [[1., 1., 1., 0.]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], turn: [[0.; 3]; 2], trainers: true, trainer_seen: [true; 2], boxes: [true; 2], other_boxes: true, others: true };
         let (mut back, mut back_on, mut fade) = ([0.; 4], true, [0.; 4]);
         let mut arena = true;
         // Let off the ground (`float`), a Pokemon moves in height too.
@@ -1911,7 +1911,9 @@ impl Made {
                 }
                 "scale" => out.scale[who] = mixed(out.scale[who], s.scale.unwrap_or([1.; 3])),
                 "tint" => {
-                    let [r, g, b] = mixed(s.colour_from, s.colour_to);
+                    // (black with no power is the files' "nothing": a white flash goes out to it, a fade comes in from it)
+                    let said = |colour: [f32; 3], power: f32| if colour == [0.; 3] && power == 0. { [1.; 3] } else { colour };
+                    let [r, g, b] = mixed(said(s.colour_from, s.power_from), said(s.colour_to, s.power_to));
                     out.wash[who] = [r, g, b, mix(s.power_from, s.power_to)];
                 }
                 "move_to" | "move_pos" => {

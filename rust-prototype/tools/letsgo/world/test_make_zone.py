@@ -5795,7 +5795,30 @@ def test_no_room_hangs_the_game_corner_s_torn_poster():
     assert hung and not [h for h in hung if h[1] in ('poster_03', 'poster_04')], hung
 
 
-@pytest.mark.parametrize("kind", ["round_table", "table", "display_stand", "stone_stand"])
+def test_the_stone_a_gem_lies_on_is_a_flat_square_socket(tmp_path):
+    """FireRed draws Ruby's and Sapphire's stone as a flat square with a hole in it; Let's Go's `stone2` is a pointed rock."""
+    asked = []
+
+    class Pieces:
+        def part(self, *a, **k):
+            raise AssertionError('no rock of Let\'s Go\'s')
+
+        def by_rule(self, kind, length=1):
+            asked.append(kind)
+            return 'pieces/%s.glb' % kind, set(), 0, True
+    (tmp_path / 'layers').mkdir()
+    zone = dict(zone='z', origin=[0, 0], cells=['.' * 5] * 5, heights=[[0] * 5] * 5)
+    out, _ = make_zone.make_things([('stand:stone_stand', [2, 3])], zone, {'materials': []}, None, None, Pieces(), str(tmp_path), print)[:2]
+    assert asked == ['stone_socket'] and [p['at'] for p in out] == [[2.5, 0.0, 3.5]], (asked, out)
+    boxes = made_gates.parts('stone_socket', 1)
+    stone, hole = [b for n, b in boxes if n == 'socket_stone'], [b for n, b in boxes if n == 'socket_hole']
+    x0, x1, y0, y1, z0, z1 = stone[0]
+    assert y1 <= 0.2 and x1 - x0 == z1 - z0 >= 0.6 and y0 == 0.0, stone
+    assert hole and all(b[1] - b[0] < 0.25 and b[3] >= y1 for b in hole), hole
+    assert sum(made_gates.OWN['socket_hole'][:3]) < sum(made_gates.OWN['socket_stone'][:3]) / 2
+
+
+@pytest.mark.parametrize("kind", ["round_table", "table", "display_stand"])
 def test_a_thing_s_stand_of_a_named_kind_is_let_s_go_s_piece_of_it(kind, tmp_path):
     asked = []
 
@@ -6705,3 +6728,10 @@ def test_two_bookshelf_cells_take_one_bookcase_with_books_at_its_own_size(tmp_pa
                    ('bm_shelf05_03', 8.5, 1), ('bm_shelf05_03', 9.5, 1)], got
     from world import made_furniture
     assert ('t008r0101', 'shelf06') not in made_furniture.FROM.values(), 'the locker (bm_shelf15_01) stands for nothing FireRed draws'
+
+
+def test_a_boulder_stands_without_the_ground_band_round_its_foot():
+    """Mt. Ember's summit (BUG-5e1a7c08): each boulder lay on a square of the donor's own ground, a cell wide, on FireRed's floor."""
+    band = lambda y0, y1: (0, 0, [], [(0.0, y0, 0.0), (1.0, y0, 0.0), (1.0, y1, 0.0)])
+    faces = [band(0.0, 0.12), band(0.12, 0.4), band(0.4, 0.9)]
+    assert make_zone.without_skirt(faces, [0, 1, 2]) == [1, 2]
