@@ -1127,7 +1127,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             // A sliding picture's place, in steps of a 64th of it: one material for each step it stands at.
             let mut lie = s.lie.unwrap_or([[1., 1., 0., 0.]; 2]);
             if picture.second.is_some() && s.lie.is_some() && light.is_none() && emitter.places.is_empty() {
-                lie[1] = made_move::second_lie(lie[1], picture.wraps(), emitter.mesh.is_some());
+                lie[1] = made_move::second_lie(lie[1], picture.wraps(), emitter.mesh.is_some(), &emitter.slide_at);
             }
             let (third, turns) = s.apart.unwrap_or(([1., 1., 0., 0.], [0.; 3]));
             let stands: [i16; 15] = std::array::from_fn(|i| {
