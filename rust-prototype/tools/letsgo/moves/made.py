@@ -859,9 +859,10 @@ def bake(e, words, further, infos, out_dir):
         if sliding:     # the player joins the two it wears, by their words, and a third after them (where its wraps are read)
             worn = picture['second']
             if k == 2:
-                if not one.get('wrap') or len(picture.get('wrap') or ()) != 2 or (one['across'], one['down']) != (1, 1) or max(blends) > 2:
+                if not one.get('wrap') or len(picture.get('wrap') or ()) != 2 or max(blends) > 2:
                     continue
-                worn = picture['third'] = {'file': one['file'], 'across': 1, 'down': 1, 'frames': 1}
+                # (a sheet of cells plays them over the particle's life: SWORDS DANCE's tongues are eight crowns)
+                worn = picture['third'] = {'file': one['file'], 'across': one['across'], 'down': one['down'], 'frames': one['across'] * one['down']}
                 picture['wrap'] = picture['wrap'] + [one['wrap']]
             for key, blend in (('colour_join', blends[0]), ('join', blends[1])):
                 if blend:
@@ -985,14 +986,14 @@ def borders(name, e, out_dir):
 
 
 def _drawn(red, green, blue, alpha, e):
-    """How much each point of a card shows, as it is drawn: its alpha (under the cut word the particle's alpha less twice what the
-    picture's lacks of one), and where it is added, taken away or multiplied, the colour that is drawn there: the picture times the
+    """How much each point of a card shows, as it is drawn: its alpha (under the cut word twice what the particle's and the picture's
+    alpha pass one), and where it is added, taken away or multiplied, the colour that is drawn there: the picture times the
     first colour, or the two colours mixed by it, or that plus the second (the largest of each colour over its life)."""
     from PIL import ImageChops
     most = lambda keys, none: [min(max((k[c] for k in keys), default=none), 1.0) if keys else none for c in (1, 2, 3)]
     if e.get('alpha_cut'):
         first = max((k[1] for k in e.get('alpha') or ()), default=1.0)
-        alpha = alpha.point(lambda v: max(0, min(255, round(first * 255 - (255 - v) * 2))))
+        alpha = alpha.point(lambda v: max(0, min(255, round((first * 255 + v - 255) * 2))))
     blend = e.get('blend')
     if blend not in ('add', 'screen', 'subtract', 'multiply'):
         return alpha

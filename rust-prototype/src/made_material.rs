@@ -227,9 +227,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         colour = min(colour, vec3<f32>(1.0));
     }
     var alpha = clamp(t.a * p.first.a, 0.0, 1.0);
-    // w: the alpha is cut texel by texel: the particle's less twice what the picture's lacks of one.
+    // w: the alpha is cut texel by texel: twice what the particle's and the picture's pass one (Let's Go's own program).
     if (p.added.w > 0.5) {
-        alpha = clamp(p.first.a - (1.0 - t.a) * 2.0, 0.0, 1.0);
+        alpha = clamp((p.first.a + t.a - 1.0) * 2.0, 0.0, 1.0);
     }
     // w 2 and 3: the picture wears away: its alpha less the particle's (four times over at 3), times the alpha in second.w.
     if (p.added.w > 1.5) {
@@ -948,7 +948,7 @@ pub(super) fn plugin() -> MaterialPlugin<TwoColour> {
 
 #[cfg(test)]
 mod cut_tests {
-    /// ComboAMinusOneMinusA0MulTwo: the particle's alpha less twice what the picture's alpha lacks of one.
+    /// ComboAMinusOneMinusA0MulTwo, as Let's Go's own program has it: twice what the particle's and the picture's alpha pass one.
     /// A sliding mesh whose file adds the second picture's alpha, or takes it away, is not multiplied by it.
     #[test]
     fn a_second_pictures_alpha_is_added_where_the_file_says_so() {
@@ -968,7 +968,7 @@ mod cut_tests {
 
     #[test]
     fn a_cut_particle_loses_its_faint_texels_first() {
-        assert!(super::WGSL.contains("if (p.added.w > 0.5) {\n        alpha = clamp(p.first.a - (1.0 - t.a) * 2.0, 0.0, 1.0);"));
+        assert!(super::WGSL.contains("if (p.added.w > 0.5) {\n        alpha = clamp((p.first.a + t.a - 1.0) * 2.0, 0.0, 1.0);"));
         assert!(super::WGSL.contains("alpha = clamp((t.a - p.first.a) * select(1.0, 4.0, p.added.w > 2.5), 0.0, 1.0) * p.second.a;"));
     }
 }

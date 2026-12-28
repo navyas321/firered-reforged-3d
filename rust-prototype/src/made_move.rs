@@ -2769,7 +2769,7 @@ impl Made {
         }
         let view_fade = e.view_fade.filter(|_| e.mesh.is_some());
         let masked = e.picture.as_ref().is_some_and(|p| p.third.is_some()) && e.places.is_empty();
-        let apart = (!e.places.is_empty() || masked).then(|| {
+        let mut apart = (!e.places.is_empty() || masked).then(|| {
             let wraps = e.picture.as_ref().map_or([0.; 6], |p| {
                 let ([a, b, c, d], [x, y]) = (p.wraps(), p.third_wraps());
                 [a, b, c, d, x, y]
@@ -2779,6 +2779,16 @@ impl Made {
                 false => placed(&e.places, if e.places_by_life { t } else { age }, r(30), wraps),
             }
         });
+        // A third picture that is a sheet lies in the cell of its particle's life.
+        if let (Some((lie, _)), Some(p)) = (apart.as_mut(), e.picture.as_ref().and_then(|p| p.third.as_ref())) {
+            let cells = p.across * p.down;
+            if cells > 1 {
+                let cell = ((t * cells as f32) as u32).min(cells - 1);
+                let [across, down] = [p.across as f32, p.down as f32];
+                let [sx, sy, ox, oy] = lie[2];
+                lie[2] = [sx / across, sy / down, (ox + (cell % p.across) as f32) / across, (oy + (cell / p.across) as f32) / down];
+            }
+        }
         let sprite = Sprite { plus, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
             // Each particle's own chance place, by the number `placed` takes for a card's.
             let at: [[f32; 2]; 2] = std::array::from_fn(|i| {
@@ -3653,6 +3663,15 @@ mod tests {
         };
         assert!(far(0.) > 0.1, "born out from the middle: {}", far(0.));
         assert!((far(10.) / far(0.) - 0.9f32.powi(10)).abs() < 1e-3, "{} {}", far(10.), far(0.));
+    }
+
+    #[test]
+    fn a_third_picture_that_is_a_sheet_lies_in_the_cell_of_its_life() {
+        let of = |frame: f32| {
+            let m = lone(r#"{"count":1,"life":40,"size":[5,5,5],"picture":{"file":"p","across":1,"down":1,"frames":1,"second":{"file":"q","across":1,"down":1,"frames":1},"third":{"file":"r","across":1,"down":8,"frames":8,"join":"add"}}}"#);
+            m.sprites(frame, anchor)[0].apart.expect("the third's own place").0
+        };
+        assert_eq!((of(0.), of(20.), of(39.)), ([1., 0.125, 0., 0.], [1., 0.125, 0., 0.5], [1., 0.125, 0., 0.875]));
     }
 
     #[test]
