@@ -50,3 +50,21 @@ def test_the_added_places_rows_name_the_seats_our_people_sit_in():
                 found.add(name)
     assert {"seven_island_house_room1", "resort_gorgeous_house", "one_island_center", "four_island_lorelei_house"} <= found, found
     assert all(re.match("[a-z0-9_]+$", name) for name in found)
+
+
+def test_a_hand_row_on_one_of_let_s_go_s_chairs_seats_only_who_the_row_says_sits():
+    """D-2128: the game has no sitting pose, so a person a row puts on a chair stands through it unless the row's "sits" switch is on."""
+    import plan
+    spots = [{"id": "z:person:0", "cell": [1, 1], "pose": "chairwait01"}, {"id": "z:person:1", "cell": [2, 1], "pose": "stand"}]
+    rows = [{"event": "npc:1", "spot": "z:person:0"}, {"event": "npc:2", "spot": "z:person:1"}]
+    assert plan.seated(rows, spots) == set()
+    assert plan.seated([dict(rows[0], sits=True), rows[1]], spots) == {"npc:1"}
+
+
+def test_no_row_of_ours_keeps_anyone_on_a_chair_yet():
+    """Every row file: a "sits" switch is off until Let's Go's people are read to hold a sitting animation."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for name in sorted(os.listdir(os.path.join(here, "rows"))):
+        with open(os.path.join(here, "rows", name), encoding="utf-8") as f:
+            data = json.load(f)
+        assert not any(row.get("sits") for row in data.get("rows", [])), name
