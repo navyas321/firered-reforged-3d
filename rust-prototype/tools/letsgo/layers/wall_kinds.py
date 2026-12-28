@@ -174,6 +174,41 @@ def border(place, attributes):
     return out
 
 
+# The tiles FireRed draws a single boulder with (BUG-5e1a7bbb): one of a cell each, and a block two wide of rounded corners, its sides between
+# them where it is taller than two. A cliff's own corner or side run has no other half beside it.
+STONES = {('primary/general', m) for m in (0x9f, 0xaf, 0xb7)} | {('secondary/sevii_islands_123', m) for m in (0x344, 0x356, 0x357)} \
+    | {('secondary/sevii_islands_45', m) for m in (0x309, 0x30a)} | {('secondary/sevii_islands_67', 0x35b)}
+BLOCKS = [((0x98, 0x9a), (0xa0, 0xa2), (0xa8, 0xaa)), ((0x68, 0x6a), (0x70, 0x72), (0x78, 0x7a)), ((0x80, 0x82), (0x88, 0x8a), (0x90, 0x92))]
+
+
+def bouldered(place, cells, walls):
+    """(`walls` with 'w', a low rock, on every cell FireRed draws a boulder on, so no mass of rock is raised there, [[x, z, wide, deep]] of the
+    boulders)."""
+    width, tilesets = len(cells[0]), place.get('tilesets') or ()
+
+    def tile(x, z):
+        return place['cells'][z * width + x] & METATILE if 0 <= x < width and 0 <= z < len(cells) and cells[z][x] == '#' else None
+    found = []
+    for z, row in enumerate(cells):
+        for x, c in enumerate(row):
+            top = (tile(x, z), tile(x + 1, z))
+            if any((t, top[0]) in STONES for t in tilesets):
+                found.append([x, z, 1, 1])
+            for head, side, foot in BLOCKS:
+                if top != head:
+                    continue
+                last = z + 1
+                while (tile(x, last), tile(x + 1, last)) == side:
+                    last += 1
+                if (tile(x, last), tile(x + 1, last)) == foot:
+                    found.append([x, z, 2, last - z + 1])
+    letters = [list(row) for row in walls]
+    for x, z, wide, deep in found:
+        for k in range(deep):
+            letters[z + k][x:x + wide] = 'w' * wide
+    return [''.join(row) for row in letters], found
+
+
 def of(place, cells):
     """Rows of letters like the zone's `cells`, ' ' where the cell is not blocked."""
     width, out = len(cells[0]), []

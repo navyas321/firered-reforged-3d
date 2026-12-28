@@ -682,8 +682,8 @@ fn own_class_pics() -> &'static HashMap<(String, u16), String> {
 }
 /// What a person is drawn as on the map: its picture, marked with its trainer's class when that class has a model of its own (a BIRD KEEPER is
 /// not a ROCKER); `graphics` is the picture as a variable resolved it.
-fn own_class_graphics(map: &str, object: &Object, graphics: String) -> String {
-    match own_class_pics().get(&(map.to_string(), object.local_id)) {
+pub(crate) fn own_class_graphics(map: &str, local_id: u16, graphics: String) -> String {
+    match own_class_pics().get(&(map.to_string(), local_id)) {
         Some(pic) => crate::people_models::table().own_class_graphics(&graphics, pic),
         None => graphics,
     }
@@ -1058,7 +1058,7 @@ impl Actors {
             // The elevation the person has on its cell now (BUG-77067ad1), not its template's.
             elevation: a.current_elevation(here),
             movement: format!("{}", a.object.movement),
-            graphics: counter_dress(here, a.at, own_class_graphics(&self.map, &a.object, {
+            graphics: counter_dress(here, a.at, own_class_graphics(&self.map, a.object.local_id, {
                 let table = crate::people_models::table();
                 table.on_map(&self.map, &table.resolve(&a.object.graphics, |v| state.events.var_get(v).ok()))
             })),
@@ -2977,6 +2977,25 @@ mod tests {
         assert_eq!(actors.actors[i].current_elevation(world.map(GAME_CORNER)), 0);
         actors.sync(&mut world, &state);
         assert_eq!(world.map(GAME_CORNER).npcs.iter().find(|n| n.script == DADDY).map(|n| n.elevation), Some(0));
+    }
+
+    /// The world's own list is what a neighbouring map's people, and a game whose map scenes are off, are drawn from: a class with a model of
+    /// its own is marked there too (the six BURGLARS walked about in the POKeMANIAC's costume; FireRed lends both one picture).
+    #[test]
+    fn the_world_s_own_people_are_drawn_as_their_trainer_s_class() {
+        let world = World::load(&crate::game_data("world.json")).unwrap();
+        let drawn = |map: &str, script: &str| {
+            let n = world.map(map).npcs.iter().find(|n| n.script == script).unwrap_or_else(|| panic!("{script} on {map}"));
+            (crate::people_models::model_key(&n.graphics), n.graphics.clone())
+        };
+        for (map, script) in [("pokemon_mansion_2f", "PokemonMansion_2F_EventScript_Arnie"), ("pokemon_mansion_3f", "PokemonMansion_3F_EventScript_Simon"),
+            ("pokemon_mansion_b1f", "PokemonMansion_B1F_EventScript_Lewis"), ("cinnabar_gym", "CinnabarIsland_Gym_EventScript_Quinn")] {
+            let (key, graphics) = drawn(map, script);
+            assert_eq!(key, Some("tr0038_00_thief"), "{script}: {graphics}");
+        }
+        // The POKeMANIACs keep the costume.
+        let (key, graphics) = drawn("rock_tunnel_1f", "RockTunnel_1F_EventScript_Ashton");
+        assert_eq!(key, Some("tr0039_00_pokemaniac"), "{graphics}");
     }
 
     /// A trainer of a class with a model of its own is drawn as that class on the map: Route 13's BIRD KEEPER Sebastian walks as a ROCKER in FireRed's

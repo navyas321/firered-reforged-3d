@@ -82,3 +82,16 @@ def test_a_place_under_the_open_sky_is_lit_by_it():
     # a harbour stands on the sea, under its sky, and keeps the light it has
     dock = made_up('island_harbor', [0] * 4, indoor=True, map_type='MAP_TYPE_INDOOR', behaviors=[0x15])
     assert lit(dock, 'room') == (True, 'room', 1.0)
+
+
+def test_a_boulder_is_the_tile_fire_red_draws_as_one_and_never_a_cliff_s_corner():
+    """Kindle Road (BUG-5e1a7bbb): a small boulder, a tall one two wide, and beside them a ledge's corner of the same rock."""
+    place = {'tilesets': ['primary/general', 'secondary/sevii_islands_123'],
+             'cells': [0x98, 0x9a, 0, 0xaf,
+                       0xa0, 0xa2, 0, 0x344,
+                       0xa8, 0xaa, 0, 0,
+                       0x71, 0xaa, 0, 0xa8]}
+    cells = ['##.#', '##.#', '##..', '##.#']
+    walls, boulders = wall_kinds.bouldered(place, cells, ['rr r', 'rr r', 'rr  ', 'rr r'])
+    assert boulders == [[0, 0, 2, 3], [3, 0, 1, 1], [3, 1, 1, 1]]
+    assert walls == ['ww w', 'ww w', 'ww  ', 'rr r']

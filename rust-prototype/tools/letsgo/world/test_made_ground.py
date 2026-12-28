@@ -1453,6 +1453,10 @@ def test_the_rock_behind_and_beside_a_cave_mouth_stands_as_tall_as_its_gate():
     assert not tops, 'a walk just north of the mass would be hidden behind it'
 
 
+def test_the_rock_by_a_cave_mouth_stays_under_the_gates_lid():
+    """A rock top a little over the gate's roof showed through it as a square of dirt (Three Isle Port). The piece's top is 2.35 over its walk."""
+    assert 2.0 < made_ground.GATE_ROCK < 2.35
+
 def test_a_flight_with_a_shut_cell_at_one_end_climbs_as_the_column_beside_it():
     """One Island: a sign stone stands at the head of one column of the steps before the Center; that column climbed a whole step more than
     its neighbours and the flight split in two, with a green gap between (BUG-5e1a7bc1)."""
@@ -1471,6 +1475,23 @@ def test_a_lawn_s_edge_of_rock_cells_and_walks_stands_one_way_and_a_tall_face_le
     assert south and {s['lean'] for s in south} == {0} and not any(s['rock'] for s in south), south
     tall = dict(zone, heights=[[181] * 6, [181] * 6, [31] * 6, [31] * 6])
     assert any(s['rock'] and s['lean'] > 0 for s in made_ground.sides(tall, {})), 'a cliff still slopes'
+
+
+def test_a_ledge_that_runs_down_a_lawn_s_side_shows_from_play_s_view():
+    """Two Island, Four Island, Water Path: FireRed's ledges run on down the side of a lawn; ours stood upright there, faces the camera sees
+    edge on: a hair's line or nothing where the ledge is (BUG-5e1a7bc1)."""
+    zone = dict(kind='town', cells=['..#..'] * 3, walls=['  r  '] * 3, floor=['ggggg'] * 3, floor_kinds={'g': 'grass'},
+                heights=[[31, 31, 81, 81, 81]] * 3)
+    side = [s for s in made_ground.sides(zone, {}) if s['turn'] in (90, 270) and abs(s['line'] - 2) < 0.01]
+    assert side and all(s['rock'] and s['lean'] >= 0.2 for s in side), side
+
+
+def test_the_corner_of_a_ledge_is_no_pit():
+    """Two Island (18,10): the cell where the ledge turns lay at the lawn below, a square pit in the corner of the lawn above (BUG-5e1a7bc1)."""
+    zone = dict(kind='town', cells=['.#..', '.##.', '....'], walls=[' r  ', ' rr ', '    '], heights=[[31, 81, 81, 81], [31, 31, 81, 81], [31] * 4])
+    assert made_ground.laid(zone)['heights'][1][1] == 81
+    flat = dict(zone, heights=[[31, 181, 181, 181], [31, 31, 181, 181], [31] * 4])
+    assert made_ground.laid(flat)['heights'][1][1] == 31, 'a cliff\'s foot is no ledge\'s corner'
 
 
 def test_the_rock_beside_a_flight_wears_the_ground_of_the_walk_at_its_head():
