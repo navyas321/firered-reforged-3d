@@ -344,6 +344,12 @@ pub struct Emitter {
     pub bright: f32,
     /// Added to a particle's speed each frame.
     pub fall: [f32; 3],
+    /// The emitter's own program works the fall out, over the frames as a whole (`fall_whole`), not frame by frame.
+    #[serde(default)]
+    pub fall_whole: bool,
+    /// A texel whose alpha is at most this is not drawn (the picture program's kill); 0: none.
+    #[serde(default)]
+    pub alpha_test: f32,
     /// The share of its speed a particle keeps each frame (0: not said, all of it).
     pub drag: f32,
     /// Where particles are born (moves/FORM.md, `shape`; empty: a filled ball), and radians of the round ones (0: all the way).
@@ -376,6 +382,12 @@ pub struct Emitter {
     pub slide: Vec<[f32; 4]>,
     /// Let's Go, a mesh laid about its middle: where each of those two pictures starts to be read; empty: at the corner.
     pub slide_at: Vec<[f32; 2]>,
+    /// Let's Go: a mesh's pictures' chance: each particle takes its own place that much either way.
+    #[serde(default)]
+    pub slide_chance: Vec<[f32; 2]>,
+    /// Let's Go: the wearing program multiplies the picture by the point's alpha before it takes the wear off.
+    #[serde(default)]
+    pub erode_points: bool,
     /// Let's Go: the emitter of this file whose turns by chance are this one's too (born together: our grouping).
     pub turns_with: Option<u32>,
     /// Let's Go, a card of two pictures kept apart: where each lies (`placed`); empty: the pictures of `slide`.
@@ -891,15 +903,17 @@ pub fn placed(places: &[Place], age: f32, chance: f32, wraps: [f32; 6]) -> ([[f3
 /// How the first two pictures of `slide` lie at `age` frames: `[times across, times down, slid across, slid down]`, the slide kept
 /// within two pictures, so that a mirrored wrap comes round as well as a repeated one.
 pub fn laid(slide: &[[f32; 4]], age: f32) -> [[f32; 4]; 2] {
-    laid_from(slide, &[], age)
+    laid_from(slide, &[], [2.; 4], age)
 }
 
-/// `laid`, each picture read from its own start in `at`.
-pub fn laid_from(slide: &[[f32; 4]], at: &[[f32; 2]], age: f32) -> [[f32; 4]; 2] {
+/// `laid`, each picture read from its own start in `at`. `wraps` (as `Picture::wraps` gives them): a mirrored or repeated place
+/// is kept within two pictures, a clamped one is left where it is (folded, a start of -0.7 read the full edge).
+pub fn laid_from(slide: &[[f32; 4]], at: &[[f32; 2]], wraps: [f32; 4], age: f32) -> [[f32; 4]; 2] {
     std::array::from_fn(|i| {
         let [across, down, x, y] = slide.get(i).copied().unwrap_or([1., 1., 0., 0.]);
         let [from_x, from_y] = at.get(i).copied().unwrap_or([0.; 2]);
-        [across, down, (x * age + from_x).rem_euclid(2.), (y * age + from_y).rem_euclid(2.)]
+        let kept = |place: f32, wrap: f32| if wrap == 1. || wrap == 2. { place.rem_euclid(2.) } else { place };
+        [across, down, kept(x * age + from_x, wraps[2 * i]), kept(y * age + from_y, wraps[2 * i + 1])]
     })
 }
 
@@ -991,6 +1005,18 @@ fn travel(keep: f32, age: f32) -> (f32, f32) {
     }
     let run = (1. - keep.powf(age)) / (1. - keep);
     (run, (age - run) / (1. - keep))
+}
+
+/// How far a fall of 1 a frame has taken a particle of `age`: frame by frame (`travel`), or as a program that works it out
+/// itself has it, over the frames as a whole.
+fn fallen(keep: f32, age: f32, whole: bool) -> f32 {
+    if !whole {
+        travel(keep, age).1
+    } else if keep <= 0. || keep >= 1. {
+        age * age * 0.5
+    } else {
+        (age - (keep.powf(age) - 1.) / keep.ln()) / (1. - keep)
+    }
 }
 
 /// The point of a `points` shape the particle of chance `r` (0 to 1) takes, and its way out; the middle where it has none.
@@ -2185,7 +2211,7 @@ impl Made {
         let far = from_middle.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-6);
         // Unity's axes are mirrored as the game's points are: x turns over, and with it the turns about y and z.
         let (velocity, orbit) = ([-e.velocity[0], e.velocity[1], e.velocity[2]], [e.orbit[0], -e.orbit[1], -e.orbit[2]]);
-        let (run, fell) = travel(e.drag, age);
+        let (run, fell) = (travel(e.drag, age).0, fallen(e.drag, age, e.fall_whole));
         // (a speed limit takes its share off what is laid on over the life as well)
         let laid = if e.damps_all { run } else { age };
         // Where the emitter itself has moved to: by the particle's birth, or by now where the particle goes with it.
@@ -2305,7 +2331,7 @@ impl Made {
                 };
                 let turn = if takes("rotation") {
                     let spin = parent.spin + (pr(11) - 0.5) * parent.spin_random;
-                    parent.turn_random * pr(9) + parent.rotation * (1. - parent.rotation_random * pr(12)) + spin * travel(parent.spin_drag, when - born).0
+                    parent.turn_random * (pr(9) - 0.5) + parent.rotation * (1. - parent.rotation_random * pr(12)) + spin * travel(parent.spin_drag, when - born).0
                 } else {
                     0.
                 };
@@ -2353,7 +2379,7 @@ impl Made {
             let pos = place(age);
             // The way it flies, from a frame of its own path about its emitter: a beam flies 0.00002 m a frame only to say its way, less than the
             // sway of the node it goes with, and lost in a battle's own numbers (its stage stands 4000 m off).
-            let flight: Option<([f32; 3], f32)> = (e.draw == "stretched").then(|| {
+            let flight: Option<([f32; 3], f32)> = (e.draw == "stretched" || e.draw == "along").then(|| {
                 let (a, b) = (self.flown(s, e, &r, born, born + (age - 1.).max(0.), frame), self.flown(s, e, &r, born, born + age.max(1.), frame));
                 let yaw = origin(if follows { frame } else { born }).1;
                 let roll = self.set_roll(s.handle, if follows { frame } else { born });
@@ -2408,7 +2434,7 @@ impl Made {
                 })
             });
             let spin = e.spin + (r(11) - 0.5) * e.spin_random;
-            let turn = e.turn_random * r(9) + e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0 + turned;
+            let turn = e.turn_random * (r(9) - 0.5) + e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0 + turned;
             // A card stretched along its flight stands by that flight: only a half turn at birth turns it, end for end.
             let turn = if e.draw != "stretched" { turn } else if e.rotation.cos() < -0.999 { std::f32::consts::PI } else { 0. };
             // The material's word says whether the second colour is used; without it, a mask picture's or a mixing material's.
@@ -2453,7 +2479,7 @@ impl Made {
         });
         // A stretched mesh lies along its flight, and the emitter's turn is in the way it flies. Its own are left: the chance turn
         // and the spin about its length, and a half turn about x, which lays it end for end.
-        let turn3 = if e.draw == "stretched" && e.mesh.is_some() {
+        let turn3 = if (e.draw == "stretched" || e.draw == "along") && e.mesh.is_some() {
             turn3.map(|_| {
                 let born = e.turn3.filter(|t| t[1][1] != 0.).map_or(0., |t| t[1][0] * (1. - t[1][1] * r(17)));
                 let spin = e.spin_across.map_or(0., |s| (s[1][0] + (r(20) - 0.5) * s[1][1]) * travel(e.spin_drag, age).0);
@@ -2492,7 +2518,14 @@ impl Made {
                 false => placed(&e.places, if e.places_by_life { t } else { age }, r(30), wraps),
             }
         });
-        let sprite = Sprite { apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| laid_from(&e.slide, &e.slide_at, age), |(lie, _)| [lie[0], lie[1]])) };
+        let sprite = Sprite { apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
+            // Each particle's own chance place, by the number `placed` takes for a card's.
+            let at: [[f32; 2]; 2] = std::array::from_fn(|i| {
+                let [from, chance] = [&e.slide_at, &e.slide_chance].map(|v| v.get(i).copied().unwrap_or([0.; 2]));
+                std::array::from_fn(|n| from[n] - chance[n] * (1. - 2. * r(30)))
+            });
+            laid_from(&e.slide, &at, e.picture.as_ref().map_or([2.; 4], |p| p.wraps()), age)
+        }, |(lie, _)| [lie[0], lie[1]])) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
@@ -2676,6 +2709,10 @@ const PUSH_BACK: f32 = 0.18;
 fn screen_value(v: f32) -> f32 {
     if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1. / 2.4) - 0.055 }
 }
+
+#[cfg(test)]
+#[path = "mesh_start_tests.rs"]
+mod mesh_start_tests;
 
 #[cfg(test)]
 mod tests {
@@ -3413,7 +3450,7 @@ mod tests {
     fn the_added_fins_alpha_falls_from_core_to_rim() {
         // A picture doubled down the fin and laid 1.2 times about its middle: the core is read near the doubled picture's
         // middle, the rim past its end. (The ramp is made up: brightest in the middle, gone toward the ends.)
-        let [first, _] = laid_from(&[[1.2, 1.2, 0., 0.]], &[[-0.1, -0.05]], 0.);
+        let [first, _] = laid_from(&[[1.2, 1.2, 0., 0.]], &[[-0.1, -0.05]], [2.; 4], 0.);
         let alpha = |t: f32| (1.2 - 3.2 * (t.rem_euclid(1.) - 0.5).abs()).clamp(0., 1.);
         let read = |v: f32| alpha(v * first[1] + first[3]);
         assert!(read(0.5) > 0.8 && read(1.) < 0.1, "{} {}", read(0.5), read(1.));
@@ -3435,6 +3472,29 @@ mod tests {
         assert_eq!((first.len(), &first), (3, &second));
         let [first, second] = turns("");
         assert_ne!(first, second);
+    }
+
+    #[test]
+    fn a_fall_the_program_works_out_is_over_the_frames_as_a_whole() {
+        // The vertex programs' own sum: g t^2/2, and with drag d: g (t - (d^t - 1) / ln d) / (1 - d).
+        for (drag, age, frame_by_frame, whole) in [(0., 10., 45., 50.), (0.5, 4., 4.25, 5.294_92)] {
+            let y = |more: &str| {
+                let m = lone(&format!(r#"{{"count":1,"life":50,"size":[5,5,5],"fall":[0,-100,0],"drag":{drag}{more}}}"#));
+                m.sprites(age, |_, _| Anchor { pos: [0.; 3], yaw: 0. })[0].pos[1]
+            };
+            let (stepped, smooth) = (y(""), y(r#","fall_whole":true"#));
+            assert!((smooth / stepped - whole / frame_by_frame).abs() < 1e-3, "drag {drag}: {stepped} {smooth}");
+        }
+    }
+
+    #[test]
+    fn a_random_turn_at_birth_lies_either_way_of_the_born_angle() {
+        // The programs' own words (ew106's kirakira): angle = born + (chance - 0.5) * random.
+        let m = lone(r#"{"count":200,"life":50,"size":[5,5,5],"rotation":0.785,"turn_random":0.5}"#);
+        let turns: Vec<f32> = m.sprites(1., |_, _| Anchor { pos: [0.; 3], yaw: 0. }).iter().map(|s| s.turn - 0.785).collect();
+        let (low, high) = turns.iter().fold((1f32, -1f32), |(l, h), &x| (l.min(x), h.max(x)));
+        assert_eq!(turns.len(), 200);
+        assert!((-0.2501..-0.15).contains(&low) && (0.15..0.2501).contains(&high), "{low} {high}");
     }
 
     #[test]
@@ -4302,6 +4362,25 @@ mod tests {
         assert_eq!((at(3.).clip, at(3.).secs), (0, Some(0.1)));
         assert_eq!((at(36.).clip, at(36.).secs), (1, Some(0.7)));
         assert_eq!((at(48.).clip, at(48.).secs), (0, Some(0.1)));
+    }
+
+    /// GUILLOTINE: the claws are unseen until the frame that shows them and names their state, and that state starts there.
+    #[test]
+    fn a_model_unseen_until_its_state_is_asked_is_not_drawn_sooner() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":220,"steps":[
+                {"at":55,"to":205,"do":"model","handle":4,"file":"made/x.gfbmdl"},
+                {"at":55,"to":55,"do":"model_visible","handle":4,"visible":0},
+                {"at":91,"to":91,"do":"model_visible","handle":4,"visible":1},
+                {"at":91,"to":91,"do":"model_clip","handle":4,"file":"x.gfbanmcfg"},
+                {"at":91,"to":91,"do":"model_state","handle":4,"state":"x_open"}]},
+              "files":{},"models":{"made/x.gfbmdl":"models/x.glb"},"animated":["models/x.glb"],
+              "states":{"made/x.gfbmdl":["x_close","x_open"]}}"#,
+        )
+        .expect("the made-up move reads");
+        assert!(m.models(60., anchor).is_empty());
+        let shown = m.models(97., anchor).remove(0);
+        assert_eq!((shown.clip, shown.secs), (1, Some(0.1)));
     }
 
     /// The move's tint multiplies every particle from its frame, glides over the step's frames and ends at a reset.
