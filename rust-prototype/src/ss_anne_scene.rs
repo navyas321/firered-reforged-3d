@@ -286,8 +286,32 @@ mod tests {
         let crosses = 3.8 + lean.tan() * (sea - place[1]).abs();
         assert!((crosses - 4.57).abs() < 0.01 && crosses > 4.0, "outside her hull at the sea line: {crosses}");
         let forward = sheen.at[0] - ship[0];
-        assert!((forward - (-6.785)).abs() < 1e-3, "its forward end: {forward}");
-        assert!((forward + 21.0 - 14.2).abs() < 0.05, "its after end: {}", forward + 21.0);
+        assert!((forward - (-8.56)).abs() < 1e-3, "its forward end: {forward}");
+        assert!((forward + 21.0 - 12.44).abs() < 0.05, "its after end: {}", forward + 21.0);
+    }
+
+    /// The sheets are placed where the file first stands them against her (the side shot's first frame), so that none stands in open
+    /// water behind her (BUG-5e1a7bb5): her stern's end is 13 cells from her middle (13.02 her model's), the sea line at 12.5.
+    #[test]
+    fn her_sheets_end_at_her_stern_and_none_stands_in_open_water_behind_her() {
+        let (ship, sea) = ([41., -1.5, 25.], -0.5);
+        for (turn, way) in [(0., 1.0_f32), (std::f32::consts::PI, -1.)] {
+            let sheen = sheen_effect(ship, turn);
+            let along = (sheen.at[0] - ship[0]) * way;
+            assert!((along - (-8.56)).abs() < 1e-3, "the side shot's first frame: {along}");
+            assert!(along + 21.0 <= 12.5, "the side sheets end at her stern: {}", along + 21.0);
+            // The stern's sheet: its place 21.2 of the effect's, 1.1 under the sea, leaning 0.6632 astern, 5 high.
+            let (lean, card) = (0.6632_f32, 5.0_f32);
+            let place = made_at(&sheen, [21.2, -0.6, 0.]);
+            let out = (place[0] - ship[0]) * way;
+            assert!((out - 12.64).abs() < 0.01, "at her stern's plates: {out}");
+            let crosses = out + lean.tan() * (sea - place[1]);
+            assert!((crosses - 13.50).abs() < 0.02 && (crosses - 13.02).abs() < 0.6, "crosses the sea close behind her: {crosses}");
+            let top = place[1] + card / 2. * lean.cos();
+            assert!((top - (sea + 0.87)).abs() < 0.01, "its top edge: {top}");
+            let wake = wake_effect(ship, turn, sea);
+            assert!(((wake.at[0] - ship[0]) * way - (-6.785)).abs() < 1e-3, "what flows keeps the shot's middle: {:?}", wake.at);
+        }
     }
 
     /// A camera on the player puts a boat on the player's own tile at the screen's middle and each tile to its right 16 pixels on.
