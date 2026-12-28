@@ -2312,30 +2312,8 @@ def stair_beyond(zone, x, z):
 def kept_open(zone, blind):
     """`blind` (the shut cells nobody sees, to be walled) without a way out between trees and without a stair lying past a way out: nothing
     stands there (BUG-5e1a7bc4, BUG-5e1a7bc7)."""
-    open_ = way_cleared(zone) | set(lying_stairs(zone))
+    open_ = way_cleared(zone) | made_ground.shut_flights(zone)
     return [c for c in blind if tuple(c) not in open_]
-
-
-def lying_stairs(zone):
-    """{(x, z): the turn} of the shut stair cells FireRed draws running on past a way out to the north or south: a stair that lies there."""
-    out, cells = {}, zone.get('cells', ())
-    under_sky = zone.get('kind') in OPEN or zone.get('sky')      # Mt. Ember's summit is a cave under it (BUG-5e1a7bdb)
-    for door in zone.get('doors', ()) if under_sky else ():
-        if door.get('dir') not in ('north', 'south'):
-            continue
-        dz = WAYS[door['dir']][1]
-        for x, z in door['cells']:
-            z += dz
-            shut = lambda u, v: stair_beyond(zone, u, v) and v < len(cells) and u < len(cells[v]) and cells[v][u] == '#'
-            while shut(x, z):
-                out[x, z] = 0 if dz < 0 else 180
-                for way in (-1, 1):      # as wide as the flight FireRed draws (the summit's is three)
-                    u = x + way
-                    while shut(u, z):
-                        out[u, z] = out[x, z]
-                        u += way
-                z += dz
-    return out
 
 
 def behind_houses(world, name, zone, rows):
@@ -2577,7 +2555,6 @@ STAIR_X = {'left': 0.5, 'middle': 0.5, 'right': 0.5, 'narrow_left': 0.25, 'narro
 # the donor's stair is 0.93 of a cell deep, and its treads' back corners lie up to 0.025 under a straight slope: filled to the cell, and proud
 # of the slope the made ground lays under it, whose lawn else showed through as green stripes
 STAIR_DEEP, STAIR_PROUD, STAIR_HIGH = 1.0753, 0.035, 0.5      # cells the donor's stair climbs
-STAIR_LAIN = 0.25      # of its height: a stair that lies past a way out keeps its treads' stripes and no climb
 
 
 def cliff_cuts(romfs, world, work, asked):
@@ -2658,21 +2635,15 @@ def cliff_row(role, zone, sets):
 
 def stair_pieces(zone, cuts):
     """Let's Go's stone stair (`cuts`: {'left' | 'middle' | 'right' | 'narrow_left' | 'narrow_right': (path, lift)}) on each cell of a flight,
-    on the slope the made ground lays there, its width cut to the flight's: never squeezed. Past a way out (lying_stairs) it lies nearly flat
-    on the ground: FireRed's striped flight seen from above, never a climb into the sky and never a wall's block (BUG-5e1a7bc7)."""
-    flights, lying = made_ground.flights(zone), lying_stairs(zone)
-    every = set(flights) | set(lying)
+    on the slope the made ground lays there, its width cut to the flight's: never squeezed. A shut flight past a way out is one of them."""
+    flights = made_ground.flights(zone)
+    every = set(flights)
     out = []
     for (x, z) in sorted(every, key=lambda f: (f[1], f[0])):
         west, east = (x - 1, z) in every, (x + 1, z) in every
         worn_ = ['middle'] if west and east else ['left'] if east else ['right'] if west else ['narrow_left', 'narrow_right']
         for part in worn_:
             uri, lift = cuts[part]
-            if (x, z) not in flights:
-                floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
-                out.append(dict(model=uri, at=[round(x + STAIR_X[part], 4), round(floor + STAIR_PROUD + lift * STAIR_LAIN, 4), z + 0.5],
-                                turn=lying[x, z], scale=[1, STAIR_LAIN, STAIR_DEEP], dress=True))
-                continue
             middle, rise = flights[x, z]
             high = max(abs(rise) / STAIR_HIGH, 1)      # a climb of a whole cell in one: the stair as high as it
             out.append(dict(model=uri, at=[round(x + STAIR_X[part], 4), round(middle - abs(rise) / 2 + STAIR_PROUD + lift * high, 4), z + 0.5],
@@ -2936,7 +2907,7 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     # a way out takes no plant, neither the kind's own length nor its block: its cell and the one past it stay open lawn or path
     open_ways = {(x, z) for x, z in way_cells(zone) if zone.get('walls') and 0 <= z < len(zone['walls']) and 0 <= x < len(zone['walls'][z]) and zone['walls'][z][x] in PLANTS}
     cleared = way_cleared(zone)
-    taken = set(taken) | open_ways | cleared | made_ground.pier_heads(zone) | {(x, z) for x, z, _ in zone.get('hall_deck', ())}      # (a harbour hall's deck is pier: no wall piece)
+    taken = set(taken) | open_ways | cleared | made_ground.pier_heads(zone) | made_ground.shut_flights(zone) | {(x, z) for x, z, _ in zone.get('hall_deck', ())}      # (a harbour hall's deck is pier: no wall piece)
     open_ = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '# ~'}
     wet = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~'}
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
@@ -3583,6 +3554,9 @@ def ring_rock(rises, beside):
         for n, left, right in (((x, z + 1), (x, z + 1), (x + 1, z + 1)), ((x, z - 1), (x + 1, z), (x, z)),
                                ((x + 1, z), (x + 1, z + 1), (x + 1, z)), ((x - 1, z), (x, z), (x, z + 1))):
             low = beside(*n)
+            if low is not None and n not in rises:      # toward the zone: past a top the lean of the side beside it leaves a notch
+                along = ((n[0] - 1, n[1]), (n[0] + 1, n[1])) if n[0] == x else ((n[0], n[1] - 1), (n[0], n[1] + 1))
+                low = min([low] + [v for c in along if c not in rises and (v := beside(*c)) is not None])
             if low is not None and low < high - made_ground.EDGE:
                 shapes['wall'].append(((left[0], low, left[1]), (right[0], low, right[1]), (right[0], high, right[1]), (left[0], high, left[1])))
     return {role: quads for role, quads in shapes.items() if quads}

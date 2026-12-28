@@ -303,6 +303,39 @@ def _east_corners(place, width, height, rows, heights):
     return out
 
 
+def _lying_heights(rows, walls, lying, heights, dead):
+    """{cell: height} of the shut stair cells past a way out and of the ground behind them: a flight climbs OPEN_STEP a row, the north end
+    higher as FireRed draws every stair, from the row beside a walk that is reached; what lies past its far end stands at the far end's level,
+    so no flight ends in the air (BUG-5e1a7bc7, BUG-5e1a7bdb)."""
+    height, width = len(rows), len(rows[0])
+    inside = lambda x, z: 0 <= z < height and 0 <= x < width
+    live = lambda x, z: inside(x, z) and rows[z][x] not in '#~ ' and (x, z) not in dead and (x, z) not in lying
+    out = {}
+    for flight in _bodies(lying):
+        xs, zs = {x for x, _ in flight}, {z for _, z in flight}
+        south, north = [(x, max(zs) + 1) for x in xs if live(x, max(zs) + 1)], [(x, min(zs) - 1) for x in xs if live(x, min(zs) - 1)]
+        if not south and not north:
+            continue
+        up = 1 if south else -1
+        anchor = max(heights.get(c, 0) for c in south or north)
+        for x, z in flight:
+            k = max(zs) - z if south else z - min(zs)
+            out[x, z] = round(anchor + up * OPEN_STEP * (k + 0.5))
+        far = anchor + up * OPEN_STEP * len(zs)
+        past = min(zs) - 1 if south else max(zs) + 1
+        todo, seen = [(x, past) for x in xs], set()
+        while todo:
+            x, z = todo.pop()
+            if (x, z) in seen or (x, z) in flight or not inside(x, z) or (min(zs) <= z if south else z <= max(zs)):
+                continue
+            if not (rows[z][x] not in '#~ ' and (x, z) in dead or rows[z][x] == '#' and walls and walls[z][x] != 'r'):
+                continue
+            seen.add((x, z))
+            out[x, z] = far
+            todo += _around((x, z))
+    return out
+
+
 def table(place, zone):
     """The zone file's keys for an added place: `floor`, `floor_kinds`, `heights` (a shut cell takes the highest walked level nearest it, so
     that a mass of rock between two levels takes the higher) and, for a cave, `walls` (a town's and a route's are written with the zone)."""
@@ -341,10 +374,12 @@ def table(place, zone):
     under_rock = _lift_falls(place, zone, heights, _fall_blocks(place, width, height))
     walls = zone.get('walls')
     # outwards, a ring at a time: first from the walked cells through the shut ones, then from the water what no walk reaches (a rock in the sea)
-    for c in _dead_ends(place, zone, walked, wet):      # they take the height of the mass they lie in
+    dead = _dead_ends(place, zone, walked, wet)
+    for c in dead:      # they take the height of the mass they lie in
         heights.pop(c, None)
     heights.update(_under_banks(place, width, height, rows, heights))
-    heights.update(_behind_faces(place, width, height, rows, heights))
+    behind = _behind_faces(place, width, height, rows, heights)
+    heights.update(behind)
     for ring, reaches in ((set(heights) - wet - pools, lambda c: not (walls and walls[c[1]][c[0]] == 'w')), (None, lambda c: True)):
         ring = set(heights) if ring is None else ring
         while ring:
@@ -356,6 +391,12 @@ def table(place, zone):
             heights.update(found)
             ring = set(found)
     heights.update(_east_corners(place, width, height, rows, heights))
+    # FireRed's rock stair runs on past a way out that nobody walks on beyond: a shut stair cell is a flight, never rock (BUG-5e1a7bc7)
+    lying = {(x, z) for x, z in every if rows[z][x] == '#' and place['behaviors'][z * width + x] == MB_ROCK_STAIRS}
+    shut_walls = zone.get('walls') or ([''.join('r' if c == '#' else ' ' for c in row) for row in rows] if zone.get('kind') == 'cave' else None)
+    if shut_walls:
+        shut_walls = [''.join(' ' if (x, z) in lying else c for x, c in enumerate(row)) for z, row in enumerate(shut_walls)]
+    heights.update(_lying_heights(rows, shut_walls, lying, heights, dead))
     shut = []
     for block in under_rock:      # water out of the rock: its own cells carry the slope, up from what it lands on
         z1 = max(z for _, z in block)
@@ -369,13 +410,13 @@ def table(place, zone):
     heights.update({c: heights.get(c, 0) - BATH for c in walked if place['behaviors'][c[1] * width + c[0]] == MB_PUDDLE})
     plain = PLAIN.get(zone.get('kind'), 'ground')
     letters = [[' ' if rows[z][x] == '#' else LETTERS[kinds.get((x, z), plain)] for x in range(width)] for z in range(height)]
-    # FireRed's rock stair runs on past a way out that nobody walks on beyond: a shut stair cell is a stair lying, never rock (BUG-5e1a7bc7)
-    lying = {(x, z) for x, z in every if rows[z][x] == '#' and place['behaviors'][z * width + x] == MB_ROCK_STAIRS}
     for x, z in lying:
         letters[z][x] = LETTERS['stairs']
     used = {c for row in letters for c in row} - {' '}
     out = {'floor': [''.join(row) for row in letters], 'floor_kinds': {letter: kind for kind, letter in LETTERS.items() if letter in used},
            'heights': [[heights.get((x, z), 0) for x in range(width)] for z in range(height)]}
+    if behind:      # the rock's field takes a face from its neighbours; these keep the upper ground's height (made_ground.rock_field)
+        out['upper'] = [list(c) for c in sorted(behind, key=lambda c: (c[1], c[0]))]
     if shut:
         out['fall_shut'] = [list(c) for c in sorted(shut, key=lambda c: (c[1], c[0]))]
     if bath:
