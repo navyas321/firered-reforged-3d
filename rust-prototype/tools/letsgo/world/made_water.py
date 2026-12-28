@@ -203,8 +203,9 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None):
         for dx, dz in shores:
             top = round(min(height(x + dx, z + dz), level + BAND_UP), 4)
             foot = (x + dx, z + dz) in falls
-            if foot:      # the fall's whole last row: up to its north edge, on the slope
-                top = round(slope(x + dx, z + dz)[0][0] + BAND_LIFT, 4)
+            if foot:      # on the slope, no higher up it than a shore's third row stands (BUG-5e1a7bd0: read from the bottom it holds the teeth)
+                high, low = slope(x + dx, z + dz)[0]
+                top = round(low + (high - low) * BAND_UP + BAND_LIFT, 4)
             along = (dz, -dx)      # the edge, walked so that the strip's face is up
             start = (x + 0.5 + 0.5 * dx - 0.5 * along[0], z + 0.5 + 0.5 * dz - 0.5 * along[1])
 
@@ -221,7 +222,7 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None):
                 pz = start[1] + end * along[1] + stretch * along[1] + under(dx, dz) * dz
                 u = BAND_U * ((ox + px) * along[0] + (oz + pz) * along[1])
                 if row == 2 and foot:
-                    px, pz = px + dx, pz + dz
+                    px, pz = px + dx * BAND_UP, pz + dz * BAND_UP
                 px, pz = round(px, 4), round(pz, 4)
                 return ((px - into * dx, top if row == 2 else round(level + BAND_LIFT, 4), pz - into * dz), (u, v), BAND_ALPHA)
             for row in (0, 1):

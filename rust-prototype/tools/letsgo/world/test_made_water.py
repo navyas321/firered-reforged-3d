@@ -223,9 +223,23 @@ def test_the_foot_s_foam_covers_the_fall_s_last_row_at_the_alpha_let_s_go_s_own_
     zone, wet = _fall_water()
     _, band = made_water.shapes(zone, wet)
     slope_at = lambda z: 3.0 - (z - 1) / 2
-    top = [a for p, (_, v), a in band if v == 0.85 and p[2] == 2.0 and abs(p[1] - slope_at(2) - made_water.BAND_LIFT) < 1e-3]
+    at = 3.0 - made_water.BAND_UP
+    top = [a for p, (_, v), a in band if v == 0.85 and abs(p[2] - at) < 1e-3 and abs(p[1] - slope_at(at) - made_water.BAND_LIFT) < 1e-3]
     assert top and set(top) == {153}, set(top)
     assert {a for _, _, a in band} == {153}, 'a fall s foot and a shore wear one band'
+
+
+def test_the_band_at_a_fall_s_foot_stands_no_higher_than_a_shore_s():
+    """BUG-5e1a7bd0, step 7: the foot's third row lay a whole cell up the slope; read from the bottom it holds the teeth, a cell long."""
+    zone, wet = _fall_water()
+    _, band = made_water.shapes(zone, wet)
+    slope_at = lambda z: 3.0 - (z - 1) / 2      # the fall's cells run from z 1 to the pool's line at z 3
+    third = [p for p, (_, v), _ in band if v == 0.85 and 1.0 < p[2] < 3.0 and abs(p[2] % 1 - 0.2) > 1e-3]      # (not the lines across the fall)
+    assert third, 'the foot has its third row on the slope'
+    for p in third:
+        assert abs(p[2] - (3.0 - made_water.BAND_UP)) < 1e-3 and abs(p[1] - slope_at(p[2]) - made_water.BAND_LIFT) < 1e-3, p
+    low = round(2.0 + made_water.BAND_LIFT, 4)
+    assert all(abs(p[1] - low) < 1e-3 for p, (_, v), _ in band if v in (0.15, 0.54) and p[2] >= 3.0), 'the first two rows as they were'
 
 
 def test_a_fall_s_net_lies_four_times_as_often_across_as_along():
