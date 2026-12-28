@@ -41,6 +41,7 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - A move's lights, stars and pools are no longer blown up on a large Pokémon.
 - PAY DAY's coins are gold again, and the rocks and spikes of nine other moves are no longer washed white.
 - The gate on the S.S. ANNE's empty dock now closes the whole gangway.
+- Dirt paths have a clean, narrow leafy edge: no more thin stripes beside them.
 - In Vermilion City the person in the house who could not be reached can be walked up to, and the TV in the Cerulean City house answers again.
 - The Ruby and the Sapphire lie on their flat square stones, not on rocks.
 - With Brilliant Diamond's files, a waterfall's mist fades out at the edge of its water instead of lying over rock and floor.
