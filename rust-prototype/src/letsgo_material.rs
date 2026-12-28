@@ -1644,6 +1644,10 @@ pub(super) fn outer_water_look(
         if water.bed {
             if let Some(h) = made.bed_of(&water.map) {
                 c.entity(entity).try_insert((MeshMaterial3d(h.clone()), Visibility::Inherited, LgSeen, bevy::light::NotShadowReceiver));
+            } else if made.sea_of(&water.map).is_some() {
+                // a made zone's sheet lies over its ground's own bed, which no file of water names: the plain bed shows under the sea
+                // laid past its edge. Over nothing that sea was bluer, along a straight line (BUG-5e1a7bcd).
+                c.entity(entity).try_insert(Visibility::Inherited);
             }
         } else if let Some(h) = made.sea_of(&water.map).filter(|h| field.get(*h).is_some_and(|m| look_pictures_loaded(m, &images))) {
             c.entity(entity)
@@ -6067,6 +6071,21 @@ mod made_water_look_tests {
             assert_eq!(made.sea_of("memorial_pillar"), Some(&sheet), "{key}");
         }
         std::fs::remove_dir_all(&folder).ok();
+    }
+
+    /// Six Island and Birth Island: the sea changed colour along the zone's edge. Inside it the sheet lies over the made bed, past it over
+    /// nothing, because a made zone records its sheet and no bed (BUG-5e1a7bcd).
+    #[test]
+    fn the_sea_past_a_made_zone_s_edge_has_its_bed_under_it() {
+        let mut app = App::new();
+        app.init_resource::<MadeWater>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Image>>().add_systems(Update, outer_water_look);
+        let bed = app.world_mut().spawn((super::super::presentation::OuterWater { map: "six_island".into(), bed: true }, Visibility::Hidden)).id();
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(bed), Some(&Visibility::Hidden), "no water of its own: no bed");
+        let handle = app.world_mut().resource_mut::<Assets<FieldMaterial>>().add(look(None));
+        note_zone_water(&mut app.world_mut().resource_mut::<MadeWater>(), &format!("six_island a {} 1", firered_native_prototype::world_zone::placed([0.; 3]).map(|v| format!("{v:.3}")).join(" ")), &handle, KIND_WATER);
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(bed), Some(&Visibility::Inherited));
     }
 
     /// The sheet laid for a map that borrows a donor's water is dressed plain first; it takes the donor's look when it is recorded AND its pictures are in, not before.
