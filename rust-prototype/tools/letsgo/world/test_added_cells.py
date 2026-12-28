@@ -19,6 +19,14 @@ def kind_of(table, x, z):
     return table['floor_kinds'].get(table['floor'][z][x])
 
 
+def test_a_stair_that_runs_on_past_a_way_out_lies_and_is_no_rock():
+    # FireRed's way up to MOLTRES: rock stairs (0x2A) nobody walks on, north of the arrow warp
+    stair = {(1, 0): 0x2A, (1, 1): 0x2A}
+    got = added_cells.table(place(['...', '...', '...'], stair), dict(zone(['###', '###', '#.#']), walls=['rrr', 'rrr', 'r r']))
+    assert [kind_of(got, 1, z) for z in (0, 1)] == ['stairs', 'stairs']
+    assert got['walls'] == ['r r', 'r r', 'r r']
+
+
 def test_a_sand_behaviour_is_sand_and_a_ledge_drops_one_step():
     # north: grass, tall grass, sand, a ladder; a ledge across, broken by rock stairs; south: ice, thin ice, a pit
     rows = ['.....', 'vv.vv', '.....', '....#', '~~~~~']
