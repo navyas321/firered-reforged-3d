@@ -1501,3 +1501,16 @@ def test_the_rock_beside_a_flight_wears_the_ground_of_the_walk_at_its_head():
                 heights=[[181] * 3, [181, 131, 181], [181, 56, 181], [31] * 3])
     _, faced = made_ground.rock_field(zone)
     assert faced and {kind for _, kind in faced.values()} <= {'rock', 'sand'}, faced
+
+
+def test_a_shut_cell_on_a_beach_is_sand_and_on_a_lawn_stays_lawn():
+    """BUG-5e1a7bd1: a strip of lawn under a fence by the sea, a lawn square under a sign stone on sand."""
+    zone = dict(zone='x', kind='town', cells=['...', '.#.', '~#~', '...', '.#.'], walls=['   ', ' f ', ' f ', '   ', ' f '],
+                floor=['sss', 's s', '   ', 'ggg', 'g g'], floor_kinds={'s': 'sand', 'g': 'grass'})
+    assert made_ground.laid(zone)['floor'] == ['sss', 'sss', '   ', 'ggg', 'g g']
+    mixed = dict(zone, floor=['sss', 'g s', '   ', 'ggg', 'g g'])
+    assert made_ground.laid(mixed)['floor'][1] == 'g s', 'two grounds round it: as before'
+    assert made_ground.laid(dict(zone, kind='cave'))['floor'] == zone['floor'], 'a cave keeps its own'
+    gate = made_ground.laid(zone, under=[(1, 1)])
+    assert (gate['cells'][1], gate['floor'][1]) == ('...', 'sss'), 'under a gate too'
+
