@@ -1163,7 +1163,7 @@ def apart(files, before, manifest, infos, out_dir, stood=()):
                 emitters[i] = e = r
                 print('  card laid apart: %s %s; largest alpha at its left %.2f, right %.2f, top %.2f, bottom %.2f'
                       % (name, e['name'], *edges(e, out_dir)))
-            elif not (i < len(told) and told[i]['name'] == e.get('name') and _lay_one(e, told[i])):
+            elif not (i < len(told) and told[i]['name'] == e.get('name') and (_lay_one(e, told[i]) or _close_sheet(name, e, told[i], out_dir))):
                 e.pop('places', None)
             e.pop('shifted', None)
             e.pop('unmasked', None)
@@ -1199,6 +1199,45 @@ def _lay_one(e, told):
     # (a picture drawn twice is exported doubled, as `_apart_one` takes it)
     picture['wrap'] = [['repeat' if n == 2 and w == 'mirror' else w for n, w in zip(repeat, s['wrap'])]]
     e['places'] = counted(places[:1], slots)
+    return True
+
+
+def _close_sheet(name, e, told, out_dir):
+    """A 2x2 sheet drawn twice each way, mirrored, from an offset of (-0.5, 0.5) holds in each cell a quarter about the cell's own
+    outer corner: each cell is mirrored about that corner into the whole shape at the card's middle, and the particle draws one of the
+    four by its own chance, as before (TAIL WHIP's thin circles; which cell a particle takes is our reading). Whether it did."""
+    from PIL import Image
+    places, picture = e.get('places') or [], e.get('picture') or {}
+    slots = [s for s in told.get('slots', ()) if s.get('file')]
+    if 'lay' not in lg_particles.ON or not places or places[0].get('at') != [-0.5, 0.5] or places[0].get('copies') != [2, 2] or not card(e):
+        return False
+    if len(slots) != 1 or (slots[0].get('across'), slots[0].get('down')) != (2, 2) or (picture.get('across'), picture.get('down')) != (2, 2):
+        return False
+    if list(slots[0].get('repeat') or [1, 1]) != [2, 2] or slots[0].get('wrap') != ['mirror', 'mirror']:
+        return False
+    with Image.open(os.path.join(out_dir, picture['file'])) as img:
+        sheet = img.convert('RGBA')
+    wide, high = sheet.width // 2, sheet.height // 2
+    closed = Image.new('RGBA', (sheet.width * 2, sheet.height * 2))
+    flip_x, flip_y = Image.Transpose.FLIP_LEFT_RIGHT, Image.Transpose.FLIP_TOP_BOTTOM
+    for cx in (0, 1):
+        for cy in (0, 1):
+            cell = sheet.crop((cx * wide, cy * high, (cx + 1) * wide, (cy + 1) * high))
+            if cx:                                  # (its outer corner brought to the upper left)
+                cell = cell.transpose(flip_x)
+            if cy:
+                cell = cell.transpose(flip_y)
+            x, y = 2 * cx * wide, 2 * cy * high
+            closed.paste(cell, (x + wide, y + high))
+            closed.paste(cell.transpose(flip_x), (x, y + high))
+            closed.paste(cell.transpose(flip_y), (x + wide, y))
+            closed.paste(cell.transpose(flip_x).transpose(flip_y), (x, y))
+    picture['file'] = picture['file'][:-len('.png')] + '-closed.png'
+    closed.save(os.path.join(out_dir, picture['file']))
+    picture.pop('wrap', None)
+    e.pop('places')
+    if e.get('open_card') and not shows_at_border(name, e, out_dir):
+        del e['open_card']
     return True
 
 

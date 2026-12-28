@@ -2100,3 +2100,38 @@ def test_splash_hops_three_times_where_its_one_unnamed_command_stands():
     other = {'unread': [{'code': '0x0b', 'count': 1, 'frames': [122]}], 'steps': []}
     made.hops(other, 417)
     assert other['unread'] and not other['steps'], "NASTY PLOT's frames show nothing done three times"
+
+
+def test_a_sheet_of_quarter_circles_closes_each_about_its_outer_corner(tmp_path):
+    """A 2x2 sheet drawn twice each way, mirrored, from an offset of (-0.5, 0.5) holds a quarter in each cell about that cell's own
+    outer corner: each is mirrored about it into a whole ring at the card's middle (TAIL WHIP's thin circles round its stars)."""
+    import math
+    from PIL import Image
+    sheet = Image.new('RGBA', (128, 128), (0, 0, 0, 0))
+    for cx, cy, radius in ((0, 0, 30), (0, 1, 20), (1, 1, 28)):       # the upper right cell holds nothing
+        ox, oy = cx * 127, cy * 127
+        for step in range(400):
+            a = step / 400 * math.pi / 2
+            x, y = round(ox + (1 - 2 * cx) * radius * math.cos(a)), round(oy + (1 - 2 * cy) * radius * math.sin(a))
+            sheet.putpixel((x, y), (255, 255, 255, 255))
+    os.makedirs(tmp_path / 'made' / 'pictures')
+    sheet.save(tmp_path / 'made' / 'pictures' / 'ring.png')
+
+    def card():
+        return {'name': 'add', 'blend': 'add', 'size': [1, 1, 1], 'open_card': True, 'places': [{'at': [-0.5, 0.5], 'copies': [2, 2]}, {}, {}],
+                'picture': {'file': 'made/pictures/ring.png', 'across': 2, 'down': 2, 'frames': 1, 'linear': True}}
+
+    told = {'slots': [{'slot': 0, 'across': 2, 'down': 2, 'cells': 4, 'wrap': ['mirror', 'mirror'], 'repeat': [2, 2], 'file': 'pictures/sheet'}]}
+    e = card()
+    assert made._close_sheet('set', e, told, str(tmp_path)) and 'places' not in e and 'open_card' not in e, e
+    assert e['picture']['across'] == 2 and e['picture']['down'] == 2 and e['picture']['file'] != 'made/pictures/ring.png'
+    closed = Image.open(tmp_path / e['picture']['file']).convert('RGBA').getchannel('A')
+    assert closed.size == (256, 256)
+    for cx, cy, radius in ((0, 0, 30), (0, 1, 20), (1, 1, 28)):
+        cell = closed.crop((cx * 128, cy * 128, cx * 128 + 128, cy * 128 + 128))
+        box = cell.getbbox()
+        assert box == (64 - radius - 1, 64 - radius - 1, 64 + radius + 1, 64 + radius + 1), (cx, cy, box)
+    assert closed.crop((128, 0, 256, 128)).getbbox() is None, 'the empty cell stays empty'
+    for other in ({'repeat': [1, 1]}, {'wrap': ['repeat', 'repeat']}, {'across': 4, 'down': 1}):
+        e = card()
+        assert not made._close_sheet('set', e, {'slots': [dict(told['slots'][0], **other)]}, str(tmp_path)) and e == card()
