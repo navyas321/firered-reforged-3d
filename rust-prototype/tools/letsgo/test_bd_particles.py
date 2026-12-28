@@ -164,10 +164,12 @@ def test_a_pushed_part_names_its_seen_picture_its_map_and_its_strength(monkeypat
     assert 'unread' not in part and {'face', 'flow_n-bend', 'grain'} <= set(images)
 
 
-def test_a_pushed_part_whose_second_picture_is_added_keeps_still_with_one_line(monkeypatch, capsys):
-    part, _images = _pushed(monkeypatch, floats={'_ColorTexture1BlendType': 1}.items())
-    assert 'shift' not in part and part['unread'] == ['picture scroll']
-    assert capsys.readouterr().out == '  a pushed part keeps still: its second picture is not multiplied\n'
+def test_a_pushed_part_whose_second_picture_says_plus_is_pushed_all_the_same(monkeypatch):
+    """GIGA IMPACT's rocks (BUG-5e1a7c1d): the second picture's blend word says how it joins the first, and a picture that only
+    shifts is joined to nothing: the second is the part's picture, its thin lit edge with it."""
+    part, images = _pushed(monkeypatch, floats={'_ColorTexture1BlendType': 1, '_AlphaTexture1BlendType': 1}.items())
+    assert (part['texture'], part['map'], part['shift']) == ('face', ['flow_n-bend', True], [0.2, -0.05])
+    assert 'flow_n' not in images
 
 
 def test_a_trail_with_no_card_is_left_as_it_is(monkeypatch):

@@ -34,3 +34,19 @@ def test_its_edge_is_lit_as_the_material_says():
 def test_no_edge_light_where_the_material_gives_none():
     assert bd_model.own_look(material(scale=0.0))[1] is None
     assert bd_model.own_look(material(rim=(0.0, 0.0, 0.0, 1.0)))[1] is None
+
+
+def test_a_part_with_no_picture_and_a_shaded_side_is_lit_from_above(tmp_path):
+    """HAMMER ARM's arm (BUG-5e1a7bce): its material names a shadow's share (`_BlendShadowScale`), and the real frame shows a
+    darker underside; ours drew one flat orange."""
+    tree = material()
+    tree['m_SavedProperties']['m_Floats'].append(('_BlendShadowScale', 0.5))
+    _, look = bd_model.own_look(tree)
+    assert look['rim'] == [0.3, 0.2495, 0.0043]
+    assert look['lit'] == {'shade': [0.5, 0.5, 0.5], 'shade_range': 1.0, 'glint': [0.0, 0.0, 0.0], 'glint_range': 1.0,
+                           'glint_table': bd_model.NO_GLINT}
+    bd_model.lit_tables(str(tmp_path), {'hand_0': look})
+    from PIL import Image
+    assert Image.open(tmp_path / bd_model.NO_GLINT).convert('RGB').getextrema() == ((0, 0), (0, 0), (0, 0))
+    bd_model.lit_tables(str(tmp_path / 'other'), {'hand_0': bd_model.own_look(material())[1]})
+    assert not (tmp_path / 'other').exists()
