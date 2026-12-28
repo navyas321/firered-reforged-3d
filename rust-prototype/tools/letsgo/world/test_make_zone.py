@@ -7076,13 +7076,13 @@ def test_a_cell_the_layer_opens_is_walked_and_stood_on_its_lawn_and_a_bench_is_n
     bench over a cell is no ground."""
     import numpy as np
     flat = lambda x0, x1, y: [[(x0, y, 0), (x1, y, 0), (x1, y, 1)], [(x0, y, 0), (x1, y, 1), (x0, y, 1)]]
-    drawn = [('grass01', flat(0, 3, 0.0)), ('grass01', flat(1, 2, 0.5)), ('roadbench02', flat(2, 3, 0.5))]
+    drawn = [('grass01', flat(0, 3, 0.0)), ('grass01', flat(1, 2, 0.94)), ('roadbench02', flat(2, 3, 0.5))]
     monkeypatch.setattr(make_zone, 'drawn_around', lambda *a: [(m, np.array(t, float)) for m, t in drawn])
     (tmp_path / 'zones').mkdir()
     (tmp_path / 'layers').mkdir()
     (tmp_path / 'layers' / 'meadow.json').write_text(json.dumps({'open': [[1, 0], [2, 0]]}))
     zone = {'cells': ['###'], 'heights': [[0, 0, 0]]}
-    assert make_zone.stood_on_lawn(str(tmp_path), 'meadow', zone, lambda line: None)['heights'] == [[0, 50, 0]]
+    assert make_zone.stood_on_lawn(str(tmp_path), 'meadow', zone, lambda line: None)['heights'] == [[0, 94, 0]]
 
 
 def test_a_mark_lies_on_the_top_of_what_its_cell_is_drawn_with_and_a_run_of_mat_cells_is_one_mat():

@@ -2939,7 +2939,7 @@ def drawn_around(world, name, zone, placed):
     return out + [part for p in placed for part in read(os.path.join(world, p['model']), p)]
 
 
-LAWN = (0.1, 0.9)      # cells: a lawn this far over a walked cell's height lies over who walks there
+LAWN = (0.1, 1.5)      # cells: a lawn this far over a walked cell's height lies over who walks there (the Safari meadow's stands 0.94)
 LAWN_POINTS = tuple((a, b) for a in (0.32, 0.5, 0.68) for b in (0.32, 0.5, 0.68))      # the cell's middle: a next cell's lip is not it
 LAWN_MOST = 5      # of those points
 
