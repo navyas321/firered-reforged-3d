@@ -613,3 +613,10 @@ def test_a_circle_with_a_thickness_of_one_bears_on_its_whole_disc():
 
     assert shaped(1.0) == 'disc'
     assert shaped(0.0) == 'circle'
+
+
+def test_a_change_of_the_near_plane_alone_is_nothing():
+    near = command(36, 'CameraNearFarFovSet', enableElem='1,0,0', near='0.001', far='10000', fov='0', relative='0')
+    assert bd.convert([near], 7)['unread'] == []
+    lens = command(36, 'CameraNearFarFovSet', enableElem='0,0,1', near='0.3', far='10000', fov='20', relative='0')
+    assert bd.convert([lens], 7)['unread'], "one that sets the lens's angle is not read yet"

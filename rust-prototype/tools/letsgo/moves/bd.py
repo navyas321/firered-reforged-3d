@@ -53,6 +53,10 @@ def convert(commands, number):
             windows = [[_number('i', values[k % i]) if k % i in values else 0 for k in ('start%d', 'end%d')] for i in range(1, 7)]
             hits = [w for w in windows if w[1] > 0]
             continue
+        # A change of the lens' near plane alone, to one millimetre and back to 0.3 m around a part that comes at it: ours stands
+        # at 5 cm for every shot, so there is nothing to do (a reading; the first of the three switches is the near one).
+        if name == 'CameraNearFarFovSet' and values.get('enableElem') == ['1', '0', '0']:
+            continue
         same, more = ALSO.get(name, (name, {}))
         if name == 'DprPokemonMoveResetAll' and 'move_reset_all' in lg_particles.ON:      # both Pokemon back, by its name
             same = 'PokemonMoveResetAll'
