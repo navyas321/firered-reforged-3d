@@ -191,6 +191,8 @@ const GOLD: usize = 17;
 const GRASS_LIGHT: usize = 18;
 const ROOF_LIGHT: usize = 19;
 const STONE: usize = 21;
+/// The bed under a laid sea: wet sand, as the bed inside a made zone, never the lawn's green (BUG-5e1a7bcd).
+const SEA_BED: usize = 22;
 thread_local! {
     /// World offset of the map whose geometry is being spawned (neighbours sit beside the current map).
     static ORIGIN: std::cell::Cell<Vec3> = const { std::cell::Cell::new(Vec3::ZERO) };
@@ -482,6 +484,7 @@ pub(super) fn setup(
         (222, 88, 74),
         (79, 119, 171),
         (123, 123, 131),
+        (170, 140, 100),
     ];
     let asset_base = std::env::current_exe()
         .unwrap()
@@ -2349,6 +2352,30 @@ const SEA_BED_UNDER: f32 = 0.3;
 fn sea_uv(x: f32, z: f32) -> [f32; 2] {
     [x * SEA_UV, -z * SEA_UV]
 }
+/// The point of a made zone's picture that the view's point (`x`, `z`) stands on, where the zone's zero lies at `at` in the view's frame
+/// and on `origin` of its area: a made sheet's picture coordinates are the area's cells, and its model is placed half a cell off them.
+fn area_place(x: f32, z: f32, at: [f32; 2], origin: [i32; 2]) -> [f32; 2] {
+    let shift = firered_native_prototype::world_zone::CELL_SHIFT;
+    [x - at[0] - shift + origin[0] as f32, z - at[1] - shift + origin[1] as f32]
+}
+
+#[cfg(test)]
+mod sea_place_tests {
+    use super::*;
+
+    /// Six Island: the net of the sea laid past the zone's edge did not meet the net of the sheet inside it, along a straight line
+    /// (BUG-5e1a7bcd).
+    #[test]
+    fn the_sea_past_a_made_zone_s_edge_carries_the_picture_of_the_sheet_inside_it() {
+        for (at, origin) in [([0., 0.], [0, 0]), ([24., -30.], [-3, 82])] {
+            let (px, pz) = (7.0_f32, 5.0_f32);
+            let drawn = firered_native_prototype::world_zone::placed([px, 0., pz]);
+            let made = sea_uv(origin[0] as f32 + px, origin[1] as f32 + pz);
+            let place = area_place(at[0] + drawn[0], at[1] + drawn[2], at, origin);
+            assert_eq!(sea_uv(place[0], place[1]), made, "at {at:?}, origin {origin:?}");
+        }
+    }
+}
 /// Marks the water laid past a map's edge (the sea sheet, or the bed under it): `outer_water_look` gives it the map's own made water when that is drawn.
 #[derive(Component)]
 pub(super) struct OuterWater {
@@ -2399,7 +2426,7 @@ fn spawn_made_water(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, map: &
         }
     };
     one(sea, a.colors[WATER].clone(), false);
-    one(bed, a.colors[GRASS].clone(), true);
+    one(bed, a.colors[SEA_BED].clone(), true);
 }
 /// The far ground is made cell by cell this far round the maps drawn (`world_fill::border_cells_to`), then in long strips.
 const FAR_BAND: i32 = 56;
@@ -2887,8 +2914,10 @@ fn view_sea(world: &firered_native_prototype::World, around: &[(String, Vec3)], 
     if idx.is_empty() {
         return None;
     }
-    // the picture's coordinates are the world's place in the view's frame: it runs on across every map border
-    let local: Vec<[f32; 2]> = pos.iter().map(|p| [p[0], p[2]]).collect();
+    // the picture's coordinates are the world's place in the view's frame: it runs on across every map border. On a made world they are
+    // the area's cells, as the sheets inside its zones carry them (BUG-5e1a7bcd)
+    let made = around.iter().find_map(|(id, at)| scenery.area.get(id).map(|origin| ([at.x, at.z], *origin)));
+    let local: Vec<[f32; 2]> = pos.iter().map(|p| made.map_or([p[0], p[2]], |(at, origin)| area_place(p[0], p[2], at, origin))).collect();
     let donor = maps.iter().zip(around).find(|(m, _)| m.open).map(|(_, (id, _))| id)
         .or_else(|| around.iter().map(|(id, _)| id).find(|id| scenery.sea(on, id).is_some()))?;
     Some((pond_water_donor(donor).to_string(), made_water_meshes(pos, &local, idx)))
