@@ -4279,6 +4279,20 @@ def plain_patch(picture, side):
     return u / wide, v / high
 
 
+PLAIN_SPREAD = 8      # of 255, the three colours' spread summed: more in a patch and it shows the wall's painting, stretched
+
+
+def plain_side(picture, side):
+    """`side`, halved (to a quarter of it at the least) while the plainest square that wide still holds painting."""
+    a = np.asarray(picture.convert('RGB'), dtype=float)
+    for part in (side, side / 2):
+        u, v = plain_patch(picture, part)
+        x, y = round(u * a.shape[1]), round(v * a.shape[0])
+        if a[y:y + round(a.shape[0] * part), x:x + round(a.shape[1] * part)].std(axis=(0, 1)).sum() <= PLAIN_SPREAD:
+            return part
+    return side / 4
+
+
 def band_patch(picture, side):
     """(u, v) of the corner of the orangest square of `picture`, `side` of it wide; None where it holds no orange."""
     a = np.asarray(picture.convert('RGB'), dtype=float)
@@ -4289,7 +4303,7 @@ def band_patch(picture, side):
     return (found[2] / wide, found[1] / high) if found and found[0] > 60 else None
 
 
-def counter_patch(worn, pick=None):
+def counter_patch(worn, pick=None, small=False):
     """(u, v, side) of the part of a counter's picture its made top wears, or None where its picture cannot be read. Let's Go paints the
     shadows of what stood on its own counter into that picture; ours stands bare."""
     if not worn:
@@ -4304,6 +4318,8 @@ def counter_patch(worn, pick=None):
         return None
     side = min(repeat, 0.25) if pick is None else min(repeat, 0.25) / 4      # a stripe is narrow
     with Image.open(path) as picture:
+        if small:      # a low wall's top: its picture may be painted all over
+            side = plain_side(picture, side)
         found = (pick or plain_patch)(picture, side)
     if not found:
         return None
@@ -4481,7 +4497,7 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
     with open(DRESS, encoding='utf-8') as f:
         pitch = json.load(f)['room_pitch']
     quads = {}
-    sky, cap = bool(zone.get('sky')), counter_patch(dress.get('room_cap'))
+    sky, cap = bool(zone.get('sky')), counter_patch(dress.get('room_cap'), small=True)
     stands = {(x, z) for x, z, _, _ in posts}
     drawn = made_rooms.walls(rows, height, pitch, repeat, set(stood) | stands, shown=stood_of(world, zone.get('zone')), counters=counters,
                              patch=counter_patch(dress.get('room_counter')), cap_patch=cap, sky=sky, beside=zone.get('tileset') not in made_tiled.SETS)
