@@ -841,16 +841,19 @@ impl Anchor {
 pub const AHEAD: u32 = 0x100;
 /// A body's size: `anchor(who, SIZE).pos[1]` is what a length sized by that body is times.
 pub const SIZE: u32 = 0x200;
+/// Asked with `SIZE`: the Pokemon's battle size where the catalog holds one (`Catalog::battle_size`), for what a move sizes by the
+/// body; the camera takes the drawn height.
+pub const BATTLE: u32 = 0x400;
 
 pub fn body_size(anchor: &dyn Fn(usize, u32) -> Anchor, who: usize) -> f32 {
     anchor(who.min(1), SIZE).pos[1]
 }
 
-/// What a particle set or a model is times where the file sizes it by the body (`by_size`): the body's height in metres, no more
-/// than 1 (D-2066, a reading from four measured cases: a small body shrinks an effect, a large one does not enlarge it). The
-/// camera takes the body whole.
+/// What a particle set or a model is times where the file sizes it by the body (`by_size`): the Pokemon's battle size, no more than 1
+/// (D-2066's cap, over the file's own measure: a small body shrinks an effect, a large one does not enlarge it). The camera takes the
+/// drawn height, whole.
 fn effect_size(anchor: &dyn Fn(usize, u32) -> Anchor, who: usize) -> f32 {
-    body_size(anchor, who).min(1.)
+    anchor(who.min(1), SIZE | BATTLE).pos[1].min(1.)
 }
 /// The game's number for the mouth.
 const MOUTH: u32 = 2;
@@ -2373,13 +2376,6 @@ impl Made {
         }
     }
 
-    /// Draws every part of this effect over the body it stands in. A stat change's files are born at its Pokemon's middle point, one
-    /// size for every body: round SNORLAX all of it but the curtain's lower end was hidden inside (a reading: Let's Go shows the fall
-    /// half way up a large body, reference/lookup-1228, TAIL WHIP on ONIX).
-    fn over_its_pokemon(&mut self) {
-        self.files.values_mut().flatten().for_each(|e| e.through = true);
-    }
-
     /// What a handle's scale is times at `frame`: the size of the body its latest place stands on, where that place says so.
     fn sized_by(&self, place: &str, handle: u32, frame: f32, anchor: &dyn Fn(usize, u32) -> Anchor) -> f32 {
         let latest = self.steps.iter().rev().find(|p| p.what == place && p.handle == handle && p.at <= frame);
@@ -3024,9 +3020,6 @@ pub fn read(assets: &std::path::Path) -> HashMap<&'static str, Made> {
     for (name, stem) in made_files(&assets.join("letsgo_effects/made")) {
         if let Some(mut made) = read_one(assets, name, &stem) {
             made.charge = read_one(assets, name, &format!("{stem}_charge")).map(Box::new);
-            if STAT_FILES.iter().any(|&(file, _)| file == stem) {
-                made.over_its_pokemon();
-            }
             out.insert(name, made);
         }
     }
@@ -3764,7 +3757,10 @@ mod tests {
         let heights = |parts: u32| -> Vec<f32> {
             let emitter = format!(r#"{{"count":2,"every":6,"duration":30,"life":60,"size":[1,1,1],"shape":"line_z","line":[130,-1],"line_parts":{parts},"tilt":[-1.5708,0,0]}}"#);
             let node = anchor(0, 2).pos[1];
-            let mut up: Vec<f32> = lone(&emitter).sprites(31., anchor).iter().map(|s| s.pos[1] - node).collect();
+            let born = lone(&emitter).sprites(31., anchor);
+            let upright = anchor(0, 2).pos;
+            assert!(born.iter().all(|s| (s.pos[0] - upright[0]).abs() < 1e-3 && (s.pos[2] - upright[2]).abs() < 1e-3), "off the node's upright");
+            let mut up: Vec<f32> = born.iter().map(|s| s.pos[1] - node).collect();
             up.sort_by(f32::total_cmp);
             up
         };
@@ -4523,7 +4519,7 @@ mod tests {
         )
         .expect("the made-up move reads");
         let at = |tall: f32| {
-            made.models(20., move |who, node| if node == SIZE { Anchor { pos: [0., tall, 0.], yaw: 0. } } else { let _ = who; Anchor { pos: [0., 0.2, -2.], yaw: 0. } }).remove(0)
+            made.models(20., move |who, node| if node & SIZE != 0 { Anchor { pos: [0., tall, 0.], yaw: 0. } } else { let _ = who; Anchor { pos: [0., 0.2, -2.], yaw: 0. } }).remove(0)
         };
         let (small, fits) = (at(0.3), at(1.66 / 1.8));
         assert!((fits.scale[0] - 0.7).abs() < 1e-4 && (fits.pos[1] - 0.7).abs() < 1e-4, "{fits:?}");
@@ -5830,6 +5826,15 @@ mod tests {
         assert!(x[0].abs() < 1e-3 && (x[1].abs() - 1.).abs() < 1e-3 && x[2].abs() < 1e-3, "{x:?}");
     }
 
+    /// BUG-5e1a7ba6: a Let's Go mesh born half turned about z is turned by its `rotation`; the z pair of `turn3` is a card's, so the
+    /// row without `rotation` (as the maker wrote it) stands the mesh upright.
+    #[test]
+    fn a_lets_go_mesh_born_half_turned_hangs_the_other_way() {
+        let up = |row: &str| tilted([0., 1., 0.], brilliant(row).sprites(0., anchor)[0].turn3.expect("a whole turn"))[1];
+        assert!(up(r#"{"count":1,"life":20,"size":[1,1,1],"rotation":3.1416,"turn3":[[0,0],[0,0],[3.1416,0]]}"#) < -0.999);
+        assert!(up(r#"{"count":1,"life":20,"size":[1,1,1],"turn3":[[0,0],[0,0],[3.1416,3.1416]]}"#) > 0.999);
+    }
+
     /// One `brilliant` emitter whose step never ends.
     fn standing(emitter: &str) -> Made {
         let text = r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":1e9,"steps":[{"at":0,"to":1e9,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[EMITTER]}}"#;
@@ -6363,7 +6368,7 @@ mod by_size_tests {
     /// A target 0.5 m high (the size is asked as node 0x200) whose point 5 is at (0, 1, 6), the user at the origin.
     fn anchor(who: usize, node: u32) -> Anchor {
         match (who, node) {
-            (_, 0x200) => Anchor { pos: [0., 0.5, 0.], yaw: 0. },
+            (_, n) if n & 0x200 != 0 => Anchor { pos: [0., 0.5, 0.], yaw: 0. },
             (1, 5) => Anchor { pos: [0., 1., 6.], yaw: 0. },
             _ => Anchor { pos: [0.; 3], yaw: 0. },
         }
@@ -6393,7 +6398,7 @@ mod by_size_tests {
     fn a_large_body_does_not_enlarge_a_part_and_a_small_one_shrinks_it() {
         let of = |tall: f32, flag: u32| {
             made(&format!(r#"{{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":5,"pos":[0,0,200],"by_size":{flag}}}"#))
-                .sprites(10., move |who, node| if node == SIZE { Anchor { pos: [0., tall, 0.], yaw: 0. } } else { anchor(who, node) })
+                .sprites(10., move |who, node| if node & SIZE != 0 { Anchor { pos: [0., tall, 0.], yaw: 0. } } else { anchor(who, node) })
                 .remove(0)
         };
         let plain = of(1.5, 0);
@@ -6404,12 +6409,19 @@ mod by_size_tests {
         }
     }
 
+    /// A stat change's parts are drawn with no depth test only where their own file says so: what is behind the body stays behind it.
     #[test]
-    fn a_stat_changes_effect_is_drawn_over_the_body_it_is_born_in() {
-        let mut fall = made(r#"{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":5,"pos":[0,0,200]}"#);
-        assert!(!fall.sprites(10., anchor)[0].through);
-        fall.over_its_pokemon();
-        assert!(fall.sprites(10., anchor)[0].through);
+    fn a_stat_change_is_drawn_by_its_files_own_depth_test() {
+        let dir = std::env::temp_dir().join(format!("made-rise-depth-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
+        let pokemon = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
+        for through in [false, true] {
+            let rise = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"},{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":5,"pos":[0,0,0]}]},"files":{"f":[{"count":1,"every":100,"duration":1,"life":100,"size":[100,100,100],"through":THROUGH}]}}"#;
+            std::fs::write(dir.join("letsgo_effects/made/es008.json"), rise.replace("THROUGH", if through { "true" } else { "false" })).expect("file");
+            let found = read(&dir);
+            assert_eq!(made_for(&found, "STAT_UP_ATK").expect("the rise").sprites(10., pokemon)[0].through, through);
+        }
+        std::fs::remove_dir_all(&dir).expect("gone");
     }
 
     /// A stat's rise is born on its Pokemon: the folder's own file, taken for a rise's look, gives a particle at the place

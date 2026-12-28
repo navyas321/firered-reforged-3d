@@ -76,7 +76,13 @@ pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32, own: Op
     Anchor { pos: at.to_array(), yaw }
 }
 
-/// What a length sized by a body is times: the body's height in metres (a reading that one picture of the real game fits).
+/// What a move's set or model sized by a body is times: the Pokemon's battle size where its file says one, else the height it is
+/// drawn at, and no more than 1.
+fn effect_measure(height: f32, battle: Option<f32>) -> f32 {
+    battle.unwrap_or(height).min(1.)
+}
+
+/// What a camera sized by a body is times: the body's height in metres (a reading that one picture of the real game fits).
 fn body_measure(height: f32) -> f32 {
     height
 }
@@ -749,6 +755,7 @@ pub(super) fn draw(
         let key = director.player.kind_on(b, director.directing(), &screen.battle);
         if catalog.has(&key) { catalog.float_height(&key) } else { 0. }
     });
+    let battle_sizes = sides.map(|b| catalog.battle_size(&director.player.kind_on(b, director.directing(), &screen.battle)));
     // Beside each point the way its node faces (its own forward in the model's file).
     let mut ways = [[None; 16]; 2];
     let mut who = 0;
@@ -778,6 +785,9 @@ pub(super) fn draw(
     let anchor = |who: usize, node: u32| {
         let who = who.min(1);
         let (ahead, node) = (node & made_move::AHEAD != 0, node & !made_move::AHEAD);
+        if node & made_move::BATTLE != 0 {
+            return Anchor { pos: [0., effect_measure(heights[who], battle_sizes[who]), 0.], yaw: 0. };
+        }
         let own = points[who].get(node as usize).copied().flatten();
         let own = if who == 1 { unpushed(own, by) } else { own };
         let mut at = anchor_at(hovering(layout.battler(sides[who]), floats[who], node), sides[who], heights[who], node, own);
@@ -950,7 +960,11 @@ pub(super) fn draw(
         let key = director.player.kind_on(side, director.directing(), &screen.battle);
         let (height, float) = if catalog.has(&key) { (catalog.height(&key), catalog.float_height(&key)) } else { (HEIGHT_M, 0.) };
         let spot = layout.battler(side);
-        two.sprites(at, move |_, node| anchor_at(hovering(spot, float, node), side, height, node, None)).into_iter().map(move |s| (s, &two.files))
+        let battle = catalog.battle_size(&key);
+        two.sprites(at, move |_, node| match node & made_move::BATTLE {
+            0 => anchor_at(hovering(spot, float, node), side, height, node, None),
+            _ => Anchor { pos: [0., effect_measure(height, battle), 0.], yaw: 0. },
+        }).into_iter().map(move |s| (s, &two.files))
     }));
     lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", drawn, &camera.0, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), MOVES_FADE, false));
 }
@@ -1624,6 +1638,17 @@ mod tests {
     }
     /// A model that stands 2.2 m tall and idles 0.6 m up: a camera placed by its mouth with no named point counts from where it
     /// floats, so its head is inside the lens (30 degrees) of HYPER BEAM's first shot.
+    #[test]
+    fn an_effects_measure_is_the_bodys_battle_size_and_no_more_than_1() {
+        use super::{body_measure, effect_measure};
+        assert_eq!(effect_measure(0.63, Some(0.81)), 0.81);
+        assert_eq!(effect_measure(1.37, Some(1.19)), 1.0);
+        assert_eq!(effect_measure(2.2, Some(2.8)), 1.0);
+        assert_eq!(effect_measure(0.63, None), 0.63);
+        // the camera's measure stays the drawn height
+        assert_eq!((body_measure(0.63), body_measure(1.37)), (0.63, 1.37));
+    }
+
     #[test]
     fn a_hovering_models_points_are_counted_from_where_it_floats() {
         use super::{anchor_at, hovering};
