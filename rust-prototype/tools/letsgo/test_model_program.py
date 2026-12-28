@@ -127,3 +127,28 @@ def test_a_materials_program_is_handed_over_with_its_numbers_colours_and_blend()
     none = {k: v for k, v in mat['values'].items() if k != 'BlendMode'}
     assert mp.program_of(dict(mat, values=none), ['one', 'two'], FRAGMENT, vertex, HELD) is None, 'a material with no blend said'
     assert mp.program_of(mat, ['one', 'two'], FRAGMENT + 'LDC.F32X4 R0, buf3[0];\n', vertex, HELD) is None, 'a buffer of the scene'
+
+
+def test_a_look_carries_its_materials_program_under_the_switch(monkeypatch):
+    from moves import lg_particles, made
+    held = dict(name='M_space', shader='FxMulti01', colors={'Shadow_Color': (0.0, 0.0, 0.0)}, switches={}, values={}, maps=[])
+    plain = dict(held, name='other')
+    program = lambda m: {'shader': 's'} if m['name'] == 'M_space' else None
+    assert made.look_of([held, plain], program=program) == {'M_space': {'rim': [0.0, 0.0, 0.0], 'power': 1.0, 'program': {'shader': 's'}}}
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'model_program'})
+    assert made.look_of([held, plain], program=program) == {}
+
+
+def test_a_programs_pictures_are_written_beside_the_move_as_stored(tmp_path):
+    from moves import made
+    waza, out = tmp_path / 'waza', tmp_path / 'out'
+    (waza / 'model' / 'x').mkdir(parents=True)
+    (waza / 'model' / 'x' / 'm.bnsh_fsh').write_bytes(resources(['Tex01WRAP'], [0]) + b'!!NVfp5.0\nLDC.F32 R0.x, buf0[0];\nLDC.U64 D0.x, buf14[0];\nTEX.F result_color0, fragment.attrib[3], handle(D0.x), 2D;\nEND\n\x00')
+    (waza / 'model' / 'x' / 'm.bnsh_vsh').write_bytes(b'!!NVvp5.0\nMOV.F result.attrib[3].xy, vertex.attrib[3];\nEND\n\x00')
+    material = dict(name='m', shader='FxMulti01', values={'S': 1.0, 'BlendMode': 0}, colors={}, switches={}, maps=[('Tex01WRAP', 0)], textures=['pic'], wraps={'Tex01WRAP': (1, 0)})
+    written = []
+    got = made.program_of(str(waza), 'x/x.gfbmdl', material, str(out), picture=lambda *a: written.append(a) or 'pictures/lit_pic.png')
+    assert got['pictures'] == ['pictures/lit_pic.png'] and got['wraps'] == [[1, 0]] and got['inputs'] == {3: 'uv0'}
+    assert written == [(str(waza), 'x/x.gfbmdl', 'pic', str(out))]
+    assert made.program_of(str(waza), 'x/x.gfbmdl', material, str(out), picture=lambda *a: None) is None, 'a picture that does not read'
+    assert made.program_of(str(waza), 'x/x.gfbmdl', dict(material, name='none'), str(out)) is None

@@ -449,7 +449,30 @@ def shade_table_alone(m):
     return m['textures'][maps['LightTableTex']]
 
 
-def look_of(materials, table=lambda name: None):
+def program_of(waza, source, material, out_dir, picture=None):
+    """The program of a part of `material` of the effect model `source` (`model_program.program_of`, its pictures written beside the
+    move as their values are stored, each with how it wraps), or None: it has none that reads, or a picture of it does not."""
+    from moves import model_program as mp
+    texts = []
+    for end in ('.bnsh_fsh', '.bnsh_vsh'):
+        path = os.path.join(waza, 'model', os.path.dirname(source), material['name'] + end)
+        if not os.path.isfile(path):
+            return None
+        with open(path, 'rb') as f:
+            texts.append(f.read())
+    handles = mp.handles(texts[0])
+    got = mp.program_of(material, material['textures'], mp.text_of(texts[0]), mp.text_of(texts[1]), handles)
+    if not got:
+        return None
+    files = [(picture or table_picture)(waza, source, name, out_dir) for name in got['pictures']]
+    if not all(files):
+        return None
+    wraps = material.get('wraps', {})
+    got['pictures'], got['wraps'] = files, [list(wraps.get(sampler, (0, 0))) for sampler in handles[:len(files)]]
+    return got
+
+
+def look_of(materials, table=lambda name: None, program=lambda material: None):
     """{material name: how it is drawn} for the materials of an effect model (gfbmdl.load's `materials`) that are drawn unshaded or
     by their own tables. A white shadow colour: nothing darkens them, and `FresnelColor` times `FresnelStrengthCol` lights their edge
     (`rim`, `power`; that the edge is one minus the facing of the surface to the eye, to `FresnelPowerCol`, is read from the values'
@@ -505,6 +528,11 @@ def look_of(materials, table=lambda name: None):
         if lit:
             look['lit'] = lit
         out[m['name']] = look
+    if 'model_program' in lg_particles.ON:
+        for m in materials:
+            own = program(m)
+            if own:
+                out.setdefault(m['name'], {'rim': [0.0, 0.0, 0.0], 'power': 1.0})['program'] = own
     return out
 
 
@@ -524,14 +552,14 @@ def animation_of(waza, animation):
             return None
 
 
-def looks_of(models, held, materials, animation=lambda name: None, table=lambda source, name: None):
+def looks_of(models, held, materials, animation=lambda name: None, table=lambda source, name: None, program=lambda source, material: None):
     """{a model's .glb: look_of its materials} for the models of `models` (models_of's) that have any; `materials(source)` reads
     the materials of the game's model `held` (effects.json's `models`) names as that one's source."""
     out = {}
     for name, file in models.items():
         model = held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]
         read = materials(model['source'])
-        look = look_of(read, lambda name: table(model['source'], name))
+        look = look_of(read, lambda name: table(model['source'], name), lambda m: program(model['source'], m))
         moving = animation(model.get('animation')) if look else None
         for m in read:
             if m['name'] not in look:
@@ -2152,7 +2180,8 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             made['models'] = models_of(move, manifest.get('models', {}))
             made['animated'] = animated_of(made['models'], manifest.get('models', {}))
             made['looks'] = looks_of(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source),
-                                     lambda animation: animation_of(waza, animation), lambda source, name: table_picture(waza, source, name, out_dir))
+                                     lambda animation: animation_of(waza, animation), lambda source, name: table_picture(waza, source, name, out_dir),
+                                     lambda source, material: program_of(waza, source, material, out_dir))
             made['states'] = states_of(made['models'], manifest.get('models', {}))
             before, told = copy.deepcopy(made['files']), with_further(manifest['particles'], further)
             lay(made['files'], infos, out_dir)
