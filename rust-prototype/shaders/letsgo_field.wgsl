@@ -660,12 +660,13 @@ fn gleam(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 // Let's Go's shading where the material's shadow ramp is flat white (ground, cliffs, rocks: make_zone `flat`): no face is shaded by its
 // direction; the picture stands as bright as the scene's sun-lit white, and only a cast shadow takes it toward the shadow colour. As
 // object_shading with a flat ramp. A rock or a cliff that names a light ramp has it in slot 2 and its light colour in `deep` (black where
-// there is none), added where the ramp says: on faces turned almost straight at the light.
+// there is none), added where the ramp says: on faces turned almost straight at the light. A cliff's level lawn top takes none of that
+// light, it is the ground (BUG-5e1a7bdf).
 fn flat_shading(pbr_input: PbrInput) -> vec3<f32> {
     let col = pbr_input.material.base_color.rgb;
     let l = char_light(pbr_input);
     var high = 0.0;
-    if (lg.kind == KIND_CLIFF && (lg.flags & F_T2) != 0u) {
+    if (lg.kind == KIND_CLIFF && (lg.flags & F_T2) != 0u && !lawn_top(lg.kind, lg.white.w, pbr_input.world_normal)) {
         high = srgb_encode(textureSampleLevel(t2_tex, t2_smp, vec2<f32>(clamp(1.0 - l.turn, 0.002, 0.998), 0.5), 0.0).rgb).r;
     }
     let base = col * mix(lg.shadow.rgb, vec3<f32>(1.0), l.open);
@@ -992,8 +993,8 @@ fn ground_whole(in: VertexOutput) -> vec3<f32> {
 
 // A level face of a cliff that lays the lawn again (white.w 1) is the ground: it lies beside floors of the same two pictures (Seafoam B3F's
 // floor under its grass), so it places the blend picture as they do, by the first coordinates the file names for it (Tex00_UV 0); by the
-// world's, the two soil pictures mixed otherwise on each side and a straight step in tone ran along the floor's edge (BUG-5e1a7bdf). Its
-// rim light stays: the cliff's file switches RimLight on.
+// world's, the two soil pictures mixed otherwise on each side and a straight step in tone ran along the floor's edge (BUG-5e1a7bdf). It is
+// lit as the ground too, no ramp light and no rim: a ground lies in it in one plane (1,577 cells in 24 zones).
 fn lawn_top(kind: u32, mixed: f32, normal: vec3<f32>) -> bool {
     return kind == KIND_CLIFF && mixed > 0.5 && mixed < 1.5 && normalize(normal).y > 0.99;
 }
@@ -1324,7 +1325,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let ndv = saturate(select(facing_eye, abs(facing_eye), (lg.flags & F_FOLIAGE) != 0u));
         // lg.rim is (RimLight_Min, RimLight_Max, RimLight_Strength): the world's materials are drawn at the file's strength.
         let file_strength = select(lg.rim.z, lg.rim.x, lg.kind == KIND_CHAR);
-        let strength = clamp(file_strength, 0.0, 1.0) * lg.tune.y * eye_rim(lg.flags) * keep;
+        let strength = clamp(file_strength, 0.0, 1.0) * lg.tune.y * eye_rim(lg.flags) * keep * select(1.0, 0.0, lg.base.w > 1.5 && lawn_top(lg.kind, lg.white.w, in.world_normal));
         // A made object's rim lies between the file's two edges (RimLight_Min, RimLight_Max); outside them it adds nothing.
         var edge_of = pow(1.0 - ndv, 3.0);
         if (lg.kind == 0u && lg.rim.y > lg.rim.x && (lg.flags & (F_FOLIAGE | F_LEAVES | F_CARD)) == 0u) {
