@@ -347,3 +347,52 @@ def test_every_braille_cell_of_the_ruby_path_s_reading_room_carries_a_plate():
     assert got['slabs'] == [[1, 1, 3], [5, 1, 3], [9, 1, 1], [1, 3, 3], [5, 3, 3], [9, 3, 1]]
     assert sum(w for _, _, w in got['slabs']) == len(signs) and 'wall_slabs' not in got
     assert all(got['walls'][z][x] == ' ' for x, z in tiles), 'no rock of a wall on a plate\'s cell'
+
+
+def test_a_mountain_top_wears_the_ground_firereds_tile_draws_and_walks_as_before():
+    # BUG-5e1a7c39: Mt. Ember's sand way (metatile 0x385 and its edges, behaviour 0x0C) was laid as rock like the tops beside it
+    sand = {(0, 0): 0x385, (1, 0): 0x2C1, (2, 0): 0x207}
+    rows = ['....', '####']
+    fm = place(['    ', 'XXXX'], {(x, 0): 0x0C for x in range(4)}, metatiles={**sand, (3, 0): 0x332},
+               tilesets=('primary/general', 'secondary/sevii_islands_123'))
+    asked = dict(zone(rows), walls=['    ', 'rrrr'])
+    got = added_cells.table(fm, asked)
+    assert [kind_of(got, x, 0) for x in range(4)] == ['sand', 'sand', 'sand', 'rock']
+    assert asked['cells'] == rows and asked['walls'] == ['    ', 'rrrr'] and 'cells' not in got      # the walk and the shut tops as they were
+
+
+def test_a_sevault_mountain_top_is_sand_by_its_own_tilesets_tile():
+    fm = place(['   '], {(x, 0): 0x0C for x in range(3)}, metatiles={(0, 0): 0x349, (1, 0): 0x351, (2, 0): 0x332},
+               tilesets=('primary/general', 'secondary/sevii_islands_67'))
+    got = added_cells.table(fm, zone(['...']))
+    assert [kind_of(got, x, 0) for x in range(3)] == ['sand', 'sand', 'rock']
+
+
+def firered_maps():
+    """FireRed's own maps by id, from the game data beside the tree (the test is skipped where there is none)."""
+    import json
+    from pathlib import Path
+    found = sorted(Path(__file__).resolve().parents[4].parent.glob('game-data/*/data/world.json'))
+    if not found:
+        pytest.skip('no game data beside the tree')
+    return {m['id']: m for m in json.loads(found[-1].read_text(encoding='utf-8'))['maps']}
+
+
+def test_the_rows_places_are_every_place_with_a_mountain_top_that_wears_sand():
+    import json
+    from pathlib import Path
+    maps = firered_maps()
+    row = json.loads((Path(__file__).resolve().parents[4] / 'installer/recipes/letsgo_world/sand-way-by-tile.json').read_text(encoding='utf-8'))
+    wears = lambda m: any(b == 0x0C and not (word >> 10) & 3 and any((word & 0x3FF) in added_cells.MOUNTAIN_SAND.get(t, ()) for t in m.get('tilesets') or ())
+                          for word, b in zip(m['cells'], m['behaviors']))
+    assert sorted(row['areas']) == sorted(name for name, m in maps.items() if wears(m))
+
+
+def test_mt_embers_walked_sand_cells_are_sand():
+    maps = firered_maps()
+    fm = maps['mt_ember_exterior']
+    width = len(fm['tiles'][0])
+    sand = [i for i, (word, b) in enumerate(zip(fm['cells'], fm['behaviors'])) if b == 0x0C and not (word >> 10) & 3
+            and word & 0x3FF in (0x2C1, 0x37C, 0x37D, 0x37E, 0x384, 0x385, 0x386, 0x38C, 0x38D, 0x38E, 0x390, 0x391, 0x392, 0x393)]
+    assert len(sand) >= 300
+    assert {added_cells._ground(fm, {'width': width, 'kind': 'route'}, i % width, i // width) for i in sand} == {'sand'}
