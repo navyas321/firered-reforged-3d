@@ -3636,7 +3636,7 @@ mod tests {
     fn born_between(line: &str) -> [f32; 2] {
         let emitter = format!(r#"{{"count":40,"life":50,"size":[5,5,5],"shape":"line_z","radius":[1,1,354]{line},"tilt":[-1.5708,0,0]}}"#);
         let at: Vec<f32> = lone(&emitter).sprites(0., anchor).iter().map(|s| s.pos[1]).collect();
-        let node = anchor(0, 2)[1];
+        let node = anchor(0, 2).pos[1];
         [at.iter().copied().fold(f32::MAX, f32::min) - node, at.iter().copied().fold(f32::MIN, f32::max) - node]
     }
 
@@ -3657,7 +3657,7 @@ mod tests {
     fn a_line_in_equal_parts_bears_each_particle_at_the_next_part() {
         let heights = |parts: u32| -> Vec<f32> {
             let emitter = format!(r#"{{"count":2,"every":6,"duration":30,"life":60,"size":[1,1,1],"shape":"line_z","line":[130,-1],"line_parts":{parts},"tilt":[-1.5708,0,0]}}"#);
-            let node = anchor(0, 2)[1];
+            let node = anchor(0, 2).pos[1];
             let mut up: Vec<f32> = lone(&emitter).sprites(31., anchor).iter().map(|s| s.pos[1] - node).collect();
             up.sort_by(f32::total_cmp);
             up
