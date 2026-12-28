@@ -174,3 +174,57 @@ def test_a_trail_with_no_card_is_left_as_it_is(monkeypatch):
     part, _images = _pushed(monkeypatch, mode=5)
     assert 'shift' not in part and part['unread'] == ['picture scroll']
 
+
+def test_the_ways_the_maker_lays_a_part_are_the_ones_the_player_s_made_up_diamond_move_plays():
+    """The maker's half of made_play.rs `a_made_up_diamond_move_is_made_and_played_to_its_end`."""
+    from moves import bd_particles
+    assert {way for way, _ in bd_particles.BLENDS.values()} == {'add', 'over', 'subtract', 'multiply', 'screen', 'squared', 'reverse'}
+
+
+def test_an_iced_mesh_keeps_the_second_colour_the_colour_word_takes_from_others():
+    from moves import bd_particles
+    both = {'colour_2': [[0.0, 0.39, 0.68, 1.0]], 'alpha_2': [[0.0, 0.0], [0.26, 0.68]]}
+    e = {'combine': 'picture', 'ice': [1.0, 0.0, 2.0, 1.0], **both}
+    bd_particles.words(e, {'_ColorTextureExpression': 0.0}, set())
+    assert 'colour_2' not in e and 'alpha_2' not in e, 'the word takes them'
+    bd_particles.iced(e, both)
+    assert e['colour_2'] == both['colour_2'] and e['alpha_2'] == both['alpha_2']
+
+
+def test_a_materials_unused_key_slots_are_no_keys():
+    one = (1.0, 0.5, 1.0, 1.0)
+    assert bd_particles.real_keys([one] + [(0.0, 0.0, 0.0, 0.0)] * 7) == [one]
+    two = [(0.1, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.19)]
+    assert bd_particles.real_keys(two + [(0.0, 0.0, 0.0, 0.0)] * 6) == two, "a later key has a time of its own"
+    assert bd_particles.real_keys([(0.0, 0.0, 0.0, 0.0)] * 8) == [(0.0, 0.0, 0.0, 0.0)]
+    floats = {'_keywords': {'_COMBINER_LIGHTPARAM01'}, '_dissolve_keys': bd_particles.real_keys([one] + [(0.0,) * 4] * 7)}
+    e, unread = {'draw': 'mesh'}, {'combiner lightparam01'}
+    bd_particles.light_bd(e, floats, unread, {'colour_2': [[0.0, 1.0, 1.0, 1.0]]})
+    assert not unread and e['lit'] == [1.0, 0.5] and e['colour_2'], "one key over seven empty slots is a figure that stands: %r" % e
+
+
+def test_a_light_key_that_settles_early_is_the_held_one():
+    moved = [(0.1, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.16), (0.0, 0.0, 0.0, 1.0)]
+    assert bd_particles.held_key(moved) == (0.0, 0.0)
+    assert bd_particles.held_key([(1.0, 0.5, 0.0, 1.0)]) == (1.0, 0.5)
+    assert bd_particles.held_key([(0.1, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.6)]) is None, "changing through the life is not one figure"
+    e, unread = {'draw': 'mesh'}, {'combiner lightparam01'}
+    bd_particles.light_bd(e, {'_keywords': {'_COMBINER_LIGHTPARAM01'}, '_dissolve_keys': moved}, unread, {})
+    assert not unread and e['lit'] == [0.0, 0.0], e
+
+
+def test_a_sheet_played_by_speed_or_by_one_row():
+    curve = {'minMaxState': 1, 'scalar': 0.9999, 'maxCurve': {'m_Curve': [{'time': 0.0, 'value': 0.0}, {'time': 1.0, 'value': 1.0}]}}
+    still = {'speed': 0.0, 'unread': set()}
+    bd_particles.sheet_said(still, {'tilesX': 4, 'tilesY': 1, 'timeMode': 1, 'frameOverTime': curve}, None)
+    assert not still['unread'] and (still['play'], still['first']) == ('held', 0), still
+    moving = {'speed': 0.4, 'unread': set()}
+    bd_particles.sheet_said(moving, {'tilesX': 4, 'tilesY': 1, 'timeMode': 1, 'frameOverTime': curve}, None)
+    assert moving['unread'] == {'sheet time'}, "a particle that moves has a speed of its own"
+    rows = {'speed': 0.4, 'unread': set()}
+    bd_particles.sheet_said(rows, {'tilesX': 8, 'tilesY': 4, 'animationType': 1, 'frameOverTime': curve}, None)
+    assert not rows['unread'] and rows['frames_at'][-1][1] < 8 / 32, "the sweep stays in the first row: %r" % rows
+
+
+def test_adding_by_the_backs_alpha_is_adding_over_a_solid_back():
+    assert bd_particles.BLENDS[(1, 7, 0)] == bd_particles.BLENDS[(1, 1, 0)]

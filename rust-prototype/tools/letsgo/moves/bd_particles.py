@@ -159,7 +159,9 @@ DRAWS = {0: 'billboard', 1: 'stretched', 2: 'flat', 3: 'upright', 4: 'mesh', 5: 
 # of what is behind, stays unread: its material also asks for the alpha test, which is not read.
 BLENDS = {(5, 1, 0): ('add', None), (5, 10, 0): ('over', None), (5, 1, 2): ('subtract', None), (0, 3, 0): ('multiply', None),
           (4, 1, 0): ('screen', None), (1, 0, 0): ('over', 'solid'), (1, 10, 0): ('over', 'premultiplied'), (1, 1, 0): ('add', 'solid'),
-          (3, 10, 0): ('squared', None), (5, 10, 2): ('reverse', None)}
+          (3, 10, 0): ('squared', None), (5, 10, 2): ('reverse', None),
+          # (one, the back's own alpha): the back of a battle is solid, so it is (1, 1)
+          (1, 7, 0): ('add', 'solid')}
 # What the reader does not read, by name. HOLDS: the move keeps our look (moves/made.py `lacks`). Every other name is only said.
 HOLDS = ('colour state', 'combine', 'blend pair', 'render mode', 'sheet grid', 'sheet time', 'sub-emitter', 'trail', 'primitive colour',
          'primitive alpha', 'alpha expression', 'fresnel', 'starting half turn', 'picture channel')
@@ -231,16 +233,40 @@ def combiner_of(floats):
     return next((w[len('_COMBINER_'):].lower() for w in sorted(said_words(floats.get('_keywords', ()))) if w.startswith('_COMBINER_')), None)
 
 
+def real_keys(keys):
+    """A material's `_CombinerAnim0_0..7` without the slots it does not use: all four numbers nothing, after the first. A key past the
+    first stands later in the life than the one before, so it is never all nothing."""
+    keys = list(keys)
+    while len(keys) > 1 and not any(keys[-1]):
+        keys.pop()
+    return keys
+
+
+# A light key that changes only at the start of the life, and then holds: the held one is read (a reading; the player takes one
+# figure for a life). This is the latest share of the life by which it must hold.
+SETTLED = 0.2
+
+
+def held_key(keys):
+    """The (x, y) a material's light keys hold for the life: their one figure, or the one they settle on by `SETTLED`; None else."""
+    figure = lambda k: (round(k[0], 4), round(k[1], 4))
+    if len({figure(k) for k in keys}) == 1:
+        return keys[0][:2]
+    settled = min(k[3] for k in keys if figure(k) == figure(keys[-1]))
+    return keys[-1][:2] if settled <= SETTLED else None
+
+
 def light_bd(e, floats, unread, second):
     """`_COMBINER_LIGHTPARAM01` on a mesh (`light_bd`): as Let's Go's lit meshes, whose twins hold the same numbers, the first light
     table is read `x` further on and `y` of the second is added, `x`, `y` of the first key `_CombinerAnim0_0`. The second colour is
     kept. Keys that differ over the life, or an emitter that is no mesh, are not read."""
     from . import lg_particles
     keys = floats.get('_dissolve_keys') or ()
-    if (combiner_of(floats) != 'lightparam01' or 'light_bd' not in lg_particles.ON or e.get('draw') != 'mesh' or not keys
-            or len({(round(k[0], 4), round(k[1], 4)) for k in keys}) != 1):
+    if (combiner_of(floats) != 'lightparam01' or 'light_bd' not in lg_particles.ON
+            or e.get('draw') != 'mesh' or not keys or held_key(keys) is None):
         return
-    e['lit'] = [_n(keys[0][0]), _n(keys[0][1])]
+    held = held_key(keys)
+    e['lit'] = [_n(held[0]), _n(held[1])]
     e.update(second)
     unread.discard('combiner lightparam01')
 
@@ -280,6 +306,12 @@ def ice(e, floats, unread):
         return
     e['ice'] = [_n(edge[0]), _n(edge[1]), _n(keys[0][0]), _n(keys[0][1])]
     unread.discard('combiner ice01')
+
+
+def iced(e, both):
+    """The ice combiner mixes with the second colour and adds its second picture by that colour's alpha, whatever the word for the
+    colour picture says: with them taken away the player mixed with black and added the picture whole (HAIL's striped flakes)."""
+    e.update(both)
 
 
 def picture_second(tables, lit=None):
@@ -410,8 +442,19 @@ def sheet_said(e, sheet, picture):
     if cells < 2 or not over:
         return
     mode = sheet.get('timeMode', 0)
-    if mode == 1 or sheet.get('animationType', 0) == 1:     # the cell by the particle's speed, or one row of the sheet
-        e['unread'].add('sheet time')
+    row = sheet.get('animationType', 0) == 1
+    if mode == 1:                                           # by the particle's speed: one that never moves holds speed nothing's cell
+        if row or e.get('speed') or e.get('push') or e.get('velocity') or e.get('fall'):
+            e['unread'].add('sheet time')
+            return
+        at = _curve(over)[0][1] if over['minMaxState'] in (1, 2) else 0.0
+        e['play'], e['first'] = 'held', min(max(int(at * cells), 0), cells - 1)
+        return
+    if row:     # one row of the sheet, a random one for each particle: the first row for all of them (a reading)
+        if mode or over['minMaxState'] not in (1, 2):
+            e['unread'].add('sheet time')
+            return
+        e['frames_at'] = [[at, _n(min(value, 1.0) * (across - 0.5) / cells)] for at, value in _curve(over)]
         return
     if mode == 2:                                           # by a frame rate
         e['fps'] = _n(sheet.get('fps', 30.0))
@@ -684,6 +727,7 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
             unread.add('keyword stripeenabled_on')
     colours(e, t, stripe)
     second = {k: e[k] for k in ('colour_2', 'colour_2_low') if k in e}       # as the file holds it: a dissolve keeps it
+    both = {k: e[k] for k in ('colour_2', 'colour_2_low', 'alpha_2', 'alpha_2_low') if k in e}      # the ice combiner uses them
     words(e, material or {}, unread)
     primitive(e, material or {}, unread)
     # A combiner is not drawn: its stand-in is the first picture whole times the first colour. A dissolve with keys also wears away.
@@ -705,6 +749,8 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     light_bd(e, material or {}, unread, second)
     sphere(e, material or {}, unread)
     ice(e, material or {}, unread)
+    if 'ice' in e:
+        iced(e, both)
     if start.get('rotation3D') and e.get('draw') == 'mesh':      # Unity's own three, in its order (z, x, y): the player mirrors them
         three = [list(map(_n, _ends(start[k]))) if k in start else [0.0, 0.0] for k in ('startRotationX', 'startRotationY', 'startRotation')]
         if any(axis[0] for axis in three):      # (about z alone too: without it the mesh is turned about the upright)
@@ -1279,7 +1325,7 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             floats['_fresnel'] = [anim['_FresnelAlphaRef'][c] for c in 'rg']
         if '_StripeColor0' in anim and '_StripeColor1' in anim:
             floats['_stripe'] = [tuple(anim[k][c] for c in 'rgba') for k in ('_StripeColor0', '_StripeColor1')]
-        floats['_dissolve_keys'] = [tuple(anim[k][c] for c in 'rgba') for k in ('_CombinerAnim0_%d' % i for i in range(8)) if k in anim]
+        floats['_dissolve_keys'] = real_keys([tuple(anim[k][c] for c in 'rgba') for k in ('_CombinerAnim0_%d' % i for i in range(8)) if k in anim])
         bound, moved = main_env(tree), False
         if colour and images is not None and bound:
             go = t['m_GameObject']['m_PathID']

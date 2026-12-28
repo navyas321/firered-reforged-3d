@@ -11,6 +11,8 @@ An area's model holds several zones: each of its triangles goes to the one of th
 past a wall and none is drawn twice.
 """
 import collections
+import ast
+import functools
 import hashlib
 import json
 import math
@@ -74,12 +76,49 @@ ROOMS = 4      # the walls and things made by rule for a room Let's Go lacks (ma
 ADDED = 34      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
+@functools.lru_cache(maxsize=None)
+def maker_code(root=None):
+    """A hash of the maker's own code: every file of world/ and layers/ but their tests, and every file of these tools they import, however far."""
+    root = root or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    named, todo = {}, []
+    for base, _, names in os.walk(root):
+        for n in names:
+            if not n.endswith('.py') or n.startswith('test_') or n == 'conftest.py':
+                continue
+            path = os.path.join(base, n)
+            stem = os.path.basename(base) if n == '__init__.py' else n[:-3]
+            named.setdefault(stem, []).append(path)
+            if os.path.relpath(path, root).split(os.sep)[0] in ('world', 'layers'):
+                todo.append(path)
+    texts = {}
+    while todo:
+        path = todo.pop()
+        if path in texts:
+            continue
+        with open(path, 'rb') as f:
+            texts[path] = f.read().replace(b'\r', b'')
+        for node in ast.walk(ast.parse(texts[path])):
+            if isinstance(node, ast.Import):
+                names = [part for a in node.names for part in a.name.split('.')]
+            elif isinstance(node, ast.ImportFrom):
+                names = (node.module or '').split('.') + [a.name for a in node.names]
+            else:
+                continue
+            todo += [found for name in names for found in named.get(name, ())]
+    total = hashlib.sha256()
+    for path in sorted(texts, key=lambda p: os.path.relpath(p, root).replace(os.sep, '/')):
+        total.update(os.path.relpath(path, root).replace(os.sep, '/').encode() + b'\0' + texts[path] + b'\0')
+    return total.hexdigest()[:16]
+
+
 def record_of(zone, asked):
     """What a place's record holds (its models are made again when it differs): the maker's number, its zone file, what the layers ask of
     it, and the number of each part of the maker it alone uses (0 adds nothing, so no record changes until a part is raised)."""
     added = not zone.get('source')
     parts = [['rooms', ROOMS]] if ROOMS and added and zone.get('kind') == 'room' else []
     parts += [['added', ADDED]] if ADDED and added else []
+    if os.environ.get('FR3D_LETSGO_MADE_BY_CODE'):      # the developer's standing world (tools/world_step.py): never a player's update
+        parts += [['code', maker_code()]]
     return hashlib.sha256(json.dumps([MADE, zone, asked] + parts, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -2264,14 +2303,21 @@ def kept_open(zone, blind):
 def lying_stairs(zone):
     """{(x, z): the turn} of the shut stair cells FireRed draws running on past a way out to the north or south: a stair that lies there."""
     out, cells = {}, zone.get('cells', ())
-    for door in zone.get('doors', ()) if zone.get('kind') in OPEN else ():
+    under_sky = zone.get('kind') in OPEN or zone.get('sky')      # Mt. Ember's summit is a cave under it (BUG-5e1a7bdb)
+    for door in zone.get('doors', ()) if under_sky else ():
         if door.get('dir') not in ('north', 'south'):
             continue
         dz = WAYS[door['dir']][1]
         for x, z in door['cells']:
             z += dz
-            while stair_beyond(zone, x, z) and z < len(cells) and x < len(cells[z]) and cells[z][x] == '#':
+            shut = lambda u, v: stair_beyond(zone, u, v) and v < len(cells) and u < len(cells[v]) and cells[v][u] == '#'
+            while shut(x, z):
                 out[x, z] = 0 if dz < 0 else 180
+                for way in (-1, 1):      # as wide as the flight FireRed draws (the summit's is three)
+                    u = x + way
+                    while shut(u, z):
+                        out[u, z] = out[x, z]
+                        u += way
                 z += dz
     return out
 
@@ -5081,7 +5127,10 @@ def made_blocked(rows, zone, pieces, log, hops=None):
                 # a mass the ground draws with a step to a walk beside it is seen; one level with all of them looks like floor
                 stepped = (x, z) in masses and any(abs(height(a, b) - masses[x, z]) > 0.05 for a, b in
                                                    beside((x + i, z + k) for i in (-1, 0, 1) for k in (-1, 0, 1)))
-                if stepped or any(abs(height(a, b) - height(x, z)) > 0.05 for a, b in beside(((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)))):
+                # and at the foot of a face, higher ground beside it walked or not, the face is what is seen (five_isle_meadow (17, 22))
+                foot = any(masses.get((a, b), height(a, b)) - masses.get((x, z), height(x, z)) > 0.05
+                           for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if 0 <= b < len(cells) and 0 <= a < len(cells[b]))
+                if foot or stepped or any(abs(height(a, b) - height(x, z)) > 0.05 for a, b in beside(((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)))):
                     continue
             what = 'boulder'      # on land, beside water too
         if what in ('wall', 'rock') and cave_lone:
@@ -5324,7 +5373,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
             kind = made_furniture.MADE_BY_RULE[behavior]      # a switch where Let's Go has no plate is a copy of the zone's own plate
             made = kind == 'floor_switch' and pieces.plate(zone['zone']) or pieces.by_rule(kind)
         else:
-            source = made_furniture.source(behavior, (x, z), zone, furnished)
+            source = made_furniture.source(behavior, (x, z), zone, furnished, bool(stands_at.get(((x, z), behavior), {}).get('hang')))
             if source is None and behavior == made_furniture.acts.COMPUTER:
                 continue
             if source == 'pc':

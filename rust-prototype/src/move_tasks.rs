@@ -83,6 +83,8 @@ pub struct Out {
     /// Whether that tint is FireRed's blend of the background palette alone, which tints the backdrop and not the Pokemon: it is drawn
     /// behind the battlers. Otherwise (a flash, an invert, an overlay: the whole screen) it is drawn over the whole view.
     pub tint_on_backdrop: bool,
+    /// A second veil behind the battlers, under a tint of the whole view (a made move's).
+    pub under: [f32; 4],
     /// That tint is strongest at the top of the view and gone at the arena's walls (a made move's).
     pub tint_falls: bool,
     /// A colour wash on a battler tints THAT model: colour and weight per side (0 for none).
@@ -96,7 +98,7 @@ pub struct Out {
     pub boxes_hidden: [bool; SIDES],
 }
 impl Out {
-    pub const REST: Out = Out { pose: [Pose::REST; SIDES], tint: [0.; 4], tint_on_backdrop: false, tint_falls: false, battler_tint: [[0.; 4]; SIDES], camera: [0.; 3], ground: [0.; 3], backdrop: None, boxes_hidden: [false; SIDES] };
+    pub const REST: Out = Out { pose: [Pose::REST; SIDES], tint: [0.; 4], tint_on_backdrop: false, under: [0.; 4], tint_falls: false, battler_tint: [[0.; 4]; SIDES], camera: [0.; 3], ground: [0.; 3], backdrop: None, boxes_hidden: [false; SIDES] };
 }
 
 /// Who plays and where: the two sides' heights (metres), the unit direction from each side's Pokemon to the other, and the stage's
