@@ -44,7 +44,7 @@
     {
       "id": "map-crossing-pause",
       "area": "Game",
-      "sees": "A short pause can show as you cross between maps, most of all when a town with many buildings comes into view.",
+      "sees": "A short pause can show as you cross between maps.",
       "since": "1.3.2",
       "kind": "fault",
       "in_readme": false
