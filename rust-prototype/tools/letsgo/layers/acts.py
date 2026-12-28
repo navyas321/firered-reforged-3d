@@ -28,7 +28,7 @@ PHONE, NEAR = 0x96, 1.5      # a telephone with no wall's face this near stands 
 KINDS = {0x81: "bookshelf books shelf woodshelf", 0x82: "shelf showcase shelfglass", 0x83: "pc", 0x85: "map", 0x86: "tv", 0x89: "shelf woodshelf kitchenset",
          0x8A: "kitchen kitchenset cookware microwave", 0x8B: "shelf woodshelf", 0x8C: "dish plate", 0x8D: "moniter tv", 0x8E: "board whiteboard",
          0x8F: "stationery pamphlet", 0x90: "dish plate fruit cafejuice", 0x93: "paper board whiteboard", 0x94: "picture pic", 0x95: "machine",
-         0x97: "pc server moniter", 0x98: "poster flyer", 0x99: "dish plate cookware kettle", 0x9A: "dustbox", 0x9B: "cup teaset", 0x9E: "machine server",
+         0x97: "pc server moniter", 0x98: "poster flyer pic", 0x99: "dish plate cookware kettle", 0x9A: "dustbox", 0x9B: "cup teaset", 0x9E: "machine server",
          0x9F: "tools shelf woodshelf showcase", 0xA0: "machine", 0xA1: "tv moniter", 0xA2: "shelf", 0xA3: "moniter tv"}
 KINDS = {behavior: frozenset(words.split()) for behavior, words in KINDS.items()}
 
