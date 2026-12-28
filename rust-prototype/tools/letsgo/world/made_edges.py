@@ -155,20 +155,53 @@ def boxed(points, planes):
     weights, the points)."""
     shape = [((1.0, 0.0, 0.0), points[0]), ((0.0, 1.0, 0.0), points[1]), ((0.0, 0.0, 1.0), points[2])]
     for axis, value, over in planes:
-        out = []
-        at = (lambda p: p[axis]) if isinstance(axis, int) else (lambda p: sum(a * b for a, b in zip(axis, p)))
-        for n, (w, p) in enumerate(shape):
-            w2, q = shape[(n + 1) % len(shape)]
-            here, there = (at(p) - value) * (1 if over else -1), (at(q) - value) * (1 if over else -1)
-            if here >= -1e-9:
-                out.append((w, p))
-            if (here > 1e-9 and there < -1e-9) or (here < -1e-9 and there > 1e-9):
-                s = here / (here - there)
-                out.append((tuple(a + (b - a) * s for a, b in zip(w, w2)), tuple(a + (b - a) * s for a, b in zip(p, q))))
-        shape = out
-        if len(shape) < 3:
+        shape = halved(shape, axis, value, over)
+        if not shape:
             return []
     return shape
+
+
+def halved(shape, axis, value, over):
+    """The part of the polygon `shape` [(weights, point)] over (or under) `value` on `axis` (or along a plane's normal); [] where nothing is."""
+    out = []
+    at = (lambda p: p[axis]) if isinstance(axis, int) else (lambda p: sum(a * b for a, b in zip(axis, p)))
+    for n, (w, p) in enumerate(shape):
+        w2, q = shape[(n + 1) % len(shape)]
+        here, there = (at(p) - value) * (1 if over else -1), (at(q) - value) * (1 if over else -1)
+        if here >= -1e-9:
+            out.append((w, p))
+        if (here > 1e-9 and there < -1e-9) or (here < -1e-9 and there > 1e-9):
+            s = here / (here - there)
+            out.append((tuple(a + (b - a) * s for a, b in zip(w, w2)), tuple(a + (b - a) * s for a, b in zip(p, q))))
+    return out if len(out) >= 3 else []
+
+
+def hollowed(model, placed, boxes, grow=0.02):
+    """`model` less what of it stands in a box of `boxes` [(x0, x1, y0, y1, z0, z1)], in the cells `placed` gives: the faces that reach no box
+    kept as they are, the others replaced by their parts outside it. The box is grown `grow` past its sides, ceiling and back, not past its
+    front, and starts a hair over its floor, which stays. The model itself where nothing reaches."""
+    pieces, cut = [], False
+    for f in faced(model, placed, ''):
+        kept = [list(zip(((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)), f[6]))]
+        for x0, x1, y0, y1, z0, z1 in boxes:
+            low, high = (x0 - grow, y0 + 0.01, z0 - grow), (x1 + grow, y1 + grow, z1)
+            after = []
+            for shape in kept:
+                within = shape
+                for i in range(3):
+                    within = halved(halved(within, i, low[i], True), i, high[i], False) if within else []
+                if not within or not fanned(within) or any(max(p[i] for _, p in within) - low[i] < 1e-6 or high[i] - min(p[i] for _, p in within) < 1e-6 for i in range(3)):
+                    after.append(shape)      # nothing of it in the box
+                    continue
+                cut, rest = True, shape
+                for axis, value, over in ((0, low[0], False), (0, high[0], True), (2, low[2], False), (2, high[2], True), (1, high[1], True), (1, low[1], False)):
+                    after += [list(t) for t in fanned(halved(rest, axis, value, over) or [])]
+                    rest = halved(rest, axis, value, not over)
+                    if not rest:
+                        break
+            kept = after
+        pieces += [(f, [w for w, _ in shape]) for shape in kept]
+    return built(model, pieces) if cut else model
 
 
 boxed_to = boxed      # straights() names its own switch `boxed`

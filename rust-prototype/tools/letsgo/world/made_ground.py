@@ -538,7 +538,13 @@ def stood_behind_mouths(zone, rock, tops, faces):
 def mouth_cells(zone):
     """{(x, z)}: the cells a cave gate stands over, three wide and two deep behind its door cell. A wall of ours stood there pokes into
     the arch (BUG-5e1a7bc5)."""
-    return {(x + a, z - b) for x, z in zone.get('mouths', ()) for a in (-1, 0, 1) for b in (1, 2)}
+    out = {(x + a, z - b) for x, z in zone.get('mouths', ()) for a in (-1, 0, 1) for b in (1, 2)}
+    cells = zone.get('cells', [])
+    for (x0, x1, _, _, _, z1), dark in zip(zone.get('mouth_boxes', ()), zone.get('mouth_darks', ())):      # and what of its own way through is seen
+        out |= {(x, z) for z in range(math.floor(dark), math.floor(z1) + 1) for x in range(math.floor(x0), math.floor(x1) + 1)
+                if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#'
+                and min(x1, x + 1) - max(x0, x) > 0.02 and min(z1, z + 1) - max(dark, z) > 0.02}
+    return out
 
 
 def mouth_open(zone, heights, tops, faces):
