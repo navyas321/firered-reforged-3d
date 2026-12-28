@@ -74,3 +74,4 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - Dotted Hole's floors below the entrance are dry stone with a pale platform and a flat slab.
 - The rings round the Ruby's and the Sapphire's stones are pale stone, the Sapphire Room's floor is dry stone, and Ruby Path's pale ground is no longer brown earth.
 - While your Pokémon faints, the foe stays where it stands.
+- A tall cliff corner ends on one edge, with no thin leaning piece beside it.
