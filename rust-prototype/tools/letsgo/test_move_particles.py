@@ -1892,3 +1892,22 @@ def test_a_made_up_dissolve_is_written_as_the_player_reads_it():
     words = {'_ColorTextureExpression': 1.0, '_keywords': {'_COMBINER_DISSOLVE_TEX01_COL_MULTI', '_COMBINERANIM0'}}
     keys = [(0.9, 1.84, 1.0, 0.0), (0.85, 0.42, 1.0, 1.0)]
     assert bd_particles.emitter('made', system(CustomDataModule=colours), {**words, '_dissolve_keys': keys}) == DISSOLVE_PART
+
+
+def test_a_further_picture_the_controller_does_not_scale_shows_once_on_the_card():
+    """RAIN DANCE's splash (BUG-5e1a7c1b): the controller scales the first picture twice and not the mask, a strip of frames
+    across that a quarter turn lays down the card's sheet. Joined first and scaled after, the mask's row was repeated into lines."""
+    import math
+
+    from PIL import Image, ImageDraw
+
+    first = Image.new('RGBA', (32, 64), (255, 255, 255, 255))
+    strip = Image.new('RGBA', (64, 16), (0, 0, 0, 0))
+    for frame in range(4):
+        ImageDraw.Draw(strip).rectangle((frame * 16 + 2, 2, frame * 16 + 3, 3), fill=(255, 255, 255, (frame + 1) * 60))
+    out = bd_particles.laid_apart(first, [(strip, (1, 1), 0, 0)], [(math.pi / 2, 1.0, 1.0)], 2.0, 2.0, 1, 4, math.pi / 2)
+    assert out.size == (16, 64)
+    for row in range(4):
+        cell = out.getchannel('A').crop((0, row * 16, 16, row * 16 + 16))
+        lit = [v for v in cell.getdata() if v]
+        assert lit == [(4 - row) * 60] * 4, (row, lit)      # one mark, the frames from the foot up
