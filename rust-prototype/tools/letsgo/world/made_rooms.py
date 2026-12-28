@@ -139,8 +139,11 @@ def walls(cells, height, pitch, repeat=1.0, stood=(), shown=(), counters=(), pat
             cx, cz = x + 0.5 + dx / 2, z + 0.5 + dz / 2
             ax, az = dz / 2, -dx / 2      # along the face, left to right as it is looked at (so wound to be seen from there)
             ends = ((cx - ax, cz - az), (cx + ax, cz + az))
-            corners = [((ends[0][0], low, ends[0][1]), (0.0, low * repeat)), ((ends[1][0], low, ends[1][1]), (repeat, low * repeat)),
-                       ((ends[1][0], high, ends[1][1]), (repeat, high * repeat)), ((ends[0][0], high, ends[0][1]), (0.0, high * repeat))]
+            # the picture runs on along the wall from cell to cell: begun again on each face, a picture longer than a cell showed
+            # its joints doubled at every seam (BUG-5e1a7c18)
+            u = (ends[0][0] * dz - ends[0][1] * dx) * repeat
+            corners = [((ends[0][0], low, ends[0][1]), (u, low * repeat)), ((ends[1][0], low, ends[1][1]), (u + repeat, low * repeat)),
+                       ((ends[1][0], high, ends[1][1]), (u + repeat, high * repeat)), ((ends[0][0], high, ends[0][1]), (u, high * repeat))]
             out.append(((x, z), 'counter' if kind == 'counter' else 'wall', corners, (dx, 0, dz)))
         if high < height:      # its top, seen from above
             if kind == 'counter':
@@ -157,8 +160,8 @@ def walls(cells, height, pitch, repeat=1.0, stood=(), shown=(), counters=(), pat
                 laid = [(px * repeat, pz * repeat) for px, pz in top]
             out.append(((x, z), wears, [((px, high, pz), uv) for (px, pz), uv in zip(top, laid)], (0, 1, 0)))
         if sky and (x, z - 1) in floors(cells, set(stood) | set(shown)) and not any(a == x and b > z for a, b in floors(cells, shown)):
-            out.append(((x, z), 'wall', [((x, -DOWN, z + 1), (0.0, 0.0)), ((x + 1, -DOWN, z + 1), (repeat, 0.0)),
-                                         ((x + 1, 0.0, z + 1), (repeat, DOWN * repeat)), ((x, 0.0, z + 1), (0.0, DOWN * repeat))], (0, 0, 1)))
+            out.append(((x, z), 'wall', [((x, -DOWN, z + 1), (x * repeat, 0.0)), ((x + 1, -DOWN, z + 1), ((x + 1) * repeat, 0.0)),
+                                         ((x + 1, 0.0, z + 1), ((x + 1) * repeat, DOWN * repeat)), ((x, 0.0, z + 1), (x * repeat, DOWN * repeat))], (0, 0, 1)))
     return out
 
 
