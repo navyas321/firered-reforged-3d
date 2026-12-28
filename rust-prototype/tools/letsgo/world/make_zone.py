@@ -2293,6 +2293,13 @@ def stair_beyond(zone, x, z):
     return 0 <= z < len(floor) and 0 <= x < len(floor[z]) and zone.get('floor_kinds', {}).get(floor[z][x]) == 'stairs'
 
 
+def kept_open(zone, blind):
+    """`blind` (the shut cells nobody sees, to be walled) without a way out between trees and without a stair lying past a way out: nothing
+    stands there (BUG-5e1a7bc4, BUG-5e1a7bc7)."""
+    open_ = way_cleared(zone) | set(lying_stairs(zone))
+    return [c for c in blind if tuple(c) not in open_]
+
+
 def lying_stairs(zone):
     """{(x, z): the turn} of the shut stair cells FireRed draws running on past a way out to the north or south: a stair that lies there."""
     out, cells = {}, zone.get('cells', ())
@@ -6116,8 +6123,7 @@ class Maker:
                     log('world: %s: %d cells behind our houses closed' % (name, len(shut_in)))
                 solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)      # D-1561
                 blind = unseen.cells(world, name, zone, placed_, solid, own=bool(key))      # a wall nobody sees is stood up
-                cleared = way_cleared(zone)
-                blind = [c for c in blind if tuple(c) not in cleared]
+                blind = kept_open(zone, blind)
                 if zone.get('walls') and not key:      # a way out is no wall nobody sees: a hedge there shut it (BUG-5e1a7bc4)
                     blind = [c for c in blind if tuple(c) not in way_cells(zone) or zone['walls'][c[1]][c[0]] not in PLANTS]
                 if blind:
