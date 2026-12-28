@@ -1,0 +1,1 @@
+{"id": "sand-past-an-edge-no-bushes", "areas": ["safari_zone_center", "safari_zone_west", "safari_zone_east", "safari_zone_north"], "changes": "Where a way leaves a map the sand runs on past the edge and no bush stands across it: the Safari Zone", "gains": "A way out reads as a way", "at": "2.2.6"}
