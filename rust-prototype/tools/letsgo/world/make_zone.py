@@ -2476,6 +2476,8 @@ def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, plug=None):
             at_x, at_z = row['at'][0], row['at'][2]
             zone.setdefault('mouth_boxes', []).append([round(v, 4) for v in (at_x + size * x0, at_x + size * x1, height, height + size * tall, at_z + size * back, at_z + size * arch)])
             zone.setdefault('mouth_darks', []).append(round(at_z + size * far, 4))      # how far in the eye sees: our dark's back
+            zone.setdefault('mouth_bodies', []).append([round(at_x + size * covers[0], 4), round(at_x + size * covers[2], 4), round(at_z + size * covers[1], 4),
+                                                        round(at_z + size * arch, 4), size, x, z])      # the rock rises round it (made_ground)
             dark = pieces.doorway(black=True)
             if dark:      # inside it Let's Go's dark from the arch in, black: floor, walls and roof, where lawn and the rock's foot showed
                 rows.append(dict(model=dark[0], at=[round(x + 0.5 + middle * size + east, 4), round(height + (dark[2] * high / DARK_TALL + 0.02) * size, 4), round(z + 0.5 + south + (far + near) / 2 * size, 4)],

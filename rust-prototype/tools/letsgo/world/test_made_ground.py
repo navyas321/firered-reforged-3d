@@ -1476,15 +1476,15 @@ def test_no_face_cell_stands_in_a_three_sided_hole_of_the_rock():
 
 
 def test_the_rock_behind_and_beside_a_cave_mouth_stands_as_tall_as_its_gate():
-    """A gate stood before a ledge half its height: FireRed draws the hole in a rock face. The shut rock from the door's row northward,
-    as wide as the face beside the door, stands at the gate's height; a walked cell stays as it is, and so does rock that would hide one."""
+    """A gate stood before a ledge half its height: FireRed draws the hole in a rock face. The shut rock round the gate stands at its height,
+    no deeper than the gate; a walked cell stays as it is, and so does rock that would hide one."""
     cells = ['.....'] + ['#####'] * 7 + ['##.##', '.....']
     zone = rock_zone(cells, [[31] * 5 for _ in cells])
     _, plain = made_ground.rock_field(zone)
     assert max(high for high, _ in plain.values()) < 1.0, 'a low step without the mouth'
     zone['mouths'] = [[2, 8]]
     tops, faces = made_ground.rock_field(zone)
-    for cell in ((0, 8), (1, 8), (3, 8), (4, 8), (1, 7), (3, 7), (2, 5), (0, 5)):
+    for cell in ((0, 6), (1, 6), (3, 6), (4, 6), (2, 5), (0, 5)):
         assert tops[cell] == round(0.31 + made_ground.GATE_ROCK, 4) and cell not in faces, cell
     assert (2, 8) not in tops and (2, 8) not in faces, 'the mouth itself is walked'
     assert [faces[2, v][0] for v in (7, 6)] == [0.31, 0.31] and (2, 7) not in tops, "the arch's two rows lie at its floor (test_gate_mouth_open.py)"

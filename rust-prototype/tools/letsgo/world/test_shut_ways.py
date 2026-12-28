@@ -149,3 +149,34 @@ def test_a_post_stands_at_each_side_of_a_mound_s_door():
     lawn = dict(zone, cells=['.....', '..#..', '.....'], walls=['     ', '  w  ', '     '], width=5, height=3)
     assert {c for group, _, _, _ in make_zone.boulder_blocks(dict(lawn, shut_ways=[])) for c in group} == {(2, 1)}
     assert not make_zone.boulder_blocks(dict(lawn, shut_ways=[[1, 1, 'door']]))
+
+
+def beach(north=(), size=1.0):
+    """A face of shut rock thirty wide over a sand walk, a cave gate of `size` on door cell (15,7), its body the real piece's own box."""
+    cells = list(north) + ['#' * 30] * (7 - len(north)) + ['#' * 15 + '.' + '#' * 14, '.' * 30]
+    x, z = 15, 7
+    mid, back, front = x + 1.0, z + 0.5 - 3.66 * size, z + 0.5 - 1.25 * size
+    heights = [[31] * 30 for _ in cells]
+    return dict(zone='made', kind='town', cells=cells, walls=['r' * 30 if set(row) == {'#'} else ''.join('r' if c == '#' else ' ' for c in row) for row in cells],
+                heights=heights, floor=[' ' * 30] * 7 + [''.join('s' if c == '.' else ' ' for c in row) for row in cells[7:]], floor_kinds={'s': 'sand'},
+                mouths=[[x, z]], mouth_bodies=[[mid - 2.56 * size, mid + 1.56 * size, back, front, size, x, z]])
+
+
+def stand(zone):
+    tops, faces = made_ground.rock_field(zone)
+    return {**{c: h for c, (h, _) in faces.items()}, **tops}
+
+
+def test_the_rock_round_a_gate_rises_round_it_and_no_further():
+    got = stand(beach())
+    high = round(0.31 + made_ground.GATE_ROCK, 4)
+    assert {(u, v): got[u, v] for u in range(12, 19) for v in (3, 4, 5) if (u, v) != (15, 5)} == {(u, v): high for u in range(12, 19) for v in (3, 4, 5) if (u, v) != (15, 5)}
+    assert all(got[u, v] < 1.4 for u in (11, *range(19, 30)) for v in (3, 4, 5, 6)), 'and no further'
+    assert all(got[u, v] < 1.4 for u in (12, 18) for v in (6, 7)), "the feet's rows keep their height"
+    small = stand(beach(size=0.7))
+    assert small[14, 4] == round(0.31 + made_ground.GATE_ROCK * 0.7, 4) and small[11, 4] < 1.4 and small[13, 4] >= 1.5
+    walk = ['#' * 30, '#' * 12 + '.' + '#' * 17]
+    assert stand(beach(north=walk))[12, 3] < 1.4, 'a walk close north keeps that cell low'
+    tops, faces = {}, {(12, 3): (3.0, 'rock')}
+    made_ground.stood_behind_mouths(beach(), {(12, 3)}, tops, faces)
+    assert tops == {(12, 3): 3.0}, 'rock higher than the collar stays'

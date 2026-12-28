@@ -513,26 +513,25 @@ def rock_field(zone):
 
 
 def stood_behind_mouths(zone, rock, tops, faces):
-    """FireRed draws a cave's mouth as a hole in a rock face. The shut rock of the door's row and the rows behind it (as deep as the gate),
-    as wide as the face beside the door, stands at the gate's height: beside it a low step, the gate stood free before a ledge. A cell
-    with a walked cell close north of it keeps its height: the mass would hide the walk."""
+    """FireRed draws a cave's mouth as a hole in a rock face. The rock it draws round a gate rises round it and no further: every rock cell
+    whose middle lies within a cell of the gate body's sides and rear, north of the rows under its feet, stands at the gate's height times its
+    size (the zone's `mouth_bodies` [x0, x1, rear, arch, size, door x, door z]; with none, a size 1 gate on each door of `mouths` and
+    `mound_doors`). A cell with a walked cell close north of it keeps its height: the mass would hide the walk."""
     cells = zone['cells']
     heights = zone.get('heights') or [[0] * len(row) for row in cells]
     walked = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '#~ '
-    for x, z in (tuple(m) for m in zone.get('mouths', ())):
-        high = round(heights[z][x] / 100 + GATE_ROCK, 4)
-        columns = [x]
-        for way in (-1, 1):
-            u = x + way
-            while (u, z) in rock:
-                columns.append(u)
-                u += way
-        for u in columns:
-            for v in range(z, z - GATE_DEEP, -1):
-                if (u, v) not in rock or any(walked(u, v - k) for k in range(1, GATE_DEEP + 1)):
-                    continue
+    bodies = zone.get('mouth_bodies') or [gate_body(x, z) for x, z in (*zone.get('mouths', ()), *zone.get('mound_doors', ()))]
+    for x0, x1, rear, _, size, x, z in bodies:
+        high = round(heights[z][x] / 100 + GATE_ROCK * size, 4)
+        for u, v in rock:
+            if x0 - 1 <= u + 0.5 <= x1 + 1 and rear - 1 <= v + 0.5 and v <= z - 2 and not any(walked(u, v - k) for k in range(1, GATE_DEEP + 1)):
                 tops[u, v] = max(high, tops.get((u, v), faces.get((u, v), (0.0,))[0]))
                 faces.pop((u, v), None)
+
+
+def gate_body(x, z, size=1.0):
+    """[x0, x1, rear, arch, size, x, z] of Let's Go's cave gate stood on the door cell (x, z): its own box, measured."""
+    return [x + 1.0 - 2.56 * size, x + 1.0 + 1.56 * size, z + 0.5 - 3.66 * size, z + 0.5 - 1.25 * size, size, x, z]
 
 
 def shut_face(zone, door):
