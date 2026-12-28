@@ -1544,6 +1544,16 @@ impl Made {
         self.steps.iter().filter(in_look).find(|s| s.what == "attack_motion").or(slotted).or(asked).map_or(0., |s| (s.at - from) / self.rate)
     }
 
+    /// A further clip the user is asked by an attack's number at another frame than its attack step's (PAYBACK's wind-up ahead of
+    /// its strike, a second blow after one): when, and which of the model's clips. Only the first such is played.
+    pub fn again_clip(&self, turn: u8) -> Option<(f32, usize)> {
+        let (from, to) = self.span(turn);
+        let own = |s: &&Step| s.who == 0 && s.at >= from && s.at <= to;
+        let attack = self.steps.iter().filter(own).find(|s| s.what == "attack_motion")?;
+        let step = self.steps.iter().filter(own).find(|s| s.what == "motion" && ATTACK_MOTIONS.contains(&s.motion) && s.at != attack.at)?;
+        Some(((step.at - from) / self.rate, if step.motion == 30 { 3 } else { 6 }))
+    }
+
     /// The first clip a body is asked by its slot in this turn: when, and which of the model's clips (3 attack, 6 special).
     pub fn slot_clip(&self, turn: u8, who: usize) -> Option<(f32, usize)> {
         let (from, to) = self.span(turn);
@@ -5501,5 +5511,24 @@ mod screen_correction_tests {
         )
         .expect("the made-up move reads");
         assert_eq!([0., 28., 48., 49.].map(|f| made.inversion(f)), [0., 1., 1., 0.]);
+    }
+}
+
+#[cfg(test)]
+mod further_clip_tests {
+    use super::*;
+
+    /// The user asked by an attack's number beside its attack step plays that clip too, at its own frame.
+    #[test]
+    fn a_users_further_clip_is_asked_at_its_own_frame() {
+        let of = |steps: &str| {
+            let text = format!(r#"{{"format":1,"move":{{"game":"bdsp","rate":30,"end":100,"steps":[{steps}]}},"files":{{}}}}"#);
+            Made::parse(&text).expect("the made-up move reads").again_clip(0)
+        };
+        let attack = r#"{"at":42,"to":42,"do":"attack_motion","who":0,"motion":30}"#;
+        assert_eq!(of(&format!(r#"{{"at":3,"to":3,"do":"motion","who":0,"motion":30}},{attack}"#)), Some((0.1, 3)));
+        assert_eq!(of(&format!(r#"{attack},{{"at":60,"to":60,"do":"motion","who":0,"motion":32}}"#)), Some((2., 6)));
+        assert_eq!(of(&format!(r#"{attack},{{"at":42,"to":42,"do":"motion","who":0,"motion":30}}"#)), None);
+        assert_eq!(of(r#"{"at":3,"to":3,"do":"motion","who":0,"motion":30}"#), None);
     }
 }

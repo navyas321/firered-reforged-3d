@@ -1564,7 +1564,7 @@ def lacks(move, files, models, states=None, black=False, unshaded=False, glintin
     if any(s['do'] == 'clip_slot' and ('clip_slot' not in lg_particles.ON or s.get('index') not in (5, 8) or s.get('clip_start') or s.get('clip_frames'))
            for s in move['steps']):
         out.add('step clip_slot')
-    attacks = any(s['do'] == 'attack_motion' for s in move['steps'])
+    attacks = [s.get('at') for s in move['steps'] if s['do'] == 'attack_motion']
     if black:
         out.add('a black part with no picture')
     if unshaded:
@@ -1581,7 +1581,8 @@ def lacks(move, files, models, states=None, black=False, unshaded=False, glintin
         elif do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)) and not (
                 do == 'motion' and step.get('who') == 0 and step.get('motion') == 8) and not (     # the user's run (a reading)
                 do == 'turn_special' and step.get('spot') in (1, 2)) and not (
-                do == 'motion' and 30 <= step.get('motion', 0) <= 42 and (step.get('who') == 1 or not attacks)):
+                do == 'motion' and 30 <= step.get('motion', 0) <= 42 and (step.get('who') == 1 or not attacks
+                                                        or step.get('at') not in attacks)):     # (made_move.rs `again_clip`)
             out.add('step ' + do)
         # A model the game names a locator or a null is one flat piece that carries points particles go with: nothing of it
         # is drawn, so it need not be made. Its place is in the steps, its points' on the steps that follow them.
