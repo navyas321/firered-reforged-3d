@@ -225,8 +225,10 @@ def make_ball(romfs, models, n, name, spans):
     br.parse_glb(data)
     folder = os.path.join(models, name)
     os.makedirs(folder, exist_ok=True)
-    with open(os.path.join(folder, name + '.glb'), 'wb') as f:
+    glb = os.path.join(folder, name + '.glb')
+    with open(glb + '.tmp', 'wb') as f:      # renamed into place: a film set's ball is a hard link of an older set's
         f.write(data)
+    os.replace(glb + '.tmp', glb)
     entry = dict(key=name, file='models/%s/%s.glb' % (name, name), sha256=hashlib.sha256(data).hexdigest(), source='bdsp',
                  bdsp_bundle='Characters/objects/ob02%02d_00' % n, clips=sorted(chosen), clip_speed=[0, 0, 0], moves='static')
     return entry, dict(rep, clips=clips)
