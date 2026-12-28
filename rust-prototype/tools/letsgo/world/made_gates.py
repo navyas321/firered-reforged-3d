@@ -36,6 +36,8 @@ def parts(kind, length):
         return [(kind + '_stone', (-0.14, 0.14, 0.86, 1.14, 0.46, 0.6))]
     if kind == 'lit_screen':      # a screen's light on the machine's front
         return [('screen_light', (-0.4, 0.4, 0.8, 1.2, 0.48, 0.52))]
+    if kind == 'way_shade':      # the shade over a way in between trees: flat, `length` cells wide and SHADE_DEEP long, dark at its north end
+        return [('way_shade', (a, b, 0.0, 0.0, -SHADE_DEEP / 2, SHADE_DEEP / 2))]
     if kind == 'floor_hole':      # a dark mouth in the floor with a broken rim about it
         return [('hole_soft', (-0.46, 0.46, 0.0, 0.012, -0.46, 0.46))]
     if kind == 'stall_pole':      # a market awning's thin post
@@ -159,14 +161,30 @@ def hole_picture(size=128):
     return out
 
 
+SHADE_DEEP = 3      # cells: how far in from a way out FireRed's shade reaches (the way's cell and the two past it)
+SHADE_DARK = 190      # of 255: its alpha at the dark end
+
+
+def shade_band(width=64):
+    """FireRed's shade between the trees of a way in: black, its alpha from SHADE_DARK at the left (the far end) to nothing."""
+    out = Image.new('RGBA', (width, 4), (0, 0, 0, 0))
+    for x in range(width):
+        for y in range(4):
+            out.putpixel((x, y), (0, 0, 0, round(SHADE_DARK * (1 - x / (width - 1)))))
+    return out
+
+
 def own(kind, length):
     """(model, materials, texture folder) of the gate in our own flat colours."""
     names = list(dict.fromkeys(n for n, _ in parts(kind, length)))
     folder = tempfile.mkdtemp()
     for name in names:
-        (hole_picture() if name == 'hole_soft' else Image.new('RGBA', (8, 8), OWN[name])).save(os.path.join(folder, name + '.png'))
-    cut = lambda n: (dict(DiscardEnable=True), dict(DiscardValuie=0.5)) if n == 'hole_soft' else ({}, {})      # clear round the hole
+        picture = hole_picture() if name == 'hole_soft' else shade_band() if name == 'way_shade' else Image.new('RGBA', (8, 8), OWN[name])
+        picture.save(os.path.join(folder, name + '.png'))
+    # clear round the hole; the shade is laid over the ground by its own alpha (BlendMode 5)
+    cut = lambda n: ((dict(DiscardEnable=True), dict(DiscardValuie=0.5)) if n == 'hole_soft' else
+                     ({}, dict(BlendMode=5)) if n == 'way_shade' else ({}, {}))
     materials = [dict(name=n, shader='FieldObjectShader', maps=[('Texture01', i)], switches=cut(n)[0], values=cut(n)[1], colors={}) for i, n in enumerate(names)]
     settings = [dict(name=n, shader='FieldObjectShader', switches=cut(n)[0], values=cut(n)[1], colors={}, render={}, maps=[dict(slot='Texture01', picture=n, sampler={})]) for n in names]
-    model = built(kind, [(names.index(n), block, (0, 0, 1, 1)) for n, block in parts(kind, length)], names, materials, [i for i, n in enumerate(names) if n == 'hole_soft'])
+    model = built(kind, [(names.index(n), block, (0, 0, 1, 1)) for n, block in parts(kind, length)], names, materials, [i for i, n in enumerate(names) if n in ('hole_soft', 'way_shade')])
     return model, settings, folder
