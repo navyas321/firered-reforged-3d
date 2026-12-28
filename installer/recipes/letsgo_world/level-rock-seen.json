@@ -1,0 +1,32 @@
+{
+  "id": "level-rock-seen",
+  "areas": [
+    "sevault_canyon",
+    "water_path",
+    "kindle_road",
+    "memorial_pillar",
+    "ruin_valley",
+    "mt_ember_exterior",
+    "birth_island_exterior",
+    "five_isle_meadow",
+    "four_island",
+    "cape_brink",
+    "three_isle_port",
+    "tanoby_ruins",
+    "seven_island",
+    "two_island",
+    "one_island",
+    "treasure_beach",
+    "bond_bridge",
+    "green_path",
+    "sevault_canyon_entrance",
+    "safari_zone_east",
+    "outcast_island",
+    "safari_zone_north",
+    "safari_zone_west",
+    "five_island"
+  ],
+  "changes": "Rock that lay level with the ground beside it and could not be seen stands as a rock again",
+  "gains": "No unseen walls on the islands",
+  "at": "2.2.5"
+}

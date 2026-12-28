@@ -3696,6 +3696,9 @@ def test_a_boulder_is_what_fire_red_draws_as_one_and_a_ledge_takes_no_rock():
         return [p['model'] for p in made]
     ledge = dict(zone='z', kind='route', cells=['.#.', '.#.'], walls=[' r ', ' r '], heights=[[31, 31, 81]] * 2)
     assert stand(ledge, [[1, 0], [1, 1]]) == [] and asked == [], 'a ledge is the ground\'s own: no rock in it and no hedge on it'
+    level = dict(zone='z', kind='route', cells=['.####', '.....'], walls=[' rrrr', '     '], heights=[[31, 81, 81, 81, 81], [81] * 5])
+    assert stand(level, [[3, 0]]) == ['pieces/boulder.glb'], 'rock level with every walk beside it looked like floor: it takes a rock'
+    assert stand(level, [[1, 0]]) == [], 'with a drop to a walk beside it the ground draws it'
     hedge = dict(zone='z', kind='route', cells=['##..', '....'], walls=['bb  ', '    '])
     assert stand(hedge, [[0, 0], [1, 0]]) == ['hedge'] * len(stand(hedge, [[0, 0], [1, 0]])) and asked == [], 'a hedge stays a plant'
     shore = dict(zone='z', kind='route', cells=['~#..', '....'], walls=[' w  ', '    '])
