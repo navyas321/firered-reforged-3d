@@ -905,6 +905,18 @@ mod tests {
         }
     }
 
+    /// BUG-5e1a7bb3, Cerulean Cave's mist: a flow map bends where its picture is read and the repeat's jump from 1 to 0 ran through the
+    /// card, so the slopes taken there asked for the whole sheet's smallest level: dashed lines. The slopes are the unwrapped place's.
+    #[test]
+    fn a_wrapped_picture_takes_its_slopes_before_the_wrap() {
+        let fragment = &super::WGSL[super::WGSL.find("fn fragment(").expect("the card's fragment")..];
+        for line in fragment.lines().filter(|l| l.contains("textureSample(")) {
+            assert!(!line.contains("laid("), "slopes are taken across the wrap: {line}");
+        }
+        let read = &super::WGSL[super::WGSL.find("fn read_laid(").expect("the one read of a laid picture")..];
+        assert!(read.contains("let at = uv * lie.xy + lie.zw;") && read.contains("textureSampleGrad(") && read.contains("dpdx(at)") && read.contains("dpdy(at)"));
+    }
+
     /// The floor of a part that takes away is drawn just after its part, in whatever order that part stands.
     #[test]
     fn a_sphere_maps_picture_is_read_where_the_surface_mirrors_the_eyes_ray() {
