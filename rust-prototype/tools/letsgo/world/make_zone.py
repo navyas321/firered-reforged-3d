@@ -3167,7 +3167,8 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
             left.remove(foot)
             fir(foot[0], height(int(foot[0]), int(foot[1])), foot[1], MOUTH)
         else:
-            fir(stand[0], height(x, z), stand[1], grow)
+            row = z + (2 if (x, z) in feet else 1)      # the ground it stands on, not the block's corner: a foot lay half a cell under it
+            fir(stand[0], min(height(x, row), height(x + 1, row)), stand[1], grow)
     for a, b in left if 'wall_scale' in dress else ():      # a foot no block stood on has its own fir
         fir(a, height(int(a), int(b)), b, MOUTH)
     for z, row in enumerate(cells):

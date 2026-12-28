@@ -6584,3 +6584,13 @@ def test_the_ways_in_are_made_again_in_a_player_s_world():
     with open(root / 'installer' / 'recipes' / 'letsgo_world' / 'forest-ways-soft-shade.json', encoding='utf-8') as f:
         row = json.load(f)
     assert row['areas'] == ['bond_bridge', 'green_path'] and row['id'] == 'forest-ways-soft-shade'
+
+
+def test_a_block_fir_stands_on_the_ground_of_the_row_it_stands_in():
+    """Green Path (44, 10): a fir's foot was half a cell under the ground, its height read from its block's north-west cell (BUG-5e1a7c00)."""
+    walls = ['      ', '  tt  ', '  tt  ', '  tt  ', '      ', '  tt  ', '  tt  ']
+    cells = [''.join('#' if c == 't' else '.' for c in row) for row in walls]
+    heights = [[100] * 6 for _ in walls]
+    heights[1][2] = heights[5][2] = 50      # the corner cells alone: a three-row block and a two-row one
+    firs = {r['at'][2]: r['at'][1] for r in _firs(dict(zone='z', kind='route', walls=walls, cells=cells, heights=heights))}
+    assert firs == {3.0: -0.8, 6.0: -0.8}, firs
