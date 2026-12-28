@@ -480,7 +480,22 @@ def shade_table_alone(m):
     return m['textures'][maps['LightTableTex']]
 
 
-def look_of(materials, table=lambda name: None):
+def program_of(waza, source, material, out_dir, picture=None):
+    """The program of a part of `material` of the effect model `source` (`model_program.program_of`, its pictures written beside the
+    move as their values are stored, each with how it wraps), or None: it has none that reads, or a picture of it does not."""
+    from moves import model_program as mp
+    got, handles = mp.of_folder(os.path.join(waza, 'model', os.path.dirname(source)), material, material['textures'])
+    if not got:
+        return None
+    files = [(picture or table_picture)(waza, source, name, out_dir) for name in got['pictures']]
+    if not all(files):
+        return None
+    wraps = material.get('wraps', {})
+    got['pictures'], got['wraps'] = files, [list(wraps.get(sampler, (0, 0))) for sampler in handles[:len(files)]]
+    return got
+
+
+def look_of(materials, table=lambda name: None, program=lambda material: None):
     """{material name: how it is drawn} for the materials of an effect model (gfbmdl.load's `materials`) that are drawn unshaded or
     by their own tables. A white shadow colour: nothing darkens them, and `FresnelColor` times `FresnelStrengthCol` lights their edge
     (`rim`, `power`; that the edge is one minus the facing of the surface to the eye, to `FresnelPowerCol`, is read from the values'
@@ -536,6 +551,11 @@ def look_of(materials, table=lambda name: None):
         if lit:
             look['lit'] = lit
         out[m['name']] = look
+    if 'model_program' in lg_particles.ON:
+        for m in materials:
+            own = program(m)
+            if own:
+                out.setdefault(m['name'], {'rim': [0.0, 0.0, 0.0], 'power': 1.0})['program'] = own
     return out
 
 
@@ -555,21 +575,33 @@ def animation_of(waza, animation):
             return None
 
 
-def looks_of(models, held, materials, animation=lambda name: None, table=lambda source, name: None):
+def looks_of(models, held, materials, animation=lambda name: None, table=lambda source, name: None, program=lambda source, material: None):
     """{a model's .glb: look_of its materials} for the models of `models` (models_of's) that have any; `materials(source)` reads
     the materials of the game's model `held` (effects.json's `models`) names as that one's source."""
     out = {}
     for name, file in models.items():
         model = held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]
         read = materials(model['source'])
-        look = look_of(read, lambda name: table(model['source'], name))
+        look = look_of(read, lambda name: table(model['source'], name), lambda m: program(model['source'], m))
         moving = animation(model.get('animation')) if look else None
         for m in read:
             if m['name'] not in look:
                 continue
             if m.get('switches', {}).get('DepthTest') is False:
                 look[m['name']]['through'] = True
-            track = ((moving or {}).get('materials', {}).get(m['name'], {})).get('Alpha_Multiply')
+            tracks = (moving or {}).get('materials', {}).get(m['name'], {})
+            if 'program' in look[m['name']]:
+                # Its own numbers that the animation moves, by their place among them.
+                moved = {str(at): [[round(f / moving['fps'], 3), round(v, 4)] for f, v in tracks[value]['keys']]
+                         for at, value in enumerate(m.get('values', {})) if value in tracks and not isinstance(tracks[value]['keys'][0][1], list)}
+                if moved:
+                    look[m['name']]['program'] = dict(look[m['name']]['program'], tracks=moved)
+                # And its colours, by their place among the first eight (`model_program.program_of` keeps as many).
+                coloured = {str(at): [[round(f / moving['fps'], 3), *[round(v, 4) for v in value[:3]]] for f, value in tracks[name]['keys']]
+                            for at, name in enumerate(list(m.get('colors', {}))[:8]) if name in tracks and isinstance(tracks[name]['keys'][0][1], list)}
+                if coloured:
+                    look[m['name']]['program'] = dict(look[m['name']]['program'], colour_tracks=coloured)
+            track = tracks.get('Alpha_Multiply')
             if track:
                 look[m['name']]['alpha'] = [[round(f / moving['fps'], 3), round(v, 4)] for f, v in track['keys']]
         if look:
@@ -625,11 +657,22 @@ def two_colours(e):
     return any(abs(_at(e.get('colour'), k / 10, c) - _at(e['colour_2'], k / 10, c)) > 0.02 for k in range(11) for c in (1, 2, 3))
 
 
+def wear_read(e, further):
+    """A third picture the emitter's program reads none of (`lg_particles.as_program`) is not worn, nor joined on."""
+    if not e.pop('no_third', False):
+        return
+    further.pop(2, None)
+    picture = e.get('picture') or {}
+    if picture.pop('third', None) and len(picture.get('wrap') or ()) == 3:
+        del picture['wrap'][2]
+
+
 def lay(files, infos, out_dir):
     """The pictures of `files` that the game samples other than as stored (one channel as colour and alpha, two as colour and
     alpha) get their own copy under made/pictures; `infos` {particle file: {texture: {map, fmt}}}."""
     for name, emitters in files.items():
         for e in emitters:
+            wear_read(e, e.get('pictures') or {})
             if not e.get('picture'):
                 e.pop('lit', None)
                 continue
@@ -893,6 +936,7 @@ def bake(e, words, further, infos, out_dir, squared=False, slots=()):
                 if 2 in slots:
                     _squared(worn, out_dir)
                 _shaped(worn, words, 2, infos, out_dir)
+                continue
             continue
         other, more, layer = held(one, k)
         # once on each card: a card shows one cell of the first sheet, so the further picture lies as many times as that sheet has cells
@@ -1362,11 +1406,16 @@ def screens_of(move):
     return {'screens': screens} if screens else {}
 
 
+def turns(figures):
+    """Whether any figure of a card's turn words is not nought."""
+    return any(map(turns, figures)) if isinstance(figures, (list, tuple)) else bool(figures)
+
+
 def seen_edge(name, e, out_dir, poses):
     """Whether a border the picture of the screen card `e` shows at lies inside the view in any of `poses`. A card that turns, or
     has no size said, is taken to show it (nothing is read of where its borders then lie)."""
     size = e.get('size')
-    if not size or e.get('turn') or e.get('turn3') or e['picture'].get('quarter'):
+    if not size or turns(e.get('turn')) or turns(e.get('turn3')) or e['picture'].get('quarter'):
         return True
     pivot = e.get('pivot') or (0, 0, 0)
     shown = sides_shown(name, e, out_dir)
@@ -1446,14 +1495,14 @@ PLAYED = frozenset('camera_look_at camera_spot camera_pan camera_orbit particle_
 STOOD_IN = frozenset(('damage',))
 # What the game's player draws of an emitter's further keys (moves/FORM.md, "Particle files"): the words of `draw`, `combine` and a
 # sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
-DRAWN = frozenset(('slide', 'slide_chance', 'erode_points', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
+DRAWN = frozenset(('slide', 'slide_chance', 'erode_points', 'points_added', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
                    'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'through',
-                   'stretched', 'flat', 'upright', 'own', 'heading', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'places', 'light', 'shine', 'points', 'bend', 'bend_over', 'bend_reach', 'bend_masked', 'shift', 'sphere', 'ice', 'order', 'picture_power', 'alpha_ref', 'fade_out',
-                   'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge', 'sphere_parts', 'line', 'line_parts'))
+                   'stretched', 'flat', 'upright', 'own', 'heading', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'places', 'light', 'shine', 'points', 'bend', 'bend_over', 'bend_reach', 'bend_masked', 'shift', 'sphere', 'ice', 'order', 'picture_power', 'alpha_ref', 'cover', 'tone', 'normal', 'rim', 'fade_out',
+                   'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge', 'dissolve', 'sphere_parts', 'line', 'line_parts', 'scatter', 'way_out', 'way_random', 'ground'))
 DRAWN |= {'along'}      # stand byte 6: the game lays the card along its flight (made_play.rs)
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
-        'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied', 'alpha_gain', 'alpha_cut', 'alpha_erode',
-        'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge', 'sphere_parts')
+        'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'cover', 'tone', 'premultiplied', 'alpha_gain', 'alpha_cut', 'alpha_erode',
+        'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge', 'dissolve', 'sphere_parts', 'scatter', 'way_out', 'way_random')
 # Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).
 PLAYS_CHILDREN = True
 # Whether Let's Go's trail parts (`trail_part`, moves/lg_particles.py TRAILS) are read for certain. Their emitters' own names say
@@ -1466,6 +1515,8 @@ NOTHING = frozenset(('0x58', '0x78', '0xa4', '0xba', '0xcc', 'DprCameraGroundChe
 # Records read as showing nothing, each under a kind of `lg_particles.ON` so it can be switched off. 0x79 stands only beside a
 # sound's cue, on its frame and track; no file names what it does to the sound.
 NOTHING_READ = {'0x79': 'sound_companion',
+                # (a coloured light on the arena: what the real game shows at RETALIATE's cut is the file's black veil, a reading)
+                'EffBackGroundLightColor': 'stage_light_unseen',
                 # (beside a sound's cue too, on its frame and track, the same words each time: a reading)
                 '0x77': 'sound_companion',
                 # (the scene's own field and ground effects hidden for a move, by the command's names: we have none to hide)
@@ -1574,11 +1625,14 @@ def names_its_one_motion(step, steps, states):
                for s in steps)
 
 
-def black_part(models, held, materials):
+def black_part(models, held, materials, looks=()):
     """Whether one of the move's `models` has a part that names a black colour, no picture and no edge light: the game can only be
-    adding it or mixing it by a way not read, and drawn as it stands it is a solid black shape."""
-    for name in models:
+    adding it or mixing it by a way not read, and drawn as it stands it is a solid black shape. A part drawn by its own program
+    (`looks`, by the .glb) is no such part: the program says what it adds."""
+    for name, file in models.items():
         for m in materials(held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source']):
+            if looks and 'program' in looks.get(file, {}).get(m['name'], {}):
+                continue
             if ((m.get('shader') or '').startswith('Fx') and not m['switches'].get('Tex01Enable') and not m['switches'].get('FresnelEnable')
                     and max(m['colors'].get('ConstantColor01', (1, 1, 1))[:3]) < 0.01):
                 return True
@@ -1628,13 +1682,12 @@ def glint_part(models, held, materials, table=lambda source, name: None):
 
 
 # Moves drawn with a stand-in though a part of theirs is not read (the owner's yes); the rest is the game's own file. A move's words:
-# 'black', the model part that names a black colour and no picture is left out; 'glint', a model part with a highlight table is drawn
+# 'black', a model part no program draws that names a black colour and no picture is left out; 'glint', a model part with a highlight table is drawn
 # without it (its picture, colour and edge light); 'open', the flat particles whose cards would show straight edges are left out;
 # 'edges', the cards marked open are drawn as they are: a screen card wider than the screen shows no edge;
 # '0x..', that timeline command, which has no name, is left out.
 STAND_INS = {86: ('0x1b',),             # THUNDER WAVE
              87: ('open',),             # THUNDER: its background clouds
-             159: ('black',),           # SHARPEN
              57: ('0x3b', '0x77'),      # SURF: two commands with no name (a reading that the move shows without them)
              153: ('edges',),           # EXPLOSION: its screen glow's card spans the screen (a reading)
              # Frames of the real game (reference/lookup-1228) show what these three were held for:
@@ -1682,10 +1735,11 @@ def leave_out(move, models, names):
     move['steps'] = [s for s in move['steps'] if not (s['do'].startswith('model') and s.get('handle') in handles)]
 
 
-def bare_models(models, out_dir, held, materials):
+def bare_models(models, out_dir, held, materials, looks=()):
     """The names of `models` with a material that lays several pictures (FxMulti01) while the made .glb holds none: the pictures
     are its shape and cover, so drawn like that it is a flat sheet of one colour, and it is left undrawn until they are read. A
-    lookup table of its shading is no picture. (A plain body, FxDefault01, has had its picture read: its colour is the one it names.)"""
+    lookup table of its shading is no picture. (A plain body, FxDefault01, has had its picture read: its colour is the one it names.)
+    A material drawn by its own program (`looks`, by the .glb) reads its pictures there and holds none in the .glb."""
     import struct
     bare = []
     for name, file in models.items():
@@ -1695,10 +1749,18 @@ def bare_models(models, out_dir, held, materials):
             size = struct.unpack_from('<I', f.read(20), 12)[0]
             if json.loads(f.read(size)).get('images'):
                 continue
+        if any('program' in one for one in (looks.get(file, {}) if looks else {}).values()):
+            continue
         source = held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source']
         if any('Table' not in slot for m in materials(source) if m.get('shader') == 'FxMulti01' for slot, *_ in m.get('maps', ())):
             bare.append(name)
     return bare
+
+
+def points_only(name):
+    """A model the game names a locator or a null is one flat piece that carries points particles go with: nothing of it is
+    drawn, so it need not be made, and one that does not convert is no model lost."""
+    return 'locator' in name or '_null' in name
 
 
 def lacks(move, files, models, states=None, black=False, unshaded=False, glinting=False):
@@ -1752,7 +1814,7 @@ def lacks(move, files, models, states=None, black=False, unshaded=False, glintin
             out.add('step ' + do)
         # A model the game names a locator or a null is one flat piece that carries points particles go with: nothing of it
         # is drawn, so it need not be made. Its place is in the steps, its points' on the steps that follow them.
-        if do == 'model' and step['file'] not in models and not ('locator' in step['file'] or '_null' in step['file']):
+        if do == 'model' and step['file'] not in models and not points_only(step['file']):
             out.add('a model not made')
         if do == 'particle_follow_model':
             if 'model' not in step:
@@ -1871,6 +1933,8 @@ def bd_pictures(files, images, out_dir):
                         if linear_too:
                             e['picture']['third']['linear'] = True
                     e['picture']['wrap'] = wraps
+                elif wraps:          # a dissolving part's three (`bd_particles.dissolve_pictures`)
+                    e['picture']['wrap'] = wraps
                 if apart:
                     other, colour, alpha, linear_too = apart
                     images[other].save(os.path.join(out_dir, 'made/pictures/bd-%s.png' % other))
@@ -1888,7 +1952,7 @@ def bd_pictures(files, images, out_dir):
 def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, gated=False, grids=None):
     """Writes made/<number>.json for Brilliant Diamond's `moves`: `sequence(number)` gives a move's commands (bd.load),
     `system(stem, images)` a particle system's emitters and, into `images`, their pictures by name. Returns the numbers made; a
-    move that does not read keeps our look and is said. `model(name)` gives a move's effect model as (.glb bytes, has a clip),
+    move that does not read keeps our look and is said. `model(name)` gives a move's effect model as (.glb bytes, has a clip, looks),
     None for one that draws nothing. `sounds` is (wwise.Banks, decoder) where the move's own sounds are made."""
     done, absent, read = [], set(), []
     for number in moves:
@@ -1898,7 +1962,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
                 continue
             move = bd.convert(commands, number)
             files, images = {}, {}
-            models, animated, glbs = {}, [], {}
+            models, animated, glbs, looks = {}, [], {}, {}
             for step in move['steps']:
                 if step['do'] != 'model' or not model or step['file'] in models:
                     continue
@@ -1906,7 +1970,8 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
                 try:
                     made = model(stem)
                 except Exception as e:                  # the move is made without this model
-                    print('  model not made:', stem, type(e).__name__, e)
+                    if not points_only(stem):
+                        print('  model not made:', stem, type(e).__name__, e)
                     continue
                 if not made:
                     continue
@@ -1918,6 +1983,10 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
                 glbs[step['file']] = made[0]
                 if made[1]:
                     animated.append(rel)
+                if len(made) > 2 and made[2]:
+                    looks[rel] = made[2]
+                    from . import bd_model
+                    bd_model.lit_tables(out_dir, made[2])
             points.bake_glb(move, glbs)
             if sounds:
                 wwise.give_waves(move, *sounds, out_dir, 'bd')
@@ -1934,9 +2003,9 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
         except Exception as e:                          # the move keeps our look; Setup goes on
             print('  move not made:', number, type(e).__name__, e)
             continue
-        read.append((number, move, files, models, animated))
+        read.append((number, move, files, models, animated, looks))
     # Written when every move is read: what one move's system says of a picture settles another's stretched sheet.
-    for number, move, files, models, animated in read:
+    for number, move, files, models, animated, looks in read:
         if grids is not None:
             from . import bd_particles
             bd_particles.settle(files, grids)
@@ -1947,7 +2016,8 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
         if gated and lacks(move, files, models):
             continue
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
-            json.dump({'format': FORMAT, 'move': move, 'files': files, 'models': models, 'animated': animated}, f, separators=(',', ':'))
+            json.dump({'format': FORMAT, 'move': move, 'files': files, 'models': models, 'animated': animated,
+                       **({'looks': looks} if looks else {})}, f, separators=(',', ':'))
         done.append(number)
     if absent:
         print('  named by moves and not in the game, so nothing is shown for them (%d): %s' % (len(absent), ', '.join(sorted(absent))))
@@ -2215,7 +2285,8 @@ def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
         made['models'] = models_of(move, manifest.get('models', {}))
         made['animated'] = animated_of(made['models'], manifest.get('models', {}))
         made['looks'] = looks_of(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source),
-                                 lambda animation: animation_of(waza, animation), lambda source, name: table_picture(waza, source, name, out_dir))
+                                 lambda animation: animation_of(waza, animation), lambda source, name: table_picture(waza, source, name, out_dir),
+                                 lambda source, material: program_of(waza, source, material, out_dir))
         made['states'] = states_of(made['models'], manifest.get('models', {}))
         before, told = copy.deepcopy(made['files']), with_further(manifest['particles'], further)
         lay(made['files'], infos, out_dir)
@@ -2250,9 +2321,9 @@ def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
         stand_edges(made['files'])
     if 'black' in stood:
         leave_out(made['move'], made['models'], [n for n in made['models']
-                                                 if black_part({n: made['models'][n]}, manifest.get('models', {}), lambda source: materials_of(waza, source))])
+                                                 if black_part({n: made['models'][n]}, manifest.get('models', {}), lambda source: materials_of(waza, source), made['looks'])])
     why = [] if not gated else ['held by name'] if number in HELD else lacks(made['move'], made['files'], made['models'], made['states'],
-                       black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
+                       black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source), made['looks']),
                        unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source), out_dir),
                        'glint' not in stood and glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source),
                                                            lambda source, name: table_picture(waza, source, name, out_dir)))
@@ -2260,7 +2331,7 @@ def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
         print('  move held by its gate: %s: %s' % (sequence, ', '.join(why)))
         return False
     # The rest of the move plays without them.
-    bare = bare_models(made['models'], out_dir, manifest.get('models', {}), lambda source: materials_of(waza, source))
+    bare = bare_models(made['models'], out_dir, manifest.get('models', {}), lambda source: materials_of(waza, source), made['looks'])
     if bare:
         print('  models left undrawn (no pictures):', number, ', '.join(bare))
         files = [made['models'][n] for n in bare]

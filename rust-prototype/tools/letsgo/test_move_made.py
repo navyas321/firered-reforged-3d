@@ -983,6 +983,17 @@ def test_a_black_part_with_no_picture_holds_its_move():
     assert made.lacks(move, {}, {}) == []
 
 
+def test_a_part_drawn_by_its_own_program_is_no_black_part():
+    # SHARPEN's shell (BUG-a8ff6408): a black colour at rest that its animation raises to white, added by its own program.
+    shell = {'name': 'Highlight_MT', 'shader': 'FxMulti01', 'colors': {'ConstantColor01': (0.0, 0.0, 0.0)}, 'switches': {}, 'values': {}, 'maps': [('Tex01WRAP', 0)]}
+    held = {'glint': {'source': 'glint/glint.gfbmdl'}}
+    models = {'glint.gfbmdl': 'models/glint.glb'}
+    drawn = {'models/glint.glb': {'Highlight_MT': {'program': {'shader': 's'}}}}
+    assert not made.black_part(models, held, lambda source: [shell], drawn)
+    assert made.black_part(models, held, lambda source: [shell])
+    assert 159 not in made.STAND_INS
+
+
 def test_the_users_run_holds_no_move():
     # motion 8, read as the run: the player plays it for the user; asked of the target it is still not played
     move = lambda who: {'unread': [], 'steps': [{'do': 'motion', 'at': 0, 'who': who, 'motion': 8}]}
@@ -1000,13 +1011,13 @@ def test_a_move_with_stand_ins_is_drawn_without_its_unread_parts():
     made.leave_out(move, models, ['glint.gfbmdl'])
     assert models == {'a.gfbmdl': 'models/a.glb'}
     assert [(s['do'], s['handle']) for s in move['steps']] == [('model', 1), ('model_scale', 1), ('particle', 2)]
-    assert made.STAND_INS[159] == ('black',)    # its highlight is drawn now (design H2): only the black block is left out
+    assert 159 not in made.STAND_INS    # its shell is drawn by its own program now
     assert made.STAND_INS[57] == ('0x3b', '0x77') and made.STAND_INS[153] == ('edges',), 'SURF and EXPLOSION go in as readings'
     assert made.lacks(move, {'p.ptcl': []}, models) == []
 
 
-def test_setup_makes_sharpen_without_its_black_part_and_holds_any_other_move_with_the_same_parts(tmp_path, monkeypatch):
-    # the whole of `make` on a made-up move: the file is written for 159 with the cube alone; 160 with the same models is held
+def test_setup_holds_a_black_part_no_program_draws_and_makes_one_drawn_by_its_program(tmp_path, monkeypatch):
+    # the whole of `make` on a made-up move: with no program the black part holds it; drawn by its program the move is made whole
     part = lambda **said: {'name': 'm', 'shader': 'FxDefault02', 'colors': {}, 'switches': {}, 'values': {}, 'maps': [], 'textures': ['web'], **said}
     # The cube's highlight table stands (design H2): it holds no move by itself; 160 is held by its black part.
     monkeypatch.setattr(made, 'table_picture', lambda waza, source, name, out_dir: 'pictures/lit_%s.png' % name)
@@ -1021,10 +1032,12 @@ def test_setup_makes_sharpen_without_its_black_part_and_holds_any_other_move_wit
     for number in (159, 160):
         (tmp_path / 'waza' / 'sequence' / ('ew%03d.bseq' % number)).write_bytes(b'')
     out = tmp_path / 'out'
-    assert made.make(str(tmp_path / 'waza'), str(out), {'particles': {}, 'models': held, 'moves': {'159': {}, '160': {}}}) == [159]
+    manifest = {'particles': {}, 'models': held, 'moves': {'159': {}, '160': {}}}
+    assert made.make(str(tmp_path / 'waza'), str(out), manifest) == []
+    monkeypatch.setattr(made, 'program_of', lambda waza, source, material, out_dir: {'shader': 's', 'blend': 'premultiplied'} if source == 'black' else None)
+    assert made.make(str(tmp_path / 'waza'), str(out), manifest) == [159, 160]
     wrote = json.loads((out / 'made' / '159.json').read_text())
-    assert wrote['models'] == {'cube.gfbmdl': 'models/cube.glb'}
-    assert [(s['do'], s['handle']) for s in wrote['move']['steps']] == [('model', 1)]
+    assert wrote['models'] == {'cube.gfbmdl': 'models/cube.glb', 'black.gfbmdl': 'models/black.glb'}
 
 
 def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, monkeypatch):
@@ -1283,6 +1296,28 @@ def test_a_lets_go_sliding_mesh_says_how_its_second_pictures_alpha_joins(tmp_pat
     assert laid({'_ColorTexture1BlendType': 2}) == (None, 'subtract')
 
 
+def test_a_sliding_meshs_second_picture_is_sampled_by_its_own_channels(tmp_path):
+    """HYPER BEAM's star (ew063_hitbeam hit_ring): 0x904 says 2, the second picture's alpha is not read (its program takes .xyz of it);
+    worn as stored its alpha multiplied the first's at another place, and the star was a torn ring with gaps."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for name in ('p', 'q'):
+        Image.new('RGBA', (2, 1), (100, 100, 100, 40)).save(tmp_path / 'pictures' / (name + '.png'))
+    infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in 'pq'}
+    one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1}
+
+    def laid(channel):
+        said = {'_AlphaTexture1BlendType': 0, '_AlphaTexture1Channel': channel}
+        e = {'name': 'a', 'mesh': {}, 'said': said, 'picture': {**one('p'), 'frames': 1, 'second': one('q')}, 'pictures': {1: one('q')}}
+        made.lay({'f.ptcl': [e]}, {'f.ptcl': infos}, str(tmp_path))
+        return [Image.open(tmp_path / e['picture'][k]['file'] if k else tmp_path / e['picture']['file']).convert('RGBA').getpixel((0, 0))[3]
+                for k in (None,)] + [Image.open(tmp_path / e['picture']['second']['file']).convert('RGBA').getpixel((0, 0))[3]]
+
+    assert laid(2) == [40, 255]      # not read: whole
+    assert laid(1) == [40, 100]      # its alpha is its red
+    assert laid(0) == [40, 40]
+
+
 def test_a_join_that_would_leave_a_card_open_at_its_edge_is_held_within_its_first_picture(tmp_path):
     """TRI ATTACK, MEGAHORN and SUPERPOWER each hold a card ('tubu') whose cloud picture, added to the alpha of a round one, would
     draw it as a square. D-1713 dropped that whole join, which left a smooth ball: the joined alpha is held within twice the first
@@ -1438,6 +1473,8 @@ def test_a_model_whose_material_names_pictures_its_file_holds_none_of_is_said(tm
     models = {n + '.gfbmdl': n + '.glb' for n in materials}
     held = {n: {'source': n} for n in materials}
     assert made.bare_models(models, str(tmp_path), held, materials.get) == ['crack.gfbmdl']
+    # One whose materials are drawn by their own program reads its pictures there.
+    assert made.bare_models(models, str(tmp_path), held, materials.get, {'crack.glb': {'m': {'program': {}}}}) == []
 
 
 def test_a_further_picture_that_lies_in_another_file_shapes_the_card_like_one_of_its_own():
@@ -1887,6 +1924,14 @@ def test_a_screen_card_rooted_outside_the_view_shows_only_the_edge_inside(tmp_pa
     ramp = {'file': 'pictures/ramp.png', 'across': 1, 'down': 1}
     assert not screen(tmp_path, (7, 1.5), place=(0, 160, 0), picture=dict(ramp), pivot=[0, 0.5, 0])
     assert screen(tmp_path, (7, 1.5), place=(0, 10, 0), picture=dict(ramp), pivot=[0, 0.5, 0])
+
+
+def test_a_screen_card_whose_turn_figures_are_all_nought_does_not_turn(tmp_path):
+    """NIGHT SLASH's wind card says three turns of 0: it stands as placed, and its edges lie outside the view."""
+    still = [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]
+    assert not screen(tmp_path, (7, 7), turn3=still)
+    assert screen(tmp_path, (7, 7), turn3=[[0.0, 0.0], [0.0, 0.0], [90.0, 0.0]])
+    assert screen(tmp_path, (7, 7), turn3=[[0.0, 1.0], [0.0, 0.0], [0.0, 0.0]])
 
 
 def test_a_screen_card_with_no_placing_over_the_whole_view_is_not_open(tmp_path):
@@ -2516,6 +2561,122 @@ def test_jump_kicks_foot_is_told_to_be_sized_by_its_foe():
     move = made.fitted({'steps': [{'do': 'model', 'file': 'ew026_foot_u.gfbmdl'}, {'do': 'model', 'file': 'other.gfbmdl'}]})
     assert move['steps'][0]['of_body'] == 1.8 and move['steps'][0]['tall'] == 1.66
     assert 'of_body' not in move['steps'][1]
+
+
+
+
+def test_a_stage_light_is_read_as_showing_nothing_under_its_switch(monkeypatch):
+    """RETALIATE's `EffBackGroundLightColor` (red, over frames 9 to 146): at the cut to the target the arena in the real game is
+    about half as bright and not red, which is what the file's own black veil at alpha 0.5 gives; the light shows nothing."""
+    from moves import lg_particles
+    move = {'unread': [{'code': 'EffBackGroundLightColor', 'count': 2, 'frames': [9, 146]}], 'steps': []}
+    assert made.lacks(move, {}, {}) == []
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'stage_light_unseen'})
+    assert made.lacks(move, {}, {}) == ['unread EffBackGroundLightColor']
+
+
+def test_a_pair_that_keeps_nothing_behind_with_no_alpha_test_is_a_cover():
+    """DRAGON ASCENT's sky (ew620_bg_space: source alpha, nothing of what is behind, no alpha test, no depth write): the colour
+    times its alpha takes the place of what is behind, among the blended parts and writing no depth."""
+    from moves import bd_particles
+    from test_move_particles import system
+    def of(**material):
+        return bd_particles.emitter('made', system(), material=dict(_SrcColor=5, _DestColor=0, _BlendOpColor=0, _ZWrite=0, **material))
+    cover = of(_AlphaTest=0, _AlphaRef=0)
+    assert (cover['blend'], cover.get('cover')) == ('over', True) and not cover.get('solid') and 'alpha_ref' not in cover
+    assert 'blend pair' not in cover.get('unread', ())
+    tested = of(_AlphaTest=7, _AlphaRef=0.5)
+    assert (tested.get('solid'), tested.get('alpha_ref')) == (True, 0.5) and 'cover' not in tested
+    assert 'blend pair' in of(_AlphaTest=7, _AlphaRef=0).get('unread', ())
+    assert 'cover' in made.DRAWN and 'cover' in made.ASKS
+
+
+def test_a_trail_width_between_two_constants_is_read_with_its_share():
+    """ELECTRO BALL's tails (ew486 thunder_tail): 0.75 and 0.5, each particle's own for its whole life (a reading)."""
+    from moves import bd_particles
+    def of(width):
+        e = {'unread': set()}
+        bd_particles.trail_said(e, {'mode': 0, 'ratio': 1.0, 'lifetime': {'minMaxState': 0, 'scalar': 0.5}, 'widthOverTrail': width})
+        return e
+    e = of({'minMaxState': 3, 'scalar': 0.75, 'minScalar': 0.5})
+    assert not e['unread'] and (e['trail']['width'], e['trail']['width_random']) == (0.75, 0.3333)
+    assert 'trail' in of({'minMaxState': 1, 'scalar': 1.0})['unread']
+    assert 'width_random' not in of({'minMaxState': 0, 'scalar': 1.0})['trail']
+
+
+def test_a_ribbon_through_the_particles_is_read():
+    """METAL BURST's line (ew368 rock_fly02_mod): Unity's trail mode 1, one ribbon through the emitter's particles."""
+    from moves import bd_particles
+    def of(**more):
+        e = {'unread': set()}
+        bd_particles.trail_said(e, dict({'mode': 1, 'ribbonCount': 1, 'lifetime': {'minMaxState': 0, 'scalar': 1.0},
+                                         'widthOverTrail': {'minMaxState': 0, 'scalar': 1.0}, 'inheritParticleColor': 1}, **more))
+        return e
+    e = of()
+    assert not e['unread'] and (e['trail']['join'], e['trail']['width'], e['trail']['inherit']) == ('particles', 1.0, True)
+    for more in ({'ribbonCount': 2}, {'splitSubEmitterRibbons': 1}, {'attachRibbonsToTransform': 1}):
+        assert 'trail' in of(**more)['unread'], more
+
+
+def test_a_smokes_tone_is_read_under_its_switch(monkeypatch):
+    """DRAGON HAMMER's smoke (ew692 real_smoke, keys 20, 10, 0, no depth test): the picture's red, times y, held to one, picks
+    between the two colours: a hard border (the real frames)."""
+    from moves import bd_particles, lg_particles
+    word = 'combiner zoffset_smoke_alphamask'
+    def of(keys=(20, 10, 0), ztest=0, through=True):
+        e, unread = ({'through': True} if through else {}), {word}
+        floats = {'_keywords': {'_COMBINER_ZOFFSET_SMOKE_ALPHAMASK'}, '_dissolve_keys': [tuple(keys) + (0.0,)], '_ZTest': ztest, '_ColorTextureExpression': 2}
+        bd_particles.tone_bd(e, floats, unread, {'colour_2': [[0.0, 0.76, 0.57, 0.42]]})
+        return e, unread
+    e, unread = of()
+    assert (e['tone'], e['combine'], e['mix'], 'colour_2' in e, unread) == (10.0, 'mix', True, True, set())
+    assert of(ztest=4, through=False)[1] == {word}, 'a depth offset over a depth test is not drawn'
+    # the third key is written by the vertex program and read by no fragment program (the game's compiled variants, a[0xe8])
+    assert of(keys=(0, 1, 1))[0]['tone'] == 1.0, 'DRACO METEOR (ew434)'
+    assert of(keys=(20, 10, 0))[0]['tone'] == 10.0 and of(keys=(20, 1, 15.48), ztest=0)[0]['tone'] == 1.0, 'ew021, ew438'
+    assert of(keys=(20, 1, 15.48), ztest=4, through=False)[1] == {word}, 'its x is still a depth figure over a depth test'
+    assert of(keys=(0, 1, 0), ztest=4, through=False)[0]['tone'] == 1.0
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'smoke_tone'})
+    assert of()[1] == {word}
+    assert 'tone' in made.DRAWN and 'tone' in made.ASKS
+
+
+def test_a_lit_mesh_with_a_normal_map_is_read_under_its_switch(monkeypatch):
+    """DRACO METEOR's rocks (`lightparam01_mulvertexcol_norml`): lit by the two tables, the normal bent by the first picture, and
+    the brightness picture kept to the outline (the real frames: a pale band there, none on the broad face)."""
+    from moves import bd_particles, lg_particles
+    word = 'combiner lightparam01_mulvertexcol_norml'
+    def of(draw='mesh'):
+        e, unread = {'draw': draw}, {word}
+        floats = {'_keywords': {'_COMBINER_LIGHTPARAM01_MULVERTEXCOL_NORML'}, '_dissolve_keys': [(0.46, 0.99, 0.0, 0.19)], '_fresnel': [0.0, 1.0]}
+        bd_particles.light_bd(e, floats, unread, {'colour_2': [[0.0, 0.17, 0.17, 0.17]]})
+        return e, unread
+    e, unread = of()
+    assert (e['lit'], e['rim'], e['normal'], e['linear'], unread) == ([0.46, 0.99], [0.0, 1.0], True, True, set())
+    assert of('card')[1] == {word}
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'light_norml'})
+    assert of()[1] == {word}
+    assert 'normal' in made.DRAWN and 'rim' in made.DRAWN
+
+
+def test_a_dissolve_passes_the_gate_only_under_its_switch(monkeypatch):
+    """BUG-c6de142b: a dissolve's record is played where the game's sum is switched on; without it, and with no keys for the
+    stand-in, the combiner still holds its move."""
+    from moves import bd_particles, lg_particles, made
+    from test_move_particles import ramp, system
+    colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
+    words = {'_ColorTextureExpression': 1.0, '_keywords': {'_COMBINER_DISSOLVE_TEX01_COL_MULTI', '_COMBINERANIM0'}}
+    held = lambda keys: made.lacks({'unread': [], 'steps': [{'do': 'particle', 'file': 'f'}]}, {'f': [bd_particles.emitter('made', system(CustomDataModule=colours), {**words, **keys})]}, {})
+    assert held({'_dissolve_keys': [(0.9, 1.84, 1.0, 0.0)]}) == []
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'dissolve'})
+    assert held({}) != []
+
+
+def test_an_emitter_whose_program_reads_no_third_picture_wears_none():
+    e = {'no_third': True, 'picture': {'file': 'pictures/a.png', 'second': {'file': 'pictures/b.png'}, 'third': {'file': 'pictures/c.png'},
+                                      'wrap': [['repeat', 'repeat']] * 3}, 'pictures': {2: {'file': 'pictures/c.png'}}}
+    made.wear_read(e, e['pictures'])
+    assert 'third' not in e['picture'] and len(e['picture']['wrap']) == 2 and 2 not in e['pictures'] and 'no_third' not in e
 
 
 def test_a_squared_parts_worn_picture_is_squared_ahead_of_its_word(tmp_path):
