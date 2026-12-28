@@ -3774,11 +3774,16 @@ def boulder_blocks(zone):
     return [d for d in drawn + found if d[0] <= {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#'} and not d[0] & posts]
 
 
+def plate_cells(zone):
+    """[the cells of each braille plate that lies in a floor]."""
+    return [{(x + i, z) for i in range(wide)} for x, z, wide in zone.get('slabs', ())]
+
+
 def under_boulders(zone):
     """The zone's `floor` with a lone boulder's cells wearing the floor beside it: their own letter is FireRed's rock, laid as lawn."""
     cells, floor = zone.get('cells', []), [list(row) for row in zone.get('floor', [])]
     laid = set()
-    for group, _, _, _ in boulder_blocks(zone):
+    for group in [g for g, _, _, _ in boulder_blocks(zone)] + plate_cells(zone):
         beside = sorted(n for x, z in group for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if n not in group)
         worn = [floor[z][x] for x, z in beside if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and (cells[z][x] not in '# ~' or (x, z) in laid)]
         for x, z in group if worn else ():
@@ -3793,7 +3798,7 @@ def boulder_heights(zone):
     if not heights:
         return heights
     laid = set()
-    for group, _, _, _ in boulder_blocks(zone):
+    for group in [g for g, _, _, _ in boulder_blocks(zone)] + plate_cells(zone):
         high = max((heights[z + b][x + a] for x, z in group for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))
                     if 0 <= z + b < len(cells) and 0 <= x + a < len(cells[z + b]) and (cells[z + b][x + a] not in '# ~' or (x + a, z + b) in laid)),
                    default=None)
@@ -3825,6 +3830,17 @@ def mounds(zone, kind, pieces, log):
                         scale=[scale, scale, round(scale * deep / side, 4)]))
         files |= {uri, *used}
         taken |= group
+    for x, z, wide in zone.get('slabs', ()):      # FireRed's braille plates lying in a floor (BUG-5e1a7c22, 5e1a7c2a)
+        uri, used, _, _ = pieces.by_rule('braille_slab', wide)
+        floor = boulder_heights(zone)[z][x] / 100 if 'heights' in zone else 0.0
+        out.append(dict(model=uri, at=[x + wide / 2, floor, z + 0.5], turn=0, scale=[1, 1, 1]))
+        files |= {uri, *used}
+        taken |= {(x + i, z) for i in range(wide)}
+    for x, z, wide in zone.get('wall_slabs', ()):      # and on a wall's face, at its foot; the wall stays
+        uri, used, _, _ = pieces.by_rule('wall_braille', wide)
+        floor = zone['heights'][z + 1][x] / 100 if 'heights' in zone else 0.0
+        out.append(dict(model=uri, at=[x + wide / 2, floor, z + 1.0], turn=0, scale=[1, 1, 1]))
+        files |= {uri, *used}
     cells = zone.get('cells', []) if lone else []
     open_at = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '# ~'
     stones = {(b[1], b[2]) for b in boulder_blocks(zone)} if lone and zone.get('kind') == 'cave' else set()
@@ -4776,6 +4792,10 @@ def kind_ground(romfs, world, work, entry, table):
     cave's floor) is made from the rock's picture and named in a line."""
     out, stairs = [], None
     for kind, asked in table.get('ground_from', {}).items():
+        if asked.get('made'):      # a ground Let's Go has no part for, of our own making
+            made, made_settings, folder_ = made_land.pale_floor(os.path.join(work, kind))
+            out.append(((made, made_settings, Pictures(world, folder_)), {kind: (0, None, made_ice.REPEAT)}))
+            continue
         sheet, found = asked.get('sheet'), None
         for name in (entry['from'], asked['from']):
             source = edge_source(romfs, world, work, dict(asked, **{'from': name}))

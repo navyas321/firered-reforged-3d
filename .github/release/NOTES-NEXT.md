@@ -79,8 +79,12 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - The rings, sparks and balls of many moves, EXPLOSION and DOUBLE-EDGE among them, now appear at the sizes the game's own files give them.
 - The rings of a stat going up climb from the body's middle to over the head, and no ring lies on the ground.
 - After your Pokémon faints, "Use next POKéMON?" is now written once.
+- Dotted Hole's floors below the entrance are dry stone with a pale platform and a flat slab.
+- The rings round the Ruby's and the Sapphire's stones are pale stone, the Sapphire Room's floor is dry stone, and Ruby Path's pale ground is no longer brown earth.
 - Mt. Ember's shut cave way has no dark gap and no pale piece round it.
 - While your Pokémon faints, the foe stays where it stands.
+- A tall cliff corner ends on one edge, with no thin leaning piece beside it.
+- Braille messages on the way to the Ruby, in the Dotted Hole and in the Sapphire Room show as grey plates with yellow dots, not as rock.
 - Setup no longer loses a move's effect when two moves share a picture.
 - A move that brings its own ground keeps the arena until that ground can be drawn, and its models' movements are loaded as the battle starts.
 - The second and third pictures a move effect wears are read cell by cell, as the game's files say.
