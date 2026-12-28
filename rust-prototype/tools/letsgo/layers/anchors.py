@@ -3,6 +3,7 @@ The rule, in turn: a hand row of the zone's rows file; a spot of the event's own
 the same place); what is left over stands as it stood by the nearest anchored event; what that does not place is left for a hand row."""
 import itertools
 import json
+import math
 import os
 import re
 from collections import deque
@@ -1211,9 +1212,10 @@ def _free_spot(furniture, cell, top):
     x, z = cell[0] + 0.5, cell[1] + 0.5
     stands = [f["at"] for f in furniture if "at" in f and top < f["at"][1] <= top + 0.9]
     away = lambda p: min((max(abs(a[0] - p[0]), abs(a[2] - p[1])) for a in stands), default=9)
+    clear = lambda p: (away(p), min((math.hypot(a[0] - p[0], a[2] - p[1]) for a in stands), default=9))      # a tie: the farther off
     if away((x, z)) > 0.25:
         return x, z
-    return max(((x, z + 0.2), (x - 0.25, z + 0.2), (x + 0.25, z + 0.2)), key=away)
+    return max(((x, z + 0.2), (x - 0.35, z + 0.2), (x + 0.35, z + 0.2)), key=clear)
 
 
 def on_points(place, cells, furniture, faults=None):
