@@ -6386,3 +6386,12 @@ def test_a_thing_against_a_made_room_s_wall_stands_before_its_face(tmp_path):
     assert at['pieces/shelf.glb'] == 2.25 and at['pieces/card.glb'] == 2.02, at
     let_s_go_s, _ = make_zone.make_things(acts[:1], dict(zone, source=dict(pack='made/up')), None, None, None, Pieces(), str(tmp_path), lambda line: None)
     assert let_s_go_s[0]['at'][2] == 1.5, let_s_go_s      # a room of Let's Go's has its own walls
+
+
+def test_a_desk_a_row_stands_is_not_given_up_to_the_computer_on_it():
+    """BUG-5e1a7bf3: FireRed's computer in a room was left to the room's row (its desk and computer) by the maker of things, and the row was
+    left to the computer by the maker of rows: neither stood, and the secret house's two desks were bare floor."""
+    zone = dict(zone='safari_secret_house', kind='room', cells=['#' * 13] * 2 + ['.' * 13] * 9)
+    held = make_zone.held_by_layers(zone, [('act', dict(cell=[3, 5], behavior=0x97)), ('act', dict(cell=[1, 1], behavior=0x81)), ('pc', [6, 3]),
+                                           ('healer', [8, 7])])
+    assert held == {(1, 1), (6, 3), (8, 7), (9, 7)}, held

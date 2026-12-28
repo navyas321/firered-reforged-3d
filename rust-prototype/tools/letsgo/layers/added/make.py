@@ -332,7 +332,8 @@ def machine_of(tiles):
 def healer_cell(tiles, place, spots, cells, walked):
     """The healing machine's west cell: FireRed's own where the tiles name one, but never so near the nurse that she stands in its screen
     (4.2 cells wide): the centre's rule wins (centre.healer). None where neither says one."""
-    named, clear = machine_of(tiles), centre.healer(place, spots, cells, walked)
+    tower = (place.get("tilesets") or ["", ""])[-1].endswith("/trainer_tower")      # tile numbers are a tileset's own (BUG-5e1a7bf3)
+    named, clear = machine_of(tiles) if tower else None, centre.healer(place, spots, cells, walked)
     return clear if clear and named and clear[0] < named[0] else named or clear
 
 
