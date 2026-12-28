@@ -68,7 +68,7 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
         fade.white = field.fade.take_white();
         fade.fresh = true;
         if let Some(root) = fade.root {
-            c.entity(root).insert(GlobalZIndex(field.fade.cover_z()));
+            c.entity(root).try_insert(GlobalZIndex(field.fade.cover_z()));
         } else {
             let root = c
                 .spawn((
