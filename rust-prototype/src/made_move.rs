@@ -5164,7 +5164,7 @@ mod tests {
     }
 
     #[test]
-    fn a_mask_pictures_particle_takes_its_second_colour_where_the_two_differ() {
+    fn a_mask_pictures_particle_mixes_its_two_colours_however_its_picture_is_stored() {
         let m = Made::parse(
             r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":30,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
                 {"count":1,"life":20,"bright":2,"colour":[[0,1,1,0]],"colour_2":[[0,0.5,0,0]],"picture":{"file":"p","across":1,"down":1,"frames":1,"linear":true}},
@@ -5176,7 +5176,7 @@ mod tests {
         let born = m.sprites(0., anchor);
         // (The third now takes it too: a Let's Go file with two colours mixes them however its picture is stored; `linear` says only how
         // the picture's numbers are stored. design-two-colour-effects-1223.)
-        assert_eq!(born.iter().map(|s| s.second).collect::<Vec<_>>(), [Some([1., 0., 0.]), None, Some([1., 0., 0.]), Some([1., 0., 0.])]);
+        assert_eq!(born.iter().map(|s| s.second).collect::<Vec<_>>(), [Some([1., 0., 0.]), Some([1., 1., 0.]), Some([1., 0., 0.]), Some([1., 0., 0.])]);
         assert_eq!(born[2].combine, Combine::Mix);
     }
 
