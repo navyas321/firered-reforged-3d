@@ -53,3 +53,4 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - On Six Island no tree of a wood stands half sunk at a step.
 - In a Saffron City house the Pidgey no longer hides behind the sofa, and a house with a Pokémon of its own no longer has a second one of its kind beside it.
 - In the Resort Gorgeous house the two tall pieces are now yellow, and the joints along the foot of its wall stay inside the skirting.
+- Trainer Tower's posts have FireRed's dark ring with a small orange mark at the front.

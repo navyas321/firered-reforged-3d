@@ -72,15 +72,20 @@ def test_every_post_cell_wears_one_post():
         assert {kind for _, kind, _, _ in quads} == {'wall'}, 'pale as FireRed draws its pillars, never the dark top of a low wall'
 
 
-def test_a_post_is_domed_and_ringed_in_orange(tmp_path, monkeypatch):
-    """The rings wore the counter's picture, which its material tints red; FireRed draws them orange (BUG-5e1a7b85)."""
+def test_a_post_is_domed_and_ringed_in_slate_with_an_orange_front(tmp_path, monkeypatch):
+    """FireRed's post: a white dome on a grey-white foot, a dark slate ring all round and a short orange mark at the front alone,
+    about a third of the post's width (BUG-5e1a7b85)."""
     import made_gates
     import made_rooms
     import make_zone
     from test_make_zone import folder, made_up
     quads = made_rooms.posts([(1, 1, 0.3, 1.0)], 1.0, True)
-    ring = [p for _, kind, corners, _ in quads if kind == 'band' for p, _ in corners]
-    assert ring and all(0.2 < p[1] < 0.8 for p in ring), 'a band round its middle'
+    of = lambda name: [[p for p, _ in corners] for _, kind, corners, _ in quads if kind == name]
+    ring, mark, foot = of('band'), of('mark'), of('foot')
+    assert len(ring) == 7 and len(mark) == 1 and len(foot) == 8, 'slate all round but the one front face; a foot below'
+    assert all(p[2] > 1.5 for p in mark[0]), 'the orange face looks south, to the player'
+    assert 0.3 < (max(p[0] for p in mark[0]) - min(p[0] for p in mark[0])) / 0.6 < 0.45
+    assert max(p[1] for q in foot for p in q) <= min(p[1] for q in ring for p in q) + 1e-9
     top = [p for _, _, corners, look in quads if look == (0, 1, 0) for p, _ in corners]
     assert max(abs(p[0] - 1.5) for p in top) < 0.2, 'a top narrower than the post: domed'
     model, settings, _ = made_up()
@@ -91,9 +96,11 @@ def test_a_post_is_domed_and_ringed_in_orange(tmp_path, monkeypatch):
     zone = dict(zone='trainer_tower_1f', kind='room', cells=['#####', '#...#', '#.#.#', '#...#', '#####'])
     dress = dict(room_wall=(donor, 0, 1.0), room_counter=(donor, 0, 1.0), edges=dict(r=dict(tall=2.0)))
     make_zone.room_walls(str(tmp_path), zone, dress, zone['cells'], posts=[(2, 2, 0.3, 1.0)])
-    assert 'floor_lamp' in asked, 'our own orange, as the lamps on the stand wear'
+    assert {'floor_lamp', 'post_ring', 'post_foot'} <= set(asked), 'the orange of the stand\'s lamps, a slate ring, a grey foot'
     r, g, b, _ = made_gates.OWN['lamp_orange']
     assert r > 200 and 90 < g < 180 and b < 80
+    ring, foot, dome = made_gates.OWN['post_ring'], made_gates.OWN['post_foot'], made_gates.OWN['wall_cap']
+    assert max(ring[:3]) < 110 and sum(ring[:3]) < sum(foot[:3]) < sum(dome[:3])
 
 
 def test_a_rest_house_s_counter_is_the_dressed_one():
