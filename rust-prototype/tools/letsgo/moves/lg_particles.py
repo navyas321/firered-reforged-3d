@@ -660,6 +660,12 @@ def born_together(emitters, blocks):
                 first[key] = i
 
 
+def guide(name):
+    """An emitter its makers placed to build an effect by (EARTHQUAKE's `pri_guid`: a plain red floor, four metres round, under the
+    cracked one), which the real game does not show (a reading, by films of it; the files hold one such)."""
+    return 'guid' in name.lower()
+
+
 def read(data, world=False, spins=False, first_speed=False, places=False):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
     world, whose emitters go on (`kept_going`). `spins`: a spin field (`FSPN`) is read (`spun`).
@@ -736,4 +742,4 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
                 sparkles_unhidden(made)
             out.append(faces_eye(cards_stand(own_turn(half_turned(made), block)), block))
     born_together(out, own)
-    return out
+    return [e for e in out if not guide(e['name'])]
