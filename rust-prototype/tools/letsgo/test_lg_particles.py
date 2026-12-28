@@ -98,6 +98,9 @@ def test_a_standing_card_is_born_turned_by_its_three_angles():
     for stand, born in ((3, (0.0, 0.0, 0.0)), (0, (1.5708, 1.5708, 0.0))):
         block, e = born_card(stand, born)
         assert 'turn3' not in lg_particles.born_turned(e, block)
+    # a flat card by chance alone keeps its lie (DARK PULSE's pool on the ground, 0x710 a whole turn about all three)
+    block, e = born_card(4, (0.0, 0.0, 0.0), (6.2832, 6.2832, 6.2832))
+    assert 'turn3' not in lg_particles.born_turned(e, block)
     block, e = born_card(3, (0.0, 0.0, 0.7))
     e['rotation'] = 0.7
     assert lg_particles.born_turned(e, block) == {'rotation': 0.7}

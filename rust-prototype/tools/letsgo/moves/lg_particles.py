@@ -569,6 +569,8 @@ def born_turned(e, block):
     y: its `turn3` as `own_turn` writes a mesh's, all three (a reading of program 3 of ew060_at_beam.ptcl: PSYBEAM's glow, a quarter
     about x and y, lies along the beam). Turned about z alone it keeps `rotation`."""
     born, chance = _three(block, 0x700), _three(block, 0x710)
+    if block[0x8aa] == 4:      # a flat card's chance about x or y would tip it off its ground: its program is not traced, left as it lies
+        chance = [0.0, 0.0, 0.0]
     if 'mesh' in e or block[0x8aa] not in (3, 4) or not any((born[0], born[1], chance[0], chance[1])):
         return e
     turn = []
