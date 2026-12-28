@@ -4007,16 +4007,23 @@ pub(super) fn made_arena(map: &firered_native_prototype::Map, cell: usize, surfi
 /// A made zone's own pieces where the battle stands: not the neighbours, nor what is loaded ahead, nor one given up on.
 type OwnField = (With<super::zone_scene::ZonePiece>, Without<super::zone_scene::Neighbour>, Without<super::zone_scene::MadeAhead>, Without<super::zone_scene::GivenUp>);
 
+/// The longest the reveal waits for a field whose files are in and that still is not on the screen (seconds).
+const FIELD_HOLD_MAX: f32 = 10.;
+
 /// Holds the reveal of the stage until every scene of it, and of the field it stands on, is in (or has failed: a battle never
 /// waits for a file that will not come). A battle begun as the game started showed its first line over plain sky for six seconds.
-pub(super) fn hold_reveal(parts: Query<&SceneRoot, With<StagePart>>, field: Query<&SceneRoot, OwnField>, server: Res<AssetServer>, scenes: Res<Assets<Scene>>, mut director: ResMut<super::battle_director::Director>) {
+pub(super) fn hold_reveal(parts: Query<&SceneRoot, With<StagePart>>, field: Query<&SceneRoot, OwnField>, server: Res<AssetServer>, scenes: Res<Assets<Scene>>, drawn: Option<Res<super::scenery_loaded::SceneryLoaded>>, time: Option<Res<Time<Real>>>, mut waited: Local<f32>, mut director: ResMut<super::battle_director::Director>) {
     use bevy::asset::RecursiveDependencyLoadState::Failed;
-    let hold = parts.iter().chain(field.iter()).any(|root| {
+    let coming = parts.iter().chain(field.iter()).any(|root| {
         let id = root.0.id();
         // A scene the server never loaded (made in code) is in once the store holds it.
         let made = server.get_load_state(id).is_none() && scenes.contains(id);
         !(made || server.is_loaded_with_dependencies(id) || matches!(server.get_recursive_dependency_load_state(id), Some(Failed(_))))
     });
+    // The files are in; the field is on the screen only once the card has drawn it (flat blue stood under the first printed line).
+    let undrawn = !coming && drawn.is_some_and(|d| !d.room_up(&d.map));
+    *waited = if undrawn { *waited + time.map_or(0., |t| t.delta_secs()) } else { 0. };
+    let hold = coming || undrawn && *waited < FIELD_HOLD_MAX;
     if director.player.hold_reveal != hold {
         director.player.hold_reveal = hold;
     }
