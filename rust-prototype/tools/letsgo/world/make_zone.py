@@ -4848,9 +4848,13 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         if what == 'wall' and outdoor and zone.get('walls') and zone['walls'][z][x] in 'rw':
             if zone['walls'][z][x] == 'r':
                 if masses is None:
-                    masses = set().union(*made_ground.rock_field(zone)) if 'heights' in zone else set()
-                if (x, z) in masses or any(cells[b][a] != '#' and abs(height(a, b) - height(x, z)) > 0.05 for a, b in
-                                           ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if 0 <= b < len(cells) and 0 <= a < len(cells[b])):
+                    tops_, faces_ = made_ground.rock_field(zone) if 'heights' in zone else ({}, {})
+                    masses = {**{c: f[0] for c, f in faces_.items()}, **tops_}
+                beside = lambda near: [(a, b) for a, b in near if 0 <= b < len(cells) and 0 <= a < len(cells[b]) and cells[b][a] not in '#~ ']
+                # a mass the ground draws with a step to a walk beside it is seen; one level with all of them looks like floor
+                stepped = (x, z) in masses and any(abs(height(a, b) - masses[x, z]) > 0.05 for a, b in
+                                                   beside((x + i, z + k) for i in (-1, 0, 1) for k in (-1, 0, 1)))
+                if stepped or any(abs(height(a, b) - height(x, z)) > 0.05 for a, b in beside(((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)))):
                     continue
             what = 'boulder'      # on land, beside water too
         if what in ('wall', 'rock') and cave_lone:
