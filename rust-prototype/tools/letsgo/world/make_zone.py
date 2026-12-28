@@ -3817,6 +3817,12 @@ def mounds(zone, kind, pieces, log):
                         scale=[scale, scale, round(scale * deep / side, 4)]))
         files |= {uri, *used}
         taken |= group
+    for x, z in (tuple(c) for c in zone.get('slabs', ())):      # FireRed's braille slab lies flat in the floor (BUG-5e1a7c22)
+        uri, used, _, _ = pieces.by_rule('braille_slab')
+        floor = boulder_heights(zone)[z][x] / 100 if 'heights' in zone else 0.0
+        out.append(dict(model=uri, at=[x + 0.5, floor, z + 0.5], turn=0, scale=[1, 1, 1]))
+        files |= {uri, *used}
+        taken.add((x, z))
     cells = zone.get('cells', []) if lone else []
     open_at = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '# ~'
     stones = {(b[1], b[2]) for b in boulder_blocks(zone)} if lone and zone.get('kind') == 'cave' else set()
@@ -4768,6 +4774,10 @@ def kind_ground(romfs, world, work, entry, table):
     cave's floor) is made from the rock's picture and named in a line."""
     out, stairs = [], None
     for kind, asked in table.get('ground_from', {}).items():
+        if asked.get('made'):      # a ground Let's Go has no part for, of our own making
+            made, made_settings, folder_ = made_land.pale_floor(os.path.join(work, kind))
+            out.append(((made, made_settings, Pictures(world, folder_)), {kind: (0, None, made_ice.REPEAT)}))
+            continue
         sheet, found = asked.get('sheet'), None
         for name in (entry['from'], asked['from']):
             source = edge_source(romfs, world, work, dict(asked, **{'from': name}))

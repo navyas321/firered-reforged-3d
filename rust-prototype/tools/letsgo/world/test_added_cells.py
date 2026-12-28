@@ -285,8 +285,8 @@ def test_a_cave_s_pale_ground_is_a_paler_floor_and_the_dotted_hole_s_is_icy():
         got = added_cells.table(dict(made, id=name), zone(['.....'], kind))
         return [kind_of(got, x, 0) for x in range(5)]
     plain = {(x, 0): 0x281 for x in range(5)}
-    assert kinds('mt_ember_ruby_path_b5f', 'secondary/mt_ember', {**plain, (1, 0): 0x2F4, (3, 0): 0x300}) == ['cave', 'sand', 'cave', 'sand', 'cave']
-    assert kinds('dotted_hole_sapphire_room', 'secondary/navel_rock', {**plain, (1, 0): 0x346, (3, 0): 0x2F4}) == ['ice', 'sand', 'ice', 'sand', 'ice']
+    assert kinds('mt_ember_ruby_path_b5f', 'secondary/mt_ember', {**plain, (1, 0): 0x2F4, (3, 0): 0x300}) == ['cave', 'pale', 'cave', 'pale', 'cave']
+    assert kinds('dotted_hole_sapphire_room', 'secondary/navel_rock', {**plain, (1, 0): 0x346, (3, 0): 0x2F4}) == ['ice', 'pale', 'ice', 'pale', 'ice']
     assert kinds('navel_rock_fork', 'secondary/navel_rock', plain) == ['cave'] * 5      # Navel Rock's own halls stay as they are
     assert kinds('mt_ember_exterior', 'secondary/mt_ember', {**plain, (1, 0): 0x2F4}, 'route') == ['grass'] * 5
 
@@ -297,3 +297,14 @@ def test_the_middle_of_fire_red_s_path_block_is_the_path_and_no_pale_sand():
     was = dict(zone(['...']), floor_kinds={'p': 'path'}, floor=['ppp'])
     got = added_cells.table(place(['...'], {}, metatiles={(0, 0): 0xD0, (1, 0): 0xD9, (2, 0): 0xD9}), was)
     assert [got['floor_kinds'][c] for c in got['floor'][0]] == ['path'] * 3
+
+
+def test_the_dotted_hole_s_four_floors_are_dry_stone_with_a_pale_platform_and_its_slab():
+    """BUG-5e1a7c22, seen on the mend: B1F to B4F took the Sapphire Room's ice by their name, white glints like rain; FireRed draws a dry
+    cobble floor, in its middle a pale platform, and on it the braille slab, which stood as a boulder."""
+    for floor in ('b1f', 'b2f', 'b3f', 'b4f'):
+        made = place(['.....'], {}, {**{(x, 0): 0x281 for x in range(5)}, (1, 0): 0x2F3, (2, 0): 0x2C0, (3, 0): 0x305},
+                     tilesets=('primary/general', 'secondary/navel_rock'))
+        got = added_cells.table(dict(made, id='dotted_hole_' + floor), zone(['..#..'], 'cave'))
+        assert [kind_of(got, x, 0) for x in (0, 1, 3, 4)] == ['cave', 'pale', 'pale', 'cave'], floor
+        assert got['slabs'] == [[2, 0]], floor

@@ -70,3 +70,4 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - The rings, sparks and balls of many moves, EXPLOSION, FIRE SPIN and DOUBLE-EDGE among them, now grow and shrink as they appear.
 - The rings of a stat going up climb from the body's middle to over the head, and no ring lies on the ground.
 - After your Pokémon faints, "Use next POKéMON?" is now written once.
+- Dotted Hole's floors below the entrance are dry stone with a pale platform and a flat slab, and pale ground in Ruby Path is pale stone, not brown earth.

@@ -30,16 +30,19 @@ SAND_PATH = {'secondary/sevii_islands_45': frozenset((0x2C2, 0x2CA))}
 BARE_ROCK = {'secondary/sevii_islands_123': frozenset((0x334, 0x335, 0x336, 0x337, 0x33C, 0x33D, 0x33E, 0x33F, 0x351, 0x353, 0x355, 0x357, 0x359,
                                                        0x35B, 0x35C, 0x35D, 0x35E, 0x36B, 0x36C, 0x370, 0x371, 0x372))}
 # FireRed's pale ground in a cave, by the tileset that draws it (the ring round the gems' stones, its pale patches): a paler floor than
-# the rest (BUG-5e1a7c22). The Dotted Hole's own floor is pale blue and icy, the kind its rock belongs to.
+# the rest (BUG-5e1a7c22). The Sapphire Room's own floor is pale blue and icy, the kind its rock belongs to; the Dotted Hole's four
+# floors over it wear their cave's dry pale stone (ice there read as rain).
 PALE_GROUND = {'secondary/mt_ember': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2F8, 0x2F9, 0x2FB, 0x2FC, 0x2FD, 0x300, 0x301, 0x303, 0x304, 0x305)),
                'secondary/navel_rock': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2FB, 0x2FD, 0x303, 0x304, 0x305, 0x341, 0x343, 0x345, 0x346, 0x348,
                                                   0x349, 0x34A, 0x34B, 0x34C, 0x34D, 0x34E, 0x34F))}
-ICY_CAVE = ('secondary/navel_rock', 'dotted_hole')      # (tileset, how the place's name begins)
+ICY_CAVE = ('secondary/navel_rock', 'dotted_hole_sapphire_room')      # (tileset, the place)
+# FireRed's braille slab lying in a cave's floor: a flat slab of our making, no rock of the cave's.
+BRAILLE_SLAB = {'secondary/navel_rock': frozenset((0x2C0,))}
 METATILE = 0x3FF
 # the ground of a place where no rule names another
 PLAIN = {'town': 'grass', 'route': 'grass', 'cave': 'cave'}
 LETTERS = {'grass': 'g', 'tallgrass': 't', 'sand': 's', 'path': 'p', 'rock': 'r', 'stairs': 'x', 'plank': 'k', 'ice': 'i', 'thin_ice': 'n',
-           'cave': 'c', 'ground': 'f', 'ladder': 'l', 'ladder_up': 'u', 'pit': 'o', 'waterfall': 'a'}
+           'cave': 'c', 'ground': 'f', 'ladder': 'l', 'ladder_up': 'u', 'pit': 'o', 'waterfall': 'a', 'pale': 'e'}
 DROPS = {'>': (1, 0), '<': (-1, 0), '^': (0, -1), 'v': (0, 1)}      # a ledge's letter in `cells` -> the way down
 LEDGE_CLIMB, LEDGE_STEP = 25, 50      # in hundredths of a cell: a ledge's high side stands this far over its low one, else it is set the step over it
 FLIGHT_CLIMB, FLIGHT_STEP = 50, 100      # the same for the head of a flight of rock stairs in a cave
@@ -69,8 +72,8 @@ def _ground(place, zone, x, z):
     if zone.get('kind') == 'cave':
         tilesets = place.get('tilesets') or ()
         if any(metatile in PALE_GROUND.get(tileset, ()) for tileset in tilesets):
-            return 'sand'
-        if ICY_CAVE[0] in tilesets and str(place.get('id', '')).startswith(ICY_CAVE[1]):
+            return 'pale'
+        if ICY_CAVE[0] in tilesets and place.get('id') == ICY_CAVE[1]:
             return 'ice'
     return PLAIN.get(zone.get('kind'), 'ground')
 
@@ -469,6 +472,10 @@ def table(place, zone):
         out['fall_shut'] = [list(c) for c in sorted(shut, key=lambda c: (c[1], c[0]))]
     if bath:
         out['bath'] = [list(c) for c in bath]
+    slabs = [[x, z] for x, z in every if rows[z][x] == '#' and zone.get('kind') == 'cave'
+             and any(place['cells'][z * width + x] & METATILE in BRAILLE_SLAB.get(tileset, ()) for tileset in place.get('tilesets') or ())]
+    if slabs:
+        out['slabs'] = slabs
     if rocks:
         out['searocks'] = [list(c) for c in sorted(rocks, key=lambda c: (c[1], c[0]))]
     if zone.get('kind') == 'cave' and not zone.get('walls'):

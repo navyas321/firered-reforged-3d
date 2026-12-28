@@ -26,6 +26,10 @@ def parts(kind, length):
                 for kind_, r, out in (('stud_ring', 0.125, 0.53), ('stud_blue', 0.072, 0.55)) for w, h in ((r, r * 0.45), (r * 0.78, r * 0.78), (r * 0.45, r))]
     if kind == 'flap':      # a counter's flap: one block as high as the counter and as deep as its cell, a red line painted on its top
         return [('gate_counter', (a, b, 0.0, 0.74, -0.5, 0.5)), ('drape', (a, b, 0.74, 0.746, -0.06, 0.06))]
+    if kind == 'braille_slab':      # FireRed's braille slab: a low grey square lying in the floor, a dark edge, its raised dots
+        dots = [(x, z) for x in (-0.14, 0.0, 0.14) for z in (-0.08, 0.08)]
+        return ([('socket_side', (-0.4, 0.4, 0.0, 0.08, -0.4, 0.4)), ('socket_stone', (-0.34, 0.34, 0.08, 0.088, -0.34, 0.34))]
+                + [('socket_frame', (x - 0.035, x + 0.035, 0.088, 0.1, z - 0.035, z + 0.035)) for x, z in dots])
     if kind == 'stone_socket':      # the stone a gem lies on, as FireRed draws it: a block with sides to see, a dark frame round its
         e, w = 0.36, 0.29                      # top, a lighter stepped diamond round a small square hole
         frame = [(-e, e, -e, -w), (-e, e, w, e), (-e, -w, -w, w), (w, e, -w, w)]
