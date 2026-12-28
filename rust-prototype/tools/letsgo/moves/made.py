@@ -1469,10 +1469,13 @@ def glint_part(models, held, materials, table=lambda source, name: None):
 # Moves drawn with a stand-in though a part of theirs is not read (the owner's yes); the rest is the game's own file. A move's words:
 # 'black', the model part that names a black colour and no picture is left out; 'glint', a model part with a highlight table is drawn
 # without it (its picture, colour and edge light); 'open', the flat particles whose cards would show straight edges are left out;
+# 'edges', the cards marked open are drawn as they are: a screen card wider than the screen shows no edge;
 # '0x..', that timeline command, which has no name, is left out.
 STAND_INS = {86: ('0x1b',),             # THUNDER WAVE
              87: ('open',),             # THUNDER: its background clouds
              159: ('black',),           # SHARPEN
+             57: ('0x3b', '0x77'),      # SURF: two commands with no name (a reading that the move shows without them)
+             153: ('edges',),           # EXPLOSION: its screen glow's card spans the screen (a reading)
              # Held by open cards alone; each keeps most of its parts without them (reports/held-moves-causes-1225).
              **{n: ('open',) for n in (16, 18, 59, 97, 104, 114, 137, 142, 151, 227, 247, 257, 483)}}
 
@@ -2031,6 +2034,10 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                 for e in emitters:
                     if e.pop('open_card', False):
                         e['draw'] = 'none'
+        if 'edges' in stood:
+            for emitters in made['files'].values():
+                for e in emitters:
+                    e.pop('open_card', None)
         if 'black' in stood:
             leave_out(made['move'], made['models'], [n for n in made['models']
                                                      if black_part({n: made['models'][n]}, manifest.get('models', {}), lambda source: materials_of(waza, source))])

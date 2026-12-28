@@ -342,8 +342,9 @@ BIRTH_MESH = 0x878
 
 def born_on(made, block, meshes):
     """An emitter born on a mesh of its file is born at that mesh's points (`points`), taken as they lie, in the game's units, and
-    flies out the way each point faces (both readings). One whose particles get a speed out of a mesh with no ways keeps its shape."""
-    mesh = meshes.get(struct.unpack_from('<Q', block, BIRTH_MESH)[0])
+    flies out the way each point faces (both readings). One whose particles get a speed out of a mesh with no ways keeps its shape.
+    Where the number names no mesh of the file and the file holds one, it is that one (a reading: SURF's drops, born on its wave)."""
+    mesh = meshes.get(struct.unpack_from('<Q', block, BIRTH_MESH)[0]) or (next(iter(meshes.values())) if len(meshes) == 1 else None)
     ways = mesh.get('normal') if mesh else None
     if made.get('shape') == 'mesh' and mesh and (ways or not made.get('speed') and not made.get('outward')):
         ways = ways or [[0.0, 0.0, 0.0]] * len(mesh['pos'])

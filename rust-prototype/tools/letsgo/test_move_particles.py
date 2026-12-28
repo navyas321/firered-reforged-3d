@@ -1665,3 +1665,16 @@ def test_an_emitter_born_on_a_mesh_flies_out_the_way_each_point_faces():
     e = {'shape': 'mesh', 'speed': 3.0}
     L.born_on(e, block, {7: {'pos': [[1.0, 2.0, 3.0]], 'normal': [[0.0, 1.0, 0.0]]}})
     assert e['shape'] == 'points' and e['points'] == [[1.0, 2.0, 3.0, 0.0, 1.0, 0.0]]
+
+
+def test_an_emitter_whose_mesh_the_file_does_not_name_is_born_on_the_files_only_mesh():
+    """SURF's drops name a mesh no file holds; their file draws one, the wave."""
+    import struct
+    from moves import lg_particles as L
+    block = bytearray(0x900)
+    struct.pack_into('<Q', block, L.BIRTH_MESH, 9)
+    only = {7: {'pos': [[1.0, 2.0, 3.0]]}}
+    for meshes, shape in ((only, 'points'), ({**only, 8: only[7]}, 'mesh')):
+        e = {'shape': 'mesh', 'speed': 0.0}
+        L.born_on(e, block, meshes)
+        assert e['shape'] == shape

@@ -897,6 +897,7 @@ def test_a_move_with_stand_ins_is_drawn_without_its_unread_parts():
     assert models == {'a.gfbmdl': 'models/a.glb'}
     assert [(s['do'], s['handle']) for s in move['steps']] == [('model', 1), ('model_scale', 1), ('particle', 2)]
     assert made.STAND_INS[159] == ('black',)    # its highlight is drawn now (design H2): only the black block is left out
+    assert made.STAND_INS[57] == ('0x3b', '0x77') and made.STAND_INS[153] == ('edges',), 'SURF and EXPLOSION go in as readings'
     assert made.lacks(move, {'p.ptcl': []}, models) == []
 
 
