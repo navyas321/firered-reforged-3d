@@ -52,3 +52,62 @@ def test_a_trail_lying_across_is_solid_where_its_sides_are(tmp_path):
         e = {'picture': {'file': name + '.png'}, 'trail': {'lay': 'across', 'alpha': [[0.0, 0.0], [1.0, 1.0]]}}
         made.square_ends({'f': [e]}, str(tmp_path))
         assert bool(e['trail'].get('solid_edge')) == solid, name
+
+
+def born(shape, count, parts):
+    block = bytearray(0xb00)
+    block[0x838], block[0x83d] = shape, parts
+    struct.pack_into('<f', block, 0x800, count)
+    return lg_particles.emitter('e', bytes(block))
+
+
+def test_a_ball_in_equal_parts_bears_one_particle_to_each_part(monkeypatch):
+    """Shape 6 is a ball in equal parts and 0x83d how many: one emission bears one particle at each, the count word does not multiply it
+    (a reading: JUMP KICK's twenty rays; Brilliant Diamond's twins equal the byte in 49 of 110 pairs, the count word in 25)."""
+    e = born(6, 5.0, 20)
+    assert e['count'] == 20.0 and e['sphere_parts'] == 20
+    assert born(4, 5.0, 20)['count'] == 5.0
+    for parts in (0, 1):
+        assert born(6, 5.0, parts)['count'] == 5.0 and 'sphere_parts' not in born(6, 5.0, parts)
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'sphere_parts'})
+    assert born(6, 5.0, 20)['count'] == 5.0 and 'sphere_parts' not in born(6, 5.0, 20)
+
+
+def test_sphere_parts_is_a_drawn_word():
+    move = {'steps': [{'do': 'particle', 'file': 'f'}], 'unread': []}
+    assert made.lacks(move, {'f': [{'sphere_parts': 20, 'count': 20.0}]}, {}) == []
+
+
+def born_card(stand, born, chance=(0.0, 0.0, 0.0), mesh=False):
+    block = bytearray(0xb00)
+    block[0x8aa] = stand
+    struct.pack_into('<3f', block, 0x700, *born)
+    struct.pack_into('<3f', block, 0x710, *chance)
+    e = {'mesh': {}} if mesh else {}
+    return block, e
+
+
+def test_a_standing_card_is_born_turned_by_its_three_angles():
+    """PSYBEAM's glow (BUG-5e1a7bfd, design part D): a card in its emitter's plane (0x8aa 3) is born turned by its block's angles at
+    0x700, by chance at 0x710."""
+    for stand in (3, 4):
+        block, e = born_card(stand, (1.5708, 1.5708, 0.0))
+        assert lg_particles.born_turned(e, block)['turn3'] == [[1.5708, 0.0], [1.5708, 0.0], [0.0, 0.0]]
+    block, e = born_card(3, (1.5708, 1.5708, 0.0), (0.0, 0.5, 0.0))
+    assert lg_particles.born_turned(e, block)['turn3'][1] == [1.8208, 0.2746]
+    for stand, born in ((3, (0.0, 0.0, 0.0)), (0, (1.5708, 1.5708, 0.0))):
+        block, e = born_card(stand, born)
+        assert 'turn3' not in lg_particles.born_turned(e, block)
+    # a flat card by chance alone keeps its lie (DARK PULSE's pool on the ground, 0x710 a whole turn about all three)
+    block, e = born_card(4, (0.0, 0.0, 0.0), (6.2832, 6.2832, 6.2832))
+    assert 'turn3' not in lg_particles.born_turned(e, block)
+    block, e = born_card(3, (0.0, 0.0, 0.7))
+    e['rotation'] = 0.7
+    assert lg_particles.born_turned(e, block) == {'rotation': 0.7}
+    block, e = born_card(3, (1.5708, 0.0, 3.1416), mesh=True)
+    assert 'turn3' not in lg_particles.born_turned(e, block)
+
+
+def test_a_mesh_born_turned_about_x_and_z_keeps_both():
+    block, e = born_card(3, (1.5708, 0.0, 3.1416), mesh=True)
+    assert lg_particles.own_turn(e, bytes(block))['turn3'] == [[1.5708, 0.0], [0.0, 0.0], [3.1416, 0.0]]
