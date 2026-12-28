@@ -1014,7 +1014,14 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let strip = !s.strip.is_empty();
         // A card of added light (not a mesh, not flat on the ground, not a trail) listed after a covering part of its file.
         let added_light = !s.screen && matches!(s.blend, Blend::Add | Blend::Screen) && !strip && emitter.mesh.is_none() && emitter.draw != "flat";
-        let cover = if added_light { nearest_cover(&covers, &s.file, s.emitter) } else { None };
+        let mut cover = if added_light { nearest_cover(&covers, &s.file, s.emitter) } else { None };
+        // An added mesh listed after a covering part of the very same shape is its glow, and lies over it wherever it stands
+        // (PSYBEAM's hit: `top_add` on `top`, BUG-5e1a7bfd).
+        let glow = !s.screen && matches!(s.blend, Blend::Add | Blend::Screen) && !strip && tied.is_none();
+        if let Some(mesh) = emitter.mesh.as_ref().filter(|_| glow) {
+            let doubled = |n: usize| files.get(&s.file).and_then(|f| f.get(n)).and_then(|e| e.mesh.as_ref()).is_some_and(|m| m.pos == mesh.pos && m.uv == mesh.uv);
+            cover = covers.get(&s.file).into_iter().flatten().filter(|(n, _)| *n < s.emitter && doubled(*n)).map(|(_, depth)| *depth).reduce(f32::max);
+        }
         // A card at the lens melts, where its emitter says how near (BILL's scene).
         let near = emitter.near_fade.map_or(1., |fade| made_move::near_fade_at(fade, camera.translation.distance(Vec3::from(s.pos))));
         if shows_nothing(s.rgba[3], s.erode, near) {
@@ -2161,6 +2168,29 @@ mod tests {
         let ((near, over), (far, under)) = (at(0), at(1));
         assert!(near > far, "the shard stands nearer the lens: {near} {far}");
         assert!(far - 9. + under > near - 9. + over, "and the ball is drawn over it: {drawn:?}");
+    }
+
+    #[test]
+    fn an_added_mesh_is_drawn_over_the_covering_mesh_it_doubles() {
+        use bevy::ecs::system::RunSystemOnce;
+        let (mut app, depth) = lay_app();
+        app.world_mut().run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
+            mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
+            let row = |blend: &str, far: u8| format!(r#"{{"count":1,"life":60,"size":[1,1,1],"draw":"own","blend":"{blend}","mesh":{{"pos":[[0,0,0],[{far},0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}},"picture":{{"file":"a.png","across":1,"down":1,"frames":1}}}}"#);
+            // PSYBEAM's `top`, its glow `top_add`, and an added mesh of another shape.
+            let rows = [row("over", 1), row("add", 1), row("add", 2)];
+            let files = std::collections::HashMap::from([("h".to_string(), rows.iter().map(|r| serde_json::from_str(r).unwrap()).collect::<Vec<made_move::Emitter>>())]);
+            // The covering head stands 0.21 m nearer the lens than its glow.
+            let mut glow = part("h", 1, [0., 0., -4.21]);
+            glow.blend = Blend::Add;
+            let sprites = [part("h", 0, [0., 0., -4.]), glow, part("h", 2, [0., 0., -4.5])];
+            let mut made = Made::default();
+            lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", sprites.into_iter().map(|s| (s, &files)), &Transform::IDENTITY,
+                std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
+        }).unwrap();
+        let orders: Vec<f32> = app.world().resource::<Assets<TwoColour>>().iter().map(|(_, m)| m.order).filter(|o| *o != 0.).collect();
+        assert_eq!(orders.len(), 1, "the glow alone is moved: {orders:?}");
+        assert!((orders[0] - 0.22).abs() < 1e-3, "over the head it doubles: {orders:?}");
     }
 
     fn lay_app() -> (App, Handle<Image>) {
