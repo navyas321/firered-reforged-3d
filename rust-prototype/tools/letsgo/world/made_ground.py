@@ -833,41 +833,96 @@ def surface(zone, tops):
     return sea_past(zone, walk_seen(zone, seen_over(zone, out)))
 
 
-def path_rim(half):
-    """{(x, z) in cells}: the corner points of surface()'s half cells where a path meets lawn at its own height, the outline a made path wears
-    its leaf rim on (BUG-5e1a7bc4: the earth ended on the cell line, a flat rectangle)."""
+def beaches(half):
+    """The half cells of every patch of sand that meets lawn at its own height: Let's Go lays such sand as a second layer under the lawn's
+    leaf rim, as its ways (BUG-5e1a7c26: pale sand ended against the lawn in square corners). The whole patch, so no seam runs through it."""
+    sand = {cell for cell, (_, role) in half.items() if role == 'sand'}
+    lawn = lambda high, n: half.get(n, (None, None))[0] == high and half[n][1] in ('grass', 'tallgrass')
     out = set()
-    for (i, j), (high, role) in half.items():
-        if role != 'path':
-            continue
-        for a in (i, i + 1):
-            for b in (j, j + 1):
-                if any(half.get(n) == (high, 'grass') for n in ((a - 1, b - 1), (a, b - 1), (a - 1, b), (a, b))):
-                    out.add((a / 2, b / 2))
+    while sand:
+        patch, queue = set(), [sand.pop()]
+        while queue:
+            i, j = queue.pop()
+            patch.add((i, j))
+            for n in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)):
+                if n in sand:
+                    sand.remove(n)
+                    queue.append(n)
+        if any(lawn(half[i, j][0], (i + a, j + b)) for i, j in patch for a in (-1, 0, 1) for b in (-1, 0, 1)):
+            out |= patch
     return out
 
 
-def rim_pieces(q, edged):
+def beach_faces(shapes, beach):
+    """`shapes` (faces()) with the sand's faces over `beach` (beaches()) under the role `beach`, which takes the
+    rim's corners."""
+    keep, moved = [], []
+    for q in shapes.get('sand', ()):
+        low, high = [min(p[n] for p in q) for n in (0, 2)], [max(p[n] for p in q) for n in (0, 2)]
+        over = (math.floor(low[0] + high[0]), math.floor(low[1] + high[1])) in beach
+        (moved if over else keep).append(q)
+    if not moved:
+        return shapes
+    out = dict(shapes, sand=keep, beach=moved)
+    return {role: quads for role, quads in out.items() if quads}
+
+
+def path_rim(half, beach=()):
+    """{(x, z) in cells}: the corner points of surface()'s half cells where a path meets lawn at its own height, the outline a made path wears
+    its leaf rim on (BUG-5e1a7bc4: the earth ended on the cell line, a flat rectangle), and the middle of each half cell's side that is outline
+    (two corners may both touch lawn while the side between them is a joint of two path cells: BUG-5e1a7c21, the ring round a pillar)."""
+    out = set()
+    for (i, j), (high, role) in half.items():
+        if role != 'path' and (i, j) not in beach:
+            continue
+        lawn = ((high, 'grass'), (high, 'tallgrass')) if (i, j) in beach else ((high, 'grass'),)
+        for a in (i, i + 1):
+            for b in (j, j + 1):
+                if any(half.get(n) in lawn for n in ((a - 1, b - 1), (a, b - 1), (a - 1, b), (a, b))):
+                    out.add((a / 2, b / 2))
+        for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            if half.get((i + di, j + dj)) == (high, 'grass'):
+                out.add(((i + 0.5 + di / 2) / 2, (j + 0.5 + dj / 2) / 2))
+    return out
+
+
+def rim_sides(q, rim):
+    """For each side n -> n + 1 of the face `q`, whether it lies on the outline `rim` (path_rim)."""
+    out = []
+    for n in range(4):
+        a, b = q[n], q[(n + 1) % 4]
+        length = math.hypot(b[0] - a[0], b[2] - a[2])
+        ts = [(0.25 + 0.5 * k) / length for k in range(max(1, int(round(length * 2))))] if length > 0 else []
+        out.append(any((a[0] + t * (b[0] - a[0]), a[2] + t * (b[2] - a[2])) in rim for t in ts))
+    return out
+
+
+def rim_pieces(q, edged, sided=None):
     """A level path face `q` with outline corners (`edged`) as [(four corners, the blend picture's row at each)]: the leaf band made_land.RIM_WIDE
     wide inside the outline, clear soil beyond it (BUG-5e1a7c21). With three outline corners the lawn's corner is rounded (made_land.PATH_ROUND), and
     the lawn whole beyond it: nothing stands at the rim's own half-seen row but the outline."""
-    sides = [(q[n], q[(n + 1) % 4]) for n in range(4) if edged[n] and edged[(n + 1) % 4]]
-    lone = [q[n] for n in range(4) if edged[n] and not (edged[n - 1] or edged[(n + 1) % 4])]
-    if edged.count(True) == 3:
-        inner = edged.index(False)
-        o, c = q[(inner + 2) % 4], q[inner]      # the lawn's corner and the soil's
+    if sided is None:
+        sided = [edged[n] and edged[(n + 1) % 4] for n in range(4)]
+    sides = [(q[n], q[(n + 1) % 4]) for n in range(4) if sided[n]]
+    lone = [q[n] for n in range(4) if edged[n] and not (sided[n] or sided[n - 1])]
+
+    def off(p, a, b):
+        ux, uz = b[0] - a[0], b[2] - a[2]
+        t = max(0.0, min(1.0, ((p[0] - a[0]) * ux + (p[2] - a[2]) * uz) / (ux * ux + uz * uz)))
+        return math.hypot(p[0] - a[0] - t * ux, p[2] - a[2] - t * uz)
+    points = lambda p: [math.hypot(p[0] - c[0], p[2] - c[2]) for c in lone]
+    corners = [n for n in range(4) if sided[n] and sided[n - 1]]
+    if sum(sided) == 2 and len(corners) == 1:      # two sides meet: the lawn's corner there is rounded
+        o, c = q[corners[0]], q[(corners[0] + 2) % 4]      # the lawn's corner and the soil's
         sx, sz = math.copysign(1, c[0] - o[0]), math.copysign(1, c[2] - o[2])
 
         def far(p):      # below zero past the round corner
             a, b = (p[0] - o[0]) * sx, (p[2] - o[2]) * sz
             r = made_land.PATH_ROUND
-            return r - math.hypot(r - a, r - b) if a < r and b < r else min(a, b)
+            round_ = r - math.hypot(r - a, r - b) if a < r and b < r else min(a, b)
+            return min([round_] + points(p))
     else:
-        def off(p, a, b):
-            ux, uz = b[0] - a[0], b[2] - a[2]
-            t = max(0.0, min(1.0, ((p[0] - a[0]) * ux + (p[2] - a[2]) * uz) / (ux * ux + uz * uz)))
-            return math.hypot(p[0] - a[0] - t * ux, p[2] - a[2] - t * uz)
-        far = lambda p: min([off(p, a, b) for a, b in sides] + [math.hypot(p[0] - c[0], p[2] - c[2]) for c in lone])
+        far = lambda p: min([off(p, a, b) for a, b in sides] + points(p))
     cuts = []
     for end in (q[1], q[3]):
         length = math.dist(q[0], end)
@@ -1758,7 +1813,7 @@ def model_of(shapes, wear, donor, rim=()):
         faced = []      # (a face's corners, the blend picture's row at each where it has the leaf band)
         for q in quads:
             edged = [soiled and max(p[1] for p in q) - min(p[1] for p in q) < EDGE and (p[0], p[2]) in rim for p in q]
-            faced += rim_pieces(q, edged) if any(edged) else [(q, None)]
+            faced += rim_pieces(q, edged, [soiled and edged[n] and edged[(n + 1) % 4] and on for n, on in enumerate(rim_sides(q, rim))]) if any(edged) else [(q, None)]
         for q, band in faced:
             u, v = [q[1][i] - q[0][i] for i in range(3)], [q[2][i] - q[0][i] for i in range(3)]
             normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
