@@ -1433,8 +1433,14 @@ def faces(zone, tops, row=None):
         for c, d in zip(ring_[1:], ring_[2:]):
             if level_:
                 add(next((half[q][1] for q in round_ if abs(high_of(q, v) - ring_[0][1]) < EDGE), half[top_q][1]), ring_[0], c, d, d)
-            elif name:
-                out.setdefault('course_' + ('bare' if name == 'sand' else name), []).append(([ring_[0], d], [ring_[0], c]))
+            elif name:      # a cap of the cliff (design 12-28, tall corners): no piece of no area; both lines end in the higher top, so
+                # that its rows lie level as a side's do (by each line's own share they ran slanted from 1 cell to 4: thin brown boards)
+                u, v = [c[i] - ring_[0][i] for i in range(3)], [d[i] - ring_[0][i] for i in range(3)]
+                if sum((u[i - 2] * v[i - 1] - u[i - 1] * v[i - 2]) ** 2 for i in range(3)) < 1e-12:
+                    continue
+                left = [ring_[0], d] if d[1] >= c[1] - EDGE else [ring_[0], d, c]
+                right = [ring_[0], c] if c[1] >= d[1] - EDGE else [ring_[0], c, d]
+                out.setdefault('course_' + ('bare' if name == 'sand' else name), []).append((left, right))
             else:
                 add(role, ring_[0], c, d, d)
     return out
@@ -1470,7 +1476,7 @@ def course_mesh(courses, wear):
             return [cut_wall(wall, round(high, 4)) if EDGE < high < wall['high'] - EDGE else wall]
         return stack(high, courses_wear[role].get('whole'), courses_wear[role].get('half'))
     courses_wear = {role: wear[role][1] for role in courses}
-    heights_of = {}      # an upright line -> the row heights of each side that stands on it
+    heights_of = {}      # a straight stretch of an upright line -> the row heights of each side that stands on it (a cap's line bends)
     for role, sides_ in courses.items():
         for left, right in sides_:
             made = stacked(role, left, right)
@@ -1482,21 +1488,22 @@ def course_mesh(courses, wear):
                     ys |= {(round(foot + (top - foot) * (done + r['up'] * c['high']) / total, 4),
                             round(r['back'] / full - r['up'], 3) + 0.0 if abs(full) > 0.05 else 0.0) for r in c['rows']}
                     done += c['high']
-                heights_of.setdefault(line, []).append(ys)
+                for a, b in zip(line, line[1:]):
+                    heights_of.setdefault((a, b), []).append({(y, lean) for y, lean in ys if a[1] - 1e-3 <= y <= b[1] + 1e-3})
     # two sides of different courses on one line bent it each its own way and the sky showed between them: such a line stays straight, and
     # both take every row point of either on it
     # (the same heights with other leans do too: cliff01 beside cliff04, FOUR ISLAND (38, 27))
-    uneven = {line: {y for ys in all_ for y, _ in ys} for line, all_ in heights_of.items() if any(ys != all_[0] for ys in all_)}
+    uneven = {stretch: {y for ys in all_ for y, _ in ys} for stretch, all_ in heights_of.items() if any(ys != all_[0] for ys in all_)}
 
     def with_rows(line):
         out = [line[0]]
         for a, b in zip(line, line[1:]):
-            for y in sorted(y for y in uneven.get(tuple(line), ()) if a[1] + 1e-3 < y < b[1] - 1e-3):
+            for y in sorted(y for y in uneven.get((a, b), ()) if a[1] + 1e-3 < y < b[1] - 1e-3):
                 t = (y - a[1]) / (b[1] - a[1])
                 out.append((a[0] + (b[0] - a[0]) * t, y, a[2] + (b[2] - a[2]) * t))
             out.append(b)
         return out
-    whole = shared_whole([side for sides_ in courses.values() for side in sides_]) - set(uneven)
+    whole = {line for line in shared_whole([side for sides_ in courses.values() for side in sides_]) if not any(s_ in uneven for s_ in zip(line, line[1:]))}
     # a whole number that keeps a cave's rim coordinate above zero (its u goes by x - z of a line's middle)
     past = 1 + math.ceil(max([(line[0][2] + line[-1][2] - line[0][0] - line[-1][0]) / 2 for side in courses.get('course_cave', ()) for line in side], default=0))
     for role, sides_ in sorted(courses.items()):
@@ -1508,6 +1515,9 @@ def course_mesh(courses, wear):
             held = tuple(left) not in whole, tuple(right) not in whole
             left, right = with_rows(left), with_rows(right)
             along = 0 if abs(right[0][0] - left[0][0]) >= abs(right[0][2] - left[0][2]) else 2
+            if side[0][0] == side[1][0]:      # a cap, both feet one point: the way its points spread (in a plane x = const x was one column)
+                spread = [max(p[k] for line in (left, right) for p in line) - min(p[k] for line in (left, right) for p in line) for k in (0, 2)]
+                along = 0 if spread[0] >= spread[1] else 2
             for band in banded(left, right, made, held):
                 q = band['points']
                 u, v = [q[1][i] - q[0][i] for i in range(3)], [q[2][i] - q[0][i] for i in range(3)]

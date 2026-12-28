@@ -599,7 +599,10 @@ def test_a_corner_edge_leans_one_way_through_its_whole_height():
     """Cape Brink: the lawn's corner drew back one way and the top's the other, and the face ended in a long slant over the lawn."""
     zone = a_lawn_beside_a_top_over_water()      # a lawn face at 1.81 beside one at the top's 2.81 (no floor of FireRed's: the face stays low)
     bent = []
-    for line in course_lines(made_ground.faces(zone, {'r': 1.0}, lambda role: 'bare')):
+    faces = made_ground.faces(zone, {'r': 1.0}, lambda role: 'bare')
+    # (a cap's lower line goes on along the cap's top edge to the one top, design 12-28: it bends there by that rule, the sides' lines do not)
+    sides = [s for role, rows in faces.items() if role.startswith('course_') for s in rows if s[0][0] != s[1][0]]
+    for line in (line for side in sides for line in side):
         a, b = line[0], line[-1]
         for p in line[1:-1]:
             t = (p[1] - a[1]) / (b[1] - a[1])
@@ -1703,3 +1706,69 @@ def test_two_rows_of_one_height_and_their_own_leans_leave_no_slit_on_a_shared_li
         if abs(p[2] / made_ground.UNITS - 27.0) < 1e-3:
             across.setdefault(round(p[1] / made_ground.UNITS, 3), set()).add(round(p[0] / made_ground.UNITS, 3))
     assert len(across) >= 4 and all(len(x) == 1 for x in across.values()), across
+
+
+def caps_of(zone):
+    return [s for role, sides in made_ground.faces(zone, {'r': 1.0}, lambda role: 'grass').items() if role.startswith('course_') for s in sides
+            if s[0][0] == s[1][0]]      # a cap's two lines start at one point
+
+
+def mt_ember_corner():
+    """Mt. Ember (41,40): four blocks round one point, 1.0 north-west, 4.0 north-east, 1.0 south-west, 0.0 south-east (tall-corners design, 12-28)."""
+    return rock_zone(['##..', '##..', '....', '....'], [[100, 100, 400, 400], [100, 100, 400, 400], [100, 100, 0, 0], [100, 100, 0, 0]])
+
+
+def a_corner_on_one_line():
+    """Mt. Ember (21,35): a ramp's corner whose cap has its three points on one upright line."""
+    zone = rock_zone(['....', '..##', '..#.', '..#.'], [[300] * 4, [262, 262, 300, 300], [188, 188, 250, 250], [150, 150, 250, 250]])
+    return dict(zone, walls=['    ', '  rr', '  r ', '  r '], floor=['rrrr', 'xx  ', 'xx r', 'gg g'], floor_kinds={'g': 'grass', 'r': 'rock', 'x': 'stairs'})
+
+
+def test_a_cap_s_two_lines_end_in_one_top():
+    """BUG-5e1a7bc1: Mt. Ember (41,40): a cap with lines climbing 1 and 4 cells ran every row slanted from one to the other: thin brown boards."""
+    caps = caps_of(mt_ember_corner())
+    assert caps and all(abs(left[-1][1] - right[-1][1]) < 1e-3 for left, right in caps), caps
+
+
+def test_a_cap_of_no_area_is_no_piece():
+    """Mt. Ember (43,39) and (21,35): a cap whose points lie on one line is no face."""
+    for left, right in caps_of(a_corner_on_one_line()):
+        a, b, c = left[0], left[-1], right[-1]
+        u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+        assert sum((u[i - 2] * v[i - 1] - u[i - 1] * v[i - 2]) ** 2 for i in range(3)) > 1e-8 or len(left) > 2 or len(right) > 2, (left, right)
+
+
+def test_a_cap_s_rows_lie_level():
+    for left, right in caps_of(mt_ember_corner()):
+        courses = [a_profile()] * int(round(max(left[-1][1] - left[0][1], right[-1][1] - right[0][1])))
+        for band in made_ground.banded(left, right, courses):
+            assert len({round(p[1], 3) for p in band['points']}) <= 2, band['points']
+
+
+def test_a_cap_and_the_side_beside_it_share_every_row_point():
+    """The cap's lower line goes on along the next side's own end line: unlike rows on it left a slit, so both take every point of either."""
+    cap = ([(2.0, 0.0, 2.0), (2.0, 4.0, 1.5)], [(2.0, 0.0, 2.0), (2.5, 1.0, 1.9), (2.0, 4.0, 1.5)])
+    side = ([(2.5, 1.0, 1.9), (2.0, 4.0, 1.5)], [(3.0, 1.0, 1.9), (2.5, 4.0, 1.5)])
+    other = dict(backs=(0.0, 0.02, 0.2, 0.3, 0.45, 0.5), ups=(0.0, 0.25, 0.5, 0.7, 0.9, 1.0))
+    wear = {role: (None, dict(whole=dict(a_profile(**kw), material=n), half=dict(a_profile(*HALF_ROWS), material=n)), 1.0)
+            for n, (role, kw) in enumerate((('course_cap', {}), ('course_side', other)))}
+    mesh = made_ground.course_mesh({'course_cap': [cap], 'course_side': [side]}, wear)
+    points = list(struct.iter_unpack('<12f4B', mesh['data']))
+
+    def on(material):
+        got = set()
+        for i in next(p['faces'] for p in mesh['polys'] if p['material'] == material):
+            x, y, z = (points[i][k] / made_ground.UNITS for k in range(3))
+            if y >= 1 - 1e-3 and abs(x - (2.5 - (y - 1) / 6)) < 2e-3 and abs(z - (1.9 - (y - 1) * 0.4 / 3)) < 2e-3:
+                got.add(round(y, 2))
+        return got
+    assert on(0) == on(1) and len(on(1)) > 3, (sorted(on(0)), sorted(on(1)))
+
+
+def test_a_cap_s_picture_runs_along_it():
+    """A cap in a plane x = const had one column of its picture over its whole width: a plain strip."""
+    cap = ([(3.0, 0.0, 2.0), (3.0, 4.0, 1.5)], [(3.0, 0.0, 2.0), (3.0, 4.0, 2.0)])
+    wear = {'course_grass': (None, dict(whole=dict(a_profile(), material=0), half=dict(a_profile(*HALF_ROWS), material=0)), 1.0)}
+    mesh = made_ground.course_mesh({'course_grass': [cap]}, wear)
+    top = [p for p in struct.iter_unpack('<12f4B', mesh['data']) if abs(p[1] / made_ground.UNITS - 4.0) < 1e-3]
+    assert len({round(p[8], 4) for p in top}) > 1, top
