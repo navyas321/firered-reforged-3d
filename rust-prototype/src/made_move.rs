@@ -632,8 +632,9 @@ pub fn look_in(looks: &HashMap<String, Look>, material: &str) -> Option<Look> {
     looks.get(material.strip_suffix("__blend").unwrap_or(material)).cloned()
 }
 
-/// RAPID SPIN's bands are born to frame 27 and live to 52: whether Diamond draws them past the step's end is being looked up.
-const OUTLIVES: bool = false;
+/// RAPID SPIN's bands are born to frame 27 and live to 52, so they are drawn past the step's end: a reading (how long Diamond's own
+/// last is not found).
+const OUTLIVES: bool = true;
 
 #[derive(Debug, Clone)]
 pub struct Made {
