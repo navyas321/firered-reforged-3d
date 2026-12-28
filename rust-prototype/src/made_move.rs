@@ -952,9 +952,6 @@ fn falls(lets_go: bool, tint: [f32; 4]) -> bool {
     lets_go && tint[3] < 0.5 && most > 0. && most <= 0.1 + f32::EPSILON
 }
 
-/// The most of the light a near-black screen colour of Let's Go takes from its arena.
-const BLACK_MOST: f32 = 0.7;
-
 /// Whether a move's model is ground the Pokemon are seen on, by its file's name (EARTHQUAKE's and FISSURE's floors, SEISMIC
 /// TOSS's earth): the files have no word for it, so the name is our reading.
 fn own_ground(file: &str) -> bool {
@@ -2045,12 +2042,6 @@ impl Made {
         let behind = if back_on && back[3] > 0. { back } else { [0.; 4] };
         (out.tint, out.on_backdrop) = if fade[3] > 0. { (fade, false) } else { (behind, behind[3] > 0.) };
         out.under = if fade[3] > 0. { behind } else { [0.; 4] };
-        // Let's Go never lays its arena wholly under black: its film of MEGAHORN's hit shows floor, water and trees plain under a
-        // screen colour the file gives at 1.0 (a reading of one small picture: about 0.6 of their screen values, so 0.3 of the
-        // light). An arena the file hides is another matter, and a colour is the file's own.
-        if !self.screen && out.on_backdrop && arena && out.tint[..3].iter().all(|&v| v <= 0.1) {
-            out.tint[3] = out.tint[3].min(BLACK_MOST);
-        }
         // (by the file's own numbers, ahead of what follows)
         out.falls = out.on_backdrop && falls(self.lets_go(), out.tint);
         // Let's Go's numbers for a screen colour are light, not screen values (HARDEN's violet ground in a film of the game): the
@@ -4196,20 +4187,6 @@ mod tests {
             let ours = floor(frame);
             assert!((0..3).all(|i| (ours[i] - game[i]).abs() < 8.), "frame {frame}: {ours:?}, the game {game:?}");
         }
-    }
-
-    /// MEGAHORN's screen colour is black at 1.0 at its hit (BUG-5e1a7c1a); Let's Go's film shows the field dimmed there, floor,
-    /// water and trees still plain.
-    #[test]
-    fn a_lets_go_black_at_one_leaves_the_arena_made_out() {
-        let tint = |colour: &str, more: &str| {
-            let text = format!(r#"{{"format":1,"move":{{"rate":60,"end":60,"game":"letsgo","steps":[{{"at":0,"to":0,"do":"screen_colour_on","visible":1}},
-                {{"at":2,"to":6,"do":"screen_colour","colour":{colour},"alpha":1.0}}{more}]}},"files":{{}}}}"#);
-            Made::parse(&text).expect("the made-up move reads").stage(20., anchor).tint
-        };
-        assert_eq!(tint("[0,0.01,0]", "")[3], 0.7);
-        assert_eq!(tint("[1,0.75,0]", "")[3], 1.0, "a colour is the file's own");
-        assert_eq!(tint("[0,0,0]", r#",{"at":3,"to":3,"do":"background","visible":0}"#)[3], 1.0, "an arena the file hides stays black");
     }
 
     #[test]
