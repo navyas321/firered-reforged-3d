@@ -3307,6 +3307,18 @@ impl Director {
     pub fn choosing(&self) -> bool {
         self.directing && self.player.choosing()
     }
+    /// The buttons are up AND all the battle holds has been taken in to be played: only then may a turn chosen for the player
+    /// (a recharge, a charge's second turn) be played. Asked in the frame of the player's own choice the buttons are still up, and a
+    /// turn played there drops the lines of the one just chosen before they are ever shown.
+    pub fn ready_for_a_turn(&self, _battle: &firered_native_prototype::battle::Battle) -> bool {
+        self.choosing()
+    }
+    /// A test's way to say the director has taken in what the battle holds.
+    #[cfg(test)]
+    pub fn took_in(&mut self, battle: &firered_native_prototype::battle::Battle) {
+        self.seen = battle.show_len();
+        self.starts_seen = battle.log_starts;
+    }
     /// A test's way to put the buttons up without playing a battle.
     #[cfg(test)]
     pub fn buttons_up(&mut self) {

@@ -2151,7 +2151,8 @@ pub(super) fn send_in(
     }
     team_in_battle(&mut field, &mut battle, &mut session);
     // A locked move, a recharge, ENCORE or STRUGGLE chooses the turn: the menu is skipped and the move is used (battle_main.c 3118-3160).
-    battle.auto_move(&mut session, director.choosing());
+    let ready = director.ready_for_a_turn(&battle.battle);
+    battle.auto_move(&mut session, ready);
     if trainer {
         field.trainer_party_slot = field.wild_party_slot;
         next_foe(&mut field, &mut battle, &mut session, !prefs.battle_set);
