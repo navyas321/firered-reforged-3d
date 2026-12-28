@@ -1476,6 +1476,8 @@ STAND_INS = {86: ('0x1b',),             # THUNDER WAVE
              159: ('black',),           # SHARPEN
              57: ('0x3b', '0x77'),      # SURF: two commands with no name (a reading that the move shows without them)
              153: ('edges',),           # EXPLOSION: its screen glow's card spans the screen (a reading)
+             # One command nothing names, left out (a reading, D-2032; its arguments in the row moves-unnamed-command-left-out).
+             58: ('0xa6',), 65: ('0x42',), 90: ('0xa3',), 105: ('0xa3',), 417: ('0x0b',),
              # Held by open cards alone; each keeps most of its parts without them (reports/held-moves-causes-1225).
              **{n: ('open',) for n in (16, 18, 59, 97, 104, 114, 137, 142, 151, 227, 247, 257, 483)}}
 

@@ -1,4 +1,5 @@
 """The file Setup makes for a move that is played as its game made it (moves/made.py), from a made-up move: nothing is from a game."""
+import pytest
 import copy
 import json
 import os
@@ -2056,3 +2057,12 @@ def test_diamond_s_map_and_third_picture_are_saved_beside_the_first_with_their_w
     assert sorted(p.name for p in (tmp_path / 'made' / 'pictures').iterdir()) == ['bd-face.png', 'bd-flow_n-bend.png', 'bd-grain.png']
     assert not {'map', 'third', 'wraps'} & set(files['a'][0])
 
+
+@pytest.mark.parametrize('number, code', [(58, '0xa6'), (65, '0x42'), (90, '0xa3'), (105, '0xa3'), (417, '0x0b')],
+                         ids=['ice-beam', 'drill-peck', 'fissure', 'recover', 'nasty-plot'])
+def test_a_move_held_by_one_unnamed_command_is_made_without_it(number, code):
+    move = {'unread': [{'code': code, 'count': 1, 'frames': [0]}], 'steps': []}
+    assert made.lacks(move, {}, {}) == ['unread ' + code]
+    stood = made.STAND_INS.get(number, ())
+    assert stood == (code,) and not made.lacks({**move, 'unread': [u for u in move['unread'] if u['code'] not in stood]}, {}, {})
+    assert 150 not in made.STAND_INS, "SPLASH waits for a frame of the real one: its command may be the hop"
