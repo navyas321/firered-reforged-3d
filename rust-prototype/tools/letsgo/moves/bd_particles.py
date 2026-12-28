@@ -292,6 +292,11 @@ def sphere_apart(floats):
     return slots[0] if len(slots) == 1 and slots[0] in (1, 2) and 'sphere' in lg_particles.ON else None
 
 
+def apart_slot(floats):
+    """The picture the player samples by itself: the ice combiner's second, else the one the sphere map places."""
+    return 1 if combiner_of(floats) == 'ice01' else sphere_apart(floats)
+
+
 def sphere(e, floats, unread):
     """A mesh's picture on the sphere map (`sphere`, the slot): the player places it by how the surface mirrors the eye's ray (the formula
     of Let's Go's bubbles, whose twins say the same word; taken as Brilliant Diamond's: a reading). A card, or two slots, is held."""
@@ -1377,7 +1382,7 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             if moved:
                 image = placed(image, scale, offset, wrap)
                 suffix += '-st%g,%g,%g,%g,%d%d' % (*scale, *offset, *wrap)
-            apart = (1 if combiner_of(floats) == 'ice01' else sphere_apart(floats)) if t.get('m_RenderMode') == 4 else None
+            apart = apart_slot(floats)
             held_apart = apart and apart_of(bundles, material, tree, floats, apart)
             if held_apart:
                 name, sheet, *joins = held_apart

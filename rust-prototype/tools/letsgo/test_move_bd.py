@@ -399,6 +399,14 @@ def test_a_further_picture_on_the_sphere_map_is_held_apart_and_joined_by_its_own
     assert made.bd_second('made/pictures/bd-x.png', 2, 0) == {'file': 'made/pictures/bd-x.png', 'across': 1, 'down': 1, 'frames': 1, 'colour_join': 'subtract'}
 
 
+def test_the_ice_combiners_second_picture_is_held_apart_on_a_card_as_on_a_mesh():
+    """The ice combiner adds its second picture by itself, so it is never joined into the first, whatever draws it."""
+    from moves import bd_particles
+    assert bd_particles.apart_slot({'_keywords': ['_COMBINER_ICE01']}) == 1
+    assert bd_particles.apart_slot({'_keywords': ['_SPHEREMAPENABLED_TEX1_ON']}) == 1
+    assert bd_particles.apart_slot({'_keywords': ['_SPHEREMAPENABLED_TEX0_ON']}) is None
+
+
 def test_an_object_switched_off_in_its_file_or_under_one_that_is_holds_no_emitter_that_plays():
     """The sandstorm's second sheet (`sand2`) is switched off in the file, and 24 moves hold such objects: Unity draws neither
     them nor what hangs under them."""
