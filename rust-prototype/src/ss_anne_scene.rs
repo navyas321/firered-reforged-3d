@@ -46,23 +46,24 @@ pub const SIDE_SHOT_FIRST: f32 = -8.56;
 pub const SIDE_SHOT_LAST: f32 = -5.01;
 pub const WAKE_ALONG: f32 = (SIDE_SHOT_FIRST + SIDE_SHOT_LAST) / 2.;
 
-/// The effect's place along her hull, at height `y`.
-fn along_her(ship: [f32; 3], turn: f32, y: f32, part: crate::world_effects::Part) -> crate::world_effects::Placed {
+/// The effect's place `along` her hull from her middle (toward her stern counts up), at height `y`.
+fn along_her(ship: [f32; 3], turn: f32, along: f32, y: f32, part: crate::world_effects::Part) -> crate::world_effects::Placed {
     let (sin, cos) = turn.sin_cos();
-    let at = [ship[0] + WAKE_ALONG * cos, y, ship[2] - WAKE_ALONG * sin];
+    let at = [ship[0] + along * cos, y, ship[2] - along * sin];
     crate::world_effects::Placed { name: WAKE_EFFECT.to_owned(), at, turn, scale: [1.; 3], part, later: 0. }
 }
 
 /// The water that effect fires and lets die: along her hull and astern of it, turned as she is, over the sea as the demo's lies over its
 /// own.
 pub fn wake_effect(ship: [f32; 3], turn: f32, sea: f32) -> crate::world_effects::Placed {
-    along_her(ship, turn, sea + WAKE_OVER_SEA, crate::world_effects::Part::Flowing)
+    along_her(ship, turn, WAKE_ALONG, sea + WAKE_OVER_SEA, crate::world_effects::Part::Flowing)
 }
 
 /// What of that effect stands for good (the sheets): it dresses her hull, so it goes with her keel (`ship[1]`), not the sea. In the demo
-/// the two heights are one; in our harbour she lies deeper. A reading.
+/// the two heights are one; in our harbour she lies deeper. A reading. It is placed where the file first stands it against her, the side
+/// shot's first frame, not at the middle of a shot she slides through: there its sheets end at her stern (BUG-5e1a7bb5).
 pub fn sheen_effect(ship: [f32; 3], turn: f32) -> crate::world_effects::Placed {
-    along_her(ship, turn, ship[1] + SHEEN_OVER_KEEL, crate::world_effects::Part::Standing)
+    along_her(ship, turn, SIDE_SHOT_FIRST, ship[1] + SHEEN_OVER_KEEL, crate::world_effects::Part::Standing)
 }
 
 /// Task_SSAnneFinish's wait, in frames.
