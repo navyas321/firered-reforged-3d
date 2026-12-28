@@ -554,7 +554,26 @@ def rock_field(zone):
     stood_up(zone, cells, heights, rock, out)
     clear_of_walks(zone, cells, heights, tops, out)
     mouth_open(zone, heights, tops, out)
+    flight_sides(zone, heights, tops, out)
     return tops, out
+
+
+def flight_sides(zone, heights, tops, faces):
+    """The rock beside a flight and beside the walk at its head stands no higher than that head: a course over it the head was a notch with
+    a dark floor, and the notch's sides two thin boards over the ground (BUG-5e1a7c08)."""
+    cells, stairs = zone['cells'], flights(zone)
+    for x, z in stairs:
+        head = z
+        while (x, head) in stairs:
+            head -= 1
+        if head < 0 or cells[head][x] in '#~ ':
+            continue
+        high = round(heights[head][x] / 100, 4)
+        for side in ((x - 1, z), (x + 1, z), (x - 1, head), (x + 1, head)):
+            if side in tops and tops[side] > high:
+                tops[side] = high
+            if side in faces and faces[side][0] > high:
+                faces[side] = (high, faces[side][1])
 
 
 def stood_behind_mouths(zone, rock, tops, faces):

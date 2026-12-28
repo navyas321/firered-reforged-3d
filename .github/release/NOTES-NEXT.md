@@ -53,3 +53,4 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - On Six Island no tree of a wood stands half sunk at a step.
 - In the Resort Gorgeous house the two tall pieces are now yellow, and the joints along the foot of its wall stay inside the skirting.
 - In Dotted Hole the wall behind a hole in the floor no longer stands open in a wedge.
+- At the head of a flight of steps on the Sevii Islands and in the Safari Zone there is no longer a dark square between two thin boards.

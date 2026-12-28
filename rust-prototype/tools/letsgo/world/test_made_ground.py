@@ -1868,3 +1868,15 @@ def test_the_made_ground_s_path_meets_lawn_through_a_hand_wide_leaf_band():
         assert any(v[2] == leaf for v in every)
         lines = [(a, b) for a in rim for b in rim if a < b and math.dist(a, b) <= 1.5 and (a[0] == b[0] or a[1] == b[1] or abs(a[0] - b[0]) == abs(a[1] - b[1]))]      # sides and slants
         assert all(v[2] in (soil, grass) for v in every if rim_far(v[0], v[1], lines) > 0.36), 'clear soil inside the band, lawn past a slant'
+
+
+def test_nothing_stands_above_a_flight_s_sides():
+    """BUG-5e1a7c08: Mt. Ember (29,12): the rock beside a flight took the height of the top beyond it, a course over the flight's head: the
+    head was a notch with a dark floor and the notch's sides stood up as two thin boards. The rock beside a flight and its head stands no
+    higher than the head."""
+    zone = dict(kind='route', cells=['.....', '##.##', '##.##', '.....'], walls=['     ', 'rr rr', 'rr rr', '     '], tops=['     ', 'T   T', 'T   T', '     '],
+                floor=['ggggg', '  g  ', '  x  ', 'ggggg'], floor_kinds={'g': 'ground', 'x': 'stairs'},
+                heights=[[100] * 5, [100] * 5, [100, 100, 50, 100, 100], [0] * 5])
+    half = made_ground.surface(zone, {'r': 1.0})
+    beside = [half[i, j][0] for x in (1, 3) for z in (1, 2) for i in (2 * x, 2 * x + 1) for j in (2 * z, 2 * z + 1)]
+    assert max(beside) <= 1.0, sorted(set(beside))
