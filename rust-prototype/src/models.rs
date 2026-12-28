@@ -804,6 +804,8 @@ pub(super) struct Scenery {
     pub scenes: HashMap<String, Vec<String>>,
     /// The made world's zones by id, for the floor's height (world_zone.rs); empty with the zones off.
     pub zones: HashMap<String, firered_native_prototype::Map>,
+    /// Each made zone's `origin` in its area (`world_zone::origin`): where its picture coordinates start.
+    pub area: HashMap<String, [i32; 2]>,
     /// What each map's scene files weigh: their sizes on disk times `LOADED_FACTOR`, read once when the manifest is (crossing-ahead). The cap on
     /// what is held ahead is worked out from it, as the largest sum over any drawn set; the factor cancels, so it is a count of file sizes on disk,
     /// not of loaded bytes. Nothing is read from disk again while the game runs.
@@ -3783,6 +3785,7 @@ pub(super) fn update(
                 // Where the trail of the player's way has it, turned the way it walks; a kind that hops (no walking clip) lifts at the
                 // middle of each tile, as the wandering ones do. Not drawn while put away (the table in follower.rs), in a battle or
                 // when the Pokemon models are off.
+                root.asleep = follow.asleep;
                 let drawn = follow.drawn.filter(|_| follow.key.as_deref() == Some(root.key.as_str()));
                 let Some(d) = drawn else {
                     *visibility = Visibility::Hidden;
@@ -5043,11 +5046,11 @@ fn a_struck_pokemon_is_drawn_at_every_picture_and_asked_for_its_hurt_clip() {
     assert_eq!(body_visibility(&root, true, false), Visibility::Inherited, "drawn: nothing of the hit hides it");
 }
 
-/// Whether a Pokemon's eyes are shut this moment: a sleeping battler's are; an awake one's for the length of a blink, never while it lies
+/// Whether a Pokemon's eyes are shut this moment: a sleeping one's are, wherever it stands; an awake one's for the length of a blink, never while it lies
 /// asleep, or attacks, is hurt or faints (those clips may hold their own eyes).
 fn eyes_shut(root: &Character, t: f32, seed: u64) -> bool {
     if root.asleep {
-        return matches!(root.role, Role::Battle(_));
+        return true;
     }
     // Struck: its face is screwed up while it is hurt.
     if root.motion == 4 || root.action.is_some_and(|(clip, _)| clip == 4) {
@@ -5069,12 +5072,14 @@ pub(super) fn sleep_eyes(time: Res<Time>, roots: Query<(Entity, &Character, Has<
         if !root.ready {
             continue;
         }
-        let shut = !posed && eyes_shut(root, t, e.to_bits());
+        // One posed for a picture does not blink; asleep it stays shut in it.
+        let shut = if posed { root.asleep } else { eyes_shut(root, t, e.to_bits()) };
         let since = firered_native_prototype::sleep_look::blink_since(t, e.to_bits()).filter(|_| !posed && !at_a_motion(root));
         for d in children.iter_descendants(e) {
             if let Ok((mut step, mut mesh, face)) = eyes.get_mut(d) {
-                // A motion that keys its own eyes holds them.
-                if face.is_some_and(|f| f.held) {
+                // A motion that keys its own eyes holds them; asleep, only the sleep clip's own do (they are the shut ones), and
+                // sleep shuts them under any other (D-2017).
+                if face.is_some_and(|f| if root.asleep { f.sleeps } else { f.held }) {
                     continue;
                 }
                 // Let's Go's own blink, with its half-shut frame, wherever no motion holds the eyes.

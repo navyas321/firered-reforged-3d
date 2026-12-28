@@ -1,0 +1,7 @@
+{
+  "id": "moves-pieces-in-their-bones",
+  "areas": "all",
+  "changes": "A move model's piece without weights stands in its own bone's space, and a light on a track with no model lights the move's models",
+  "gains": "SHARPEN's pieces fold into a cube and are lit from the side, Swords Dance's swords stand in a ring, and CELEBRATE's box has all its sides",
+  "at": "2.2.5"
+}

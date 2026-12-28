@@ -31,8 +31,11 @@ pub(super) fn asset_path(folder: &Path, asset_root: &Path) -> Option<String> {
 }
 
 /// The heights the game stands people and the camera on, for every zone.
-pub(super) fn heights(s: Res<Simulation>, mut scenery: ResMut<super::models::Scenery>) {
+pub(super) fn heights(s: Res<Simulation>, mut scenery: ResMut<super::models::Scenery>, folder: Option<Res<ZoneScenes>>) {
     scenery.zones = s.world.maps.iter().filter(|m| !m.heights.is_empty()).map(|m| (m.id.clone(), m.clone())).collect();
+    if let Some((folder, _)) = folder.as_ref().and_then(|z| z.0.as_ref()) {
+        scenery.area = scenery.zones.keys().map(|id| (id.clone(), firered_native_prototype::world_zone::origin(folder, id))).collect();
+    }
 }
 
 /// A zone's water cells by their height (`height_at` is what a surfer stands on): the game lays a sheet over those of a zone whose model
@@ -1673,6 +1676,11 @@ mod tests {
         let (mut app, _dir) = five_frames_of_pallet_as_a_zone(Default::default());
         let w = app.world_mut();
         assert_eq!(w.query::<&OuterWater>().iter(w).count(), 2, "the sheet and its bed, once");
+        // The bed laid under the sea past the edge is sand, as the made bed inside the zone: in the lawn's green the sea turned along a
+        // straight line at the zone's edge (BUG-5e1a7bcd).
+        let beds: Vec<_> = w.query::<(&OuterWater, &MeshMaterial3d<StandardMaterial>)>().iter(w).filter(|(o, _)| o.bed).map(|(_, m)| m.0.clone()).collect();
+        let c = w.resource::<Assets<StandardMaterial>>().get(&beds[0]).unwrap().base_color.to_srgba();
+        assert!(c.red > c.green && c.green > c.blue, "sand, not lawn: {c:?}");
     }
 
     /// FORM.md's `water`: a zone whose model holds its water gets neither sheet nor shore ring from the game.

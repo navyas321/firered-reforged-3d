@@ -59,6 +59,7 @@ pub fn note(text: impl AsRef<str>) {
 /// to the play test's watcher (the slowest system of a frame is the game's own work in it: story_watch.rs).
 pub fn system_time(name: &'static str, ms: f32) {
     super::story_watch::note_system(name, ms);
+    super::crossing_log::note_system(name, ms);
     let frame = FRAME.load(std::sync::atomic::Ordering::Relaxed);
     if frame < TIMED_FRAMES {
         lock(&TIMED).push((frame + 1, name, ms));

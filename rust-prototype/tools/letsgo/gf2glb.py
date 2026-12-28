@@ -669,7 +669,7 @@ class GLB:
         repeat texture and wrapped() a second one of the same picture when the material wraps it otherwise, so the repeat one was
         decoded for nothing: 4916 of the 9579 textures of the v0.18.6 install's models, 4.78 GB decoded (12-08). A material names a
         texture in a glTF textureInfo ('index') and in its Let's Go extras ('tex' slots and 'cloud', -1 for none: the game's
-        letsgo_material reads those numbers), and every one of them is renumbered here; a number past the end stops the save."""
+        letsgo_material reads those numbers; `lg_eye`'s 'picture' and 'layer': iris.rs's), and every one of them is renumbered here; a number past the end stops the save."""
         tex = self.j.get('textures', [])
         def refs(mat):
             """Each place in `mat` that holds a texture number, as (holder, key)."""
@@ -689,6 +689,9 @@ class GLB:
             out += [(lg['tex'], i) for i, t in enumerate(lg.get('tex', [])) if t >= 0]
             if lg.get('cloud', -1) >= 0:
                 out.append((lg, 'cloud'))
+            # The iris's two pictures (lg_iris): no material samples them, the game asks for them by these numbers.
+            eye = (mat.get('extras') or {}).get('lg_eye') or {}
+            out += [(eye, k) for k in ('picture', 'layer') if k in eye]
             return out
         # A holder named twice is one place, renumbered once: the flame's emissiveTexture IS its baseColorTexture (char2glb.py:1120).
         places = list({(id(h), k): (h, k) for m in self.j['materials'] for h, k in refs(m)}.values())
