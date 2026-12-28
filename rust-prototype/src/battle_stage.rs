@@ -3991,10 +3991,14 @@ pub(super) fn made_arena(map: &firered_native_prototype::Map, cell: usize, surfi
     ground.or_else(|| kin.iter().copied().find(|n| made(n))).map(str::to_string)
 }
 
-/// Holds the reveal of the stage until every scene of it is in (or has failed: a battle never waits for a file that will not come).
-pub(super) fn hold_reveal(parts: Query<&SceneRoot, With<StagePart>>, server: Res<AssetServer>, scenes: Res<Assets<Scene>>, mut director: ResMut<super::battle_director::Director>) {
+/// A made zone's own pieces where the battle stands: not the neighbours, nor what is loaded ahead, nor one given up on.
+type OwnField = (With<super::zone_scene::ZonePiece>, Without<super::zone_scene::Neighbour>, Without<super::zone_scene::MadeAhead>, Without<super::zone_scene::GivenUp>);
+
+/// Holds the reveal of the stage until every scene of it, and of the field it stands on, is in (or has failed: a battle never
+/// waits for a file that will not come). A battle begun as the game started showed its first line over plain sky for six seconds.
+pub(super) fn hold_reveal(parts: Query<&SceneRoot, With<StagePart>>, field: Query<&SceneRoot, OwnField>, server: Res<AssetServer>, scenes: Res<Assets<Scene>>, mut director: ResMut<super::battle_director::Director>) {
     use bevy::asset::RecursiveDependencyLoadState::Failed;
-    let hold = parts.iter().any(|root| {
+    let hold = parts.iter().chain(field.iter()).any(|root| {
         let id = root.0.id();
         // A scene the server never loaded (made in code) is in once the store holds it.
         let made = server.get_load_state(id).is_none() && scenes.contains(id);
@@ -6252,3 +6256,7 @@ mod model_piece_view_tests {
         assert!(seen.z < 0. && seen.y.abs() < half * -seen.z && seen.x.abs() < half * 16. / 9. * -seen.z, "{seen:?}");
     }
 }
+
+#[cfg(test)]
+#[path = "battle_stage_field_hold_tests.rs"]
+mod field_hold_tests;
