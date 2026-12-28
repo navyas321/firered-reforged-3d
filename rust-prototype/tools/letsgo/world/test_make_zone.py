@@ -6815,9 +6815,12 @@ def test_a_barrier_between_two_counter_cells_is_the_counter_s_flap_one_part_whol
     gate = lambda *cells: ('gate', dict(cells=[list(c) for c in cells], make='barrier', shut=True))
     asked = [act(16, 10), act(18, 10), act(3, 2), gate((17, 10)), gate((4, 2)), gate((8, 8))]
     assert make_zone.flap_cells(asked) == {(17, 10)}, 'counter on both its sides, or it is a barrier'
-    (name, block), (line, paint) = make_zone.made_gates.parts('flap', 1)
+    (name, block), (lip_name, lip), (line_name, line) = make_zone.made_gates.parts('flap', 1)
     assert block == (-0.5, 0.5, 0.0, make_zone.made_rooms.COUNTER, -0.5, 0.5), "the counter's height, the whole cell, its front in the line"
-    assert (name, line) == ('gate_counter', 'drape') and paint[2] >= block[3] and paint[3] - block[3] < 0.01, 'paint on its top'
+    own = make_zone.made_gates.OWN
+    assert (name, lip_name, line_name) == ('flap_face', 'flap_lip', 'flap_line') and own[name][:3] == (180, 180, 164) and own[line_name][:3] == (205, 82, 65)
+    assert lip[4] == -0.5 and lip[2] >= block[3] and min(own[lip_name][:3]) > 225, 'a white lip at the far edge'
+    assert 0.2 < line[4] < line[5] < 0.5 and line[5] - line[4] <= 0.08 and line[2] >= block[3], 'a thin red line near the front'
 
 
 def long_fir(second=9.5, reach=1.0):
@@ -7042,3 +7045,18 @@ def test_a_braille_plate_is_drawn_as_fire_red_s_tile_his_dots_in_their_places_on
     for name, his in (('braille_plate', (205, 205, 180)), ('braille_dot', (255, 230, 65)), ('braille_lip', (230, 230, 205))):
         assert all(abs(a - b) <= 8 for a, b in zip(made_gates.OWN[name][:3], his)), name
     assert boxes[0][0] == 'braille_plate' and not [n for n, _ in boxes if n.startswith('socket')]
+
+
+def test_the_lobby_s_flap_wears_the_counter_s_own_front(monkeypatch):
+    """BUG-5e1a7b85: it stood flat white-blue in the grey counter."""
+    asked = {}
+    monkeypatch.setattr(make_zone.made_rooms, 'model_of', lambda quads, number, source: asked.update(quads=quads, number=number) or ('m', 's'))
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='pieces/w.glb'), {'t.png'}))
+    flap = dict(model='pieces/own.glb', at=[17.5, 0.0, 10.5], turn=90, scale=[1, 1, 1], gate=[[17, 10]])
+    other = dict(model='pieces/o.glb', at=[1, 0, 1], turn=0, scale=[1, 1, 1], gate=[[4, 2]])
+    dress = dict(room_counter=(('donor', 's', 'p'), 3, 1.0))
+    out, files = make_zone.flap_worn('w', dict(), dress, [flap, other], {(17, 10)})
+    assert out == [flap, dict(flap, model='pieces/w.glb', at=[0, 0.0, 0], turn=0), other] and 'pieces/w.glb' in files
+    assert asked['number'] == 3 and {(q[1], tuple(q[3])) for q in asked['quads']} == {('counter', (0, 0, 1))}
+    assert [max(p[1] for p, _ in q[2]) for q in asked['quads']] == [make_zone.made_rooms.COUNTER]
+    assert all(11 < p[2] < 11.01 for q in asked['quads'] for p, _ in q[2])
