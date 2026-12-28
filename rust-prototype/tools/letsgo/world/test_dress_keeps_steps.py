@@ -76,3 +76,25 @@ def test_what_a_layer_stands_on_a_dressed_place_is_all_still_there(tmp_path):
     before = world.read_bytes()
     sinnoh_dress.undressed(str(tmp_path), 'hall')
     assert json.loads(listed.read_text(encoding='utf-8'))['pieces'] == things and world.read_bytes() == before
+
+
+def test_the_second_dress_floors_every_shut_cell_the_first_dress_floored(tmp_path, monkeypatch):
+    """Trainer Tower's post rows: shut cells on the room's outline that the first dress floored showed black under the posts."""
+    monkeypatch.setattr(sinnoh_dress, 'props', lambda pieces, mesh_of: [])
+    monkeypatch.setattr(sinnoh_dress, 'repeat_of', lambda *a: 1.0)
+    monkeypatch.setattr(sinnoh_dress, 'stood', lambda surface, world: ([], None))
+    monkeypatch.setattr(sinnoh_dress, 'pictured', lambda material: material)
+    monkeypatch.setattr(sinnoh_dress, 'role_of', lambda name: 'floor')
+    piece = dict(name='floor01', mesh=0, world=None, materials=[dict(name='m')])
+    zone = dict(zone='hall', kind='room', cells=['##.', '##.'])
+    listed = tmp_path / 'models' / 'hall.json'
+    listed.parent.mkdir()
+    rows = [dict(model='f', at=[x + 0.5, 0, z + 0.5], turn=0, scale=[1, 1, 1], dress='floor') for x, z in ((1, 0), (1, 1), (2, 0))]
+    listed.write_text(json.dumps(dict(pieces=[*rows, dict(model='post', at=[0.5, 0, 0.5])])), encoding='utf-8')
+    floored = sinnoh_dress.floored_by(str(tmp_path), 'hall')
+    assert floored == {(1, 0), (1, 1), (2, 0)}
+
+    def cells_floored(taken):
+        drawn = sinnoh_dress.tiled(zone, [piece], lambda mesh: dict(triangles=[[(0, 1, 2)]]), taken)
+        return {(int(min(q[0] for q in four)), int(min(q[2] for q in four))) for _, positions, *_ in drawn for four in (positions[i:i + 4] for i in range(0, len(positions), 4))}
+    assert cells_floored(floored) == {(1, 0), (1, 1), (2, 0), (2, 1)} and cells_floored(set()) == {(2, 0), (2, 1)}

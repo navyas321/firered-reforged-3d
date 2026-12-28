@@ -107,9 +107,10 @@ def repeat_of(surface, positions, triangles):
     return sorted(said)[len(said) // 2] if said else 1.0
 
 
-def tiled(zone, pieces, mesh_of):
+def tiled(zone, pieces, mesh_of, floored=()):
     """Grade B: the set's floor picture under the plan's own open cells, the made ice where it is ice, the set's props on a room's free cells. No
-    wall and no top (D-1665: those are the first dress's). [(material, positions, normals, uvs, triangles)]; ValueError where the set has no floor
+    wall and no top (D-1665: those are the first dress's). `floored`: the cells the first dress floored (floored_by): each keeps a floor,
+    a shut one too. [(material, positions, normals, uvs, triangles)]; ValueError where the set has no floor
     picture."""
     worn = {}
     for p in pieces:
@@ -140,9 +141,10 @@ def tiled(zone, pieces, mesh_of):
         for n, (x, z) in enumerate(sorted(free, key=lambda c: (c[1], c[0]))):
             out += stood_on(own[n % len(own)], x, z, zone['heights'][z][x] / make_zone.UNITS if 'heights' in zone else 0.0)
     # the floor and the ice of the first dress's made ground (made_ground.py) in the set's picture; its walls and tops are Let's Go's own
-    laid = [''.join('.' if (x, z) in free and own else c for x, c in enumerate(row)) for z, row in enumerate(cells)]
+    opened = (free if own else set()) | (set(floored) & set(shut))
+    laid = [''.join('.' if (x, z) in opened else c for x, c in enumerate(row)) for z, row in enumerate(cells)]
     floor = [list(row) for row in zone.get('floor', ())]
-    for x, z in free if own and floor else ():      # a prop's cell names no floor: the one around it, so ice stays ice under a rock
+    for x, z in opened if floor else ():      # a shut cell names no floor: the one around it, so ice stays ice under a rock
         around = [floor[b][a] for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if (a, b) in near]
         if around:
             floor[z][x] = max(sorted(set(around)), key=around.count)
@@ -297,6 +299,16 @@ def stood_on(prop, x, z, floor=0.0):
     return [(m, moved, normals, uvs, triangles) for m, _, normals, uvs, triangles in prop]
 
 
+def floored_by(world, name):
+    """The cells the first dress floored in the zone `name` (its list as it was kept, else as it is): what undressed() takes the floor of."""
+    listed = next((f for f in (os.path.join(world, 'models', name + end) for end in ('.letsgo.json', '.json')) if os.path.isfile(f)), None)
+    if not listed:
+        return set()
+    with open(listed, encoding='utf-8') as f:
+        rows = json.load(f)['pieces']
+    return {(math.floor(p['at'][0]), math.floor(p['at'][2])) for p in rows if p.get('dress') == make_zone.FLOOR}
+
+
 def undressed(world, name, door=None, facade=None, shell=True):
     """Takes from the zone's piece lists what the dress stands in the place of: the made floor (`dress`: make_zone.FLOOR) and walls ("wall"), or (the villa) the house on `door`; steps, edges and what stands stay.
     Let's Go's list is kept as <zone>.letsgo.json, and every run starts from it. Without `shell` (the dress is no room of its own) the first
@@ -352,14 +364,14 @@ def make(world, name, scene, log=print):
         if door:
             drawn, facade = front(zone, door, pieces, mesh_of)
         elif asked.get('grade', '').startswith('B'):      # the set's floor and wall on FireRed's own shape, never the room whole
-            drawn = tiled(zone, pieces, mesh_of)
+            drawn = tiled(zone, pieces, mesh_of, floored_by(world, name))
         else:
             try:
                 drawn = built(zone, pieces, mesh_of, log)
                 shell = True
             except NoRoom as e:
                 log('world: %s: the Sinnoh dress: %s' % (name, e))
-                drawn = tiled(zone, pieces, mesh_of)
+                drawn = tiled(zone, pieces, mesh_of, floored_by(world, name))
     except ValueError as e:
         log('world: %s: the Sinnoh dress: %s' % (name, e))
         return False
