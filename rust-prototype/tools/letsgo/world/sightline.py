@@ -30,12 +30,13 @@ def rises(flat, cells, heights):
     return out
 
 
-def pitches(found):
-    """{cell: degrees} for the cells whose middle play's view cannot see: the first angle that sees the feet, STEEPEST at most."""
+def pitches(found, middle=MIDDLE, feet=FEET):
+    """{cell: degrees} for the cells whose middle play's view cannot see (`middle` over the floor): the first angle that sees `feet`,
+    STEEPEST at most."""
     out = {}
     for cell, rows in found.items():
-        if any(top > MIDDLE + d * slope(PITCH, MIDDLE) for d, top in rows):
-            out[cell] = next((p for p in range(PITCH + 1, STEEPEST) if all(top <= FEET + d * slope(p, FEET) for d, top in rows)), STEEPEST)
+        if any(top > middle + d * slope(PITCH, middle) for d, top in rows):
+            out[cell] = next((p for p in range(PITCH + 1, STEEPEST) if all(top <= feet + d * slope(p, feet) for d, top in rows)), STEEPEST)
     return out
 
 
@@ -59,6 +60,16 @@ def boxes(asked):
         out.append({'box': [min(xs), min(zs), max(xs) + 1, max(zs) + 1], 'eye': [0.0, round(TARGET + BOOM * math.sin(pitch), 3), round(BOOM * math.cos(pitch), 3)],
                     'look': [TARGET, 0.0], 'fov': FOV})
     return out
+
+
+CHEST = 0.9      # BUG-5e1a7c0f: behind a house RED is to be seen from the chest up
+
+
+def of_houses(drawn, cells, heights):
+    """The camera boxes over the walked cells of a place we made that the houses we stood there hide: `drawn`, their triangles as they
+    stand (cells)."""
+    walked = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '.']
+    return boxes(pitches(rises(drawn, walked, heights), CHEST, CHEST))
 
 
 def of_zone(flat, cells, heights, kind, own):
