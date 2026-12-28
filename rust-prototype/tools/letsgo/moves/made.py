@@ -1189,12 +1189,12 @@ def counted(places, worn):
 
 
 def _lay_one(e, told):
-    """A card with one picture whose own set says its size, its start, how it slides or how it grows over the life: its record takes that set as
+    """A card with one picture whose own set says its size, its start, how it slides, grows or turns: its record takes that set as
     `places` and its slot's wraps, as the game reads the picture (CRUNCH's five teeth lie twice across, mirrored: ten). Whether it did.
     A sheet of cells is left as it was: how a set lies on one is not read."""
     places, picture = e.get('places') or [], e.get('picture') or {}
     slots = [s for s in told.get('slots', ()) if s.get('file')]
-    if 'lay' not in lg_particles.ON or not places or not set(places[0]) & {'times', 'at', 'slide', 'times_step'} or not card(e) or 'second' in picture or picture.get('drawn'):
+    if 'lay' not in lg_particles.ON or not places or not places[0] or not card(e) or 'second' in picture or picture.get('drawn'):
         return False
     if len(slots) != 1 or slots[0]['slot'] != 0 or e.get('blend', 'over') not in ('over', 'add', 'screen'):
         return False
