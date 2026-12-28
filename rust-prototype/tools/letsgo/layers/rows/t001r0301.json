@@ -1,4 +1,5 @@
 {"zone": "t001r0301", "firered": "lab", "from": "pallet", "rows": [
+  {"open": [[16, 14]], "why": "Let's Go's collision shuts this cell and draws nothing on it: a wall nobody sees, and the end of OAK's walk with the dexes"},
   {"event": "npc:5", "cell": [15, 11]},
   {"event": "npc:6", "cell": [16, 11]},
   {"event": "npc:7", "cell": [17, 11]},
