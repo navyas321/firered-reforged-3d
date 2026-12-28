@@ -348,6 +348,8 @@ pub struct Emitter {
     pub bright: f32,
     /// Added to a particle's speed each frame.
     pub fall: [f32; 3],
+    /// Let's Go: the share of its way to its emitter's middle a particle covers each frame (0: none).
+    pub converge: f32,
     /// The share of its speed a particle keeps each frame (0: not said, all of it).
     pub drag: f32,
     /// Where particles are born (moves/FORM.md, `shape`; empty: a filled ball), and radians of the round ones (0: all the way).
@@ -2252,6 +2254,10 @@ impl Made {
         if orbit != [0.; 3] {
             own = tilted(own, orbit.map(|v| v * age));
         }
+        if e.converge > 0. {
+            let left = (1. - e.converge.min(1.)).powf(age.max(0.));
+            own = own.map(|v| v * left);
+        }
         std::array::from_fn(|a| scale[a] * (moved[a] + own[a] + e.fall[a] * fell))
     }
 
@@ -3355,6 +3361,19 @@ mod tests {
     }
 
     /// A move whose one particle file holds `emitter`, started on the user at frame 0.
+    /// `converge`: each frame a particle covers that share of its way to its emitter's middle (PSYCHIC's ball_fly flies in).
+    #[test]
+    fn a_converging_particle_is_drawn_to_its_emitters_middle() {
+        let m = lone(r#"{"count":1,"life":50,"size":[5,5,5],"shape":"ball","radius":[100,100,100],"converge":0.1}"#);
+        let centre = anchor(0, 2).pos;
+        let far = |frame: f32| {
+            let pos = m.sprites(frame, anchor)[0].pos;
+            (0..3).map(|a| (pos[a] - centre[a]).powi(2)).sum::<f32>().sqrt()
+        };
+        assert!(far(0.) > 0.1, "born out from the middle: {}", far(0.));
+        assert!((far(10.) / far(0.) - 0.9f32.powi(10)).abs() < 1e-3, "{} {}", far(10.), far(0.));
+    }
+
     #[test]
     fn a_shifting_cards_third_picture_lies_by_its_mask_and_the_first_two_as_they_did() {
         let m = lone(r#"{"count":1,"life":50,"size":[5,5,5],"slide":[[2,2,0,0],[1,1,0,0]],"shift":[0.1,0.1],"mask":{"times":[2,2]},"picture":{"file":"p","across":1,"down":1,"frames":1,"second":{"file":"q","across":1,"down":1,"frames":1},"third":{"file":"r","across":1,"down":1,"frames":1,"join":"add"}}}"#);

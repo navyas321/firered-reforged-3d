@@ -248,3 +248,6 @@ the file: the battle plays them itself.
 
 `signed` (true, on an emitter): its picture's colour may be below nothing, stored as half of it about 128 (colour = (v * 510 - 256) / 255).
 An added card of it takes from what is behind where it is below nothing, and the picture is held at nothing after it.
+
+`converge` (Let's Go, the field `FCOV`): the share of its way to its emitter's middle a particle covers each frame; its offset is
+multiplied by (1 - converge) to the power of its age.

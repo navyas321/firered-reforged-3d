@@ -1697,6 +1697,20 @@ def test_a_moves_own_sparkles_are_not_hidden_by_the_body_they_are_born_in():
     assert not of(mesh=True)
 
 
+def test_a_field_that_draws_particles_to_the_middle_is_read():
+    """PSYCHIC's ball_fly: born 1.8 m out (3.6 as the move scales it) and drawn in by its `FCOV` field (the share of the way to the
+    middle covered each frame at byte 16). Unread, they stayed out among the trees as solid discs; and drawn in, they keep their
+    depth test (no sparkle that stands in a ball about a body)."""
+    import struct
+    field = bytearray(200)
+    struct.pack_into('<f', field, 16, 0.0915)
+    e = {'shape': 'ball', 'blend': 'add', 'radius': [180.0] * 3}
+    lg_particles.converged(e, bytes(field))
+    assert e['converge'] == 0.0915
+    assert 'through' not in lg_particles.sparkles_unhidden(e)
+    assert 'converge' not in lg_particles.converged({}, bytes(200))
+
+
 def test_a_cards_place_names_its_pictures_copies():
     """A slot's repeat byte 3 draws the picture twice each way: the card's place says so, so that it is laid about the first
     copy's middle (the faint's white square)."""
