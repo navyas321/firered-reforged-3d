@@ -177,8 +177,8 @@ def test_only_a_whole_move_goes_on_the_widened_list():
            ('sound', {'waves': ['made/sounds/lg-1.wav']})]
     files = {'a': [{'shape': 'cone'}, {'travels': True, 'per_unit': 0.1}]}
     assert made.lacks(move(*hit, unread=['0x78', 'DprCameraGroundCheckFlg']), files, {}) == []        # (the stencil is read now: a step)
-    assert made.lacks(move(('turn_to', {}), ('camera_file', {}), ('motion', {'motion': 7}), ('model', {'file': 'm'}), unread=['0x37x']), {}, {}) == [
-        'a model not made', 'step camera_file', 'step motion', 'unread 0x37x']
+    assert made.lacks(move(('turn_to', {}), ('made_step', {}), ('motion', {'motion': 7}), ('model', {'file': 'm'}), unread=['0x37x']), {}, {}) == [
+        'a model not made', 'step made_step', 'step motion', 'unread 0x37x']
     assert made.lacks(move(('particle', {'file': 'b'}), ('particle', {'file': 'c'})), {'c': [{'shape': 'mesh'}, {'travels': True}]}, {}) == [
         'a particle system does not read', 'born on a mesh', 'fires as it travels, spacing unknown']
     # A model the game names a locator is a point for particles to go with: nothing of it is drawn, so none has to be made.
@@ -558,6 +558,38 @@ def test_a_late_clip_of_the_models_own_settings_passes_with_a_state_the_model_ho
     assert left({}, clip, state) == ['step model_clip', 'step model_state']
     assert left(held, clip, dict(state, at=41, to=41)) == ['step model_clip']
     assert left(held, dict(clip, file='made_foot.gfbanmcfg'), state) == ['step model_clip']
+
+
+def test_a_camera_file_move_is_whole_under_its_switch(monkeypatch):
+    """TELEPORT and SELF-DESTRUCT name a camera file; the three records beside it show nothing we draw (a reading)."""
+    steps = [{'do': 'camera_reset', 'at': 0, 'to': 0}, {'do': 'camera_file', 'at': 0, 'to': 0, 'file': 'made/made.gfbcam'},
+             {'do': 'camera_reset', 'at': 180, 'to': 180}]
+    move = {'steps': steps, 'unread': [{'code': c} for c in ('0x31', '0x33', '0x34')]}
+    on = tuple(k for k in made.lg_particles.ON if k != 'camera_file')
+    monkeypatch.setattr(made.lg_particles, 'ON', on + ('camera_file',))
+    assert made.lacks(move, {}, {}) == []
+    monkeypatch.setattr(made.lg_particles, 'ON', on)
+    assert made.lacks(move, {}, {}) == ['step camera_file', 'unread 0x31', 'unread 0x33', 'unread 0x34']
+
+
+def test_a_made_move_with_a_camera_file_carries_its_view(tmp_path, monkeypatch):
+    from moves import events
+    import import_letsgo_trade
+    monkeypatch.setattr(made.lg, 'read', lambda data, number: {'number': number, 'unread': [], 'steps': [
+        {'do': 'camera_file', 'at': 0, 'to': 0, 'file': 'made/made.gfbcam'}]})
+    monkeypatch.setattr(events, 'view', lambda stem, data, waza, camera: {'name': stem, 'position': [[0, 0, 0]], 'camera': camera})
+    monkeypatch.setattr(import_letsgo_trade, 'camera', 'the reader')
+    monkeypatch.setattr(made.points, 'bake', lambda move, waza: None)
+    for step in ('lay', 'square_ends', 'open_cards', 'apart'):
+        monkeypatch.setattr(made, step, lambda *a, **k: None)
+    waza = tmp_path / 'waza'
+    (waza / 'sequence').mkdir(parents=True)
+    (waza / 'sequence' / 'ew100.bseq').write_bytes(b'')
+    out = tmp_path / 'out'
+    stubbed = events.view
+    monkeypatch.setattr(events, 'view', lambda *a: {k: v for k, v in stubbed(*a).items() if k != 'camera'} | {'by': a[3]})
+    assert made.make(str(waza), str(out), {'particles': {}, 'models': {}, 'moves': {'100': {}}}, moves=(100,)) == [100]
+    assert json.loads((out / 'made' / '100.json').read_text())['view'] == {'name': 'ew100', 'position': [[0, 0, 0]], 'by': 'the reader'}
 
 
 def test_a_picture_that_lies_in_another_particle_file_is_given_to_its_emitter():

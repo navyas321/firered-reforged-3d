@@ -1362,6 +1362,9 @@ NOTHING_READ = {'0x79': 'sound_companion',
                 'CameraCheckGroundFlg': 'camera_ground',
                 # (a blur we do not draw: how much of the camera's background blur there is, scaled during a move)
                 'DprSetDOFSensorScale': 'blur_not_drawn',
+                # (beside a camera file, TELEPORT and SELF-DESTRUCT, as beside the returns': no file names them; read as
+                # showing nothing, the event maker's reading)
+                '0x31': 'camera_file', '0x33': 'camera_file', '0x34': 'camera_file',
                 # It names a motion table and a pack that neither game holds.
                 'PokemonSetAnimationConfig': 'animation_config'}
 
@@ -1583,6 +1586,9 @@ def lacks(move, files, models, states=None, black=False, unshaded=False, glintin
     # The order a body's turns are applied in says nothing where all of them are about one axis.
     if 'one_axis_order' in lg_particles.ON and len({i for s in move['steps'] if s['do'] == 'turn' for i, v in enumerate(s.get('rot', ())) if v}) <= 1:
         out.discard('unread PokemonRotateOrder')
+    # A camera file's view is baked into the made file and played by the battle (`view`), under its switch.
+    if 'camera_file' not in lg_particles.ON and any(s['do'] == 'camera_file' for s in move['steps']):
+        out.add('step camera_file')
     if 'particle_spot' not in lg_particles.ON and any(s['do'] == 'particle_spot' for s in move['steps']):
         out.add('step particle_spot')
     if 'model_spot' not in lg_particles.ON and any(s['do'] == 'model_spot' for s in move['steps']):
@@ -1616,7 +1622,7 @@ def lacks(move, files, models, states=None, black=False, unshaded=False, glintin
         elif do in ('model_clip', 'model_state', 'model_config') and (own_clip(step, move['steps'], states) or has_state(step, move['steps'], states)
                                                                     or names_its_one_motion(step, move['steps'], states)):
             pass
-        elif do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)) and not (
+        elif do != 'camera_file' and do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)) and not (
                 do == 'motion' and step.get('who') == 0 and step.get('motion') == 8) and not (     # the user's run (a reading)
                 do == 'turn_special' and step.get('spot') in (1, 2)) and not (
                 do == 'motion' and 30 <= step.get('motion', 0) <= 42 and (step.get('who') == 1 or not attacks)):
@@ -2086,6 +2092,9 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                 if event in events.RETURNS:
                     import import_letsgo_trade
                     made['view'] = events.view(event, script, waza, import_letsgo_trade.camera)
+            elif any(s['do'] == 'camera_file' for s in move['steps']):
+                import import_letsgo_trade
+                made['view'] = events.view(sequence[:5], script, waza, import_letsgo_trade.camera)
             if sounds:
                 wwise.give_waves(move, *sounds, out_dir, 'lg')
         except Exception as e:                          # the move keeps our look; Setup goes on
