@@ -2142,24 +2142,16 @@ def far_cameras(move):
         if of not in kept or d > far[of, kept[of]]:
             kept[of] = variant
     move['steps'] = [s for s in move['steps'] if not any(s is c for c in cameras) or kept[pair(s)] == s['variant']]
-    # The places and the rest of that number go with its camera: SOLAR BEAM's climbing shot is number 111's alone, and the lower
-    # number's ball (which the player takes of records that differ) stood over the picture's edge.
-    kept_cameras = [s for s in move['steps'] if any(s is c for c in cameras)]
-    said = {}
-    for s in sorted(kept_cameras, key=lambda s: s['at']):
-        said[s['variant'] // 2] = s['variant']
-    same = lambda s: (s['do'], s['at'], s.get('handle'))
-    theirs = {(same(s), s['variant']) for s in move['steps'] if s.get('variant') is not None}
-    plain = lambda s: {k: v for k, v in s.items() if k != 'variant'}
-
-    def other_side(s):
-        v = s.get('variant')
-        if v is None or any(s is c for c in cameras) or said.get(v // 2, v) == v:
-            return False
-        side = said[v // 2]
-        return (same(s), side) in theirs and plain(s) not in [plain(o) for o in move['steps'] if o.get('variant') == side]
-
-    move['steps'] = [s for s in move['steps'] if not other_side(s)]
+    # The user's pair (110, 111): the places set at the frame of a camera chosen between the two are that camera's. SOLAR BEAM's ball
+    # is set as the sky shot begins, and the lower number's (which the player takes of records that differ) stood over the picture's
+    # edge. The foe's pair (112, 113) keeps the lower places: MEGAHORN's were seen right so.
+    chosen = {s['at']: s['variant'] for s in move['steps'] if any(s is c for c in cameras) and s['variant'] in (110, 111)
+              and len({c['variant'] for c in cameras if c['at'] == s['at'] and c['variant'] in (110, 111)}) == 2}
+    same = lambda s: (s['do'], s.get('handle'), s['at'])
+    theirs = {same(s) for s in move['steps'] if s.get('variant') in (110, 111) and s.get('variant') == chosen.get(s['at'])}
+    move['steps'] = [s for s in move['steps']
+                     if not (s.get('variant') in (110, 111) and chosen.get(s['at'], s['variant']) != s['variant'] and same(s) in theirs
+                             and not s['do'].startswith('camera'))]
 
 
 # A model the game sizes by the Pokemon it comes at, which no word of its file says (D-2060, a reading of frames): JUMP KICK's foot

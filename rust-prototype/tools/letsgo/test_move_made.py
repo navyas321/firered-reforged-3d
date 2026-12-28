@@ -2,6 +2,7 @@
 import pytest
 import copy
 import json
+import math
 import os
 import struct
 
@@ -2221,24 +2222,33 @@ def test_every_move_is_watched_from_the_far_camera_of_each_pair():
         assert [x for x in move['steps'] if x['do'] == 'particle'] == steps[-2:]
 
 
-def test_a_places_side_is_the_side_of_the_camera_that_films_it():
-    """SOLAR BEAM's sky: only number 111 has the camera that climbs, so the ball and its locator are 111's too (node 6). The lower
-    number's place (node 5, 100 higher) stood the ball over the picture's edge. Records that read the same stay as they are."""
-    def place(at, variant, node, y):
-        return {'at': at, 'to': at, 'do': 'model_place', 'handle': 20, 'node': node, 'pos': [0, y, 0], 'variant': variant}
-    steps = [camera(0, 0, 110, [200, 20, 450], [0, 80, 0]),
-             camera(92, 145, 111, [300, -100, 450], [-30, 120, 50]),
-             place(30, 110, 15, 150), place(30, 111, 6, 150), place(92, 110, 5, 400), place(92, 111, 6, 300),
-             {'at': 93, 'to': 93, 'do': 'particle_move', 'handle': 0, 'pos': [0, 400, 0], 'variant': 110},
-             {'at': 93, 'to': 93, 'do': 'particle_move', 'handle': 0, 'pos': [0, 400, 0], 'variant': 111}]
-    move = {'steps': list(steps)}
+def _place(at, variant, node, pos, do='model_place', handle=20, to=None):
+    return {'at': at, 'to': at if to is None else to, 'do': do, 'handle': handle, 'node': node, 'pos': pos, 'variant': variant}
+
+
+def test_solar_beams_ball_stands_inside_its_sky_shots_picture():
+    """SOLAR BEAM's climb (frame 92) has a camera and a ball's place for number 110 and for number 111. The maker keeps 111's camera
+    (the far one, D-2063) and the player took 110's place, 100 units higher on another node: the ball stood over the picture's
+    edge. Both places are told from the same height here, which is the kindest case; the lens is 34.5 degrees upright."""
+    steps = [camera(92, 145, 110, [200, 20, 450], [0, 280, 50]), camera(92, 145, 111, [300, -100, 450], [-30, 120, 50]),
+             _place(92, 110, 5, [0, 400, -50], to=130), _place(92, 111, 6, [0, 300, -50], to=130)]
+    move = {'steps': steps}
     made.far_cameras(move)
-    assert [(x['at'], x['node'], x['variant']) for x in move['steps'] if x['do'] == 'model_place'] == [(30, 6, 111), (92, 6, 111)]
-    assert [x for x in move['steps'] if x['do'] == 'particle_move'] == steps[-2:]
-    # A move whose cameras are of the lower number keeps the lower number's places for the player to take.
-    move = {'steps': [steps[0]] + steps[2:6]}
+    shot = next(x for x in move['steps'] if x['do'] == 'camera_to')
+    ball = min((x for x in move['steps'] if x['do'] == 'model_place'), key=lambda x: x['variant'])    # as the player takes it
+    axis, to_ball = [[a - b for a, b in zip(point, shot['pos'])] for point in (shot['look'], ball['pos'])]
+    off = math.degrees(math.acos(sum(a * b for a, b in zip(axis, to_ball)) / math.hypot(*axis) / math.hypot(*to_ball)))
+    assert off < 34.5 / 2, (ball, off)
+
+
+def test_the_foes_pairs_places_are_not_moved_by_its_camera():
+    """MEGAHORN at frame 86: the foe's pair (112, 113), whose far camera is kept and whose places stay the lower number's, as
+    seen right on METAPOD (BUG-5e1a7be8). The other number's stand 2.4 m over the ground point, over a small foe's head."""
+    low = _place(86, 112, 5, [0, 0, 500], 'particle_place', 6)
+    high = _place(86, 113, 0, [0, 240, 800], 'particle_place', 6)
+    move = {'steps': [camera(86, 86, 112, [280, 80, 320], [0, 20, -50]), camera(86, 86, 113, [280, 300, 660], [-100, 240, 120]), low, high]}
     made.far_cameras(move)
-    assert [(x['node'], x['variant']) for x in move['steps'] if x['do'] == 'model_place'] == [(15, 110), (5, 110)]
+    assert [x for x in move['steps'] if x['do'] == 'particle_place'] == [low, high]
 
 
 def test_a_turned_standing_card_is_whole():
