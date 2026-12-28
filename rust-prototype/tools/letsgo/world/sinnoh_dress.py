@@ -307,7 +307,19 @@ def floored_by(world, name):
         return set()
     with open(listed, encoding='utf-8') as f:
         rows = json.load(f)['pieces']
-    return {(math.floor(p['at'][0]), math.floor(p['at'][2])) for p in rows if p.get('dress') == make_zone.FLOOR}
+    out = set()
+    for p in (p for p in rows if p.get('dress') == make_zone.FLOOR):
+        if p['at'] != [0, 0, 0]:
+            out.add((math.floor(p['at'][0]), math.floor(p['at'][2])))
+            continue
+        import unseen      # one model for the whole place: every cell whose middle it covers
+        drawn = [(m, unseen.stood(t, p)) for m, t in unseen.parts(os.path.join(world, p['model'])) if len(t)]
+        if not drawn:
+            continue
+        points = [c for _, t in drawn for c in t.reshape(-1, 3)]
+        xs, zs = [c[0] for c in points], [c[2] for c in points]
+        out |= set(unseen.tops(drawn, [(x, z) for x in range(math.floor(min(xs)), math.ceil(max(xs))) for z in range(math.floor(min(zs)), math.ceil(max(zs)))]))
+    return out
 
 
 def stood_by(world, name, zone):
