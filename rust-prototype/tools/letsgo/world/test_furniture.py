@@ -110,3 +110,11 @@ def test_a_face_is_asked_its_height_only_over_its_own_ground(monkeypatch):
     got = furniture.of([("lab/balltable7", table), ("lab/0123456789abcdef0123", stands)], (0, 0), 20, 14)
     assert not asked_off
     assert [r["points"] for r in got if "points" in r] == [[[15.19, 0.52, 11.51], [15.84, 0.52, 11.51], [16.52, 0.52, 11.51]]]
+
+
+def test_a_light_card_of_the_room_takes_no_wall():
+    """Let's Go lays its glow as sheets named flame_*, across a whole room (Hideout B2F): no thing stands there, a picture may hang."""
+    wall = [[(0, 0, 100), (400, 0, 100), (400, 300, 100)], [(0, 0, 100), (400, 300, 100), (0, 300, 100)]]
+    glow = [[(0, 0, 130), (400, 0, 130), (400, 300, 130)]]
+    faces = furniture.walls([("made/wall_01", wall), ("made/flame_02", glow)], (0, 0))
+    assert faces and not faces[0]['taken'], faces

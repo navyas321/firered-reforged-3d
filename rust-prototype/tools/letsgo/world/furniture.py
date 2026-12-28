@@ -178,7 +178,7 @@ def walls(parts, origin):
                 runs.append([row[1], row[2], row[4]])
         faces += [{'z': round(widest, 3), 'from': round(x0, 3), 'to': round(x1, 3), 'top': round(top, 3), 'taken': []} for x0, x1, top in runs]
     shell = lambda name: 'wall' in last(name) or last(name).startswith(('wood_base', 'combg', 'comlight'))      # the room itself
-    things = [b for b in bodies(parts, origin) if not shell(b['name']) and b['top'] > 0.05]
+    things = [b for b in bodies(parts, origin) if not shell(b['name']) and b['top'] > 0.05 and not last(b['name']).startswith('flame')]      # nor its light cards
     boxes = [(b['box'][0], b['box'][2], b['box'][1], b['box'][3], b['bottom'], b['top'], last(b['name'])) for b in things]
     for name, triangles in placed:      # a wall part's own band or sill that stands out of the face
         if shell(name):
