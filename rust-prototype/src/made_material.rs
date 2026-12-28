@@ -45,16 +45,13 @@ fn sphere_at(n: vec3<f32>, e: vec3<f32>) -> vec2<f32> {
 
 // How much of a fall's card is left in its water's box (made_material.rs `water_share`).
 fn water_share(at: vec3<f32>) -> f32 {
-    var west = p.water_x.z;
-    var east = p.water_x.w;
-    if (at.z < p.water_z.y) {
-        west = p.water_x.x;
-        east = p.water_x.y;
-    }
+    let open = smoothstep(0.0, max(min(p.water_y.y / 2.0, (p.water_z.z - p.water_z.y) / 2.0), 0.0001), at.z - p.water_z.y);
+    let west = mix(p.water_x.x, p.water_x.z, open);
+    let east = mix(p.water_x.y, p.water_x.w, open);
     let across = smoothstep(0.0, max((east - west) / 4.0, 0.0001), min(at.x - west, east - at.x));
     let ends = smoothstep(0.0, max((p.water_z.z - p.water_z.y) / 4.0, 0.0001), p.water_z.z - at.z) * smoothstep(0.0, max(p.water_z.y - p.water_z.x, 0.0001), at.z - p.water_z.x);
     let up = 1.0 - smoothstep(0.0, max(p.water_y.y / 2.0, 0.0001), at.y - (p.water_y.x + p.water_y.y / 2.0));
-    return across * ends * up * smoothstep(0.0, 0.25, at.y - (p.water_y.x - 0.25));
+    return across * ends * up * smoothstep(0.0, 0.2, at.y - p.water_y.x);
 }
 
 // The card's corner turned by minus `angle` about its middle, before a picture is laid on it.
@@ -472,7 +469,7 @@ mod turn_tests {
 }
 
 /// How much of a fall's card is left at `at` in its water's box (`made_move::Water`): thinning to nothing toward the box's sides (the fall's
-/// north of its foot line, the pool's south of it), its two ends, half its height over the water and just under it; 1 with no box. The shader
+/// north of its foot line, opening to the pool's south of it), its two ends, half its height over the water and down to the water; 1 with no box. The shader
 /// says the same (BUG-5e1a7bcc: the foam stood solid on rock and floor; the figures of the box are ours, from Diamond's Victory Road).
 #[cfg(test)]
 pub(super) fn water_share(at: Vec3, water: Option<firered_native_prototype::made_move::Water>) -> f32 {
@@ -481,11 +478,13 @@ pub(super) fn water_share(at: Vec3, water: Option<firered_native_prototype::made
         let t = (v / over.max(1e-4)).clamp(0., 1.);
         t * t * (3. - 2. * t)
     };
-    let (west, east) = if at.z < z[1] { (x[0], x[1]) } else { (x[2], x[3]) };
+    // South of the foot line the sides open from the fall's to the pool's: at once it was a ruler-straight edge beside the foot.
+    let open = step(at.z - z[1], (y[1] / 2.).min((z[2] - z[1]) / 2.));
+    let (west, east) = (x[0] + (x[2] - x[0]) * open, x[1] + (x[3] - x[1]) * open);
     let across = step((at.x - west).min(east - at.x), (east - west) / 4.);
     let ends = step(z[2] - at.z, (z[2] - z[1]) / 4.) * step(at.z - z[0], z[1] - z[0]);
     let up = 1. - step(at.y - (y[0] + y[1] / 2.), y[1] / 2.);
-    across * ends * up * step(at.y - (y[0] - 0.25), 0.25)
+    across * ends * up * step(at.y - y[0], 0.2)
 }
 
 /// How much of a soft particle is left with the solid scene `behind` cells behind it along the eye's line, `distance` its own.
