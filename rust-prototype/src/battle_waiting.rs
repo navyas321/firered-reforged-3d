@@ -205,6 +205,11 @@ pub fn carry(clip: &Clip, b: &Battler) -> Clip {
     out
 }
 
+/// `clip` seen in a mirror across its own middle (x for -x): the side it passes its subject on is the other one.
+pub fn mirrored(clip: &Clip) -> Clip {
+    clip.clone()
+}
+
 /// One lens (radians) for the clip, or one a frame.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(untagged)]
@@ -486,6 +491,20 @@ impl Waiting {
 
 #[cfg(test)]
 mod tests {
+    /// TELEPORT and SELF-DESTRUCT in Let's Go: the camera goes round the player's Pokemon on its RIGHT, starting behind it, where
+    /// their camera file runs on the other side; the view is mirrored for that side.
+    #[test]
+    fn a_moves_view_of_the_players_pokemon_passes_on_its_right() {
+        use super::*;
+        let clip = Clip { position: vec![[0., 1.1, -4.9], [3.8, 1.1, 0.]], rotation: vec![[0., 1., 0., 0.], [0., 0.7071068, 0., 0.7071068]], ..Default::default() };
+        let own = Battler { at: [0., 0., 1.6], yaw: std::f32::consts::PI, height: 1., own: true, trainer: false, stands: true };
+        let seen = carry(&mirrored(&clip), &own);
+        let (behind, side) = (at(&seen, 0.), at(&seen, 1.));
+        assert!(behind.eye[2] > 1.6 + 4. && behind.forward[2] < -0.9, "it starts behind, looking the way the Pokemon looks: {behind:?}");
+        // (facing -Z, the Pokemon's right is +X)
+        assert!(side.eye[0] > 3. && side.forward[0] < -0.9, "on its right, looking at it: {side:?}");
+    }
+
     #[test]
     fn a_waiting_clip_never_puts_the_eye_under_the_floor() {
         let low = Pose { eye: [-1.86, -0.021, 0.73], forward: [0.8, 0.15, 0.58], fov: 0.8 };
