@@ -5025,7 +5025,7 @@ def test_every_thing_made_by_rule_has_a_colour():
     said = inspect.getsource(made_gates.parts)
     kinds = {kind for line in re.findall(r'kind (?:==|in) \(?([^)\n:]+)', said) for kind in re.findall(r"'(\w+)'", line)}
     assert {'ice_spike', 'pillar', 'rug', 'statue', 'dress_wall', 'kerb'} <= kinds
-    bare = {kind: sorted({name for name, _ in made_gates.parts(kind, 1)} - set(made_gates.OWN) - {'hole_soft'}) for kind in kinds | set(made_gates.KINDS)}
+    bare = {kind: sorted({name for name, _ in made_gates.parts(kind, 1)} - set(made_gates.OWN) - {'hole_soft', 'way_shade'}) for kind in kinds | set(made_gates.KINDS)}
     assert not {kind: names for kind, names in bare.items() if names}
 
 
@@ -6036,3 +6036,21 @@ def test_a_hung_thing_stands_where_the_layer_says_on_the_wall_and_nowhere_else()
 def test_a_telephone_with_no_wall_near_stands_on_the_top_of_its_cell():
     tris = [[[3.0, 0.65, 1.0], [5.0, 0.65, 1.0], [5.0, 0.65, 2.0]], [[3.0, 0.65, 1.0], [5.0, 0.65, 2.0], [3.0, 0.65, 2.0]]]
     assert make_zone.top_at(tris, 3, 1, 0.0) == 0.65 and make_zone.top_at(tris, 6, 1, 0.0) == 0.0
+
+
+def test_a_way_in_between_firs_goes_dark_towards_the_edge_of_the_map(tmp_path):
+    """Bond Bridge's way into Berry Forest (BUG-5e1a7bc4): FireRed shades the ground between the two firs; ours was bare lawn."""
+    walls = ['tttttt', 'tt??tt', 'ttbbtt', 'tt  tt', 't    t']
+    zone = dict(zone='z', kind='route', walls=walls, heights=[[100] * 6] * 5,
+                doors=[dict(cells=[[2, 3], [3, 3]], dir='north', to='w'), dict(cells=[[1, 4]], dir='south', to='v')])
+
+    class Shades:
+        def by_rule(self, kind, length=1):
+            return 'pieces/%s%d.glb' % (kind, length), {'pictures/dark.ktx2'}, 0, True
+    rows, files = make_zone.way_shades(zone, Shades())
+    assert [(r['model'], r['at'], r['turn'], r['scale']) for r in rows] == [('pieces/way_shade2.glb', [3.0, 1.02, 2.5], 0, [1, 1, 1])], rows
+    assert files == {'pieces/way_shade2.glb', 'pictures/dark.ktx2'}
+    model, settings, folder = make_zone.made_gates.own('way_shade', 2)
+    assert make_zone.shade_picture(os.path.join(folder, 'way_shade.png'))
+    data, missing = make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path), folder), 'piece', {'piece': (0, 0, 1, 1)})
+    assert not missing and b'"BLEND"' in data.replace(b' ', b'')
