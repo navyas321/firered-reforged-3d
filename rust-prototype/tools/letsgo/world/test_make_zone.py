@@ -6406,3 +6406,10 @@ def test_no_tree_stands_between_the_camera_and_who_walks_a_way_between_trees():
     walls = gap_map()['walls'][:8] + ['          '] * 3
     low = make_zone.way_open(gap_map(cells=cells, walls=walls))
     assert not [r for r in _firs(low) if 4 <= r['at'][0] <= 6 and 7 <= r['at'][2] < 8], _firs(low)
+
+
+def test_the_cell_over_the_records_console_is_counter():
+    """The lobby's counter runs on under the console's screen (FireRed's tile 0x2E8): it was made a low wall, a bare grey square in the
+    counter's red top (BUG-5e1a7b85)."""
+    tiles = [[0, 0, 0], [0, 0x2E8, 0], [0, 0x2F0, 0]]
+    assert {(1, 1), (1, 2), (0, 2)} == make_zone.made_tiled.of_tiles(tiles, 'trainer_tower')['counters']
