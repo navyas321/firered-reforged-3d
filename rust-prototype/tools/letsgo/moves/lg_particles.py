@@ -539,6 +539,21 @@ def own_turn(e, block):
     return e
 
 
+def lies_level(e, block):
+    """A dish that takes light away and stands in its emitter's frame lies on the ground: its own axis, z, turned upright. A reading
+    of Let's Go's film of JUMP KICK, and not of the file's turn (-30 degrees about x): the disc under the foot darkens the ground
+    alone, never the sky or the trees behind it."""
+    if e.get('blend') != 'subtract' or block[0x8aa] != 3 or not e.get('mesh'):
+        return e
+    pos = e['mesh']['pos']
+    wide = max(math.hypot(x, y) for x, y, _ in pos)
+    deep = max(z for _, _, z in pos) - min(z for _, _, z in pos)
+    if deep < 0.7 * wide and min(math.hypot(x, y) for x, y, _ in pos) < 0.3 * wide:
+        e['turn3'] = [[-1.5708, 0.0], [0.0, 0.0], list((e.get('turn3') or [[0.0, 0.0]] * 3)[2])]
+        e.pop('tilt', None)
+    return e
+
+
 def faces_eye(e, block):
     """A mesh whose stand byte is 1 is turned to the eye: Brilliant Diamond's twins of 19 such meshes in the same effect files all
     say render alignment 3, Unity's Facing. A card faces the eye already."""
@@ -706,6 +721,6 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                 turned(stand(made, block), block)
             if not world and 'sparkles' in ON:
                 sparkles_unhidden(made)
-            out.append(faces_eye(cards_stand(own_turn(half_turned(made), block)), block))
+            out.append(faces_eye(cards_stand(lies_level(own_turn(half_turned(made), block), block)), block))
     born_together(out, own)
     return out
