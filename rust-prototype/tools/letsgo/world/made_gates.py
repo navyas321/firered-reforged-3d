@@ -24,6 +24,14 @@ def parts(kind, length):
     if kind == 'dress_studs':      # FireRed's two rows of studs on a Tanoby block's south face, over dress_wall's z 0.5
         return [(kind_, (x - w, x + w, y - h, y + h, 0.5, out)) for y in (0.2, 0.52) for x in (-0.25, 0.25)
                 for kind_, r, out in (('stud_ring', 0.125, 0.53), ('stud_blue', 0.072, 0.55)) for w, h in ((r, r * 0.45), (r * 0.78, r * 0.78), (r * 0.45, r))]
+    if kind in ('cage', 'cage_wire'):      # FireRed's cage over a block of two cells by two (BUG-5e1a7c2e): posts and rails, wire on its sides
+        e, t, high = 0.9, 0.035, 1.15
+        if kind == 'cage_wire':
+            return [('metal', (-e, e, 0.06, high - 0.06, s - 0.01, s + 0.01)) for s in (-e, e)] + [('metal', (s - 0.01, s + 0.01, 0.06, high - 0.06, -e, e)) for s in (-e, e)]
+        posts = [(x, z) for x in (-e, 0.0, e) for z in (-e, 0.0, e) if x or z]
+        return ([('metal', (x - t, x + t, 0.0, high, z - t, z + t)) for x, z in posts]
+                + [('metal', (-e, e, y, y + 0.06, s - t, s + t)) for y in (0.0, high - 0.06) for s in (-e, e)]
+                + [('metal', (s - t, s + t, y, y + 0.06, -e, e)) for y in (0.0, high - 0.06) for s in (-e, e)])
     if kind == 'flap':      # a counter's flap: one block as high as the counter and as deep as its cell, a red line painted on its top
         return [('gate_counter', (a, b, 0.0, 0.74, -0.5, 0.5)), ('drape', (a, b, 0.74, 0.746, -0.06, 0.06))]
     if kind in ('braille_slab', 'wall_braille'):      # FireRed's braille plate `length` cells wide: grey, a dark edge, its yellow dots
