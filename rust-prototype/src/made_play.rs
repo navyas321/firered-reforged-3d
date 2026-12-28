@@ -113,8 +113,8 @@ fn still_at(held: &HeldHead, who: usize, node: u32, spot: Vec3, side: usize, hei
 
 /// Where a Pokemon's points are counted from when the model names none.
 fn hovering(spot: Vec3, float: f32, node: u32) -> Vec3 {
-    // (point 0 is the ground under it)
-    if node == 0 { spot } else { spot + Vec3::Y * float }
+    // (the ground under it does not float with it)
+    if on_ground(node) { spot } else { spot + Vec3::Y * float }
 }
 
 /// How far a push (in shares of the target's own size) has thrown the target's body, away from the user.
@@ -693,11 +693,17 @@ fn cell_of(picture: &made_move::Picture, cell: u32) -> (Vec2, Vec2) {
     (size, Vec2::new((cell % across) as f32, (cell / across % down) as f32) * size)
 }
 
-/// The game's numbers for a Pokemon's points are not named: 0 is taken for the ground under it, 2 for its mouth, any other for
-/// its middle.
+/// The points on the ground under a Pokemon: 0, and Let's Go's 16 (no name of either game's; its moves lay earth and landing
+/// dust there and stand a mover on it: DIG's heap, BUG-5e1a7c27).
+fn on_ground(node: u32) -> bool {
+    node == 0 || node == 16
+}
+
+/// The game's numbers for a Pokemon's points are not named: 0 and 16 are taken for the ground under it, 2 for its mouth, any
+/// other for its middle.
 fn node_height(node: u32) -> f32 {
     match node {
-        0 => 0.,
+        _ if on_ground(node) => 0.,
         2 => 0.65,
         _ => 0.5,
     }
