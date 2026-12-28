@@ -100,11 +100,15 @@ NO_PLACE = ('saffron_connection',)
 
 def under(place, zone, sets):
     """`zone` saying whether its place is under the open sky (open_sky.py), and lit so: the open air's lights at the whole of daylight where it
-    is, else those of its kind. A harbour or a deck stands on the sea under its sky and keeps the light it has."""
+    is, else those of its kind. A harbour or a deck stands on the sea under its sky and keeps the light it has. A cave the maker dresses as a
+    room (dress.json: the Tanoby chambers, built of dressed stone, which FireRed draws lit whole) is lit as a room and stays a cave."""
     import open_sky
     from world.read import light_keys
     sky = open_sky.of(place)
-    return dict(zone, sky=sky, **light_keys('route' if sky and not open_sky.on_the_sea(place) else zone['kind'], sets))
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'world', 'dress.json'), encoding='utf-8') as f:
+        built = str(json.load(f)['places'].get(zone.get('zone'), '')).startswith('room')
+    kind = 'route' if sky and not open_sky.on_the_sea(place) else 'room' if built and zone['kind'] == 'cave' else zone['kind']
+    return dict(zone, sky=sky, **light_keys(kind, sets))
 
 
 def ring_of(zone, place, attributes):
