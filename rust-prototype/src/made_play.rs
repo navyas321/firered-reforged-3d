@@ -339,6 +339,23 @@ mod moves_stage_tests {
     use bevy::ecs::system::RunSystemOnce;
     use bevy::ecs::world::World;
 
+    #[test]
+    fn a_moves_model_is_not_drawn_ahead_of_its_own_movement() {
+        let mut world = World::new();
+        world.init_resource::<Assets<Glow>>();
+        world.init_resource::<Assets<AnimationClip>>();
+        let handle = world.resource_mut::<Assets<AnimationClip>>().reserve_handle();
+        let (graph, node) = AnimationGraph::from_clip(handle.clone());
+        let mut graphs = Assets::<AnimationGraph>::default();
+        let clip = Some((graphs.add(graph), node, handle.clone()));
+        let root = world.spawn(MadeModel { handle: 0, file: String::new(), motion: 0, clip, secs: 0., looks: HashMap::new() }).id();
+        world.run_system_once(pose).expect("it runs");
+        assert_eq!(world.get::<Visibility>(root), Some(&Visibility::Hidden), "its movement is not read yet");
+        world.resource_mut::<Assets<AnimationClip>>().insert(&handle, AnimationClip::default()).expect("the clip");
+        world.run_system_once(pose).expect("it runs");
+        assert_eq!(world.get::<Visibility>(root), Some(&Visibility::Inherited));
+    }
+
     /// BUG-5e1a7c13: at its first use EARTHQUAKE's floor was in the world and drawn by nothing, its own material not yet prepared (its
     /// pictures still being read), and the arena had already left: blue sky for the whole move. A made-up model of one part.
     #[test]
@@ -499,6 +516,8 @@ pub(super) fn pose(
             }
         }
         let Some((graph, node, clip)) = &model.clip else { continue };
+        // Never drawn without its movement: unposed, VINE WHIP's vine was a stiff stick (BUG-5e1a7b7e).
+        c.entity(root).try_insert(if clips.contains(clip) { Visibility::Inherited } else { Visibility::Hidden });
         let secs = within(model.secs, clips.get(clip).map(|c| c.duration()));
         for part in children.iter_descendants(root) {
             let Ok((mut player, worn)) = players.get_mut(part) else { continue };
