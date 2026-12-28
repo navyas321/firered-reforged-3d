@@ -10,6 +10,7 @@ fn a_cave_s_light_is_split_as_a_room_s_is() {
         let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), move |map, world| {
             map.map_type = kind.into();
             map.indoor = indoor;
+            map.laid_sky = Some(kind == "MAP_TYPE_TOWN");      // (the fixture kept its own sky)
             assert_eq!(map.closed_over(), kind != "MAP_TYPE_TOWN", "the fixture's own roof: {kind}");
             std::fs::create_dir_all(world.join("zones")).unwrap();
             std::fs::write(world.join("zones").join("pallet.json"), "{}").unwrap();
