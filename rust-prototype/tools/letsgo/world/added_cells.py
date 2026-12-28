@@ -53,6 +53,7 @@ SIDES = ((0, -1), (1, 0), (0, 1), (-1, 0))
 LEDGE_WEST_FACE, LEDGE_WEST_CORNER = 112, 120      # primary/general: a ledge's west face, and where it turns into the south one
 LEDGE_EAST_CORNER = 122      # primary/general: where a ledge's south face turns up into its east one
 BANK_FACES = (180, 181)      # primary/general: the middle of an earth bank's south face
+SLANTS = {0x27A: 1, 0x27C: -1}      # primary/general: a cell half sea, half cliff, the edge at 45 degrees: its land lies east (1) or west
 
 
 def _ground(place, zone, x, z):
@@ -493,6 +494,10 @@ def table(place, zone):
         out['wall_slabs'] = hung_plates
     if rocks:
         out['searocks'] = [list(c) for c in sorted(rocks, key=lambda c: (c[1], c[0]))]
+    if (place.get('tilesets') or [''])[0] == 'primary/general':
+        if slants := [[x, z, SLANTS[place['cells'][z * width + x] & METATILE]] for x, z in every
+                      if rows[z][x] == '#' and place['cells'][z * width + x] & METATILE in SLANTS]:
+            out['slants'] = slants
     if zone.get('kind') == 'cave' and not zone.get('walls'):
         plated = {(x + i, z) for x, z, wide in lying_plates for i in range(wide)}
         out['walls'] = [''.join('r' if c == '#' and (x, z) not in plated else ' ' for x, c in enumerate(row)) for z, row in enumerate(rows)]

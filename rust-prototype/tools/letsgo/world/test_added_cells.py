@@ -347,3 +347,29 @@ def test_every_braille_cell_of_the_ruby_path_s_reading_room_carries_a_plate():
     assert got['slabs'] == [[1, 1, 3], [5, 1, 3], [9, 1, 1], [1, 3, 3], [5, 3, 3], [9, 3, 1]]
     assert sum(w for _, _, w in got['slabs']) == len(signs) and 'wall_slabs' not in got
     assert all(got['walls'][z][x] == ' ' for x, z in tiles), 'no rock of a wall on a plate\'s cell'
+
+
+def test_a_slanting_coasts_tile_is_said_as_a_slant():
+    """FireRed's 0x27A (land to the south-east) and 0x27C (to the south-west): half sea, half cliff, each was a whole square of rock."""
+    fm = place(['WWXX', 'WXXX'], {}, {(2, 0): 0x27A, (1, 1): 0x27A})
+    got = added_cells.applied(fm, dict(zone(['~~#.', '~#..']), walls=['  r ', ' r  ']))
+    assert got['slants'] == [[2, 0, 1], [1, 1, 1]]
+    assert added_cells.applied(place(['XXWW'], {}, {(1, 0): 0x27C}), dict(zone(['.#~~']), walls=[' r  ']))['slants'] == [[1, 0, -1]]
+    other = place(['WWXX'], {}, {(2, 0): 0x27A}, tilesets=('primary/building',))
+    assert 'slants' not in added_cells.applied(other, dict(zone(['~~#.']), walls=['  r ']))
+    view = __import__('made_water').under_rocks(got)      # the water runs under its open half; the walking keeps FireRed's shut cell
+    assert view['cells'] == ['~~~.', '~~..'] and got['cells'] == ['~~#.', '~#..']
+    assert view['heights'][0][2] == got['heights'][0][1] and view['heights'][1][1] == got['heights'][1][0]
+
+
+def test_birth_islands_slanting_coast_is_all_slants():
+    import json
+    import os
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'data', 'world.json')
+    if not os.path.isfile(path):
+        pytest.skip('no game data')
+    fm = next(m for m in json.load(open(path, encoding='utf-8'))['maps'] if m['id'] == 'birth_island_exterior')
+    rows = [''.join({'W': '~', 'X': '#'}.get(c, '.') for c in row) for row in fm['tiles']]
+    got = added_cells.table(fm, zone(rows))
+    assert [sum(1 for s in got['slants'] if s[2] == side) for side in (1, -1)] == [12, 12]
+    assert [13, 4, 1] in got['slants'] and [15, 3, 1] not in got['slants']
