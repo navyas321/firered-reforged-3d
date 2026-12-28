@@ -917,6 +917,9 @@ fn falls(lets_go: bool, tint: [f32; 4]) -> bool {
     lets_go && tint[3] < 0.5 && most > 0. && most <= 0.1 + f32::EPSILON
 }
 
+/// The most of the light a near-black screen colour of Let's Go takes from its arena.
+const BLACK_MOST: f32 = 0.7;
+
 /// Whether a move's model is ground the Pokemon are seen on, by its file's name (EARTHQUAKE's and FISSURE's floors, SEISMIC
 /// TOSS's earth): the files have no word for it, so the name is our reading.
 fn own_ground(file: &str) -> bool {
@@ -1960,6 +1963,12 @@ impl Made {
         let behind = if back_on && back[3] > 0. { back } else { [0.; 4] };
         (out.tint, out.on_backdrop) = if fade[3] > 0. { (fade, false) } else { (behind, behind[3] > 0.) };
         out.under = if fade[3] > 0. { behind } else { [0.; 4] };
+        // Let's Go never lays its arena wholly under black: its film of MEGAHORN's hit shows floor, water and trees plain under a
+        // screen colour the file gives at 1.0 (a reading of one small picture: about 0.6 of their screen values, so 0.3 of the
+        // light). An arena the file hides is another matter, and a colour is the file's own.
+        if !self.screen && out.on_backdrop && arena && out.tint[..3].iter().all(|&v| v <= 0.1) {
+            out.tint[3] = out.tint[3].min(BLACK_MOST);
+        }
         // (by the file's own numbers, ahead of what follows)
         out.falls = out.on_backdrop && falls(self.lets_go(), out.tint);
         // Let's Go's numbers for a screen colour are light, not screen values (HARDEN's violet ground in a film of the game): the
