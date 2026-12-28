@@ -2383,9 +2383,26 @@ impl Made {
         Some(emitters.iter().map(|e| if e.direction[2].abs() > e.direction[1].abs() { e.clone() } else { Emitter { direction: turn(e.direction), ..e.clone() } }).collect())
     }
 
+    /// A particle set's scale at `frame`: each of its scale steps eases to its three numbers, or, its word `relative` set, to those
+    /// times the scale that stands as it starts (a reading, BUG-5e1a7bfe: DARK PULSE's pool goes 0.5, then twice to 2.5 times that).
+    fn set_scale(&self, handle: u32, frame: f32) -> [f32; 3] {
+        let mut now: Option<[f32; 3]> = None;
+        for s in self.steps.iter().filter(|s| s.what == "particle_scale" && s.handle == handle && s.at <= frame) {
+            let said = s.scale.unwrap_or([1.; 3]);
+            let to = match now {
+                Some(was) if s.relative != 0 => std::array::from_fn(|i| was[i] * said[i]),
+                _ => said,
+            };
+            let from = now.unwrap_or(to);
+            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            now = Some(std::array::from_fn(|i| from[i] + (to[i] - from[i]) * k));
+        }
+        now.unwrap_or([1.; 3])
+    }
+
     /// How large an emitter is made at a frame (`now`: the frame being drawn).
     fn emitter_scale(&self, s: &Step, when: f32, now: f32) -> [f32; 3] {
-        let own = self.along("particle_scale", s.handle, when, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
+        let own = self.set_scale(s.handle, when);
         let sized = if s.sized > 0. { s.sized } else { 1. };
         let own = own.map(|v| v * sized);
         match self.followed("particle", s.handle, now).filter(|p| p.on_scale != 0) {
@@ -5078,6 +5095,19 @@ mod tests {
         )
         .expect("the made-up move reads");
         assert_eq!((m.files["f"][0].bend, m.files["f"][1].bend), (Some([0.2, 0.1]), None));
+    }
+
+    #[test]
+    fn a_relative_scale_step_is_times_the_scale_that_stands() {
+        let made = |steps: &str| Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":60,"steps":[{steps}]}},"files":{{}}}}"#)).expect("reads");
+        let two = |word: u32| made(&format!(r#"{{"at":10,"do":"particle_scale","handle":1,"scale":[0.5,0.5,0.5],"relative":1}},
+            {{"at":26,"to":41,"do":"particle_scale","handle":1,"scale":[2,2.5,2],"relative":{word}}}"#));
+        let m = two(1);
+        assert_eq!(m.set_scale(1, 20.), [0.5; 3], "a first step multiplies one");
+        assert_eq!(m.set_scale(1, 33.5), [0.75, 0.875, 0.75]);
+        assert_eq!(m.set_scale(1, 50.), [1., 1.25, 1.]);
+        assert_eq!(two(0).set_scale(1, 50.), [2., 2.5, 2.], "without the word it is the scale itself");
+        assert_eq!(made(r#"{"at":0,"do":"particle_scale","handle":1,"scale":[1.5,1.5,1.5],"relative":1}"#).set_scale(1, 5.), [1.5; 3]);
     }
 
     #[test]
