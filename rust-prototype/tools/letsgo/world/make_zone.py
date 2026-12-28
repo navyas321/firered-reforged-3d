@@ -2360,6 +2360,40 @@ def behind_houses(world, name, zone, rows):
 GATE_MOUTH = (-0.5, 1.74, 1.76, -2.3, -1.25)
 GATE_EAST = -GATE_MOUTH[0]      # cells, at size 1: what puts the gate's mouth on its door cell (BUG-5e1a7bc5)
 DARK_TALL, DARK_DEEP = 1.8, 1.02      # cells: Let's Go's dark doorway, one wide
+WAY_IN = 0.25      # cells: the cut of a cave's side way reaches this far into the way's own cell
+
+
+def cave_ways(zone, pieces, log=print):
+    """(rows, files, no cells) of a cave room's ways out through its west, east and south sides, which the room's rock hid (BUG-5e1a7c11):
+    at a side way Let's Go's dark doorway in the rock cell beyond, open to the room, the zone saying the box the rock is cut by (`side_boxes`);
+    at a south way, which the camera looks away from, FireRed's strip of light on the floor at the wall's foot."""
+    rows, files = [], set()
+    heights = zone.get('heights')
+    for door in zone.get('doors', []):
+        way = door.get('dir')
+        if way not in ('west', 'east', 'south') or not door.get('cells'):
+            continue
+        dx, dz = WAYS[way]
+        if all(stair_beyond(zone, x + dx, z + dz) for x, z in door['cells']):
+            continue      # FireRed's stair runs on there
+        found = pieces.by_rule('way_light') if way == 'south' else pieces.doorway(black=True)
+        if not found:
+            log('world: %s: no doorway is cut: the way through %s stands bare' % (zone['zone'], door['id']))
+            continue
+        uri, pictures, lift = found[:3]
+        files |= {uri, *pictures}
+        for x, z in door['cells']:
+            height = heights[z][x] / UNITS if heights else 0.0
+            if way == 'south':
+                rows.append(dict(model=uri, at=[x + 0.5, round(height, 4), z + 1.0], turn=0, scale=[1, 1, 1], way=door['id']))
+                continue
+            turn = next(t for side, t in made_edges.SIDES if side == (-dx, -dz))
+            rows.append(dict(model=uri, at=[x + 0.5 + dx, round(height + lift * SLAB_TALL / DARK_TALL + 0.02, 4), z + 0.5], turn=turn,
+                             scale=[1.0, round(SLAB_TALL / DARK_TALL, 4), round(1 / DARK_DEEP, 4)], way=door['id']))
+            face = x if dx < 0 else x + 1
+            low, high = sorted((face + dx, face - dx * WAY_IN))
+            zone.setdefault('side_boxes', []).append([float(low), float(high), height, round(height + SLAB_TALL, 4), float(z), z + 1.0])
+    return rows, files, set()
 
 
 def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, plug=None):
@@ -2369,6 +2403,8 @@ def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, plug=None):
     `shuts`: {cell: the `opens` of the layers' gate on it}; a cave's way FireRed draws as rock (the zone's `shut_ways`) shows its gate only
     then (the row's `shown_when`), and `plug(zone, door, (x0, x1, z0, z1))` stands the rock over it while shut."""
     rows, files, cells = [], set(), set()
+    if zone.get('kind') == 'cave':
+        return cave_ways(zone, pieces, log)
     if zone.get('kind') not in ('town', 'route'):
         return rows, files, cells
     with open(DRESS, encoding='utf-8') as f:
@@ -4752,8 +4788,9 @@ def made_piece(world, model, donor, zone):
 
 
 def clear_of_gates(model, zone):
-    """The ground's `model` with nothing in a cave gate's own way through (the zone's `mouth_boxes`, buildings())."""
-    boxes = zone.get('mouth_boxes')
+    """The ground's `model` with nothing in a cave gate's own way through (the zone's `mouth_boxes`) or a cave room's side way (its
+    `side_boxes`, both from buildings())."""
+    boxes = [*zone.get('mouth_boxes', ()), *zone.get('side_boxes', ())]
     if not boxes:
         return model
     return made_edges.hollowed(model, lambda bone, point, normal=False: list(point) if normal else [v / made_ground.UNITS for v in point], boxes)
