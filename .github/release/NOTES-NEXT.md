@@ -38,13 +38,14 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - The first turn of DIG, FLY and their like no longer plays under the line before it.
 - The camera that waits for your move always has a Pokémon in the picture.
 - A game's start no longer shows the sea's foam rings before their rocks.
+- BLAINE's stage curtain is gone once his last quiz gate is open.
 - A move's lights, stars and pools are no longer blown up on a large Pokémon.
 - PAY DAY's coins are gold again, and the rocks and spikes of nine other moves are no longer washed white.
 - The gate on the S.S. ANNE's empty dock now closes the whole gangway.
 - On Route 23 and the Sevii Islands, where a rock or a house stands between you and the camera, the view now rises higher.
+- Walking into such a spot, the view starts to rise a step earlier.
 - In the Trainer Tower lobby the white partition stands on its arm of the counter, where a post stood on the floor.
 - The flap in the Trainer Tower lobby's counter stands as one part on its own cell, its top whole and its front in the counter's line, in the counter's own front with a white lip and a red line.
-- Walking into such a spot, the view starts to rise a step earlier.
 - Where the ground steps up toward you, the ledge's far edge is drawn as rock instead of a dark line.
 - Dirt paths have a clean, narrow leafy edge: no more thin stripes beside them.
 - Dirt paths that touch now wear their leafy edge round the outside, with none between their cells.
@@ -72,7 +73,7 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - A spark, star or burst that is large at its birth is seen at that size in its first picture.
 - A battle no longer opens on a flat blue screen or a half-drawn field: the screen stays covered until the ground, the trees and the Pokémon are there.
 - SOLAR BEAM's ball of light and its beam are now seen in the sky.
-- The rings, sparks and balls of many moves, EXPLOSION, FIRE SPIN and DOUBLE-EDGE among them, now appear at the sizes the game's own files give them.
+- The rings, sparks and balls of many moves, EXPLOSION and DOUBLE-EDGE among them, now appear at the sizes the game's own files give them.
 - The rings of a stat going up climb from the body's middle to over the head, and no ring lies on the ground.
 - After your Pokémon faints, "Use next POKéMON?" is now written once.
 - Dotted Hole's floors below the entrance are dry stone with a pale platform and a flat slab.
