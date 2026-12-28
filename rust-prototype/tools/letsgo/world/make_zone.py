@@ -3216,6 +3216,15 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
         else:
             row = z + (2 if (x, z) in feet else 1)      # the ground it stands on, not the block's corner: a foot lay half a cell under it
             fir(stand[0], min(height(x, row), height(x + 1, row)), stand[1], MOUTH if grow == MOUTH or full(x, z, stand) else 1)
+    for x, z in blocks:      # four blocks' round crowns leave a lane of lawn each way between them: a fir stands where they meet (BUG-5e1a7c00)
+        deep = 3 if (x, z) in feet else 2
+        if not {(x + 2, z), (x, z + deep), (x + 2, z + deep)} <= set(blocks):
+            continue
+        stand = x + 2.0, z + deep + 0.0
+        large = dict(at=[stand[0], 0, stand[1]], scale=[dress['wall_scale'] * MOUTH])
+        if dress.get('wall_profile') and any(hides([large], dress['wall_profile'], dress['pitch'], (a, b), floor_at) for a, b in open_ if 0 < stand[1] - b - 0.5 < 8 and abs(stand[0] - a - 0.5) < 2):
+            continue
+        fir(stand[0], min(height(x + i, z + k) for i in (1, 2) for k in (deep - 1, deep)), stand[1], MOUTH)
     for a, b in left if 'wall_scale' in dress else ():      # a foot no block stood on has its own fir
         fir(a, height(int(a), int(b)), b, MOUTH)
     for z, row in enumerate(cells):
@@ -3832,8 +3841,13 @@ def bordered(zone, tile, zones, dress, housed=(), world=None, files=None):
     if own:
         floor_of = lambda x: zone['heights'][0][x] / 100 if 'heights' in zone else 0.0
         cells = backdrop(cells, [max(floor_of(x), (tops_[x, 0] if (x, 0) in tops_ else faced[x, 0][0] if (x, 0) in faced else 0.0) - 1.0) for x in range(w)])
+    sand, lane = made_ground.shut_sand(zone), set()
     for x, z, letter, height in cells:
         i, k = x + reach, z + reach
+        near = min(max(x, 0), w - 1), min(max(z, 0), h - 1)
+        if near in sand and (x == near[0] or z == near[1]):      # straight past a way out its sand runs on, with no plant (BUG-5e1a7bc4)
+            letter = 'g'
+            lane.add((x, z))
         if letter == 'r':      # past a top or a face the edge cell's height goes on (the ring's block stands a cell high)
             edge = min(max(x, 0), w - 1), min(max(z, 0), h - 1)
             last = tops_[edge] if edge in tops_ else faced[edge][0] if edge in faced else None
@@ -3847,6 +3861,8 @@ def bordered(zone, tile, zones, dress, housed=(), world=None, files=None):
     ring = dict(kind=zone.get('kind'), width=wide, height=deep, cells=[''.join(r) for r in grid], walls=[''.join(r) for r in walls], heights=heights)
     # it wears no cut beside its own sides: the grass cliff's lengths stood on them with their fringe torn over the face (BUG-5e1a7bc1)
     faced_off = {(x + reach, z + reach) for x, z, letter, _ in cells if letter == 'r'} if own else set()
+    if lane:      # (dressed() lays the side strips of a path by the floor's letters)
+        ring.update(floor=[' ' * wide] * deep, floor_kinds={})
     stood = dressed(ring, dict(dress, wall_scale=dress.get('wall_scale', 1)), taken=faced_off)      # `wall_scale`: a tree on every cell of a wood
     moved = [dict(p, at=[round(p['at'][0] - reach, 4), p['at'][1], round(p['at'][2] - reach, 4)]) for p in stood]
     made, rock = [], set()      # one plate a cell and its sides
@@ -3878,7 +3894,9 @@ def bordered(zone, tile, zones, dress, housed=(), world=None, files=None):
         rock = set(rises)
     floors = set(dress.get('floor', {}).values()) | {tile_ for tiles in (dress.get('floor_phases') or {}).values() for tile_ in tiles}
     moved = [p for p in moved if not (p['model'] in floors and (math.floor(p['at'][0]), math.floor(p['at'][2])) in rock)]
-    under = [dict(model=tile, at=[x + 0.5, y, z + 0.5], turn=0, scale=[1, 1, 1], dress=FLOOR) for x, z, letter, y in cells if letter not in '.~' and (x, z) not in rock]
+    path = dress.get('floor', {}).get('path', tile)
+    under = [dict(model=path if (x, z) in lane else tile, at=[x + 0.5, y, z + 0.5], turn=0, scale=[1, 1, 1], dress=FLOOR) for x, z, letter, y in cells
+             if letter not in '.~' and (x, z) not in rock]
     return phased(under, dress) + made + moved, [side for side in skirt.SIDES if side in sea]
 
 

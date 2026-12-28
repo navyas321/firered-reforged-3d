@@ -1,0 +1,1 @@
+{"id": "no-tall-grass-on-a-ledge", "areas": ["road001", "road002_1", "road005", "road007", "road015_1", "road022"], "changes": "Ledges in the grass jump again: 75 ledge cells in 6 places were written as tall grass", "gains": "The ledges of Routes 1, 2, 5, 7, 15 and 22 can be jumped", "at": "2.2.6"}

@@ -91,3 +91,16 @@ def test_the_sand_takes_the_path_s_side_strips_and_none_between_it_and_the_door_
         assert got[2, z] == 'p%d' % bit(-1, 0) and got[3, z] == 'p%d' % bit(1, 0), got
     assert got[2, 1] == 'p%d' % bit(-1, 0), 'no strip between the door row and the sand past it'
     assert (3, 1) not in got
+
+
+def test_the_sand_runs_on_past_a_way_out_and_no_bush_stands_across_it():
+    """Safari Center (26, 7) and West (30, 7), (36, 7): FireRed's border bushes stood across the lane one step past the north edge."""
+    zone = dict(lane(), width=6, height=4, border=['b'] * 4)
+    zone['cells'], zone['walls'] = zone['cells'][::-1], zone['walls'][::-1]      # the way out northward
+    zone['floor'], zone['doors'] = zone['floor'][::-1], []
+    assert made_ground.shut_sand(zone) == {(2, 0), (3, 0), (2, 1), (3, 1)}
+    dress = dict(floor=dict(grass='g', path='p'), wall='tree', wall_scale=0.3, wall_lift=0.0, edges=dict(b=dict(model='hedge', length=1, top=0.0)))
+    pieces, _ = make_zone.bordered(zone, 'under', {}, dress)
+    past = lambda x0, x1: [p['model'] for p in pieces if x0 <= p['at'][0] < x1 and -5 < p['at'][2] < 0]
+    assert set(past(2, 4)) == {'p'}, sorted(set(past(2, 4)))
+    assert set(past(0, 2)) - {'p', 'under'}, 'the bushes beside the lane stay'

@@ -177,3 +177,9 @@ def test_a_story_pokemons_island_that_a_surfer_lands_on_is_walked_and_nothing_el
     got = grid.landed(grids, frames, walked, [('z', 4.5, 0.5), ('z', 7.5, 0.5)])
     assert got == {'z': {(4, 0), (5, 0), (4, 1), (5, 1)}}
     assert grid.landed(grids, frames, walked, []) == {}, 'no Pokemon, no ground (an item alone floods nothing)'
+
+
+def test_no_ledge_cell_is_written_as_tall_grass():
+    """Route 1, made (11..14, 8): the game reads a grass cell as tall grass, so a ledge in the list could not be jumped."""
+    found = {(0, 0), (1, 0), (2, 0), (3, 0), (0, 1)}
+    assert grid.met_grass(found, found - {(0, 1)}, {(3, 0)}, ['.v<>'[:4], '....']) == [[0, 0]]
