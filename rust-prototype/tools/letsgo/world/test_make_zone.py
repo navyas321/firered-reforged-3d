@@ -2222,6 +2222,21 @@ def test_a_way_through_with_no_building_gets_let_s_go_s_doorway_behind_its_cell(
     assert files == {'pieces/frame.glb', 'pictures/dark.ktx2'} and not taken
 
 
+def test_no_doorway_stands_where_firered_s_stair_runs_on():
+    """The way up to MOLTRES (BUG-5e1a7bc7): an arrow door with a rock stair beyond it takes no doorway, so the stair lies on."""
+    floor = ['x.......'] + ['........'] * 7
+    zone = dict(zone='isle', kind='route', cells=['.' * 8] * 8, heights=[[50] * 8] * 8, floor=[row.replace('.', 'r') for row in floor],
+                floor_kinds={'x': 'stairs', 'r': 'rock'}, doors=[dict(id='isle:door:0', cells=[[0, 1]], dir='north', to='top')])
+
+    class Doors:
+        def building(self, *wanted):
+            return None
+
+        def doorway(self):
+            return 'pieces/frame.glb', {'pictures/dark.ktx2'}, 0.1
+    assert make_zone.buildings(zone, {'isle': zone, 'top': {'kind': 'cave'}}, Doors())[0] == []
+
+
 def test_one_piece_is_the_smallest_run_of_a_material_s_faces_that_share_corners():
     data = b''
     for x, z in ((100, 100), (200, 100), (100, 200), (900, 900), (1000, 900), (900, 1000), (1000, 1000)):
@@ -2674,7 +2689,7 @@ def test_a_single_boulder_on_an_island_s_lawn_is_one_rock_and_no_terrace(tmp_pat
     class Pieces:
         low = {}
 
-        def boulder(self, zone, which):
+        def boulder(self, zone, which, skin=None, small=False):
             return 'pieces/rock.glb', set(), 1.0, False
     cells = ['~......', '.##..#.', '.##....', '.......', '#####..']
     walls = [' ' * 7, ' rr  r ', ' rr    ', ' ' * 7, 'rrrrr  ']
@@ -3532,26 +3547,25 @@ def test_a_cave_s_boulders_are_the_single_rocks_in_let_s_go_s_merged_rock_meshes
     assert make_zone.boulders(dict(model, bones=[dict(part(), name='floor')])) == []
 
 
-def test_a_boulder_is_the_round_rock_and_no_spike_of_stone():
-    """BUG-5e1a7bbb: Mt. Moon's model holds tall pointed `stone` parts beside its round `iwa` rocks, and the tallest were taken: cones."""
+def test_fire_red_s_small_boulder_is_the_lowest_rock_and_its_tall_one_the_tallest():
+    """BUG-5e1a7bbb: FireRed's small round one-cell boulders stood as thin cones; its tall ones are right as tall pointed rocks."""
     data, faces = b'', []
 
     def rock(x, wide, high):
         nonlocal data
         at = len(data) // 12
-        mine = []
         for c in ((x, 0, 100), (x + wide, 0, 100), (x, 0, 100 + wide), (x + wide / 2, high, 100 + wide / 2)):
             data += struct.pack('<3f', *c)
-        mine = [at + i for i in (0, 1, 3, 1, 2, 3, 2, 0, 3, 0, 2, 1)]
-        faces.append(mine)
-    rock(100, 100, 80)        # the round rock
-    rock(600, 100, 170)       # a taller spike
+        faces.append([at + i for i in (0, 1, 3, 1, 2, 3, 2, 0, 3, 0, 2, 1)])
+    rock(100, 100, 60)         # low and round
+    rock(600, 100, 190)        # a tall spike
+    rock(1100, 100, 100)
     model = dict(materials=[dict(name='cliff002')], textures=[], bones=[dict(part(), name='cave_iwa_group'), dict(part(), name='cave_stone')],
-                 groups=[dict(bone=0, mesh=0), dict(bone=1, mesh=1)],
-                 meshes=[dict(polys=[dict(material=0, faces=faces[i])], attrs=[dict(type=0, fmt=0, count=3)], data=data) for i in (0, 1)])
-    assert [middle for _, middle, _ in make_zone.boulders(model)] == [(1.5, 1.5)]
-    only_stone = dict(model, groups=model['groups'][1:])
-    assert [middle for _, middle, _ in make_zone.boulders(only_stone)] == [(6.5, 1.5)]
+                 groups=[dict(bone=0, mesh=0), dict(bone=0, mesh=2), dict(bone=1, mesh=1)],
+                 meshes=[dict(polys=[dict(material=0, faces=faces[i])], attrs=[dict(type=0, fmt=0, count=3)], data=data) for i in (0, 1, 2)])
+    middles = lambda **kw: [middle for _, middle, _ in make_zone.boulders(model, **kw)]
+    assert middles() == [(6.5, 1.5), (11.5, 1.5)]
+    assert middles(small=True) == [(1.5, 1.5), (11.5, 1.5)]
 
 
 def test_every_cave_kind_stands_let_s_go_s_boulders_in_its_lone_shut_cells():
@@ -3564,7 +3578,7 @@ def test_every_cave_kind_stands_let_s_go_s_boulders_in_its_lone_shut_cells():
     class Pieces:
         low = {}
 
-        def boulder(self, zone, which):
+        def boulder(self, zone, which, skin=None, small=False):
             self.low['pieces/%s%d.glb' % (zone, which)] = 0.0
             return 'pieces/%s%d.glb' % (zone, which), set(), 1.0, False
     rows, _, taken = make_zone.mounds(dict(zone='isle_cave', cells=['#####', '#...#', '#.#.#', '#...#', '#####']), 'cave', Pieces(), print)
@@ -3649,7 +3663,7 @@ def test_a_rock_a_layer_shuts_on_land_is_a_boulder_and_only_in_water_a_sea_rock(
     class Pieces:
         made, low = {('dress', 'town'): (dict(wall='tree', edges=dict(w=dict(model='searock', length=2, top=0))), set())}, {}
 
-        def boulder(self, zone, which):
+        def boulder(self, zone, which, skin=None, small=False):
             return 'pieces/boulder.glb', set(), 0, True
 
         def piece(self, *a, **k):
@@ -3669,7 +3683,7 @@ def test_a_boulder_is_what_fire_red_draws_as_one_and_a_ledge_takes_no_rock():
     class Pieces:
         made, low = {('dress', 'town'): (dict(wall='tree', edges=dict(b=dict(model='hedge', length=1, top=0))), set())}, {}
 
-        def boulder(self, zone, which):
+        def boulder(self, zone, which, skin=None, small=False):
             asked.append(zone)
             return 'pieces/boulder.glb', set(), 1, True
 
@@ -4959,7 +4973,7 @@ def test_rock_stands_on_a_cave_s_tops_far_from_a_walk(tmp_path):
     class Pieces:
         low = {}
 
-        def boulder(self, zone, which):
+        def boulder(self, zone, which, skin=None, small=False):
             return 'pieces/b%d.glb' % (which % 2), set(), 2.0, False
 
         def part(self, zone, word):
@@ -4982,7 +4996,7 @@ def test_a_thick_cave_wall_carries_boulders_along_its_middle():
     class Pieces:
         low = {}
 
-        def boulder(self, source, n):
+        def boulder(self, source, n, skin=None, small=False):
             return 'pieces/b.glb', set(), 2.0, False
 
         def part(self, source, name):
@@ -5002,7 +5016,7 @@ def test_a_cave_s_rock_row_is_one_of_let_s_go_s_rocks_not_a_block():
     class Pieces:
         low = {}
 
-        def boulder(self, source, n):
+        def boulder(self, source, n, skin=None, small=False):
             asked.append(source)
             return 'pieces/b.glb', set(), 1.0, False
 
@@ -5675,7 +5689,7 @@ def test_a_wall_on_a_ledge_s_rim_over_water_is_a_rock_or_nothing_never_a_block(t
     class Pieces:
         world = str(tmp_path)
 
-        def boulder(self, zone, which, skin=None):
+        def boulder(self, zone, which, skin=None, small=False):
             return ('pieces/rock.glb', set(), 1.0, True) if zone == 'r010d0101' else None
 
         def part(self, zone, word, one=False):

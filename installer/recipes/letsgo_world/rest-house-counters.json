@@ -1,0 +1,1 @@
+{"id": "rest-house-counters", "areas": ["safari_center_rest_house", "safari_east_rest_house", "safari_north_rest_house", "safari_west_rest_house"], "changes": "The Safari rest houses' counters are dressed like a counter", "gains": "The counter in each Safari Zone rest house is a counter, not a plain block", "at": "2.2.5"}
