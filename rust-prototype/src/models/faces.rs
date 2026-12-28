@@ -340,7 +340,8 @@ mod tests {
         let cells = vec![(Vec2::new(0., -0.5), shut.clone()), (Vec2::new(0., -0.25), half.clone()), (Vec2::new(0., -0.75), track.clone())];
         let face = FacePart { block, name: "Eye".into(), open: open.clone(), cells, held: false, sleeps: false };
         let mut character = Character::new("pikachu", role);
-        (character.ready, character.asleep, character.motion) = (true, asleep, current);
+        // As the game has it, a sleeper's own motion stays 0: the sleep clip is chosen into the player (`sleep_motion`).
+        (character.ready, character.asleep, character.motion) = (true, asleep, if asleep { 0 } else { current });
         let part = app.world_mut().spawn((EyeStep::new(Vec2::new(0., -0.5), open.clone()), face, Mesh3d(open.clone()))).id();
         let root = app.world_mut().spawn(character).id();
         app.world_mut().entity_mut(root).add_child(part);
