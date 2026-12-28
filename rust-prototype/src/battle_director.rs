@@ -1573,7 +1573,7 @@ pub(super) struct Player {
     pub boxes_hidden: [bool; 4],
     /// The clip a made move last asked of each battler (a count that goes up with each asking; hurt, else wait), and whose hurt the
     /// move itself shows, so the battle's own hurt clip stands down.
-    pub made_clip: [(u32, bool); 4],
+    pub made_clip: [(u32, firered_native_prototype::made_move::Asked); 4],
     pub made_hurt: [bool; 4],
     /// The run a made move last asked of each battler (a count that goes up with each asking, and its seconds).
     pub made_run: [(u32, f32); 4],

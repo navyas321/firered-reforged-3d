@@ -285,3 +285,16 @@ def test_a_quarter_turned_transform_leaves_nothing_about_y_and_z():
         e = {'mesh': {}, 'turn3': [[1.0, 0.0], [0.0, 0.0], [0.0, 0.0]]}
         bd_particles.stand(e, ((0.0, 0.0, 0.0), (sign * x, 0.0, 0.0, x), (1.0, 1.0, 1.0)))
         assert e['turn3'] == [[round(1.0 + sign * math.pi / 2, 4), 0.0], [0.0, 0.0], [0.0, 0.0]] and e['tilt'][1:] == [0.0, 0.0], e
+
+
+def test_a_rim_combiner_the_real_move_shows_no_rim_of_is_read_as_its_pictures_multiplied(monkeypatch):
+    """BLAST BURN's smoke ring: `_COMBINER_FRESNEL_ONECOLOR_TEX2MULTIPLY`. The real move shows each puff one dark colour thinning at
+    its soft edge and no other-coloured rim (a reading borne out by that one frame), so the combiner no longer holds its move; it is
+    drawn as every combiner's stand-in, the first picture alone."""
+    from moves import lg_particles
+    floats = {'_keywords': {'_COMBINER_FRESNEL_ONECOLOR_TEX2MULTIPLY'}, '_MultiTextureMode': 6.0}
+    assert bd_particles.unknown_keywords(floats['_keywords']) == set()
+    assert bd_particles.combiner_of(floats) == 'fresnel_onecolor_tex2multiply'
+    assert bd_particles.multiplied(floats) == []
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'rim_unseen'})
+    assert bd_particles.unknown_keywords(floats['_keywords']) == {'combiner fresnel_onecolor_tex2multiply'}

@@ -12,6 +12,19 @@ pub const UNIT: f32 = 0.01;
 const ATTACK_MOTIONS: std::ops::RangeInclusive<u32> = 30..=42;
 /// The games' number for a Pokemon's hurt clip.
 const HURT_MOTION: u32 = 16;
+/// The games' own name for clip 12 is MOTION_ATK_TOKUSHU1 (Brilliant Diamond's metadata; 16 is MOTION_DAMAGE and 30 up the attack
+/// kinds, as the gate reads them): the body's special attack clip. FLATTER's target plays it and flaps, seen in the real game.
+const SPECIAL_MOTION: u32 = 12;
+
+/// The clip a made move asks of a body (`Made::clips`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Asked {
+    #[default]
+    Wait,
+    Hurt,
+    /// The body's own special attack clip, once.
+    Special,
+}
 /// The games' number read as a Pokemon's run clip.
 const RUN_MOTION: u32 = 8;
 /// No emitter keeps more particles than this alive (a guard, not the game's).
@@ -1329,19 +1342,20 @@ impl Made {
         hurt.or_else(|| first("knock_back")).or_else(|| first("damage")).map_or(self.secs(turn) * 0.6, |f| (f - from) / self.rate)
     }
 
-    /// The clip the move last asked of the user and of the target at a frame of hit `turn`, as (which step, hurt or not): the game's
-    /// clip 16 and a knock back are the hurt, clip 0 the wait. Other clips by number are not played.
-    pub fn clips(&self, turn: u8, frame: f32) -> [Option<(usize, bool)>; 2] {
+    /// The clip the move last asked of the user and of the target at a frame of hit `turn`, as (which step, which clip): the game's
+    /// clip 16 and a knock back are the hurt, clip 12 the special attack, clip 0 the wait. Other clips by number are not played.
+    pub fn clips(&self, turn: u8, frame: f32) -> [Option<(usize, Asked)>; 2] {
         let (from, _) = self.span(turn);
         let mut out = [None; 2];
         for (n, s) in self.steps.iter().enumerate().filter(|(_, s)| s.at >= from && s.at <= frame) {
-            let hurt = match s.what.as_str() {
-                "knock_back" => true,
-                "motion" if s.motion == HURT_MOTION => true,
-                "motion" if s.motion == 0 => false,
+            let asked = match s.what.as_str() {
+                "knock_back" => Asked::Hurt,
+                "motion" if s.motion == HURT_MOTION => Asked::Hurt,
+                "motion" if s.motion == SPECIAL_MOTION => Asked::Special,
+                "motion" if s.motion == 0 => Asked::Wait,
                 _ => continue,
             };
-            out[s.who.min(1)] = Some((n, hurt));
+            out[s.who.min(1)] = Some((n, asked));
         }
         out
     }
@@ -4128,15 +4142,26 @@ mod tests {
         .expect("the made-up move reads");
         // (which step it was, so a second hurt plays again; hurt or not)
         assert_eq!(m.clips(0, 5.), [None, None]);
-        assert_eq!(m.clips(0, 10.)[1], Some((0, true)));
-        assert_eq!(m.clips(0, 20.)[1], Some((1, true)));
-        assert_eq!(m.clips(0, 35.)[1], Some((2, false)));
-        assert_eq!(m.clips(0, 70.), [None, Some((4, true))]);
+        assert_eq!(m.clips(0, 10.)[1], Some((0, Asked::Hurt)));
+        assert_eq!(m.clips(0, 20.)[1], Some((1, Asked::Hurt)));
+        assert_eq!(m.clips(0, 35.)[1], Some((2, Asked::Wait)));
+        assert_eq!(m.clips(0, 70.), [None, Some((4, Asked::Hurt))]);
         assert!(m.hurts_target(0));
         // The move lands at the target's own hurt clip.
         assert!((m.hit_secs(0) - 0.3).abs() < 1e-5);
         let none = Made::parse(r#"{"format":1,"move":{"rate":30,"end":90,"steps":[]},"files":{}}"#).expect("reads");
         assert!(!none.hurts_target(0));
+    }
+
+    /// Clip 12 is the body's special attack: FLATTER asks it of the target at frame 7, MIRROR COAT of the user.
+    #[test]
+    fn a_move_asks_clip_twelve_of_its_user_or_its_target() {
+        for (who, at) in [(0usize, 29.), (1, 7.)] {
+            let m = Made::parse(&format!(r#"{{"format":1,"move":{{"rate":30,"end":90,"steps":[{{"at":{at},"to":{at},"do":"motion","who":{who},"motion":12}}]}},"files":{{}}}}"#)).expect("reads");
+            assert_eq!(m.clips(0, at - 1.), [None, None], "{who}");
+            assert_eq!(m.clips(0, at)[who], Some((0, Asked::Special)), "{who}");
+            assert!(!m.hurts_target(0));
+        }
     }
 
     /// The user's motion 8 (Take Down's, ahead of its dash) is its run, until its last move from there ends. That 8 is the run is a
