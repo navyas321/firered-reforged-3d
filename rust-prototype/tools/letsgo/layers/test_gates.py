@@ -232,6 +232,36 @@ def test_a_slab_of_let_s_go_s_no_gate_wears_is_not_stood_across_a_walked_way():
     assert gates.lifted(zone, [{"spot": "z:object:2"}]) == ["z:object:1"], "a worn one stays, one over rock stays"
 
 
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_the_hideout_s_last_item_is_taken_from_the_elevator_before_the_grunts_as_in_firered():
+    """Rocket Hideout B4F: FireRed's ball at (6,23) is reached from the elevator with the two grunts' barrier shut; ours lay behind it."""
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    layer = next((x for x in layers if x["firered"] == "rocket_hideout_b4f"), None)
+    if layer is None:
+        pytest.skip("this world holds no Rocket Hideout B4F")
+    for row in alias.read().files.get(layer["zone"], {}).get("rows", ()):
+        if "event" in row and "cell" in row:
+            layer["cells"][row["event"]] = row["cell"]
+    ground = floor_of(layers, zones, layer) - {tuple(layer["cells"]["npc:9"])}
+    got = set(anchors.distances(ground, (14, 16)))      # out of the elevator
+    x, z = layer["cells"]["npc:9"]
+    assert got & {(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)}, "the ball waits for the grunts"
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_no_gate_of_ours_on_any_place_stands_over_a_shutting_piece_of_let_s_go_s():
+    """BUG-5e1a7c30, over every layer of the world, the added places' too: a gate that opens cells names the piece drawn over them."""
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    bad = []
+    for layer in layers:
+        worn = {g.get("spot") for g in layer.get("gates", [])}
+        for g in layer.get("gates", []):
+            on = {tuple(c) for c in g["cells"]}
+            bad += [(layer["zone"], s["model"], s["cell"]) for s in zones[layer["zone"]].get("spots", []) if not g.get("model") and s["kind"] == "object"
+                    and any(w in str(s.get("model")) for w in gates.PIECES) and s["id"] not in worn and tuple(s["cell"]) in on]
+    assert bad == []
+
+
 def test_nothing_is_laid_on_a_gate_s_own_cell_but_what_firered_has_there():
     zone = {"cells": ["......", "......"]}
     layer = {"cells": {"npc:1": [3, 0], "npc:2": [2, 0], "hidden:9,9": [3, 1], "warp:0,0": [0, 0]},

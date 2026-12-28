@@ -39,6 +39,7 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - The camera that waits for your move always has a Pokémon in the picture.
 - A game's start no longer shows the sea's foam rings before their rocks.
 - In Victory Road the second boulder switch opens its stairs again, and no stone wall stands across the way.
+- In the Rocket Hideout the last item can be picked up before the two grunts are beaten.
 - A move's lights, stars and pools are no longer blown up on a large Pokémon.
 - PAY DAY's coins are gold again, and the rocks and spikes of nine other moves are no longer washed white.
 - The gate on the S.S. ANNE's empty dock now closes the whole gangway.
