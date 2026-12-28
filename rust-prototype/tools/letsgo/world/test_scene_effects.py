@@ -30,10 +30,11 @@ def test_the_leaving_ship_s_water_is_made_as_its_file_stands_it(tmp_path):
         e = by[name]
         assert (e['draw'], e['endless'], 'loop' in e) == ('own', True, False), name
         assert e['plane'] == pytest.approx(plane, abs=1e-3), name
+        assert 'turn3' not in e, name      # her emitter's turn is said once, by `plane`
     assert by['water_R__Copy1']['direction'] == pytest.approx([1.0, 0.3, -0.2], abs=0.01) and by['water_R__Copy1']['tilt'] == pytest.approx([0, 1.5708, 0], abs=1e-3)
     assert by['water_L_']['direction'] == pytest.approx([1.0, 0.2, 0.5], abs=0.01)
     assert by['water_back']['direction'] == [1.0, 0.3, 0.0]
-    assert 'mesh' in by['wave'] and by['wave']['loop'] is True and 'endless' not in by['wave']
+    assert 'mesh' in by['wave'] and by['wave']['loop'] is True and 'endless' not in by['wave'] and 'turn3' in by['wave']
 
 
 def test_no_step_of_the_maker_turns_a_part_by_its_effects_name():

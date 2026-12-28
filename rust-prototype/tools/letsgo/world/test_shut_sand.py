@@ -104,3 +104,12 @@ def test_the_sand_runs_on_past_a_way_out_and_no_bush_stands_across_it():
     past = lambda x0, x1: [p['model'] for p in pieces if x0 <= p['at'][0] < x1 and -5 < p['at'][2] < 0]
     assert set(past(2, 4)) == {'p'}, sorted(set(past(2, 4)))
     assert set(past(0, 2)) - {'p', 'under'}, 'the bushes beside the lane stay'
+
+
+def test_the_sand_past_a_way_out_has_the_rim_too():
+    rim = made_ground.path_rim(made_ground.surface(made_ground.laid(wood()), {}))
+    assert all((x, z / 2) in rim for x in (1.0, 4.0) for z in range(4, 11))
+    zone = wood()
+    zone['walls'] = ['     ', 'r   r', 'rgggr', 'rgggr', 'rgggr']
+    raised = made_ground.path_rim(made_ground.surface(made_ground.laid(zone), {'r': 1.0}))
+    assert not any((x, z / 2) in raised for x in (1.0, 4.0) for z in range(5, 11))
