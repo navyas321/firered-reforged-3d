@@ -2082,6 +2082,19 @@ def needed_bd_waves(game, romfs, commands=None):
     return sorted(want - {None})
 
 
+# A model the game sizes by the Pokemon it comes at, which no word of its file says (D-2060, a reading of frames): JUMP KICK's foot
+# stands about 1.8 times as tall as the foe (POLIWAG). `tall`: its height in metres as the file's own scale draws it.
+FITTED = {'ew026_foot_u.gfbmdl': {'of_body': 1.8, 'tall': 1.66}}
+
+
+def fitted(move):
+    """`move` with each model step of a file the game sizes by its foe told so (`FITTED`)."""
+    for step in move['steps']:
+        if step['do'] == 'model':
+            step.update(FITTED.get(step['file'], {}))
+    return move
+
+
 def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: others, to look at by hand
     """Writes made/<number>.json from the game's files under `waza` for Setup's list (`SETUP_MOVES`; `moves` None) or for `moves`;
     returns the numbers made. A move whose files do not read is left out (it keeps our look) and said."""
@@ -2108,6 +2121,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             move = lg.read(script, int(stem[2:]) if stem else number)
             if not stem:
                 hops(move, number)
+            fitted(move)
             event = stem if stem in events.EVENTS else None
             if event:
                 move, marks = events.shape(event, move, script)

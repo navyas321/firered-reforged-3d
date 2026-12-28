@@ -2240,3 +2240,9 @@ def test_the_command_that_lifts_a_set_of_particles_is_read_by_its_height():
     assert lg.step(record(1, 0.0, 50.0, 0.0, 1, 1, 0)) == {'at': 80, 'to': 237, 'do': 'particle_drift', 'handle': 18, 'rise': 50.0}
     assert lg.step(record(2, 0.0, 5.0, 800.0, 1, 1, 0)) is None, "SURF's other form is not read"
     assert 446 not in made.STAND_INS
+
+
+def test_jump_kicks_foot_is_told_to_be_sized_by_its_foe():
+    move = made.fitted({'steps': [{'do': 'model', 'file': 'ew026_foot_u.gfbmdl'}, {'do': 'model', 'file': 'other.gfbmdl'}]})
+    assert move['steps'][0]['of_body'] == 1.8 and move['steps'][0]['tall'] == 1.66
+    assert 'of_body' not in move['steps'][1]

@@ -79,6 +79,12 @@ pub struct Step {
     /// `particle_drift`: how far up the set's particles drift over the step's frames, in the move's centimetres.
     #[serde(default)]
     pub rise: f32,
+    /// A `model` step the converter told the foe's size (`made.FITTED`): it stands `of_body` times as tall as the Pokemon it is
+    /// placed at, `tall` being its own height in metres at the file's scale (0: as the file has it).
+    #[serde(default)]
+    pub of_body: f32,
+    #[serde(default)]
+    pub tall: f32,
     /// `camera_twist`: the camera's roll in degrees.
     pub twist: f32,
     pub rot: [f32; 3],
@@ -1944,6 +1950,13 @@ impl Made {
                 });
             }
             let [x, y, z] = turn.map(f32::to_radians);
+            // A model sized by its foe: it and its way about its place's point, in the foe's measure (as the camera is).
+            let mut fit = 1.;
+            if let Some(p) = held("model_place").filter(|_| s.tall > 0.) {
+                fit = s.of_body * body_size(&anchor, p.who) / s.tall;
+                let base = anchor(p.who.min(1), p.node).pos;
+                pos = std::array::from_fn(|i| base[i] + (pos[i] - base[i]) * fit);
+            }
             out.push(Model {
                 handle: s.handle,
                 file: file.clone(),
@@ -1951,7 +1964,7 @@ impl Made {
                 rot: [tip + x, yaw + y, z],
                 scale: {
                     let size = self.sized_by("model_place", s.handle, frame, &anchor);
-                    self.along("model_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]).map(|v| v * size)
+                    self.along("model_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]).map(|v| v * size * fit)
                 },
                 clip,
                 light: self.light(s.handle, frame, anchor(0, 0).yaw),
@@ -3963,6 +3976,27 @@ mod tests {
         assert!((at(30.)[0].pos[1] - 3.).abs() < 1e-4);
         assert!((at(45.)[0].rot[1] - std::f32::consts::PI).abs() < 1e-4);
         assert!(at(50.).is_empty());
+    }
+
+    /// JUMP KICK's foot (D-2060): on a foe 0.3 m tall it and its height above the foe's point are under a third of the file's, on one
+    /// its file's size fits (0.922 m) they are the file's.
+    #[test]
+    fn a_model_sized_by_its_foe_keeps_its_share_of_the_foes_height() {
+        let made = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":90,"steps":[
+                {"at":10,"to":60,"do":"model","handle":3,"file":"made.gfbmdl","of_body":1.8,"tall":1.66},
+                {"at":10,"to":10,"do":"model_place","handle":3,"who":1,"node":5,"pos":[0,50,0]},
+                {"at":10,"to":10,"do":"model_scale","handle":3,"scale":[0.7,0.7,0.7]}]},
+              "files":{},"models":{"made.gfbmdl":"models/made.glb"}}"#,
+        )
+        .expect("the made-up move reads");
+        let at = |tall: f32| {
+            made.models(20., move |who, node| if node == SIZE { Anchor { pos: [0., tall, 0.], yaw: 0. } } else { let _ = who; Anchor { pos: [0., 0.2, -2.], yaw: 0. } }).remove(0)
+        };
+        let (small, fits) = (at(0.3), at(1.66 / 1.8));
+        assert!((fits.scale[0] - 0.7).abs() < 1e-4 && (fits.pos[1] - 0.7).abs() < 1e-4, "{fits:?}");
+        let k = 1.8 * 0.3 / 1.66;
+        assert!((small.scale[0] - 0.7 * k).abs() < 1e-4 && (small.pos[1] - (0.2 + 0.5 * k)).abs() < 1e-4, "{small:?}");
     }
 
     /// A needle sent from the user's mouth to the target's body points at the body all the way (it turned to the target's own
