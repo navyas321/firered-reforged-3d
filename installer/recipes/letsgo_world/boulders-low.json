@@ -1,0 +1,20 @@
+{
+  "id": "boulders-low",
+  "areas": [
+    "birth_island_exterior",
+    "bond_bridge",
+    "green_path",
+    "kindle_road",
+    "memorial_pillar",
+    "mt_ember_exterior",
+    "navel_rock_exterior",
+    "resort_gorgeous",
+    "ruin_valley",
+    "safari_zone_east",
+    "sevault_canyon",
+    "tanoby_ruins"
+  ],
+  "changes": "FireRed's small round boulders are low round rocks, its tall ones stay tall",
+  "gains": "A boulder of one cell no longer stands as high as a person",
+  "at": "2.2.5"
+}

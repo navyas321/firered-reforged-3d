@@ -24,6 +24,7 @@ bdsp_pokemon/moves-camera-turns
 bdsp_pokemon/moves-cards-judged-as-drawn
 bdsp_pokemon/moves-cards-sheet-and-root
 bdsp_pokemon/moves-cards-wisp
+bdsp_pokemon/moves-circle-filled
 bdsp_pokemon/moves-clip-by-slot
 bdsp_pokemon/moves-component-scale
 bdsp_pokemon/moves-damped-particles
@@ -218,6 +219,7 @@ letsgo_people/scenery-textures-decoded-people
 letsgo_people/scientists-are-lets-gos-researcher
 letsgo_people/swimmers-tread-water
 letsgo_people/the-boat
+letsgo_people/the-boat-rides-higher
 letsgo_people/trainers-own-class-model
 letsgo_pokemon/a-follower-whose-feet-cannot-keep-the-pace-hops
 letsgo_pokemon/a-pokemon-part-follows-its-standing-clip
@@ -892,12 +894,16 @@ letsgo_world/behind-houses-shut
 letsgo_world/bill-desk-and-walk
 letsgo_world/bill-from-the-open-door
 letsgo_world/blue-beside-red
+letsgo_world/boat-clear-of-the-shore
 letsgo_world/boulder-fields-in-rock
+letsgo_world/boulders-by-tile
+letsgo_world/boulders-round
 letsgo_world/bush-low-before-a-thing
 letsgo_world/camera-slides
 letsgo_world/can-on-its-bin
 letsgo_world/cave-ledge-ends
 letsgo_world/cave-ledges-whole
+letsgo_world/cave-mouth-in-a-rock-face
 letsgo_world/cave-mouth-in-rock
 letsgo_world/cave-mouths-wear-what-leads-in
 letsgo_world/cave-rock-spots
@@ -995,14 +1001,17 @@ letsgo_world/lawn-rocks-boulders
 letsgo_world/lawn-whole-ground
 letsgo_world/league-way-shut
 letsgo_world/ledge-blocks-seen
+letsgo_world/ledge-corners-stand
 letsgo_world/ledge-rims-no-block
 letsgo_world/ledge-rims-over-water
+letsgo_world/ledge-sides-show
 letsgo_world/level-falls
 letsgo_world/lift-doors-no-leaf
 letsgo_world/lifts-open
 letsgo_world/line-rows-in-order
 letsgo_world/lobby-statue
 letsgo_world/loose-rocks
+letsgo_world/lorelei-house-and-ball-marks
 letsgo_world/lorelei-sits
 letsgo_world/low-house-before-a-door
 letsgo_world/made-cave-corners
@@ -1085,6 +1094,7 @@ letsgo_world/ruin-valley-notch
 letsgo_world/saffron-doorsteps-cerulean-seam
 letsgo_world/saffron-gym-rooms
 letsgo_world/saffron-rockets-apart
+letsgo_world/sand-edges-are-sand
 letsgo_world/sea-cliff-one-body
 letsgo_world/sea-cliff-tiers
 letsgo_world/sea-one-level-at-edges
@@ -1130,6 +1140,7 @@ letsgo_world/swimmers-off-rocks-after
 letsgo_world/switch-is-plate
 letsgo_world/tanoby-cave-arena
 letsgo_world/tanoby-chambers-stone
+letsgo_world/tanoby-sand-and-jade
 letsgo_world/things-on-parts
 letsgo_world/third-switch-picture
 letsgo_world/third-switch-plate
@@ -1137,9 +1148,12 @@ letsgo_world/three-ways-behind-their-moves
 letsgo_world/through-things-moved
 letsgo_world/ticket-check-once
 letsgo_world/torch-fire
+letsgo_world/tower-entrance-walls
 letsgo_world/tower-floor-and-counters
 letsgo_world/tower-lobby-counter
 letsgo_world/tower-one-maker
+letsgo_world/tower-pale-posts
+letsgo_world/tower-plain-tops
 letsgo_world/tower-rival
 letsgo_world/town-trees-base-row
 letsgo_world/town-water
@@ -1171,6 +1185,7 @@ letsgo_world/water-plants-clear
 letsgo_world/waterfall-letsgo
 letsgo_world/waterfalls
 letsgo_world/ways-out-stand-open
+letsgo_world/ways-run-on
 letsgo_world/where-firered-has-them
 letsgo_world/whole-posters
 letsgo_world/wind-head-not-drawn

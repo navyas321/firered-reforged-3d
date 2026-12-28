@@ -1,4 +1,5 @@
 """lg_eye (lg_iris): a two-layer eye a motion slides the iris of. Made-up materials and clips. Run: python -m pytest tools/letsgo/test_lg_iris.py"""
+import gf2glb
 import lg_iris
 
 
@@ -51,3 +52,17 @@ def test_a_one_layer_eye_and_a_still_iris_get_nothing():
     assert lg_iris.attach(g, [material('EyeL', layered=False)], {'Hurt': clip('EyeL', 0.03)}, pictures, {'EyeL': [0.0, 0.0]}, RAW, True) == []
     assert lg_iris.attach(g, [material('EyeL')], {'Hurt': clip('EyeL', 0.0)}, pictures, {'EyeL': [0.0, 0.0]}, RAW, True) == []
     assert 'extras' not in g.j['materials'][0] and not g.pictures
+
+
+def test_the_file_keeps_the_iris_pictures_it_names():
+    """A save drops the textures no material samples and numbers the rest again. The iris's two were dropped and the record kept its old
+    numbers: the game asked the file for a texture it does not hold, the file read as loading for good and no material of the model was
+    drawn with its own (the Pokemon in VERMILION's house)."""
+    g = gf2glb.GLB()
+    g.j['textures'] = [dict(source=s, sampler=0) for s in range(4)]
+    g.j['materials'] = [dict(name='EyeL', pbrMetallicRoughness=dict(baseColorTexture=dict(index=0)),
+                             extras=dict(lg=dict(tex=[0, -1]), lg_eye=dict(picture=2, layer=3)))]
+    g.keep_used_textures()
+    eye = g.j['materials'][0]['extras']['lg_eye']
+    assert [g.j['textures'][eye[k]]['source'] for k in ('picture', 'layer')] == [2, 3]
+    assert len(g.j['textures']) == 3

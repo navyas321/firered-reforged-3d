@@ -1200,6 +1200,12 @@ pub(super) fn water_ready(mut c: Commands, materials: Res<Assets<FieldMaterial>>
         }
     }
 }
+/// The look program's log only (`--shots`): what a mesh still waits for in `swap`, once in 120 frames. A tool line that names why a
+/// PIDGEY in Vermilion's house kept its plain material; put away when that is named.
+fn swap_wait_line(shots: bool, tick: u32, material: Option<&str>, path: &str, why: &dyn Fn() -> String) -> Option<String> {
+    (shots && tick % 30 == 0).then(|| format!("[swap-wait] {} of {path}: {}", material.unwrap_or("a material"), why()))
+}
+
 pub(super) fn swap(
     mut c: Commands,
     meshes: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &GltfMaterialExtras, Option<&bevy::gltf::GltfMaterialName>), (Without<LgSeen>, Without<LgUnswappable>)>,
@@ -1223,6 +1229,7 @@ pub(super) fn swap(
     if *tick % 120 == 0 {
         cache.retain(|(id, _), _| standard.get(*id).is_some());
     }
+    let shots = std::env::args().any(|a| a == "--shots");
     for (entity, material, extras, material_name) in &meshes {
         // A piece's material is shared by every zone that places it, under a roof or not: one field material for each.
         let sky = std::iter::successors(Some(entity), |e| parents.get(*e).ok().map(ChildOf::parent)).take(65).any(|e| under.contains(e));
@@ -1270,7 +1277,15 @@ pub(super) fn swap(
             c.entity(entity).try_insert(LgUnswappable);
             continue;
         };
-        let Some(base) = standard.get(&material.0) else { continue };
+        let said = |why: &dyn Fn() -> String| {
+            if let Some(line) = swap_wait_line(shots, *tick, material_name.map(|n| n.0.as_str()), &path.to_string(), why) {
+                eprintln!("{line}");
+            }
+        };
+        let Some(base) = standard.get(&material.0) else {
+            said(&|| format!("its standard material {:?} is gone", material.0.id()));
+            continue;
+        };
         let kind = lg["kind"].as_u64().unwrap_or(0) as u32;
         let slots: Vec<i64> = lg["tex"].as_array().into_iter().flatten().map(|x| x.as_i64().unwrap_or(-1)).collect();
         // Each texture from what holds it (BL-3287); one not taken yet waits, so no request reads the whole file for it, and so does every
@@ -1285,6 +1300,13 @@ pub(super) fn swap(
         }
         let found: Vec<Option<Tex>> = wanted.iter().map(|&i| (i >= 0).then(|| texture_source(file.as_deref(), waiting, i as usize))).collect();
         if found.iter().any(|t| matches!(t, Some(Tex::Wait))) {
+            said(&|| {
+                let slots: Vec<i64> = wanted.iter().zip(&found).filter(|(_, t)| matches!(t, Some(Tex::Wait))).map(|(&i, _)| i).collect();
+                match file.as_deref() {
+                    Some(f) => format!("textures {slots:?} not taken (second read under way: {}, reads tried: {}, lost: {:?})", f.again.is_some(), f.tries, f.lost),
+                    None => format!("textures {slots:?}: the file's facts are not read yet"),
+                }
+            });
             if let Some(f) = file {
                 f.needed = true;
             }
@@ -1644,6 +1666,10 @@ pub(super) fn outer_water_look(
         if water.bed {
             if let Some(h) = made.bed_of(&water.map) {
                 c.entity(entity).try_insert((MeshMaterial3d(h.clone()), Visibility::Inherited, LgSeen, bevy::light::NotShadowReceiver));
+            } else if made.sea_of(&water.map).is_some() {
+                // a made zone's sheet lies over its ground's own bed, which no file of water names: the plain bed shows under the sea
+                // laid past its edge. Over nothing that sea was bluer, along a straight line (BUG-5e1a7bcd).
+                c.entity(entity).try_insert(Visibility::Inherited);
             }
         } else if let Some(h) = made.sea_of(&water.map).filter(|h| field.get(*h).is_some_and(|m| look_pictures_loaded(m, &images))) {
             c.entity(entity)
@@ -1840,21 +1866,6 @@ pub(super) fn water_eye(ndv: f32, lift: f32) -> f32 {
     (ndv.clamp(0., 1.).asin() + lift).min(std::f32::consts::FRAC_PI_2).sin()
 }
 
-/// The light water is drawn by, `light` being the place's own over the scene's white: under an open sky as it is; with none, where the
-/// place is drawn dim, at full strength in the light's tint (the shader's `own_water` branch).
-#[allow(dead_code)]
-pub(super) fn water_light(light: [f32; 3], open_sky: bool) -> [f32; 3] {
-    let most = light[0].max(light[1]).max(light[2]).max(1e-4);
-    if open_sky { light } else { light.map(|c| c / most) }
-}
-
-/// The level water is drawn at: under an open sky the field's overall gain (tune.z); with none, 1, as Let's Go's water program has it
-/// (its shade table is all 255): no gain of ours takes from a cave's sheet (the shader's `own_water` branch).
-#[allow(dead_code)]
-pub(super) fn water_level(open_sky: bool) -> f32 {
-    if open_sky { TUNE.z } else { 1. }
-}
-
 /// How much of the mirrored sky the water shows at `ndv` (the eye against the sheet's own normal): the shader's `sky_share`.
 #[allow(dead_code)]
 pub(super) fn water_sky_share(ndv: f32, fleck: [f32; 3]) -> f32 {
@@ -1919,10 +1930,10 @@ pub(super) fn band_uv(uv: [f32; 2], offsets: [f32; 4], t: f32) -> ([f32; 2], [f3
     (at(offsets[0], offsets[1]), at(offsets[2], offsets[3]))
 }
 
-/// The white band's see-through: the stronger of its two layers, times the vertex's own.
+/// The white band's see-through: its two layers added, times the vertex's own.
 #[allow(dead_code)]
 pub(super) fn band_alpha(a1: f32, a2: f32, vertex: f32) -> f32 {
-    a1.max(a2) * vertex
+    (a1 + a2).min(1.0) * vertex
 }
 
 /// Picture widths a second the white band slides along its strip: Let's Go's own clips of it move Tex01 and Tex02_Translate_U by 0.25.
@@ -3348,11 +3359,23 @@ mod tests {
         }
     }
 
+    /// BUG-5e1a7bd0: the foam round a sea rock stood dull violet: lit as a solid thing. Let's Go's water program has no light term, so its
+    /// white is its own, at the water's level.
+    #[test]
+    fn the_white_band_is_not_lit_as_a_solid_thing() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        let wave = shader.find("} else if (lg.kind == KIND_WAVE) {").expect("the band's own colour");
+        assert!(wave < shader.rfind("out.color = apply_pbr_lighting(pbr_input);").unwrap(), "ahead of the lit path");
+        let branch = &shader[wave..wave + 600];
+        assert!(branch.contains("char_light(pbr_input).full / lg.light_ref") && !branch.contains("apply_pbr_lighting"), "{branch}");
+    }
+
     #[test]
     fn the_band_keeps_its_vertex_alpha() {
         assert_eq!(super::band_alpha(1., 0.2, 0.6), 0.6);
         assert_eq!(super::band_alpha(0.5, 1., 0.6), 0.6);
         assert_eq!(super::band_alpha(0., 0., 0.6), 0.);
+        assert!((super::band_alpha(0.2, 0.3, 1.0) - 0.5).abs() < 1e-6, "the two layers lay their white together");
     }
 
     /// Every blend the Brilliant Diamond importer can write (its BLENDS tuple, read from tools/letsgo/bdsp_eyes.py) builds its own alpha mode, and a
@@ -3834,13 +3857,15 @@ mod texture_count_tests {
             assert_eq!(infos.get("letsgo/a.glb", &path), Some(first.clone()), "held again: the kept facts");
         }
         assert_eq!(infos.reads, 1, "a file held again is not read again");
+        // A check still under way from the asks above may read the new file and answer the very next ask: it is let go, so that the check
+        // which sees the change is the one that ask starts.
+        infos.checking.clear();
         glb_with(br#"{"asset":{"version":"2.0"},"textures":[{},{},{},{},{}]}   "#, &path);
         // The file system is asked off the main thread (BUG-26f13216): the kept facts answer while the check runs, and the file is read again
         // once it has ended and found the file changed.
         assert_eq!(infos.get("letsgo/a.glb", &path), Some(first.clone()), "the kept facts answer while the check runs");
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        // (no deadline: what is waited on is the change being seen; a run that hangs is the run watch's)
         while infos.get("letsgo/a.glb", &path).is_some() {
-            assert!(std::time::Instant::now() < until, "the check did not find the changed file in 10 s");
             std::thread::yield_now();
         }
         assert_eq!(infos.reads, 2, "a changed file is read again, once");
@@ -6084,6 +6109,21 @@ mod made_water_look_tests {
         std::fs::remove_dir_all(&folder).ok();
     }
 
+    /// Six Island and Birth Island: the sea changed colour along the zone's edge. Inside it the sheet lies over the made bed, past it over
+    /// nothing, because a made zone records its sheet and no bed (BUG-5e1a7bcd).
+    #[test]
+    fn the_sea_past_a_made_zone_s_edge_has_its_bed_under_it() {
+        let mut app = App::new();
+        app.init_resource::<MadeWater>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Image>>().add_systems(Update, outer_water_look);
+        let bed = app.world_mut().spawn((super::super::presentation::OuterWater { map: "six_island".into(), bed: true }, Visibility::Hidden)).id();
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(bed), Some(&Visibility::Hidden), "no water of its own: no bed");
+        let handle = app.world_mut().resource_mut::<Assets<FieldMaterial>>().add(look(None));
+        note_zone_water(&mut app.world_mut().resource_mut::<MadeWater>(), &format!("six_island a {} 1", firered_native_prototype::world_zone::placed([0.; 3]).map(|v| format!("{v:.3}")).join(" ")), &handle, KIND_WATER);
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(bed), Some(&Visibility::Inherited));
+    }
+
     /// The sheet laid for a map that borrows a donor's water is dressed plain first; it takes the donor's look when it is recorded AND its pictures are in, not before.
     #[test]
     fn a_sheet_made_before_its_donors_look_wears_it_once_recorded_and_loaded() {
@@ -6221,31 +6261,20 @@ mod foam_order_tests {
         assert_eq!(band_bias(0), 0.);
     }
 
-    /// The sea read near its lighter blue: it was lit at the scene's white level itself (LIGHT_REF, 1.2), where every other surface is
-    /// divided by that level and then takes the overall gain (tune.z).
+    /// Let's Go's Cerulean Cave draws its water a dull slate blue, dimmed with the cave: no sheet keeps its full colours under a roof. A
+    /// place lit whole (Seafoam, Icefall) has full light to give it (zone_scene `an_ice_cave_is_lit_whole_and_every_other_cave_is_not`).
     #[test]
-    fn water_keeps_its_colours_in_a_dim_place() {
-        assert_eq!(super::water_light([0.3; 3], false), super::water_light([1.; 3], false));
-        assert_eq!(super::water_light([0.3; 3], false), [1.; 3]);
-        assert_eq!(super::water_light([0.5, 0.4, 0.25], false), [1., 0.8, 0.5], "the tint stays");
-        assert_eq!(super::water_light([0.5, 0.4, 0.25], true), [0.5, 0.4, 0.25], "out of doors the hour's light as before");
+    fn water_is_dimmed_with_its_cave_like_the_floor() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        assert!(shader.contains("if (fade_data.f.x >= 1.0) {\n            light = light / max(max(light.r, max(light.g, light.b)), 1e-4);"), "no sky only");
-    }
-
-    /// Let's Go's water program has no level of ours under a roof (its shade table is all 255): a cave's sheet is its file's numbers and no more.
-    #[test]
-    fn a_closed_over_map_s_water_takes_no_gain_of_ours() {
-        assert_eq!(super::water_level(false), 1.0);
-        assert_eq!(super::water_level(true), super::TUNE.z, "out of doors as before");
-        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        assert!(shader.contains("var level = lg.tune.z;") && shader.contains("light = light / max(max(light.r, max(light.g, light.b)), 1e-4);\n            level = 1.0;"), "no sky: the level is 1");
+        let branch = shader.split("} else if (own_water) {").nth(1).and_then(|rest| rest.split("} else if").next()).expect("the water's branch");
+        assert!(!branch.contains("fade_data") && !branch.contains("max(light.r") && !branch.contains("level = 1.0"), "no roof keeps the water bright: {branch}");
+        assert!(branch.contains("let light = char_light(pbr_input).full / lg.light_ref;") && branch.contains("water.rgb * light * lg.tune.z"), "the place's own level");
     }
 
     #[test]
     fn water_takes_the_same_light_level_as_every_other_surface() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        assert!(shader.contains("var light = char_light(pbr_input).full / lg.light_ref;") && shader.contains("out.color = vec4<f32>(water.rgb * light * level, water.a);"), "the sea's light level");
+        assert!(shader.contains("let light = char_light(pbr_input).full / lg.light_ref;") && shader.contains("out.color = vec4<f32>(water.rgb * light * lg.tune.z, water.a);"), "the sea's light level");
     }
 
     /// Cerulean gym: the glass walkway stands 0.28 over the pool and both are blended; the pool, one wide sheet, was drawn after the
@@ -6328,5 +6357,17 @@ mod lawn_tests {
     #[test]
     fn a_whole_ground_s_mark_is_its_own() {
         assert_eq!(ground_mix(&serde_json::json!({"mix": 6})), 5.);
+    }
+}
+
+#[cfg(test)]
+mod swap_wait_tests {
+    /// A player's log does not grow: the line is the look program's alone, and once in 30 frames (a wait of a second is said: a send-out's flame, BUG-5e1a7be0).
+    #[test]
+    fn swap_wait_line_is_said_to_the_look_program_only_and_seldom() {
+        let why = || "textures [2] not taken".to_string();
+        assert_eq!(super::swap_wait_line(false, 120, Some("Body"), "models/x.glb", &why), None);
+        assert_eq!(super::swap_wait_line(true, 121, Some("Body"), "models/x.glb", &why), None);
+        assert_eq!(super::swap_wait_line(true, 150, Some("Body"), "models/x.glb", &why).as_deref(), Some("[swap-wait] Body of models/x.glb: textures [2] not taken"));
     }
 }

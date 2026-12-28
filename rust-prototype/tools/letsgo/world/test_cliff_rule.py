@@ -190,7 +190,7 @@ def test_a_flight_wears_let_s_go_s_stair_a_cell():
 def test_past_a_shut_edge_the_face_s_last_height_is_carried_on(monkeypatch):
     zone = dict(ground(['.....', '#####', '#####'], [[31] * 5] * 3), zone='z', border=['r'] * 4)
     seen = []
-    monkeypatch.setattr(make_zone, 'dressed', lambda ring, dress: seen.append(ring) or [])
+    monkeypatch.setattr(make_zone, 'dressed', lambda ring, dress, **kw: seen.append(ring) or [])
     make_zone.bordered(zone, 'tile', None, dict(floor={}, wall='wall'))
     reach = make_zone.skirt.BORDER_REACH
     column = [seen[0]['heights'][reach + z][reach + 2] for z in range(3, 9)]      # south of the middle column, outwards

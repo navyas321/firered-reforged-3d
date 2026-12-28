@@ -38,10 +38,16 @@ pub const WAKE_EFFECT: &str = "ev0440_WaterSplash";
 /// How far under the effect's own place its lowest water lies (the particle file's emitters: the stern's and the sides', metres).
 pub const WAKE_UNDER: f32 = 0.9;
 
+/// Where Let's Go's leaving scene puts that water along her hull, from her model's middle (cells, toward her bow): its
+/// `ev0440_ship.bseq` stands the emitter at x -12 from her ship's origin, whose hull runs from -16.6 to 9.7.
+pub const WAKE_ALONG: f32 = -8.55;
+
 /// That water along her hull and astern of it, turned as she is and laid on the sea: her model stands sunk to its water line, so at
 /// the model's own place every part of it was born under the water.
 pub fn wake_effect(ship: [f32; 3], turn: f32, sea: f32) -> crate::world_effects::Placed {
-    crate::world_effects::Placed { name: WAKE_EFFECT.to_owned(), at: [ship[0], sea + WAKE_UNDER, ship[2]], turn, scale: [1.; 3] }
+    let (sin, cos) = turn.sin_cos();
+    let at = [ship[0] + WAKE_ALONG * cos, sea + WAKE_UNDER, ship[2] - WAKE_ALONG * sin];
+    crate::world_effects::Placed { name: WAKE_EFFECT.to_owned(), at, turn, scale: [1.; 3] }
 }
 
 /// Task_SSAnneFinish's wait, in frames.
@@ -221,20 +227,32 @@ mod tests {
         assert_eq!((smoke.name.as_str(), smoke.at, smoke.turn, smoke.scale), ("ev0440_ShipSmoke", [3., 8., 25.], 0., [1.; 3]));
     }
 
-    /// Her wake is Let's Go's own effect of her leaving scene, no flat box of ours: on the sea (her model is sunk under it), astern
-    /// of her hull (13 cells each way from her model's middle, the stern at its +x end), as she stands and turned half round.
+    /// Her wake is Let's Go's own effect of her leaving scene, no flat box of ours: on the sea (her model is sunk under it), along
+    /// her hull (13 cells each way from her model's middle, the stern at its +x end, half 4.24 wide), as she stands and turned half
+    /// round. BUG-5e1a7bb5: its side sheets are the file's own 3.8 from the middle line, inside her hull, which hides them as Let's Go's
+    /// does; widened out of it they were a net up to her deck windows.
     #[test]
-    fn her_wake_is_let_s_go_s_effect_on_the_sea_astern_of_her() {
+    fn her_wake_is_let_s_go_s_effect_along_her_hull_on_the_sea() {
         let (ship, sea) = ([41., -1.5, 25.], -0.5);
-        // Where the file's emitters lie, from the effect's place (metres): astern, along each side.
-        let parts = [[21., -0.9, 0.], [10.5, -0.6, -3.8], [10.5, -0.6, 3.8], [11., -0.9, 3.1]];
-        for (turn, astern) in [(0., 1.0_f32), (std::f32::consts::PI, -1.)] {
+        // Where the file's parts lie, from the effect's place (metres): across the stern (two), along each side and its splash.
+        let (stern, sides) = ([[21.2, -0.6, 0.], [21., -0.9, 0.]], [[0., -0.6, -3.8], [21., -0.6, -3.8], [11., -0.6, -4.6]]);
+        for (turn, way) in [(0., 1.0_f32), (std::f32::consts::PI, -1.)] {
             let wake = wake_effect(ship, turn, sea);
-            assert_eq!((wake.name.as_str(), wake.turn, wake.scale), ("ev0440_WaterSplash", turn, [1.; 3]));
+            assert_eq!((wake.name.as_str(), wake.turn), ("ev0440_WaterSplash", turn));
             let (s, c) = wake.turn.sin_cos();
-            let made = parts.map(|[x, y, z]: [f32; 3]| [wake.at[0] + x * c + z * s, wake.at[1] + y, wake.at[2] + z * c - x * s]);
-            assert!((made[0][0] - ship[0]) * astern > 13., "behind her stern: {made:?}");
-            assert!(made.iter().all(|p| p[1] > sea - 0.01 && p[1] < sea + 0.5), "on the sea: {made:?}");
+            let made = |[x, y, z]: [f32; 3]| {
+                let [x, y, z] = [x * wake.scale[0], y * wake.scale[1], z * wake.scale[2]];
+                [wake.at[0] + x * c + z * s, wake.at[1] + y, wake.at[2] + z * c - x * s]
+            };
+            for p in stern.map(made) {
+                assert!(((p[0] - ship[0]) * way - 12.5).abs() < 1., "at her stern: {p:?}");
+                assert!(p[1] > sea - 0.01 && p[1] < sea + 0.5, "on the sea: {p:?}");
+            }
+            let along = sides.map(made);
+            assert!(along[..2].iter().all(|p| (p[2] - ship[2]).abs() < 4.), "her sheets inside her hull: {along:?}");
+            assert!((along[2][2] - ship[2]).abs() > 4.24, "her splash outside it: {along:?}");
+            let ahead = along.iter().map(|p| (p[0] - ship[0]) * way).fold(f32::MAX, f32::min);
+            assert!(ahead <= -8., "toward her bow: {ahead}");
         }
     }
 

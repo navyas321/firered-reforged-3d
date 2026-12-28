@@ -63,22 +63,31 @@ def field(cells, counters, height, pitch, shown=(), sky=False, beside=True):
     return out
 
 
-def posts(found, repeat=1.0):
-    """walls()'s rows of the round posts made by rule: `found` [(x, z, radius, height)], one on the middle of its cell, eight sides and a
-    top, in the wall's pale material (`patch` as walls())."""
+def posts(found, repeat=1.0, band=None):
+    """walls()'s rows of the round posts made by rule: `found` [(x, z, radius, height)], one on the middle of its cell, eight sides under a
+    domed top, in the wall's pale material; `band` (u, v, side), the orange of the counter's picture, rings it as FireRed draws its pillars."""
     out = []
     for x, z, radius, high in found:
-        ring = [(x + 0.5 + radius * math.cos(math.radians(45 * i + 22.5)), z + 0.5 - radius * math.sin(math.radians(45 * i + 22.5))) for i in range(8)]
-        for i in range(8):
-            a, b = ring[i], ring[(i + 1) % 8]
-            look = (math.cos(math.radians(45 * i + 45)), 0, -math.sin(math.radians(45 * i + 45)))
-            u, v, side = 0.0, 0.0, repeat
-            out.append(((x, z), 'wall', [((a[0], 0.0, a[1]), (u, v)), ((b[0], 0.0, b[1]), (u + side, v)),
-                                        ((b[0], high, b[1]), (u + side, v + side)), ((a[0], high, a[1]), (u, v + side))], look))
+        def ring(part, at):
+            return [((x + 0.5 + radius * part * math.cos(math.radians(45 * i + 22.5)), at, z + 0.5 - radius * part * math.sin(math.radians(45 * i + 22.5))))
+                    for i in range(8)]
+        shoulder = high - min(radius * 0.6, high / 4)      # where the dome begins
+        cuts = [(0.0, 'wall', (0.0, 0.0, repeat)), (shoulder, None, None)]
+        if band:
+            cuts = [cuts[0], (shoulder * 0.55, 'counter', band), (shoulder * 0.75, 'wall', (0.0, 0.0, repeat)), cuts[1]]
+        courses = [(1.0, lo, 1.0, hi, kind, look_, 0.0) for (lo, kind, look_), (hi, _, _) in zip(cuts, cuts[1:])]
+        courses.append((1.0, shoulder, 0.55, high, 'wall', (0.0, 0.0, repeat), 0.7))
+        for below, lo, above, hi, kind, (u, v, side), up in courses:
+            low, top = ring(below, lo), ring(above, hi)
+            for i in range(8):
+                k = (i + 1) % 8
+                flat = math.sqrt(1 - up * up)
+                look = (math.cos(math.radians(45 * i + 45)) * flat, up, -math.sin(math.radians(45 * i + 45)) * flat)
+                out.append(((x, z), kind, [(low[i], (u, v)), (low[k], (u + side, v)), (top[k], (u + side, v + side)), (top[i], (u, v + side))], look))
+        cap = ring(0.55, high)
         for i in range(1, 7, 2):      # the top, as three quads of the eight corners
-            four = [ring[0], ring[i], ring[i + 1], ring[(i + 2) % 8]]
-            u, v, side = 0.0, 0.0, repeat
-            out.append(((x, z), 'wall', [((px, high, pz), (u + (px - x) * side, v + (pz - z) * side)) for px, pz in four], (0, 1, 0)))
+            four = [cap[0], cap[i], cap[i + 1], cap[(i + 2) % 8]]
+            out.append(((x, z), 'wall', [(p, ((p[0] - x) * repeat, (p[2] - z) * repeat)) for p in four], (0, 1, 0)))
     return out
 
 
@@ -113,7 +122,9 @@ def walls(cells, height, pitch, repeat=1.0, stood=(), shown=(), counters=(), pat
         off = not (0 <= z < rows and 0 <= x < len(cells[z]))
         for dx, dz in NEAR:
             near = (x + dx, z + dz)
-            if near in heights:
+            if kind in ('counter', 'partition') and dz == 1 and near == (x, rows - 1) and near in heights:
+                low = 0.0      # its end against the room's south wall, which is not seen from the south: one looked into the block (BUG-5e1a7b85)
+            elif near in heights:
                 low = heights[near][1]
             elif -1 <= near[0] <= wide and -1 <= near[1] < rows:      # floor
                 if off and near in water:      # a harbour's hall stands open to the sea: no wall at its water's edge

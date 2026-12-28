@@ -58,7 +58,7 @@ pub fn stand(lo: [f32; 3], hi: [f32; 3], at: [f32; 2], facing: (i32, i32)) -> (f
 /// How tall the statue under the truck stands.
 pub const STATUE_HIGH: f32 = 1.0;
 /// The Mansion statue's plinth, in the piece's own measure: its front face (+z) and the height the switch sits at.
-pub const PLINTH_FRONT: f32 = 0.338;
+pub const PLINTH_FRONT: f32 = 0.243;
 const SWITCH_UP: f32 = 0.62;
 
 /// The switch on the plinth's front, in the statue piece's own measure: its middle, size and colour. It lies on the face, never off it:
@@ -235,6 +235,8 @@ mod statue_tests {
     /// BUG-5e1a7bbc: the switch floated beside a grey box, on the side away from the player, and pressing it showed nothing.
     #[test]
     fn the_switch_lies_on_the_plinth_s_face_toward_the_player_and_is_seen_to_go_in() {
+        // (the plinth's front face as the piece holds it at the switch's height; the piece's box is wider, by the figure's wings)
+        assert!((PLINTH_FRONT - 0.243).abs() < 1e-5, "the face the switch lies on is the plinth's own: {PLINTH_FRONT}");
         let ((out, size, red), (sunk, thin, green)) = (switch(false), switch(true));
         for (middle, size) in [(out, size), (sunk, thin)] {
             assert!((middle[2] - size[2] / 2. - PLINTH_FRONT).abs() < 1e-5, "its back on the face: {middle:?} {size:?}");

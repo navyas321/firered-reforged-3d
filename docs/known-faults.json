@@ -4,16 +4,8 @@
     {
       "id": "made-added-places-unfinished",
       "area": "Sevii Islands",
-      "sees": "The Sevii Islands, the Safari Zone and the other places Let's Go does not have are not finished: flat lawns, torn cliffs, bare trees, and caves and rooms with walls missing.",
+      "sees": "On the Sevii Islands and in the Safari Zone some ledges are torn, strips of lawn lie on some beaches, and in places the way is shut with nothing standing there to show it. The Trainer Tower and LORELEI's house still lack a few of FireRed's furnishings.",
       "since": "2.0.0",
-      "kind": "fault",
-      "in_readme": false
-    },
-    {
-      "id": "added-shores-unfinished-cliffs",
-      "area": "Sevii Islands",
-      "sees": "On the Sevii Islands and in the Safari Zone flat green pieces of lawn still stand out of some cliffs, and dark slivers lie in the water beside them, as at Cape Brink.",
-      "since": "2.0.2",
       "kind": "fault",
       "in_readme": false
     },
@@ -32,15 +24,6 @@
       "since": "2.0.0",
       "kind": "fault",
       "in_readme": false
-    },
-    {
-      "id": "lips-over-walked-cells",
-      "area": "Maps",
-      "sees": "In some places a ledge of grass or rock hides RED's feet.",
-      "since": "1.3.1",
-      "kind": "fault",
-      "in_readme": false,
-      "mended": true
     },
     {
       "id": "bug-catcher-net-cone",
@@ -91,22 +74,12 @@
       "in_readme": false
     },
     {
-      "id": "sevii-cliff-black-slits",
-      "area": "Sevii Islands",
-      "sees": "On some Sevii Islands cliff faces show black slits and torn slabs, as at Cape Brink, and torn pieces of cliff and lawn hang over the ground.",
-      "since": "1.3.2",
-      "kind": "fault",
-      "in_readme": false,
-      "mended": true
-    },
-    {
       "id": "view-hidden-in-places",
       "area": "Maps",
-      "sees": "In a few places something hides you or another person, as an awning by the S.S. ANNE or a tan sheet in the Safari Zone, or a pale glare lies on the walls.",
+      "sees": "When someone comes up and talks to you, they can stand hidden behind you.",
       "since": "1.3.2",
       "kind": "fault",
-      "in_readme": false,
-      "mended": true
+      "in_readme": false
     },
     {
       "id": "generic-move-looks",

@@ -51,7 +51,9 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     let c = cos(-params.place.z);
     let turned = vec2<f32>(off.x * c - off.y * s, off.x * s + off.y * c);
     let at = turned / wide / max(params.place.y, 0.01) + 0.5;
-    var old = textureSampleLevel(last, last_sampler, at, 0.0).rgb;
+    // A picture nobody composed is blank, alpha 0: it weighs nothing.
+    let kept = textureSampleLevel(last, last_sampler, at, 0.0);
+    var old = kept.rgb;
     let grey = vec3<f32>(dot(old, vec3<f32>(0.2126, 0.7152, 0.0722)));
     old = mix(grey, old, params.colour.z);
     old = (old - 0.5) * params.colour.y + 0.5;
@@ -60,7 +62,7 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     let axis = vec3<f32>(0.57735);
     let hc = cos(params.colour.w);
     old = old * hc + cross(axis, old) * sin(params.colour.w) + axis * dot(axis, old) * (1.0 - hc);
-    return vec4<f32>(mix(now, clamp(old, vec3<f32>(0.0), vec3<f32>(1.0)), clamp(params.place.x, 0.0, 1.0)), 1.0);
+    return vec4<f32>(mix(now, clamp(old, vec3<f32>(0.0), vec3<f32>(1.0)), clamp(params.place.x, 0.0, 1.0) * kept.a), 1.0);
 }
 "#;
 
@@ -215,6 +217,14 @@ mod tests {
             .unwrap();
         let clear = &app.world().get::<Camera>(camera).unwrap().clear_color;
         assert!(matches!(clear, bevy::camera::ClearColorConfig::Custom(colour) if colour.alpha() == 0.), "{clear:?}");
+    }
+
+    /// A picture nobody has composed yet is blank (alpha 0): the pass's pipeline may take longer than `SETTLE` to build, and the blank mixed
+    /// in showed the whole view a fifth darker for one frame as RAIN DANCE and SANDSTORM ended (BUG-5e1a7ba7). Its alpha says so.
+    #[test]
+    fn a_picture_nobody_composed_takes_no_weight() {
+        assert!(WGSL.contains("let kept = textureSampleLevel(last, last_sampler, at, 0.0);"), "the last picture is read with its alpha");
+        assert!(WGSL.contains("clamp(params.place.x, 0.0, 1.0) * kept.a"), "and weighs as much as it was composed");
     }
 
     /// The first pictures of a run take nothing of the last one; after them the game's weight, the turn in radians.

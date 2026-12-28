@@ -100,11 +100,26 @@ NO_PLACE = ('saffron_connection',)
 
 def under(place, zone, sets):
     """`zone` saying whether its place is under the open sky (open_sky.py), and lit so: the open air's lights at the whole of daylight where it
-    is, else those of its kind. A harbour or a deck stands on the sea under its sky and keeps the light it has."""
+    is, else those of its kind. A harbour or a deck stands on the sea under its sky and keeps the light it has. A cave the maker dresses as a
+    room (dress.json: the Tanoby chambers, built of dressed stone, which FireRed draws lit whole) is lit as a room and stays a cave."""
     import open_sky
     from world.read import light_keys
     sky = open_sky.of(place)
-    return dict(zone, sky=sky, **light_keys('route' if sky and not open_sky.on_the_sea(place) else zone['kind'], sets))
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'world', 'dress.json'), encoding='utf-8') as f:
+        built = str(json.load(f)['places'].get(zone.get('zone'), '')).startswith('room')
+    kind = 'route' if sky and not open_sky.on_the_sea(place) else 'room' if built and zone['kind'] == 'cave' else zone['kind']
+    return dict(zone, sky=sky, **light_keys(kind, sets))
+
+
+def ring_of(zone, place, attributes):
+    """FireRed's border block as the made zone carries it past its edge (world/skirt.py past), or None: an open-air town, route or wood, and
+    a cave under the open sky (a crag's summit) whose border is land, not sky."""
+    import open_sky
+    import wall_kinds
+    from world import skirt
+    if zone['kind'] in skirt.OUTDOOR or zone['kind'] == 'cave' and zone.get('sky') and not open_sky.border(place):
+        return wall_kinds.border(place, attributes)
+    return None
 
 
 def added(world, data, say):
@@ -160,7 +175,7 @@ def added(world, data, say):
                 zone['south_walls'] = rows
             elif any('T' in row for row in zone['tops']):
                 print('world: %s: FireRed draws no south wall of its own here: its tops stand as they are' % name)
-        if name not in rooms and zone['kind'] in skirt.OUTDOOR and (block := wall_kinds.border(maps[name], game['metatile_attributes'])):
+        if name not in rooms and (block := ring_of(zone, maps[name], game['metatile_attributes'])):
             zone['border'] = block      # what FireRed draws past its edge (world/skirt.py past)
         if name not in rooms:      # its ground's kind, its heights and a cave's walls, by FireRed's own cells (world/added_cells.py)
             zone = added_cells.applied(maps[name], zone)
@@ -430,7 +445,7 @@ def arguments(argv):
     argv, only = list(argv), None
     if '--only' in argv:
         at = argv.index('--only')
-        only = [name for name in argv[at + 1].split(',') if name] if at + 1 < len(argv) else []
+        only = [name.strip() for name in argv[at + 1].split(',') if name.strip()] if at + 1 < len(argv) else []
         del argv[at:at + 2]
     if len(argv) not in (2, 3) or only == []:
         raise SystemExit(__doc__)

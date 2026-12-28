@@ -43,6 +43,12 @@ pub fn placed(folder: &Path, zone: &str, offset: Cell) -> Vec<Placed> {
         .collect()
 }
 
+/// Each effect to draw with the seconds it is played at: a zone's own go on with the world's clock `secs`, those a scene plays start at
+/// 0 with their scene, `age` seconds old (BUG-5e1a7bb5: a part that fires once had long died by the time the S.S. ANNE left).
+pub fn timed<'a>(zone: impl Iterator<Item = &'a Placed>, scene: impl Iterator<Item = &'a Placed>, secs: f32, age: f32) -> impl Iterator<Item = (&'a Placed, f32)> {
+    zone.map(move |p| (p, secs)).chain(scene.map(move |p| (p, age)))
+}
+
 /// `effects.json`: a player for each effect it can read, by name. Each is a move of one particle step that has no end.
 pub fn parse(text: &str) -> HashMap<String, Made> {
     read(text).0
@@ -163,6 +169,22 @@ mod tests {
             assert_eq!(out[0].pos, [5., 2., 7.]);
             assert!((out[0].size[0] - 1.).abs() < 1e-4, "50 centimetres at twice the size");
         }
+    }
+
+    /// The S.S. ANNE's side water fires once and lives under two seconds: at her leaving it is drawn, however long the world has run.
+    #[test]
+    fn a_scenes_effect_that_fires_once_is_drawn_at_the_start_of_its_scene() {
+        let made = parse(
+            r#"{"effects":{"a":{"emitters":[{"delay":0,"duration":10,"every":1000,"count":1,"life":100,"size":[1,1,1],"radius":[0,0,0],
+                "picture":{"file":"pictures/p.png","across":1,"down":1,"frames":1}}]}}}"#,
+        );
+        let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3] };
+        let drawn = |zone: bool| {
+            let (mine, scene) = if zone { (Some(&place), None) } else { (None, Some(&place)) };
+            timed(mine.into_iter(), scene.into_iter(), 600., 0.05).map(|(p, secs)| sprites(&made["a"], secs, p).len()).sum::<usize>()
+        };
+        assert_eq!(drawn(false), 1, "at the start of its scene");
+        assert_eq!(drawn(true), 0, "a zone's own goes on with the world's clock, where it has long died");
     }
 
     /// Brilliant Diamond counts its frames thirty a second and says so in its file; a file that says nothing is Let's Go's sixty.

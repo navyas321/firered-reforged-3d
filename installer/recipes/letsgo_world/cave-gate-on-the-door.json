@@ -1,0 +1,22 @@
+{
+  "id": "cave-gate-on-the-door",
+  "areas": [
+    "four_island",
+    "kindle_road",
+    "mt_ember_exterior",
+    "navel_rock_exterior",
+    "outcast_island",
+    "resort_gorgeous",
+    "road010_2",
+    "road020",
+    "road020_2",
+    "road023_2",
+    "ruin_valley",
+    "sevault_canyon",
+    "tanoby_ruins",
+    "three_isle_port"
+  ],
+  "changes": "A cave's gate stands with its opening on the door, and Tanoby's mounds have no hole",
+  "gains": "The cave mouths of the islands and Kanto's added routes",
+  "at": "2.2.5"
+}

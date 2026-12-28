@@ -102,3 +102,129 @@ def test_a_mesh_part_shaped_by_a_flow_map_or_a_mask_is_left_out_with_a_line(monk
     monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
     assert [e['name'] for e in bd_particles.field(b'prefab')] == ['splash']
     assert capsys.readouterr().out == 'world: the fall part base is shaped by a flow map or a mask: left out\n'
+
+
+def test_a_controller_s_two_lists_are_each_picture_s_start_and_its_rate():
+    xyzw = lambda x=0.0, y=-0.0, z=0.0, w=-0.0: dict(x=x, y=y, z=z, w=w)
+    controller = dict(_UvScale0=[xyzw(1.0, 1.0), xyzw(2.5, 2.0), xyzw(1.0, 1.0)], _UvScale1=[xyzw(), xyzw(), xyzw()],
+                      _UvScroll0=[xyzw(), xyzw(0.0, 1.5, 1.0, -1.0), xyzw()], _UvScroll1=[xyzw(), xyzw(0.0, -3.0), xyzw()],
+                      _UvRotation=[xyzw(), xyzw(1.57), xyzw()])
+    first, second, third = bd_particles.places_of(controller)
+    assert second == {'times': [2.5, 2.0], 'at': [0.0, -1.5], 'slide': [0.0, 3.0], 'chance': [1.0, 1.0], 'turn': [0.0, 1.57, 0.0]}
+    assert first == {} and third == {}
+
+
+def _pushed(monkeypatch, floats=(), mode=0):
+    """`read` over one made-up pushed part of three pictures."""
+    from types import SimpleNamespace
+    import bdsp_unity
+    from PIL import Image
+    go = dict(m_PathID=2)
+    xyzw = lambda x=0.0, y=0.0: dict(x=x, y=y, z=0.0, w=0.0)
+    envs = [['_Texture%d' % i, dict(m_Texture=dict(m_PathID=i + 1, name=n), m_Scale=dict(x=1, y=1))] for i, n in enumerate(('flow_n', 'face', 'grain'))]
+    keys = {'_DistortionAnim%d' % i: dict(r=t, g=v, b=0, a=0) for i, (t, v) in enumerate(((0, 0.5), (0.25, 0.5), (0.75, 1), (1, 1)))}
+    numbers = dict(_Distortion=2, _DistortionStrengthX=0.2, _DistortionStrengthY=0.05, _MultiTextureMode=6, **dict(floats))
+    obj = lambda i, tree: SimpleNamespace(path_id=i, tree=tree)
+    held = {'GameObject': [obj(2, dict(m_Name='tail'))], 'Transform': [],
+            'MonoBehaviour': [obj(5, dict(m_GameObject=go, _UvRotation=[xyzw()] * 3, _UvScale0=[xyzw(1, 1), xyzw(1, 3), xyzw(1, 1)],
+                                          _UvScroll1=[xyzw(0, -3.0), xyzw(), xyzw()]))],
+            'ParticleSystemRenderer': [obj(12, dict(m_GameObject=go, m_RenderMode=mode, m_Materials=['worn']))],
+            'ParticleSystem': [obj(22, dict(m_GameObject=go))]}
+    worn = obj(30, dict(m_SavedProperties=dict(m_TexEnvs=envs, m_Floats=numbers, m_Colors=list(keys.items()))))
+
+    class Bundles:
+        def __init__(self, files):
+            pass
+
+        def of_type(self, kind):
+            return held.get(kind, [])
+
+        def typetree(self, o):
+            return o.tree
+
+        def ref(self, holder, pointer):
+            if pointer == 'worn':
+                return worn
+            return SimpleNamespace(read=lambda: SimpleNamespace(m_Name=pointer['name'], image=Image.new('RGBA', (4, 4)), m_ColorSpace=1))
+
+    monkeypatch.setattr(bdsp_unity, 'Bundles', Bundles)
+    monkeypatch.setattr(bd_particles, 'emitter', lambda name, t, *rest: {'name': name, 'unread': ['picture scroll']})
+    monkeypatch.setattr(bd_particles, 'fires', lambda made: True)
+    monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
+    images = {}
+    return bd_particles.read(b'prefab', images=images)[0], images
+
+
+def test_a_pushed_part_names_its_seen_picture_its_map_and_its_strength(monkeypatch):
+    part, images = _pushed(monkeypatch)
+    assert (part['shift'], part['places_by_life']) == ([0.2, -0.05], True)
+    assert part['bend_over'] == [[0, 0.5], [0.25, 0.5], [0.75, 1], [1, 1]]
+    assert (part['texture'], part['map'], part['third'][0]) == ('face', ['flow_n-bend', True], 'grain')
+    assert part['places'] == [{'times': [1.0, 3.0]}, {'slide': [0.0, 3.0]}, {}]
+    assert 'unread' not in part and {'face', 'flow_n-bend', 'grain'} <= set(images)
+
+
+def test_a_pushed_part_whose_second_picture_is_added_keeps_still_with_one_line(monkeypatch, capsys):
+    part, _images = _pushed(monkeypatch, floats={'_ColorTexture1BlendType': 1}.items())
+    assert 'shift' not in part and part['unread'] == ['picture scroll']
+    assert capsys.readouterr().out == '  a pushed part keeps still: its second picture is not multiplied\n'
+
+
+def test_a_trail_with_no_card_is_left_as_it_is(monkeypatch):
+    part, _images = _pushed(monkeypatch, mode=5)
+    assert 'shift' not in part and part['unread'] == ['picture scroll']
+
+
+def test_the_ways_the_maker_lays_a_part_are_the_ones_the_player_s_made_up_diamond_move_plays():
+    """The maker's half of made_play.rs `a_made_up_diamond_move_is_made_and_played_to_its_end`."""
+    from moves import bd_particles
+    assert {way for way, _ in bd_particles.BLENDS.values()} == {'add', 'over', 'subtract', 'multiply', 'screen', 'squared', 'reverse'}
+
+
+def test_an_iced_mesh_keeps_the_second_colour_the_colour_word_takes_from_others():
+    from moves import bd_particles
+    both = {'colour_2': [[0.0, 0.39, 0.68, 1.0]], 'alpha_2': [[0.0, 0.0], [0.26, 0.68]]}
+    e = {'combine': 'picture', 'ice': [1.0, 0.0, 2.0, 1.0], **both}
+    bd_particles.words(e, {'_ColorTextureExpression': 0.0}, set())
+    assert 'colour_2' not in e and 'alpha_2' not in e, 'the word takes them'
+    bd_particles.iced(e, both)
+    assert e['colour_2'] == both['colour_2'] and e['alpha_2'] == both['alpha_2']
+
+
+def test_a_materials_unused_key_slots_are_no_keys():
+    one = (1.0, 0.5, 1.0, 1.0)
+    assert bd_particles.real_keys([one] + [(0.0, 0.0, 0.0, 0.0)] * 7) == [one]
+    two = [(0.1, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.19)]
+    assert bd_particles.real_keys(two + [(0.0, 0.0, 0.0, 0.0)] * 6) == two, "a later key has a time of its own"
+    assert bd_particles.real_keys([(0.0, 0.0, 0.0, 0.0)] * 8) == [(0.0, 0.0, 0.0, 0.0)]
+    floats = {'_keywords': {'_COMBINER_LIGHTPARAM01'}, '_dissolve_keys': bd_particles.real_keys([one] + [(0.0,) * 4] * 7)}
+    e, unread = {'draw': 'mesh'}, {'combiner lightparam01'}
+    bd_particles.light_bd(e, floats, unread, {'colour_2': [[0.0, 1.0, 1.0, 1.0]]})
+    assert not unread and e['lit'] == [1.0, 0.5] and e['colour_2'], "one key over seven empty slots is a figure that stands: %r" % e
+
+
+def test_a_light_key_that_settles_early_is_the_held_one():
+    moved = [(0.1, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.16), (0.0, 0.0, 0.0, 1.0)]
+    assert bd_particles.held_key(moved) == (0.0, 0.0)
+    assert bd_particles.held_key([(1.0, 0.5, 0.0, 1.0)]) == (1.0, 0.5)
+    assert bd_particles.held_key([(0.1, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.6)]) is None, "changing through the life is not one figure"
+    e, unread = {'draw': 'mesh'}, {'combiner lightparam01'}
+    bd_particles.light_bd(e, {'_keywords': {'_COMBINER_LIGHTPARAM01'}, '_dissolve_keys': moved}, unread, {})
+    assert not unread and e['lit'] == [0.0, 0.0], e
+
+
+def test_a_sheet_played_by_speed_or_by_one_row():
+    curve = {'minMaxState': 1, 'scalar': 0.9999, 'maxCurve': {'m_Curve': [{'time': 0.0, 'value': 0.0}, {'time': 1.0, 'value': 1.0}]}}
+    still = {'speed': 0.0, 'unread': set()}
+    bd_particles.sheet_said(still, {'tilesX': 4, 'tilesY': 1, 'timeMode': 1, 'frameOverTime': curve}, None)
+    assert not still['unread'] and (still['play'], still['first']) == ('held', 0), still
+    moving = {'speed': 0.4, 'unread': set()}
+    bd_particles.sheet_said(moving, {'tilesX': 4, 'tilesY': 1, 'timeMode': 1, 'frameOverTime': curve}, None)
+    assert moving['unread'] == {'sheet time'}, "a particle that moves has a speed of its own"
+    rows = {'speed': 0.4, 'unread': set()}
+    bd_particles.sheet_said(rows, {'tilesX': 8, 'tilesY': 4, 'animationType': 1, 'frameOverTime': curve}, None)
+    assert not rows['unread'] and rows['frames_at'][-1][1] < 8 / 32, "the sweep stays in the first row: %r" % rows
+
+
+def test_adding_by_the_backs_alpha_is_adding_over_a_solid_back():
+    assert bd_particles.BLENDS[(1, 7, 0)] == bd_particles.BLENDS[(1, 1, 0)]

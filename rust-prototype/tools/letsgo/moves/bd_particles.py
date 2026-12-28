@@ -63,6 +63,18 @@ def colour_record(rec):
     return None
 
 
+def numbers(e, x):
+    """`x` with 0 where the file holds "not a number" (read as a screen writes one; a reading). A number without end is none
+    either, and holds the move."""
+    if isinstance(x, (list, tuple)):
+        return type(x)(numbers(e, v) for v in x)
+    if isinstance(x, float) and not math.isfinite(x):
+        if x == x:
+            e['unread'].add('colour state')
+        return 0.0
+    return x
+
+
 def _at(keys, t):
     """The values of `keys` ([[time, value, ...], ...]) at `t`, straight between two keys and held past the ends."""
     before = keys[0]
@@ -90,20 +102,11 @@ def colours(e, t, stripe=None):
     custom data: a trail cannot carry the particle's two."""
     custom, over = t.get('CustomDataModule') or {}, t.get('ColorModule') or {}
 
-    def numbers(x):
-        """`x` with 0 where it holds no number (the file's own "not a number"), and the move held: none is made up."""
-        if isinstance(x, (list, tuple)):
-            return type(x)(numbers(v) for v in x)
-        if isinstance(x, float) and x != x:
-            e['unread'].add('colour state')
-            return 0.0
-        return x
-
     def read(rec):
         got = colour_record(rec)
         if got is None:
             e['unread'].add('colour state')
-        return numbers(got)
+        return numbers(e, got)
 
     def put(key, got):
         colour, alpha, low, pick = got
@@ -156,7 +159,9 @@ DRAWS = {0: 'billboard', 1: 'stretched', 2: 'flat', 3: 'upright', 4: 'mesh', 5: 
 # of what is behind, stays unread: its material also asks for the alpha test, which is not read.
 BLENDS = {(5, 1, 0): ('add', None), (5, 10, 0): ('over', None), (5, 1, 2): ('subtract', None), (0, 3, 0): ('multiply', None),
           (4, 1, 0): ('screen', None), (1, 0, 0): ('over', 'solid'), (1, 10, 0): ('over', 'premultiplied'), (1, 1, 0): ('add', 'solid'),
-          (3, 10, 0): ('squared', None), (5, 10, 2): ('reverse', None)}
+          (3, 10, 0): ('squared', None), (5, 10, 2): ('reverse', None),
+          # (one, the back's own alpha): the back of a battle is solid, so it is (1, 1)
+          (1, 7, 0): ('add', 'solid')}
 # What the reader does not read, by name. HOLDS: the move keeps our look (moves/made.py `lacks`). Every other name is only said.
 HOLDS = ('colour state', 'combine', 'blend pair', 'render mode', 'sheet grid', 'sheet time', 'sub-emitter', 'trail', 'primitive colour',
          'primitive alpha', 'alpha expression', 'fresnel', 'starting half turn', 'picture channel')
@@ -169,14 +174,14 @@ KEYWORDS = frozenset(('_ALPHABLEND_ON', '_CASCADE_SINGLE', '_STRIPEENABLED_OFF',
                       '_SPHEREMAPENABLED_TEX1_OFF', '_SPHEREMAPENABLED_TEX2_OFF'))
 
 
-def component_picture(image, sx, sy, across=1, down=1):
+def component_picture(image, sx, sy, across=1, down=1, turn=0.0):
     """A card's picture as its component's scale shows it, cell by cell of a sheet of `across` by `down`: up to 1 that share of it
     about its middle, above 1 the picture that many times from its lower left corner (as Unity lays a repeated picture), mirrored
-    below 0."""
+    below 0. A `turn` of quarters turns each cell first, counter to the clock for a turn above 0 (the trail's reading)."""
     from PIL import Image
     if across * down > 1:
         width, height = image.width // across, image.height // down
-        cells = [[component_picture(image.crop((c * width, r * height, (c + 1) * width, (r + 1) * height)), sx, sy)
+        cells = [[component_picture(image.crop((c * width, r * height, (c + 1) * width, (r + 1) * height)), sx, sy, turn=turn)
                   for c in range(across)] for r in range(down)]
         wide, high = cells[0][0].size
         sheet = Image.new(cells[0][0].mode, (wide * across, high * down))
@@ -184,6 +189,9 @@ def component_picture(image, sx, sy, across=1, down=1):
             for c, cell in enumerate(row):
                 sheet.paste(cell, (c * wide, r * high))
         return sheet
+    quarters = round(turn / (math.pi / 2)) % 4
+    if quarters:
+        image = image.transpose((None, Image.Transpose.ROTATE_90, Image.Transpose.ROTATE_180, Image.Transpose.ROTATE_270)[quarters])
     width, height = image.size
     wide, high = max(1, round(width * abs(sx))), max(1, round(height * abs(sy)))
     left = (width - wide) // 2 if wide <= width else 0
@@ -198,9 +206,10 @@ def component_picture(image, sx, sy, across=1, down=1):
 
 
 def component_applies(mode, turn, sx, sy):
-    """Whether the component's scale is laid on the emitter's picture: cards, stretched cards and meshes (Unity's render modes 0, 1
-    and 4), unturned."""
-    return mode in (0, 1, 4) and not turn and sx != 0 and sy != 0
+    """Whether the component's scale (and turn) is laid on the emitter's picture: cards, stretched cards and meshes (Unity's render
+    modes 0, 1 and 4), unturned; a card (mode 0) also where it is turned by quarters."""
+    quarter = abs(turn - round(turn / (math.pi / 2)) * math.pi / 2) < 0.02
+    return mode in (0, 1, 4) and (not turn or mode == 0 and quarter) and sx != 0 and sy != 0
 
 
 # Keywords the game's shader holds no variant of (`no_variant`): the material says them and nothing is drawn differently.
@@ -224,16 +233,40 @@ def combiner_of(floats):
     return next((w[len('_COMBINER_'):].lower() for w in sorted(said_words(floats.get('_keywords', ()))) if w.startswith('_COMBINER_')), None)
 
 
+def real_keys(keys):
+    """A material's `_CombinerAnim0_0..7` without the slots it does not use: all four numbers nothing, after the first. A key past the
+    first stands later in the life than the one before, so it is never all nothing."""
+    keys = list(keys)
+    while len(keys) > 1 and not any(keys[-1]):
+        keys.pop()
+    return keys
+
+
+# A light key that changes only at the start of the life, and then holds: the held one is read (a reading; the player takes one
+# figure for a life). This is the latest share of the life by which it must hold.
+SETTLED = 0.2
+
+
+def held_key(keys):
+    """The (x, y) a material's light keys hold for the life: their one figure, or the one they settle on by `SETTLED`; None else."""
+    figure = lambda k: (round(k[0], 4), round(k[1], 4))
+    if len({figure(k) for k in keys}) == 1:
+        return keys[0][:2]
+    settled = min(k[3] for k in keys if figure(k) == figure(keys[-1]))
+    return keys[-1][:2] if settled <= SETTLED else None
+
+
 def light_bd(e, floats, unread, second):
     """`_COMBINER_LIGHTPARAM01` on a mesh (`light_bd`): as Let's Go's lit meshes, whose twins hold the same numbers, the first light
     table is read `x` further on and `y` of the second is added, `x`, `y` of the first key `_CombinerAnim0_0`. The second colour is
     kept. Keys that differ over the life, or an emitter that is no mesh, are not read."""
     from . import lg_particles
     keys = floats.get('_dissolve_keys') or ()
-    if (combiner_of(floats) != 'lightparam01' or 'light_bd' not in lg_particles.ON or e.get('draw') != 'mesh' or not keys
-            or len({(round(k[0], 4), round(k[1], 4)) for k in keys}) != 1):
+    if (combiner_of(floats) != 'lightparam01' or 'light_bd' not in lg_particles.ON
+            or e.get('draw') != 'mesh' or not keys or held_key(keys) is None):
         return
-    e['lit'] = [_n(keys[0][0]), _n(keys[0][1])]
+    held = held_key(keys)
+    e['lit'] = [_n(held[0]), _n(held[1])]
     e.update(second)
     unread.discard('combiner lightparam01')
 
@@ -275,6 +308,12 @@ def ice(e, floats, unread):
     unread.discard('combiner ice01')
 
 
+def iced(e, both):
+    """The ice combiner mixes with the second colour and adds its second picture by that colour's alpha, whatever the word for the
+    colour picture says: with them taken away the player mixed with black and added the picture whole (HAIL's striped flakes)."""
+    e.update(both)
+
+
 def picture_second(tables, lit=None):
     """Whether the second table is a picture of its own that no rule reads, so the emitter is held: no 256 wide ramp, and not the
     small 4 x 4 one (`light_third`, a reading: its middle row is what the light adds). With the key `lit` given: it is only ever
@@ -307,8 +346,7 @@ def holds(name):
     return name in HOLDS or name.startswith('distortion ') or name.startswith('keyword ') or name.startswith('combiner ') and name != 'combiner motion'
 MODULES = (('SubModule', 'sub-emitter'), ('NoiseModule', 'noise'), ('CollisionModule', 'collision'))
 # (the start of a material number's name, the values that ask nothing, what is said of any other)
-NUMBERS = (('_CombinerAnim', (0,), 'combiner motion'), ('_UvScroll', (0,), 'picture scroll'),
-           ('_SoftParticlesEnabled', (0,), 'soft particle'))
+NUMBERS = (('_CombinerAnim', (0,), 'combiner motion'), ('_UvScroll', (0,), 'picture scroll'))
 
 
 def numbers_of(tree):
@@ -354,7 +392,7 @@ def trail_said(e, trail, turned=None):
                   'inherit': bool(trail.get('inheritParticleColor'))}
     aging = trail.get('colorOverLifetime') or {}
     if aging:
-        got = colour_record(aging)
+        got = numbers(e, colour_record(aging))
         if got is None:
             e['unread'].add('colour state')
         elif any(v != 1.0 for keys in got[:2] for key in keys for v in key[1:]):
@@ -404,8 +442,19 @@ def sheet_said(e, sheet, picture):
     if cells < 2 or not over:
         return
     mode = sheet.get('timeMode', 0)
-    if mode == 1 or sheet.get('animationType', 0) == 1:     # the cell by the particle's speed, or one row of the sheet
-        e['unread'].add('sheet time')
+    row = sheet.get('animationType', 0) == 1
+    if mode == 1:                                           # by the particle's speed: one that never moves holds speed nothing's cell
+        if row or e.get('speed') or e.get('push') or e.get('velocity') or e.get('fall'):
+            e['unread'].add('sheet time')
+            return
+        at = _curve(over)[0][1] if over['minMaxState'] in (1, 2) else 0.0
+        e['play'], e['first'] = 'held', min(max(int(at * cells), 0), cells - 1)
+        return
+    if row:     # one row of the sheet, a random one for each particle: the first row for all of them (a reading)
+        if mode or over['minMaxState'] not in (1, 2):
+            e['unread'].add('sheet time')
+            return
+        e['frames_at'] = [[at, _n(min(value, 1.0) * (across - 0.5) / cells)] for at, value in _curve(over)]
         return
     if mode == 2:                                           # by a frame rate
         e['fps'] = _n(sheet.get('fps', 30.0))
@@ -636,6 +685,8 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
         unread |= unknown_keywords(material.get('_keywords', ()))
         if material.get('_TexRgbPowRef', 1) not in (0, 1):
             e['picture_power'] = _n(material['_TexRgbPowRef'])
+        if material.get('_SoftParticlesEnabled', 0):      # thinned where the scene is this close behind, in cells (Unity's metres)
+            e['soft'] = _n(material.get('_SoftParticlesFarFadeDistance', 0.0))
         for start_of, asks_nothing, said in NUMBERS:
             if any(k.startswith(start_of) and v not in asks_nothing for k, v in material.items()):
                 unread.add(said)
@@ -676,6 +727,7 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
             unread.add('keyword stripeenabled_on')
     colours(e, t, stripe)
     second = {k: e[k] for k in ('colour_2', 'colour_2_low') if k in e}       # as the file holds it: a dissolve keeps it
+    both = {k: e[k] for k in ('colour_2', 'colour_2_low', 'alpha_2', 'alpha_2_low') if k in e}      # the ice combiner uses them
     words(e, material or {}, unread)
     primitive(e, material or {}, unread)
     # A combiner is not drawn: its stand-in is the first picture whole times the first colour. A dissolve with keys also wears away.
@@ -697,6 +749,8 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     light_bd(e, material or {}, unread, second)
     sphere(e, material or {}, unread)
     ice(e, material or {}, unread)
+    if 'ice' in e:
+        iced(e, both)
     if start.get('rotation3D') and e.get('draw') == 'mesh':      # Unity's own three, in its order (z, x, y): the player mirrors them
         three = [list(map(_n, _ends(start[k]))) if k in start else [0.0, 0.0] for k in ('startRotationX', 'startRotationY', 'startRotation')]
         if any(axis[0] for axis in three):      # (about z alone too: without it the mesh is turned about the upright)
@@ -924,6 +978,72 @@ def apart_of(bundles, material, tree, floats, k):
         said += '-t%g,%g' % scale
     return (said, image, int(floats.get('_ColorTexture%dBlendType' % k, 0)), int(floats.get('_AlphaTexture%dBlendType' % k, 0)),
             getattr(held, 'm_ColorSpace', 1) == 0)
+
+
+def places_of(controller, count=3):
+    """Each picture's own place from a part's `MaterialController`, one per slot (moves/FORM.md, `places`): `_UvScroll0` is where a
+    picture starts (x, y) and how far its particle's chance puts it (z, w), `_UvScroll1` how far it goes in a life. A reading: two
+    lists as start and rate, taken away as Let's Go's are; the file counts v downward, so its v numbers have their sign turned."""
+    def four(field, k):
+        held = controller.get(field) or []
+        return [held[k].get(a, 0.0) if k < len(held) else 0.0 for a in 'xyzw']
+    out = []
+    for k in range(count):
+        scale = four('_UvScale0', k)[:2] if k < len(controller.get('_UvScale0') or []) else [1.0, 1.0]
+        gain = four('_UvScale1', k)[:2]
+        at_x, at_y, far_x, far_y = four('_UvScroll0', k)
+        rate_x, rate_y = four('_UvScroll1', k)[:2]
+        keys = (('times', scale, [1.0, 1.0]), ('times_step', gain, [0.0, 0.0]), ('at', [at_x, -at_y], [0.0, 0.0]),
+                ('slide', [rate_x, -rate_y], [0.0, 0.0]), ('chance', [far_x, -far_y], [0.0, 0.0]),
+                ('turn', [0.0, four('_UvRotation', k)[0], 0.0], [0.0, 0.0, 0.0]))
+        out.append({name: [_n(v + 0.0) for v in value] for name, value, plain in keys if value != plain})
+    return out
+
+
+WRAP_WORDS = ('repeat', 'clamp', 'mirror', 'clamp')     # Unity's numbers: the fourth, mirrored once and clamped, ends clamped
+
+
+def pushed(bundles, material, tree, floats, controller, images):
+    """A part whose first picture only shifts where the second is read (`_Distortion` 2), with its controller: the second is the
+    part's picture, the first its map, the third a mask, each at its own place (`places_of`), by this strength over the life. None
+    where it is not one we can lay: it then keeps still as one picture, and why is said."""
+    envs = dict(tree['m_SavedProperties']['m_TexEnvs'])
+    bound = lambda k: (envs.get('_Texture%d' % k) or {}).get('m_Texture', {}).get('m_PathID')
+    if controller is None or combiner_of(floats) or '_Texture1' not in multiplied(floats) or not bound(0) or not bound(1):
+        return None
+    if floats.get('_ColorTexture1BlendType', 0) or floats.get('_AlphaTexture1BlendType', 0):
+        print('  a pushed part keeps still: its second picture is not multiplied')
+        return None
+    wraps = {}
+
+    def slot(k, raw=False):
+        env = envs['_Texture%d' % k]
+        held = bundles.ref(material, env['m_Texture']).read()
+        scale, offset, wrap = placing(env, held)
+        channels, image = ('-bend', picture_held(held)) if raw else picture_of(picture_held(held), floats, k)
+        if scale != (1, 1) or offset != (0, 0):
+            image = placed(image, scale, offset, wrap)
+            channels += '-st%g,%g,%g,%g,%d%d' % (*scale, *offset, *wrap)
+        wraps[k] = [WRAP_WORDS[w] for w in wrap]
+        images.setdefault(held.m_Name + channels, image)
+        return held, held.m_Name + channels, getattr(held, 'm_ColorSpace', 1) == 0
+
+    held, name, linear = slot(1)
+    keys = [dict(tree['m_SavedProperties'].get('m_Colors') or ()).get('_DistortionAnim%d' % i) for i in range(4)]
+    made = {'shift': [_n(floats.get('_DistortionStrengthX', 0.0)), _n(-floats.get('_DistortionStrengthY', 0.0) + 0.0)],
+            'places_by_life': True, 'map': [slot(0, raw=True)[1], True]}
+    over = [[_n(k['r']), _n(k['g'])] for k in keys if k]
+    if any(v != 1.0 for _t, v in over):
+        made['bend_over'] = over
+    order = [1, 0]
+    if '_Texture2' in multiplied(floats) and bound(2):
+        _held, third, third_linear = slot(2)
+        made['third'] = [third, int(floats.get('_ColorTexture2BlendType', 0)), int(floats.get('_AlphaTexture2BlendType', 0)), third_linear]
+        order.append(2)
+    places = places_of(controller)
+    made['places'] = [places[k] for k in order]
+    made['wraps'] = [wraps[k] for k in order]
+    return made, held, name, linear
 
 
 def mesh_of(pos, uv, tris, colours=()):
@@ -1177,6 +1297,15 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
     aparts = {}      # a picture held apart from the first (the sphere map's), by its game object
     worn = {}                                           # a game object's first material: its numbers and its picture's name
     flow_only = set()                                   # game objects left out: nothing of ours can colour them
+    from . import lg_particles                          # (it imports this module)
+    controllers, pushes = {}, {}                        # a game object's `MaterialController`; what a pushed part wears
+    for o in bundles.of_type('MonoBehaviour'):
+        try:
+            t = bundles.typetree(o)
+        except Exception:       # (a component whose own script's fields the bundle does not carry)
+            continue
+        if t.get('_UvRotation') and t.get('_UvScale0'):
+            controllers[t['m_GameObject']['m_PathID']] = t
     for o in bundles.of_type('ParticleSystemRenderer'):
         t = bundles.typetree(o)
         material = next((m for m in (bundles.ref(o, p) for p in t['m_Materials']) if m), None)
@@ -1196,7 +1325,7 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             floats['_fresnel'] = [anim['_FresnelAlphaRef'][c] for c in 'rg']
         if '_StripeColor0' in anim and '_StripeColor1' in anim:
             floats['_stripe'] = [tuple(anim[k][c] for c in 'rgba') for k in ('_StripeColor0', '_StripeColor1')]
-        floats['_dissolve_keys'] = [tuple(anim[k][c] for c in 'rgba') for k in ('_CombinerAnim0_%d' % i for i in range(8)) if k in anim]
+        floats['_dissolve_keys'] = real_keys([tuple(anim[k][c] for c in 'rgba') for k in ('_CombinerAnim0_%d' % i for i in range(8)) if k in anim])
         bound, moved = main_env(tree), False
         if colour and images is not None and bound:
             go = t['m_GameObject']['m_PathID']
@@ -1206,7 +1335,14 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
                 flow_only.add(go)
         pointer = bound and bound['m_Texture']
         texture = bundles.ref(material, pointer) if pointer and images is not None else None
-        if texture and floats.get('_Distortion') == 1:      # an offset map: its values as they are, no colour made of them
+        push = None
+        if texture and floats.get('_Distortion') == 2 and 'bd_push' in lg_particles.ON and not colour and t.get('m_RenderMode') != 5:
+            push = pushed(bundles, material, tree, floats, controllers.get(t['m_GameObject']['m_PathID']), images)
+        if push:
+            made_push, held, picture, linear = push
+            raw = held.m_Name
+            pushes[t['m_GameObject']['m_PathID']] = made_push
+        elif texture and floats.get('_Distortion') == 1:      # an offset map: its values as they are, no colour made of them
             held = texture.read()
             raw = held.m_Name
             scale, offset, wrap = placing(bound, held)
@@ -1237,14 +1373,9 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
         worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t), t, picture and images[picture].size, raw
         if images is not None and combiner_of(floats) == 'lightparam01':
             tables[t['m_GameObject']['m_PathID']] = tables_of(bundles, material, tree)
-    turns = {}                  # a game object's `MaterialController`: its first picture's turn and scale
-    for o in bundles.of_type('MonoBehaviour'):
-        try:
-            t = bundles.typetree(o)
-        except Exception:       # (a component whose own script's fields the bundle does not carry)
-            continue
-        if t.get('_UvRotation') and t.get('_UvScale0'):
-            turns[t['m_GameObject']['m_PathID']] = t['_UvRotation'][0]['x'], t['_UvScale0'][0]['x'], t['_UvScale0'][0]['y']
+    # (a game object's first picture's turn and scale; a pushed part's are its places')
+    turns = {go: (t['_UvRotation'][0]['x'], t['_UvScale0'][0]['x'], t['_UvScale0'][0]['y'])
+             for go, t in controllers.items() if go not in pushes}
     out, off = [], switched_off(bundles)
     for o in bundles.of_type('ParticleSystem'):
         t = bundles.typetree(o)
@@ -1268,9 +1399,9 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             sheet = t.get('UVModule') or {}
             across, down = (sheet.get('tilesX', 1), sheet.get('tilesY', 1)) if sheet.get('enabled') else (1, 1)
             if component_applies(renderer['m_RenderMode'], turn, sx, sy):
-                worn_as = '%s-part%g,%g' % (picture, sx, sy) + ('' if across * down == 1 else ',%dx%d' % (across, down))
+                worn_as = '%s-part%g,%g' % (picture, sx, sy) + ('' if across * down == 1 else ',%dx%d' % (across, down)) + (',turn%d' % (round(turn / (math.pi / 2)) % 4) if turn else '')
                 if images is not None:
-                    images.setdefault(worn_as, component_picture(images[picture], sx, sy, across, down))
+                    images.setdefault(worn_as, component_picture(images[picture], sx, sy, across, down, turn))
                     picture = worn_as
             else:
                 made['unapplied'] = True
@@ -1290,8 +1421,12 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
                     made['apart'] = aparts[t['m_GameObject']['m_PathID']]
                 if linear:
                     made['linear'] = True
+        if picture and t['m_GameObject']['m_PathID'] in pushes:
+            made.update(pushes[t['m_GameObject']['m_PathID']])
+            made['unread'] = [u for u in made.get('unread', ()) if u != 'picture scroll']
+            if not made['unread']:
+                del made['unread']
         out.append((o.path_id, t, made))
-    from . import lg_particles                              # (it imports this module)
     colliding = [(t, made) for _i, t, made in out if (t.get('CollisionModule') or {}).get('enabled')]
     if colliding:
         stands = chains(bundles)

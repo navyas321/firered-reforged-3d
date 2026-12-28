@@ -371,6 +371,25 @@ def give_borrowed(waza, data, out_dir, infos, folder=None, further=None, first=N
     return out
 
 
+def take_lent(files, lent, lies, further, records):
+    """Puts each lent first picture (`give_borrowed`) on its emitter, and wears it as one of the file's own is worn (`wear`): on a mesh
+    that slides it lies by its slot's wrap, without which the game draws its edge out over the whole mesh. `lies` the lent slots,
+    `further` the emitters' other lent slots, `records` the emitters as read, whose own slide is taken again."""
+    for file, pictures in lent.items():
+        for (i, name), picture in pictures.items():
+            emitters = files.get(file, [])
+            if i >= len(emitters) or emitters[i]['name'] != name:
+                continue
+            e = emitters[i]
+            e['picture'] = dict(picture)
+            if 'mesh' not in e:
+                continue
+            slide = records.get(file, [])[i].get('slide')
+            if slide:
+                e['slide'] = [list(k) for k in slide]
+            wear(e, [lies[file][(i, name)]] + list(further.get(file, {}).get((i, name), ())))
+
+
 def materials_of(waza, source):
     """The materials of the effect model `source`, a path under the game's battle effects' `model` folder."""
     import gfbmdl
@@ -875,13 +894,14 @@ def shape(picture, mask, info, out_dir):
     picture['file'] = rel
 
 
-def square_ends(files, out_dir):
+def square_ends(files, out_dir, unity=False):
     """Marks each trail of `files` whose picture still shows at its border (over half): the player lays the picture along the whole
-    strip and cuts nothing, so the streak ends square (seen: Karate Chop)."""
+    strip and cuts nothing, so the streak ends square (seen: Karate Chop). `unity`: Brilliant Diamond's, which its game lays the same
+    way at one width: marked only where something of the picture is left unapplied."""
     from PIL import Image, ImageChops
     for emitters in files.values():
         for e in emitters:
-            if 'trail' not in e or not e.get('picture'):
+            if 'trail' not in e or not e.get('picture') or unity and not e.get('unapplied'):
                 continue
             with Image.open(os.path.join(out_dir, e['picture']['file'])) as img:
                 red, green, blue, alpha = img.convert('RGBA').split()
@@ -1027,7 +1047,7 @@ def _apart_one(name, e, told, infos, out_dir):
             if blend:
                 picture[key][join] = ('add', 'subtract')[blend - 1]
     if 'places' in r:
-        r['places'] = places
+        r['places'] = places = counted(places, worn)
     draw_picture(name, r, {k: v for k, v in words.items() if 'BlendType' not in k}, {}, infos, out_dir)
     for k, key, _slot in further:
         one = picture[key]
@@ -1080,8 +1100,8 @@ def edges(e, out_dir):
         p = places[k] if k < len(places) else {}
         times = [p.get('times', [1, 1])[a] + p.get('times_chance', [0, 0])[a] * (1 + r) + p.get('times_step', [0, 0])[a] * age
                  for a in (0, 1)]
-        at = [0.5 - 0.5 * times[a] - (p.get('at', [0, 0])[a] + p.get('chance', [0, 0])[a] * (1 - 2 * r) + p.get('slide', [0, 0])[a] * age)
-              for a in (0, 1)]
+        at = [((1 - times[a]) / 2 - (p.get('at', [0, 0])[a] + p.get('chance', [0, 0])[a] * (1 - 2 * r) + p.get('slide', [0, 0])[a] * age))
+              / p.get('copies', [1, 1])[a] for a in (0, 1)]
         frame, start, chance = p.get('turn', [0, 0, 0])
         return times, at, frame * age + start + chance * (1 + r)
 
@@ -1149,6 +1169,17 @@ def apart(files, before, manifest, infos, out_dir, stood=()):
             e.pop('unmasked', None)
 
 
+def counted(places, worn):
+    """`places` with each picture's copies as its export holds them (`doubled`), one set for each slot of `worn`."""
+    out = []
+    for one, s in zip(places, list(worn) + [{}] * len(places)):
+        one = {k: v for k, v in one.items() if k != 'copies'}
+        if one and doubled(s) != [1, 1]:
+            one['copies'] = doubled(s)
+        out.append(one)
+    return out
+
+
 def _lay_one(e, told):
     """A card with one picture whose own set lays it more or less than once, or away from the middle: its record takes that set as
     `places` and its slot's wraps, as the game reads the picture (CRUNCH's five teeth lie twice across, mirrored: ten). Whether it did.
@@ -1167,7 +1198,7 @@ def _lay_one(e, told):
         return False
     # (a picture drawn twice is exported doubled, as `_apart_one` takes it)
     picture['wrap'] = [['repeat' if n == 2 and w == 'mirror' else w for n, w in zip(repeat, s['wrap'])]]
-    e['places'] = places[:1]
+    e['places'] = counted(places[:1], slots)
     return True
 
 
@@ -1255,7 +1286,7 @@ def open_cards(files, out_dir, stretched=(), grids=None, lens=(), screens=None, 
     whose pivot is on the border it shows at. A card still open whose sheet other emitters of the game say another way (`grids`
     {(picture, cells): {(across, down)}}, its `sheet_of`), and closed that way, takes it. A solid card of a file of `lens` is carried
     before the camera: a tint over the view, whose edges are not seen. A card of a file of `screens` (`screen_cards`) is open only
-    where a border it shows at lies inside the view. `unity`: Brilliant Diamond's files, whose world cards are drawn whole (no hidden
+    where a border it shows at lies inside the view. `unity`: Brilliant Diamond's files, whose cards are drawn whole (no hidden
     mask): open only where something of the picture's own component is left unapplied (`unapplied`)."""
     for name, emitters in files.items():
         for e in emitters:
@@ -1271,11 +1302,11 @@ def open_cards(files, out_dir, stretched=(), grids=None, lens=(), screens=None, 
             unseen = e.get('distorts') or (e.get('alpha') and not any(k[1] > 0 for k in e['alpha']))
             sheet = e.pop('sheet_of', None)
             left = e.pop('unapplied', False)
+            if unity and not left:          # its screen cards are drawn as its world cards are
+                continue
             if screens and name in screens:
                 if card(e) and not unseen and shows_at_border(name, e, out_dir) and seen_edge(name, e, out_dir, screens[name]):
                     e['open_card'] = True
-                continue
-            if unity and not left:
                 continue
             if not (card(e) and not unseen and shows_at_border(name, e, out_dir, lens=name in lens)):
                 continue
@@ -1319,12 +1350,16 @@ PLAYS_CHILDREN = True
 # which are the particle's own (a reading too). Settled by that; off again if a look at the game says wrong.
 TRAIL_PARTS_SETTLED = True
 # Records with nothing to show.
-NOTHING = frozenset(('0x78', '0xa4', '0xba', '0xcc', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
+# (0x58, on EARTHQUAKE's floor model alone: no word for what it does; read as showing nothing, a reading)
+NOTHING = frozenset(('0x58', '0x78', '0xa4', '0xba', '0xcc', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
 # Records read as showing nothing, each under a kind of `lg_particles.ON` so it can be switched off. 0x79 stands only beside a
 # sound's cue, on its frame and track; no file names what it does to the sound.
 NOTHING_READ = {'0x79': 'sound_companion',
                 # (the scene's own field and ground effects hidden for a move, by the command's names: we have none to hide)
                 'SpecialObjectRenderVisible': 'scene_hidden',
+                # (the camera told to mind the ground, or not: ours stands where its step puts it; a reading, as
+                # Brilliant Diamond's other word for it is taken in NOTHING)
+                'CameraCheckGroundFlg': 'camera_ground',
                 # (a blur we do not draw: how much of the camera's background blur there is, scaled during a move)
                 'DprSetDOFSensorScale': 'blur_not_drawn',
                 # It names a motion table and a pack that neither game holds.
@@ -1457,12 +1492,40 @@ def glint_part(models, held, materials, table=lambda source, name: None):
 # Moves drawn with a stand-in though a part of theirs is not read (the owner's yes); the rest is the game's own file. A move's words:
 # 'black', the model part that names a black colour and no picture is left out; 'glint', a model part with a highlight table is drawn
 # without it (its picture, colour and edge light); 'open', the flat particles whose cards would show straight edges are left out;
+# 'edges', the cards marked open are drawn as they are: a screen card wider than the screen shows no edge;
 # '0x..', that timeline command, which has no name, is left out.
 STAND_INS = {86: ('0x1b',),             # THUNDER WAVE
              87: ('open',),             # THUNDER: its background clouds
              159: ('black',),           # SHARPEN
+             57: ('0x3b', '0x77'),      # SURF: two commands with no name (a reading that the move shows without them)
+             153: ('edges',),           # EXPLOSION: its screen glow's card spans the screen (a reading)
+             # One command nothing names, left out (a reading, D-2032; its arguments in the row moves-unnamed-command-left-out).
+             58: ('0xa6',), 65: ('0x42',), 90: ('0xa3',), 105: ('0xa3',), 417: ('0x0b',),
              # Held by open cards alone; each keeps most of its parts without them (reports/held-moves-causes-1225).
              **{n: ('open',) for n in (16, 18, 59, 97, 104, 114, 137, 142, 151, 227, 247, 257, 483)}}
+
+
+# A command nothing names that a frame of the real game shows the sense of (a reading): number -> (command, times, frames a hop,
+# height in game units). SPLASH's 0x0b (0, 3, 0): its user flops up off the dry floor three times.
+HOPS = {150: ('0x0b', 3, 32, 80)}
+
+
+def hops(move, number):
+    """Writes a move's HOPS as steps of its user, from the frame its command stands on; the command is then read."""
+    code, times, each, height = HOPS.get(number, (None, 0, 0, 0))
+    held = [u for u in move['unread'] if u['code'] == code]
+    if not held:
+        return
+    move['unread'] = [u for u in move['unread'] if u['code'] != code]
+    at = held[0]['frames'][0]
+    step = lambda do, start, end, **more: dict({'at': start, 'to': end, 'do': do, 'who': 0}, **more)
+    move['steps'].append(step('float', at, at, on=1))
+    for n in range(times):
+        start = at + n * each
+        move['steps'].append(step('move_pos', start, start + each // 2, pos=[0.0, float(height), 0.0], ease=0))
+        move['steps'].append(step('move_back', start + each // 2, start + each, ease=0))
+    move['steps'].append(step('float', at + times * each, at + times * each, on=0))
+    move['steps'].sort(key=lambda s: s['at'])
 
 
 # Held whatever the gate says, until what they lack is drawn. None now: SKY ATTACK's tail card wears its mask.
@@ -1536,8 +1599,8 @@ def lacks(move, files, models, states=None, black=False, unshaded=False, glintin
             pass
         elif do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)) and not (
                 do == 'motion' and step.get('who') == 0 and step.get('motion') == 8) and not (     # the user's run (a reading)
-                do == 'turn_special' and step.get('spot') == 1) and not (
-                do == 'motion' and step.get('who') == 0 and 30 <= step.get('motion', 0) <= 42 and not attacks):
+                do == 'turn_special' and step.get('spot') in (1, 2)) and not (
+                do == 'motion' and 30 <= step.get('motion', 0) <= 42 and (step.get('who') == 1 or not attacks)):
             out.add('step ' + do)
         # A model the game names a locator or a null is one flat piece that carries points particles go with: nothing of it
         # is drawn, so it need not be made. Its place is in the steps, its points' on the steps that follow them.
@@ -1642,6 +1705,7 @@ def bd_pictures(files, images, out_dir):
                     tables, lit = (tables[0], None), [lit[0], 0.0]
                 e['light'] = bd_light(tables, lit, out_dir)
             apart = e.pop('apart', None)
+            under, third, wraps = (e.pop(k, None) for k in ('map', 'third', 'wraps'))
             cells = {k: e.pop(k) for k in ('quarter', 'reversed', 'play', 'first', 'frames_at', 'first_random', 'fps') if k in e}
             if name:
                 rel = 'made/pictures/bd-%s.png' % name
@@ -1649,6 +1713,16 @@ def bd_pictures(files, images, out_dir):
                 e['picture'] = {'file': rel, 'across': across, 'down': down, 'frames': across * down, **cells}
                 if linear:
                     e['picture']['linear'] = True
+                if under:            # a pushed part's map, its values as they are, and its mask (`bd_particles.pushed`)
+                    images[under[0]].save(os.path.join(out_dir, 'made/pictures/bd-%s.png' % under[0]))
+                    e['picture']['second'] = {'file': 'made/pictures/bd-%s.png' % under[0], 'across': 1, 'down': 1, 'frames': 1, 'linear': True}
+                    if third:
+                        other, colour, alpha, linear_too = third
+                        images[other].save(os.path.join(out_dir, 'made/pictures/bd-%s.png' % other))
+                        e['picture']['third'] = bd_second('made/pictures/bd-%s.png' % other, colour, alpha)
+                        if linear_too:
+                            e['picture']['third']['linear'] = True
+                    e['picture']['wrap'] = wraps
                 if apart:
                     other, colour, alpha, linear_too = apart
                     images[other].save(os.path.join(out_dir, 'made/pictures/bd-%s.png' % other))
@@ -1712,7 +1786,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
         if grids is not None:
             from . import bd_particles
             bd_particles.settle(files, grids)
-        square_ends(files, out_dir)
+        square_ends(files, out_dir, unity=True)
         carried = {s.get('handle') for s in move['steps'] if s['do'] == 'particle_lens'}
         open_cards(files, out_dir, grids=grids, lens={s['file'] for s in move['steps'] if s['do'] == 'particle' and s.get('handle') in carried},
                    screens=screen_cards(move), unity=True)
@@ -1767,7 +1841,7 @@ def make_weather(system, out_dir):
                 for key in ('count', 'rate', 'per_unit'):
                     e.pop(key, None)
         bd_pictures(files, images, out_dir)
-        square_ends(files, out_dir)
+        square_ends(files, out_dir, unity=True)
         open_cards(files, out_dir, unity=True)
         effects[weather] = {'emitters': files[weather]}
     with open(os.path.join(out_dir, 'weather.json'), 'w', encoding='utf-8', newline='\n') as f:
@@ -1947,6 +2021,8 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             with open(os.path.join(waza, 'sequence', sequence + '.bseq'), 'rb') as f:
                 script = f.read()
             move = lg.read(script, int(stem[2:]) if stem else number)
+            if not stem:
+                hops(move, number)
             event = stem if stem in events.EVENTS else None
             if event:
                 move, marks = events.shape(event, move, script)
@@ -1960,7 +2036,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                     rel = next(r for r in manifest['particles'] if r.replace('\\', '/').rsplit('/', 1)[-1] == step['file'])
                     with open(os.path.join(waza, 'particle', rel), 'rb') as f:
                         data = f.read()
-                    records[step['file']] = lg_particles.read(data, spins=True, places=True)
+                    records[step['file']] = lg_particles.read(data, spins=True, places=True, goes_on=True)
                     reading = lg_particle.read(data)
                     infos[step['file']] = dict(reading['pictures'])
                     steps[step['file']] = tables(data, reading)
@@ -1969,11 +2045,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                     lent[step['file']] = give_borrowed(waza, data, out_dir, infos[step['file']], further=further[step['file']], first=lies[step['file']])
             points.bake(move, waza)
             made = merge(move, records, with_further(manifest['particles'], further))
-            for file, pictures in lent.items():
-                for (i, name), picture in pictures.items():
-                    emitters = made['files'].get(file, [])
-                    if i < len(emitters) and emitters[i]['name'] == name:
-                        emitters[i]['picture'] = dict(picture)
+            take_lent(made['files'], lent, lies, further, records)
             for file, ordered in steps.items():
                 for i, table in ordered.items():
                     if i < len(made['files'].get(file, [])):
@@ -2008,6 +2080,10 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                 for e in emitters:
                     if e.pop('open_card', False):
                         e['draw'] = 'none'
+        if 'edges' in stood:
+            for emitters in made['files'].values():
+                for e in emitters:
+                    e.pop('open_card', None)
         if 'black' in stood:
             leave_out(made['move'], made['models'], [n for n in made['models']
                                                      if black_part({n: made['models'][n]}, manifest.get('models', {}), lambda source: materials_of(waza, source))])
