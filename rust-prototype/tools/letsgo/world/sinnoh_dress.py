@@ -130,6 +130,8 @@ def tiled(zone, pieces, mesh_of, floored=(), things=()):
     # the first dress's ground (made_ground.laid): a cell furniture takes is floor, a stair down is open
     wells = make_zone.stairwells(zone)
     plan, outdoor = zone, zone.get('kind') in ('town', 'route') and bool(zone.get('walls'))
+    if zone.get('boulders') and 'heights' in zone:      # a boulder's cell lies level with the floor beside it, as the first dress lays it (BUG-5e1a7c08)
+        zone = dict(zone, heights=make_zone.boulder_heights(zone))
     zone = made_ground.laid(made_water.under_rocks(zone) if outdoor else zone, (), make_zone.furniture_cells(zone), wells)
     cells = zone['cells']
     near = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '# '}
@@ -156,6 +158,8 @@ def tiled(zone, pieces, mesh_of, floored=(), things=()):
     else:
         shapes = made_ground.faces(dict(zone, **({'floor': [''.join(row) for row in floor]} if floor else {}), cells=laid, walls=[''.join('r' if c == '#' else ' ' for c in row) for row in laid]), {'r': 1.0})
 
+    stepped = {(x, z) for x, z in set(things) if z < len(zone.get('floor', ())) and x < len(zone['floor'][z])
+               and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'stairs'}
     ice = [r for r in ('ice', 'thin_ice') if r in shapes]      # no set has a sheet of its own: the one made ice (made_ice.py), as the first dress
     lawn = ('grass',) if make_zone.lawned(zone) else ()      # the first dress's lawn under its tufts stays
     for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', 'frost', 'nose', 'waterfall', 'pit', *ice, *lawn)]), ('ice', ice),
@@ -164,8 +168,13 @@ def tiled(zone, pieces, mesh_of, floored=(), things=()):
             continue
         material, repeat = (dict(name='ice_made', made_ice=True), made_ice.REPEAT) if role == 'ice' else (
             (dict(name='ice_frost', made_ice=True), 1.0) if role == 'frost' else worn[role])
+        if role == 'floor' and not material.get('made_ice'):      # ground, not an object: a cast shadow darkened it all the way (BUG-5e1a7c07)
+            material = dict(material, ground=True)
         positions, normals, uvs, triangles = [], [], [], []
         for quad in (q for r in roles for q in shapes[r]):
+            x, z = int(sum(p[0] for p in quad) / 4), int(sum(p[2] for p in quad) / 4)
+            if (x, z) in stepped:      # the flight's own steps stand there: the ground's ramp cut up between them as brown slabs (BUG-5e1a7bdb)
+                continue
             u, v = [quad[1][i] - quad[0][i] for i in range(3)], [quad[2][i] - quad[0][i] for i in range(3)]
             normal = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
             length = math.sqrt(sum(n * n for n in normal)) or 1.0
@@ -206,8 +215,9 @@ def as_model(drawn, picture_of, folder):
     textures = [n for n in names if not of[n].get('made_ice')]
     materials, settings = {}, {}
     for i, n in enumerate(textures):
-        materials[n] = dict(name=n, shader='FieldObjectShader', maps=[('Texture01', i)], switches={}, values={}, colors={})
-        settings[n] = dict(name=n, shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture=n, sampler={})])
+        shader = 'FieldBGShader' if of[n].get('ground') else 'FieldObjectShader'      # no object shading on a floor
+        materials[n] = dict(name=n, shader=shader, maps=[('Texture01', i)], switches={}, values={}, colors={})
+        settings[n] = dict(name=n, shader=shader, switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture=n, sampler={})])
     for n in names:
         if of[n].get('made_ice'):
             at = [m['name'] for m in ice['materials']].index(n)
