@@ -535,6 +535,26 @@ def stood_behind_mouths(zone, rock, tops, faces):
                 faces.pop((u, v), None)
 
 
+def shut_face(zone, door):
+    """`zone` with the way at `door` never opened: its cell shut rock as high as the cell beside it, no mouth and no way cut for it. FireRed
+    draws it as rock until a script lays the hole (make_zone.plug_of stands this face over the gate)."""
+    x, z = door
+    walls = zone['walls']
+    beside = x - 1 if x > 0 and walls[z][x - 1] == 'r' else x + 1
+    set_ = lambda rows, v: [row[:x] + v + row[x + 1:] if n == z else row for n, row in enumerate(rows)]
+    out = dict(zone, cells=set_(zone['cells'], '#'), walls=set_(walls, 'r'), doors=[d for d in zone.get('doors', []) if [x, z] not in d.get('cells', [])],
+               mouths=[m for m in zone.get('mouths', []) if list(m) != [x, z]])
+    if 'floor' in zone:
+        out['floor'] = set_(zone['floor'], ' ')
+    if 'heights' in zone:
+        out['heights'] = [list(row) for row in zone['heights']]
+        out['heights'][z][x] = zone['heights'][z][beside]
+    own = [abs((b[0] + b[1]) / 2 - x - 0.5) < 1.5 and abs(b[5] - z - 0.5) < 4 for b in zone.get('mouth_boxes', [])]
+    for key in ('mouth_boxes', 'mouth_darks'):
+        out[key] = [v for v, its in zip(zone.get(key, []), own) if not its]
+    return out
+
+
 def mouth_cells(zone):
     """{(x, z)}: the cells a cave gate stands over, three wide and two deep behind its door cell. A wall of ours stood there pokes into
     the arch (BUG-5e1a7bc5)."""

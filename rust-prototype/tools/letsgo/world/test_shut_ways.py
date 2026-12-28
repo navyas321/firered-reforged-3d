@@ -1,0 +1,115 @@
+"""A way into a cave wears what FireRed draws on its door cell, and changes when FireRed's script changes that cell. A door cell that is no
+hole and nothing walks into as it stands (behaviour 0) is closed rock where it is drawn as the rock beside it, else a door of its own. All
+places made up."""
+import json
+import struct
+
+import added_cells
+import made_gates
+import made_ground
+import make_zone
+from test_added_cells import place, zone
+from test_gate_maps import FACE, Gates, face
+from test_make_zone import folder, part
+from world import made_edges
+
+DOOR = 5, FACE
+
+HOLE, HOUSE_DOOR = 0x60, 0x69
+
+
+def test_a_door_firered_draws_shut_says_how_it_is_drawn():
+    """Four doors in one face of rock: a hole, a cell drawn as the rock beside it, a cell with a drawing of its own, a house's door."""
+    rows = ['##########', '#.#.#.#.##', '..........']
+    doors = [dict(id='made_up:door:%d' % n, cells=[[x, 1]], to='cave%d' % n) for n, x in enumerate((1, 3, 5, 7))]
+    doors.append(dict(id='made_up:door:4', cells=[[2, 2]], to='beyond', dir='north'))
+    fm = place(['    '.ljust(10)] * 3, {(1, 1): HOLE, (7, 1): HOUSE_DOOR}, metatiles={(2, 1): 0x359, (3, 1): 0x359, (4, 1): 0x071, (5, 1): 0x357, (6, 1): 0x071})
+    got = added_cells.table(fm, dict(zone(rows), doors=doors))
+    assert got['shut_ways'] == [[3, 1, 'rock'], [5, 1, 'door']]
+    assert 'shut_ways' not in added_cells.table(fm, dict(zone(rows), doors=doors[:1]))
+
+
+FLAG = [{'flag': 1, 'set': True}]
+
+
+def shut_rock():
+    zone, zones = face({DOOR[0]: 'cave'})
+    zone['shut_ways'] = [[DOOR[0], DOOR[1], 'rock']]
+    return zone, zones
+
+
+def test_a_way_firered_draws_as_rock_is_rock_while_shut():
+    zone, zones = shut_rock()
+    asked = []
+
+    def plug(zone, door, rect):
+        asked.append((door, rect))
+        return [dict(model='pieces/plug.glb', at=[0, 0, 0], turn=0, scale=[1, 1, 1], gate=[list(door)])], {'pieces/plug.glb'}
+    rows, files, _ = make_zone.buildings(zone, zones, Gates(), shuts={DOOR: FLAG}, plug=plug)
+    by = {r['model']: r for r in rows}
+    assert by['pieces/gate.glb']['shown_when'] == by['pieces/dark.glb']['shown_when'] == FLAG
+    assert by['pieces/plug.glb']['gate'] == [list(DOOR)] and 'shown_when' not in by['pieces/plug.glb'] and 'pieces/plug.glb' in files
+    [(door, (x0, x1, z0, z1))] = asked
+    assert door == DOOR and x0 <= DOOR[0] < x1 - 1 and z0 <= DOOR[1] - 2 and z1 == DOOR[1] + 1
+    zone, zones = face({DOOR[0]: 'cave'})
+    rows, _, _ = make_zone.buildings(zone, zones, Gates(), shuts={DOOR: FLAG}, plug=plug)
+    assert not any('shown_when' in r or 'gate' in r for r in rows), 'a hole FireRed draws: the gate as it was'
+    lines = []
+    zone, zones = shut_rock()
+    rows, _, _ = make_zone.buildings(zone, zones, Gates(), log=lines.append, plug=plug)
+    assert not any('shown_when' in r or 'gate' in r for r in rows) and any('no gate' in line for line in lines)
+
+
+def test_the_written_place_keeps_a_shut_way_s_gate_for_when_it_opens(tmp_path, monkeypatch):
+    materials = [dict(name=n, shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={}) for n in ('cavegate01',)]
+
+    def shape(corners):
+        data = b''.join(struct.pack('<3f2f', x * 100, y * 100, z * 100, 0, 0) for x, y, z in corners)
+        return dict(polys=[dict(material=0, faces=list(range(len(corners))))], attrs=[dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)], data=data)
+    wall = [(3.9, 0, 5), (7.1, 0, 5), (3.9, 2, 5), (7.1, 0, 5), (7.1, 2, 5), (3.9, 2, 5)]
+    model = dict(textures=['leaf'], materials=materials, bones=[dict(part(), name='a_combldg_cave_gate01')], meshes=[shape(wall)], groups=[dict(bone=0, mesh=0)])
+    settings = [dict(name='cavegate01', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='leaf', sampler={})])]
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, src, work: (model, settings, folder(tmp_path / 'tex', leaf=(40, 120, 40, 255))))
+    plugged = []
+
+    def plug(world, zone, dress, door, rect):
+        uri, used, _, _ = make_zone.Pieces('no romfs', world, world).by_rule('kerb')
+        plugged[:] = [dict(model=uri, at=[0, 0, 0], turn=0, scale=[1, 1, 1], gate=[list(door)])]
+        return plugged, {uri, *used}
+    monkeypatch.setattr(make_zone, 'plug_of', plug)
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'layers').mkdir()
+    write = lambda name, **z: (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone=name, origin=[0, 0], **z)))
+    write('road010_1', width=20, height=12, source=dict(pack='made/up'), doors=[dict(id='road010_1:door:0', cells=[[5, 5]], to='r010d0101')])
+    write('road001', width=20, height=12, source=dict(pack='made/up'))
+    cells = ['#' * 12] * 7 + ['#..........#', '#' * 12]
+    cells[6] = '######.#####'
+    write('isle', kind='route', width=12, height=9, cells=cells, shut_ways=[[6, 6, 'rock']], doors=[dict(id='isle:door:0', cells=[[6, 6]], to='isle_cave', dir=None)])
+    write('isle_cave', kind='cave', width=1, height=1, cells=['.'])
+    (tmp_path / 'layers' / 'isle.json').write_text(json.dumps(dict(gates=[dict(cells=[[6, 6]], make='rock_barrier', opens=FLAG)])))
+    assert 'isle' in make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=print)
+    got = json.loads((tmp_path / 'models' / 'isle.json').read_text())
+    assert [r for r in got['pieces'] if r.get('house')] == [] and plugged[0] in got['pieces']
+    assert [r['shown_when'] for r in got['shown'] if r.get('house')] == [FLAG]
+
+
+def test_the_plug_is_the_face_with_no_door():
+    zone, zones = face({DOOR[0]: 'cave'}, above=50)
+    make_zone.buildings(zone, zones, Gates(), log=lambda line: None)
+    shut = made_ground.shut_face(zone, DOOR)
+    assert not shut['mouths'] and not shut['mouth_boxes'] and not shut['mouth_darks']
+    x, z = DOOR
+    assert shut['cells'][z][x] == '#' and shut['walls'][z][x] == 'r' and shut['heights'][z][x] == shut['heights'][z][x - 1]
+    whole = dict(shut, cells=['#' * len(zone['cells'][0])] * (z + 1) + zone['cells'][z + 1:], walls=['r' * len(zone['cells'][0])] * (z + 1) + zone['walls'][z + 1:],
+                 floor=[' ' * len(zone['cells'][0])] * (z + 1) + zone['floor'][z + 1:], doors=[])
+    tops = lambda zone: {c: (made_ground.rock_field(made_ground.laid(zone))[0].get(c) or made_ground.rock_field(made_ground.laid(zone))[1].get(c, (None,))[0]) for c in
+                         [(x + a, z - b) for a in (-2, -1, 0, 1, 2) for b in (0, 1, 2)]}
+    assert tops(shut) == tops(whole) and None not in tops(shut).values()
+    assert zone['cells'][z][x] == '.' and zone['mouths'], 'the zone itself is as it was: opened, the way is there'
+
+
+def test_nothing_of_the_plug_lies_past_its_cells():
+    slab = made_gates.built('dress_floor', [(0, (0.0, 6.0, -0.02, 0.0, 0.0, 6.0), (0.0, 0.0, 1.0, 1.0))], ['t'], [dict(name='rock')])
+    got = make_zone.within(slab, (1.0, 4.0, 2.0, 5.0))
+    pts = [p for f in made_edges.faced(got, lambda bone, p, normal=False: list(p) if normal else [v / made_ground.UNITS for v in p], '') for p in f[6]]
+    assert min(p[0] for p in pts) == 1.0 and max(p[0] for p in pts) == 4.0 and min(p[2] for p in pts) == 2.0 and max(p[2] for p in pts) == 5.0

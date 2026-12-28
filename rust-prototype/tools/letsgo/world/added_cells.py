@@ -427,9 +427,23 @@ def table(place, zone):
         out['walls'] = [''.join('r' if c == '#' else ' ' for c in row) for row in rows]
     if lying and (walls := out.get('walls') or zone.get('walls')):
         out['walls'] = [''.join(' ' if (x, z) in lying else c for x, c in enumerate(row)) for z, row in enumerate(walls)]
+    if ways := _shut_ways(place, zone):
+        out['shut_ways'] = ways
     tiles = place.get('tiles') or ()
     if flowers := [[x, z] for z, row in enumerate(tiles[:height]) for x, c in enumerate(row[:width]) if c == 'f' and (x, z) in walked]:
         out['flowers'] = flowers      # FireRed's flower beds (R15): Let's Go's own flowers stand on them
+    return out
+
+
+def _shut_ways(place, zone):
+    """[[x, z, 'rock' | 'door']] for each door of `zone` with no arrow whose cell FireRed lets nobody into as it stands (behaviour 0): 'rock'
+    where it is drawn as a cell beside it in its row, else 'door', a drawing of its own. A script lays the hole there, or opens the door."""
+    width, out = zone['width'], []
+    tile = lambda x, z: place['cells'][z * width + x] & 0x3FF
+    for door in zone.get('doors', []):
+        for x, z in [] if door.get('dir') else door.get('cells', [])[:1]:
+            if place['behaviors'][z * width + x] == 0:
+                out.append([x, z, 'rock' if any(tile(x, z) == tile(x + a, z) for a in (-1, 1) if 0 <= x + a < width) else 'door'])
     return out
 
 

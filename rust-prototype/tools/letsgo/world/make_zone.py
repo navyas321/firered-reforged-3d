@@ -2362,10 +2362,12 @@ GATE_EAST = -GATE_MOUTH[0]      # cells, at size 1: what puts the gate's mouth o
 DARK_TALL, DARK_DEEP = 1.8, 1.02      # cells: Let's Go's dark doorway, one wide
 
 
-def buildings(zone, zones, pieces, log=print, warps=()):
+def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, plug=None):
     """(the piece rows of the added town's or route's buildings, their files, the cells they cover): one for each door that leads into a room,
     of the kind the room is (made_buildings.kind_of, dress.json's `buildings`). `warps`: the cells of FireRed's warps (the layers'); one in a
-    roof group that has no door in the zone's file (the Rocket Warehouse's, shut until the passwords) is where that building's door stands."""
+    roof group that has no door in the zone's file (the Rocket Warehouse's, shut until the passwords) is where that building's door stands.
+    `shuts`: {cell: the `opens` of the layers' gate on it}; a cave's way FireRed draws as rock (the zone's `shut_ways`) shows its gate only
+    then (the row's `shown_when`), and `plug(zone, door, (x0, x1, z0, z1))` stands the rock over it while shut."""
     rows, files, cells = [], set(), set()
     if zone.get('kind') not in ('town', 'route'):
         return rows, files, cells
@@ -2439,6 +2441,11 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             size, south = made_buildings.fit(zone.get('cells', []), (x, z), covers, leaf[1][2] if leaf else -0.5, cells | ways)
             return size, south, dict(model=uri, at=[x + 0.5, round(height + lift * size, 4), round(z + 0.5 + south, 4)], turn=0, scale=[size, size, size], house=door['id'])
         size, south, row = stood_at(covers, lift, leaf, uri)
+        shut = cave and [x, z, 'rock'] in zone.get('shut_ways', ())
+        when = (shuts or {}).get((x, z)) if shut else None
+        if shut and not when:
+            log('world: %s: the way at %d, %d is drawn as rock and has no gate in the layers: the cave gate stands open' % (zone.get('zone'), x, z))
+        own = len(rows)
         low = kind == 'house' and low_house(uri, row, door['id'])
         if low:      # the same plot and door cell, a storey less
             uri, pictures, covers, lift, leaf = low
@@ -2474,6 +2481,14 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             at = [round(x + 0.5 + leaf[1][0] * size + east, 4), round(height + leaf[1][1] * size, 4), round(z + 0.5 + south + leaf[1][2] * size, 4)]
             rows.append(dict(model=made[0], at=at, turn=leaf[2], scale=[size, size, size], door=door['id']))
             files |= {made[0], *made[1]}
+        if when:
+            rows[own:] = [dict(r, shown_when=when) for r in rows[own:]]
+            if plug:
+                back = math.floor(zone['mouth_boxes'][-1][4])
+                across = [c[0] for c in stands] or [x]
+                theirs, used = plug(zone, (x, z), (min(across), max(across) + 1, back, z + 1))
+                rows += theirs
+                files |= used
     # a way through nothing else stands at (an arrow door): Let's Go's dark doorway beyond each of its cells, open to the cell
     housed = {row.get('house') for row in rows}
     for door in zone.get('doors', []):
@@ -4636,8 +4651,23 @@ def wear_of(chosen, role):
     return None if role in ('wall', 'lid', 'shore', 'frost') else chosen.get('ground')
 
 
-def ground_of_place(world, zone, dress, under=()):
-    """(the pieces of an added place's made ground, their files); ([], set()) where its kind has none."""
+def within(model, rect):
+    """`model` cut to the cells `rect` (x0, x1, z0, z1)."""
+    x0, x1, z0, z1 = rect
+    placed = lambda bone, point, normal=False: list(point) if normal else [v / made_ground.UNITS for v in point]
+    return made_edges.clipped(model, made_edges.faced(model, placed, ''), (0, 2), ((0, x0, True), (0, x1, False), (1, z0, True), (1, z1, False)))
+
+
+def plug_of(world, zone, dress, door, rect):
+    """(rows, files) of the rock over a cave gate's way FireRed draws as rock while it is shut: the place's own made ground with that door never
+    opened (made_ground.shut_face), cut to the gate's cells, each row drawn while the gate at `door` shuts."""
+    rows, files = ground_of_place(world, made_ground.shut_face(zone, door), dress, cut=rect)
+    return [dict(r, gate=[list(door)]) for r in rows], files
+
+
+def ground_of_place(world, zone, dress, under=(), cut=None):
+    """(the pieces of an added place's made ground, their files); ([], set()) where its kind has none. `cut`: the cells (x0, x1, z0, z1) it is
+    cut to."""
     placed_, files = [], set()
     tops = made_ground.tops_of(dress)
     zone = made_ground.laid(made_water.under_rocks(zone), under)
@@ -4671,7 +4701,12 @@ def ground_of_place(world, zone, dress, under=()):
         for mark, part in sorted(parts.items(), key=lambda p: ('wall', FLOOR, True).index(p[0])):      # walls first
             if not part:
                 continue
-            piece, theirs = made_piece(world, clear_of_gates(made_ground.model_of({role: shapes[role] for role in part}, part, donor[0]), zone), donor, zone)
+            model = clear_of_gates(made_ground.model_of({role: shapes[role] for role in part}, part, donor[0]), zone)
+            if cut:
+                model = within(model, cut)
+                if not any(p['faces'] for m in model['meshes'] for p in m['polys']):
+                    continue
+            piece, theirs = made_piece(world, model, donor, zone)
             piece['dress'] = mark
             placed_.append(piece)
             files |= theirs
@@ -5762,6 +5797,8 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
         if what == 'gate':
             if cell.get('model'):      # it is the zone's own object spot: place() names its cells on that spot's piece
                 continue
+            if any(way == 'rock' and [u, v] in cell.get('cells', []) for u, v, way in zone.get('shut_ways', ())) and cell.get('opens'):
+                continue      # rock stands over that way while it is shut (plug_of): no barrier of ours
             if not model and zone.get('tileset') in made_tiled.SETS and cell.get('make') == 'barrier':      # never our flat colour in a made room
                 made_, used_ = worn_gate(cell, zone, pieces)
                 out += made_
@@ -5842,6 +5879,16 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
 
 # Let's Go's models of things FireRed takes away: a cut tree, a boulder for Strength, a fossil, the Old Amber, a paper.
 TAKEN_AWAY = ('iaigiri_tree', 'kairiki_rock', 'obj_fossil', 'obj_amber', 'obj_paper')
+
+
+def shuts_of(world, zone):
+    """{cell: the `opens` of the gate the layers shut it with}, for this zone."""
+    path = os.path.join(world, 'layers', str(zone) + '.json')
+    if not os.path.isfile(path):
+        return {}
+    with open(path, encoding='utf-8') as f:
+        layer = json.load(f)
+    return {tuple(c): gate['opens'] for each in [layer] + layer.get('also', []) for gate in each.get('gates', []) if gate.get('opens') for c in gate.get('cells', [])}
 
 
 def warps_of(world, zone):
@@ -6221,7 +6268,7 @@ class Maker:
                 count()
             return made
         for name in left:
-            shut_rows, ice_rows, on_town, bank_sides = None, [], None, []
+            shut_rows, ice_rows, on_town, bank_sides, held_back = None, [], None, [], []
             try:
                 forget_kept(world, name)
                 files = set()
@@ -6328,7 +6375,10 @@ class Maker:
                     if kind not in dresses:
                         dresses[kind] = kind_dress(romfs, world, work, kind) or plain_dress(world)
                     dress, worn_dress = dresses[kind]
-                    houses, their_files, taken = buildings(zone, zones, pieces, log, warps=warps_of(world, name))
+                    houses, their_files, taken = buildings(zone, zones, pieces, log, warps=warps_of(world, name), shuts=shuts_of(world, name),
+                                                           plug=lambda of, door, rect: plug_of(world, of, dress, door, rect))
+                    held_back = [r for r in houses if 'shown_when' in r]      # written beside `pieces`
+                    houses = [r for r in houses if 'shown_when' not in r]
                     housed = set(taken)
                     stall, stall_files, stocked = goods(zone, pieces, log)
                     solid_rows = {}
@@ -6452,7 +6502,7 @@ class Maker:
                 if outdoor:      # nobody stands in a tree's leaves
                     under_crowns.clear_layers(world, name, zone, placed_, own=bool(key))
                 shown, theirs = shown_pieces(zone, world, pieces)
-                shown, used = by_our_rule(shown) + ice_rows, used | theirs
+                shown, used = by_our_rule(shown) + ice_rows + held_back, used | theirs
                 path = os.path.join(world, 'layers', name + '.json')
                 if zone.get('cells') and os.path.isfile(path):      # a thing on a shut cell stands on a placed piece as on the model's part
                     with open(path, encoding='utf-8') as f:
