@@ -134,6 +134,12 @@ const AHEAD_M: f32 = 4.;
 /// its battle's is taken to be the same.
 const GAME_LENS_DEGREES: f32 = 34.5;
 
+/// Every view a made move's camera cuts to (both of a near and a far pair, and the quarters of the way there from the home view) with
+/// `user` acting, in the stage's own frame: (eye, what it looks at, lens in degrees). `heights`: the user's and the other's.
+pub(super) fn camera_views(_layout: battle_stage::Layout, _made: &made_move::Made, _user: usize, _heights: [f32; 2]) -> Vec<(Vec3, Vec3, f32)> {
+    Vec::new()
+}
+
 /// Where the camera stands, what it looks at and its lens for a move's shot; the battle's own (`own`) with none.
 fn shot_pose(shot: Option<Shot>, anchor: impl Fn(usize, u32) -> Anchor, own: (Vec3, Vec3, f32)) -> (Vec3, Vec3, f32) {
     shot.map_or(own, |s| {
@@ -2387,6 +2393,27 @@ mod bend_edge_tests {
         for branch in [lets_go, diamond] {
             let at = branch.find("in.color.a").expect("the point's alpha");
             assert!(branch[..at].rfind("#ifdef VERTEX_COLORS").is_some_and(|open| !branch[open..at].contains("#endif")));
+        }
+    }
+}
+
+#[cfg(test)]
+mod onlooker_view_tests {
+    use super::*;
+
+    /// BUG-5e1a7c0a: the cameras a made move cuts to are asked of those who watch: the foe's shot lies at the foe, from either side.
+    #[test]
+    fn a_made_moves_camera_is_asked_from_both_sides() {
+        let layout = battle_stage::Layout::SINGLE.local();
+        let made = made_move::Made::parse(r#"{"format":1,"move":{"rate":60,"end":90,"game":"lgpe","steps":[
+            {"at":46,"to":70,"do":"camera_to","who":1,"node":5,"pos":[150,80,280],"look":[0,50,50],"by_size":1}]},"files":{}}"#).expect("reads");
+        for user in [0, 1] {
+            let views = camera_views(layout, &made, user, [0.7, 0.7]);
+            assert_eq!(views.len(), 4, "the quarters of the way there");
+            let (eye, look, lens) = views[3];
+            let (target, other) = (layout.battler(user ^ 1), layout.battler(user));
+            assert!(look.distance(target) < look.distance(other), "user {user}: {look} is not at the one shot");
+            assert!(eye.distance(target) > 0.5 && (lens - GAME_LENS_DEGREES).abs() < 1e-3, "{eye} {lens}");
         }
     }
 }

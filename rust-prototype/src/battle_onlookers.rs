@@ -41,6 +41,8 @@ pub(super) struct View<'a> {
     pub battlers: &'a [Vec3],
     /// The views the moves' own shots cut to in this battle (`battle_stage::shot_views`), and a person's half width and height.
     pub shots: &'a [(Vec3, Vec3)],
+    /// The views the made moves' own cameras cut to (`made_play::made_cameras`): eye, what it looks at, the lens in degrees.
+    pub made: &'a [(Vec3, Vec3, f32)],
     pub body: (f32, f32),
 }
 
@@ -173,6 +175,21 @@ pub(super) fn ring_held(people: &[(i32, i32)], red: (i32, i32), toward: (i32, i3
 mod tests {
     use super::*;
 
+    /// BUG-5e1a7c0a: a move's own camera stood behind the foe with a HIKER of the map before the lens. Those who watch yield to it as to
+    /// our own shots (D-1931).
+    #[test]
+    fn one_who_stands_by_yields_to_a_made_moves_camera_too() {
+        let people = [(0, -3)];
+        let at = ring(&people, (0, 0), (0, -1), &view())[0].at;
+        // a camera 2.5 m short of him on the line to the middle, at head height, its own narrow lens
+        let toward = (MIDDLE - at).normalize();
+        let eye = at + toward * 2.5 + Vec3::Y * 1.2;
+        let made = [(eye, at + Vec3::Y * 0.8, 34.5)];
+        assert!(share(eye, made[0].1, 34.5, at, (0.35, 1.7)) > ONLOOKER_SHARE);
+        let moved = ring(&people, (0, 0), (0, -1), &View { made: &made, ..view() });
+        assert!(moved.iter().all(|o| share(eye, made[0].1, 34.5, o.at, (0.35, 1.7)) <= ONLOOKER_SHARE && o.at.distance(at) > 0.1), "{moved:?}");
+    }
+
     #[test]
     fn the_foe_s_own_figure_never_stands_among_the_onlookers() {
         let (blue, young) = ("tr0023_00_green", "tr0001_00_youngster");
@@ -196,7 +213,7 @@ mod tests {
     const BATTLERS: [Vec3; 4] = [Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -3.8), Vec3::new(-0.3, 0., 3.9), Vec3::new(0.3, 0., -6.1)];
 
     fn view() -> View<'static> {
-        View { middle: MIDDLE, eye: Vec3::new(0.9, 1.5, 5.6), aim: Vec3::new(-0.1, 0.45, -1.0), lens: 42., battlers: &BATTLERS, shots: &[], body: (0.35, 1.7) }
+        View { middle: MIDDLE, eye: Vec3::new(0.9, 1.5, 5.6), aim: Vec3::new(-0.1, 0.45, -1.0), lens: 42., battlers: &BATTLERS, shots: &[], made: &[], body: (0.35, 1.7) }
     }
 
     /// BUG-5e1a7b8f: in GIGA IMPACT's own shot an onlooker's legs filled the picture.
