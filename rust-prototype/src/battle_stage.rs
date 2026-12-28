@@ -2775,12 +2775,11 @@ pub(super) fn camera(
             .map(|p| battle_waiting::holds_head(p, (layout.battler(1) - STAGE).to_array(), heights.get(1).copied().unwrap_or(1.)))
     }).flatten();
     let light = director.player.light_view().is_some();
-    LIGHT_REFUSED.store(outdoor.is_some() && light && !light_hides(light, own.map(|_| (0, 0.))), std::sync::atomic::Ordering::Relaxed);
-    let clip = own.or(clip).map(|p| if battle_strip::in_world() { p } else { battle_waiting::off_the_floor(p, 8.) });
+    let off_floor = |p| if battle_strip::in_world() { p } else { battle_waiting::off_the_floor(p, 8.) };
     // D-2023: a view that fails its moment is not shown, home is: a send-out's sees the thrower until the ball opens and the
     // Pokemon after, a legendary's the legendary, and none has one who stands by across its subject.
     let moves_view = director.player.moves_view() && own.is_some();
-    let clip = clip.filter(|p| {
+    let (clip, refused) = light_shot(light, own.map(off_floor), clip.map(off_floor), |p| {
         // (a move's own camera file is the move's: it plays as the file has it, a person across the user's place or not; a reading)
         let Some((near, far, red, by)) = stood.as_ref().filter(|_| !moves_view) else { return true };
         // (a ball's light is told from the Pokemon it is about, standing or not)
@@ -2800,6 +2799,7 @@ pub(super) fn camera(
         }
         battle_seen::waiting_may_show(view, director.player.in_opening(), *near, *far, Some(*red), by, home_safe())
     });
+    LIGHT_REFUSED.store(refused, std::sync::atomic::Ordering::Relaxed);
     if let Some(p) = clip {
         eye = STAGE + Vec3::from(p.eye);
         look = eye + Vec3::from(p.forward) * 8.;
@@ -3653,6 +3653,14 @@ pub(super) fn light_refused() -> bool {
 /// turned, its own first; None is the wide view).
 pub(super) fn light_hides(light: bool, chosen: Option<(usize, f32)>) -> bool {
     light && matches!(chosen, Some((0, _)))
+}
+
+/// The clip drawn (a light's `own` ahead of the `waiting` one, none where it fails `passes`: then home) and whether a playing
+/// light's hiding is refused.
+fn light_shot<P: Copy>(light: bool, own: Option<P>, waiting: Option<P>, passes: impl FnOnce(&P) -> bool) -> (Option<P>, bool) {
+    let clip = own.or(waiting).filter(|p| passes(p));
+    // (its own view is shown only where the light has one and it passed)
+    (clip, light && !light_hides(light, own.filter(|_| clip.is_some()).map(|_| (0, 0.))))
 }
 
 /// The home view as it is played: on the field it passes the sight test as every other shot does (the spot was chosen by another view
@@ -5716,6 +5724,16 @@ mod tests {
         let made = |view: &str| firered_native_prototype::made_move::Made::parse(&format!(r#"{{"format":1,{view}"move":{{"rate":60,"end":60,"steps":[]}},"files":{{}}}}"#)).expect("the made-up move reads");
         let with = made(r#""view":{"name":"ew100","fps":60,"avoid":[],"fov":[0.5],"position":[[0,1,5]],"rotation":[[0,0,0,1]]},"#);
         assert!(super::told_from_home(Some(&made(""))) && !super::told_from_home(Some(&with)));
+    }
+
+    #[test]
+    fn a_lights_own_view_refused_for_home_hides_nobody() {
+        use super::light_shot;
+        // The faint's light (ee620) takes the others away; its view fails the moment and home is drawn, across the field.
+        assert_eq!(light_shot(true, Some(1), None, |_| false), (None, true), "home looks at the other's place: he stands on it");
+        assert_eq!(light_shot(true, Some(1), None, |_| true), (Some(1), false), "its own view: hidden as the file has it");
+        assert_eq!(light_shot(true, None, Some(2), |_| true), (Some(2), true), "another clip");
+        assert_eq!(light_shot(false, None, Some(2), |_| true), (Some(2), false), "no light");
     }
 
     #[test]
