@@ -161,3 +161,27 @@ def test_an_events_places_keep_their_size_by_body_word(built):
     for name, one in held.items():
         assert any(s.get('by_size') for s in one['move']['steps'] if s['do'] == 'particle_place'), name
     assert any(s.get('by_size') for s in held['ee630']['move']['steps'] if s['do'] == 'camera_to')
+
+
+def test_a_moves_view_runs_from_its_camera_file_to_the_next_reset():
+    """TELEPORT (ew100): the camera is given back before it is taken (`camera_reset` and the camera file at frame 0) and again at 180:
+    the view runs from the file to that later frame, the clip's last frame held."""
+    import struct
+    import lg_timeline
+    from moves import events
+
+    def record(at, op, text=None):
+        body = text.encode().ljust(548, b'\0') if text else struct.pack('<I', 0)
+        return struct.pack('<IIII', at, at, 0, op << 16) + body
+
+    def timeline(*records):
+        return b'SESD' + struct.pack('<III', 3, 0, 200) + b''.join(records) + struct.pack('<I', 0xFFFFFFFF)
+
+    name = lg_timeline.CAMERA_DIR + 'made_cam/made_cam.gfbcam'
+    clip = {'position': [[float(i), 1.0, 0.0] for i in range(161)], 'rotation': [[0.0, 0.0, 0.0, 1.0]] * 161, 'fov': 0.5}
+    track = events.view('ew100', timeline(record(0, 0x26), record(0, 0x2c, name), record(180, 0x26)), 'waza', lambda folder, leaf: clip)
+    assert len(track['position']) == 181
+    assert track['position'][161:] == [clip['position'][-1]] * 20
+    # A return's reset stands after its camera file, as ever.
+    back = events.view('ee610', timeline(record(0, 0x2c, name), record(87, 0x26)), 'waza', lambda folder, leaf: clip)
+    assert len(back['position']) == 88

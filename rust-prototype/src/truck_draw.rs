@@ -3,7 +3,7 @@
 //! its object's own cell as the people's movement has it now: a pushed truck slides across the tile with STRENGTH's own 32 frames.
 //! In the made world Let's Go's harbour holds a truck of its own in the zone's model (at an end no walk reaches): that one stands where the
 //! object stands, in place of the drawn boxes.
-use super::{field_screen::Field, Simulation};
+use super::{field_screen::Field, letsgo_material::FieldMaterial, Simulation};
 use bevy::camera::primitives::Aabb;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -40,6 +40,10 @@ const GATE: [Part; 3] = [
     (Vec3::new(0.45, 0.30, 0.), Vec3::new(0.10, 0.60, 0.10), [0.30, 0.30, 0.32]),
     (Vec3::new(0., 0.50, 0.), Vec3::new(0.90, 0.07, 0.05), [0.85, 0.20, 0.18]),
 ];
+/// Those two posts and that bar are drawn only where there is no made world; there the gate is cut from the dock's own rail
+/// (`mew_truck::gate_span`).
+type Drawn<'w, 's> = Query<'w, 's, (&'static Mesh3d, &'static MeshMaterial3d<FieldMaterial>), Without<DockPart>>;
+
 /// The statue where there is no made world: a stone step with a small figure and a red switch on its front.
 const STATUE: [Part; 3] = [
     (Vec3::new(0., 0.12, 0.), Vec3::new(0.56, 0.24, 0.56), [0.55, 0.56, 0.58]),
@@ -59,6 +63,7 @@ pub(super) fn update(
     stands: Query<&GlobalTransform>,
     boxes: Query<&Aabb>,
     (zones, server): (Option<Res<crate::zone_scene::ZoneScenes>>, Res<AssetServer>),
+    drawn: Drawn,
     mut switches: Query<(&mut Switch, &mut Transform, &MeshMaterial3d<StandardMaterial>), (Without<DockPart>, Without<Name>)>,
 ) {
     let table = firered_native_prototype::people_models::table();
@@ -142,9 +147,46 @@ pub(super) fn update(
             }
         }
     }
+    // The gate in the made world: the meshes of the dock's rail, cut to one span and turned across the gangway.
+    let made = zones.as_deref().and_then(|z| z.0.as_ref()).is_some();
+    let mut rail: Vec<(Mesh, MeshMaterial3d<FieldMaterial>)> = Vec::new();
+    if made && wanted.iter().any(|w| w.1 == GATE.as_slice() && !parts.iter().any(|p| p.1.id == w.0)) {
+        use firered_native_prototype::mew_truck::{gate_span, GATE_MIDDLE, GATE_PARTS};
+        for (name, _, children, node) in &nodes {
+            if !GATE_PARTS.iter().any(|part| name.as_str().starts_with(part)) {
+                continue;
+            }
+            for (mesh, look) in children.iter().filter_map(|child| drawn.get(child).ok()) {
+                let Some(source) = meshes.get(&mesh.0) else { continue };
+                let Some(positions) = source.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()) else { continue };
+                let indices: Vec<u32> = source.indices().map(|i| i.iter().map(|i| i as u32).collect()).unwrap_or_default();
+                let kept = gate_span(positions, &indices, node.translation.to_array());
+                if kept.is_empty() {
+                    continue;
+                }
+                let mut span = source.clone();
+                span.insert_indices(bevy::mesh::Indices::U32(kept));
+                let shift = node.translation - Vec3::new(GATE_MIDDLE[0], 0.0, GATE_MIDDLE[1]);
+                let across = Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)) * Transform::from_translation(shift);
+                rail.push((span.transformed_by(across), look.clone()));
+            }
+        }
+    }
     let mut cube: Option<Handle<Mesh>> = None;
     for (id, shapes, at, yaw) in wanted {
         if parts.iter().any(|p| p.1.id == id) {
+            continue;
+        }
+        if made && shapes == GATE.as_slice() {
+            // (the dock's model not loaded or not yet dressed: asked again the next frame)
+            if rail.len() >= firered_native_prototype::mew_truck::GATE_PARTS.len() {
+                let at = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw));
+                c.spawn((DockPart { id }, at, Visibility::default())).with_children(|p| {
+                    for (span, look) in rail.drain(..) {
+                        p.spawn((Mesh3d(meshes.add(span)), look, Transform::IDENTITY));
+                    }
+                });
+            }
             continue;
         }
         let cube = cube.get_or_insert_with(|| meshes.add(Cuboid::new(1., 1., 1.))).clone();

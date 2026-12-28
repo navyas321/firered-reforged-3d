@@ -183,6 +183,9 @@ def clips_from_named(named):
     # (SNORLAX has none: the sleep it lies in on the road is its event's own loop, ev9999_sleep01_loop.)
     if p('kw21_sleepA', 'ev9999_sleep01_loop') is not None:
         clips['Sleep'] = p('kw21_sleepA', 'ev9999_sleep01_loop')
+    # Out of the ball it lands (from the air to its waiting pose): the jumping kinds' full landing, the flying kinds' one.
+    if p('ba01_landC01', 'ba01_land01') is not None:
+        clips['Land'] = p('ba01_landC01', 'ba01_land01')
     # The moods (happy, puzzled, lonely, cross), under their own short names after all of that.
     for mood in MOOD_CLIPS:
         if p(mood) is not None:

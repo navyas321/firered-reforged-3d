@@ -62,11 +62,15 @@ def stretch(slide, slots):
 
 
 def wear(e, slots):
-    """A mesh that slides, or whose first picture tiles, wears its second picture over the first, each as it lies: the second goes
-    into the emitter's `picture` with both wraps, and a slot drawn twice across or down lies twice as often."""
+    """A mesh that slides, whose first picture tiles, or whose pictures say a start or a chance of their own, wears its second
+    picture over the first, each as it lies: the second goes into the emitter's `picture` with both wraps, and a slot drawn twice
+    across or down lies twice as often. A picture's start goes into where it is read and its chance is kept (BUG-5e1a7ba6: the
+    STAT RISE glow's start was dropped and lit its whole cone)."""
     picture = e['picture']
     middle = e.pop('middle', None)
-    if 'mesh' not in e or not (e.get('slide') or picture.get('tiles')):
+    places = e.get('places') or []
+    own = any(p.get(k) for p in places[:2] for k in ('at', 'chance'))
+    if 'mesh' not in e or not (e.get('slide') or picture.get('tiles') or own):
         return
     two = [s for s in slots[:2] if s.get('file')]
     if len(two) == 2:
@@ -80,14 +84,21 @@ def wear(e, slots):
     if slide != [[1.0, 1.0, 0.0, 0.0]] * 2:
         e['slide'] = slide
     # About the middle: the reading starts half of what the times add before the corner, in the exported picture's own measure.
-    at = [[0.0, 0.0], [0.0, 0.0]]
-    for i, (k, s, about) in enumerate(zip(slide, two, middle or ())):
+    at, chance = [[0.0, 0.0], [0.0, 0.0]], [[0.0, 0.0], [0.0, 0.0]]
+    for i, (k, s) in enumerate(zip(slide, two)):
         copies = doubled(s)
+        about = bool(middle) and i < len(middle) and middle[i]
         # (a sheet's too, in one cell's measure: its program adds the cell after)
         if about and (copies != [1, 1] or list(s.get('repeat') or [1, 1]) == [1, 1]):
-            at[i] = [round((1 - k[n]) / (2 * copies[n]), 4) + 0.0 for n in range(2)]
+            at[i] = [(1 - k[n]) / (2 * copies[n]) for n in range(2)]
+        place = places[i] if i < len(places) else {}
+        # the programs read `uv x times - (start + chance + slide x age)`
+        at[i] = [round(at[i][n] - place.get('at', (0, 0))[n] / copies[n], 4) + 0.0 for n in range(2)]
+        chance[i] = [round(place.get('chance', (0, 0))[n] / copies[n], 4) + 0.0 for n in range(2)]
     if at != [[0.0, 0.0], [0.0, 0.0]]:
         e['slide_at'] = at
+    if chance != [[0.0, 0.0], [0.0, 0.0]]:
+        e['slide_chance'] = chance
 
 
 def tables(data, r):
@@ -1343,7 +1354,7 @@ PLAYED = frozenset('camera_look_at camera_spot camera_pan camera_orbit particle_
 STOOD_IN = frozenset(('damage',))
 # What the game's player draws of an emitter's further keys (moves/FORM.md, "Particle files"): the words of `draw`, `combine` and a
 # sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
-DRAWN = frozenset(('slide', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
+DRAWN = frozenset(('slide', 'slide_chance', 'erode_points', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
                    'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'through',
                    'stretched', 'flat', 'upright', 'own', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'places', 'light', 'shine', 'points', 'bend', 'bend_over', 'bend_reach', 'bend_masked', 'shift', 'sphere', 'ice', 'order', 'picture_power'))
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
@@ -1367,6 +1378,9 @@ NOTHING_READ = {'0x79': 'sound_companion',
                 'CameraCheckGroundFlg': 'camera_ground',
                 # (a blur we do not draw: how much of the camera's background blur there is, scaled during a move)
                 'DprSetDOFSensorScale': 'blur_not_drawn',
+                # (beside a camera file, TELEPORT and SELF-DESTRUCT, as beside the returns': no file names them; read as
+                # showing nothing, the event maker's reading)
+                '0x31': 'camera_file', '0x33': 'camera_file', '0x34': 'camera_file',
                 # It names a motion table and a pack that neither game holds.
                 'PokemonSetAnimationConfig': 'animation_config'}
 
@@ -1423,10 +1437,11 @@ def prune(out_dir, game, kept):
             os.remove(os.path.join(sounds, name))
 
 
-def own_clip(step, steps):
+def own_clip(step, steps, states=None):
     """Whether a `model_clip` or `model_state` step asks for what the player does anyway: the model's one animation, its own by
     name (Let's Go) or the first (Brilliant Diamond), from the frame the model starts. A state of the model's own name is
-    done at any frame: the player starts its motion over there. So is a settings file sent with such a state."""
+    done at any frame: the player starts its motion over there. So is a settings file sent with such a state. So is a late clip of
+    the model's own settings file that comes with a state the model holds (GUILLOTINE): the player starts that state there."""
     held = [m for m in steps if m['do'] == 'model' and m.get('handle') == step.get('handle')]
     model = next((m for m in held if m['at'] == step['at']), None) or next((m for m in reversed(held) if m['at'] <= step['at']), None)
     if not model:
@@ -1436,9 +1451,26 @@ def own_clip(step, steps):
         return step.get('state') == own
     started = step['do'] in ('model_config', 'model_clip') and any(s['do'] == 'model_state' and s.get('handle') == step.get('handle') and s['at'] == step['at']
                                                    and s.get('state') == own for s in steps)
+    started = started or step['do'] == 'model_clip' and 'file' in step and any(
+        s['do'] == 'model_state' and s.get('handle') == step.get('handle') and s['at'] == step['at'] and has_state(s, steps, states) for s in steps)
     if model['at'] != step['at'] and not started:
         return False
     return step['file'].rsplit('/', 1)[-1].rsplit('.', 1)[0] == own if 'file' in step else step.get('index') == 0
+
+
+def names_its_one_motion(step, steps, states):
+    """Whether a `model_state` step of another name is the model's one motion all the same (a reading: 480 STORM THROW, 501 QUICK
+    GUARD): the model holds one clip and no file holds the name, and in the frame the model starts the move asks, beside the state,
+    for that clip by its number or for the model's own settings file. A state named alone, or later, or of a model with more motions,
+    stays held."""
+    model = next((m for m in steps if m['do'] == 'model' and m.get('handle') == step.get('handle') and m['at'] == step['at']), None)
+    if step['do'] != 'model_state' or not model or (states or {}).get(model['file']):
+        return False
+    own = model['file'].rsplit('/', 1)[-1].rsplit('.', 1)[0]
+    return any(s.get('handle') == step.get('handle') and s['at'] == step['at']
+               and (s['do'] == 'model_clip' and s.get('index') == 0 and 'file' not in s
+                    or s['do'] == 'model_config' and s.get('file', '').rsplit('/', 1)[-1].rsplit('.', 1)[0] == own)
+               for s in steps)
 
 
 def black_part(models, held, materials):
@@ -1570,6 +1602,9 @@ def lacks(move, files, models, states=None, black=False, unshaded=False, glintin
     # The order a body's turns are applied in says nothing where all of them are about one axis.
     if 'one_axis_order' in lg_particles.ON and len({i for s in move['steps'] if s['do'] == 'turn' for i, v in enumerate(s.get('rot', ())) if v}) <= 1:
         out.discard('unread PokemonRotateOrder')
+    # A camera file's view is baked into the made file and played by the battle (`view`), under its switch.
+    if 'camera_file' not in lg_particles.ON and any(s['do'] == 'camera_file' for s in move['steps']):
+        out.add('step camera_file')
     if 'particle_spot' not in lg_particles.ON and any(s['do'] == 'particle_spot' for s in move['steps']):
         out.add('step particle_spot')
     if 'model_spot' not in lg_particles.ON and any(s['do'] == 'model_spot' for s in move['steps']):
@@ -1600,9 +1635,10 @@ def lacks(move, files, models, states=None, black=False, unshaded=False, glintin
         if do == 'sound':
             if not step.get('waves'):
                 out.add('a sound not made')
-        elif do in ('model_clip', 'model_state', 'model_config') and (own_clip(step, move['steps']) or has_state(step, move['steps'], states)):
+        elif do in ('model_clip', 'model_state', 'model_config') and (own_clip(step, move['steps'], states) or has_state(step, move['steps'], states)
+                                                                    or names_its_one_motion(step, move['steps'], states)):
             pass
-        elif do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)) and not (
+        elif do != 'camera_file' and do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)) and not (
                 do == 'motion' and step.get('who') == 0 and step.get('motion') == 8) and not (     # the user's run (a reading)
                 do == 'turn_special' and step.get('spot') in (1, 2)) and not (
                 do == 'motion' and 30 <= step.get('motion', 0) <= 42 and (step.get('who') == 1 or not attacks)):
@@ -2055,6 +2091,9 @@ def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
             if event in events.RETURNS:
                 import import_letsgo_trade
                 made['view'] = events.view(event, script, waza, import_letsgo_trade.camera)
+        elif any(s['do'] == 'camera_file' for s in move['steps']):
+            import import_letsgo_trade
+            made['view'] = events.view(sequence[:5], script, waza, import_letsgo_trade.camera)
         if sounds:
             wwise.give_waves(move, *sounds, out_dir, 'lg')
     except MemoryError:                             # made again alone (make)

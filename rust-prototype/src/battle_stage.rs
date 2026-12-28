@@ -2755,6 +2755,11 @@ pub(super) fn camera(
             (n < track.position.len() as f32).then(|| held(track, b, n, until(track))).flatten()
         };
         if let Some((b, track, n)) = director.player.light_view() {
+            // A move's own camera passes the player's Pokemon on its right in Let's Go, where its file's runs on the left: mirrored
+            // for that side. The foe's side is not seen; unmirrored, it passes on the same side of the arena (a reading).
+            if director.player.moves_view() && b % 2 == 0 {
+                return held(&battle_waiting::mirrored(track), b, n, track.position.len());
+            }
             return held(track, b, n, track.position.len());
         }
         if let Some((b, t, release, opens)) = director.player.coming_out() {
@@ -2769,8 +2774,10 @@ pub(super) fn camera(
     let clip = own.or(clip).map(|p| if battle_strip::in_world() { p } else { battle_waiting::off_the_floor(p, 8.) });
     // D-2023: a view that fails its moment is not shown, home is: a send-out's sees the thrower until the ball opens and the
     // Pokemon after, a legendary's the legendary, and none has one who stands by across its subject.
+    let moves_view = director.player.moves_view() && own.is_some();
     let clip = clip.filter(|p| {
-        let Some((near, far, red, by)) = stood.as_ref() else { return true };
+        // (a move's own camera file is the move's: it plays as the file has it, a person across the user's place or not; a reading)
+        let Some((near, far, red, by)) = stood.as_ref().filter(|_| !moves_view) else { return true };
         // (a ball's light is told from the Pokemon it is about, standing or not)
         let thrown = director.player.coming_out().map(|(b, t, _, opens)| match t < opens {
             true => Some(seen_body(layout.person(director.player.person_of(b)), PERSON_RADIUS, trainer_height(heads.0[director.player.person_of(b)]))),
@@ -2786,12 +2793,18 @@ pub(super) fn camera(
         if thrown.is_some() || own.is_some() {
             return battle_seen::may_show(view, battle_seen::Must::Whole, &subjects, &others, home_safe());
         }
-        let stand: Vec<battle_seen::Body> = near.iter().chain(far).copied().collect();
-        battle_seen::may_show(view, battle_seen::Must::One, &stand, by, home_safe())
+        battle_seen::waiting_may_show(view, director.player.in_opening(), *near, *far, by, home_safe())
     });
     if let Some(p) = clip {
         eye = STAGE + Vec3::from(p.eye);
         look = eye + Vec3::from(p.forward) * 8.;
+        // (no side view, arc path or shot over a move's own camera)
+        if moves_view {
+            (state.side_k, state.path.move_k, big.0) = (0., 0., 0.);
+            *camera.0 = Transform::from_translation(world(over_lawn(eye, BATTLE_NEAR, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
+            *camera.1 = Projection::Perspective(PerspectiveProjection { fov: p.fov, near: BATTLE_NEAR, far: 600., ..default() });
+            return;
+        }
     }
     let main = (eye, look);
     // BC-20: the pose a look is sized from is the wide view's place when the look began (no look: the place now).
@@ -5666,6 +5679,13 @@ mod tests {
     }
 
     /// A light that hides the others for its own camera hides nobody under another view.
+    #[test]
+    fn a_move_with_a_view_is_not_seen_from_home() {
+        let made = |view: &str| firered_native_prototype::made_move::Made::parse(&format!(r#"{{"format":1,{view}"move":{{"rate":60,"end":60,"steps":[]}},"files":{{}}}}"#)).expect("the made-up move reads");
+        let with = made(r#""view":{"name":"ew100","fps":60,"avoid":[],"fov":[0.5],"position":[[0,1,5]],"rotation":[[0,0,0,1]]},"#);
+        assert!(super::told_from_home(Some(&made(""))) && !super::told_from_home(Some(&with)));
+    }
+
     #[test]
     fn a_light_hides_others_only_while_its_own_clip_plays() {
         use super::light_hides;

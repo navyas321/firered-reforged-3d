@@ -660,3 +660,16 @@ def test_a_nodes_scale_is_the_pokemons_and_a_special_moves_reset_shows_nothing()
         bd._values = real
     assert [(s['do'], s['who'], s['scale']) for s in move['steps']] == [('scale', 1, [1.0, 0.6, 1.0])] and not move.get('unread')
     assert not other['steps'] and other['unread']
+
+
+def test_a_numbered_arenas_own_floor_is_no_part_of_the_move():
+    """MUDDY WATER's group lays the floor of arenas 15, 16 and 21 (planks, with mirrors) over the hidden background; on any other arena
+    the real game shows plain water over its own ground, with its background and no tint (lookup 53)."""
+    block = []
+    for floor in ('g015', 'g016', 'g021'):
+        block += [command(2, 'EffDispBg', group=50, isDisp='0'),
+                  command(1, 'ParticleCreate', group=50, end=144, file='cmn/ef_b_bg_cmn_%s_floor.ptcl' % floor),
+                  command(144, 'EffDispBg', group=50, isDisp='1'),
+                  command(2, 'EffSpBackColSet', group=50, col='0.1,0,0', alpha='0.7')]
+    move = bd.convert(block + [command(1, 'ParticleCreate', group=12, end=47, file='ew330_base_wave01.ptcl')], 330)
+    assert [(s['do'], s['file']) for s in move['steps']] == [('particle', 'ew330_base_wave01.ptcl')]
