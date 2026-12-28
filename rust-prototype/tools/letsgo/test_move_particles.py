@@ -1701,3 +1701,11 @@ def test_an_emitter_whose_mesh_the_file_does_not_name_is_born_on_the_files_only_
         e = {'shape': 'mesh', 'speed': 0.0}
         L.born_on(e, block, meshes)
         assert e['shape'] == shape
+
+
+def test_nothing_of_what_is_behind_under_an_alpha_test_is_a_cut_out_that_replaces():
+    def read(**floats):
+        return bd_particles.emitter('made', system(), material=dict(_SrcColor=5.0, _DestColor=0.0, _BlendOpColor=0.0, **floats))
+    cut = read(_AlphaTest=7.0, _AlphaRef=0.5)
+    assert (cut['blend'], cut['solid'], cut['alpha_ref']) == ('over', True, 0.5)
+    assert 'alpha_ref' not in read(_AlphaTest=0.0, _AlphaRef=0.0)

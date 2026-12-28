@@ -447,6 +447,9 @@ pub struct Emitter {
     /// Brilliant Diamond: the particle's alpha less twice what the picture's lacks of one, texel by texel (`_AlphaExpression`).
     #[serde(default)]
     pub alpha_cut: bool,
+    /// Brilliant Diamond: the alpha test of a part that shows nothing of what is behind: texels under it are not drawn.
+    #[serde(default)]
+    pub alpha_ref: Option<f32>,
     /// Brilliant Diamond: 1 or 4: the first colour's alpha wears the picture away, the second's multiplies what is left
     /// (`_AlphaExpression`); 0 none.
     #[serde(default)]

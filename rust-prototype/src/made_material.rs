@@ -208,6 +208,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 #ifdef VERTEX_COLORS
     alpha *= in.color.a;
 #endif
+    // w under zero: an alpha test at that much; what it keeps takes the place of what is behind, its colour times its alpha.
+    if (p.added.w < 0.0) {
+        if (alpha < -p.added.w) {
+            discard;
+        }
+        return vec4<f32>(colour * alpha, 1.0);
+    }
     // A soft particle thins as the solid scene comes up behind it.
     var fade = 1.0;
     if (p.soft.x > 0.0) {
@@ -262,7 +269,7 @@ pub(super) struct Particle {
     pub second: Vec4,
     /// The cell's corner and size in the picture.
     pub cell: Vec4,
-    /// x: 0 over, 1 added, 2 solid, 3 premultiplied; y: the combine; z above a half: screen values; w above a half: cut alpha; 2 and 3: the picture wears away (once, four times).
+    /// x: 0 over, 1 added, 2 solid, 3 premultiplied; y: the combine; z above a half: screen values; w above a half: cut alpha; 2 and 3: the picture wears away (once, four times); w under zero: an alpha test at -w.
     pub added: Vec4,
     /// How the first and the second picture lie: times across and down, slid across and down (one, one, none, none: as they are).
     pub lie: Vec4,
@@ -1083,5 +1090,20 @@ mod tests {
         let state = |screen| file_blend(Blend::Screen, screen).map(|s| (s.color.src_factor, s.color.dst_factor, s.color.operation));
         assert_eq!(state(true), Some((F::OneMinusDst, F::One, O::Add)));
         assert_eq!(state(false), None);
+    }
+}
+
+#[cfg(test)]
+mod alpha_test_tests {
+    use super::WGSL;
+    use crate::made_move::Made;
+
+    #[test]
+    fn a_part_with_an_alpha_test_is_cut_at_it_and_takes_the_place_of_what_is_behind() {
+        let made = Made::parse(r#"{"format":1,"move":{"rate":60,"end":1,"steps":[]},"files":{"f":[{"count":1,"life":1,"size":[1,1,1],"alpha_ref":0.5,"solid":true}]}}"#)
+            .expect("the made-up move reads");
+        assert_eq!(made.files["f"][0].alpha_ref, Some(0.5));
+        let at = WGSL.find("if (p.added.w < 0.0)").expect("the test");
+        assert!(WGSL[at..].contains("if (alpha < -p.added.w)") && WGSL[..at].contains("alpha *= in.color.a;"));
     }
 }

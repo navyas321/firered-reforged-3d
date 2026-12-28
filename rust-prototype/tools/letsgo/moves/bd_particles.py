@@ -688,6 +688,10 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
             e['blend'], also = BLENDS[pair]
             if also:
                 e[also] = True
+        elif pair == (5, 0, 0) and material.get('_AlphaTest') == 7 and material.get('_AlphaRef', 0) > 0:
+            # Nothing of what is behind, behind an alpha test (Unity's 7: kept at or above the reference): the kept texels take
+            # its place, the colour times the alpha, and write depth as solid things do.
+            e['blend'], e['solid'], e['alpha_ref'] = 'over', True, _n(material['_AlphaRef'])
         else:
             unread.add('blend pair')
         unread |= unknown_keywords(material.get('_keywords', ()))
