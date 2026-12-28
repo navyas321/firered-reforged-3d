@@ -63,7 +63,7 @@ pub(super) fn to_light(screen: f32) -> f32 {
     screen.max(0.).powf(2.2)
 }
 
-const TO_SCREEN_WGSL: &str = r#"
+pub(crate) const TO_SCREEN_WGSL: &str = r#"
 #import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput
 @group(0) @binding(0) var picture: texture_2d<f32>;
 @fragment
@@ -73,7 +73,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 }
 "#;
 
-const TO_LIGHT_WGSL: &str = r#"
+pub(crate) const TO_LIGHT_WGSL: &str = r#"
 #import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput
 @group(0) @binding(0) var picture: texture_2d<f32>;
 @fragment
@@ -221,20 +221,20 @@ fn lend(
         (third, scene, third_bloom, third_fxaa, *third_tone, *scene_tone)
     };
     if !effects {
-        c.entity(third).remove::<(Bloom, Fxaa)>().insert(Tonemapping::None);
+        c.entity(third).remove::<(Bloom, Fxaa)>().try_insert(Tonemapping::None);
         return;
     }
     if let Some(bloom) = bloom {
-        c.entity(to).insert(bloom.clone());
+        c.entity(to).try_insert(bloom.clone());
         c.entity(from).remove::<Bloom>();
     }
     if let Some(fxaa) = fxaa {
-        c.entity(to).insert(fxaa.clone());
+        c.entity(to).try_insert(fxaa.clone());
         c.entity(from).remove::<Fxaa>();
     }
     if tone != Tonemapping::None && there == Tonemapping::None {
-        c.entity(to).insert(tone);
-        c.entity(from).insert(Tonemapping::None);
+        c.entity(to).try_insert(tone);
+        c.entity(from).try_insert(Tonemapping::None);
     }
 }
 

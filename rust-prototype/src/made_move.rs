@@ -3629,7 +3629,7 @@ mod tests {
     #[test]
     fn a_diamond_particle_may_live_out_past_its_step() {
         let mut m = Made::parse(
-            r#"{"format":1,"screen":true,"move":{"rate":30,"end":40,"steps":[{"at":0,"to":10,"do":"particle","handle":1,"file":"f"}]},
+            r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":40,"steps":[{"at":0,"to":10,"do":"particle","handle":1,"file":"f"}]},
               "files":{"f":[{"count":1,"life":30,"size":[5,5,5]},{"count":1,"life":3000000,"size":[5,5,5]}]}}"#,
         )
         .expect("the made-up move reads");

@@ -1698,6 +1698,8 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()));
         app.init_asset::<Image>().init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<TwoColour>().init_asset::<Bend>();
+        // (as the game's visibility plugin does: the parts are looked for by what is seen of them)
+        app.register_required_components::<Mesh3d, Visibility>();
         let world = app.world_mut();
         let kit = world.resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| world.resource_scope(|_, mut images: Mut<Assets<Image>>| Kit::new(&mut meshes, &mut images)));
         world.insert_resource(kit);
