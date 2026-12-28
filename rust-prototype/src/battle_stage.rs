@@ -1272,6 +1272,11 @@ fn front_now(view: Option<super::battle_director::View>) -> bool {
     matches!(view, Some(super::battle_director::View::Front(_)))
 }
 
+/// A clip's pose (told from the stage's own origin) as the view that judges it, in the world's metres, where the bodies stand.
+fn clip_view(p: battle_waiting::Pose) -> battle_seen::View {
+    battle_seen::View { eye: (STAGE + Vec3::from(p.eye)).to_array(), forward: p.forward, fov: p.fov }
+}
+
 fn seen_body(feet: Vec3, reach: f32, top: f32) -> battle_seen::Body {
     battle_seen::Body { feet: feet.to_array(), reach, top }
 }
@@ -2789,7 +2794,7 @@ pub(super) fn camera(
             None => far.iter().copied().collect(),
         };
         let others: Vec<battle_seen::Body> = by.iter().copied().chain([*red].into_iter().filter(|r| !subjects.contains(r))).collect();
-        let view = battle_seen::View { eye: p.eye, forward: p.forward, fov: p.fov };
+        let view = clip_view(*p);
         if thrown.is_some() || own.is_some() {
             return battle_seen::may_show(view, battle_seen::Must::Whole, &subjects, &others, home_safe());
         }
@@ -4406,6 +4411,22 @@ pub(super) fn hud_style(
 
 #[cfg(test)]
 mod tests {
+    /// BUG-5e1a7bb6 (program 98): under the move buttons RED stood alone for three seconds. A waiting clip was judged from its eye told
+    /// from the stage's origin against bodies standing in the world, 4000 m off: whichever way the clip looked decided it.
+    #[test]
+    fn a_waiting_clip_is_judged_where_its_bodies_stand() {
+        let layout = super::Layout::SINGLE;
+        let near = super::seen_body(layout.battler(0), 0.4, 1.0);
+        let feet = layout.battler(0) - super::STAGE;
+        let toward = |from: Vec3| (feet + Vec3::new(0., 0.5, 0.) - from).normalize().to_array();
+        let at = feet + Vec3::new(0., 0.6, 5.);
+        let on = super::clip_view(battle_waiting::Pose { eye: at.to_array(), forward: toward(at), fov: super::battle_seen::HOME_FOV });
+        assert!(super::battle_seen::waiting_may_show(on, false, Some(near), None, None, &[], super::home_safe()), "a clip on the Pokemon is shown");
+        let diagonal = [std::f32::consts::FRAC_1_SQRT_2, 0., std::f32::consts::FRAC_1_SQRT_2];
+        let away = super::clip_view(battle_waiting::Pose { eye: at.to_array(), forward: diagonal, fov: super::battle_seen::HOME_FOV });
+        assert!(!super::battle_seen::waiting_may_show(away, false, Some(near), None, None, &[], super::home_safe()), "no Pokemon stands in it");
+    }
+
     /// Design 12-28 test 4: a made move with only `camera_reset`, and a bar's beat, are shown from home as it stands.
     #[test]
     fn a_move_with_no_camera_and_a_falling_bar_are_seen_from_home() {
