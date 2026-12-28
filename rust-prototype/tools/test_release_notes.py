@@ -85,6 +85,7 @@ def headline_problem(text):
 def style_problem(text):
     for heading, limit in (("### What's new in ", NEW_WORDS),):
         first = True
+        seen = set()
         for line in section(text, heading).split('\n')[1:]:
             if not line.strip():
                 continue
@@ -94,6 +95,10 @@ def style_problem(text):
             first = False
             if re.fullmatch(r'\*\*[^*]+\*\*:?', line.strip()):
                 continue                                    # a group's title
+            if line.startswith('- '):
+                if line.strip() in seen:
+                    return '%s: the same line twice: %r' % (heading.strip(), line[:60])
+                seen.add(line.strip())
             if not line.startswith('- '):
                 return '%s: a line that is not one bullet (a change or a problem is one line): %r' % (heading.strip(), line[:60])
             if heading.startswith("### What's new in") and line.startswith('- **'):
@@ -107,6 +112,8 @@ assert style_problem("x\n### What's new in 1\n\n**Setup**\n\n- One line.\n") is 
 assert 'bold lead' in style_problem("x\n### What's new in 1\n\n- **Lead.** Text.\n\n### Known problems\n")
 assert 'over' in style_problem("x\n### What's new in 1\n\n- " + 'word ' * 60 + "\n\n### Known problems\n")
 assert 'not one bullet' in style_problem("x\n### What's new in 1\n\n- A line\n  that wraps.\n\n### Known problems\n")
+# a merge that keeps both sides' lines (.gitattributes, union) can leave the same line twice
+assert 'twice' in str(style_problem("x\n### What's new in 1\n\n- One.\n- Two.\n- One.\n"))
 # The headline (owner 12-24, from 2.0.2 on): "### What's new in <version>: <what the release brings>", one short paragraph under it, then the groups.
 HEAD = "x\n### What's new in 1: Caves look right\n\nThis release fixes the caves. The list below is everything that changed since 0.\n\n**Setup**\n\n- One line.\n"
 assert style_problem(HEAD) is None, style_problem(HEAD)
