@@ -81,6 +81,8 @@ def beside_off(layer, zone):
         for end in walk.get("ends", []) if walk.get("beside") else []:
             to = tuple(end["to"])
             him = (to[0] - walk["beside"][0], to[1] - walk["beside"][1])
+            if him not in floor and him in {tuple(x["cell"]) for x in layer.get("blocked", [])}:
+                continue  # a sign or a wall of the layer's own shuts his cell: he is never there, so this end is never played
             if to not in floor or him not in floor:
                 out.append((walk["label"], walk["actor"], to, "end" if to not in floor else "RED's cell"))
     return out
@@ -91,6 +93,8 @@ def test_an_end_beside_red_whose_red_has_no_floor_is_found():
     walk = {"actor": 1, "label": "M", "beside": [-1, 0], "ends": [{"from": [0, 0], "to": [1, 0]}]}
     assert beside_off({"walks": [walk]}, zone) == [("M", 1, (1, 0), "RED's cell")]
     assert beside_off({"walks": [dict(walk, beside=[1, 0])]}, zone) == []
+    zone = {"cells": ["..."]}
+    assert beside_off({"walks": [walk], "blocked": [{"cell": [2, 0]}]}, zone) == [], "he is never on a shut cell"
 
 
 @pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
