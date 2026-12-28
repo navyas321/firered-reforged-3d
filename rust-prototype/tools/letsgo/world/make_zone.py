@@ -5372,6 +5372,14 @@ def made_gate(gate, zone, model, materials, pictures, world, fences=()):
     return out, files
 
 
+def flap_cells(asked):
+    """The cells of a shut barrier that stands between two of FireRed's counter cells: the counter's flap (BUG-5e1a7b85). The room's walls
+    draw nothing there and the flap's one part, which the story can open, stands in its place."""
+    counters = {tuple(row['cell']) for what, row in asked if what == 'act' and row['behavior'] == COUNTER_BEHAVIOUR}
+    return {(x, z) for what, row in asked if what == 'gate' and row.get('make') == 'barrier' and not row.get('model')
+            for x, z in row.get('cells', []) if {(x - 1, z), (x + 1, z)} <= counters}
+
+
 def worn_gate(gate, zone, pieces):
     """made_gate()'s barrier in the counter's material of the Center, for a made room whose things are read from its tiles."""
     out, files = [], set()
@@ -6097,6 +6105,11 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
                 continue
             if any(way == 'rock' and [u, v] in cell.get('cells', []) for u, v, way in zone.get('shut_ways', ())) and cell.get('opens'):
                 continue      # rock stands over that way while it is shut (plug_of): no barrier of ours
+            if not model and cell.get('cells') and {tuple(c) for c in cell['cells']} <= flap_cells(asked):
+                made_, used_ = made_gate(dict(cell, make='flap'), zone, model, materials, pictures, world)
+                out += made_
+                files.update(used_)
+                continue
             if not model and zone.get('tileset') in made_tiled.SETS and cell.get('make') == 'barrier':      # never our flat colour in a made room
                 made_, used_ = worn_gate(cell, zone, pieces)
                 out += made_
@@ -6712,7 +6725,7 @@ class Maker:
                         wet = harbour_feet(zone) - {(x, z) for x, z, _ in zone.get('hall_deck', ())}      # (the hall itself is a deck)
                         cells = made_water.under_rocks(dict(zone, cells=cells))['cells'] if sea or zone.get('pools') else cells      # a whole rock: no side under it
                         here = made_tiled.of_tiles(tiles, zone.get('tileset'))      # this layout's own posts and counters
-                        stands = {(x, z) for x, z, _, _ in here['posts']}
+                        stands = {(x, z) for x, z, _, _ in here['posts']} | flap_cells(asked[name])      # floor under a counter's flap, no wall
                         laid = dict(zone, cells=flooded(floored(cells, filled | stands), wet))
                         if zone.get('hall_over') and 'walls' in laid:      # no side or rock of FireRed's shut cells under the hall
                             over = {tuple(c) for c in zone['hall_over']}
