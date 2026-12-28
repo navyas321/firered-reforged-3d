@@ -59,3 +59,30 @@ def test_a_cell_hidden_by_a_house_s_own_model_is_found_as_one_hidden_by_ground_i
     kept = make_zone.viewed_over_houses(str(tmp_path), 'isle', dict(zone, cameras=[ground]), [house], lambda line: None)['cameras']
     assert kept == [ground] + got, 'the ground\'s camera stays, the higher eye first'
     assert make_zone.viewed_over_houses(str(tmp_path), 'isle', out, [house], lambda line: None) == out
+
+
+def test_a_cell_behind_our_house_that_a_camera_box_reaches_stays_walked(tmp_path, monkeypatch):
+    """D-2074: of the cells a house we stand hides, only those no camera can show RED on are shut."""
+    import numpy as np
+
+    import make_zone
+    cells = ['.......'] * 5 + ['#######'] * 4
+    roof = np.array([[[x, 3.0, z] for x, z in ((0, 5), (7, 5), (7, 9))], [[x, 3.0, z] for x, z in ((0, 5), (7, 9), (0, 9))]], float)
+    monkeypatch.setattr(make_zone.unseen, 'parts', lambda path: [('roof', roof)])
+    zone = dict(kind='town', cells=cells, heights=[[0] * 7 for _ in cells])
+    house = dict(model='pieces/h.glb', at=[0, 0, 0], house='isle:door:0')
+    shut = make_zone.behind_houses(str(tmp_path), 'isle', zone, [house])
+    assert {(x, 4) for x in range(1, 6)} <= shut, 'no box sees RED a step north of the roof'
+    assert not {c for c in shut if c[1] < 4}, shut
+    under = np.array([[[x, 3.0, z] for x, z in ((0, 3), (7, 3), (7, 4))], [[x, 3.0, z] for x, z in ((0, 3), (7, 4), (0, 4))]], float)
+    assert (3, 3) not in sightline.reached(under, [(3, 3)], zone['heights']), 'a roof over the cell itself'
+
+
+def test_a_box_sees_red_from_the_chest_up_over_the_sloping_lip_of_let_s_go_s_rock():
+    """Route 23 (18, 35): the rule read level ground alone and stopped at 55 degrees, and the rock's slope left only his cap."""
+    cells = ['.', '#', '#', '#']
+    lip = [[[0, 3.1, 1.75], [1, 3.1, 1.75], [1, 3.4, 2.25]], [[0, 3.1, 1.75], [1, 3.4, 2.25], [0, 3.4, 2.25]]]
+    box, = sightline.boxes(sightline.pitches(sightline.rises(lip, [(0, 0)], [[0]] * len(cells))))
+    pitch = math.radians(math.degrees(math.asin((box['eye'][1] - sightline.TARGET) / sightline.BOOM)))
+    height = lambda d: sightline.CHEST + d * sightline.slope(math.degrees(pitch), sightline.CHEST)
+    assert height(1.51) >= 3.1 + (2.01 - 1.75) * 0.6 - 0.01, box

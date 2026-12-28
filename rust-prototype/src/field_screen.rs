@@ -107,6 +107,9 @@ pub(super) fn whiteout_arrives(field: &mut Field, simulation: &mut Simulation) {
     // Turned north, to the nurse behind her counter and at home to Mom (field_screen_effect.c Task_RushInjuredPokemonToCenter).
     simulation.place(&map, cell, Some(firered_native_prototype::Cell(0, -1)));
     field.last_step_cell = Some((map, cell));
+    // A way through like any door's: the dark stands until the place's room is drawn (fade.rs), however soon the line is read
+    // (BUG-5e1a7bd4: MOM's room came in with no floor).
+    simulation.went_through = true;
 }
 
 
@@ -10207,6 +10210,8 @@ pub(crate) mod trainer_battle_tests {
         assert_eq!(problem, None);
         assert!(pages.len() == 1 && pages[0].starts_with("ASH scurried") && pages[0].contains("POKéMON from further harm") && !pages[0].contains("Pok"), "{pages:?}");
         assert!(field.fade.is_held() && field.fade.overlay() == (false, 1.), "black from the first");
+        assert!(simulation.went_through, "the way-through's dark waits for the room that is moved to");
+        assert!(field.fade.cover_z() < 100, "the line on black is over the black");
         assert_ne!(simulation.game.map, "route1", "moved behind the black");
         // Poisoned to the last: said where he fell, and only the last page takes him home.
         let (mut field, mut simulation) = (Field::new(0), start(&world));

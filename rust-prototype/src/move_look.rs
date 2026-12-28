@@ -204,13 +204,20 @@ pub(super) fn hold_look_files(screen: Res<battle_screen::Screen>, director: Res<
 /// Makes every grey Let's Go picture an RGBA one once it has loaded (move_kit::widen_grey): a one-channel picture is sampled as red only.
 pub(super) fn widen_grey_pictures(kit: Option<Res<Kit>>, mut images: ResMut<Assets<Image>>, mut done: Local<std::collections::HashSet<AssetId<Image>>>) {
     let Some(kit) = kit else { return };
+    widen_held(&kit.external, &mut images, &mut done);
+}
+
+/// The pass of `widen_grey_pictures` over the pictures held.
+pub(super) fn widen_held(held: &HashMap<String, Handle<Image>>, images: &mut Assets<Image>, done: &mut std::collections::HashSet<AssetId<Image>>) {
     // (A picture let go with its battle is widened again when it is read again.)
-    done.retain(|id| kit.external.values().any(|h| h.id() == *id));
-    if done.len() >= kit.external.len() {
+    done.retain(|id| held.values().any(|h| h.id() == *id));
+    if done.len() >= held.len() {
         return;
     }
-    for h in kit.external.values() {
-        if done.contains(&h.id()) {
+    // A light's table is numbers by channel, never a grey picture (BUG-5e1a7b75); by the picture, since one file may be held both ways.
+    let tables: std::collections::HashSet<AssetId<Image>> = held.iter().filter(|(key, _)| key.starts_with(made_play::TABLE_MARK)).map(|(_, h)| h.id()).collect();
+    for h in held.values() {
+        if done.contains(&h.id()) || tables.contains(&h.id()) {
             continue;
         }
         // (Not loaded yet: asked again next frame; `get_mut` also marks the asset modified, so only a loaded one is asked.)
@@ -1221,6 +1228,21 @@ pub(super) fn marks(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_lights_table_is_read_as_its_file_holds_it() {
+        use bevy::prelude::{Assets, Image};
+        use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+        let picture = |red: u8| Image::new(Extent3d { width: 2, height: 1, depth_or_array_layers: 1 }, TextureDimension::D2, vec![red, 0, 0, 255, 0, 0, 0, 255], TextureFormat::Rgba8Unorm, Default::default());
+        let mut images = Assets::<Image>::default();
+        let (table, grey, both) = (images.add(picture(253)), images.add(picture(200)), images.add(picture(251)));
+        let held = std::collections::HashMap::from([("table:t".to_string(), table.clone()), ("made:g".to_string(), grey.clone()), ("table:b".to_string(), both.clone()), ("made:b".to_string(), both.clone())]);
+        super::widen_held(&held, &mut images, &mut Default::default());
+        let bytes = |h| images.get(h).unwrap().data.clone().unwrap();
+        assert_eq!(bytes(&table), [253, 0, 0, 255, 0, 0, 0, 255], "a light's table: red is one number and green another");
+        assert_eq!(bytes(&both), [251, 0, 0, 255, 0, 0, 0, 255], "one picture under both marks");
+        assert_eq!(bytes(&grey), [200, 200, 200, 255, 0, 0, 0, 255], "a grey picture still is");
+    }
+
     #[test]
     fn a_confused_pokemons_ducks_are_small_and_apart() {
         use super::{floor_for, mesh_radius, move_looks, size_for};

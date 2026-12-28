@@ -978,6 +978,26 @@ mod tests {
         assert_eq!(made_shade([1., 1., 1., 0.]), [0.; 3]);
     }
 
+    /// DIG's SANDSLASH went down and came up pitch black (5a311030f): a Pokemon no step tints takes no shade. A tint with no power still
+    /// multiplies its own colour.
+    #[test]
+    fn a_pokemon_no_step_tints_is_not_darkened() {
+        let made = |steps: &str| firered_native_prototype::made_move::Made::parse(&format!(r#"{{"format":1,"move":{{"rate":30,"end":20,"steps":[{steps}]}},"files":{{}}}}"#)).expect("the made-up move reads");
+        let out = |m: &firered_native_prototype::made_move::Made| made_out(m, 5., [0, 1], [1.; move_tasks::SIDES], &[Vec3::ZERO; 4], false);
+        let none = out(&made(r#"{"at":0,"to":10,"do":"move_back","who":0}"#));
+        assert_eq!([none.battler_shade[0], none.battler_shade[1]], [[0.; 3]; 2], "neither is darkened");
+        assert_eq!([none.battler_tint[0][3], none.battler_tint[1][3]], [0.; 2]);
+        let gold = out(&made(r#"{"at":0,"to":10,"do":"tint","who":0,"colour_from":[1,0.6,0.3],"power_from":0,"colour_to":[1,0.6,0.3],"power_to":0}"#));
+        assert_eq!(gold.battler_shade[0], made_shade([1., 0.6, 0.3, 0.]), "the user takes its gold");
+        assert_eq!(gold.battler_shade[1], [0.; 3], "the other, untouched, keeps its own");
+        // (a tint that starts later leaves the colours until its frame, one on the foe alone leaves the user, and black with no
+        // power is nothing)
+        let late = out(&made(r#"{"at":10,"to":12,"do":"tint","who":1,"colour_from":[1,1,1],"power_from":0,"colour_to":[0,0,0],"power_to":1}"#));
+        assert_eq!([late.battler_shade[0], late.battler_shade[1]], [[0.; 3]; 2]);
+        let nothing = out(&made(r#"{"at":0,"to":10,"do":"tint","who":0,"colour_from":[0,0,0],"power_from":0,"colour_to":[0,0,0],"power_to":0}"#));
+        assert_eq!(nothing.battler_shade[0], [0.; 3]);
+    }
+
     /// TOXIC's foe: the share that is washed is the tint's, not its own colour.
     #[test]
     fn a_wash_takes_its_share_of_the_own_colour_away() {

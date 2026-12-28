@@ -19,6 +19,13 @@ def stood_all(bones, bone, vertices, direction=False):
     return list(zip(x.tolist(), y.tolist(), z.tolist()))
 
 
+def let_go(model):
+    """What gf2glb.decoded has kept of `model`'s meshes, dropped: a reader of zone after zone holds none of one for the next
+    (every town's and route's ground stayed to the run's end, 19 GB)."""
+    for mesh in model.get('meshes', ()):
+        gf2glb._DECODED.pop(id(mesh), None)
+
+
 def triangles(model, origin):
     """(material, corners in the zone's cells, first picture coordinates) of every triangle of a source model."""
     ox, oz = origin

@@ -240,6 +240,13 @@ def reserve():
     return int(float(os.environ.get('FR3D_IMPORT_RESERVE_GB') or 0) * (1 << 30))
 
 
+def keep_free():
+    """Bytes of PHYSICAL memory a second unit must leave free: FR3D_IMPORT_KEEP_FREE_GB, set by the developers' world run (12-28: nineteen makers of a
+    gigabyte each left 1 GB of 32 to the games and compiles beside them, for the commit, which the page file adds to, still said 24); unset, as on a
+    player's PC, nothing."""
+    return int(float(os.environ.get('FR3D_IMPORT_KEEP_FREE_GB') or 0) * (1 << 30))
+
+
 # Setup runs Brilliant Diamond's importer beside Let's Go's (bd-models-beside). A gate sees only its own workers, so the two share a folder of claims:
 # what each importer's process may still take (its running units' rest and the unit it has just let start), one file per process, read and written
 # under one lock, so the same free memory is never given twice.
@@ -444,6 +451,8 @@ class MemoryGate:
             self.begin = grows - self.still
             if (free_commit() if free is None else free) - grows < reserve() + self.extra:
                 return False
+            if keep_free() and free_memory() - grows < keep_free():
+                return False
             return share is None or sum(nows) + grows <= share
         else:
             begin = figure or start
@@ -455,6 +464,8 @@ class MemoryGate:
             still += begin * max(0, running - len(each)) if len(each) < running else 0
         self.still, self.begin = still, begin
         if (free_commit() if free is None else free) - still < begin + reserve() + self.extra:
+            return False
+        if keep_free() and free_memory() - still - begin < keep_free():
             return False
         if share is not None and sum(now for now, _ in held) + still + begin > share:
             return False

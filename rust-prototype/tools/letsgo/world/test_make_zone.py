@@ -3643,7 +3643,7 @@ def test_an_added_room_stands_made_walls_over_its_outline_and_a_sill_to_the_sout
 
 def test_each_ground_role_wears_one_donor_and_a_kind_without_a_row_wears_the_floor(tmp_path, monkeypatch):
     worn_by = []
-    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor: worn_by.append((donor, sorted(shapes), dict(wear))))
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor, rim=(): worn_by.append((donor, sorted(shapes), dict(wear))))
     monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='piece'), set()))
     floor, rock, sand = [('floor',), ('rock',), ('sand',)]
     dress = dict(ground=[(floor, dict(ground=1)), (rock, dict(wall=2, lid=2, shore=2, stairs=2)), (sand, dict(sand=3))])
@@ -4265,6 +4265,23 @@ def test_past_an_open_edge_stand_the_border_s_own_pieces_level():
     assert any(p['at'] == [-0.5, 1.0, 0.5] and p['model'] == 'pieces/floor.glb' for p in placed_)      # ground under the trees
     placed_, sea = make_zone.carried(dict(zone, border='~~~~'), set(), 'pieces/floor.glb', {}, dress)
     assert placed_ == [] and sea == ['north', 'south', 'west', 'east']
+
+
+def test_the_lawn_past_an_open_edge_is_one_ground_with_the_zone_s_own(monkeypatch, tmp_path):
+    """Pattern Bush showed a straight seam where its floor ended: past it lay tiles of a cell each, whose pictures start anew in every one, so the
+    lawn's two layers met out of step (BUG-5e1a7bfc). The zone's own maker lays it, its pictures by the place in the zone."""
+    made = []
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor, rim=(): made.append((shapes, wear, donor)) or 'model')
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='pieces/plate.glb', at=[0, 0, 0]), {'pieces/plate.glb'}))
+    zone = dict(zone='t', kind='route', width=2, height=2, cells=['..', '..'], heights=[[100, 100], [100, 100]], joins=[], border='tttt', walls=['  ', '  '])
+    donor = ('its model', 'settings', 'pictures')
+    dress = dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/tree.glb', ground=[(donor, {'grass': 'lawn'})])
+    placed_, _ = make_zone.carried(zone, set(), 'pieces/floor.glb', {}, dress, world=str(tmp_path))
+    assert not [p for p in placed_ if p['model'] == 'pieces/floor.glb'], 'a tile of its own pictures past the edge'
+    assert [p for p in placed_ if p['model'] == 'pieces/plate.glb' and p['dress'] == make_zone.FLOOR]
+    (shapes, wear, model), = made
+    assert wear == {'grass': 'lawn'} and model == 'its model'
+    assert [(2, 1.0, 0), (2, 1.0, 1), (3, 1.0, 1), (3, 1.0, 0)] in [[tuple(p) for p in q] for q in shapes['grass']], 'from the edge itself'
 
 
 def test_a_cave_s_course_stands_on_the_back_line_of_its_slope():
@@ -6109,9 +6126,25 @@ def test_lorelei_s_house_has_an_orange_floor():
     kind = make_zone.dress_kind(dict(zone='four_island_lorelei_house', kind='room', tileset='safari_zone_building'))
     row, lodge = table['kinds'][kind], table['kinds']['room_lodge']
     assert kind in table['made'] and dict(row, skin=None) == dict(lodge, skin=None), 'walls and counter stay the lodge\'s'
-    laid = [r for r in table['skins'][row['skin']] if row['floor'] in r.get('over', ())]
-    assert [r['picture'] for r in laid] == ['floor04_com_pc'] and laid[0]['from'] == table['kinds']['room_center']['from']
     assert make_zone.dress_kind(dict(zone='three_island_house1', kind='room', tileset='house')) == 'room_lodge', 'the other houses keep it'
+
+
+def test_lorelei_s_floor_piece_wears_the_center_s_peach_tiles(tmp_path, monkeypatch):
+    """Her floor stayed the lodge's green tiles: the skin was laid over the floor's MATERIAL's name, and its picture has another
+    (floor03_s001r01); the picture it named was the peach floor's white shading layer (BUG-5e1a7b85)."""
+    from PIL import Image
+    theirs, texdir, world = tmp_path / 'theirs', tmp_path / 'lodge', tmp_path / 'world'
+    for folder in (theirs, texdir, world / 'zones'):
+        folder.mkdir(parents=True)
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        source = json.load(f)['kinds']['room_center']['from']
+    (world / 'zones' / (source + '.json')).write_text(json.dumps(dict(source=dict(room='r'))))
+    Image.new('RGBA', (4, 4), (254, 190, 134, 255)).save(theirs / 'floor02_com_pc.png')      # the tiles
+    Image.new('RGBA', (4, 4), (255, 250, 240, 255)).save(theirs / 'floor04_com_pc.png')      # their shading layer
+    Image.new('RGBA', (4, 4), (170, 215, 150, 255)).save(texdir / 'floor03_s001r01.png')     # what the lodge's floor wears
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, src, work: (None, None, str(theirs)))
+    make_zone.skinned('romfs', str(world), str(tmp_path), str(texdir), 'peach')
+    assert Image.open(texdir / 'floor03_s001r01.png').convert('RGB').getpixel((0, 0)) == (254, 190, 134)
 
 
 def test_lorelei_s_house_has_her_bed_cabinet_drawers_and_bookcase():
@@ -6509,6 +6542,24 @@ def test_a_thing_on_a_wall_does_not_come_forward_onto_the_person_before_it(tmp_p
     assert front[1.5] == 2.15 and front[3.5] == 2.9, front      # the person's feet are at 2.5
 
 
+def test_a_case_with_a_person_before_it_keeps_its_whole_back_before_the_wall(tmp_path):
+    """BUG-5e1a7bf2: the Safari Zone North rest house's right bookcase was held back for the man before it until its back board lay
+    inside the wall, and the wall showed between its books. The case is made shallower, never set into the wall."""
+    class Pieces:
+        low, size = {}, {'pieces/case.glb': (1.0, 0.6)}
+
+        def part(self, zone, word, one=False, run=False):
+            return ('pieces/case.glb', set(), 1.0, False)
+
+        def by_rule(self, kind, length=1):
+            return None
+    zone = dict(zone='z', kind='room', cells=['####', '####', '....'], spots=[dict(kind='person', cell=[1, 2])])
+    made, _ = make_zone.make_things([('act', dict(cell=[1, 1], behavior=0x82))], zone, None, None, None, Pieces(), str(tmp_path), lambda line: None)
+    case = made[0]
+    back, front = (round(case['at'][2] + side * 0.3 * case['scale'][2], 4) for side in (-1, 1))
+    assert back >= 2.0 and front == 2.15, (back, front)      # the wall's face is at 2.0; the person's feet at 2.5
+
+
 def test_a_desk_a_row_stands_is_not_given_up_to_the_computer_on_it():
     """BUG-5e1a7bf3: FireRed's computer in a room was left to the room's row (its desk and computer) by the maker of things, and the row was
     left to the computer by the maker of rows: neither stood, and the secret house's two desks were bare floor."""
@@ -6728,3 +6779,25 @@ def test_two_bookshelf_cells_take_one_bookcase_with_books_at_its_own_size(tmp_pa
                    ('bm_shelf05_03', 8.5, 1), ('bm_shelf05_03', 9.5, 1)], got
     from world import made_furniture
     assert ('t008r0101', 'shelf06') not in made_furniture.FROM.values(), 'the locker (bm_shelf15_01) stands for nothing FireRed draws'
+
+
+def test_a_boulder_stands_without_the_ground_band_round_its_foot():
+    """Mt. Ember's summit (BUG-5e1a7c08): each boulder lay on a square of the donor's own ground, a cell wide, on FireRed's floor."""
+    band = lambda y0, y1: (0, 0, [], [(0.0, y0, 0.0), (1.0, y0, 0.0), (1.0, y1, 0.0)])
+    faces = [band(0.0, 0.12), band(0.12, 0.4), band(0.4, 0.9)]
+    assert make_zone.without_skirt(faces, [0, 1, 2]) == [1, 2]
+
+
+def test_the_path_past_an_open_edge_has_its_leaf_rim_too(monkeypatch, tmp_path):
+    """The ground past the edge is the maker's own too (BUG-5e1a7bfc), so its way has the same rim (BUG-5e1a7bc4): half cells, the earth whole
+    inside them."""
+    made = []
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor, rim=(): made.append((shapes, rim)) or 'model')
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='pieces/plate.glb', at=[0, 0, 0]), {'pieces/plate.glb'}))
+    zone = dict(zone='t', kind='route', width=2, height=2, cells=['..', '..'], heights=[[100, 100], [100, 100]], floor=['gp', 'gg'],
+                floor_kinds={'g': 'grass', 'p': 'path'})
+    dress = dict(ground=[(('its model', 'settings', 'pictures'), {'grass': 'lawn', 'path': 'earth'})])
+    make_zone.ring_ground(str(tmp_path), zone, dress, [(2, 0, 'path', 1.0), (2, 1, 'grass', 1.0)])
+    (shapes, rim), = made
+    assert len(shapes['path']) == 4 and len(shapes['grass']) == 1
+    assert {(2.0, 1.0), (2.5, 1.0), (3.0, 1.0)} <= set(rim) and (2.5, 0.5) not in rim

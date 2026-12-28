@@ -49,13 +49,35 @@ def falls_rows(zone, log=print):
         if top <= foot:
             log('world: %s: the fall cells at (%d, %d) lie level: no falling water there' % (zone.get('zone'), min(xs), min(zs)))
             continue
+        water = landing(zone, min(xs), max(xs) + 1, max(zs) + 1, min(zs), foot)
         top, foot = round(top + LIFT, 4), round(foot + LIFT, 4)
         rows.append(dict(name=FALL, file=FALL_FILE, at=[min(xs) + wide / 2, round(foot, 4), min(zs) + long_ / 2], turn=0.0, scale=[1, 1, 1],
-                         top=[round(top, 4), float(min(zs))], foot=[round(foot, 4), float(max(zs) + 1)], wide=wide))
+                         top=[round(top, 4), float(min(zs))], foot=[round(foot, 4), float(max(zs) + 1)], wide=wide,
+                         **({'water': water} if water else {})))
     return rows
 
 
 DIAMOND = 'ef_f_bg_waterfall_01'
+
+
+def landing(zone, x0, x1, foot, top, level):
+    """The box a fall's foam may show in, over its own water alone (BUG-5e1a7bcc; a figure of ours from Brilliant Diamond's Victory Road: as
+    wide as the water, half the fall's width high), or None where no water lies at its foot: the fall's columns [x0, x1] to the foot line, the
+    run of water south of it, as far as every cell of that run is water and no further than the fall is wide."""
+    cells, pools = zone.get('cells', []), {tuple(c) for c in zone.get('pools', ())}
+    wet = lambda x, z: (x, z) in pools or 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '~'
+    if not all(wet(x, foot) for x in range(x0, x1)):
+        return None
+    left, right = x0, x1
+    while wet(left - 1, foot):
+        left -= 1
+    while wet(right, foot):
+        right += 1
+    south = foot
+    while south - foot < x1 - x0 and all(wet(x, south) for x in range(left, right)):
+        south += 1
+    high = (x1 - x0) / 2
+    return dict(fall=[x0, x1], pool=[left, right], z=[max(foot - high, float(top)), foot, south], level=round(level, 4), high=high)
 
 
 def falls_table(world, effects, parts):
@@ -82,9 +104,12 @@ def falls_table(world, effects, parts):
                 rows += foot_rows(row)
                 effects[FALL_FOOT] = dict(emitters=foot_of(records))
                 continue
+            laid = diamond_over(parts, wide, drop, long_)
             name = '%s_%g_%g_%g' % (DIAMOND, wide, drop, long_)
+            if 'water' not in row:      # onto dry ground: no foam and no mist, the sheet and lip alone
+                name, laid = name + '_dry', [e for e in laid if 'mesh' in e]
             rows.append(dict(row, name=name, file='bd'))
-            effects[name] = dict(emitters=diamond_over(parts, wide, drop, long_))
+            effects[name] = dict(emitters=laid)
         zone['effects'] = rows
         with open(path, 'w', encoding='utf-8', newline='\n') as fh:
             json.dump(zone, fh, separators=(',', ':'))
@@ -140,6 +165,25 @@ def at_rate(e, rate):
     return out
 
 
+# A card's lengths, which follow the fall's width as its place across does (a 3-wide fall's cards stood two cells high on a 2-wide one and out
+# into the rock beside it: BUG-5e1a7bcc). Counts, lives, alphas and shares stay.
+CARD_LENGTHS = ('size', 'radius', 'position_random', 'speed', 'velocity', 'radial', 'fall', 'soft')
+
+
+def at_measure(e, across):
+    """A fall's card `e` (at_rate's) told for a fall `across` times Diamond's 3 wide, its flight mirrored in z as its place is (in the file +z
+    is away from the eye: unturned, the mist flew out over the walker), and depth tested: Diamond's mist is drawn over everything, ours over
+    RED too (the player's rim share keeps the banks from cutting it instead)."""
+    out = {k: v for k, v in e.items() if k != 'through'}
+    for key in CARD_LENGTHS:
+        if key in out:
+            out[key] = [round(v * across, 6) + 0.0 for v in out[key]] if isinstance(out[key], list) else round(out[key] * across, 6)
+    for key in ('velocity', 'fall'):
+        if key in out:
+            out[key] = [out[key][0], out[key][1], 0.0 - out[key][2]]
+    return out
+
+
 def diamond_over(parts, wide, drop, long_):
     """Diamond's parts over a block `wide` by `long_` cells that drops `drop`, about the block's middle at the foot's height, in the
     particles' units. Sheet (`base*`): upright in the file, laid on the slope from the foot line (south) to the top line (north); the lip
@@ -169,7 +213,8 @@ def diamond_over(parts, wide, drop, long_):
                     e['slide'] = [[1.0, 1.0, 0.0, round(speed / FRAMES, 4)]]
             else:
                 x, y, z = part['at']
-                e['path'] = [[0, round(middle + x * across * 100, 4) + 0.0, round(y * 100, 4) + 0.0, round(foot - z * 100, 4) + 0.0]]
+                e = at_measure(e, across)
+                e['path'] = [[0, round(middle + x * across * 100, 4) + 0.0, round(y * 100, 4) + 0.0, round(foot - z * across * 100, 4) + 0.0]]
             out.append(e)
     return out
 

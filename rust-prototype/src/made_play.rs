@@ -537,13 +537,20 @@ pub(super) fn picture_settings(linear: bool, s: &mut ImageLoaderSettings) {
     s.sampler = bevy::image::ImageSampler::linear();
 }
 
+/// The mark of a light's table in the kit's list: let go with the battle's others, and never widened as a grey picture.
+pub(super) const TABLE_MARK: &str = "table:";
+
 /// A made move's picture, in the kit's own list, so a grey picture is widened and it is let go with the battle's others.
 pub(super) fn image_of(kit: &mut Kit, server: &AssetServer, root: &str, picture: &made_move::Picture) -> Handle<Image> {
+    held_as(kit, server, root, picture, "made:")
+}
+
+fn held_as(kit: &mut Kit, server: &AssetServer, root: &str, picture: &made_move::Picture, mark: &str) -> Handle<Image> {
     // Its stored values as they are: a mask's, and every picture whose colours are screen values.
     let linear = picture.linear || picture.screen;
     let path = format!("{root}/{}", picture.file);
     kit.external
-        .entry(format!("made:{path}"))
+        .entry(format!("{mark}{path}"))
         .or_insert_with(|| server.load_with_settings(path, move |s: &mut ImageLoaderSettings| picture_settings(linear, s)))
         .clone()
 }
@@ -1102,7 +1109,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
                     let [x, y, z] = dark.map(|v| f32::from(v) / 16.);
                     // A lit mesh wears its light tables (it has no second sliding picture).
-                    let worn = light.or(picture.second.as_deref().filter(|_| s.lie.is_some() || !(emitter.sphere.is_empty() && emitter.ice.is_empty()))).map(|second| image_of(kit, server, root, second));
+                    let worn = light.or(picture.second.as_deref().filter(|_| s.lie.is_some() || !(emitter.sphere.is_empty() && emitter.ice.is_empty()))).map(|second| held_as(kit, server, root, second, if light.is_some() { TABLE_MARK } else { "made:" }));
                     let shine = emitter.shine.as_ref().filter(|_| light.is_some()).map(|own| image_of(kit, server, root, own));
                     let [one, over] = std::array::from_fn(|k| Vec4::from_array(std::array::from_fn(|i| f32::from(stands[4 * k + i]) / 64.)));
                     let wrap = if s.lie.is_some() { Vec4::from_array(picture.wraps()) } else { Vec4::ZERO };

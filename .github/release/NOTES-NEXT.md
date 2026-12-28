@@ -28,18 +28,16 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: the Sevii Islands' cliffs stand up
+### What's new in <version>: a steadier camera, and PAY DAY's coins in gold
 
-Rock you cannot walk on now looks like rock on the Sevii Islands, and Silph Co.'s seventh floor is put in order.
+The camera stays level after a talk and over ledges of rock, and PAY DAY's coins are gold again. The list below is everything that changed since 2.2.7.
 
-- On Silph Co. 7F the two computers are lit screens on the wall, the machines stand whole on the reception desk, and one telephone hangs by the door instead of two.
-- On the Sevii Islands the low rock beside a path stands up as a cliff, so you can see where you can walk. Navel Rock's boulders and sandy paths are back.
-- In Pattern Bush and Berry Forest no flat dark shape lies on the grass under the firs any more.
-- The second Pokédex on Professor Oak's desk no longer lies under the tea cup.
-- Caves are lit as evenly as rooms, by day and by night: you and the rock no longer have one hard bright side.
-- The chambers of the Tanoby Ruins look as FireRed drew them: low jade walls with rows of blue studs, and a yellow brick wall with grey pillars at the back.
-- The Safari Zone's secret house has its two desks with computers again, and no healing machine in the middle of the room.
-- On Mt. Ember the terrace below the summit's stair stands at its right height, so you see yourself on it and not the inside of the rock.
-- On the Sevii Islands no strip of lawn lies at the foot of stairs and walls on sand any more.
-- By the stairs that lead up to MOLTRES no sky shows through Mt. Ember's rock any more.
-- A Pokémon that has dug itself in or flown up stays out of sight until it strikes.
+- The camera stays level when the person you were talking to walks off.
+- The view no longer jumps when the camera crosses a ledge of rock.
+- After a lost battle the line that takes you home is seen again, and the room fades in whole.
+- The first turn of DIG, FLY and their like no longer plays under the line before it.
+- The camera that waits for your move always has a Pokémon in the picture.
+- A game's start no longer shows the sea's foam rings before their rocks.
+- A move's lights, stars and pools are no longer blown up on a large Pokémon.
+- PAY DAY's coins are gold again, and the rocks and spikes of nine other moves are no longer washed white.
+- The gate on the S.S. ANNE's empty dock now closes the whole gangway.
