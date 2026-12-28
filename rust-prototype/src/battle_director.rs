@@ -1821,8 +1821,7 @@ impl Player {
     /// Battler `b` is away between a two-turn move's turns (FLY, DIG, DIVE, BOUNCE) and no look of its own side is playing (the release's
     /// shows it coming back): its model is drawn in no view, whatever the other side's move looks at (BUG-5e1a7bf5).
     pub fn away_unseen(&self, b: usize) -> bool {
-        let _ = b;
-        false
+        self.held_gone[b] && !self.look.as_ref().is_some_and(|l| l.side == b)
     }
     /// Battler `b` STANDS (D-2023): out of its ball and drawn, not fainted or away, and a send-out of its own past the ball's opening.
     pub fn stands(&self, b: usize) -> bool {
