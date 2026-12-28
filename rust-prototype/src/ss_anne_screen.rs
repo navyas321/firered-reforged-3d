@@ -33,6 +33,8 @@ pub(super) struct ShipDraw {
     pub(super) smoke: Option<firered_native_prototype::world_effects::Placed>,
     /// Let's Go's water at the made ship while she sails, drawn the same way.
     pub(super) water: Option<firered_native_prototype::world_effects::Placed>,
+    /// Seconds since she began to leave: her smoke and water play from there.
+    pub(super) age: f32,
 }
 struct Parts {
     ship: Entity,
@@ -62,6 +64,7 @@ pub(super) fn update(
     session: Res<super::persistence::Session>,
     preferences: Res<super::Preferences>,
     mut applied: Local<std::collections::HashMap<Entity, (f32, f32)>>,
+    time: Res<Time>,
 ) {
     // The ship is there while its object is: on the harbour's map, with its hide flag clear.
     // The berth's ship is there while her scene is (rebuild takes it away with her hide flag, or with the scenery off): the camera's boom
@@ -74,6 +77,7 @@ pub(super) fn update(
     let slid = scenery.berths.get(HARBOUR).filter(|_| field.departure.begun()).map_or(0., |b| field.departure.boat_offset() as f32 / TILE as f32 * b.length / LENGTH);
     draw.smoke = None;
     draw.water = None;
+    draw.age = if field.departure.active() { draw.age + time.delta_secs() } else { 0. };
     for (ship, mut t, mut visibility) in &mut zone_ships {
         let shown = !gone || field.departure.active();
         t.translation.x = ship.0 + slid;
