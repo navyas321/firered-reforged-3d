@@ -790,10 +790,15 @@ def born_together(emitters, blocks):
                 first[key] = i
 
 
-def guide(name):
-    """An emitter its makers placed to build an effect by (EARTHQUAKE's `pri_guid`: a plain red floor, four metres round, under the
-    cracked one), which the real game does not show (a reading, by films of it; the files hold one such)."""
-    return 'guid' in name.lower()
+DRAWN = 0x750
+
+
+def undrawn(made, block):
+    """An emitter its file says is not drawn (the byte at 0x750 is nothing: 34 of them, carriers of children, copies switched off, and
+    EARTHQUAKE's `pri_guid`) has no card and no trail; its children are born as before (BUG-5e1a7be6: TAKE DOWN's comet twice)."""
+    if not block[DRAWN]:
+        made['draw'] = 'none'
+        made.pop('trail', None)
 
 
 def program_says(made, block, vertex, fragment):
@@ -905,5 +910,6 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
             number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
             out.append(faces_eye(cards_stand(lies_level(own_turn(half_turned(born_turned(card_turn(made, block), block)), block), block)), block))
             strip_alone(out[-1], programs[number][0] if number < len(programs) else None)
+            undrawn(out[-1], block)
     born_together(out, own)
-    return [e for e in out if not guide(e['name'])]
+    return out

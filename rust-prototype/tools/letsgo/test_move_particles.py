@@ -12,6 +12,7 @@ from moves import bd_particles, lg_particles, lg_program
 def block(floats=(), ints=(), bytes_=()):
     b = bytearray(lg_particles.BLOCK)
     b[0x898] = 1                                # blending on, as most of the game's emitters have it
+    b[0x750] = 1                                # drawn, as all but 34 are
     for at, v in floats:
         struct.pack_into('<f', b, at, v)
     for at, v in ints:
@@ -1976,3 +1977,45 @@ def test_point_alpha_in_the_signed_form_is_read():
     at = lambda radius: [a for r, a in zip(far, ring['alpha']) if abs(r - radius) < 2.0]
     assert max(at(47.8)) == 0 and max(at(94)) > 0.75 and max(at(162.1)) == 0      # (the points of a ring differ round it)
     assert 'alpha' not in under['Up_under_ring2_p']['mesh']
+
+
+def test_an_emitter_not_drawn_is_made_undrawn():
+    made = {'draw': 'own', 'trail': {'life': 1.0}}
+    lg_particles.undrawn(made, block(bytes_=[(0x750, 0)]))
+    assert made == {'draw': 'none'}
+    held = {'draw': 'own', 'trail': {'life': 1.0}}
+    lg_particles.undrawn(held, block())
+    assert held == {'draw': 'own', 'trail': {'life': 1.0}}
+    one, two = lg_particles.read(vfxb(block(ints=[(0x8b8, 20)]), block(ints=[(0x7f8, 60)], bytes_=[(0x750, 0)])))
+    assert one.get('draw') != 'none' and two['draw'] == 'none'
+
+
+def test_an_emitter_is_hidden_by_its_byte_not_its_name():
+    data = vfxb(block(ints=[(0x8b8, 20)]), block(ints=[(0x7f8, 60)])).replace(b'trailing', b'guide_rn')
+    out = lg_particles.read(data)
+    assert [e['name'] for e in out] == ['guide_rn', 'trail'] and all(e.get('draw') != 'none' for e in out)
+
+
+def test_an_undrawn_parent_still_bears_its_children():
+    two = lg_particles.read(vfxb(block(ints=[(0x8b8, 20)], bytes_=[(0x750, 0)]), block(ints=[(0x7f8, 60)])))[1]
+    assert two['born_of']['emitter'] == 0 and two.get('draw') != 'none'
+
+
+def waza(folder, name):
+    path = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'), 'bin', 'battle', 'waza', 'particle', folder, name)
+    if not os.path.isfile(path):
+        pytest.skip('no Let\'s Go files here')
+    with open(path, 'rb') as f:
+        return {e['name']: e for e in lg_particles.read(f.read())}
+
+
+def test_take_downs_first_aura_is_not_drawn():
+    """BUG-5e1a7be6: ew036_bullet and ew036_bullet02 both hold the comet's two parts, alike but for the byte that says drawn: the move
+    starts both at one place, so ours drew the comet twice and the first copy lived past the hit."""
+    first, second = waza('ew036', 'ew036_bullet.ptcl'), waza('ew036', 'ew036_bullet02.ptcl')
+    assert [first[n]['draw'] for n in ('aura_org', 'aura_main', 'ring_add')] == ['none'] * 3
+    assert all(second[n].get('draw') != 'none' for n in ('aura_org', 'aura_main'))
+
+
+def test_earthquakes_guide_is_still_not_drawn():
+    assert waza('ew089', 'ew089_crack_kem01.ptcl')['pri_guid']['draw'] == 'none'
