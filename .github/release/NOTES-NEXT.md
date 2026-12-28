@@ -52,5 +52,6 @@ Boulders on the Sevii Islands, the Safari Zone's rest houses and the Trainer Tow
 
 **Battles**
 
+- A Pokemon that is asleep keeps its eyes closed, and opens them when it wakes.
 - Rain takes the light down and gives it back smoothly at the end of each turn, and a sandstorm no longer darkens the field.
 - LEECH SEED's sprouts have real leaves, with veins and no dark square behind them.
