@@ -160,7 +160,7 @@ def tiled(zone, pieces, mesh_of, floored=(), things=(), first=(), log=print):
     else:
         shapes = made_ground.faces(dict(zone, **({'floor': [''.join(row) for row in floor]} if floor else {}), cells=laid, walls=[''.join('r' if c == '#' else ' ' for c in row) for row in laid]), {'r': 1.0})
 
-    stepped = {(x, z) for x, z in set(things) if z < len(zone.get('floor', ())) and x < len(zone['floor'][z])
+    stepped = {(x, z) for x, z in set(things) if 0 <= z < len(zone.get('floor', ())) and 0 <= x < len(zone['floor'][z])
                and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'stairs'}
     ice = [r for r in ('ice', 'thin_ice') if r in shapes]      # no set has a sheet of its own: the one made ice (made_ice.py), as the first dress
     lawn = ('grass',) if make_zone.lawned(zone) else ()      # the first dress's lawn under its tufts stays

@@ -23,7 +23,7 @@ def test_a_dressed_summit_keeps_its_steps_and_edges_and_loses_the_floor_s_rows(t
 
 def test_the_made_ground_says_which_of_its_pieces_is_floor(tmp_path, monkeypatch):
     worn = []
-    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor: worn.append(sorted(shapes)))
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor, rim=(): worn.append(sorted(shapes)))
     monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='piece', dress=True), set()))
     zone = dict(kind='route', cells=['#..'], walls=['r  '])
     pieces, _ = make_zone.ground_of_place(str(tmp_path), zone, {'ground': [(('donor',), dict(ground=1, wall=2, lid=2))]})
@@ -39,7 +39,7 @@ def test_the_lawn_under_a_grass_cell_s_tufts_stays(tmp_path, monkeypatch):
     """A kind with a lawn of its own (Mt. Ember's mountain) lays it under its grass cells; the second dress's floor took it, and the tufts
     stood on stone."""
     worn = []
-    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor: worn.append(sorted(shapes)))
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor, rim=(): worn.append(sorted(shapes)))
     monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='piece', dress=True), set()))
     zone = dict(kind='route', cells=['#..'], walls=['r  '])
     pieces, _ = make_zone.ground_of_place(str(tmp_path), zone, {'lawn': True, 'ground': [(('donor',), dict(ground=1, wall=2, lid=2))]})

@@ -622,13 +622,16 @@ def own_turn(e, block):
     emitter's own (0x788, by chance 0x794, either way); about z the player turns it by the particle's turn and chance as it does a
     card. A mesh born half turned has its `turn3` already. The emitter's own turn is laid on a mesh only where its stand byte keeps
     it in the emitter's frame (3 to 6); one that faces the eye (0, 2, 7: the stat rise's rings, which lie level) takes the
-    particle's turn and chance alone, and the emitter's turn places its births only."""
+    particle's turn and chance alone, and the emitter's turn places its births only. A card with a `plane` holds its emitter's own
+    turn there and nowhere else; here only its chance (BUG-5e1a7bb5)."""
     # (a card that stands in its emitter's plane takes them too: each particle tipped by chance)
     if ('mesh' not in e and e.get('draw') != 'own') or 'turn3' in e:
         return e
     born, chance = _three(block, 0x700), _three(block, 0x710)
     held = block[0x8aa] in (3, 4, 5, 6)
     emitter, either = (_three(block, 0x788), _three(block, 0x794)) if held else ([0.0] * 3, [0.0] * 3)
+    if 'plane' in e:
+        emitter = [0.0] * 3         # the plane says it, once: said here too, the player laid it twice
     turn = []
     for k in (0, 1):
         high = born[k] + emitter[k] + abs(chance[k]) / 2 + abs(either[k])      # the particle's chance lies either way
