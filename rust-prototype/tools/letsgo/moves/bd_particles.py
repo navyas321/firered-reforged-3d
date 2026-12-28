@@ -298,11 +298,12 @@ def apart_slot(floats):
 
 
 def sphere(e, floats, unread):
-    """A mesh's picture on the sphere map (`sphere`, the slot): the player places it by how the surface mirrors the eye's ray (the formula
-    of Let's Go's bubbles, whose twins say the same word; taken as Brilliant Diamond's: a reading). A card, or two slots, is held."""
+    """A picture on the sphere map (`sphere`, the slot): the player places it by how the surface mirrors the eye's ray (the formula
+    of Let's Go's bubbles, whose twins say the same word; taken as Brilliant Diamond's: a reading). A card is a flat mesh and is
+    read by its own face (a reading). Two slots are held."""
     from . import lg_particles
     slots = sphere_slots(floats)
-    if len(slots) != 1 or e.get('draw') != 'mesh' or 'sphere' not in lg_particles.ON:
+    if len(slots) != 1 or 'sphere' not in lg_particles.ON:
         return
     e['sphere'] = slots
     unread.discard('keyword spheremapenabled_tex%d_on' % slots[0])

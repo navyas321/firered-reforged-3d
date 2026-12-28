@@ -375,7 +375,10 @@ def test_a_meshs_first_picture_on_the_sphere_map_is_said_and_a_card_is_held(monk
     e, unread = {'draw': 'mesh'}, {said}
     bd_particles.sphere(e, floats, unread)
     assert e['sphere'] == [0] and unread == set()
-    for held, words in (({'draw': 'billboard'}, floats), ({'draw': 'mesh'}, {'_keywords': ['_SPHEREMAPENABLED_TEX0_ON', '_SPHEREMAPENABLED_TEX1_ON']})):
+    card, unread = {}, {said}
+    bd_particles.sphere(card, floats, unread)
+    assert card['sphere'] == [0] and unread == set()       # a card is a flat mesh: read by its own face (a reading)
+    for held, words in (({'draw': 'mesh'}, {'_keywords': ['_SPHEREMAPENABLED_TEX0_ON', '_SPHEREMAPENABLED_TEX1_ON']}),):
         unread = {said}
         bd_particles.sphere(held, words, unread)
         assert 'sphere' not in held and unread == {said}
