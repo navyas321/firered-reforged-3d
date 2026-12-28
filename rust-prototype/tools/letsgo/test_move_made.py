@@ -2348,3 +2348,17 @@ def test_a_trail_width_between_two_constants_is_read_with_its_share():
     assert not e['unread'] and (e['trail']['width'], e['trail']['width_random']) == (0.75, 0.3333)
     assert 'trail' in of({'minMaxState': 1, 'scalar': 1.0})['unread']
     assert 'width_random' not in of({'minMaxState': 0, 'scalar': 1.0})['trail']
+
+
+def test_a_ribbon_through_the_particles_is_read():
+    """METAL BURST's line (ew368 rock_fly02_mod): Unity's trail mode 1, one ribbon through the emitter's particles."""
+    from moves import bd_particles
+    def of(**more):
+        e = {'unread': set()}
+        bd_particles.trail_said(e, dict({'mode': 1, 'ribbonCount': 1, 'lifetime': {'minMaxState': 0, 'scalar': 1.0},
+                                         'widthOverTrail': {'minMaxState': 0, 'scalar': 1.0}, 'inheritParticleColor': 1}, **more))
+        return e
+    e = of()
+    assert not e['unread'] and (e['trail']['join'], e['trail']['width'], e['trail']['inherit']) == ('particles', 1.0, True)
+    for more in ({'ribbonCount': 2}, {'splitSubEmitterRibbons': 1}, {'attachRibbonsToTransform': 1}):
+        assert 'trail' in of(**more)['unread'], more

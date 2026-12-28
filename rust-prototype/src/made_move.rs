@@ -306,6 +306,8 @@ pub struct Trail {
     pub width: f32,
     /// The share of `width` a particle's own strip may be narrower by, its own for its whole life (0: all alike).
     pub width_random: f32,
+    /// "particles": one strip through the emitter's live particles in birth order, not one behind each.
+    pub join: String,
     pub colour: Vec<[f32; 4]>,
     pub alpha: Vec<[f32; 2]>,
     pub world: bool,
@@ -1076,6 +1078,8 @@ pub struct Sprite {
     pub behind: bool,
     /// A trail: its points in the world from head to tail with their colours; `size[0]` is its width. Empty: a particle.
     pub strip: Vec<([f32; 3], [f32; 4])>,
+    /// A strip whose points are not all as wide: each point's width (empty: all `size[0]`).
+    pub strip_wide: Vec<f32>,
     /// A mesh whose pictures are laid more than once or slide: how each lies now (`laid`).
     pub lie: Option<[[f32; 4]; 2]>,
     /// A card laid apart: how its third picture lies, and how far each of the three is turned (radians).
@@ -2574,6 +2578,8 @@ impl Made {
         // (Let's Go says no limit of its own: its count is drawn whole, TOXIC's 300 droplets, up to the bound on births)
         let most = if e.most > 0 { e.most as usize } else if self.lets_go() { 10 * MOST } else { MOST };
         let share = most as f32 / living.max(most) as f32;
+        // The points of a line through the particles: (birth, place, colour, width), and a particle of it to be drawn as.
+        let (mut line, mut as_one) = (Vec::new(), None);
         for (index, born) in fired {
             // (the second chance is the turn about the shape: in equal parts, each particle takes the next)
             // (9, 11, 12, 16 to 18 and 20 are the turns: a part born with another takes that one's)
@@ -2755,7 +2761,7 @@ impl Made {
                 false => placed(&e.places, if e.places_by_life { t } else { age }, r(30), wraps),
             }
         });
-        let sprite = Sprite { plus, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
+        let sprite = Sprite { plus, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
             // Each particle's own chance place, by the number `placed` takes for a card's.
             let at: [[f32; 2]; 2] = std::array::from_fn(|i| {
                 let [from, chance] = [&e.slide_at, &e.slide_chance].map(|v| v.get(i).copied().unwrap_or([0.; 2]));
@@ -2763,7 +2769,10 @@ impl Made {
             });
             laid_from(&e.slide, &at, e.picture.as_ref().map_or([2.; 4], |p| p.wraps()), age)
         }, |(lie, _)| [lie[0], lie[1]])) };
-        if let Some(trail) = &e.trail {
+        if let Some(trail) = e.trail.as_ref().filter(|t| t.join == "particles") {
+            line.push((born, sprite.pos, if trail.inherit { sprite.rgba } else { [1.; 4] }, sprite.size[0] * trail.width));
+            as_one = Some(sprite.clone());
+        } else if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
                 .map(|k| {
@@ -2789,6 +2798,12 @@ impl Made {
         if e.draw != "none" && (e.endless || age < life) {
             out.push(sprite);
         }
+        }
+        if let Some(one) = as_one.filter(|_| line.len() > 1) {
+            line.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let strip: Vec<_> = line.iter().map(|p| (p.1, p.2)).collect();
+            let strip_wide: Vec<f32> = line.iter().map(|p| p.3).collect();
+            out.push(Sprite { pos: strip[0].0, strip, strip_wide, rgba: [1.; 4], along: None, turn3: None, cut: false, erode: None, ..one });
         }
     }
 }
@@ -2953,6 +2968,20 @@ mod mesh_start_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_ribbon_runs_through_the_emitters_particles_in_birth_order() {
+        let of = |trail: &str| brilliant(&format!(r#"{{"count":1,"every":2,"duration":6,"life":20,"size":[1,1,1],"size_random":[0.6,0,0],"direction":[0,1,0],"push":0.5,"draw":"none"{trail}}}"#));
+        let made = of(r#","trail":{"life":1,"width":1,"join":"particles","inherit":true}"#);
+        let sprites = made.sprites(8., anchor);
+        assert_eq!(sprites.len(), 1, "one strip for the emitter");
+        let strip = &sprites[0];
+        assert!(strip.strip.len() > 2 && strip.strip_wide.len() == strip.strip.len(), "{:?}", strip.strip_wide);
+        // the oldest first: it has flown the furthest
+        assert!(strip.strip.windows(2).all(|p| p[0].0[1] > p[1].0[1]), "{:?}", strip.strip.iter().map(|p| p.0[1]).collect::<Vec<_>>());
+        assert!(strip.strip_wide.iter().any(|w| (w - strip.strip_wide[0]).abs() > 1e-4), "each as wide as its own particle");
+        assert!(of(r#","trail":{"life":1,"width":1,"join":"particles"}"#).sprites(1., anchor).is_empty(), "one particle makes no line");
+    }
+
     #[test]
     fn a_trails_width_between_two_is_each_particles_own() {
         let of = |random: &str| brilliant(&format!(r#"{{"count":2,"life":20,"size":[1,1,1],"trail":{{"life":0.5,"width":0.75,"world":true{random}}}}}"#));
