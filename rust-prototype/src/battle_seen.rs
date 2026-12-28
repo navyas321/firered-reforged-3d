@@ -275,6 +275,19 @@ mod tests {
         Row { near_spot: NEAR, far_spot: FAR, near: Some(body(NEAR, p[0])), far: Some(body(FAR, p[1])), red: Some(red()), others }
     }
 
+    /// BUG-5e1a7b81, every height: where a tall foe's head would stand under its card the opening clip is refused (battle_waiting.rs)
+    /// and the battle opens on home. Home holds the whole of it, under the card's lower edge and clear of the text box, to 3.7 m.
+    #[test]
+    fn home_holds_the_whole_head_of_every_foe_the_opening_clip_is_refused_for() {
+        for own in [0.3, 1.0, 2.0] {
+            for tenths in 21..=37 {
+                let far = tenths as f32 / 10.;
+                let view = home(&row([own, far], &[]), safe());
+                assert!(seen(view, body(FAR, far), &[body(NEAR, own), red()], safe()), "a foe of {far} m before an own of {own} m: {view:?}");
+            }
+        }
+    }
+
     #[test]
     fn home_shows_the_far_one_whole_and_unhidden() {
         for p in PAIRS {
