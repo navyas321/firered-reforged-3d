@@ -1775,8 +1775,9 @@ class Pieces:
         return self.made[key][which % len(self.made[key])] if self.made[key] else None
 
     def sea_rock(self, zone, material):
-        """The donor zone's one whole sea rock (whole_rock) as (path, its pictures, its reach over the water, its foot), about the middle of
-        what shows; None where the world or the model holds none."""
+        """The donor zone's one whole sea rock (whole_rock) as (path, its pictures, its reach over the water, its foot, its ring), about the
+        middle of what shows; None where the world or the model holds none. The ring: (path, pictures, the height of the donor's water) of
+        the white foam Let's Go lays about that rock's foot, a piece of the area's own sea model (BUG-5e1a7bd0), or None."""
         key = ('sea rock', zone, material)
         if key not in self.made:
             self.made[key] = None
@@ -1792,20 +1793,33 @@ class Pieces:
                 found = whole_rock(faces, runs)
                 if found is not None:
                     cut, _, low = alone(model, faces, runs[found])
-                    rock = over_water(faces, runs[found])
-                    band = [f for i, m in enumerate(model['materials']) if (m.get('shader') or '').startswith(made_water.BAND)
-                            for f in runs_of(model, model['groups'], i)[0]]
-                    ring = ring_round(rock, band)      # the white ring Let's Go lays about the rock's foot (BUG-5e1a7bd0)
-                    if ring:
-                        whole = [faces[n] for n in runs[found]] + ring
-                        cut = alone(model, whole, range(len(whole)))[0]
                     up = over_water(faces, runs[found])
                     ends = [(min(p[i] for p in up), max(p[i] for p in up)) for i in (0, 2)]
                     data, _ = zone_glb(cut, materials, Pictures(self.world, texdir), 'piece', {'piece': tuple((a + b) / 2 for a, b in ends) + (1, 1)})
                     uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
                     write(os.path.join(self.world, uri), data)
-                    self.made[key] = uri, worn(data), max(b - a for a, b in ends), low
+                    middle = tuple((a + b) / 2 for a, b in ends) + (1, 1)
+                    self.made[key] = uri, worn(data), max(b - a for a, b in ends), low, self._ring(source, up, middle)
         return self.made[key]
+
+    def _ring(self, source, rock, middle):
+        """sea_rock's ring for the rock whose corners over the water are `rock`, about the same `middle`; None where the area holds none."""
+        area = source.get('pack', '').split('/')[0]
+        if not area:
+            return None
+        try:
+            sea, materials, texdir = read_source(self.romfs, dict(pack=area + '/sea_00'), self.work)
+        except FileNotFoundError:
+            return None
+        of = lambda shader: [f for i, m in enumerate(sea['materials']) if (m.get('shader') or '').startswith(shader)
+                             for f in runs_of(sea, sea['groups'], i)[0]]
+        band, water = ring_round(rock, of(made_water.BAND)), water_at(rock, of(made_water.SHEET))
+        if not band or water is None:
+            return None
+        data, _ = zone_glb(alone(sea, band, range(len(band)))[0], materials, Pictures(self.world, texdir), 'piece', {'piece': middle})
+        uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+        write(os.path.join(self.world, uri), data)
+        return uri, worn(data), water
 
     def part(self, zone, word, one=False, run=False):
         """(the piece's path, its pictures, its width in cells, whether it hangs) of the part named `word` of a Let's Go zone's room model,
@@ -4081,6 +4095,13 @@ def whole_rock(faces, runs):
     return best and best[1]
 
 
+def water_at(rock, sheet):
+    """The height of the donor's water about the rock: the middle height of the `sheet` faces with a corner within its reach, or None."""
+    reach = [(min(p[i] for p in rock) - RING_REACH, max(p[i] for p in rock) + RING_REACH) for i in (0, 2)]
+    near = sorted(p[1] for f in sheet if any(all(low <= p[i] <= high for i, (low, high) in zip((0, 2), reach)) for p in f[3]) for p in f[3])
+    return near[len(near) // 2] if near else None
+
+
 RING_REACH = 0.6      # cells: how far out of a sea rock's own reach its white ring lies (Let's Go's lies 0.2 m out)
 
 
@@ -4102,16 +4123,25 @@ def sea_rocks(zone, dress, pieces, log):
     made = pieces.sea_rock(row['from'], row['material'])
     if not made:
         log('world: %s: no whole sea rock in %s' % (zone['zone'], row['from']))
+    lies = made_water.levels(made_water.under_rocks(zone)) if made else {}
     for x, z in sorted(left, key=lambda c: (c[1], c[0])) if made else ():
         if (x, z) not in left:
             continue
         square = {(x + i, z + k) for i in (0, 1) for k in (0, 1)}
         side = 2 if square <= left else 1
         left -= square if side == 2 else {(x, z)}
-        uri, used, wide, _ = made
+        uri, used, wide, _, *more = made
+        ring = more[0] if more else None
         height = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
-        out.append(dict(model=uri, at=[x + side / 2, height, z + side / 2], turn=(x * 7 + z * 3) % 4 * 90, scale=[round(side / wide, 4)] * 3, dress=True))
+        size = round(side / wide, 4)
+        if ring:      # the ring is at the water: rock and ring stand with the donor's water at this cell's
+            height = round(lies.get((x, z), height) - ring[2] * size, 4)
+        row = dict(model=uri, at=[x + side / 2, height, z + side / 2], turn=(x * 7 + z * 3) % 4 * 90, scale=[size] * 3, dress=True)
+        out.append(row)
         files |= {uri, *used}
+        if ring:
+            out.append(dict(row, model=ring[0]))
+            files |= {ring[0], *ring[1]}
     return out, files
 
 
@@ -6036,9 +6066,19 @@ def forget_kept(world, name):
 
 def by_area(sources, zones):
     """The sources in units that share no place: an area's zones read one another's cells (walk_of, owners_ground) and its water packs, so one
-    worker makes them, in their order."""
-    units = []      # [(areas, [(key, boxes)])]
+    worker makes them, in their order. The places Let's Go lacks come under one key (None) and share no source: each area's (a place with none is
+    its own) is a part of its own, or one process made every one of them, one after another."""
+    parts = []
     for key, boxes in sources.items():
+        if key is None:
+            alone = {}
+            for name, box in boxes.items():
+                alone.setdefault(zones[name].get('area') or name, {})[name] = box
+            parts += [(None, held) for held in alone.values()]
+        else:
+            parts.append((key, boxes))
+    units = []      # [(areas, [(key, boxes)])]
+    for key, boxes in parts:
         areas = {zones[name].get('area') or name for name in boxes}
         joined = [u for u in units if u[0] & areas]
         for u in joined:
@@ -6411,12 +6451,12 @@ def _make_unit(unit):
     return made, said, len(passed)
 
 
-def make_world(romfs, world, work, log=print, only=None, tick=None, workers=1, setup=None):
+def make_world(romfs, world, work, log=print, only=None, tick=None, workers=1, setup=None, made=None):
     """models/<zone>.glb for every zone file that has a `source`, and for every zone whose spots name a model its models/<zone>.json and the
     pieces. A zone a stopped run finished from the same zone file (its record in `.made`, every file at its size) is taken as it is (goes_on).
     Returns the zones made now; a zone that
     cannot be made is named in a line ('refused', with its cause) and the rest go on. Let's Go's own Pokemon are stood first (stood.py): the
-    layers have run, so FireRed's cells are known."""
+    layers have run, so FireRed's cells are known. `made(name)`: told of each place made, as soon as it is."""
     stood.stand(world, log)
     zones = zones_of(world)
     hall_over(zones)
@@ -6445,15 +6485,26 @@ def make_world(romfs, world, work, log=print, only=None, tick=None, workers=1, s
     n = par.workers(len(units)) if workers is None else workers
     if n <= 1 or len(units) <= 1:
         state = Maker(*held_of, zones)
-        return [name for unit in units for key, boxes in unit for name in state.source(key, boxes, log, count)]
+        out = []
+        for unit in units:
+            for key, boxes in unit:
+                for name in state.source(key, boxes, log, count):
+                    out.append(name)
+                    if made:
+                        made(name)
+        return out
 
     def done(i, unit, got):      # a unit's lines and its places, as it comes back
         for line in got[1]:
             log(line)
         for _ in range(got[2]):
             count()
+        for name in got[0] if made else ():
+            made(name)
+    # (where places are handed on as they are made, a unit with an added one goes first: they are what is handed on)
+    ahead = {name for name, zone in zones.items() if made and not zone.get('source')}
     got = par.run_ordered(_make_unit, units, n=n, initializer=_start_maker, initargs=(held_of, setup), memory=True, gate='world', finished=done,
-                          longest_first=lambda unit: sum(box[2] * box[3] for _, boxes in unit for box in boxes.values()),
+                          longest_first=lambda unit: (1 << 40) * any(name in ahead for _, boxes in unit for name in boxes) + sum(box[2] * box[3] for _, boxes in unit for box in boxes.values()),
                           unit_key=lambda unit: 'world:' + next(iter(unit[0][1])), again_alone=True)
     return [name for made, _, _ in got for name in made]
 
