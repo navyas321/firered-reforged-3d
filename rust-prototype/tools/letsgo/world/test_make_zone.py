@@ -6105,6 +6105,9 @@ def test_lorelei_s_house_has_her_bed_cabinet_drawers_and_bookcase():
     asked = [('act', dict(cell=[x, 1], behavior=b)) for x, b in ((3, 0x89), (8, 0x8B), (9, 0x81), (5, 0x97))] + [('pc', [2, 2])]
     left = make_zone.given_way(dict(zone='four_island_lorelei_house'), asked)
     assert left == asked[3:], 'a named piece stands alone on its cells; every other thing stays'
+    said = {(r['part'] if 'part' in r else r['rule'], tuple(r['cells'])) for r in make_zone.furniture_rows(dict(zone='four_island_lorelei_house'))}
+    assert ('bm_shelf01', (9, 1, 2, 1)) in said, "her bookcase is Let's Go's with books in it, not an empty steel case"
+    assert {('rug', (3, 3, 6, 4)), ('rug', (4, 7, 1, 1))} <= said, "FireRed's rug under the table and its mat at the door"
 def test_the_path_runs_on_to_a_way_out_that_it_passes_by():
     """Green Path's ways into Pattern Bush: the path lay three cells west of the way in, lawn between (BUG-5e1a7bc4)."""
     zone = dict(zone='z', kind='route', cells=['##..##', '#...##', '......', '######'],
