@@ -610,15 +610,15 @@ def summit_edge(zone):
 
 
 def flight_end(zone, stairs, x, z, step, plain):
-    """The ground of the walk at one end of the flight through (x, z) (`step` -1 its north end, 1 its south), if it is sand or rock; else the
-    zone's `plain` ground."""
+    """The ground of the walk at one end of the flight through (x, z) (`step` -1 its north end, 1 its south), if it is trodden ground (sand,
+    rock, a dirt path, planks); else the zone's `plain` ground."""
     cells, floor, kinds = zone['cells'], zone.get('floor'), zone.get('floor_kinds', {})
     while (x, z) in stairs:
         z += step
     if not floor or not (0 <= z < len(cells)) or cells[z][x] in '#~ ':
         return plain
     kind = kinds.get(floor[z][x], plain)
-    return kind if kind in BARE else plain
+    return kind if kind in BARE + ('path', 'plank') else plain
 
 
 def surface(zone, tops):
