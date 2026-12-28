@@ -17,7 +17,7 @@ def cells(triangles):
 def of_zone(romfs, where, origin):
     """`cells` of a zone read from the game's files: its model's triangles (every pack of a long zone), no picture read."""
     from . import searocks
-    from .meshes import triangles
+    from .meshes import let_go, triangles
     here = os.path.dirname(os.path.abspath(__file__))      # the maker imports its neighbours by their own names
     if here not in sys.path:
         sys.path.append(here)
@@ -25,6 +25,7 @@ def of_zone(romfs, where, origin):
     for model, names in searocks.models(romfs, where):
         if any(n.startswith(PLATE) for n in names):
             found |= {tuple(c) for c in cells((names[m], corners) for m, corners, _ in triangles(model, origin))}
+            let_go(model)
     return [list(c) for c in sorted(found, key=lambda c: (c[1], c[0]))]
 
 

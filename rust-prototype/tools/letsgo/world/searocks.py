@@ -54,11 +54,12 @@ def models(romfs, where):
 
 def of_zone(romfs, where, origin, water, heights):
     """`cells` of a zone read from the game's files: its model's triangles (every pack of a long zone), no picture read."""
-    from .meshes import triangles
+    from .meshes import let_go, triangles
 
     found = set()
     for model, names in models(romfs, where):
         if not any(n.startswith(ROCK) for n in names):
             continue
         found |= {tuple(c) for c in cells(((names[m], corners) for m, corners, _ in triangles(model, origin)), water, heights)}
+        let_go(model)
     return [list(c) for c in sorted(found, key=lambda c: (c[1], c[0]))]

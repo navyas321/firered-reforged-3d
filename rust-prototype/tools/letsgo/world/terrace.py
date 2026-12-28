@@ -57,7 +57,12 @@ def under(flat, cells, heights=None, doors=()):
 
 def ground(romfs, where, origin, level=True):
     """The level ground (not `level`: all of it, slopes and all) of a zone read from the game's files (every pack of a long zone), no picture read; none for one not read so."""
-    return [c for model, _ in searocks.models(romfs, where) for c in flat_ground(model, origin, level)] if 'pack' in where else []
+    from .meshes import let_go
+    out = []
+    for model, _ in searocks.models(romfs, where) if 'pack' in where else ():
+        out += flat_ground(model, origin, level)
+        let_go(model)
+    return out
 
 
 def of_zone(romfs, where, origin, cells, heights, doors):
