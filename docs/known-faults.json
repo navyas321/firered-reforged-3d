@@ -12,7 +12,7 @@
     {
       "id": "moves-keep-our-earlier-look",
       "area": "Battle",
-      "sees": "Some moves still play with our earlier look: a move uses Let's Go's or Brilliant Diamond's own effects only when the game can play the whole of them.",
+      "sees": "POWER TRIP still plays with our earlier look: neither Let's Go nor Brilliant Diamond holds effects for it.",
       "since": "2.0.0",
       "kind": "fault",
       "in_readme": false

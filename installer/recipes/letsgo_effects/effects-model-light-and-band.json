@@ -1,0 +1,7 @@
+{
+  "id": "effects-model-light-and-band",
+  "areas": "all",
+  "changes": "The effect models drawn by their own shaders keep their own picture coordinates, their depth and the colours their animation moves; SHARPEN's second model is made",
+  "gains": "SHARPEN's ball and cube are lit from the camera's side, and a bright band slides down the cube",
+  "at": "2.2.8"
+}

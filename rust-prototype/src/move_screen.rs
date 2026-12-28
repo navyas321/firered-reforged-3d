@@ -404,6 +404,17 @@ fn spawn_tint(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Asset
     c.spawn((veil(TintQuad), on_the_ground(), Mesh3d(lying), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
 }
 
+/// Stands both darkenings' meshes, the one over the view's and the one behind the Pokemon's, at the first that is wanted: a veil
+/// made only when it was first wanted showed a picture late, and a move's fade left that one picture bare.
+fn stand_veils(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, standing: [bool; 2]) {
+    if !standing[0] {
+        spawn_tint(c, meshes, materials);
+    }
+    if !standing[1] {
+        spawn_under(c, meshes, materials);
+    }
+}
+
 /// A sheet like the veils', drawn covering nothing all through a battle. A sheet's render pipeline is built the first time one
 /// is drawn, which can take seconds, and nothing of that kind shows until then: the first darkening of a run stood out in one
 /// picture, half way through its look, after a whole move's light had shown nothing (BUG-5e1a7ba7).
@@ -512,12 +523,9 @@ pub(super) fn update(
             let battlers: Vec<(f32, f32)> = (0..layout.count()).map(|s| ((layout.battler(s) - pos).dot(forward), height(s))).collect();
             tint_distance(on_backdrop, &battlers, battle_strip::back_room())
         });
-        if want.is_some() && !tint.iter().any(|t| t.6 == under) {
-            if under {
-                spawn_under(&mut c, &mut meshes, &mut materials);
-            } else {
-                spawn_tint(&mut c, &mut meshes, &mut materials);
-            }
+        let standing = [tint.iter().any(|t| !t.6), tint.iter().any(|t| t.6)];
+        if want.is_some() {
+            stand_veils(&mut c, &mut meshes, &mut materials, standing);
         }
         // Big enough to fill any view from that far (6 metres across at TINT_DISTANCE).
         let size = 6. / TINT_DISTANCE * tint_at;
@@ -944,6 +952,23 @@ mod tests {
     }
 
     /// Let's Go's Harden turns its user flat black for a moment (its frames: reference harden sheet, frame 34): the file's power 1
+    /// FLAME WHEEL on the ninety seventh program: one picture at full brightness in the middle of the darkening. Where its fade
+    /// begins the darkening behind the Pokemon passes to the second veil, which was made only then and showed a picture late.
+    #[test]
+    fn the_veil_behind_the_pokemon_stands_from_the_first_darkening() {
+        let mut world = bevy::ecs::world::World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        world
+            .run_system_once(|mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>| {
+                stand_veils(&mut c, &mut meshes, &mut materials, [false; 2]);
+            })
+            .expect("the system runs");
+        let mut q = world.query_filtered::<Has<UnderVeil>, With<TintQuad>>();
+        let under: Vec<bool> = q.iter(&world).collect();
+        assert_eq!((under.iter().filter(|u| !**u).count(), under.iter().filter(|u| **u).count()), (2, 2));
+    }
+
     /// stands for the user's darkening. A wash of light on it, and any wash on the other side, keep the bound.
     #[test]
     fn a_made_move_darkens_its_user_as_far_as_its_file_says() {

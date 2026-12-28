@@ -1358,14 +1358,14 @@ pub(super) fn swap(
         if material_name.is_some_and(|n| is_flat_ground(&n.0)) { flags |= F_FLAT; }
         flags = tree_bits(kind, shader, flags);
         let discard = lg["discard"].as_f64().unwrap_or(0.) as f32;
-        let discard = if kind == KIND_WATER { 0. } else if matches!(base.alpha_mode, AlphaMode::Mask(_)) { discard.clamp(0.0, 0.6).max(if discard > 0. { 0.35 } else { 0. }) } else { 0. };
+        let discard = if kind == KIND_WATER || kind == KIND_WAVE { 0. } else if matches!(base.alpha_mode, AlphaMode::Mask(_)) { discard.clamp(0.0, 0.6).max(if discard > 0. { 0.35 } else { 0. }) } else { 0. };
         let scroll: Vec<f32> = lg["scroll"].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
         let sc = |i: usize| *scroll.get(i).unwrap_or(&0.);
         let mut std = base.clone();
         let turn = picture_turn(shader, kind, material_name.map_or("", |n| n.0.as_str()), &path.to_string(), upright());
         if turn { flags |= F_V_TURNED; }
         std.uv_transform = turned_uv_transform(turn, std.uv_transform);
-        std.alpha_mode = whole_water(kind, std.alpha_mode);
+        std.alpha_mode = band_blend(kind, whole_water(kind, std.alpha_mode));
         std.depth_bias += priority_bias(lg) + band_bias(kind) + sea_bias(kind, flags);
         if eye {
             std.reflectance = 0.;
@@ -2023,18 +2023,26 @@ pub(super) fn water_colour(deep: [f32; 3], base: [f32; 3], nets: [f32; 2], net_c
     [lit(0), lit(1), lit(2), vertex[3]]
 }
 
-/// Where the white band's picture is read `t` seconds on: its two layers, each laid where its own offset says (`at`: u, v, u, v) and both
-/// slid along the strip at `BAND_RATE`; across the strip nothing moves (BUG-da3d236c).
+/// Where the white band's picture is read `t` seconds on, as Let's Go's own program reads it (wave_com.bnsh_fsh): its two layers, each less
+/// its own offsets (`at`: u, v, u, v), from the bottom of the picture (1 - v), both slid along the strip at `BAND_RATE`; across the strip
+/// nothing moves (BUG-da3d236c).
 #[allow(dead_code)]
 pub(super) fn band_uv(uv: [f32; 2], offsets: [f32; 4], t: f32) -> ([f32; 2], [f32; 2]) {
-    let at = |u: f32, v: f32| [uv[0] + u + t * BAND_RATE, uv[1] + v];
+    let at = |u: f32, v: f32| [uv[0] - u - t * BAND_RATE, 1.0 - uv[1] + v];
     (at(offsets[0], offsets[1]), at(offsets[2], offsets[3]))
 }
 
-/// The white band's see-through: its two layers added, times the vertex's own.
+/// The white band's added light: its two layers' colours summed, times the vertex's colour, times both covers summed (no cap) and the
+/// vertex's alpha (BUG-5e1a7bd0).
 #[allow(dead_code)]
-pub(super) fn band_alpha(a1: f32, a2: f32, vertex: f32) -> f32 {
-    (a1 + a2).min(1.0) * vertex
+pub(super) fn band_light(c1: [f32; 3], a1: f32, c2: [f32; 3], a2: f32, vertex: [f32; 4]) -> [f32; 3] {
+    let cover = (a1 + a2) * vertex[3];
+    std::array::from_fn(|i| (c1[i] + c2[i]) * vertex[i] * cover)
+}
+
+/// Let's Go writes the white band with alpha 0 over one, one less the alpha: added light. Ours is drawn premultiplied with alpha 0.
+pub(crate) fn band_blend(kind: u32, mode: AlphaMode) -> AlphaMode {
+    if kind == KIND_WAVE && matches!(mode, AlphaMode::Blend | AlphaMode::Mask(_)) { AlphaMode::Premultiplied } else { mode }
 }
 
 /// Picture widths a second the white band slides along its strip: Let's Go's own clips of it move Tex01 and Tex02_Translate_U by 0.25.
@@ -3487,22 +3495,75 @@ mod tests {
         assert_eq!([r, g, b, a], teal);
     }
 
-    /// BUG-da3d236c (was the_band_slides_by_its_two_speeds): the V of a translate pair is where the layer lies on the strip, not a speed.
-    /// Read as a speed it carried the white of the picture across the strip and up onto a sea rock, a tan band for part of the time.
+    /// BUG-5e1a7bd0 (BUG-da3d236c before it): Let's Go's own program (wave_com.bnsh_fsh) reads each layer from the bottom of the picture and
+    /// takes the file's offsets off: the V of a translate pair is where the layer lies on the strip, U also where its clip stood (0.25 pictures
+    /// a second). The band never slides across its strip.
     #[test]
-    fn the_band_slides_along_its_strip_and_never_across_it() {
-        let road020 = [3.883, -0.04, 3.633, -0.041];
+    fn the_band_is_read_from_the_bottom_less_its_offsets() {
+        let offsets = [3.883, -0.04, 3.633, -0.10];
         for t in [0., 4., 25.] {
-            let (one, two) = super::band_uv([0.1, 0.85], road020, t);
-            assert!((one[1] - 0.81).abs() < 1e-5 && (two[1] - 0.809).abs() < 1e-5, "{t}: {one:?} {two:?}");
-            // Let's Go's own clip of the band (t006r0306, t011r0401, sub_050: Tex01/Tex02_Translate_U) runs both layers 0.25 pictures a
-            // second; the material's U is where the clip stood when the area was made (0.25 apart), not a speed.
-            assert!((one[0] - (0.1 + 3.883 + 0.25 * t)).abs() < 1e-4 && (two[0] - (0.1 + 3.633 + 0.25 * t)).abs() < 1e-4, "{t}: {one:?} {two:?}");
+            let (one, two) = super::band_uv([0.10, 0.154], offsets, t);
+            assert!((one[1] - 0.806).abs() < 1e-5 && (two[1] - 0.746).abs() < 1e-5, "{t}: {one:?} {two:?}");
+            assert!((one[0] - (-3.783 - 0.25 * t)).abs() < 1e-4 && (two[0] - (-3.533 - 0.25 * t)).abs() < 1e-4, "{t}: {one:?} {two:?}");
         }
+        let (one, two) = super::band_uv([0.10, 0.846], offsets, 0.);
+        assert!((one[1] - 0.114).abs() < 1e-5 && (two[1] - 0.054).abs() < 1e-5, "up the rock: {one:?} {two:?}");
         let shader = include_str!("../shaders/letsgo_field.wgsl");
-        for read in ["in.uv + lg.scroll_b.xy + vec2<f32>(t, 0.0)", "in.uv + lg.scroll_b.zw + vec2<f32>(t, 0.0)", "BAND_RATE: f32 = 0.25;"] {
+        for read in ["in.uv.x - lg.scroll_b.x - t, 1.0 - in.uv.y + lg.scroll_b.y", "in.uv.x - lg.scroll_b.z - t, 1.0 - in.uv.y + lg.scroll_b.w",
+                     "BAND_RATE: f32 = 0.25;"] {
             assert!(shader.contains(read), "the foam reads {read}");
         }
+    }
+
+    /// BUG-5e1a7bd0: the program sums both layers' colours and both covers with no cap, times the vertex's, and writes alpha 0.
+    #[test]
+    fn the_bands_two_layers_add_colour_and_cover_with_no_cap() {
+        let c = [0.8; 3];
+        let near = |got: [f32; 3], want: [f32; 3]| assert!((0..3).all(|i| (got[i] - want[i]).abs() < 1e-5), "{got:?} {want:?}");
+        near(super::band_light(c, 0.9, c, 0.9, [1., 1., 1., 0.3]), [0.864; 3]);
+        near(super::band_light(c, 0.9, c, 0., [1., 1., 1., 0.3]), [0.432; 3]);
+        near(super::band_light(c, 0.9, c, 0.9, [0.5, 1., 1., 0.3]), [0.432, 0.864, 0.864]);
+        near(super::band_light([1.; 3], 1., [1.; 3], 1., [1., 1., 1., 0.6]), [2.4; 3]);
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(!shader.contains("saturate(a1 + a2)"), "the shader caps the covers");
+        assert!(shader.contains("(one.rgb + two.rgb) * vc.rgb * ((one.a + two.a) * vc.a)"), "the shader sums as band_light does");
+    }
+
+    /// BUG-5e1a7bd0: written with alpha 0 and blended one, one less the alpha: the water behind is kept whole and the white added.
+    #[test]
+    fn the_white_band_is_added_light() {
+        use super::{band_blend, KIND_WATER, KIND_WAVE};
+        use bevy::prelude::AlphaMode;
+        for mode in [AlphaMode::Blend, AlphaMode::Mask(0.5)] {
+            assert_eq!(band_blend(KIND_WAVE, mode), AlphaMode::Premultiplied);
+            for kind in [0, KIND_WATER] {
+                assert_eq!(band_blend(kind, mode), mode, "kind {kind}");
+            }
+        }
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("
+", "
+");
+        let wave = shader.find("} else if (lg.kind == KIND_WAVE) {").expect("the band's own colour");
+        let branch = &shader[wave..wave + 600];
+        assert!(branch.contains("* lg.tune.z, 0.0);"), "alpha 0 is written: {branch}");
+    }
+
+    /// BUG-5e1a7bd0: a made rock ring's material: added, its four offsets carried, its pictures not turned by the family's flip (the flip
+    /// is the band's own read), and not cut where its alpha is low.
+    #[test]
+    fn a_made_rings_material_is_built_added_with_its_four_offsets() {
+        use super::{band_blend, picture_turn, water_fields, whole_water, KIND_WAVE};
+        use bevy::prelude::{AlphaMode, Vec4};
+        let lg = serde_json::json!({"kind": 6, "blend5": true, "alphaMode": "BLEND", "scroll": [0, 0, 0, 0, 3.883, -0.04, 3.633, -0.041]});
+        let given = [Vec4::ZERO, Vec4::ZERO, Vec4::new(3.883, -0.04, 3.633, -0.041)];
+        assert_eq!(water_fields(KIND_WAVE, &lg, given)[2], given[2]);
+        assert_eq!(band_blend(KIND_WAVE, whole_water(KIND_WAVE, AlphaMode::Blend)), AlphaMode::Premultiplied);
+        assert!(!picture_turn("FieldWaterShader02", KIND_WAVE, "wave_com", "letsgo/a_piece.glb", &Default::default()));
+        let code = include_str!("letsgo_material.rs");
+        // (whole lines of the code, which this test's own quoting of them is not)
+        let lines: Vec<&str> = code.lines().map(str::trim).collect();
+        assert!(lines.contains(&"std.alpha_mode = band_blend(kind, whole_water(kind, std.alpha_mode));"), "where the material is built");
+        assert!(lines.iter().any(|l| l.starts_with("let discard = if kind == KIND_WATER || kind == KIND_WAVE { 0. }")), "no cut in a band: the program has none");
     }
 
     /// BUG-5e1a7bd0: the foam round a sea rock stood dull violet: lit as a solid thing. Let's Go's water program has no light term, so its
@@ -3514,14 +3575,6 @@ mod tests {
         assert!(wave < shader.rfind("out.color = apply_pbr_lighting(pbr_input);").unwrap(), "ahead of the lit path");
         let branch = &shader[wave..wave + 600];
         assert!(branch.contains("char_light(pbr_input).full / lg.light_ref") && !branch.contains("apply_pbr_lighting"), "{branch}");
-    }
-
-    #[test]
-    fn the_band_keeps_its_vertex_alpha() {
-        assert_eq!(super::band_alpha(1., 0.2, 0.6), 0.6);
-        assert_eq!(super::band_alpha(0.5, 1., 0.6), 0.6);
-        assert_eq!(super::band_alpha(0., 0., 0.6), 0.);
-        assert!((super::band_alpha(0.2, 0.3, 1.0) - 0.5).abs() < 1e-6, "the two layers lay their white together");
     }
 
     /// Every blend the Brilliant Diamond importer can write (its BLENDS tuple, read from tools/letsgo/bdsp_eyes.py) builds its own alpha mode, and a
@@ -4935,7 +4988,6 @@ mod chain_tests {
         use super::{receives_shadows, whole_water, KIND_WATER, KIND_WAVE};
         use bevy::prelude::AlphaMode;
         assert_eq!(whole_water(KIND_WATER, AlphaMode::Mask(0.5)), AlphaMode::Blend, "the sea is drawn whole, not cut into holes");
-        assert_eq!(whole_water(KIND_WAVE, AlphaMode::Mask(0.5)), AlphaMode::Mask(0.5), "foam keeps its cut-out");
         assert!(!receives_shadows(KIND_WATER) && !receives_shadows(KIND_WAVE));
         for kind in [0u32, 1, 2, 3, 4, 7, 8, 10] {
             assert!(receives_shadows(kind), "kind {kind} keeps its shadows");
@@ -5425,6 +5477,17 @@ mod picture_turn_tests {
         assert!(body.contains("* mix(CAST_DIM, 1.0, far_open(pbr_input));"), "{body}");
         let far = shader.split("fn far_open(").nth(1).expect("far_open").split("\n}\n").next().unwrap();
         assert!(far.contains("direction_to_light.xyz * SELF_CLEAR") && number("SELF_CLEAR") >= 1.0, "looked up beyond the model itself: {far}");
+    }
+
+    /// SUPERPOWER's gold (BUG-5e1a7bf6): a move's tint multiplies the material's colour, and a Pokemon's or person's shaded side is drawn
+    /// from its shadow picture. Without the material's colour on that picture too, the side the camera sees of the user stayed grey.
+    #[test]
+    fn a_moves_tint_takes_the_shaded_side_of_a_model_too() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        for of in ["fn pokemon_colour(", "fn char_shading("] {
+            let body = shader.split(of).nth(1).expect(of).split("\n}\n").next().unwrap();
+            assert!(body.contains("sdw = textureSampleBias(t1_tex, t1_smp, uv, lg.mip_bias).rgb * pbr_bindings::material.base_color.rgb;"), "{body}");
+        }
     }
 
     /// material-parts (b): a made material that carries Let's Go's shade tint says so (make_zone: `tint`), and the shader lays it on the
