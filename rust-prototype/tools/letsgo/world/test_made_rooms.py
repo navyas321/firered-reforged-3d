@@ -289,3 +289,11 @@ def test_a_roof_is_open():
     cells = ['#####', '#...#', '#.#.#', '#...#']
     quads = made_rooms.walls(cells, 2.6, 26.0, sky=True)
     assert max(p[1] for _, _, corners, _ in quads for p, _ in corners) <= made_rooms.PARTITION, 'no wall ring over the parapet'
+
+
+def test_a_counter_that_ends_at_the_south_wall_closes_its_end():
+    """The Safari rest house: from (6, 9) one looked into the counter's open end, black (BUG-5e1a7b85)."""
+    cells = ['#####', '#.#.#', '#.#.#', '#####']
+    quads = made_rooms.walls(cells, 2.6, 26.0, counters={(2, 1), (2, 2)})
+    ends = [corners for at, kind, corners, way in quads if at == (2, 2) and way == (0, 0, 1)]
+    assert ends and min(p[1] for p, _ in ends[0]) == 0.0
