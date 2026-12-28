@@ -1,4 +1,4 @@
-## FireRed Reforged 3D 2.2.5 for Windows
+## FireRed Reforged 3D 2.2.7 for Windows
 
 Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own rules and story, Let's Go's look, battles right where you stand. 2.0.0 rebuilds Kanto on Let's Go's own towns, routes, caves and rooms. The whole story is in it, from Pallet Town to the Hall of Fame, then the Sevii Islands and MEWTWO.
 
@@ -28,30 +28,24 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in 2.2.5: Small boulders that are small
+### What's new in 2.2.7: the Sevii Islands' cliffs stand up
 
-Boulders on the Sevii Islands, the Safari Zone's rest houses and the Trainer Tower look more like FireRed's. The list below says what changed since 2.2.4.
+Rock you cannot walk on now looks like rock on the Sevii Islands, and Silph Co.'s seventh floor is put in order.
 
-**Maps**
-
-- FireRed's small round boulders are low round rocks. They stood as high as a person.
-- The switch under the truck by the S.S. Anne lies on its statue's plinth, not in the air beside it.
-- Water in a dim cave is as dim as the cave around it.
-- Eight cave ladders that lead up, on Navel Rock and in three other caves, are drawn going up.
-- Mt. Ember's summit has rock all round it, not open sky.
-- Waterfalls in caves and at Cape Brink end in flat foam. Two bright rings stood upright at the foot of each.
-- No boulder hangs in the great waterfall at Ember Spa.
-- One Island: no tree stands in front of the Pokemon Center.
-
-**Rooms**
-
-- Trainer Tower: the round posts are pale and domed, as FireRed draws them.
-- Safari Zone: the counter in each rest house is a counter, not a plain block.
-- Celadon's Prize Room: one whole counter with a clean top, from wall to wall.
-- Saffron City: the town map in a house hangs above the television, not over it.
-
-**Battles**
-
-- A Pokemon that is asleep keeps its eyes closed, and opens them when it wakes.
-- Rain takes the light down and gives it back smoothly at the end of each turn, and a sandstorm no longer darkens the field.
-- LEECH SEED's sprouts have real leaves, with veins and no dark square behind them.
+- On Silph Co. 7F the two computers are lit screens on the wall, the machines stand whole on the reception desk, and one telephone hangs by the door instead of two.
+- On the Sevii Islands the low rock beside a path stands up as a cliff, so you can see where you can walk. Navel Rock's boulders and sandy paths are back.
+- In Pattern Bush and Berry Forest no flat dark shape lies on the grass under the firs any more.
+- The second Pokédex on Professor Oak's desk no longer lies under the tea cup.
+- Caves are lit as evenly as rooms, by day and by night: you and the rock no longer have one hard bright side.
+- The chambers of the Tanoby Ruins look as FireRed drew them: low jade walls with rows of blue studs, and a yellow brick wall with grey pillars at the back.
+- The Safari Zone's secret house has its two desks with computers again, and no healing machine in the middle of the room.
+- On Mt. Ember the terrace below the summit's stair stands at its right height, so you see yourself on it and not the inside of the rock.
+- On the Sevii Islands no strip of lawn lies at the foot of stairs and walls on sand any more.
+- By the stairs that lead up to MOLTRES no sky shows through Mt. Ember's rock any more.
+- A Pokémon that has dug itself in or flown up stays out of sight until it strikes.
+- Earth paths meet the grass with a ragged rim of leaves and round corners, not as flat brown rectangles.
+- With Brilliant Diamond's files, the foam at a waterfall is the size of the fall and no longer lies over you.
+- A wild Pokémon that faints stays down.
+- Bookcases on the islands, in the Safari rest houses and in LORELEI's house are wooden and full of books.
+- Boulders on Mt. Ember, in the Dotted Hole, the Lost Cave and the Altering Cave are loose rocks, not pieces of wall.
+- RED's legs are seen in Four Island's pond.

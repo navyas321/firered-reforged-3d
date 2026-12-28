@@ -84,12 +84,15 @@ pub fn settle(actors: &mut Actors, state: &mut State) -> bool {
     done
 }
 
-/// The gate across the departed ship's gangway, in the made world (BUG-5e1a7bdd): one span of the dock's own rail, two of its posts and the
-/// rope between, cut from Let's Go's harbour model by the parts' names. Model cells; the rail runs along z there.
+/// The gate across the departed ship's gangway, in the made world (BUG-5e1a7bdd): three spans of the dock's own rail, four of its posts and
+/// the ropes between, cut from Let's Go's harbour model by the parts' names. Model cells; the rail runs along z there. Turned across the
+/// gangway it reaches from one side rope to the other: the made dock is three cells wide, its ropes 3.5 apart.
 pub const GATE_PARTS: [&str; 2] = ["aad847983870ce196a", "ee9958ebb2d91171f2"];
 const GATE_FROM: [f32; 2] = [42.55, 11.55];
-const GATE_TO: [f32; 2] = [42.95, 13.2];
-pub const GATE_MIDDLE: [f32; 2] = [42.75, 12.375];
+const GATE_TO: [f32; 2] = [42.95, 15.7];
+pub const GATE_MIDDLE: [f32; 2] = [42.75, 13.625];
+/// The three spans (posts at 11.75 to 15.5) drawn in the 3.5 between the dock's side ropes.
+pub const GATE_SQUEEZE: f32 = 3.5 / 3.75;
 
 /// The triangles of a harbour mesh that are the gate's span: all three corners inside it, the mesh's node standing at `shift`.
 pub fn gate_span(positions: &[[f32; 3]], indices: &[u32], shift: [f32; 3]) -> Vec<u32> {
@@ -104,11 +107,13 @@ pub fn gate_span(positions: &[[f32; 3]], indices: &[u32], shift: [f32; 3]) -> Ve
 
 #[cfg(test)]
 mod tests {
-    /// The span is the two posts and the rope between them, whole: nothing of the next span, nothing across the dock.
+    /// The gate is three spans of the rail, whole: nothing of the next span, nothing of the rail on the other side; drawn across, it
+    /// reaches from side rope to side rope.
     #[test]
-    fn the_gate_is_one_span_of_the_docks_own_rail() {
-        // (a post at each end, the rope between them, the next post on, and the rail on the dock's other side)
-        let spots: [[f32; 2]; 5] = [[42.75, 11.75], [42.75, 13.0], [42.75, 12.4], [42.75, 14.25], [46.25, 11.75]];
+    fn the_gate_reaches_from_one_side_rope_to_the_other() {
+        // (the first and last posts, a rope between, the next post on, and the rail on the dock's other side)
+        let spots: [[f32; 2]; 5] = [[42.75, 11.75], [42.75, 15.5], [42.75, 14.8], [42.75, 16.75], [46.25, 11.75]];
+        assert!(((15.5 - 11.75) * super::GATE_SQUEEZE - (46.25 - 42.75)).abs() < 1e-5);
         let positions: Vec<[f32; 3]> = spots.iter().flat_map(|s| [[s[0] - 0.05, 0.0, s[1]], [s[0] + 0.05, 0.0, s[1]], [s[0], 0.6, s[1]]]).map(|p| [p[0] - 1.0, p[1], p[2]]).collect();
         let indices: Vec<u32> = (0..positions.len() as u32).collect();
         assert_eq!(super::gate_span(&positions, &indices, [1.0, 0.0, 0.0]), (0..9).collect::<Vec<u32>>(), "the node's own place is added");

@@ -1876,3 +1876,25 @@ def test_the_stat_changes_rings_say_their_lines():
     up, down = ring('es008', 'es008_up.ptcl'), ring('es009', 'es009_down.ptcl')
     assert (up['line'], up['line_parts']) == ([130.0, -1.0], 15)
     assert (down['line'], down['line_parts']) == ([100.0, -1.0], 10)
+
+
+def test_a_card_in_its_emitter_s_plane_holds_its_emitter_s_turn_once(monkeypatch):
+    """A card kept in its emitter's own plane (stand byte 3) has that plane's turn (0x788) as `plane` alone: said again as the card's
+    own turn at birth (`turn3`) it was laid twice, and the leaving ship's stern sheet stood upright (BUG-5e1a7bb5). The particle's own
+    turn and the emitter's chance (0x794) stay in `turn3`; a mesh has no `plane` and keeps the sum."""
+    monkeypatch.setattr(lg_particles, 'ON', frozenset(('own', 'stand')))
+    turn = [(0x788, 0.6632), (0x78c, 1.5708), (0x708, 3.1416)]
+    for world in (True, False):
+        e = lg_particles.emitter('made', block(floats=turn, bytes_=[(0x8aa, 3)]))
+        data = block(floats=turn, bytes_=[(0x8aa, 3)])
+        made = lg_particles.stand(dict(e), data)
+        lg_particles.plane(made, data)
+        made = lg_particles.own_turn(made, data)
+        assert made['plane'] == pytest.approx([0.6632, 1.5708, 0.0], abs=1e-4) and 'turn3' not in made, world
+        assert made['rotation'] == pytest.approx(3.1416, abs=1e-4)
+    swayed = block(floats=turn + [(0x794, 0.3)], bytes_=[(0x8aa, 3)])
+    made = lg_particles.plane(lg_particles.emitter('made', swayed), swayed)
+    assert lg_particles.own_turn(made, swayed)['turn3'] == [[0.3, 2.0], [0.0, 0.0], [0.0, 0.0]]
+    assert made['plane'] == pytest.approx([0.6632, 1.5708, 0.0], abs=1e-4)
+    meshed = lg_particles.own_turn({'mesh': {}}, block(floats=turn, bytes_=[(0x8aa, 3)]))
+    assert meshed['turn3'][0] == [0.6632, 0.0] and meshed['turn3'][1] == [1.5708, 0.0] and 'plane' not in meshed

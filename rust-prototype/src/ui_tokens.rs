@@ -429,6 +429,8 @@ pub const COLUMN_TOP: f32 = 84.;
 pub const MENU_Z: i32 = 300;
 /// The field's chip, prompt bar and hint (D-102): under the text box and the menus.
 pub const FIELD_HUD_Z: i32 = 90;
+/// A cover over the field while a line is said on it: over the scene and the HUD, under the text box (100).
+pub const WORDS_COVER_Z: i32 = 99;
 /// The field's place chip: as high as the start menu's chips.
 pub const FIELD_CHIP_TOP: f32 = 24.;
 /// The lists a script asks (choice_list.rs, choice_screen.rs): over the text box (100) and the field's bar, under the menus.
