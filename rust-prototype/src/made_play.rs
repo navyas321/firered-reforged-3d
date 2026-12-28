@@ -44,6 +44,14 @@ fn take<T: Copy>(at: &mut [Option<T>; 16], by_name: &mut [bool; 16], name: &str,
     taken
 }
 
+/// Let's Go's moves leave a Pokemon's number 2 at its mouth, as the real game's pictures show (FLAMETHROWER leaves the
+/// mouth, not the model's shoot point, which hangs over PIKACHU's head); Brilliant Diamond's leave it at its shoot point.
+fn mouth_for_2<T: Copy>(at: &mut [Option<T>; 16], lets_go: bool) {
+    if lets_go && at[8].is_some() {
+        at[2] = at[8];
+    }
+}
+
 /// A Pokemon's point in the world: `spot` where it stands, `side` whose it is, `height` its model's, `own` where its model's own
 /// point of that number is now (none: the model names no such point, or the caller wants a point that holds still).
 pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32, own: Option<Vec3>) -> Anchor {
@@ -590,6 +598,8 @@ pub(super) fn draw(
                 }
             }
         }
+        mouth_for_2(&mut at, m.lets_go());
+        mouth_for_2(&mut ways[who], m.lets_go());
         who += 1;
         at
     });
@@ -1749,6 +1759,25 @@ mod tests {
         let own = Vec3::new(0., 0.25, -2.);
         let at = Vec3::from(anchor_at(target, 1, 0.5, 5, unpushed(Some(own + by), by)).pos);
         assert!(at.distance(own) < 1e-6, "{at}");
+    }
+
+    #[test]
+    fn lets_go_moves_take_the_mouth_for_number_2_and_brilliant_diamonds_the_shoot_point() {
+        let bones = ["EffMouth01", "EffShoot01_01"];
+        let taken = |lets_go| {
+            let (mut at, mut by_name) = ([None; 16], [false; 16]);
+            for name in bones {
+                take(&mut at, &mut by_name, name, name);
+            }
+            mouth_for_2(&mut at, lets_go);
+            at[2]
+        };
+        assert_eq!((taken(true), taken(false)), (Some("EffMouth01"), Some("EffShoot01_01")));
+        // A model that names no mouth keeps what number 2 took.
+        let (mut at, mut by_name) = ([None; 16], [false; 16]);
+        take(&mut at, &mut by_name, "EffShoot01_01", "EffShoot01_01");
+        mouth_for_2(&mut at, true);
+        assert_eq!(at[2], Some("EffShoot01_01"));
     }
 
     #[test]

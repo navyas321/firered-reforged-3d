@@ -294,7 +294,8 @@ def fx_two(m, mat, texdir):
             alpha = img.convert('RGBA').split()[3]
     else:
         alpha = Image.new('L', pick.size, 255)
-    out = os.path.join(texdir, name + '__two.png')
+    # One picture a material: two that bake one source differ in their constants or their shape, and the .glb holds a picture once per path.
+    out = os.path.join(texdir, '%s__%s__two.png' % (name, mat.get('name', 'card')))
     Image.merge('RGBA', (*bands, alpha)).save(out)
     return out
 
@@ -348,7 +349,7 @@ def fx_multi(m, mat, texdir):
     if cover is None:
         return None
     white = Image.new('L', cover.size, 255)
-    out = os.path.join(texdir, first + '__multi.png')
+    out = os.path.join(texdir, '%s__%s__multi.png' % (first, mat.get('name', 'card')))
     Image.merge('RGBA', (white, white, white, cover)).save(out)
     return out
 
