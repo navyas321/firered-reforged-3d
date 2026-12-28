@@ -17,7 +17,7 @@ pub(super) const WGSL: &str = r#"
 #import bevy_pbr::view_transformations::depth_ndc_to_view_z
 #import bevy_pbr::mesh_view_bindings::{view, lights}
 
-struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32> };
+struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
@@ -193,6 +193,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 #ifdef VERTEX_COLORS
     colour *= in.color.rgb;
 #endif
+    // The primitive words Plus and Minus: added to the finished colour.
+    colour += p.plus.rgb;
     // z 1: the numbers are screen values: made linear light once put together. z 2: screen values drawn onto a picture of screen
     // values (screen_layer.rs), given as they are.
     if (p.added.z > 0.5 && p.added.z < 1.5) {
@@ -215,6 +217,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 #ifdef VERTEX_COLORS
     alpha *= in.color.a;
 #endif
+    // The primitive words Plus and Minus on the alpha.
+    alpha = clamp(alpha + p.plus.w, 0.0, 1.0);
     // w under zero: an alpha test at that much; what it keeps takes the place of what is behind, its colour times its alpha.
     if (p.added.w < 0.0) {
         if (alpha < -p.added.w) {
@@ -297,6 +301,8 @@ pub(super) struct Particle {
     pub third: Vec4,
     pub turn: Vec4,
     pub third_wrap: Vec4,
+    /// Added to the finished colour (xyz) and alpha (w).
+    pub plus: Vec4,
 }
 
 /// The colour of a laid-over card: a soft card of the made world (`world` 1) holds none over white, as Let's Go's picture
