@@ -1422,18 +1422,39 @@ EVENTS = {0: 0.0, 2: 1.0}
 INHERITS = ((1, 'colour'), (2, 'size'), (4, 'rotation'))
 
 
-def floor_of(module, planes):
-    """The height of the one level plane that ends a particle of this collision module, in the record's units from the effect's
-    root; None where the particle goes on (a world's collision, a bounce that keeps life) or the plane is not level or not one.
-    `planes`: {a transform's id: (place, turn, scale)} (`chains`)."""
-    loss = module.get('m_EnergyLossOnCollision') or {}
-    if not module.get('enabled') or module.get('type', 0) != 0 or loss.get('minMaxState', 0) != 0 or loss.get('scalar', 0.0) < 1.0:
+def _level_plane(module, planes):
+    """The height of a collision module's one level plane, in the record's units from the effect's root; None where it meets the
+    world, more than one plane, or one that is not level. `planes`: {a transform's id: (place, turn, scale)} (`chains`)."""
+    if not module.get('enabled') or module.get('type', 0) != 0:
         return None
     held = [(module.get('plane%d' % k) or {}).get('m_PathID', 0) for k in range(6)]
     held = [planes.get(p) for p in held if p]
     if len(held) != 1 or held[0] is None or abs(held[0][1][3]) <= 0.99996:
         return None
     return round(held[0][0][1] * UNIT, 4) + 0.0
+
+
+def floor_of(module, planes):
+    """The floor that ends a particle of this collision module: its one level plane, where meeting it takes the whole life; None
+    where the particle goes on (`bounce_of`)."""
+    loss = module.get('m_EnergyLossOnCollision') or {}
+    if loss.get('minMaxState', 0) != 0 or loss.get('scalar', 0.0) < 1.0:
+        return None
+    return _level_plane(module, planes)
+
+
+def bounce_of(module, planes):
+    """The floor a particle of this collision module bounces on: (its height, [the share of its speed kept, the share of its life
+    lost at each collision]); None where the plane takes the whole life, where it slows the particle along it too, or where one
+    of these is not one number."""
+    said = [module.get(k) or {} for k in ('m_EnergyLossOnCollision', 'm_Bounce', 'm_Dampen')]
+    if any(v.get('minMaxState', 0) != 0 for v in said):
+        return None
+    loss, bounce, dampen = (v.get('scalar', 0.0) for v in said)
+    height = _level_plane(module, planes)
+    if height is None or loss >= 1.0 or dampen:
+        return None
+    return height, [_n(bounce), _n(loss)]
 
 
 def children(systems):
@@ -1488,9 +1509,9 @@ def grid_said(grids, picture, t, renderer):
 
 def settle(files, grids):
     """A stretched particle's sheet square neither way (`grid_of`: its picture's name and the grid as said) takes the grid that
-    emitters which are not stretched say of the same picture and cell count (a reading that a picture has one layout). Said by
-    none, a strip one cell wide runs along the particle's length (its pictures show the cells side by side); said both ways, another
-    shape, or wider and said by none, it stays unread. `files`: {particle file: its made records}."""
+    emitters which are not stretched say of the same picture and cell count, where all of them say it the other way round (a
+    reading that a picture has one layout); a strip one cell wide said by none runs along the particle's length (its pictures show
+    the cells side by side). Any other is cut by its own columns and rows. `files`: {particle file: its made records}."""
     for emitters in files.values():
         for e in emitters:
             of = e.pop('grid_of', None)
@@ -1500,8 +1521,6 @@ def settle(files, grids):
             ways = grids.get((name, across * down))
             if (ways == {(down, across)} or not ways and across == 1) and 'picture' in e:
                 e['picture'] = dict(e['picture'], across=down, down=across, quarter=True, reversed=True)
-            elif ways != {(across, down)}:
-                continue
             e['unread'] = [u for u in e['unread'] if u != 'sheet grid']
             if not e['unread']:
                 del e['unread']
@@ -1778,6 +1797,9 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
         planes = {o.path_id: stands.get(bundles.typetree(o)['m_GameObject']['m_PathID']) for o in bundles.of_type('Transform')}
         for t, made in colliding:
             floor = floor_of(t['CollisionModule'], planes)
+            bounce = bounce_of(t['CollisionModule'], planes)
+            if bounce:
+                floor, made['bounce'] = bounce
             if floor is not None:
                 made['floor'] = floor
                 made['unread'] = [u for u in made.get('unread', ()) if u != 'collision']

@@ -662,10 +662,21 @@ def test_a_stretched_grid_square_neither_way_takes_the_pictures_grid_from_the_no
     assert settled(said) == ({'across': 8, 'down': 1, 'quarter': True, 'reversed': True}, False)
     assert settled({('p', 8): {(1, 8)}}) == ({'across': 1, 'down': 8}, False)
     for grids in ({('p', 8): {(8, 1), (1, 8)}}, {('p', 8): {(4, 2)}}):
-        assert settled(grids) == ({'across': 1, 'down': 8}, True), grids
+        assert settled(grids) == ({'across': 1, 'down': 8}, False), grids      # nothing settles it: its own counts
     # Said by no other: a strip one cell wide runs along the particle's length (the pictures of the twenty such show their cells side by
     # side), so it is turned as any other stretched one is.
     assert settled({}) == ({'across': 8, 'down': 1, 'quarter': True, 'reversed': True}, False)
+
+def test_a_stretched_sheet_nothing_else_settles_is_cut_by_its_own_columns_and_rows():
+    """AURA SPHERE's lightning (12 by 1: twelve bolts side by side), GIGA IMPACT's shards (4 by 1: four side by side) and ICICLE
+    CRASH's smoke (1 by 4, said another way elsewhere) are square neither way: each is cut as the file says and held no longer."""
+    for (across, down), size, said in (((12, 1), (1024, 128), {}), ((4, 1), (128, 128), {}), ((1, 4), (512, 512), {('p', 4): {(2, 2)}})):
+        e = bd_particles.emitter('made', system(UVModule={'enabled': True, 'tilesX': across, 'tilesY': down}), renderer={'m_RenderMode': 1}, picture=size)
+        assert 'sheet grid' in e['unread'] and e['sheet'] == [across, down]
+        e.update(picture={'across': across, 'down': down}, grid_of=['p', across, down])
+        bd_particles.settle({'a.ptcl': [e]}, said)
+        assert 'sheet grid' not in e.get('unread', ()) and e['picture'] == {'across': across, 'down': down}, (across, down)
+
 
 def with_part(data, tag, body):
     """`vfxb`'s file with one plugin part on its first emitter."""
@@ -1644,6 +1655,19 @@ def test_one_level_plane_that_takes_a_particles_whole_life_is_its_floor():
     assert bd_particles.floor_of(module(), level) == -50.0
     for other in (module(loss=0.5), module(kind=1), module(planes=(8,)), module(planes=(7, 8)), module(planes=())):
         assert bd_particles.floor_of(other, level) is None
+
+
+def test_one_level_plane_that_keeps_part_of_a_particles_life_is_a_floor_it_bounces_on():
+    """HAIL's stones meet one plane, lose a tenth of their life there and keep an eighth of their speed: they hop on the ground and
+    lie there. Flown on through it they were out of sight a few frames after they came down, and almost none was seen."""
+    def module(loss=0.1, dampen=0.0, planes=(7,)):
+        return dict({'enabled': True, 'type': 0, 'm_EnergyLossOnCollision': constant(loss), 'm_Bounce': constant(0.12), 'm_Dampen': constant(dampen)},
+                    **{'plane%d' % k: {'m_PathID': p} for k, p in enumerate(planes)})
+    level = {7: ([0.0, -0.5, 0.0], [0.0, 0.0, 0.0, 1.0], [1.0, 1.0, 1.0])}
+    assert bd_particles.bounce_of(module(), level) == (-50.0, [0.12, 0.1])
+    # a plane that takes the whole life ends them (floor_of); one that slows them along it is not read
+    for other in (module(loss=1.0), module(dampen=0.5), module(planes=())):
+        assert bd_particles.bounce_of(other, level) is None
 
 
 def test_a_mesh_that_faces_the_eye_takes_no_turn_of_its_emitter():

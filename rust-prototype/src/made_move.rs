@@ -356,6 +356,9 @@ pub struct BornOf {
 pub struct Emitter {
     /// The height (record units, from its effect's root) of the level plane a particle ends on; none: it flies its whole life.
     pub floor: Option<f32>,
+    /// With `floor`, `[speed kept, life lost]`: a particle that comes down there hops once by that share of its speed, then lies,
+    /// and each meeting with the floor takes that share of its life.
+    pub bounce: Option<[f32; 2]>,
     /// Let's Go: stopped, the part's alpha falls to nothing over this many frames (none: what was born lives out its life).
     pub fade_out: Option<f32>,
     pub delay: f32,
@@ -2496,7 +2499,7 @@ impl Made {
     }
 
     /// The same, from its emitter's point and in the emitter's own units.
-    fn flown(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, when: f32, now: f32) -> [f32; 3] {
+    fn free(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, when: f32, now: f32) -> [f32; 3] {
         let follows = self.goes_with(s, e, now);
         let scale = self.emitter_scale(s, if follows { when } else { born }, now);
         let age = when - born;
@@ -2548,6 +2551,52 @@ impl Made {
             })
         });
         std::array::from_fn(|a| scale[a] * (moved[a] + own[a] + e.fall[a] * fell + drift[a]))
+    }
+
+    /// Where a particle of `e` is at `when` (`free`), stood on the floor it bounces on: hopping after it came down, then lying.
+    #[allow(clippy::too_many_arguments)]
+    fn flown(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, when: f32, now: f32) -> [f32; 3] {
+        let mut at = self.free(s, e, r, born, when, now);
+        if e.bounce.is_some() {
+            let life = e.life * (1. - e.life_random * r(0));
+            if let Some((hit, hop, floor)) = self.landed(s, e, r, born, now, life) {
+                let u = when - born - hit;
+                if u >= 0. {
+                    at[1] = floor + if u < hop.1 { (hop.0 * u * (1. - u / hop.1)).max(0.) } else { 0. };
+                }
+            }
+        }
+        at
+    }
+
+    /// Of a particle that comes down on its floor: the age it does, its hop's (speed upward a frame, frames), and the floor.
+    #[allow(clippy::too_many_arguments)]
+    fn landed(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, now: f32, life: f32) -> Option<(f32, (f32, f32), f32)> {
+        let hit = self.lands(s, e, r, born, now, life)?;
+        let (height, follows) = (e.floor?, self.goes_with(s, e, now));
+        let floor = height * self.emitter_scale(s, if follows { born + hit } else { born }, now)[1];
+        let up = e.bounce.map_or(0., |[kept, _]| {
+            let y = |age: f32| self.free(s, e, r, born, born + age, now)[1];
+            kept * (y((hit - 1.).max(0.)) - y(hit)).max(0.)
+        });
+        let down = -e.fall[1] * self.emitter_scale(s, born, now)[1];
+        let frames = if down > 0. { 2. * up / down } else { 0. };
+        Some((hit, (up, frames), floor))
+    }
+
+    /// The age at which a particle that came down on its floor is gone: at once, or (`bounce`) when its meetings with the floor
+    /// have taken its life: one as it comes down, one after its hop, then one every frame it lies.
+    #[allow(clippy::too_many_arguments)]
+    fn gone_at(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, now: f32, life: f32) -> Option<f32> {
+        let (hit, hop, _) = self.landed(s, e, r, born, now, life)?;
+        let Some([_, loss]) = e.bounce else { return Some(hit) };
+        let taken = loss * life;
+        let end = life - taken;
+        let second = hit + hop.1;
+        if hit >= end || second >= end {
+            return Some(hit.max(end));
+        }
+        Some(second + (end - taken - second).max(0.) / (1. + taken))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2606,7 +2655,7 @@ impl Made {
             let age = (k as f32).min(life);
             // (the particle's own place about its emitter, and the floor as large as that is made then)
             let floor = height * self.emitter_scale(s, if follows { born + age } else { born }, frame)[1];
-            let y = self.flown(s, e, r, born, born + age, frame)[1];
+            let y = self.free(s, e, r, born, born + age, frame)[1];
             if over && y <= floor {
                 return Some(age);
             }
@@ -2708,7 +2757,7 @@ impl Made {
                 continue;
             }
             // (a particle that came down on its floor is gone; its colour and size over life stay counted by its whole life)
-            if self.lands(s, e, &r, born, frame, life).is_some_and(|hit| age >= hit) {
+            if self.gone_at(s, e, &r, born, frame, life).is_some_and(|gone| age >= gone) {
                 continue;
             }
             *alive += 1;
@@ -5597,6 +5646,24 @@ mod tests {
         assert!(of(6., 0).is_empty(), "gone at the floor");
         assert!(of(4., 1).is_empty(), "no child before the hit");
         assert_eq!(of(8., 1), [-0.5]);
+    }
+
+    /// HAIL while it stands: its stones hop on the ground and lie there for a while (Brilliant Diamond's collision: an eighth of
+    /// the speed kept, a tenth of the life lost each time). Flown on through the ground, almost none was in any picture.
+    #[test]
+    fn a_particle_that_keeps_part_of_its_life_on_its_floor_hops_and_lies_there() {
+        let text = r#"{"format":1,"move":{"rate":60,"end":90,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+            {"count":1,"life":40,"push":10,"direction":[0,-1,0],"fall":[0,-1,0],"floor":-50,"bounce":[0.5,0.1],"size":[1,1,1]}]}}"#;
+        let m = Made::parse(text).expect("the made-up move reads");
+        let of = |frame: f32| -> Vec<f32> {
+            m.sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).iter().map(|s| (s.pos[1] * 100.).round() / 100.).collect()
+        };
+        for frame in 0..21 {
+            assert!(of(frame as f32).iter().all(|&y| y >= -0.5), "never through the floor: {frame} {:?}", of(frame as f32));
+        }
+        assert!(of(12.)[0] > -0.3, "up again after it came down: {:?}", of(12.));
+        assert_eq!(of(21.), [-0.5], "then it lies there");
+        assert!(of(25.).is_empty(), "and its life is taken by lying: {:?}", of(25.));
     }
 
     #[test]
