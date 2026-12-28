@@ -567,9 +567,12 @@ fn washed(c: [f32; 4], base: Color) -> (Color, LinearRgba, f32) {
     let b = base.to_linear();
     let a = c[3].clamp(0., 1.);
     let tint = Color::srgb(c[0], c[1], c[2]).to_linear();
+    // The wash is the colour drawn mixed to the tint: its own gives way by `a` and the tint's light stands in for it. (Mixing its own colour
+    // to the tint as well lit the tint twice: TOXIC's magenta-red foe came out pale pink.)
+    let from = LinearRgba::BLACK;
     let mix = |x: f32, y: f32| x + (y - x) * a;
     (
-        Color::LinearRgba(LinearRgba::new(mix(b.red, tint.red), mix(b.green, tint.green), mix(b.blue, tint.blue), b.alpha)),
+        Color::LinearRgba(LinearRgba::new(mix(b.red, from.red), mix(b.green, from.green), mix(b.blue, from.blue), b.alpha)),
         LinearRgba::new(tint.red * a, tint.green * a, tint.blue * a, 1.),
         1. - ((a - 0.65) / 0.35).max(0.) * (1. - c[0].max(c[1]).max(c[2]).clamp(0., 1.)),
     )
@@ -831,6 +834,15 @@ mod tests {
         assert_eq!(made_wash([0., 0., 0., 1.], false)[3], 0.65, "the other side keeps it");
         assert_eq!(made_wash([0.2, 0., 0.8, 0.4], true), [0.2, 0., 0.8, 0.4], "a wash under the bound is as the file says");
         assert_eq!(washed([0., 0., 0., 0.65], Color::WHITE).2, 1., "up to the bound its own light and shine stay");
+    }
+
+    /// TOXIC's foe: the share that is washed is the tint's, not its own colour.
+    #[test]
+    fn a_wash_takes_its_share_of_the_own_colour_away() {
+        let (colour, light, _) = washed([1., 0., 0., 0.5], Color::WHITE);
+        let c = colour.to_linear();
+        assert!((c.red - 0.5).abs() < 1e-4 && (c.green - 0.5).abs() < 1e-4, "{c:?}");
+        assert!((light.red - 0.5).abs() < 1e-4 && light.green == 0., "{light:?}");
     }
 
     #[test]
