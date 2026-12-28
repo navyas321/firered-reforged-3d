@@ -382,3 +382,12 @@ def test_a_noise_module_of_no_strength_or_switched_off_writes_nothing():
 def test_a_noise_remap_is_said_and_its_field_still_drifts():
     made = _noise(remapEnabled=True)
     assert 'noise' in made and 'noise remap' in made.get('unread', ()) and not bd_particles.holds('noise remap')
+
+
+def test_a_shape_s_random_position_lies_in_the_shape_s_own_scale():
+    """RAPID SPIN's ribbons stood in the sky (BUG-5e1a7bea part 2). FRAME ONLY until reports/unity-shape-random-design-1228.md stands:
+    its reading says whether Unity lays `randomPositionAmount` in the shape's scale, and what the spread below then is."""
+    shape = {'enabled': True, 'type': 0, 'radius': {'value': 1.0}, 'm_Scale': {'x': 0.01, 'y': 0.01, 'z': 0.01}, 'randomPositionAmount': 5.0}
+    from test_move_particles import system
+    e = bd_particles.emitter('made', system(ShapeModule=shape))
+    assert abs(e['position_random'] / bd_particles.UNIT - 5.0 * 0.01) < 1e-6      # metres
