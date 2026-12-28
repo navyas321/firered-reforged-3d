@@ -29,25 +29,40 @@ pub const SMOKE_EFFECT: &str = "ev0440_ShipSmoke";
 
 /// That smoke at her funnel, as the made world's effects are played.
 pub fn smoke_effect(funnel: [f32; 3]) -> crate::world_effects::Placed {
-    crate::world_effects::Placed { name: SMOKE_EFFECT.to_owned(), at: funnel, turn: 0., scale: [1.; 3] }
+    crate::world_effects::Placed { name: SMOKE_EFFECT.to_owned(), at: funnel, turn: 0., scale: [1.; 3], part: Default::default(), later: 0. }
 }
 
 /// Let's Go's own water at her side and behind her in that scene.
 pub const WAKE_EFFECT: &str = "ev0440_WaterSplash";
 
-/// How far under the effect's own place its lowest water lies (the particle file's emitters: the stern's and the sides', metres).
-pub const WAKE_UNDER: f32 = 0.9;
+/// The demo stands the effect at y 0 and its sea at -0.5 (metres).
+pub const WAKE_OVER_SEA: f32 = 0.5;
+/// The demo's ship has its own place 0.5 over its keel, and the effect at that height.
+pub const SHEEN_OVER_KEEL: f32 = 0.5;
 
-/// Where Let's Go's leaving scene puts that water along her hull, from her model's middle (cells, toward her bow): its
-/// `ev0440_ship.bseq` stands the emitter at x -12 from her ship's origin, whose hull runs from -16.6 to 9.7.
-pub const WAKE_ALONG: f32 = -8.55;
+/// The side shot of her leaving (`ev0440_ship.bseq`): the effect stands still while she slides 3.55 through it; from her middle, toward
+/// her bow (cells).
+pub const SIDE_SHOT_FIRST: f32 = -8.56;
+pub const SIDE_SHOT_LAST: f32 = -5.01;
+pub const WAKE_ALONG: f32 = (SIDE_SHOT_FIRST + SIDE_SHOT_LAST) / 2.;
 
-/// That water along her hull and astern of it, turned as she is and laid on the sea: her model stands sunk to its water line, so at
-/// the model's own place every part of it was born under the water.
-pub fn wake_effect(ship: [f32; 3], turn: f32, sea: f32) -> crate::world_effects::Placed {
+/// The effect's place along her hull, at height `y`.
+fn along_her(ship: [f32; 3], turn: f32, y: f32, part: crate::world_effects::Part) -> crate::world_effects::Placed {
     let (sin, cos) = turn.sin_cos();
-    let at = [ship[0] + WAKE_ALONG * cos, sea + WAKE_UNDER, ship[2] - WAKE_ALONG * sin];
-    crate::world_effects::Placed { name: WAKE_EFFECT.to_owned(), at, turn, scale: [1.; 3] }
+    let at = [ship[0] + WAKE_ALONG * cos, y, ship[2] - WAKE_ALONG * sin];
+    crate::world_effects::Placed { name: WAKE_EFFECT.to_owned(), at, turn, scale: [1.; 3], part, later: 0. }
+}
+
+/// The water that effect fires and lets die: along her hull and astern of it, turned as she is, over the sea as the demo's lies over its
+/// own.
+pub fn wake_effect(ship: [f32; 3], turn: f32, sea: f32) -> crate::world_effects::Placed {
+    along_her(ship, turn, sea + WAKE_OVER_SEA, crate::world_effects::Part::Flowing)
+}
+
+/// What of that effect stands for good (the sheets): it dresses her hull, so it goes with her keel (`ship[1]`), not the sea. In the demo
+/// the two heights are one; in our harbour she lies deeper. A reading.
+pub fn sheen_effect(ship: [f32; 3], turn: f32) -> crate::world_effects::Placed {
+    along_her(ship, turn, ship[1] + SHEEN_OVER_KEEL, crate::world_effects::Part::Standing)
 }
 
 /// Task_SSAnneFinish's wait, in frames.
@@ -227,33 +242,52 @@ mod tests {
         assert_eq!((smoke.name.as_str(), smoke.at, smoke.turn, smoke.scale), ("ev0440_ShipSmoke", [3., 8., 25.], 0., [1.; 3]));
     }
 
-    /// Her wake is Let's Go's own effect of her leaving scene, no flat box of ours: on the sea (her model is sunk under it), along
-    /// her hull (13 cells each way from her model's middle, the stern at its +x end, half 4.24 wide), as she stands and turned half
-    /// round. BUG-5e1a7bb5: its side sheets are the file's own 3.8 from the middle line, inside her hull, which hides them as Let's Go's
-    /// does; widened out of it they were a net up to her deck windows.
+    /// Where a part of the effect comes out, `at` metres from the effect's own place.
+    fn made_at(place: &crate::world_effects::Placed, [x, y, z]: [f32; 3]) -> [f32; 3] {
+        let (s, c) = place.turn.sin_cos();
+        let [x, y, z] = [x * place.scale[0], y * place.scale[1], z * place.scale[2]];
+        [place.at[0] + x * c + z * s, place.at[1] + y, place.at[2] + z * c - x * s]
+    }
+
+    /// Her wake is Let's Go's own effect of her leaving scene: over the sea as the demo's lies over its own (BUG-5e1a7bb5), at the middle
+    /// of the side shot (her stern at its +x end, 13 cells from her middle, half 4.24 wide), as she stands and turned half round.
     #[test]
     fn her_wake_is_let_s_go_s_effect_along_her_hull_on_the_sea() {
         let (ship, sea) = ([41., -1.5, 25.], -0.5);
-        // Where the file's parts lie, from the effect's place (metres): across the stern (two), along each side and its splash.
-        let (stern, sides) = ([[21.2, -0.6, 0.], [21., -0.9, 0.]], [[0., -0.6, -3.8], [21., -0.6, -3.8], [11., -0.6, -4.6]]);
         for (turn, way) in [(0., 1.0_f32), (std::f32::consts::PI, -1.)] {
             let wake = wake_effect(ship, turn, sea);
-            assert_eq!((wake.name.as_str(), wake.turn), ("ev0440_WaterSplash", turn));
-            let (s, c) = wake.turn.sin_cos();
-            let made = |[x, y, z]: [f32; 3]| {
-                let [x, y, z] = [x * wake.scale[0], y * wake.scale[1], z * wake.scale[2]];
-                [wake.at[0] + x * c + z * s, wake.at[1] + y, wake.at[2] + z * c - x * s]
-            };
-            for p in stern.map(made) {
-                assert!(((p[0] - ship[0]) * way - 12.5).abs() < 1., "at her stern: {p:?}");
-                assert!(p[1] > sea - 0.01 && p[1] < sea + 0.5, "on the sea: {p:?}");
-            }
-            let along = sides.map(made);
-            assert!(along[..2].iter().all(|p| (p[2] - ship[2]).abs() < 4.), "her sheets inside her hull: {along:?}");
-            assert!((along[2][2] - ship[2]).abs() > 4.24, "her splash outside it: {along:?}");
-            let ahead = along.iter().map(|p| (p[0] - ship[0]) * way).fold(f32::MAX, f32::min);
-            assert!(ahead <= -8., "toward her bow: {ahead}");
+            assert_eq!((wake.name.as_str(), wake.turn, wake.part), ("ev0440_WaterSplash", turn, crate::world_effects::Part::Flowing));
+            assert!((wake.at[1] - (sea + 0.5)).abs() < 1e-4, "{:?}", wake.at);
+            // The file's own places: the wave ring, the water behind her and the splash at her side.
+            let ring = made_at(&wake, [10., -0.4, 0.]);
+            assert!((ring[1] - (sea + 0.1)).abs() < 0.01, "the ring 0.1 over the sea: {ring:?}");
+            let back = made_at(&wake, [21., -0.9, 0.]);
+            assert!((back[1] - (sea - 0.4)).abs() < 0.01, "the water behind her 0.4 under it: {back:?}");
+            let astern = (back[0] - ship[0]) * way - 13.;
+            assert!((1.0..=2.5).contains(&astern), "astern of her stern's end: {astern}");
+            let splash = made_at(&wake, [11., -0.6, -4.6]);
+            assert!((splash[2] - ship[2]).abs() > 4.24, "her splash outside her hull: {splash:?}");
         }
+        assert!((-8.56..=-5.01).contains(&WAKE_ALONG), "within the side shot: {WAKE_ALONG}");
+        assert!((WAKE_ALONG - (-8.56 - 5.01) / 2.).abs() < 1e-4, "at its middle: {WAKE_ALONG}");
+    }
+
+    /// The sheets stand against her plates: the card 5 high, leaning 0.6109 out, its place (10.5, -0.6, -3.8) from the effect's.
+    #[test]
+    fn her_sheets_stand_against_her_plates_no_higher_than_her_round_windows() {
+        let (ship, sea) = ([41., -1.5, 25.], -0.5);
+        let sheen = sheen_effect(ship, 0.);
+        assert_eq!(sheen.part, crate::world_effects::Part::Standing);
+        let (lean, card) = (0.6109_f32, 5.0_f32);
+        let place = made_at(&sheen, [10.5, -0.6, -3.8]);
+        let top = place[1] + card / 2. * lean.cos();
+        assert!((top - (sea + 0.95)).abs() < 0.01, "its top edge: {top}");
+        assert!(top < ship[1] + 1.94 + 0.05, "under the round windows' rim: {top}");
+        let crosses = 3.8 + lean.tan() * (sea - place[1]).abs();
+        assert!((crosses - 4.57).abs() < 0.01 && crosses > 4.0, "outside her hull at the sea line: {crosses}");
+        let forward = sheen.at[0] - ship[0];
+        assert!((forward - (-6.785)).abs() < 1e-3, "its forward end: {forward}");
+        assert!((forward + 21.0 - 14.2).abs() < 0.05, "its after end: {}", forward + 21.0);
     }
 
     /// A camera on the player puts a boat on the player's own tile at the screen's middle and each tile to its right 16 pixels on.
