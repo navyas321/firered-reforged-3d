@@ -571,6 +571,21 @@ pub struct Emitter {
     pub size_birth: Vec<[f32; 2]>,
     /// Let's Go: the emitter's own size keys [its frame, x, y, z]: a particle born at one has that size in place of `size`.
     pub size_over: Vec<[f32; 4]>,
+    /// Let's Go, the emitter's other animation parts, keys by its frames since its effect began (moves/FORM.md, one line each).
+    pub radius_over: Vec<[f32; 4]>,
+    pub scale_over: Vec<[f32; 4]>,
+    pub count_over: Vec<[f32; 2]>,
+    pub out_over: Vec<[f32; 2]>,
+    pub push_over: Vec<[f32; 2]>,
+    pub own_colour: Vec<[f32; 4]>,
+    pub own_alpha: Vec<[f32; 2]>,
+    pub own_colour_2: Vec<[f32; 4]>,
+    pub own_alpha_2: Vec<[f32; 2]>,
+    pub tilt_over: Vec<[f32; 4]>,
+    /// The card or mesh stands in its emitter's frame, and turns with `tilt_over`.
+    pub tilt_frame: bool,
+    pub fall_over: Vec<[f32; 4]>,
+    pub life_over: Vec<[f32; 2]>,
     /// Let's Go: a speed out from the emitter's upright axis, a particle's own at birth.
     pub outward: f32,
     /// Let's Go: a card nearer the lens than these two numbers melts (`near_fade_at`).
@@ -6020,6 +6035,110 @@ mod tests {
         let mut sizes: Vec<f32> = m.sprites(20., anchor).iter().map(|s| s.size[0]).collect();
         sizes.sort_by(f32::total_cmp);
         assert!(sizes.len() > 1 && sizes[0] < sizes[sizes.len() - 1] * 0.7, "{sizes:?}");
+    }
+
+    /// How far from their emitter's middle the particles stand along the ground, in metres, nearest first.
+    fn out_along_the_ground(made: &Made, frame: f32) -> Vec<f32> {
+        let mut far: Vec<f32> = made.sprites(frame, anchor).iter().map(|s| (s.pos[0].powi(2) + s.pos[2].powi(2)).sqrt()).collect();
+        far.sort_by(f32::total_cmp);
+        far
+    }
+
+    fn close(a: &[f32], b: &[f32]) -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3)
+    }
+
+    #[test]
+    fn a_late_emitter_stands_where_its_place_keys_say_at_that_frame() {
+        let m = brilliant(r#"{"count":1,"delay":10,"duration":1,"life":30,"size":[1,1,1],"path":[[-10,0,0,0],[10,0,0,200]]}"#);
+        assert!(close(&out_along_the_ground(&m, 10.), &[1.]), "{:?}", out_along_the_ground(&m, 10.));
+    }
+
+    #[test]
+    fn a_particle_is_born_on_its_shape_as_large_as_that_is_then() {
+        let m = brilliant(r#"{"shape":"circle","radius":[10,10,10],"count":1,"every":10,"duration":21,"life":100,"size":[1,1,1],"follows":true,"radius_over":[[0,1,1,1],[20,5,5,5]]}"#);
+        assert!(close(&out_along_the_ground(&m, 20.), &[0.1, 0.3, 0.5]), "{:?}", out_along_the_ground(&m, 20.));
+        assert!(close(&out_along_the_ground(&m, 40.), &[0.1, 0.3, 0.5]), "born there, it stays: {:?}", out_along_the_ground(&m, 40.));
+    }
+
+    #[test]
+    fn an_emitters_scale_spreads_its_particles_and_leaves_their_size() {
+        let of = |more: &str| brilliant(&format!(r#"{{"shape":"circle","radius":[8,8,8],"speed":1,"count":6,"duration":1,"life":40,"size":[50,50,50]{more}}}"#));
+        let (plain, spread) = (of(r#","follows":true"#), of(r#","follows":true,"scale_over":[[0,1,1,1],[10,3,3,3]]"#));
+        assert!(close(&out_along_the_ground(&spread, 10.), &[0.54; 6]), "{:?}", out_along_the_ground(&spread, 10.));
+        assert_eq!(spread.sprites(10., anchor)[0].size, plain.sprites(10., anchor)[0].size);
+        let left = of(r#","scale_over":[[0,1,1,1],[10,3,3,3]]"#);
+        assert!(close(&out_along_the_ground(&left, 10.), &[0.18; 6]), "left where born: {:?}", out_along_the_ground(&left, 10.));
+    }
+
+    #[test]
+    fn an_emitters_scale_does_not_move_the_emitter() {
+        let m = brilliant(r#"{"shape":"circle","radius":[8,8,8],"count":4,"duration":1,"life":40,"size":[1,1,1],"follows":true,"path":[[0,0,100,0]],"scale_over":[[0,3,3,3]]}"#);
+        assert!(m.sprites(10., anchor).iter().all(|s| (s.pos[1] - 1.).abs() < 1e-3), "{:?}", m.sprites(10., anchor)[0].pos);
+    }
+
+    #[test]
+    fn a_count_by_the_frame_fires_as_many_as_it_says_then() {
+        let m = brilliant(r#"{"count":8,"every":4,"duration":4,"loop":true,"life":4,"size":[1,1,1],"count_over":[[0,0],[12,8],[48,0]]}"#);
+        assert_eq!([0., 12., 52., 400.].map(|f| m.sprites(f, anchor).len()), [0, 8, 0, 0]);
+        let half = brilliant(r#"{"count":8,"every":1,"duration":20,"life":100,"size":[1,1,1],"count_over":[[0,0.5]]}"#);
+        assert_eq!(half.sprites(19., anchor).len(), 10);
+    }
+
+    #[test]
+    fn an_emitters_alpha_fades_every_living_particle_at_once() {
+        let m = brilliant(r#"{"count":1,"every":20,"duration":21,"life":160,"size":[1,1,1],"own_alpha":[[0,1],[110,1],[130,0]]}"#);
+        let seen = |frame: f32| m.sprites(frame, anchor).iter().map(|s| s.rgba[3]).collect::<Vec<_>>();
+        assert!(close(&seen(120.), &[0.5, 0.5]), "{:?}", seen(120.));
+        assert!(seen(130.).iter().all(|a| *a == 0.), "{:?}", seen(130.));
+    }
+
+    #[test]
+    fn an_emitters_colour_multiplies_the_particles_own() {
+        let m = brilliant(r#"{"count":1,"life":40,"size":[1,1,1],"colour":[[0,1,0.5,1]],"own_colour":[[0,0,1,1],[10,1,1,1]]}"#);
+        let of = |frame: f32| m.sprites(frame, anchor)[0].rgba;
+        assert!(close(&of(0.)[..3], &[0., 0.5, 1.]) && close(&of(10.)[..3], &[1., 0.5, 1.]), "{:?} {:?}", of(0.), of(10.));
+    }
+
+    #[test]
+    fn a_speed_by_the_frame_is_the_particles_at_its_birth() {
+        let out = brilliant(r#"{"shape":"circle","radius":[1,1,1],"speed":5,"count":1,"every":10,"duration":11,"life":100,"size":[1,1,1],"out_over":[[0,1.5],[10,0]]}"#);
+        assert!(close(&out_along_the_ground(&out, 20.), &[0.01, 0.31]), "{:?}", out_along_the_ground(&out, 20.));
+        let pushed = brilliant(r#"{"push":5,"direction":[0,0,1],"count":1,"every":10,"duration":11,"life":100,"size":[1,1,1],"push_over":[[0,2],[10,0]]}"#);
+        assert!(close(&out_along_the_ground(&pushed, 20.), &[0., 0.4]), "{:?}", out_along_the_ground(&pushed, 20.));
+    }
+
+    #[test]
+    fn an_emitters_turn_by_the_frame_turns_its_births() {
+        let m = brilliant(r#"{"shape":"circle","radius":[70,70,70],"parts":1,"count":1,"every":90,"duration":91,"life":200,"size":[1,1,1],"tilt_over":[[0,0,0,0],[90,0,3.14159265,0]]}"#);
+        let at = m.sprites(90., anchor);
+        assert_eq!(at.len(), 2);
+        assert!((at[0].pos[0] + at[1].pos[0]).abs() < 1e-3 && (at[0].pos[2] + at[1].pos[2]).abs() < 1e-3 && at[0].pos != at[1].pos, "{:?} {:?}", at[0].pos, at[1].pos);
+    }
+
+    #[test]
+    fn a_card_in_its_emitters_frame_turns_with_it() {
+        let m = brilliant(r#"{"draw":"own","count":1,"life":100,"size":[1,1,1],"follows":true,"tilt_frame":true,"tilt_over":[[24,0,0.8727,1.5708],[52,0,0,0]],"turn3":[[0,0],[0,0],[0,0]],"mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}}"#);
+        let of = |frame: f32| m.sprites(frame, anchor)[0].turn3.expect("turned");
+        assert!(close(&of(10.), &of(24.)), "the first key held");
+        let by: [f32; 3] = std::array::from_fn(|a| of(24.)[a] - of(52.)[a]);
+        assert!(close(&by, &[0., -0.8727, -1.5708]), "{by:?}");
+    }
+
+    #[test]
+    fn a_fall_by_the_frame_is_summed_frame_by_frame() {
+        let of = |more: &str, frame: f32| brilliant(&format!(r#"{{"count":1,"life":60,"size":[1,1,1],"drag":0.95{more}}}"#)).sprites(frame, anchor)[0].pos[1];
+        let late = r#","fall_over":[[18,0,0,0],[124,0,-0.08,0]]"#;
+        assert!((of(late, 18.) - of("", 18.)).abs() < 1e-5, "not fallen yet");
+        assert!(of(late, 50.) < of("", 50.) - 0.01, "then it falls");
+        let (one, fall) = (of(r#","fall_over":[[0,0,-0.075,0]]"#, 30.), of(r#","fall":[0,-0.075,0]"#, 30.));
+        assert!((one - fall).abs() < 1e-4, "{one} {fall}");
+    }
+
+    #[test]
+    fn a_life_by_the_frame_is_the_particles_at_its_birth() {
+        let m = brilliant(r#"{"count":1,"every":54,"duration":55,"life":70,"size":[1,1,1],"life_over":[[0,68],[54,41]]}"#);
+        assert_eq!((m.sprites(60., anchor).len(), m.sprites(99., anchor).len()), (2, 0));
     }
 
     /// SOLAR BEAM's rings at the foe: the emitter's own size keys, by its frame, stand for its size at each birth.
