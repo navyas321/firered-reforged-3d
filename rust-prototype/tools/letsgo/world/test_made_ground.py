@@ -467,8 +467,10 @@ def test_a_band_of_faces_from_a_walk_to_the_sea_is_flat_at_the_walk():
 
 
 def test_faces_between_two_walks_split_at_the_middle_the_higher_on_a_tie():
+    # FireRed draws the cliff's side tile on both of two cells between two walks (Ruin Valley (35..36, 11..17)): both are the higher one's, and
+    # the cliff's foot stands on the low walk's line (design 6 split them at the middle, FireRed naming no height for them)
     _, faces = made_ground.rock_field(rock_zone(['.##.'], [[181, 181, 81, 81]]))
-    assert [faces[1, 0][0], faces[2, 0][0]] == [1.81, 0.81]
+    assert [faces[1, 0][0], faces[2, 0][0]] == [1.81, 1.81] and faces[2, 0][1] == 'rock'
     _, faces = made_ground.rock_field(rock_zone(['.#.'], [[181, 181, 81]]))
     assert faces[1, 0][0] == 1.81
 
@@ -595,7 +597,7 @@ def course_lines(faces):
 
 def test_a_corner_edge_leans_one_way_through_its_whole_height():
     """Cape Brink: the lawn's corner drew back one way and the top's the other, and the face ended in a long slant over the lawn."""
-    zone = rock_zone(['.###', '~~~~'], [[181] * 4, [0] * 4], ['   T', '    '])      # a lawn face at 1.81 beside one at the top's 2.81
+    zone = a_lawn_beside_a_top_over_water()      # a lawn face at 1.81 beside one at the top's 2.81 (no floor of FireRed's: the face stays low)
     bent = []
     for line in course_lines(made_ground.faces(zone, {'r': 1.0}, lambda role: 'bare')):
         a, b = line[0], line[-1]
@@ -622,8 +624,11 @@ def a_fall_beside_a_lawn():
 
 
 def a_lawn_beside_a_top_over_water():
-    """A lawn at 1.81, a top at 2.81 east of it, water south of both."""
-    return rock_zone(['.###', '~~~~'], [[181] * 4, [0] * 4], ['   T', '    '])
+    """A lawn at 1.81, a top at 2.81 east of it, water south of both. A low rock cell beside a higher one, for the mesher's crest and hip: no
+    floor of FireRed's, so made_ground.clear_of_walks (which raises such a cell) stays out of it."""
+    zone = rock_zone(['.###', '~~~~'], [[181] * 4, [0] * 4], ['   T', '    '])
+    del zone['floor'], zone['floor_kinds']
+    return zone
 
 
 def beside_the_fall(zone):
@@ -1583,7 +1588,10 @@ def test_a_rock_cell_no_walk_touches_is_drawn_as_rock_not_as_the_beach():
     tops, faces = made_ground.rock_field(zone)
     inner, edge = [(0, 2), (1, 2), (0, 3), (1, 3)], (2, 2)
     assert [faces[c][1] for c in inner] == ['rock'] * 4, 'the cells no walk touches'
-    assert faces[edge][1] == 'sand', 'the one a walk touches goes on as its ground: the maker stands a rock on it'
+    # the one a walk touches is seen: with higher rock behind it rises as the cliff (FireRed draws cliff there: Navel Rock (12,6), (12,7));
+    # before, it lay flat under a loose rock: seen either way, now as FireRed draws it
+    assert faces[edge] == (faces[1, 2][0], 'rock') and faces[edge][0] > 0.81 + 0.5
+    assert faces[2, 1] == (0.81, 'sand'), 'a sand-faced cell a walk touches and that does not rise keeps its sand'
     lawn = dict(zone, floor=['ggggg'] + ['   gg'] * 3, floor_kinds={'g': 'grass'})
     assert made_ground.rock_field(lawn)[1][0, 3][1] == 'grass', 'a lawn carried over rock is as before'
 

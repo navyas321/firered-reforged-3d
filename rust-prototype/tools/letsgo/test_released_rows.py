@@ -17,9 +17,10 @@ def test_no_released_row_is_gone_from_the_table():
     assert len(released) > 500 and not gone, gone
 
 
-def test_a_row_added_since_the_published_version_names_a_later_one():
-    """A row merged after a release was cut and naming that version is never made for the install that has it. The list is that release's rows
-    once a listed row names the version (the publish writes it); on a release branch ahead of that, nothing is asked."""
+def test_a_row_added_since_the_published_version_names_none_older():
+    """A row that is not in the published list names that release's version or a later one. An older one is a mistyped row (under 1.3.2 it is
+    not keyed). The published version itself is right: rows written before the publish and merged after it name it, and Setup reads no row's
+    version (updates go by row id), so a publish must not turn them red."""
     with open(os.path.join(ROOT, 'installer', 'Cargo.toml'), encoding='utf-8') as f:
         now = re.search(r'(?m)^version = "([^"]+)"', f.read()).group(1)
     with open(os.path.join(ROOT, 'installer', 'released_rows.txt'), encoding='utf-8') as f:
@@ -33,5 +34,5 @@ def test_a_row_added_since_the_published_version_names_a_later_one():
     version = tuple(int(n) for n in now.split('.'))
     if not any(at.get(r) == version for r in released):
         return
-    late = sorted(r for r, v in at.items() if r not in released and v <= version)
-    assert not late, 'added since %s and naming it or an older one: %s' % (now, late)
+    late = sorted(r for r, v in at.items() if r not in released and v < version)
+    assert not late, 'added since %s and naming an older one: %s' % (now, late)
