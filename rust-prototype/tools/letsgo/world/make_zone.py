@@ -3827,7 +3827,7 @@ def mounds(zone, kind, pieces, log):
         files |= {uri, *used}
         taken |= {(x + i, z) for i in range(wide)}
     for x, z, wide in zone.get('wall_slabs', ()):      # and on a wall's face, at its foot; the wall stays
-        uri, used, _, _ = pieces.by_rule('wall_braille', wide)
+        uri, used, _, _ = pieces.by_rule('wall_braille' + ('_sapphire' if zone.get('zone') == 'dotted_hole_sapphire_room' else ''), wide)
         floor = zone['heights'][z + 1][x] / 100 if 'heights' in zone else 0.0
         out.append(dict(model=uri, at=[x + wide / 2, floor, z + 1.0], turn=0, scale=[1, 1, 1]))
         files |= {uri, *used}

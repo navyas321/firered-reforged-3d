@@ -11,10 +11,18 @@ from PIL import Image, ImageDraw
 
 UNITS = 100.0
 BONE = dict(name='gate', parent=-1, scale=(1, 1, 1), rot=(0, 0, 0), trans=(0, 0, 0))
-OWN = {'braille_dot': (222, 190, 72, 255), 'socket_side': (112, 108, 120, 255), 'socket_frame': (72, 66, 80, 255), 'socket_stone': (168, 174, 176, 255), 'socket_light': (236, 236, 218, 255), 'socket_hole': (62, 62, 60, 255), 'bm_combg_made': (0, 0, 0, 255), 'wall_cap': (238, 238, 232, 255), 'wall_counter': (222, 232, 244, 255), 'ice': (168, 214, 240, 255), 'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255), 'phone_body': (214, 196, 140, 255), 'phone_hand': (60, 62, 74, 255), 'screen_rim': (44, 48, 60, 255), 'switch_rim': (112, 104, 92, 255), 'switch_plate': (204, 168, 72, 255), 'stall_pole': (156, 116, 150, 255), 'awning_cloth': (240, 228, 72, 255), 'awning_edge': (224, 156, 0, 255), 'arrow_paint': (248, 208, 48, 255), 'ruby_stone': (216, 40, 72, 255), 'sapphire_stone': (40, 96, 216, 255), 'screen_light': (150, 232, 240, 255), 'rail_paint': (64, 140, 96, 255), 'metal': (168, 176, 188, 255), 'drape': (168, 44, 60, 255), 'plush': (232, 150, 160, 255), 'stone': (178, 180, 176, 255), 'rug_edge': (132, 48, 48, 255), 'rug_cloth': (186, 84, 72, 255), 'stud_ring': (78, 66, 104, 255), 'post_stone': (188, 200, 214, 255), 'post_band': (112, 116, 136, 255), 'post_cap': (234, 240, 248, 255), 'post_ring': (84, 84, 96, 255), 'post_foot': (196, 198, 204, 255), 'stud_blue': (80, 130, 184, 255), 'lamp_orange': (248, 112, 40, 255), 'temple_brick': (214, 194, 98, 255), 'temple_lattice': (72, 74, 100, 255), 'temple_ledge': (232, 222, 164, 255), 'temple_shaft': (226, 208, 122, 255), 'temple_foot': (124, 120, 132, 255), 'temple_step': (236, 228, 176, 255), 'way_light': (236, 222, 170, 255), 'gilt_head': (228, 204, 56, 255), 'gilt_side': (232, 204, 72, 255), 'gilt_frame': (204, 164, 48, 255), 'gilt_pale': (246, 232, 152, 255)}
+OWN = {'braille_dot': (255, 230, 65, 255), 'braille_plate': (205, 205, 180, 255), 'braille_lip': (230, 230, 205, 255), 'braille_shade': (164, 164, 148, 255), 'braille_edge': (123, 123, 106, 255), 'braille_side': (74, 65, 74, 255), 'socket_side': (112, 108, 120, 255), 'socket_frame': (72, 66, 80, 255), 'socket_stone': (168, 174, 176, 255), 'socket_light': (236, 236, 218, 255), 'socket_hole': (62, 62, 60, 255), 'bm_combg_made': (0, 0, 0, 255), 'wall_cap': (238, 238, 232, 255), 'wall_counter': (222, 232, 244, 255), 'ice': (168, 214, 240, 255), 'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255), 'phone_body': (214, 196, 140, 255), 'phone_hand': (60, 62, 74, 255), 'screen_rim': (44, 48, 60, 255), 'switch_rim': (112, 104, 92, 255), 'switch_plate': (204, 168, 72, 255), 'stall_pole': (156, 116, 150, 255), 'awning_cloth': (240, 228, 72, 255), 'awning_edge': (224, 156, 0, 255), 'arrow_paint': (248, 208, 48, 255), 'ruby_stone': (216, 40, 72, 255), 'sapphire_stone': (40, 96, 216, 255), 'screen_light': (150, 232, 240, 255), 'rail_paint': (64, 140, 96, 255), 'metal': (168, 176, 188, 255), 'drape': (168, 44, 60, 255), 'plush': (232, 150, 160, 255), 'stone': (178, 180, 176, 255), 'rug_edge': (132, 48, 48, 255), 'rug_cloth': (186, 84, 72, 255), 'stud_ring': (78, 66, 104, 255), 'post_stone': (188, 200, 214, 255), 'post_band': (112, 116, 136, 255), 'post_cap': (234, 240, 248, 255), 'post_ring': (84, 84, 96, 255), 'post_foot': (196, 198, 204, 255), 'stud_blue': (80, 130, 184, 255), 'lamp_orange': (248, 112, 40, 255), 'temple_brick': (214, 194, 98, 255), 'temple_lattice': (72, 74, 100, 255), 'temple_ledge': (232, 222, 164, 255), 'temple_shaft': (226, 208, 122, 255), 'temple_foot': (124, 120, 132, 255), 'temple_step': (236, 228, 176, 255), 'way_light': (236, 222, 170, 255), 'gilt_head': (228, 204, 56, 255), 'gilt_side': (232, 204, 72, 255), 'gilt_frame': (204, 164, 48, 255), 'gilt_pale': (246, 232, 152, 255)}
 WORN = {'gym_barrier': 'pole', 'barrier': 'pole', 'counter': 'counter', 'floor_switch': 'switch'}      # a word in the zone's own material's name
 KINDS = ('electric_beam', 'gym_barrier', 'barrier', 'counter', 'flap')
 LONG = ('rail', 'handrail', 'counter')      # the furnishing kinds made as long as their cells
+
+
+# FireRed's braille plates, pixel for pixel: the four rows (8 to 11 of the cell's 16) its yellow dots stand in (metatiles 350 to 353 of
+# Mt. Ember; the Sapphire Room's sign has a dot fewer), and the colour of each row of the plate from its top (BUG-5e1a7c2a)
+BRAILLE_DOTS = {3: ('.......#.#..#....#...#.#.#..#....#...#.#.#......', '......#.#.##..#....#..#.#.##..#....#..#.#.......', '.......#.#..#.##.#.#.#...#..#.##.#.#.#...#......', '......#.#..#.#..#...#.#.#..#.#..#...#.#.#.......'),
+                1: ('.......#.#......', '......#.#.......', '.......#.#......', '......#.#.......'),
+                'sapphire': ('.......#.#......', '......#.........', '.......#.#......', '......#.#.......')}
+BRAILLE_ROWS = ('braille_edge', 'braille_plate', 'braille_plate', 'braille_lip') + ('braille_plate',) * 9 + ('braille_shade',) * 2 + ('braille_edge',)
 
 
 def parts(kind, length):
@@ -34,16 +42,17 @@ def parts(kind, length):
                 + [('metal', (s - t, s + t, y, y + 0.06, -e, e)) for y in (0.0, high - 0.06) for s in (-e, e)])
     if kind == 'flap':      # a counter's flap: one block as high as the counter and as deep as its cell, a red line painted on its top
         return [('gate_counter', (a, b, 0.0, 0.74, -0.5, 0.5)), ('drape', (a, b, 0.74, 0.746, -0.06, 0.06))]
-    if kind in ('braille_slab', 'wall_braille'):      # FireRed's braille plate `length` cells wide: grey, a dark edge, its yellow dots
-        e, deep = length / 2 - 0.08, 0.36
-        cells = [i - (length - 1) / 2 for i in range(length)]
-        dots = [(c + x, z) for c in cells for x in (-0.18, 0.0, 0.18) for z in (-0.09, 0.09)]
-        if kind == 'braille_slab':      # lying in the floor
-            return ([('socket_stone', (-e, e, 0.0, 0.07, -deep, deep)), ('socket_frame', (-e, e, 0.07, 0.08, -deep, 0.07 - deep)),
-                     ('socket_frame', (-e, e, 0.07, 0.08, deep - 0.07, deep))]
-                    + [('braille_dot', (x - 0.045, x + 0.045, 0.07, 0.1, z - 0.045, z + 0.045)) for x, z in dots])
-        return ([('socket_stone', (-e, e, 0.35, 0.95, 0.0, 0.06)), ('socket_frame', (-e, e, 0.95, 1.01, 0.0, 0.07))]      # on a wall's face
-                + [('braille_dot', (x - 0.045, x + 0.045, 0.65 + z - 0.045, 0.65 + z + 0.045, 0.06, 0.09)) for x, z in dots])
+    if kind.startswith(('braille_slab', 'wall_braille')):      # FireRed's plate `length` cells wide, its pixels in their places
+        lying, px = kind.startswith('braille_slab'), 1 / 16
+        dots = BRAILLE_DOTS['sapphire' if kind.endswith('_sapphire') else length]
+        def box(x0, x1, row0, row1, lift):      # from the plate's left and its top, in FireRed's pixels
+            x = (a + x0 * px, a + x1 * px)
+            return (*x, lift, lift + 0.01, row0 * px - 0.5, row1 * px - 0.5) if lying else (*x, 1.05 - row1 * 0.05, 1.05 - row0 * 0.05, lift, lift + 0.01)
+        base = 0.05 if lying else 0.04
+        return ([('braille_plate', (a, b, 0.0, base, -0.5, 0.5) if lying else (a, b, 0.25, 1.05, 0.0, base))]
+                + [(name, box(0, 16 * length, row, row + 1, base)) for row, name in enumerate(BRAILLE_ROWS) if name != 'braille_plate']
+                + [('braille_side', box(x, x + 1, 0, 16, base + 0.01)) for x in (0, 16 * length - 1)]
+                + [('braille_dot', box(x, x + 1, 8 + n, 9 + n, base + 0.01)) for n, line in enumerate(dots) for x, c in enumerate(line) if c == '#'])
     if kind == 'stone_socket':      # the stone a gem lies on, as FireRed draws it: a block with sides to see, a dark frame round its
         e, w = 0.36, 0.29                      # top, a lighter stepped diamond round a small square hole
         frame = [(-e, e, -e, -w), (-e, e, w, e), (-e, -w, -w, w), (w, e, -w, w)]

@@ -76,5 +76,5 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - Mt. Ember's shut cave way has no dark gap and no pale piece round it.
 - While your Pokémon faints, the foe stays where it stands.
 - A tall cliff corner ends on one edge, with no thin leaning piece beside it.
-- Braille messages on the way to the Ruby, in the Dotted Hole and in the Sapphire Room show as grey plates with yellow dots, not as rock.
+- Braille messages on the way to the Ruby, in the Dotted Hole and in the Sapphire Room show as pale plates with yellow dots, not as rock.
 - The Rocket Warehouse's cages are wire cages, not dining tables, and its computer has a screen.
