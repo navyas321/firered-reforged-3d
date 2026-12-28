@@ -6159,6 +6159,61 @@ def test_a_patch_of_a_picture_the_game_turns_is_written_turned(tmp_path):
     assert v + side <= 0.5 and (tu, tv) == (u, 1.0 - v - side)
 
 
+def test_the_ground_under_a_cave_s_grass_is_no_leaves():
+    """Seafoam's paler squares (BUG-5e1a7bdf): shadowtable02_t is a tree's shade outdoors and a cave's floor here."""
+    ground = [dict(slot='GroundTex01', picture='grd002')]
+    assert make_zone.scenery_kinds.is_foliage('shadowtable02_t')
+    assert not make_zone.leaves('shadowtable02_t', ground)
+    assert make_zone.leaves('shadowtable02_t', [dict(slot='ShadowToonTable', picture='x')])
+
+
+def test_a_hung_thing_is_fitted_from_the_piece_s_own_file_as_the_game_s_world_holds_it(tmp_path):
+    """BUG-893e1a13: the run stopped at Silph 7F ("truth value of an array"): a piece's triangles are read part by part, each part an array, and
+    the test above handed the step a flat list. Here the piece is a made .glb on disk, read by Pieces' own reader."""
+    points = [(-0.16, 0.0, 0.0), (0.16, 0.0, 0.0), (0.16, 0.4, 0.07), (-0.16, 0.4, 0.07)]
+    order = [0, 1, 2, 0, 2, 3]
+    binary = b''.join(struct.pack('<3f', *p) for p in points) + struct.pack('<6H', *order)
+    head = {'asset': {'version': '2.0'}, 'buffers': [{'byteLength': len(binary)}],
+            'bufferViews': [{'buffer': 0, 'byteLength': 48}, {'buffer': 0, 'byteOffset': 48, 'byteLength': 12}],
+            'accessors': [{'bufferView': 0, 'componentType': 5126, 'count': 4, 'type': 'VEC3'}, {'bufferView': 1, 'componentType': 5123, 'count': 6, 'type': 'SCALAR'}],
+            'meshes': [{'primitives': [{'attributes': {'POSITION': 0}, 'indices': 1}]}], 'nodes': [{'mesh': 0}]}
+    text = json.dumps(head).encode()
+    text += b' ' * (-len(text) % 4)
+    (tmp_path / 'phone.glb').write_bytes(struct.pack('<3I', 0x46546C67, 2, 28 + len(text) + len(binary)) + struct.pack('<2I', len(text), 0x4E4F534A) + text
+                                        + struct.pack('<2I', len(binary), 0x004E4942) + binary)
+
+    class Pieces(make_zone.Pieces):
+        def __init__(self):
+            self.world, self.low, self.tall = str(tmp_path), {}, {}
+
+        def by_rule(self, *args):
+            return 'phone.glb', set(), 0, True
+    zone = dict(zone='floor', cells=['#########'] * 2 + ['.........'], heights=[[0] * 9] * 3)
+    asked = [('act', {'cell': [4, 1], 'behavior': 0x96, 'hang': [4.34, 4.66, 0.55, 0.95, 1.5], 'from': [4, 2]})]
+    out, _ = make_zone.make_things(asked, zone, None, None, None, Pieces(), str(tmp_path), print)
+    assert [(p['turn'], p['scale'][0]) for p in out] == [(0, 1.0)], out
+    x, y, z = out[0]['at']
+    assert abs(x - 4.5) < 1e-3 and abs(y - 0.55) < 1e-3 and abs(z - 1.5) < 1e-3, out
+    json.dumps(out)
+
+
+def test_no_rock_stands_on_a_fall_s_cells():
+    """Ember Spa: a boulder hung in the great fall (BUG-5e1a7be2); its shut cells are water."""
+    class Pieces:
+        low = {}
+
+        def boulder(self, zone, which, skin=None, small=False):
+            return 'pieces/b.glb', set(), 2.0, False
+
+        def part(self, zone, word):
+            return 'pieces/p.glb', set(), 2.0, False
+    zone = dict(zone='z', kind='cave', cells=['.' + '#' * 11] + ['#' * 12] * 11)
+    rows, _ = make_zone.top_rocks(zone, 'cave', Pieces(), {'r': 1.0}, set())
+    fall = (int(rows[0]['at'][0]), int(rows[0]['at'][2]))
+    again, _ = make_zone.top_rocks(dict(zone, fall_shut=[list(fall)]), 'cave', Pieces(), {'r': 1.0}, set())
+    assert len(again) == len(rows) - 1 and fall not in {(int(r['at'][0]), int(r['at'][2])) for r in again}
+
+
 def test_a_house_s_front_beside_its_door_takes_no_fir():
     """One Island's Center: a fir stood before its window (BUG-5e1a7be1)."""
     zone = dict(zone='z', kind='town', walls=['tthh ?htt'], doors=[dict(cells=[[4, 0]], dir=None, to='z_center')])

@@ -1027,7 +1027,7 @@ def _apart_one(name, e, told, infos, out_dir):
             if blend:
                 picture[key][join] = ('add', 'subtract')[blend - 1]
     if 'places' in r:
-        r['places'] = places
+        r['places'] = places = counted(places, worn)
     draw_picture(name, r, {k: v for k, v in words.items() if 'BlendType' not in k}, {}, infos, out_dir)
     for k, key, _slot in further:
         one = picture[key]
@@ -1080,8 +1080,8 @@ def edges(e, out_dir):
         p = places[k] if k < len(places) else {}
         times = [p.get('times', [1, 1])[a] + p.get('times_chance', [0, 0])[a] * (1 + r) + p.get('times_step', [0, 0])[a] * age
                  for a in (0, 1)]
-        at = [0.5 - 0.5 * times[a] - (p.get('at', [0, 0])[a] + p.get('chance', [0, 0])[a] * (1 - 2 * r) + p.get('slide', [0, 0])[a] * age)
-              for a in (0, 1)]
+        at = [((1 - times[a]) / 2 - (p.get('at', [0, 0])[a] + p.get('chance', [0, 0])[a] * (1 - 2 * r) + p.get('slide', [0, 0])[a] * age))
+              / p.get('copies', [1, 1])[a] for a in (0, 1)]
         frame, start, chance = p.get('turn', [0, 0, 0])
         return times, at, frame * age + start + chance * (1 + r)
 
@@ -1149,6 +1149,17 @@ def apart(files, before, manifest, infos, out_dir, stood=()):
             e.pop('unmasked', None)
 
 
+def counted(places, worn):
+    """`places` with each picture's copies as its export holds them (`doubled`), one set for each slot of `worn`."""
+    out = []
+    for one, s in zip(places, list(worn) + [{}] * len(places)):
+        one = {k: v for k, v in one.items() if k != 'copies'}
+        if one and doubled(s) != [1, 1]:
+            one['copies'] = doubled(s)
+        out.append(one)
+    return out
+
+
 def _lay_one(e, told):
     """A card with one picture whose own set lays it more or less than once, or away from the middle: its record takes that set as
     `places` and its slot's wraps, as the game reads the picture (CRUNCH's five teeth lie twice across, mirrored: ten). Whether it did.
@@ -1167,7 +1178,7 @@ def _lay_one(e, told):
         return False
     # (a picture drawn twice is exported doubled, as `_apart_one` takes it)
     picture['wrap'] = [['repeat' if n == 2 and w == 'mirror' else w for n, w in zip(repeat, s['wrap'])]]
-    e['places'] = places[:1]
+    e['places'] = counted(places[:1], slots)
     return True
 
 
@@ -1319,7 +1330,8 @@ PLAYS_CHILDREN = True
 # which are the particle's own (a reading too). Settled by that; off again if a look at the game says wrong.
 TRAIL_PARTS_SETTLED = True
 # Records with nothing to show.
-NOTHING = frozenset(('0x78', '0xa4', '0xba', '0xcc', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
+# (0x58, on EARTHQUAKE's floor model alone: no word for what it does; read as showing nothing, a reading)
+NOTHING = frozenset(('0x58', '0x78', '0xa4', '0xba', '0xcc', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
 # Records read as showing nothing, each under a kind of `lg_particles.ON` so it can be switched off. 0x79 stands only beside a
 # sound's cue, on its frame and track; no file names what it does to the sound.
 NOTHING_READ = {'0x79': 'sound_companion',
@@ -1536,8 +1548,8 @@ def lacks(move, files, models, states=None, black=False, unshaded=False, glintin
             pass
         elif do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)) and not (
                 do == 'motion' and step.get('who') == 0 and step.get('motion') == 8) and not (     # the user's run (a reading)
-                do == 'turn_special' and step.get('spot') == 1) and not (
-                do == 'motion' and step.get('who') == 0 and 30 <= step.get('motion', 0) <= 42 and not attacks):
+                do == 'turn_special' and step.get('spot') in (1, 2)) and not (
+                do == 'motion' and 30 <= step.get('motion', 0) <= 42 and (step.get('who') == 1 or not attacks)):
             out.add('step ' + do)
         # A model the game names a locator or a null is one flat piece that carries points particles go with: nothing of it
         # is drawn, so it need not be made. Its place is in the steps, its points' on the steps that follow them.
@@ -1642,6 +1654,7 @@ def bd_pictures(files, images, out_dir):
                     tables, lit = (tables[0], None), [lit[0], 0.0]
                 e['light'] = bd_light(tables, lit, out_dir)
             apart = e.pop('apart', None)
+            under, third, wraps = (e.pop(k, None) for k in ('map', 'third', 'wraps'))
             cells = {k: e.pop(k) for k in ('quarter', 'reversed', 'play', 'first', 'frames_at', 'first_random', 'fps') if k in e}
             if name:
                 rel = 'made/pictures/bd-%s.png' % name
@@ -1649,6 +1662,16 @@ def bd_pictures(files, images, out_dir):
                 e['picture'] = {'file': rel, 'across': across, 'down': down, 'frames': across * down, **cells}
                 if linear:
                     e['picture']['linear'] = True
+                if under:            # a pushed part's map, its values as they are, and its mask (`bd_particles.pushed`)
+                    images[under[0]].save(os.path.join(out_dir, 'made/pictures/bd-%s.png' % under[0]))
+                    e['picture']['second'] = {'file': 'made/pictures/bd-%s.png' % under[0], 'across': 1, 'down': 1, 'frames': 1, 'linear': True}
+                    if third:
+                        other, colour, alpha, linear_too = third
+                        images[other].save(os.path.join(out_dir, 'made/pictures/bd-%s.png' % other))
+                        e['picture']['third'] = bd_second('made/pictures/bd-%s.png' % other, colour, alpha)
+                        if linear_too:
+                            e['picture']['third']['linear'] = True
+                    e['picture']['wrap'] = wraps
                 if apart:
                     other, colour, alpha, linear_too = apart
                     images[other].save(os.path.join(out_dir, 'made/pictures/bd-%s.png' % other))
