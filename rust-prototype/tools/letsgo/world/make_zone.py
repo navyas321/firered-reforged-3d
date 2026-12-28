@@ -6011,9 +6011,19 @@ def forget_kept(world, name):
 
 def by_area(sources, zones):
     """The sources in units that share no place: an area's zones read one another's cells (walk_of, owners_ground) and its water packs, so one
-    worker makes them, in their order."""
-    units = []      # [(areas, [(key, boxes)])]
+    worker makes them, in their order. The places Let's Go lacks come under one key (None) and share no source: each area's (a place with none is
+    its own) is a part of its own, or one process made every one of them, one after another."""
+    parts = []
     for key, boxes in sources.items():
+        if key is None:
+            alone = {}
+            for name, box in boxes.items():
+                alone.setdefault(zones[name].get('area') or name, {})[name] = box
+            parts += [(None, held) for held in alone.values()]
+        else:
+            parts.append((key, boxes))
+    units = []      # [(areas, [(key, boxes)])]
+    for key, boxes in parts:
         areas = {zones[name].get('area') or name for name in boxes}
         joined = [u for u in units if u[0] & areas]
         for u in joined:

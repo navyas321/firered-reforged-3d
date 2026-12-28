@@ -78,3 +78,30 @@ def test_the_dress_of_one_place_is_the_step_s_own(tmp_path):
     said = []
     one = import_letsgo_world.dresser(lambda bundle: 1 / 0, str(tmp_path), said.append)
     assert one('a') and not one('b') and said[0].startswith('STOPPED MAP b: step world dress')
+
+
+def test_the_places_let_s_go_lacks_are_no_one_process_s_work():
+    zones = dict(a=dict(area='x'), b={}, c={}, d=dict(area='x'), e=dict(area='y'), f=dict(area='y'))
+    sources = {'{"pack": "x/x"}': {'a': 1}, None: {'b': 2, 'c': 3, 'd': 4, 'e': 5, 'f': 6}}
+    units = sorted(sorted((str(key), sorted(boxes)) for key, boxes in unit) for unit in make_zone.by_area(sources, zones))
+    assert units == sorted([[('None', ['d']), ('{"pack": "x/x"}', ['a'])], [('None', ['b'])], [('None', ['c'])], [('None', ['e', 'f'])]])
+
+
+def test_added_places_made_apart_are_the_files_of_added_places_made_by_one(tmp_path, monkeypatch):
+    model, settings, _ = made_up()
+    tex = folder(tmp_path / 'tex', brick=(90, 60, 30, 255))
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings) if name == 'sign' else None, tex))
+    spot = lambda name, n: dict(id='%s:object:%d' % (name, n), kind='object', cell=[1, 1], at=[n, 0, 1], model='sign', turn=90 * n, scale=[2, 2, 2])
+    for top in ('one', 'apart'):
+        (tmp_path / top / 'zones').mkdir(parents=True)
+        for name in ('A', 'B'):
+            (tmp_path / top / 'zones' / (name + '.json')).write_text(json.dumps(dict(origin=[0, 0], width=4, height=4, spots=[spot(name, 0), spot(name, 1)])))
+    zones = make_zone.zones_of(str(tmp_path / 'one'))
+    for top, shared in (('one', True), ('apart', False)):
+        world = str(tmp_path / top)
+        held = {name: make_zone.record_of(zone, make_zone.asked_of(world, name)) for name, zone in zones.items()}
+        asked = {name: make_zone.asked_of(world, name) for name in zones}
+        makers = [make_zone.Maker('no romfs', world, str(tmp_path / (top + '-work')), asked, held, None, make_zone.zones_of(world)) for _ in range(1 if shared else 2)]
+        for i, name in enumerate(('A', 'B') if shared else ('B', 'A')):      # apart: in the other order too
+            assert makers[0 if shared else i].source(None, {name: (0, 0, 4, 4)}, lambda line: None, lambda: None) == [name]
+    assert files(tmp_path / 'one') == files(tmp_path / 'apart') and os.listdir(tmp_path / 'one' / 'pieces')
