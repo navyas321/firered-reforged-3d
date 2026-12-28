@@ -4393,13 +4393,17 @@ mod tests {
         let dir = crate::testdir::TestDir::new("beside-main-fails");
         let d = here(&dir);
         let main = format!("[Console]::Out.WriteLine('== import_letsgo_field.py'); {}; [Console]::Out.WriteLine('the field importer broke'); exit 3", awaits(&format!("{d}\\build-started")));
-        let build = format!("Set-Content '{d}\\build-started' x; Start-Sleep -Seconds 2; Set-Content '{d}\\build-ended' x");
+        // (the helper says each step it reached and its last write's error: a red of this test then names its own cause; a log that stops short of
+        // "side: ended" is a helper that was ended from outside, or whose PowerShell died)
+        let build = format!("[Console]::Out.WriteLine('side: begun'); Set-Content '{d}\\build-started' x; [Console]::Out.WriteLine(\"side: first write ok=$?\"); Start-Sleep -Seconds 2; Set-Content '{d}\\build-ended' x; $ok = $?; [Console]::Out.WriteLine(\"side: ended ok=$ok errors: $Error\"); if (-not $ok) {{ exit 1 }}");
         let cancel = AtomicBool::new(false);
+        let log = dir.path().join("setup-log.txt");
         with_cx(&cancel, |cx| {
+            cx.log = Some(File::create(&log).unwrap());
             let mut beside = waiting(&dir, "exit 0", &build, 0);
             assert!(run_tool_beside(&mut ps(&main), cx, false, |_, _| {}, &mut beside).is_err());
             assert_eq!(cx.stop.as_ref().and_then(|s| s.cause.clone()).as_deref(), Some("the field importer broke"));
-            assert_eq!(beside.finish(cx), Some((true, Ok(()))));
+            assert_eq!(beside.finish(cx), Some((true, Ok(()))), "the helpers' own lines:\n{}", std::fs::read_to_string(&log).unwrap_or_default());
             assert!(dir.path().join("build-ended").exists());
         });
     }
