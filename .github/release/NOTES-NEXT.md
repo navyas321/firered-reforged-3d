@@ -42,3 +42,4 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - PAY DAY's coins are gold again, and the rocks and spikes of nine other moves are no longer washed white.
 - The gate on the S.S. ANNE's empty dock now closes the whole gangway.
 - In Vermilion City the person in the house who could not be reached can be walked up to, and the TV in the Cerulean City house answers again.
+- On Six Island no tree of a wood stands half sunk at a step.
