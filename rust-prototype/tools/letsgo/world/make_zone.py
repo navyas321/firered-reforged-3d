@@ -3601,6 +3601,10 @@ def boulder_blocks(zone):
     two, floor or water on every side and floor on one. A cell of the sea's rock ('w') on land (floor beside it, no water round it) is one too,
     whatever it touches."""
     cells, walls = zone.get('cells', []), zone.get('walls')
+    if zone.get('kind') == 'cave':      # a cave: FireRed's drawn boulders alone, one beside the wall too (BUG-5e1a7c05)
+        walked = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '# ~'
+        return [({(x, z)}, x, z, 1) for x, z, _, _ in zone.get('boulders', ())
+                if cells[z][x] == '#' and any(walked(x + a, z + b) for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)))]
     if not walls or zone.get('kind') not in ('town', 'route'):
         return []
     shut = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#'}
@@ -3669,7 +3673,7 @@ def mounds(zone, kind, pieces, log):
     blocks = boulder_blocks(zone)      # outdoors: FireRed's lone boulder is one rock, no mass with a lawn on it
     if lone:      # the place's own rocks stand in its mounds; what FireRed draws as a boulder is one all the same, against a wall too
         drawn = {(x, z) for x, z, _, _ in zone.get('boulders', ())}
-        blocks = [b for b in blocks if (b[1], b[2]) in drawn]
+        blocks = [] if zone.get('kind') == 'cave' else [b for b in blocks if (b[1], b[2]) in drawn]      # a cave's: below
     for group, x0, z0, side in blocks:
         deep = max(z for _, z in group) - z0 + 1      # a tall boulder is one rock drawn out
         made = pieces.boulder(land_boulder(zone), x0 + z0, small=side == 1 and deep == 1)
@@ -3684,9 +3688,10 @@ def mounds(zone, kind, pieces, log):
         taken |= group
     cells = zone.get('cells', []) if lone else []
     open_at = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '# ~'
+    stones = {(b[1], b[2]) for b in boulder_blocks(zone)} if lone and zone.get('kind') == 'cave' else set()
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
-            if (x, z) in taken or c != '#' or not all(open_at(x + dx, z + dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+            if (x, z) in taken or c != '#' or (x, z) not in stones and not all(open_at(x + dx, z + dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
                 continue
             word = 'boulder' if lone.get('boulder') else lone['parts'][(x + z) % len(lone['parts'])]
             made = pieces.boulder(lone['from'], x + z, *([lone['skin']] if 'skin' in lone else [])) if lone.get('boulder') else pieces.part(lone['from'], word)
@@ -3695,7 +3700,7 @@ def mounds(zone, kind, pieces, log):
                 continue
             uri, used, wide, _ = made
             scale = min(1, round(1 / wide, 4)) if wide else 1
-            floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
+            floor = boulder_heights(zone)[z][x] / 100 if 'heights' in zone else 0.0
             out.append(dict(model=uri, at=[x + 0.5, round(floor - pieces.low.get(uri, 0) * scale, 4), z + 0.5], turn=0, scale=[scale, scale, scale]))
             files |= {uri, *used}
             taken.add((x, z))

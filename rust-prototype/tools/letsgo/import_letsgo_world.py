@@ -171,6 +171,8 @@ def added(world, data, say):
         with open(path, encoding='utf-8') as f:
             zone = json.load(f)
         zone = under(maps[name], zone, sets)
+        if zone['kind'] == 'cave':      # FireRed's boulders stand as rocks beside a cave's wall too (BUG-5e1a7c05)
+            zone['boulders'] = wall_kinds.bouldered(maps[name], zone['cells'], zone.get('walls') or zone['cells'])[1]
         if name not in rooms and zone['kind'] in ('town', 'route'):
             zone['walls'] = wall_kinds.of(maps[name], zone['cells'])
             zone['walls'], zone['boulders'] = wall_kinds.bouldered(maps[name], zone['cells'], zone['walls'])
