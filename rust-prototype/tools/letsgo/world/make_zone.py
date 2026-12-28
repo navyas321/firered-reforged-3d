@@ -2580,6 +2580,27 @@ def busy_of(world, zone):
     return {tuple(c) for c in cells.values()} | {tuple(c) for what, c in asked_of(world, zone) if what.split(':')[0] == 'stand'}
 
 
+def scripted_of(world, zone):
+    """The cells FireRed's scripts of an added place use: every cell of a trigger line, the cells the player is walked over from one, and
+    the cells each walk of a scene ends on. busy_of() holds only the one cell an event is laid on."""
+    path = os.path.join(world, 'layers', zone + '.json')
+    if not os.path.isfile(path):
+        return set()
+    with open(path, encoding='utf-8') as f:
+        data = json.load(f)
+    lines = {tuple(c) for t in data.get('triggers', []) for c in t.get('cells', [])}
+    cells = set(lines)
+    for walk in data.get('walks', []):
+        cells |= {tuple(end[key]) for end in walk.get('ends', []) for key in ('from', 'to') if key in end}
+        if walk.get('actor') == 255:
+            for x, z in lines:
+                for step in walk.get('steps', []):
+                    dx, dz = {'up': (0, -1), 'down': (0, 1), 'left': (-1, 0), 'right': (1, 0)}.get(step, (0, 0))
+                    x, z = x + dx, z + dz
+                    cells.add((x, z))
+    return cells
+
+
 QUAY = 1.22      # a wall block (1.2 high) sunk this far stands under the floor tile's underside
 
 PROUD, PROUD_CORNER = 0.15, 0.1      # cells a cave's cut (straight, corner) stands in front of the made slope behind it
@@ -6349,7 +6370,7 @@ class Maker:
                     log("world: %s: %d of %d rock tops stand higher in FireRed's drawn order" % ((zone.get('zone'),) + made_ground.risen(made_ground.laid(zone, housed))))
                 outdoor = (zone.get('kind') in skirt.OUTDOOR or 'border' in zone) and zone.get('cells')
                 faces = list(triangles(own, zone['origin'])) if key and zone.get('cells') else []      # read once: the tops and the skirt
-                if faces and (terrace := under_terrace(own, faces, zone, busy_of(world, name) | {tuple(s['cell']) for s in zone.get('spots', [])})):
+                if faces and (terrace := under_terrace(own, faces, zone, busy_of(world, name) | scripted_of(world, name) | {tuple(s['cell']) for s in zone.get('spots', [])})):
                     rows = [''.join('#' if (x, z) in terrace else c for x, c in enumerate(row)) for z, row in enumerate(zone['cells'])]
                     zones[name] = zone = dict(zone, cells=rows)
                     write(os.path.join(world, 'zones', name + '.json'), json.dumps(zone).encode())
