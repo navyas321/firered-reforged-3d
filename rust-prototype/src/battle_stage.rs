@@ -4481,6 +4481,33 @@ mod tests {
         assert!(super::fits(turned, at, &keep, None), "all whole");
     }
 
+    /// BUG-5e1a7b7e (reports/moves-as-files-design-1228.md, T5): a soft part thins by the scene behind it. VINE WHIP's star hangs on the
+    /// foe's point 5, drawn 30 cm toward the eye; from behind the user the struck body lies just behind it. Let's Go shows a move with no
+    /// camera of its own from beside the row, where air is behind the mark: from the eye such a move gets, nothing of the foe stands
+    /// within 1 m behind it.
+    #[test]
+    fn a_soft_mark_on_the_foes_front_has_air_behind_it() {
+        let layout = super::Layout::SINGLE;
+        for (user_height, foe_height) in [(2.1, 2.1), (2.0, 0.3), (0.7, 0.7)] {
+            let user = super::Body::new(layout.battler(0), user_height, None);
+            let target = super::Body::new(layout.battler(1), foe_height, None);
+            let red = super::Body::new(layout.person(0), super::red_height(), Some(super::PERSON_RADIUS));
+            let keep = [(user.feet, user.height), (target.feet, target.height), (red.feet, red.height)];
+            // The eye a made move with only `camera_reset` gets.
+            let (eye, look) = super::main_view(layout.eye(), layout.aim(), &keep, None);
+            let (eye, _) = super::held_view(eye, look, user, target, red, Vec::new(), false, None);
+            let height = super::super::made_play::anchor_at(target.feet, 1, target.height, 5, None).pos[1] - target.feet.y;
+            let point = target.feet + super::facing(1) * bevy::math::Vec3::Z * target.radius + bevy::math::Vec3::Y * height;
+            let mark = point + (eye - point).normalize() * 0.3;
+            let away = (mark - eye).normalize();
+            let body = (0..=50).map(|i| (i as f32 * 0.02, mark + away * (i as f32 * 0.02))).find(|(_, p)| {
+                let d = bevy::math::Vec2::new(p.x - target.feet.x, p.z - target.feet.z).length();
+                d < target.radius * 0.9 && p.y > target.feet.y && p.y < target.feet.y + target.height
+            });
+            assert!(body.is_none(), "a foe of {foe_height} m stands {:?} m behind the mark seen from {eye:?}", body.map(|b| b.0));
+        }
+    }
+
     /// WOOD HAMMER by a VENUSAUR at a MANKEY: the user's body stood between the main view and the target for the whole move.
     #[test]
     fn a_move_s_view_shows_the_target_past_a_big_user() {
