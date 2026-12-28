@@ -1482,6 +1482,29 @@ STAND_INS = {86: ('0x1b',),             # THUNDER WAVE
              **{n: ('open',) for n in (16, 18, 59, 97, 104, 114, 137, 142, 151, 227, 247, 257, 483)}}
 
 
+# A command nothing names that a frame of the real game shows the sense of (a reading): number -> (command, times, frames a hop,
+# height in game units). SPLASH's 0x0b (0, 3, 0): its user flops up off the dry floor three times.
+HOPS = {150: ('0x0b', 3, 32, 80)}
+
+
+def hops(move, number):
+    """Writes a move's HOPS as steps of its user, from the frame its command stands on; the command is then read."""
+    code, times, each, height = HOPS.get(number, (None, 0, 0, 0))
+    held = [u for u in move['unread'] if u['code'] == code]
+    if not held:
+        return
+    move['unread'] = [u for u in move['unread'] if u['code'] != code]
+    at = held[0]['frames'][0]
+    step = lambda do, start, end, **more: dict({'at': start, 'to': end, 'do': do, 'who': 0}, **more)
+    move['steps'].append(step('float', at, at, on=1))
+    for n in range(times):
+        start = at + n * each
+        move['steps'].append(step('move_pos', start, start + each // 2, pos=[0.0, float(height), 0.0], ease=0))
+        move['steps'].append(step('move_back', start + each // 2, start + each, ease=0))
+    move['steps'].append(step('float', at + times * each, at + times * each, on=0))
+    move['steps'].sort(key=lambda s: s['at'])
+
+
 # Held whatever the gate says, until what they lack is drawn. None now: SKY ATTACK's tail card wears its mask.
 HELD = ()
 
@@ -1975,6 +1998,8 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             with open(os.path.join(waza, 'sequence', sequence + '.bseq'), 'rb') as f:
                 script = f.read()
             move = lg.read(script, int(stem[2:]) if stem else number)
+            if not stem:
+                hops(move, number)
             event = stem if stem in events.EVENTS else None
             if event:
                 move, marks = events.shape(event, move, script)

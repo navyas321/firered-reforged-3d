@@ -2065,4 +2065,17 @@ def test_a_move_held_by_one_unnamed_command_is_made_without_it(number, code):
     assert made.lacks(move, {}, {}) == ['unread ' + code]
     stood = made.STAND_INS.get(number, ())
     assert stood == (code,) and not made.lacks({**move, 'unread': [u for u in move['unread'] if u['code'] not in stood]}, {}, {})
-    assert 150 not in made.STAND_INS, "SPLASH waits for a frame of the real one: its command may be the hop"
+    assert 150 not in made.STAND_INS, "SPLASH's command is the hop, not left out"
+
+
+def test_splash_hops_three_times_where_its_one_unnamed_command_stands():
+    move = {'unread': [{'code': '0x0b', 'count': 1, 'frames': [16]}], 'steps': []}
+    made.hops(move, 150)
+    assert not move['unread'] and not made.lacks(move, {}, {})
+    ups = [(s['at'], s['to'], s['pos'][1]) for s in move['steps'] if s['do'] == 'move_pos']
+    assert ups == [(16, 32, 80.0), (48, 64, 80.0), (80, 96, 80.0)]
+    assert [s['to'] for s in move['steps'] if s['do'] == 'move_back'] == [48, 80, 112]
+    assert [(s['at'], s['on']) for s in move['steps'] if s['do'] == 'float'] == [(16, 1), (112, 0)]
+    other = {'unread': [{'code': '0x0b', 'count': 1, 'frames': [122]}], 'steps': []}
+    made.hops(other, 417)
+    assert other['unread'] and not other['steps'], "NASTY PLOT's frames show nothing done three times"
