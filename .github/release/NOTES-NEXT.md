@@ -98,3 +98,4 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - Move rings and bowls read their signed point colours.
 - A move effect's later size steps are taken times the size that stands.
 - Flames and glows of move effects square their pictures and add their colours as the game's program does.
+- People who sat on chairs in FireRed stand beside them, no longer through the seat.

@@ -10,7 +10,7 @@ import acts
 import anchors
 import boulders
 import centre
-from added import copy
+from added import copy, seats
 import checks
 import dress2
 import gates
@@ -352,6 +352,7 @@ def layer(place, made, field=None):
     rocks = shut_rows(place, made["cells"])
     second = dress2.of(place)
     tiles, forms = tiles_of(place)
+    seats.clear(place.get("npcs", []), seats.rows_of(made["zone"]), made["cells"], plan.cells)
     healer = healer_cell(tiles, place, seen["spots"], plan.cells, seen["walked"])
     return {**({"tiles": tiles} if tiles else {}), **({"tiles_forms": forms} if forms else {}), **({"dress2": second} if second else {}), **({"acts": answers} if answers else {}), **({"currents": flows} if flows else {}), **({"gates": shut} if shut else {}), **({"blocked": rocks} if rocks else {}), "format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,
             "unplaced": [], "triggers": [], "walks": laid.walks, "named": laid.named, "stands": [], "trees": [], "faces": checks.faces(place, zone_form.zone(made), plan, zone_form.fr_grid(place)[0]), "doors_made": [], "pc": None, **({"healer": healer} if healer else {})}
