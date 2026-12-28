@@ -359,6 +359,8 @@ pub struct Emitter {
     pub arc_from: f32,
     /// Let's Go: a circle in this many equal parts, one particle to each in turn (0: each by chance).
     pub parts: u32,
+    /// Let's Go: a ball in this many equal parts, one particle to each (0: each by chance).
+    pub sphere_parts: u32,
     /// The `points` shape: where particles are born and the way they fly, [x, y, z, nx, ny, nz] each.
     pub points: Vec<[f32; 6]>,
     /// A donut: units from its ring to the skin of its tube.
@@ -2432,7 +2434,15 @@ impl Made {
             // (the second chance is the turn about the shape: in equal parts, each particle takes the next)
             // (9, 11, 12, 16 to 18 and 20 are the turns: a part born with another takes that one's)
             let turner = |d: u32| e.turns_with.filter(|_| matches!(d, 9 | 11 | 12 | 16..=18 | 20)).unwrap_or(n as u32);
-            let r = |d: u32| if d == 2 && e.parts > 0 { (index % e.parts) as f32 / e.parts as f32 } else { roll(s.handle, turner(d), index, d) };
+            // (a ball's parts stand on an even spiral: the height by the part's number, the turn by the golden share; the engine's own
+            // table of points is not in the files, a reading)
+            let ball = (e.sphere_parts > 0 && e.shape == "sphere").then(|| index % e.sphere_parts);
+            let r = |d: u32| match ball {
+                Some(k) if d == 1 => (k as f32 + 0.5) / e.sphere_parts as f32,
+                Some(k) if d == 2 => (k as f32 * 0.618_034).fract(),
+                _ if d == 2 && e.parts > 0 => (index % e.parts) as f32 / e.parts as f32,
+                _ => roll(s.handle, turner(d), index, d),
+            };
             let life = e.life * (1. - e.life_random * r(0));
             let age = frame - born;
             // A trail that does not go with its particle is seen until its tail reaches the particle's end.
