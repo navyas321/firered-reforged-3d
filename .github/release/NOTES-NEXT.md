@@ -28,13 +28,16 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: paths, bookcases, boulders and a pond
+### What's new in <version>: a steadier camera, and PAY DAY's coins in gold
 
-Paths meet the grass softly, bookcases are full of books again, and loose boulders look like rocks.
+The camera stays level after a talk and over ledges of rock, and PAY DAY's coins are gold again. The list below is everything that changed since 2.2.7.
 
-- Earth paths meet the grass with a ragged rim of leaves and round corners, not as flat brown rectangles.
-- With Brilliant Diamond's files, the foam at a waterfall is the size of the fall and no longer lies over you.
-- A wild Pokémon that faints stays down.
-- Bookcases on the islands, in the Safari rest houses and in LORELEI's house are wooden and full of books.
-- Boulders on Mt. Ember, in the Dotted Hole, the Lost Cave and the Altering Cave are loose rocks, not pieces of wall.
-- RED's legs are seen in Four Island's pond.
+- The camera stays level when the person you were talking to walks off.
+- The view no longer jumps when the camera crosses a ledge of rock.
+- After a lost battle the line that takes you home is seen again, and the room fades in whole.
+- The first turn of DIG, FLY and their like no longer plays under the line before it.
+- The camera that waits for your move always has a Pokémon in the picture.
+- A game's start no longer shows the sea's foam rings before their rocks.
+- A move's lights, stars and pools are no longer blown up on a large Pokémon.
+- PAY DAY's coins are gold again, and the rocks and spikes of nine other moves are no longer washed white.
+- The gate on the S.S. ANNE's empty dock now closes the whole gangway.
