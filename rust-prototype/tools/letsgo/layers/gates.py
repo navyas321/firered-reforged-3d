@@ -459,7 +459,7 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watch
     """`tiles`: {FireRed cell: the shut bits scripts set there}; `named`: [[FireRed x, y, zone x, z]]; `walked`: FireRed's walked cells.
     `kept`: [(FireRed cell, zone cell)] of doors and stairs: a gate lies over one only if the cell is its own in FireRed.
     A gate of more than one cell is laid as one, and `named` follows it: the script sets the cells the gate stands on.
-    `said`: {a FireRed cell of a door: its row {"cells": the zone cells it stands on, "drawn": false where Let's Go's own piece is it}}."""
+    `said`: {a FireRed cell of a door: its row {"cells": the zone cells it stands on}}; a piece of the zone's on them is the gate's."""
     to = {(n[0], n[1]): (n[2], n[3]) for n in named}
     changed = {c for c, bits in tiles.items() if c in to and any(bit in (0, 1) and bool(bit) != (c not in walked) for bit in bits)}
     ground = {(x, z) for z, row in enumerate(zone.get("cells", ())) for x, c in enumerate(row) if c in ".~"}
@@ -490,9 +490,7 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watch
         near = [(min(abs(s["cell"][0] - x) + abs(s["cell"][1] - z) for x, z in cells), s["id"], s) for s in zone["spots"]
                 if s["kind"] == "object" and any(word in str(s.get("model")) for word in PIECES) and s["id"] not in worn]
         gate = {"cells": [list(c) for c in cells], "model": None}
-        if row and row.get("drawn") is False:
-            pass
-        elif near and min(near)[0] <= (0 if row else NEAR):
+        if near and min(near)[0] <= (0 if row else NEAR):
             s = min(near)[2]
             gate.update(model=s["model"], spot=s["id"], at=s.get("at"), turn=s.get("turn", 0))
             door = [c for way in doorways([s], ground) for c in way]
