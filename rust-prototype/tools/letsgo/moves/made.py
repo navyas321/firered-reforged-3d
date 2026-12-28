@@ -1449,10 +1449,10 @@ STOOD_IN = frozenset(('damage',))
 DRAWN = frozenset(('slide', 'slide_chance', 'erode_points', 'points_added', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
                    'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'through',
                    'stretched', 'flat', 'upright', 'own', 'heading', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'places', 'light', 'shine', 'points', 'bend', 'bend_over', 'bend_reach', 'bend_masked', 'shift', 'sphere', 'ice', 'order', 'picture_power', 'alpha_ref', 'cover', 'tone', 'normal', 'rim', 'fade_out',
-                   'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge'))
+                   'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge', 'dissolve'))
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
         'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'cover', 'tone', 'premultiplied', 'alpha_gain', 'alpha_cut', 'alpha_erode',
-        'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge')
+        'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge', 'dissolve')
 # Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).
 PLAYS_CHILDREN = True
 # Whether Let's Go's trail parts (`trail_part`, moves/lg_particles.py TRAILS) are read for certain. Their emitters' own names say
@@ -1874,6 +1874,8 @@ def bd_pictures(files, images, out_dir):
                         e['picture']['third'] = bd_second('made/pictures/bd-%s.png' % other, colour, alpha)
                         if linear_too:
                             e['picture']['third']['linear'] = True
+                    e['picture']['wrap'] = wraps
+                elif wraps:          # a dissolving part's three (`bd_particles.dissolve_pictures`)
                     e['picture']['wrap'] = wraps
                 if apart:
                     other, colour, alpha, linear_too = apart

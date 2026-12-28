@@ -782,6 +782,45 @@ def worn(e, keys):
     return True
 
 
+def dissolved(e, combiner, keys, both):
+    """`dissolve_tex01_col_multi` drawn by the game's own sum (`dissolve`; read from the shader's compiled variants): the two colours
+    and both their alphas as the file holds them (the second's alpha of 10 stays 10) and the keys (j, k, m) by the share of the life.
+    The particle's own colour is no part of the sum, only its alpha. False, and `e` as it was, where it does not say all that."""
+    from . import lg_particles
+    if combiner != 'dissolve_tex01_col_multi' or 'dissolve' not in lg_particles.ON or not keys or 'colour_2' not in both or 'alpha_2' not in both:
+        return False
+    for k in ('mix', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'tint', 'tint_low'):
+        e.pop(k, None)
+    e.update(both)
+    e['combine'] = 'dissolve'
+    e['dissolve'] = [[_n(t), _n(j), _n(k), _n(m)] for t, (j, k, m) in sorted({key[3]: key[:3] for key in keys}.items())]
+    return True
+
+
+def dissolve_pictures(bundles, material, tree, controller, images):
+    """(the second picture, the third, each picture's place, each one's wraps) of a dissolving part: `_Texture1` and `_Texture2` as
+    they are stored (the program reads the second's three colours and the third's red), each laid as its own words say, with the
+    place its controller's slot gives it. All three are read at the sheet's places (a reading). None where one is not bound."""
+    envs = dict(tree['m_SavedProperties']['m_TexEnvs'])
+    bound = lambda k: (envs.get('_Texture%d' % k) or {}).get('m_Texture', {}).get('m_PathID')
+    if controller is None or not (bound(0) and bound(1) and bound(2)):
+        return None
+    names, wraps = [], []
+    for k in (0, 1, 2):
+        env = envs['_Texture%d' % k]
+        held = bundles.ref(material, env['m_Texture']).read()
+        scale, offset, wrap = placing(env, held)
+        wraps.append([WRAP_WORDS[w] for w in wrap])
+        if k:
+            name, image = held.m_Name + '-read', picture_held(held)
+            if scale != (1, 1) or offset != (0, 0):
+                image = placed(image, scale, offset, wrap)
+                name += '-st%g,%g,%g,%g,%d%d' % (*scale, *offset, *wrap)
+            images.setdefault(name, image)
+            names.append([name, 0, 0, getattr(held, 'm_ColorSpace', 1) == 0])
+    return names[0], names[1], places_of(controller), wraps
+
+
 def damps(module):
     """The share of its speed a particle keeps each frame under a limit of nothing (Unity's limit velocity over lifetime: the file's
     `dampen` of the speed over the limit is taken off a step, the whole speed here, what is laid on over its life with it); None
@@ -931,7 +970,9 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     combiner = combiner_of(material or {})
     if combiner:
         e['combiner'] = combiner
-        if combiner.startswith('dissolve'):
+        if dissolved(e, combiner, (material or {}).get('_dissolve_keys') or (), both):
+            unread.discard('combiner ' + combiner)
+        elif combiner.startswith('dissolve'):
             e['combine'] = 'picture'
             e.pop('mix', None)
             for k in ('colour_2', 'colour_2_low', 'alpha_2', 'alpha_2_low', 'alpha_gain', 'alpha_cut', 'alpha_erode'):    # the first alpha alone
@@ -1516,6 +1557,7 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
     aparts = {}      # a picture held apart from the first (the sphere map's), by its game object
     furthers = {}    # and a second one so held
     worn = {}                                           # a game object's first material: its numbers and its picture's name
+    dissolves = {}                                      # a dissolving part's further pictures (`dissolve_pictures`)
     flow_only = set()                                   # game objects left out: nothing of ours can colour them
     from . import lg_particles                          # (it imports this module)
     controllers, pushes = {}, {}                        # a game object's `MaterialController`; what a pushed part wears
@@ -1596,6 +1638,10 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             linear = getattr(held, 'm_ColorSpace', 1) == 0      # Unity: 0 its values are linear ones
             images.setdefault(picture, image)
         worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t), t, picture and images[picture].size, raw
+        if picture and images is not None and 'dissolve' in lg_particles.ON and combiner_of(floats) == 'dissolve_tex01_col_multi':
+            held_three = dissolve_pictures(bundles, material, tree, controllers.get(t['m_GameObject']['m_PathID']), images)
+            if held_three:
+                dissolves[t['m_GameObject']['m_PathID']] = held_three
         if images is not None and combiner_of(floats) == 'lightparam01':
             tables[t['m_GameObject']['m_PathID']] = tables_of(bundles, material, tree)
     # (a game object's first picture's turn and scale; a pushed part's are its places')
@@ -1620,6 +1666,11 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             if raw and 'sheet grid' in made.get('unread', ()) and renderer.get('m_RenderMode') == 1:
                 made['grid_of'] = [raw, t['UVModule']['tilesX'], t['UVModule']['tilesY']]
         part = turns.get(t['m_GameObject']['m_PathID'])
+        three = dissolves.get(t['m_GameObject']['m_PathID']) if made.get('combine') == 'dissolve' else None
+        if three:                               # its picture's turn and scale are its place's (`places_of`)
+            part = None
+        elif made.get('combine') == 'dissolve':  # its pictures are not all there: the move is held
+            made['unread'] = sorted({*made.get('unread', ()), 'combiner dissolve_tex01_col_multi'})
         if part and picture and renderer and renderer.get('m_RenderMode') in (0, 1, 4) and (part[0] or (part[1], part[2]) != (1, 1)):
             turn, sx, sy = part
             sheet = t.get('UVModule') or {}
@@ -1649,6 +1700,9 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
                     made['further'] = furthers[t['m_GameObject']['m_PathID']]
                 if linear:
                     made['linear'] = True
+        if three and picture and fires(made):
+            made['apart'], made['further'], made['places'], made['wraps'] = three
+            made['places_by_life'] = True
         if picture and t['m_GameObject']['m_PathID'] in pushes:
             made.update(pushes[t['m_GameObject']['m_PathID']])
             made['unread'] = [u for u in made.get('unread', ()) if u != 'picture scroll']

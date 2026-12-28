@@ -782,11 +782,13 @@ def test_a_dissolve_keeps_its_first_picture_whole():
     assert e['combine'] == 'picture' and 'colour_2' not in e and 'mix' not in e
 
 
-def test_a_dissolve_with_keys_wears_its_picture_away_and_keeps_the_second_colour_its_material_uses():
+def test_a_dissolve_with_keys_wears_its_picture_away_and_keeps_the_second_colour_its_material_uses(monkeypatch):
     """The dissolve's stand-in once the material says its keys: the picture wears away (`alpha_erode`), more as the second key falls,
     the fade the first colour had multiplies what is left, a second colour the material uses (`_ColorTextureExpression` 2) draws the dark
     parts, and the move is no longer held. A material that says the first colour alone (1) keeps the first alone: mixing its unused
     second in turned a flame brown."""
+    from moves import lg_particles
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'dissolve'})     # the stand-in, where the sum is not drawn
     colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
     words = {'_ColorTextureExpression': 2.0, '_keywords': {'_COMBINER_DISSOLVE_TEX01_COL_MULTI', '_COMBINERANIM0'}}
     keys = [(0.9, 2.0, 1.0, 0.0), (0.88, 1.5, 1.0, 0.5), (0.85, 0.5, 1.0, 1.0), (0.85, 0.5, 1.0, 1.0)]
@@ -1854,3 +1856,22 @@ def test_a_program_that_adds_its_points_colour_says_so():
     assert not lg_program.adds_points(vertex, 'MUL.F32 result_color0.xyz, R1, fragment.attrib[4];')
     assert not lg_program.adds_points('MOV.F result.attrib[4], vertex.attrib[2];', fragment), 'another thing by point'
     assert not lg_program.adds_points(None, None)
+
+
+def test_a_dissolve_is_written_with_its_keys_both_colours_and_both_alphas(monkeypatch):
+    """`dissolve_tex01_col_multi` drawn by the game's own sum (FLAME WHEEL's wheel): both colours and both alphas as the file holds
+    them, the keys (j, k, m) by the life's share, no particle colour and no wearing stand-in."""
+    from moves import lg_particles, made
+    def ramp_a(a):
+        return {'maxColor': {'r': 0.29, 'g': 0.2, 'b': 0.14, 'a': a}, 'minMaxState': 0}
+    colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp_a(10.0)}
+    words = {'_ColorTextureExpression': 1.0, '_keywords': {'_COMBINER_DISSOLVE_TEX01_COL_MULTI', '_COMBINERANIM0'}}
+    keys = [(0.9, 1.84, 1.0, 0.0), (0.85, 0.42, 1.0, 1.0), (0.85, 0.42, 1.0, 1.0)]
+    e = bd_particles.emitter('made', system(CustomDataModule=colours), {**words, '_dissolve_keys': keys})
+    assert e['combine'] == 'dissolve' and e['dissolve'] == [[0.0, 0.9, 1.84, 1.0], [1.0, 0.85, 0.42, 1.0]]
+    assert e['colour_2'][0][1:] == [0.29, 0.2, 0.14] and e['alpha_2'][0][1] == 10.0
+    assert not {'alpha_erode', 'mix', 'tint'} & set(e) and 'combiner dissolve_tex01_col_multi' not in e.get('unread', ())
+    assert made.lacks({'unread': [], 'steps': []}, {'f': [e]}, {}) == []
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'dissolve'})
+    off = bd_particles.emitter('made', system(CustomDataModule=colours), {**words, '_dissolve_keys': keys})
+    assert off['combine'] == 'picture' and off['alpha_erode'] == 1 and 'dissolve' not in off and 'colour_2' not in off
