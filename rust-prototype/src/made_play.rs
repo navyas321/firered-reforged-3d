@@ -299,6 +299,32 @@ pub(super) fn glow(
     }
 }
 
+/// Whether the arena has gone for a move's own stage.
+fn arena_leaves(gone: bool, parts_in: bool, held: &mut Option<u32>, serial: u32) -> bool {
+    // (the file hides it in the frame it names its stage's models, which are read from disk after that: BUG-c6de142b)
+    let leaves = gone && (parts_in || *held == Some(serial));
+    *held = leaves.then_some(serial);
+    leaves
+}
+
+#[cfg(test)]
+mod moves_stage_tests {
+    use super::*;
+
+    /// BUG-c6de142b: the arena left as soon as the file hid it, some pictures ahead of the move's own floor, and the bare blue sky
+    /// showed with both Pokemon in it. It stays until the stage's models are in the world; once gone, a part that comes later does
+    /// not bring it back, and the next look begins again.
+    #[test]
+    fn the_arena_stays_until_the_moves_stage_can_stand() {
+        let mut held = None;
+        assert!(!arena_leaves(true, false, &mut held, 1), "the floor is not there yet");
+        assert!(arena_leaves(true, true, &mut held, 1), "it is");
+        assert!(arena_leaves(true, false, &mut held, 1), "a part that comes later");
+        assert!(!arena_leaves(false, true, &mut held, 1), "the file brings the arena back");
+        assert!(!arena_leaves(true, false, &mut held, 2), "the next look waits again");
+    }
+}
+
 /// A mesh particle's mesh for the renderer; it is lit by nothing, its normals serve the fade by the view angle.
 /// Every made part's mesh holds the same things by point (place, normal, picture point and colour), so all of them are drawn by
 /// the pipelines a move's first cards have built: Bevy draws nothing of a part until its pipeline stands.
@@ -583,7 +609,7 @@ pub(super) fn draw(
     mut models_up: Query<(Entity, &mut MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>)>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     // The Pokemon, and their models' own points by name.
-    (mut pokemon, parts, bones): (Query<(Entity, &mut models::Character)>, Query<&Children>, Query<(&Name, &GlobalTransform)>),
+    (mut pokemon, parts, bones, meshes_up, mut left): (Query<(Entity, &mut models::Character)>, Query<&Children>, Query<(&Name, &GlobalTransform)>, Query<(), With<Mesh3d>>, Local<Option<u32>>),
 ) {
     move_stage.0 = false;
     if !screen.active {
@@ -664,7 +690,6 @@ pub(super) fn draw(
     };
     // The pace and lean of the two Pokemon (the others keep their own), and the trainers out of sight.
     let stage = m.stage(frame, anchor);
-    move_stage.0 = stage.arena_gone;
     for (_, mut ch) in &mut pokemon {
         let who = ch.battle_side().and_then(|b| sides.iter().position(|&s| s == b));
         let wanted = (who.map_or(1., |w| stage.speed[w]), who.map_or(0., |w| stage.turn[w][0]), ch.trainer_side().is_some_and(|side| (!stage.trainers || !stage.trainer_seen[usize::from(side != sides[0] & 1)]) && !battle_stage::light_refused()));
@@ -764,6 +789,8 @@ pub(super) fn draw(
         let (graph, node) = AnimationGraph::from_clip(clip.clone());
         (graphs.add(graph), node, clip)
     };
+    let in_the_world = standing.iter().all(|s| models_up.iter().any(|(e, was, _)| was.handle == s.handle && was.file == s.file && parts.iter_descendants(e).any(|d| meshes_up.contains(d))));
+    move_stage.0 = arena_leaves(stage.arena_gone, in_the_world, &mut left, look.serial);
     for s in standing {
         let place = Transform { translation: Vec3::from(s.pos), rotation: Quat::from_euler(EulerRot::YXZ, s.rot[1], s.rot[0], s.rot[2]), scale: Vec3::from(s.scale) };
         match models_up.iter_mut().find(|(_, was, _)| was.handle == s.handle && was.file == s.file) {

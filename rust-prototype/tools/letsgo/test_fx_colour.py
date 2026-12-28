@@ -157,3 +157,12 @@ def test_a_streak_runs_between_two_constants_along_its_picture_where_the_file_sa
         assert [out.getpixel((x, 0)) for x in (0, 1)] == [(255, 0, 0, 0), (0, 0, 255, 255)]
     tail['values'] = dict(tail['values'], Alpha_Choice=0)
     assert char2glb.fx_streak(model_, tail, str(tmp_path)) is None
+
+
+def test_a_mesh_that_holds_its_colour_by_point_keeps_it():
+    """BUG-c6de142b: EARTHQUAKE's sky is a dome whose picture is olive and whose points are black; the points' colour was dropped and it stood olive."""
+    dome = {'shader': 'FxDefault02', 'switches': {'VertexColorEnable': True}}
+    assert char2glb.own_tint(dome, {7: [(0, 0, 0, 255), (18, 11, 0, 255)]}) == [(0.0, 0.0, 0.0, 1.0), (18 / 255, 11 / 255, 0.0, 1.0)]
+    for said in ({'shader': 'FxDefault02', 'switches': {}}, {'shader': 'PokeDefault', 'switches': {'VertexColorEnable': True}}):
+        assert char2glb.own_tint(said, {7: [(0, 0, 0, 255)]}) is None, said
+    assert char2glb.own_tint(dome, {}) is None, 'no colours by point'
