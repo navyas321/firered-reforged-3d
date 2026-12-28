@@ -180,3 +180,12 @@ def test_the_rock_round_a_gate_rises_round_it_and_no_further():
     tops, faces = {}, {(12, 3): (3.0, 'rock')}
     made_ground.stood_behind_mouths(beach(), {(12, 3)}, tops, faces)
     assert tops == {(12, 3): 3.0}, 'rock higher than the collar stays'
+
+
+def test_a_mound_s_post_is_white_stone_capped_as_firered_draws_it():
+    """FireRed's two posts (tiles 0x32e, 0x367): a pale blue-grey shaft, a dark band under a near-white round cap."""
+    parts = made_gates.parts('stone_post', 1)
+    top = {name: max(b[3] for n, b in parts if n == name) for name, _ in parts}
+    assert top['post_cap'] > top['post_band'] > top['post_stone'] > 1.0
+    light = lambda name: sum(made_gates.OWN[name][:3])
+    assert light('post_cap') > light('post_stone') > light('post_band') and light('post_cap') > 660
