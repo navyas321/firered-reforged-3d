@@ -865,6 +865,15 @@ pub(super) struct ZonesAhead {
     held: Vec<Handle<Scene>>,
     /// The next view's pieces that can be made before they are seen, nearest first.
     waiting: Vec<Waiting>,
+    /// The next view's files being read on a background task: what stands made ahead is left as it is until they are.
+    reading: Option<bevy::tasks::Task<NextView>>,
+}
+
+/// What the task has read of the next view: the model files of the zones new to it, and its pieces that can be made ahead as
+/// (`Stood` key, asset file, where, how far).
+struct NextView {
+    files: std::collections::BTreeSet<String>,
+    pieces: Vec<(String, String, Transform, f32)>,
 }
 
 /// A piece of the next view: its `Stood` key, its scene and where it would stand seen from the next place.
@@ -905,7 +914,7 @@ fn to_make(wanted: &[(&str, Option<usize>)], made: &std::collections::HashMap<&s
 
 /// Makes the next view's pieces, hidden, a node budget a frame, and takes away those of a view he has turned from.
 pub(super) fn make_zones_ahead(mut c: Commands, ahead: Res<ZonesAhead>, scenes: Res<Assets<Scene>>, made: Query<(Entity, &Stood), With<MadeAhead>>) {
-    if ahead.waiting.is_empty() && made.is_empty() {
+    if ahead.reading.is_some() || ahead.waiting.is_empty() && made.is_empty() {
         return;
     }
     let _slow = super::presentation::Slow::new("zones_ahead");
@@ -952,6 +961,16 @@ fn can_wait(folder: &std::path::Path, zone: &str, offset: Cell, gates: &[Vec3]) 
 pub(super) fn ask_zones_ahead(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, server: Res<AssetServer>, mut ahead: ResMut<ZonesAhead>,
     mut at: Local<Option<(String, i32, i32, u8)>>) {
     let Some((folder, name)) = zones.as_ref().and_then(|z| z.0.as_ref()) else { return };
+    // What the task has read is taken up first, also while he stands: only the asking of the files is left for the frame.
+    if let Some(read) = ahead.reading.as_mut().and_then(|task| bevy::tasks::block_on(bevy::tasks::futures_lite::future::poll_once(task))) {
+        ahead.reading = None;
+        // (the same paths `spawn` asks, so what has landed is what it draws)
+        ahead.held = read.files.into_iter().map(|file| server.load(GltfAssetLabel::Scene(0).from_asset(file))).collect();
+        let mut waiting: Vec<Waiting> = read.pieces.into_iter()
+            .map(|(key, file, at, far)| Waiting { key, scene: server.load(GltfAssetLabel::Scene(0).from_asset(file)), at, far }).collect();
+        waiting.sort_by(|a, b| a.far.total_cmp(&b.far));
+        ahead.waiting = waiting;
+    }
     let cell = s.game.position;
     let pace = super::presentation::ticks_a_tile(s.free_active.then_some(s.free.pace), s.game.motion.as_ref().map(|m| m.duration)).unwrap_or(16);
     let state = (s.game.map.clone(), cell.0, cell.1, pace);
@@ -966,45 +985,48 @@ pub(super) fn ask_zones_ahead(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>
     if of == ahead.of {
         return;
     }
+    ahead.of = of;
+    let Some((here, via)) = ahead.of.clone() else {
+        (ahead.reading, ahead.held, ahead.waiting) = Default::default();
+        return;
+    };
+    // Only what the game itself knows is gathered here; every file of the next view is read and parsed on the task.
     let laid = s.world.laid.as_deref();
     let drawn = |id: &str, from: Cell| shown(s.world.map(id), laid, from).into_iter().map(|(zone, _)| zone).collect::<std::collections::BTreeSet<_>>();
-    let files: std::collections::BTreeSet<String> = of.as_ref().map(|(here, via)| {
-        drawn(via, Cell::default()).difference(&drawn(here, cell))
-            .flat_map(|zone| drawing(folder, zone, Cell::default()).unwrap_or_default())
-            .map(|p| format!("{name}/{}", p.file)).collect()
-    }).unwrap_or_default();
-    // (the same paths `spawn` asks, so what has landed is what it draws)
-    ahead.held = files.into_iter().map(|file| server.load(GltfAssetLabel::Scene(0).from_asset(file))).collect();
-    let mut waiting = Vec::new();
-    if let Some((here, via)) = &of {
-        let next = s.world.map(via);
-        let off = map.joined.iter().find(|(id, _)| id == via).map_or(Vec3::ZERO, |(_, o)| Vec3::new(o.0 as f32, 0., o.1 as f32));
-        let player = Vec3::new(cell.0 as f32, 0., cell.1 as f32);
-        let gates: Vec<Vec3> = laid.into_iter().flat_map(|l| l.gates(via)).filter(|g| g.model.is_some())
-            .map(|g| Vec3::from(firered_native_prototype::world_zone::placed(g.at))).collect();
-        let stands = drawn(here, cell);
-        let mut seen = std::collections::HashSet::new();
-        for (zone, offset) in shown(next, laid, Cell::default()).into_iter().filter(|s| !stands.contains(&s.0) && seen.insert(s.clone())) {
+    let fresh: Vec<String> = drawn(&via, Cell::default()).difference(&drawn(&here, cell)).cloned().collect();
+    let next = s.world.map(&via);
+    let off = map.joined.iter().find(|(id, _)| *id == via).map_or(Vec3::ZERO, |(_, o)| Vec3::new(o.0 as f32, 0., o.1 as f32));
+    let player = Vec3::new(cell.0 as f32, 0., cell.1 as f32);
+    let gates: Vec<Vec3> = laid.into_iter().flat_map(|l| l.gates(&via)).filter(|g| g.model.is_some())
+        .map(|g| Vec3::from(firered_native_prototype::world_zone::placed(g.at))).collect();
+    let stands = drawn(&here, cell);
+    let mut seen = std::collections::HashSet::new();
+    let beyond: Vec<(String, Cell)> = shown(next, laid, Cell::default()).into_iter().filter(|s| !stands.contains(&s.0) && seen.insert(s.clone())).collect();
+    let form = next.layout_showing().map(str::to_owned);      // (the task outlives the borrow of the game)
+    let (folder, name) = (folder.clone(), name.clone());
+    ahead.reading = Some(bevy::tasks::AsyncComputeTaskPool::get().spawn(async move {
+        let files = fresh.iter().flat_map(|zone| drawing(&folder, zone, Cell::default()).unwrap_or_default()).map(|p| format!("{name}/{}", p.file)).collect();
+        let mut pieces = Vec::new();
+        for (zone, offset) in beyond {
             let model = format!("models/{zone}.glb");
-            let shaped = next.layout_showing().map(|form| format!("models/{zone}@{form}.glb")).filter(|f| folder.join(f).is_file());
-            for mut p in can_wait(folder, &zone, offset, &gates) {
+            let shaped = form.as_ref().map(|form| format!("models/{zone}@{form}.glb")).filter(|f| folder.join(f).is_file());
+            // (what else `spawn` reads of a zone, so that the crossing frame finds it parsed)
+            let _ = (removable(&folder, &zone, offset), appearing(&folder, &zone, offset), firered_native_prototype::world_zone::light(&folder, &zone));
+            for mut p in can_wait(&folder, &zone, offset, &gates) {
                 if let Some(shaped) = shaped.as_ref().filter(|_| p.file == model) {
                     p.file = shaped.clone();
                 }
                 let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
-                waiting.push(Waiting {
-                    key: stood_key(&zone, &p, offset),
-                    scene: server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file))),
-                    far: (at.translation + off).distance_squared(player),
-                    at,
-                });
+                pieces.push((stood_key(&zone, &p, offset), format!("{name}/{}", p.file), at, (at.translation + off).distance_squared(player)));
             }
         }
-    }
-    waiting.sort_by(|a, b| a.far.total_cmp(&b.far));
-    ahead.waiting = waiting;
-    ahead.of = of;
+        NextView { files, pieces }
+    }));
 }
+
+#[cfg(test)]
+#[path = "zones_ahead_test.rs"]
+mod zones_ahead_test;
 
 #[cfg(test)]
 mod tests {
@@ -1114,7 +1136,7 @@ mod tests {
     }
 
     /// The game's own drawing systems on `place` of `world`, its made world in `dir`'s "world".
-    fn five_frames_of(world: firered_native_prototype::World, place: &str, scenery: super::super::models::Scenery, dir: firered_native_prototype::TestPath) -> (App, firered_native_prototype::TestPath) {
+    pub(super) fn five_frames_of(world: firered_native_prototype::World, place: &str, scenery: super::super::models::Scenery, dir: firered_native_prototype::TestPath) -> (App, firered_native_prototype::TestPath) {
         use crate::{Preferences, Simulation, daynight_scene, fade, field_screen, models, persistence, presentation};
         use bevy::scene::ScenePlugin;
         let mut game = firered_native_prototype::Game::new(&world, place);
@@ -1189,6 +1211,11 @@ mod tests {
         let mut held_at = |x: i32, y: i32| {
             app.world_mut().resource_mut::<crate::Simulation>().game.position = firered_native_prototype::Cell(x, y);
             app.update();
+            // (the next view's files are read on a task)
+            while app.world().resource::<ZonesAhead>().reading.is_some() {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                app.update();
+            }
             let server = app.world().resource::<AssetServer>();
             app.world().resource::<ZonesAhead>().held.iter().filter_map(|h| server.get_path(h.id()).map(|p| p.path().to_string_lossy().replace('\\', "/"))).collect::<Vec<_>>()
         };

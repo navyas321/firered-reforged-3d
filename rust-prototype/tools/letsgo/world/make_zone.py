@@ -2317,30 +2317,8 @@ def stair_beyond(zone, x, z):
 def kept_open(zone, blind):
     """`blind` (the shut cells nobody sees, to be walled) without a way out between trees and without a stair lying past a way out: nothing
     stands there (BUG-5e1a7bc4, BUG-5e1a7bc7)."""
-    open_ = way_cleared(zone) | set(lying_stairs(zone))
+    open_ = way_cleared(zone) | made_ground.shut_flights(zone)
     return [c for c in blind if tuple(c) not in open_]
-
-
-def lying_stairs(zone):
-    """{(x, z): the turn} of the shut stair cells FireRed draws running on past a way out to the north or south: a stair that lies there."""
-    out, cells = {}, zone.get('cells', ())
-    under_sky = zone.get('kind') in OPEN or zone.get('sky')      # Mt. Ember's summit is a cave under it (BUG-5e1a7bdb)
-    for door in zone.get('doors', ()) if under_sky else ():
-        if door.get('dir') not in ('north', 'south'):
-            continue
-        dz = WAYS[door['dir']][1]
-        for x, z in door['cells']:
-            z += dz
-            shut = lambda u, v: stair_beyond(zone, u, v) and v < len(cells) and u < len(cells[v]) and cells[v][u] == '#'
-            while shut(x, z):
-                out[x, z] = 0 if dz < 0 else 180
-                for way in (-1, 1):      # as wide as the flight FireRed draws (the summit's is three)
-                    u = x + way
-                    while shut(u, z):
-                        out[u, z] = out[x, z]
-                        u += way
-                z += dz
-    return out
 
 
 def behind_houses(world, name, zone, rows):
@@ -2582,7 +2560,6 @@ STAIR_X = {'left': 0.5, 'middle': 0.5, 'right': 0.5, 'narrow_left': 0.25, 'narro
 # the donor's stair is 0.93 of a cell deep, and its treads' back corners lie up to 0.025 under a straight slope: filled to the cell, and proud
 # of the slope the made ground lays under it, whose lawn else showed through as green stripes
 STAIR_DEEP, STAIR_PROUD, STAIR_HIGH = 1.0753, 0.035, 0.5      # cells the donor's stair climbs
-STAIR_LAIN = 0.25      # of its height: a stair that lies past a way out keeps its treads' stripes and no climb
 
 
 def cliff_cuts(romfs, world, work, asked):
@@ -2663,21 +2640,15 @@ def cliff_row(role, zone, sets):
 
 def stair_pieces(zone, cuts):
     """Let's Go's stone stair (`cuts`: {'left' | 'middle' | 'right' | 'narrow_left' | 'narrow_right': (path, lift)}) on each cell of a flight,
-    on the slope the made ground lays there, its width cut to the flight's: never squeezed. Past a way out (lying_stairs) it lies nearly flat
-    on the ground: FireRed's striped flight seen from above, never a climb into the sky and never a wall's block (BUG-5e1a7bc7)."""
-    flights, lying = made_ground.flights(zone), lying_stairs(zone)
-    every = set(flights) | set(lying)
+    on the slope the made ground lays there, its width cut to the flight's: never squeezed. A shut flight past a way out is one of them."""
+    flights = made_ground.flights(zone)
+    every = set(flights)
     out = []
     for (x, z) in sorted(every, key=lambda f: (f[1], f[0])):
         west, east = (x - 1, z) in every, (x + 1, z) in every
         worn_ = ['middle'] if west and east else ['left'] if east else ['right'] if west else ['narrow_left', 'narrow_right']
         for part in worn_:
             uri, lift = cuts[part]
-            if (x, z) not in flights:
-                floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
-                out.append(dict(model=uri, at=[round(x + STAIR_X[part], 4), round(floor + STAIR_PROUD + lift * STAIR_LAIN, 4), z + 0.5],
-                                turn=lying[x, z], scale=[1, STAIR_LAIN, STAIR_DEEP], dress=True))
-                continue
             middle, rise = flights[x, z]
             high = max(abs(rise) / STAIR_HIGH, 1)      # a climb of a whole cell in one: the stair as high as it
             out.append(dict(model=uri, at=[round(x + STAIR_X[part], 4), round(middle - abs(rise) / 2 + STAIR_PROUD + lift * high, 4), z + 0.5],
@@ -2973,7 +2944,7 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     # a way out takes no plant, neither the kind's own length nor its block: its cell and the one past it stay open lawn or path
     open_ways = {(x, z) for x, z in way_cells(zone) if zone.get('walls') and 0 <= z < len(zone['walls']) and 0 <= x < len(zone['walls'][z]) and zone['walls'][z][x] in PLANTS}
     cleared = way_cleared(zone)
-    taken = set(taken) | open_ways | cleared | made_ground.pier_heads(zone) | {(x, z) for x, z, _ in zone.get('hall_deck', ())}      # (a harbour hall's deck is pier: no wall piece)
+    taken = set(taken) | open_ways | cleared | made_ground.pier_heads(zone) | made_ground.shut_flights(zone) | {(x, z) for x, z, _ in zone.get('hall_deck', ())}      # (a harbour hall's deck is pier: no wall piece)
     open_ = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '# ~'}
     wet = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~'}
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
@@ -3644,6 +3615,9 @@ def ring_rock(rises, beside):
         for n, left, right in (((x, z + 1), (x, z + 1), (x + 1, z + 1)), ((x, z - 1), (x + 1, z), (x, z)),
                                ((x + 1, z), (x + 1, z + 1), (x + 1, z)), ((x - 1, z), (x, z), (x, z + 1))):
             low = beside(*n)
+            if low is not None and n not in rises:      # toward the zone: past a top the lean of the side beside it leaves a notch
+                along = ((n[0] - 1, n[1]), (n[0] + 1, n[1])) if n[0] == x else ((n[0], n[1] - 1), (n[0], n[1] + 1))
+                low = min([low] + [v for c in along if c not in rises and (v := beside(*c)) is not None])
             if low is not None and low < high - made_ground.EDGE:
                 shapes['wall'].append(((left[0], low, left[1]), (right[0], low, right[1]), (right[0], high, right[1]), (left[0], high, left[1])))
     return {role: quads for role, quads in shapes.items() if quads}
@@ -5313,13 +5287,18 @@ def made_blocked(rows, zone, pieces, log, hops=None):
                 if masses is None:
                     tops_, faces_ = made_ground.rock_field(zone) if 'heights' in zone else ({}, {})
                     masses = {**{c: f[0] for c, f in faces_.items()}, **tops_}
-                beside = lambda near: [(a, b) for a, b in near if 0 <= b < len(cells) and 0 <= a < len(cells[b]) and cells[b][a] not in '#~ ']
+                # (a fall's cells show nothing of what lies beside them)
+                beside = lambda near: [(a, b) for a, b in near if 0 <= b < len(cells) and 0 <= a < len(cells[b]) and cells[b][a] not in '#~ '
+                                       and (a, b) not in falls]
+                falls = made_ground.flights(zone, 'waterfall') if 'floor' in zone else {}
                 # a mass the ground draws with a step to a walk beside it is seen; one level with all of them looks like floor
                 stepped = (x, z) in masses and any(abs(height(a, b) - masses[x, z]) > 0.05 for a, b in
                                                    beside((x + i, z + k) for i in (-1, 0, 1) for k in (-1, 0, 1)))
                 # and at the foot of a face, higher ground beside it walked or not, the face is what is seen (five_isle_meadow (17, 22))
-                foot = any(masses.get((a, b), height(a, b)) - masses.get((x, z), height(x, z)) > 0.05
-                           for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if 0 <= b < len(cells) and 0 <= a < len(cells[b]))
+                level = lambda a, b: abs(height(a, b) - masses.get((x, z), height(x, z))) <= 0.05
+                foot = any(masses.get((2 * x - a, 2 * z - b), height(2 * x - a, 2 * z - b)) - masses.get((x, z), height(x, z)) > 0.05
+                           for a, b in beside(((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))) if level(a, b)
+                           and 0 <= 2 * z - b < len(cells) and 0 <= 2 * x - a < len(cells[2 * z - b]))
                 if foot or stepped or any(abs(height(a, b) - height(x, z)) > 0.05 for a, b in beside(((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)))):
                     continue
             what = 'boulder'      # on land, beside water too
@@ -6048,9 +6027,19 @@ def forget_kept(world, name):
 
 def by_area(sources, zones):
     """The sources in units that share no place: an area's zones read one another's cells (walk_of, owners_ground) and its water packs, so one
-    worker makes them, in their order."""
-    units = []      # [(areas, [(key, boxes)])]
+    worker makes them, in their order. The places Let's Go lacks come under one key (None) and share no source: each area's (a place with none is
+    its own) is a part of its own, or one process made every one of them, one after another."""
+    parts = []
     for key, boxes in sources.items():
+        if key is None:
+            alone = {}
+            for name, box in boxes.items():
+                alone.setdefault(zones[name].get('area') or name, {})[name] = box
+            parts += [(None, held) for held in alone.values()]
+        else:
+            parts.append((key, boxes))
+    units = []      # [(areas, [(key, boxes)])]
+    for key, boxes in parts:
         areas = {zones[name].get('area') or name for name in boxes}
         joined = [u for u in units if u[0] & areas]
         for u in joined:
@@ -6425,12 +6414,12 @@ def _make_unit(unit):
     return made, said, len(passed)
 
 
-def make_world(romfs, world, work, log=print, only=None, tick=None, workers=1, setup=None):
+def make_world(romfs, world, work, log=print, only=None, tick=None, workers=1, setup=None, made=None):
     """models/<zone>.glb for every zone file that has a `source`, and for every zone whose spots name a model its models/<zone>.json and the
     pieces. A zone a stopped run finished from the same zone file (its record in `.made`, every file at its size) is taken as it is (goes_on).
     Returns the zones made now; a zone that
     cannot be made is named in a line ('refused', with its cause) and the rest go on. Let's Go's own Pokemon are stood first (stood.py): the
-    layers have run, so FireRed's cells are known."""
+    layers have run, so FireRed's cells are known. `made(name)`: told of each place made, as soon as it is."""
     stood.stand(world, log)
     zones = zones_of(world)
     hall_over(zones)
@@ -6459,15 +6448,26 @@ def make_world(romfs, world, work, log=print, only=None, tick=None, workers=1, s
     n = par.workers(len(units)) if workers is None else workers
     if n <= 1 or len(units) <= 1:
         state = Maker(*held_of, zones)
-        return [name for unit in units for key, boxes in unit for name in state.source(key, boxes, log, count)]
+        out = []
+        for unit in units:
+            for key, boxes in unit:
+                for name in state.source(key, boxes, log, count):
+                    out.append(name)
+                    if made:
+                        made(name)
+        return out
 
     def done(i, unit, got):      # a unit's lines and its places, as it comes back
         for line in got[1]:
             log(line)
         for _ in range(got[2]):
             count()
+        for name in got[0] if made else ():
+            made(name)
+    # (where places are handed on as they are made, a unit with an added one goes first: they are what is handed on)
+    ahead = {name for name, zone in zones.items() if made and not zone.get('source')}
     got = par.run_ordered(_make_unit, units, n=n, initializer=_start_maker, initargs=(held_of, setup), memory=True, gate='world', finished=done,
-                          longest_first=lambda unit: sum(box[2] * box[3] for _, boxes in unit for box in boxes.values()),
+                          longest_first=lambda unit: (1 << 40) * any(name in ahead for _, boxes in unit for name in boxes) + sum(box[2] * box[3] for _, boxes in unit for box in boxes.values()),
                           unit_key=lambda unit: 'world:' + next(iter(unit[0][1])), again_alone=True)
     return [name for made, _, _ in got for name in made]
 
