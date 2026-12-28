@@ -5545,6 +5545,12 @@ fn held_by_red(red: Vec3, other: Vec3) -> Vec3 {
     let off = Vec3::new(other.x - red.x, 0., other.z - red.z);
     other - (off - off.clamp_length_max(4.))
 }
+/// Whether the one framed is given a talk's own view (talk_view: a turn, a rise, a draw-in): a sighting's trainer always; else one
+/// still by RED (`held_by_red`'s reach) who stands, or speaks as he walks. One who walks off has no view sought for him: none holds
+/// him, and the give-up view looks straight down on RED (BUG-5e1a7bcf, the S.S. ANNE's 2F).
+fn talk_held(sighting: bool, line_up: bool, walking: bool, red: Vec3, other: Vec3) -> bool {
+    sighting || (line_up || !walking) && held_by_red(red, other) == other
+}
 /// Whom a talk's camera frames where no sighting began it (BUG-94fa66d0): the one who walked in the running script, once a line is up.
 /// A talk started by RED's own press walks nobody and leaves the camera where it is.
 fn talk_walker(came: Option<u16>, line_up: bool, active: bool) -> Option<u16> {
@@ -5675,6 +5681,20 @@ mod talk_view_tests {
     use super::*;
 
     const PLAY: (f32, f32) = (0.66, 10.);
+    /// BUG-5e1a7bcf: a speaker walks 8 cells off and is taken away. On every picture after his line, the view asked of him is play's
+    /// own: no rise, so the pitch and the eye's height over RED stay what they are in play.
+    #[test]
+    fn a_speaker_who_walks_off_takes_no_rise_with_him() {
+        let red = Vec3::Y * HEAD_POINT;
+        assert!(talk_held(false, true, false, red, red + Vec3::Z), "his line, a cell ahead");
+        assert!(talk_held(false, false, false, red, red + Vec3::Z), "between two lines he stands: the view stays");
+        for k in 1..=8 {
+            let other = red + Vec3::new(-(k as f32), 0., 0.);
+            assert!(!talk_held(false, false, true, red, other), "{k} cells off, walking with no line up");
+        }
+        assert!(!talk_held(false, true, false, red, red + Vec3::new(-8., 0., 0.)), "out of RED's reach");
+        assert!(talk_held(true, false, true, red, red + Vec3::new(0., 0., 8.)), "a sighting's trainer walking up");
+    }
     /// RED on cell 0,0, the speaker one cell `ahead` (z), flat ground; the eye of a view of the pair, and whether it sees both.
     fn sees(speaker: Vec3, turn: f32, pitch: f32, boom: f32, top: impl Fn(Cell) -> Option<f32>) -> bool {
         let red = Vec3::Y * HEAD_POINT;
@@ -6980,7 +7000,8 @@ pub(super) fn animate(
         let boxed = made.and_then(|_| firered_native_prototype::riding::camera_in(&s.world.map(&s.game.map).cameras, s.game.position)).map(|c| c.seen(s.displayed.z + 0.5));
         let wanted = boxed.zip(row).map_or([0.; 6], |(c, row)| box_adds(&c, row, pitch - firered_native_prototype::riding::camera_pitch(p.pitch, Some(row)) - sky_pitch));
         // The view both are seen in (talk_view), asked of the eye as it will be drawn, the camera box's own additions in.
-        let (turn, rise, nearer) = pair.map_or((0., 0., 0.), |(at, _)| {
+        let speaks = |at: [f32; 2]| talk_held(focus.is_some(), s.game.dialogue.is_some(), look.0.is_some_and(|id| field.actors.moving(id)), head_of(&scenery, p.letsgo_scenery, &s.game.map, [s.displayed.x, s.displayed.z]), head_of(&scenery, p.letsgo_scenery, &s.game.map, at));
+        let (turn, rise, nearer) = pair.filter(|&(at, _)| speaks(at)).map_or((0., 0., 0.), |(at, _)| {
             let red = head_of(&scenery, p.letsgo_scenery, &s.game.map, [s.displayed.x, s.displayed.z]);
             let other = head_of(&scenery, p.letsgo_scenery, &s.game.map, at);
             let tops = solid.as_deref().filter(|_| made.is_some());
