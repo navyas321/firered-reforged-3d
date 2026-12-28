@@ -1073,11 +1073,39 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
         e['radius'] = [_n(r * shape['m_Scale'][a]) for a in 'xyz']
         if shape.get('type') in (5, 15, 16):    # a box: the unit cube by the scale, its radius no part of it
             e['radius'] = [_n(0.5 * UNIT * abs(shape['m_Scale'][a])) for a in 'xyz']
-        e['position_random'] = _n(shape.get('randomPositionAmount', 0.0) * UNIT)
+        # Unity multiplies the random position by the shape's Scale, per axis, and lays it in the shape's own space (RAPID
+        # SPIN's `up_wind` is 5 under 0.01: 5 cm, not 5 m).
+        scatter = [_n(shape.get('randomPositionAmount', 0.0) * UNIT * abs(shape['m_Scale'][a])) for a in 'xyz']
+        if any(scatter):
+            e['scatter'] = scatter
         at = shape.get('m_Position') or {}
         place = [round(at.get(a, 0.0) * UNIT * m, 4) + 0.0 for a, m in zip('xyz', (-1, 1, 1))]     # x mirrored, as every place is
         if any(abs(v) > 0.05 for v in place):
             e['path'] = [[0] + place]
+        thick = shape.get('radiusThickness', 0.0)
+        # A sphere's and a hemisphere's thickness: 0 the surface, 1 the whole inside, between a shell; a circle's between is a disc
+        # with a hole in it.
+        if e['shape'] == 'sphere' and thick >= 1:
+            e['shape'] = 'ball'
+        elif e['shape'] == 'sphere' and thick > 0:
+            e['hollow'] = _n(1 - thick)
+        elif e['shape'] == 'hemisphere' and thick > 0:
+            e['hollow'] = max(_n(1 - thick), 0.001)              # (0 is the surface: a whole inside is nearly nothing hollow)
+        elif e['shape'] == 'circle' and thick > 0:
+            e['shape'], e['hollow'] = 'disc', _n(1 - thick)
+        for key, field in (('way_out', 'sphericalDirectionAmount'), ('way_random', 'randomDirectionAmount')):
+            if shape.get(field, 0.0):
+                e[key] = _n(shape[field])
+        # A rectangle's size is its scale, its z nothing. An edge's particles go along the shape's y, a box's along its z.
+        if shape.get('type') == 18:
+            e['shape'], e['radius'] = 'block', [_n(0.5 * UNIT * abs(shape['m_Scale'][a])) for a in 'xy'] + [0.0]
+        elif e['shape'] in ('line', 'box', 'block'):
+            e['shape'] = 'line_y' if e['shape'] == 'line' else 'block_z'
+        if shape.get('type') == 18 or e['shape'] in ('line_y', 'block_z'):
+            turn = shape.get('m_Rotation') or {}
+            tilt = [_n(turn.get(a, 0.0) * 3.14159265 / 180) for a in 'xyz']
+            if any(tilt):
+                e['tilt'] = tilt
         if e['shape'] == 'donut':
             e['tube'] = _n(shape.get('donutRadius', 0.2) * UNIT)
         if e['shape'] == 'cone':

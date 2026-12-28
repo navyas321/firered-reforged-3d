@@ -377,6 +377,11 @@ pub struct Emitter {
     pub direction: [f32; 3],
     pub radius: [f32; 3],
     pub position_random: f32,
+    /// Brilliant Diamond: how far along each of the shape's own axes a particle is moved by chance, to either side, in the file's units.
+    pub scatter: [f32; 3],
+    /// The share of a particle's way that is straight out from the emitter's middle, and the share that is a way of its own.
+    pub way_out: f32,
+    pub way_random: f32,
     pub turn_random: f32,
     pub follows: bool,
     pub blend: Blend,
@@ -1253,7 +1258,7 @@ fn point_of(points: &[[f32; 6]], r: f32) -> ([f32; 3], [f32; 3]) {
 
 /// Where on an emitter's shape a particle is born, in shares of the radius per axis, and the way it flies from there. `r` are its
 /// own numbers from 0 to 1.
-fn birth(shape: &str, arc: f32, from: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) {
+fn birth(shape: &str, arc: f32, from: f32, hollow: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) {
     let (up, turn) = (r[0] * 2. - 1., r[1]);
     let round = turn * std::f32::consts::TAU;
     let flat = (1. - up * up).max(0.).sqrt();
@@ -1265,17 +1270,34 @@ fn birth(shape: &str, arc: f32, from: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) 
     match shape {
         "point" => ([0.; 3], any),
         "circle" => (level, level),
-        "disc" => (times(level, r[2].sqrt()), level),
-        "sphere" => (any, any),
-        "hemisphere" => ([any[0], any[1].abs(), any[2]], [any[0], any[1].abs(), any[2]]),
+        // (a disc with a hole: evenly over the ring that is left)
+        "disc" => (times(level, (hollow * hollow + (1. - hollow * hollow) * r[2]).sqrt()), level),
+        "sphere" => (times(any, shell(hollow, r[2])), any),
+        "hemisphere" => {
+            let up = [any[0], any[1].abs(), any[2]];
+            (times(up, shell(hollow, r[2])), up)
+        }
         "cylinder" => ([level[0], side(r[3]), level[2]], level),
         "drum" => ([level[0] * r[2].sqrt(), side(r[3]), level[2] * r[2].sqrt()], level),
         "box" | "block" => ([side(r[1]), side(r[2]), side(r[3])], any),
+        // Brilliant Diamond's box and edge: the way along the shape's own z, and y.
+        "block_z" => ([side(r[1]), side(r[2]), side(r[3])], [0., 0., 1.]),
+        "line_y" => ([side(r[2]), 0., 0.], [0., 1., 0.]),
         "line" => ([side(r[2]), 0., 0.], any),
         // Let's Go's: its length is along the emitter's own z.
         "line_z" => ([0., 0., side(r[2])], any),
         _ => (times(any, r[2].cbrt()), any),
     }
+}
+
+/// How far from the middle of a ball a particle is born, as a share of its radius: on its surface where nothing is said
+/// (`hollow` 0 or 1), else anywhere in the shell from `hollow` out, evenly by volume.
+fn shell(hollow: f32, chance: f32) -> f32 {
+    if hollow <= 0. || hollow >= 1. {
+        return 1.;
+    }
+    let inner = hollow * hollow * hollow;
+    (inner + (1. - inner) * chance).cbrt()
 }
 
 /// Where in a donut's tube a particle is born (`tube` as a share of the ring's radius), and the way it flies: out of the tube.
@@ -2517,9 +2539,9 @@ impl Made {
         let age = when - born;
         // Where it is born and the way out of the emitter, the same all its life.
         let own = [r(1), r(2), r(3), r(10)];
-        let (from, way) = if e.shape == "points" { point_of(&e.points, own[0]) } else if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else { birth(&e.shape, e.arc, e.arc_from, own) };
+        let (from, way) = if e.shape == "points" { point_of(&e.points, own[0]) } else if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else { birth(&e.shape, e.arc, e.arc_from, e.hollow, own) };
         // Where on the shape, and its speed out of it, turn with the shape.
-        let mut start: [f32; 3] = std::array::from_fn(|a| from[a] * e.radius[a] + way[a] * e.length * r(11));
+        let mut start: [f32; 3] = std::array::from_fn(|a| from[a] * e.radius[a] + way[a] * e.length * r(11) + (2. * r(4 + a as u32) - 1.) * e.scatter[a]);
         let mut out_of: [f32; 3] = way.map(|w| w * e.speed);
         // The way out from the emitter's own axis, level before the tilt: a particle's own direction about it.
         let wide = (way[0] * way[0] + way[2] * way[2]).sqrt().max(1e-6);
@@ -2543,6 +2565,20 @@ impl Made {
         let (run, laid) = (run * pace, laid * pace);
         // Where the emitter itself has moved to: by the particle's birth, or by now where the particle goes with it.
         let moved = along_path(&e.path, if follows { when } else { born } - s.at - e.delay);
+        // Blended toward a way of the particle's own, then toward straight out from the emitter's middle through where it was born.
+        let toward = |from: [f32; 3], to: [f32; 3], share: f32| -> [f32; 3] { std::array::from_fn(|a| from[a] + (to[a] * e.speed - from[a]) * share) };
+        if e.way_random > 0. {
+            let (up, round) = (r(26) * 2. - 1., r(27) * std::f32::consts::TAU);
+            let flat = (1. - up * up).max(0.).sqrt();
+            out_of = toward(out_of, [flat * round.cos(), up, flat * round.sin()], e.way_random.min(1.));
+        }
+        if e.way_out > 0. {
+            let born_at: [f32; 3] = std::array::from_fn(|a| start[a] + moved[a]);
+            let long = born_at.iter().map(|v| v * v).sum::<f32>().sqrt();
+            if long > 1e-6 {
+                out_of = toward(out_of, born_at.map(|v| v / long), e.way_out.min(1.));
+            }
+        }
         let mut own: [f32; 3] = std::array::from_fn(|a| {
             let speed = (out_of[a] * keeps + e.direction[a] * e.push) * kept + outward[a];
             start[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + velocity[a] * keeps * laid + from_middle[a] / far * e.radial * laid
@@ -3874,6 +3910,58 @@ mod tests {
     fn lets_gos_position_random_plays_as_it_did() {
         let over = born_over(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"point","position_random":300}"#);
         assert!(over.iter().all(|&v| v > 2. && v <= 3.), "{over:?}"); // metres
+    }
+
+    /// Forty particles' places `at` frames on, from the emitter's own middle.
+    fn from_the_middle(emitter: &str, at: f32) -> Vec<[f32; 3]> {
+        let under = anchor(0, 0).pos;
+        lone(emitter).sprites(at, anchor).iter().map(|s| std::array::from_fn(|a| s.pos[a] - under[a])).collect()
+    }
+
+    fn long(v: &[f32; 3]) -> f32 {
+        v.iter().map(|c| c * c).sum::<f32>().sqrt()
+    }
+
+    #[test]
+    fn a_filled_sphere_bears_from_all_of_it_and_a_bare_one_from_its_skin() {
+        let ball = from_the_middle(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"ball","radius":[100,100,100]}"#, 0.);
+        assert!(ball.iter().any(|p| long(p) < 0.5), "{ball:?}"); // metres
+        let skin = from_the_middle(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"sphere","radius":[100,100,100]}"#, 0.);
+        assert!(skin.iter().all(|p| (long(p) - 1.).abs() < 0.01), "{skin:?}");
+        let shell = from_the_middle(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"sphere","hollow":0.75,"radius":[100,100,100]}"#, 0.);
+        assert!(shell.iter().all(|p| long(p) > 0.74 && long(p) < 1.01) && shell.iter().any(|p| long(p) < 0.95), "{shell:?}");
+        let ring = from_the_middle(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"disc","hollow":0.75,"radius":[100,100,100]}"#, 0.);
+        assert!(ring.iter().all(|p| long(p) > 0.74 && long(p) < 1.01), "{ring:?}");
+    }
+
+    #[test]
+    fn an_edges_particles_go_up_and_a_boxs_ahead() {
+        let edge = r#"{"count":40,"life":50,"size":[5,5,5],"shape":"line_y","radius":[100,0,0],"speed":10}"#;
+        let ahead = r#"{"count":40,"life":50,"size":[5,5,5],"shape":"block_z","radius":[100,0,0],"speed":10}"#;
+        for (emitter, axis) in [(edge, 1), (ahead, 2)] {
+            let (born, later) = (from_the_middle(emitter, 0.), from_the_middle(emitter, 10.));
+            for (a, b) in born.iter().zip(&later) {
+                let way: [f32; 3] = std::array::from_fn(|i| b[i] - a[i]);
+                assert!(long(&way) > 0.5 && (way[axis].abs() - long(&way)).abs() < 0.01, "{way:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_way_taken_straight_out_leaves_through_the_birth_place() {
+        let cone = r#"{"count":40,"life":50,"size":[5,5,5],"shape":"cone","angle":0.0,"radius":[10,10,10],"speed":10,"way_out":1,"path":[[0,100,0,0]]}"#;
+        for (a, b) in from_the_middle(cone, 0.).iter().zip(&from_the_middle(cone, 10.)) {
+            let way: [f32; 3] = std::array::from_fn(|i| b[i] - a[i]);
+            let along: f32 = (0..3).map(|i| way[i] * a[i]).sum::<f32>() / (long(&way) * long(a));
+            assert!(long(&way) > 0.5 && along > 0.999, "{a:?} {way:?}");
+        }
+    }
+
+    #[test]
+    fn a_way_of_its_own_parts_each_particle_from_the_rest() {
+        let cone = r#"{"count":40,"life":50,"size":[5,5,5],"shape":"cone","angle":0.0,"radius":[1,1,1],"speed":10,"way_random":1}"#;
+        let later = from_the_middle(cone, 10.);
+        assert!(later.iter().any(|p| p[0] > 0.3) && later.iter().any(|p| p[0] < -0.3) && later.iter().any(|p| p[2] < -0.3), "{later:?}");
     }
 
     #[test]

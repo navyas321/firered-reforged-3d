@@ -233,6 +233,41 @@ def test_no_random_position_writes_no_scatter():
     assert 'scatter' not in e and 'position_random' not in e
 
 
+def shaped(type_, **more):
+    shape = {'enabled': True, 'type': type_, 'radius': {'value': 1.0}, 'm_Scale': {'x': 1, 'y': 1, 'z': 1}}
+    shape.update(more)
+    return bd_particles.emitter('made', system(ShapeModule=shape))
+
+
+def test_a_spheres_thickness_says_how_much_of_it_bears():
+    assert shaped(0, radiusThickness=1.0)['shape'] == 'ball'
+    e = shaped(0, radiusThickness=0.0)
+    assert e['shape'] == 'sphere' and 'hollow' not in e
+    e = shaped(0, radiusThickness=0.25)
+    assert (e['shape'], e['hollow']) == ('sphere', 0.75)
+    e = shaped(10, radiusThickness=0.25)
+    assert (e['shape'], e['hollow']) == ('disc', 0.75)
+
+
+def test_a_rectangles_size_is_its_scale():
+    e = shaped(18, m_Scale={'x': 2.0, 'y': 1.2, 'z': 0.0})
+    assert (e['shape'], e['radius']) == ('block', [100.0, 60.0, 0.0])
+
+
+def test_an_edge_bears_along_y_and_a_box_along_z_each_turned_as_it_is():
+    turn = {'x': -90.0, 'y': 0.0, 'z': 0.0}
+    for type_, word in ((12, 'line_y'), (5, 'block_z'), (15, 'block_z')):
+        e = shaped(type_, m_Rotation=turn)
+        assert (e['shape'], e['tilt']) == (word, [-1.5708, 0.0, 0.0])
+
+
+def test_the_two_shares_of_a_particles_way_are_read():
+    e = shaped(0, sphericalDirectionAmount=0.5, randomDirectionAmount=0.25)
+    assert (e['way_out'], e['way_random']) == (0.5, 0.25)
+    e = shaped(0, sphericalDirectionAmount=0.0)
+    assert 'way_out' not in e and 'way_random' not in e
+
+
 def test_brilliant_diamonds_falling_shape_and_blend():
     t = system(ForceModule={'enabled': True, 'x': constant(0.0), 'y': constant(9.0), 'z': constant(0.0)},
                ShapeModule={'enabled': True, 'type': 10, 'arc': {'value': 90.0}, 'radius': {'value': 1.0}, 'm_Scale': {'x': 1, 'y': 1, 'z': 1}})
