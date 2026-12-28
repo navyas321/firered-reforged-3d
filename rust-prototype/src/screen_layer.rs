@@ -229,7 +229,7 @@ fn lend(
         c.entity(from).remove::<Bloom>();
     }
     if let Some(fxaa) = fxaa {
-        c.entity(to).insert(*fxaa);
+        c.entity(to).insert(fxaa.clone());
         c.entity(from).remove::<Fxaa>();
     }
     if tone != Tonemapping::None && there == Tonemapping::None {
