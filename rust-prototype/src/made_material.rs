@@ -689,6 +689,13 @@ pub(super) fn ice_colour(first: Vec3, second: Vec4, one: Vec3, two: Vec3, facing
     (under * 0.75) * (Vec3::ONE - one) + first * one + two * second.w + under * rim
 }
 
+/// The lit way's colour, as the shader makes it: the two colours mixed by the light table's first number, on the picture,
+/// and its second number added.
+#[cfg(test)]
+pub(super) fn lit_mesh_colour(first: Vec3, second: Vec3, picture: Vec3, table: Vec2) -> Vec3 {
+    second.lerp(first, table.x) * picture + Vec3::splat(table.y)
+}
+
 /// Where a sphere map is read, by the normal and the eye's ray in the view's space (the shader's `sphere_at`).
 #[allow(dead_code)]
 pub(super) fn sphere_at(n: Vec3, e: Vec3) -> Vec2 {
@@ -1135,6 +1142,25 @@ mod tests {
 
     /// The ice combiner's colour, from Let's Go's own program: a face seen edge on takes the whole rim of the second colour,
     /// one seen squarely none; the first picture mixes the second colour (three quarters of it) into the first.
+    #[test]
+    fn a_lit_mesh_is_its_two_colours_by_its_tables_numbers() {
+        use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+        // A made-up table of red alone, through the game's own loading pass.
+        let numbers = |red: u8| {
+            let mut images = Assets::<Image>::default();
+            let table = images.add(Image::new(Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, TextureDimension::D2, vec![red, 0, 0, 255], TextureFormat::Rgba8Unorm, Default::default()));
+            let held = std::collections::HashMap::from([("table:t".to_string(), table.clone())]);
+            super::super::move_look::widen_held(&held, &mut images, &mut Default::default());
+            let bytes = images.get(&table).unwrap().data.clone().unwrap();
+            Vec2::new(f32::from(bytes[0]), f32::from(bytes[1])) / 255.
+        };
+        let (first, second, picture) = (Vec3::splat(1.5), Vec3::new(1.4, 0.7, 0.), Vec3::new(0.7, 0.5, 0.01));
+        let near = |a: Vec3, b: Vec3| assert!((a - b).length() < 1e-3, "{a} for {b}");
+        near(lit_mesh_colour(first, second, picture, numbers(255)), Vec3::new(1.05, 0.75, 0.015));
+        near(lit_mesh_colour(first, second, picture, numbers(0)), Vec3::new(0.98, 0.35, 0.));
+        assert!(WGSL.contains("mix(p.second.rgb, p.first.rgb, table.x) * t.rgb + vec3<f32>(table.y)"));
+    }
+
     #[test]
     fn the_ice_combiner_adds_a_rim_of_the_second_colour_at_the_faces_edge() {
         let (white, blue) = (Vec3::ONE, Vec3::new(0., 0., 1.));

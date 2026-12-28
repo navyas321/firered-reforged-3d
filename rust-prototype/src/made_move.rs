@@ -893,6 +893,13 @@ pub const SIZE: u32 = 0x200;
 pub fn body_size(anchor: &dyn Fn(usize, u32) -> Anchor, who: usize) -> f32 {
     anchor(who.min(1), SIZE).pos[1]
 }
+
+/// What a particle set or a model is times where the file sizes it by the body (`by_size`): the body's height in metres, no more
+/// than 1 (D-2066, a reading from four measured cases: a small body shrinks an effect, a large one does not enlarge it). The
+/// camera takes the body whole.
+fn effect_size(anchor: &dyn Fn(usize, u32) -> Anchor, who: usize) -> f32 {
+    body_size(anchor, who).min(1.)
+}
 /// The game's number for the mouth.
 const MOUTH: u32 = 2;
 /// A trainer's waist, in the game's units (Brilliant Diamond places the far point of the ball's light at 120).
@@ -2174,7 +2181,7 @@ impl Made {
                 Some("_place") => {
                     let beside = anchor(s.who, s.node);
                     yaw = beside.yaw;
-                    let size = if s.by_size != 0 { body_size(anchor, s.who) } else { 1. };
+                    let size = if s.by_size != 0 { effect_size(anchor, s.who) } else { 1. };
                     beside.place(s.pos.map(|v| v * size))
                 }
                 Some("_move") if s.relative != 0 => Anchor { pos: now.unwrap_or(user.pos), yaw }.place(s.pos),
@@ -2378,7 +2385,7 @@ impl Made {
     /// What a handle's scale is times at `frame`: the size of the body its latest place stands on, where that place says so.
     fn sized_by(&self, place: &str, handle: u32, frame: f32, anchor: &dyn Fn(usize, u32) -> Anchor) -> f32 {
         let latest = self.steps.iter().rev().find(|p| p.what == place && p.handle == handle && p.at <= frame);
-        latest.filter(|p| p.by_size != 0).map_or(1., |p| body_size(anchor, p.who))
+        latest.filter(|p| p.by_size != 0).map_or(1., |p| effect_size(anchor, p.who))
     }
 
     /// Whether nothing but a follow record says where the particle handle stands.
@@ -6192,6 +6199,24 @@ mod by_size_tests {
         let (plain, sized) = (of(0), of(1));
         assert!((sized.size[0] - plain.size[0] * 0.5).abs() < 1e-4, "{} of {}", sized.size[0], plain.size[0]);
         assert!((plain.pos[2] - 8.).abs() < 1e-4 && (sized.pos[2] - 7.).abs() < 1e-4, "{} {}", plain.pos[2], sized.pos[2]);
+    }
+
+    /// Where the file sizes a set by the body, a small body shrinks it and a large one does not enlarge it: the factor is the dex
+    /// height, no more than 1 (D-2066, a READING from four measured cases: DARK PULSE's pool on PERSIAN-ALOLA 1.1 m and GENGAR 1.5 m,
+    /// HARDEN's stars on METAPOD 0.7 m and KINGLER 1.3 m; 102 steps in 52 moves set it on a particle set, 34 in 12 on a model).
+    #[test]
+    fn a_large_body_does_not_enlarge_a_part_and_a_small_one_shrinks_it() {
+        let of = |tall: f32, flag: u32| {
+            made(&format!(r#"{{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":5,"pos":[0,0,200],"by_size":{flag}}}"#))
+                .sprites(10., move |who, node| if node == SIZE { Anchor { pos: [0., tall, 0.], yaw: 0. } } else { anchor(who, node) })
+                .remove(0)
+        };
+        let plain = of(1.5, 0);
+        for (tall, factor) in [(1.5, 1.0), (1.3, 1.0), (0.7, 0.7)] {
+            let sized = of(tall, 1);
+            assert!((sized.size[0] - plain.size[0] * factor).abs() < 1e-4, "{tall}: {} of {}", sized.size[0], plain.size[0]);
+            assert!((sized.pos[2] - (6. + 2. * factor)).abs() < 1e-4, "{tall}: {}", sized.pos[2]);
+        }
     }
 
     #[test]

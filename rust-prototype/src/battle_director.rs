@@ -1180,6 +1180,11 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
                         })
                         .unwrap_or(1)
                 };
+                // BattleScriptFirstChargingTurn prints an empty string, then plays, then says its line: the box is empty for the play
+                // (BUG-5e1a7c0e: SANDSLASH dug under the line of the turn ahead of it).
+                if *charging && *plays {
+                    beats.push(Beat::Line(String::new()));
+                }
                 beats.push(Beat::MoveLook {
                     side: usize::from(*side),
                     target: usize::from(*target),
@@ -6875,6 +6880,19 @@ RATTATA") } else { name.to_string() };
         p.begin(vec![Beat::MoveLook { side: 0, target: 1, move_id: "MOVE_TACKLE".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0, size: 1 }, Beat::Choose]);
         p.step(0.05, false, false);
         assert_eq!(p.view, Some(View::Main));
+    }
+
+    /// BUG-5e1a7c0e: SANDSLASH dug itself in under 'Wild METAPOD's DEFENSE rose!'. FireRed's BattleScriptFirstChargingTurn prints an empty
+    /// string, then plays the move, then says its line.
+    #[test]
+    fn a_first_turn_plays_under_an_empty_box() {
+        let play = |charging: bool| {
+            let event = ShowEvent::AttackAnimation { side: 0, target: 1, move_id: "MOVE_DIG".into(), class: AttackClass::Physical, at_self: true, plays: true, charging, turn: u8::from(!charging) };
+            turn_beats(&[event], false, "", true)
+        };
+        let beats = play(true);
+        assert!(matches!((&beats[0], &beats[1]), (Beat::Line(l), Beat::MoveLook { charging: true, .. }) if l.is_empty()), "{beats:?}");
+        assert!(!play(false).iter().any(|b| matches!(b, Beat::Line(_))), "the second turn keeps the line of the move");
     }
 
     /// WS-3: each kind of event becomes the beat its rule names; a miss or a move with no effect shows no clip.
