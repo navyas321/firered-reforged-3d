@@ -159,7 +159,7 @@ def test_lets_gos_falling_and_drag():
 
 def test_lets_gos_turning_over_a_life():
     e = lg_particles.emitter('made', block(floats=[(0x728, 0.0436), (0x72c, 0.98), (0x738, 0.1745)]))
-    assert (e['spin'], e['spin_random'], e['spin_drag']) == (0.0436, 0.1745, 0.98)
+    assert (e['spin'], e['spin_random'], e['spin_drag']) == (0.0436, 0.349, 0.98)      # either way by 0.1745: the whole width
     assert not {'spin', 'spin_random', 'spin_drag'} & set(lg_particles.emitter('made', block(floats=[(0x72c, 1.0)])))
 
 
@@ -1107,7 +1107,7 @@ def test_a_lets_go_mesh_turns_at_birth_about_its_own_axes():
     assert own([(0x718, 6.2832)], turn_random=6.2832)['turn3'] == [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]
     lying = own([(0x788, 0.2618), (0x798, 3.1416)])['turn3']
     assert lying[0] == [0.2618, 0.0] and lying[1] == [3.1416, 2.0], 'any way round the upright, tipped as the emitter is'
-    assert own([(0x714, 6.2832)])['turn3'][1] == [6.2832, 1.0]
+    assert own([(0x714, 6.2832)])['turn3'][1] == [3.1416, 2.0], 'either way of the born angle, half the chance each'
     assert 'turn3' not in own([]), 'a mesh that is born as it was made is left so'
     assert 'turn3' not in lg_particles.own_turn({'turn_random': 1.0}, block(floats=[(0x798, 3.1416)])), 'a card turns on the screen'
     half = {'mesh': {}, 'turn3': [[0, 0], [0, 0], [3.1416, 3.1416]]}
@@ -1140,7 +1140,7 @@ def test_a_meshs_spin_about_its_other_two_axes_is_read():
     # PAY DAY's coin: 0.0873 a frame about x, y and z, by chance 0.1396 either way; only z was read, so no coin ever tumbled.
     floats = [(0x720, 0.0873), (0x724, 0.0873), (0x728, 0.0873), (0x730, 0.1396), (0x734, 0.1396), (0x738, 0.1396)]
     e = lg_particles.emitter('koban', block(floats=floats))
-    assert [[round(v, 4) for v in axis] for axis in e['spin_across']] == [[0.0873, 0.1396], [0.0873, 0.1396]]
+    assert [[round(v, 4) for v in axis] for axis in e['spin_across']] == [[0.0873, 0.2792], [0.0873, 0.2792]]      # either way by 0.1396
     assert 'spin_across' not in lg_particles.emitter('card', block(floats=[(0x728, 0.0873)]))
 
 

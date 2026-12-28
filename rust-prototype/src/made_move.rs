@@ -3387,6 +3387,16 @@ mod tests {
     }
 
     #[test]
+    fn a_random_turn_at_birth_lies_either_way_of_the_born_angle() {
+        // The programs' own words (ew106's kirakira): angle = born + (chance - 0.5) * random.
+        let m = lone(r#"{"count":200,"life":50,"size":[5,5,5],"rotation":0.785,"turn_random":0.5}"#);
+        let turns: Vec<f32> = m.sprites(1., |_, _| Anchor { pos: [0.; 3], yaw: 0. }).iter().map(|s| s.turn - 0.785).collect();
+        let (low, high) = turns.iter().fold((1f32, -1f32), |(l, h), &x| (l.min(x), h.max(x)));
+        assert_eq!(turns.len(), 200);
+        assert!((-0.2501..-0.15).contains(&low) && (0.15..0.2501).contains(&high), "{low} {high}");
+    }
+
+    #[test]
     fn an_arc_starts_where_its_file_says_on_both_sides_of_ahead() {
         // BILL's smoke (sita): a quarter circle about straight ahead, 45 degrees to each side.
         let m = lone(r#"{"count":200,"life":50,"size":[5,5,5],"shape":"circle","radius":[100,100,100],"arc":1.5708,"arc_from":-0.7854,"follows":true}"#);
