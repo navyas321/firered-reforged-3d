@@ -541,6 +541,6 @@ def test_a_crag_under_the_open_sky_carries_firered_s_rock_past_its_edge():
     attributes = {}
     assert stage.ring_of(dict(kind='cave', sky=True), place, attributes) == 'rrrr'
     assert stage.ring_of(dict(kind='cave', sky=False), place, attributes) is None, 'a cave underground ends in its own dark'
-    navel = dict(place, border=[695] * 4, tilesets=['primary/general', 'secondary/sevii_islands_67'])
+    navel = dict(place, border=[695] * 4, tilesets=['primary/general', 'secondary/navel_rock'])
     assert stage.ring_of(dict(kind='cave', sky=True), navel, attributes) is None, 'FireRed draws the sky itself round that summit'
     assert stage.ring_of(dict(kind='route', sky=True), place, attributes) == 'rrrr'
