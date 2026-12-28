@@ -2598,8 +2598,8 @@ fn the_credits_lines_wear_no_name() {
 
 /// Who came to RED once the list of `id` runs (the camera's speaker): a person only, so that RED's own turn to him, or the camera's
 /// list, leaves who walked (Route 22's approach from below turns RED after BLUE has walked up).
-fn walked(_came: u16, id: u16) -> u16 {
-    id
+fn walked(came: u16, id: u16) -> u16 {
+    if matches!(id, 0 | 0x7f | 0xff) { came } else { id }
 }
 
 #[test]
@@ -2610,7 +2610,9 @@ fn red_s_own_list_leaves_who_walked_up() {
 }
 
 /// What a person's step leaves done, in the system that moved him and before the next game tick reads the cells (BUG-5e1a7bcb).
-fn people_came_to_rest(_field: &mut Field, _s: &mut Simulation, _state: &mut firered_native_prototype::core::State) {}
+fn people_came_to_rest(field: &mut Field, s: &mut Simulation, state: &mut firered_native_prototype::core::State) {
+    super::surf_field::truck_comes_to_rest(field, s, state);
+}
 
 /// What is left of a held meeting once the list of `walker` steps: nothing where he is RED or the one who came up.
 fn met<T>(held: Option<(u16, T)>, walker: u16) -> Option<(u16, T)> {

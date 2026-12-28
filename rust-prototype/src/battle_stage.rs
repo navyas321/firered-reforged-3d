@@ -1465,8 +1465,15 @@ pub(super) fn past_the_user(eye: Vec3, look: Vec3, blockers: &[Body], target: Bo
 
 /// The home view a made move with no camera of its own is played from (D-1725), turned past its user where he would hide the one it
 /// lands on (BUG-5e1a7b98: COMET PUNCH by SNORLAX, the fist and the burst behind its own back).
-fn held_view(eye: Vec3, look: Vec3, _user: Body, _target: Body, _red: Body, _others: Vec<Body>, _on_spot: bool, _cards: Option<&CardColumns>) -> (Vec3, Vec3) {
-    (eye, look)
+fn held_view(eye: Vec3, look: Vec3, user: Body, target: Body, red: Body, others: Vec<Body>, on_spot: bool, cards: Option<&CardColumns>) -> (Vec3, Vec3) {
+    let keep = [(user.feet, user.height), (target.feet, target.height), (red.feet, red.height)];
+    // (the user taken as wider by most of the target's half width: the two then stand side by side, as in Let's Go's own view)
+    let wide = Body { radius: user.radius + target.radius * 0.8, ..user };
+    let turned = past_the_user(eye, look, &move_blockers(wide, red, others.iter().copied(), on_spot), target, &keep, cards);
+    if turned != (eye, look) {
+        return turned;
+    }
+    past_the_user(eye, look, &move_blockers(user, red, others.into_iter(), on_spot), target, &keep, cards)
 }
 
 /// How near a drawn body the eye may come: a hand.

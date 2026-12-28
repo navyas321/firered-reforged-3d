@@ -5519,8 +5519,10 @@ fn scene_aim(scripted: Option<Vec3>, other: Option<Vec3>, red: Vec3) -> Vec3 {
     scripted.unwrap_or_else(|| other.map_or(red, |t| sighting_goal(red, t)))
 }
 /// Where the one framed counts for the aim (BUG-5e1a7bcf).
-fn held_by_red(_red: Vec3, other: Vec3) -> Vec3 {
-    other
+fn held_by_red(red: Vec3, other: Vec3) -> Vec3 {
+    // (no farther than 4 cells over the ground: the aim, half way, then never leaves RED by more than 2, and he stays in the picture)
+    let off = Vec3::new(other.x - red.x, 0., other.z - red.z);
+    other - (off - off.clamp_length_max(4.))
 }
 /// Whom a talk's camera frames where no sighting began it (BUG-94fa66d0): the one who walked in the running script, once a line is up.
 /// A talk started by RED's own press walks nobody and leaves the camera where it is.

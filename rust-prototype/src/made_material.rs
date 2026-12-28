@@ -73,6 +73,13 @@ fn laid(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(wrapped(at.x, wrap.x), wrapped(at.y, wrap.y));
 }
 
+// A laid picture, read with the slopes of its place before the wrap: `fract` jumps from 1 to 0 on a line, and slopes taken across the
+// jump ask for the picture's smallest level.
+fn read_laid(t: texture_2d<f32>, s: sampler, uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>, cell: vec4<f32>) -> vec4<f32> {
+    let at = uv * lie.xy + lie.zw;
+    return textureSampleGrad(t, s, laid(uv, lie, wrap) * cell.zw + cell.xy, dpdx(at) * cell.zw, dpdy(at) * cell.zw);
+}
+
 // A card's own place, held inside the card: at its edge a pixel whose centre lies outside the triangle reads a place past 0 to 1,
 // which an atlas's cell or a repeated wrap answers with the neighbouring cell or the far side: a dashed line round the card.
 fn held(uv: vec2<f32>, card: f32) -> vec2<f32> {
@@ -102,7 +109,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (p.places.z > 1.5) {
         own = ball;
     }
-    var two = textureSample(worn, worn_sampler, laid(turned(own, p.turn.y), p.over, p.wrap.zw));
+    var two = read_laid(worn, worn_sampler, turned(own, p.turn.y), p.over, p.wrap.zw, vec4<f32>(0.0, 0.0, 1.0, 1.0));
     // shift.z above a half: the worn picture is no layer but a map that shifts where the first is read, by shift.xy.
     var push = vec2<f32>(0.0);
     if (p.shift.z > 0.5) {
@@ -126,9 +133,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (p.places.z > 0.5 && p.places.z < 1.5) {
         first = ball;
     }
-    let one = textureSample(picture, picture_sampler, laid(turned(first, p.turn.x), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy) * p.cell.zw + p.cell.xy);
+    let one = read_laid(picture, picture_sampler, turned(first, p.turn.x), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy, p.cell);
     // (plain white where there is none)
-    let three = textureSample(last, last_sampler, laid(turned(own_place, p.turn.z), p.third, p.third_wrap.xy));
+    let three = read_laid(last, last_sampler, turned(own_place, p.turn.z), p.third, p.third_wrap.xy, vec4<f32>(0.0, 0.0, 1.0, 1.0));
     var t = one * two;
     // x: the second picture's alpha is added to the first's (1) or taken from it (2), not multiplied.
     if (p.join.x > 1.5) {
