@@ -1899,6 +1899,15 @@ def test_a_path_s_corner_is_rounded_not_cut_across_the_cell():
     assert min(row for (x, z), row in at.items() if x >= 0.4 and z >= 0.4) == soil, 'whole soil well inside: no slant across the cell'
 
 
+def test_the_box_of_two_grounds_is_round_what_only_one_has():
+    """BUG-5e1a7bc1: a shut way's two grounds part only inside the smallest half-cell box round every face they do not share, and half a
+    cell more."""
+    quad = lambda x, z, y=0.0: [(x, y, z), (x, y, z + .5), (x + .5, y, z + .5), (x + .5, y, z)]
+    a = {'ground': [quad(0, 0), quad(4, 2), quad(6, 6)], 'course_r': [([(2, 0, 2), (2, 1, 2)], [(2.5, 0, 2), (2.5, 1, 2)])]}
+    b = {'ground': [quad(0, 0), quad(4, 2, 1.0), quad(6, 6)]}
+    assert made_ground.unlike_box(a, b) == (1.5, 5.0, 1.5, 3.0)
+    assert made_ground.unlike_box(a, dict(a)) is None
+
 
 def beach_map():
     """A route: lawn, a patch of sand against it, and a second patch of sand past a path that meets no lawn."""
