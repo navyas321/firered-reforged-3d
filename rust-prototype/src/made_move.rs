@@ -1809,6 +1809,15 @@ impl Made {
         self.steps.iter().filter(in_look).find(|s| s.what == "attack_motion").or(slotted).or(asked).map_or(0., |s| (s.at - from) / self.rate)
     }
 
+    /// Whether this turn spins the user a whole turn or more about the upright and names no clip for it: the user then keeps its
+    /// idle. An attack's clip goes forward from the spot, and turned with the spin it swung the body round it (RAPID SPIN, BUG-5e1a7bea).
+    pub fn spins_its_user_unasked(&self, turn: u8) -> bool {
+        let (from, to) = self.span(turn);
+        let own = |s: &&Step| s.who == 0 && s.at >= from && s.at <= to;
+        let named = self.steps.iter().filter(own).any(|s| s.what == "attack_motion" || s.what == "clip_slot" || s.what == "motion" && ATTACK_MOTIONS.contains(&s.motion));
+        !named && self.steps.iter().filter(own).any(|s| s.what == "turn" && s.rot[1].abs() >= 360.)
+    }
+
     /// A further clip the user is asked by an attack's number at another frame than its attack step's (PAYBACK's wind-up ahead of
     /// its strike, a second blow after one): when, and which of the model's clips. Only the first such is played.
     pub fn again_clip(&self, turn: u8) -> Option<(f32, usize)> {
