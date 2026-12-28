@@ -1744,9 +1744,14 @@ def a_corner_on_one_line():
     return dict(zone, walls=['    ', '  rr', '  r ', '  r '], floor=['rrrr', 'xx  ', 'xx r', 'gg g'], floor_kinds={'g': 'grass', 'r': 'rock', 'x': 'stairs'})
 
 
+def low_corner():
+    """mt_ember_corner() with its tall block 1.4 cells high: a corner that stays a cap."""
+    return rock_zone(['##..', '##..', '....', '....'], [[100, 100, 140, 140], [100, 100, 140, 140], [100, 100, 0, 0], [100, 100, 0, 0]])
+
+
 def test_a_cap_s_two_lines_end_in_one_top():
     """BUG-5e1a7bc1: Mt. Ember (41,40): a cap with lines climbing 1 and 4 cells ran every row slanted from one to the other: thin brown boards."""
-    caps = caps_of(mt_ember_corner())
+    caps = caps_of(low_corner())
     assert caps and all(abs(left[-1][1] - right[-1][1]) < 1e-3 for left, right in caps), caps
 
 
@@ -1759,7 +1764,8 @@ def test_a_cap_of_no_area_is_no_piece():
 
 
 def test_a_cap_s_rows_lie_level():
-    for left, right in caps_of(mt_ember_corner()):
+    assert caps_of(low_corner())
+    for left, right in caps_of(low_corner()):
         courses = [a_profile()] * int(round(max(left[-1][1] - left[0][1], right[-1][1] - right[0][1])))
         for band in made_ground.banded(left, right, courses):
             assert len({round(p[1], 3) for p in band['points']}) <= 2, band['points']
@@ -1892,3 +1898,52 @@ def test_a_path_s_corner_is_rounded_not_cut_across_the_cell():
     assert at[0.0, 1.0] == leaf and at[1.0, 0.0] == leaf, 'the sides keep their outline'
     assert min(row for (x, z), row in at.items() if x >= 0.4 and z >= 0.4) == soil, 'whole soil well inside: no slant across the cell'
 
+
+def test_a_piece_on_one_foot_takes_its_picture_along_its_rows():
+    """BUG-5e1a7bc1: Mt. Ember (45,38): a strip 0.25 wide that leans back 0.5 took its picture up its face: one column smeared over every row."""
+    strip = ([(2.5, 1.0, 2.0), (2.25, 4.0, 1.5)], [(2.5, 1.0, 2.0), (2.5, 4.0, 1.5)])
+    wear = {'course_grass': (None, dict(whole=dict(a_profile(), material=0), half=dict(a_profile(*HALF_ROWS), material=0)), 1.0)}
+    mesh = made_ground.course_mesh({'course_grass': [strip]}, wear)
+    top = [p for p in struct.iter_unpack('<12f4B', mesh['data']) if abs(p[1] / made_ground.UNITS - 4.0) < 1e-3]
+    assert len({round(p[8], 4) for p in top}) > 1, top
+
+
+def ember_field(monkeypatch):
+    """Mt. Ember (41,40) as its surface stands: 1.0 north-west, 4.0 north-east, 1.0 south-west, 0.0 south-east, all rock."""
+    return block_field(monkeypatch, [(1.0, 'rock'), (4.0, 'rock'), (1.0, 'rock'), (0.0, 'rock')])
+
+
+def test_a_tall_corner_has_no_cap(monkeypatch):
+    """BUG-5e1a7bc1: Mt. Ember (41,40) and (45,38): at a corner 1.5 cells tall or more the cap was a leaning board of its own."""
+    assert caps_of(ember_field(monkeypatch)) == []
+
+
+def test_at_a_tall_corner_the_ground_between_stands_on_the_corner_line(monkeypatch):
+    built = made_ground.faces(ember_field(monkeypatch), {'r': 1.0}, lambda role: 'grass')
+    flats = {p for role, quads in built.items() if not role.startswith('course_') for quad in quads for p in quad if abs(p[1] - 1.0) < 1e-3}
+    crests = {line[-1] for role, sides in built.items() if role.startswith('course_') for side in sides for line in side if abs(line[-1][1] - 4.0) < 1e-3}
+    foot = (2.0, 0.0, 2.0)
+    on = lambda p, c: all(abs(p[i] - (foot[i] + (c[i] - foot[i]) * 0.25)) < 2e-3 for i in (0, 2))
+    assert any(on(p, c) for p in flats for c in crests if c != (2.0, 4.0, 2.0)), (sorted(flats), sorted(crests))
+
+
+def test_no_tall_piece_stands_on_one_foot(monkeypatch):
+    """The 256 fields of four blocks: a coursed piece whose two lines start at one point stands under 1.5 cells, but where the two
+    highest blocks lie cornerwise; no edge is left without a partner."""
+    bad, open_ = [], []
+    for heights in itertools.product((0, 1, 2.5, 4), repeat=4):
+        zone = block_field(monkeypatch, [(float(h), 'rock') for h in heights])
+        top = max(heights)
+        cornerwise = [n for n in range(4) if heights[n] == top] in ([0, 3], [1, 2])
+        if not cornerwise:
+            for left, right in caps_of(zone):
+                a, b, c = left[0], left[-1], right[-1]
+                u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+                area = sum((u[i - 2] * v[i - 1] - u[i - 1] * v[i - 2]) ** 2 for i in range(3))
+                if max(b[1], c[1]) - a[1] >= 1.5 - 1e-3 and (area > 1e-8 or len(left) > 2 or len(right) > 2):
+                    bad.append((heights, left, right))
+        gaps = holes(zone, (0.5, 0.5, 3.5, 3.5), lambda role: 'grass')
+        if gaps:
+            open_.append((heights, gaps[:3]))
+    assert not open_, (len(open_), open_[:5])
+    assert not bad, (len(bad), bad[:3])

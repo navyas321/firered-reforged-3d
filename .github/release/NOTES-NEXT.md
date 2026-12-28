@@ -65,3 +65,4 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - The rings, sparks and balls of many moves, EXPLOSION, FIRE SPIN and DOUBLE-EDGE among them, now grow and shrink as they appear.
 - The rings of a stat going up climb from the body's middle to over the head, and no ring lies on the ground.
 - After your Pokémon faints, "Use next POKéMON?" is now written once.
+- A tall cliff corner ends on one edge, with no thin leaning piece beside it.
