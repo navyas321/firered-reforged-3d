@@ -15,6 +15,7 @@ const COVERED: &[(&str, &str)] = &[
     ("TwoColour", "laid over a scene that stays drawn"),
     ("Glow", "laid over a scene that stays drawn"),
     ("Bend", "laid over a scene that stays drawn"),
+    ("ProgramPart", "laid over a scene that stays drawn"),
 ];
 
 /// Where the code does what a line above says: (material, the file, words that stand in it). A material laid over a picture or a scene that stays
