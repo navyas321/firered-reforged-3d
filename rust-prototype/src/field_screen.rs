@@ -10144,6 +10144,7 @@ pub(crate) mod trainer_battle_tests {
     /// page moves him.
     #[test]
     fn a_lost_battle_says_its_money_in_the_battle_and_the_way_home_on_black() {
+        use firered_native_prototype::{Cell, Input};
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "route1");
         let mut session = Session::open(Default::default(), false, &mut game, &world);
