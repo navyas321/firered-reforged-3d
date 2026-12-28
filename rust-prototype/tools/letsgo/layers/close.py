@@ -204,6 +204,9 @@ def _walk(floor, sources, sinks, shun, pads=()):
     beside = {(x + dx, y + dy) for x, y in shun for dx, dy in STEPS} | set(shun)
     back = {c: None for c in sorted(sources)}
     queue = list(back)
+    hops = {}      # (a pad by its first cell: asking every pad at every cell was most of the walk)
+    for a, b in pads:
+        hops.setdefault(a, []).append(b)
     for c in queue:
         if c in sinks:
             out = set()
@@ -211,7 +214,7 @@ def _walk(floor, sources, sinks, shun, pads=()):
                 out.add(c)
                 c = back[c]
             return out
-        for to in [(c[0] + dx, c[1] + dy) for dx, dy in STEPS] + [b for a, b in pads if a == c]:
+        for to in [(c[0] + dx, c[1] + dy) for dx, dy in STEPS] + hops.get(c, []):
             if to in floor and to not in back and (to not in beside or to in sinks):
                 back[to] = c
                 queue.append(to)
