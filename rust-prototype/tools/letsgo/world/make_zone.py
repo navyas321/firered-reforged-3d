@@ -770,6 +770,21 @@ def leaves(name, maps):
     return scenery_kinds.is_foliage(name) and not any(m['slot'] == 'GroundTex01' and m.get('picture') for m in maps)
 
 
+def one_soil_order(j):
+    """In a made file's JSON: a ground whose soil pair another of its grounds lays as its grass pair the other way round takes that
+    order. Both are read by one blend picture (Let's Go's own program), so turned round they are two floors beside each other: a
+    grass floor's quads stood on a cave's floor with straight edges (BUG-5e1a7bdf)."""
+    picture = lambda i: j['images'][j['textures'][i]['source']]['uri'] if i >= 0 else None
+    grounds = [m for m in j['materials'] if m.get('extras', {}).get('lg', {}).get('mix') == 6]
+    grass = {(picture(m['extras']['lg']['tex'][0]), picture(m['extras']['lg']['tex'][1])) for m in grounds}
+    for m in grounds:
+        lg = m['extras']['lg']
+        t = lg['tex']
+        soil = (picture(t[2]), picture(t[3]))
+        if soil[::-1] in grass and soil not in grass:
+            m['extras'] = dict(m['extras'], lg=dict(lg, tex=[t[0], t[1], t[3], t[2], *t[4:]]))
+
+
 def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom=False, walk=None, below=(), banks=None, currents=None):
     """(the bytes of models/<zone>.glb, the names of the pictures it could not find). `model`: gfbmdl.load's; `materials`: make_materials.settings
     of the same file; `boxes`: {zone: (x0, z0, width, height) in the area's cells} of every zone drawn from this model. `motion` ({clip name:
@@ -1208,6 +1223,7 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             j['scenes'][0]['nodes'].append(len(j['nodes']) - 1)
     if motion:
         opening(j, motion, acc, bones)
+    one_soil_order(j)
     j['buffers'] = [dict(byteLength=len(binary))]
     for key in [k for k, v in j.items() if v == []]:
         del j[key]
@@ -4053,6 +4069,16 @@ def dress_kind(zone):
     return sets.get('_gym' if name.endswith('_gym') else name, kind)
 
 
+def wall_top(model, index, entry):
+    """What a wall block's top wears: the dress's `cap` material, laid by its own repeat; None where it names none the donor has. The
+    Tanoby chambers' walls had tops as dark as their faces, the cap only on the low walls (BUG-5e1a7bb9)."""
+    if entry.get('cap') not in index:
+        return None
+    material = index[entry['cap']]
+    k = repeat_of(triangles(model, (0, 0)), material)
+    return material, (0.0, 0.0, k, k)
+
+
 def kind_dress(romfs, world, work, kind):
     """(the dress of `kind` of added place, its files) from dress.json: a floor tile and a wall block wearing the named Let's Go zone's own
     materials; None where the table makes no dress for the kind or the world lacks what it names."""
@@ -4077,7 +4103,8 @@ def kind_dress(romfs, world, work, kind):
         material = index[entry[part]]
         k = repeat_of(triangles(model, (0, 0)), material)
         blocks = [(material, b, (0.0, 0.0, k, k)) for _, b in made_gates.parts(block, 1)]
-        data, _ = zone_glb(made_gates.built(block, blocks, model['textures'], model['materials']), settings, pictures, 'piece', {'piece': (0, 0, 1, 1)})
+        top = wall_top(model, index, entry) if part == 'wall' else None
+        data, _ = zone_glb(made_gates.built(block, blocks, model['textures'], model['materials'], **({'top': top} if top else {})), settings, pictures, 'piece', {'piece': (0, 0, 1, 1)})
         uris[part] = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
         write(os.path.join(world, uris[part]), data)
         files |= {uris[part], *worn(data)}
