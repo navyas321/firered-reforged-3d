@@ -457,12 +457,12 @@ pub(super) fn update(
         measure.view_px = 2. * depth * (p.fov * 0.5).tan() * p.aspect_ratio / 240.;
     }
     let out = drive(&mut director.player, screen.active, [height(0), height(1), height(2), height(3)], measure, &mut last);
+    // BC-23: this frame's pose (the Transform the camera wrote), not last frame's propagated one.
+    let cam_pose = cam.map(|(g, _)| (g.translation, g.rotation));
     // The tint of the view: over the whole of it, or behind the battlers (the backdrop alone). Under one that is over the whole view
     // a veil behind the battlers may stand too.
     for (under, colour, on_backdrop, falls) in [(false, out.tint, out.tint_on_backdrop, out.tint_falls), (true, out.under, true, false)] {
         let want = if colour[3] > 0.002 { Some(colour) } else { None };
-        // BC-23: this frame's pose (the Transform the camera wrote), not last frame's propagated one.
-        let cam_pose = cam.map(|(g, _)| (g.translation, g.rotation));
         let tint_at = cam_pose.map_or(TINT_DISTANCE, |(pos, rot)| {
             let forward = rot * Vec3::NEG_Z;
             let battlers: Vec<(f32, f32)> = (0..layout.count()).map(|s| ((layout.battler(s) - pos).dot(forward), height(s))).collect();
