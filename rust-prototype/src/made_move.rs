@@ -632,10 +632,15 @@ pub fn look_in(looks: &HashMap<String, Look>, material: &str) -> Option<Look> {
     looks.get(material.strip_suffix("__blend").unwrap_or(material)).cloned()
 }
 
+/// RAPID SPIN's bands are born to frame 27 and live to 52: whether Diamond draws them past the step's end is being looked up.
+const OUTLIVES: bool = false;
+
 #[derive(Debug, Clone)]
 pub struct Made {
     /// Its colour numbers are screen values (a Brilliant Diamond move).
     screen: bool,
+    /// A Brilliant Diamond particle born in its step lives out its own life after it (`OUTLIVES`).
+    outlives: bool,
     pub rate: f32,
     pub end: f32,
     steps: Vec<Step>,
@@ -1244,7 +1249,7 @@ impl Made {
                 scale.screen = screen;
             }
         }
-        Ok(Made { pair, screen, rate, end, steps, hits, marks: file.marks, view: file.view, files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None, charge: None })
+        Ok(Made { pair, screen, outlives: OUTLIVES, rate, end, steps, hits, marks: file.marks, view: file.view, files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None, charge: None })
     }
 
     /// The frames the look of the engine's hit number `turn` plays: the whole move, or a chain attack's window for that hit (the last
@@ -1947,7 +1952,7 @@ impl Made {
     /// Every particle alive at a frame. `anchor` gives a Pokemon's point (the user 0, the target 1; the game's node number).
     pub fn sprites(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Vec<Sprite> {
         let mut out = Vec::new();
-        for s in self.steps.iter().filter(|s| s.what == "particle" && s.at <= frame && s.from <= frame && frame <= s.to.max(s.at)) {
+        for s in self.steps.iter().filter(|s| s.what == "particle" && s.at <= frame && s.from <= frame && (frame <= s.to.max(s.at) || self.outlives && !self.lets_go())) {
             let Some(emitters) = self.files.get(&s.file) else { continue };
             let s = &Step { sized: self.sized_by("particle_place", s.handle, frame, &anchor), ..s.clone() };
             let lens = self.before_lens(s, frame);
@@ -1997,10 +2002,11 @@ impl Made {
             let emitters = turned.as_deref().unwrap_or(emitters.as_slice());
             let first = out.len();
             for (n, e) in emitters.iter().enumerate() {
-                if last < s.to && last <= s.at + e.delay || taken && self.goes_with(s, e, frame) {
+                // Past its step only what was born in it lives on, and nothing that was meant to stand as long as the step did.
+                if last < s.to && last <= s.at + e.delay || taken && self.goes_with(s, e, frame) || frame > s.to.max(s.at) && (e.life > self.end || s.to <= s.at + e.delay) {
                     continue;
                 }
-                self.emit(frame, s, n, emitters, &origin, last, &mut out);
+                self.emit(frame, s, n, emitters, &origin, last.min(s.to.max(s.at)), &mut out);
             }
             // Brilliant Diamond's screen is its own view; Let's Go's places are the lens's centimetres already.
             let view = self.screen && self.on_screen(s) && self.lens_step(s.handle, frame).is_none();
@@ -3576,6 +3582,21 @@ mod tests {
         let (all, stopped) = (of(""), of(r#",{"at":88,"to":88,"do":"particle_stop","handle":3}"#));
         assert_eq!([75., 87., 123.].map(|f| count(&all, f)), [1, 4, 5]);
         assert_eq!([87., 88., 123.].map(|f| count(&stopped, f)), [4, 0, 0]);
+    }
+
+    /// A Diamond step ends at 10 with a particle of 30 frames' life in the air and one meant to stand for good.
+    #[test]
+    fn a_diamond_particle_may_live_out_past_its_step() {
+        let mut m = Made::parse(
+            r#"{"format":1,"screen":true,"move":{"rate":30,"end":40,"steps":[{"at":0,"to":10,"do":"particle","handle":1,"file":"f"}]},
+              "files":{"f":[{"count":1,"life":30,"size":[5,5,5]},{"count":1,"life":3000000,"size":[5,5,5]}]}}"#,
+        )
+        .expect("the made-up move reads");
+        m.outlives = false;
+        assert_eq!(m.sprites(20., anchor).len(), 0);
+        m.outlives = true;
+        assert_eq!(m.sprites(20., anchor).iter().map(|s| s.emitter).collect::<Vec<_>>(), [0]);
+        assert_eq!(m.sprites(31., anchor).len(), 0);
     }
 
     /// A set turned about z rolls with it what stands off its point (a path, a shape) and a card of its own plane: CRUNCH's rows of
