@@ -1358,7 +1358,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             }
         }
         if (lg.kind == KIND_CHAR && (lg.flags & F_CLASSIC_COLOUR) != 0u) {
-            lit = classic_colour(lit, in, pbr_input);
+            // A move's wash is laid as the material's own light (move_screen.rs `washed`): the hue rebuild would take its colour
+            // for the pictures', so it runs without it and the wash is added after (BUG-ad706e76).
+            let laid = pbr_input.material.emissive.rgb * mix(1.0, view_bindings::view.exposure, pbr_input.material.emissive.a);
+            lit = classic_colour(lit - laid, in, pbr_input) + laid;
             // The rim keeps classic's brightness and takes the texture's own colour, without the shaded
             // side's saturation boost (boosted, a yellow rim turned a saturated green-yellow fringe).
             let col = pbr_input.material.base_color.rgb;
