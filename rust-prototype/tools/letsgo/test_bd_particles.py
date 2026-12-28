@@ -201,3 +201,13 @@ def test_a_materials_unused_key_slots_are_no_keys():
     e, unread = {'draw': 'mesh'}, {'combiner lightparam01'}
     bd_particles.light_bd(e, floats, unread, {'colour_2': [[0.0, 1.0, 1.0, 1.0]]})
     assert not unread and e['lit'] == [1.0, 0.5] and e['colour_2'], "one key over seven empty slots is a figure that stands: %r" % e
+
+
+def test_a_light_key_that_settles_early_is_the_held_one():
+    moved = [(0.1, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.16), (0.0, 0.0, 0.0, 1.0)]
+    assert bd_particles.held_key(moved) == (0.0, 0.0)
+    assert bd_particles.held_key([(1.0, 0.5, 0.0, 1.0)]) == (1.0, 0.5)
+    assert bd_particles.held_key([(0.1, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.6)]) is None, "changing through the life is not one figure"
+    e, unread = {'draw': 'mesh'}, {'combiner lightparam01'}
+    bd_particles.light_bd(e, {'_keywords': {'_COMBINER_LIGHTPARAM01'}, '_dissolve_keys': moved}, unread, {})
+    assert not unread and e['lit'] == [0.0, 0.0], e

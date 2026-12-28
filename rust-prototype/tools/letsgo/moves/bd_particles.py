@@ -240,16 +240,31 @@ def real_keys(keys):
     return keys
 
 
+# A light key that changes only at the start of the life, and then holds: the held one is read (a reading; the player takes one
+# figure for a life). This is the latest share of the life by which it must hold.
+SETTLED = 0.2
+
+
+def held_key(keys):
+    """The (x, y) a material's light keys hold for the life: their one figure, or the one they settle on by `SETTLED`; None else."""
+    figure = lambda k: (round(k[0], 4), round(k[1], 4))
+    if len({figure(k) for k in keys}) == 1:
+        return keys[0][:2]
+    settled = min(k[3] for k in keys if figure(k) == figure(keys[-1]))
+    return keys[-1][:2] if settled <= SETTLED else None
+
+
 def light_bd(e, floats, unread, second):
     """`_COMBINER_LIGHTPARAM01` on a mesh (`light_bd`): as Let's Go's lit meshes, whose twins hold the same numbers, the first light
     table is read `x` further on and `y` of the second is added, `x`, `y` of the first key `_CombinerAnim0_0`. The second colour is
     kept. Keys that differ over the life, or an emitter that is no mesh, are not read."""
     from . import lg_particles
     keys = floats.get('_dissolve_keys') or ()
-    if (combiner_of(floats) != 'lightparam01' or 'light_bd' not in lg_particles.ON or e.get('draw') != 'mesh' or not keys
-            or len({(round(k[0], 4), round(k[1], 4)) for k in keys}) != 1):
+    if (combiner_of(floats) != 'lightparam01' or 'light_bd' not in lg_particles.ON
+            or e.get('draw') != 'mesh' or not keys or held_key(keys) is None):
         return
-    e['lit'] = [_n(keys[0][0]), _n(keys[0][1])]
+    held = held_key(keys)
+    e['lit'] = [_n(held[0]), _n(held[1])]
     e.update(second)
     unread.discard('combiner lightparam01')
 
