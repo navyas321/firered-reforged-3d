@@ -2956,6 +2956,42 @@ def house_fronts(zone):
     return zone if out == list(walls) else dict(zone, walls=out)
 
 
+def floor_phases(shaped, repeat):
+    """The floor tile `shaped` (made_gates' one-cell block, its picture `repeat` times over a cell) for each place in the picture, where the
+    picture goes over a whole number of cells above one: [tile of phase (x, z), row by row]; else []. One tile alone began the picture anew
+    in every cell. The corners are worded as the made ground words them (across, then down), from the cell's own place."""
+    cells = round(1 / repeat) if repeat else 0
+    if cells < 2 or abs(1 / repeat - cells) > 0.1:
+        return []
+    out = []
+    for j in range(cells):
+        for i in range(cells):
+            meshes = []
+            for mesh in shaped['meshes']:
+                stride = struct.calcsize(''.join(gf2glb.FS[a['fmt']][0] * a['count'] for a in mesh['attrs']).join(('<', '')))
+                data = bytearray(mesh['data'])
+                for at in range(0, len(data), stride):
+                    x, _, z, _, up = struct.unpack_from('<5f', data, at)
+                    if up > 0.5:
+                        struct.pack_into('<2f', data, at + 24, (x / made_ground.UNITS + 0.5 + i) / cells, (z / made_ground.UNITS + 0.5 + j) / cells)
+                meshes.append(dict(mesh, data=bytes(data)))
+            out.append(dict(shaped, meshes=meshes))
+    return out
+
+
+def phased(rows, dress):
+    """`rows` with each floor tile that has phases (the dress's `floor_phases`) told the one of its cell."""
+    phases = dress.get('floor_phases') or {}
+    out = []
+    for row in rows:
+        tiles = phases.get(row['model'])
+        if tiles:
+            cells = math.isqrt(len(tiles))
+            row = dict(row, model=tiles[math.floor(row['at'][2]) % cells * cells + math.floor(row['at'][0]) % cells])
+        out.append(row)
+    return out
+
+
 def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     """(FORM.md, "Added zones") The pieces of a place Let's Go lacks: a floor piece in every cell that is not '#' or water, its floor kind's,
     and a wall piece in every '#' cell beside one by a side that is not `taken` (a building stands there). `dress`: {"floor": {floor kind: piece}, "wall": piece}.
@@ -3128,7 +3164,7 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
                     row = dict(row, at=[ax, round(foot + (up - foot) * least / size, 4), az], scale=[least] * 3)
             kept_.append(row)
         out = kept_
-    return out
+    return phased(out, dress)
 
 
 def litter(zone, pieces, open_, kept, height):
@@ -3720,10 +3756,10 @@ def bordered(zone, tile, zones, dress, housed=(), world=None, files=None):
             if files is not None:
                 files |= theirs
         rock = set(rises)
-    floors = set(dress.get('floor', {}).values())
+    floors = set(dress.get('floor', {}).values()) | {tile_ for tiles in (dress.get('floor_phases') or {}).values() for tile_ in tiles}
     moved = [p for p in moved if not (p['model'] in floors and (math.floor(p['at'][0]), math.floor(p['at'][2])) in rock)]
     under = [dict(model=tile, at=[x + 0.5, y, z + 0.5], turn=0, scale=[1, 1, 1], dress=FLOOR) for x, z, letter, y in cells if letter not in '.~' and (x, z) not in rock]
-    return under + made + moved, [side for side in skirt.SIDES if side in sea]
+    return phased(under, dress) + made + moved, [side for side in skirt.SIDES if side in sea]
 
 
 def carried(zone, under, tile, zones=None, dress=None, housed=(), world=None, files=None):
@@ -4246,13 +4282,22 @@ def kind_dress(romfs, world, work, kind):
         # a wall's top in a picture of its own (`top`): without it the Tanoby chambers' tops were as dark as their faces (BUG-5e1a7bb9)
         pale = part == 'wall' and pictured(model, settings, index, texdir, entry['wall'], entry.get('top'))
         worn_by, said = pale[:2] if pale else (model, settings)
-        if pale and entry.get('studs'):      # FireRed's studs, in the top's pale stone (BUG-5e1a7bb9)
-            blocks += [(pale[2], b, (0.0, 0.0, k, k)) for _, b in made_gates.parts('dress_studs', 1)]
+        if pale and entry.get('studs'):      # FireRed's studs, blue in a violet ring (BUG-5e1a7bb9)
+            for stud in ('stud_ring', 'stud_blue'):
+                made_gates.stud_picture(stud).save(os.path.join(texdir, stud + '.png'))
+                textures, materials, said, number = made_gates.repictured(worn_by['textures'], worn_by['materials'], said, index[entry['wall']], stud, '_' + stud)
+                worn_by = dict(worn_by, textures=textures, materials=materials)
+                blocks += [(number, b, (0.0, 0.0, 1.0, 1.0)) for m, b in made_gates.parts('dress_studs', 1) if m == stud]
         shaped = made_gates.built(block, blocks, worn_by['textures'], worn_by['materials'], **({'top': (pale[2], (0.0, 0.0, k, k))} if pale else {}))
-        data, _ = zone_glb(shaped, said, pictures, 'piece', {'piece': (0, 0, 1, 1)})
-        uris[part] = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
-        write(os.path.join(world, uris[part]), data)
-        files |= {uris[part], *worn(data)}
+        tiles = []
+        for shaped_ in (floor_phases(shaped, k) if block == 'dress_floor' else []) or [shaped]:
+            data, _ = zone_glb(shaped_, said, pictures, 'piece', {'piece': (0, 0, 1, 1)})
+            tiles.append('pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24])
+            write(os.path.join(world, tiles[-1]), data)
+            files |= {tiles[-1], *worn(data)}
+        uris[part] = tiles[0]
+        if len(tiles) > 1:
+            extra.setdefault('floor_phases', {})[tiles[0]] = tiles
     road = index[entry['floor']]
     source = model['materials'][road]
     if 'path' in uris and (source.get('shader') or '').startswith('FieldGroundShader') and any(m_[0] == 'BlendTex' for m_ in source['maps']) \
@@ -5697,7 +5742,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
             files.update([uri], worn(data))
         else:
             dress, theirs = kind_dress(pieces.romfs, world, pieces.work, 'town') or plain_dress(world)
-            out += [dict(model=dress['floor']['ground'], at=[x + 0.5, top, z + 0.5], turn=0, scale=[1, 1, 1]) for x, z in land]
+            out += phased([dict(model=dress['floor']['ground'], at=[x + 0.5, top, z + 0.5], turn=0, scale=[1, 1, 1]) for x, z in land], dress)
             files.update(theirs)
     laid = [cell for what, cell in asked if what == 'grass']
     if not zone.get('source'):      # a place Let's Go lacks: its own tall grass, where FireRed rolls land encounters

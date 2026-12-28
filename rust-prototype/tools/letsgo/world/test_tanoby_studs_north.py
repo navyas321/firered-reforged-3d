@@ -6,14 +6,26 @@ import made_gates
 import make_zone
 
 
-def test_a_studded_block_has_two_rows_of_studs_on_its_south_face():
-    """FireRed's Tanoby blocks wear two rows of studs on the face one sees; ours were bare (BUG-5e1a7bb9)."""
+def test_a_studded_block_has_two_rows_of_round_blue_studs_in_violet_rings():
+    """FireRed's Tanoby blocks wear two rows of round blue studs in a dark violet ring; ours were bare, then pale squares that read as lit
+    windows (BUG-5e1a7bb9)."""
     studs = made_gates.parts('dress_studs', 1)
-    rows = {round((b[2] + b[3]) / 2, 2) for _, b in studs}
-    assert len(rows) == 2 and len(studs) == 4, 'two rows of two'
-    for _, (x0, x1, y0, y1, z0, z1) in studs:
-        assert -0.5 < x0 < x1 < 0.5 and 0 < y0 < y1 < 0.7, 'in the lower part of a face 1.2 high'
-        assert z0 == 0.5 and 0.5 < z1 < 0.6, 'out from the south face, not sunk in it'
+    assert {m for m, _ in studs} == {'stud_ring', 'stud_blue'}
+    at = lambda b: (round((b[0] + b[1]) / 2, 2), round((b[2] + b[3]) / 2, 2))
+    places = {at(b) for _, b in studs}
+    assert len({y for _, y in places}) == 2 and len(places) == 4, 'two rows of two'
+    for x, y in places:
+        ring, blue = [[b for m, b in studs if m == kind and at(b) == (x, y)] for kind in ('stud_ring', 'stud_blue')]
+        for boxes in (ring, blue):
+            wide, high = max(b[1] - b[0] for b in boxes), max(b[3] - b[2] for b in boxes)
+            assert not any(b[1] - b[0] == wide and b[3] - b[2] == high for b in boxes), 'its corners cut off: round, no square'
+        assert max(b[1] - b[0] for b in blue) < max(b[1] - b[0] for b in ring) and blue[0][5] > ring[0][5], 'blue inside the ring, in front'
+        for x0, x1, y0, y1, z0, z1 in ring + blue:
+            assert -0.5 < x0 < x1 < 0.5 and 0 < y0 < y1 < 0.7 and z0 == 0.5 and 0.5 < z1 < 0.6
+    r, g, b = made_gates.stud_picture('stud_blue').convert('RGB').getpixel((4, 4))
+    assert b > r + 60 and b > g
+    r, g, b = made_gates.stud_picture('stud_ring').convert('RGB').getpixel((4, 4))
+    assert b > r > g and b < 130, 'dark violet'
 
 
 def test_the_north_wall_s_pictures_are_yellow_brick_and_a_grey_panel():

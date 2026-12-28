@@ -6408,6 +6408,43 @@ def test_no_tree_stands_between_the_camera_and_who_walks_a_way_between_trees():
     assert not [r for r in _firs(low) if 4 <= r['at'][0] <= 6 and 7 <= r['at'][2] < 8], _firs(low)
 
 
+def test_the_cell_over_the_records_console_is_counter():
+    """The lobby's counter runs on under the console's screen (FireRed's tile 0x2E8): it was made a low wall, a bare grey square in the
+    counter's red top (BUG-5e1a7b85)."""
+    tiles = [[0, 0, 0], [0, 0x2E8, 0], [0, 0x2F0, 0]]
+    assert {(1, 1), (1, 2), (0, 2)} == make_zone.made_tiled.of_tiles(tiles, 'trainer_tower')['counters']
+
+
+def test_a_floor_tile_s_picture_runs_on_from_cell_to_cell():
+    """BUG-5e1a7bfc: Let's Go's forest floor goes over three cells, and each cell of the ring past Pattern Bush began it anew: a grid of
+    squares in the lawn. A tile for each place in the picture, its corners worded as the made ground words them (across, then down)."""
+    block = (-0.5, 0.5, -0.02, 0.0, -0.5, 0.5)
+    shaped = make_zone.made_gates.built('dress_floor', [(0, block, (0.0, 0.0, 1 / 3, 1 / 3))], ['t'], [dict(name='grass')])
+    tiles = make_zone.floor_phases(shaped, 1 / 3)
+    assert len(tiles) == 9
+
+    def edge(tile, x=None, z=None):
+        data = tile['meshes'][0]['data']
+        got = set()
+        for v in struct.iter_unpack('<8f', bytes(data)):
+            px, _, pz, _, ny, _, u, w = v
+            if ny > 0.5 and (x is None or px / 100 == pytest.approx(x)) and (z is None or pz / 100 == pytest.approx(z)):
+                got.add((round(pz / 100 if x is not None else px / 100, 3), round(u % 1, 3) % 1, round(w % 1, 3) % 1))
+        return got
+    for i in range(4):
+        assert edge(tiles[i % 3], x=0.5) == edge(tiles[(i + 1) % 3], x=-0.5) and edge(tiles[i % 3 * 3], z=0.5) == edge(tiles[(i + 1) % 3 * 3], z=-0.5)
+    assert make_zone.floor_phases(shaped, 1.0) == [] and make_zone.floor_phases(shaped, 0.29) == []
+
+
+def test_the_floor_s_rows_take_the_tile_of_their_cell():
+    nine = ['p%d' % n for n in range(9)]
+    dress = dict(floor=dict(ground='p0'), floor_phases={'p0': nine})
+    rows = [dict(model='p0', at=[x + 0.5, 0, z + 0.5]) for x, z in ((0, 0), (1, 0), (0, 1), (5, 4), (-1, -1))] + [dict(model='other', at=[1.5, 0, 1.5])]
+    assert [p['model'] for p in make_zone.phased(rows, dress)] == ['p0', 'p1', 'p3', 'p5', 'p8', 'other']
+    got = make_zone.dressed(dict(zone='c', kind='room', cells=['...', '...']), dress)
+    assert {(int(p['at'][0]), int(p['at'][2]), p['model']) for p in got} == {(x, z, nine[z * 3 + x]) for x in range(3) for z in range(2)}
+
+
 def test_a_thing_against_a_made_room_s_wall_stands_before_its_face(tmp_path):
     """BUG-5e1a7bf2: a made room's wall is drawn with its face at the south edge of its shut cell, and the 32 bookshelves of eight rooms stood
     at that cell's middle, inside the wall, unseen; a picture hung on the face itself flickered. A thing stands with its back at the face, its
