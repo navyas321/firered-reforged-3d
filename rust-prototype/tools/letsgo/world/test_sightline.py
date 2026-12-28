@@ -76,3 +76,13 @@ def test_a_cell_behind_our_house_that_a_camera_box_reaches_stays_walked(tmp_path
     assert not {c for c in shut if c[1] < 4}, shut
     under = np.array([[[x, 3.0, z] for x, z in ((0, 3), (7, 3), (7, 4))], [[x, 3.0, z] for x, z in ((0, 3), (7, 4), (0, 4))]], float)
     assert (3, 3) not in sightline.reached(under, [(3, 3)], zone['heights']), 'a roof over the cell itself'
+
+
+def test_a_box_sees_red_from_the_chest_up_over_the_sloping_lip_of_let_s_go_s_rock():
+    """Route 23 (18, 35): the rule read level ground alone and stopped at 55 degrees, and the rock's slope left only his cap."""
+    cells = ['.', '#', '#', '#']
+    lip = [[[0, 3.1, 1.75], [1, 3.1, 1.75], [1, 3.4, 2.25]], [[0, 3.1, 1.75], [1, 3.4, 2.25], [0, 3.4, 2.25]]]
+    box, = sightline.boxes(sightline.pitches(sightline.rises(lip, [(0, 0)], [[0]] * len(cells))))
+    pitch = math.radians(math.degrees(math.asin((box['eye'][1] - sightline.TARGET) / sightline.BOOM)))
+    height = lambda d: sightline.CHEST + d * sightline.slope(math.degrees(pitch), sightline.CHEST)
+    assert height(1.51) >= 3.1 + (2.01 - 1.75) * 0.6 - 0.01, box

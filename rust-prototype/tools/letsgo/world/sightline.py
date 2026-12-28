@@ -5,7 +5,9 @@ import math
 
 # riding.rs: CAMERA_PITCH_OUT, CAMERA_BOOM_OUT, CAMERA_TARGET, CAMERA_FOV_MADE and RED_LINES' lowest; the feet are a little over the floor
 PITCH, BOOM, TARGET, FOV, MIDDLE, FEET = 32, 10.5, 1.15, 34.5, 0.6, 0.1
-STEEPEST = 55
+CHEST = 0.9      # what a box must show at least: RED from the chest up (BUG-5e1a7c0f)
+FEET_UP_TO = 55      # as steep as a box goes to see the feet
+STEEPEST = 60        # and as steep as it goes where less would not show RED from the chest up (Route 23's rock, BUG-5e1a7bf8)
 # how far south of RED's cell middle the ground is read, from the cell's own south edge
 NEAR = [0.51 + 0.25 * k for k in range(30)]
 
@@ -36,7 +38,9 @@ def pitches(found, middle=MIDDLE, feet=FEET):
     out = {}
     for cell, rows in found.items():
         if any(top > middle + d * slope(PITCH, middle) for d, top in rows):
-            out[cell] = next((p for p in range(PITCH + 1, STEEPEST) if all(top <= feet + d * slope(p, feet) for d, top in rows)), STEEPEST)
+            sees = lambda p, at: all(top <= at + d * slope(p, at) for d, top in rows)
+            out[cell] = next((p for p in range(PITCH + 1, FEET_UP_TO) if sees(p, feet)),
+                             next((p for p in range(FEET_UP_TO, STEEPEST) if sees(p, CHEST)), STEEPEST))
     return out
 
 
@@ -62,7 +66,6 @@ def boxes(asked):
     return out
 
 
-CHEST = 0.9      # BUG-5e1a7c0f: behind a house RED is to be seen from the chest up
 
 
 def of_houses(drawn, cells, heights):

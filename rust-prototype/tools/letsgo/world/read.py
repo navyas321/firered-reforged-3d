@@ -208,7 +208,7 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             cells = [''.join('#' if (x, z) in under else c for x, c in enumerate(row)) for z, row in enumerate(cells)]
             say('%s: %d cells under a terrace closed' % (name, len(under)))
         views = placing.cameras(lists.get(name, {}).get(placing.CAMERAS, []), f['origin'], walked[name] | {tuple(c) for c in shut(name, g, walked[name])})
-        if kind in ('town', 'route') and (added := sightline.of_zone(terrace.ground(romfs, where[name], f['origin']), cells, g['heights'], kind, views)):
+        if kind in ('town', 'route') and (added := sightline.of_zone(terrace.ground(romfs, where[name], f['origin'], level=False), cells, g['heights'], kind, views)):
             say('%s: %d camera boxes over walked cells its ground hides' % (name, len(added)))
             views = views + added
         _write(os.path.join(out, 'zones', name + '.json'), {
