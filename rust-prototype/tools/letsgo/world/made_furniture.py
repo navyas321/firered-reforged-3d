@@ -22,6 +22,9 @@ FROM = {0x81: ('t008r0101', 'shelf06'), 0x82: ('t008r0201', 'showcase_01'), 0x83
         0xA3: ('t003r0101', 'display_screen'), 0x8E: ('t001r0301', 'whiteboard'), 0x8F: ('t007r0401', 'poster02'), 0xA0: ('r005r0101', 'machine05_01'),
         # signs (Center, Mart, Indigo Plateau's two): the notice board of Mt. Moon's mouth
         **{behavior: ('r004d0101', 'signboard_keiziban') for behavior in (0x87, 0x88, 0x91, 0x92)}}
+# FireRed draws a bookcase two cells wide: two bookshelf cells side by side take one of Let's Go's with books in it (1.82 wide, Lorelei's),
+# at its own size. FROM's `shelf06` of those rooms is a steel locker (bm_shelf15_01: a door with vent slits), which one lone cell alone keeps.
+PAIRS = {0x81: ('t007r0701', 'bm_shelf01')}
 # FireRed's region map and boards are laid at their own size, on the middle of the cells they span, never shrunk to one (D-1786): what is
 # wider than its cell hangs over the wall beside it, and moves along the wall where another hung thing is there.
 OWN_SIZE = frozenset((0x85, 0x8E, 0x93))

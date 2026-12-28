@@ -6656,3 +6656,21 @@ def test_the_rock_past_a_north_edge_stands_as_high_as_the_mountain_beside_it():
     got = make_zone.backdrop(ring, tops)
     assert [c[3] for c in got] == [0.0, 7.0, 7.0, 0.0, 0.0, 0.0, 0.0], got
     assert [c[:3] for c in got] == [c[:3] for c in ring]
+
+
+def test_two_bookshelf_cells_take_one_bookcase_with_books_at_its_own_size(tmp_path):
+    """FireRed's bookcases are two cells wide; a steel locker stood on each of their cells (BUG-5e1a7bf2)."""
+    asked_for = []
+
+    class Fake:
+        low, size, wide = {}, {}, {}
+
+        def part(self, zone, part, **kw):
+            asked_for.append(part)
+            return 'pieces/%s.glb' % part, set(), {'bm_shelf01': 1.82, 'shelf06': 1.24}[part], False
+
+    zone = dict(zone='z', kind='room', cells=['#######', '.......'])
+    acts = [('act', dict(cell=[x, 0], behavior=0x81)) for x in (0, 1, 2, 3, 5)]
+    made, _ = make_zone.make_things(acts, zone, None, None, None, Fake(), str(tmp_path), lambda line: None)
+    got = [(r['model'], r['at'][0], r['scale'][0]) for r in made]
+    assert got == [('pieces/bm_shelf01.glb', 1.0, 1), ('pieces/bm_shelf01.glb', 3.0, 1), ('pieces/shelf06.glb', 5.5, 0.8065)], got
