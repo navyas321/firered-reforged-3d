@@ -443,6 +443,13 @@ def bare(e):
         e['draw'] = 'none'
 
 
+def lie_on_the_sea(name, e):
+    """The leaving ship's water sheets lie on the sea. The file stands them in their emitter's plane (`own`), 21 m by 5 m, leaned by a
+    turn the player does not read: upright they were a net over her hull and across the pier, which Let's Go's frames do not show."""
+    if name == 'ev0440_WaterSplash' and e.get('draw') == 'own' and 'mesh' not in e:
+        e['draw'] = 'flat'
+
+
 def plain(out_dir):
     """The picture of a mesh whose file names none (a fountain's jet): white, so that it shows the colour and the blend the file
     gives it. The game draws no emitter without a picture."""
@@ -553,6 +560,7 @@ def make(romfs, world, log=print):
                 unpack(e, out_dir)
                 white(e, out_dir)
                 bare(e)
+                lie_on_the_sea(name, e)
                 if i in steps:
                     made.in_step(e, steps[i])
             made.square_ends(laid, out_dir)
