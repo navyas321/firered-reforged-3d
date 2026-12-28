@@ -1151,3 +1151,207 @@ mod tests {
         assert_eq!(state(false), None);
     }
 }
+
+/// The head of a shader made from a material's own program (`made_move::Program`): what it reads, under the names the maker's
+/// text calls them by.
+const PROGRAM_HEAD: &str = r#"#import bevy_pbr::forward_io::VertexOutput
+struct Held { numbers: array<vec4<f32>, 16>, colours: array<vec4<f32>, 8> };
+@group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> held: Held;
+@group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture0: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(2) var sample0: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(3) var picture1: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(4) var sample1: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(5) var picture2: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(6) var sample2: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(7) var picture3: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(8) var sample3: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(9) var picture4: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(10) var sample4: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(11) var picture5: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(12) var sample5: sampler;
+"#;
+
+/// The whole shader of a program whose text is `text` and whose inputs, by their places, are `inputs`.
+pub(super) fn program_source(text: &str, inputs: &std::collections::HashMap<String, String>) -> String {
+    let mut places: Vec<(usize, &str)> = inputs.iter().filter_map(|(at, kind)| Some((at.parse().ok().filter(|at| *at < 8)?, kind.as_str()))).collect();
+    places.sort_unstable();
+    // (`program` names the numbers and the colours as the head holds them)
+    let body = text.replace("numbers[", "held.numbers[").replace("colours[", "held.colours[");
+    let mut fill = String::new();
+    for (at, kind) in places {
+        let (value, needs) = match kind {
+            "uv0" => ("vec4<f32>(in.uv, in.uv)", "VERTEX_UVS_A"),
+            "uv1" => ("vec4<f32>(in.uv_b, in.uv_b)", "VERTEX_UVS_B"),
+            "colour" => ("in.color", "VERTEX_COLORS"),
+            "normal" => ("vec4<f32>(normalize(in.world_normal), 0.0)", ""),
+            "place" => ("in.world_position", ""),
+            _ => continue,
+        };
+        let line = format!("    a[{at}] = {value};\n");
+        if needs.is_empty() {
+            fill += &line;
+        } else {
+            fill += &format!("#ifdef {needs}\n{line}#endif\n");
+        }
+    }
+    format!("{PROGRAM_HEAD}{body}\n@fragment\nfn fragment(in: VertexOutput) -> @location(0) vec4<f32> {{\n    var a: array<vec4<f32>, 8>;\n{fill}    return program(a);\n}}\n")
+}
+
+/// The shader of one program text, one for each text: the same text gives the same handle.
+pub(super) fn program_shader(shaders: &mut Assets<Shader>, text: &str, inputs: &std::collections::HashMap<String, String>) -> Handle<Shader> {
+    use std::hash::{Hash, Hasher};
+    let source = program_source(text, inputs);
+    let mut halves = [0u64; 2];
+    for (at, half) in halves.iter_mut().enumerate() {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (at, &source).hash(&mut hasher);
+        *half = hasher.finish();
+    }
+    let id = bevy::asset::uuid::Uuid::from_u64_pair(halves[0], halves[1]);
+    let handle = Handle::Uuid(id, std::marker::PhantomData);
+    if shaders.get(&handle).is_none() {
+        let _ = shaders.insert(handle.id(), Shader::from_wgsl(source, "made_program.wgsl"));
+    }
+    handle
+}
+
+/// How a program's part is laid on by its file's word: solid, over by its alpha, or with its colour already in that share.
+pub(super) fn program_blend(blend: &str) -> Option<bevy::render::render_resource::BlendState> {
+    use bevy::render::render_resource::BlendState;
+    match blend {
+        "solid" => None,
+        "premultiplied" => Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+        _ => Some(BlendState::ALPHA_BLENDING),
+    }
+}
+
+#[derive(Clone, Debug, Default, ShaderType)]
+pub(super) struct Held {
+    pub numbers: [Vec4; 16],
+    pub colours: [Vec4; 8],
+}
+
+impl Held {
+    /// The numbers four to a row in their order, and the colours; what there is no room for is left out.
+    pub(super) fn of(numbers: &[f32], colours: &[[f32; 4]]) -> Held {
+        let mut held = Held::default();
+        for (at, n) in numbers.iter().take(64).enumerate() {
+            held.numbers[at / 4][at % 4] = *n;
+        }
+        for (into, colour) in held.colours.iter_mut().zip(colours) {
+            *into = Vec4::from(*colour);
+        }
+        held
+    }
+}
+
+/// What a `ProgramPart`'s pipeline depends on.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) struct ProgramKey {
+    pub shader: Handle<Shader>,
+    pub blend: String,
+    pub through: bool,
+}
+
+impl From<&ProgramPart> for ProgramKey {
+    fn from(m: &ProgramPart) -> Self {
+        ProgramKey { shader: m.shader.clone(), blend: m.blend.clone(), through: m.through }
+    }
+}
+
+/// An effect model's material drawn by its own program.
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+#[bind_group_data(ProgramKey)]
+pub(super) struct ProgramPart {
+    pub shader: Handle<Shader>,
+    pub blend: String,
+    pub through: bool,
+    #[uniform(0)]
+    pub held: Held,
+    #[texture(1)]
+    #[sampler(2)]
+    pub picture0: Option<Handle<Image>>,
+    #[texture(3)]
+    #[sampler(4)]
+    pub picture1: Option<Handle<Image>>,
+    #[texture(5)]
+    #[sampler(6)]
+    pub picture2: Option<Handle<Image>>,
+    #[texture(7)]
+    #[sampler(8)]
+    pub picture3: Option<Handle<Image>>,
+    #[texture(9)]
+    #[sampler(10)]
+    pub picture4: Option<Handle<Image>>,
+    #[texture(11)]
+    #[sampler(12)]
+    pub picture5: Option<Handle<Image>>,
+}
+
+impl Material for ProgramPart {
+    fn alpha_mode(&self) -> AlphaMode {
+        if self.blend == "solid" { AlphaMode::Opaque } else { AlphaMode::Blend }
+    }
+
+    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+        let key = key.bind_group_data;
+        // Both sides are drawn, as the models' flat parts want (made_light.rs).
+        descriptor.primitive.cull_mode = None;
+        if let Some(fragment) = descriptor.fragment.as_mut() {
+            fragment.shader = key.shader;
+            if let Some(Some(target)) = fragment.targets.first_mut() {
+                target.blend = program_blend(&key.blend);
+            }
+        }
+        if key.through && let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.depth_compare = bevy::render::render_resource::CompareFunction::Always;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod program_tests {
+    use super::{program_blend, program_shader, program_source, Held};
+    use bevy::prelude::*;
+    use bevy::render::render_resource::BlendState;
+    use bevy::shader::Shader;
+
+    const TEXT: &str = "fn program(a: array<vec4<f32>, 8>) -> vec4<f32> {\n    var r0 = textureSample(picture0, sample0, a[3].xy);\n    r0 = r0 * held_tint();\n    return r0;\n}\n";
+
+    fn places() -> std::collections::HashMap<String, String> {
+        [("3".to_string(), "uv0".to_string()), ("2".to_string(), "colour".to_string())].into_iter().collect()
+    }
+
+    #[test]
+    fn one_shader_a_program_text() {
+        let mut shaders = Assets::<Shader>::default();
+        let text = TEXT.replace("held_tint()", "numbers[0]");
+        let one = program_shader(&mut shaders, &text, &places());
+        assert_eq!(one, program_shader(&mut shaders, &text, &places()));
+        assert_ne!(one, program_shader(&mut shaders, &text.replace("numbers[0]", "colours[1]"), &places()));
+        let source = program_source(&text, &places());
+        assert!(source.contains("r0 = r0 * held.numbers[0];") && source.contains("a[2] = in.color;") && source.contains("a[3] = vec4<f32>(in.uv, in.uv);") && source.ends_with("return program(a);\n}\n"), "{source}");
+    }
+
+    #[test]
+    fn a_program_part_is_blended_as_its_file_says() {
+        assert_eq!(program_blend("over"), Some(BlendState::ALPHA_BLENDING));
+        assert_eq!(program_blend("premultiplied"), Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING));
+        assert_eq!(program_blend("solid"), None);
+        let held = Held::of(&[1., 2., 3., 4., 5.], &[[0.5; 4]]);
+        assert_eq!((held.numbers[0], held.numbers[1], held.colours[0]), (Vec4::new(1., 2., 3., 4.), Vec4::new(5., 0., 0., 0.), Vec4::splat(0.5)));
+    }
+
+    /// The whole source parses and is valid WGSL, with the engine's vertex output stood in for and every input filled.
+    #[cfg(feature = "shader-check")]
+    #[test]
+    fn a_programs_whole_source_is_valid_wgsl() {
+        let stand_in = "struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) world_position: vec4<f32>, @location(1) world_normal: vec3<f32>, @location(2) uv: vec2<f32>, @location(5) color: vec4<f32> };";
+        let text = TEXT.replace("held_tint()", "numbers[0] * colours[1]");
+        let source = program_source(&text, &places()).replace("#import bevy_pbr::forward_io::VertexOutput", stand_in).replace("#{MATERIAL_BIND_GROUP}", "2");
+        let plain: String = source.lines().filter(|l| !l.starts_with("#ifdef") && !l.starts_with("#endif")).map(|l| format!("{l}\n")).collect();
+        let module = naga::front::wgsl::parse_str(&plain).expect("parses");
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).expect("valid");
+    }
+}
