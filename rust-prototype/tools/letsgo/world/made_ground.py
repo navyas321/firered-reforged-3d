@@ -636,9 +636,26 @@ def gate_body(x, z, size=1.0):
     return [x + 1.0 - 2.56 * size, x + 1.0 + 1.56 * size, z + 0.5 - 3.66 * size, z + 0.5 - 1.25 * size, size, x, z]
 
 
+def unlike_box(a, b):
+    """(x0, x1, z0, z1): the smallest box on the half cells round every face that one of the made grounds `a` and `b` (faces()) has and
+    the other has not, and half a cell more on every side; None where the two are the same (tall-corners-design-2, rule A)."""
+    def points(item):
+        if len(item) == 3 and all(isinstance(v, (int, float)) for v in item):
+            yield tuple(round(v, 3) for v in item)
+        else:
+            for part in item:
+                yield from points(part)
+    keyed = lambda ground: {(role, tuple(points(face))) for role, found in ground.items() for face in found}
+    unlike = [p for _, face in keyed(a) ^ keyed(b) for p in face]
+    if not unlike:
+        return None
+    ends = lambda axis: (math.floor(2 * min(p[axis] for p in unlike)) / 2 - 0.5, math.ceil(2 * max(p[axis] for p in unlike)) / 2 + 0.5)
+    return (*ends(0), *ends(2))
+
+
 def shut_face(zone, door):
     """`zone` with the way at `door` never opened: its cell shut rock as high as the cell beside it, no mouth and no way cut for it. FireRed
-    draws it as rock until a script lays the hole (make_zone.plug_of stands this face over the gate)."""
+    draws it as rock until a script lays the hole (make_zone.grounds_of draws this face's ground there)."""
     x, z = door
     walls = zone['walls']
     beside = x - 1 if x > 0 and walls[z][x - 1] == 'r' else x + 1
@@ -1291,6 +1308,11 @@ class OwnRock(tuple):
     """A banded side (left line, right line) whose low side is rock of the same mass: no lip is laid out past its crest."""
 
 
+class DirtTop(tuple):
+    """A banded side under a path's or a beach's edge: its lip turned out on the crest wears no grass fringe, which lay on the dirt in
+    square green tabs (SAFARI ZONE EAST, BUG-5e1a7c25)."""
+
+
 def faces(zone, tops, row=None):
     """{role: [four corners (x, y, z) in cells, round the face, its front the way they turn]}: the ground's roles, 'wall' and 'shore' (a wall
     that stands in water). With `row` (a high side's ground role -> its cliff row), a town's or a route's sides are not walls: they are
@@ -1541,7 +1563,8 @@ def faces(zone, tops, row=None):
                 return
             coursed, role = False, ground
         if coursed:
-            out.setdefault(role, []).append(OwnRock((left, right)) if own else (left, right))
+            side = OwnRock((left, right)) if own else DirtTop((left, right)) if ground in ('path', 'sand') else (left, right)
+            out.setdefault(role, []).append(side)
         elif len(left) == 2 and len(right) == 2:
             quad = [left[0], right[0], right[1], left[1]]
             if right[0] == right[1]:      # it comes to a point at its far end: start at the near one, so that it says which way it looks
@@ -1744,7 +1767,12 @@ def course_mesh(courses, wear):
                                round(p[2] + out_[1] * (top - p[1]), 4)) for p in q]
                     for p in set(turned):
                         normals.setdefault(p, [n[0] / flat, 4.0, n[2] / flat])      # up and out, held to a side's limit below
-                    lips.append((turned, rows, worn, along, made[band['course']], None))
+                    # (its own two rows are the face's shaded brow: turned to the sky with no fringe over them they read as a dark ruled
+                    # line, BUG-5e1a7c25; it wears the face's lit rock)
+                    lit = max((r for c in made for r in c['rows']), key=lambda r: sum(r['colour']))
+                    span = rows[1]['up_value'] - rows[0]['up_value']
+                    worn_lit = [dict(rows[i], colour=lit['colour'], up_value=lit['up_value'] + span * i) for i in (0, 1)]
+                    lips.append((turned, worn_lit, worn and not isinstance(side, DirtTop), along, made[band['course']], None))
         for q, rows, worn, along, profile, feet in faces_ + lips:
             for i, (p, row) in enumerate(zip(q, (rows[0], rows[0], rows[1], rows[1]))):
                 n = normals[p]

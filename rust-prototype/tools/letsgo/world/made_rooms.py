@@ -65,7 +65,8 @@ def field(cells, counters, height, pitch, shown=(), sky=False, beside=True):
 
 def posts(found, repeat=1.0, band=False):
     """walls()'s rows of the round posts made by rule: `found` [(x, z, radius, height)], one on the middle of its cell, eight sides under a
-    domed top, in the wall's pale material; with `band` a ring of kind 'band' (our own orange) goes round it as FireRed draws its pillars."""
+    domed top, in the wall's pale material; with `band`, as FireRed draws its pillars, a grey-white 'foot', a ring of kind 'band' (dark
+    slate) round it and an orange 'mark' on the ring's south face alone, 0.38 of the post's width."""
     out = []
     for x, z, radius, high in found:
         def ring(part, at):
@@ -74,7 +75,7 @@ def posts(found, repeat=1.0, band=False):
         shoulder = high - min(radius * 0.6, high / 4)      # where the dome begins
         cuts = [(0.0, 'wall', (0.0, 0.0, repeat)), (shoulder, None, None)]
         if band:
-            cuts = [cuts[0], (shoulder * 0.55, 'band', (0.0, 0.0, repeat)), (shoulder * 0.75, 'wall', (0.0, 0.0, repeat)), cuts[1]]
+            cuts = [(0.0, 'foot', (0.0, 0.0, repeat)), (shoulder * 0.55, 'band', (0.0, 0.0, repeat)), (shoulder * 0.75, 'wall', (0.0, 0.0, repeat)), cuts[1]]
         courses = [(1.0, lo, 1.0, hi, kind, look_, 0.0) for (lo, kind, look_), (hi, _, _) in zip(cuts, cuts[1:])]
         courses.append((1.0, shoulder, 0.55, high, 'wall', (0.0, 0.0, repeat), 0.7))
         for below, lo, above, hi, kind, (u, v, side), up in courses:
@@ -83,7 +84,8 @@ def posts(found, repeat=1.0, band=False):
                 k = (i + 1) % 8
                 flat = math.sqrt(1 - up * up)
                 look = (math.cos(math.radians(45 * i + 45)) * flat, up, -math.sin(math.radians(45 * i + 45)) * flat)
-                out.append(((x, z), kind, [(low[i], (u, v)), (low[k], (u + side, v)), (top[k], (u + side, v + side)), (top[i], (u, v + side))], look))
+                # (face 5 of the eight looks south)
+                out.append(((x, z), 'mark' if kind == 'band' and i == 5 else kind, [(low[i], (u, v)), (low[k], (u + side, v)), (top[k], (u + side, v + side)), (top[i], (u, v + side))], look))
         cap = ring(0.55, high)
         for i in range(1, 7, 2):      # the top, as three quads of the eight corners
             four = [cap[0], cap[i], cap[i + 1], cap[(i + 2) % 8]]

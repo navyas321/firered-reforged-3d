@@ -1893,6 +1893,15 @@ def test_a_path_s_corner_is_rounded_not_cut_across_the_cell():
     assert min(row for (x, z), row in at.items() if x >= 0.4 and z >= 0.4) == soil, 'whole soil well inside: no slant across the cell'
 
 
+def test_the_box_of_two_grounds_is_round_what_only_one_has():
+    """BUG-5e1a7bc1: a shut way's two grounds part only inside the smallest half-cell box round every face they do not share, and half a
+    cell more."""
+    quad = lambda x, z, y=0.0: [(x, y, z), (x, y, z + .5), (x + .5, y, z + .5), (x + .5, y, z)]
+    a = {'ground': [quad(0, 0), quad(4, 2), quad(6, 6)], 'course_r': [([(2, 0, 2), (2, 1, 2)], [(2.5, 0, 2), (2.5, 1, 2)])]}
+    b = {'ground': [quad(0, 0), quad(4, 2, 1.0), quad(6, 6)]}
+    assert made_ground.unlike_box(a, b) == (1.5, 5.0, 1.5, 3.0)
+    assert made_ground.unlike_box(a, dict(a)) is None
+
 
 def beach_map():
     """A route: lawn, a patch of sand against it, and a second patch of sand past a path that meets no lawn."""
@@ -1947,3 +1956,28 @@ def test_the_memorial_pillar_s_ring_of_path_goes_on_through_the_pillar_s_corners
     for metatile, kind in ((0x2C2, 'path'), (0x2CA, 'path'), (0x2C3, 'grass')):
         place = dict(behaviors=[0], cells=[metatile], tilesets=['primary/general', 'secondary/sevii_islands_45'])
         assert added_cells._ground(place, dict(width=1, kind='route'), 0, 0) == kind, hex(metatile)
+
+
+def test_a_crest_that_faces_north_wears_the_cliff_s_lit_rock_not_its_shaded_brow():
+    """SAFARI ZONE EAST (36,16): the lip turned to the sky took the crest rows' shade and read as a dark ruled line (BUG-5e1a7c25)."""
+    profile = a_profile()
+    for row in profile['rows']:
+        row['colour'] = (46, 122, 110, 255) if row['up'] > 0.8 else (255, 255, 255, 255)
+    donor = dict(textures=[], materials=[dict(name='cliff03')])
+    wear = {'course_grass': (None, dict(whole=dict(profile, material=0), half=None), 1.0)}
+    north = ([(1, 0.0, 2.0), (1, 1.0, 2.0)], [(0, 0.0, 2.0), (0, 1.0, 2.0)])
+    mesh = made_ground.model_of({'course_grass': [north]}, wear, donor)['meshes'][0]
+    lip = [p for p in struct.iter_unpack('<12f4B', mesh['data']) if p[2] / 100 < 1.95]
+    assert lip and all(p[12] == 255 and p[13] == 255 for p in lip), {p[12:] for p in lip}
+
+
+def test_the_lip_of_a_dirt_top_wears_no_grass_fringe():
+    """SAFARI ZONE EAST's square grass tabs at the water: a path's north edge turned the cliff's grass fringe out over it (BUG-5e1a7c25)."""
+    zone = dict(kind='route', cells=['...', '...'], heights=[[31] * 3, [81] * 3], walls=['   '] * 2, floor=['ggg', 'ppp'],
+                floor_kinds=dict(g='grass', p='path'))
+    sides = made_ground.faces(zone, {}, lambda role: 'grass')['course_grass']
+    donor = dict(textures=[], materials=[dict(name='cliff03')])
+    wear = {'course_grass': (None, dict(whole=dict(fringed(1.0), material=0), half=dict(fringed(0.5), material=0)), 1.0)}
+    mesh = made_ground.model_of({'course_grass': sides}, wear, donor)['meshes'][0]
+    lip = [p for p in struct.iter_unpack('<12f4B', mesh['data']) if p[2] / 100 < 0.99]
+    assert lip and all(round(p[10], 3) == -0.05 for p in lip), {round(p[10], 2) for p in lip}
