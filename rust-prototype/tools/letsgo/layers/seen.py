@@ -16,6 +16,7 @@ TARGET = 1.15                                   # riding.rs CAMERA_TARGET: the p
 BODY = {'person': (0.5, 1.45), 'creature': (0.6, 0.8)}      # width and height in cells: RED's size, and a low creature's
 FOV = 34.5                                      # CAMERA_FOV_MADE, the picture's height in degrees
 ASPECT = 16 / 9
+FURNITURE_MOST = 1.5                            # world_zone.rs: the most a thing is lifted onto what stands in its cell
 
 
 def view_of(place):
@@ -94,14 +95,32 @@ def blocked(eye, points, triangles):
     return out
 
 
+def rested(tops, cells, heights, cell, kind, doll, shown=None):
+    """Where a thing that is no person is drawn: the layer's own `shown` point; else, on a shut made cell, the top of what stands
+    there (a doll also of what stands south of it: world_zone.rs `rest_top`); else on the floor. A person stands on the floor."""
+    x, z = cell
+    floor = heights[z][x] / 100 if heights else 0.0
+    if kind == 'person':
+        return (x + 0.5, floor, z + 0.5)
+    if shown:
+        return tuple(shown)
+    if cells[z][x] == '#':
+        for c in [(x, z), (x, z + 1)][:2 if doll else 1]:
+            for key in ('tops', 'solid'):
+                top = next((row[2] / 100 for row in tops.get(key) or () if (row[0], row[1]) == c), None)
+                if top is not None and top - floor <= FURNITURE_MOST:
+                    return (c[0] + 0.5, top, c[1] + 0.5)
+    return (x + 0.5, floor, z + 0.5)
+
+
 def hidden(people, walked, heights, triangles, names, place, cameras=()):
     """[(who, cell, the best share seen, the material most in the way)] of `people` [(who, cell, kind)] that no cell a player stands at it on sees."""
     pitch, boom = view_of(place)
     out = []
-    for who, cell, kind in people:
+    for who, cell, kind, *stand in people:
         x, z = cell
         floor = heights[z][x] / 100 if heights else 0.0
-        points = body_points((x + 0.5, floor, z + 0.5), kind)
+        points = body_points(stand[0] if stand else (x + 0.5, floor, z + 0.5), kind)
         best, before = -1.0, []
         beside = [c for c in walked if abs(c[0] - x) + abs(c[1] - z) == 1]
         for c in sorted(beside or walked, key=lambda c: (abs(c[0] - x) + abs(c[1] - z), c)):
@@ -154,11 +173,20 @@ def rooms_hidden(world, maps, field_kinds):
             zone = json.load(f)
         if zone.get('kind') != 'room':
             continue
+        tops_path = os.path.join(world, 'models', zone['zone'] + '.json')
+        tops = {}
+        if os.path.isfile(tops_path):
+            with open(tops_path, encoding='utf-8') as f:
+                tops = json.load(f)
         people = []
         for n, npc in enumerate(place.get('npcs', []), 1):
             cell, kind = layer.get('cells', {}).get('npc:%d' % n), field_kinds(npc.get('graphics', ''))
+            if npc.get('movement') == 'MOVEMENT_TYPE_INVISIBLE':    # nothing is drawn (a fame checker's page)
+                continue
             if cell and kind:
-                people.append(('%s (npc:%d)' % (npc.get('name') or npc.get('graphics'), n), cell, kind))
+                stand = rested(tops, zone['cells'], zone.get('heights'), cell, kind, npc.get('script', '').endswith('_EventScript_Doll'),
+                               layer.get('shown', {}).get('npc:%d' % n))
+                people.append(('%s (npc:%d)' % (npc.get('name') or npc.get('graphics'), n), cell, kind, stand))
         if not people:
             continue
         triangles, names = drawn(world, zone['zone'])

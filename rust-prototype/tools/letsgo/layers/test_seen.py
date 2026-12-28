@@ -47,6 +47,16 @@ def test_a_thing_that_covers_less_than_half_of_it_does_not_hide_it():
     assert seen.hidden([('doll', [2, 2], 'creature')], ROOM, None, post, ['post', 'post'], 'somewhere') == []
 
 
+def test_a_doll_on_a_table_or_in_the_wall_row_stands_on_the_piece_and_a_person_on_the_floor():
+    cells = ['.#.', '.#.', '...']
+    tops = {'tops': [[1, 1, 70]], 'solid': [[1, 1, 90]]}
+    assert seen.rested(tops, cells, None, [1, 1], 'creature', False) == (1.5, 0.7, 1.5)
+    assert seen.rested(tops, cells, None, [1, 0], 'creature', True) == (1.5, 0.7, 1.5)         # FireRed's wall row: the piece south
+    assert seen.rested(tops, cells, None, [1, 0], 'creature', False) == (1.5, 0.0, 0.5)
+    assert seen.rested(tops, cells, None, [1, 1], 'person', False) == (1.5, 0.0, 1.5)
+    assert seen.rested(tops, cells, None, [1, 1], 'creature', False, shown=[2.0, 0.4, 1.0]) == (2.0, 0.4, 1.0)
+
+
 @pytest.mark.skipif(not (os.environ.get('FIRERED_MADE_WORLD') and os.environ.get('FR3D_WORLD_JSON')), reason='no made world named')
 def test_in_no_made_room_is_a_person_or_creature_hidden_from_every_walked_cell():
     with open(os.environ['FR3D_WORLD_JSON'], encoding='utf-8') as f:
