@@ -3561,6 +3561,23 @@ mod tests {
         assert_eq!(ended.sprites(20., anchor).len(), 1);
     }
 
+    /// TAKE DOWN's `aura_org` as made (one every 4 frames, 20 frames of life, held on the set), run to its step's end: without the
+    /// move's stop it goes on the whole step, with the stop at 88 it is gone from there.
+    #[test]
+    fn take_downs_comet_fires_on_until_its_stop_and_to_the_end_of_its_step() {
+        let of = |stop: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":60,"end":150,"steps":[{{"at":75,"to":124,"do":"particle","handle":3,"file":"f"}}{stop}]}},
+                  "files":{{"f":[{{"count":1,"every":4,"duration":4,"loop":true,"life":20,"size":[1,1,1],"follows":true}}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let count = |m: &Made, f: f32| m.sprites(f, anchor).len();
+        let (all, stopped) = (of(""), of(r#",{"at":88,"to":88,"do":"particle_stop","handle":3}"#));
+        assert_eq!([75., 87., 123.].map(|f| count(&all, f)), [1, 4, 5]);
+        assert_eq!([87., 88., 123.].map(|f| count(&stopped, f)), [4, 0, 0]);
+    }
+
     /// A set turned about z rolls with it what stands off its point (a path, a shape) and a card of its own plane: CRUNCH's rows of
     /// teeth slope. About the upright it goes on turning as before.
     #[test]
