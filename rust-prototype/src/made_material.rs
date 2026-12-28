@@ -710,6 +710,33 @@ pub(super) fn sphere_place(slots: &[u32]) -> f32 {
     further + if slots.contains(&0) { 1. } else { 0. }
 }
 
+/// A cover's last write (the shader's kill.z arm): its colour times its alpha, whole in the place of what is behind.
+#[cfg(test)]
+pub(super) fn cover_colour(rgb: Vec3, alpha: f32) -> Vec4 {
+    (rgb * alpha).extend(1.)
+}
+
+/// A lit mesh's normal under its normal map (the shader's norml.z arm): the stored colour about a half, red the way out,
+/// green along `across`, blue along `up`.
+#[cfg(test)]
+pub(super) fn bent(normal: Vec3, across: Vec3, up: Vec3, stored: Vec3) -> Vec3 {
+    let s = stored * 2. - Vec3::ONE;
+    (across * s.y + up * s.z + normal * s.x).normalize()
+}
+
+/// What the edge of such a mesh adds: the brightness picture, by how far its face is turned from the eye.
+#[cfg(test)]
+pub(super) fn edge(facing: f32, rim: [f32; 2], light: f32) -> f32 {
+    let t = ((1. - facing.abs() - rim[0]) / (rim[1] - rim[0])).clamp(0., 1.);
+    light * t * t * (3. - 2. * t)
+}
+
+/// A smoke's two tones (the shader's kill.w arm).
+#[cfg(test)]
+pub(super) fn toned(shade: f32, tone: f32, first: Vec3, second: Vec3) -> Vec3 {
+    second.lerp(first, (shade * tone).clamp(0., 1.))
+}
+
 /// The gloss added at a point: the picture times the mirrored light met by the eye, to `power`, times how squarely it faces the light.
 #[cfg(test)]
 pub(super) fn gloss_at(normal: Vec3, light: Vec3, eye: Vec3, power: f32) -> f32 {
