@@ -2793,7 +2793,7 @@ pub(super) fn camera(
         if thrown.is_some() || own.is_some() {
             return battle_seen::may_show(view, battle_seen::Must::Whole, &subjects, &others, home_safe());
         }
-        battle_seen::waiting_may_show(view, director.player.in_opening(), *near, *far, by, home_safe())
+        battle_seen::waiting_may_show(view, director.player.in_opening(), *near, *far, Some(*red), by, home_safe())
     });
     if let Some(p) = clip {
         eye = STAGE + Vec3::from(p.eye);
