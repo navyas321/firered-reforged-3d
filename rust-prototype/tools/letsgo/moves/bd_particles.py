@@ -172,14 +172,14 @@ KEYWORDS = frozenset(('_ALPHABLEND_ON', '_CASCADE_SINGLE', '_STRIPEENABLED_OFF',
                       '_SPHEREMAPENABLED_TEX1_OFF', '_SPHEREMAPENABLED_TEX2_OFF'))
 
 
-def component_picture(image, sx, sy, across=1, down=1):
+def component_picture(image, sx, sy, across=1, down=1, turn=0.0):
     """A card's picture as its component's scale shows it, cell by cell of a sheet of `across` by `down`: up to 1 that share of it
     about its middle, above 1 the picture that many times from its lower left corner (as Unity lays a repeated picture), mirrored
-    below 0."""
+    below 0. A `turn` of quarters turns each cell first, counter to the clock for a turn above 0 (the trail's reading)."""
     from PIL import Image
     if across * down > 1:
         width, height = image.width // across, image.height // down
-        cells = [[component_picture(image.crop((c * width, r * height, (c + 1) * width, (r + 1) * height)), sx, sy)
+        cells = [[component_picture(image.crop((c * width, r * height, (c + 1) * width, (r + 1) * height)), sx, sy, turn=turn)
                   for c in range(across)] for r in range(down)]
         wide, high = cells[0][0].size
         sheet = Image.new(cells[0][0].mode, (wide * across, high * down))
@@ -187,6 +187,9 @@ def component_picture(image, sx, sy, across=1, down=1):
             for c, cell in enumerate(row):
                 sheet.paste(cell, (c * wide, r * high))
         return sheet
+    quarters = round(turn / (math.pi / 2)) % 4
+    if quarters:
+        image = image.transpose((None, Image.Transpose.ROTATE_90, Image.Transpose.ROTATE_180, Image.Transpose.ROTATE_270)[quarters])
     width, height = image.size
     wide, high = max(1, round(width * abs(sx))), max(1, round(height * abs(sy)))
     left = (width - wide) // 2 if wide <= width else 0
@@ -201,9 +204,10 @@ def component_picture(image, sx, sy, across=1, down=1):
 
 
 def component_applies(mode, turn, sx, sy):
-    """Whether the component's scale is laid on the emitter's picture: cards, stretched cards and meshes (Unity's render modes 0, 1
-    and 4), unturned."""
-    return mode in (0, 1, 4) and not turn and sx != 0 and sy != 0
+    """Whether the component's scale (and turn) is laid on the emitter's picture: cards, stretched cards and meshes (Unity's render
+    modes 0, 1 and 4), unturned; a card (mode 0) also where it is turned by quarters."""
+    quarter = abs(turn - round(turn / (math.pi / 2)) * math.pi / 2) < 0.02
+    return mode in (0, 1, 4) and (not turn or mode == 0 and quarter) and sx != 0 and sy != 0
 
 
 # Keywords the game's shader holds no variant of (`no_variant`): the material says them and nothing is drawn differently.
@@ -1272,9 +1276,9 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             sheet = t.get('UVModule') or {}
             across, down = (sheet.get('tilesX', 1), sheet.get('tilesY', 1)) if sheet.get('enabled') else (1, 1)
             if component_applies(renderer['m_RenderMode'], turn, sx, sy):
-                worn_as = '%s-part%g,%g' % (picture, sx, sy) + ('' if across * down == 1 else ',%dx%d' % (across, down))
+                worn_as = '%s-part%g,%g' % (picture, sx, sy) + ('' if across * down == 1 else ',%dx%d' % (across, down)) + (',turn%d' % (round(turn / (math.pi / 2)) % 4) if turn else '')
                 if images is not None:
-                    images.setdefault(worn_as, component_picture(images[picture], sx, sy, across, down))
+                    images.setdefault(worn_as, component_picture(images[picture], sx, sy, across, down, turn))
                     picture = worn_as
             else:
                 made['unapplied'] = True
