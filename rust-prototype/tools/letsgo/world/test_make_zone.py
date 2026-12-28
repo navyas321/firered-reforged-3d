@@ -6509,6 +6509,24 @@ def test_a_thing_on_a_wall_does_not_come_forward_onto_the_person_before_it(tmp_p
     assert front[1.5] == 2.15 and front[3.5] == 2.9, front      # the person's feet are at 2.5
 
 
+def test_a_case_with_a_person_before_it_keeps_its_whole_back_before_the_wall(tmp_path):
+    """BUG-5e1a7bf2: the Safari Zone North rest house's right bookcase was held back for the man before it until its back board lay
+    inside the wall, and the wall showed between its books. The case is made shallower, never set into the wall."""
+    class Pieces:
+        low, size = {}, {'pieces/case.glb': (1.0, 0.6)}
+
+        def part(self, zone, word, one=False, run=False):
+            return ('pieces/case.glb', set(), 1.0, False)
+
+        def by_rule(self, kind, length=1):
+            return None
+    zone = dict(zone='z', kind='room', cells=['####', '####', '....'], spots=[dict(kind='person', cell=[1, 2])])
+    made, _ = make_zone.make_things([('act', dict(cell=[1, 1], behavior=0x82))], zone, None, None, None, Pieces(), str(tmp_path), lambda line: None)
+    case = made[0]
+    back, front = (round(case['at'][2] + side * 0.3 * case['scale'][2], 4) for side in (-1, 1))
+    assert back >= 2.0 and front == 2.15, (back, front)      # the wall's face is at 2.0; the person's feet at 2.5
+
+
 def test_a_desk_a_row_stands_is_not_given_up_to_the_computer_on_it():
     """BUG-5e1a7bf3: FireRed's computer in a room was left to the room's row (its desk and computer) by the maker of things, and the row was
     left to the computer by the maker of rows: neither stood, and the secret house's two desks were bare floor."""

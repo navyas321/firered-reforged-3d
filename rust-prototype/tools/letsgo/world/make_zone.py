@@ -5975,12 +5975,16 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
         south = behavior in made_furniture.SIGNS and model and dz > 0 and before_wall(triangles(model, zone['origin']), model, x, row, floor)
         middle = x + span / 2 + dx * edge
         deep = south or row + 0.5 + dz * edge
+        deep_scale = None      # its depth's own scale, where it is made shallow
         deep_of = getattr(pieces, 'size', {}).get(uri)
         if (deep_of and against_made_wall(zone, x, row) and not turn and behavior not in made_furniture.acts.SMALL
                 and behavior not in made_furniture.IN_THE_FLOOR):      # BUG-5e1a7bf2: it stood at the cell's middle, inside the wall
             deep = round(row + 1 + deep_of[1] * scale / 2 + (OFF_THE_FACE if hung else 0), 4)
-            if (x, row + 1) in people:      # the person before the wall keeps the cell: only the thing's front shows
-                deep = round(row + 1 + BEFORE_A_PERSON - deep_of[1] * scale / 2, 4)
+            if (x, row + 1) in people:      # the person before the wall keeps the cell: the thing is made shallow, its back still before
+                off = OFF_THE_FACE if hung else 0      # the wall (set back into it, a bookcase lost its back board, BUG-5e1a7bf2)
+                thin = round((BEFORE_A_PERSON - off) / max(deep_of[1], 1e-6), 4)
+                deep = round(row + 1 + off + deep_of[1] * min(thin, scale) / 2, 4)
+                deep_scale = min(thin, scale)
         if behavior in made_furniture.acts.SMALL and model and tuple((x, z)) in made_furniture.acts.holders(zone.get('furniture', ())):
             wide_, deep_ = getattr(pieces, 'size', {}).get(uri, (0, 0))
             half = max(SMALL_HALF, wide_ * scale / 2), max(SMALL_HALF, deep_ * scale / 2)
@@ -5993,13 +5997,13 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
         row_ = stands_at.get(((x, z), behavior), {})
         if row_.get('hang'):      # the layer says where on the room's wall it hangs (layers/hang.py): the maker looks for nothing
             middle, floor, deep, scale = on_wall(pieces.triangles(uri), row_['hang'], row_.get('instead_of'))
-            turn = 0
+            turn, deep_scale = 0, None
         elif row_.get('on_top') and model:      # a telephone with no wall near: on the top of what stands on its cell (W4)
             floor = round(top_at(furniture_faces(model, zone['origin']), x, z, floor) - pieces.low.get(uri, 0) * scale, 4)
             deep = z + 0.5
         elif behavior in made_furniture.acts.HUNG and model and 'wall_faces' in zone and not zone['wall_faces']:
             log('world: %s: no wall of the room names a face: 0x%x hangs on its cell' % (zone.get('zone'), behavior))
-        out.append(dict(model=uri, at=[middle, floor, deep], turn=turn, scale=[scale, scale, scale]))
+        out.append(dict(model=uri, at=[middle, floor, deep], turn=turn, scale=[scale, scale, deep_scale or scale]))
         files.update([uri], used)
     made_ledges = [row for what, row in asked if what == 'ledge']      # a made ledge wears the lip a hop wears
     barred, shut_rows = ruled_trees([row for what, row in asked if what == 'blocked'], zone)
