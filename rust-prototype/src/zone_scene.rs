@@ -92,12 +92,18 @@ pub(super) fn sea_out(m: &firered_native_prototype::Map, sides: &[Side]) -> Opti
     let has = |side| sides.contains(&side);
     let on = |x: i32, z: i32| (has(Side::West) && x == 0) || (has(Side::East) && x == w - 1) || (has(Side::North) && z == 0) || (has(Side::South) && z == h - 1);
     let level = water(m).into_iter().filter(|(_, cells)| cells.iter().any(|&(x, z)| on(x, z))).map(|(level, _)| level).reduce(f32::min)?;
+    Some((level, past((w, h), [0, 0, w, h], sides)))
+}
+
+/// The cells a `size` zone's sea is carried over, in its own cells. `around` [x0, z0, x1, z1]: the box of all the drawn zones.
+pub(super) fn past(size: (i32, i32), _around: [i32; 4], sides: &[Side]) -> Vec<(i32, i32)> {
+    let (w, h) = size;
+    let has = |side| sides.contains(&side);
     let reaches = |v: i32, len: i32, low: Side, high: Side| if v < 0 { has(low) } else if v >= len { has(high) } else { true };
-    let cells = (-SEA_OUT..h + SEA_OUT).flat_map(|z| (-SEA_OUT..w + SEA_OUT).map(move |x| (x, z)))
+    (-SEA_OUT..h + SEA_OUT).flat_map(|z| (-SEA_OUT..w + SEA_OUT).map(move |x| (x, z)))
         .filter(|&(x, z)| !(0..w).contains(&x) || !(0..h).contains(&z))
         .filter(|&(x, z)| reaches(x, w, Side::West, Side::East) && reaches(z, h, Side::North, Side::South))
-        .collect();
-    Some((level, cells))
+        .collect()
 }
 
 /// A drawn zone as the far sea knows it: where it lies in the place's frame, its size, the sea carried past its sides (`sea_out`, its
