@@ -4022,6 +4022,30 @@ def test_a_run_that_goes_on_skips_an_added_room_and_an_added_place_that_are_unch
     assert sorted(run()) == ['house', 'yard']
 
 
+def test_a_run_that_goes_on_makes_a_place_again_when_what_dresses_it_changed(tmp_path, monkeypatch):
+    """A change of dress.json reaches the places it dresses: a whole run kept the Tanoby chambers, their zone files unchanged. A record
+    from before dresses were noted is taken as it is, and notes today's."""
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    (tmp_path / 'zones').mkdir()
+    zone = dict(origin=[0, 0], width=4, height=3, cells=['####', '#..#', '####'], floor_kinds={'f': 'ground'}, floor=['....', '.ff.', '....'])
+    for name, kind in (('house', 'room'), ('yard', 'town')):
+        (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone, zone=name, kind=kind)))
+    run = lambda: make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None)
+    assert sorted(run()) == ['house', 'yard']
+    record = tmp_path / '.made' / 'house.json'
+    got = json.loads(record.read_text())
+    got['made'] = got['made'][0]      # as a run before dresses were noted wrote it
+    record.write_text(json.dumps(got))
+    assert run() == [] and len(json.loads(record.read_text())['made']) == 4
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    table['kinds']['room'] = dict(table['kinds']['room'], note='changed')
+    (tmp_path / 'dress.json').write_text(json.dumps(table))
+    monkeypatch.setattr(make_zone, 'DRESS', str(tmp_path / 'dress.json'))
+    assert run() == ['house']
+    assert run() == []
+
+
 def test_a_thing_named_by_a_word_is_one_thing_however_many_the_model_holds(tmp_path, monkeypatch):
     """A model holds two signs far apart and the word names both: cut together they were 9 cells wide, shrunk to a ninth to fit a
     cell, and every sign by rule was a white speck on the road."""
