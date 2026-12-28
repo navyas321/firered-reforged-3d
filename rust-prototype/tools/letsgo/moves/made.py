@@ -1338,6 +1338,9 @@ NOTHING = frozenset(('0x58', '0x78', '0xa4', '0xba', '0xcc', 'DprCameraGroundChe
 NOTHING_READ = {'0x79': 'sound_companion',
                 # (the scene's own field and ground effects hidden for a move, by the command's names: we have none to hide)
                 'SpecialObjectRenderVisible': 'scene_hidden',
+                # (the camera told to mind the ground, or not: ours stands where its step puts it; a reading, as
+                # Brilliant Diamond's other word for it is taken in NOTHING)
+                'CameraCheckGroundFlg': 'camera_ground',
                 # (a blur we do not draw: how much of the camera's background blur there is, scaled during a move)
                 'DprSetDOFSensorScale': 'blur_not_drawn',
                 # It names a motion table and a pack that neither game holds.

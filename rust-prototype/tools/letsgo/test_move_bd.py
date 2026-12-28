@@ -615,6 +615,17 @@ def test_a_circle_with_a_thickness_of_one_bears_on_its_whole_disc():
     assert shaped(0.0) == 'circle'
 
 
+def test_the_whole_backgrounds_switch_is_the_background_and_the_cameras_ground_word_shows_nothing():
+    """DRAGON RUSH and HEAVY SLAM hide the background by the first word; HAMMER ARM and PRECIPICE BLADES were held by the second."""
+    from moves import bd, lg_particles, made
+
+    def command(name, **values):
+        return {'IsActive': True, 'StartFrame': 39, 'EndFrame': 39, 'group': 1, 'Macro': {'Name': name, 'Values': [{'Name': k, 'Values': [v]} for k, v in values.items()]}}
+    move = bd.convert([command('DispEffectDispBackGroundAll', isDisp='0', trg='0')], 407)
+    assert [(s['do'], s['visible']) for s in move['steps']] == [('background', 0)] and not move.get('unread')
+    assert made.NOTHING_READ['CameraCheckGroundFlg'] in lg_particles.ON
+
+
 def test_a_change_of_the_near_plane_alone_is_nothing():
     near = command(36, 'CameraNearFarFovSet', enableElem='1,0,0', near='0.001', far='10000', fov='0', relative='0')
     assert bd.convert([near], 7)['unread'] == []
