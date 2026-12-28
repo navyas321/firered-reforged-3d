@@ -371,6 +371,44 @@ def unitypy_ready():
     return None
 
 
+ROWS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'bdsp_pokemon')
+
+
+def model_rows(rows=ROWS):
+    """Setup's rows that ask for Brilliant Diamond's models again; none where the recipes are not at hand (a player's PC)."""
+    if not os.path.isdir(rows):
+        return []
+    return sorted(n[:-5] for n in os.listdir(rows) if n.endswith('.json') and not n.startswith(('_', 'moves-')))
+
+
+def note_rows(models, rows=ROWS):
+    """Says in <models> which model rows its Pokemon were made with."""
+    if model_rows(rows):
+        os.makedirs(models, exist_ok=True)
+        with open(os.path.join(models, 'bdsp-rows.txt.tmp'), 'w', encoding='utf-8') as f:
+            f.write('\n'.join(model_rows(rows)) + '\n')
+        os.replace(os.path.join(models, 'bdsp-rows.txt.tmp'), os.path.join(models, 'bdsp-rows.txt'))
+
+
+def moves_only(flags, rows=ROWS):
+    """Whether no Pokemon is read or made: `--moves`, unless `--behind=<set>` is given and that set's models were made before a model row
+    (a film set takes its models from the set before it, so a mend of a model would never be in one)."""
+    if '--moves' not in flags:
+        return False
+    made = next((f.split('=', 1)[1] for f in flags if f.startswith('--behind=')), None)
+    if made is None:
+        return True
+    try:
+        with open(os.path.join(made, 'models', 'bdsp-rows.txt'), encoding='utf-8') as f:
+            have = set(f.read().split())
+    except FileNotFoundError:
+        have = set()
+    new = [r for r in model_rows(rows) if r not in have]
+    if new:
+        print('bdsp: the models of %s are behind %d rows (%s): the Pokemon are made too' % (made, len(new), ', '.join(new[:5])), flush=True)
+    return not new
+
+
 def main(argv):
     args = [a for a in argv if not a.startswith('--')]
     flags = [a for a in argv if a.startswith('--')]
@@ -398,7 +436,7 @@ def main(argv):
             print(__doc__)
             return 2
         try:
-            read_in_place(opt('--nsp'), opt('--keys'), opt('--work'), opt('--update-nsp'), moves_only='--moves' in flags)
+            read_in_place(opt('--nsp'), opt('--keys'), opt('--work'), opt('--update-nsp'), moves_only=moves_only(flags))
         except InPlaceError as e:
             print('bdsp: ' + str(e))
             return 1
@@ -421,7 +459,7 @@ def main(argv):
         print(__doc__)
         return 2
     romfs, out = args
-    if '--moves' in flags:       # only the moves played as this game made them: no Pokemon is read or made
+    if moves_only(flags):       # only the moves played as this game made them: no Pokemon is read or made
         from moves import made
         print('bdsp: moves played as the game made them: %d' % len(made.make_bd_from(romfs, os.path.join(out, 'letsgo_effects'))), flush=True)
         return 0
@@ -438,6 +476,8 @@ def main(argv):
     if '--plain' not in flags:
         import bdsp_balls
         result = finish(romfs, out, kinds, catalog, bu, bdsp_balls, report='--report' in flags, balls='--no-balls' not in flags, people='--no-people' not in flags)
+        if not result:
+            note_rows(os.path.join(out, 'models'))
         from moves import made
         print('bdsp: moves played as the game made them: %d' % len(made.make_bd_from(romfs, os.path.join(out, 'letsgo_effects'))), flush=True)
         return result
