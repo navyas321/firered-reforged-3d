@@ -5784,6 +5784,9 @@ def planted_cells(scene, world, model, faces):
 OFF_THE_FACE = 0.01      # cells: a picture's back this far before its wall's face: on the face itself the two flickered
 
 
+BEFORE_A_PERSON = 0.15      # cells: how far a thing shows before a wall's face where a person stands on the cell there (BUG-5e1a7bf2)
+
+
 def against_made_wall(zone, x, z):
     """Whether (x, z) is a wall cell of a made room with floor south of it: its wall's face is that cell's south edge (made_rooms.walls).
     A shut cell walked round on both sides is a thing of its own, not a wall."""
@@ -5807,6 +5810,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
     stands = [a for what, a in asked if what == 'act']
     stands_at = {(tuple(a['cell']), a['behavior']): a for a in stands}
     on_tops = []      # (x0, x1, z0, z1) of the small things already stood on a top
+    people = {tuple(s['cell']) for s in zone.get('spots', ()) if s.get('kind') == 'person' and 'cell' in s}
     drop = made_furniture.unstood(stands, planted)
     for (x, z), behavior in made_furniture.lacking([a for a in stands if (tuple(a['cell']), a['behavior']) not in drop], zone):
         span = 1
@@ -5851,6 +5855,8 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
         if (deep_of and against_made_wall(zone, x, row) and not turn and behavior not in made_furniture.acts.SMALL
                 and behavior not in made_furniture.IN_THE_FLOOR):      # BUG-5e1a7bf2: it stood at the cell's middle, inside the wall
             deep = round(row + 1 + deep_of[1] * scale / 2 + (OFF_THE_FACE if hung else 0), 4)
+            if (x, row + 1) in people:      # the person before the wall keeps the cell: only the thing's front shows
+                deep = round(row + 1 + BEFORE_A_PERSON - deep_of[1] * scale / 2, 4)
         if behavior in made_furniture.acts.SMALL and model and tuple((x, z)) in made_furniture.acts.holders(zone.get('furniture', ())):
             wide_, deep_ = getattr(pieces, 'size', {}).get(uri, (0, 0))
             half = max(SMALL_HALF, wide_ * scale / 2), max(SMALL_HALF, deep_ * scale / 2)

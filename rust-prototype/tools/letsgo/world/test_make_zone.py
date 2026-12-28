@@ -6464,6 +6464,24 @@ def test_a_thing_against_a_made_room_s_wall_stands_before_its_face(tmp_path):
     assert stood[0]['at'][2] == 1.5, stood
 
 
+def test_a_thing_on_a_wall_does_not_come_forward_onto_the_person_before_it(tmp_path):
+    """BUG-5e1a7bf2: the Prize Room's clerks stand on the cell before the glass cases' wall cells; the cases, brought before the face,
+    stood round the clerks' waists. Where a person stands there the thing shows only a little before the face."""
+    class Pieces:
+        low, size = {}, {'pieces/case.glb': (1.0, 0.9)}
+
+        def part(self, zone, word, one=False, run=False):
+            return ('pieces/case.glb', set(), 1.0, False)
+
+        def by_rule(self, kind, length=1):
+            return None
+    zone = dict(zone='z', kind='room', cells=['####', '####', '....'], spots=[dict(kind='person', cell=[1, 2])])
+    acts = [('act', dict(cell=[1, 1], behavior=0x82)), ('act', dict(cell=[3, 1], behavior=0x82))]
+    made, _ = make_zone.make_things(acts, zone, None, None, None, Pieces(), str(tmp_path), lambda line: None)
+    front = {r['at'][0]: round(r['at'][2] + 0.45 * r['scale'][2], 4) for r in made}
+    assert front[1.5] == 2.15 and front[3.5] == 2.9, front      # the person's feet are at 2.5
+
+
 def test_a_desk_a_row_stands_is_not_given_up_to_the_computer_on_it():
     """BUG-5e1a7bf3: FireRed's computer in a room was left to the room's row (its desk and computer) by the maker of things, and the row was
     left to the computer by the maker of rows: neither stood, and the secret house's two desks were bare floor."""
