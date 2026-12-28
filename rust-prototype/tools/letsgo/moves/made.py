@@ -57,11 +57,15 @@ def stretch(slide, slots):
 
 
 def wear(e, slots):
-    """A mesh that slides, or whose first picture tiles, wears its second picture over the first, each as it lies: the second goes
-    into the emitter's `picture` with both wraps, and a slot drawn twice across or down lies twice as often."""
+    """A mesh that slides, whose first picture tiles, or whose pictures say a start or a chance of their own, wears its second
+    picture over the first, each as it lies: the second goes into the emitter's `picture` with both wraps, and a slot drawn twice
+    across or down lies twice as often. A picture's start goes into where it is read and its chance is kept (BUG-5e1a7ba6: the
+    STAT RISE glow's start was dropped and lit its whole cone)."""
     picture = e['picture']
     middle = e.pop('middle', None)
-    if 'mesh' not in e or not (e.get('slide') or picture.get('tiles')):
+    places = e.get('places') or []
+    own = any(p.get(k) for p in places[:2] for k in ('at', 'chance'))
+    if 'mesh' not in e or not (e.get('slide') or picture.get('tiles') or own):
         return
     two = [s for s in slots[:2] if s.get('file')]
     if len(two) == 2:
@@ -75,14 +79,21 @@ def wear(e, slots):
     if slide != [[1.0, 1.0, 0.0, 0.0]] * 2:
         e['slide'] = slide
     # About the middle: the reading starts half of what the times add before the corner, in the exported picture's own measure.
-    at = [[0.0, 0.0], [0.0, 0.0]]
-    for i, (k, s, about) in enumerate(zip(slide, two, middle or ())):
+    at, chance = [[0.0, 0.0], [0.0, 0.0]], [[0.0, 0.0], [0.0, 0.0]]
+    for i, (k, s) in enumerate(zip(slide, two)):
         copies = doubled(s)
+        about = bool(middle) and i < len(middle) and middle[i]
         # (a sheet's too, in one cell's measure: its program adds the cell after)
         if about and (copies != [1, 1] or list(s.get('repeat') or [1, 1]) == [1, 1]):
-            at[i] = [round((1 - k[n]) / (2 * copies[n]), 4) + 0.0 for n in range(2)]
+            at[i] = [(1 - k[n]) / (2 * copies[n]) for n in range(2)]
+        place = places[i] if i < len(places) else {}
+        # the programs read `uv x times - (start + chance + slide x age)`
+        at[i] = [round(at[i][n] - place.get('at', (0, 0))[n] / copies[n], 4) + 0.0 for n in range(2)]
+        chance[i] = [round(place.get('chance', (0, 0))[n] / copies[n], 4) + 0.0 for n in range(2)]
     if at != [[0.0, 0.0], [0.0, 0.0]]:
         e['slide_at'] = at
+    if chance != [[0.0, 0.0], [0.0, 0.0]]:
+        e['slide_chance'] = chance
 
 
 def tables(data, r):
@@ -1337,7 +1348,7 @@ PLAYED = frozenset('camera_look_at camera_spot camera_pan camera_orbit particle_
 STOOD_IN = frozenset(('damage',))
 # What the game's player draws of an emitter's further keys (moves/FORM.md, "Particle files"): the words of `draw`, `combine` and a
 # sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
-DRAWN = frozenset(('slide', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
+DRAWN = frozenset(('slide', 'slide_chance', 'erode_points', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
                    'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'through',
                    'stretched', 'flat', 'upright', 'own', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'places', 'light', 'shine', 'points', 'bend', 'bend_over', 'bend_reach', 'bend_masked', 'shift', 'sphere', 'ice', 'order', 'picture_power'))
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
