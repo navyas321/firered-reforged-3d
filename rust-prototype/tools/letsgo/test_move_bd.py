@@ -366,7 +366,7 @@ def test_a_second_table_that_is_a_picture_of_its_own_holds_the_emitter():
     assert [bd_particles.picture_second(t) for t in ((ramp, ramp), (ramp, None), (None, None), (ramp, own))] == [False, False, False, True]
 
 
-def test_a_meshs_first_picture_on_the_sphere_map_is_said_and_a_card_is_held(monkeypatch):
+def test_every_picture_switched_on_for_the_sphere_map_is_said(monkeypatch):
     """`_SPHEREMAPENABLED_TEX0_ON` on a mesh: the player places the first picture by the surface. A card, or a sphere map on another
     slot, is not read; the switch takes it back."""
     from moves import bd_particles, lg_particles
@@ -375,10 +375,13 @@ def test_a_meshs_first_picture_on_the_sphere_map_is_said_and_a_card_is_held(monk
     e, unread = {'draw': 'mesh'}, {said}
     bd_particles.sphere(e, floats, unread)
     assert e['sphere'] == [0] and unread == set()
-    for held, words in (({'draw': 'billboard'}, floats), ({'draw': 'mesh'}, {'_keywords': ['_SPHEREMAPENABLED_TEX0_ON', '_SPHEREMAPENABLED_TEX1_ON']})):
-        unread = {said}
-        bd_particles.sphere(held, words, unread)
-        assert 'sphere' not in held and unread == {said}
+    card, unread = {}, {said}
+    bd_particles.sphere(card, floats, unread)
+    assert card['sphere'] == [0] and unread == set()       # a card is a flat mesh: read by its own face (a reading)
+    words = {'_keywords': ['_SPHEREMAPENABLED_TEX0_ON', '_SPHEREMAPENABLED_TEX1_ON', '_SPHEREMAPENABLED_TEX2_ON']}
+    three, unread = {'draw': 'mesh'}, {'keyword spheremapenabled_tex%d_on' % k for k in (0, 1, 2)}
+    bd_particles.sphere(three, words, unread)
+    assert three['sphere'] == [0, 1, 2] and unread == set()       # each picture switched on is read so, on its own
     monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'sphere'})
     e, unread = {'draw': 'mesh'}, {said}
     bd_particles.sphere(e, floats, unread)
@@ -397,6 +400,24 @@ def test_a_further_picture_on_the_sphere_map_is_held_apart_and_joined_by_its_own
     assert bd_particles.sphere_apart({'_keywords': ['_SPHEREMAPENABLED_TEX0_ON']}) is None
     assert bd_particles.multiplied(floats, bd_particles.sphere_apart(floats)) == []
     assert made.bd_second('made/pictures/bd-x.png', 2, 0) == {'file': 'made/pictures/bd-x.png', 'across': 1, 'down': 1, 'frames': 1, 'colour_join': 'subtract'}
+
+
+def test_the_ice_combiners_second_picture_is_held_apart_on_a_card_as_on_a_mesh():
+    """The ice combiner adds its second picture by itself, so it is never joined into the first, whatever draws it."""
+    from moves import bd_particles
+    assert bd_particles.apart_slot({'_keywords': ['_COMBINER_ICE01']}) == 1
+    assert bd_particles.apart_slot({'_keywords': ['_SPHEREMAPENABLED_TEX1_ON']}) == 1
+    assert bd_particles.apart_slot({'_keywords': ['_SPHEREMAPENABLED_TEX0_ON']}) is None
+
+
+def test_two_pictures_on_the_sphere_map_are_both_held_apart():
+    from moves import bd_particles
+    floats = {'_keywords': ['_SPHEREMAPENABLED_TEX1_ON', '_SPHEREMAPENABLED_TEX2_ON'], '_MultiTextureMode': 6.0}
+    assert (bd_particles.apart_slot(floats), bd_particles.apart_second(floats)) == (1, 2)
+    assert bd_particles.multiplied(floats, (1, 2)) == []
+    one = {'_keywords': ['_SPHEREMAPENABLED_TEX2_ON'], '_MultiTextureMode': 6.0}
+    assert (bd_particles.apart_slot(one), bd_particles.apart_second(one)) == (2, None)
+    assert bd_particles.apart_second({'_keywords': ['_COMBINER_ICE01']}) is None
 
 
 def test_an_object_switched_off_in_its_file_or_under_one_that_is_holds_no_emitter_that_plays():
@@ -517,15 +538,23 @@ def test_a_standing_effects_root_scale_is_laid_on_its_emitters():
 def test_the_ice_combiners_four_figures_go_to_the_player_from_a_mesh():
     """`_COMBINER_ICE01` (hail's stones) as Let's Go's twin emitters' program computes it: a rim of the second colour by how
     squarely the face is to the eye (a smooth step between the two `_FresnelAlphaRef` numbers, to the power of the first key,
-    times the second key), over the two colours mixed by the first picture, plus the second picture. A card, or keys that
-    change over the life, are held."""
+    times the second key), over the two colours mixed by the first picture, plus the second picture. Keys that settle at the
+    start of the life are read as held. A card faces the eye: where the rim is nothing there, the card is drawn with no rim
+    (a reading); a card that would show a rim, or keys that change later in the life, are held."""
     from moves import bd_particles, lg_particles
     floats = {'_keywords': ['_COMBINER_ICE01'], '_fresnel': [1.0, 0.0], '_dissolve_keys': [(2.0, 1.0, 2.0, 0.0)] * 8}
     e, unread = {'draw': 'mesh'}, {'combiner ice01'}
     bd_particles.ice(e, floats, unread)
     assert e['ice'] == [1.0, 0.0, 2.0, 1.0] and unread == set()
-    moving = dict(floats, _dissolve_keys=[(2.0, 1.0, 0.0, 0.0)] * 7 + [(3.0, 1.0, 0.0, 0.0)])
-    for held, words in (({'draw': 'billboard'}, floats), ({'draw': 'mesh'}, moving)):
+    settling = dict(floats, _dissolve_keys=[(1.0, 1.0, 2.0, 0.0)] * 2 + [(2.0, 1.0, 2.0, 0.0)] * 6)
+    e, unread = {'draw': 'mesh'}, {'combiner ice01'}
+    bd_particles.ice(e, settling, unread)
+    assert e['ice'] == [1.0, 0.0, 2.0, 1.0] and unread == set()
+    e, unread = {}, {'combiner ice01'}
+    bd_particles.ice(e, floats, unread)
+    assert e['ice'] == [1.0, 0.0, 2.0, 0.0] and unread == set()
+    moving = dict(floats, _dissolve_keys=[(2.0, 1.0, 0.0, 0.0)] * 7 + [(3.0, 1.0, 0.0, 0.5)])
+    for held, words in (({}, dict(floats, _fresnel=[0.0, 1.0])), ({'draw': 'mesh'}, moving)):
         unread = {'combiner ice01'}
         bd_particles.ice(held, words, unread)
         assert 'ice' not in held and unread == {'combiner ice01'}
@@ -660,6 +689,43 @@ def test_a_nodes_scale_is_the_pokemons_and_a_special_moves_reset_shows_nothing()
         bd._values = real
     assert [(s['do'], s['who'], s['scale']) for s in move['steps']] == [('scale', 1, [1.0, 0.6, 1.0])] and not move.get('unread')
     assert not other['steps'] and other['unread']
+
+
+def test_a_pokemons_light_turned_for_a_while_holds_no_move_back():
+    move = bd.convert([command(2, 'EffPokeLightDirection', dir='0,1,0', trg='0', type='2'), command(17, 'PokemonAttackMotion', motion='41', trg='0')], 326)
+    assert [s['do'] for s in move['steps']] == ['attack_motion'] and not move.get('unread')
+
+
+def test_one_pokemons_reset_by_brilliant_diamonds_name_is_read():
+    """ROCK CLIMB's `DprPokemonMoveReset` (place 0): the one Pokemon back where it stands, as the reset of every Pokemon by the
+    same name is read."""
+    move = bd.convert([command(55, 'DprPokemonMoveReset', trg='0', place='0')], 431)
+    assert [(s['do'], s['at'], s.get('who')) for s in move['steps']] == [('move_back', 55, 0)] and move['unread'] == []
+    on = bd.lg_particles.ON
+    try:
+        bd.lg_particles.ON = on - {'move_reset_all'}
+        assert [u['code'] for u in bd.convert([command(55, 'DprPokemonMoveReset', trg='0', place='0')], 431)['unread']] == ['DprPokemonMoveReset']
+    finally:
+        bd.lg_particles.ON = on
+
+
+def test_a_turn_to_face_runs_by_the_ease_its_command_names():
+    turn = command(5, 'PokemonRotatePoke', end=16, trgPoke='0', dirPoke='1', move='6')
+    special = command(5, 'PokemonRotateSpecialPos', end=16, trg='0', pos='1', move='3')
+    assert [s.get('ease') for s in bd.convert([turn], 177)['steps']] == [6]
+    assert [s.get('ease') for s in bd.convert([special], 181)['steps']] == [3]
+
+
+def test_a_move_to_names_the_axes_it_goes_along():
+    values = dict(moveTrg='0', posTrg='1', node='0', ofs='0,0,0', rate='100', move='8')
+    part = command(5, 'PokemonMoveRelativePoke', end=16, enableElem='0,1,0', **values)
+    whole = command(5, 'PokemonMoveRelativePoke', end=16, enableElem='1,1,1', **values)
+    assert [s.get('axes') for s in bd.convert([part, whole], 34)['steps']] == [[0.0, 1.0, 0.0], None]
+
+
+def test_a_voice_asked_as_a_pokemons_own_is_played_as_its_cry():
+    steps = bd.convert([command(13, 'Sound3DPlayPokeVoice', trg='0', playType='2', voiceName='00')], 304)['steps']
+    assert [(s['at'], s['do'], s['who']) for s in steps] == [(13, 'cry', 0)]
 
 
 def test_a_numbered_arenas_own_floor_is_no_part_of_the_move():

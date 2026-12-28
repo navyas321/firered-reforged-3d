@@ -1,1 +1,1 @@
-{"id": "moves-near-plane", "areas": ["moves"], "changes": "a move's change of the camera's near plane alone is nothing to do here: ours is nearer than its usual one (a reading)", "gains": "With Brilliant Diamond's files, SMACK DOWN plays its own effects", "at": "2.2.5"}
+{"id": "moves-near-plane", "areas": ["moves"], "changes": "a move's change of the camera's near plane alone is nothing to do here: ours is nearer than its usual one (a reading)", "gains": "With Brilliant Diamond's files, SMACK DOWN plays its own effects", "at":"2.2.6"}
