@@ -443,17 +443,6 @@ def bare(e):
         e['draw'] = 'none'
 
 
-def hid_in_her_hull(name, e):
-    """The leaving ship's water: its three sheets (`own`, 21 m by 5 m) stand inside her hull, where Let's Go hides them, so none is drawn;
-    the wave's flat ring, half a cell over the sea, lies at the water's height (cm, the puffs' own -90), or it crossed the pier."""
-    if name != 'ev0440_WaterSplash' or e.get('draw') != 'own':
-        return
-    if 'mesh' in e:
-        e['path'] = [[k[0], k[1], -90.0, k[3]] for k in e.get('path', [])]
-    else:
-        e['draw'] = 'none'
-
-
 def plain(out_dir):
     """The picture of a mesh whose file names none (a fountain's jet): white, so that it shows the colour and the blend the file
     gives it. The game draws no emitter without a picture."""
@@ -553,7 +542,6 @@ def make(romfs, world, log=print):
                 unpack(e, out_dir)
                 white(e, out_dir)
                 bare(e)
-                hid_in_her_hull(name, e)
                 if i in steps:
                     made.in_step(e, steps[i])
             made.square_ends(laid, out_dir)
