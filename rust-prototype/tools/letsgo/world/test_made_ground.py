@@ -704,14 +704,19 @@ def test_a_crest_runs_straight_to_the_foot_of_a_higher_side():
 
 
 def test_no_level_ground_has_a_slanted_outline():
+    """But at a tall corner's own point (rule F, D-2120): the lawn beside the top over water ends on the corner line, at (2.34, 0.72)."""
+    at_corner = (2.3443, 1.81, 0.7181)
+    near = lambda p: max(abs(a - b) for a, b in zip(p, at_corner)) < 1e-2
     for zone in (a_lawn_beside_a_top_over_water(), a_fall_beside_a_lawn()):
         found = slanted_outline(flats(made_ground.faces(zone, {'r': 1.0}, lambda role: 'grass')))
-        assert not found, found
+        assert not [e for e in found if not any(near(p) for p in e)], found
 
 
 def test_a_hip_runs_from_its_corner_to_the_lowest_foot():
     hip = [(2.0, -0.4, 1.2), (2.5, 2.81, 0.5)]      # to the bed: the top over water is a cliff (no ledge under it)
-    assert sum(hip == [line[0], line[-1]] for side in lines_of(a_lawn_beside_a_top_over_water()) for line in side) >= 2
+    lines = [line for side in lines_of(a_lawn_beside_a_top_over_water()) for line in side]
+    assert [line for line in lines if hip == [line[0], line[-1]]]      # the side's one; no cap under it (rule F)
+    assert [p for line in lines if line[0] == hip[0] for p in line if p[1] == 1.81 and abs(p[0] - 2.3443) < 1e-2 and abs(p[2] - 0.7181) < 1e-2]
 
 
 def test_a_side_whose_low_ground_falls_away_is_closed_under_its_foot():
@@ -2020,12 +2025,13 @@ def test_a_tall_corner_loses_its_cap_though_the_ground_between_lies_near_the_top
     assert caps_of(zone) == []
 
 
-def test_at_a_shore_the_ground_near_the_top_keeps_its_corner(monkeypatch):
-    """The lowest ground is the sea's bed: measured from the ground itself, so one under 1.5 below the top stays."""
+def test_at_a_shore_the_ground_near_the_top_stands_on_the_corner_line(monkeypatch):
+    """Rule F (D-2120): the sea's bed counts as the lowest ground, so 3.0 between 4.0 and the bed stands on the corner line and no cap leans."""
     zone = block_field(monkeypatch, [(3.0, 'rock'), (4.0, 'rock'), (3.0, 'rock'), (0.1, 'bed')])
     built = made_ground.faces(zone, {'r': 1.0}, lambda role: 'grass')
+    assert caps_of(zone) == []
     monkeypatch.setattr(made_ground, 'TALL', 99.0)
-    assert made_ground.faces(zone, {'r': 1.0}, lambda role: 'grass') == built
+    assert made_ground.faces(zone, {'r': 1.0}, lambda role: 'grass') != built
 
 
 
@@ -2052,3 +2058,62 @@ def test_the_lip_of_a_dirt_top_wears_no_grass_fringe():
     mesh = made_ground.model_of({'course_grass': sides}, wear, donor)['meshes'][0]
     lip = [p for p in struct.iter_unpack('<12f4B', mesh['data']) if p[2] / 100 < 0.99]
     assert lip and all(round(p[10], 3) == -0.05 for p in lip), {round(p[10], 2) for p in lip}
+
+
+def tall_on_one_foot(zone):
+    """The caps of `zone` with an area that stand 1.5 cells or more over their one foot."""
+    out = []
+    for left, right in caps_of(zone):
+        a, b, c = left[0], left[-1], right[-1]
+        u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+        area = sum((u[i - 2] * v[i - 1] - u[i - 1] * v[i - 2]) ** 2 for i in range(3))
+        if max(b[1], c[1]) - a[1] >= 1.5 - 1e-3 and (area > 1e-8 or len(left) > 2 or len(right) > 2):
+            out.append((left, right))
+    return out
+
+
+def test_at_a_shore_no_tall_piece_stands_on_one_foot(monkeypatch):
+    """Tall-corners design 2, section 9, rule F (D-2120): the fields of four blocks with one or two the sea's bed, less those whose two tops
+    or two beds lie cornerwise."""
+    bad, open_ = [], []
+    for beds in (c for n in (1, 2) for c in itertools.combinations(range(4), n)):
+        if list(beds) in ([0, 3], [1, 2]):
+            continue
+        for heights in itertools.product((1.0, 2.0, 3.0, 4.0), repeat=4 - len(beds)):
+            left_ = list(heights)
+            quarters = [(0.1, B) if n in beds else (left_.pop(0), R) for n in range(4)]
+            top = max(h for h, role in quarters if role == R)
+            if [n for n in range(4) if quarters[n] == (top, R)] in ([0, 3], [1, 2]):
+                continue
+            zone = block_field(monkeypatch, quarters)
+            if tall_on_one_foot(zone):
+                bad.append(quarters)
+            gaps = holes(zone, (0.5, 0.5, 3.5, 3.5), lambda role: 'grass')
+            if gaps:
+                open_.append((quarters, gaps[:3]))
+    assert not open_, (len(open_), open_[:5])
+    assert not bad, (len(bad), bad[:4])
+
+
+def test_at_a_shore_step_the_faces_end_on_one_corner_edge():
+    """Memorial Pillar's shape: the lawn between the sea's bed and the top ends on the line from the bed's point to the top's corner."""
+    zone = a_lawn_beside_a_top_over_water()
+    foot, top = (2.0, -0.4, 1.2), (2.5, 2.81, 0.5)
+    assert not [c for c in caps_of(zone) if c[0][0] == foot]
+    k = (1.81 - foot[1]) / (top[1] - foot[1])
+    want = (round(foot[0] + (top[0] - foot[0]) * k, 4), 1.81, round(foot[2] + (top[2] - foot[2]) * k, 4))
+    at = {p for side in lines_of(zone) for line in side if line[0] == foot for p in line if p[1] == 1.81}
+    assert at and all(max(abs(a - b) for a, b in zip(p, want)) < 1e-2 for p in at), (at, want)
+
+
+SHORE_CORNERS = {      # the made heights round two named points of the drawing
+    'memorial_pillar_6_37': [(-0.4, B), (-0.4, B), (2.31, R), (1.31, G)],
+    'cape_brink_15_26': [(3.31, G), (4.31, R), (1.1, B), (1.1, B)],
+}
+
+
+@pytest.mark.parametrize('name', sorted(SHORE_CORNERS))
+def test_the_named_shore_corners_have_no_tall_piece_on_one_foot(monkeypatch, name):
+    zone = block_field(monkeypatch, SHORE_CORNERS[name])
+    assert not tall_on_one_foot(zone)
+    assert not holes(zone, (0.5, 0.5, 3.5, 3.5), lambda role: 'grass')
