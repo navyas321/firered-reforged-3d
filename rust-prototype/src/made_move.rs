@@ -5232,6 +5232,14 @@ mod tests {
         assert_eq!(m.shake(59.), 0.);
         assert!(m.shake(60.) > 0.19 && m.shake(62.) < 0. && m.shake(68.).abs() < 0.05);
     }
+
+    /// HAIL's pieces: pale ice, the white line picture added by the second colour's own alpha, never whole over black.
+    #[test]
+    fn an_iced_mesh_keeps_its_second_colour_and_that_colours_alpha() {
+        let s = brilliant(r#"{"count":1,"life":20,"size":[1,1,1],"combine":"picture","ice":[1,0,2,1],"colour":[[0,0.9,1,1]],"colour_2":[[0,0.4,0.7,1]],"alpha_2":[[0,0.5]]}"#).sprites(0., anchor)[0].clone();
+        assert_eq!(s.second, Some([0.4, 0.7, 1.]));
+        assert_eq!(s.erode, Some([0., 0.5]));
+    }
 }
 
 #[cfg(test)]
@@ -5284,13 +5292,5 @@ mod by_size_tests {
     fn a_followed_particle_stands_at_its_pokemons_point() {
         let at = made(r#"{"at":0,"to":60,"do":"particle_follow","handle":1,"on":1,"whom":1,"node":5,"offset":[0,0,0]}"#).sprites(10., anchor).remove(0).pos;
         assert!((at[1] - 1.).abs() < 1e-4 && (at[2] - 6.).abs() < 1e-4, "{at:?}");
-    }
-
-    /// HAIL's pieces: pale ice, the white line picture added by the second colour's own alpha, never whole over black.
-    #[test]
-    fn an_iced_mesh_keeps_its_second_colour_and_that_colours_alpha() {
-        let s = brilliant(r#"{"count":1,"life":20,"size":[1,1,1],"combine":"picture","ice":[1,0,2,1],"colour":[[0,0.9,1,1]],"colour_2":[[0,0.4,0.7,1]],"alpha_2":[[0,0.5]]}"#).sprites(0., anchor)[0].clone();
-        assert_eq!(s.second, Some([0.4, 0.7, 1.]));
-        assert_eq!(s.erode, Some([0., 0.5]));
     }
 }
