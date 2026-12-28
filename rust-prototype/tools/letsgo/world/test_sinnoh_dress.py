@@ -284,3 +284,16 @@ def test_icefall_s_floor_is_snow_and_its_thin_ice_a_bluer_sheet(tmp_path):
     snow, sheet = mean('ice_snow.png'), mean('ice_made.png')
     assert min(snow) > 200 and snow[2] >= snow[0]      # pale, never yellow
     assert snow[0] - sheet[0] >= 30, 'the thin sheet is seen on the snow'
+
+
+def test_a_place_the_set_cannot_dress_is_a_stopped_map(tmp_path, monkeypatch):
+    """A set with no floor picture left the place undressed and the step ended as if whole: it is a stopped map by name."""
+    import import_letsgo_world
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'zones' / 'chamber.json').write_text(json.dumps(dict(zone='chamber', origin=[0, 0], width=4, height=3, cells=['####', '#..#', '####'])))
+    (tmp_path / 'layers' / 'chamber.json').write_text(json.dumps(dict(dress2=dict(set='ruin_room', grade='A'))))
+    monkeypatch.setattr(sinnoh_dress, 'read_bundle', lambda open_bundle: lambda bundle: ([piece('P_D_004_Wall_01_1F_02', 2)], MESHES.__getitem__, lambda p: None))
+    said = []
+    assert not import_letsgo_world.dresser(None, str(tmp_path), said.append)('chamber')
+    assert any(line.startswith('STOPPED MAP chamber: step world dress: ValueError') for line in said), said

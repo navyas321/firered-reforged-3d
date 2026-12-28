@@ -376,7 +376,7 @@ def _recorded(world, name, file):
 
 
 def make(world, name, scene, log=print):
-    """models/<name>.sinnoh.glb; False where the zone has no set made here or the set cannot dress it (said why).
+    """models/<name>.sinnoh.glb; False where the zone has no set made here. A set that cannot dress it raises ValueError (the caller names the map).
     `scene(bundle)` -> (bdsp_place.pieces, mesh id -> surfaces, picture id -> PIL image)."""
     asked = set_of(world, name)
     with open(os.path.join(world, 'zones', name + '.json'), encoding='utf-8') as f:
@@ -390,21 +390,17 @@ def make(world, name, scene, log=print):
         return False
     pieces, mesh_of, picture_of = scene(bundle)
     facade, shell = None, False
-    try:
-        if door:
-            drawn, facade = front(zone, door, pieces, mesh_of)
-        elif asked.get('grade', '').startswith('B'):      # the set's floor and wall on FireRed's own shape, never the room whole
+    if door:
+        drawn, facade = front(zone, door, pieces, mesh_of)
+    elif asked.get('grade', '').startswith('B'):      # the set's floor and wall on FireRed's own shape, never the room whole
+        drawn = tiled(zone, pieces, mesh_of, floored_by(world, name), stood_by(world, name, zone))
+    else:
+        try:
+            drawn = built(zone, pieces, mesh_of, log)
+            shell = True
+        except NoRoom as e:
+            log('world: %s: the Sinnoh dress: %s' % (name, e))
             drawn = tiled(zone, pieces, mesh_of, floored_by(world, name), stood_by(world, name, zone))
-        else:
-            try:
-                drawn = built(zone, pieces, mesh_of, log)
-                shell = True
-            except NoRoom as e:
-                log('world: %s: the Sinnoh dress: %s' % (name, e))
-                drawn = tiled(zone, pieces, mesh_of, floored_by(world, name), stood_by(world, name, zone))
-    except ValueError as e:
-        log('world: %s: the Sinnoh dress: %s' % (name, e))
-        return False
     folder = tempfile.mkdtemp()
     try:
         model, settings = as_model(drawn, picture_of, folder)

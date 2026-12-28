@@ -29,6 +29,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import stopped
 import model_records  # noqa: E402
 
 SIZE = 128   # the picture's side, in pixels: four times Let's Go's 32
@@ -76,6 +77,7 @@ def plan(item_names, texture_names, rows):
                              % (n, item_names[n] if n < len(item_names) else None, r['letsgo_name']))
         if n in by_number:
             out[r['file']] = (r, by_number[n])
+    stopped.left_out('items', [r['file'] for r in rows], out)
     return out
 
 
