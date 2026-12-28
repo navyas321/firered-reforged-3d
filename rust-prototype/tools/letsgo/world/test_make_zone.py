@@ -4857,6 +4857,11 @@ def test_a_sea_rock_and_its_ring_stand_with_let_s_go_s_waterline_on_our_water():
     # (the water lies 0.12 under its land; a rock of one cell is drawn at half: its donor water, 0.5 down, comes to 0.25 under its origin)
     assert [(r['model'], r['at'], r['scale']) for r in rows] == [('pieces/sea.glb', [1.5, 0.13, 1.5], [0.5] * 3), ('pieces/ring.glb', [1.5, 0.13, 1.5], [0.5] * 3)]
     assert rows[0]['turn'] == rows[1]['turn'] and {'pieces/ring.glb', 'pictures/foam.ktx2'} <= files
+    # the ring cut for the rock's size is the one laid (step 8)
+    sized = ('pieces/ring.glb', ['pictures/foam.ktx2'], -0.5, {1: 'pieces/ring_single.glb', 2: 'pieces/ring_block.glb'})
+    Pieces.sea_rock = lambda self, z, m: ('pieces/sea.glb', ['pictures/stone.ktx2'], 2.0, -1.2, sized)
+    rows, files = make_zone.sea_rocks(zone, dress, Pieces(), print)
+    assert rows[1]['model'] == 'pieces/ring_single.glb' and 'pieces/ring_single.glb' in files
 
 
 def test_the_sea_s_whole_rock_is_the_tallest_of_middle_size_by_what_shows_over_the_water():
@@ -6705,3 +6710,48 @@ def test_two_bookshelf_cells_take_one_bookcase_with_books_at_its_own_size(tmp_pa
                    ('bm_shelf05_03', 8.5, 1), ('bm_shelf05_03', 9.5, 1)], got
     from world import made_furniture
     assert ('t008r0101', 'shelf06') not in made_furniture.FROM.values(), 'the locker (bm_shelf15_01) stands for nothing FireRed draws'
+
+
+def _ring_model(monkeypatch, rings):
+    """A made-up sea model: square rings (across, strip) by the band's three rows, v 0.54 at the waterline, 0.15 out, 0.85 in and up."""
+    faces, pos, uv = [], [], []
+    for n, (across, strip) in enumerate(rings):
+        half, x0 = across / 2, 20 * n
+        corner = lambda r, y: [[x0 + a * r, y, b * r] for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        rows = [(corner(half, 0.0), 0.54), (corner(half + strip, 0.0), 0.15), (corner(half - 0.1, 0.27), 0.85)]
+        if strip:      # the outer corners straight out of their edges' middles, one a side, as a ring's own run beside them
+            h, o = half, half + strip
+            rows[1] = ([[x0, 0.0, -o], [x0 + o, 0.0, 0.0], [x0, 0.0, o], [x0 - o, 0.0, 0.0]], 0.15)
+        ids = []
+        for points, v in rows:
+            ids.append(range(len(pos), len(pos) + 4))
+            pos += points
+            uv += [(0.0, v)] * 4
+        for k in range(4):
+            for tri in ((ids[0][k], ids[0][(k + 1) % 4], ids[1][k]), (ids[0][k], ids[0][(k + 1) % 4], ids[2][k])):
+                faces.append((0, 0, list(tri), [pos[i] for i in tri], n))
+    mesh = dict(name='band', polys=[])
+    model = dict(materials=[dict(name='wave', shader='FieldWaterShader02')], groups=['sea'], meshes=[mesh])
+    monkeypatch.setattr(make_zone, 'runs_of', lambda m, groups, material=None: ([f[:4] for f in faces], [{i for i, f in enumerate(faces) if f[4] == n} for n in range(len(rings))]))
+    monkeypatch.setattr(make_zone.gf2glb, 'decoded', lambda m: (len(pos), {0: [[c * make_zone.UNITS for c in p] for p in pos], 3: uv}))
+    return model, [f[:4] for f in faces], pos
+
+
+def test_let_s_go_s_ring_widths_are_read_by_rock_size(monkeypatch):
+    model, _, _ = _ring_model(monkeypatch, [(1.3, 0.29), (2.75, 0.26), (4.2, 0.34)])
+    assert make_zone.ring_widths(model) == {1.3: 0.29, 2.75: 0.26, 4.2: 0.34}
+
+
+def test_an_added_rock_s_ring_is_as_wide_on_the_water_as_let_s_go_s_rock_of_its_size(monkeypatch):
+    """BUG-5e1a7bd0, step 8: our rocks shrank the ring with them: 0.10 m on a single, 0.19 on a block, where Let's Go's wear 0.29 and 0.26."""
+    table = {1.3: 0.29, 2.75: 0.26, 4.2: 0.34}
+    assert make_zone.strip_of({1.07: 0.16, **table}, 1.17) == 0.29, 'the little rock just under ours is not the measure'
+    model, faces, pos = _ring_model(monkeypatch, [(4.1, 0.34)])
+    for size, strip in ((0.2862, 0.29), (0.5725, 0.26)):
+        assert make_zone.strip_of(table, 4.1 * size) == strip
+        got = make_zone.widened(model, faces, range(len(faces)), strip / size)
+        moved = [[c / make_zone.UNITS for c in p] for p in got['meshes'][0]['_pos']]
+        outer = moved[4:8]
+        for p in outer:
+            assert abs(math.hypot(p[0], p[2]) - (2.05 + strip / size)) < 1e-6 and p[1] == 0.0, p
+        assert moved[:4] == pos[:4] and moved[8:] == pos[8:], 'the waterline row and the row on the stone are unmoved'
