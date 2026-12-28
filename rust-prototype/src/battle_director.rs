@@ -1402,6 +1402,8 @@ pub(super) struct Player {
     lit: u8,
     /// The second of two lights at once (a double's second send-out): the same kind of look, drawn and posed beside the first.
     pub second_look: Option<Look>,
+    /// The hit effect in play (`hit_burst`): drawn beside whatever look runs, or alone; it poses nothing.
+    pub burst: Option<Look>,
     /// The weather's kind the stage shows (`Beat::Weather`).
     pub weather: u8,
     /// The kind that last ended, which its end's sequence is switched by.
@@ -2009,8 +2011,8 @@ impl Player {
                 self.later.push((at, Ask::Wave(wave)));
             }
         }
-        // (the second look's own slot, so the move's look runs on beside it; its points are all the hit Pokemon's)
-        self.second_look = Some(Look { serial: self.look_serial, side, target: side, move_id: "ee024".into(), at_self: true, charging: false, turn: 0, t: 0., length: secs, row_length: secs, hit_secs: 0., delay: 0. });
+        // (a slot of its own, so the move's look runs on beside it; its points are all the hit Pokemon's)
+        self.burst = Some(Look { serial: self.look_serial, side, target: side, move_id: "ee024".into(), at_self: true, charging: false, turn: 0, t: 0., length: secs, row_length: secs, hit_secs: 0., delay: 0. });
     }
     /// Whether the light `id` that is playing has taken its Pokemon out of sight (its mark `unseen`).
     fn light_unseen(&self, id: &'static str) -> bool {
@@ -2517,6 +2519,12 @@ impl Player {
             }
         }
         // The look's own clock runs on whatever beat is playing; the sounds' `later` counts the same game seconds.
+        if let Some(l) = self.burst.as_mut() {
+            l.t += dt;
+            if l.t >= l.length {
+                self.burst = None;
+            }
+        }
         if let Some(l) = self.second_look.as_mut() {
             l.t += dt;
             if l.t >= l.length {
@@ -5120,14 +5128,19 @@ fainted!".into(), id: None },
         let mut p = Player { light_files: Some(files), ..Default::default() };
         p.begin(vec![Beat::Act(Act::Hit { side: 1 }), Beat::Choose]);
         p.step(1. / 60., false, false);
-        let burst = p.second_look.as_ref().expect("the hit bursts");
+        let burst = p.burst.as_ref().expect("the hit bursts");
         assert_eq!((burst.move_id.as_str(), burst.side, burst.target), ("ee024", 1, 1));
         assert!(p.sounds.iter().any(|s| matches!(s, Ask::Wave(w) if w == "made/sounds/lg-2.wav")), "its own sound");
         // (without the file, nothing)
         let mut bare = Player { light_files: Some(Box::leak(Box::default())), ..Default::default() };
         bare.begin(vec![Beat::Act(Act::Hit { side: 1 }), Beat::Choose]);
         bare.step(1. / 60., false, false);
-        assert!(bare.second_look.is_none());
+        assert!(bare.burst.is_none());
+        // (and it ends by itself)
+        for _ in 0..60 {
+            p.step(1. / 60., false, false);
+        }
+        assert!(p.burst.is_none());
     }
 
     #[test]
