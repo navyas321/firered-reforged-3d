@@ -97,3 +97,4 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - Move rings and bowls read their signed point colours.
 - A move effect's later size steps are taken times the size that stands.
 - Flames and glows of move effects square their pictures and add their colours as the game's program does.
+- RED stands on the lawn on Route 20 and Route 23 instead of walking with his legs inside it.

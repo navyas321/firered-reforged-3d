@@ -7049,3 +7049,23 @@ def test_the_rocket_warehouse_s_crate_stacks_stand_let_s_go_s_crate_on_each_cell
     """FireRed draws them with two tiles of its Silph Co. rooms (0x99 of the building set, 0x395): no rule read them and the wall stood bare."""
     rows = made_tiled.of_tiles([[0x395, 0x281, 0x99]], 'silph_co')['rows']
     assert [(r['from'], r['part'], r['cells']) for r in rows] == [('t005r0101', 'box01_1', [0, 0, 1, 1]), ('t005r0101', 'box01_1', [2, 0, 1, 1])]
+
+
+def test_a_walked_cell_under_a_drawn_lawn_is_stood_on_the_lawn(tmp_path, monkeypatch):
+    """BUG-5e1a7bf8: Route 23 draws a lawn half a cell over walked cells whose floor is read at 0, so RED walked with no legs (18,33). A
+    walked cell's own ground is the top surface over the whole of it; its rounded lip counts, a part cover and a roof do not."""
+    import numpy as np
+    def flat(x0, x1, y, y1=None):
+        y1 = y if y1 is None else y1
+        a, b, c, d = (x0, y, 0), (x1, y1, 0), (x1, y1, 1), (x0, y, 1)
+        return [[a, b, c], [a, c, d]]
+    drawn = [('grass01', flat(0, 6, 0.0)), ('grass01', flat(1, 2, 0.5)), ('grass01', flat(2, 2.5, 0.5)), ('cliff', flat(3, 4, 2.5)),
+             ('grass01', flat(4, 5, 0.46, 0.5)), ('tree', flat(5, 6, 0.5))]
+    monkeypatch.setattr(make_zone, 'drawn_around', lambda *a: [(m, np.array(t, float)) for m, t in drawn])
+    (tmp_path / 'zones').mkdir()
+    zone = {'cells': ['.....#'], 'heights': [[0, 0, 0, 0, 0, 0]]}
+    said = []
+    out = make_zone.stood_on_lawn(str(tmp_path), 'town', zone, said.append)
+    assert out['heights'] == [[0, 50, 0, 0, 48, 0]] and zone['heights'] == [[0, 0, 0, 0, 0, 0]]
+    assert json.loads((tmp_path / 'zones' / 'town.json').read_text())['heights'] == out['heights']
+    assert any('2 walked cells' in line for line in said), said

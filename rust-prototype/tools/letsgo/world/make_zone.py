@@ -2938,6 +2938,32 @@ def drawn_around(world, name, zone, placed):
     return out + [part for p in placed for part in read(os.path.join(world, p['model']), p)]
 
 
+LAWN = (0.3, 0.9)      # cells: ground this far over a walked cell's height is a lawn over it (terrace.TERRACE)
+LAWN_POINTS = ((0.5, 0.5), (0.25, 0.27), (0.75, 0.23), (0.23, 0.75), (0.77, 0.73))      # (terrace.QUARTERS)
+
+
+def stood_on_lawn(world, name, zone, log):
+    """`zone` with each walked cell that ground is drawn over whole, LAWN over its height, stood on that ground: a walked cell's own ground
+    is its top surface (BUG-5e1a7bf8, Route 23's lawn over RED's legs). The zone is written when a height moves."""
+    ground = [(m, t) for m, t in drawn_around(world, name, zone, []) if not any(word in m.lower() for word in sightline.UNDRAWN)]
+    heights = zone.get('heights')
+    if not heights or not ground:
+        return zone
+    over = set(sightline.walked_of(zone['cells']))
+    for point in LAWN_POINTS:
+        found = unseen.tops(ground, sorted(over), point)
+        over = {c for c, (_, y) in found.items() if LAWN[0] < y - heights[c[1]][c[0]] / 100 <= LAWN[1]}
+    if not over:
+        return zone
+    out = [list(row) for row in heights]
+    for (x, z), (_, y) in unseen.tops(ground, sorted(over)).items():
+        out[z][x] = round(y * 100)
+    zone = dict(zone, heights=out)
+    log('world: %s: %d walked cells stood on the ground drawn over them' % (name, len(over)))
+    write(os.path.join(world, 'zones', name + '.json'), json.dumps(zone).encode())
+    return zone
+
+
 def viewed_over_houses(world, name, zone, placed, log):
     """`zone` with the camera boxes it needs against everything drawn there (sightline.settle): the ground's model, the joined neighbours'
     and every placed piece. The cells asking are those of the boxes its ground laid and those the houses we stood hide from play's eye; a
@@ -7060,6 +7086,7 @@ class Maker:
                 if outdoor:      # nobody stands in a tree's leaves
                     under_crowns.clear_layers(world, name, zone, placed_, own=bool(key))
                 if outdoor:      # no rock, house or neighbour's ground hides a walked cell from its camera (BUG-5e1a7bf8, BUG-5e1a7c0f)
+                    zone = stood_on_lawn(world, name, zone, log) if zone.get('kind') in ('town', 'route') else zone
                     zones[name] = zone = viewed_over_houses(world, name, zone, placed_, log)
                 shown, theirs = shown_pieces(zone, world, pieces)
                 shown, used = by_our_rule(shown) + ice_rows + held_back, used | theirs
