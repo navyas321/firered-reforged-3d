@@ -1586,7 +1586,9 @@ def test_a_rock_cell_no_walk_touches_is_drawn_as_rock_not_as_the_beach():
     tops, faces = made_ground.rock_field(zone)
     inner, edge = [(0, 2), (1, 2), (0, 3), (1, 3)], (2, 2)
     assert [faces[c][1] for c in inner] == ['rock'] * 4, 'the cells no walk touches'
-    assert faces[edge][1] == 'sand', 'the one a walk touches goes on as its ground: the maker stands a rock on it'
+    # the one a walk touches is seen: with higher rock behind it rises as the cliff (FireRed draws cliff there: Navel Rock (12,6), (12,7));
+    # before, it lay flat under a loose rock: seen either way, now as FireRed draws it
+    assert faces[edge] == (faces[1, 2][0], 'rock') and faces[edge][0] > 0.81 + 0.5
     lawn = dict(zone, floor=['ggggg'] + ['   gg'] * 3, floor_kinds={'g': 'grass'})
     assert made_ground.rock_field(lawn)[1][0, 3][1] == 'grass', 'a lawn carried over rock is as before'
 

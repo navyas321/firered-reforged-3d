@@ -48,3 +48,9 @@ def test_a_stone_post_beside_a_door_at_a_cliff_s_foot_is_not_raised():
         assert walls[2] == 'rwr' and boulders == []
         _, faces = made_ground.rock_field(dict(ZONE, walls=walls, floor=['   '] * 3 + ['ggg'], floor_kinds={'g': 'grass'}))
         assert faces.get((1, 2), (3.31,))[0] < 3.31 + 0.5, tile
+
+
+def test_a_sand_foot_with_one_row_of_higher_rock_behind_rises_too():
+    """FireRed draws cliff there as well (10 of 10 sampled; Navel Rock (12,6), (12,7))."""
+    tops, faces = made_ground.rock_field(dict(BETWEEN, floor=['sss', '   ', '   ', '   ', 'sss'], floor_kinds={'s': 'sand'}))
+    assert faces[1, 3] == (faces[1, 2][0], 'rock') and faces[1, 3][0] > 3.31 + 0.5

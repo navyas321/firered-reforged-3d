@@ -385,7 +385,7 @@ def foot_stood(zone, cells, heights, tops, faces):
             a, b, behind = x + dx, z + dz, (x - dx, z - dz)
             # more rock past it: a mass, not the two cells that part two walks (those split at the middle)
             deeper = (x - 2 * dx, z - 2 * dz)
-            far = faces[behind][0] if behind in faces and (deeper in tops or deeper in faces and ground not in BARE) else None
+            far = faces[behind][0] if behind in faces and (deeper in tops or deeper in faces) else None
             if (far is not None and far > high + 0.05 and 0 <= b < len(cells) and 0 <= a < len(cells[b]) and cells[b][a] not in '#~ '
                     and abs(heights[b][a] / 100 - high) < EDGE):
                 up[x, z] = max(far, up.get((x, z), far))
