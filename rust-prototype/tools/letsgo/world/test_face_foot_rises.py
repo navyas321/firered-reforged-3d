@@ -54,3 +54,42 @@ def test_a_sand_foot_with_one_row_of_higher_rock_behind_rises_too():
     """FireRed draws cliff there as well (10 of 10 sampled; Navel Rock (12,6), (12,7))."""
     tops, faces = made_ground.rock_field(dict(BETWEEN, floor=['sss', '   ', '   ', '   ', 'sss'], floor_kinds={'s': 'sand'}))
     assert faces[1, 3] == (faces[1, 2][0], 'rock') and faces[1, 3][0] > 3.31 + 0.5
+
+
+def test_a_foot_cell_that_holds_a_thing_or_a_way_is_not_raised():
+    for held in (dict(spots=[dict(cell=[1, 2])]), dict(doors=[dict(cells=[[1, 2]])]),
+                 dict(floor=['   ', '   ', ' x ', 'sss'], floor_kinds={'s': 'sand', 'x': 'stairs'})):
+        _, faces = made_ground.rock_field(dict(ZONE, **held))
+        assert faces.get((1, 2), (3.31,))[0] < 3.81, held
+
+
+def test_two_rock_cells_between_a_high_and_a_low_walk_are_both_the_cliff():
+    """Ruin Valley (35..36, 11..17): FireRed draws the cliff's side tile on both columns, so its foot stands on the low walk's line."""
+    for letter, kind in (('g', 'grass'), ('s', 'sand')):
+        zone = dict(kind='route', cells=['.##.'] * 3, walls=[' rr '] * 3, floor=['%s  %s' % (letter, letter)] * 3, floor_kinds={letter: kind},
+                    heights=[[181, 181, 81, 81]] * 3)
+        _, faces = made_ground.rock_field(dict(zone))
+        assert faces[1, 1][0] == 1.81 and faces[2, 1] == (1.81, 'rock'), faces
+        sides = made_ground.sides(zone, {'r': 1.0})
+        assert any(s['line'] == 3.0 and s['turn'] in (90, 270) and s['rock'] and s['lean'] >= 0.2 for s in sides)
+        assert not any(s['line'] == 2.0 and s['turn'] in (90, 270) for s in sides)
+
+
+def test_a_foot_two_cells_deep_rises_with_the_rock_behind_it():
+    """Mt. Ember (19,16) in small: a low walk west and north, a high walk east."""
+    heights = [[31] * 5] + [[31, 31, 31, 31, 181] for _ in range(3)]
+    zone = dict(kind='route', cells=['.....', '.###.', '.###.', '.###.'], walls=['     ', ' rrr ', ' rrr ', ' rrr '],
+                floor=['ggggg', 'g   g', 'g   g', 'g   g'], floor_kinds={'g': 'grass'}, heights=heights)
+    _, faces = made_ground.rock_field(zone)
+    assert faces[1, 1][0] == faces[2, 1][0] == 1.81, faces
+
+
+def test_a_cliff_cell_under_a_wood_on_higher_ground_stands_to_that_ground():
+    # (the column's far end walks higher, so that the patch is no lid of its own)
+    zone = dict(kind='route', cells=['.##'] * 3 + ['.#.'], walls=[' rt'] * 3 + [' r '], floor=['g  '] * 3 + ['g g'], floor_kinds={'g': 'grass'},
+                heights=[[31, 31, 81]] * 3 + [[31, 31, 181]])
+    _, faces = made_ground.rock_field(dict(zone))
+    assert faces[1, 1] == (0.81, 'rock')
+    drawn = made_ground.faces(zone, {'r': 1.0}, lambda role: 'bare' if role == 'rock' else 'grass')
+    on_the_west = {role for role, sides in drawn.items() if role.startswith('course_') and any(p[0] < 1.6 and p[2] < 2.0 for side in sides for p in side[0])}
+    assert on_the_west == {'course_bare'}, on_the_west
