@@ -238,6 +238,16 @@ def fx_colour(m, mat, texdir):
     return None, constant('ConstantColor02')
 
 
+def fx_tile(mat, drawn):
+    """How many times across and down an effect material's first picture is laid (`Tex01ScaleU`, `Tex01ScaleV`), where that picture
+    is the one drawn (`drawn`); else None. One laid by the mesh's second coordinates (`Tex01UvIndex` 1) is not read."""
+    values = mat.get('values') or {}
+    if not drawn or not (mat.get('shader') or '').startswith('Fx') or not mat['switches'].get('Tex01Enable') or values.get('Tex01UvIndex'):
+        return None
+    tile = values.get('Tex01ScaleU', 1.0), values.get('Tex01ScaleV', 1.0)
+    return tile if tile != (1.0, 1.0) and min(tile) > 0 else None
+
+
 def fx_shape(m, mat, texdir):
     """The shape of an effect card drawn in one colour: its Tex01 picture's alpha (a two-channel picture's is its second channel),
     where the material takes its clearness from it (R0_A1_Tex01_Alpha 1). Written beside the picture as white with that alpha; its
@@ -1565,6 +1575,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             tn, (tu, tv), cut, blend = material_rules(m, mat, texdir, tn, poly, cols, flip_v,
                                                       file_rest(mat) if listed else pair_rests.get(poly['material']),
                                                       face_offsets(mat, face_motion['tables'].get('eye01')) if listed else None)
+            card = None
             fx_picture, fx_factor = (None, None) if tn else fx_colour(m, mat, texdir)
             tn = tn or fx_picture
             ex = char_extras(g, m, mat, texdir, tn)
@@ -1631,6 +1642,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                     pbr['baseColorTexture']['index'] = g.wrapped(pbr['baseColorTexture']['index'], wrap)
             pa = attrs
             su, sv = mat['values'].get('ColorUVScaleU', 1.0), mat['values'].get('ColorUVScaleV', 1.0)
+            su, sv = fx_tile(mat, (fx_picture is not None and tn == fx_picture) or (card or '').endswith('__shape.png')) or (su, sv)
             # (what a sliding iris is composed by: the translate written and the eye's own coordinates)
             iris_written[mat['name']] = (tu, tv)
             iris_raws.setdefault(mat['name'], []).extend(cols[3][vx] for vx in set(poly['faces']) if 3 in cols)
