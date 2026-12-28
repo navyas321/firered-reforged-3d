@@ -2302,7 +2302,8 @@ impl Made {
         // Over the guard's count the emitter is thinned over all its ages: cut at the count, the oldest alone were kept, and no
         // particle was seen young.
         let living = fired.iter().filter(|(index, born)| frame - born < e.life * (1. - e.life_random * roll(s.handle, n as u32, *index, 0)) * e.stays()).count();
-        let most = if e.most > 0 { e.most as usize } else { MOST };
+        // (Let's Go says no limit of its own: its count is drawn whole, TOXIC's 300 droplets, up to the bound on births)
+        let most = if e.most > 0 { e.most as usize } else if self.lets_go() { 10 * MOST } else { MOST };
         let share = most as f32 / living.max(most) as f32;
         for (index, born) in fired {
             // (the second chance is the turn about the shape: in equal parts, each particle takes the next)
@@ -4797,6 +4798,13 @@ mod tests {
         assert_eq!(turned("", 0.), Some([0.; 3]), "a row that is not turned lays it as before");
         let mesh = r#","mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}"#;
         assert_eq!(turned(mesh, quarter), Some([0., quarter, 0.]), "a mesh");
+    }
+
+    #[test]
+    fn a_lets_go_emitter_draws_the_count_its_file_gives() {
+        let text = r#"{"format":1,"move":{"game":"lgpe","rate":60,"end":90,"steps":[{"at":0,"to":90,"do":"particle","handle":1,"file":"f"}]},
+            "files":{"f":[{"count":10,"every":1,"duration":30,"life":40,"size":[1,1,1]}]}}"#;
+        assert_eq!(Made::parse(text).expect("the made-up move reads").sprites(35., anchor).len(), 300);
     }
 
     #[test]
