@@ -1490,6 +1490,9 @@ def test_the_corner_of_a_ledge_is_no_pit():
     """Two Island (18,10): the cell where the ledge turns lay at the lawn below, a square pit in the corner of the lawn above (BUG-5e1a7bc1)."""
     zone = dict(kind='town', cells=['.#..', '.##.', '....'], walls=[' r  ', ' rr ', '    '], heights=[[31, 81, 81, 81], [31, 31, 81, 81], [31] * 4])
     assert made_ground.laid(zone)['heights'][1][1] == 81
+    stands = dict(zone, floor=['gggg'] * 3, floor_kinds={'g': 'grass'})
+    _, faces = made_ground.rock_field(made_ground.laid(stands))
+    assert faces[1, 1][0] == 0.81, 'and its face is drawn that high: the side run is one wall'
     flat = dict(zone, heights=[[31, 181, 181, 181], [31, 31, 181, 181], [31] * 4])
     assert made_ground.laid(flat)['heights'][1][1] == 31, 'a cliff\'s foot is no ledge\'s corner'
 

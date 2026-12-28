@@ -95,7 +95,7 @@ def cornered(zone):
     walls, heights = zone.get('walls'), zone.get('heights')
     if not walls or not heights or zone.get('kind') not in ('town', 'route'):
         return zone
-    cells, out = zone['cells'], [list(r) for r in heights]
+    cells, out, stood = zone['cells'], [list(r) for r in heights], []
     at = lambda x, z: heights[z][x] if 0 <= z < len(cells) and 0 <= x < len(cells[z]) else 0
     rock = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#' and walls[z][x] == 'r'
     for z, row in enumerate(cells):
@@ -108,7 +108,8 @@ def cornered(zone):
                 if (rock(x + a, z) and rock(x, z + b) and at(x, z + b) == high and 0 < high - here <= LEDGE * 100
                         and at(x - a, z) <= here and at(x, z - b) <= here):
                     out[z][x] = high
-    return dict(zone, heights=out)
+                    stood.append((x, z))
+    return dict(zone, heights=out, corners=stood)
 
 
 COURSE_UP = 0.6      # the most a course's stored normal points up: flatter, the piece writer gives its triangle the ground's picture
@@ -370,6 +371,10 @@ def rock_field(zone):
             out.update(ring)
             todo -= set(ring)
     filled(tops, out, near)
+    # a ledge's corner stands as cornered() raised it: the nearest walk, the lawn below, left it low, and the side run was cut there
+    for x, z in zone.get('corners', ()):
+        if (x, z) in out and heights[z][x] / 100 > out[x, z][0]:
+            out[x, z] = (round(heights[z][x] / 100, 4), out[x, z][1])
     stood_behind_mouths(zone, rock, tops, out)
     return tops, out
 
