@@ -2034,6 +2034,30 @@ mod tests {
         assert_eq!((worn.particle.added.y, worn.particle.second.w, worn.particle.dis), (5., 10., Vec4::new(0.9, 1.84, 1., 0.75)));
     }
 
+    /// BUG-c6de142b (step 11): a dissolving mesh that adds its light (FLAME WHEEL's hit rings) is laid on arm five as light.
+    #[test]
+    fn an_added_dissolving_mesh_is_laid_on_arm_five_as_light() {
+        use bevy::ecs::system::RunSystemOnce;
+        let (mut app, depth) = lay_app();
+        app.world_mut().run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
+            mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
+            let picture: made_move::Picture = serde_json::from_str(r#"{"file":"ring.png","across":1,"down":1,"frames":1,
+                "second":{"file":"noise.png","across":1,"down":1,"frames":1},"third":{"file":"wave.png","across":1,"down":1,"frames":1}}"#).unwrap();
+            let mesh: made_move::MeshData = serde_json::from_str(r#"{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2],"alpha":[1,0.5,1]}"#).unwrap();
+            let files = std::collections::HashMap::from([("f".to_string(), vec![made_move::Emitter { picture: Some(picture), mesh: Some(mesh), ..Default::default() }])]);
+            let sprite = made_move::Sprite { file_place: None, file: "f".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1., 0.5, 0.2, 0.6], cell: 0, turn: 0., blend: Blend::Add,
+                second: Some([0.29, 0.2, 0.14]), combine: Combine::Dissolve, screen: true, along: None, turn3: None, cut: false, erode: None, through: true, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: Some([[1., 1., 0., 0.]; 2]), apart: Some(([1., 1., 0., 0.], [0.; 3])), bend: 1., plus: [0.; 4], dissolve: Some(([0.9, 1.84, 1.], 1., 1.)) };
+            let mut made = Made::default();
+            lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
+                std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
+        }).unwrap();
+        let on_layer = app.world_mut().query_filtered::<Option<&RenderLayers>, With<MadeTwo>>().iter(app.world()).all(|on| on == Some(&RenderLayers::layer(SCREEN_LAYER)));
+        assert!(on_layer, "on the screen layer");
+        let twos = app.world().resource::<Assets<TwoColour>>();
+        let (_, worn) = twos.iter().next().expect("the mesh's material");
+        assert_eq!((worn.particle.added.x, worn.particle.added.y, worn.through), (1., 5., true));
+    }
+
     /// The maker's made-up dissolve part (`test_move_particles.py`, DISSOLVE_PART) with its three pictures, as a whole move.
     const DISSOLVE_MOVE: &str = r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},
         "files":{"f":[{"name":"made","delay":15,"duration":30,"life":12,"life_random":0.5,"size":[120.0,100.0,80.0],"size_random":[0.0,0.0,0.0],"speed":2.0,

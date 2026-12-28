@@ -348,7 +348,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 /// `dissolve_tex01_col_multi` by the game's own program (the WGSL's added.y 5 holds the same sum): the colour and the alpha
 /// from the two colours and their alphas, the particle's own alpha, the two pictures, the noise at `n` and [j, k, m].
 #[cfg(test)]
-pub(super) fn dissolved(c0: [f32; 3], c1: [f32; 3], a0: f32, a1: f32, own: f32, t0: [f32; 4], t1: [f32; 3], n: f32, [j, k, m]: [f32; 3]) -> ([f32; 3], f32) {
+pub(super) fn dissolved(c0: [f32; 3], c1: [f32; 3], a0: f32, a1: f32, own: f32, t0: [f32; 4], t1: [f32; 3], n: f32, [j, k, m]: [f32; 3], _point: f32) -> ([f32; 3], f32) {
     let e1 = ((2. * n + j) * a0).clamp(0., 1.);
     let e2 = ((2. * n + 1.) * a0).clamp(0., 1.);
     let colour = std::array::from_fn(|i| c0[i] * (k + (1. - k) * t0[i] * t1[i]) + c1[i] * a1 * e2 * (1. - e1));
@@ -1066,22 +1066,42 @@ mod tests {
     /// BUG-c6de142b: the sum's four properties, FLAME WHEEL's own numbers.
     #[test]
     fn a_dissolve_keeps_the_card_whole_where_the_noise_is_high() {
-        let (_, alpha) = super::dissolved([1.; 3], [0.; 3], 0.6, 10., 1., [1.; 4], [1.; 3], 0.5, [0.9, 1.84, 1.]);
+        let (_, alpha) = super::dissolved([1.; 3], [0.; 3], 0.6, 10., 1., [1.; 4], [1.; 3], 0.5, [0.9, 1.84, 1.], 1.);
         assert!((alpha - 1.).abs() < 1e-3, "{alpha}");
     }
 
     #[test]
     fn a_dissolve_adds_its_second_colour_along_the_edge() {
         let c1 = [0.292, 0.196, 0.145];
-        let (colour, _) = super::dissolved([0.; 3], c1, 0.6, 10., 1., [1.; 4], [1.; 3], 0.1, [0.9, 1.84, 1.]);
+        let (colour, _) = super::dissolved([0.; 3], c1, 0.6, 10., 1., [1.; 4], [1.; 3], 0.1, [0.9, 1.84, 1.], 1.);
         let want = [0.715, 0.480, 0.355];
         assert!(colour.iter().zip(want).all(|(a, b)| (a - b).abs() < 2e-3), "{colour:?}");
     }
 
     #[test]
     fn a_dissolve_brightens_the_first_colour_by_its_second_key() {
-        let (colour, _) = super::dissolved([0.5; 3], [0.; 3], 1., 0., 1., [0.; 4], [0.; 3], 0., [1., 1.84, 1.]);
+        let (colour, _) = super::dissolved([0.5; 3], [0.; 3], 1., 0., 1., [0.; 4], [0.; 3], 0., [1., 1.84, 1.], 1.);
         assert!((colour[0] - 0.92).abs() < 1e-3, "{colour:?}");
+    }
+
+    /// BUG-c6de142b (step 11): on a mesh the particle's alpha is multiplied by the point's own, outside both edge clamps.
+    #[test]
+    fn a_dissolving_mesh_thins_by_its_points_alpha_outside_the_edges() {
+        let of = |a0: f32, n: f32, point: f32| super::dissolved([0.2; 3], [1.; 3], a0, 1., 1., [1.; 4], [1.; 3], n, [0.9, 1.84, 1.], point);
+        assert!((of(0.6, 0.5, 0.5).1 - 0.5).abs() < 1e-6, "{}", of(0.6, 0.5, 0.5).1);
+        let (whole, thinned) = (of(0.3, 0.1, 1.), of(0.3, 0.1, 0.25));
+        assert_eq!(whole.0, thinned.0, "the edges do not move with the point's alpha");
+        assert!((whole.1 - 0.36).abs() < 1e-6 && (thinned.1 - 0.09).abs() < 1e-6, "{} {}", whole.1, thinned.1);
+    }
+
+    #[test]
+    fn the_dissolve_shader_takes_a_points_alpha_once() {
+        let w = super::WGSL.replace("\r\n", "\n");
+        let arm = w.split("if (p.added.y > 4.5) {").nth(1).expect("arm 5").split("} else if (p.added.y > 3.5)").next().unwrap();
+        assert_eq!(arm.matches("in.color.a").count(), 1, "{arm}");
+        assert!(arm.split("in.color.a").next().unwrap().contains("#ifdef VERTEX_COLORS"), "{arm}");
+        assert!(!arm.contains("in.color.rgb"));
+        assert!(w.contains("if (p.added.y < 4.5) {\n        colour = select(colour * in.color.rgb"), "the dissolve program reads no particle colour");
     }
 
     #[test]
