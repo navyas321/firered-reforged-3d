@@ -1126,12 +1126,8 @@ def faces(zone, tops, row=None):
         z = vj / 2 + sign(sum(b for _, b in bed) * len(land) - sum(b for _, b in land) * len(bed)) * WALL_OUT
         return round(x, 4), h, round(z, 4)
 
-<<<<<<< HEAD
-    def base_point(q, vi, vj):
-=======
     @cache      # read over and over from the same quarter and point (15 million times in the second dress's 51 places)
-    def flat_point(q, vi, vj):
->>>>>>> origin/next/0.17.0
+    def base_point(q, vi, vj):
         """Where the corner of the flat that `q` belongs to stands over the lattice point (vi, vj): moved back at right angles to each line on
         which THAT flat drops, by that run's lean. A side that rises from it moves nothing of it; beside a slope, the slope's own ground is
         carried under the face to the crest's line."""
@@ -1165,6 +1161,7 @@ def faces(zone, tops, row=None):
         x, z = (round(v[axis] / 2 - move[axis][0] + move[axis][1], 4) for axis in (0, 1))
         return x, h, z
 
+    @cache
     def flat_point(q, vi, vj):
         """The one point of quarter `q` over the lattice point: today's (base_point), but a ground's corner under a crest that goes on down to a
         lower foot stands on that lower wall's line where the piece between the two feet would be narrower than NARROW (BUG-5e1a7bc1)."""
