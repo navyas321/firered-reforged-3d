@@ -35,7 +35,7 @@ def test_layers_shut_and_open_cells_and_what_holds_one():
 
 # Cells the rules leave, by place, each for a reason no rule of the rock's takes (made-ground design thin rims, section 8):
 LEFT = {
-    'sevault_canyon': 2,      # (1,29), (1,39): a run of two against the zone's west edge; the ring past it takes its height from the edge cell
+    'sevault_canyon': 1,      # (8,17): beside gate D's mouth, under the reach of Let's Go's gate but not under what the count asks for
 }
 
 
@@ -171,7 +171,7 @@ LETS_GO = {
     'r012g0101': 1, 'r015g0101': 2, 'r018g0101': 1, 'r023d0101': 2, 'r023d0102': 4, 'r023d0103': 2, 'road001': 8, 'road002_1': 3,
     'road002_2': 2, 'road003': 4, 'road004_2': 7, 'road005': 8, 'road006': 3, 'road007': 3, 'road008': 7, 'road009': 1, 'road010_1': 1,
     'road010_2': 2, 'road011_1': 5, 'road012': 2, 'road013': 5, 'road014': 8, 'road015_1': 2, 'road016_2': 1, 'road020': 2, 'road022': 8,
-    'road023': 73, 'road023_2': 111, 'road024': 4, 'road025': 6, 'seven_island_center': 2, 'six_island_center': 2, 't002pc01': 1,
+    'road023': 20, 'road023_2': 43, 'road024': 4, 'road025': 6, 'seven_island_center': 2, 'six_island_center': 2, 't002pc01': 1,
     't003pc01': 1, 't003r0101': 4, 't004d0101': 1, 't004gym01': 1, 't004pc01': 1, 't005pc01': 1, 't005r0305': 1, 't005r0306': 1,
     't006pc01': 1, 't007gym01': 1, 't007pc01': 1, 't007r0101': 1, 't007r0102': 5, 't007r0103': 5, 't007r0502': 2, 't007r0503': 2,
     't007r0504': 2, 't007r0505': 2, 't008pc01': 1, 't009pc01': 1, 't009r0101': 1, 't009r0201': 1, 't009r0202': 2, 't010champ01': 1,

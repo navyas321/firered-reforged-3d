@@ -4787,6 +4787,11 @@ def test_a_town_s_wood_stands_one_tree_to_each_of_fire_red_s_two_by_two():
     deep = dict(zone='isle', kind='town', cells=['####'] * 4 + ['....'], walls=['tttt'] * 4 + ['    '])
     out = make_zone.dressed(deep, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False)
     assert (2.0, 2.0) in [(r['at'][0], r['at'][2]) for r in out if r['model'] == 'w'], out
+    # Six Island: the two rows of blocks lie on a step; the meeting fir takes the height of the row it stands in, as a block's own fir does
+    stepped = dict(deep, heights=[[31] * 4, [31] * 4, [81] * 4, [81] * 4, [81] * 4])
+    out = make_zone.dressed(stepped, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False)
+    at = [r['at'] for r in out if r['model'] == 'w' and (r['at'][0], r['at'][2]) == (2.0, 2.0)]
+    assert len(at) == 1 and abs(at[0][1] - 0.81) < 1e-6, at
 
 
 def test_dotted_hole_stands_pale_as_fire_red_s_does():
@@ -5828,11 +5833,19 @@ def test_the_stone_a_gem_lies_on_is_a_flat_square_socket(tmp_path):
     out, _ = make_zone.make_things([('stand:stone_stand', [2, 3])], zone, {'materials': []}, None, None, Pieces(), str(tmp_path), print)[:2]
     assert asked == ['stone_socket'] and [p['at'] for p in out] == [[2.5, 0.0, 3.5]], (asked, out)
     boxes = made_gates.parts('stone_socket', 1)
-    stone, hole = [b for n, b in boxes if n == 'socket_stone'], [b for n, b in boxes if n == 'socket_hole']
-    x0, x1, y0, y1, z0, z1 = stone[0]
-    assert y1 <= 0.2 and x1 - x0 == z1 - z0 >= 0.6 and y0 == 0.0, stone
-    assert hole and all(b[1] - b[0] < 0.25 and b[3] >= y1 for b in hole), hole
-    assert sum(made_gates.OWN['socket_hole'][:3]) < sum(made_gates.OWN['socket_stone'][:3]) / 2
+    named = lambda name: [b for n, b in boxes if n == name]
+    tone = lambda name: sum(made_gates.OWN[name][:3])
+    side, frame, stone, light, hole = (named('socket_' + n) for n in ('side', 'frame', 'stone', 'light', 'hole'))
+    x0, x1, y0, y1, z0, z1 = side[0]
+    assert 0.2 <= y1 <= 0.35 and y0 == 0.0 and x1 - x0 == z1 - z0 >= 0.6, 'a block one sees the side of: %s' % side
+    # BUG-5e1a7c10, the second look: a dark edge all round the top, a lighter diamond round the hole, the sides darker than the top
+    assert {(b[0], b[1], b[4], b[5]) for b in frame} and min(b[0] for b in frame) == x0 and max(b[1] for b in frame) == x1 and min(b[4] for b in frame) == z0 and max(b[5] for b in frame) == z1
+    assert tone('socket_frame') < tone('socket_stone') * 0.6 and tone('socket_side') < tone('socket_stone') and tone('socket_light') > tone('socket_stone') + 100
+    reach_axis = max(max(abs(b[0]), abs(b[1])) for b in light if b[4] <= 0.0 <= b[5])
+    reach_side = max(max(abs(b[0]), abs(b[1])) for b in light if abs((b[4] + b[5]) / 2) == max(abs((c[4] + c[5]) / 2) for c in light))
+    assert reach_axis > reach_side + 0.05, 'a diamond: widest across its middle (%s, %s)' % (reach_axis, reach_side)
+    assert hole and all(b[1] - b[0] < 0.25 and b[3] > max(c[3] for c in light) for b in hole), hole
+    assert tone('socket_hole') < tone('socket_stone') / 2
 
 
 @pytest.mark.parametrize("kind", ["round_table", "table", "display_stand"])
