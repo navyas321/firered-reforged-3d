@@ -154,7 +154,8 @@ def tiled(zone, pieces, mesh_of):
         shapes = made_ground.faces(dict(zone, **({'floor': [''.join(row) for row in floor]} if floor else {}), cells=laid, walls=[''.join('r' if c == '#' else ' ' for c in row) for row in laid]), {'r': 1.0})
 
     ice = [r for r in ('ice', 'thin_ice') if r in shapes]      # no set has a sheet of its own: the one made ice (made_ice.py), as the first dress
-    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', 'frost', 'nose', 'waterfall', 'pit', *ice)]), ('ice', ice),
+    lawn = ('grass',) if make_zone.lawned(zone) else ()      # the first dress's lawn under its tufts stays
+    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', 'frost', 'nose', 'waterfall', 'pit', *ice, *lawn)]), ('ice', ice),
                         ('frost', [r for r in ('frost',) if r in shapes])):
         if not roles:
             continue
@@ -297,7 +298,7 @@ def stood_on(prop, x, z, floor=0.0):
 
 
 def undressed(world, name, door=None, facade=None, shell=True):
-    """Takes from the zone's piece lists what the dress stands in the place of: the made floor and walls, or (the villa) the house on `door`.
+    """Takes from the zone's piece lists what the dress stands in the place of: the made floor (`dress`: make_zone.FLOOR) and walls ("wall"), or (the villa) the house on `door`; steps, edges and what stands stay.
     Let's Go's list is kept as <zone>.letsgo.json, and every run starts from it. Without `shell` (the dress is no room of its own) the first
     dress's walls (`dress`: "wall") stay."""
     models = os.path.join(world, 'models')
@@ -310,7 +311,7 @@ def undressed(world, name, door=None, facade=None, shell=True):
             shutil.copyfile(os.path.join(models, file), kept)
         with open(kept, encoding='utf-8') as f:
             listed = json.load(f)
-        listed['pieces'] = [p for p in listed['pieces'] if not (p.get('house') == door['id'] if door else p.get('dress') and (shell or p['dress'] != 'wall'))]
+        listed['pieces'] = [p for p in listed['pieces'] if not (p.get('house') == door['id'] if door else p.get('dress') in ((make_zone.FLOOR, 'wall') if shell else (make_zone.FLOOR,)))]
         for p in listed['pieces']:      # the door's own leaf stays and swings, in the front's doorway
             if door and p.get('door') == door['id']:
                 p['at'] = [p['at'][0], p['at'][1], facade]

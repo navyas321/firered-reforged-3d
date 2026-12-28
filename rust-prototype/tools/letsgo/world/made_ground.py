@@ -1,6 +1,7 @@
 """The made ground of an added place (FORM.md, "Added zones"), by rule from its zone file: a face over every half of every cell at its height
 (walked ground by its kind, a mass of rock's lid, the bed under water) and a closed wall on every side where two heights differ. Pure but for
 the material it is given to wear."""
+from functools import cache
 import math
 import struct
 
@@ -1121,6 +1122,7 @@ def faces(zone, tops, row=None):
         z = vj / 2 + sign(sum(b for _, b in bed) * len(land) - sum(b for _, b in land) * len(bed)) * WALL_OUT
         return round(x, 4), h, round(z, 4)
 
+    @cache      # read over and over from the same quarter and point (15 million times in the second dress's 51 places)
     def flat_point(q, vi, vj):
         """Where the corner of the flat that `q` belongs to stands over the lattice point (vi, vj): moved back at right angles to each line on
         which THAT flat drops, by that run's lean. A side that rises from it moves nothing of it; beside a slope, the slope's own ground is
