@@ -1,5 +1,6 @@
 """A way out of a cave room through its west, east or south side shows: a dark doorway in the rock at a side way, the rock cut there,
 and a strip of light on the floor at a south way. All places made up."""
+import made_gates
 import make_zone
 from world import made_edges
 
@@ -35,8 +36,22 @@ def test_a_caves_side_ways_are_open_and_dark_in_the_rock(monkeypatch):
     monkeypatch.setattr(make_zone.made_edges, 'hollowed', lambda model, placed, boxes, grow=0.02: cut.extend(boxes) or model)
     make_zone.clear_of_gates({}, zone)
     west, east = sorted(cut)
-    assert west[0] == 0.0 and 1.0 < west[1] <= 1.5 and (west[4], west[5]) == (2.0, 3.0), west
+    assert west[0] == 0.0 and 1.0 < west[1] <= 1.5 and 2.0 < west[4] < west[5] < 3.0, west
     assert 8.5 <= east[0] < 9.0 and east[1] == 10.0, east
+    # BUG-5e1a7c11, the second look: a hole IN the wall's face, not a board over it. The wall's first course is one cell high: the black
+    # ends under it, with rock left over it and beside it, inside the way's own cell
+    for way in dark.values():
+        top = way['at'][1] + make_zone.DARK_TALL * way['scale'][1]
+        assert top <= 0.85, 'the black ends at the wall\'s upper edge: %s' % top
+        assert way['scale'][0] <= 0.85, 'rock stands at both sides of the opening: %s' % way['scale'][0]
+    for x0, x1, y0, y1, z0, z1 in (west, east):
+        assert y1 <= 0.85 and z0 > 2.05 and z1 < 2.95, 'the cut is the opening\'s own: %s' % [x0, x1, y0, y1, z0, z1]
+
+
+def test_the_light_at_a_south_way_reaches_out_from_under_the_wall():
+    """The camera looks north over the south wall, which hides the floor's last quarter cell: a strip that lay only there was never seen."""
+    [(_, (x0, x1, y0, y1, z0, z1))] = made_gates.parts('way_light', 1)
+    assert z0 <= -0.7 and z1 == 0.0 and x1 - x0 >= 0.8, (z0, z1)
 
 
 def test_a_cave_way_with_firereds_stair_beyond_it_keeps_the_stair():

@@ -4783,15 +4783,6 @@ def test_a_town_s_wood_stands_one_tree_to_each_of_fire_red_s_two_by_two():
     one = dict(zone='isle', kind='town', cells=['...', '###', '...'], walls=['   ', 'ttt', '   '])
     out = make_zone.dressed(one, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False)
     assert sorted(r['at'][0] for r in out if r['model'] == 'w') == [0.5, 1.5, 2.5], 'a line one deep keeps a tree a cell'
-    # BUG-5e1a7c00, Bond Bridge: round crowns on two-by-two blocks left lanes of lawn and the sea between them; a fir stands where four meet
-    deep = dict(zone='isle', kind='town', cells=['####'] * 4 + ['....'], walls=['tttt'] * 4 + ['    '])
-    out = make_zone.dressed(deep, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False)
-    assert (2.0, 2.0) in [(r['at'][0], r['at'][2]) for r in out if r['model'] == 'w'], out
-    # Six Island: the two rows of blocks lie on a step; the meeting fir takes the height of the row it stands in, as a block's own fir does
-    stepped = dict(deep, heights=[[31] * 4, [31] * 4, [81] * 4, [81] * 4, [81] * 4])
-    out = make_zone.dressed(stepped, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False)
-    at = [r['at'] for r in out if r['model'] == 'w' and (r['at'][0], r['at'][2]) == (2.0, 2.0)]
-    assert len(at) == 1 and abs(at[0][1] - 0.81) < 1e-6, at
 
 
 def test_dotted_hole_stands_pale_as_fire_red_s_does():
@@ -6814,3 +6805,153 @@ def test_the_path_past_an_open_edge_has_its_leaf_rim_too(monkeypatch, tmp_path):
     (shapes, rim), = made
     assert len(shapes['path']) == 4 and len(shapes['grass']) == 1
     assert {(2.0, 1.0), (2.5, 1.0), (3.0, 1.0)} <= set(rim) and (2.5, 0.5) not in rim
+
+
+def test_a_barrier_between_two_counter_cells_is_the_counter_s_flap_one_part_whole_and_in_its_line():
+    """BUG-5e1a7b85: in the Trainer Tower's lobby the room's walls drew their block on the flap's cell and the barrier's posts and rails poked
+    up through its top; the block also stood when the flap opened."""
+    act = lambda x, z: ('act', dict(cell=[x, z], behavior=make_zone.COUNTER_BEHAVIOUR))
+    gate = lambda *cells: ('gate', dict(cells=[list(c) for c in cells], make='barrier', shut=True))
+    asked = [act(16, 10), act(18, 10), act(3, 2), gate((17, 10)), gate((4, 2)), gate((8, 8))]
+    assert make_zone.flap_cells(asked) == {(17, 10)}, 'counter on both its sides, or it is a barrier'
+    (name, block), (line, paint) = make_zone.made_gates.parts('flap', 1)
+    assert block == (-0.5, 0.5, 0.0, make_zone.made_rooms.COUNTER, -0.5, 0.5), "the counter's height, the whole cell, its front in the line"
+    assert (name, line) == ('gate_counter', 'drape') and paint[2] >= block[3] and paint[3] - block[3] < 0.01, 'paint on its top'
+
+
+def long_fir(second=9.5, reach=1.0):
+    """A made-up fir: a trunk 0.3 wide and 4.0 high at (5.0, 5.0); four boughs at 1.0 to 1.3 high, each two joined faces, out to 1.2
+    and on to 2.0; a top of four faces 0.6 wide at 3.0; a second such tree at (`second`, 5.0): a little over two boughs apart, so their ends share no corner. Each face wears the leaf picture from the
+    trunk outward."""
+    points, faces = [], {0: [], 1: []}
+
+    def face(material, *corners):
+        faces[material] += range(len(points), len(points) + 3)
+        points.extend(corners)
+
+    for mx in (5.0, second):
+        face(0, ((mx - 0.15, 0.0, 5.0), 0), ((mx + 0.15, 0.0, 5.0), 0), ((mx - 0.15, 4.0, 5.0), 0))
+        face(0, ((mx + 0.15, 0.0, 5.0), 0), ((mx + 0.15, 4.0, 5.0), 0), ((mx - 0.15, 4.0, 5.0), 0))
+        for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            at = lambda r, y, u: ((mx + dx * r * reach, y, 5.0 + dz * r * reach), u)
+            face(1, at(0.1, 1.0, 0.0), at(0.1, 1.3, 0.0), at(1.2, 1.15, 1.0))
+            face(1, at(1.2, 1.15, 0.0), at(2.0, 1.0, 1.0), at(2.0, 1.3, 1.0))
+        for (ax, az), (bx, bz) in (((1, 0), (0, 1)), ((0, 1), (-1, 0)), ((-1, 0), (0, -1)), ((0, -1), (1, 0))):
+            face(1, ((mx, 4.2, 5.0), 0.0), ((mx + 0.6 * ax, 3.0, 5.0 + 0.6 * az), 1.0), ((mx + 0.6 * bx, 3.0, 5.0 + 0.6 * bz), 1.0))
+    data = b''.join(struct.pack('<5f', x * 100, y * 100, z * 100, u, 0.5) for (x, y, z), u in points)
+    mesh_ = dict(attrs=[dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)], data=data,
+                 polys=[dict(material=m, faces=f) for m, f in faces.items()])
+    leaf = dict(name='crown', maps=[('Texture01', 0)], values=dict(DiscardValuie=0.6), switches=dict(DiscardEnable=True))
+    return dict(textures=['leaf'], materials=[dict(name='trunk', maps=[], values={}, switches={}), leaf], groups=[dict(bone=0, mesh=0)],
+                bones=[part()], meshes=[mesh_])
+
+
+def _crown_faces(tree):
+    return sum(len(p['faces']) // 3 for m in tree['meshes'] for p in m['polys'] if p['material'] == 1)
+
+
+def _leaf(holes=True):
+    from PIL import Image
+    picture = Image.new('L', (30, 4), 255)
+    if holes:
+        picture.paste(0, (20, 0, 30, 4))
+    return {'crown': (picture, 0.6)}
+
+
+def test_a_tree_is_cut_with_its_boughs_whole():
+    """BOND BRIDGE (BUG-5e1a7c00): the fir was sawn to a pole: every bough lost its outer end."""
+    for second in (9.5, 6.4):      # a neighbour's bough that passes over this trunk is still the neighbour's
+        tree, (mx, _), _ = make_zone.one_tree(long_fir(second), 'trunk', 'crown')
+        assert abs(mx - 5.0) < 1e-6 and _crown_faces(tree) == 12
+
+
+def test_a_tree_s_seen_width_leaves_out_the_holes_of_its_leaf_picture():
+    tree, middle, _ = make_zone.one_tree(long_fir(), 'trunk', 'crown')
+    seen = make_zone.tree_seen(tree, middle, _leaf())
+    assert len(seen) == 16
+    low = [w for h, w in seen if h <= 0.9]
+    assert low and max(low) == 0, 'the bare trunk is no crown'
+    wide = max(w for _, w in seen)
+    assert seen[[w for _, w in seen].index(wide)][0] <= 1.5 and wide < 0.85 * max(w for _, w in make_zone.tree_profile(tree, middle))
+    kept = dict(tree, meshes=[dict(tree['meshes'][0], polys=[dict(p, faces=[c for i in range(0, len(p['faces']), 3)
+                for t in [p['faces'][i:i + 3]] if max(abs(make_zone.gf2glb.decoded(tree['meshes'][0])[1][0][v][0] / 100 - 5) for v in t) < 1.9 for c in t])
+                if p['material'] == 1 else p for p in tree['meshes'][0]['polys']])])
+    assert wide > max(w for _, w in make_zone.tree_seen(kept, middle, _leaf())), 'the outer faces are seen'
+    assert max(w for _, w in make_zone.tree_seen(tree, middle, _leaf(False))) > wide
+
+
+def _route_dress(tmp_path, monkeypatch):
+    """The route kind's dress of the made-up long fir, and the piece written of it."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    entry = dict({k: v for k, v in table['kinds']['route'].items() if k not in ('edges', 'rock', 'litter', 'cover', 'tuft', 'skin')},
+                 tree=dict(trunk='trunk', crown='crown'))
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / (entry['from'] + '.json')).write_text(json.dumps(dict(source=dict(pack='made/up'))))
+    few = tmp_path / 'dress.json'
+    few.write_text(json.dumps(dict(made=['route'], kinds=dict(route=entry), views=table['views'])))
+    from PIL import Image
+    picture = Image.new('RGBA', (30, 4), (40, 120, 40, 255))
+    picture.putalpha(_leaf()['crown'][0])
+    picture.save(tmp_path / 'leaf.png')
+    fir = long_fir(14.0, reach=2.0)      # wide enough to be drawn smaller, as Route 1's
+    model = dict(fir, materials=[dict(name=entry['floor'], maps=[], values={}), *fir['materials']])
+    model['meshes'] = [dict(fir['meshes'][0], polys=[dict(p, material=p['material'] + 1) for p in fir['meshes'][0]['polys']])]
+    written = []
+    monkeypatch.setattr(make_zone, 'DRESS', str(few))
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, [], str(tmp_path)))
+    monkeypatch.setattr(make_zone, 'Pictures', lambda world, texdir: None)
+    monkeypatch.setattr(make_zone, 'triangles', lambda *a: [])
+    monkeypatch.setattr(make_zone, 'repeat_of', lambda *a: 1.0)
+    monkeypatch.setattr(make_zone.made_gates, 'parts', lambda kind, n: [(0, None)])
+    monkeypatch.setattr(make_zone.made_gates, 'built', lambda kind, blocks, textures, materials: blocks[0][0])
+    monkeypatch.setattr(make_zone, 'zone_glb', lambda built, *a: (written.append(built), (b'x', []))[1])
+    monkeypatch.setattr(make_zone, 'write', lambda path, data: None)
+    monkeypatch.setattr(make_zone, 'worn', lambda data: set())
+    dress = make_zone.kind_dress(str(tmp_path), str(tmp_path), str(tmp_path), 'route')[0]
+    return dress, next(w for w in written if isinstance(w, dict) and 'meshes' in w)
+
+
+def test_a_tree_alone_is_seen_one_and_a_half_cells_wide_and_a_block_s_two(tmp_path, monkeypatch):
+    dress, piece = _route_dress(tmp_path, monkeypatch)
+    seen = max(w for _, w in dress['wall_profile'])
+    assert dress['wall_seen'] == seen and abs(dress['wall_scale'] * seen - 0.75) < 0.001
+    assert sum(len(p['faces']) // 3 for m in piece['meshes'] for p in m['polys'] if len(p['faces']) > 6) == 12
+    assert len(dress['wall_profile']) == 16
+
+
+def test_no_gap_between_neighbouring_crowns_of_a_wood_is_wider_than_let_s_go_s(tmp_path, monkeypatch):
+    dress, piece = _route_dress(tmp_path, monkeypatch)
+    seen = max(w for _, w in make_zone.tree_seen(piece, (5.0, 5.0), _leaf()))      # what stands, not what the size was reckoned from
+    assert abs(seen - dress['wall_seen']) < 1e-3 and make_zone.CROWNS_APART == 0.25
+    lay = lambda walls: [r for r in make_zone.dressed(_block_wood(walls), dress, ground=False) if r['model'] == dress['wall']]
+    gaps = make_zone.crown_gaps(lay(['tttttttt'] * 6 + ['        '] * 2), seen)
+    assert gaps and max(gaps) <= make_zone.CROWNS_APART, gaps
+    alone = lay(['tt  tt', 'tt  tt'])
+    assert min(make_zone.crown_gaps(alone, seen)) > make_zone.CROWNS_APART and {r['scale'][0] for r in alone} == {dress['wall_scale']}
+
+
+def test_one_fir_stands_on_a_block_and_none_where_four_meet():
+    """Design 3: a whole fir closes the lanes, so no fir is stood where four blocks meet."""
+    deep = dict(zone='isle', kind='town', cells=['####'] * 4 + ['....'], walls=['tttt'] * 4 + ['    '])
+    for zone in (deep, dict(deep, heights=[[31] * 4, [31] * 4, [81] * 4, [81] * 4, [81] * 4])):
+        at = [(r['at'][0], r['at'][2]) for r in make_zone.dressed(zone, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False) if r['model'] == 'w']
+        assert (2.0, 2.0) not in at and len(at) == 4, at
+
+
+def test_the_rim_of_a_wood_wears_the_ledge_s_clumps_and_no_walked_cell_does():
+    cover = dict(period=1, cells={(0, 0): [('clump', 0.0, 0.5, 0.5, 0.3)]})
+    dress = dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75, cover=cover)
+    zone = _block_wood(['      '] * 2 + ['tttt  '] * 4 + ['      '] * 2)
+    at = {(int(r['at'][0]), int(r['at'][2])) for r in make_zone.dressed(zone, dress, ground=False) if r['model'] == 'clump'}
+    assert at == {(3, 3), (3, 4), (3, 5), (0, 5), (1, 5), (2, 5)}, sorted(at)
+    single = _block_wood(['      '] * 2 + ['tt    '] * 2 + ['      '] * 2)
+    assert not [r for r in make_zone.dressed(single, dress, ground=False) if r['model'] == 'clump'], 'a tree alone wears none'
+
+
+def test_the_route_and_the_town_name_route_1_s_clumps():
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        kinds = json.load(f)['kinds']
+    row = {'from': 'road001', 'materials': ['grass01_com_002', 'grass01_com', 'grass01_com_001'], 'window': [-2, 14, 6], 'low': 1.0}
+    assert kinds['route']['cover'] == kinds['town']['cover'] == row
+    assert kinds['forest'].get('cover') != row

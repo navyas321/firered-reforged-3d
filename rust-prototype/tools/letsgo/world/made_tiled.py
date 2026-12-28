@@ -24,9 +24,9 @@ SETS = {
         ((0x2D3,), 'mark', {'rule': 'ball_mark'}),      # the Poke Ball floor marks, three cells by two
         ((0x2C9,), 'mat', {'rule': 'rug'}),
         ((0x380, 0x388, 0x389, 0x38B), 'post', _FLOOR_POST),
-        ((0x2B9,), 'post', (0.12, 0.9)),      # the lobby's white post
+        ((0x2B9,), 'cell', {'rule': 'partition', 'on': 'counter'}),      # the lobby's white partition, on an arm of its counter (BUG-5e1a7b85)
         ((0x369, 0x36A), 'post', (0.04, 1.2)),      # the roof's aerials
-        (_COUNTER_STAND + _FLOOR_LAMPS + (0x2A8, 0x2A9, 0x2AA, 0x2AB, 0x2C1, 0x2E8, 0x2F0), 'counter', None),      # 0x2E8: over the console; 0x2C1: under the lobby's post
+        (_COUNTER_STAND + _FLOOR_LAMPS + (0x2A8, 0x2A9, 0x2AA, 0x2AB, 0x2B9, 0x2C1, 0x2E8, 0x2F0), 'counter', None),      # 0x2E8: over the console; 0x2B9, 0x2C1: the arm under the lobby's partition
     ],
     'safari_zone_building': [
         ((0x296,), 'cell', {'from': 'r025r0101', 'part': 'plant01'}),

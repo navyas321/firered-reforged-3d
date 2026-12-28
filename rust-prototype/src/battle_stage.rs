@@ -2775,12 +2775,11 @@ pub(super) fn camera(
             .map(|p| battle_waiting::holds_head(p, (layout.battler(1) - STAGE).to_array(), heights.get(1).copied().unwrap_or(1.)))
     }).flatten();
     let light = director.player.light_view().is_some();
-    LIGHT_REFUSED.store(outdoor.is_some() && light && !light_hides(light, own.map(|_| (0, 0.))), std::sync::atomic::Ordering::Relaxed);
-    let clip = own.or(clip).map(|p| if battle_strip::in_world() { p } else { battle_waiting::off_the_floor(p, 8.) });
+    let off_floor = |p| if battle_strip::in_world() { p } else { battle_waiting::off_the_floor(p, 8.) };
     // D-2023: a view that fails its moment is not shown, home is: a send-out's sees the thrower until the ball opens and the
     // Pokemon after, a legendary's the legendary, and none has one who stands by across its subject.
     let moves_view = director.player.moves_view() && own.is_some();
-    let clip = clip.filter(|p| {
+    let (clip, refused) = light_shot(light, own.map(off_floor), clip.map(off_floor), |p| {
         // (a move's own camera file is the move's: it plays as the file has it, a person across the user's place or not; a reading)
         let Some((near, far, red, by)) = stood.as_ref().filter(|_| !moves_view) else { return true };
         // (a ball's light is told from the Pokemon it is about, standing or not)
@@ -2800,6 +2799,7 @@ pub(super) fn camera(
         }
         battle_seen::waiting_may_show(view, director.player.in_opening(), *near, *far, Some(*red), by, home_safe())
     });
+    LIGHT_REFUSED.store(refused, std::sync::atomic::Ordering::Relaxed);
     if let Some(p) = clip {
         eye = STAGE + Vec3::from(p.eye);
         look = eye + Vec3::from(p.forward) * 8.;
@@ -3655,6 +3655,14 @@ pub(super) fn light_hides(light: bool, chosen: Option<(usize, f32)>) -> bool {
     light && matches!(chosen, Some((0, _)))
 }
 
+/// The clip drawn (a light's `own` ahead of the `waiting` one, none where it fails `passes`: then home) and whether a playing
+/// light's hiding is refused.
+fn light_shot<P: Copy>(light: bool, own: Option<P>, waiting: Option<P>, passes: impl FnOnce(&P) -> bool) -> (Option<P>, bool) {
+    let clip = own.or(waiting).filter(|p| passes(p));
+    // (its own view is shown only where the light has one and it passed)
+    (clip, light && !light_hides(light, own.filter(|_| clip.is_some()).map(|_| (0, 0.))))
+}
+
 /// The home view as it is played: on the field it passes the sight test as every other shot does (the spot was chosen by another view
 /// of the row, and the arc's start is its own place).
 fn home_on_field(outdoor: Option<&mut Outdoor>, frame: Frame, home: (Vec3, Vec3), shown: &[(Vec3, f32)]) -> (Vec3, Vec3) {
@@ -4012,21 +4020,30 @@ pub(super) fn made_arena(map: &firered_native_prototype::Map, cell: usize, surfi
 /// A made zone's own pieces where the battle stands: not the neighbours, nor what is loaded ahead, nor one given up on.
 type OwnField = (With<super::zone_scene::ZonePiece>, Without<super::zone_scene::Neighbour>, Without<super::zone_scene::MadeAhead>, Without<super::zone_scene::GivenUp>);
 
-/// The longest the reveal waits for a field whose files are in and that still is not on the screen (seconds).
+/// The longest the reveal waits for a field or an arena whose files are in and that still is not on the screen (seconds).
 const FIELD_HOLD_MAX: f32 = 10.;
 
 /// Holds the reveal of the stage until every scene of it, and of the field it stands on, is in (or has failed: a battle never
 /// waits for a file that will not come). A battle begun as the game started showed its first line over plain sky for six seconds.
-pub(super) fn hold_reveal(parts: Query<&SceneRoot, With<StagePart>>, field: Query<&SceneRoot, OwnField>, server: Res<AssetServer>, scenes: Res<Assets<Scene>>, drawn: Option<Res<super::scenery_loaded::SceneryLoaded>>, time: Option<Res<Time<Real>>>, mut waited: Local<f32>, mut director: ResMut<super::battle_director::Director>) {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn hold_reveal(parts: Query<(&SceneRoot, Option<&bevy::scene::SceneInstance>), With<StagePart>>, field: Query<&SceneRoot, OwnField>, server: Res<AssetServer>, scenes: Res<Assets<Scene>>, drawn: Option<Res<super::scenery_loaded::SceneryLoaded>>, time: Option<Res<Time<Real>>>, mut waited: Local<f32>, mut director: ResMut<super::battle_director::Director>,
+    (plain, parents, stage): (super::scenery_loaded::UnswappedMeshes, Query<&ChildOf>, Query<(), With<StagePart>>), battlers: Query<&super::models::Character>,
+    (spawner, pipelines): (Option<Res<bevy::scene::SceneSpawner>>, Option<Res<super::title_gate::PipelinesIdle>>)) {
     use bevy::asset::RecursiveDependencyLoadState::Failed;
-    let coming = parts.iter().chain(field.iter()).any(|root| {
+    let coming = parts.iter().map(|(root, _)| root).chain(field.iter()).any(|root| {
         let id = root.0.id();
         // A scene the server never loaded (made in code) is in once the store holds it.
         let made = server.get_load_state(id).is_none() && scenes.contains(id);
         !(made || server.is_loaded_with_dependencies(id) || matches!(server.get_recursive_dependency_load_state(id), Some(Failed(_))))
     });
     // The files are in; the field is on the screen only once the card has drawn it (flat blue stood under the first printed line).
-    let undrawn = !coming && drawn.is_some_and(|d| !d.room_up(&d.map));
+    // Nor do the files make the arena stand: its scene is put into the world, its leaves are given their material, the pipelines
+    // are compiled, and each battler's model comes. A line was said over flat blue, then over bare trunks with nobody there.
+    let standing = pipelines.is_none_or(|p| p.0)
+        && spawner.is_none_or(|s| parts.iter().all(|(_, instance)| super::scenery_loaded::made(instance, &s)))
+        && !plain.iter().any(|(e, ..)| parents.iter_ancestors(e).any(|a| stage.contains(a)))
+        && !battlers.iter().any(|ch| ch.battle_side().is_some() && !ch.is_trainer() && !ch.ready && !ch.failed);
+    let undrawn = !coming && (!standing || drawn.is_some_and(|d| !d.room_up(&d.map)));
     *waited = if undrawn { *waited + time.map_or(0., |t| t.delta_secs()) } else { 0. };
     let hold = coming || undrawn && *waited < FIELD_HOLD_MAX;
     if director.player.hold_reveal != hold {
@@ -5716,6 +5733,16 @@ mod tests {
         let made = |view: &str| firered_native_prototype::made_move::Made::parse(&format!(r#"{{"format":1,{view}"move":{{"rate":60,"end":60,"steps":[]}},"files":{{}}}}"#)).expect("the made-up move reads");
         let with = made(r#""view":{"name":"ew100","fps":60,"avoid":[],"fov":[0.5],"position":[[0,1,5]],"rotation":[[0,0,0,1]]},"#);
         assert!(super::told_from_home(Some(&made(""))) && !super::told_from_home(Some(&with)));
+    }
+
+    #[test]
+    fn a_lights_own_view_refused_for_home_hides_nobody() {
+        use super::light_shot;
+        // The faint's light (ee620) takes the others away; its view fails the moment and home is drawn, across the field.
+        assert_eq!(light_shot(true, Some(1), None, |_| false), (None, true), "home looks at the other's place: he stands on it");
+        assert_eq!(light_shot(true, Some(1), None, |_| true), (Some(1), false), "its own view: hidden as the file has it");
+        assert_eq!(light_shot(true, None, Some(2), |_| true), (Some(2), true), "another clip");
+        assert_eq!(light_shot(false, None, Some(2), |_| true), (Some(2), false), "no light");
     }
 
     #[test]
