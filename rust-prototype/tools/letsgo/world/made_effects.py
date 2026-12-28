@@ -443,11 +443,15 @@ def bare(e):
         e['draw'] = 'none'
 
 
-def lie_on_the_sea(name, e):
-    """The leaving ship's water sheets lie on the sea. The file stands them in their emitter's plane (`own`), 21 m by 5 m, leaned by a
-    turn the player does not read: upright they were a net over her hull and across the pier, which Let's Go's frames do not show."""
-    if name == 'ev0440_WaterSplash' and e.get('draw') == 'own' and 'mesh' not in e:
-        e['draw'] = 'flat'
+def hid_in_her_hull(name, e):
+    """The leaving ship's water: its three sheets (`own`, 21 m by 5 m) stand inside her hull, where Let's Go hides them, so none is drawn;
+    the wave's flat ring, half a cell over the sea, lies at the water's height (cm, the puffs' own -90), or it crossed the pier."""
+    if name != 'ev0440_WaterSplash' or e.get('draw') != 'own':
+        return
+    if 'mesh' in e:
+        e['path'] = [[k[0], k[1], -90.0, k[3]] for k in e.get('path', [])]
+    else:
+        e['draw'] = 'none'
 
 
 def plain(out_dir):
@@ -549,7 +553,7 @@ def make(romfs, world, log=print):
                 unpack(e, out_dir)
                 white(e, out_dir)
                 bare(e)
-                lie_on_the_sea(name, e)
+                hid_in_her_hull(name, e)
                 if i in steps:
                     made.in_step(e, steps[i])
             made.square_ends(laid, out_dir)
