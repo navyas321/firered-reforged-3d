@@ -215,6 +215,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 #ifdef VERTEX_COLORS
     alpha *= in.color.a;
 #endif
+    // The emitter's alpha test (join.w): its picture program kills what is at or under it, ahead of the soft edge's fade.
+    if (p.join.w > 0.0 && alpha <= p.join.w) {
+        discard;
+    }
     // A soft particle thins as the solid scene comes up behind it.
     var fade = 1.0;
     if (p.soft.x > 0.0) {

@@ -344,6 +344,12 @@ pub struct Emitter {
     pub bright: f32,
     /// Added to a particle's speed each frame.
     pub fall: [f32; 3],
+    /// The emitter's own program works the fall out, over the frames as a whole (`fall_whole`), not frame by frame.
+    #[serde(default)]
+    pub fall_whole: bool,
+    /// A texel whose alpha is at most this is not drawn (the picture program's kill); 0: none.
+    #[serde(default)]
+    pub alpha_test: f32,
     /// The share of its speed a particle keeps each frame (0: not said, all of it).
     pub drag: f32,
     /// Where particles are born (moves/FORM.md, `shape`; empty: a filled ball), and radians of the round ones (0: all the way).
@@ -991,6 +997,18 @@ fn travel(keep: f32, age: f32) -> (f32, f32) {
     }
     let run = (1. - keep.powf(age)) / (1. - keep);
     (run, (age - run) / (1. - keep))
+}
+
+/// How far a fall of 1 a frame has taken a particle of `age`: frame by frame (`travel`), or as a program that works it out
+/// itself has it, over the frames as a whole.
+fn fallen(keep: f32, age: f32, whole: bool) -> f32 {
+    if !whole {
+        travel(keep, age).1
+    } else if keep <= 0. || keep >= 1. {
+        age * age * 0.5
+    } else {
+        (age - (keep.powf(age) - 1.) / keep.ln()) / (1. - keep)
+    }
 }
 
 /// The point of a `points` shape the particle of chance `r` (0 to 1) takes, and its way out; the middle where it has none.
@@ -2185,7 +2203,7 @@ impl Made {
         let far = from_middle.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-6);
         // Unity's axes are mirrored as the game's points are: x turns over, and with it the turns about y and z.
         let (velocity, orbit) = ([-e.velocity[0], e.velocity[1], e.velocity[2]], [e.orbit[0], -e.orbit[1], -e.orbit[2]]);
-        let (run, fell) = travel(e.drag, age);
+        let (run, fell) = (travel(e.drag, age).0, fallen(e.drag, age, e.fall_whole));
         // (a speed limit takes its share off what is laid on over the life as well)
         let laid = if e.damps_all { run } else { age };
         // Where the emitter itself has moved to: by the particle's birth, or by now where the particle goes with it.

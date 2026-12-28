@@ -702,6 +702,19 @@ def guide(name):
     return 'guid' in name.lower()
 
 
+def program_says(made, block, vertex, fragment):
+    """What an emitter's own programs do with what was read. The picture program kills a texel whose alpha is at most the block's
+    figure at 0x5e8 (`alpha_test`, where it is over 0). A vertex program that loads the gravity works the fall out itself, over the
+    frames as a whole (`fall_whole`): g t^2/2, with drag d: g (t - (d^t - 1)/ln d)/(1 - d)."""
+    out = {}
+    at = round(_f(block, 0x5e8), 4)
+    if at > 0 and fragment and 'buf6[1504]' in fragment and 'KIL' in fragment:
+        out['alpha_test'] = at
+    if 'fall' in made and vertex and 'buf6[176]' in vertex:
+        out['fall_whole'] = True
+    return out
+
+
 def read(data, world=False, spins=False, first_speed=False, places=False, goes_on=False):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
     world, whose emitters go on (`kept_going`). `spins`: a spin field (`FSPN`) is read (`spun`).
@@ -737,6 +750,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
             number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
             if 'squared' in ON and number < len(programs) and lg_program.squares(programs[number][1]):
                 made['squared'] = True
+            made.update(program_says(made, block, *(programs[number] if number < len(programs) else (None, None))))
             if not world:                   # (a world effect born on a mesh is left as it stands)
                 born_on(made, block, meshes)
             mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
