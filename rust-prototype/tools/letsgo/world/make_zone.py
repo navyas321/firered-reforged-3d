@@ -4844,6 +4844,15 @@ def ground_wear(romfs, world, work, entry, table):
             out.append((donor, roles))
         let_go(source)
     out += kind_ground(romfs, world, work, entry, table)
+    source = 'beach' in entry and edge_source(romfs, world, work, entry['beach'])
+    if source:      # Let's Go's own lawn-to-sand material: the sand is its second layer, opened whole as a road's soil is
+        model, settings, texdir = source[:3]
+        found = material_of(model, entry['beach']['material'])
+        if found is not None and model['materials'][found].get('values', {}).get('UV_tex02') == 2:
+            said = made_land.sample(model, lambda m, name=model['materials'][found]['name']: m['name'] == name)
+            donor, material, repeat = worn_of(world, model, settings, texdir, found)
+            out.append((donor, {'beach': (material, said and made_land.soil_rows(said[1]), repeat)}))
+        let_go(source)
     if 'lawn' in entry:      # FireRed draws these grass cells as lawn, not bare stone: Let's Go's lawn, and the tufts stand on it
         source = edge_source(romfs, world, work, entry['lawn'])
         if source:
@@ -5060,10 +5069,13 @@ def ground_of_place(world, zone, dress, under=(), cut=None, beyond_=()):
     cut to; `beyond_`: boxes of cells it keeps nothing over."""
     placed_, files = [], set()
     zone, tops, row, shapes = ground_shapes(world, zone, dress, under)
-    rim = made_ground.path_rim(made_ground.surface(zone, tops)) if 'path' in shapes else set()
     chosen = {}      # role -> (donor, how it is worn): a later row of the dress says more than an earlier one
     for donor, wear in dress.get('ground') or ():
         chosen.update({role: (donor, worn_) for role, worn_ in wear.items()})
+    half = made_ground.surface(zone, tops) if shapes else {}
+    beach = made_ground.beaches(half) if 'beach' in chosen else set()      # sand against lawn wears the lawn's leaf rim (BUG-5e1a7c26)
+    shapes = made_ground.beach_faces(shapes, beach)
+    rim = made_ground.path_rim(half, beach) if 'path' in shapes or beach else set()
     by_donor = {}
     for role in shapes:
         found = wear_of(chosen, role)

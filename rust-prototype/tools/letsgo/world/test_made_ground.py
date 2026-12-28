@@ -1903,6 +1903,38 @@ def test_the_box_of_two_grounds_is_round_what_only_one_has():
     assert made_ground.unlike_box(a, dict(a)) is None
 
 
+def beach_map():
+    """A route: lawn, a patch of sand against it, and a second patch of sand past a path that meets no lawn."""
+    floor = ['gggppsp', 'gssppsp', 'gssppsp', 'gggppsp']
+    return dict(zone='z', kind='route', cells=['.......'] * 4, floor=floor, floor_kinds={'g': 'grass', 'p': 'path', 's': 'sand'}, heights=[[0] * 7] * 4)
+
+
+def test_sand_that_meets_lawn_is_a_beach_with_a_rim():
+    """Bond Bridge: the pale sand ended against the lawn in square corners with no edge (BUG-5e1a7c26)."""
+    half = made_ground.surface(made_ground.laid(beach_map()), {})
+    beach = made_ground.beaches(half)
+    assert beach == {(i, j) for i in range(2, 6) for j in range(2, 6)}, 'the patch against lawn whole, the other none'
+    rim = made_ground.path_rim(half, beach)
+    assert (1.0, 2.0) in rim and (3.0, 2.0) not in rim and (6.0, 2.0) not in rim, 'against the lawn, not against the path'
+    shapes = made_ground.faces(made_ground.laid(beach_map()), {})
+    made = made_ground.beach_faces(shapes, beach)
+    area = lambda quads: sum((max(p[0] for p in q) - min(p[0] for p in q)) * (max(p[2] for p in q) - min(p[2] for p in q)) for q in quads)
+    assert round(area(made['beach']), 4) == 4.0 and round(area(made['sand']), 4) == 4.0
+    assert set(made) == set(shapes) | {'beach'} and area(shapes['sand']) == 8.0, 'the faces handed in are left as they were'
+
+
+def test_no_sand_at_all_leaves_the_faces_alone():
+    shapes = {'grass': [[(0, 0, 0), (0, 0, 1), (1, 0, 1), (1, 0, 0)]]}
+    assert made_ground.beach_faces(shapes, set()) == shapes
+
+
+def test_a_town_and_a_route_wear_let_s_go_s_lawn_to_sand_material():
+    with open(os.path.join(os.path.dirname(__file__), 'dress.json'), encoding='utf-8') as f:
+        kinds = json.load(f)['kinds']
+    for name in ('town', 'route'):
+        assert kinds[name]['beach'] == {'from': 'road019', 'material': 'grass01_com_sand02_com'}, name
+
+
 def test_path_cells_that_touch_are_one_piece_with_no_rim_between_them():
     """BUG-5e1a7c21, Memorial Pillar: two corners of a shared edge each touch lawn, and the edge was taken for outline: a ring one cell wide
     stood as separate squares, a strip of lawn between every two."""
