@@ -2309,3 +2309,20 @@ def test_jump_kicks_foot_is_told_to_be_sized_by_its_foe():
     assert 'of_body' not in move['steps'][1]
 
 
+def test_a_meshs_open_edge_is_not_drawn_as_a_plate(tmp_path):
+    """A disc whose picture is whole at its foot and clear at its head, laid head in the middle: its rim would be a plate with
+    corners (HYPER BEAM's hit), so it is laid the other way; one laid foot in the middle stays."""
+    from PIL import Image
+    picture = Image.new('RGBA', (8, 8), (255, 255, 255, 255))
+    picture.paste((255, 255, 255, 0), (0, 0, 8, 4))
+    picture.save(tmp_path / 'crown.png')
+    pos = [[0, 0, 0], [1, 0, 0], [0, 0, 1], [-1, 0, 0], [0, 0, -1]]
+    tris = [0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 1]
+    disc = lambda middle, edge: {'pos': pos, 'tris': tris, 'uv': [[0.5, middle]] + [[0.5, edge]] * 4}
+    emitter = lambda mesh: {'picture': {'file': 'crown.png', 'wrap': [['repeat', 'clamp']]}, 'mesh': mesh}
+    assert made.rim(disc(0.3, 0.9)) == [1, 2, 3, 4]
+    plate, faded = emitter(disc(0.3, 0.9)), emitter(disc(0.7, 0.1))
+    made.rim_cleared(plate, str(tmp_path))
+    made.rim_cleared(faded, str(tmp_path))
+    assert [uv[1] for uv in plate['mesh']['uv']] == [0.7, 0.1, 0.1, 0.1, 0.1]
+    assert [uv[1] for uv in faded['mesh']['uv']] == [0.7, 0.1, 0.1, 0.1, 0.1]
