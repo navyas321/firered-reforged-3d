@@ -1,1 +1,1 @@
-{"id": "walk-on-drawn-lawn", "areas": ["road020", "road023", "road023_2"], "changes": "Ground drawn over a walked cell is where RED stands", "gains": "RED no longer walks with his legs inside a lawn on Route 20 and Route 23", "at": "2.2.8"}
+{"id": "walk-on-drawn-lawn", "areas": ["road001", "road020", "road023", "road023_2"], "changes": "Ground drawn over a walked cell is where RED stands", "gains": "RED and the people no longer stand with their legs inside a lawn on Route 23, Route 20 and Route 1", "at": "2.2.8"}

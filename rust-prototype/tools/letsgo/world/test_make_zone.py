@@ -7052,14 +7052,14 @@ def test_the_rocket_warehouse_s_crate_stacks_stand_let_s_go_s_crate_on_each_cell
 
 
 def test_a_walked_cell_under_a_drawn_lawn_is_stood_on_the_lawn(tmp_path, monkeypatch):
-    """BUG-5e1a7bf8: Route 23 draws a lawn half a cell over walked cells whose floor is read at 0, so RED walked with no legs (18,33). A
-    walked cell's own ground is the top surface over the whole of it; its rounded lip counts, a part cover and a roof do not."""
+    """BUG-5e1a7c3a: Route 23 draws a lawn half a cell over walked cells whose floor is read at 0, so RED walked with no legs (18,33). A
+    walked cell's own ground is the top surface over the whole of it; its rounded lip counts, a next cell's lip and a roof do not."""
     import numpy as np
     def flat(x0, x1, y, y1=None):
         y1 = y if y1 is None else y1
         a, b, c, d = (x0, y, 0), (x1, y1, 0), (x1, y1, 1), (x0, y, 1)
         return [[a, b, c], [a, c, d]]
-    drawn = [('grass01', flat(0, 6, 0.0)), ('grass01', flat(1, 2, 0.5)), ('grass01', flat(2, 2.5, 0.5)), ('cliff', flat(3, 4, 2.5)),
+    drawn = [('grass01', flat(0, 6, 0.0)), ('grass01', flat(1, 2, 0.5)), ('grass01', flat(2, 2.4, 0.5)), ('cliff', flat(3, 4, 2.5)),
              ('grass01', flat(4, 5, 0.46, 0.5)), ('tree', flat(5, 6, 0.5))]
     monkeypatch.setattr(make_zone, 'drawn_around', lambda *a: [(m, np.array(t, float)) for m, t in drawn])
     (tmp_path / 'zones').mkdir()

@@ -2938,28 +2938,39 @@ def drawn_around(world, name, zone, placed):
     return out + [part for p in placed for part in read(os.path.join(world, p['model']), p)]
 
 
-LAWN = (0.3, 0.9)      # cells: ground this far over a walked cell's height is a lawn over it (terrace.TERRACE)
-LAWN_POINTS = ((0.5, 0.5), (0.25, 0.27), (0.75, 0.23), (0.23, 0.75), (0.77, 0.73))      # (terrace.QUARTERS)
+LAWN = (0.1, 0.9)      # cells: a lawn this far over a walked cell's height lies over who walks there
+LAWN_POINTS = tuple((a, b) for a in (0.32, 0.5, 0.68) for b in (0.32, 0.5, 0.68))      # the cell's middle: a next cell's lip is not it
+LAWN_MOST = 5      # of those points
 
 
 def stood_on_lawn(world, name, zone, log):
-    """`zone` with each walked cell that ground is drawn over whole, LAWN over its height, stood on that ground: a walked cell's own ground
-    is its top surface (BUG-5e1a7bf8, Route 23's lawn over RED's legs). The zone is written when a height moves."""
-    ground = [(m, t) for m, t in drawn_around(world, name, zone, []) if not any(word in m.lower() for word in sightline.UNDRAWN)]
+    """`zone` with each walked cell whose middle a level lawn is drawn over (its own or a joined neighbour's) stood on that lawn: a walked
+    cell's own ground is what one sees (BUG-5e1a7c3a, Route 23's lawn over RED's and the guard's legs). No cell is shut or opened. The zone
+    is written when a height moves."""
     heights = zone.get('heights')
+    ground = []
+    for material, t in drawn_around(world, name, zone, []):
+        if 'grass' not in material.lower() or any(word in material.lower() for word in sightline.UNDRAWN) or not len(t):
+            continue
+        t = np.array(t, float)
+        normal = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+        ground.append((material, t[np.abs(normal[:, 1]) > 0.7 * (np.linalg.norm(normal, axis=1) + 1e-12)]))      # level, no face
     if not heights or not ground:
         return zone
-    over = set(sightline.walked_of(zone['cells']))
+    walked = sightline.walked_of(zone['cells'])
+    over = {c: [] for c in walked}
     for point in LAWN_POINTS:
-        found = unseen.tops(ground, sorted(over), point)
-        over = {c for c, (_, y) in found.items() if LAWN[0] < y - heights[c[1]][c[0]] / 100 <= LAWN[1]}
-    if not over:
+        for c, (_, y) in unseen.tops(ground, walked, point).items():
+            if LAWN[0] < y - heights[c[1]][c[0]] / 100 <= LAWN[1]:
+                over[c].append(y)
+    stood = {c: ys for c, ys in over.items() if len(ys) >= LAWN_MOST}
+    if not stood:
         return zone
     out = [list(row) for row in heights]
-    for (x, z), (_, y) in unseen.tops(ground, sorted(over)).items():
-        out[z][x] = round(y * 100)
+    for (x, z), ys in stood.items():
+        out[z][x] = round(sorted(ys)[len(ys) // 2] * 100)
     zone = dict(zone, heights=out)
-    log('world: %s: %d walked cells stood on the ground drawn over them' % (name, len(over)))
+    log('world: %s: %d walked cells stood on the ground drawn over them' % (name, len(stood)))
     write(os.path.join(world, 'zones', name + '.json'), json.dumps(zone).encode())
     return zone
 
