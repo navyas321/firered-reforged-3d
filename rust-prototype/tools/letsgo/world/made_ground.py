@@ -1689,7 +1689,12 @@ def course_mesh(courses, wear):
                                round(p[2] + out_[1] * (top - p[1]), 4)) for p in q]
                     for p in set(turned):
                         normals.setdefault(p, [n[0] / flat, 4.0, n[2] / flat])      # up and out, held to a side's limit below
-                    lips.append((turned, rows, worn, along, made[band['course']], None))
+                    # (its own two rows are the face's shaded brow: turned to the sky with no fringe over them they read as a dark ruled
+                    # line, BUG-5e1a7c25; it wears the face's lit rock)
+                    lit = max((r for c in made for r in c['rows']), key=lambda r: sum(r['colour']))
+                    span = rows[1]['up_value'] - rows[0]['up_value']
+                    worn_lit = [dict(rows[i], colour=lit['colour'], up_value=lit['up_value'] + span * i) for i in (0, 1)]
+                    lips.append((turned, worn_lit, worn, along, made[band['course']], None))
         for q, rows, worn, along, profile, feet in faces_ + lips:
             for i, (p, row) in enumerate(zip(q, (rows[0], rows[0], rows[1], rows[1]))):
                 n = normals[p]

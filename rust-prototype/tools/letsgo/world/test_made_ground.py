@@ -1892,3 +1892,16 @@ def test_a_path_s_corner_is_rounded_not_cut_across_the_cell():
     assert at[0.0, 1.0] == leaf and at[1.0, 0.0] == leaf, 'the sides keep their outline'
     assert min(row for (x, z), row in at.items() if x >= 0.4 and z >= 0.4) == soil, 'whole soil well inside: no slant across the cell'
 
+
+
+def test_a_crest_that_faces_north_wears_the_cliff_s_lit_rock_not_its_shaded_brow():
+    """SAFARI ZONE EAST (36,16): the lip turned to the sky took the crest rows' shade and read as a dark ruled line (BUG-5e1a7c25)."""
+    profile = a_profile()
+    for row in profile['rows']:
+        row['colour'] = (46, 122, 110, 255) if row['up'] > 0.8 else (255, 255, 255, 255)
+    donor = dict(textures=[], materials=[dict(name='cliff03')])
+    wear = {'course_grass': (None, dict(whole=dict(profile, material=0), half=None), 1.0)}
+    north = ([(1, 0.0, 2.0), (1, 1.0, 2.0)], [(0, 0.0, 2.0), (0, 1.0, 2.0)])
+    mesh = made_ground.model_of({'course_grass': [north]}, wear, donor)['meshes'][0]
+    lip = [p for p in struct.iter_unpack('<12f4B', mesh['data']) if p[2] / 100 < 1.95]
+    assert lip and all(p[12] == 255 and p[13] == 255 for p in lip), {p[12:] for p in lip}
