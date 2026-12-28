@@ -870,6 +870,14 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     for module, said in MODULES:
         if (t.get(module) or {}).get('enabled'):
             unread.add(said)
+    noise = t.get('NoiseModule') or {}
+    if noise.get('enabled'):                        # Unity's Noise module, its figures as the file holds them (no player reads them yet)
+        number = lambda k, d: _n((noise.get(k) or {}).get('scalar', d))
+        strength = [number(k, 0.0) for k in (('strength', 'strengthY', 'strengthZ') if noise.get('separateAxes') else ('strength',) * 3)]
+        e['noise'] = dict(strength=strength, frequency=_n(noise.get('frequency', 0.0)), scroll=number('scrollSpeed', 0.0),
+                          octaves=noise.get('octaves', 1), octave_multiplier=_n(noise.get('octaveMultiplier', 0.5)),
+                          octave_scale=_n(noise.get('octaveScale', 2.0)), damping=bool(noise.get('damping')), quality=noise.get('quality', 2),
+                          position_amount=number('positionAmount', 1.0))
     shape = t.get('ShapeModule') or {}
     if shape.get('enabled'):
         e['shape'] = SHAPES.get(shape.get('type', 0), 'point')

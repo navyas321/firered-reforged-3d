@@ -298,3 +298,16 @@ def test_a_rim_combiner_the_real_move_shows_no_rim_of_is_read_as_its_pictures_mu
     assert bd_particles.multiplied(floats) == []
     monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'rim_unseen'})
     assert bd_particles.unknown_keywords(floats['_keywords']) == {'combiner fresnel_onecolor_tex2multiply'}
+
+
+def test_the_noise_fields_figures_are_said():
+    from test_move_particles import system
+    t = system()
+    one = lambda v: dict(minMaxState=0, scalar=v, minScalar=v)
+    t['NoiseModule'] = dict(enabled=True, separateAxes=True, strength=one(5.0), strengthY=one(2.0), strengthZ=one(0.5), frequency=5.0, scrollSpeed=one(0.5),
+                            octaves=2, octaveMultiplier=0.5, octaveScale=2.0, damping=True, quality=2, positionAmount=one(1.0))
+    assert bd_particles.emitter('made', t)['noise'] == dict(strength=[5.0, 2.0, 0.5], frequency=5.0, scroll=0.5, octaves=2, octave_multiplier=0.5,
+                                                           octave_scale=2.0, damping=True, quality=2, position_amount=1.0)
+    t['NoiseModule'].update(separateAxes=False)
+    assert bd_particles.emitter('made', t)['noise']['strength'] == [5.0, 5.0, 5.0]
+    assert 'noise' not in bd_particles.emitter('made', system())
