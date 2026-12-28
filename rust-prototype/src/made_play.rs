@@ -836,7 +836,10 @@ pub(super) fn draw(
                     let open = battle_sight::Sight::default();
                     let (sight, floor) = stage.faces().unwrap_or((&open, own.feet.y));
                     let clear = |clip: &[View]| clip.iter().all(|v| !battle_sight::crowded(*v, own, &others, battle_sight::CROWD));
-                    battle_sight::taken(&clip, pair.as_ref().map(|p| &p[..]), about, clear, |c| clear(c) && sight.shot(c, &cast, &bodies, floor))
+                    let taken = battle_sight::taken(&clip, pair.as_ref().map(|p| &p[..]), about, clear, |c| clear(c) && sight.shot(c, &cast, &bodies, floor));
+                    // (which view a cut got: a film's picture alone does not say)
+                    info!("move camera: {taken:?}, eye {:.1} {:.1} {:.1} at frame {frame:.0}", clip[1].eye.x, clip[1].eye.y, clip[1].eye.z);
+                    taken
                 });
                 match taken {
                     Taken::Stands => {}
