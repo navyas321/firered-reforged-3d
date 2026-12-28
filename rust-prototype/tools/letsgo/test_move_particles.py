@@ -157,6 +157,17 @@ def test_lets_gos_falling_and_drag():
     assert 'fall' not in still and 'drag' not in still
 
 
+def test_what_the_program_itself_does_with_the_alpha_and_the_fall():
+    """The programs' own lines: the picture program kills a texel whose alpha is at most the block's figure at 0x5e8; a vertex program
+    that loads the gravity (0xb0) works the fall out itself, over the frames as a whole, not frame by frame."""
+    fragment = 'LDC.F32X4 R0.z, buf6[1504];\nSLE.F32 R0.y, R0.x, R0.z;\nKIL NE.x;'
+    vertex = 'LDC.F32X4 R1.xyz, buf6[176];'
+    said = lg_particles.program_says({'fall': [0.0, -1.0, 0.0]}, block(floats=[(0x5e8, 0.5)]), vertex, fragment)
+    assert said == {'alpha_test': 0.5, 'fall_whole': True}
+    assert lg_particles.program_says({}, block(), vertex, fragment) == {}
+    assert lg_particles.program_says({'fall': [0.0, -1.0, 0.0]}, block(floats=[(0x5e8, 0.5)]), None, 'MOV.F R0, R1;') == {}
+
+
 def test_lets_gos_turning_over_a_life():
     e = lg_particles.emitter('made', block(floats=[(0x728, 0.0436), (0x72c, 0.98), (0x738, 0.1745)]))
     assert (e['spin'], e['spin_random'], e['spin_drag']) == (0.0436, 0.349, 0.98)      # either way by 0.1745: the whole width

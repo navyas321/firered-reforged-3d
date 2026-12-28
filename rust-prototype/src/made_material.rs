@@ -228,6 +228,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         alpha *= in.color.a;
     }
 #endif
+    // The emitter's alpha test (join.w): its picture program kills what is at or under it, ahead of the soft edge's fade.
+    if (p.join.w > 0.0 && alpha <= p.join.w) {
+        discard;
+    }
     // A soft particle thins as the solid scene comes up behind it.
     var fade = 1.0;
     if (p.soft.x > 0.0) {
@@ -275,6 +279,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(colour, alpha);
 }
 "#;
+
+#[cfg(test)]
+mod alpha_test_tests {
+    #[test]
+    fn a_texel_at_or_under_the_emitters_alpha_figure_is_not_drawn() {
+        assert!(super::WGSL.contains("if (p.join.w > 0.0 && alpha <= p.join.w) {\n        discard;"));
+    }
+}
 
 #[derive(Clone, Debug, ShaderType)]
 pub(super) struct Particle {
