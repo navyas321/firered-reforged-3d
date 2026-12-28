@@ -4814,6 +4814,47 @@ def test_a_sea_rock_is_one_whole_rock_of_the_sea_s_in_each_block_and_single_cell
     assert make_zone.sea_rocks(dict(zone, searocks=[]), dress, Pieces(), print) == ([], set())
 
 
+def test_a_sea_rock_s_ring_is_read_from_the_area_s_sea_model_and_not_from_the_rock_s_own(tmp_path, monkeypatch):
+    """BUG-5e1a7bd0, seen wrong: the donor zone's model holds no water, so no ring was found. Let's Go keeps the sea, its foam rings with
+    it, in the area's own sea model, its water at -0.5."""
+    face = lambda x, z, y: (0, 0, [0, 1, 2], [[x, y, z], [x + 0.3, y, z], [x, y, z + 0.3]])
+    rock = dict(materials=[dict(name='searock', shader='FieldObjectShader')], groups=['rock'], meshes=[])
+    sea = dict(materials=[dict(name='sea', shader='FieldWaterShader01'), dict(name='wave', shader='FieldWaterShader02')], groups=['sea'], meshes=[])
+    faces = dict(rock=[(0, 0, [0, 1, 2], [[0.0, 0.0, 0.0], [2.0, 1.0, 0.0], [0.0, 0.0, 2.0]])], sea0=[face(1.0, 1.0, -0.5), face(9.0, 9.0, -2.0)],
+                 sea1=[face(2.0, 0.5, -0.3), face(7.0, 0.0, -0.3)])
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'road019.json').write_text(json.dumps(dict(source=dict(pack='area02/road019_00'))), encoding='utf-8')
+    read = lambda romfs, source, work: ({'area02/road019_00': rock, 'area02/sea_00': sea}[source['pack']], source['pack'], 'textures')
+    monkeypatch.setattr(make_zone, 'read_source', read)
+    monkeypatch.setattr(make_zone, 'runs_of', lambda model, groups, material=None: (faces['rock' if groups == ['rock'] else 'sea%d' % material], [{0}]))
+    monkeypatch.setattr(make_zone, 'whole_rock', lambda fs, runs: 0)
+    monkeypatch.setattr(make_zone, 'material_of', lambda model, name: 0)
+    monkeypatch.setattr(make_zone, 'alone', lambda model, fs, run: ([fs[n] for n in sorted(run)], None, -1.0))
+    cut = []
+    monkeypatch.setattr(make_zone, 'zone_glb', lambda model, materials, pictures, zone, boxes: (cut.append((materials, model)) or str(len(cut)).encode(), []))
+    monkeypatch.setattr(make_zone, 'Pictures', lambda world, texdir: None)
+    monkeypatch.setattr(make_zone, 'worn', lambda data: set())
+    pieces = make_zone.Pieces.__new__(make_zone.Pieces)
+    pieces.made, pieces.world, pieces.romfs, pieces.work = {}, str(tmp_path), 'romfs', str(tmp_path)
+    uri, _, wide, _, ring = pieces.sea_rock('road019', 'searock')
+    assert wide == 2.0 and ring[0] != uri and ring[2] == -0.5
+    assert cut[1] == ('area02/sea_00', [faces['sea1'][0]]), 'the ring round this rock, in the sea model\'s own materials'
+
+
+def test_a_sea_rock_and_its_ring_stand_with_let_s_go_s_waterline_on_our_water():
+    """The ring is at the water: the rock and it are lifted so that the donor's water is at this cell's."""
+    class Pieces:
+        def sea_rock(self, zone, material):
+            return 'pieces/sea.glb', {'pictures/stone.ktx2'}, 2.0, -1.2, ('pieces/ring.glb', {'pictures/foam.ktx2'}, -0.5)
+
+    zone = dict(zone='isle', cells=['~~~~', '~##~', '~~~~'], heights=[[0] * 4] * 3, searocks=[[1, 1]])
+    dress = dict(edges=dict(w=dict(model='pieces/side.glb', length=1, top=0)))
+    rows, files = make_zone.sea_rocks(zone, dress, Pieces(), print)
+    # (the water lies 0.12 under its land; a rock of one cell is drawn at half: its donor water, 0.5 down, comes to 0.25 under its origin)
+    assert [(r['model'], r['at'], r['scale']) for r in rows] == [('pieces/sea.glb', [1.5, 0.13, 1.5], [0.5] * 3), ('pieces/ring.glb', [1.5, 0.13, 1.5], [0.5] * 3)]
+    assert rows[0]['turn'] == rows[1]['turn'] and {'pieces/ring.glb', 'pictures/foam.ktx2'} <= files
+
+
 def test_the_sea_s_whole_rock_is_the_tallest_of_middle_size_by_what_shows_over_the_water():
     face = lambda x0, x1, top: (0, 0, [0, 1, 2], [[x0, -1.0, 0.0], [x1, 0.0, 0.0], [(x0 + x1) / 2, top, (x1 - x0)]])
     faces = [face(0, 0.9, 0.1), face(10, 12.4, 0.5), face(20, 22.2, 0.3), face(30, 34.5, 0.9), face(40, 42.4, -0.1)]
