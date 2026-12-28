@@ -76,6 +76,9 @@ pub struct Step {
     pub relative: u32,
     /// `move_to`: which of x, y and z the body goes along (1) or keeps (0); not said, all three.
     pub axes: Option<[f32; 3]>,
+    /// `particle_drift`: how far up the set's particles drift over the step's frames, in the move's centimetres.
+    #[serde(default)]
+    pub rise: f32,
     /// `camera_twist`: the camera's roll in degrees.
     pub twist: f32,
     pub rot: [f32; 3],
@@ -2145,8 +2148,17 @@ impl Made {
                 out[first..].iter_mut().for_each(|one| one.file_place = Some(place));
             }
             self.reach(s.handle, frame, &anchor, &mut out[first..]);
+            self.drift(s.handle, frame, &mut out[first..]);
         }
         out
+    }
+
+    /// A set whose particles drift up (`particle_drift`, STEALTH ROCK's rocks): all of them, by the share of the step's frames gone by.
+    fn drift(&self, handle: u32, frame: f32, sprites: &mut [Sprite]) {
+        let up: f32 = self.steps.iter().filter(|p| p.what == "particle_drift" && p.handle == handle && frame >= p.at).map(|p| p.rise * if p.to > p.at { ((frame - p.at) / (p.to - p.at)).min(1.) } else { 1. }).sum();
+        for one in sprites {
+            one.pos[1] += up / 100.;
+        }
     }
 
     /// Draws every part of this effect over the body it stands in. A stat change's files are born at its Pokemon's middle point, one
@@ -4288,6 +4300,23 @@ mod tests {
         // BOOMBURST and VENOM DRENCH ask it. Spot 0, the body's own place, turns nothing.
         assert!((turn(0, 2) - turn(0, 1)).abs() < 1e-5);
         assert!(turn(0, 0).abs() < 1e-5);
+    }
+
+    /// STEALTH ROCK's rocks: told to drift 50 up from frame 20 to 40, each particle is that far higher by the end and half as far half way.
+    #[test]
+    fn a_set_told_to_drift_takes_its_particles_up_over_the_steps_frames() {
+        let made = |step: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":200,"steps":[{{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}},{step}
+                  {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}}]}},
+                  "files":{{"f":[{{"count":1,"every":10,"duration":1,"life":100,"size":[50,50,50]}}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let anchor = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
+        let (still, drifting) = (made(""), made(r#"{"at":20,"to":40,"do":"particle_drift","handle":1,"rise":50},"#));
+        let up = |frame: f32| drifting.sprites(frame, anchor)[0].pos[1] - still.sprites(frame, anchor)[0].pos[1];
+        assert!(up(10.).abs() < 1e-6 && (up(30.) - 0.25).abs() < 1e-5 && (up(60.) - 0.5).abs() < 1e-5, "{} {} {}", up(10.), up(30.), up(60.));
     }
 
     /// An emitter told to turn itself faces the way it is travelling, so what it pushes out goes that way; standing, it keeps its place's way.
