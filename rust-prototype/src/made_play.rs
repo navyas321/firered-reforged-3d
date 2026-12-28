@@ -1519,6 +1519,71 @@ mod tests {
         assert!((at[0] + 0.33).abs() < 0.01 && (at[1] - 0.17).abs() < 0.01, "{at:?}");
     }
 
+    /// SOLAR BEAM's sky shot (track 110) with its ball at the unseen point and the beam's set going with it: (points 1, 2 and 3 m
+    /// along the set's way and a ring about the ball, the camera's eye, where a point shows in the picture's half sizes).
+    fn sky_shot() -> (Vec<super::made_move::Sprite>, super::made_move::Sprite, bevy::prelude::Vec3, impl Fn(bevy::prelude::Vec3) -> [f32; 2]) {
+        use super::{made_move::{Anchor, Made, Shot}, shot_pose};
+        use bevy::prelude::Vec3;
+        let user = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":100,"steps":[
+                {"at":0,"to":100,"do":"model","handle":20,"file":"m"},
+                {"at":0,"to":0,"do":"model_place","handle":20,"who":0,"node":5,"pos":[0,400,-50]},
+                {"at":0,"to":100,"do":"particle","handle":8,"file":"f"},
+                {"at":0,"to":100,"do":"particle_follow_model","handle":8,"model":20,"on_pos":1,"on_turn":1,"offset":[0,0,0],"turn":[40,-10,0]}]},
+              "files":{"f":[{"count":1,"every":100,"duration":1,"life":60,"size":[10,10,10],"follows":true,"path":[[0,0,0,100]]},
+                {"count":1,"every":100,"duration":1,"life":60,"size":[10,10,10],"follows":true,"path":[[0,0,0,200]]},
+                {"count":1,"every":100,"duration":1,"life":60,"size":[10,10,10],"follows":true,"path":[[0,0,0,300]]},
+                {"count":1,"every":100,"duration":1,"life":60,"size":[200,200,200],"draw":"own","follows":true,"turn3":[[-1.5708,0],[0,0],[0,0]],
+                 "mesh":{"pos":[[100,0,0],[0,0,100],[-100,0,0]],"uv":[[0,0],[1,0],[1,1]],"tris":[0,1,2]}}]},"models":{"m":"m.glb"}}"#,
+        )
+        .expect("the made-up move reads");
+        let mut all = m.sprites(2., user);
+        let ring = all.iter().position(|s| s.emitter == 3).map(|n| all.remove(n)).expect("the ring");
+        all.sort_by_key(|s| s.emitter);
+        let shot = Shot { who: 0, node: 5, eye: [200., 20., 450.], look: [0., 280., 50.], fov: 34.5, own: false };
+        let (eye, look, lens) = shot_pose(Some(shot), user, (Vec3::ONE, Vec3::ZERO, 0.7));
+        let ahead = (look - eye).normalize();
+        let right = ahead.cross(Vec3::Y).normalize();
+        let seen = move |p: Vec3| {
+            let half = (p - eye).dot(ahead) * (lens / 2.).tan();
+            [(p - eye).dot(right) / (half * 16. / 9.), (p - eye).dot(right.cross(ahead)) / half]
+        };
+        (all, ring, eye, seen)
+    }
+
+    /// The beam leaves the ball down across the sky shot's picture toward the eye (BUG-5e1a7bf7): level, it climbed past the top.
+    #[test]
+    fn the_beam_runs_down_and_across_the_sky_shots_picture() {
+        use bevy::prelude::Vec3;
+        let (along, ring, eye, seen) = sky_shot();
+        let points: Vec<Vec3> = std::iter::once(Vec3::from(ring.pos)).chain(along.iter().map(|s| Vec3::from(s.pos))).collect();
+        for pair in points.windows(2) {
+            let (a, b) = (seen(pair[0]), seen(pair[1]));
+            assert!(b[1] < a[1] && b[0] > a[0] && pair[1].distance(eye) < pair[0].distance(eye), "{a:?} then {b:?}");
+        }
+        let last = seen(points[3]);
+        assert!(last[0].abs() < 1. && last[1].abs() < 1., "{last:?}");
+    }
+
+    /// The ball stands inside its rings in the sky shot, each ring's own axis the beam's way (BUG-5e1a7bf7).
+    #[test]
+    fn the_ball_stands_inside_its_rings_in_the_sky_shot() {
+        use bevy::prelude::{Quat, Vec3};
+        let (along, ring, _, seen) = sky_shot();
+        let [x, y, z] = ring.turn3.expect("a mesh turned as its set is");
+        let turned = Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z);
+        let way = (Vec3::from(along[0].pos) - Vec3::from(ring.pos)).normalize();
+        assert!((turned * Vec3::Y).dot(way).abs() > 0.999, "{:?} along {way:?}", turned * Vec3::Y);
+        for k in 0..12 {
+            let a = k as f32 * std::f32::consts::TAU / 12.;
+            let at = seen(Vec3::from(ring.pos) + turned * Vec3::new(2. * a.cos(), 0., 2. * a.sin()));
+            assert!(at[0].abs() < 1. && at[1].abs() < 1., "{at:?}");
+        }
+        let ball = seen(Vec3::from(ring.pos));
+        assert!(ball[0].abs() < 1. && ball[1].abs() < 1., "{ball:?}");
+    }
+
     /// HYPER BEAM's and HYDRO PUMP's beam is a half shell: laid along its flight and no more, its hollow faced the ground and the
     /// camera saw a level plate edge on. Rolled about its way, its own z axis points at the eye.
     /// A camera measured from a standing place (`camera_spot`): 5 m before the user at 1 m, looking back level; the same from the

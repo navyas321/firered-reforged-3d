@@ -30,6 +30,37 @@ const RUN_MOTION: u32 = 8;
 /// No emitter keeps more particles than this alive (a guard, not the game's).
 const MOST: usize = 200;
 
+/// A step's `turn`: what a `feedback` turns the picture by (one number), or a follower's own turn beside its model in degrees
+/// (words 15 to 17 of Let's Go's 0x44).
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(untagged)]
+pub enum Turned {
+    One(f32),
+    Three([f32; 3]),
+}
+
+impl Default for Turned {
+    fn default() -> Self {
+        Turned::One(0.)
+    }
+}
+
+impl Turned {
+    fn one(self) -> f32 {
+        match self {
+            Turned::One(v) => v,
+            Turned::Three(_) => 0.,
+        }
+    }
+
+    fn three(self) -> [f32; 3] {
+        match self {
+            Turned::One(_) => [0.; 3],
+            Turned::Three(v) => v,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
 pub struct Step {
@@ -138,7 +169,7 @@ pub struct Step {
     /// The screen's feedback (`feedback`): how much of the last picture, its size, turn in degrees and colour.
     pub weight: f32,
     pub zoom: f32,
-    pub turn: f32,
+    pub turn: Turned,
     pub bright: f32,
     pub contrast: f32,
     pub saturation: f32,
@@ -1707,7 +1738,7 @@ impl Made {
                     now = Feedback {
                         weight: mix(now.weight, s.weight),
                         zoom: mix(now.zoom, s.zoom),
-                        turn: mix(now.turn, s.turn),
+                        turn: mix(now.turn, s.turn.one()),
                         bright: mix(now.bright, s.bright),
                         contrast: mix(now.contrast, s.contrast),
                         saturation: mix(now.saturation, s.saturation),
@@ -2311,7 +2342,7 @@ impl Made {
                         let at = anchor(p.toward.min(1), 0).pos;
                         (at[0] - world[0]).atan2(at[2] - world[2])
                     }
-                    None => facing + turn.map_or(0., |p| p.rot[1].to_radians()) + self.turn_offset(s.handle, f)[1],
+                    None => facing + turn.map_or(0., |p| p.rot[1].to_radians()) + self.turn_offset(s.handle, f)[1] + self.follow_turn(s.handle, f)[1],
                 };
                 // A shaking emitter goes from side to side.
                 if let Some(q) = held("particle_shake").filter(|q| f < q.to) {
@@ -2463,13 +2494,19 @@ impl Made {
         Anchor { pos: world, yaw }.place(tilted(self.flown(s, e, r, born, when, now), self.set_roll(s.handle, from)))
     }
 
-    /// The turn about x and z (radians) a set's latest turn command gives it by `frame`; its turn about the upright is the way it
-    /// faces (`sprites`).
+    /// The own turn (radians) of a set that goes with a model by its turn: added where a `particle_turn` of the set is.
+    fn follow_turn(&self, handle: u32, frame: f32) -> [f32; 3] {
+        self.followed("particle", handle, frame).filter(|p| p.on_turn != 0).map_or([0.; 3], |p| p.turn.three().map(f32::to_radians))
+    }
+
+    /// The turn about x and z (radians) a set's latest turn command gives it by `frame`, and its own turn beside the model it
+    /// goes with; its turn about the upright is the way it faces (`sprites`).
     fn set_roll(&self, handle: u32, frame: f32) -> [f32; 3] {
         let turn = self.steps.iter().rev().find(|p| p.what == "particle_turn" && p.handle == handle && p.at <= frame);
         let [x, y, z] = turn.map_or([0.; 3], |p| [p.rot[0].to_radians(), 0., p.rot[2].to_radians()]);
         let [more_x, _, more_z] = self.turn_offset(handle, frame);
-        [x + more_x, y, z + more_z]
+        let [own_x, _, own_z] = self.follow_turn(handle, frame);
+        [x + more_x + own_x, y, z + more_z + own_z]
     }
 
     /// The turn (radians) added to a set's own by `frame`: each offset command goes from the offset before it, over its span, to
@@ -2866,9 +2903,15 @@ impl Made {
             let z = t[2][0] * (1. - t[2][1] * r(18)) + turn;
             move |v: [f32; 3]| tilted(tilted(tilted(v, [0., -ny, 0.]), [0., 0., z]), [x, 0., 0.])
         });
-        let turn3 = if e.draw == "flat" {
+        // A mesh lying flat in a set tipped out of the level takes the set's turn as a mesh of its own plane does (SOLAR BEAM's
+        // rings round the foe lay level and showed edge on, BUG-5e1a7bf7).
+        let tipped = e.draw == "flat" && e.mesh.is_some() && {
+            let [x, _, z] = self.set_roll(s.handle, if follows { frame } else { born });
+            x != 0. || z != 0.
+        };
+        let turn3 = if e.draw == "flat" && !tipped {
             born_card.map(|born| euler_yxz(|v| born(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.]))))
-        } else if e.draw == "own" {
+        } else if e.draw == "own" || tipped {
             let yaw = origin(if follows { frame } else { born }).1;
             let still = if e.mesh.is_some() { [0., turn, 0.] } else { plane.map_or([0., 0., turn], |p| [p[0], p[1], turn + p[2]]) };
             let [mut x, mut y, mut z] = if born_card.is_some() { plane.unwrap_or_default() } else { turn3.unwrap_or(still) };
@@ -4969,6 +5012,51 @@ mod tests {
         assert!((at(&with, 30.).pos[0] - at(&without, 30.).pos[0]).abs() > 1., "it has gone where the model went");
         assert!((at(&without, 30.).pos[2] - 1.).abs() < 1e-4, "stays at the user");
         assert!((at(&with, 30.).size[0] - 2. * at(&without, 30.).size[0]).abs() < 1e-4);
+    }
+
+    /// SOLAR BEAM's beam goes with a point that is not drawn, 40 degrees tipped and 10 to one side of it (words 15 to 17 of its
+    /// follow record): the player took the point's place and facing alone, and the beam left level (BUG-5e1a7bf7).
+    #[test]
+    fn a_followers_own_turn_tips_its_set() {
+        let made = |on_turn: i32, follow: &str, turn: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[
+                {{"at":0,"to":100,"do":"model","handle":19,"file":"m"}},
+                {{"at":0,"to":0,"do":"model_place","handle":19,"who":0,"node":2,"pos":[0,0,0]}},
+                {{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}},
+                {{"at":0,"to":100,"do":"particle_follow_model","handle":1,"model":19,"on_pos":1,"on_turn":{on_turn},"offset":[0,0,0]{follow}}}{turn}]}},
+              "files":{{"f":[{{"count":1,"every":100,"duration":1,"life":60,"size":[50,50,50],"follows":true,"path":[[0,0,0,300]]}}]}},"models":{{"m":"m.glb"}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let by = r#","turn":[40,-10,0]"#;
+        let told = r#",{"at":0,"to":0,"do":"particle_turn","handle":1,"rot":[40,-10,0]}"#;
+        let at = |m: &Made| m.sprites(5., anchor)[0].pos;
+        let (own, as_told, level) = (at(&made(1, by, "")), at(&made(1, "", told)), at(&made(1, "", "")));
+        assert!((0..3).all(|i| (own[i] - as_told[i]).abs() < 1e-4), "{own:?} {as_told:?}");
+        assert!(own[1] < level[1] - 1., "{own:?} under {level:?}");
+        assert_eq!(at(&made(0, by, "")), at(&made(0, "", "")), "a follow that takes no turn takes none of its own either");
+    }
+
+    /// A mesh lying flat in a set tipped out of the level tips with it: SOLAR BEAM's rings round the foe lay level and showed edge
+    /// on (BUG-5e1a7bf7).
+    #[test]
+    fn a_flat_mesh_tips_with_its_set() {
+        let made = |turn: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[
+                {{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}},
+                {{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]}}{turn}]}},
+              "files":{{"f":[{{"count":1,"every":100,"duration":1,"life":60,"size":[100,100,100],"draw":"flat",
+                "mesh":{{"pos":[[50,0,0],[0,0,50],[-50,0,0],[0,0,-50]],"uv":[[0,0],[1,0],[1,1],[0,1]],"tris":[0,1,2,0,2,3]}}}}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let level = made("").sprites(2., anchor)[0].clone();
+        assert!(level.turn3.is_none_or(|[x, _, z]| x == 0. && z == 0.), "{:?}", level.turn3);
+        let tipped = made(r#",{"at":0,"to":0,"do":"particle_turn","handle":1,"rot":[135,0,0]}"#).sprites(2., anchor)[0].clone();
+        let [x, _, z] = tipped.turn3.expect("the set's turn");
+        assert!((x - 135f32.to_radians()).abs() < 1e-4 && z.abs() < 1e-4, "{:?}", tipped.turn3);
     }
 
     /// A particle its model lets go (no model: -1) stays where that one stood then, while the model goes on.
