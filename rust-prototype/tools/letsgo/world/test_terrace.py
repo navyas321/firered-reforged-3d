@@ -55,3 +55,19 @@ def test_the_south_part_and_the_leagues_part_of_the_two_roads_meet_no_more():
     cut = [''.join('#' if (x, z) in shut else c for x, c in enumerate(row)) for z, row in enumerate(rows)]
     west, east = sorted(parts(cut), key=min)
     assert all(x < 3 for x, _ in west) and all(x > 4 for x, _ in east)
+
+
+def test_reading_a_zone_s_ground_keeps_none_of_its_meshes(monkeypatch):
+    """Every town's and route's ground is read in one process: 125 to 460 MB stayed after each zone, 19 GB in all."""
+    import gf2glb
+
+    from world import meshes, searocks, terrace
+    mesh = dict(polys=[dict(material=0, faces=[0, 1, 2])])
+    model = dict(groups=[dict(mesh=0, bone=0)], meshes=[mesh], materials=[dict(shader='FieldGroundShader04')], bones=[])
+    cols = {0: [(0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (0.0, 0.0, 100.0)], 3: [(0.0, 0.0)] * 3}
+    monkeypatch.setattr(searocks, 'models', lambda romfs, where: [(model, ['grass'])])
+    monkeypatch.setattr(gf2glb, 'decode_vertices', lambda m: (3, cols))
+    monkeypatch.setattr(meshes, 'stood_all', lambda bones, bone, vertices, direction=False: list(vertices))
+    gf2glb._DECODED.clear()
+    assert len(terrace.ground('romfs', dict(pack='area/zone'), [0, 0])) == 1
+    assert not gf2glb._DECODED
