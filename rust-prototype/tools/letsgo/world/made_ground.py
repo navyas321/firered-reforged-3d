@@ -56,6 +56,23 @@ def stair_rise(zone, stairs, x, z):
 FALL_ROW = added_cells.OPEN_STEP / 100
 
 
+def boulder_lanes(zone):
+    """{(x, z)}: the boulders FireRed draws (zone `boulders`) and the sand it draws beside them, followed over its own sand cells. No rule
+    for shut cells takes one: Navel Rock's two boulders by the gate and the lanes behind them lay under one slab of rock (BUG-5e1a7bd7)."""
+    cells, floor, kinds = zone.get('cells', []), zone.get('floor'), zone.get('floor_kinds', {})
+    stones = {(x + i, z + k) for x, z, wide, deep in zone.get('boulders', ()) for i in range(wide) for k in range(deep)}
+    if not floor:
+        return stones
+    sand = lambda x, z: (0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] != '~' and kinds.get(floor[z][x]) == 'sand')
+    out, todo = set(), [(x + a, z + b) for x, z in stones for a in (-1, 0, 1) for b in (-1, 0, 1)]
+    while todo:
+        x, z = todo.pop()
+        if (x, z) not in out and (x, z) not in stones and sand(x, z):
+            out.add((x, z))
+            todo += [(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)]
+    return out | stones
+
+
 def closed(zone):
     """`zone` with every walk that rock walls in on all sides made rock too, as high as what stands beside it (FireRed lets cells inside a
     cliff be walked that nothing comes to): such a cell was a square pit. A walk with a door or a thing in it, or that reaches anything but
@@ -64,7 +81,7 @@ def closed(zone):
     if not walls:
         return zone
     held = {tuple(s['cell']) for s in zone.get('spots', []) if s.get('cell')} | {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', [])}
-    held |= set(flights(zone, 'waterfall'))
+    held |= set(flights(zone, 'waterfall')) | boulder_lanes(zone)
     heights = zone.get('heights') or [[0] * len(row) for row in cells]
     out, letters, high = [list(r) for r in cells], [list(r) for r in walls], [list(r) for r in heights]
     seen = set()
@@ -518,7 +535,8 @@ def rocks(zone):
     walls = zone.get('walls')
     if not walls or zone.get('kind') not in ('town', 'route'):
         return set()
-    return {(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c == '#' and walls[z][x] == 'r'}
+    stones = {(x + i, z + k) for x, z, wide, deep in zone.get('boulders', ()) for i in range(wide) for k in range(deep)}
+    return {(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c == '#' and walls[z][x] == 'r'} - stones
 
 
 LEDGE = 0.5      # cells: the rise of a walk's own bank
