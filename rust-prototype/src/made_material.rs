@@ -1036,4 +1036,52 @@ mod tests {
         assert!(WGSL.contains(&format!("let after = textureLoad(depth, at, {AFTER}, 0);")));
         assert!(WGSL.contains(&format!("if (after > textureLoad(depth, at, {BEFORE}, 0)) {{")) && WGSL.contains("solid = max(solid, after);"));
     }
+
+    /// What one channel of a part shows over what is behind it, both given as screen values: `on_layer` on the Diamond parts'
+    /// picture (screen_layer.rs), else in the scene's light as the material lays it.
+    fn shown(behind: f32, part: f32, alpha: f32, blend: Blend, on_layer: bool) -> f32 {
+        let light = |v: f32| if on_layer { v } else { v.powf(2.2) };
+        let (back, part) = (light(behind), light(part));
+        let out = match blend {
+            Blend::Add => back + part * alpha,
+            Blend::Subtract => (back - part * alpha).max(0.),
+            _ => part * alpha + back * (1. - alpha),
+        };
+        if on_layer { out.min(1.) } else { out.min(1.).powf(1. / 2.2) }
+    }
+
+    fn near(a: f32, b: f32) {
+        assert!((a - b).abs() < 0.006, "{a} {b}");
+    }
+
+    #[test]
+    fn a_diamond_glow_adds_screen_values() {
+        near(shown(0.8, 0.4, 1., Blend::Add, true), 1.0);
+        near(shown(0.8, 0.4, 1., Blend::Add, false), 0.875);
+    }
+
+    #[test]
+    fn a_lets_go_part_is_still_blended_in_light() {
+        near(shown(0.8, 0.4, 1., Blend::Add, false), 0.875);
+    }
+
+    #[test]
+    fn a_diamond_wing_is_laid_over_screen_values() {
+        near(shown(0.25, 0.8, 0.39, Blend::Over, true), 0.465);
+        near(shown(0.25, 0.8, 0.39, Blend::Over, false), 0.549);
+    }
+
+    #[test]
+    fn a_diamond_part_takes_screen_values_away_and_stops_at_nothing() {
+        near(shown(0.6, 0.2, 1., Blend::Subtract, true), 0.4);
+        near(shown(0.3, 0.5, 1., Blend::Subtract, true), 0.0);
+    }
+
+    #[test]
+    fn a_screen_blend_takes_its_own_pair_on_the_layer_only() {
+        use bevy::render::render_resource::{BlendFactor as F, BlendOperation as O};
+        let state = |screen| file_blend(Blend::Screen, screen).map(|s| (s.color.src_factor, s.color.dst_factor, s.color.operation));
+        assert_eq!(state(true), Some((F::OneMinusDst, F::One, O::Add)));
+        assert_eq!(state(false), None);
+    }
 }

@@ -174,3 +174,8 @@ def test_a_trail_with_no_card_is_left_as_it_is(monkeypatch):
     part, _images = _pushed(monkeypatch, mode=5)
     assert 'shift' not in part and part['unread'] == ['picture scroll']
 
+
+def test_the_ways_the_maker_lays_a_part_are_the_ones_the_player_s_made_up_diamond_move_plays():
+    """The maker's half of made_play.rs `a_made_up_diamond_move_is_made_and_played_to_its_end`."""
+    from moves import bd_particles
+    assert {way for way, _ in bd_particles.BLENDS.values()} == {'add', 'over', 'subtract', 'multiply', 'screen', 'squared', 'reverse'}

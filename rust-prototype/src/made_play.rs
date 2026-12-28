@@ -1637,6 +1637,92 @@ mod tests {
         worn
     }
 
+    /// One sprite of `screen` or not, laid on the entities the lay before it left: each entity's (`added.z`, stands on the screen
+    /// layer, is marked for the third camera).
+    fn laid_of(app: &mut App, depth: &Handle<Image>, made: Made, screen: bool, blend: Blend) -> (Made, Vec<(f32, bool, bool)>) {
+        use bevy::ecs::system::RunSystemOnce;
+        let lent = depth.clone();
+        let made = app.world_mut().run_system_once_with(move |In(mut made): In<Made>, mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
+            mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>,
+            mut held_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>)>| {
+            let picture: made_move::Picture = serde_json::from_str(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap();
+            let files = std::collections::HashMap::from([("mist".to_string(), vec![made_move::Emitter { picture: Some(picture), ..Default::default() }])]);
+            let sprite = made_move::Sprite { file_place: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend,
+                second: None, combine: Combine::Product, screen, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1. };
+            lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
+                std::iter::empty(), held_two.iter_mut(), std::iter::empty(), (), (&lent, false, false));
+            made
+        }, made).unwrap();
+        app.world_mut().flush();
+        let world = app.world_mut();
+        let found: Vec<_> = world.query_filtered::<(&MeshMaterial3d<TwoColour>, Option<&RenderLayers>, Has<MadeScreen>, &Visibility), With<MadeTwo>>().iter(world)
+            .filter(|(.., seen)| **seen != Visibility::Hidden)
+            .map(|(m, on, marked, _)| (m.0.clone(), on == Some(&RenderLayers::layer(SCREEN_LAYER)), marked)).collect();
+        let twos = world.resource::<Assets<TwoColour>>();
+        let found = found.into_iter().map(|(m, on, marked)| (twos.get(&m).expect("its material").particle.added.z, on, marked)).collect();
+        (made, found)
+    }
+
+    fn lay_app() -> (App, Handle<Image>) {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        app.init_asset::<Image>().init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<TwoColour>().init_asset::<Bend>();
+        let world = app.world_mut();
+        let kit = world.resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| world.resource_scope(|_, mut images: Mut<Assets<Image>>| Kit::new(&mut meshes, &mut images)));
+        world.insert_resource(kit);
+        let depth = world.resource_mut::<Assets<Image>>().add(Image::default());
+        (app, depth)
+    }
+
+    #[test]
+    fn a_diamond_part_stands_on_the_screen_layer_as_screen_values() {
+        let (mut app, depth) = lay_app();
+        let (made, diamond) = laid_of(&mut app, &depth, Made::default(), true, Blend::Add);
+        assert_eq!(diamond, [(2., true, true)]);
+        let (made, lets_go) = laid_of(&mut app, &depth, made, false, Blend::Subtract);
+        assert_eq!(lets_go, [(0., false, false)], "the entity kept from the frame before leaves the layer");
+        let (_, multiplied) = laid_of(&mut app, &depth, made, true, Blend::Multiply);
+        assert_eq!(multiplied, [(2., true, true)], "a multiplying part wears the own material too");
+    }
+
+    /// The made-up Diamond move of the maker's test (tools/letsgo/test_bd_particles.py, one emitter for each way it lays a part),
+    /// read and played to its end: every part it lays stands on the screen layer as screen values.
+    #[test]
+    fn a_made_up_diamond_move_is_made_and_played_to_its_end() {
+        let ways = ["add", "over", "subtract", "multiply", "screen", "squared", "reverse"];
+        let emitters: Vec<String> = ways.iter().map(|w| format!(r#"{{"name":"{w}","blend":"{w}","count":2,"life":20,"size":[5,5,5],"picture":{{"file":"mist.png","across":1,"down":1,"frames":1}}}}"#)).collect();
+        let m = made_move::Made::parse(&format!(
+            r#"{{"format":1,"move":{{"game":"bdsp","rate":30,"end":40,"steps":[{{"at":0,"to":30,"do":"particle","handle":1,"file":"f"}},
+              {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}}]}},"files":{{"f":[{}]}}}}"#,
+            emitters.join(",")
+        )).expect("the made-up move reads");
+        let (mut app, depth) = lay_app();
+        let mut made = Made::default();
+        let mut seen = 0;
+        for frame in 0..=40 {
+            let drawn = m.sprites(frame as f32, |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. });
+            seen += drawn.len();
+            use bevy::ecs::system::RunSystemOnce;
+            let lent = depth.clone();
+            let files = m.files.clone();
+            made = app.world_mut().run_system_once_with(move |In(mut made): In<Made>, mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
+                mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>,
+                mut held_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>)>| {
+                lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", drawn.clone().into_iter().map(|s| (s, &files)), &Transform::IDENTITY,
+                    std::iter::empty(), held_two.iter_mut(), std::iter::empty(), (), (&lent, false, false));
+                made
+            }, made).unwrap();
+            app.world_mut().flush();
+        }
+        assert!(seen > ways.len(), "the move shows its parts");
+        let world = app.world_mut();
+        let found: Vec<_> = world.query_filtered::<(&MeshMaterial3d<TwoColour>, Has<MadeScreen>), With<MadeSprite>>().iter(world).map(|(m, marked)| (m.0.clone(), marked)).collect();
+        assert!(!found.is_empty());
+        let twos = world.resource::<Assets<TwoColour>>();
+        assert!(found.iter().all(|(m, marked)| *marked && twos.get(m).is_some_and(|m| m.particle.added.z == 2.)), "every part, its own material");
+        assert_eq!(world.query_filtered::<(), (With<MadeSprite>, Without<MadeTwo>)>().iter(world).count(), 0);
+    }
+
     /// JUMP KICK's ring takes light away and says it is soft: the floor thins it as it thins any soft part, and draws no line.
     #[test]
     fn a_soft_part_that_takes_light_away_wears_the_own_material() {
@@ -1674,7 +1760,7 @@ mod tests {
     #[test]
     fn a_blend_the_file_states_is_laid_as_stated() {
         use bevy::render::render_resource::{BlendFactor as F, BlendOperation as O};
-        let state = |b| crate::made_material::file_blend(b).map(|s| (s.color.src_factor, s.color.dst_factor, s.color.operation));
+        let state = |b| crate::made_material::file_blend(b, false).map(|s| (s.color.src_factor, s.color.dst_factor, s.color.operation));
         assert_eq!(state(Blend::Squared), Some((F::Src, F::OneMinusSrcAlpha, O::Add)));
         assert_eq!(state(Blend::Reverse), Some((F::SrcAlpha, F::OneMinusSrcAlpha, O::ReverseSubtract)));
         assert_eq!(state(Blend::Over), None);
