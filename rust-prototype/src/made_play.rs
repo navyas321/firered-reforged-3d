@@ -496,7 +496,16 @@ fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye:
             Quat::from_mat3(&Mat3::from_cols(up.cross(front), up, front)) * Quat::from_rotation_z(s.turn)
         }
         // In its emitter's own plane: the emitter's turn, not the eye's.
-        "own" => s.turn3.map_or_else(|| Quat::from_rotation_z(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z)),
+        "own" => emitters_turn(s),
+        // Its flight's plane: its normal lies along the way it flies (up kept up), and its turn at birth is laid on that. One that does
+        // not move keeps its emitter's plane.
+        "heading" => {
+            let way = s.along.and_then(|way| Vec3::from(way).try_normalize());
+            way.map_or(Quat::IDENTITY, |way| {
+                let right = Vec3::Y.cross(way).try_normalize().unwrap_or(Vec3::X);
+                Quat::from_mat3(&Mat3::from_cols(right, way.cross(right), way))
+            }) * emitters_turn(s)
+        }
         _ => eye * Quat::from_rotation_z(s.turn),
     };
     let translation = Vec3::from(s.pos) + rotation * (Vec3::from(pivot) * Vec3::new(wide, long, wide));
@@ -505,6 +514,11 @@ fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye:
     } else {
         Transform { translation, rotation, scale: Vec3::new(wide, long, 1.) }
     }
+}
+
+/// A card's own turn in the plane it is given: the whole turn at birth, or its roll alone.
+fn emitters_turn(s: &made_move::Sprite) -> Quat {
+    s.turn3.map_or_else(|| Quat::from_rotation_z(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z))
 }
 
 /// How a second picture joins the first, as the shader reads it (`Particle::join`): x its alpha, y its colour.
@@ -1521,6 +1535,34 @@ mod tests {
         assert!(a.angle_between(b) < 1e-4, "it turned with the eye: {a:?} {b:?}");
         // With no whole turn of the emitter's it lies in the emitter's frame, turned about its own normal.
         assert!(a.angle_between(Quat::from_rotation_z(0.5)) < 1e-4, "{a:?}");
+    }
+
+    /// A card aligned to its flight (Unity's Velocity) takes its plane from the way it flies: turned a quarter about x at birth,
+    /// its long side follows the flight, whatever the eye does.
+    #[test]
+    fn a_velocity_cards_long_side_follows_its_flight() {
+        let mut s = strip_of([0.; 3]);
+        s.strip = Vec::new();
+        (s.along, s.turn3) = (Some([1., 0., 0.]), Some([std::f32::consts::FRAC_PI_2, 0., 0.]));
+        let [a, b] = [Quat::IDENTITY, Quat::from_rotation_y(1.2)].map(|eye| drawn("heading", [0.; 3], false, &s, eye).rotation);
+        assert!(a.angle_between(b) < 1e-4, "it turned with the eye");
+        assert!((a * Vec3::Y - Vec3::X).length() < 1e-4, "{:?}", a * Vec3::Y);
+        // With no turn at birth it faces along its flight: its normal is the way.
+        s.turn3 = None;
+        let t = drawn("heading", [0.; 3], false, &s, Quat::IDENTITY).rotation;
+        assert!((t * Vec3::Z - Vec3::X).length() < 1e-4 && (t * Vec3::Y - Vec3::Y).length() < 1e-4, "{t:?}");
+        // One that does not move keeps its emitter's plane.
+        s.along = None;
+        assert!(drawn("heading", [0.; 3], false, &s, Quat::IDENTITY).rotation.angle_between(Quat::IDENTITY) < 1e-4);
+    }
+
+    #[test]
+    fn a_velocity_card_is_given_the_way_it_flies() {
+        let m = super::made_move::Made::parse(r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":20,"steps":[{"at":0,"to":20,"do":"particle","handle":1,"file":"f"}]},
+            "files":{"f":[{"count":1,"every":100,"duration":1,"life":100,"size":[40,50,70],"draw":"heading","velocity":[10,0,0],"follows":true}]}}"#).expect("reads");
+        let one = m.sprites(5., |_, _| super::made_move::Anchor { pos: [0.; 3], yaw: 0. }).remove(0);
+        let way = one.along.expect("the way it flies");
+        assert!(way[0].abs() > 0.99, "{way:?}");
     }
 
     fn strip_of(tail: [f32; 3]) -> super::made_move::Sprite {

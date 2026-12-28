@@ -2412,7 +2412,7 @@ impl Made {
             let pos = place(age);
             // The way it flies, from a frame of its own path about its emitter: a beam flies 0.00002 m a frame only to say its way, less than the
             // sway of the node it goes with, and lost in a battle's own numbers (its stage stands 4000 m off).
-            let flight: Option<([f32; 3], f32)> = (e.draw == "stretched").then(|| {
+            let flight: Option<([f32; 3], f32)> = (e.draw == "stretched" || e.draw == "heading").then(|| {
                 let (a, b) = (self.flown(s, e, &r, born, born + (age - 1.).max(0.), frame), self.flown(s, e, &r, born, born + age.max(1.), frame));
                 let yaw = origin(if follows { frame } else { born }).1;
                 let roll = self.set_roll(s.handle, if follows { frame } else { born });
