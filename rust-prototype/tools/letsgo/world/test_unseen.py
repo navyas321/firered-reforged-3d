@@ -158,11 +158,11 @@ def test_a_walked_cell_something_stands_over_is_told(tmp_path, monkeypatch):
 
 
 # Walked cells that look shut, as run 2's world stands (head 77564a06ab), not yet mended. The places of our making, cell by cell: the Ember
-# Spa's water (one wades in it), a computer on two cells of the secret house, a roof's eave on Two Island.
+# Spa's water (one wades in it), a roof's eave on Two Island.
 OURS = {
    
     'kindle_road_ember_spa': [(11, 11), (12, 11), (13, 11), (14, 11), (11, 12), (12, 12), (13, 12), (14, 12), (15, 12), (12, 13), (14, 13), (15, 13), (11, 14), (12, 14), (13, 14), (14, 14), (15, 14)],
-    'safari_secret_house': [(4, 6), (5, 6)], 'two_island': [(28, 2), (29, 2)],
+    'two_island': [(28, 2), (29, 2)],
 }
 # Let's Go's own zones, by count: road023 and road023_2 a second ground half a cell over the walk (to be seen in a still), gogo_park01 no
 # place of FireRed's, the rest boughs, fences and signs as Let's Go stands them.

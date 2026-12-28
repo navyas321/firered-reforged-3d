@@ -2443,8 +2443,14 @@ def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, plug=None):
         height = heights[z][x] / UNITS if heights else 0.0
         ways = {tuple(c) for other in zone.get('doors', []) if other is not door for c in other.get('cells', [])}
 
+        mound = made_ground.mound_of(zone, (x, z)) if cave else None
+
         def stood_at(covers, lift, leaf, uri):
-            size, south = made_buildings.fit(zone.get('cells', []), (x, z), covers, leaf[1][2] if leaf else -0.5, cells | ways)
+            sizes = made_buildings.SIZES
+            if mound:      # a rock column of the mound stays at each side of the gate's cells
+                low, high = min(c[0] for c in mound), max(c[0] for c in mound)
+                sizes = [s for s in sizes if (covers[2] - covers[0]) * s <= high - low - 1] or sizes[-1:]
+            size, south = made_buildings.fit(zone.get('cells', []), (x, z), covers, leaf[1][2] if leaf else -0.5, cells | ways, sizes)
             return size, south, dict(model=uri, at=[x + 0.5, round(height + lift * size, 4), round(z + 0.5 + south, 4)], turn=0, scale=[size, size, size], house=door['id'])
         size, south, row = stood_at(covers, lift, leaf, uri)
         shut = cave and [x, z, 'rock'] in zone.get('shut_ways', ())
@@ -2466,6 +2472,9 @@ def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, plug=None):
             # its back stands in the rock, as Let's Go's gate stands in its cliff: only its front two rows are free of it
             stands = {c for c in stands if c[1] >= z - 1}
             zone.setdefault('mouths', []).append([x, z])      # the rock behind and beside it stands as tall (made_ground)
+            zone.setdefault('mounds', []).append(sorted(mound) if mound else None)
+            letter = zone['floor'][z][x] if zone.get('floor') else ' '
+            zone.setdefault('gate_floors', []).extend([a, b, zone['heights'][z][x] if zone.get('heights') else None, letter] for a, b in sorted(stands))
             middle, wide, high, far, near = GATE_MOUTH
             read = getattr(pieces, 'triangles', None)
             found = made_buildings.passage(read(uri), (middle, high / 2, (far + near) / 2)) if read else None
@@ -5802,10 +5811,11 @@ BEFORE_A_PERSON = 0.15      # cells: how far a thing shows before a wall's face 
 
 
 def against_made_wall(zone, x, z):
-    """Whether (x, z) is a wall cell of a made room with floor south of it: its wall's face is that cell's south edge (made_rooms.walls)."""
+    """Whether (x, z) is a wall cell of a made room with floor south of it: its wall's face is that cell's south edge (made_rooms.walls).
+    A shut cell walked round on both sides is a thing of its own, not a wall."""
     cells = zone.get('cells') or ()
     return (zone.get('kind') == 'room' and not zone.get('source') and 0 <= z < len(cells) - 1 and x < len(cells[z + 1])
-            and cells[z][x] == '#' and cells[z + 1][x] == '.')
+            and cells[z][x] == '#' and cells[z + 1][x] == '.' and not (z and x < len(cells[z - 1]) and cells[z - 1][x] == '.'))
 
 
 def by_our_rule(rows):

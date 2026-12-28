@@ -6462,6 +6462,10 @@ def test_a_thing_against_a_made_room_s_wall_stands_before_its_face(tmp_path):
     assert at['pieces/shelf.glb'] == 2.25 and at['pieces/card.glb'] == 2.02, at
     let_s_go_s, _ = make_zone.make_things(acts[:1], dict(zone, source=dict(pack='made/up')), None, None, None, Pieces(), str(tmp_path), lambda line: None)
     assert let_s_go_s[0]['at'][2] == 1.5, let_s_go_s      # a room of Let's Go's has its own walls
+    # a shelf walked round on both sides is no wall: moved to its south face it stood on the walked floor (Celadon's Prize Room)
+    island = dict(zone, cells=['....', '####', '....'])
+    stood, _ = make_zone.make_things(acts[:1], island, None, None, None, Pieces(), str(tmp_path), lambda line: None)
+    assert stood[0]['at'][2] == 1.5, stood
 
 
 def test_a_thing_on_a_wall_does_not_come_forward_onto_the_person_before_it(tmp_path):
