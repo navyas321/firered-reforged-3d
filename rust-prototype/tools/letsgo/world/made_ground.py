@@ -371,6 +371,27 @@ def stood_up(zone, cells, heights, rock, faces):
         faces[cell] = (high, 'rock')
 
 
+def foot_stood(zone, cells, heights, tops, faces):
+    """Raises in `faces` a rock cell that lies level with a walk beside it, with higher rock on the far side: FireRed draws the cliff's face
+    on that very cell, and flat at the walk's height it read as open ground. No loose rock stands there (make_zone.made_blocked's stepped
+    cell). A cell FireRed puts a thing or a way on stays (boulder_lanes)."""
+    if not zone.get('floor'):
+        return
+    kept, up = boulder_lanes(zone), {}
+    for (x, z), (high, ground) in faces.items():
+        if (x, z) in kept or ground not in BARE:      # a lawn carried over rock is as before
+            continue
+        for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            a, b, behind = x + dx, z + dz, (x - dx, z - dz)
+            # a face two cells deep or more under a marked top: one cell between a walk and a top is the ledge the ground already draws
+            far = faces[behind][0] if behind in faces and (x - 2 * dx, z - 2 * dz) in tops else None
+            if (far is not None and far > high + 0.05 and 0 <= b < len(cells) and 0 <= a < len(cells[b]) and cells[b][a] not in '#~ '
+                    and abs(heights[b][a] / 100 - high) < EDGE):
+                up[x, z] = max(far, up.get((x, z), far))
+    for cell, high in up.items():
+        faces[cell] = (high, 'rock')
+
+
 def rock_field(zone):
     """({top cell: its height}, {face cell: (its height, the ground it wears)}) of a town's or a route's rock. A cell of the zone's `tops` is a
     top: flat, all that touch at one height, a course over the highest walk nearest any of them (a rock cell's own height). Every other rock
@@ -452,6 +473,7 @@ def rock_field(zone):
         if ground == 'sand' and not any(walked(x + a, z + b) for a in (-1, 0, 1) for b in (-1, 0, 1)):
             out[x, z] = (high, 'rock')
     stood_up(zone, cells, heights, rock, out)
+    foot_stood(zone, cells, heights, tops, out)
     mouth_open(zone, heights, tops, out)
     return tops, out
 
