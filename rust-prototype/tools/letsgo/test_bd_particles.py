@@ -228,3 +228,73 @@ def test_a_sheet_played_by_speed_or_by_one_row():
 
 def test_adding_by_the_backs_alpha_is_adding_over_a_solid_back():
     assert bd_particles.BLENDS[(1, 7, 0)] == bd_particles.BLENDS[(1, 1, 0)]
+
+
+def test_a_card_its_file_turns_over_at_birth_hangs_the_other_way_from_its_pivot():
+    """A half turn about x at birth turns a card over: its pivot's up is down (RETALIATE: the two black bars before the lens, one
+    pivot, one turned over, close from the top and the bottom alike)."""
+    from test_move_particles import system
+    renderer = {'m_RenderMode': 0, 'm_Pivot': {'x': 0.0, 'y': 0.5, 'z': 0.0}}
+
+    def pivot(x, three=True):
+        t = system()
+        t['InitialModule'] = dict(t['InitialModule'], rotation3D=three, startRotationX={'scalar': x, 'minScalar': x, 'minMaxState': 0})
+        return bd_particles.emitter('made', t, renderer=renderer)['pivot']
+
+    assert pivot(0.0) == [0.0, 0.5, 0.0]
+    assert pivot(3.1415925) == [0.0, -0.5, 0.0] and pivot(-3.1415925) == [0.0, -0.5, 0.0]
+    assert pivot(3.1415925, three=False) == [0.0, 0.5, 0.0], 'without the three axes the file means no turn about x'
+    assert pivot(1.0) == [0.0, 0.5, 0.0], 'another turn is not read'
+
+
+def test_a_card_aligned_to_its_emitter_or_its_flight_keeps_its_plane_and_its_turn_at_birth():
+    """Unity's render alignment (`m_RenderAlignment`): 0 View and 3 Facing face the eye; 2 Local lies in the emitter's own plane,
+    turned as the particle is born (a quarter about x lays a ring level); 4 Velocity takes its plane from the particle's flight."""
+    import math
+    from test_move_particles import system
+    quarter = {'scalar': math.pi / 2, 'minScalar': math.pi / 2, 'minMaxState': 0}
+
+    def card(alignment, mode=0):
+        t = system()
+        t['InitialModule'] = dict(t['InitialModule'], rotation3D=True, startRotationX=quarter,
+                                  startRotationY={'scalar': 0.0, 'minScalar': 0.0, 'minMaxState': 0})
+        return bd_particles.emitter('made', t, renderer={'m_RenderMode': mode, 'm_RenderAlignment': alignment})
+
+    for faces in (0, 3):
+        assert 'draw' not in card(faces) and 'turn3' not in card(faces)
+    for alignment, draw in ((2, 'own'), (4, 'heading')):
+        e = card(alignment)
+        assert e['draw'] == draw and e['turn3'] == [[round(math.pi / 2, 4), 0.0], [0.0, 0.0], [0.0, 0.0]], e
+    assert card(2, mode=1)['draw'] == 'stretched', 'only a card takes its plane from the alignment'
+    # A transform that turns the emitter turns a card of its own plane with it: about x and y in the three, about z in its roll.
+    half = math.sin(math.pi / 4)
+    for q, turn3, roll in (((half, 0.0, 0.0, math.cos(math.pi / 4)), [round(math.pi, 4), 0.0], 0.0),
+                           ((0.0, 0.0, half, math.cos(math.pi / 4)), [round(math.pi / 2, 4), 0.0], round(math.pi / 2, 4))):
+        e = card(2)
+        was = e.get('rotation', 0.0)
+        bd_particles.stand(e, ((0.0, 0.0, 0.0), q, (1.0, 1.0, 1.0)))
+        assert e['turn3'][0] == turn3 and round(e.get('rotation', 0.0) - was, 4) == roll, e
+
+
+def test_a_quarter_turned_transform_leaves_nothing_about_y_and_z():
+    """At a quarter about x the other two turns are one: said as a half each, a part born turned on top of it was turned wrong
+    (the file's own quarter is a float a hair over, which gave the half turns)."""
+    import math
+    x = 0.7071068
+    for sign in (1, -1):
+        e = {'mesh': {}, 'turn3': [[1.0, 0.0], [0.0, 0.0], [0.0, 0.0]]}
+        bd_particles.stand(e, ((0.0, 0.0, 0.0), (sign * x, 0.0, 0.0, x), (1.0, 1.0, 1.0)))
+        assert e['turn3'] == [[round(1.0 + sign * math.pi / 2, 4), 0.0], [0.0, 0.0], [0.0, 0.0]] and e['tilt'][1:] == [0.0, 0.0], e
+
+
+def test_a_rim_combiner_the_real_move_shows_no_rim_of_is_read_as_its_pictures_multiplied(monkeypatch):
+    """BLAST BURN's smoke ring: `_COMBINER_FRESNEL_ONECOLOR_TEX2MULTIPLY`. The real move shows each puff one dark colour thinning at
+    its soft edge and no other-coloured rim (a reading borne out by that one frame), so the combiner no longer holds its move; it is
+    drawn as every combiner's stand-in, the first picture alone."""
+    from moves import lg_particles
+    floats = {'_keywords': {'_COMBINER_FRESNEL_ONECOLOR_TEX2MULTIPLY'}, '_MultiTextureMode': 6.0}
+    assert bd_particles.unknown_keywords(floats['_keywords']) == set()
+    assert bd_particles.combiner_of(floats) == 'fresnel_onecolor_tex2multiply'
+    assert bd_particles.multiplied(floats) == []
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'rim_unseen'})
+    assert bd_particles.unknown_keywords(floats['_keywords']) == {'combiner fresnel_onecolor_tex2multiply'}

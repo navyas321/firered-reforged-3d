@@ -128,6 +128,14 @@ KINDS = [
     K('particle_to_model', 0x3c, 'DprParticleMoveRelativeModel', [('model', 'i', 0, 'grpNo')], True),
     K('particle_follow_model', 0x44, 'DprParticleFollowModel', [('model', 'i', 0, 'grpNo'), ('on_pos', 'i', 9, 'isPos'), ('on_turn', 'i', 10, 'isRot'),
                                                                 ('on_scale', 'i', 11, 'isScl'), ('offset', '3', 12, 'pos')], True),
+    # A model that goes with another (ASSURANCE's hands with a point that is not drawn), and one sent to another's place
+    # (GRASS KNOT's grass).
+    K('model_follow_model', None, 'DprModelFollowModel', [('model', 'i', 0, 'grpNo'), ('on_pos', 'i', 9, 'isPos'), ('on_turn', 'i', 10, 'isRot'),
+                                                         ('on_scale', 'i', 11, 'isScl'), ('offset', '3', 12, 'pos')], True),
+    K('model_to_model', None, 'DprModelFollowModelMove', [('model', 'i', 0, 'grpNo')], True),
+    # The screen's colours turned over (THROAT CHOP). Its other figures are read only where they change nothing (bd.py).
+    K('screen_correct', None, 'EffColorCorrectionSet', [('inversion', 'f', 0, 'inversion')], True),
+    K('screen_correct_on', None, 'EffColorCorrectionFlg', [('visible', 'i', 0, 'visible')], True),
     # The Pokemon's voice, its cry. Let's Go's 0x74 stands in four of the five moves where Brilliant Diamond has the command (likely).
     K('cry', 0x74, 'Sound3DPlayVoice', [('who', 'i', None, 'trg')], True),
     K('model_light', 0x62, 'ModelLightDir', [('dir', '3', 1, 'dir')], True),

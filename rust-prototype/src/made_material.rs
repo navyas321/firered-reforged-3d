@@ -17,7 +17,7 @@ pub(super) const WGSL: &str = r#"
 #import bevy_pbr::view_transformations::depth_ndc_to_view_z
 #import bevy_pbr::mesh_view_bindings::{view, lights}
 
-struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32> };
+struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
@@ -99,14 +99,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let second = own_place;
 #endif
     // With no second picture the texture is plain white and changes nothing.
-    // Where the sphere map reads: z 1 places the first picture by it, z 2 the one worn over it.
+    // Where the sphere map reads: z's bits say which pictures it places, 1 the first, 2 the one worn over it, 4 the third.
+    let mapped = u32(p.places.z + 0.5);
     var ball = vec2<f32>(0.0);
     if (p.places.z > 0.5) {
         let n = normalize((view.view_from_world * vec4<f32>(normalize(in.world_normal), 0.0)).xyz);
         ball = sphere_at(n, normalize((view.view_from_world * vec4<f32>(in.world_position.xyz, 1.0)).xyz));
     }
     var own = select(own_place, second, p.places.y > 0.5);
-    if (p.places.z > 1.5) {
+    if ((mapped & 2u) != 0u) {
         own = ball;
     }
     var two = read_laid(worn, worn_sampler, turned(own, p.turn.y), p.over, p.wrap.zw, vec4<f32>(0.0, 0.0, 1.0, 1.0));
@@ -130,12 +131,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     // z 1: the first picture is placed by the sphere map (`ball`), then laid by its own numbers as any other.
     var first = select(own_place, second, p.places.x > 0.5);
-    if (p.places.z > 0.5 && p.places.z < 1.5) {
+    if ((mapped & 1u) != 0u) {
         first = ball;
     }
     let one = read_laid(picture, picture_sampler, turned(first, p.turn.x), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy, p.cell);
     // (plain white where there is none)
-    let three = read_laid(last, last_sampler, turned(own_place, p.turn.z), p.third, p.third_wrap.xy, vec4<f32>(0.0, 0.0, 1.0, 1.0));
+    var three_place = own_place;
+    if ((mapped & 4u) != 0u) {
+        three_place = ball;
+    }
+    let three = read_laid(last, last_sampler, turned(three_place, p.turn.z), p.third, p.third_wrap.xy, vec4<f32>(0.0, 0.0, 1.0, 1.0));
     var t = one * two;
     // x: the second picture's alpha is added to the first's (1) or taken from it (2), not multiplied.
     if (p.join.x > 1.5) {
@@ -165,6 +170,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else {
         t = vec4<f32>(joined.rgb * three.rgb, t.a);
     }
+    // join.w: the picture holds half its colour about 128, so it may be below nothing (`signed`).
+    if (p.join.w > 0.5) {
+        t = vec4<f32>((t.rgb * 510.0 - 256.0) / 255.0, t.a);
+    }
     // y: how the two colours meet the picture: 0 mixed by it, 1 the first times it, 2 that plus the second.
     // The picture's colour raised to the material's power (shift.w), before the two colours meet.
     if (p.shift.w > 0.0) {
@@ -193,6 +202,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 #ifdef VERTEX_COLORS
     colour *= in.color.rgb;
 #endif
+    // The primitive words Plus and Minus: added to the finished colour.
+    colour += p.plus.rgb;
     // z 1: the numbers are screen values: made linear light once put together. z 2: screen values drawn onto a picture of screen
     // values (screen_layer.rs), given as they are.
     if (p.added.z > 0.5 && p.added.z < 1.5) {
@@ -215,6 +226,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 #ifdef VERTEX_COLORS
     alpha *= in.color.a;
 #endif
+    // The primitive words Plus and Minus on the alpha.
+    alpha = clamp(alpha + p.plus.w, 0.0, 1.0);
+    // w under zero: an alpha test at that much; what it keeps takes the place of what is behind, its colour times its alpha.
+    if (p.added.w < 0.0) {
+        if (alpha < -p.added.w) {
+            discard;
+        }
+        return vec4<f32>(colour * alpha, 1.0);
+    }
     // A soft particle thins as the solid scene comes up behind it.
     var fade = 1.0;
     if (p.soft.x > 0.0) {
@@ -269,7 +289,7 @@ pub(super) struct Particle {
     pub second: Vec4,
     /// The cell's corner and size in the picture.
     pub cell: Vec4,
-    /// x: 0 over, 1 added, 2 solid, 3 premultiplied; y: the combine; z above a half: screen values; w above a half: cut alpha; 2 and 3: the picture wears away (once, four times).
+    /// x: 0 over, 1 added, 2 solid, 3 premultiplied; y: the combine; z above a half: screen values; w above a half: cut alpha; 2 and 3: the picture wears away (once, four times); w under zero: an alpha test at -w.
     pub added: Vec4,
     /// How the first and the second picture lie: times across and down, slid across and down (one, one, none, none: as they are).
     pub lie: Vec4,
@@ -290,6 +310,8 @@ pub(super) struct Particle {
     pub third: Vec4,
     pub turn: Vec4,
     pub third_wrap: Vec4,
+    /// Added to the finished colour (xyz) and alpha (w).
+    pub plus: Vec4,
 }
 
 /// The colour of a laid-over card: a soft card of the made world (`world` 1) holds none over white, as Let's Go's picture
@@ -584,13 +606,13 @@ pub(super) fn sphere_at(n: Vec3, e: Vec3) -> Vec2 {
 /// Which picture a mesh's sphere map places, as the shader reads it (`Particle::places.z`): 0 none, 1 the first, 2 the one
 /// worn over it.
 pub(super) fn sphere_place(slots: &[u32]) -> f32 {
-    if slots.contains(&0) {
-        1.
-    } else if slots.is_empty() {
-        0.
-    } else {
-        2.
-    }
+    // A bit for each picture it places: the first 1, the one worn over it 2, the third 4. One further picture is the worn one.
+    let further = match slots.iter().filter(|&&s| s != 0).count() {
+        0 => 0.,
+        1 => 2.,
+        _ => 6.,
+    };
+    further + if slots.contains(&0) { 1. } else { 0. }
 }
 
 /// The gloss added at a point: the picture times the mirrored light met by the eye, to `power`, times how squarely it faces the light.
@@ -738,15 +760,25 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let screen = (in.position.xy - view.viewport.xy) / view.viewport.zw;
     if (p.strength.w > 0.0) {
         let t = textureSample(picture, picture_sampler, laid(in.uv, p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
-        let worn = textureSample(mask, mask_sampler, laid(in.uv, p.over, p.wrap.zw));
-        let scale = textureSample(shifting, shifting_sampler, laid(in.uv, p.over, p.wrap.zw)).a;
+        // (the mask is read at the mesh's second places where its program reads it there)
+        var at = in.uv;
+#ifdef VERTEX_UVS_B
+        if (p.mode.w > 0.5) {
+            at = in.uv_b;
+        }
+#endif
+        let worn = textureSample(mask, mask_sampler, laid(at, p.over, p.wrap.zw));
+        let scale = textureSample(shifting, shifting_sampler, laid(at, p.over, p.wrap.zw)).a;
         let m = worn.a;
         var push = (t.rg * 2.0 - 1.0) * p.strength.xy * (p.strength.w * p.strength.z * t.a);
         if (p.mode.x > 0.5) {
             push *= scale;
         }
         let metres = max(-depth_ndc_to_view_z(in.position.z), 0.01);
-        let alpha = clamp(m * p.colour.a, 0.0, 1.0);
+        var alpha = clamp(m * p.colour.a, 0.0, 1.0);
+#ifdef VERTEX_COLORS
+        alpha *= in.color.a;
+#endif
         if (alpha <= 0.0) {
             discard;
         }
@@ -764,7 +796,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(seen, alpha);
     }
     let t = textureSample(picture, picture_sampler, in.uv * p.cell.zw + p.cell.xy);
-    let fade = clamp(1.0 - length(in.uv * 2.0 - 1.0), 0.0, 1.0);
+    var fade = clamp(1.0 - length(in.uv * 2.0 - 1.0), 0.0, 1.0);
+    // (a mesh whose points hold their own alpha takes its edge from it, not a card's round falloff: dark.w)
+#ifdef VERTEX_COLORS
+    if (p.dark.w > 0.5) {
+        fade = in.color.a;
+    }
+#endif
     let off = (t.rg - 0.5) * p.strength.xy * p.strength.z * fade * 0.25;
     return vec4<f32>(textureSampleLevel(scene, scene_sampler, screen + off, 0.0).rgb, 1.0);
 }
@@ -783,9 +821,9 @@ pub(super) struct Bending {
     pub lie: Vec4,
     pub over: Vec4,
     pub wrap: Vec4,
-    /// x above a half: the mask scales the shift too; y: added, not laid over; z: two colours.
+    /// x above a half: the mask scales the shift too; y: added, not laid over; z: two colours; w: the mask at the second places.
     pub mode: Vec4,
-    /// The second colour.
+    /// The second colour; w above a half: a mesh whose points hold their own alpha.
     pub dark: Vec4,
 }
 
@@ -954,7 +992,12 @@ mod tests {
     #[test]
     fn a_sphere_maps_slot_says_which_picture_it_places() {
         assert_eq!([sphere_place(&[]), sphere_place(&[0]), sphere_place(&[1]), sphere_place(&[2])], [0., 1., 2., 2.]);
-        assert!(WGSL.contains("p.places.z > 1.5"));
+        // Each picture switched on has a bit of its own: the first 1, the one worn over it 2, the third 4.
+        assert_eq!([sphere_place(&[0, 1]), sphere_place(&[1, 2]), sphere_place(&[0, 1, 2])], [3., 6., 7.]);
+        assert!(WGSL.contains("turned(three_place, p.turn.z)"));
+        for read in ["u32(p.places.z + 0.5)", "(mapped & 1u) != 0u", "(mapped & 2u) != 0u", "(mapped & 4u) != 0u"] {
+            assert!(WGSL.contains(read), "{read}");
+        }
     }
 
     #[test]

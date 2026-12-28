@@ -1580,7 +1580,7 @@ pub(super) struct Player {
     pub boxes_hidden: [bool; 4],
     /// The clip a made move last asked of each battler (a count that goes up with each asking; hurt, else wait), and whose hurt the
     /// move itself shows, so the battle's own hurt clip stands down.
-    pub made_clip: [(u32, bool); 4],
+    pub made_clip: [(u32, firered_native_prototype::made_move::Asked); 4],
     pub made_hurt: [bool; 4],
     /// The run a made move last asked of each battler (a count that goes up with each asking, and its seconds).
     pub made_run: [(u32, f32); 4],
@@ -2285,7 +2285,9 @@ impl Player {
                 self.look = Some(Look { serial: self.look_serial, side, target, move_id, at_self, charging, turn, t: 0., length, row_length, hit_secs, delay });
                 self.attack_later = late.map(|act| (self.look_serial, attack_secs, act));
                 let other = if at_self { side } else { target };
-                self.clip_later = made.and_then(|m| m.slot_clip(turn, 1)).map(|(secs, clip)| (self.look_serial, secs, Act::Clip { side: other, clip }));
+                // (the target's asked clip, or else the user's further one: one is held at a time)
+                self.clip_later = made.and_then(|m| m.slot_clip(turn, 1).map(|c| (c, other)).or_else(|| m.again_clip(turn).map(|c| (c, side))))
+                    .map(|((secs, clip), side)| (self.look_serial, secs, Act::Clip { side, clip }));
             }
             // A critical hit or the hit that ends the battle (MO-22): the hold, a push in on the target and a ring of dust (FULL only).
             Beat::Moment(kind) => {

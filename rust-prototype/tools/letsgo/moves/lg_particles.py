@@ -67,7 +67,7 @@ def said(block):
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`), 'bend' (a distortion emitter, 0x908 = 1: it paints nothing and bends what is behind it).
 # A kind that is not here is read and changes nothing (a distortion emitter then keeps its move from being made).
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'camera_ground', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'sparkles', 'bd_push'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'camera_ground', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'sparkles', 'bd_push', 'stop_fade', 'converge', 'motion_12', 'rim_unseen'))
 # How far a distortion's shift reaches: the number its program adds to the projected place, in units of the game's world.
 BEND_REACH = 25.0
 
@@ -208,6 +208,10 @@ def emitter(name, block):
         e['toward_eye'] = round(_f(block, 0xd8), 3)
     if 'card_hang' in ON and (_f(block, 0xd0) or _f(block, 0xd4)):    # the card hangs by half this share of its size
         e['pivot'] = [round(_f(block, 0xd0) / 2, 3), round(_f(block, 0xd4) / 2, 3), 0.0]
+    # 0x755: stopped, the part's alpha falls to nothing over the frames at 0x768 (a reading: the bytes beside them are read by the
+    # same layout, and the frame counts over every move's file are 10 to 40).
+    if 'stop_fade' in ON and block[0x755] == 1:
+        e['fade_out'] = _i(block, 0x768)
     if block[0x899] == 0:       # no depth test (the render state from 0x898: blend on, depth test, its way, depth write): a reading
         e['through'] = True
     # The turn a particle is born with, three angles from 0x700. Only the half turn about the line of sight is read (the lower jaw
@@ -634,12 +638,21 @@ def faces_eye(e, block):
     return e
 
 
+def converged(e, field):
+    """An emitter's `FCOV` field draws its particles to its middle, the share at byte 16 of the way each frame (a reading: the field
+    of the game's own effect tool; its first sixteen bytes, where a middle would stand, are nothing in all 39 such emitters)."""
+    share = _f(field, 16)
+    if 'converge' in ON and 0 < share <= 1:
+        e['converge'] = round(share, 4)
+    return e
+
+
 def sparkles_unhidden(e):
     """A move's own sparkles (a reading, by Let's Go's HARDEN): parts born standing in a filled ball about a body and added are
     drawn over it. The file asks for a depth test, which hides every one born inside the body; the real game shows the large
     ones in front."""
     if (e.get('shape') == 'ball' and 'mesh' not in e and e.get('blend') == 'add' and not e.get('draw') and max(e.get('radius') or [0]) > 1
-            and not any(e.get(k) for k in ('speed', 'push', 'outward'))):
+            and not any(e.get(k) for k in ('speed', 'push', 'outward', 'converge'))):
         e['through'] = True
     return e
 
@@ -744,6 +757,8 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                 if path:
                     made['path'] = path
                 trail(made, part['tag'], data[part['data']:part['at'] + part['size']], world)
+                if part['tag'] == 'FCOV':
+                    converged(made, data[part['data']:part['at'] + part['size']])
                 if spins and part['tag'] == 'FSPN':
                     spun(made, data[part['data']:part['at'] + part['size']])
             if first_speed and _f(block, 0x98c):
