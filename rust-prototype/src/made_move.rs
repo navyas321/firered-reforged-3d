@@ -5532,3 +5532,25 @@ mod further_clip_tests {
         assert_eq!(of(r#"{"at":3,"to":3,"do":"motion","who":0,"motion":30}"#), None);
     }
 }
+
+#[cfg(test)]
+mod child_past_its_step_tests {
+    use super::*;
+
+    /// A step ends at 10 with a particle of 30 frames in the air: the child that one bears half way through its life is part of
+    /// what lives on, and is seen until it is gone.
+    #[test]
+    fn a_child_of_a_particle_born_in_its_step_lives_past_the_step() {
+        let mut made = Made::parse(
+            r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":100,"steps":[{"at":0,"to":10,"do":"particle","handle":1,"file":"f"}]},
+              "files":{"f":[{"count":1,"life":30,"size":[5,5,5]},{"count":1,"life":30,"size":[5,5,5],"born_of":{"emitter":0,"at":0.5,"inherit":[]}}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let seen = |made: &Made, frame: f32| made.sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).iter().map(|s| s.emitter).collect::<Vec<_>>();
+        assert_eq!(seen(&made, 20.), [0, 1]);
+        assert_eq!(seen(&made, 40.), [1], "the parent is gone, its child not yet");
+        assert_eq!(seen(&made, 46.), [0usize; 0]);
+        made.outlives = false;
+        assert_eq!(seen(&made, 20.), [0usize; 0]);
+    }
+}
