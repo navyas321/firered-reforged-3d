@@ -599,7 +599,7 @@ def make(romfs, world, log=print):
                 white(e, out_dir)
                 bare(e)
                 if i in steps:
-                    made.in_step(e, steps[i])
+                    made.stepped(e, steps[i])
             made.square_ends(laid, out_dir)
             made.open_cards(laid, out_dir)
             for e, said in zip(laid[key], told):
