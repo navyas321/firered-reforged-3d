@@ -18241,6 +18241,24 @@ pub(crate) mod tests {
         assert_ne!(last, Some(true), "{:?}", b.events);
     }
 
+    /// BUG-5e1a7c0e: the director empties the text box ahead of a first turn's play, told by this flag; every move of FireRed's
+    /// BattleScriptFirstChargingTurn carries it, and its second turn does not.
+    #[test]
+    fn every_move_of_the_first_charging_turn_says_so() {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        for m in ["MOVE_DIG", "MOVE_FLY", "MOVE_DIVE", "MOVE_BOUNCE", "MOVE_SOLAR_BEAM", "MOVE_SKULL_BASH", "MOVE_RAZOR_WIND", "MOVE_SKY_ATTACK"] {
+            let (mut b, d2) = engine_battle(&d, &all, 5, &[m, "MOVE_GROWL"], &["MOVE_GROWL"]);
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            let charging = |b: &Battle| b.show_events().iter().find_map(|e| match e { crate::show::ShowEvent::AttackAnimation { side: 0, charging, .. } => Some(*charging), _ => None });
+            b.play(&d2, 0).unwrap();
+            assert_eq!(charging(&b), Some(true), "{m}: {:?}", b.log);
+            b.play(&d2, 1).unwrap();
+            assert_eq!(charging(&b), Some(false), "{m}: {:?}", b.log);
+        }
+    }
+
     /// M3: FLY, DIG, DIVE and BOUNCE. The first turn says only where the user went and puts it out of reach: the foe's
     /// move misses without a draw, unless it is one that reaches it (GUST in the air, SURF underwater), which
     /// hits for double. The second turn comes back and hits, with no PP spent. A cancel (a stop on the second
