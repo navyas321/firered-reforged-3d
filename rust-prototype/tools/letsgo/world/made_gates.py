@@ -43,7 +43,7 @@ def parts(kind, length):
         return [(kind + '_stone', (-0.14, 0.14, 0.86, 1.14, 0.46, 0.6))]
     if kind == 'lit_screen':      # a screen's light on the machine's front
         return [('screen_light', (-0.4, 0.4, 0.8, 1.2, 0.48, 0.52))]
-    if kind == 'way_shade':      # the shade over a way in between trees: flat, `length` cells wide and SHADE_DEEP long, dark at its north end
+    if kind == 'way_shade':      # the shade over a way in between trees: flat, `length` cells wide and SHADE_DEEP long, soft all round
         return [('way_shade', (a, b, 0.0, 0.0, -SHADE_DEEP / 2, SHADE_DEEP / 2))]
     if kind == 'floor_hole':      # a dark mouth in the floor with a broken rim about it
         return [('hole_soft', (-0.46, 0.46, 0.0, 0.012, -0.46, 0.46))]
@@ -227,23 +227,22 @@ def ball_picture(size=256):
     return out.resize((size, size), Image.LANCZOS)
 
 
-SHADE_DEEP = 3      # cells: how far in from a way out FireRed's shade reaches (the way's cell and the two past it)
-SHADE_DARK = 190      # of 255: its alpha at the dark end
+SHADE_DEEP = 3.5      # cells: the shade over a way in between trees, from the door row's middle to a cell past the closing fir's foot row
+SHADE_DARK = 190      # of 255: its alpha where it is darkest
 
 
-SHADE_SOFT = 1 / 16      # of the shade's width at each side, over which it comes up from nothing: no hard edge
-
-
-def shade_band(width=64):
-    """FireRed's shade between the trees of a way in: black, at SHADE_DARK over the far two thirds of its length (the left end, where the
-    closing fir's foot stands), falling to nothing at the near end; faded in over a sixteenth of the width at each side."""
-    out = Image.new('RGBA', (width, width // 4), (0, 0, 0, 0))
+def shade_band(width=96, across=80, sides=0.3):
+    """FireRed's shade between the trees of a way in: black, its left end the far end. From there it comes up from nothing over a cell, is
+    SHADE_DARK to 2.25 cells, falls to 0.6 of it at the door row's far edge and to nothing half a cell further; and it comes up from nothing
+    over `sides` of the width at each side. No straight edge anywhere: its ends and sides lie under the firs' crowns as the camera sees them."""
+    smooth = lambda t: max(0.0, min(1.0, t)) ** 2 * (3 - 2 * max(0.0, min(1.0, t)))
+    out = Image.new('RGBA', (width, across), (0, 0, 0, 0))
     for x in range(width):
-        along = x / (width - 1)
-        for y in range(width // 4):
-            across = y / (width // 4 - 1)
-            alpha = SHADE_DARK * min(1.0, (1 - along) * 3) * min(1.0, min(across, 1 - across) / SHADE_SOFT)
-            out.putpixel((x, y), (0, 0, 0, round(alpha)))
+        a = x / (width - 1) * SHADE_DEEP
+        along = smooth(a) if a <= 2.25 else 1 - 0.4 * (a - 2.25) / 0.75 if a <= 3.0 else 0.6 * smooth((SHADE_DEEP - a) / 0.5)
+        for y in range(across):
+            u = y / (across - 1)
+            out.putpixel((x, y), (0, 0, 0, round(SHADE_DARK * along * smooth(min(u, 1 - u) / sides))))
     return out
 
 
@@ -253,7 +252,7 @@ def own(kind, length):
     folder = tempfile.mkdtemp()
     for name in names:
         picture = (hole_picture() if name == 'hole_soft' else ball_picture() if name == 'mark_face' else
-                   shade_band() if name == 'way_shade' else Image.new('RGBA', (8, 8), OWN[name]))
+                   shade_band(sides=1.5 / length) if name == 'way_shade' else Image.new('RGBA', (8, 8), OWN[name]))
         picture.save(os.path.join(folder, name + '.png'))
     # clear round the hole and the ball; the shade is laid over the ground by its own alpha (BlendMode 5)
     cut = lambda n: ((dict(DiscardEnable=True), dict(DiscardValuie=0.5)) if n in ('hole_soft', 'mark_face') else
