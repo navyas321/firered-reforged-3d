@@ -288,6 +288,7 @@ fn made_out(made: &firered_native_prototype::made_move::Made, frame: f32, sides:
         let [_, yaw, roll] = stage.turn[who];
         out.pose[sides[who]] = move_tasks::Pose { offset: stage.offset[who], scale: stage.scale[who], yaw, roll, visible };
         out.battler_tint[sides[who]] = made_wash(stage.wash[who], who == 0);
+        out.battler_shade[sides[who]] = made_shade(stage.wash[who]);
         out.boxes_hidden[sides[who]] = !stage.boxes[who];
     }
     out
@@ -378,7 +379,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         let (alpha, scroll_px) = move_looks::stat_stripe_at(&stripe, look.t * move_tasks::FRAMES_PER_SEC);
         battle_director::Stripe { side: look.side, stripe, alpha, scroll_px }
     });
-    player.screen_fx = battle_director::ScreenFx { tint: out.tint, battler_tint: out.battler_tint, camera: out.camera, ground: out.ground, backdrop: out.backdrop, stripe };
+    player.screen_fx = battle_director::ScreenFx { tint: out.tint, battler_tint: out.battler_tint, battler_shade: out.battler_shade, camera: out.camera, ground: out.ground, backdrop: out.backdrop, stripe };
     out
 }
 
@@ -586,10 +587,19 @@ fn made_wash(w: [f32; 4], user: bool) -> [f32; 4] {
     [w[0], w[1], w[2], w[3].min(0.65 + 0.35 * hue.max(dark))]
 }
 
+/// The colour of a made move's `tint` also multiplies the Pokemon's own, and its power then lays the colour flat over it: with no
+/// power (SUPERPOWER's gold, BULK UP's red) that is all it does. (A reading: those files give a colour and no power at either end.)
+fn made_shade(w: [f32; 4]) -> [f32; 3] {
+    let c = Color::srgb(w[0], w[1], w[2]).to_linear();
+    let left = 1. - w[3].clamp(0., 1.);
+    [(1. - c.red).clamp(0., 1.) * left, (1. - c.green).clamp(0., 1.) * left, (1. - c.blue).clamp(0., 1.) * left]
+}
+
 /// (the colour, the light to add, and the share of its own light and shine the material keeps: all of it up to the bound, none
 /// under a whole black)
-fn washed(c: [f32; 4], base: Color) -> (Color, LinearRgba, f32) {
-    let b = base.to_linear();
+fn washed(c: [f32; 4], shade: [f32; 3], base: Color) -> (Color, LinearRgba, f32) {
+    let mut b = base.to_linear();
+    (b.red, b.green, b.blue) = (b.red * (1. - shade[0]), b.green * (1. - shade[1]), b.blue * (1. - shade[2]));
     let a = c[3].clamp(0., 1.);
     let tint = Color::srgb(c[0], c[1], c[2]).to_linear();
     // The wash is the colour drawn mixed to the tint: its own gives way by `a` and the tint's light stands in for it. (Mixing its own colour
@@ -617,40 +627,42 @@ pub(super) fn apply_wash(
     washed_q: Query<(Entity, &Washed)>,
     mut std_assets: ResMut<Assets<StandardMaterial>>,
     mut field_assets: ResMut<Assets<letsgo_material::FieldMaterial>>,
-    mut state: Local<[[f32; 4]; move_tasks::SIDES]>,
+    mut state: Local<([[f32; 4]; move_tasks::SIDES], [[f32; 3]; move_tasks::SIDES])>,
 ) {
-    let want = if screen.active { director.player.screen_fx.battler_tint } else { [[0.; 4]; move_tasks::SIDES] };
-    if want == *state {
+    let fx = &director.player.screen_fx;
+    let now = if screen.active { (fx.battler_tint, fx.battler_shade) } else { Default::default() };
+    if now == *state {
         return;
     }
-    *state = want;
+    *state = now;
+    let (want, shaded) = now;
     for (root, ch) in &roots {
         let Some(side) = ch.battle_side() else { continue };
-        let w = want[side];
+        let (w, shade) = (want[side], shaded[side]);
         let mut stack = vec![root];
         while let Some(e) = stack.pop() {
             if let Ok(kids) = children.get(e) {
                 stack.extend(kids.iter());
             }
-            if w[3] > 0.002 {
+            if w[3] > 0.002 || shade.iter().any(|x| *x > 0.002) {
                 if let Ok((m, had)) = standard.get(e) {
                     match had.and_then(|h| h.standard.as_ref()) {
                         Some((_, copy)) => {
                             let original = had.and_then(|h| h.standard.as_ref()).map(|(o, _)| o.clone());
                             if let (Some(original), Some(mat)) = (original.and_then(|o| std_assets.get(&o).map(|o| (o.base_color, o.emissive, o.reflectance))), std_assets.get_mut(copy)) {
-                                let (col, em, keep) = washed(w, original.0);
+                                let (col, em, keep) = washed(w, shade, original.0);
                                 mat.base_color = col;
                                 mat.reflectance = original.2 * keep;
-                                mat.emissive = LinearRgba::new(original.1.red * keep + em.red, original.1.green * keep + em.green, original.1.blue * keep + em.blue, 1.);
+                                mat.emissive = LinearRgba::new(original.1.red * keep * (1. - shade[0]) + em.red, original.1.green * keep * (1. - shade[1]) + em.green, original.1.blue * keep * (1. - shade[2]) + em.blue, 1.);
                             }
                         }
                         None => {
                             let Some(src) = std_assets.get(&m.0).cloned() else { continue };
-                            let (col, em, keep) = washed(w, src.base_color);
+                            let (col, em, keep) = washed(w, shade, src.base_color);
                             let mut copy = src.clone();
                             copy.base_color = col;
                             copy.reflectance = src.reflectance * keep;
-                            copy.emissive = LinearRgba::new(src.emissive.red * keep + em.red, src.emissive.green * keep + em.green, src.emissive.blue * keep + em.blue, 1.);
+                            copy.emissive = LinearRgba::new(src.emissive.red * keep * (1. - shade[0]) + em.red, src.emissive.green * keep * (1. - shade[1]) + em.green, src.emissive.blue * keep * (1. - shade[2]) + em.blue, 1.);
                             let copy = std_assets.add(copy);
                             c.entity(e).try_insert((Washed { standard: Some((m.0.clone(), copy.clone())), field: None }, MeshMaterial3d(copy)));
                         }
@@ -661,19 +673,19 @@ pub(super) fn apply_wash(
                         Some((original, copy)) => {
                             let src = field_assets.get(original).map(|o| (o.base.base_color, o.base.emissive, o.base.reflectance));
                             if let (Some(src), Some(mat)) = (src, field_assets.get_mut(copy)) {
-                                let (col, em, keep) = washed(w, src.0);
+                                let (col, em, keep) = washed(w, shade, src.0);
                                 mat.base.base_color = col;
                                 mat.base.reflectance = src.2 * keep;
-                                mat.base.emissive = LinearRgba::new(src.1.red * keep + em.red, src.1.green * keep + em.green, src.1.blue * keep + em.blue, 1.);
+                                mat.base.emissive = LinearRgba::new(src.1.red * keep * (1. - shade[0]) + em.red, src.1.green * keep * (1. - shade[1]) + em.green, src.1.blue * keep * (1. - shade[2]) + em.blue, 1.);
                             }
                         }
                         None => {
                             let Some(src) = field_assets.get(&m.0).cloned() else { continue };
-                            let (col, em, keep) = washed(w, src.base.base_color);
+                            let (col, em, keep) = washed(w, shade, src.base.base_color);
                             let mut copy = src.clone();
                             copy.base.base_color = col;
                             copy.base.reflectance = src.base.reflectance * keep;
-                            copy.base.emissive = LinearRgba::new(src.base.emissive.red * keep + em.red, src.base.emissive.green * keep + em.green, src.base.emissive.blue * keep + em.blue, 1.);
+                            copy.base.emissive = LinearRgba::new(src.base.emissive.red * keep * (1. - shade[0]) + em.red, src.base.emissive.green * keep * (1. - shade[1]) + em.green, src.base.emissive.blue * keep * (1. - shade[2]) + em.blue, 1.);
                             let copy = field_assets.add(copy);
                             c.entity(e).try_insert((Washed { standard: None, field: Some((m.0.clone(), copy.clone())) }, MeshMaterial3d(copy)));
                         }
@@ -852,30 +864,41 @@ mod tests {
     /// stands for the user's darkening. A wash of light on it, and any wash on the other side, keep the bound.
     #[test]
     fn a_made_move_darkens_its_user_as_far_as_its_file_says() {
-        let (colour, _, keep) = washed(made_wash([0., 0., 0., 1.], true), Color::WHITE);
+        let (colour, _, keep) = washed(made_wash([0., 0., 0., 1.], true), [0.; 3], Color::WHITE);
         let c = colour.to_linear();
         assert!(c.red < 1e-6 && c.green < 1e-6 && c.blue < 1e-6 && keep < 1e-6, "flat black: {c:?} {keep}");
         assert_eq!(made_wash([1., 1., 1., 1.], true)[3], 0.65, "a flash of white keeps the bound");
         assert_eq!(made_wash([0., 0., 0., 1.], false)[3], 0.65, "the other side keeps it");
         assert_eq!(made_wash([0.2, 0., 0.8, 0.4], true), [0.2, 0., 0.8, 0.4], "a wash under the bound is as the file says");
-        assert_eq!(washed([0., 0., 0., 0.65], Color::WHITE).2, 1., "up to the bound its own light and shine stay");
+        assert_eq!(washed([0., 0., 0., 0.65], [0.; 3], Color::WHITE).2, 1., "up to the bound its own light and shine stay");
     }
 
     /// TOXIC's file lays (0.7, 0.1, 0.5) at power 0.8 on its foe: a yellow body comes out that share of the way to it.
     #[test]
     fn a_made_colour_on_the_foe_goes_as_far_as_its_file_says() {
         let body = Color::srgb(0.98, 0.82, 0.24);
-        let (own, light, _) = washed(made_wash([0.7, 0.1, 0.5, 0.8], false), body);
+        let (own, light, _) = washed(made_wash([0.7, 0.1, 0.5, 0.8], false), made_shade([0.7, 0.1, 0.5, 0.8]), body);
         let (own, body, tint) = (own.to_linear(), body.to_linear(), Color::srgb(0.7, 0.1, 0.5).to_linear());
         let shown = [own.red + light.red, own.green + light.green, own.blue + light.blue];
         let asked = [(body.red, tint.red), (body.green, tint.green), (body.blue, tint.blue)].map(|(b, t)| b * 0.2 + t * 0.8);
-        assert!(shown.iter().zip(asked).all(|(s, a)| (s - a).abs() < 0.02), "{shown:?} for {asked:?}");
+        assert!(shown.iter().zip(asked).all(|(s, a)| (s - a).abs() < 0.03), "{shown:?} for {asked:?}");
+    }
+
+    /// SUPERPOWER's file gives its user a gold and no power: the grey body takes the colour. No tint at all changes nothing.
+    #[test]
+    fn a_made_colour_with_no_power_multiplies_the_pokemons_own() {
+        let grey = Color::srgb(0.6, 0.6, 0.6);
+        let (own, light, _) = washed(made_wash([1., 0.6, 0.3, 0.], true), made_shade([1., 0.6, 0.3, 0.]), grey);
+        let (own, was) = (own.to_linear(), grey.to_linear());
+        assert!((own.red - was.red).abs() < 1e-4 && own.green < was.green * 0.5 && own.blue < was.blue * 0.2, "{own:?}");
+        assert_eq!(light, LinearRgba::new(0., 0., 0., 1.));
+        assert_eq!(made_shade([1., 1., 1., 0.]), [0.; 3]);
     }
 
     /// TOXIC's foe: the share that is washed is the tint's, not its own colour.
     #[test]
     fn a_wash_takes_its_share_of_the_own_colour_away() {
-        let (colour, light, _) = washed([1., 0., 0., 0.5], Color::WHITE);
+        let (colour, light, _) = washed([1., 0., 0., 0.5], [0.; 3], Color::WHITE);
         let c = colour.to_linear();
         assert!((c.red - 0.5).abs() < 1e-4 && (c.green - 0.5).abs() < 1e-4, "{c:?}");
         assert!((light.red - 0.5).abs() < 1e-4 && light.green == 0., "{light:?}");

@@ -586,6 +586,7 @@ pub(super) struct Look {
 pub(super) struct ScreenFx {
     pub tint: [f32; 4],
     pub battler_tint: [[f32; 4]; firered_native_prototype::move_tasks::SIDES],
+    pub battler_shade: [[f32; 3]; firered_native_prototype::move_tasks::SIDES],
     pub camera: [f32; 3],
     pub ground: [f32; 3],
     pub backdrop: Option<firered_native_prototype::move_tasks::Backdrop>,
