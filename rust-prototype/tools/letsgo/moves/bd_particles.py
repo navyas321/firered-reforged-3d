@@ -170,7 +170,7 @@ COMBINES = {0: 'colour', 1: 'picture', 2: 'mix', 3: 'add'}
 DRAWS = {0: 'billboard', 1: 'stretched', 2: 'flat', 3: 'upright', 4: 'mesh', 5: 'none'}
 # (`_SrcColor`, `_DestColor`, `_BlendOpColor`), Unity's numbers (0 zero, 1 one, 3 source colour, 4 one less what is behind, 5 source
 # alpha, 10 one less source alpha; op 0 add, 2 what is behind less the picture): the word, and what else the player is to do. (1, 0)
-# is drawn solid, its picture not cut by its alpha (a reading); (1, 1) adds with the alpha taken for 1 (a reading).
+# is drawn solid (a reading); (1, 1) adds with the alpha taken for 1 (a reading). Each is cut where its material asks the alpha test.
 # The particle shader's pass takes its blend from these numbers, so two more are said by what they do: (3, 10, 0) the colour
 # times itself over what is behind ("squared"), (5, 10, 2) the picture taken from what is behind ("reverse"). (5, 0, 0), nothing
 # of what is behind, stays unread: its material also asks for the alpha test, which is not read.
@@ -949,6 +949,9 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
             e['blend'], also = BLENDS[pair]
             if also:
                 e[also] = True
+            # (an alpha test cuts a card that takes its place or adds whole, as Unity's does: without it each showed its square)
+            if pair[0] == 1 and material.get('_AlphaTest') == 7 and material.get('_AlphaRef', 0) > 0:
+                e['alpha_ref'] = _n(material['_AlphaRef'])
         elif pair == (5, 0, 0) and material.get('_AlphaTest') == 7 and material.get('_AlphaRef', 0) > 0:
             # Nothing of what is behind, behind an alpha test (Unity's 7: kept at or above the reference): the kept texels take
             # its place, the colour times the alpha, and write depth as solid things do.

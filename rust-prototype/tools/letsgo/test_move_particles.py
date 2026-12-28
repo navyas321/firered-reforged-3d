@@ -1931,3 +1931,51 @@ def test_a_further_picture_clamped_in_its_file_is_not_repeated_above_its_edge():
     assert lit(held) * 2 == lit(repeated), (lit(held), lit(repeated))
     assert lit(laid((0, 1))) == lit(repeated)                                   # the clamped axis is not the one scaled
     assert lit(laid((0, 1), math.pi / 2)) * 2 == lit(laid((0, 0), math.pi / 2))     # turned, the clamped axis lies across
+
+
+def test_a_solid_material_under_an_alpha_test_is_cut_by_it():
+    """GIGA IMPACT's flying rocks (BUG-5e1a7c1d): blend one and zero, with the alpha test at a half. Drawn solid with no cut, each
+    card showed its whole square, black where the particle's colour is black. An opaque material that asks no test stays whole."""
+    def read(source, destination, **floats):
+        return bd_particles.emitter('made', system(), material=dict(_SrcColor=source, _DestColor=destination, _BlendOpColor=0.0, **floats))
+    for pair, word in (((1.0, 0.0), 'over'), ((1.0, 1.0), 'add'), ((1.0, 10.0), 'over')):
+        cut = read(*pair, _AlphaTest=7.0, _AlphaRef=0.5)
+        assert (cut['blend'], cut['alpha_ref']) == (word, 0.5), pair
+    assert read(1.0, 0.0, _AlphaTest=7.0, _AlphaRef=0.5)['solid'] is True
+    assert 'alpha_ref' not in read(1.0, 0.0, _AlphaTest=0.0, _AlphaRef=0.5)
+    assert 'alpha_ref' not in read(1.0, 0.0, _AlphaTest=7.0, _AlphaRef=0.0)
+    assert 'alpha_ref' not in read(5.0, 10.0, _AlphaTest=7.0, _AlphaRef=0.5)     # laid over by its own alpha: nothing to cut
+
+
+@pytest.mark.skipif(not os.environ.get('FR3D_MADE_SET'), reason='a made set to look through is named by FR3D_MADE_SET')
+def test_no_solid_card_of_the_made_set_shows_its_square():
+    """Every card drawn solid (no ground, pillar or screen) is cut to nothing along its cells' rims (BUG-5e1a7c1d)."""
+    import glob
+    import json
+
+    from PIL import Image
+    folder = os.path.join(os.environ['FR3D_MADE_SET'], 'letsgo_effects')
+    squares = {}
+    for path in glob.glob(os.path.join(folder, 'made', '*.json')):
+        with open(path, encoding='utf-8') as f:
+            move = json.load(f)
+        if move['move'].get('game') != 'bdsp':
+            continue
+        for stem, parts in move['files'].items():
+            for e in parts:
+                p = e.get('picture') or {}
+                if not e.get('solid') or 'mesh' in e or e.get('draw') in ('flat', 'mesh', 'upright') or not p.get('file'):
+                    continue
+                alpha = Image.open(os.path.join(folder, p['file'])).convert('RGBA').getchannel('A')
+                alpha = alpha.point(lambda v, ref=e.get('alpha_ref'): 255 if ref is None or v >= ref * 255 else 0)
+                wide, high = alpha.width // p.get('across', 1), alpha.height // p.get('down', 1)
+                rim = 0
+                for row in range(p.get('down', 1)):
+                    for col in range(p.get('across', 1)):
+                        cell = alpha.crop((col * wide, row * high, (col + 1) * wide, (row + 1) * high))
+                        edge = b''.join(cell.crop(box).tobytes() for box in
+                                        ((0, 0, wide, 1), (0, high - 1, wide, high), (0, 0, 1, high), (wide - 1, 0, wide, high)))
+                        rim = max(rim, sum(v > 0 for v in edge) / len(edge))
+                if rim > 0.25:      # a quarter of a cell's rim left: its square shows
+                    squares.setdefault('%s %s' % (stem, e.get('name')), []).append(os.path.basename(path)[:-5])
+    assert not squares, squares
