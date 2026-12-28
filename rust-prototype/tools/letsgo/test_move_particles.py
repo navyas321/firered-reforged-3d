@@ -2084,3 +2084,14 @@ def test_no_solid_card_of_the_made_set_shows_its_square():
                 if rim > 0.25:      # a quarter of a cell's rim left: its square shows
                     squares.setdefault('%s %s' % (stem, e.get('name')), []).append(os.path.basename(path)[:-5])
     assert not squares, squares
+
+
+def test_a_strip_emitter_draws_no_card():
+    """Its own program builds a strip from the strip's numbers (buf9) and has no corner of a card (BUG-5e1a7bf6: the zigzags in the air)."""
+    trail = {'trail': {'life': 1.0}}
+    made = dict(trail, draw='own')
+    lg_particles.strip_alone(made, 'vec4 v = buf9[32];')
+    assert made['draw'] == 'none' and made['trail']
+    for held, vertex in ((dict(trail, draw='own'), 'vec4 v = buf6[32];'), (dict(trail, draw='own'), None), ({'draw': 'own'}, 'buf9[32]')):
+        lg_particles.strip_alone(held, vertex)
+        assert held['draw'] == 'own'

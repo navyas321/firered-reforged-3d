@@ -2,7 +2,7 @@
 //! (`effects`, FORM.md) and `effects.json` holds each one's emitters, in the made moves' own form, so the moves' particle player
 //! plays them: going on for as long as the zone is drawn.
 
-use crate::made_move::{Anchor, Made, Sprite};
+use crate::made_move::{Anchor, Made, Sprite, Water};
 use crate::Cell;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -30,6 +30,8 @@ pub struct Placed {
     pub part: Part,
     /// Seconds a zone's own effect is ahead of the world's clock: its copies would else throw the same particles at the same moment.
     pub later: f32,
+    /// A Diamond fall's own water, which its cards are held to (the row's `water`).
+    pub water: Option<Water>,
 }
 
 /// The effects `zones/<zone>.json` places, the zone lying `offset` cells from the one that is drawn. One that carries a condition mark
@@ -53,9 +55,20 @@ pub fn placed(folder: &Path, zone: &str, offset: Cell) -> Vec<Placed> {
                 part: Part::All,
                 // (by its place in its own zone, so that nothing jumps when another zone becomes the drawn one)
                 later: (at[0] * 7.31 + at[1] * 1.7 + at[2] * 3.17).rem_euclid(8.),
+                water: water_of(&e["water"], offset),
             })
         })
         .collect()
+}
+
+/// A row's `water` (made_effects.py) where its zone is drawn; none where it says none.
+fn water_of(water: &Value, offset: Cell) -> Option<Water> {
+    let list = |key: &str| water[key].as_array()?.iter().map(|v| v.as_f64().map(|v| v as f32)).collect::<Option<Vec<_>>>();
+    let (&[f0, f1], &[p0, p1], &[north, foot, south]) = (list("fall")?.as_slice(), list("pool")?.as_slice(), list("z")?.as_slice()) else { return None };
+    let x = |v: f32| crate::world_zone::placed([v + offset.0 as f32, 0., 0.])[0];
+    let z = |v: f32| crate::world_zone::placed([0., 0., v + offset.1 as f32])[2];
+    let (level, high) = (water["level"].as_f64()? as f32, water["high"].as_f64()? as f32);
+    Some([[x(f0), x(f1), x(p0), x(p1)], [z(north), z(foot), z(south), 0.], [level, high, 1., 0.]])
 }
 
 /// Each effect to draw with the seconds it is played at: a zone's own go on with the world's clock `secs`, those a scene plays start at
@@ -119,6 +132,7 @@ pub fn sprites(made: &Made, secs: f32, place: &Placed) -> Vec<Sprite> {
             (s.size, s.deep) = ([s.size[0] * place.scale[0], s.size[1] * place.scale[1]], s.deep * place.scale[2]);
         } else {
             s.size = s.size.map(|v| v * place.scale[0]);
+            s.water = place.water;      // the foam and the mist; the sheet and the lip are shapes of their own
         }
         s.turn += place.turn;
         s.along = s.along.map(|way| turned(way, place.turn));
@@ -233,6 +247,27 @@ mod tests {
     }
 
     #[test]
+    fn a_fall_s_row_hands_its_water_to_its_cards() {
+        let row = |water: Value| json!({ "name": "fall", "file": "bd", "at": [7.0, 0.15, 3.5], "water": water });
+        let water = json!({ "fall": [6, 8], "pool": [5, 8], "z": [4.0, 5, 7], "level": 0.0, "high": 1.0 });
+        let dir = std::env::temp_dir().join(format!("world-effects-{}-water", std::process::id()));
+        std::fs::create_dir_all(dir.join("zones")).unwrap();
+        std::fs::write(dir.join("zones").join("w.json"), json!({ "effects": [row(water), row(Value::Null)] }).to_string()).unwrap();
+        let found = placed(&dir, "w", Cell(10, 20));
+        let at = |x: f32, z: f32| crate::world_zone::placed([x + 10., 0., z + 20.]);
+        let (x0, x1, p0, p1) = (at(6., 0.)[0], at(8., 0.)[0], at(5., 0.)[0], at(8., 0.)[0]);
+        let (north, foot, south) = (at(0., 4.)[2], at(0., 5.)[2], at(0., 7.)[2]);
+        assert_eq!(found[0].water, Some([[x0, x1, p0, p1], [north, foot, south, 0.], [0., 1., 1., 0.]]));
+        assert_eq!(found[1].water, None);
+        let made = parse(&json!({ "effects": { "fall": { "emitters": [{ "delay": 0, "duration": 10, "every": 10, "count": 1, "life": 60, "loop": true, "size": [50, 50, 50], "radius": [0, 0, 0], "position_random": 0, "speed": 0, "push": 0, "direction": [0, 1, 0], "follows": true,
+            "picture": { "file": "p.png", "across": 1, "down": 1, "frames": 1 } }] } } }).to_string());
+        let held: Vec<_> = sprites(&made["fall"], 1., &found[0]).iter().map(|s| s.water).collect();
+        assert!(!held.is_empty() && held.iter().all(|w| *w == found[0].water));
+        assert!(sprites(&made["fall"], 1., &found[1]).iter().all(|s| s.water.is_none()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_zone_places_its_effects_where_its_file_says_and_leaves_out_the_conditional_ones() {
         let dir = folder("places");
         let found = placed(&dir, "made", Cell(10, 20));
@@ -246,7 +281,7 @@ mod tests {
     #[test]
     fn an_effect_goes_on_and_stands_where_it_was_placed_at_its_size() {
         let made = torch();
-        let place = Placed { name: "a".into(), at: [5., 2., 7.], turn: 0., scale: [2.; 3], part: Part::All, later: 0. };
+        let place = Placed { name: "a".into(), at: [5., 2., 7.], turn: 0., scale: [2.; 3], part: Part::All, later: 0., water: None };
         // An hour on it still burns: one particle every ten frames that lives ten.
         for secs in [0.05, 1., 3600.] {
             let out = sprites(&made["a"], secs, &place);
@@ -263,7 +298,7 @@ mod tests {
             r#"{"effects":{"a":{"emitters":[{"delay":0,"duration":10,"every":1000,"count":1,"life":100,"size":[1,1,1],"radius":[0,0,0],
                 "picture":{"file":"pictures/p.png","across":1,"down":1,"frames":1}}]}}}"#,
         );
-        let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3], part: Part::All, later: 0. };
+        let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3], part: Part::All, later: 0., water: None };
         let drawn = |zone: bool| {
             let (mine, scene) = if zone { (Some(&place), None) } else { (None, Some(&place)) };
             timed(mine.into_iter(), scene.into_iter(), 600., 0.05).map(|(p, secs)| sprites(&made["a"], secs, p).len()).sum::<usize>()
@@ -281,7 +316,7 @@ mod tests {
                 {"count":1,"duration":1,"every":30,"life":100,"size":[1,1,1],"picture":{"file":"pictures/p.png","across":1,"down":1,"frames":1}}]}}}"#,
         );
         let drawn = |part: Part| {
-            let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3], part, later: 0. };
+            let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3], part, later: 0., water: None };
             sprites(&made["a"], 0.05, &place).iter().map(|s| s.emitter).collect::<Vec<_>>()
         };
         assert_eq!((drawn(Part::Standing), drawn(Part::Flowing), drawn(Part::All)), (vec![0], vec![1], vec![0, 1]));
@@ -291,7 +326,7 @@ mod tests {
     #[test]
     fn a_standing_effect_plays_at_its_files_rate() {
         let made = parse(r#"{"rate":30,"effects":{"a":{"emitters":[{"count":1,"every":1000,"duration":1,"life":60,"size":[1,1,1]}]}}}"#);
-        let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3], part: Part::All, later: 0. };
+        let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3], part: Part::All, later: 0., water: None };
         assert_eq!(sprites(&made["a"], 1.5, &place).len(), 1, "half way through its two seconds");
         assert!(sprites(&made["a"], 2.1, &place).is_empty(), "and gone after them");
     }
@@ -306,7 +341,7 @@ mod tests {
                 {"set":"a","name":"card","delay":0,"duration":10,"every":10,"count":1,"life":10,"loop":true,"size":[50,52,50],"radius":[0,0,0],
                  "colour":[[0,1,1,1]],"alpha":[[0,1]],"picture":{"file":"pictures/p.png","across":1,"down":1,"frames":1}}]}},"not_made":[]}"#,
         );
-        let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [0.8, 1., 0.8], part: Part::All, later: 0. };
+        let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [0.8, 1., 0.8], part: Part::All, later: 0., water: None };
         let out = sprites(&made["a"], 0.05, &place);
         let close = |a: f32, b: f32| (a - b).abs() < 1e-4;
         let mesh = out.iter().find(|s| s.emitter == 0).expect("the column");
@@ -324,7 +359,7 @@ mod tests {
                 "grow":[[0,0.38,0.38,0.38],[0.3,1.2,1.2,1.2],[1,1.78,1.78,1.78]],"colour":[[0,1,1,1]],"alpha":[[0,1]],
                 "picture":{"file":"pictures/p.png","across":1,"down":1,"frames":1}}]}},"not_made":[]}"#,
         );
-        let place = Placed { name: "a".into(), at: [0., 0.25, 0.], turn: 0., scale: [0.8, 1., 0.8], part: Part::All, later: 0. };
+        let place = Placed { name: "a".into(), at: [0., 0.25, 0.], turn: 0., scale: [0.8, 1., 0.8], part: Part::All, later: 0., water: None };
         let top = (0..120).flat_map(|f| sprites(&made["a"], f as f32 / 30., &place)).map(|s| s.pos[1] + s.size[1] / 2.).fold(0., f32::max);
         assert!((2.0..=2.3).contains(&top), "{top}");
     }
