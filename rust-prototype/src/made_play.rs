@@ -418,6 +418,19 @@ mod moves_stage_tests {
     }
 
     #[test]
+    fn a_step_whose_end_sees_nothing_is_refused_from_the_battles_own_view_too() {
+        let foe = Stand { feet: Vec3::new(0., 0., -2.), height: 0.9, radius: 0.4 };
+        let shot = View { eye: Vec3::new(1., 1., 0.3), look: Vec3::new(0., 0.4, -2.), lens: 34.5 };
+        let home = View { eye: Vec3::new(1.2, 1.6, 6.), look: Vec3::new(0., 0.6, -1.), lens: 42. };
+        // A wall between the file's eye and the foe.
+        let at = |x: f32, y: f32| [x, y, -0.8];
+        let wall = [[at(-4., 0.), at(4., 0.), at(4., 3.)], [at(-4., 0.), at(4., 3.), at(-4., 3.)]];
+        let sight = battle_sight::Sight::new(wall, Vec3::ZERO);
+        let clear = |clip: &[View]| sight.shot(clip, &[foe], &[foe], 0.);
+        assert_ne!(battle_sight::taken(&judged(true, home, shot), None, foe.feet + Vec3::Y * 0.45, clear, clear), Taken::Stands);
+    }
+
+    #[test]
     fn a_moves_model_is_not_drawn_ahead_of_its_own_movement() {
         let mut world = World::new();
         world.init_resource::<Assets<Glow>>();
