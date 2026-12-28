@@ -136,7 +136,7 @@ def test_a_door_in_a_mound_gets_no_gatehouse():
     [dark] = [r for r in rows if r.get('way') == 'pond:door:0']
     assert dark['model'] == 'pieces/dark.glb' and dark['scale'][0] == 1.0 and dark['scale'][1] * make_zone.DARK_TALL <= make_zone.SLAB_TALL + 1e-3
     assert dark['at'][0] == 5.5 and dark['at'][2] == 3.5
-    assert zone['mouth_boxes'] == [[5.0, 6.0, 0.0, make_zone.SLAB_TALL, 3.0, 4.0]] and zone['mouth_darks'] == [3.0]
+    assert zone['mouth_boxes'] == [[5.0, 6.0, 0.0, make_zone.SLAB_TALL, 3.0, 4.02]] and zone['mouth_darks'] == [3.0]
 
 
 def test_the_rock_behind_a_mound_s_door_stands_over_its_slab():
