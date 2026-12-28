@@ -135,6 +135,8 @@ pub(super) struct Character {
     clip_seen: u32,
     /// The last run of a made move that was taken up (`Player::made_run`).
     run_seen: u32,
+    /// Whether this send-out's landing was taken up (`Player::landing`).
+    landed: bool,
     /// The ride sheet's motion (R5): a `Ride...` clip of the model by name, held at a moment (seconds) or playing, in place of
     /// the usual clips while it is set.
     ride: Option<(String, Option<f32>)>,
@@ -594,6 +596,7 @@ pub(super) fn cache(
     session: Res<persistence::Session>,
     s: Res<Simulation>,
     field: Res<field_screen::Field>,
+    battle: Res<battle_screen::Screen>,
     roots: Query<&Character>,
 ) {
     let cache = &mut *cache;
@@ -604,8 +607,9 @@ pub(super) fn cache(
             }
         }
     }
-    // Team: always.
-    let team: Vec<String> = session.state.party.iter().filter_map(|m| cache.species.get(&m.species).cloned()).collect();
+    // Team: always. In a battle the other side's whole team with it, from its start.
+    let mut team: Vec<String> = session.state.party.iter().filter_map(|m| cache.species.get(&m.species).cloned()).collect();
+    team.extend(field.foe_kinds(&battle));
     // On entering a map: every kind in its wild table, warmed one per frame.
     let near = maps_to_warm(&s.world, &s.game.map, (s.game.position.0, s.game.position.1));
     if cache.near != near {
@@ -2530,7 +2534,7 @@ pub(super) struct Playback {
     /// Idle, Walk, Run, then Attack (the physical clip), Hurt, Faint and Special (the special clip), and a person's
     /// Throw, LoseStart and Lose. A pack that lacks one uses the other attack clip, then its Idle (W-1, WS-3). A
     /// trainer's Idle is its BattleIdle where the model has it.
-    clips: [AnimationNodeIndex; 16],
+    clips: [AnimationNodeIndex; 17],
     current: usize,
     /// The model's riding motions by name (every clip called `Ride...`), and the one playing now (Character::ride).
     named: Vec<(String, AnimationNodeIndex)>,
@@ -2554,7 +2558,7 @@ fn mood_step(asked: &[&str], named: &[(String, AnimationNodeIndex)], riding: Opt
         _ => Mood::Over,
     }
 }
-const MOTIONS: [&str; 16] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk", "Bow", "Sleep", "Sit", "Float"];
+const MOTIONS: [&str; 17] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk", "Bow", "Sleep", "Sit", "Float", "Land"];
 /// A sleeping battler's own motion (Let's Go's kw21_sleepA, 19 kinds). A pack without one has its Idle in that place and the battler idles
 /// slowly instead (`sleep_motion`). (kw20_drowseA is not used: its pose has the eyes open, picture-checked.)
 const SLEEP: usize = 13;
@@ -2587,6 +2591,8 @@ const TALK: usize = 11;
 const SIT: usize = 14;
 /// Let's Go's treading clip (the player character's `fi0160_float01_loop`, lent to the swimmers by Setup).
 const FLOAT: usize = 15;
+/// A Pokemon out of its ball landing (Let's Go's ba01_landC01 / ba01_land01); a model without one has its Idle in that place.
+const LAND: usize = 16;
 /// What a person who treads water plays in place of standing or walking: the treading clip, where his model has it. Talking, a
 /// battle and everything else keep their own motion.
 fn swim_motion(want: usize, treads: bool, has_clip: bool) -> usize {
@@ -3082,7 +3088,7 @@ fn idle_mode(role: Role, key: &str, catalog: &Catalog) -> u8 {
 
 /// One animation graph per kind and idle (battle, field or trainer's), shared by every model of it.
 #[derive(Resource, Default)]
-pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 16], Vec<(String, AnimationNodeIndex)>)>);
+pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 17], Vec<(String, AnimationNodeIndex)>)>);
 
 /// Gives the model's animation player its clips (Idle, Walk, Run, Attack, Hurt, Faint) and starts Idle.
 /// `field`: a roaming Pokemon idles with Let's Go's field idle when the importer chose it (D-36): fliers
@@ -3137,6 +3143,7 @@ fn attach_clips(
                 named("Sleep").unwrap_or_else(|| base[0].clone()),
                 named("Sit").unwrap_or_else(|| base[0].clone()),
                 named("Float").unwrap_or_else(|| base[0].clone()),
+                named("Land").unwrap_or_else(|| base[0].clone()),
             ];
             // The riding motions (RD-6) follow the twelve, each under its own name.
             let mut ride: Vec<String> = gltf.named_animations.keys().filter(|n| n.starts_with("Ride") || n.starts_with("kw3")).map(|n| n.to_string()).collect();
@@ -3470,6 +3477,12 @@ pub(super) fn late_clips(
         }
     }
 }
+/// Whether someone of `role` is drawn while a move's own stage stands in the arena's place.
+fn on_the_stage(role: &Role, stage: bool) -> bool {
+    // (the two Pokemon, and the trainers where the file itself shows them; the drawings off the battle's picture stay)
+    !stage || !matches!(role, Role::Player | Role::Npc(_) | Role::Wild(_) | Role::Onlooker(_))
+}
+
 /// Whether the people round an arena battle are drawn: not in the versus shot, which holds the two who meet (BUG-5e1a7b4a).
 fn onlooker_shown(battle: bool, view: Option<super::battle_director::View>, film: Option<u32>) -> bool {
     !battle_stage::in_its_own_set(battle, view, film)
@@ -3486,7 +3499,7 @@ pub(super) fn update(
     shift: Res<presentation::WorldShift>,
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
-    (roamers, mut director, team, close, replay, lift, follow, held, printer, gltfs, session, stage_state): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>, Query<(), With<presentation::AheadPerson>>, Res<super::field_hud::BoxPrinter>, Res<Assets<bevy::gltf::Gltf>>, Option<Res<super::persistence::Session>>, Option<Res<battle_stage::StageState>>),
+    (roamers, mut director, team, close, replay, lift, follow, held, printer, gltfs, session, stage_state, move_stage): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>, Query<(), With<presentation::AheadPerson>>, Res<super::field_hud::BoxPrinter>, Res<Assets<bevy::gltf::Gltf>>, Option<Res<super::persistence::Session>>, Option<Res<battle_stage::StageState>>, Option<Res<battle_stage::MoveStage>>),
     mut cue: Local<BattleCue>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
@@ -3890,6 +3903,14 @@ pub(super) fn update(
                         root.acting = false;
                     }
                 }
+                let landing = directed && director.player.landing[i];
+                if !landing {
+                    root.landed = false;
+                } else if !root.landed && root.ready {
+                    root.landed = true;
+                    root.action = Some((LAND, now + ATTACK_LIMIT_SECS));
+                    root.acting = true;
+                }
                 let (run, secs) = director.player.made_run[i];
                 if directed && run != root.run_seen {
                     root.run_seen = run;
@@ -4008,7 +4029,7 @@ pub(super) fn update(
             }
         };
         // (a person made ahead of a border stays hidden until the crossing: `presentation::AheadPerson`)
-        *visibility = body_visibility(&root, enabled, held.contains(entity));
+        *visibility = body_visibility(&root, enabled && on_the_stage(&root.role, move_stage.as_ref().is_some_and(|m| m.0)), held.contains(entity));
         let distance = root.previous.map_or(0., |at| {
             let delta = transform.translation - at;
             Vec2::new(delta.x, delta.z).length()
@@ -4203,12 +4224,16 @@ pub(super) fn update(
         }
         // An attack clip that has played to its end hands back to the idle.
         let over = || player.animation(playback.clips[playback.current]).is_some_and(|a| a.is_finished());
-        if root.acting && matches!(playback.current, 3..=6) && root.motion == playback.current && over() {
+        if root.acting && (matches!(playback.current, 3..=6) || playback.current == LAND) && root.motion == playback.current && over() {
             finished.push(playback.owner);
         }
         // A trainer's throw and the start of its defeat play once; the throw is posed at the director's own moment of the
         // send-out while it plays, so the hand and the ball agree at any speed, and plays on by itself after it.
         if matches!(playback.current, THROW | LOSE_START | BOW) && root.motion == playback.current && over() {
+            finished.push(playback.owner);
+        }
+        // A pack with no landing has its Idle in that place: nothing to wait for.
+        if root.motion == LAND && playback.clips[LAND] == playback.clips[0] {
             finished.push(playback.owner);
         }
         // A pack with no talking move has its Idle in that place: it keeps standing.
@@ -4392,7 +4417,7 @@ mod ride_clock_tests {
         let node = AnimationNodeIndex::new(1);
         let mut player = AnimationPlayer::default();
         player.play(node).repeat().seek_to(at);
-        let playback = Playback { owner, clips: [node; 16], current: 0, named: vec![("RideIdle".to_owned(), node)], riding: Some("RideIdle".to_owned()), phase: 0. };
+        let playback = Playback { owner, clips: [node; 17], current: 0, named: vec![("RideIdle".to_owned(), node)], riding: Some("RideIdle".to_owned()), phase: 0. };
         world.spawn((player, playback)).id()
     }
 
@@ -4738,7 +4763,7 @@ impl Character {
         }
     }
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, water_y: 0., gliding: false, sway: 0., floating: 0., tube: None, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, mood: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, clip_seen: 0, run_seen: 0, in_light: false, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
+        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, water_y: 0., gliding: false, sway: 0., floating: 0., tube: None, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, mood: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, clip_seen: 0, run_seen: 0, landed: false, in_light: false, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
@@ -5255,6 +5280,16 @@ mod crossing_tests {
 mod tests {
     /// BUG-5e1a7b4a: three onlookers stood in the versus shot, one without his head in the picture. None is drawn in any of its frames,
     /// and all are drawn again in the frame after it.
+    /// BUG-c6de142b: the route's onlooker stood on EARTHQUAKE's own floor. Only the two sides stand on a move's stage.
+    #[test]
+    fn only_the_two_sides_stand_on_a_moves_stage() {
+        use super::Role;
+        for role in [Role::Onlooker(3), Role::Npc(2), Role::Player, Role::Wild(1)] {
+            assert!(!super::on_the_stage(&role, true) && super::on_the_stage(&role, false));
+        }
+        assert!(super::on_the_stage(&Role::Battle(0), true) && super::on_the_stage(&Role::Trainer(0), true));
+    }
+
     #[test]
     fn no_onlooker_is_drawn_in_the_versus_shot_and_all_are_the_frame_after() {
         use super::super::battle_director::View;

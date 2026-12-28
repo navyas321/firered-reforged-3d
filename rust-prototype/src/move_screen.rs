@@ -402,6 +402,48 @@ fn spawn_tint(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Asset
     c.spawn((veil(TintQuad), on_the_ground(), Mesh3d(lying), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
 }
 
+/// A sheet like the veils', drawn covering nothing all through a battle. A sheet's render pipeline is built the first time one
+/// is drawn, which can take seconds, and nothing of that kind shows until then: the first darkening of a run stood out in one
+/// picture, half way through its look, after a whole move's light had shown nothing (BUG-5e1a7ba7).
+#[derive(Component)]
+pub(super) struct WarmVeil;
+
+fn stand_warm(c: &mut Commands, battle: bool, standing: Option<(Entity, &mut Visibility)>, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
+    let want = if battle { Visibility::Visible } else { Visibility::Hidden };
+    match standing {
+        Some((_, shown)) => {
+            if *shown != want {
+                *shown = want;
+            }
+        }
+        None if battle => {
+            let mesh = meshes.add(veil_mesh(draped(&Transform::default(), &|_, _| 0.)));
+            let material = materials.add(StandardMaterial { depth_bias: VEIL_FIRST, ..sheet() });
+            // (never culled: a mesh out of the view asks for no pipeline)
+            c.spawn((veil(WarmVeil), bevy::camera::visibility::NoFrustumCulling, Mesh3d(mesh), MeshMaterial3d(material), Transform::default(), want));
+        }
+        None => {}
+    }
+}
+
+/// `stand_warm` as the game runs it.
+pub(super) fn keep_warm(mut c: Commands, screen: Res<battle_screen::Screen>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut warm: Query<(Entity, &mut Visibility), With<WarmVeil>>) {
+    let mut standing = warm.iter_mut().next();
+    stand_warm(&mut c, screen.active, standing.as_mut().map(|(e, v)| (*e, &mut **v)), &mut meshes, &mut materials);
+}
+
+/// Writes `mesh` over `id` where its corners differ. A changed mesh is taken off the card at once and waits its turn to go on
+/// again behind whatever else the frame uploads (the trail pass's two pictures of the view): the veil was gone for two
+/// pictures in the middle of HAIL's look (BUG-5e1a7ba7). A change of its colour alone is its material's.
+fn write_veil(meshes: &mut Assets<Mesh>, id: &Handle<Mesh>, mesh: Mesh) -> bool {
+    let at = |m: &Mesh| m.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()).map(<[_]>::to_vec);
+    if meshes.get(id).is_some_and(|old| at(old) == at(&mesh)) {
+        return false;
+    }
+    let _ = meshes.insert(id, mesh);
+    true
+}
+
 /// The veil behind the Pokemon under a tint of the whole view (spawned on first use, with `TintQuad` as the tint's).
 #[derive(Component)]
 pub(super) struct UnderVeil;
@@ -498,13 +540,13 @@ pub(super) fn update(
                                 let height = |x: f32, z: f32| if battle_strip::world_battle() { scenery.ground(prefs.letsgo_scenery, &sim.game.map, x, z) } else { flat_under(&lying, x, z) };
                                 let (corners, tris) = darkening(&lying, &height, pos, rot, tint_at, size);
                                 let (place, corners) = from_middle(lying.translation, corners);
-                                let _ = meshes.insert(&mesh.0, veil_mesh((corners, tris)));
+                                write_veil(&mut meshes, &mesh.0, veil_mesh((corners, tris)));
                                 place
                             }
                             None => Transform::from_translation(pos + rot * (Vec3::NEG_Z * tint_at)).with_rotation(rot).with_scale(Vec3::new(size, size, 1.)),
                         };
                         if !on_ground {
-                            let _ = meshes.insert(&mesh.0, if falls { fall_mesh(size, half_view) } else { Rectangle::new(1., 1.).into() });
+                            write_veil(&mut meshes, &mesh.0, if falls { fall_mesh(size, half_view) } else { Rectangle::new(1., 1.).into() });
                         }
                         if let Some(mat) = materials.get_mut(&m.0) {
                             let strength = if falls { (w[3] * FALL_TOP).min(1.) } else { w[3] };
@@ -797,6 +839,47 @@ mod tests {
 
     use bevy::ecs::system::RunSystemOnce;
     use super::*;
+
+    /// BUG-5e1a7ba7: from a battle's start a sheet of the veils' own kind is drawn covering nothing, so that its pipeline is
+    /// there when a look first darkens; outside a battle it is not drawn.
+    #[test]
+    fn a_battle_draws_a_veil_that_covers_nothing_from_its_start() {
+        let mut world = bevy::ecs::world::World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        let stand = |world: &mut bevy::ecs::world::World, battle: bool| {
+            world
+                .run_system_once(move |mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut warm: Query<(Entity, &mut Visibility), With<WarmVeil>>| {
+                    let mut standing = warm.iter_mut().next();
+                    stand_warm(&mut c, battle, standing.as_mut().map(|(e, v)| (*e, &mut **v)), &mut meshes, &mut materials);
+                })
+                .expect("the system runs");
+            let mut q = world.query_filtered::<(&Visibility, &MeshMaterial3d<StandardMaterial>), With<WarmVeil>>();
+            q.iter(world).map(|(v, m)| (*v, m.0.clone())).collect::<Vec<_>>()
+        };
+        assert!(stand(&mut world, false).is_empty(), "nothing outside a battle");
+        let drawn = stand(&mut world, true);
+        assert_eq!(drawn.len(), 1, "one sheet in a battle");
+        assert_eq!(drawn[0].0, Visibility::Visible, "and drawn");
+        let material = world.resource::<Assets<StandardMaterial>>().get(&drawn[0].1).expect("its material");
+        // (what picks the pipeline is the veils' own)
+        assert_eq!((material.base_color.alpha(), material.unlit, material.depth_bias), (0., true, VEIL_FIRST));
+        assert_eq!(stand(&mut world, true).len(), 1, "still one");
+        assert_eq!(stand(&mut world, false)[0].0, Visibility::Hidden, "and put away after");
+    }
+
+    /// BUG-5e1a7ba7: a veil whose corners stand is not uploaded again, so a change of its light alone never takes it off the
+    /// card; a veil laid elsewhere is.
+    #[test]
+    fn a_veil_is_uploaded_again_only_when_its_corners_move() {
+        let mut meshes = Assets::<Mesh>::default();
+        let at = |y: f32| veil_mesh(draped(&Transform::from_xyz(0., y, 0.), &|_, _| 0.));
+        let lifted = |y: f32| veil_mesh(draped(&Transform::from_xyz(y, 0., 0.), &|_, _| 0.));
+        let id = meshes.add(at(0.));
+        assert!(!write_veil(&mut meshes, &id, at(0.)), "the same corners");
+        assert!(write_veil(&mut meshes, &id, lifted(1.)), "others");
+        assert!(!write_veil(&mut meshes, &id, lifted(1.)));
+    }
 
     /// BUG-5e1a7b44: no sheet of a look's darkening or backdrop, as the game spawns them, casts a shadow (where one did, the floor
     /// behind it fell by two shares and the wall and the near floor by one) or can take one (it is unlit).

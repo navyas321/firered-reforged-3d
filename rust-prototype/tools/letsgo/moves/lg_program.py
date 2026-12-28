@@ -65,6 +65,14 @@ def squares(fragment):
     """Whether an emitter's fragment program takes its picture times itself: the colour mix and the alpha come from the square."""
     return bool(fragment and SQUARED.search(fragment.replace('\r', '')))
 
+# A wearing program that multiplies the picture by the point's own alpha before it takes the wear off (STAT RISE's `up` cone).
+POINTS_FIRST = re.compile(r'MAD\.F32 (R\d)\.x, fragment\.attrib\[5\]\.w, \1, -fragment\.attrib\[0\]\.w')
+
+
+def wears_after_points(fragment):
+    """Whether an emitter's fragment program takes its wear off the picture already multiplied by the point's alpha."""
+    return bool(fragment and POINTS_FIRST.search(fragment))
+
 
 def _followed(text, seed):
     """Runs through a program's lines in order, carrying which components hold something worked out from `seed`. Gives the

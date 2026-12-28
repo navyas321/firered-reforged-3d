@@ -1,0 +1,7 @@
+{
+  "id": "wall-things-before-the-face",
+  "areas": ["celadon_prize_room", "one_island_center", "resort_gorgeous_house", "safari_center_rest_house", "safari_east_rest_house", "safari_north_rest_house", "safari_secret_house", "safari_west_rest_house", "seven_island_house_room1", "three_island_house1", "trainer_tower_lobby", "two_island_game_corner"],
+  "changes": "Bookshelves and pictures of the added rooms",
+  "gains": "Bookshelves stand in front of the back wall where one sees them, and pictures on a wall no longer flicker",
+  "at": "2.2.6"
+}

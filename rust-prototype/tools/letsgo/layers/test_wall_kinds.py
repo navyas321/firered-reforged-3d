@@ -122,3 +122,16 @@ def test_mt_ember_s_plain_sand_past_its_flight_is_sand():
     """Metatile 385 of the Sevii's second tileset, in no list of paths: eight blocked cells past Mt. Ember's flight were lawn (BUG-5e1a7bc4)."""
     place = dict(cells=[0x385 | 1 << 10], tilesets=['primary/general', 'secondary/sevii_islands_123'], behaviors=[0])
     assert wall_kinds.of(place, ['#']) == ['g']
+
+
+def test_trees_fence_posts_and_a_stall_s_crate_no_list_named_are_named():
+    """FireRed's own tiles on shut cells of made towns and routes that stood as bare lawn: tree crowns (Safari Zone, Green Path, Bond Bridge,
+    Birth Island), fence posts (Four Island, Three Isle Port) and a market stall's crate (Two Island)."""
+    named = {'t': {'secondary/fuchsia_city': (0x325, 0x31d), 'secondary/sevii_islands_67': (0x300, 0x301, 0x302, 0x303, 0x30b, 0x35c, 0x361),
+                   'secondary/sevii_islands_123': (0x330, 0x331, 0x332, 0x333, 0x33b)},
+             'f': {'secondary/sevii_islands_45': (0x2bf,), 'secondary/sevii_islands_123': (0x324, 0x32c)},
+             'm': {'secondary/sevii_islands_123': (0x2a1,)}}
+    for letter, sets in named.items():
+        for tileset, mids in sets.items():
+            for mid in mids:
+                assert wall_kinds.LOOKED_AT.get((tileset, mid)) == letter, (letter, tileset, hex(mid))

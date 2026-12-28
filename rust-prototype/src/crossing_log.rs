@@ -82,11 +82,19 @@ pub const STAGES: usize = STAGE_NAMES.len();
 pub fn line(map: &str, k: i64, r: &Row) -> String {
     let k = if k == 0 { "0".to_string() } else { format!("{k:+}") };
     format!(
-        "[XFRAME] {map} k={k} frame={:.2} rebuild={:.2} keep_scenes={:.2} release_pieces={:.2} settle={:.2} spawn={:.2} scenes_ready={} nodes={} \
+        "[XFRAME] {map} k={k} frame={:.2} rebuild={:.2} keep_scenes={:.2} release_pieces={:.2} settle={:.2} other={} spawn={:.2} scenes_ready={} nodes={} \
          meshes={}/{}B images={}/{}B upload_busy={} held_back={} unprepared={} unmade={} pending={} prepared={}",
-        r.frame_ms, r.rebuild, r.keep_scenes, r.release_pieces, r.settle, r.spawn_ms, r.scenes_ready, r.nodes, r.meshes, r.mesh_bytes, r.images,
+        r.frame_ms, r.rebuild, r.keep_scenes, r.release_pieces, r.settle, other(r), r.spawn_ms, r.scenes_ready, r.nodes, r.meshes, r.mesh_bytes, r.images,
         r.image_bytes, u8::from(r.busy), r.held_back, r.unprepared, r.unmade, r.pending, r.prepared
     )
+}
+
+/// The two slowest timed systems that have no column of their own on an `[XFRAME]` line, `name:ms`.
+fn other(r: &Row) -> String {
+    let mut rest: Vec<_> = r.systems.iter().filter(|(n, _)| !["rebuild", "keep_scenes", "release_pieces", "settle"].contains(n)).collect();
+    rest.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let top: Vec<String> = rest.iter().take(2).map(|(n, ms)| format!("{n}:{ms:.1}")).collect();
+    if top.is_empty() { "none".to_string() } else { top.join(",") }
 }
 
 /// A frame at or over this many milliseconds is told wherever it falls: the long frames of a walk came seconds after a crossing,
@@ -397,5 +405,15 @@ mod tests {
         let lines = w.end_frame(Row { frame_ms: 75.0, ..Default::default() });
         assert!(lines.len() == 2 && lines[0].starts_with("[XFRAME] vermilion k=0 ") && lines[1].starts_with("[LONG] frame=75.00 "), "{lines:?}");
         assert_eq!(w.end_frame(Row { frame_ms: 75.0, ..Default::default() }).len(), 1, "the frames after it: their own line alone");
+    }
+
+    #[test]
+    fn a_crossing_line_names_the_two_slowest_systems_without_a_column() {
+        let mut r = Row::default();
+        for (name, ms) in [("rebuild", 30.0), ("zone_spawn", 6.0), ("own_ground", 1.0), ("zones_ahead", 9.0), ("zone_spawn", 5.0)] {
+            r.note(name, ms);
+        }
+        assert!(line("vermilion", 0, &r).contains(" settle=0.00 other=zone_spawn:11.0,zones_ahead:9.0 spawn="), "{}", line("vermilion", 0, &r));
+        assert!(line("vermilion", 0, &Row::default()).contains(" other=none "));
     }
 }

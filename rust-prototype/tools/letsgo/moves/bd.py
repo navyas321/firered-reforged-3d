@@ -1,6 +1,7 @@
 """Brilliant Diamond's move sequence (Battle/btlv/waza/sequence/ew<number>) read into the move form (FORM.md). The pure half takes
 the commands; load() takes them from the game's file through bdsp_unity."""
 import os
+import re
 
 from . import form, lg_particles
 
@@ -11,6 +12,10 @@ ALSO = {'CameraResetFieldAll': ('CameraReset', {'all': 1}), 'DprPokemonVisibleOt
         'TrainerDisp': ('TrainerDispAll', {}),       # one trainer's place (`trg`), taken for them all: a reading
         'DispEffectDispBackGroundAll': ('EffDispBg', {})}       # the whole background, by its name and its switch: a reading
 VOICE = 'Sound3DPlayVoice'
+# The floor of one numbered arena, which a move lays over it (hiding the background and tinting what is behind) in that arena alone.
+# Ours is never one of them, so the whole group that lays one is left out: the real move in another arena shows its own ground, its
+# background and no tint (frames of MUDDY WATER; a reading).
+ARENA_FLOOR = re.compile(r'ef_b_bg_cmn_g\d+_floor\.ptcl$')
 SOUND = 'Sound3DPostEvent', 'SoundPostEvent'            # kept as times only; the rest of the sound commands are the sound's set-up
 
 
@@ -36,7 +41,9 @@ def empty(commands):
 def convert(commands, number):
     """The move of a sequence's commands, each as the file has it plus 'group' (its group's number: a particle's or model's handle)."""
     steps, unread, end, hits = [], [], 0, []
-    for command in sorted((c for c in commands if c['IsActive']), key=lambda c: (c['StartFrame'], c['group'])):
+    floors = {c['group'] for c in commands if c['IsActive'] and c['Macro']['Name'] == 'ParticleCreate'
+              and ARENA_FLOOR.search(_values(c)['file'][0])}
+    for command in sorted((c for c in commands if c['IsActive'] and c['group'] not in floors), key=lambda c: (c['StartFrame'], c['group'])):
         name, at, to = command['Macro']['Name'], command['StartFrame'], command['EndFrame']
         end = max(end, to)
         base = {'at': at, 'to': to}
