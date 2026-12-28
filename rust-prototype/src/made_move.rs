@@ -827,11 +827,13 @@ pub struct Place {
     pub times_chance: [f32; 2],
     /// Radians: a frame, at start, by chance.
     pub turn: [f32; 3],
+    /// How often the made picture holds the file's across and down: it lies about the first copy's middle.
+    pub copies: [f32; 2],
 }
 
 impl Default for Place {
     fn default() -> Self {
-        Place { times: [1.; 2], slide: [0.; 2], at: [0.; 2], chance: [0.; 2], times_step: [0.; 2], times_chance: [0.; 2], turn: [0.; 3] }
+        Place { times: [1.; 2], slide: [0.; 2], at: [0.; 2], chance: [0.; 2], times_step: [0.; 2], times_chance: [0.; 2], turn: [0.; 3], copies: [1.; 2] }
     }
 }
 
@@ -845,7 +847,7 @@ pub fn placed(places: &[Place], age: f32, chance: f32, wraps: [f32; 6]) -> ([[f3
         let p = of(k);
         let times: [f32; 2] = std::array::from_fn(|a| p.times[a] + p.times_chance[a] * (1. + chance) + p.times_step[a] * age);
         let at: [f32; 2] = std::array::from_fn(|a| {
-            let from = 0.5 - 0.5 * times[a] - (p.at[a] + p.chance[a] * (1. - 2. * chance) + p.slide[a] * age);
+            let from = (0.5 - 0.5 * times[a] - (p.at[a] + p.chance[a] * (1. - 2. * chance) + p.slide[a] * age)) / p.copies[a];
             if wraps[2 * k + a] == 1. || wraps[2 * k + a] == 2. { from.rem_euclid(2.) } else { from }
         });
         [times[0], times[1], at[0], at[1]]
@@ -3242,6 +3244,21 @@ mod tests {
               {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}}]}},"files":{{"f":[{emitter}]}}}}"#
         ))
         .expect("the made-up move reads")
+    }
+
+    #[test]
+    fn a_twice_drawn_picture_is_laid_about_its_first_copys_middle() {
+        // The faint's smoke: a quarter drawn twice each way, a tenth of it across the card. The game reads 0.225 to 0.325 of
+        // the doubled picture (the soft rim of its disc); about the doubled picture's middle it was the solid 0.45 to 0.55.
+        let place = |copies: &str| serde_json::from_str::<Place>(&format!(r#"{{"times":[0.1,0.1]{copies}}}"#)).expect("a place");
+        let read = |p: Place| {
+            let [[times, _, from, _], ..] = placed(&[p], 0., 0., [1.; 6]).0;
+            [from.rem_euclid(1.), from.rem_euclid(1.) + times]
+        };
+        let [a, b] = read(place(r#","copies":[2,2]"#));
+        assert!((a - 0.225).abs() < 1e-4 && (b - 0.325).abs() < 1e-4, "{a} {b}");
+        let [a, b] = read(place(""));
+        assert!((a - 0.45).abs() < 1e-4 && (b - 0.55).abs() < 1e-4, "once, about the middle: {a} {b}");
     }
 
     #[test]

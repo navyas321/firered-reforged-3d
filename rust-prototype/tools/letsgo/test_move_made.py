@@ -2001,3 +2001,17 @@ def test_a_second_table_that_is_a_picture_is_laid_on_the_mesh_as_lets_gos_is(tmp
         assert img.convert('RGB').getpixel((200, 0))[1] == 0
     monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'light_shine'})
     assert bd_particles.picture_second((ramp, own), [0.3, 0.19])
+
+
+def test_the_maker_runs_a_twice_drawn_card_to_its_end(tmp_path):
+    from PIL import Image
+    files, before, manifest, infos = _sky(tmp_path, places=[{'times': [0.1, 0.1], 'copies': [2, 2]}, {}])
+    os.replace(tmp_path / 'pictures' / 'flow.png', tmp_path / 'pictures' / 'flow-mm.png')
+    slots = manifest['f/f.ptcl']['emitters'][0]['slots']
+    slots[0].update(file='flow-mm', picture='flow', repeat=[2, 2])
+    for emitters in (files['f.ptcl'], before['f.ptcl']):
+        emitters[0]['picture']['file'] = 'pictures/flow-mm.png'
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    assert files['f.ptcl'][0]['places'][0] == {'times': [0.1, 0.1], 'copies': [2, 2]}
+    one = {'name': 'a', 'blend': 'over', 'picture': {'file': 'pictures/flow-mm.png'}, 'places': [{'times': [0.1, 0.1]}, {}]}
+    assert made._lay_one(one, {'slots': slots[:1]}) and one['places'] == [{'times': [0.1, 0.1], 'copies': [2, 2]}]

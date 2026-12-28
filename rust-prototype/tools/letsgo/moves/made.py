@@ -1027,7 +1027,7 @@ def _apart_one(name, e, told, infos, out_dir):
             if blend:
                 picture[key][join] = ('add', 'subtract')[blend - 1]
     if 'places' in r:
-        r['places'] = places
+        r['places'] = places = counted(places, worn)
     draw_picture(name, r, {k: v for k, v in words.items() if 'BlendType' not in k}, {}, infos, out_dir)
     for k, key, _slot in further:
         one = picture[key]
@@ -1080,8 +1080,8 @@ def edges(e, out_dir):
         p = places[k] if k < len(places) else {}
         times = [p.get('times', [1, 1])[a] + p.get('times_chance', [0, 0])[a] * (1 + r) + p.get('times_step', [0, 0])[a] * age
                  for a in (0, 1)]
-        at = [0.5 - 0.5 * times[a] - (p.get('at', [0, 0])[a] + p.get('chance', [0, 0])[a] * (1 - 2 * r) + p.get('slide', [0, 0])[a] * age)
-              for a in (0, 1)]
+        at = [((1 - times[a]) / 2 - (p.get('at', [0, 0])[a] + p.get('chance', [0, 0])[a] * (1 - 2 * r) + p.get('slide', [0, 0])[a] * age))
+              / p.get('copies', [1, 1])[a] for a in (0, 1)]
         frame, start, chance = p.get('turn', [0, 0, 0])
         return times, at, frame * age + start + chance * (1 + r)
 
@@ -1149,6 +1149,17 @@ def apart(files, before, manifest, infos, out_dir, stood=()):
             e.pop('unmasked', None)
 
 
+def counted(places, worn):
+    """`places` with each picture's copies as its export holds them (`doubled`), one set for each slot of `worn`."""
+    out = []
+    for one, s in zip(places, list(worn) + [{}] * len(places)):
+        one = {k: v for k, v in one.items() if k != 'copies'}
+        if one and doubled(s) != [1, 1]:
+            one['copies'] = doubled(s)
+        out.append(one)
+    return out
+
+
 def _lay_one(e, told):
     """A card with one picture whose own set lays it more or less than once, or away from the middle: its record takes that set as
     `places` and its slot's wraps, as the game reads the picture (CRUNCH's five teeth lie twice across, mirrored: ten). Whether it did.
@@ -1167,7 +1178,7 @@ def _lay_one(e, told):
         return False
     # (a picture drawn twice is exported doubled, as `_apart_one` takes it)
     picture['wrap'] = [['repeat' if n == 2 and w == 'mirror' else w for n, w in zip(repeat, s['wrap'])]]
-    e['places'] = places[:1]
+    e['places'] = counted(places[:1], slots)
     return True
 
 

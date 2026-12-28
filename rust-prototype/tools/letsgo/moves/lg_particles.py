@@ -3,6 +3,7 @@
 An emitter's block has no field names. The offsets below were set against Brilliant Diamond's named particle systems of the same
 files and names (2,894 twin pairs); what did not follow its twin there is not read."""
 import math
+import re
 import struct
 
 import lg_particle
@@ -157,14 +158,29 @@ def places_of(block):
             times = [t or 1.0 for t in times]       # a picture that says no times lies once
         if times != [1.0, 1.0]:
             one['times'] = times
+        # A picture drawn twice (the slot's repeat) lies about the middle of its first copy (`made_move.rs`, `placed`).
+        repeat = block[lg_particle.SLOT_REPEAT + lg_particle.SLOT_REPEAT_STEP * k]
+        if one and 0 < repeat <= 3:
+            one['copies'] = [1 + (repeat & 1), 1 + (repeat >> 1 & 1)]
         out.append(one)
     return out if any(out) else None
 
 
+# Where in a picture's set each of its numbers lies, by the sixteen bytes a program loads at once.
+SET_AT = {'slide': 0, 'at': 0, 'chance': 16, 'times_step': 16, 'times': 32, 'times_chance': 32, 'turn': 48}
+
+
 def read_places(where, vertex):
-    """`where` (`places_of`) with only the sets the vertex program `vertex` reads (each from its own place in the emitter's numbers,
-    0x2c0 + 0x50 k); None where it reads none that says a place, or no program is read."""
-    out = [one if vertex and 'buf6[%d]' % (0x2c0 + 0x50 * k) in vertex else {} for k, one in enumerate(where)]
+    """`where` (`places_of`) with only what the vertex program `vertex` reads of each set (each from its own place in the emitter's
+    numbers, 0x2c0 + 0x50 k); None where it reads nothing that says a place, or no program is read."""
+    loaded = {int(n) for n in re.findall(r'buf6\[(\d+)\]', vertex or '')}
+    out = []
+    for k, one in enumerate(where):
+        base = 0x2c0 + 0x50 * k
+        kept = {key: v for key, v in one.items() if key in SET_AT and any(base + SET_AT[key] + i in loaded for i in range(0, 16, 4))}
+        if kept and 'copies' in one:
+            kept['copies'] = one['copies']
+        out.append(kept)
     return out if any(out) else None
 
 
@@ -653,10 +669,11 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
                 child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'], out[placed[parents[e['at']]]]['size'])
             if places:
                 where = places_of(block)
-                # (a streak's program may read fewer sets than its block holds; a card's are taken as they stand)
-                if where and made.get('draw') == 'stretched':
-                    number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
-                    where = read_places(where, programs[number][0] if number < len(programs) else None)
+                # (a program may read fewer sets than its block holds, and no turn it holds by chance)
+                number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
+                vertex = programs[number][0] if number < len(programs) else None
+                if where and (vertex or made.get('draw') == 'stretched'):
+                    where = read_places(where, vertex)
                 if where:
                     made['places'] = where
                 if block[0x908] == 2:

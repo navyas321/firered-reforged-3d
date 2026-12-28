@@ -1619,3 +1619,19 @@ def test_a_moves_own_sparkles_are_not_hidden_by_the_body_they_are_born_in():
     assert not of(x964=2.5), 'flies'
     assert not of(radius=1.0), 'born at a point'
     assert not of(mesh=True)
+
+
+def test_a_cards_place_names_its_pictures_copies():
+    """A slot's repeat byte 3 draws the picture twice each way: the card's place says so, so that it is laid about the first
+    copy's middle (the faint's white square)."""
+    e = lg_particles.places_of(block(floats=[(0x2e0, 0.1), (0x2e4, 0.1)], bytes_=[(0xa54, 3)]))
+    assert e[0]['copies'] == [2, 2] and e[1:] == [{}, {}]
+    assert 'copies' not in lg_particles.places_of(block(floats=[(0x2e0, 0.1), (0x2e4, 0.1)]))[0]
+    assert lg_particles.places_of(block(bytes_=[(0xa54, 3)])) is None, 'a picture that stands whole needs no place'
+
+
+def test_a_card_takes_only_the_sets_its_program_reads():
+    where = [{'slide': [0.0, 0.3], 'times': [0.1, 0.1], 'turn': [0.0, 6.28, 0.0]}, {}, {}]
+    read = lg_particles.read_places(where, 'LDC.F32X4 R1, buf6[704]; LDC.F32X4 R4, buf6[736];')
+    assert read[0] == {'slide': [0.0, 0.3], 'times': [0.1, 0.1]}
+    assert lg_particles.read_places(where, 'LDC.F32X4 R1, buf6[752];')[0] == {'turn': [0.0, 6.28, 0.0]}
