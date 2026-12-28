@@ -35,3 +35,21 @@ def test_the_face_over_fire_reds_cliff_cell_is_brown_and_over_any_other_ground_g
         faces = made_ground.faces(zone, {'r': 1.0}, lambda role: 'bare' if role == 'rock' else 'grass')
         courses = {role for role in faces if role.startswith('course_')}
         assert courses == {worn}, (letter, courses)
+
+
+def left(monkeypatch, zone, faces):
+    monkeypatch.setattr(made_ground, 'rock_field', lambda z: ({}, faces))
+    made, _ = make_zone.made_blocked([dict(cell=[1, 1], what='wall')], zone, Pieces(), lambda line: None)
+    return [p['model'] for p in made]
+
+
+def test_a_level_rim_with_higher_rock_at_its_side_still_takes_a_rock(monkeypatch):
+    """A shore rim's end beside higher rock stands a rock like the rest of its rim (three_isle_port (28,6))."""
+    zone = dict(zone='z', kind='route', cells=['###', '~#.', '~##'], walls=['rrr', ' r ', ' rr'], heights=[[31] * 3, [0, 31, 31], [0, 31, 31]])
+    assert left(monkeypatch, zone, {(1, 1): (0.31, 'grass'), (1, 0): (1.31, 'rock')}) == ['pieces/boulder.glb']
+
+
+def test_a_fall_s_cell_beside_a_rim_shows_nothing_of_it(monkeypatch):
+    zone = dict(zone='z', kind='route', cells=['###', '##.', '.##'], walls=['rrr', 'rr ', ' rr'], floor=['ggg', 'ggg', 'fgg'],
+                floor_kinds={'g': 'grass', 'f': 'waterfall'}, heights=[[31] * 3, [31] * 3, [94, 31, 31]])
+    assert left(monkeypatch, zone, {(1, 1): (0.31, 'grass')}) == ['pieces/boulder.glb']
