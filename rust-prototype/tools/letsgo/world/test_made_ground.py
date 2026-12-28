@@ -1947,3 +1947,18 @@ def test_no_tall_piece_stands_on_one_foot(monkeypatch):
             open_.append((heights, gaps[:3]))
     assert not open_, (len(open_), open_[:5])
     assert not bad, (len(bad), bad[:3])
+
+
+def test_a_tall_corner_loses_its_cap_though_the_ground_between_lies_near_the_top(monkeypatch):
+    """BUG-5e1a7bc1: 3.0 between 4.0 and 0.0: measured from the lowest ground, not from the 3.0 itself (tall-corners design 2, section 8)."""
+    zone = block_field(monkeypatch, [(3.0, 'rock'), (4.0, 'rock'), (3.0, 'rock'), (0.0, 'rock')])
+    assert caps_of(zone) == []
+
+
+def test_at_a_shore_the_ground_near_the_top_keeps_its_corner(monkeypatch):
+    """The lowest ground is the sea's bed: measured from the ground itself, so one under 1.5 below the top stays."""
+    zone = block_field(monkeypatch, [(3.0, 'rock'), (4.0, 'rock'), (3.0, 'rock'), (0.1, 'bed')])
+    built = made_ground.faces(zone, {'r': 1.0}, lambda role: 'grass')
+    monkeypatch.setattr(made_ground, 'TALL', 99.0)
+    assert made_ground.faces(zone, {'r': 1.0}, lambda role: 'grass') == built
+

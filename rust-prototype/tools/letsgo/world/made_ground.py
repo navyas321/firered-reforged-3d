@@ -1366,7 +1366,7 @@ def faces(zone, tops, row=None):
         return corner_line(q, (vi, vj), p) or spine(q, (vi, vj), p) or p
 
     def corner_line(q, v, p):
-        """At a tall corner (the highest top TALL or more over this ground) a ground above the lowest stands its corner on the line from the
+        """At a tall corner (the highest top TALL or more over the lowest ground; where that is the sea's bed, over this ground) a ground above the lowest stands its corner on the line from the
         lowest point to the highest top's: both faces end on it, and no cap leans between them (BUG-5e1a7bc1). A shore counts; a flight, a fall, a pit,
         the rim, and two highest quarters that lie cornerwise keep what they had."""
         if q not in half or zone.get('kind') not in ('town', 'route') or half[q][1] == 'bed':
@@ -1376,7 +1376,8 @@ def faces(zone, tops, row=None):
             return None
         heights_ = {g: high_of(g, v) for g in four}
         low, top, h = min(heights_.values()), max(heights_.values()), p[1]
-        if top - h < TALL - EDGE or not low + EDGE < h:
+        wet = any(half[g][1] == 'bed' for g in four if abs(heights_[g] - low) < EDGE)      # at a shore: from this ground, not from the sea's bed
+        if top - (h if wet else low) < TALL - EDGE or not low + EDGE < h < top - EDGE:
             return None
         lows, tops_ = ([g for g in four if abs(heights_[g] - y) < EDGE] for y in (low, top))
         if len(tops_) == 2 and tops_[0][0] != tops_[1][0] and tops_[0][1] != tops_[1][1]:
