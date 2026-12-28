@@ -10191,20 +10191,27 @@ pub(crate) mod trainer_battle_tests {
         assert!(simulation.went_through, "the way-through's dark waits for the room that is moved to");
         assert!(field.fade.cover_z() < 100, "the line on black is over the black");
         assert_ne!(simulation.game.map, "route1", "moved behind the black");
-        // The line read: the room fades in, and no word of the healer's scene is begun until it has (BUG-5e1a7c2d).
-        simulation.game.dialogue = None;
-        for _ in 0..3 {
+        // The line read: the room fades in, and no word of the healer's scene is begun until it has (BUG-5e1a7c2d): MOM's at home
+        // and the NURSE's at a POKéMON CENTER alike.
+        for (home, script) in [(true, "EventScript_AfterWhiteOutMomHeal"), (false, "EventScript_AfterWhiteOutHeal")] {
+            let wakes = |r: &firered_native_prototype::Respawn| r.map.as_deref().is_some_and(|m| (m == "home") == home && world.maps.iter().any(|x| x.id == m));
+            state.respawn = 1 + world.respawns.iter().position(wakes).expect("a place to wake at") as u16;
+            let (mut field, mut simulation) = (Field::new(0), start(&world));
+            let (_, problem) = white_out(&mut simulation, state, data, &mut field, Lost::Trainer);
+            assert_eq!((problem, field.after_whiteout.as_deref()), (None, Some(script)));
+            for _ in 0..3 {
+                after_whiteout_scene(&mut field, &mut simulation);
+                assert!(field.fade.active() && simulation.game.pending_script.is_none() && field.after_whiteout.is_some(), "{script} waits for the fade");
+            }
+            field.fade.tick(600.);
+            // (and for the dark of the way through, while the room is not drawn)
+            simulation.game.fade_done = false;
             after_whiteout_scene(&mut field, &mut simulation);
-            assert!(field.fade.active() && simulation.game.pending_script.is_none() && field.after_whiteout.is_some(), "she waits for the fade");
+            assert!(simulation.game.pending_script.is_none(), "{script} waits for the room");
+            simulation.game.fade_done = true;
+            after_whiteout_scene(&mut field, &mut simulation);
+            assert!(simulation.game.pending_script.is_some() && field.after_whiteout.is_none() && !field.fade.active(), "then {script} runs");
         }
-        field.fade.tick(600.);
-        // (and for the dark of the way through, while the room is not drawn)
-        simulation.game.fade_done = false;
-        after_whiteout_scene(&mut field, &mut simulation);
-        assert!(simulation.game.pending_script.is_none(), "she waits for the room");
-        simulation.game.fade_done = true;
-        after_whiteout_scene(&mut field, &mut simulation);
-        assert!(simulation.game.pending_script.is_some() && field.after_whiteout.is_none() && !field.fade.active(), "then she speaks");
         // Poisoned to the last: said where he fell, and only the last page takes him home.
         let (mut field, mut simulation) = (Field::new(0), start(&world));
         let (pages, _) = white_out(&mut simulation, state, data, &mut field, Lost::Poison);
