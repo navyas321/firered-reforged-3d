@@ -37,3 +37,5 @@ Rock you cannot walk on now looks like rock on the Sevii Islands, and Silph Co.'
 - In Pattern Bush and Berry Forest no flat dark shape lies on the grass under the firs any more.
 - The second Pokédex on Professor Oak's desk no longer lies under the tea cup.
 - Caves are lit as evenly as rooms, by day and by night: you and the rock no longer have one hard bright side.
+- The chambers of the Tanoby Ruins look as FireRed drew them: low jade walls with rows of blue studs, and a yellow brick wall with grey pillars at the back.
+- The Safari Zone's secret house has its two desks with computers again, and no healing machine in the middle of the room.
