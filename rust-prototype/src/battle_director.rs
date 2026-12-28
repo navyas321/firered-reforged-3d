@@ -1801,6 +1801,11 @@ impl Player {
     }
     /// Whether Let's Go's waiting views may play: while the battle opens or waits for the player. A turn being told is seen from the
     /// view that holds both sides: a waiting view is often by one Pokemon alone, and stood on it while the other's HP bar fell.
+    /// Battler `b` STANDS (D-2023): out of its ball and drawn, not fainted or away, and a send-out of its own past the ball's opening.
+    pub fn stands(&self, b: usize) -> bool {
+        let opened = self.coming_out().is_none_or(|(c, t, _, opens)| c != b || t >= opens);
+        !self.gone[b] && !self.held_gone[b] && self.inside[b] < 0.5 && opened
+    }
     pub fn waiting_views_play(&self) -> bool {
         self.in_opening() || self.waits_for_the_player()
     }
