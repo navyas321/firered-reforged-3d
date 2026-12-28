@@ -517,15 +517,23 @@ def test_a_standing_effects_root_scale_is_laid_on_its_emitters():
 def test_the_ice_combiners_four_figures_go_to_the_player_from_a_mesh():
     """`_COMBINER_ICE01` (hail's stones) as Let's Go's twin emitters' program computes it: a rim of the second colour by how
     squarely the face is to the eye (a smooth step between the two `_FresnelAlphaRef` numbers, to the power of the first key,
-    times the second key), over the two colours mixed by the first picture, plus the second picture. A card, or keys that
-    change over the life, are held."""
+    times the second key), over the two colours mixed by the first picture, plus the second picture. Keys that settle at the
+    start of the life are read as held. A card faces the eye: where the rim is nothing there, the card is drawn with no rim
+    (a reading); a card that would show a rim, or keys that change later in the life, are held."""
     from moves import bd_particles, lg_particles
     floats = {'_keywords': ['_COMBINER_ICE01'], '_fresnel': [1.0, 0.0], '_dissolve_keys': [(2.0, 1.0, 2.0, 0.0)] * 8}
     e, unread = {'draw': 'mesh'}, {'combiner ice01'}
     bd_particles.ice(e, floats, unread)
     assert e['ice'] == [1.0, 0.0, 2.0, 1.0] and unread == set()
-    moving = dict(floats, _dissolve_keys=[(2.0, 1.0, 0.0, 0.0)] * 7 + [(3.0, 1.0, 0.0, 0.0)])
-    for held, words in (({'draw': 'billboard'}, floats), ({'draw': 'mesh'}, moving)):
+    settling = dict(floats, _dissolve_keys=[(1.0, 1.0, 2.0, 0.0)] * 2 + [(2.0, 1.0, 2.0, 0.0)] * 6)
+    e, unread = {'draw': 'mesh'}, {'combiner ice01'}
+    bd_particles.ice(e, settling, unread)
+    assert e['ice'] == [1.0, 0.0, 2.0, 1.0] and unread == set()
+    e, unread = {}, {'combiner ice01'}
+    bd_particles.ice(e, floats, unread)
+    assert e['ice'] == [1.0, 0.0, 2.0, 0.0] and unread == set()
+    moving = dict(floats, _dissolve_keys=[(2.0, 1.0, 0.0, 0.0)] * 7 + [(3.0, 1.0, 0.0, 0.5)])
+    for held, words in (({}, dict(floats, _fresnel=[0.0, 1.0])), ({'draw': 'mesh'}, moving)):
         unread = {'combiner ice01'}
         bd_particles.ice(held, words, unread)
         assert 'ice' not in held and unread == {'combiner ice01'}

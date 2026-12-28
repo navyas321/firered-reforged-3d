@@ -304,15 +304,21 @@ def sphere(e, floats, unread):
 
 
 def ice(e, floats, unread):
-    """`_COMBINER_ICE01` on a mesh: the four figures of Let's Go's program for it (its twins carry it as text): the two
-    `_FresnelAlphaRef` numbers the rim steps between, its power and its share (the first key's x and y). A card, or keys
-    that change over the life, is held."""
+    """`_COMBINER_ICE01`: the four figures of Let's Go's program for it (its twins carry it as text): the two
+    `_FresnelAlphaRef` numbers the rim steps between, its power and its share (the key's x and y, as `held_key` reads it). A
+    card faces the eye: where the rim is nothing at that facing it takes no share (a reading), else it is held, as are keys
+    that change later in the life."""
     from . import lg_particles
     keys, edge = floats.get('_dissolve_keys') or [], floats.get('_fresnel')
-    if (combiner_of(floats) != 'ice01' or 'ice01' not in lg_particles.ON or e.get('draw') != 'mesh' or not keys or not edge
-            or len({tuple(k[:2]) for k in keys}) != 1):
+    held = held_key(keys) if combiner_of(floats) == 'ice01' and 'ice01' in lg_particles.ON and keys and edge else None
+    if held is None:
         return
-    e['ice'] = [_n(edge[0]), _n(edge[1]), _n(keys[0][0]), _n(keys[0][1])]
+    share = held[1]
+    if e.get('draw') != 'mesh':
+        if edge[0] == edge[1] or (1 - edge[0]) / (edge[1] - edge[0]) > 0:
+            return
+        share = 0
+    e['ice'] = [_n(edge[0]), _n(edge[1]), _n(held[0]), _n(share)]
     unread.discard('combiner ice01')
 
 
