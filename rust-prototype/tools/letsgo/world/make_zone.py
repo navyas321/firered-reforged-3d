@@ -2212,6 +2212,12 @@ FERRY_SINK = 3.2       # and stands this far under the water (cells at its full 
 WAYS = dict(north=(0, -1), south=(0, 1), west=(-1, 0), east=(1, 0))      # the way an arrow door is walked through
 
 
+def stair_beyond(zone, x, z):
+    """Whether the zone's floor at cell (x, z) is a stair lying there."""
+    floor = zone.get('floor') or ()
+    return 0 <= z < len(floor) and 0 <= x < len(floor[z]) and zone.get('floor_kinds', {}).get(floor[z][x]) == 'stairs'
+
+
 def behind_houses(world, name, zone, rows):
     """The walked cells of `zone` to close behind the houses among its placed pieces `rows` (behind.py)."""
     houses = [unseen.stood(t, row) for row in rows if row.get('house') and not row.get('turn')
@@ -2353,6 +2359,8 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             continue
         uri, pictures, lift = found
         dx, dz = WAYS[door['dir']]
+        if all(stair_beyond(zone, x + dx, z + dz) for x, z in door['cells']):
+            continue      # FireRed's stair runs on there (BUG-5e1a7bc7): a doorway would stand upright across it
         turn = next(t for side, t in made_edges.SIDES if side == (-dx, -dz))
         for x, z in door['cells']:
             height = heights[z][x] / UNITS if heights else 0.0

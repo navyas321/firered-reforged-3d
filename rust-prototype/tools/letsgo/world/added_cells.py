@@ -296,6 +296,10 @@ def table(place, zone):
     heights.update({c: heights.get(c, 0) - BATH for c in walked if place['behaviors'][c[1] * width + c[0]] == MB_PUDDLE})
     plain = PLAIN.get(zone.get('kind'), 'ground')
     letters = [[' ' if rows[z][x] == '#' else LETTERS[kinds.get((x, z), plain)] for x in range(width)] for z in range(height)]
+    # FireRed's rock stair runs on past a way out that nobody walks on beyond: a shut stair cell is a stair lying, never rock (BUG-5e1a7bc7)
+    lying = {(x, z) for x, z in every if rows[z][x] == '#' and place['behaviors'][z * width + x] == MB_ROCK_STAIRS}
+    for x, z in lying:
+        letters[z][x] = LETTERS['stairs']
     used = {c for row in letters for c in row} - {' '}
     out = {'floor': [''.join(row) for row in letters], 'floor_kinds': {letter: kind for kind, letter in LETTERS.items() if letter in used},
            'heights': [[heights.get((x, z), 0) for x in range(width)] for z in range(height)]}
@@ -307,6 +311,8 @@ def table(place, zone):
         out['searocks'] = [list(c) for c in sorted(rocks, key=lambda c: (c[1], c[0]))]
     if zone.get('kind') == 'cave' and not zone.get('walls'):
         out['walls'] = [''.join('r' if c == '#' else ' ' for c in row) for row in rows]
+    if lying and (walls := out.get('walls') or zone.get('walls')):
+        out['walls'] = [''.join(' ' if (x, z) in lying else c for x, c in enumerate(row)) for z, row in enumerate(walls)]
     tiles = place.get('tiles') or ()
     if flowers := [[x, z] for z, row in enumerate(tiles[:height]) for x, c in enumerate(row[:width]) if c == 'f' and (x, z) in walked]:
         out['flowers'] = flowers      # FireRed's flower beds (R15): Let's Go's own flowers stand on them
