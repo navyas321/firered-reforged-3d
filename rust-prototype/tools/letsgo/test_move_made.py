@@ -2227,3 +2227,7 @@ def test_a_settings_file_of_any_name_sent_with_the_models_own_state_says_nothing
              {'do': 'model_config', 'handle': 1, 'at': 17, 'file': 'anm/battlebg_obj_lb_floatobj_m'}]
     assert made.own_clip(steps[2], steps)
     assert not made.own_clip(steps[2], steps[:1] + steps[2:]), 'alone it still asks for another table'
+
+
+def test_stealth_rocks_command_with_no_name_is_left_out():
+    assert made.STAND_INS[446] == ('0x3b',)

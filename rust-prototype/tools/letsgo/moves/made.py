@@ -1571,6 +1571,7 @@ STAND_INS = {86: ('0x1b',),             # THUNDER WAVE
              87: ('open',),             # THUNDER: its background clouds
              159: ('black',),           # SHARPEN
              57: ('0x3b', '0x77'),      # SURF: two commands with no name (a reading that the move shows without them)
+             446: ('0x3b',),            # STEALTH ROCK: each rock stands at its own spot, rises and fades without it (seen in frames)
              153: ('edges',),           # EXPLOSION: its screen glow's card spans the screen (a reading)
              # Frames of the real game (reference/lookup-1228) show what these three were held for:
              2: ('edges',),             # KARATE CHOP: the streak's far end is cut straight in its first picture
