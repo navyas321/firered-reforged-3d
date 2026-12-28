@@ -2229,6 +2229,9 @@ def test_no_doorway_stands_where_firered_s_stair_runs_on():
                 floor_kinds={'x': 'stairs', 'r': 'rock'}, doors=[dict(id='isle:door:0', cells=[[0, 1]], dir='north', to='top')])
 
     class Doors:
+        def building(self, *wanted):
+            return None
+
         def doorway(self):
             return 'pieces/frame.glb', {'pictures/dark.ktx2'}, 0.1
     assert make_zone.buildings(zone, {'isle': zone, 'top': {'kind': 'cave'}}, Doors())[0] == []
