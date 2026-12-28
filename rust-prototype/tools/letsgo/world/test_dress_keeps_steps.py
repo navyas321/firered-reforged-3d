@@ -63,9 +63,9 @@ def test_the_second_dress_lays_no_floor_over_that_lawn(monkeypatch):
 
 
 def test_what_a_layer_stands_on_a_dressed_place_is_all_still_there(tmp_path):
-    """People, items, signs and doors stand in world.json, which no dress writes; in the piece list only floor pieces and the walls a room of
+    """People, items, signs and doors stand in the made world's own file, which no dress writes; in the piece list only floor pieces and the walls a room of
     the dress's own replaces leave, so whatever stands on the furniture (a counter's ball, a lamp, a door's own leaf) stays."""
-    world = tmp_path / 'world.json'
+    world = tmp_path / 'made-world.json'
     world.write_text(json.dumps(dict(people=[1], items=[2], signs=[3], doors=[dict(id='d')])), encoding='utf-8')
     things = [dict(model='pieces/%s.glb' % n, at=[1.5, 1, 1.5], turn=0, scale=[1, 1, 1], **more)
               for n, more in (('counter', {}), ('ball', {}), ('lamp', dict(ours=True)), ('leaf', dict(door='d')))]
