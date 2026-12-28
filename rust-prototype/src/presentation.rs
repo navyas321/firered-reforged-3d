@@ -6651,6 +6651,11 @@ pub(super) fn rebuild(
         let mut reach: Vec<(String, Cell)> = Vec::new();
         // the water the far sea wears: a zone's own where its model holds it and names a side, else the first such zone's donor
         let (mut own_look, mut donor_look): (Option<String>, Option<String>) = (None, None);
+        // The box of every zone drawn here, in the place's cells: the far sea is carried past all of them.
+        let around = std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned()).fold([0, 0, 0, 0], |a: [i32; 4], (id, at)| {
+            let zone = s.world.map(&id);
+            [a[0].min(at.0), a[1].min(at.1), a[2].max(at.0 + zone.width() as i32), a[3].max(at.1 + zone.height() as i32)]
+        });
         for (id, offset) in std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned()) {
             ORIGIN.with(|v| v.set(Vec3::new(offset.0 as f32, 0., offset.1 as f32)));
             let mut ponds = super::zone_scene::water(s.world.map(&id));
@@ -6669,7 +6674,7 @@ pub(super) fn rebuild(
             if let Some(folder) = folder {
                 let map = s.world.map(&id);
                 let sides: Vec<_> = drawn.iter().flat_map(|(zone, _)| firered_native_prototype::world_zone::sea(folder, zone)).collect();
-                let out = super::zone_scene::sea_out(map, &sides);
+                let out = super::zone_scene::sea_out(map, &sides, [around[0] - offset.0, around[1] - offset.1, around[2] - offset.0, around[3] - offset.1]);
                 let own = out.as_ref().map_or_else(Vec::new, |(level, _)| super::zone_scene::water(map).into_iter().filter(|(at, _)| at == level).flat_map(|(_, cells)| cells).collect());
                 if out.is_some() {
                     donor_look.get_or_insert_with(|| donor.to_string());
