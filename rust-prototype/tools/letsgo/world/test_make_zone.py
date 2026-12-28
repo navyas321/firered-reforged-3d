@@ -6621,3 +6621,13 @@ def test_a_block_fir_grows_only_where_it_hides_no_walked_cell_the_small_one_leav
     now = hidden()
     monkeypatch.setattr(make_zone, 'MOUTH', 1)
     assert now <= hidden(), sorted(now - hidden())
+
+
+def test_the_rock_past_a_north_edge_stands_as_high_as_the_mountain_beside_it():
+    """MT. EMBER (29,9): sky showed at the upper left corner, over the ring past the low part of the north edge, seen from the terrace 7 cells
+    up (BUG-5e1a7bc7). The camera looks north, so there the ring takes the highest edge within its view; no other side changes."""
+    tops = [0.0] * 20 + [7.0] * 20
+    ring = [(5, -1, 'r', 0.0), (8, -2, 'r', 0.0), (30, -1, 'r', 7.0), (-3, -1, 'r', 0.0), (8, -1, '~', 0.0), (-1, 3, 'r', 0.0), (8, 9, 'r', 0.0)]
+    got = make_zone.backdrop(ring, tops)
+    assert [c[3] for c in got] == [0.0, 7.0, 7.0, 0.0, 0.0, 0.0, 0.0], got
+    assert [c[:3] for c in got] == [c[:3] for c in ring]

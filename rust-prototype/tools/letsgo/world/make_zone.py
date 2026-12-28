@@ -3766,6 +3766,18 @@ def ring_rock(rises, beside):
     return {role: quads for role, quads in shapes.items() if quads}
 
 
+BACKDROP_REACH = 12      # cells along a north edge: how far to each side play's camera sees past it
+
+
+def backdrop(cells, tops):
+    """The ring `cells` [(x, z, letter, height)] with the rock past the north edge raised to the highest of `tops` (the edge's floor height,
+    column by column) within BACKDROP_REACH: the camera looks north, and from a mountain's terrace sky showed over the ring behind its low
+    part (BUG-5e1a7bc7)."""
+    w = len(tops)
+    near = lambda x: max(tops[max(0, min(x - BACKDROP_REACH, w - 1)):max(0, min(x + BACKDROP_REACH, w - 1)) + 1])
+    return [(x, z, letter, max(height, near(x)) if letter == 'r' and z < 0 else height) for x, z, letter, height in cells]
+
+
 def bordered(zone, tile, zones, dress, housed=(), world=None, files=None):
     """(pieces, the sides that are water) past an added place's open edges: FireRed's border block (skirt.past), each cell of it dressed as a shut
     cell of its letter inside the place (dressed), over its own ground."""
@@ -3777,6 +3789,11 @@ def bordered(zone, tile, zones, dress, housed=(), world=None, files=None):
     sea = set()
     tops_, faced = made_ground.rock_field(made_ground.laid(zone, housed)) if zone.get('kind') in OPEN else ({}, {})
     w, h = zone['width'], zone['height']
+    worn = {role: (donor, how) for donor, wear in dress.get('ground') or () for role, how in wear.items() if role in ('rock', 'wall')}
+    own = bool(world) and {'rock', 'wall'} <= set(worn) and zone.get('kind') in OPEN      # the rock past an edge is a ground of its own
+    if own:
+        floor_of = lambda x: zone['heights'][0][x] / 100 if 'heights' in zone else 0.0
+        cells = backdrop(cells, [max(floor_of(x), (tops_[x, 0] if (x, 0) in tops_ else faced[x, 0][0] if (x, 0) in faced else 0.0) - 1.0) for x in range(w)])
     for x, z, letter, height in cells:
         i, k = x + reach, z + reach
         if letter == 'r':      # past a top or a face the edge cell's height goes on (the ring's block stands a cell high)
@@ -3790,8 +3807,6 @@ def bordered(zone, tile, zones, dress, housed=(), world=None, files=None):
         else:
             grid[k][i], walls[k][i] = ('.', ' ') if letter == '.' else ('#', letter)
     ring = dict(kind=zone.get('kind'), width=wide, height=deep, cells=[''.join(r) for r in grid], walls=[''.join(r) for r in walls], heights=heights)
-    worn = {role: (donor, how) for donor, wear in dress.get('ground') or () for role, how in wear.items() if role in ('rock', 'wall')}
-    own = bool(world) and {'rock', 'wall'} <= set(worn) and zone.get('kind') in OPEN      # the rock past an edge is a ground of its own
     # it wears no cut beside its own sides: the grass cliff's lengths stood on them with their fringe torn over the face (BUG-5e1a7bc1)
     faced_off = {(x + reach, z + reach) for x, z, letter, _ in cells if letter == 'r'} if own else set()
     stood = dressed(ring, dict(dress, wall_scale=dress.get('wall_scale', 1)), taken=faced_off)      # `wall_scale`: a tree on every cell of a wood
