@@ -2853,6 +2853,17 @@ def hides(rows, profile, pitch, cell, floors):
     return out
 
 
+CROWNS_APART = 0.25      # cells: Let's Go's own closed woods stand nine trees in ten within 0.10 to 0.24 of a neighbour
+
+
+def crown_gaps(rows, seen):
+    """For each tree of `rows`, the lawn to its nearest other: their distance less the two seen half-widths (`seen` of the piece, times
+    each tree's scale)."""
+    at = [(r['at'][0], r['at'][2], r['scale'][0] * seen) for r in rows]
+    return [min(math.hypot(x - a, z - b) - wide - other for j, (a, b, other) in enumerate(at) if j != i)
+            for i, (x, z, wide) in enumerate(at) if len(at) > 1]
+
+
 def covered(rows, profile, pitch, point, floors):
     """Whether a tree of `rows` shows over the ground `point` (x, z) to play's camera: at `pitch` degrees down a part at height y shows over
     the ground y / tan(pitch) north of the tree's foot, so a crown's edge on the plan says nothing of what is seen (BUG-5e1a7bc4). `profile`
@@ -3305,6 +3316,7 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
         return not any(hides([large], dress['wall_profile'], dress['pitch'], c, floor_at) and not hides([small], dress['wall_profile'], dress['pitch'], c, floor_at)
                        for c in near_by)
 
+    fulls = set()      # the cells of the blocks whose fir is the full one: their rim wears the feet (design 3)
     for x, z in blocks:      # the firs at a way's mouth fill their two cells (BUG-5e1a7bc4)
         near = any(max(abs(x + i - a), abs(z + k - b)) <= 2 for i in (0, 1) for k in range(3 if (x, z) in feet else 2) for a, b in dark)
         grow = MOUTH if near or any(x <= x1 and x + 1 >= x0 and z < door for x0, x1, door in behind) else 1
@@ -3313,18 +3325,14 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
         if foot:
             left.remove(foot)
             fir(foot[0], height(int(foot[0]), int(foot[1])), foot[1], MOUTH)
+            fulls |= footprint_of[x, z]
         else:
             row = z + (2 if (x, z) in feet else 1)      # the ground it stands on, not the block's corner: a foot lay half a cell under it
-            fir(stand[0], min(height(x, row), height(x + 1, row)), stand[1], MOUTH if grow == MOUTH or full(x, z, stand) else 1)
-    for x, z in blocks:      # four blocks' round crowns leave a lane of lawn each way between them: a fir stands where they meet (BUG-5e1a7c00)
-        deep = 3 if (x, z) in feet else 2
-        if not {(x + 2, z), (x, z + deep), (x + 2, z + deep)} <= set(blocks):
-            continue
-        stand = x + 2.0, z + deep + 0.0
-        large = dict(at=[stand[0], 0, stand[1]], scale=[dress['wall_scale'] * MOUTH])
-        if dress.get('wall_profile') and any(hides([large], dress['wall_profile'], dress['pitch'], (a, b), floor_at) for a, b in open_ if 0 < stand[1] - b - 0.5 < 8 and abs(stand[0] - a - 0.5) < 2):
-            continue
-        fir(stand[0], min(height(x + i, z + deep) for i in (1, 2)), stand[1], MOUTH)      # the row it stands in, as a block's own fir
+            if grow != MOUTH and full(x, z, stand):
+                grow = MOUTH
+            if grow == MOUTH:
+                fulls |= footprint_of[x, z]
+            fir(stand[0], min(height(x, row), height(x + 1, row)), stand[1], grow)
     for a, b in left if 'wall_scale' in dress else ():      # a foot no block stood on has its own fir
         fir(a, height(int(a), int(b)), b, MOUTH)
     for z, row in enumerate(cells):
@@ -3352,6 +3360,17 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
                         uri, lift = cut['lengths'][min(cut['lengths'])][0]
                         out.append(dict(model=uri, at=[round(x + 0.5 + 0.54 * dx, 4), round(height(x, z) + lift * cut['low'], 4), round(z + 0.5 + 0.54 * dz, 4)],
                                         turn=turn, scale=[1, cut['low'], 1], dress=True))
+    # the feet of a wood (design 3): Let's Go's ledge growth on a full block's rim, none before the feet of who walks north of it
+    if 'wall_big' not in dress and 'wall_scale' in dress and dress.get('cover'):
+        inside = lambda a, b: 0 <= b < len(cells) and 0 <= a < len(cells[b])
+        tree = lambda a, b: bool(walls) and walls[b][a] == 't'
+        for x, z in sorted(fulls):
+            if not inside(x, z) or (x, z - 1) in open_ or not any(inside(a, b) and not tree(a, b) for a, b in ((x, z + 1), (x + 1, z + 1), (x - 1, z + 1), (x + 1, z), (x - 1, z))):
+                continue
+            out += [dict(model=uri, at=[round(x + dx, 4), round(height(x, z) + up, 4), round(z + dz, 4)], turn=turn, scale=[1, 1, 1], dress=True)
+                    for uri, up, dx, dz, reach, turn in cover_at(dress['cover'], x, z)
+                    if not any((u, v) in open_ or (u, v) in cleared for u in range(math.floor(x + dx - reach), math.floor(x + dx + reach) + 1)
+                               for v in range(math.floor(z + dz - reach), math.floor(z + dz + reach) + 1) if (u, v) != (x, z))]
     walked = way_walked(zone) if dress.get('wall_profile') else set()
     if walked:      # nothing stands between play's camera and who walks a way between trees (BUG-5e1a7bc4)
         floor = lambda a, b: height(min(max(a, 0), len(cells[0]) - 1), min(max(b, 0), len(cells) - 1))
@@ -4102,7 +4121,7 @@ def repeat_of(triangles_, material):
     return round(sorted(said_)[len(said_) // 2], 4) if said_ else 1.0
 
 
-TREE_REACH = 1.3      # cells: the crown of a tree lies this near its trunk
+BOUGH_ROOT = 0.5      # cells: a bough is of the trunk its nearest corner is nearest to, and lies this near it (Route 1's fir: within 0.10)
 TRUNK_TALL = 3.0      # cells: in a forest of one material, a cluster this high and twice as high as it is wide is a trunk
 LEAF_LOW = 0.4      # of a trunk's height: a tree whose lowest leaf starts higher is a pole with a tuft
 
@@ -4284,7 +4303,7 @@ def commonest_cluster(faces):
 
 def one_tree(model, trunk, crown):
     """(a model of one tree alone, the middle of its trunk in cells (x, z), its lowest height) from a forest merged into one mesh: the first trunk
-    (triangles that share a corner) of material `trunk`, with the triangles of `crown` within TREE_REACH of it that reach over it; None where there is none."""
+    (triangles that share a corner) of material `trunk`, with every whole bough of `crown` (faces that share a corner) that is its own; None where there is none."""
     index = {m['name']: i for i, m in enumerate(model['materials'])}
     faces = []      # (mesh, poly, face corners, material, points in cells)
     for group in model['groups']:
@@ -4308,6 +4327,15 @@ def one_tree(model, trunk, crown):
         for p in f[4]:
             at.setdefault(near(p), []).append(n)
     crowns = [f for f in faces if f[3] == index.get(crown)]
+    # a forest of one material takes its tree below (whole_tree); else each bough goes whole to the trunk nearest its nearest corner
+    boughs = [] if trunk == crown else clusters_of(crowns)
+    middles = [tuple((min(p[i] for f in c for p in f[4]) + max(p[i] for f in c for p in f[4])) / 2 for i in (0, 2)) for c in clusters_of(trunks)]
+    far = lambda bough, m: min(math.hypot(p[0] - m[0], p[2] - m[1]) for f in bough for p in f[4])
+    rooted = []
+    for bough in boughs:
+        away, at_ = min((far(bough, m), n) for n, m in enumerate(middles))
+        if away <= BOUGH_ROOT:
+            rooted.append((middles[at_], bough))
     first, left = None, set(range(len(trunks)))
     for start in sorted(left, key=lambda n: (trunks[n][4][0][2], trunks[n][4][0][0])):      # trunk by trunk, until one wears the crown
         if start not in left:
@@ -4323,7 +4351,7 @@ def one_tree(model, trunk, crown):
         one = [trunks[n] for n in seen]
         points = [p for f in one for p in f[4]]
         mx, mz = ((min(p[i] for p in points) + max(p[i] for p in points)) / 2 for i in (0, 2))
-        worn_ = [f for f in crowns if all(math.hypot(p[0] - mx, p[2] - mz) <= TREE_REACH for p in f[4])]
+        worn_ = [f for m, bough in rooted if math.hypot(m[0] - mx, m[1] - mz) < 0.05 for f in bough]
         if trunk == crown:
             first = first or (one + worn_, mx, mz)
         # a tree is a trunk with its crown over it: what reaches no higher than the trunk is a sprig at its foot
@@ -4609,12 +4637,18 @@ def kind_dress(romfs, world, work, kind):
         uris['wall'] = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
         write(os.path.join(world, uris['wall']), data)
         files |= {uris['wall'], *worn(data)}
-        wide = footprint(tree)
-        scale = min(1, round(1.5 / wide, 4)) if wide else 1      # a crown may lean a quarter cell over its neighbours
+        forest = entry['tree']['trunk'] == entry['tree']['crown']
+        # a tree of a trunk and a crown is measured as it is seen, its leaf picture's holes left out; a crown may lean a quarter cell
+        # over its neighbours. A forest of one material keeps its widest ground extent.
+        seen = [] if forest else tree_seen(tree, (mx, mz), leaf_alpha(model, entry['tree']['crown'], texdir))
+        wide = 2 * max(w for _, w in seen) if seen else footprint(tree)
+        scale = min(1, round(1.5 / wide, 4)) if wide else 1
         extra.update(wall_scale=scale, wall_lift=round(-low * scale, 4))
+        if seen:
+            extra['wall_seen'] = round(wide / 2, 4)
         if 'views' in table:      # what the camera pass reads (hides)
-            extra.update(wall_profile=tree_profile(tree, (mx, mz)), pitch=table['views']['open'][0])
-        if entry['tree']['trunk'] == entry['tree']['crown'] and tree.get('whole'):      # a fir of the forest: a second, big size
+            extra.update(wall_profile=seen or tree_profile(tree, (mx, mz)), pitch=table['views']['open'][0])
+        if forest and tree.get('whole'):      # a fir of the forest: a second, big size
             big = min(1, round(3.5 / wide, 4)) if wide else 1
             extra['wall_big'] = dict(scale=big, lift=round(-low * big, 4))
         edges = {}
@@ -5337,6 +5371,70 @@ def tree_profile(model, middle, bands=12):
         inside = [math.hypot(p[0] - middle[0], p[2] - middle[1]) for p in points if high * i / bands <= p[1] - low <= high * (i + 1) / bands + 1e-9]
         wide = max(inside) if inside else wide
         out.append((round(high * (i + 1) / bands, 4), round(wide, 4)))
+    return out
+
+
+def leaf_alpha(model, material, texdir):
+    """{material: (its picture's see-through, the share under which it is cut)} of `material`, as tree_seen takes it; {} where it is
+    not cut."""
+    found = next((m for m in model['materials'] if m.get('name') == material), None)
+    if not found or not found.get('switches', {}).get('DiscardEnable') or not found.get('maps'):
+        return {}
+    name = model['textures'][dict(found['maps']).get('Texture01', found['maps'][0][1])]
+    path = os.path.join(texdir, name + '.png')
+    if not os.path.isfile(path):
+        return {}
+    with Image.open(path) as picture:
+        return {material: (picture.convert('RGBA').getchannel('A'), found.get('values', {}).get('DiscardValuie', 0.5))}
+
+
+def tree_seen(model, middle, alpha, bands=16, step=0.02):
+    """[(height over the tree's lowest point, its seen half-width)] in `bands` heights, the top last: half the length of a level line that
+    the crown covers, the holes of `alpha`'s pictures left out, the mean over the four sides at 0, 45, 90 and 135 degrees."""
+    faces, low, high = [], math.inf, -math.inf
+    for group in model.get('groups', ()) if isinstance(model, dict) else ():
+        mesh = model['meshes'][group['mesh']]
+        _, cols = gf2glb.decoded(mesh)
+        for poly in mesh['polys']:
+            name = model['materials'][poly['material']]['name']
+            for t in range(0, len(poly['faces']) - 2, 3):
+                ids = poly['faces'][t:t + 3]
+                points = [[c / UNITS for c in placed(model['bones'], group['bone'], cols[0][v][:3])] for v in ids]
+                low, high = min(low, *(p[1] for p in points)), max(high, *(p[1] for p in points))
+                if name in alpha or not alpha:
+                    faces.append((alpha.get(name), [(p, cols[3][v][:2] if 3 in cols else (0, 0)) for p, v in zip(points, ids)]))
+    if low > high:
+        return []
+    span, out = high - low, []
+    ways = [(math.cos(math.radians(a)), math.sin(math.radians(a))) for a in (0, 45, 90, 135)]
+    for band in range(bands):
+        lengths = []
+        for part_ in (0.25, 0.75):
+            y = low + span * (band + part_) / bands
+            crossed = []      # (the picture, the two ends where a face crosses the height)
+            for picture, corners in faces:
+                ends = []
+                for (p, u), (q, w) in zip(corners, corners[1:] + corners[:1]):
+                    if (p[1] - y) * (q[1] - y) < 0:
+                        k = (y - p[1]) / (q[1] - p[1])
+                        ends.append(([p[i] + k * (q[i] - p[i]) for i in (0, 2)], [u[i] + k * (w[i] - u[i]) for i in (0, 1)]))
+                if len(ends) == 2:
+                    crossed.append((picture, ends))
+            for cos, sin in ways:
+                covered_ = set()
+                for picture, ((p, u), (q, w)) in crossed:
+                    a, b = ((e[0] - middle[0]) * cos + (e[1] - middle[1]) * sin for e in (p, q))
+                    n = max(1, int(abs(b - a) / (step / 2)) + 1)
+                    for i in range(n):
+                        k = (i + 0.5) / n
+                        if picture:
+                            image, cut = picture
+                            s, t = (u[j] + k * (w[j] - u[j]) for j in (0, 1))
+                            if image.getpixel((int(s % 1 * image.width) % image.width, int((1 - t) % 1 * image.height) % image.height)) < cut * 255:
+                                continue
+                        covered_.add(math.floor((a + k * (b - a)) / step))
+                lengths.append(len(covered_) * step)
+        out.append((round(span * (band + 1) / bands, 4), round(sum(lengths) / len(lengths) / 2, 4)))
     return out
 
 
