@@ -28,16 +28,17 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: Sand where the beach is sand, and small boulders that are small
+### What's new in <version>: Small boulders that are small, and a stair up Mt. Ember
 
-The beaches of the Sevii Islands, the Safari Zone's rest houses and the Trainer Tower look more like FireRed's. The list below says what changed since 2.2.4.
+Boulders on the Sevii Islands, Mt. Ember's summit, the Safari Zone's rest houses and the Trainer Tower look more like FireRed's. The list below says what changed since 2.2.4.
 
 **Maps**
 
-- Fences, signs and rocks on a beach stand on sand, not on a strip of lawn, on the Sevii Islands and in the Safari Zone.
 - FireRed's small round boulders are low round rocks. They stood as high as a person.
 - Mt. Ember: the way up to the summit is a stair, with no doorway standing across it.
 - The switch under the truck by the S.S. Anne lies on its statue's plinth, not in the air beside it.
+- The S.S. Anne leaves a wake behind her as she sails.
+- Water in a dim cave is as dim as the cave around it.
 
 **Rooms**
 
