@@ -50,3 +50,19 @@ def test_a_part_with_no_picture_and_a_shaded_side_is_lit_from_above(tmp_path):
     assert Image.open(tmp_path / bd_model.NO_GLINT).convert('RGB').getextrema() == ((0, 0), (0, 0), (0, 0))
     bd_model.lit_tables(str(tmp_path / 'other'), {'hand_0': bd_model.own_look(material())[1]})
     assert not (tmp_path / 'other').exists()
+
+
+def test_a_shaded_part_with_a_cascade_is_shaded_in_flat_steps(tmp_path):
+    """HAMMER ARM's arm was shaded smoothly where the real one is solid orange in flat steps: its material counts them
+    (`_Cascade` 5; that the number is the steps' count is a reading of its name)."""
+    tree = material()
+    tree['m_SavedProperties']['m_Floats'] += [('_BlendShadowScale', 0.5), ('_Cascade', 5.0)]
+    _, look = bd_model.own_look(tree)
+    assert look['lit']['shade_table'] == 'made/pictures/bd-steps-5.png'
+    bd_model.lit_tables(str(tmp_path), {'hand_0': look})
+    from PIL import Image
+    ramp = [p[0] for p in Image.open(tmp_path / look['lit']['shade_table']).convert('RGB').crop((0, 0, 256, 1)).getdata()]
+    # u is half the facing plus a half: what faces away is the first step, and each further fifth of the facing one more
+    assert sorted(set(ramp)) == [0, 64, 128, 191, 255] and ramp == sorted(ramp) and ramp[:128] == [0] * 128
+    assert ramp.count(255) in range(24, 28)
+    assert 'shade_table' not in bd_model.own_look(material())[1]
