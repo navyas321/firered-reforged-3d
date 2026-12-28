@@ -1581,3 +1581,16 @@ def test_the_inside_of_a_shut_mass_takes_the_sand_two_cells_off_and_no_lawn():
     assert made_ground.laid(zone)['floor'] == ['sss'] * 3
     lawn = dict(zone, cells=['.##.'] * 3, walls=['    '] * 3, floor=['s  g'] * 3)
     assert made_ground.laid(lawn)['floor'] == ['ss g'] * 3, 'the cell beside the lawn stays lawn'
+
+
+def test_a_shut_mass_beside_a_sand_walk_stands_higher_than_the_walk():
+    """Navel Rock: the shut ground beside the walk lay flat at its height and read as ground one can walk on (BUG-5e1a7bd7). A rock one
+    cell deep is an edge and stays."""
+    zone = dict(zone='x', kind='route', cells=['.##~'] * 3, walls=[' rr '] * 3, floor=['s  s'] * 3, floor_kinds={'s': 'sand', 'g': 'grass'},
+                heights=[[81, 81, 81, 0]] * 3)
+    _, faces = made_ground.rock_field(zone)
+    assert [faces[1, 1][0], faces[2, 1][0]] == [1.81, 1.81]
+    _, faces = made_ground.rock_field(dict(zone, cells=['.#~~'] * 3, walls=[' r  '] * 3))
+    assert faces[1, 1][0] < 1.5, 'one deep: an edge'
+    _, faces = made_ground.rock_field(dict(zone, floor=['g  g'] * 3))
+    assert faces[1, 1][0] < 1.5, 'a lawn walk keeps its edge'
