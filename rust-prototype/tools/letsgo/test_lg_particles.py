@@ -52,3 +52,27 @@ def test_a_trail_lying_across_is_solid_where_its_sides_are(tmp_path):
         e = {'picture': {'file': name + '.png'}, 'trail': {'lay': 'across', 'alpha': [[0.0, 0.0], [1.0, 1.0]]}}
         made.square_ends({'f': [e]}, str(tmp_path))
         assert bool(e['trail'].get('solid_edge')) == solid, name
+
+
+def born(shape, count, parts):
+    block = bytearray(0xb00)
+    block[0x838], block[0x83d] = shape, parts
+    struct.pack_into('<f', block, 0x800, count)
+    return lg_particles.emitter('e', bytes(block))
+
+
+def test_a_ball_in_equal_parts_bears_one_particle_to_each_part(monkeypatch):
+    """Shape 6 is a ball in equal parts and 0x83d how many: one emission bears one particle at each, the count word does not multiply it
+    (a reading: JUMP KICK's twenty rays; Brilliant Diamond's twins equal the byte in 49 of 110 pairs, the count word in 25)."""
+    e = born(6, 5.0, 20)
+    assert e['count'] == 20.0 and e['sphere_parts'] == 20
+    assert born(4, 5.0, 20)['count'] == 5.0
+    for parts in (0, 1):
+        assert born(6, 5.0, parts)['count'] == 5.0 and 'sphere_parts' not in born(6, 5.0, parts)
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'sphere_parts'})
+    assert born(6, 5.0, 20)['count'] == 5.0 and 'sphere_parts' not in born(6, 5.0, 20)
+
+
+def test_sphere_parts_is_a_drawn_word():
+    move = {'steps': [{'do': 'particle', 'file': 'f'}], 'unread': []}
+    assert made.lacks(move, {'f': [{'sphere_parts': 20, 'count': 20.0}]}, {}) == []

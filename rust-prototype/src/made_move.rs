@@ -3323,6 +3323,23 @@ mod tests {
         }
     }
 
+    /// JUMP KICK's rays (BUG-5e1a7be5): the file's ball in equal parts, twenty streaks to every side, not by chance.
+    #[test]
+    fn a_ball_in_equal_parts_spreads_its_births_evenly() {
+        let m = lone(r#"{"count":20,"life":30,"size":[5,5,5],"shape":"sphere","sphere_parts":20,"radius":[10,10,10],"speed":5,"draw":"stretched"}"#);
+        let unit = |v: [f32; 3]| { let n = v.iter().map(|c| c * c).sum::<f32>().sqrt(); v.map(|c| c / n) };
+        let ways: Vec<[f32; 3]> = m.sprites(2., anchor).iter().map(|s| unit(s.along.expect("flies"))).collect();
+        assert_eq!(ways.len(), 20);
+        for (i, a) in ways.iter().enumerate() {
+            for b in &ways[i + 1..] {
+                let cos: f32 = (0..3).map(|k| a[k] * b[k]).sum();
+                assert!(cos < 0.3f32.cos(), "{a:?} {b:?}");
+            }
+        }
+        let sum: f32 = (0..3).map(|k| ways.iter().map(|w| w[k]).sum::<f32>().powi(2)).sum::<f32>().sqrt();
+        assert!(sum < 2., "{ways:?}");
+    }
+
     /// How far the births of forty lie apart on each axis.
     fn born_over(emitter: &str) -> [f32; 3] {
         let at: Vec<[f32; 3]> = lone(emitter).sprites(0., anchor).iter().map(|s| s.pos).collect();

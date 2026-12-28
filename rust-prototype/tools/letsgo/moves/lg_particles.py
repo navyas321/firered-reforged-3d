@@ -69,7 +69,7 @@ def said(block):
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`), 'bend' (a distortion emitter, 0x908 = 1: it paints nothing and bends what is behind it).
 # A kind that is not here is read and changes nothing (a distortion emitter then keeps its move from being made).
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'camera_ground', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'bd_push', 'camera_file'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'camera_ground', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'bd_push', 'camera_file', 'sphere_parts'))
 # How far a distortion's shift reaches: the number its program adds to the projected place, in units of the game's world.
 BEND_REACH = 25.0
 
@@ -194,6 +194,10 @@ def emitter(name, block):
          'radius': _three(block, 0x85c), 'position_random': _f(block, 0x810), 'follows': block[0x753] != 1}
     if block[0x838] == 2:               # the circle in equal parts, their number at 0x880: a burst is one to each (a reading)
         e['count'] *= max(1, _i(block, 0x880))
+    if block[0x838] == 6 and 'sphere_parts' in ON and block[0x83d] > 1:
+        # A ball in equal parts, their number at 0x83d: one emission bears one particle at each, the count word does not multiply it
+        # (a reading: JUMP KICK's twenty rays; Brilliant Diamond's twins: the byte in 49 of 110 pairs, the count word in 25).
+        e['count'], e['sphere_parts'] = float(block[0x83d]), block[0x83d]
     e.update(_motion(block))
     if block[0x995] in (1, 2) and 'fade' in ON:
         # A part fades by how squarely its face is to the eye: a smooth step from the first number to the second (the file's
@@ -464,9 +468,14 @@ def primitives(d):
 
 def v_turned(mesh, block):
     """A mesh whose first picture repeats across is read with V turned (a reading: of 34 faded-edge meshes of the moves, 16 of 16 with
-    a repeating first picture fit only turned and 14 of 14 with a clamped one only as filed; why the file does it is not known)."""
+    a repeating first picture fit only turned and 14 of 14 with a clamped one only as filed; why the file does it is not known).
+    Not where that picture is clamped down and the file gives it a slide or a start down (0x2c4, 0x2cc), or its sheet has cells under
+    one another (0x30c): the program lays V as filed, and turned the band or the crown is gone (design 12-28: TRI ATTACK, JUMP KICK)."""
     at = lg_particle.SLOT_ID
-    if not struct.unpack_from('<Q', block, at)[0] or block[at + lg_particle.SLOT_WRAP] != lg_particle.WRAPS.index('repeat'):
+    wrap = block[at + lg_particle.SLOT_WRAP:at + lg_particle.SLOT_WRAP + 2]
+    if not struct.unpack_from('<Q', block, at)[0] or wrap[0] != lg_particle.WRAPS.index('repeat'):
+        return mesh
+    if wrap[1] == lg_particle.WRAPS.index('clamp') and (_f(block, 0x2c4) or _f(block, 0x2cc) or _f(block, lg_particle.SLOT_CELLS + 4) > 1):
         return mesh
     return dict(mesh, uv=[[u, round(1.0 - v, 4) + 0.0] for u, v in mesh['uv']])
 
