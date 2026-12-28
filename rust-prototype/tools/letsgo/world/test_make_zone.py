@@ -15,6 +15,7 @@ from PIL import Image
 import make_materials
 import made_buildings
 import gf2glb
+import made_ground
 import make_zone
 import made_land
 import made_gates
@@ -2237,18 +2238,18 @@ def test_no_doorway_stands_where_firered_s_stair_runs_on():
     assert make_zone.buildings(zone, {'isle': zone, 'top': {'kind': 'cave'}}, Doors())[0] == []
 
 
-def test_a_stair_past_a_way_out_is_laid_as_a_flat_flight_and_stands_no_block():
+def test_a_stair_past_a_way_out_is_laid_as_a_climbing_flight_and_stands_no_block():
     """Mt. Ember (29,2..6): the stair FireRed draws past the way up was four wall blocks stacked like crates (BUG-5e1a7bc7)."""
     cells = ['.#.', '.#.', '...', '...']
-    zone = dict(zone='isle', kind='route', cells=cells, heights=[[50] * 3] * 4, floor=['rxr', 'rxr', 'rrr', 'rrr'],
+    zone = dict(zone='isle', kind='route', cells=cells, heights=[[50, 125, 50], [50, 75, 50], [50] * 3, [50] * 3], floor=['rxr', 'rxr', 'rrr', 'rrr'],
                 floor_kinds={'x': 'stairs', 'r': 'rock'}, doors=[dict(id='isle:door:0', cells=[[1, 2]], dir='north', to='top')])
-    assert make_zone.lying_stairs(zone) == {(1, 1): 0, (1, 0): 0}
+    assert made_ground.shut_flights(zone) == {(1, 1), (1, 0)}
     cuts = {part: (part, 0.0) for part in ('left', 'middle', 'right', 'narrow_left', 'narrow_right')}
     got = make_zone.stair_pieces(zone, cuts)
     assert sorted((r['model'], r['at'], r['turn']) for r in got) == [
-        ('narrow_left', [1.25, 0.535, 0.5], 0), ('narrow_left', [1.25, 0.535, 1.5], 0),
-        ('narrow_right', [1.75, 0.535, 0.5], 0), ('narrow_right', [1.75, 0.535, 1.5], 0)]
-    assert all(r['scale'][1] == make_zone.STAIR_LAIN for r in got)
+        ('narrow_left', [1.25, 0.535, 1.5], 0), ('narrow_left', [1.25, 1.035, 0.5], 0),
+        ('narrow_right', [1.75, 0.535, 1.5], 0), ('narrow_right', [1.75, 1.035, 0.5], 0)]
+    assert all(r['scale'][1] == 1 for r in got)
 
 
 def test_a_boulder_firered_draws_against_a_wall_is_one_on_a_place_with_rocks_of_its_own():
@@ -4267,13 +4268,14 @@ def test_past_an_open_edge_stand_the_border_s_own_pieces_level():
 
 
 def test_a_cave_s_course_stands_on_the_back_line_of_its_slope():
-    """D-1665: the cut is stood by its top line, half a cell back into the rock, so its foot comes down at the cell's edge; a door side stays."""
+    """D-1665: the cut is stood by its top line, half a cell back into the rock, so its foot comes down at the cell's edge; a door side stays, but the
+    camera's side of a way leans like its neighbours (BUG-5e1a7bee: standing alone it left a wedge of rock before a ladder)."""
     zone = dict(zone='den', kind='cave', width=4, height=2, cells=['....', '####'], heights=[[0] * 4] * 2, walls=['    ', 'rrrr'])
     edge = dict(model='pieces/long.glb', length=2, top=1.0, lengths={2: [('pieces/long.glb', 0.0)], 1: [('pieces/one.glb', 0.0)]}, corner=None)
     dress = dict(floor={'cave': 'pieces/floor.glb'}, wall='pieces/block.glb', edges={'r': edge}, rock=True)
     stood = lambda z: {p['at'][2] for p in make_zone.dressed(z, dress, ground=False) if p['model'] != 'pieces/floor.glb' and p['turn'] == 180 and 0 < p['at'][0] < 4 and p['at'][2] < 2}      # the first course
     assert stood(zone) == {1.35}      # 0.15 proud of the made slope, or only its bulges show
-    assert 1.0 in stood(dict(zone, doors=[dict(cells=[[0, 0]])]))
+    assert stood(dict(zone, doors=[dict(cells=[[0, 0]])])) == {1.35}
 
 
 def test_a_cave_s_made_ground_wears_the_course_s_own_top_and_its_pit(tmp_path, monkeypatch):
