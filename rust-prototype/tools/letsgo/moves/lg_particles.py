@@ -39,7 +39,7 @@ def _keys(b, where, wide):
 # how the picture is laid on what is behind it
 BLENDS = ('over', 'add', 'subtract', 'screen', 'multiply')
 # the volume particles are born in, by its number (circle: the edge; disc: all of it; ball: a filled sphere; drum: a filled cylinder;
-# line_z: a line along the emitter's z, where Let's Go keeps a line's length, its x left at 1)
+# line_z: a line along the emitter's z, in equal parts (13) or by chance (12); its length, centre and parts are words of its own)
 SHAPES = ('point', 'circle', 'circle', 'disc', 'sphere', 'sphere', 'sphere', 'ball', 'cylinder', 'drum', 'box', 'block', 'line_z', 'line_z',
           'rectangle', 'mesh')
 
@@ -208,6 +208,12 @@ def emitter(name, block):
         # (a reading: JUMP KICK's twenty rays; Brilliant Diamond's twins: the byte in 49 of 110 pairs, the count word in 25).
         e['count'], e['sphere_parts'] = float(block[0x83d]), block[0x83d]
     e.update(_motion(block))
+    if block[0x838] in (12, 13):
+        # A line has words of its own, its length and its centre (-1: from the node on, 0: about it, 1: up to it); the radius is
+        # not the line's. Kind 13 stands in equal parts (their number), kind 12 by chance.
+        e['line'] = [_f(block, 0x858), _f(block, 0x854)]
+        if block[0x838] == 13 and _i(block, 0x888) > 0:
+            e['line_parts'] = _i(block, 0x888)
     if block[0x995] in (1, 2) and 'fade' in ON:
         # A part fades by how squarely its face is to the eye: a smooth step from the first number to the second (the file's
         # own program). Kinds 1 and 2 do the same sum.
