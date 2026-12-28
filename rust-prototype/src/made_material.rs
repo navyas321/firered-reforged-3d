@@ -17,7 +17,7 @@ pub(super) const WGSL: &str = r#"
 #import bevy_pbr::view_transformations::depth_ndc_to_view_z
 #import bevy_pbr::mesh_view_bindings::{view, lights}
 
-struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32>, kill: vec4<f32> };
+struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32>, kill: vec4<f32>, water_x: vec4<f32>, water_z: vec4<f32>, water_y: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
@@ -41,6 +41,20 @@ fn sphere_at(n: vec3<f32>, e: vec3<f32>) -> vec2<f32> {
     let r = e - 2.0 * dot(h, e) * h;
     let m = 2.0 * length(r + vec3<f32>(0.0, 0.0, 1.0));
     return vec2<f32>(0.5 + r.x / m, 0.5 - r.y / m);
+}
+
+// How much of a fall's card is left in its water's box (made_material.rs `water_share`).
+fn water_share(at: vec3<f32>) -> f32 {
+    var west = p.water_x.z;
+    var east = p.water_x.w;
+    if (at.z < p.water_z.y) {
+        west = p.water_x.x;
+        east = p.water_x.y;
+    }
+    let across = smoothstep(0.0, max((east - west) / 4.0, 0.0001), min(at.x - west, east - at.x));
+    let ends = smoothstep(0.0, max((p.water_z.z - p.water_z.y) / 4.0, 0.0001), p.water_z.z - at.z) * smoothstep(0.0, max(p.water_z.y - p.water_z.x, 0.0001), at.z - p.water_z.x);
+    let up = 1.0 - smoothstep(0.0, max(p.water_y.y / 2.0, 0.0001), at.y - (p.water_y.x + p.water_y.y / 2.0));
+    return across * ends * up * smoothstep(0.0, 0.25, at.y - (p.water_y.x - 0.25));
 }
 
 // The card's corner turned by minus `angle` about its middle, before a picture is laid on it.
@@ -258,6 +272,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     // A soft particle thins as the solid scene comes up behind it.
     var fade = 1.0;
+    // A fall's foam and mist thin to nothing toward the rim of their water's box (BUG-5e1a7bcc).
+    if (p.water_y.z > 0.5) {
+        fade = water_share(in.world_position.xyz);
+        alpha = alpha * fade;
+    }
     if (p.soft.x > 0.0) {
         let at = vec2<i32>(in.position.xy);
         var solid = textureLoad(depth, at, 0, 0);
@@ -267,7 +286,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             solid = max(solid, after);
         }
         let behind = depth_ndc_to_view_z(in.position.z) - depth_ndc_to_view_z(solid);
-        fade = clamp(behind / p.soft.x, 0.0, 1.0);
+        fade = fade * clamp(behind / p.soft.x, 0.0, 1.0);
         alpha = alpha * clamp(behind / p.soft.x, 0.0, 1.0);
     }
     // z, w: a mesh fades by how squarely its face is to the eye, a smooth step between the two (none where they are one).
@@ -343,6 +362,10 @@ pub(super) struct Particle {
     pub plus: Vec4,
     /// x: a texel whose alpha is at most this is not drawn (`made_move::Emitter::alpha_test`; 0: none).
     pub kill: Vec4,
+    /// A fall's water box (`made_move::Water`): its four x; its north, foot and south; level, high, a mark above a half that it is there.
+    pub water_x: Vec4,
+    pub water_z: Vec4,
+    pub water_y: Vec4,
 }
 
 /// The colour of a laid-over card: a soft card of the made world (`world` 1) holds none over white, as Let's Go's picture
@@ -384,6 +407,23 @@ mod turn_tests {
         }
         assert_eq!(super::turned([0.3, 0.7], 0.), [0.3, 0.7]);
     }
+}
+
+/// How much of a fall's card is left at `at` in its water's box (`made_move::Water`): thinning to nothing toward the box's sides (the fall's
+/// north of its foot line, the pool's south of it), its two ends, half its height over the water and just under it; 1 with no box. The shader
+/// says the same (BUG-5e1a7bcc: the foam stood solid on rock and floor; the figures of the box are ours, from Diamond's Victory Road).
+#[cfg(test)]
+pub(super) fn water_share(at: Vec3, water: Option<firered_native_prototype::made_move::Water>) -> f32 {
+    let Some([x, z, y]) = water else { return 1. };
+    let step = |v: f32, over: f32| {
+        let t = (v / over.max(1e-4)).clamp(0., 1.);
+        t * t * (3. - 2. * t)
+    };
+    let (west, east) = if at.z < z[1] { (x[0], x[1]) } else { (x[2], x[3]) };
+    let across = step((at.x - west).min(east - at.x), (east - west) / 4.);
+    let ends = step(z[2] - at.z, (z[2] - z[1]) / 4.) * step(at.z - z[0], z[1] - z[0]);
+    let up = 1. - step(at.y - (y[0] + y[1] / 2.), y[1] / 2.);
+    across * ends * up * step(at.y - (y[0] - 0.25), 0.25)
 }
 
 /// How much of a soft particle is left with the solid scene `behind` cells behind it along the eye's line, `distance` its own.
@@ -1196,5 +1236,19 @@ mod tests {
         let state = |screen| file_blend(Blend::Screen, screen).map(|s| (s.color.src_factor, s.color.dst_factor, s.color.operation));
         assert_eq!(state(true), Some((F::OneMinusDst, F::One, O::Add)));
         assert_eq!(state(false), None);
+    }
+
+    #[test]
+    fn a_card_thins_to_nothing_toward_its_water_s_rim() {
+        // the Ember Spa's west fall: fall 6..8, pool 5..8, north 4, foot 5, south 7, level 0, half its width high
+        let west = Some([[6., 8., 5., 8.], [4., 5., 7., 0.], [0., 1., 1., 0.]]);
+        let at = |x: f32, y: f32, z: f32| water_share(Vec3::new(x, y, z), west);
+        assert_eq!(at(6.5, 0.2, 6.), 1.);
+        assert_eq!((at(5., 0.2, 6.), at(8., 0.2, 6.)), (0., 0.));
+        assert_eq!(at(5. + 3. / 8., 0.2, 6.), 0.5);
+        assert_eq!((at(6.5, 1., 6.), at(6.5, 0.5, 6.), at(6.5, 0.2, 7.)), (0., 1., 0.));
+        assert_eq!((at(5.5, 0.2, 4.5), at(6.5, -0.25, 6.)), (0., 0.), "outside the fall north of its foot; under the water");
+        assert_eq!(water_share(Vec3::new(99., 9., 99.), None), 1.);
+        assert!(WGSL.contains("if (p.water_y.z > 0.5)") && WGSL.contains("fn water_share(at: vec3<f32>) -> f32"));
     }
 }
