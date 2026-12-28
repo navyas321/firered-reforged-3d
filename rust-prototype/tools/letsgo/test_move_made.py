@@ -531,6 +531,21 @@ def test_a_models_own_motion_started_later_is_what_the_player_does():
     assert left(dict(state, state='made_other'), settings) == ['step model_config', 'step model_state']
 
 
+def test_a_state_named_beside_a_one_clip_models_own_motion_is_that_motion():
+    """Brilliant Diamond's 480 and 501 (a reading): the model holds one clip, no file holds the state's name, and the move asks for it
+    in the frame the model starts, together with the clip by its number or with the model's own settings file."""
+    model = {'do': 'model', 'at': 5, 'to': 20, 'handle': 3, 'file': 'x/made_hand.gfbmdl'}
+    state = {'do': 'model_state', 'at': 5, 'to': 5, 'handle': 3, 'state': 'made_hand_y'}
+    clip = {'do': 'model_clip', 'at': 5, 'to': 5, 'handle': 3, 'index': 0}
+    settings = {'do': 'model_config', 'at': 5, 'to': 5, 'handle': 3, 'file': 'anm/made_hand.gfbanmcfg'}
+    left = lambda *steps, states=None: made.lacks({'steps': [model, *steps], 'unread': []}, {}, {'x/made_hand.gfbmdl': 'models/h.glb'}, states)
+    assert left(clip, state) == [] and left(settings, state) == []
+    assert left(state) == ['step model_state']                                     # named alone: nothing says it is the one motion
+    assert left(dict(clip, at=9), dict(state, at=9)) == ['step model_clip', 'step model_state']          # later than the start
+    assert left(clip, state, states={'x/made_hand.gfbmdl': ['Play', 'made_shut']}) == ['step model_state']      # it holds others
+    assert left(dict(settings, file='anm/made_other.gfbanmcfg'), state) == ['step model_config', 'step model_state']
+
+
 def test_a_picture_that_lies_in_another_particle_file_is_given_to_its_emitter():
     slot = lambda k, name: {'slot': k, 'picture': name, 'across': 2, 'down': 1, 'frames': 2}
     own = {'emitters': [{'name': 'all here', 'slots': [slot(0, 'a')]},

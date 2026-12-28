@@ -1447,6 +1447,21 @@ def own_clip(step, steps):
     return step['file'].rsplit('/', 1)[-1].rsplit('.', 1)[0] == own if 'file' in step else step.get('index') == 0
 
 
+def names_its_one_motion(step, steps, states):
+    """Whether a `model_state` step of another name is the model's one motion all the same (a reading: 480 STORM THROW, 501 QUICK
+    GUARD): the model holds one clip and no file holds the name, and in the frame the model starts the move asks, beside the state,
+    for that clip by its number or for the model's own settings file. A state named alone, or later, or of a model with more motions,
+    stays held."""
+    model = next((m for m in steps if m['do'] == 'model' and m.get('handle') == step.get('handle') and m['at'] == step['at']), None)
+    if step['do'] != 'model_state' or not model or (states or {}).get(model['file']):
+        return False
+    own = model['file'].rsplit('/', 1)[-1].rsplit('.', 1)[0]
+    return any(s.get('handle') == step.get('handle') and s['at'] == step['at']
+               and (s['do'] == 'model_clip' and s.get('index') == 0 and 'file' not in s
+                    or s['do'] == 'model_config' and s.get('file', '').rsplit('/', 1)[-1].rsplit('.', 1)[0] == own)
+               for s in steps)
+
+
 def black_part(models, held, materials):
     """Whether one of the move's `models` has a part that names a black colour, no picture and no edge light: the game can only be
     adding it or mixing it by a way not read, and drawn as it stands it is a solid black shape."""
@@ -1606,7 +1621,8 @@ def lacks(move, files, models, states=None, black=False, unshaded=False, glintin
         if do == 'sound':
             if not step.get('waves'):
                 out.add('a sound not made')
-        elif do in ('model_clip', 'model_state', 'model_config') and (own_clip(step, move['steps']) or has_state(step, move['steps'], states)):
+        elif do in ('model_clip', 'model_state', 'model_config') and (own_clip(step, move['steps']) or has_state(step, move['steps'], states)
+                                                                    or names_its_one_motion(step, move['steps'], states)):
             pass
         elif do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)) and not (
                 do == 'motion' and step.get('who') == 0 and step.get('motion') == 8) and not (     # the user's run (a reading)
