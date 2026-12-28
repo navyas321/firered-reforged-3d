@@ -33,6 +33,10 @@ const POINTS: [(usize, &str, &str); 14] = [
 /// The one switch of the table's names: off, each number takes only the bone it took before.
 const GAMES_NAMES: bool = true;
 
+/// BUG-c6de142b: within one Diamond set an added part is drawn over its laid-over parts of the same order (a reading: in the game's own
+/// frames the glow's light lies on FLAME WHEEL's wings). Off: their turn falls to the depth sort.
+const ADDED_LAST: bool = true;
+
 /// A model's node, `value` of it kept at each number it stands for: the game's name for the number goes ahead of the bone it took
 /// before (`by_name` holds which numbers have theirs). The numbers it was taken for.
 fn take<T: Copy>(at: &mut [Option<T>; 16], by_name: &mut [bool; 16], name: &str, value: T) -> Vec<usize> {
@@ -1167,10 +1171,12 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     TwoColour { particle, picture: image, worn, shine, last, through: s.through, blend: s.blend, depth: depth.clone(), order: 0. }
             };
             let mut part = 0;               // an ordered part's number among its file's and emitter's
-            let material = if s.file_place.is_none() && cover.is_none() && emitter.order == 0 {
+            let over_its_set = ADDED_LAST && s.screen && matches!(s.blend, Blend::Add | Blend::Screen)
+                && files.get(&s.file).is_some_and(|set| set.iter().any(|e| e.blend == Blend::Over && e.order == emitter.order));
+            let material = if s.file_place.is_none() && cover.is_none() && emitter.order == 0 && !over_its_set {
                 made.two.entry(state.clone()).or_insert_with(|| twos.add(build())).clone()
             } else {
-                let order = order_bias(camera, s.file_place, cover, s.emitter, place.translation) + said_bias(emitter.order);
+                let order = order_bias(camera, s.file_place, cover, s.emitter, place.translation) + said_bias(emitter.order) + if over_its_set { 0.005 } else { 0. };
                 // (to the millimetre: a material is rewritten only where it changes)
                 let at = (order * 1000.).round() as i32;
                 let nth = ordered.entry((s.file.clone(), s.emitter)).or_default();
