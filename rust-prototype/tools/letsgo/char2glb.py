@@ -10,6 +10,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, gfbmdl, gfbanm, bntx, eye_steps, flame_mask
 import lg_motion
+import face_filler
 import lg_iris
 from gf2glb import GLB, quat_xyz, decode_vertices, tex_name
 
@@ -1469,6 +1470,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     # EY-10: a Pokemon's left and right eye pair shows one frame, mirrored (a Pokemon-only rule, MR-8).
     pair_rests, pair_report = eye_pair_rests(m, texdir, flip_v) if is_pokemon_model(m) else ({}, [])
     iris_written, iris_raws = {}, {}
+    face_seen = {}      # each face part as written, for the filler rule (face_filler)
     for grp in m['groups']:
         mesh = m['meshes'][grp['mesh']]
         n, cols = decode_vertices(mesh)
@@ -1584,6 +1586,10 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 raw = cols.get(3, [(0, 0)] * n)
                 tuv = written_uv(raw, (su, sv), (tu, tv), flip_v)
                 pa = dict(attrs, TEXCOORD_0=g.acc(tuv, 'VEC2'))
+            if CURRENT_PACK.startswith('pm') and ex['kind'] == KIND_CHAR and tn:
+                wraps = mat.get('wraps', {})
+                face_seen.setdefault(mat['name'], []).append((tuv if (su, sv, tu, tv) != (1.0, 1.0, 0.0, 0.0) else uv, poly['faces'],
+                                                             os.path.join(texdir, tn + '.png'), wraps.get('L0ColTex') or wraps.get('Col0Tex') or (0, 0)))
             prims.append(dict(attributes=pa, indices=g.acc(poly['faces'], 'SCALAR', comp=5125, target=34963), material=mid))
         g.j['meshes'].append(dict(name=bones[grp['bone']]['name'], primitives=prims))
         node = dict(name='mesh_' + bones[grp['bone']]['name'], mesh=len(g.j['meshes']) - 1)
@@ -1814,6 +1820,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
         # The motions' own faces, the blink and the expressions, as data beside the model (lg_motion).
         block, face_report = lg_motion.faces(m['materials'], lg_motion.collect(files, gfpak.name_hashes(pack)),
                                              {name: a for name, (a, _) in clips.items()}, flip_v)
+        face_filler.prune(g.j['materials'], block, face_seen)
         if block:
             g.j['scenes'][0].setdefault('extras', {})['lg_faces'] = block
 
