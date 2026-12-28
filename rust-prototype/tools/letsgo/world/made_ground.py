@@ -199,7 +199,29 @@ def flights(zone, of='stairs'):
     shut = {tuple(c) for c in zone.get('fall_shut', ())} if of == 'waterfall' else set()
     stairs |= shut
     under = {x for x, _ in shut}
-    return {(x, z): (heights[z][x] / 100, FALL_ROW if x in under else stair_rise(zone, stairs, x, z)) for x, z in stairs}
+    out = {(x, z): (heights[z][x] / 100, FALL_ROW if x in under else stair_rise(zone, stairs, x, z)) for x, z in stairs}
+    return {**out, **summit_stair(zone)} if of == 'stairs' else out
+
+
+SUMMIT_STEP = 0.5      # cells: what a row of the stair down a summit's flank falls
+
+
+def summit_stair(zone):
+    """{(x, z): (its middle's height, its rise)} of FireRed's stair past a summit's floor (summit_edge): shut cells floored as stairs, from the
+    edge down, a step a row (BUG-5e1a7bdb: left at the floor's height they stood over the falling flank as a brown block)."""
+    edge = summit_edge(zone)
+    kinds, floor = zone.get('floor_kinds', {}), zone.get('floor')
+    if edge is None or not floor:
+        return {}
+    cells = zone['cells']
+    heights = zone.get('heights') or [[0] * len(row) for row in cells]
+    out = {}
+    for x in range(len(cells[edge])):
+        z = edge + 1
+        while z < len(cells) and x < len(cells[z]) and cells[z][x] == '#' and kinds.get(floor[z][x]) == 'stairs':
+            out[x, z] = (round(heights[edge][x] / 100 - (z - edge - 0.5) * SUMMIT_STEP, 4), SUMMIT_STEP)
+            z += 1
+    return out
 
 
 def sunk_bed(zone):
@@ -421,6 +443,7 @@ def rock_field(zone):
         if ground == 'sand' and not any(walked(x + a, z + b) for a in (-1, 0, 1) for b in (-1, 0, 1)):
             out[x, z] = (high, 'rock')
     stood_up(zone, cells, heights, rock, out)
+    mouth_open(zone, heights, tops, out)
     return tops, out
 
 
@@ -445,6 +468,16 @@ def stood_behind_mouths(zone, rock, tops, faces):
                     continue
                 tops[u, v] = max(high, tops.get((u, v), faces.get((u, v), (0.0,))[0]))
                 faces.pop((u, v), None)
+
+
+def mouth_open(zone, heights, tops, faces):
+    """The two rows behind a cave gate's door cell lie at its floor: the gate's black dark stands there (make_zone.GATE_MOUTH), and rock
+    raised in them stood in front of it, a brown face with steps inside the arch (BUG-5e1a7bc5)."""
+    for x, z in (tuple(m) for m in zone.get('mouths', ())):
+        for v in (z - 1, z - 2):
+            if (x, v) in tops or (x, v) in faces:
+                tops.pop((x, v), None)
+                faces[x, v] = (round(heights[z][x] / 100, 4), 'rock')
 
 
 def filled(tops, faces, near):
@@ -536,7 +569,7 @@ def surface(zone, tops):
             h = heights[z][x] / 100
             if c == '~':
                 here = [(h - BED, 'bed')] * 2
-            elif c == '#' and (x, z) not in falls:
+            elif c == '#' and (x, z) not in falls and (x, z) not in stairs:
                 letter = walls[z][x] if walls else ' '
                 if letter == ' ' and zone.get('kind') == 'cave':
                     letter = 'r'
@@ -554,7 +587,7 @@ def surface(zone, tops):
             elif (x, z) in stairs or (x, z) in falls:      # the north half higher; the cell's middle height between them
                 quarter = (stairs.get((x, z)) or falls[x, z])[1] / 4
                 role = 'waterfall' if (x, z) in falls else plain      # a flight is a slope of the ground, a fall a slope of water
-                under = h - sunk_bed(zone) if (x, z) in falls else h      # whose ground is a bed under the water's line
+                under = h - sunk_bed(zone) if (x, z) in falls else stairs[x, z][0]      # whose ground is a bed under the water's line
                 here = [(under + quarter, role), (under - quarter, role)]
             else:
                 here = [(h, kind_at(x, z))] * 2

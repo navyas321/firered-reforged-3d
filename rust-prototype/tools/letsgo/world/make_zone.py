@@ -2303,14 +2303,21 @@ def kept_open(zone, blind):
 def lying_stairs(zone):
     """{(x, z): the turn} of the shut stair cells FireRed draws running on past a way out to the north or south: a stair that lies there."""
     out, cells = {}, zone.get('cells', ())
-    for door in zone.get('doors', ()) if zone.get('kind') in OPEN else ():
+    under_sky = zone.get('kind') in OPEN or zone.get('sky')      # Mt. Ember's summit is a cave under it (BUG-5e1a7bdb)
+    for door in zone.get('doors', ()) if under_sky else ():
         if door.get('dir') not in ('north', 'south'):
             continue
         dz = WAYS[door['dir']][1]
         for x, z in door['cells']:
             z += dz
-            while stair_beyond(zone, x, z) and z < len(cells) and x < len(cells[z]) and cells[z][x] == '#':
+            shut = lambda u, v: stair_beyond(zone, u, v) and v < len(cells) and u < len(cells[v]) and cells[v][u] == '#'
+            while shut(x, z):
                 out[x, z] = 0 if dz < 0 else 180
+                for way in (-1, 1):      # as wide as the flight FireRed draws (the summit's is three)
+                    u = x + way
+                    while shut(u, z):
+                        out[u, z] = out[x, z]
+                        u += way
                 z += dz
     return out
 
