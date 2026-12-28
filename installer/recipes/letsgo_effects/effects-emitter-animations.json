@@ -1,0 +1,7 @@
+{
+  "id": "effects-emitter-animations",
+  "areas": "all",
+  "changes": "A move's effects spread, thin out, fade and turn as their files say over the time they run",
+  "gains": "EXPLOSION's and SELF-DESTRUCT's bursts spread across the ground, landing dust spreads, SOFT-BOILED's shine ends, ENCORE's dust fades",
+  "at": "2.2.8"
+}
