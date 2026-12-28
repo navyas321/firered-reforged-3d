@@ -74,7 +74,11 @@ pub fn fitted_by(clips: &[Clip], battlers: &[Battler], safe: Safe, walls: &[[[f3
             // Either side's: the foe's first, whom the player looks at.
             let by = battlers.iter().filter(may).filter(|b| !b.own).chain(battlers.iter().filter(may).filter(|b| b.own));
             for b in by {
-                let carried = carry(clip, b);
+                let mut carried = carry(clip, b);
+                // (a Pokemon's face is not the whole picture: its clip stands back until its head is in, BUG-5e1a7b8f)
+                if !b.trainer && !inside(&carried, &[(b.at, b.height)], safe, true) {
+                    carried = drawn_back(&carried, &[(b.at, b.height)]);
+                }
                 if inside(&carried, &[(b.at, b.height)], safe, false) && clear(&carried, &[(b.at, b.height)], &walls) {
                     let (mut played, may) = also(&carried, std::slice::from_ref(b));
                     if may {
@@ -88,7 +92,7 @@ pub fn fitted_by(clips: &[Clip], battlers: &[Battler], safe: Safe, walls: &[[[f3
         .unzip()
 }
 
-/// The clip a battle starts on, stood farther back in each frame as far as the heads need (`holds_head`).
+/// A clip stood farther back in each frame as far as the heads need (`holds_head`): the one a battle starts on, and a Pokemon's own.
 fn drawn_back(clip: &Clip, battlers: &[([f32; 3], f32)]) -> Clip {
     let mut out = clip.clone();
     for (i, eye) in out.position.iter_mut().enumerate() {
@@ -615,6 +619,18 @@ mod tests {
         assert_eq!((clips[0].position[0], ok[0]), ([0., 1., 9.], true));
     }
 
+    /// BUG-5e1a7b8f: a Pokemon's own waiting clip that came close filled the picture with its face.
+    #[test]
+    fn a_pokemons_own_clip_stands_back_until_its_head_is_in() {
+        let safe = Safe { aspect: 16. / 9., bottom: 0.74, cards: [(0., 0.3, 0.2), (0.7, 1., 0.2)] };
+        let by = Clip { name: "w".into(), fps: 1., fov: Lens::One(0.8), position: vec![[0., 0., 3.]], rotation: vec![[0., 0., 0., 1.]], subject: 3, anchor: 2, size: [1.; 4], ..Clip::default() };
+        let tall = Battler { at: [0., 0., -2.2], yaw: 0., height: 3., own: false, trainer: false };
+        let (clips, ok) = fitted(&[by], &[tall], safe, &[]);
+        assert_eq!(ok, [true]);
+        assert!(keeps(&clips[0], &[(tall.at, tall.height)], safe) && !clips[0].cuts_head, "{:?}", clips[0].position);
+        assert!(clips[0].position[0][2] > -2.2 + 3.5, "stood back along its own line of sight: {:?}", clips[0].position);
+    }
+
     #[test]
     fn a_catchs_camera_stands_on_the_balls_spot_on_the_side_of_the_players_camera() {
         // Made up: 1.4 m in front of the spot and 0.2 up, looking back at it.
@@ -705,7 +721,15 @@ mod tests {
             let (clips, ok) = fitted(&[first.clone(), close.clone(), other], &[pokemon(1.6, 0.8, true), foe], safe, &wall);
             assert_eq!(ok, [false, true, true], "a foe of {height} m: the wall hides the default");
             let opening = Waiting::default().pose(&clips, &ok, 0.);
-            assert_eq!(opening, stays.then(|| at(&carry(&close, &foe), 0.)), "a foe of {height} m");
+            let plain = at(&carry(&close, &foe), 0.);
+            if stays {
+                assert_eq!(opening, Some(plain), "a foe of {height} m");
+            } else {
+                // (a tall kind's close clip was left out for its cut head; a Pokemon's own clip now stands back until the head is in)
+                let back = opening.expect("the clip stood back opens");
+                assert!(back.eye[2] > plain.eye[2], "farther back than the plain clip: {:?}", back.eye);
+                assert!(!clips[1].cuts_head && keeps(&clips[1], &[(foe.at, foe.height)], safe), "a foe of {height} m: its head is in");
+            }
         }
     }
 

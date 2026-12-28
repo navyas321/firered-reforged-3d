@@ -142,6 +142,15 @@ def test_a_cave_s_mouth_wears_the_ground_that_leads_into_it():
     assert plain['floor_kinds'][plain['floor'][0][1]] == 'grass', 'on lawn it stays lawn'
 
 
+def test_a_sand_edge_tile_takes_sand_and_never_a_third_ground():
+    """Treasure Beach: FireRed's edges between sand and lawn were laid as path, hard brown squares in the grass (BUG-5e1a7bc6)."""
+    was = dict(zone(['...']), floor_kinds={'p': 'path'}, floor=['ppp'])
+    got = added_cells.table(place(['...'], {}, metatiles={(0, 0): 0x1E5, (1, 0): 0x1E6, (2, 0): 0x1E7}), was)
+    assert [got['floor_kinds'][c] for c in got['floor'][0]] == ['sand'] * 3
+    road = added_cells.table(place(['...'], {}, metatiles={(0, 0): 0xDC}), was)
+    assert road['floor_kinds'][road['floor'][0][0]] == 'path', 'a path stays one'
+
+
 def test_two_joined_places_meet_level_where_one_walks_across():
     """Cape Brink stood at 0.31 and Two Island's sand at 1.81 across their seam: one walked up a wall that hid him."""
     a = {'cells': ['~~~', '#.#'], 'heights': [[0, 0, 0], [31, 31, 31]], 'joins': [{'to': 'b', 'side': 'south', 'offset': [0, 2]}],

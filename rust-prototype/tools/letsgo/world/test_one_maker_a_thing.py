@@ -69,6 +69,7 @@ def test_every_post_cell_wears_one_post():
         quads = made_rooms.posts([(x, z, radius, high)])
         assert all(x < p[0] < x + 1 and z < p[2] < z + 1 and 0 <= p[1] <= high for _, _, corners, _ in quads for p, _ in corners), 'in its cell'
         assert any(look == (0, 1, 0) for _, _, _, look in quads) and len([1 for q in quads if not q[3][1]]) == 8, 'round, with a top'
+        assert {kind for _, kind, _, _ in quads} == {'wall'}, 'pale as FireRed draws its pillars, never the dark top of a low wall'
 
 
 def test_no_bare_block_in_a_made_room():
@@ -126,7 +127,7 @@ def test_the_healer_stands_on_firereds_machine():
 def test_floor_marks_and_mats_are_laid():
     import made_tiled
     marks = [(3, 12, 0x2D2), (4, 12, 0x2D3), (5, 12, 0x2D4), (10, 11, 0x2D3), (9, 15, 0x2C9)]
-    rugs = [r['cells'] for r in made_tiled.of_tiles(layout(*marks), 'trainer_tower')['rows'] if r.get('rule') == 'rug']
+    rugs = [r['cells'] for r in made_tiled.of_tiles(layout(*marks), 'trainer_tower')['rows'] if r.get('rule') in ('rug', 'ball_mark')]
     assert sorted(rugs) == [[3, 12, 3, 2], [8, 15, 3, 1], [9, 11, 3, 2]]
     assert [r['cells'] for r in made_tiled.of_tiles(layout((4, 9, 0x2AB)), 'safari_zone_building')['rows']] == [[3, 9, 3, 1]]
 

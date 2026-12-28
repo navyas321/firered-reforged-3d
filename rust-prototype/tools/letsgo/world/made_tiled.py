@@ -20,7 +20,7 @@ SETS = {
         ((0x2A8, 0x2AA), 'pair', {'from': 't011r0501', 'part': 'statue01_02', 'on': 'counter'}),
         ((0x2DD,), 'cell', {'from': 'r025r0101', 'part': 'plant01'}),
         ((0x2C3, 0x356), 'cell', {'from': 't007r0501', 'part': 'elevator01_01', 'wall': True}),
-        ((0x2D3,), 'mark', {'rule': 'rug'}),      # the Poke Ball floor marks, three cells by two
+        ((0x2D3,), 'mark', {'rule': 'ball_mark'}),      # the Poke Ball floor marks, three cells by two
         ((0x2C9,), 'mat', {'rule': 'rug'}),
         ((0x380, 0x388, 0x389, 0x38B), 'post', _FLOOR_POST),
         ((0x2B9,), 'post', (0.12, 0.9)),      # the lobby's white post

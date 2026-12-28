@@ -1,0 +1,20 @@
+{
+  "id": "boulders-round",
+  "areas": [
+    "birth_island_exterior",
+    "bond_bridge",
+    "green_path",
+    "kindle_road",
+    "memorial_pillar",
+    "mt_ember_exterior",
+    "navel_rock_exterior",
+    "resort_gorgeous",
+    "ruin_valley",
+    "safari_zone_east",
+    "sevault_canyon",
+    "tanoby_ruins"
+  ],
+  "changes": "The boulders out of doors are round rocks, not pointed spikes",
+  "gains": "Kindle Road's and the islands' boulders look like boulders",
+  "at": "2.2.4"
+}
