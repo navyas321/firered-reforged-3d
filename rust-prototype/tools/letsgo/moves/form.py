@@ -204,7 +204,7 @@ def move(number, game, end, steps, unread):
             'counts': {'read': len(steps), 'likely': likely, 'unread': len(unread)}}
 
 
-OTHER = ('sound', 'camera_file')                        # kinds with no row in the table
+OTHER = ('sound', 'camera_file', 'particle_drift')                        # kinds with no row in the table
 
 
 def check(made):

@@ -65,6 +65,13 @@ def step(record):
         return dict(base, do='camera_file', file=camera[len(timeline.CAMERA_DIR):])
     if record.op in CONFIRMED:
         return dict(base, likely=True, **READINGS[record.op](timeline.words(record.params), record.track & 0xFFFF))
+    # A command nothing names (0x3b): where its first word is 1 and it points straight up, the set's particles drift that far up
+    # over its frames (STEALTH ROCK's rocks, seen in frames to rise, slowly and all at once; a reading). Its other forms are not read.
+    if record.op == 0x3b:
+        words = timeline.words(record.params)
+        if len(words) < 4 or words[0] != 1 or _num(words[1]) or _num(words[3]):
+            return None
+        return dict(base, do='particle_drift', handle=record.track & 0xFFFF, rise=_num(words[2]))
     kind = form.BY_OP.get(record.op)
     if kind is None:
         return None

@@ -2229,5 +2229,14 @@ def test_a_settings_file_of_any_name_sent_with_the_models_own_state_says_nothing
     assert not made.own_clip(steps[2], steps[:1] + steps[2:]), 'alone it still asks for another table'
 
 
-def test_stealth_rocks_command_with_no_name_is_left_out():
-    assert made.STAND_INS[446] == ('0x3b',)
+def test_the_command_that_lifts_a_set_of_particles_is_read_by_its_height():
+    """STEALTH ROCK's rocks, after they land: up by 50 over the command's frames."""
+    import struct
+    from types import SimpleNamespace
+    from moves import lg
+    def record(*words):
+        params = b''.join(struct.pack('<f', w) if isinstance(w, float) else struct.pack('<I', w) for w in words)
+        return SimpleNamespace(start=80, end=237, track=18, op=0x3b, params=params)
+    assert lg.step(record(1, 0.0, 50.0, 0.0, 1, 1, 0)) == {'at': 80, 'to': 237, 'do': 'particle_drift', 'handle': 18, 'rise': 50.0}
+    assert lg.step(record(2, 0.0, 5.0, 800.0, 1, 1, 0)) is None, "SURF's other form is not read"
+    assert 446 not in made.STAND_INS
