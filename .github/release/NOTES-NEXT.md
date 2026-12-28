@@ -37,6 +37,8 @@ Boulders on the Sevii Islands, Mt. Ember's summit, the Safari Zone's rest houses
 - FireRed's small round boulders are low round rocks. They stood as high as a person.
 - Mt. Ember: the way up to the summit is a stair, with no doorway standing across it.
 - The switch under the truck by the S.S. Anne lies on its statue's plinth, not in the air beside it.
+- The S.S. Anne leaves a wake behind her as she sails.
+- Water in a dim cave is as dim as the cave around it.
 
 **Rooms**
 
