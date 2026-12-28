@@ -382,7 +382,8 @@ pub struct Emitter {
     pub alpha_test: f32,
     /// The share of its speed a particle keeps each frame (0: not said, all of it).
     pub drag: f32,
-    /// Where particles are born (moves/FORM.md, `shape`; empty: a filled ball), and radians of the round ones (0: all the way).
+    /// Where particles are born (moves/FORM.md, `shape`; empty: a filled ball), and radians of the round ones (0: all the way;
+    /// on a sphere or ball the arc counts where `arc_from` is said).
     pub shape: String,
     pub arc: f32,
     /// The radian the arc starts at, from straight ahead (0: straight ahead).
@@ -1163,6 +1164,10 @@ fn born_number(index: u32, count: u32) -> u32 {
     }
 }
 
+/// Which way the part of a ball's arc lies about straight ahead: 1 as a circle's and a disc's (the maker's reading of the arc's
+/// middle), -1 the other half, should a film of the real game show the balls coming from behind (a reading either way).
+const BALL_ARC_SIDE: f32 = 1.;
+
 /// Where on an emitter's shape a particle is born, in shares of the radius per axis, and the way it flies from there. `r` are its
 /// own numbers from 0 to 1.
 fn birth(shape: &str, arc: f32, from: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) {
@@ -1174,11 +1179,13 @@ fn birth(shape: &str, arc: f32, from: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) 
     let level = [angle.sin(), 0., angle.cos()];
     let side = |v: f32| v * 2. - 1.;
     let times = |v: [f32; 3], k: f32| v.map(|c| c * k);
+    // A ball and a sphere are born within their arc where the file says where it starts (a start of 0 is not said).
+    let ball = if arc > 0. && from != 0. { [flat * angle.sin(), up, BALL_ARC_SIDE * flat * angle.cos()] } else { any };
     match shape {
         "point" => ([0.; 3], any),
         "circle" => (level, level),
         "disc" => (times(level, r[2].sqrt()), level),
-        "sphere" => (any, any),
+        "sphere" => (ball, ball),
         "hemisphere" => ([any[0], any[1].abs(), any[2]], [any[0], any[1].abs(), any[2]]),
         "cylinder" => ([level[0], side(r[3]), level[2]], level),
         "drum" => ([level[0] * r[2].sqrt(), side(r[3]), level[2] * r[2].sqrt()], level),
@@ -1186,6 +1193,7 @@ fn birth(shape: &str, arc: f32, from: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) 
         "line" => ([side(r[2]), 0., 0.], any),
         // Let's Go's: its length is along the emitter's own z.
         "line_z" => ([0., 0., side(r[2])], any),
+        "ball" | "" => (times(ball, r[2].cbrt()), ball),
         _ => (times(any, r[2].cbrt()), any),
     }
 }
@@ -3921,6 +3929,67 @@ mod tests {
         assert_eq!(at.len(), 200);
         // (200 cards by chance do not reach the two edges themselves: within 45 degrees, and well out to both)
         assert!((-0.7072..-0.64).contains(&low) && (0.64..0.7072).contains(&high), "{low} {high}");
+    }
+
+    /// The births of `emitter`'s particles one frame in, the Pokemon at the middle of the world facing ahead (+z).
+    fn born_round(emitter: &str, frame: f32) -> Vec<[f32; 3]> {
+        lone(emitter).sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).iter().map(|s| s.pos).collect()
+    }
+
+    fn spread(at: &[[f32; 3]], axis: usize) -> (f32, f32) {
+        at.iter().fold((0f32, 0f32), |(low, high), p| (low.min(p[axis]), high.max(p[axis])))
+    }
+
+    /// PSYCHIC's balls: a half turn about straight ahead. Born in a whole ball, half stood inside the foe and up to 3.6 m behind it.
+    #[test]
+    fn a_ball_with_an_arc_is_born_within_it() {
+        let at = born_round(r#"{"count":200,"life":50,"size":[5,5,5],"shape":"ball","radius":[100,100,100],"arc":3.1416,"arc_from":-1.5708,"follows":true}"#, 1.);
+        assert_eq!(at.len(), 200);
+        assert!(at.iter().all(|p| p[2] >= -0.001), "a card behind: {:?}", spread(&at, 2));
+        for axis in [0, 1] {
+            let (low, high) = spread(&at, axis);
+            assert!(low < -0.3 && high > 0.3, "{axis}: {low} {high}");
+        }
+        assert!(at.iter().any(|p| p.iter().map(|v| v * v).sum::<f32>().sqrt() < 0.5), "the ball is filled");
+    }
+
+    #[test]
+    fn a_sphere_with_an_arc_is_born_within_it() {
+        let at = born_round(r#"{"count":200,"life":50,"size":[5,5,5],"shape":"sphere","radius":[100,100,100],"arc":3.1416,"arc_from":-1.5708,"follows":true}"#, 1.);
+        assert!(at.iter().all(|p| p[2] >= -0.001), "a card behind: {:?}", spread(&at, 2));
+        assert!(at.iter().all(|p| (p.iter().map(|v| v * v).sum::<f32>().sqrt() - 1.).abs() < 0.001), "on the skin");
+    }
+
+    #[test]
+    fn a_three_quarter_ball_leaves_the_quarter_behind_empty() {
+        let at = born_round(r#"{"count":400,"life":50,"size":[5,5,5],"shape":"ball","radius":[100,100,100],"arc":4.7124,"arc_from":-2.3562,"follows":true}"#, 1.);
+        assert!(!at.iter().any(|p| p[2] < 0. && p[0].abs() < -p[2] - 0.001), "a card in the quarter behind");
+        assert!(at.iter().any(|p| p[2] > p[0].abs()) && at.iter().any(|p| p[0] > p[2].abs()) && at.iter().any(|p| p[0] < -p[2].abs()));
+    }
+
+    #[test]
+    fn a_half_ball_drawn_to_its_middle_stays_on_its_side() {
+        let emitter = r#"{"count":10,"life":32,"size":[5,5,5],"shape":"ball","radius":[180,180,180],"arc":3.1416,"arc_from":-1.5708,"converge":0.0915,"follows":true}"#;
+        let far = |at: &[[f32; 3]]| at.iter().map(|p| p.iter().map(|v| v * v).sum::<f32>().sqrt()).sum::<f32>();
+        let at = [0., 8., 20.].map(|frame| born_round(emitter, frame));
+        assert!(at.iter().all(|a| a.len() == 10 && a.iter().all(|p| p[2] >= -0.001)));
+        assert!(far(&at[2]) < far(&at[1]));
+    }
+
+    /// A ball with no arc is born where it always was: these are its places for these chances.
+    #[test]
+    fn a_whole_ball_keeps_every_place() {
+        for (r, place) in [([0.5, 0.25, 1., 0.], [0., 0., 1.]), ([0.5, 0.5, 0.125, 0.], [-0.5, 0., 0.]), ([0.75, 0., 1., 0.], [0.866_025, 0.5, 0.])] {
+            let at = birth("ball", 0., 0., r).0;
+            assert!((0..3).all(|a| (at[a] - place[a]).abs() < 1e-5), "{r:?}: {at:?}");
+        }
+    }
+
+    /// An arc with no start said (PSYCHIC's lines and twelve more) is not read against anything for a ball: it stays whole.
+    #[test]
+    fn a_balls_arc_with_no_start_stays_whole() {
+        let at = born_round(r#"{"count":200,"life":50,"size":[5,5,5],"shape":"ball","radius":[100,100,100],"arc":3.1416,"follows":true}"#, 1.);
+        assert!(spread(&at, 2).0 < -0.3);
     }
 
     #[test]
