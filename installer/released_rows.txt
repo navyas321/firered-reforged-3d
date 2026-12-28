@@ -119,6 +119,7 @@ letsgo_effects/effects-bill-scene-smoke-aged
 letsgo_effects/effects-bill-scene-smoke-speeds
 letsgo_effects/effects-borrowed-further
 letsgo_effects/effects-cameras-look-and-the-lights-read
+letsgo_effects/effects-cards-turned-once
 letsgo_effects/effects-cell-scene
 letsgo_effects/effects-emitters-where-the-file-has-them
 letsgo_effects/effects-models-coloured
@@ -988,6 +989,7 @@ letsgo_world/camera-over-walks-behind-our-houses
 letsgo_world/camera-over-walks-behind-rising-ground
 letsgo_world/camera-slides
 letsgo_world/can-on-its-bin
+letsgo_world/case-keeps-its-back
 letsgo_world/cave-boulders-by-wall
 letsgo_world/cave-floor-no-leaves
 letsgo_world/cave-floor-one-soil-order
@@ -1036,6 +1038,7 @@ letsgo_world/cut-tree-on-foot
 letsgo_world/dark-doorway-and-edge-walks
 letsgo_world/dawson-aside
 letsgo_world/desk-on-its-cells
+letsgo_world/diamond-fall-foam-at-the-fall-s-measure
 letsgo_world/dock-truck-unblocked
 letsgo_world/doors-at-the-doorway
 letsgo_world/dotted-hole-pale
@@ -1133,6 +1136,7 @@ letsgo_world/lamps-and-columns-glow
 letsgo_world/lamps-glow-strength
 letsgo_world/lawn-card-leaves
 letsgo_world/lawn-edges-and-stair-rock
+letsgo_world/lawn-past-the-edge-one-ground
 letsgo_world/lawn-pits
 letsgo_world/lawn-rocks-boulders
 letsgo_world/lawn-whole-ground
@@ -1158,6 +1162,7 @@ letsgo_world/lobby-statue
 letsgo_world/loose-rocks
 letsgo_world/lorelei-house-and-ball-marks
 letsgo_world/lorelei-house-orange-floor
+letsgo_world/lorelei-house-peach-tiles
 letsgo_world/lorelei-room
 letsgo_world/lorelei-sits
 letsgo_world/low-house-before-a-door
@@ -1166,6 +1171,7 @@ letsgo_world/made-cave-corners
 letsgo_world/made-cave-tops
 letsgo_world/made-cave-walls
 letsgo_world/made-ice
+letsgo_world/made-path-has-a-leaf-rim
 letsgo_world/made-room-stairs
 letsgo_world/made-rooms-walls
 letsgo_world/made-wall-low
@@ -1191,6 +1197,7 @@ letsgo_world/mound-door-under-its-mound
 letsgo_world/navel-rock-stone
 letsgo_world/no-hedge-through-a-deck
 letsgo_world/no-one-in-a-wall
+letsgo_world/no-rock-over-a-hole
 letsgo_world/no-stand-on-a-table
 letsgo_world/no-tall-grass-on-a-ledge
 letsgo_world/no-tuft-on-rock
@@ -1346,6 +1353,7 @@ letsgo_world/tower-floor-lamps
 letsgo_world/tower-floor-under-posts
 letsgo_world/tower-healer-clear
 letsgo_world/tower-lobby-counter
+letsgo_world/tower-lobby-counter-whole
 letsgo_world/tower-one-maker
 letsgo_world/tower-pale-posts
 letsgo_world/tower-plain-tops

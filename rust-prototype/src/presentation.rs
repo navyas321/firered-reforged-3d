@@ -5545,6 +5545,12 @@ fn held_by_red(red: Vec3, other: Vec3) -> Vec3 {
     let off = Vec3::new(other.x - red.x, 0., other.z - red.z);
     other - (off - off.clamp_length_max(4.))
 }
+/// Whether the one framed is given a talk's own view (talk_view: a turn, a rise, a draw-in): a sighting's trainer always; else one
+/// still by RED (`held_by_red`'s reach) who stands, or speaks as he walks. One who walks off has no view sought for him: none holds
+/// him, and the give-up view looks straight down on RED (BUG-5e1a7bcf, the S.S. ANNE's 2F).
+fn talk_held(sighting: bool, line_up: bool, walking: bool, red: Vec3, other: Vec3) -> bool {
+    sighting || (line_up || !walking) && held_by_red(red, other) == other
+}
 /// Whom a talk's camera frames where no sighting began it (BUG-94fa66d0): the one who walked in the running script, once a line is up.
 /// A talk started by RED's own press walks nobody and leaves the camera where it is.
 fn talk_walker(came: Option<u16>, line_up: bool, active: bool) -> Option<u16> {
@@ -5675,6 +5681,35 @@ mod talk_view_tests {
     use super::*;
 
     const PLAY: (f32, f32) = (0.66, 10.);
+    /// BUG-5e1a7bf8: the eye walks over a step of two cells in the ground under it. Between two pictures its floor never jumps, and at
+    /// every picture it stands over the ground right under it (the eye is 0.6 over its floor).
+    #[test]
+    fn the_eye_s_floor_never_steps_between_two_pictures() {
+        let ground = |x: f32, _: f32| if x < 0. { 0. } else { 2. };
+        let mut held: Option<f32> = None;
+        for k in 0..90 {
+            let x = -3. + k as f32 * 4. / 60.;
+            let floor = eased_ground(held, Vec3::new(x, 0., 0.), 1. / 60., ground);
+            assert!(held.is_none_or(|last| (floor - last).abs() <= 0.3), "picture {k}: {held:?} to {floor}");
+            assert!(floor + 0.6 >= ground(x, 0.), "picture {k}: the eye under the rock, floor {floor}");
+            held = Some(floor);
+        }
+        assert!(held.is_some_and(|floor| floor > 1.99), "over the ledge at the end");
+    }
+    /// BUG-5e1a7bcf: a speaker walks 8 cells off and is taken away. On every picture after his line, the view asked of him is play's
+    /// own: no rise, so the pitch and the eye's height over RED stay what they are in play.
+    #[test]
+    fn a_speaker_who_walks_off_takes_no_rise_with_him() {
+        let red = Vec3::Y * HEAD_POINT;
+        assert!(talk_held(false, true, false, red, red + Vec3::Z), "his line, a cell ahead");
+        assert!(talk_held(false, false, false, red, red + Vec3::Z), "between two lines he stands: the view stays");
+        for k in 1..=8 {
+            let other = red + Vec3::new(-(k as f32), 0., 0.);
+            assert!(!talk_held(false, false, true, red, other), "{k} cells off, walking with no line up");
+        }
+        assert!(!talk_held(false, true, false, red, red + Vec3::new(-8., 0., 0.)), "out of RED's reach");
+        assert!(talk_held(true, false, true, red, red + Vec3::new(0., 0., 8.)), "a sighting's trainer walking up");
+    }
     /// RED on cell 0,0, the speaker one cell `ahead` (z), flat ground; the eye of a view of the pair, and whether it sees both.
     fn sees(speaker: Vec3, turn: f32, pitch: f32, boom: f32, top: impl Fn(Cell) -> Option<f32>) -> bool {
         let red = Vec3::Y * HEAD_POINT;
@@ -6075,6 +6110,15 @@ fn crosses(body: Vec3, eye: Vec3, t: [Vec3; 3]) -> bool {
 /// the camera keeps its `distance`.
 pub(super) fn boom_kept(open_air: bool, room: bool, distance: f32, clear: impl FnOnce() -> f32) -> f32 {
     if open_air || room { distance } else { distance.min(clear().max(MIN_BOOM)) }
+}
+
+/// The ground the eye is kept over, eased: a camera box carries the eye across a ledge of rock, and the ground right under it steps in
+/// one picture (BUG-5e1a7bf8: RED was hidden to the waist, then the view jumped). `at`: where the eye would be; the highest ground a
+/// cell round it is the aim, so the eye has begun to rise before it is over the ledge. `held`: the last picture's, none at a cut.
+pub(super) fn eased_ground(held: Option<f32>, at: Vec3, dt: f32, ground_at: impl Fn(f32, f32) -> f32) -> f32 {
+    let near = [-1., 0., 1.];
+    let want = near.iter().flat_map(|&dx| near.map(|dz| (dx, dz))).map(|(dx, dz)| ground_at(at.x + dx, at.z + dz)).fold(f32::MIN, f32::max);
+    held.map_or(want, |held| held + (want - held) * (1. - (-8. * dt).exp()))
 }
 
 /// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z) nor
@@ -6832,7 +6876,7 @@ pub(super) fn animate(
     time: Res<Time>,
     // The last: what one of Let's Go's own cameras adds to the place's view (`box_adds`), eased.
     // (the seventh: the boat a script's camera holds, `boat_look`)
-    mut rig: Local<(Option<Vec3>, f32, String, f32, f32, [f32; 6], Option<(u16, bool)>)>,
+    mut rig: Local<(Option<Vec3>, f32, String, f32, f32, [f32; 6], Option<(u16, bool)>, Option<f32>)>,
     // TS-4: the trainer of the sighting under way, and whether it was out of the picture when it saw the player.
     mut look: Local<(Option<u16>, bool)>,
     shift: Res<WorldShift>,
@@ -6980,7 +7024,8 @@ pub(super) fn animate(
         let boxed = made.and_then(|_| firered_native_prototype::riding::camera_in(&s.world.map(&s.game.map).cameras, s.game.position)).map(|c| c.seen(s.displayed.z + 0.5));
         let wanted = boxed.zip(row).map_or([0.; 6], |(c, row)| box_adds(&c, row, pitch - firered_native_prototype::riding::camera_pitch(p.pitch, Some(row)) - sky_pitch));
         // The view both are seen in (talk_view), asked of the eye as it will be drawn, the camera box's own additions in.
-        let (turn, rise, nearer) = pair.map_or((0., 0., 0.), |(at, _)| {
+        let speaks = |at: [f32; 2]| talk_held(focus.is_some(), s.game.dialogue.is_some(), look.0.is_some_and(|id| field.actors.moving(id)), head_of(&scenery, p.letsgo_scenery, &s.game.map, [s.displayed.x, s.displayed.z]), head_of(&scenery, p.letsgo_scenery, &s.game.map, at));
+        let (turn, rise, nearer) = pair.filter(|&(at, _)| speaks(at)).map_or((0., 0., 0.), |(at, _)| {
             let red = head_of(&scenery, p.letsgo_scenery, &s.game.map, [s.displayed.x, s.displayed.z]);
             let other = head_of(&scenery, p.letsgo_scenery, &s.game.map, at);
             let tops = solid.as_deref().filter(|_| made.is_some());
@@ -7063,7 +7108,9 @@ pub(super) fn animate(
         let boom = if reset || distance < rig.1 { distance } else { rig.1 + (distance - rig.1) * (1. - (-3.5 * dt).exp()) };
         rig.1 = boom;
         // Ride over Let's Go terrain instead of collapsing into the player on slopes; RED is never hidden by the camera.
-        let eye = eye_of(target, direction, boom, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
+        let floor = eased_ground(rig.7.filter(|_| !reset), target + direction * boom, dt, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
+        rig.7 = Some(floor);
+        let eye = eye_of(target, direction, boom, |_, _| floor);
         if close.0 {
             close.0 = false;
         }

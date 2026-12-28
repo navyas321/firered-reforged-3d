@@ -1423,7 +1423,7 @@ STOOD_IN = frozenset(('damage',))
 DRAWN = frozenset(('slide', 'slide_chance', 'erode_points', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
                    'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'through',
                    'stretched', 'flat', 'upright', 'own', 'heading', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'places', 'light', 'shine', 'points', 'bend', 'bend_over', 'bend_reach', 'bend_masked', 'shift', 'sphere', 'ice', 'order', 'picture_power', 'alpha_ref', 'fade_out',
-                   'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge', 'sphere_parts'))
+                   'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge', 'sphere_parts', 'line', 'line_parts'))
 DRAWN |= {'along'}      # stand byte 6: the game lays the card along its flight (made_play.rs)
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
         'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied', 'alpha_gain', 'alpha_cut', 'alpha_erode',
@@ -2142,6 +2142,16 @@ def far_cameras(move):
         if of not in kept or d > far[of, kept[of]]:
             kept[of] = variant
     move['steps'] = [s for s in move['steps'] if not any(s is c for c in cameras) or kept[pair(s)] == s['variant']]
+    # The user's pair (110, 111): the places set at the frame of a camera chosen between the two are that camera's. SOLAR BEAM's ball
+    # is set as the sky shot begins, and the lower number's (which the player takes of records that differ) stood over the picture's
+    # edge. The foe's pair (112, 113) keeps the lower places: MEGAHORN's were seen right so.
+    chosen = {s['at']: s['variant'] for s in move['steps'] if any(s is c for c in cameras) and s['variant'] in (110, 111)
+              and len({c['variant'] for c in cameras if c['at'] == s['at'] and c['variant'] in (110, 111)}) == 2}
+    same = lambda s: (s['do'], s.get('handle'), s['at'])
+    theirs = {same(s) for s in move['steps'] if s.get('variant') in (110, 111) and s.get('variant') == chosen.get(s['at'])}
+    move['steps'] = [s for s in move['steps']
+                     if not (s.get('variant') in (110, 111) and chosen.get(s['at'], s['variant']) != s['variant'] and same(s) in theirs
+                             and not s['do'].startswith('camera'))]
 
 
 # A model the game sizes by the Pokemon it comes at, which no word of its file says (D-2060, a reading of frames): JUMP KICK's foot
@@ -2294,18 +2304,23 @@ def _save_whole():
 
 
 def _place(part, path):
-    """`part` becomes `path`. Where `path` already holds the same bytes it is left alone (another process may be reading it);
-    Windows refuses a replace while one does, so that is asked again."""
-    if os.path.isfile(path):
-        with open(part, 'rb') as a, open(path, 'rb') as b:
-            same = a.read() == b.read()
-        if same:
-            return os.remove(part)
+    """`part` becomes `path`, once and whole: moves share pictures, and another worker may be reading one or putting it in place.
+    A picture that stands with the same bytes is left alone. Windows denies a read or a replace of a file another process holds, and
+    a rename onto one that has just come to stand: each is asked again. A picture that stands and still cannot be written over is
+    kept, so that the move is not lost for it (the pool makes such moves again, one after another)."""
     for _again in range(100):
         try:
+            if not os.path.isfile(path):
+                return os.rename(part, path)
+            with open(part, 'rb') as a, open(path, 'rb') as b:
+                same = a.read() == b.read()
+            if same:
+                return os.remove(part)
             return os.replace(part, path)
-        except PermissionError:
+        except (PermissionError, FileExistsError):
             time.sleep(0.05)
+    if os.path.isfile(path):
+        return os.remove(part)
     os.replace(part, path)
 
 

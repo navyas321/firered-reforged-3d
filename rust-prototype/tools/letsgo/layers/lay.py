@@ -38,6 +38,7 @@ def lay(world, data, read, rows=alias.ROWS, only=None):
     mine = own_people.lay(world, maps)
     mine += pads.keep_rooms_world(world, maps) + met.mend_world(world, data)
     mine += anchors.penned_world(world, maps)
+    anchors.creatures_world(world, maps)      # what stood.py lays no copy beside
     mine += anchors.off_rocks_world(world)      # last: the passes above place people too
     mine += gates.off_gates_of(world, maps) + gates.apart_of(world)
     mine += anchors.flanked_world(world, maps, alias.read(rows))      # after the passes that move a person

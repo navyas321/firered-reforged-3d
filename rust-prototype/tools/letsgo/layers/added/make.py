@@ -14,6 +14,7 @@ from added import copy
 import checks
 import dress2
 import gates
+import off_table
 import walks
 import wall_kinds
 import zone_form
@@ -310,7 +311,7 @@ def behind(folder, names):
                 json.dump(layers[name], f)
 
 
-TILED = ("trainer_tower", "safari_zone_building")      # the second tilesets whose things the maker reads from their tiles (world/made_tiled.py)
+TILED = ("trainer_tower", "safari_zone_building", "silph_co")      # the second tilesets whose things the maker reads from their tiles (world/made_tiled.py)
 MACHINE = 0x2C5      # the west cell of the Trainer Tower's healing machine
 
 
@@ -354,6 +355,18 @@ def layer(place, made, field=None):
     healer = healer_cell(tiles, place, seen["spots"], plan.cells, seen["walked"])
     return {**({"tiles": tiles} if tiles else {}), **({"tiles_forms": forms} if forms else {}), **({"dress2": second} if second else {}), **({"acts": answers} if answers else {}), **({"currents": flows} if flows else {}), **({"gates": shut} if shut else {}), **({"blocked": rocks} if rocks else {}), "format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,
             "unplaced": [], "triggers": [], "walks": laid.walks, "named": laid.named, "stands": [], "trees": [], "faces": checks.faces(place, zone_form.zone(made), plan, zone_form.fr_grid(place)[0]), "doors_made": [], "pc": None, **({"healer": healer} if healer else {})}
+
+
+def stood(place, made, laid):
+    """A thing FireRed draws on a stand of its own (the gems' flat stone, off_table.KINDS) gets that stand. Its cell is floor under it, so that no
+    wall of rock is stood there, and the layer's row shuts it, as in a room (BUG-5e1a7c10: an added place's layer never asked for one)."""
+    for ident, _, (x, z) in off_table.off(place, laid, made):
+        if kind := off_table.kind_of(place, ident):
+            laid["blocked"] = [b for b in laid.get("blocked", []) if tuple(b["cell"]) != (x, z)] + [{"cell": [x, z], "what": off_table.LIES_ON, "piece": kind}]
+            made["cells"][z] = made["cells"][z][:x] + "." + made["cells"][z][x + 1:]
+            if kind in off_table.TOPS:
+                floor = made["heights"][z][x] / 100 if "heights" in made else 0.0
+                laid.setdefault("shown", {})["npc:%d" % ident] = [x + 0.5, round(floor + off_table.TOPS[kind], 2), z + 0.5]
 
 
 def faults(place, made, field=None, above=None):
@@ -457,6 +470,7 @@ def write(folder, places, dress, field=None, rooms=(), heals=()):
                 x, y = heals[place["id"]]
                 made["spots"].append({"id": "%s:heal:0" % place["id"], "kind": "heal", "cell": [x, y], "at": [x + 0.5, 0.0, y + 0.5], "facing": "north"})
             laid, wrong = layer(place, made, field), faults(place, made, field, by_id.get(HOLES.get(place["id"])))
+            stood(place, made, laid)
         written[place["id"]] = made
         for sub, data in (("zones", made), ("layers", laid)):
             if data is None:

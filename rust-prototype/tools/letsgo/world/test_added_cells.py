@@ -276,3 +276,32 @@ def test_a_fir_at_the_edge_of_a_lawn_over_a_cliff_lies_at_the_lawn_and_is_no_pit
     added_cells._lawn_pits(rows, walls, heights)
     assert [heights[1, 1], heights[1, 2]] == [81, 81]
     assert [heights[x, 3] for x in range(3)] == [31] * 3      # the cliff's rock is left to the rock's own rules
+
+
+def test_a_cave_s_pale_ground_is_a_paler_floor_and_the_dotted_hole_s_is_icy():
+    """BUG-5e1a7c22: FireRed lays a broad pale ring round the gem's stone, and the Sapphire Room's whole floor is pale blue."""
+    def kinds(name, tileset, metatiles, kind='cave'):
+        made = place(['.....'], {}, metatiles, tilesets=('primary/general', tileset))
+        got = added_cells.table(dict(made, id=name), zone(['.....'], kind))
+        return [kind_of(got, x, 0) for x in range(5)]
+    plain = {(x, 0): 0x281 for x in range(5)}
+    assert kinds('mt_ember_ruby_path_b5f', 'secondary/mt_ember', {**plain, (1, 0): 0x2F4, (3, 0): 0x300}) == ['cave', 'sand', 'cave', 'sand', 'cave']
+    assert kinds('dotted_hole_sapphire_room', 'secondary/navel_rock', {**plain, (1, 0): 0x346, (3, 0): 0x2F4}) == ['ice', 'sand', 'ice', 'sand', 'ice']
+    assert kinds('navel_rock_fork', 'secondary/navel_rock', plain) == ['cave'] * 5      # Navel Rock's own halls stay as they are
+    assert kinds('mt_ember_exterior', 'secondary/mt_ember', {**plain, (1, 0): 0x2F4}, 'route') == ['grass'] * 5
+
+
+def test_the_yellow_patch_of_the_lost_cave_s_reward_rooms_is_sand():
+    """BUG-5e1a7c2c: FireRed draws a soft patch of yellow sand, three by three of its cave's tiles, in the middle of the floor; ours was grey."""
+    block = (0x2F3, 0x2F4, 0x2F5, 0x2FB, 0x2FC, 0x2FD, 0x303, 0x304, 0x305)
+    made = place(['.' * 11], {}, {(x, 0): (0x2D9, *block, 0x2D9)[x] for x in range(11)}, tilesets=('primary/general', 'secondary/cave'))
+    got = added_cells.table(dict(made, id='lost_cave_room13'), zone(['.' * 11], 'cave'))
+    assert [kind_of(got, x, 0) for x in range(11)] == ['cave'] + ['sand'] * 9 + ['cave']
+
+
+def test_the_middle_of_fire_red_s_path_block_is_the_path_and_no_pale_sand():
+    """Three Isle Port: FireRed draws one sandy ground, ours was brown dirt beside pale sand with a stepped cut (BUG-5e1a7c26): 0xD9 is
+    the middle of its path's three by three."""
+    was = dict(zone(['...']), floor_kinds={'p': 'path'}, floor=['ppp'])
+    got = added_cells.table(place(['...'], {}, metatiles={(0, 0): 0xD0, (1, 0): 0xD9, (2, 0): 0xD9}), was)
+    assert [got['floor_kinds'][c] for c in got['floor'][0]] == ['path'] * 3

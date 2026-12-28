@@ -65,7 +65,8 @@ def field(cells, counters, height, pitch, shown=(), sky=False, beside=True):
 
 def posts(found, repeat=1.0, band=False):
     """walls()'s rows of the round posts made by rule: `found` [(x, z, radius, height)], one on the middle of its cell, eight sides under a
-    domed top, in the wall's pale material; with `band` a ring of kind 'band' (our own orange) goes round it as FireRed draws its pillars."""
+    domed top, in the wall's pale material; with `band`, as FireRed draws its pillars, a grey-white 'foot', a ring of kind 'band' (dark
+    slate) round it and an orange 'mark' on the ring's south face alone, 0.38 of the post's width."""
     out = []
     for x, z, radius, high in found:
         def ring(part, at):
@@ -74,7 +75,7 @@ def posts(found, repeat=1.0, band=False):
         shoulder = high - min(radius * 0.6, high / 4)      # where the dome begins
         cuts = [(0.0, 'wall', (0.0, 0.0, repeat)), (shoulder, None, None)]
         if band:
-            cuts = [cuts[0], (shoulder * 0.55, 'band', (0.0, 0.0, repeat)), (shoulder * 0.75, 'wall', (0.0, 0.0, repeat)), cuts[1]]
+            cuts = [(0.0, 'foot', (0.0, 0.0, repeat)), (shoulder * 0.55, 'band', (0.0, 0.0, repeat)), (shoulder * 0.75, 'wall', (0.0, 0.0, repeat)), cuts[1]]
         courses = [(1.0, lo, 1.0, hi, kind, look_, 0.0) for (lo, kind, look_), (hi, _, _) in zip(cuts, cuts[1:])]
         courses.append((1.0, shoulder, 0.55, high, 'wall', (0.0, 0.0, repeat), 0.7))
         for below, lo, above, hi, kind, (u, v, side), up in courses:
@@ -83,7 +84,8 @@ def posts(found, repeat=1.0, band=False):
                 k = (i + 1) % 8
                 flat = math.sqrt(1 - up * up)
                 look = (math.cos(math.radians(45 * i + 45)) * flat, up, -math.sin(math.radians(45 * i + 45)) * flat)
-                out.append(((x, z), kind, [(low[i], (u, v)), (low[k], (u + side, v)), (top[k], (u + side, v + side)), (top[i], (u, v + side))], look))
+                # (face 5 of the eight looks south)
+                out.append(((x, z), 'mark' if kind == 'band' and i == 5 else kind, [(low[i], (u, v)), (low[k], (u + side, v)), (top[k], (u + side, v + side)), (top[i], (u, v + side))], look))
         cap = ring(0.55, high)
         for i in range(1, 7, 2):      # the top, as three quads of the eight corners
             four = [cap[0], cap[i], cap[i + 1], cap[(i + 2) % 8]]
@@ -109,11 +111,13 @@ def wells(cells, depth):
     return out
 
 
-def walls(cells, height, pitch, repeat=1.0, stood=(), shown=(), counters=(), patch=None, cap_patch=None, sky=False, beside=True):
+def walls(cells, height, pitch, repeat=1.0, stood=(), shown=(), counters=(), patch=None, cap_patch=None, sky=False, beside=True, bands=()):
     """[(shut cell, 'wall' | 'cap' | 'counter' | 'black', [(point, picture point)] x 4, the way it looks)] of a room whose rows are `cells`:
     '.' floor, '~' water (floor too, but with no wall at the grid's edge), any other shut. `stood`, `shown`: shut cells a thing takes, or
     somebody or a ball stands on: nothing is drawn over them. The second item is the picture a quad wears. `patch` (u, v, side): the part
-    of its picture every counter's top wears, a cell each, and every other low top too unless `cap_patch` says theirs. `sky`: a roof."""
+    of its picture every counter's top wears, a cell each, and every other low top too unless `cap_patch` says theirs. `sky`: a roof.
+    `bands` [(top, v)]: a wall's picture cut as its donor's room cuts it: from the band below up to `top` cells (None: all the
+    rest) a face wears the picture from `v` + its height times `repeat`."""
     rows, wide = len(cells), max((len(row) for row in cells), default=0)
     water = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~'}
     heights = field(cells, counters, height, pitch, set(stood) | set(shown), sky, beside)
@@ -142,9 +146,17 @@ def walls(cells, height, pitch, repeat=1.0, stood=(), shown=(), counters=(), pat
             # the picture runs on along the wall from cell to cell: begun again on each face, a picture longer than a cell showed
             # its joints doubled at every seam (BUG-5e1a7c18)
             u = (ends[0][0] * dz - ends[0][1] * dx) * repeat
-            corners = [((ends[0][0], low, ends[0][1]), (u, low * repeat)), ((ends[1][0], low, ends[1][1]), (u + repeat, low * repeat)),
-                       ((ends[1][0], high, ends[1][1]), (u + repeat, high * repeat)), ((ends[0][0], high, ends[0][1]), (u, high * repeat))]
-            out.append(((x, z), 'counter' if kind == 'counter' else 'wall', corners, (dx, 0, dz)))
+            # (the face itself where no bands are named; else one piece a band, its picture from the band's own place)
+            pieces, foot = [], low
+            for top, v in (bands if kind != 'counter' else ()):
+                to = high if top is None else min(high, top)
+                if to > foot:
+                    pieces.append((foot, to, v))
+                    foot = to
+            for foot, to, v in pieces or [(low, high, 0.0)]:
+                corners = [((ends[0][0], foot, ends[0][1]), (u, v + foot * repeat)), ((ends[1][0], foot, ends[1][1]), (u + repeat, v + foot * repeat)),
+                           ((ends[1][0], to, ends[1][1]), (u + repeat, v + to * repeat)), ((ends[0][0], to, ends[0][1]), (u, v + to * repeat))]
+                out.append(((x, z), 'counter' if kind == 'counter' else 'wall', corners, (dx, 0, dz)))
         if high < height:      # its top, seen from above
             if kind == 'counter':
                 wears = 'counter'

@@ -65,6 +65,12 @@ def ground(romfs, where, origin, level=True):
     return out
 
 
+def of_neighbours(romfs, wheres, origin, cells, heights, doors):
+    """`under` of a zone with its joined neighbours' level ground over it too (`wheres`: theirs; Route 23's neighbour lays a lawn half a
+    cell over its walk, D-2106): read with the zone's own."""
+    return under([t for where in wheres for t in ground(romfs, where, origin)], cells, heights, doors)
+
+
 def of_zone(romfs, where, origin, cells, heights, doors):
     """`under` of a zone read from the game's files: its model's triangles (every pack of a long zone), no picture read. A room's floors
     are made as they are."""

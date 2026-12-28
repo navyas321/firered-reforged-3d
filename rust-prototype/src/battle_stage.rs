@@ -1272,6 +1272,11 @@ fn front_now(view: Option<super::battle_director::View>) -> bool {
     matches!(view, Some(super::battle_director::View::Front(_)))
 }
 
+/// A clip's pose (told from the stage's own origin) as the view that judges it, in the world's metres, where the bodies stand.
+fn clip_view(p: battle_waiting::Pose) -> battle_seen::View {
+    battle_seen::View { eye: (STAGE + Vec3::from(p.eye)).to_array(), forward: p.forward, fov: p.fov }
+}
+
 fn seen_body(feet: Vec3, reach: f32, top: f32) -> battle_seen::Body {
     battle_seen::Body { feet: feet.to_array(), reach, top }
 }
@@ -2770,12 +2775,11 @@ pub(super) fn camera(
             .map(|p| battle_waiting::holds_head(p, (layout.battler(1) - STAGE).to_array(), heights.get(1).copied().unwrap_or(1.)))
     }).flatten();
     let light = director.player.light_view().is_some();
-    LIGHT_REFUSED.store(outdoor.is_some() && light && !light_hides(light, own.map(|_| (0, 0.))), std::sync::atomic::Ordering::Relaxed);
-    let clip = own.or(clip).map(|p| if battle_strip::in_world() { p } else { battle_waiting::off_the_floor(p, 8.) });
+    let off_floor = |p| if battle_strip::in_world() { p } else { battle_waiting::off_the_floor(p, 8.) };
     // D-2023: a view that fails its moment is not shown, home is: a send-out's sees the thrower until the ball opens and the
     // Pokemon after, a legendary's the legendary, and none has one who stands by across its subject.
     let moves_view = director.player.moves_view() && own.is_some();
-    let clip = clip.filter(|p| {
+    let (clip, refused) = light_shot(light, own.map(off_floor), clip.map(off_floor), |p| {
         // (a move's own camera file is the move's: it plays as the file has it, a person across the user's place or not; a reading)
         let Some((near, far, red, by)) = stood.as_ref().filter(|_| !moves_view) else { return true };
         // (a ball's light is told from the Pokemon it is about, standing or not)
@@ -2789,12 +2793,13 @@ pub(super) fn camera(
             None => far.iter().copied().collect(),
         };
         let others: Vec<battle_seen::Body> = by.iter().copied().chain([*red].into_iter().filter(|r| !subjects.contains(r))).collect();
-        let view = battle_seen::View { eye: p.eye, forward: p.forward, fov: p.fov };
+        let view = clip_view(*p);
         if thrown.is_some() || own.is_some() {
             return battle_seen::may_show(view, battle_seen::Must::Whole, &subjects, &others, home_safe());
         }
         battle_seen::waiting_may_show(view, director.player.in_opening(), *near, *far, Some(*red), by, home_safe())
     });
+    LIGHT_REFUSED.store(refused, std::sync::atomic::Ordering::Relaxed);
     if let Some(p) = clip {
         eye = STAGE + Vec3::from(p.eye);
         look = eye + Vec3::from(p.forward) * 8.;
@@ -3650,6 +3655,14 @@ pub(super) fn light_hides(light: bool, chosen: Option<(usize, f32)>) -> bool {
     light && matches!(chosen, Some((0, _)))
 }
 
+/// The clip drawn (a light's `own` ahead of the `waiting` one, none where it fails `passes`: then home) and whether a playing
+/// light's hiding is refused.
+fn light_shot<P: Copy>(light: bool, own: Option<P>, waiting: Option<P>, passes: impl FnOnce(&P) -> bool) -> (Option<P>, bool) {
+    let clip = own.or(waiting).filter(|p| passes(p));
+    // (its own view is shown only where the light has one and it passed)
+    (clip, light && !light_hides(light, own.filter(|_| clip.is_some()).map(|_| (0, 0.))))
+}
+
 /// The home view as it is played: on the field it passes the sight test as every other shot does (the spot was chosen by another view
 /// of the row, and the arc's start is its own place).
 fn home_on_field(outdoor: Option<&mut Outdoor>, frame: Frame, home: (Vec3, Vec3), shown: &[(Vec3, f32)]) -> (Vec3, Vec3) {
@@ -4007,21 +4020,30 @@ pub(super) fn made_arena(map: &firered_native_prototype::Map, cell: usize, surfi
 /// A made zone's own pieces where the battle stands: not the neighbours, nor what is loaded ahead, nor one given up on.
 type OwnField = (With<super::zone_scene::ZonePiece>, Without<super::zone_scene::Neighbour>, Without<super::zone_scene::MadeAhead>, Without<super::zone_scene::GivenUp>);
 
-/// The longest the reveal waits for a field whose files are in and that still is not on the screen (seconds).
+/// The longest the reveal waits for a field or an arena whose files are in and that still is not on the screen (seconds).
 const FIELD_HOLD_MAX: f32 = 10.;
 
 /// Holds the reveal of the stage until every scene of it, and of the field it stands on, is in (or has failed: a battle never
 /// waits for a file that will not come). A battle begun as the game started showed its first line over plain sky for six seconds.
-pub(super) fn hold_reveal(parts: Query<&SceneRoot, With<StagePart>>, field: Query<&SceneRoot, OwnField>, server: Res<AssetServer>, scenes: Res<Assets<Scene>>, drawn: Option<Res<super::scenery_loaded::SceneryLoaded>>, time: Option<Res<Time<Real>>>, mut waited: Local<f32>, mut director: ResMut<super::battle_director::Director>) {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn hold_reveal(parts: Query<(&SceneRoot, Option<&bevy::scene::SceneInstance>), With<StagePart>>, field: Query<&SceneRoot, OwnField>, server: Res<AssetServer>, scenes: Res<Assets<Scene>>, drawn: Option<Res<super::scenery_loaded::SceneryLoaded>>, time: Option<Res<Time<Real>>>, mut waited: Local<f32>, mut director: ResMut<super::battle_director::Director>,
+    (plain, parents, stage): (super::scenery_loaded::UnswappedMeshes, Query<&ChildOf>, Query<(), With<StagePart>>), battlers: Query<&super::models::Character>,
+    (spawner, pipelines): (Option<Res<bevy::scene::SceneSpawner>>, Option<Res<super::title_gate::PipelinesIdle>>)) {
     use bevy::asset::RecursiveDependencyLoadState::Failed;
-    let coming = parts.iter().chain(field.iter()).any(|root| {
+    let coming = parts.iter().map(|(root, _)| root).chain(field.iter()).any(|root| {
         let id = root.0.id();
         // A scene the server never loaded (made in code) is in once the store holds it.
         let made = server.get_load_state(id).is_none() && scenes.contains(id);
         !(made || server.is_loaded_with_dependencies(id) || matches!(server.get_recursive_dependency_load_state(id), Some(Failed(_))))
     });
     // The files are in; the field is on the screen only once the card has drawn it (flat blue stood under the first printed line).
-    let undrawn = !coming && drawn.is_some_and(|d| !d.room_up(&d.map));
+    // Nor do the files make the arena stand: its scene is put into the world, its leaves are given their material, the pipelines
+    // are compiled, and each battler's model comes. A line was said over flat blue, then over bare trunks with nobody there.
+    let standing = pipelines.is_none_or(|p| p.0)
+        && spawner.is_none_or(|s| parts.iter().all(|(_, instance)| super::scenery_loaded::made(instance, &s)))
+        && !plain.iter().any(|(e, ..)| parents.iter_ancestors(e).any(|a| stage.contains(a)))
+        && !battlers.iter().any(|ch| ch.battle_side().is_some() && !ch.is_trainer() && !ch.ready && !ch.failed);
+    let undrawn = !coming && (!standing || drawn.is_some_and(|d| !d.room_up(&d.map)));
     *waited = if undrawn { *waited + time.map_or(0., |t| t.delta_secs()) } else { 0. };
     let hold = coming || undrawn && *waited < FIELD_HOLD_MAX;
     if director.player.hold_reveal != hold {
@@ -4413,6 +4435,22 @@ pub(super) fn hud_style(
 
 #[cfg(test)]
 mod tests {
+    /// BUG-5e1a7bb6 (program 98): under the move buttons RED stood alone for three seconds. A waiting clip was judged from its eye told
+    /// from the stage's origin against bodies standing in the world, 4000 m off: whichever way the clip looked decided it.
+    #[test]
+    fn a_waiting_clip_is_judged_where_its_bodies_stand() {
+        let layout = super::Layout::SINGLE;
+        let near = super::seen_body(layout.battler(0), 0.4, 1.0);
+        let feet = layout.battler(0) - super::STAGE;
+        let toward = |from: Vec3| (feet + Vec3::new(0., 0.5, 0.) - from).normalize().to_array();
+        let at = feet + Vec3::new(0., 0.6, 5.);
+        let on = super::clip_view(battle_waiting::Pose { eye: at.to_array(), forward: toward(at), fov: super::battle_seen::HOME_FOV });
+        assert!(super::battle_seen::waiting_may_show(on, false, Some(near), None, None, &[], super::home_safe()), "a clip on the Pokemon is shown");
+        let diagonal = [std::f32::consts::FRAC_1_SQRT_2, 0., std::f32::consts::FRAC_1_SQRT_2];
+        let away = super::clip_view(battle_waiting::Pose { eye: at.to_array(), forward: diagonal, fov: super::battle_seen::HOME_FOV });
+        assert!(!super::battle_seen::waiting_may_show(away, false, Some(near), None, None, &[], super::home_safe()), "no Pokemon stands in it");
+    }
+
     /// Design 12-28 test 4: a made move with only `camera_reset`, and a bar's beat, are shown from home as it stands.
     #[test]
     fn a_move_with_no_camera_and_a_falling_bar_are_seen_from_home() {
@@ -5698,6 +5736,16 @@ mod tests {
     }
 
     #[test]
+    fn a_lights_own_view_refused_for_home_hides_nobody() {
+        use super::light_shot;
+        // The faint's light (ee620) takes the others away; its view fails the moment and home is drawn, across the field.
+        assert_eq!(light_shot(true, Some(1), None, |_| false), (None, true), "home looks at the other's place: he stands on it");
+        assert_eq!(light_shot(true, Some(1), None, |_| true), (Some(1), false), "its own view: hidden as the file has it");
+        assert_eq!(light_shot(true, None, Some(2), |_| true), (Some(2), true), "another clip");
+        assert_eq!(light_shot(false, None, Some(2), |_| true), (Some(2), false), "no light");
+    }
+
+    #[test]
     fn a_light_hides_others_only_while_its_own_clip_plays() {
         use super::light_hides;
         assert!(light_hides(true, Some((0, 0.))) && light_hides(true, Some((0, 8.))), "its own clip, turned or not");
@@ -6011,13 +6059,16 @@ mod tests {
     fn every_room_battle_fits_is_recentred_or_takes_the_far_set_and_never_stands_in_a_wall() {
         use firered_native_prototype::{Cell, World};
         let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let scenery = models::Scenery::default();
         let ways = [Vec2::new(0., 1.), Vec2::new(0., -1.), Vec2::new(1., 0.), Vec2::new(-1., 0.)];
-        let (mut rooms, mut fit, mut recentred, mut far) = (0usize, 0usize, 0usize, 0usize);
+        let (mut fit, mut recentred, mut far) = (0usize, 0usize, 0usize);
         let (mut rooms_far, mut cabin_fit, mut cabin_recentred, mut cabin_far) = (Vec::new(), 0usize, 0usize, 0usize);
         let mut beside = std::collections::BTreeMap::<String, usize>::new();
-        for map in world.maps.iter().filter(|m| m.indoor) {
-            rooms += 1;
+        // Each room by itself, the rooms shared out over the machine's threads: on one thread this was the last test of every run.
+        let indoor: Vec<_> = world.maps.iter().filter(|m| m.indoor).collect();
+        let rooms = indoor.len();
+        let room = |map: &firered_native_prototype::Map| {
+            let scenery = models::Scenery::default();
+            let mut moved = 0usize;
             let size = (map.width() as i32, map.height() as i32);
             let mut classes = [0usize; 3];
             strip_ground(map, false, &scenery, |g| {
@@ -6045,7 +6096,7 @@ mod tests {
                                 if !matches!(place, battle_strip::RoomPlace::Fits(_)) {
                                     match battle_strip::recentred_in_largest(way, double, g, size) {
                                         Some(kept) => assert_eq!(place, battle_strip::RoomPlace::Recentred(kept), "{}: the row moved", map.id),
-                                        None if place != battle_strip::RoomPlace::Far => *beside.entry(map.id.clone()).or_default() += 1,
+                                        None if place != battle_strip::RoomPlace::Far => moved += 1,
                                         None => {}
                                     }
                                 }
@@ -6056,6 +6107,29 @@ mod tests {
                     }
                 }
             });
+            (classes, moved)
+        };
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let threads = std::thread::available_parallelism().map_or(4, usize::from).min(12);
+        let mut read: Vec<(usize, ([usize; 3], usize))> = std::thread::scope(|s| {
+            let share = || {
+                let mut out = Vec::new();
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(map) = indoor.get(i) else { break out };
+                    out.push((i, room(map)));
+                }
+            };
+            let shares: Vec<_> = (0..threads).map(|_| s.spawn(share)).collect();
+            shares.into_iter().flat_map(|h| h.join().unwrap_or_else(|told| std::panic::resume_unwind(told))).collect()
+        });
+        read.sort_unstable_by_key(|(i, _)| *i);
+        assert_eq!(read.iter().map(|(i, _)| *i).collect::<Vec<_>>(), (0..rooms).collect::<Vec<_>>(), "every room is read once");
+        for (i, (classes, moved)) in read {
+            let map = indoor[i];
+            if moved > 0 {
+                beside.insert(map.id.clone(), moved);
+            }
             fit += classes[0];
             recentred += classes[1];
             far += classes[2];

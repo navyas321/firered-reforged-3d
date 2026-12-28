@@ -1,10 +1,11 @@
 """Let's Go's own placed Pokemon stood in the made world (a `person` spot that names one, spots.py): each as itself, on a shut cell, saying
 nothing, as a helper the maker draws. FireRed's wins: a cell any event or walk of a layer names, or a door or another spot holds, is left
-as it is, as is a spot FireRed's event was laid on; so is a cell whose shutting would cut the zone's walked ground."""
+as it is, as is a spot FireRed's event was laid on, and in a room every one of a kind FireRed has there; so is a cell whose shutting would cut the zone's walked ground."""
 import json
 import os
 
 RISES, HUNG, SHELL = 0.2, 1.8, 30      # a thing's middle stands between these, a hung one higher; a piece of so many cells is the room itself
+NORTH = frozenset((0x86, 0x87, 0x88, 0x8D, 0x8E))      # layers/acts.py FACING_NORTH: answer only one who faces north
 
 
 def _named(value, out):
@@ -51,24 +52,33 @@ def zone_stood(zone, layers):
     for s in zone['spots']:
         if 'pokemon' not in s:
             _named([s['cell'], s.get('cells')], taken)
-    held = things(zone)      # a creature of Let's Go's does not stand inside a thing (BUG-5e1a7c09): it stands beside it
-    faced = set()      # what A is pressed on: a shelf, a sign, a thing
+    # a creature of Let's Go's does not stand inside a thing (BUG-5e1a7c09): a thing's cells and those Let's Go's own collision holds in their
+    # middle (read.py middle_shut: a tall shelf, the corner behind a sofa): it stands beside them
+    held = things(zone) | {tuple(c) for c in zone.get('middle_shut', ())}
+    # in a room FireRed's own creature of a kind is the one of its kind: no copy of Let's Go's beside it (anchors.creatures_world)
+    theirs = {'pm%04d_00' % n for layer in layers for n in layer.get('creatures', ())} if zone.get('kind') == 'room' else set()
+    faced, fixed = [], set()      # (what A is pressed on, the cells it is pressed from); where somebody stands or the layer shuts a cell
     for layer in layers:
-        faced.update(tuple(a['cell']) for a in layer.get('acts', []))
-        faced.update(tuple(c) for k, c in (layer.get('cells') or {}).items() if not k.startswith(('warp:', 'trigger:')))
+        events = {k: tuple(c) for k, c in (layer.get('cells') or {}).items() if not k.startswith(('warp:', 'trigger:'))}
+        fixed.update(c for k, c in events.items() if k.startswith('npc:'))
+        fixed.update(tuple(b['cell']) for b in layer.get('blocked', []))
+        acted = [(tuple(a['cell']), a.get('behavior')) for a in layer.get('acts', [])] + [(c, None) for c in events.values()]
+        for (x, z), behavior in acted:
+            faced.append(((x, z), {(x, z + 1)} if behavior in NORTH else {(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)}))
     rows = [list(r) for r in zone['cells']]
     open_ = {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == '.'}
     spots, changed = list(zone['spots']), False
 
-    def may(cell):      # nobody and nothing of FireRed's there, the only cell a thing is faced from kept, the walked ground not cut
+    def may(cell):      # nobody and nothing of FireRed's there, the last cell a thing is faced from kept, the walked ground not cut
         x, z = cell
         if cell in taken or cell in held or rows[z][x] not in '.# ':
             return False
-        if any(abs(a - x) + abs(b - z) == 1 and not open_ & {(a + 1, b), (a - 1, b), (a, b + 1), (a, b - 1)} - {cell} for a, b in faced):
+        stand = open_ - fixed      # nobody presses A or walks through from a cell somebody or a thing is on
+        if any(cell in sides and not sides & stand - {cell} for _, sides in faced):
             return False
-        return cell not in open_ or _pieces(open_ - {cell}) <= _pieces(open_)
+        return cell not in stand or _pieces(stand - {cell}) <= _pieces(stand)
 
-    ours = [(n, s) for n, s in enumerate(spots) if 'pokemon' in s and s['id'] not in used and tuple(s['cell']) not in taken]
+    ours = [(n, s) for n, s in enumerate(spots) if 'pokemon' in s and s['pokemon'] not in theirs and s['id'] not in used and tuple(s['cell']) not in taken]
     # those on their own cell first, so that one stood beside a thing takes no other's
     for n, s in sorted(ours, key=lambda o: tuple(o[1]['cell']) in held):
         cell = tuple(s['cell'])

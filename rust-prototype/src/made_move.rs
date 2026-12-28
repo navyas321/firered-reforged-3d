@@ -382,13 +382,18 @@ pub struct Emitter {
     pub alpha_test: f32,
     /// The share of its speed a particle keeps each frame (0: not said, all of it).
     pub drag: f32,
-    /// Where particles are born (moves/FORM.md, `shape`; empty: a filled ball), and radians of the round ones (0: all the way).
+    /// Where particles are born (moves/FORM.md, `shape`; empty: a filled ball), and radians of the round ones (0: all the way;
+    /// on a sphere or ball the arc counts where `arc_from` is said).
     pub shape: String,
     pub arc: f32,
     /// The radian the arc starts at, from straight ahead (0: straight ahead).
     pub arc_from: f32,
     /// Let's Go: a circle in this many equal parts, one particle to each in turn (0: each by chance).
     pub parts: u32,
+    /// Let's Go: a line's own length and centre (-1: from the node on, 0: about it, 1: up to it); none: the radius says the line.
+    pub line: Option<[f32; 2]>,
+    /// Let's Go: the line in this many equal parts, each particle born taking the next one up (0: each by chance).
+    pub line_parts: u32,
     /// Let's Go: a ball in this many equal parts, one particle to each (0: each by chance).
     pub sphere_parts: u32,
     /// The `points` shape: where particles are born and the way they fly, [x, y, z, nx, ny, nz] each.
@@ -564,6 +569,8 @@ pub struct Emitter {
     pub speed_over: Vec<[f32; 2]>,
     /// Brilliant Diamond: what a particle's size is times by when in the emitter's run it is born [share of the run, times].
     pub size_birth: Vec<[f32; 2]>,
+    /// Let's Go: the emitter's own size keys [its frame, x, y, z]: a particle born at one has that size in place of `size`.
+    pub size_over: Vec<[f32; 4]>,
     /// Let's Go: a speed out from the emitter's upright axis, a particle's own at birth.
     pub outward: f32,
     /// Let's Go: a card nearer the lens than these two numbers melts (`near_fade_at`).
@@ -823,6 +830,13 @@ pub const SIZE: u32 = 0x200;
 pub fn body_size(anchor: &dyn Fn(usize, u32) -> Anchor, who: usize) -> f32 {
     anchor(who.min(1), SIZE).pos[1]
 }
+
+/// What a particle set or a model is times where the file sizes it by the body (`by_size`): the body's height in metres, no more
+/// than 1 (D-2066, a reading from four measured cases: a small body shrinks an effect, a large one does not enlarge it). The
+/// camera takes the body whole.
+fn effect_size(anchor: &dyn Fn(usize, u32) -> Anchor, who: usize) -> f32 {
+    body_size(anchor, who).min(1.)
+}
 /// The game's number for the mouth.
 const MOUTH: u32 = 2;
 /// A trainer's waist, in the game's units (Brilliant Diamond places the far point of the ball's light at 120).
@@ -1024,9 +1038,14 @@ pub fn laid_from(slide: &[[f32; 4]], at: &[[f32; 2]], wraps: [f32; 4], age: f32)
     })
 }
 
+/// A fall's water box for its cards: [fall x0, x1, pool x0, x1], [z north, foot, south, 0], [level, high, 1, 0], where the zone is drawn.
+pub type Water = [[f32; 4]; 3];
+
 /// One particle as it is drawn.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sprite {
+    /// The box of water a fall's card is held to (`made_material::water_share`), none for every other particle.
+    pub water: Option<Water>,
     pub file: String,
     pub emitter: usize,
     pub pos: [f32; 3],
@@ -1148,6 +1167,21 @@ fn point_of(points: &[[f32; 6]], r: f32) -> ([f32; 3], [f32; 3]) {
     ([p[0], p[1], p[2]], [p[3], p[4], p[5]])
 }
 
+/// Which one born of its loop a particle is, from 0 up, by the number `births` gave it (`count` to a wave; a later burst's and
+/// one born by rate or by the way gone count from their own first).
+fn born_number(index: u32, count: u32) -> u32 {
+    let n = index % 100_000;
+    match n {
+        0..50_000 => n / 1009 * count + n % 1009,
+        70_000.. => n - 70_000,
+        _ => n % 1009,
+    }
+}
+
+/// Which way the part of a ball's arc lies about straight ahead: 1 as a circle's and a disc's (the maker's reading of the arc's
+/// middle), -1 the other half, should a film of the real game show the balls coming from behind (a reading either way).
+const BALL_ARC_SIDE: f32 = 1.;
+
 /// Where on an emitter's shape a particle is born, in shares of the radius per axis, and the way it flies from there. `r` are its
 /// own numbers from 0 to 1.
 fn birth(shape: &str, arc: f32, from: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) {
@@ -1159,11 +1193,13 @@ fn birth(shape: &str, arc: f32, from: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) 
     let level = [angle.sin(), 0., angle.cos()];
     let side = |v: f32| v * 2. - 1.;
     let times = |v: [f32; 3], k: f32| v.map(|c| c * k);
+    // A ball and a sphere are born within their arc where the file says where it starts (a start of 0 is not said).
+    let ball = if arc > 0. && from != 0. { [flat * angle.sin(), up, BALL_ARC_SIDE * flat * angle.cos()] } else { any };
     match shape {
         "point" => ([0.; 3], any),
         "circle" => (level, level),
         "disc" => (times(level, r[2].sqrt()), level),
-        "sphere" => (any, any),
+        "sphere" => (ball, ball),
         "hemisphere" => ([any[0], any[1].abs(), any[2]], [any[0], any[1].abs(), any[2]]),
         "cylinder" => ([level[0], side(r[3]), level[2]], level),
         "drum" => ([level[0] * r[2].sqrt(), side(r[3]), level[2] * r[2].sqrt()], level),
@@ -1171,6 +1207,7 @@ fn birth(shape: &str, arc: f32, from: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) 
         "line" => ([side(r[2]), 0., 0.], any),
         // Let's Go's: its length is along the emitter's own z.
         "line_z" => ([0., 0., side(r[2])], any),
+        "ball" | "" => (times(ball, r[2].cbrt()), ball),
         _ => (times(any, r[2].cbrt()), any),
     }
 }
@@ -2091,7 +2128,7 @@ impl Made {
                 Some("_place") => {
                     let beside = anchor(s.who, s.node);
                     yaw = beside.yaw;
-                    let size = if s.by_size != 0 { body_size(anchor, s.who) } else { 1. };
+                    let size = if s.by_size != 0 { effect_size(anchor, s.who) } else { 1. };
                     beside.place(s.pos.map(|v| v * size))
                 }
                 Some("_move") if s.relative != 0 => Anchor { pos: now.unwrap_or(user.pos), yaw }.place(s.pos),
@@ -2265,6 +2302,13 @@ impl Made {
                 let place = self.placed("particle", s.handle, frame, &anchor).0;
                 out[first..].iter_mut().for_each(|one| one.file_place = Some(place));
             }
+            // The cards of one file that test no depth are painted in the order the file lists them, as its tubes are (BUG-5e1a7bf6:
+            // SUPERPOWER's shards lay over the ball listed after them by chance): each is ordered from the file's place.
+            let card = |e: &Emitter| e.through && e.mesh.is_none() && e.draw != "none";
+            if !lens && !self.screen && emitters.iter().filter(|e| card(e)).count() > 1 {
+                let place = self.placed("particle", s.handle, frame, &anchor).0;
+                out[first..].iter_mut().filter(|one| one.strip.is_empty() && card(&emitters[one.emitter])).for_each(|one| one.file_place = Some(place));
+            }
             self.reach(s.handle, frame, &anchor, &mut out[first..]);
             self.drift(s.handle, frame, &mut out[first..]);
         }
@@ -2289,7 +2333,7 @@ impl Made {
     /// What a handle's scale is times at `frame`: the size of the body its latest place stands on, where that place says so.
     fn sized_by(&self, place: &str, handle: u32, frame: f32, anchor: &dyn Fn(usize, u32) -> Anchor) -> f32 {
         let latest = self.steps.iter().rev().find(|p| p.what == place && p.handle == handle && p.at <= frame);
-        latest.filter(|p| p.by_size != 0).map_or(1., |p| body_size(anchor, p.who))
+        latest.filter(|p| p.by_size != 0).map_or(1., |p| effect_size(anchor, p.who))
     }
 
     /// Whether nothing but a follow record says where the particle handle stands.
@@ -2400,6 +2444,10 @@ impl Made {
         let (from, way) = if e.shape == "points" { point_of(&e.points, own[0]) } else if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else { birth(&e.shape, e.arc, e.arc_from, own) };
         // Where on the shape, and its speed out of it, turn with the shape.
         let mut start: [f32; 3] = std::array::from_fn(|a| from[a] * e.radius[a] + way[a] * e.length * r(11));
+        // Let's Go's line has its own length and centre, along the emitter's z.
+        if let Some([length, centre]) = e.line.filter(|_| e.shape == "line_z") {
+            start = std::array::from_fn(|a| if a == 2 { length * (own[2] - (1. + centre) * 0.5) } else { 0. } + way[a] * e.length * r(11));
+        }
         let mut out_of: [f32; 3] = way.map(|w| w * e.speed);
         // The way out from the emitter's own axis, level before the tilt: a particle's own direction about it.
         let wide = (way[0] * way[0] + way[2] * way[2]).sqrt().max(1e-6);
@@ -2592,6 +2640,7 @@ impl Made {
                 Some(k) if d == 1 => (k as f32 + 0.5) / e.sphere_parts as f32,
                 Some(k) if d == 2 => (k as f32 * 0.618_034).fract(),
                 _ if d == 2 && e.parts > 0 => (index % e.parts) as f32 / e.parts as f32,
+                _ if d == 3 && e.line_parts > 0 && e.line.is_some() => (born_number(index, (e.count.round() as u32).max(1)) % e.line_parts) as f32 / (e.line_parts.max(2) - 1) as f32,
                 _ => roll(s.handle, turner(d), index, d),
             };
             let life = e.life * (1. - e.life_random * r(0));
@@ -2605,7 +2654,9 @@ impl Made {
                 continue;
             }
             *alive += 1;
-            let t = if e.endless { (age / life).fract() } else { (age / life).min(1.) };
+            // (what a particle shows over its life is read by the whole steps it has lived, so that the first picture of it, which
+            // falls up to a step after its birth, shows its birth: a large one is seen at its size. A reading of the engine's steps)
+            let t = if e.endless { (age.floor() / life).fract() } else { (age.floor() / life).min(1.) };
             let run = (born - (s.at - s.ahead + e.delay)) / e.duration.max(1.);
             let born_size = at_keys(&e.size_birth, if e.again { run.rem_euclid(1.) } else { run }, 1, 1.);
             let scale: [f32; 3] = if follows { now } else { self.emitter_scale(s, born, frame) };
@@ -2622,7 +2673,8 @@ impl Made {
                 let far = way.iter().map(|v| v * v).sum::<f32>().sqrt();
                 (far > 1e-8).then(|| (way.map(|v| v / far), far))
             }).flatten();
-            let grown = |a: usize| e.size[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * born_size * scale[a] * UNIT * sized;
+            let born_as: [f32; 3] = std::array::from_fn(|a| at_keys(&e.size_over, born - (s.at - s.ahead), a + 1, e.size[a]));
+            let grown = |a: usize| born_as[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * born_size * scale[a] * UNIT * sized;
             let bright = if e.bright > 0. { e.bright } else { 1. };
             // Where in its keys a particle reads its colours, and its share between the two ends of a colour said as two.
             let (at, share) = (if e.colour_pick { r(14) } else { t }, r(13));
@@ -2779,7 +2831,7 @@ impl Made {
                 false => placed(&e.places, if e.places_by_life { t } else { age }, r(30), wraps),
             }
         });
-        let sprite = Sprite { plus, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
+        let sprite = Sprite { water: None, plus, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
             // Each particle's own chance place, by the number `placed` takes for a card's.
             let at: [[f32; 2]; 2] = std::array::from_fn(|i| {
                 let [from, chance] = [&e.slide_at, &e.slide_chance].map(|v| v.get(i).copied().unwrap_or([0.; 2]));
@@ -2800,14 +2852,16 @@ impl Made {
                         let (was, is) = (origin(from).0, origin(if follows { frame } else { born }).0);
                         point = std::array::from_fn(|a| point[a] + is[a] - was[a]);
                     }
-                    let own = if trail.inherit { sprite.rgba } else { [1.; 4] };
                     let aged = (age / life.max(f32::EPSILON)).clamp(0., 1.);
-                    let colour = |a: usize| own[a - 1] * at_keys(&trail.colour, u, a, 1.) * at_keys(&trail.over_life.colour, aged, a, 1.);
-                    (point, [colour(1), colour(2), colour(3), own[3] * at_keys(&trail.alpha, u, 1, 1.) * at_keys(&trail.over_life.alpha, aged, 1, 1.)])
+                    let colour = |a: usize| at_keys(&trail.colour, u, a, 1.) * at_keys(&trail.over_life.colour, aged, a, 1.);
+                    (point, [colour(1), colour(2), colour(3), at_keys(&trail.alpha, u, 1, 1.) * at_keys(&trail.over_life.alpha, aged, 1, 1.)])
                 })
                 .collect();
             let wide = sprite.size[0] * trail.width;
-            out.push(Sprite { strip, size: [wide, wide], rgba: [1.; 4], along: None, turn3: None, cut: false, erode: None, ..sprite.clone() });
+            // The strip's points hold its own keys; where it takes its particle's colour, the sprite keeps it, so that a picture mixing two
+            // colours mixes the particle's two and not the second with white (BUG-5e1a7bf6: a black first colour made black needles).
+            let rgba = if trail.inherit { sprite.rgba } else { [1.; 4] };
+            out.push(Sprite { strip, size: [wide, wide], rgba, along: None, turn3: None, cut: false, erode: None, ..sprite.clone() });
         }
         // Past its life only a trail that stays is left.
         if e.draw != "none" && (e.endless || age < life) {
@@ -3550,6 +3604,26 @@ mod tests {
         assert!((0..3).all(|i| (y[i] - up[i]).abs() < 1e-4 && (x[i] - across[i]).abs() < 1e-4), "{y:?} {x:?}");
     }
 
+    /// PSYBEAM's three tubes are born at the set's own point and stay on it: where they part, the rule that orders them
+    /// (`made_play::tied_order`) no longer reaches them (BUG-5e1a7bfd).
+    #[test]
+    fn the_tubes_of_a_beam_stand_at_one_place() {
+        let tube = |size: &str, blend: &str| format!(r#"{{"count":1,"life":120,"size":{size},"draw":"own","follows":true,"blend":"{blend}","turn3":[[1.5708,0],[0,0],[0,0]],"mesh":{{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}}}}"#);
+        let tubes = set_at(&[tube("[1,1,1]", "over"), tube("[0.5,1,0.5]", "over"), tube("[0.5,1,0.5]", "add")].join(","), 0.3);
+        assert_eq!(tubes.len(), 3);
+        assert!(tubes.iter().all(|s| s.pos == tubes[0].pos && s.file_place.is_none()));
+    }
+
+    /// The beam's thin white lines: a card in its emitter's plane, laid once, lies level along the beam (BUG-5e1a7bfd, its strokes).
+    #[test]
+    fn a_thin_card_in_its_emitters_plane_lies_along_its_row() {
+        for yaw in [0., std::f32::consts::FRAC_PI_2, std::f32::consts::PI] {
+            let line = set_at(r#"{"count":1,"life":20,"size":[2,70,2],"draw":"own","plane":[1.5708,0,0]}"#, yaw);
+            let long = tilted([0., 1., 0.], line[0].turn3.expect("laid in its plane"));
+            assert!(long[1].abs() < 0.01 && (long[0] * yaw.sin() + long[2] * yaw.cos()).abs() > 0.99, "{long:?} at {yaw}");
+        }
+    }
+
     #[test]
     fn a_card_and_a_mesh_laid_by_a_quarter_about_x_lie_on_one_axis() {
         let card = r#"{"count":1,"life":120,"size":[100,500,100],"draw":"own","turn3":[[1.5708,0],[0,0],[0,0]]}"#;
@@ -3588,8 +3662,60 @@ mod tests {
     #[test]
     fn a_lets_go_line_under_a_quarter_turn_about_x_bears_up_and_down() {
         // The stat rise's rings: its line's length is on z, and the file's quarter turn stands it upright.
-        let over = born_over(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"line_z","radius":[1,1,354],"tilt":[-1.5708,0,0]}"#);
-        assert!(over[1] > 6. && over[0] < 0.02 && over[2] < 0.02, "{over:?}"); // metres
+        let over = born_over(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"line_z","radius":[1,1,354],"line":[130,0],"tilt":[-1.5708,0,0]}"#);
+        assert!(over[1] > 1. && over[1] < 1.31 && over[0] < 0.02 && over[2] < 0.02, "{over:?}"); // metres
+    }
+
+    /// Where the births of forty lie on the upright, from the lowest to the highest, the node at nothing.
+    fn born_between(line: &str) -> [f32; 2] {
+        let emitter = format!(r#"{{"count":40,"life":50,"size":[5,5,5],"shape":"line_z","radius":[1,1,354]{line},"tilt":[-1.5708,0,0]}}"#);
+        let at: Vec<f32> = lone(&emitter).sprites(0., anchor).iter().map(|s| s.pos[1]).collect();
+        let node = anchor(0, 2).pos[1];
+        [at.iter().copied().fold(f32::MAX, f32::min) - node, at.iter().copied().fold(f32::MIN, f32::max) - node]
+    }
+
+    /// Centre -1: the line begins at the node and goes up by its own length; 0: it lies about the node; 1: it ends there. The
+    /// radius (354) is not the line's.
+    #[test]
+    fn a_lets_go_line_lies_from_its_centre_by_its_own_length() {
+        for (centre, from, to) in [(-1, 0., 1.3), (0, -0.65, 0.65), (1, -1.3, 0.)] {
+            let [low, high] = born_between(&format!(r#","line":[130,{centre}]"#));
+            assert!((low - from).abs() < 0.15 && (high - to).abs() < 0.15 && low > from - 0.01 && high < to + 0.01, "{centre}: {low} {high}");
+        }
+        let [low, high] = born_between(""); // none said: the radius, as before
+        assert!(high - low > 6., "{low} {high}");
+    }
+
+    /// The stat rise's rings stand in equal parts, each born one the next one up.
+    #[test]
+    fn a_line_in_equal_parts_bears_each_particle_at_the_next_part() {
+        let heights = |parts: u32| -> Vec<f32> {
+            let emitter = format!(r#"{{"count":2,"every":6,"duration":30,"life":60,"size":[1,1,1],"shape":"line_z","line":[130,-1],"line_parts":{parts},"tilt":[-1.5708,0,0]}}"#);
+            let node = anchor(0, 2).pos[1];
+            let mut up: Vec<f32> = lone(&emitter).sprites(31., anchor).iter().map(|s| s.pos[1] - node).collect();
+            up.sort_by(f32::total_cmp);
+            up
+        };
+        let up = heights(15);
+        assert_eq!(up.len(), 10);
+        for (k, y) in up.iter().enumerate() {
+            assert!((y - k as f32 * 1.3 / 14.).abs() < 1e-3, "{k}: {up:?}");
+        }
+        // Four parts: the fifth born stands at the first's height, and so on round.
+        let up = heights(4);
+        assert_eq!(up.iter().filter(|y| y.abs() < 1e-3).count(), 3, "{up:?}");
+        assert_eq!(born_number(2 * 1009 + 1, 2), 5);
+        assert_eq!(born_number(70_003, 2), 3);
+    }
+
+    /// HARDEN's stars are 1.84 times as large at birth and shrink at once: the first picture of one, up to a whole step of the
+    /// game's after it was born, shows it as it was born.
+    #[test]
+    fn a_particles_first_picture_shows_it_as_it_was_born() {
+        let made = lone(r#"{"count":1,"life":20,"size":[10,10,10],"grow":[[0,2,2,2],[0.25,1,1,1]]}"#);
+        let wide = |frame: f32| made.sprites(frame, anchor)[0].size[0];
+        assert_eq!(wide(0.9), wide(0.));
+        assert!(wide(1.) < wide(0.), "{} {}", wide(1.), wide(0.));
     }
 
     #[test]
@@ -3847,6 +3973,67 @@ mod tests {
         assert_eq!(at.len(), 200);
         // (200 cards by chance do not reach the two edges themselves: within 45 degrees, and well out to both)
         assert!((-0.7072..-0.64).contains(&low) && (0.64..0.7072).contains(&high), "{low} {high}");
+    }
+
+    /// The births of `emitter`'s particles one frame in, the Pokemon at the middle of the world facing ahead (+z).
+    fn born_round(emitter: &str, frame: f32) -> Vec<[f32; 3]> {
+        lone(emitter).sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).iter().map(|s| s.pos).collect()
+    }
+
+    fn spread(at: &[[f32; 3]], axis: usize) -> (f32, f32) {
+        at.iter().fold((0f32, 0f32), |(low, high), p| (low.min(p[axis]), high.max(p[axis])))
+    }
+
+    /// PSYCHIC's balls: a half turn about straight ahead. Born in a whole ball, half stood inside the foe and up to 3.6 m behind it.
+    #[test]
+    fn a_ball_with_an_arc_is_born_within_it() {
+        let at = born_round(r#"{"count":200,"life":50,"size":[5,5,5],"shape":"ball","radius":[100,100,100],"arc":3.1416,"arc_from":-1.5708,"follows":true}"#, 1.);
+        assert_eq!(at.len(), 200);
+        assert!(at.iter().all(|p| p[2] >= -0.001), "a card behind: {:?}", spread(&at, 2));
+        for axis in [0, 1] {
+            let (low, high) = spread(&at, axis);
+            assert!(low < -0.3 && high > 0.3, "{axis}: {low} {high}");
+        }
+        assert!(at.iter().any(|p| p.iter().map(|v| v * v).sum::<f32>().sqrt() < 0.5), "the ball is filled");
+    }
+
+    #[test]
+    fn a_sphere_with_an_arc_is_born_within_it() {
+        let at = born_round(r#"{"count":200,"life":50,"size":[5,5,5],"shape":"sphere","radius":[100,100,100],"arc":3.1416,"arc_from":-1.5708,"follows":true}"#, 1.);
+        assert!(at.iter().all(|p| p[2] >= -0.001), "a card behind: {:?}", spread(&at, 2));
+        assert!(at.iter().all(|p| (p.iter().map(|v| v * v).sum::<f32>().sqrt() - 1.).abs() < 0.001), "on the skin");
+    }
+
+    #[test]
+    fn a_three_quarter_ball_leaves_the_quarter_behind_empty() {
+        let at = born_round(r#"{"count":400,"life":50,"size":[5,5,5],"shape":"ball","radius":[100,100,100],"arc":4.7124,"arc_from":-2.3562,"follows":true}"#, 1.);
+        assert!(!at.iter().any(|p| p[2] < 0. && p[0].abs() < -p[2] - 0.001), "a card in the quarter behind");
+        assert!(at.iter().any(|p| p[2] > p[0].abs()) && at.iter().any(|p| p[0] > p[2].abs()) && at.iter().any(|p| p[0] < -p[2].abs()));
+    }
+
+    #[test]
+    fn a_half_ball_drawn_to_its_middle_stays_on_its_side() {
+        let emitter = r#"{"count":10,"life":32,"size":[5,5,5],"shape":"ball","radius":[180,180,180],"arc":3.1416,"arc_from":-1.5708,"converge":0.0915,"follows":true}"#;
+        let far = |at: &[[f32; 3]]| at.iter().map(|p| p.iter().map(|v| v * v).sum::<f32>().sqrt()).sum::<f32>();
+        let at = [0., 8., 20.].map(|frame| born_round(emitter, frame));
+        assert!(at.iter().all(|a| a.len() == 10 && a.iter().all(|p| p[2] >= -0.001)));
+        assert!(far(&at[2]) < far(&at[1]));
+    }
+
+    /// A ball with no arc is born where it always was: these are its places for these chances.
+    #[test]
+    fn a_whole_ball_keeps_every_place() {
+        for (r, place) in [([0.5, 0.25, 1., 0.], [0., 0., 1.]), ([0.5, 0.5, 0.125, 0.], [-0.5, 0., 0.]), ([0.75, 0., 1., 0.], [0.866_025, 0.5, 0.])] {
+            let at = birth("ball", 0., 0., r).0;
+            assert!((0..3).all(|a| (at[a] - place[a]).abs() < 1e-5), "{r:?}: {at:?}");
+        }
+    }
+
+    /// An arc with no start said (PSYCHIC's lines and twelve more) is not read against anything for a ball: it stays whole.
+    #[test]
+    fn a_balls_arc_with_no_start_stays_whole() {
+        let at = born_round(r#"{"count":200,"life":50,"size":[5,5,5],"shape":"ball","radius":[100,100,100],"arc":3.1416,"follows":true}"#, 1.);
+        assert!(spread(&at, 2).0 < -0.3);
     }
 
     #[test]
@@ -5507,6 +5694,38 @@ mod tests {
         }
     }
 
+    /// SUPERPOWER's shards lay over its ball by chance (BUG-5e1a7bf6): cards of one file that test no depth are painted in the file's order,
+    /// so each holds the file's place; a card that tests depth, a file's only such card and a strip keep their own.
+    #[test]
+    fn cards_of_one_file_that_test_no_depth_hold_the_files_place() {
+        let card = |through: bool, z: f32| format!(r#"{{"count":1,"life":60,"size":[1,1,1],"through":{through},"pos":[0,0,{z}]}}"#);
+        let trail = r#"{"count":1,"life":60,"size":[1,1,1],"through":true,"draw":"none","trail":{"life":1,"width":1}}"#;
+        let at = |_: usize, _: u32| Anchor { pos: [1., 2., 3.], yaw: 0. };
+        let places = |rows: &str| {
+            let text = format!(r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[{{"at":0,"to":50,"do":"particle","handle":1,"file":"f"}},
+                {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}}]}},"files":{{"f":[{rows}]}}}}"#);
+            Made::parse(&text).expect("the made-up move reads").sprites(10., at).iter().map(|s| (s.emitter, s.file_place)).collect::<Vec<_>>()
+        };
+        let here = places(&[card(true, 0.), card(false, 5.), card(true, -5.)].join(","));
+        assert!(here.iter().any(|p| p.0 == 0 && p.1.is_some()) && here.iter().any(|p| p.0 == 2 && p.1 == here[0].1), "{here:?}");
+        assert!(here.iter().any(|p| p.0 == 1 && p.1.is_none()), "{here:?}");
+        assert!(places(&[card(true, 0.), card(false, 5.)].join(",")).iter().all(|p| p.1.is_none()), "alone");
+        assert!(places(&[card(true, 0.), trail.to_string()].join(",")).iter().all(|p| p.1.is_none()), "a strip is no card");
+    }
+
+    /// The strip's points hold its own keys and its sprite the particle's two colours, as the strip's program has it (BUG-5e1a7bf6: a
+    /// black first colour painted the whole strip black).
+    #[test]
+    fn a_strip_wears_its_emitters_two_colours() {
+        let m = lone(r#"{"count":1,"life":16,"size":[60,60,60],"colour":[[0,0,0,0]],"colour_2":[[0,1,1,1]],"combine":"mix","mix":true,"draw":"none",
+            "trail":{"life":1,"width":1,"colour":[[0,1,1,1]],"alpha":[[0,1]],"inherit":true}}"#);
+        let sprites = m.sprites(8., anchor);
+        assert_eq!(sprites.len(), 1, "a strip emitter that draws no card gives its strip alone");
+        let s = &sprites[0];
+        assert!(!s.strip.is_empty() && s.rgba[..3] == [0.; 3] && s.second == Some([1.; 3]), "{:?} {:?}", s.rgba, s.second);
+        assert!(s.strip.iter().all(|(_, c)| c[..3] == [1.; 3]), "{:?}", s.strip[0]);
+    }
+
     /// HYPER BEAM's hit tubes stand 9.75 m up their beam from where their file stands: the order of the draw is taken at the file's.
     #[test]
     fn the_parts_of_a_file_with_a_stretched_mesh_carry_the_files_place() {
@@ -5869,6 +6088,16 @@ mod tests {
         assert!(sizes.len() > 1 && sizes[0] < sizes[sizes.len() - 1] * 0.7, "{sizes:?}");
     }
 
+    /// SOLAR BEAM's rings at the foe: the emitter's own size keys, by its frame, stand for its size at each birth.
+    #[test]
+    fn a_particles_size_is_the_emitters_own_at_its_birth() {
+        let m = brilliant(r#"{"count":1,"delay":4,"every":4,"duration":6,"life":60,"size":[10,1,10],"size_over":[[4,6,1,6],[10,15,1,15]]}"#);
+        let mut wide: Vec<f32> = m.sprites(20., anchor).iter().map(|s| s.size[0]).collect();
+        wide.sort_by(f32::total_cmp);
+        assert_eq!(wide.len(), 2);
+        assert!((wide[1] / wide[0] - 2.).abs() < 1e-3, "born at 4 and 8: 6 and 12: {wide:?}");
+    }
+
     #[test]
     fn a_speed_that_dies_over_a_life_takes_a_particle_less_far() {
         let far = |over: &str| brilliant(&format!(r#"{{"count":1,"life":40,"size":[1,1,1],"velocity":[0,-10,0]{over}}}"#)).sprites(20., anchor)[0].pos[1];
@@ -5975,6 +6204,24 @@ mod by_size_tests {
         let (plain, sized) = (of(0), of(1));
         assert!((sized.size[0] - plain.size[0] * 0.5).abs() < 1e-4, "{} of {}", sized.size[0], plain.size[0]);
         assert!((plain.pos[2] - 8.).abs() < 1e-4 && (sized.pos[2] - 7.).abs() < 1e-4, "{} {}", plain.pos[2], sized.pos[2]);
+    }
+
+    /// Where the file sizes a set by the body, a small body shrinks it and a large one does not enlarge it: the factor is the dex
+    /// height, no more than 1 (D-2066, a READING from four measured cases: DARK PULSE's pool on PERSIAN-ALOLA 1.1 m and GENGAR 1.5 m,
+    /// HARDEN's stars on METAPOD 0.7 m and KINGLER 1.3 m; 102 steps in 52 moves set it on a particle set, 34 in 12 on a model).
+    #[test]
+    fn a_large_body_does_not_enlarge_a_part_and_a_small_one_shrinks_it() {
+        let of = |tall: f32, flag: u32| {
+            made(&format!(r#"{{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":5,"pos":[0,0,200],"by_size":{flag}}}"#))
+                .sprites(10., move |who, node| if node == SIZE { Anchor { pos: [0., tall, 0.], yaw: 0. } } else { anchor(who, node) })
+                .remove(0)
+        };
+        let plain = of(1.5, 0);
+        for (tall, factor) in [(1.5, 1.0), (1.3, 1.0), (0.7, 0.7)] {
+            let sized = of(tall, 1);
+            assert!((sized.size[0] - plain.size[0] * factor).abs() < 1e-4, "{tall}: {} of {}", sized.size[0], plain.size[0]);
+            assert!((sized.pos[2] - (6. + 2. * factor)).abs() < 1e-4, "{tall}: {}", sized.pos[2]);
+        }
     }
 
     #[test]
