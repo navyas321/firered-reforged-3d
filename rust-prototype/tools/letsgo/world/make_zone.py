@@ -1739,11 +1739,11 @@ class Pieces:
                     self.made[key] = uri, worn(data), max(b - a for a, b in ends), low
         return self.made[key]
 
-    def part(self, zone, word, one=False):
+    def part(self, zone, word, one=False, run=False):
         """(the piece's path, its pictures, its width in cells, whether it hangs) of the part named `word` of a Let's Go zone's room model,
         about its own middle at the height it has there; None where the world or the model holds none."""
         word = word if isinstance(word, str) else tuple(word)
-        key = ('part', zone, word, one)
+        key = ('part', zone, word, one, run)
         if key not in self.made:
             self.made[key] = None
             path = os.path.join(self.world, 'zones', zone + '.json')
@@ -1756,6 +1756,8 @@ class Pieces:
                 cut = made_furniture.part_of(model, word)
                 if one:
                     cut = one_thing(cut)
+                if isinstance(word, str) and word.startswith('counter'):      # a counter we stand is bare (BUG-5e1a7bd9)
+                    cut = made_furniture.counter_as_placed(cut, gf2glb, run)
                 self.made[key] = self._stands(cut, materials, texdir)
         return self.made[key]
 
@@ -3079,7 +3081,7 @@ def furnished(zone, pieces, log, solid=None, held=()):
             length = row.get('length', (d if turn in (90, 270) else w) if kind in made_gates.LONG else 1)
             made = pieces.worn_rule(kind, *row['of'], length=length) if 'of' in row else pieces.by_rule(kind, length)
         else:
-            made = pieces.part(row['from'], row['part'])
+            made = pieces.part(row['from'], row['part'], run=True) if row.get('run') else pieces.part(row['from'], row['part'])
         if not made:
             log('world: %s: no %s of %s, its cells stay wall' % (zone['zone'], row.get('part') or row.get('rule'), row.get('from') or row['of'][0]))
             continue
@@ -3088,7 +3090,8 @@ def furnished(zone, pieces, log, solid=None, held=()):
         if 'rule' in row:
             sx, sz = (w, d) if kind == 'rug' else (min(w, d) * 0.85,) * 2 if kind == 'ball_mark' else (1, 1)
         else:
-            sx, sz = (min(1, round(have / size, 4)) if size else 1 for have, size in zip(room, pieces.size[uri]))
+            # (a length of a counter that goes on fills its cells: a shorter one left floor seen between two)
+            sx, sz = (min(9 if row.get('run') else 1, round(have / size, 4)) if size else 1 for have, size in zip(room, pieces.size[uri]))
         face = south_face(cells, x, z, furnished_cells(zone)) if row.get('wall') and zone.get('kind') == 'room' else z
         foot = height(x, z)
         if row.get('on') == 'counter':      # its foot on the counter's top, never hung over it or sunk in it

@@ -2926,7 +2926,7 @@ def test_every_added_room_of_fire_red_s_furniture_is_furnished_and_what_let_s_go
     """The twenty added rooms with rows (harbours, lifts, houses, the warehouse, the prize room): dress.json's own rows run through the
     maker. (The Trainer Tower's ten floors have none: their things are read from their tiles, test_one_maker_a_thing.py.) A kind Let's Go has a part of is cut from it (stood in for here: it needs the game's files); the rest is made by rule."""
     class Pieces(make_zone.Pieces):
-        def part(self, zone, word):
+        def part(self, zone, word, run=False):
             uri = 'pieces/%s.glb' % str(word)[-12:]
             self.size[uri] = [1.0, 1.0]
             return uri, set(), 1.0, False
