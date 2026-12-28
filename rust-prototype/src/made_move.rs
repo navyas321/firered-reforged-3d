@@ -1978,6 +1978,22 @@ impl Made {
         (pictures.into_values().collect(), models)
     }
 
+    /// The animations its models play, each once, as (the .glb, the animation's number in it): asked for with the models, or a model
+    /// stands in its bind pose until its own is read (VINE WHIP's vine was a stiff stick and its coils passed unplayed).
+    pub fn motions_drawn(&self) -> Vec<(&str, usize)> {
+        let mut motions = std::collections::BTreeSet::new();
+        for s in self.steps.iter().filter(|s| s.what == "model") {
+            let Some(file) = self.models.get(&s.file).filter(|file| self.animated.contains(file)) else { continue };
+            motions.insert((file.as_str(), 0));
+            for p in self.steps.iter().filter(|p| p.what == "model_state" && p.handle == s.handle) {
+                if let Some(index) = self.states.get(&s.file).and_then(|list| list.iter().position(|n| *n == p.state)) {
+                    motions.insert((file.as_str(), index));
+                }
+            }
+        }
+        motions.into_iter().collect()
+    }
+
     /// The table pictures its models' looks read, each once: asked for with the rest.
     pub fn tables_drawn(&self) -> Vec<&str> {
         let tables: std::collections::BTreeSet<&str> = self.looks.values().flat_map(HashMap::values).filter_map(|l| l.lit.as_ref())
@@ -3694,6 +3710,13 @@ mod tests {
         };
         assert!(far(0.) > 0.1, "born out from the middle: {}", far(0.));
         assert!((far(10.) / far(0.) - 0.9f32.powi(10)).abs() < 1e-3, "{} {}", far(10.), far(0.));
+    }
+
+    #[test]
+    fn a_moves_model_animations_are_asked_for_as_the_battle_opens() {
+        let made = |animated: &str| Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":100,"steps":[{{"at":0,"to":90,"do":"model","handle":1,"file":"a.gfbmdl"}},{{"at":30,"do":"model_state","handle":1,"state":"swing"}},{{"at":50,"do":"model_state","handle":1,"state":"a"}}]}},"files":{{}},"models":{{"a.gfbmdl":"models/a.glb"}},{animated}"states":{{"a.gfbmdl":["a","swing"]}}}}"#)).expect("a made-up move");
+        assert_eq!(made(r#""animated":["models/a.glb"],"#).motions_drawn(), [("models/a.glb", 0), ("models/a.glb", 1)]);
+        assert!(made("").motions_drawn().is_empty(), "a model with no animation of its own asks for none");
     }
 
     #[test]
