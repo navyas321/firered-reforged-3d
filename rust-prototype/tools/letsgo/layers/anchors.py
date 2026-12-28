@@ -1167,7 +1167,7 @@ def _held(things, cells, holders, faults, furniture=()):
         if not most:
             continue
         points = piece["points"]
-        if len(row) == 1 and not re.search(TABLE, piece["name"].split("/")[-1]) and any(y <= min(p[1] for p in points) - 0.05 for y in _table_tops(furniture, cells[row[0]])):
+        if not re.search(TABLE, piece["name"].split("/")[-1]) and all(any(y <= min(p[1] for p in points) - 0.05 for y in _table_tops(furniture, cells[i])) for i in row):
             continue      # what stands on a table has points of its own (a frame on Oak's desk): the thing lies on the table (`on_tables`)
         many = min(len(row), len(points))
 
@@ -1200,12 +1200,20 @@ def on_tables(place, cells, furniture, shown):
             continue
         tops = _table_tops(furniture, cells[ident])
         if tops:
-            x, z = cells[ident][0] + 0.5, cells[ident][1] + 0.5
-            # something stands on the table's middle: it lies before it, on the near side
-            taken = any("at" in f and max(abs(f["at"][0] - x), abs(f["at"][2] - z)) <= 0.15 and max(tops) < f["at"][1] <= max(tops) + 0.5
-                        for f in furniture)
-            out[ident] = [x, max(tops), z + 0.2 if taken else z]
+            x, z = _free_spot(furniture, cells[ident], max(tops))
+            out[ident] = [x, max(tops), z]
     return out
+
+
+def _free_spot(furniture, cell, top):
+    """Where a thing lies on `cell`'s table top: the middle; where something stands near that, the spot before it or to a side that is
+    farthest from all that stands on the table."""
+    x, z = cell[0] + 0.5, cell[1] + 0.5
+    stands = [f["at"] for f in furniture if "at" in f and top < f["at"][1] <= top + 0.9]
+    away = lambda p: min((max(abs(a[0] - p[0]), abs(a[2] - p[1])) for a in stands), default=9)
+    if away((x, z)) > 0.25:
+        return x, z
+    return max(((x, z + 0.2), (x - 0.25, z + 0.2), (x + 0.25, z + 0.2)), key=away)
 
 
 def on_points(place, cells, furniture, faults=None):
