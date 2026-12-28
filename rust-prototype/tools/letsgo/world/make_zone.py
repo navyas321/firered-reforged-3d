@@ -3956,9 +3956,39 @@ def bordered(zone, tile, zones, dress, housed=(), world=None, files=None):
     floors = set(dress.get('floor', {}).values()) | {tile_ for tiles in (dress.get('floor_phases') or {}).values() for tile_ in tiles}
     moved = [p for p in moved if not (p['model'] in floors and (math.floor(p['at'][0]), math.floor(p['at'][2])) in rock)]
     path = dress.get('floor', {}).get('path', tile)
+    plate, theirs, plated = ring_ground(world, zone, dress, [(x, z, 'path' if (x, z) in lane else added_cells.PLAIN.get(zone.get('kind'), 'ground'), y)
+                                                             for x, z, letter, y in cells if letter != '~' and (x, z) not in rock])
+    if files is not None:
+        files |= theirs
+    moved = [p for p in moved if not (p['model'] in floors and (math.floor(p['at'][0]), math.floor(p['at'][2])) in plated)] + plate
     under = [dict(model=path if (x, z) in lane else tile, at=[x + 0.5, y, z + 0.5], turn=0, scale=[1, 1, 1], dress=FLOOR) for x, z, letter, y in cells
-             if letter not in '.~' and (x, z) not in rock]
+             if letter not in '.~' and (x, z) not in rock and (x, z) not in plated]
     return phased(under, dress) + made + moved, [side for side in skirt.SIDES if side in sea]
+
+
+def ring_ground(world, zone, dress, ring):
+    """(the pieces, their files, the cells they cover) of the ground past an outdoor place's open edges, `ring` [(x, z, kind, height)], made by
+    the maker of the place's own ground: its pictures go by the place in the zone, so no seam shows where the two meet (a tile a cell starts
+    its pictures anew in each: BUG-5e1a7bfc). ([], set(), set()) where the dress wears no ground for a cell's kind: that cell keeps its tile."""
+    if not world or zone.get('kind') not in OPEN:
+        return [], set(), set()
+    chosen = {}
+    for donor, wear in dress.get('ground') or ():
+        chosen.update({role: (donor, how) for role, how in wear.items()})
+    by_donor, plated = {}, set()
+    for x, z, kind, y in ring:
+        found = wear_of(chosen, kind)
+        if found:
+            shapes, wear = by_donor.setdefault(id(found[0]), (found[0], {}, {}))[2], by_donor[id(found[0])][1]
+            wear[kind] = found[1]
+            shapes.setdefault(kind, []).append([(x, y, z), (x, y, z + 1), (x + 1, y, z + 1), (x + 1, y, z)])
+            plated.add((x, z))
+    pieces_, files = [], set()
+    for donor, wear, shapes in by_donor.values():
+        piece, theirs = made_piece(world, made_ground.model_of(shapes, wear, donor[0]), donor, zone)
+        pieces_.append(dict(piece, dress=FLOOR))
+        files |= theirs
+    return pieces_, files, plated
 
 
 def carried(zone, under, tile, zones=None, dress=None, housed=(), world=None, files=None):

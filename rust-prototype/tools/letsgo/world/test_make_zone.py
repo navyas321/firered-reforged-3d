@@ -4267,6 +4267,23 @@ def test_past_an_open_edge_stand_the_border_s_own_pieces_level():
     assert placed_ == [] and sea == ['north', 'south', 'west', 'east']
 
 
+def test_the_lawn_past_an_open_edge_is_one_ground_with_the_zone_s_own(monkeypatch, tmp_path):
+    """Pattern Bush showed a straight seam where its floor ended: past it lay tiles of a cell each, whose pictures start anew in every one, so the
+    lawn's two layers met out of step (BUG-5e1a7bfc). The zone's own maker lays it, its pictures by the place in the zone."""
+    made = []
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor: made.append((shapes, wear, donor)) or 'model')
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='pieces/plate.glb', at=[0, 0, 0]), {'pieces/plate.glb'}))
+    zone = dict(zone='t', kind='route', width=2, height=2, cells=['..', '..'], heights=[[100, 100], [100, 100]], joins=[], border='tttt', walls=['  ', '  '])
+    donor = ('its model', 'settings', 'pictures')
+    dress = dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/tree.glb', ground=[(donor, {'grass': 'lawn'})])
+    placed_, _ = make_zone.carried(zone, set(), 'pieces/floor.glb', {}, dress, world=str(tmp_path))
+    assert not [p for p in placed_ if p['model'] == 'pieces/floor.glb'], 'a tile of its own pictures past the edge'
+    assert [p for p in placed_ if p['model'] == 'pieces/plate.glb' and p['dress'] == make_zone.FLOOR]
+    (shapes, wear, model), = made
+    assert wear == {'grass': 'lawn'} and model == 'its model'
+    assert [(2, 1.0, 0), (2, 1.0, 1), (3, 1.0, 1), (3, 1.0, 0)] in [[tuple(p) for p in q] for q in shapes['grass']], 'from the edge itself'
+
+
 def test_a_cave_s_course_stands_on_the_back_line_of_its_slope():
     """D-1665: the cut is stood by its top line, half a cell back into the rock, so its foot comes down at the cell's edge; a door side stays, but the
     camera's side of a way leans like its neighbours (BUG-5e1a7bee: standing alone it left a wedge of rock before a ladder)."""
