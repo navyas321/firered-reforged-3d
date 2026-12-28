@@ -48,10 +48,10 @@ PEOPLE_STEP = {'eye': (0.0, 0.5)}
 
 def face_shift(value, rest, scale):
     """(dU, dV) from where a face material is written to the cell a clip's translate `value` names, in the sheet's own units (before the
-    importer's V flip). `rest` is the material's resting translate. Along an axis the sheet is laid more than once (`scale`), Let's Go adds
-    the translate before that scale (char2glb.laid_translate), so the shift is the difference times the scale; along an axis laid once,
-    the difference."""
-    return tuple(round((v - r) * (s if s >= 1.5 else 1.0), 4) for v, r, s in zip(value, rest, scale))
+    importer's V flip). `rest` is the material's resting translate. Let's Go takes the translate OFF the coordinate before the scale,
+    place = (raw - (translate + ColorBase)) x scale (BUG-5e1a7bca; reports/face-cells-design-1227.md), so the shift is the difference the
+    other way times the scale; the base cancels."""
+    return tuple(round((r - v) * s, 4) + 0.0 for v, r, s in zip(value, rest, scale))
 
 
 def closed_steps(files, hashes, people=False, absolute=False):

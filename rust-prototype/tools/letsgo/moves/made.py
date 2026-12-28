@@ -371,6 +371,25 @@ def give_borrowed(waza, data, out_dir, infos, folder=None, further=None, first=N
     return out
 
 
+def take_lent(files, lent, lies, further, records):
+    """Puts each lent first picture (`give_borrowed`) on its emitter, and wears it as one of the file's own is worn (`wear`): on a mesh
+    that slides it lies by its slot's wrap, without which the game draws its edge out over the whole mesh. `lies` the lent slots,
+    `further` the emitters' other lent slots, `records` the emitters as read, whose own slide is taken again."""
+    for file, pictures in lent.items():
+        for (i, name), picture in pictures.items():
+            emitters = files.get(file, [])
+            if i >= len(emitters) or emitters[i]['name'] != name:
+                continue
+            e = emitters[i]
+            e['picture'] = dict(picture)
+            if 'mesh' not in e:
+                continue
+            slide = records.get(file, [])[i].get('slide')
+            if slide:
+                e['slide'] = [list(k) for k in slide]
+            wear(e, [lies[file][(i, name)]] + list(further.get(file, {}).get((i, name), ())))
+
+
 def materials_of(waza, source):
     """The materials of the effect model `source`, a path under the game's battle effects' `model` folder."""
     import gfbmdl
@@ -2026,11 +2045,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                     lent[step['file']] = give_borrowed(waza, data, out_dir, infos[step['file']], further=further[step['file']], first=lies[step['file']])
             points.bake(move, waza)
             made = merge(move, records, with_further(manifest['particles'], further))
-            for file, pictures in lent.items():
-                for (i, name), picture in pictures.items():
-                    emitters = made['files'].get(file, [])
-                    if i < len(emitters) and emitters[i]['name'] == name:
-                        emitters[i]['picture'] = dict(picture)
+            take_lent(made['files'], lent, lies, further, records)
             for file, ordered in steps.items():
                 for i, table in ordered.items():
                     if i < len(made['files'].get(file, [])):
