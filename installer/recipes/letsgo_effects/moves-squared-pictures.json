@@ -1,1 +1,7 @@
-{"id": "moves-squared-pictures", "areas": "all", "changes": "a picture whose colour a move part's program squares is squared, first and second alike, and no other", "gains": "With Let's Go's files, hit sparks, beams and glows show their colours as strong as the game does", "at": "2.2.8"}
+{
+  "id": "moves-squared-pictures",
+  "areas": "all",
+  "changes": "Smoke and other particles whose Let's Go program takes its picture times itself are made so",
+  "gains": "Smoke, mist and sparks are as thin and soft as Let's Go draws them, not a white or solid pile",
+  "at": "2.2.2"
+}
