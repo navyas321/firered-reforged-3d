@@ -68,6 +68,9 @@ SECONDARY = 640      # the first metatile number of a map's second tileset
 
 TOP_BESIDE, TOP_CELLS = 2, 20      # a rock tile is a top when at most 2 in 100 of its 20 or more cells lie beside a walked or water cell
 WET_BEHAVIOURS = (0x10, 0x11, 0x12, 0x13, 0x15)
+# Tiles that draw the plain flat top, looked at in FireRed's own pictures, which the count of tops() cannot tell: too few cells of a tile,
+# or a few of them beside a walked cell.
+TOP_PICTURES = {('primary/general', m) for m in (0x6b, 0xba, 0xbb)} | {('secondary/sevii_islands_123', m) for m in (0x33c, 0x33d, 0x36b)}
 
 
 def _rock(place, index):
@@ -98,7 +101,7 @@ def tops(places):
                     continue
                 seen[key] = seen.get(key, 0) + 1
                 beside[key] = beside.get(key, 0) + any(open_(x + a, z + b) for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)))
-    return {key for key, n in seen.items() if n >= TOP_CELLS and 100 * beside[key] <= TOP_BESIDE * n}
+    return {key for key, n in seen.items() if key in TOP_PICTURES or n >= TOP_CELLS and 100 * beside[key] <= TOP_BESIDE * n}
 
 
 def south_walls(places):
