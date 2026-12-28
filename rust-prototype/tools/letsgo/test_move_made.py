@@ -1792,6 +1792,15 @@ def test_a_screen_card_with_no_placing_over_the_whole_view_is_not_open(tmp_path)
     assert made.screen_cards(move) == {}
 
 
+def test_a_brilliant_diamond_screen_card_is_drawn_whole_too(tmp_path):
+    """The game draws its screen cards as their files say them, as it does its world cards: an edge seen there is the game's own."""
+    ramp = {'picture': ringed(tmp_path, 255, 255), 'size': [1, 1, 1]}
+    left = {'picture': ringed(tmp_path, 255, 255), 'size': [1, 1, 1], 'unapplied': True}
+    move = {'steps': [{'at': 0, 'to': 30, 'do': 'particle', 'handle': 1, 'file': 'a', 'draw_type': 1}]}
+    made.open_cards({'a': [ramp, left]}, str(tmp_path), screens=made.screen_cards(move), unity=True)
+    assert 'open_card' not in ramp and left.get('open_card')
+
+
 def test_a_brilliant_diamond_world_card_is_drawn_whole_unless_something_of_its_picture_is_not_applied(tmp_path):
     plain = {'picture': ringed(tmp_path, 255, 255), 'size': [1, 1, 1]}
     left = {'picture': ringed(tmp_path, 255, 255), 'size': [1, 1, 1], 'unapplied': True}

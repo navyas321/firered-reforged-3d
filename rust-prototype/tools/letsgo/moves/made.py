@@ -1266,7 +1266,7 @@ def open_cards(files, out_dir, stretched=(), grids=None, lens=(), screens=None, 
     whose pivot is on the border it shows at. A card still open whose sheet other emitters of the game say another way (`grids`
     {(picture, cells): {(across, down)}}, its `sheet_of`), and closed that way, takes it. A solid card of a file of `lens` is carried
     before the camera: a tint over the view, whose edges are not seen. A card of a file of `screens` (`screen_cards`) is open only
-    where a border it shows at lies inside the view. `unity`: Brilliant Diamond's files, whose world cards are drawn whole (no hidden
+    where a border it shows at lies inside the view. `unity`: Brilliant Diamond's files, whose cards are drawn whole (no hidden
     mask): open only where something of the picture's own component is left unapplied (`unapplied`)."""
     for name, emitters in files.items():
         for e in emitters:
@@ -1282,11 +1282,11 @@ def open_cards(files, out_dir, stretched=(), grids=None, lens=(), screens=None, 
             unseen = e.get('distorts') or (e.get('alpha') and not any(k[1] > 0 for k in e['alpha']))
             sheet = e.pop('sheet_of', None)
             left = e.pop('unapplied', False)
+            if unity and not left:          # its screen cards are drawn as its world cards are
+                continue
             if screens and name in screens:
                 if card(e) and not unseen and shows_at_border(name, e, out_dir) and seen_edge(name, e, out_dir, screens[name]):
                     e['open_card'] = True
-                continue
-            if unity and not left:
                 continue
             if not (card(e) and not unseen and shows_at_border(name, e, out_dir, lens=name in lens)):
                 continue
