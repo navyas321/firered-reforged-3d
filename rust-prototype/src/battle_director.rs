@@ -1404,6 +1404,9 @@ pub(super) struct Player {
     pub second_look: Option<Look>,
     /// The hit effect in play (`hit_burst`): drawn beside whatever look runs, or alone; it poses nothing.
     pub burst: Option<Look>,
+    /// The last move look played and whether its effectiveness sound was the plain one: what a hit's burst goes by.
+    struck_by: String,
+    struck_plain: bool,
     /// The weather's kind the stage shows (`Beat::Weather`).
     pub weather: u8,
     /// The kind that last ended, which its end's sequence is switched by.
@@ -1998,9 +2001,15 @@ impl Player {
         self.look = Some(Look { serial: self.look_serial, side, target: side, move_id: id.into(), at_self: true, charging: false, turn: 0, t: 0., length: secs, row_length: secs, hit_secs: 0., delay: 0. });
         true
     }
+    /// The moves whose plain hit is seen to burst in frames of the real game (a move comes in only when footage shows it; HEADBUTT
+    /// and QUICK ATTACK show no rays in the few frames held, and what a super effective or resisted hit shows is not known).
+    const BURST_SEEN: [&'static str; 2] = ["MOVE_JUMP_KICK", "MOVE_TACKLE"];
     /// Let's Go's own effect of a hit (`ee024`: yellow and red rays, a ring, a flash and its sound), which its engine plays on
     /// every damaging move and no move's file holds: at `side`, the one hit, from the moment its hurt shows.
     fn hit_burst(&mut self, side: usize) {
+        if !std::mem::take(&mut self.struck_plain) || !Self::BURST_SEEN.contains(&self.struck_by.as_str()) {
+            return;
+        }
         let Some(made) = self.light_file("ee024") else { return };
         self.look_serial = self.look_serial.wrapping_add(1);
         let secs = made.secs(0);
@@ -2217,6 +2226,7 @@ impl Player {
             // ML-5: the look begins: the attacker's clip (what Act::Attack asks of the stage), the move's own sounds and the look's
             // own clock, which runs on whatever beat is playing (the engine's hit starts at its hit frame, not at the look's end).
             Beat::MoveLook { side, target, move_id, class, at_self, plays: true, charging, turn, size } => {
+                (self.struck_by, self.struck_plain) = (move_id.clone(), false);
                 self.size = Some(size);
                 // BATTLE SCENES OFF (MO-26): no move look at all, as FireRed's BATTLE SCENE OFF; the hit and the bar are the engine's own.
                 if self.battle_scenes == firered_native_prototype::big_moments::Scenes::Off {
@@ -2396,6 +2406,11 @@ impl Player {
                 self.beaten |= !wild;
             }
             Beat::Sound(ask, after) => {
+                if let Ask::Hook(h) | Ask::HookAt(h, _) = &ask {
+                    if h.starts_with("hit.") {
+                        self.struck_plain = *h == "hit.normal";
+                    }
+                }
                 if after <= 0. {
                     self.sounds.push(ask);
                 } else {
@@ -5117,7 +5132,8 @@ fainted!".into(), id: None },
         assert!(f[own..].iter().all(|x| !x.1[0] && !x.1[1]), "and they stay");
     }
 
-    /// Let's Go's engine bursts its hit effect on whoever a damaging move hurts; no move's file holds it.
+    /// Let's Go's engine bursts its hit effect on whoever a damaging move hurts; no move's file holds it. Played where it is seen:
+    /// the plain hit of the moves whose footage shows it.
     #[test]
     fn a_hit_bursts_lets_gos_hit_effect_at_the_one_hit_with_its_sound() {
         let made = firered_native_prototype::made_move::Made::parse(
@@ -5125,22 +5141,35 @@ fainted!".into(), id: None },
         )
         .expect("a made-up hit reads");
         let files: &'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made> = Box::leak(Box::new([("ee024", made)].into_iter().collect()));
-        let mut p = Player { light_files: Some(files), ..Default::default() };
-        p.begin(vec![Beat::Act(Act::Hit { side: 1 }), Beat::Choose]);
-        p.step(1. / 60., false, false);
+        let played = |move_id: &str, sound: &'static str, files| {
+            let mut p = Player { light_files: Some(files), ..Default::default() };
+            p.begin(vec![
+                Beat::MoveLook { side: 0, target: 1, move_id: move_id.into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0, size: 1 },
+                Beat::Sound(Ask::Hook(sound), 0.),
+                Beat::Act(Act::Hit { side: 1 }),
+                Beat::Choose,
+            ]);
+            for _ in 0..600 {
+                p.step(1. / 60., false, false);
+                if p.burst.is_some() {
+                    break;
+                }
+            }
+            p
+        };
+        let mut p = played("MOVE_TACKLE", "hit.normal", files);
         let burst = p.burst.as_ref().expect("the hit bursts");
         assert_eq!((burst.move_id.as_str(), burst.side, burst.target), ("ee024", 1, 1));
         assert!(p.sounds.iter().any(|s| matches!(s, Ask::Wave(w) if w == "made/sounds/lg-2.wav")), "its own sound");
-        // (without the file, nothing)
-        let mut bare = Player { light_files: Some(Box::leak(Box::default())), ..Default::default() };
-        bare.begin(vec![Beat::Act(Act::Hit { side: 1 }), Beat::Choose]);
-        bare.step(1. / 60., false, false);
-        assert!(bare.burst.is_none());
         // (and it ends by itself)
         for _ in 0..60 {
             p.step(1. / 60., false, false);
         }
         assert!(p.burst.is_none());
+        assert!(played("MOVE_JUMP_KICK", "hit.normal", files).burst.is_some());
+        assert!(played("MOVE_TACKLE", "hit.super", files).burst.is_none(), "not known for a super effective hit");
+        assert!(played("MOVE_HEADBUTT", "hit.normal", files).burst.is_none(), "no rays seen");
+        assert!(played("MOVE_TACKLE", "hit.normal", Box::leak(Box::default())).burst.is_none(), "without the file, nothing");
     }
 
     #[test]
