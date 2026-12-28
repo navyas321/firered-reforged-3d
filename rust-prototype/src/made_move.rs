@@ -1918,7 +1918,7 @@ impl Made {
             let k = if over > 0. { ((frame - s.at) / over).clamp(0., 1.) } else { 1. };
             now = Some(std::array::from_fn(|i| from[i] + (to[i] - from[i]) * k));
         }
-        // A particle that goes with a model stands where that one does at every frame, `offset` beside it, from its step on.
+        // A particle or a model that goes with a model stands where that one does at every frame, `offset` beside it, from its step on.
         if let Some(p) = self.followed(kind, handle, frame).filter(|p| p.on_pos != 0) {
             let (at, facing) = self.placed("model", p.model as u32, frame, anchor);
             return (Anchor { pos: at, yaw: facing }.place(self.beside(p, frame, frame)), if p.on_turn != 0 { facing } else { yaw });
@@ -1934,9 +1934,10 @@ impl Made {
         std::array::from_fn(|a| p.offset[a] + point[a] * size[a])
     }
 
-    /// The step by which the particle `handle` goes with a model at `frame`.
+    /// The step by which the particle or model `handle` goes with a model at `frame`.
     fn followed(&self, kind: &str, handle: u32, frame: f32) -> Option<&Step> {
-        self.steps.iter().rev().find(|p| kind == "particle" && p.what == "particle_follow_model" && p.handle == handle && p.at <= frame).filter(|p| p.model >= 0)
+        let what = if kind == "particle" { "particle_follow_model" } else { "model_follow_model" };
+        self.steps.iter().rev().find(|p| p.what == what && p.handle == handle && p.at <= frame).filter(|p| p.model >= 0 && !(kind == "model" && p.model as u32 == handle))
     }
 
     /// The lens command on a particle's handle by `frame` (it stays before the lens from its start on: a reading).
@@ -5447,5 +5448,30 @@ mod by_size_tests {
         assert!(!boxed.own_stage && boxed.tint == [0., 0., 0., 1.], "a move with no ground keeps the black: {boxed:?}");
         assert!(boxed.arena_gone && own.arena_gone, "the arena goes with the background, a floor of the move's own or not: {boxed:?}");
         assert!(!made("ew089_floor.gfbmdl").stage(35., anchor).own_stage, "the arena is back");
+    }
+}
+
+#[cfg(test)]
+mod model_follows_model_tests {
+    use super::*;
+
+    /// ASSURANCE's hands go with a model that is not drawn: they stand beside it at every frame, and turned as it is.
+    #[test]
+    fn a_model_that_goes_with_a_model_stands_beside_it() {
+        let made = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":100,"steps":[
+                {"at":0,"to":100,"do":"model","handle":50,"file":"l"},
+                {"at":0,"to":0,"do":"model_place","handle":50,"who":1,"node":2,"pos":[0,0,0]},
+                {"at":0,"to":100,"do":"model","handle":1,"file":"h"},
+                {"at":0,"to":100,"do":"model_follow_model","handle":1,"model":50,"on_pos":1,"on_turn":1,"offset":[0,0,0]},
+                {"at":20,"to":20,"do":"model_move","handle":50,"pos":[900,0,0],"relative":0}]},
+              "files":{},"models":{"h":"h.glb"}}"#,
+        )
+        .expect("the made-up move reads");
+        let anchor = |who: usize, _: u32| Anchor { pos: [0., 0., if who == 0 { 1. } else { -2. }], yaw: who as f32 };
+        let at = |f: f32| made.models(f, anchor)[0].clone();
+        assert!((at(5.).pos[2] + 2.).abs() < 1e-4, "where the other stands: {:?}", at(5.).pos);
+        let led = made.placed("model", 50, 30., &anchor).0;
+        assert!((at(30.).pos[0] - led[0]).abs() < 1e-4 && led[0].abs() > 1., "and where it goes: {:?}", at(30.).pos);
     }
 }

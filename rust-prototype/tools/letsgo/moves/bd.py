@@ -69,6 +69,10 @@ def convert(commands, number):
         # to show (a reading).
         if name == 'PokemonSpMoveReset':
             continue
+        # (a model that goes with a point of another, not its place, is not read)
+        if name.startswith('DprModelFollowModel') and values.get('nodeIndex', ['0'])[0] != '0':
+            unread.append((name, at))
+            continue
         kind = form.BY_COMMAND.get(same)
         if kind is None:
             unread.append((name, at))
