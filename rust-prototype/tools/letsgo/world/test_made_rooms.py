@@ -5,7 +5,7 @@ import math
 import random
 
 import make_zone
-from world import made_rooms
+from world import made_gates, made_rooms
 
 #  a room two cells deep: walls round its floor
 ROOM = ['#####', '#...#', '#...#', '#####']
@@ -304,3 +304,28 @@ def test_the_south_wall_under_a_counter_s_end_is_the_sill_its_neighbours_are():
     cells = ['########', '#......#', '#....#.#', '#....#.#', '########']
     field = made_rooms.field(cells, {(5, 2), (5, 3)}, 3.0, 41.0, beside=False)
     assert field[(5, 4)] == field[(4, 4)] and field[(5, 4)][1] < 1.0, field[(5, 4)]
+
+
+def test_a_walls_picture_runs_on_from_cell_to_cell():
+    """RESORT GORGEOUS HOUSE (BUG-5e1a7c18): the donor's picture goes over five cells, and each cell's face began it again: its
+    joints stood doubled at every seam."""
+    quads = made_rooms.walls(ROOM, 2.0, 26.0, 0.2)
+    for way, along in (((0, 0, 1), lambda p: p[0]), ((1, 0, 0), lambda p: -p[2])):
+        faces = sorted((c for _, kind, c, n in quads if kind == 'wall' and tuple(n) == way), key=lambda c: along(c[0][0]))
+        assert len(faces) >= 2, way
+        for a, b in zip(faces, faces[1:]):
+            if abs(along(a[1][0]) - along(b[0][0])) < 1e-6:
+                assert abs(a[1][1][0] - b[0][1][0]) < 1e-9, way
+        assert all(abs(c[1][1][0] - c[0][1][0] - 0.2) < 1e-9 for c in faces), way
+
+
+def test_the_gorgeous_houses_tall_gold_pieces_are_as_high_as_fire_reds():
+    """FireRed's two tall yellow pieces at (0,0-1) and (10,0-1) take the whole wall; a red half curtain stood there."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    rows = next(t['resort_gorgeous_house'] for t in table.values() if isinstance(t, dict) and isinstance(t.get('resort_gorgeous_house'), list))
+    for cells in ([0, 1, 1, 0], [10, 1, 1, 0]):
+        assert [r['rule'] for r in rows if r['cells'] == cells] == ['gilt_panel']
+    parts = made_gates.parts('gilt_panel', 1)
+    assert max(box[3] for _, box in parts) >= 2.8 and {m for m, _ in parts} <= set(made_gates.OWN)
+    assert max(box[1] for _, box in parts) - min(box[0] for _, box in parts) >= 0.9
