@@ -322,6 +322,8 @@ pub(super) struct FadeParams {
     pub(super) shade: Vec4,
     /// x how far the fade may thin a solid thing on the line (`fade_most`): the shader's cap, 0.85 under an open sky, 1 in a map with no sky.
     f: Vec4,
+    /// xy what a world position is moved by to read the made sea's picture (`sea_place`), set by the rebuild.
+    pub(super) sea: Vec4,
     /// People and items near RED that are looked at as he is (cutaway::others): xyz the point, w 1 when used.
     others: [Vec4; firered_native_prototype::cutaway::OTHERS_MOST],
 }
@@ -1427,7 +1429,7 @@ pub(super) fn swap(
                     auto_colour: auto_shadow(&json).map_or(Vec4::ZERO, |(colour, [_, _, strength])| Vec3::from(colour).extend(strength)),
                     auto_range: auto_shadow(&json).map_or(Vec4::ZERO, |(_, [min, max, _])| Vec4::new(min, max, 0., 0.)),
                     glass_top: pane(&json).map_or(Vec4::ZERO, |(top, _)| Vec3::from(top).extend(1.)),
-                    glass_edge: pane(&json).map_or(Vec4::ZERO, |(_, [min, max, intensity])| Vec4::new(min, max, intensity, 0.)),
+                    glass_edge: pane(&json).map_or(Vec4::new(0., 0., 0., if sea_placed(kind, lg, sky) { 1. } else { 0. }), |(_, [min, max, intensity])| Vec4::new(min, max, intensity, 0.)),
                     own_law: own_law(lg),
                 },
                 t0: tex[0].clone(),
@@ -1549,6 +1551,9 @@ pub(super) fn fade_made_rock(
 pub(super) struct MadeWater {
     sea: HashMap<String, Handle<FieldMaterial>>,
     bed: HashMap<String, Handle<StandardMaterial>>,
+    /// the height a zone's own sheet lies at, and the cells of the zone its sheet covers (`cells_under`)
+    level: HashMap<String, f32>,
+    reach: HashMap<String, std::collections::HashSet<(i32, i32)>>,
     /// the foam strip's material of a map's made `<map>_foam.glb` (water-edge-unmade-maps: a pond of a map with no made files wears its donor's)
     foam: HashMap<String, Handle<FieldMaterial>>,
 }
@@ -1562,7 +1567,48 @@ impl MadeWater {
     pub(super) fn bed_of(&self, map: &str) -> Option<&Handle<StandardMaterial>> {
         self.bed.get(map)
     }
+    pub(super) fn level_of(&self, map: &str) -> Option<f32> {
+        self.level.get(map).copied()
+    }
 }
+/// Notes the height of a zone's own sheet: the lowest it is seen at.
+fn note_zone_level(made: &mut MadeWater, zone: &str, y: f32) {
+    let level = made.level.entry(zone.to_string()).or_insert(y);
+    *level = level.min(y);
+}
+
+/// The cells (cell x, z spans x to x + 1) whose middle lies in one of the triangles, seen from above. A middle on an edge two
+/// triangles share (a cell's own diagonal) is one of theirs; on one side of an edge only, so that a slope's edge takes no cell past it.
+pub(super) fn cells_under(positions: &[[f32; 3]], triangles: &[u32]) -> std::collections::HashSet<(i32, i32)> {
+    let mut cells = std::collections::HashSet::new();
+    for t in triangles.chunks_exact(3) {
+        let Some(mut p) = t.iter().map(|&i| positions.get(i as usize).map(|p| [p[0], p[2]])).collect::<Option<Vec<_>>>() else { continue };
+        let side = |a: [f32; 2], b: [f32; 2], q: [f32; 2]| (b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0]);
+        let turn = side(p[0], p[1], p[2]);
+        if turn.abs() < 1e-6 {
+            continue;
+        }
+        if turn < 0. {
+            p.swap(1, 2);
+        }
+        let ends = |a: usize| (p.iter().map(|q| q[a]).fold(f32::MAX, f32::min).floor() as i32, p.iter().map(|q| q[a]).fold(f32::MIN, f32::max).ceil() as i32);
+        let ((x0, x1), (z0, z1)) = (ends(0), ends(1));
+        for z in z0..z1 {
+            for x in x0..x1 {
+                let q = [x as f32 + 0.5, z as f32 + 0.5];
+                let within = |a: [f32; 2], b: [f32; 2]| {
+                    let s = side(a, b, q);
+                    s > 1e-4 || (s >= -1e-4 && (b[1] < a[1] || (b[1] == a[1] && b[0] > a[0])))
+                };
+                if within(p[0], p[1]) && within(p[1], p[2]) && within(p[2], p[0]) {
+                    cells.insert((x, z));
+                }
+            }
+        }
+    }
+    cells
+}
+
 /// The map of a made foam file: `letsgo/route22_foam.glb` is the foam of `route22`.
 pub(super) fn foam_file(path: &str) -> Option<&str> {
     path.rsplit(['/', '\\']).next()?.strip_suffix(".glb")?.strip_suffix("_foam")
@@ -1583,8 +1629,11 @@ pub(super) fn record_made_water(
     parents: Query<&ChildOf>,
     roots: Query<&SceneRoot>,
     stood: Query<&super::zone_scene::Stood>,
+    shapes: Query<&Mesh3d>,
+    places: Query<&GlobalTransform>,
     mut made: ResMut<MadeWater>,
     materials: Option<Res<Assets<FieldMaterial>>>,
+    meshes: Option<Res<Assets<Mesh>>>,
 ) {
     for (entity, field, standard) in &new {
         let mut at = entity;
@@ -1608,8 +1657,25 @@ pub(super) fn record_made_water(
             c.entity(entity).try_insert(bevy::light::NotShadowReceiver);
         }
         note_made_water(&mut made, &path, field.map(|h| &h.0), standard.map(|h| &h.0));
-        if let Some((zone, h, m)) = field.and_then(|h| Some((zone.as_ref()?, &h.0, materials.as_ref()?.get(&h.0)?))) {
+        // (only a sheet placed by the world runs on past its zone's edge with no line)
+        if let Some((zone, h, m)) = field.and_then(|h| Some((zone.as_ref()?, &h.0, materials.as_ref()?.get(&h.0)?))).filter(|(_, _, m)| m.extension.p.glass_edge.w > 0.5) {
             note_zone_water(&mut made, zone, h, m.extension.p.kind);
+            // the sheet's height and the cells it covers, for the sea laid past the zone's edge
+            let name = zone.split(' ').next().unwrap_or_default();
+            let shape = shapes.get(entity).ok().and_then(|shape| meshes.as_ref()?.get(&shape.0));
+            let points = shape.and_then(|shape| shape.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3());
+            if m.extension.p.kind == KIND_WATER
+                && let (Some(shape), Some(points), Ok(seen), Ok(root)) = (shape, points, places.get(entity), places.get(at))
+            {
+                let world: Vec<Vec3> = points.iter().map(|p| seen.transform_point(Vec3::from(*p))).collect();
+                if let Some(low) = world.iter().map(|p| p.y).reduce(f32::min) {
+                    note_zone_level(&mut made, name, low);
+                }
+                let file = root.affine().inverse();
+                let own: Vec<[f32; 3]> = world.iter().map(|p| file.transform_point3(*p).to_array()).collect();
+                let triangles: Vec<u32> = shape.indices().map_or_else(|| (0..own.len() as u32).collect(), |i| i.iter().map(|i| i as u32).collect());
+                made.reach.entry(name.to_string()).or_default().extend(cells_under(&own, &triangles));
+            }
         }
     }
 }
@@ -1646,6 +1712,8 @@ pub(super) fn look_pictures_loaded(m: &FieldMaterial, images: &Assets<Image>) ->
     let e = &m.extension;
     [&e.t0, &e.t1, &e.t2, &e.t3, &e.t4, &e.t5, &e.cloud].into_iter().flatten().all(|h| images.get(h).is_some())
 }
+/// How far under a zone's own sheet the sea past its edge lies.
+const FAR_UNDER: f32 = 0.002;
 /// Gives the water laid past a map's edge its map's own made water once that is drawn: the sheet the sea's field material (as the map's own sea), the bed the map's
 /// sand and shown. Until then (and for good where the map has none) the plain colour stays.
 pub(super) fn outer_water_look(
@@ -1655,7 +1723,37 @@ pub(super) fn outer_water_look(
     made: Res<MadeWater>,
     field: Res<Assets<FieldMaterial>>,
     images: Res<Assets<Image>>,
+    mut far: Query<(Entity, &super::presentation::OuterWater, Ref<super::presentation::FarSea>, &Mesh3d, &mut Transform)>,
+    mut meshes: Option<ResMut<Assets<Mesh>>>,
 ) {
+    // The far sea lies with the zone's own sheet, and leaves out what that sheet covers.
+    for (entity, water, sea, shape, mut at) in &mut far {
+        if !made.is_changed() && !sea.is_added() {
+            continue;
+        }
+        if let Some(level) = made.level_of(&water.map) {
+            // (a hair under the zone's own sheet, so that where both lie the zone's is seen)
+            at.translation.y = level - FAR_UNDER - sea.level;
+        }
+        let Some(meshes) = meshes.as_mut() else { continue };
+        if water.bed {
+            continue;
+        }
+        let covered: std::collections::HashSet<(i32, i32)> = sea
+            .zones
+            .iter()
+            .flat_map(|(zone, at)| made.reach.get(zone).into_iter().flatten().map(move |&(x, z)| (x + at.0, z + at.1)))
+            .collect();
+        let cells: Vec<(i32, i32)> = sea.cells.iter().copied().filter(|cell| !covered.contains(cell)).collect();
+        let laid = meshes.get(&shape.0).map_or(0, |m| m.count_vertices() / 4);
+        if cells.len() < laid {
+            if cells.is_empty() {
+                c.entity(entity).try_insert(Visibility::Hidden);
+            } else {
+                let _ = meshes.insert(shape.0.id(), super::presentation::far_sheet(sea.level, &cells));
+            }
+        }
+    }
     // the foam ring of a pond with no made files: hidden until its donor's foam look is recorded and its pictures are in
     for (entity, ring) in &foam {
         if let Some(h) = made.foam_of(&ring.map).filter(|h| field.get(*h).is_some_and(|m| look_pictures_loaded(m, &images))) {
@@ -1669,7 +1767,7 @@ pub(super) fn outer_water_look(
             } else if made.sea_of(&water.map).is_some() {
                 // a made zone's sheet lies over its ground's own bed, which no file of water names: the plain bed shows under the sea
                 // laid past its edge. Over nothing that sea was bluer, along a straight line (BUG-5e1a7bcd).
-                c.entity(entity).try_insert(Visibility::Inherited);
+                c.entity(entity).try_insert((Visibility::Inherited, LgSeen, bevy::light::NotShadowReceiver));
             }
         } else if let Some(h) = made.sea_of(&water.map).filter(|h| field.get(*h).is_some_and(|m| look_pictures_loaded(m, &images))) {
             c.entity(entity)
@@ -1944,6 +2042,18 @@ const BAND_RATE: f32 = 0.25;
 const F_OWN_WATER: u32 = 128;
 fn own_water(lg: &serde_json::Value) -> u32 {
     if lg["water_own"].as_u64() == Some(1) { F_OWN_WATER } else { 0 }
+}
+
+/// Whether a water's picture is placed by the world (the shader's `sea_place`): a made sea under the open sky. A river's or a pool's
+/// sheet with a pace of its own (`rate`), a room's water and the older maps' keep their own coordinates.
+fn sea_placed(kind: u32, lg: &serde_json::Value, sky: bool) -> bool {
+    kind == KIND_WATER && own_water(lg) != 0 && sky && lg["rate"].is_null()
+}
+
+/// The sea's picture coordinates of a point of the view's frame, where `sea` moves it into the frame its zones share: a sheet runs its
+/// picture at 1/6 a cell, v turned. The shader's `sea_place` is the same rule.
+pub(super) fn sea_place(world: [f32; 2], sea: [f32; 2]) -> [f32; 2] {
+    [(world[0] + sea[0]) / 6., -(world[1] + sea[1]) / 6.]
 }
 
 /// make_zone's `lg.mip_bias`: Let's Go's MipMapBias of the material, 0 when it names none.
@@ -2515,7 +2625,7 @@ pub(super) fn fade(
     for (slot, head_) in others.iter_mut().zip(firered_native_prototype::cutaway::others(head.to_array(), &heads)) {
         *slot = Vec3::from_array(head_).extend(1.);
     }
-    let want = FadeParams { others, a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade, f: Vec4::new(most, if inside { 1. } else { 0. }, if s.world.map(&s.game.map).behavior(s.game.position) == super::world_fill::MB_LADDER { 1. } else { 0. }, 0.) };
+    let want = FadeParams { others, a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade, sea: line.0.sea, f: Vec4::new(most, if inside { 1. } else { 0. }, if s.world.map(&s.game.map).behavior(s.game.position) == super::world_fill::MB_LADDER { 1. } else { 0. }, 0.) };
     if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d && l.f == want.f && l.others == want.others) {
         return;
     }
@@ -3578,7 +3688,7 @@ mod tests {
             app.update();
             let bytes = super::fade_bytes(app.world().resource::<super::FadeLine>().0);
             let f = |i: usize| f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
-            assert_eq!((f(3), f(24), bytes.len()), (1., cap, 304), "{map}: the fade is on and its cap is {cap}");
+            assert_eq!((f(3), f(24), bytes.len()), (1., cap, 320), "{map}: the fade is on and its cap is {cap}");
         }
     }
 
@@ -6369,3 +6479,7 @@ mod swap_wait_tests {
         assert_eq!(super::swap_wait_line(true, 150, Some("Body"), "models/x.glb", &why).as_deref(), Some("[swap-wait] Body of models/x.glb: textures [2] not taken"));
     }
 }
+
+#[cfg(test)]
+#[path = "letsgo_material_sea_place_tests.rs"]
+mod sea_place_by_world_tests;
