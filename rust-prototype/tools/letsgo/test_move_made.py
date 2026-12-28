@@ -2309,3 +2309,13 @@ def test_jump_kicks_foot_is_told_to_be_sized_by_its_foe():
     assert 'of_body' not in move['steps'][1]
 
 
+
+
+def test_a_stage_light_is_read_as_showing_nothing_under_its_switch(monkeypatch):
+    """RETALIATE's `EffBackGroundLightColor` (red, over frames 9 to 146): at the cut to the target the arena in the real game is
+    about half as bright and not red, which is what the file's own black veil at alpha 0.5 gives; the light shows nothing."""
+    from moves import lg_particles
+    move = {'unread': [{'code': 'EffBackGroundLightColor', 'count': 2, 'frames': [9, 146]}], 'steps': []}
+    assert made.lacks(move, {}, {}) == []
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'stage_light_unseen'})
+    assert made.lacks(move, {}, {}) == ['unread EffBackGroundLightColor']

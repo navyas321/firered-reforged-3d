@@ -1438,6 +1438,8 @@ NOTHING = frozenset(('0x58', '0x78', '0xa4', '0xba', '0xcc', 'DprCameraGroundChe
 # Records read as showing nothing, each under a kind of `lg_particles.ON` so it can be switched off. 0x79 stands only beside a
 # sound's cue, on its frame and track; no file names what it does to the sound.
 NOTHING_READ = {'0x79': 'sound_companion',
+                # (a coloured light on the arena: what the real game shows at RETALIATE's cut is the file's black veil, a reading)
+                'EffBackGroundLightColor': 'stage_light_unseen',
                 # (beside a sound's cue too, on its frame and track, the same words each time: a reading)
                 '0x77': 'sound_companion',
                 # (the scene's own field and ground effects hidden for a move, by the command's names: we have none to hide)
