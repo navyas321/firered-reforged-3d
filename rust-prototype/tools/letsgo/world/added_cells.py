@@ -10,6 +10,7 @@ MB_LADDER, MB_FALL_WARP = 0x61, 0x66
 MB_HOT_SPRINGS = 0x28
 MB_PUDDLE = 0x16      # FireRed's small ponds, walked through (Four Island)
 BATH = 40      # in hundredths of a cell: a hot spring's floor lies so far under its rim, the bathers' legs under the water
+PUDDLE_DEPTH = 10      # a pond that is waded: feet wet, the water just under the lawn (BUG-5e1a7bc1: at the spa's depth the bank hid RED to the knees)
 MB_WATERFALL = 0x13
 MB_OPEN_WATER = (0x10, 0x11, 0x12, 0x15)      # a shut cell of one of these is a rock standing in the water (R15: by itself, no land)
 MB_CAVE_DOOR = 0x60
@@ -435,7 +436,7 @@ def table(place, zone):
     bath = sorted((c for c in walked if place['behaviors'][c[1] * width + c[0]] == MB_HOT_SPRINGS), key=lambda c: (c[1], c[0]))
     heights.update({c: heights.get(c, 0) - BATH for c in bath})
     # a pond walked through is sunk the same way; its water lies over its own floor, so under the lawn (BUG-5e1a7bba)
-    heights.update({c: heights.get(c, 0) - BATH for c in walked if place['behaviors'][c[1] * width + c[0]] == MB_PUDDLE})
+    heights.update({c: heights.get(c, 0) - PUDDLE_DEPTH for c in walked if place['behaviors'][c[1] * width + c[0]] == MB_PUDDLE})
     plain = PLAIN.get(zone.get('kind'), 'ground')
     letters = [[' ' if rows[z][x] == '#' else LETTERS[kinds.get((x, z), plain)] for x in range(width)] for z in range(height)]
     for x, z in lying:
