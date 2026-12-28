@@ -211,10 +211,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (p.added.w > 1.5) {
         alpha = clamp((t.a - p.first.a) * select(1.0, 4.0, p.added.w > 2.5), 0.0, 1.0) * p.second.a;
     }
-    // A mesh whose points hold their own alpha thins with it.
+    // A mesh whose points hold their own alpha thins with it. w 4 and 5: the wear is taken off the picture times that alpha.
 #ifdef VERTEX_COLORS
-    alpha *= in.color.a;
+    if (p.added.w > 3.5) {
+        alpha = clamp((t.a * in.color.a - p.first.a) * select(1.0, 4.0, p.added.w > 4.5), 0.0, 1.0) * p.second.a;
+    } else {
+        alpha *= in.color.a;
+    }
 #endif
+    // The emitter's alpha test (join.w): its picture program kills what is at or under it, ahead of the soft edge's fade.
+    if (p.join.w > 0.0 && alpha <= p.join.w) {
+        discard;
+    }
     // A soft particle thins as the solid scene comes up behind it.
     var fade = 1.0;
     if (p.soft.x > 0.0) {
@@ -263,6 +271,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 }
 "#;
 
+#[cfg(test)]
+mod alpha_test_tests {
+    #[test]
+    fn a_texel_at_or_under_the_emitters_alpha_figure_is_not_drawn() {
+        assert!(super::WGSL.contains("if (p.join.w > 0.0 && alpha <= p.join.w) {\n        discard;"));
+    }
+}
+
 #[derive(Clone, Debug, ShaderType)]
 pub(super) struct Particle {
     pub first: Vec4,
@@ -297,6 +313,14 @@ pub(super) struct Particle {
 #[cfg(test)]
 pub(super) fn world_cut(colour: [f32; 3], soft: f32, world: f32, laid: f32) -> [f32; 3] {
     if soft > 0. && world > 0.5 && !(0.5..=2.5).contains(&laid) { colour.map(|c| c.min(1.)) } else { colour }
+}
+
+/// The shader's wear of a mesh whose points hold their own alpha, for the tests: that alpha before the wear (`points_first`) or
+/// after it.
+#[cfg(test)]
+pub(super) fn worn_alpha(picture: f32, point: f32, worn: f32, times: f32, fade: f32, points_first: bool) -> f32 {
+    let (before, after) = if points_first { (point, 1.) } else { (1., point) };
+    ((picture * before - worn) * times).clamp(0., 1.) * fade * after
 }
 
 /// The shader's raising of a picture's colour, for the tests (0: none said).
@@ -895,6 +919,10 @@ mod cut_tests {
         assert!(super::WGSL.contains("alpha = clamp((t.a - p.first.a) * select(1.0, 4.0, p.added.w > 2.5), 0.0, 1.0) * p.second.a;"));
     }
 }
+
+#[cfg(test)]
+#[path = "worn_points_tests.rs"]
+mod worn_points_tests;
 
 #[cfg(test)]
 mod tests {
