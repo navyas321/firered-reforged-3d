@@ -21,7 +21,6 @@ ROUND = 0.35      # cells: how far a pond's outer corner is rounded off
 PICTURE_CELLS = 6.0
 BAND_ROWS = ((0.20, 0.15), (0.03, 0.54), (0.0, 0.85))      # (how far into the water, the picture's v)
 BAND_LIFT, BAND_UP, BAND_U = 0.02, 0.19, 0.7
-FOAM_ALPHA = 255      # the foot of a fall: the picture's own alpha whole
 FALL_NET = 4      # how often the fall's net lies across for once along (Diamond's own foam net on its fall)
 SINK = 0.12      # a sheet level with its land lies this far under it (the game's own pond sink)
 # Where Let's Go keeps the water of each kind of place: {water_kind: a zone, or a pack of an area}
@@ -224,7 +223,7 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None):
                 if row == 2 and foot:
                     px, pz = px + dx, pz + dz
                 px, pz = round(px, 4), round(pz, 4)
-                return ((px - into * dx, top if row == 2 else round(level + BAND_LIFT, 4), pz - into * dz), (u, v), FOAM_ALPHA if foot else BAND_ALPHA)
+                return ((px - into * dx, top if row == 2 else round(level + BAND_LIFT, 4), pz - into * dz), (u, v), BAND_ALPHA)
             for row in (0, 1):
                 a, b, c, d = point(0, row), point(1, row), point(1, row + 1), point(0, row + 1)
                 band += [a, c, b, a, d, c]

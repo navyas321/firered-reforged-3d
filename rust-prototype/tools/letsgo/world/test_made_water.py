@@ -212,20 +212,20 @@ def test_a_fall_s_white_line_keeps_its_crest_downhill_under_the_bottom_read():
     line = lambda z: [c for c in band if abs(c[0][2] - z) < 0.21 and c[0][2] >= z - 1e-6 and c[2] == made_water.BAND_ALPHA and c[1][1] in (0.15, 0.54, 0.85)
                       and abs(c[0][1] - (3.0 - (c[0][2] - 1) / 3 - 0.0) - made_water.BAND_LIFT) < 1e-3]
     for z in (1, 2, 3):
-        got = line(z)
+        got = [c for c in line(z) if not (z == 3 and abs(c[0][2] - z) < 1e-6 and c[1][1] == 0.85)]      # (not the foot's own strip, which ends there)
         assert {round(p[0]) for p, _, _ in got} >= {0, 1, 2, 3}, (z, got)
         assert all(abs(p[2] - (z + 0.2)) < 1e-6 for p, (_, v), _ in got if v == 0.85), 'the crest lies downhill'
         assert [v for p, (_, v), _ in got if abs(p[2] - z) < 1e-6] and all(v == 0.15 for p, (_, v), _ in got if abs(p[2] - z) < 1e-6), 'the soft edge uphill'
 
 
-def test_the_foot_s_foam_covers_the_fall_s_last_row_at_the_picture_s_whole_alpha():
+def test_the_foot_s_foam_covers_the_fall_s_last_row_at_the_alpha_let_s_go_s_own_strips_wear():
+    """BUG-5e1a7bd0: Let's Go's wave strips at a fall (r020d0105_1) wear vertex alpha 153 of 255; our foot wore 255, a broad plain white."""
     zone, wet = _fall_water()
     _, band = made_water.shapes(zone, wet)
-    foam = [c for c in band if c[2] == made_water.FOAM_ALPHA]
     slope_at = lambda z: 3.0 - (z - 1) / 2
-    top = [p for p, (_, v), _ in foam if v == 0.85]
-    assert top and all(p[2] == 2.0 and abs(p[1] - slope_at(2) - made_water.BAND_LIFT) < 1e-3 for p in top), top
-    assert made_water.FOAM_ALPHA == 255 and any(a == made_water.BAND_ALPHA for _, _, a in band), 'a bank s band stays thinned'
+    top = [a for p, (_, v), a in band if v == 0.85 and p[2] == 2.0 and abs(p[1] - slope_at(2) - made_water.BAND_LIFT) < 1e-3]
+    assert top and set(top) == {153}, set(top)
+    assert {a for _, _, a in band} == {153}, 'a fall s foot and a shore wear one band'
 
 
 def test_a_fall_s_net_lies_four_times_as_often_across_as_along():
