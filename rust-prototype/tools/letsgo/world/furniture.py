@@ -141,6 +141,72 @@ def of(parts, origin, width, height, heights=None):
              **({"points": points[name]} if name in points else {})} for name, cells in sorted(found.items()) if cells]
 
 
+FACE_FLAT = 0.02      # cells: how much a face's corners may differ in z and still be a plane across the room
+FACE_JOIN = 0.1      # cells: planes this near are one wall (a dado before the wall it lines)
+IN_FRONT = 1.0      # cells: what stands within this of a wall's face takes the wall behind it, from the floor up (W2)
+FRAME_WIDE = 8.0      # cells: a frame part this wide is the room's own wall, a narrower one a framed thing
+ON_IT = 0.08      # cells: what reaches no further out than this lies on the face, and takes its own box only
+TRIM = 0.15      # cells: how far out a wall part's own band or sill stands
+
+
+def walls(parts, origin):
+    """[{"z", "from", "to", "top", "taken": [[x0, x1, y0, y1, part]]}], one per south-looking wall face of a room's model (`parts` as of()), in
+    the zone's cells: what a wall thing may hang on, and what of the room is already there (design wall-things-design-1227, W1 W2)."""
+    last = lambda name: name.split('/')[-1].lower()
+    placed = [(name, [[(p[0] / CELL - origin[0], p[1] / CELL, p[2] / CELL - origin[1]) for p in t] for t in triangles]) for name, triangles in parts]
+    def room_wall(name, triangles):
+        """A part named a wall, or a frame ("flame", as Let's Go spells it) as wide as a room: a Center's walls are com_pc_flame_01."""
+        xs = [p[0] for t in triangles for p in t]
+        return 'wall' in last(name) or 'flame' in last(name) and max(xs) - min(xs) >= FRAME_WIDE
+    walled = {name for name, triangles in placed if triangles and room_wall(name, triangles)}
+    flat = []      # (z, x0, x1, y0, y1) of the wall's triangles that look south
+    for name, triangles in placed:
+        if name not in walled:
+            continue
+        for a, b, c in triangles:
+            zs, xs, ys = (a[2], b[2], c[2]), (a[0], b[0], c[0]), (a[1], b[1], c[1])
+            if max(zs) - min(zs) < FACE_FLAT and (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 1e-4:
+                flat.append((sum(zs) / 3, min(xs), max(xs), min(ys), max(ys)))
+    planes = []
+    for row in sorted(flat):
+        if planes and row[0] - planes[-1][0][0] <= FACE_JOIN:
+            planes[-1].append(row)
+        else:
+            planes.append([row])
+    faces = []
+    for plane in planes:
+        widest = max(plane, key=lambda r: (r[2] - r[1]) * (r[4] - r[3]))[0]      # the wall's own depth, not its lining's
+        runs = []
+        for row in sorted(plane, key=lambda r: r[1]):
+            if runs and row[1] <= runs[-1][1] + 0.02:
+                runs[-1][1], runs[-1][2] = max(runs[-1][1], row[2]), max(runs[-1][2], row[4])
+            else:
+                runs.append([row[1], row[2], row[4]])
+        faces += [{'z': round(widest, 3), 'from': round(x0, 3), 'to': round(x1, 3), 'top': round(top, 3), 'taken': []} for x0, x1, top in runs]
+    shell = lambda name: name in walled or last(name).startswith(('wood_base', 'combg', 'comlight'))      # the room itself
+    things = [b for b in bodies(parts, origin) if not shell(b['name']) and b['top'] > 0.05]
+    boxes = [(b['box'][0], b['box'][2], b['box'][1], b['box'][3], b['bottom'], b['top'], last(b['name'])) for b in things]
+    for name, triangles in placed:      # a wall part's own band or sill that stands out of the face
+        if shell(name):
+            for t in triangles:
+                xs, ys, zs = ([p[i] for p in t] for i in range(3))
+                if max(zs) - min(zs) < FACE_FLAT and max(xs) - min(xs) > 0.01 and max(ys) - min(ys) > 0.001:
+                    boxes.append((min(xs), max(xs), min(zs), max(zs), min(ys), max(ys), last(name)))
+    own = {last(name) for name in walled}
+    for face in faces:
+        for x0, x1, z0, z1, bottom, top, name in boxes:
+            if x1 <= face['from'] or x0 >= face['to'] or z1 < face['z'] - 0.02 or z0 > face['z'] + IN_FRONT:
+                continue
+            of_room = name in own or name.startswith(('wood_base', 'combg', 'comlight'))
+            if of_room and not face['z'] + 0.02 < z0 <= face['z'] + TRIM:
+                continue
+            on_it = of_room or z1 <= face['z'] + ON_IT
+            row = [round(x0, 3), round(x1, 3), round(bottom if on_it else 0.0, 3), round(top, 3), name]
+            if row not in face['taken']:
+                face['taken'].append(row)
+    return faces
+
+
 def name_of(bones, bone):
     """The part's name and its parents', the hashes left out."""
     names, seen = [], set()
@@ -152,8 +218,9 @@ def name_of(bones, bone):
     return '/'.join(reversed(names))
 
 
-def read(romfs, where, origin, width, height, heights=None):
-    """The furniture of a room's own model; nothing for a zone whose model lies in a pack."""
+def model_parts(romfs, where):
+    """[(part name, triangles in the area's Let's Go units)] of a room's own model, as of() and walls() take them; nothing for a zone whose
+    model lies in a pack."""
     if 'room' not in where:
         return []
     path = os.path.join(romfs, 'bin', 'field', 'model', *where['room'].split('/')) + '.gfbmdl'
@@ -175,4 +242,9 @@ def read(romfs, where, origin, width, height, heights=None):
         points = [placed(model['bones'], group['bone'], v[:3]) for v in gf2glb.decode_positions(mesh)[1]]
         parts.append((name_of(model['bones'], group['bone']),
                       [[points[i] for i in poly['faces'][n:n + 3]] for poly in mesh['polys'] for n in range(0, len(poly['faces']), 3)]))
-    return of(parts, origin, width, height, heights)
+    return parts
+
+
+def read(romfs, where, origin, width, height, heights=None):
+    """The furniture of a room's own model."""
+    return of(model_parts(romfs, where), origin, width, height, heights)

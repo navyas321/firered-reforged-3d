@@ -1644,6 +1644,10 @@ pub(super) fn outer_water_look(
         if water.bed {
             if let Some(h) = made.bed_of(&water.map) {
                 c.entity(entity).try_insert((MeshMaterial3d(h.clone()), Visibility::Inherited, LgSeen, bevy::light::NotShadowReceiver));
+            } else if made.sea_of(&water.map).is_some() {
+                // a made zone's sheet lies over its ground's own bed, which no file of water names: the plain bed shows under the sea
+                // laid past its edge. Over nothing that sea was bluer, along a straight line (BUG-5e1a7bcd).
+                c.entity(entity).try_insert(Visibility::Inherited);
             }
         } else if let Some(h) = made.sea_of(&water.map).filter(|h| field.get(*h).is_some_and(|m| look_pictures_loaded(m, &images))) {
             c.entity(entity)
@@ -1838,21 +1842,6 @@ pub(super) const WATER_EYE_LIFT: f32 = 0.279;
 #[allow(dead_code)]
 pub(super) fn water_eye(ndv: f32, lift: f32) -> f32 {
     (ndv.clamp(0., 1.).asin() + lift).min(std::f32::consts::FRAC_PI_2).sin()
-}
-
-/// The light water is drawn by, `light` being the place's own over the scene's white: under an open sky as it is; with none, where the
-/// place is drawn dim, at full strength in the light's tint (the shader's `own_water` branch).
-#[allow(dead_code)]
-pub(super) fn water_light(light: [f32; 3], open_sky: bool) -> [f32; 3] {
-    let most = light[0].max(light[1]).max(light[2]).max(1e-4);
-    if open_sky { light } else { light.map(|c| c / most) }
-}
-
-/// The level water is drawn at: under an open sky the field's overall gain (tune.z); with none, 1, as Let's Go's water program has it
-/// (its shade table is all 255): no gain of ours takes from a cave's sheet (the shader's `own_water` branch).
-#[allow(dead_code)]
-pub(super) fn water_level(open_sky: bool) -> f32 {
-    if open_sky { TUNE.z } else { 1. }
 }
 
 /// How much of the mirrored sky the water shows at `ndv` (the eye against the sheet's own normal): the shader's `sky_share`.
@@ -6096,6 +6085,21 @@ mod made_water_look_tests {
         std::fs::remove_dir_all(&folder).ok();
     }
 
+    /// Six Island and Birth Island: the sea changed colour along the zone's edge. Inside it the sheet lies over the made bed, past it over
+    /// nothing, because a made zone records its sheet and no bed (BUG-5e1a7bcd).
+    #[test]
+    fn the_sea_past_a_made_zone_s_edge_has_its_bed_under_it() {
+        let mut app = App::new();
+        app.init_resource::<MadeWater>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Image>>().add_systems(Update, outer_water_look);
+        let bed = app.world_mut().spawn((super::super::presentation::OuterWater { map: "six_island".into(), bed: true }, Visibility::Hidden)).id();
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(bed), Some(&Visibility::Hidden), "no water of its own: no bed");
+        let handle = app.world_mut().resource_mut::<Assets<FieldMaterial>>().add(look(None));
+        note_zone_water(&mut app.world_mut().resource_mut::<MadeWater>(), &format!("six_island a {} 1", firered_native_prototype::world_zone::placed([0.; 3]).map(|v| format!("{v:.3}")).join(" ")), &handle, KIND_WATER);
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(bed), Some(&Visibility::Inherited));
+    }
+
     /// The sheet laid for a map that borrows a donor's water is dressed plain first; it takes the donor's look when it is recorded AND its pictures are in, not before.
     #[test]
     fn a_sheet_made_before_its_donors_look_wears_it_once_recorded_and_loaded() {
@@ -6233,31 +6237,20 @@ mod foam_order_tests {
         assert_eq!(band_bias(0), 0.);
     }
 
-    /// The sea read near its lighter blue: it was lit at the scene's white level itself (LIGHT_REF, 1.2), where every other surface is
-    /// divided by that level and then takes the overall gain (tune.z).
+    /// Let's Go's Cerulean Cave draws its water a dull slate blue, dimmed with the cave: no sheet keeps its full colours under a roof. A
+    /// place lit whole (Seafoam, Icefall) has full light to give it (zone_scene `an_ice_cave_is_lit_whole_and_every_other_cave_is_not`).
     #[test]
-    fn water_keeps_its_colours_in_a_dim_place() {
-        assert_eq!(super::water_light([0.3; 3], false), super::water_light([1.; 3], false));
-        assert_eq!(super::water_light([0.3; 3], false), [1.; 3]);
-        assert_eq!(super::water_light([0.5, 0.4, 0.25], false), [1., 0.8, 0.5], "the tint stays");
-        assert_eq!(super::water_light([0.5, 0.4, 0.25], true), [0.5, 0.4, 0.25], "out of doors the hour's light as before");
+    fn water_is_dimmed_with_its_cave_like_the_floor() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        assert!(shader.contains("if (fade_data.f.x >= 1.0) {\n            light = light / max(max(light.r, max(light.g, light.b)), 1e-4);"), "no sky only");
-    }
-
-    /// Let's Go's water program has no level of ours under a roof (its shade table is all 255): a cave's sheet is its file's numbers and no more.
-    #[test]
-    fn a_closed_over_map_s_water_takes_no_gain_of_ours() {
-        assert_eq!(super::water_level(false), 1.0);
-        assert_eq!(super::water_level(true), super::TUNE.z, "out of doors as before");
-        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        assert!(shader.contains("var level = lg.tune.z;") && shader.contains("light = light / max(max(light.r, max(light.g, light.b)), 1e-4);\n            level = 1.0;"), "no sky: the level is 1");
+        let branch = shader.split("} else if (own_water) {").nth(1).and_then(|rest| rest.split("} else if").next()).expect("the water's branch");
+        assert!(!branch.contains("fade_data") && !branch.contains("max(light.r") && !branch.contains("level = 1.0"), "no roof keeps the water bright: {branch}");
+        assert!(branch.contains("let light = char_light(pbr_input).full / lg.light_ref;") && branch.contains("water.rgb * light * lg.tune.z"), "the place's own level");
     }
 
     #[test]
     fn water_takes_the_same_light_level_as_every_other_surface() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        assert!(shader.contains("var light = char_light(pbr_input).full / lg.light_ref;") && shader.contains("out.color = vec4<f32>(water.rgb * light * level, water.a);"), "the sea's light level");
+        assert!(shader.contains("let light = char_light(pbr_input).full / lg.light_ref;") && shader.contains("out.color = vec4<f32>(water.rgb * light * lg.tune.z, water.a);"), "the sea's light level");
     }
 
     /// Cerulean gym: the glass walkway stands 0.28 over the pool and both are blended; the pool, one wide sheet, was drawn after the

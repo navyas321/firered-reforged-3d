@@ -1,0 +1,1 @@
+{"id": "tower-healer-clear", "areas": ["trainer_tower_lobby"], "changes": "The Trainer Tower's healing machine stands one cell clear of the nurse", "gains": "The nurse in the Trainer Tower's lobby is no longer inside the machine's screen", "at": "2.2.5"}
