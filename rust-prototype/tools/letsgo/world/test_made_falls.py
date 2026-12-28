@@ -1,4 +1,5 @@
 """A waterfall is Let's Go's own: its cave water's falling sheet, laid over FireRed's fall cells."""
+import glob
 import json
 import os
 
@@ -290,7 +291,7 @@ def test_diamond_s_cards_stand_at_their_own_place_across_and_over_the_foot():
     part = dict(name='splash', at=[1.2, 0.3, -0.5])
     for wide, across in ((3, 1.0), (4, 4 / 3)):
         got, = made_effects.diamond_over([part], wide, 1.5, 3)
-        assert got['path'] == [[0, round(120 * across, 4), 30.0, 150 + 50.0]]
+        assert got['path'] == [[0, round(120 * across, 4), 30.0, round(150 + 50 * across, 4)]]
 
 
 def test_the_fall_step_with_diamond_ends_with_cards_alone_over_the_running_water(tmp_path, monkeypatch, capsys):
@@ -332,3 +333,80 @@ def test_the_fall_step_with_diamond_ends_with_cards_alone_over_the_running_water
     before = {p: p.read_bytes() for p in (tmp_path / 'effects.json', tmp_path / 'zones' / 'isle.json')}
     made_effects.falls(str(tmp_path), (b'prefab', []))
     assert {p: p.read_bytes() for p in before} == before
+
+
+def test_a_diamond_card_flies_the_way_it_is_placed():
+    """Its place was mirrored south of the foot and its flight was not: the Spa's mist flew out over the walker (BUG-5e1a7bcc)."""
+    got, = made_effects.diamond_over([dict(name='mist', at=[0, 0, -0.4], velocity=[0.0, 1.0, 2.0], fall=[0.0, 0.4, 0.8])], 3, 1.5, 3)
+    assert got['path'][0][3] == 190
+    assert got['velocity'] == [0.0, 0.5, -1.0] and got['fall'] == [0.0, 0.1, -0.2]
+
+
+def test_a_fall_s_cards_take_the_fall_s_own_measure():
+    """A 3-wide fall's splash stood on the Spa's 2-wide falls, two cells high and out into the rock (BUG-5e1a7bcc)."""
+    part = dict(name='splash', at=[0, 0, -0.4], size=[200.0] * 3, radius=[60.0] * 3, position_random=20.0, speed=2.0, velocity=[0.0, 10.0, 0.0],
+                radial=4.0, fall=[0.0, -4.0, 0.0], soft=0.25, pivot=[0, 0, -0.3], life=60, count=4, alpha=[[0, 1.0]])
+    three, = made_effects.diamond_over([part], 3, 1.5, 3)
+    two, = made_effects.diamond_over([part], 2, 1.5, 3)
+    lengths = ('size', 'radius', 'position_random', 'speed', 'velocity', 'radial', 'fall', 'soft')
+    for key in lengths:
+        want = [x * 2 / 3 for x in three[key]] if isinstance(three[key], list) else three[key] * 2 / 3
+        assert two[key] == pytest.approx(want, abs=1e-3), key
+    assert two['path'][0][3] == pytest.approx(150 + 26.6667, abs=1e-3)
+    assert [two[k] for k in ('pivot', 'life', 'count', 'alpha')] == [three[k] for k in ('pivot', 'life', 'count', 'alpha')]
+
+
+def test_a_fall_s_card_is_not_drawn_through():
+    """Drawn with no depth test it lay over RED; the rim share keeps the banks from cutting it (BUG-5e1a7bcc)."""
+    card, mesh = made_effects.diamond_over([dict(name='mist', at=[0, 0, 0], through=True),
+                                            dict(name='edge', through=True, mesh=dict(pos=[[0, 0, 0]]))], 3, 1.5, 3)
+    assert 'through' not in card and mesh['through'] is True
+
+
+def test_a_fall_s_row_says_the_water_it_lands_in(tmp_path):
+    """The foam is held to the fall's own water (BUG-5e1a7bcc)."""
+    cells = ['########', '........', '........', '........', '#......#', '#......#', '#......#', '########']
+    floor = ['        ', '   aa   ', '   aa   ', '   aa   ', '        ', '        ', '        ', '        ']
+    spa = dict(zone='spa', kind='cave', cells=cells, floor=floor, floor_kinds={'a': 'waterfall'}, pools=[[x, z] for x in (2, 3, 4) for z in (4, 5)],
+               heights=[[0] * 8, [125] * 8, [75] * 8, [25] * 8, [0] * 8, [0] * 8, [0] * 8, [0] * 8])
+    row, = made_effects.falls_rows(spa)
+    assert row['water'] == dict(fall=[3, 5], pool=[2, 5], z=[3.0, 4, 6], level=row['foot'][0] - made_effects.LIFT, high=1.0)
+    wide, = made_effects.falls_rows(_zone())
+    assert wide['water']['pool'] == [0, 5] and wide['water']['z'] == [2.5, 4, 5] and wide['water']['high'] == 1.5
+    dry, = made_effects.falls_rows(dict(_zone(), cells=['~~~~~', '.....', '.....', '.....', '.....']))
+    assert 'water' not in dry
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'dry.json').write_text(json.dumps(dict(zone='dry', effects=[dry])))
+    effects = {}
+    made_effects.falls_table(str(tmp_path), effects, [dict(name='mist', at=[0, 0, 0]), dict(name='edge', mesh=dict(pos=[[0, 0, 0]]))])
+    had, = json.loads((tmp_path / 'zones' / 'dry.json').read_text())['effects']
+    assert [e['name'] for e in effects[had['name']]['emitters']] == ['edge']
+
+
+def test_the_fall_step_with_diamond_keeps_the_water_on_its_row_and_changes_nothing_twice(tmp_path):
+    os.makedirs(tmp_path / 'zones')
+    path = tmp_path / 'zones' / 'isle.json'
+    path.write_text(json.dumps(_zone()))
+    made_effects.add_falls(str(tmp_path))
+    effects = {}
+    made_effects.falls_table(str(tmp_path), effects, [dict(name='mist', at=[0, 0, -0.4], through=True)])
+    had = path.read_text()
+    row, = json.loads(had)['effects']
+    assert row['water']['pool'] == [0, 5] and not any('through' in e for rows in effects.values() for e in rows['emitters'])
+    made_effects.falls_table(str(tmp_path), effects, [dict(name='mist', at=[0, 0, -0.4])])
+    assert path.read_text() == had
+
+
+@pytest.mark.skipif(not os.environ.get('FIRERED_MADE_WORLD'), reason='no made world named')
+def test_every_made_fall_s_water_box_holds_its_own_water_alone():
+    for f in glob.glob(os.path.join(os.environ['FIRERED_MADE_WORLD'], 'zones', '*.json')):
+        with open(f, encoding='utf-8') as fh:
+            zone = json.load(fh)
+        cells, pools = zone.get('cells', []), {tuple(c) for c in zone.get('pools', ())}
+        for row in made_effects.falls_rows(zone, log=lambda m: None):
+            w = row.get('water')
+            if not w:
+                continue
+            for x in range(*w['pool']):
+                for z in range(w['z'][1], w['z'][2]):
+                    assert (x, z) in pools or cells[z][x] == '~', (f, x, z)

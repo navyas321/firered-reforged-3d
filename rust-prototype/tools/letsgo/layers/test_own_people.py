@@ -33,6 +33,15 @@ def test_the_truck_keeps_its_parts_in_a_row_and_shuts_no_way():
     assert own_people._flood(floor, [min(floor)]) == floor
 
 
+def test_the_docks_gate_shuts_its_whole_width():
+    """BUG-5e1a7bdd: FireRed's gangway is one cell wide, the made one three; the gate person alone left a way round on both sides."""
+    room = zone(["#####", "#...#", "#...#", "#...#", "#####"])
+    layer = {"zone": "z", "cells": {}, "named": [[2, 2, 32, 13]]}
+    gate = [person("MEW_GATE", 765, (32, 13)), person("MEW_GATE_WEST", 767, (31, 13)), person("MEW_GATE_EAST", 768, (33, 13))]
+    own_people.lay_place(gate, {"npcs": []}, layer, room, {}, told={765: (2, 2)})
+    assert [layer["cells"]["npc:%d" % i] for i in (765, 767, 768)] == [[2, 2], [1, 2], [3, 2]]
+
+
 def test_one_that_would_shut_a_passage_stands_elsewhere():
     place = {"npcs": []}
     layer = {"zone": "z", "cells": {}, "named": [[0, 0, 3, 1]]}

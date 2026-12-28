@@ -185,6 +185,15 @@ def test_the_second_dress_draws_nothing_over_a_stair_that_goes_down():
     assert (x, z) not in got and (x - 1, z) in got
 
 
+def test_a_thing_that_stands_outside_the_plan_is_no_step_of_it():
+    """Mt. Ember's summit: its rock stands out to 22 cells left of a plan 19 cells wide, and a cell read from the row's other end stopped the whole place."""
+    pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)]
+    zone = dict(zone='c', cells=['####', '#..#', '#..#', '####'], floor=['aaaa', 'aaas', 'aaaa', 'aaaa'], floor_kinds=dict(a='rock', s='stairs'))
+    laid = lambda things: sorted(tuple(p) for m in sinnoh_dress.tiled(zone, pieces, MESHES.__getitem__, things=things) for p in m[1])
+    assert laid({(-22, 1), (1, -9), (30, 1), (1, 30)}) == laid(())
+    assert laid({(-1, 1)}) == laid(())      # never the cell at the row's other end
+
+
 def test_the_dress_keeps_the_first_dresss_walls(tmp_path):
     (tmp_path / 'models').mkdir()
     rows = [dict(model='pieces/floor.glb', at=[1.5, 0.0, 1.5], turn=0, scale=[1, 1, 1], dress='floor'),
@@ -267,6 +276,20 @@ def test_a_wall_picture_that_is_an_atlas_gives_only_its_straight_courses(tmp_pat
             assert made.size == (64, height) and made.getpixel((2, 2)) == colour, name
         data = model['meshes'][0]['data']
         assert struct.unpack_from('<8f', data, 64)[7] == (1.0 if name == 'atlas' else 0.5), name      # as large on the wall as before
+
+
+def test_a_floor_picture_with_see_through_texels_gives_only_its_whole_columns(tmp_path):
+    """A set's floor picture is a sheet of several panels, its unused corner see-through: laid whole and drawn solid it put near-black
+    sheets on the floor, two cells wide, every ten cells (BUG-5e1a7c07, NAVEL ROCK)."""
+    sheet = Image.new('RGBA', (64, 64), (60, 50, 40, 255))      # the darker panel
+    sheet.paste((71, 63, 65, 0), (0, 32, 32, 64))      # nothing painted there
+    sheet.paste((140, 134, 115, 255), (32, 0, 64, 64))      # the whole columns
+    drawn = [(dict(name='floor', ground=True, pictures={slot: 'floor' for slot in sinnoh_dress.PICTURE}), [(0, 0, 0), (1, 0, 0), (1, 0, 1)],
+              [(0, 1, 0)] * 3, [(0.0, 0.0), (1.0, 0.0), (1.0, 0.5)], [(0, 1, 2)])]
+    model, _ = sinnoh_dress.as_model(drawn, lambda p: sheet, str(tmp_path))
+    with Image.open(tmp_path / 'floor.png') as made:
+        assert made.size == (32, 64) and made.convert('RGBA').getextrema()[3] == (255, 255) and made.getpixel((1, 40))[:3] == (140, 134, 115)
+    assert struct.unpack_from('<8f', model['meshes'][0]['data'], 32)[6] == 2.0      # as large on the floor as before
 
 
 def test_icefall_s_floor_is_snow_and_its_thin_ice_a_bluer_sheet(tmp_path):

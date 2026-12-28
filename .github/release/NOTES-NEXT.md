@@ -28,17 +28,57 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: the Sevii Islands' cliffs stand up
+### What's new in <version>: a steadier camera, and PAY DAY's coins in gold
 
-Rock you cannot walk on now looks like rock on the Sevii Islands, and Silph Co.'s seventh floor is put in order.
+The camera stays level after a talk and over ledges of rock, and PAY DAY's coins are gold again. The list below is everything that changed since 2.2.7.
 
-- On Silph Co. 7F the two computers are lit screens on the wall, the machines stand whole on the reception desk, and one telephone hangs by the door instead of two.
-- On the Sevii Islands the low rock beside a path stands up as a cliff, so you can see where you can walk. Navel Rock's boulders and sandy paths are back.
-- In Pattern Bush and Berry Forest no flat dark shape lies on the grass under the firs any more.
-- The second Pokédex on Professor Oak's desk no longer lies under the tea cup.
-- Caves are lit as evenly as rooms, by day and by night: you and the rock no longer have one hard bright side.
-- The chambers of the Tanoby Ruins look as FireRed drew them: low jade walls with rows of blue studs, and a yellow brick wall with grey pillars at the back.
-- The Safari Zone's secret house has its two desks with computers again, and no healing machine in the middle of the room.
-- On Mt. Ember the terrace below the summit's stair stands at its right height, so you see yourself on it and not the inside of the rock.
-- On the Sevii Islands no strip of lawn lies at the foot of stairs and walls on sand any more.
-- A Pokémon that has dug itself in or flown up stays out of sight until it strikes.
+- The camera stays level when the person you were talking to walks off.
+- The view now comes to rest softly after the camera crosses a ledge of rock.
+- After a lost battle the line that takes you home is seen again, and the room fades in whole.
+- The first turn of DIG, FLY and their like no longer plays under the line before it.
+- The camera that waits for your move always has a Pokémon in the picture.
+- A game's start no longer shows the sea's foam rings before their rocks.
+- In Victory Road the second boulder switch opens its stairs again, and no stone wall stands across the way.
+- In the Rocket Hideout the last item can be picked up before the two grunts are beaten.
+- BLAINE's stage curtain is gone once his last quiz gate is open.
+- A move's lights, stars and pools are no longer blown up on a large Pokémon.
+- PAY DAY's coins are gold again, and the rocks and spikes of nine other moves are no longer washed white.
+- The gate on the S.S. ANNE's empty dock now closes the whole gangway.
+- On Route 23 and the Sevii Islands, where a rock or a house stands between you and the camera, the view now rises higher.
+- Walking into such a spot, the view starts to rise a step earlier.
+- In the Trainer Tower lobby the white partition stands on its arm of the counter, where a post stood on the floor.
+- The flap in the Trainer Tower lobby's counter stands as one part on its own cell, its top whole and its front in the counter's line, in the counter's own front with a white lip and a red line.
+- Where the ground steps up toward you, the ledge's far edge is drawn as rock instead of a dark line.
+- Dirt paths have a clean, narrow leafy edge: no more thin stripes beside them.
+- Dirt paths that touch now wear their leafy edge round the outside, with none between their cells.
+- In Vermilion City the person in the house who could not be reached can be walked up to, and the TV in the Cerulean City house answers again.
+- The Ruby and the Sapphire lie on their flat square stones, not on rocks.
+- With Brilliant Diamond's files, a waterfall's mist now lies on the water alone, none on the rock or the floor.
+- PSYBEAM's and SIGNAL BEAM's beam keeps one look, a magenta core with pink streaks inside its pale skin, and no longer turns flat magenta by turns.
+- The parts of one move effect are painted in their own order, not by chance: SUPERPOWER's yellow burst lies over its shards.
+- Moves with streaking strips, SUPERPOWER among them, no longer hang extra marks in the air beside the strips, and the strips show their own two colours.
+- On Six Island no tree of a wood stands half sunk at a step.
+- The doorways of Tanoby's brick temples are dark, and the mound's rock no longer shows through their fronts.
+- The Rocket Warehouse has its stacks of crates.
+- In Icefall Cave the round ice boulders are boulders, not blocks of wall.
+- Rocks against a corner of the wall in Lost Cave are rocks, and its reward rooms have their yellow patch of sand.
+- In Lost Cave the ways out to the sides are holes in the wall's face, and the way south has its light on the floor.
+- In a Saffron City house the Pidgey no longer hides behind the sofa, and a house with a Pokémon of its own no longer has a second one of its kind beside it.
+- In the Resort Gorgeous house the two tall pieces are now yellow, and the joints along the foot of its wall stay inside the skirting.
+- Trainer Tower's posts have FireRed's dark ring with a small orange mark at the front.
+- A waterfall's white bands are wavy and soft at every row, not straight strips.
+- Trees stand whole: a fir's lower boughs reach its neighbour's, and a wood's edge has ferns and grass at its feet.
+- In Dotted Hole the wall behind a hole in the floor no longer stands open in a wedge.
+- At the head of a flight of steps on the Sevii Islands and in the Safari Zone there is no longer a dark square between two thin boards.
+- On the Sevii Islands and in the Safari Zone, sand that meets a lawn now ends in a leafy rim, and a sandy path is one ground, not brown dirt cut against pale sand.
+- At the foot of Navel Rock no near-black sheets lie on the floor of the cave any more.
+- PSYCHIC's and CONFUSION's balls of light stand before the foe, and none hangs in the trees behind it.
+- A spark, star or burst that is large at its birth is seen at that size in its first picture.
+- A battle no longer opens on a flat blue screen or a half-drawn field: the screen stays covered until the ground, the trees and the Pokémon are there.
+- SOLAR BEAM's ball of light and its beam are now seen in the sky.
+- The rings, sparks and balls of many moves, EXPLOSION and DOUBLE-EDGE among them, now appear at the sizes the game's own files give them.
+- The rings of a stat going up climb from the body's middle to over the head, and no ring lies on the ground.
+- After your Pokémon faints, "Use next POKéMON?" is now written once.
+- Mt. Ember's shut cave way has no dark gap and no pale piece round it.
+- While your Pokémon faints, the foe stays where it stands.
+- Setup no longer loses a move's effect when two moves share a picture.

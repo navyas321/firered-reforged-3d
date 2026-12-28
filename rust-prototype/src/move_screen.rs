@@ -404,6 +404,17 @@ fn spawn_tint(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Asset
     c.spawn((veil(TintQuad), on_the_ground(), Mesh3d(lying), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
 }
 
+/// Stands both darkenings' meshes, the one over the view's and the one behind the Pokemon's, at the first that is wanted: a veil
+/// made only when it was first wanted showed a picture late, and a move's fade left that one picture bare.
+fn stand_veils(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, standing: [bool; 2]) {
+    if !standing[0] {
+        spawn_tint(c, meshes, materials);
+    }
+    if !standing[1] {
+        spawn_under(c, meshes, materials);
+    }
+}
+
 /// A sheet like the veils', drawn covering nothing all through a battle. A sheet's render pipeline is built the first time one
 /// is drawn, which can take seconds, and nothing of that kind shows until then: the first darkening of a run stood out in one
 /// picture, half way through its look, after a whole move's light had shown nothing (BUG-5e1a7ba7).
@@ -512,12 +523,9 @@ pub(super) fn update(
             let battlers: Vec<(f32, f32)> = (0..layout.count()).map(|s| ((layout.battler(s) - pos).dot(forward), height(s))).collect();
             tint_distance(on_backdrop, &battlers, battle_strip::back_room())
         });
-        if want.is_some() && !tint.iter().any(|t| t.6 == under) {
-            if under {
-                spawn_under(&mut c, &mut meshes, &mut materials);
-            } else {
-                spawn_tint(&mut c, &mut meshes, &mut materials);
-            }
+        let standing = [tint.iter().any(|t| !t.6), tint.iter().any(|t| t.6)];
+        if want.is_some() {
+            stand_veils(&mut c, &mut meshes, &mut materials, standing);
         }
         // Big enough to fill any view from that far (6 metres across at TINT_DISTANCE).
         let size = 6. / TINT_DISTANCE * tint_at;
@@ -944,6 +952,23 @@ mod tests {
     }
 
     /// Let's Go's Harden turns its user flat black for a moment (its frames: reference harden sheet, frame 34): the file's power 1
+    /// FLAME WHEEL on the ninety seventh program: one picture at full brightness in the middle of the darkening. Where its fade
+    /// begins the darkening behind the Pokemon passes to the second veil, which was made only then and showed a picture late.
+    #[test]
+    fn the_veil_behind_the_pokemon_stands_from_the_first_darkening() {
+        let mut world = bevy::ecs::world::World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        world
+            .run_system_once(|mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>| {
+                stand_veils(&mut c, &mut meshes, &mut materials, [false; 2]);
+            })
+            .expect("the system runs");
+        let mut q = world.query_filtered::<Has<UnderVeil>, With<TintQuad>>();
+        let under: Vec<bool> = q.iter(&world).collect();
+        assert_eq!((under.iter().filter(|u| !**u).count(), under.iter().filter(|u| **u).count()), (2, 2));
+    }
+
     /// stands for the user's darkening. A wash of light on it, and any wash on the other side, keep the bound.
     #[test]
     fn a_made_move_darkens_its_user_as_far_as_its_file_says() {
@@ -976,6 +1001,26 @@ mod tests {
         assert!((own.red - was.red).abs() < 1e-4 && own.green < was.green * 0.5 && own.blue < was.blue * 0.2, "{own:?}");
         assert_eq!(light, LinearRgba::new(0., 0., 0., 1.));
         assert_eq!(made_shade([1., 1., 1., 0.]), [0.; 3]);
+    }
+
+    /// DIG's SANDSLASH went down and came up pitch black (5a311030f): a Pokemon no step tints takes no shade. A tint with no power still
+    /// multiplies its own colour.
+    #[test]
+    fn a_pokemon_no_step_tints_is_not_darkened() {
+        let made = |steps: &str| firered_native_prototype::made_move::Made::parse(&format!(r#"{{"format":1,"move":{{"rate":30,"end":20,"steps":[{steps}]}},"files":{{}}}}"#)).expect("the made-up move reads");
+        let out = |m: &firered_native_prototype::made_move::Made| made_out(m, 5., [0, 1], [1.; move_tasks::SIDES], &[Vec3::ZERO; 4], false);
+        let none = out(&made(r#"{"at":0,"to":10,"do":"move_back","who":0}"#));
+        assert_eq!([none.battler_shade[0], none.battler_shade[1]], [[0.; 3]; 2], "neither is darkened");
+        assert_eq!([none.battler_tint[0][3], none.battler_tint[1][3]], [0.; 2]);
+        let gold = out(&made(r#"{"at":0,"to":10,"do":"tint","who":0,"colour_from":[1,0.6,0.3],"power_from":0,"colour_to":[1,0.6,0.3],"power_to":0}"#));
+        assert_eq!(gold.battler_shade[0], made_shade([1., 0.6, 0.3, 0.]), "the user takes its gold");
+        assert_eq!(gold.battler_shade[1], [0.; 3], "the other, untouched, keeps its own");
+        // (a tint that starts later leaves the colours until its frame, one on the foe alone leaves the user, and black with no
+        // power is nothing)
+        let late = out(&made(r#"{"at":10,"to":12,"do":"tint","who":1,"colour_from":[1,1,1],"power_from":0,"colour_to":[0,0,0],"power_to":1}"#));
+        assert_eq!([late.battler_shade[0], late.battler_shade[1]], [[0.; 3]; 2]);
+        let nothing = out(&made(r#"{"at":0,"to":10,"do":"tint","who":0,"colour_from":[0,0,0],"power_from":0,"colour_to":[0,0,0],"power_to":0}"#));
+        assert_eq!(nothing.battler_shade[0], [0.; 3]);
     }
 
     /// TOXIC's foe: the share that is washed is the tint's, not its own colour.

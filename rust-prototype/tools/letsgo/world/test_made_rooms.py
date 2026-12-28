@@ -5,7 +5,7 @@ import math
 import random
 
 import make_zone
-from world import made_rooms
+from world import made_gates, made_rooms
 
 #  a room two cells deep: walls round its floor
 ROOM = ['#####', '#...#', '#...#', '#####']
@@ -304,3 +304,62 @@ def test_the_south_wall_under_a_counter_s_end_is_the_sill_its_neighbours_are():
     cells = ['########', '#......#', '#....#.#', '#....#.#', '########']
     field = made_rooms.field(cells, {(5, 2), (5, 3)}, 3.0, 41.0, beside=False)
     assert field[(5, 4)] == field[(4, 4)] and field[(5, 4)][1] < 1.0, field[(5, 4)]
+
+
+def test_a_walls_picture_runs_on_from_cell_to_cell():
+    """RESORT GORGEOUS HOUSE (BUG-5e1a7c18): the donor's picture goes over five cells, and each cell's face began it again: its
+    joints stood doubled at every seam."""
+    quads = made_rooms.walls(ROOM, 2.0, 26.0, 0.2)
+    for way, along in (((0, 0, 1), lambda p: p[0]), ((1, 0, 0), lambda p: -p[2])):
+        faces = sorted((c for _, kind, c, n in quads if kind == 'wall' and tuple(n) == way), key=lambda c: along(c[0][0]))
+        assert len(faces) >= 2, way
+        for a, b in zip(faces, faces[1:]):
+            if abs(along(a[1][0]) - along(b[0][0])) < 1e-6:
+                assert abs(a[1][1][0] - b[0][1][0]) < 1e-9, way
+        assert all(abs(c[1][1][0] - c[0][1][0] - 0.2) < 1e-9 for c in faces), way
+
+
+def test_the_gorgeous_houses_tall_gold_pieces_are_as_high_as_fire_reds():
+    """FireRed's two tall yellow pieces at (0,0-1) and (10,0-1) take the whole wall; a red half curtain stood there."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    rows = next(t['resort_gorgeous_house'] for t in table.values() if isinstance(t, dict) and isinstance(t.get('resort_gorgeous_house'), list))
+    for cells in ([0, 1, 1, 0], [10, 1, 1, 0]):
+        assert [r['rule'] for r in rows if r['cells'] == cells] == ['gilt_panel']
+    parts = made_gates.parts('gilt_panel', 1)
+    assert max(box[3] for _, box in parts) >= 2.8 and {m for m, _ in parts} <= set(made_gates.OWN)
+    assert max(box[1] for _, box in parts) - min(box[0] for _, box in parts) >= 0.9
+
+
+def test_the_museum_walls_skirting_ends_the_joints_at_its_upper_edge():
+    """RESORT GORGEOUS HOUSE (BUG-5e1a7c18): Let's Go's room cuts the picture in two bands, the skirting's boards up to 0.31 of a cell
+    (to the picture's white line at 0.068) and the plaster above it from 0.289 (the cornice at the top of a wall three cells high);
+    ours ran the picture from the floor up, and the boards' joints stood on the plaster."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        bands = json.load(f)['kinds']['room_museum']['wall_bands']
+    quads = made_rooms.walls(ROOM, 3.0, 26.0, 0.2, bands=bands)
+    faces = [c for _, kind, c, n in quads if kind == 'wall' and tuple(n) == (0, 0, 1)]
+    assert faces
+    tops = set()
+    for corners in faces:
+        low, high = sorted({p[1] for p, _ in corners})
+        v = {p[1]: uv[1] for p, uv in corners}
+        assert not low < 0.31 - 1e-9 < high - 2e-9, (low, high)      # no face spans the skirting's edge
+        if high <= 0.31 + 1e-9:
+            assert abs(v[low] - (0.006 + low * 0.2)) < 1e-9 and v[high] < 0.069
+        else:
+            assert v[low] > 0.28, 'the joints (up to 0.111 of the picture) show on the plaster'
+            assert abs(v[high] - (0.227 + high * 0.2)) < 1e-9
+        tops.add(round(high, 2))
+    assert {0.31, 3.0} <= tops
+    assert made_rooms.walls(ROOM, 3.0, 26.0, 0.2) == made_rooms.walls(ROOM, 3.0, 26.0, 0.2, bands=())
+
+
+def test_the_gorgeous_houses_gold_pieces_are_yellow_and_take_no_shadow():
+    """The head juts further than all under it and the sun's shadow falls straight down: the body showed green (BUG-5e1a7c18). Let's
+    Go's own wall things take no shadow."""
+    _, settings, _ = made_gates.own('gilt_panel', 1)
+    assert settings and all(s['switches'].get('ReceiveShadow') is False for s in settings)
+    for name in {m for m, _ in made_gates.parts('gilt_panel', 1)}:
+        r, g, b, _ = made_gates.OWN[name]
+        assert r >= g and b < 0.8 * g, (name, made_gates.OWN[name])

@@ -166,6 +166,7 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             if heard_of:
                 say('%s: %d cells of its box are a neighbour\'s' % (name, len(cells)))
     joined = zones.joins(frames)
+    beside_all = {n: [j['to'] for j in ways] for n, ways in joined.items()}
     # where Let's Go sets one down: before each door, from the warps that lead there
     there = [(zones.arrived(w, frames), w['arrive']) for rows_ in warps.values() for w in rows_ if w['to'] in grids]
     seeds = [(z, at[0] / zones.CELL - frames[z]['origin'][0], at[1] / zones.CELL - frames[z]['origin'][1]) for z, at in there]
@@ -207,8 +208,11 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
         if under:
             cells = [''.join('#' if (x, z) in under else c for x, c in enumerate(row)) for z, row in enumerate(cells)]
             say('%s: %d cells under a terrace closed' % (name, len(under)))
+        lawn = set()      # what a neighbour's ground lies over too: shut only where FireRed can do without it (make_zone, D-2106)
+        if kind in ('town', 'route') and beside_all.get(name):
+            lawn = terrace.of_neighbours(romfs, [where[name]] + [where[n] for n in beside_all[name]], f['origin'], cells, g['heights'], doors[name])
         views = placing.cameras(lists.get(name, {}).get(placing.CAMERAS, []), f['origin'], walked[name] | {tuple(c) for c in shut(name, g, walked[name])})
-        if kind in ('town', 'route') and (added := sightline.of_zone(terrace.ground(romfs, where[name], f['origin']), cells, g['heights'], kind, views)):
+        if kind in ('town', 'route') and (added := sightline.of_zone([t for n in [name] + beside_all.get(name, []) for t in terrace.ground(romfs, where[n], f['origin'], level=False)], cells, g['heights'], kind, views)):
             say('%s: %d camera boxes over walked cells its ground hides' % (name, len(added)))
             views = views + added
         _write(os.path.join(out, 'zones', name + '.json'), {
@@ -221,7 +225,7 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             **({'fog': fog} if (fog := haze.zone_fog(placing.fog(lists.get(name, {}).get(placing.FOG, []), f['origin']), name, f['width'], f['height'], hazes)) else {}),
             **({'sounds': heard} if (heard := placing.sounds(lists.get(name, {}).get(placing.SOUNDS, []), f['origin'])) else {}),
             **({'cameras': views} if views else {}),
-            'doors': doors[name], 'joins': joined[name], **({'shut': closed} if (closed := shut(name, g, walked[name])) else {}),
+            'doors': doors[name], 'joins': joined[name], **({'under_neighbour': sorted(list(c) for c in lawn)} if lawn else {}), **({'shut': closed} if (closed := shut(name, g, walked[name])) else {}),
             'spots': made,
             **({'furniture': inside[name][0]} if inside[name][0] else {}),
             **({'wall_faces': inside[name][1]} if inside[name][1] else {}),

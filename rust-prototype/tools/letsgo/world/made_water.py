@@ -21,6 +21,9 @@ ROUND = 0.35      # cells: how far a pond's outer corner is rounded off
 PICTURE_CELLS = 6.0
 BAND_ROWS = ((0.20, 0.15), (0.03, 0.54), (0.0, 0.85))      # (how far into the water, the picture's v)
 BAND_LIFT, BAND_UP, BAND_U = 0.02, 0.19, 0.7
+# A fall's band at a row is wavy and soft, as FireRed draws it (BUG-5e1a7c23): both edges move up and down the slope together, WAVE cells
+# either way, a crest each CREST cells, in PIECES short pieces a crest, and the strip runs FEATHER cells further at each side to nothing.
+WAVE, CREST, PIECES, FEATHER = 0.06, 0.7, 6, 0.05
 FALL_NET = 4      # how often the fall's net lies across for once along (Diamond's own foam net on its fall)
 SINK = 0.12      # a sheet level with its land lies this far under it (the game's own pond sink)
 # Where Let's Go keeps the water of each kind of place: {water_kind: a zone, or a pack of an area}
@@ -192,14 +195,23 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None):
         if falling:      # white across the flow, its crest downhill, on the line of each of the fall's cells: its lip and its rows
             ends_x = (x + 1 + under(1, 0), x - under(-1, 0))      # east, then west: the face up
 
-            def across(end, row):
-                into, v = BAND_ROWS[row]
-                px = round(ends_x[end], 4)
-                # the game reads the band from the picture's bottom (BUG-5e1a7bd0), so a fall's own line is written turned over: crest downhill
-                return ((px, round(falling[0] + (falling[1] - falling[0]) * into + BAND_LIFT, 4), round(z + into, 4)), (-BAND_U * (ox + px), round(1 - v, 2)), BAND_ALPHA)
-            for row in (0, 1):
-                a, b, c, d = across(0, row), across(1, row), across(1, row + 1), across(0, row + 1)
-                band += [a, c, b, a, d, c]
+            rows_ = ((BAND_ROWS[0][0] + FEATHER, BAND_ROWS[0][1], 0), *((i, v, BAND_ALPHA) for i, v in BAND_ROWS),
+                     (BAND_ROWS[-1][0] - FEATHER, BAND_ROWS[-1][1], 0))
+
+            def across(px, row):
+                into, v, alpha = rows_[row]
+                into += WAVE * math.sin(2 * math.pi * (ox + px) / CREST)
+                # (over the lip it lies flat on the head's water, not on the slope carried on up)
+                y = min(falling[0] + (falling[1] - falling[0]) * into, high) + BAND_LIFT
+                # the game reads the band from the picture's bottom (BUG-5e1a7bd0): written turned over, crest downhill
+                return ((px, round(y, 4), round(z + into, 4)), (-BAND_U * (ox + px), round(1 - v, 2)), alpha)
+            east, west = ends_x
+            cuts = max(1, math.ceil((east - west) * PIECES / CREST))
+            xs = [round(east + (west - east) * i / cuts, 4) for i in range(cuts + 1)]
+            for right, left in zip(xs, xs[1:]):
+                for row in range(len(rows_) - 1):
+                    a, b, c, d = across(right, row), across(left, row), across(left, row + 1), across(right, row + 1)
+                    band += [a, c, b, a, d, c]
         for dx, dz in shores:
             top = round(min(height(x + dx, z + dz), level + BAND_UP), 4)
             foot = (x + dx, z + dz) in falls

@@ -8,7 +8,7 @@ use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin}
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
 use bevy::shader::{Shader, ShaderRef};
-use firered_native_prototype::made_move::{Blend, LitBy};
+use firered_native_prototype::made_move::{Blend, LitBy, Program};
 
 const SHADER: Handle<Shader> = uuid_handle!("2f8a6d51-7c34-4b0e-9d18-5a63c2e91b47");
 
@@ -17,7 +17,7 @@ pub(super) const WGSL: &str = r#"
 #import bevy_pbr::view_transformations::depth_ndc_to_view_z
 #import bevy_pbr::mesh_view_bindings::{view, lights}
 
-struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32>, kill: vec4<f32> };
+struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32>, kill: vec4<f32>, norml: vec4<f32>, dis: vec4<f32>, water_x: vec4<f32>, water_z: vec4<f32>, water_y: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
@@ -41,6 +41,20 @@ fn sphere_at(n: vec3<f32>, e: vec3<f32>) -> vec2<f32> {
     let r = e - 2.0 * dot(h, e) * h;
     let m = 2.0 * length(r + vec3<f32>(0.0, 0.0, 1.0));
     return vec2<f32>(0.5 + r.x / m, 0.5 - r.y / m);
+}
+
+// How much of a fall's card is left in its water's box (made_material.rs `water_share`).
+fn water_share(at: vec3<f32>) -> f32 {
+    var west = p.water_x.z;
+    var east = p.water_x.w;
+    if (at.z < p.water_z.y) {
+        west = p.water_x.x;
+        east = p.water_x.y;
+    }
+    let across = smoothstep(0.0, max((east - west) / 4.0, 0.0001), min(at.x - west, east - at.x));
+    let ends = smoothstep(0.0, max((p.water_z.z - p.water_z.y) / 4.0, 0.0001), p.water_z.z - at.z) * smoothstep(0.0, max(p.water_z.y - p.water_z.x, 0.0001), at.z - p.water_z.x);
+    let up = 1.0 - smoothstep(0.0, max(p.water_y.y / 2.0, 0.0001), at.y - (p.water_y.x + p.water_y.y / 2.0));
+    return across * ends * up * smoothstep(0.0, 0.25, at.y - (p.water_y.x - 0.25));
 }
 
 // The card's corner turned by minus `angle` about its middle, before a picture is laid on it.
@@ -125,7 +139,23 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if (lights.n_directional_lights > 0u) {
             sun = lights.directional_lights[0].direction_to_light;
         }
-        let across = 0.5 + 0.5 * dot(normalize(in.world_normal), sun);
+        var facet = normalize(in.world_normal);
+        if (p.norml.z > 0.5) {
+            // The map's channels (a reading: red, near whole everywhere, is the way out), in a frame made from the screen's
+            // slopes of the place and the coordinates.
+            let s = textureSampleLevel(picture, picture_sampler, own_place, 0.0).rgb * 2.0 - 1.0;
+            let dp1 = dpdx(in.world_position.xyz);
+            let dp2 = dpdy(in.world_position.xyz);
+            let du1 = dpdx(in.uv);
+            let du2 = dpdy(in.uv);
+            let side = cross(dp2, facet);
+            let up = cross(facet, dp1);
+            let t_way = side * du1.x + up * du2.x;
+            let b_way = side * du1.y + up * du2.y;
+            let size = inverseSqrt(max(max(dot(t_way, t_way), dot(b_way, b_way)), 1e-12));
+            facet = normalize(t_way * size * s.g + b_way * size * s.b + facet * s.r);
+        }
+        let across = 0.5 + 0.5 * dot(facet, sun);
         table = textureSampleLevel(worn, worn_sampler, vec2<f32>(across, 0.5), 0.0).rg;
         two = vec4<f32>(1.0);
     }
@@ -184,7 +214,23 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         t = vec4<f32>(pow(t.rgb, vec3<f32>(p.shift.w)), t.a);
     }
     var colour = mix(p.second.rgb, p.first.rgb, t.rgb);
-    if (p.added.y > 3.5) {
+    // kill.w: a smoke's two tones, by its picture's red alone.
+    if (p.kill.w > 0.0) {
+        colour = mix(p.second.rgb, p.first.rgb, clamp(t.r * p.kill.w, 0.0, 1.0));
+    }
+    var dissolved_alpha = 0.0;
+    if (p.added.y > 4.5) {
+        // y 5: `dissolve_tex01_col_multi` by the game's own program (made_material.rs `dissolved`): dis j, k, m, own alpha.
+        let n = three.r;
+        let e1 = clamp((2.0 * n + p.dis.x) * p.first.a, 0.0, 1.0);
+        let e2 = clamp((2.0 * n + 1.0) * p.first.a, 0.0, 1.0);
+        colour = p.first.rgb * (p.dis.y + (1.0 - p.dis.y) * one.rgb * two.rgb) + p.second.rgb * p.second.a * e2 * (1.0 - e1);
+        dissolved_alpha = one.a * e2 * p.dis.w * p.dis.z;
+        // (a mesh: its point's own alpha multiplies the particle's, outside both clamps)
+#ifdef VERTEX_COLORS
+        dissolved_alpha *= in.color.a;
+#endif
+    } else if (p.added.y > 3.5) {
         // y 4: the ice combiner (`ice_colour`): third holds the rim's edges, its power and its share; the second picture is
         // added by the second colour's alpha, and only the first picture's alpha counts.
         let facing = abs(dot(normalize(in.world_normal), normalize(view.world_position - in.world_position.xyz)));
@@ -194,7 +240,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         t.a = one.a;
     } else if (p.added.y > 2.5) {
         colour = mix(p.second.rgb, p.first.rgb, table.x) * t.rgb + vec3<f32>(table.y);
-        if (p.join.z > 0.5) {
+        if (p.norml.z > 0.5) {
+            // (the first picture is the normal map, no colour of its own)
+            colour = mix(p.second.rgb, p.first.rgb, table.x) + vec3<f32>(table.y);
+            let squarely = abs(dot(normalize(in.world_normal), normalize(view.world_position - in.world_position.xyz)));
+            colour += vec3<f32>(textureSampleLevel(shine, shine_sampler, own_place, 0.0).r * smoothstep(p.norml.x, p.norml.y, 1.0 - squarely));
+        } else if (p.join.z > 0.5) {
             // Its own highlight, as on the models (their gloss power, 3): added all over, a coin was white.
             var sun = vec3<f32>(0.0, 1.0, 0.0);
             if (lights.n_directional_lights > 0u) {
@@ -213,7 +264,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     // A mesh whose points hold their own colour is multiplied by it (white where they hold none).
 #ifdef VERTEX_COLORS
-    colour *= in.color.rgb;
+    // (kill.y: the emitter's program adds it, SUPERPOWER's hoop)
+    if (p.added.y < 4.5) {
+        colour = select(colour * in.color.rgb, colour + in.color.rgb, p.kill.y > 0.5);
+    }
 #endif
     // The primitive words Plus and Minus: added to the finished colour.
     colour += p.plus.rgb;
@@ -243,6 +297,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         alpha *= in.color.a;
     }
 #endif
+    if (p.added.y > 4.5) {
+        alpha = clamp(dissolved_alpha, 0.0, 1.0);
+    }
     // The primitive words Plus and Minus on the alpha.
     alpha = clamp(alpha + p.plus.w, 0.0, 1.0);
     // The emitter's alpha test (kill.x): its picture program kills what is at or under it, ahead of the soft edge's fade.
@@ -256,8 +313,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         return vec4<f32>(colour * alpha, 1.0);
     }
+    // kill.z: a cover, its colour times its alpha in the place of what is behind.
+    if (p.kill.z > 0.5) {
+        return vec4<f32>(colour * alpha, 1.0);
+    }
     // A soft particle thins as the solid scene comes up behind it.
     var fade = 1.0;
+    // A fall's foam and mist thin to nothing toward the rim of their water's box (BUG-5e1a7bcc).
+    if (p.water_y.z > 0.5) {
+        fade = water_share(in.world_position.xyz);
+        alpha = alpha * fade;
+    }
     if (p.soft.x > 0.0) {
         let at = vec2<i32>(in.position.xy);
         var solid = textureLoad(depth, at, 0, 0);
@@ -267,7 +333,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             solid = max(solid, after);
         }
         let behind = depth_ndc_to_view_z(in.position.z) - depth_ndc_to_view_z(solid);
-        fade = clamp(behind / p.soft.x, 0.0, 1.0);
+        fade = fade * clamp(behind / p.soft.x, 0.0, 1.0);
         alpha = alpha * clamp(behind / p.soft.x, 0.0, 1.0);
     }
     // z, w: a mesh fades by how squarely its face is to the eye, a smooth step between the two (none where they are one).
@@ -303,6 +369,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(colour, alpha);
 }
 "#;
+
+/// `dissolve_tex01_col_multi` by the game's own program (the WGSL's added.y 5 holds the same sum): the colour and the alpha
+/// from the two colours and their alphas, the particle's own alpha, the two pictures, the noise at `n` and [j, k, m].
+#[cfg(test)]
+pub(super) fn dissolved(c0: [f32; 3], c1: [f32; 3], a0: f32, a1: f32, own: f32, t0: [f32; 4], t1: [f32; 3], n: f32, [j, k, m]: [f32; 3], point: f32) -> ([f32; 3], f32) {
+    let e1 = ((2. * n + j) * a0).clamp(0., 1.);
+    let e2 = ((2. * n + 1.) * a0).clamp(0., 1.);
+    let colour = std::array::from_fn(|i| c0[i] * (k + (1. - k) * t0[i] * t1[i]) + c1[i] * a1 * e2 * (1. - e1));
+    (colour, t0[3] * e2 * own * m * point)
+}
 
 #[cfg(test)]
 mod alpha_test_tests {
@@ -342,7 +418,16 @@ pub(super) struct Particle {
     /// Added to the finished colour (xyz) and alpha (w).
     pub plus: Vec4,
     /// x: a texel whose alpha is at most this is not drawn (`made_move::Emitter::alpha_test`; 0: none).
+    /// y: the points' colour is added. z: a cover. w: a smoke's tone.
     pub kill: Vec4,
+    /// xy: a normal-mapped lit mesh's outline steps; z above a half: it is one.
+    pub norml: Vec4,
+    /// `dissolved` (added.y 5): j, k, m and the particle's own alpha.
+    pub dis: Vec4,
+    /// A fall's water box (`made_move::Water`): its four x; its north, foot and south; level, high, a mark above a half that it is there.
+    pub water_x: Vec4,
+    pub water_z: Vec4,
+    pub water_y: Vec4,
 }
 
 /// The colour of a laid-over card: a soft card of the made world (`world` 1) holds none over white, as Let's Go's picture
@@ -384,6 +469,23 @@ mod turn_tests {
         }
         assert_eq!(super::turned([0.3, 0.7], 0.), [0.3, 0.7]);
     }
+}
+
+/// How much of a fall's card is left at `at` in its water's box (`made_move::Water`): thinning to nothing toward the box's sides (the fall's
+/// north of its foot line, the pool's south of it), its two ends, half its height over the water and just under it; 1 with no box. The shader
+/// says the same (BUG-5e1a7bcc: the foam stood solid on rock and floor; the figures of the box are ours, from Diamond's Victory Road).
+#[cfg(test)]
+pub(super) fn water_share(at: Vec3, water: Option<firered_native_prototype::made_move::Water>) -> f32 {
+    let Some([x, z, y]) = water else { return 1. };
+    let step = |v: f32, over: f32| {
+        let t = (v / over.max(1e-4)).clamp(0., 1.);
+        t * t * (3. - 2. * t)
+    };
+    let (west, east) = if at.z < z[1] { (x[0], x[1]) } else { (x[2], x[3]) };
+    let across = step((at.x - west).min(east - at.x), (east - west) / 4.);
+    let ends = step(z[2] - at.z, (z[2] - z[1]) / 4.) * step(at.z - z[0], z[1] - z[0]);
+    let up = 1. - step(at.y - (y[0] + y[1] / 2.), y[1] / 2.);
+    across * ends * up * step(at.y - (y[0] - 0.25), 0.25)
 }
 
 /// How much of a soft particle is left with the solid scene `behind` cells behind it along the eye's line, `distance` its own.
@@ -633,6 +735,13 @@ pub(super) fn ice_colour(first: Vec3, second: Vec4, one: Vec3, two: Vec3, facing
     (under * 0.75) * (Vec3::ONE - one) + first * one + two * second.w + under * rim
 }
 
+/// The lit way's colour, as the shader makes it: the two colours mixed by the light table's first number, on the picture,
+/// and its second number added.
+#[cfg(test)]
+pub(super) fn lit_mesh_colour(first: Vec3, second: Vec3, picture: Vec3, table: Vec2) -> Vec3 {
+    second.lerp(first, table.x) * picture + Vec3::splat(table.y)
+}
+
 /// Where a sphere map is read, by the normal and the eye's ray in the view's space (the shader's `sphere_at`).
 #[allow(dead_code)]
 pub(super) fn sphere_at(n: Vec3, e: Vec3) -> Vec2 {
@@ -652,6 +761,33 @@ pub(super) fn sphere_place(slots: &[u32]) -> f32 {
         _ => 6.,
     };
     further + if slots.contains(&0) { 1. } else { 0. }
+}
+
+/// A cover's last write (the shader's kill.z arm): its colour times its alpha, whole in the place of what is behind.
+#[cfg(test)]
+pub(super) fn cover_colour(rgb: Vec3, alpha: f32) -> Vec4 {
+    (rgb * alpha).extend(1.)
+}
+
+/// A lit mesh's normal under its normal map (the shader's norml.z arm): the stored colour about a half, red the way out,
+/// green along `across`, blue along `up`.
+#[cfg(test)]
+pub(super) fn bent(normal: Vec3, across: Vec3, up: Vec3, stored: Vec3) -> Vec3 {
+    let s = stored * 2. - Vec3::ONE;
+    (across * s.y + up * s.z + normal * s.x).normalize()
+}
+
+/// What the edge of such a mesh adds: the brightness picture, by how far its face is turned from the eye.
+#[cfg(test)]
+pub(super) fn edge(facing: f32, rim: [f32; 2], light: f32) -> f32 {
+    let t = ((1. - facing.abs() - rim[0]) / (rim[1] - rim[0])).clamp(0., 1.);
+    light * t * t * (3. - 2. * t)
+}
+
+/// A smoke's two tones (the shader's kill.w arm).
+#[cfg(test)]
+pub(super) fn toned(shade: f32, tone: f32, first: Vec3, second: Vec3) -> Vec3 {
+    second.lerp(first, (shade * tone).clamp(0., 1.))
 }
 
 /// The gloss added at a point: the picture times the mirrored light met by the eye, to `power`, times how squarely it faces the light.
@@ -938,12 +1074,75 @@ pub(super) fn setup(mut shaders: ResMut<Assets<Shader>>) {
     let _ = shaders.insert(GLOW_SHADER.id(), Shader::from_wgsl(GLOW_WGSL, "made_glow.wgsl"));
 }
 
+pub(super) fn program_plugin() -> MaterialPlugin<ProgramPart> {
+    MaterialPlugin::<ProgramPart>::default()
+}
+
+/// The material of a part drawn by `program`, its pictures loaded by `load` (the file and how it lies past its edge).
+pub(super) fn program_part(program: &Program, shaders: &mut Assets<Shader>, mut load: impl FnMut(&str, [u8; 2]) -> Handle<Image>) -> ProgramPart {
+    let mut pictures = program.pictures.iter().enumerate().map(|(at, file)| load(file, program.wraps.get(at).copied().unwrap_or([0, 0])));
+    ProgramPart {
+        shader: program_shader(shaders, &program.shader, &program.inputs),
+        blend: program.blend.clone(),
+        through: program.through,
+        depth: program.depth,
+        held: Held::of(&program.numbers, &program.colours),
+        picture0: pictures.next(),
+        picture1: pictures.next(),
+        picture2: pictures.next(),
+        picture3: pictures.next(),
+        picture4: pictures.next(),
+        picture5: pictures.next(),
+    }
+}
+
 pub(super) fn glow_plugin() -> MaterialPlugin<Glow> {
     MaterialPlugin::<Glow>::default()
 }
 
 pub(super) fn plugin() -> MaterialPlugin<TwoColour> {
     MaterialPlugin::<TwoColour>::default()
+}
+
+#[cfg(test)]
+mod arm_sums_tests {
+    use super::*;
+
+    /// DRAGON ASCENT's sky: a cover leaves nothing of what is behind.
+    #[test]
+    fn a_cover_writes_its_colour_times_its_alpha_and_leaves_nothing_behind() {
+        assert_eq!(cover_colour(Vec3::new(0.4, 0.2, 1.), 0.5), Vec4::new(0.2, 0.1, 0.5, 1.));
+        assert!(WGSL.contains("if (p.kill.z > 0.5) {"));
+        assert!(WGSL.contains("return vec4<f32>(colour * alpha, 1.0);"));
+    }
+
+    /// DRACO METEOR's rocks. Red is the way out (a reading, as the shader's own).
+    #[test]
+    fn a_normal_map_bends_the_lit_meshs_normal() {
+        let (normal, across, up) = (Vec3::Z, Vec3::X, Vec3::Y);
+        for (stored, want) in [(Vec3::new(1., 0.5, 0.5), normal), (Vec3::new(0.5, 1., 0.5), across), (Vec3::new(0.5, 0.5, 1.), up)] {
+            assert!((bent(normal, across, up, stored) - want).length() < 1e-6, "{stored:?}");
+        }
+        assert!(WGSL.contains("facet = normalize(t_way * size * s.g + b_way * size * s.b + facet * s.r);"));
+    }
+
+    #[test]
+    fn the_edge_of_a_lit_mesh_takes_its_brightness_picture() {
+        for (facing, want) in [(1., 0.), (0.5, 0.35), (0., 0.7), (-1., 0.)] {
+            assert!((edge(facing, [0., 1.], 0.7) - want).abs() < 1e-6, "{facing}: {}", edge(facing, [0., 1.], 0.7));
+        }
+        assert!(WGSL.contains("smoothstep(p.norml.x, p.norml.y, 1.0 - squarely)"));
+    }
+
+    /// DRAGON HAMMER's smoke: its two colours by the shade's red.
+    #[test]
+    fn a_toned_smoke_is_two_colours_by_its_shade() {
+        let (first, second) = (Vec3::new(1., 0.8, 0.6), Vec3::new(0.4, 0.2, 0.));
+        for (shade, tone, share) in [(0.05, 10., 0.5), (0.2, 10., 1.), (0., 10., 0.), (0.4, 1., 0.4)] {
+            assert!((toned(shade, tone, first, second) - second.lerp(first, share)).length() < 1e-6, "{shade} of {tone}");
+        }
+        assert!(WGSL.contains("colour = mix(p.second.rgb, p.first.rgb, clamp(t.r * p.kill.w, 0.0, 1.0));"));
+    }
 }
 
 #[cfg(test)]
@@ -979,6 +1178,55 @@ mod worn_points_tests;
 
 #[cfg(test)]
 mod tests {
+    /// BUG-c6de142b: the sum's four properties, FLAME WHEEL's own numbers.
+    #[test]
+    fn a_dissolve_keeps_the_card_whole_where_the_noise_is_high() {
+        let (_, alpha) = super::dissolved([1.; 3], [0.; 3], 0.6, 10., 1., [1.; 4], [1.; 3], 0.5, [0.9, 1.84, 1.], 1.);
+        assert!((alpha - 1.).abs() < 1e-3, "{alpha}");
+    }
+
+    #[test]
+    fn a_dissolve_adds_its_second_colour_along_the_edge() {
+        let c1 = [0.292, 0.196, 0.145];
+        let (colour, _) = super::dissolved([0.; 3], c1, 0.6, 10., 1., [1.; 4], [1.; 3], 0.1, [0.9, 1.84, 1.], 1.);
+        let want = [0.715, 0.480, 0.355];
+        assert!(colour.iter().zip(want).all(|(a, b)| (a - b).abs() < 2e-3), "{colour:?}");
+    }
+
+    #[test]
+    fn a_dissolve_brightens_the_first_colour_by_its_second_key() {
+        let (colour, _) = super::dissolved([0.5; 3], [0.; 3], 1., 0., 1., [0.; 4], [0.; 3], 0., [1., 1.84, 1.], 1.);
+        assert!((colour[0] - 0.92).abs() < 1e-3, "{colour:?}");
+    }
+
+    /// BUG-c6de142b (step 11): on a mesh the particle's alpha is multiplied by the point's own, outside both edge clamps.
+    #[test]
+    fn a_dissolving_mesh_thins_by_its_points_alpha_outside_the_edges() {
+        let of = |a0: f32, n: f32, point: f32| super::dissolved([0.2; 3], [1.; 3], a0, 1., 1., [1.; 4], [1.; 3], n, [0.9, 1.84, 1.], point);
+        assert!((of(0.6, 0.5, 0.5).1 - 0.5).abs() < 1e-6, "{}", of(0.6, 0.5, 0.5).1);
+        let (whole, thinned) = (of(0.3, 0.1, 1.), of(0.3, 0.1, 0.25));
+        assert_eq!(whole.0, thinned.0, "the edges do not move with the point's alpha");
+        assert!((whole.1 - 0.36).abs() < 1e-6 && (thinned.1 - 0.09).abs() < 1e-6, "{} {}", whole.1, thinned.1);
+    }
+
+    #[test]
+    fn the_dissolve_shader_takes_a_points_alpha_once() {
+        let w = super::WGSL.replace("\r\n", "\n");
+        let arm = w.split("if (p.added.y > 4.5) {").nth(1).expect("arm 5").split("} else if (p.added.y > 3.5)").next().unwrap();
+        assert_eq!(arm.matches("in.color.a").count(), 1, "{arm}");
+        assert!(arm.split("in.color.a").next().unwrap().contains("#ifdef VERTEX_COLORS"), "{arm}");
+        assert!(!arm.contains("in.color.rgb"));
+        assert!(w.contains("if (p.added.y < 4.5) {\n        colour = select(colour * in.color.rgb"), "the dissolve program reads no particle colour");
+    }
+
+    #[test]
+    fn the_dissolve_shader_holds_the_sum() {
+        let w = super::WGSL;
+        assert!(w.contains("let e1 = clamp((2.0 * n + p.dis.x) * p.first.a, 0.0, 1.0);"));
+        assert!(w.contains("colour = p.first.rgb * (p.dis.y + (1.0 - p.dis.y) * one.rgb * two.rgb) + p.second.rgb * p.second.a * e2 * (1.0 - e1);"));
+        assert!(w.contains("dissolved_alpha = one.a * e2 * p.dis.w * p.dis.z;"));
+    }
+
     /// `_TexRgbPowRef` 2: a picture's 0.5 meets the two colours as 0.25.
     #[test]
     fn a_pictures_colour_is_raised_to_its_power_before_the_two_colours_meet() {
@@ -1029,6 +1277,25 @@ mod tests {
 
     /// The ice combiner's colour, from Let's Go's own program: a face seen edge on takes the whole rim of the second colour,
     /// one seen squarely none; the first picture mixes the second colour (three quarters of it) into the first.
+    #[test]
+    fn a_lit_mesh_is_its_two_colours_by_its_tables_numbers() {
+        use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+        // A made-up table of red alone, through the game's own loading pass.
+        let numbers = |red: u8| {
+            let mut images = Assets::<Image>::default();
+            let table = images.add(Image::new(Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, TextureDimension::D2, vec![red, 0, 0, 255], TextureFormat::Rgba8Unorm, Default::default()));
+            let held = std::collections::HashMap::from([("table:t".to_string(), table.clone())]);
+            super::super::move_look::widen_held(&held, &mut images, &mut Default::default());
+            let bytes = images.get(&table).unwrap().data.clone().unwrap();
+            Vec2::new(f32::from(bytes[0]), f32::from(bytes[1])) / 255.
+        };
+        let (first, second, picture) = (Vec3::splat(1.5), Vec3::new(1.4, 0.7, 0.), Vec3::new(0.7, 0.5, 0.01));
+        let near = |a: Vec3, b: Vec3| assert!((a - b).length() < 1e-3, "{a} for {b}");
+        near(lit_mesh_colour(first, second, picture, numbers(255)), Vec3::new(1.05, 0.75, 0.015));
+        near(lit_mesh_colour(first, second, picture, numbers(0)), Vec3::new(0.98, 0.35, 0.));
+        assert!(WGSL.contains("mix(p.second.rgb, p.first.rgb, table.x) * t.rgb + vec3<f32>(table.y)"));
+    }
+
     #[test]
     fn the_ice_combiner_adds_a_rim_of_the_second_colour_at_the_faces_edge() {
         let (white, blue) = (Vec3::ONE, Vec3::new(0., 0., 1.));
@@ -1167,6 +1434,13 @@ mod tests {
         assert!((a - b).abs() < 0.006, "{a} {b}");
     }
 
+    /// Why the order matters: the glow over the wing shows the sum, under it the wing alone.
+    #[test]
+    fn a_glow_over_a_wing_shows_the_sum() {
+        near(shown(shown(0.25, 0.8, 1., Blend::Over, true), 0.4, 0.5, Blend::Add, true), 1.0);
+        near(shown(shown(0.25, 0.4, 0.5, Blend::Add, true), 0.8, 1., Blend::Over, true), 0.8);
+    }
+
     #[test]
     fn a_diamond_glow_adds_screen_values() {
         near(shown(0.8, 0.4, 1., Blend::Add, true), 1.0);
@@ -1196,5 +1470,305 @@ mod tests {
         let state = |screen| file_blend(Blend::Screen, screen).map(|s| (s.color.src_factor, s.color.dst_factor, s.color.operation));
         assert_eq!(state(true), Some((F::OneMinusDst, F::One, O::Add)));
         assert_eq!(state(false), None);
+    }
+
+    #[test]
+    fn a_card_thins_to_nothing_toward_its_water_s_rim() {
+        // the Ember Spa's west fall: fall 6..8, pool 5..8, north 4, foot 5, south 7, level 0, half its width high
+        let west = Some([[6., 8., 5., 8.], [4., 5., 7., 0.], [0., 1., 1., 0.]]);
+        let at = |x: f32, y: f32, z: f32| water_share(Vec3::new(x, y, z), west);
+        assert_eq!(at(6.5, 0.2, 6.), 1.);
+        assert_eq!((at(5., 0.2, 6.), at(8., 0.2, 6.)), (0., 0.));
+        assert_eq!(at(5. + 3. / 8., 0.2, 6.), 0.5);
+        assert_eq!((at(6.5, 1., 6.), at(6.5, 0.5, 6.), at(6.5, 0.2, 7.)), (0., 1., 0.));
+        assert_eq!((at(5.5, 0.2, 4.5), at(6.5, -0.25, 6.)), (0., 0.), "outside the fall north of its foot; under the water");
+        assert_eq!(water_share(Vec3::new(99., 9., 99.), None), 1.);
+        assert!(WGSL.contains("if (p.water_y.z > 0.5)") && WGSL.contains("fn water_share(at: vec3<f32>) -> f32"));
+    }
+}
+
+/// The head of a shader made from a material's own program (`made_move::Program`): what it reads, under the names the maker's
+/// text calls them by.
+const PROGRAM_HEAD: &str = r#"#import bevy_pbr::forward_io::VertexOutput
+struct Held { numbers: array<vec4<f32>, 16>, colours: array<vec4<f32>, 8>, feeds: array<vec4<f32>, 2> };
+@group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> held: Held;
+@group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture0: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(2) var sample0: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(3) var picture1: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(4) var sample1: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(5) var picture2: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(6) var sample2: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(7) var picture3: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(8) var sample3: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(9) var picture4: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(10) var sample4: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(11) var picture5: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(12) var sample5: sampler;
+"#;
+
+/// The whole shader of a program whose text is `text` and whose inputs, by their places, are `inputs`.
+pub(super) fn program_source(text: &str, inputs: &std::collections::HashMap<String, String>) -> String {
+    let mut places: Vec<(usize, &str)> = inputs.iter().filter_map(|(at, kind)| Some((at.parse().ok().filter(|at| *at < 8)?, kind.as_str()))).collect();
+    places.sort_unstable();
+    // (`program` names the numbers and the colours as the head holds them)
+    let body = text.replace("numbers[", "held.numbers[").replace("colours[", "held.colours[").replace("feeds[", "held.feeds[");
+    let mut fill = String::new();
+    for (at, kind) in places {
+        let (value, needs) = match kind {
+            "uv0" => ("vec4<f32>(in.uv, in.uv)", "VERTEX_UVS_A"),
+            "uv1" => ("vec4<f32>(in.uv_b, in.uv_b)", "VERTEX_UVS_B"),
+            "colour" => ("in.color", "VERTEX_COLORS"),
+            "normal" => ("vec4<f32>(normalize(in.world_normal), 0.0)", ""),
+            "place" => ("in.world_position", ""),
+            _ => continue,
+        };
+        let line = format!("    a[{at}] = {value};\n");
+        if needs.is_empty() {
+            fill += &line;
+        } else {
+            fill += &format!("#ifdef {needs}\n{line}#endif\n");
+        }
+    }
+    format!("{PROGRAM_HEAD}{body}\n@fragment\nfn fragment(in: VertexOutput) -> @location(0) vec4<f32> {{\n    var a: array<vec4<f32>, 8>;\n{fill}    return program(a);\n}}\n")
+}
+
+/// The shader of one program text, one for each text: the same text gives the same handle.
+pub(super) fn program_shader(shaders: &mut Assets<Shader>, text: &str, inputs: &std::collections::HashMap<String, String>) -> Handle<Shader> {
+    use std::hash::{Hash, Hasher};
+    let source = program_source(text, inputs);
+    let mut halves = [0u64; 2];
+    for (at, half) in halves.iter_mut().enumerate() {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (at, &source).hash(&mut hasher);
+        *half = hasher.finish();
+    }
+    let id = bevy::asset::uuid::Uuid::from_u64_pair(halves[0], halves[1]);
+    let handle = Handle::Uuid(id, std::marker::PhantomData);
+    if shaders.get(&handle).is_none() {
+        let _ = shaders.insert(handle.id(), Shader::from_wgsl(source, "made_program.wgsl"));
+    }
+    handle
+}
+
+/// How a program's part is laid on by its file's word: solid, over by its alpha, or with its colour already in that share.
+pub(super) fn program_blend(blend: &str) -> Option<bevy::render::render_resource::BlendState> {
+    use bevy::render::render_resource::BlendState;
+    match blend {
+        "solid" => None,
+        "premultiplied" => Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+        _ => Some(BlendState::ALPHA_BLENDING),
+    }
+}
+
+#[derive(Clone, Debug, Default, ShaderType)]
+pub(super) struct Held {
+    pub numbers: [Vec4; 16],
+    pub colours: [Vec4; 8],
+    pub feeds: [Vec4; 2],
+}
+
+impl Held {
+    /// The numbers four to a row in their order, and the colours; what there is no room for is left out.
+    pub(super) fn of(numbers: &[f32], colours: &[[f32; 4]]) -> Held {
+        let mut held = Held::default();
+        for (at, n) in numbers.iter().take(64).enumerate() {
+            held.numbers[at / 4][at % 4] = *n;
+        }
+        for (into, colour) in held.colours.iter_mut().zip(colours) {
+            *into = Vec4::from(*colour);
+        }
+        held
+    }
+
+    /// With the two things of the scene a program may read: the way the light travels and the eye's place (`model_program.feeds`).
+    pub(super) fn fed(mut self, light: Vec3, eye: Vec3) -> Held {
+        self.feeds = [light.extend(0.), eye.extend(1.)];
+        self
+    }
+}
+
+/// Whether a blended program part writes depth, as its material says; None for a solid one, which the opaque pass writes.
+pub(super) fn program_writes_depth(blend: &str, depth: bool) -> Option<bool> {
+    (blend != "solid").then_some(depth)
+}
+
+/// What a `ProgramPart`'s pipeline depends on.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) struct ProgramKey {
+    pub shader: Handle<Shader>,
+    pub blend: String,
+    pub through: bool,
+    pub depth: bool,
+}
+
+impl From<&ProgramPart> for ProgramKey {
+    fn from(m: &ProgramPart) -> Self {
+        ProgramKey { shader: m.shader.clone(), blend: m.blend.clone(), through: m.through, depth: m.depth }
+    }
+}
+
+/// An effect model's material drawn by its own program.
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+#[bind_group_data(ProgramKey)]
+pub(super) struct ProgramPart {
+    pub shader: Handle<Shader>,
+    pub blend: String,
+    pub through: bool,
+    pub depth: bool,
+    #[uniform(0)]
+    pub held: Held,
+    #[texture(1)]
+    #[sampler(2)]
+    pub picture0: Option<Handle<Image>>,
+    #[texture(3)]
+    #[sampler(4)]
+    pub picture1: Option<Handle<Image>>,
+    #[texture(5)]
+    #[sampler(6)]
+    pub picture2: Option<Handle<Image>>,
+    #[texture(7)]
+    #[sampler(8)]
+    pub picture3: Option<Handle<Image>>,
+    #[texture(9)]
+    #[sampler(10)]
+    pub picture4: Option<Handle<Image>>,
+    #[texture(11)]
+    #[sampler(12)]
+    pub picture5: Option<Handle<Image>>,
+}
+
+impl Material for ProgramPart {
+    fn alpha_mode(&self) -> AlphaMode {
+        if self.blend == "solid" { AlphaMode::Opaque } else { AlphaMode::Blend }
+    }
+
+    // (of two blended parts at one place the one that writes no depth is laid just after: an added shell on the cube it lies on)
+    fn depth_bias(&self) -> f32 {
+        if program_writes_depth(&self.blend, self.depth) == Some(false) { 0.01 } else { 0. }
+    }
+
+    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+        let key = key.bind_group_data;
+        // Both sides are drawn, as the models' flat parts want (made_light.rs).
+        descriptor.primitive.cull_mode = None;
+        if let Some(write) = program_writes_depth(&key.blend, key.depth) && let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.depth_write_enabled = write;
+        }
+        if let Some(fragment) = descriptor.fragment.as_mut() {
+            fragment.shader = key.shader;
+            if let Some(Some(target)) = fragment.targets.first_mut() {
+                target.blend = program_blend(&key.blend);
+            }
+        }
+        if key.through && let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.depth_compare = bevy::render::render_resource::CompareFunction::Always;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod sharpen_tests {
+    /// SHARPEN's cube under the pair's light 21 turned to the camera's side: its three faces' green by the table's values.
+    #[test]
+    fn sharpens_cube_wears_three_tones_under_its_light() {
+        let way = bevy::math::Vec3::new(0.3586, -0.5976, -0.7171);
+        let (base, shade) = ([0.890, 0.990, 1.000], [0.2436, 0.2616, 0.2633]);
+        let green = |normal: bevy::math::Vec3, table: f32| {
+            let _h = super::shade_at(super::half_light(normal.dot(-way)), 1.);
+            super::lit_colour(base, shade, table, [0.; 3], 0.)[1]
+        };
+        for (normal, table, want) in [(bevy::math::Vec3::Y, 0.154, 0.371), (bevy::math::Vec3::Z, 0.424, 0.567), (bevy::math::Vec3::NEG_X, 0.004, 0.262)] {
+            assert!((green(normal, table) - want).abs() < 0.002, "{normal}: {}", green(normal, table));
+        }
+    }
+}
+
+#[cfg(test)]
+mod program_tests {
+    use super::{program_blend, program_shader, program_source, Held};
+    use bevy::prelude::*;
+    use bevy::render::render_resource::BlendState;
+    use bevy::shader::Shader;
+
+    const TEXT: &str = "fn program(a: array<vec4<f32>, 8>) -> vec4<f32> {\n    var r0 = textureSample(picture0, sample0, a[3].xy);\n    r0 = r0 * held_tint();\n    return r0;\n}\n";
+
+    fn places() -> std::collections::HashMap<String, String> {
+        [("3".to_string(), "uv0".to_string()), ("2".to_string(), "colour".to_string())].into_iter().collect()
+    }
+
+    #[test]
+    fn one_shader_a_program_text() {
+        let mut shaders = Assets::<Shader>::default();
+        let text = TEXT.replace("held_tint()", "numbers[0]");
+        let one = program_shader(&mut shaders, &text, &places());
+        assert_eq!(one, program_shader(&mut shaders, &text, &places()));
+        assert_ne!(one, program_shader(&mut shaders, &text.replace("numbers[0]", "colours[1]"), &places()));
+        let source = program_source(&text, &places());
+        assert!(source.contains("r0 = r0 * held.numbers[0];") && source.contains("a[2] = in.color;") && source.contains("a[3] = vec4<f32>(in.uv, in.uv);") && source.ends_with("return program(a);\n}\n"), "{source}");
+    }
+
+    #[test]
+    fn a_program_part_is_blended_as_its_file_says() {
+        assert_eq!(program_blend("over"), Some(BlendState::ALPHA_BLENDING));
+        assert_eq!(program_blend("premultiplied"), Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING));
+        assert_eq!(program_blend("solid"), None);
+        let held = Held::of(&[1., 2., 3., 4., 5.], &[[0.5; 4]]);
+        assert_eq!((held.numbers[0], held.numbers[1], held.colours[0]), (Vec4::new(1., 2., 3., 4.), Vec4::new(5., 0., 0., 0.), Vec4::splat(0.5)));
+    }
+
+    #[test]
+    fn a_models_part_with_a_program_wears_it() {
+        let program = firered_native_prototype::made_move::Program {
+            shader: TEXT.replace("held_tint()", "numbers[0]"),
+            numbers: vec![0., 0., 0., 0., 7.],
+            pictures: vec!["a.png".into(), "b.png".into()],
+            wraps: vec![[1, 0]],
+            inputs: places(),
+            blend: "premultiplied".into(),
+            through: true,
+            ..Default::default()
+        };
+        let mut asked = Vec::new();
+        let part = super::program_part(&program, &mut Assets::default(), |file, wrap| {
+            asked.push((file.to_string(), wrap));
+            Handle::default()
+        });
+        assert_eq!(asked, [("a.png".to_string(), [1, 0]), ("b.png".to_string(), [0, 0])]);
+        assert_eq!((part.blend.as_str(), part.through, part.held.numbers[1].x), ("premultiplied", true, 7.));
+        assert!(part.picture1.is_some() && part.picture2.is_none());
+    }
+
+    #[test]
+    fn a_blended_part_that_writes_depth_writes_it_and_one_that_writes_none_is_laid_after() {
+        use bevy::pbr::Material;
+        let part = |blend: &str, depth: bool| {
+            let program = firered_native_prototype::made_move::Program { shader: TEXT.replace("held_tint()", "numbers[0]"), inputs: places(), blend: blend.into(), depth, ..Default::default() };
+            super::program_part(&program, &mut Assets::default(), |_, _| Handle::default())
+        };
+        let (solid, writes, adds) = (part("solid", false), part("over", true), part("premultiplied", false));
+        assert_eq!((super::program_writes_depth(&writes.blend, writes.depth), writes.depth_bias()), (Some(true), 0.));
+        assert_eq!((super::program_writes_depth(&adds.blend, adds.depth), adds.depth_bias()), (Some(false), 0.01));
+        assert_eq!((super::program_writes_depth(&solid.blend, solid.depth), solid.depth_bias()), (None, 0.));
+    }
+
+    #[test]
+    fn a_program_part_is_fed_the_light_and_the_eye() {
+        let text = TEXT.replace("held_tint()", "feeds[0] * feeds[1]");
+        assert!(super::program_source(&text, &places()).contains("held.feeds[0] * held.feeds[1]"));
+        let held = super::Held::of(&[], &[]).fed(Vec3::new(0., -1., 0.), Vec3::new(1., 2., 3.));
+        assert_eq!((held.feeds[0], held.feeds[1]), (Vec4::new(0., -1., 0., 0.), Vec4::new(1., 2., 3., 1.)));
+    }
+
+    /// The whole source parses and is valid WGSL, with the engine's vertex output stood in for and every input filled.
+    #[cfg(feature = "shader-check")]
+    #[test]
+    fn a_programs_whole_source_is_valid_wgsl() {
+        let stand_in = "struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) world_position: vec4<f32>, @location(1) world_normal: vec3<f32>, @location(2) uv: vec2<f32>, @location(5) color: vec4<f32> };";
+        let text = TEXT.replace("held_tint()", "numbers[0] * colours[1]");
+        let source = program_source(&text, &places()).replace("#import bevy_pbr::forward_io::VertexOutput", stand_in).replace("#{MATERIAL_BIND_GROUP}", "2");
+        let plain: String = source.lines().filter(|l| !l.starts_with("#ifdef") && !l.starts_with("#endif")).map(|l| format!("{l}\n")).collect();
+        let module = naga::front::wgsl::parse_str(&plain).expect("parses");
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).expect("valid");
     }
 }

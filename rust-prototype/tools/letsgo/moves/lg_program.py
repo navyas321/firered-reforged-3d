@@ -69,6 +69,16 @@ def squares(fragment):
 POINTS_FIRST = re.compile(r'MAD\.F32 (R\d)\.x, fragment\.attrib\[5\]\.w, \1, -fragment\.attrib\[0\]\.w')
 
 
+ADDS_POINTS = re.compile(r'ADD\.F32(?:\.SAT)? result_color0\.xyz, R\d+, fragment\.attrib\[(\d+)\];')
+
+
+def adds_points(vertex, fragment):
+    """Whether an emitter's fragment program adds its point's own colour (the vertex program's `vertex.attrib[3]`, handed on) to
+    what it made of its pictures, where every other one multiplies by it."""
+    added = fragment and ADDS_POINTS.search(fragment)
+    return bool(added and vertex and 'MOV.F result.attrib[%s], vertex.attrib[3];' % added.group(1) in vertex)
+
+
 def wears_after_points(fragment):
     """Whether an emitter's fragment program takes its wear off the picture already multiplied by the point's alpha."""
     return bool(fragment and POINTS_FIRST.search(fragment))

@@ -154,7 +154,8 @@ def test_a_fall_s_water_runs_on_to_the_rock_faces_at_its_sides():
     xs = {p[0] for p, _, _ in sheet}
     assert xs == {0.5, 2.5}, xs
     assert {a for _, _, a in sheet} == {made_water.ALPHA}, 'its sides are no thinner than its middle'
-    assert {p[0] for p, _, _ in band} <= {0.5, 2.5}, 'the foam across it ends at the faces too'
+    across = {p[0] for p, _, _ in band}
+    assert (min(across), max(across)) == (0.5, 2.5), 'the foam across it ends at the faces too'
     open_side = dict(zone, cells=['#~.', '#..', '#~.'])
     assert {p[0] for p, _, _ in made_water.shapes(open_side, {(1, 1)})[0]} == {0.5, 2.0}, 'no face there: the water keeps the line'
 
@@ -214,8 +215,27 @@ def test_a_fall_s_white_line_keeps_its_crest_downhill_under_the_bottom_read():
     for z in (1, 2, 3):
         got = [c for c in line(z) if not (z == 3 and abs(c[0][2] - z) < 1e-6 and c[1][1] == 0.85)]      # (not the foot's own strip, which ends there)
         assert {round(p[0]) for p, _, _ in got} >= {0, 1, 2, 3}, (z, got)
-        assert all(abs(p[2] - (z + 0.2)) < 1e-6 for p, (_, v), _ in got if v == 0.85), 'the crest lies downhill'
-        assert [v for p, (_, v), _ in got if abs(p[2] - z) < 1e-6] and all(v == 0.15 for p, (_, v), _ in got if abs(p[2] - z) < 1e-6), 'the soft edge uphill'
+        assert all(abs(p[2] - (z + 0.2)) <= made_water.WAVE + 1e-6 for p, (_, v), _ in got if v == 0.85), 'the crest lies downhill'
+
+
+def test_a_fall_s_row_band_bends_at_both_edges_and_thins_to_nothing_at_both():
+    """FireRed's band at a fall's row is wavy and soft (BUG-5e1a7c23): neither edge is one height along the fall, both bend together
+    about 0.12 of a cell, and the strip ends in nothing above and below."""
+    zone = dict(zone='isle', kind='town', origin=[0, 0], cells=['~~~', '...', '...', '...', '~~~'], floor=['ggg', 'aaa', 'aaa', 'aaa', 'ggg'],
+                floor_kinds={'g': 'grass', 'a': 'waterfall'}, heights=[[300] * 3, [275] * 3, [250] * 3, [225] * 3, [200] * 3])
+    _, band = made_water.shapes(zone, {(x, z) for z in range(5) for x in range(3)})
+    columns = {}
+    for p, _, alpha in band:
+        if abs(p[2] - 2.0) < 0.45 and 0 <= p[0] <= 3:
+            columns.setdefault(p[0], []).append((p[2], alpha))
+    top, low = ({x: f(z for z, _ in got) for x, got in columns.items()} for f in (min, max))
+    for edge in (top, low):
+        assert max(edge.values()) - min(edge.values()) >= 0.1, 'no straight edge'
+    wide = [low[x] - top[x] for x in columns]
+    assert max(wide) - min(wide) < 1e-3, 'both edges bend together'
+    assert len(columns) >= 3 * 5, 'short pieces, to bend smoothly'
+    for x, got in columns.items():
+        assert dict(got)[top[x]] == 0 == dict(got)[low[x]], 'thinned to nothing at both sides'
 
 
 def test_the_foot_s_foam_covers_the_fall_s_last_row_at_the_alpha_let_s_go_s_own_strips_wear():
@@ -226,15 +246,16 @@ def test_the_foot_s_foam_covers_the_fall_s_last_row_at_the_alpha_let_s_go_s_own_
     at = 3.0 - made_water.BAND_UP
     top = [a for p, (_, v), a in band if v == 0.85 and abs(p[2] - at) < 1e-3 and abs(p[1] - slope_at(at) - made_water.BAND_LIFT) < 1e-3]
     assert top and set(top) == {153}, set(top)
-    assert {a for _, _, a in band} == {153}, 'a fall s foot and a shore wear one band'
+    assert {a for _, _, a in band} == {0, 153}, 'a fall s foot and a shore wear one band; a fall s rows thin to nothing'
 
 
-def test_the_band_at_a_fall_s_foot_stands_no_higher_than_a_shore_s():
+def test_the_band_at_a_fall_s_foot_stands_no_higher_than_a_shore_s(monkeypatch):
     """BUG-5e1a7bd0, step 7: the foot's third row lay a whole cell up the slope; read from the bottom it holds the teeth, a cell long."""
+    monkeypatch.setattr(made_water, 'WAVE', 0)      # the fall's own rows straight on their lines, to tell them from the foot's strip
     zone, wet = _fall_water()
     _, band = made_water.shapes(zone, wet)
     slope_at = lambda z: 3.0 - (z - 1) / 2      # the fall's cells run from z 1 to the pool's line at z 3
-    third = [p for p, (_, v), _ in band if v == 0.85 and 1.0 < p[2] < 3.0 and abs(p[2] % 1 - 0.2) > 1e-3]      # (not the lines across the fall)
+    third = [p for p, (_, v), _ in band if v == 0.85 and 1.0 < p[2] < 3.0 and min(abs(p[2] % 1 - into) for into in (0.2, 0.2 + made_water.FEATHER)) > 1e-3]      # (not the lines across the fall)
     assert third, 'the foot has its third row on the slope'
     for p in third:
         assert abs(p[2] - (3.0 - made_water.BAND_UP)) < 1e-3 and abs(p[1] - slope_at(p[2]) - made_water.BAND_LIFT) < 1e-3, p

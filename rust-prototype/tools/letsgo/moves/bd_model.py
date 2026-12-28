@@ -23,11 +23,33 @@ def tree_order(trs):
     return order
 
 
+def linear(c):
+    """Linear light of a screen colour, as a Unity material's colour is read."""
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def own_look(tree):
+    """(the .glb's colour factor or None, the edge light the player draws or None) of a material, by its tree, that wears no
+    picture: `_Color` is all it is drawn in, and `_RimColor` times `_RimScale`, to `_RimPower`, lights its edge (read from the
+    values' names; the shader's own text is not read)."""
+    saved = tree['m_SavedProperties']
+    colours, floats = dict(saved['m_Colors']), dict(saved['m_Floats'])
+    colour = colours.get('_Color')
+    if colour is not None:
+        colour = [*(linear(colour[c]) for c in 'rgb'), colour['a']]
+    look = None
+    if '_RimColor' in colours:
+        rim = [round(linear(colours['_RimColor'][c]) * floats.get('_RimScale', 0.0), 4) for c in 'rgb']
+        if any(rim):
+            look = {'rim': rim, 'power': round(floats.get('_RimPower', 1.0), 4)}
+    return colour, look
+
+
 def glb(nodes, meshes, tracks=None):
     """The .glb of a model, as bytes, from Unity's own values.
     nodes: [{name, parent (an index or None), t, q, s}], a parent before its children; one or more without a parent.
     meshes: [{name, node, pos, uv (Unity's, up from the bottom), tris, png (bytes or None), bones (node indices) or None, joints,
-    weights, ibm (4x4 row-major, one a bone)}]: a mesh with bones hangs on them, one without stands on its node.
+    weights, ibm (4x4 row-major, one a bone), colour (linear RGBA, for one without a picture)}]: a mesh with bones hangs on them, one without stands on its node.
     tracks: None, or (times, {node: {'translation' | 'rotation' | 'scale': [value a time]}}) already in glTF's space."""
     g = br.Glb()
     for i, n in enumerate(nodes):
@@ -42,6 +64,8 @@ def glb(nodes, meshes, tracks=None):
         if mesh['png']:
             tex = g.texture(mesh['name'], mesh['png'], mesh['name'], (br.GL_REPEAT, br.GL_REPEAT))
             material['pbrMetallicRoughness']['baseColorTexture'] = dict(index=tex)
+        elif mesh.get('colour'):
+            material['pbrMetallicRoughness']['baseColorFactor'] = mesh['colour']
         g.j['materials'].append(material)
         attrs = dict(POSITION=g.acc([br.convert_vertex(p) for p in mesh['pos']], 'VEC3', minmax=True))
         attrs['TEXCOORD_0'] = g.acc([(u, 1.0 - v) for u, v in mesh['uv']], 'VEC2')
@@ -81,7 +105,7 @@ def glb(nodes, meshes, tracks=None):
 
 
 def read(data, shared=()):
-    """(the .glb, whether it has a clip) of an effect model bundle's bytes, or None when it draws nothing (a locator). `shared`
+    """(the .glb, whether it has a clip, {part name: its look}) of an effect model bundle's bytes, or None when it draws nothing (a locator). `shared`
     are the bundles its materials lie in."""
     import bdsp_unity
     from . import bd_particles
@@ -94,7 +118,7 @@ def read(data, shared=()):
     nodes = [dict(name=trs[p]['name'], parent=node_of.get(trs[p]['parent']), t=trs[p]['t'], q=trs[p]['q'], s=trs[p]['s']) for p in order]
     node_of_go = {trs[p]['go']: node_of[p] for p in order}
     filters = {bundles.typetree(o)['m_GameObject']['m_PathID']: (o, bundles.typetree(o)['m_Mesh']) for o in bundles.of_type('MeshFilter')}
-    meshes = []
+    meshes, looks = [], {}
     for kind in ('SkinnedMeshRenderer', 'MeshRenderer'):
         for renderer in bundles.of_type(kind):
             t = bundles.typetree(renderer)
@@ -105,7 +129,7 @@ def read(data, shared=()):
                 raise ValueError('a mesh in a bundle that is not loaded')
             h = MeshHandler(source.read())
             h.process()
-            png = None
+            png = colour = look = None
             material = next((m for m in (bundles.ref(renderer, p) for p in t['m_Materials']) if m), None)
             if material:
                 main = bd_particles.main_texture(bundles.typetree(material))
@@ -114,6 +138,8 @@ def read(data, shared=()):
                     buffer = io.BytesIO()
                     texture.read().image.save(buffer, 'PNG')
                     png = buffer.getvalue()
+                else:
+                    colour, look = own_look(bundles.typetree(material))
             step = 2 if h.m_Use16BitIndices else 4
             tris = []
             for sm in source.read().m_SubMeshes:
@@ -121,7 +147,9 @@ def read(data, shared=()):
                 idx = [h.m_IndexBuffer[first + k] + sm.baseVertex for k in range(sm.indexCount)]
                 tris += [(idx[k], idx[k + 1], idx[k + 2]) for k in range(0, len(idx) - 2, 3)]
             mesh = dict(name='%s_%d' % (nodes[node_of_go[go]]['name'], len(meshes)), node=node_of_go[go], pos=list(h.m_Vertices),
-                        uv=[(u[0], u[1]) for u in h.m_UV0], tris=tris, png=png, bones=None)
+                        uv=[(u[0], u[1]) for u in h.m_UV0], tris=tris, png=png, bones=None, colour=colour)
+            if look:
+                looks[mesh['name']] = look
             if kind == 'SkinnedMeshRenderer' and t['m_Bones'] and h.m_BoneIndices:
                 bones = [node_of[b['m_PathID']] for b in t['m_Bones']]
                 indices, weights = h.m_BoneIndices, h.m_BoneWeights
@@ -139,4 +167,4 @@ def read(data, shared=()):
         hashes = {bc.crc_path(br.tpath(trs, p)): node_of[p] for p in order if trs[p]['parent'] is not None}
         moving, times = bc.gltf_tracks(bc.Clip(bundles.typetree(clips[0])), hashes)
         tracks = (times, moving)
-    return glb(nodes, meshes, tracks), bool(tracks and tracks[1])
+    return glb(nodes, meshes, tracks), bool(tracks and tracks[1]), looks

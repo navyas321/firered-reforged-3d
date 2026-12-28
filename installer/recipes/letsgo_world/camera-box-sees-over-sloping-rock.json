@@ -1,0 +1,1 @@
+{"id": "camera-box-sees-over-sloping-rock", "areas": ["road002_2", "road010_2", "road023", "road023_2", "road025"], "changes": "Camera boxes read Let's Go's sloping rock too and go to 60 degrees where less hides RED's chest", "gains": "RED is seen from the chest up behind Route 23's rock", "at": "2.2.7"}

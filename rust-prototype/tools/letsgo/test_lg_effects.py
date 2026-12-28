@@ -12,6 +12,8 @@ import struct
 import sys
 import unittest
 
+import pytest
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import lg_particle as P
@@ -539,6 +541,31 @@ class TheRealFiles(unittest.TestCase):
         finally:
             m.close()
 
+@unittest.skipUnless(HAVE_GAME, "Let's Go's files are not on this machine (set LETSGO_ROMFS)")
+def test_no_made_card_says_its_emitter_s_turn_twice(tmp_path):
+    """The world's and the moves' own files: a card with a `plane` holds in its `turn3` no turn equal to that plane's about x and y
+    (BUG-5e1a7bb5: the leaving ship's stern sheet stood upright, its emitter's turn laid twice)."""
+    import glob
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'world'))     # the maker's own modules
+    from moves import lg_particles
+    from world import made_effects
+
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 't006gym01.json').write_text(json.dumps({'effects': [
+        {'name': 'ef_gym03_spark_loop', 'file': 'bin/field/effect/particle/03_kuchiba/ef_gym03_spark_loop.ptcl'}]}), encoding='utf-8')
+    made_effects.make(ROMFS, str(tmp_path), log=lambda line: None)
+    told = json.loads((tmp_path / 'effects.json').read_text(encoding='utf-8'))
+    rows = [(name, e) for name, effect in told['effects'].items() for e in effect['emitters']]
+    for stem in ('ew019_gamen_line', 'ew059_gamen_line', 'ew060_at_beam', 'ew060_df_beam', 'ew103_df_hit01'):    # (ew143's winds hold the particle's own turn, 0x700, equal to the plane: said twice by the file)
+        path, = glob.glob(os.path.join(ROMFS, 'bin', 'battle', 'waza', 'particle', stem.split('_')[0], stem + '.ptcl'))
+        with open(path, 'rb') as f:
+            rows += [(stem, e) for e in lg_particles.read(f.read())]
+    assert any('plane' in e for _, e in rows)
+    twice = [(name, e['name']) for name, e in rows if 'plane' in e and 'mesh' not in e and 'turn3' in e
+             and all(abs(e['turn3'][k][0] - e['plane'][k]) < 0.001 and e['turn3'][k][1] == 0 for k in (0, 1))]
+    assert not twice
+
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=1)
@@ -555,3 +582,12 @@ def test_one_motion_not_named_play_is_recorded_for_the_move_that_asks_for_it():
     assert E.named_motions(['made_handsmade_clap']) == ['made_handsmade_clap']
     assert E.named_motions(['Play', 'made_open']) == ['Play', 'made_open']
     assert E.named_motions(['Play']) == [] and E.named_motions([]) == []
+
+
+@pytest.mark.skipif(not os.path.isdir(os.path.join(ROMFS, 'bin')), reason="needs the game's files")
+def test_superpower_s_strips_draw_no_card():
+    """The one strip emitter of SUPERPOWER's muzzle set reads buf9 (BUG-5e1a7bf6)."""
+    from moves import lg_particles
+    with open(os.path.join(ROMFS, 'bin', 'battle', 'waza', 'particle', 'ew276', 'ew276_muzzle_under.ptcl'), 'rb') as f:
+        made, = [e for e in lg_particles.read(f.read()) if e['name'] == 'Electric_Cylinder']
+    assert made['draw'] == 'none' and made['trail']

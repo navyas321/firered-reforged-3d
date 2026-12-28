@@ -21,11 +21,21 @@ BLOCKED_SIDE = {0x30: (1, 0), 0x31: (-1, 0), 0x32: (0, -1), 0x33: (0, 1)}      #
 # FireRed's metatiles by tileset: the Sevii piers' planks, the sand it draws with no sand behaviour, a mountain's bare rock.
 PLANKS = {'primary/general': frozenset((0x1BD, 0x1BE, 0x1BF, 0x1C5, 0x1C6, 0x1C7)), 'secondary/sevii_islands_123': frozenset((692, 693, 694)),
           'secondary/sevii_islands_45': frozenset((760, 761, 762)), 'secondary/sevii_islands_67': frozenset((739, 740, 741))}
+# (0xD9 is no such sand: it is the middle of FireRed's path, three by three; as sand it cut one sandy ground in two, BUG-5e1a7c26.)
 # 0x1E5 to 0x1E7 are its edges between sand and lawn: an edge tile takes one of the two grounds it joins, never a third (laid as path they
 # were hard brown squares in Treasure Beach's lawn, BUG-5e1a7bc6)
-SAND_TILES = {'primary/general': frozenset((0xD9, 0x1E5, 0x1E6, 0x1E7))}
+SAND_TILES = {'primary/general': frozenset((0x1E5, 0x1E6, 0x1E7))}
+# FireRed's sand drawn under a thing's foot on a metatile of its own: the pillar's two walked corners in the Memorial Pillar's ring of path.
+SAND_PATH = {'secondary/sevii_islands_45': frozenset((0x2C2, 0x2CA))}
 BARE_ROCK = {'secondary/sevii_islands_123': frozenset((0x334, 0x335, 0x336, 0x337, 0x33C, 0x33D, 0x33E, 0x33F, 0x351, 0x353, 0x355, 0x357, 0x359,
                                                        0x35B, 0x35C, 0x35D, 0x35E, 0x36B, 0x36C, 0x370, 0x371, 0x372))}
+# FireRed's pale ground in a cave, by the tileset that draws it (the ring round the gems' stones, its pale patches): a paler floor than
+# the rest (BUG-5e1a7c22). The Dotted Hole's own floor is pale blue and icy, the kind its rock belongs to.
+PALE_GROUND = {'secondary/cave': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2FB, 0x2FC, 0x2FD, 0x303, 0x304, 0x305)),      # Lost Cave's yellow patch
+               'secondary/mt_ember': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2F8, 0x2F9, 0x2FB, 0x2FC, 0x2FD, 0x300, 0x301, 0x303, 0x304, 0x305)),
+               'secondary/navel_rock': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2FB, 0x2FD, 0x303, 0x304, 0x305, 0x341, 0x343, 0x345, 0x346, 0x348,
+                                                  0x349, 0x34A, 0x34B, 0x34C, 0x34D, 0x34E, 0x34F))}
+ICY_CAVE = ('secondary/navel_rock', 'dotted_hole')      # (tileset, how the place's name begins)
 METATILE = 0x3FF
 # the ground of a place where no rule names another
 PLAIN = {'town': 'grass', 'route': 'grass', 'cave': 'cave'}
@@ -51,12 +61,18 @@ def _ground(place, zone, x, z):
     if kind:
         return kind
     metatile = place['cells'][at] & METATILE
-    for name, table in (('plank', PLANKS), ('sand', SAND_TILES), ('rock', BARE_ROCK)):
+    for name, table in (('path', SAND_PATH), ('plank', PLANKS), ('sand', SAND_TILES), ('rock', BARE_ROCK)):
         if any(metatile in table.get(tileset, ()) for tileset in place.get('tilesets') or ()):
             return name
     old = zone.get('floor')
     if old and zone.get('floor_kinds', {}).get(old[z][x]) == 'path':
         return 'path'
+    if zone.get('kind') == 'cave':
+        tilesets = place.get('tilesets') or ()
+        if any(metatile in PALE_GROUND.get(tileset, ()) for tileset in tilesets):
+            return 'sand'
+        if ICY_CAVE[0] in tilesets and str(place.get('id', '')).startswith(ICY_CAVE[1]):
+            return 'ice'
     return PLAIN.get(zone.get('kind'), 'ground')
 
 

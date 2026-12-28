@@ -3643,7 +3643,7 @@ def test_an_added_room_stands_made_walls_over_its_outline_and_a_sill_to_the_sout
 
 def test_each_ground_role_wears_one_donor_and_a_kind_without_a_row_wears_the_floor(tmp_path, monkeypatch):
     worn_by = []
-    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor: worn_by.append((donor, sorted(shapes), dict(wear))))
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor, rim=(): worn_by.append((donor, sorted(shapes), dict(wear))))
     monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='piece'), set()))
     floor, rock, sand = [('floor',), ('rock',), ('sand',)]
     dress = dict(ground=[(floor, dict(ground=1)), (rock, dict(wall=2, lid=2, shore=2, stairs=2)), (sand, dict(sand=3))])
@@ -4267,6 +4267,23 @@ def test_past_an_open_edge_stand_the_border_s_own_pieces_level():
     assert placed_ == [] and sea == ['north', 'south', 'west', 'east']
 
 
+def test_the_lawn_past_an_open_edge_is_one_ground_with_the_zone_s_own(monkeypatch, tmp_path):
+    """Pattern Bush showed a straight seam where its floor ended: past it lay tiles of a cell each, whose pictures start anew in every one, so the
+    lawn's two layers met out of step (BUG-5e1a7bfc). The zone's own maker lays it, its pictures by the place in the zone."""
+    made = []
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor, rim=(): made.append((shapes, wear, donor)) or 'model')
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='pieces/plate.glb', at=[0, 0, 0]), {'pieces/plate.glb'}))
+    zone = dict(zone='t', kind='route', width=2, height=2, cells=['..', '..'], heights=[[100, 100], [100, 100]], joins=[], border='tttt', walls=['  ', '  '])
+    donor = ('its model', 'settings', 'pictures')
+    dress = dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/tree.glb', ground=[(donor, {'grass': 'lawn'})])
+    placed_, _ = make_zone.carried(zone, set(), 'pieces/floor.glb', {}, dress, world=str(tmp_path))
+    assert not [p for p in placed_ if p['model'] == 'pieces/floor.glb'], 'a tile of its own pictures past the edge'
+    assert [p for p in placed_ if p['model'] == 'pieces/plate.glb' and p['dress'] == make_zone.FLOOR]
+    (shapes, wear, model), = made
+    assert wear == {'grass': 'lawn'} and model == 'its model'
+    assert [(2, 1.0, 0), (2, 1.0, 1), (3, 1.0, 1), (3, 1.0, 0)] in [[tuple(p) for p in q] for q in shapes['grass']], 'from the edge itself'
+
+
 def test_a_cave_s_course_stands_on_the_back_line_of_its_slope():
     """D-1665: the cut is stood by its top line, half a cell back into the rock, so its foot comes down at the cell's edge; a door side stays, but the
     camera's side of a way leans like its neighbours (BUG-5e1a7bee: standing alone it left a wedge of rock before a ladder)."""
@@ -4766,10 +4783,6 @@ def test_a_town_s_wood_stands_one_tree_to_each_of_fire_red_s_two_by_two():
     one = dict(zone='isle', kind='town', cells=['...', '###', '...'], walls=['   ', 'ttt', '   '])
     out = make_zone.dressed(one, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False)
     assert sorted(r['at'][0] for r in out if r['model'] == 'w') == [0.5, 1.5, 2.5], 'a line one deep keeps a tree a cell'
-    # BUG-5e1a7c00, Bond Bridge: round crowns on two-by-two blocks left lanes of lawn and the sea between them; a fir stands where four meet
-    deep = dict(zone='isle', kind='town', cells=['####'] * 4 + ['....'], walls=['tttt'] * 4 + ['    '])
-    out = make_zone.dressed(deep, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False)
-    assert (2.0, 2.0) in [(r['at'][0], r['at'][2]) for r in out if r['model'] == 'w'], out
 
 
 def test_dotted_hole_stands_pale_as_fire_red_s_does():
@@ -5800,7 +5813,38 @@ def test_no_room_hangs_the_game_corner_s_torn_poster():
     assert hung and not [h for h in hung if h[1] in ('poster_03', 'poster_04')], hung
 
 
-@pytest.mark.parametrize("kind", ["round_table", "table", "display_stand", "stone_stand"])
+def test_the_stone_a_gem_lies_on_is_a_flat_square_socket(tmp_path):
+    """FireRed draws Ruby's and Sapphire's stone as a flat square with a hole in it; Let's Go's `stone2` is a pointed rock."""
+    asked = []
+
+    class Pieces:
+        def part(self, *a, **k):
+            raise AssertionError('no rock of Let\'s Go\'s')
+
+        def by_rule(self, kind, length=1):
+            asked.append(kind)
+            return 'pieces/%s.glb' % kind, set(), 0, True
+    (tmp_path / 'layers').mkdir()
+    zone = dict(zone='z', origin=[0, 0], cells=['.' * 5] * 5, heights=[[0] * 5] * 5)
+    out, _ = make_zone.make_things([('stand:stone_stand', [2, 3])], zone, {'materials': []}, None, None, Pieces(), str(tmp_path), print)[:2]
+    assert asked == ['stone_socket'] and [p['at'] for p in out] == [[2.5, 0.0, 3.5]], (asked, out)
+    boxes = made_gates.parts('stone_socket', 1)
+    named = lambda name: [b for n, b in boxes if n == name]
+    tone = lambda name: sum(made_gates.OWN[name][:3])
+    side, frame, stone, light, hole = (named('socket_' + n) for n in ('side', 'frame', 'stone', 'light', 'hole'))
+    x0, x1, y0, y1, z0, z1 = side[0]
+    assert 0.2 <= y1 <= 0.35 and y0 == 0.0 and x1 - x0 == z1 - z0 >= 0.6, 'a block one sees the side of: %s' % side
+    # BUG-5e1a7c10, the second look: a dark edge all round the top, a lighter diamond round the hole, the sides darker than the top
+    assert {(b[0], b[1], b[4], b[5]) for b in frame} and min(b[0] for b in frame) == x0 and max(b[1] for b in frame) == x1 and min(b[4] for b in frame) == z0 and max(b[5] for b in frame) == z1
+    assert tone('socket_frame') < tone('socket_stone') * 0.6 and tone('socket_side') < tone('socket_stone') and tone('socket_light') > tone('socket_stone') + 100
+    reach_axis = max(max(abs(b[0]), abs(b[1])) for b in light if b[4] <= 0.0 <= b[5])
+    reach_side = max(max(abs(b[0]), abs(b[1])) for b in light if abs((b[4] + b[5]) / 2) == max(abs((c[4] + c[5]) / 2) for c in light))
+    assert reach_axis > reach_side + 0.05, 'a diamond: widest across its middle (%s, %s)' % (reach_axis, reach_side)
+    assert hole and all(b[1] - b[0] < 0.25 and b[3] > max(c[3] for c in light) for b in hole), hole
+    assert tone('socket_hole') < tone('socket_stone') / 2
+
+
+@pytest.mark.parametrize("kind", ["round_table", "table", "display_stand"])
 def test_a_thing_s_stand_of_a_named_kind_is_let_s_go_s_piece_of_it(kind, tmp_path):
     asked = []
 
@@ -6091,9 +6135,25 @@ def test_lorelei_s_house_has_an_orange_floor():
     kind = make_zone.dress_kind(dict(zone='four_island_lorelei_house', kind='room', tileset='safari_zone_building'))
     row, lodge = table['kinds'][kind], table['kinds']['room_lodge']
     assert kind in table['made'] and dict(row, skin=None) == dict(lodge, skin=None), 'walls and counter stay the lodge\'s'
-    laid = [r for r in table['skins'][row['skin']] if row['floor'] in r.get('over', ())]
-    assert [r['picture'] for r in laid] == ['floor04_com_pc'] and laid[0]['from'] == table['kinds']['room_center']['from']
     assert make_zone.dress_kind(dict(zone='three_island_house1', kind='room', tileset='house')) == 'room_lodge', 'the other houses keep it'
+
+
+def test_lorelei_s_floor_piece_wears_the_center_s_peach_tiles(tmp_path, monkeypatch):
+    """Her floor stayed the lodge's green tiles: the skin was laid over the floor's MATERIAL's name, and its picture has another
+    (floor03_s001r01); the picture it named was the peach floor's white shading layer (BUG-5e1a7b85)."""
+    from PIL import Image
+    theirs, texdir, world = tmp_path / 'theirs', tmp_path / 'lodge', tmp_path / 'world'
+    for folder in (theirs, texdir, world / 'zones'):
+        folder.mkdir(parents=True)
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        source = json.load(f)['kinds']['room_center']['from']
+    (world / 'zones' / (source + '.json')).write_text(json.dumps(dict(source=dict(room='r'))))
+    Image.new('RGBA', (4, 4), (254, 190, 134, 255)).save(theirs / 'floor02_com_pc.png')      # the tiles
+    Image.new('RGBA', (4, 4), (255, 250, 240, 255)).save(theirs / 'floor04_com_pc.png')      # their shading layer
+    Image.new('RGBA', (4, 4), (170, 215, 150, 255)).save(texdir / 'floor03_s001r01.png')     # what the lodge's floor wears
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, src, work: (None, None, str(theirs)))
+    make_zone.skinned('romfs', str(world), str(tmp_path), str(texdir), 'peach')
+    assert Image.open(texdir / 'floor03_s001r01.png').convert('RGB').getpixel((0, 0)) == (254, 190, 134)
 
 
 def test_lorelei_s_house_has_her_bed_cabinet_drawers_and_bookcase():
@@ -6491,6 +6551,24 @@ def test_a_thing_on_a_wall_does_not_come_forward_onto_the_person_before_it(tmp_p
     assert front[1.5] == 2.15 and front[3.5] == 2.9, front      # the person's feet are at 2.5
 
 
+def test_a_case_with_a_person_before_it_keeps_its_whole_back_before_the_wall(tmp_path):
+    """BUG-5e1a7bf2: the Safari Zone North rest house's right bookcase was held back for the man before it until its back board lay
+    inside the wall, and the wall showed between its books. The case is made shallower, never set into the wall."""
+    class Pieces:
+        low, size = {}, {'pieces/case.glb': (1.0, 0.6)}
+
+        def part(self, zone, word, one=False, run=False):
+            return ('pieces/case.glb', set(), 1.0, False)
+
+        def by_rule(self, kind, length=1):
+            return None
+    zone = dict(zone='z', kind='room', cells=['####', '####', '....'], spots=[dict(kind='person', cell=[1, 2])])
+    made, _ = make_zone.make_things([('act', dict(cell=[1, 1], behavior=0x82))], zone, None, None, None, Pieces(), str(tmp_path), lambda line: None)
+    case = made[0]
+    back, front = (round(case['at'][2] + side * 0.3 * case['scale'][2], 4) for side in (-1, 1))
+    assert back >= 2.0 and front == 2.15, (back, front)      # the wall's face is at 2.0; the person's feet at 2.5
+
+
 def test_a_desk_a_row_stands_is_not_given_up_to_the_computer_on_it():
     """BUG-5e1a7bf3: FireRed's computer in a room was left to the room's row (its desk and computer) by the maker of things, and the row was
     left to the computer by the maker of rows: neither stood, and the secret house's two desks were bare floor."""
@@ -6755,3 +6833,199 @@ def test_an_added_rock_s_ring_is_as_wide_on_the_water_as_let_s_go_s_rock_of_its_
         for p in outer:
             assert abs(math.hypot(p[0], p[2]) - (2.05 + strip / size)) < 1e-6 and p[1] == 0.0, p
         assert moved[:4] == pos[:4] and moved[8:] == pos[8:], 'the waterline row and the row on the stone are unmoved'
+
+
+def test_a_boulder_stands_without_the_ground_band_round_its_foot():
+    """Mt. Ember's summit (BUG-5e1a7c08): each boulder lay on a square of the donor's own ground, a cell wide, on FireRed's floor."""
+    band = lambda y0, y1: (0, 0, [], [(0.0, y0, 0.0), (1.0, y0, 0.0), (1.0, y1, 0.0)])
+    faces = [band(0.0, 0.12), band(0.12, 0.4), band(0.4, 0.9)]
+    assert make_zone.without_skirt(faces, [0, 1, 2]) == [1, 2]
+
+
+def test_the_path_past_an_open_edge_has_its_leaf_rim_too(monkeypatch, tmp_path):
+    """The ground past the edge is the maker's own too (BUG-5e1a7bfc), so its way has the same rim (BUG-5e1a7bc4): half cells, the earth whole
+    inside them."""
+    made = []
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor, rim=(): made.append((shapes, rim)) or 'model')
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='pieces/plate.glb', at=[0, 0, 0]), {'pieces/plate.glb'}))
+    zone = dict(zone='t', kind='route', width=2, height=2, cells=['..', '..'], heights=[[100, 100], [100, 100]], floor=['gp', 'gg'],
+                floor_kinds={'g': 'grass', 'p': 'path'})
+    dress = dict(ground=[(('its model', 'settings', 'pictures'), {'grass': 'lawn', 'path': 'earth'})])
+    make_zone.ring_ground(str(tmp_path), zone, dress, [(2, 0, 'path', 1.0), (2, 1, 'grass', 1.0)])
+    (shapes, rim), = made
+    assert len(shapes['path']) == 4 and len(shapes['grass']) == 1
+    assert {(2.0, 1.0), (2.5, 1.0), (3.0, 1.0)} <= set(rim) and (2.5, 0.5) not in rim
+
+
+def test_a_barrier_between_two_counter_cells_is_the_counter_s_flap_one_part_whole_and_in_its_line():
+    """BUG-5e1a7b85: in the Trainer Tower's lobby the room's walls drew their block on the flap's cell and the barrier's posts and rails poked
+    up through its top; the block also stood when the flap opened."""
+    act = lambda x, z: ('act', dict(cell=[x, z], behavior=make_zone.COUNTER_BEHAVIOUR))
+    gate = lambda *cells: ('gate', dict(cells=[list(c) for c in cells], make='barrier', shut=True))
+    asked = [act(16, 10), act(18, 10), act(3, 2), gate((17, 10)), gate((4, 2)), gate((8, 8))]
+    assert make_zone.flap_cells(asked) == {(17, 10)}, 'counter on both its sides, or it is a barrier'
+    (name, block), (lip_name, lip), (line_name, line) = make_zone.made_gates.parts('flap', 1)
+    assert block == (-0.5, 0.5, 0.0, make_zone.made_rooms.COUNTER, -0.5, 0.5), "the counter's height, the whole cell, its front in the line"
+    own = make_zone.made_gates.OWN
+    assert (name, lip_name, line_name) == ('flap_face', 'flap_lip', 'flap_line') and own[name][:3] == (180, 180, 164) and own[line_name][:3] == (205, 82, 65)
+    assert lip[4] == -0.5 and lip[2] >= block[3] and min(own[lip_name][:3]) > 225, 'a white lip at the far edge'
+    assert 0.2 < line[4] < line[5] < 0.5 and line[5] - line[4] <= 0.08 and line[2] >= block[3], 'a thin red line near the front'
+
+
+def long_fir(second=9.5, reach=1.0):
+    """A made-up fir: a trunk 0.3 wide and 4.0 high at (5.0, 5.0); four boughs at 1.0 to 1.3 high, each two joined faces, out to 1.2
+    and on to 2.0; a top of four faces 0.6 wide at 3.0; a second such tree at (`second`, 5.0): a little over two boughs apart, so their ends share no corner. Each face wears the leaf picture from the
+    trunk outward."""
+    points, faces = [], {0: [], 1: []}
+
+    def face(material, *corners):
+        faces[material] += range(len(points), len(points) + 3)
+        points.extend(corners)
+
+    for mx in (5.0, second):
+        face(0, ((mx - 0.15, 0.0, 5.0), 0), ((mx + 0.15, 0.0, 5.0), 0), ((mx - 0.15, 4.0, 5.0), 0))
+        face(0, ((mx + 0.15, 0.0, 5.0), 0), ((mx + 0.15, 4.0, 5.0), 0), ((mx - 0.15, 4.0, 5.0), 0))
+        for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            at = lambda r, y, u: ((mx + dx * r * reach, y, 5.0 + dz * r * reach), u)
+            face(1, at(0.1, 1.0, 0.0), at(0.1, 1.3, 0.0), at(1.2, 1.15, 1.0))
+            face(1, at(1.2, 1.15, 0.0), at(2.0, 1.0, 1.0), at(2.0, 1.3, 1.0))
+        for (ax, az), (bx, bz) in (((1, 0), (0, 1)), ((0, 1), (-1, 0)), ((-1, 0), (0, -1)), ((0, -1), (1, 0))):
+            face(1, ((mx, 4.2, 5.0), 0.0), ((mx + 0.6 * ax, 3.0, 5.0 + 0.6 * az), 1.0), ((mx + 0.6 * bx, 3.0, 5.0 + 0.6 * bz), 1.0))
+    data = b''.join(struct.pack('<5f', x * 100, y * 100, z * 100, u, 0.5) for (x, y, z), u in points)
+    mesh_ = dict(attrs=[dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)], data=data,
+                 polys=[dict(material=m, faces=f) for m, f in faces.items()])
+    leaf = dict(name='crown', maps=[('Texture01', 0)], values=dict(DiscardValuie=0.6), switches=dict(DiscardEnable=True))
+    return dict(textures=['leaf'], materials=[dict(name='trunk', maps=[], values={}, switches={}), leaf], groups=[dict(bone=0, mesh=0)],
+                bones=[part()], meshes=[mesh_])
+
+
+def _crown_faces(tree):
+    return sum(len(p['faces']) // 3 for m in tree['meshes'] for p in m['polys'] if p['material'] == 1)
+
+
+def _leaf(holes=True):
+    from PIL import Image
+    picture = Image.new('L', (30, 4), 255)
+    if holes:
+        picture.paste(0, (20, 0, 30, 4))
+    return {'crown': (picture, 0.6)}
+
+
+def test_a_tree_is_cut_with_its_boughs_whole():
+    """BOND BRIDGE (BUG-5e1a7c00): the fir was sawn to a pole: every bough lost its outer end."""
+    for second in (9.5, 6.4):      # a neighbour's bough that passes over this trunk is still the neighbour's
+        tree, (mx, _), _ = make_zone.one_tree(long_fir(second), 'trunk', 'crown')
+        assert abs(mx - 5.0) < 1e-6 and _crown_faces(tree) == 12
+
+
+def test_a_tree_s_seen_width_leaves_out_the_holes_of_its_leaf_picture():
+    tree, middle, _ = make_zone.one_tree(long_fir(), 'trunk', 'crown')
+    seen = make_zone.tree_seen(tree, middle, _leaf())
+    assert len(seen) == 16
+    low = [w for h, w in seen if h <= 0.9]
+    assert low and max(low) == 0, 'the bare trunk is no crown'
+    wide = max(w for _, w in seen)
+    assert seen[[w for _, w in seen].index(wide)][0] <= 1.5 and wide < 0.85 * max(w for _, w in make_zone.tree_profile(tree, middle))
+    kept = dict(tree, meshes=[dict(tree['meshes'][0], polys=[dict(p, faces=[c for i in range(0, len(p['faces']), 3)
+                for t in [p['faces'][i:i + 3]] if max(abs(make_zone.gf2glb.decoded(tree['meshes'][0])[1][0][v][0] / 100 - 5) for v in t) < 1.9 for c in t])
+                if p['material'] == 1 else p for p in tree['meshes'][0]['polys']])])
+    assert wide > max(w for _, w in make_zone.tree_seen(kept, middle, _leaf())), 'the outer faces are seen'
+    assert max(w for _, w in make_zone.tree_seen(tree, middle, _leaf(False))) > wide
+
+
+def _route_dress(tmp_path, monkeypatch):
+    """The route kind's dress of the made-up long fir, and the piece written of it."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    entry = dict({k: v for k, v in table['kinds']['route'].items() if k not in ('edges', 'rock', 'litter', 'cover', 'tuft', 'skin')},
+                 tree=dict(trunk='trunk', crown='crown'))
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / (entry['from'] + '.json')).write_text(json.dumps(dict(source=dict(pack='made/up'))))
+    few = tmp_path / 'dress.json'
+    few.write_text(json.dumps(dict(made=['route'], kinds=dict(route=entry), views=table['views'])))
+    from PIL import Image
+    picture = Image.new('RGBA', (30, 4), (40, 120, 40, 255))
+    picture.putalpha(_leaf()['crown'][0])
+    picture.save(tmp_path / 'leaf.png')
+    fir = long_fir(14.0, reach=2.0)      # wide enough to be drawn smaller, as Route 1's
+    model = dict(fir, materials=[dict(name=entry['floor'], maps=[], values={}), *fir['materials']])
+    model['meshes'] = [dict(fir['meshes'][0], polys=[dict(p, material=p['material'] + 1) for p in fir['meshes'][0]['polys']])]
+    written = []
+    monkeypatch.setattr(make_zone, 'DRESS', str(few))
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, [], str(tmp_path)))
+    monkeypatch.setattr(make_zone, 'Pictures', lambda world, texdir: None)
+    monkeypatch.setattr(make_zone, 'triangles', lambda *a: [])
+    monkeypatch.setattr(make_zone, 'repeat_of', lambda *a: 1.0)
+    monkeypatch.setattr(make_zone.made_gates, 'parts', lambda kind, n: [(0, None)])
+    monkeypatch.setattr(make_zone.made_gates, 'built', lambda kind, blocks, textures, materials: blocks[0][0])
+    monkeypatch.setattr(make_zone, 'zone_glb', lambda built, *a: (written.append(built), (b'x', []))[1])
+    monkeypatch.setattr(make_zone, 'write', lambda path, data: None)
+    monkeypatch.setattr(make_zone, 'worn', lambda data: set())
+    dress = make_zone.kind_dress(str(tmp_path), str(tmp_path), str(tmp_path), 'route')[0]
+    return dress, next(w for w in written if isinstance(w, dict) and 'meshes' in w)
+
+
+def test_a_tree_alone_is_seen_one_and_a_half_cells_wide_and_a_block_s_two(tmp_path, monkeypatch):
+    dress, piece = _route_dress(tmp_path, monkeypatch)
+    seen = max(w for _, w in dress['wall_profile'])
+    assert dress['wall_seen'] == seen and abs(dress['wall_scale'] * seen - 0.75) < 0.001
+    assert sum(len(p['faces']) // 3 for m in piece['meshes'] for p in m['polys'] if len(p['faces']) > 6) == 12
+    assert len(dress['wall_profile']) == 16
+
+
+def test_no_gap_between_neighbouring_crowns_of_a_wood_is_wider_than_let_s_go_s(tmp_path, monkeypatch):
+    dress, piece = _route_dress(tmp_path, monkeypatch)
+    seen = max(w for _, w in make_zone.tree_seen(piece, (5.0, 5.0), _leaf()))      # what stands, not what the size was reckoned from
+    assert abs(seen - dress['wall_seen']) < 1e-3 and make_zone.CROWNS_APART == 0.25
+    lay = lambda walls: [r for r in make_zone.dressed(_block_wood(walls), dress, ground=False) if r['model'] == dress['wall']]
+    gaps = make_zone.crown_gaps(lay(['tttttttt'] * 6 + ['        '] * 2), seen)
+    assert gaps and max(gaps) <= make_zone.CROWNS_APART, gaps
+    alone = lay(['tt  tt', 'tt  tt'])
+    assert min(make_zone.crown_gaps(alone, seen)) > make_zone.CROWNS_APART and {r['scale'][0] for r in alone} == {dress['wall_scale']}
+
+
+def test_one_fir_stands_on_a_block_and_none_where_four_meet():
+    """Design 3: a whole fir closes the lanes, so no fir is stood where four blocks meet."""
+    deep = dict(zone='isle', kind='town', cells=['####'] * 4 + ['....'], walls=['tttt'] * 4 + ['    '])
+    for zone in (deep, dict(deep, heights=[[31] * 4, [31] * 4, [81] * 4, [81] * 4, [81] * 4])):
+        at = [(r['at'][0], r['at'][2]) for r in make_zone.dressed(zone, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False) if r['model'] == 'w']
+        assert (2.0, 2.0) not in at and len(at) == 4, at
+
+
+def test_the_rim_of_a_wood_wears_the_ledge_s_clumps_and_no_walked_cell_does():
+    cover = dict(period=1, cells={(0, 0): [('clump', 0.0, 0.5, 0.5, 0.3)]})
+    dress = dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75, cover=cover)
+    zone = _block_wood(['      '] * 2 + ['tttt  '] * 4 + ['      '] * 2)
+    at = {(int(r['at'][0]), int(r['at'][2])) for r in make_zone.dressed(zone, dress, ground=False) if r['model'] == 'clump'}
+    assert at == {(3, 3), (3, 4), (3, 5), (0, 5), (1, 5), (2, 5)}, sorted(at)
+    single = _block_wood(['      '] * 2 + ['tt    '] * 2 + ['      '] * 2)
+    assert not [r for r in make_zone.dressed(single, dress, ground=False) if r['model'] == 'clump'], 'a tree alone wears none'
+
+
+def test_the_route_and_the_town_name_route_1_s_clumps():
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        kinds = json.load(f)['kinds']
+    row = {'from': 'road001', 'materials': ['grass01_com_002', 'grass01_com', 'grass01_com_001'], 'window': [-2, 14, 6], 'low': 1.0}
+    assert kinds['route']['cover'] == kinds['town']['cover'] == row
+    assert kinds['forest'].get('cover') != row
+
+
+def test_the_lobby_s_flap_wears_the_counter_s_own_front(monkeypatch):
+    """BUG-5e1a7b85: it stood flat white-blue in the grey counter."""
+    asked = {}
+    monkeypatch.setattr(make_zone.made_rooms, 'model_of', lambda quads, number, source: asked.update(quads=quads, number=number) or ('m', 's'))
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='pieces/w.glb'), {'t.png'}))
+    flap = dict(model='pieces/own.glb', at=[17.5, 0.0, 10.5], turn=90, scale=[1, 1, 1], gate=[[17, 10]])
+    other = dict(model='pieces/o.glb', at=[1, 0, 1], turn=0, scale=[1, 1, 1], gate=[[4, 2]])
+    dress = dict(room_counter=(('donor', 's', 'p'), 3, 1.0))
+    out, files = make_zone.flap_worn('w', dict(), dress, [flap, other], {(17, 10)})
+    assert out == [flap, dict(flap, model='pieces/w.glb', at=[0, 0.0, 0], turn=0), other] and 'pieces/w.glb' in files
+    assert asked['number'] == 3 and {(q[1], tuple(q[3])) for q in asked['quads']} == {('counter', (0, 0, 1))}
+    assert [max(p[1] for p, _ in q[2]) for q in asked['quads']] == [make_zone.made_rooms.COUNTER]
+    assert all(11 < p[2] < 11.01 for q in asked['quads'] for p, _ in q[2])
+
+
+def test_the_rocket_warehouse_s_crate_stacks_stand_let_s_go_s_crate_on_each_cell():
+    """FireRed draws them with two tiles of its Silph Co. rooms (0x99 of the building set, 0x395): no rule read them and the wall stood bare."""
+    rows = made_tiled.of_tiles([[0x395, 0x281, 0x99]], 'silph_co')['rows']
+    assert [(r['from'], r['part'], r['cells']) for r in rows] == [('t005r0101', 'box01_1', [0, 0, 1, 1]), ('t005r0101', 'box01_1', [2, 0, 1, 1])]

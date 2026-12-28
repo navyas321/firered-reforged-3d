@@ -1134,9 +1134,16 @@ def seen_again(layer, place, zone, holders=()):
 
 def keep_rowed(layers, table):
     """Who a zone's row says stays does so: the widening takes a holder into its gap, and the way past him is judged without it.
-    A row {"clear": [cells]} takes back what the widening laid there."""
+    A row {"clear": [cells]} takes back what the widening laid there; {"keyed": [cells], "as": cell} opens the gate on those cells with
+    the gate on that one (the widening gives every cell it grows the first gate's switch)."""
     for layer in layers:
         for row in table.files.get(layer["zone"], {}).get("rows", ()):
+            if "keyed" in row:
+                on = lambda g, cells: any(c in cells for c in map(list, g["cells"]))
+                opens = next(g["opens"] for g in layer["gates"] if on(g, [row["as"]]))
+                for g in layer["gates"]:
+                    if on(g, row["keyed"]):
+                        g["opens"] = opens
             gone = [list(c) for c in row.get("clear", ())]
             if gone:
                 layer["trees"] = [c for c in layer.get("trees", []) if list(c) not in gone]
