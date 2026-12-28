@@ -1222,4 +1222,5 @@ def test_a_thing_on_a_desk_lies_on_the_desk_not_inside_what_stands_there():
     shown = anchors.on_points(fr, cells, furniture)
     assert shown == {}
     # each to the free part of its cell's top: before the frame, and before the cup, clear of the tall books
-    assert anchors.on_tables(fr, cells, furniture, shown) == {"npc:9": [11.25, 0.78, 9.7], "npc:10": [13.25, 0.78, 9.7]}
+    # (13.25 lay under the tea cup's saucer, which is wider than the part's middle says: a tenth of a cell further, BUG-5e1a7bde)
+    assert anchors.on_tables(fr, cells, furniture, shown) == {"npc:9": [11.15, 0.78, 9.7], "npc:10": [13.15, 0.78, 9.7]}
