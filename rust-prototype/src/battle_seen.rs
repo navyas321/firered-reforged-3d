@@ -245,7 +245,11 @@ pub enum Must {
 }
 
 /// Whether a waiting view may be shown, the wild one `far` and the own one `near` standing or not.
-pub fn waiting_may_show(view: View, _opening: bool, near: Option<Body>, far: Option<Body>, by: &[Body], safe: Safe) -> bool {
+pub fn waiting_may_show(view: View, opening: bool, near: Option<Body>, far: Option<Body>, by: &[Body], safe: Safe) -> bool {
+    // (in the opening, before the own one is out, the one who stands is the moment: whole, or home is shown)
+    if opening && near.is_none() {
+        return may_show(view, Must::Whole, &far.into_iter().collect::<Vec<_>>(), by, safe);
+    }
     let stand: Vec<Body> = near.into_iter().chain(far).collect();
     may_show(view, Must::One, &stand, by, safe)
 }
