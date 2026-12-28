@@ -109,8 +109,22 @@ def tables(data, r):
     ids = {i for e in r['emitters'] for _k, i in e.get('unnamed', ())}
     if ids:
         r = lg_particle.read(data, {i: ('lent%d' % i, {'w': 1024, 'h': 128}) for i in ids})
-    firsts = ((n, min(e['slots'], key=lambda s: s.get('slot', 0))) for n, e in enumerate(r['emitters']) if e.get('slots'))
-    return {n: slot['table'] for n, slot in firsts if 'table' in slot}
+    out = {}
+    for n, e in enumerate(r['emitters']):
+        slots = sorted(e.get('slots') or (), key=lambda s: s.get('slot', 0))[:2]
+        found = {k: slot['table'] for k, slot in enumerate(slots) if 'table' in slot}
+        if found:
+            out[n] = found
+    return out
+
+
+def stepped(e, found):
+    """`in_step` for the emitter's picture and, where its mesh wears a second apart, for that one by its own table (`tables`:
+    {0 or 1: table})."""
+    if 0 in found:
+        in_step(e, found[0])
+    if 1 in found and (e.get('picture') or {}).get('second'):
+        in_step({'picture': e['picture']['second']}, found[1])
 
 
 def in_step(e, table):
@@ -864,6 +878,8 @@ def bake(e, words, further, infos, out_dir):
                 # (a sheet of cells plays them over the particle's life: SWORDS DANCE's tongues are eight crowns)
                 worn = picture['third'] = {'file': one['file'], 'across': one['across'], 'down': one['down'], 'frames': one['across'] * one['down']}
                 picture['wrap'] = picture['wrap'] + [one['wrap']]
+            else:
+                _shaped(worn, words, 1, infos, out_dir)      # (JUMP KICK's crown: its second picture's alpha counts as one)
             for key, blend in (('colour_join', blends[0]), ('join', blends[1])):
                 if blend:
                     worn[key] = ('add', 'subtract')[min(blend, 2) - 1]
@@ -2195,7 +2211,7 @@ def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
         for file, ordered in steps.items():
             for i, table in ordered.items():
                 if i < len(made['files'].get(file, [])):
-                    in_step(made['files'][file][i], table)
+                    stepped(made['files'][file][i], table)
         made['models'] = models_of(move, manifest.get('models', {}))
         made['animated'] = animated_of(made['models'], manifest.get('models', {}))
         made['looks'] = looks_of(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source),

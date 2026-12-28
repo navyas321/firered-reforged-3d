@@ -2311,6 +2311,35 @@ def test_a_sliding_meshes_third_picture_that_is_a_sheet_of_cells_is_worn(tmp_pat
     assert (third['across'], third['down'], third['frames'], third['join']) == (1, 8, 8, 'add')
 
 
+def test_a_worn_second_picture_takes_its_channel_words(tmp_path):
+    """JUMP KICK's crown: the file says its second picture's alpha counts as one. The words were dropped for a picture a sliding
+    mesh wears apart, so the crown was multiplied by the alpha of the whole sheet and only specks were left (BUG-5e1a7be5)."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for name in ('p', 'q'):
+        Image.new('RGBA', (8, 16), (100, 90, 80, 20)).save(tmp_path / 'pictures' / (name + '.png'))
+    infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in 'pq'}
+    one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1}
+    for word, ends in ((2, '-o.png'), (0, 'q.png')):
+        e = {'name': 'a', 'mesh': {}, 'said': {'_ColorTexture1BlendType': 0, '_AlphaTexture1Channel': word},
+             'picture': {**one('p'), 'frames': 1, 'second': one('q'), 'wrap': [['repeat', 'clamp'], ['repeat', 'repeat']]},
+             'pictures': {1: one('q')}}
+        made.lay({'f.ptcl': [e]}, {'f.ptcl': infos}, str(tmp_path))
+        file = e['picture']['second']['file']
+        assert file.endswith(ends), file
+        with Image.open(tmp_path / file) as img:
+            assert img.convert('RGBA').getpixel((0, 0)) == (100, 90, 80, 255 if word else 20)
+
+
+def test_a_worn_sheet_says_its_own_cells():
+    """The second picture of JUMP KICK's crown is a sheet of eight with its own table: it was read whole."""
+    second = {'file': 'q', 'across': 1, 'down': 8, 'frames': 6}
+    e = {'picture': {'file': 'p', 'across': 1, 'down': 8, 'frames': 6, 'second': second}}
+    made.stepped(e, {1: [2, 3, 4, 5, 6, 7]})
+    assert [round(at * 8 - 0.5) for _t, at in second['frames_at']] == [2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7]
+    assert 'frames_at' not in e['picture']
+
+
 def test_a_cut_alpha_shows_twice_what_the_particle_and_picture_pass_one():
     """The game's own program: saturate(2 (particle + picture - 1))."""
     from PIL import Image

@@ -17,7 +17,7 @@ pub(super) const WGSL: &str = r#"
 #import bevy_pbr::view_transformations::depth_ndc_to_view_z
 #import bevy_pbr::mesh_view_bindings::{view, lights}
 
-struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32>, kill: vec4<f32> };
+struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32>, kill: vec4<f32>, over_cell: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
@@ -110,7 +110,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if ((mapped & 2u) != 0u) {
         own = ball;
     }
-    var two = read_laid(worn, worn_sampler, turned(own, p.turn.y), p.over, p.wrap.zw, vec4<f32>(0.0, 0.0, 1.0, 1.0));
+    var two = read_laid(worn, worn_sampler, turned(own, p.turn.y), p.over, p.wrap.zw, p.over_cell);
     // shift.z above a half: the worn picture is no layer but a map that shifts where the first is read, by shift.xy.
     var push = vec2<f32>(0.0);
     if (p.shift.z > 0.5) {
@@ -239,6 +239,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 #ifdef VERTEX_COLORS
     if (p.added.w > 3.5) {
         alpha = clamp((t.a * in.color.a - p.first.a) * select(1.0, 4.0, p.added.w > 4.5), 0.0, 1.0) * p.second.a;
+    } else if (p.added.w > 0.5 && p.added.w < 1.5) {
+        alpha = clamp((p.first.a + t.a * in.color.a - 1.0) * 2.0, 0.0, 1.0);
     } else {
         alpha *= in.color.a;
     }
@@ -343,6 +345,8 @@ pub(super) struct Particle {
     pub plus: Vec4,
     /// x: a texel whose alpha is at most this is not drawn (`made_move::Emitter::alpha_test`; 0: none).
     pub kill: Vec4,
+    /// The worn picture's cell, as `cell` is the first's (0, 0, 1, 1: all of it).
+    pub over_cell: Vec4,
 }
 
 /// The colour of a laid-over card: a soft card of the made world (`world` 1) holds none over white, as Let's Go's picture
@@ -971,6 +975,20 @@ mod cut_tests {
     #[test]
     fn a_multiplying_particle_is_given_with_its_colour_carrying_its_alpha() {
         assert!(super::WGSL.contains("if (p.added.x > 3.5) {\n        return vec4<f32>(colour * alpha, alpha);"));
+    }
+
+    /// The shader's sum for a cut alpha on a mesh whose points hold their own: the point's alpha stands inside it, beside the
+    /// picture's.
+    fn cut_alpha(picture: f32, point: f32, particle: f32) -> f32 {
+        ((particle + picture * point - 1.0) * 2.0).clamp(0.0, 1.0)
+    }
+
+    #[test]
+    fn the_cut_is_the_programs_sum() {
+        for (picture, point, particle, shows) in [(0.5, 1.0, 1.0, 1.0), (0.3, 1.0, 1.0, 0.6), (1.0, 1.0, 0.3, 0.6), (1.0, 0.0, 1.0, 0.0)] {
+            assert!((cut_alpha(picture, point, particle) - shows).abs() < 1e-5, "{picture} {point} {particle}");
+        }
+        assert!(super::WGSL.contains("} else if (p.added.w > 0.5 && p.added.w < 1.5) {\n        alpha = clamp((p.first.a + t.a * in.color.a - 1.0) * 2.0, 0.0, 1.0);"));
     }
 
     #[test]

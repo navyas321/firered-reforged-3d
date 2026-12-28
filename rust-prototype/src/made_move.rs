@@ -1037,6 +1037,8 @@ pub struct Sprite {
     pub rgba: [f32; 4],
     /// The cell of the picture's sheet.
     pub cell: u32,
+    /// The cell of the second picture's sheet, where a mesh wears one apart.
+    pub worn_cell: u32,
     pub turn: f32,
     pub blend: Blend,
     /// The colour of the picture's dark parts, where it is another one.
@@ -2675,6 +2677,11 @@ impl Made {
                     }
                 })
             });
+            // (a worn sheet goes by its own keys, else it shows the first's cell)
+            let worn_cell = e.picture.as_ref().and_then(|p| p.second.as_deref()).map_or(0, |q| {
+                let cells = (q.across * q.down).max(1);
+                if q.frames_at.is_empty() { cell % cells } else { (at_keys(&q.frames_at, t, 1, 0.).clamp(0., 0.9999) * cells as f32) as u32 }
+            });
             let spin = e.spin + (r(11) - 0.5) * e.spin_random;
             let way = if r(31) < e.spin_flip { -1. } else { 1. };
             let turn = e.turn_random * (r(9) - 0.5) + way * (e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0) + turned;
@@ -2789,7 +2796,7 @@ impl Made {
                 lie[2] = [sx / across, sy / down, (ox + (cell % p.across) as f32) / across, (oy + (cell / p.across) as f32) / down];
             }
         }
-        let sprite = Sprite { plus, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
+        let sprite = Sprite { plus, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, worn_cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
             // Each particle's own chance place, by the number `placed` takes for a card's.
             let at: [[f32; 2]; 2] = std::array::from_fn(|i| {
                 let [from, chance] = [&e.slide_at, &e.slide_chance].map(|v| v.get(i).copied().unwrap_or([0.; 2]));
@@ -3663,6 +3670,17 @@ mod tests {
         };
         assert!(far(0.) > 0.1, "born out from the middle: {}", far(0.));
         assert!((far(10.) / far(0.) - 0.9f32.powi(10)).abs() < 1e-3, "{} {}", far(10.), far(0.));
+    }
+
+    #[test]
+    fn a_worn_sheets_cell_goes_by_its_own_keys_or_the_firsts() {
+        let of = |keys: &str| {
+            let m = lone(&format!(r#"{{"count":1,"life":40,"size":[5,5,5],"picture":{{"file":"p","across":1,"down":8,"frames":8,"second":{{"file":"q","across":1,"down":8,"frames":6{keys}}}}}}}"#));
+            m.sprites(20., anchor)[0].clone()
+        };
+        let own = of(r#","frames_at":[[0,0.3125],[0.4999,0.3125],[0.5,0.6875],[1,0.6875]]"#);
+        assert_eq!((own.cell, own.worn_cell), (4, 5));
+        assert_eq!(of("").worn_cell, 4);
     }
 
     #[test]
