@@ -769,6 +769,11 @@ impl Field {
     pub(super) fn foe_party_len(&self) -> usize {
         self.trainer_party_len
     }
+    /// The kinds the other side brings to the battle that is on, known from its start: what the models are loaded and warmed by
+    /// (a later one was first asked for as it came out, its flame 1.3 s late).
+    pub(super) fn foe_kinds(&self, screen: &super::battle_screen::Screen) -> Vec<String> {
+        screen.battle.mons.get(1).filter(|_| screen.active).map(|m| m.kind_key()).into_iter().collect()
+    }
     /// The trainer's party slot of the Pokemon in battle.
     pub(super) fn foe_active_index(&self) -> usize {
         self.trainer_active_index
@@ -10361,6 +10366,29 @@ pub(crate) mod trainer_battle_tests {
         screen.battle.winner = Some(0);
         next_foe(&mut field, &mut screen, &mut session, false);
         assert_eq!(screen.battle.winner, Some(0), "the last one fainting wins");
+    }
+
+    #[test]
+    fn a_trainer_s_whole_team_is_known_from_the_battle_s_start() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route1");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        session.state.party.push(mon);
+        let mut field = Field::new(0);
+        let mut screen = super::super::battle_screen::Screen::new(false);
+        start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
+        screen.active = true;
+        let mut team: Vec<String> = field.trainer_bench.iter().chain([&screen.battle.mons[1]]).map(|m| m.kind_key()).collect();
+        assert!(team.len() > 1, "a trainer with more than one");
+        team.sort();
+        team.dedup();
+        let mut known = field.foe_kinds(&screen);
+        known.sort();
+        known.dedup();
+        assert_eq!(known, team);
+        screen.active = false;
+        assert!(field.foe_kinds(&screen).is_empty(), "none outside a battle");
     }
 
     /// E-1b SPIKES (#98's read): the trainer's next Pokemon fainting on SPIKES as it comes in takes the faint path: with
