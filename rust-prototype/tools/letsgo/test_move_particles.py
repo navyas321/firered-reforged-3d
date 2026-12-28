@@ -1,6 +1,9 @@
 """Both games' particle emitters read into one record (moves/FORM.md, "Particle files"), on made-up emitters: nothing here is from
 either game."""
+import os
 import struct
+
+import pytest
 
 from moves import bd_particles, lg_particles, lg_program
 
@@ -1709,3 +1712,18 @@ def test_nothing_of_what_is_behind_under_an_alpha_test_is_a_cut_out_that_replace
     cut = read(_AlphaTest=7.0, _AlphaRef=0.5)
     assert (cut['blend'], cut['solid'], cut['alpha_ref']) == ('over', True, 0.5)
     assert 'alpha_ref' not in read(_AlphaTest=0.0, _AlphaRef=0.0)
+
+
+def test_an_emitter_marked_to_fade_at_a_stop_says_over_how_many_frames():
+    marked = lg_particles.emitter('made', block(ints=[(0x768, 30)], bytes_=[(0x755, 1)]))
+    assert marked['fade_out'] == 30
+    assert 'fade_out' not in lg_particles.emitter('made', block(ints=[(0x768, 30)]))
+    waza = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'), 'bin', 'battle', 'waza', 'particle', 'ew093')
+    if not os.path.isdir(waza):
+        pytest.skip('no Let\'s Go files here')
+    def emitters(name):
+        with open(os.path.join(waza, name), 'rb') as f:
+            return {e['name']: e for e in lg_particles.read(f.read())}
+    bending, hit = emitters('ew093_dist_hit01.ptcl'), emitters('ew093_hit.ptcl')
+    assert (bending['dist_prim_sph01']['fade_out'], bending['dist_prim_ring01']['fade_out']) == (30, 30)
+    assert 'fade_out' not in hit['flash_hit']

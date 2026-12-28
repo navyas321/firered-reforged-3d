@@ -326,6 +326,8 @@ pub struct BornOf {
 pub struct Emitter {
     /// The height (record units, from its effect's root) of the level plane a particle ends on; none: it flies its whole life.
     pub floor: Option<f32>,
+    /// Let's Go: stopped, the part's alpha falls to nothing over this many frames (none: what was born lives out its life).
+    pub fade_out: Option<f32>,
     pub delay: f32,
     pub duration: f32,
     pub count: f32,
@@ -1108,6 +1110,24 @@ pub fn shifted([u, v]: [f32; 2], [red, green]: [f32; 2], own: [f32; 2], share: f
 /// A bent part's strength at share `t` of its life (its keys; none: whole).
 pub fn bend_share(keys: &[[f32; 2]], t: f32) -> f32 {
     at_keys(keys, t, 1, 1.)
+}
+
+/// What is left of a part's alpha at `frame`: a part marked to fade at a stop (`fade_out` frames) is gone that long after its stop.
+pub fn stop_fade(fade_out: Option<f32>, stopped: Option<f32>, frame: f32) -> f32 {
+    match (fade_out, stopped) {
+        (Some(over), Some(at)) if frame >= at => if over > 0. { (1. - (frame - at) / over).clamp(0., 1.) } else { 0. },
+        _ => 1.,
+    }
+}
+
+/// Where a bending part's mask is read: at the mesh's second places where its program reads the second picture there.
+pub fn bend_mask_place(first: [f32; 2], second: [f32; 2], places: &[u32]) -> [f32; 2] {
+    if places.contains(&1) { second } else { first }
+}
+
+/// What thins a bending mesh at a point: the point's own alpha where the mesh holds one, else a card's round falloff.
+pub fn bend_edge(round: f32, point_alpha: Option<f32>) -> f32 {
+    point_alpha.unwrap_or(round)
 }
 
 /// How far from a pixel the scene is read for a bent part, as shares of the picture's width and height (across to the right, down):
@@ -2345,6 +2365,12 @@ impl Made {
     #[allow(clippy::too_many_arguments)]
     fn particles(&self, frame: f32, s: &Step, n: usize, e: &Emitter, fired: Vec<(u32, f32)>, origin: &dyn Fn(f32) -> ([f32; 3], f32), taken: &dyn Fn(f32) -> ([f32; 4], f32, f32), alive: &mut usize, out: &mut Vec<Sprite>) {
         let follows = self.goes_with(s, e, frame);
+        let stopped = self.steps.iter().find(|p| p.what == "particle_stop" && p.handle == s.handle && p.at >= s.at).map(|p| p.at);
+        // A part its file marks to fade at a stop
+        let faded = stop_fade(e.fade_out, stopped, frame);
+        if faded <= 0. {
+            return;
+        }
         // A particle that goes with its emitter is as large as that is made now; one left where it was born keeps the size the
         // emitter had then, so a stream that grows as it goes is thin at its start and wide at its end.
         let now = self.emitter_scale(s, frame, frame);
@@ -2456,8 +2482,16 @@ impl Made {
             let combine = if combine == Combine::Add && second.is_none() { Combine::Product } else { combine };
         let (all, set) = (self.particle_tint(frame), self.set_colour(s.handle, frame));
         let tint: [f32; 4] = std::array::from_fn(|i| all[i] * set[i]);
-        let rgba = std::array::from_fn(|i| rgba[i] * tint[i]);
+        let mut rgba: [f32; 4] = std::array::from_fn(|i| rgba[i] * tint[i]);
         let second = second.map(|c| std::array::from_fn(|i| c[i] * tint[i]));
+        // (a wearing picture's fades multiply what is left of it, not how much is worn)
+        let erode = match erode {
+            Some([way, left]) if !iced => Some([way, left * faded]),
+            other => {
+                rgba[3] *= faded;
+                other
+            }
+        };
         if e.draw == "none" && e.trail.is_none() {
             continue;
         }
@@ -5567,5 +5601,29 @@ mod child_past_its_step_tests {
         .expect("the made-up move reads");
         let seen = |frame: f32| made.sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).len();
         assert_eq!((seen(10.), seen(11.), seen(20.)), (1, 0, 0));
+    }
+}
+
+#[cfg(test)]
+mod stop_fade_tests {
+    use super::{Anchor, Made};
+
+    #[test]
+    fn a_part_marked_to_fade_is_gone_thirty_frames_after_its_stop() {
+        let of = |fade: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":60,"end":200,"steps":[{{"at":0,"to":200,"do":"particle","handle":1,"file":"f"}},
+                    {{"at":20,"to":20,"do":"particle_stop","handle":1}}]}},
+                  "files":{{"f":[{{"count":1,"life":180,"size":[5,5,5]{fade}}}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let anchor = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
+        let fading = of(r#","fade_out":30"#);
+        assert_eq!(fading.sprites(20., anchor)[0].rgba[3], 1.);
+        assert!((fading.sprites(35., anchor)[0].rgba[3] - 0.5).abs() < 0.01);
+        assert!(fading.sprites(50., anchor).is_empty());
+        let unmarked = of("");
+        assert_eq!(unmarked.sprites(50., anchor).iter().map(|s| s.rgba[3]).collect::<Vec<_>>(), [1.]);
     }
 }
