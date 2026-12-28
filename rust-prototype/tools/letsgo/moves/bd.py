@@ -52,6 +52,8 @@ def convert(commands, number):
             if cue and not cue.startswith('Play_PV_'):
                 steps.append(dict(base, do='sound', cue=cue))
             continue
+        if name == 'Sound3DPlayPokeVoice':     # HYPER VOICE's own name for the Pokemon's voice: its cry, as the other name plays it
+            name = VOICE
         if name in LEFT or name.startswith('Sound') and name != VOICE:
             continue
         if name == 'SpecialChainAttakDefine':     # a chain attack's own frames of each hit; an end of 0 is no hit (a reading)

@@ -721,3 +721,8 @@ def test_a_move_to_names_the_axes_it_goes_along():
     part = command(5, 'PokemonMoveRelativePoke', end=16, enableElem='0,1,0', **values)
     whole = command(5, 'PokemonMoveRelativePoke', end=16, enableElem='1,1,1', **values)
     assert [s.get('axes') for s in bd.convert([part, whole], 34)['steps']] == [[0.0, 1.0, 0.0], None]
+
+
+def test_a_voice_asked_as_a_pokemons_own_is_played_as_its_cry():
+    steps = bd.convert([command(13, 'Sound3DPlayPokeVoice', trg='0', playType='2', voiceName='00')], 304)['steps']
+    assert [(s['at'], s['do'], s['who']) for s in steps] == [(13, 'cry', 0)]
