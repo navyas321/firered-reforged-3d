@@ -330,12 +330,13 @@ def fx_streak(m, mat, texdir):
 
 def fx_multi(m, mat, texdir):
     """The cover of a card or piece whose material lays several pictures (FxMulti01): their first channels laid over one
-    another, written as white with that alpha beside the first; its path, or None. (A reading: one set of coordinates for all
-    of them, no scroll and no scale.)"""
+    another, written as white with that alpha beside the first; its path, or None. A first picture that holds a colour (not
+    grey) keeps it, and the others alone are the cover: EARTHQUAKE's rock rim was drawn in the pale colour constant without
+    its own dark brown. (A reading: one set of coordinates for all of them, no scroll and no scale.)"""
     if mat['shader'] != 'FxMulti01':
         return None
     from PIL import Image, ImageChops
-    cover, first = None, None
+    cover, first, colour = None, None, None
     for slot, _ in mat['maps']:
         if 'Table' in slot:
             continue
@@ -344,14 +345,23 @@ def fx_multi(m, mat, texdir):
         if not (path and os.path.exists(path)):
             continue
         with Image.open(path) as img:
-            one = img.convert('RGB').split()[0]
+            whole = img.convert('RGB')
+        if first is None:
+            first = name
+            bands = whole.split()
+            if any(ImageChops.difference(bands[0], b).getextrema()[1] > 8 for b in bands[1:]):
+                colour = whole
+                continue
+        one = whole.split()[0]
         cover = one if cover is None else ImageChops.multiply(cover, one.resize(cover.size))
-        first = first or name
-    if cover is None:
+    if first is None:
         return None
-    white = Image.new('L', cover.size, 255)
+    if colour is None:
+        colour = Image.new('RGB', cover.size, (255, 255, 255))
+    elif cover is None:
+        cover = Image.new('L', colour.size, 255)
     out = os.path.join(texdir, '%s__%s__multi.png' % (first, mat.get('name', 'card')))
-    Image.merge('RGBA', (white, white, white, cover)).save(out)
+    Image.merge('RGBA', (*colour.resize(cover.size).split(), cover)).save(out)
     return out
 
 
