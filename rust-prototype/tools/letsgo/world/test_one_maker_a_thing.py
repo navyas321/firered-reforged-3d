@@ -126,7 +126,7 @@ def test_the_healer_stands_on_firereds_machine():
 def test_floor_marks_and_mats_are_laid():
     import made_tiled
     marks = [(3, 12, 0x2D2), (4, 12, 0x2D3), (5, 12, 0x2D4), (10, 11, 0x2D3), (9, 15, 0x2C9)]
-    rugs = [r['cells'] for r in made_tiled.of_tiles(layout(*marks), 'trainer_tower')['rows'] if r.get('rule') == 'rug']
+    rugs = [r['cells'] for r in made_tiled.of_tiles(layout(*marks), 'trainer_tower')['rows'] if r.get('rule') in ('rug', 'ball_mark')]
     assert sorted(rugs) == [[3, 12, 3, 2], [8, 15, 3, 1], [9, 11, 3, 2]]
     assert [r['cells'] for r in made_tiled.of_tiles(layout((4, 9, 0x2AB)), 'safari_zone_building')['rows']] == [[3, 9, 3, 1]]
 
