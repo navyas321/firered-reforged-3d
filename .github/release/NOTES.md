@@ -39,3 +39,6 @@ Updating to 2.2.6 took the Brilliant Diamond look off the places added to Let's 
 - Bookcases on the islands, in the Safari rest houses and in LORELEI's house are wooden and full of books.
 - Boulders on Mt. Ember, in the Dotted Hole, the Lost Cave and the Altering Cave are loose rocks, not pieces of wall.
 - RED's legs are seen in Four Island's pond.
+- LORELEI's house has an orange floor again, as in FireRed.
+- The Trainer Tower lobby's counter is one red counter, with no grey piece under its post.
+- The lawn past a route's open edge runs on with no straight seam.
