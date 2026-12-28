@@ -63,22 +63,22 @@ def field(cells, counters, height, pitch, shown=(), sky=False, beside=True):
     return out
 
 
-def posts(found, repeat=1.0, patch=None):
+def posts(found, repeat=1.0):
     """walls()'s rows of the round posts made by rule: `found` [(x, z, radius, height)], one on the middle of its cell, eight sides and a
-    top, in the cap's material (`patch` as walls())."""
+    top, in the wall's pale material (`patch` as walls())."""
     out = []
     for x, z, radius, high in found:
         ring = [(x + 0.5 + radius * math.cos(math.radians(45 * i + 22.5)), z + 0.5 - radius * math.sin(math.radians(45 * i + 22.5))) for i in range(8)]
         for i in range(8):
             a, b = ring[i], ring[(i + 1) % 8]
             look = (math.cos(math.radians(45 * i + 45)), 0, -math.sin(math.radians(45 * i + 45)))
-            u, v, side = patch or (0.0, 0.0, repeat)
-            out.append(((x, z), 'cap', [((a[0], 0.0, a[1]), (u, v)), ((b[0], 0.0, b[1]), (u + side, v)),
+            u, v, side = 0.0, 0.0, repeat
+            out.append(((x, z), 'wall', [((a[0], 0.0, a[1]), (u, v)), ((b[0], 0.0, b[1]), (u + side, v)),
                                         ((b[0], high, b[1]), (u + side, v + side)), ((a[0], high, a[1]), (u, v + side))], look))
         for i in range(1, 7, 2):      # the top, as three quads of the eight corners
             four = [ring[0], ring[i], ring[i + 1], ring[(i + 2) % 8]]
-            u, v, side = patch or (0.0, 0.0, repeat)
-            out.append(((x, z), 'cap', [((px, high, pz), (u + (px - x) * side, v + (pz - z) * side)) for px, pz in four], (0, 1, 0)))
+            u, v, side = 0.0, 0.0, repeat
+            out.append(((x, z), 'wall', [((px, high, pz), (u + (px - x) * side, v + (pz - z) * side)) for px, pz in four], (0, 1, 0)))
     return out
 
 
