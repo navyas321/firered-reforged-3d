@@ -205,7 +205,7 @@ def test_the_pool_wears_its_shore_band_along_a_fall_s_foot_and_the_fall_none_on_
     assert along >= {0.0, 1.0, 2.0, 3.0}, along
 
 
-def test_a_fall_wears_the_shore_band_across_its_lip_and_every_row_line():
+def test_a_fall_s_white_line_keeps_its_crest_downhill_under_the_bottom_read():
     zone = dict(zone='isle', kind='town', origin=[0, 0], cells=['~~~', '...', '...', '...', '~~~'], floor=['ggg', 'aaa', 'aaa', 'aaa', 'ggg'],
                 floor_kinds={'g': 'grass', 'a': 'waterfall'}, heights=[[300] * 3, [275] * 3, [250] * 3, [225] * 3, [200] * 3])
     _, band = made_water.shapes(zone, {(x, z) for z in range(5) for x in range(3)})
@@ -214,7 +214,8 @@ def test_a_fall_wears_the_shore_band_across_its_lip_and_every_row_line():
     for z in (1, 2, 3):
         got = line(z)
         assert {round(p[0]) for p, _, _ in got} >= {0, 1, 2, 3}, (z, got)
-        assert all(abs(p[2] - (z + 0.2)) < 1e-6 for p, (_, v), _ in got if v == 0.15), 'the crest lies downhill'
+        assert all(abs(p[2] - (z + 0.2)) < 1e-6 for p, (_, v), _ in got if v == 0.85), 'the crest lies downhill'
+        assert [v for p, (_, v), _ in got if abs(p[2] - z) < 1e-6] and all(v == 0.15 for p, (_, v), _ in got if abs(p[2] - z) < 1e-6), 'the soft edge uphill'
 
 
 def test_the_foot_s_foam_covers_the_fall_s_last_row_at_the_picture_s_whole_alpha():

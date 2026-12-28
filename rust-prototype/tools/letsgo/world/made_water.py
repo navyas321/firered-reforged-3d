@@ -196,7 +196,8 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None):
             def across(end, row):
                 into, v = BAND_ROWS[row]
                 px = round(ends_x[end], 4)
-                return ((px, round(falling[0] + (falling[1] - falling[0]) * into + BAND_LIFT, 4), round(z + into, 4)), (-BAND_U * (ox + px), v), BAND_ALPHA)
+                # the game reads the band from the picture's bottom (BUG-5e1a7bd0), so a fall's own line is written turned over: crest downhill
+                return ((px, round(falling[0] + (falling[1] - falling[0]) * into + BAND_LIFT, 4), round(z + into, 4)), (-BAND_U * (ox + px), round(1 - v, 2)), BAND_ALPHA)
             for row in (0, 1):
                 a, b, c, d = across(0, row), across(1, row), across(1, row + 1), across(0, row + 1)
                 band += [a, c, b, a, d, c]
