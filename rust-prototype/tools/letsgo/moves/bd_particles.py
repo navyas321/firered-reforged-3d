@@ -289,14 +289,38 @@ def light_bd(e, floats, unread, second):
     table is read `x` further on and `y` of the second is added, `x`, `y` of the first key `_CombinerAnim0_0`. The second colour is
     kept. Keys that differ over the life, or an emitter that is no mesh, are not read."""
     from . import lg_particles
-    keys = floats.get('_dissolve_keys') or ()
-    if (combiner_of(floats) != 'lightparam01' or 'light_bd' not in lg_particles.ON
+    keys, combiner = floats.get('_dissolve_keys') or (), combiner_of(floats)
+    # (`light_norml`, a reading of the real frames: the first picture is a map of rock facets that bends the normal, and the
+    # second table's picture is kept to the outline, between the two `_FresnelAlphaRef` numbers)
+    bent = combiner == 'lightparam01_mulvertexcol_norml' and 'light_norml' in lg_particles.ON and floats.get('_fresnel')
+    if (not (bent or combiner == 'lightparam01' and 'light_bd' in lg_particles.ON)
             or e.get('draw') != 'mesh' or not keys or held_key(keys) is None):
         return
     held = held_key(keys)
     e['lit'] = [_n(held[0]), _n(held[1])]
+    if bent:
+        e['normal'], e['linear'], e['rim'] = True, True, [_n(v) for v in floats['_fresnel']]
     e.update(second)
-    unread.discard('combiner lightparam01')
+    unread.discard('combiner ' + combiner)
+
+
+def tone_bd(e, floats, unread, second):
+    """`_COMBINER_ZOFFSET_SMOKE_ALPHAMASK` (`smoke_tone`, a reading): the first picture's red times `y` of the first key, held to
+    one, mixes the two colours. `x` moves the card in depth, drawn only where no depth test sees it or it is nothing. The third
+    number `z` is written by the vertex program and read by no fragment program. Keys that change later in the life and another
+    colour word are not read."""
+    from . import lg_particles
+    keys = floats.get('_dissolve_keys') or ()
+    if (combiner_of(floats) != 'zoffset_smoke_alphamask' or 'smoke_tone' not in lg_particles.ON or not keys
+            or held_key(keys) is None or float(floats.get('_ColorTextureExpression', 0)) != 2):
+        return
+    x, y = held_key(keys)
+    if x and floats.get('_ZTest') != 0:
+        return
+    e['tone'] = _n(y)
+    e.update(second)
+    e['combine'], e['mix'] = 'mix', True
+    unread.discard('combiner zoffset_smoke_alphamask')
 
 
 def mul_bd(e, floats, unread):
@@ -432,7 +456,11 @@ def trail_said(e, trail, turned=None):
     """A trail drawn behind each particle (`trail`, moves/FORM.md). A ribbon through the particles, a life or a width said as a
     curve and a ratio under one are unread."""
     life, width = trail.get('lifetime') or {}, trail.get('widthOverTrail') or {}
-    if trail.get('mode', 0) != 0 or trail.get('ratio', 1.0) < 1 or life.get('minMaxState', 0) != 0 or width.get('minMaxState', 0) != 0:
+    # (Unity's mode 1: one line through the emitter's live particles; its points have no past places, so no life of their own)
+    ribbon = (trail.get('mode', 0) == 1 and trail.get('ribbonCount') == 1 and not trail.get('splitSubEmitterRibbons')
+              and not trail.get('attachRibbonsToTransform'))
+    if ((trail.get('mode', 0) != 0 and not ribbon) or trail.get('ratio', 1.0) < 1 or life.get('minMaxState', 0) != 0
+            or width.get('minMaxState', 0) not in ((0,) if ribbon else (0, 3))):
         e['unread'].add('trail')
         return
     over = trail.get('colorOverTrail') or {}
@@ -443,6 +471,10 @@ def trail_said(e, trail, turned=None):
     e['trail'] = {'life': _n(life.get('scalar', 1.0)), 'width': _n(width.get('scalar', 1.0)), 'colour': colour, 'alpha': alpha,
                   'world': bool(trail.get('worldSpace')), 'dies': bool(trail.get('dieWithParticles')),
                   'inherit': bool(trail.get('inheritParticleColor'))}
+    if ribbon:
+        e['trail']['join'] = 'particles'
+    if width.get('minMaxState', 0) == 3 and width.get('scalar'):    # between two constants: one of its own to each particle
+        e['trail']['width_random'] = _n(1 - width.get('minScalar', 0.0) / width['scalar'])
     aging = trail.get('colorOverLifetime') or {}
     if aging:
         got = numbers(e, colour_record(aging))
@@ -750,6 +782,45 @@ def worn(e, keys):
     return True
 
 
+def dissolved(e, combiner, keys, both):
+    """`dissolve_tex01_col_multi` drawn by the game's own sum (`dissolve`; read from the shader's compiled variants): the two colours
+    and both their alphas as the file holds them (the second's alpha of 10 stays 10) and the keys (j, k, m) by the share of the life.
+    The particle's own colour is no part of the sum, only its alpha. False, and `e` as it was, where it does not say all that."""
+    from . import lg_particles
+    if combiner != 'dissolve_tex01_col_multi' or 'dissolve' not in lg_particles.ON or not keys or 'colour_2' not in both or 'alpha_2' not in both:
+        return False
+    for k in ('mix', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'tint', 'tint_low'):
+        e.pop(k, None)
+    e.update(both)
+    e['combine'] = 'dissolve'
+    e['dissolve'] = [[_n(t), _n(j), _n(k), _n(m)] for t, (j, k, m) in sorted({key[3]: key[:3] for key in keys}.items())]
+    return True
+
+
+def dissolve_pictures(bundles, material, tree, controller, images):
+    """(the second picture, the third, each picture's place, each one's wraps) of a dissolving part: `_Texture1` and `_Texture2` as
+    they are stored (the program reads the second's three colours and the third's red), each laid as its own words say, with the
+    place its controller's slot gives it. All three are read at the sheet's places (a reading). None where one is not bound."""
+    envs = dict(tree['m_SavedProperties']['m_TexEnvs'])
+    bound = lambda k: (envs.get('_Texture%d' % k) or {}).get('m_Texture', {}).get('m_PathID')
+    if controller is None or not (bound(0) and bound(1) and bound(2)):
+        return None
+    names, wraps = [], []
+    for k in (0, 1, 2):
+        env = envs['_Texture%d' % k]
+        held = bundles.ref(material, env['m_Texture']).read()
+        scale, offset, wrap = placing(env, held)
+        wraps.append([WRAP_WORDS[w] for w in wrap])
+        if k:
+            name, image = held.m_Name + '-read', picture_held(held)
+            if scale != (1, 1) or offset != (0, 0):
+                image = placed(image, scale, offset, wrap)
+                name += '-st%g,%g,%g,%g,%d%d' % (*scale, *offset, *wrap)
+            images.setdefault(name, image)
+            names.append([name, 0, 0, getattr(held, 'm_ColorSpace', 1) == 0])
+    return names[0], names[1], places_of(controller), wraps
+
+
 def damps(module):
     """The share of its speed a particle keeps each frame under a limit of nothing (Unity's limit velocity over lifetime: the file's
     `dampen` of the speed over the limit is taken off a step, the whole speed here, what is laid on over its life with it); None
@@ -836,6 +907,9 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
             # Nothing of what is behind, behind an alpha test (Unity's 7: kept at or above the reference): the kept texels take
             # its place, the colour times the alpha, and write depth as solid things do.
             e['blend'], e['solid'], e['alpha_ref'] = 'over', True, _n(material['_AlphaRef'])
+        elif pair == (5, 0, 0) and material.get('_AlphaTest') == 0:
+            # Nothing of what is behind and no test (DRAGON ASCENT's sky): the colour times its alpha takes its place.
+            e['blend'], e['cover'] = 'over', True
         else:
             unread.add('blend pair')
         unread |= unknown_keywords(material.get('_keywords', ()))
@@ -896,7 +970,9 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     combiner = combiner_of(material or {})
     if combiner:
         e['combiner'] = combiner
-        if combiner.startswith('dissolve'):
+        if dissolved(e, combiner, (material or {}).get('_dissolve_keys') or (), both):
+            unread.discard('combiner ' + combiner)
+        elif combiner.startswith('dissolve'):
             e['combine'] = 'picture'
             e.pop('mix', None)
             for k in ('colour_2', 'colour_2_low', 'alpha_2', 'alpha_2_low', 'alpha_gain', 'alpha_cut', 'alpha_erode'):    # the first alpha alone
@@ -910,6 +986,7 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     renderer_said(e, renderer or {})
     light_bd(e, material or {}, unread, second)
     mul_bd(e, material or {}, unread)
+    tone_bd(e, material or {}, unread, second)
     sphere(e, material or {}, unread)
     ice(e, material or {}, unread)
     if 'ice' in e:
@@ -1480,6 +1557,7 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
     aparts = {}      # a picture held apart from the first (the sphere map's), by its game object
     furthers = {}    # and a second one so held
     worn = {}                                           # a game object's first material: its numbers and its picture's name
+    dissolves = {}                                      # a dissolving part's further pictures (`dissolve_pictures`)
     flow_only = set()                                   # game objects left out: nothing of ours can colour them
     from . import lg_particles                          # (it imports this module)
     controllers, pushes = {}, {}                        # a game object's `MaterialController`; what a pushed part wears
@@ -1560,6 +1638,10 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             linear = getattr(held, 'm_ColorSpace', 1) == 0      # Unity: 0 its values are linear ones
             images.setdefault(picture, image)
         worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t), t, picture and images[picture].size, raw
+        if picture and images is not None and 'dissolve' in lg_particles.ON and combiner_of(floats) == 'dissolve_tex01_col_multi':
+            held_three = dissolve_pictures(bundles, material, tree, controllers.get(t['m_GameObject']['m_PathID']), images)
+            if held_three:
+                dissolves[t['m_GameObject']['m_PathID']] = held_three
         if images is not None and combiner_of(floats) == 'lightparam01':
             tables[t['m_GameObject']['m_PathID']] = tables_of(bundles, material, tree)
     # (a game object's first picture's turn and scale; a pushed part's are its places')
@@ -1584,6 +1666,11 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             if raw and 'sheet grid' in made.get('unread', ()) and renderer.get('m_RenderMode') == 1:
                 made['grid_of'] = [raw, t['UVModule']['tilesX'], t['UVModule']['tilesY']]
         part = turns.get(t['m_GameObject']['m_PathID'])
+        three = dissolves.get(t['m_GameObject']['m_PathID']) if made.get('combine') == 'dissolve' else None
+        if three:                               # its picture's turn and scale are its place's (`places_of`)
+            part = None
+        elif made.get('combine') == 'dissolve':  # its pictures are not all there: the move is held
+            made['unread'] = sorted({*made.get('unread', ()), 'combiner dissolve_tex01_col_multi'})
         if part and picture and renderer and renderer.get('m_RenderMode') in (0, 1, 4) and (part[0] or (part[1], part[2]) != (1, 1)):
             turn, sx, sy = part
             sheet = t.get('UVModule') or {}
@@ -1613,6 +1700,9 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
                     made['further'] = furthers[t['m_GameObject']['m_PathID']]
                 if linear:
                     made['linear'] = True
+        if three and picture and fires(made):
+            made['apart'], made['further'], made['places'], made['wraps'] = three
+            made['places_by_life'] = True
         if picture and t['m_GameObject']['m_PathID'] in pushes:
             made.update(pushes[t['m_GameObject']['m_PathID']])
             made['unread'] = [u for u in made.get('unread', ()) if u != 'picture scroll']

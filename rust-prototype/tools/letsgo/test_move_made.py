@@ -1437,6 +1437,8 @@ def test_a_model_whose_material_names_pictures_its_file_holds_none_of_is_said(tm
     models = {n + '.gfbmdl': n + '.glb' for n in materials}
     held = {n: {'source': n} for n in materials}
     assert made.bare_models(models, str(tmp_path), held, materials.get) == ['crack.gfbmdl']
+    # One whose materials are drawn by their own program reads its pictures there.
+    assert made.bare_models(models, str(tmp_path), held, materials.get, {'crack.glb': {'m': {'program': {}}}}) == []
 
 
 def test_a_further_picture_that_lies_in_another_file_shapes_the_card_like_one_of_its_own():
@@ -2338,3 +2340,114 @@ def test_jump_kicks_foot_is_told_to_be_sized_by_its_foe():
     move = made.fitted({'steps': [{'do': 'model', 'file': 'ew026_foot_u.gfbmdl'}, {'do': 'model', 'file': 'other.gfbmdl'}]})
     assert move['steps'][0]['of_body'] == 1.8 and move['steps'][0]['tall'] == 1.66
     assert 'of_body' not in move['steps'][1]
+
+
+
+
+def test_a_stage_light_is_read_as_showing_nothing_under_its_switch(monkeypatch):
+    """RETALIATE's `EffBackGroundLightColor` (red, over frames 9 to 146): at the cut to the target the arena in the real game is
+    about half as bright and not red, which is what the file's own black veil at alpha 0.5 gives; the light shows nothing."""
+    from moves import lg_particles
+    move = {'unread': [{'code': 'EffBackGroundLightColor', 'count': 2, 'frames': [9, 146]}], 'steps': []}
+    assert made.lacks(move, {}, {}) == []
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'stage_light_unseen'})
+    assert made.lacks(move, {}, {}) == ['unread EffBackGroundLightColor']
+
+
+def test_a_pair_that_keeps_nothing_behind_with_no_alpha_test_is_a_cover():
+    """DRAGON ASCENT's sky (ew620_bg_space: source alpha, nothing of what is behind, no alpha test, no depth write): the colour
+    times its alpha takes the place of what is behind, among the blended parts and writing no depth."""
+    from moves import bd_particles
+    from test_move_particles import system
+    def of(**material):
+        return bd_particles.emitter('made', system(), material=dict(_SrcColor=5, _DestColor=0, _BlendOpColor=0, _ZWrite=0, **material))
+    cover = of(_AlphaTest=0, _AlphaRef=0)
+    assert (cover['blend'], cover.get('cover')) == ('over', True) and not cover.get('solid') and 'alpha_ref' not in cover
+    assert 'blend pair' not in cover.get('unread', ())
+    tested = of(_AlphaTest=7, _AlphaRef=0.5)
+    assert (tested.get('solid'), tested.get('alpha_ref')) == (True, 0.5) and 'cover' not in tested
+    assert 'blend pair' in of(_AlphaTest=7, _AlphaRef=0).get('unread', ())
+    assert 'cover' in made.DRAWN and 'cover' in made.ASKS
+
+
+def test_a_trail_width_between_two_constants_is_read_with_its_share():
+    """ELECTRO BALL's tails (ew486 thunder_tail): 0.75 and 0.5, each particle's own for its whole life (a reading)."""
+    from moves import bd_particles
+    def of(width):
+        e = {'unread': set()}
+        bd_particles.trail_said(e, {'mode': 0, 'ratio': 1.0, 'lifetime': {'minMaxState': 0, 'scalar': 0.5}, 'widthOverTrail': width})
+        return e
+    e = of({'minMaxState': 3, 'scalar': 0.75, 'minScalar': 0.5})
+    assert not e['unread'] and (e['trail']['width'], e['trail']['width_random']) == (0.75, 0.3333)
+    assert 'trail' in of({'minMaxState': 1, 'scalar': 1.0})['unread']
+    assert 'width_random' not in of({'minMaxState': 0, 'scalar': 1.0})['trail']
+
+
+def test_a_ribbon_through_the_particles_is_read():
+    """METAL BURST's line (ew368 rock_fly02_mod): Unity's trail mode 1, one ribbon through the emitter's particles."""
+    from moves import bd_particles
+    def of(**more):
+        e = {'unread': set()}
+        bd_particles.trail_said(e, dict({'mode': 1, 'ribbonCount': 1, 'lifetime': {'minMaxState': 0, 'scalar': 1.0},
+                                         'widthOverTrail': {'minMaxState': 0, 'scalar': 1.0}, 'inheritParticleColor': 1}, **more))
+        return e
+    e = of()
+    assert not e['unread'] and (e['trail']['join'], e['trail']['width'], e['trail']['inherit']) == ('particles', 1.0, True)
+    for more in ({'ribbonCount': 2}, {'splitSubEmitterRibbons': 1}, {'attachRibbonsToTransform': 1}):
+        assert 'trail' in of(**more)['unread'], more
+
+
+def test_a_smokes_tone_is_read_under_its_switch(monkeypatch):
+    """DRAGON HAMMER's smoke (ew692 real_smoke, keys 20, 10, 0, no depth test): the picture's red, times y, held to one, picks
+    between the two colours: a hard border (the real frames)."""
+    from moves import bd_particles, lg_particles
+    word = 'combiner zoffset_smoke_alphamask'
+    def of(keys=(20, 10, 0), ztest=0, through=True):
+        e, unread = ({'through': True} if through else {}), {word}
+        floats = {'_keywords': {'_COMBINER_ZOFFSET_SMOKE_ALPHAMASK'}, '_dissolve_keys': [tuple(keys) + (0.0,)], '_ZTest': ztest, '_ColorTextureExpression': 2}
+        bd_particles.tone_bd(e, floats, unread, {'colour_2': [[0.0, 0.76, 0.57, 0.42]]})
+        return e, unread
+    e, unread = of()
+    assert (e['tone'], e['combine'], e['mix'], 'colour_2' in e, unread) == (10.0, 'mix', True, True, set())
+    assert of(ztest=4, through=False)[1] == {word}, 'a depth offset over a depth test is not drawn'
+    # the third key is written by the vertex program and read by no fragment program (the game's compiled variants, a[0xe8])
+    assert of(keys=(0, 1, 1))[0]['tone'] == 1.0, 'DRACO METEOR (ew434)'
+    assert of(keys=(20, 10, 0))[0]['tone'] == 10.0 and of(keys=(20, 1, 15.48), ztest=0)[0]['tone'] == 1.0, 'ew021, ew438'
+    assert of(keys=(20, 1, 15.48), ztest=4, through=False)[1] == {word}, 'its x is still a depth figure over a depth test'
+    assert of(keys=(0, 1, 0), ztest=4, through=False)[0]['tone'] == 1.0
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'smoke_tone'})
+    assert of()[1] == {word}
+    assert 'tone' in made.DRAWN and 'tone' in made.ASKS
+
+
+def test_a_lit_mesh_with_a_normal_map_is_read_under_its_switch(monkeypatch):
+    """DRACO METEOR's rocks (`lightparam01_mulvertexcol_norml`): lit by the two tables, the normal bent by the first picture, and
+    the brightness picture kept to the outline (the real frames: a pale band there, none on the broad face)."""
+    from moves import bd_particles, lg_particles
+    word = 'combiner lightparam01_mulvertexcol_norml'
+    def of(draw='mesh'):
+        e, unread = {'draw': draw}, {word}
+        floats = {'_keywords': {'_COMBINER_LIGHTPARAM01_MULVERTEXCOL_NORML'}, '_dissolve_keys': [(0.46, 0.99, 0.0, 0.19)], '_fresnel': [0.0, 1.0]}
+        bd_particles.light_bd(e, floats, unread, {'colour_2': [[0.0, 0.17, 0.17, 0.17]]})
+        return e, unread
+    e, unread = of()
+    assert (e['lit'], e['rim'], e['normal'], e['linear'], unread) == ([0.46, 0.99], [0.0, 1.0], True, True, set())
+    assert of('card')[1] == {word}
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'light_norml'})
+    assert of()[1] == {word}
+    assert 'normal' in made.DRAWN and 'rim' in made.DRAWN
+
+
+def test_a_dissolve_passes_the_gate_only_under_its_switch(monkeypatch):
+    """BUG-c6de142b: a dissolve's record is played where the game's sum is switched on; without it, and with no keys for the
+    stand-in, the combiner still holds its move."""
+    from moves import bd_particles, lg_particles, made
+    from test_move_particles import ramp, system
+    colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
+    words = {'_ColorTextureExpression': 1.0, '_keywords': {'_COMBINER_DISSOLVE_TEX01_COL_MULTI', '_COMBINERANIM0'}}
+    held = lambda keys: made.lacks({'unread': [], 'steps': [{'do': 'particle', 'file': 'f'}]}, {'f': [bd_particles.emitter('made', system(CustomDataModule=colours), {**words, **keys})]}, {})
+    assert held({'_dissolve_keys': [(0.9, 1.84, 1.0, 0.0)]}) == []
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'dissolve'})
+    assert held({}) != []
+
+

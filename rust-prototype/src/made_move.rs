@@ -304,6 +304,10 @@ pub enum Blend {
 pub struct Trail {
     pub life: f32,
     pub width: f32,
+    /// The share of `width` a particle's own strip may be narrower by, its own for its whole life (0: all alike).
+    pub width_random: f32,
+    /// "particles": one strip through the emitter's live particles in birth order, not one behind each.
+    pub join: String,
     pub colour: Vec<[f32; 4]>,
     pub alpha: Vec<[f32; 2]>,
     pub world: bool,
@@ -422,6 +426,9 @@ pub struct Emitter {
     /// Let's Go: the wearing program multiplies the picture by the point's alpha before it takes the wear off.
     #[serde(default)]
     pub erode_points: bool,
+    /// The mesh's points' own colour is added to what the pictures made, not multiplied into it (`lg_program.adds_points`).
+    #[serde(default)]
+    pub points_added: bool,
     /// Let's Go: the emitter of this file whose turns by chance are this one's too (born together: our grouping).
     pub turns_with: Option<u32>,
     /// Let's Go, a card of two pictures kept apart: where each lies (`placed`); empty: the pictures of `slide`.
@@ -538,6 +545,20 @@ pub struct Emitter {
     /// Brilliant Diamond's blend pairs beyond the five words: the alpha taken for 1 (lying over, a solid thing), and a picture
     /// whose colour already carries its alpha.
     pub solid: bool,
+    /// Its colour times its alpha takes the place of what is behind it, and no depth is written (DRAGON ASCENT's sky).
+    #[serde(default)]
+    pub cover: bool,
+    /// A smoke's two colours mixed by its picture's red times this, held to one (0: none).
+    #[serde(default)]
+    pub tone: f32,
+    /// `dissolve_tex01_col_multi`, drawn by the game's own sum: [share of the life, j, k, m], straight between.
+    pub dissolve: Vec<[f32; 4]>,
+    /// The first picture is a map that bends the lit mesh's normal (its stored values), and its highlight picture is kept to the
+    /// outline: none where the eye meets the face squarely (`rim`: the two facings it steps between).
+    #[serde(default)]
+    pub normal: bool,
+    #[serde(default)]
+    pub rim: [f32; 2],
     pub premultiplied: bool,
     /// Brilliant Diamond: how the material puts the picture and the two colours together (moves/FORM.md, `combine`).
     pub combine: String,
@@ -637,6 +658,8 @@ pub enum Combine {
     Product,
     /// That plus the second colour.
     Add,
+    /// `made_material::dissolved`: the two colours, the second along the noise's edge.
+    Dissolve,
 }
 
 /// A mesh particle's mesh: points in the player's space, the picture's points from its top, triangles three numbers each.
@@ -714,6 +737,51 @@ pub struct Look {
     /// A part shaded and highlighted by its own tables, read against one light.
     #[serde(default)]
     pub lit: Option<LitBy>,
+    /// The material's own program, which draws the part in place of the rest of this.
+    #[serde(default)]
+    pub program: Option<Program>,
+}
+
+/// An effect material's own fragment program as the maker read it (`moves/model_program.py`): its text, what it is fed and how
+/// its part is laid on.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Program {
+    /// `fn program(a: array<vec4<f32>, 8>) -> vec4<f32>`.
+    pub shader: String,
+    #[serde(default)]
+    pub numbers: Vec<f32>,
+    #[serde(default)]
+    pub colours: Vec<[f32; 4]>,
+    /// The pictures' files and how each lies past its edge, by handle.
+    #[serde(default)]
+    pub pictures: Vec<String>,
+    #[serde(default)]
+    pub wraps: Vec<[u8; 2]>,
+    /// What each input of the program is worked from, by its place.
+    #[serde(default)]
+    pub inputs: HashMap<String, String>,
+    /// `solid`, `over` or `premultiplied`.
+    pub blend: String,
+    #[serde(default)]
+    pub cull: u8,
+    #[serde(default)]
+    pub through: bool,
+    /// The numbers the model's animation moves, by their place: keys of (seconds, value).
+    #[serde(default)]
+    pub tracks: HashMap<String, Vec<[f32; 2]>>,
+}
+
+impl Program {
+    /// The numbers where the model's own animation stands.
+    pub fn numbers_at(&self, secs: f32) -> Vec<f32> {
+        let mut out = self.numbers.clone();
+        for (place, keys) in &self.tracks {
+            if let Some(n) = place.parse::<usize>().ok().and_then(|at| out.get_mut(at)) {
+                *n = at_keys(keys, secs, 1, *n);
+            }
+        }
+        out
+    }
 }
 
 /// The shade and the highlight of an effect material (reports of its program): both tables are read by how squarely the surface
@@ -1070,8 +1138,12 @@ pub struct Sprite {
     pub behind: bool,
     /// A trail: its points in the world from head to tail with their colours; `size[0]` is its width. Empty: a particle.
     pub strip: Vec<([f32; 3], [f32; 4])>,
+    /// A strip whose points are not all as wide: each point's width (empty: all `size[0]`).
+    pub strip_wide: Vec<f32>,
     /// A mesh whose pictures are laid more than once or slide: how each lies now (`laid`).
     pub lie: Option<[[f32; 4]; 2]>,
+    /// A dissolve now: (j, k, m), the second colour's alpha, the particle's own.
+    pub dissolve: Option<([f32; 3], f32, f32)>,
     /// A card laid apart: how its third picture lies, and how far each of the three is turned (radians).
     pub apart: Option<([f32; 4], [f32; 3])>,
 }
@@ -2581,6 +2653,8 @@ impl Made {
         // (Let's Go says no limit of its own: its count is drawn whole, TOXIC's 300 droplets, up to the bound on births)
         let most = if e.most > 0 { e.most as usize } else if self.lets_go() { 10 * MOST } else { MOST };
         let share = most as f32 / living.max(most) as f32;
+        // The points of a line through the particles: (birth, place, colour, width), and a particle of it to be drawn as.
+        let (mut line, mut as_one) = (Vec::new(), None);
         for (index, born) in fired {
             // (the second chance is the turn about the shape: in equal parts, each particle takes the next)
             // (9, 11, 12, 16 to 18 and 20 are the turns: a part born with another takes that one's)
@@ -2686,6 +2760,7 @@ impl Made {
                 _ if e.light.is_some() && e.mesh.is_some() => (Combine::Mix, true),
                 // The ice combiner mixes its two colours whatever the word says.
                 _ if iced => (Combine::Mix, true),
+                "dissolve" if !e.dissolve.is_empty() => (Combine::Dissolve, true),
                 "add" => (Combine::Add, true),
                 "mix" => (Combine::Mix, true),
                 "colour" | "picture" => (Combine::Product, false),
@@ -2768,6 +2843,12 @@ impl Made {
             rgba[3] *= view_fade_at(fade, 1.);
         }
         let view_fade = e.view_fade.filter(|_| e.mesh.is_some());
+        // A dissolve's two alphas are inside its sum, the particle's own apart from them: every fade is that one's.
+        let dissolve = (combine == Combine::Dissolve).then(|| {
+            let own = alpha(&e.tint_alpha, &e.tint_alpha_low) * over[3] * tint[3] * faded;
+            rgba[3] = alpha(&e.alpha, &e.alpha_low);
+            ([1, 2, 3].map(|a| at_keys(&e.dissolve, t, a, 1.)), alpha(&e.alpha_2, &e.alpha_2_low), own)
+        });
         let masked = e.picture.as_ref().is_some_and(|p| p.third.is_some()) && e.places.is_empty();
         let apart = (!e.places.is_empty() || masked).then(|| {
             let wraps = e.picture.as_ref().map_or([0.; 6], |p| {
@@ -2779,7 +2860,7 @@ impl Made {
                 false => placed(&e.places, if e.places_by_life { t } else { age }, r(30), wraps),
             }
         });
-        let sprite = Sprite { plus, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
+        let sprite = Sprite { plus, dissolve, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
             // Each particle's own chance place, by the number `placed` takes for a card's.
             let at: [[f32; 2]; 2] = std::array::from_fn(|i| {
                 let [from, chance] = [&e.slide_at, &e.slide_chance].map(|v| v.get(i).copied().unwrap_or([0.; 2]));
@@ -2787,7 +2868,10 @@ impl Made {
             });
             laid_from(&e.slide, &at, e.picture.as_ref().map_or([2.; 4], |p| p.wraps()), age)
         }, |(lie, _)| [lie[0], lie[1]])) };
-        if let Some(trail) = &e.trail {
+        if let Some(trail) = e.trail.as_ref().filter(|t| t.join == "particles") {
+            line.push((born, sprite.pos, if trail.inherit { sprite.rgba } else { [1.; 4] }, sprite.size[0] * trail.width));
+            as_one = Some(sprite.clone());
+        } else if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
                 .map(|k| {
@@ -2806,13 +2890,19 @@ impl Made {
                     (point, [colour(1), colour(2), colour(3), own[3] * at_keys(&trail.alpha, u, 1, 1.) * at_keys(&trail.over_life.alpha, aged, 1, 1.)])
                 })
                 .collect();
-            let wide = sprite.size[0] * trail.width;
-            out.push(Sprite { strip, size: [wide, wide], rgba: [1.; 4], along: None, turn3: None, cut: false, erode: None, ..sprite.clone() });
+            let wide = sprite.size[0] * trail.width * (1. - trail.width_random * r(41));
+            out.push(Sprite { strip, size: [wide, wide], rgba: [1.; 4], along: None, turn3: None, cut: false, erode: None, dissolve: None, ..sprite.clone() });
         }
         // Past its life only a trail that stays is left.
         if e.draw != "none" && (e.endless || age < life) {
             out.push(sprite);
         }
+        }
+        if let Some(one) = as_one.filter(|_| line.len() > 1) {
+            line.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let strip: Vec<_> = line.iter().map(|p| (p.1, p.2)).collect();
+            let strip_wide: Vec<f32> = line.iter().map(|p| p.3).collect();
+            out.push(Sprite { pos: strip[0].0, strip, strip_wide, rgba: [1.; 4], along: None, turn3: None, cut: false, erode: None, dissolve: None, ..one });
         }
     }
 }
@@ -2860,7 +2950,7 @@ const WEATHER_FILES: [(&str, &str); 5] = [
 
 /// Let's Go's own sequences of the ball's light: the two send-outs at a battle's start, the one in mid battle, the recall at a
 /// switch and the return at a faint. Each is played under its own name.
-const EVENT_FILES: [&str; 5] = ["ee410", "ee420", "ee630", "ee610", "ee620"];
+const EVENT_FILES: [&str; 7] = ["ee410", "ee420", "ee630", "ee610", "ee620", "ee002", "es010"];
 
 /// The files Setup made under `made`, each as (the name it is played by, its file's stem): a status's sequence (`STATUS_FILES`)
 /// and `<number>.json` under the game's name for that number. Which are made is Setup's to say; a file under a number no shipped
@@ -2977,6 +3067,57 @@ mod mesh_start_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_lit_mesh_with_a_normal_map_says_so() {
+        let e: super::Emitter = serde_json::from_str(r#"{"normal":true,"rim":[0,1]}"#).expect("reads");
+        assert!(e.normal && e.rim == [0., 1.]);
+    }
+
+    #[test]
+    fn a_smokes_tone_is_read() {
+        let e: super::Emitter = serde_json::from_str(r#"{"tone":10}"#).expect("reads");
+        assert_eq!(e.tone, 10.);
+    }
+
+    #[test]
+    fn a_ribbon_runs_through_the_emitters_particles_in_birth_order() {
+        let of = |trail: &str| brilliant(&format!(r#"{{"count":1,"every":2,"duration":6,"life":20,"size":[1,1,1],"size_random":[0.6,0,0],"direction":[0,1,0],"push":0.5,"draw":"none"{trail}}}"#));
+        let made = of(r#","trail":{"life":1,"width":1,"join":"particles","inherit":true}"#);
+        let sprites = made.sprites(8., anchor);
+        assert_eq!(sprites.len(), 1, "one strip for the emitter");
+        let strip = &sprites[0];
+        assert!(strip.strip.len() > 2 && strip.strip_wide.len() == strip.strip.len(), "{:?}", strip.strip_wide);
+        // the oldest first: it has flown the furthest
+        assert!(strip.strip.windows(2).all(|p| p[0].0[1] > p[1].0[1]), "{:?}", strip.strip.iter().map(|p| p.0[1]).collect::<Vec<_>>());
+        assert!(strip.strip_wide.iter().any(|w| (w - strip.strip_wide[0]).abs() > 1e-4), "each as wide as its own particle");
+        assert!(of(r#","trail":{"life":1,"width":1,"join":"particles"}"#).sprites(1., anchor).is_empty(), "one particle makes no line");
+    }
+
+    #[test]
+    fn a_trails_width_between_two_is_each_particles_own() {
+        let of = |random: &str| brilliant(&format!(r#"{{"count":2,"life":20,"size":[1,1,1],"trail":{{"life":0.5,"width":0.75,"world":true{random}}}}}"#));
+        let widths = |made: &super::Made, frame: f32| made.sprites(frame, anchor).iter().filter(|s| !s.strip.is_empty()).map(|s| s.size[0] / super::UNIT).collect::<Vec<_>>();
+        let uneven = of(r#","width_random":0.3333"#);
+        let early = widths(&uneven, 4.);
+        assert_eq!(early.len(), 2);
+        assert!(early.iter().all(|w| (0.49..=0.76).contains(w)) && (early[0] - early[1]).abs() > 1e-4, "{early:?}");
+        assert_eq!(widths(&uneven, 12.), early, "each its own for its whole life");
+        assert!(widths(&of(""), 4.).iter().map(|w| (w - 0.75).abs() < 1e-4).eq([true, true]));
+    }
+
+    #[test]
+    fn a_cover_is_read_and_is_no_solid() {
+        let e: super::Emitter = serde_json::from_str(r#"{"cover":true}"#).expect("reads");
+        assert!(e.cover && !e.solid);
+    }
+
+    #[test]
+    fn a_mesh_whose_points_colour_is_added_says_so() {
+        let e: super::Emitter = serde_json::from_str(r#"{"points_added":true}"#).expect("reads");
+        assert!(e.points_added);
+        assert!(!serde_json::from_str::<super::Emitter>("{}").expect("reads").points_added);
+    }
+
     use super::*;
 
     #[test]
@@ -3118,14 +3259,14 @@ mod tests {
         std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
         assert!(read(&dir).is_empty(), "no file, no look");
         let one = r#"{"format":1,"move":{"rate":60,"end":1,"steps":[]},"files":{}}"#;
-        for name in ["ee410", "ee420", "ee430", "ee610", "ee620", "ee630"] {
+        for name in ["ee002", "es010", "ee410", "ee420", "ee430", "ee610", "ee620", "ee630"] {
             std::fs::write(dir.join(format!("letsgo_effects/made/{name}.json")), one).expect("file");
         }
         let found = read(&dir);
         std::fs::remove_dir_all(&dir).expect("gone");
         let mut names: Vec<_> = found.keys().copied().collect();
         names.sort_unstable();
-        assert_eq!(names, ["ee410", "ee420", "ee610", "ee620", "ee630"]);
+        assert_eq!(names, ["ee002", "ee410", "ee420", "ee610", "ee620", "ee630", "es010"]);
     }
 
     /// The recall's light in the numbers of its design: the beam's root stands beside and behind the Pokemon at a trainer's waist,
@@ -3210,8 +3351,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("made-statuses-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
         let one = r#"{"format":1,"move":{"rate":60,"end":1,"steps":[]},"files":{}}"#;
-        // (es008 and es009 are a stat's rise and fall: es010 is the number with no status)
-        for n in (1..=7).chain([10]) {
+        // (es008 and es009 are a stat's rise and fall: es012 is a number the battle asks nothing of)
+        for n in (1..=7).chain([12]) {
             std::fs::write(dir.join(format!("letsgo_effects/made/es{n:03}.json")), one).expect("file");
         }
         let found = read(&dir);
@@ -4169,6 +4310,18 @@ mod tests {
         assert!((first[0].abs() - 1.).abs() < 1e-4 && (first[1] - 0.5).abs() < 1e-4, "{first:?}");
         assert!((next[0] + first[0]).abs() < 1e-4 && (next[1] + 0.5).abs() < 1e-4, "{next:?}");
         assert!(off(at(20.)).iter().all(|v| v.abs() < 1e-4), "{:?}", off(at(20.)));
+    }
+
+    /// BUG-c6de142b, FLAME WHEEL's `fire_plus`: the keys at the particle's age, both alphas inside the sum, its own apart.
+    #[test]
+    fn a_dissolving_particle_carries_its_keys_and_both_alphas() {
+        let m = brilliant(r#"{"count":1,"life":20,"size":[1,1,1],"combine":"dissolve","dissolve":[[0,0.9,1.84,1],[1,0.85,0.42,1]],
+            "colour":[[0,1,0.5,0.2]],"alpha":[[0,0.42]],"colour_2":[[0,0.29,0.2,0.14]],"alpha_2":[[0,10]]}"#);
+        let one = m.sprites(10., |_, _| Anchor { pos: [0.; 3], yaw: 0. }).remove(0);
+        assert_eq!(one.combine, Combine::Dissolve);
+        let ([j, k, m], second, own) = one.dissolve.expect("a dissolve");
+        assert!((j - 0.875).abs() < 1e-3 && (k - 1.13).abs() < 1e-3 && m == 1. && second == 10. && own == 1., "{j} {k} {m} {second} {own}");
+        assert!((one.rgba[3] - 0.42).abs() < 0.01 && one.second.is_some(), "{:?}", one.rgba);
     }
 
     #[test]
@@ -6171,5 +6324,18 @@ mod dim_veil_tests {
         };
         assert!((of("[0.0,0.0,0.05]") - (1. - 0.3_f32.powf(2.2))).abs() < 1e-4, "night blue: {}", of("[0.0,0.0,0.05]"));
         assert!((of("[1.0,0.2,0.0]") - 0.7).abs() < 1e-4, "a bright one is as it was");
+    }
+}
+
+#[cfg(test)]
+mod program_tests {
+    #[test]
+    fn a_looks_program_is_read() {
+        let text = r#"{"rim":[0,0,0],"power":1,"program":{"shader":"x","numbers":[1,2],"blend":"over","pictures":["p.png"],"wraps":[[1,0]],"inputs":{"3":"uv0"},"tracks":{"1":[[0,2],[1,4]]}}}"#;
+        let look: super::Look = serde_json::from_str(text).expect("reads");
+        let program = look.program.expect("its program");
+        assert_eq!((program.pictures.len(), program.inputs["3"].as_str(), program.cull), (1, "uv0", 0));
+        assert_eq!(program.numbers_at(0.5), vec![1., 3.]);
+        assert_eq!(serde_json::from_str::<super::Look>(r#"{"rim":[0,0,0],"power":1}"#).expect("one without").program, None);
     }
 }

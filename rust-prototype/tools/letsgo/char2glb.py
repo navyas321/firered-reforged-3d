@@ -1439,7 +1439,7 @@ def rest_as_standing(materials, standing):
 
 def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, flip_v=True, size_rule=None, walk_floor_pct=None,
             stand=False, battle_clips=None, shiny=False, max_raise_m=0.10, files=None, shiny_out=None, measured=None, travels=False, hide=(),
-            ride=False):
+            ride=False, programs=None):
     """stand: a person or a thing (the people's import, PM-2): the model is raised or lowered so its usual lowest point in
     its standing clip (Idle; the bind pose for a thing with no clip) is on the floor, when it is more than
     STAND_TOLERANCE_M off it (D-318). Not used for a Pokemon (MR-8), whose floor is set by the height rules below."""
@@ -1583,6 +1583,18 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             tn, (tu, tv), cut, blend = material_rules(m, mat, texdir, tn, poly, cols, flip_v,
                                                       file_rest(mat) if listed else pair_rests.get(poly['material']),
                                                       face_offsets(mat, face_motion['tables'].get('eye01')) if listed else None)
+            if programs and mat['name'] in programs:
+                # The player draws this part with the material's own program: the mesh keeps what that reads, no picture is baked.
+                extra = dict(attrs)
+                if 4 in cols:
+                    extra['TEXCOORD_1'] = g.acc([(u[0], 1.0 - u[1] if flip_v else u[1]) for u in cols[4]], 'VEC2')
+                if 7 in cols:
+                    extra['COLOR_0'] = g.acc([tuple(x / 255.0 for x in c[:4]) for c in cols[7]], 'VEC4')
+                mid = g.material(mat['name'], None, False, True, None, char_extras(g, m, mat, texdir, None))
+                if programs[mat['name']] != 'solid':
+                    g.j['materials'][mid]['alphaMode'] = 'BLEND'
+                prims.append(dict(attributes=extra, indices=g.acc(poly['faces'], 'SCALAR', comp=5125, target=34963), material=mid))
+                continue
             card = None
             fx_picture, fx_factor = (None, None) if tn else fx_colour(m, mat, texdir)
             tn = tn or fx_picture

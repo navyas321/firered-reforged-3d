@@ -1,0 +1,7 @@
+{
+  "id": "effects-model-programs",
+  "areas": "all",
+  "changes": "The effect models that bring a shader of their own keep what it needs",
+  "gains": "SEISMIC TOSS's globe and EARTHQUAKE's ground are drawn as Let's Go's own shaders draw them",
+  "at": "2.2.6"
+}
