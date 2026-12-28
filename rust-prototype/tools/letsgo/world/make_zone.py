@@ -3029,7 +3029,7 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
             if edge['top'] and 'foot' not in edge:      # a cliff's flat foot goes under the floor and the sea: it stood out of the water in teeth
                 h, up = h - sink, up * (edge['top'] + sink - TOP_UNDER) / edge['top']
             out.append(dict(model=uri, at=[x, round(h + lift * up, 4), z], turn=turn, scale=[scale, round(up, 4), 1], dress=True))
-    if not ground and zone.get('kind') in OPEN:
+    if not ground and (zone.get('kind') in OPEN or zone.get('sky')):      # a summit is a cave under the open sky: a smooth ramp without them (BUG-5e1a7bdb)
         if dress.get('stairs'):
             out += stair_pieces(made_ground.laid(zone, under), dress['stairs'])
     if ground and zone.get('kind') == 'room':      # a floor that ends over water: the wall's block under it, the quay's face
@@ -5369,10 +5369,10 @@ def furniture_faces(model, origin):
 SMALL_HALF = 0.12      # half the width of a small thing (a cup), cells
 
 
-def small_stand(tris, x, z, foot):
+def small_stand(tris, x, z, foot, half=(SMALL_HALF, SMALL_HALF), taken=()):
     """(dx, dz) from the middle of cell (x, z) to the nearest spot, the middle itself first, where a placed thing's flat top lies at `foot` under
-    the whole of a small thing with nothing on it: a desk's box takes in cells its top does not reach (the chair's). None where there is none
-    within a cell."""
+    the whole of a small thing with nothing on it: a desk's box takes in cells its top does not reach (the chair's). `half`: the thing's own
+    half width and depth; `taken`: (x0, x1, z0, z1) of what already stands there. None where there is none within a cell."""
     def over(c, px, pz):
         s = [(c[(i + 1) % 3][0] - c[i][0]) * (pz - c[i][2]) - (c[(i + 1) % 3][2] - c[i][2]) * (px - c[i][0]) for i in range(3)]
         return all(v >= 0 for v in s) or all(v <= 0 for v in s)
@@ -5381,7 +5381,10 @@ def small_stand(tris, x, z, foot):
     steps = [k / 4 for k in range(-4, 5)]
     for dx, dz in sorted(((dx, dz) for dx in steps for dz in steps), key=lambda d: (d[0] * d[0] + d[1] * d[1], abs(d[1]), d)):
         cx, cz = x + 0.5 + dx, z + 0.5 + dz
-        for px, pz in ((cx, cz), (cx - SMALL_HALF, cz), (cx + SMALL_HALF, cz), (cx, cz - SMALL_HALF), (cx, cz + SMALL_HALF)):
+        hx, hz = half
+        if any(cx - hx < x1 and cx + hx > x0 and cz - hz < z1 and cz + hz > z0 for x0, x1, z0, z1 in taken):
+            continue
+        for px, pz in ((cx + hx * i / 2, cz + hz * j / 2) for i in (0, -2, 2, -1, 1) for j in (0, -2, 2, -1, 1)):
             heights = [h for h, c in flat if over(c, px, pz)]
             top = [h for h in heights if abs(h - foot) <= 0.1]
             if not top or any(max(top) + 0.04 < h < max(top) + 0.5 for h in heights):
@@ -5441,6 +5444,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
     answers = {(tuple(a['cell']), a['behavior']) for what, a in asked if what == 'act'}
     stands = [a for what, a in asked if what == 'act']
     stands_at = {(tuple(a['cell']), a['behavior']): a for a in stands}
+    on_tops = []      # (x0, x1, z0, z1) of the small things already stood on a top
     drop = made_furniture.unstood(stands, planted)
     for (x, z), behavior in made_furniture.lacking([a for a in stands if (tuple(a['cell']), a['behavior']) not in drop], zone):
         span = 1
@@ -5448,7 +5452,9 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
             span += 1
         if behavior in THIN_ICE:      # an act of the floor: cell_things() lays the ice
             continue
-        if behavior in made_furniture.MADE_BY_RULE:
+        if behavior == made_furniture.acts.COMPUTER and stands_at.get(((x, z), behavior), {}).get('hang'):
+            made = pieces.by_rule('wall_screen')      # BUG-5e1a7bd8: Let's Go's own pane alone is a bare dark square
+        elif behavior in made_furniture.MADE_BY_RULE:
             kind = made_furniture.MADE_BY_RULE[behavior]      # a switch where Let's Go has no plate is a copy of the zone's own plate
             made = kind == 'floor_switch' and pieces.plate(zone['zone']) or pieces.by_rule(kind)
         else:
@@ -5480,9 +5486,14 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
         middle = x + span / 2 + dx * edge
         deep = south or row + 0.5 + dz * edge
         if behavior in made_furniture.acts.SMALL and model and tuple((x, z)) in made_furniture.acts.holders(zone.get('furniture', ())):
-            on_top = small_stand(list(furniture_faces(model, zone['origin'])), x, z, floor + pieces.low.get(uri, 0) * scale)
+            wide_, deep_ = getattr(pieces, 'size', {}).get(uri, (0, 0))
+            half = max(SMALL_HALF, wide_ * scale / 2), max(SMALL_HALF, deep_ * scale / 2)
+            if turn % 180:
+                half = half[::-1]
+            on_top = small_stand(list(furniture_faces(model, zone['origin'])), x, z, floor + pieces.low.get(uri, 0) * scale, half, on_tops)
             if on_top:      # held by a holder whose top is not under its own cell: on the top beside it
                 middle, deep = middle + on_top[0], deep + on_top[1]
+                on_tops.append((middle - half[0], middle + half[0], deep - half[1], deep + half[1]))
         row_ = stands_at.get(((x, z), behavior), {})
         if row_.get('hang'):      # the layer says where on the room's wall it hangs (layers/hang.py): the maker looks for nothing
             middle, floor, deep, scale = on_wall(pieces.triangles(uri), row_['hang'], row_.get('instead_of'))
