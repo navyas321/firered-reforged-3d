@@ -1890,6 +1890,14 @@ def test_a_screen_card_rooted_outside_the_view_shows_only_the_edge_inside(tmp_pa
     assert screen(tmp_path, (7, 1.5), place=(0, 10, 0), picture=dict(ramp), pivot=[0, 0.5, 0])
 
 
+def test_a_screen_card_whose_turn_figures_are_all_nought_does_not_turn(tmp_path):
+    """NIGHT SLASH's wind card says three turns of 0: it stands as placed, and its edges lie outside the view."""
+    still = [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]
+    assert not screen(tmp_path, (7, 7), turn3=still)
+    assert screen(tmp_path, (7, 7), turn3=[[0.0, 0.0], [0.0, 0.0], [90.0, 0.0]])
+    assert screen(tmp_path, (7, 7), turn3=[[0.0, 1.0], [0.0, 0.0], [0.0, 0.0]])
+
+
 def test_a_screen_card_with_no_placing_over_the_whole_view_is_not_open(tmp_path):
     e = {'picture': ringed(tmp_path, 255, 255), 'size': [4, 4, 4]}
     move = {'steps': [{'at': 0, 'to': 30, 'do': 'particle', 'handle': 1, 'file': 'a', 'draw_type': 2}]}

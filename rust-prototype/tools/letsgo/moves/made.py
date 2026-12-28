@@ -1363,11 +1363,16 @@ def screens_of(move):
     return {'screens': screens} if screens else {}
 
 
+def turns(figures):
+    """Whether any figure of a card's turn words is not nought."""
+    return any(map(turns, figures)) if isinstance(figures, (list, tuple)) else bool(figures)
+
+
 def seen_edge(name, e, out_dir, poses):
     """Whether a border the picture of the screen card `e` shows at lies inside the view in any of `poses`. A card that turns, or
     has no size said, is taken to show it (nothing is read of where its borders then lie)."""
     size = e.get('size')
-    if not size or e.get('turn') or e.get('turn3') or e['picture'].get('quarter'):
+    if not size or turns(e.get('turn')) or turns(e.get('turn3')) or e['picture'].get('quarter'):
         return True
     pivot = e.get('pivot') or (0, 0, 0)
     shown = sides_shown(name, e, out_dir)
