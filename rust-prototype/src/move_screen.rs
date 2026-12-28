@@ -578,9 +578,12 @@ pub(super) fn update(
 /// The wash a made move's `tint` puts on a Pokemon.
 fn made_wash(w: [f32; 4], user: bool) -> [f32; 4] {
     // Bounded as our own moves' washes are (move_tasks: at most 0.65 of the colour).
-    // But a made move's own darkening of its user goes as far as its file says (Harden turns it black); light does not.
-    let most = if user { 0.65 + 0.35 * (1. - w[0].max(w[1]).max(w[2]).clamp(0., 1.)) } else { 0.65 };
-    [w[0], w[1], w[2], w[3].min(most)]
+    // But a made move's own darkening of its user goes as far as its file says (Harden turns it black), and so does a colour on either
+    // side (TOXIC's magenta at 0.8 on its foe); white light does not.
+    let (high, low) = (w[0].max(w[1]).max(w[2]), w[0].min(w[1]).min(w[2]));
+    let hue = if high > 0. { ((high - low) / high).clamp(0., 1.) } else { 0. };
+    let dark = if user { 1. - high.clamp(0., 1.) } else { 0. };
+    [w[0], w[1], w[2], w[3].min(0.65 + 0.35 * hue.max(dark))]
 }
 
 /// (the colour, the light to add, and the share of its own light and shine the material keeps: all of it up to the bound, none
@@ -856,6 +859,17 @@ mod tests {
         assert_eq!(made_wash([0., 0., 0., 1.], false)[3], 0.65, "the other side keeps it");
         assert_eq!(made_wash([0.2, 0., 0.8, 0.4], true), [0.2, 0., 0.8, 0.4], "a wash under the bound is as the file says");
         assert_eq!(washed([0., 0., 0., 0.65], Color::WHITE).2, 1., "up to the bound its own light and shine stay");
+    }
+
+    /// TOXIC's file lays (0.7, 0.1, 0.5) at power 0.8 on its foe: a yellow body comes out that share of the way to it.
+    #[test]
+    fn a_made_colour_on_the_foe_goes_as_far_as_its_file_says() {
+        let body = Color::srgb(0.98, 0.82, 0.24);
+        let (own, light, _) = washed(made_wash([0.7, 0.1, 0.5, 0.8], false), body);
+        let (own, body, tint) = (own.to_linear(), body.to_linear(), Color::srgb(0.7, 0.1, 0.5).to_linear());
+        let shown = [own.red + light.red, own.green + light.green, own.blue + light.blue];
+        let asked = [(body.red, tint.red), (body.green, tint.green), (body.blue, tint.blue)].map(|(b, t)| b * 0.2 + t * 0.8);
+        assert!(shown.iter().zip(asked).all(|(s, a)| (s - a).abs() < 0.02), "{shown:?} for {asked:?}");
     }
 
     /// TOXIC's foe: the share that is washed is the tint's, not its own colour.
