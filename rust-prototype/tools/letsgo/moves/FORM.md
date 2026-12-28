@@ -194,7 +194,7 @@ not give, or the reader does not know in that game, is left out.
 | `second_places` | Let's Go, a mesh: which of its two pictures (0 the first, 1 the second) its own program reads at the mesh's second set of places (`uv2`) |
 | `pivot` (Let's Go) | the card hangs by this share of its size: half the block's words 0x0d0 and 0x0d4 (two Diamond twins) |
 | `toward_eye` | Let's Go: the particle is drawn this many units nearer the eye than it stands (negative: farther), along the view |
-| `through` | no depth test: laid over whatever stands before it (a camera flash, the jaws of a bite) |
+| `through` | no depth test: laid over whatever stands before it (a camera flash, the jaws of a bite); also, a reading, on Let's Go's standing added sparkles born in a filled ball, which the real game shows over the body they are born in |
 | `combiner` | Brilliant Diamond: the material's combiner, by its keyword's name; it keeps the move's look until it has a drawing. A dissolve whose material has keys is drawn by a stand-in: its picture wears away (`alpha_erode`), as much as the second key has fallen or, where it does not fall, by the reader's own curve, and the second colour draws the dark parts |
 | `play`, `first` | how a sheet's cells are played when not once through: `held` (the cell `first`), `random` (one cell a particle) |
 | `unread` | the names of what the file says and the reader does not read. The move keeps our look for `colour state`, `combine`, `blend pair`, `render mode`, `sheet grid`, `fresnel`, `sub-emitter`, `trail`, `primitive colour`, `primitive alpha`, `alpha expression`, `picture channel` (a channel number past the known ones), `combiner <name>` and `keyword <name>` (a material keyword the reader has no row for); the others are only said |

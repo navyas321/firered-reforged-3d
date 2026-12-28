@@ -66,7 +66,7 @@ def said(block):
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`), 'bend' (a distortion emitter, 0x908 = 1: it paints nothing and bends what is behind it).
 # A kind that is not here is read and changes nothing (a distortion emitter then keeps its move from being made).
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'sparkles'))
 # How far a distortion's shift reaches: the number its program adds to the projected place, in units of the game's world.
 BEND_REACH = 25.0
 
@@ -525,6 +525,16 @@ def faces_eye(e, block):
     return e
 
 
+def sparkles_unhidden(e):
+    """A move's own sparkles (a reading, by Let's Go's HARDEN): parts born standing in a filled ball about a body and added are
+    drawn over it. The file asks for a depth test, which hides every one born inside the body; the real game shows the large
+    ones in front."""
+    if (e.get('shape') == 'ball' and 'mesh' not in e and e.get('blend') == 'add' and not e.get('draw') and max(e.get('radius') or [0]) > 1
+            and not any(e.get(k) for k in ('speed', 'push', 'outward'))):
+        e['through'] = True
+    return e
+
+
 def cards_stand(e):
     """Only a mesh is drawn sliding: a card's slide is left out."""
     if 'mesh' not in e:
@@ -659,6 +669,8 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
                 kept_going(made, block)
             elif 'stand' in ON:
                 turned(stand(made, block), block)
+            if not world and 'sparkles' in ON:
+                sparkles_unhidden(made)
             out.append(faces_eye(cards_stand(own_turn(half_turned(made), block)), block))
     born_together(out, own)
     return out
