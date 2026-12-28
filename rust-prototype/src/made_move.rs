@@ -3103,6 +3103,20 @@ mod tests {
         assert!(widths(&of(""), 4.).iter().map(|w| (w - 0.75).abs() < 1e-4).eq([true, true]));
     }
 
+    /// BUG-5e1a7c17: PERISH SONG's black card before the lens hid the field wholly for a second; its darkening is the
+    /// move's `screen_colour`, under which trees and both Pokemon are still made out.
+    #[test]
+    fn brilliant_diamonds_black_card_before_the_lens_is_not_drawn() {
+        let of = |game: &str, red: f32| {
+            let text = r#"{"format":1,"move":{"game":"GAME","rate":30,"end":60,"steps":[{"at":0,"to":9,"do":"particle_lens","handle":0,"length":17},{"at":0,"to":9,"do":"particle","handle":0,"file":"f"}]},"files":{"f":[{"count":1,"every":30,"duration":30,"life":30,"size":[16,9,1],"blend":"over","colour":[[0,RED,0,0]],"alpha":[[0,1]]}]}}"#;
+            let made = Made::parse(&text.replace("GAME", game).replace("RED", &red.to_string())).expect("the made-up move reads");
+            made.sprites(5., anchor).len()
+        };
+        assert_eq!(of("bdsp", 0.), 0, "the black card");
+        assert_eq!(of("bdsp", 1.), 1, "a card with a colour of its own stays");
+        assert_eq!(of("letsgo", 0.), 1, "Let's Go's cards stay");
+    }
+
     #[test]
     fn a_cover_is_read_and_is_no_solid() {
         let e: super::Emitter = serde_json::from_str(r#"{"cover":true}"#).expect("reads");
