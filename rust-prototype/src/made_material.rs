@@ -345,6 +345,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 }
 "#;
 
+/// `dissolve_tex01_col_multi` by the game's own program (the WGSL's added.y 5 holds the same sum): the colour and the alpha
+/// from the two colours and their alphas, the particle's own alpha, the two pictures, the noise at `n` and [j, k, m].
+#[cfg(test)]
+pub(super) fn dissolved(c0: [f32; 3], c1: [f32; 3], a0: f32, a1: f32, own: f32, t0: [f32; 4], t1: [f32; 3], n: f32, [j, k, m]: [f32; 3]) -> ([f32; 3], f32) {
+    let e1 = ((2. * n + j) * a0).clamp(0., 1.);
+    let e2 = ((2. * n + 1.) * a0).clamp(0., 1.);
+    let colour = std::array::from_fn(|i| c0[i] * (k + (1. - k) * t0[i] * t1[i]) + c1[i] * a1 * e2 * (1. - e1));
+    (colour, t0[3] * e2 * own * m)
+}
+
 #[cfg(test)]
 mod alpha_test_tests {
     #[test]
@@ -387,6 +397,8 @@ pub(super) struct Particle {
     pub kill: Vec4,
     /// xy: a normal-mapped lit mesh's outline steps; z above a half: it is one.
     pub norml: Vec4,
+    /// `dissolved` (added.y 5): j, k, m and the particle's own alpha.
+    pub dis: Vec4,
 }
 
 /// The colour of a laid-over card: a soft card of the made world (`world` 1) holds none over white, as Let's Go's picture
@@ -1044,6 +1056,35 @@ mod worn_points_tests;
 
 #[cfg(test)]
 mod tests {
+    /// BUG-c6de142b: the sum's four properties, FLAME WHEEL's own numbers.
+    #[test]
+    fn a_dissolve_keeps_the_card_whole_where_the_noise_is_high() {
+        let (_, alpha) = super::dissolved([1.; 3], [0.; 3], 0.6, 10., 1., [1.; 4], [1.; 3], 0.5, [0.9, 1.84, 1.]);
+        assert!((alpha - 1.).abs() < 1e-3, "{alpha}");
+    }
+
+    #[test]
+    fn a_dissolve_adds_its_second_colour_along_the_edge() {
+        let c1 = [0.292, 0.196, 0.145];
+        let (colour, _) = super::dissolved([0.; 3], c1, 0.6, 10., 1., [1.; 4], [1.; 3], 0.1, [0.9, 1.84, 1.]);
+        let want = [0.715, 0.480, 0.355];
+        assert!(colour.iter().zip(want).all(|(a, b)| (a - b).abs() < 2e-3), "{colour:?}");
+    }
+
+    #[test]
+    fn a_dissolve_brightens_the_first_colour_by_its_second_key() {
+        let (colour, _) = super::dissolved([0.5; 3], [0.; 3], 1., 0., 1., [0.; 4], [0.; 3], 0., [1., 1.84, 1.]);
+        assert!((colour[0] - 0.92).abs() < 1e-3, "{colour:?}");
+    }
+
+    #[test]
+    fn the_dissolve_shader_holds_the_sum() {
+        let w = super::WGSL;
+        assert!(w.contains("let e1 = clamp((2.0 * n + p.dis.x) * p.first.a, 0.0, 1.0);"));
+        assert!(w.contains("colour = p.first.rgb * (p.dis.y + (1.0 - p.dis.y) * one.rgb * two.rgb) + p.second.rgb * p.second.a * e2 * (1.0 - e1);"));
+        assert!(w.contains("dissolved_alpha = one.a * e2 * p.dis.w * p.dis.z;"));
+    }
+
     /// `_TexRgbPowRef` 2: a picture's 0.5 meets the two colours as 0.25.
     #[test]
     fn a_pictures_colour_is_raised_to_its_power_before_the_two_colours_meet() {
