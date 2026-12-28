@@ -38,6 +38,8 @@ Boulders on the Sevii Islands, the Safari Zone's rest houses and the Trainer Tow
 - The switch under the truck by the S.S. Anne lies on its statue's plinth, not in the air beside it.
 - The S.S. Anne leaves a wake behind her as she sails.
 - Water in a dim cave is as dim as the cave around it.
+- The sea keeps one blue past the edge of a map. Its colour changed there along a straight line.
+- The S.S. Anne and the ferry stay pale on their shaded side.
 
 **Rooms**
 
