@@ -2607,6 +2607,10 @@ fn seat_under(stand: f32) -> Option<f32> {
 fn seat_for(stand: f32, standing: bool) -> Option<f32> {
     seat_under(stand).filter(|_| standing)
 }
+/// A person sits while he stands: lowered onto a built seat (`seat`), or where his layer says he sits (`laid`).
+fn is_seated(seat: Option<f32>, laid: bool, standing: bool) -> bool {
+    seat.is_some() || laid && standing
+}
 const FAINT: usize = 5;
 /// The motions of a trainer's own clips (MOTIONS' places).
 const THROW: usize = 7;
@@ -3668,7 +3672,9 @@ pub(super) fn update(
                         // (Only while he stands: one who walks over a chair walks over its seat, never through it; review of #1702.)
                         let standing = field.actors.standing(id);
                         let seat = (sits && p.letsgo_scenery).then(|| seat_for(scenery.stood_at(&s.game.map, at[0], at[1]), standing)).flatten();
-                        root.seated = seat.is_some();
+                        // (a made room's floor is the sitter's own: the layer says who sits, and nothing lowers him)
+                        let laid_seats = s.world.laid.as_deref().is_some_and(|l| l.sits(&s.game.map, id));
+                        root.seated = is_seated(seat, sits && laid_seats, standing);
                         transform.translation.y -= seat.unwrap_or(0.);
                         // C36: a person whose cell is water swims: sunk to the water line (his chest), rocking a little on the swell.
                         // A swimmer or tuber treads water upright (swim::stance): the same depth, rising, falling and swaying.
@@ -5270,6 +5276,14 @@ mod seated_tests {
         assert_eq!((super::swim_motion(0, true, false), super::swim_motion(1, false, true)), (0, 1));
         let lent = super::model_from_entry(&serde_json::json!({"key": "s", "file": "models/s/s.glb", "float_waist_m": 1.07}));
         assert_eq!(lent.float_waist_m, 1.07);
+    }
+
+    #[test]
+    fn one_whose_layer_says_he_sits_sits_where_he_stands() {
+        assert!(is_seated(None, true, true), "a made room: no table of seat heights");
+        assert!(!is_seated(None, true, false), "not while he walks");
+        assert!(!is_seated(None, false, true), "nobody says so");
+        assert!(is_seated(Some(0.4), false, true));
     }
 
     #[test]
