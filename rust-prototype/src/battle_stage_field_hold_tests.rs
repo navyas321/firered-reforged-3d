@@ -17,7 +17,7 @@ fn the_reveal_waits_for_the_field_the_battle_stands_on() {
     assert!(!held(&mut app), "a neighbour's piece holds nothing");
     let own = app.world_mut().spawn((SceneRoot(coming), ZonePiece(1))).id();
     assert!(held(&mut app), "the field stood on is not in");
-    let ready = app.world_mut().resource_mut::<Assets<Scene>>().add(Scene::new(World::new()));
+    let ready = app.world_mut().resource_mut::<Assets<Scene>>().add(Scene::new(bevy::ecs::world::World::new()));
     app.world_mut().entity_mut(own).insert(SceneRoot(ready));
     assert!(!held(&mut app), "in: the reveal goes on");
 }
