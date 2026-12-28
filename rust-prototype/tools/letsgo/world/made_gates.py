@@ -48,7 +48,7 @@ def parts(kind, length):
     if kind == 'temple_steps':      # three pale steps in the doorway, in the door cell's north part: its middle stays clear
         return [('temple_step', (-0.5, 0.5, y - 0.15, y, 0.0, deep)) for y, deep in ((0.15, 0.45), (0.3, 0.3), (0.45, 0.15))]
     if kind == 'way_light':      # the light at the foot of a cave's south way: a flat strip just north of the way cell's edge (z 0)
-        return [('way_light', (-0.45, 0.45, 0.0, 0.02, -0.22, 0.0))]
+        return [('way_light', (-0.45, 0.45, 0.0, 0.02, -0.75, 0.0))]
     if kind == 'floor_lamp':      # a round-enough orange lamp lying on a counter's top
         return [('lamp_orange', (-0.11, 0.11, 0.0, 0.05, -0.08, 0.08)), ('lamp_orange', (-0.08, 0.08, 0.0, 0.05, -0.11, 0.11))]
     if kind == 'wall_phone':      # on the wall behind it (z 0): its box, the handset across it

@@ -203,11 +203,25 @@ def atlas(picture):
     return max(high for _, high in corner.getextrema()) < 8
 
 
+def whole_columns(picture):
+    """(left, right) of the widest run of columns of a floor picture with no see-through texel; None where all are whole or the run is under a
+    quarter of it. Such a picture is a sheet of several panels, and drawn solid its unused corner was a near-black sheet on the floor."""
+    if 'A' not in picture.getbands():
+        return None
+    alpha, best, start = picture.getchannel('A'), (0, 0), None
+    for x in range(picture.width + 1):
+        if x < picture.width and alpha.crop((x, 0, x + 1, picture.height)).getextrema()[0] >= 250:
+            start = x if start is None else start
+        elif start is not None:
+            best, start = max(best, (start, x), key=lambda run: run[1] - run[0]), None
+    return best if picture.width // 4 <= best[1] - best[0] < picture.width else None
+
+
 def as_model(drawn, picture_of, folder):
     """(model, settings) as gfbmdl.load and make_materials.settings give them, of `built`'s surfaces; its pictures written into `folder`."""
     names = list(dict.fromkeys(m['name'] for m, *_ in drawn))
     of = {m['name']: m for m, *_ in drawn}
-    cropped = set()
+    cropped, narrowed = set(), {}
     ice, ice_settings, ice_pictures = made_ice.material(snow=True)
     if any(of[name].get('made_ice') for name in names):
         made_ice.saved(ice_pictures, folder)
@@ -215,6 +229,10 @@ def as_model(drawn, picture_of, folder):
         if of[name].get('made_ice'):
             continue
         picture = picture_of(pictured(of[name]))
+        panel = whole_columns(picture) if of[name].get('ground') else None
+        if panel:      # as large on the floor as before: the picture goes over more cells less often
+            narrowed[name] = picture.width / (panel[1] - panel[0])
+            picture = picture.crop((panel[0], 0, panel[1], picture.height))
         if atlas(picture):      # its straight courses alone, the lower half
             picture = picture.crop((0, picture.height // 2, picture.width, picture.height))
             cropped.add(name)
@@ -239,7 +257,7 @@ def as_model(drawn, picture_of, folder):
     for material, positions, normals, uvs, triangles in drawn:
         data = bytearray()
         for p, n, (u, v) in zip(positions, normals, uvs):
-            data += struct.pack('<8f', *[c * make_zone.UNITS for c in p], *n, u, v * 2 if material['name'] in cropped else v)      # half as high
+            data += struct.pack('<8f', *[c * make_zone.UNITS for c in p], *n, u * narrowed.get(material['name'], 1), v * 2 if material['name'] in cropped else v)      # half as high
         meshes.append(dict(polys=[dict(material=names.index(material['name']), faces=[v for t in triangles for v in t])], attrs=attrs, data=bytes(data)))
     model = dict(textures=textures, materials=materials, bones=[made_gates.BONE], meshes=meshes, groups=[dict(bone=0, mesh=i) for i in range(len(meshes))])
     return model, settings
