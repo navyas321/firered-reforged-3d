@@ -28,4 +28,8 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>
+### What's new in <version>: Silph Co. 7F put in order
+
+The things on Silph Co.'s seventh floor now look like what they are and stand where they should.
+
+- On Silph Co. 7F the two computers are lit screens on the wall, the machines stand whole on the reception desk, and one telephone hangs by the door instead of two.
