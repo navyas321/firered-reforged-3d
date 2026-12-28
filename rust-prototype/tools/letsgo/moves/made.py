@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import multiprocessing
+import math
 import os
 import re
 import shutil
