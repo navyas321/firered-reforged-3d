@@ -1,4 +1,5 @@
 """A shut cell at the foot of a ledge's face takes no rock: the face over it is what is seen there (five_isle_meadow (17, 22))."""
+import made_ground
 import make_zone
 
 
@@ -26,3 +27,11 @@ def test_no_rock_stands_under_a_higher_grounds_face():
 
 def test_rock_level_with_all_beside_it_still_takes_one():
     assert stood(31) == ['pieces/boulder.glb']
+
+
+def test_the_face_over_fire_reds_cliff_cell_is_brown_and_over_any_other_ground_green():
+    for letter, worn in (('r', 'course_bare'), (' ', 'course_grass')):
+        zone = dict(zone='z', kind='route', cells=['#..', '#..'], walls=['t%s ' % letter] * 2, heights=[[81, 31, 31]] * 2)
+        faces = made_ground.faces(zone, {'r': 1.0}, lambda role: 'bare' if role == 'rock' else 'grass')
+        courses = {role for role in faces if role.startswith('course_')}
+        assert courses == {worn}, (letter, courses)
