@@ -47,8 +47,9 @@ TYPE_MIN_MOVES = 2         # a picture counts for a type only when at least this
 STATUS_SEQUENCES = tuple('es%03d' % n for n in range(1, 8))
 # Let's Go's own effects of a stat's change, one each for every stat: es008 a rise, es009 a fall (read and made as a status's).
 STAT_SEQUENCES = ('es008', 'es009')
-# The ball's light (moves/events.py): the two sides' send-outs, the one of mid battle, the recall and the faint.
-EVENT_SEQUENCES = ('ee410', 'ee420', 'ee630', 'ee610', 'ee620')
+# The ball's light (moves/events.py): the two sides' send-outs, the one of mid battle, the recall and the faint. And `ee024`, the
+# hit effect the game's engine plays on every damaging move (in no move's file; read and made as a move's is).
+EVENT_SEQUENCES = ('ee410', 'ee420', 'ee630', 'ee610', 'ee620', 'ee024')
 
 
 def shipped_moves():
