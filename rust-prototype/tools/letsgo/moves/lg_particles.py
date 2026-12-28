@@ -827,6 +827,10 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
             number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
             if 'squared' in ON and number < len(programs) and lg_program.squares(programs[number][1]):
                 made['squared'] = True
+            if 'squared' in ON and number < len(programs):
+                slots = lg_program.squared_slots(programs[number][1], said(block))
+                if slots:
+                    made['squared_slots'] = slots
             made.update(program_says(made, block, *(programs[number] if number < len(programs) else (None, None))))
             if not world:                   # (a world effect born on a mesh is left as it stands)
                 born_on(made, block, meshes)

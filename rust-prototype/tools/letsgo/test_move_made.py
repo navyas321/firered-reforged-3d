@@ -2021,6 +2021,60 @@ def test_a_picture_the_emitters_program_squares_is_made_squared(tmp_path):
     assert Image.open(tmp_path / a['picture']['file']).getpixel((0, 0)) == (64, 64, 64, 64)
 
 
+def test_a_program_that_samples_by_a_swizzle_says_which_pictures_it_squares():
+    """SWORDS DANCE's tongues: the flow streaks (read at `attrib[2].zwzw`) and the eight crowns are each taken times themselves,
+    the first picture's alpha is not."""
+    from moves import lg_program
+    text = ('LDC.U64 D0.x, buf14[0];\nTEX.F R2, fragment.attrib[2], handle(D0.x), 2D;\nLDC.U64 D1.x, buf14[16];\n'
+            'TEX.F R1.x, fragment.attrib[3], handle(D1.x), 2D;\nMUL.F32 R0.y, R1.x, R1.x;\nLDC.U64 D0.x, buf14[8];\n'
+            'TEX.F R0.x, fragment.attrib[2].zwzw, handle(D0.x), 2D;\nMUL.F32 R0.x, R0, R0;\nMAD.F32 R0.x, R2.w, R0, R0.y;\n')
+    words = {'_AlphaTexture0Channel': 0, '_AlphaTexture1Channel': 1, '_AlphaTexture2Channel': 1}
+    assert lg_program.squared_slots(text, words) == [1, 2]
+    assert lg_program.squared_slots(text.replace('MUL.F32 R0.y, R1.x, R1.x;', 'MUL.F32 R0.y, R1.x, R2.x;'), words) == [1]
+    assert lg_program.squared_slots(None, words) == []
+
+
+def test_a_worn_third_picture_is_squared_and_joined_colours_add_without_a_clip(tmp_path):
+    """The crowns (third) and the streaks (second) are squared ahead of their alpha word; where the particle's colour is timed by
+    the joined pictures plus the second colour, the program adds their colours with no clip (`sum`)."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for name in ('p', 'q', 'r'):
+        Image.new('RGBA', (2, 1), (128, 128, 128, 255)).save(tmp_path / 'pictures' / (name + '.png'))
+    infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in 'pqr'}
+    one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1}
+    said = {'_ColorTexture1BlendType': 1, '_ColorTexture2BlendType': 1, '_AlphaTexture2BlendType': 1,
+            '_AlphaTexture1Channel': 1, '_AlphaTexture2Channel': 1, '_ColorTexture1Channel': 1, '_ColorTexture2Channel': 1}
+
+    def laid(**more):
+        e = {'name': 'a', 'mesh': {}, 'said': dict(said), 'picture': {**one('p'), 'frames': 1, 'second': one('q'),
+             'wrap': [['repeat', 'repeat']] * 2}, 'pictures': {1: one('q'), 2: {**one('r'), 'wrap': ['clamp', 'clamp']}}, **more}
+        made.lay({'f.ptcl': [e]}, {'f.ptcl': infos}, str(tmp_path))
+        return e
+
+    e = laid(combine='add', squared_slots=[1, 2])
+    assert 'squared_slots' not in e
+    for key in ('second', 'third'):
+        worn = e['picture'][key]
+        assert worn['colour_join'] == 'sum', key
+        with Image.open(tmp_path / worn['file']) as img:
+            assert img.convert('RGBA').getpixel((0, 0)) == (255, 255, 255, 64), key
+    assert laid()['picture']['second']['colour_join'] == 'add'
+
+
+def test_a_card_laid_apart_adds_its_colours_without_a_clip_too(tmp_path):
+    from PIL import Image
+    files, before, manifest, infos = _sky(tmp_path)
+    Image.new('RGBA', (8, 8), (255, 0, 0, 128)).save(tmp_path / 'pictures' / 'mask.png')
+    before['f.ptcl'][0]['said'].update({'_AlphaTexture2BlendType': 0, '_ColorTexture2BlendType': 1})
+    before['f.ptcl'][0]['pictures'][2] = {'file': 'pictures/mask.png', 'across': 1, 'down': 1}
+    before['f.ptcl'][0]['combine'] = 'add'
+    manifest['f/f.ptcl']['emitters'][0]['slots'].append(
+        {'slot': 2, 'picture': 'mask', 'file': 'mask', 'across': 1, 'down': 1, 'cells': 1, 'frames': 1, 'wrap': ['clamp', 'clamp'], 'repeat': [1, 1]})
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    assert files['f.ptcl'][0]['picture']['third']['colour_join'] == 'sum'
+
+
 def _fin(repeat, file, middle=None, cells=1):
     """One mesh's slot and record: the picture drawn `repeat` times, the file's times 1.2 each way."""
     slot = {'slot': 0, 'picture': 'fin', 'file': file, 'across': 1, 'down': 1, 'cells': cells, 'frames': 1,

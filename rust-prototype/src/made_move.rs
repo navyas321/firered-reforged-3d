@@ -249,9 +249,9 @@ impl Picture {
         Self::way(&self.join)
     }
 
-    /// The same of its colour.
+    /// The same of its colour; 3: added with no clip (`sum`: the particle's colour is timed by what may pass one).
     pub fn joined_colour(&self) -> f32 {
-        Self::way(&self.colour_join)
+        if self.colour_join == "sum" { 3. } else { Self::way(&self.colour_join) }
     }
 
     fn way(join: &str) -> f32 {
