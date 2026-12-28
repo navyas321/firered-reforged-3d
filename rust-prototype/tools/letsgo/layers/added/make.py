@@ -329,6 +329,13 @@ def machine_of(tiles):
     return next(([x, z] for z, row in enumerate(tiles) for x, tile in enumerate(row) if tile == MACHINE), None)
 
 
+def healer_cell(tiles, place, spots, cells, walked):
+    """The healing machine's west cell: FireRed's own where the tiles name one, but never so near the nurse that she stands in its screen
+    (4.2 cells wide): the centre's rule wins (centre.healer). None where neither says one."""
+    named, clear = machine_of(tiles), centre.healer(place, spots, cells, walked)
+    return clear if clear and named and clear[0] < named[0] else named or clear
+
+
 def layer(place, made, field=None):
     """The zone's layers file: nothing to match, the grid being FireRed's."""
     plan, (laid, shut) = _plan(place, made), _scripted(place, made, field)
@@ -343,7 +350,7 @@ def layer(place, made, field=None):
     rocks = shut_rows(place, made["cells"])
     second = dress2.of(place)
     tiles, forms = tiles_of(place)
-    healer = machine_of(tiles) or centre.healer(place, seen["spots"], plan.cells, seen["walked"])
+    healer = healer_cell(tiles, place, seen["spots"], plan.cells, seen["walked"])
     return {**({"tiles": tiles} if tiles else {}), **({"tiles_forms": forms} if forms else {}), **({"dress2": second} if second else {}), **({"acts": answers} if answers else {}), **({"currents": flows} if flows else {}), **({"gates": shut} if shut else {}), **({"blocked": rocks} if rocks else {}), "format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,
             "unplaced": [], "triggers": [], "walks": laid.walks, "named": laid.named, "stands": [], "trees": [], "faces": checks.faces(place, zone_form.zone(made), plan, zone_form.fr_grid(place)[0]), "doors_made": [], "pc": None, **({"healer": healer} if healer else {})}
 
