@@ -1090,7 +1090,8 @@ def faces(zone, tops, row=None):
         (low, high), qh = ((first, second), b) if rising else ((second, first), a)
         role, name = named(low, high)
         # the face over a cell FireRed draws its cliff in is the cliff's brown, whatever grows above (five_isle_meadow (17, 22))
-        cliff = lambda q: q in half and zone.get('walls') and zone['walls'][q[1] // 2][q[0] // 2] == 'r'
+        walls = zone.get('walls') or ()
+        cliff = lambda q: q in half and 0 <= q[1] // 2 < len(walls) and 0 <= q[0] // 2 < len(walls[q[1] // 2]) and walls[q[1] // 2][q[0] // 2] == 'r'
         if name and cliff(a if rising else b) and not cliff(qh):
             name = row('rock') or name
         course, bank = (('bare', name) if name == 'sand' else (name, name)) if name else (None, None)      # Let's Go has no sand cliff
