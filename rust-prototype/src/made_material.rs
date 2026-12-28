@@ -212,6 +212,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let e2 = clamp((2.0 * n + 1.0) * p.first.a, 0.0, 1.0);
         colour = p.first.rgb * (p.dis.y + (1.0 - p.dis.y) * one.rgb * two.rgb) + p.second.rgb * p.second.a * e2 * (1.0 - e1);
         dissolved_alpha = one.a * e2 * p.dis.w * p.dis.z;
+        // (a mesh: its point's own alpha multiplies the particle's, outside both clamps)
+#ifdef VERTEX_COLORS
+        dissolved_alpha *= in.color.a;
+#endif
     } else if (p.added.y > 3.5) {
         // y 4: the ice combiner (`ice_colour`): third holds the rim's edges, its power and its share; the second picture is
         // added by the second colour's alpha, and only the first picture's alpha counts.
@@ -247,7 +251,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // A mesh whose points hold their own colour is multiplied by it (white where they hold none).
 #ifdef VERTEX_COLORS
     // (kill.y: the emitter's program adds it, SUPERPOWER's hoop)
-    colour = select(colour * in.color.rgb, colour + in.color.rgb, p.kill.y > 0.5);
+    if (p.added.y < 4.5) {
+        colour = select(colour * in.color.rgb, colour + in.color.rgb, p.kill.y > 0.5);
+    }
 #endif
     // The primitive words Plus and Minus: added to the finished colour.
     colour += p.plus.rgb;
@@ -348,11 +354,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 /// `dissolve_tex01_col_multi` by the game's own program (the WGSL's added.y 5 holds the same sum): the colour and the alpha
 /// from the two colours and their alphas, the particle's own alpha, the two pictures, the noise at `n` and [j, k, m].
 #[cfg(test)]
-pub(super) fn dissolved(c0: [f32; 3], c1: [f32; 3], a0: f32, a1: f32, own: f32, t0: [f32; 4], t1: [f32; 3], n: f32, [j, k, m]: [f32; 3], _point: f32) -> ([f32; 3], f32) {
+pub(super) fn dissolved(c0: [f32; 3], c1: [f32; 3], a0: f32, a1: f32, own: f32, t0: [f32; 4], t1: [f32; 3], n: f32, [j, k, m]: [f32; 3], point: f32) -> ([f32; 3], f32) {
     let e1 = ((2. * n + j) * a0).clamp(0., 1.);
     let e2 = ((2. * n + 1.) * a0).clamp(0., 1.);
     let colour = std::array::from_fn(|i| c0[i] * (k + (1. - k) * t0[i] * t1[i]) + c1[i] * a1 * e2 * (1. - e1));
-    (colour, t0[3] * e2 * own * m)
+    (colour, t0[3] * e2 * own * m * point)
 }
 
 #[cfg(test)]
