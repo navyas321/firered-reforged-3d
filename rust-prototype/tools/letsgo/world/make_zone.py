@@ -2939,6 +2939,43 @@ def drawn_around(world, name, zone, placed):
     return out + [part for p in placed for part in read(os.path.join(world, p['model']), p)]
 
 
+LAWN = (0.1, 0.9)      # cells: a lawn this far over a walked cell's height lies over who walks there
+LAWN_POINTS = tuple((a, b) for a in (0.32, 0.5, 0.68) for b in (0.32, 0.5, 0.68))      # the cell's middle: a next cell's lip is not it
+LAWN_MOST = 5      # of those points
+
+
+def stood_on_lawn(world, name, zone, log):
+    """`zone` with each walked cell whose middle a level lawn is drawn over (its own or a joined neighbour's) stood on that lawn: a walked
+    cell's own ground is what one sees (BUG-5e1a7c3a, Route 23's lawn over RED's and the guard's legs). No cell is shut or opened. The zone
+    is written when a height moves."""
+    heights = zone.get('heights')
+    ground = []
+    for material, t in drawn_around(world, name, zone, []):
+        if 'grass' not in material.lower() or any(word in material.lower() for word in sightline.UNDRAWN) or not len(t):
+            continue
+        t = np.array(t, float)
+        normal = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+        ground.append((material, t[np.abs(normal[:, 1]) > 0.7 * (np.linalg.norm(normal, axis=1) + 1e-12)]))      # level, no face
+    if not heights or not ground:
+        return zone
+    walked = sightline.walked_of(zone['cells'])
+    over = {c: [] for c in walked}
+    for point in LAWN_POINTS:
+        for c, (_, y) in unseen.tops(ground, walked, point).items():
+            if LAWN[0] < y - heights[c[1]][c[0]] / 100 <= LAWN[1]:
+                over[c].append(y)
+    stood = {c: ys for c, ys in over.items() if len(ys) >= LAWN_MOST}
+    if not stood:
+        return zone
+    out = [list(row) for row in heights]
+    for (x, z), ys in stood.items():
+        out[z][x] = round(sorted(ys)[len(ys) // 2] * 100)
+    zone = dict(zone, heights=out)
+    log('world: %s: %d walked cells stood on the ground drawn over them' % (name, len(stood)))
+    write(os.path.join(world, 'zones', name + '.json'), json.dumps(zone).encode())
+    return zone
+
+
 def viewed_over_houses(world, name, zone, placed, log):
     """`zone` with the camera boxes it needs against everything drawn there (sightline.settle): the ground's model, the joined neighbours'
     and every placed piece. The cells asking are those of the boxes its ground laid and those the houses we stood hide from play's eye; a
@@ -3581,7 +3618,7 @@ def furnished(zone, pieces, log, solid=None, held=()):
     return out, files, taken
 
 
-FLAT = ('rug', 'ball_mark', 'floor_arrow', 'floor_switch')      # made by rule, and walked over
+FLAT = ('rug', 'ball_mark', 'floor_arrow', 'floor_switch', 'tower_face')      # made by rule, and walked over (or never met: a wall below)
 OWN_COLOURED = ('partition',)      # made by rule in its own colours where the Tower's others wear its counter
 WELL = 1.2      # cells: how deep the stair that goes down stands (its well is closed from there)
 
@@ -3838,7 +3875,7 @@ def mounds(zone, kind, pieces, log):
         files |= {uri, *used}
         taken |= {(x + i, z) for i in range(wide)}
     for x, z, wide in zone.get('wall_slabs', ()):      # and on a wall's face, at its foot; the wall stays
-        uri, used, _, _ = pieces.by_rule('wall_braille', wide)
+        uri, used, _, _ = pieces.by_rule('wall_braille' + ('_sapphire' if zone.get('zone') == 'dotted_hole_sapphire_room' else ''), wide)
         floor = zone['heights'][z + 1][x] / 100 if 'heights' in zone else 0.0
         out.append(dict(model=uri, at=[x + wide / 2, floor, z + 1.0], turn=0, scale=[1, 1, 1]))
         files |= {uri, *used}
@@ -7061,6 +7098,7 @@ class Maker:
                 if outdoor:      # nobody stands in a tree's leaves
                     under_crowns.clear_layers(world, name, zone, placed_, own=bool(key))
                 if outdoor:      # no rock, house or neighbour's ground hides a walked cell from its camera (BUG-5e1a7bf8, BUG-5e1a7c0f)
+                    zone = stood_on_lawn(world, name, zone, log) if zone.get('kind') in ('town', 'route') else zone
                     zones[name] = zone = viewed_over_houses(world, name, zone, placed_, log)
                 shown, theirs = shown_pieces(zone, world, pieces)
                 shown, used = by_our_rule(shown) + ice_rows + held_back, used | theirs
