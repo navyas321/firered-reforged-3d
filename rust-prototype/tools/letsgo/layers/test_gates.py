@@ -408,10 +408,9 @@ def test_one_of_ours_stands_where_the_zone_s_rows_say():
 
 
 def test_a_way_into_a_cave_that_a_story_flag_lays_open_is_walked_once_it_is_set():
-    """The Dotted Hole's and the Ruby Path's ways: the door cell is walked floor of ours, shut at a new game by a gate that names what opens it,
+    """The Dotted Hole's and the Ruby Path's ways: a gate on the door cell shuts it at a new game and names what opens it,
     by a flag or by a variable."""
-    walked = {(x, y) for x in range(8) for y in range(8)}
+    walked = {(x, y) for x in range(8) for y in range(8)} - {(1, 1)}      # FireRed's own walk: the way is shut there
     for opens in ({"flag": 739, "set": True}, {"var": 16502, "op": ">=", "value": 4}):
         [gate] = gates.lay({(1, 1): {0}}, [[1, 1, 4, 4]], {"spots": []}, walked, ["secondary/sevii_islands_123"], when={(1, 1): opens})
         assert gate["cells"] == [[4, 4]] and gate["opens"] == [opens] and gates.starts_shut(gate["opens"], True)
-        assert (4, 4) in walked, "nothing but the gate shuts it"
