@@ -194,8 +194,9 @@ pub(super) struct InWorld;
 pub(super) struct MadeTwo;
 
 /// What one bending material holds: the map and its cell, the particle's colour and alpha in 16ths, the strength now in 64ths,
-/// where map and mask lie, the mask, and how it is laid on.
-type BendState = (String, u32, [u8; 4], u16, [i16; 8], Option<String>, bool, bool, Option<[u8; 3]>, Option<String>);
+/// where map and mask lie, the mask, how it is laid on, and
+/// (1) whether the mask is read at the mesh's second places, (2) whether the mesh's points thin it.
+type BendState = (String, u32, [u8; 4], u16, [i16; 8], Option<String>, bool, bool, Option<[u8; 3]>, Option<String>, u8);
 
 /// A sprite that bends what is behind it (the same way).
 #[derive(Component)]
@@ -862,7 +863,9 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             // Two colours: the second in 16ths, as the own material's; what scales the shift is the maker's `scale`, else the mask.
             let dark = s.second.filter(|_| game && s.combine == Combine::Mix).map(|v| v.map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8));
             let scale = picture.scale.as_deref().filter(|_| game);
-            let state: BendState = (picture.file.clone(), s.cell, step, now, stands, mask.map(|m| m.file.clone()), added, s.through, dark, scale.map(|m| m.file.clone()));
+            let seconds = emitter.mesh.is_some() && made_move::bend_mask_place([0.; 2], [1.; 2], &emitter.second_places) == [1.; 2];
+            let thinned = emitter.mesh.as_ref().is_some_and(|m| m.alpha.len() == m.pos.len());
+            let state: BendState = (picture.file.clone(), s.cell, step, now, stands, mask.map(|m| m.file.clone()), added, s.through, dark, scale.map(|m| m.file.clone()), u8::from(seconds) | u8::from(thinned) << 1);
             let material = made
                 .bends
                 .entry(state)
@@ -884,8 +887,8 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                         lie: one,
                         over: Vec4::from_array(made_move::about_middle(over.to_array(), [mask.is_some() && mask_across == 3., mask.is_some() && mask_down == 3.])),
                         wrap: Vec4::new(across, down, if mask.is_some() { mask_across } else { 0. }, if mask.is_some() { mask_down } else { 0. }),
-                        mode: Vec4::new(f32::from(u8::from(emitter.bend_masked)), f32::from(u8::from(added)), f32::from(u8::from(dark.is_some())), 0.),
-                        dark: Vec4::new(dr, dg, db, 0.),
+                        mode: Vec4::new(f32::from(u8::from(emitter.bend_masked)), f32::from(u8::from(added)), f32::from(u8::from(dark.is_some())), f32::from(u8::from(seconds))),
+                        dark: Vec4::new(dr, dg, db, f32::from(u8::from(thinned))),
                     };
                     bends.add(Bend { bending, map, mask: mask_image, scale: scale_image, scene: super::bend_layer::SCENE_COLOUR, through: s.through })
                 })
@@ -1807,6 +1810,20 @@ mod tests {
 
     /// One sprite of an emitter that bends, laid: (bending entities, two-colour ones, plain ones).
     fn laid_bent(mesh: bool, strip: bool) -> (usize, usize, usize) {
+        laid_bent_with(mesh, strip, &[]).0
+    }
+
+    #[test]
+    fn a_bending_mesh_reads_its_mask_at_its_second_places() {
+        assert_eq!(made_move::bend_mask_place([0.98, 1.], [0.5, 0.5], &[1]), [0.5, 0.5]);
+        assert_eq!(made_move::bend_mask_place([0.98, 1.], [0.5, 0.5], &[]), [0.98, 1.]);
+        assert!(crate::made_material::BEND_WGSL.contains("in.uv_b") && crate::made_material::BEND_WGSL.contains("p.mode.w"));
+        let w = |mesh, second: &[u32]| laid_bent_with(mesh, false, second).1.iter().map(|b| b.0.w).collect::<Vec<_>>();
+        assert_eq!((w(true, &[1]), w(true, &[]), w(false, &[1])), (vec![1.], vec![0.], vec![0.]));
+    }
+
+    /// (and what each bending material holds: its mode and its second colour)
+    fn laid_bent_with(mesh: bool, strip: bool, second: &[u32]) -> ((usize, usize, usize), Vec<(Vec4, Vec4)>) {
         use bevy::ecs::system::RunSystemOnce;
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()));
@@ -1815,11 +1832,12 @@ mod tests {
         let kit = world.resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| world.resource_scope(|_, mut images: Mut<Assets<Image>>| Kit::new(&mut meshes, &mut images)));
         world.insert_resource(kit);
         let depth = world.resource_mut::<Assets<Image>>().add(Image::default());
+        let second = second.to_vec();
         world.run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
             mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"map.png","across":1,"down":1,"frames":1}"#).unwrap();
             let shape = mesh.then(|| serde_json::from_str(r#"{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}"#).unwrap());
-            let files = std::collections::HashMap::from([("f".to_string(), vec![made_move::Emitter { picture: Some(picture), bend: Some([2., 2.]), bend_reach: 25., mesh: shape, ..Default::default() }])]);
+            let files = std::collections::HashMap::from([("f".to_string(), vec![made_move::Emitter { picture: Some(picture), bend: Some([2., 2.]), bend_reach: 25., mesh: shape, second_places: second.clone(), ..Default::default() }])]);
             let line = if strip { vec![([0.; 3], [1.; 4]), ([0., 1., 0.], [1.; 4])] } else { Vec::new() };
             let sprite = made_move::Sprite { file_place: None, file: "f".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
                 second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: line, lie: None, apart: None, bend: 1. };
@@ -1832,7 +1850,8 @@ mod tests {
         let bent = world.query_filtered::<(), With<MadeBend>>().iter(world).count();
         let two = world.query_filtered::<(), With<MadeTwo>>().iter(world).count();
         let all = world.query_filtered::<(), With<MadeSprite>>().iter(world).count();
-        (bent, two, all - bent - two)
+        let held = world.resource::<Assets<Bend>>().iter().map(|(_, b)| (b.bending.mode, b.bending.dark)).collect();
+        ((bent, two, all - bent - two), held)
     }
 
     #[test]

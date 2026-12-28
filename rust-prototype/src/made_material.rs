@@ -731,15 +731,25 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let screen = (in.position.xy - view.viewport.xy) / view.viewport.zw;
     if (p.strength.w > 0.0) {
         let t = textureSample(picture, picture_sampler, laid(in.uv, p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
-        let worn = textureSample(mask, mask_sampler, laid(in.uv, p.over, p.wrap.zw));
-        let scale = textureSample(shifting, shifting_sampler, laid(in.uv, p.over, p.wrap.zw)).a;
+        // (the mask is read at the mesh's second places where its program reads it there)
+        var at = in.uv;
+#ifdef VERTEX_UVS_B
+        if (p.mode.w > 0.5) {
+            at = in.uv_b;
+        }
+#endif
+        let worn = textureSample(mask, mask_sampler, laid(at, p.over, p.wrap.zw));
+        let scale = textureSample(shifting, shifting_sampler, laid(at, p.over, p.wrap.zw)).a;
         let m = worn.a;
         var push = (t.rg * 2.0 - 1.0) * p.strength.xy * (p.strength.w * p.strength.z * t.a);
         if (p.mode.x > 0.5) {
             push *= scale;
         }
         let metres = max(-depth_ndc_to_view_z(in.position.z), 0.01);
-        let alpha = clamp(m * p.colour.a, 0.0, 1.0);
+        var alpha = clamp(m * p.colour.a, 0.0, 1.0);
+#ifdef VERTEX_COLORS
+        alpha *= in.color.a;
+#endif
         if (alpha <= 0.0) {
             discard;
         }
@@ -757,7 +767,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(seen, alpha);
     }
     let t = textureSample(picture, picture_sampler, in.uv * p.cell.zw + p.cell.xy);
-    let fade = clamp(1.0 - length(in.uv * 2.0 - 1.0), 0.0, 1.0);
+    var fade = clamp(1.0 - length(in.uv * 2.0 - 1.0), 0.0, 1.0);
+    // (a mesh whose points hold their own alpha takes its edge from it, not a card's round falloff: dark.w)
+#ifdef VERTEX_COLORS
+    if (p.dark.w > 0.5) {
+        fade = in.color.a;
+    }
+#endif
     let off = (t.rg - 0.5) * p.strength.xy * p.strength.z * fade * 0.25;
     return vec4<f32>(textureSampleLevel(scene, scene_sampler, screen + off, 0.0).rgb, 1.0);
 }
@@ -776,9 +792,9 @@ pub(super) struct Bending {
     pub lie: Vec4,
     pub over: Vec4,
     pub wrap: Vec4,
-    /// x above a half: the mask scales the shift too; y: added, not laid over; z: two colours.
+    /// x above a half: the mask scales the shift too; y: added, not laid over; z: two colours; w: the mask at the second places.
     pub mode: Vec4,
-    /// The second colour.
+    /// The second colour; w above a half: a mesh whose points hold their own alpha.
     pub dark: Vec4,
 }
 
@@ -1083,5 +1099,22 @@ mod tests {
         let state = |screen| file_blend(Blend::Screen, screen).map(|s| (s.color.src_factor, s.color.dst_factor, s.color.operation));
         assert_eq!(state(true), Some((F::OneMinusDst, F::One, O::Add)));
         assert_eq!(state(false), None);
+    }
+}
+
+#[cfg(test)]
+mod bend_edge_tests {
+    use super::BEND_WGSL;
+    use crate::made_move::bend_edge;
+
+    #[test]
+    fn a_bending_mesh_is_thinned_by_its_points_own_alpha_not_a_cards_falloff() {
+        assert_eq!(bend_edge(0., Some(1.)), 1., "a ring's point at u = 0");
+        assert_eq!(bend_edge(0.6, None), 0.6);
+        let (lets_go, diamond) = BEND_WGSL.split_once("    let t = textureSample(picture, picture_sampler, in.uv * p.cell.zw + p.cell.xy);").expect("the two branches");
+        for branch in [lets_go, diamond] {
+            let at = branch.find("in.color.a").expect("the point's alpha");
+            assert!(branch[..at].rfind("#ifdef VERTEX_COLORS").is_some_and(|open| !branch[open..at].contains("#endif")));
+        }
     }
 }
