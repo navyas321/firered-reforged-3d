@@ -348,7 +348,7 @@ mod tests {
         if posed {
             app.world_mut().entity_mut(root).insert(StillPicture);
         }
-        let nodes: [AnimationNodeIndex; 16] = std::array::from_fn(AnimationNodeIndex::new);
+        let nodes: [AnimationNodeIndex; 17] = std::array::from_fn(AnimationNodeIndex::new);
         let mut player = AnimationPlayer::default();
         player.play(nodes[current]);
         app.world_mut().spawn((player, Playback { owner: root, clips: nodes, current, named: Vec::new(), riding: None, phase: 0. }));
@@ -414,7 +414,7 @@ mod tests {
             let face = FacePart { block: block.clone(), name: "Mouth".into(), open: open.clone(), cells: vec![(Vec2::new(0., -0.25), cry.clone()), (Vec2::new(0., -0.75), hurt.clone())], held: false, sleeps: false };
             let part = app.world_mut().spawn((face, Mesh3d(open.clone()))).id();
             app.world_mut().entity_mut(root).add_child(part);
-            let clips: [AnimationNodeIndex; 16] = std::array::from_fn(AnimationNodeIndex::new);
+            let clips: [AnimationNodeIndex; 17] = std::array::from_fn(AnimationNodeIndex::new);
             let mut player = AnimationPlayer::default();
             player.play(clips[0]);
             let actor = app.world_mut().spawn((player, Playback { owner: root, clips, current: 0, named: Vec::new(), riding: None, phase: 0. })).id();
@@ -590,7 +590,7 @@ mod tests {
         assert_eq!(cells, 1, "its copy is made before any motion asks for it");
         let open = app.world().get::<Mesh3d>(part).unwrap().0.clone();
         let mut player = AnimationPlayer::default();
-        let clips: [AnimationNodeIndex; 16] = std::array::from_fn(AnimationNodeIndex::new);
+        let clips: [AnimationNodeIndex; 17] = std::array::from_fn(AnimationNodeIndex::new);
         player.play(clips[4]).seek_to(2. / 30.);
         let playback = Playback { owner: root, clips, current: 4, named: Vec::new(), riding: None, phase: 0. };
         let actor = app.world_mut().spawn((player, playback)).id();
