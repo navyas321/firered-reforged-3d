@@ -1,6 +1,6 @@
-"""A mesh whose first picture repeats across is read with V turned, but not where that picture is clamped down and has a start, a slide down
-or a sheet of cells under one another: there the file's own lay is right (design 12-28). A reading; needs FIRERED_LETSGO_ROMFS, skipped
-without it. Run: python -m pytest tools/letsgo/test_move_mesh_v.py"""
+"""A move's mesh is read with U and V as its file holds them: every mesh program takes V as it stands, and nothing turns it (design 12-28,
+part C). Needs FIRERED_LETSGO_ROMFS; skipped without it. Run: python -m pytest tools/letsgo/test_move_mesh_v.py"""
+import glob
 import math
 import os
 import struct
@@ -8,7 +8,7 @@ import struct
 import pytest
 
 import lg_particle
-from moves import lg_particles, made
+from moves import lg_particles, lg_program, made
 
 ROMFS = os.environ.get('FIRERED_LETSGO_ROMFS', '')
 PARTICLE = os.path.join(ROMFS, 'bin', 'battle', 'waza', 'particle')
@@ -37,12 +37,6 @@ def as_filed(move, name, emitter):
             if lg_particle.cstr(data, e['data'] + 0x10) == emitter:
                 number = struct.unpack_from('<Q', data, e['data'] + lg_particles.PRIMITIVE)[0]
                 return lg_particles._meshes(data, flat)[number]['uv']
-
-
-@needs_files
-def test_a_repeating_picture_s_mesh_is_turned():
-    of = ('ew034', 'ew034_jump', 'nor_circle01')
-    assert mesh(*of)['uv'] == [[u, pytest.approx(1.0 - v, abs=1e-3)] for u, v in as_filed(*of)]
 
 
 @needs_files
@@ -97,3 +91,46 @@ def test_tri_attack_s_ring_is_a_thin_line_over_its_life():
     assert 21.5 < lit_to(*of, 0) < 22.5, lit_to(*of, 0)
     assert lit_to(*of, 8) < 19.5, lit_to(*of, 8)
     assert lit_to(*of, 12) == 0.0, lit_to(*of, 12)
+
+
+@needs_files
+def test_every_mesh_is_read_as_its_file_holds_it():
+    for of in (('ew063', 'ew063_hitbeam', 'hit'), ('ew034', 'ew034_jump', 'nor_circle01'), ('ew076', 'ew076_beam', 'ring_add'),
+               ('ew161', 'ew161_fire_tail', 'ring'), ('ew026', 'ew026_foot', 'hit_ring'), ('ew030', 'ew030_df_hit', 'roll')):
+        assert mesh(*of)['uv'] == as_filed(*of), of
+
+
+@needs_files
+def test_hyper_beam_s_hit_wears_its_torn_tips_on_its_rim():
+    m = mesh('ew063', 'ew063_hitbeam', 'hit')
+    inner = [uv[1] for p, uv in zip(m['pos'], m['uv']) if p[2] == 0 and math.hypot(p[0], p[1]) < 232]
+    rim = [uv[1] for p, uv in zip(m['pos'], m['uv']) if math.hypot(p[0], p[1]) > 300]
+    assert inner and 0.5 < sum(inner) / len(inner) < 0.6, inner[:8]
+    assert rim and max(rim) < 0.2, max(rim)
+
+
+@needs_files
+def test_no_mesh_program_turns_v_but_by_its_chance_flag():
+    """Why the rule is the file's: a mesh's V is turned in a program only inside two IFs (a bit of the word at 0x50 and the particle's
+    chance), and no mesh emitter of the moves sets either bit."""
+    seen = 0
+    for path in glob.glob(os.path.join(PARTICLE, '*', '*.ptcl')):
+        with open(path, 'rb') as f:
+            data = f.read()
+        flat = lg_particle.flatten(lg_particle.walk(data, 0x40))
+        texts = lg_program.programs(data)
+        for k in (k for k in flat if k['tag'] == 'EMTR'):
+            block = data[k['data']:]
+            if not struct.unpack_from('<Q', block, lg_particles.PRIMITIVE)[0]:
+                continue
+            program = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
+            if program >= len(texts):
+                continue
+            seen += 1
+            assert not struct.unpack_from('<I', block, 0x50)[0] & (3 << 19), path
+            depth = 0
+            for line in texts[program][0].splitlines():
+                word = line.strip()
+                depth += word.startswith('IF ') - word.startswith('ENDIF')
+                assert '-vertex.attrib[1].y' not in word or depth >= 2, (path, line)
+    assert seen > 500, seen
