@@ -138,6 +138,7 @@ struct FadeData {
     e: vec4<f32>, // x how far everything is faded toward red (SWEET SCENT: BeginNormalPaletteFade), 0 to 1
     shade: vec4<f32>, // the field weather's shade (field_weather.c ApplyGammaShift): x taken off by the normal gamma table (the world), y by the alt table (object events)
     f: vec4<f32>, // x how far a solid thing on the line may be thinned: 0.85 under an open sky, 1 in a map with no sky (letsgo_material::fade_most)
+    sea: vec4<f32>, // xy what a world position is moved by to read the made sea's picture (zone_scene::sea_frames)
     others: array<vec4<f32>, 12>, // people and items near RED that are looked at as he is (cutaway::others): xyz the point, w 1 when used
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(115) var<storage, read> fade_data: FadeData;
@@ -720,12 +721,22 @@ fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 // by half the eye's x, shown by Fresnel between the material's Min and Max times its Strength. Which speed goes with which read is
 // a reading of the constants' order.
 const SKY_SCALE: f32 = 0.1;
-fn own_water_colour(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
+// Where the sea's picture is read (letsgo_material::sea_place): a made sea under the sky by its place in the world, moved by the frame
+// its zones share, so that two sheets that meet read one picture; every other water by its own coordinates.
+fn sea_place(in: VertexOutput) -> vec2<f32> {
+    if (lg.glass_edge.w > 0.5) {
+        let at = in.world_position.xz + fade_data.sea.xy;
+        return vec2<f32>(at.x / 6.0, -at.y / 6.0);
+    }
 #ifdef VERTEX_UVS_A
-    let uv = in.uv;
+    return in.uv;
 #else
-    let uv = vec2<f32>(0.0);
+    return vec2<f32>(0.0);
 #endif
+}
+
+fn own_water_colour(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
+    let uv = sea_place(in);
     let t = globals.time;
     let s1 = lg.scroll_a.xy;
     let s3 = lg.scroll_b.xy;
