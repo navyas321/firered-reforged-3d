@@ -4877,6 +4877,7 @@ def wear_of(chosen, role):
 
 
 SLAB_TALL = 1.48      # cells: the height of the slab (Let's Go's kairiki_wall, one cell wide) that shuts a door in its mound
+MOUTH_PROUD = 0.02      # cells: how far the mouth's cut and a brick front reach past the mound's face, which lies on the door row's north edge
 
 
 def mound_door(zone, door, pieces, posts=True):
@@ -4891,7 +4892,7 @@ def mound_door(zone, door, pieces, posts=True):
         rows.append(dict(model=dark[0], at=[x + 0.5, round(height + dark[2] * SLAB_TALL / DARK_TALL + 0.02, 4), z - 0.5], turn=0,
                          scale=[1.0, round(SLAB_TALL / DARK_TALL, 4), round(1 / DARK_DEEP, 4)], way=door['id']))
         files |= {dark[0], *dark[1]}
-    zone.setdefault('mouth_boxes', []).append([float(x), x + 1.0, height, round(height + SLAB_TALL, 4), z - 1.0, float(z)])
+    zone.setdefault('mouth_boxes', []).append([float(x), x + 1.0, height, round(height + SLAB_TALL, 4), z - 1.0, z + MOUTH_PROUD])
     zone.setdefault('mouth_darks', []).append(z - 1.0)
     zone.setdefault('mound_doors', []).append([x, z])
     for a in (-1, 1):
@@ -4911,7 +4912,7 @@ def temple_front(zone, door, pillars, pieces):
     letter = zone['floor'][z][x] if zone.get('floor') else ' '
     rows, files, posted = mound_door(zone, door, pieces, posts=False)
     # each pillar stands in the inner half of its cell, its north side on the face
-    stands = [('temple_front', (x + 0.5, z)), ('temple_steps', (x + 0.5, z))] + [('temple_pillar', (x + 0.5 + 0.75 * (a - x), b + 0.25)) for a, b in pillars]
+    stands = [('temple_front', (x + 0.5, z + MOUTH_PROUD)), ('temple_steps', (x + 0.5, z))] + [('temple_pillar', (x + 0.5 + 0.75 * (a - x), b + 0.25)) for a, b in pillars]
     for kind, at in stands:
         uri, used, _, _ = pieces.by_rule(kind)
         rows.append(dict(model=uri, at=[at[0], height, at[1]], turn=0, scale=[1, 1, 1]))
