@@ -1,0 +1,1 @@
+{"id": "past-edge-rock-one-side", "areas": ["mt_ember_exterior", "ruin_valley", "sevault_canyon", "two_island"], "changes": "Rock past a place's edge is drawn by its own sides alone", "gains": "No torn grass strips or slits of sky on the cliffs at the edges of the islands", "at": "2.2.5"}

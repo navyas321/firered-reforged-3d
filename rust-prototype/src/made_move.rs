@@ -2603,6 +2603,7 @@ fn read_one(assets: &std::path::Path, name: &str, stem: &str) -> Option<Made> {
     let path = assets.join(format!("letsgo_effects/made/{stem}.json"));
     let text = std::fs::read_to_string(&path).ok()?;
     let mut made = Made::parse(&text).map_err(|e| eprintln!("{}: not read: {e}", path.display())).ok()?;
+    as_fire_red_has_it(name, &mut made);
     for step in &mut made.steps {
         for wave in &mut step.waves {
             *wave = assets.join("letsgo_effects").join(wave.as_str()).to_string_lossy().into_owned();
@@ -2616,6 +2617,15 @@ fn read_one(assets: &std::path::Path, name: &str, stem: &str) -> Option<Made> {
         eprintln!("{name}: its own sounds are not made; this game's play (Setup's next effects import makes them)");
     }
     Some(made)
+}
+
+/// A weather's line at a turn's end keeps to FireRed's script where Brilliant Diamond's file does otherwise: `General_Sandstorm`
+/// darkens nothing (rain and hail do, and fade back), and no weather takes the health boxes away.
+fn as_fire_red_has_it(name: &str, made: &mut Made) {
+    if !name.ends_with("_CONTINUES") || !WEATHER_FILES.iter().any(|&(_, n)| n == name) {
+        return;
+    }
+    made.steps.retain(|s| s.what != "gauges" && !(name == "B_ANIM_SANDSTORM_CONTINUES" && s.what.starts_with("screen_colour")));
 }
 
 /// Takes the folder's made moves for the run (main, before anything draws).
@@ -5180,6 +5190,27 @@ mod tests {
     }
 
     /// While the stencil is on a screen card is behind the Pokemon, and over them again once it is off.
+    /// BUG-5e1a7ba7: FireRed's sandstorm darkens nothing; rain's line darkens and comes back over the file's own frames; no
+    /// weather's line takes the health boxes away.
+    #[test]
+    fn a_weathers_turn_line_darkens_only_where_fire_reds_script_does() {
+        let text = r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":80,"steps":[{"at":0,"to":0,"do":"screen_colour_on","visible":1},
+            {"at":0,"to":9,"do":"screen_colour","colour":[0,0,0],"alpha":0.6},{"at":0,"to":0,"do":"gauges","visible":0},
+            {"at":70,"to":80,"do":"screen_colour","colour":[0,0,0],"alpha":0.0}]},"files":{}}"#;
+        let read = |name: &str| {
+            let mut made = Made::parse(text).expect("reads");
+            as_fire_red_has_it(name, &mut made);
+            let anchor = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
+            [40., 75.].map(|f| made.stage(f, anchor).tint[3]).into_iter().chain([f32::from(u8::from(made.stage(40., anchor).other_boxes))]).collect::<Vec<_>>()
+        };
+        let rain = read("B_ANIM_RAIN_CONTINUES");
+        // The file's 0.6 and half-way 0.3 are the game's screen values: this black veil is laid in light so that it leaves them.
+        let laid = |a: f32| 1. - (1. - a).powf(2.2);
+        assert!((rain[0] - laid(0.6)).abs() < 1e-4 && (rain[1] - laid(0.3)).abs() < 1e-4 && rain[2] == 1., "{rain:?}");
+        assert_eq!(read("B_ANIM_SANDSTORM_CONTINUES"), [0., 0., 1.]);
+        assert_eq!(read("MOVE_SANDSTORM")[2], 0., "a move keeps its own file");
+    }
+
     #[test]
     fn a_screen_card_is_behind_the_pokemon_while_the_stencil_is_on() {
         let made = Made::parse(r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":90,"steps":[{"at":0,"to":0,"do":"stencil","on":1},

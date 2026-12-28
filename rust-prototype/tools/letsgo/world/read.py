@@ -198,7 +198,8 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             **({'cameras': views} if (views := placing.cameras(lists.get(name, {}).get(placing.CAMERAS, []), f['origin'], walked[name] | {tuple(c) for c in shut(name, g, walked[name])})) else {}),
             'doors': doors[name], 'joins': joined[name], **({'shut': closed} if (closed := shut(name, g, walked[name])) else {}),
             'spots': made,
-            **({'furniture': pieces} if (pieces := furniture.read(romfs, where[name], f['origin'], f['width'], f['height'], g['heights'])) else {}),
+            **({'furniture': pieces} if (pieces := furniture.of(parts, f['origin'], f['width'], f['height'], g['heights']) if (parts := furniture.model_parts(romfs, where[name])) else []) else {}),
+            **({'wall_faces': faces} if kind == 'room' and parts and (faces := furniture.walls(parts, f['origin'])) else {}),
             **light_keys(kind, lights['sets'], name),
             **({'rocks': found} if any(map(any, g['water'])) and (found := searocks.of_zone(romfs, where[name], f['origin'], g['water'], g['heights'])) else {}),
             'model': 'models/%s.glb' % name, 'source': where[name]})
