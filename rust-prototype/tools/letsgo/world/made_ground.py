@@ -124,7 +124,29 @@ def laid(zone, under=(), taken=(), wells=()):
     shut = {(x, z) for x, z in (*under, *taken) if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#'}
     if shut:
         zone = dict(zone, cells=[''.join('.' if (x, z) in shut else c for x, c in enumerate(row)) for z, row in enumerate(cells)])
+    zone = shut_ground(zone)
     return dict(zone, wells=sorted(wells)) if wells else zone
+
+
+BARE = ('sand', 'rock')      # a ground a shut cell takes from the walk round it
+
+
+def shut_ground(zone):
+    """`zone` with a town's or a route's cell of no ground letter (a shut cell: a fence, a sign, a rock's foot, under a gate) wearing the
+    sand or the rock round it, where every ground letter in the eight cells round it says that one ground. It took the zone's plain ground:
+    a strip of lawn on a beach (BUG-5e1a7bd1, BUG-5e1a7bc5)."""
+    cells, floor, kinds = zone.get('cells', []), zone.get('floor'), zone.get('floor_kinds', {})
+    if not floor or zone.get('kind') not in ('town', 'route'):
+        return zone
+    out = [list(row) for row in floor]
+    for z, row in enumerate(cells):
+        for x, c in enumerate(row):
+            if c not in '.#' or floor[z][x] != ' ':
+                continue
+            round_ = {floor[b][a] for b in range(max(0, z - 1), min(len(floor), z + 2)) for a in range(max(0, x - 1), min(len(floor[b]), x + 2))} - {' '}
+            if len(round_) == 1 and kinds.get(next(iter(round_))) in BARE:
+                out[z][x] = next(iter(round_))
+    return dict(zone, floor=[''.join(row) for row in out])
 
 
 def decked(zone):
