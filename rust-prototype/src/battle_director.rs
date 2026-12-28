@@ -1818,6 +1818,12 @@ impl Player {
     }
     /// Whether Let's Go's waiting views may play: while the battle opens or waits for the player. A turn being told is seen from the
     /// view that holds both sides: a waiting view is often by one Pokemon alone, and stood on it while the other's HP bar fell.
+    /// Battler `b` is away between a two-turn move's turns (FLY, DIG, DIVE, BOUNCE) and no look of its own side is playing (the release's
+    /// shows it coming back): its model is drawn in no view, whatever the other side's move looks at (BUG-5e1a7bf5).
+    pub fn away_unseen(&self, b: usize) -> bool {
+        let _ = b;
+        false
+    }
     /// Battler `b` STANDS (D-2023): out of its ball and drawn, not fainted or away, and a send-out of its own past the ball's opening.
     pub fn stands(&self, b: usize) -> bool {
         let opened = self.coming_out().is_none_or(|(c, t, _, opens)| c != b || t >= opens);
@@ -6831,6 +6837,24 @@ RATTATA") } else { name.to_string() };
 
     /// The engine says a side is back before its release look; the Pokemon is shown after that look, not before it (and a cancelled
     /// release, with no look of that side, shows it where the engine said). A hit on a Pokemon that is away shows no hit animation.
+    #[test]
+    fn a_pokemon_away_between_its_turns_is_drawn_in_no_view_of_the_foe_s_move() {
+        // BUG-5e1a7bf5: SANDSLASH stood on the field through METAPOD's HARDEN while it was under the ground.
+        let mut p = Player::default();
+        p.begin(vec![Beat::Choose]);
+        p.step(0.01, false, false);
+        p.chosen(vec![Beat::Away { side: 0, away: true }, Beat::Choose]);
+        for _ in 0..30 {
+            p.step(1. / 60., false, false);
+        }
+        assert!(p.held_gone[0] && p.away_unseen(0) && !p.away_unseen(1));
+        let look = |side| Look { serial: 1, side, target: 1 - side, move_id: "m".into(), at_self: false, charging: false, turn: 0, t: 0., length: 1., row_length: 1., hit_secs: 0., delay: 0. };
+        p.look = Some(look(1));
+        assert!(p.away_unseen(0), "the foe's move shows nothing of the one away");
+        p.look = Some(look(0));
+        assert!(!p.away_unseen(0), "its own release shows it coming back");
+    }
+
     #[test]
     fn a_side_that_is_away_comes_back_after_its_release_look_and_is_not_shown_being_hit() {
         let look = |side: usize| Beat::MoveLook { side, target: 1 - side, move_id: "MOVE_DIG".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 1, size: 1 };
