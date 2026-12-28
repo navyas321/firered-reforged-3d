@@ -202,7 +202,7 @@ def test_only_a_whole_move_goes_on_the_widened_list():
     # The target asked for a clip by an attack's number plays its own attack (made_move.rs `slot_clip`); another number holds.
     assert made.lacks(move(('motion', {'who': 1, 'motion': 31})), {}, {}) == []
     assert made.lacks(move(('motion', {'who': 1, 'motion': 30}), ('attack_motion', {'who': 0, 'motion': 31})), {}, {}) == []
-    assert made.lacks(move(('motion', {'who': 1, 'motion': 12})), {}, {}) == ['step motion']
+    assert made.lacks(move(('motion', {'who': 1, 'motion': 17})), {}, {}) == ['step motion']     # (17, the fall: not played; 12 was held here until its name was read)
     assert made.lacks(move(('visible_all', {'visible': 0})), {}, {}) == []
     assert made.lacks(move(('particle_follow_model', {'model': 3, 'on_pos': 1})), {}, {}) == []      # drawn (made_move.rs)
     assert made.lacks(move(('feedback_on', {'visible': 1}), ('feedback', {'weight': 0.5})), {}, {}) == []      # drawn (feedback.rs)
@@ -2177,3 +2177,13 @@ def test_the_record_beside_three_sounds_cues_draws_nothing():
         assert made.lacks(move, {}, {}) == ['unread 0x77']
     finally:
         made.lg_particles.ON = on
+
+
+def test_the_special_attack_clip_asked_of_a_body_passes(monkeypatch):
+    # Motion 12, the game's own name MOTION_ATK_TOKUSHU1: FLATTER's target flaps (2 s in the real game), MIRROR COAT's user.
+    for who in (0, 1):
+        move = {'steps': [{'do': 'motion', 'who': who, 'motion': 12, 'at': 7}], 'unread': []}
+        assert made.lacks(move, {}, {}, {}) == [], who
+        monkeypatch.setattr(made.lg_particles, 'ON', made.lg_particles.ON - {'motion_12'})
+        assert made.lacks(move, {}, {}, {}) == ['step motion'], who
+        monkeypatch.undo()

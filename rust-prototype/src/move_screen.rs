@@ -19,6 +19,7 @@ use super::{battle_director, battle_screen, battle_stage, letsgo_material, model
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use firered_native_prototype::{move_looks, move_tasks};
+use firered_native_prototype::made_move::Asked;
 
 /// The tint quad of the whole view (spawned on first use).
 #[derive(Component)]
@@ -239,13 +240,13 @@ fn hurt_stood_down(target: usize, shows: bool) -> [bool; move_tasks::SIDES] {
 
 /// Hands each clip the made move asks for (`Made::clips`: the user's, the target's) to its battler once, as its step comes; a look on
 /// the user alone has one Pokemon.
-fn hand_clips(side: usize, target: usize, at_self: bool, asked: [Option<(usize, bool)>; 2], last: &mut [Option<usize>; 2], clip: &mut [(u32, bool); move_tasks::SIDES]) {
+fn hand_clips(side: usize, target: usize, at_self: bool, asked: [Option<(usize, Asked)>; 2], last: &mut [Option<usize>; 2], clip: &mut [(u32, Asked); move_tasks::SIDES]) {
     for (who, asked) in asked.into_iter().enumerate().take(if at_self { 1 } else { 2 }) {
-        let Some((step, hurt)) = asked else { continue };
+        let Some((step, asked)) = asked else { continue };
         if last[who] != Some(step) {
             last[who] = Some(step);
             let b = [side, target][who];
-            clip[b] = (clip[b].0.wrapping_add(1), hurt);
+            clip[b] = (clip[b].0.wrapping_add(1), asked);
         }
     }
 }
@@ -868,19 +869,24 @@ mod tests {
 
     #[test]
     fn a_made_moves_clips_go_to_its_two_battlers_and_in_a_double_battle_the_others_are_left_alone() {
-        let (mut last, mut clip) = ([None; 2], [(0u32, false); 4]);
+        let (mut last, mut clip) = ([None; 2], [(0u32, Asked::Wait); 4]);
         // Side 0's move at battler 3: the user waits (step 0), the target is hurt (step 1).
-        hand_clips(0, 3, false, [Some((0, false)), Some((1, true))], &mut last, &mut clip);
-        assert_eq!(clip, [(1, false), (0, false), (0, false), (1, true)]);
+        hand_clips(0, 3, false, [Some((0, Asked::Wait)), Some((1, Asked::Hurt))], &mut last, &mut clip);
+        assert_eq!(clip, [(1, Asked::Wait), (0, Asked::Wait), (0, Asked::Wait), (1, Asked::Hurt)]);
         // The same step is handed on once; the next hurt again.
-        hand_clips(0, 3, false, [Some((0, false)), Some((1, true))], &mut last, &mut clip);
-        assert_eq!(clip[3], (1, true));
-        hand_clips(0, 3, false, [Some((0, false)), Some((4, true))], &mut last, &mut clip);
-        assert_eq!((clip[3], clip[1], clip[2]), ((2, true), (0, false), (0, false)));
+        hand_clips(0, 3, false, [Some((0, Asked::Wait)), Some((1, Asked::Hurt))], &mut last, &mut clip);
+        assert_eq!(clip[3], (1, Asked::Hurt));
+        hand_clips(0, 3, false, [Some((0, Asked::Wait)), Some((4, Asked::Hurt))], &mut last, &mut clip);
+        assert_eq!((clip[3], clip[1], clip[2]), ((2, Asked::Hurt), (0, Asked::Wait), (0, Asked::Wait)));
         // A look on the user alone has one Pokemon.
-        let (mut last, mut clip) = ([None; 2], [(0u32, false); 4]);
-        hand_clips(2, 2, true, [None, Some((3, true))], &mut last, &mut clip);
-        assert_eq!(clip, [(0, false); 4]);
+        let (mut last, mut clip) = ([None; 2], [(0u32, Asked::Wait); 4]);
+        hand_clips(2, 2, true, [None, Some((3, Asked::Hurt))], &mut last, &mut clip);
+        assert_eq!(clip, [(0, Asked::Wait); 4]);
+        // A named clip counts up once and is handed on.
+        let (mut last, mut clip) = ([None; 2], [(0u32, Asked::Wait); 4]);
+        hand_clips(0, 3, false, [None, Some((0, Asked::Special))], &mut last, &mut clip);
+        hand_clips(0, 3, false, [None, Some((0, Asked::Special))], &mut last, &mut clip);
+        assert_eq!(clip[3], (1, Asked::Special));
         // Only the target's battle hurt stands down: a second target of a spread move keeps the battle's own.
         assert_eq!(hurt_stood_down(3, true), [false, false, false, true]);
         assert_eq!(hurt_stood_down(3, false), [false; 4]);
