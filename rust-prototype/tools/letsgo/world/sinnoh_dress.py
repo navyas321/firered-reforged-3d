@@ -166,6 +166,8 @@ def tiled(zone, pieces, mesh_of, floored=(), things=()):
             continue
         material, repeat = (dict(name='ice_made', made_ice=True), made_ice.REPEAT) if role == 'ice' else (
             (dict(name='ice_frost', made_ice=True), 1.0) if role == 'frost' else worn[role])
+        if role == 'floor' and not material.get('made_ice'):      # ground, not an object: a cast shadow darkened it all the way (BUG-5e1a7c07)
+            material = dict(material, ground=True)
         positions, normals, uvs, triangles = [], [], [], []
         for quad in (q for r in roles for q in shapes[r]):
             x, z = int(sum(p[0] for p in quad) / 4), int(sum(p[2] for p in quad) / 4)
@@ -211,8 +213,9 @@ def as_model(drawn, picture_of, folder):
     textures = [n for n in names if not of[n].get('made_ice')]
     materials, settings = {}, {}
     for i, n in enumerate(textures):
-        materials[n] = dict(name=n, shader='FieldObjectShader', maps=[('Texture01', i)], switches={}, values={}, colors={})
-        settings[n] = dict(name=n, shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture=n, sampler={})])
+        shader = 'FieldBGShader' if of[n].get('ground') else 'FieldObjectShader'      # no object shading on a floor
+        materials[n] = dict(name=n, shader=shader, maps=[('Texture01', i)], switches={}, values={}, colors={})
+        settings[n] = dict(name=n, shader=shader, switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture=n, sampler={})])
     for n in names:
         if of[n].get('made_ice'):
             at = [m['name'] for m in ice['materials']].index(n)

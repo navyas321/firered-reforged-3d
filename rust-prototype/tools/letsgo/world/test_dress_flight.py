@@ -17,3 +17,18 @@ def test_the_second_dress_lays_no_floor_where_the_first_dresss_steps_stand():
     # a flight nothing stands on keeps its ground: no hole
     bare = sinnoh_dress.tiled(zone, pieces, MESHES.__getitem__)
     assert stood <= {(int(sum(p[0] for p in m[1][i:i + 4]) / 4), int(sum(p[2] for p in m[1][i:i + 4]) / 4)) for m in bare for i in range(0, len(m[1]), 4)}
+
+
+def test_the_second_dresss_floor_takes_a_cast_shadow_as_ground_does_not_as_an_object():
+    """BUG-5e1a7c07: the dressed floor wore Let's Go's object shading, which takes a cast shadow all the way to the shadow colour: the south
+    wall's shadow lay near-black on Navel Rock Base's walked row. The floor is ground; the set's things stay objects."""
+    import gf2glb
+    from PIL import Image
+
+    import tempfile
+    zone = dict(zone='c', cells=['##', '..', '..'], walls=['rr', '  ', '  '])
+    pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)]
+    drawn = sinnoh_dress.tiled(zone, pieces, MESHES.__getitem__)
+    with tempfile.TemporaryDirectory() as folder:
+        _, settings = sinnoh_dress.as_model(drawn, lambda name: Image.new('RGB', (64, 64), (100, 90, 80)), folder)
+    assert settings and all(s['shader'] not in gf2glb.OBJECT_SHADERS for s in settings)
