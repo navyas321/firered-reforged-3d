@@ -27,7 +27,9 @@ use bevy::pbr::{EntitySpecializationTicks, PreparedMaterial, RenderMaterialInsta
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::render::erased_render_asset::ErasedRenderAssets;
-use bevy::render::render_asset::RenderAssetBytesPerFrameLimiter;
+use bevy::ecs::system::StaticSystemParam;
+use bevy::render::render_asset::{prepare_assets, ExtractedAssets, PrepareAssetError, RenderAsset, RenderAssetBytesPerFrameLimiter, RenderAssets};
+use bevy::render::texture::GpuImage;
 use bevy::render::render_resource::{CachedPipelineState, PipelineCache};
 use bevy::render::view::{ExtractedView, RenderVisibleEntities};
 use bevy::render::{Extract, ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems};
@@ -154,11 +156,42 @@ impl Plugin for GpuUploadsPlugin {
         render.insert_resource(WatchMaterials(self.0 || std::env::var_os("FR3D_RIDE_SMOKE").is_some()));
         render.add_systems(Render, (note_prepare.after(RenderSystems::PrepareAssets).before(RenderSystems::Queue), note_draw.in_set(RenderSystems::Cleanup)));
         render.add_systems(ExtractSchedule, (report, watched));
+        render.add_systems(Render, keep_on_gpu::<GpuImage>.in_set(RenderSystems::PrepareAssets).before(prepare_assets::<GpuImage>));
         // The ride smoke's report of the mount's draw from the render world (models::mount_render_report).
         if std::env::var_os("FR3D_RIDE_SMOKE").is_some() {
             render.add_systems(ExtractSchedule, super::models::mount_render_report);
         }
         app.world_mut().resource_mut::<GpuUploads>().render_side = true;
+    }
+}
+
+/// The largest changed asset written whatever the frame's budget: a font's sheet of letters is 1 to 4 MiB.
+const SMALL_UPDATE: usize = 4 << 20;
+
+/// An asset already on the GPU that changes is written this frame (BUG-5e1a7c28). `prepare_assets` takes the old one off the GPU first and,
+/// the frame's byte budget spent, carries the new one to the next frame: a font's sheet that gained a letter left its whole line of
+/// text undrawn for that picture.
+fn keep_on_gpu<A: RenderAsset>(mut extracted: ResMut<ExtractedAssets<A>>, mut held: ResMut<RenderAssets<A>>, param: StaticSystemParam<A::Param>) {
+    let mut param = param.into_inner();
+    let mut i = 0;
+    while i < extracted.extracted.len() {
+        let (id, source) = &extracted.extracted[i];
+        let id = *id;
+        if held.get(id).is_none() || A::byte_len(source).is_none_or(|n| n > SMALL_UPDATE) {
+            i += 1;
+            continue;
+        }
+        let (_, source) = extracted.extracted.remove(i);
+        match A::prepare_asset(source, id, &mut param, held.get(id)) {
+            Ok(made) => {
+                held.insert(id, made);
+            }
+            Err(PrepareAssetError::RetryNextUpdate(source)) => {
+                extracted.extracted.insert(i, (id, source));
+                i += 1;
+            }
+            Err(PrepareAssetError::AsBindGroupError(e)) => error!("a changed asset: {e}"),
+        }
     }
 }
 
@@ -439,5 +472,55 @@ mod tests {
         assert_eq!(loading(app.world_mut(), &mut never, &mut waiting), 1);
         assert_eq!(waiting, vec!["UI picture never/here.png".to_string()]);
         assert!(never.is_empty(), "{never:?}");
+    }
+}
+
+#[cfg(test)]
+mod keep_on_gpu_tests {
+    use super::*;
+    use bevy::ecs::system::{RunSystemOnce, SystemParamItem};
+    use bevy::render::render_asset::PrepareNextFrameAssets;
+
+    /// An image's stand-in on a GPU that is not there: its first byte.
+    struct Held(u8);
+    impl RenderAsset for Held {
+        type SourceAsset = Image;
+        type Param = ();
+        fn byte_len(image: &Image) -> Option<usize> {
+            image.data.as_ref().map(Vec::len)
+        }
+        fn prepare_asset(image: Image, _: AssetId<Image>, _: &mut SystemParamItem<()>, _: Option<&Self>) -> Result<Self, PrepareAssetError<Image>> {
+            Ok(Held(image.data.as_ref().map_or(0, |d| d[0])))
+        }
+    }
+
+    /// BUG-5e1a7c28: the frame's budget is spent and the sheet of letters on the GPU gains a letter. Bevy alone takes the old sheet off and
+    /// puts the new one off to the next frame (the line is not drawn); with `keep_on_gpu` ahead of it the new sheet stands in the same frame.
+    #[test]
+    fn a_changed_sheet_is_never_off_the_gpu_for_a_frame() {
+        let id = AssetId::<Image>::default();
+        let after = |ours: bool| {
+            let mut world = World::new();
+            let mut held = RenderAssets::<Held>::default();
+            held.insert(id, Held(1));
+            let mut sheet = Image::default();
+            sheet.data = Some(vec![2; 4]);
+            let mut extracted = ExtractedAssets::<Held>::default();
+            extracted.extracted.push((id, sheet));
+            extracted.modified.insert(id);
+            let spent = RenderAssetBytesPerFrameLimiter { max_bytes: Some(1), ..default() };
+            spent.bytes_written.store(100, Ordering::Relaxed);
+            world.insert_resource(held);
+            world.insert_resource(extracted);
+            world.insert_resource(spent);
+            world.init_resource::<PrepareNextFrameAssets<Held>>();
+            if ours {
+                world.run_system_once(keep_on_gpu::<Held>).unwrap();
+            }
+            world.run_system_once(prepare_assets::<Held>).unwrap();
+            world.resource::<RenderAssets<Held>>().get(id).map(|h| h.0)
+        };
+        assert_eq!(after(false), None, "Bevy alone: off the GPU for this frame");
+        assert_eq!(after(true), Some(2), "the new sheet in the same frame");
     }
 }
