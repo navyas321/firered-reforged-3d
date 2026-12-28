@@ -1930,10 +1930,11 @@ impl Made {
         self.lens_step(s.handle, frame).is_some() || self.on_screen(s) || s.file.contains("_cam") && self.unplaced(s)
     }
 
-    /// The effect with its emitters stopped from `frame` on: nothing is born after it, what was born lives out.
+    /// The effect with its emitters stopped from `frame` on: nothing is born after it, what was born lives out (each step is marked
+    /// `on`: a move file's own stop takes its followers with it).
     pub fn stopped_at(&self, frame: f32) -> Made {
         let mut out = self.clone();
-        let stops: Vec<Step> = out.steps.iter().filter(|s| s.what == "particle").map(|s| Step { what: "particle_stop".into(), handle: s.handle, at: frame, to: frame, ..Step::default() }).collect();
+        let stops: Vec<Step> = out.steps.iter().filter(|s| s.what == "particle").map(|s| Step { what: "particle_stop".into(), handle: s.handle, at: frame, to: frame, on: 1, ..Step::default() }).collect();
         out.steps.extend(stops);
         out
     }
@@ -1987,13 +1988,16 @@ impl Made {
                 }
                 (world, yaw)
             };
-            // Stopped, it fires no more; what is in the air lives on.
-            let last = self.steps.iter().find(|p| p.what == "particle_stop" && p.handle == s.handle && p.at >= s.at).map_or(s.to, |p| p.at.min(s.to));
+            // Stopped, it fires no more; what is in the air lives on, and what hangs on the set ends with the move's own stop (a
+            // reading of Let's Go's film of TAKE DOWN: its comet is not seen after).
+            let stop = self.steps.iter().find(|p| p.what == "particle_stop" && p.handle == s.handle && p.at >= s.at);
+            let last = stop.map_or(s.to, |p| p.at.min(s.to));
+            let taken = stop.is_some_and(|p| p.on == 0 && p.at <= frame && p.at < s.to);
             let turned = (!lens).then(|| self.turned(s, emitters, frame, &anchor)).flatten();
             let emitters = turned.as_deref().unwrap_or(emitters.as_slice());
             let first = out.len();
             for (n, e) in emitters.iter().enumerate() {
-                if last < s.to && last <= s.at + e.delay {
+                if last < s.to && last <= s.at + e.delay || taken && self.goes_with(s, e, frame) {
                     continue;
                 }
                 self.emit(frame, s, n, emitters, &origin, last, &mut out);
@@ -3534,6 +3538,27 @@ mod tests {
         assert_eq!(m.sprites(18., anchor).len(), 3);
         assert_eq!(m.sprites(25., anchor).len(), 1);
         assert!(m.sprites(30., anchor).is_empty());
+    }
+
+    /// TAKE DOWN's comet is stopped as its user arrives, and Let's Go's film shows none of it after: what hangs on a stopped set ends
+    /// with it. What was left in the air lives on, and an effect ended from outside (a weather's) lets all of it live out.
+    #[test]
+    fn a_stopped_sets_followers_end_with_it() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":100,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"},
+                {"at":10,"to":10,"do":"particle_stop","handle":1}]},
+              "files":{"f":[{"count":1,"life":100,"size":[5,5,5],"follows":true},{"count":1,"life":100,"size":[5,5,5]}]}}"#,
+        )
+        .expect("the made-up move reads");
+        assert_eq!(m.sprites(9., anchor).len(), 2);
+        assert_eq!(m.sprites(10., anchor).iter().map(|s| s.emitter).collect::<Vec<_>>(), [1]);
+        let ended = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":100,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},
+              "files":{"f":[{"count":1,"life":100,"size":[5,5,5],"follows":true}]}}"#,
+        )
+        .expect("the made-up move reads")
+        .stopped_at(10.);
+        assert_eq!(ended.sprites(20., anchor).len(), 1);
     }
 
     /// A set turned about z rolls with it what stands off its point (a path, a shape) and a card of its own plane: CRUNCH's rows of
