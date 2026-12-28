@@ -1,0 +1,112 @@
+"""An effect model's material ships its own program as text; the converter reads it, works it out and writes it as shader text.
+The programs here are made up: no game text stands in the repo."""
+import math
+
+from moves import model_program as mp
+
+FRAGMENT = """!!NVfp5.0
+OPTION NV_bindless_texture;
+ CBUFFER buf0[] = { program.buffer[0] };
+ATTRIB fragment_attrib[] = { fragment.attrib[0..3] };
+TEMP R0, R1, R2;
+LONG TEMP D0;
+OUTPUT result_color0 = result.color;
+LDC.F32 R0.x, buf0[4];
+LDC.F32X4 R1.xyz, buf1[16];
+LDC.U64 D0.x, buf14[8];
+TEX.F R2, fragment.attrib[3], handle(D0.x), 2D;
+MUL.F32 R0.y, R0.x, {-2, 1, 0, 0}.x;
+MAD.F32 R2.xyz, R2, R1, -R0;
+MUL.F32 result_color0.xyz, R2.zwzw, R1;
+MOV.F.SAT result_color0.w, R0.y;
+END
+"""
+
+
+def picture(n, u, v):
+    return (n + u, v, 0.25, 0.5)
+
+
+def test_a_materials_program_text_is_read():
+    data = b'BNSH' + bytes(40) + b'!!NVfp5.0\nMOV.F result_color0, {1, 0, 0, 1};\nEND\n\x00tail'
+    assert mp.text_of(data) == '!!NVfp5.0\nMOV.F result_color0, {1, 0, 0, 1};\nEND\n'
+    assert mp.text_of(b'BNSH only') is None
+
+
+def test_a_program_is_worked_out_with_the_materials_numbers():
+    values = [9.0, 0.5] + [0.0] * 6
+    colours = [(0, 0, 0, 1), (2.0, 3.0, 4.0, 1.0)]
+    got = mp.worked(FRAGMENT, values, colours, picture, {3: (0.25, 0.75, 0, 0)})
+    # R0 = (0.5, -1, 0, 0); R2 = picture 1 at (.25, .75) = (1.25, .75, .25, .5); R2.xyz = R2 * (2, 3, 4) - R0 = (2.0, 3.25, 1.0)
+    # out.xyz = (R2.z, R2.w, R2.z) * (2, 3, 4) = (2.0, 1.5, 4.0); out.w = sat(R0.y = -1)
+    assert got == [2.0, 1.5, 4.0, 0.0]
+
+
+def test_the_buffers_of_a_program_are_named():
+    single = "LDC.F32 R0.x, buf1[0];\nLDC.F32X4 R1, buf2[0];\nLDC.F32X4 R2, buf0[64];\nLDC.U64 D0.x, buf14[0];\n"
+    assert mp.buffers(single) == (1, 2, [0])
+    assert mp.buffers("LDC.F32 R0.x, buf0[0];\n") == (0, 1, [])
+
+
+def test_a_program_becomes_shader_text():
+    assert mp.shader_of(FRAGMENT) == '\n'.join([
+        'fn program(a: array<vec4<f32>, 8>) -> vec4<f32> {',
+        '    var colour0 = vec4<f32>(0.0);',
+        '    var r0 = vec4<f32>(0.0);',
+        '    var r1 = vec4<f32>(0.0);',
+        '    var r2 = vec4<f32>(0.0);',
+        '    r0.x = numbers[0][1];',
+        '    { let v = colours[1]; r1.x = v.x; r1.y = v.y; r1.z = v.z; }',
+        '    r2 = textureSample(picture1, sample1, a[3].xy);',
+        '    { let v = r0.xxxx * vec4<f32>(-2.0, 1.0, 0.0, 0.0).xxxx; r0.y = v.y; }',
+        '    { let v = r2 * r1 + -(r0); r2.x = v.x; r2.y = v.y; r2.z = v.z; }',
+        '    { let v = r2.zwzw * r1; colour0.x = v.x; colour0.y = v.y; colour0.z = v.z; }',
+        '    { let v = clamp(r0.yyyy, vec4<f32>(0.0), vec4<f32>(1.0)); colour0.w = v.w; }',
+        '    return colour0;',
+        '}', ''])
+    assert mp.shader_of(FRAGMENT.replace('END', 'IF NE.x;\nENDIF;\nEND')) is None
+    assert mp.shader_of(FRAGMENT.replace('MUL.F32 R0.y', 'LG2.F32 R0.y')) is None
+
+
+def test_a_fragments_inputs_are_named_from_the_vertex_program():
+    vertex = """!!NVvp5.0
+LDC.F32X4 R0, buf0[80];
+MUL.F32 R1, vertex.attrib[0].y, R0;
+ADD.F32 result.attrib[1], R1, R0;
+MOV.F result.position, R1;
+I2F.U R1, vertex.attrib[7];
+MUL.F32 result.attrib[2], R1, {0.00392156886, 0, 0, 0}.x;
+MOV.F result.attrib[3].xy, vertex.attrib[3];
+MOV.F result.attrib[3].zw, {0, 0, 0, 0}.x;
+MOV.F result.attrib[4].xy, vertex.attrib[4];
+MOV.F R2.xyz, vertex.attrib[1];
+MOV.F result.attrib[0], R2;
+END
+"""
+    assert mp.inputs(vertex) == {0: 'normal', 1: 'place', 2: 'colour', 3: 'uv0', 4: 'uv1'}
+
+
+def test_the_pictures_of_a_program_stand_in_its_handles_order():
+    assert mp.picture_order(['Tex01WRAP', 'ColorTexWRAP', 'Tex02WRAP']) == ['ColorTex', 'Tex01', 'Tex02']
+    assert mp.picture_order(['LightTableTex', 'Tex01WRAP', 'Tex02WRAP', 'AddTexWRAP']) == ['AddTex', 'Tex01', 'Tex02', 'LightTable']
+    assert mp.picture_order(['Tex01WRAP', 'LightTableTex', 'HighLightTableTex']) == ['Tex01', 'LightTable', 'HighLightTable']
+    assert mp.picture_order(['Tex02WRAP', 'Tex01CLAMP']) == ['Tex01', 'Tex02'], 'held or repeated, the alphabet decides'
+
+
+def test_a_materials_program_is_handed_over_with_its_numbers_colours_and_blend():
+    mat = dict(shader='FxMulti01', values={'Tex01Rot': 9.0, 'S': 0.5, 'CullMode': 2, 'BlendMode': 5, 'PreMultiplieMode': 1},
+               colors={'ConstantColor03': (1.0, 1.0, 1.0), 'ConstantColor02': (0.0, 0.25, 0.5)}, switches={'DepthTest': True},
+               maps=[('Tex01WRAP', 0), ('ColorTexWRAP', 1)], wraps={})
+    vertex = 'MOV.F result.attrib[3].xy, vertex.attrib[3];\n'
+    got = mp.program_of(mat, ['one', 'two'], FRAGMENT, vertex)
+    assert got['numbers'] == [9.0, 0.5, 2, 5, 1]
+    assert got['colours'] == [[1.0, 1.0, 1.0, 1.0], [0.0, 0.25, 0.5, 1.0]]
+    # (handle order: ColorTex first)
+    assert got['pictures'] == ['two', 'one']
+    assert got['inputs'] == {3: 'uv0'} and got['blend'] == 'premultiplied' and got['cull'] == 2 and got['through'] is False
+    assert got['shader'] == mp.shader_of(FRAGMENT)
+    assert mp.program_of(dict(mat, values=dict(mat['values'], PreMultiplieMode=0)), ['one', 'two'], FRAGMENT, vertex)['blend'] == 'over'
+    assert mp.program_of(dict(mat, values=dict(mat['values'], BlendMode=0)), ['one', 'two'], FRAGMENT, vertex)['blend'] == 'solid'
+    none = {k: v for k, v in mat['values'].items() if k != 'BlendMode'}
+    assert mp.program_of(dict(mat, values=none), ['one', 'two'], FRAGMENT, vertex) is None, 'a material with no blend said'
+    assert mp.program_of(mat, ['one', 'two'], FRAGMENT + 'LDC.F32X4 R0, buf3[0];\n', vertex) is None, 'a buffer of the scene'
