@@ -1479,9 +1479,10 @@ def test_the_rock_behind_and_beside_a_cave_mouth_stands_as_tall_as_its_gate():
     assert max(high for high, _ in plain.values()) < 1.0, 'a low step without the mouth'
     zone['mouths'] = [[2, 8]]
     tops, faces = made_ground.rock_field(zone)
-    for cell in ((0, 8), (1, 8), (3, 8), (4, 8), (2, 7), (2, 5), (0, 5)):
+    for cell in ((0, 8), (1, 8), (3, 8), (4, 8), (1, 7), (3, 7), (2, 5), (0, 5)):
         assert tops[cell] == round(0.31 + made_ground.GATE_ROCK, 4) and cell not in faces, cell
     assert (2, 8) not in tops and (2, 8) not in faces, 'the mouth itself is walked'
+    assert [faces[2, v][0] for v in (7, 6)] == [0.31, 0.31] and (2, 7) not in tops, "the arch's two rows lie at its floor (test_gate_mouth_open.py)"
     assert (2, 4) not in tops, 'the mass is no deeper than the gate'
     near = ['.....'] * 3 + ['#####'] * 2 + ['##.##', '.....']
     zone = rock_zone(near, [[31] * 5 for _ in near])

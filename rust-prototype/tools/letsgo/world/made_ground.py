@@ -199,7 +199,29 @@ def flights(zone, of='stairs'):
     shut = {tuple(c) for c in zone.get('fall_shut', ())} if of == 'waterfall' else set()
     stairs |= shut
     under = {x for x, _ in shut}
-    return {(x, z): (heights[z][x] / 100, FALL_ROW if x in under else stair_rise(zone, stairs, x, z)) for x, z in stairs}
+    out = {(x, z): (heights[z][x] / 100, FALL_ROW if x in under else stair_rise(zone, stairs, x, z)) for x, z in stairs}
+    return {**out, **summit_stair(zone)} if of == 'stairs' else out
+
+
+SUMMIT_STEP = 0.5      # cells: what a row of the stair down a summit's flank falls
+
+
+def summit_stair(zone):
+    """{(x, z): (its middle's height, its rise)} of FireRed's stair past a summit's floor (summit_edge): shut cells floored as stairs, from the
+    edge down, a step a row (BUG-5e1a7bdb: left at the floor's height they stood over the falling flank as a brown block)."""
+    edge = summit_edge(zone)
+    kinds, floor = zone.get('floor_kinds', {}), zone.get('floor')
+    if edge is None or not floor:
+        return {}
+    cells = zone['cells']
+    heights = zone.get('heights') or [[0] * len(row) for row in cells]
+    out = {}
+    for x in range(len(cells[edge])):
+        z = edge + 1
+        while z < len(cells) and x < len(cells[z]) and cells[z][x] == '#' and kinds.get(floor[z][x]) == 'stairs':
+            out[x, z] = (round(heights[edge][x] / 100 - (z - edge - 0.5) * SUMMIT_STEP, 4), SUMMIT_STEP)
+            z += 1
+    return out
 
 
 def sunk_bed(zone):
@@ -410,7 +432,7 @@ def rock_field(zone):
             todo -= set(ring)
     filled(tops, out, near)
     # a ledge's corner stands as cornered() raised it: the nearest walk, the lawn below, left it low, and the side run was cut there
-    for x, z in zone.get('corners', ()):
+    for x, z in (*zone.get('corners', ()), *zone.get('upper', ())):      # and so does the column behind a ledge's face (added_cells)
         if (x, z) in out and heights[z][x] / 100 > out[x, z][0]:
             out[x, z] = (round(heights[z][x] / 100, 4), out[x, z][1])
     stood_behind_mouths(zone, rock, tops, out)
@@ -421,6 +443,7 @@ def rock_field(zone):
         if ground == 'sand' and not any(walked(x + a, z + b) for a in (-1, 0, 1) for b in (-1, 0, 1)):
             out[x, z] = (high, 'rock')
     stood_up(zone, cells, heights, rock, out)
+    mouth_open(zone, heights, tops, out)
     return tops, out
 
 
@@ -445,6 +468,16 @@ def stood_behind_mouths(zone, rock, tops, faces):
                     continue
                 tops[u, v] = max(high, tops.get((u, v), faces.get((u, v), (0.0,))[0]))
                 faces.pop((u, v), None)
+
+
+def mouth_open(zone, heights, tops, faces):
+    """The two rows behind a cave gate's door cell lie at its floor: the gate's black dark stands there (make_zone.GATE_MOUTH), and rock
+    raised in them stood in front of it, a brown face with steps inside the arch (BUG-5e1a7bc5)."""
+    for x, z in (tuple(m) for m in zone.get('mouths', ())):
+        for v in (z - 1, z - 2):
+            if (x, v) in tops or (x, v) in faces:
+                tops.pop((x, v), None)
+                faces[x, v] = (round(heights[z][x] / 100, 4), 'rock')
 
 
 def filled(tops, faces, near):
@@ -536,7 +569,7 @@ def surface(zone, tops):
             h = heights[z][x] / 100
             if c == '~':
                 here = [(h - BED, 'bed')] * 2
-            elif c == '#' and (x, z) not in falls:
+            elif c == '#' and (x, z) not in falls and (x, z) not in stairs:
                 letter = walls[z][x] if walls else ' '
                 if letter == ' ' and zone.get('kind') == 'cave':
                     letter = 'r'
@@ -554,7 +587,7 @@ def surface(zone, tops):
             elif (x, z) in stairs or (x, z) in falls:      # the north half higher; the cell's middle height between them
                 quarter = (stairs.get((x, z)) or falls[x, z])[1] / 4
                 role = 'waterfall' if (x, z) in falls else plain      # a flight is a slope of the ground, a fall a slope of water
-                under = h - sunk_bed(zone) if (x, z) in falls else h      # whose ground is a bed under the water's line
+                under = h - sunk_bed(zone) if (x, z) in falls else stairs[x, z][0]      # whose ground is a bed under the water's line
                 here = [(under + quarter, role), (under - quarter, role)]
             else:
                 here = [(h, kind_at(x, z))] * 2
@@ -623,21 +656,31 @@ def walk_seen(zone, half):
 
 def seen_over(zone, half):
     """surface()'s half cells with no shut one higher than the camera's line to somebody or a ball standing north of it in its column (`stood`:
-    their cells; `pitch`: the camera's, in degrees): Two Island's ball, a man in Dunsparce Tunnel and Navel Rock's HO-OH lay behind made rock."""
+    their cells; `pitch`: the camera's, in degrees): Two Island's ball, a man in Dunsparce Tunnel and Navel Rock's HO-OH lay behind made rock.
+    Out of doors the whole level stretch of walk he stands on is seen over, so the edge runs straight: the ball's column alone was a slot two
+    cells deep in Two Island's cliff, a saw's edge of leaning sides (BUG-5e1a7bc1)."""
     cells = zone['cells']
     heights = zone.get('heights') or [[0] * len(row) for row in cells]
     for x, z in zone.get('stood', ()):
         if not (0 <= z < len(cells) and 0 <= x < len(cells[z])):
             continue
         floor = heights[z][x] / 100
-        for south in range(z, len(cells)):
-            if cells[south][x] != '#':
-                continue
-            cap = floor if south == z else floor + SHOWN_LINE + (south - z - 0.5) * math.tan(math.radians(zone['pitch']))
-            cap = math.floor(cap * 100) / 100
-            for q in ((i, j) for i in (2 * x, 2 * x + 1) for j in (2 * south, 2 * south + 1)):
-                if q in half and half[q][0] > cap:
-                    half[q] = cap, half[q][1]
+        along = [x]
+        if zone.get('kind') in ('town', 'route') and cells[z][x] not in '#~ ':
+            for step in (-1, 1):
+                n = x + step
+                while 0 <= n < len(cells[z]) and cells[z][n] not in '#~ ' and heights[z][n] == heights[z][x]:
+                    along.append(n)
+                    n += step
+        for column in along:
+            for south in range(z, len(cells)):
+                if cells[south][column] != '#':
+                    continue
+                cap = floor if south == z else floor + SHOWN_LINE + (south - z - 0.5) * math.tan(math.radians(zone['pitch']))
+                cap = math.floor(cap * 100) / 100
+                for q in ((i, j) for i in (2 * column, 2 * column + 1) for j in (2 * south, 2 * south + 1)):
+                    if q in half and half[q][0] > cap:
+                        half[q] = cap, half[q][1]
     return half
 
 
@@ -733,7 +776,8 @@ def sides(zone, tops, half=None):
                 hi, lo = ((i, j), at) if first else (at, (i, j))
                 turn = (0 if first else 180) if along_x else (90 if first else 270)
                 lean, stony = 0, False
-                if low[1] not in ('out', 'pit') and (lo[0] // 2, lo[1] // 2) not in upright:
+                # (not the camera's side of a way, the face looking north: it stood alone among leaning ones, BUG-5e1a7bee)
+                if low[1] not in ('out', 'pit') and (turn == 180 or (lo[0] // 2, lo[1] // 2) not in upright):
                     if cave and high[1] == 'lid':
                         lean = LEAN
                     elif (hi[0] // 2, hi[1] // 2) in rock:
@@ -949,7 +993,9 @@ def faces(zone, tops, row=None):
             return here
         # a blank cell is open sky: the mass comes down to its height too, else its side stood open to it
         sky = [blank[a // 2, b // 2] for a in (vi - 1, vi) for b in (vj - 1, vj) if (a // 2, b // 2) in blank]
-        return min([here] + sky + [level(o, vj) for o in round_ if half[o][1] != 'pit' and (o[0] // 2, o[1] // 2) not in upright])
+        # a way's quarters do not bring the mass down (its sides stand upright), but for the rock south of them, the camera's side, which leans
+        # like the rock beside it and so comes down too (BUG-5e1a7bee)
+        return min([here] + sky + [level(o, vj) for o in round_ if half[o][1] != 'pit' and ((o[0] // 2, o[1] // 2) not in upright or q[1] > o[1])])
     ring = lambda i, j: ((i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j))      # a quarter's corners, round the face that looks up
     heights = {q: tuple(corner(q, *v) for v in ring(*q)) for q in half}
 

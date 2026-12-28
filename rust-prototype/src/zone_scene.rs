@@ -34,8 +34,36 @@ pub(super) fn asset_path(folder: &Path, asset_root: &Path) -> Option<String> {
 pub(super) fn heights(s: Res<Simulation>, mut scenery: ResMut<super::models::Scenery>, folder: Option<Res<ZoneScenes>>) {
     scenery.zones = s.world.maps.iter().filter(|m| !m.heights.is_empty()).map(|m| (m.id.clone(), m.clone())).collect();
     if let Some((folder, _)) = folder.as_ref().and_then(|z| z.0.as_ref()) {
-        scenery.area = scenery.zones.keys().map(|id| (id.clone(), firered_native_prototype::world_zone::origin(folder, id))).collect();
+        let zones: Vec<_> = scenery.zones.values().map(|m| (m.id.clone(), firered_native_prototype::world_zone::origin(folder, &m.id), m.joined.clone())).collect();
+        scenery.sea_frame = sea_frames(&zones);
     }
+}
+
+/// What moves each zone's cells into one frame with the zones joined to it, so that the sea's picture runs on over their edges: taken
+/// by name, a zone with no frame yet keeps its own origin in its area, and what is joined to it (where it lies in its cells) is moved
+/// from that. `zones`: each zone's id, origin and joined zones.
+pub(super) fn sea_frames(zones: &[(String, [i32; 2], Vec<(String, Cell)>)]) -> std::collections::HashMap<String, [i32; 2]> {
+    let mut by_name: Vec<_> = zones.iter().collect();
+    by_name.sort_by(|a, b| a.0.cmp(&b.0));
+    let joined: std::collections::HashMap<&str, &[(String, Cell)]> = by_name.iter().map(|z| (z.0.as_str(), z.2.as_slice())).collect();
+    let mut frames = std::collections::HashMap::new();
+    for (name, origin, _) in by_name {
+        if frames.contains_key(name) {
+            continue;
+        }
+        frames.insert(name.clone(), *origin);
+        let mut next = std::collections::VecDeque::from([name.as_str()]);
+        while let Some(zone) = next.pop_front() {
+            let from: [i32; 2] = frames[zone];
+            for (other, at) in joined.get(zone).copied().unwrap_or_default() {
+                if joined.contains_key(other.as_str()) && !frames.contains_key(other) {
+                    frames.insert(other.clone(), [from[0] + at.0, from[1] + at.1]);
+                    next.push_back(other);
+                }
+            }
+        }
+    }
+    frames
 }
 
 /// A zone's water cells by their height (`height_at` is what a surfer stands on): the game lays a sheet over those of a zone whose model
@@ -72,13 +100,50 @@ pub(super) fn sea_out(m: &firered_native_prototype::Map, sides: &[Side]) -> Opti
     Some((level, cells))
 }
 
-/// How far under the water's height the maker lays a zone's own sheet (made_water.SINK).
-const SHEET_SINK: f32 = 0.12;
+/// A drawn zone as the far sea knows it: where it lies in the place's frame, its size, the sea carried past its sides (`sea_out`, its
+/// own cells) and the water cells of its own at that height.
+pub(super) struct SeaZone {
+    pub at: Cell,
+    pub width: i32,
+    pub height: i32,
+    pub out: Option<(f32, Vec<(i32, i32)>)>,
+    pub own: Vec<(i32, i32)>,
+}
 
-/// The height the sea carried past a side is laid at: `level`, the water's own, or with `held` (a zone's model holds the sheet) where
-/// that sheet lies.
-pub(super) fn carried_level(level: f32, held: bool) -> f32 {
-    if held { level - SHEET_SINK } else { level }
+/// Cells of the place's frame by their height, each cell once: the first to name it gives its height.
+fn once_each(cells: impl Iterator<Item = (f32, (i32, i32))>) -> Vec<(f32, Vec<(i32, i32)>)> {
+    let mut seen = std::collections::HashSet::new();
+    let mut sheets: Vec<(f32, Vec<(i32, i32)>)> = Vec::new();
+    for (level, cell) in cells {
+        if !seen.insert(cell) {
+            continue;
+        }
+        match sheets.iter_mut().find(|(at, _)| *at == level) {
+            Some((_, cells)) => cells.push(cell),
+            None => sheets.push((level, vec![cell])),
+        }
+    }
+    sheets
+}
+
+fn moved(at: Cell, level: f32, cells: &[(i32, i32)]) -> impl Iterator<Item = (f32, (i32, i32))> + '_ {
+    cells.iter().map(move |&(x, z)| (level, (x + at.0, z + at.1)))
+}
+
+/// The sea past the edges of the drawn zones, as one: every zone's carried cells in the place's frame, none inside a drawn zone, none
+/// twice. Two zones' strips laid over each other were two see-through sheets, darker where they crossed (BUG-5e1a7bcd).
+pub(super) fn far_sea(zones: &[SeaZone]) -> Vec<(f32, Vec<(i32, i32)>)> {
+    let inside = |(x, z): (i32, i32)| zones.iter().any(|a| x >= a.at.0 && z >= a.at.1 && x < a.at.0 + a.width && z < a.at.1 + a.height);
+    once_each(zones.iter().filter_map(|a| a.out.as_ref().map(|(level, cells)| moved(a.at, *level, cells))).flatten().filter(|&(_, cell)| !inside(cell)))
+}
+
+/// The bed under the far sea and under the drawn zones' own sea, as one: seen through open water the ground is the same on both sides
+/// of a zone's edge.
+pub(super) fn sea_bed(zones: &[SeaZone]) -> Vec<(f32, Vec<(i32, i32)>)> {
+    let far = far_sea(zones);
+    let far = far.iter().flat_map(|(level, cells)| cells.iter().map(move |&cell| (*level, cell)));
+    let own = zones.iter().filter_map(|a| a.out.as_ref().map(|(level, _)| moved(a.at, *level, &a.own))).flatten();
+    once_each(far.chain(own))
 }
 
 /// A made zone's model or piece, with the tag of the place it was drawn for (`presentation::map_tag`): the place's scenery
@@ -186,16 +251,6 @@ pub(super) fn retry_failed_zone_files(mut c: Commands, time: Res<Time<bevy::time
     }
 }
 const TRIES: u8 = 3;
-
-/// The cells of a sea strip (a zone's frame, the zone lying at `at`) that lie in none of the drawn zones `zones` (where each lies,
-/// its width and height, in the place's frame).
-pub(super) fn outside_zones(mut cells: Vec<(i32, i32)>, at: Cell, zones: &[(Cell, i32, i32)]) -> Vec<(i32, i32)> {
-    cells.retain(|&(x, z)| {
-        let (x, z) = (x + at.0, z + at.1);
-        !zones.iter().any(|&(from, width, height)| x >= from.0 && z >= from.1 && x < from.0 + width && z < from.1 + height)
-    });
-    cells
-}
 
 /// A model or piece of a zone that only meets the place stood on: its meshes are not drawn until they are dressed.
 #[derive(Component)]
@@ -1065,7 +1120,7 @@ mod tests {
     }
 
     /// The same, after `shape` has had the made-up Pallet and the made world's folder.
-    fn five_frames_of_pallet_shaped(scenery: super::super::models::Scenery, shape: impl FnOnce(&mut firered_native_prototype::Map, &Path)) -> (App, firered_native_prototype::TestPath) {
+    pub(super) fn five_frames_of_pallet_shaped(scenery: super::super::models::Scenery, shape: impl FnOnce(&mut firered_native_prototype::Map, &Path)) -> (App, firered_native_prototype::TestPath) {
         use crate::{Preferences, Simulation, daynight_scene, fade, field_screen, models, persistence, presentation};
         use bevy::scene::ScenePlugin;
         let dir = firered_native_prototype::TestPath::new(format!("zone-draw-{}", firered_native_prototype::test_run_id()));
@@ -1192,14 +1247,6 @@ mod tests {
         assert_eq!(shown(&mut app, None), ["pieces/whole.glb"]);
         assert_eq!(shown(&mut app, Some(CRACKED_ICE)), ["pieces/cracked.glb"]);
         assert_eq!(shown(&mut app, Some(ICE_HOLE)), ["pieces/hole.glb"]);
-    }
-
-    /// A zone's sea is carried out past its sides, and a neighbour's must not lie over this zone's own ground at the sea's height.
-    #[test]
-    fn a_neighbour_s_sea_leaves_the_cells_of_the_other_drawn_zones() {
-        // The neighbour lies 3 east of a 4 by 4 place: its strip to the west, in the place's frame, runs back over it.
-        let strip = vec![(-3, 0), (-1, 0), (-4, 1), (0, -1)];
-        assert_eq!(outside_zones(strip, Cell(3, 0), &[(Cell(0, 0), 4, 4)]), [(-4, 1), (0, -1)]);
     }
 
     /// Walked toward over an edge there is no darkness: a zone that meets the place is not drawn in the file's plain material
@@ -1781,15 +1828,6 @@ mod tests {
         assert!(!far(&|p| p.z < -1. || p.x > size.0), "not past a side that is not named");
     }
 
-    /// BUG-5e1a7b36: the sea carried past a zone that holds its own sheet lies with that sheet, which the maker lays 0.12 under
-    /// the water's height (made_water.SINK); laid at the height itself its edge stood over the sheet, a pale line across the sea.
-    #[test]
-    fn the_sea_carried_past_a_zone_s_own_sheet_lies_with_it() {
-        assert_eq!(carried_level(0., true), -0.12);
-        assert_eq!(carried_level(1., true), 0.88);
-        assert_eq!(carried_level(1., false), 1.);
-    }
-
     /// BUG-5e1a7b36: a zone that meets the place has its own sea carried out past its own end, however far past the place it runs.
     #[test]
     fn the_sea_carried_past_a_joined_zone_reaches_beyond_that_zone_s_own_end() {
@@ -2173,3 +2211,7 @@ mod tests {
         assert_eq!(ZoneScenes::new(None, &dir.join("assets")).0, None, "the zones off: nothing is drawn by this");
     }
 }
+
+#[cfg(test)]
+#[path = "zone_scene_far_sea_tests.rs"]
+mod far_sea_tests;

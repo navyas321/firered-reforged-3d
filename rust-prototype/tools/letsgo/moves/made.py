@@ -1,14 +1,19 @@
 """What Setup makes for a move that is played as its own game made it: <letsgo_effects>/made/<number>.json (a two-turn move of Let's Go has <number>_charge.json beside it, its first turn) =
 {format, move: the read move (FORM.md), files: {particle file: [emitter record with its picture]}}. The game reads it
 (src/made_move.rs); a move without the file keeps our look."""
+import contextlib
 import copy
 import hashlib
+import io
 import json
+import multiprocessing
 import os
 import re
 import shutil
+import time
 
 import lg_particle
+import par
 
 from . import bd, events, lg, lg_particles, points, wwise
 
@@ -894,13 +899,14 @@ def shape(picture, mask, info, out_dir):
     picture['file'] = rel
 
 
-def square_ends(files, out_dir):
+def square_ends(files, out_dir, unity=False):
     """Marks each trail of `files` whose picture still shows at its border (over half): the player lays the picture along the whole
-    strip and cuts nothing, so the streak ends square (seen: Karate Chop)."""
+    strip and cuts nothing, so the streak ends square (seen: Karate Chop). `unity`: Brilliant Diamond's, which its game lays the same
+    way at one width: marked only where something of the picture is left unapplied."""
     from PIL import Image, ImageChops
     for emitters in files.values():
         for e in emitters:
-            if 'trail' not in e or not e.get('picture'):
+            if 'trail' not in e or not e.get('picture') or unity and not e.get('unapplied'):
                 continue
             with Image.open(os.path.join(out_dir, e['picture']['file'])) as img:
                 red, green, blue, alpha = img.convert('RGBA').split()
@@ -1285,7 +1291,7 @@ def open_cards(files, out_dir, stretched=(), grids=None, lens=(), screens=None, 
     whose pivot is on the border it shows at. A card still open whose sheet other emitters of the game say another way (`grids`
     {(picture, cells): {(across, down)}}, its `sheet_of`), and closed that way, takes it. A solid card of a file of `lens` is carried
     before the camera: a tint over the view, whose edges are not seen. A card of a file of `screens` (`screen_cards`) is open only
-    where a border it shows at lies inside the view. `unity`: Brilliant Diamond's files, whose world cards are drawn whole (no hidden
+    where a border it shows at lies inside the view. `unity`: Brilliant Diamond's files, whose cards are drawn whole (no hidden
     mask): open only where something of the picture's own component is left unapplied (`unapplied`)."""
     for name, emitters in files.items():
         for e in emitters:
@@ -1301,11 +1307,11 @@ def open_cards(files, out_dir, stretched=(), grids=None, lens=(), screens=None, 
             unseen = e.get('distorts') or (e.get('alpha') and not any(k[1] > 0 for k in e['alpha']))
             sheet = e.pop('sheet_of', None)
             left = e.pop('unapplied', False)
+            if unity and not left:          # its screen cards are drawn as its world cards are
+                continue
             if screens and name in screens:
                 if card(e) and not unseen and shows_at_border(name, e, out_dir) and seen_edge(name, e, out_dir, screens[name]):
                     e['open_card'] = True
-                continue
-            if unity and not left:
                 continue
             if not (card(e) and not unseen and shows_at_border(name, e, out_dir, lens=name in lens)):
                 continue
@@ -1356,6 +1362,9 @@ NOTHING = frozenset(('0x58', '0x78', '0xa4', '0xba', '0xcc', 'DprCameraGroundChe
 NOTHING_READ = {'0x79': 'sound_companion',
                 # (the scene's own field and ground effects hidden for a move, by the command's names: we have none to hide)
                 'SpecialObjectRenderVisible': 'scene_hidden',
+                # (the camera told to mind the ground, or not: ours stands where its step puts it; a reading, as
+                # Brilliant Diamond's other word for it is taken in NOTHING)
+                'CameraCheckGroundFlg': 'camera_ground',
                 # (a blur we do not draw: how much of the camera's background blur there is, scaled during a move)
                 'DprSetDOFSensorScale': 'blur_not_drawn',
                 # It names a motion table and a pack that neither game holds.
@@ -1488,12 +1497,40 @@ def glint_part(models, held, materials, table=lambda source, name: None):
 # Moves drawn with a stand-in though a part of theirs is not read (the owner's yes); the rest is the game's own file. A move's words:
 # 'black', the model part that names a black colour and no picture is left out; 'glint', a model part with a highlight table is drawn
 # without it (its picture, colour and edge light); 'open', the flat particles whose cards would show straight edges are left out;
+# 'edges', the cards marked open are drawn as they are: a screen card wider than the screen shows no edge;
 # '0x..', that timeline command, which has no name, is left out.
 STAND_INS = {86: ('0x1b',),             # THUNDER WAVE
              87: ('open',),             # THUNDER: its background clouds
              159: ('black',),           # SHARPEN
+             57: ('0x3b', '0x77'),      # SURF: two commands with no name (a reading that the move shows without them)
+             153: ('edges',),           # EXPLOSION: its screen glow's card spans the screen (a reading)
+             # One command nothing names, left out (a reading, D-2032; its arguments in the row moves-unnamed-command-left-out).
+             58: ('0xa6',), 65: ('0x42',), 90: ('0xa3',), 105: ('0xa3',), 417: ('0x0b',),
              # Held by open cards alone; each keeps most of its parts without them (reports/held-moves-causes-1225).
              **{n: ('open',) for n in (16, 18, 59, 97, 104, 114, 137, 142, 151, 227, 247, 257, 483)}}
+
+
+# A command nothing names that a frame of the real game shows the sense of (a reading): number -> (command, times, frames a hop,
+# height in game units). SPLASH's 0x0b (0, 3, 0): its user flops up off the dry floor three times.
+HOPS = {150: ('0x0b', 3, 32, 80)}
+
+
+def hops(move, number):
+    """Writes a move's HOPS as steps of its user, from the frame its command stands on; the command is then read."""
+    code, times, each, height = HOPS.get(number, (None, 0, 0, 0))
+    held = [u for u in move['unread'] if u['code'] == code]
+    if not held:
+        return
+    move['unread'] = [u for u in move['unread'] if u['code'] != code]
+    at = held[0]['frames'][0]
+    step = lambda do, start, end, **more: dict({'at': start, 'to': end, 'do': do, 'who': 0}, **more)
+    move['steps'].append(step('float', at, at, on=1))
+    for n in range(times):
+        start = at + n * each
+        move['steps'].append(step('move_pos', start, start + each // 2, pos=[0.0, float(height), 0.0], ease=0))
+        move['steps'].append(step('move_back', start + each // 2, start + each, ease=0))
+    move['steps'].append(step('float', at + times * each, at + times * each, on=0))
+    move['steps'].sort(key=lambda s: s['at'])
 
 
 # Held whatever the gate says, until what they lack is drawn. None now: SKY ATTACK's tail card wears its mask.
@@ -1754,7 +1791,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
         if grids is not None:
             from . import bd_particles
             bd_particles.settle(files, grids)
-        square_ends(files, out_dir)
+        square_ends(files, out_dir, unity=True)
         carried = {s.get('handle') for s in move['steps'] if s['do'] == 'particle_lens'}
         open_cards(files, out_dir, grids=grids, lens={s['file'] for s in move['steps'] if s['do'] == 'particle' and s.get('handle') in carried},
                    screens=screen_cards(move), unity=True)
@@ -1809,7 +1846,7 @@ def make_weather(system, out_dir):
                 for key in ('count', 'rate', 'per_unit'):
                     e.pop(key, None)
         bd_pictures(files, images, out_dir)
-        square_ends(files, out_dir)
+        square_ends(files, out_dir, unity=True)
         open_cards(files, out_dir, unity=True)
         effects[weather] = {'emitters': files[weather]}
     with open(os.path.join(out_dir, 'weather.json'), 'w', encoding='utf-8', newline='\n') as f:
@@ -1965,7 +2002,212 @@ def needed_bd_waves(game, romfs, commands=None):
     return sorted(want - {None})
 
 
-def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: others, to look at by hand
+def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
+    """Reads the move of `sequence` and writes made/<into>.json; False where it keeps our look."""
+    stem = number if isinstance(number, str) else None
+    try:
+        with open(os.path.join(waza, 'sequence', sequence + '.bseq'), 'rb') as f:
+            script = f.read()
+        move = lg.read(script, int(stem[2:]) if stem else number)
+        if not stem:
+            hops(move, number)
+        event = stem if stem in events.EVENTS else None
+        if event:
+            move, marks = events.shape(event, move, script)
+        # (a place or a camera the file sizes by the body it stands on: the player's `body_measure`)
+        if 'by_size' not in lg_particles.ON:
+            for step in move['steps']:
+                step.pop('by_size', None)
+        records, infos, lent, further, steps, lies = {}, {}, {}, {}, {}, {}
+        for step in move['steps']:
+            if step['do'] == 'particle' and step['file'] not in records:
+                rel = next(r for r in manifest['particles'] if r.replace('\\', '/').rsplit('/', 1)[-1] == step['file'])
+                with open(os.path.join(waza, 'particle', rel), 'rb') as f:
+                    data = f.read()
+                records[step['file']] = lg_particles.read(data, spins=True, places=True, goes_on=True)
+                reading = lg_particle.read(data)
+                infos[step['file']] = dict(reading['pictures'])
+                steps[step['file']] = tables(data, reading)
+                further[step['file']] = {}
+                lies[step['file']] = {}
+                lent[step['file']] = give_borrowed(waza, data, out_dir, infos[step['file']], further=further[step['file']], first=lies[step['file']])
+        points.bake(move, waza)
+        made = merge(move, records, with_further(manifest['particles'], further))
+        take_lent(made['files'], lent, lies, further, records)
+        for file, ordered in steps.items():
+            for i, table in ordered.items():
+                if i < len(made['files'].get(file, [])):
+                    in_step(made['files'][file][i], table)
+        made['models'] = models_of(move, manifest.get('models', {}))
+        made['animated'] = animated_of(made['models'], manifest.get('models', {}))
+        made['looks'] = looks_of(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source),
+                                 lambda animation: animation_of(waza, animation), lambda source, name: table_picture(waza, source, name, out_dir))
+        made['states'] = states_of(made['models'], manifest.get('models', {}))
+        before, told = copy.deepcopy(made['files']), with_further(manifest['particles'], further)
+        lay(made['files'], infos, out_dir)
+        square_ends(made['files'], out_dir)
+        stretched = {s['handle'] for s in move['steps'] if s['do'] == 'particle_length'}
+        open_cards(made['files'], out_dir, {s['file'] for s in move['steps'] if s['do'] == 'particle' and s['handle'] in stretched},
+                   **screens_of(move))
+        apart(made['files'], before, with_lent(told, lies), infos, out_dir, events.STAND_INS.get(number, ()) if stem else STAND_INS.get(number, ()) + (('open',) if number in AWAITS_A_FRAME else ()))
+        if event:
+            made['marks'] = marks
+            if event in events.RETURNS:
+                import import_letsgo_trade
+                made['view'] = events.view(event, script, waza, import_letsgo_trade.camera)
+        if sounds:
+            wwise.give_waves(move, *sounds, out_dir, 'lg')
+    except MemoryError:                             # made again alone (make)
+        raise
+    except Exception as e:                          # the move keeps our look; Setup goes on
+        print('  move not made:', sequence, type(e).__name__, e)
+        return False
+    stood = events.STAND_INS.get(number, ()) if stem else STAND_INS.get(number, ())
+    made['move']['unread'] = [u for u in made['move']['unread'] if u['code'] not in stood]
+    if 'open' in stood:         # drawn as nothing, its place kept: a child names its parent by place
+        for emitters in made['files'].values():
+            for e in emitters:
+                if e.pop('open_card', False):
+                    e['draw'] = 'none'
+    if 'edges' in stood:
+        for emitters in made['files'].values():
+            for e in emitters:
+                e.pop('open_card', None)
+    if 'black' in stood:
+        leave_out(made['move'], made['models'], [n for n in made['models']
+                                                 if black_part({n: made['models'][n]}, manifest.get('models', {}), lambda source: materials_of(waza, source))])
+    if gated and (number in HELD or lacks(made['move'], made['files'], made['models'], made['states'],
+                       black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
+                       unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source), out_dir),
+                       'glint' not in stood and glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source),
+                                                           lambda source, name: table_picture(waza, source, name, out_dir)))):
+        return False
+    # The rest of the move plays without them.
+    bare = bare_models(made['models'], out_dir, manifest.get('models', {}), lambda source: materials_of(waza, source))
+    if bare:
+        print('  models left undrawn (no pictures):', number, ', '.join(bare))
+        files = [made['models'][n] for n in bare]
+        leave_out(made['move'], made['models'], bare)
+        made['animated'] = [f for f in made['animated'] if f not in files]
+        made['looks'] = {f: look for f, look in made['looks'].items() if f not in files}
+        made['states'] = {n: s for n, s in made['states'].items() if n not in bare}
+    os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
+    with open(os.path.join(out_dir, 'made', into + '.json'), 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(made, f, separators=(',', ':'))
+    return True
+
+
+_GIVEN = None      # what every unit of a worker needs (`_start`)
+
+
+def _start(waza, out_dir, manifest, sounds, gated, sounds_in):
+    """A unit's setting. In a worker process the decoder is made again from the banks' folder, and every picture and sound is
+    written whole under a name of its own first: moves share them, and another worker may be reading."""
+    global _GIVEN
+    worker = multiprocessing.parent_process() is not None
+    if worker:
+        sounds = wwise.of_game(sounds_in) if sounds_in else None
+        if sounds:
+            sounds = (sounds[0], _whole_wave(sounds[1]))
+        _save_whole()
+    _GIVEN = (waza, out_dir, manifest, sounds, gated)
+
+
+_WROTE = {}        # {a picture this worker saved in the unit at hand: its SHA-1}
+
+
+def _save_whole():
+    from PIL import Image
+    save = Image.Image.save
+
+    def whole(image, fp, format=None, **params):
+        if not isinstance(fp, (str, os.PathLike)):
+            return save(image, fp, format, **params)
+        path = os.fspath(fp)
+        part = '%s.%d.part' % (path, os.getpid())
+        save(image, part, format or Image.registered_extensions()[os.path.splitext(path)[1].lower()], **params)
+        with open(part, 'rb') as f:
+            _WROTE[os.path.abspath(path)] = hashlib.sha1(f.read()).hexdigest()
+        _place(part, path)
+    Image.init()
+    Image.Image.save = whole
+
+
+def _place(part, path):
+    """`part` becomes `path`. Where `path` already holds the same bytes it is left alone (another process may be reading it);
+    Windows refuses a replace while one does, so that is asked again."""
+    if os.path.isfile(path):
+        with open(part, 'rb') as a, open(path, 'rb') as b:
+            same = a.read() == b.read()
+        if same:
+            return os.remove(part)
+    for _again in range(100):
+        try:
+            return os.replace(part, path)
+        except PermissionError:
+            time.sleep(0.05)
+    os.replace(part, path)
+
+
+def _whole_wave(decode):
+    def whole(data, out):
+        part = '%s.%d.part.wav' % (out, os.getpid())
+        if not decode(data, part):
+            return False
+        _place(part, out)
+        return True
+    return whole
+
+
+def _unit(unit):
+    """(number, whether a file of it was made, whether one keeps our look, the lines it said, the pictures it saved) of one move:
+    both turns of a two-turn move."""
+    number, parts = unit
+    _WROTE.clear()
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        got = [_one(*_GIVEN, number, sequence, into) for sequence, into in parts]
+    return number, any(got), not all(got), said.getvalue(), dict(_WROTE)
+
+
+def _side_by_side(given, units, workers):
+    """[(number, made, keeps our look)] of `units`, in their order, by `workers` processes (None: as `par` sets them by the PC's
+    cores and free memory). One process is the plain loop. Where two moves saved different pictures under one name, those moves
+    are made once more here, one after another, so that the name holds what the last of them saved."""
+    if not units:
+        return []
+    n = par.workers(len(units)) if workers is None else min(workers, len(units))
+    if given[3] and not given[5]:      # a decoder handed in with no folder to make it again from stays in this process
+        n = 1
+    if n <= 1:
+        _start(*given)
+        return [(number, any(got), not all(got)) for number, got in
+                ((number, [_one(*_GIVEN, number, sequence, into) for sequence, into in parts]) for number, parts in units)]
+    told = set()
+
+    def say(_i, _unit_, result):
+        for line in result[3].splitlines():
+            if line not in told:
+                told.add(line)
+                print(line, flush=True)
+    results = par.run_ordered(_unit, units, n=n, memory=True, gate='moves', initializer=_start, initargs=given, finished=say, again_alone=True,
+                              again_name=lambda unit: 'move %s' % unit[0])
+    names = {}
+    for result in results:
+        for path, sha in result[4].items():
+            names.setdefault(path, set()).add(sha)
+    twice = {path for path, shas in names.items() if len(shas) > 1}
+    if twice:
+        _start(*given)
+        for unit, result in zip(units, results):
+            if twice & set(result[4]):
+                with contextlib.redirect_stdout(io.StringIO()):      # said once already
+                    for sequence, into in unit[1]:
+                        _one(*_GIVEN, unit[0], sequence, into)
+    return [result[:3] for result in results]
+
+
+def make(waza, out_dir, manifest, moves=None, sounds=None, sounds_in=None, workers=1):     # `moves`: others, to look at by hand
     """Writes made/<number>.json from the game's files under `waza` for Setup's list (`SETUP_MOVES`; `moves` None) or for `moves`;
     returns the numbers made. A move whose files do not read is left out (it keeps our look) and said."""
     setups, gated = moves is None, moves is None and SETUP_MOVES == 'gated'
@@ -1983,93 +2225,16 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
         else:
             wanted.append((number, name, str(number)))
     done = []
+    by_number = {}
     for number, sequence, into in wanted:
-        stem = number if isinstance(number, str) else None
-        try:
-            with open(os.path.join(waza, 'sequence', sequence + '.bseq'), 'rb') as f:
-                script = f.read()
-            move = lg.read(script, int(stem[2:]) if stem else number)
-            event = stem if stem in events.EVENTS else None
-            if event:
-                move, marks = events.shape(event, move, script)
-            # (a place or a camera the file sizes by the body it stands on: the player's `body_measure`)
-            if 'by_size' not in lg_particles.ON:
-                for step in move['steps']:
-                    step.pop('by_size', None)
-            records, infos, lent, further, steps, lies = {}, {}, {}, {}, {}, {}
-            for step in move['steps']:
-                if step['do'] == 'particle' and step['file'] not in records:
-                    rel = next(r for r in manifest['particles'] if r.replace('\\', '/').rsplit('/', 1)[-1] == step['file'])
-                    with open(os.path.join(waza, 'particle', rel), 'rb') as f:
-                        data = f.read()
-                    records[step['file']] = lg_particles.read(data, spins=True, places=True)
-                    reading = lg_particle.read(data)
-                    infos[step['file']] = dict(reading['pictures'])
-                    steps[step['file']] = tables(data, reading)
-                    further[step['file']] = {}
-                    lies[step['file']] = {}
-                    lent[step['file']] = give_borrowed(waza, data, out_dir, infos[step['file']], further=further[step['file']], first=lies[step['file']])
-            points.bake(move, waza)
-            made = merge(move, records, with_further(manifest['particles'], further))
-            take_lent(made['files'], lent, lies, further, records)
-            for file, ordered in steps.items():
-                for i, table in ordered.items():
-                    if i < len(made['files'].get(file, [])):
-                        in_step(made['files'][file][i], table)
-            made['models'] = models_of(move, manifest.get('models', {}))
-            made['animated'] = animated_of(made['models'], manifest.get('models', {}))
-            made['looks'] = looks_of(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source),
-                                     lambda animation: animation_of(waza, animation), lambda source, name: table_picture(waza, source, name, out_dir))
-            made['states'] = states_of(made['models'], manifest.get('models', {}))
-            before, told = copy.deepcopy(made['files']), with_further(manifest['particles'], further)
-            lay(made['files'], infos, out_dir)
-            square_ends(made['files'], out_dir)
-            stretched = {s['handle'] for s in move['steps'] if s['do'] == 'particle_length'}
-            open_cards(made['files'], out_dir, {s['file'] for s in move['steps'] if s['do'] == 'particle' and s['handle'] in stretched},
-                       **screens_of(move))
-            apart(made['files'], before, with_lent(told, lies), infos, out_dir, events.STAND_INS.get(number, ()) if stem else STAND_INS.get(number, ()) + (('open',) if number in AWAITS_A_FRAME else ()))
-            if event:
-                made['marks'] = marks
-                if event in events.RETURNS:
-                    import import_letsgo_trade
-                    made['view'] = events.view(event, script, waza, import_letsgo_trade.camera)
-            if sounds:
-                wwise.give_waves(move, *sounds, out_dir, 'lg')
-        except Exception as e:                          # the move keeps our look; Setup goes on
-            print('  move not made:', sequence, type(e).__name__, e)
-            held.add(number)
-            continue
-        stood = events.STAND_INS.get(number, ()) if stem else STAND_INS.get(number, ())
-        made['move']['unread'] = [u for u in made['move']['unread'] if u['code'] not in stood]
-        if 'open' in stood:         # drawn as nothing, its place kept: a child names its parent by place
-            for emitters in made['files'].values():
-                for e in emitters:
-                    if e.pop('open_card', False):
-                        e['draw'] = 'none'
-        if 'black' in stood:
-            leave_out(made['move'], made['models'], [n for n in made['models']
-                                                     if black_part({n: made['models'][n]}, manifest.get('models', {}), lambda source: materials_of(waza, source))])
-        if gated and (number in HELD or lacks(made['move'], made['files'], made['models'], made['states'],
-                           black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
-                           unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source), out_dir),
-                           'glint' not in stood and glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source),
-                                                               lambda source, name: table_picture(waza, source, name, out_dir)))):
-            held.add(number)
-            continue
-        # The rest of the move plays without them.
-        bare = bare_models(made['models'], out_dir, manifest.get('models', {}), lambda source: materials_of(waza, source))
-        if bare:
-            print('  models left undrawn (no pictures):', number, ', '.join(bare))
-            files = [made['models'][n] for n in bare]
-            leave_out(made['move'], made['models'], bare)
-            made['animated'] = [f for f in made['animated'] if f not in files]
-            made['looks'] = {f: look for f, look in made['looks'].items() if f not in files}
-            made['states'] = {n: s for n, s in made['states'].items() if n not in bare}
-        os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
-        with open(os.path.join(out_dir, 'made', into + '.json'), 'w', encoding='utf-8', newline='\n') as f:
-            json.dump(made, f, separators=(',', ':'))
-        if number not in done:
+        by_number.setdefault(number, []).append((sequence, into))
+    units = list(by_number.items())
+    given = (waza, out_dir, manifest, sounds, gated, sounds_in)
+    for number, made_ones, unmade in _side_by_side(given, units, workers):
+        if made_ones:
             done.append(number)
+        if unmade:
+            held.add(number)
     for number in halved & held:                 # one turn alone would play the charge as the hit: neither is kept
         for name in ('%d.json' % number, '%d_charge.json' % number):
             if os.path.isfile(os.path.join(out_dir, 'made', name)):

@@ -1,4 +1,5 @@
 """The file Setup makes for a move that is played as its game made it (moves/made.py), from a made-up move: nothing is from a game."""
+import pytest
 import copy
 import json
 import os
@@ -691,6 +692,18 @@ def test_a_picture_that_tiles_is_shaped_by_the_clamped_one_laid_over_it(tmp_path
     assert [out.getpixel((x, 0)) for x in (0, 1)] == [(200, 100, 50, 0), (200, 100, 50, 255)]
 
 
+def test_a_brilliant_diamond_trail_is_drawn_whole(tmp_path):
+    """The game lays a trail's picture along its whole strip, one width: a square end seen there is the game's own, unless something
+    of the picture is left unapplied."""
+    from PIL import Image
+    (tmp_path / 'made' / 'pictures').mkdir(parents=True)
+    Image.new('RGBA', (4, 4), (255, 255, 255, 255)).save(tmp_path / 'made' / 'pictures' / 'full.png')
+    whole, left = ({'picture': {'file': 'made/pictures/full.png'}, 'trail': {'alpha': [[0.0, 1.0]]}} for _ in range(2))
+    left['unapplied'] = True
+    made.square_ends({'a': [whole, left]}, str(tmp_path), unity=True)
+    assert 'solid_edge' not in whole['trail'] and left['trail'].get('solid_edge')
+
+
 def test_a_trail_on_a_picture_solid_to_its_edge_holds_its_move(tmp_path):
     """The player lays a trail's picture along the whole strip and cuts nothing: a picture that still shows at its border ends the streak
     in a square cut (seen: Karate Chop, a yellow bar). A picture that fades out before its border does not."""
@@ -897,6 +910,7 @@ def test_a_move_with_stand_ins_is_drawn_without_its_unread_parts():
     assert models == {'a.gfbmdl': 'models/a.glb'}
     assert [(s['do'], s['handle']) for s in move['steps']] == [('model', 1), ('model_scale', 1), ('particle', 2)]
     assert made.STAND_INS[159] == ('black',)    # its highlight is drawn now (design H2): only the black block is left out
+    assert made.STAND_INS[57] == ('0x3b', '0x77') and made.STAND_INS[153] == ('edges',), 'SURF and EXPLOSION go in as readings'
     assert made.lacks(move, {'p.ptcl': []}, models) == []
 
 
@@ -1790,6 +1804,15 @@ def test_a_screen_card_with_no_placing_over_the_whole_view_is_not_open(tmp_path)
     assert made.screen_cards(move) == {}
 
 
+def test_a_brilliant_diamond_screen_card_is_drawn_whole_too(tmp_path):
+    """The game draws its screen cards as their files say them, as it does its world cards: an edge seen there is the game's own."""
+    ramp = {'picture': ringed(tmp_path, 255, 255), 'size': [1, 1, 1]}
+    left = {'picture': ringed(tmp_path, 255, 255), 'size': [1, 1, 1], 'unapplied': True}
+    move = {'steps': [{'at': 0, 'to': 30, 'do': 'particle', 'handle': 1, 'file': 'a', 'draw_type': 1}]}
+    made.open_cards({'a': [ramp, left]}, str(tmp_path), screens=made.screen_cards(move), unity=True)
+    assert 'open_card' not in ramp and left.get('open_card')
+
+
 def test_a_brilliant_diamond_world_card_is_drawn_whole_unless_something_of_its_picture_is_not_applied(tmp_path):
     plain = {'picture': ringed(tmp_path, 255, 255), 'size': [1, 1, 1]}
     left = {'picture': ringed(tmp_path, 255, 255), 'size': [1, 1, 1], 'unapplied': True}
@@ -2055,3 +2078,25 @@ def test_diamond_s_map_and_third_picture_are_saved_beside_the_first_with_their_w
     assert sorted(p.name for p in (tmp_path / 'made' / 'pictures').iterdir()) == ['bd-face.png', 'bd-flow_n-bend.png', 'bd-grain.png']
     assert not {'map', 'third', 'wraps'} & set(files['a'][0])
 
+
+@pytest.mark.parametrize('number, code', [(58, '0xa6'), (65, '0x42'), (90, '0xa3'), (105, '0xa3'), (417, '0x0b')],
+                         ids=['ice-beam', 'drill-peck', 'fissure', 'recover', 'nasty-plot'])
+def test_a_move_held_by_one_unnamed_command_is_made_without_it(number, code):
+    move = {'unread': [{'code': code, 'count': 1, 'frames': [0]}], 'steps': []}
+    assert made.lacks(move, {}, {}) == ['unread ' + code]
+    stood = made.STAND_INS.get(number, ())
+    assert stood == (code,) and not made.lacks({**move, 'unread': [u for u in move['unread'] if u['code'] not in stood]}, {}, {})
+    assert 150 not in made.STAND_INS, "SPLASH's command is the hop, not left out"
+
+
+def test_splash_hops_three_times_where_its_one_unnamed_command_stands():
+    move = {'unread': [{'code': '0x0b', 'count': 1, 'frames': [16]}], 'steps': []}
+    made.hops(move, 150)
+    assert not move['unread'] and not made.lacks(move, {}, {})
+    ups = [(s['at'], s['to'], s['pos'][1]) for s in move['steps'] if s['do'] == 'move_pos']
+    assert ups == [(16, 32, 80.0), (48, 64, 80.0), (80, 96, 80.0)]
+    assert [s['to'] for s in move['steps'] if s['do'] == 'move_back'] == [48, 80, 112]
+    assert [(s['at'], s['on']) for s in move['steps'] if s['do'] == 'float'] == [(16, 1), (112, 0)]
+    other = {'unread': [{'code': '0x0b', 'count': 1, 'frames': [122]}], 'steps': []}
+    made.hops(other, 417)
+    assert other['unread'] and not other['steps'], "NASTY PLOT's frames show nothing done three times"
