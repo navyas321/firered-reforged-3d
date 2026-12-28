@@ -2,6 +2,7 @@
 room's own model (world/furniture.walls), in a rectangle with nothing of the room in it, nearest FireRed's cell, and read where it is drawn.
 Pure: it reads no file."""
 import math
+import re
 
 CLEAR = 0.06      # cells: kept clear all round a hung thing
 SMALLEST = 0.4      # of its own size: the least a hung thing is made to fit a tight wall
@@ -59,12 +60,17 @@ def _fit(rect, scale, wide, tall, foot, at, top):
     return [round(v, 3) for v in (middle - w / 2, middle + w / 2, low, low + h)]
 
 
-def place(faces, cell, size, grid, held):
-    """(rectangle [x0, x1, y0, y1], the face's z, the act's cell, the walked cell) or None. `size`: (wide, tall, foot) at the thing's own size;
+PICTURES = re.compile(r"picture|flame|photo")      # Let's Go's own framed pictures, by their part's name
+
+
+def place(faces, cell, size, grid, held, hung=()):
+    """(rectangle [x0, x1, y0, y1], the face's z, the act's cell, the walked cell, the part of Let's Go's to leave out or None) or None. `size`: (wide, tall, foot) at the thing's own size;
     `held`: cells other acts have. On the nearest face that has room: at its own size, nearest FireRed's cell along the wall, at its own foot
     height where that is free, else the lowest free; else as large as it fits, not under SMALLEST (W3 a to c)."""
     wide, tall, foot = size
     at = cell[0] + 0.5
+    # what other wall things have taken is taken (W2)
+    faces = [dict(f, taken=f["taken"] + [[r[0], r[1], r[2], r[3], "hung"] for r, z in hung if z == f["z"]]) for f in faces]
     for face in _order(faces, cell):
         best = None
         for rect in free(face):
@@ -77,7 +83,15 @@ def place(faces, cell, size, grid, held):
                 continue
             key = (-round(scale, 3), round(abs((drawn[0] + drawn[1]) / 2 - at), 3), abs(drawn[2] - foot) > 1e-3, drawn[2])
             if best is None or key < best[0]:
-                best = key, (drawn, face["z"], *read)
+                best = key, (drawn, face["z"], *read, None)
         if best:
             return best[1]
+    for face in _order(faces, cell):      # no free wall in the room: the rectangle of Let's Go's own nearest picture (W3 d)
+        own = [b for b in face["taken"] if PICTURES.search(b[4])]
+        for box in sorted(own, key=lambda b: abs((b[0] + b[1]) / 2 - at)):
+            scale = min(1.0, (box[1] - box[0]) / wide, (box[3] - box[2]) / tall)
+            drawn = _fit(box[:4], scale, wide, tall, box[2], (box[0] + box[1]) / 2, face["top"] + 1)
+            read = _read_from(drawn, face["z"], grid, held)
+            if read:
+                return drawn, face["z"], *read, box[4]
     return None

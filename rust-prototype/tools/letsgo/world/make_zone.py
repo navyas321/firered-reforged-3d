@@ -4975,50 +4975,25 @@ def plain_wall(faces, x, z, floor):
     return wall
 
 
-SMALLEST = 0.4       # of its own size: the least a hung thing is made to fit its wall
-CLEAR_TOP = 1.7      # cells: the highest thing a hung one is lifted over; above that the wall behind a room's shelves and fridge ends
+def on_wall(triangles_, hang, instead=None):
+    """(middle x, origin's height, origin's z, scale) of a piece (its triangles about its own origin, in cells) hung in the layer's rectangle
+    [x0, x1, y0, y1, z]: fitted inside it, its back on the face; before Let's Go's own picture where it takes that one's rectangle."""
+    points = [p for t in triangles_ for p in t]
+    low, high = [[f(p[i] for p in points) for i in range(3)] for f in (min, max)]
+    x0, x1, y0, y1, z = hang
+    scale = round(min(1.0, (x1 - x0) / max(high[0] - low[0], 1e-6), (y1 - y0) / max(high[1] - low[1], 1e-6)), 4)
+    out = ON_PICTURE if instead else 0.0
+    return (round((x0 + x1) / 2 - (low[0] + high[0]) / 2 * scale, 4), round(y0 - low[1] * scale, 4), round(z + out - low[2] * scale, 4), scale)
 
 
-def stands_to(tris, x, row, behind=0.1):
-    """How high the room's furniture reaches in front of the wall at the north edge of cell (x, row) (0: nothing stands there); `behind`:
-    how far past that edge is still looked at."""
-    top = 0.0
-    for corners in tris:
-        xs, ys, zs = ([c[k] for c in corners] for k in range(3))
-        if min(xs) < x + 0.8 and max(xs) > x + 0.2 and min(zs) < row + 1.2 and max(zs) > row - behind:
-            top = max(top, max(ys))
-    return top
+ON_PICTURE = 0.09      # cells: how far before its wall a thing hangs that takes a picture's rectangle (the picture lies within this)
 
 
-def taken_up_to(tris, x, row):
-    """How high the wall of cell (x, row) is taken for a hung thing: by furniture before it, or by a picture lying on the wall itself (up to
-    ON_WALL behind the edge) that reaches above what a thing is lifted over."""
-    on_wall = stands_to(tris, x, row, ON_WALL)
-    return on_wall if on_wall > CLEAR_TOP else stands_to(tris, x, row)
-
-
-ON_WALL = 0.6      # cells: Let's Go's painting in the Saffron house lies 0.48 behind the row's edge
-
-
-def over_furniture(tris, x, row, foot):
-    """The foot (cells up) of a thing hung on the wall at the north edge of cell (x, row) with the room's own furniture standing before it:
-    lifted to the top of what is low enough to hang over, so it is on the wall above a counter and not in it (BUG-893e1a13). `tris`: the
-    furniture's (corners in the zone's cells)."""
-    top = max(foot, stands_to(tris, x, row))
-    return round(top, 4) if top <= CLEAR_TOP else foot
-
-
-def hung_place(tris, cells, x, row, foot, taken=(), span=1):
-    """(column, foot) of a thing `span` cells wide hung behind the furniture on the wall at the north edge of row `row`: where FireRed has it
-    if the wall above the furniture there is free, else the nearest column of the same wall where it is. Free: over every column it covers,
-    nothing of the room's taller than a thing is lifted over and none of `taken`, columns other hung things have (a two-cell town map showed
-    between a shelf's books by its second cell). Where no column is free, FireRed's own."""
-    wall = {c for c in range(len(cells[row - 1]) if row else 0) if cells[row - 1][c] == '#'}
-    for c in sorted({x, *wall}, key=lambda c: (abs(c - x), c)):
-        covered = range(c, c + span)
-        if (c == x or wall.issuperset(covered)) and not any(k in taken or taken_up_to(tris, k, row) > CLEAR_TOP for k in covered):
-            return c, max(over_furniture(tris, k, row, foot) for k in covered)
-    return x, foot
+def top_at(tris, x, z, floor):
+    """The highest top of the room's furniture over the middle of cell (x, z) (no higher than a person's reach), else `floor`."""
+    found = [max(c[1] for c in corners) for corners in tris
+             if min(c[0] for c in corners) <= x + 0.5 <= max(c[0] for c in corners) and min(c[2] for c in corners) <= z + 0.5 <= max(c[2] for c in corners)]
+    return max([floor] + [t for t in found if t <= floor + 1.5])
 
 
 def furniture_faces(model, origin):
@@ -5053,31 +5028,6 @@ def small_stand(tris, x, z, foot):
         else:
             return dx, dz
     return None
-
-
-def wall_top(model, origin):
-    """How high (cells) the walls of a source model's room reach; None where no part of it is named a wall."""
-    top = None
-    for group in model['groups']:
-        if 'wall' in made_furniture.furniture.name_of(model['bones'], group['bone']):
-            for _, corners, _ in triangles(dict(model, groups=[group]), origin):
-                top = max(top or 0.0, *(c[1] for c in corners))
-    return top
-
-
-def hung_fit(tris, cells, x, row, foot, ceiling, wide, tall, taken=()):
-    """(centre, foot, scale) of a hung thing no column of its wall is free for at its own size: made to fit between what stands before the
-    wall and the wall's top, over as many columns as let it be largest, nearest `x`; None where that leaves under SMALLEST of it."""
-    wall = [c for c in range(len(cells[row - 1]) if row else 0) if cells[row - 1][c] == '#' and c not in taken]
-    best = None
-    for n in range(1, math.ceil(wide - 0.05) + 1):
-        for c in wall:
-            if all(k in wall for k in range(c, c + n)):
-                top = max(foot, *(taken_up_to(tris, k, row) for k in range(c, c + n)))
-                size = min(1.0, (ceiling - top) / tall, n / wide)
-                found = (round(size, 2), -abs(c + n / 2 - x - 0.5), c + n / 2, round(top, 4), round(size, 4))
-                best = max(best or found, found)
-    return best[2:] if best and best[4] >= SMALLEST else None
 
 
 def before_wall(faces, model, x, z, floor):
@@ -5126,10 +5076,10 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
     """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone."""
     asked = plates.unmade(asked, {tuple(c) for c in zone.get('plates', ())})      # Let's Go's own switch plate is the switch
     out, files = [], set()
-    hung_at = set()      # columns of the back wall that hung things have
     furnished = furnished_cells(zone)
     answers = {(tuple(a['cell']), a['behavior']) for what, a in asked if what == 'act'}
     stands = [a for what, a in asked if what == 'act']
+    stands_at = {(tuple(a['cell']), a['behavior']): a for a in stands}
     drop = made_furniture.unstood(stands, planted)
     for (x, z), behavior in made_furniture.lacking([a for a in stands if (tuple(a['cell']), a['behavior']) not in drop], zone):
         span = 1
@@ -5165,42 +5115,22 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
         floor = round(floor + made_furniture.lift(behavior, (x, z), zone, pieces.low.get(uri, 0) * scale), 4)
         if behavior in made_furniture.MADE_BY_RULE:      # a plate cut from another cell: its foot on this floor
             floor = round(floor - pieces.low.get(uri, 0) * scale, 4)
-        fitted = None      # where hung_fit() put it: nothing moves it from there
-        back = row if dz < 0 else None      # the floor row whose north edge is the thing's wall
-        if dz > 0 and not dx and zone['cells'][row][x] == '#' and any([x, row] in f['cells'] for f in zone.get('furniture', ())):
-            back = row + 1      # its own cell is the wall's row, under the furniture: the wall is that cell's south face (the Saffron house)
-        if back is not None and behavior in made_furniture.acts.HUNG and model:      # hung on the wall behind furniture: above it, not inside it
-            foot = floor + pieces.low.get(uri, 0) * scale
-            across = max(span, math.ceil(wide - 0.05)) if behavior in made_furniture.OWN_SIZE and wide else span
-            first = x
-            if behavior in made_furniture.OWN_SIZE and wide > span:      # it spills to both sides of its middle: every column it covers is judged
-                first = math.floor(x + span / 2 - wide / 2 + 0.05)
-                across = math.ceil(x + span / 2 + wide / 2 - 0.05) - first
-            tris = list(furniture_faces(model, zone['origin']))
-            got, raised = hung_place(tris, zone['cells'], first, back, foot, hung_at, across)
-            if behavior in made_furniture.OWN_SIZE and any(k in hung_at or taken_up_to(tris, k, back) > CLEAR_TOP for k in range(got, got + across)):
-                ceiling, tall = wall_top(model, zone['origin']), pieces.tall.get(uri)
-                fitted = ceiling and tall and hung_fit(tris, zone['cells'], x, back, foot, ceiling, wide, tall, hung_at)
-            if fitted:      # no column is free for it at its own size: smaller, on the wall above what stands there
-                centre, top, scale = fitted
-                wide = wide * scale
-                hung_at.update(range(math.floor(centre - wide / 2 + 0.05), math.ceil(centre + wide / 2 - 0.05)))
-                floor = round(top - pieces.low.get(uri, 0) * scale, 4)
-                x = centre - span / 2
-            else:
-                hung_at.update(range(got, got + across))
-                x += got - first
-                floor = round(floor + raised - foot, 4)
         south = behavior in made_furniture.SIGNS and model and dz > 0 and before_wall(triangles(model, zone['origin']), model, x, row, floor)
         middle = x + span / 2 + dx * edge
-        if behavior in made_furniture.OWN_SIZE and wide > 1 and not fitted:      # wider than its cell: clear of the other hung things on its wall
-            others = {a['cell'][0] for a in stands if a['behavior'] in made_furniture.acts.HUNG and a['cell'][1] == z and not x <= a['cell'][0] < x + span}
-            middle = made_furniture.cleared(middle, wide, others)
         deep = south or row + 0.5 + dz * edge
         if behavior in made_furniture.acts.SMALL and model and tuple((x, z)) in made_furniture.acts.holders(zone.get('furniture', ())):
             on_top = small_stand(list(furniture_faces(model, zone['origin'])), x, z, floor + pieces.low.get(uri, 0) * scale)
             if on_top:      # held by a holder whose top is not under its own cell: on the top beside it
                 middle, deep = middle + on_top[0], deep + on_top[1]
+        row_ = stands_at.get(((x, z), behavior), {})
+        if row_.get('hang'):      # the layer says where on the room's wall it hangs (layers/hang.py): the maker looks for nothing
+            middle, floor, deep, scale = on_wall(pieces.triangles(uri), row_['hang'], row_.get('instead_of'))
+            turn = 0
+        elif row_.get('on_top') and model:      # a telephone with no wall near: on the top of what stands on its cell (W4)
+            floor = round(top_at(furniture_faces(model, zone['origin']), x, z, floor) - pieces.low.get(uri, 0) * scale, 4)
+            deep = z + 0.5
+        elif behavior in made_furniture.acts.HUNG and model and 'wall_faces' in zone and not zone['wall_faces']:
+            log('world: %s: no wall of the room names a face: 0x%x hangs on its cell' % (zone.get('zone'), behavior))
         out.append(dict(model=uri, at=[middle, floor, deep], turn=turn, scale=[scale, scale, scale]))
         files.update([uri], used)
     made_ledges = [row for what, row in asked if what == 'ledge']      # a made ledge wears the lip a hop wears

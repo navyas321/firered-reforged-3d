@@ -18,7 +18,7 @@ FRAMES = ((4.83, 5.79, 1.28, 1.70), (5.94, 6.47, 1.29, 1.98), (4.72, 6.66, 0.0, 
 def test_a_town_map_takes_the_free_wall_over_the_set_and_is_read_east_of_it():
     face = room(SET, SHELF, (1.5, 4.72, 0.0, 2.6), *FRAMES)      # the kitchen and its cupboard
     assert [6.53, 8.6, 1.46, 2.54] in [[round(v, 2) for v in r] for r in hang.free(face)]
-    rect, z, act, walked = hang.place([face], (9, 1), TOWN_MAP, GRID, {(7, 1)})      # the set is read on (7, 1) first
+    rect, z, act, walked, left = hang.place([face], (9, 1), TOWN_MAP, GRID, {(7, 1)})      # the set is read on (7, 1) first
     assert z == 1.5 and [round(v, 2) for v in rect] == [7.35, 8.6, 1.46, 2.54]
     assert act == (8, 1) and walked == (8, 2)
     assert not any(rect[0] < x1 and rect[1] > x0 and rect[2] < y1 and rect[3] > y0 for x0, x1, y0, y1, _ in face["taken"])
@@ -27,6 +27,13 @@ def test_a_town_map_takes_the_free_wall_over_the_set_and_is_read_east_of_it():
 def test_a_wall_thing_is_not_hung_where_no_floor_lies_before_it():
     grid = ["#####", "#####", "#####", "#####", "#####", "#####"]
     assert hang.place([room()], (9, 1), TOWN_MAP, grid, set()) is None
+
+
+def test_a_room_with_no_free_wall_gives_a_picture_s_rectangle_and_names_the_part_left_out():
+    face = room((1.5, 4.0, 0.0, 2.6), (4.9, 10.5, 0.0, 2.6))
+    face["taken"] += [[4.0, 4.9, 0.0, 1.2, "desk"], [4.0, 4.9, 1.2, 2.0, "picture01"], [4.0, 4.9, 2.0, 2.6, "shelf"]]
+    rect, _, act, _, left = hang.place([face], (3, 1), TOWN_MAP, GRID, set())
+    assert left == "picture01" and rect[0] >= 4.0 - 1e-6 and rect[1] <= 4.9 + 1e-6 and act == (4, 1)
 
 
 def test_a_thing_at_its_own_size_stands_at_its_own_foot_nearest_firered_s_cell():

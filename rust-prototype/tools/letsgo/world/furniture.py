@@ -211,8 +211,9 @@ def name_of(bones, bone):
     return '/'.join(reversed(names))
 
 
-def read(romfs, where, origin, width, height, heights=None):
-    """The furniture of a room's own model; nothing for a zone whose model lies in a pack."""
+def model_parts(romfs, where):
+    """[(part name, triangles in the area's Let's Go units)] of a room's own model, as of() and walls() take them; nothing for a zone whose
+    model lies in a pack."""
     if 'room' not in where:
         return []
     path = os.path.join(romfs, 'bin', 'field', 'model', *where['room'].split('/')) + '.gfbmdl'
@@ -234,4 +235,9 @@ def read(romfs, where, origin, width, height, heights=None):
         points = [placed(model['bones'], group['bone'], v[:3]) for v in gf2glb.decode_positions(mesh)[1]]
         parts.append((name_of(model['bones'], group['bone']),
                       [[points[i] for i in poly['faces'][n:n + 3]] for poly in mesh['polys'] for n in range(0, len(poly['faces']), 3)]))
-    return of(parts, origin, width, height, heights)
+    return parts
+
+
+def read(romfs, where, origin, width, height, heights=None):
+    """The furniture of a room's own model."""
+    return of(model_parts(romfs, where), origin, width, height, heights)

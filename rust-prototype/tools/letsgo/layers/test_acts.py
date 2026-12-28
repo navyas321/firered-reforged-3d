@@ -363,3 +363,20 @@ def test_a_step_on_a_current_lies_on_the_made_current_of_the_same_shape():
     assert acts.on_current(place, ["trigger:1,1", "trigger:2,1"], flows) == [(30, 25), (31, 25)]
     assert acts.on_current(place, ["trigger:0,0"], flows) is None, "a step on no current stays where it was laid"
     assert acts.on_current(place, ["trigger:1,1"], flows[4:]) is None, "no made current of that shape"
+
+
+def test_a_wall_thing_takes_a_free_rectangle_of_a_real_wall_and_is_read_where_it_is_drawn():
+    """BUG-893e1a13: the set stands before the wall under the map's cell; the map hangs beside and above it and is read from in front of it."""
+    grid = ["#########", "#########", "#........"]
+    wall = [{"z": 1.5, "from": 0.0, "to": 9.0, "top": 2.6, "taken": [[0.0, 6.4, 0.0, 2.6, "shelf"], [6.8, 8.4, 0.0, 1.4, "bm_tv01"]]}]
+    tv = [{"name": "x/bm_tv01", "cells": [[6, 1], [7, 1], [8, 1]], "at": [7.6, 0.9, 1.8]}]
+    place = room({})
+    place["tiles"], place["cells"] = ["a" * 9] * 3, [0x3400] * 9 + [0x3000] * 18
+    place["behaviors"] = [{6: 0x86, 8: 0x85}.get(i, 0) for i in range(27)]
+    place["warps"] = [{"at": [3, 2], "map": "made_town"}]
+    got, left = acts.lay(place, grid, [], {}, {"warp:3,2": (3, 2)}, {(x, 2) for x in range(1, 9)}, (3, 2), (3, 2), None, tv, wall)
+    assert left == []
+    tv_row, map_row = got[0], got[1]
+    assert tv_row == {"cell": [7, 1], "behavior": 0x86}, "Let's Go's set is read on the cell that holds its middle"
+    assert map_row["behavior"] == 0x85 and map_row["cell"] == [8, 1] and map_row["from"] == [8, 2] and map_row["hang"][4] == 1.5
+    assert map_row["hang"][2] >= 1.4, "over the set, not on it"
