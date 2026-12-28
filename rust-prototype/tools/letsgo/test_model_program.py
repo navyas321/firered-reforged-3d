@@ -201,3 +201,14 @@ def test_a_program_that_reads_the_light_or_the_eye_names_them():
     seen = lit.replace('DP3.F32 R1.x, fragment.attrib[1], -R0;', 'ADD.F32 R1.xyz, R0, -fragment.attrib[2];')
     assert mp.feeds(seen) == {2: {0: 'eye'}} and 'feeds[1]' in mp.shader_of(seen)
     assert mp.shader_of(lit.replace('DP3.F32 R1.x, fragment.attrib[1], -R0;', 'MUL.F32 R1.x, R0, R0;')) is None
+
+
+def test_earthquakes_dome_is_solid_under_its_program():
+    """sh_dome03 (FxDefault02, BlendMode 0, one picture, two constants): it was written MASK and cut where its mask is dark."""
+    text = chr(10).join(['TEX.F R0, fragment.attrib[1], handle(D0.x), 2D;', 'LDC.F32X4 R1.xyz, buf1[0];', 'LDC.F32X4 R2.xyz, buf1[16];',
+                         'MAD.F32 result_color0.xyz, R0.x, R1, R2;'])
+    text = 'LDC.U64 D0.x, buf14[0];' + chr(10) + 'LDC.F32 R3.x, buf0[0];' + chr(10) + text
+    material = dict(values={'BlendMode': 0}, colors={'ConstantColor01': (0.193, 0.146, 0.016), 'ConstantColor02': (0.039, 0.014, 0)},
+                    maps=[('Tex01WRAP', 0)], switches={'DepthTest': True})
+    got = mp.program_of(material, ['fxmt_0_mask003_m'], text, '', ['Tex01WRAP'])
+    assert got['blend'] == 'solid' and not got['through'] and got['pictures'] == ['fxmt_0_mask003_m'], got
