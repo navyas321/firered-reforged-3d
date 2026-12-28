@@ -2324,6 +2324,12 @@ impl Made {
                 }
                 self.emit(frame, s, n, emitters, &origin, last.min(s.to.max(s.at)), &mut out);
             }
+            // Brilliant Diamond's black card before the lens is not drawn: laid whole it hid the field, which in the game is made
+            // out through the darkest of the move (the `screen_colour` beside it is the darkening). A reading.
+            if self.screen && self.lens_step(s.handle, frame).is_some() {
+                let drawn = out.split_off(first);
+                out.extend(drawn.into_iter().filter(|one| !(one.blend == Blend::Over && one.rgba[..3] == [0.; 3])));
+            }
             // Brilliant Diamond's screen is its own view; Let's Go's places are the lens's centimetres already.
             let view = self.screen && self.on_screen(s) && self.lens_step(s.handle, frame).is_none();
             // The latest stencil command by now.
