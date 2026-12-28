@@ -21,6 +21,8 @@ def parts(kind, length):
     """[(own material, (x0, x1, y0, y1, z0, z1))] of a gate `length` cells long, along x about its middle, on the floor; `dress_floor` and
     `dress_wall`: an added place's floor tile (its top at the floor) and wall block of one cell."""
     a, b = -length / 2, length / 2
+    if kind == 'dress_studs':      # FireRed's two rows of studs on a Tanoby block's south face, over dress_wall's z 0.5
+        return [('dress_wall', (x - 0.07, x + 0.07, y - 0.07, y + 0.07, 0.5, 0.54)) for y in (0.22, 0.52) for x in (-0.25, 0.25)]
     if kind == 'floor_lamp':      # a round-enough orange lamp lying on a counter's top
         return [('lamp_orange', (-0.11, 0.11, 0.0, 0.05, -0.08, 0.08)), ('lamp_orange', (-0.08, 0.08, 0.0, 0.05, -0.11, 0.11))]
     if kind == 'wall_phone':      # on the wall behind it (z 0): its box, the handset across it
@@ -162,6 +164,25 @@ def worn_of(model, kind, triangles):
             if uv:
                 return index, (min(p[0] for p in uv), min(p[1] for p in uv), max(p[0] for p in uv), max(p[1] for p in uv))
     return None
+
+
+def north_picture(kind, size=128):
+    """The Tanoby chambers' north wall as FireRed draws it: yellow brick (`brick`, a cell's square of it, tiling), and between the bricks'
+    runs a grey panel in a yellow frame with a ring on it (`pillar`, once over the wall's height)."""
+    mortar, light, dark = (132, 112, 58, 255), (214, 194, 98, 255), (186, 160, 80, 255)
+    out = Image.new('RGBA', (size, size), mortar)
+    draw = ImageDraw.Draw(out)
+    if kind == 'brick':
+        high, long, gap = size // 4, size // 2, max(2, size // 40)
+        for row in range(4):
+            for k in range(-1, 3):
+                x = k * long + (row % 2) * long // 2
+                draw.rectangle((x + gap, row * high + gap, x + long - 1, (row + 1) * high - 1), fill=light if (row + k) % 3 else dark)
+        return out
+    draw.rectangle((size // 16, 0, size - size // 16, size), fill=light)
+    draw.rectangle((size // 5, size // 12, size - size // 5, size - size // 12), fill=(116, 110, 114, 255))
+    draw.ellipse((size * 0.4, size * 0.45, size * 0.6, size * 0.55), outline=(188, 188, 180, 255), width=max(2, size // 32))
+    return out
 
 
 def hole_picture(size=128):

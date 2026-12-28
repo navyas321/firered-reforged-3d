@@ -4209,6 +4209,8 @@ def kind_dress(romfs, world, work, kind):
         # a wall's top in a picture of its own (`top`): without it the Tanoby chambers' tops were as dark as their faces (BUG-5e1a7bb9)
         pale = part == 'wall' and pictured(model, settings, index, texdir, entry['wall'], entry.get('top'))
         worn_by, said = pale[:2] if pale else (model, settings)
+        if pale and entry.get('studs'):      # FireRed's studs, in the top's pale stone (BUG-5e1a7bb9)
+            blocks += [(pale[2], b, (0.0, 0.0, k, k)) for _, b in made_gates.parts('dress_studs', 1)]
         shaped = made_gates.built(block, blocks, worn_by['textures'], worn_by['materials'], **({'top': (pale[2], (0.0, 0.0, k, k))} if pale else {}))
         data, _ = zone_glb(shaped, said, pictures, 'piece', {'piece': (0, 0, 1, 1)})
         uris[part] = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
@@ -4238,7 +4240,9 @@ def kind_dress(romfs, world, work, kind):
         files |= {uris['wall'], *worn(data)}
         wide = footprint(tree)
         scale = min(1, round(1.5 / wide, 4)) if wide else 1      # a crown may lean a quarter cell over its neighbours
-        extra.update(wall_scale=scale, wall_lift=round(-low * scale, 4), wall_profile=tree_profile(tree, (mx, mz)), pitch=table['views']['open'][0])
+        extra.update(wall_scale=scale, wall_lift=round(-low * scale, 4))
+        if 'views' in table:      # what the camera pass reads (hides)
+            extra.update(wall_profile=tree_profile(tree, (mx, mz)), pitch=table['views']['open'][0])
         if entry['tree']['trunk'] == entry['tree']['crown'] and tree.get('whole'):      # a fir of the forest: a second, big size
             big = min(1, round(3.5 / wide, 4)) if wide else 1
             extra['wall_big'] = dict(scale=big, lift=round(-low * big, 4))
@@ -4306,6 +4310,14 @@ def kind_dress(romfs, world, work, kind):
         elif 'cap' in entry:      # the top of a low wall; our own colour where the donor has no such material
             extra['room_cap'] = room_wear(romfs, world, work, dict(own, material=entry['cap']))
         extra['room_counter'] = room_wear(romfs, world, work, entry.get('counter', ROOM_COUNTER))
+        if entry.get('north'):      # a north wall of its own look, in pictures made by rule in the wall's material
+            worn_by = {}
+            for part in ('brick', 'pillar'):
+                made_gates.north_picture(part).save(os.path.join(texdir, 'north_%s.png' % part))
+                made = pictured(model, settings, index, texdir, entry['wall'], 'north_' + part)
+                donor = dict(textures=made[0]['textures'], materials=made[0]['materials'])
+                worn_by[part] = (donor, made[1], pictures), made[2], 1.0
+            extra['room_north'] = dict(worn_by, pillars=entry['north']['pillars'])
     return dict(floor={'ground': uris['floor'], **({'path': uris['path']} if 'path' in uris else {})}, wall=uris['wall'], **extra), files
 
 
@@ -4668,6 +4680,14 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
     stands = {(x, z) for x, z, _, _ in posts}
     drawn = made_rooms.walls(rows, height, pitch, repeat, set(stood) | stands, shown=stood_of(world, zone.get('zone')), counters=counters,
                              patch=counter_patch(dress.get('room_counter')), cap_patch=cap, sky=sky, beside=zone.get('tileset') not in made_tiled.SETS)
+    north = dress.get('room_north')
+    if north:      # the faces that look south off the outline's north edge: the brick run, or a pillar in FireRed's column
+        first = min((z for z, row in enumerate(cells) if set(row) & set('.~')), default=0)
+        for i, ((x, z), kind, corners, normal) in enumerate(drawn):
+            if kind == 'wall' and tuple(normal) == (0, 0, 1) and z == first - 1:
+                part = 'pillar' if x in north['pillars'] else 'brick'
+                scale = height if part == 'pillar' else 1.0
+                drawn[i] = ((x, z), part, [(point, (point[0] - x, point[1] / scale)) for point, _ in corners], normal)
     for quad in drawn + made_rooms.posts(posts, repeat, posts and counter_patch(dress.get('room_counter'), band_patch) or None) + made_rooms.wells(wells, WELL):
         quads.setdefault(quad[1], []).append(quad)
     out, files = [], set()
@@ -4690,7 +4710,7 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
     black = next((n for n, m in enumerate(donor[0]['materials']) if m.get('name', '').startswith(BACKDROP)), None)
     black = None if black is None else (donor, black, 1.0)
     for kind, worn, own in (('wall', worn_, None), ('cap', dress.get('room_cap'), 'wall_cap'), ('counter', dress.get('room_counter'), 'wall_counter'),
-                            ('black', black, 'bm_combg_made')):
+                            ('black', black, 'bm_combg_made'), ('brick', (north or {}).get('brick'), None), ('pillar', (north or {}).get('pillar'), None)):
         if quads.get(kind):
             piece(quads[kind], worn, own)
     if not sky:      # a roof is open
@@ -4828,6 +4848,8 @@ def edge_shapes(romfs, world, work, asked, boxed=False):
 def tree_profile(model, middle, bands=12):
     """[(height over the tree's lowest point, its widest distance from the trunk's middle)] in `bands` heights, the top last."""
     points = [c for _, corners, _ in triangles(model, (0, 0)) for c in corners]
+    if not points:
+        return []
     low = min(p[1] for p in points)
     high = max(p[1] for p in points) - low
     out, wide = [], 0.0
