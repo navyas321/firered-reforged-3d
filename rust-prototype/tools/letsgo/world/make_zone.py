@@ -81,6 +81,25 @@ def record_of(zone, asked):
     parts = [['rooms', ROOMS]] if ROOMS and added and zone.get('kind') == 'room' else []
     parts += [['added', ADDED]] if ADDED and added else []
     return hashlib.sha256(json.dumps([MADE, zone, asked] + parts, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def dressed_of(zone):
+    """A hash of what of dress.json dresses this place: its kind's row and the skins it names, the place's own rows, and the tables
+    every kind shares. It is kept beside record_of's hash (the Tanoby chambers kept Pokemon Tower's stone through a whole run)."""
+    with open(DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    row = table['kinds'].get(dress_kind(zone)) or {}
+    skins = [row.get('skin'), (row.get('lone') or {}).get('skin')]
+    name = zone.get('zone')
+    own = [row, [table['skins'][s] for s in skins if s], table.get('places', {}).get(name), table.get('furnished', {}).get(name)]
+    shared = {k: v for k, v in table.items() if k not in ('about', 'second', 'kinds', 'skins', 'places', 'furnished')}
+    return hashlib.sha256(json.dumps([own, shared], sort_keys=True).encode()).hexdigest()[:16]
+
+
+def dressed_then(record):
+    """The dressed_of hash a record of `.made` holds; None for one from before dresses were noted."""
+    got = record[0] if record else None
+    return got[3] if isinstance(got, list) and len(got) > 3 else None
 # pieces that only cast a shadow are not drawn (Viridian Forest's shade card is written, marked to cast alone: `SHADE_CARD`)
 SKIPPED = gf2glb.SKIP_SHADERS
 SHADE_CARD = 'FieldForestShadowShader'      # a cut-out over the trees: its holes are the sun's flecks on the forest's floor
@@ -3765,9 +3784,11 @@ def boulders(model):
     """Up to two of Let's Go's own boulders out of a cave model's merged rock meshes (parts named iwa or stone), as `alone` gives one, the
     tallest first, no two of one size: a run of faces sharing corners, about a cell wide, that stands up."""
     found = {}
-    for group in model['groups']:
-        name = made_furniture.furniture.name_of(model['bones'], group['bone'])
-        if 'iwa' not in name and 'stone' not in name:
+    named = [(made_furniture.furniture.name_of(model['bones'], g['bone']), g) for g in model['groups']]
+    # Mt. Moon's `stone` parts are spikes, tall and narrow at the top; its `iwa` are its round boulders (BUG-5e1a7bbb: cones on Kindle Road).
+    word = 'iwa' if any('iwa' in name for name, _ in named) else 'stone'
+    for name, group in named:
+        if word not in name:
             continue
         faces, runs = runs_of(model, [group])
         for run in runs:
@@ -5671,9 +5692,12 @@ class Maker:
             # (a room whose black cells were shut: its record holds the rows beside the hash, and they are written again; the reader
             # writes every zone file anew)
             made_of, rows, drawn = recorded(record)
-            if made_of != held[name]:
+            today, then = dressed_of(zones[name]) if record else None, dressed_then(record)
+            if made_of != held[name] or then not in (None, today):
                 left.append(name)
             else:
+                if record and then is None:      # a record from before dresses were noted takes today's
+                    goes_on.record_model(world, name, [made_of, rows, drawn, today], record[1])
                 lay_again(world, name, zones[name], rows, drawn)
                 count()
         if not left:
@@ -5969,7 +5993,7 @@ class Maker:
                 # what gf2glb has read of this zone's models is let go: it holds every decoded mesh, and the whole world is one process
                 gf2glb.clear_caches()
                 if goes_on.on():
-                    goes_on.record_model(world, name, [held[name], shut_rows, on_town] if on_town else [held[name], shut_rows] if shut_rows else held[name], files)
+                    goes_on.record_model(world, name, [held[name], shut_rows, on_town, dressed_of(zones[name])], files)
                 if files:
                     made.append(name)
                     log('world: %s made (%d files, %d objects placed)' % (name, len(files), len(placed_)))

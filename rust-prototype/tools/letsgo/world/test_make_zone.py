@@ -3547,6 +3547,28 @@ def test_a_cave_s_boulders_are_the_single_rocks_in_let_s_go_s_merged_rock_meshes
     assert make_zone.boulders(dict(model, bones=[dict(part(), name='floor')])) == []
 
 
+def test_a_boulder_is_the_round_rock_and_no_spike_of_stone():
+    """BUG-5e1a7bbb: Mt. Moon's model holds tall pointed `stone` parts beside its round `iwa` rocks, and the tallest were taken: cones."""
+    data, faces = b'', []
+
+    def rock(x, wide, high):
+        nonlocal data
+        at = len(data) // 12
+        mine = []
+        for c in ((x, 0, 100), (x + wide, 0, 100), (x, 0, 100 + wide), (x + wide / 2, high, 100 + wide / 2)):
+            data += struct.pack('<3f', *c)
+        mine = [at + i for i in (0, 1, 3, 1, 2, 3, 2, 0, 3, 0, 2, 1)]
+        faces.append(mine)
+    rock(100, 100, 80)        # the round rock
+    rock(600, 100, 170)       # a taller spike
+    model = dict(materials=[dict(name='cliff002')], textures=[], bones=[dict(part(), name='cave_iwa_group'), dict(part(), name='cave_stone')],
+                 groups=[dict(bone=0, mesh=0), dict(bone=1, mesh=1)],
+                 meshes=[dict(polys=[dict(material=0, faces=faces[i])], attrs=[dict(type=0, fmt=0, count=3)], data=data) for i in (0, 1)])
+    assert [middle for _, middle, _ in make_zone.boulders(model)] == [(1.5, 1.5)]
+    only_stone = dict(model, groups=model['groups'][1:])
+    assert [middle for _, middle, _ in make_zone.boulders(only_stone)] == [(6.5, 1.5)]
+
+
 def test_every_cave_kind_stands_let_s_go_s_boulders_in_its_lone_shut_cells():
     with open(make_zone.DRESS, encoding='utf-8') as f:
         kinds = json.load(f)['kinds']
@@ -4013,6 +4035,30 @@ def test_a_run_that_goes_on_skips_an_added_room_and_an_added_place_that_are_unch
     assert run() == ['house'] and at()[1] == first[1]
     monkeypatch.setattr(make_zone, 'ADDED', make_zone.ADDED + 1)
     assert sorted(run()) == ['house', 'yard']
+
+
+def test_a_run_that_goes_on_makes_a_place_again_when_what_dresses_it_changed(tmp_path, monkeypatch):
+    """A change of dress.json reaches the places it dresses: a whole run kept the Tanoby chambers, their zone files unchanged. A record
+    from before dresses were noted is taken as it is, and notes today's."""
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    (tmp_path / 'zones').mkdir()
+    zone = dict(origin=[0, 0], width=4, height=3, cells=['####', '#..#', '####'], floor_kinds={'f': 'ground'}, floor=['....', '.ff.', '....'])
+    for name, kind in (('house', 'room'), ('yard', 'town')):
+        (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone, zone=name, kind=kind)))
+    run = lambda: make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None)
+    assert sorted(run()) == ['house', 'yard']
+    record = tmp_path / '.made' / 'house.json'
+    got = json.loads(record.read_text())
+    got['made'] = got['made'][0]      # as a run before dresses were noted wrote it
+    record.write_text(json.dumps(got))
+    assert run() == [] and len(json.loads(record.read_text())['made']) == 4
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    table['kinds']['room'] = dict(table['kinds']['room'], note='changed')
+    (tmp_path / 'dress.json').write_text(json.dumps(table))
+    monkeypatch.setattr(make_zone, 'DRESS', str(tmp_path / 'dress.json'))
+    assert run() == ['house']
+    assert run() == []
 
 
 def test_a_thing_named_by_a_word_is_one_thing_however_many_the_model_holds(tmp_path, monkeypatch):
