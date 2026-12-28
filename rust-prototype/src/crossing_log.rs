@@ -146,8 +146,9 @@ impl Window {
                 }
             }
             out.push(line(&map, k, &row));
-            // The crossing frame's parts are told however long it took: a pause of 75 ms is under the long frame's line.
-            if k == 0 {
+            // The crossing frame's parts are told however long it took: a pause of 75 ms is under the long frame's line. A long frame
+            // after it is told as any other: a picture of 1319 ms in Fuchsia's window said nothing of where its time went.
+            if k == 0 || row.frame_ms >= LONG_FRAME_MS {
                 out.push(long_line(&row));
             }
             if k < AFTER {
@@ -405,6 +406,8 @@ mod tests {
         let lines = w.end_frame(Row { frame_ms: 75.0, ..Default::default() });
         assert!(lines.len() == 2 && lines[0].starts_with("[XFRAME] vermilion k=0 ") && lines[1].starts_with("[LONG] frame=75.00 "), "{lines:?}");
         assert_eq!(w.end_frame(Row { frame_ms: 75.0, ..Default::default() }).len(), 1, "the frames after it: their own line alone");
+        let long = w.end_frame(Row { frame_ms: 1319.0, ..Default::default() });
+        assert!(long.len() == 2 && long[0].starts_with("[XFRAME] vermilion k=+2 ") && long[1].starts_with("[LONG] frame=1319.00 "), "{long:?}");
     }
 
     #[test]

@@ -4423,7 +4423,7 @@ def test_a_sheet_of_ground_that_is_one_layer_keeps_its_own_pictures(tmp_path):
 
 
 # the widths (cells, the wider ground extent) of the donors made_furniture.FROM names, as pieces.part() measured them in Let's Go's rooms
-DONOR_WIDTHS = {('t008r0101', 'shelf06'): 1.24, ('t008r0201', 'showcase_01'): 1.02, ('r003pc01', 'com_pc_map_01'): 1.52, ('t001r0301', 'whiteboard'): 2.23,
+DONOR_WIDTHS = {('t001r0101', 'bm_shelf05'): 0.69, ('t001r0201', 'shelf05_1'): 0.76, ('t008r0201', 'showcase_01'): 1.02, ('r003pc01', 'com_pc_map_01'): 1.52, ('t001r0301', 'whiteboard'): 2.23,
                 ('t001r0201', 'bm_picture01'): 0.79, ('r005r0101', 'machine05_01'): 0.59, ('t003r0101', 'display_screen'): 0.56, ('t007r0401', 'poster02'): 0.99,
                 ('r012r0101', 'teaset01_01'): 0.3, ('r002g0101', 'dustbox01'): 0.45, ('r002r0101', 'cup01_01'): 0.3, ('r025r0101', 'toolbox_bottom'): 0.49,
                 ('r012r0101', 'cutting_board'): 0.42, ('t009gym01', 'tv01'): 1.14, ('r012r0101', 'kitchenset'): 0.34, ('r004d0101', 'signboard_keiziban'): 0.95}
@@ -6458,6 +6458,10 @@ def test_a_thing_against_a_made_room_s_wall_stands_before_its_face(tmp_path):
     assert at['pieces/shelf.glb'] == 2.25 and at['pieces/card.glb'] == 2.02, at
     let_s_go_s, _ = make_zone.make_things(acts[:1], dict(zone, source=dict(pack='made/up')), None, None, None, Pieces(), str(tmp_path), lambda line: None)
     assert let_s_go_s[0]['at'][2] == 1.5, let_s_go_s      # a room of Let's Go's has its own walls
+    # a shelf walked round on both sides is no wall: moved to its south face it stood on the walked floor (Celadon's Prize Room)
+    island = dict(zone, cells=['....', '####', '....'])
+    stood, _ = make_zone.make_things(acts[:1], island, None, None, None, Pieces(), str(tmp_path), lambda line: None)
+    assert stood[0]['at'][2] == 1.5, stood
 
 
 def test_a_thing_on_a_wall_does_not_come_forward_onto_the_person_before_it(tmp_path):
@@ -6674,3 +6678,26 @@ def test_the_rock_past_a_north_edge_stands_as_high_as_the_mountain_beside_it():
     got = make_zone.backdrop(ring, tops)
     assert [c[3] for c in got] == [0.0, 7.0, 7.0, 0.0, 0.0, 0.0, 0.0], got
     assert [c[:3] for c in got] == [c[:3] for c in ring]
+
+
+def test_two_bookshelf_cells_take_one_bookcase_with_books_at_its_own_size(tmp_path):
+    """FireRed's bookcases are two cells wide; a steel locker stood on each of their cells (BUG-5e1a7c04). A part is named here by the
+    material its picture is (the part's name says nothing: `shelf06` was the locker)."""
+    worn = {('t007r0701', 'bm_shelf01'): ('bm_books01_01', 1.82), ('t001r0101', 'bm_shelf05'): ('bm_shelf05_01', 0.69),
+            ('t001r0201', 'shelf05_1'): ('bm_shelf05_03', 0.76), ('t008r0101', 'shelf06'): ('bm_shelf15_01', 1.24)}
+
+    class Fake:
+        low, size, wide = {}, {}, {}
+
+        def part(self, zone, part, **kw):
+            material, wide = worn[zone, part]
+            return 'pieces/%s.glb' % material, set(), wide, False
+
+    zone = dict(zone='z', kind='room', cells=['##########', '..........'])
+    acts = [('act', dict(cell=[x, 0], behavior=b)) for x, b in ((0, 0x81), (1, 0x81), (2, 0x81), (3, 0x81), (5, 0x81), (7, 0x89), (8, 0x8B), (9, 0xA2))]
+    made, _ = make_zone.make_things(acts, zone, None, None, None, Fake(), str(tmp_path), lambda line: None)
+    got = [(r['model'][7:-4], r['at'][0], r['scale'][0]) for r in made]
+    assert got == [('bm_books01_01', 1.0, 1), ('bm_books01_01', 3.0, 1), ('bm_shelf05_01', 5.5, 1), ('bm_shelf05_01', 7.5, 1),
+                   ('bm_shelf05_03', 8.5, 1), ('bm_shelf05_03', 9.5, 1)], got
+    from world import made_furniture
+    assert ('t008r0101', 'shelf06') not in made_furniture.FROM.values(), 'the locker (bm_shelf15_01) stands for nothing FireRed draws'

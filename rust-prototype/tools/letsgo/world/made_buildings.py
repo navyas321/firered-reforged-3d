@@ -129,12 +129,12 @@ def covered(at, covers):
     return {(x, z) for x in range(int(x0) - 1, int(x1) + 2) for z in range(int(z0) - 1, int(z1) + 2) if x0 < x + 0.5 < x1 and z0 < z + 0.5 < z1}
 
 
-def fit(cells, door, covers, leaf_z, taken):
+def fit(cells, door, covers, leaf_z, taken, sizes=SIZES):
     """(size, how far south of the door cell's middle) of the building at FireRed's `door` cell, so that it stands on no walked cell (any cell
     of `cells` that is not '#', the door's own aside) and on none `taken`; where none is free, the one on the fewest. `leaf_z`: its door, from
     its middle. The first tried is Let's Go's own: the facade at the door cell's near edge, one stands before it."""
     best = None
-    for size in SIZES:
+    for size in sizes:
         for at in DOORS:
             south = round(at - leaf_z * size, 4)
             stands = covered((door[0], door[1] + south), [v * size for v in covers])
