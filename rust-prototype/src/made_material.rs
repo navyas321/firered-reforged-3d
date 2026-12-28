@@ -184,6 +184,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         t = vec4<f32>(pow(t.rgb, vec3<f32>(p.shift.w)), t.a);
     }
     var colour = mix(p.second.rgb, p.first.rgb, t.rgb);
+    // kill.w: a smoke's two tones, by its picture's red alone.
+    if (p.kill.w > 0.0) {
+        colour = mix(p.second.rgb, p.first.rgb, clamp(t.r * p.kill.w, 0.0, 1.0));
+    }
     if (p.added.y > 3.5) {
         // y 4: the ice combiner (`ice_colour`): third holds the rim's edges, its power and its share; the second picture is
         // added by the second colour's alpha, and only the first picture's alpha counts.
@@ -347,7 +351,7 @@ pub(super) struct Particle {
     /// Added to the finished colour (xyz) and alpha (w).
     pub plus: Vec4,
     /// x: a texel whose alpha is at most this is not drawn (`made_move::Emitter::alpha_test`; 0: none).
-    /// y: the points' colour is added. z: a cover.
+    /// y: the points' colour is added. z: a cover. w: a smoke's tone.
     pub kill: Vec4,
 }
 

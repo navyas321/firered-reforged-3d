@@ -299,6 +299,24 @@ def light_bd(e, floats, unread, second):
     unread.discard('combiner lightparam01')
 
 
+def tone_bd(e, floats, unread, second):
+    """`_COMBINER_ZOFFSET_SMOKE_ALPHAMASK` (`smoke_tone`, a reading): the first picture's red times `y` of the first key, held to
+    one, mixes the two colours. `x` moves the card in depth, drawn only where no depth test sees it or it is nothing; a `z` past
+    nothing, keys that change later in the life and another colour word are not read."""
+    from . import lg_particles
+    keys = floats.get('_dissolve_keys') or ()
+    if (combiner_of(floats) != 'zoffset_smoke_alphamask' or 'smoke_tone' not in lg_particles.ON or not keys
+            or held_key(keys) is None or round(keys[0][2], 4) or float(floats.get('_ColorTextureExpression', 0)) != 2):
+        return
+    x, y = held_key(keys)
+    if x and floats.get('_ZTest') != 0:
+        return
+    e['tone'] = _n(y)
+    e.update(second)
+    e['combine'], e['mix'] = 'mix', True
+    unread.discard('combiner zoffset_smoke_alphamask')
+
+
 def mul_bd(e, floats, unread):
     """`_COMBINER_ALPHABLEND_MUL_TEX0`: taken for the first picture times the colour, laid by its alpha, which is what an emitter's
     stand-in draws (a reading by the combiner's name; its shader is not read). One that lays another way, or holds a further
@@ -921,6 +939,7 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     renderer_said(e, renderer or {})
     light_bd(e, material or {}, unread, second)
     mul_bd(e, material or {}, unread)
+    tone_bd(e, material or {}, unread, second)
     sphere(e, material or {}, unread)
     ice(e, material or {}, unread)
     if 'ice' in e:

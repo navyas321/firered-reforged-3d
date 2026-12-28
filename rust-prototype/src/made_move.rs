@@ -546,6 +546,9 @@ pub struct Emitter {
     /// Its colour times its alpha takes the place of what is behind it, and no depth is written (DRAGON ASCENT's sky).
     #[serde(default)]
     pub cover: bool,
+    /// A smoke's two colours mixed by its picture's red times this, held to one (0: none).
+    #[serde(default)]
+    pub tone: f32,
     pub premultiplied: bool,
     /// Brilliant Diamond: how the material puts the picture and the two colours together (moves/FORM.md, `combine`).
     pub combine: String,
@@ -2968,6 +2971,12 @@ mod mesh_start_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_smokes_tone_is_read() {
+        let e: super::Emitter = serde_json::from_str(r#"{"tone":10}"#).expect("reads");
+        assert_eq!(e.tone, 10.);
+    }
+
     #[test]
     fn a_ribbon_runs_through_the_emitters_particles_in_birth_order() {
         let of = |trail: &str| brilliant(&format!(r#"{{"count":1,"every":2,"duration":6,"life":20,"size":[1,1,1],"size_random":[0.6,0,0],"direction":[0,1,0],"push":0.5,"draw":"none"{trail}}}"#));

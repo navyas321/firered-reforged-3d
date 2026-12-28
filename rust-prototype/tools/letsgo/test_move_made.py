@@ -2362,3 +2362,23 @@ def test_a_ribbon_through_the_particles_is_read():
     assert not e['unread'] and (e['trail']['join'], e['trail']['width'], e['trail']['inherit']) == ('particles', 1.0, True)
     for more in ({'ribbonCount': 2}, {'splitSubEmitterRibbons': 1}, {'attachRibbonsToTransform': 1}):
         assert 'trail' in of(**more)['unread'], more
+
+
+def test_a_smokes_tone_is_read_under_its_switch(monkeypatch):
+    """DRAGON HAMMER's smoke (ew692 real_smoke, keys 20, 10, 0, no depth test): the picture's red, times y, held to one, picks
+    between the two colours: a hard border (the real frames)."""
+    from moves import bd_particles, lg_particles
+    word = 'combiner zoffset_smoke_alphamask'
+    def of(keys=(20, 10, 0), ztest=0, through=True):
+        e, unread = ({'through': True} if through else {}), {word}
+        floats = {'_keywords': {'_COMBINER_ZOFFSET_SMOKE_ALPHAMASK'}, '_dissolve_keys': [tuple(keys) + (0.0,)], '_ZTest': ztest, '_ColorTextureExpression': 2}
+        bd_particles.tone_bd(e, floats, unread, {'colour_2': [[0.0, 0.76, 0.57, 0.42]]})
+        return e, unread
+    e, unread = of()
+    assert (e['tone'], e['combine'], e['mix'], 'colour_2' in e, unread) == (10.0, 'mix', True, True, set())
+    assert of(ztest=4, through=False)[1] == {word}, 'a depth offset over a depth test is not drawn'
+    assert of(keys=(0, 1, 1))[1] == {word}, 'z is not read'
+    assert of(keys=(0, 1, 0), ztest=4, through=False)[0]['tone'] == 1.0
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'smoke_tone'})
+    assert of()[1] == {word}
+    assert 'tone' in made.DRAWN and 'tone' in made.ASKS
