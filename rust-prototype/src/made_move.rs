@@ -1634,6 +1634,10 @@ impl Made {
             (back, back_on) = ([back[0] * share, back[1] * share, back[2] * share, 1.], true);
         }
         (out.tint, out.on_backdrop) = if fade[3] > 0. { (fade, false) } else if back_on && back[3] > 0. { (back, true) } else { ([0.; 4], false) };
+        // Brilliant Diamond lays its black veil over screen values; ours is laid over light: the alpha that leaves the same.
+        if self.screen && out.tint[..3].iter().all(|&v| v <= 0.) {
+            out.tint[3] = 1. - (1. - out.tint[3].clamp(0., 1.)).powf(2.2);
+        }
         out
     }
 
@@ -3259,6 +3263,19 @@ mod tests {
         assert!((a - 0.225).abs() < 1e-4 && (b - 0.325).abs() < 1e-4, "{a} {b}");
         let [a, b] = read(place(""));
         assert!((a - 0.45).abs() < 1e-4 && (b - 0.55).abs() < 1e-4, "once, about the middle: {a} {b}");
+    }
+
+    #[test]
+    fn a_diamond_black_veil_of_a_half_halves_the_screen_value() {
+        // The game multiplies screen values: 0.6 under a half black shows 0.30. Ours lays the veil over light, so it asks for more.
+        let under = |game: &str| {
+            let text = r#"{"format":1,"move":{"rate":30,"end":100,"game":"GAME","steps":[
+                {"at":0,"to":0,"do":"screen_colour_on","visible":1},{"at":2,"to":6,"do":"screen_colour","colour":[0,0,0],"alpha":0.5}]},"files":{}}"#;
+            let a = Made::parse(&text.replace("GAME", game)).expect("the made-up move reads").stage(10., |_, _| Anchor { pos: [0.; 3], yaw: 0. }).tint[3];
+            (0.6f32.powf(2.2) * (1. - a)).powf(1. / 2.2)
+        };
+        assert!((under("bdsp") - 0.3).abs() < 1e-3, "{}", under("bdsp"));
+        assert!((under("lgpe") - 0.438).abs() < 2e-3, "Let's Go draws in light: {}", under("lgpe"));
     }
 
     #[test]
