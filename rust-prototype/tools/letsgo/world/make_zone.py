@@ -3869,7 +3869,7 @@ def tower_lamps(world, zone, tiles):
     uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
     write(os.path.join(world, uri), data)
     x, z = front[0]
-    out = [dict(model=uri, at=[round(x + 0.5 + (i - (many - 1) / 2) * 0.45, 4), made_rooms.COUNTER, z - 1 + down], turn=0, scale=[1, 1, 1], dress=True)
+    out = [dict(model=uri, at=[round(x + 0.5 + (i - (many - 1) / 2) * 0.45, 4), made_rooms.COUNTER, z - 1 + down], turn=0, scale=[1, 1, 1], ours=True)      # not `dress`: a second dress takes those out
            for many, down in zip(TOWER_LAMPS[int(named[1])], (0.3, 0.7)) for i in range(many)]
     return out, {uri, *worn(data)}
 
