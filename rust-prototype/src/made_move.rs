@@ -1024,9 +1024,14 @@ pub fn laid_from(slide: &[[f32; 4]], at: &[[f32; 2]], wraps: [f32; 4], age: f32)
     })
 }
 
+/// A fall's water box for its cards: [fall x0, x1, pool x0, x1], [z north, foot, south, 0], [level, high, 1, 0], where the zone is drawn.
+pub type Water = [[f32; 4]; 3];
+
 /// One particle as it is drawn.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sprite {
+    /// The box of water a fall's card is held to (`made_material::water_share`), none for every other particle.
+    pub water: Option<Water>,
     pub file: String,
     pub emitter: usize,
     pub pos: [f32; 3],
@@ -2779,7 +2784,7 @@ impl Made {
                 false => placed(&e.places, if e.places_by_life { t } else { age }, r(30), wraps),
             }
         });
-        let sprite = Sprite { plus, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
+        let sprite = Sprite { water: None, plus, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
             // Each particle's own chance place, by the number `placed` takes for a card's.
             let at: [[f32; 2]; 2] = std::array::from_fn(|i| {
                 let [from, chance] = [&e.slide_at, &e.slide_chance].map(|v| v.get(i).copied().unwrap_or([0.; 2]));
@@ -3548,6 +3553,26 @@ mod tests {
         let across = [c.cos() * b.cos(), b.sin() * c.cos() * a.cos() + a.sin() * c.sin(), a.sin() * c.cos() * b.sin() - a.cos() * c.sin()];
         let (y, x) = (tilted([0., 1., 0.], turn), tilted([1., 0., 0.], turn));
         assert!((0..3).all(|i| (y[i] - up[i]).abs() < 1e-4 && (x[i] - across[i]).abs() < 1e-4), "{y:?} {x:?}");
+    }
+
+    /// PSYBEAM's three tubes are born at the set's own point and stay on it: where they part, the rule that orders them
+    /// (`made_play::tied_order`) no longer reaches them (BUG-5e1a7bfd).
+    #[test]
+    fn the_tubes_of_a_beam_stand_at_one_place() {
+        let tube = |size: &str, blend: &str| format!(r#"{{"count":1,"life":120,"size":{size},"draw":"own","follows":true,"blend":"{blend}","turn3":[[1.5708,0],[0,0],[0,0]],"mesh":{{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}}}}"#);
+        let tubes = set_at(&[tube("[1,1,1]", "over"), tube("[0.5,1,0.5]", "over"), tube("[0.5,1,0.5]", "add")].join(","), 0.3);
+        assert_eq!(tubes.len(), 3);
+        assert!(tubes.iter().all(|s| s.pos == tubes[0].pos && s.file_place.is_none()));
+    }
+
+    /// The beam's thin white lines: a card in its emitter's plane, laid once, lies level along the beam (BUG-5e1a7bfd, its strokes).
+    #[test]
+    fn a_thin_card_in_its_emitters_plane_lies_along_its_row() {
+        for yaw in [0., std::f32::consts::FRAC_PI_2, std::f32::consts::PI] {
+            let line = set_at(r#"{"count":1,"life":20,"size":[2,70,2],"draw":"own","plane":[1.5708,0,0]}"#, yaw);
+            let long = tilted([0., 1., 0.], line[0].turn3.expect("laid in its plane"));
+            assert!(long[1].abs() < 0.01 && (long[0] * yaw.sin() + long[2] * yaw.cos()).abs() > 0.99, "{long:?} at {yaw}");
+        }
     }
 
     #[test]
