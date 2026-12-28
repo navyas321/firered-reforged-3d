@@ -11,8 +11,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import test_world_spots  # noqa: E402  (its made-up Let's Go folder)
 
-# the importer's files the world may run: the pack reader reads Let's Go's packs and nothing else
-ALLOWED = {'gfpak.py'}
+# the importer's files the world may run: the pack reader reads Let's Go's packs and nothing else, and par.py only spreads the rooms'
+# furniture over worker processes (it opens no file of the game's)
+ALLOWED = {'gfpak.py', 'par.py'}
 NAMES_OF_FIRERED = ('world.json', 'game-data', 'firered_rom', 'fr3d_rom', '.gba', 'pokefirered', 'data/maps', 'actors.json')
 
 WATCH = r'''

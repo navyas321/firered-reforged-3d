@@ -91,6 +91,21 @@ def shut(name, g, walked):
     return [[x, z] for z, row in enumerate(g['free']) for x, free in enumerate(row) if free and (x, z) not in walked]
 
 
+def _furniture(unit):
+    """(the furniture of a zone, the wall faces of a room): its own model alone is read, so several processes take the zones side by side
+    and the reading is the same."""
+    romfs, where, origin, width, height, heights, room = unit
+    parts = furniture.model_parts(romfs, where)
+    if not parts:
+        return [], []
+    return furniture.of(parts, origin, width, height, heights), furniture.walls(parts, origin) if room else []
+
+
+def _side_by_side(units, n=None):
+    import par
+    return par.run_ordered(_furniture, units, n=par.workers(len(units), memory_each=1 << 29) if n is None else n)
+
+
 def make(romfs, out, zones_wanted=None, say=print, start=START):
     """Reads `zones_wanted` (wave 0's six when None) from `romfs` and writes them into `out`. Returns the index. Raises
     zones.WorldError naming the zone."""
@@ -176,6 +191,8 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
     joined = {name: [j for j in ways if j['to'] in wanted] for name, ways in joined.items()}
     lights = source.lights(romfs)
     hazes = haze.rows()
+    inside = dict(zip(wanted, _side_by_side([(romfs, where[n], frames[n]['origin'], frames[n]['width'], frames[n]['height'], grids[n]['heights'],
+                                              kind_of(n, where[n]) == 'room') for n in wanted])))
     for name in wanted:
         g, f = grids[name], frames[name]
         cells, kinds, floor_rows = grid.write_rows(g, walked[name])
@@ -198,8 +215,8 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             **({'cameras': views} if (views := placing.cameras(lists.get(name, {}).get(placing.CAMERAS, []), f['origin'], walked[name] | {tuple(c) for c in shut(name, g, walked[name])})) else {}),
             'doors': doors[name], 'joins': joined[name], **({'shut': closed} if (closed := shut(name, g, walked[name])) else {}),
             'spots': made,
-            **({'furniture': pieces} if (pieces := furniture.of(parts, f['origin'], f['width'], f['height'], g['heights']) if (parts := furniture.model_parts(romfs, where[name])) else []) else {}),
-            **({'wall_faces': faces} if kind == 'room' and parts and (faces := furniture.walls(parts, f['origin'])) else {}),
+            **({'furniture': inside[name][0]} if inside[name][0] else {}),
+            **({'wall_faces': inside[name][1]} if inside[name][1] else {}),
             **light_keys(kind, lights['sets'], name),
             **({'rocks': found} if any(map(any, g['water'])) and (found := searocks.of_zone(romfs, where[name], f['origin'], g['water'], g['heights'])) else {}),
             'model': 'models/%s.glb' % name, 'source': where[name]})
