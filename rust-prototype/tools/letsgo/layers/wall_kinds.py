@@ -183,6 +183,9 @@ def border(place, attributes):
 # them where it is taller than two. A cliff's own corner or side run has no other half beside it.
 STONES = {('primary/general', m) for m in (0x9f, 0xaf, 0xb7)} | {('secondary/sevii_islands_123', m) for m in (0x344, 0x356, 0x357)} \
     | {('secondary/sevii_islands_45', m) for m in (0x309, 0x30a)} | {('secondary/sevii_islands_67', 0x35b)}
+# A thing FireRed draws on a cell of rock, looked at in its tiles: the two stone posts beside the Dotted Hole's door. No mass of rock is raised
+# over one (R15): it takes 'w', as a boulder's cell does.
+POSTS = {('secondary/sevii_islands_67', m) for m in (0x32e, 0x367)}
 BLOCKS = [((0x98, 0x9a), (0xa0, 0xa2), (0xa8, 0xaa)), ((0x68, 0x6a), (0x70, 0x72), (0x78, 0x7a)), ((0x80, 0x82), (0x88, 0x8a), (0x90, 0x92))]
 
 
@@ -208,6 +211,8 @@ def bouldered(place, cells, walls):
                 if (tile(x, last), tile(x + 1, last)) == foot:
                     found.append([x, z, 2, last - z + 1])
     letters = [list(row) for row in walls]
+    for x, z in ((x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if any((t, tile(x, z)) in POSTS for t in tilesets)):
+        letters[z][x] = 'w'
     for x, z, wide, deep in found:
         for k in range(deep):
             letters[z + k][x:x + wide] = 'w' * wide
