@@ -2368,6 +2368,7 @@ GATE_MOUTH = (-0.5, 1.74, 1.76, -2.3, -1.25)
 GATE_EAST = -GATE_MOUTH[0]      # cells, at size 1: what puts the gate's mouth on its door cell (BUG-5e1a7bc5)
 DARK_TALL, DARK_DEEP = 1.8, 1.02      # cells: Let's Go's dark doorway, one wide
 WAY_IN = 0.25      # cells: the cut of a cave's side way reaches this far into the way's own cell
+SIDE_HIGH, SIDE_WIDE = 0.8, 0.8      # cells: a side way's opening, under the top of the wall's first course and with rock at both sides
 
 
 def cave_ways(zone, pieces, log=print):
@@ -2395,11 +2396,12 @@ def cave_ways(zone, pieces, log=print):
                 rows.append(dict(model=uri, at=[x + 0.5, round(height, 4), z + 1.0], turn=0, scale=[1, 1, 1], way=door['id']))
                 continue
             turn = next(t for side, t in made_edges.SIDES if side == (-dx, -dz))
-            rows.append(dict(model=uri, at=[x + 0.5 + dx, round(height + lift * SLAB_TALL / DARK_TALL + 0.02, 4), z + 0.5], turn=turn,
-                             scale=[1.0, round(SLAB_TALL / DARK_TALL, 4), round(1 / DARK_DEEP, 4)], way=door['id']))
+            rows.append(dict(model=uri, at=[x + 0.5 + dx, round(height + lift * SIDE_HIGH / DARK_TALL + 0.02, 4), z + 0.5], turn=turn,
+                             scale=[SIDE_WIDE, round(SIDE_HIGH / DARK_TALL, 4), round(1 / DARK_DEEP, 4)], way=door['id']))
             face = x if dx < 0 else x + 1
             low, high = sorted((face + dx, face - dx * WAY_IN))
-            zone.setdefault('side_boxes', []).append([float(low), float(high), height, round(height + SLAB_TALL, 4), float(z), z + 1.0])
+            jamb = (1 - SIDE_WIDE) / 2
+            zone.setdefault('side_boxes', []).append([float(low), float(high), height, round(height + SIDE_HIGH, 4), round(z + jamb + 0.02, 4), round(z + 1 - jamb, 4)])
     return rows, files, set()
 
 
