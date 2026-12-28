@@ -1423,6 +1423,7 @@ DRAWN = frozenset(('slide', 'slide_chance', 'erode_points', 'mesh', 'colour', 'p
                    'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'through',
                    'stretched', 'flat', 'upright', 'own', 'heading', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'places', 'light', 'shine', 'points', 'bend', 'bend_over', 'bend_reach', 'bend_masked', 'shift', 'sphere', 'ice', 'order', 'picture_power', 'alpha_ref', 'fade_out',
                    'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge'))
+DRAWN |= {'along'}      # stand byte 6: the game lays the card along its flight (made_play.rs)
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
         'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied', 'alpha_gain', 'alpha_cut', 'alpha_erode',
         'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge')
@@ -2212,11 +2213,13 @@ def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
     if 'black' in stood:
         leave_out(made['move'], made['models'], [n for n in made['models']
                                                  if black_part({n: made['models'][n]}, manifest.get('models', {}), lambda source: materials_of(waza, source))])
-    if gated and (number in HELD or lacks(made['move'], made['files'], made['models'], made['states'],
+    why = [] if not gated else ['held by name'] if number in HELD else lacks(made['move'], made['files'], made['models'], made['states'],
                        black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
                        unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source), out_dir),
                        'glint' not in stood and glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source),
-                                                           lambda source, name: table_picture(waza, source, name, out_dir)))):
+                                                           lambda source, name: table_picture(waza, source, name, out_dir)))
+    if why:      # named: a move left out in silence is a step that looks whole and is not
+        print('  move held by its gate: %s: %s' % (sequence, ', '.join(why)))
         return False
     # The rest of the move plays without them.
     bare = bare_models(made['models'], out_dir, manifest.get('models', {}), lambda source: materials_of(waza, source))
@@ -2367,7 +2370,9 @@ def make(waza, out_dir, manifest, moves=None, sounds=None, sounds_in=None, worke
         by_number.setdefault(number, []).append((sequence, into))
     units = list(by_number.items())
     given = (waza, out_dir, manifest, sounds, gated, sounds_in)
+    seen = set()
     for number, made_ones, unmade in _side_by_side(given, units, workers):
+        seen.add(number)
         if made_ones:
             done.append(number)
         if unmade:
@@ -2377,7 +2382,15 @@ def make(waza, out_dir, manifest, moves=None, sounds=None, sounds_in=None, worke
             if os.path.isfile(os.path.join(out_dir, 'made', name)):
                 os.remove(os.path.join(out_dir, 'made', name))
     done = [n for n in done if not (n in halved and n in held)]
+    given_count = len(units)
+    silent = [n for n, parts in units if n not in seen or n not in done and n not in held
+              or n in done and not all(os.path.isfile(os.path.join(out_dir, 'made', into + '.json')) for _s, into in parts)]
+    if silent:
+        raise SystemExit('moves neither made nor named: %s' % ', '.join(map(str, silent)))
     if setups:
-        done += lend_moves(out_dir, done)
+        lent = lend_moves(out_dir, done)
+        done += lent
         prune(out_dir, 'letsgo', set(done))
+        print('  moves: %d made of %d given (%d lent from a like move), %d left out, each named above'
+              % (len(done), given_count, len(lent), len(held - set(lent))))
     return done

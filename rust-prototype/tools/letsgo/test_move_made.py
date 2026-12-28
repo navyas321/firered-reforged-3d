@@ -644,7 +644,7 @@ def test_an_emitter_with_an_unread_colour_or_drawing_holds_its_move():
     assert held({'unread': ['colour state']}) == ["an emitter's colour state is not read"]
     assert held({'draw': 'ribbon'}) == ['an emitter drawn ribbon is not drawn']
     assert held({'combine': 'add', 'picture': {'quarter': True}, 'orbit': [0.1, 0, 0]}) == []
-    assert held({'picture': {'play': 'along'}}) == ['a sheet along is not played']
+    assert held({'picture': {'play': 'sideways'}}) == ['a sheet sideways is not played']
     assert held({'unread': ['noise'], 'combine': 'mix', 'draw': 'mesh'}) == []
 
 
