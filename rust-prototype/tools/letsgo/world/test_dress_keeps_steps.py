@@ -33,3 +33,30 @@ def test_the_made_ground_says_which_of_its_pieces_is_floor(tmp_path, monkeypatch
 def test_a_floor_tile_of_the_first_dress_says_it_is_floor():
     rows = make_zone.dressed(dict(zone='c', kind='room', cells=['..']), dict(floor=dict(ground='pieces/tile.glb')))
     assert rows and {r['dress'] for r in rows} == {'floor'}
+
+
+def test_the_lawn_under_a_grass_cell_s_tufts_stays(tmp_path, monkeypatch):
+    """A kind with a lawn of its own (Mt. Ember's mountain) lays it under its grass cells; the second dress's floor took it, and the tufts
+    stood on stone."""
+    worn = []
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor: worn.append(sorted(shapes)))
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='piece', dress=True), set()))
+    zone = dict(kind='route', cells=['#..'], walls=['r  '])
+    pieces, _ = make_zone.ground_of_place(str(tmp_path), zone, {'lawn': True, 'ground': [(('donor',), dict(ground=1, wall=2, lid=2))]})
+    assert sorted(zip([str(p['dress']) for p in pieces], worn)) == [('True', ['grass']), ('wall', ['lid', 'wall'])]
+
+
+def test_the_second_dress_lays_no_floor_over_that_lawn(monkeypatch):
+    seen = []
+    monkeypatch.setattr(sinnoh_dress, 'props', lambda pieces, mesh_of: [])
+    monkeypatch.setattr(sinnoh_dress, 'repeat_of', lambda *a: 1.0)
+    monkeypatch.setattr(sinnoh_dress, 'stood', lambda surface, world: ([], None))
+    monkeypatch.setattr(sinnoh_dress, 'pictured', lambda material: material)
+    monkeypatch.setattr(sinnoh_dress, 'role_of', lambda name: 'floor')
+    piece = dict(name='floor01', mesh=0, world=None, materials=[dict(name='m')])
+    zone = dict(zone='mountain', kind='route', cells=['...'], floor=['ggf'], floor_kinds={'g': 'grass', 'f': 'ground'})
+    for lawned in (True, False):
+        monkeypatch.setattr(make_zone, 'lawned', lambda z, lawned=lawned: lawned, raising=False)
+        drawn = sinnoh_dress.tiled(zone, [piece], lambda mesh: dict(triangles=[[(0, 1, 2)]]))
+        seen.append(sorted({p[0] for _, positions, *_ in drawn for p in positions}))
+    assert seen[0] == [2.0, 3.0] and seen[1] == [0.0, 1.0, 2.0, 3.0]

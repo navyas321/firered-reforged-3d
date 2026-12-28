@@ -4158,6 +4158,12 @@ def own_dress(zone):
         return json.load(f).get('places', {}).get(zone.get('zone'))
 
 
+def lawned(zone):
+    """Whether the zone's kind lays a lawn of its own under its grass cells (dress.json `lawn`)."""
+    with open(DRESS, encoding='utf-8') as f:
+        return 'lawn' in json.load(f)['kinds'].get(dress_kind(zone), {})
+
+
 def dress_kind(zone):
     """Which row of dress.json's `kinds` an added place wears: a room or a cave by FireRed's second tileset (`tileset`, tables `room_sets` and
     `cave_sets`), else its kind."""
@@ -4292,6 +4298,8 @@ def kind_dress(romfs, world, work, kind):
             files |= theirs
     if not kind.startswith('room'):
         extra['ground'] = ground_wear(romfs, world, work, entry, table)
+        if 'lawn' in entry:
+            extra['lawn'] = True
         if table.get('cliffs'):
             stairs, theirs = cliff_cuts(romfs, world, work, table['cliffs'])
             wear, rows = cliff_profiles(romfs, world, work, table['cliffs'])
@@ -4572,8 +4580,12 @@ def ground_of_place(world, zone, dress, under=()):
         if found:
             by_donor.setdefault(id(found[0]), (found[0], {}))[1][role] = found[1]
     standing = lambda role: role in ('wall', 'lid', 'shore', 'nose', 'pit', 'waterfall', 'pier') or role.startswith(made_ground.COURSED)
+    lawn = {'grass'} if dress.get('lawn') else set()      # the lawn under grass cells stands on a second dress's floor: the tufts grow from it
     for donor, wear in by_donor.values():      # the walls and the floor in pieces of their own: a second dress takes the floor's alone
-        for mark, part in (('wall', {r: w for r, w in wear.items() if standing(r)}), (FLOOR, {r: w for r, w in wear.items() if not standing(r)})):
+        parts = {}
+        for r, w in wear.items():
+            parts.setdefault('wall' if standing(r) else True if r in lawn else FLOOR, {})[r] = w
+        for mark, part in sorted(parts.items(), key=lambda p: str(p[0])):
             if not part:
                 continue
             piece, theirs = made_piece(world, made_ground.model_of({role: shapes[role] for role in part}, part, donor[0]), donor, zone)

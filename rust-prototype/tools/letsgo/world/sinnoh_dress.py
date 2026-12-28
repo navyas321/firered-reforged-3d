@@ -147,7 +147,8 @@ def tiled(zone, pieces, mesh_of):
     shapes = made_ground.faces(dict(zone, **({'floor': [''.join(row) for row in floor]} if floor else {}), cells=laid, walls=[''.join('r' if c == '#' else ' ' for c in row) for row in laid]), {'r': 1.0})
 
     ice = [r for r in ('ice', 'thin_ice') if r in shapes]      # no set has a sheet of its own: the one made ice (made_ice.py), as the first dress
-    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', 'frost', 'nose', 'waterfall', 'pit', *ice)]), ('ice', ice),
+    lawn = ('grass',) if make_zone.lawned(zone) else ()      # the first dress's lawn under its tufts stays
+    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', 'frost', 'nose', 'waterfall', 'pit', *ice, *lawn)]), ('ice', ice),
                         ('frost', [r for r in ('frost',) if r in shapes])):
         if not roles:
             continue
