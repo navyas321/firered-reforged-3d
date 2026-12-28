@@ -1884,6 +1884,8 @@ fn update_systems(app: &mut App) {
         .add_systems(Update, (move_screen::update, move_screen::apply_wash, move_screen::apply_stripes).chain().after(move_look::body).after(battle_stage::camera).before(models::update))
         .add_systems(Update, move_look::models_on_look.after(move_look::body))
         .add_systems(Update, made_play::draw.after(battle_stage::camera).before(move_screen::update))
+        .init_resource::<battle_stage::MoveStage>()
+        .add_systems(Update, battle_stage::move_stage.after(made_play::draw))
         .add_systems(Update, made_play::pose.after(made_play::draw))
         .add_systems(Update, made_play::glow.before(letsgo_material::swap))
         // The screen's feedback of a made move (feedback.rs).

@@ -209,7 +209,7 @@ pub(super) struct MadeModel {
     /// The motion that plays (0: its own).
     motion: usize,
     /// That motion's animation, where the model has one, and where that stands (seconds).
-    clip: Option<(Handle<AnimationGraph>, AnimationNodeIndex)>,
+    clip: Option<(Handle<AnimationGraph>, AnimationNodeIndex, Handle<AnimationClip>)>,
     secs: f32,
     /// Its materials that are drawn unshaded.
     looks: HashMap<String, Look>,
@@ -376,6 +376,7 @@ pub(super) fn pose(
     mut players: Query<(&mut AnimationPlayer, Option<&AnimationGraphHandle>)>,
     faded: Query<(&MeshMaterial3d<Glow>, &Faded)>,
     mut glows: ResMut<Assets<Glow>>,
+    clips: Res<Assets<AnimationClip>>,
 ) {
     for (root, model) in &models_up {
         for part in children.iter_descendants(root) {
@@ -384,7 +385,8 @@ pub(super) fn pose(
                 glow.glowing.colour.w = fade.1 * fade.0.alpha_at(model.secs);
             }
         }
-        let Some((graph, node)) = &model.clip else { continue };
+        let Some((graph, node, clip)) = &model.clip else { continue };
+        let secs = within(model.secs, clips.get(clip).map(|c| c.duration()));
         for part in children.iter_descendants(root) {
             let Ok((mut player, worn)) = players.get_mut(part) else { continue };
             if worn.is_none_or(|w| w.0 != *graph) {
@@ -394,9 +396,15 @@ pub(super) fn pose(
             // Past its end it holds its last pose.
             let active = player.play(*node);
             active.set_speed(0.);
-            active.seek_to(model.secs);
+            active.seek_to(secs);
         }
     }
+}
+
+/// A moment of a clip that does not run past it: a player held at speed 0 is wrapped by Bevy to the start when it is sought beyond the
+/// end (CELEBRATE's box stood closed again after it had opened), so the last moment is just short of it.
+fn within(secs: f32, duration: Option<f32>) -> f32 {
+    duration.map_or(secs, |d| secs.min(d - 1e-4))
 }
 
 /// What one of the own materials is made from.
@@ -543,7 +551,7 @@ pub(super) fn draw(
     server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    (mut made, scene_depth, mut held, standing, mut cut): (Local<Made>, Option<Res<super::scene_depth::SceneDepth>>, Local<HeldHead>, Option<Res<battle_stage::StageState>>, Local<Cut<([usize; 2], Option<Shot>, Option<Shot>)>>),
+    (mut made, scene_depth, mut held, standing, mut cut, mut move_stage): (Local<Made>, Option<Res<super::scene_depth::SceneDepth>>, Local<HeldHead>, Option<Res<battle_stage::StageState>>, Local<Cut<([usize; 2], Option<Shot>, Option<Shot>)>>, ResMut<battle_stage::MoveStage>),
     mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<MadeModel>)>,
     mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<InWorld>)>,
     // In pairs: a system takes sixteen at most.
@@ -557,6 +565,7 @@ pub(super) fn draw(
     // The Pokemon, and their models' own points by name.
     (mut pokemon, parts, bones): (Query<(Entity, &mut models::Character)>, Query<&Children>, Query<(&Name, &GlobalTransform)>),
 ) {
+    move_stage.0 = false;
     if !screen.active {
         made.materials.clear();
         made.two.clear();
@@ -629,6 +638,7 @@ pub(super) fn draw(
     };
     // The pace and lean of the two Pokemon (the others keep their own), and the trainers out of sight.
     let stage = m.stage(frame, anchor);
+    move_stage.0 = stage.arena_gone;
     for (_, mut ch) in &mut pokemon {
         let who = ch.battle_side().and_then(|b| sides.iter().position(|&s| s == b));
         let wanted = (who.map_or(1., |w| stage.speed[w]), who.map_or(0., |w| stage.turn[w][0]), ch.trainer_side().is_some_and(|side| (!stage.trainers || !stage.trainer_seen[usize::from(side != sides[0] & 1)]) && !battle_stage::light_refused()));
@@ -724,8 +734,9 @@ pub(super) fn draw(
     }
     // The animation of a model's motion, held at the moment `pose` seeks to.
     let mut motion = |file: &str, clip: usize| {
-        let (graph, node) = AnimationGraph::from_clip(server.load(GltfAssetLabel::Animation(clip).from_asset(format!("letsgo_effects/{file}"))));
-        (graphs.add(graph), node)
+        let clip: Handle<AnimationClip> = server.load(GltfAssetLabel::Animation(clip).from_asset(format!("letsgo_effects/{file}")));
+        let (graph, node) = AnimationGraph::from_clip(clip.clone());
+        (graphs.add(graph), node, clip)
     };
     for s in standing {
         let place = Transform { translation: Vec3::from(s.pos), rotation: Quat::from_euler(EulerRot::YXZ, s.rot[1], s.rot[0], s.rot[2]), scale: Vec3::from(s.scale) };
@@ -1173,6 +1184,26 @@ fn laid_with(blend: Blend, premultiplied: bool, solid: bool) -> u8 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_models_clip_holds_its_last_pose_past_its_end() {
+        use bevy::prelude::*;
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = bevy::ecs::world::World::new();
+        let mut clips = Assets::<AnimationClip>::default();
+        let mut clip = AnimationClip::default();
+        clip.set_duration(1.5);
+        let clip = clips.add(clip);
+        world.insert_resource(clips);
+        world.init_resource::<Assets<super::Glow>>();
+        let (graph, node) = AnimationGraph::from_clip(clip.clone());
+        let graph = Assets::<AnimationGraph>::default().add(graph);
+        let model = world.spawn(super::MadeModel { handle: 0, file: "box.glb".into(), motion: 0, clip: Some((graph, node, clip)), secs: 2., looks: Default::default() }).id();
+        let part = world.spawn((AnimationPlayer::default(), ChildOf(model))).id();
+        world.run_system_once(super::pose).expect("the system runs");
+        let at = world.get::<AnimationPlayer>(part).expect("its player").animation(node).expect("playing").seek_time();
+        assert!(at < 1.5 && at > 1.49, "sought beyond its end a held clip is wrapped to its start: {at}");
+    }
+
     /// HYPER BEAM's hit shot: the tubes' own places are behind the lens, the glow's on the target; the file's place orders both.
     /// HYPER BEAM's burst: its file lists the light (`flash`, added) after the smoke that covers, and Let's Go lays it over the
     /// clouds. By distance alone the clouds nearer the lens hid it.

@@ -4044,6 +4044,39 @@ pub(super) fn clear_strip(
     let zone = hidden.iter().filter(|e| made.get(**e).is_ok()).count();
     eprintln!("[battle-strip] cleared {} ({zone} pieces of a made zone)", hidden.len());
 }
+/// Whether the move that plays now has taken the arena away for ground of its own (`made_play::draw` says, each frame).
+#[derive(Resource, Default)]
+pub(super) struct MoveStage(pub bool);
+
+/// The arena goes while a move shows ground of its own (the stage's parts, the world's scenery), and comes back after.
+pub(super) fn move_stage(
+    shown: Res<MoveStage>,
+    parts: Query<Entity, With<StagePart>>,
+    meshes: Query<Entity, With<Mesh3d>>,
+    (drawn, people, parents): (Query<(), Or<(With<super::presentation::Geometry>, With<super::presentation::LetsGoScene>)>>, Query<(), With<super::models::Character>>, Query<&ChildOf>),
+    mut visibility: Query<&mut Visibility>,
+    mut hidden: Local<Vec<Entity>>,
+) {
+    if shown.0 {
+        for e in parts.iter().chain(meshes.iter().filter(|e| scene_part(*e, &drawn, &people, &parents))) {
+            if let Ok(mut v) = visibility.get_mut(e) {
+                if *v != Visibility::Hidden {
+                    *v = Visibility::Hidden;
+                    if !hidden.contains(&e) {
+                        hidden.push(e);
+                    }
+                }
+            }
+        }
+    } else {
+        for e in hidden.drain(..) {
+            if let Ok(mut v) = visibility.get_mut(e) {
+                *v = Visibility::Inherited;
+            }
+        }
+    }
+}
+
 /// Whether a mesh is a part of the game's own scenery (itself or a parent carries the drawing's marker) and no part of a person or a Pokemon (a
 /// `Character` above it). A person is hidden or shown whole, by his root, never part by part: a part-by-part rule that hid his body and left his
 /// shoes (they stand lower than FLAT_GROUND, so they read as flat ground) showed a pair of shoes standing alone in the Oak's Lab battle.
@@ -5914,6 +5947,22 @@ mod tests {
         for frame in 0..120 {
             assert!(!scene_is_up(true, true, waiting.directing(), waiting.player.over_field), "frame {frame} of the trainer's words");
         }
+    }
+
+    #[test]
+    fn the_arena_goes_while_a_move_shows_ground_of_its_own_and_comes_back() {
+        let mut app = App::new();
+        app.insert_resource(MoveStage(true)).add_systems(Update, move_stage);
+        let world = app.world_mut();
+        let arena = world.spawn((StagePart, Visibility::Inherited)).id();
+        let scenery = world.spawn((super::super::presentation::Geometry, Mesh3d::default(), Visibility::Inherited)).id();
+        let other = world.spawn((Mesh3d::default(), Visibility::Inherited)).id();
+        app.update();
+        let seen = |app: &App, e: Entity| *app.world().get::<Visibility>(e).expect("a visibility") != Visibility::Hidden;
+        assert_eq!([arena, scenery, other].map(|e| seen(&app, e)), [false, false, true]);
+        app.world_mut().resource_mut::<MoveStage>().0 = false;
+        app.update();
+        assert_eq!([arena, scenery, other].map(|e| seen(&app, e)), [true, true, true]);
     }
 }
 

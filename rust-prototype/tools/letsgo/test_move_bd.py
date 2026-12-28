@@ -620,3 +620,22 @@ def test_a_change_of_the_near_plane_alone_is_nothing():
     assert bd.convert([near], 7)['unread'] == []
     lens = command(36, 'CameraNearFarFovSet', enableElem='0,0,1', near='0.3', far='10000', fov='20', relative='0')
     assert bd.convert([lens], 7)['unread'], "one that sets the lens's angle is not read yet"
+
+
+def test_a_nodes_scale_is_the_pokemons_and_a_special_moves_reset_shows_nothing():
+    """GRAVITY, GYRO BALL and WILD CHARGE were held by the one word, CHARGE BEAM, FINAL GAMBIT and PSYSTRIKE by the other."""
+    from moves import bd
+
+    def command(name, **values):
+        return {'IsActive': True, 'StartFrame': 9, 'EndFrame': 24, 'group': 1, 'Macro': {'Name': name},
+                'Values': [{'Name': k, 'Value': v} for k, v in values.items()]}
+    real = bd._values
+    bd._values = lambda c: {v['Name']: v['Value'] for v in c['Values']}
+    try:
+        move = bd.convert([command('PokemonScaleNode', node=['0'], trg=['1'], scale=['1.0', '0.6', '1.0'], relative=['0'], move=['7']),
+                           command('PokemonSpMoveReset', trg=['1'])], 356)
+        other = bd.convert([command('PokemonScaleNode', node=['3'], trg=['1'], scale=['1.0', '0.6', '1.0'])], 356)
+    finally:
+        bd._values = real
+    assert [(s['do'], s['who'], s['scale']) for s in move['steps']] == [('scale', 1, [1.0, 0.6, 1.0])] and not move.get('unread')
+    assert not other['steps'] and other['unread']

@@ -60,6 +60,13 @@ def convert(commands, number):
         same, more = ALSO.get(name, (name, {}))
         if name == 'DprPokemonMoveResetAll' and 'move_reset_all' in lg_particles.ON:      # both Pokemon back, by its name
             same = 'PokemonMoveResetAll'
+        # A scale of the model's node 0 is taken for the whole Pokemon's (a reading; another node stays unread).
+        if name == 'PokemonScaleNode' and values.get('node', ['0'])[0] == '0':
+            same = 'PokemonScale'
+        # The reset of the Pokemon's special moves stands beside its ordinary move reset, which puts it back: nothing of its own
+        # to show (a reading).
+        if name == 'PokemonSpMoveReset':
+            continue
         kind = form.BY_COMMAND.get(same)
         if kind is None:
             unread.append((name, at))
