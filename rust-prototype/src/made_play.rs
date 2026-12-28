@@ -1899,7 +1899,7 @@ mod view_fade_tests {
         assert_eq!(super::at_second(&[]), bevy::prelude::Vec4::ZERO);
         let shader = crate::made_material::WGSL;
         assert!(shader.contains("var first = select(own_place, second, p.places.x > 0.5);"));
-        assert!(shader.contains("turned(first, p.turn.x), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy"));
+        assert!(shader.contains("read_laid(picture, picture_sampler, turned(first, p.turn.x), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy"));
         assert!(shader.contains("var own = select(own_place, second, p.places.y > 0.5);"));
         assert!(shader.contains("turned(own, p.turn.y), p.over, p.wrap.zw"));
         // The third joins what the first two made, after them.
