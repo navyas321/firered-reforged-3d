@@ -168,8 +168,9 @@ def _walked_heights(place, zone, walked, ledges, stairs):
 
 
 def _dead_ends(place, zone, walked, wet):
-    """The walked cells nothing comes to (no warp, no thing, on no side another map joins) that lie at the edge: FireRed's picture goes on
-    there. Their walk has no level of its own and lay at 0, and the rock about it took that: a stair stood upright before open sky."""
+    """The walked cells nothing comes to (no warp, no thing, on no side another map joins): their walk has no level of its own and lay at 0,
+    and the rock about it took that. At the edge a stair stood upright before open sky; inside an open-air place, one cell shut in behind a bank put the lawn
+    above it under the lawn below, and the bank faced nothing."""
     width, height = zone['width'], zone['height']
     joined = {c['direction'] for c in place.get('connections', ())}
     reached = {tuple(w['at']) for w in place.get('warps', ())} | {tuple(s['cell']) for s in zone.get('spots', ()) if s.get('cell')}
@@ -179,7 +180,8 @@ def _dead_ends(place, zone, walked, wet):
     out = set()
     for body in bodies:
         sides = {side for x, z in body for side, at in (('west', x == 0), ('east', x == width - 1), ('north', z == 0), ('south', z == height - 1)) if at}
-        if sides and not sides & joined and not reached.intersection(body) and not wet.intersection(body):
+        open_air = zone.get('kind') in ('town', 'route')      # indoors and in caves only what lies at the edge: the walls there stand high
+        if (sides or open_air) and not sides & joined and not reached.intersection(body) and not wet.intersection(body):
             out |= set(body)
     return out
 
