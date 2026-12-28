@@ -1572,3 +1572,12 @@ def test_two_columns_of_one_flight_climb_alike_where_the_ground_at_one_foot_lies
                 heights=[[81, 81], [56, 56], [31, -9]], kind='route')
     stairs = {(0, 1), (1, 1)}
     assert [made_ground.stair_rise(zone, stairs, x, 1) for x in (0, 1)] == [0.5, 0.5]
+
+
+def test_the_inside_of_a_shut_mass_takes_the_sand_two_cells_off_and_no_lawn():
+    """Navel Rock, right of the gate: a shut cell with only shut cells round it wore the zone's lawn, a band along the rock's foot
+    (BUG-5e1a7bd1)."""
+    zone = dict(zone='x', kind='route', cells=['.##'] * 3, walls=['   '] * 3, floor=['s  '] * 3, floor_kinds={'s': 'sand', 'g': 'grass'})
+    assert made_ground.laid(zone)['floor'] == ['sss'] * 3
+    lawn = dict(zone, cells=['.##.'] * 3, walls=['    '] * 3, floor=['s  g'] * 3)
+    assert made_ground.laid(lawn)['floor'] == ['ss g'] * 3, 'the cell beside the lawn stays lawn'

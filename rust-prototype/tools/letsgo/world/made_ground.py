@@ -153,9 +153,12 @@ def shut_ground(zone):
             ledge = c in LEDGE_CELLS and (floor[z][x] == ' ' or kinds.get(floor[z][x]) == 'grass')
             if not (bare_cell or ledge):
                 continue
-            round_ = {floor[b][a] for b in range(max(0, z - 1), min(len(floor), z + 2)) for a in range(max(0, x - 1), min(len(floor[b]), x + 2))
-                      if cells[b][a] != '~' and cells[b][a] not in LEDGE_CELLS}
-            round_ = {l for l in round_ - {' '} if kinds.get(l) not in NO_GROUND}
+            for far in (1, 2):      # the inside of a shut mass has no ground beside it: the ground two cells off (BUG-5e1a7bd1)
+                round_ = {floor[b][a] for b in range(max(0, z - far), min(len(floor), z + far + 1))
+                          for a in range(max(0, x - far), min(len(floor[b]), x + far + 1)) if cells[b][a] != '~' and cells[b][a] not in LEDGE_CELLS}
+                round_ = {l for l in round_ - {' '} if kinds.get(l) not in NO_GROUND}
+                if round_:
+                    break
             if len(round_) == 1 and kinds.get(next(iter(round_))) in BARE:
                 out[z][x] = next(iter(round_))
     return dict(zone, floor=[''.join(row) for row in out])
