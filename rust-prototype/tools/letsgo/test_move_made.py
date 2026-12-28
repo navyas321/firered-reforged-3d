@@ -2219,3 +2219,11 @@ def test_the_special_attack_clip_asked_of_a_body_passes(monkeypatch):
         monkeypatch.setattr(made.lg_particles, 'ON', made.lg_particles.ON - {'motion_12'})
         assert made.lacks(move, {}, {}, {}) == ['step motion'], who
         monkeypatch.undo()
+
+
+def test_a_settings_file_of_any_name_sent_with_the_models_own_state_says_nothing():
+    steps = [{'do': 'model', 'handle': 1, 'at': 17, 'file': 'ew692_aura_fol.gfbmdl'},
+             {'do': 'model_state', 'handle': 1, 'at': 17, 'state': 'ew692_aura_fol'},
+             {'do': 'model_config', 'handle': 1, 'at': 17, 'file': 'anm/battlebg_obj_lb_floatobj_m'}]
+    assert made.own_clip(steps[2], steps)
+    assert not made.own_clip(steps[2], steps[:1] + steps[2:]), 'alone it still asks for another table'

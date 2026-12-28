@@ -1500,6 +1500,10 @@ def own_clip(step, steps):
         return step.get('state') == own
     started = step['do'] in ('model_config', 'model_clip') and any(s['do'] == 'model_state' and s.get('handle') == step.get('handle') and s['at'] == step['at']
                                                    and s.get('state') == own for s in steps)
+    # (a settings file sent with such a state is only the table that state is looked up in, whatever its name: the model holds one
+    # animation, GRASS's aura model its `ew692_aura_fol`)
+    if started and step['do'] == 'model_config':
+        return True
     if model['at'] != step['at'] and not started:
         return False
     return step['file'].rsplit('/', 1)[-1].rsplit('.', 1)[0] == own if 'file' in step else step.get('index') == 0
