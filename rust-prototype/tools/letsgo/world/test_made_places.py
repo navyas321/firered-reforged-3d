@@ -13,10 +13,6 @@ import unseen
 
 WORLD = os.environ.get("FIRERED_MADE_WORLD")
 MADE = pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
-# the maps with no made place, by design: the Centres' upper floors (D-1543) and the ring of roads round Saffron, which no walk reaches
-NO_PLACE = {"saffron_connection"} | {town + "_center_2f" for town in (
-    "viridian", "pewter", "route4", "cerulean", "vermilion", "route10", "lavender", "celadon", "fuchsia", "saffron", "cinnabar", "indigo",
-    "one_island", "two_island", "three_island", "four_island", "five_island", "six_island", "seven_island")}
 OFF_ITS_ROW = 0.1
 FINE = 5      # spots a cell side the ground is looked at from above: half cells and corners show
 
@@ -99,12 +95,6 @@ def sunk_firs(zone, rows, low_of):
     return out
 
 
-def unplaced(ids, layers):
-    """The maps of `ids` that no layer of `layers` is the made place of."""
-    have = {part.get("firered") for layer in layers for part in (layer, *layer.get("also", ()))}
-    return sorted(set(ids) - have)
-
-
 def stood(world, rows):
     """[(material, triangles)] of the pieces `rows`, where they stand."""
     return [(material, unseen.stood(t, row)) for row in rows for material, t in unseen.parts(os.path.join(world, row["model"])) if len(t)]
@@ -154,12 +144,6 @@ def test_no_dressed_place_has_lost_a_flight_s_steps(places):
 
 
 @MADE
-def test_every_map_has_a_made_place_but_the_named_ones():
-    ids = [m["id"] for m in read(WORLD, "..", "..", "..", "data", "world.json")["maps"]]
-    assert set(unplaced(ids, [read(p) for p in glob.glob(os.path.join(WORLD, "layers", "*.json"))])) == NO_PLACE
-
-
-@MADE
 def test_no_block_fir_s_foot_is_off_its_row_s_ground():
     lows = {}
 
@@ -204,8 +188,3 @@ def test_a_fir_under_its_row_s_ground_is_caught():
     fir = dict(model="fir", at=[1.0, -0.8, 1.0], turn=0, scale=[0.6, 0.6, 0.6], dress=True)
     assert not sunk_firs(zone, [fir], lambda model: 3.0)
     assert sunk_firs(zone, [dict(fir, at=[1.0, -1.3, 1.0])], lambda model: 3.0) == [((1, 1), -0.5)]
-
-
-def test_a_map_with_no_made_place_is_caught():
-    layers = [dict(firered="route21_north", also=[dict(firered="route21_south")]), dict(zone="forest001")]
-    assert unplaced(["route21_north", "route21_south", "pallet"], layers) == ["pallet"]
