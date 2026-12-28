@@ -263,6 +263,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 }
 "#;
 
+#[cfg(test)]
+mod alpha_test_tests {
+    #[test]
+    fn a_texel_at_or_under_the_emitters_alpha_figure_is_not_drawn() {
+        assert!(super::WGSL.contains("if (p.join.w > 0.0 && alpha <= p.join.w) {\n        discard;"));
+    }
+}
+
 #[derive(Clone, Debug, ShaderType)]
 pub(super) struct Particle {
     pub first: Vec4,

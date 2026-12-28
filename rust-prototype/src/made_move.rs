@@ -3438,6 +3438,19 @@ mod tests {
     }
 
     #[test]
+    fn a_fall_the_program_works_out_is_over_the_frames_as_a_whole() {
+        // The vertex programs' own sum: g t^2/2, and with drag d: g (t - (d^t - 1) / ln d) / (1 - d).
+        for (drag, age, frame_by_frame, whole) in [(0., 10., 45., 50.), (0.5, 4., 4.25, 5.294_92)] {
+            let y = |more: &str| {
+                let m = lone(&format!(r#"{{"count":1,"life":50,"size":[5,5,5],"fall":[0,-100,0],"drag":{drag}{more}}}"#));
+                m.sprites(age, |_, _| Anchor { pos: [0.; 3], yaw: 0. })[0].pos[1]
+            };
+            let (stepped, smooth) = (y(""), y(r#","fall_whole":true"#));
+            assert!((smooth / stepped - whole / frame_by_frame).abs() < 1e-3, "drag {drag}: {stepped} {smooth}");
+        }
+    }
+
+    #[test]
     fn an_arc_starts_where_its_file_says_on_both_sides_of_ahead() {
         // BILL's smoke (sita): a quarter circle about straight ahead, 45 degrees to each side.
         let m = lone(r#"{"count":200,"life":50,"size":[5,5,5],"shape":"circle","radius":[100,100,100],"arc":1.5708,"arc_from":-0.7854,"follows":true}"#);
