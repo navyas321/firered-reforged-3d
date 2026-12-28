@@ -1,0 +1,1 @@
+{"id": "camera-box-edge-cells", "areas": ["road010_2", "road012", "road023", "road023_2", "road024", "town008", "resort_gorgeous", "sevault_canyon"], "changes": "The raised view covers the last row and corner of a walk beside it", "gains": "A rise of rock or a house no longer hides your character one step past where the view climbs", "at": "2.2.8"}

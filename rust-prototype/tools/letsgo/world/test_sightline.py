@@ -195,3 +195,49 @@ def test_a_box_starts_to_rise_a_cell_before_the_cell_that_needs_it():
     out, unseen = laid(rock, cells)
     assert not unseen and [b['box'] for b in out] == [[0, 0, 1, 2]], out
     assert all(shown_by(sightline.taken(out, c), rock, c) for c in ((0, 0), (0, 1)))
+
+
+def test_a_walk_that_goes_on_past_a_box_and_round_its_corner_is_seen_from_above(tmp_path, monkeypatch):
+    """BUG-5e1a7bf8 (places, 12-28): nine walked cells stood one step past Let's Go's camera box, along its side or at its corner, where play's
+    own eye does not show RED. Here the box holds (0, 0); the walk runs two cells east of it and on one row south round the corner."""
+    import make_zone
+    cells = ['....##', '##..##', '######', '######']
+    face = block(-1, 6, 2.6, 3.0, 2.5)      # a face 2.5 high south of the walk: play's eye does not clear it
+    hidden = sightline.hidden_at_play(face, sightline.walked_of(cells), None)
+    theirs = dict(sightline.row([(0, 0)], 65), eye=[0, 99.0, 1.0], look=[-0.002, -2.765])
+    assert {(1, 0), (2, 0), (3, 0), (2, 1), (3, 1)} <= set(hidden), hidden
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'models').mkdir()
+    (tmp_path / 'models' / 'isle.glb').write_bytes(b'')
+    monkeypatch.setattr(make_zone.unseen, 'parts', lambda path: [('rock', np.array(face, float))])
+    zone = dict(zone='isle', cells=cells, heights=None, cameras=[theirs])
+    out = make_zone.viewed_over_houses(str(tmp_path), 'isle', zone, [], lambda line: None)
+    drawn = sightline.Drawn(face)
+    for c in ((1, 0), (2, 0), (3, 0), (2, 1), (3, 1)):
+        box = sightline.taken(out['cameras'], c)
+        assert box and box is not theirs and shown_by(box, face, c), (c, out['cameras'])
+    assert theirs in out['cameras'], "Let's Go's own camera stays"
+
+
+@pytest.mark.parametrize('name, cells', [('road010_2', [(14, 21), (15, 21)]), ('road012', [(14, 19)]), ('road023', [(12, 129)]), ('road023_2', [(19, 23)])])
+def test_the_named_edge_cells_are_seen(name, cells, monkeypatch):
+    """The places agent's cells that the drawn ground alone hides (the three of Resort Gorgeous and Sevault Canyon (3, 11) are hidden by placed
+    pieces, which no zone file lists: they are read after the world run)."""
+    import json
+    import os
+
+    import make_zone
+    world = os.path.join(os.environ.get('FIRERED_STANDING_WORLD', r'C:\Users\navya\Downloads\workspace\firered-build\runs\fixer2-w8'), 'assets', 'letsgo', 'world')
+    path = os.path.join(world, 'zones', name + '.json')
+    if not os.path.isfile(path):
+        pytest.skip('no standing world')
+    with open(path, encoding='utf-8') as f:
+        zone = json.load(f)
+    monkeypatch.setattr(make_zone, 'write', lambda *a: None)
+    out = make_zone.viewed_over_houses(world, name, zone, [], lambda line: None)
+    drawn = sightline.Drawn(sightline.drawn_of(make_zone.drawn_around(world, name, zone, [])))
+    for c in cells:
+        feet = sightline.feet_of(c, zone.get('heights'))
+        box = sightline.taken(out['cameras'], c)
+        pitch = sightline.pitch_of(box) if box else sightline.PITCH
+        assert sightline.shown(drawn.near(*feet), feet, pitch, sightline.IN_PART), (name, c, box)

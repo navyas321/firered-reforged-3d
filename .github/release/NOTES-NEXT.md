@@ -90,3 +90,4 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - The Sevii harbors have their grey wall box beside the door, not a poster.
 - Setup no longer loses a move's effect when two moves share a picture.
 - On Birth Island, Cape Brink and two other shores, a slanting coast is one slanting cliff, not a flight of square corners.
+- Where the camera climbs to see over rocks or a house, it now does so for the last step and the corners of the walk too.
