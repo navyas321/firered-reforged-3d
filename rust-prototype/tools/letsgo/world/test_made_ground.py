@@ -8,6 +8,7 @@ import struct
 import sys
 
 import made_ground
+import made_land
 import make_zone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -140,7 +141,7 @@ def test_the_ground_raises_no_rock_under_a_building(monkeypatch):
     """A cave's arch stands over shut cells: their tops showed as a block of grass inside the arch."""
     import make_zone
     seen = []
-    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor: seen.append(shapes) or {})
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor, rim=(): seen.append(shapes) or {})
     monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: ({}, set()))
     zone = {'kind': 'route', 'cells': ['###', '###', '#.#'], 'walls': ['rrr', 'rrr', 'r r'], 'heights': [[0] * 3] * 3, 'doors': [{'cells': [[1, 2]]}], 'spots': []}
     wear = {role: (None, None, 1.0) for role in ('ground', 'wall', 'lid')}
@@ -823,7 +824,7 @@ def test_past_an_edge_a_rock_cell_wears_one_plate_and_a_face_where_the_heights_d
     import make_zone
     zone = dict(rock_zone(['#####'], [[31, 31, 31, 31, 181]], ['TTTTT']), width=5, height=1, border='rrrr', zone='t')
     seen = {}
-    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor: seen.update(shapes) or {})
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor, rim=(): seen.update(shapes) or {})
     monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='made', at=[0, 0, 0]), set()))
     dress = dict(floor=dict(grass='lawn'), ground=[((None,), dict(rock=1, wall=2))])
     monkeypatch.setattr(make_zone, 'dressed', lambda ring, dress, **kw: [dict(model='lawn', at=[0.5 + x, 2.31, 0.5 + z]) for z in range(ring['height']) for x in range(ring['width']) if ring['walls'][z][x] == 'r'])
@@ -840,7 +841,7 @@ def test_past_an_edge_rock_that_has_its_own_sides_wears_no_cliff_cut(monkeypatch
     (BUG-5e1a7bc1)."""
     import make_zone
     zone = dict(rock_zone(['#####'], [[31, 31, 31, 31, 181]], ['TTTTT']), width=5, height=1, border='rrrr', zone='t', kind='town')
-    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor: {})
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor, rim=(): {})
     monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='made', at=[0, 0, 0]), set()))
     cut = dict(model='cut', length=1, top=1.0)
     dress = dict(floor=dict(grass='lawn'), wall='wall', edges=dict(r=cut), ground=[((None,), dict(rock=1, wall=2))])
@@ -1781,3 +1782,56 @@ def test_a_cap_s_picture_runs_along_it():
     mesh = made_ground.course_mesh({'course_grass': [cap]}, wear)
     top = [p for p in struct.iter_unpack('<12f4B', mesh['data']) if abs(p[1] / made_ground.UNITS - 4.0) < 1e-3]
     assert len({round(p[8], 4) for p in top}) > 1, top
+
+
+def rim_map(path_rows=5):
+    """A route 6 by 5, all walked, lawn but a path two cells wide, a cell of sand beside it and one cell of lawn a step up."""
+    floor = [''.join('p' if x in (2, 3) and z < path_rows else 's' if (x, z) == (4, 2) else 'g' for x in range(6)) for z in range(5)]
+    return dict(zone='z', kind='route', cells=['......'] * 5, floor=floor, floor_kinds={'g': 'grass', 'p': 'path', 's': 'sand'},
+                heights=[[50 if (x, z) == (1, 3) else 0 for x in range(6)] for z in range(5)])
+
+
+def test_a_path_s_outline_against_lawn_is_named():
+    rim = made_ground.path_rim(made_ground.surface(made_ground.laid(rim_map()), {}))
+    assert all((2.0, z / 2) in rim for z in range(6))
+    assert all((4.0, z) in rim for z in (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 3.5, 4.0, 4.5, 5.0))
+    assert not any((3.0, z / 2) in rim for z in range(11)), "the path's own middle line"
+    assert (4.0, 2.5) not in rim and (2.0, 3.5) not in rim, 'sand beside, and a step beside'
+    assert (1.0, 1.0) not in rim
+
+
+def rim_model(zone):
+    """[(x, z, blend row, (the four corners of its face))] of the path's corners, as model_of stores them."""
+    shapes = {role: quads for role, quads in made_ground.faces(zone, {}).items() if role != 'wall'}
+    rows = {3: [(0.5, 0.0, 0.0), (0.0, 0.5, 0.0)], 5: [(0.0, 0.0, 0.1), (0.0, 0.0, 0.5)]}
+    wear = {role: (0, made_land.soil_rows(rows) if role == 'path' else rows, 0.5) for role in shapes}
+    model = made_ground.model_of(shapes, wear, dict(textures=[], materials=[]), rim=made_ground.path_rim(made_ground.surface(made_ground.laid(zone), {})))
+    out = []
+    for mesh in model['meshes']:
+        kinds = [a['type'] for a in mesh['attrs'] if a['fmt'] == 0][2:]
+        soiled = any(a['type'] == 7 for a in mesh['attrs'])
+        size = 4 * (6 + 2 * len(kinds) + soiled)
+        for poly in mesh['polys']:
+            for n in range(0, len(poly['faces']), 6):
+                corners = []
+                for i in poly['faces'][n:n + 6]:
+                    v = struct.unpack_from('<%df' % (6 + 2 * len(kinds)), mesh['data'], i * size)
+                    corners.append((v[0] / made_ground.UNITS, v[2] / made_ground.UNITS, round(v[6 + 2 * kinds.index(5) + 1], 4)))
+                out.append((soiled, corners))
+    return out
+
+
+def test_the_made_ground_s_path_meets_lawn_through_the_leaf_band():
+    zone = rim_map()
+    rim = made_ground.path_rim(made_ground.surface(made_ground.laid(zone), {}))
+    assert made_land.RIM == 0.06
+    for soiled, corners in rim_model(zone):
+        for x, z, row in corners:
+            want = 0.5 if not soiled else round(1.0 - (made_land.RIM if (x, z) in rim else made_land.MASK_SOIL), 4)
+            assert row == want, (x, z, soiled)
+    outer = [c for soiled, c in rim_model(rim_map(3)) if soiled and len({(v[0], v[1]) for v in c if v[2] == round(1.0 - made_land.RIM, 4)}) == 3
+             and (2.0, 3.0) in {(v[0], v[1]) for v in c}]
+    face, = outer
+    # two triangles (0 1 2, 3 4 5): the side they share joins two rim corners
+    shared = {v for v in face[:3]} & {v for v in face[3:]}
+    assert len(shared) == 2 and all(v[2] == round(1.0 - made_land.RIM, 4) for v in shared)

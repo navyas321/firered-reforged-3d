@@ -167,7 +167,9 @@ pub(super) fn update(
                 let mut span = source.clone();
                 span.insert_indices(bevy::mesh::Indices::U32(kept));
                 let shift = node.translation - Vec3::new(GATE_MIDDLE[0], 0.0, GATE_MIDDLE[1]);
-                let across = Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)) * Transform::from_translation(shift);
+                let across = Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2))
+                    * Transform::from_scale(Vec3::new(1.0, 1.0, firered_native_prototype::mew_truck::GATE_SQUEEZE))
+                    * Transform::from_translation(shift);
                 rail.push((span.transformed_by(across), look.clone()));
             }
         }

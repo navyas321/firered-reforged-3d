@@ -3643,7 +3643,7 @@ def test_an_added_room_stands_made_walls_over_its_outline_and_a_sill_to_the_sout
 
 def test_each_ground_role_wears_one_donor_and_a_kind_without_a_row_wears_the_floor(tmp_path, monkeypatch):
     worn_by = []
-    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor: worn_by.append((donor, sorted(shapes), dict(wear))))
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor, rim=(): worn_by.append((donor, sorted(shapes), dict(wear))))
     monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='piece'), set()))
     floor, rock, sand = [('floor',), ('rock',), ('sand',)]
     dress = dict(ground=[(floor, dict(ground=1)), (rock, dict(wall=2, lid=2, shore=2, stairs=2)), (sand, dict(sand=3))])
@@ -4265,6 +4265,23 @@ def test_past_an_open_edge_stand_the_border_s_own_pieces_level():
     assert any(p['at'] == [-0.5, 1.0, 0.5] and p['model'] == 'pieces/floor.glb' for p in placed_)      # ground under the trees
     placed_, sea = make_zone.carried(dict(zone, border='~~~~'), set(), 'pieces/floor.glb', {}, dress)
     assert placed_ == [] and sea == ['north', 'south', 'west', 'east']
+
+
+def test_the_lawn_past_an_open_edge_is_one_ground_with_the_zone_s_own(monkeypatch, tmp_path):
+    """Pattern Bush showed a straight seam where its floor ended: past it lay tiles of a cell each, whose pictures start anew in every one, so the
+    lawn's two layers met out of step (BUG-5e1a7bfc). The zone's own maker lays it, its pictures by the place in the zone."""
+    made = []
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor, rim=(): made.append((shapes, wear, donor)) or 'model')
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='pieces/plate.glb', at=[0, 0, 0]), {'pieces/plate.glb'}))
+    zone = dict(zone='t', kind='route', width=2, height=2, cells=['..', '..'], heights=[[100, 100], [100, 100]], joins=[], border='tttt', walls=['  ', '  '])
+    donor = ('its model', 'settings', 'pictures')
+    dress = dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/tree.glb', ground=[(donor, {'grass': 'lawn'})])
+    placed_, _ = make_zone.carried(zone, set(), 'pieces/floor.glb', {}, dress, world=str(tmp_path))
+    assert not [p for p in placed_ if p['model'] == 'pieces/floor.glb'], 'a tile of its own pictures past the edge'
+    assert [p for p in placed_ if p['model'] == 'pieces/plate.glb' and p['dress'] == make_zone.FLOOR]
+    (shapes, wear, model), = made
+    assert wear == {'grass': 'lawn'} and model == 'its model'
+    assert [(2, 1.0, 0), (2, 1.0, 1), (3, 1.0, 1), (3, 1.0, 0)] in [[tuple(p) for p in q] for q in shapes['grass']], 'from the edge itself'
 
 
 def test_a_cave_s_course_stands_on_the_back_line_of_its_slope():
@@ -6769,3 +6786,18 @@ def test_a_boulder_stands_without_the_ground_band_round_its_foot():
     band = lambda y0, y1: (0, 0, [], [(0.0, y0, 0.0), (1.0, y0, 0.0), (1.0, y1, 0.0)])
     faces = [band(0.0, 0.12), band(0.12, 0.4), band(0.4, 0.9)]
     assert make_zone.without_skirt(faces, [0, 1, 2]) == [1, 2]
+
+
+def test_the_path_past_an_open_edge_has_its_leaf_rim_too(monkeypatch, tmp_path):
+    """The ground past the edge is the maker's own too (BUG-5e1a7bfc), so its way has the same rim (BUG-5e1a7bc4): half cells, the earth whole
+    inside them."""
+    made = []
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor, rim=(): made.append((shapes, rim)) or 'model')
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='pieces/plate.glb', at=[0, 0, 0]), {'pieces/plate.glb'}))
+    zone = dict(zone='t', kind='route', width=2, height=2, cells=['..', '..'], heights=[[100, 100], [100, 100]], floor=['gp', 'gg'],
+                floor_kinds={'g': 'grass', 'p': 'path'})
+    dress = dict(ground=[(('its model', 'settings', 'pictures'), {'grass': 'lawn', 'path': 'earth'})])
+    make_zone.ring_ground(str(tmp_path), zone, dress, [(2, 0, 'path', 1.0), (2, 1, 'grass', 1.0)])
+    (shapes, rim), = made
+    assert len(shapes['path']) == 4 and len(shapes['grass']) == 1
+    assert {(2.0, 1.0), (2.5, 1.0), (3.0, 1.0)} <= set(rim) and (2.5, 0.5) not in rim
