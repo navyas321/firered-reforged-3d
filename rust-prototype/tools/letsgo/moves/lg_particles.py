@@ -490,10 +490,16 @@ def _meshes(data, flat):
 # The byte beside the emission's numbers that says an emitter fires once: set on most of the moves' own, clear on the torches, mists
 # and drips that stand in the world (a reading).
 ONCE = 0x7f0
+# The byte that marks a part never to die (a reading, from which parts carry it: of the made world's effects the cave fall's two, both
+# light towers', Silph's fountain's base, LORELEI's ice and the S.S. ANNE's three sheets).
+ENDLESS = 0x8a8
 
 
 def kept_going(e, block):
     """`e` as the world plays it: an emitter not marked to fire once fires every `every` frames with no end."""
+    if block[ENDLESS]:      # born once and never gone: nothing starts it again
+        e['endless'] = True
+        return e
     if not block[ONCE]:
         e['loop'] = True
         if 'every' in e:
@@ -549,6 +555,14 @@ def turned(e, block):
         x, z = x * math.cos(b) + z * math.sin(b), z * math.cos(b) - x * math.sin(b)
         e['direction'] = [round(v, 3) + 0.0 for v in (x, y, z)]
         e['tilt'] = turn
+    return e
+
+
+def plane(e, block):
+    """`e` whose card stands in its emitter's own plane (0x8aa 3) with that plane's turn, as the file says it."""
+    turn = _three(block, TURN)
+    if block[0x8aa] == 3 and 'mesh' not in e and any(turn):
+        e['plane'] = turn
     return e
 
 
@@ -772,7 +786,8 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
             own.append(block)
             picked(made, block)
             if world:
-                stand(made, block)
+                turned(stand(made, block), block)
+                plane(made, block)
                 kept_going(made, block)
             elif goes_on and not block[ONCE] and made.get('count', 0) > 0 and 'born_of' not in made:
                 made['loop'] = True

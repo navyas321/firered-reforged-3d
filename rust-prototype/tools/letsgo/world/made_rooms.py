@@ -59,7 +59,7 @@ def field(cells, counters, height, pitch, shown=(), sky=False, beside=True):
             elif out.get((x, z - 1), ('',))[0] == 'sill':
                 out[(x, z)] = out[(x, z - 1)]
             else:
-                out[(x, z)] = ('sill', capped(floor, x, z, height, pitch))
+                out[(x, z)] = ('sill', capped(floor | counters, x, z, height, pitch))      # a counter's end is seen over too
     return out
 
 

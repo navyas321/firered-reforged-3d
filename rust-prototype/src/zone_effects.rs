@@ -73,7 +73,7 @@ pub(super) fn draw(
     let near = |p: &&world_effects::Placed| !screen.active && (p.at[0] - s.displayed.x).hypot(p.at[2] - s.displayed.z) <= REACH;
     // (the S.S. ANNE's smoke moves with her: not a zone's row)
     let ship = ship.as_ref().filter(|_| !screen.active);
-    let smoke = ship.and_then(|ship| ship.smoke.as_ref()).into_iter().chain(ship.and_then(|ship| ship.water.as_ref()));
+    let smoke = ship.and_then(|ship| ship.smoke.as_ref()).into_iter().chain(ship.and_then(|ship| ship.water.as_ref())).chain(ship.and_then(|ship| ship.sheen.as_ref()));
     let age = ship.map_or(0., |ship| ship.age);
     let timed = world_effects::timed(state.placed.iter().filter(near), smoke, state.secs, age);
     let sprites = timed.filter_map(|(p, secs)| Some((p, secs, state.effects.get(&p.name)?))).flat_map(|(p, secs, effect)| {
