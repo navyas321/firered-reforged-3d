@@ -689,11 +689,13 @@ pub fn leaves(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3], 
     }).collect())
 }
 
-/// The pieces of the zone's model that are gates by themselves (FORM.md, `"gate": [[x, z], ...]`): where each stands among what
-/// `drawing` stands, with the cells it shuts.
-pub fn gate_pieces(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3], Vec<Cell>)>, String> {
+/// The pieces of the zone's model that are gates by themselves (FORM.md, `"gate": [[x, z], ...]`): each one's model, where it stands among
+/// what `drawing` stands, and the cells it shuts. (The place alone does not name one: a part cut out of the zone's model keeps its points
+/// where they lay, so every such piece stands at the zone's origin.)
+pub fn gate_pieces(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<(String, [f32; 3], Vec<Cell>)>, String> {
     #[derive(Deserialize)]
     struct Barred {
+        model: String,
         at: [f32; 3],
         #[serde(default)]
         gate: Vec<Cell>,
@@ -709,7 +711,7 @@ pub fn gate_pieces(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32;
     let pieces: Listed = kept(&list)?;
     Ok(pieces.pieces.into_iter().filter(|p| !p.gate.is_empty()).map(|p| {
         let at = placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]);
-        (at, p.gate.iter().map(|c| c.offset(offset)).collect())
+        (p.model, at, p.gate.iter().map(|c| c.offset(offset)).collect())
     }).collect())
 }
 

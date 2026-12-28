@@ -315,7 +315,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                 let barred: Vec<_> = gate_pieces(folder, &zone, offset).unwrap_or_else(|e| {
                     error!("zone {zone}: its gates: {e}");
                     Vec::new()
-                }).into_iter().map(|(at, cells)| (Vec3::from(at), cells)).collect();
+                }).into_iter().map(|(file, at, cells)| (file, Vec3::from(at), cells)).collect();
                 // A zone that only meets the place stood on (`hold_plain_neighbours`); a place's own two halves are not.
                 let beside = laid.map_or(zone.as_str(), |l| l.place_of(&zone)) != m.id;
                 let pieces = placed.iter().filter(|p| p.file != model).count();
@@ -326,7 +326,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                 reads += from.elapsed();
                 for p in placed {
                     let key = stood_key(&zone, &p, offset);
-                    let gate = barred.iter().chain(&gates).find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01);
+                    let gate = barred.iter().filter(|(file, ..)| *file == p.file).map(|(_, stand, cells)| (stand, cells))
+                        .chain(gates.iter().map(|(stand, cells)| (stand, cells)))
+                        .find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01);
                     let door = doors.iter().find(|(stand, _)| *stand == p.at);
                     let thing = taken.iter().find(|(stand, _)| p.file != model && Vec3::from(*stand).distance(Vec3::from(p.at)) < 0.01)
                         .map(|(_, cell)| ZoneThing { cell: *cell, at: Vec3::from(p.at) });
@@ -880,7 +882,7 @@ fn can_wait(folder: &std::path::Path, zone: &str, offset: Cell, gates: &[Vec3]) 
     let moves = folder.join("models").join(format!("{zone}.anim.json")).is_file();
     let mut stands: Vec<Vec3> = gates.to_vec();
     stands.extend(leaves(folder, zone, offset).unwrap_or_default().into_iter().map(|(at, _)| Vec3::from(at)));
-    stands.extend(gate_pieces(folder, zone, offset).unwrap_or_default().into_iter().map(|(at, _)| Vec3::from(at)));
+    stands.extend(gate_pieces(folder, zone, offset).unwrap_or_default().into_iter().map(|(_, at, _)| Vec3::from(at)));
     stands.extend(firered_native_prototype::world_zone::machines(folder, zone, offset).into_iter().map(Vec3::from));
     stands.extend(firered_native_prototype::world_zone::heals(folder, zone, offset).unwrap_or_default().into_iter().map(|h| Vec3::from(h.at)));
     drawing(folder, zone, offset).unwrap_or_default().into_iter()
@@ -1918,6 +1920,32 @@ mod tests {
         let world = app.world_mut();
         let said: Vec<(String, Handle<Font>)> = world.query::<(&Text, &TextFont)>().iter(world).map(|(t, f)| (t.0.clone(), f.font.clone())).filter(|(t, _)| t == "Loading").collect();
         assert_eq!(said, [("Loading".to_string(), bold)]);
+    }
+
+    /// A part cut out of the zone's model keeps its points where they lay, so every such piece stands at the zone's origin (Silph Co.'s
+    /// door posts): each one still goes by its own cells.
+    #[test]
+    fn gate_pieces_standing_at_one_point_each_go_by_their_own_cells() {
+        use crate::{Simulation, presentation};
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [{"model": "pieces/first.glb", "at": [0, 0, 0], "gate": [[3, 4]]},
+                {"model": "pieces/second.glb", "at": [0, 0, 0], "gate": [[6, 4]]}]}"#).unwrap();
+        });
+        app.add_systems(PostUpdate, show_gates);
+        let mut map = app.world_mut().resource_mut::<Simulation>();
+        let map = map.world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        map.set_metatile(Cell(3, 4), 1, false);
+        map.set_metatile(Cell(6, 4), 1, true);
+        app.update();
+        let w = app.world_mut();
+        let mut stood = w.query_filtered::<(&SceneRoot, &Visibility), With<presentation::Geometry>>().iter(w)
+            .filter_map(|(r, v)| {
+                let p = r.0.path()?.to_string();
+                let name = ["first", "second"].into_iter().find(|n| p.contains(n))?;
+                Some((name, *v != Visibility::Hidden))
+            }).collect::<Vec<_>>();
+        stood.sort();
+        assert_eq!(stood, [("first", false), ("second", true)], "the open one is gone, the shut one stands");
     }
 
     /// A gym's gate: its model has the clips `start` and `end`, and `start` moves its leaves apart. It opens with `start`, shuts with
