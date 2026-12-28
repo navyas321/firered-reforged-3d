@@ -6107,6 +6107,7 @@ def test_a_way_in_between_firs_goes_dark_towards_the_edge_of_the_map(tmp_path):
     rows, files = make_zone.way_shades(zone, Shades())
     assert [(r['model'], r['at'], r['turn'], r['scale']) for r in rows] == [('pieces/way_shade2.glb', [3.0, 1.02, 2.5], 0, [1, 1, 1])], rows
     assert files == {'pieces/way_shade2.glb', 'pictures/dark.ktx2'}
+    assert make_zone.way_shades(dict(zone, tileset='berry_forest'), Shades()) == ([], set()), 'out of the wood the path is bright'
     model, settings, folder = make_zone.made_gates.own('way_shade', 2)
     assert make_zone.shade_picture(os.path.join(folder, 'way_shade.png'))
     data, missing = make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path), folder), 'piece', {'piece': (0, 0, 1, 1)})

@@ -2690,12 +2690,15 @@ def way_cells(zone):
 WAY_REACH = 6      # how far from a way out its path is looked for
 
 
+WOODS = ('berry_forest', 'viridian_forest')      # FireRed's tilesets of a wood: the inside of a way, not its mouth
+
+
 def way_shades(zone, pieces):
     """(rows, their files) of the dark between the trees at each way out that runs between trees: FireRed shades the ground there towards the
     map's edge, and that gap says one can walk in (BUG-5e1a7bc4). From the way's cells outward while no tree stands on them."""
     walls = zone.get('walls')
     rows, files = [], set()
-    if not walls:
+    if not walls or zone.get('tileset') in WOODS:      # out of a wood FireRed draws a bright path, never a dark gap
         return rows, files
     tree = lambda x, z: 0 <= z < len(walls) and 0 <= x < len(walls[z]) and walls[z][x] == 't'
     for d in zone.get('doors', ()):
