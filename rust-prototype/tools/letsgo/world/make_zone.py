@@ -56,7 +56,7 @@ import skirt  # noqa: E402
 import make_materials  # noqa: E402
 from world import made_furniture, plates, through  # noqa: E402
 from world.meshes import UNITS, stood_all, triangles  # noqa: E402
-from world import behind, under_crowns, unseen  # noqa: E402
+from world import behind, sightline, under_crowns, unseen  # noqa: E402
 from world import stood  # noqa: E402
 from world import source as source_  # noqa: E402
 import material_anim  # noqa: E402
@@ -2858,6 +2858,22 @@ WAY_REACH = 6      # how far from a way out its path is looked for
 
 
 WOODS = ('berry_forest', 'viridian_forest')      # FireRed's tilesets of a wood: the inside of a way, not its mouth
+
+
+def viewed_over_houses(world, name, zone, placed, log):
+    """`zone` with the camera boxes its houses ask for (sightline.of_houses) added to those its ground asked for, the higher eye
+    first: a cell in two takes the one that sees over both."""
+    houses = [unseen.stood(t, p) for p in placed if p.get('house') for _, t in unseen.parts(os.path.join(world, p['model']))]
+    views = sightline.of_houses([tri for part in houses for tri in part], zone['cells'], zone.get('heights')) if houses else []
+    had = zone.get('cameras', [])
+    both = sorted([v for v in views if v not in had] + had, key=lambda v: -v['eye'][1])
+    if both == had:
+        return zone
+    out = dict(zone, cameras=both)
+    if views:
+        log('world: %s: %d camera boxes over walked cells its houses hide' % (name, len(views)))
+    write(os.path.join(world, 'zones', name + '.json'), json.dumps(out).encode())
+    return out
 
 
 def way_shades(zone, pieces):
@@ -6656,6 +6672,8 @@ class Maker:
                     solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)
                 if outdoor:      # nobody stands in a tree's leaves
                     under_crowns.clear_layers(world, name, zone, placed_, own=bool(key))
+                if outdoor and not key:      # a house we stood hides no walked cell from play's view (BUG-5e1a7c0f)
+                    zones[name] = zone = viewed_over_houses(world, name, zone, placed_, log)
                 shown, theirs = shown_pieces(zone, world, pieces)
                 shown, used = by_our_rule(shown) + ice_rows + held_back, used | theirs
                 path = os.path.join(world, 'layers', name + '.json')
