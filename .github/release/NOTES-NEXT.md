@@ -49,5 +49,3 @@ Rock you cannot walk on now looks like rock on the Sevii Islands, and Silph Co.'
 - Bookcases on the islands, in the Safari rest houses and in LORELEI's house are wooden and full of books.
 - Boulders on Mt. Ember, in the Dotted Hole, the Lost Cave and the Altering Cave are loose rocks, not pieces of wall.
 - RED's legs are seen in Four Island's pond.
-- With Brilliant Diamond's files, a waterfall's mist fades out at the edge of its water instead of lying over rock and floor.
-- PSYBEAM's and SIGNAL BEAM's beam keeps one look, a magenta core with pink streaks inside its pale skin, and no longer turns flat magenta by turns.

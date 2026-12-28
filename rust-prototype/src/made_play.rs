@@ -1951,6 +1951,34 @@ mod tests {
         assert_eq!(orders, [0., 0.01, 0.02]);
     }
 
+    /// SUPERPOWER's ball, listed after its shards, lies over them though a shard stands nearer the lens (BUG-5e1a7bf6).
+    #[test]
+    fn superpowers_ball_lies_over_its_shards() {
+        use bevy::ecs::system::RunSystemOnce;
+        let card = |name: &str, z: f32| format!(r#"{{"count":1,"life":60,"size":[50,50,50],"through":true,"push":{z},"direction":[0,0,1],"follows":true,"picture":{{"file":"{name}.png","across":1,"down":1,"frames":1}}}}"#);
+        let text = format!(r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[{{"at":0,"to":50,"do":"particle","handle":1,"file":"f"}},
+            {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}}]}},"files":{{"f":[{},{}]}}}}"#, card("shard", 4.), card("ball", -4.));
+        let (mut app, depth) = lay_app();
+        let camera = Transform::from_xyz(0., 0., 9.);
+        let drawn = app.world_mut().run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
+            mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
+            let parsed = made_move::Made::parse(&text).expect("the made-up move reads");
+            let sprites = parsed.sprites(10., |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. });
+            let stood: Vec<(usize, f32)> = sprites.iter().map(|s| (s.emitter, s.pos[2])).collect();
+            let mut made = Made::default();
+            lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", sprites.into_iter().map(|s| (s, &parsed.files)), &camera,
+                std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
+            stood.into_iter().map(|(n, z)| {
+                let order = made.ordered.get(&("f".to_string(), n, 0)).and_then(|(_, _, h)| twos.get(h)).map(|m| m.order);
+                (n, z, order)
+            }).collect::<Vec<_>>()
+        }).unwrap();
+        let at = |n: usize| drawn.iter().find(|d| d.0 == n).map(|d| (d.1, d.2.expect("ordered"))).unwrap();
+        let ((near, over), (far, under)) = (at(0), at(1));
+        assert!(near > far, "the shard stands nearer the lens: {near} {far}");
+        assert!(far - 9. + under > near - 9. + over, "and the ball is drawn over it: {drawn:?}");
+    }
+
     fn lay_app() -> (App, Handle<Image>) {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()));

@@ -2270,6 +2270,13 @@ impl Made {
                 let place = self.placed("particle", s.handle, frame, &anchor).0;
                 out[first..].iter_mut().for_each(|one| one.file_place = Some(place));
             }
+            // The cards of one file that test no depth are painted in the order the file lists them, as its tubes are (BUG-5e1a7bf6:
+            // SUPERPOWER's shards lay over the ball listed after them by chance): each is ordered from the file's place.
+            let card = |e: &Emitter| e.through && e.mesh.is_none() && e.draw != "none";
+            if !lens && !self.screen && emitters.iter().filter(|e| card(e)).count() > 1 {
+                let place = self.placed("particle", s.handle, frame, &anchor).0;
+                out[first..].iter_mut().filter(|one| one.strip.is_empty() && card(&emitters[one.emitter])).for_each(|one| one.file_place = Some(place));
+            }
             self.reach(s.handle, frame, &anchor, &mut out[first..]);
             self.drift(s.handle, frame, &mut out[first..]);
         }
@@ -2805,14 +2812,16 @@ impl Made {
                         let (was, is) = (origin(from).0, origin(if follows { frame } else { born }).0);
                         point = std::array::from_fn(|a| point[a] + is[a] - was[a]);
                     }
-                    let own = if trail.inherit { sprite.rgba } else { [1.; 4] };
                     let aged = (age / life.max(f32::EPSILON)).clamp(0., 1.);
-                    let colour = |a: usize| own[a - 1] * at_keys(&trail.colour, u, a, 1.) * at_keys(&trail.over_life.colour, aged, a, 1.);
-                    (point, [colour(1), colour(2), colour(3), own[3] * at_keys(&trail.alpha, u, 1, 1.) * at_keys(&trail.over_life.alpha, aged, 1, 1.)])
+                    let colour = |a: usize| at_keys(&trail.colour, u, a, 1.) * at_keys(&trail.over_life.colour, aged, a, 1.);
+                    (point, [colour(1), colour(2), colour(3), at_keys(&trail.alpha, u, 1, 1.) * at_keys(&trail.over_life.alpha, aged, 1, 1.)])
                 })
                 .collect();
             let wide = sprite.size[0] * trail.width;
-            out.push(Sprite { strip, size: [wide, wide], rgba: [1.; 4], along: None, turn3: None, cut: false, erode: None, ..sprite.clone() });
+            // The strip's points hold its own keys; where it takes its particle's colour, the sprite keeps it, so that a picture mixing two
+            // colours mixes the particle's two and not the second with white (BUG-5e1a7bf6: a black first colour made black needles).
+            let rgba = if trail.inherit { sprite.rgba } else { [1.; 4] };
+            out.push(Sprite { strip, size: [wide, wide], rgba, along: None, turn3: None, cut: false, erode: None, ..sprite.clone() });
         }
         // Past its life only a trail that stays is left.
         if e.draw != "none" && (e.endless || age < life) {
@@ -5530,6 +5539,38 @@ mod tests {
             assert!(along[2] > 0.999, "{frame}: {along:?}");
             assert!((s.deep / s.size[0] - 2.).abs() < 1e-3 && s.size[1] / s.size[0] > 3.5, "{frame}: {:?} {}", s.size, s.deep);
         }
+    }
+
+    /// SUPERPOWER's shards lay over its ball by chance (BUG-5e1a7bf6): cards of one file that test no depth are painted in the file's order,
+    /// so each holds the file's place; a card that tests depth, a file's only such card and a strip keep their own.
+    #[test]
+    fn cards_of_one_file_that_test_no_depth_hold_the_files_place() {
+        let card = |through: bool, z: f32| format!(r#"{{"count":1,"life":60,"size":[1,1,1],"through":{through},"pos":[0,0,{z}]}}"#);
+        let trail = r#"{"count":1,"life":60,"size":[1,1,1],"through":true,"draw":"none","trail":{"life":1,"width":1}}"#;
+        let at = |_: usize, _: u32| Anchor { pos: [1., 2., 3.], yaw: 0. };
+        let places = |rows: &str| {
+            let text = format!(r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[{{"at":0,"to":50,"do":"particle","handle":1,"file":"f"}},
+                {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}}]}},"files":{{"f":[{rows}]}}}}"#);
+            Made::parse(&text).expect("the made-up move reads").sprites(10., at).iter().map(|s| (s.emitter, s.file_place)).collect::<Vec<_>>()
+        };
+        let here = places(&[card(true, 0.), card(false, 5.), card(true, -5.)].join(","));
+        assert!(here.iter().any(|p| p.0 == 0 && p.1.is_some()) && here.iter().any(|p| p.0 == 2 && p.1 == here[0].1), "{here:?}");
+        assert!(here.iter().any(|p| p.0 == 1 && p.1.is_none()), "{here:?}");
+        assert!(places(&[card(true, 0.), card(false, 5.)].join(",")).iter().all(|p| p.1.is_none()), "alone");
+        assert!(places(&[card(true, 0.), trail.to_string()].join(",")).iter().all(|p| p.1.is_none()), "a strip is no card");
+    }
+
+    /// The strip's points hold its own keys and its sprite the particle's two colours, as the strip's program has it (BUG-5e1a7bf6: a
+    /// black first colour painted the whole strip black).
+    #[test]
+    fn a_strip_wears_its_emitters_two_colours() {
+        let m = lone(r#"{"count":1,"life":16,"size":[60,60,60],"colour":[[0,0,0,0]],"colour_2":[[0,1,1,1]],"combine":"mix","mix":true,"draw":"none",
+            "trail":{"life":1,"width":1,"colour":[[0,1,1,1]],"alpha":[[0,1]],"inherit":true}}"#);
+        let sprites = m.sprites(8., anchor);
+        assert_eq!(sprites.len(), 1, "a strip emitter that draws no card gives its strip alone");
+        let s = &sprites[0];
+        assert!(!s.strip.is_empty() && s.rgba[..3] == [0.; 3] && s.second == Some([1.; 3]), "{:?} {:?}", s.rgba, s.second);
+        assert!(s.strip.iter().all(|(_, c)| c[..3] == [1.; 3]), "{:?}", s.strip[0]);
     }
 
     /// HYPER BEAM's hit tubes stand 9.75 m up their beam from where their file stands: the order of the draw is taken at the file's.
