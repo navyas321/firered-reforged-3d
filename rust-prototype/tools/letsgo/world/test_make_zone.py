@@ -7001,7 +7001,7 @@ def test_a_braille_slab_stands_at_the_foot_of_its_wall_and_the_wall_stays():
             return 'pieces/%s.glb' % kind, set(), 1.0, False
     zone = dict(zone='dotted_hole_sapphire_room', kind='cave', cells=['###', '...'], heights=[[0] * 3, [50] * 3], wall_slabs=[[1, 0, 1]])
     rows, files, taken = make_zone.mounds(zone, 'cave_seafoam', Pieces(), lambda line: None)
-    assert [(r['model'], r['at']) for r in rows] == [('pieces/wall_braille.glb', [1.5, 0.5, 1.0])] and taken == set()
+    assert [(r['model'], r['at']) for r in rows] == [('pieces/wall_braille_sapphire.glb', [1.5, 0.5, 1.0])] and taken == set()
     boxes = made_gates.parts('wall_braille', 1)
     x0, x1, y0, y1, z0, z1 = boxes[0][1]
     assert x1 - x0 >= 0.6 and y1 - y0 >= 0.4 and y0 >= 0.2 and 0 <= z0 < z1 <= 0.1, 'a plate on the face, off the floor: %s' % (boxes[0],)
@@ -7028,6 +7028,23 @@ def test_a_three_cell_braille_plate_is_one_piece_with_yellow_dots_and_floor_unde
         assert dots and min(b[0] for b in dots) < -0.8 and max(b[1] for b in dots) > 0.8
     r, g, b = made_gates.OWN['braille_dot'][:3]
     assert r > 180 and g > 140 and b < 130, 'FireRed\'s yellow'
+
+
+def test_a_braille_plate_is_drawn_as_fire_red_s_tile_his_dots_in_their_places_on_a_pale_plate():
+    """BUG-5e1a7c2a: metatiles 350 to 353: one uneven run of yellow dots in rows 8 to 11, a pale plate, no grid and no grey slab."""
+    spots = dict(long=[(7, 8), (12, 8), (41, 8), (6, 9), (11, 9), (40, 9), (15, 10), (31, 10), (6, 11), (40, 11)],
+                 single=[(7, 8), (9, 8), (6, 9), (8, 9), (7, 10), (9, 10), (6, 11), (8, 11)])
+    for kind, length, count, at in (('braille_slab', 3, 56, spots['long']), ('braille_slab', 1, 8, spots['single']),
+                                    ('wall_braille', 1, 8, spots['single']), ('wall_braille_sapphire', 1, 7, [(7, 8), (9, 10)])):
+        boxes = made_gates.parts(kind, length)
+        dots = [b for name, b in boxes if name == 'braille_dot']
+        assert len(dots) == count, (kind, length, len(dots))
+        lying = kind == 'braille_slab'
+        where = {(round((b[0] + length / 2) * 16), round((b[4] + 0.5) * 16) if lying else round((1.05 - b[3]) / 0.05)) for b in dots}
+        assert set(at) <= where and {row for _, row in where} == {8, 9, 10, 11}, (kind, sorted(where))
+    for name, his in (('braille_plate', (205, 205, 180)), ('braille_dot', (255, 230, 65)), ('braille_lip', (230, 230, 205))):
+        assert all(abs(a - b) <= 8 for a, b in zip(made_gates.OWN[name][:3], his)), name
+    assert boxes[0][0] == 'braille_plate' and not [n for n, _ in boxes if n.startswith('socket')]
 
 
 def test_the_lobby_s_flap_wears_the_counter_s_own_front(monkeypatch):
