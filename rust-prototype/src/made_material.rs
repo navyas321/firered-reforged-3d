@@ -1325,6 +1325,13 @@ mod tests {
         assert!((a - b).abs() < 0.006, "{a} {b}");
     }
 
+    /// Why the order matters: the glow over the wing shows the sum, under it the wing alone.
+    #[test]
+    fn a_glow_over_a_wing_shows_the_sum() {
+        near(shown(shown(0.25, 0.8, 1., Blend::Over, true), 0.4, 0.5, Blend::Add, true), 1.0);
+        near(shown(shown(0.25, 0.4, 0.5, Blend::Add, true), 0.8, 1., Blend::Over, true), 0.8);
+    }
+
     #[test]
     fn a_diamond_glow_adds_screen_values() {
         near(shown(0.8, 0.4, 1., Blend::Add, true), 1.0);

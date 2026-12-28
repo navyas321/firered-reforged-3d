@@ -2089,6 +2089,36 @@ mod tests {
         assert!(twos.iter().count() > 0 && twos.iter().all(|(_, m)| m.particle.added.y == 5. && m.worn.is_some() && m.last.is_some()));
     }
 
+    /// The orders of the two materials a made-up set of a laid-over and an added card is laid with, over first.
+    fn orders_of(screen: bool, added_order: i32) -> (f32, f32) {
+        use bevy::ecs::system::RunSystemOnce;
+        let (mut app, depth) = lay_app();
+        app.world_mut().run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
+            mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
+            let picture: made_move::Picture = serde_json::from_str(r#"{"file":"wing.png","across":1,"down":1,"frames":1,"second":{"file":"noise.png","across":1,"down":1,"frames":1}}"#).unwrap();
+            let emitter = |blend, order| made_move::Emitter { picture: Some(picture.clone()), blend, order, ..Default::default() };
+            let files = std::collections::HashMap::from([("f".to_string(), vec![emitter(Blend::Over, 0), emitter(Blend::Add, added_order)])]);
+            let sprite = |n: usize, blend| made_move::Sprite { file_place: None, file: "f".into(), emitter: n, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend,
+                second: Some([0.; 3]), combine: Combine::Product, screen, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4], dissolve: None };
+            let mut made = Made::default();
+            lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite(0, Blend::Over), &files), (sprite(1, Blend::Add), &files)].into_iter(),
+                &Transform::IDENTITY, std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
+        }).unwrap();
+        let twos = app.world().resource::<Assets<TwoColour>>();
+        let of = |added: f32| twos.iter().find(|(_, m)| m.particle.added.x == added).expect("a material").1.order;
+        (of(0.), of(1.))
+    }
+
+    /// BUG-c6de142b (step 12): the glow's light lands on the wings: within one Diamond set an added part is drawn over its laid-over
+    /// parts of the same order.
+    #[test]
+    fn a_sets_added_card_is_drawn_over_its_laid_over_cards_of_the_same_order() {
+        let (over, added) = orders_of(true, 0);
+        assert!((added - over - 0.005).abs() < 1e-6, "{over} {added}");
+        assert_eq!(orders_of(true, -5), (0., 500.), "a part with its own order keeps it");
+        assert_eq!(orders_of(false, 0), (0., 0.), "Let's Go's sets are as they were");
+    }
+
     #[test]
     fn a_diamond_part_stands_on_the_screen_layer_as_screen_values() {
         let (mut app, depth) = lay_app();
