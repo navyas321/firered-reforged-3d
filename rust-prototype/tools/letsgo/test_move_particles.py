@@ -1875,3 +1875,18 @@ def test_a_dissolve_is_written_with_its_keys_both_colours_and_both_alphas(monkey
     monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'dissolve'})
     off = bd_particles.emitter('made', system(CustomDataModule=colours), {**words, '_dissolve_keys': keys})
     assert off['combine'] == 'picture' and off['alpha_erode'] == 1 and 'dissolve' not in off and 'colour_2' not in off
+
+
+# The made-up dissolve move the player's test lays (`made_play.rs`, DISSOLVE_MOVE holds the same text).
+DISSOLVE_PART = {
+    "name": "made", "delay": 15, "duration": 30, "life": 12, "life_random": 0.5, "size": [120.0, 100.0, 80.0], "size_random": [0.0, 0.0, 0.0], "speed": 2.0,
+    "follows": True, "count": 5.0, "every": 3, "blend": "over", "colour": [[0.0, 1, 0, 0], [1.0, 1, 0, 0]], "alpha": [[0.0, 1.0]], "combine": "dissolve",
+    "combiner": "dissolve_tex01_col_multi", "colour_2": [[0.0, 0.29, 0.2, 0.14]], "alpha_2": [[0.0, 10.0]], "dissolve": [[0.0, 0.9, 1.84, 1.0], [1.0, 0.85, 0.42, 1.0]]}
+
+
+def test_a_made_up_dissolve_is_written_as_the_player_reads_it():
+    """BUG-c6de142b, end to end, the maker's half: the whole record of a dissolve part."""
+    colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': {'maxColor': {'r': 0.29, 'g': 0.2, 'b': 0.14, 'a': 10.0}, 'minMaxState': 0}}
+    words = {'_ColorTextureExpression': 1.0, '_keywords': {'_COMBINER_DISSOLVE_TEX01_COL_MULTI', '_COMBINERANIM0'}}
+    keys = [(0.9, 1.84, 1.0, 0.0), (0.85, 0.42, 1.0, 1.0)]
+    assert bd_particles.emitter('made', system(CustomDataModule=colours), {**words, '_dissolve_keys': keys}) == DISSOLVE_PART

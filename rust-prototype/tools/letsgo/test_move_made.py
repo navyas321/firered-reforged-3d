@@ -2405,3 +2405,16 @@ def test_a_lit_mesh_with_a_normal_map_is_read_under_its_switch(monkeypatch):
     monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'light_norml'})
     assert of()[1] == {word}
     assert 'normal' in made.DRAWN and 'rim' in made.DRAWN
+
+
+def test_a_dissolve_passes_the_gate_only_under_its_switch(monkeypatch):
+    """BUG-c6de142b: a dissolve's record is played where the game's sum is switched on; without it, and with no keys for the
+    stand-in, the combiner still holds its move."""
+    from moves import bd_particles, lg_particles, made
+    from test_move_particles import ramp, system
+    colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
+    words = {'_ColorTextureExpression': 1.0, '_keywords': {'_COMBINER_DISSOLVE_TEX01_COL_MULTI', '_COMBINERANIM0'}}
+    held = lambda keys: made.lacks({'unread': [], 'steps': [{'do': 'particle', 'file': 'f'}]}, {'f': [bd_particles.emitter('made', system(CustomDataModule=colours), {**words, **keys})]}, {})
+    assert held({'_dissolve_keys': [(0.9, 1.84, 1.0, 0.0)]}) == []
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'dissolve'})
+    assert held({}) != []

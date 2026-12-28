@@ -1985,6 +1985,37 @@ mod tests {
         assert_eq!((worn.particle.added.y, worn.particle.second.w, worn.particle.dis), (5., 10., Vec4::new(0.9, 1.84, 1., 0.75)));
     }
 
+    /// The maker's made-up dissolve part (`test_move_particles.py`, DISSOLVE_PART) with its three pictures, as a whole move.
+    const DISSOLVE_MOVE: &str = r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},
+        "files":{"f":[{"name":"made","delay":15,"duration":30,"life":12,"life_random":0.5,"size":[120.0,100.0,80.0],"size_random":[0.0,0.0,0.0],"speed":2.0,
+        "follows":true,"count":5.0,"every":3,"blend":"over","colour":[[0.0,1,0,0],[1.0,1,0,0]],"alpha":[[0.0,1.0]],"combine":"dissolve",
+        "combiner":"dissolve_tex01_col_multi","colour_2":[[0.0,0.29,0.2,0.14]],"alpha_2":[[0.0,10.0]],"dissolve":[[0.0,0.9,1.84,1.0],[1.0,0.85,0.42,1.0]],
+        "places":[{},{"times":[8.0,1.0]},{"times":[8.0,1.0],"slide":[0.0,-1.0]}],"places_by_life":true,
+        "picture":{"file":"fire.png","across":8,"down":1,"frames":8,"second":{"file":"cloud.png","across":1,"down":1,"frames":1},"third":{"file":"flow.png","across":1,"down":1,"frames":1}}}]}}"#;
+
+    #[test]
+    fn a_made_up_dissolve_move_is_laid_at_every_frame_on_the_dissolve_arm() {
+        use bevy::ecs::system::RunSystemOnce;
+        let made_up = made_move::Made::parse(DISSOLVE_MOVE).expect("the made-up move reads");
+        let (mut app, depth) = lay_app();
+        let parts = app.world_mut().run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
+            mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
+            let mut made = Made::default();
+            let mut parts = 0;
+            for frame in 0..=60 {
+                let sprites = made_up.sprites(frame as f32, |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. });
+                parts += sprites.len();
+                let of = sprites.into_iter().map(|s| (s, &made_up.files));
+                lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", of, &Transform::IDENTITY,
+                    std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
+            }
+            parts
+        }).unwrap();
+        assert!(parts > 0);
+        let twos = app.world().resource::<Assets<TwoColour>>();
+        assert!(twos.iter().count() > 0 && twos.iter().all(|(_, m)| m.particle.added.y == 5. && m.worn.is_some() && m.last.is_some()));
+    }
+
     #[test]
     fn a_diamond_part_stands_on_the_screen_layer_as_screen_values() {
         let (mut app, depth) = lay_app();
