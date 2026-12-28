@@ -125,6 +125,45 @@ def cleared(middle, wide, taken):
     return middle
 
 
+COUNTER_COLOUR = 7      # a point's own colour, where Let's Go paints the shadow of what stands on its counter
+
+
+def counter_as_placed(model, gltf, run=False):
+    """A counter part as we stand it, bare: the grey Let's Go paints into its top's points (the shadow of a till that is not
+    there) is white. `run`: one length of a counter that goes on, so its rounded end is squared. `gltf`: the reader (its `FS`,
+    the number formats). The model itself is left as it is."""
+    import struct
+    meshes = list(model['meshes'])
+    for i in sorted({g['mesh'] for g in model['groups']}):
+        mesh = meshes[i]
+        offsets, stride = {}, 0
+        for a in mesh['attrs']:
+            code, size = gltf.FS[a['fmt']]
+            offsets.setdefault(a['type'], (stride, '<' + code * a['count']))
+            stride += size * a['count']
+        data = bytearray(mesh['data'])
+        starts = range(0, len(data) - len(data) % stride, stride)
+        where, how = offsets[0]
+        points = [struct.unpack_from(how, data, s + where) for s in starts]
+        top, side = (max(p[k] for p in points) for k in (1, 0))
+        near = (top - min(p[1] for p in points)) * 0.02
+        if run:
+            # the straight side ends where the rounding begins: the farthest point that is still at the full width
+            end = max(p[2] for p in points if p[0] >= side - near)
+            for s, p in zip(starts, points):
+                if p[2] > end:
+                    struct.pack_into(how, data, s + where, p[0], p[1], end, *p[3:])
+        if COUNTER_COLOUR in offsets:
+            at, kind = offsets[COUNTER_COLOUR]
+            for s, p in zip(starts, points):
+                r, g, b, *rest = struct.unpack_from(kind, data, s + at)
+                full = 1.0 if kind[1] in 'ef' else 255
+                if p[1] >= top - near and r == g == b < full:
+                    struct.pack_into(kind, data, s + at, *([int(full) if kind[1] in 'Bh' else full] * 3), *rest)
+        meshes[i] = dict(mesh, data=bytes(data))
+    return dict(model, meshes=meshes)
+
+
 def part_of(model, word):
     """The model's groups whose part is named so (the hashes left out), `a|b` either name; `word` a list: those whose own bone's name begins
     with one of it (a part Let's Go gives no name but a hash)."""
