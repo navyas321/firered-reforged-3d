@@ -82,3 +82,14 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - Mt. Ember's shut cave way has no dark gap and no pale piece round it.
 - While your Pokémon faints, the foe stays where it stands.
 - Setup no longer loses a move's effect when two moves share a picture.
+- A move that brings its own ground keeps the arena until that ground can be drawn, and its models' movements are loaded as the battle starts.
+- The second and third pictures a move effect wears are read cell by cell, as the game's files say.
+- A cliff's level lawn top, as on Seafoam, is lit the same as the ground beside it.
+- TOXIC and other moves' colour washes keep their hue on pale Pokemon.
+- A move's own model is drawn wherever its movement carries it, not only where it rests.
+- Stones, coins and other solid parts of move effects are solid, no longer see-through.
+- Dark colours in move effects keep their tint.
+- A sheet of pictures in a move effect is timed and slid over the whole sheet, as the game lays it.
+- Move rings and bowls read their signed point colours.
+- A move effect's later size steps are taken times the size that stands.
+- Flames and glows of move effects square their pictures and add their colours as the game's program does.
