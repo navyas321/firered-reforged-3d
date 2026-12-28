@@ -153,8 +153,8 @@
       {"cells": [9, 3, 2, 2], "from": "t001r0101", "part": "bm_table03"},
       {"cells": [0, 2, 3, 2], "from": "t001r0102", "part": "bm_bed01"}],
     "resort_gorgeous_house": [
-      {"cells": [0, 1, 1, 0], "rule": "curtain", "wall": true},
-      {"cells": [10, 1, 1, 0], "rule": "curtain", "wall": true},
+      {"cells": [0, 1, 1, 0], "rule": "gilt_panel", "wall": true},
+      {"cells": [10, 1, 1, 0], "rule": "gilt_panel", "wall": true},
       {"cells": [1, 1, 2, 0], "from": "t001r0101", "part": "picture01", "wall": true},
       {"cells": [3, 1, 1, 0], "from": "t004r0101", "part": "window05_01", "turn": 270, "wall": true},
       {"cells": [7, 1, 1, 0], "from": "t004r0101", "part": "window05_01", "turn": 270, "wall": true},
