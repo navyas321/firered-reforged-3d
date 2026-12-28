@@ -298,3 +298,30 @@ def test_a_rim_combiner_the_real_move_shows_no_rim_of_is_read_as_its_pictures_mu
     assert bd_particles.multiplied(floats) == []
     monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'rim_unseen'})
     assert bd_particles.unknown_keywords(floats['_keywords']) == {'combiner fresnel_onecolor_tex2multiply'}
+
+
+def test_a_curve_runs_between_its_keys_by_their_slopes():
+    """Unity's curve is smooth from key to key (Hermite), by each key's slopes; straight lines alone are slopes that say so."""
+    key = lambda time, value, into=0.0, out=0.0: dict(time=time, value=value, inSlope=into, outSlope=out)
+    curve = lambda *keys: bd_particles._curve(dict(scalar=2.0, maxCurve=dict(m_Curve=list(keys))))
+    flat = curve(key(0.0, 0.0), key(1.0, 1.0))                          # flat at both ends: slow, fast, slow
+    assert flat[0] == (0.0, 0.0) and flat[-1] == (1.0, 2.0) and (0.25, 0.3125) in flat, flat
+    assert curve(key(0.0, 0.0, out=1.0), key(1.0, 1.0, into=1.0)) == [(0.0, 0.0), (1.0, 2.0)], 'a straight one needs no point between'
+    step = curve(key(0.0, 0.0, out=float('inf')), key(1.0, 1.0))
+    assert step == [(0.0, 0.0), (1.0, 0.0), (1.0, 2.0)], 'held until the next key'
+
+
+def test_a_spin_taken_between_two_numbers_is_taken_by_chance():
+    from test_move_particles import system
+    t = system()
+    t['RotationModule'] = dict(enabled=True, curve=dict(minMaxState=3, scalar=6.0, minScalar=-6.0))
+    e = bd_particles.emitter('made', t)
+    assert (e['spin'], e['spin_random']) == (0.0, 0.4)
+
+
+def test_a_share_of_a_systems_particles_turns_the_other_way():
+    from test_move_particles import system
+    t = system()
+    t['InitialModule']['randomizeRotationDirection'] = 0.5
+    assert bd_particles.emitter('made', t)['spin_flip'] == 0.5
+    assert 'spin_flip' not in bd_particles.emitter('made', system())

@@ -31,7 +31,24 @@ def _over_life(curve):
 def _curve(module_curve):
     top = module_curve['scalar']
     keys = module_curve.get('maxCurve', {}).get('m_Curve') or []
-    return [(_n(k['time']), _n(k['value'] * top)) for k in keys]
+    out = [(_n(k['time']), _n(k['value'] * top)) for k in keys[:1]]
+    for a, b in zip(keys, keys[1:]):
+        t0, t1, p0, p1 = a['time'], b['time'], a['value'], b['value']
+        into, away = a.get('outSlope', float('inf')), b.get('inSlope', float('inf'))
+        if 'outSlope' in a and (math.isinf(into) or math.isinf(away)):     # a step: the value is held until the next key
+            out.append((_n(t1), _n(p0 * top)))
+        elif 'outSlope' in a:
+            # Unity's Hermite from key to key by their slopes (a weighted key's weights are left as a third): points between only
+            # where the curve leaves the straight line.
+            m0, m1 = into * (t1 - t0), away * (t1 - t0)
+            between = []
+            for s in (0.25, 0.5, 0.75):
+                v = ((2 * s ** 3 - 3 * s * s + 1) * p0 + (s ** 3 - 2 * s * s + s) * m0 + (3 * s * s - 2 * s ** 3) * p1 + (s ** 3 - s * s) * m1)
+                between.append((s, v))
+            if any(abs(v - (p0 + (p1 - p0) * s)) > 0.02 for s, v in between):
+                out += [(_n(t0 + (t1 - t0) * s), _n(v * top)) for s, v in between]
+        out.append((_n(t1), _n(p1 * top)))
+    return out
 
 
 def _keys(g):
@@ -805,8 +822,14 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     if turn[0]:
         e['rotation'], e['rotation_random'] = _n(turn[0]), turn[1]
     spin = t.get('RotationModule') or {}
-    if spin.get('enabled') and abs(spin['curve']['scalar']) >= 0.001:
-        e['spin'] = _n(spin['curve']['scalar'] / RATE)
+    if spin.get('enabled'):
+        turns, by_chance = _over_life(spin['curve'])
+        if abs(turns) >= 0.001 or by_chance >= 0.001:
+            e['spin'] = turns
+            if by_chance:
+                e['spin_random'] = by_chance
+    if start.get('randomizeRotationDirection'):         # that share of them turns the other way
+        e['spin_flip'] = _n(start['randomizeRotationDirection'])
     if spin.get('enabled') and spin.get('separateAxes'):    # about its own x and y too (a mesh's: a band rolling about its axle)
         across = [_over_life(spin.get(k)) for k in ('x', 'y')]
         if any(abs(v) >= 0.001 for pair in across for v in pair):

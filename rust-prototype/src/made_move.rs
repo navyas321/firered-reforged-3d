@@ -385,6 +385,8 @@ pub struct Emitter {
     /// Radians a frame, the width of its random part, and the share of it kept each frame.
     pub spin: f32,
     pub spin_random: f32,
+    /// Brilliant Diamond: the share of particles that is born and turns the other way.
+    pub spin_flip: f32,
     pub spin_drag: f32,
     /// Let's Go, a mesh: radians a frame it turns about x and about y, each with the width of its random part.
     pub spin_across: Option<[[f32; 2]; 2]>,
@@ -2496,7 +2498,8 @@ impl Made {
                 })
             });
             let spin = e.spin + (r(11) - 0.5) * e.spin_random;
-            let turn = e.turn_random * r(9) + e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0 + turned;
+            let way = if r(31) < e.spin_flip { -1. } else { 1. };
+            let turn = e.turn_random * r(9) + way * (e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0) + turned;
             // A card stretched along its flight stands by that flight: only a half turn at birth turns it, end for end.
             let turn = if e.draw != "stretched" { turn } else if e.rotation.cos() < -0.999 { std::f32::consts::PI } else { 0. };
             // The material's word says whether the second colour is used; without it, a mask picture's or a mixing material's.
@@ -5415,6 +5418,17 @@ mod tests {
             "files":{"f":[{"count":1,"life":90,"size":[1,1,1]}]}}"#).expect("the made-up move reads");
         assert!(made.sprites(10., anchor)[0].behind);
         assert!(!made.sprites(60., anchor)[0].behind);
+    }
+
+    #[test]
+    fn a_share_of_the_particles_turns_the_other_way() {
+        let turns = |flip: &str| {
+            let m = brilliant(&format!(r#"{{"count":20,"life":40,"size":[1,1,1],"spin":0.1{flip}}}"#));
+            m.sprites(10., anchor).iter().map(|s| s.turn).collect::<Vec<_>>()
+        };
+        assert!(turns("").iter().all(|t| *t > 0.));
+        let both = turns(r#","spin_flip":0.5"#);
+        assert!(both.iter().any(|t| *t > 0.) && both.iter().any(|t| *t < 0.), "{both:?}");
     }
 
     #[test]
