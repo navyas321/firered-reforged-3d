@@ -44,6 +44,7 @@ import hidden_feet  # noqa: E402
 import made_buildings  # noqa: E402
 import made_ice  # noqa: E402
 import floor_chunks  # noqa: E402
+import placed_chunks  # noqa: E402
 import made_edges  # noqa: E402
 import made_gates  # noqa: E402
 import made_helpers  # noqa: E402
@@ -3580,7 +3581,7 @@ def furnished(zone, pieces, log, solid=None, held=()):
     return out, files, taken
 
 
-FLAT = ('rug', 'ball_mark', 'floor_arrow', 'floor_switch')      # made by rule, and walked over
+FLAT = ('rug', 'ball_mark', 'floor_arrow', 'floor_switch', 'tower_face')      # made by rule, and walked over (or never met: a wall below)
 OWN_COLOURED = ('partition',)      # made by rule in its own colours where the Tower's others wear its counter
 WELL = 1.2      # cells: how deep the stair that goes down stands (its well is closed from there)
 
@@ -3837,7 +3838,7 @@ def mounds(zone, kind, pieces, log):
         files |= {uri, *used}
         taken |= {(x + i, z) for i in range(wide)}
     for x, z, wide in zone.get('wall_slabs', ()):      # and on a wall's face, at its foot; the wall stays
-        uri, used, _, _ = pieces.by_rule('wall_braille', wide)
+        uri, used, _, _ = pieces.by_rule('wall_braille' + ('_sapphire' if zone.get('zone') == 'dotted_hole_sapphire_room' else ''), wide)
         floor = zone['heights'][z + 1][x] / 100 if 'heights' in zone else 0.0
         out.append(dict(model=uri, at=[x + wide / 2, floor, z + 1.0], turn=0, scale=[1, 1, 1]))
         files |= {uri, *used}
@@ -7082,6 +7083,11 @@ class Maker:
                     if joined:
                         used = used | chunks
                         log('world: %s: %d floor pieces joined into %d' % (name, joined, len(chunks)))
+                    placed_, chunks, joined = placed_chunks.join(world, placed_, write,
+                                                                   {(x, z) for z, row in enumerate(zone.get('floor') or ()) for x, c in enumerate(row) if c == 't'})
+                    if joined:
+                        used = used | chunks
+                        log('world: %s: %d trees, waves, rocks and other still pieces joined into %d' % (name, joined, len(chunks)))
                 if placed_ or tops or sea or solid or water or shown:
                     write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}), **({'sea': sea} if sea else {}),
                                                                                         **({'solid': solid} if solid else {}), **({'water': water} if water else {}),

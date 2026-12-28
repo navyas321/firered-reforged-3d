@@ -35,6 +35,8 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - The camera stays level when the person you were talking to walks off.
 - The view now comes to rest softly after the camera crosses a ledge of rock.
 - After a lost battle the line that takes you home is seen again, and the room fades in whole.
+- The PIKACHU doll in Copycat's room is no longer hidden behind the screen.
+- The gate house on Route 16 has its two windows.
 - The first turn of DIG, FLY and their like no longer plays under the line before it.
 - The camera that waits for your move always has a Pokémon in the picture.
 - A game's start no longer shows the sea's foam rings before their rocks.
@@ -47,6 +49,8 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - On Route 23 and the Sevii Islands, where a rock or a house stands between you and the camera, the view now rises higher.
 - Walking into such a spot, the view starts to rise a step earlier.
 - In the Trainer Tower lobby the white partition stands on its arm of the counter, where a post stood on the floor.
+- The cliff at a coast's corner ends on one edge from the water to the top.
+- Under the Trainer Tower's roof the Tower's own wall is blue, with its two windows and glass at the corners, not one plain face.
 - The flap in the Trainer Tower lobby's counter stands as one part on its own cell, its top whole and its front in the counter's line, in the counter's own front with a white lip and a red line.
 - Where the ground steps up toward you, the ledge's far edge is drawn as rock instead of a dark line.
 - Dirt paths have a clean, narrow leafy edge: no more thin stripes beside them.
@@ -84,7 +88,10 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - Mt. Ember's shut cave way has no dark gap and no pale piece round it.
 - While your Pokémon faints, the foe stays where it stands.
 - A tall cliff corner ends on one edge, with no thin leaning piece beside it.
-- Braille messages on the way to the Ruby, in the Dotted Hole and in the Sapphire Room show as grey plates with yellow dots, not as rock.
+- Braille messages on the way to the Ruby, in the Dotted Hole and in the Sapphire Room show as pale plates with yellow dots, not as rock.
+- The Rocket Warehouse's cages are wire cages with orange tops, not dining tables, its computer has a screen, and its sofa is no longer a desk.
+- The display case in Three Island's lab has its round brown thing on a stand.
+- The Sevii harbors have their grey wall box beside the door, not a poster.
 - Setup no longer loses a move's effect when two moves share a picture.
 - A move that brings its own ground keeps the arena until that ground can be drawn, and its models' movements are loaded as the battle starts.
 - The second and third pictures a move effect wears are read cell by cell, as the game's files say.
