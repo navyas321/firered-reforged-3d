@@ -453,15 +453,7 @@ def program_of(waza, source, material, out_dir, picture=None):
     """The program of a part of `material` of the effect model `source` (`model_program.program_of`, its pictures written beside the
     move as their values are stored, each with how it wraps), or None: it has none that reads, or a picture of it does not."""
     from moves import model_program as mp
-    texts = []
-    for end in ('.bnsh_fsh', '.bnsh_vsh'):
-        path = os.path.join(waza, 'model', os.path.dirname(source), material['name'] + end)
-        if not os.path.isfile(path):
-            return None
-        with open(path, 'rb') as f:
-            texts.append(f.read())
-    handles = mp.handles(texts[0])
-    got = mp.program_of(material, material['textures'], mp.text_of(texts[0]), mp.text_of(texts[1]), handles)
+    got, handles = mp.of_folder(os.path.join(waza, 'model', os.path.dirname(source)), material, material['textures'])
     if not got:
         return None
     files = [(picture or table_picture)(waza, source, name, out_dir) for name in got['pictures']]

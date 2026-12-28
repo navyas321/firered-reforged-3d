@@ -227,6 +227,7 @@ def convert_model(romfs, model_rel, anim_rel, out_path):
     import gfbmdl
     import gfpak
     import char2glb
+    from moves import lg_particles, model_program
     folder = os.path.join(romfs, WAZA, 'model', os.path.dirname(model_rel))
     parts = [(os.path.basename(model_rel), open(os.path.join(romfs, WAZA, 'model', model_rel), 'rb').read())]
     for f in sorted(os.listdir(folder)):
@@ -245,7 +246,15 @@ def convert_model(romfs, model_rel, anim_rel, out_path):
     for name in state_anims(os.listdir(motions) if os.path.isdir(motions) else [], stem, main):
         with open(os.path.join(motions, name + '.gfbanm'), 'rb') as fh:
             clips[name] = gfbanm.load(fh.read())
-    named = set(gfbmdl.load(parts[0][1])['textures'])
+    read = gfbmdl.load(parts[0][1])
+    named = set(read['textures'])
+    # A part whose material's program the player can play keeps its mesh's colours and second coordinates, and nothing is baked.
+    programs = {}
+    if 'model_program' in lg_particles.ON:
+        for m in read['materials']:
+            got, _ = model_program.of_folder(folder, m, read['textures'])
+            if got:
+                programs[m['name']] = got['blend']
     gaps = []
     for _n, blob in parts[1:]:
         for t in bntx.textures(blob):
@@ -256,7 +265,7 @@ def convert_model(romfs, model_rel, anim_rel, out_path):
     gfpak.read = lambda path: [(i, d) for i, (_n, d) in enumerate(parts)]
     try:
         with tempfile.TemporaryDirectory() as tex:
-            return char2glb.convert(f'effects/{stem}.gfpak', out_path, texdir=os.path.join(tex, stem), clips=clips, ride=True), gaps
+            return char2glb.convert(f'effects/{stem}.gfpak', out_path, texdir=os.path.join(tex, stem), clips=clips, ride=True, programs=programs), gaps
     finally:
         gfpak.read = original
 

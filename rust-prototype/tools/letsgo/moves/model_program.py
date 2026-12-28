@@ -6,6 +6,7 @@ The program reads the material's numbers from one buffer (in the file's own orde
 (sixteen bytes each) and its pictures by their handles in buffer 14 (eight bytes each). Programs that branch, or use an
 instruction not listed here, are left alone."""
 import math
+import os
 import re
 import struct
 
@@ -268,6 +269,19 @@ def handles(data):
             return None
         return [name for _, name in sorted(zip(slots, samplers))]
     return None
+
+
+def of_folder(folder, material, textures):
+    """(the program of `material` of the model in `folder` (`program_of`), its samplers in handle order), or (None, None)."""
+    texts = []
+    for end in ('.bnsh_fsh', '.bnsh_vsh'):
+        path = os.path.join(folder, material['name'] + end)
+        if not os.path.isfile(path):
+            return None, None
+        with open(path, 'rb') as f:
+            texts.append(f.read())
+    samplers = handles(texts[0])
+    return program_of(material, textures, text_of(texts[0]), text_of(texts[1]), samplers), samplers
 
 
 def program_of(material, textures, fragment, vertex, samplers):

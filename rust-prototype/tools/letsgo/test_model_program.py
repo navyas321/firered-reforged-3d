@@ -1,7 +1,11 @@
 """An effect model's material ships its own program as text; the converter reads it, works it out and writes it as shader text.
 The programs here are made up: no game text stands in the repo."""
+import json
 import math
+import os
 import struct
+
+import pytest
 
 from moves import model_program as mp
 
@@ -152,3 +156,25 @@ def test_a_programs_pictures_are_written_beside_the_move_as_stored(tmp_path):
     assert written == [(str(waza), 'x/x.gfbmdl', 'pic', str(out))]
     assert made.program_of(str(waza), 'x/x.gfbmdl', material, str(out), picture=lambda *a: None) is None, 'a picture that does not read'
     assert made.program_of(str(waza), 'x/x.gfbmdl', dict(material, name='none'), str(out)) is None
+
+
+MODELS = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'), 'bin', 'battle', 'waza', 'model')
+
+
+@pytest.mark.skipif(not os.path.isdir(MODELS), reason="Let's Go's files are not here")
+def test_a_part_with_a_program_keeps_its_colours_and_is_not_baked(tmp_path):
+    """SEISMIC TOSS's sky: its parts wear their own programs in the player, so the .glb holds the mesh's colours and no baked picture."""
+    import import_letsgo_effects as imp
+    romfs = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(MODELS))))
+    out = str(tmp_path / 'earth.glb')
+    imp.convert_model(romfs, 'ew069_earth/ew069_earth.gfbmdl', None, out)
+    with open(out, 'rb') as f:
+        head = f.read(20)
+        j = json.loads(f.read(struct.unpack_from('<I', head, 12)[0]))
+    materials = {m['name']: m for m in j['materials']}
+    prims = {j['materials'][p['material']]['name']: p for mesh in j['meshes'] for p in mesh['primitives']}
+    assert set(prims) >= {'M_space', 'M_star', 'M_glow'}
+    for name, blend in (('M_space', 'BLEND'), ('M_star', 'BLEND'), ('M_glow', 'BLEND')):
+        assert materials[name].get('alphaMode') == blend and 'baseColorTexture' not in materials[name].get('pbrMetallicRoughness', {}), name
+        assert 'COLOR_0' in prims[name]['attributes'], name
+    assert 'baseColorTexture' in materials['M_earth']['pbrMetallicRoughness'], 'one with no program is drawn as before'
