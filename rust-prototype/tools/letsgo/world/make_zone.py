@@ -2057,16 +2057,22 @@ def beside_free(model, zone, x, z, floor):
     return left, right
 
 
-def computer(pieces, x, z, floor, turn=0, beside=None):
+def computer(pieces, x, z, floor, turn=0, beside=None, rows=()):
     """(the pieces of a computer on the cell's floor, their files), or None where Let's Go's room is not at hand. `beside`: beside_free()'s;
-    a desk that would stand in something is moved off it by as much as it takes (it is wider than one cell); with no room for it, off the left."""
+    a desk that would stand in something is moved off it by as much as it takes (it is wider than one cell); with no room for it, off the left.
+    A desk turned to face east or west (`turn` 90 or 270) runs along z: it keeps its column (it is shallower than a cell) and takes the
+    shut cell of `rows` south of its own, else the one north of it, else it is centred (BUG-5e1a7bd8: Silph 7F's stood in a sofa)."""
     stood = pieces.part(COMPUTER_ROOM, COMPUTER)
     if not stood:
         return None
     left, right = beside if beside and turn % 180 == 0 else (x - 2, x + 3)
     half = stood[2] / 2
-    at = max(left + half, min(x + half, right - half))      # its west edge on the cell's: over this cell and the next
-    return [dict(model=stood[0], at=[round(at, 2), round(floor, 4), z + 0.5], turn=turn, scale=[1, 1, 1])], {stood[0], *stood[1]}
+    if turn % 180:
+        shut = lambda c: 0 <= c < len(rows) and x < len(rows[c]) and rows[c][x] in '# '
+        at = [x + 0.5, z + half if shut(z + 1) else z + 1 - half if shut(z - 1) else z + 0.5]
+    else:
+        at = [max(left + half, min(x + half, right - half)), z + 0.5]      # its west edge on the cell's: over this cell and the next
+    return [dict(model=stood[0], at=[round(at[0], 2), round(floor, 4), round(at[1], 2)], turn=turn, scale=[1, 1, 1])], {stood[0], *stood[1]}
 
 
 SIGN = 0x87      # FireRed's behaviour of a sign that is read (made_furniture.FROM: its board)
@@ -5206,7 +5212,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
                 continue
             if source == 'pc':
                 at_floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
-                stood = computer(pieces, x, z, at_floor, made_furniture.face(behavior, (x, z), zone)[1], beside_free(model, zone, x, z, at_floor))
+                stood = computer(pieces, x, z, at_floor, made_furniture.face(behavior, (x, z), zone)[1], beside_free(model, zone, x, z, at_floor), zone.get('cells') or ())
                 if stood:
                     out += stood[0]
                     files.update(stood[1])
