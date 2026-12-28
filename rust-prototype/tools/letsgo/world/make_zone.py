@@ -731,6 +731,21 @@ def leaves(name, maps):
     return scenery_kinds.is_foliage(name) and not any(m['slot'] == 'GroundTex01' and m.get('picture') for m in maps)
 
 
+def one_soil_order(j):
+    """In a made file's JSON: a ground whose soil pair another of its grounds lays as its grass pair the other way round takes that
+    order. Both are read by one blend picture (Let's Go's own program), so turned round they are two floors beside each other: a
+    grass floor's quads stood on a cave's floor with straight edges (BUG-5e1a7bdf)."""
+    picture = lambda i: j['images'][j['textures'][i]['source']]['uri'] if i >= 0 else None
+    grounds = [m for m in j['materials'] if m.get('extras', {}).get('lg', {}).get('mix') == 6]
+    grass = {(picture(m['extras']['lg']['tex'][0]), picture(m['extras']['lg']['tex'][1])) for m in grounds}
+    for m in grounds:
+        lg = m['extras']['lg']
+        t = lg['tex']
+        soil = (picture(t[2]), picture(t[3]))
+        if soil[::-1] in grass and soil not in grass:
+            m['extras'] = dict(m['extras'], lg=dict(lg, tex=[t[0], t[1], t[3], t[2], *t[4:]]))
+
+
 def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom=False, walk=None, below=(), banks=None, currents=None):
     """(the bytes of models/<zone>.glb, the names of the pictures it could not find). `model`: gfbmdl.load's; `materials`: make_materials.settings
     of the same file; `boxes`: {zone: (x0, z0, width, height) in the area's cells} of every zone drawn from this model. `motion` ({clip name:
@@ -1169,6 +1184,7 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             j['scenes'][0]['nodes'].append(len(j['nodes']) - 1)
     if motion:
         opening(j, motion, acc, bones)
+    one_soil_order(j)
     j['buffers'] = [dict(byteLength=len(binary))]
     for key in [k for k, v in j.items() if v == []]:
         del j[key]
