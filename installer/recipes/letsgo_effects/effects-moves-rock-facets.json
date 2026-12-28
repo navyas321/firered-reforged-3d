@@ -1,0 +1,7 @@
+{
+  "id": "effects-moves-rock-facets",
+  "areas": "all",
+  "changes": "DRACO METEOR's and ROCK CLIMB's rocks are lit by their facet maps",
+  "gains": "Their thrown rocks have dark faces and a pale edge, as Brilliant Diamond draws them",
+  "at": "2.2.6"
+}

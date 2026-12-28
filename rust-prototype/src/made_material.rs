@@ -17,7 +17,7 @@ pub(super) const WGSL: &str = r#"
 #import bevy_pbr::view_transformations::depth_ndc_to_view_z
 #import bevy_pbr::mesh_view_bindings::{view, lights}
 
-struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32>, kill: vec4<f32> };
+struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32>, kill: vec4<f32>, norml: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
@@ -125,7 +125,23 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if (lights.n_directional_lights > 0u) {
             sun = lights.directional_lights[0].direction_to_light;
         }
-        let across = 0.5 + 0.5 * dot(normalize(in.world_normal), sun);
+        var facet = normalize(in.world_normal);
+        if (p.norml.z > 0.5) {
+            // The map's channels (a reading: red, near whole everywhere, is the way out), in a frame made from the screen's
+            // slopes of the place and the coordinates.
+            let s = textureSampleLevel(picture, picture_sampler, own_place, 0.0).rgb * 2.0 - 1.0;
+            let dp1 = dpdx(in.world_position.xyz);
+            let dp2 = dpdy(in.world_position.xyz);
+            let du1 = dpdx(in.uv);
+            let du2 = dpdy(in.uv);
+            let side = cross(dp2, facet);
+            let up = cross(facet, dp1);
+            let t_way = side * du1.x + up * du2.x;
+            let b_way = side * du1.y + up * du2.y;
+            let size = inverseSqrt(max(max(dot(t_way, t_way), dot(b_way, b_way)), 1e-12));
+            facet = normalize(t_way * size * s.g + b_way * size * s.b + facet * s.r);
+        }
+        let across = 0.5 + 0.5 * dot(facet, sun);
         table = textureSampleLevel(worn, worn_sampler, vec2<f32>(across, 0.5), 0.0).rg;
         two = vec4<f32>(1.0);
     }
@@ -198,7 +214,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         t.a = one.a;
     } else if (p.added.y > 2.5) {
         colour = mix(p.second.rgb, p.first.rgb, table.x) * t.rgb + vec3<f32>(table.y);
-        if (p.join.z > 0.5) {
+        if (p.norml.z > 0.5) {
+            // (the first picture is the normal map, no colour of its own)
+            colour = mix(p.second.rgb, p.first.rgb, table.x) + vec3<f32>(table.y);
+            let squarely = abs(dot(normalize(in.world_normal), normalize(view.world_position - in.world_position.xyz)));
+            colour += vec3<f32>(textureSampleLevel(shine, shine_sampler, own_place, 0.0).r * smoothstep(p.norml.x, p.norml.y, 1.0 - squarely));
+        } else if (p.join.z > 0.5) {
             // Its own highlight, as on the models (their gloss power, 3): added all over, a coin was white.
             var sun = vec3<f32>(0.0, 1.0, 0.0);
             if (lights.n_directional_lights > 0u) {
@@ -353,6 +374,8 @@ pub(super) struct Particle {
     /// x: a texel whose alpha is at most this is not drawn (`made_move::Emitter::alpha_test`; 0: none).
     /// y: the points' colour is added. z: a cover. w: a smoke's tone.
     pub kill: Vec4,
+    /// xy: a normal-mapped lit mesh's outline steps; z above a half: it is one.
+    pub norml: Vec4,
 }
 
 /// The colour of a laid-over card: a soft card of the made world (`world` 1) holds none over white, as Let's Go's picture

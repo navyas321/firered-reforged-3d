@@ -549,6 +549,12 @@ pub struct Emitter {
     /// A smoke's two colours mixed by its picture's red times this, held to one (0: none).
     #[serde(default)]
     pub tone: f32,
+    /// The first picture is a map that bends the lit mesh's normal (its stored values), and its highlight picture is kept to the
+    /// outline: none where the eye meets the face squarely (`rim`: the two facings it steps between).
+    #[serde(default)]
+    pub normal: bool,
+    #[serde(default)]
+    pub rim: [f32; 2],
     pub premultiplied: bool,
     /// Brilliant Diamond: how the material puts the picture and the two colours together (moves/FORM.md, `combine`).
     pub combine: String,
@@ -2971,6 +2977,12 @@ mod mesh_start_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_lit_mesh_with_a_normal_map_says_so() {
+        let e: super::Emitter = serde_json::from_str(r#"{"normal":true,"rim":[0,1]}"#).expect("reads");
+        assert!(e.normal && e.rim == [0., 1.]);
+    }
+
     #[test]
     fn a_smokes_tone_is_read() {
         let e: super::Emitter = serde_json::from_str(r#"{"tone":10}"#).expect("reads");

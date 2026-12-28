@@ -2382,3 +2382,21 @@ def test_a_smokes_tone_is_read_under_its_switch(monkeypatch):
     monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'smoke_tone'})
     assert of()[1] == {word}
     assert 'tone' in made.DRAWN and 'tone' in made.ASKS
+
+
+def test_a_lit_mesh_with_a_normal_map_is_read_under_its_switch(monkeypatch):
+    """DRACO METEOR's rocks (`lightparam01_mulvertexcol_norml`): lit by the two tables, the normal bent by the first picture, and
+    the brightness picture kept to the outline (the real frames: a pale band there, none on the broad face)."""
+    from moves import bd_particles, lg_particles
+    word = 'combiner lightparam01_mulvertexcol_norml'
+    def of(draw='mesh'):
+        e, unread = {'draw': draw}, {word}
+        floats = {'_keywords': {'_COMBINER_LIGHTPARAM01_MULVERTEXCOL_NORML'}, '_dissolve_keys': [(0.46, 0.99, 0.0, 0.19)], '_fresnel': [0.0, 1.0]}
+        bd_particles.light_bd(e, floats, unread, {'colour_2': [[0.0, 0.17, 0.17, 0.17]]})
+        return e, unread
+    e, unread = of()
+    assert (e['lit'], e['rim'], e['normal'], e['linear'], unread) == ([0.46, 0.99], [0.0, 1.0], True, True, set())
+    assert of('card')[1] == {word}
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'light_norml'})
+    assert of()[1] == {word}
+    assert 'normal' in made.DRAWN and 'rim' in made.DRAWN

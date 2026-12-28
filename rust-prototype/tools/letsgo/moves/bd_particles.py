@@ -289,14 +289,19 @@ def light_bd(e, floats, unread, second):
     table is read `x` further on and `y` of the second is added, `x`, `y` of the first key `_CombinerAnim0_0`. The second colour is
     kept. Keys that differ over the life, or an emitter that is no mesh, are not read."""
     from . import lg_particles
-    keys = floats.get('_dissolve_keys') or ()
-    if (combiner_of(floats) != 'lightparam01' or 'light_bd' not in lg_particles.ON
+    keys, combiner = floats.get('_dissolve_keys') or (), combiner_of(floats)
+    # (`light_norml`, a reading of the real frames: the first picture is a map of rock facets that bends the normal, and the
+    # second table's picture is kept to the outline, between the two `_FresnelAlphaRef` numbers)
+    bent = combiner == 'lightparam01_mulvertexcol_norml' and 'light_norml' in lg_particles.ON and floats.get('_fresnel')
+    if (not (bent or combiner == 'lightparam01' and 'light_bd' in lg_particles.ON)
             or e.get('draw') != 'mesh' or not keys or held_key(keys) is None):
         return
     held = held_key(keys)
     e['lit'] = [_n(held[0]), _n(held[1])]
+    if bent:
+        e['normal'], e['linear'], e['rim'] = True, True, [_n(v) for v in floats['_fresnel']]
     e.update(second)
-    unread.discard('combiner lightparam01')
+    unread.discard('combiner ' + combiner)
 
 
 def tone_bd(e, floats, unread, second):
