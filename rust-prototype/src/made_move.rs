@@ -5633,6 +5633,26 @@ mod tests {
     }
 
     #[test]
+    fn a_user_its_move_spins_around_plays_no_clip_of_its_own() {
+        // RAPID SPIN (BUG-5e1a7bea): four turns and no clip named. The player gave GENGAR its physical attack's clip, whose body goes
+        // 0.94 m forward: turning, it swung round the spot and left its column of bands.
+        let spins = |steps: &str| {
+            let text = r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":54,"steps":[STEPS]},"files":{}}"#;
+            Made::parse(&text.replace("STEPS", steps)).expect("the made-up move reads").spins_its_user_unasked(0)
+        };
+        let turn = r#"{"at":0,"to":35,"do":"turn","who":0,"rot":[0,-1440,0],"relative":1}"#;
+        assert!(spins(turn));
+        // A clip the file names for it is played, turning or not.
+        for named in [r#"{"at":9,"to":9,"do":"attack_motion","who":0}"#, r#"{"at":9,"to":9,"do":"motion","who":0,"motion":31}"#] {
+            assert!(!spins(&format!("{turn},{named}")), "{named}");
+        }
+        // Less than a whole turn, another's turn, or no turn: as before.
+        assert!(!spins(&turn.replace("-1440", "30")));
+        assert!(!spins(&turn.replace("\"who\":0", "\"who\":1")));
+        assert!(!spins(r#"{"at":0,"to":9,"do":"damage","who":1}"#));
+    }
+
+    #[test]
     fn the_second_colour_is_added_or_left_out_as_the_material_says() {
         let m = Made::parse(
             r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":30,"steps":[{"at":0,"to":30,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
