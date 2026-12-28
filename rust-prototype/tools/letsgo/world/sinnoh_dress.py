@@ -156,6 +156,8 @@ def tiled(zone, pieces, mesh_of, floored=(), things=()):
     else:
         shapes = made_ground.faces(dict(zone, **({'floor': [''.join(row) for row in floor]} if floor else {}), cells=laid, walls=[''.join('r' if c == '#' else ' ' for c in row) for row in laid]), {'r': 1.0})
 
+    stepped = {(x, z) for x, z in set(things) if z < len(zone.get('floor', ())) and x < len(zone['floor'][z])
+               and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'stairs'}
     ice = [r for r in ('ice', 'thin_ice') if r in shapes]      # no set has a sheet of its own: the one made ice (made_ice.py), as the first dress
     lawn = ('grass',) if make_zone.lawned(zone) else ()      # the first dress's lawn under its tufts stays
     for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', 'frost', 'nose', 'waterfall', 'pit', *ice, *lawn)]), ('ice', ice),
@@ -166,6 +168,9 @@ def tiled(zone, pieces, mesh_of, floored=(), things=()):
             (dict(name='ice_frost', made_ice=True), 1.0) if role == 'frost' else worn[role])
         positions, normals, uvs, triangles = [], [], [], []
         for quad in (q for r in roles for q in shapes[r]):
+            x, z = int(sum(p[0] for p in quad) / 4), int(sum(p[2] for p in quad) / 4)
+            if (x, z) in stepped:      # the flight's own steps stand there: the ground's ramp cut up between them as brown slabs (BUG-5e1a7bdb)
+                continue
             u, v = [quad[1][i] - quad[0][i] for i in range(3)], [quad[2][i] - quad[0][i] for i in range(3)]
             normal = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
             length = math.sqrt(sum(n * n for n in normal)) or 1.0
