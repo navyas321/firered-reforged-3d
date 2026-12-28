@@ -2061,3 +2061,14 @@ def test_the_stat_falls_cones_stand_up():
     for name in ('down', 'down_add', 'glow'):
         assert found[name]['rotation'] == 3.1416, name
         assert found[name]['turn3'] == [[0.4766, 2.0], [3.1416, 2.0], [3.1416, 0.0]], name
+
+
+def test_a_ball_cut_by_a_table_bears_one_at_each_of_its_points():
+    # EXPLOSION's rays (BUG-5e1a7c36): volume kind 5, tables 2, 2 and 3 are 4, 4 and 6 rays; ours bore one card for each emitter.
+    for table, parts in ((0, 2), (2, 4), (3, 6), (4, 8), (5, 12), (6, 20), (7, 32)):
+        e = lg_particles.emitter('line', block(floats=[(0x800, 1.0), (0x85c, 10.0), (0x860, 10.0), (0x864, 10.0)], bytes_=[(0x838, 5), (0x83c, table)]))
+        assert (e['shape'], e['count'], e['sphere_parts'], len(e['points'])) == ('points', parts, parts, parts), table
+        assert e['radius'] == [10.0, 10.0, 10.0]
+        for x, y, z, *way in e['points']:
+            assert abs(x * x + y * y + z * z - 1) < 1e-4 and way == [x, y, z]
+        assert len({tuple(p) for p in e['points']}) == parts

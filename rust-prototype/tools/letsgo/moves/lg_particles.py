@@ -69,7 +69,7 @@ def said(block):
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`), 'bend' (a distortion emitter, 0x908 = 1: it paints nothing and bends what is behind it).
 # A kind that is not here is read and changes nothing (a distortion emitter then keeps its move from being made).
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'camera_ground', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'bd_push', 'stop_fade', 'converge', 'motion_12', 'rim_unseen', 'camera_file', 'sphere_parts'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'camera_ground', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'bd_push', 'stop_fade', 'converge', 'motion_12', 'rim_unseen', 'camera_file', 'sphere_parts', 'sphere_table'))
 # How far a distortion's shift reaches: the number its program adds to the projected place, in units of the game's world.
 BEND_REACH = 25.0
 
@@ -195,6 +195,27 @@ def read_places(where, vertex):
     return out if any(out) else None
 
 
+def _solid_corners():
+    """The directions of a ball cut in equal parts, by the engine's table number: the two poles, three about a circle, and the
+    corners of the tetrahedron, octahedron, cube, icosahedron, dodecahedron, and of the last two together."""
+    def unit(v):
+        long = math.sqrt(sum(c * c for c in v))
+        return [round(c / long, 6) + 0.0 for c in v]
+
+    golden, signs = (1 + math.sqrt(5)) / 2, (1, -1)
+    two = [[0, 1, 0], [0, -1, 0]]
+    three = [[0, 1, 0], [-1, -1, 0], [1, -1, 0]]
+    four = [[0, -1, 0], [math.sqrt(2 / 9), 1 / 3, math.sqrt(2 / 3)], [math.sqrt(2 / 9), 1 / 3, -math.sqrt(2 / 3)], [-math.sqrt(8 / 9), 1 / 3, 0]]
+    six = [[0, 0, 1], [0, 1, 0], [0, 0, -1], [0, -1, 0], [1, 0, 0], [-1, 0, 0]]
+    cube = [[x, y, z] for x in signs for y in signs for z in signs]
+    twelve = [turn for a in signs for b in signs for turn in ([0, a, b * golden], [a, b * golden, 0], [b * golden, 0, a])]
+    twenty = cube + [turn for a in signs for b in signs for turn in ([0, a / golden, b * golden], [a / golden, b * golden, 0], [b * golden, 0, a / golden])]
+    return [[unit(v) for v in each] for each in (two, three, four, six, cube, twelve, twenty, twelve + twenty)]
+
+
+SPHERE_PARTS = _solid_corners()
+
+
 def emitter(name, block):
     e = {'name': name, 'delay': _i(block, 0x7f4), 'duration': _i(block, 0x7fc), 'count': _f(block, 0x800), 'every': _i(block, 0x808) + 1,
          'life': _i(block, 0x8b8), 'life_random': round(_i(block, 0x8bc) / 100, 4),
@@ -290,6 +311,11 @@ def emitter(name, block):
             unread.add('combine')
     if unread:
         e['unread'] = sorted(unread)
+    if block[0x838] == 5 and 'sphere_table' in ON and block[0x83c] < len(SPHERE_PARTS):
+        # A ball in equal parts by a table (0x83c, a reading of the public descriptions of the engine's volume kinds): one particle
+        # at each of the table's points, flying out its way; the count word does not multiply it (EXPLOSION's 4, 4 and 6 rays).
+        ways = SPHERE_PARTS[block[0x83c]]
+        e.update(shape='points', points=[[*w, *w] for w in ways], count=float(len(ways)), sphere_parts=len(ways))
     return e
 
 

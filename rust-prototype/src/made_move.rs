@@ -2740,7 +2740,8 @@ impl Made {
             let turner = |d: u32| e.turns_with.filter(|_| matches!(d, 9 | 11 | 12 | 16..=18 | 20)).unwrap_or(n as u32);
             // (a ball's parts stand on an even spiral: the height by the part's number, the turn by the golden share; the engine's own
             // table of points is not in the files, a reading)
-            let ball = (e.sphere_parts > 0 && e.shape == "sphere").then(|| index % e.sphere_parts);
+            // (and in equal parts by a table, `points`: the particle takes its own point of it)
+            let ball = (e.sphere_parts > 0 && matches!(e.shape.as_str(), "sphere" | "points")).then(|| index % e.sphere_parts);
             let r = |d: u32| match ball {
                 Some(k) if d == 1 => (k as f32 + 0.5) / e.sphere_parts as f32,
                 Some(k) if d == 2 => (k as f32 * 0.618_034).fract(),
