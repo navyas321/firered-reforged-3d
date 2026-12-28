@@ -1896,7 +1896,7 @@ def bd_pictures(files, images, out_dir):
 def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, gated=False, grids=None):
     """Writes made/<number>.json for Brilliant Diamond's `moves`: `sequence(number)` gives a move's commands (bd.load),
     `system(stem, images)` a particle system's emitters and, into `images`, their pictures by name. Returns the numbers made; a
-    move that does not read keeps our look and is said. `model(name)` gives a move's effect model as (.glb bytes, has a clip),
+    move that does not read keeps our look and is said. `model(name)` gives a move's effect model as (.glb bytes, has a clip, looks),
     None for one that draws nothing. `sounds` is (wwise.Banks, decoder) where the move's own sounds are made."""
     done, absent, read = [], set(), []
     for number in moves:
@@ -1906,7 +1906,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
                 continue
             move = bd.convert(commands, number)
             files, images = {}, {}
-            models, animated, glbs = {}, [], {}
+            models, animated, glbs, looks = {}, [], {}, {}
             for step in move['steps']:
                 if step['do'] != 'model' or not model or step['file'] in models:
                     continue
@@ -1926,6 +1926,8 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
                 glbs[step['file']] = made[0]
                 if made[1]:
                     animated.append(rel)
+                if len(made) > 2 and made[2]:
+                    looks[rel] = made[2]
             points.bake_glb(move, glbs)
             if sounds:
                 wwise.give_waves(move, *sounds, out_dir, 'bd')
@@ -1942,9 +1944,9 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
         except Exception as e:                          # the move keeps our look; Setup goes on
             print('  move not made:', number, type(e).__name__, e)
             continue
-        read.append((number, move, files, models, animated))
+        read.append((number, move, files, models, animated, looks))
     # Written when every move is read: what one move's system says of a picture settles another's stretched sheet.
-    for number, move, files, models, animated in read:
+    for number, move, files, models, animated, looks in read:
         if grids is not None:
             from . import bd_particles
             bd_particles.settle(files, grids)
@@ -1955,7 +1957,8 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
         if gated and lacks(move, files, models):
             continue
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
-            json.dump({'format': FORMAT, 'move': move, 'files': files, 'models': models, 'animated': animated}, f, separators=(',', ':'))
+            json.dump({'format': FORMAT, 'move': move, 'files': files, 'models': models, 'animated': animated,
+                       **({'looks': looks} if looks else {})}, f, separators=(',', ':'))
         done.append(number)
     if absent:
         print('  named by moves and not in the game, so nothing is shown for them (%d): %s' % (len(absent), ', '.join(sorted(absent))))

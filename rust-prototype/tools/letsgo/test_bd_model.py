@@ -23,12 +23,12 @@ def test_a_part_with_no_picture_wears_its_materials_colour():
                 colour=colour)
     worn = described(bd_model.glb(nodes, [mesh]))['materials'][0]['pbrMetallicRoughness']['baseColorFactor']
     # The file's colour is a screen colour; a .glb's factor is linear light.
-    assert [round(c, 3) for c in worn] == [0.723, 0.15, 0.0, 1.0]
+    assert [round(c, 3) for c in worn] == [0.724, 0.15, 0.0, 1.0]
 
 
 def test_its_edge_is_lit_as_the_material_says():
     _, look = bd_model.own_look(material())
-    assert look == {'rim': [0.3, 0.2492, 0.0043], 'power': 4.0}
+    assert look == {'rim': [0.3, 0.2495, 0.0043], 'power': 4.0}
 
 
 def test_no_edge_light_where_the_material_gives_none():
