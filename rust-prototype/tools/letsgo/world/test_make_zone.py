@@ -4423,7 +4423,7 @@ def test_a_sheet_of_ground_that_is_one_layer_keeps_its_own_pictures(tmp_path):
 
 
 # the widths (cells, the wider ground extent) of the donors made_furniture.FROM names, as pieces.part() measured them in Let's Go's rooms
-DONOR_WIDTHS = {('t008r0101', 'shelf06'): 1.24, ('t008r0201', 'showcase_01'): 1.02, ('r003pc01', 'com_pc_map_01'): 1.52, ('t001r0301', 'whiteboard'): 2.23,
+DONOR_WIDTHS = {('t001r0101', 'bm_shelf05'): 0.69, ('t001r0201', 'shelf05_1'): 0.76, ('t008r0201', 'showcase_01'): 1.02, ('r003pc01', 'com_pc_map_01'): 1.52, ('t001r0301', 'whiteboard'): 2.23,
                 ('t001r0201', 'bm_picture01'): 0.79, ('r005r0101', 'machine05_01'): 0.59, ('t003r0101', 'display_screen'): 0.56, ('t007r0401', 'poster02'): 0.99,
                 ('r012r0101', 'teaset01_01'): 0.3, ('r002g0101', 'dustbox01'): 0.45, ('r002r0101', 'cup01_01'): 0.3, ('r025r0101', 'toolbox_bottom'): 0.49,
                 ('r012r0101', 'cutting_board'): 0.42, ('t009gym01', 'tv01'): 1.14, ('r012r0101', 'kitchenset'): 0.34, ('r004d0101', 'signboard_keiziban'): 0.95}
@@ -6659,18 +6659,23 @@ def test_the_rock_past_a_north_edge_stands_as_high_as_the_mountain_beside_it():
 
 
 def test_two_bookshelf_cells_take_one_bookcase_with_books_at_its_own_size(tmp_path):
-    """FireRed's bookcases are two cells wide; a steel locker stood on each of their cells (BUG-5e1a7bf2)."""
-    asked_for = []
+    """FireRed's bookcases are two cells wide; a steel locker stood on each of their cells (BUG-5e1a7c04). A part is named here by the
+    material its picture is (the part's name says nothing: `shelf06` was the locker)."""
+    worn = {('t007r0701', 'bm_shelf01'): ('bm_books01_01', 1.82), ('t001r0101', 'bm_shelf05'): ('bm_shelf05_01', 0.69),
+            ('t001r0201', 'shelf05_1'): ('bm_shelf05_03', 0.76), ('t008r0101', 'shelf06'): ('bm_shelf15_01', 1.24)}
 
     class Fake:
         low, size, wide = {}, {}, {}
 
         def part(self, zone, part, **kw):
-            asked_for.append(part)
-            return 'pieces/%s.glb' % part, set(), {'bm_shelf01': 1.82, 'shelf06': 1.24}[part], False
+            material, wide = worn[zone, part]
+            return 'pieces/%s.glb' % material, set(), wide, False
 
-    zone = dict(zone='z', kind='room', cells=['#######', '.......'])
-    acts = [('act', dict(cell=[x, 0], behavior=0x81)) for x in (0, 1, 2, 3, 5)]
+    zone = dict(zone='z', kind='room', cells=['##########', '..........'])
+    acts = [('act', dict(cell=[x, 0], behavior=b)) for x, b in ((0, 0x81), (1, 0x81), (2, 0x81), (3, 0x81), (5, 0x81), (7, 0x89), (8, 0x8B), (9, 0xA2))]
     made, _ = make_zone.make_things(acts, zone, None, None, None, Fake(), str(tmp_path), lambda line: None)
-    got = [(r['model'], r['at'][0], r['scale'][0]) for r in made]
-    assert got == [('pieces/bm_shelf01.glb', 1.0, 1), ('pieces/bm_shelf01.glb', 3.0, 1), ('pieces/shelf06.glb', 5.5, 0.8065)], got
+    got = [(r['model'][7:-4], r['at'][0], r['scale'][0]) for r in made]
+    assert got == [('bm_books01_01', 1.0, 1), ('bm_books01_01', 3.0, 1), ('bm_shelf05_01', 5.5, 1), ('bm_shelf05_01', 7.5, 1),
+                   ('bm_shelf05_03', 8.5, 1), ('bm_shelf05_03', 9.5, 1)], got
+    from world import made_furniture
+    assert ('t008r0101', 'shelf06') not in made_furniture.FROM.values(), 'the locker (bm_shelf15_01) stands for nothing FireRed draws'
