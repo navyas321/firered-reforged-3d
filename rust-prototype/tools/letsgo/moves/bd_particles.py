@@ -440,8 +440,19 @@ def sheet_said(e, sheet, picture):
     if cells < 2 or not over:
         return
     mode = sheet.get('timeMode', 0)
-    if mode == 1 or sheet.get('animationType', 0) == 1:     # the cell by the particle's speed, or one row of the sheet
-        e['unread'].add('sheet time')
+    row = sheet.get('animationType', 0) == 1
+    if mode == 1:                                           # by the particle's speed: one that never moves holds speed nothing's cell
+        if row or e.get('speed') or e.get('push') or e.get('velocity') or e.get('fall'):
+            e['unread'].add('sheet time')
+            return
+        at = _curve(over)[0][1] if over['minMaxState'] in (1, 2) else 0.0
+        e['play'], e['first'] = 'held', min(max(int(at * cells), 0), cells - 1)
+        return
+    if row:     # one row of the sheet, a random one for each particle: the first row for all of them (a reading)
+        if mode or over['minMaxState'] not in (1, 2):
+            e['unread'].add('sheet time')
+            return
+        e['frames_at'] = [[at, _n(min(value, 1.0) * (across - 0.5) / cells)] for at, value in _curve(over)]
         return
     if mode == 2:                                           # by a frame rate
         e['fps'] = _n(sheet.get('fps', 30.0))

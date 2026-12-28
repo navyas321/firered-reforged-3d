@@ -211,3 +211,16 @@ def test_a_light_key_that_settles_early_is_the_held_one():
     e, unread = {'draw': 'mesh'}, {'combiner lightparam01'}
     bd_particles.light_bd(e, {'_keywords': {'_COMBINER_LIGHTPARAM01'}, '_dissolve_keys': moved}, unread, {})
     assert not unread and e['lit'] == [0.0, 0.0], e
+
+
+def test_a_sheet_played_by_speed_or_by_one_row():
+    curve = {'minMaxState': 1, 'scalar': 0.9999, 'maxCurve': {'m_Curve': [{'time': 0.0, 'value': 0.0}, {'time': 1.0, 'value': 1.0}]}}
+    still = {'speed': 0.0, 'unread': set()}
+    bd_particles.sheet_said(still, {'tilesX': 4, 'tilesY': 1, 'timeMode': 1, 'frameOverTime': curve}, None)
+    assert not still['unread'] and (still['play'], still['first']) == ('held', 0), still
+    moving = {'speed': 0.4, 'unread': set()}
+    bd_particles.sheet_said(moving, {'tilesX': 4, 'tilesY': 1, 'timeMode': 1, 'frameOverTime': curve}, None)
+    assert moving['unread'] == {'sheet time'}, "a particle that moves has a speed of its own"
+    rows = {'speed': 0.4, 'unread': set()}
+    bd_particles.sheet_said(rows, {'tilesX': 8, 'tilesY': 4, 'animationType': 1, 'frameOverTime': curve}, None)
+    assert not rows['unread'] and rows['frames_at'][-1][1] < 8 / 32, "the sweep stays in the first row: %r" % rows
