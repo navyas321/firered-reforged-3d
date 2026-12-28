@@ -36,3 +36,26 @@ def test_flat_ground_a_low_step_a_room_and_let_s_go_s_own_camera_ask_for_none():
     assert sightline.of_zone(step, CELLS, heights, 'route', []) == []
     assert sightline.of_zone(STRIP, CELLS, heights, 'room', []) == []
     assert sightline.of_zone(STRIP, CELLS, heights, 'route', [dict(box=[0, 0, 3, 1])]) == []
+
+
+def test_a_cell_hidden_by_a_house_s_own_model_is_found_as_one_hidden_by_ground_is(tmp_path, monkeypatch):
+    """BUG-5e1a7c0f, Six Island (18, 12): the roof of the house south of the Mart's street hid all of RED."""
+    import json
+
+    import make_zone
+    cells = ['...', '...', '###', '###', '###']
+    roof = [[[x, 3.5, z] for x, z in ((0, 3), (3, 3), (3, 5))], [[x, 3.5, z] for x, z in ((0, 3), (3, 5), (0, 5))]]
+    heights = [[0] * 3 for _ in cells]
+    got = sightline.of_houses([__import__('numpy').array(t, float) for t in roof], cells, heights)
+    assert got and got[0]['box'][3] <= 2 and got[0]['eye'][1] > sightline.TARGET + sightline.BOOM * math.sin(math.radians(sightline.PITCH)), got
+    assert sightline.of_houses([], cells, heights) == []
+    (tmp_path / 'zones').mkdir()
+    monkeypatch.setattr(make_zone.unseen, 'parts', lambda path: [('roof', __import__('numpy').array(roof, float))])
+    zone = dict(zone='isle', cells=cells, heights=heights)
+    house = dict(model='pieces/h.glb', at=[0, 0, 0], house='isle:door:0')
+    out = make_zone.viewed_over_houses(str(tmp_path), 'isle', zone, [house], lambda line: None)
+    assert out['cameras'] == got and json.loads((tmp_path / 'zones' / 'isle.json').read_text())['cameras'] == got
+    ground = dict(got[0], box=[0, 0, 1, 1], eye=[0, 99, 1])
+    kept = make_zone.viewed_over_houses(str(tmp_path), 'isle', dict(zone, cameras=[ground]), [house], lambda line: None)['cameras']
+    assert kept == [ground] + got, 'the ground\'s camera stays, the higher eye first'
+    assert make_zone.viewed_over_houses(str(tmp_path), 'isle', out, [house], lambda line: None) == out
