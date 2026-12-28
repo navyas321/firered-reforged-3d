@@ -56,6 +56,9 @@ def _ground(place, zone, x, z):
     return PLAIN.get(zone.get('kind'), 'ground')
 
 
+LADDERS_UP = frozenset((0x296, 0x297, 0x337))      # FireRed's metatiles that draw a ladder going up (0x285 and 0x2AF: down)
+
+
 def _floor_of(name):
     """The floor a map's name says (`_2f` is 2, `_b1f` is -1), or None."""
     found = re.search(r'_(b?)(\d+)f(?=_|$)', name or '')
@@ -63,13 +66,18 @@ def _floor_of(name):
 
 
 def _up_ladders(place):
-    """The ladder cells whose warp leads to a higher floor: a ladder that only goes up has no opening in the floor. A warp whose floor cannot be
-    told from the names is not one."""
+    """The ladder cells whose warp leads to a higher floor: a ladder that only goes up has no opening in the floor. Where a name has no floor
+    number (BUG-5e1a7bda: Dotted Hole's Sapphire room, Navel Rock's fork), FireRed's own tile says it."""
     own = _floor_of(place.get('id'))
     out = set()
     for warp in place.get('warps', ()):
         there = _floor_of(warp.get('map'))
-        if own is not None and there is not None and there > own:
+        if own is not None and there is not None:
+            up = there > own
+        else:
+            x, z = warp['at']
+            up = place['cells'][z * len(place['tiles'][0]) + x] & METATILE in LADDERS_UP
+        if up:
             out.add(tuple(warp['at']))
     return out
 
