@@ -4041,7 +4041,6 @@ impl Drop for Slow {
     fn drop(&mut self) {
         let ms = self.1.elapsed().as_secs_f32() * 1000.;
         super::title_gate::system_time(self.0, ms);
-        super::crossing_log::note_system(self.0, ms);
         if ms > 3. {
             eprintln!("[SLOW] t={:.3} {} {ms:.1} ms", super::stutter_smoke::seconds(), self.0);
         }
