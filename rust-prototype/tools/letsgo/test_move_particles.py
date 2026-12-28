@@ -1171,9 +1171,9 @@ def test_a_moves_emitter_stands_at_its_own_place_and_turned_as_it_says():
     assert [round(v, 2) for v in one((0.0, 1.0, 0.0), (1.571, 0.0, 0.0))['direction']] == [0.0, 0.0, 1.0]
     plain = one((0.0, 1.0, 0.0), (0.0, 0.0, 0.0))
     assert 'tilt' not in plain and 'path' not in plain
-    # a placed effect is as it was
+    # a placed effect's emitter is turned the same way (test_a_world_emitter_is_turned_as_its_file_says)
     torch = one((0.0, 1.0, 0.0), (1.571, 0.0, 0.0), world=True)
-    assert 'tilt' not in torch and torch['direction'] == [0.0, 1.0, 0.0]
+    assert [round(v, 2) for v in torch['direction']] == [0.0, 0.0, 1.0]
 
 
 def test_a_brilliant_diamond_emitter_stands_where_its_transforms_put_it_and_turned_as_they_say(monkeypatch):
@@ -1653,3 +1653,21 @@ def test_an_emitter_born_on_a_mesh_is_born_at_its_points():
     for held, found in (({'shape': 'mesh', 'speed': 3.0}, meshes), ({'shape': 'mesh', 'speed': 0.0}, {})):
         L.born_on(held, block, found)
         assert held['shape'] == 'mesh', 'the ways of its points, or the mesh itself, are not read'
+
+
+def test_a_world_emitter_is_turned_as_its_file_says():
+    def read(world, turn, own=False):
+        floats = [(0x810, 1.0)] + [(0x970 - 4 * 2 + 4 * i, v) for i, v in enumerate((0.0, 1.0, 0.0))]
+        floats += [(0x788 + 4 * i, v) for i, v in enumerate(turn)]
+        return lg_particles.read(vfxb(block(floats=floats, bytes_=[(0x8aa, 3)] if own else []), block()), world=world)[0]
+    assert read(True, (0.0, 1.5708, 0.0))['tilt'] == [0.0, 1.5708, 0.0]
+    assert [round(v, 4) for v in read(True, (-0.6109, 0.0, 0.0), own=True)['plane']] == [-0.6109, 0.0, 0.0]
+    assert 'plane' not in read(False, (-0.6109, 0.0, 0.0), own=True) and 'plane' not in read(True, (-0.6109, 0.0, 0.0))
+
+
+def test_a_world_part_marked_never_to_die_is_born_once_and_stays():
+    def read(endless):
+        made = block(ints=[(0x8b8, 100)], bytes_=[(0x7f0, 1), (0x8a8, endless)])
+        return lg_particles.read(vfxb(made, block()), world=True)[0]
+    assert read(1)['endless'] is True and 'loop' not in read(1)
+    assert 'endless' not in read(0) and 'loop' not in read(0)
