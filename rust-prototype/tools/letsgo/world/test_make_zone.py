@@ -4762,7 +4762,7 @@ def test_a_town_s_wood_stands_one_tree_to_each_of_fire_red_s_two_by_two():
     """Two Island (30..39,13..14): five of FireRed's firs, each two cells by two, stood as twenty trees in two rows before the camera."""
     zone = dict(zone='isle', kind='town', cells=['......', '######', '######', '......'], walls=['      ', 'tttttt', 'tttttt', '      '])
     out = make_zone.dressed(zone, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False)
-    assert sorted((r['at'][0], r['at'][2], r['scale'][0]) for r in out if r['model'] == 'w') == [(1.0, 2.0, 0.75), (3.0, 2.0, 0.75), (5.0, 2.0, 0.75)]
+    assert sorted((r['at'][0], r['at'][2], r['scale'][0]) for r in out if r['model'] == 'w') == [(1.0, 2.0, 1.0), (3.0, 2.0, 1.0), (5.0, 2.0, 1.0)]      # side by side their crowns meet (BUG-5e1a7c00)
     one = dict(zone='isle', kind='town', cells=['...', '###', '...'], walls=['   ', 'ttt', '   '])
     out = make_zone.dressed(one, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False)
     assert sorted(r['at'][0] for r in out if r['model'] == 'w') == [0.5, 1.5, 2.5], 'a line one deep keeps a tree a cell'
@@ -6395,7 +6395,7 @@ def test_no_tree_stands_between_the_camera_and_who_walks_a_way_between_trees():
         assert not make_zone.hides(firs, FIR['wall_profile'], 32, cell, floors), cell
     near = [r for r in firs if r['at'][2] >= 7 and 3 < r['at'][0] < 7]
     assert near and all(0.18 <= r['scale'][0] < 0.6 for r in near), near
-    assert [r['scale'][0] for r in firs if r['at'] [0] == 1.0 and r['at'][2] >= 7] and all(abs(r['scale'][0] - 0.6) < 0.001 for r in firs if r['at'][0] == 1.0 and r['at'][2] >= 7)
+    assert [r for r in firs if r['at'][0] == 1.0 and r['at'][2] >= 7]      # beside the walk: a full wood's firs may fill their blocks (BUG-5e1a7c00)
     cells = ['##########'] * 4 + ['####..####', '##......##', '##......##', '##########'] + ['..........'] * 3
     walls = gap_map()['walls'][:8] + ['          '] * 3
     low = make_zone.way_open(gap_map(cells=cells, walls=walls))
@@ -6479,6 +6479,19 @@ def test_a_telephone_a_small_thing_or_a_folded_picture_takes_no_row_s_cell():
     assert held == {(5, 1), (3, 3)}, held
 
 
+def test_three_island_s_kitchen_stands_whole_with_its_front_to_the_room():
+    """BUG-5e1a7bf2: FireRed's kitchen answers when read, so the layers' answer took its cells: the room's kitchen row was left out, two bottles
+    on trays stood in its place, and the row's turn would have shown the unit's open back (its front is its own +x)."""
+    zone = dict(zone='three_island_house1', kind='room', cells=['#' * 11] * 2 + ['.' * 11] * 3)
+    asked = [('act', dict(cell=[x, 1], behavior=b)) for x, b in ((8, 0x8A), (9, 0x8A), (10, 0x90))]
+    assert not {(8, 1), (9, 1)} & make_zone.held_by_layers(zone, asked)
+    assert [a['cell'] for _, a in make_zone.given_way(zone, asked)] == [[10, 1]], 'no piece of its own for the kitchen\'s two cells'
+    row, = [r for r in make_zone.furniture_rows(zone) if r.get('part') == 'kitchen01']
+    import numpy as np
+    front = make_zone.unseen.stood(np.array([1.0, 0.0, 0.0]), dict(row, at=[0, 0, 0]))
+    assert np.allclose(front, [0, 0, 1], atol=1e-6), front
+
+
 def deep_map(**more):
     """gap_map with two more ranks of wood behind: door cells (4, 8) (5, 8), dark row 7, foot row 6."""
     walls = ['tttttttttt'] * 4 + gap_map()['walls']
@@ -6532,7 +6545,7 @@ def test_the_firs_behind_a_way_s_mouth_fill_their_blocks_to_the_edge():
     for x in (3.0, 5.0, 7.0):
         for z in (1.0, 3.0):
             assert abs(stood[x, z]['scale'][0] - 0.8) < 0.001 and abs(stood[x, z]['at'][1] - -2.4) < 0.001, stood[x, z]
-    assert all(abs(r['scale'][0] - 0.6) < 0.001 for r in firs if r['at'][0] in (1.0, 9.0) and r['at'][2] < 7), firs
+    assert all(abs(r['scale'][0] - 0.8) < 0.001 for r in firs if r['at'][0] in (1.0, 9.0) and r['at'][2] < 7), firs      # blocks side by side (BUG-5e1a7c00)
     for i in range(17):
         for k in range(51):
             assert _covered(zone, 4.2 + i / 10, k / 10), (4.2 + i / 10, k / 10)      # no ground is seen through the gap
@@ -6596,3 +6609,50 @@ def test_the_ways_in_are_made_again_in_a_player_s_world():
     with open(root / 'installer' / 'recipes' / 'letsgo_world' / 'forest-ways-soft-shade.json', encoding='utf-8') as f:
         row = json.load(f)
     assert row['areas'] == ['bond_bridge', 'green_path'] and row['id'] == 'forest-ways-soft-shade'
+
+
+def test_a_block_fir_stands_on_the_ground_of_the_row_it_stands_in():
+    """Green Path (44, 10): a fir's foot was half a cell under the ground, its height read from its block's north-west cell (BUG-5e1a7c00)."""
+    walls = ['      ', '  tt  ', '  tt  ', '  tt  ', '      ', '  tt  ', '  tt  ']
+    cells = [''.join('#' if c == 't' else '.' for c in row) for row in walls]
+    heights = [[100] * 6 for _ in walls]
+    heights[1][2] = heights[5][2] = 50      # the corner cells alone: a three-row block and a two-row one
+    firs = {r['at'][2]: r['at'][1] for r in _firs(dict(zone='z', kind='route', walls=walls, cells=cells, heights=heights))}
+    assert firs == {3.0: -0.8, 6.0: -0.8}, firs
+    heights[1][2] = heights[5][2] = 150      # and none stands over it
+    firs = {r['at'][2]: r['at'][1] for r in _firs(dict(zone='z', kind='route', walls=walls, cells=cells, heights=heights))}
+    assert firs == {3.0: -0.8, 6.0: -0.8}, firs
+
+
+def _block_wood(walls, **more):
+    cells = [''.join('#' if c == 't' else '.' for c in row) for row in walls]
+    return dict(dict(zone='z', kind='route', walls=walls, cells=cells), **more)
+
+
+def test_block_firs_side_by_side_fill_their_blocks_and_a_tree_alone_keeps_its_size():
+    """A WOOD READ AS AN ORCHARD (BUG-5e1a7c00): a fir 1.5 wide on a block 2 wide left a lane of lawn between every two."""
+    wood = ['          ', 'tttt  tt  ', 'tttt  tt  ', '          ']
+    sizes = {r['at'][0]: r['scale'][0] for r in _firs(_block_wood(wood))}
+    assert sizes == {1.0: 0.8, 3.0: 0.8, 7.0: 0.6}, sizes
+    tall = ['    ', ' tt ', ' tt ', ' tt ', ' tt ', '    ']
+    assert [r['scale'][0] for r in _firs(_block_wood(tall))] == [0.8, 0.8], 'row on row'
+
+
+def test_a_block_fir_grows_only_where_it_hides_no_walked_cell_the_small_one_leaves_seen(monkeypatch):
+    wood = ['      '] * 7 + ['tttttt', 'tttttt']
+    zone = _block_wood(wood)
+    cells = [(x, z) for z in range(7) for x in range(6)]
+    hidden = lambda: {c for c in cells if make_zone.hides(_firs(zone), FIR['wall_profile'], 32, c, lambda a, b: 0.0)}
+    now = hidden()
+    monkeypatch.setattr(make_zone, 'MOUTH', 1)
+    assert now <= hidden(), sorted(now - hidden())
+
+
+def test_the_rock_past_a_north_edge_stands_as_high_as_the_mountain_beside_it():
+    """MT. EMBER (29,9): sky showed at the upper left corner, over the ring past the low part of the north edge, seen from the terrace 7 cells
+    up (BUG-5e1a7bc7). The camera looks north, so there the ring takes the highest edge within its view; no other side changes."""
+    tops = [0.0] * 20 + [7.0] * 20
+    ring = [(5, -1, 'r', 0.0), (8, -2, 'r', 0.0), (30, -1, 'r', 7.0), (-3, -1, 'r', 0.0), (8, -1, '~', 0.0), (-1, 3, 'r', 0.0), (8, 9, 'r', 0.0)]
+    got = make_zone.backdrop(ring, tops)
+    assert [c[3] for c in got] == [0.0, 7.0, 7.0, 0.0, 0.0, 0.0, 0.0], got
+    assert [c[:3] for c in got] == [c[:3] for c in ring]
