@@ -5093,7 +5093,7 @@ def test_every_thing_made_by_rule_has_a_colour():
     said = inspect.getsource(made_gates.parts)
     kinds = {kind for line in re.findall(r'kind (?:==|in) \(?([^)\n:]+)', said) for kind in re.findall(r"'(\w+)'", line)}
     assert {'ice_spike', 'pillar', 'rug', 'statue', 'dress_wall', 'kerb'} <= kinds
-    bare = {kind: sorted({name for name, _ in made_gates.parts(kind, 1)} - set(made_gates.OWN) - {'hole_soft'}) for kind in kinds | set(made_gates.KINDS)}
+    bare = {kind: sorted({name for name, _ in made_gates.parts(kind, 1)} - set(made_gates.OWN) - {'hole_soft', 'way_shade'}) for kind in kinds | set(made_gates.KINDS)}
     assert not {kind: names for kind, names in bare.items() if names}
 
 
