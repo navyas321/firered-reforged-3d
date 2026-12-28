@@ -1,6 +1,9 @@
 """Where a cave gate stands: the floor under its feet, and a gate in a mound of its own (BUG-5e1a7bc5). All places made up."""
+import json
+
 import made_ground
 import make_zone
+import sinnoh_dress
 from test_gate_maps import FACE, Gates, face
 
 DOOR = 5, FACE
@@ -72,3 +75,38 @@ def test_the_mound_stands_round_its_gate():
     free = [(u, v) for u in range(2, 7) for v in range(1, 6) if (u, v) not in cells and (u, v) not in ((4, 5), (4, 4), (4, 3))]
     assert free and {c: got.get(c) for c in free} == {c: want for c in free}
     assert all(got.get((u, v), 0) <= 0.32 for u in range(9) for v in (0, 6)), 'the sand ring stays'
+
+
+def test_the_dress_keeps_a_plug_whole(tmp_path):
+    """A plug's top is a floor row: taken with the floors, the shut way showed its leaning sides and sky (Mt. Ember (41,41))."""
+    plain = dict(model='pieces/floor.glb', at=[1.5, 0, 1.5], turn=0, scale=[1, 1, 1], dress='floor')
+    top = dict(model='pieces/top.glb', at=[2.5, 0, 2.5], turn=0, scale=[1, 1, 1], dress='floor', gate=[[2, 2]])
+    side = dict(model='pieces/side.glb', at=[2.5, 0, 2.5], turn=0, scale=[1, 1, 1], dress='wall', gate=[[2, 2]])
+    when = dict(plain, model='pieces/when.glb', at=[3.5, 0, 3.5], shown_when=[{'flag': 1, 'set': True}])
+    listed = tmp_path / 'models' / 'ember.json'
+    listed.parent.mkdir()
+    listed.write_text(json.dumps(dict(pieces=[plain, top, side, when])), encoding='utf-8')
+    sinnoh_dress.undressed(str(tmp_path), 'ember', shell=True)
+    assert json.loads(listed.read_text(encoding='utf-8'))['pieces'] == [top, side, when]
+    listed = tmp_path / 'models' / 'shut.json'
+    listed.write_text(json.dumps(dict(pieces=[top, when])), encoding='utf-8')
+    assert sinnoh_dress.floored_by(str(tmp_path), 'shut') == set()
+    assert sinnoh_dress.first_floor(str(tmp_path), 'shut') == []
+
+
+def test_out_of_doors_the_dress_lays_no_floor_of_its_own(monkeypatch):
+    """The dress laid its floor from the zone file, which knows no gate: a sheet at the rock's height across the arch (Mt. Ember (14,24))."""
+    monkeypatch.setattr(sinnoh_dress, 'props', lambda pieces, mesh_of: [])
+    monkeypatch.setattr(sinnoh_dress, 'repeat_of', lambda *a: 1.0)
+    monkeypatch.setattr(sinnoh_dress, 'stood', lambda surface, world: ([], None))
+    monkeypatch.setattr(sinnoh_dress, 'pictured', lambda material: material)
+    monkeypatch.setattr(sinnoh_dress, 'role_of', lambda name: 'floor')
+    piece = dict(name='floor01', mesh=0, world=None, materials=[dict(name='m')])
+    zone = dict(zone='mountain', kind='route', cells=['...'], walls=['rrr'], floor=['fff'], floor_kinds={'f': 'ground'})
+    mesh = lambda mesh: dict(triangles=[[(0, 1, 2)]])
+    face_ = [(0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)]
+    said = []
+    assert not [m for m in sinnoh_dress.tiled(zone, [piece], mesh, log=said.append) if m[4]], 'no floor of its own'
+    assert any('mountain' in line for line in said)
+    drawn = sinnoh_dress.tiled(zone, [piece], mesh, first=[face_], log=said.append)
+    assert sum(len(t) for *_, t in drawn) == 1

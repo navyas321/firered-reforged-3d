@@ -108,7 +108,7 @@ def repeat_of(surface, positions, triangles):
     return sorted(said)[len(said) // 2] if said else 1.0
 
 
-def tiled(zone, pieces, mesh_of, floored=(), things=(), first=()):
+def tiled(zone, pieces, mesh_of, floored=(), things=(), first=(), log=print):
     """Grade B: the set's floor picture under the plan's own open cells, the made ice where it is ice, the set's props on a room's free cells. No
     wall and no top (D-1665: those are the first dress's). `floored`: the cells the first dress floored (floored_by): each keeps a floor,
     a shut one too. `things`: the cells something stands on already (stood_by): floored, and given no second thing. `first`: the triangles of the
@@ -168,8 +168,11 @@ def tiled(zone, pieces, mesh_of, floored=(), things=(), first=()):
             (dict(name='ice_frost', made_ice=True), 1.0) if role == 'frost' else worn[role])
         positions, normals, uvs, triangles = [], [], [], []
         quads = [q for r in roles for q in shapes[r]]
-        if role == 'floor' and outdoor and len(first):
+        if role == 'floor' and outdoor:      # nothing of its own: a floor laid from the zone file knows no gate (Mt. Ember)
             quads = list(first)
+            if not quads:
+                log('world: %s: the first dress has no floor face: the second draws none' % zone.get('zone'))
+                continue
         for quad in quads:
             u, v = [quad[1][i] - quad[0][i] for i in range(3)], [quad[2][i] - quad[0][i] for i in range(3)]
             normal = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
@@ -305,6 +308,11 @@ def stood_on(prop, x, z, floor=0.0):
     return [(m, moved, normals, uvs, triangles) for m, _, normals, uvs, triangles in prop]
 
 
+def state(row):
+    """Whether a list's row is a state of the story (a gate's plug, what a flag shows): the dress leaves it whole."""
+    return 'gate' in row or 'shown_when' in row
+
+
 def floored_by(world, name):
     """The cells the first dress floored in the zone `name` (its list as it was kept, else as it is): what undressed() takes the floor of."""
     listed = next((f for f in (os.path.join(world, 'models', name + end) for end in ('.letsgo.json', '.json')) if os.path.isfile(f)), None)
@@ -313,7 +321,7 @@ def floored_by(world, name):
     with open(listed, encoding='utf-8') as f:
         rows = json.load(f)['pieces']
     out = set()
-    for p in (p for p in rows if p.get('dress') == make_zone.FLOOR):
+    for p in (p for p in rows if p.get('dress') == make_zone.FLOOR and not state(p)):
         if p['at'] != [0, 0, 0]:
             out.add((math.floor(p['at'][0]), math.floor(p['at'][2])))
             continue
@@ -333,7 +341,7 @@ def first_floor(world, name):
     if not listed:
         return []
     with open(listed, encoding='utf-8') as f:
-        rows = [p for p in json.load(f)['pieces'] if p.get('dress') == make_zone.FLOOR]
+        rows = [p for p in json.load(f)['pieces'] if p.get('dress') == make_zone.FLOOR and not state(p)]
     import unseen
     return [[tuple(float(v) for v in p) for p in triangle] for row in rows
             for _, t in unseen.parts(os.path.join(world, row['model'])) if len(t) for triangle in unseen.stood(t, row)]
@@ -375,7 +383,7 @@ def undressed(world, name, door=None, facade=None, shell=True):
             shutil.copyfile(os.path.join(models, file), kept)
         with open(kept, encoding='utf-8') as f:
             listed = json.load(f)
-        listed['pieces'] = [p for p in listed['pieces'] if not (p.get('house') == door['id'] if door else p.get('dress') in ((make_zone.FLOOR, 'wall') if shell else (make_zone.FLOOR,)))]
+        listed['pieces'] = [p for p in listed['pieces'] if not (p.get('house') == door['id'] if door else not state(p) and p.get('dress') in ((make_zone.FLOOR, 'wall') if shell else (make_zone.FLOOR,)))]
         for p in listed['pieces']:      # the door's own leaf stays and swings, in the front's doorway
             if door and p.get('door') == door['id']:
                 p['at'] = [p['at'][0], p['at'][1], facade]
@@ -415,14 +423,14 @@ def make(world, name, scene, log=print):
     if door:
         drawn, facade = front(zone, door, pieces, mesh_of)
     elif asked.get('grade', '').startswith('B'):      # the set's floor and wall on FireRed's own shape, never the room whole
-        drawn = tiled(zone, pieces, mesh_of, floored_by(world, name), stood_by(world, name, zone), outdoor_floor(world, name, zone))
+        drawn = tiled(zone, pieces, mesh_of, floored_by(world, name), stood_by(world, name, zone), outdoor_floor(world, name, zone), log=log)
     else:
         try:
             drawn = built(zone, pieces, mesh_of, log)
             shell = True
         except NoRoom as e:
             log('world: %s: the Sinnoh dress: %s' % (name, e))
-            drawn = tiled(zone, pieces, mesh_of, floored_by(world, name), stood_by(world, name, zone), outdoor_floor(world, name, zone))
+            drawn = tiled(zone, pieces, mesh_of, floored_by(world, name), stood_by(world, name, zone), outdoor_floor(world, name, zone), log=log)
     folder = tempfile.mkdtemp()
     try:
         model, settings = as_model(drawn, picture_of, folder)
