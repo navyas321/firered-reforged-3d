@@ -421,6 +421,7 @@ def rock_field(zone):
         if ground == 'sand' and not any(walked(x + a, z + b) for a in (-1, 0, 1) for b in (-1, 0, 1)):
             out[x, z] = (high, 'rock')
     stood_up(zone, cells, heights, rock, out)
+    mouth_open(zone, heights, tops, out)
     return tops, out
 
 
@@ -445,6 +446,16 @@ def stood_behind_mouths(zone, rock, tops, faces):
                     continue
                 tops[u, v] = max(high, tops.get((u, v), faces.get((u, v), (0.0,))[0]))
                 faces.pop((u, v), None)
+
+
+def mouth_open(zone, heights, tops, faces):
+    """The two rows behind a cave gate's door cell lie at its floor: the gate's black dark stands there (make_zone.GATE_MOUTH), and rock
+    raised in them stood in front of it, a brown face with steps inside the arch (BUG-5e1a7bc5)."""
+    for x, z in (tuple(m) for m in zone.get('mouths', ())):
+        for v in (z - 1, z - 2):
+            if (x, v) in tops or (x, v) in faces:
+                tops.pop((x, v), None)
+                faces[x, v] = (round(heights[z][x] / 100, 4), 'rock')
 
 
 def filled(tops, faces, near):
