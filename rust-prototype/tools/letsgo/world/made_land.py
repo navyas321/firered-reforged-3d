@@ -202,4 +202,5 @@ def ice_sheet(settings, texdir, log):
     picture of `settings` is read: ice is never a tint of another surface."""
     model, made, pictures = made_ice.material()
     log('world: an ice sheet is made by rule (made_ice.py): the files hold no sheet of their own')
-    return model, made, made_ice.saved(pictures)
+    # beside the place's own unpacked pictures, so that they go with the work folder: in the temp root they stayed on the player's PC
+    return model, made, made_ice.saved(pictures, tempfile.mkdtemp(dir=os.path.dirname(os.path.abspath(texdir))))
