@@ -97,6 +97,29 @@ pub(super) fn white_out(
     (pages, problem)
 }
 
+/// The healer's scene after a whiteout (BL-2959), once the whiteout's lines are read and the room, built behind the last of them, has
+/// faded in whole: FireRed starts her words after its fade (field_screen_effect.c; BUG-5e1a7c2d: MOM spoke over a half dark room).
+fn after_whiteout_scene(field: &mut Field, simulation: &mut Simulation) {
+    if field.after_whiteout.is_none() || field.whiteout_to.is_some() {
+        return;
+    }
+    if simulation.game.dialogue.is_some() || simulation.game.busy() || simulation.game.pending_script.is_some() {
+        return;
+    }
+    // The line on black is read: the room fades in (field_screen_effect.c state 6).
+    if field.fade.is_held() {
+        field.fade.start(super::script_music::FADE_FROM_BLACK, 0);
+    }
+    if field.fade.active() || !simulation.game.fade_done {
+        return;
+    }
+    let Some(script) = field.after_whiteout.take() else { return };
+    // The healer speaks: her name on the text box, as when talking to her.
+    let map = simulation.world.map(&simulation.game.map);
+    let name = map.npcs.iter().find(|n| map.service(n) == Some(firered_native_prototype::Service::Heal)).map_or(String::new(), |n| n.name.clone());
+    simulation.game.pending_script = Some((script, name));
+}
+
 /// The move of a whiteout, behind a black screen, once no line but the last (where he scurried to) is up.
 pub(super) fn whiteout_arrives(field: &mut Field, simulation: &mut Simulation) {
     if simulation.game.dialogue.as_ref().is_some_and(|(_, pages, at)| field.whiteout_to.is_some() && *at + 1 < pages.len()) {
@@ -4838,19 +4861,7 @@ pub(super) fn update(
     if field.after_whiteout.is_some() && field.whiteout_to.is_none() {
         field.actors.face_talker(&simulation.game, true);
     }
-    // The after-whiteout scene starts once the whiteout's lines are read (BL-2959).
-    if simulation.game.dialogue.is_none() && !simulation.game.busy() && simulation.game.pending_script.is_none() {
-        if let Some(script) = field.after_whiteout.take() {
-            // The line on black is read: the room, built behind it, fades in (field_screen_effect.c state 6).
-            if field.fade.is_held() {
-                field.fade.start(super::script_music::FADE_FROM_BLACK, 0);
-            }
-            // The healer speaks: her name on the text box, as when talking to her.
-            let map = simulation.world.map(&simulation.game.map);
-            let name = map.npcs.iter().find(|n| map.service(n) == Some(firered_native_prototype::Service::Heal)).map_or(String::new(), |n| n.name.clone());
-            simulation.game.pending_script = Some((script, name));
-        }
-    }
+    after_whiteout_scene(&mut field, &mut simulation);
     note_text_song(&mut field, &simulation, &mut script_music);
     // FLASH is a technique (field_move.rs FH-6, FH-15): in a dark cave, once it is on, its Pokemon comes out and lights the cave by itself;
     // nothing is chosen. The same scene a card's FLASH starts (below, `flash_use`), with FH-17's Pokemon.
@@ -10180,6 +10191,20 @@ pub(crate) mod trainer_battle_tests {
         assert!(simulation.went_through, "the way-through's dark waits for the room that is moved to");
         assert!(field.fade.cover_z() < 100, "the line on black is over the black");
         assert_ne!(simulation.game.map, "route1", "moved behind the black");
+        // The line read: the room fades in, and no word of the healer's scene is begun until it has (BUG-5e1a7c2d).
+        simulation.game.dialogue = None;
+        for _ in 0..3 {
+            after_whiteout_scene(&mut field, &mut simulation);
+            assert!(field.fade.active() && simulation.game.pending_script.is_none() && field.after_whiteout.is_some(), "she waits for the fade");
+        }
+        field.fade.tick(600.);
+        // (and for the dark of the way through, while the room is not drawn)
+        simulation.game.fade_done = false;
+        after_whiteout_scene(&mut field, &mut simulation);
+        assert!(simulation.game.pending_script.is_none(), "she waits for the room");
+        simulation.game.fade_done = true;
+        after_whiteout_scene(&mut field, &mut simulation);
+        assert!(simulation.game.pending_script.is_some() && field.after_whiteout.is_none() && !field.fade.active(), "then she speaks");
         // Poisoned to the last: said where he fell, and only the last page takes him home.
         let (mut field, mut simulation) = (Field::new(0), start(&world));
         let (pages, _) = white_out(&mut simulation, state, data, &mut field, Lost::Poison);
