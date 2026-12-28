@@ -2305,7 +2305,7 @@ impl Made {
                 };
                 let turn = if takes("rotation") {
                     let spin = parent.spin + (pr(11) - 0.5) * parent.spin_random;
-                    parent.turn_random * pr(9) + parent.rotation * (1. - parent.rotation_random * pr(12)) + spin * travel(parent.spin_drag, when - born).0
+                    parent.turn_random * (pr(9) - 0.5) + parent.rotation * (1. - parent.rotation_random * pr(12)) + spin * travel(parent.spin_drag, when - born).0
                 } else {
                     0.
                 };
@@ -2408,7 +2408,7 @@ impl Made {
                 })
             });
             let spin = e.spin + (r(11) - 0.5) * e.spin_random;
-            let turn = e.turn_random * r(9) + e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0 + turned;
+            let turn = e.turn_random * (r(9) - 0.5) + e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0 + turned;
             // A card stretched along its flight stands by that flight: only a half turn at birth turns it, end for end.
             let turn = if e.draw != "stretched" { turn } else if e.rotation.cos() < -0.999 { std::f32::consts::PI } else { 0. };
             // The material's word says whether the second colour is used; without it, a mask picture's or a mixing material's.
@@ -3435,6 +3435,16 @@ mod tests {
         assert_eq!((first.len(), &first), (3, &second));
         let [first, second] = turns("");
         assert_ne!(first, second);
+    }
+
+    #[test]
+    fn a_random_turn_at_birth_lies_either_way_of_the_born_angle() {
+        // The programs' own words (ew106's kirakira): angle = born + (chance - 0.5) * random.
+        let m = lone(r#"{"count":200,"life":50,"size":[5,5,5],"rotation":0.785,"turn_random":0.5}"#);
+        let turns: Vec<f32> = m.sprites(1., |_, _| Anchor { pos: [0.; 3], yaw: 0. }).iter().map(|s| s.turn - 0.785).collect();
+        let (low, high) = turns.iter().fold((1f32, -1f32), |(l, h), &x| (l.min(x), h.max(x)));
+        assert_eq!(turns.len(), 200);
+        assert!((-0.2501..-0.15).contains(&low) && (0.15..0.2501).contains(&high), "{low} {high}");
     }
 
     #[test]

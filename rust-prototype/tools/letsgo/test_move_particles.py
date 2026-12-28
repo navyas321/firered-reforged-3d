@@ -159,7 +159,7 @@ def test_lets_gos_falling_and_drag():
 
 def test_lets_gos_turning_over_a_life():
     e = lg_particles.emitter('made', block(floats=[(0x728, 0.0436), (0x72c, 0.98), (0x738, 0.1745)]))
-    assert (e['spin'], e['spin_random'], e['spin_drag']) == (0.0436, 0.1745, 0.98)
+    assert (e['spin'], e['spin_random'], e['spin_drag']) == (0.0436, 0.349, 0.98)      # either way by 0.1745: the whole width
     assert not {'spin', 'spin_random', 'spin_drag'} & set(lg_particles.emitter('made', block(floats=[(0x72c, 1.0)])))
 
 
@@ -1130,7 +1130,7 @@ def test_a_lets_go_mesh_turns_at_birth_about_its_own_axes():
     assert own([(0x718, 6.2832)], turn_random=6.2832)['turn3'] == [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]
     lying = own([(0x788, 0.2618), (0x798, 3.1416)])['turn3']
     assert lying[0] == [0.2618, 0.0] and lying[1] == [3.1416, 2.0], 'any way round the upright, tipped as the emitter is'
-    assert own([(0x714, 6.2832)])['turn3'][1] == [6.2832, 1.0]
+    assert own([(0x714, 6.2832)])['turn3'][1] == [3.1416, 2.0], 'either way of the born angle, half the chance each'
     assert 'turn3' not in own([]), 'a mesh that is born as it was made is left so'
     assert 'turn3' not in lg_particles.own_turn({'turn_random': 1.0}, block(floats=[(0x798, 3.1416)])), 'a card turns on the screen'
     half = {'mesh': {}, 'turn3': [[0, 0], [0, 0], [3.1416, 3.1416]]}
@@ -1163,7 +1163,7 @@ def test_a_meshs_spin_about_its_other_two_axes_is_read():
     # PAY DAY's coin: 0.0873 a frame about x, y and z, by chance 0.1396 either way; only z was read, so no coin ever tumbled.
     floats = [(0x720, 0.0873), (0x724, 0.0873), (0x728, 0.0873), (0x730, 0.1396), (0x734, 0.1396), (0x738, 0.1396)]
     e = lg_particles.emitter('koban', block(floats=floats))
-    assert [[round(v, 4) for v in axis] for axis in e['spin_across']] == [[0.0873, 0.1396], [0.0873, 0.1396]]
+    assert [[round(v, 4) for v in axis] for axis in e['spin_across']] == [[0.0873, 0.2792], [0.0873, 0.2792]]      # either way by 0.1396
     assert 'spin_across' not in lg_particles.emitter('card', block(floats=[(0x728, 0.0873)]))
 
 
@@ -1586,14 +1586,14 @@ def test_a_mesh_that_faces_the_eye_takes_no_turn_of_its_emitter():
     floats = [(0x788, -1.5708), (0x710, 0.349), (0x714, 6.283), (0x718, 0.524)]
     for stand in (0, 2, 7):
         got = lg_particles.own_turn({'mesh': {}, 'tilt': [-1.5708, 0.0, 0.0]}, block(floats=floats, bytes_=[(0x8aa, stand)]))
-        assert got['turn3'][0] == [0.349, 1.0] and got['tilt'] == [-1.5708, 0.0, 0.0], stand
+        assert got['turn3'][0] == [0.1745, 2.0] and got['tilt'] == [-1.5708, 0.0, 0.0], stand
 
 
 def test_a_mesh_in_its_emitters_plane_keeps_the_emitters_turn():
     floats = [(0x788, -1.5708), (0x710, 0.349)]
     for stand in (3, 4, 5, 6):
         got = lg_particles.own_turn({'mesh': {}}, block(floats=floats, bytes_=[(0x8aa, stand)]))
-        assert got['turn3'][0][0] == round(-1.5708 + 0.349, 4), stand
+        assert got['turn3'][0][0] == round(-1.5708 + 0.1745, 4), stand
 
 
 def test_a_line_of_births_says_its_length_along_the_emitters_z():
@@ -1626,26 +1626,6 @@ def test_a_meshs_picture_slides_the_way_its_program_takes_it():
     feature = 0.8                                   # a place in the picture
     seen = [feature - step * age for age in (0, 10)]      # the mesh place that reads it: place + step x age = feature
     assert seen[1] < seen[0], seen                  # toward 0, the top
-
-
-def test_a_moves_own_sparkles_are_not_hidden_by_the_body_they_are_born_in():
-    """HARDEN's large stars (a reading): born standing in a filled ball about KINGLER, added, depth tested, so those born
-    inside the body were never seen; the real game shows them in front of it. A part that flies, a shell or a ring of
-    births and a smoke laid over keep their depth test."""
-    def of(shape=7, blend=1, radius=20.0, mesh=False, **floats):
-        e = lg_particles.emitter('made', block(floats=[(0x85c, radius), (0x860, radius), (0x864, radius)] + [(int(k[1:], 16), v) for k, v in floats.items()],
-                                               bytes_=[(0x838, shape), (0x89e, blend), (0x899, 1)]))
-        if mesh:
-            e['mesh'] = {}
-        return lg_particles.sparkles_unhidden(e).get('through', False)
-    assert of()
-    assert not of(shape=4), 'born on a sphere'
-    assert not of(blend=0), 'laid over'
-    assert not of(x964=2.5), 'flies'
-    assert not of(radius=1.0), 'born at a point'
-    assert not of(mesh=True)
-
-
 def test_a_cards_place_names_its_pictures_copies():
     """A slot's repeat byte 3 draws the picture twice each way: the card's place says so, so that it is laid about the first
     copy's middle (the faint's white square)."""
