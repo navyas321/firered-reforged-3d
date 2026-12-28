@@ -378,7 +378,9 @@
       {"cells": [18, 4, 1, 1], "from": "r025r0101", "part": "chair08_1"},
       {"cells": [25, 11, 1, 1], "from": "r025r0101", "part": "chair08_1"}],
     "route16_gate_1f": [
-      {"cells": [10, 15, 2, 3], "from": "t007r0801", "part": "stairs_01_02_002", "turn": 270}]
+      {"cells": [10, 15, 2, 3], "from": "t007r0801", "part": "stairs_01_02_002", "turn": 270},
+      {"cells": [3, 1, 2, 0], "from": "t004r0101", "part": "window05_01", "turn": 270, "wall": true},
+      {"cells": [8, 1, 2, 0], "from": "t004r0101", "part": "window05_01", "turn": 270, "wall": true}]
   },
   "cave_sets": {"cave": "cave", "rock_tunnel": "cave", "tanoby_ruins": "cave", "mt_ember": "mountain", "sevii_islands_123": "mountain", "seafoam_islands": "cave_seafoam", "navel_rock": "cave_navel", "digletts_cave": "cave_diglett"},
   "room_sets": {"pokemon_center": "room_center", "mart": "room_mart", "department_store": "room_mart", "trainer_tower": "room_tower", "_gym": "room_gym", "cave": "cave", "island_harbor": "room_harbor", "game_corner": "room_corner", "safari_zone_building": "room_lodge", "silph_co": "room_hideout"},

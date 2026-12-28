@@ -162,6 +162,7 @@ pub(super) fn hold_look_files(screen: Res<battle_screen::Screen>, director: Res<
         if !kit.external.is_empty() || !scenes.0.is_empty() {
             kit.external.clear();
             scenes.0.clear();
+            scenes.1.clear();
             mats.forget_external();
         }
         return;
@@ -176,6 +177,9 @@ pub(super) fn hold_look_files(screen: Res<battle_screen::Screen>, director: Res<
         }
         for file in models {
             scenes.0.entry(format!("letsgo_effects/{file}")).or_insert_with_key(|path| server.load(GltfAssetLabel::Scene(0).from_asset(path.clone())));
+        }
+        for (file, clip) in made.motions_drawn() {
+            scenes.1.entry(format!("{file}#{clip}")).or_insert_with(|| server.load(GltfAssetLabel::Animation(clip).from_asset(format!("letsgo_effects/{file}"))));
         }
         for table in made.tables_drawn() {
             let path = format!("letsgo_effects/{table}");
@@ -230,7 +234,7 @@ pub(super) fn widen_held(held: &HashMap<String, Handle<Image>>, images: &mut Ass
 
 /// Let's Go's effect models the dressed rows ask for, loaded at the game's start (O4); empty without Let's Go.
 #[derive(Resource, Default)]
-pub(super) struct LookScenes(pub HashMap<String, Handle<Scene>>);
+pub(super) struct LookScenes(pub HashMap<String, Handle<Scene>>, pub HashMap<String, Handle<AnimationClip>>);
 
 /// One of Let's Go's effect models on the look playing: which look (its serial) and which of the row's models.
 #[derive(Component)]
