@@ -45,7 +45,7 @@ def test_no_made_place_has_a_wall_one_cannot_see():
             made = json.load(f)
         with open(os.path.join(MADE, 'zones', file), encoding='utf-8') as f:
             zone = json.load(f)
-        left = unseen.cells(MADE, name, zone, made.get('pieces', []), made.get('solid', []), diagonal=zone.get('kind') in ('town', 'route'))
+        left = unseen.cells(MADE, name, zone, made.get('pieces', []), made.get('solid', []), ledge=zone.get('kind') in ('town', 'route'))
         # a ledge's rim over water is seen by its drop and takes no block (the maker passes it on as `rim`), so it is no unseen wall
         rimmed = unseen.rims(MADE, name, zone, left) if left else set()
         left = [c for c in left if c not in rimmed]
@@ -87,16 +87,6 @@ def test_a_wall_firered_does_not_draw_takes_no_block(tmp_path):
         assert unseen.cells(str(tmp_path), 'z', dict(cells=['.##'], doors=[]), drawn, [], own=False) == []
     finally:
         unseen.parts = real
-
-
-def test_a_ledge_s_side_run_is_seen_by_a_drop_on_its_diagonal():
-    """D-2036: the maker lays no rock on a ledge's side run; a drop to a walk on its diagonal shows it."""
-    floor = lambda y: ('g', y)
-    shut, walked = [(1, 0)], {(0, 0), (2, 1)}
-    tops = {(0, 0): floor(1.0), (1, 0): floor(1.0), (2, 1): floor(0.5)}
-    assert unseen.alike(shut, walked, tops) == shut
-    assert unseen.alike(shut, walked, tops, diagonal=True) == []
-    assert unseen.alike(shut, walked, {**tops, (2, 1): floor(1.5)}, diagonal=True) == shut, 'a walk above is no drop'
 
 
 def test_the_rim_of_a_ledge_is_seen_by_the_drop_beside_it():
