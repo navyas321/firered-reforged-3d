@@ -368,6 +368,13 @@ impl ScriptFade {
         self.count += 1;
     }
 
+    /// The screen is black at once and stays so until a fade from black (a whiteout's way home, BUG-5e1a7bd4).
+    pub fn hold_black(&mut self) {
+        self.mode = FADE_TO_BLACK;
+        self.elapsed = None;
+        self.held = Some(FADE_TO_BLACK);
+    }
+
     /// The fade is under way (IsPaletteNotActive is false): the script waits.
     pub fn active(&self) -> bool {
         self.elapsed.is_some()

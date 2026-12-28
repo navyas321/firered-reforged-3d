@@ -288,6 +288,32 @@ mod tests {
         }
     }
 
+    /// OWNER 12-28 (D-2017): asleep, a Pokemon's eyes are shut for as long as it sleeps: a motion that keys its eyes (the hit, the cry)
+    /// does not open them, the one following RED and the one lying on a map as the battler; they open when it wakes.
+    #[test]
+    fn asleep_the_eyes_stay_shut_whatever_the_motion_keys_and_wherever_it_stands() {
+        use super::super::{sleep_eyes, Character, EyeStep, Role};
+        for (name, role) in [("battle", Role::Battle(0)), ("follower", Role::Follower), ("placed", Role::Npc(10))] {
+            let mut app = App::new();
+            app.init_resource::<Assets<Mesh>>().init_resource::<Time>().add_systems(Update, sleep_eyes);
+            let open = app.world_mut().resource_mut::<Assets<Mesh>>().add(Mesh::from(Rectangle::new(1., 1.)));
+            let block = Arc::new(block_of(r#"{"lg_faces":{"parts":{"Eye":{}},"clips":{},"blink":[]}}"#).expect("the block"));
+            let face = FacePart { block, name: "Eye".into(), open: open.clone(), cells: Vec::new(), held: true };
+            let mut character = Character::new("pikachu", role);
+            (character.ready, character.asleep) = (true, true);
+            let part = app.world_mut().spawn((EyeStep::new(Vec2::new(0., -0.5), open.clone()), face, Mesh3d(open.clone()))).id();
+            let root = app.world_mut().spawn(character).id();
+            app.world_mut().entity_mut(root).add_child(part);
+            app.update();
+            assert_ne!(app.world().get::<Mesh3d>(part).unwrap().0, open, "{name}: shut while it sleeps, motion or none");
+            // Awake again, the motion's own cell is the face systems' to set; a part no motion holds opens here.
+            app.world_mut().get_mut::<Character>(root).unwrap().asleep = false;
+            app.world_mut().get_mut::<FacePart>(part).unwrap().held = false;
+            app.update();
+            assert_eq!(app.world().get::<Mesh3d>(part).unwrap().0, open, "{name}: open when it wakes");
+        }
+    }
+
     /// A battler or figure with one eye part whose block holds the blink list [shut 2, half 2's half] and the tracks `clips`, run
     /// through the game's face and blink systems: what its part shows at each of `frames` updates at 60 a second, with the motion
     /// `current` playing. 's' shut, 'h' half, 't' the track's own cell, '.' rest.
