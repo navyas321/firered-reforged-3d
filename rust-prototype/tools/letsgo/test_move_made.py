@@ -2177,3 +2177,13 @@ def test_the_record_beside_three_sounds_cues_draws_nothing():
         assert made.lacks(move, {}, {}) == ['unread 0x77']
     finally:
         made.lg_particles.ON = on
+
+
+def test_a_one_picture_card_whose_picture_slides_or_grows_takes_its_set():
+    """A set that only slid the picture or grew it over the particle's life was dropped, and the card's picture stood still."""
+    slot = {'slot': 0, 'file': 'p', 'wrap': ['clamp', 'clamp']}
+    for said in ({'slide': [0.0, -0.01]}, {'times_step': [0.01, 0.0]}):
+        e = {'name': 'a', 'blend': 'add', 'picture': {'file': 'pictures/p.png'}, 'places': [dict(said), {}]}
+        assert made._lay_one(e, {'slots': [slot]}) and e['places'] == [said], said
+        e = {'name': 'a', 'blend': 'add', 'picture': {'file': 'pictures/p.png'}, 'places': [dict(said), {}]}
+        assert not made._lay_one(e, {'slots': [dict(slot, repeat=[2, 1])]}), 'how it lies on a picture drawn twice is not read'
