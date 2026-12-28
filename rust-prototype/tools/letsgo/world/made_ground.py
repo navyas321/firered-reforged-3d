@@ -200,28 +200,16 @@ def flights(zone, of='stairs'):
     stairs |= shut
     under = {x for x, _ in shut}
     out = {(x, z): (heights[z][x] / 100, FALL_ROW if x in under else stair_rise(zone, stairs, x, z)) for x, z in stairs}
-    return {**out, **summit_stair(zone)} if of == 'stairs' else out
-
-
-SUMMIT_STEP = 0.5      # cells: what a row of the stair down a summit's flank falls
-
-
-def summit_stair(zone):
-    """{(x, z): (its middle's height, its rise)} of FireRed's stair past a summit's floor (summit_edge): shut cells floored as stairs, from the
-    edge down, a step a row (BUG-5e1a7bdb: left at the floor's height they stood over the falling flank as a brown block)."""
-    edge = summit_edge(zone)
-    kinds, floor = zone.get('floor_kinds', {}), zone.get('floor')
-    if edge is None or not floor:
-        return {}
-    cells = zone['cells']
-    heights = zone.get('heights') or [[0] * len(row) for row in cells]
-    out = {}
-    for x in range(len(cells[edge])):
-        z = edge + 1
-        while z < len(cells) and x < len(cells[z]) and cells[z][x] == '#' and kinds.get(floor[z][x]) == 'stairs':
-            out[x, z] = (round(heights[edge][x] / 100 - (z - edge - 0.5) * SUMMIT_STEP, 4), SUMMIT_STEP)
-            z += 1
+    if of == 'stairs':      # a shut flight past a way out climbs as the zone's heights say, the north end higher
+        out.update({(x, z): (heights[z][x] / 100, added_cells.OPEN_STEP / 100) for x, z in shut_flights(zone)})
     return out
+
+
+def shut_flights(zone):
+    """{(x, z)}: the shut cells floored as stairs: FireRed's rock stair past a way out (added_cells writes that letter on no other shut
+    cell). One kind of flight: nothing of any maker's stands on them."""
+    kinds, floor = zone.get('floor_kinds', {}), zone.get('floor')
+    return {(x, z) for z, row in enumerate(zone.get('cells', ())) for x, c in enumerate(row) if c == '#' and floor and kinds.get(floor[z][x]) == 'stairs'}
 
 
 def sunk_bed(zone):
@@ -385,12 +373,16 @@ def rock_field(zone):
     if zone.get('south_walls') is not None:
         tops = tiered(tops, rock, zone['south_walls'])
     face = rock - top
-    stairs, falls = flights(zone), flights(zone, 'waterfall')
+    stairs, falls, shut_stairs = flights(zone), flights(zone, 'waterfall'), shut_flights(zone)
     near = lambda x, z: ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))
 
     def source(x, z):      # (height, the ground it wears) a top or a walked cell hands the face beside it
         if (x, z) in tops:
             return tops[x, z], 'rock'
+        if (x, z) in shut_stairs:      # its north edge, on the ground of the walk at its anchored end
+            ground = next((kinds.get(floor[n][x], plain) for n in (*range(z + 1, len(cells)), *range(z - 1, -1, -1))
+                           if (x, n) not in shut_stairs and cells[n][x] not in '#~ '), 'rock')
+            return round(heights[z][x] / 100 + abs(stairs[x, z][1]) / 2, 4), ground
         if not (0 <= z < len(cells) and 0 <= x < len(cells[z])) or cells[z][x] in '#~ ' or (x, z) in falls:
             return None
         if (x, z) in stairs:      # a flight hands on its top level: its middle stood a step beside it that neither end of it has
