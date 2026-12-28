@@ -824,16 +824,19 @@ def path_rim(half):
 
 def rim_pieces(q, edged):
     """A level path face `q` with outline corners (`edged`) as [(four corners, the blend picture's row at each)]: the leaf band made_land.RIM_WIDE
-    wide inside the outline, clear soil beyond it (BUG-5e1a7c21). With three outline corners the outline is the slant across the face, and
+    wide inside the outline, clear soil beyond it (BUG-5e1a7c21). With three outline corners the lawn's corner is rounded (made_land.PATH_ROUND), and
     the lawn whole beyond it: nothing stands at the rim's own half-seen row but the outline."""
     sides = [(q[n], q[(n + 1) % 4]) for n in range(4) if edged[n] and edged[(n + 1) % 4]]
     lone = [q[n] for n in range(4) if edged[n] and not (edged[n - 1] or edged[(n + 1) % 4])]
     if edged.count(True) == 3:
         inner = edged.index(False)
-        a, b, c = q[(inner + 1) % 4], q[(inner + 3) % 4], q[inner]
-        nx, nz = a[2] - b[2], b[0] - a[0]
-        size = math.hypot(nx, nz) * (1 if (c[0] - a[0]) * nx + (c[2] - a[2]) * nz > 0 else -1)
-        far = lambda p: ((p[0] - a[0]) * nx + (p[2] - a[2]) * nz) / size      # below zero past the slant
+        o, c = q[(inner + 2) % 4], q[inner]      # the lawn's corner and the soil's
+        sx, sz = math.copysign(1, c[0] - o[0]), math.copysign(1, c[2] - o[2])
+
+        def far(p):      # below zero past the round corner
+            a, b = (p[0] - o[0]) * sx, (p[2] - o[2]) * sz
+            r = made_land.PATH_ROUND
+            return r - math.hypot(r - a, r - b) if a < r and b < r else min(a, b)
     else:
         def off(p, a, b):
             ux, uz = b[0] - a[0], b[2] - a[2]
