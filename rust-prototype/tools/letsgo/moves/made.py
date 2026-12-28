@@ -2304,18 +2304,23 @@ def _save_whole():
 
 
 def _place(part, path):
-    """`part` becomes `path`. Where `path` already holds the same bytes it is left alone (another process may be reading it);
-    Windows refuses a replace while one does, so that is asked again."""
-    if os.path.isfile(path):
-        with open(part, 'rb') as a, open(path, 'rb') as b:
-            same = a.read() == b.read()
-        if same:
-            return os.remove(part)
+    """`part` becomes `path`, once and whole: moves share pictures, and another worker may be reading one or putting it in place.
+    A picture that stands with the same bytes is left alone. Windows denies a read or a replace of a file another process holds, and
+    a rename onto one that has just come to stand: each is asked again. A picture that stands and still cannot be written over is
+    kept, so that the move is not lost for it (the pool makes such moves again, one after another)."""
     for _again in range(100):
         try:
+            if not os.path.isfile(path):
+                return os.rename(part, path)
+            with open(part, 'rb') as a, open(path, 'rb') as b:
+                same = a.read() == b.read()
+            if same:
+                return os.remove(part)
             return os.replace(part, path)
-        except PermissionError:
+        except (PermissionError, FileExistsError):
             time.sleep(0.05)
+    if os.path.isfile(path):
+        return os.remove(part)
     os.replace(part, path)
 
 

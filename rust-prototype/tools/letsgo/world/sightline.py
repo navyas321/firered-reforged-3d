@@ -139,6 +139,20 @@ def boxes(asking):
     return out
 
 
+def led(box, walked):
+    """`box` a cell larger to the north, west and east where a walked cell lies there: the game takes a box by the cell he is in and eases
+    the eye from where it is, so the rise begins a cell before the ledge near the eye would reach him (BUG-5e1a7bf8, Route 23 (12,19)).
+    The south side, towards the eye, is what hides him: none is added there."""
+    x0, z0, x1, z1 = box['box']
+    if any((x, z0 - 1) in walked for x in range(x0, x1)):
+        z0 -= 1
+    if any((x0 - 1, z) in walked for z in range(z0, z1)):
+        x0 -= 1
+    if any((x1, z) in walked for z in range(z0, z1)):
+        x1 += 1
+    return dict(box, box=[x0, z0, x1, z1])
+
+
 def settle(drawn, asking, walked, heights, own=(), log=lambda line: None):
     """(camera rows, the cells no eye shows) for the walked cells `asking`, measured against `drawn` (triangles): each takes the least eye
     that shows it, touching ones one box; then every walked cell a box holds is proved against the box the game takes (Let's Go's `own`
@@ -153,7 +167,8 @@ def settle(drawn, asking, walked, heights, own=(), log=lambda line: None):
         wanted[c] = pitch
         if bar != FROM:
             part.add(c)
-    out = boxes(wanted)
+    there = set(walked)
+    out = [led(b, there) for b in boxes(wanted)]
     others = {}
     for c in sorted(walked):
         if c not in unseen:
