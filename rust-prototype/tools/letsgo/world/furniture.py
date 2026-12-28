@@ -183,11 +183,12 @@ def walls(parts, origin):
             else:
                 runs.append([row[1], row[2], row[4]])
         faces += [{'z': round(widest, 3), 'from': round(x0, 3), 'to': round(x1, 3), 'top': round(top, 3), 'taken': []} for x0, x1, top in runs]
-    shell = lambda name: name in walled or last(name).startswith(('wood_base', 'combg', 'comlight'))      # the room itself
-    things = [b for b in bodies(parts, origin) if not shell(b['name']) and b['top'] > 0.05]
+    # the room itself: its walls, floor and wall tops (their faces are left out before the bodies are joined, or a thing on the floor would be one with it)
+    shell = lambda name: name in walled or last(name).startswith(('wood_base', 'base_', 'combg', 'comlight')) or 'floor' in last(name)
+    things = [b for b in bodies([(n, t) for n, t in parts if not shell(n)], origin) if b['top'] > 0.05]
     boxes = [(b['box'][0], b['box'][2], b['box'][1], b['box'][3], b['bottom'], b['top'], last(b['name'])) for b in things]
     for name, triangles in placed:      # a wall part's own band or sill that stands out of the face
-        if shell(name):
+        if shell(name) and not last(name).startswith('base_') and 'floor' not in last(name):
             for t in triangles:
                 xs, ys, zs = ([p[i] for p in t] for i in range(3))
                 if max(zs) - min(zs) < FACE_FLAT and max(xs) - min(xs) > 0.01 and max(ys) - min(ys) > 0.001:
