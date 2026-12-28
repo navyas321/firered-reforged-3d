@@ -545,6 +545,12 @@ def faces_eye(e, block):
     if 'mesh' not in e or block[0x8aa] != 1:
         return e
     e['stands'] = 'view'            # the turn Brilliant Diamond's view-aligned meshes get
+
+    # A flat ring turned to the eye takes no chance turn about x or y, which would tip it edge on: PSYCHIC's rings stand
+    # upright in the real game, and none of Brilliant Diamond's flat facing meshes holds such a turn (a reading).
+    pos = e['mesh'].get('pos')
+    if pos and 'turn3' in e and max(p[2] for p in pos) - min(p[2] for p in pos) < 1e-3:
+        e['turn3'] = [[0.0, 0.0] if k < 2 and share else [high, share] for k, (high, share) in enumerate(e['turn3'])]
     unread = [u for u in e.pop('unread', ()) if u != 'stand 1']
     if unread:
         e['unread'] = unread

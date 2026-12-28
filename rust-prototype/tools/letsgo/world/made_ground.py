@@ -153,9 +153,15 @@ def shut_ground(zone):
             ledge = c in LEDGE_CELLS and (floor[z][x] == ' ' or kinds.get(floor[z][x]) == 'grass')
             if not (bare_cell or ledge):
                 continue
-            round_ = {floor[b][a] for b in range(max(0, z - 1), min(len(floor), z + 2)) for a in range(max(0, x - 1), min(len(floor[b]), x + 2))
-                      if cells[b][a] != '~' and cells[b][a] not in LEDGE_CELLS}
-            round_ = {l for l in round_ - {' '} if kinds.get(l) not in NO_GROUND}
+            for far in (1, 2):      # the inside of a shut mass has no ground beside it: the ground two cells off (BUG-5e1a7bd1)
+                near = [floor[b][a] for b in range(max(0, z - far), min(len(floor), z + far + 1))
+                        for a in range(max(0, x - far), min(len(floor[b]), x + far + 1)) if cells[b][a] != '~' and cells[b][a] not in LEDGE_CELLS]
+                near = [l for l in near if l != ' ' and kinds.get(l) not in NO_GROUND]
+                round_ = set(near)
+                if far == 2 and len(round_) > 1:      # two cells off, a ground that holds three in four is the one (a gate's foot on a beach)
+                    round_ = {l for l in round_ if 4 * near.count(l) >= 3 * len(near)} or round_
+                if round_:
+                    break
             if len(round_) == 1 and kinds.get(next(iter(round_))) in BARE:
                 out[z][x] = next(iter(round_))
     return dict(zone, floor=[''.join(row) for row in out])
@@ -317,6 +323,27 @@ def risen(zone):
     return sum(after[min(p)] > before[min(p)] for p in patches), len(patches)
 
 
+SHUT_UP = 1.0      # cells: what a shut mass beside a sand walk stands over it
+
+
+def stood_up(zone, cells, heights, rock, faces):
+    """Raises in `faces` a shut rock cell that lies level with a sand walk beside it, with rock behind it, and the cell behind: flat at the
+    walk's own height it read as ground one can walk on, where FireRed draws rock taller than a man (Navel Rock, BUG-5e1a7bd7). A rock one
+    cell deep is a ledge's or a shore's edge and stays."""
+    floor, kinds = zone.get('floor'), zone.get('floor_kinds', {})
+    if not floor:
+        return
+    up = {}
+    for (x, z), (high, _) in faces.items():
+        for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            a, b, behind = x + dx, z + dz, (x - dx, z - dz)
+            if (0 <= b < len(cells) and 0 <= a < len(cells[b]) and cells[b][a] not in '#~ ' and kinds.get(floor[b][a]) == 'sand'
+                    and abs(heights[b][a] / 100 - high) < EDGE and behind in rock and abs(faces.get(behind, (high + 9,))[0] - high) < EDGE):
+                up[x, z] = up[behind] = round(high + SHUT_UP, 4)
+    for cell, high in up.items():
+        faces[cell] = (high, 'rock')
+
+
 def rock_field(zone):
     """({top cell: its height}, {face cell: (its height, the ground it wears)}) of a town's or a route's rock. A cell of the zone's `tops` is a
     top: flat, all that touch at one height, a course over the highest walk nearest any of them (a rock cell's own height). Every other rock
@@ -393,6 +420,7 @@ def rock_field(zone):
     for (x, z), (high, ground) in list(out.items()):
         if ground == 'sand' and not any(walked(x + a, z + b) for a in (-1, 0, 1) for b in (-1, 0, 1)):
             out[x, z] = (high, 'rock')
+    stood_up(zone, cells, heights, rock, out)
     return tops, out
 
 

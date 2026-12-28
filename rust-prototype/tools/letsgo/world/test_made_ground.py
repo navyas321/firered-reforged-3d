@@ -1594,3 +1594,32 @@ def test_two_columns_of_one_flight_climb_alike_where_the_ground_at_one_foot_lies
                 heights=[[81, 81], [56, 56], [31, -9]], kind='route')
     stairs = {(0, 1), (1, 1)}
     assert [made_ground.stair_rise(zone, stairs, x, 1) for x in (0, 1)] == [0.5, 0.5]
+
+
+def test_the_inside_of_a_shut_mass_takes_the_sand_two_cells_off_and_no_lawn():
+    """Navel Rock, right of the gate: a shut cell with only shut cells round it wore the zone's lawn, a band along the rock's foot
+    (BUG-5e1a7bd1)."""
+    zone = dict(zone='x', kind='route', cells=['.##'] * 3, walls=['   '] * 3, floor=['s  '] * 3, floor_kinds={'s': 'sand', 'g': 'grass'})
+    assert made_ground.laid(zone)['floor'] == ['sss'] * 3
+    lawn = dict(zone, cells=['.##.'] * 3, walls=['    '] * 3, floor=['s  g'] * 3)
+    assert made_ground.laid(lawn)['floor'] == ['ss g'] * 3, 'the cell beside the lawn stays lawn'
+
+
+def test_a_shut_mass_beside_a_sand_walk_stands_higher_than_the_walk():
+    """Navel Rock: the shut ground beside the walk lay flat at its height and read as ground one can walk on (BUG-5e1a7bd7). A rock one
+    cell deep is an edge and stays."""
+    zone = dict(zone='x', kind='route', cells=['.##~'] * 3, walls=[' rr '] * 3, floor=['s  s'] * 3, floor_kinds={'s': 'sand', 'g': 'grass'},
+                heights=[[81, 81, 81, 0]] * 3)
+    _, faces = made_ground.rock_field(zone)
+    assert [faces[1, 1][0], faces[2, 1][0]] == [1.81, 1.81]
+    _, faces = made_ground.rock_field(dict(zone, cells=['.#~~'] * 3, walls=[' r  '] * 3))
+    assert faces[1, 1][0] < 1.5, 'one deep: an edge'
+    _, faces = made_ground.rock_field(dict(zone, floor=['g  g'] * 3))
+    assert faces[1, 1][0] < 1.5, 'a lawn walk keeps its edge'
+
+
+def test_a_gate_s_foot_on_a_beach_is_sand_though_one_lawn_cell_lies_two_off():
+    """Three Isle Port (14,3), left of the gate: one lawn cell two off kept the shut cell at the gate's foot in lawn (BUG-5e1a7bc5)."""
+    zone = dict(zone='x', kind='route', cells=['.####'] * 5, walls=['     '] * 5, floor=['g    ', 's    ', 's    ', 's    ', 's    '],
+                floor_kinds={'s': 'sand', 'g': 'grass'})
+    assert made_ground.laid(zone)['floor'][2][2] == 's'
