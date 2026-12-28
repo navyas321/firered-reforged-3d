@@ -72,6 +72,19 @@ def of_houses(drawn, cells, heights):
     return boxes(pitches(rises(drawn, walked, heights), CHEST, CHEST))
 
 
+def reached(drawn, cells, heights):
+    """Those of the walked `cells` a camera box can show RED on from the chest up (D-2074): the steepest one sees over every roof of
+    `drawn` south of it, and none lies over the cell itself."""
+    import numpy as np
+    from . import terrace
+    if not len(drawn):
+        return set(cells)
+    over = terrace.heights_over(np.array(drawn, float), list(cells), (0.5, 0.5))
+    return {c for c, rows in rises(drawn, cells, heights).items()
+            if all(top <= CHEST + d * slope(STEEPEST, CHEST) for d, top in rows)
+            and all(y - (heights[c[1]][c[0]] / 100 if heights else 0.0) <= CHEST for y in over.get(c, ()))}
+
+
 def of_zone(flat, cells, heights, kind, own):
     """The camera boxes of an out-of-doors zone with rows `cells`, its level ground `flat` and Let's Go's own cameras `own` (their cells are theirs)."""
     if kind not in ('town', 'route'):

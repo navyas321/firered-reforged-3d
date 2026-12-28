@@ -2336,7 +2336,8 @@ def kept_open(zone, blind):
 
 
 def behind_houses(world, name, zone, rows):
-    """The walked cells of `zone` to close behind the houses among its placed pieces `rows` (behind.py)."""
+    """The walked cells of `zone` to close behind the houses among its placed pieces `rows` (behind.py): those no camera box can
+    show RED on (D-2074; viewed_over_houses gives the others theirs)."""
     houses = [unseen.stood(t, row) for row in rows if row.get('house') and not row.get('turn')
               for _, t in unseen.parts(os.path.join(world, row['model']))]
     if not houses or zone.get('kind') not in ('town', 'route'):
@@ -2353,6 +2354,7 @@ def behind_houses(world, name, zone, rows):
         pitch = json.load(f)['views']['open'][0]
     hid = behind.hidden(houses, walked, lambda x, z: heights[z][x] / 100 if heights else 0.0, pitch)
     people = {tuple(c) for layer in layers for k, c in layer.get('cells', {}).items() if k.startswith('npc:')}
+    hid -= sightline.reached([tri for part in houses for tri in part], sorted(hid), heights)
     return behind.closed(zone['cells'], hid, behind.needed(zone, layers), people)
 
 
