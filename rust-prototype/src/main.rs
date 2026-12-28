@@ -1395,8 +1395,6 @@ fn main() {
         .insert_resource(gamepad::PadSmoke::new(pad_smoke, base.join("pad-smoke-result.json")))
         .insert_resource(MaxFps(args.iter().position(|a| a == "--max-fps").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<f64>().ok()).filter(|n| *n >= 1.)))
         .add_systems(Last, max_fps)
-        .add_systems(Last, crossing_log::frame_end)
-        .add_systems(bevy::app::SpawnScene, (crossing_log::spawn_start.before(bevy::scene::scene_spawner), crossing_log::spawn_end.after(bevy::scene::scene_spawner_system)))
         .insert_resource(smoke::Replay::new(
             smoke,
             base.join("smoke-result.json"),
@@ -1772,6 +1770,8 @@ fn main() {
         .init_resource::<report::ReportScreen>()
         .add_systems(PreUpdate, report::controls.after(gamepad::translate).after(launcher_smoke::drive))
         .add_plugins(cpu_copies::HandOver)
+        // The crossing and long-frame lines (after DefaultPlugins: it times the render world too).
+        .add_plugins(crossing_log::install)
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<recap::GrayMaterial>::default())
         .add_systems(Startup, recap::setup)
         .add_systems(Last, fade::drawn)

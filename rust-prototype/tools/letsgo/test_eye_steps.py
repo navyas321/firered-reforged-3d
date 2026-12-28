@@ -74,9 +74,10 @@ def test_the_shut_cell_of_an_eye_on_a_sheet_of_two_columns_is_the_games_own():
     # across (scale 2), at translate 1. The clip's translate is added to the raw place BEFORE that scale: its frames 0, 10, 20, 30 are
     # then one column's open, half shut, shut and lowered; added after it they are open, another eye's arc, open and an empty cell.
     # So the shut place is (raw + closed) x scale, and from a model written at (raw + rest) x scale the step is the difference x scale.
-    assert eye_steps.face_shift((1.0, 0.5), (1.0, 0.0), (2.0, 1.0)) == (0.0, 0.5)
-    assert eye_steps.face_shift((0.5, 0.0), (1.0, 0.0), (2.0, 1.0)) == (-1.0, 0.0)
-    # an axis the sheet is laid once along keeps the plain difference: an eye that already rests on the closed cell takes no step
+    assert eye_steps.face_shift((1.0, 0.5), (1.0, 0.0), (2.0, 1.0)) == (0.0, -0.5)
+    assert eye_steps.face_shift((0.5, 0.0), (1.0, 0.0), (2.0, 1.0)) == (1.0, 0.0)
+    # (the translate is taken off the coordinate, so the step goes the other way: test_face_rule.py)
+    # an axis the sheet is laid once along steps by the difference itself: an eye that already rests on the closed cell takes no step
     assert eye_steps.face_shift((0.0, 0.5), (0.0, 0.5), (1.0, 1.0)) == (0.0, 0.0)
 
 

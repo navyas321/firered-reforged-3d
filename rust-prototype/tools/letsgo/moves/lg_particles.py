@@ -321,6 +321,33 @@ def child(e, block, parent, life, size):
     e['duration'] = life
 
 
+def takes_colour(e, parent):
+    """A child that takes its parent's colour wears it IN PLACE of its own, not times it: ROCK THROW's chunks, a tan of their own
+    born of a tan boulder, are tan in Let's Go and were nearly black multiplied (a reading of the real game's frames). Written into
+    the child's record as the parent's colour stands at the birth, its alpha times the child's; the second colour stays the child's."""
+    of = e.get('born_of')
+    if not of or 'colour' not in of['inherit']:
+        return
+
+    def stood(keys, k):
+        keys = keys or [[0.0, 1.0, 1.0, 1.0]]
+        at = of['at']
+        for a, b in zip(keys, keys[1:]):
+            if a[0] <= at <= b[0]:
+                return a[k] + (b[k] - a[k]) * ((at - a[0]) / (b[0] - a[0]) if b[0] > a[0] else 1.0)
+        return keys[0][k] if at < keys[0][0] else keys[-1][k]
+
+    bright = parent['bright'] if parent.get('bright', 0) > 0 else 1.0
+    e['colour'] = [[0.0] + [round(stood(parent.get('colour'), k) * stood(parent.get('tint'), k) * bright, 4) for k in (1, 2, 3)]]
+    e.pop('colour_low', None)
+    share = stood([key[:2] for key in parent.get('alpha') or [[0.0, 1.0]]], 1) * stood([key[:2] for key in parent.get('tint_alpha') or [[0.0, 1.0]]], 1)
+    if share != 1.0:
+        for keys in ('alpha', 'alpha_low'):
+            if e.get(keys) or keys == 'alpha':
+                e[keys] = [[t, round(v * share, 4)] for t, v in e.get(keys) or [[0.0, 1.0]]]
+    of['inherit'] = [what for what in of['inherit'] if what != 'colour']
+
+
 def path_of(held):
     """[[frame, x, y, z]] of an emitter's own movement (its `EAET` part: three words, the second the number of keys, then a
     position and its frame each, the frames from the emitter's start); empty where the bytes are not that."""
@@ -685,6 +712,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
                     made['lit'] = [_f(block, 0x680), _f(block, 0x684)]
             if parents.get(e['at']) in placed:
                 child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'], out[placed[parents[e['at']]]]['size'])
+                takes_colour(made, out[placed[parents[e['at']]]])
             if places:
                 where = places_of(block)
                 # (a program may read fewer sets than its block holds, and no turn it holds by chance)
