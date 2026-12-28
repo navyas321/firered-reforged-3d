@@ -27,6 +27,14 @@ def _three(b, at):
     return [_f(b, at + 4 * i) for i in range(3)]
 
 
+def turns(block):
+    """The four angle triples a particle turns by, about its own axes: born (0x700), by chance (0x710), spin (0x720), spin by
+    chance (0x730). An axis whose byte (0x8b0, 0x8b1, 0x8b2) is 0 takes no turn at all, whatever the triples hold for it
+    (BUG-5e1a7c27: DIG's heap turned about every axis, and lies level in Let's Go)."""
+    on = [block[0x8b0 + i] != 0 for i in range(3)]
+    return [[v if on[i] else 0.0 for i, v in enumerate(_three(block, at))] for at in (0x700, 0x710, 0x720, 0x730)]
+
+
 def _keys(b, where, wide):
     """[[time, value x wide]] of a table, as many keys as its count word says."""
     count, table = where
@@ -97,7 +105,8 @@ def stands_by_yaw(block):
     """0x8aa 7: the program turns the card's corner by the particle's own angles with the camera's yaw added about the upright,
     and reads no turn of the emitter's. With no angle of its own (born, by chance) it is an upright card that faces the eye's
     yaw; with one the card is not built (none of FireRed's moves' cards)."""
-    return block[0x8aa] == 7 and not any(_three(block, 0x700) + _three(block, 0x710))
+    born, chance = turns(block)[:2]
+    return block[0x8aa] == 7 and not any(born + chance)
 
 
 def _motion(block):
@@ -108,12 +117,13 @@ def _motion(block):
         e['fall'] = fall
     if 0 < _f(block, 0xc0) < 1:
         e['drag'] = _f(block, 0xc0)
-    spin, more = _f(block, 0x728), _f(block, 0x738)
+    _, _, spins, mores = turns(block)
+    spin, more = spins[2], mores[2]
     if spin or more:
         e['spin'], e['spin_random'] = spin, 2 * more      # either way by the filed figure
         if 0 < _f(block, 0x72c) < 1:
             e['spin_drag'] = _f(block, 0x72c)
-    across = [[_f(block, 0x720 + 4 * i), 2 * _f(block, 0x730 + 4 * i)] for i in range(2)]
+    across = [[spins[i], 2 * mores[i]] for i in range(2)]
     if any(v for axis in across for v in axis):     # about x and y: what a mesh tumbles by (PAY DAY's coins)
         e['spin_across'] = across
     size = _three(block, 0x9c0)
@@ -241,11 +251,12 @@ def emitter(name, block):
         e['through'] = True
     # The turn a particle is born with, three angles from 0x700. A half turn alone is the lower jaw of a bite (the upper one's
     # picture turned over), and a mesh takes it; any other turn about the line of sight is a card's alone (`card_turn`).
-    x, y, z = _three(block, 0x700)
+    born, chance = turns(block)[:2]
+    x, y, z = born
     if not x and not y and abs(abs(z) - math.pi) < 0.01:
         e['rotation'] = abs(z)
-    if _f(block, 0x718):                                # a random turn at birth; the turn all start with is not read
-        e['turn_random'] = abs(_f(block, 0x718))
+    if chance[2]:                                       # a random turn at birth; the turn all start with is not read
+        e['turn_random'] = abs(chance[2])
     if block[0x7f2]:                                    # it fires by the distance it goes, not by the clock
         e['travels'] = True
         unit = _f(block, 0x824)                         # one particle each this far (read by its place after gravity: a reading)
@@ -618,7 +629,7 @@ def turned(e, block):
 def card_turn(e, block):
     """A card's turn at birth about the line of sight, of any size (HARDEN's stars stand as an X: their upright picture an eighth
     turned). The sign is the spin's (a reading)."""
-    z = _f(block, 0x708)
+    z = turns(block)[0][2]
     if z and 'mesh' not in e and 'rotation' not in e:
         e['rotation'] = round(z, 4)
     return e
@@ -628,7 +639,7 @@ def born_turned(e, block):
     """A card in its emitter's plane or flat (0x8aa 3, 4) born turned by its block's angles at 0x700, by chance at 0x710, about x or
     y: its `turn3` as `own_turn` writes a mesh's, all three (a reading of program 3 of ew060_at_beam.ptcl: PSYBEAM's glow, a quarter
     about x and y, lies along the beam). Turned about z alone it keeps `rotation`."""
-    born, chance = _three(block, 0x700), _three(block, 0x710)
+    born, chance = turns(block)[:2]
     if block[0x8aa] == 4:      # a flat card's chance about x or y would tip it off its ground: its program is not traced, left as it lies
         chance = [0.0, 0.0, 0.0]
     if 'mesh' in e or block[0x8aa] not in (3, 4) or not any((born[0], born[1], chance[0], chance[1])):
@@ -674,7 +685,7 @@ def own_turn(e, block):
     # (a card that stands in its emitter's plane takes them too: each particle tipped by chance)
     if ('mesh' not in e and e.get('draw') != 'own') or 'turn3' in e:
         return e
-    born, chance = _three(block, 0x700), _three(block, 0x710)
+    born, chance = turns(block)[:2]
     held = block[0x8aa] in (3, 4, 5, 6)
     emitter, either = (_three(block, 0x788), _three(block, 0x794)) if held else ([0.0] * 3, [0.0] * 3)
     if 'plane' in e:
@@ -817,7 +828,7 @@ def born_together(emitters, blocks):
         return
     first = {}
     for i, (e, block) in enumerate(zip(emitters, blocks)):
-        chance = block[0x710:0x71c]
+        chance = struct.pack('<3f', *turns(block)[1])
         if 'mesh' in e and any(chance) and 'born_of' not in e:
             key = (e.get('count'), e.get('every'), e.get('delay'), e.get('duration'), e.get('life'), bytes(chance))
             if key in first:
