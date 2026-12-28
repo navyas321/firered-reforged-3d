@@ -1,4 +1,5 @@
 """Setup made Let's Go's moves one after another (10.6 minutes on an update). Side by side they write the same files."""
+import builtins
 import hashlib
 import os
 import sys
@@ -136,3 +137,54 @@ def test_a_move_that_is_neither_made_nor_named_is_printed_and_counted(tmp_path, 
     done = made.make(str(waza), str(tmp_path / 'out'), manifest, workers=1)
     said = capsys.readouterr().out
     assert 26 not in done and 'move 26 lost: no gate names it' in said and ', 1 lost' in said, said
+
+
+def saving(monkeypatch):
+    """A worker's way of saving, for the length of a test."""
+    from PIL import Image
+    Image.init()
+    monkeypatch.setattr(Image.Image, 'save', Image.Image.save)      # put back after
+    made._save_whole()
+    monkeypatch.setattr(made.time, 'sleep', lambda _s: None)
+    return lambda shade, path: Image.new('L', (2, 2), shade).save(str(path))
+
+
+def test_a_shared_picture_another_worker_holds_is_asked_for_again(tmp_path, monkeypatch):
+    """EARTHQUAKE was dropped whole: Windows denies the read of a picture another worker is putting in place."""
+    save, path, held = saving(monkeypatch), tmp_path / 'p.png', [None, None]
+    save(3, path)
+    real = builtins.open
+
+    def busy(file, *a, **k):
+        if str(file) == str(path) and held:
+            held.pop()
+            raise PermissionError(13, 'Permission denied', str(file))
+        return real(file, *a, **k)
+    monkeypatch.setattr(builtins, 'open', busy)
+    save(3, path)                                                    # the second move's save of the same picture
+    assert not held and os.listdir(tmp_path) == ['p.png']
+
+
+def test_a_picture_that_came_to_stand_meanwhile_is_not_put_over(tmp_path, monkeypatch):
+    """Both workers found no picture; the one that is second must not take the first one's from under its readers."""
+    save, path = saving(monkeypatch), tmp_path / 'p.png'
+    save(3, path)
+    there, looked = os.path.isfile, []
+    monkeypatch.setattr(made.os.path, 'isfile', lambda p: there(p) if str(p) != str(path) or looked else looked.append(1) is not None)
+    monkeypatch.setattr(made.os, 'replace', lambda *a: (_ for _ in ()).throw(AssertionError('put over a standing picture')))
+    save(3, path)
+    assert looked and os.listdir(tmp_path) == ['p.png']
+
+
+def test_a_save_that_fails_on_a_picture_that_stands_does_not_lose_the_move(tmp_path, monkeypatch):
+    save, path = saving(monkeypatch), tmp_path / 'p.png'
+    save(3, path)
+    stood = path.read_bytes()
+
+    def denied(*_a):
+        raise PermissionError(13, 'Permission denied', str(path))
+    monkeypatch.setattr(made.os, 'replace', denied)
+    save(9, path)
+    assert path.read_bytes() == stood and os.listdir(tmp_path) == ['p.png']
+    # (and it is said to the pool: two contents under one name are made again one after another)
+    assert made._WROTE[os.path.abspath(path)] != __import__('hashlib').sha1(stood).hexdigest()

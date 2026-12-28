@@ -5572,6 +5572,34 @@ def made_gate(gate, zone, model, materials, pictures, world, fences=()):
     return out, files
 
 
+def flap_worn(world, zone, dress, things, flaps):
+    """(`things`, their files) with each flap (flap_cells) wearing the counter's own front in the counter's line, its top its own (made_gates
+    'flap'): a flat white-blue front stood in the grey counter of the Trainer Tower's lobby (BUG-5e1a7b85)."""
+    worn_ = dress.get('room_counter')
+    if not worn_:
+        return things, set()
+    source, material, repeat = worn_
+    with open(DRESS, encoding='utf-8') as f:
+        pitch = json.load(f)['room_pitch']
+    height = dress.get('edges', {}).get('r', {}).get('tall') or made_rooms.TALL
+    out, files = [], set()
+    for thing in things:
+        out.append(thing)
+        cells = {tuple(c) for c in thing.get('gate', ())}
+        if not cells or not cells <= flaps:
+            continue
+        x, z = next(iter(cells))
+        rows = [''.join('#' if (i, j) in cells else '.' for i in range(x + 2)) for j in range(z + 2)]
+        # (the south face alone, a hair proud of the flap's own block)
+        quads = [(c, kind, [((p[0], p[1], p[2] + 0.003), uv) for p, uv in corners], normal)
+                 for c, kind, corners, normal in made_rooms.walls(rows, height, pitch, repeat, counters=cells) if c in cells and tuple(normal) == (0, 0, 1)]
+        model, settings = made_rooms.model_of(quads, material, (source[0], source[1]))
+        piece, more = made_piece(world, model, (source[0], settings, source[2]), zone)
+        out.append(dict(thing, model=piece['model'], at=[0, thing['at'][1], 0], turn=0))
+        files |= set(more) | {piece['model']}
+    return out, files
+
+
 def flap_cells(asked):
     """The cells of a shut barrier that stands between two of FireRed's counter cells: the counter's flap (BUG-5e1a7b85). The room's walls
     draw nothing there and the flap's one part, which the story can open, stands in its place."""
@@ -6921,6 +6949,8 @@ class Maker:
                     busy = busy_of(world, name)
                     dry_falls = bool(made_water.falls_of(zone)) and not water_at_hand(romfs, work, zone, lakes)
                     walled_in = lift_dress(romfs, world, work, name, zones, dress)
+                    placed_, their_flaps = flap_worn(world, zone, walled_in, placed_, flap_cells(asked[name]))
+                    used |= their_flaps
                     def whole(cells, tiles):      # the place's pieces over one layout of its cells: the dress's, on the made ground or between the made walls
                         wet = harbour_feet(zone) - {(x, z) for x, z, _ in zone.get('hall_deck', ())}      # (the hall itself is a deck)
                         cells = made_water.under_rocks(dict(zone, cells=cells))['cells'] if sea or zone.get('pools') else cells      # a whole rock: no side under it

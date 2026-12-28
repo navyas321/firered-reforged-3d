@@ -43,7 +43,9 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - The gate on the S.S. ANNE's empty dock now closes the whole gangway.
 - On Route 23 and the Sevii Islands, where a rock or a house stands between you and the camera, the view now rises higher.
 - In the Trainer Tower lobby the white partition stands on its arm of the counter, where a post stood on the floor.
-- The flap in the Trainer Tower lobby's counter stands as one part on its own cell, its top whole and its front in the counter's line.
+- The flap in the Trainer Tower lobby's counter stands as one part on its own cell, its top whole and its front in the counter's line, in the counter's own front with a white lip and a red line.
+- Walking into such a spot, the view starts to rise a step earlier.
+- Where the ground steps up toward you, the ledge's far edge is drawn as rock instead of a dark line.
 - Dirt paths have a clean, narrow leafy edge: no more thin stripes beside them.
 - Dirt paths that touch now wear their leafy edge round the outside, with none between their cells.
 - In Vermilion City the person in the house who could not be reached can be walked up to, and the TV in the Cerulean City house answers again.
@@ -67,8 +69,8 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - PSYCHIC's and CONFUSION's balls of light stand before the foe and colour its body, and none hangs in the trees behind it.
 - A spark, star or burst that is large at its birth is seen at that size in its first picture.
 - A battle no longer opens on a flat blue screen or a half-drawn field: the screen stays covered until the ground, the trees and the Pokémon are there.
-- SOLAR BEAM looks up into the sky with its ball and beam in the picture.
-- The rings, sparks and balls of many moves, EXPLOSION, FIRE SPIN and DOUBLE-EDGE among them, now grow and shrink as they appear.
+- SOLAR BEAM's ball of light and its beam are now seen in the sky.
+- The rings, sparks and balls of many moves, EXPLOSION, FIRE SPIN and DOUBLE-EDGE among them, now appear at the sizes the game's own files give them.
 - The rings of a stat going up climb from the body's middle to over the head, and no ring lies on the ground.
 - After your Pokémon faints, "Use next POKéMON?" is now written once.
 - Dotted Hole's floors below the entrance are dry stone with a pale platform and a flat slab.
@@ -77,3 +79,4 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - While your Pokémon faints, the foe stays where it stands.
 - A tall cliff corner ends on one edge, with no thin leaning piece beside it.
 - Braille messages on the way to the Ruby, in the Dotted Hole and in the Sapphire Room show as grey plates with yellow dots, not as rock.
+- Setup no longer loses a move's effect when two moves share a picture.
