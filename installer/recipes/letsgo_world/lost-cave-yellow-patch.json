@@ -1,0 +1,12 @@
+{
+ "id": "lost-cave-yellow-patch",
+ "areas": [
+  "lost_cave_room11",
+  "lost_cave_room12",
+  "lost_cave_room13",
+  "lost_cave_room14"
+ ],
+ "changes": "In an added cave, the floor FireRed draws with its cave's yellow sand tiles is a sand ground",
+ "gains": "The reward rooms of Lost Cave have their yellow patch in the middle of the floor",
+ "at": "2.2.8"
+}
