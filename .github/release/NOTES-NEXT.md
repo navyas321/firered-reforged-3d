@@ -69,3 +69,4 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - The rings of a stat going up climb from the body's middle to over the head, and no ring lies on the ground.
 - After your Pokémon faints, "Use next POKéMON?" is now written once.
 - While your Pokémon faints, the foe stays where it stands.
+- Setup no longer loses a move's effect when two moves share a picture.
