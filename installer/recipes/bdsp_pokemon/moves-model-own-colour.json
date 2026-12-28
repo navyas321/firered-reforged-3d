@@ -3,5 +3,5 @@
   "areas": ["moves"],
   "changes": "A Brilliant Diamond effect model that wears no picture takes its material's colour and edge light",
   "gains": "HAMMER ARM's arm glows orange where it showed flat white, and other moves' models like it show their own colours",
-  "at": "2.2.8"
+  "at": "2.2.9"
 }

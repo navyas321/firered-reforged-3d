@@ -3,5 +3,5 @@
   "areas": "all",
   "changes": "A picture that only shifts another is never drawn as a colour, whatever the other's blend words; effect models with no picture and a shadow share are lit from above",
   "gains": "GIGA IMPACT's rocks are dark with a thin lit edge, and HAMMER ARM's arm is darker underneath",
-  "at": "2.2.8"
+  "at": "2.2.9"
 }

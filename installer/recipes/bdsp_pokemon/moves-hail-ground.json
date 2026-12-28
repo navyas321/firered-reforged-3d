@@ -3,5 +3,5 @@
   "areas": ["moves"],
   "changes": "The stones and drops that meet the ground in Brilliant Diamond hop and lie on it, as its files have them",
   "gains": "Hail is seen on the field while it lasts, and not only as it falls",
-  "at": "2.2.8"
+  "at": "2.2.9"
 }
