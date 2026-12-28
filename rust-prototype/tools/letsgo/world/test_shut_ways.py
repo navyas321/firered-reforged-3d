@@ -139,6 +139,16 @@ def test_a_door_in_a_mound_gets_no_gatehouse():
     assert zone['mouth_boxes'] == [[5.0, 6.0, 0.0, make_zone.SLAB_TALL, 3.0, 4.0]] and zone['mouth_darks'] == [3.0]
 
 
+def test_the_rock_behind_a_mound_s_door_stands_over_its_slab():
+    """Its dark is as tall as the slab; over rock a cell high its roof stood out of the mound, a black hole over the door (BUG-5e1a7bc5,
+    Ruin Valley)."""
+    zone, zones = mound()
+    make_zone.buildings(zone, zones, Posts(), shuts={(5, 4): FLAG})
+    got = stand(zone)
+    assert all(got[u, 3] >= make_zone.SLAB_TALL + 0.05 for u in range(3, 8)), {u: got.get((u, 3)) for u in range(3, 8)}
+    assert all(got[u, 3] <= 2.4 for u in range(3, 8)), 'a mound, not a tower'
+
+
 def test_a_post_stands_at_each_side_of_a_mound_s_door():
     zone, zones = mound()
     rows, _, taken = make_zone.buildings(zone, zones, Posts())
@@ -189,3 +199,48 @@ def test_a_mound_s_post_is_white_stone_capped_as_firered_draws_it():
     assert top['post_cap'] > top['post_band'] > top['post_stone'] > 1.0
     light = lambda name: sum(made_gates.OWN[name][:3])
     assert light('post_cap') > light('post_stone') > light('post_band') and light('post_cap') > 660
+
+
+def lidded(high, size=1.0, south=0.0, rows=None):
+    """(tops, faces) after the rise round a gate on the door (6, 8) of a face of rock `high` over its floor; `rows`: cells that differ."""
+    x, z = 6, 8
+    cells = ['#' * 13] * z + ['#' * 6 + '.' + '#' * 6, '.' * 13]
+    x0, x1, rear, arch, *_ = made_ground.gate_body(x, z, size)
+    zone = dict(cells=cells, heights=[[0] * 13 for _ in cells], mouths=[[x, z]], mouth_bodies=[[x0, x1, rear + south, arch + south, size, x, z]])
+    rock = [(u, v) for v, row in enumerate(cells) for u, c in enumerate(row) if c == '#' and not (v >= z - 1 and 4 <= u <= 8) and (u, v) != (x, z - 2)]
+    tops = {c: (rows or {}).get(c, high) for c in rock}
+    made_ground.stood_behind_mouths(zone, rock, tops, {})
+    return tops
+
+
+def test_no_rock_stands_on_a_gate_s_lid():
+    tops = lidded(3.0)
+    assert [tops[u, 6] for u in (4, 5, 7, 8)] == [made_ground.GATE_ROCK] * 4, 'the front of the lid is bare'
+    assert [tops[u, 5] for u in range(4, 9)] == [made_ground.GATE_OVER] * 5, 'one level sheet over its rear'
+    assert [tops[u, 4] for u in range(4, 9)] == [3.0] * 5 and tops[3, 5] == tops[9, 5] == 3.0, 'the cliff behind and beside'
+    assert 2.37 < made_ground.GATE_OVER <= 2.5
+
+
+def test_one_high_cell_makes_the_whole_sheet():
+    """Mt. Ember (14,24): uneven rock under the lid stood as blocks on its roof."""
+    tops = lidded(1.0, rows={(8, 6): 5.0, (4, 5): 5.0})
+    assert [tops[u, 5] for u in range(4, 9)] == [made_ground.GATE_OVER] * 5
+    assert [tops[u, 6] for u in (4, 5, 7, 8)] == [made_ground.GATE_ROCK] * 4
+
+
+def test_a_low_gate_keeps_its_bare_lid():
+    tops = lidded(1.0)
+    assert [tops[u, v] for v in (5, 6) for u in (4, 5, 7, 8)] == [made_ground.GATE_ROCK] * 8
+
+
+def test_the_sheet_follows_the_gate_s_size():
+    """Mt. Ember (39,19): size 0.7 stood 0.85 south, one row of cells under the lid's rear."""
+    tops = lidded(2.0, size=0.7, south=0.85)
+    assert tops[5, 6] == round(made_ground.GATE_OVER * 0.7, 4)
+
+
+def test_the_plug_stands_at_the_cliff_s_height_over_a_capped_gate():
+    x, z = DOOR
+    zone = dict(cells=['#' * 12] * z + ['#' * x + '.' + '#' * (11 - x)], walls=['r' * 12] * z + ['r' * x + ' ' + 'r' * (11 - x)],
+                heights=[[0] * 12 for _ in range(z + 1)], mouths=[[x, z]], mouth_bodies=[made_ground.gate_body(x, z)])
+    assert not made_ground.shut_face(zone, DOOR)['mouth_bodies'], 'while the way is shut there is no gate: no rise and no cap'

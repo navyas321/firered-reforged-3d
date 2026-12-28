@@ -8,7 +8,7 @@ import sys
 
 import numpy as np
 
-from . import furniture, gfbcol, grid, haze, moved, placing, searocks, source, spots, terrace, zones
+from . import furniture, gfbcol, grid, haze, moved, placing, searocks, sightline, source, spots, terrace, zones
 
 WAVE0 = ('town001', 'road001', 't001r0101', 't001r0102', 't001r0201', 't001r0301')
 START = 't001r0102'                                     # the bedroom: a walk of the world alone begins here
@@ -207,16 +207,20 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
         if under:
             cells = [''.join('#' if (x, z) in under else c for x, c in enumerate(row)) for z, row in enumerate(cells)]
             say('%s: %d cells under a terrace closed' % (name, len(under)))
+        views = placing.cameras(lists.get(name, {}).get(placing.CAMERAS, []), f['origin'], walked[name] | {tuple(c) for c in shut(name, g, walked[name])})
+        if kind in ('town', 'route') and (added := sightline.of_zone(terrace.ground(romfs, where[name], f['origin']), cells, g['heights'], kind, views)):
+            say('%s: %d camera boxes over walked cells its ground hides' % (name, len(added)))
+            views = views + added
         _write(os.path.join(out, 'zones', name + '.json'), {
             'format': 1, 'zone': name, 'area': f['area'], 'kind': kind, 'origin': f['origin'], 'width': f['width'], 'height': f['height'],
             'cells': cells, 'floor_kinds': kinds, 'floor': floor_rows, 'heights': g['heights'],
             **({'middle_shut': held} if kind == 'room' and (held := [[x, z] for z, row in enumerate(cells) for x, c in enumerate(row) if c == '.' and g['samples'][z * 4 + 1:z * 4 + 3, x * 4 + 1:x * 4 + 3].sum() < 4]) else {}),
-            'grass': sorted([list(c) for c in g['grass'] if c in walked[name] and c not in under]),
+            'grass': grid.met_grass(g['grass'], walked[name], under, cells),
             **({'water_kind': water} if (water := water_of(meshes[name][0])) else {}),      # whose arena a battle on its water takes (arenas.py)
             **({'effects': found} if (found := placing.effects(lists.get(name, {}).get(placing.EFFECTS, []), f['origin'])) else {}),
             **({'fog': fog} if (fog := haze.zone_fog(placing.fog(lists.get(name, {}).get(placing.FOG, []), f['origin']), name, f['width'], f['height'], hazes)) else {}),
             **({'sounds': heard} if (heard := placing.sounds(lists.get(name, {}).get(placing.SOUNDS, []), f['origin'])) else {}),
-            **({'cameras': views} if (views := placing.cameras(lists.get(name, {}).get(placing.CAMERAS, []), f['origin'], walked[name] | {tuple(c) for c in shut(name, g, walked[name])})) else {}),
+            **({'cameras': views} if views else {}),
             'doors': doors[name], 'joins': joined[name], **({'shut': closed} if (closed := shut(name, g, walked[name])) else {}),
             'spots': made,
             **({'furniture': inside[name][0]} if inside[name][0] else {}),
