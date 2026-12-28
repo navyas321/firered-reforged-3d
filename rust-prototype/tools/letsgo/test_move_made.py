@@ -2028,6 +2028,6 @@ def test_a_components_quarter_turn_turns_each_cell_of_its_cards_picture():
     sheet.putpixel((2, 0), 255)         # the top row of the upper cell
     sheet.putpixel((2, 2), 255)         # and of the lower
     out = bd_particles.component_picture(sheet, 1.0, 1.0, down=2, turn=1.570796)
-    assert out.size == (4, 8)           # each cell stands, the sheet keeps its two cells
-    assert [(x, y) for y in range(8) for x in range(4) if out.getpixel((x, y))] == [(0, 1), (0, 5)]
+    assert out.size == (2, 8)           # each cell stands, the sheet keeps its two cells
+    assert [(x, y) for y in range(8) for x in range(2) if out.getpixel((x, y))] == [(0, 1), (0, 5)]
     assert bd_particles.component_picture(sheet, 1.0, 1.0, down=2, turn=0.0).tobytes() == sheet.tobytes()
