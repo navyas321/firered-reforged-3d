@@ -13,6 +13,8 @@ UNITS = 100.0
 COURSES = (1, 2, 2, 3)      # D-1665: how many courses a cave's rock stands, by its step from the walk (the fourth and on: three)
 TOP = 1.0      # cells: how far a mass of rock's flat top stands over the highest walk beside it (one whole course)
 GATE_ROCK, GATE_DEEP = 2.25, 4     # cells: how high the rock stands by a cave's gate (its lid's top: 2.35 over the walk), and how many rows north of its door it reaches
+LID, GATE_OVER, LID_FREE = 2.37, 2.5, 1.45
+MOUND_OVER = 1.56      # cells over the door's floor: the rock behind a mound's door (its slab and dark are 1.48 tall)      # a gate's lid; the one sheet over its rear; how far behind the arch that begins (Let's Go's own gates)
 KERB = 0.5      # cells: rock with one height all round it and no top stands half a course over that ground
 LEAN = 0.5      # cells: how far back from its foot a cave's wall runs
 PIT = 1.0      # cells: how deep the pit of a ladder down lies
@@ -152,8 +154,46 @@ def laid(zone, under=(), taken=(), wells=()):
     shut = {(x, z) for x, z in (*under, *taken) if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#'}
     if shut:
         zone = dict(zone, cells=[''.join('.' if (x, z) in shut else c for x, c in enumerate(row)) for z, row in enumerate(cells)])
-    zone = shut_ground(zone)
+    zone = gate_floored(shut_ground(zone), shut)
     return dict(zone, wells=sorted(wells)) if wells else zone
+
+
+def gate_floored(zone, floored):
+    """`zone` with each cell laid under a cave gate (`floored` of its `gate_floors` [x, z, the door's height, the door's floor letter])
+    at the door's height and in its floor: FireRed's rock there keeps its own terrace, which stood as steps of lawn in front of the arch."""
+    under = [g for g in zone.get('gate_floors', ()) if (g[0], g[1]) in floored]
+    if not under:
+        return zone
+    out = dict(zone)
+    if 'heights' in zone:
+        out['heights'] = [list(row) for row in zone['heights']]
+    if 'floor' in zone:
+        out['floor'] = [list(row) for row in zone['floor']]
+    for x, z, height, letter in under:
+        if 'heights' in out and height is not None:
+            out['heights'][z][x] = height
+        if 'floor' in out and letter.strip():
+            out['floor'][z][x] = letter
+    if 'floor' in out:
+        out['floor'] = [''.join(row) for row in out['floor']]
+    return out
+
+
+def mound_of(zone, door):
+    """The rock cells joined to the door's cell, or None where they reach more than two columns from it: a mound a gate can stand in."""
+    x, z = door
+    walls = zone.get('walls') or []
+    rock = lambda u, v: 0 <= v < len(walls) and 0 <= u < len(walls[v]) and walls[v][u] == 'r'
+    found, todo = set(), [(x, z)]
+    while todo:
+        u, v = todo.pop()
+        for c in ((u + 1, v), (u - 1, v), (u, v + 1), (u, v - 1)):
+            if c not in found and rock(*c):
+                if abs(c[0] - x) > 2:
+                    return None
+                found.add(c)
+                todo.append(c)
+    return found or None
 
 
 BARE = ('sand', 'rock')      # a ground a shut cell takes from the walk round it
@@ -536,6 +576,37 @@ def stood_behind_mouths(zone, rock, tops, faces):
             if x0 - 1 <= u + 0.5 <= x1 + 1 and rear - 1 <= v + 0.5 and v <= z - 2 and not any(walked(u, v - k) for k in range(1, GATE_DEEP + 1)):
                 tops[u, v] = max(high, tops.get((u, v), faces.get((u, v), (0.0,))[0]))
                 faces.pop((u, v), None)
+    # A gate in a mound: the whole mound stands round it, lower than the gate that stood there alone, so no walk guard holds it.
+    for (x, z), mound, body in zip(zone.get('mouths', ()), zone.get('mounds', ()), bodies):
+        if not mound:
+            continue
+        floored = {(g[0], g[1]) for g in zone.get('gate_floors', ())} | {(x, z - 1), (x, z - 2)}
+        for c in [tuple(c) for c in mound if tuple(c) not in floored and tuple(c) in rock]:
+            tops[c] = round(heights[z][x] / 100 + GATE_ROCK * body[4], 4)
+            faces.pop(c, None)
+    # Over the lid nothing but one level sheet across its rear, as on Let's Go's own gates: FireRed's rock under it stood there in blocks.
+    high_of = lambda c: tops.get(c, faces.get(c, (0.0,))[0])
+    mounds = {tuple(d) for d in zone.get('mound_doors', ())}
+    for x0, x1, rear, arch, size, x, z in bodies:
+        if (x, z) in mounds:
+            # A door in a mound has no lid: the row behind it stands over its slab, else the dark's roof stood out of the mound.
+            want = round(heights[z][x] / 100 + MOUND_OVER, 4)
+            for c in [(u, z - 1) for u in range(x - 2, x + 3) if (u, z - 1) in rock and all((i, z - 1) in rock for i in range(min(u, x), max(u, x)))]:
+                if want > high_of(c):
+                    tops[c] = want
+                    faces.pop(c, None)
+            continue
+        floor = heights[z][x] / 100
+        under = [(u, v) for u, v in rock if min(u + 1, x1) - max(u, x0) > 0.2 and min(v + 1, arch) - max(v, rear) > 0.2]
+        back = {c for c in under if arch - (c[1] + 0.5) >= LID_FREE * size}
+        sheet = any(high_of(c) > floor + LID * size for c in back)
+        for c in under:
+            if c in back and not sheet:
+                continue
+            want = round(floor + GATE_OVER * size, 4) if c in back else min(high_of(c), round(floor + GATE_ROCK * size, 4))
+            if want != high_of(c):
+                tops[c] = want
+                faces.pop(c, None)
 
 
 def gate_body(x, z, size=1.0):
@@ -560,6 +631,9 @@ def shut_face(zone, door):
     own = [abs((b[0] + b[1]) / 2 - x - 0.5) < 1.5 and abs(b[5] - z - 0.5) < 4 for b in zone.get('mouth_boxes', [])]
     for key in ('mouth_boxes', 'mouth_darks'):
         out[key] = [v for v, its in zip(zone.get(key, []), own) if not its]
+    out['mouth_bodies'] = [b for b in zone.get('mouth_bodies', []) if list(b[5:7]) != [x, z]]
+    if 'mounds' in zone:
+        out['mounds'] = [m for m, c in zip(zone['mounds'], zone.get('mouths', ())) if list(c) != [x, z]]
     return out
 
 

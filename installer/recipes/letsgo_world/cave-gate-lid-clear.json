@@ -1,0 +1,1 @@
+{"id": "cave-gate-lid-clear", "areas": ["mt_ember_exterior", "sevault_canyon"], "changes": "The rock over a cave gate is one level sheet behind its front", "gains": "No blocks of rock stand on a cave gate at Mt. Ember and Sevault Canyon", "at": "2.2.6"}

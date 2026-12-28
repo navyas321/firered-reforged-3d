@@ -2443,8 +2443,14 @@ def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, plug=None):
         height = heights[z][x] / UNITS if heights else 0.0
         ways = {tuple(c) for other in zone.get('doors', []) if other is not door for c in other.get('cells', [])}
 
+        mound = made_ground.mound_of(zone, (x, z)) if cave else None
+
         def stood_at(covers, lift, leaf, uri):
-            size, south = made_buildings.fit(zone.get('cells', []), (x, z), covers, leaf[1][2] if leaf else -0.5, cells | ways)
+            sizes = made_buildings.SIZES
+            if mound:      # a rock column of the mound stays at each side of the gate's cells
+                low, high = min(c[0] for c in mound), max(c[0] for c in mound)
+                sizes = [s for s in sizes if (covers[2] - covers[0]) * s <= high - low - 1] or sizes[-1:]
+            size, south = made_buildings.fit(zone.get('cells', []), (x, z), covers, leaf[1][2] if leaf else -0.5, cells | ways, sizes)
             return size, south, dict(model=uri, at=[x + 0.5, round(height + lift * size, 4), round(z + 0.5 + south, 4)], turn=0, scale=[size, size, size], house=door['id'])
         size, south, row = stood_at(covers, lift, leaf, uri)
         shut = cave and [x, z, 'rock'] in zone.get('shut_ways', ())
@@ -2466,6 +2472,9 @@ def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, plug=None):
             # its back stands in the rock, as Let's Go's gate stands in its cliff: only its front two rows are free of it
             stands = {c for c in stands if c[1] >= z - 1}
             zone.setdefault('mouths', []).append([x, z])      # the rock behind and beside it stands as tall (made_ground)
+            zone.setdefault('mounds', []).append(sorted(mound) if mound else None)
+            letter = zone['floor'][z][x] if zone.get('floor') else ' '
+            zone.setdefault('gate_floors', []).extend([a, b, zone['heights'][z][x] if zone.get('heights') else None, letter] for a, b in sorted(stands))
             middle, wide, high, far, near = GATE_MOUTH
             read = getattr(pieces, 'triangles', None)
             found = made_buildings.passage(read(uri), (middle, high / 2, (far + near) / 2)) if read else None
@@ -4662,16 +4671,6 @@ def plain_side(picture, side):
     return side / 4
 
 
-def band_patch(picture, side):
-    """(u, v) of the corner of the orangest square of `picture`, `side` of it wide; None where it holds no orange."""
-    a = np.asarray(picture.convert('RGB'), dtype=float)
-    high, wide = a.shape[:2]
-    across, down, step = max(1, round(wide * side)), max(1, round(high * side)), max(1, wide // 64)
-    found = max(((a[y:y + down, x:x + across].mean(axis=(0, 1)) @ (1.0, -0.5, -0.5), y, x)
-                 for y in range(0, high - down + 1, step) for x in range(0, wide - across + 1, step)), default=None)
-    return (found[2] / wide, found[1] / high) if found and found[0] > 60 else None
-
-
 def counter_patch(worn, pick=None, small=False):
     """(u, v, side) of the part of a counter's picture its made top wears, or None where its picture cannot be read. Let's Go paints the
     shadows of what stood on its own counter into that picture; ours stands bare."""
@@ -4940,7 +4939,7 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
                 part = 'pillar' if x in north['pillars'] else 'brick'
                 scale = height if part == 'pillar' else 1.0
                 drawn[i] = ((x, z), part, [(point, (point[0] - x, point[1] / scale)) for point, _ in corners], normal)
-    for quad in drawn + made_rooms.posts(posts, repeat, posts and counter_patch(dress.get('room_counter'), band_patch) or None) + made_rooms.wells(wells, WELL):
+    for quad in drawn + made_rooms.posts(posts, repeat, True) + made_rooms.wells(wells, WELL):
         quads.setdefault(quad[1], []).append(quad)
     out, files = [], set()
 
@@ -4962,7 +4961,7 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
     black = next((n for n, m in enumerate(donor[0]['materials']) if m.get('name', '').startswith(BACKDROP)), None)
     black = None if black is None else (donor, black, 1.0)
     for kind, worn, own in (('wall', worn_, None), ('cap', dress.get('room_cap'), 'wall_cap'), ('counter', dress.get('room_counter'), 'wall_counter'),
-                            ('black', black, 'bm_combg_made'), ('brick', (north or {}).get('brick'), None), ('pillar', (north or {}).get('pillar'), None)):
+                            ('black', black, 'bm_combg_made'), ('band', None, 'floor_lamp'), ('brick', (north or {}).get('brick'), None), ('pillar', (north or {}).get('pillar'), None)):
         if quads.get(kind):
             piece(quads[kind], worn, own)
     if not sky:      # a roof is open
@@ -5785,11 +5784,15 @@ def planted_cells(scene, world, model, faces):
 OFF_THE_FACE = 0.01      # cells: a picture's back this far before its wall's face: on the face itself the two flickered
 
 
+BEFORE_A_PERSON = 0.15      # cells: how far a thing shows before a wall's face where a person stands on the cell there (BUG-5e1a7bf2)
+
+
 def against_made_wall(zone, x, z):
-    """Whether (x, z) is a wall cell of a made room with floor south of it: its wall's face is that cell's south edge (made_rooms.walls)."""
+    """Whether (x, z) is a wall cell of a made room with floor south of it: its wall's face is that cell's south edge (made_rooms.walls).
+    A shut cell walked round on both sides is a thing of its own, not a wall."""
     cells = zone.get('cells') or ()
     return (zone.get('kind') == 'room' and not zone.get('source') and 0 <= z < len(cells) - 1 and x < len(cells[z + 1])
-            and cells[z][x] == '#' and cells[z + 1][x] == '.')
+            and cells[z][x] == '#' and cells[z + 1][x] == '.' and not (z and x < len(cells[z - 1]) and cells[z - 1][x] == '.'))
 
 
 def by_our_rule(rows):
@@ -5807,6 +5810,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
     stands = [a for what, a in asked if what == 'act']
     stands_at = {(tuple(a['cell']), a['behavior']): a for a in stands}
     on_tops = []      # (x0, x1, z0, z1) of the small things already stood on a top
+    people = {tuple(s['cell']) for s in zone.get('spots', ()) if s.get('kind') == 'person' and 'cell' in s}
     drop = made_furniture.unstood(stands, planted)
     wanted = made_furniture.lacking([a for a in stands if (tuple(a['cell']), a['behavior']) not in drop], zone)
     paired = set()      # the second cell of a piece two cells wide (made_furniture.PAIRS)
@@ -5859,6 +5863,8 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
         if (deep_of and against_made_wall(zone, x, row) and not turn and behavior not in made_furniture.acts.SMALL
                 and behavior not in made_furniture.IN_THE_FLOOR):      # BUG-5e1a7bf2: it stood at the cell's middle, inside the wall
             deep = round(row + 1 + deep_of[1] * scale / 2 + (OFF_THE_FACE if hung else 0), 4)
+            if (x, row + 1) in people:      # the person before the wall keeps the cell: only the thing's front shows
+                deep = round(row + 1 + BEFORE_A_PERSON - deep_of[1] * scale / 2, 4)
         if behavior in made_furniture.acts.SMALL and model and tuple((x, z)) in made_furniture.acts.holders(zone.get('furniture', ())):
             wide_, deep_ = getattr(pieces, 'size', {}).get(uri, (0, 0))
             half = max(SMALL_HALF, wide_ * scale / 2), max(SMALL_HALF, deep_ * scale / 2)
