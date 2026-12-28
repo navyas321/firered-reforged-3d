@@ -670,14 +670,10 @@ def plane(e, block):
 
 
 def half_turned(e):
-    """A mesh born half turned is given the player as its whole start turn (`turn3`: about x, y and z); one that also turns by chance
-    at birth holds its move (the two cannot both be said)."""
-    if 'rotation' in e and 'mesh' in e:
-        if 'turn_random' in e:
-            e['unread'] = sorted(set(e.get('unread', ())) | {'starting half turn'})
-        else:
-            turn = e.pop('rotation')
-            e['turn3'] = [[0, 0], [0, 0], [turn, turn]]
+    """A mesh born half turned keeps its `rotation`, which the player turns a mesh by about z (own_turn writes its `turn3` with it);
+    one that also turns by chance at birth holds its move (the two cannot both be said)."""
+    if 'rotation' in e and 'mesh' in e and 'turn_random' in e:
+        e['unread'] = sorted(set(e.get('unread', ())) | {'starting half turn'})
     return e
 
 
@@ -685,7 +681,7 @@ def own_turn(e, block):
     """A mesh's turn at birth is about its own axes (`turn3`), its z by chance turning it about its own length: left to the upright,
     a bolt made along z swung round and crossed the eye. About x and y the particle's turn (0x700, by chance 0x710) lies with the
     emitter's own (0x788, by chance 0x794, either way); about z the player turns it by the particle's turn and chance as it does a
-    card. A mesh born half turned has its `turn3` already. The emitter's own turn is laid on a mesh only where its stand byte keeps
+    card. A mesh born half turned holds `rotation`, said as its z pair too. The emitter's own turn is laid on a mesh only where its stand byte keeps
     it in the emitter's frame (3 to 6); one that faces the eye (0, 2, 7: the stat rise's rings, which lie level) takes the
     particle's turn and chance alone, and the emitter's turn places its births only. A card with a `plane` holds its emitter's own
     turn there and nowhere else; here only its chance (BUG-5e1a7bb5)."""
@@ -704,10 +700,13 @@ def own_turn(e, block):
         high = high if high or not wide else wide / 2
         turn.append([round(high, 4) + 0.0, round(wide / high, 4) if wide else 0.0])
     about = [0.0, 0.0]      # about z a mesh born turned about x or y too keeps its own (`rotation` says it for one that is not)
-    if 'rotation' not in e and (born[0] or born[1]) and born[2]:
+    turned = 'rotation' in e and 'mesh' in e
+    if turned:
+        about = [round(e['rotation'], 4) + 0.0, 0.0]
+    elif (born[0] or born[1]) and born[2] and 'rotation' not in e:
         high = born[2] + abs(chance[2]) / 2
         about = [round(high, 4) + 0.0, round(abs(chance[2]) / high, 4) if chance[2] and high else 0.0]
-    if 'turn_random' in e or any(v for v, _ in turn):
+    if turned or 'turn_random' in e or any(v for v, _ in turn):
         e['turn3'] = turn + [about]
     return e
 

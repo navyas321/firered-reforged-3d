@@ -178,7 +178,7 @@ not give, or the reader does not know in that game, is left out.
 | `line_parts` | the line in this many equal parts, each particle born takes the next one up (none: each by chance) |
 | `points` | Brilliant Diamond's shape mesh, born at its vertices: each [x, y, z, nx, ny, nz], units from the emitter and the way it flies (radius 1); each particle takes one by chance |
 | `angle`, `length`, `hollow`, `tilt` | Brilliant Diamond's `cone`: radians its sides lean from its axis (+z), units it is filled along the axis, the share of the radius in from the edge that is empty, the shape's own turn in radians (z, then x, then y). Let's Go: `tilt` is a move emitter's own turn (0x788), its `direction` turned with it |
-| `rotation`, `rotation_random`, `spin` | radians at birth (Let's Go: a card's turn about the line of sight, any size; a mesh's only a half turn), the share it may fall short (Brilliant Diamond), radians a frame |
+| `rotation`, `rotation_random`, `spin` | radians at birth (Let's Go: a card's turn about the line of sight, any size; a mesh's only a half turn, said again as the z pair of its `turn3`), the share it may fall short (Brilliant Diamond), radians a frame |
 | `turn_random` | Let's Go: each particle starts turned from its born angle by chance, this many radians wide, either way |
 | `radius`, `position_random` | how far about the emitter a particle is born, per axis; and a further scatter |
 | `follows` | the particles move with the emitter |

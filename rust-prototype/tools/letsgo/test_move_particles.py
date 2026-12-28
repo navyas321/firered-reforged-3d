@@ -1022,7 +1022,7 @@ def test_a_half_turn_the_player_cannot_give_holds_its_move():
     # moves-held-kinds (8 moves): a mesh born half turned. The player gives a mesh its whole start turn (`turn3`) since Brilliant
     # Diamond's meshes, so the half turn is written as one; a mesh that also turns by chance at birth is still held.
     e = lg_particles.half_turned({'rotation': 3.1416, 'mesh': {}})
-    assert e['turn3'] == [[0, 0], [0, 0], [3.1416, 3.1416]] and 'rotation' not in e and 'unread' not in e
+    assert e['rotation'] == 3.1416 and 'turn3' not in e and 'unread' not in e
     e = lg_particles.half_turned({'rotation': 3.1416, 'turn_random': 0.5, 'mesh': {}})
     assert e['unread'] == ['starting half turn'] and bd_particles.holds('starting half turn')
     for drawn in ({}, {'draw': 'flat'}, {'draw': 'upright'}, {'draw': 'stretched'}):
@@ -2040,3 +2040,24 @@ def test_a_strip_emitter_draws_no_card():
     for held, vertex in ((dict(trail, draw='own'), 'vec4 v = buf6[32];'), (dict(trail, draw='own'), None), ({'draw': 'own'}, 'buf9[32]')):
         lg_particles.strip_alone(held, vertex)
         assert held['draw'] == 'own'
+
+
+def test_a_half_turned_mesh_keeps_its_half_turn_and_its_chance():
+    # BUG-5e1a7ba6: the stat fall's cones are born half turned about z and tipped by chance about x and y; the player reads a mesh's z turn
+    # from `rotation` alone, and the chance was dropped where `turn3` was written already.
+    block_ = block(floats=[(0x708, 3.1416), (0x710, 0.9532), (0x714, 6.2832)], bytes_=[(0x8aa, 3)])
+    e = lg_particles.own_turn(lg_particles.half_turned({'rotation': 3.1416, 'mesh': {}, 'draw': 'own'}), block_)
+    assert e['rotation'] == 3.1416
+    assert e['turn3'] == [[0.4766, 2.0], [3.1416, 2.0], [3.1416, 0.0]]
+
+
+def test_the_stat_falls_cones_stand_up():
+    path = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'),
+                        'bin', 'battle', 'waza', 'particle', 'es009', 'es009_down.ptcl')
+    if not os.path.isfile(path):
+        pytest.skip("Let's Go's files are not here")
+    with open(path, 'rb') as f:
+        found = {e['name']: e for e in lg_particles.read(f.read(), spins=True, places=True, goes_on=True)}
+    for name in ('down', 'down_add', 'glow'):
+        assert found[name]['rotation'] == 3.1416, name
+        assert found[name]['turn3'] == [[0.4766, 2.0], [3.1416, 2.0], [3.1416, 0.0]], name
