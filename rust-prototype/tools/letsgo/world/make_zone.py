@@ -1734,11 +1734,11 @@ class Pieces:
                     self.made[key] = uri, worn(data), max(b - a for a, b in ends), low
         return self.made[key]
 
-    def part(self, zone, word, one=False):
+    def part(self, zone, word, one=False, run=False):
         """(the piece's path, its pictures, its width in cells, whether it hangs) of the part named `word` of a Let's Go zone's room model,
         about its own middle at the height it has there; None where the world or the model holds none."""
         word = word if isinstance(word, str) else tuple(word)
-        key = ('part', zone, word, one)
+        key = ('part', zone, word, one, run)
         if key not in self.made:
             self.made[key] = None
             path = os.path.join(self.world, 'zones', zone + '.json')
@@ -1751,6 +1751,8 @@ class Pieces:
                 cut = made_furniture.part_of(model, word)
                 if one:
                     cut = one_thing(cut)
+                if isinstance(word, str) and word.startswith('counter'):      # a counter we stand is bare (BUG-5e1a7bd9)
+                    cut = made_furniture.counter_as_placed(cut, gf2glb, run)
                 self.made[key] = self._stands(cut, materials, texdir)
         return self.made[key]
 
@@ -2052,16 +2054,22 @@ def beside_free(model, zone, x, z, floor):
     return left, right
 
 
-def computer(pieces, x, z, floor, turn=0, beside=None):
+def computer(pieces, x, z, floor, turn=0, beside=None, rows=()):
     """(the pieces of a computer on the cell's floor, their files), or None where Let's Go's room is not at hand. `beside`: beside_free()'s;
-    a desk that would stand in something is moved off it by as much as it takes (it is wider than one cell); with no room for it, off the left."""
+    a desk that would stand in something is moved off it by as much as it takes (it is wider than one cell); with no room for it, off the left.
+    A desk turned to face east or west (`turn` 90 or 270) runs along z: it keeps its column (it is shallower than a cell) and takes the
+    shut cell of `rows` south of its own, else the one north of it, else it is centred (BUG-5e1a7bd8: Silph 7F's stood in a sofa)."""
     stood = pieces.part(COMPUTER_ROOM, COMPUTER)
     if not stood:
         return None
     left, right = beside if beside and turn % 180 == 0 else (x - 2, x + 3)
     half = stood[2] / 2
-    at = max(left + half, min(x + half, right - half))      # its west edge on the cell's: over this cell and the next
-    return [dict(model=stood[0], at=[round(at, 2), round(floor, 4), z + 0.5], turn=turn, scale=[1, 1, 1])], {stood[0], *stood[1]}
+    if turn % 180:
+        shut = lambda c: 0 <= c < len(rows) and x < len(rows[c]) and rows[c][x] in '# '
+        at = [x + 0.5, z + half if shut(z + 1) else z + 1 - half if shut(z - 1) else z + 0.5]
+    else:
+        at = [max(left + half, min(x + half, right - half)), z + 0.5]      # its west edge on the cell's: over this cell and the next
+    return [dict(model=stood[0], at=[round(at[0], 2), round(floor, 4), round(at[1], 2)], turn=turn, scale=[1, 1, 1])], {stood[0], *stood[1]}
 
 
 SIGN = 0x87      # FireRed's behaviour of a sign that is read (made_furniture.FROM: its board)
@@ -3099,7 +3107,7 @@ def furnished(zone, pieces, log, solid=None, held=()):
             length = row.get('length', (d if turn in (90, 270) else w) if kind in made_gates.LONG else 1)
             made = pieces.worn_rule(kind, *row['of'], length=length) if 'of' in row else pieces.by_rule(kind, length)
         else:
-            made = pieces.part(row['from'], row['part'])
+            made = pieces.part(row['from'], row['part'], run=True) if row.get('run') else pieces.part(row['from'], row['part'])
         if not made:
             log('world: %s: no %s of %s, its cells stay wall' % (zone['zone'], row.get('part') or row.get('rule'), row.get('from') or row['of'][0]))
             continue
@@ -3108,7 +3116,8 @@ def furnished(zone, pieces, log, solid=None, held=()):
         if 'rule' in row:
             sx, sz = (w, d) if kind == 'rug' else (min(w, d) * 0.85,) * 2 if kind == 'ball_mark' else (1, 1)
         else:
-            sx, sz = (min(1, round(have / size, 4)) if size else 1 for have, size in zip(room, pieces.size[uri]))
+            # (a length of a counter that goes on fills its cells: a shorter one left floor seen between two)
+            sx, sz = (min(9 if row.get('run') else 1, round(have / size, 4)) if size else 1 for have, size in zip(room, pieces.size[uri]))
         face = south_face(cells, x, z, furnished_cells(zone)) if row.get('wall') and zone.get('kind') == 'room' else z
         foot = height(x, z)
         if row.get('on') == 'counter':      # its foot on the counter's top, never hung over it or sunk in it
@@ -5248,7 +5257,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
                 continue
             if source == 'pc':
                 at_floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
-                stood = computer(pieces, x, z, at_floor, made_furniture.face(behavior, (x, z), zone)[1], beside_free(model, zone, x, z, at_floor))
+                stood = computer(pieces, x, z, at_floor, made_furniture.face(behavior, (x, z), zone)[1], beside_free(model, zone, x, z, at_floor), zone.get('cells') or ())
                 if stood:
                     out += stood[0]
                     files.update(stood[1])
