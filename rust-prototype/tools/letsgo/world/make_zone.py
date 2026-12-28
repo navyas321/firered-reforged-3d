@@ -1579,10 +1579,10 @@ def read_placed(romfs, work):
 KIND_MODELS = {'iaigiri_tree': 'iaigiri_tree01.gfbmdl', 'kairiki_rock': 'kairiki_rock.gfbmdl'}
 
 
-def shaded_by_mask(data, texdir):
+def shaded_by_mask(data, texdir, black=False):
     """The .glb `data` with each corner's colour as dark as Let's Go's doorway is there: its `LightMask_uv1` picture, laid by the second
     coordinates, is the light that does not reach (gf2glb.light_mask's rule: bright at the opening, dark inside). Without it the piece's first
-    picture alone, pale grey, stood as a slab."""
+    picture alone, pale grey, stood as a slab. `black`: no corner is lit (a cave's mouth: its lit front was a pale box in the gateway)."""
     out, size = bytearray(data), struct.unpack_from('<I', data, 12)[0]
     j, base = json.loads(data[20:20 + size]), 28 + size
 
@@ -1605,7 +1605,7 @@ def shaded_by_mask(data, texdir):
             colour, second = part['attributes']['COLOR_0'], part['attributes']['TEXCOORD_1']
             for n in range(j['accessors'][colour]['count']):
                 u, v = struct.unpack_from('<2f', out, at(second, n, 2))
-                lit = 1.0 - img.getpixel((min(int((u % 1.0) * w), w - 1), min(int((v % 1.0) * h), h - 1))) / 255.0
+                lit = 0.0 if black else 1.0 - img.getpixel((min(int((u % 1.0) * w), w - 1), min(int((v % 1.0) * h), h - 1))) / 255.0
                 start = at(colour, n, 4 if j['accessors'][colour]['type'] == 'VEC4' else 3)
                 struct.pack_into('<3f', out, start, *[c * lit for c in struct.unpack_from('<3f', out, start)])
     return bytes(out)
@@ -1830,10 +1830,10 @@ class Pieces:
         """The triangles, in cells, of the piece `uri` of this world."""
         return [t for _, t in unseen.parts(os.path.join(self.world, uri))]
 
-    def doorway(self, zone='road002_2', material='doorway01_com'):
+    def doorway(self, zone='road002_2', material='doorway01_com', black=False):
         """(the piece of one of Let's Go's dark doorways, its pictures, the lift that stands its foot on the ground): open to the south as it
         lies; None where the world or the model has none."""
-        key = ('doorway', zone, material)
+        key = ('doorway', zone, material, black)
         if key not in self.made:
             self.made[key] = None
             path = os.path.join(self.world, 'zones', zone + '.json')
@@ -1847,7 +1847,7 @@ class Pieces:
                 if found:
                     cut, (mx, mz), low = found
                     data, _ = zone_glb(cut, materials, Pictures(self.world, texdir), 'piece', {'piece': (mx, mz, 1, 1)})
-                    data = shaded_by_mask(data, texdir)
+                    data = shaded_by_mask(data, texdir, black)
                     uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
                     write(os.path.join(self.world, uri), data)
                     self.made[key] = uri, worn(data), -low
@@ -2277,7 +2277,7 @@ def behind_houses(world, name, zone, rows):
 
 
 # Inside Let's Go's cave gate, cells about its middle as it stands: (its middle across, the width, the height, from how far in, to how near)
-GATE_MOUTH = (-0.5, 1.74, 1.76, -1.3, 0.15)
+GATE_MOUTH = (-0.5, 1.74, 1.76, -2.3, -1.25)
 GATE_EAST = -GATE_MOUTH[0]      # cells, at size 1: what puts the gate's mouth on its door cell (BUG-5e1a7bc5)
 DARK_TALL, DARK_DEEP = 1.8, 1.02      # cells: Let's Go's dark doorway, one wide
 
@@ -2373,8 +2373,8 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             # its back stands in the rock, as Let's Go's gate stands in its cliff: only its front two rows are free of it
             stands = {c for c in stands if c[1] >= z - 1}
             zone.setdefault('mouths', []).append([x, z])      # the rock behind and beside it stands as tall (made_ground)
-            dark = pieces.doorway()
-            if dark:      # inside it Let's Go's dark: floor, walls and roof, where lawn and the rock's foot showed
+            dark = pieces.doorway(black=True)
+            if dark:      # inside it Let's Go's dark from the arch in, black: floor, walls and roof, where lawn and the rock's foot showed
                 middle, wide, high, far, near = GATE_MOUTH
                 rows.append(dict(model=dark[0], at=[round(x + 0.5 + middle * size + east, 4), round(height + (dark[2] * high / DARK_TALL + 0.02) * size, 4), round(z + 0.5 + south + (far + near) / 2 * size, 4)],
                                  turn=0, scale=[round(wide * size, 4), round(high / DARK_TALL * size, 4), round((near - far) / DARK_DEEP * size, 4)], way=door['id']))

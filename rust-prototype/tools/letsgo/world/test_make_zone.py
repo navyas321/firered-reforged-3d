@@ -5953,8 +5953,8 @@ def test_a_cave_gate_stands_in_the_rock_and_is_dark_inside():
         def building(self, source, to, *cut):
             return 'pieces/gate.glb', set(), (-2.16, -3.16, 2.16, 0.72), 0.0, None
 
-        def doorway(self, *a):
-            return 'pieces/dark.glb', {'pictures/dark.ktx2'}, -1.05
+        def doorway(self, *a, black=False):
+            return 'pieces/%s.glb' % ('dark' if black else 'pale'), {'pictures/dark.ktx2'}, -1.05
 
         def piece(self, *a, **k):
             return None
@@ -5966,7 +5966,9 @@ def test_a_cave_gate_stands_in_the_rock_and_is_dark_inside():
     assert middle == pytest.approx(4.5) and 1.6 < dark['scale'][0] < 1.77      # on the door cell, not past the gate's posts
     gate = next(r for r in rows if r['model'] == 'pieces/gate.glb')
     assert gate['at'][0] == pytest.approx(4.5 + make_zone.GATE_EAST * gate['scale'][0]) and dark['at'][0] == pytest.approx(4.5 + (make_zone.GATE_EAST + make_zone.GATE_MOUTH[0]) * gate['scale'][0])
-    assert 3.0 <= dark['at'][2] - depth / 2 < 3.5 and 4.5 < dark['at'][2] + depth / 2 < 4.72      # from the rock's face to the gate's front
+    # black from the arch inwards: a box whose mouth stood at the gate's front was a pale frame out of the gateway (BUG-5e1a7bc5)
+    front, arch = dark['at'][2] + depth / 2, gate['at'][2] + make_zone.GATE_MOUTH[4] * gate['scale'][0]
+    assert front == pytest.approx(arch, abs=1e-3) and make_zone.GATE_MOUTH[4] <= -1.25 and depth >= 0.9
     assert 'pictures/dark.ktx2' in files
 
 
@@ -5986,6 +5988,8 @@ def test_let_s_go_s_doorway_is_shaded_by_its_second_picture(tmp_path):
     glb = struct.pack('<4sII', b'glTF', 2, 28 + len(said) + len(body)) + struct.pack('<I4s', len(said), b'JSON') + said + struct.pack('<I4s', len(body), b'BIN\0') + body
     got = make_zone.shaded_by_mask(glb, str(tmp_path))
     assert struct.unpack('<8f', got[-48:-16]) == (0, 0, 0, 1, 0.5, 0.25, 1, 0) and got[:-48] == glb[:-48] and got[-16:] == glb[-16:]
+    black = make_zone.shaded_by_mask(glb, str(tmp_path), black=True)      # a cave's mouth: no corner of it lit
+    assert struct.unpack('<8f', black[-48:-16]) == (0, 0, 0, 1, 0, 0, 0, 0) and black[-16:] == glb[-16:]
 
 
 def test_trainer_tower_s_floor_marks_are_balls_not_mats():
