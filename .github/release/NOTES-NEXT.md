@@ -45,3 +45,7 @@ Rock you cannot walk on now looks like rock on the Sevii Islands, and Silph Co.'
 - A Pokémon that has dug itself in or flown up stays out of sight until it strikes.
 - Earth paths meet the grass with a ragged rim of leaves and round corners, not as flat brown rectangles.
 - With Brilliant Diamond's files, the foam at a waterfall is the size of the fall and no longer lies over you.
+- A wild Pokémon that faints stays down.
+- Bookcases on the islands, in the Safari rest houses and in LORELEI's house are wooden and full of books.
+- Boulders on Mt. Ember, in the Dotted Hole, the Lost Cave and the Altering Cave are loose rocks, not pieces of wall.
+- RED's legs are seen in Four Island's pond.
