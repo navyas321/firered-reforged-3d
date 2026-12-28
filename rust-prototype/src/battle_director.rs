@@ -5561,9 +5561,13 @@ fainted!".into(), id: None },
     #[test]
     fn a_returns_camera_is_taken_only_under_the_full_battle_scenes_row() {
         use firered_native_prototype::big_moments::Scenes;
-        let made = firered_native_prototype::made_move::Made::parse(
-            r#"{"format":1,"marks":{"unseen":36},"view":{"name":"ee610","fps":60,"avoid":[],"fov":[0.5],"position":[[0,1,5]],"rotation":[[0,0,0,1]]},"move":{"rate":60,"end":87,"steps":[]},"files":{}}"#,
-        )
+        // (a view as long as the file's: past its last frame there is none, and home is back)
+        let still = |one: &str| vec![one; 87].join(",");
+        let text = format!(
+            r#"{{"format":1,"marks":{{"unseen":36}},"view":{{"name":"ee610","fps":60,"avoid":[],"fov":[{}],"position":[{}],"rotation":[{}]}},"move":{{"rate":60,"end":87,"steps":[]}},"files":{{}}}}"#,
+            still("0.5"), still("[0,1,5]"), still("[0,0,0,1]")
+        );
+        let made = firered_native_prototype::made_move::Made::parse(&text)
         .expect("the made-up recall reads");
         let files: &'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made> = Box::leak(Box::new([("ee610", made)].into_iter().collect()));
         for (row, taken) in [(Scenes::Full, true), (Scenes::Plain, false), (Scenes::Off, false)] {

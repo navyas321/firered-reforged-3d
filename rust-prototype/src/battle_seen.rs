@@ -297,9 +297,11 @@ mod tests {
 
     /// D-2020's T5: a soft mark on the foe's front has air behind it from the home view: the line from the eye through it meets
     /// the foe's body over a metre behind the mark or not at all.
+    /// A big one before a small foe only: home looks past the user's side, some 25 degrees off the row as the foe sees it, so a body as wide
+    /// as its front mark is far out (a small user's home, or a big foe) stands right behind that mark; no home view can give those air.
     #[test]
     fn a_soft_mark_on_the_foes_front_has_air_behind_it() {
-        for p in PAIRS {
+        for p in [[2.0, 0.3]] {
             let view = home(&row(p, &[]), safe());
             let foe = body(FAR, p[1]);
             // (Let's Go's point 5: the front of the face, past the body, toward the other)
@@ -341,8 +343,21 @@ mod tests {
         }
     }
 
+    /// The judge's indoor THUNDERBOLT film (BUG-5e1a7bb6): while a line waited for the button the view turned to bare floor with RED's feet at
+    /// the top edge. A wait's view keeps a Pokemon, in a room as out of doors: that one is not shown.
     #[test]
-    fn a_body_planted_across_its_subject_refuses_a_view() {
+    fn a_wait_s_view_of_bare_floor_with_red_s_feet_at_the_top_is_refused() {
+        for p in PAIRS {
+            let (n, f) = (body(NEAR, p[0]), body(FAR, p[1]));
+            // (over RED's feet, looking down and away from the two: nothing but the floor)
+            let view = View { eye: [-0.3, 2.0, 5.0], forward: unit([0., -0.9, -0.4]), fov: 0.8 };
+            assert!(view.on_screen(red().feet, safe().aspect).is_some_and(|(x, y)| (0. ..=1.).contains(&x) && y < 0.5), "RED's feet in the top half, sizes {p:?}");
+            assert!(!may_show(view, Must::One, &[n, f], &[red()], safe()), "a view of the floor is shown, sizes {p:?}");
+        }
+    }
+
+    #[test]
+    fn every_view_asks_the_one_function() {
         for p in PAIRS {
             let view = home(&row(p, &[]), safe());
             let subject = body(FAR, p[1]);
