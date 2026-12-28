@@ -1,7 +1,7 @@
 {
   "id": "effects-pull-and-ground",
   "areas": ["moves"],
-  "changes": "a particle's pull turns with its emitter where Let's Go's file says so, and it lies on the file's ground",
-  "gains": "PAY DAY's coins fall and lie on the ground",
+  "changes": "a particle's pull turns with its emitter where Let's Go's file says so, and it lies on the file's ground; a sliding mesh's second picture is read by its own channels",
+  "gains": "PAY DAY's coins fall and lie on the ground, and HYPER BEAM's burst is not cut by a second picture's unread alpha",
   "at": "2.2.8"
 }

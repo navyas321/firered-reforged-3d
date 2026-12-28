@@ -912,6 +912,13 @@ def bake(e, words, further, infos, out_dir):
             if k == 2:
                 sampled(worn, infos, out_dir)
                 _shaped(worn, words, 2, infos, out_dir)
+                continue
+            # Its own channels, as a card's further picture: what the program does not read of it is not worn.
+            other, more, layer = held(worn, k)
+            if more:
+                os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+                layer.save(os.path.join(out_dir, 'made/pictures/%s%s.png' % (other, more)))
+                worn['file'] = 'made/pictures/%s%s.png' % (other, more)
             continue
         other, more, layer = held(one, k)
         # once on each card: a card shows one cell of the first sheet, so the further picture lies as many times as that sheet has cells
