@@ -2596,6 +2596,19 @@ fn the_credits_lines_wear_no_name() {
     assert_eq!((pages.len(), pages[4].as_str()), (5, "Thank you for playing, AAA!"));
 }
 
+/// Who came to RED once the list of `id` runs (the camera's speaker): a person only, so that RED's own turn to him, or the camera's
+/// list, leaves who walked (Route 22's approach from below turns RED after BLUE has walked up).
+fn walked(_came: u16, id: u16) -> u16 {
+    id
+}
+
+#[test]
+fn red_s_own_list_leaves_who_walked_up() {
+    assert_eq!(walked(0, 5), 5);
+    assert_eq!(walked(5, 3), 3, "the last person walked");
+    assert_eq!((walked(5, 0xff), walked(5, 0x7f), walked(5, 0)), (5, 5, 5), "RED, the camera, no one");
+}
+
 /// What is left of a held meeting once the list of `walker` steps: nothing where he is RED or the one who came up.
 fn met<T>(held: Option<(u16, T)>, walker: u16) -> Option<(u16, T)> {
     held.filter(|(who, _)| walker != 0xff && walker != *who)
@@ -5762,7 +5775,7 @@ pub(super) fn update(
                         }
                         field.actors.sets_off(u16::from(id as u8), steps);
                         field.moves(id);
-                        field.came = id;
+                        field.came = walked(field.came, id);
                         field.walked.push(u16::from(id as u8));
                         if !field.actors.scripted() {
                             // With the story scripts off only service scripts run (a nurse, Mom:
