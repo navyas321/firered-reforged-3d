@@ -47,6 +47,16 @@ def test_an_unnamed_record_is_counted_and_never_guessed():
     assert move['counts'] == {'read': 0, 'likely': 0, 'unread': 2}
 
 
+def test_a_moves_hit_record_plays_its_hit_sequence_from_its_own_frame():
+    """DOUBLE KICK: the move's own file holds one dust cloud; each kick's spark is in a sequence its record at 14 and at 42 plays."""
+    spark = timeline(record(2, 39, 0, 0x36, (0, 0, 2, 6, 0), text='data:/bin/battle/waza/particle/ee024/ee024_hit.ptcl'))
+    move = lg.read(timeline(record(14, 14, 1, 0x78, (1, 0, 0, 0, 0, 0)), record(42, 42, 1, 0x78, (1, 1, 0, 0, 0, 0))), 24,
+                   hit=lambda k: spark)
+    assert [(s['do'], s['at'], s['to'], s['handle']) for s in move['steps']] == [('particle', 16, 53, 100), ('particle', 44, 81, 200)]
+    assert move['unread'] == []
+    assert lg.read(timeline(record(14, 14, 1, 0x78, (1, 0, 0, 0, 0, 0))), 24, hit=lambda k: None)['unread'][0]['code'] == '0x78'
+
+
 def test_a_step_named_only_likely_says_so_in_the_counts():
     move = lg.read(timeline(record(50, 85, 8, 0x2a, (f(0), f(1), f(5), 1, 1, 1))), 1)
     assert move['steps'] == [{'at': 50, 'to': 85, 'do': 'camera_shake', 'srate': 0.0, 'erate': 1.0, 'dec': 5.0, 'axis': 1, 'who': 1}]

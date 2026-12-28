@@ -1969,7 +1969,20 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
         try:
             with open(os.path.join(waza, 'sequence', sequence + '.bseq'), 'rb') as f:
                 script = f.read()
-            move = lg.read(script, int(stem[2:]) if stem else number)
+            def hit(k, number=number):
+                # (the `ee` numbers that are no move's hits are events: they hold no damage step)
+                path = os.path.join(waza, 'sequence', 'ee%03d%s.bseq' % (number, '_%d' % k if k else ''))
+                if not (isinstance(number, int) and os.path.exists(path)):
+                    return None
+                with open(path, 'rb') as f:
+                    held = f.read()
+                try:
+                    damages = any(step['do'] == 'damage' for step in lg.read(held, number)['steps'])
+                except lg.timeline.TimelineError:
+                    return None
+                return held if damages else None
+            own = not stem and isinstance(number, int) and os.path.exists(os.path.join(waza, 'sequence', 'ee%03d.bseq' % number))
+            move = lg.read(script, int(stem[2:]) if stem else number, **({'hit': hit} if own else {}))
             event = stem if stem in events.EVENTS else None
             if event:
                 move, marks = events.shape(event, move, script)

@@ -114,8 +114,27 @@ def by_side(steps):
                 one['user'] = user
 
 
-def read(data, number):
-    """The move of a timeline's bytes. lg_timeline.TimelineError when the file does not read."""
+# The record that plays one of the move's hit sequences (`ee<move>.bseq`, `_1` for the second): two words, 1 and the hit. A
+# reading, by DOUBLE KICK: its two such records, hits 0 and 1, and its two sequences; what they hold of a hit is its particle and
+# its sound. Where the game has no such sequence the record shows nothing.
+HIT = 0x78
+
+
+def of_a_hit(data, number, at, k):
+    """The particle and sound steps of a hit sequence, from frame `at`, their handles kept clear of the move's own."""
+    out = []
+    for step_ in read(data, number)['steps']:
+        if step_['do'] == 'sound' or step_['do'].startswith('particle'):
+            step_ = dict(step_, at=step_['at'] + at, to=step_['to'] + at)
+            if 'handle' in step_:
+                step_['handle'] += 100 * (k + 1)
+            out.append(step_)
+    return out
+
+
+def read(data, number, hit=None):
+    """The move of a timeline's bytes. lg_timeline.TimelineError when the file does not read. `hit(k)`: the bytes of the move's
+    k'th hit sequence, or None."""
     _, last, records = timeline.parse(data)
     steps, unread, hits = [], [], []
     for record in records:
@@ -127,6 +146,12 @@ def read(data, number):
             words = timeline.words(record.params)
             hits = [[words[i], words[i + 1]] for i in range(0, len(words) - 1, 2) if words[i + 1] > 0]
             continue
+        if record.op == HIT and hit is not None:
+            words = timeline.words(record.params)
+            played = hit(words[1]) if words[0] == 1 else None
+            if played is not None:
+                steps.extend(of_a_hit(played, number, record.start, words[1]))
+                continue
         made = step(record)
         if made is None:
             unread.append(('0x%02x' % record.op, record.start))
