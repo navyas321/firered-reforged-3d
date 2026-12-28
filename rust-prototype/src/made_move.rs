@@ -5553,4 +5553,16 @@ mod child_past_its_step_tests {
         made.outlives = false;
         assert_eq!(seen(&made, 20.), [0usize; 0]);
     }
+
+    /// Let's Go's particles end with their step: only Brilliant Diamond's live on.
+    #[test]
+    fn a_lets_go_particle_does_not_outlive_its_step() {
+        let made = Made::parse(
+            r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":100,"steps":[{"at":0,"to":10,"do":"particle","handle":1,"file":"f"}]},
+              "files":{"f":[{"count":1,"life":30,"size":[5,5,5]}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let seen = |frame: f32| made.sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).len();
+        assert_eq!((seen(10.), seen(11.), seen(20.)), (1, 0, 0));
+    }
 }
