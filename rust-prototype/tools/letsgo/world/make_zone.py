@@ -2822,11 +2822,32 @@ def way_open(zone):
     return zone if out == list(floor) else dict(zone, floor=out, floor_kinds=kinds_)
 
 
+def house_fronts(zone):
+    """`zone` with a house's own front beside its door read as one: a cell FireRed draws there that no list names ('?'), with house wall
+    ('h') past it, is house wall, hedged as the rest of it, not a fir before the Pokemon Center's window (BUG-5e1a7be1)."""
+    walls = zone.get('walls')
+    if not walls or zone.get('kind') not in ('town', 'route'):
+        return zone
+    rows = [list(r) for r in walls]
+    for d in zone.get('doors', ()):
+        if d.get('dir') not in (None, 'north'):
+            continue
+        door = {tuple(c) for c in d.get('cells', ())}
+        for x, z in door:
+            for side in (-1, 1):
+                near, past = x + side, x + 2 * side
+                if (near, z) not in door and 0 <= z < len(walls) and 0 <= min(near, past) and max(near, past) < len(walls[z]) and walls[z][near] == '?' and walls[z][past] == 'h':
+                    rows[z][near] = 'h'
+    out = [''.join(r) for r in rows]
+    return zone if out == list(walls) else dict(zone, walls=out)
+
+
 def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     """(FORM.md, "Added zones") The pieces of a place Let's Go lacks: a floor piece in every cell that is not '#' or water, its floor kind's,
     and a wall piece in every '#' cell beside one by a side that is not `taken` (a building stands there). `dress`: {"floor": {floor kind: piece}, "wall": piece}.
     `busy`: cells where something stands or answers, which take no litter (`litter`). Without `ground` the place wears a made ground
     (made_ground.py): no floor piece and no lid; a path's cells that meet grass keep their edge tile, laid a hair over the made one."""
+    zone = house_fronts(zone)
     cells, out = zone.get('cells', []), []
     # a way out takes no plant, neither the kind's own length nor its block: its cell and the one past it stay open lawn or path
     open_ways = {(x, z) for x, z in way_cells(zone) if zone.get('walls') and 0 <= z < len(zone['walls']) and 0 <= x < len(zone['walls'][z]) and zone['walls'][z][x] in PLANTS}
@@ -3401,6 +3422,7 @@ def top_rocks(zone, kind, pieces, tops, taken):
     walked = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c != '#']
     half = made_ground.surface(zone, tops)
     out, files = [], set()
+    taken = set(taken) | {tuple(c) for c in zone.get('fall_shut', ())}      # a fall's shut cells are water: a rock hung in it (BUG-5e1a7be2)
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
             if c != '#' or (x, z) in taken:
@@ -4063,9 +4085,10 @@ def kind_dress(romfs, world, work, kind):
                 extra['stairs'] = stairs
             files |= theirs
     elif 'rock' in entry or 'wall' in entry:      # D-1665: every made room has its full walls, in its wall's material where no cut is named
-        extra['room_wall'] = room_wear(romfs, world, work, entry.get('rock') or {'from': entry['from'], 'material': entry['wall']})
+        own = {'from': entry['from'], **({'skin': entry['skin']} if 'skin' in entry else {})}      # each read is the donor's pictures anew: skinned too
+        extra['room_wall'] = room_wear(romfs, world, work, entry.get('rock') or dict(own, material=entry['wall']))
         if 'cap' in entry:      # the top of a low wall; our own colour where the donor has no such material
-            extra['room_cap'] = room_wear(romfs, world, work, {'from': entry['from'], 'material': entry['cap']})
+            extra['room_cap'] = room_wear(romfs, world, work, dict(own, material=entry['cap']))
         extra['room_counter'] = room_wear(romfs, world, work, entry.get('counter', ROOM_COUNTER))
     return dict(floor={'ground': uris['floor'], **({'path': uris['path']} if 'path' in uris else {})}, wall=uris['wall'], **extra), files
 
@@ -5139,7 +5162,7 @@ def plain_wall(faces, x, z, floor):
 def on_wall(triangles_, hang, instead=None):
     """(middle x, origin's height, origin's z, scale) of a piece (its triangles about its own origin, in cells) hung in the layer's rectangle
     [x0, x1, y0, y1, z]: fitted inside it, its back on the face; before Let's Go's own picture where it takes that one's rectangle."""
-    points = [p for t in triangles_ for p in t]
+    points = [p for t in triangles_ for p in np.asarray(t).reshape(-1, 3).tolist()]      # (a triangle, or a part's (n, 3, 3) of them)
     low, high = [[f(p[i] for p in points) for i in range(3)] for f in (min, max)]
     x0, x1, y0, y1, z = hang
     scale = round(min(1.0, (x1 - x0) / max(high[0] - low[0], 1e-6), (y1 - y0) / max(high[1] - low[1], 1e-6)), 4)
