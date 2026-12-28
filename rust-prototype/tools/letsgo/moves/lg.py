@@ -54,6 +54,9 @@ READINGS = {
 CONFIRMED = (0x69, 0x1b)
 
 
+HEARD = 0x78
+
+
 def step(record):
     """The step of one record, or None when it has no name."""
     base = {'at': record.start, 'to': record.end}
@@ -129,6 +132,14 @@ def read(data, number):
     """The move of a timeline's bytes. lg_timeline.TimelineError when the file does not read."""
     _, last, records = timeline.parse(data)
     steps, unread, hits = [], [], []
+    # 0x78 beside a sound's cue, on its frame and track: its second word is whom the sound is heard from (`heard`: 0 the user,
+    # 1 the target; a reading: the side of the particle placed at that frame in 143 of 144 cases).
+    heard = {}
+    for record in records:
+        if record.op == HEARD:
+            words = timeline.words(record.params)
+            if len(words) > 1 and words[1] in (0, 1):
+                heard[record.start, record.track] = words[1]
     for record in records:
         if record.op in (timeline.LABEL, 0x00):
             continue
@@ -139,6 +150,8 @@ def read(data, number):
             hits = [[words[i], words[i + 1]] for i in range(0, len(words) - 1, 2) if words[i + 1] > 0]
             continue
         made = step(record)
+        if made and made['do'] == 'sound' and (record.start, record.track) in heard:
+            made['heard'] = heard[record.start, record.track]
         if made is None:
             unread.append(('0x%02x' % record.op, record.start))
         else:

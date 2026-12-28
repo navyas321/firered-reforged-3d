@@ -129,6 +129,8 @@ pub struct Step {
     pub cue: String,
     /// A sound's own waves (made by Setup from the game's banks; by path once read from a folder).
     pub waves: Vec<String>,
+    /// Whom a sound is heard from: 0 the user, 1 the target; none where its file does not say.
+    pub heard: Option<u8>,
     /// The radial blur's takes (`blur`).
     pub samples: i32,
     /// A particle that goes with a model (`particle_follow_model`): whether it takes the model's place, facing and size.
@@ -1753,16 +1755,16 @@ impl Made {
         self.steps.iter().any(|s| s.what == "sound" && s.waves.is_empty())
     }
 
-    /// The move's own sounds in hit `turn`'s look, as (seconds in, wave file); None unless it has some and every one is made
+    /// The move's own sounds in hit `turn`'s look, as (seconds in, wave file, whom it is heard from); None unless it has some and every one is made
     /// (our own cues play then).
-    pub fn own_sounds(&self, turn: u8) -> Option<Vec<(f32, String)>> {
+    pub fn own_sounds(&self, turn: u8) -> Option<Vec<(f32, String, Option<u8>)>> {
         let (from, to) = self.span(turn);
         let mut out = Vec::new();
         for s in self.steps.iter().filter(|s| s.what == "sound" && s.at >= from && s.at <= to) {
             if s.waves.is_empty() {
                 return None;
             }
-            out.extend(s.waves.iter().map(|w| ((s.at - from) / self.rate, w.clone())));
+            out.extend(s.waves.iter().map(|w| ((s.at - from) / self.rate, w.clone(), s.heard)));
         }
         Some(out).filter(|o| !o.is_empty())
     }
