@@ -5160,6 +5160,24 @@ fainted!".into(), id: None },
         assert!(bare.burst.is_none());
     }
 
+    /// Let's Go's level-up effect stands on the Pokemon in the field once its bar is full, ahead of the "grew to" line.
+    #[test]
+    fn a_level_up_plays_lets_gos_effect_before_its_line() {
+        let made = firered_native_prototype::made_move::Made::parse(r#"{"format":1,"move":{"rate":60,"end":40,"steps":[]},"files":{}}"#).expect("a made-up effect reads");
+        let files: &'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made> = Box::leak(Box::new([("ee002", made)].into_iter().collect()));
+        let mut p = Player { light_files: Some(files), ..Default::default() };
+        p.begin(vec![Beat::ExpFill { side: 0, from: 0, to: 10, max: 10, level_up: true, stats: None }, Beat::Line("PIDGEY grew to\nLV. 6!".into()), Beat::Choose]);
+        let mut steps = 0;
+        while p.burst.is_none() && steps < 2000 {
+            assert!(!p.showing_line(), "not before the effect");
+            p.step(1. / 60., false, false);
+            steps += 1;
+        }
+        let burst = p.burst.as_ref().expect("it plays");
+        assert_eq!((burst.move_id.as_str(), burst.side), ("ee002", 0));
+        assert!(!p.showing_line());
+    }
+
     /// Let's Go's effect of HP coming back stands at every rise of a bar, but that of a Pokemon's own healing move.
     #[test]
     fn every_heal_but_a_moves_own_plays_lets_gos_effect() {
