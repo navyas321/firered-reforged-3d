@@ -3919,8 +3919,8 @@ pub(super) fn update(
                 if let Some(clip) = slide_clip(director.player.walking[i], director.player.running[i]).filter(|_| directed && !root.acting) {
                     root.action = Some((clip, now + 0.2));
                 }
-                // A new Pokemon on this side stands up again.
-                if !director.player.gone[i] && root.action.is_some_and(|(m, _)| m == 5) && !root.acting {
+                // A new Pokemon on this side stands up again; a fallen one holds its fall until it goes (BUG-5e1a7c01).
+                if stands_up_again(root.action, root.acting, director.player.gone[i], director.player.down[i]) {
                     root.action = None;
                 }
                 acting |= root.acting;
@@ -5069,6 +5069,18 @@ pub(super) fn eye_scan(mut c: Commands, parts: Query<(Entity, &bevy::gltf::GltfM
 }
 
 /// A battler was hit: it is asked for its hurt clip, unless the move's own look asks for one.
+/// Whether the fall is taken off a model so that it stands again.
+fn stands_up_again(action: Option<(usize, f32)>, acting: bool, gone: bool, down: bool) -> bool {
+    !gone && !down && action.is_some_and(|(clip, _)| clip == 5) && !acting
+}
+
+#[test]
+fn a_fainted_pokemon_stays_down_from_the_end_of_its_fall_to_its_going() {
+    // It got up for three pictures between the fall's end and its going (BUG-5e1a7c01).
+    assert!(!stands_up_again(Some((5, f32::MAX)), false, false, true), "down and not yet gone");
+    assert!(stands_up_again(Some((5, f32::MAX)), false, false, false), "a new one on this side");
+}
+
 fn struck(root: &mut Character, made_hurt: bool, now: f32) {
     if !made_hurt {
         root.action = Some((4, now + HURT_SECS));
