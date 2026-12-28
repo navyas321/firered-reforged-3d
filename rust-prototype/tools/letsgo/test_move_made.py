@@ -877,7 +877,7 @@ def test_a_card_whose_picture_still_shows_at_its_border_holds_its_move(tmp_path)
     cells['across'] = 2                                                             # the first paste spans the cells' border
     cut = save('cut.png', 60)
     emitters = [{'picture': pale}, {'picture': clear}, {'picture': black, 'blend': 'add'}, {'picture': black}, {'picture': cells},
-                {'picture': pale, 'mesh': {}}, {'picture': pale, 'trail': {}}, {'picture': cut, 'alpha_cut': True}]
+                {'picture': pale, 'mesh': {}}, {'picture': pale, 'trail': {}}, {'picture': cut, 'alpha_cut': True, 'alpha': [[0.0, 0.5]]}]
     made.open_cards({'a': emitters}, str(tmp_path))
     assert [bool(e.get('open_card')) for e in emitters] == [True, False, False, True, True, False, False, False]
     move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a'}]}
@@ -2067,6 +2067,60 @@ def test_a_picture_the_emitters_program_squares_is_made_squared(tmp_path):
     assert Image.open(tmp_path / a['picture']['file']).getpixel((0, 0)) == (64, 64, 64, 64)
 
 
+def test_a_program_that_samples_by_a_swizzle_says_which_pictures_it_squares():
+    """SWORDS DANCE's tongues: the flow streaks (read at `attrib[2].zwzw`) and the eight crowns are each taken times themselves,
+    the first picture's alpha is not."""
+    from moves import lg_program
+    text = ('LDC.U64 D0.x, buf14[0];\nTEX.F R2, fragment.attrib[2], handle(D0.x), 2D;\nLDC.U64 D1.x, buf14[16];\n'
+            'TEX.F R1.x, fragment.attrib[3], handle(D1.x), 2D;\nMUL.F32 R0.y, R1.x, R1.x;\nLDC.U64 D0.x, buf14[8];\n'
+            'TEX.F R0.x, fragment.attrib[2].zwzw, handle(D0.x), 2D;\nMUL.F32 R0.x, R0, R0;\nMAD.F32 R0.x, R2.w, R0, R0.y;\n')
+    words = {'_AlphaTexture0Channel': 0, '_AlphaTexture1Channel': 1, '_AlphaTexture2Channel': 1}
+    assert lg_program.squared_slots(text, words) == [1, 2]
+    assert lg_program.squared_slots(text.replace('MUL.F32 R0.y, R1.x, R1.x;', 'MUL.F32 R0.y, R1.x, R2.x;'), words) == [1]
+    assert lg_program.squared_slots(None, words) == []
+
+
+def test_a_worn_third_picture_is_squared_and_joined_colours_add_without_a_clip(tmp_path):
+    """The crowns (third) and the streaks (second) are squared ahead of their alpha word; where the particle's colour is timed by
+    the joined pictures plus the second colour, the program adds their colours with no clip (`sum`)."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for name in ('p', 'q', 'r'):
+        Image.new('RGBA', (2, 1), (128, 128, 128, 255)).save(tmp_path / 'pictures' / (name + '.png'))
+    infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in 'pqr'}
+    one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1}
+    said = {'_ColorTexture1BlendType': 1, '_ColorTexture2BlendType': 1, '_AlphaTexture2BlendType': 1,
+            '_AlphaTexture1Channel': 1, '_AlphaTexture2Channel': 1, '_ColorTexture1Channel': 1, '_ColorTexture2Channel': 1}
+
+    def laid(**more):
+        e = {'name': 'a', 'mesh': {}, 'said': dict(said), 'picture': {**one('p'), 'frames': 1, 'second': one('q'),
+             'wrap': [['repeat', 'repeat']] * 2}, 'pictures': {1: one('q'), 2: {**one('r'), 'wrap': ['clamp', 'clamp']}}, **more}
+        made.lay({'f.ptcl': [e]}, {'f.ptcl': infos}, str(tmp_path))
+        return e
+
+    e = laid(combine='add', squared_slots=[1, 2])
+    assert 'squared_slots' not in e
+    for key in ('second', 'third'):
+        worn = e['picture'][key]
+        assert worn['colour_join'] == 'sum', key
+        with Image.open(tmp_path / worn['file']) as img:
+            assert img.convert('RGBA').getpixel((0, 0)) == (255, 255, 255, 64), key
+    assert laid()['picture']['second']['colour_join'] == 'add'
+
+
+def test_a_card_laid_apart_adds_its_colours_without_a_clip_too(tmp_path):
+    from PIL import Image
+    files, before, manifest, infos = _sky(tmp_path)
+    Image.new('RGBA', (8, 8), (255, 0, 0, 128)).save(tmp_path / 'pictures' / 'mask.png')
+    before['f.ptcl'][0]['said'].update({'_AlphaTexture2BlendType': 0, '_ColorTexture2BlendType': 1})
+    before['f.ptcl'][0]['pictures'][2] = {'file': 'pictures/mask.png', 'across': 1, 'down': 1}
+    before['f.ptcl'][0]['combine'] = 'add'
+    manifest['f/f.ptcl']['emitters'][0]['slots'].append(
+        {'slot': 2, 'picture': 'mask', 'file': 'mask', 'across': 1, 'down': 1, 'cells': 1, 'frames': 1, 'wrap': ['clamp', 'clamp'], 'repeat': [1, 1]})
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    assert files['f.ptcl'][0]['picture']['third']['colour_join'] == 'sum'
+
+
 def _fin(repeat, file, middle=None, cells=1):
     """One mesh's slot and record: the picture drawn `repeat` times, the file's times 1.2 each way."""
     slot = {'slot': 0, 'picture': 'fin', 'file': file, 'across': 1, 'down': 1, 'cells': cells, 'frames': 1,
@@ -2368,6 +2422,63 @@ def test_a_sliding_meshes_third_picture_is_worn_by_its_own_wraps(tmp_path):
     assert e['picture']['wrap'] == [['repeat', 'repeat'], ['repeat', 'repeat'], ['mirror', 'clamp']]
 
 
+def test_a_sliding_meshes_third_picture_that_is_a_sheet_of_cells_is_worn(tmp_path):
+    """SWORDS DANCE's hard upright tongues are a sheet of eight crowns, the third picture of the ring round its user. A sheet was
+    skipped on every mesh, so only thin needles stood over a soft glow (BUG-5e1a7bb2)."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for name in ('p', 'q', 'r'):
+        Image.new('RGBA', (8, 16), (100, 100, 100, 100)).save(tmp_path / 'pictures' / (name + '.png'))
+    infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in 'pqr'}
+    one = lambda name, **more: dict({'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1}, **more)
+    sheet = one('r', down=8, wrap=['clamp', 'clamp'])
+    e = {'name': 'a', 'mesh': {}, 'said': {'_ColorTexture2BlendType': 1, '_AlphaTexture2BlendType': 1},
+         'picture': {**one('p'), 'frames': 1, 'second': one('q'), 'wrap': [['repeat', 'clamp'], ['repeat', 'repeat']]},
+         'pictures': {1: one('q'), 2: sheet}}
+    made.lay({'f.ptcl': [e]}, {'f.ptcl': infos}, str(tmp_path))
+    third = e['picture']['third']
+    assert (third['across'], third['down'], third['frames'], third['join']) == (1, 8, 8, 'add')
+
+
+def test_a_worn_second_picture_takes_its_channel_words(tmp_path):
+    """JUMP KICK's crown: the file says its second picture's alpha counts as one. The words were dropped for a picture a sliding
+    mesh wears apart, so the crown was multiplied by the alpha of the whole sheet and only specks were left (BUG-5e1a7be5)."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for name in ('p', 'q'):
+        Image.new('RGBA', (8, 16), (100, 90, 80, 20)).save(tmp_path / 'pictures' / (name + '.png'))
+    infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in 'pq'}
+    one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1}
+    for word, ends in ((2, '-o.png'), (0, 'q.png')):
+        e = {'name': 'a', 'mesh': {}, 'said': {'_ColorTexture1BlendType': 0, '_AlphaTexture1Channel': word},
+             'picture': {**one('p'), 'frames': 1, 'second': one('q'), 'wrap': [['repeat', 'clamp'], ['repeat', 'repeat']]},
+             'pictures': {1: one('q')}}
+        made.lay({'f.ptcl': [e]}, {'f.ptcl': infos}, str(tmp_path))
+        file = e['picture']['second']['file']
+        assert file.endswith(ends), file
+        with Image.open(tmp_path / file) as img:
+            assert img.convert('RGBA').getpixel((0, 0)) == (100, 90, 80, 255 if word else 20)
+
+
+def test_a_worn_sheet_says_its_own_cells():
+    """The second picture of JUMP KICK's crown is a sheet of eight with its own table: it was read whole."""
+    second = {'file': 'q', 'across': 1, 'down': 8, 'frames': 6}
+    e = {'picture': {'file': 'p', 'across': 1, 'down': 8, 'frames': 6, 'second': second}}
+    made.stepped(e, {1: [2, 3, 4, 5, 6, 7]})
+    assert [round(at * 8 - 0.5) for _t, at in second['frames_at']] == [2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7]
+    assert 'frames_at' not in e['picture']
+
+
+def test_a_cut_alpha_shows_twice_what_the_particle_and_picture_pass_one():
+    """The game's own program: saturate(2 (particle + picture - 1))."""
+    from PIL import Image
+    alpha = Image.new('L', (3, 1))
+    alpha.putdata([255, 128, 100])
+    e = {'alpha_cut': True, 'alpha': [[0.0, 0.75]]}
+    out = made._drawn(None, None, None, alpha, e)
+    assert list(out.getdata()) == [255, 128, 72]
+
+
 def test_a_one_picture_card_whose_picture_slides_or_grows_takes_its_set():
     """A set that only slid the picture or grew it over the particle's life was dropped, and the card's picture stood still."""
     slot = {'slot': 0, 'file': 'p', 'wrap': ['clamp', 'clamp']}
@@ -2524,10 +2635,25 @@ def test_a_dissolve_passes_the_gate_only_under_its_switch(monkeypatch):
     assert held({}) != []
 
 
-
-
 def test_an_emitter_whose_program_reads_no_third_picture_wears_none():
     e = {'no_third': True, 'picture': {'file': 'pictures/a.png', 'second': {'file': 'pictures/b.png'}, 'third': {'file': 'pictures/c.png'},
                                       'wrap': [['repeat', 'repeat']] * 3}, 'pictures': {2: {'file': 'pictures/c.png'}}}
     made.wear_read(e, e['pictures'])
     assert 'third' not in e['picture'] and len(e['picture']['wrap']) == 2 and 2 not in e['pictures'] and 'no_third' not in e
+
+
+def test_a_squared_parts_worn_picture_is_squared_ahead_of_its_word(tmp_path):
+    """A program that takes its pictures times themselves does so for the worn second picture too, before the file's "one less" word:
+    half comes out three quarters, not half."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for name in ('p', 'q'):
+        Image.new('RGBA', (8, 16), (128, 128, 128, 255)).save(tmp_path / 'pictures' / (name + '.png'))
+    infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in 'pq'}
+    one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1}
+    e = {'name': 'a', 'mesh': {}, 'squared': True, 'said': {'_ColorTexture1BlendType': 0, '_AlphaTexture1Channel': 4},
+         'picture': {**one('p'), 'frames': 1, 'second': one('q'), 'wrap': [['repeat', 'clamp'], ['repeat', 'repeat']]},
+         'pictures': {1: one('q')}}
+    made.lay({'f.ptcl': [e]}, {'f.ptcl': infos}, str(tmp_path))
+    with Image.open(tmp_path / e['picture']['second']['file']) as img:
+        assert abs(img.convert('RGBA').getpixel((0, 0))[3] - 191) <= 1, e['picture']['second']['file']

@@ -19,6 +19,7 @@ import made_ground
 import make_zone
 import made_land
 import made_gates
+import made_ice
 import made_tiled
 from door_motion_made import clip as door_clip, fixed_trans, rot_track, trans_track
 from test_material_anim import build, clip, track
@@ -6814,9 +6815,12 @@ def test_a_barrier_between_two_counter_cells_is_the_counter_s_flap_one_part_whol
     gate = lambda *cells: ('gate', dict(cells=[list(c) for c in cells], make='barrier', shut=True))
     asked = [act(16, 10), act(18, 10), act(3, 2), gate((17, 10)), gate((4, 2)), gate((8, 8))]
     assert make_zone.flap_cells(asked) == {(17, 10)}, 'counter on both its sides, or it is a barrier'
-    (name, block), (line, paint) = make_zone.made_gates.parts('flap', 1)
+    (name, block), (lip_name, lip), (line_name, line) = make_zone.made_gates.parts('flap', 1)
     assert block == (-0.5, 0.5, 0.0, make_zone.made_rooms.COUNTER, -0.5, 0.5), "the counter's height, the whole cell, its front in the line"
-    assert (name, line) == ('gate_counter', 'drape') and paint[2] >= block[3] and paint[3] - block[3] < 0.01, 'paint on its top'
+    own = make_zone.made_gates.OWN
+    assert (name, lip_name, line_name) == ('flap_face', 'flap_lip', 'flap_line') and own[name][:3] == (180, 180, 164) and own[line_name][:3] == (205, 82, 65)
+    assert lip[4] == -0.5 and lip[2] >= block[3] and min(own[lip_name][:3]) > 225, 'a white lip at the far edge'
+    assert 0.2 < line[4] < line[5] < 0.5 and line[5] - line[4] <= 0.08 and line[2] >= block[3], 'a thin red line near the front'
 
 
 def long_fir(second=9.5, reach=1.0):
@@ -6955,3 +6959,93 @@ def test_the_route_and_the_town_name_route_1_s_clumps():
     row = {'from': 'road001', 'materials': ['grass01_com_002', 'grass01_com', 'grass01_com_001'], 'window': [-2, 14, 6], 'low': 1.0}
     assert kinds['route']['cover'] == kinds['town']['cover'] == row
     assert kinds['forest'].get('cover') != row
+
+
+def test_the_braille_slab_in_the_dotted_hole_s_floor_is_a_flat_slab_and_no_rock():
+    """BUG-5e1a7c22: FireRed's braille slab on the platform stood as one of the cave's boulders."""
+    class Pieces:
+        low = {}
+
+        def part(self, zone, word):
+            raise AssertionError('no rock of Let\'s Go\'s on the slab\'s cell')
+
+        def by_rule(self, kind, length=1):
+            return 'pieces/%s.glb' % kind, set(), 1.0, False
+    zone = dict(zone='dotted_hole_b1f', kind='cave', cells=['#####', '#...#', '#.#.#', '#...#', '#####'], slabs=[[2, 2, 1]])
+    rows, files, taken = make_zone.mounds(zone, 'cave_seafoam', Pieces(), lambda line: None)
+    assert taken == {(2, 2)} and [r['model'] for r in rows] == ['pieces/braille_slab.glb'] and rows[0]['model'] in files
+    assert rows[0]['at'] == [2.5, 0.0, 2.5] and rows[0]['scale'] == [1, 1, 1]
+    boxes = made_gates.parts('braille_slab', 1)
+    x0, x1, y0, y1, z0, z1 = boxes[0][1]
+    assert y0 == 0.0 and y1 <= 0.2 and x1 - x0 >= 0.6 and z1 - z0 >= 0.6, 'a slab lies flat: %s' % (boxes[0],)
+
+
+def test_a_cave_s_pale_ground_wears_a_stone_of_our_making_paler_than_its_floor(tmp_path):
+    """BUG-5e1a7c22: the pale platform and ring wore `sand`, plain brown earth in a cave."""
+    (tmp_path / 'zones').mkdir()
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        asked = json.load(f)['ground_from']['pale']
+    got = make_zone.kind_ground('romfs', str(tmp_path), str(tmp_path), {'from': 'road001', 'floor': 'grass'}, dict(ground_from=dict(pale=asked)))
+    [(donor, wear)] = got
+    assert list(wear) == ['pale'] and donor[0]['materials'][wear['pale'][0]]['name'] == 'stone_pale'
+    r, g, b = made_ice.pale_picture().convert('RGB').resize((1, 1), Image.BOX).getpixel((0, 0))
+    assert min(r, g, b) >= 190 and max(r, g, b) - min(r, g, b) < 24, 'a pale stone, no blue and no sand: %s' % ((r, g, b),)
+
+
+def test_a_braille_slab_stands_at_the_foot_of_its_wall_and_the_wall_stays():
+    """BUG-5e1a7c22: the message above the gem. The wall's cell is no floor for it."""
+    class Pieces:
+        low = {}
+
+        def by_rule(self, kind, length=1):
+            return 'pieces/%s.glb' % kind, set(), 1.0, False
+    zone = dict(zone='dotted_hole_sapphire_room', kind='cave', cells=['###', '...'], heights=[[0] * 3, [50] * 3], wall_slabs=[[1, 0, 1]])
+    rows, files, taken = make_zone.mounds(zone, 'cave_seafoam', Pieces(), lambda line: None)
+    assert [(r['model'], r['at']) for r in rows] == [('pieces/wall_braille.glb', [1.5, 0.5, 1.0])] and taken == set()
+    boxes = made_gates.parts('wall_braille', 1)
+    x0, x1, y0, y1, z0, z1 = boxes[0][1]
+    assert x1 - x0 >= 0.6 and y1 - y0 >= 0.4 and y0 >= 0.2 and 0 <= z0 < z1 <= 0.1, 'a plate on the face, off the floor: %s' % (boxes[0],)
+
+
+def test_a_three_cell_braille_plate_is_one_piece_with_yellow_dots_and_floor_under_it():
+    """BUG-5e1a7c2a."""
+    class Pieces:
+        low = {}
+
+        def by_rule(self, kind, length=1):
+            return 'pieces/%s%d.glb' % (kind, length), set(), float(length), False
+    cells = ['.....', '.###.', '.....']
+    zone = dict(zone='mt_ember_ruby_path_b4f', kind='cave', cells=cells, heights=[[0] * 5] * 3, slabs=[[1, 1, 3]],
+                floor=['ccccc', 'c   c', 'ccccc'])
+    rows, files, taken = make_zone.mounds(zone, 'cave', Pieces(), lambda line: None)
+    assert [(r['model'], r['at']) for r in rows] == [('pieces/braille_slab3.glb', [2.5, 0.0, 1.5])] and taken == {(1, 1), (2, 1), (3, 1)}
+    assert make_zone.under_boulders(zone)[1] == 'ccccc'
+    for kind in ('braille_slab', 'wall_braille'):
+        boxes = made_gates.parts(kind, 3)
+        plate = boxes[0][1]
+        assert 2.6 <= plate[1] - plate[0] <= 3.0, 'one plate over three cells: %s' % (plate,)
+        dots = [b for name, b in boxes if name == 'braille_dot']
+        assert dots and min(b[0] for b in dots) < -0.8 and max(b[1] for b in dots) > 0.8
+    r, g, b = made_gates.OWN['braille_dot'][:3]
+    assert r > 180 and g > 140 and b < 130, 'FireRed\'s yellow'
+
+
+def test_the_lobby_s_flap_wears_the_counter_s_own_front(monkeypatch):
+    """BUG-5e1a7b85: it stood flat white-blue in the grey counter."""
+    asked = {}
+    monkeypatch.setattr(make_zone.made_rooms, 'model_of', lambda quads, number, source: asked.update(quads=quads, number=number) or ('m', 's'))
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='pieces/w.glb'), {'t.png'}))
+    flap = dict(model='pieces/own.glb', at=[17.5, 0.0, 10.5], turn=90, scale=[1, 1, 1], gate=[[17, 10]])
+    other = dict(model='pieces/o.glb', at=[1, 0, 1], turn=0, scale=[1, 1, 1], gate=[[4, 2]])
+    dress = dict(room_counter=(('donor', 's', 'p'), 3, 1.0))
+    out, files = make_zone.flap_worn('w', dict(), dress, [flap, other], {(17, 10)})
+    assert out == [flap, dict(flap, model='pieces/w.glb', at=[0, 0.0, 0], turn=0), other] and 'pieces/w.glb' in files
+    assert asked['number'] == 3 and {(q[1], tuple(q[3])) for q in asked['quads']} == {('counter', (0, 0, 1))}
+    assert [max(p[1] for p, _ in q[2]) for q in asked['quads']] == [make_zone.made_rooms.COUNTER]
+    assert all(11 < p[2] < 11.01 for q in asked['quads'] for p, _ in q[2])
+
+
+def test_the_rocket_warehouse_s_crate_stacks_stand_let_s_go_s_crate_on_each_cell():
+    """FireRed draws them with two tiles of its Silph Co. rooms (0x99 of the building set, 0x395): no rule read them and the wall stood bare."""
+    rows = made_tiled.of_tiles([[0x395, 0x281, 0x99]], 'silph_co')['rows']
+    assert [(r['from'], r['part'], r['cells']) for r in rows] == [('t005r0101', 'box01_1', [0, 0, 1, 1]), ('t005r0101', 'box01_1', [2, 0, 1, 1])]

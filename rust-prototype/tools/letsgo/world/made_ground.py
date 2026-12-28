@@ -22,6 +22,7 @@ PIT = 1.0      # cells: how deep the pit of a ladder down lies
 BED = 0.4      # cells: how far under the water's height its bed lies
 COURSED = ("course_", "bank_")      # roles whose sides are banded as Let's Go's courses
 WALL_OUT = 0.2      # cells: how far out from its line a town's or a route's side in water stands: the land runs out to the upright wall there
+TALL = 1.5         # cells: a ground with a top this much over it at a corner point stands its corner on the corner line (no cap leans there)
 NARROW = 0.35      # cells: a piece between two feet of walls under one crest that would stand narrower is none (the higher ground's corner stands on the lower wall's line)
 EDGE = 1e-6
 
@@ -1308,6 +1309,11 @@ class OwnRock(tuple):
     """A banded side (left line, right line) whose low side is rock of the same mass: no lip is laid out past its crest."""
 
 
+class DirtTop(tuple):
+    """A banded side under a path's or a beach's edge: its lip turned out on the crest wears no grass fringe, which lay on the dirt in
+    square green tabs (SAFARI ZONE EAST, BUG-5e1a7c25)."""
+
+
 def faces(zone, tops, row=None):
     """{role: [four corners (x, y, z) in cells, round the face, its front the way they turn]}: the ground's roles, 'wall' and 'shore' (a wall
     that stands in water). With `row` (a high side's ground role -> its cliff row), a town's or a route's sides are not walls: they are
@@ -1434,7 +1440,31 @@ def faces(zone, tops, row=None):
         """The one point of quarter `q` over the lattice point: today's (base_point), but a ground's corner under a crest that goes on down to a
         lower foot stands on that lower wall's line where the piece between the two feet would be narrower than NARROW (BUG-5e1a7bc1)."""
         p = base_point(q, vi, vj)
-        return spine(q, (vi, vj), p) or p
+        return corner_line(q, (vi, vj), p) or spine(q, (vi, vj), p) or p
+
+    def corner_line(q, v, p):
+        """At a tall corner (the highest top TALL or more over the lowest ground; where that is the sea's bed, over this ground) a ground above the lowest stands its corner on the line from the
+        lowest point to the highest top's: both faces end on it, and no cap leans between them (BUG-5e1a7bc1). A shore counts; a flight, a fall, a pit,
+        the rim, and two highest quarters that lie cornerwise keep what they had."""
+        if q not in half or zone.get('kind') not in ('town', 'route') or half[q][1] == 'bed':
+            return None
+        four = quarters(v)
+        if any(g not in half or half[g][1] in ('waterfall', 'pit') or (g[0] // 2, g[1] // 2) in slopes for g in four):
+            return None
+        heights_ = {g: high_of(g, v) for g in four}
+        low, top, h = min(heights_.values()), max(heights_.values()), p[1]
+        wet = any(half[g][1] == 'bed' for g in four if abs(heights_[g] - low) < EDGE)      # at a shore: from this ground, not from the sea's bed
+        if top - (h if wet else low) < TALL - EDGE or not low + EDGE < h < top - EDGE:
+            return None
+        lows, tops_ = ([g for g in four if abs(heights_[g] - y) < EDGE] for y in (low, top))
+        if len(tops_) == 2 and tops_[0][0] != tops_[1][0] and tops_[0][1] != tops_[1][1]:
+            return None
+        feet, crests = ({base_point(g, *v) for g in some} for some in (lows, tops_))
+        if len({f[::2] for f in feet}) != 1 or len({c[::2] for c in crests}) != 1:
+            return None
+        F, C = next(iter(feet)), next(iter(crests))
+        k = (h - F[1]) / (C[1] - F[1])
+        return round(F[0] + (C[0] - F[0]) * k, 4), h, round(F[2] + (C[2] - F[2]) * k, 4)
 
     def spine(q, v, p):
         if q not in half or zone.get('kind') not in ('town', 'route') or half[q][1] in ('bed', 'waterfall', 'pit'):
@@ -1558,7 +1588,8 @@ def faces(zone, tops, row=None):
                 return
             coursed, role = False, ground
         if coursed:
-            out.setdefault(role, []).append(OwnRock((left, right)) if own else (left, right))
+            side = OwnRock((left, right)) if own else DirtTop((left, right)) if ground in ('path', 'sand') else (left, right)
+            out.setdefault(role, []).append(side)
         elif len(left) == 2 and len(right) == 2:
             quad = [left[0], right[0], right[1], left[1]]
             if right[0] == right[1]:      # it comes to a point at its far end: start at the near one, so that it says which way it looks
@@ -1671,6 +1702,15 @@ def cut_wall(profile, high):
     return dict(profile, high=high, rows=[foot] + above)
 
 
+def line_at(line, y):
+    """(x, z) of an upward line at the height `y`."""
+    for a, b in zip(line, line[1:]):
+        if a[1] - EDGE <= y <= b[1] + EDGE:
+            t = (y - a[1]) / (b[1] - a[1]) if b[1] - a[1] > EDGE else 1.0
+            return a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t
+    return line[-1][0], line[-1][2]
+
+
 def course_mesh(courses, wear):
     """The mesh of the banded sides {role: [(left line, right line)]}: the donor course's own sets by row. The first set is the ground's by
     place (a third of a cell), the second the rock's (along the side, the row's height), the third the fringe's (nothing on the bare
@@ -1722,9 +1762,11 @@ def course_mesh(courses, wear):
             held = tuple(left) not in whole, tuple(right) not in whole
             left, right = with_rows(left), with_rows(right)
             along = 0 if abs(right[0][0] - left[0][0]) >= abs(right[0][2] - left[0][2]) else 2
-            if side[0][0] == side[1][0]:      # a cap, both feet one point: the way its points spread (in a plane x = const x was one column)
-                spread = [max(p[k] for line in (left, right) for p in line) - min(p[k] for line in (left, right) for p in line) for k in (0, 2)]
-                along = 0 if spread[0] >= spread[1] else 2
+            if side[0][0] == side[1][0]:      # both feet one point: the axis the two lines stand further apart on, where they stand widest
+                apart = [[abs(m - n) for m, n in zip(line_at(left, y), line_at(right, y))]
+                         for y in {p[1] for p in left + right} if y <= min(left[-1][1], right[-1][1]) + EDGE]
+                wide = max(apart, key=lambda d: d[0] * d[0] + d[1] * d[1])      # (a strip that leans back more than it is wide ran up its face)
+                along = 0 if wide[0] >= wide[1] - EDGE else 2
             for band in banded(left, right, made, held):
                 q = band['points']
                 u, v = [q[1][i] - q[0][i] for i in range(3)], [q[2][i] - q[0][i] for i in range(3)]
@@ -1761,7 +1803,12 @@ def course_mesh(courses, wear):
                                round(p[2] + out_[1] * (top - p[1]), 4)) for p in q]
                     for p in set(turned):
                         normals.setdefault(p, [n[0] / flat, 4.0, n[2] / flat])      # up and out, held to a side's limit below
-                    lips.append((turned, rows, worn, along, made[band['course']], None))
+                    # (its own two rows are the face's shaded brow: turned to the sky with no fringe over them they read as a dark ruled
+                    # line, BUG-5e1a7c25; it wears the face's lit rock)
+                    lit = max((r for c in made for r in c['rows']), key=lambda r: sum(r['colour']))
+                    span = rows[1]['up_value'] - rows[0]['up_value']
+                    worn_lit = [dict(rows[i], colour=lit['colour'], up_value=lit['up_value'] + span * i) for i in (0, 1)]
+                    lips.append((turned, worn_lit, worn and not isinstance(side, DirtTop), along, made[band['course']], None))
         for q, rows, worn, along, profile, feet in faces_ + lips:
             for i, (p, row) in enumerate(zip(q, (rows[0], rows[0], rows[1], rows[1]))):
                 n = normals[p]

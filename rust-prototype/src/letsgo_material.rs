@@ -2181,6 +2181,19 @@ pub(super) fn lg_ground(grass: [[f32; 3]; 2], soil: [[f32; 3]; 2], n: f32, mask:
     })
 }
 
+/// The twin of the shader's `flat_shading`: a face's colour under its shadow colour, and a cliff's light colour where its ramp says (`high`).
+#[cfg(test)]
+pub(super) fn flat_lit(col: [f32; 3], shadow: [f32; 3], light: [f32; 3], high: f32, open: f32, lawn_top: bool) -> [f32; 3] {
+    let high = if lawn_top { 0. } else { high };
+    std::array::from_fn(|i| col[i] * (shadow[i] + (1. - shadow[i]) * open) + col[i] * light[i] * high * open)
+}
+
+/// The twin of the shader's rim strength: the file's, held to 0 to 1, times the game's own.
+#[cfg(test)]
+pub(super) fn rim_strength(file_strength: f32, tune: f32, flat: bool, lawn_top: bool) -> f32 {
+    if flat && lawn_top { 0. } else { file_strength.clamp(0., 1.) * tune }
+}
+
 /// 2.0.0: a made world's material says its draw priority (make_zone: `priority`, 1 to 3): of two surfaces lying in one place the higher is drawn
 /// over the lower, and of two blended ones it is drawn after. As `depth_bias`, which is both. No other import says it.
 fn priority_bias(lg: &serde_json::Value) -> f32 {
@@ -3298,11 +3311,52 @@ mod follower_dusk_tests {
 mod tests {
     /// BUG-5e1a7bdf: Seafoam's floor under grass and the cliff top it lies on wear the same two pictures; the top placed its blend picture by
     /// the world, the floor by its first coordinates, and a straight step in tone ran along the floor's edge.
+    /// TOXIC washes its foe magenta: the wash is laid as the material's own light (`move_screen::washed`), and the hue rebuild that keeps a
+    /// Pokemon's colour takes every hue from the pictures, so a pale foe stayed pale (BUG-ad706e76). The rebuild runs on the light without
+    /// the wash, and the wash is added after it. A twin of the sum, in linear light under white light.
+    #[test]
+    fn a_washed_pokemon_keeps_the_washs_colour() {
+        const LUMA: [f32; 3] = [0.2126, 0.7152, 0.0722];
+        let luma = |c: [f32; 3]| c.iter().zip(LUMA).map(|(a, b)| a * b).sum::<f32>();
+        let rebuilt = |c: [f32; 3], tint: [f32; 3]| tint.map(|v| v * luma(c) / luma(tint));
+        let (tint, wash) = ([0.9, 0.85, 0.8], [0.36_f32, 0.008, 0.17]);
+        // The wash is light of its own, added whole whichever way a side faces; the Pokemon's own share of the light (0.2) falls with it, so
+        // a shaded side takes the wash's hue no less than a lit one. 1: a side fully lit; 0.3: a side turned from the sun.
+        for side in [1.0_f32, 0.3] {
+            let own = tint.map(|v| v * 0.2 * side);
+            let lit: [f32; 3] = std::array::from_fn(|i| own[i] + wash[i]);
+            let washed: [f32; 3] = std::array::from_fn(|i| rebuilt(std::array::from_fn(|k| lit[k] - wash[k]), tint)[i] + wash[i]);
+            assert!(washed[0] / washed[1] > 2. && washed[2] / washed[1] > 1.5, "side {side}: {washed:?}");
+        }
+        // As it stood: the foe's own hue.
+        let lit: [f32; 3] = std::array::from_fn(|i| tint[i] * 0.2 + wash[i]);
+        assert!(rebuilt(lit, tint)[0] / rebuilt(lit, tint)[1] < 1.1);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("let laid = pbr_input.material.emissive.rgb * mix(1.0, view_bindings::view.exposure, pbr_input.material.emissive.a);\n            lit = classic_colour(lit - laid, in, pbr_input) + laid;"));
+    }
+
     #[test]
     fn a_level_cliff_top_that_lays_the_lawn_is_shaded_as_the_ground_beside_it() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         assert!(shader.contains("return kind == KIND_CLIFF && mixed > 0.5 && mixed < 1.5 && normalize(normal).y > 0.99;"));
         assert!(shader.contains("if (lg.kind == 1u || lawn_top(lg.kind, lg.white.w, in.world_normal)) {\n            at = ground_blend_at(in.uv);"));
+    }
+
+    /// BUG-5e1a7bdf: seen again on Seafoam B3F. The floor under the grass and the cliff top round it wear the same pictures; the top was
+    /// given two lights a ground never gets, its cliff's ramp colour and its rim, and read paler and bluer up to the floor's straight edge.
+    #[test]
+    fn a_cliff_s_level_lawn_top_is_lit_as_the_ground_beside_it() {
+        use super::{flat_lit, rim_strength};
+        // Seafoam B3F's own figures, from the made file.
+        let (col, shadow, light) = ([0.245, 0.378, 0.537], [0.2345, 0.3613, 0.3916], [0.0165, 0.0930, 0.1643]);
+        assert_eq!(flat_lit(col, shadow, light, 1., 1., true), flat_lit(col, shadow, [0.; 3], 0., 1., false), "the top is lit as the ground");
+        assert_eq!((rim_strength(1., 0.6, true, true), rim_strength(0., 0.6, true, false)), (0., 0.), "and takes no rim");
+        // What stays: a cliff's upright face keeps both, and a top that is not flat shaded keeps its rim.
+        assert!(flat_lit(col, shadow, light, 1., 1., false)[2] > 1.16 * col[2]);
+        assert_eq!((rim_strength(1., 0.6, true, false), rim_strength(1., 0.6, false, true)), (0.6, 0.6));
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("if (lg.kind == KIND_CLIFF && (lg.flags & F_T2) != 0u && !lawn_top(lg.kind, lg.white.w, pbr_input.world_normal)) {"));
+        assert!(shader.contains("* keep * select(1.0, 0.0, lg.base.w > 1.5 && lawn_top(lg.kind, lg.white.w, in.world_normal));"));
     }
 
     #[test]
@@ -3560,9 +3614,10 @@ mod tests {
         assert_eq!(band_blend(KIND_WAVE, whole_water(KIND_WAVE, AlphaMode::Blend)), AlphaMode::Premultiplied);
         assert!(!picture_turn("FieldWaterShader02", KIND_WAVE, "wave_com", "letsgo/a_piece.glb", &Default::default()));
         let code = include_str!("letsgo_material.rs");
-        let built = &code[..code.find("#[cfg(test)]").unwrap_or(code.len())];
-        assert!(built.contains("std.alpha_mode = band_blend(kind, whole_water(kind, std.alpha_mode));"), "where the material is built");
-        assert!(built.contains("if kind == KIND_WATER || kind == KIND_WAVE { 0. }"), "no cut in a band: the program has none");
+        // (whole lines of the code, which this test's own quoting of them is not)
+        let lines: Vec<&str> = code.lines().map(str::trim).collect();
+        assert!(lines.contains(&"std.alpha_mode = band_blend(kind, whole_water(kind, std.alpha_mode));"), "where the material is built");
+        assert!(lines.iter().any(|l| l.starts_with("let discard = if kind == KIND_WATER || kind == KIND_WAVE { 0. }")), "no cut in a band: the program has none");
     }
 
     /// BUG-5e1a7bd0: the foam round a sea rock stood dull violet: lit as a solid thing. Let's Go's water program has no light term, so its

@@ -89,7 +89,7 @@ def wear(e, slots):
     for i, (k, s) in enumerate(zip(slide, two)):
         copies = doubled(s)
         about = bool(middle) and i < len(middle) and middle[i]
-        # (a sheet's too, in one cell's measure: its program adds the cell after)
+        # (a sheet's too: the player takes its times and slide of the whole picture, and adds the cell)
         if about and (copies != [1, 1] or list(s.get('repeat') or [1, 1]) == [1, 1]):
             at[i] = [(1 - k[n]) / (2 * copies[n]) for n in range(2)]
         place = places[i] if i < len(places) else {}
@@ -109,8 +109,22 @@ def tables(data, r):
     ids = {i for e in r['emitters'] for _k, i in e.get('unnamed', ())}
     if ids:
         r = lg_particle.read(data, {i: ('lent%d' % i, {'w': 1024, 'h': 128}) for i in ids})
-    firsts = ((n, min(e['slots'], key=lambda s: s.get('slot', 0))) for n, e in enumerate(r['emitters']) if e.get('slots'))
-    return {n: slot['table'] for n, slot in firsts if 'table' in slot}
+    out = {}
+    for n, e in enumerate(r['emitters']):
+        slots = sorted(e.get('slots') or (), key=lambda s: s.get('slot', 0))[:2]
+        found = {k: slot['table'] for k, slot in enumerate(slots) if 'table' in slot}
+        if found:
+            out[n] = found
+    return out
+
+
+def stepped(e, found):
+    """`in_step` for the emitter's picture and, where its mesh wears a second apart, for that one by its own table (`tables`:
+    {0 or 1: table})."""
+    if 0 in found:
+        in_step(e, found[0])
+    if 1 in found and (e.get('picture') or {}).get('second'):
+        in_step({'picture': e['picture']['second']}, found[1])
 
 
 def in_step(e, table):
@@ -664,6 +678,7 @@ def lay(files, infos, out_dir):
                 continue
             words, further = e.pop('said', None), e.pop('pictures', {})
             squared = e.pop('squared', False)
+            slots = e.pop('squared_slots', ())
             if 'shift' in e:
                 sampled(e['picture'], infos.get(name, {}), out_dir)
                 sampled(e['picture']['second'], infos.get(name, {}), out_dir)
@@ -686,14 +701,14 @@ def lay(files, infos, out_dir):
                 continue
             apart = {k: v for k, v in (words or {}).items() if 'BlendType' not in k}
             if apart == (words or {}):
-                draw_picture(name, e, words, further, infos.get(name, {}), out_dir, squared)
+                draw_picture(name, e, words, further, infos.get(name, {}), out_dir, squared, slots)
                 continue
             # A card the joined pictures would leave with a straight edge (D-1713), where its own picture alone would not: the join
             # is held within that picture.
             alone = copy.deepcopy(e)
-            draw_picture(name, e, words, further, infos.get(name, {}), out_dir, squared)
+            draw_picture(name, e, words, further, infos.get(name, {}), out_dir, squared, slots)
             if card(e) and shows_at_border(name, e, out_dir):
-                draw_picture(name, alone, apart, further, infos.get(name, {}), out_dir, squared)
+                draw_picture(name, alone, apart, further, infos.get(name, {}), out_dir, squared, slots)
                 if not shows_at_border(name, alone, out_dir):
                     held_within(e, alone, out_dir)
 
@@ -779,7 +794,7 @@ def _squared(picture, out_dir):
     picture.update(file=rel, linear=True)
 
 
-def draw_picture(name, e, words, further, infos, out_dir, squared=False):
+def draw_picture(name, e, words, further, infos, out_dir, squared=False, slots=()):
     """The picture of one emitter `e` of the particle file `name`, as its block's `words` say (`lay`)."""
     picture = e['picture']
     if two_colours(e):      # a record with no word of its own
@@ -790,12 +805,12 @@ def draw_picture(name, e, words, further, infos, out_dir, squared=False):
     for one in (picture, picture.get('second')):
         if one:
             sampled(one, infos, out_dir, mixed)
-    if squared:      # its program takes the picture times itself (lg_program.squares)
+    if squared or 0 in slots:      # its program takes the picture times itself (lg_program.squares, squared_slots)
         _squared(picture, out_dir)
     if words:
         if any('BlendType' in k for k in words):      # the file says how its pictures join: none is picked for it
             mask, shapes = None, ()
-        bake(e, words, further, infos, out_dir)
+        bake(e, words, further, infos, out_dir, squared, slots)
     if mask:
         shape(picture, mask, infos.get(mask.split('-')[0]), out_dir)
     elif shapes and shows_at_border(name, e, out_dir):
@@ -872,7 +887,7 @@ def light_picture(first, second, lit, out_dir, added_as_ramp=False):
     return dict(file=rel, across=1, down=1, frames=1, linear=True)
 
 
-def bake(e, words, further, infos, out_dir):
+def bake(e, words, further, infos, out_dir, squared=False, slots=()):
     """The emitter's picture by its block's words, as Brilliant Diamond's: each picture's channels (`bd_particles.picture_of`), the further
     ones joined to the first (`combined`). A mesh whose pictures slide apart cannot be joined: it is marked (`lacks`)."""
     from PIL import Image
@@ -902,23 +917,26 @@ def bake(e, words, further, infos, out_dir):
         if sliding:     # the player joins the two it wears, by their words, and a third after them (where its wraps are read)
             worn = picture['second']
             if k == 2:
-                if not one.get('wrap') or len(picture.get('wrap') or ()) != 2 or (one['across'], one['down']) != (1, 1) or max(blends) > 2:
+                if not one.get('wrap') or len(picture.get('wrap') or ()) != 2 or max(blends) > 2:
                     continue
-                worn = picture['third'] = {'file': one['file'], 'across': 1, 'down': 1, 'frames': 1}
+                # (a sheet of cells plays them over the particle's life: SWORDS DANCE's tongues are eight crowns)
+                worn = picture['third'] = {'file': one['file'], 'across': one['across'], 'down': one['down'], 'frames': one['across'] * one['down']}
                 picture['wrap'] = picture['wrap'] + [one['wrap']]
+            else:
+                if squared or 1 in slots:      # its program takes each picture times itself, ahead of the picture's own word
+                    _squared(worn, out_dir)
+                _shaped(worn, words, 1, infos, out_dir)      # (JUMP KICK's crown: its second picture's alpha counts as one)
             for key, blend in (('colour_join', blends[0]), ('join', blends[1])):
                 if blend:
                     worn[key] = ('add', 'subtract')[min(blend, 2) - 1]
+            if worn.get('colour_join') == 'add' and e.get('combine') == 'add':
+                worn['colour_join'] = 'sum'      # its program adds the pictures' colours with no clip, then times the particle's
             if k == 2:
                 sampled(worn, infos, out_dir)
+                if 2 in slots:
+                    _squared(worn, out_dir)
                 _shaped(worn, words, 2, infos, out_dir)
                 continue
-            # Its own channels, as a card's further picture: what the program does not read of it is not worn.
-            other, more, layer = held(worn, k)
-            if more:
-                os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
-                layer.save(os.path.join(out_dir, 'made/pictures/%s%s.png' % (other, more)))
-                worn['file'] = 'made/pictures/%s%s.png' % (other, more)
             continue
         other, more, layer = held(one, k)
         # once on each card: a card shows one cell of the first sheet, so the further picture lies as many times as that sheet has cells
@@ -1035,14 +1053,14 @@ def borders(name, e, out_dir):
 
 
 def _drawn(red, green, blue, alpha, e):
-    """How much each point of a card shows, for the open-card check: its alpha (under the cut word the particle's alpha less twice
-    what the picture's lacks of one: stricter than the player's twice (picture + particle - 1), so that a faint border holds no move), and where it is added, taken away or multiplied, the colour that is drawn there: the picture times the
+    """How much each point of a card shows, as it is drawn: its alpha (under the cut word twice what the particle's and the picture's
+    alpha pass one), and where it is added, taken away or multiplied, the colour that is drawn there: the picture times the
     first colour, or the two colours mixed by it, or that plus the second (the largest of each colour over its life)."""
     from PIL import ImageChops
     most = lambda keys, none: [min(max((k[c] for k in keys), default=none), 1.0) if keys else none for c in (1, 2, 3)]
     if e.get('alpha_cut'):
         first = max((k[1] for k in e.get('alpha') or ()), default=1.0)
-        alpha = alpha.point(lambda v: max(0, min(255, round(first * 255 - (255 - v) * 2))))
+        alpha = alpha.point(lambda v: max(0, min(255, round((first * 255 + v - 255) * 2))))
     blend = e.get('blend')
     if blend not in ('add', 'screen', 'subtract', 'multiply'):
         return alpha
@@ -1139,6 +1157,8 @@ def _apart_one(name, e, told, infos, out_dir):
         if key == 'third':      # (`draw_picture` samples the first two)
             sampled(one, infos, out_dir)
         _shaped(one, words, k, infos, out_dir)
+        if one.get('colour_join') == 'add' and r.get('combine') == 'add':
+            one['colour_join'] = 'sum'      # no clip (`bake`)
     return r
 
 
@@ -1218,7 +1238,7 @@ def edges(e, out_dir):
                         t = read(0, uv, lays[0], cell)
                         for k in range(1, len(worn)):
                             with_, joins = read(k, uv, lays[k], cell), (worn[k].get('colour_join'), worn[k].get('join'))
-                            colour = [min(a + b, 1.0) if joins[0] == 'add' else max(a - b, 0.0) if joins[0] == 'subtract' else a * b
+                            colour = [min(a + b, 1.0) if joins[0] in ('add', 'sum') else max(a - b, 0.0) if joins[0] == 'subtract' else a * b
                                       for a, b in zip(t[:3], with_[:3])]
                             a, b = t[3], with_[3]
                             t = colour + [min(a + b, 1.0) if joins[1] == 'add' else max(a - b, 0.0) if joins[1] == 'subtract' else a * b]
@@ -2280,7 +2300,7 @@ def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
         for file, ordered in steps.items():
             for i, table in ordered.items():
                 if i < len(made['files'].get(file, [])):
-                    in_step(made['files'][file][i], table)
+                    stepped(made['files'][file][i], table)
         made['models'] = models_of(move, manifest.get('models', {}))
         made['animated'] = animated_of(made['models'], manifest.get('models', {}))
         made['looks'] = looks_of(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source),

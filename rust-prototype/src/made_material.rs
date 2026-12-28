@@ -17,7 +17,7 @@ pub(super) const WGSL: &str = r#"
 #import bevy_pbr::view_transformations::depth_ndc_to_view_z
 #import bevy_pbr::mesh_view_bindings::{view, lights}
 
-struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32>, kill: vec4<f32>, norml: vec4<f32>, dis: vec4<f32>, water_x: vec4<f32>, water_z: vec4<f32>, water_y: vec4<f32> };
+struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32>, kill: vec4<f32>, norml: vec4<f32>, dis: vec4<f32>, water_x: vec4<f32>, water_z: vec4<f32>, water_y: vec4<f32>, over_cell: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
@@ -84,11 +84,21 @@ fn laid(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(wrapped(at.x, wrap.x), wrapped(at.y, wrap.y));
 }
 
+// Where a picture of cells is read. A SHEET'S TIMES AND SLIDE ARE THE WHOLE PICTURE'S, as the game's program lays them: along an axis with
+// several cells, laid other than once with nothing offset, the place runs on over the neighbouring cells and is wrapped over the whole.
+fn sheet_place(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>, cell: vec4<f32>) -> vec2<f32> {
+    let one = laid(uv, lie, wrap) * cell.zw + cell.xy;
+    let at = uv * lie.xy * cell.zw + lie.zw + cell.xy;
+    let whole = vec2<f32>(wrapped(at.x, wrap.x), wrapped(at.y, wrap.y));
+    let sheet = (cell.zw < vec2<f32>(1.0)) & ((lie.xy != vec2<f32>(1.0)) | (lie.zw != vec2<f32>(0.0)));
+    return select(one, whole, sheet);
+}
+
 // A laid picture, read with the slopes of its place before the wrap: `fract` jumps from 1 to 0 on a line, and slopes taken across the
 // jump ask for the picture's smallest level.
 fn read_laid(t: texture_2d<f32>, s: sampler, uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>, cell: vec4<f32>) -> vec4<f32> {
     let at = uv * lie.xy + lie.zw;
-    return textureSampleGrad(t, s, laid(uv, lie, wrap) * cell.zw + cell.xy, dpdx(at) * cell.zw, dpdy(at) * cell.zw);
+    return textureSampleGrad(t, s, sheet_place(uv, lie, wrap, cell), dpdx(at) * cell.zw, dpdy(at) * cell.zw);
 }
 
 // A card's own place, held inside the card: at its edge a pixel whose centre lies outside the triangle reads a place past 0 to 1,
@@ -121,7 +131,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if ((mapped & 2u) != 0u) {
         own = ball;
     }
-    var two = read_laid(worn, worn_sampler, turned(own, p.turn.y), p.over, p.wrap.zw, vec4<f32>(0.0, 0.0, 1.0, 1.0));
+    var two = read_laid(worn, worn_sampler, turned(own, p.turn.y), p.over, p.wrap.zw, p.over_cell);
     // shift.z above a half: the worn picture is no layer but a map that shifts where the first is read, by shift.xy.
     var push = vec2<f32>(0.0);
     if (p.shift.z > 0.5) {
@@ -278,9 +288,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         colour = min(colour, vec3<f32>(1.0));
     }
     var alpha = clamp(t.a * p.first.a, 0.0, 1.0);
-    // w: the alpha is cut texel by texel: twice what the picture's and the particle's together have over one.
+    // w: the alpha is cut texel by texel: twice what the particle's and the picture's pass one (Let's Go's own program).
     if (p.added.w > 0.5) {
-        alpha = clamp((t.a + p.first.a - 1.0) * 2.0, 0.0, 1.0);
+        alpha = clamp((p.first.a + t.a - 1.0) * 2.0, 0.0, 1.0);
     }
     // w 2 and 3: the picture wears away: its alpha less the particle's (four times over at 3), times the alpha in second.w.
     if (p.added.w > 1.5) {
@@ -290,6 +300,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 #ifdef VERTEX_COLORS
     if (p.added.w > 3.5) {
         alpha = clamp((t.a * in.color.a - p.first.a) * select(1.0, 4.0, p.added.w > 4.5), 0.0, 1.0) * p.second.a;
+    } else if (p.added.w > 0.5 && p.added.w < 1.5) {
+        alpha = clamp((p.first.a + t.a * in.color.a - 1.0) * 2.0, 0.0, 1.0);
     } else {
         alpha *= in.color.a;
     }
@@ -425,6 +437,8 @@ pub(super) struct Particle {
     pub water_x: Vec4,
     pub water_z: Vec4,
     pub water_y: Vec4,
+    /// The worn picture's cell, as `cell` is the first's (0, 0, 1, 1: all of it).
+    pub over_cell: Vec4,
 }
 
 /// The colour of a laid-over card: a soft card of the made world (`world` 1) holds none over white, as Let's Go's picture
@@ -741,6 +755,18 @@ pub(super) fn lit_mesh_colour(first: Vec3, second: Vec3, picture: Vec3, table: V
     second.lerp(first, table.x) * picture + Vec3::splat(table.y)
 }
 
+/// The shaders' `sheet_place`: where a picture of cells is read.
+#[cfg(test)]
+pub(super) fn sheet_place(uv: Vec2, lie: Vec4, wrap: Vec2, cell: Vec4) -> Vec2 {
+    let wrapped = |x: f32, mode: f32| if mode > 2.5 { x.clamp(0., 1.) } else if mode > 1.5 { x - x.floor() } else if mode > 0.5 { 1. - ((x * 0.5 - (x * 0.5).floor()) * 2. - 1.).abs() } else { x };
+    let at = uv * Vec2::new(lie.x, lie.y) * Vec2::new(cell.z, cell.w) + Vec2::new(lie.z, lie.w) + Vec2::new(cell.x, cell.y);
+    let one = uv * Vec2::new(lie.x, lie.y) + Vec2::new(lie.z, lie.w);
+    let one = Vec2::new(wrapped(one.x, wrap.x), wrapped(one.y, wrap.y)) * Vec2::new(cell.z, cell.w) + Vec2::new(cell.x, cell.y);
+    let x = if cell.z < 1. && (lie.x != 1. || lie.z != 0.) { wrapped(at.x, wrap.x) } else { one.x };
+    let y = if cell.w < 1. && (lie.y != 1. || lie.w != 0.) { wrapped(at.y, wrap.y) } else { one.y };
+    Vec2::new(x, y)
+}
+
 /// Where a sphere map is read, by the normal and the eye's ray in the view's space (the shader's `sphere_at`).
 #[allow(dead_code)]
 pub(super) fn sphere_at(n: Vec3, e: Vec3) -> Vec2 {
@@ -929,11 +955,21 @@ fn laid(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(wrapped(at.x, wrap.x), wrapped(at.y, wrap.y));
 }
 
+// Where a picture of cells is read. A SHEET'S TIMES AND SLIDE ARE THE WHOLE PICTURE'S, as the game's program lays them: along an axis with
+// several cells, laid other than once with nothing offset, the place runs on over the neighbouring cells and is wrapped over the whole.
+fn sheet_place(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>, cell: vec4<f32>) -> vec2<f32> {
+    let one = laid(uv, lie, wrap) * cell.zw + cell.xy;
+    let at = uv * lie.xy * cell.zw + lie.zw + cell.xy;
+    let whole = vec2<f32>(wrapped(at.x, wrap.x), wrapped(at.y, wrap.y));
+    let sheet = (cell.zw < vec2<f32>(1.0)) & ((lie.xy != vec2<f32>(1.0)) | (lie.zw != vec2<f32>(0.0)));
+    return select(one, whole, sheet);
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let screen = (in.position.xy - view.viewport.xy) / view.viewport.zw;
     if (p.strength.w > 0.0) {
-        let t = textureSample(picture, picture_sampler, laid(in.uv, p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
+        let t = textureSample(picture, picture_sampler, sheet_place(in.uv, p.lie, p.wrap.xy, p.cell));
         // (the mask is read at the mesh's second places where its program reads it there)
         var at = in.uv;
 #ifdef VERTEX_UVS_B
@@ -1146,7 +1182,7 @@ mod arm_sums_tests {
 
 #[cfg(test)]
 mod cut_tests {
-    /// ComboAMinusOneMinusA0MulTwo, as the particle programs that say it work it: sat(2 (picture + particle) - 2).
+    /// ComboAMinusOneMinusA0MulTwo, as Let's Go's own program has it: twice what the particle's and the picture's alpha pass one.
     /// A sliding mesh whose file adds the second picture's alpha, or takes it away, is not multiplied by it.
     #[test]
     fn a_second_pictures_alpha_is_added_where_the_file_says_so() {
@@ -1164,9 +1200,23 @@ mod cut_tests {
         assert!(super::WGSL.contains("if (p.added.x > 3.5) {\n        return vec4<f32>(colour * alpha, alpha);"));
     }
 
+    /// The shader's sum for a cut alpha on a mesh whose points hold their own: the point's alpha stands inside it, beside the
+    /// picture's.
+    fn cut_alpha(picture: f32, point: f32, particle: f32) -> f32 {
+        ((particle + picture * point - 1.0) * 2.0).clamp(0.0, 1.0)
+    }
+
+    #[test]
+    fn the_cut_is_the_programs_sum() {
+        for (picture, point, particle, shows) in [(0.5, 1.0, 1.0, 1.0), (0.3, 1.0, 1.0, 0.6), (1.0, 1.0, 0.3, 0.6), (1.0, 0.0, 1.0, 0.0)] {
+            assert!((cut_alpha(picture, point, particle) - shows).abs() < 1e-5, "{picture} {point} {particle}");
+        }
+        assert!(super::WGSL.contains("} else if (p.added.w > 0.5 && p.added.w < 1.5) {\n        alpha = clamp((p.first.a + t.a * in.color.a - 1.0) * 2.0, 0.0, 1.0);"));
+    }
+
     #[test]
     fn a_cut_particle_loses_its_faint_texels_first() {
-        assert!(super::WGSL.contains("if (p.added.w > 0.5) {\n        alpha = clamp((t.a + p.first.a - 1.0) * 2.0, 0.0, 1.0);"));
+        assert!(super::WGSL.contains("if (p.added.w > 0.5) {\n        alpha = clamp((p.first.a + t.a - 1.0) * 2.0, 0.0, 1.0);"));
         assert!(super::WGSL.contains("alpha = clamp((t.a - p.first.a) * select(1.0, 4.0, p.added.w > 2.5), 0.0, 1.0) * p.second.a;"));
     }
 }
@@ -1254,6 +1304,24 @@ mod tests {
         }
         let read = &super::WGSL[super::WGSL.find("fn read_laid(").expect("the one read of a laid picture")..];
         assert!(read.contains("let at = uv * lie.xy + lie.zw;") && read.contains("textureSampleGrad(") && read.contains("dpdx(at)") && read.contains("dpdy(at)"));
+    }
+
+    /// DARK PULSE's comb band (1 by 8 cells, laid 4 by 2): the game's program lays a sheet's times and slide on the whole picture;
+    /// ours tiled one cell inside itself, so the strips stood still and short.
+    #[test]
+    fn a_sheets_times_and_slide_are_the_whole_pictures() {
+        let (lie, row) = (Vec4::new(4., 2., -1.5, -0.5), Vec4::new(0., 0., 1., 0.125));
+        let down = |v: f32, lie: Vec4| super::sheet_place(Vec2::new(0., v), lie, Vec2::ZERO, row).y;
+        assert_eq!([down(0., lie), down(1., lie)], [-0.5, -0.25]);
+        assert!((down(0., lie + Vec4::new(0., 0., 0., 0.1)) + 0.4).abs() < 1e-6, "the slide is of the whole picture too");
+        // A sheet laid once with nothing offset, and a picture of one cell along an axis, read as before.
+        let once = super::sheet_place(Vec2::new(0.25, 0.5), Vec4::new(1., 1., 0., 0.), Vec2::splat(2.), Vec4::new(0.375, 0., 0.125, 1.));
+        assert_eq!(once, Vec2::new(0.25 * 0.125 + 0.375, 0.5));
+        let across = super::sheet_place(Vec2::new(0.5, 0.), lie, Vec2::splat(2.), row).x;
+        assert_eq!(across, 0.5, "one cell across: wrapped, as before");
+        for wgsl in [super::WGSL, super::BEND_WGSL] {
+            assert!(wgsl.contains("fn sheet_place(") && wgsl.contains("let at = uv * lie.xy * cell.zw + lie.zw + cell.xy;") && wgsl.matches("sheet_place(").count() > 1);
+        }
     }
 
     /// The floor of a part that takes away is drawn just after its part, in whatever order that part stands.

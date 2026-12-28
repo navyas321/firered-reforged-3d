@@ -34,3 +34,17 @@ def test_a_boulder_beside_the_wall_wears_a_rock_like_a_free_one():
     assert taken == {(3, 2), (1, 3)}, taken
     assert sorted((r['at'][0], r['at'][2]) for r in rocks) == [(1.5, 3.5), (3.5, 2.5)]
     assert [make_zone.boulder_heights(zone)[z][x] for x, z in ((3, 2), (1, 3))] == [31, 31]
+
+
+def test_a_boulder_behind_other_boulders_in_the_wall_s_corner_is_a_rock_too():
+    """BUG-5e1a7c2b: Lost Cave room 9's north wall: two rocks at the left corner and three right of the way, the wall on two sides of the
+    corner one and no floor beside it or beside the middle one of the three: each was a block of wall."""
+    cells = ['###########', '#####.#####', '####..#####', '###....#.##', '##.......##']
+    drawn = [(2, 2), (3, 2), (6, 2), (7, 2), (8, 2), (2, 3), (7, 3)]
+    zone = dict(zone='z', kind='cave', cells=cells, walls=[''.join('r' if c == '#' else ' ' for c in row) for row in cells],
+                floor=[''.join(' ' if c == '#' else 'c' for c in row) for row in cells], heights=[[31] * 11 for _ in cells],
+                boulders=[[x, z, 1, 1] for x, z in drawn])
+    rocks, _, taken = make_zone.mounds(zone, 'mountain', Pieces(), lambda line: None)
+    assert taken == set(drawn), taken
+    assert [make_zone.under_boulders(zone)[z][x] for x, z in drawn] == ['c'] * 7
+    assert [make_zone.boulder_heights(zone)[z][x] for x, z in drawn] == [31] * 7

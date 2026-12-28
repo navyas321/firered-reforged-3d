@@ -135,3 +135,13 @@ def test_trees_fence_posts_and_a_stall_s_crate_no_list_named_are_named():
         for tileset, mids in sets.items():
             for mid in mids:
                 assert wall_kinds.LOOKED_AT.get((tileset, mid)) == letter, (letter, tileset, hex(mid))
+
+
+def test_icefall_s_round_ice_boulders_are_boulders_and_no_wall():
+    """FireRed draws Icefall Cave's boulders with its Seafoam tiles, alone and in rows: none was in STONES, and each was a block of wall."""
+    tiles = (0x282, 0x283, 0x33F, 0x342, 0x344, 0x347, 0x34F, 0x352, 0x354, 0x35C, 0x35E, 0x35F, 0x362, 0x363, 0x370, 0x371, 0x372, 0x373, 0x374)
+    cells = ['#' * len(tiles), '.' * len(tiles)]
+    place = dict(cells=list(tiles) + [0x291] * len(tiles), tilesets=['primary/general', 'secondary/seafoam_islands'])
+    letters, found = wall_kinds.bouldered(place, cells, ['r' * len(tiles), ' ' * len(tiles)])
+    assert found == [[x, 0, 1, 1] for x in range(len(tiles))]
+    assert letters[0] == 'w' * len(tiles)

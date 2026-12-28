@@ -79,6 +79,40 @@ def squares(fragment):
     """Whether an emitter's fragment program takes its picture times itself: the colour mix and the alpha come from the square."""
     return bool(fragment and SQUARED.search(fragment.replace('\r', '')))
 
+def squared_slots(fragment, words):
+    """The pictures (by slot) whose alpha the emitter's fragment program takes times itself: the component each picture's alpha comes
+    from (its channel word: `a`, or `r` at 1), followed from its sample to a product with itself. A sample placed by a swizzled
+    coordinate counts as any other."""
+    handle, live, out = {}, {}, set()
+    for line in (fragment or '').replace('\r', '').split('\n'):
+        line = line.strip().rstrip(';')
+        named = re.match(r'LDC\.U64 (D\d+)\.x, buf14\[(\d+)\]', line)
+        if named:
+            handle[named[1]] = int(named[2]) // 8
+            continue
+        sample = re.match(r'TEX\S* (R\d)(?:\.(\w+))?, \S+, handle\((D\d+)\.x\), 2D', line)
+        if sample:
+            for c in 'xyzw':
+                live.pop((sample[1], c), None)
+            for c in sample[2] or 'xyzw':
+                live[sample[1], c] = (handle.get(sample[3]), c)
+            continue
+        step = re.match(r'(\w+)\.\S+ (R\d)(?:\.(\w+))?, (.*)', line)
+        if not step:
+            continue
+        mask = step[3] or 'xyzw'
+        args = [a.strip() for a in step[4].split(',')]
+        if step[1] in ('MUL', 'MAD') and len(args) > 1 and args[0] == args[1]:
+            register, _, swizzle = args[0].partition('.')
+            for c in mask:
+                slot, component = live.get((register, swizzle if len(swizzle) == 1 else c), (None, None))
+                if slot is not None and component == ('x' if words.get('_AlphaTexture%dChannel' % slot) == 1 else 'w'):
+                    out.add(slot)
+        for c in mask:
+            live.pop((step[2], c), None)
+    return sorted(out)
+
+
 # A wearing program that multiplies the picture by the point's own alpha before it takes the wear off (STAT RISE's `up` cone).
 POINTS_FIRST = re.compile(r'MAD\.F32 (R\d)\.x, fragment\.attrib\[5\]\.w, \1, -fragment\.attrib\[0\]\.w')
 

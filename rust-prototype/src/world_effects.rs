@@ -187,7 +187,7 @@ mod tests {
             row("teri_L", "[2100,500,200]", "1050,-60,380", "[0.6109,0,0]"),
             row("teri_Back", "[880,500,200]", "2120,-60,0", "[0.6632,1.5708,0]"),
         ));
-        let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3], part: Part::All, later: 0. };
+        let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3], part: Part::All, later: 0., water: None };
         let out = sprites(&made["a"], 0.1, &place);
         assert_eq!(out.len(), 3);
         for card in &out {
