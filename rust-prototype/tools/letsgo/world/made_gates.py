@@ -24,12 +24,8 @@ def parts(kind, length):
     if kind == 'dress_studs':      # FireRed's two rows of studs on a Tanoby block's south face, over dress_wall's z 0.5
         return [(kind_, (x - w, x + w, y - h, y + h, 0.5, out)) for y in (0.2, 0.52) for x in (-0.25, 0.25)
                 for kind_, r, out in (('stud_ring', 0.125, 0.53), ('stud_blue', 0.072, 0.55)) for w, h in ((r, r * 0.45), (r * 0.78, r * 0.78), (r * 0.45, r))]
-<<<<<<< HEAD
     if kind == 'flap':      # a counter's flap: one block as high as the counter and as deep as its cell, a red line painted on its top
         return [('gate_counter', (a, b, 0.0, 0.74, -0.5, 0.5)), ('drape', (a, b, 0.74, 0.746, -0.06, 0.06))]
-    if kind == 'stone_socket':      # the stone a gem lies on: a low flat square with a dark square hole in its middle
-        return [('socket_stone', (-0.38, 0.38, 0.0, 0.12, -0.38, 0.38)), ('socket_hole', (-0.09, 0.09, 0.12, 0.125, -0.09, 0.09))]
-=======
     if kind == 'stone_socket':      # the stone a gem lies on, as FireRed draws it: a block with sides to see, a dark frame round its
         e, w = 0.36, 0.29                      # top, a lighter stepped diamond round a small square hole
         frame = [(-e, e, -e, -w), (-e, e, w, e), (-e, -w, -w, w), (w, e, -w, w)]
@@ -38,7 +34,6 @@ def parts(kind, length):
                 + [('socket_frame', (x0, x1, 0.24, 0.25, z0, z1)) for x0, x1, z0, z1 in frame]
                 + [('socket_light', (-half, half, 0.248, 0.252, z0, z1)) for half, z0, z1 in diamond]
                 + [('socket_hole', (-0.08, 0.08, 0.252, 0.256, -0.08, 0.08))])
->>>>>>> origin/next/0.17.0
     if kind == 'stone_post':      # the pale post at each side of a door in a mound: a shaft, a dark band, a near-white domed cap
         return [(name, (-w, w, y0, y1, -d, d)) for name, r, y0, y1 in (('post_stone', 0.33, 0.0, 1.1), ('post_band', 0.34, 1.1, 1.16),
                 ('post_cap', 0.35, 1.16, 1.36), ('post_cap', 0.27, 1.36, 1.44), ('post_cap', 0.15, 1.44, 1.5))
