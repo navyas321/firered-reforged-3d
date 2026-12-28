@@ -1382,6 +1382,27 @@ mod tests {
         }
     }
 
+    /// Let's Go's stand byte 6: its program builds the particle from its flight and the emitter's upright alone (the long side the
+    /// flight, the width level across it), so the eye's place turns neither a card nor a mesh of it.
+    #[test]
+    fn a_particle_laid_along_its_flight_is_never_turned_to_the_eye() {
+        use super::{drawn, made_move, mesh_turn};
+        use bevy::prelude::{Quat, Vec3};
+        let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+            {"count":1,"life":60,"size":[1,4,1],"draw":"along","speed":0.005,"direction":[0,0,1]}]}}"#;
+        let made = made_move::Made::parse(text).expect("the made-up move reads");
+        let s = made.sprites(10., |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. }).remove(0);
+        let way = Vec3::from(s.along.expect("it is told the way it flies"));
+        assert!(way.abs_diff_eq(Vec3::Z, 1e-3), "{way:?}");
+        for eye in [Quat::IDENTITY, Quat::from_rotation_y(1.2), Quat::from_rotation_x(-0.8)] {
+            let card = drawn("along", [0.; 3], false, &s, eye).rotation;
+            assert!((card * Vec3::Y).abs_diff_eq(way, 1e-4), "{:?}", card * Vec3::Y);
+            assert!((card * Vec3::Z).abs_diff_eq(Vec3::Y, 1e-4), "it lies level: {:?}", card * Vec3::Z);
+            let mesh = mesh_turn("along", &s, Quat::IDENTITY, eye * Vec3::Z);
+            assert!((mesh * Vec3::Y).abs_diff_eq(way, 1e-4) && (mesh * Vec3::Z).abs_diff_eq(Vec3::Y, 1e-4), "{mesh:?}");
+        }
+    }
+
     #[test]
     fn a_mesh_is_made_as_large_as_its_file_says_each_way() {
         use super::{made_move, mesh_scale};
