@@ -2222,6 +2222,18 @@ def test_a_way_through_with_no_building_gets_let_s_go_s_doorway_behind_its_cell(
     assert files == {'pieces/frame.glb', 'pictures/dark.ktx2'} and not taken
 
 
+def test_no_doorway_stands_where_firered_s_stair_runs_on():
+    """The way up to MOLTRES (BUG-5e1a7bc7): an arrow door with a rock stair beyond it takes no doorway, so the stair lies on."""
+    floor = ['x.......'] + ['........'] * 7
+    zone = dict(zone='isle', kind='route', cells=['.' * 8] * 8, heights=[[50] * 8] * 8, floor=[row.replace('.', 'r') for row in floor],
+                floor_kinds={'x': 'stairs', 'r': 'rock'}, doors=[dict(id='isle:door:0', cells=[[0, 1]], dir='north', to='top')])
+
+    class Doors:
+        def doorway(self):
+            return 'pieces/frame.glb', {'pictures/dark.ktx2'}, 0.1
+    assert make_zone.buildings(zone, {'isle': zone, 'top': {'kind': 'cave'}}, Doors())[0] == []
+
+
 def test_one_piece_is_the_smallest_run_of_a_material_s_faces_that_share_corners():
     data = b''
     for x, z in ((100, 100), (200, 100), (100, 200), (900, 900), (1000, 900), (900, 1000), (1000, 1000)):
