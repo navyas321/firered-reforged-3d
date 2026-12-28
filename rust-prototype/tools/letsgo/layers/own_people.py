@@ -11,7 +11,7 @@ import anchors
 
 STEPS = ((1, 0), (-1, 0), (0, 1), (0, -1))
 TABLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "own-scenes.json")
-TOGETHER = (("MEW_TRUCK", "MEW_SWITCH"), ("GF_REMAKER",))
+TOGETHER = (("MEW_TRUCK", "MEW_SWITCH"), ("GF_REMAKER",), ("MEW_GATE",))
 DESK = "OBJ_EVENT_GFX_REMAKER_DESK"
 PUSHED = "OwnScene_MewTruck"
 TRUCK_GROUND = [(0, 0), (1, 0), (2, 0)]  # FireRed's truck: three cells long from the cell its object stands on  # one thing in several parts: their cells keep FireRed's offsets
@@ -163,6 +163,8 @@ def lay_place(people, place, layer, zone, arrivals, told=None):
         on = [p["kind"] == DESK for p in group]
         if any(on):
             fits = lambda b: _at_desk([(b[0] + dx, b[1] + dz) for dx, dz in off], on, desk, seen, taken | stood)
+        elif first["id"].startswith("MEW_GATE"):      # the dock's gate shuts its way on purpose: no rule of passes places it
+            fits = lambda b: all((b[0] + dx, b[1] + dz) in seen - taken - stood for dx, dz in off)
         else:
             # one STRENGTH pushes east (the dock's truck) has free floor behind it, where RED stands to push
             behind = [(-1, 0)] if ground else []
