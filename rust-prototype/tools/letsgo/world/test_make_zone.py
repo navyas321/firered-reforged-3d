@@ -3159,7 +3159,7 @@ def test_five_island_houses_wear_the_floor_and_wall_of_the_nearest_let_s_go_room
     with open(make_zone.DRESS, encoding='utf-8') as f:
         table = json.load(f)
     for name, kind, zone in (('resort_gorgeous_house', 'room_museum', 't003r0102'), ('seven_island_house_room2', 'room_gate', 'r022g0101'),
-                             ('four_island_lorelei_house', 'room_lodge', 's001r0101'), ('two_island_game_corner', 'room_corner', 't007r0601'),
+                             ('four_island_lorelei_house', 'room_lorelei', 's001r0101'), ('two_island_game_corner', 'room_corner', 't007r0601'),
                              ('seven_island_house_room1', 'room_warden', 't008r0201')):
         assert make_zone.dress_kind(dict(zone=name, kind='room', tileset='house')) == kind, name
         entry = table['kinds'].get(kind, {})
@@ -6073,6 +6073,18 @@ def test_trainer_tower_s_floor_marks_are_balls_not_mats():
     ball = made_gates.ball_picture()      # round with a smooth edge, not steps of strips: clear corners, the halves and the band
     assert ball.getpixel((3, 3))[3] == 0 and any(0 < a < 255 for a in ball.getchannel('A').getdata())
     assert ball.getpixel((128, 40))[:3] == made_gates.MARK['top'] and ball.getpixel((128, 215))[:3] == made_gates.MARK['low'] and ball.getpixel((30, 128))[:3] == made_gates.MARK['band']
+
+
+def test_lorelei_s_house_has_an_orange_floor():
+    """FireRed floors her house orange; the lodge's floor is green tiles (BUG-5e1a7b85). It wears the lodge's dress with the Center's peach floor."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    kind = make_zone.dress_kind(dict(zone='four_island_lorelei_house', kind='room', tileset='safari_zone_building'))
+    row, lodge = table['kinds'][kind], table['kinds']['room_lodge']
+    assert kind in table['made'] and dict(row, skin=None) == dict(lodge, skin=None), 'walls and counter stay the lodge\'s'
+    laid = [r for r in table['skins'][row['skin']] if row['floor'] in r.get('over', ())]
+    assert [r['picture'] for r in laid] == ['floor04_com_pc'] and laid[0]['from'] == table['kinds']['room_center']['from']
+    assert make_zone.dress_kind(dict(zone='three_island_house1', kind='room', tileset='house')) == 'room_lodge', 'the other houses keep it'
 
 
 def test_lorelei_s_house_has_her_bed_cabinet_drawers_and_bookcase():
