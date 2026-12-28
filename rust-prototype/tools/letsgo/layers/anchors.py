@@ -1137,7 +1137,16 @@ def papers(place, cells, spots):
     return out
 
 
-def _held(things, cells, holders, faults):
+TABLE = "table|desk|stand|shelf"      # the names of the pieces a thing lies on top of
+
+
+def _table_tops(furniture, cell):
+    """The heights of the tables, desks and stands of `furniture` on `cell`."""
+    return [f["at"][1] for f in furniture if "at" in f and re.search(TABLE, f.get("name", "").split("/")[-1])
+            and list(cell) in [list(c) for c in f["cells"]] and ON_FLOOR <= f["at"][1] <= LIE]
+
+
+def _held(things, cells, holders, faults, furniture=()):
     """FireRed's rows on the pieces that have stand points: min(things, points) matched in both rows' order, the summed way from each
     thing's cell middle to its point least (a tie: the lower point first). A point more than 1.5 cells off is not given."""
     out = {}
@@ -1158,6 +1167,8 @@ def _held(things, cells, holders, faults):
         if not most:
             continue
         points = piece["points"]
+        if len(row) == 1 and not re.search(TABLE, piece["name"].split("/")[-1]) and any(y <= min(p[1] for p in points) - 0.05 for y in _table_tops(furniture, cells[row[0]])):
+            continue      # what stands on a table has points of its own (a frame on Oak's desk): the thing lies on the table (`on_tables`)
         many = min(len(row), len(points))
 
         def way(i, p):
@@ -1187,10 +1198,13 @@ def on_tables(place, cells, furniture, shown):
         ident, (x, y) = "npc:%d" % n["local_id"], n["at"]
         if ident in shown or ident not in cells or not str(n.get("graphics", "")).endswith(THINGS) or not (place["cells"][y * width + x] >> 10) & 3:
             continue
-        tops = [f["at"][1] for f in furniture if "at" in f and re.search("table|desk|stand", f.get("name", "").split("/")[-1])
-                and list(cells[ident]) in [list(c) for c in f["cells"]] and ON_FLOOR <= f["at"][1] <= LIE]
+        tops = _table_tops(furniture, cells[ident])
         if tops:
-            out[ident] = [cells[ident][0] + 0.5, max(tops), cells[ident][1] + 0.5]
+            x, z = cells[ident][0] + 0.5, cells[ident][1] + 0.5
+            # something stands on the table's middle: it lies before it, on the near side
+            taken = any("at" in f and max(abs(f["at"][0] - x), abs(f["at"][2] - z)) <= 0.15 and max(tops) < f["at"][1] <= max(tops) + 0.5
+                        for f in furniture)
+            out[ident] = [x, max(tops), z + 0.2 if taken else z]
     return out
 
 
@@ -1201,7 +1215,7 @@ def on_points(place, cells, furniture, faults=None):
     things = {tuple(n["at"]): "npc:%d" % n["local_id"] for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith(THINGS)}
     holders = [f for f in furniture if f.get("points")]
     if holders:
-        return _held(things, cells, holders, [] if faults is None else faults)
+        return _held(things, cells, holders, [] if faults is None else faults, furniture)
     points = {}
     for f in furniture:
         if "at" in f and len(f["cells"]) <= 2 and f["at"][1] <= LIE:
