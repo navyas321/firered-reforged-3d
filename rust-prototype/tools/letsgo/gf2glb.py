@@ -1026,6 +1026,24 @@ def picture_kind(slots, g):
     return 'ramp' if c[0] * 8 <= a[0] else 'picture'
 
 
+# Let's Go's shaders that shade an object by the material's own colours and ramps (the game's `toon` law); the emission shader is one too
+# where it names a shade ramp and nothing of it glows.
+OBJECT_SHADERS = ('FieldObjectShader', 'FieldObjectShader_room', 'FieldDefaultShader')
+
+
+def object_toon(lg, shader, switches, colors, ramps):
+    """Says in `lg` that a material takes Let's Go's own object shading, where its shader is an object's: slot 3 the shadow ramp, 4 the
+    light ramp (`ramps` {slot name: () -> texture index}; neither need be named)."""
+    glows = shader == 'FieldObjectShader_Emission' and any((colors.get('EmissionColor') or [0, 0, 0])[:3])
+    if not (shader in OBJECT_SHADERS or (shader == 'FieldObjectShader_Emission' and 'ShadowToonTable' in ramps and not glows)):
+        return
+    for at, slot in ((3, 'ShadowToonTable'), (4, 'lightToonTable')):
+        if slot in ramps:
+            lg['tex'][at] = ramps[slot]()
+    lit = colors.get('lightColor') if switches.get('LightDir_Hilight') else None
+    lg.update(toon=1, deep_color=list(lit[:3]) if lit else [0.0, 0.0, 0.0])
+
+
 def lg_extras(g, m, mat, shader, texdir, base_tex):
     """Material description for the runtime Let's Go field shader (texture slots are glTF
     texture indices, -1 = unused)."""
@@ -1933,10 +1951,12 @@ def two_sided(mat, mask):
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, water_lift=None, shift=None,
             skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, stones=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, card_hangs=None, stand=None, authored=None, cut=None, band=None, band_ground=None, lay=None, crowns=True,
             under=None, bridge_band=None, seat_moves_only=False, rock_all=False, water_to=None, water_level=None, tree_clip=None, kept_only=False,
-            say=None):
+            say=None, shade=False):
     """cut(material, ((x, z) of the three corners in model units)) -> None (the face is drawn whole) or the polygons of it to draw, each a list of
     barycentric weights of the corners ([] draws none): the face is replaced by those pieces, their vertices made between the corners' own
     (position, normal, pictures, colour). The face is asked only when `drop` has kept it (vermilion-canal-over-land-row14: tile_clip.clip_to_cells).
+    shade: an object standing under an open sky (a boat): its materials take Let's Go's own object shading (`object_toon`) and say their
+    own switches, values and colours (`lg_world`, where AutoShadow and a window's pane are read).
     rock_all: every rock and cliff face wears its side picture (a foreign rock stood on a stone cell, M-6).
     moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
@@ -2557,7 +2577,19 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 ex['foliage'] = 1       # D-862: leaves in front of the lens are cleared whole at any height (letsgo_material F_LEAVES)
             cutoff = ex['discard'] if mask and ex and ex['discard'] > 0 else 0.5
             blend = bool(mask and soft and soft(mat['name'] or ''))
+            if shade and ex:
+                ramps = {}
+                for slot in ('ShadowToonTable', 'lightToonTable'):
+                    t = tex_name(m, mat, slot)
+                    path = os.path.join(texdir, t + '.png') if t else None
+                    if path and os.path.exists(path):
+                        ramps[slot] = lambda p=path: g.image(p)
+                if 'Shadow_Color' in mat['colors']:
+                    ex['tint'] = 1
+                object_toon(ex, shader, mat['switches'], mat['colors'], ramps)
             mid = g.material(key, os.path.join(texdir, tn + '.png') if tn else None, mask and not blend, double, color, ex, min(cutoff, 0.6), blend)
+            if shade and ex:
+                g.j['materials'][mid]['extras']['lg_world'] = dict(switches=mat['switches'], values=mat['values'], colors=mat['colors'])
             ia = g.acc(idx, 'SCALAR', comp=5125, target=34963)
             attrs = dict(POSITION=pa, NORMAL=na, TEXCOORD_0=uva(4 if decor and 4 in cols else (3 if ex and ex['kind'] != KIND_PLAIN else uvt)))
             if u1 is not None: attrs['TEXCOORD_1'] = u1

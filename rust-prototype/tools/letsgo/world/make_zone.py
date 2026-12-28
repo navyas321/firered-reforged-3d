@@ -104,7 +104,7 @@ def dressed_then(record):
 SKIPPED = gf2glb.SKIP_SHADERS
 SHADE_CARD = 'FieldForestShadowShader'      # a cut-out over the trees: its holes are the sun's flecks on the forest's floor
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
-OBJECT_SHADERS = ('FieldObjectShader', 'FieldObjectShader_room', 'FieldDefaultShader')
+OBJECT_SHADERS = gf2glb.OBJECT_SHADERS
 # A vertex attribute's kind in the source, and its name and width in the made file.
 ATTRIBUTES = {3: ('TEXCOORD_0', 2), 4: ('TEXCOORD_1', 2), 5: ('_UV2', 2), 6: ('_UV3', 2)}
 
@@ -879,13 +879,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             lg['tint'] = 1
         # Let's Go's own object shading (letsgo_material: `toon`): slot 3 the shadow ramp, 4 the light ramp; neither need be named. The emission
         # shader is an object too where nothing of it glows (the Center's counter); a glowing one keeps the lighting that draws its glow.
-        glows = shader == 'FieldObjectShader_Emission' and any((s['colors'].get('EmissionColor') or [0, 0, 0])[:3])
-        if shader in OBJECT_SHADERS or (shader == 'FieldObjectShader_Emission' and 'ShadowToonTable' in ramps and not glows):
-            for at, slot in ((3, 'ShadowToonTable'), (4, 'lightToonTable')):
-                if slot in ramps:
-                    lg['tex'][at] = texture(ramps[slot]['picture'], (mips.CLAMP_TO_EDGE,) * 2)
-            lit = s['colors'].get('lightColor') if switches.get('LightDir_Hilight') else None
-            lg.update(toon=1, deep_color=list(lit[:3]) if lit else [0.0, 0.0, 0.0])
+        gf2glb.object_toon(lg, shader, switches, s['colors'],
+                           {slot: lambda p=r['picture']: texture(p, (mips.CLAMP_TO_EDGE,) * 2) for slot, r in ramps.items()})
         glow = s['colors'].get('EmissionColor')      # Let's Go's emission (the Center's golden screen, crystals, lamps): its picture and colour
         lamp = next((m for m in s['maps'] if m['slot'] == 'EmissionMap' and m['picture']), None)
         if shader == 'FieldObjectShader_Emission' and lamp and glow and any(glow[:3]):
@@ -2732,25 +2727,49 @@ def way_shades(zone, pieces):
     return rows, files
 
 
-def way_flanked(zone):
-    """`zone` with a fir on each side of every way out that runs between trees, as far in as its shade reaches: where FireRed's side cells
-    were left open rock the gap read wider than one tree and its dark as a mat on a lawn (BUG-5e1a7bc4)."""
-    walls, cells = zone.get('walls'), zone.get('cells')
-    if not walls or not cells:
-        return zone
-    rows = [list(r) for r in walls]
+def way_runs(zone):
+    """[(the way's door, its side cells, [its cells outward, row by row])] of every way out that runs between trees: from the door's own row
+    to the map's edge, or to a tree across it (BUG-5e1a7bc4)."""
+    walls, out = zone.get('walls'), []
+    if not walls:
+        return out
+    inside = lambda x, z: 0 <= z < len(walls) and 0 <= x < len(walls[z])
     for d in zone.get('doors', ()):
         if not d.get('dir') or not d.get('cells'):
             continue
         dx, dz = WAY[d['dir']]
         xs, zs = [c[0] for c in d['cells']], [c[1] for c in d['cells']]
         sides = [(min(xs) - 1, min(zs)), (max(xs) + 1, min(zs))] if dz else [(min(xs), min(zs) - 1), (min(xs), max(zs) + 1)]
-        inside = lambda x, z: 0 <= z < len(rows) and 0 <= x < len(rows[z])
         if not all(inside(x, z) and walls[z][x] == 't' for x, z in sides):
             continue
-        for k in range(1, made_gates.SHADE_DEEP):
+        rows, k = [], 0
+        while True:
+            row = [(x + dx * k, z + dz * k) for x, z in d['cells']]
+            if not all(inside(x, z) and walls[z][x] != 't' for x, z in row):
+                break
+            rows.append(row)
+            k += 1
+        out.append((d, sides, rows))
+    return out
+
+
+def way_cleared(zone):
+    """{(x, z)}: the cells a way out between trees runs over: nothing stands there, so the way never reads as shut."""
+    return {c for _, _, rows in way_runs(zone) for row in rows for c in row}
+
+
+def way_flanked(zone):
+    """`zone` with a fir on each side of every way out that runs between trees, all the way to the map's edge: where FireRed's side cells
+    were left open rock the gap read wider than one tree (BUG-5e1a7bc4)."""
+    walls, cells = zone.get('walls'), zone.get('cells')
+    if not walls or not cells:
+        return zone
+    rows = [list(r) for r in walls]
+    for d, sides, run in way_runs(zone):
+        dx, dz = WAY[d['dir']]
+        for k in range(1, len(run)):
             for x, z in ((x + dx * k, z + dz * k) for x, z in sides):
-                if inside(x, z) and cells[z][x] == '#' and walls[z][x] in '? ':
+                if 0 <= z < len(rows) and 0 <= x < len(rows[z]) and cells[z][x] == '#' and walls[z][x] in '? g':
                     rows[z][x] = 't'
     out = [''.join(r) for r in rows]
     return zone if out == list(walls) else dict(zone, walls=out)
@@ -2793,8 +2812,14 @@ def way_open(zone):
             while cell:
                 rows[cell[1]][cell[0]] = ground
                 cell = seen[cell]
+    kinds_, cleared = dict(kinds), way_cleared(zone) if zone.get('tileset') in WOODS else set()
+    if cleared:      # out of a wood FireRed draws a sand path to the map's edge
+        letter = next((k for k, v in kinds_.items() if v == 'path'), 'p')
+        kinds_[letter] = 'path'
+        for x, z in cleared:
+            rows[z][x] = letter
     out = [''.join(r) for r in rows]
-    return zone if out == list(floor) else dict(zone, floor=out)
+    return zone if out == list(floor) else dict(zone, floor=out, floor_kinds=kinds_)
 
 
 def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
@@ -2805,7 +2830,8 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     cells, out = zone.get('cells', []), []
     # a way out takes no plant, neither the kind's own length nor its block: its cell and the one past it stay open lawn or path
     open_ways = {(x, z) for x, z in way_cells(zone) if zone.get('walls') and 0 <= z < len(zone['walls']) and 0 <= x < len(zone['walls'][z]) and zone['walls'][z][x] in PLANTS}
-    taken = set(taken) | open_ways | made_ground.pier_heads(zone) | {(x, z) for x, z, _ in zone.get('hall_deck', ())}      # (a harbour hall's deck is pier: no wall piece)
+    cleared = way_cleared(zone)
+    taken = set(taken) | open_ways | cleared | made_ground.pier_heads(zone) | {(x, z) for x, z, _ in zone.get('hall_deck', ())}      # (a harbour hall's deck is pier: no wall piece)
     open_ = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '# ~'}
     wet = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~'}
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
@@ -2926,7 +2952,7 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
                 if (x, z) in low:
                     out += [dict(model=uri, at=[round(x + dx, 4), round(height(x, z) + up, 4), round(z + dz, 4)], turn=turn, scale=[1, 1, 1], dress=True)
                             for uri, up, dx, dz, reach, turn in cover_at(dress['cover'], x, z)
-                            if not any((u, v) in open_ for u in range(math.floor(x + dx - reach), math.floor(x + dx + reach) + 1)
+                            if not any((u, v) in open_ or (u, v) in cleared for u in range(math.floor(x + dx - reach), math.floor(x + dx + reach) + 1)
                                        for v in range(math.floor(z + dz - reach), math.floor(z + dz + reach) + 1) if (u, v) != (x, z))]
                 continue
             deep = 'wall_scale' in dress and walls and walls[z][x] == 't'      # a wood: a tree on every cell of it, not only its edge
@@ -5113,7 +5139,7 @@ def plain_wall(faces, x, z, floor):
 def on_wall(triangles_, hang, instead=None):
     """(middle x, origin's height, origin's z, scale) of a piece (its triangles about its own origin, in cells) hung in the layer's rectangle
     [x0, x1, y0, y1, z]: fitted inside it, its back on the face; before Let's Go's own picture where it takes that one's rectangle."""
-    points = [p for t in triangles_ for p in t]
+    points = [p for t in triangles_ for p in np.asarray(t).reshape(-1, 3).tolist()]      # (a triangle, or a part's (n, 3, 3) of them)
     low, high = [[f(p[i] for p in points) for i in range(3)] for f in (min, max)]
     x0, x1, y0, y1, z = hang
     scale = round(min(1.0, (x1 - x0) / max(high[0] - low[0], 1e-6), (y1 - y0) / max(high[1] - low[1], 1e-6)), 4)
@@ -5976,6 +6002,8 @@ class Maker:
                     log('world: %s: %d cells behind our houses closed' % (name, len(shut_in)))
                 solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)      # D-1561
                 blind = unseen.cells(world, name, zone, placed_, solid, own=bool(key))      # a wall nobody sees is stood up
+                cleared = way_cleared(zone)
+                blind = [c for c in blind if tuple(c) not in cleared]
                 if zone.get('walls') and not key:      # a way out is no wall nobody sees: a hedge there shut it (BUG-5e1a7bc4)
                     blind = [c for c in blind if tuple(c) not in way_cells(zone) or zone['walls'][c[1]][c[0]] not in PLANTS]
                 if blind:
