@@ -109,8 +109,22 @@ def tables(data, r):
     ids = {i for e in r['emitters'] for _k, i in e.get('unnamed', ())}
     if ids:
         r = lg_particle.read(data, {i: ('lent%d' % i, {'w': 1024, 'h': 128}) for i in ids})
-    firsts = ((n, min(e['slots'], key=lambda s: s.get('slot', 0))) for n, e in enumerate(r['emitters']) if e.get('slots'))
-    return {n: slot['table'] for n, slot in firsts if 'table' in slot}
+    out = {}
+    for n, e in enumerate(r['emitters']):
+        slots = sorted(e.get('slots') or (), key=lambda s: s.get('slot', 0))[:2]
+        found = {k: slot['table'] for k, slot in enumerate(slots) if 'table' in slot}
+        if found:
+            out[n] = found
+    return out
+
+
+def stepped(e, found):
+    """`in_step` for the emitter's picture and, where its mesh wears a second apart, for that one by its own table (`tables`:
+    {0 or 1: table})."""
+    if 0 in found:
+        in_step(e, found[0])
+    if 1 in found and (e.get('picture') or {}).get('second'):
+        in_step({'picture': e['picture']['second']}, found[1])
 
 
 def in_step(e, table):
@@ -859,10 +873,13 @@ def bake(e, words, further, infos, out_dir):
         if sliding:     # the player joins the two it wears, by their words, and a third after them (where its wraps are read)
             worn = picture['second']
             if k == 2:
-                if not one.get('wrap') or len(picture.get('wrap') or ()) != 2 or (one['across'], one['down']) != (1, 1) or max(blends) > 2:
+                if not one.get('wrap') or len(picture.get('wrap') or ()) != 2 or max(blends) > 2:
                     continue
-                worn = picture['third'] = {'file': one['file'], 'across': 1, 'down': 1, 'frames': 1}
+                # (a sheet of cells plays them over the particle's life: SWORDS DANCE's tongues are eight crowns)
+                worn = picture['third'] = {'file': one['file'], 'across': one['across'], 'down': one['down'], 'frames': one['across'] * one['down']}
                 picture['wrap'] = picture['wrap'] + [one['wrap']]
+            else:
+                _shaped(worn, words, 1, infos, out_dir)      # (JUMP KICK's crown: its second picture's alpha counts as one)
             for key, blend in (('colour_join', blends[0]), ('join', blends[1])):
                 if blend:
                     worn[key] = ('add', 'subtract')[min(blend, 2) - 1]
@@ -985,14 +1002,14 @@ def borders(name, e, out_dir):
 
 
 def _drawn(red, green, blue, alpha, e):
-    """How much each point of a card shows, as it is drawn: its alpha (under the cut word the particle's alpha less twice what the
-    picture's lacks of one), and where it is added, taken away or multiplied, the colour that is drawn there: the picture times the
+    """How much each point of a card shows, as it is drawn: its alpha (under the cut word twice what the particle's and the picture's
+    alpha pass one), and where it is added, taken away or multiplied, the colour that is drawn there: the picture times the
     first colour, or the two colours mixed by it, or that plus the second (the largest of each colour over its life)."""
     from PIL import ImageChops
     most = lambda keys, none: [min(max((k[c] for k in keys), default=none), 1.0) if keys else none for c in (1, 2, 3)]
     if e.get('alpha_cut'):
         first = max((k[1] for k in e.get('alpha') or ()), default=1.0)
-        alpha = alpha.point(lambda v: max(0, min(255, round(first * 255 - (255 - v) * 2))))
+        alpha = alpha.point(lambda v: max(0, min(255, round((first * 255 + v - 255) * 2))))
     blend = e.get('blend')
     if blend not in ('add', 'screen', 'subtract', 'multiply'):
         return alpha
@@ -2194,7 +2211,7 @@ def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
         for file, ordered in steps.items():
             for i, table in ordered.items():
                 if i < len(made['files'].get(file, [])):
-                    in_step(made['files'][file][i], table)
+                    stepped(made['files'][file][i], table)
         made['models'] = models_of(move, manifest.get('models', {}))
         made['animated'] = animated_of(made['models'], manifest.get('models', {}))
         made['looks'] = looks_of(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source),

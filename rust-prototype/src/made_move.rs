@@ -1049,6 +1049,8 @@ pub struct Sprite {
     pub rgba: [f32; 4],
     /// The cell of the picture's sheet.
     pub cell: u32,
+    /// The cell of the second picture's sheet, where a mesh wears one apart.
+    pub worn_cell: u32,
     pub turn: f32,
     pub blend: Blend,
     /// The colour of the picture's dark parts, where it is another one.
@@ -2710,6 +2712,11 @@ impl Made {
                     }
                 })
             });
+            // (a worn sheet goes by its own keys, else it shows the first's cell)
+            let worn_cell = e.picture.as_ref().and_then(|p| p.second.as_deref()).map_or(0, |q| {
+                let cells = (q.across * q.down).max(1);
+                if q.frames_at.is_empty() { cell % cells } else { (at_keys(&q.frames_at, t, 1, 0.).clamp(0., 0.9999) * cells as f32) as u32 }
+            });
             let spin = e.spin + (r(11) - 0.5) * e.spin_random;
             let way = if r(31) < e.spin_flip { -1. } else { 1. };
             let turn = e.turn_random * (r(9) - 0.5) + way * (e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0) + turned;
@@ -2804,7 +2811,7 @@ impl Made {
         }
         let view_fade = e.view_fade.filter(|_| e.mesh.is_some());
         let masked = e.picture.as_ref().is_some_and(|p| p.third.is_some()) && e.places.is_empty();
-        let apart = (!e.places.is_empty() || masked).then(|| {
+        let mut apart = (!e.places.is_empty() || masked).then(|| {
             let wraps = e.picture.as_ref().map_or([0.; 6], |p| {
                 let ([a, b, c, d], [x, y]) = (p.wraps(), p.third_wraps());
                 [a, b, c, d, x, y]
@@ -2814,7 +2821,17 @@ impl Made {
                 false => placed(&e.places, if e.places_by_life { t } else { age }, r(30), wraps),
             }
         });
-        let sprite = Sprite { water: None, plus, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
+        // A third picture that is a sheet lies in the cell of its particle's life.
+        if let (Some((lie, _)), Some(p)) = (apart.as_mut(), e.picture.as_ref().and_then(|p| p.third.as_ref())) {
+            let cells = p.across * p.down;
+            if cells > 1 {
+                let cell = ((t * cells as f32) as u32).min(cells - 1);
+                let [across, down] = [p.across as f32, p.down as f32];
+                let [sx, sy, ox, oy] = lie[2];
+                lie[2] = [sx / across, sy / down, (ox + (cell % p.across) as f32) / across, (oy + (cell / p.across) as f32) / down];
+            }
+        }
+        let sprite = Sprite { water: None, plus, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, worn_cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
             // Each particle's own chance place, by the number `placed` takes for a card's.
             let at: [[f32; 2]; 2] = std::array::from_fn(|i| {
                 let [from, chance] = [&e.slide_at, &e.slide_chance].map(|v| v.get(i).copied().unwrap_or([0.; 2]));
@@ -3717,6 +3734,26 @@ mod tests {
         let made = |animated: &str| Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":100,"steps":[{{"at":0,"to":90,"do":"model","handle":1,"file":"a.gfbmdl"}},{{"at":30,"do":"model_state","handle":1,"state":"swing"}},{{"at":50,"do":"model_state","handle":1,"state":"a"}}]}},"files":{{}},"models":{{"a.gfbmdl":"models/a.glb"}},{animated}"states":{{"a.gfbmdl":["a","swing"]}}}}"#)).expect("a made-up move");
         assert_eq!(made(r#""animated":["models/a.glb"],"#).motions_drawn(), [("models/a.glb", 0), ("models/a.glb", 1)]);
         assert!(made("").motions_drawn().is_empty(), "a model with no animation of its own asks for none");
+    }
+
+    #[test]
+    fn a_worn_sheets_cell_goes_by_its_own_keys_or_the_firsts() {
+        let of = |keys: &str| {
+            let m = lone(&format!(r#"{{"count":1,"life":40,"size":[5,5,5],"picture":{{"file":"p","across":1,"down":8,"frames":8,"second":{{"file":"q","across":1,"down":8,"frames":6{keys}}}}}}}"#));
+            m.sprites(20., anchor)[0].clone()
+        };
+        let own = of(r#","frames_at":[[0,0.3125],[0.4999,0.3125],[0.5,0.6875],[1,0.6875]]"#);
+        assert_eq!((own.cell, own.worn_cell), (4, 5));
+        assert_eq!(of("").worn_cell, 4);
+    }
+
+    #[test]
+    fn a_third_picture_that_is_a_sheet_lies_in_the_cell_of_its_life() {
+        let of = |frame: f32| {
+            let m = lone(r#"{"count":1,"life":40,"size":[5,5,5],"picture":{"file":"p","across":1,"down":1,"frames":1,"second":{"file":"q","across":1,"down":1,"frames":1},"third":{"file":"r","across":1,"down":8,"frames":8,"join":"add"}}}"#);
+            m.sprites(frame, anchor)[0].apart.expect("the third's own place").0
+        };
+        assert_eq!((of(0.), of(20.), of(39.)), ([1., 0.125, 0., 0.], [1., 0.125, 0., 0.5], [1., 0.125, 0., 0.875]));
     }
 
     #[test]
