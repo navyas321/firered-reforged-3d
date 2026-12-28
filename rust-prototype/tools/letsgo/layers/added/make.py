@@ -364,6 +364,9 @@ def stood(place, made, laid):
         if kind := off_table.kind_of(place, ident):
             laid["blocked"] = [b for b in laid.get("blocked", []) if tuple(b["cell"]) != (x, z)] + [{"cell": [x, z], "what": off_table.LIES_ON, "piece": kind}]
             made["cells"][z] = made["cells"][z][:x] + "." + made["cells"][z][x + 1:]
+            if kind in off_table.TOPS:
+                floor = made["heights"][z][x] / 100 if "heights" in made else 0.0
+                laid.setdefault("shown", {})["npc:%d" % ident] = [x + 0.5, round(floor + off_table.TOPS[kind], 2), z + 0.5]
 
 
 def faults(place, made, field=None, above=None):

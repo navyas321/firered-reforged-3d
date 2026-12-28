@@ -62,7 +62,7 @@ def faults(zone, tris, pieces):
     top, at = {}, {}
     for name, points, third in tris:
         # a side that comes to a point has two corners in one: no torn triangle. Three different corners on one line is one.
-        if len({tuple(round(v, 4) for v in p) for p in points}) == 3 and area(*points) < 1e-6:
+        if min(math.dist(a, b) for a, b in zip(points, points[1:] + points[:1])) > 1e-3 and area(*points) < 1e-6:
             out["torn"].append(points)
         cell = (math.floor(sum(p[0] for p in points) / 3), math.floor(sum(p[2] for p in points) / 3))
         top[cell] = max(top.get(cell, -1e9), max(p[1] for p in points))
@@ -73,6 +73,9 @@ def faults(zone, tris, pieces):
             if any(abs(p[1] - high_of) < 1e-3 and u[0] <= RIM_UP for p, u in zip(points, third)):
                 out["rim"].append(points)
     wet = {tuple(c) for c in [*zone.get("pools", ()), *zone.get("fall_shut", ())]}
+    # a shut cell a rock stands in is floor under that rock: no wall's corner there (make_zone.mounds: FireRed's boulders)
+    rocks = {(math.floor(p["at"][0]), math.floor(p["at"][2])) for p in pieces
+             if p.get("dress") is None and p["at"][1] <= 0.8 + max(max(row) for row in high) / 100}
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
             if c in "# ":      # a blank cell holds nothing (FORM.md)
@@ -88,6 +91,8 @@ def faults(zone, tris, pieces):
                     continue
                 beside = [(x + dx, z), (x, z + dz), (x + dx, z + dz)]
                 if wet.intersection(beside):      # a pool or a fall: water, no wall
+                    continue
+                if rocks.intersection(beside):
                     continue
                 rise = [high[b][a] / 100 - floor for a, b in beside if 0 <= b < len(high) and 0 <= a < len(high[b])]
                 if rise and max(rise) < 0.05 and min(rise) < -0.05:      # a ledge's corner: the rock only falls away
@@ -154,6 +159,14 @@ def test_water_and_a_drop_are_no_torn_corner():
     assert faults(dict(zone, fall_shut=[[1, 0]]), [], [])["corner"] == []
     assert faults(dict(zone, heights=[[400, 0], [0, 400]]), [], [])["corner"] == []
     assert faults(dict(zone, heights=[[500, 0], [0, 400]]), [], [])["corner"] == [(1, 1)], "rock that rises has its wall"
+
+
+def test_a_rock_s_cell_and_a_side_come_to_a_point_are_no_fault():
+    zone = {"zone": "a", "cells": ["##", "#."], "heights": [[0, 0], [0, 0]]}
+    assert faults(zone, [], [])["corner"] == [(1, 1)]
+    assert faults(zone, [], [{"at": [0.5, -1.0, 1.5]}])["corner"] == [], "a boulder stands there"
+    point = ("wall", [(27.487499, 5.6562, 7.5), (27.5, 5.6562, 7.5313), (27.5, 5.6562, 7.5312)], [(0, 0)] * 3)
+    assert faults(zone, [point], [])["torn"] == []
 
 
 @pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")

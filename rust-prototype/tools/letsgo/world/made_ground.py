@@ -822,6 +822,48 @@ def path_rim(half):
     return out
 
 
+def rim_pieces(q, edged):
+    """A level path face `q` with outline corners (`edged`) as [(four corners, the blend picture's row at each)]: the leaf band made_land.RIM_WIDE
+    wide inside the outline, clear soil beyond it (BUG-5e1a7c21). With three outline corners the lawn's corner is rounded (made_land.PATH_ROUND), and
+    the lawn whole beyond it: nothing stands at the rim's own half-seen row but the outline."""
+    sides = [(q[n], q[(n + 1) % 4]) for n in range(4) if edged[n] and edged[(n + 1) % 4]]
+    lone = [q[n] for n in range(4) if edged[n] and not (edged[n - 1] or edged[(n + 1) % 4])]
+    if edged.count(True) == 3:
+        inner = edged.index(False)
+        o, c = q[(inner + 2) % 4], q[inner]      # the lawn's corner and the soil's
+        sx, sz = math.copysign(1, c[0] - o[0]), math.copysign(1, c[2] - o[2])
+
+        def far(p):      # below zero past the round corner
+            a, b = (p[0] - o[0]) * sx, (p[2] - o[2]) * sz
+            r = made_land.PATH_ROUND
+            return r - math.hypot(r - a, r - b) if a < r and b < r else min(a, b)
+    else:
+        def off(p, a, b):
+            ux, uz = b[0] - a[0], b[2] - a[2]
+            t = max(0.0, min(1.0, ((p[0] - a[0]) * ux + (p[2] - a[2]) * uz) / (ux * ux + uz * uz)))
+            return math.hypot(p[0] - a[0] - t * ux, p[2] - a[2] - t * uz)
+        far = lambda p: min([off(p, a, b) for a, b in sides] + [math.hypot(p[0] - c[0], p[2] - c[2]) for c in lone])
+    cuts = []
+    for end in (q[1], q[3]):
+        length = math.dist(q[0], end)
+        w = min(made_land.RIM_WIDE / length, 0.5)
+        ends, fine = sorted({0.0, w, 1.0 - w, 1.0}), [0.0]
+        for low, high in zip(ends, ends[1:]):      # no piece wider than the band
+            n = max(1, math.ceil((high - low) / w - 1e-9))
+            fine += [low + (high - low) * k / n for k in range(1, n + 1)]
+        cuts.append(fine)
+    at = lambda a, b: tuple(q[0][i] + a * (q[1][i] - q[0][i]) + b * (q[3][i] - q[0][i]) + a * b * (q[0][i] - q[1][i] + q[2][i] - q[3][i]) for i in range(3))
+    out_wide = (made_land.MASK_GRASS - made_land.RIM) / made_land.MASK_ALONG      # the rows past the rim, at the same scale
+    row = lambda p: 1.0 - made_land.RIM + ((made_land.RIM - made_land.MASK_SOIL) * min(1.0, far(p) / made_land.RIM_WIDE) if far(p) >= 0 else
+                                          (made_land.MASK_GRASS - made_land.RIM) * max(-1.0, far(p) / out_wide))
+    out = []
+    for a0, a1 in zip(cuts[0], cuts[0][1:]):
+        for b0, b1 in zip(cuts[1], cuts[1][1:]):
+            piece = [at(a0, b0), at(a1, b0), at(a1, b1), at(a0, b1)]
+            out.append((piece, [row(p) for p in piece]))
+    return out
+
+
 def sea_past(zone, half):
     """`half` and, where sea lies past the rim (FireRed's border is water there), one ring of bed half cells past the rim beside the rock, at
     the bed of the zone's nearest water: the mass ends there as the same cliff in water (sides()), not as a flat wall on nothing."""
@@ -1680,7 +1722,7 @@ def model_of(shapes, wear, donor, rim=()):
     donor model, {attribute: its two picture rows} for a flat face, or None, and the picture's repeat over a cell)}. A role of courses
     (`course_<row>`, `bank_<row>`) holds sides as their two upright lines, and is worn by the profiles of its row ({'whole', 'half'} or
     {'wall'}) in place of the picture rows. `rim` (path_rim): the corners where a road of the floor's own soil stores Let's Go's rim row; a face
-    with three of them is split so that the soil ends on the slant."""
+    of them wears a leaf band a hand wide inside them (rim_pieces)."""
     courses = {role: shapes[role] for role in shapes if role.startswith(COURSED)}
     shapes = {role: quads for role, quads in shapes.items() if role not in courses}
     kinds = sorted({kind for role in shapes for kind in (wear[role][1] or {}) if kind != 7} | {3})
@@ -1689,7 +1731,11 @@ def model_of(shapes, wear, donor, rim=()):
         material, rows, repeat = wear[role]
         soiled = 7 in (rows or {})
         data, polys = buffers.setdefault(soiled, (bytearray(), {}))
+        faced = []      # (a face's corners, the blend picture's row at each where it has the leaf band)
         for q in quads:
+            edged = [soiled and max(p[1] for p in q) - min(p[1] for p in q) < EDGE and (p[0], p[2]) in rim for p in q]
+            faced += rim_pieces(q, edged) if any(edged) else [(q, None)]
+        for q, band in faced:
             u, v = [q[1][i] - q[0][i] for i in range(3)], [q[2][i] - q[0][i] for i in range(3)]
             normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
             if not any(normal):      # the first three corners in one line: the quad's two diagonals say where it looks
@@ -1697,9 +1743,6 @@ def model_of(shapes, wear, donor, rim=()):
                 normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
             length = math.sqrt(sum(n * n for n in normal)) or 1.0
             flat = max(p[1] for p in q) - min(p[1] for p in q) < EDGE
-            edged = [soiled and flat and (p[0], p[2]) in rim for p in q]
-            if edged.count(True) == 3 and edged.index(False) % 2 == 0:      # the two triangles share corners 0 and 2: two rim corners
-                q, edged = [*q[1:], q[0]], [*edged[1:], edged[0]]
             along = 0 if abs(normal[2]) >= abs(normal[0]) else 2      # the picture runs along the side the face looks to
             high = max(p[1] for p in q)
             at = len(data) // (4 * (6 + 2 * len(kinds) + soiled))
@@ -1714,9 +1757,8 @@ def model_of(shapes, wear, donor, rim=()):
                         values += [-0.05, 0.0]
                     elif not flat:
                         values += [p[along] * repeat, (high - p[1]) * repeat]
-                    elif edged[n] and kind == 5:      # the picture runs along the outline
-                        upright = any(m != n and edged[m] and q[m][0] == p[0] for m in range(len(q)))
-                        values += [p[2 if upright else 0] * made_land.MASK_ALONG, 1.0 - made_land.RIM]
+                    elif band and kind == 5:      # one run of the picture's column over the whole map, never a sweep inside a piece
+                        values += [(p[0] + p[2]) * made_land.MASK_ALONG, band[n]]
                     elif rows:
                         row = rows.get(kind) or next(iter(rows.values()))
                         values += [r[0] * p[0] + r[1] * p[2] + r[2] for r in row]
