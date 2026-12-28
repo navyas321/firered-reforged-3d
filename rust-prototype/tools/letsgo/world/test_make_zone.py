@@ -6979,3 +6979,43 @@ def test_the_rocket_warehouse_s_crate_stacks_stand_let_s_go_s_crate_on_each_cell
     """FireRed draws them with two tiles of its Silph Co. rooms (0x99 of the building set, 0x395): no rule read them and the wall stood bare."""
     rows = made_tiled.of_tiles([[0x395, 0x281, 0x99]], 'silph_co')['rows']
     assert [(r['from'], r['part'], r['cells']) for r in rows] == [('t005r0101', 'box01_1', [0, 0, 1, 1]), ('t005r0101', 'box01_1', [2, 0, 1, 1])]
+
+
+def test_a_mark_lies_on_the_top_of_what_its_cell_is_drawn_with_and_a_run_of_mat_cells_is_one_mat():
+    asked = []
+
+    class Pieces:
+        low = {}
+
+        def by_rule(self, kind):
+            asked.append(kind)
+            return 'pieces/%s.glb' % kind, ['pictures/%s.png' % kind], 0, True
+
+    zone = dict(zone='isle', kind='cave', width=6, height=3, cells=['######', '......', '......'], walls=['rrrrrr', '      ', '      '],
+                heights=[[0] * 6] * 3)
+    marks = [[1, 0, 'snow_lumps'], [1, 2, 'door_mat'], [3, 2, 'door_mat']]
+    out, files = make_zone.ground_marks(zone, marks, {'r': 1.0}, Pieces())
+    at = {p['model']: (p['at'], p['scale']) for p in out}
+    top = make_zone.made_ground.surface(zone, {'r': 1.0})[2, 0][0]
+    assert at['pieces/snow_lumps.glb'][0][1] > top - 0.001 and top > 0.5, 'on the rock, not inside it'
+    assert at['pieces/door_mat.glb'] == ([2.5, 0.004, 2.5], [3, 1, 1]) and len(out) == 2 and len(files) == 4
+
+
+def test_every_mark_s_kind_is_a_shape_of_its_own_in_its_own_colours():
+    for kind in ('snow_lumps', 'sand_dimples', 'floor_crack', 'gravel', 'door_mat', 'blue_carpet'):
+        shape = make_zone.made_gates.parts(kind, 1)
+        assert shape and all(name in make_zone.made_gates.OWN and box[3] <= 0.3 and -0.5 <= box[0] < box[1] <= 0.5 for name, box in shape), kind
+
+
+def test_an_exit_mat_outside_the_floor_lies_on_the_door_s_row_and_gives_way_to_a_rug_there():
+    """FireRed draws the mat half on the door's row and half below the room, where ours has no floor; a side door's mat runs down its cells."""
+    class Pieces:
+        def by_rule(self, kind):
+            return kind, [], 0, True
+
+    zone = dict(zone='isle', kind='room', width=7, height=4, cells=['.......', '.......', '.......', '#######'])
+    mat = lambda z: [(o['at'][0], o['at'][2], o['scale'][0], o['scale'][2]) for o in make_zone.ground_marks(z, [[1, 3, 'door_mat'], [3, 3, 'door_mat']], {}, Pieces())[0]]
+    assert mat(zone) == [(2.5, 2.5, 3, 1)]
+    assert mat(dict(zone, tiled_rows=[dict(rule='rug', cells=[2, 2, 1, 1])])) == []
+    side = make_zone.ground_marks(zone, [[0, 0, 'door_mat'], [0, 2, 'door_mat']], {}, Pieces())[0]
+    assert [(o['at'][0], o['at'][2], o['scale']) for o in side] == [(0.5, 1.5, [1, 1, 3])]

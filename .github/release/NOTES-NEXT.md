@@ -58,6 +58,7 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - The doorways of Tanoby's brick temples are dark, and the mound's rock no longer shows through their fronts.
 - The Rocket Warehouse has its stacks of crates.
 - In Icefall Cave the round ice boulders are boulders, not blocks of wall.
+- The snow lumps, floor cracks, sand, door mats, the Route 16 gate's carpet and loose rocks FireRed draws are there again.
 - Rocks against a corner of the wall in Lost Cave are rocks, and its reward rooms have their yellow patch of sand.
 - In Lost Cave the ways out to the sides are holes in the wall's face, and the way south has its light on the floor.
 - In a Saffron City house the Pidgey no longer hides behind the sofa, and a house with a Pokémon of its own no longer has a second one of its kind beside it.
