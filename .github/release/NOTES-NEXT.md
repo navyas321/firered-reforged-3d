@@ -77,5 +77,6 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - While your Pokémon faints, the foe stays where it stands.
 - A tall cliff corner ends on one edge, with no thin leaning piece beside it.
 - Braille messages on the way to the Ruby, in the Dotted Hole and in the Sapphire Room show as pale plates with yellow dots, not as rock.
-- The Rocket Warehouse's cages are wire cages with orange tops, not dining tables, and its computer has a screen.
+- The Rocket Warehouse's cages are wire cages with orange tops, not dining tables, its computer has a screen, and its sofa is no longer a desk.
 - The display case in Three Island's lab has its round brown thing on a stand.
+- The Sevii harbors have their grey wall box beside the door, not a poster.

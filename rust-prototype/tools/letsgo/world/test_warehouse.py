@@ -62,3 +62,21 @@ def test_three_island_lab_s_display_case_is_a_stand_with_a_round_brown_thing_on_
     assert len({b[1] - b[0] for _, b in boxes}) >= 2, 'round: its middle wider than its foot and crown'
     r, g, b = made_gates.OWN[boxes[0][0]][:3]
     assert r > g > b, 'brown'
+
+
+def test_the_orange_sofa_is_a_sofa_facing_the_room_and_the_round_stool_is_on_its_own_cell():
+    """(24..25,8) FireRed draws a two-seat sofa, its back to the north wall (the row named a desk); the stool is (25,11), not (24,11)."""
+    [sofa] = [r for r in rows() if (24, 8) in cells_of(r)]
+    assert (sofa['from'], sofa['part'], sofa['cells'], sofa['turn']) == (make_zone.COMPUTER_ROOM, 'sofa_set', [24, 8, 2, 1], 90)
+    assert [r['part'] for r in rows() if (25, 11) in cells_of(r)] == ['chair08_1']
+    assert not [r for r in rows() if (24, 11) in cells_of(r)]
+
+
+def test_a_harbor_s_grey_box_beside_the_door_is_a_box_and_no_poster():
+    for zone in ('one_island_harbor', 'six_island_harbor'):
+        mine = [r for r in make_zone.furniture_rows(dict(zone=zone)) if (6, 1) in cells_of(dict(r, cells=r['cells'][:2] + [1, 1]))]
+        assert [(r.get('part'), r.get('rule'), r.get('wall')) for r in mine] == [(None, 'wall_box', True)]
+    box = made_gates.parts('wall_box', 1)
+    assert all(-0.5 <= b[0] < b[1] <= 0.5 and 0.3 <= b[2] < b[3] <= 1.3 and 0.0 <= b[4] < b[5] <= 0.2 for _, b in box)
+    r, g, b = made_gates.OWN['box_grey'][:3]
+    assert abs(r - g) < 20 and b >= g and 100 < r < 190
