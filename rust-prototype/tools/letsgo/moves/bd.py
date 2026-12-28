@@ -73,6 +73,10 @@ def convert(commands, number):
         # to show (a reading).
         if name == 'PokemonSpMoveReset':
             continue
+        # A Pokemon's light turned to come from above for a while (its direction, its Pokemon and a kind are all it says): ours
+        # keeps its own light, so the move's effects play without it (a reading: it holds EXTRASENSORY's own back for nothing).
+        if name == 'EffPokeLightDirection':
+            continue
         # (a model that goes with a point of another, not its place, is not read)
         if name.startswith('DprModelFollowModel') and values.get('nodeIndex', ['0'])[0] != '0':
             unread.append((name, at))

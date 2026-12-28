@@ -660,3 +660,8 @@ def test_a_nodes_scale_is_the_pokemons_and_a_special_moves_reset_shows_nothing()
         bd._values = real
     assert [(s['do'], s['who'], s['scale']) for s in move['steps']] == [('scale', 1, [1.0, 0.6, 1.0])] and not move.get('unread')
     assert not other['steps'] and other['unread']
+
+
+def test_a_pokemons_light_turned_for_a_while_holds_no_move_back():
+    move = bd.convert([command(2, 'EffPokeLightDirection', dir='0,1,0', trg='0', type='2'), command(17, 'PokemonAttackMotion', motion='41', trg='0')], 326)
+    assert [s['do'] for s in move['steps']] == ['attack_motion'] and not move.get('unread')
