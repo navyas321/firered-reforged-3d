@@ -2723,7 +2723,7 @@ const WEATHER_FILES: [(&str, &str); 5] = [
 
 /// Let's Go's own sequences of the ball's light: the two send-outs at a battle's start, the one in mid battle, the recall at a
 /// switch and the return at a faint. Each is played under its own name.
-const EVENT_FILES: [&str; 9] = ["ee410", "ee420", "ee630", "ee610", "ee620", "ee024", "ee002", "ee005", "ee016"];
+const EVENT_FILES: [&str; 8] = ["ee410", "ee420", "ee630", "ee610", "ee620", "ee002", "ee005", "ee016"];
 
 /// The files Setup made under `made`, each as (the name it is played by, its file's stem): a status's sequence (`STATUS_FILES`)
 /// and `<number>.json` under the game's name for that number. Which are made is Setup's to say; a file under a number no shipped
@@ -2977,14 +2977,14 @@ mod tests {
         std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
         assert!(read(&dir).is_empty(), "no file, no look");
         let one = r#"{"format":1,"move":{"rate":60,"end":1,"steps":[]},"files":{}}"#;
-        for name in ["ee002", "ee005", "ee016", "ee024", "ee410", "ee420", "ee430", "ee610", "ee620", "ee630"] {
+        for name in ["ee002", "ee005", "ee016", "ee410", "ee420", "ee430", "ee610", "ee620", "ee630"] {
             std::fs::write(dir.join(format!("letsgo_effects/made/{name}.json")), one).expect("file");
         }
         let found = read(&dir);
         std::fs::remove_dir_all(&dir).expect("gone");
         let mut names: Vec<_> = found.keys().copied().collect();
         names.sort_unstable();
-        assert_eq!(names, ["ee002", "ee005", "ee016", "ee024", "ee410", "ee420", "ee610", "ee620", "ee630"]);
+        assert_eq!(names, ["ee002", "ee005", "ee016", "ee410", "ee420", "ee610", "ee620", "ee630"]);
     }
 
     /// The recall's light in the numbers of its design: the beam's root stands beside and behind the Pokemon at a trainer's waist,

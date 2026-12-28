@@ -1426,7 +1426,7 @@ pub(super) struct Player {
     lit: u8,
     /// The second of two lights at once (a double's second send-out): the same kind of look, drawn and posed beside the first.
     pub second_look: Option<Look>,
-    /// The hit effect in play (`hit_burst`): drawn beside whatever look runs, or alone; it poses nothing.
+    /// The engine effect in play (`engine_effect`): drawn beside whatever look runs, or alone; it poses nothing.
     pub burst: Option<Look>,
     /// The weather's kind the stage shows (`Beat::Weather`).
     pub weather: u8,
@@ -2022,11 +2022,6 @@ impl Player {
         self.look = Some(Look { serial: self.look_serial, side, target: side, move_id: id.into(), at_self: true, charging: false, turn: 0, t: 0., length: secs, row_length: secs, hit_secs: 0., delay: 0. });
         true
     }
-    /// Let's Go's own effect of a hit (`ee024`: yellow and red rays, a ring, a flash and its sound), which its engine plays on
-    /// every damaging move and no move's file holds: at `side`, the one hit, from the moment its hurt shows.
-    fn hit_burst(&mut self, side: usize) {
-        self.engine_effect("ee024", side);
-    }
     /// One of Let's Go's engine effects, which no move's file holds, at `side`: its particles beside whatever look runs, and its
     /// sound. Without the made file, nothing.
     fn engine_effect(&mut self, id: &'static str, side: usize) {
@@ -2365,7 +2360,6 @@ impl Player {
                     // The move's own camera and view stand.
                     Act::Clip { .. } => {}
                     Act::Hit { side } => {
-                        self.hit_burst(*side);
                         self.hit_at = Some(self.wall);
                         self.view = Some(View::Main);
                         self.shake_serial = self.shake_serial.wrapping_add(1);
@@ -5150,29 +5144,26 @@ fainted!".into(), id: None },
         assert!(f[own..].iter().all(|x| !x.1[0] && !x.1[1]), "and they stay");
     }
 
-    /// Let's Go's engine bursts its hit effect on whoever a damaging move hurts, every such hit alike (which hits the real game
-    /// tells apart is not said by its files); no move's file holds it.
+    /// One of Let's Go's engine effects is played at its battler with its sound, and ends by itself; without the made file, nothing.
     #[test]
-    fn a_hit_bursts_lets_gos_hit_effect_at_the_one_hit_with_its_sound() {
+    fn an_engine_effect_plays_at_its_battler_with_its_sound() {
         let made = firered_native_prototype::made_move::Made::parse(
-            r#"{"format":1,"move":{"rate":60,"end":40,"steps":[{"at":0,"to":0,"do":"sound","cue":"Play_SE_w0002","waves":["made/sounds/lg-2.wav"]}]},"files":{}}"#,
+            r#"{"format":1,"move":{"rate":60,"end":40,"steps":[{"at":0,"to":0,"do":"sound","cue":"Play_SE_lvup","waves":["made/sounds/lg-2.wav"]}]},"files":{}}"#,
         )
-        .expect("a made-up hit reads");
-        let files: &'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made> = Box::leak(Box::new([("ee024", made)].into_iter().collect()));
+        .expect("a made-up effect reads");
+        let files: &'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made> = Box::leak(Box::new([("ee016", made)].into_iter().collect()));
         let mut p = Player { light_files: Some(files), ..Default::default() };
-        p.begin(vec![Beat::Act(Act::Hit { side: 1 }), Beat::Choose]);
+        p.begin(vec![Beat::Engine(1, "ee016"), Beat::Choose]);
         p.step(1. / 60., false, false);
-        let burst = p.burst.as_ref().expect("the hit bursts");
-        assert_eq!((burst.move_id.as_str(), burst.side, burst.target), ("ee024", 1, 1));
+        let burst = p.burst.as_ref().expect("it plays");
+        assert_eq!((burst.move_id.as_str(), burst.side, burst.target), ("ee016", 1, 1));
         assert!(p.sounds.iter().any(|s| matches!(s, Ask::Wave(w) if w == "made/sounds/lg-2.wav")), "its own sound");
-        // (and it ends by itself)
         for _ in 0..60 {
             p.step(1. / 60., false, false);
         }
         assert!(p.burst.is_none());
-        // (without the file, nothing)
         let mut bare = Player { light_files: Some(Box::leak(Box::default())), ..Default::default() };
-        bare.begin(vec![Beat::Act(Act::Hit { side: 1 }), Beat::Choose]);
+        bare.begin(vec![Beat::Engine(1, "ee016"), Beat::Choose]);
         bare.step(1. / 60., false, false);
         assert!(bare.burst.is_none());
     }
