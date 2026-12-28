@@ -2342,20 +2342,25 @@ def behind_houses(world, name, zone, rows):
               for _, t in unseen.parts(os.path.join(world, row['model']))]
     if not houses or zone.get('kind') not in ('town', 'route'):
         return set()
-    layers = []
-    path = os.path.join(world, 'layers', name + '.json')
-    if os.path.isfile(path):
-        with open(path, encoding='utf-8') as f:
-            layer = json.load(f)
-        layers = [layer] + layer.get('also', [])
     heights = zone.get('heights')
     walked = {(x, z) for z, row in enumerate(zone.get('cells', ())) for x, c in enumerate(row) if c == '.'}
     with open(DRESS, encoding='utf-8') as f:
         pitch = json.load(f)['views']['open'][0]
     hid = behind.hidden(houses, walked, lambda x, z: heights[z][x] / 100 if heights else 0.0, pitch)
-    people = {tuple(c) for layer in layers for k, c in layer.get('cells', {}).items() if k.startswith('npc:')}
     hid -= sightline.reached([tri for part in houses for tri in part], sorted(hid), heights)
-    return behind.closed(zone['cells'], hid, behind.needed(zone, layers), people)
+    return behind_closed(world, name, zone, hid)
+
+
+def behind_closed(world, name, zone, hid):
+    """Those of the cells `hid` that FireRed can do without and whose shutting cuts no way (behind.closed, on what the layers ask walked)."""
+    path = os.path.join(world, 'layers', name + '.json')
+    layers = []
+    if os.path.isfile(path):
+        with open(path, encoding='utf-8') as f:
+            layer = json.load(f)
+        layers = [layer] + layer.get('also', [])
+    people = {tuple(c) for layer in layers for k, c in layer.get('cells', {}).items() if k.startswith('npc:')}
+    return behind.closed(zone['cells'], set(hid), behind.needed(zone, layers), people)
 
 
 # Inside Let's Go's cave gate, cells about its middle as it stands: (its middle across, the width, the height, from how far in, to how near)
@@ -2907,19 +2912,53 @@ WAY_REACH = 6      # how far from a way out its path is looked for
 WOODS = ('berry_forest', 'viridian_forest')      # FireRed's tilesets of a wood: the inside of a way, not its mouth
 
 
+def drawn_around(world, name, zone, placed):
+    """[(material, triangles)] of everything drawn at the zone `name`: its ground's model, the joined neighbours' and every placed piece."""
+    def read(path, row=None):
+        return [(m, t if row is None else unseen.stood(t, row)) for m, t in unseen.parts(path)]
+
+    out = []
+    model = os.path.join(world, 'models', name + '.glb')
+    if os.path.isfile(model):
+        out += read(model)
+    for join in zone.get('joins', []):
+        near = os.path.join(world, 'models', join['to'] + '.glb')
+        if os.path.isfile(near):
+            out += read(near, dict(at=[join['offset'][0], 0, join['offset'][1]]))
+    return out + [part for p in placed for part in read(os.path.join(world, p['model']), p)]
+
+
 def viewed_over_houses(world, name, zone, placed, log):
-    """`zone` with the camera boxes its houses ask for (sightline.of_houses) added to those its ground asked for, the higher eye
-    first: a cell in two takes the one that sees over both."""
-    houses = [unseen.stood(t, p) for p in placed if p.get('house') for _, t in unseen.parts(os.path.join(world, p['model']))]
-    views = sightline.of_houses([tri for part in houses for tri in part], zone['cells'], zone.get('heights')) if houses else []
-    had = zone.get('cameras', [])
-    both = sorted([v for v in views if v not in had] + had, key=lambda v: -v['eye'][1])
-    if both == had:
+    """`zone` with the camera boxes it needs against everything drawn there (sightline.settle): the ground's model, the joined neighbours'
+    and every placed piece. The cells asking are those of the boxes its ground laid and those the houses we stood hide from play's eye; a
+    cell no eye shows is shut where FireRed can do without it, else said in the log (world/hidden_walks.json)."""
+    houses = [(m, unseen.stood(t, p)) for p in placed if p.get('house') for m, t in unseen.parts(os.path.join(world, p['model']))]
+    cameras = zone.get('cameras', [])
+    ours = [c for c in cameras if c.get('look') == [sightline.TARGET, 0.0] and c.get('fov') == sightline.FOV and c['eye'][0] == 0.0]
+    theirs = [c for c in cameras if c not in ours]
+    heights = zone.get('heights')
+    walked = sightline.walked_of(zone['cells'])
+    asking = {c for c in walked if any(sightline.holds(b, c) for b in ours) and not any(sightline.holds(b, c) for b in theirs)}
+    if houses:
+        hid = sightline.drawn_of(houses)
+        asking |= set(sightline.hidden_at_play(hid, [c for c in walked if not any(sightline.holds(b, c) for b in theirs)], heights))
+    if not asking:
         return zone
-    out = dict(zone, cameras=both)
-    if views:
-        log('world: %s: %d camera boxes over walked cells its houses hide' % (name, len(views)))
-    write(os.path.join(world, 'zones', name + '.json'), json.dumps(out).encode())
+    views, unseen_ = sightline.settle(sightline.drawn_of(drawn_around(world, name, zone, placed)), asking, walked, heights, theirs, log=lambda line: log('world: %s: %s' % (name, line)))
+    out = zone
+    if unseen_:
+        shut = behind_closed(world, name, zone, unseen_)
+        if shut:
+            out = dict(out, cells=[''.join('#' if (x, z) in shut else c for x, c in enumerate(row)) for z, row in enumerate(out['cells'])])
+            log('world: %s: %d cells no camera shows closed' % (name, len(shut)))
+        if unseen_ - shut:
+            log('world: %s: %d walked cells no camera shows stay walked: %s' % (name, len(unseen_ - shut), sorted(unseen_ - shut)))
+    both = sorted(theirs + views, key=lambda v: -v['eye'][1])
+    if both != cameras or out is not zone:
+        out = dict(out, cameras=both)
+        if views:
+            log('world: %s: %d camera boxes against everything drawn' % (name, len(views)))
+        write(os.path.join(world, 'zones', name + '.json'), json.dumps(out).encode())
     return out
 
 
@@ -6790,6 +6829,10 @@ class Maker:
                         used |= ringed
                         placed_, used = placed_ + out_there, used | (theirs if out_there else set())
                 shut_in = behind_houses(world, name, zone, placed_)      # D-1848: a house we placed hides no walked cell FireRed can do without
+                if zone.get('under_neighbour'):      # a neighbour's lawn over its own (D-2106): shut where FireRed can do without the cell
+                    lawn = behind_closed(world, name, zone, {tuple(c) for c in zone['under_neighbour']} - shut_in)
+                    log('world: %s: %d cells under a neighbour\'s ground closed, %d stay' % (name, len(lawn), len(zone['under_neighbour']) - len(lawn)))
+                    shut_in |= lawn
                 if shut_in:
                     rows = [''.join('#' if (x, z) in shut_in else c for x, c in enumerate(row)) for z, row in enumerate(zone['cells'])]
                     zones[name] = zone = dict(zone, cells=rows)
@@ -6813,7 +6856,7 @@ class Maker:
                     solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)
                 if outdoor:      # nobody stands in a tree's leaves
                     under_crowns.clear_layers(world, name, zone, placed_, own=bool(key))
-                if outdoor and not key:      # a house we stood hides no walked cell from play's view (BUG-5e1a7c0f)
+                if outdoor:      # no rock, house or neighbour's ground hides a walked cell from its camera (BUG-5e1a7bf8, BUG-5e1a7c0f)
                     zones[name] = zone = viewed_over_houses(world, name, zone, placed_, log)
                 shown, theirs = shown_pieces(zone, world, pieces)
                 shown, used = by_our_rule(shown) + ice_rows + held_back, used | theirs
