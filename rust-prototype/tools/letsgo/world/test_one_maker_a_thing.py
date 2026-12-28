@@ -121,7 +121,11 @@ def test_the_healer_stands_on_firereds_machine():
     import sys
     sys.path.insert(0, os.path.join(HERE, '..', 'layers'))
     from added import make
-    assert make.machine_of(layout((2, 9, 0x2C5), (3, 9, 0x2C6))) == [2, 9] and make.machine_of(layout()) is None
+    lobby = layout((2, 9, 0x2C5), (3, 9, 0x2C6))
+    assert make.machine_of(lobby) == [2, 9] and make.machine_of(layout()) is None
+    # the lobby's machine stands one cell west of FireRed's: on FireRed's own cells the nurse (4, 9) stood in its screen (BUG-5e1a7b85)
+    nurse = {"npcs": [{"local_id": 1, "graphics": "OBJ_EVENT_GFX_NURSE"}]}
+    assert make.healer_cell(lobby, nurse, [], {"npc:1": (4, 9)}, set()) == [1, 9]
 
 
 def test_floor_marks_and_mats_are_laid():
