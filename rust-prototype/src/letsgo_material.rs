@@ -2173,6 +2173,19 @@ pub(super) fn lg_ground(grass: [[f32; 3]; 2], soil: [[f32; 3]; 2], n: f32, mask:
     })
 }
 
+/// The twin of the shader's `flat_shading`: a face's colour under its shadow colour, and a cliff's light colour where its ramp says (`high`).
+#[cfg(test)]
+pub(super) fn flat_lit(col: [f32; 3], shadow: [f32; 3], light: [f32; 3], high: f32, open: f32, lawn_top: bool) -> [f32; 3] {
+    let high = if lawn_top { 0. } else { high };
+    std::array::from_fn(|i| col[i] * (shadow[i] + (1. - shadow[i]) * open) + col[i] * light[i] * high * open)
+}
+
+/// The twin of the shader's rim strength: the file's, held to 0 to 1, times the game's own.
+#[cfg(test)]
+pub(super) fn rim_strength(file_strength: f32, tune: f32, flat: bool, lawn_top: bool) -> f32 {
+    if flat && lawn_top { 0. } else { file_strength.clamp(0., 1.) * tune }
+}
+
 /// 2.0.0: a made world's material says its draw priority (make_zone: `priority`, 1 to 3): of two surfaces lying in one place the higher is drawn
 /// over the lower, and of two blended ones it is drawn after. As `depth_bias`, which is both. No other import says it.
 fn priority_bias(lg: &serde_json::Value) -> f32 {
@@ -3295,6 +3308,23 @@ mod tests {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         assert!(shader.contains("return kind == KIND_CLIFF && mixed > 0.5 && mixed < 1.5 && normalize(normal).y > 0.99;"));
         assert!(shader.contains("if (lg.kind == 1u || lawn_top(lg.kind, lg.white.w, in.world_normal)) {\n            at = ground_blend_at(in.uv);"));
+    }
+
+    /// BUG-5e1a7bdf: seen again on Seafoam B3F. The floor under the grass and the cliff top round it wear the same pictures; the top was
+    /// given two lights a ground never gets, its cliff's ramp colour and its rim, and read paler and bluer up to the floor's straight edge.
+    #[test]
+    fn a_cliff_s_level_lawn_top_is_lit_as_the_ground_beside_it() {
+        use super::{flat_lit, rim_strength};
+        // Seafoam B3F's own figures, from the made file.
+        let (col, shadow, light) = ([0.245, 0.378, 0.537], [0.2345, 0.3613, 0.3916], [0.0165, 0.0930, 0.1643]);
+        assert_eq!(flat_lit(col, shadow, light, 1., 1., true), flat_lit(col, shadow, [0.; 3], 0., 1., false), "the top is lit as the ground");
+        assert_eq!((rim_strength(1., 0.6, true, true), rim_strength(0., 0.6, true, false)), (0., 0.), "and takes no rim");
+        // What stays: a cliff's upright face keeps both, and a top that is not flat shaded keeps its rim.
+        assert!(flat_lit(col, shadow, light, 1., 1., false)[2] > 1.16 * col[2]);
+        assert_eq!((rim_strength(1., 0.6, true, false), rim_strength(1., 0.6, false, true)), (0.6, 0.6));
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("if (lg.kind == KIND_CLIFF && (lg.flags & F_T2) != 0u && !lawn_top(lg.kind, lg.white.w, pbr_input.world_normal)) {"));
+        assert!(shader.contains("* keep * select(1.0, 0.0, lg.base.w > 1.5 && lawn_top(lg.kind, lg.white.w, in.world_normal));"));
     }
 
     #[test]
