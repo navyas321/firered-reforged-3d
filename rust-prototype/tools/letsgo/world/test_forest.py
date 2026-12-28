@@ -29,3 +29,22 @@ def test_the_low_cover_is_let_s_go_s_patch_as_it_lies_not_one_piece_at_every_cel
     assert len(out) < 16 * 4, 'where Let\'s Go has bare floor, so have we'
     # nothing wider than its cell reaches over the walked row
     assert not [p for p in out if p['model'] == 'bush' and p['at'][2] - 1.1 < 1]
+
+
+def test_nothing_stands_on_the_way_out_of_a_wood_and_sand_runs_to_the_edge():
+    """Berry Forest's way out: low cover and hedges stood right across it, on lawn, one cell south of RED (BUG-5e1a7bc4)."""
+    cells = ['.....'] + ['#...#'] + ['#####'] * 5
+    walls = ['     ', 't   t'] + ['?ggg?'] * 4 + ['tgggt']
+    zone = dict(zone='z', kind='route', tileset='berry_forest', cells=cells, walls=walls, floor=['ggggg'] * 7, floor_kinds={'g': 'grass'},
+                doors=[dict(cells=[[1, 1], [2, 1], [3, 1]], dir='south', to='w')])
+    run = make_zone.way_cleared(zone)
+    assert run == {(x, z) for x in (1, 2, 3) for z in range(1, 7)}
+    got = make_zone.way_open(zone)
+    assert got['floor_kinds']['p'] == 'path' and all(got['floor'][z][x] == 'p' for x, z in run)
+    assert all(got['walls'][z][x] == 't' for x in (0, 4) for z in range(1, 7)), got['walls']
+    dress = dict(floor=dict(grass='g'), wall='tree', wall_scale=0.3, wall_lift=0.0, wall_big=dict(scale=0.7, lift=0.0),
+                 edges=dict(b=dict(model='hedge', length=1, top=0.0)),
+                 cover=dict(period=1, cells={(0, 0): [('bush', 0.0, 0.5, 0.5, 0.6)]}))
+    out = make_zone.dressed(got, dress, ground=False)
+    assert not [p for p in out if (int(p['at'][0]), int(p['at'][2])) in run and p['model'] != 'g']
+    assert make_zone.way_cleared(dict(zone, walls=['     ', ' ...'] + walls[2:])) == set()
