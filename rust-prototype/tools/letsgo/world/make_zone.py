@@ -2409,6 +2409,13 @@ def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, plug=None):
             foot, ends = hall_cells(zone.get('cells', []), x, z)
             if foot:
                 kind = 'ferry'
+        front = next((f for f in zone.get('fronts', ()) if f[:2] == [x, z]), None) if cave else None
+        if front:      # FireRed builds it of brick: no gatehouse
+            theirs, used, posted = temple_front(zone, door, front[3], pieces)
+            rows += theirs
+            files |= used
+            cells |= posted
+            continue
         if cave and [x, z, 'door'] in zone.get('shut_ways', ()):      # a door of its own in FireRed's mound: no gatehouse in either state
             theirs, used, posted = mound_door(zone, door, pieces)
             rows += theirs
@@ -4767,7 +4774,7 @@ def wear_of(chosen, role):
 SLAB_TALL = 1.48      # cells: the height of the slab (Let's Go's kairiki_wall, one cell wide) that shuts a door in its mound
 
 
-def mound_door(zone, door, pieces):
+def mound_door(zone, door, pieces, posts=True):
     """(rows, files, the cells the posts stand in) of a way FireRed draws as a door of its own in a mound: Let's Go's dark doorway, the slab's
     size, in the cell north of the door cell (its mouth on the door cell's north edge), and a post on each cell beside it that FireRed draws
     one (`walls` w). The layers' slab stands in the mouth until the gate opens; the zone says the box the ground is cut by."""
@@ -4783,11 +4790,30 @@ def mound_door(zone, door, pieces):
     zone.setdefault('mouth_darks', []).append(z - 1.0)
     zone.setdefault('mound_doors', []).append([x, z])
     for a in (-1, 1):
-        if 0 <= x + a < len(zone['walls'][z]) and zone['walls'][z][x + a] == 'w':
+        if posts and 0 <= x + a < len(zone['walls'][z]) and zone['walls'][z][x + a] == 'w':
             uri, used, _, _ = pieces.by_rule('stone_post')
             rows.append(dict(model=uri, at=[x + a + 0.5, height, z + 0.65], turn=0, scale=[1, 1, 1]))
             files |= {uri, *used}
             posted.add((x + a, z))
+    return rows, files, posted
+
+
+def temple_front(zone, door, pillars, pieces):
+    """(rows, files, the pillar cells) of a brick temple's front (Tanoby, BUG-5e1a7c0b): the dark doorway of a door in a mound, FireRed's
+    brick face on the door row's north edge round it and a pillar on each cell of `pillars`, which lie at the door's height."""
+    x, z = door['cells'][0]
+    height = zone['heights'][z][x] / UNITS if zone.get('heights') else 0.0
+    letter = zone['floor'][z][x] if zone.get('floor') else ' '
+    rows, files, posted = mound_door(zone, door, pieces, posts=False)
+    # each pillar stands in the inner half of its cell, its north side on the face
+    stands = [('temple_front', (x + 0.5, z)), ('temple_steps', (x + 0.5, z))] + [('temple_pillar', (x + 0.5 + 0.75 * (a - x), b + 0.25)) for a, b in pillars]
+    for kind, at in stands:
+        uri, used, _, _ = pieces.by_rule(kind)
+        rows.append(dict(model=uri, at=[at[0], height, at[1]], turn=0, scale=[1, 1, 1]))
+        files |= {uri, *used}
+    for a, b in pillars:
+        posted.add((a, b))
+        zone.setdefault('gate_floors', []).append([a, b, zone['heights'][z][x] if zone.get('heights') else None, letter])
     return rows, files, posted
 
 

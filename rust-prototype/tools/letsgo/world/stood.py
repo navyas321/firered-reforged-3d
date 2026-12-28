@@ -4,6 +4,8 @@ as it is, as is a spot FireRed's event was laid on; so is a cell whose shutting 
 import json
 import os
 
+RISES, HUNG, SHELL = 0.2, 1.8, 30      # a thing's middle stands between these, a hung one higher; a piece of so many cells is the room itself
+
 
 def _named(value, out):
     """Every [x, z] anywhere in a layer's file."""
@@ -29,6 +31,13 @@ def _pieces(open_):
     return n
 
 
+def things(zone):
+    """The cells a thing of the room rises on (zone `furniture`): a table, a chair, a shelf. The floor and the carpets lie flat (their middle
+    hardly over the floor), a window or a picture hangs over the cell, and the room's whole shell covers many cells and is no one thing."""
+    return {tuple(c) for f in zone.get('furniture', ()) if RISES < f['at'][1] < HUNG and len(f['cells']) < SHELL
+            and not any(w in f['name'].rsplit('/', 1)[-1].lower() for w in ('floor', 'carpet')) for c in f['cells']}
+
+
 def zone_stood(zone, layers):
     """The zone file with its Pokemon stood, `layers` its layers' files; None where none is."""
     if not any('pokemon' in s for s in zone.get('spots', [])):
@@ -42,6 +51,7 @@ def zone_stood(zone, layers):
     for s in zone['spots']:
         if 'pokemon' not in s:
             _named([s['cell'], s.get('cells')], taken)
+    taken |= things(zone)      # a creature of Let's Go's does not stand inside a thing (BUG-5e1a7c09): it is not laid
     faced = set()      # what A is pressed on: a shelf, a sign, a thing
     for layer in layers:
         faced.update(tuple(a['cell']) for a in layer.get('acts', []))

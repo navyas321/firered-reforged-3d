@@ -579,6 +579,13 @@ def stood_behind_mouths(zone, rock, tops, faces):
         for c in [tuple(c) for c in mound if tuple(c) not in floored and tuple(c) in rock]:
             tops[c] = round(heights[z][x] / 100 + GATE_ROCK * body[4], 4)
             faces.pop(c, None)
+    # A door in a mound told by its sides (a brick front, Ruin Valley): its rock behind stands whole, the walk guard held it low.
+    floored = {(g[0], g[1]) for g in zone.get('gate_floors', ())}
+    for x, z in zone.get('mound_doors', ()):
+        for c in (mound_of(zone, (x, z)) or ()):
+            if c[1] < z and c not in floored and c in rock:
+                tops[c] = round(heights[z][x] / 100 + GATE_ROCK, 4)
+                faces.pop(c, None)
     # Over the lid nothing but one level sheet across its rear, as on Let's Go's own gates: FireRed's rock under it stood there in blocks.
     high_of = lambda c: tops.get(c, faces.get(c, (0.0,))[0])
     mounds = {tuple(d) for d in zone.get('mound_doors', ())}
