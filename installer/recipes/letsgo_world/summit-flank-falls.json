@@ -1,0 +1,10 @@
+{
+ "id": "summit-flank-falls",
+ "areas": [
+  "mt_ember_summit",
+  "navel_rock_summit"
+ ],
+ "changes": "On the summits of Mt. Ember and Navel Rock the mountain's flank falls away south of the floor, with no rock ring standing on it",
+ "gains": "The player is no longer cut off at the waist by rock on the summits",
+ "at": "2.2.5"
+}

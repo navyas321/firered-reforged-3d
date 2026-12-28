@@ -4944,6 +4944,20 @@ def test_rock_stands_on_a_cave_s_tops_far_from_a_walk(tmp_path):
     assert rows and all('iwa' in r['model'] for r in rows)
 
 
+def test_no_boulder_stands_on_a_summit_s_flank():
+    class Pieces:
+        low = {}
+
+        def boulder(self, source, n, skin=None, small=False):
+            return 'pieces/b.glb', set(), 2.0, False
+
+        def part(self, source, name):
+            return 'pieces/b.glb', set(), 2.0, False
+    zone = dict(zone='z', kind='cave', sky=True, cells=['#' * 9] * 5 + ['.' * 9] + ['#' * 9] * 5)
+    rows, _ = make_zone.top_rocks(zone, 'cave', Pieces(), {'r': 1.0}, set())
+    assert rows and all(r['at'][2] < 5 for r in rows), 'north of the floor alone'
+
+
 def test_a_thick_cave_wall_carries_boulders_along_its_middle():
     class Pieces:
         low = {}
