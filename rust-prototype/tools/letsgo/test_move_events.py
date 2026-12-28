@@ -159,14 +159,22 @@ def test_an_events_places_keep_their_size_by_body_word(built):
     """The five events' records carry the same size word as the moves' (word 7 of a place, word 11 of a camera): one rule for all."""
     _, held = built
     for name, one in held.items():
-        if name not in ('ee002', 'ee005', 'ee016'):       # (the engine's own effects are no record of the ball)
+        if name != 'ee002':                               # (a level up is no record of the ball)
             assert any(s.get('by_size') for s in one['move']['steps'] if s['do'] == 'particle_place'), name
     assert any(s.get('by_size') for s in held['ee630']['move']['steps'] if s['do'] == 'camera_to')
 
 
 @there
-def test_the_engines_other_effects_are_made_with_their_sounds(built):
+def test_a_level_up_is_made_with_its_sound(built):
     _, held = built
-    assert {n: [s['cue'] for s in steps(held[n], 'sound')] for n in ('ee002', 'ee005', 'ee016')} == {
-        'ee002': ['Play_SE_battle_sys_009_lvup'], 'ee005': ['Play_SE_battle_sys_021_item_from_poke'], 'ee016': ['Play_SE_battle_sys_036_hp_recover']}
-    assert steps(held['ee002'], 'particle') and steps(held['ee005'], 'particle') and not steps(held['ee016'], 'particle')
+    assert [s['cue'] for s in steps(held['ee002'], 'sound')] == ['Play_SE_battle_sys_009_lvup']
+    assert steps(held['ee002'], 'particle')
+
+
+@there
+def test_hp_coming_back_is_lets_gos_heal_with_its_dome_and_sparkles():
+    """es010 holds the sound and the particle file (the dome and the sparkles); ee016 the sound alone."""
+    assert imp.HEAL_SEQUENCES == ('es010',)
+    moves = imp.read_sequence_timelines(os.path.dirname(os.path.dirname(os.path.dirname(WAZA))), imp.HEAL_SEQUENCES, [])
+    told = str(moves['es010'])
+    assert 'Play_SE_battle_sys_036_hp_recover' in told and 'es010_heal.ptcl' in told

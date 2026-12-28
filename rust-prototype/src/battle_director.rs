@@ -1268,23 +1268,15 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
     gate_looks(beats)
 }
 
-/// The engine effect of Let's Go's that stands for an animation FireRed's battle asks by name and we play nothing for: its
-/// recover sound at a heal that is no move's (INGRAIN, WISH, a held item that fills the bar) and its item-off-the-Pokemon where
-/// an item is taken or knocked off.
+/// Let's Go's own effect of HP coming back (es010: its sound, a green dome and sparkles) stands at every bar that rises in battle
+/// (a drain, LEECH SEED, an item, WISH), but where the Pokemon's own move on itself has just healed it: that move's look is its own.
 fn engine_beat(events: &[ShowEvent], i: usize) -> Option<Beat> {
-    let ShowEvent::PlayAnimation { side, anim, .. } = &events[i] else { return None };
-    let id = match anim.as_str() {
-        "B_ANIM_INGRAIN_HEAL" | "B_ANIM_WISH_HEAL" => "ee016",
-        // (a held item's effect heals where the same Pokemon's bar fills next)
-        "B_ANIM_HELD_ITEM_EFFECT" => events[i + 1..]
-            .iter()
-            .take_while(|e| !matches!(e, ShowEvent::PlayAnimation { .. }))
-            .any(|e| matches!(e, ShowEvent::HealthBarUpdate { side: s, from, to, .. } if s == side && to > from))
-            .then_some("ee016")?,
-        "B_ANIM_ITEM_KNOCKOFF" | "B_ANIM_ITEM_STEAL" => "ee005",
-        _ => return None,
-    };
-    Some(Beat::Engine(usize::from(*side), id))
+    let ShowEvent::HealthBarUpdate { side, from, to, plays: true, .. } = &events[i] else { return None };
+    let own = events[..i].iter().rev().find_map(|e| match e {
+        ShowEvent::AttackAnimation { side: by, at_self, .. } => Some(*at_self && by == side),
+        _ => None,
+    });
+    (to > from && own != Some(true)).then_some(Beat::Engine(usize::from(*side), "es010"))
 }
 
 /// Beats that must not begin while a look is playing: text, buttons, the balls, another look, a send-out, the status looks.
@@ -5151,40 +5143,37 @@ fainted!".into(), id: None },
             r#"{"format":1,"move":{"rate":60,"end":40,"steps":[{"at":0,"to":0,"do":"sound","cue":"Play_SE_lvup","waves":["made/sounds/lg-2.wav"]}]},"files":{}}"#,
         )
         .expect("a made-up effect reads");
-        let files: &'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made> = Box::leak(Box::new([("ee016", made)].into_iter().collect()));
+        let files: &'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made> = Box::leak(Box::new([("es010", made)].into_iter().collect()));
         let mut p = Player { light_files: Some(files), ..Default::default() };
-        p.begin(vec![Beat::Engine(1, "ee016"), Beat::Choose]);
+        p.begin(vec![Beat::Engine(1, "es010"), Beat::Choose]);
         p.step(1. / 60., false, false);
         let burst = p.burst.as_ref().expect("it plays");
-        assert_eq!((burst.move_id.as_str(), burst.side, burst.target), ("ee016", 1, 1));
+        assert_eq!((burst.move_id.as_str(), burst.side, burst.target), ("es010", 1, 1));
         assert!(p.sounds.iter().any(|s| matches!(s, Ask::Wave(w) if w == "made/sounds/lg-2.wav")), "its own sound");
         for _ in 0..60 {
             p.step(1. / 60., false, false);
         }
         assert!(p.burst.is_none());
         let mut bare = Player { light_files: Some(Box::leak(Box::default())), ..Default::default() };
-        bare.begin(vec![Beat::Engine(1, "ee016"), Beat::Choose]);
+        bare.begin(vec![Beat::Engine(1, "es010"), Beat::Choose]);
         bare.step(1. / 60., false, false);
         assert!(bare.burst.is_none());
     }
 
-    /// Let's Go's engine effects stand where FireRed asks an animation we have none for: a heal that is no move's, an item taken.
+    /// Let's Go's effect of HP coming back stands at every rise of a bar, but that of a Pokemon's own healing move.
     #[test]
-    fn a_heal_and_a_lost_item_play_lets_gos_engine_effect() {
-        let play = |anim: &str| ShowEvent::PlayAnimation { side: 1, anim: anim.into(), arg: 0 };
-        let fills = ShowEvent::HealthBarUpdate { side: 1, from: 5, to: 9, max: 20, plays: true };
-        let falls = ShowEvent::HealthBarUpdate { side: 1, from: 9, to: 5, max: 20, plays: true };
-        let of = |events: &[ShowEvent]| match engine_beat(events, 0) {
+    fn every_heal_but_a_moves_own_plays_lets_gos_effect() {
+        let bar = |side, from, to| ShowEvent::HealthBarUpdate { side, from, to, max: 20, plays: true };
+        let attack = |side, at_self| ShowEvent::AttackAnimation { side, target: 1 - side, move_id: "MOVE_ABSORB".into(), class: AttackClass::Special, at_self, plays: true, charging: false, turn: 0 };
+        let of = |events: &[ShowEvent]| match engine_beat(events, events.len() - 1) {
             Some(Beat::Engine(side, id)) => Some((side, id)),
             _ => None,
         };
-        assert_eq!(of(&[play("B_ANIM_WISH_HEAL")]), Some((1, "ee016")));
-        assert_eq!(of(&[play("B_ANIM_INGRAIN_HEAL")]), Some((1, "ee016")));
-        assert_eq!(of(&[play("B_ANIM_HELD_ITEM_EFFECT"), fills.clone()]), Some((1, "ee016")));
-        assert_eq!(of(&[play("B_ANIM_HELD_ITEM_EFFECT"), falls]), None, "no heal");
-        assert_eq!(of(&[play("B_ANIM_ITEM_KNOCKOFF")]), Some((1, "ee005")));
-        assert_eq!(of(&[play("B_ANIM_ITEM_STEAL")]), Some((1, "ee005")));
-        assert_eq!(of(&[play("B_ANIM_SUBSTITUTE_FADE")]), None);
+        assert_eq!(of(&[bar(1, 5, 9)]), Some((1, "es010")), "an item, WISH, LEECH SEED");
+        assert_eq!(of(&[attack(0, false), bar(1, 9, 5), bar(0, 5, 9)]), Some((0, "es010")), "a drain");
+        assert_eq!(of(&[attack(1, true), bar(1, 5, 9)]), None, "RECOVER has its own");
+        assert_eq!(of(&[attack(0, true), bar(1, 5, 9)]), Some((1, "es010")), "another's move on itself");
+        assert_eq!(of(&[bar(1, 9, 5)]), None);
     }
 
     #[test]
