@@ -41,6 +41,11 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - A move's lights, stars and pools are no longer blown up on a large Pokémon.
 - PAY DAY's coins are gold again, and the rocks and spikes of nine other moves are no longer washed white.
 - The gate on the S.S. ANNE's empty dock now closes the whole gangway.
+- On Route 23 and the Sevii Islands, where a rock or a house stood between you and the camera, the view rises until you are seen from the waist up.
+- In the Trainer Tower lobby the white partition stands on its arm of the counter, where a post stood on the floor.
+- The flap in the Trainer Tower lobby's counter is whole, with nothing poking through it.
+- Dirt paths have a clean, narrow leafy edge: no more thin stripes beside them.
+- Dirt paths that touch are one piece again, with no strips of lawn between their cells (the Memorial Pillar's ring, the Green Path).
 - In Vermilion City the person in the house who could not be reached can be walked up to, and the TV in the Cerulean City house answers again.
 - The Ruby and the Sapphire lie on their flat square stones, not on rocks.
 - With Brilliant Diamond's files, a waterfall's mist fades out at the edge of its water instead of lying over rock and floor.
@@ -49,3 +54,17 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - Moves with streaking strips, SUPERPOWER among them, no longer hang extra marks in the air beside the strips, and the strips show their own two colours.
 - The Ruby's and the Sapphire's rooms have FireRed's pale ring round the stone, and the Sapphire Room's floor is pale ice.
 - On Six Island no tree of a wood stands half sunk at a step.
+- In Lost Cave the ways out to the sides are holes in the wall's face, and the way south has its light on the floor.
+- In a Saffron City house the Pidgey no longer hides behind the sofa, and a house with a Pokémon of its own no longer has a second one of its kind beside it.
+- In the Resort Gorgeous house the two tall pieces are now yellow, and the joints along the foot of its wall stay inside the skirting.
+- Trees stand whole: a fir's lower boughs reach its neighbour's, and a wood's edge has ferns and grass at its feet.
+- In Dotted Hole the wall behind a hole in the floor no longer stands open in a wedge.
+- At the head of a flight of steps on the Sevii Islands and in the Safari Zone there is no longer a dark square between two thin boards.
+- At the foot of Navel Rock no near-black sheets lie on the floor of the cave any more.
+- PSYCHIC's and CONFUSION's balls of light stand before the foe and colour its body, and none hangs in the trees behind it.
+- A spark, star or burst that is large at its birth is seen at that size in its first picture.
+- A battle no longer opens on a flat blue screen or a half-drawn field: the screen stays covered until the ground, the trees and the Pokémon are there.
+- SOLAR BEAM looks up into the sky with its ball and beam in the picture.
+- The rings, sparks and balls of many moves, EXPLOSION, FIRE SPIN and DOUBLE-EDGE among them, now grow and shrink as they appear.
+- The rings of a stat going up climb from the body's middle to over the head, and no ring lies on the ground.
+- After your Pokémon faints, "Use next POKéMON?" is now written once.

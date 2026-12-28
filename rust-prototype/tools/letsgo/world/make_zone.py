@@ -2342,20 +2342,25 @@ def behind_houses(world, name, zone, rows):
               for _, t in unseen.parts(os.path.join(world, row['model']))]
     if not houses or zone.get('kind') not in ('town', 'route'):
         return set()
-    layers = []
-    path = os.path.join(world, 'layers', name + '.json')
-    if os.path.isfile(path):
-        with open(path, encoding='utf-8') as f:
-            layer = json.load(f)
-        layers = [layer] + layer.get('also', [])
     heights = zone.get('heights')
     walked = {(x, z) for z, row in enumerate(zone.get('cells', ())) for x, c in enumerate(row) if c == '.'}
     with open(DRESS, encoding='utf-8') as f:
         pitch = json.load(f)['views']['open'][0]
     hid = behind.hidden(houses, walked, lambda x, z: heights[z][x] / 100 if heights else 0.0, pitch)
-    people = {tuple(c) for layer in layers for k, c in layer.get('cells', {}).items() if k.startswith('npc:')}
     hid -= sightline.reached([tri for part in houses for tri in part], sorted(hid), heights)
-    return behind.closed(zone['cells'], hid, behind.needed(zone, layers), people)
+    return behind_closed(world, name, zone, hid)
+
+
+def behind_closed(world, name, zone, hid):
+    """Those of the cells `hid` that FireRed can do without and whose shutting cuts no way (behind.closed, on what the layers ask walked)."""
+    path = os.path.join(world, 'layers', name + '.json')
+    layers = []
+    if os.path.isfile(path):
+        with open(path, encoding='utf-8') as f:
+            layer = json.load(f)
+        layers = [layer] + layer.get('also', [])
+    people = {tuple(c) for layer in layers for k, c in layer.get('cells', {}).items() if k.startswith('npc:')}
+    return behind.closed(zone['cells'], set(hid), behind.needed(zone, layers), people)
 
 
 # Inside Let's Go's cave gate, cells about its middle as it stands: (its middle across, the width, the height, from how far in, to how near)
@@ -2363,6 +2368,7 @@ GATE_MOUTH = (-0.5, 1.74, 1.76, -2.3, -1.25)
 GATE_EAST = -GATE_MOUTH[0]      # cells, at size 1: what puts the gate's mouth on its door cell (BUG-5e1a7bc5)
 DARK_TALL, DARK_DEEP = 1.8, 1.02      # cells: Let's Go's dark doorway, one wide
 WAY_IN = 0.25      # cells: the cut of a cave's side way reaches this far into the way's own cell
+SIDE_HIGH, SIDE_WIDE = 0.8, 0.8      # cells: a side way's opening, under the top of the wall's first course and with rock at both sides
 
 
 def cave_ways(zone, pieces, log=print):
@@ -2390,11 +2396,12 @@ def cave_ways(zone, pieces, log=print):
                 rows.append(dict(model=uri, at=[x + 0.5, round(height, 4), z + 1.0], turn=0, scale=[1, 1, 1], way=door['id']))
                 continue
             turn = next(t for side, t in made_edges.SIDES if side == (-dx, -dz))
-            rows.append(dict(model=uri, at=[x + 0.5 + dx, round(height + lift * SLAB_TALL / DARK_TALL + 0.02, 4), z + 0.5], turn=turn,
-                             scale=[1.0, round(SLAB_TALL / DARK_TALL, 4), round(1 / DARK_DEEP, 4)], way=door['id']))
+            rows.append(dict(model=uri, at=[x + 0.5 + dx, round(height + lift * SIDE_HIGH / DARK_TALL + 0.02, 4), z + 0.5], turn=turn,
+                             scale=[SIDE_WIDE, round(SIDE_HIGH / DARK_TALL, 4), round(1 / DARK_DEEP, 4)], way=door['id']))
             face = x if dx < 0 else x + 1
             low, high = sorted((face + dx, face - dx * WAY_IN))
-            zone.setdefault('side_boxes', []).append([float(low), float(high), height, round(height + SLAB_TALL, 4), float(z), z + 1.0])
+            jamb = (1 - SIDE_WIDE) / 2
+            zone.setdefault('side_boxes', []).append([float(low), float(high), height, round(height + SIDE_HIGH, 4), round(z + jamb + 0.02, 4), round(z + 1 - jamb, 4)])
     return rows, files, set()
 
 
@@ -2848,6 +2855,17 @@ def hides(rows, profile, pitch, cell, floors):
     return out
 
 
+CROWNS_APART = 0.25      # cells: Let's Go's own closed woods stand nine trees in ten within 0.10 to 0.24 of a neighbour
+
+
+def crown_gaps(rows, seen):
+    """For each tree of `rows`, the lawn to its nearest other: their distance less the two seen half-widths (`seen` of the piece, times
+    each tree's scale)."""
+    at = [(r['at'][0], r['at'][2], r['scale'][0] * seen) for r in rows]
+    return [min(math.hypot(x - a, z - b) - wide - other for j, (a, b, other) in enumerate(at) if j != i)
+            for i, (x, z, wide) in enumerate(at) if len(at) > 1]
+
+
 def covered(rows, profile, pitch, point, floors):
     """Whether a tree of `rows` shows over the ground `point` (x, z) to play's camera: at `pitch` degrees down a part at height y shows over
     the ground y / tan(pitch) north of the tree's foot, so a crown's edge on the plan says nothing of what is seen (BUG-5e1a7bc4). `profile`
@@ -2905,19 +2923,53 @@ WAY_REACH = 6      # how far from a way out its path is looked for
 WOODS = ('berry_forest', 'viridian_forest')      # FireRed's tilesets of a wood: the inside of a way, not its mouth
 
 
+def drawn_around(world, name, zone, placed):
+    """[(material, triangles)] of everything drawn at the zone `name`: its ground's model, the joined neighbours' and every placed piece."""
+    def read(path, row=None):
+        return [(m, t if row is None else unseen.stood(t, row)) for m, t in unseen.parts(path)]
+
+    out = []
+    model = os.path.join(world, 'models', name + '.glb')
+    if os.path.isfile(model):
+        out += read(model)
+    for join in zone.get('joins', []):
+        near = os.path.join(world, 'models', join['to'] + '.glb')
+        if os.path.isfile(near):
+            out += read(near, dict(at=[join['offset'][0], 0, join['offset'][1]]))
+    return out + [part for p in placed for part in read(os.path.join(world, p['model']), p)]
+
+
 def viewed_over_houses(world, name, zone, placed, log):
-    """`zone` with the camera boxes its houses ask for (sightline.of_houses) added to those its ground asked for, the higher eye
-    first: a cell in two takes the one that sees over both."""
-    houses = [unseen.stood(t, p) for p in placed if p.get('house') for _, t in unseen.parts(os.path.join(world, p['model']))]
-    views = sightline.of_houses([tri for part in houses for tri in part], zone['cells'], zone.get('heights')) if houses else []
-    had = zone.get('cameras', [])
-    both = sorted([v for v in views if v not in had] + had, key=lambda v: -v['eye'][1])
-    if both == had:
+    """`zone` with the camera boxes it needs against everything drawn there (sightline.settle): the ground's model, the joined neighbours'
+    and every placed piece. The cells asking are those of the boxes its ground laid and those the houses we stood hide from play's eye; a
+    cell no eye shows is shut where FireRed can do without it, else said in the log (world/hidden_walks.json)."""
+    houses = [(m, unseen.stood(t, p)) for p in placed if p.get('house') for m, t in unseen.parts(os.path.join(world, p['model']))]
+    cameras = zone.get('cameras', [])
+    ours = [c for c in cameras if c.get('look') == [sightline.TARGET, 0.0] and c.get('fov') == sightline.FOV and c['eye'][0] == 0.0]
+    theirs = [c for c in cameras if c not in ours]
+    heights = zone.get('heights')
+    walked = sightline.walked_of(zone['cells'])
+    asking = {c for c in walked if any(sightline.holds(b, c) for b in ours) and not any(sightline.holds(b, c) for b in theirs)}
+    if houses:
+        hid = sightline.drawn_of(houses)
+        asking |= set(sightline.hidden_at_play(hid, [c for c in walked if not any(sightline.holds(b, c) for b in theirs)], heights))
+    if not asking:
         return zone
-    out = dict(zone, cameras=both)
-    if views:
-        log('world: %s: %d camera boxes over walked cells its houses hide' % (name, len(views)))
-    write(os.path.join(world, 'zones', name + '.json'), json.dumps(out).encode())
+    views, unseen_ = sightline.settle(sightline.drawn_of(drawn_around(world, name, zone, placed)), asking, walked, heights, theirs, log=lambda line: log('world: %s: %s' % (name, line)))
+    out = zone
+    if unseen_:
+        shut = behind_closed(world, name, zone, unseen_)
+        if shut:
+            out = dict(out, cells=[''.join('#' if (x, z) in shut else c for x, c in enumerate(row)) for z, row in enumerate(out['cells'])])
+            log('world: %s: %d cells no camera shows closed' % (name, len(shut)))
+        if unseen_ - shut:
+            log('world: %s: %d walked cells no camera shows stay walked: %s' % (name, len(unseen_ - shut), sorted(unseen_ - shut)))
+    both = sorted(theirs + views, key=lambda v: -v['eye'][1])
+    if both != cameras or out is not zone:
+        out = dict(out, cameras=both)
+        if views:
+            log('world: %s: %d camera boxes against everything drawn' % (name, len(views)))
+        write(os.path.join(world, 'zones', name + '.json'), json.dumps(out).encode())
     return out
 
 
@@ -3266,6 +3318,7 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
         return not any(hides([large], dress['wall_profile'], dress['pitch'], c, floor_at) and not hides([small], dress['wall_profile'], dress['pitch'], c, floor_at)
                        for c in near_by)
 
+    fulls = set()      # the cells of the blocks whose fir is the full one: their rim wears the feet (design 3)
     for x, z in blocks:      # the firs at a way's mouth fill their two cells (BUG-5e1a7bc4)
         near = any(max(abs(x + i - a), abs(z + k - b)) <= 2 for i in (0, 1) for k in range(3 if (x, z) in feet else 2) for a, b in dark)
         grow = MOUTH if near or any(x <= x1 and x + 1 >= x0 and z < door for x0, x1, door in behind) else 1
@@ -3274,18 +3327,14 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
         if foot:
             left.remove(foot)
             fir(foot[0], height(int(foot[0]), int(foot[1])), foot[1], MOUTH)
+            fulls |= footprint_of[x, z]
         else:
             row = z + (2 if (x, z) in feet else 1)      # the ground it stands on, not the block's corner: a foot lay half a cell under it
-            fir(stand[0], min(height(x, row), height(x + 1, row)), stand[1], MOUTH if grow == MOUTH or full(x, z, stand) else 1)
-    for x, z in blocks:      # four blocks' round crowns leave a lane of lawn each way between them: a fir stands where they meet (BUG-5e1a7c00)
-        deep = 3 if (x, z) in feet else 2
-        if not {(x + 2, z), (x, z + deep), (x + 2, z + deep)} <= set(blocks):
-            continue
-        stand = x + 2.0, z + deep + 0.0
-        large = dict(at=[stand[0], 0, stand[1]], scale=[dress['wall_scale'] * MOUTH])
-        if dress.get('wall_profile') and any(hides([large], dress['wall_profile'], dress['pitch'], (a, b), floor_at) for a, b in open_ if 0 < stand[1] - b - 0.5 < 8 and abs(stand[0] - a - 0.5) < 2):
-            continue
-        fir(stand[0], min(height(x + i, z + deep) for i in (1, 2)), stand[1], MOUTH)      # the row it stands in, as a block's own fir
+            if grow != MOUTH and full(x, z, stand):
+                grow = MOUTH
+            if grow == MOUTH:
+                fulls |= footprint_of[x, z]
+            fir(stand[0], min(height(x, row), height(x + 1, row)), stand[1], grow)
     for a, b in left if 'wall_scale' in dress else ():      # a foot no block stood on has its own fir
         fir(a, height(int(a), int(b)), b, MOUTH)
     for z, row in enumerate(cells):
@@ -3313,6 +3362,17 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
                         uri, lift = cut['lengths'][min(cut['lengths'])][0]
                         out.append(dict(model=uri, at=[round(x + 0.5 + 0.54 * dx, 4), round(height(x, z) + lift * cut['low'], 4), round(z + 0.5 + 0.54 * dz, 4)],
                                         turn=turn, scale=[1, cut['low'], 1], dress=True))
+    # the feet of a wood (design 3): Let's Go's ledge growth on a full block's rim, none before the feet of who walks north of it
+    if 'wall_big' not in dress and 'wall_scale' in dress and dress.get('cover'):
+        inside = lambda a, b: 0 <= b < len(cells) and 0 <= a < len(cells[b])
+        tree = lambda a, b: bool(walls) and walls[b][a] == 't'
+        for x, z in sorted(fulls):
+            if not inside(x, z) or (x, z - 1) in open_ or not any(inside(a, b) and not tree(a, b) for a, b in ((x, z + 1), (x + 1, z + 1), (x - 1, z + 1), (x + 1, z), (x - 1, z))):
+                continue
+            out += [dict(model=uri, at=[round(x + dx, 4), round(height(x, z) + up, 4), round(z + dz, 4)], turn=turn, scale=[1, 1, 1], dress=True)
+                    for uri, up, dx, dz, reach, turn in cover_at(dress['cover'], x, z)
+                    if not any((u, v) in open_ or (u, v) in cleared for u in range(math.floor(x + dx - reach), math.floor(x + dx + reach) + 1)
+                               for v in range(math.floor(z + dz - reach), math.floor(z + dz + reach) + 1) if (u, v) != (x, z))]
     walked = way_walked(zone) if dress.get('wall_profile') else set()
     if walked:      # nothing stands between play's camera and who walks a way between trees (BUG-5e1a7bc4)
         floor = lambda a, b: height(min(max(a, 0), len(cells[0]) - 1), min(max(b, 0), len(cells) - 1))
@@ -3482,7 +3542,7 @@ def furnished(zone, pieces, log, solid=None, held=()):
                 back -= 1
             if all(cells[cz][cx] == '#' for cz in range(z, z + back) for cx in range(x, x + w)):      # a stair or a seat walked through stays
                 d = back
-        if 'rule' in row and 'of' not in row and row['rule'] not in FLAT and str(zone.get('zone')).startswith('trainer_tower'):
+        if 'rule' in row and 'of' not in row and row['rule'] not in FLAT + OWN_COLOURED and str(zone.get('zone')).startswith('trainer_tower'):
             row = dict(row, of=['t002pc01', 'counter02_com_pc'])      # never our flat colour in the Tower (its lift's panel and rail)
         if 'rule' in row:
             kind = row['rule']
@@ -3522,6 +3582,7 @@ def furnished(zone, pieces, log, solid=None, held=()):
 
 
 FLAT = ('rug', 'ball_mark', 'floor_arrow', 'floor_switch')      # made by rule, and walked over
+OWN_COLOURED = ('partition',)      # made by rule in its own colours where the Tower's others wear its counter
 WELL = 1.2      # cells: how deep the stair that goes down stands (its well is closed from there)
 
 
@@ -4062,7 +4123,7 @@ def repeat_of(triangles_, material):
     return round(sorted(said_)[len(said_) // 2], 4) if said_ else 1.0
 
 
-TREE_REACH = 1.3      # cells: the crown of a tree lies this near its trunk
+BOUGH_ROOT = 0.5      # cells: a bough is of the trunk its nearest corner is nearest to, and lies this near it (Route 1's fir: within 0.10)
 TRUNK_TALL = 3.0      # cells: in a forest of one material, a cluster this high and twice as high as it is wide is a trunk
 LEAF_LOW = 0.4      # of a trunk's height: a tree whose lowest leaf starts higher is a pole with a tuft
 
@@ -4244,7 +4305,7 @@ def commonest_cluster(faces):
 
 def one_tree(model, trunk, crown):
     """(a model of one tree alone, the middle of its trunk in cells (x, z), its lowest height) from a forest merged into one mesh: the first trunk
-    (triangles that share a corner) of material `trunk`, with the triangles of `crown` within TREE_REACH of it that reach over it; None where there is none."""
+    (triangles that share a corner) of material `trunk`, with every whole bough of `crown` (faces that share a corner) that is its own; None where there is none."""
     index = {m['name']: i for i, m in enumerate(model['materials'])}
     faces = []      # (mesh, poly, face corners, material, points in cells)
     for group in model['groups']:
@@ -4268,6 +4329,15 @@ def one_tree(model, trunk, crown):
         for p in f[4]:
             at.setdefault(near(p), []).append(n)
     crowns = [f for f in faces if f[3] == index.get(crown)]
+    # a forest of one material takes its tree below (whole_tree); else each bough goes whole to the trunk nearest its nearest corner
+    boughs = [] if trunk == crown else clusters_of(crowns)
+    middles = [tuple((min(p[i] for f in c for p in f[4]) + max(p[i] for f in c for p in f[4])) / 2 for i in (0, 2)) for c in clusters_of(trunks)]
+    far = lambda bough, m: min(math.hypot(p[0] - m[0], p[2] - m[1]) for f in bough for p in f[4])
+    rooted = []
+    for bough in boughs:
+        away, at_ = min((far(bough, m), n) for n, m in enumerate(middles))
+        if away <= BOUGH_ROOT:
+            rooted.append((middles[at_], bough))
     first, left = None, set(range(len(trunks)))
     for start in sorted(left, key=lambda n: (trunks[n][4][0][2], trunks[n][4][0][0])):      # trunk by trunk, until one wears the crown
         if start not in left:
@@ -4283,7 +4353,7 @@ def one_tree(model, trunk, crown):
         one = [trunks[n] for n in seen]
         points = [p for f in one for p in f[4]]
         mx, mz = ((min(p[i] for p in points) + max(p[i] for p in points)) / 2 for i in (0, 2))
-        worn_ = [f for f in crowns if all(math.hypot(p[0] - mx, p[2] - mz) <= TREE_REACH for p in f[4])]
+        worn_ = [f for m, bough in rooted if math.hypot(m[0] - mx, m[1] - mz) < 0.05 for f in bough]
         if trunk == crown:
             first = first or (one + worn_, mx, mz)
         # a tree is a trunk with its crown over it: what reaches no higher than the trunk is a sprig at its foot
@@ -4569,12 +4639,18 @@ def kind_dress(romfs, world, work, kind):
         uris['wall'] = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
         write(os.path.join(world, uris['wall']), data)
         files |= {uris['wall'], *worn(data)}
-        wide = footprint(tree)
-        scale = min(1, round(1.5 / wide, 4)) if wide else 1      # a crown may lean a quarter cell over its neighbours
+        forest = entry['tree']['trunk'] == entry['tree']['crown']
+        # a tree of a trunk and a crown is measured as it is seen, its leaf picture's holes left out; a crown may lean a quarter cell
+        # over its neighbours. A forest of one material keeps its widest ground extent.
+        seen = [] if forest else tree_seen(tree, (mx, mz), leaf_alpha(model, entry['tree']['crown'], texdir))
+        wide = 2 * max(w for _, w in seen) if seen else footprint(tree)
+        scale = min(1, round(1.5 / wide, 4)) if wide else 1
         extra.update(wall_scale=scale, wall_lift=round(-low * scale, 4))
+        if seen:
+            extra['wall_seen'] = round(wide / 2, 4)
         if 'views' in table:      # what the camera pass reads (hides)
-            extra.update(wall_profile=tree_profile(tree, (mx, mz)), pitch=table['views']['open'][0])
-        if entry['tree']['trunk'] == entry['tree']['crown'] and tree.get('whole'):      # a fir of the forest: a second, big size
+            extra.update(wall_profile=seen or tree_profile(tree, (mx, mz)), pitch=table['views']['open'][0])
+        if forest and tree.get('whole'):      # a fir of the forest: a second, big size
             big = min(1, round(3.5 / wide, 4)) if wide else 1
             extra['wall_big'] = dict(scale=big, lift=round(-low * big, 4))
         edges = {}
@@ -4636,6 +4712,8 @@ def kind_dress(romfs, world, work, kind):
     elif 'rock' in entry or 'wall' in entry:      # D-1665: every made room has its full walls, in its wall's material where no cut is named
         own = {'from': entry['from'], **({'skin': entry['skin']} if 'skin' in entry else {})}      # each read is the donor's pictures anew: skinned too
         extra['room_wall'] = room_wear(romfs, world, work, entry.get('rock') or dict(own, material=entry['wall']))
+        if entry.get('wall_bands'):
+            extra['room_bands'] = entry['wall_bands']
         sill = pictured(model, settings, index, texdir, entry.get('wall'), entry.get('sill'))
         if sill:      # the top of a low wall in the wall's own material and a picture of its own
             donor = dict(textures=sill[0]['textures'], materials=sill[0]['materials'])
@@ -5085,7 +5163,8 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
     sky, cap = bool(zone.get('sky')), counter_patch(dress.get('room_cap'), small=True)
     stands = {(x, z) for x, z, _, _ in posts}
     drawn = made_rooms.walls(rows, height, pitch, repeat, set(stood) | stands, shown=stood_of(world, zone.get('zone')), counters=counters,
-                             patch=counter_patch(dress.get('room_counter')), cap_patch=cap, sky=sky, beside=zone.get('tileset') not in made_tiled.SETS)
+                             patch=counter_patch(dress.get('room_counter')), cap_patch=cap, sky=sky, beside=zone.get('tileset') not in made_tiled.SETS,
+                             bands=dress.get('room_bands') or ())
     north = dress.get('room_north')
     if north:      # the faces that look south off the outline's north edge: the brick run, or a pillar in FireRed's column
         first = min((z for z, row in enumerate(cells) if set(row) & set('.~')), default=0)
@@ -5266,6 +5345,70 @@ def tree_profile(model, middle, bands=12):
     return out
 
 
+def leaf_alpha(model, material, texdir):
+    """{material: (its picture's see-through, the share under which it is cut)} of `material`, as tree_seen takes it; {} where it is
+    not cut."""
+    found = next((m for m in model['materials'] if m.get('name') == material), None)
+    if not found or not found.get('switches', {}).get('DiscardEnable') or not found.get('maps'):
+        return {}
+    name = model['textures'][dict(found['maps']).get('Texture01', found['maps'][0][1])]
+    path = os.path.join(texdir, name + '.png')
+    if not os.path.isfile(path):
+        return {}
+    with Image.open(path) as picture:
+        return {material: (picture.convert('RGBA').getchannel('A'), found.get('values', {}).get('DiscardValuie', 0.5))}
+
+
+def tree_seen(model, middle, alpha, bands=16, step=0.02):
+    """[(height over the tree's lowest point, its seen half-width)] in `bands` heights, the top last: half the length of a level line that
+    the crown covers, the holes of `alpha`'s pictures left out, the mean over the four sides at 0, 45, 90 and 135 degrees."""
+    faces, low, high = [], math.inf, -math.inf
+    for group in model.get('groups', ()) if isinstance(model, dict) else ():
+        mesh = model['meshes'][group['mesh']]
+        _, cols = gf2glb.decoded(mesh)
+        for poly in mesh['polys']:
+            name = model['materials'][poly['material']]['name']
+            for t in range(0, len(poly['faces']) - 2, 3):
+                ids = poly['faces'][t:t + 3]
+                points = [[c / UNITS for c in placed(model['bones'], group['bone'], cols[0][v][:3])] for v in ids]
+                low, high = min(low, *(p[1] for p in points)), max(high, *(p[1] for p in points))
+                if name in alpha or not alpha:
+                    faces.append((alpha.get(name), [(p, cols[3][v][:2] if 3 in cols else (0, 0)) for p, v in zip(points, ids)]))
+    if low > high:
+        return []
+    span, out = high - low, []
+    ways = [(math.cos(math.radians(a)), math.sin(math.radians(a))) for a in (0, 45, 90, 135)]
+    for band in range(bands):
+        lengths = []
+        for part_ in (0.25, 0.75):
+            y = low + span * (band + part_) / bands
+            crossed = []      # (the picture, the two ends where a face crosses the height)
+            for picture, corners in faces:
+                ends = []
+                for (p, u), (q, w) in zip(corners, corners[1:] + corners[:1]):
+                    if (p[1] - y) * (q[1] - y) < 0:
+                        k = (y - p[1]) / (q[1] - p[1])
+                        ends.append(([p[i] + k * (q[i] - p[i]) for i in (0, 2)], [u[i] + k * (w[i] - u[i]) for i in (0, 1)]))
+                if len(ends) == 2:
+                    crossed.append((picture, ends))
+            for cos, sin in ways:
+                covered_ = set()
+                for picture, ((p, u), (q, w)) in crossed:
+                    a, b = ((e[0] - middle[0]) * cos + (e[1] - middle[1]) * sin for e in (p, q))
+                    n = max(1, int(abs(b - a) / (step / 2)) + 1)
+                    for i in range(n):
+                        k = (i + 0.5) / n
+                        if picture:
+                            image, cut = picture
+                            s, t = (u[j] + k * (w[j] - u[j]) for j in (0, 1))
+                            if image.getpixel((int(s % 1 * image.width) % image.width, int((1 - t) % 1 * image.height) % image.height)) < cut * 255:
+                                continue
+                        covered_.add(math.floor((a + k * (b - a)) / step))
+                lengths.append(len(covered_) * step)
+        out.append((round(span * (band + 1) / bands, 4), round(sum(lengths) / len(lengths) / 2, 4)))
+    return out
+
+
 def footprint(model):
     """The widest of a model's ground extents, in cells."""
     points = [c for _, corners, _ in triangles(model, (0, 0)) for c in corners]
@@ -5365,6 +5508,14 @@ def made_gate(gate, zone, model, materials, pictures, world, fences=()):
         out.append(dict(model=uri, at=[x, floor, z], turn=turn, scale=[1, 1, 1], gate=[list(c) for c in run]))
         files |= {uri, *worn(data)}
     return out, files
+
+
+def flap_cells(asked):
+    """The cells of a shut barrier that stands between two of FireRed's counter cells: the counter's flap (BUG-5e1a7b85). The room's walls
+    draw nothing there and the flap's one part, which the story can open, stands in its place."""
+    counters = {tuple(row['cell']) for what, row in asked if what == 'act' and row['behavior'] == COUNTER_BEHAVIOUR}
+    return {(x, z) for what, row in asked if what == 'gate' and row.get('make') == 'barrier' and not row.get('model')
+            for x, z in row.get('cells', []) if {(x - 1, z), (x + 1, z)} <= counters}
 
 
 def worn_gate(gate, zone, pieces):
@@ -6092,6 +6243,11 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
                 continue
             if any(way == 'rock' and [u, v] in cell.get('cells', []) for u, v, way in zone.get('shut_ways', ())) and cell.get('opens'):
                 continue      # rock stands over that way while it is shut (plug_of): no barrier of ours
+            if not model and cell.get('cells') and {tuple(c) for c in cell['cells']} <= flap_cells(asked):
+                made_, used_ = made_gate(dict(cell, make='flap'), zone, model, materials, pictures, world)
+                out += made_
+                files.update(used_)
+                continue
             if not model and zone.get('tileset') in made_tiled.SETS and cell.get('make') == 'barrier':      # never our flat colour in a made room
                 made_, used_ = worn_gate(cell, zone, pieces)
                 out += made_
@@ -6707,7 +6863,7 @@ class Maker:
                         wet = harbour_feet(zone) - {(x, z) for x, z, _ in zone.get('hall_deck', ())}      # (the hall itself is a deck)
                         cells = made_water.under_rocks(dict(zone, cells=cells))['cells'] if sea or zone.get('pools') else cells      # a whole rock: no side under it
                         here = made_tiled.of_tiles(tiles, zone.get('tileset'))      # this layout's own posts and counters
-                        stands = {(x, z) for x, z, _, _ in here['posts']}
+                        stands = {(x, z) for x, z, _, _ in here['posts']} | flap_cells(asked[name])      # floor under a counter's flap, no wall
                         laid = dict(zone, cells=flooded(floored(cells, filled | stands), wet))
                         if zone.get('hall_over') and 'walls' in laid:      # no side or rock of FireRed's shut cells under the hall
                             over = {tuple(c) for c in zone['hall_over']}
@@ -6771,6 +6927,10 @@ class Maker:
                         used |= ringed
                         placed_, used = placed_ + out_there, used | (theirs if out_there else set())
                 shut_in = behind_houses(world, name, zone, placed_)      # D-1848: a house we placed hides no walked cell FireRed can do without
+                if zone.get('under_neighbour'):      # a neighbour's lawn over its own (D-2106): shut where FireRed can do without the cell
+                    lawn = behind_closed(world, name, zone, {tuple(c) for c in zone['under_neighbour']} - shut_in)
+                    log('world: %s: %d cells under a neighbour\'s ground closed, %d stay' % (name, len(lawn), len(zone['under_neighbour']) - len(lawn)))
+                    shut_in |= lawn
                 if shut_in:
                     rows = [''.join('#' if (x, z) in shut_in else c for x, c in enumerate(row)) for z, row in enumerate(zone['cells'])]
                     zones[name] = zone = dict(zone, cells=rows)
@@ -6794,7 +6954,7 @@ class Maker:
                     solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)
                 if outdoor:      # nobody stands in a tree's leaves
                     under_crowns.clear_layers(world, name, zone, placed_, own=bool(key))
-                if outdoor and not key:      # a house we stood hides no walked cell from play's view (BUG-5e1a7c0f)
+                if outdoor:      # no rock, house or neighbour's ground hides a walked cell from its camera (BUG-5e1a7bf8, BUG-5e1a7c0f)
                     zones[name] = zone = viewed_over_houses(world, name, zone, placed_, log)
                 shown, theirs = shown_pieces(zone, world, pieces)
                 shown, used = by_our_rule(shown) + ice_rows + held_back, used | theirs

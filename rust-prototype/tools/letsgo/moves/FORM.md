@@ -144,6 +144,7 @@ not give, or the reader does not know in that game, is left out.
 | `most` | Brilliant Diamond: the system's own limit of particles alive (none said: 200) |
 | `life`, `life_random` | frames a particle lives, and the share a particle may live shorter |
 | `size`, `size_random` | `[x, y, z]`, and the share each may fall short |
+| `size_over` | Let's Go: `[[frame, x, y, z], ...]`, the emitter's own size keys by its frames since it began: a particle born at one has that size in place of `size` (a reading: taken at birth) |
 | `speed` | units a frame outward from its shape |
 | `push`, `direction` | Let's Go: units a frame along `direction` |
 | `parts` | Let's Go: the circle in this many equal parts, a particle to each in turn (said with `outward`) |
@@ -159,7 +160,9 @@ not give, or the reader does not know in that game, is left out.
 | `bright` | the colour is multiplied by this (Let's Go: likely) |
 | `order` | Brilliant Diamond: the renderer's sorting number; of one file's parts the lower one is drawn over; left out at 0 |
 | `picture_power` | Brilliant Diamond: the picture's colour is raised to this before the two colours meet (`_TexRgbPowRef`, a reading from the name) |
-| `shape`, `arc` | born in a `point`, on a `circle`, in a `disc`, on a `sphere`, in a `ball`, on a `cylinder`, in a `drum`, on a `box`, in a `block`, on a `line` (`line_z`: Let's Go's, along the emitter's z) or `rectangle` (Brilliant Diamond also `hemisphere`, `cone`, `donut`), a `mesh`, at its `points`; `arc` radians of the round ones, when not the whole way, and `arc_from` the angle it starts at (none: straight ahead) |
+| `shape`, `arc` | born in a `point`, on a `circle`, in a `disc`, on a `sphere`, in a `ball`, on a `cylinder`, in a `drum`, on a `box`, in a `block`, on a `line` (`line_z`: Let's Go's, along the emitter's z) or `rectangle` (Brilliant Diamond also `hemisphere`, `cone`, `donut`), a `mesh`, at its `points`; `arc` radians of the round ones, when not the whole way, and `arc_from` the angle it starts at (none: straight ahead); on a `sphere` or `ball` the arc counts where `arc_from` is said |
+| `line` | Let's Go's line: [its length, its centre]: -1 from the node on, 0 about it, 1 up to it (none: the radius says the line, as before) |
+| `line_parts` | the line in this many equal parts, each particle born takes the next one up (none: each by chance) |
 | `points` | Brilliant Diamond's shape mesh, born at its vertices: each [x, y, z, nx, ny, nz], units from the emitter and the way it flies (radius 1); each particle takes one by chance |
 | `angle`, `length`, `hollow`, `tilt` | Brilliant Diamond's `cone`: radians its sides lean from its axis (+z), units it is filled along the axis, the share of the radius in from the edge that is empty, the shape's own turn in radians (z, then x, then y). Let's Go: `tilt` is a move emitter's own turn (0x788), its `direction` turned with it |
 | `rotation`, `rotation_random`, `spin` | radians at birth (Let's Go: a card's turn about the line of sight, any size; a mesh's only a half turn), the share it may fall short (Brilliant Diamond), radians a frame |

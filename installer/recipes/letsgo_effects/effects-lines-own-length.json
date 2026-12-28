@@ -1,0 +1,7 @@
+{
+  "id": "effects-lines-own-length",
+  "areas": "all",
+  "changes": "A move's line of sparks or rings has its own length and place, and equal parts stand in order",
+  "gains": "The rings of a stat going up climb from the body's middle to over the head, and no ring lies on the ground",
+  "at": "2.2.8"
+}

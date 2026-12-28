@@ -992,6 +992,15 @@ pub(super) fn draw(
 /// What a particle's entity is asked for by the query that moves it again.
 type Held<'w, M> = (Entity, Mut<'w, Transform>, Mut<'w, MeshMaterial3d<M>>, Mut<'w, Visibility>, Mut<'w, Mesh3d>);
 
+/// Nothing of a sprite would be seen: a wearing one (`erode`: which way and how much is left) with nothing left, any other with
+/// no alpha. A wearing one's own alpha is how far it is worn, and 0 is its picture whole.
+pub(super) fn shows_nothing(alpha: f32, erode: Option<[f32; 2]>, near: f32) -> bool {
+    match erode {
+        Some([way, left]) if way > 0. => left * near <= 0.,
+        _ => ((alpha * near).clamp(0., 15.) * 16.).round() == 0.,
+    }
+}
+
 /// Lays `sprites`, each with the emitters of its file, on the entities of the frame before (`live`) as far as they go; new ones are
 /// spawned with `mark` beside them and those left over are hidden. `root`: the asset folder their pictures' paths start from.
 #[allow(clippy::too_many_arguments)]
@@ -1028,11 +1037,14 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let cover = if added_light { nearest_cover(&covers, &s.file, s.emitter) } else { None };
         // A card at the lens melts, where its emitter says how near (BILL's scene).
         let near = emitter.near_fade.map_or(1., |fade| made_move::near_fade_at(fade, camera.translation.distance(Vec3::from(s.pos))));
-        let [r, g, b] = [s.rgba[0], s.rgba[1], s.rgba[2]].map(|v| keyed(v, s.screen));
-        let step = [r, g, b, ((s.rgba[3] * near).clamp(0., 15.) * 16.).round() as u16];
-        if step[3] == 0 {
+        if shows_nothing(s.rgba[3], s.erode, near) {
             continue;
         }
+        // (a wearing part's alpha is how far its picture is worn, not how much of it is seen: what the lens melts is what is left)
+        let wears = s.erode.is_some_and(|[times, _]| times > 0.);
+        let [r, g, b] = [s.rgba[0], s.rgba[1], s.rgba[2]].map(|v| keyed(v, s.screen));
+        let alpha = if wears { s.rgba[3] } else { s.rgba[3] * near };
+        let step = [r, g, b, (alpha.clamp(0., 15.) * 16.).round() as u16];
         // A mesh lies as it was made and turns about the upright, or as its whole start turn says; a sprite stands as its
         // emitter says (`drawn`).
         let (shape, place) = match &emitter.mesh {
@@ -1134,7 +1146,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             // multiplies what is left, in 64ths.
             let worn_as: [u8; 2] = s.erode.map_or([0, 0], |[times, fade]| {
                 let way = if times > 1. { 3 } else if times > 0. { 2 } else { 0 };
-                [way + if emitter.erode_points && way > 0 { 2 } else { 0 }, (fade.clamp(0., 3.9) * 64.).round() as u8]
+                [way + if emitter.erode_points && way > 0 { 2 } else { 0 }, ((if way > 0 { fade * near } else { fade }).clamp(0., 3.9) * 64.).round() as u8]
             });
             // A sliding picture's place, in steps of a 64th of it: one material for each step it stands at.
             let mut lie = s.lie.unwrap_or([[1., 1., 0., 0.]; 2]);
@@ -1457,7 +1469,7 @@ mod tests {
         world.run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
             mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
             let files = std::collections::HashMap::from([("mist".to_string(), vec![emitter.clone()])]);
-            let sprites = rgbas.iter().map(|rgba| made_move::Sprite { water: None, file_place: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: *rgba, cell: 0, turn: 0., blend: Blend::Over,
+            let sprites = rgbas.iter().map(|rgba| made_move::Sprite { water: None, file_place: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: *rgba, cell: 0, worn_cell: 0, turn: 0., blend: Blend::Over,
                 second: None, combine: Combine::Product, screen, along: None, turn3: None, cut: emitter.alpha_cut, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4] });
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", sprites.map(|s| (s, &files)), &Transform::IDENTITY,
@@ -2037,6 +2049,12 @@ mod tests {
 
     /// `laid_materials` of an emitter whose picture is `signed`, and each material's `join.w` beside them.
     fn laid_signed(blend: Blend, soft: Option<f32>, fades: bool, world_s: bool, signed: bool) -> (Vec<(f32, f32, f32, bool)>, Vec<f32>) {
+        let (worn, told, _) = laid_sprite(blend, soft, fades, world_s, signed, 1., None);
+        (worn, told)
+    }
+
+    /// `laid_signed` of one sprite with this first alpha and wear, and each material's (`first.w`, `added.w`) beside them.
+    fn laid_sprite(blend: Blend, soft: Option<f32>, fades: bool, world_s: bool, signed: bool, alpha: f32, erode: Option<[f32; 2]>) -> (Vec<(f32, f32, f32, bool)>, Vec<f32>, Vec<(f32, f32)>) {
         use bevy::ecs::system::RunSystemOnce;
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()));
@@ -2050,8 +2068,8 @@ mod tests {
             mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap();
             let files = std::collections::HashMap::from([("mist".to_string(), vec![made_move::Emitter { picture: Some(picture), soft, signed, ..Default::default() }])]);
-            let sprite = made_move::Sprite { water: None, file_place: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, worn_cell: 0, turn: 0., blend,
-                second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4] };
+            let sprite = made_move::Sprite { water: None, file_place: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1., 1., 1., alpha], cell: 0, worn_cell: 0, turn: 0., blend,
+                second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4] };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
                 std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&lent, fades, world_s));
@@ -2060,7 +2078,24 @@ mod tests {
         let mut worn: Vec<_> = twos.iter().map(|(_, m)| (m.particle.added.x, m.particle.soft.x, m.particle.soft.y, m.depth == depth)).collect();
         assert!(!worn.is_empty(), "the sprite wears the own material");
         worn.sort_by(|a, b| a.0.total_cmp(&b.0));
-        (worn, twos.iter().map(|(_, m)| m.particle.join.w).collect())
+        (worn, twos.iter().map(|(_, m)| m.particle.join.w).collect(), twos.iter().map(|(_, m)| (m.particle.first.w, m.particle.added.w)).collect())
+    }
+
+    /// The stat rise's tongues: a wearing part whose wear is nothing has its picture whole, and is laid.
+    #[test]
+    fn a_wearing_part_that_is_whole_is_laid() {
+        let (_, _, told) = laid_sprite(Blend::Add, None, false, false, false, 0., Some([1., 1.]));
+        assert_eq!(told, [(0., 2.)]);
+    }
+
+    #[test]
+    fn what_shows_nothing() {
+        assert!(!shows_nothing(0., Some([1., 1.]), 1.), "a whole wearing picture");
+        assert!(shows_nothing(0., Some([1., 0.]), 1.), "all of it worn away");
+        assert!(shows_nothing(0.5, Some([1., 1.]), 0.), "melted at the lens");
+        assert!(shows_nothing(0., None, 1.));
+        assert!(!shows_nothing(0.5, None, 1.));
+        assert!(shows_nothing(0., Some([0., 0.7]), 1.), "no way of wearing: the alpha is the part's own");
     }
 
     /// JUMP KICK's crown wears a sheet of eight as its second picture: it is read in one cell, not whole.
@@ -2072,7 +2107,7 @@ mod tests {
             mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"p.png","across":1,"down":8,"frames":8,"second":{"file":"q.png","across":1,"down":8,"frames":6}}"#).unwrap();
             let files = std::collections::HashMap::from([("crown".to_string(), vec![made_move::Emitter { picture: Some(picture), ..Default::default() }])]);
-            let sprite = made_move::Sprite { file_place: None, file: "crown".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 3, worn_cell: 5, turn: 0., blend: Blend::Over,
+            let sprite = made_move::Sprite { water: None, file_place: None, file: "crown".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 3, worn_cell: 5, turn: 0., blend: Blend::Over,
                 second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: Some([[1., 1., 0., 0.]; 2]), apart: None, bend: 1., plus: [0.; 4] };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
@@ -2131,7 +2166,7 @@ mod tests {
     }
 
     fn part(file: &str, emitter: usize, pos: [f32; 3]) -> made_move::Sprite {
-        made_move::Sprite { water: None, file_place: None, file: file.into(), emitter, pos, size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: if emitter == 2 { Blend::Add } else { Blend::Over },
+        made_move::Sprite { water: None, file_place: None, file: file.into(), emitter, pos, size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, worn_cell: 0, turn: 0., blend: if emitter == 2 { Blend::Add } else { Blend::Over },
             second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), plus: [0.; 4], apart: None, lie: None, bend: 0. }
     }
 
@@ -2351,7 +2386,7 @@ mod tests {
             let shape = mesh.then(|| serde_json::from_str(r#"{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}"#).unwrap());
             let files = std::collections::HashMap::from([("f".to_string(), vec![made_move::Emitter { picture: Some(picture), bend: Some([2., 2.]), bend_reach: 25., mesh: shape, second_places: second.clone(), ..Default::default() }])]);
             let line = if strip { vec![([0.; 3], [1.; 4]), ([0., 1., 0.], [1.; 4])] } else { Vec::new() };
-            let sprite = made_move::Sprite { water: None, file_place: None, file: "f".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, worn_cell: 0, turn: 0., blend: Blend::Over,
+            let sprite = made_move::Sprite { water: None, file_place: None, file: "f".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, worn_cell: 0, worn_cell: 0, turn: 0., blend: Blend::Over,
                 second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: line, lie: None, apart: None, bend: 1., plus: [0.; 4] };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
@@ -2388,7 +2423,7 @@ mod tests {
             mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap();
             let files = std::collections::HashMap::from([("mist".to_string(), vec![made_move::Emitter { picture: Some(picture), ..Default::default() }])]);
-            let sprites: Vec<_> = boxes.iter().map(|&water| made_move::Sprite { water, file_place: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
+            let sprites: Vec<_> = boxes.iter().map(|&water| made_move::Sprite { water, file_place: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, worn_cell: 0, turn: 0., blend: Blend::Over,
                 second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), plus: [0.; 4], apart: None, lie: None, bend: 0. }).collect();
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", sprites.into_iter().map(|s| (s, &files)), &Transform::IDENTITY,
