@@ -733,6 +733,10 @@ fn own_ground(file: &str) -> bool {
 pub struct Stage {
     /// The move hides the arena and shows ground of its own (`own_ground`): the arena is taken away, and no black veil is laid.
     pub own_stage: bool,
+    /// The move has the background hidden: the arena is taken away, so none of its floor shows through the black (CELEBRATE).
+    pub arena_gone: bool,
+    /// The veil behind the Pokemon that stays while a fade lies over the whole view: without it daylight shows through the fade.
+    pub under: [f32; 4],
     /// A colour over the view: behind the Pokemon, or over everything.
     pub tint: [f32; 4],
     pub on_backdrop: bool,
@@ -1570,7 +1574,7 @@ impl Made {
 
     /// The screen and the two Pokemon at a frame. `anchor` as in `sprites`.
     pub fn stage(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Stage {
-        let mut out = Stage { tint: [0.; 4], on_backdrop: false, falls: false, wash: [[0.; 4]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], turn: [[0.; 3]; 2], trainers: true, trainer_seen: [true; 2], boxes: [true; 2], other_boxes: true, others: true };
+        let mut out = Stage { arena_gone: false, under: [0.; 4], tint: [0.; 4], on_backdrop: false, falls: false, wash: [[0.; 4]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], turn: [[0.; 3]; 2], trainers: true, trainer_seen: [true; 2], boxes: [true; 2], other_boxes: true, others: true };
         let (mut back, mut back_on, mut fade) = ([0.; 4], true, [0.; 4]);
         let mut arena = true;
         // Let off the ground (`float`), a Pokemon moves in height too.
@@ -1663,17 +1667,27 @@ impl Made {
             let share = if back_on { back[3] } else { 0. };
             (back, back_on) = ([back[0] * share, back[1] * share, back[2] * share, 1.], true);
         }
-        (out.tint, out.on_backdrop) = if fade[3] > 0. { (fade, false) } else if back_on && back[3] > 0. { (back, true) } else { ([0.; 4], false) };
+        out.arena_gone = !arena;
+        let behind = if back_on && back[3] > 0. { back } else { [0.; 4] };
+        (out.tint, out.on_backdrop) = if fade[3] > 0. { (fade, false) } else { (behind, behind[3] > 0.) };
+        out.under = if fade[3] > 0. { behind } else { [0.; 4] };
         // (by the file's own numbers, ahead of what follows)
         out.falls = out.on_backdrop && falls(self.lets_go(), out.tint);
         // Let's Go's numbers for a screen colour are light, not screen values (HARDEN's violet ground in a film of the game): the
         // veil below is written as a screen value.
-        if !self.screen && out.on_backdrop {
-            out.tint[..3].iter_mut().for_each(|v| *v = screen_value(*v));
+        if !self.screen {
+            if out.on_backdrop {
+                out.tint[..3].iter_mut().for_each(|v| *v = screen_value(*v));
+            }
+            out.under[..3].iter_mut().for_each(|v| *v = screen_value(*v));
         }
         // Brilliant Diamond lays its black veil over screen values; ours is laid over light: the alpha that leaves the same.
-        if self.screen && out.tint[..3].iter().all(|&v| v <= 0.) {
-            out.tint[3] = 1. - (1. - out.tint[3].clamp(0., 1.)).powf(2.2);
+        if self.screen {
+            for veil in [&mut out.tint, &mut out.under] {
+                if veil[..3].iter().all(|&v| v <= 0.) {
+                    veil[3] = 1. - (1. - veil[3].clamp(0., 1.)).powf(2.2);
+                }
+            }
         }
         out
     }
@@ -5290,6 +5304,21 @@ mod by_size_tests {
 
     /// EARTHQUAKE brings the ground it plays on: the black that stands for a hidden arena would cover that ground past the target.
     #[test]
+    fn a_fade_over_a_hidden_background_keeps_the_veil_behind() {
+        let json = r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":80,"steps":[{"at":0,"to":0,"do":"screen_colour_on","visible":1},
+            {"at":2,"to":6,"do":"screen_colour","colour":[0,0,0],"alpha":1.0},{"at":10,"to":14,"do":"fade_out","colour":[0,0,0],"alpha":255},
+            {"at":30,"to":40,"do":"fade_in","type":0}]},"files":{}}"#;
+        let made = Made::parse(json).expect("the made-up move reads");
+        for frame in [11., 20., 35.] {
+            let at = made.stage(frame, anchor);
+            assert_eq!(at.under, [0., 0., 0., 1.], "frame {frame}: {at:?}");
+            assert!(!at.on_backdrop && at.tint[3] > 0., "the fade is over the whole view: {at:?}");
+        }
+        let after = made.stage(50., anchor);
+        assert!(after.on_backdrop && after.under[3] == 0., "{after:?}");
+    }
+
+    #[test]
     fn a_move_with_ground_of_its_own_lays_no_black_over_it() {
         let made = |file: &str| {
             let json = r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":40,"steps":[{"at":10,"to":30,"do":"background","visible":0},
@@ -5300,6 +5329,7 @@ mod by_size_tests {
         assert!(own.own_stage && own.tint[3] == 0., "{own:?}");
         let boxed = made("ew606_box01.gfbmdl").stage(20., anchor);
         assert!(!boxed.own_stage && boxed.tint == [0., 0., 0., 1.], "a move with no ground keeps the black: {boxed:?}");
+        assert!(boxed.arena_gone && own.arena_gone, "the arena goes with the background, a floor of the move's own or not: {boxed:?}");
         assert!(!made("ew089_floor.gfbmdl").stage(35., anchor).own_stage, "the arena is back");
     }
 
