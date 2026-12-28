@@ -995,7 +995,9 @@ mod tests {
         // Each picture switched on has a bit of its own: the first 1, the one worn over it 2, the third 4.
         assert_eq!([sphere_place(&[0, 1]), sphere_place(&[1, 2]), sphere_place(&[0, 1, 2])], [3., 6., 7.]);
         assert!(WGSL.contains("turned(three_place, p.turn.z)"));
-        assert!(WGSL.contains("p.places.z > 1.5"));
+        for read in ["u32(p.places.z + 0.5)", "(mapped & 1u) != 0u", "(mapped & 2u) != 0u", "(mapped & 4u) != 0u"] {
+            assert!(WGSL.contains(read), "{read}");
+        }
     }
 
     #[test]
