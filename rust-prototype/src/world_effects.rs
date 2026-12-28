@@ -158,6 +158,47 @@ mod tests {
         dir
     }
 
+    /// The leaving ship's three sheets as the maker writes them: each card stands in its emitter's plane, whose turn is said by
+    /// `plane` alone (BUG-5e1a7bb5; said again as its own turn at birth it was laid twice and the stern's stood upright).
+    #[test]
+    fn a_card_in_its_emitters_plane_stands_turned_once_and_low() {
+        let row = |name: &str, size: &str, at: &str, plane: &str| {
+            format!(
+                r#"{{"name":"{name}","delay":0,"duration":1,"count":1,"every":30,"life":100,"size":{size},"draw":"own","rotation":3.1416,"path":[[0,{at}]],"tilt":{plane},"plane":{plane},"endless":true,"picture":{{"file":"pictures/p.png","across":1,"down":1,"frames":1}}}}"#
+            )
+        };
+        let made = parse(&format!(
+            r#"{{"effects":{{"a":{{"emitters":[{},{},{}]}}}}}}"#,
+            row("teri_R", "[2100,500,200]", "1050,-60,-380", "[-0.6109,0,0]"),
+            row("teri_L", "[2100,500,200]", "1050,-60,380", "[0.6109,0,0]"),
+            row("teri_Back", "[880,500,200]", "2120,-60,0", "[0.6632,1.5708,0]"),
+        ));
+        let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3], part: Part::All, later: 0. };
+        let out = sprites(&made["a"], 0.1, &place);
+        assert_eq!(out.len(), 3);
+        for card in &out {
+            // (the order the player turns a card in: z, then x, then y)
+            let turned = |[x, y, z]: [f32; 3]| {
+                let [ax, ay, az] = card.turn3.unwrap_or([0., 0., card.turn]);
+                let (s, c) = az.sin_cos();
+                let [x, y] = [x * c - y * s, x * s + y * c];
+                let (s, c) = ax.sin_cos();
+                let [y, z] = [y * c - z * s, y * s + z * c];
+                let (s, c) = ay.sin_cos();
+                [x * c + z * s, y, z * c - x * s]
+            };
+            let [wide, high] = card.size;
+            for [u, v] in [[1., 1.], [1., -1.], [-1., 1.], [-1., -1.]] {
+                let corner = turned([u * wide / 2., v * high / 2., 0.]);
+                assert!(corner[1] <= 2.06, "no corner stands higher than the file's lean lets it: {corner:?} of emitter {}", card.emitter);
+            }
+            if card.emitter == 2 {
+                let long = turned([1., 0., 0.]);
+                assert!(long[1].abs() < 0.01 && long[2].abs() > 0.99, "the stern's sheet lies level across her: {long:?}");
+            }
+        }
+    }
+
     fn torch() -> HashMap<String, Made> {
         parse(
             r#"{"effects":{"a":{"emitters":[{"delay":0,"duration":10,"every":10,"count":1,"life":10,"loop":true,"size":[50,50,50],"radius":[0,0,0],
