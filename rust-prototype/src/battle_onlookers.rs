@@ -122,7 +122,8 @@ pub(super) fn ring(people: &[(i32, i32)], red: (i32, i32), toward: (i32, i32), v
     }).collect();
     row.sort_by(|a, b| a.1.total_cmp(&b.1));
     let step = 0.5_f32.to_radians();
-    let clear = |at: Vec3| view.shots.iter().all(|s| share(s.0, s.1, view.lens, at, view.body) <= ONLOOKER_SHARE);
+    let clear = |at: Vec3| view.shots.iter().all(|s| share(s.0, s.1, view.lens, at, view.body) <= ONLOOKER_SHARE)
+        && view.made.iter().all(|s| share(s.0, s.1, s.2, at, view.body) <= ONLOOKER_SHARE);
     let open = |at: Vec3, placed: &[(usize, Vec3, f32)]| placed.iter().all(|p| p.1.distance(at) >= APART) && view.battlers.iter().all(|b| (at.x - b.x).hypot(at.z - b.z) >= FROM_BATTLERS);
     let free = |at: Vec3, placed: &[(usize, Vec3, f32)]| clear(at) && open(at, placed);
     // From the left, each at its bearing or the next free one to the right of the one before in the picture.
@@ -159,15 +160,17 @@ pub(super) fn ring(people: &[(i32, i32)], red: (i32, i32), toward: (i32, i32), v
 }
 
 /// `ring`, laid once for what it is asked of: it is asked at every picture, and each place against every shot.
-pub(super) fn ring_held(people: &[(i32, i32)], red: (i32, i32), toward: (i32, i32), view: &View) -> Vec<Onlooker> {
-    type Asked = (Vec<(i32, i32)>, (i32, i32), (i32, i32), Vec<(Vec3, Vec3)>, Vec<Vec3>);
+/// `made` is asked only when the ring is laid: it is laid anew for another `cast` (the Pokemon of both parties), and not for a move
+/// learned on the way, so nobody moves in the middle of a battle.
+pub(super) fn ring_held(people: &[(i32, i32)], red: (i32, i32), toward: (i32, i32), view: &View, cast: &[u32], made: impl FnOnce() -> Vec<(Vec3, Vec3, f32)>) -> Vec<Onlooker> {
+    type Asked = (Vec<(i32, i32)>, (i32, i32), (i32, i32), Vec<(Vec3, Vec3)>, Vec<Vec3>, Vec<u32>);
     thread_local! {
         static LAID: std::cell::RefCell<Option<(Asked, Vec<Onlooker>)>> = const { std::cell::RefCell::new(None) };
     }
-    let asked: Asked = (people.to_vec(), red, toward, view.shots.to_vec(), view.battlers.to_vec());
+    let asked: Asked = (people.to_vec(), red, toward, view.shots.to_vec(), view.battlers.to_vec(), cast.to_vec());
     LAID.with_borrow_mut(|laid| match laid {
         Some((of, ring)) if *of == asked => ring.clone(),
-        _ => laid.insert((asked, ring(people, red, toward, view))).1.clone(),
+        _ => laid.insert((asked, ring(people, red, toward, &View { made: &made(), ..*view }))).1.clone(),
     })
 }
 

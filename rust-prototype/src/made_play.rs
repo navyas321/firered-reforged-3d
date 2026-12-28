@@ -136,8 +136,52 @@ const GAME_LENS_DEGREES: f32 = 34.5;
 
 /// Every view a made move's camera cuts to (both of a near and a far pair, and the quarters of the way there from the home view) with
 /// `user` acting, in the stage's own frame: (eye, what it looks at, lens in degrees). `heights`: the user's and the other's.
-pub(super) fn camera_views(_layout: battle_stage::Layout, _made: &made_move::Made, _user: usize, _heights: [f32; 2]) -> Vec<(Vec3, Vec3, f32)> {
-    Vec::new()
+pub(super) fn camera_views(layout: battle_stage::Layout, made: &made_move::Made, user: usize, heights: [f32; 2]) -> Vec<(Vec3, Vec3, f32)> {
+    let sides = [user, user ^ 1];
+    let anchor = |who: usize, node: u32| {
+        let who = who.min(1);
+        let spot = layout.battler(sides[who]);
+        let at = anchor_at(spot, sides[who], heights[who], node & !made_move::AHEAD, None);
+        // (in the stage's own frame the foe faces +Z, the player's side -Z, whatever a strip is turned by)
+        Anchor { yaw: if sides[who] & 1 == 1 { 0. } else { std::f32::consts::PI }, ..at }
+    };
+    let home = (layout.eye(), layout.aim(), layout.lens().to_radians());
+    let mut views = Vec::new();
+    for (shot, other) in made.cuts() {
+        for s in [Some(shot), other].into_iter().flatten() {
+            let (eye, look, lens) = shot_pose(Some(s), anchor, home);
+            views.extend([0.25, 0.5, 0.75, 1.].map(|k| (home.0.lerp(eye, k), home.1.lerp(look, k), (home.2 + (lens - home.2) * k).to_degrees())));
+        }
+    }
+    views
+}
+
+/// `camera_views` for every move the Pokemon of this battle know. `sides`: of the player's side and the foe's, each Pokemon's height
+/// and moves. A user's shots are asked with every height the other side has; views within 0.1 m of one another are asked once.
+pub(super) fn made_cameras(layout: battle_stage::Layout, sides: &[Vec<(f32, Vec<String>)>; 2]) -> Vec<(Vec3, Vec3, f32)> {
+    let mut views = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for user in 0..layout.count() {
+        let mut others: Vec<f32> = sides[(user & 1) ^ 1].iter().map(|(h, _)| *h).collect();
+        others.sort_by(f32::total_cmp);
+        others.dedup();
+        for (height, moves) in &sides[user & 1] {
+            for id in moves {
+                for charging in [false, true] {
+                    let Some(made) = made_move::plays(id, charging) else { continue };
+                    for &other in &others {
+                        for view in camera_views(layout, made.seen_by(user), user, [*height, other]) {
+                            let key = [view.0.x, view.0.y, view.0.z, view.1.x, view.1.y, view.1.z, view.2 / 10.].map(|v| (v * 10.).round() as i32);
+                            if seen.insert(key) {
+                                views.push(view);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    views
 }
 
 /// Where the camera stands, what it looks at and its lens for a move's shot; the battle's own (`own`) with none.
