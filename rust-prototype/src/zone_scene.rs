@@ -1648,6 +1648,34 @@ mod tests {
         assert_eq!(shown(&mut app), [true]);
     }
 
+    /// BUG-5e1a7bc1 (Mt. Ember's shut cave way): the shut ground's pieces carry the gate's cells and the open ground's the gate's flag.
+    /// When a script sets the flag and opens the cell, both change in one frame: no frame shows both grounds, or neither.
+    #[test]
+    fn a_gate_s_pieces_and_its_flag_s_pieces_switch_in_the_same_frame() {
+        use crate::{Simulation, persistence, presentation};
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [{"model": "pieces/shutrock.glb", "at": [3.5, 0, 4.5], "gate": [[3, 4]]}],
+                "shown": [{"model": "pieces/openrock.glb", "at": [3.5, 0, 4.5], "shown_when": [{"flag": 1823, "set": true}]}]}"#).unwrap();
+        });
+        app.add_systems(PostUpdate, (show_gates, show_appearing));
+        let stands = |app: &mut App| {
+            app.update();
+            let w = app.world_mut();
+            let found: Vec<(String, bool)> = w.query_filtered::<(&SceneRoot, &Visibility), With<presentation::Geometry>>().iter(w)
+                .filter_map(|(r, v)| r.0.path().map(|p| (p.to_string(), *v != Visibility::Hidden))).collect();
+            ["shutrock", "openrock"].map(|name| found.iter().any(|(p, v)| p.contains(name) && *v))
+        };
+        let shut = |app: &mut App, shut: bool| {
+            let mut s = app.world_mut().resource_mut::<Simulation>();
+            s.world.maps.iter_mut().find(|m| m.id == "pallet").unwrap().set_metatile(Cell(3, 4), 1, shut);
+        };
+        shut(&mut app, true);
+        assert_eq!(stands(&mut app), [true, false], "shut: the shut ground alone");
+        app.world_mut().resource_mut::<persistence::Session>().state.events.flag_set(1823);
+        shut(&mut app, false);
+        assert_eq!(stands(&mut app), [false, true], "opened: the open ground alone, in the same frame");
+    }
+
     /// A floor showing another of its layouts is drawn by that layout's model.
     #[test]
     fn a_place_in_another_layout_is_drawn_by_that_layouts_model() {
