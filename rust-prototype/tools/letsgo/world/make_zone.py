@@ -81,6 +81,25 @@ def record_of(zone, asked):
     parts = [['rooms', ROOMS]] if ROOMS and added and zone.get('kind') == 'room' else []
     parts += [['added', ADDED]] if ADDED and added else []
     return hashlib.sha256(json.dumps([MADE, zone, asked] + parts, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def dressed_of(zone):
+    """A hash of what of dress.json dresses this place: its kind's row and the skins it names, the place's own rows, and the tables
+    every kind shares. It is kept beside record_of's hash (the Tanoby chambers kept Pokemon Tower's stone through a whole run)."""
+    with open(DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    row = table['kinds'].get(dress_kind(zone)) or {}
+    skins = [row.get('skin'), (row.get('lone') or {}).get('skin')]
+    name = zone.get('zone')
+    own = [row, [table['skins'][s] for s in skins if s], table.get('places', {}).get(name), table.get('furnished', {}).get(name)]
+    shared = {k: v for k, v in table.items() if k not in ('about', 'second', 'kinds', 'skins', 'places', 'furnished')}
+    return hashlib.sha256(json.dumps([own, shared], sort_keys=True).encode()).hexdigest()[:16]
+
+
+def dressed_then(record):
+    """The dressed_of hash a record of `.made` holds; None for one from before dresses were noted."""
+    got = record[0] if record else None
+    return got[3] if isinstance(got, list) and len(got) > 3 else None
 # pieces that only cast a shadow are not drawn (Viridian Forest's shade card is written, marked to cast alone: `SHADE_CARD`)
 SKIPPED = gf2glb.SKIP_SHADERS
 SHADE_CARD = 'FieldForestShadowShader'      # a cut-out over the trees: its holes are the sun's flecks on the forest's floor
@@ -1673,9 +1692,9 @@ class Pieces:
                     self.low[uri] = low
         return self.made[key]
 
-    def boulder(self, zone, which, skin=None):
+    def boulder(self, zone, which, skin=None, small=False):
         """One of the boulders of a Let's Go cave zone (`boulders`), as part() gives one; None where the world or the model holds none."""
-        key = ('boulders', zone, skin)
+        key = ('boulders', zone, skin, small)
         if key not in self.made:
             self.made[key] = []
             path = os.path.join(self.world, 'zones', zone + '.json')
@@ -1686,7 +1705,7 @@ class Pieces:
             if source:
                 model, materials, texdir = read_source(self.romfs, source, self.work)
                 skinned(self.romfs, self.world, self.work, texdir, skin)
-                for cut, (mx, mz), low in boulders(model):
+                for cut, (mx, mz), low in boulders(model, small):
                     data, _ = zone_glb(cut, materials, Pictures(self.world, texdir), 'piece', {'piece': (mx, mz, 1, 1)})
                     uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
                     write(os.path.join(self.world, uri), data)
@@ -2212,6 +2231,12 @@ FERRY_SINK = 3.2       # and stands this far under the water (cells at its full 
 WAYS = dict(north=(0, -1), south=(0, 1), west=(-1, 0), east=(1, 0))      # the way an arrow door is walked through
 
 
+def stair_beyond(zone, x, z):
+    """Whether the zone's floor at cell (x, z) is a stair lying there."""
+    floor = zone.get('floor') or ()
+    return 0 <= z < len(floor) and 0 <= x < len(floor[z]) and zone.get('floor_kinds', {}).get(floor[z][x]) == 'stairs'
+
+
 def behind_houses(world, name, zone, rows):
     """The walked cells of `zone` to close behind the houses among its placed pieces `rows` (behind.py)."""
     houses = [unseen.stood(t, row) for row in rows if row.get('house') and not row.get('turn')
@@ -2353,6 +2378,8 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             continue
         uri, pictures, lift = found
         dx, dz = WAYS[door['dir']]
+        if all(stair_beyond(zone, x + dx, z + dz) for x, z in door['cells']):
+            continue      # FireRed's stair runs on there (BUG-5e1a7bc7): a doorway would stand upright across it
         turn = next(t for side, t in made_edges.SIDES if side == (-dx, -dz))
         for x, z in door['cells']:
             height = heights[z][x] / UNITS if heights else 0.0
@@ -2633,6 +2660,37 @@ def way_cells(zone):
 
 
 WAY_REACH = 6      # how far from a way out its path is looked for
+
+
+def way_shades(zone, pieces):
+    """(rows, their files) of the dark between the trees at each way out that runs between trees: FireRed shades the ground there towards the
+    map's edge, and that gap says one can walk in (BUG-5e1a7bc4). From the way's cells outward while no tree stands on them."""
+    walls = zone.get('walls')
+    rows, files = [], set()
+    if not walls:
+        return rows, files
+    tree = lambda x, z: 0 <= z < len(walls) and 0 <= x < len(walls[z]) and walls[z][x] == 't'
+    for d in zone.get('doors', ()):
+        if not d.get('dir') or not d.get('cells'):
+            continue
+        dx, dz = WAY[d['dir']]
+        xs, zs = [c[0] for c in d['cells']], [c[1] for c in d['cells']]
+        x0, x1, z0, z1 = min(xs), max(xs), min(zs), max(zs)
+        sides = [(x0 - 1, z0), (x1 + 1, z0)] if dz else [(x0, z0 - 1), (x0, z1 + 1)]
+        if not all(tree(*c) for c in sides):
+            continue
+        deep = 0
+        while deep < made_gates.SHADE_DEEP and not any(tree(x + dx * deep, z + dz * deep) for x, z in d['cells']):
+            deep += 1
+        if not deep:
+            continue
+        wide = x1 - x0 + 1 if dz else z1 - z0 + 1
+        uri, used, _, _ = pieces.by_rule('way_shade', wide)
+        height = zone['heights'][z0][x0] / 100 if 'heights' in zone else 0.0
+        at = [(x0 + x1 + 1) / 2 + dx * (deep - 1) / 2, round(height + 0.02, 4), (z0 + z1 + 1) / 2 + dz * (deep - 1) / 2]
+        rows.append(dict(model=uri, at=at, turn=next(t for side, t in made_edges.SIDES if side == (-dx, -dz)), scale=[1, 1, round(deep / made_gates.SHADE_DEEP, 4)]))
+        files |= {uri, *used}
+    return rows, files
 
 
 def way_open(zone):
@@ -3205,13 +3263,13 @@ def mounds(zone, kind, pieces, log):
         lone = json.load(f)['kinds'].get(kind, {}).get('lone')
     out, files, taken = [], set(), set()
     for group, x0, z0, side in [] if lone else boulder_blocks(zone):      # outdoors: FireRed's lone boulder is one rock, no mass with a lawn on it
-        made = pieces.boulder(land_boulder(zone), x0 + z0)
+        deep = max(z for _, z in group) - z0 + 1      # a tall boulder is one rock drawn out
+        made = pieces.boulder(land_boulder(zone), x0 + z0, small=side == 1 and deep == 1)
         if not made:
             continue
         uri, used, wide, _ = made
         scale = round(side / wide, 4) if wide else 1
         floor = boulder_heights(zone)[z0][x0] / 100 if 'heights' in zone else 0.0
-        deep = max(z for _, z in group) - z0 + 1      # a tall boulder is one rock drawn out
         out.append(dict(model=uri, at=[x0 + side / 2, round(floor - pieces.low.get(uri, 0) * scale, 4), z0 + deep / 2], turn=0,
                         scale=[scale, scale, round(scale * deep / side, 4)]))
         files |= {uri, *used}
@@ -3753,10 +3811,11 @@ def sea_rocks(zone, dress, pieces, log):
     return out, files
 
 
-def boulders(model):
+def boulders(model, small=False):
     """Up to two of Let's Go's own boulders out of a cave model's merged rock meshes (parts named iwa or stone), as `alone` gives one, the
-    tallest first, no two of one size: a run of faces sharing corners, about a cell wide, that stands up."""
-    found = {}
+    tallest first, no two of one size: a run of faces sharing corners, about a cell wide, that stands up. `small`: the two that stand
+    lowest for their width, for FireRed's small round boulder of one cell (a tall one is drawn over two cells)."""
+    found, flat = {}, {}
     for group in model['groups']:
         name = made_furniture.furniture.name_of(model['bones'], group['bone'])
         if 'iwa' not in name and 'stone' not in name:
@@ -3766,8 +3825,11 @@ def boulders(model):
             points = [p for n in run for p in faces[n][3]]
             wide, high, deep = (max(p[i] for p in points) - min(p[i] for p in points) for i in range(3))
             if BOULDER_WIDE[0] <= wide <= BOULDER_WIDE[1] and BOULDER_WIDE[0] <= deep <= BOULDER_WIDE[1] and BOULDER_HIGH[0] <= high <= BOULDER_HIGH[1]:
-                found.setdefault((round(high, 1), round(wide, 1), len(run)), (faces, run))
-    return [alone(model, *found[key]) for key in sorted(found, reverse=True)[:2]]
+                key = (round(high, 1), round(wide, 1), len(run))
+                found.setdefault(key, (faces, run))
+                flat.setdefault(key, high / max(wide, deep))
+    keys = sorted(found, key=flat.get)[:2] if small else sorted(found, reverse=True)[:2]
+    return [alone(model, *found[key]) for key in keys]
 
 
 def own_dress(zone):
@@ -4047,7 +4109,17 @@ def plain_patch(picture, side):
     return u / wide, v / high
 
 
-def counter_patch(worn):
+def band_patch(picture, side):
+    """(u, v) of the corner of the orangest square of `picture`, `side` of it wide; None where it holds no orange."""
+    a = np.asarray(picture.convert('RGB'), dtype=float)
+    high, wide = a.shape[:2]
+    across, down, step = max(1, round(wide * side)), max(1, round(high * side)), max(1, wide // 64)
+    found = max(((a[y:y + down, x:x + across].mean(axis=(0, 1)) @ (1.0, -0.5, -0.5), y, x)
+                 for y in range(0, high - down + 1, step) for x in range(0, wide - across + 1, step)), default=None)
+    return (found[2] / wide, found[1] / high) if found and found[0] > 60 else None
+
+
+def counter_patch(worn, pick=None):
     """(u, v, side) of the part of a counter's picture its made top wears, or None where its picture cannot be read. Let's Go paints the
     shadows of what stood on its own counter into that picture; ours stands bare."""
     if not worn:
@@ -4060,9 +4132,10 @@ def counter_patch(worn):
     path = name and os.path.join(pictures.texdir, name + '.png')
     if not (path and os.path.isfile(path)):
         return None
-    side = min(repeat, 0.25)
+    side = min(repeat, 0.25) if pick is None else min(repeat, 0.25) / 4      # a stripe is narrow
     with Image.open(path) as picture:
-        return (*plain_patch(picture, side), side)
+        found = (pick or plain_patch)(picture, side)
+        return found and (*found, side)
 
 
 def room_wear(romfs, world, work, asked):
@@ -4235,7 +4308,7 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
     stands = {(x, z) for x, z, _, _ in posts}
     drawn = made_rooms.walls(rows, height, pitch, repeat, set(stood) | stands, shown=stood_of(world, zone.get('zone')), counters=counters,
                              patch=counter_patch(dress.get('room_counter')), cap_patch=cap, sky=sky, beside=zone.get('tileset') not in made_tiled.SETS)
-    for quad in drawn + made_rooms.posts(posts, repeat) + made_rooms.wells(wells, WELL):
+    for quad in drawn + made_rooms.posts(posts, repeat, posts and counter_patch(dress.get('room_counter'), band_patch) or None) + made_rooms.wells(wells, WELL):
         quads.setdefault(quad[1], []).append(quad)
     out, files = [], set()
 
@@ -4867,7 +4940,7 @@ def made_blocked(rows, zone, pieces, log, hops=None):
                 out.append(dict(model=lip['model'], at=[x + 0.5, round(height(x, z) + lip.get('lift', 0), 4), z + 0.5], turn=turn, scale=[1, 1, 1]))
                 continue
         if outdoor and (what == 'boulder' or what in ('rock', 'made_rock') and dry(x, z)):      # on land a boulder: the sea's rocks lie half sunk
-            found = pieces.boulder(land_boulder(zone), x + z)
+            found = pieces.boulder(land_boulder(zone), x + z, small=True)
             if found:
                 uri, used, wide, _ = found
                 scale = min(1, round(1 / wide, 4)) if wide else 1
@@ -5652,9 +5725,12 @@ class Maker:
             # (a room whose black cells were shut: its record holds the rows beside the hash, and they are written again; the reader
             # writes every zone file anew)
             made_of, rows, drawn = recorded(record)
-            if made_of != held[name]:
+            today, then = dressed_of(zones[name]) if record else None, dressed_then(record)
+            if made_of != held[name] or then not in (None, today):
                 left.append(name)
             else:
+                if record and then is None:      # a record from before dresses were noted takes today's
+                    goes_on.record_model(world, name, [made_of, rows, drawn, today], record[1])
                 lay_again(world, name, zones[name], rows, drawn)
                 count()
         if not left:
@@ -5807,6 +5883,8 @@ class Maker:
                     placed_, worn_dress = placed_ + far, worn_dress | far_files
                     sea, sea_files = sea_rocks(zone, dress, pieces, log)
                     placed_, worn_dress = placed_ + sea, worn_dress | sea_files
+                    shades, shade_files = way_shades(zone, pieces)
+                    placed_, worn_dress = placed_ + shades, worn_dress | shade_files
                     taken = taken | stairwells(zone) | {tuple(c) for c in zone.get('pools', ())}      # no rock of a dress in a pool
                     busy = busy_of(world, name)
                     dry_falls = bool(made_water.falls_of(zone)) and not water_at_hand(romfs, work, zone, lakes)
@@ -5950,7 +6028,7 @@ class Maker:
                 # what gf2glb has read of this zone's models is let go: it holds every decoded mesh, and the whole world is one process
                 gf2glb.clear_caches()
                 if goes_on.on():
-                    goes_on.record_model(world, name, [held[name], shut_rows, on_town] if on_town else [held[name], shut_rows] if shut_rows else held[name], files)
+                    goes_on.record_model(world, name, [held[name], shut_rows, on_town, dressed_of(zones[name])], files)
                 if files:
                     made.append(name)
                     log('world: %s made (%d files, %d objects placed)' % (name, len(files), len(placed_)))
