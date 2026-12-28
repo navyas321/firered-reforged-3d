@@ -4893,6 +4893,26 @@ mod tests {
     }
 
     #[test]
+    fn a_noise_field_strays_each_particle_from_its_straight_way_and_no_farther_than_its_strength_carries() {
+        // PRESENT's sparks: Brilliant Diamond's noise module. Two born at one place with one speed take two ways.
+        let at = |more: &str| {
+            let m = brilliant(&format!(r#"{{"count":2,"life":50,"size":[1,1,1],"velocity":[0,10,0]{more}}}"#));
+            m.sprites(20., anchor).iter().map(|s| s.pos).collect::<Vec<_>>()
+        };
+        let straight = at("");
+        assert_eq!(straight[0], straight[1], "nothing else parts them");
+        assert_eq!(at(r#","noise":{"over":[[0,0,0,0]],"frequency":0.05}"#), straight, "a field of no strength moves nothing");
+        let strayed = at(r#","noise":{"over":[[0,5,5,5]],"frequency":0.05}"#);
+        let off = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt();
+        for p in &strayed {
+            let far = off(*p, straight[0]);
+            assert!(far > 0.02, "it strays: {far} m");
+            assert!(far <= 3f32.sqrt() * 5. * 20. * UNIT + 1e-4, "no farther than the strength carries in its age: {far} m");
+        }
+        assert!(off(strayed[0], strayed[1]) > 0.01, "each its own way: {strayed:?}");
+    }
+
+    #[test]
     fn a_particle_that_comes_down_on_its_floor_is_gone_and_its_child_is_born_there() {
         let text = r#"{"format":1,"move":{"rate":60,"end":90,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
             {"count":1,"life":20,"push":10,"direction":[0,-1,0],"floor":-50,"size":[1,1,1],"colour":[[0,1,0,0]]},
