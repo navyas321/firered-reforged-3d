@@ -193,7 +193,7 @@ mod tests {
     }
 
     const MIDDLE: Vec3 = Vec3::new(0., 0., -0.3);
-    const BATTLERS: [Vec3; 4] = [Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -2.2), Vec3::new(-0.3, 0., 3.9), Vec3::new(0.3, 0., -4.5)];
+    const BATTLERS: [Vec3; 4] = [Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -3.8), Vec3::new(-0.3, 0., 3.9), Vec3::new(0.3, 0., -6.1)];
 
     fn view() -> View<'static> {
         View { middle: MIDDLE, eye: Vec3::new(0.9, 1.5, 5.6), aim: Vec3::new(-0.1, 0.45, -1.0), lens: 42., battlers: &BATTLERS, shots: &[], body: (0.35, 1.7) }

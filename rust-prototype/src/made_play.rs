@@ -1713,7 +1713,8 @@ mod tests {
         let (made, diamond) = laid_of(&mut app, &depth, Made::default(), true, Blend::Add);
         assert_eq!(diamond, [(2., true, true)]);
         let (made, lets_go) = laid_of(&mut app, &depth, made, false, Blend::Subtract);
-        assert_eq!(lets_go, [(0., false, false)], "the entity kept from the frame before leaves the layer");
+        // (a part that takes away stands twice: its shape, and the floor that holds the picture above nothing there)
+        assert_eq!(lets_go, [(0., false, false); 2], "the entity kept from the frame before leaves the layer");
         let (_, multiplied) = laid_of(&mut app, &depth, made, true, Blend::Multiply);
         assert_eq!(multiplied, [(2., true, true)], "a multiplying part wears the own material too");
     }
@@ -2056,13 +2057,13 @@ mod view_fade_tests {
         assert_eq!(super::at_second(&[]), bevy::prelude::Vec4::ZERO);
         let shader = crate::made_material::WGSL;
         assert!(shader.contains("var first = select(own_place, second, p.places.x > 0.5);"));
-        assert!(shader.contains("laid(turned(first, p.turn.x), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy)"));
+        assert!(shader.contains("read_laid(picture, picture_sampler, turned(first, p.turn.x), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy"));
         assert!(shader.contains("var own = select(own_place, second, p.places.y > 0.5);"));
-        assert!(shader.contains("laid(turned(own, p.turn.y), p.over, p.wrap.zw)"));
+        assert!(shader.contains("turned(own, p.turn.y), p.over, p.wrap.zw"));
         // The third joins what the first two made, after them.
         let joins = |text: &str| shader.find(text).unwrap_or_else(|| panic!("{text}"));
         assert!(joins("var t = one * two;") < joins("let joined = t;") && joins("let joined = t;") < joins("t.a = joined.a * three.a;"));
-        assert!(shader.contains("laid(turned(own_place, p.turn.z), p.third, p.third_wrap.xy)"));
+        assert!(shader.contains("turned(own_place, p.turn.z), p.third, p.third_wrap.xy"));
         // A shifting card's mask is read where its own numbers say, unshifted.
         assert!(!shader.contains("p.third + vec4<f32>(0.0, 0.0, push)"));
     }

@@ -79,6 +79,10 @@ pub fn fitted_by(clips: &[Clip], battlers: &[Battler], safe: Safe, walls: &[[[f3
                 if !b.trainer && !inside(&carried, &[(b.at, b.height)], safe, true) {
                     carried = drawn_back(&carried, &[(b.at, b.height)]);
                 }
+                // (a trainer's clip never shows a Pokemon with its head over the picture's top: the tallest kind stands whole)
+                if b.trainer && cuts_a_head(&carried, &pokemon, safe) {
+                    continue;
+                }
                 if inside(&carried, &[(b.at, b.height)], safe, false) && clear(&carried, &[(b.at, b.height)], &walls) {
                     let (mut played, may) = also(&carried, std::slice::from_ref(b));
                     if may {
@@ -335,25 +339,39 @@ pub fn keeps(clip: &Clip, battlers: &[([f32; 3], f32)], safe: Safe) -> bool {
 
 /// `keeps`, or with `head` false only the middle of each asked: a clip by one of them may come close enough to cut its head off.
 fn inside(clip: &Clip, battlers: &[([f32; 3], f32)], safe: Safe, head: bool) -> bool {
-    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     (0..clip.position.len()).all(|i| {
-        let (eye, q) = (clip.position[i], clip.rotation[i]);
-        let fov = match &clip.fov {
-            Lens::One(f) => *f,
-            Lens::Each(f) => f[i.min(f.len() - 1)],
-        };
-        let (ahead, right, up) = (turned(q, [0., 0., -1.]), turned(q, [1., 0., 0.]), turned(q, [0., 1., 0.]));
-        let half = (fov / 2.).tan();
-        let seen = |p: [f32; 3]| {
-            let rel = std::array::from_fn(|a| p[a] - eye[a]);
-            let z = dot(rel, ahead);
-            (z > 0.3).then(|| (0.5 + dot(rel, right) / z / half / safe.aspect / 2., 0.5 - dot(rel, up) / z / half / 2.))
-        };
+        let seen = |p: [f32; 3]| seen_at(clip, i, safe.aspect, p);
         // The middle of its body is what must be clear (a near Pokemon's feet may run under the text box's edge, as in Let's Go);
         // its head stays in the picture.
         battlers.iter().all(|&(feet, height)| {
             let (Some(middle), Some(top)) = (seen([feet[0], feet[1] + height / 2., feet[2]]), seen([feet[0], feet[1] + height, feet[2]])) else { return false };
             (0. ..=1.).contains(&middle.0) && (0. ..=safe.bottom).contains(&middle.1) && (!head || top.1 >= 0.) && !safe.cards.iter().any(|&(l, r, b)| (l..=r).contains(&middle.0) && middle.1 < b)
+        })
+    })
+}
+
+/// Where `p` stands in the picture of frame `i` of `clip`, as shares from its top left; none behind the eye.
+fn seen_at(clip: &Clip, i: usize, aspect: f32, p: [f32; 3]) -> Option<(f32, f32)> {
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let (eye, q) = (clip.position[i], clip.rotation[i]);
+    let fov = match &clip.fov {
+        Lens::One(f) => *f,
+        Lens::Each(f) => f[i.min(f.len() - 1)],
+    };
+    let (ahead, right, up) = (turned(q, [0., 0., -1.]), turned(q, [1., 0., 0.]), turned(q, [0., 1., 0.]));
+    let half = (fov / 2.).tan();
+    let rel = std::array::from_fn(|a| p[a] - eye[a]);
+    let z = dot(rel, ahead);
+    (z > 0.3).then(|| (0.5 + dot(rel, right) / z / half / aspect / 2., 0.5 - dot(rel, up) / z / half / 2.))
+}
+
+/// Whether some frame of `clip` shows the body of one of `battlers` with its head over the picture's top.
+fn cuts_a_head(clip: &Clip, battlers: &[([f32; 3], f32)], safe: Safe) -> bool {
+    let shown = |p: Option<(f32, f32)>| p.is_some_and(|p| (0. ..=1.).contains(&p.0) && (0. ..=1.).contains(&p.1));
+    (0..clip.position.len()).any(|i| {
+        battlers.iter().any(|&(feet, height)| {
+            let at = |share: f32| seen_at(clip, i, safe.aspect, [feet[0], feet[1] + height * share, feet[2]]);
+            [0.25, 0.5, 0.75].iter().any(|&s| shown(at(s))) && at(1.).is_some_and(|top| top.1 < 0.)
         })
     })
 }
@@ -629,6 +647,17 @@ mod tests {
         assert_eq!(ok, [true]);
         assert!(keeps(&clips[0], &[(tall.at, tall.height)], safe) && !clips[0].cuts_head, "{:?}", clips[0].position);
         assert!(clips[0].position[0][2] > -2.2 + 3.5, "stood back along its own line of sight: {:?}", clips[0].position);
+    }
+
+    /// BUG-5e1a7b8f: a clip told about RED showed ONIX before him with its head over the picture's top.
+    #[test]
+    fn a_trainers_clip_never_cuts_a_pokemons_head() {
+        let safe = Safe { aspect: 16. / 9., bottom: 0.74, cards: [(0., 0.3, 0.2), (0.7, 1., 0.2)] };
+        let by = Clip { name: "w".into(), fps: 1., fov: Lens::One(0.8), position: vec![[0., 1., 4.]], rotation: vec![[0., 0., 0., 1.]], subject: 2, anchor: 0, size: [1.; 4], ..Clip::default() };
+        let red = Battler { at: [0.8, 0., -1.], yaw: 0., height: 1.6, own: true, trainer: true };
+        let foe = |height| Battler { at: [-0.8, 0., 0.], yaw: 0., height, own: false, trainer: false };
+        assert_eq!(fitted(&[by.clone()], &[red, foe(1.5)], safe, &[]).1, [true]);
+        assert_eq!(fitted(&[by], &[red, foe(8.8)], safe, &[]).1, [false]);
     }
 
     #[test]

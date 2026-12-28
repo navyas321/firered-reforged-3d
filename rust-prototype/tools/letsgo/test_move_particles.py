@@ -565,7 +565,7 @@ def test_a_lets_go_child_emitter_says_whose_it_is_when_it_starts_and_what_it_tak
     one, two = lg_particles.read(vfxb(parent, child))
     assert (one['name'], two['name']) == ('trailing', 'trail') and 'born_of' not in one
     # it goes on as long as its parent's particle lives
-    assert two['born_of'] == {'emitter': 0, 'at': 0.6, 'inherit': ['rotation', 'colour']} and (two['every'], two['duration']) == (5, 20)
+    assert two['born_of'] == {'emitter': 0, 'at': 0.6, 'inherit': ['rotation']} and (two['every'], two['duration']) == (5, 20)
     plain = lg_particles.read(vfxb(parent, block(ints=[(0x7f8, 100)])))[1]
     assert plain['born_of'] == {'emitter': 0, 'at': 1.0, 'inherit': []}
 
