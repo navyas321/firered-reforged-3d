@@ -3,5 +3,5 @@
   "areas": "all",
   "changes": "A move model's piece without weights stands in its own bone's space, and a light on a track with no model lights the move's models",
   "gains": "SHARPEN's pieces fold into a cube and are lit from the side, and Swords Dance's swords stand in a ring",
-  "at": "2.2.4"
+  "at": "2.2.5"
 }
