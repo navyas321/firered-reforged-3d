@@ -3207,6 +3207,15 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
         else:
             row = z + (2 if (x, z) in feet else 1)      # the ground it stands on, not the block's corner: a foot lay half a cell under it
             fir(stand[0], min(height(x, row), height(x + 1, row)), stand[1], MOUTH if grow == MOUTH or full(x, z, stand) else 1)
+    for x, z in blocks:      # four blocks' round crowns leave a lane of lawn each way between them: a fir stands where they meet (BUG-5e1a7c00)
+        deep = 3 if (x, z) in feet else 2
+        if not {(x + 2, z), (x, z + deep), (x + 2, z + deep)} <= set(blocks):
+            continue
+        stand = x + 2.0, z + deep + 0.0
+        large = dict(at=[stand[0], 0, stand[1]], scale=[dress['wall_scale'] * MOUTH])
+        if dress.get('wall_profile') and any(hides([large], dress['wall_profile'], dress['pitch'], (a, b), floor_at) for a, b in open_ if 0 < stand[1] - b - 0.5 < 8 and abs(stand[0] - a - 0.5) < 2):
+            continue
+        fir(stand[0], min(height(x + i, z + k) for i in (1, 2) for k in (deep - 1, deep)), stand[1], MOUTH)
     for a, b in left if 'wall_scale' in dress else ():      # a foot no block stood on has its own fir
         fir(a, height(int(a), int(b)), b, MOUTH)
     for z, row in enumerate(cells):

@@ -4766,6 +4766,10 @@ def test_a_town_s_wood_stands_one_tree_to_each_of_fire_red_s_two_by_two():
     one = dict(zone='isle', kind='town', cells=['...', '###', '...'], walls=['   ', 'ttt', '   '])
     out = make_zone.dressed(one, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False)
     assert sorted(r['at'][0] for r in out if r['model'] == 'w') == [0.5, 1.5, 2.5], 'a line one deep keeps a tree a cell'
+    # BUG-5e1a7c00, Bond Bridge: round crowns on two-by-two blocks left lanes of lawn and the sea between them; a fir stands where four meet
+    deep = dict(zone='isle', kind='town', cells=['####'] * 4 + ['....'], walls=['tttt'] * 4 + ['    '])
+    out = make_zone.dressed(deep, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False)
+    assert (2.0, 2.0) in [(r['at'][0], r['at'][2]) for r in out if r['model'] == 'w'], out
 
 
 def test_dotted_hole_stands_pale_as_fire_red_s_does():
