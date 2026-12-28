@@ -1900,17 +1900,106 @@ def test_a_card_in_its_emitter_s_plane_holds_its_emitter_s_turn_once(monkeypatch
     assert meshed['turn3'][0] == [0.6632, 0.0] and meshed['turn3'][1] == [1.5708, 0.0] and 'plane' not in meshed
 
 
+def part(keys, switch=1, loop=0, third=0):
+    """An animation part's body: keys as (x, y, z, frame)."""
+    return struct.pack('<4B2I', switch, loop, third, 0, len(keys), 0) + b''.join(struct.pack('<4f', *k) for k in keys)
+
+
+def lg_file(*names):
+    path = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'),
+                        'bin', 'battle', 'waza', 'particle', *names)
+    if not os.path.isfile(path):
+        pytest.skip('no Let\'s Go files here')
+    with open(path, 'rb') as f:
+        return {e['name']: e for e in lg_particles.read(f.read())}
+
+
 def test_an_emitters_own_size_keys_are_read():
-    """SOLAR BEAM's rings at the foe: the emitter's size goes from 0.6 to 1.5 over the six frames it bears in (the EASL part: a
-    switch, a number of keys, a loop, then x, y, z and the emitter's frame for each)."""
-    body = struct.pack('<3I8f', 1, 2, 0, 0.6, 0.1, 0.6, 74, 1.5, 0.1, 1.5, 80)
+    """SOLAR BEAM's rings at the foe: the emitter's size goes from 0.6 to 1.5 over the six frames it bears in (the EASL part)."""
     e = {}
-    lg_particles.sized_over(e, body)
+    lg_particles.keyed(e, 'EASL', part([(0.6, 0.1, 0.6, 74), (1.5, 0.1, 1.5, 80)]), block())
     assert e['size_over'] == [[74.0, 0.6, 0.1, 0.6], [80.0, 1.5, 0.1, 1.5]]
-    for other in (struct.pack('<3I', 0, 0, 0), struct.pack('<3I4f', 65537, 1, 0, 2, 2, 2, 0)):
-        e = {}
-        lg_particles.sized_over(e, other)
-        assert e == {}
+
+
+def test_a_part_s_keys_are_read_whatever_its_third_byte():
+    keys = [(1, 2, 3, 0), (4, 5, 6, 10)]
+    one, other = lg_particles.keys_of(part(keys), 3), lg_particles.keys_of(part(keys, third=1), 3)
+    assert one == other == [[0.0, 1.0, 2.0, 3.0], [10.0, 4.0, 5.0, 6.0]]
+    assert lg_particles.keys_of(part(keys, loop=1), 3) == [] and lg_particles.keys_of(part(keys)[:-4], 3) == []
+
+
+def test_dragon_pulses_rings_say_their_sizes():
+    made = lg_file('ew406', 'ew406_at_st02_charge.ptcl')
+    assert made['ring02_lo']['size_over'] == [[0.0, 20.0, 20.0, 20.0], [20.0, 60.0, 60.0, 60.0]]
+
+
+def test_a_late_emitters_path_counts_from_the_effects_start():
+    assert [k[0] for k in lg_file('ew063', 'ew063_beam.ptcl')['ring_smoke']['path']] == [-24.0, -4.0]
+    beam = lg_file('ew060', 'ew060_at_beam.ptcl')
+    assert [k[0] for k in beam['grain03_nor']['path']] == [-4.0, 12.0] and [k[0] for k in beam['top']['path']] == [0.0, 16.0]
+
+
+def test_a_birth_shapes_scale_is_read():
+    flat = block(floats=[(0x85c, 50), (0x860, 50), (0x864, 50), (0x868, 1.0), (0x86c, 0.2), (0x870, 1.0), (0x7a0, 1.0), (0x7a4, 1.0), (0x7a8, 1.0)])
+    e = lg_particles.emitter('made', flat)
+    lg_particles.scaled(e, flat)
+    assert e['radius'] == [50.0, 10.0, 50.0] and 'scale_over' not in e
+    e = lg_particles.emitter('made', flat)
+    lg_particles.keyed(e, 'EASS', part([(2, 2, 2, 0), (12, 12, 12, 16)]), flat)
+    lg_particles.scaled(e, flat)
+    assert e['radius'] == [50.0, 50.0, 50.0] and e['radius_over'] == [[0.0, 2.0, 2.0, 2.0], [16.0, 12.0, 12.0, 12.0]]
+
+
+def test_explosions_ground_ring_says_how_far_out_it_is_born():
+    ring = lg_file('ew153', 'ew153_df_hit_under.ptcl')['hit_ring']
+    assert ring['radius_over'] == [[0.0, 2.0, 2.0, 2.0], [30.0, 40.0, 40.0, 40.0], [60.0, 50.0, 50.0, 50.0]]
+
+
+def test_an_emitters_own_scale_is_read():
+    ten = block(floats=[(0x7a0, 10), (0x7a4, 10), (0x7a8, 10), (0x868, 1.0), (0x86c, 1.0), (0x870, 1.0)])
+    e = lg_particles.emitter('made', ten)
+    lg_particles.scaled(e, ten)
+    assert e['scale_over'] == [[0.0, 10.0, 10.0, 10.0]]
+    e = lg_particles.emitter('made', ten)
+    lg_particles.keyed(e, 'EAES', part([(1, 1, 1, 0), (3, 3, 3, 10)]), ten)
+    lg_particles.scaled(e, ten)
+    assert e['scale_over'] == [[0.0, 1.0, 1.0, 1.0], [10.0, 3.0, 3.0, 3.0]]
+
+
+def test_how_many_are_born_is_read_by_the_frame():
+    e = {}
+    lg_particles.keyed(e, 'EATR', part([(0, 0, 0, 0), (8, 0, 0, 12), (0, 0, 0, 48)]), block())
+    assert e['count_over'] == [[0.0, 0.0], [12.0, 8.0], [48.0, 0.0]]
+
+
+def test_an_emitters_own_alpha_and_colour_are_read():
+    e = {}
+    lg_particles.keyed(e, 'EAA0', part([(0, 1, 1, 6), (1, 1, 1, 30)]), block())
+    lg_particles.keyed(e, 'EAC0', part([(0.05, 0.55, 0.87, 0), (1, 1, 1, 80)]), block())
+    assert e['own_alpha'] == [[6.0, 0.0], [30.0, 1.0]]
+    assert e['own_colour'] == [[0.0, 0.05, 0.55, 0.87], [80.0, 1.0, 1.0, 1.0]]
+
+
+def test_speeds_falls_and_lives_are_read_by_the_frame():
+    heavy = block(floats=[(0xb0, 0.0), (0xb4, -1.0), (0xb8, 0.0)])
+    e = {}
+    for tag, keys in (('EAOV', [(10, 0, 0, 0)]), ('EADV', [(3, 0, 0, 0), (1, 0, 0, 20)]), ('EAGV', [(0, 0, 0, 18), (0.08, 0, 0, 124)]),
+                      ('EAPL', [(68, 0, 0, 0), (41, 0, 0, 54)])):
+        lg_particles.keyed(e, tag, part(keys), heavy)
+    assert e['out_over'] == [[0.0, 10.0]] and e['push_over'] == [[0.0, 3.0], [20.0, 1.0]]
+    assert e['fall_over'] == [[18.0, 0.0, 0.0, 0.0], [124.0, 0.0, -0.08, 0.0]] and e['life_over'] == [[0.0, 68.0], [54.0, 41.0]]
+
+
+def test_an_emitters_turn_keys_are_radians():
+    e = {}
+    lg_particles.keyed(e, 'EAER', part([(90, 0, 0, 0), (90, 0, 540, 180)]), block())
+    assert e['tilt_over'] == [[0.0, 1.5708, 0.0, 0.0], [180.0, 1.5708, 0.0, 9.4248]]
+
+
+def test_a_child_keeps_none_of_the_lists():
+    e = {'size_over': [[0, 1, 1, 1]], 'scale_over': [[0, 1, 1, 1]], 'own_alpha': [[0, 1]]}
+    lg_particles.child(e, block(), 0, 10, [1.0, 1.0, 1.0])
+    assert not {'size_over', 'scale_over', 'own_alpha'} & set(e)
 
 
 def test_solar_beams_rings_at_the_foe_say_their_sizes():
