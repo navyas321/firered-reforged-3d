@@ -220,6 +220,8 @@ pub(super) enum Ask {
     PanOf(u16, i32),
     /// A made move's own wave, by its file.
     Wave(String),
+    /// The same at a pan: one its file says is heard from one of the two.
+    WaveAt(String, i32),
 }
 
 /// GetHPBarLevel's HP_BAR_RED (battle_interface.c): not full, and 1 to 9 of the bar's 48 pixels.
@@ -242,6 +244,14 @@ pub(super) fn string_sounds(id: &str) -> Vec<String> {
 /// player's side, SOUND_PAN_TARGET 63 for the other; SE_FAINT the same in each controller's faint).
 pub(super) fn effect_pan(side: usize) -> i32 {
     if side & 1 == 0 { -64 } else { 63 }
+}
+
+/// A made wave's ask: panned to the side its file says it is heard from, plain where the file does not say.
+fn own_wave(path: String, heard: Option<u8>, side: usize, target: usize) -> Ask {
+    match heard {
+        Some(who) => Ask::WaveAt(path, effect_pan(if who == 0 { side } else { target })),
+        None => Ask::Wave(path),
+    }
 }
 
 /// FireRed's pan for a side's cries (battle_controller_player.c -25, battle_controller_opponent.c 25).
@@ -2042,11 +2052,13 @@ impl Player {
         let Some(made) = self.light_file(id) else { return };
         self.look_serial = self.look_serial.wrapping_add(1);
         let secs = made.secs(0);
-        for (at, wave) in made.own_sounds(0).unwrap_or_default() {
+        for (at, wave, heard) in made.own_sounds(0).unwrap_or_default() {
+            // (its points are all the one Pokemon's)
+            let ask = own_wave(wave, heard, side, side);
             if at <= 0. {
-                self.sounds.push(Ask::Wave(wave));
+                self.sounds.push(ask);
             } else {
-                self.later.push((at, Ask::Wave(wave)));
+                self.later.push((at, ask));
             }
         }
         // (a slot of its own, so the move's look runs on beside it; its points are all the hit Pokemon's)
@@ -2502,7 +2514,7 @@ impl Player {
         match made.and_then(|m| m.own_sounds(turn).map(|theirs| (m, theirs))) {
             Some((m, theirs)) => {
                 m.wave_lines(move_id, turn).iter().for_each(|line| eprintln!("{line}"));
-                self.start_own_cues(theirs, delay);
+                self.start_own_cues(theirs, delay, side, target);
                 // The voice the move asks for beside them; our own cues carry their own cries.
                 for (at, who) in m.cries(turn) {
                     let of = [side, target][who];
@@ -2520,13 +2532,14 @@ impl Player {
         }
     }
     /// A made move's own waves, each at its time from the look's start, as `start_cues` asks ours.
-    fn start_own_cues(&mut self, waves: Vec<(f32, String)>, delay: f32) {
+    fn start_own_cues(&mut self, waves: Vec<(f32, String, Option<u8>)>, delay: f32, side: usize, target: usize) {
         self.look_cues = waves.len();
-        for (at, path) in waves {
+        for (at, path, heard) in waves {
+            let ask = own_wave(path, heard, side, target);
             if at + delay <= 0. {
-                self.sounds.push(Ask::Wave(path));
+                self.sounds.push(ask);
             } else {
-                self.later.push((delay + at, Ask::Wave(path)));
+                self.later.push((delay + at, ask));
             }
         }
     }
@@ -3720,6 +3733,10 @@ pub(super) fn play(sounds: &mut firered_native_prototype::sound::Sounds, data: &
             eprintln!("[move-sound] playing {}", path.rsplit(['/', '\\']).next().unwrap_or(&path));
             sounds.wave(&path)
         }
+        Ask::WaveAt(path, pan) => {
+            eprintln!("[move-sound] playing {} at pan {pan}", path.rsplit(['/', '\\']).next().unwrap_or(&path));
+            sounds.wave_panned(&path, pan)
+        }
     }
     Ok(())
 }
@@ -4571,6 +4588,10 @@ fainted!".into(), id: None },
         };
         let theirs = cues(Some(&made(r#","waves":["b"]"#)));
         assert_eq!(theirs, (2, vec![Ask::Wave("a".into())], vec![(0.5, Ask::Wave("b".into()))]));
+        // A wave the file says is heard from one of the two is panned to that one's side, as FireRed pans a side's sounds.
+        let sided = made(r#","heard":1,"waves":["b"]},{"at":0,"to":0,"do":"sound","cue":"c","heard":0,"waves":["c"]"#);
+        let heard = cues(Some(&sided));
+        assert_eq!((heard.1, heard.2), (vec![Ask::Wave("a".into()), Ask::WaveAt("c".into(), -64)], vec![(0.5, Ask::WaveAt("b".into(), 63))]));
         let ours = cues(None);
         assert!(ours.0 == 3 && ours.2.iter().all(|(_, a)| !matches!(a, Ask::Wave(_))), "{ours:?}");
         assert_eq!(cues(Some(&made(""))), ours);

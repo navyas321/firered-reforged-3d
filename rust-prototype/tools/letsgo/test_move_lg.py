@@ -60,6 +60,19 @@ def test_a_sound_is_kept_as_a_time_mark_and_a_negative_word_stays_negative():
                              {'at': 2, 'to': 2, 'do': 'model_turn', 'handle': 11, 'rot': [-60.0, 180.0, 0.0], 'relative': 1, 'ease': 0}]
 
 
+def test_the_record_beside_a_sound_says_whom_it_is_heard_from():
+    """Let's Go's 0x78 stands on a sound cue's frame and track (332 of 332); its second word is the side of the particle
+    placed at that frame (143 of 144): 0 the user, 1 the target (a reading of the files)."""
+    def cue(at, track, name):
+        return record(at, at, track, 0x70, (7,), text=name, text_size=64)
+
+    def beside(at, track, who):
+        return record(at, at, track, 0x78, (1, who, 0, 0, 0, 0))
+
+    move = lg.read(timeline(cue(10, 3, 'a'), beside(10, 3, 1), cue(20, 3, 'b'), beside(20, 3, 0), cue(30, 3, 'c'), beside(30, 4, 1)), 1)
+    assert [(s['cue'], s.get('heard')) for s in move['steps']] == [('a', 1), ('b', 0), ('c', None)]
+
+
 def test_a_particle_records_fifth_word_after_its_path_is_the_frames_it_has_already_run():
     """AURORA BEAM's beam on the target holds 80 there, nearly every other move's record 0 (a reading: the place of a move's
     pre-run, as a scene's record holds it in its own)."""

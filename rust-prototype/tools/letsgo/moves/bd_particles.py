@@ -170,7 +170,7 @@ COMBINES = {0: 'colour', 1: 'picture', 2: 'mix', 3: 'add'}
 DRAWS = {0: 'billboard', 1: 'stretched', 2: 'flat', 3: 'upright', 4: 'mesh', 5: 'none'}
 # (`_SrcColor`, `_DestColor`, `_BlendOpColor`), Unity's numbers (0 zero, 1 one, 3 source colour, 4 one less what is behind, 5 source
 # alpha, 10 one less source alpha; op 0 add, 2 what is behind less the picture): the word, and what else the player is to do. (1, 0)
-# is drawn solid, its picture not cut by its alpha (a reading); (1, 1) adds with the alpha taken for 1 (a reading).
+# is drawn solid (a reading); (1, 1) adds with the alpha taken for 1 (a reading). Each is cut where its material asks the alpha test.
 # The particle shader's pass takes its blend from these numbers, so two more are said by what they do: (3, 10, 0) the colour
 # times itself over what is behind ("squared"), (5, 10, 2) the picture taken from what is behind ("reverse"). (5, 0, 0), nothing
 # of what is behind, stays unread: its material also asks for the alpha test, which is not read.
@@ -220,6 +220,52 @@ def component_picture(image, sx, sy, across=1, down=1, turn=0.0):
     if sx < 0:
         out = out.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
     return out.transpose(Image.Transpose.FLIP_TOP_BOTTOM) if sy < 0 else out
+
+
+def slot_said(controller, k):
+    """(turn, across, down) a `MaterialController` gives its picture `k`: each slot has its own, unturned and once where it says none."""
+    turns_, scales = controller.get('_UvRotation') or [], controller.get('_UvScale0') or []
+    return (turns_[k]['x'] if k < len(turns_) else 0.0, *(scale_said(scales[k]) if k < len(scales) else (1.0, 1.0)))
+
+
+def held_at_edge(image, sx, sy, wrap):
+    """(picture, across, down): a picture clamped on an axis (`wrap` 1 across, down) holds its edge above 1 there instead of
+    repeating, from the lower left as `component_picture` lays it; the axis that is so filled is then laid once."""
+    w, h = image.size
+    if wrap[0] == 1 and sx > 1:
+        out = image.crop((0, 0, max(w, round(w * sx)), h))
+        out.paste(image.crop((w - 1, 0, w, h)).resize((out.width - w, h)), (w, 0))
+        image, sx, w = out, 1.0, out.width
+    if wrap[1] == 1 and sy > 1:
+        out = image.crop((0, 0, w, max(h, round(h * sy))))
+        out.paste(image, (0, out.height - h))
+        out.paste(image.crop((0, 0, w, 1)).resize((w, out.height - h)), (0, 0))
+        image, sy = out, 1.0
+    return image, sx, sy
+
+
+def laid_apart(first, layers, own, sx, sy, across, down, turn):
+    """The joined picture where a further picture's slot says other than the first's: each is laid by its own (`own`, as
+    `slot_said` gives them) and they are joined then. A further picture's quarter turn turns it whole, not cell by cell: the
+    turn is of the coordinates after the sheet's cell, so a strip of frames across lies down the sheet (RAIN DANCE's splash,
+    BUG-5e1a7c1b)."""
+    from PIL import Image
+    base = component_picture(first, sx, sy, across, down, turn)
+    laid, turned = [], False
+    for (layer, times, *blends), (its_turn, x, y, wrap) in zip(layers, own):
+        quarters = round(its_turn / (math.pi / 2)) % 4
+        if quarters:
+            layer = layer.transpose((None, Image.Transpose.ROTATE_90, Image.Transpose.ROTATE_180, Image.Transpose.ROTATE_270)[quarters])
+            turned = True
+            wrap = wrap[::-1] if quarters % 2 else wrap
+        if across * down == 1:
+            layer, x, y = held_at_edge(layer, x, y, wrap)
+        if (x, y) != (1.0, 1.0):
+            layer = component_picture(layer, x, y, across, down)
+        laid.append((layer, times, *blends))
+    if turned:      # the turned picture's frames are the measure: the first's cells, long and thin after their turn, are brought to it
+        base = base.resize(laid[0][0].size)
+    return combined(base, laid)
 
 
 def scale_said(scale):
@@ -903,6 +949,9 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
             e['blend'], also = BLENDS[pair]
             if also:
                 e[also] = True
+            # (an alpha test cuts a card that takes its place or adds whole, as Unity's does: without it each showed its square)
+            if pair[0] == 1 and material.get('_AlphaTest') == 7 and material.get('_AlphaRef', 0) > 0:
+                e['alpha_ref'] = _n(material['_AlphaRef'])
         elif pair == (5, 0, 0) and material.get('_AlphaTest') == 7 and material.get('_AlphaRef', 0) > 0:
             # Nothing of what is behind, behind an alpha test (Unity's 7: kept at or above the reference): the kept texels take
             # its place, the colour times the alpha, and write depth as solid things do.
@@ -1559,6 +1608,7 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
     worn = {}                                           # a game object's first material: its numbers and its picture's name
     dissolves = {}                                      # a dissolving part's further pictures (`dissolve_pictures`)
     flow_only = set()                                   # game objects left out: nothing of ours can colour them
+    apart_laid = {}                                     # a joined picture whose further ones are steered each by itself
     from . import lg_particles                          # (it imports this module)
     controllers, pushes = {}, {}                        # a game object's `MaterialController`; what a pushed part wears
     for o in bundles.of_type('MonoBehaviour'):
@@ -1633,6 +1683,14 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
                 furthers[t['m_GameObject']['m_PathID']] = [name, *joins]
             more, layers = layers_of(bundles, material, tree, floats, (apart, further))
             if layers:
+                steers = controllers.get(t['m_GameObject']['m_PathID'])
+                if steers and t['m_GameObject']['m_PathID'] not in pushes:
+                    envs = dict(tree['m_SavedProperties']['m_TexEnvs'])
+                    own = [(*slot_said(steers, int(n[-1])), placing(envs[n], bundles.ref(material, envs[n]['m_Texture']).read())[2])
+                           for n in multiplied(floats, (apart, further))
+                           if envs.get(n) and envs[n]['m_Texture']['m_PathID'] and bundles.ref(material, envs[n]['m_Texture'])]
+                    if any(o[:3] != slot_said(steers, 0) for o in own):
+                        apart_laid[t['m_GameObject']['m_PathID']] = image, layers, own
                 image = combined(image, layers)
             picture = held.m_Name + suffix + more
             linear = getattr(held, 'm_ColorSpace', 1) == 0      # Unity: 0 its values are linear ones
@@ -1678,7 +1736,12 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             if component_applies(renderer['m_RenderMode'], turn, sx, sy):
                 worn_as = '%s-part%g,%g' % (picture, sx, sy) + ('' if across * down == 1 else ',%dx%d' % (across, down)) + (',turn%d' % (round(turn / (math.pi / 2)) % 4) if turn else '')
                 if images is not None:
-                    images.setdefault(worn_as, component_picture(images[picture], sx, sy, across, down, turn))
+                    own = apart_laid.get(t['m_GameObject']['m_PathID'])
+                    if own:
+                        worn_as += ',own'
+                        images.setdefault(worn_as, laid_apart(*own, sx, sy, across, down, turn))
+                    else:
+                        images.setdefault(worn_as, component_picture(images[picture], sx, sy, across, down, turn))
                     picture = worn_as
             else:
                 made['unapplied'] = True

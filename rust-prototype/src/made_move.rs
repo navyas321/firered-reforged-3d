@@ -129,6 +129,8 @@ pub struct Step {
     pub cue: String,
     /// A sound's own waves (made by Setup from the game's banks; by path once read from a folder).
     pub waves: Vec<String>,
+    /// Whom a sound is heard from: 0 the user, 1 the target; none where its file does not say.
+    pub heard: Option<u8>,
     /// The radial blur's takes (`blur`).
     pub samples: i32,
     /// A particle that goes with a model (`particle_follow_model`): whether it takes the model's place, facing and size.
@@ -914,6 +916,9 @@ fn falls(lets_go: bool, tint: [f32; 4]) -> bool {
     let most = tint[0].max(tint[1]).max(tint[2]);
     lets_go && tint[3] < 0.5 && most > 0. && most <= 0.1 + f32::EPSILON
 }
+
+/// The most of the light a near-black screen colour of Let's Go takes from its arena.
+const BLACK_MOST: f32 = 0.7;
 
 /// Whether a move's model is ground the Pokemon are seen on, by its file's name (EARTHQUAKE's and FISSURE's floors, SEISMIC
 /// TOSS's earth): the files have no word for it, so the name is our reading.
@@ -1753,16 +1758,16 @@ impl Made {
         self.steps.iter().any(|s| s.what == "sound" && s.waves.is_empty())
     }
 
-    /// The move's own sounds in hit `turn`'s look, as (seconds in, wave file); None unless it has some and every one is made
+    /// The move's own sounds in hit `turn`'s look, as (seconds in, wave file, whom it is heard from); None unless it has some and every one is made
     /// (our own cues play then).
-    pub fn own_sounds(&self, turn: u8) -> Option<Vec<(f32, String)>> {
+    pub fn own_sounds(&self, turn: u8) -> Option<Vec<(f32, String, Option<u8>)>> {
         let (from, to) = self.span(turn);
         let mut out = Vec::new();
         for s in self.steps.iter().filter(|s| s.what == "sound" && s.at >= from && s.at <= to) {
             if s.waves.is_empty() {
                 return None;
             }
-            out.extend(s.waves.iter().map(|w| ((s.at - from) / self.rate, w.clone())));
+            out.extend(s.waves.iter().map(|w| ((s.at - from) / self.rate, w.clone(), s.heard)));
         }
         Some(out).filter(|o| !o.is_empty())
     }
@@ -1960,6 +1965,12 @@ impl Made {
         let behind = if back_on && back[3] > 0. { back } else { [0.; 4] };
         (out.tint, out.on_backdrop) = if fade[3] > 0. { (fade, false) } else { (behind, behind[3] > 0.) };
         out.under = if fade[3] > 0. { behind } else { [0.; 4] };
+        // Let's Go never lays its arena wholly under black: its film of MEGAHORN's hit shows floor, water and trees plain under a
+        // screen colour the file gives at 1.0 (a reading of one small picture: about 0.6 of their screen values, so 0.3 of the
+        // light). An arena the file hides is another matter, and a colour is the file's own.
+        if !self.screen && out.on_backdrop && arena && out.tint[..3].iter().all(|&v| v <= 0.1) {
+            out.tint[3] = out.tint[3].min(BLACK_MOST);
+        }
         // (by the file's own numbers, ahead of what follows)
         out.falls = out.on_backdrop && falls(self.lets_go(), out.tint);
         // Let's Go's numbers for a screen colour are light, not screen values (HARDEN's violet ground in a film of the game): the
@@ -2325,6 +2336,12 @@ impl Made {
                     continue;
                 }
                 self.emit(frame, s, n, emitters, &origin, last.min(s.to.max(s.at)), &mut out);
+            }
+            // Brilliant Diamond's black card before the lens is not drawn: laid whole it hid the field, which in the game is made
+            // out through the darkest of the move (the `screen_colour` beside it is the darkening). A reading.
+            if self.screen && self.lens_step(s.handle, frame).is_some() {
+                let drawn = out.split_off(first);
+                out.extend(drawn.into_iter().filter(|one| !(one.blend == Blend::Over && one.rgba[..3] == [0.; 3])));
             }
             // Brilliant Diamond's screen is its own view; Let's Go's places are the lens's centimetres already.
             let view = self.screen && self.on_screen(s) && self.lens_step(s.handle, frame).is_none();
@@ -3105,6 +3122,20 @@ mod tests {
         assert!(widths(&of(""), 4.).iter().map(|w| (w - 0.75).abs() < 1e-4).eq([true, true]));
     }
 
+    /// BUG-5e1a7c17: PERISH SONG's black card before the lens hid the field wholly for a second; its darkening is the
+    /// move's `screen_colour`, under which trees and both Pokemon are still made out.
+    #[test]
+    fn brilliant_diamonds_black_card_before_the_lens_is_not_drawn() {
+        let of = |game: &str, red: f32| {
+            let text = r#"{"format":1,"move":{"game":"GAME","rate":30,"end":60,"steps":[{"at":0,"to":9,"do":"particle_lens","handle":0,"length":17},{"at":0,"to":9,"do":"particle","handle":0,"file":"f"}]},"files":{"f":[{"count":1,"every":30,"duration":30,"life":30,"size":[16,9,1],"blend":"over","colour":[[0,RED,0,0]],"alpha":[[0,1]]}]}}"#;
+            let made = Made::parse(&text.replace("GAME", game).replace("RED", &red.to_string())).expect("the made-up move reads");
+            made.sprites(5., anchor).len()
+        };
+        assert_eq!(of("bdsp", 0.), 0, "the black card");
+        assert_eq!(of("bdsp", 1.), 1, "a card with a colour of its own stays");
+        assert_eq!(of("letsgo", 0.), 1, "Let's Go's cards stay");
+    }
+
     #[test]
     fn a_cover_is_read_and_is_no_solid() {
         let e: super::Emitter = serde_json::from_str(r#"{"cover":true}"#).expect("reads");
@@ -3415,13 +3446,13 @@ mod tests {
         }
         std::fs::write(dir.join("letsgo_effects/made/26.json"), r#"{"format":1,"move":{"rate":60,"end":60,"steps":[
             {"at":0,"to":0,"do":"sound","cue":"a","waves":["made/sounds/lg-1.wav"]},
-            {"at":30,"to":30,"do":"sound","cue":"b","waves":["made/sounds/lg-2.wav","made/sounds/lg-3.wav"]}]},"files":{}}"#).expect("file");
+            {"at":30,"to":30,"do":"sound","cue":"b","heard":1,"waves":["made/sounds/lg-2.wav","made/sounds/lg-3.wav"]}]},"files":{}}"#).expect("file");
         std::fs::write(dir.join("letsgo_effects/made/53.json"), r#"{"format":1,"move":{"rate":60,"end":60,"steps":[
             {"at":0,"to":0,"do":"sound","cue":"a","waves":["made/sounds/lg-1.wav"]},{"at":30,"to":30,"do":"sound","cue":"b"}]},"files":{}}"#).expect("file");
         let found = read(&dir);
         std::fs::remove_dir_all(&dir).expect("gone");
         let wave = |n: u32| dir.join("letsgo_effects").join(format!("made/sounds/lg-{n}.wav")).to_string_lossy().into_owned();
-        assert_eq!(found["MOVE_JUMP_KICK"].own_sounds(0), Some(vec![(0., wave(1)), (0.5, wave(2)), (0.5, wave(3))]));
+        assert_eq!(found["MOVE_JUMP_KICK"].own_sounds(0), Some(vec![(0., wave(1), None), (0.5, wave(2), Some(1)), (0.5, wave(3), Some(1))]));
         assert_eq!(found["MOVE_FLAMETHROWER"].own_sounds(0), None);
         assert_eq!(found["MOVE_JUMP_KICK"].wave_lines("MOVE_JUMP_KICK", 0)[1], "[move-sound] MOVE_JUMP_KICK: event b wave lg-2.wav at frame 30 (0.50 s in)");
         // Said once, as the folder is read: the one that lacks a wave, not the whole one.
@@ -3912,6 +3943,20 @@ mod tests {
             let ours = floor(frame);
             assert!((0..3).all(|i| (ours[i] - game[i]).abs() < 8.), "frame {frame}: {ours:?}, the game {game:?}");
         }
+    }
+
+    /// MEGAHORN's screen colour is black at 1.0 at its hit (BUG-5e1a7c1a); Let's Go's film shows the field dimmed there, floor,
+    /// water and trees still plain.
+    #[test]
+    fn a_lets_go_black_at_one_leaves_the_arena_made_out() {
+        let tint = |colour: &str, more: &str| {
+            let text = format!(r#"{{"format":1,"move":{{"rate":60,"end":60,"game":"letsgo","steps":[{{"at":0,"to":0,"do":"screen_colour_on","visible":1}},
+                {{"at":2,"to":6,"do":"screen_colour","colour":{colour},"alpha":1.0}}{more}]}},"files":{{}}}}"#);
+            Made::parse(&text).expect("the made-up move reads").stage(20., anchor).tint
+        };
+        assert_eq!(tint("[0,0.01,0]", "")[3], 0.7);
+        assert_eq!(tint("[1,0.75,0]", "")[3], 1.0, "a colour is the file's own");
+        assert_eq!(tint("[0,0,0]", r#",{"at":3,"to":3,"do":"background","visible":0}"#)[3], 1.0, "an arena the file hides stays black");
     }
 
     #[test]

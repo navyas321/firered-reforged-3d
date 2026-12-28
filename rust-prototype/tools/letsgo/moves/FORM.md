@@ -109,7 +109,7 @@ A reader passes over keys and kinds it does not know.
 | `weather` | weather | Brilliant Diamond's weather sequences: the weather that stands from the step (1 sun, 2 rain, 3 hail, 4 sand; 0: none) |
 | `glare` | luminance, threshold, reset | the screen's glow: that strength and threshold from the step, gliding over its frames, until the next; `reset`: back to the game's own (a reading; how strong a luminance looks is a stand-in). Let's Go's 0x8c (words: reset, luminance, threshold) |
 | `background` | visible | the arena behind, hidden: painted black under the move's own screen colour (a reading) |
-| `sound` | cue | the game's sound at this frame: a time mark only, the sound itself is not taken |
+| `sound` | cue; heard | the game's sound at this frame: a time mark only, the sound itself is not taken. `heard` (Let's Go's 0x78, a reading): whom it is heard from, 0 the user, 1 the target; the game pans the wave to that side |
 
 A particle file of the camera (`_cam` in its name) that no `particle_place` or `particle_follow_model` puts beside a Pokemon stands in
 the lens's own space: x right, y up, z ahead of the camera, in the move's centimetres. Its solid card is a tint over the whole view.

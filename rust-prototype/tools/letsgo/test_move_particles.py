@@ -1914,3 +1914,90 @@ def test_a_card_in_its_emitter_s_plane_holds_its_emitter_s_turn_once(monkeypatch
     assert made['plane'] == pytest.approx([0.6632, 1.5708, 0.0], abs=1e-4)
     meshed = lg_particles.own_turn({'mesh': {}}, block(floats=turn, bytes_=[(0x8aa, 3)]))
     assert meshed['turn3'][0] == [0.6632, 0.0] and meshed['turn3'][1] == [1.5708, 0.0] and 'plane' not in meshed
+
+
+def test_a_further_picture_the_controller_does_not_scale_shows_once_on_the_card():
+    """RAIN DANCE's splash (BUG-5e1a7c1b): the controller scales the first picture twice and not the mask, a strip of frames
+    across that a quarter turn lays down the card's sheet. Joined first and scaled after, the mask's row was repeated into lines."""
+    import math
+
+    from PIL import Image, ImageDraw
+
+    first = Image.new('RGBA', (32, 64), (255, 255, 255, 255))
+    strip = Image.new('RGBA', (64, 16), (0, 0, 0, 0))
+    for frame in range(4):
+        ImageDraw.Draw(strip).rectangle((frame * 16 + 2, 2, frame * 16 + 3, 3), fill=(255, 255, 255, (frame + 1) * 60))
+    out = bd_particles.laid_apart(first, [(strip, (1, 1), 0, 0)], [(math.pi / 2, 1.0, 1.0, (0, 0))], 2.0, 2.0, 1, 4, math.pi / 2)
+    assert out.size == (16, 64)
+    for row in range(4):
+        cell = out.getchannel('A').crop((0, row * 16, 16, row * 16 + 16))
+        lit = [v for v in cell.getdata() if v]
+        assert lit == [(4 - row) * 60] * 4, (row, lit)      # one mark, the frames from the foot up
+
+
+def test_a_further_picture_clamped_in_its_file_is_not_repeated_above_its_edge():
+    """A further picture whose slot scales it above 1 on a clamped axis holds its edge there (BUG-5e1a7c1b's rule): it was laid as a
+    repeated picture. A repeating axis repeats as before, and a quarter turn takes the clamped axis with it."""
+    import math
+
+    from PIL import Image
+
+    def laid(wrap, turn=0.0, times=(2.0, 1.0)):
+        layer = Image.new('RGBA', (4, 4), (255, 255, 255, 0))
+        layer.putpixel((1, 1), (255, 255, 255, 255))
+        first = Image.new('RGBA', (8, 8), (255, 255, 255, 255))
+        return bd_particles.laid_apart(first, [(layer, (1, 1), 0, 0)], [(turn, *times, wrap)], 1.0, 1.0, 1, 1, 0.0).getchannel('A')
+
+    lit = lambda a: sum(1 for v in a.getdata() if v > 200)
+    repeated, held = laid((0, 0)), laid((1, 0))
+    assert lit(held) * 2 == lit(repeated), (lit(held), lit(repeated))
+    assert lit(laid((0, 1))) == lit(repeated)                                   # the clamped axis is not the one scaled
+    assert lit(laid((0, 1), math.pi / 2)) * 2 == lit(laid((0, 0), math.pi / 2))     # turned, the clamped axis lies across
+
+
+def test_a_solid_material_under_an_alpha_test_is_cut_by_it():
+    """GIGA IMPACT's flying rocks (BUG-5e1a7c1d): blend one and zero, with the alpha test at a half. Drawn solid with no cut, each
+    card showed its whole square, black where the particle's colour is black. An opaque material that asks no test stays whole."""
+    def read(source, destination, **floats):
+        return bd_particles.emitter('made', system(), material=dict(_SrcColor=source, _DestColor=destination, _BlendOpColor=0.0, **floats))
+    for pair, word in (((1.0, 0.0), 'over'), ((1.0, 1.0), 'add'), ((1.0, 10.0), 'over')):
+        cut = read(*pair, _AlphaTest=7.0, _AlphaRef=0.5)
+        assert (cut['blend'], cut['alpha_ref']) == (word, 0.5), pair
+    assert read(1.0, 0.0, _AlphaTest=7.0, _AlphaRef=0.5)['solid'] is True
+    assert 'alpha_ref' not in read(1.0, 0.0, _AlphaTest=0.0, _AlphaRef=0.5)
+    assert 'alpha_ref' not in read(1.0, 0.0, _AlphaTest=7.0, _AlphaRef=0.0)
+    assert 'alpha_ref' not in read(5.0, 10.0, _AlphaTest=7.0, _AlphaRef=0.5)     # laid over by its own alpha: nothing to cut
+
+
+@pytest.mark.skipif(not os.environ.get('FR3D_MADE_SET'), reason='a made set to look through is named by FR3D_MADE_SET')
+def test_no_solid_card_of_the_made_set_shows_its_square():
+    """Every card drawn solid (no ground, pillar or screen) is cut to nothing along its cells' rims (BUG-5e1a7c1d)."""
+    import glob
+    import json
+
+    from PIL import Image
+    folder = os.path.join(os.environ['FR3D_MADE_SET'], 'letsgo_effects')
+    squares = {}
+    for path in glob.glob(os.path.join(folder, 'made', '*.json')):
+        with open(path, encoding='utf-8') as f:
+            move = json.load(f)
+        if move['move'].get('game') != 'bdsp':
+            continue
+        for stem, parts in move['files'].items():
+            for e in parts:
+                p = e.get('picture') or {}
+                if not e.get('solid') or 'mesh' in e or e.get('draw') in ('flat', 'mesh', 'upright') or not p.get('file'):
+                    continue
+                alpha = Image.open(os.path.join(folder, p['file'])).convert('RGBA').getchannel('A')
+                alpha = alpha.point(lambda v, ref=e.get('alpha_ref'): 255 if ref is None or v >= ref * 255 else 0)
+                wide, high = alpha.width // p.get('across', 1), alpha.height // p.get('down', 1)
+                rim = 0
+                for row in range(p.get('down', 1)):
+                    for col in range(p.get('across', 1)):
+                        cell = alpha.crop((col * wide, row * high, (col + 1) * wide, (row + 1) * high))
+                        edge = b''.join(cell.crop(box).tobytes() for box in
+                                        ((0, 0, wide, 1), (0, high - 1, wide, high), (0, 0, 1, high), (wide - 1, 0, wide, high)))
+                        rim = max(rim, sum(v > 0 for v in edge) / len(edge))
+                if rim > 0.25:      # a quarter of a cell's rim left: its square shows
+                    squares.setdefault('%s %s' % (stem, e.get('name')), []).append(os.path.basename(path)[:-5])
+    assert not squares, squares
