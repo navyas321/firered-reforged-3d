@@ -113,10 +113,10 @@ def test_lobby_statues_stand_on_the_counter():
     import made_tiled
     tiles = layout((7, 8, 0x2A8), (8, 8, 0x2A9), (10, 8, 0x2AA), (11, 8, 0x2AB), (15, 9, 0x2B9))
     out, _, taken = stood(tiles)
-    assert sorted((r['at'][0], r['at'][1], r['at'][2]) for r in out) == [(8.0, made_rooms.COUNTER, 8.5), (11.0, made_rooms.COUNTER, 8.5)]
+    assert sorted((r['at'][0], r['at'][1], r['at'][2]) for r in out) == [(8.0, made_rooms.COUNTER, 8.5), (11.0, made_rooms.COUNTER, 8.5), (15.5, made_rooms.COUNTER, 9.5)]
     assert not taken, 'no hole cut in the counter'
     got = made_tiled.of_tiles(tiles, 'trainer_tower')
-    assert {(7, 8), (8, 8), (10, 8), (11, 8)} <= got['counters'] and [(x, z) for x, z, _, _ in got['posts']] == [(15, 9)]
+    assert {(7, 8), (8, 8), (10, 8), (11, 8)} | {(15, 9)} <= got['counters'] and got['posts'] == []      # the lobby's partition is on the counter too (BUG-5e1a7b85)
 
 
 def test_a_hung_thing_has_its_wall():
