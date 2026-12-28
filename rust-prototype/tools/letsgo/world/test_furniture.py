@@ -120,3 +120,14 @@ def test_a_frame_as_wide_as_the_room_is_its_wall_and_a_small_one_is_a_thing():
     picture = [[(200, 150, 105), (300, 150, 105), (300, 220, 105)]]
     faces = furniture.walls([("made/com_pc_flame_01", frame), ("made/flame01_02", picture)], (0, 0))
     assert [t[4] for t in faces[0]['taken']] == ['flame01_02'], faces
+
+
+def test_a_room_s_floor_and_its_wall_s_cap_take_no_wall():
+    """Silph Co: the floor part (`shutterfloor_`, with its shutters' sills) and the wall's top (`base_`) stretch over the whole room: taken for
+    things, they left no free wall on any face, and the telephones stayed 0.9 up (BUG-893e1a13)."""
+    wall = [[(0, 0, 100), (1000, 0, 100), (1000, 160, 100)], [(0, 0, 100), (1000, 160, 100), (0, 160, 100)]]
+    floor = [[(-400, 0, 150), (4000, 0, 150), (4000, 340, 150)]]
+    cap = [[(0, 156, 100), (1000, 156, 100), (1000, 180, 110)]]
+    desk = [[(200, 0, 140), (300, 0, 140), (300, 75, 140)]]
+    faces = furniture.walls([("r/wall_r", wall), ("r/floor_r/shutterfloor_r", floor), ("r/base_r", cap), ("made/desk01", desk)], (0, 0))
+    assert [t[4] for t in faces[0]['taken']] == ['desk01'], faces[0]['taken']

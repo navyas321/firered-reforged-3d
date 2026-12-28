@@ -45,8 +45,13 @@ def _read_from(rect, face_z, grid, held):
 
 
 def _order(faces, cell):
-    """The faces north of FireRed's cell first, the nearest behind it first, then the others by how near."""
-    return sorted(faces, key=lambda f: (f["z"] > cell[1] + 1, abs(cell[1] - f["z"]), abs(min(max(cell[0] + 0.5, f["from"]), f["to"]) - cell[0] - 0.5)))
+    """The faces north of FireRed's cell first, then the others; in each the nearest first: rows from the cell and cells along the wall
+    to where the face begins, counted together (a face a row nearer and half a room along is farther)."""
+    def near(f):
+        along = abs(min(max(cell[0] + 0.5, f["from"]), f["to"]) - cell[0] - 0.5)
+        return f["z"] > cell[1] + 1, abs(cell[1] - f["z"]) + along, abs(cell[1] - f["z"])
+
+    return sorted(faces, key=near)
 
 
 def _fit(rect, scale, wide, tall, foot, at, top):
