@@ -14,22 +14,23 @@ use super::battle_sight::{ball_points, search as sight_search, Sight, Stand, Vie
 use super::battle_strip::{self, Frame};
 /// The stage GLBs already carry the 0.01 (cm to tile) root scale.
 const LG_SCALE: f32 = 1.0;
-/// A single battle's places (stage-local metres): the player's Pokemon and the foe's. A person stands behind its Pokemon and a
+/// A single battle's places (stage-local metres): the player's Pokemon and the foe's, 5.4 m apart (the middle of nine frames
+/// of Let's Go, 4.0 to 7.3; the player's side keeps its place before the camera). A person stands behind its Pokemon and a
 /// little to its side as Let's Go places it: RED 2.3 behind his and 0.3 to the side, the foe's trainer the same behind the
 /// foe's, on the far side (to the right as the player sees it), facing the player's side.
-const SINGLE_SPOTS: [Vec3; 2] = [Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -2.2)];
-const SINGLE_PEOPLE: [Vec3; 2] = [Vec3::new(-0.3, 0., 3.9), Vec3::new(0.3, 0., -4.5)];
+const SINGLE_SPOTS: [Vec3; 2] = [Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -3.8)];
+const SINGLE_PEOPLE: [Vec3; 2] = [Vec3::new(-0.3, 0., 3.9), Vec3::new(0.3, 0., -6.1)];
 /// A double battle's four, by FireRed's battler number (0 the player's left, 1 the foe's left, 2 the player's right, 3 the foe's
 /// right; R-2 section 4): 2.0 m between partners, the right one of the player's 0.4 m nearer the camera and the foe's right 0.4 m
 /// farther (FireRed draws them lower and higher, sBattlerCoords, battle_anim_mons.c 39-45). The foe's left stands at the screen's
 /// right: the foes face the player, so their left is his right.
-const DOUBLE_SPOTS: [Vec3; 4] = [Vec3::new(-1.0, 0., 1.6), Vec3::new(1.0, 0., -2.2), Vec3::new(1.0, 0., 2.0), Vec3::new(-1.0, 0., -2.6)];
+const DOUBLE_SPOTS: [Vec3; 4] = [Vec3::new(-1.0, 0., 1.6), Vec3::new(1.0, 0., -3.8), Vec3::new(1.0, 0., 2.0), Vec3::new(-1.0, 0., -4.2)];
 /// A double's people: RED 2.3 m behind his row and beside the pair, 1.8 m outside his left Pokemon (BC-30, the lead 12-09: standing behind
 /// it, 0.2 m out, he stood over it in every wide view and no place of the arc cleared him); each foe person 2.3 m behind its own Pokemon and
 /// 0.3 m outward (the single rule, twice): the one talked to behind the foe's left, the other behind its right.
-const DOUBLE_PEOPLE: [Vec3; 3] = [Vec3::new(-2.8, 0., 3.9), Vec3::new(1.3, 0., -4.5), Vec3::new(-1.3, 0., -4.9)];
+const DOUBLE_PEOPLE: [Vec3; 3] = [Vec3::new(-2.8, 0., 3.9), Vec3::new(1.3, 0., -6.1), Vec3::new(-1.3, 0., -6.5)];
 /// A double whose trainer has no second person on the map draws the trainer's picture once, behind the middle of the foe's pair.
-const DOUBLE_LONE_PERSON: Vec3 = Vec3::new(0., 0., -4.7);
+const DOUBLE_LONE_PERSON: Vec3 = Vec3::new(0., 0., -6.3);
 
 /// Where a battle's Pokemon and people stand and where its camera looks from: a single battle's two and two, or a double's four and
 /// three. `pair`: the foe's two people are both on the stage (a double with a second person on the map).
@@ -1463,6 +1464,19 @@ pub(super) fn past_the_user(eye: Vec3, look: Vec3, blockers: &[Body], target: Bo
     (eye, look)
 }
 
+/// The home view a made move with no camera of its own is played from (D-1725), turned past its user where he would hide the one it
+/// lands on (BUG-5e1a7b98: COMET PUNCH by SNORLAX, the fist and the burst behind its own back).
+fn held_view(eye: Vec3, look: Vec3, user: Body, target: Body, red: Body, others: Vec<Body>, on_spot: bool, cards: Option<&CardColumns>) -> (Vec3, Vec3) {
+    let keep = [(user.feet, user.height), (target.feet, target.height), (red.feet, red.height)];
+    // (the user taken as wider by most of the target's half width: the two then stand side by side, as in Let's Go's own view)
+    let wide = Body { radius: user.radius + target.radius * 0.8, ..user };
+    let turned = past_the_user(eye, look, &move_blockers(wide, red, others.iter().copied(), on_spot), target, &keep, cards);
+    if turned != (eye, look) {
+        return turned;
+    }
+    past_the_user(eye, look, &move_blockers(user, red, others.into_iter(), on_spot), target, &keep, cards)
+}
+
 /// How near a drawn body the eye may come: a hand.
 const HAND: f32 = 0.2;
 
@@ -2160,6 +2174,26 @@ pub(super) fn over_lawn(eye: Vec3, near: f32, on_field: bool) -> Vec3 {
 }
 
 #[test]
+fn a_picture_of_bare_ground_does_not_hold_the_thrower() {
+    let feet = Vec3::new(0., 0., 4.);
+    assert!(holds_body(Vec3::new(0., 1.5, 8.), Vec3::new(0., 0.8, 0.), feet, 1.6), "the view from behind him");
+    assert!(!holds_body(Vec3::new(0., 0.7, 2.), Vec3::new(0.3, 0., 2.4), feet, 1.6), "the lawn before his feet");
+    assert!(!holds_body(Vec3::new(0., 3., 2.), Vec3::new(0., 0., 2.), feet, 1.6), "straight down");
+    assert!(!holds_body(Vec3::new(0., 1.5, 2.), Vec3::new(0., 1.5, -2.), feet, 1.6), "he is behind the eye");
+}
+
+/// Whether the middle of a body standing at `feet`, `height` tall, is in the picture of the eye at `eye` looking at `look`.
+fn holds_body(eye: Vec3, look: Vec3, feet: Vec3, height: f32) -> bool {
+    let ahead = (look - eye).normalize_or(Vec3::NEG_Z);
+    let right = ahead.cross(Vec3::Y).normalize_or(Vec3::X);
+    let up = right.cross(ahead);
+    let half = (FOV_Y_DEGREES.to_radians() / 2.).tan();
+    let to = feet + Vec3::Y * (height / 2.) - eye;
+    let far = to.dot(ahead);
+    far > 0. && to.dot(right).abs() <= far * half * 16. / 9. && to.dot(up).abs() <= far * half
+}
+
+#[test]
 fn no_shot_s_eye_lies_under_the_arena_s_lawn() {
     // The eye the camera log showed after a hit: two hundredths under the floor.
     let low = STAGE + Vec3::new(-1.86, -0.021, 0.73);
@@ -2572,7 +2606,19 @@ pub(super) fn camera(
     if held.is_some_and(|m| !m.places_camera() && m.view.is_none()) {
         let home = arc_view(&state.arc.table, layout, 0., 0., &subjects);
         let shown: Vec<(Vec3, f32)> = (0..layout.count()).filter(|b| !director.player.gone[*b]).map(|b| (real.battler(b), heights[b])).collect();
-        let (eye, look) = home_on_field(state.outdoor.as_mut(), frame, home, &shown);
+        let (mut eye, mut look) = home_on_field(state.outdoor.as_mut(), frame, home, &shown);
+        let at_other = director.player.look.as_ref().filter(|l| !l.at_self && l.target != l.side && l.side < layout.count() && l.target < layout.count());
+        if let Some(l) = at_other {
+            let body = |b: usize| Body::new(layout.battler(b), heights[b], None);
+            let red = Body::new(layout.person(0), trainer_height(heads.0[0]), Some(PERSON_RADIUS));
+            let others = (0..layout.count()).filter(|b| *b != l.side && *b != l.target && !director.player.gone[*b]).map(&body);
+            let others = others.chain((1..if layout.pair { 3 } else { 2 }).filter(|i| heads.0[*i].is_some()).map(|i| Body::new(layout.person(i), trainer_height(heads.0[i]), Some(PERSON_RADIUS))));
+            let found = held_view(eye, look, body(l.side), body(l.target), red, others.collect(), battle_strip::in_world(), cards.as_ref());
+            if found != (eye, look) {
+                let both = [(real.battler(l.side), heights[l.side]), (real.battler(l.target), heights[l.target])];
+                (eye, look) = state.outdoor.as_mut().map_or(Some(found), |o| o.view(frame, found, FOV_Y_DEGREES, &both, &[], &[])).unwrap_or((eye, look));
+            }
+        }
         let keep = to_keep(eye, look, &mons);
         let (eye, look) = if state.outdoor.is_some() { (eye, look) } else { kept_held(&mut state.kept, time.delta_secs(), eye, look, &drawn, &keep, kept_cards.as_ref()) };
         *camera.0 = Transform::from_translation(world(over_lawn(eye, BATTLE_NEAR, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
@@ -2880,7 +2926,7 @@ pub(super) fn camera(
     eye += right * shake[0] + up * shake[1] - forward * shake[2];
     // Last of all, whatever view it is: the eye stands in nobody's drawn body.
     let keep = to_keep(eye, look, &mons);
-    let (eye, look) = if state.outdoor.is_some() { (eye, look) } else { kept_held(&mut state.kept, time.delta_secs(), eye, look, &drawn, &keep, kept_cards.as_ref()) };
+    let (mut eye, mut look) = if state.outdoor.is_some() { (eye, look) } else { kept_held(&mut state.kept, time.delta_secs(), eye, look, &drawn, &keep, kept_cards.as_ref()) };
     // BC-28: `--battle-camera-log <file>` writes one line a frame for the checker (hidden runs).
     let sink = log.get_or_insert_with(|| {
         let args: Vec<String> = std::env::args().collect();
@@ -2912,6 +2958,14 @@ pub(super) fn camera(
             boxes.join(" ")
         );
         let _ = out.flush();
+    }
+    // Until the ball opens a send-out's picture holds the one who threw it: a throw's camera that comes to lie on bare ground
+    // (BUG-5e1a7bb6, at a small Pokemon's) gives way to the wide view.
+    if let Some((b, t, _, opens)) = director.player.coming_out() {
+        let person = director.player.person_of(b);
+        if t < opens && !holds_body(eye, look, layout.person(person), trainer_height(heads.0[person])) {
+            (eye, look) = (layout.eye(), layout.aim());
+        }
     }
     *camera.0 = Transform::from_translation(world(over_lawn(eye, BATTLE_NEAR, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
     let front = matches!(director.player.view, Some(super::battle_director::View::Front(_)));
@@ -4219,8 +4273,14 @@ mod tests {
                         ("side", side_view(Body::new(at, h, Some(sizes[user].1)), other, &beside, None)),
                         ("home", (layout.eye(), layout.aim())),
                     ];
-                    for (name, (eye, look)) in views {
-                        held += usize::from(drawn.iter().any(|d| d.holds(eye)));
+                    // Each view as it stands, then with one more body drawn at its own eye: whatever the places are, the rule is put to use.
+                    for ((name, (eye, look)), planted) in views.into_iter().flat_map(|v| [(v, false), (v, true)]) {
+                        let mut drawn = drawn.clone();
+                        if planted {
+                            let feet = eye.with_y(layout.battler(0).y);
+                            drawn.push(Drawn { feet, reach: PERSON_RADIUS, top: eye.y - feet.y + 0.3, stands_by: false });
+                        }
+                        held += usize::from(planted && drawn.iter().any(|d| d.holds(eye)));
                         let keep = [(at, h)];
                         let (e, l) = kept_out(eye, look, &drawn, &keep, None);
                         assert!(e.is_finite() && l.is_finite());
@@ -4397,6 +4457,28 @@ mod tests {
             }
         }
         assert!(moved_on_spot > 0, "the person in the way moves no view on the spot either: the case shows nothing");
+    }
+
+    /// BUG-5e1a7b98: COMET PUNCH only resets the camera, so it is played from the home view, and SNORLAX's own back stood between
+    /// that eye and the SNORLAX it punched: neither the fist nor the burst was seen.
+    #[test]
+    fn a_held_move_s_view_shows_its_target_past_a_big_user() {
+        let layout = super::Layout::SINGLE;
+        let user = super::Body::new(layout.battler(0), 2.1, None);
+        let target = super::Body::new(layout.battler(1), 2.1, None);
+        let red = super::Body::new(layout.person(0), super::red_height(), Some(super::PERSON_RADIUS));
+        let keep = [(user.feet, user.height), (target.feet, target.height), (red.feet, red.height)];
+        let (eye, look) = super::main_view(layout.eye(), layout.aim(), &keep, None);
+        let seen = |eye: bevy::math::Vec3| [0.5, 0.9].iter().all(|k| [user, red].iter().all(|b| !b.blocks(eye, target.feet + bevy::math::Vec3::Y * target.height * k)));
+        assert!(!seen(eye), "the user hides it from the home view");
+        let (turned, at) = super::held_view(eye, look, user, target, red, Vec::new(), false, None);
+        assert!(seen(turned), "still hidden from {turned:?}");
+        // Side by side, as Let's Go's own view has the two: the user's body hides neither flank of the one it punches.
+        let across = (at - turned).cross(bevy::math::Vec3::Y).normalize() * target.radius * 0.7;
+        for flank in [across, -across] {
+            assert!(!user.blocks(turned, target.feet + flank + bevy::math::Vec3::Y * target.height * 0.5), "a flank is behind the user from {turned:?}");
+        }
+        assert!(super::fits(turned, at, &keep, None), "all whole");
     }
 
     /// WOOD HAMMER by a VENUSAUR at a MANKEY: the user's body stood between the main view and the target for the whole move.
@@ -5105,8 +5187,11 @@ mod tests {
             // (BC-30: an arc turned for RED starts past home; its reach is counted from home.)
             if !layout.double && people_n == 1 && heights.iter().all(|h| (0.6..=0.7).contains(h)) {
                 // D-1051: RED stays whole, so the eye stands far back and BC-2's eye speed limit shortens the arc to 14 degrees from home for these
-                // sizes (BC-30's 24 counted a RED out of the picture as clear).
-                assert!(table.near + table.far >= 14., "{what}: near {} far {}", table.near, table.far);
+                // sizes (BC-30's 24 counted a RED out of the picture as clear). With the foe 5.4 m from the player's Pokemon, Let's Go's
+                // distance, the eye stands a little farther back still and the same speed limit leaves 12: every other rule of the arc
+                // still allows 14 and more, which the first line holds.
+                assert!(table.near + table.before_speed >= 14., "{what}: something else than the eye's speed ends the arc: {}", table.before_speed);
+                assert!(table.near + table.far >= 12., "{what}: near {} far {}", table.near, table.far);
             }
             // Sixty seconds at sixty frames a second.
             let aim = layout.aim();
@@ -5620,9 +5705,24 @@ mod tests {
         }
     }
 
+    /// Let's Go's battlers stand 5.4 m apart in the middle of nine frames of the game (4.0 to 7.3). The user's side keeps its
+    /// place before the camera, so it is the foe's that stands farther; the row found in a room or on the field reaches past
+    /// the foe's person, and the shortest one still holds the foe's Pokemon and a metre round it.
+    #[test]
+    fn the_battlers_stand_as_far_apart_as_let_s_go_s() {
+        assert!((SINGLE_SPOTS[0].z - SINGLE_SPOTS[1].z - 5.4).abs() < 1e-3, "{}", SINGLE_SPOTS[0].z - SINGLE_SPOTS[1].z);
+        assert!((SINGLE_SPOTS[0].z - 1.6).abs() < 1e-3, "the user's side keeps its place");
+        for (person, battler) in SINGLE_PEOPLE.iter().zip(SINGLE_SPOTS) {
+            assert!(((person.z - battler.z).abs() - 2.3).abs() < 1e-3, "a person stands 2.3 m behind its Pokemon: {person} {battler}");
+        }
+        let far = SINGLE_PEOPLE[1].z.min(DOUBLE_PEOPLE[2].z).min(DOUBLE_LONE_PERSON.z);
+        assert!(super::super::battle_strip::REACH_FRONT <= far - 0.5, "the row ends before the foe's person at {far}");
+        assert!(super::super::battle_strip::REACH_FRONT_SHORT <= SINGLE_SPOTS[1].z - 1.0, "the shortest row ends before the foe");
+    }
+
     /// The double's places are the design's: partners 2.0 m apart, the player's right one 0.4 m nearer the camera and the foe's right
     /// 0.4 m farther, each foe person 2.3 m behind its Pokemon and 0.3 m outward, RED 2.3 m behind his row; and from the double's eye
-    /// the four stand across the picture in order, none covering another (-0.37, +0.41 and -0.18, +0.19 of the half-width at 16:9).
+    /// the four stand across the picture in order, none covering another (-0.37, +0.41 and -0.15, +0.16 of the half-width at 16:9; the foes stand 5.4 m from the player's, as Let's Go's do, so nearer the middle).
     #[test]
     fn a_doubles_places_are_the_designs_and_no_pokemon_covers_another() {
         let layout = Layout { double: true, pair: true, frame: Frame::STAGE };
@@ -5638,7 +5738,7 @@ mod tests {
         assert!((layout.person(0) - STAGE).z - at(0).z - 2.3 < 2e-3);
         let eye = layout.eye();
         let across: Vec<f32> = (0..4).map(|b| (layout.battler(b).x - eye.x) / ((eye.z - layout.battler(b).z) * 0.683)).collect();
-        assert!((across[0] + 0.37).abs() < 0.01 && (across[2] - 0.41).abs() < 0.01 && (across[1] - 0.19).abs() < 0.01 && (across[3] + 0.18).abs() < 0.01, "{across:?}");
+        assert!((across[0] + 0.37).abs() < 0.01 && (across[2] - 0.41).abs() < 0.01 && (across[1] - 0.156).abs() < 0.01 && (across[3] + 0.149).abs() < 0.01, "{across:?}");
         // Left to right on the screen: 0, 3, 1, 2 (the player's left, the foe's right, the foe's left, the player's right), no two
         // of them closer than 0.05 of the half-width.
         let mut sorted = across.clone();
