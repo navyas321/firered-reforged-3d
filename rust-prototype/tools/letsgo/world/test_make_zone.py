@@ -6467,6 +6467,19 @@ def test_a_telephone_a_small_thing_or_a_folded_picture_takes_no_row_s_cell():
     assert held == {(5, 1), (3, 3)}, held
 
 
+def test_three_island_s_kitchen_stands_whole_with_its_front_to_the_room():
+    """BUG-5e1a7bf2: FireRed's kitchen answers when read, so the layers' answer took its cells: the room's kitchen row was left out, two bottles
+    on trays stood in its place, and the row's turn would have shown the unit's open back (its front is its own +x)."""
+    zone = dict(zone='three_island_house1', kind='room', cells=['#' * 11] * 2 + ['.' * 11] * 3)
+    asked = [('act', dict(cell=[x, 1], behavior=b)) for x, b in ((8, 0x8A), (9, 0x8A), (10, 0x90))]
+    assert not {(8, 1), (9, 1)} & make_zone.held_by_layers(zone, asked)
+    assert [a['cell'] for _, a in make_zone.given_way(zone, asked)] == [[10, 1]], 'no piece of its own for the kitchen\'s two cells'
+    row, = [r for r in make_zone.furniture_rows(zone) if r.get('part') == 'kitchen01']
+    import numpy as np
+    front = make_zone.unseen.stood(np.array([1.0, 0.0, 0.0]), dict(row, at=[0, 0, 0]))
+    assert np.allclose(front, [0, 0, 1], atol=1e-6), front
+
+
 def deep_map(**more):
     """gap_map with two more ranks of wood behind: door cells (4, 8) (5, 8), dark row 7, foot row 6."""
     walls = ['tttttttttt'] * 4 + gap_map()['walls']
