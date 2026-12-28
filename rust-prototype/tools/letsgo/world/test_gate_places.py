@@ -72,3 +72,35 @@ def test_the_mound_stands_round_its_gate():
     free = [(u, v) for u in range(2, 7) for v in range(1, 6) if (u, v) not in cells and (u, v) not in ((4, 5), (4, 4), (4, 3))]
     assert free and {c: got.get(c) for c in free} == {c: want for c in free}
     assert all(got.get((u, v), 0) <= 0.32 for u in range(9) for v in (0, 6)), 'the sand ring stays'
+
+
+def terrace():
+    """Tanoby Monean's shape: a mound five wide with its door in the foot, shut sand at both its sides, and the terrace's own rim of rock two
+    columns out that joins it across the back: a mass eleven wide."""
+    cells = ['.' * 15, '..' + '#' * 11 + '..'] + ['..' + '#' * 11 + '..'] * 4 + ['..##.##.##.##..', '.' * 15]
+    walls = [[' '] * 15] + [[' ', ' '] + ['r'] * 11 + [' ', ' ']] + [[' ', ' ', 'r', 'r', 'g', 'r', 'r', 'r', 'r', 'r', 'g', 'r', 'r', ' ', ' '] for _ in range(4)]
+    walls += [[' ', ' ', 'r', 'r', ' ', 'r', 'r', ' ', 'r', 'r', ' ', 'r', 'r', ' ', ' '], [' '] * 15]
+    walls = [''.join(row) for row in walls]
+    zone = dict(zone='isle', kind='route', width=15, height=8, cells=cells, walls=walls, heights=[[131] * 15 for _ in cells],
+                floor=[''.join('s' if w in ' g' else ' ' for w in row) for row in walls], floor_kinds={'s': 'sand'},
+                doors=[dict(id='isle:door:0', cells=[[7, 6]], to='hole')])
+    return zone, {'isle': zone, 'hole': dict(kind='cave')}
+
+
+def test_a_mound_joined_to_rock_behind_is_still_a_mound():
+    """A mound is told by its sides: Monean's is joined to its terrace's rim, the mass was too wide, and its gate stood alone."""
+    zone, zones = terrace()
+    got = made_ground.mound_of(zone, (7, 6))
+    assert got == {(u, v) for u in range(5, 10) for v in range(2, 7) if zone['walls'][v][u] == 'r'}, got
+    rows, _, cells = make_zone.buildings(zone, zones, Measured(), log=lambda line: None)
+    assert [r['scale'][0] for r in rows if r.get('house')] == [0.7]
+    stood = stand(zone, cells)
+    want = round(1.31 + made_ground.GATE_ROCK * 0.7, 4)
+    free = got - set(cells) - {(7, 5), (7, 4)}
+    assert free and {c: stood.get(c) for c in free} == {c: want for c in free}
+    assert all(stood.get((u, v), 0) <= 1.32 for u in (4, 10) for v in range(2, 6)), 'the sand strips'
+    assert all(stood.get((u, v), 0) < want for u in (2, 3, 11, 12) for v in range(2, 7)), 'the rim'
+    assert made_ground.mound_of(mound()[0], (4, 5)) and made_ground.mound_of(face({5: 'cave'})[0], DOOR) is None
+    one_side = face({5: 'cave'})[0]
+    one_side['walls'] = [row[:6] + ' ' * (len(row) - 6) if z < FACE else row for z, row in enumerate(one_side['walls'])]
+    assert made_ground.mound_of(one_side, DOOR) is None, 'a walk at one side only (Kindle Road)'

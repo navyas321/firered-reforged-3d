@@ -180,20 +180,15 @@ def gate_floored(zone, floored):
 
 
 def mound_of(zone, door):
-    """The rock cells joined to the door's cell, or None where they reach more than two columns from it: a mound a gate can stand in."""
+    """The rock of a mound a gate stands in, or None. A mound is told by its sides: in the three rows north of the door the cells three columns
+    west and east of it are no rock (walked, water, shut ground of another kind). It is the rock of the two columns at each side of the door's,
+    from the door's row to four rows north, whatever that joins behind."""
     x, z = door
     walls = zone.get('walls') or []
     rock = lambda u, v: 0 <= v < len(walls) and 0 <= u < len(walls[v]) and walls[v][u] == 'r'
-    found, todo = set(), [(x, z)]
-    while todo:
-        u, v = todo.pop()
-        for c in ((u + 1, v), (u - 1, v), (u, v + 1), (u, v - 1)):
-            if c not in found and rock(*c):
-                if abs(c[0] - x) > 2:
-                    return None
-                found.add(c)
-                todo.append(c)
-    return found or None
+    if any(rock(u, v) for u in (x - 3, x + 3) for v in range(z - 3, z)):
+        return None
+    return {(u, v) for u in range(x - 2, x + 3) for v in range(z - 4, z + 1) if rock(u, v) and (u, v) != (x, z)} or None
 
 
 BARE = ('sand', 'rock')      # a ground a shut cell takes from the walk round it
