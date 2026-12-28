@@ -567,6 +567,17 @@ def doorways(zone):
     return {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', [])}
 
 
+def flank(zone, way, dx):
+    """Whether the rock `dx` cells east (1) or west (-1) of the way cell `way` leans: standing upright beside the way alone, with leaning rock
+    going on beside it, it left two upright fins across the line (BUG-5e1a7bee). It does where rock lies south of the way (a ladder in a
+    notch: that rock comes down to the floor) or where the line goes on as a floor's side of the same rock. A mouth's sides stay upright."""
+    cells = zone.get('cells', [])
+    at = lambda x, z: cells[z][x] if 0 <= z < len(cells) and 0 <= x < len(cells[z]) else ' '
+    x, z = way
+    return at(x + dx, z) == '#' and (at(x, z + 1) == '#' or any(
+        at(x, z + d) not in '#~ ' and (x, z + d) not in doorways(zone) and at(x + dx, z + d) == '#' for d in (-1, 1)))
+
+
 def pier_heads(zone):
     """The cells of a building's front (`walls` 'h') that a walked pier runs into (One Island's harbour, below a south door): planks, no bush."""
     cells, walls, floor, kinds = zone.get('cells', []), zone.get('walls'), zone.get('floor'), zone.get('floor_kinds', {})
@@ -861,7 +872,8 @@ def sides(zone, tops, half=None):
                 turn = (0 if first else 180) if along_x else (90 if first else 270)
                 lean, stony = 0, False
                 # (not the camera's side of a way, the face looking north: it stood alone among leaning ones, BUG-5e1a7bee)
-                if low[1] not in ('out', 'pit') and (turn == 180 or (lo[0] // 2, lo[1] // 2) not in upright):
+                way = lo[0] // 2, lo[1] // 2
+                if low[1] not in ('out', 'pit') and (turn == 180 or way not in upright or (cave and turn in (90, 270) and flank(zone, way, hi[0] // 2 - way[0]))):
                     if cave and high[1] == 'lid':
                         lean = LEAN
                     elif (hi[0] // 2, hi[1] // 2) in rock:
@@ -1079,7 +1091,8 @@ def faces(zone, tops, row=None):
         sky = [blank[a // 2, b // 2] for a in (vi - 1, vi) for b in (vj - 1, vj) if (a // 2, b // 2) in blank]
         # a way's quarters do not bring the mass down (its sides stand upright), but for the rock south of them, the camera's side, which leans
         # like the rock beside it and so comes down too (BUG-5e1a7bee)
-        return min([here] + sky + [level(o, vj) for o in round_ if half[o][1] != 'pit' and ((o[0] // 2, o[1] // 2) not in upright or q[1] > o[1])])
+        leaning = lambda o: q[1] > o[1] or q[0] // 2 != o[0] // 2 and flank(zone, (o[0] // 2, o[1] // 2), q[0] // 2 - o[0] // 2)
+        return min([here] + sky + [level(o, vj) for o in round_ if half[o][1] != 'pit' and ((o[0] // 2, o[1] // 2) not in upright or leaning(o))])
     ring = lambda i, j: ((i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j))      # a quarter's corners, round the face that looks up
     heights = {q: tuple(corner(q, *v) for v in ring(*q)) for q in half}
 
