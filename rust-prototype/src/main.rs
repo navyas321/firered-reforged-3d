@@ -3734,3 +3734,22 @@ mod window_tests {
         assert!(include_str!("main.rs").starts_with("#![cfg_attr(not(test), windows_subsystem = \"windows\")]"), "the game stays a window program");
     }
 }
+
+#[cfg(test)]
+mod film_flags_tests {
+    use super::{Preferences, film_flags};
+
+    /// A film's bot walks on the grid with nobody in the grass; a player's default is free movement. Each is asked for by its own flag.
+    #[test]
+    fn a_film_keeps_free_movement_and_the_walking_pokemon_only_when_asked() {
+        let made = |args: &[&str]| {
+            let mut p = Preferences { free_move: false, third_person: false, wild_encounters: false, roaming: false, ..Preferences::default() };
+            film_flags(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &mut p);
+            (p.free_move, p.third_person, p.wild_encounters, p.roaming)
+        };
+        assert_eq!(made(&["game", "--bot", "walk.txt"]), (false, false, false, false), "a standing film script plays as before");
+        assert_eq!(made(&["--bot", "w", "--free-move"]), (true, true, false, false));
+        assert_eq!(made(&["--bot", "w", "--roaming"]), (false, false, true, true));
+        assert_eq!(made(&["--capture", "x.png", "--free-move"]), (false, false, false, false), "the flags are the film program's");
+    }
+}
