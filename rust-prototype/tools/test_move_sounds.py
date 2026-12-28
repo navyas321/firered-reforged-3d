@@ -221,6 +221,21 @@ class TheFile(unittest.TestCase):
         got = [(c['frame'], c['number'], c['pan'], c.get('count'), c.get('gap')) for c in self.turn('MOVE_EMBER')['cues']]
         self.assertEqual(got, [(3, 144, -64, 2, 5), (33, 137, 63, None, None)])
 
+    def test_a_borrowed_look_is_of_the_same_limb(self):
+        # HAMMER ARM landed as JUMP KICK's glowing foot (BUG-5e1a7bce). Over every borrowed move: a move that strikes with a fist, a
+        # kick, a bite, a tail or the head borrows one that strikes with the same.
+        src = (ROOT / 'reference/pokemon-showdown/data/moves.ts')
+        if not src.exists():
+            self.skipTest("Showdown's file is not on disk")
+        sd = ms.parse_showdown(src)
+        limb = lambda mid: ms.limb_of(mid, sd.get(mid[5:].replace('_', '').lower()))
+        # (A move move_borrow.json names by hand may borrow one that strikes with no limb, HEADLONG RUSH as TAKE DOWN; never another limb.)
+        named = {m for m, row in ms.borrowed().items() if row.get('like')}
+        wrong = [(m, e['like']) for m, e in self.moves.items() if e['source'] == 'pairing' and limb(m) and limb(e['like']) != limb(m)
+                 and not (m in named and limb(e['like']) is None)]
+        self.assertEqual(wrong, [])
+        self.assertEqual([limb(self.moves[m]['like']) for m in ('MOVE_HAMMER_ARM', 'MOVE_ZEN_HEADBUTT', 'MOVE_BULLET_PUNCH')], ['fist', 'head', 'fist'])
+
     def test_surf_as_its_script_reads(self):
         # createvisualtask the wave, delay 24 (26 frames), panse SE_M_SURF (156) from -64 to 63, +2, delay 0
         c = self.turn('MOVE_SURF')['cues']
