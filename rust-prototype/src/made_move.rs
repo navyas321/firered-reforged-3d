@@ -3555,6 +3555,26 @@ mod tests {
         assert!((0..3).all(|i| (y[i] - up[i]).abs() < 1e-4 && (x[i] - across[i]).abs() < 1e-4), "{y:?} {x:?}");
     }
 
+    /// PSYBEAM's three tubes are born at the set's own point and stay on it: where they part, the rule that orders them
+    /// (`made_play::tied_order`) no longer reaches them (BUG-5e1a7bfd).
+    #[test]
+    fn the_tubes_of_a_beam_stand_at_one_place() {
+        let tube = |size: &str, blend: &str| format!(r#"{{"count":1,"life":120,"size":{size},"draw":"own","follows":true,"blend":"{blend}","turn3":[[1.5708,0],[0,0],[0,0]],"mesh":{{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}}}}"#);
+        let tubes = set_at(&[tube("[1,1,1]", "over"), tube("[0.5,1,0.5]", "over"), tube("[0.5,1,0.5]", "add")].join(","), 0.3);
+        assert_eq!(tubes.len(), 3);
+        assert!(tubes.iter().all(|s| s.pos == tubes[0].pos && s.file_place.is_none()));
+    }
+
+    /// The beam's thin white lines: a card in its emitter's plane, laid once, lies level along the beam (BUG-5e1a7bfd, its strokes).
+    #[test]
+    fn a_thin_card_in_its_emitters_plane_lies_along_its_row() {
+        for yaw in [0., std::f32::consts::FRAC_PI_2, std::f32::consts::PI] {
+            let line = set_at(r#"{"count":1,"life":20,"size":[2,70,2],"draw":"own","plane":[1.5708,0,0]}"#, yaw);
+            let long = tilted([0., 1., 0.], line[0].turn3.expect("laid in its plane"));
+            assert!(long[1].abs() < 0.01 && (long[0] * yaw.sin() + long[2] * yaw.cos()).abs() > 0.99, "{long:?} at {yaw}");
+        }
+    }
+
     #[test]
     fn a_card_and_a_mesh_laid_by_a_quarter_about_x_lie_on_one_axis() {
         let card = r#"{"count":1,"life":120,"size":[100,500,100],"draw":"own","turn3":[[1.5708,0],[0,0],[0,0]]}"#;

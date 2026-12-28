@@ -924,7 +924,8 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             covers.entry(s.file.clone()).or_default().push((s.emitter, depth));
         }
     }
-    for (mut s, files) in sprites {
+    let tied = tied_order(&sprites);
+    for ((mut s, files), tied) in sprites.into_iter().zip(tied) {
         let Some(emitter) = files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
         let Some(picture) = emitter.picture.as_ref() else { continue };
         let strip = !s.strip.is_empty();
@@ -1024,7 +1025,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         // The shift now, in shares of the picture, where the worn picture only shifts it.
         let push: [f32; 2] = emitter.shift.map_or([0., 0.], |own| own.map(|v| v * s.bend));
         // (every part of screen values: it is drawn onto a picture of screen values, screen_layer.rs)
-        let own = s.screen || strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || !emitter.sphere.is_empty() || emitter.mesh.is_some() && !emitter.ice.is_empty() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || emitter.signed || s.plus != [0.; 4] || emitter.alpha_ref.is_some() || stated || soft > 0. || s.water.is_some() || (s.screen || s.cut || emitter.alpha_test > 0. || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some() || cover.is_some() || emitter.order != 0 || emitter.picture_power > 0.) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        let own = s.screen || strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || !emitter.sphere.is_empty() || emitter.mesh.is_some() && !emitter.ice.is_empty() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || emitter.signed || s.plus != [0.; 4] || emitter.alpha_ref.is_some() || stated || soft > 0. || s.water.is_some() || (s.screen || s.cut || emitter.alpha_test > 0. || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some() || cover.is_some() || emitter.order != 0 || emitter.picture_power > 0.) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen)) || tied.is_some();
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
@@ -1075,10 +1076,10 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     TwoColour { particle, picture: image, worn, shine, last, through: s.through, blend: s.blend, depth: depth.clone(), order: 0. }
             };
             let mut part = 0;               // an ordered part's number among its file's and emitter's
-            let material = if s.file_place.is_none() && cover.is_none() && emitter.order == 0 {
+            let material = if s.file_place.is_none() && cover.is_none() && tied.is_none() && emitter.order == 0 {
                 made.two.entry(state.clone()).or_insert_with(|| twos.add(build())).clone()
             } else {
-                let order = order_bias(camera, s.file_place, cover, s.emitter, place.translation) + said_bias(emitter.order);
+                let order = order_bias(camera, s.file_place, cover, s.emitter, place.translation) + tied.unwrap_or(0.) + said_bias(emitter.order);
                 // (to the millimetre: a material is rewritten only where it changes)
                 let at = (order * 1000.).round() as i32;
                 let nth = ordered.entry((s.file.clone(), s.emitter)).or_default();
@@ -1108,7 +1109,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                 at.7 |= 128;
                 let mut own = twos.get(&material).cloned().expect("the material just made");
                 own.particle.added.x = 6.;
-                if s.file_place.is_none() && emitter.order == 0 {
+                if s.file_place.is_none() && tied.is_none() && emitter.order == 0 {
                     return made.two.entry(at).or_insert_with(|| twos.add(own)).clone();
                 }
                 // An ordered part's floor holds that part's order: its own entry, rewritten as the part's is.
@@ -1224,6 +1225,22 @@ pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res
         bloom.prefilter.threshold = was.prefilter.threshold + share * (threshold - was.prefilter.threshold);
         bloom.composite_mode = BloomCompositeMode::Additive;
     }
+}
+
+/// Mesh parts of one file that stand at one and the same place (to the millimetre) are painted in the order their file lists them, the
+/// later over the earlier (BUG-5e1a7bfd: PSYBEAM's three tubes drew in no order, by turns streaked and flat magenta): for each sprite, what
+/// is added to its view depth, 0.01 m toward the lens for each emitter number; none for a card, a part alone at its place, and a part of a
+/// file that holds a stretched mesh (ordered as a whole already).
+fn tied_order<'a>(sprites: &[(made_move::Sprite, &'a std::collections::HashMap<String, Vec<made_move::Emitter>>)]) -> Vec<Option<f32>> {
+    let shared: Vec<Option<(&str, [i64; 3])>> = sprites.iter().map(|(s, files)| {
+        let mesh = s.file_place.is_none() && files.get(&s.file).and_then(|f| f.get(s.emitter)).is_some_and(|e| e.mesh.is_some());
+        mesh.then(|| (s.file.as_str(), s.pos.map(|v| (v * 1000.).round() as i64)))
+    }).collect();
+    let mut at: HashMap<(&str, [i64; 3]), usize> = HashMap::new();
+    for place in shared.iter().flatten() {
+        *at.entry(*place).or_default() += 1;
+    }
+    sprites.iter().zip(&shared).map(|((s, _), place)| place.filter(|p| at[p] > 1).map(|_| 0.01 * s.emitter as f32)).collect()
 }
 
 /// What is added to a part's view depth for the order number its renderer says: the lower number is drawn later, whatever
@@ -1886,6 +1903,52 @@ mod tests {
         let twos = world.resource::<Assets<TwoColour>>();
         let found = found.into_iter().map(|(m, on, marked)| (twos.get(&m).expect("its material").particle.added.z, on, marked)).collect();
         (made, found)
+    }
+
+    /// PSYBEAM's beam as made97 holds it: the skin, the core and the core's streaks, a three-point mesh in place of the 84 points.
+    fn beam_files() -> std::collections::HashMap<String, Vec<made_move::Emitter>> {
+        let mesh = r#""mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]},"picture":{"file":"a.png","across":1,"down":1,"frames":1}"#;
+        let rows = [format!(r#"{{"count":1,"life":120,"size":[1,1,1],"draw":"own","shift":[0.6,0.6],{mesh}}}"#),
+            format!(r#"{{"count":1,"life":120,"size":[0.5,1,0.5],"draw":"own",{mesh}}}"#),
+            format!(r#"{{"count":1,"life":120,"size":[0.5,1,0.5],"draw":"own","blend":"add",{mesh}}}"#),
+            r#"{"count":1,"life":120,"size":[1,1,1],"picture":{"file":"a.png","across":1,"down":1,"frames":1}}"#.to_string()];
+        std::collections::HashMap::from([("f".to_string(), rows.iter().map(|r| serde_json::from_str(r).unwrap()).collect()),
+            ("g".to_string(), vec![serde_json::from_str(&rows[1]).unwrap()])])
+    }
+
+    fn part(file: &str, emitter: usize, pos: [f32; 3]) -> made_move::Sprite {
+        made_move::Sprite { water: None, file_place: None, file: file.into(), emitter, pos, size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: if emitter == 2 { Blend::Add } else { Blend::Over },
+            second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), plus: [0.; 4], apart: None, lie: None, bend: 0. }
+    }
+
+    #[test]
+    fn mesh_parts_of_one_file_at_one_place_are_painted_in_the_files_order() {
+        let files = beam_files();
+        let here = [1., 2., 3.];
+        let sprites = [part("f", 2, here), part("f", 0, here), part("f", 1, here), part("f", 3, here), part("g", 0, here), part("f", 1, [2., 2., 3.])].map(|s| (s, &files));
+        let got = super::tied_order(&sprites);
+        assert_eq!(got, [Some(0.02), Some(0.), Some(0.01), None, None, None], "a card, another file and a part alone are left");
+        for camera in [Transform::from_xyz(0., 0., 9.), Transform::from_xyz(5., 6., 7.).looking_at(Vec3::ZERO, Vec3::Y)] {
+            let depth = (camera.rotation.inverse() * (Vec3::from(here) - camera.translation)).z;
+            assert!(depth + got[1].unwrap() < depth + got[2].unwrap() && depth + got[2].unwrap() < depth + got[0].unwrap());
+        }
+    }
+
+    #[test]
+    fn tubes_at_one_place_wear_their_order_in_their_materials() {
+        use bevy::ecs::system::RunSystemOnce;
+        let (mut app, depth) = lay_app();
+        app.world_mut().run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
+            mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
+            let files = beam_files();
+            let sprites = [part("f", 0, [0.; 3]), part("f", 1, [0.; 3]), part("f", 2, [0.; 3])];
+            let mut made = Made::default();
+            lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", sprites.into_iter().map(|s| (s, &files)), &Transform::IDENTITY,
+                std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
+        }).unwrap();
+        let mut orders: Vec<f32> = app.world().resource::<Assets<TwoColour>>().iter().map(|(_, m)| m.order).collect();
+        orders.sort_by(f32::total_cmp);
+        assert_eq!(orders, [0., 0.01, 0.02]);
     }
 
     fn lay_app() -> (App, Handle<Image>) {
