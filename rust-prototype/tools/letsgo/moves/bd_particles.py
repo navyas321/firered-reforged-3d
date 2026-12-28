@@ -431,6 +431,22 @@ def trail_said(e, trail, turned=None):
         trail_lay(e, turned)
 
 
+# Unity's render alignments that are not the eye's: 2 Local (the emitter's own plane) and 4 Velocity (the flight's); 1, World, is in no
+# file of the game's moves. 0 View and 3 Facing face the eye.
+ALIGNED = {2: 'own', 4: 'heading'}
+
+
+def aligned(e, start, renderer):
+    """A card whose renderer does not turn it to the eye: its plane (`draw`) and its turn at birth about x and y (`turn3`)."""
+    draw = ALIGNED.get(renderer.get('m_RenderAlignment'))
+    if not draw or 'draw' in e or renderer.get('m_RenderMode', 0) != 0:
+        return
+    e['draw'] = draw
+    three = start.get('rotation3D')
+    e['turn3'] = [list(map(_n, _ends(start[k]))) if three and k in start else [0.0, 0.0]
+                  for k in ('startRotationX', 'startRotationY')] + [[0.0, 0.0]]
+
+
 def renderer_said(e, renderer):
     """How a particle is drawn, by its renderer's record; a billboard is not said."""
     if renderer.get('m_SortingFudge'):      # of one file's parts the lower number is drawn over
@@ -838,6 +854,7 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
         turn, short = _ends(start['startRotationX'])
         if abs(abs(turn) - math.pi) < 0.02 and not short:
             e['pivot'] = [e['pivot'][0], -e['pivot'][1], e['pivot'][2]]
+    aligned(e, start, renderer or {})
     motion_said(e, t.get('VelocityModule'))
     sheet = t.get('UVModule') or {}
     if sheet.get('enabled'):
@@ -1341,10 +1358,18 @@ def stand(e, chain):
     a = math.asin(max(-1.0, min(1.0, -2 * (y * z - w * x))))       # about z, then x, then y: the player's order and Unity's
     b = math.atan2(2 * (x * z + w * y), 1 - 2 * (x * x + y * y))
     c = math.atan2(2 * (x * y + w * z), 1 - 2 * (x * x + z * z))
+    if abs(a) > math.pi / 2 - 0.002:                       # a quarter about x: the other two are one turn, said about y
+        a, b, c = math.copysign(math.pi / 2, a), math.atan2(-2 * (x * z - w * y), 1 - 2 * (y * y + z * z)), 0.0
     angles = [round(v, 4) + 0.0 for v in (a, b, c)]
     if 'velocity' in e:
         e['velocity'] = [_n(round(v, 4)) for v in _turned_by(turn, e['velocity'])]
     e['tilt'] = [round(v + u * m, 4) + 0.0 for v, u, m in zip(e.get('tilt', (0, 0, 0)), angles, (1, -1, -1))]
+    # (a card of its emitter's plane or its flight's turns about its own normal by its roll alone: the transform's z goes there)
+    if e.get('draw') in ('own', 'heading'):
+        held = e.get('turn3', [[0.0, 0.0]] * 3)
+        e['turn3'] = [[round(v + u, 4) + 0.0, chance] for (v, chance), u in zip(held[:2], angles)] + [held[2]]
+        if angles[2]:
+            e['rotation'] = round(e.get('rotation', 0.0) + angles[2], 4) + 0.0
     if 'mesh' in e:
         held = e.get('turn3', [[0.0, 0.0]] * 3)
         e['turn3'] = [[round(v + u, 4) + 0.0, chance] for (v, chance), u in zip(held, angles)]
