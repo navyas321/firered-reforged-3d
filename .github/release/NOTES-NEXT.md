@@ -28,4 +28,23 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>
+### What's new in <version>: The ferry lies at Cinnabar, and the Burglars look the part
+
+The ferry is there when you step out at Cinnabar Island, the Pokémon Mansion's Burglars wear their own clothes, and several places on the Sevii Islands are put right. The list below says what changed since 2.2.3.
+
+**Game**
+
+- After a lost battle the lines are FireRed's own: one for a wild Pokémon, one for a trainer, one for poison.
+- The Burglars in the Pokémon Mansion look like Let's Go's Burglars. They wore the Poké Maniacs' pink costume.
+
+**Maps**
+
+- Cinnabar Island: the whole ferry lies on the open sea, seen from the Pokémon Center and from the Gym.
+- Where sand meets lawn, the edge is sand or lawn, with no brown squares between.
+- Kindle Road and Three Isle Port: the cave gates stand in the rock, and no rock comes through their roofs.
+- Trainer Tower: from outside it is one whole building, with no loose panes.
+
+**Rooms**
+
+- Victory Road 2F: all the floor switches for the boulders are round plates.
+- Lorelei's house on Four Island has its bed, cabinet and drawers.
