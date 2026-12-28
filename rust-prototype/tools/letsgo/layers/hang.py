@@ -26,7 +26,14 @@ def free(face, clear=CLEAR):
                 found.append((x0, x1, floor, top))
     found = sorted({tuple(round(v, 3) for v in r) for r in found if r[3] > r[2]})
     inside = lambda a, b: a != b and b[0] <= a[0] and a[1] <= b[1] and b[2] <= a[2] and a[3] <= b[3]
-    return [list(a) for a in found if not any(inside(a, b) for b in found)]
+    # (the widest and highest first, each asked of the kept ones alone: what holds a kept one's own holder holds it too, and what holds another
+    # is longer by width and height together. Asking every rectangle of every other was a fifth of the layers' step, 85 s of it)
+    most = []
+    for a in sorted(found, key=lambda r: r[0] - r[1] + r[2] - r[3]):
+        if not any(inside(a, b) for b in most):
+            most.append(a)
+    kept = set(most)
+    return [list(a) for a in found if a in kept]
 
 
 def _read_from(rect, face_z, grid, held):
