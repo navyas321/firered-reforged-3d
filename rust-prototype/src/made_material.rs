@@ -723,6 +723,33 @@ pub(super) fn sphere_place(slots: &[u32]) -> f32 {
     further + if slots.contains(&0) { 1. } else { 0. }
 }
 
+/// A cover's last write (the shader's kill.z arm): its colour times its alpha, whole in the place of what is behind.
+#[cfg(test)]
+pub(super) fn cover_colour(rgb: Vec3, alpha: f32) -> Vec4 {
+    (rgb * alpha).extend(1.)
+}
+
+/// A lit mesh's normal under its normal map (the shader's norml.z arm): the stored colour about a half, red the way out,
+/// green along `across`, blue along `up`.
+#[cfg(test)]
+pub(super) fn bent(normal: Vec3, across: Vec3, up: Vec3, stored: Vec3) -> Vec3 {
+    let s = stored * 2. - Vec3::ONE;
+    (across * s.y + up * s.z + normal * s.x).normalize()
+}
+
+/// What the edge of such a mesh adds: the brightness picture, by how far its face is turned from the eye.
+#[cfg(test)]
+pub(super) fn edge(facing: f32, rim: [f32; 2], light: f32) -> f32 {
+    let t = ((1. - facing.abs() - rim[0]) / (rim[1] - rim[0])).clamp(0., 1.);
+    light * t * t * (3. - 2. * t)
+}
+
+/// A smoke's two tones (the shader's kill.w arm).
+#[cfg(test)]
+pub(super) fn toned(shade: f32, tone: f32, first: Vec3, second: Vec3) -> Vec3 {
+    second.lerp(first, (shade * tone).clamp(0., 1.))
+}
+
 /// The gloss added at a point: the picture times the mirrored light met by the eye, to `power`, times how squarely it faces the light.
 #[cfg(test)]
 pub(super) fn gloss_at(normal: Vec3, light: Vec3, eye: Vec3, power: f32) -> f32 {
@@ -1034,6 +1061,47 @@ pub(super) fn glow_plugin() -> MaterialPlugin<Glow> {
 
 pub(super) fn plugin() -> MaterialPlugin<TwoColour> {
     MaterialPlugin::<TwoColour>::default()
+}
+
+#[cfg(test)]
+mod arm_sums_tests {
+    use super::*;
+
+    /// DRAGON ASCENT's sky: a cover leaves nothing of what is behind.
+    #[test]
+    fn a_cover_writes_its_colour_times_its_alpha_and_leaves_nothing_behind() {
+        assert_eq!(cover_colour(Vec3::new(0.4, 0.2, 1.), 0.5), Vec4::new(0.2, 0.1, 0.5, 1.));
+        assert!(WGSL.contains("if (p.kill.z > 0.5) {"));
+        assert!(WGSL.contains("return vec4<f32>(colour * alpha, 1.0);"));
+    }
+
+    /// DRACO METEOR's rocks. Red is the way out (a reading, as the shader's own).
+    #[test]
+    fn a_normal_map_bends_the_lit_meshs_normal() {
+        let (normal, across, up) = (Vec3::Z, Vec3::X, Vec3::Y);
+        for (stored, want) in [(Vec3::new(1., 0.5, 0.5), normal), (Vec3::new(0.5, 1., 0.5), across), (Vec3::new(0.5, 0.5, 1.), up)] {
+            assert!((bent(normal, across, up, stored) - want).length() < 1e-6, "{stored:?}");
+        }
+        assert!(WGSL.contains("facet = normalize(t_way * size * s.g + b_way * size * s.b + facet * s.r);"));
+    }
+
+    #[test]
+    fn the_edge_of_a_lit_mesh_takes_its_brightness_picture() {
+        for (facing, want) in [(1., 0.), (0.5, 0.35), (0., 0.7), (-1., 0.)] {
+            assert!((edge(facing, [0., 1.], 0.7) - want).abs() < 1e-6, "{facing}: {}", edge(facing, [0., 1.], 0.7));
+        }
+        assert!(WGSL.contains("smoothstep(p.norml.x, p.norml.y, 1.0 - squarely)"));
+    }
+
+    /// DRAGON HAMMER's smoke: its two colours by the shade's red.
+    #[test]
+    fn a_toned_smoke_is_two_colours_by_its_shade() {
+        let (first, second) = (Vec3::new(1., 0.8, 0.6), Vec3::new(0.4, 0.2, 0.));
+        for (shade, tone, share) in [(0.05, 10., 0.5), (0.2, 10., 1.), (0., 10., 0.), (0.4, 1., 0.4)] {
+            assert!((toned(shade, tone, first, second) - second.lerp(first, share)).length() < 1e-6, "{shade} of {tone}");
+        }
+        assert!(WGSL.contains("colour = mix(p.second.rgb, p.first.rgb, clamp(t.r * p.kill.w, 0.0, 1.0));"));
+    }
 }
 
 #[cfg(test)]
