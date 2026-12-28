@@ -51,35 +51,41 @@ def zone_stood(zone, layers):
     for s in zone['spots']:
         if 'pokemon' not in s:
             _named([s['cell'], s.get('cells')], taken)
-    taken |= things(zone)      # a creature of Let's Go's does not stand inside a thing (BUG-5e1a7c09): it is not laid
+    held = things(zone)      # a creature of Let's Go's does not stand inside a thing (BUG-5e1a7c09): it stands beside it
     faced = set()      # what A is pressed on: a shelf, a sign, a thing
     for layer in layers:
         faced.update(tuple(a['cell']) for a in layer.get('acts', []))
         faced.update(tuple(c) for k, c in (layer.get('cells') or {}).items() if not k.startswith(('warp:', 'trigger:')))
     rows = [list(r) for r in zone['cells']]
     open_ = {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == '.'}
-    spots, changed = [], False
-    for s in zone['spots']:
-        cell = tuple(s['cell'])
-        if 'pokemon' not in s or s['id'] in used or cell in taken or rows[cell[1]][cell[0]] not in '.# ':
-            spots.append(s)
-            continue
+    spots, changed = list(zone['spots']), False
+
+    def may(cell):      # nobody and nothing of FireRed's there, the only cell a thing is faced from kept, the walked ground not cut
         x, z = cell
+        if cell in taken or cell in held or rows[z][x] not in '.# ':
+            return False
         if any(abs(a - x) + abs(b - z) == 1 and not open_ & {(a + 1, b), (a - 1, b), (a, b + 1), (a, b - 1)} - {cell} for a, b in faced):
-            spots.append(s)      # the one cell it is faced from
-            continue
-        if cell in open_:
-            beside = open_ - {cell}
-            if _pieces(beside) > _pieces(open_):
-                spots.append(s)
+            return False
+        return cell not in open_ or _pieces(open_ - {cell}) <= _pieces(open_)
+
+    ours = [(n, s) for n, s in enumerate(spots) if 'pokemon' in s and s['id'] not in used and tuple(s['cell']) not in taken]
+    # those on their own cell first, so that one stood beside a thing takes no other's
+    for n, s in sorted(ours, key=lambda o: tuple(o[1]['cell']) in held):
+        cell = tuple(s['cell'])
+        if cell in held:      # inside a thing: the nearest free walked cell of the room
+            free = sorted((c for c in open_ if may(c)), key=lambda c: (abs(c[0] - cell[0]) + abs(c[1] - cell[1]), c[1], c[0]))
+            if not free:
                 continue
-            open_ = beside
+            cell = free[0]
+        elif not may(cell):
+            continue
         x, z = cell
+        open_ = open_ - {cell}
         rows[z][x] = '#'
         taken.add(cell)
         y = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
-        spots.append({'id': s['id'].replace(':person:', ':helper:'), 'kind': 'helper', 'cell': list(cell), 'at': [x + 0.5, y, z + 0.5],
-                      'turn': s.get('turn', 0), 'scale': [1, 1, 1], 'model': s['pokemon']})
+        spots[n] = {'id': s['id'].replace(':person:', ':helper:'), 'kind': 'helper', 'cell': list(cell), 'at': [x + 0.5, y, z + 0.5],
+                    'turn': s.get('turn', 0), 'scale': [1, 1, 1], 'model': s['pokemon']}
         changed = True
     return dict(zone, spots=spots, cells=[''.join(r) for r in rows]) if changed else None
 
