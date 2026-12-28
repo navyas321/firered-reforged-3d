@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw
 
 UNITS = 100.0
 BONE = dict(name='gate', parent=-1, scale=(1, 1, 1), rot=(0, 0, 0), trans=(0, 0, 0))
-OWN = {'bm_combg_made': (0, 0, 0, 255), 'wall_cap': (238, 238, 232, 255), 'wall_counter': (222, 232, 244, 255), 'ice': (168, 214, 240, 255), 'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255), 'phone_body': (214, 196, 140, 255), 'phone_hand': (60, 62, 74, 255), 'screen_rim': (44, 48, 60, 255), 'switch_rim': (112, 104, 92, 255), 'switch_plate': (204, 168, 72, 255), 'stall_pole': (156, 116, 150, 255), 'awning_cloth': (240, 228, 72, 255), 'awning_edge': (224, 156, 0, 255), 'arrow_paint': (248, 208, 48, 255), 'ruby_stone': (216, 40, 72, 255), 'sapphire_stone': (40, 96, 216, 255), 'screen_light': (150, 232, 240, 255), 'rail_paint': (64, 140, 96, 255), 'metal': (168, 176, 188, 255), 'drape': (168, 44, 60, 255), 'plush': (232, 150, 160, 255), 'stone': (178, 180, 176, 255), 'rug_edge': (132, 48, 48, 255), 'rug_cloth': (186, 84, 72, 255), 'lamp_orange': (248, 112, 40, 255)}
+OWN = {'bm_combg_made': (0, 0, 0, 255), 'wall_cap': (238, 238, 232, 255), 'wall_counter': (222, 232, 244, 255), 'ice': (168, 214, 240, 255), 'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255), 'phone_body': (214, 196, 140, 255), 'phone_hand': (60, 62, 74, 255), 'screen_rim': (44, 48, 60, 255), 'switch_rim': (112, 104, 92, 255), 'switch_plate': (204, 168, 72, 255), 'stall_pole': (156, 116, 150, 255), 'awning_cloth': (240, 228, 72, 255), 'awning_edge': (224, 156, 0, 255), 'arrow_paint': (248, 208, 48, 255), 'ruby_stone': (216, 40, 72, 255), 'sapphire_stone': (40, 96, 216, 255), 'screen_light': (150, 232, 240, 255), 'rail_paint': (64, 140, 96, 255), 'metal': (168, 176, 188, 255), 'drape': (168, 44, 60, 255), 'plush': (232, 150, 160, 255), 'stone': (178, 180, 176, 255), 'rug_edge': (132, 48, 48, 255), 'rug_cloth': (186, 84, 72, 255), 'stud_ring': (78, 66, 104, 255), 'stud_blue': (80, 130, 184, 255), 'lamp_orange': (248, 112, 40, 255)}
 WORN = {'gym_barrier': 'pole', 'barrier': 'pole', 'counter': 'counter', 'floor_switch': 'switch'}      # a word in the zone's own material's name
 KINDS = ('electric_beam', 'gym_barrier', 'barrier', 'counter')
 LONG = ('rail', 'handrail', 'counter')      # the furnishing kinds made as long as their cells
@@ -22,7 +22,8 @@ def parts(kind, length):
     `dress_wall`: an added place's floor tile (its top at the floor) and wall block of one cell."""
     a, b = -length / 2, length / 2
     if kind == 'dress_studs':      # FireRed's two rows of studs on a Tanoby block's south face, over dress_wall's z 0.5
-        return [('dress_wall', (x - 0.07, x + 0.07, y - 0.07, y + 0.07, 0.5, 0.54)) for y in (0.22, 0.52) for x in (-0.25, 0.25)]
+        return [(kind_, (x - w, x + w, y - h, y + h, 0.5, out)) for y in (0.2, 0.52) for x in (-0.25, 0.25)
+                for kind_, r, out in (('stud_ring', 0.125, 0.53), ('stud_blue', 0.072, 0.55)) for w, h in ((r, r * 0.45), (r * 0.78, r * 0.78), (r * 0.45, r))]
     if kind == 'floor_lamp':      # a round-enough orange lamp lying on a counter's top
         return [('lamp_orange', (-0.11, 0.11, 0.0, 0.05, -0.08, 0.08)), ('lamp_orange', (-0.08, 0.08, 0.0, 0.05, -0.11, 0.11))]
     if kind == 'wall_phone':      # on the wall behind it (z 0): its box, the handset across it
@@ -113,14 +114,19 @@ DESK_TOP = 0.65      # cells: the made quiz desk's height over its floor (make_z
 CAP = 0.1      # of a wall picture's height: the strip its top wears
 
 
-def repictured(textures, materials, settings, index, picture):
-    """(textures, materials, settings, the new material's number): `materials[index]` once more, `<name>_top`, with `picture` for its first
+def stud_picture(kind, size=16):
+    """The plain colour of a Tanoby stud's blue (`stud_blue`) or of the ring about it (`stud_ring`), as FireRed draws them."""
+    return Image.new('RGBA', (size, size), OWN[kind])
+
+
+def repictured(textures, materials, settings, index, picture, suffix='_top'):
+    """(textures, materials, settings, the new material's number): `materials[index]` once more, `<name><suffix>`, with `picture` for its first
     picture (`Texture01`) and all else its own: the same shader, the same light. The lists given stay as they are."""
     textures = list(textures) + [picture]
     swap = lambda slot, old: len(textures) - 1 if slot == 'Texture01' else old
     material, said = materials[index], settings[index]
-    again = dict(material, name=material['name'] + '_top', maps=[(slot, swap(slot, at)) for slot, at in material['maps']])
-    told = dict(said, name=said['name'] + '_top', maps=[dict(m, picture=picture) if m['slot'] == 'Texture01' else m for m in said['maps']])
+    again = dict(material, name=material['name'] + suffix, maps=[(slot, swap(slot, at)) for slot, at in material['maps']])
+    told = dict(said, name=said['name'] + suffix, maps=[dict(m, picture=picture) if m['slot'] == 'Texture01' else m for m in said['maps']])
     return textures, list(materials) + [again], list(settings) + [told], len(materials)
 
 

@@ -76,3 +76,50 @@ def test_what_a_layer_stands_on_a_dressed_place_is_all_still_there(tmp_path):
     before = world.read_bytes()
     sinnoh_dress.undressed(str(tmp_path), 'hall')
     assert json.loads(listed.read_text(encoding='utf-8'))['pieces'] == things and world.read_bytes() == before
+
+
+def test_the_second_dress_floors_every_shut_cell_the_first_dress_floored(tmp_path, monkeypatch):
+    """Trainer Tower's post rows: shut cells on the room's outline that the first dress floored showed black under the posts."""
+    monkeypatch.setattr(sinnoh_dress, 'props', lambda pieces, mesh_of: [])
+    monkeypatch.setattr(sinnoh_dress, 'repeat_of', lambda *a: 1.0)
+    monkeypatch.setattr(sinnoh_dress, 'stood', lambda surface, world: ([], None))
+    monkeypatch.setattr(sinnoh_dress, 'pictured', lambda material: material)
+    monkeypatch.setattr(sinnoh_dress, 'role_of', lambda name: 'floor')
+    piece = dict(name='floor01', mesh=0, world=None, materials=[dict(name='m')])
+    zone = dict(zone='hall', kind='room', cells=['##.', '##.'])
+    listed = tmp_path / 'models' / 'hall.json'
+    listed.parent.mkdir()
+    rows = [dict(model='f', at=[x + 0.5, 0, z + 0.5], turn=0, scale=[1, 1, 1], dress='floor') for x, z in ((1, 0), (1, 1), (2, 0))]
+    listed.write_text(json.dumps(dict(pieces=[*rows, dict(model='post', at=[0.5, 0, 0.5])])), encoding='utf-8')
+    floored = sinnoh_dress.floored_by(str(tmp_path), 'hall')
+    assert floored == {(1, 0), (1, 1), (2, 0)}
+
+    def cells_floored(taken):
+        drawn = sinnoh_dress.tiled(zone, [piece], lambda mesh: dict(triangles=[[(0, 1, 2)]]), taken)
+        return {(int(min(q[0] for q in four)), int(min(q[2] for q in four))) for _, positions, *_ in drawn for four in (positions[i:i + 4] for i in range(0, len(positions), 4))}
+    assert cells_floored(floored) == {(1, 0), (1, 1), (2, 0), (2, 1)} and cells_floored(set()) == {(2, 0), (2, 1)}
+
+
+def test_a_cell_something_stands_on_is_floored_and_gets_no_second_thing(tmp_path, monkeypatch):
+    """Trainer Tower's posts (BUG-5e1a7bfa): a free post got the set's own frame over it, a post on the outline no floor under it."""
+    put = []
+    monkeypatch.setattr(sinnoh_dress, 'props', lambda pieces, mesh_of: ['frame'])
+    monkeypatch.setattr(sinnoh_dress, 'stood_on', lambda prop, x, z, floor=0.0: put.append((x, z)) or [])
+    monkeypatch.setattr(sinnoh_dress, 'repeat_of', lambda *a: 1.0)
+    monkeypatch.setattr(sinnoh_dress, 'stood', lambda surface, world: ([], None))
+    monkeypatch.setattr(sinnoh_dress, 'pictured', lambda material: material)
+    monkeypatch.setattr(sinnoh_dress, 'role_of', lambda name: 'floor')
+    piece = dict(name='floor01', mesh=0, world=None, materials=[dict(name='m')])
+    zone = dict(zone='trainer_tower_1f', kind='room', tileset='trainer_tower', cells=['#####', '#..##', '#.#.#', '#...#', '#####'])
+    layers = tmp_path / 'layers'
+    layers.mkdir()
+    tiles = [[0] * 5 for _ in range(5)]
+    tiles[2][2], tiles[1][3] = 904, 904      # a post standing free, one joined to the outline
+    (layers / 'trainer_tower_1f.json').write_text(json.dumps(dict(tiles=tiles)), encoding='utf-8')
+    stood = sinnoh_dress.stood_by(str(tmp_path), 'trainer_tower_1f', zone)
+    assert stood == {(2, 2), (3, 1)}
+    drawn = sinnoh_dress.tiled(zone, [piece], lambda mesh: dict(triangles=[[(0, 1, 2)]]), things=stood)
+    floored = {(int(min(q[0] for q in p[i:i + 4])), int(min(q[2] for q in p[i:i + 4]))) for _, p, *_ in drawn for i in range(0, len(p), 4)}
+    assert not put and {(2, 2), (3, 1)} <= floored
+    sinnoh_dress.tiled(zone, [piece], lambda mesh: dict(triangles=[[(0, 1, 2)]]))
+    assert put == [(2, 2)], 'a free shut cell with nothing on it still wears one of the set\'s things'
