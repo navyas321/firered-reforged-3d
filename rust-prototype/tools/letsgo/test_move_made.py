@@ -2319,3 +2319,19 @@ def test_a_stage_light_is_read_as_showing_nothing_under_its_switch(monkeypatch):
     assert made.lacks(move, {}, {}) == []
     monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'stage_light_unseen'})
     assert made.lacks(move, {}, {}) == ['unread EffBackGroundLightColor']
+
+
+def test_a_pair_that_keeps_nothing_behind_with_no_alpha_test_is_a_cover():
+    """DRAGON ASCENT's sky (ew620_bg_space: source alpha, nothing of what is behind, no alpha test, no depth write): the colour
+    times its alpha takes the place of what is behind, among the blended parts and writing no depth."""
+    from moves import bd_particles
+    from test_move_particles import system
+    def of(**material):
+        return bd_particles.emitter('made', system(), material=dict(_SrcColor=5, _DestColor=0, _BlendOpColor=0, _ZWrite=0, **material))
+    cover = of(_AlphaTest=0, _AlphaRef=0)
+    assert (cover['blend'], cover.get('cover')) == ('over', True) and not cover.get('solid') and 'alpha_ref' not in cover
+    assert 'blend pair' not in cover.get('unread', ())
+    tested = of(_AlphaTest=7, _AlphaRef=0.5)
+    assert (tested.get('solid'), tested.get('alpha_ref')) == (True, 0.5) and 'cover' not in tested
+    assert 'blend pair' in of(_AlphaTest=7, _AlphaRef=0).get('unread', ())
+    assert 'cover' in made.DRAWN and 'cover' in made.ASKS

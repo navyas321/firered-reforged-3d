@@ -257,6 +257,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         return vec4<f32>(colour * alpha, 1.0);
     }
+    // kill.z: a cover, its colour times its alpha in the place of what is behind.
+    if (p.kill.z > 0.5) {
+        return vec4<f32>(colour * alpha, 1.0);
+    }
     // A soft particle thins as the solid scene comes up behind it.
     var fade = 1.0;
     if (p.soft.x > 0.0) {
@@ -343,7 +347,7 @@ pub(super) struct Particle {
     /// Added to the finished colour (xyz) and alpha (w).
     pub plus: Vec4,
     /// x: a texel whose alpha is at most this is not drawn (`made_move::Emitter::alpha_test`; 0: none).
-    /// y: the points' colour is added.
+    /// y: the points' colour is added. z: a cover.
     pub kill: Vec4,
 }
 

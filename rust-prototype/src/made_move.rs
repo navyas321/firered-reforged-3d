@@ -539,6 +539,9 @@ pub struct Emitter {
     /// Brilliant Diamond's blend pairs beyond the five words: the alpha taken for 1 (lying over, a solid thing), and a picture
     /// whose colour already carries its alpha.
     pub solid: bool,
+    /// Its colour times its alpha takes the place of what is behind it, and no depth is written (DRAGON ASCENT's sky).
+    #[serde(default)]
+    pub cover: bool,
     pub premultiplied: bool,
     /// Brilliant Diamond: how the material puts the picture and the two colours together (moves/FORM.md, `combine`).
     pub combine: String,
@@ -2948,6 +2951,12 @@ mod mesh_start_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_cover_is_read_and_is_no_solid() {
+        let e: super::Emitter = serde_json::from_str(r#"{"cover":true}"#).expect("reads");
+        assert!(e.cover && !e.solid);
+    }
+
     #[test]
     fn a_mesh_whose_points_colour_is_added_says_so() {
         let e: super::Emitter = serde_json::from_str(r#"{"points_added":true}"#).expect("reads");
