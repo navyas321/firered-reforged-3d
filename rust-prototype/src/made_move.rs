@@ -1843,6 +1843,18 @@ impl Made {
         self.steps.iter().filter(|s| s.what == "cry" && s.at >= from && s.at <= to).map(|s| ((s.at - from) / self.rate, s.who.min(1))).collect()
     }
 
+    /// The clip the user's attack step asks for by its number, never the move's class alone (BUG-5e1a7c36: EXPLOSION asks 38 and the
+    /// physical clip lifts GOLEM off its own ball). Let's Go's numbers: 30 and 32 to 37 are asked by moves that touch (the Attack
+    /// clip), 31 and 38 to 42 by moves that shoot, breathe or work on their user (the Special clip). None: no such step, or Brilliant
+    /// Diamond's file.
+    pub fn attack_slot(&self) -> Option<usize> {
+        if self.screen {
+            return None;
+        }
+        let step = self.steps.iter().find(|s| s.what == "attack_motion" && s.who == 0 && ATTACK_MOTIONS.contains(&s.motion))?;
+        Some(if matches!(step.motion, 30 | 32..=37) { 3 } else { 6 })
+    }
+
     /// When the user's own attack clip starts.
     pub fn attack_secs(&self, turn: u8) -> f32 {
         let (from, to) = self.span(turn);
@@ -5674,6 +5686,21 @@ mod tests {
         assert_eq!(of(1, 30), Some((1., 3)));
         assert_eq!(of(1, 16), None, "its hurt is played by another rule");
         assert_eq!(of(0, 31), None, "the user's is its attack");
+    }
+
+    #[test]
+    fn the_users_clip_is_the_one_its_attack_steps_number_names() {
+        let of = |game: &str, motion: u32| {
+            let text = r#"{"format":1,"move":{"game":"GAME","rate":60,"end":200,"steps":[{"at":90,"to":90,"do":"attack_motion","who":0,"motion":N}]},"files":{}}"#;
+            Made::parse(&text.replace("GAME", game).replace('N', &motion.to_string())).expect("reads").attack_slot()
+        };
+        assert_eq!(of("letsgo", 38), Some(6), "EXPLOSION's: the special clip, though the move is a physical one");
+        assert_eq!(of("letsgo", 31), Some(6));
+        assert_eq!(of("letsgo", 41), Some(6));
+        assert_eq!(of("letsgo", 30), Some(3));
+        assert_eq!(of("letsgo", 33), Some(3), "a punch");
+        assert_eq!(of("letsgo", 16), None, "no attack's number");
+        assert_eq!(of("bdsp", 38), None, "Brilliant Diamond's numbers are not read");
     }
 
     #[test]

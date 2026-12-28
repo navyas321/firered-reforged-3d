@@ -104,3 +104,4 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - Move rings and bowls read their signed point colours.
 - A move effect's later size steps are taken times the size that stands.
 - Flames and glows of move effects square their pictures and add their colours as the game's program does.
+- In a move, a Pokemon makes the motion Let's Go asks of it: EXPLOSION no longer lifts its user off its own ball.
