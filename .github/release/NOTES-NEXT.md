@@ -35,6 +35,7 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - The camera stays level when the person you were talking to walks off.
 - The view now comes to rest softly after the camera crosses a ledge of rock.
 - After a lost battle the line that takes you home is seen again, and the room fades in whole.
+- The PIKACHU doll in Copycat's room is no longer hidden behind the screen.
 - The gate house on Route 16 has its two windows.
 - The first turn of DIG, FLY and their like no longer plays under the line before it.
 - The camera that waits for your move always has a Pokémon in the picture.
