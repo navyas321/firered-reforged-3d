@@ -1177,6 +1177,7 @@ fn laid_with(blend: Blend, premultiplied: bool, solid: bool) -> u8 {
 mod tests {
     #[test]
     fn a_models_clip_holds_its_last_pose_past_its_end() {
+        use bevy::prelude::*;
         use bevy::ecs::system::RunSystemOnce;
         let mut world = bevy::ecs::world::World::new();
         let mut clips = Assets::<AnimationClip>::default();
