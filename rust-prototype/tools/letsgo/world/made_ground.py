@@ -11,7 +11,7 @@ import skirt
 UNITS = 100.0
 COURSES = (1, 2, 2, 3)      # D-1665: how many courses a cave's rock stands, by its step from the walk (the fourth and on: three)
 TOP = 1.0      # cells: how far a mass of rock's flat top stands over the highest walk beside it (one whole course)
-GATE_ROCK, GATE_DEEP = 2.4, 4      # cells: how far a cave's gate stands over its walk, and how many rows north of its door it reaches
+GATE_ROCK, GATE_DEEP = 2.25, 4     # cells: how high the rock stands by a cave's gate (its lid's top: 2.35 over the walk), and how many rows north of its door it reaches
 KERB = 0.5      # cells: rock with one height all round it and no top stands half a course over that ground
 LEAN = 0.5      # cells: how far back from its foot a cave's wall runs
 PIT = 1.0      # cells: how deep the pit of a ladder down lies
@@ -89,6 +89,28 @@ def closed(zone):
     return dict(zone, cells=[''.join(r) for r in out], walls=[''.join(r) for r in letters], heights=high)
 
 
+def cornered(zone):
+    """`zone` with the corner of a walk's ledge as high as the ledge: a rock cell with two rock neighbours at right angles, both as much as
+    LEDGE higher, and no other neighbour over it. Left low it was a square pit in the corner of the lawn above (BUG-5e1a7bc1)."""
+    walls, heights = zone.get('walls'), zone.get('heights')
+    if not walls or not heights or zone.get('kind') not in ('town', 'route'):
+        return zone
+    cells, out = zone['cells'], [list(r) for r in heights]
+    at = lambda x, z: heights[z][x] if 0 <= z < len(cells) and 0 <= x < len(cells[z]) else 0
+    rock = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#' and walls[z][x] == 'r'
+    for z, row in enumerate(cells):
+        for x, c in enumerate(row):
+            if not rock(x, z):
+                continue
+            here = heights[z][x]
+            for a, b in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+                high = at(x + a, z)
+                if (rock(x + a, z) and rock(x, z + b) and at(x, z + b) == high and 0 < high - here <= LEDGE * 100
+                        and at(x - a, z) <= here and at(x, z - b) <= here):
+                    out[z][x] = high
+    return dict(zone, heights=out)
+
+
 COURSE_UP = 0.6      # the most a course's stored normal points up: flatter, the piece writer gives its triangle the ground's picture
 PIER_EDGE = 0.2      # a pier's deck shows this much edge over the wood under it (Vermilion's)
 BANK = 0.5      # cells above the water from which a shut shore cell's bank is face enough
@@ -97,7 +119,7 @@ def laid(zone, under=(), taken=(), wells=()):
     """`zone` as its ground and its rock are laid: closed(), and floor under the cells `under` a building stands on, so no mass shows inside its
     arch (a hall may reach over water or past the zone: its shut cells alone), and under the cells `taken` by furniture; no face at all over the
     cells `wells` (a stair down)."""
-    zone = decked(closed(zone))
+    zone = decked(cornered(closed(zone)))
     cells = zone.get('cells', [])
     shut = {(x, z) for x, z in (*under, *taken) if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#'}
     if shut:
@@ -572,8 +594,9 @@ def runs_of(sides_, slopes, stairs=(), half=()):
                 run.append(s)
                 continue
             # half a course of rock that wears the lawn is the lawn's edge: it stands as the walk's own bank beside it does, or the
-            # edge is torn where a leaning piece meets an upright one (BUG-5e1a7bc1)
-            if not any((m['lo'][0] // 2, m['lo'][1] // 2) in slopes for m in run) and all(m.get('high_role') == 'grass' and m.get('low_role') != 'bed' and m['high'] - m['low'] <= LEDGE + EDGE for m in run):
+            # edge is torn where a leaning piece meets an upright one (BUG-5e1a7bc1). Down the side of a lawn it leans still: the
+            # camera looks north, and an upright face there is a hair's line where FireRed draws the ledge
+            if run[0]['turn'] in (0, 180) and not any((m['lo'][0] // 2, m['lo'][1] // 2) in slopes for m in run) and all(m.get('high_role') == 'grass' and m.get('low_role') != 'bed' and m['high'] - m['low'] <= LEDGE + EDGE for m in run):
                 for m in run:
                     m['rock'] = False
                 run = [s]
