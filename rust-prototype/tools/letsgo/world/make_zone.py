@@ -74,6 +74,7 @@ COUNTER_BEHAVIOUR = 0x80      # FireRed's counter cell (a layer's act)
 ROOM_COUNTER = {'from': 't007r0601', 'material': 'bm_counter02_01'}      # a counter where the room's kind names none: the Game Corner's
 ROOMS = 4      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
 ADDED = 34      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+FLOOR = 'floor'      # the `dress` mark of the first dress's floor: all a second dress takes out (BUG-5e1a7bf0)
 
 
 @functools.lru_cache(maxsize=None)
@@ -1775,8 +1776,9 @@ class Pieces:
         return self.made[key][which % len(self.made[key])] if self.made[key] else None
 
     def sea_rock(self, zone, material):
-        """The donor zone's one whole sea rock (whole_rock) as (path, its pictures, its reach over the water, its foot), about the middle of
-        what shows; None where the world or the model holds none."""
+        """The donor zone's one whole sea rock (whole_rock) as (path, its pictures, its reach over the water, its foot, its ring), about the
+        middle of what shows; None where the world or the model holds none. The ring: (path, pictures, the height of the donor's water) of
+        the white foam Let's Go lays about that rock's foot, a piece of the area's own sea model (BUG-5e1a7bd0), or None."""
         key = ('sea rock', zone, material)
         if key not in self.made:
             self.made[key] = None
@@ -1792,20 +1794,33 @@ class Pieces:
                 found = whole_rock(faces, runs)
                 if found is not None:
                     cut, _, low = alone(model, faces, runs[found])
-                    rock = over_water(faces, runs[found])
-                    band = [f for i, m in enumerate(model['materials']) if (m.get('shader') or '').startswith(made_water.BAND)
-                            for f in runs_of(model, model['groups'], i)[0]]
-                    ring = ring_round(rock, band)      # the white ring Let's Go lays about the rock's foot (BUG-5e1a7bd0)
-                    if ring:
-                        whole = [faces[n] for n in runs[found]] + ring
-                        cut = alone(model, whole, range(len(whole)))[0]
                     up = over_water(faces, runs[found])
                     ends = [(min(p[i] for p in up), max(p[i] for p in up)) for i in (0, 2)]
                     data, _ = zone_glb(cut, materials, Pictures(self.world, texdir), 'piece', {'piece': tuple((a + b) / 2 for a, b in ends) + (1, 1)})
                     uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
                     write(os.path.join(self.world, uri), data)
-                    self.made[key] = uri, worn(data), max(b - a for a, b in ends), low
+                    middle = tuple((a + b) / 2 for a, b in ends) + (1, 1)
+                    self.made[key] = uri, worn(data), max(b - a for a, b in ends), low, self._ring(source, up, middle)
         return self.made[key]
+
+    def _ring(self, source, rock, middle):
+        """sea_rock's ring for the rock whose corners over the water are `rock`, about the same `middle`; None where the area holds none."""
+        area = source.get('pack', '').split('/')[0]
+        if not area:
+            return None
+        try:
+            sea, materials, texdir = read_source(self.romfs, dict(pack=area + '/sea_00'), self.work)
+        except FileNotFoundError:
+            return None
+        of = lambda shader: [f for i, m in enumerate(sea['materials']) if (m.get('shader') or '').startswith(shader)
+                             for f in runs_of(sea, sea['groups'], i)[0]]
+        band, water = ring_round(rock, of(made_water.BAND)), water_at(rock, of(made_water.SHEET))
+        if not band or water is None:
+            return None
+        data, _ = zone_glb(alone(sea, band, range(len(band)))[0], materials, Pictures(self.world, texdir), 'piece', {'piece': middle})
+        uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+        write(os.path.join(self.world, uri), data)
+        return uri, worn(data), water
 
     def part(self, zone, word, one=False, run=False):
         """(the piece's path, its pictures, its width in cells, whether it hangs) of the part named `word` of a Let's Go zone's room model,
@@ -2438,9 +2453,18 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             # its back stands in the rock, as Let's Go's gate stands in its cliff: only its front two rows are free of it
             stands = {c for c in stands if c[1] >= z - 1}
             zone.setdefault('mouths', []).append([x, z])      # the rock behind and beside it stands as tall (made_ground)
+            middle, wide, high, far, near = GATE_MOUTH
+            read = getattr(pieces, 'triangles', None)
+            found = made_buildings.passage(read(uri), (middle, high / 2, (far + near) / 2)) if read else None
+            if found is None:
+                log('world: %s: the gate at %s says no way through of its own: the hand figures stand' % (zone.get('zone'), door['id']))
+                found = (middle - wide / 2, middle + wide / 2, high, far, near)
+            x0, x1, tall, back, arch = found
+            at_x, at_z = row['at'][0], row['at'][2]
+            zone.setdefault('mouth_boxes', []).append([round(v, 4) for v in (at_x + size * x0, at_x + size * x1, height, height + size * tall, at_z + size * back, at_z + size * arch)])
+            zone.setdefault('mouth_darks', []).append(round(at_z + size * far, 4))      # how far in the eye sees: our dark's back
             dark = pieces.doorway(black=True)
             if dark:      # inside it Let's Go's dark from the arch in, black: floor, walls and roof, where lawn and the rock's foot showed
-                middle, wide, high, far, near = GATE_MOUTH
                 rows.append(dict(model=dark[0], at=[round(x + 0.5 + middle * size + east, 4), round(height + (dark[2] * high / DARK_TALL + 0.02) * size, 4), round(z + 0.5 + south + (far + near) / 2 * size, 4)],
                                  turn=0, scale=[round(wide * size, 4), round(high / DARK_TALL * size, 4), round((near - far) / DARK_DEEP * size, 4)], way=door['id']))
                 files |= {dark[0], *dark[1]}
@@ -2956,7 +2980,7 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
                         and zone['floor_kinds'].get(zone['floor'][z + dz][x + dx]) != 'path')
             model = dress['path_sides'].get(sides, model)
         if ground or model in dress.get('path_sides', {}).values():
-            out.append(dict(model=model, at=[x + 0.5, height(x, z) if ground else round(height(x, z) + 0.01, 4), z + 0.5], turn=0, scale=[1, 1, 1], dress=True))
+            out.append(dict(model=model, at=[x + 0.5, height(x, z) if ground else round(height(x, z) + 0.01, 4), z + 0.5], turn=0, scale=[1, 1, 1], dress=FLOOR))
     if dress.get('litter'):
         kept = set(busy) | {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', [])} | {tuple(t['cell']) for t in zone.get('spots', [])}
         out += litter(zone, dress['litter'], open_, kept, height)
@@ -3122,14 +3146,14 @@ def litter(zone, pieces, open_, kept, height):
         if shut((x, z)):
             if n % 4 == 0:
                 uri, lift = pieces['spot']
-                out.append(dict(model=uri, at=[x + 0.5, round(height(x, z) + lift, 4), z + 0.5], turn=n // 4 % 4 * 90, scale=[1, 1, 1], dress=True))
+                out.append(dict(model=uri, at=[x + 0.5, round(height(x, z) + lift, 4), z + 0.5], turn=n // 4 % 4 * 90, scale=[1, 1, 1], dress=FLOOR))
             continue
         uri, lift, (wide, deep) = pieces['patch']
         x0, z0 = x - wide // 2, z - deep // 2
         under = {(cx, cz) for cx in range(x0, x0 + wide) for cz in range(z0, z0 + deep)}
         if n % 12 == 0 and under <= inner - lain and len({height(*c) for c in under}) == 1:
             lain |= under
-            out.append(dict(model=uri, at=[x0 + wide / 2, round(height(x, z) + lift, 4), z0 + deep / 2], turn=0, scale=[1, 1, 1], dress=True))
+            out.append(dict(model=uri, at=[x0 + wide / 2, round(height(x, z) + lift, 4), z0 + deep / 2], turn=0, scale=[1, 1, 1], dress=FLOOR))
     return out
 
 
@@ -3681,7 +3705,7 @@ def bordered(zone, tile, zones, dress, housed=(), world=None, files=None):
         rock = set(rises)
     floors = set(dress.get('floor', {}).values())
     moved = [p for p in moved if not (p['model'] in floors and (math.floor(p['at'][0]), math.floor(p['at'][2])) in rock)]
-    under = [dict(model=tile, at=[x + 0.5, y, z + 0.5], turn=0, scale=[1, 1, 1], dress=True) for x, z, letter, y in cells if letter not in '.~' and (x, z) not in rock]
+    under = [dict(model=tile, at=[x + 0.5, y, z + 0.5], turn=0, scale=[1, 1, 1], dress=FLOOR) for x, z, letter, y in cells if letter not in '.~' and (x, z) not in rock]
     return under + made + moved, [side for side in skirt.SIDES if side in sea]
 
 
@@ -4070,6 +4094,13 @@ def whole_rock(faces, runs):
     return best and best[1]
 
 
+def water_at(rock, sheet):
+    """The height of the donor's water about the rock: the middle height of the `sheet` faces with a corner within its reach, or None."""
+    reach = [(min(p[i] for p in rock) - RING_REACH, max(p[i] for p in rock) + RING_REACH) for i in (0, 2)]
+    near = sorted(p[1] for f in sheet if any(all(low <= p[i] <= high for i, (low, high) in zip((0, 2), reach)) for p in f[3]) for p in f[3])
+    return near[len(near) // 2] if near else None
+
+
 RING_REACH = 0.6      # cells: how far out of a sea rock's own reach its white ring lies (Let's Go's lies 0.2 m out)
 
 
@@ -4091,16 +4122,25 @@ def sea_rocks(zone, dress, pieces, log):
     made = pieces.sea_rock(row['from'], row['material'])
     if not made:
         log('world: %s: no whole sea rock in %s' % (zone['zone'], row['from']))
+    lies = made_water.levels(made_water.under_rocks(zone)) if made else {}
     for x, z in sorted(left, key=lambda c: (c[1], c[0])) if made else ():
         if (x, z) not in left:
             continue
         square = {(x + i, z + k) for i in (0, 1) for k in (0, 1)}
         side = 2 if square <= left else 1
         left -= square if side == 2 else {(x, z)}
-        uri, used, wide, _ = made
+        uri, used, wide, _, *more = made
+        ring = more[0] if more else None
         height = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
-        out.append(dict(model=uri, at=[x + side / 2, height, z + side / 2], turn=(x * 7 + z * 3) % 4 * 90, scale=[round(side / wide, 4)] * 3, dress=True))
+        size = round(side / wide, 4)
+        if ring:      # the ring is at the water: rock and ring stand with the donor's water at this cell's
+            height = round(lies.get((x, z), height) - ring[2] * size, 4)
+        row = dict(model=uri, at=[x + side / 2, height, z + side / 2], turn=(x * 7 + z * 3) % 4 * 90, scale=[size] * 3, dress=True)
+        out.append(row)
         files |= {uri, *used}
+        if ring:
+            out.append(dict(row, model=ring[0]))
+            files |= {ring[0], *ring[1]}
     return out, files
 
 
@@ -4129,6 +4169,12 @@ def own_dress(zone):
     """The dress of the one place the design names a set of its own for (dress.json `places`), else None."""
     with open(DRESS, encoding='utf-8') as f:
         return json.load(f).get('places', {}).get(zone.get('zone'))
+
+
+def lawned(zone):
+    """Whether the zone's kind lays a lawn of its own under its grass cells (dress.json `lawn`)."""
+    with open(DRESS, encoding='utf-8') as f:
+        return 'lawn' in json.load(f)['kinds'].get(dress_kind(zone), {})
 
 
 def dress_kind(zone):
@@ -4265,6 +4311,8 @@ def kind_dress(romfs, world, work, kind):
             files |= theirs
     if not kind.startswith('room'):
         extra['ground'] = ground_wear(romfs, world, work, entry, table)
+        if 'lawn' in entry:
+            extra['lawn'] = True
         if table.get('cliffs'):
             stairs, theirs = cliff_cuts(romfs, world, work, table['cliffs'])
             wear, rows = cliff_profiles(romfs, world, work, table['cliffs'])
@@ -4506,6 +4554,14 @@ def made_piece(world, model, donor, zone):
     return dict(model=uri, at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress=True), {uri, *worn(data)}
 
 
+def clear_of_gates(model, zone):
+    """The ground's `model` with nothing in a cave gate's own way through (the zone's `mouth_boxes`, buildings())."""
+    boxes = zone.get('mouth_boxes')
+    if not boxes:
+        return model
+    return made_edges.hollowed(model, lambda bone, point, normal=False: list(point) if normal else [v / made_ground.UNITS for v in point], boxes)
+
+
 def wear_of(chosen, role):
     """The dress's row a face's `role` wears (`chosen`: {role: row}): its own, a pier's planks, the wall's for a pit, the pool bed's for
     the ground under a fall, and the floor's for a kind with no row of its own."""
@@ -4544,12 +4600,19 @@ def ground_of_place(world, zone, dress, under=()):
         found = wear_of(chosen, role)
         if found:
             by_donor.setdefault(id(found[0]), (found[0], {}))[1][role] = found[1]
-    for donor, wear in by_donor.values():
-        piece, theirs = made_piece(world, made_ground.model_of({role: shapes[role] for role in wear}, wear, donor[0]), donor, zone)
-        if all(role in ('wall', 'lid', 'shore', 'pit', 'waterfall', 'pier') or role.startswith(made_ground.COURSED) for role in wear):      # the place's walls, which a second dress leaves standing
-            piece['dress'] = 'wall'
-        placed_.append(piece)
-        files |= theirs
+    standing = lambda role: role in ('wall', 'lid', 'shore', 'nose', 'pit', 'waterfall', 'pier') or role.startswith(made_ground.COURSED)
+    lawn = {'grass'} if dress.get('lawn') else set()      # the lawn under grass cells stands on a second dress's floor: the tufts grow from it
+    for donor, wear in by_donor.values():      # the walls and the floor in pieces of their own: a second dress takes the floor's alone
+        parts = {}
+        for r, w in wear.items():
+            parts.setdefault('wall' if standing(r) else True if r in lawn else FLOOR, {})[r] = w
+        for mark, part in sorted(parts.items(), key=lambda p: ('wall', FLOOR, True).index(p[0])):      # walls first
+            if not part:
+                continue
+            piece, theirs = made_piece(world, clear_of_gates(made_ground.model_of({role: shapes[role] for role in part}, part, donor[0]), zone), donor, zone)
+            piece['dress'] = mark
+            placed_.append(piece)
+            files |= theirs
     return placed_, files
 
 
@@ -6149,7 +6212,7 @@ class Maker:
                         quads = made_ground.cut_faces(cut, kept, min(banks.values()))
                         if quads and 'wall' in worn_side:
                             donor, how = worn_side['wall']
-                            piece, theirs = made_piece(world, made_ground.model_of({'wall': quads}, {'wall': how}, donor[0]), donor, zone)
+                            piece, theirs = made_piece(world, clear_of_gates(made_ground.model_of({'wall': quads}, {'wall': how}, donor[0]), zone), donor, zone)
                             bank_sides.append(dict(piece, dress=True))
                             files |= theirs
                     files.update(moving(romfs, json.loads(key), os.path.join(world, 'models', name + '.glb'), log, carried=bool(motion)))

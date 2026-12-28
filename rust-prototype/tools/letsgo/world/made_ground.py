@@ -1,6 +1,7 @@
 """The made ground of an added place (FORM.md, "Added zones"), by rule from its zone file: a face over every half of every cell at its height
 (walked ground by its kind, a mass of rock's lid, the bed under water) and a closed wall on every side where two heights differ. Pure but for
 the material it is given to wear."""
+from functools import cache
 import math
 import struct
 
@@ -536,7 +537,13 @@ def stood_behind_mouths(zone, rock, tops, faces):
 def mouth_cells(zone):
     """{(x, z)}: the cells a cave gate stands over, three wide and two deep behind its door cell. A wall of ours stood there pokes into
     the arch (BUG-5e1a7bc5)."""
-    return {(x + a, z - b) for x, z in zone.get('mouths', ()) for a in (-1, 0, 1) for b in (1, 2)}
+    out = {(x + a, z - b) for x, z in zone.get('mouths', ()) for a in (-1, 0, 1) for b in (1, 2)}
+    cells = zone.get('cells', [])
+    for (x0, x1, _, _, _, z1), dark in zip(zone.get('mouth_boxes', ()), zone.get('mouth_darks', ())):      # and what of its own way through is seen
+        out |= {(x, z) for z in range(math.floor(dark), math.floor(z1) + 1) for x in range(math.floor(x0), math.floor(x1) + 1)
+                if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#'
+                and min(x1, x + 1) - max(x0, x) > 0.02 and min(z1, z + 1) - max(dark, z) > 0.02}
+    return out
 
 
 def mouth_open(zone, heights, tops, faces):
@@ -1111,6 +1118,7 @@ def faces(zone, tops, row=None):
         z = vj / 2 + sign(sum(b for _, b in bed) * len(land) - sum(b for _, b in land) * len(bed)) * WALL_OUT
         return round(x, 4), h, round(z, 4)
 
+    @cache      # read over and over from the same quarter and point (15 million times in the second dress's 51 places)
     def flat_point(q, vi, vj):
         """Where the corner of the flat that `q` belongs to stands over the lattice point (vi, vj): moved back at right angles to each line on
         which THAT flat drops, by that run's lean. A side that rises from it moves nothing of it; beside a slope, the slope's own ground is
