@@ -168,3 +168,12 @@ def report(log=print):
 
 def exit_code():
     return EXIT_STOPPED if STOPPED else 0
+
+
+def left_out(step, wanted, made, say=print):
+    """Names what a step was asked to make and did not, in a line of its own (none where all were made); gives those names."""
+    wanted = set(wanted)
+    missing = sorted(str(one) for one in wanted - set(made))
+    if missing:
+        say('%s: %d of %d not made: %s' % (step, len(missing), len(wanted), ', '.join(missing)))
+    return missing

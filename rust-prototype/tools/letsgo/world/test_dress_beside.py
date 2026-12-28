@@ -1,5 +1,7 @@
 """Step 5 beside step 4 writes the files step 5 alone writes, on made-up Brilliant Diamond rooms: no game files."""
 import json
+import subprocess
+import sys
 import os
 
 from PIL import Image
@@ -105,3 +107,22 @@ def test_added_places_made_apart_are_the_files_of_added_places_made_by_one(tmp_p
         for i, name in enumerate(('A', 'B') if shared else ('B', 'A')):      # apart: in the other order too
             assert makers[0 if shared else i].source(None, {name: (0, 0, 4, 4)}, lambda line: None, lambda: None) == [name]
     assert files(tmp_path / 'one') == files(tmp_path / 'apart') and os.listdir(tmp_path / 'one' / 'pieces')
+
+
+def test_the_real_opener_starts_in_a_spawned_worker_of_an_isolated_python(tmp_path):
+    """As Setup starts the stage (python -I, a script of the tools' folder): the worker spawns, takes the step's own opener and arguments, and
+    runs to its end (the moves step's workers could not start: BUG-5e1a7bff)."""
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'a.json').write_text(json.dumps(dict(source=dict(pack='made/up'))))      # Let's Go's own: nothing to open
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    script = tmp_path / 'stage.py'
+    script.write_text('import sys\n'
+                      'sys.path.insert(0, sys.argv[1])\n'
+                      'import dress_beside, import_letsgo_world\n'
+                      "if __name__ == '__main__':\n"
+                      "    beside = dress_beside.Beside(('game', 'keys'), sys.argv[2], {'a'}, import_letsgo_world.open_dresser)\n"
+                      "    beside.place('a')\n"
+                      '    beside.wait()\n'
+                      "    print('done', sorted(beside.done), beside.refused)\n")
+    got = subprocess.run([sys.executable, '-I', str(script), here, str(tmp_path)], capture_output=True, text=True, timeout=120)
+    assert got.returncode == 0 and "done ['a'] []" in got.stdout, (got.returncode, got.stdout[-500:], got.stderr[-1500:])

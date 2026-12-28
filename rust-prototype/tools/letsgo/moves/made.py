@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import multiprocessing
+import math
 import os
 import re
 import shutil
@@ -1449,10 +1450,10 @@ STOOD_IN = frozenset(('damage',))
 DRAWN = frozenset(('slide', 'slide_chance', 'erode_points', 'points_added', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
                    'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'through',
                    'stretched', 'flat', 'upright', 'own', 'heading', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'places', 'light', 'shine', 'points', 'bend', 'bend_over', 'bend_reach', 'bend_masked', 'shift', 'sphere', 'ice', 'order', 'picture_power', 'alpha_ref', 'cover', 'tone', 'normal', 'rim', 'fade_out',
-                   'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge', 'dissolve'))
+                   'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge', 'dissolve', 'sphere_parts'))
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
         'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'cover', 'tone', 'premultiplied', 'alpha_gain', 'alpha_cut', 'alpha_erode',
-        'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge', 'dissolve')
+        'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge', 'dissolve', 'sphere_parts')
 # Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).
 PLAYS_CHILDREN = True
 # Whether Let's Go's trail parts (`trail_part`, moves/lg_particles.py TRAILS) are read for certain. Their emitters' own names say
@@ -2157,6 +2158,25 @@ def needed_bd_waves(game, romfs, commands=None):
     return sorted(want - {None})
 
 
+def far_cameras(move):
+    """The file holds a near and a far camera in pairs numbered 110 and 111, 112 and 113, and the game's code picks. In every use of
+    Let's Go found the camera stood at a middle distance or farther, whatever the foe's size (lookup sections 78 and 81, D-2063: a
+    reading). Of each pair of one frame the number whose camera stands farthest from the point it looks at is kept, with all its
+    records; the player then finds no pair."""
+    pair = lambda s: (s['do'], s['at'], s.get('handle'), s['variant'] // 2)
+    cameras = [s for s in move['steps'] if s['do'] in ('camera_to', 'camera_spot') and s.get('variant') in (110, 111, 112, 113)]
+    far = {}
+    for s in cameras:
+        d = math.dist(s.get('pos', (0, 0, 0)), s.get('look', (0, 0, 0)))
+        key = pair(s), s['variant']
+        far[key] = max(d, far.get(key, 0.0))
+    kept = {}
+    for (of, variant), d in sorted(far.items(), key=lambda item: item[0][1]):
+        if of not in kept or d > far[of, kept[of]]:
+            kept[of] = variant
+    move['steps'] = [s for s in move['steps'] if not any(s is c for c in cameras) or kept[pair(s)] == s['variant']]
+
+
 # A model the game sizes by the Pokemon it comes at, which no word of its file says (D-2060, a reading of frames): JUMP KICK's foot
 # stands about 1.8 times as tall as the foe (POLIWAG). `tall`: its height in metres as the file's own scale draws it.
 FITTED = {'ew026_foot_u.gfbmdl': {'of_body': 1.8, 'tall': 1.66}}
@@ -2180,6 +2200,7 @@ def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
         if not stem:
             hops(move, number)
         fitted(move)
+        far_cameras(move)
         event = stem if stem in events.EVENTS else None
         if event:
             move, marks = events.shape(event, move, script)
