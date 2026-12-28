@@ -59,6 +59,8 @@ FALL_ROW = added_cells.OPEN_STEP / 100
 def boulder_lanes(zone):
     """{(x, z)}: the boulders FireRed draws (zone `boulders`) and the sand it draws beside them, followed over its own sand cells. No rule
     for shut cells takes one: Navel Rock's two boulders by the gate and the lanes behind them lay under one slab of rock (BUG-5e1a7bd7)."""
+    if 'lanes' in zone:      # read ahead of shut_ground (laid), which writes sand on shut cells: a cliff's foot was a lane (Kindle Road)
+        return {tuple(c) for c in zone['lanes']}
     cells, floor, kinds = zone.get('cells', []), zone.get('floor'), zone.get('floor_kinds', {})
     stones = {(x + i, z + k) for x, z, wide, deep in zone.get('boulders', ()) for i in range(wide) for k in range(deep)}
     if not floor:
@@ -141,6 +143,8 @@ def laid(zone, under=(), taken=(), wells=()):
     """`zone` as its ground and its rock are laid: closed(), and floor under the cells `under` a building stands on, so no mass shows inside its
     arch (a hall may reach over water or past the zone: its shut cells alone), and under the cells `taken` by furniture; no face at all over the
     cells `wells` (a stair down)."""
+    if zone.get('boulders') and 'lanes' not in zone:
+        zone = dict(zone, lanes=sorted(list(c) for c in boulder_lanes(zone)))
     zone = decked(cornered(closed(zone)))
     cells = zone.get('cells', [])
     shut = {(x, z) for x, z in (*under, *taken) if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#'}
@@ -371,25 +375,52 @@ def stood_up(zone, cells, heights, rock, faces):
         faces[cell] = (high, 'rock')
 
 
-def foot_stood(zone, cells, heights, tops, faces):
-    """Raises in `faces` a rock cell that lies level with a walk beside it, with higher rock on the far side: FireRed draws the cliff's face
-    on that very cell, lawn beside it or not (20 of 20 sampled), and flat at the walk's height it read as open ground. It wears rock. No loose
-    rock stands there (make_zone.made_blocked's stepped cell). A cell FireRed puts a thing or a way on stays (boulder_lanes)."""
+def clear_of_walks(zone, cells, heights, tops, faces):
+    """A rock cell a walk touches does not lie level with that walk, unless its own drop shows it (BUG-5e1a7bd7): flat at the walk's height
+    it read as open ground, and FireRed draws cliff there. From the walk straight across the cell, on through the rock cells level with it,
+    the first thing that differs decides: higher rock, or higher ground under a wood, a fence or a house, and the whole run rises to it; nothing
+    higher behind one cell alone, and it stands a kerb over its walk. A cell FireRed puts a thing or a way on stays (boulder_lanes, a spot, a
+    door, a flight, a fall)."""
     if not zone.get('floor'):
         return
-    kept, up = boulder_lanes(zone), {}
-    for (x, z), (high, ground) in faces.items():
+    walls, falls = zone.get('walls') or [], flights(zone, 'waterfall')
+    kept = boulder_lanes(zone) | shut_flights(zone) | doorways(zone) | {tuple(c) for c in zone.get('fall_shut', ())}
+    kept |= {tuple(s['cell']) for s in zone.get('spots', ()) if s.get('cell')}
+    inside = lambda a, b: 0 <= b < len(cells) and 0 <= a < len(cells[b])
+    walk = lambda a, b: inside(a, b) and cells[b][a] not in '#~ '
+    level = lambda cell, high: cell in faces and abs(faces[cell][0] - high) < EDGE
+    ways = ((1, 0), (-1, 0), (0, 1), (0, -1))
+    up = {}
+    for (x, z), (high, _) in faces.items():
         if (x, z) in kept:
             continue
-        for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            a, b, behind = x + dx, z + dz, (x - dx, z - dz)
-            # more rock past it: a mass, not the two cells that part two walks (those split at the middle)
-            deeper = (x - 2 * dx, z - 2 * dz)
-            far = faces[behind][0] if behind in faces and (deeper in tops or deeper in faces) else None
-            if (far is not None and far > high + 0.05 and 0 <= b < len(cells) and 0 <= a < len(cells[b]) and cells[b][a] not in '#~ '
-                    and abs(heights[b][a] / 100 - high) < EDGE):
-                up[x, z] = max(far, up.get((x, z), far))
+        for dx, dz in ways:
+            if not (walk(x + dx, z + dz) and abs(heights[z + dz][x + dx] / 100 - high) < EDGE):
+                continue
+            run, (a, b) = [(x, z)], (x - dx, z - dz)
+            while level((a, b), high) and (a, b) not in kept:
+                run.append((a, b))
+                a, b = a - dx, b - dz
+            far = tops[a, b] if (a, b) in tops else faces[a, b][0] if (a, b) in faces else None
+            if far is None and inside(a, b) and cells[b][a] == '#' and walls and walls[b][a] not in 'r ':
+                far = heights[b][a] / 100
+            if far is not None and far > high + 0.05:
+                for cell in run:
+                    up[cell] = max(far, up.get(cell, far))
     for cell, high in up.items():
+        faces[cell] = (high, 'rock')
+    # (read on the ground as it now stands: the upper cell of a cliff two cells thick is no thin rim once the lower one stands beside it)
+    rims = {}
+    for (x, z), (high, _) in faces.items():
+        if (x, z) in kept:
+            continue
+        lower = lambda a, b: walk(a, b) and heights[b][a] / 100 <= high - 0.2
+        seen = (any(lower(x + i, z + k) for i in (-1, 0, 1) for k in (-1, 0, 1))
+                or any(inside(x + i, z + k) and cells[z + k][x + i] == '~' for i, k in ways)
+                or any((x + i, z + k) in falls and falls[x + i, z + k][0] <= high - 0.2 for i, k in ways))
+        if not seen and any(walk(x + i, z + k) and abs(heights[z + k][x + i] / 100 - high) < EDGE and not level((x - i, z - k), high) for i, k in ways):
+            rims[x, z] = high + KERB
+    for cell, high in rims.items():
         faces[cell] = (high, 'rock')
 
 
@@ -474,7 +505,7 @@ def rock_field(zone):
         if ground == 'sand' and not any(walked(x + a, z + b) for a in (-1, 0, 1) for b in (-1, 0, 1)):
             out[x, z] = (high, 'rock')
     stood_up(zone, cells, heights, rock, out)
-    foot_stood(zone, cells, heights, tops, out)
+    clear_of_walks(zone, cells, heights, tops, out)
     mouth_open(zone, heights, tops, out)
     return tops, out
 
