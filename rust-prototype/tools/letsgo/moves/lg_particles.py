@@ -448,6 +448,15 @@ def primitives(d):
         return []
 
 
+def v_turned(mesh, block):
+    """A mesh whose first picture repeats across is read with V turned (a reading: of 34 faded-edge meshes of the moves, 16 of 16 with
+    a repeating first picture fit only turned and 14 of 14 with a clamped one only as filed; why the file does it is not known)."""
+    at = lg_particle.SLOT_ID
+    if not struct.unpack_from('<Q', block, at)[0] or block[at + lg_particle.SLOT_WRAP] != lg_particle.WRAPS.index('repeat'):
+        return mesh
+    return dict(mesh, uv=[[u, round(1.0 - v, 4) + 0.0] for u, v in mesh['uv']])
+
+
 def _meshes(data, flat):
     """{a primitive's number: its mesh} of a particle file."""
     held = next((s for s in flat if s['tag'] == 'G3PR'), None)
@@ -660,6 +669,12 @@ def born_together(emitters, blocks):
                 first[key] = i
 
 
+def guide(name):
+    """An emitter its makers placed to build an effect by (EARTHQUAKE's `pri_guid`: a plain red floor, four metres round, under the
+    cracked one), which the real game does not show (a reading, by films of it; the files hold one such)."""
+    return 'guid' in name.lower()
+
+
 def read(data, world=False, spins=False, first_speed=False, places=False):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
     world, whose emitters go on (`kept_going`). `spins`: a spin field (`FSPN`) is read (`spun`).
@@ -698,7 +713,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
                 born_on(made, block, meshes)
             mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
             if mesh:
-                made['mesh'] = mesh
+                made['mesh'] = mesh if world else v_turned(mesh, block)
                 at_second_places(made, block, programs)
                 own_colour(made, block, programs)
                 vertex = programs[number][0] if number < len(programs) else None
@@ -736,4 +751,4 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
                 sparkles_unhidden(made)
             out.append(faces_eye(cards_stand(own_turn(half_turned(made), block)), block))
     born_together(out, own)
-    return out
+    return [e for e in out if not guide(e['name'])]
