@@ -448,6 +448,15 @@ def primitives(d):
         return []
 
 
+def v_turned(mesh, block):
+    """A mesh whose first picture repeats across is read with V turned (a reading: of 34 faded-edge meshes of the moves, 16 of 16 with
+    a repeating first picture fit only turned and 14 of 14 with a clamped one only as filed; why the file does it is not known)."""
+    at = lg_particle.SLOT_ID
+    if not struct.unpack_from('<Q', block, at)[0] or block[at + lg_particle.SLOT_WRAP] != lg_particle.WRAPS.index('repeat'):
+        return mesh
+    return dict(mesh, uv=[[u, round(1.0 - v, 4) + 0.0] for u, v in mesh['uv']])
+
+
 def _meshes(data, flat):
     """{a primitive's number: its mesh} of a particle file."""
     held = next((s for s in flat if s['tag'] == 'G3PR'), None)
@@ -704,7 +713,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
                 born_on(made, block, meshes)
             mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
             if mesh:
-                made['mesh'] = mesh
+                made['mesh'] = mesh if world else v_turned(mesh, block)
                 at_second_places(made, block, programs)
                 own_colour(made, block, programs)
                 vertex = programs[number][0] if number < len(programs) else None
