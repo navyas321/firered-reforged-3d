@@ -170,6 +170,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else {
         t = vec4<f32>(joined.rgb * three.rgb, t.a);
     }
+    // join.w: the picture holds half its colour about 128, so it may be below nothing (`signed`).
+    if (p.join.w > 0.5) {
+        t = vec4<f32>((t.rgb * 510.0 - 256.0) / 255.0, t.a);
+    }
     // y: how the two colours meet the picture: 0 mixed by it, 1 the first times it, 2 that plus the second.
     // The picture's colour raised to the material's power (shift.w), before the two colours meet.
     if (p.shift.w > 0.0) {

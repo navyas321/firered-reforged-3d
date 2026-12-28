@@ -951,7 +951,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         // The shift now, in shares of the picture, where the worn picture only shifts it.
         let push: [f32; 2] = emitter.shift.map_or([0., 0.], |own| own.map(|v| v * s.bend));
         // (every part of screen values: it is drawn onto a picture of screen values, screen_layer.rs)
-        let own = s.screen || strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || !emitter.sphere.is_empty() || emitter.mesh.is_some() && !emitter.ice.is_empty() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || s.plus != [0.; 4] || emitter.alpha_ref.is_some() || stated || soft > 0. || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some() || cover.is_some() || emitter.order != 0 || emitter.picture_power > 0.) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        let own = s.screen || strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || !emitter.sphere.is_empty() || emitter.mesh.is_some() && !emitter.ice.is_empty() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || emitter.signed || s.plus != [0.; 4] || emitter.alpha_ref.is_some() || stated || soft > 0. || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some() || cover.is_some() || emitter.order != 0 || emitter.picture_power > 0.) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
@@ -994,7 +994,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let turn = Vec4::new(f32::from(stands[12]) / 64., f32::from(stands[13]) / 64., f32::from(stands[14]) / 64., f32::from(u8::from(card)));
                     let [across, down] = picture.third_wraps();
                     let third_wrap = under.map_or(Vec4::ZERO, |t| Vec4::new(across, down, t.joined(), t.joined_colour()));
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 || emitter.ice.len() == 4 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if emitter.ice.len() == 4 { 4. } else if light.is_some() { 3. } else { f32::from(combine as u8) }, if s.screen { 2. } else { 0. }, emitter.alpha_ref.map_or_else(|| f32::from(worn_as[0].max(u8::from(s.cut))), |r| -r)), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none())) + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), 0.), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), emitter.picture_power), places: at_second(places) + Vec4::new(0., 0., sphere_place(&emitter.sphere), 0.), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap, plus: Vec4::from(s.plus) };
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 || emitter.ice.len() == 4 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if emitter.ice.len() == 4 { 4. } else if light.is_some() { 3. } else { f32::from(combine as u8) }, if s.screen { 2. } else { 0. }, emitter.alpha_ref.map_or_else(|| f32::from(worn_as[0].max(u8::from(s.cut))), |r| -r)), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none())) + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), f32::from(u8::from(emitter.signed))), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), emitter.picture_power), places: at_second(places) + Vec4::new(0., 0., sphere_place(&emitter.sphere), 0.), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap, plus: Vec4::from(s.plus) };
                     TwoColour { particle, picture: image, worn, shine, last, through: s.through, blend: s.blend, depth: depth.clone(), order: 0. }
             };
             let mut part = 0;               // an ordered part's number among its file's and emitter's
@@ -1026,7 +1026,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                 }
             };
             // What a part takes away may not go below zero: its shape is drawn once more, holding the picture there.
-            let floor = (s.blend == Blend::Subtract).then(|| {
+            let floor = (s.blend == Blend::Subtract || emitter.signed).then(|| {
                 let mut at = state;
                 at.7 |= 128;
                 let mut own = twos.get(&material).cloned().expect("the material just made");
@@ -1708,6 +1708,11 @@ mod tests {
 
     /// The own materials one such sprite wears, by the way each is laid (`added.x`): (that, soft distance, world, the scene's depth).
     fn laid_materials(blend: Blend, soft: Option<f32>, fades: bool, world_s: bool) -> Vec<(f32, f32, f32, bool)> {
+        laid_signed(blend, soft, fades, world_s, false).0
+    }
+
+    /// `laid_materials` of an emitter whose picture is `signed`, and each material's `join.w` beside them.
+    fn laid_signed(blend: Blend, soft: Option<f32>, fades: bool, world_s: bool, signed: bool) -> (Vec<(f32, f32, f32, bool)>, Vec<f32>) {
         use bevy::ecs::system::RunSystemOnce;
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()));
@@ -1720,7 +1725,7 @@ mod tests {
         world.run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
             mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap();
-            let files = std::collections::HashMap::from([("mist".to_string(), vec![made_move::Emitter { picture: Some(picture), soft, ..Default::default() }])]);
+            let files = std::collections::HashMap::from([("mist".to_string(), vec![made_move::Emitter { picture: Some(picture), soft, signed, ..Default::default() }])]);
             let sprite = made_move::Sprite { file_place: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend,
                 second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4] };
             let mut made = Made::default();
@@ -1731,7 +1736,17 @@ mod tests {
         let mut worn: Vec<_> = twos.iter().map(|(_, m)| (m.particle.added.x, m.particle.soft.x, m.particle.soft.y, m.depth == depth)).collect();
         assert!(!worn.is_empty(), "the sprite wears the own material");
         worn.sort_by(|a, b| a.0.total_cmp(&b.0));
-        worn
+        (worn, twos.iter().map(|(_, m)| m.particle.join.w).collect())
+    }
+
+    /// PSYCHIC's ring: an added card whose picture goes below nothing wears the own material, told so, and stands twice, the
+    /// second holding the picture at nothing where it took more than was there.
+    #[test]
+    fn an_added_part_below_nothing_is_told_so_and_floored() {
+        let (worn, told) = laid_signed(Blend::Add, None, false, false, true);
+        assert_eq!(worn.iter().map(|w| w.0).collect::<Vec<_>>(), [1., 6.]);
+        assert_eq!(told, [1.; 2]);
+        assert!(crate::made_material::WGSL.contains("if (p.join.w > 0.5) {\n        t = vec4<f32>((t.rgb * 510.0 - 256.0) / 255.0, t.a);"));
     }
 
     /// One sprite of `screen` or not, laid on the entities the lay before it left: each entity's (`added.z`, stands on the screen

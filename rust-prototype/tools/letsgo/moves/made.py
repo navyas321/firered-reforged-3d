@@ -851,7 +851,13 @@ def bake(e, words, further, infos, out_dir):
     if not ends and not layers:
         return
     if layers:
-        image = bd_particles.combined(image, layers)
+        # An added card whose program adds its second colour after the pictures: what the last picture takes away is not held at
+        # nothing there, it comes off that colour and off what is behind (PSYCHIC's ring: deep blue and magenta).
+        signed = e.get('blend') == 'add' and e.get('combine') == 'add' and layers[-1][2] == 2
+        image = bd_particles.combined(image, layers, signed)
+        if signed:
+            e['signed'] = True
+            told.append('signed')
         ends += '-x' + hashlib.md5(' '.join(told).encode()).hexdigest()[:8]
     rel = 'made/pictures/%s%s.png' % (stem, ends)
     os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
@@ -963,6 +969,8 @@ def _drawn(red, green, blue, alpha, e):
     blend = e.get('blend')
     if blend not in ('add', 'screen', 'subtract', 'multiply'):
         return alpha
+    if e.get('signed'):       # half the colour about 128: it shows by how far it is from nothing, either way
+        red, green, blue = (c.point(lambda v: min(255, abs(2 * v - 256))) for c in (red, green, blue))
     mixed = 'mix' if e.get('mix') or e.get('combine') == 'mix' else e.get('combine')
     one, two = most(e.get('colour'), 1.0), most(e.get('colour_2'), 0.0)
     drawn = []
@@ -1380,10 +1388,10 @@ STOOD_IN = frozenset(('damage',))
 DRAWN = frozenset(('slide', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
                    'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'through',
                    'stretched', 'flat', 'upright', 'own', 'heading', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'places', 'light', 'shine', 'points', 'bend', 'bend_over', 'bend_reach', 'bend_masked', 'shift', 'sphere', 'ice', 'order', 'picture_power', 'alpha_ref', 'fade_out',
-                   'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low'))
+                   'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed'))
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
         'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied', 'alpha_gain', 'alpha_cut', 'alpha_erode',
-        'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low')
+        'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed')
 # Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).
 PLAYS_CHILDREN = True
 # Whether Let's Go's trail parts (`trail_part`, moves/lg_particles.py TRAILS) are read for certain. Their emitters' own names say

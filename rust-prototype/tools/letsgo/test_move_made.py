@@ -469,6 +469,27 @@ def test_a_light_table_is_not_laid_on_a_meshes_picture(tmp_path):
         assert img.convert('RGBA').getpixel((4, 4)) == (230, 200, 28, 255)
 
 
+def test_what_a_picture_takes_from_an_added_card_is_kept_below_nothing(tmp_path):
+    """PSYCHIC's ring: its program takes the third picture's colour off the first two and adds the second colour after, so what
+    goes below nothing comes off that colour. Held at nothing the ring was pale all round."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    Image.new('RGBA', (8, 8), (50, 50, 50, 255)).save(tmp_path / 'pictures' / 'fxpt_ring_m.png')
+    Image.new('RGBA', (8, 8), (250, 150, 10, 255)).save(tmp_path / 'pictures' / 'fxpt_color_m.png')
+    words = {'_ColorTexture2BlendType': 2, '_AlphaTexture2BlendType': 0}
+    further = {2: {'file': 'pictures/fxpt_color_m.png', 'across': 1, 'down': 1}}
+    for blend in ('add', 'over'):
+        e = {'blend': blend, 'combine': 'add', 'picture': {'file': 'pictures/fxpt_ring_m.png'}}
+        made.bake(e, words, further, {}, str(tmp_path))
+        with Image.open(tmp_path / e['picture']['file']) as img:
+            got = img.convert('RGB').getpixel((4, 4))
+        if blend == 'add':
+            assert e['signed'] and got == (28, 78, 148)
+        else:
+            assert 'signed' not in e and got == (0, 0, 40)
+    assert 'signed' in made.DRAWN and 'signed' in made.ASKS
+
+
 def test_a_meshes_light_tables_are_put_together_as_its_own_program_reads_them(tmp_path):
     """The stone's program reads its first ramp the emitter's number further on (0.3) and adds the second times the other (0.3)."""
     from PIL import Image

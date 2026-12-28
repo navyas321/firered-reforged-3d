@@ -245,3 +245,6 @@ and `ee620` (the faint): a made move (`move`, `files`, `models`), and beside it
   the Pokemon).
 The Pokemon is `who` 0. The throw, the balls, the sounds, the cry, the Pokemon's own motions and the two starts' camera are not in
 the file: the battle plays them itself.
+
+`signed` (true, on an emitter): its picture's colour may be below nothing, stored as half of it about 128 (colour = (v * 510 - 256) / 255).
+An added card of it takes from what is behind where it is below nothing, and the picture is held at nothing after it.

@@ -482,6 +482,8 @@ pub struct Emitter {
     pub tint_low: Vec<[f32; 4]>,
     pub tint_alpha: Vec<[f32; 2]>,
     pub tint_alpha_low: Vec<[f32; 2]>,
+    /// The picture's colour may be below nothing, stored as half of it about 128 (moves/FORM.md, `signed`).
+    pub signed: bool,
     /// Brilliant Diamond's primitive words Plus and Minus: added to (or, under zero, taken from) the finished colour and alpha.
     pub plus_colour: Vec<[f32; 4]>,
     pub plus_colour_low: Vec<[f32; 4]>,

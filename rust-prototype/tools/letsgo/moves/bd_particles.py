@@ -1017,21 +1017,25 @@ def multiplied(floats, apart=None):
             if k not in (apart if isinstance(apart, tuple) else (apart,))]
 
 
-def combined(image, layers):
+def combined(image, layers, signed=False):
     """`image` with each of `layers` ((picture, (across, down), colour blend, alpha blend)) joined to it: 0 multiplied, 1 added,
-    2 taken away, clamped. A layer lies over the picture that many times. It is held still: the game's scrolling of it is not read."""
+    2 taken away, clamped. A layer lies over the picture that many times. It is held still: the game's scrolling of it is not read.
+    `signed`: the colour the last layer takes away is kept below nothing, stored as half of it about 128 (moves/FORM.md, `signed`)."""
     from PIL import Image, ImageChops
     joins = (ImageChops.multiply, ImageChops.add, ImageChops.subtract)
     out = image.convert('RGBA')
     w, h = out.size
-    for layer, (across, down), *blends in layers:
+    for n, (layer, (across, down), *blends) in enumerate(layers):
         colour, alpha = blends or (0, 0)
         tile = layer.convert('RGBA').resize((max(1, round(w / (across or 1))), max(1, round(h / (down or 1)))))
         sheet = Image.new('RGBA', (w, h))
         for x in range(0, w, tile.width):
             for y in range(0, h, tile.height):
                 sheet.paste(tile, (x, y))
-        rgb = joins[colour](out.convert('RGB'), sheet.convert('RGB'))
+        if signed and n == len(layers) - 1:
+            rgb = ImageChops.subtract(out.convert('RGB'), sheet.convert('RGB'), 2, 128)
+        else:
+            rgb = joins[colour](out.convert('RGB'), sheet.convert('RGB'))
         rgb.putalpha(joins[alpha](out.getchannel('A'), sheet.getchannel('A')))
         out = rgb
     return out
