@@ -1846,6 +1846,38 @@ def test_a_standing_cards_turn_at_birth_by_chance_is_kept():
     assert 'turn3' not in lg_particles.own_turn({'draw': 'upright'}, bytes(block))
 
 
+def test_a_lines_length_centre_and_parts_are_read_from_their_own_words():
+    """The stat rise's rings: the line's length is at 0x858 (130), its centre at 0x854 (-1) and its equal parts at 0x888 (15). The
+    radius (354 along z) is not the line's."""
+    e = lg_particles.emitter('made', block(floats=[(0x854, -1.0), (0x858, 130.0), (0x85c, 1.0), (0x860, 1.0), (0x864, 354.0)],
+                                           ints=[(0x888, 15), (0x88c, 20)], bytes_=[(0x838, 13)]))
+    assert e['shape'] == 'line_z'
+    assert e['line'] == [130.0, -1.0]
+    assert e['line_parts'] == 15
+
+
+def test_a_line_by_chance_says_no_parts():
+    words = dict(floats=[(0x854, 0.0), (0x858, 50.0)], ints=[(0x888, 15)])
+    chance = lg_particles.emitter('made', block(bytes_=[(0x838, 12)], **words))
+    assert chance['line'] == [50.0, 0.0] and 'line_parts' not in chance
+    other = lg_particles.emitter('made', block(bytes_=[(0x838, 7)], **words))
+    assert 'line' not in other and 'line_parts' not in other
+
+
+def test_the_stat_changes_rings_say_their_lines():
+    waza = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'), 'bin', 'battle', 'waza', 'particle')
+    if not os.path.isdir(os.path.join(waza, 'es008')):
+        pytest.skip('no Let\'s Go files here')
+
+    def ring(move, name):
+        with open(os.path.join(waza, move, name), 'rb') as f:
+            return {e['name']: e for e in lg_particles.read(f.read())}['ring']
+
+    up, down = ring('es008', 'es008_up.ptcl'), ring('es009', 'es009_down.ptcl')
+    assert (up['line'], up['line_parts']) == ([130.0, -1.0], 15)
+    assert (down['line'], down['line_parts']) == ([100.0, -1.0], 10)
+
+
 def test_a_card_in_its_emitter_s_plane_holds_its_emitter_s_turn_once(monkeypatch):
     """A card kept in its emitter's own plane (stand byte 3) has that plane's turn (0x788) as `plane` alone: said again as the card's
     own turn at birth (`turn3`) it was laid twice, and the leaving ship's stern sheet stood upright (BUG-5e1a7bb5). The particle's own
@@ -1866,3 +1898,26 @@ def test_a_card_in_its_emitter_s_plane_holds_its_emitter_s_turn_once(monkeypatch
     assert made['plane'] == pytest.approx([0.6632, 1.5708, 0.0], abs=1e-4)
     meshed = lg_particles.own_turn({'mesh': {}}, block(floats=turn, bytes_=[(0x8aa, 3)]))
     assert meshed['turn3'][0] == [0.6632, 0.0] and meshed['turn3'][1] == [1.5708, 0.0] and 'plane' not in meshed
+
+
+def test_an_emitters_own_size_keys_are_read():
+    """SOLAR BEAM's rings at the foe: the emitter's size goes from 0.6 to 1.5 over the six frames it bears in (the EASL part: a
+    switch, a number of keys, a loop, then x, y, z and the emitter's frame for each)."""
+    body = struct.pack('<3I8f', 1, 2, 0, 0.6, 0.1, 0.6, 74, 1.5, 0.1, 1.5, 80)
+    e = {}
+    lg_particles.sized_over(e, body)
+    assert e['size_over'] == [[74.0, 0.6, 0.1, 0.6], [80.0, 1.5, 0.1, 1.5]]
+    for other in (struct.pack('<3I', 0, 0, 0), struct.pack('<3I4f', 65537, 1, 0, 2, 2, 2, 0)):
+        e = {}
+        lg_particles.sized_over(e, other)
+        assert e == {}
+
+
+def test_solar_beams_rings_at_the_foe_say_their_sizes():
+    path = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'),
+                        'bin', 'battle', 'waza', 'particle', 'ew076', 'ew076_hitbeam.ptcl')
+    if not os.path.isfile(path):
+        pytest.skip('no Let\'s Go files here')
+    with open(path, 'rb') as f:
+        ring = {e['name']: e for e in lg_particles.read(f.read())}['ring']
+    assert ring['size_over'] == [[74.0, 0.6, 0.1, 0.6], [80.0, 1.5, 0.1, 1.5]]
