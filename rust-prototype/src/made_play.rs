@@ -44,6 +44,23 @@ fn take<T: Copy>(at: &mut [Option<T>; 16], by_name: &mut [bool; 16], name: &str,
     taken
 }
 
+/// Let's Go's moves leave a Pokemon's number 2 at its mouth, as the real game's pictures show (FLAMETHROWER leaves the
+/// mouth, not the model's shoot point, which hangs over PIKACHU's head); Brilliant Diamond's leave it at its shoot point.
+fn mouth_for_2<T: Copy>(at: &mut [Option<T>; 16], lets_go: bool) {
+    if lets_go && at[8].is_some() {
+        at[2] = at[8];
+    }
+}
+
+/// Let's Go's moves take number 4 at the point over the head where the model names one, Brilliant Diamond's at the head bone, its
+/// own name for the number (a reading: no file of Let's Go gives the number a name; its powders and stones fall from over the head,
+/// and on SNORLAX the head bone stands at the shoulders, inside the body).
+fn over_head_for_4<T: Copy>(at: &mut [Option<T>; 16], lets_go: bool, over_head: Option<T>) {
+    if lets_go && over_head.is_some() {
+        at[4] = over_head;
+    }
+}
+
 /// A Pokemon's point in the world: `spot` where it stands, `side` whose it is, `height` its model's, `own` where its model's own
 /// point of that number is now (none: the model names no such point, or the caller wants a point that holds still).
 pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32, own: Option<Vec3>) -> Anchor {
@@ -583,13 +600,21 @@ pub(super) fn draw(
     let mut who = 0;
     let points = sides.map(|b| {
         let (mut at, mut by_name) = ([None; 16], [false; 16]);
+        let mut over = [None; 2];
         if let Some((root, _)) = pokemon.iter().find(|(_, ch)| ch.battle_side() == Some(b) && !ch.is_trainer()) {
             for (name, place) in parts.iter_descendants(root).filter_map(|e| bones.get(e).ok()) {
                 for n in take(&mut at, &mut by_name, name.as_str(), place.translation()) {
                     ways[who][n] = Some(place.rotation() * Vec3::Z);
                 }
+                if name.as_str() == "EffOverHead01" {
+                    over = [Some(place.translation()), Some(place.rotation() * Vec3::Z)];
+                }
             }
         }
+        mouth_for_2(&mut at, m.lets_go());
+        mouth_for_2(&mut ways[who], m.lets_go());
+        over_head_for_4(&mut at, m.lets_go(), over[0]);
+        over_head_for_4(&mut ways[who], m.lets_go(), over[1]);
         who += 1;
         at
     });
@@ -1752,6 +1777,25 @@ mod tests {
     }
 
     #[test]
+    fn lets_go_moves_take_the_mouth_for_number_2_and_brilliant_diamonds_the_shoot_point() {
+        let bones = ["EffMouth01", "EffShoot01_01"];
+        let taken = |lets_go| {
+            let (mut at, mut by_name) = ([None; 16], [false; 16]);
+            for name in bones {
+                take(&mut at, &mut by_name, name, name);
+            }
+            mouth_for_2(&mut at, lets_go);
+            at[2]
+        };
+        assert_eq!((taken(true), taken(false)), (Some("EffMouth01"), Some("EffShoot01_01")));
+        // A model that names no mouth keeps what number 2 took.
+        let (mut at, mut by_name) = ([None; 16], [false; 16]);
+        take(&mut at, &mut by_name, "EffShoot01_01", "EffShoot01_01");
+        mouth_for_2(&mut at, true);
+        assert_eq!(at[2], Some("EffShoot01_01"));
+    }
+
+    #[test]
     fn a_number_stands_at_the_models_own_point_of_its_name() {
         let (spot, own) = (Vec3::new(1., 0., 2.), Vec3::new(1., 1.6, 0.9));
         assert_eq!(anchor_at(spot, 0, 2., 2, Some(own)).pos, own.to_array());
@@ -1775,6 +1819,10 @@ mod tests {
         assert_eq!((old[2], old[4], old[5], old[15]), (Some("EffMouth01"), Some("EffOverHead01"), Some("EffCenter01"), Some("EffCenter01")));
     }
 }
+
+#[cfg(test)]
+#[path = "made_play_node_tests.rs"]
+mod node_tests;
 
 #[cfg(test)]
 mod join_tests {
@@ -1899,13 +1947,13 @@ mod view_fade_tests {
         assert_eq!(super::at_second(&[]), bevy::prelude::Vec4::ZERO);
         let shader = crate::made_material::WGSL;
         assert!(shader.contains("var first = select(own_place, second, p.places.x > 0.5);"));
-        assert!(shader.contains("laid(turned(first, p.turn.x), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy)"));
+        assert!(shader.contains("read_laid(picture, picture_sampler, turned(first, p.turn.x), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy"));
         assert!(shader.contains("var own = select(own_place, second, p.places.y > 0.5);"));
-        assert!(shader.contains("laid(turned(own, p.turn.y), p.over, p.wrap.zw)"));
+        assert!(shader.contains("turned(own, p.turn.y), p.over, p.wrap.zw"));
         // The third joins what the first two made, after them.
         let joins = |text: &str| shader.find(text).unwrap_or_else(|| panic!("{text}"));
         assert!(joins("var t = one * two;") < joins("let joined = t;") && joins("let joined = t;") < joins("t.a = joined.a * three.a;"));
-        assert!(shader.contains("laid(turned(own_place, p.turn.z), p.third, p.third_wrap.xy)"));
+        assert!(shader.contains("turned(own_place, p.turn.z), p.third, p.third_wrap.xy"));
         // A shifting card's mask is read where its own numbers say, unshifted.
         assert!(!shader.contains("p.third + vec4<f32>(0.0, 0.0, push)"));
     }

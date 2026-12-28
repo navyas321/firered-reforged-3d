@@ -852,7 +852,7 @@ def parse_showdown(moves_ts):
     for line in pathlib.Path(moves_ts).read_text(encoding='utf-8').splitlines():
         m = re.match(r'^\t(\w+): \{$', line)
         if m:
-            cur = {'contact': False, 'target': 'normal', 'keys': set()}
+            cur = {'contact': False, 'target': 'normal', 'keys': set(), 'status': False, 'flags': ''}
             out[m.group(1)] = cur
             continue
         if cur is None:
@@ -860,6 +860,11 @@ def parse_showdown(moves_ts):
         if line == '\t},':
             cur = None
             continue
+        if line == '\t\tcategory: "Status",':
+            cur['status'] = True
+        m = re.match(r'^\t\tflags: \{(.*)\}', line)
+        if m:
+            cur['flags'] = m.group(1)
         if re.search(r'\bheal\(', line):
             cur['keys'].add('heal')
         m = re.match(r'^\t\t(\w+)[:(]', line)
@@ -873,17 +878,34 @@ def parse_showdown(moves_ts):
     return out
 
 
+def limb_of(mid, sd):
+    """What a move strikes with, or None: a move that borrows a look borrows one of the same (BUG-5e1a7bce). `sd` is its Showdown
+    entry: the punch and bite flags are its own; the rest is the move's name. A status move strikes with nothing."""
+    if sd and sd.get('status'):
+        return None
+    words = set(mid[5:].split('_'))
+    flags = sd.get('flags', '') if sd else ''
+    if 'punch: 1' in flags or words & {'PUNCH', 'ARM', 'FIST'}:
+        return 'fist'
+    if 'bite: 1' in flags or words & {'BITE', 'FANG'}:
+        return 'bite'
+    for limb, named in (('kick', {'KICK', 'STOMP'}), ('tail', {'TAIL'}), ('head', {'HEAD', 'HEADBUTT'})):
+        if words & named:
+            return limb
+    return None
+
+
 def move_features(battle_all, modern, showdown):
     """id -> features of the recipe-deciding data: category, contact, target, effect class, type, power."""
     feats = {}
     for mid, row in modern['moves'].items():
         b = battle_all['moves'][mid]
-        feats[mid] = dict(id=mid, category=row['category'], contact='FLAG_MAKES_CONTACT' in (b['flags'] or []),
+        feats[mid] = dict(id=mid, limb=limb_of(mid, showdown.get(mid[5:].replace('_', '').lower())), category=row['category'], contact='FLAG_MAKES_CONTACT' in (b['flags'] or []),
                           target=target_class(b['target']), effect=effect_class_firered(b['effect'], row['power']),
                           type=row['type_name'], power=row['power'], num=battle_all_number(battle_all, mid))
     for mid, row in modern['added_moves'].items():
         sd = showdown[row['showdown']]
-        feats[mid] = dict(id=mid, category=row['category'], contact=sd['contact'], target=target_class(sd['target']),
+        feats[mid] = dict(id=mid, limb=limb_of(mid, sd), category=row['category'], contact=sd['contact'], target=target_class(sd['target']),
                           effect=effect_class_showdown(sd, row['power']), type=row['type_name'], power=row['power'],
                           num=row['num'])
     return feats
@@ -895,10 +917,10 @@ def battle_all_number(battle_all, mid):
 
 def distance(a, b, recipe_of=None):
     """The nearest-move rule, written once: smaller is nearer, compared in this order: [the look recipe, once L1's
-    recipes exist], the effect kind (a heal pairs with a heal, a field effect with a field effect, a stat change with
+    recipes exist], the limb the move strikes with (`limb_of`), the effect kind (a heal pairs with a heal, a field effect with a field effect, a stat change with
     one), category, contact, target, type, then the difference in power, then the lower move number."""
     head = () if recipe_of is None else (recipe_of[a['id']] != recipe_of[b['id']],)
-    return head + (a['effect'] != b['effect'], a['category'] != b['category'], a['contact'] != b['contact'],
+    return head + (a.get('limb') is not None and a.get('limb') != b.get('limb'), a['effect'] != b['effect'], a['category'] != b['category'], a['contact'] != b['contact'],
                    a['target'] != b['target'], a['type'] != b['type'], abs(a['power'] - b['power']), b['num'])
 
 

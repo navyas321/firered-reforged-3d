@@ -4378,6 +4378,69 @@ mod tests {
         }
     }
 
+    /// A move that locks its user (DIG's charge, HYPER BEAM's recharge): the turn chosen for the player waits until the director has
+    /// taken in the turn the player chose. Played in the same frame it wiped that turn's lines: HYPER BEAM was never seen, only
+    /// "must recharge!" and a bar that fell on its own.
+    #[test]
+    fn a_locked_turn_waits_for_the_chosen_one_to_be_shown() {
+        let mut s = session(Some(1));
+        let mut screen = super::Screen::practice(&s).unwrap();
+        let dig = firered_native_prototype::engine::active().and_then(|d| firered_native_prototype::engine::move_of(d, "MOVE_DIG").ok()).expect("DIG is in the battle data");
+        screen.data.moves.insert("MOVE_DIG".to_string(), dig);
+        {
+            let b = &mut screen.battle;
+            b.mons[0].moves[0] = "MOVE_DIG".into();
+            b.mons[0].pp[0] = 10;
+            b.mons[0].stats[3] = 999;
+            b.mons[0].level = 50;
+        }
+        let mut director = super::super::battle_director::Director::default();
+        director.buttons_up();
+        director.took_in(&screen.battle);
+        assert!(director.ready_for_a_turn(&screen.battle), "the buttons are up and nothing is left to show");
+        // The player chooses; the director has not run yet, its buttons are still up.
+        screen.act(Action::Move(0), &mut s);
+        let (turn, said) = (screen.battle.turn, screen.battle.log.clone());
+        let ready = director.ready_for_a_turn(&screen.battle);
+        assert!(!screen.auto_move(&mut s, ready), "the chosen turn is not shown yet: {said:?} became {:?}", screen.battle.log);
+        assert_eq!((screen.battle.turn, &screen.battle.log), (turn, &said));
+        // Taken in (and played through to the buttons): now the locked turn plays.
+        director.took_in(&screen.battle);
+        let ready = director.ready_for_a_turn(&screen.battle);
+        assert!(screen.auto_move(&mut s, ready), "{:?}", screen.battle.log);
+        assert_eq!(screen.battle.turn, turn + 1);
+    }
+
+    /// The five moves that need a recharge, chosen by the player: the turn's line and its animation's start are still there to be
+    /// played when the next turn is asked for (FireRed: the move is seen, then "must recharge!" on the turn after).
+    #[test]
+    fn a_locked_turn_does_not_wipe_a_recharge_move_s_line_and_animation() {
+        for id in ["MOVE_HYPER_BEAM", "MOVE_GIGA_IMPACT", "MOVE_BLAST_BURN", "MOVE_FRENZY_PLANT", "MOVE_HYDRO_CANNON"] {
+            let mut s = session(Some(1));
+            let mut screen = super::Screen::practice(&s).unwrap();
+            let mut mv = firered_native_prototype::engine::active().and_then(|d| firered_native_prototype::engine::move_of(d, id).ok()).expect("in the battle data");
+            mv.accuracy = 100;
+            screen.data.moves.insert(id.to_string(), mv);
+            {
+                let b = &mut screen.battle;
+                b.mons[0].moves[0] = id.into();
+                b.mons[0].pp[0] = 5;
+                b.mons[1].stats[0] = 999;
+                b.mons[1].hp = 999;
+            }
+            let mut director = super::super::battle_director::Director::default();
+            director.buttons_up();
+            director.took_in(&screen.battle);
+            screen.act(Action::Move(0), &mut s);
+            let ready = director.ready_for_a_turn(&screen.battle);
+            screen.auto_move(&mut s, ready);
+            let shown = screen.battle.show_events();
+            let started = shown.iter().any(|e| matches!(e, firered_native_prototype::show::ShowEvent::AttackAnimation { side: 0, move_id, plays: true, .. } if move_id == id));
+            assert!(started, "{id}: its animation is to be played: {:?}", screen.battle.log);
+            assert!(screen.battle.log.iter().any(|l| l.contains(" used ") && !l.contains("must recharge")), "{id}: {:?}", screen.battle.log);
+        }
+    }
+
     /// The owner's find of 2026-12-07 ("two turn moves like dig still brings you the turn button prompt even tho prompt should be auto skipped and
     /// automatically use dig"): FireRed's HandleTurnActionSelectionState (battle_main.c 3118-3160) never asks for a turn whose move is chosen
     /// (a locked move, a recharge). Through the real path: DIG's first turn charges, the next turn is played by `auto_move` with no pick, DIG

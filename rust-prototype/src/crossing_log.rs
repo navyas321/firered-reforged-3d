@@ -4,7 +4,11 @@
 //! `release_pieces`, the `settle_scene` observer), the scene spawner's own time (scene instantiation: the node trees copied to entities) with
 //! the scenes and nodes it made ready, the mesh and image assets held (count and bytes), the render world's upload state (`GpuUploads`) and
 //! the drawn set's scene files still loading at the last `keep_scenes` ask. See fixer2-runs/crossing-pause-read.md.
+//! A `[LONG]` line also names the three timed systems that took the most of the frame, and the frame's parts beside them: the main
+//! world's schedules, what lay outside them, the render world's schedule and its render-graph set (the last frame it finished), the
+//! entities with a place made and dropped, and the asset events. A frame under the limit prints none of it.
 use bevy::prelude::*;
+use bevy::render::{Render, RenderApp, RenderSystems};
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::Instant;
@@ -34,11 +38,26 @@ pub struct Row {
     pub unprepared: usize,
     pub unmade: usize,
     pub pending: usize,
+    /// Every timed system's time of this frame (the ones with a `presentation::Slow` or `letsgo_material::Timed` guard).
+    pub systems: Vec<(&'static str, f32)>,
+    /// The main world's schedules, `First` to the frame's end.
+    pub main_ms: f32,
+    /// The render world's whole `Render` schedule, and its `Render` set (the graph, submit and present): the last one that ended.
+    pub render_ms: f32,
+    pub graph_ms: f32,
+    pub spawned: usize,
+    pub despawned: usize,
+    /// Asset events of the frame: meshes, images, materials, scenes.
+    pub events: [usize; 4],
 }
 
 impl Row {
     /// A system's time of this frame, by name (the names `presentation::Slow` gives); other names are not kept.
-    pub fn note(&mut self, name: &str, ms: f32) {
+    pub fn note(&mut self, name: &'static str, ms: f32) {
+        match self.systems.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, total)) => *total += ms,
+            None => self.systems.push((name, ms)),
+        }
         match name {
             "rebuild" => self.rebuild += ms,
             "keep_scenes" => self.keep_scenes += ms,
@@ -69,6 +88,19 @@ pub fn long_line(r: &Row) -> String {
     format!(
         "[LONG] frame={:.2} rebuild={:.2} spawn={:.2} scenes_ready={} nodes={} upload_busy={} held_back={} unprepared={} unmade={} pending={} prepared={}",
         r.frame_ms, r.rebuild, r.spawn_ms, r.scenes_ready, r.nodes, u8::from(r.busy), r.held_back, r.unprepared, r.unmade, r.pending, r.prepared
+    ) + &parts(r)
+}
+
+/// The end of a `[LONG]` line: where else the frame's time may have gone.
+fn parts(r: &Row) -> String {
+    let mut by_time = r.systems.clone();
+    by_time.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let top: Vec<String> = by_time.iter().take(3).map(|(n, ms)| format!("{n}:{ms:.1}")).collect();
+    let top = if top.is_empty() { "none".to_string() } else { top.join(",") };
+    let [mesh, image, material, scene] = r.events;
+    format!(
+        " top={top} main={:.2} outside_main={:.2} render={:.2} render_graph={:.2} entities=+{}/-{} events=mesh:{mesh},image:{image},material:{material},scene:{scene}",
+        r.main_ms, (r.frame_ms - r.main_ms).max(0.), r.render_ms, r.graph_ms, r.spawned, r.despawned
     )
 }
 
@@ -119,6 +151,11 @@ struct State {
     cur: Row,
     last: Option<Instant>,
     spawn_from: Option<Instant>,
+    main_from: Option<Instant>,
+    render_from: Option<Instant>,
+    graph_from: Option<Instant>,
+    render_ms: f32,
+    graph_ms: f32,
     /// The render world's count of prepared materials at the last frame's end.
     materials: usize,
 }
@@ -127,12 +164,12 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
     let mut g = STATE.lock().ok()?;
-    let s = g.get_or_insert_with(|| State { window: Window::default(), cur: Row::default(), last: None, spawn_from: None, materials: 0 });
+    let s = g.get_or_insert_with(|| State { window: Window::default(), cur: Row::default(), last: None, spawn_from: None, main_from: None, render_from: None, graph_from: None, render_ms: 0., graph_ms: 0., materials: 0 });
     Some(f(s))
 }
 
-/// A guarded system ran for `ms` (called from `presentation::Slow`).
-pub fn note_system(name: &str, ms: f32) {
+/// A guarded system ran for `ms` (called from `title_gate::system_time`, and for `settle_scene`).
+pub fn note_system(name: &'static str, ms: f32) {
     with(|s| s.cur.note(name, ms));
 }
 /// `keep_scenes` counted the drawn set's scene files still on their way.
@@ -165,6 +202,56 @@ pub fn spawn_end() {
     });
 }
 
+fn ms_since(t: Instant) -> f32 {
+    t.elapsed().as_secs_f32() * 1000.
+}
+fn main_start() {
+    with(|s| s.main_from = Some(Instant::now()));
+}
+fn render_start() {
+    with(|s| s.render_from = Some(Instant::now()));
+}
+fn render_end() {
+    with(|s| s.render_from.take().map(|t| s.render_ms = ms_since(t)));
+}
+fn graph_start() {
+    with(|s| s.graph_from = Some(Instant::now()));
+}
+fn graph_end() {
+    with(|s| s.graph_from.take().map(|t| s.graph_ms = ms_since(t)));
+}
+/// What the frame made, dropped and was told about its assets.
+fn count_changes(
+    spawned: Query<(), Added<Transform>>,
+    mut despawned: RemovedComponents<Transform>,
+    mut meshes: MessageReader<AssetEvent<Mesh>>,
+    mut images: MessageReader<AssetEvent<Image>>,
+    mut materials: MessageReader<AssetEvent<StandardMaterial>>,
+    mut scenes: MessageReader<AssetEvent<Scene>>,
+) {
+    let (made, gone) = (spawned.iter().count(), despawned.read().count());
+    let events = [meshes.read().count(), images.read().count(), materials.read().count(), scenes.read().count()];
+    with(|s| (s.cur.spawned, s.cur.despawned, s.cur.events) = (made, gone, events));
+}
+
+/// The log's systems, in the main world and (where there is one) the render world.
+pub fn install(app: &mut App) {
+    app.add_systems(First, main_start)
+        .add_systems(Last, (count_changes, frame_end).chain())
+        .add_systems(bevy::app::SpawnScene, (spawn_start.before(bevy::scene::scene_spawner), spawn_end.after(bevy::scene::scene_spawner_system)));
+    if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        render.add_systems(
+            Render,
+            (
+                render_start.before(RenderSystems::ExtractCommands),
+                render_end.after(RenderSystems::PostCleanup),
+                graph_start.before(RenderSystems::Render).after(RenderSystems::Prepare),
+                graph_end.after(RenderSystems::Render).before(RenderSystems::Cleanup),
+            ),
+        );
+    }
+}
+
 /// The end of every frame (`Last`): the mesh and image assets are counted only while a crossing window is open.
 pub fn frame_end(meshes: Res<Assets<Mesh>>, images: Res<Assets<Image>>, uploads: Option<Res<super::gpu_uploads::GpuUploads>>) {
     let Some(lines) = with(|s| {
@@ -185,6 +272,8 @@ pub fn frame_end(meshes: Res<Assets<Mesh>>, images: Res<Assets<Image>>, uploads:
             s.cur.prepared = u.prepared as i64 - s.materials as i64;
             s.materials = u.prepared;
         }
+        s.cur.main_ms = s.main_from.take().map_or(0., ms_since);
+        (s.cur.render_ms, s.cur.graph_ms) = (s.render_ms, s.graph_ms);
         let row = std::mem::take(&mut s.cur);
         s.window.end_frame(row)
     }) else {
@@ -201,12 +290,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_long_frame_names_its_three_slowest_systems_and_the_parts_beside_them() {
+        let mut r = Row { frame_ms: 200.0, main_ms: 40.0, render_ms: 150.0, graph_ms: 140.0, spawned: 3, despawned: 1, events: [2, 0, 4, 1], ..Default::default() };
+        for (name, ms) in [("zone_spawn", 6.0), ("rebuild", 9.0), ("hold_textures", 1.0), ("zone_spawn", 5.0), ("settle", 2.0)] {
+            r.note(name, ms);
+        }
+        let line = long_line(&r);
+        assert!(line.ends_with(" top=zone_spawn:11.0,rebuild:9.0,settle:2.0 main=40.00 outside_main=160.00 render=150.00 render_graph=140.00 entities=+3/-1 events=mesh:2,image:0,material:4,scene:1"), "{line}");
+        assert!(long_line(&Row::default()).contains(" top=none "));
+        assert!(Window::default().end_frame(Row { frame_ms: LONG_FRAME_MS - 1.0, ..r }).is_empty());
+    }
+
+    #[test]
     fn a_long_frame_outside_a_crossing_says_how_many_materials_were_prepared() {
         let mut w = Window::default();
         assert!(w.end_frame(Row { frame_ms: LONG_FRAME_MS - 1.0, ..Default::default() }).is_empty());
         let lines = w.end_frame(Row { frame_ms: 140.0, prepared: 37, unprepared: 240, ..Default::default() });
         assert_eq!(lines.len(), 1);
-        assert!(lines[0].starts_with("[LONG] frame=140.00 ") && lines[0].ends_with("unprepared=240 unmade=0 pending=0 prepared=37"), "{}", lines[0]);
+        assert!(lines[0].starts_with("[LONG] frame=140.00 ") && lines[0].contains("unprepared=240 unmade=0 pending=0 prepared=37 top="), "{}", lines[0]);
         assert!(line("route1", 1, &Row { prepared: -3, ..Default::default() }).ends_with("pending=0 prepared=-3"));
     }
 }

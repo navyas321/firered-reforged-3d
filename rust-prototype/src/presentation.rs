@@ -191,6 +191,8 @@ const GOLD: usize = 17;
 const GRASS_LIGHT: usize = 18;
 const ROOF_LIGHT: usize = 19;
 const STONE: usize = 21;
+/// The bed under a laid sea: wet sand, as the bed inside a made zone, never the lawn's green (BUG-5e1a7bcd).
+const SEA_BED: usize = 22;
 thread_local! {
     /// World offset of the map whose geometry is being spawned (neighbours sit beside the current map).
     static ORIGIN: std::cell::Cell<Vec3> = const { std::cell::Cell::new(Vec3::ZERO) };
@@ -482,6 +484,7 @@ pub(super) fn setup(
         (222, 88, 74),
         (79, 119, 171),
         (123, 123, 131),
+        (170, 140, 100),
     ];
     let asset_base = std::env::current_exe()
         .unwrap()
@@ -2349,6 +2352,30 @@ const SEA_BED_UNDER: f32 = 0.3;
 fn sea_uv(x: f32, z: f32) -> [f32; 2] {
     [x * SEA_UV, -z * SEA_UV]
 }
+/// The point of a made zone's picture that the view's point (`x`, `z`) stands on, where the zone's zero lies at `at` in the view's frame
+/// and on `origin` of its area: a made sheet's picture coordinates are the area's cells, and its model is placed half a cell off them.
+fn area_place(x: f32, z: f32, at: [f32; 2], origin: [i32; 2]) -> [f32; 2] {
+    let shift = firered_native_prototype::world_zone::CELL_SHIFT;
+    [x - at[0] - shift + origin[0] as f32, z - at[1] - shift + origin[1] as f32]
+}
+
+#[cfg(test)]
+mod sea_place_tests {
+    use super::*;
+
+    /// Six Island: the net of the sea laid past the zone's edge did not meet the net of the sheet inside it, along a straight line
+    /// (BUG-5e1a7bcd).
+    #[test]
+    fn the_sea_past_a_made_zone_s_edge_carries_the_picture_of_the_sheet_inside_it() {
+        for (at, origin) in [([0., 0.], [0, 0]), ([24., -30.], [-3, 82])] {
+            let (px, pz) = (7.0_f32, 5.0_f32);
+            let drawn = firered_native_prototype::world_zone::placed([px, 0., pz]);
+            let made = sea_uv(origin[0] as f32 + px, origin[1] as f32 + pz);
+            let place = area_place(at[0] + drawn[0], at[1] + drawn[2], at, origin);
+            assert_eq!(sea_uv(place[0], place[1]), made, "at {at:?}, origin {origin:?}");
+        }
+    }
+}
 /// Marks the water laid past a map's edge (the sea sheet, or the bed under it): `outer_water_look` gives it the map's own made water when that is drawn.
 #[derive(Component)]
 pub(super) struct OuterWater {
@@ -2399,7 +2426,7 @@ fn spawn_made_water(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, map: &
         }
     };
     one(sea, a.colors[WATER].clone(), false);
-    one(bed, a.colors[GRASS].clone(), true);
+    one(bed, a.colors[SEA_BED].clone(), true);
 }
 /// The far ground is made cell by cell this far round the maps drawn (`world_fill::border_cells_to`), then in long strips.
 const FAR_BAND: i32 = 56;
@@ -2887,8 +2914,10 @@ fn view_sea(world: &firered_native_prototype::World, around: &[(String, Vec3)], 
     if idx.is_empty() {
         return None;
     }
-    // the picture's coordinates are the world's place in the view's frame: it runs on across every map border
-    let local: Vec<[f32; 2]> = pos.iter().map(|p| [p[0], p[2]]).collect();
+    // the picture's coordinates are the world's place in the view's frame: it runs on across every map border. On a made world they are
+    // the area's cells, as the sheets inside its zones carry them (BUG-5e1a7bcd)
+    let made = around.iter().find_map(|(id, at)| scenery.area.get(id).map(|origin| ([at.x, at.z], *origin)));
+    let local: Vec<[f32; 2]> = pos.iter().map(|p| made.map_or([p[0], p[2]], |(at, origin)| area_place(p[0], p[2], at, origin))).collect();
     let donor = maps.iter().zip(around).find(|(m, _)| m.open).map(|(_, (id, _))| id)
         .or_else(|| around.iter().map(|(id, _)| id).find(|id| scenery.sea(on, id).is_some()))?;
     Some((pond_water_donor(donor).to_string(), made_water_meshes(pos, &local, idx)))
@@ -4012,7 +4041,6 @@ impl Drop for Slow {
     fn drop(&mut self) {
         let ms = self.1.elapsed().as_secs_f32() * 1000.;
         super::title_gate::system_time(self.0, ms);
-        super::crossing_log::note_system(self.0, ms);
         if ms > 3. {
             eprintln!("[SLOW] t={:.3} {} {ms:.1} ms", super::stutter_smoke::seconds(), self.0);
         }
@@ -5518,6 +5546,12 @@ fn next_look(look: (Option<u16>, bool), focus: Option<u16>, drawn: bool, active:
 fn scene_aim(scripted: Option<Vec3>, other: Option<Vec3>, red: Vec3) -> Vec3 {
     scripted.unwrap_or_else(|| other.map_or(red, |t| sighting_goal(red, t)))
 }
+/// Where the one framed counts for the aim (BUG-5e1a7bcf).
+fn held_by_red(red: Vec3, other: Vec3) -> Vec3 {
+    // (no farther than 4 cells over the ground: the aim, half way, then never leaves RED by more than 2, and he stays in the picture)
+    let off = Vec3::new(other.x - red.x, 0., other.z - red.z);
+    other - (off - off.clamp_length_max(4.))
+}
 /// Whom a talk's camera frames where no sighting began it (BUG-94fa66d0): the one who walked in the running script, once a line is up.
 /// A talk started by RED's own press walks nobody and leaves the camera where it is.
 fn talk_walker(came: Option<u16>, line_up: bool, active: bool) -> Option<u16> {
@@ -5830,6 +5864,22 @@ pub(super) mod scene_rig {
                 heads_seen(|_| { reads.set(reads.get() + 1); standing }, eye, &heads)
             });
             assert!((1..=4 * 110).contains(&reads.get()), "{standing:?}: {}", reads.get());
+        }
+    }
+
+    /// BUG-5e1a7bcf: BLUE runs off after the battle (S.S. ANNE 2F); the view went with him and RED left the picture.
+    #[test]
+    fn a_speaker_who_walks_8_cells_off_never_takes_red_out_of_the_picture() {
+        let red = Vec3::new(0., HEAD, 0.);
+        for dir in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
+            let mut last = red;
+            for step in 1..=32 {
+                let speaker = red + dir * (step as f32 * 0.25);
+                let aim = scene_aim(None, Some(held_by_red(red, speaker)), red);
+                assert!(aim.distance(red) <= 2.001, "{dir:?} step {step}: {aim}");
+                assert!(aim.distance(last) <= 0.126, "no jump: {dir:?} step {step}: {last} to {aim}");
+                last = aim;
+            }
         }
     }
 
@@ -6952,7 +7002,7 @@ pub(super) fn animate(
         let scripted = field.actors.camera_at().map(|at| head_of(&scenery, p.letsgo_scenery, &s.game.map, at));
         let red = s.displayed + Vec3::Y * (frame_height + add_up) + Vec3::Z * add_south;
         // A sighting shows the trainer WITH RED; a script's camera object is looked at alone.
-        let paired = pair.map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at));
+        let paired = pair.map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at)).map(|other| if focus.is_none() { held_by_red(red, other) } else { other });
         // On a made zone a boat a script moves is looked at as its camera object is.
         rig.6 = boat_look(rig.6, field.actors.boat_walking().filter(|_| made.is_some()), s.game.dialogue.is_some(), field.active());
         let boat = rig.6.and_then(|(id, _)| field.actors.displayed(id)).map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at));

@@ -1,6 +1,7 @@
 """(FORM.md, "Added zones") The cell table of a place Let's Go lacks: what FireRed's own cells say its ground is, how high each cell lies and what
 a shut cell is, for the zone file's own keys (`floor`, `floor_kinds`, `heights`, `walls`). Pure: a FireRed place as the world stage holds it, and its zone file.
 The rules are those the 1.x importer used to read the same cells, copied here as data and small functions; nothing of it is called."""
+import math
 import re
 
 MB_PUDDLE = 0x16
@@ -37,6 +38,8 @@ BANK = 31      # how far the land of a place with water lies over it: made_water
 SIDES = ((0, -1), (1, 0), (0, 1), (-1, 0))
 
 
+LEDGE_WEST_FACE, LEDGE_WEST_CORNER = 112, 120      # primary/general: a ledge's west face, and where it turns into the south one
+LEDGE_EAST_CORNER = 122      # primary/general: where a ledge's south face turns up into its east one
 BANK_FACES = (180, 181)      # primary/general: the middle of an earth bank's south face
 
 
@@ -263,6 +266,43 @@ def _under_banks(place, width, height, rows, heights):
     return out
 
 
+def _behind_faces(place, width, height, rows, heights):
+    """{shut cell: height} of FireRed's ledge face drawn down one column and the rock behind it, up to the next walk: all of it is the upper
+    ground. The ring fill gave each cell the nearest walk's height, and the face stood high in some rows and low in others."""
+    out = {}
+    if (place.get('tilesets') or [''])[0] != 'primary/general':
+        return out
+    for z in range(height):
+        for x in range(width):
+            tile = place['cells'][z * width + x] & 0x3ff
+            if tile not in (LEDGE_WEST_FACE, LEDGE_WEST_CORNER) or rows[z][x] != '#':
+                continue
+            past = next((i for i in range(x + 1, width) if rows[z][i] != '#'), None)
+            if tile == LEDGE_WEST_CORNER:      # its own row is the south face: it takes what the face above it took
+                top, past = out.get((x, z - 1)), x + 1
+            else:
+                top = heights.get((past, z)) if past is not None else None
+            if top is not None and top > heights.get((x - 1, z), -math.inf):
+                out.update({(i, z): top for i in range(x, past)})
+    return out
+
+
+def _east_corners(place, width, height, rows, heights):
+    """{shut cell: height} of the corner where FireRed's south face turns up into the east one: the lower of the face beside it and the face
+    above, where both stand higher than it. The ring fill gave it the low walk beside it and cut the corner out of the upper lawn."""
+    out = {}
+    if (place.get('tilesets') or [''])[0] != 'primary/general':
+        return out
+    for z in range(1, height):
+        for x in range(1, width):
+            beside = [(x - 1, z), (x, z - 1)]
+            if place['cells'][z * width + x] & 0x3ff == LEDGE_EAST_CORNER and all(rows[cz][cx] == '#' for cx, cz in [(x, z), *beside]):
+                low = min(heights.get(c, 0) for c in beside)
+                if low > heights.get((x, z), 0):
+                    out[x, z] = low
+    return out
+
+
 def table(place, zone):
     """The zone file's keys for an added place: `floor`, `floor_kinds`, `heights` (a shut cell takes the highest walked level nearest it, so
     that a mass of rock between two levels takes the higher) and, for a cave, `walls` (a town's and a route's are written with the zone)."""
@@ -304,6 +344,7 @@ def table(place, zone):
     for c in _dead_ends(place, zone, walked, wet):      # they take the height of the mass they lie in
         heights.pop(c, None)
     heights.update(_under_banks(place, width, height, rows, heights))
+    heights.update(_behind_faces(place, width, height, rows, heights))
     for ring, reaches in ((set(heights) - wet - pools, lambda c: not (walls and walls[c[1]][c[0]] == 'w')), (None, lambda c: True)):
         ring = set(heights) if ring is None else ring
         while ring:
@@ -314,6 +355,7 @@ def table(place, zone):
                         found[c] = max(found.get(c, 0), heights[a])
             heights.update(found)
             ring = set(found)
+    heights.update(_east_corners(place, width, height, rows, heights))
     shut = []
     for block in under_rock:      # water out of the rock: its own cells carry the slope, up from what it lands on
         z1 = max(z for _, z in block)

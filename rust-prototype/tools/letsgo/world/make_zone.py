@@ -11,6 +11,8 @@ An area's model holds several zones: each of its triangles goes to the one of th
 past a wall and none is drawn twice.
 """
 import collections
+import ast
+import functools
 import hashlib
 import json
 import math
@@ -74,12 +76,49 @@ ROOMS = 4      # the walls and things made by rule for a room Let's Go lacks (ma
 ADDED = 34      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
+@functools.lru_cache(maxsize=None)
+def maker_code(root=None):
+    """A hash of the maker's own code: every file of world/ and layers/ but their tests, and every file of these tools they import, however far."""
+    root = root or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    named, todo = {}, []
+    for base, _, names in os.walk(root):
+        for n in names:
+            if not n.endswith('.py') or n.startswith('test_') or n == 'conftest.py':
+                continue
+            path = os.path.join(base, n)
+            stem = os.path.basename(base) if n == '__init__.py' else n[:-3]
+            named.setdefault(stem, []).append(path)
+            if os.path.relpath(path, root).split(os.sep)[0] in ('world', 'layers'):
+                todo.append(path)
+    texts = {}
+    while todo:
+        path = todo.pop()
+        if path in texts:
+            continue
+        with open(path, 'rb') as f:
+            texts[path] = f.read().replace(b'\r', b'')
+        for node in ast.walk(ast.parse(texts[path])):
+            if isinstance(node, ast.Import):
+                names = [part for a in node.names for part in a.name.split('.')]
+            elif isinstance(node, ast.ImportFrom):
+                names = (node.module or '').split('.') + [a.name for a in node.names]
+            else:
+                continue
+            todo += [found for name in names for found in named.get(name, ())]
+    total = hashlib.sha256()
+    for path in sorted(texts, key=lambda p: os.path.relpath(p, root).replace(os.sep, '/')):
+        total.update(os.path.relpath(path, root).replace(os.sep, '/').encode() + b'\0' + texts[path] + b'\0')
+    return total.hexdigest()[:16]
+
+
 def record_of(zone, asked):
     """What a place's record holds (its models are made again when it differs): the maker's number, its zone file, what the layers ask of
     it, and the number of each part of the maker it alone uses (0 adds nothing, so no record changes until a part is raised)."""
     added = not zone.get('source')
     parts = [['rooms', ROOMS]] if ROOMS and added and zone.get('kind') == 'room' else []
     parts += [['added', ADDED]] if ADDED and added else []
+    if os.environ.get('FR3D_LETSGO_MADE_BY_CODE'):      # the developer's standing world (tools/world_step.py): never a player's update
+        parts += [['code', maker_code()]]
     return hashlib.sha256(json.dumps([MADE, zone, asked] + parts, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -1602,10 +1641,10 @@ def read_placed(romfs, work):
 KIND_MODELS = {'iaigiri_tree': 'iaigiri_tree01.gfbmdl', 'kairiki_rock': 'kairiki_rock.gfbmdl'}
 
 
-def shaded_by_mask(data, texdir):
+def shaded_by_mask(data, texdir, black=False):
     """The .glb `data` with each corner's colour as dark as Let's Go's doorway is there: its `LightMask_uv1` picture, laid by the second
     coordinates, is the light that does not reach (gf2glb.light_mask's rule: bright at the opening, dark inside). Without it the piece's first
-    picture alone, pale grey, stood as a slab."""
+    picture alone, pale grey, stood as a slab. `black`: no corner is lit (a cave's mouth: its lit front was a pale box in the gateway)."""
     out, size = bytearray(data), struct.unpack_from('<I', data, 12)[0]
     j, base = json.loads(data[20:20 + size]), 28 + size
 
@@ -1628,7 +1667,7 @@ def shaded_by_mask(data, texdir):
             colour, second = part['attributes']['COLOR_0'], part['attributes']['TEXCOORD_1']
             for n in range(j['accessors'][colour]['count']):
                 u, v = struct.unpack_from('<2f', out, at(second, n, 2))
-                lit = 1.0 - img.getpixel((min(int((u % 1.0) * w), w - 1), min(int((v % 1.0) * h), h - 1))) / 255.0
+                lit = 0.0 if black else 1.0 - img.getpixel((min(int((u % 1.0) * w), w - 1), min(int((v % 1.0) * h), h - 1))) / 255.0
                 start = at(colour, n, 4 if j['accessors'][colour]['type'] == 'VEC4' else 3)
                 struct.pack_into('<3f', out, start, *[c * lit for c in struct.unpack_from('<3f', out, start)])
     return bytes(out)
@@ -1749,6 +1788,13 @@ class Pieces:
                 found = whole_rock(faces, runs)
                 if found is not None:
                     cut, _, low = alone(model, faces, runs[found])
+                    rock = over_water(faces, runs[found])
+                    band = [f for i, m in enumerate(model['materials']) if (m.get('shader') or '').startswith(made_water.BAND)
+                            for f in runs_of(model, model['groups'], i)[0]]
+                    ring = ring_round(rock, band)      # the white ring Let's Go lays about the rock's foot (BUG-5e1a7bd0)
+                    if ring:
+                        whole = [faces[n] for n in runs[found]] + ring
+                        cut = alone(model, whole, range(len(whole)))[0]
                     up = over_water(faces, runs[found])
                     ends = [(min(p[i] for p in up), max(p[i] for p in up)) for i in (0, 2)]
                     data, _ = zone_glb(cut, materials, Pictures(self.world, texdir), 'piece', {'piece': tuple((a + b) / 2 for a, b in ends) + (1, 1)})
@@ -1853,10 +1899,10 @@ class Pieces:
         """The triangles, in cells, of the piece `uri` of this world."""
         return [t for _, t in unseen.parts(os.path.join(self.world, uri))]
 
-    def doorway(self, zone='road002_2', material='doorway01_com'):
+    def doorway(self, zone='road002_2', material='doorway01_com', black=False):
         """(the piece of one of Let's Go's dark doorways, its pictures, the lift that stands its foot on the ground): open to the south as it
         lies; None where the world or the model has none."""
-        key = ('doorway', zone, material)
+        key = ('doorway', zone, material, black)
         if key not in self.made:
             self.made[key] = None
             path = os.path.join(self.world, 'zones', zone + '.json')
@@ -1870,7 +1916,7 @@ class Pieces:
                 if found:
                     cut, (mx, mz), low = found
                     data, _ = zone_glb(cut, materials, Pictures(self.world, texdir), 'piece', {'piece': (mx, mz, 1, 1)})
-                    data = shaded_by_mask(data, texdir)
+                    data = shaded_by_mask(data, texdir, black)
                     uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
                     write(os.path.join(self.world, uri), data)
                     self.made[key] = uri, worn(data), -low
@@ -2263,17 +2309,31 @@ def stair_beyond(zone, x, z):
     return 0 <= z < len(floor) and 0 <= x < len(floor[z]) and zone.get('floor_kinds', {}).get(floor[z][x]) == 'stairs'
 
 
+def kept_open(zone, blind):
+    """`blind` (the shut cells nobody sees, to be walled) without a way out between trees and without a stair lying past a way out: nothing
+    stands there (BUG-5e1a7bc4, BUG-5e1a7bc7)."""
+    open_ = way_cleared(zone) | set(lying_stairs(zone))
+    return [c for c in blind if tuple(c) not in open_]
+
+
 def lying_stairs(zone):
     """{(x, z): the turn} of the shut stair cells FireRed draws running on past a way out to the north or south: a stair that lies there."""
     out, cells = {}, zone.get('cells', ())
-    for door in zone.get('doors', ()) if zone.get('kind') in OPEN else ():
+    under_sky = zone.get('kind') in OPEN or zone.get('sky')      # Mt. Ember's summit is a cave under it (BUG-5e1a7bdb)
+    for door in zone.get('doors', ()) if under_sky else ():
         if door.get('dir') not in ('north', 'south'):
             continue
         dz = WAYS[door['dir']][1]
         for x, z in door['cells']:
             z += dz
-            while stair_beyond(zone, x, z) and z < len(cells) and x < len(cells[z]) and cells[z][x] == '#':
+            shut = lambda u, v: stair_beyond(zone, u, v) and v < len(cells) and u < len(cells[v]) and cells[v][u] == '#'
+            while shut(x, z):
                 out[x, z] = 0 if dz < 0 else 180
+                for way in (-1, 1):      # as wide as the flight FireRed draws (the summit's is three)
+                    u = x + way
+                    while shut(u, z):
+                        out[u, z] = out[x, z]
+                        u += way
                 z += dz
     return out
 
@@ -2300,7 +2360,7 @@ def behind_houses(world, name, zone, rows):
 
 
 # Inside Let's Go's cave gate, cells about its middle as it stands: (its middle across, the width, the height, from how far in, to how near)
-GATE_MOUTH = (-0.5, 1.74, 1.76, -1.3, 0.15)
+GATE_MOUTH = (-0.5, 1.74, 1.76, -2.3, -1.25)
 GATE_EAST = -GATE_MOUTH[0]      # cells, at size 1: what puts the gate's mouth on its door cell (BUG-5e1a7bc5)
 DARK_TALL, DARK_DEEP = 1.8, 1.02      # cells: Let's Go's dark doorway, one wide
 
@@ -2396,8 +2456,8 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             # its back stands in the rock, as Let's Go's gate stands in its cliff: only its front two rows are free of it
             stands = {c for c in stands if c[1] >= z - 1}
             zone.setdefault('mouths', []).append([x, z])      # the rock behind and beside it stands as tall (made_ground)
-            dark = pieces.doorway()
-            if dark:      # inside it Let's Go's dark: floor, walls and roof, where lawn and the rock's foot showed
+            dark = pieces.doorway(black=True)
+            if dark:      # inside it Let's Go's dark from the arch in, black: floor, walls and roof, where lawn and the rock's foot showed
                 middle, wide, high, far, near = GATE_MOUTH
                 rows.append(dict(model=dark[0], at=[round(x + 0.5 + middle * size + east, 4), round(height + (dark[2] * high / DARK_TALL + 0.02) * size, 4), round(z + 0.5 + south + (far + near) / 2 * size, 4)],
                                  turn=0, scale=[round(wide * size, 4), round(high / DARK_TALL * size, 4), round((near - far) / DARK_DEEP * size, 4)], way=door['id']))
@@ -2870,6 +2930,7 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     and a wall piece in every '#' cell beside one by a side that is not `taken` (a building stands there). `dress`: {"floor": {floor kind: piece}, "wall": piece}.
     `busy`: cells where something stands or answers, which take no litter (`litter`). Without `ground` the place wears a made ground
     (made_ground.py): no floor piece and no lid; a path's cells that meet grass keep their edge tile, laid a hair over the made one."""
+    zone = made_ground.shut_ground(zone)      # a ledge or a shut cell on sand or rock grows what that ground grows: no tuft (BUG-5e1a7bd1)
     zone = house_fronts(zone)
     cells, out = zone.get('cells', []), []
     # a way out takes no plant, neither the kind's own length nor its block: its cell and the one past it stay open lawn or path
@@ -3444,11 +3505,12 @@ def top_rocks(zone, kind, pieces, tops, taken):
     cells = zone['cells']
     walked = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c != '#']
     half = made_ground.surface(zone, tops)
+    edge = made_ground.summit_edge(zone)
     out, files = [], set()
     taken = set(taken) | {tuple(c) for c in zone.get('fall_shut', ())}      # a fall's shut cells are water: a rock hung in it (BUG-5e1a7be2)
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
-            if c != '#' or (x, z) in taken:
+            if c != '#' or (x, z) in taken or edge is not None and z > edge:      # no rock stands on a summit's flank
                 continue
             steps = min((abs(x - a) + abs(z - b) for a, b in walked), default=0)
             if steps < 3 or (x + z) % 2 or (steps > 3 and x % 2):
@@ -3529,7 +3591,8 @@ def ring_rock(rises, beside):
 def bordered(zone, tile, zones, dress, housed=(), world=None, files=None):
     """(pieces, the sides that are water) past an added place's open edges: FireRed's border block (skirt.past), each cell of it dressed as a shut
     cell of its letter inside the place (dressed), over its own ground."""
-    cells = skirt.past(zone, zones)
+    edge = made_ground.summit_edge(zone)      # south of a summit's floor the flank falls (surface) and no ring stands on it
+    cells = [c for c in skirt.past(zone, zones) if edge is None or c[1] <= edge]
     reach = skirt.BORDER_REACH
     wide, deep = zone['width'] + 2 * reach, zone['height'] + reach + skirt.BORDER_REACH_SOUTH
     grid, walls, heights = [['~'] * wide for _ in range(deep)], [[' '] * wide for _ in range(deep)], [[0] * wide for _ in range(deep)]
@@ -3927,6 +3990,15 @@ def whole_rock(faces, runs):
         if best is None or top > best[0]:
             best = top, k
     return best and best[1]
+
+
+RING_REACH = 0.6      # cells: how far out of a sea rock's own reach its white ring lies (Let's Go's lies 0.2 m out)
+
+
+def ring_round(rock, band):
+    """The faces of `band` (runs_of's form) that lie wholly within RING_REACH of the reach of the points `rock`, across the water."""
+    reach = [(min(p[i] for p in rock) - RING_REACH, max(p[i] for p in rock) + RING_REACH) for i in (0, 2)]
+    return [f for f in band if all(low <= p[i] <= high for p in f[3] for i, (low, high) in zip((0, 2), reach))]
 
 
 def sea_rocks(zone, dress, pieces, log):
@@ -5317,7 +5389,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
             kind = made_furniture.MADE_BY_RULE[behavior]      # a switch where Let's Go has no plate is a copy of the zone's own plate
             made = kind == 'floor_switch' and pieces.plate(zone['zone']) or pieces.by_rule(kind)
         else:
-            source = made_furniture.source(behavior, (x, z), zone, furnished)
+            source = made_furniture.source(behavior, (x, z), zone, furnished, bool(stands_at.get(((x, z), behavior), {}).get('hang')))
             if source is None and behavior == made_furniture.acts.COMPUTER:
                 continue
             if source == 'pc':
@@ -6067,8 +6139,7 @@ class Maker:
                     log('world: %s: %d cells behind our houses closed' % (name, len(shut_in)))
                 solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)      # D-1561
                 blind = unseen.cells(world, name, zone, placed_, solid, own=bool(key))      # a wall nobody sees is stood up
-                cleared = way_cleared(zone)
-                blind = [c for c in blind if tuple(c) not in cleared]
+                blind = kept_open(zone, blind)
                 if zone.get('walls') and not key:      # a way out is no wall nobody sees: a hedge there shut it (BUG-5e1a7bc4)
                     blind = [c for c in blind if tuple(c) not in way_cells(zone) or zone['walls'][c[1]][c[0]] not in PLANTS]
                 if blind:
