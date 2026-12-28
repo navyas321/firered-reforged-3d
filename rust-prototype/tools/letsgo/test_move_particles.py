@@ -1637,3 +1637,19 @@ def test_a_card_takes_only_the_sets_its_program_reads():
     read = lg_particles.read_places(where, 'LDC.F32X4 R1, buf6[704]; LDC.F32X4 R4, buf6[736];')
     assert read[0] == {'slide': [0.0, 0.3], 'times': [0.1, 0.1]}
     assert lg_particles.read_places(where, 'LDC.F32X4 R1, buf6[752];')[0] == {'turn': [0.0, 6.28, 0.0]}
+
+
+def test_an_emitter_born_on_a_mesh_is_born_at_its_points():
+    """EARTHQUAKE was held whole for this: its stones and smoke are born on a flat mesh of its own file."""
+    import struct
+    from moves import lg_particles as L
+    block = bytearray(0x900)
+    struct.pack_into('<Q', block, L.BIRTH_MESH, 7)
+    meshes = {7: {'pos': [[-400.0, 0.0, 30.0], [400.0, 0.0, -30.0]]}}
+    e = {'shape': 'mesh', 'speed': 0.0, 'radius': [80.0, 80.0, 80.0], 'push': 3.0}
+    L.born_on(e, block, meshes)
+    assert e['shape'] == 'points' and e['radius'] == [1.0, 1.0, 1.0]
+    assert e['points'] == [[-400.0, 0.0, 30.0, 0.0, 0.0, 0.0], [400.0, 0.0, -30.0, 0.0, 0.0, 0.0]]
+    for held, found in (({'shape': 'mesh', 'speed': 3.0}, meshes), ({'shape': 'mesh', 'speed': 0.0}, {})):
+        L.born_on(held, block, found)
+        assert held['shape'] == 'mesh', 'the ways of its points, or the mesh itself, are not read'

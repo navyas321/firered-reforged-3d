@@ -47,3 +47,12 @@ def test_a_person_put_back_in_his_room_is_not_put_into_furniture():
     two = layer()
     pads.keep_rooms(PLACE, dict(ZONE, furniture=[{"name": "room/chair/c01", "cells": [cell]}]), two)
     assert two["cells"]["npc:1"] != cell and two["cells"]["npc:1"][0] // 5 == cell[0] // 5
+
+
+def test_a_statue_s_sign_stays_on_its_statue_which_is_shut():
+    """Saffron Gym's two statue signs were pulled back onto the floor after anchors.statues had put them on the statues."""
+    place = dict(PLACE, signs=[{"at": [5, 1], "script": "EventScript_GymStatue"}])
+    layer = {"cells": {"warp:0,0": [0, 0], "warp:2,2": [2, 2], "warp:4,0": [5, 0], "warp:6,2": [8, 2], "sign:5,1": [1, 1]}, "blocked": [{"cell": [1, 1]}]}
+    pads.keep_rooms(place, ZONE, layer)
+    assert layer["cells"]["sign:5,1"] == [1, 1]
+

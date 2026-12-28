@@ -1330,7 +1330,8 @@ PLAYS_CHILDREN = True
 # which are the particle's own (a reading too). Settled by that; off again if a look at the game says wrong.
 TRAIL_PARTS_SETTLED = True
 # Records with nothing to show.
-NOTHING = frozenset(('0x78', '0xa4', '0xba', '0xcc', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
+# (0x58, on EARTHQUAKE's floor model alone: no word for what it does; read as showing nothing, a reading)
+NOTHING = frozenset(('0x58', '0x78', '0xa4', '0xba', '0xcc', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
 # Records read as showing nothing, each under a kind of `lg_particles.ON` so it can be switched off. 0x79 stands only beside a
 # sound's cue, on its frame and track; no file names what it does to the sound.
 NOTHING_READ = {'0x79': 'sound_companion',
@@ -1653,6 +1654,7 @@ def bd_pictures(files, images, out_dir):
                     tables, lit = (tables[0], None), [lit[0], 0.0]
                 e['light'] = bd_light(tables, lit, out_dir)
             apart = e.pop('apart', None)
+            under, third, wraps = (e.pop(k, None) for k in ('map', 'third', 'wraps'))
             cells = {k: e.pop(k) for k in ('quarter', 'reversed', 'play', 'first', 'frames_at', 'first_random', 'fps') if k in e}
             if name:
                 rel = 'made/pictures/bd-%s.png' % name
@@ -1660,6 +1662,16 @@ def bd_pictures(files, images, out_dir):
                 e['picture'] = {'file': rel, 'across': across, 'down': down, 'frames': across * down, **cells}
                 if linear:
                     e['picture']['linear'] = True
+                if under:            # a pushed part's map, its values as they are, and its mask (`bd_particles.pushed`)
+                    images[under[0]].save(os.path.join(out_dir, 'made/pictures/bd-%s.png' % under[0]))
+                    e['picture']['second'] = {'file': 'made/pictures/bd-%s.png' % under[0], 'across': 1, 'down': 1, 'frames': 1, 'linear': True}
+                    if third:
+                        other, colour, alpha, linear_too = third
+                        images[other].save(os.path.join(out_dir, 'made/pictures/bd-%s.png' % other))
+                        e['picture']['third'] = bd_second('made/pictures/bd-%s.png' % other, colour, alpha)
+                        if linear_too:
+                            e['picture']['third']['linear'] = True
+                    e['picture']['wrap'] = wraps
                 if apart:
                     other, colour, alpha, linear_too = apart
                     images[other].save(os.path.join(out_dir, 'made/pictures/bd-%s.png' % other))

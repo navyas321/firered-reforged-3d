@@ -14,6 +14,10 @@
     "one_island",
     "outcast_island",
     "resort_gorgeous",
+    "road019",
+    "road020",
+    "road020_2",
+    "road021",
     "ruin_valley",
     "safari_zone_north",
     "safari_zone_west",
@@ -26,7 +30,7 @@
     "two_island",
     "water_path"
   ],
-  "changes": "Fences, signs and rocks on a beach stand on sand, not on a strip of lawn",
+  "changes": "Fences, signs, rocks and ledges on a beach or on rock stand on its sand or rock, not on a strip of lawn",
   "gains": "The beaches and sand paths of the islands read whole",
   "at": "2.2.5"
 }

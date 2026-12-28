@@ -204,3 +204,25 @@ def test_a_walk_nothing_comes_to_at_the_edge_takes_the_height_of_the_rock_it_lie
     # on a side another map joins, the walk goes on there: it keeps its own height
     fm['connections'] = [{'direction': 'north', 'map': 'beyond'}]
     assert added_cells.table(fm, zone(rows, 'cave'))['heights'][0][2] == 0
+
+
+def test_a_walk_pocket_nothing_comes_to_takes_the_height_of_the_ground_about_it():
+    """One Island right of the upper steps: one walked cell shut in behind the bank lay at 0, the rock and lawn about it took that, and
+    FireRed's bank faced nothing (BUG-5e1a7bc1)."""
+    rows = ['######', '####.#', '######', '......', 'vvvvvv', '......']
+    fm = place(['XXXXXX', 'XXXX X', 'XXXXXX', '      ', '      ', '      '], {(x, 4): DROP_SOUTH for x in range(6)})
+    born = dict(zone(rows), spots=[{'id': 'made_up:person:0', 'cell': [0, 3], 'at': [0.5, 0.0, 3.5]}])
+    got = added_cells.table(fm, born)['heights']
+    assert got[1][4] == got[3][4] > got[5][4], 'the pocket lies as the walk about it, not at the foot of the drop'
+    assert set(got[0] + got[1] + got[2]) == {got[3][0]}
+    assert added_cells.table(fm, dict(born, kind='cave'))['heights'][1][4] == 0, 'a cave keeps its inner pockets'
+
+
+def test_the_ground_under_an_earth_bank_lies_low_up_to_the_banks_own_cell():
+    """Two Island (39,12): FireRed draws the bank on one row and trees on the low ground below it; the trees lay high and the drop behind them."""
+    rows = ['.....', '####.', '####.', '####.', '.....']
+    fm = place(['    ' + ' '] + ['XXXX '] * 3 + ['     '], {(4, 2): 0x2A}, metatiles={(x, 1): 180 for x in range(4)})
+    got = added_cells.table(fm, zone(rows))['heights']
+    high, low = got[0][0], got[4][0]
+    assert high > low and got[1][:3] == [high] * 3, 'the face\'s own cell is the high ground\'s'
+    assert got[2][:3] == [low] * 3 and got[3][:3] == [low] * 3, 'what stands below the bank is on the low ground'

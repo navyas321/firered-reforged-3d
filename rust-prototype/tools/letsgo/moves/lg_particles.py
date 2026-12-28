@@ -67,7 +67,7 @@ def said(block):
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`), 'bend' (a distortion emitter, 0x908 = 1: it paints nothing and bends what is behind it).
 # A kind that is not here is read and changes nothing (a distortion emitter then keeps its move from being made).
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'sparkles'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'sparkles', 'bd_push'))
 # How far a distortion's shift reaches: the number its program adds to the projected place, in units of the game's world.
 BEND_REACH = 25.0
 
@@ -336,6 +336,16 @@ def path_of(held):
 # An emitter's primitive: the mesh each of its particles is drawn as, named by its number at 0x8c8 of its block. READ: on every
 # one of the game's particle files the numbers there are the ones the file's primitive table (`G3NT`) lists, or none.
 PRIMITIVE = 0x8c8
+# The primitive an emitter of shape `mesh` bears its particles on (EARTHQUAKE's crack: a flat mesh as wide as the field).
+BIRTH_MESH = 0x878
+
+
+def born_on(made, block, meshes):
+    """An emitter born on a mesh of its file is born at that mesh's points (`points`), taken as they lie, in the game's units (a
+    reading). Only one whose particles get no speed out of the shape: the ways the points face are not read."""
+    mesh = meshes.get(struct.unpack_from('<Q', block, BIRTH_MESH)[0])
+    if made.get('shape') == 'mesh' and mesh and not made.get('speed') and not made.get('outward'):
+        made.update(shape='points', points=[[*p, 0.0, 0.0, 0.0] for p in mesh['pos']], radius=[1.0, 1.0, 1.0])
 _PLACE = {0x0518: '<3f', 0x0519: '<3f', 0x0515: '<3e'}                  # a vertex's formats that are read
 # A picture place's format, and what its number for a whole picture is: floats as they stand, else shares of a whole number.
 _PICTURE = {0x0517: ('<2f', 1), 0x0512: ('<2e', 1), 0x0109: ('<2B', 255), 0x0209: ('<2b', 127), 0x0112: ('<2H', 65535),
@@ -651,6 +661,8 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
             number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
             if 'squared' in ON and number < len(programs) and lg_program.squares(programs[number][1]):
                 made['squared'] = True
+            if not world:                   # (a world effect born on a mesh is left as it stands)
+                born_on(made, block, meshes)
             mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
             if mesh:
                 made['mesh'] = mesh
