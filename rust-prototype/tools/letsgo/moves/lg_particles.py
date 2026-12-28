@@ -857,6 +857,11 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                 slots = lg_program.squared_slots(programs[number][1], said(block))
                 if slots:
                     made['squared_slots'] = slots
+                # A picture whose colour alone the program squares; the first is squared whole already where `squared` says so.
+                whole = set(slots) | ({0} if made.get('squared') else set())
+                colour = [k for k in lg_program.colour_squared_slots(programs[number][1]) if k not in whole]
+                if colour:
+                    made['colour_squared'] = colour
             made.update(program_says(made, block, *(programs[number] if number < len(programs) else (None, None))))
             if not world:                   # (a world effect born on a mesh is left as it stands)
                 born_on(made, block, meshes)

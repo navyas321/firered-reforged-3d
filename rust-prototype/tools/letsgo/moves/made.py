@@ -636,6 +636,7 @@ def lay(files, infos, out_dir):
             words, further = e.pop('said', None), e.pop('pictures', {})
             squared = e.pop('squared', False)
             slots = e.pop('squared_slots', ())
+            rgb = e.pop('colour_squared', ())
             if 'shift' in e:
                 sampled(e['picture'], infos.get(name, {}), out_dir)
                 sampled(e['picture']['second'], infos.get(name, {}), out_dir)
@@ -658,14 +659,14 @@ def lay(files, infos, out_dir):
                 continue
             apart = {k: v for k, v in (words or {}).items() if 'BlendType' not in k}
             if apart == (words or {}):
-                draw_picture(name, e, words, further, infos.get(name, {}), out_dir, squared, slots)
+                draw_picture(name, e, words, further, infos.get(name, {}), out_dir, squared, slots, rgb)
                 continue
             # A card the joined pictures would leave with a straight edge (D-1713), where its own picture alone would not: the join
             # is held within that picture.
             alone = copy.deepcopy(e)
-            draw_picture(name, e, words, further, infos.get(name, {}), out_dir, squared, slots)
+            draw_picture(name, e, words, further, infos.get(name, {}), out_dir, squared, slots, rgb)
             if card(e) and shows_at_border(name, e, out_dir):
-                draw_picture(name, alone, apart, further, infos.get(name, {}), out_dir, squared, slots)
+                draw_picture(name, alone, apart, further, infos.get(name, {}), out_dir, squared, slots, rgb)
                 if not shows_at_border(name, alone, out_dir):
                     held_within(e, alone, out_dir)
 
@@ -739,19 +740,21 @@ def bend_join(e, words, further, infos, out_dir):
         picture['scale'] = saved(Image.merge('RGBA', (*[grey(product)] * 3, grey(product))), name + '-scale')
 
 
-def _squared(picture, out_dir):
-    """The picture `picture` with every channel times itself, in its own copy under made/pictures."""
+def _squared(picture, out_dir, colour_only=False):
+    """The picture `picture` with every channel times itself (`colour_only`: its alpha left as it is), in its own copy under
+    made/pictures."""
     from PIL import Image
     stem = picture['file'].rsplit('/', 1)[-1][:-len('.png')]
-    rel = 'made/pictures/%s-squared.png' % stem
+    rel = 'made/pictures/%s-squared%s.png' % (stem, '-rgb' if colour_only else '')
     os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
     with Image.open(os.path.join(out_dir, picture['file'])) as img:
         channels = img.convert('RGBA').split()
-    Image.merge('RGBA', [c.point([round(v * v / 255) for v in range(256)]) for c in channels]).save(os.path.join(out_dir, rel))
+    table = [round(v * v / 255) for v in range(256)]
+    Image.merge('RGBA', [c if colour_only and i == 3 else c.point(table) for i, c in enumerate(channels)]).save(os.path.join(out_dir, rel))
     picture.update(file=rel, linear=True)
 
 
-def draw_picture(name, e, words, further, infos, out_dir, squared=False, slots=()):
+def draw_picture(name, e, words, further, infos, out_dir, squared=False, slots=(), rgb=()):
     """The picture of one emitter `e` of the particle file `name`, as its block's `words` say (`lay`)."""
     picture = e['picture']
     if two_colours(e):      # a record with no word of its own
@@ -764,10 +767,12 @@ def draw_picture(name, e, words, further, infos, out_dir, squared=False, slots=(
             sampled(one, infos, out_dir, mixed)
     if squared or 0 in slots:      # its program takes the picture times itself (lg_program.squares, squared_slots)
         _squared(picture, out_dir)
+    elif 0 in rgb:
+        _squared(picture, out_dir, colour_only=True)
     if words:
         if any('BlendType' in k for k in words):      # the file says how its pictures join: none is picked for it
             mask, shapes = None, ()
-        bake(e, words, further, infos, out_dir, squared, slots)
+        bake(e, words, further, infos, out_dir, squared, slots, rgb)
     if mask:
         shape(picture, mask, infos.get(mask.split('-')[0]), out_dir)
     elif shapes and shows_at_border(name, e, out_dir):
@@ -844,7 +849,7 @@ def light_picture(first, second, lit, out_dir, added_as_ramp=False):
     return dict(file=rel, across=1, down=1, frames=1, linear=True)
 
 
-def bake(e, words, further, infos, out_dir, squared=False, slots=()):
+def bake(e, words, further, infos, out_dir, squared=False, slots=(), rgb=()):
     """The emitter's picture by its block's words, as Brilliant Diamond's: each picture's channels (`bd_particles.picture_of`), the further
     ones joined to the first (`combined`). A mesh whose pictures slide apart cannot be joined: it is marked (`lacks`)."""
     from PIL import Image
@@ -855,6 +860,9 @@ def bake(e, words, further, infos, out_dir, squared=False, slots=()):
         info = infos.get(stem.split('-')[0])
         with Image.open(os.path.join(out_dir, one['file'])) as img:
             image = mapped(img, info['map']) if info and info['map'] != SAME and one['file'].startswith('pictures/') else img.convert('RGBA')
+        if k and k in rgb:      # a further picture whose colour the program squares (the first is squared before this)
+            table = [round(v * v / 255) for v in range(256)]
+            image = Image.merge('RGBA', [c if i == 3 else c.point(table) for i, c in enumerate(image.split())])
         return (stem, *bd_particles.picture_of(image, words, k))
 
     picture = e['picture']
@@ -880,8 +888,8 @@ def bake(e, words, further, infos, out_dir, squared=False, slots=()):
                 worn = picture['third'] = {'file': one['file'], 'across': one['across'], 'down': one['down'], 'frames': one['across'] * one['down']}
                 picture['wrap'] = picture['wrap'] + [one['wrap']]
             else:
-                if squared or 1 in slots:      # its program takes each picture times itself, ahead of the picture's own word
-                    _squared(worn, out_dir)
+                if 1 in slots or 1 in rgb:      # its program takes this picture times itself, ahead of the picture's own word
+                    _squared(worn, out_dir, colour_only=1 not in slots)
                 _shaped(worn, words, 1, infos, out_dir)      # (JUMP KICK's crown: its second picture's alpha counts as one)
             for key, blend in (('colour_join', blends[0]), ('join', blends[1])):
                 if blend:
@@ -890,8 +898,8 @@ def bake(e, words, further, infos, out_dir, squared=False, slots=()):
                 worn['colour_join'] = 'sum'      # its program adds the pictures' colours with no clip, then times the particle's
             if k == 2:
                 sampled(worn, infos, out_dir)
-                if 2 in slots:
-                    _squared(worn, out_dir)
+                if 2 in slots or 2 in rgb:
+                    _squared(worn, out_dir, colour_only=2 not in slots)
                 _shaped(worn, words, 2, infos, out_dir)
             continue
         other, more, layer = held(one, k)

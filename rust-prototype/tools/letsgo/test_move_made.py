@@ -2490,9 +2490,55 @@ def test_a_squared_parts_worn_picture_is_squared_ahead_of_its_word(tmp_path):
         Image.new('RGBA', (8, 16), (128, 128, 128, 255)).save(tmp_path / 'pictures' / (name + '.png'))
     infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in 'pq'}
     one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1}
-    e = {'name': 'a', 'mesh': {}, 'squared': True, 'said': {'_ColorTexture1BlendType': 0, '_AlphaTexture1Channel': 4},
+    e = {'name': 'a', 'mesh': {}, 'squared': True, 'colour_squared': [1], 'said': {'_ColorTexture1BlendType': 0, '_AlphaTexture1Channel': 4},
          'picture': {**one('p'), 'frames': 1, 'second': one('q'), 'wrap': [['repeat', 'clamp'], ['repeat', 'repeat']]},
          'pictures': {1: one('q')}}
     made.lay({'f.ptcl': [e]}, {'f.ptcl': infos}, str(tmp_path))
     with Image.open(tmp_path / e['picture']['second']['file']) as img:
         assert abs(img.convert('RGBA').getpixel((0, 0))[3] - 191) <= 1, e['picture']['second']['file']
+
+
+# Two forms of a program that squares a picture's colour and SQUARED does not see (BUG-5e1a7c3e), as two emitters hold them.
+WHOLE_READ = ('LDC.U64 D1.x, buf14[8];\nTEX.F R1, fragment.attrib[2].zwzw, handle(D1.x), 2D;\nLDC.U64 D0.x, buf14[0];\n'       # ew009_hit kona_plus02
+              'TEX.F R0, fragment.attrib[2], handle(D0.x), 2D;\nMUL.F32 R0.w, R0, R1;\nMUL.F32 R0.xyz, R0, R0;\nMUL.F32 R1.xyz, R1, R1;\n')
+READ_BETWEEN = ('LDC.U64 D0.x, buf14[0];\nLDC.U64 D1.x, buf14[8];\nTEX.F R1.xyz, fragment.attrib[2], handle(D0.x), 2D;\n'        # ew008_hit kona_plus02
+                'TEX.F R0, fragment.attrib[2].zwzw, handle(D1.x), 2D;\nMUL.F32 R1.xyz, R1, R1;\nMUL.F32 R0.w, R1.x, R0;\n')
+
+
+def test_a_program_says_whose_colour_it_takes_times_itself():
+    from moves import lg_program
+    assert lg_program.colour_squared_slots(WHOLE_READ) == [0, 1]
+    assert lg_program.colour_squared_slots(READ_BETWEEN) == [0]
+    assert lg_program.colour_squared_slots(READ_BETWEEN.replace('MUL.F32 R1.xyz, R1, R1;', 'MUL.F32 R1.xyz, R1, R0;')) == []
+    assert lg_program.colour_squared_slots(None) == []
+
+
+def test_a_picture_whose_colour_the_program_squares_keeps_its_alpha(tmp_path):
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for name in ('p', 'q'):
+        Image.new('RGBA', (2, 1), (128, 128, 128, 128)).save(tmp_path / 'pictures' / (name + '.png'))
+    one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1, 'frames': 1}
+    files = {'f.ptcl': [{'name': 'a', 'colour_squared': [0], 'picture': one('p')}, {'name': 'b', 'picture': one('q')}]}
+    made.lay(files, {}, str(tmp_path))
+    a, b = files['f.ptcl']
+    assert 'colour_squared' not in a and b['picture']['file'] == 'pictures/q.png'
+    assert Image.open(tmp_path / a['picture']['file']).convert('RGBA').getpixel((0, 0)) == (64, 64, 64, 128)
+
+
+def test_a_second_picture_is_squared_only_where_its_own_program_squares_it(tmp_path):
+    """Where the program squares the first picture and only reads the second, the second stays as it is."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for name in ('p', 'q'):
+        Image.new('RGBA', (2, 1), (128, 128, 128, 128)).save(tmp_path / 'pictures' / (name + '.png'))
+    one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1, 'frames': 1, 'wrap': ['repeat', 'repeat']}
+
+    def lay(**flags):
+        e = dict({'name': 'a', 'mesh': {}, 'picture': dict(one('p'), second=one('q')), 'pictures': {1: one('q')},
+                  'said': {'_ColorTexture1BlendType': 1}}, **flags)
+        made.lay({'f.ptcl': [e]}, {}, str(tmp_path))
+        return Image.open(tmp_path / e['picture']['second']['file']).convert('RGBA').getpixel((0, 0))
+
+    assert lay(squared=True) == (128, 128, 128, 128)
+    assert lay(colour_squared=[1]) == (64, 64, 64, 128)
