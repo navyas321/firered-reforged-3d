@@ -67,7 +67,7 @@ def said(block):
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`), 'bend' (a distortion emitter, 0x908 = 1: it paints nothing and bends what is behind it).
 # A kind that is not here is read and changes nothing (a distortion emitter then keeps its move from being made).
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'camera_ground', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'sparkles', 'bd_push', 'stop_fade', 'converge', 'motion_12', 'rim_unseen'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'camera_ground', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'sparkles', 'bd_push', 'stop_fade', 'converge', 'motion_12', 'rim_unseen', 'heading'))
 # How far a distortion's shift reaches: the number its program adds to the projected place, in units of the game's world.
 BEND_REACH = 25.0
 
@@ -597,6 +597,27 @@ def own_turn(e, block):
     return e
 
 
+def heads(e, block):
+    """A card whose stand byte is 6 faces the way it flies, not the eye: of the 82 emitters of Brilliant Diamond's same files and
+    names, 79 say Unity's render alignment 4, Velocity. It is born turned as its own 0x700 says, by chance 0x710. One drawn along
+    its flight already (`stretched`) is so; one that does not move has no way to face, and a mesh is turned by its own words."""
+    if block[0x8aa] != 6 or 'heading' not in ON or 'mesh' in e or not (e.get('speed') or e.get('velocity') or e.get('path')):
+        return e
+    if e.get('draw') != 'stretched':
+        e['draw'] = 'heading'
+        born, chance = _three(block, 0x700), _three(block, 0x710)
+        turn = []
+        for k in (0, 1, 2):
+            high = born[k] + abs(chance[k])
+            turn.append([round(high, 4) + 0.0, round(abs(chance[k]) / high, 4) if chance[k] and high else 0.0])
+        if any(v for v, _ in turn[:2]):
+            e['turn3'] = turn[:2] + [[0.0, 0.0]]
+    unread = [u for u in e.pop('unread', ()) if u != 'stand 6']
+    if unread:
+        e['unread'] = unread
+    return e
+
+
 def lies_level(e, block):
     """A dish that takes light away and stands in its emitter's frame lies on the ground: its own axis, z, turned upright. A reading
     of Let's Go's film of JUMP KICK, and not of the file's turn (-30 degrees about x): the disc under the foot darkens the ground
@@ -804,6 +825,6 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                 turned(stand(made, block), block)
             if not world and 'sparkles' in ON:
                 sparkles_unhidden(made)
-            out.append(faces_eye(cards_stand(lies_level(own_turn(half_turned(made), block), block)), block))
+            out.append(faces_eye(cards_stand(lies_level(own_turn(heads(half_turned(made), block), block), block)), block))
     born_together(out, own)
     return [e for e in out if not guide(e['name'])]

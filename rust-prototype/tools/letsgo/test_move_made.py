@@ -2246,3 +2246,21 @@ def test_jump_kicks_foot_is_told_to_be_sized_by_its_foe():
     move = made.fitted({'steps': [{'do': 'model', 'file': 'ew026_foot_u.gfbmdl'}, {'do': 'model', 'file': 'other.gfbmdl'}]})
     assert move['steps'][0]['of_body'] == 1.8 and move['steps'][0]['tall'] == 1.66
     assert 'of_body' not in move['steps'][1]
+
+
+def test_a_card_that_stands_by_its_flight_is_read_as_heading():
+    """The stand byte 6 (TACKLE's two ray sets): Brilliant Diamond's twins of the same files and names say render alignment 4,
+    Velocity, 79 of 82. The card faces its flight's way, not the eye; turned at birth by its own 0x700, chance 0x710."""
+    import struct
+    from moves import lg_particles
+    block = bytearray(0x900)
+    block[0x8aa] = 6
+    card = lg_particles.heads({'speed': 1.0, 'unread': ['stand 6']}, block)
+    assert card['draw'] == 'heading' and 'unread' not in card and 'turn3' not in card
+    struct.pack_into('<3f', block, 0x700, 0.5, 0.0, 0.0)
+    struct.pack_into('<3f', block, 0x710, 0.0, 1.0, 0.0)
+    assert lg_particles.heads({'speed': 1.0, 'unread': ['stand 6']}, block)['turn3'] == [[0.5, 0.0], [1.0, 1.0], [0.0, 0.0]]
+    # (one drawn along its flight already stays so; one that does not move, and a mesh, are not read)
+    assert lg_particles.heads({'speed': 1.0, 'draw': 'stretched', 'unread': ['stand 6']}, block) == {'speed': 1.0, 'draw': 'stretched'}
+    assert lg_particles.heads({'speed': 0.0, 'unread': ['stand 6']}, block)['unread'] == ['stand 6']
+    assert lg_particles.heads({'speed': 1.0, 'mesh': {}, 'unread': ['stand 6']}, block)['unread'] == ['stand 6']
