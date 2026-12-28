@@ -61,6 +61,7 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - Trees stand whole: a fir's lower boughs reach its neighbour's, and a wood's edge has ferns and grass at its feet.
 - In Dotted Hole the wall behind a hole in the floor no longer stands open in a wedge.
 - At the head of a flight of steps on the Sevii Islands and in the Safari Zone there is no longer a dark square between two thin boards.
+- On the Sevii Islands and in the Safari Zone, sand that meets a lawn now ends in a leafy rim, and a sandy path is one ground, not brown dirt cut against pale sand.
 - At the foot of Navel Rock no near-black sheets lie on the floor of the cave any more.
 - PSYCHIC's and CONFUSION's balls of light stand before the foe and colour its body, and none hangs in the trees behind it.
 - A spark, star or burst that is large at its birth is seen at that size in its first picture.
