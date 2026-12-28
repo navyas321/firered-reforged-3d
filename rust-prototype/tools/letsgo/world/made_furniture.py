@@ -50,6 +50,8 @@ def lacking(asked, zone):
         if a['behavior'] == 0x80:      # a counter the layers say: Let's Go's own, nothing to make
             continue
         theirs = acts.of_kind(a['behavior'], zone.get('spots', []), zone.get('furniture', ()))
+        if a['behavior'] == acts.PHONE:      # only the room's telephone beside this one answers for it
+            theirs = acts.near_own(theirs, cell)
         if not theirs:      # a room with its own is not given a second (marts' tools, shelves, computers)
             out.setdefault(cell, a['behavior'])
     # a sign two cells wide is one board, on the cell that is not before a doorway; a sign before a doorway has none (it still reads out)
@@ -62,11 +64,11 @@ def lacking(asked, zone):
     return sorted(((c, b) for c, b in out.items() if not (b in acts.HUNG and out.get((c[0] - 1, c[1])) == b)), key=lambda i: (i[0][1], i[0][0]))
 
 
-def source(behavior, cell, zone, furnished):
+def source(behavior, cell, zone, furnished, hung=False):
     """FROM's word for what stands on `cell`. FireRed's computer is a screen on a wall only where the cell is one: with floor behind its shut
     cells it stands on a desk in the room, so it is the computer and its desk, or nothing more where the room's own furniture (`furnished`,
     its cells) stands there."""
-    if behavior != acts.COMPUTER:
+    if behavior != acts.COMPUTER or hung:      # `hung`: the layer found no cell for its desk, and put the screen on a wall
         return FROM.get(behavior)
     (x, z), rows = cell, zone.get('cells', [])
     while z and rows[z - 1][x] == '#':

@@ -39,6 +39,9 @@ Boulders on the Sevii Islands, the Safari Zone's rest houses and the Trainer Tow
 - Water in a dim cave is as dim as the cave around it.
 - Eight cave ladders that lead up, on Navel Rock and in three other caves, are drawn going up.
 - Mt. Ember's summit has rock all round it, not open sky.
+- Waterfalls in caves and at Cape Brink end in flat foam. Two bright rings stood upright at the foot of each.
+- No boulder hangs in the great waterfall at Ember Spa.
+- One Island: no tree stands in front of the Pokemon Center.
 
 **Rooms**
 
@@ -49,4 +52,6 @@ Boulders on the Sevii Islands, the Safari Zone's rest houses and the Trainer Tow
 
 **Battles**
 
+- A Pokemon that is asleep keeps its eyes closed, and opens them when it wakes.
 - Rain takes the light down and gives it back smoothly at the end of each turn, and a sandstorm no longer darkens the field.
+- LEECH SEED's sprouts have real leaves, with veins and no dark square behind them.

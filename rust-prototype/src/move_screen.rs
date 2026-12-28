@@ -224,6 +224,7 @@ pub(super) struct Last {
     ends_hidden: bool,
     backdrop_key: Option<(move_tasks::Backdrop, Vec3, Quat)>,
     tint_key: Option<([f32; 4], Vec3, Quat, f32, bool)>,
+    under_key: Option<([f32; 4], Vec3, Quat, f32, bool)>,
     ground_key: Option<[f32; 3]>,
     /// The step of each Pokemon's clip the made move asked for last (the user's, the target's).
     clips: [Option<usize>; 2],
@@ -275,7 +276,7 @@ fn made_out(made: &firered_native_prototype::made_move::Made, frame: f32, sides:
         let b = sides[who.min(1)];
         super::made_play::anchor_at(spots[b], b, heights[b], node, None)
     });
-    let mut out = move_tasks::Out { tint: stage.tint, tint_on_backdrop: stage.on_backdrop, tint_falls: stage.falls, ..move_tasks::Out::REST };
+    let mut out = move_tasks::Out { tint: stage.tint, tint_on_backdrop: stage.on_backdrop, tint_falls: stage.falls, under: stage.under, ..move_tasks::Out::REST };
     if !stage.others && !keep_others {
         out.pose = [move_tasks::Pose::GONE; move_tasks::SIDES];
     }
@@ -401,6 +402,18 @@ fn spawn_tint(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Asset
     c.spawn((veil(TintQuad), on_the_ground(), Mesh3d(lying), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
 }
 
+/// The veil behind the Pokemon under a tint of the whole view (spawned on first use, with `TintQuad` as the tint's).
+#[derive(Component)]
+pub(super) struct UnderVeil;
+
+fn spawn_under(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
+    let quad = meshes.add(Rectangle::new(1., 1.));
+    let material = materials.add(StandardMaterial { depth_bias: VEIL_FIRST, ..sheet() });
+    c.spawn((veil(TintQuad), UnderVeil, Mesh3d(quad), MeshMaterial3d(material.clone()), Transform::default(), Visibility::Hidden));
+    let lying = meshes.add(veil_mesh(draped(&Transform::default(), &|_, _| 0.)));
+    c.spawn((veil(TintQuad), UnderVeil, on_the_ground(), Mesh3d(lying), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
+}
+
 /// The backdrop's veil and its stripes.
 fn spawn_backdrop(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
     let quad = meshes.add(Rectangle::new(1., 1.));
@@ -419,7 +432,7 @@ pub(super) fn update(
     roots: Query<&models::Character>,
     camera: Query<(&Transform, &Projection), (With<SceneCamera>, Without<TintQuad>, Without<battle_stage::StagePart>, Without<Backdrop>)>,
     stage: Res<battle_stage::StageState>,
-    mut tint: Query<(Entity, &mut Transform, &MeshMaterial3d<StandardMaterial>, &Mesh3d, &mut Visibility, Has<TintFloor>), (With<TintQuad>, Without<battle_stage::StagePart>, Without<Backdrop>)>,
+    mut tint: Query<(Entity, &mut Transform, &MeshMaterial3d<StandardMaterial>, &Mesh3d, &mut Visibility, Has<TintFloor>, Has<UnderVeil>), (With<TintQuad>, Without<battle_stage::StagePart>, Without<Backdrop>)>,
     mut ground: Query<&mut Transform, (With<battle_stage::StagePart>, Without<Backdrop>, Without<TintQuad>)>,
     backdrop: Query<(Entity, &Backdrop, &MeshMaterial3d<StandardMaterial>), Without<battle_stage::StagePart>>,
     mut backdrop_t: Query<&mut Transform, (With<Backdrop>, Without<battle_stage::StagePart>, Without<TintQuad>)>,
@@ -444,60 +457,68 @@ pub(super) fn update(
         measure.view_px = 2. * depth * (p.fov * 0.5).tan() * p.aspect_ratio / 240.;
     }
     let out = drive(&mut director.player, screen.active, [height(0), height(1), height(2), height(3)], measure, &mut last);
-    // The tint of the view: over the whole of it, or behind the battlers (the backdrop alone).
-    let want = if out.tint[3] > 0.002 { Some(out.tint) } else { None };
     // BC-23: this frame's pose (the Transform the camera wrote), not last frame's propagated one.
     let cam_pose = cam.map(|(g, _)| (g.translation, g.rotation));
-    let tint_at = cam_pose.map_or(TINT_DISTANCE, |(pos, rot)| {
-        let forward = rot * Vec3::NEG_Z;
-        let battlers: Vec<(f32, f32)> = (0..layout.count()).map(|s| ((layout.battler(s) - pos).dot(forward), height(s))).collect();
-        tint_distance(out.tint_on_backdrop, &battlers, battle_strip::back_room())
-    });
-    if tint.is_empty() && want.is_some() {
-        spawn_tint(&mut c, &mut meshes, &mut materials);
-    }
-    // Big enough to fill any view from that far (6 metres across at TINT_DISTANCE).
-    let size = 6. / TINT_DISTANCE * tint_at;
-    // Only a veil of the backdrop has a lower edge to close.
-    let floor = cam_pose.filter(|_| out.tint_on_backdrop).and_then(|(pos, rot)| tint_floor(pos, rot * Vec3::NEG_Z, tint_at, layout.battler(0), layout.battler(1), size));
-    // A tint that falls is gone at the walls: the upright quad alone, its corners' strength by their height on the screen.
-    let floor = floor.filter(|_| !out.tint_falls);
-    let half_view = match cam { Some((_, Projection::Perspective(p))) => tint_at * (p.fov * 0.5).tan(), _ => size * 0.5 };
-    // Written only when the colour or the pose changed, both veils in that frame.
-    let key = want.zip(cam_pose).map(|(w, (pos, rot))| (w, pos, rot, tint_at, out.tint_falls));
-    let changed = key.is_some() && last.tint_key != key;
-    last.tint_key = key;
-    for (_, mut t, m, mesh, mut vis, on_ground) in &mut tint {
-        // Where there is ground to cover, the one surface over it and up; else the quad.
-        match (want.filter(|_| on_ground == floor.is_some()), cam_pose) {
-            (Some(w), Some((pos, rot))) => {
-                if changed {
-                    *t = match floor.filter(|_| on_ground) {
-                        Some(lying) => {
-                            // On the world the ground is not flat; the far stage's is the veil's own plane.
-                            let height = |x: f32, z: f32| if battle_strip::world_battle() { scenery.ground(prefs.letsgo_scenery, &sim.game.map, x, z) } else { flat_under(&lying, x, z) };
-                            let (corners, tris) = darkening(&lying, &height, pos, rot, tint_at, size);
-                            let (place, corners) = from_middle(lying.translation, corners);
-                            let _ = meshes.insert(&mesh.0, veil_mesh((corners, tris)));
-                            place
-                        }
-                        None => Transform::from_translation(pos + rot * (Vec3::NEG_Z * tint_at)).with_rotation(rot).with_scale(Vec3::new(size, size, 1.)),
-                    };
-                    if !on_ground {
-                        let _ = meshes.insert(&mesh.0, if out.tint_falls { fall_mesh(size, half_view) } else { Rectangle::new(1., 1.).into() });
-                    }
-                    if let Some(mat) = materials.get_mut(&m.0) {
-                        let strength = if out.tint_falls { (w[3] * FALL_TOP).min(1.) } else { w[3] };
-                        mat.base_color = Color::srgba(w[0], w[1], w[2], strength);
-                    }
-                }
-                if *vis != Visibility::Visible {
-                    *vis = Visibility::Visible;
-                }
+    // The tint of the view: over the whole of it, or behind the battlers (the backdrop alone). Under one that is over the whole view
+    // a veil behind the battlers may stand too.
+    for (under, colour, on_backdrop, falls) in [(false, out.tint, out.tint_on_backdrop, out.tint_falls), (true, out.under, true, false)] {
+        let want = if colour[3] > 0.002 { Some(colour) } else { None };
+        let tint_at = cam_pose.map_or(TINT_DISTANCE, |(pos, rot)| {
+            let forward = rot * Vec3::NEG_Z;
+            let battlers: Vec<(f32, f32)> = (0..layout.count()).map(|s| ((layout.battler(s) - pos).dot(forward), height(s))).collect();
+            tint_distance(on_backdrop, &battlers, battle_strip::back_room())
+        });
+        if want.is_some() && !tint.iter().any(|t| t.6 == under) {
+            if under {
+                spawn_under(&mut c, &mut meshes, &mut materials);
+            } else {
+                spawn_tint(&mut c, &mut meshes, &mut materials);
             }
-            _ => {
-                if *vis != Visibility::Hidden {
-                    *vis = Visibility::Hidden;
+        }
+        // Big enough to fill any view from that far (6 metres across at TINT_DISTANCE).
+        let size = 6. / TINT_DISTANCE * tint_at;
+        // Only a veil of the backdrop has a lower edge to close.
+        let floor = cam_pose.filter(|_| on_backdrop).and_then(|(pos, rot)| tint_floor(pos, rot * Vec3::NEG_Z, tint_at, layout.battler(0), layout.battler(1), size));
+        // A tint that falls is gone at the walls: the upright quad alone, its corners' strength by their height on the screen.
+        let floor = floor.filter(|_| !falls);
+        let half_view = match cam { Some((_, Projection::Perspective(p))) => tint_at * (p.fov * 0.5).tan(), _ => size * 0.5 };
+        // Written only when the colour or the pose changed, both veils in that frame.
+        let key = want.zip(cam_pose).map(|(w, (pos, rot))| (w, pos, rot, tint_at, falls));
+        let seen = if under { &mut last.under_key } else { &mut last.tint_key };
+        let changed = key.is_some() && *seen != key;
+        *seen = key;
+        for (_, mut t, m, mesh, mut vis, on_ground, _) in tint.iter_mut().filter(|t| t.6 == under) {
+            // Where there is ground to cover, the one surface over it and up; else the quad.
+            match (want.filter(|_| on_ground == floor.is_some()), cam_pose) {
+                (Some(w), Some((pos, rot))) => {
+                    if changed {
+                        *t = match floor.filter(|_| on_ground) {
+                            Some(lying) => {
+                                // On the world the ground is not flat; the far stage's is the veil's own plane.
+                                let height = |x: f32, z: f32| if battle_strip::world_battle() { scenery.ground(prefs.letsgo_scenery, &sim.game.map, x, z) } else { flat_under(&lying, x, z) };
+                                let (corners, tris) = darkening(&lying, &height, pos, rot, tint_at, size);
+                                let (place, corners) = from_middle(lying.translation, corners);
+                                let _ = meshes.insert(&mesh.0, veil_mesh((corners, tris)));
+                                place
+                            }
+                            None => Transform::from_translation(pos + rot * (Vec3::NEG_Z * tint_at)).with_rotation(rot).with_scale(Vec3::new(size, size, 1.)),
+                        };
+                        if !on_ground {
+                            let _ = meshes.insert(&mesh.0, if falls { fall_mesh(size, half_view) } else { Rectangle::new(1., 1.).into() });
+                        }
+                        if let Some(mat) = materials.get_mut(&m.0) {
+                            let strength = if falls { (w[3] * FALL_TOP).min(1.) } else { w[3] };
+                            mat.base_color = Color::srgba(w[0], w[1], w[2], strength);
+                        }
+                    }
+                    if *vis != Visibility::Visible {
+                        *vis = Visibility::Visible;
+                    }
+                }
+                _ => {
+                    if *vis != Visibility::Hidden {
+                        *vis = Visibility::Hidden;
+                    }
                 }
             }
         }
@@ -567,9 +588,12 @@ fn washed(c: [f32; 4], base: Color) -> (Color, LinearRgba, f32) {
     let b = base.to_linear();
     let a = c[3].clamp(0., 1.);
     let tint = Color::srgb(c[0], c[1], c[2]).to_linear();
+    // The wash is the colour drawn mixed to the tint: its own gives way by `a` and the tint's light stands in for it. (Mixing its own colour
+    // to the tint as well lit the tint twice: TOXIC's magenta-red foe came out pale pink.)
+    let from = LinearRgba::BLACK;
     let mix = |x: f32, y: f32| x + (y - x) * a;
     (
-        Color::LinearRgba(LinearRgba::new(mix(b.red, tint.red), mix(b.green, tint.green), mix(b.blue, tint.blue), b.alpha)),
+        Color::LinearRgba(LinearRgba::new(mix(b.red, from.red), mix(b.green, from.green), mix(b.blue, from.blue), b.alpha)),
         LinearRgba::new(tint.red * a, tint.green * a, tint.blue * a, 1.),
         1. - ((a - 0.65) / 0.35).max(0.) * (1. - c[0].max(c[1]).max(c[2]).clamp(0., 1.)),
     )
@@ -831,6 +855,15 @@ mod tests {
         assert_eq!(made_wash([0., 0., 0., 1.], false)[3], 0.65, "the other side keeps it");
         assert_eq!(made_wash([0.2, 0., 0.8, 0.4], true), [0.2, 0., 0.8, 0.4], "a wash under the bound is as the file says");
         assert_eq!(washed([0., 0., 0., 0.65], Color::WHITE).2, 1., "up to the bound its own light and shine stay");
+    }
+
+    /// TOXIC's foe: the share that is washed is the tint's, not its own colour.
+    #[test]
+    fn a_wash_takes_its_share_of_the_own_colour_away() {
+        let (colour, light, _) = washed([1., 0., 0., 0.5], Color::WHITE);
+        let c = colour.to_linear();
+        assert!((c.red - 0.5).abs() < 1e-4 && (c.green - 0.5).abs() < 1e-4, "{c:?}");
+        assert!((light.red - 0.5).abs() < 1e-4 && light.green == 0., "{light:?}");
     }
 
     #[test]

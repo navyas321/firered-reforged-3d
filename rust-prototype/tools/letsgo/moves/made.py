@@ -905,13 +905,14 @@ def shape(picture, mask, info, out_dir):
     picture['file'] = rel
 
 
-def square_ends(files, out_dir):
+def square_ends(files, out_dir, unity=False):
     """Marks each trail of `files` whose picture still shows at its border (over half): the player lays the picture along the whole
-    strip and cuts nothing, so the streak ends square (seen: Karate Chop)."""
+    strip and cuts nothing, so the streak ends square (seen: Karate Chop). `unity`: Brilliant Diamond's, which its game lays the same
+    way at one width: marked only where something of the picture is left unapplied."""
     from PIL import Image, ImageChops
     for emitters in files.values():
         for e in emitters:
-            if 'trail' not in e or not e.get('picture'):
+            if 'trail' not in e or not e.get('picture') or unity and not e.get('unapplied'):
                 continue
             with Image.open(os.path.join(out_dir, e['picture']['file'])) as img:
                 red, green, blue, alpha = img.convert('RGBA').split()
@@ -1296,7 +1297,7 @@ def open_cards(files, out_dir, stretched=(), grids=None, lens=(), screens=None, 
     whose pivot is on the border it shows at. A card still open whose sheet other emitters of the game say another way (`grids`
     {(picture, cells): {(across, down)}}, its `sheet_of`), and closed that way, takes it. A solid card of a file of `lens` is carried
     before the camera: a tint over the view, whose edges are not seen. A card of a file of `screens` (`screen_cards`) is open only
-    where a border it shows at lies inside the view. `unity`: Brilliant Diamond's files, whose world cards are drawn whole (no hidden
+    where a border it shows at lies inside the view. `unity`: Brilliant Diamond's files, whose cards are drawn whole (no hidden
     mask): open only where something of the picture's own component is left unapplied (`unapplied`)."""
     for name, emitters in files.items():
         for e in emitters:
@@ -1312,11 +1313,11 @@ def open_cards(files, out_dir, stretched=(), grids=None, lens=(), screens=None, 
             unseen = e.get('distorts') or (e.get('alpha') and not any(k[1] > 0 for k in e['alpha']))
             sheet = e.pop('sheet_of', None)
             left = e.pop('unapplied', False)
+            if unity and not left:          # its screen cards are drawn as its world cards are
+                continue
             if screens and name in screens:
                 if card(e) and not unseen and shows_at_border(name, e, out_dir) and seen_edge(name, e, out_dir, screens[name]):
                     e['open_card'] = True
-                continue
-            if unity and not left:
                 continue
             if not (card(e) and not unseen and shows_at_border(name, e, out_dir, lens=name in lens)):
                 continue
@@ -1367,6 +1368,9 @@ NOTHING = frozenset(('0x58', '0x78', '0xa4', '0xba', '0xcc', 'DprCameraGroundChe
 NOTHING_READ = {'0x79': 'sound_companion',
                 # (the scene's own field and ground effects hidden for a move, by the command's names: we have none to hide)
                 'SpecialObjectRenderVisible': 'scene_hidden',
+                # (the camera told to mind the ground, or not: ours stands where its step puts it; a reading, as
+                # Brilliant Diamond's other word for it is taken in NOTHING)
+                'CameraCheckGroundFlg': 'camera_ground',
                 # (a blur we do not draw: how much of the camera's background blur there is, scaled during a move)
                 'DprSetDOFSensorScale': 'blur_not_drawn',
                 # It names a motion table and a pack that neither game holds.
@@ -1499,12 +1503,40 @@ def glint_part(models, held, materials, table=lambda source, name: None):
 # Moves drawn with a stand-in though a part of theirs is not read (the owner's yes); the rest is the game's own file. A move's words:
 # 'black', the model part that names a black colour and no picture is left out; 'glint', a model part with a highlight table is drawn
 # without it (its picture, colour and edge light); 'open', the flat particles whose cards would show straight edges are left out;
+# 'edges', the cards marked open are drawn as they are: a screen card wider than the screen shows no edge;
 # '0x..', that timeline command, which has no name, is left out.
 STAND_INS = {86: ('0x1b',),             # THUNDER WAVE
              87: ('open',),             # THUNDER: its background clouds
              159: ('black',),           # SHARPEN
+             57: ('0x3b', '0x77'),      # SURF: two commands with no name (a reading that the move shows without them)
+             153: ('edges',),           # EXPLOSION: its screen glow's card spans the screen (a reading)
+             # One command nothing names, left out (a reading, D-2032; its arguments in the row moves-unnamed-command-left-out).
+             58: ('0xa6',), 65: ('0x42',), 90: ('0xa3',), 105: ('0xa3',), 417: ('0x0b',),
              # Held by open cards alone; each keeps most of its parts without them (reports/held-moves-causes-1225).
              **{n: ('open',) for n in (16, 18, 59, 97, 104, 114, 137, 142, 151, 227, 247, 257, 483)}}
+
+
+# A command nothing names that a frame of the real game shows the sense of (a reading): number -> (command, times, frames a hop,
+# height in game units). SPLASH's 0x0b (0, 3, 0): its user flops up off the dry floor three times.
+HOPS = {150: ('0x0b', 3, 32, 80)}
+
+
+def hops(move, number):
+    """Writes a move's HOPS as steps of its user, from the frame its command stands on; the command is then read."""
+    code, times, each, height = HOPS.get(number, (None, 0, 0, 0))
+    held = [u for u in move['unread'] if u['code'] == code]
+    if not held:
+        return
+    move['unread'] = [u for u in move['unread'] if u['code'] != code]
+    at = held[0]['frames'][0]
+    step = lambda do, start, end, **more: dict({'at': start, 'to': end, 'do': do, 'who': 0}, **more)
+    move['steps'].append(step('float', at, at, on=1))
+    for n in range(times):
+        start = at + n * each
+        move['steps'].append(step('move_pos', start, start + each // 2, pos=[0.0, float(height), 0.0], ease=0))
+        move['steps'].append(step('move_back', start + each // 2, start + each, ease=0))
+    move['steps'].append(step('float', at + times * each, at + times * each, on=0))
+    move['steps'].sort(key=lambda s: s['at'])
 
 
 # Held whatever the gate says, until what they lack is drawn. None now: SKY ATTACK's tail card wears its mask.
@@ -1765,7 +1797,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
         if grids is not None:
             from . import bd_particles
             bd_particles.settle(files, grids)
-        square_ends(files, out_dir)
+        square_ends(files, out_dir, unity=True)
         carried = {s.get('handle') for s in move['steps'] if s['do'] == 'particle_lens'}
         open_cards(files, out_dir, grids=grids, lens={s['file'] for s in move['steps'] if s['do'] == 'particle' and s.get('handle') in carried},
                    screens=screen_cards(move), unity=True)
@@ -1820,7 +1852,7 @@ def make_weather(system, out_dir):
                 for key in ('count', 'rate', 'per_unit'):
                     e.pop(key, None)
         bd_pictures(files, images, out_dir)
-        square_ends(files, out_dir)
+        square_ends(files, out_dir, unity=True)
         open_cards(files, out_dir, unity=True)
         effects[weather] = {'emitters': files[weather]}
     with open(os.path.join(out_dir, 'weather.json'), 'w', encoding='utf-8', newline='\n') as f:
@@ -2000,6 +2032,8 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             with open(os.path.join(waza, 'sequence', sequence + '.bseq'), 'rb') as f:
                 script = f.read()
             move = lg.read(script, int(stem[2:]) if stem else number)
+            if not stem:
+                hops(move, number)
             event = stem if stem in events.EVENTS else None
             if event:
                 move, marks = events.shape(event, move, script)
@@ -2013,7 +2047,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                     rel = next(r for r in manifest['particles'] if r.replace('\\', '/').rsplit('/', 1)[-1] == step['file'])
                     with open(os.path.join(waza, 'particle', rel), 'rb') as f:
                         data = f.read()
-                    records[step['file']] = lg_particles.read(data, spins=True, places=True)
+                    records[step['file']] = lg_particles.read(data, spins=True, places=True, goes_on=True)
                     reading = lg_particle.read(data)
                     infos[step['file']] = dict(reading['pictures'])
                     steps[step['file']] = tables(data, reading)
@@ -2057,6 +2091,10 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                 for e in emitters:
                     if e.pop('open_card', False):
                         e['draw'] = 'none'
+        if 'edges' in stood:
+            for emitters in made['files'].values():
+                for e in emitters:
+                    e.pop('open_card', None)
         if 'black' in stood:
             leave_out(made['move'], made['models'], [n for n in made['models']
                                                      if black_part({n: made['models'][n]}, manifest.get('models', {}), lambda source: materials_of(waza, source))])
