@@ -3419,11 +3419,14 @@ def bordered(zone, tile, zones, dress, housed=(), world=None, files=None):
         else:
             grid[k][i], walls[k][i] = ('.', ' ') if letter == '.' else ('#', letter)
     ring = dict(kind=zone.get('kind'), width=wide, height=deep, cells=[''.join(r) for r in grid], walls=[''.join(r) for r in walls], heights=heights)
-    stood = dressed(ring, dict(dress, wall_scale=dress.get('wall_scale', 1)))      # `wall_scale`: a tree on every cell of a wood, not its edge alone
-    moved = [dict(p, at=[round(p['at'][0] - reach, 4), p['at'][1], round(p['at'][2] - reach, 4)]) for p in stood]
-    made, rock = [], set()      # the rock past an edge is a ground of its own: one plate a cell and its sides
     worn = {role: (donor, how) for donor, wear in dress.get('ground') or () for role, how in wear.items() if role in ('rock', 'wall')}
-    if world and {'rock', 'wall'} <= set(worn) and zone.get('kind') in OPEN:
+    own = bool(world) and {'rock', 'wall'} <= set(worn) and zone.get('kind') in OPEN      # the rock past an edge is a ground of its own
+    # it wears no cut beside its own sides: the grass cliff's lengths stood on them with their fringe torn over the face (BUG-5e1a7bc1)
+    faced_off = {(x + reach, z + reach) for x, z, letter, _ in cells if letter == 'r'} if own else set()
+    stood = dressed(ring, dict(dress, wall_scale=dress.get('wall_scale', 1)), taken=faced_off)      # `wall_scale`: a tree on every cell of a wood
+    moved = [dict(p, at=[round(p['at'][0] - reach, 4), p['at'][1], round(p['at'][2] - reach, 4)]) for p in stood]
+    made, rock = [], set()      # one plate a cell and its sides
+    if own:
         lift = lambda letter: dress.get('edges', {}).get(letter, {}).get('top', 0)
         ring_of = {(x, z): (letter, heights[z + reach][x + reach] / 100) for x, z, letter, _ in cells}
         rises = {c: round(high + 1.0, 4) for c, (letter, high) in ring_of.items() if letter == 'r'}
