@@ -290,7 +290,7 @@ def stood_on(prop, x, z, floor=0.0):
 
 
 def undressed(world, name, door=None, facade=None, shell=True):
-    """Takes from the zone's piece lists what the dress stands in the place of: the made floor and walls, or (the villa) the house on `door`.
+    """Takes from the zone's piece lists what the dress stands in the place of: the made floor (`dress`: make_zone.FLOOR) and walls ("wall"), or (the villa) the house on `door`; steps, edges and what stands stay.
     Let's Go's list is kept as <zone>.letsgo.json, and every run starts from it. Without `shell` (the dress is no room of its own) the first
     dress's walls (`dress`: "wall") stay."""
     models = os.path.join(world, 'models')
@@ -303,7 +303,7 @@ def undressed(world, name, door=None, facade=None, shell=True):
             shutil.copyfile(os.path.join(models, file), kept)
         with open(kept, encoding='utf-8') as f:
             listed = json.load(f)
-        listed['pieces'] = [p for p in listed['pieces'] if not (p.get('house') == door['id'] if door else p.get('dress') and (shell or p['dress'] != 'wall'))]
+        listed['pieces'] = [p for p in listed['pieces'] if not (p.get('house') == door['id'] if door else p.get('dress') in ((make_zone.FLOOR, 'wall') if shell else (make_zone.FLOOR,)))]
         for p in listed['pieces']:      # the door's own leaf stays and swings, in the front's doorway
             if door and p.get('door') == door['id']:
                 p['at'] = [p['at'][0], p['at'][1], facade]

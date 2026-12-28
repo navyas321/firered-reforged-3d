@@ -74,6 +74,7 @@ COUNTER_BEHAVIOUR = 0x80      # FireRed's counter cell (a layer's act)
 ROOM_COUNTER = {'from': 't007r0601', 'material': 'bm_counter02_01'}      # a counter where the room's kind names none: the Game Corner's
 ROOMS = 4      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
 ADDED = 34      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+FLOOR = 'floor'      # the `dress` mark of the first dress's floor: all a second dress takes out (BUG-5e1a7bf0)
 
 
 @functools.lru_cache(maxsize=None)
@@ -2985,7 +2986,7 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
                         and zone['floor_kinds'].get(zone['floor'][z + dz][x + dx]) != 'path')
             model = dress['path_sides'].get(sides, model)
         if ground or model in dress.get('path_sides', {}).values():
-            out.append(dict(model=model, at=[x + 0.5, height(x, z) if ground else round(height(x, z) + 0.01, 4), z + 0.5], turn=0, scale=[1, 1, 1], dress=True))
+            out.append(dict(model=model, at=[x + 0.5, height(x, z) if ground else round(height(x, z) + 0.01, 4), z + 0.5], turn=0, scale=[1, 1, 1], dress=FLOOR))
     if dress.get('litter'):
         kept = set(busy) | {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', [])} | {tuple(t['cell']) for t in zone.get('spots', [])}
         out += litter(zone, dress['litter'], open_, kept, height)
@@ -3151,14 +3152,14 @@ def litter(zone, pieces, open_, kept, height):
         if shut((x, z)):
             if n % 4 == 0:
                 uri, lift = pieces['spot']
-                out.append(dict(model=uri, at=[x + 0.5, round(height(x, z) + lift, 4), z + 0.5], turn=n // 4 % 4 * 90, scale=[1, 1, 1], dress=True))
+                out.append(dict(model=uri, at=[x + 0.5, round(height(x, z) + lift, 4), z + 0.5], turn=n // 4 % 4 * 90, scale=[1, 1, 1], dress=FLOOR))
             continue
         uri, lift, (wide, deep) = pieces['patch']
         x0, z0 = x - wide // 2, z - deep // 2
         under = {(cx, cz) for cx in range(x0, x0 + wide) for cz in range(z0, z0 + deep)}
         if n % 12 == 0 and under <= inner - lain and len({height(*c) for c in under}) == 1:
             lain |= under
-            out.append(dict(model=uri, at=[x0 + wide / 2, round(height(x, z) + lift, 4), z0 + deep / 2], turn=0, scale=[1, 1, 1], dress=True))
+            out.append(dict(model=uri, at=[x0 + wide / 2, round(height(x, z) + lift, 4), z0 + deep / 2], turn=0, scale=[1, 1, 1], dress=FLOOR))
     return out
 
 
@@ -3707,7 +3708,7 @@ def bordered(zone, tile, zones, dress, housed=(), world=None, files=None):
         rock = set(rises)
     floors = set(dress.get('floor', {}).values())
     moved = [p for p in moved if not (p['model'] in floors and (math.floor(p['at'][0]), math.floor(p['at'][2])) in rock)]
-    under = [dict(model=tile, at=[x + 0.5, y, z + 0.5], turn=0, scale=[1, 1, 1], dress=True) for x, z, letter, y in cells if letter not in '.~' and (x, z) not in rock]
+    under = [dict(model=tile, at=[x + 0.5, y, z + 0.5], turn=0, scale=[1, 1, 1], dress=FLOOR) for x, z, letter, y in cells if letter not in '.~' and (x, z) not in rock]
     return under + made + moved, [side for side in skirt.SIDES if side in sea]
 
 
@@ -4570,12 +4571,15 @@ def ground_of_place(world, zone, dress, under=()):
         found = wear_of(chosen, role)
         if found:
             by_donor.setdefault(id(found[0]), (found[0], {}))[1][role] = found[1]
-    for donor, wear in by_donor.values():
-        piece, theirs = made_piece(world, made_ground.model_of({role: shapes[role] for role in wear}, wear, donor[0]), donor, zone)
-        if all(role in ('wall', 'lid', 'shore', 'pit', 'waterfall', 'pier') or role.startswith(made_ground.COURSED) for role in wear):      # the place's walls, which a second dress leaves standing
-            piece['dress'] = 'wall'
-        placed_.append(piece)
-        files |= theirs
+    standing = lambda role: role in ('wall', 'lid', 'shore', 'nose', 'pit', 'waterfall', 'pier') or role.startswith(made_ground.COURSED)
+    for donor, wear in by_donor.values():      # the walls and the floor in pieces of their own: a second dress takes the floor's alone
+        for mark, part in (('wall', {r: w for r, w in wear.items() if standing(r)}), (FLOOR, {r: w for r, w in wear.items() if not standing(r)})):
+            if not part:
+                continue
+            piece, theirs = made_piece(world, made_ground.model_of({role: shapes[role] for role in part}, part, donor[0]), donor, zone)
+            piece['dress'] = mark
+            placed_.append(piece)
+            files |= theirs
     return placed_, files
 
 
