@@ -219,6 +219,10 @@ def component_applies(mode, turn, sx, sy):
 
 # Keywords the game's shader holds no variant of (`no_variant`): the material says them and nothing is drawn differently.
 NO_VARIANT = frozenset(('_COMBINER_ZOFFSET_WATER_ALPHA',))
+# A rim by the view angle that the real move does not show (BLAST BURN's smoke: one dark colour to its soft edge, no other-coloured
+# rim; a reading borne out by one frame): the combiner no longer holds its move and is drawn as every combiner's stand-in, the first
+# picture times the colour. Its further pictures are not multiplied in: joined so, the puffs all but vanished, unlike the frame.
+UNSEEN_RIM = frozenset(('_COMBINER_FRESNEL_ONECOLOR_TEX2MULTIPLY',))
 
 
 def said_words(words):
@@ -229,8 +233,10 @@ def said_words(words):
 
 def unknown_keywords(words):
     """What is said of the keywords the reader has no row for: a combiner by its name, any other as a keyword."""
+    from . import lg_particles
     return {'combiner ' + w[len('_COMBINER_'):].lower() if w.startswith('_COMBINER_') else 'keyword ' + w.lstrip('_').lower()
-            for w in said_words(words) if w not in KEYWORDS and not w.startswith(KEYWORD_STARTS)}
+            for w in said_words(words) if w not in KEYWORDS and not w.startswith(KEYWORD_STARTS)
+            and (w not in UNSEEN_RIM or 'rim_unseen' not in lg_particles.ON)}
 
 
 def combiner_of(floats):
