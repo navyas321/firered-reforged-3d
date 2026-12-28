@@ -124,6 +124,22 @@ def _flights(stairs):
     return out
 
 
+def _lawn_pits(rows, walls, heights):
+    """Raises in `heights` a shut cell of a town or a route that is no rock and has higher ground on two or more sides, to the lowest of
+    those: a fir or a hedge at a lawn's edge took the height of the walk below the cliff and lay as a square pit in the lawn (Five Isle
+    Meadow (16, 21), BUG-5e1a7bfb)."""
+    pits = [(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == '#' and walls[z][x] not in 'r w' and (x, z) in heights]
+    moved = True
+    while moved:
+        moved = False
+        for c in pits:
+            higher = [heights[n] for n in _around(c) if heights.get(n, 0) > heights[c] and 0 <= n[1] < len(rows) and 0 <= n[0] < len(rows[0])
+                      and rows[n[1]][n[0]] != '~']
+            if len(higher) > 1:
+                heights[c] = min(higher)
+                moved = True
+
+
 def _raised(asked):
     """{level: its height over the lowest}: each (low, high, climb, step) sets the high one `step` over the low one where it does not already
     stand `climb` over it. An asking that would put a level above itself is left out. A level that stands over none and is joined to one
@@ -400,6 +416,8 @@ def table(place, zone):
                         found[c] = max(found.get(c, 0), heights[a])
             heights.update(found)
             ring = set(found)
+    if walls and zone.get('kind') in ('town', 'route'):
+        _lawn_pits(rows, walls, heights)
     heights.update(_east_corners(place, width, height, rows, heights))
     # FireRed's rock stair runs on past a way out that nobody walks on beyond: a shut stair cell is a flight, never rock (BUG-5e1a7bc7)
     lying = {(x, z) for x, z in every if rows[z][x] == '#' and place['behaviors'][z * width + x] == MB_ROCK_STAIRS}

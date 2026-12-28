@@ -262,3 +262,15 @@ def test_a_walk_one_flight_joins_lies_one_flight_under_the_ground_that_flight_go
     summit, mid, lawn, terrace = got[0][0], got[2][0], got[4][0], got[2][2]
     assert lawn == 0 and 0 < mid < summit, got
     assert summit - terrace == summit - mid, got      # one flight's climb under it, as the lawn's other flight
+
+
+def test_a_fir_at_the_edge_of_a_lawn_over_a_cliff_lies_at_the_lawn_and_is_no_pit():
+    """BUG-5e1a7bfb, Five Isle Meadow: the fir took the height of the walk below the cliff and stood in a square hole."""
+    rows, walls = ['...', '##.', '##.', '###', '...'], ['   ', 'tt ', 'tt ', 'rrr', '   ']
+    heights = {(x, z): 81 for x in range(3) for z in range(3)}
+
+    heights.update({(x, z): 31 for x in range(3) for z in (3, 4)})
+    heights.update({(1, 1): 31, (1, 2): 31})
+    added_cells._lawn_pits(rows, walls, heights)
+    assert [heights[1, 1], heights[1, 2]] == [81, 81]
+    assert [heights[x, 3] for x in range(3)] == [31] * 3      # the cliff's rock is left to the rock's own rules
