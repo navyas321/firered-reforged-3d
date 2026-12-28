@@ -45,7 +45,7 @@ def test_no_made_place_has_a_wall_one_cannot_see():
             made = json.load(f)
         with open(os.path.join(MADE, 'zones', file), encoding='utf-8') as f:
             zone = json.load(f)
-        left = unseen.cells(MADE, name, zone, made.get('pieces', []), made.get('solid', []))
+        left = unseen.cells(MADE, name, zone, made.get('pieces', []), made.get('solid', []), ledge=zone.get('kind') in ('town', 'route'))
         # a ledge's rim over water is seen by its drop and takes no block (the maker passes it on as `rim`), so it is no unseen wall
         rimmed = unseen.rims(MADE, name, zone, left) if left else set()
         left = [c for c in left if c not in rimmed]

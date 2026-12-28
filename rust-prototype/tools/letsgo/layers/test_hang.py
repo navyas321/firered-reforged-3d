@@ -56,3 +56,12 @@ def test_the_face_nearest_behind_firered_s_cell_is_taken_and_a_full_one_passed_o
     full = room((1.0, 11.0, 0.0, 3.0))
     far = room(z=0.5)
     assert hang.place([full, far], (3, 1), TOWN_MAP, GRID, set())[1] == 0.5
+
+
+def test_a_face_far_along_the_wall_does_not_take_a_thing_from_the_wall_right_behind_it():
+    """BUG-893e1a13, Silph 7F: the telephone on (17, 10) went to a face a row nearer in depth and 8 cells along."""
+    behind = room(z=2.0)
+    behind.update({"from": 1.5, "to": 5.0})
+    along = room(z=1.0)
+    along.update({"from": 7.5, "to": 10.5})
+    assert hang.place([along, behind], (3, 1), (0.32, 0.4, 0.55), GRID, set())[1] == 2.0
