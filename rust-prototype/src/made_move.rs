@@ -3094,13 +3094,13 @@ mod tests {
     #[test]
     fn a_trails_width_between_two_is_each_particles_own() {
         let of = |random: &str| brilliant(&format!(r#"{{"count":2,"life":20,"size":[1,1,1],"trail":{{"life":0.5,"width":0.75,"world":true{random}}}}}"#));
-        let widths = |made: &super::Made, frame: f32| made.sprites(frame, anchor).iter().filter(|s| !s.strip.is_empty()).map(|s| s.size[0]).collect::<Vec<_>>();
+        let widths = |made: &super::Made, frame: f32| made.sprites(frame, anchor).iter().filter(|s| !s.strip.is_empty()).map(|s| s.size[0] / super::UNIT).collect::<Vec<_>>();
         let uneven = of(r#","width_random":0.3333"#);
         let early = widths(&uneven, 4.);
         assert_eq!(early.len(), 2);
         assert!(early.iter().all(|w| (0.49..=0.76).contains(w)) && (early[0] - early[1]).abs() > 1e-4, "{early:?}");
         assert_eq!(widths(&uneven, 12.), early, "each its own for its whole life");
-        assert_eq!(widths(&of(""), 4.), [0.75, 0.75]);
+        assert!(widths(&of(""), 4.).iter().map(|w| (w - 0.75).abs() < 1e-4).eq([true, true]));
     }
 
     #[test]
