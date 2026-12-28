@@ -1259,10 +1259,15 @@ fn trail(e: &Emitter, start: f32, frame: f32, last: f32, at: &dyn Fn(f32) -> [f3
 
 /// The particles an emitter that starts at `start` has fired by `frame` and that may still live, as (their number, when born).
 /// Nothing is fired after `last`.
-/// `q` as the angles `[x, y, z]` a sprite hands on: turned about y, then x, then z.
-fn euler_yxz(q: bevy::math::Quat) -> [f32; 3] {
-    let (y, x, z) = q.to_euler(bevy::math::EulerRot::YXZ);
-    [x, y, z]
+/// The turn `turn` (what it makes of a vector) as the angles `[x, y, z]` a sprite hands on: turned about z, then x, then y
+/// (`tilted`). Where x stands straight up or down, the whole turn about the upright is said by y.
+fn euler_yxz(turn: impl Fn([f32; 3]) -> [f32; 3]) -> [f32; 3] {
+    let [right, up, ahead] = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]].map(turn);
+    let x = (-ahead[1]).clamp(-1., 1.).asin();
+    if ahead[1].abs() > 0.999_999 {
+        return [x, (-right[2]).atan2(right[0]), 0.];
+    }
+    [x, ahead[0].atan2(ahead[2]), right[1].atan2(up[1])]
 }
 
 fn births(e: &Emitter, start: f32, frame: f32, last: f32, keep: f32) -> Vec<(u32, f32)> {
@@ -2582,12 +2587,11 @@ impl Made {
         // A card born turned (its `turn3`): the corner turns about y, then z (with the card's own turn), then x, inside the
         // emitter's plane and the set's turn; a flat card lies first as a flat one does.
         let born_card = e.mesh.is_none().then_some(e.turn3).flatten().zip(turn3).filter(|_| e.draw == "own" || e.draw == "flat").map(|(t, [x, ny, _])| {
-            use bevy::math::Quat;
             let z = t[2][0] * (1. - t[2][1] * r(18)) + turn;
-            Quat::from_rotation_x(x) * Quat::from_rotation_z(z) * Quat::from_rotation_y(-ny)
+            move |v: [f32; 3]| tilted(tilted(tilted(v, [0., -ny, 0.]), [0., 0., z]), [x, 0., 0.])
         });
         let turn3 = if e.draw == "flat" {
-            born_card.map(|q| euler_yxz(q * bevy::math::Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)))
+            born_card.map(|born| euler_yxz(|v| born(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.]))))
         } else if e.draw == "own" {
             let yaw = origin(if follows { frame } else { born }).1;
             let still = if e.mesh.is_some() { [0., turn, 0.] } else { e.plane.map_or([0., 0., turn], |p| [p[0], p[1], turn + p[2]]) };
@@ -2595,11 +2599,7 @@ impl Made {
             // (and the set's own roll, which its place above took too)
             let [roll_x, _, roll_z] = self.set_roll(s.handle, if follows { frame } else { born });
             let outer = [x + roll_x, y + yaw, z + roll_z];
-            Some(born_card.map_or(outer, |born| {
-                use bevy::math::Quat;
-                let [x, y, z] = outer;
-                euler_yxz(Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z) * born)
-            }))
+            Some(born_card.map_or(outer, |born| euler_yxz(|v| tilted(born(v), outer))))
         } else {
             turn3
         };
@@ -3353,15 +3353,8 @@ mod tests {
         }
     }
 
-    /// The turn a sprite hands on, as `made_play` lays a card or a mesh by it (y, then x, then z).
-    fn laid_turn(turn3: [f32; 3]) -> bevy::math::Quat {
-        use bevy::math::Quat;
-        let [x, y, z] = turn3;
-        Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z)
-    }
-
     /// The sprites of one set at the origin heading `yaw`, ten frames in.
-    fn standing(emitters: &str, yaw: f32) -> Vec<Sprite> {
+    fn set_at(emitters: &str, yaw: f32) -> Vec<Sprite> {
         let text = r#"{"format":1,"move":{"rate":30,"end":100,"steps":[{"at":0,"to":50,"do":"particle","handle":1,"file":"f"},
             {"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}]},"files":{"f":[EMITTERS]}}"#;
         Made::parse(&text.replace("EMITTERS", emitters)).expect("the made-up move reads").sprites(10., |_, _| Anchor { pos: [0.; 3], yaw })
@@ -3372,13 +3365,12 @@ mod tests {
     /// PSYBEAM's glow (BUG-5e1a7bfd, design part D): born a quarter about x and a quarter about y, it lies along the beam.
     #[test]
     fn a_card_in_its_emitters_plane_is_laid_by_its_turn_at_birth() {
-        use bevy::math::Vec3;
         let corners = |emitter: &str| -> [[f32; 2]; 3] {
-            let s = standing(emitter, 0.).remove(0);
-            let (q, [w, l]) = (laid_turn(s.turn3.expect("laid in its plane")), s.size);
-            let pivot = Vec3::new(0., 0.4, 0.);
-            let middle = Vec3::from(s.pos) + q * (pivot * Vec3::new(w, l, w));
-            let all: Vec<Vec3> = [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]].iter().map(|[a, b]| middle + q * Vec3::new(a * w, b * l, 0.)).collect();
+            let s = set_at(emitter, 0.).remove(0);
+            let (turn, [w, l]) = (s.turn3.expect("laid in its plane"), s.size);
+            let at = |a: [f32; 3], b: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| a[i] + b[i]) };
+            let middle = at(s.pos, tilted([0., 0.4 * l, 0.], turn));
+            let all: Vec<[f32; 3]> = [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]].iter().map(|[a, b]| at(middle, tilted([a * w, b * l, 0.], turn))).collect();
             std::array::from_fn(|k| [all.iter().map(|c| c[k]).fold(f32::MAX, f32::min), all.iter().map(|c| c[k]).fold(f32::MIN, f32::max)])
         };
         let near = |a: [[f32; 2]; 3], b: [[f32; 2]; 3]| (0..3).all(|k| (0..2).all(|n| (a[k][n] - b[k][n]).abs() < 1e-3));
@@ -3390,24 +3382,23 @@ mod tests {
 
     #[test]
     fn a_cards_turn_goes_about_y_then_z_then_x() {
-        use bevy::math::Vec3;
-        let s = standing(&GLOW.replace("[[1.5708,0],[1.5708,0],[0,0]]", "[[0.3,0],[0.5,0],[0.7,0]]"), 0.).remove(0);
-        let q = laid_turn(s.turn3.expect("laid in its plane"));
+        let s = set_at(&GLOW.replace("[[1.5708,0],[1.5708,0],[0,0]]", "[[0.3,0],[0.5,0],[0.7,0]]"), 0.).remove(0);
+        let turn = s.turn3.expect("laid in its plane");
         let (a, c, b) = (0.3_f32, 0.5_f32, 0.7_f32);
-        let up = Vec3::new(-b.sin(), a.cos() * b.cos(), a.sin() * b.cos());
-        let across = Vec3::new(c.cos() * b.cos(), b.sin() * c.cos() * a.cos() + a.sin() * c.sin(), a.sin() * c.cos() * b.sin() - a.cos() * c.sin());
-        assert!((q * Vec3::Y - up).length() < 1e-4 && (q * Vec3::X - across).length() < 1e-4, "{} {}", q * Vec3::Y, q * Vec3::X);
+        let up = [-b.sin(), a.cos() * b.cos(), a.sin() * b.cos()];
+        let across = [c.cos() * b.cos(), b.sin() * c.cos() * a.cos() + a.sin() * c.sin(), a.sin() * c.cos() * b.sin() - a.cos() * c.sin()];
+        let (y, x) = (tilted([0., 1., 0.], turn), tilted([1., 0., 0.], turn));
+        assert!((0..3).all(|i| (y[i] - up[i]).abs() < 1e-4 && (x[i] - across[i]).abs() < 1e-4), "{y:?} {x:?}");
     }
 
     #[test]
     fn a_card_and_a_mesh_laid_by_a_quarter_about_x_lie_on_one_axis() {
-        use bevy::math::Vec3;
         let card = r#"{"count":1,"life":120,"size":[100,500,100],"draw":"own","turn3":[[1.5708,0],[0,0],[0,0]]}"#;
         let mesh = r#"{"count":1,"life":120,"size":[1,1,1],"draw":"own","turn3":[[1.5708,0],[0,0],[0,0]],"mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}}"#;
         for yaw in [0., -std::f32::consts::FRAC_PI_2] {
-            let long: Vec<Vec3> = standing(&format!("{card},{mesh}"), yaw).iter().map(|s| laid_turn(s.turn3.expect("laid")) * Vec3::Y).collect();
+            let long: Vec<[f32; 3]> = set_at(&format!("{card},{mesh}"), yaw).iter().map(|s| tilted([0., 1., 0.], s.turn3.expect("laid"))).collect();
             assert_eq!(long.len(), 2);
-            assert!((long[0] - long[1]).length() < 1e-4 && long[0].y.abs() < 1e-3, "{long:?}");
+            assert!((0..3).all(|i| (long[0][i] - long[1][i]).abs() < 1e-4) && long[0][1].abs() < 1e-3, "{long:?}");
         }
     }
 
