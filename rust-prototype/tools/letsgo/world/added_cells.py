@@ -24,7 +24,8 @@ PLANKS = {'primary/general': frozenset((0x1BD, 0x1BE, 0x1BF, 0x1C5, 0x1C6, 0x1C7
 # (0xD9 is no such sand: it is the middle of FireRed's path, three by three; as sand it cut one sandy ground in two, BUG-5e1a7c26.)
 # 0x1E5 to 0x1E7 are its edges between sand and lawn: an edge tile takes one of the two grounds it joins, never a third (laid as path they
 # were hard brown squares in Treasure Beach's lawn, BUG-5e1a7bc6)
-SAND_TILES = {'primary/general': frozenset((0x1E5, 0x1E6, 0x1E7))}
+SAND_TILES = {'primary/general': frozenset((0x1E5, 0x1E6, 0x1E7)),
+              'secondary/cave': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2FB, 0x2FC, 0x2FD, 0x303, 0x304, 0x305))}      # Lost Cave's yellow patch
 # FireRed's sand drawn under a thing's foot on a metatile of its own: the pillar's two walked corners in the Memorial Pillar's ring of path.
 SAND_PATH = {'secondary/sevii_islands_45': frozenset((0x2C2, 0x2CA))}
 BARE_ROCK = {'secondary/sevii_islands_123': frozenset((0x334, 0x335, 0x336, 0x337, 0x33C, 0x33D, 0x33E, 0x33F, 0x351, 0x353, 0x355, 0x357, 0x359,
