@@ -2229,7 +2229,8 @@ def _side_by_side(given, units, workers):
             if line not in told:
                 told.add(line)
                 print(line, flush=True)
-    results = par.run_ordered(_unit, units, n=n, memory=True, gate='moves', initializer=_start, initargs=given, finished=say, again_alone=True,
+    handed = given[:3] + (None,) + given[4:]      # no decoder crosses to a worker (functions made inside wwise.of_game): `_start` makes it again
+    results = par.run_ordered(_unit, units, n=n, memory=True, gate='moves', initializer=_start, initargs=handed, finished=say, again_alone=True,
                               again_name=lambda unit: 'move %s' % unit[0])
     names = {}
     for result in results:
