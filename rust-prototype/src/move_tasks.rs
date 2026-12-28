@@ -89,6 +89,8 @@ pub struct Out {
     pub tint_falls: bool,
     /// A colour wash on a battler tints THAT model: colour and weight per side (0 for none).
     pub battler_tint: [[f32; 4]; SIDES],
+    /// How much of each of its own colours a Pokemon gives up to a made move's colour (0 none): the colour it is multiplied by.
+    pub battler_shade: [[f32; 3]; SIDES],
     /// The camera's own shake, metres.
     pub camera: [f32; 3],
     /// The stage ground's shake, metres.
@@ -98,7 +100,7 @@ pub struct Out {
     pub boxes_hidden: [bool; SIDES],
 }
 impl Out {
-    pub const REST: Out = Out { pose: [Pose::REST; SIDES], tint: [0.; 4], tint_on_backdrop: false, under: [0.; 4], tint_falls: false, battler_tint: [[0.; 4]; SIDES], camera: [0.; 3], ground: [0.; 3], backdrop: None, boxes_hidden: [false; SIDES] };
+    pub const REST: Out = Out { pose: [Pose::REST; SIDES], tint: [0.; 4], tint_on_backdrop: false, under: [0.; 4], tint_falls: false, battler_tint: [[0.; 4]; SIDES], battler_shade: [[0.; 3]; SIDES], camera: [0.; 3], ground: [0.; 3], backdrop: None, boxes_hidden: [false; SIDES] };
 }
 
 /// Who plays and where: the two sides' heights (metres), the unit direction from each side's Pokemon to the other, and the stage's

@@ -2,6 +2,7 @@
 use super::*;
 use super::battle_director;
 use firered_native_prototype::battle_sea;
+use firered_native_prototype::made_move;
 use firered_native_prototype::show::AttackClass;
 use fr3d_import_lines::entry_left_out;
 use bevy::camera::{RenderTarget, visibility::RenderLayers};
@@ -3892,16 +3893,10 @@ pub(super) fn update(
                     _ => {}
                 }
                 // A made move's own clips, each as its step comes (made_move.rs).
-                let (asked, hurt) = director.player.made_clip[i];
-                if directed && asked != root.clip_seen {
-                    root.clip_seen = asked;
-                    if hurt {
-                        root.action = Some((4, now + HURT_SECS));
-                        root.acting = true;
-                    } else if root.action.is_some_and(|(m, _)| m == 4) {
-                        root.action = None;
-                        root.acting = false;
-                    }
+                let (count, asked) = director.player.made_clip[i];
+                if directed && count != root.clip_seen {
+                    root.clip_seen = count;
+                    (root.action, root.acting) = asked_action(asked, now, root.action, root.acting);
                 }
                 let landing = directed && director.player.landing[i];
                 if !landing {
@@ -3953,7 +3948,7 @@ pub(super) fn update(
                     transform.rotation = Quat::from_rotation_y(-0.25 + (phase * 1.8).sin() * 0.025);
                     transform.scale = Vec3::new(1., 1. + (phase * 2.).sin() * 0.006, 1.) * catalog.0.get(&root.key).map_or(1., |m| m.scale);
                 }
-                battle.active && p.pokemon_models && !(directed && director.player.gone[i] && !root.acting) && !(directed && director.player.mon_pose[i].visible < 0.5)
+                battle.active && p.pokemon_models && !(directed && director.player.gone[i] && !root.acting) && !(directed && director.player.mon_pose[i].visible < 0.5) && !(directed && director.player.away_unseen(i))
             }
             // The look report places and turns it itself; warming and probe draws stay where they were put.
             Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) | Role::Mount => true,
@@ -4876,6 +4871,32 @@ fn attack_clip(move_id: &str, class_clip: usize) -> usize {
 /// The longest an attack clip is given (they run 1.7 to 2.4 s), and a hurt clip (the Pokemon is held that long at most).
 const ATTACK_LIMIT_SECS: f32 = 4.0;
 const HURT_SECS: f32 = 1.0;
+
+/// The action (and whether it holds the battle's turn) a made move's asked clip leaves a body with: the hurt for its second, the
+/// special attack's clip whole (it ends by itself), and the wait ends a hurt only.
+fn asked_action(asked: made_move::Asked, now: f32, action: Option<(usize, f32)>, acting: bool) -> (Option<(usize, f32)>, bool) {
+    match asked {
+        made_move::Asked::Hurt => (Some((4, now + HURT_SECS)), true),
+        made_move::Asked::Special => (Some((6, now + ATTACK_LIMIT_SECS)), true),
+        made_move::Asked::Wait if action.is_some_and(|(m, _)| m == 4) => (None, false),
+        made_move::Asked::Wait => (action, acting),
+    }
+}
+
+#[cfg(test)]
+mod asked_clip_tests {
+    use super::*;
+    use made_move::Asked;
+
+    #[test]
+    fn a_named_asking_starts_the_special_clip_and_the_wait_ends_a_hurt_only() {
+        assert_eq!(MOTIONS[6], "Special");
+        assert_eq!(asked_action(Asked::Special, 10., None, false), (Some((6, 10. + ATTACK_LIMIT_SECS)), true));
+        assert_eq!(asked_action(Asked::Hurt, 10., Some((6, 12.)), true), (Some((4, 10. + HURT_SECS)), true));
+        assert_eq!(asked_action(Asked::Wait, 10., Some((4, 12.)), true), (None, false));
+        assert_eq!(asked_action(Asked::Wait, 10., Some((6, 12.)), true), (Some((6, 12.)), true));
+    }
+}
 pub(super) fn preview_ready(roots: &Query<&Character>, index: usize, key: &str) -> bool {
     roots.iter().any(|r| matches!(r.role, Role::Battle(i) if i == index) && r.key.eq_ignore_ascii_case(key) && r.ready)
 }

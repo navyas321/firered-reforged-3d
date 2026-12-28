@@ -246,3 +246,16 @@ def test_one_trainer_is_put_out_of_sight_by_its_number_and_shown_again():
         assert made.lacks(move, {}, {}) == ['step trainer_seen']
     finally:
         made.lg_particles.ON = on
+
+
+def test_a_turn_to_face_runs_by_the_ease_its_record_holds():
+    # Word 4, the number Brilliant Diamond's same command calls `move`.
+    move = lg.read(timeline(record(5, 16, 0, 0x09, words=(0, 1, 0, 0, 9))), 18)
+    assert move['steps'] == [{'at': 5, 'to': 16, 'do': 'turn_to', 'who': 0, 'toward': 1, 'ease': 9}]
+
+
+def test_a_move_to_names_the_axes_it_goes_along():
+    # Words 12 to 14: Brilliant Diamond's `enableElem`. All three on says nothing.
+    words = lambda x, y, z: (0, 1, 0, 0, 0, 0, 100, 0, 0, 1, 1, 8, x, y, z)
+    move = lg.read(timeline(record(5, 16, 0, 0x03, words=words(1, 0, 1)), record(5, 16, 0, 0x03, words=words(1, 1, 1))), 34)
+    assert [s.get('axes') for s in move['steps']] == [[1, 0, 1], None]
