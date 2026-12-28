@@ -162,14 +162,14 @@ def shown(img, form):
     return img.resize((w, h), Image.Resampling.BOX) if img.size != (w, h) else img
 
 
-def export_pictures(m, r, wanted, out_dir, seen, saved):
+def export_pictures(m, r, wanted, out_dir, seen, saved, later=None):
     """Saves the pictures `wanted` ((name, form) pairs: `form_of`) of the BNTX of the particle file read as `r` (m its mmap) that
     were not saved before; returns {(name, form): file stem}. A picture is identified by its name and its header (size, format,
     byte count): one of the same name and header is saved once (the game's own files never differ for a name: 312 names, one
     content each); a different header under a name saved already gets the first eight hex digits of its content in its file name.
     A form other than '' is the picture as that form shows it (`shown`), saved once under the stem with '-<form>' added. Only the
-    pictures to be saved are copied out of the file."""
-    import bntx  # the decoder needs texture2ddecoder and Pillow: only when pictures are made
+    pictures to be saved are copied out of the file. `later` (a list): the decoding is left to `save_later`, which takes the list;
+    the names are given here, in order, either way."""
     span = r['bntx']
     files = {}
     for name, form in sorted(wanted):
@@ -192,20 +192,53 @@ def export_pictures(m, r, wanted, out_dir, seen, saved):
             continue
         if data is None:
             data = bytes(m[span[0] + info['mip0']:span[0] + info['mip0'] + info['size']])
-        try:
-            img = model_records.alone('effect picture ' + stem, bntx.to_image, dict(name=name, fmt=info['fmt'], w=info['w'], h=info['h'], block_h=info['block_h'], data=data))
-        except MemoryError:
-            raise
-        except Exception as e:  # a format the decoder lacks: the picture is listed as not made, never guessed
-            saved[stem] = None
-            print('  picture not made:', name, hex(info['fmt']), e)
-            continue
-        if form:
-            img = shown(img, form)
-        img.save(os.path.join(out_dir, stem + '.png'), compress_level=3)
+        job = (os.path.join(out_dir, stem + '.png'), form, dict(name=name, fmt=info['fmt'], w=info['w'], h=info['h'], block_h=info['block_h'], data=data))
         saved[stem] = dict(w=info['w'], h=info['h'])
-        model_records.keep(os.path.dirname(out_dir), 'lg-picture-' + stem, saved[stem], [os.path.basename(out_dir) + '/' + stem + '.png'])
+        if later is None:
+            _kept_picture(out_dir, stem, saved, job, model_records.alone('effect picture ' + stem, _picture, job))
+        else:
+            later.append((stem, job))
     return files
+
+
+def _picture(job):
+    """None when the picture of `job` (where, the form it is shown in, what the decoder takes) is saved, else why not."""
+    import bntx  # the decoder needs texture2ddecoder and Pillow: only when pictures are made
+    path, form, what = job
+    try:
+        img = bntx.to_image(what)
+    except MemoryError:
+        raise
+    except Exception as e:  # a format the decoder lacks: the picture is listed as not made, never guessed
+        return str(e)
+    if form:
+        img = shown(img, form)
+    img.save(path, compress_level=3)
+    return None
+
+
+def _kept_picture(out_dir, stem, saved, job, why):
+    if why is not None:
+        saved[stem] = None
+        print('  picture not made:', job[2]['name'], hex(job[2]['fmt']), why)
+        return
+    model_records.keep(os.path.dirname(out_dir), 'lg-picture-' + stem, saved[stem], [os.path.basename(out_dir) + '/' + stem + '.png'])
+
+
+def save_later(out_dir, later, saved):
+    """Decodes and saves the pictures `later` ([(stem, job)], export_pictures) side by side; what could not be made is said in
+    their order."""
+    whys = [None] * len(later)
+
+    def took(i, _job, why):
+        whys[i] = why
+        if why is None:
+            _kept_picture(out_dir, later[i][0], saved, later[i][1], None)
+    par.run_ordered(_picture, [job for _stem, job in later], memory=True, gate='pictures', finished=took, again_alone=True,
+                    again_name=lambda job: 'effect picture ' + os.path.basename(job[0])[:-len('.png')])
+    for (stem, job), why in zip(later, whys):
+        if why is not None:
+            _kept_picture(out_dir, stem, saved, job, why)
 
 
 def state_anims(names, stem, main):
@@ -334,6 +367,7 @@ def build(romfs, out_dir):
     moves, statuses, particles, pictures, models = {}, {}, {}, {}, {}
     seen, saved, move_pictures, failed_models = {}, {}, {}, []
     skipped_total = collections.Counter()
+    later = []      # the pictures to decode, after every one has its name
     wanted_moves = [(number, shipped[number], timelines[number]) for number in sorted(shipped) if timelines.get(number)]
     wanted_statuses = [(stem, None, parts) for stem, parts in read_status_timelines(romfs, not_read).items()]
     events = read_sequence_timelines(romfs, EVENT_SEQUENCES, not_read)
@@ -353,7 +387,7 @@ def build(romfs, out_dir):
                     r, m = read_particle(romfs, p['file'])
                     try:
                         wanted = {(sl['picture'], form_of(sl)) for e in r['emitters'] for sl in e['slots']}
-                        files = export_pictures(m, r, wanted, os.path.join(out_dir, 'pictures'), seen, saved) if wanted and r['bntx'] else {}
+                        files = export_pictures(m, r, wanted, os.path.join(out_dir, 'pictures'), seen, saved, later) if wanted and r['bntx'] else {}
                     finally:
                         m.close()
                     particles[p['file']] = dict(emitters=[manifest_emitter(e, files) for e in r['emitters']])
@@ -374,6 +408,7 @@ def build(romfs, out_dir):
             moves[str(number)] = entry
         else:
             statuses[number] = entry
+    save_later(os.path.join(out_dir, 'pictures'), later, saved)
     for stem, info in saved.items():
         if info:
             pictures[stem] = dict(file=f'pictures/{stem}.png', **info)

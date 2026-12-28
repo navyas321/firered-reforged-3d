@@ -74,3 +74,29 @@ def test_effect_models_are_made_by_the_pool_and_one_that_does_not_read_is_named(
     models, failed = effects.make_models('romfs', str(tmp_path), wanted)
     assert sorted(models) == ['good_a', 'good_b'] and failed == {'bad': 'ValueError torn'}
     assert asked['jobs'] == 3 and asked['memory'] and models['good_a']['file'] == 'models/good_a.glb'
+
+
+def reading(names):
+    """A particle file's reading with a picture a name, and its bytes."""
+    pictures = {n: dict(w=4, h=4, fmt=0x0b01 if n != 'odd' else 0x7f01, size=512, mip0=512 * i, block_h=1) for i, n in enumerate(names)}
+    return bytearray(512 * len(names)), dict(bntx=(0, 512 * len(names)), pictures=pictures)
+
+
+def test_pictures_decoded_side_by_side_are_the_ones_decoded_one_by_one(tmp_path, monkeypatch, capsys):
+    import import_letsgo_effects as effects
+    data, r = reading(['b', 'odd', 'a'])
+    wanted = {('a', ''), ('a', 'mm'), ('b', ''), ('odd', '')}
+    got = {}
+    for name, workers in (('one', '1'), ('four', '4')):
+        monkeypatch.setenv('FR3D_IMPORT_WORKERS', workers)
+        out = tmp_path / name / 'pictures'
+        out.mkdir(parents=True)
+        saved, later = {}, None if name == 'one' else []
+        named = effects.export_pictures(data, r, wanted, str(out), {}, saved, later)
+        if later is not None:
+            assert os.listdir(out) == [], 'decoded only once every picture has its name'
+            effects.save_later(str(out), later, saved)
+        said = [line for line in capsys.readouterr().out.splitlines() if not line.startswith("pictures timing:")]
+        got[name] = named, list(saved.items()), files(out), said
+    assert got['four'] == got['one']
+    assert len(got['one'][2]) == 3 and any("picture not made: odd" in line for line in got["one"][3])
