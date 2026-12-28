@@ -1580,7 +1580,7 @@ impl Made {
 
     /// The screen and the two Pokemon at a frame. `anchor` as in `sprites`.
     pub fn stage(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Stage {
-        let mut out = Stage { arena_gone: false, under: [0.; 4], tint: [0.; 4], on_backdrop: false, falls: false, wash: [[0.; 4]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], turn: [[0.; 3]; 2], trainers: true, trainer_seen: [true; 2], boxes: [true; 2], other_boxes: true, others: true };
+        let mut out = Stage { own_stage: false, arena_gone: false, under: [0.; 4], tint: [0.; 4], on_backdrop: false, falls: false, wash: [[0.; 4]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], turn: [[0.; 3]; 2], trainers: true, trainer_seen: [true; 2], boxes: [true; 2], other_boxes: true, others: true };
         let (mut back, mut back_on, mut fade) = ([0.; 4], true, [0.; 4]);
         let mut arena = true;
         // Let off the ground (`float`), a Pokemon moves in height too.
@@ -5347,6 +5347,15 @@ mod tests {
         assert_eq!(s.second, Some([0.4, 0.7, 1.]));
         assert_eq!(s.erode, Some([0., 0.5]));
     }
+
+    /// THUNDERBOLT's black strand: an emitter that mixes two equal colours is that colour, not the colour times the picture.
+    #[test]
+    fn a_mix_of_one_colour_is_still_a_mix() {
+        let one = brilliant(r#"{"count":1,"life":20,"size":[1,1,1],"combine":"mix","mix":true,"colour":[[0,1,1,0]],"colour_2":[[0,1,1,0]]}"#).sprites(0., anchor)[0].clone();
+        assert_eq!((one.second, one.combine), (Some([1., 1., 0.]), Combine::Mix));
+        let none = brilliant(r#"{"count":1,"life":20,"size":[1,1,1],"combine":"add","colour":[[0,1,1,0]],"colour_2":[[0,0,0,0]]}"#).sprites(0., anchor)[0].clone();
+        assert_eq!((none.second, none.combine), (None, Combine::Product), "nothing to add");
+    }
 }
 
 #[cfg(test)]
@@ -5438,14 +5447,5 @@ mod by_size_tests {
         assert!(!boxed.own_stage && boxed.tint == [0., 0., 0., 1.], "a move with no ground keeps the black: {boxed:?}");
         assert!(boxed.arena_gone && own.arena_gone, "the arena goes with the background, a floor of the move's own or not: {boxed:?}");
         assert!(!made("ew089_floor.gfbmdl").stage(35., anchor).own_stage, "the arena is back");
-    }
-
-    /// THUNDERBOLT's black strand: an emitter that mixes two equal colours is that colour, not the colour times the picture.
-    #[test]
-    fn a_mix_of_one_colour_is_still_a_mix() {
-        let one = brilliant(r#"{"count":1,"life":20,"size":[1,1,1],"combine":"mix","mix":true,"colour":[[0,1,1,0]],"colour_2":[[0,1,1,0]]}"#).sprites(0., anchor)[0].clone();
-        assert_eq!((one.second, one.combine), (Some([1., 1., 0.]), Combine::Mix));
-        let none = brilliant(r#"{"count":1,"life":20,"size":[1,1,1],"combine":"add","colour":[[0,1,1,0]],"colour_2":[[0,0,0,0]]}"#).sprites(0., anchor)[0].clone();
-        assert_eq!((none.second, none.combine), (None, Combine::Product), "nothing to add");
     }
 }
