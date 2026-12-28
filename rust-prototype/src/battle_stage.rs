@@ -2926,7 +2926,7 @@ pub(super) fn camera(
     eye += right * shake[0] + up * shake[1] - forward * shake[2];
     // Last of all, whatever view it is: the eye stands in nobody's drawn body.
     let keep = to_keep(eye, look, &mons);
-    let (eye, look) = if state.outdoor.is_some() { (eye, look) } else { kept_held(&mut state.kept, time.delta_secs(), eye, look, &drawn, &keep, kept_cards.as_ref()) };
+    let (mut eye, mut look) = if state.outdoor.is_some() { (eye, look) } else { kept_held(&mut state.kept, time.delta_secs(), eye, look, &drawn, &keep, kept_cards.as_ref()) };
     // BC-28: `--battle-camera-log <file>` writes one line a frame for the checker (hidden runs).
     let sink = log.get_or_insert_with(|| {
         let args: Vec<String> = std::env::args().collect();
