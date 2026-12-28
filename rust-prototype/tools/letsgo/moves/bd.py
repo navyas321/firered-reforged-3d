@@ -8,7 +8,8 @@ LEFT = ('DummyLabel',)                                  # marks of the game's ow
 # commands of Brilliant Diamond's own whose names say which kind they are: (kind, what is added)
 ALSO = {'CameraResetFieldAll': ('CameraReset', {'all': 1}), 'DprPokemonVisibleOther': ('PokemonVisibleOther', {}),
         'EffStencilBufferEnable': ('EffStencilBufferEnable', {'on': 1}), 'EffStencilBufferDisable': ('EffStencilBufferEnable', {'on': 0}),
-        'TrainerDisp': ('TrainerDispAll', {})}       # one trainer's place (`trg`), taken for them all: a reading
+        'TrainerDisp': ('TrainerDispAll', {}),       # one trainer's place (`trg`), taken for them all: a reading
+        'DispEffectDispBackGroundAll': ('EffDispBg', {})}       # the whole background, by its name and its switch: a reading
 VOICE = 'Sound3DPlayVoice'
 SOUND = 'Sound3DPostEvent', 'SoundPostEvent'            # kept as times only; the rest of the sound commands are the sound's set-up
 
@@ -53,9 +54,21 @@ def convert(commands, number):
             windows = [[_number('i', values[k % i]) if k % i in values else 0 for k in ('start%d', 'end%d')] for i in range(1, 7)]
             hits = [w for w in windows if w[1] > 0]
             continue
+        # A change of the lens' near plane alone, to one millimetre and back to 0.3 m around a part that comes at it: ours stands
+        # at 5 cm for every shot, so there is nothing to do (a reading; the first of the three switches is the near one).
+        if name == 'CameraNearFarFovSet' and values.get('enableElem') == ['1', '0', '0']:
+            continue
         same, more = ALSO.get(name, (name, {}))
         if name == 'DprPokemonMoveResetAll' and 'move_reset_all' in lg_particles.ON:      # both Pokemon back, by its name
             same = 'PokemonMoveResetAll'
+        # A scale of the model's node 0, or of 15 (the waist a hit is placed at), is taken for the whole Pokemon's (a reading:
+        # GYRO BALL draws its user small while it spins, WILD CHARGE to a tenth inside its ball; another node stays unread).
+        if name == 'PokemonScaleNode' and values.get('node', ['0'])[0] in ('0', '15'):
+            same = 'PokemonScale'
+        # The reset of the Pokemon's special moves stands beside its ordinary move reset, which puts it back: nothing of its own
+        # to show (a reading).
+        if name == 'PokemonSpMoveReset':
+            continue
         kind = form.BY_COMMAND.get(same)
         if kind is None:
             unread.append((name, at))

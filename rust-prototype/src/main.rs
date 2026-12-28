@@ -54,6 +54,7 @@ mod made_material;
 mod made_play;
 mod scene_depth;
 mod bend_layer;
+mod screen_layer;
 mod move_screen;
 use fr3d_app_base::move_kit;
 mod looks_smoke;
@@ -1517,6 +1518,7 @@ fn main() {
         .add_plugins(made_material::plugin())
         .add_plugins(scene_depth::SceneDepthPlugin)
         .add_plugins(bend_layer::BendLayerPlugin)
+        .add_plugins(screen_layer::ScreenLayerPlugin)
         .add_plugins(made_material::glow_plugin())
         .add_plugins(made_material::bend_plugin())
         .add_plugins(made_light::plugin())
@@ -1882,6 +1884,8 @@ fn update_systems(app: &mut App) {
         .add_systems(Update, (move_screen::update, move_screen::apply_wash, move_screen::apply_stripes).chain().after(move_look::body).after(battle_stage::camera).before(models::update))
         .add_systems(Update, move_look::models_on_look.after(move_look::body))
         .add_systems(Update, made_play::draw.after(battle_stage::camera).before(move_screen::update))
+        .init_resource::<battle_stage::MoveStage>()
+        .add_systems(Update, battle_stage::move_stage.after(made_play::draw))
         .add_systems(Update, made_play::pose.after(made_play::draw))
         .add_systems(Update, made_play::glow.before(letsgo_material::swap))
         // The screen's feedback of a made move (feedback.rs).
