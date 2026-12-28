@@ -591,6 +591,9 @@ impl MaterialExtension for LgExt {
         if key.bind_group_data.sea {
             sea_writes_depth(descriptor);
         }
+        if let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.bias.constant = own_offset(depth.bias.constant);
+        }
         if key.bind_group_data.decal {
             if let Some(depth) = descriptor.depth_stencil.as_mut() {
                 depth.bias = DECAL_BIAS;
@@ -1372,6 +1375,7 @@ pub(super) fn swap(
         }
         let (mode, colour_added_whole, unknown) = drawn_blend(lg, std.alpha_mode);
         std.alpha_mode = mode;
+        std.depth_bias += soil_bias(kind, std.alpha_mode);
         if colour_added_whole {
             std.base_color.set_alpha(0.);
         }
@@ -2174,6 +2178,21 @@ pub(super) fn lg_ground(grass: [[f32; 3]; 2], soil: [[f32; 3]; 2], n: f32, mask:
 /// over the lower, and of two blended ones it is drawn after. As `depth_bias`, which is both. No other import says it.
 fn priority_bias(lg: &serde_json::Value) -> f32 {
     lg["priority"].as_u64().unwrap_or(0) as f32
+}
+
+/// BUG-5e1a7bec: a blended ground layer (the arena's sand over its lawn) lies on the ground, under whatever else is see-through. The
+/// sort is by one point of each mesh, so where the sand's middle was nearer than the veil a move darkens the field with, the sand was
+/// drawn over the darkness. Far enough back in the sort that nothing in a view comes before it (a made world's `priority` still orders
+/// two of them).
+const SOIL_FIRST: f32 = -1000.;
+
+fn soil_bias(kind: u32, mode: AlphaMode) -> f32 {
+    if kind == 1 && matches!(mode, AlphaMode::Blend) { SOIL_FIRST } else { 0. }
+}
+
+/// `depth_bias` is also a polygon offset in the pipeline, which would push such a layer behind the ground it lies on: none for it.
+fn own_offset(constant: i32) -> i32 {
+    if constant < SOIL_FIRST as i32 / 2 { 0 } else { constant }
 }
 
 /// The bank's white band (Let's Go's wave kind) lies a few millimetres over the water's sheet; both are blended and placed at one point, so
@@ -6483,3 +6502,7 @@ mod swap_wait_tests {
 #[cfg(test)]
 #[path = "letsgo_material_sea_place_tests.rs"]
 mod sea_place_by_world_tests;
+
+#[cfg(test)]
+#[path = "letsgo_material_soil_sort_tests.rs"]
+mod soil_sort_tests;
