@@ -192,6 +192,16 @@ def test_no_rock_stands_over_a_hole_in_the_floor():
     assert foot and max(foot) == 0, max(foot)
 
 
+def test_the_wall_behind_a_hole_at_its_foot_is_whole():
+    """BUG-5e1a7c14: a hole in Dotted Hole's floor is a door too, and the north wall stood upright beside it as beside a mouth: the point
+    over the hole's edge stayed a course high between two faces at the floor, a wedge with a dark spike in it."""
+    hole = dict(floor=['   ', 'coc'], floor_kinds={'c': 'cave', 'o': 'pit'})
+    door = [{'id': 'z:door:0', 'cells': [[1, 1]]}]
+    plain = made_ground.faces(_cave('###', '...', **hole), {'r': 1.0})
+    with_door = made_ground.faces(_cave('###', '...', doors=door, **hole), {'r': 1.0})
+    assert with_door == plain
+
+
 def test_a_cave_s_top_is_carried_past_the_grid_and_a_town_s_is_not():
     cells = ('.######', '.######', '.######')
     got = made_ground.faces(_cave(*cells), TOPS)

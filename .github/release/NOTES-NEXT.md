@@ -52,3 +52,4 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - The Ruby's and the Sapphire's rooms have FireRed's pale ring round the stone, and the Sapphire Room's floor is pale ice.
 - On Six Island no tree of a wood stands half sunk at a step.
 - In the Resort Gorgeous house the two tall pieces are now yellow, and the joints along the foot of its wall stay inside the skirting.
+- In Dotted Hole the wall behind a hole in the floor no longer stands open in a wedge.
