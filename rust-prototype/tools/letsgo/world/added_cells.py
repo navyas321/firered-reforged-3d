@@ -34,8 +34,8 @@ BARE_ROCK = {'secondary/sevii_islands_123': frozenset((0x334, 0x335, 0x336, 0x33
 PALE_GROUND = {'secondary/mt_ember': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2F8, 0x2F9, 0x2FB, 0x2FC, 0x2FD, 0x300, 0x301, 0x303, 0x304, 0x305)),
                'secondary/navel_rock': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2FB, 0x2FD, 0x303, 0x304, 0x305, 0x341, 0x343, 0x345, 0x346, 0x348,
                                                   0x349, 0x34A, 0x34B, 0x34C, 0x34D, 0x34E, 0x34F))}
-# FireRed's braille slab lying in a cave's floor: a flat slab of our making, no rock of the cave's.
-BRAILLE_SLAB = {'secondary/navel_rock': frozenset((0x2C0,))}
+# The three tiles FireRed draws one long braille plate with, west to east (any other braille cell is a plate of its own).
+LONG_PLATE = (0x350, 0x351, 0x352)
 METATILE = 0x3FF
 # the ground of a place where no rule names another
 PLAIN = {'town': 'grass', 'route': 'grass', 'cave': 'cave'}
@@ -381,6 +381,23 @@ def _lying_heights(rows, walls, lying, heights, dead):
 TEMPLE = {'secondary/sevii_islands_67': dict(door=(0x2E1, 0x33D), pillar=(0x2E0, 0x2E2, 0x33C, 0x33E))}
 
 
+def _plates(place, zone, walked):
+    """(lying, hung): the plates of a cave's braille messages (FireRed's `Braille` signs on its shut cells) as [x, z, cells wide], west to
+    east. Lying: walked floor north and south of it, so it lies in the floor; hung: walked floor south of it alone, on a wall's face.
+    None is left a block of rock (BUG-5e1a7c2a)."""
+    width, rows = zone['width'], zone['cells']
+    signs = {tuple(s['at']) for s in place.get('signs', ()) if 'Braille' in s.get('script', '')} if zone.get('kind') == 'cave' else set()
+    lying, hung, done = [], [], set()
+    for x, z in sorted(signs, key=lambda c: (c[1], c[0])):
+        if (x, z) in done or rows[z][x] != '#' or (x, z + 1) not in walked:
+            continue
+        long = all((x + i, z) in signs and place['cells'][z * width + x + i] & METATILE == tile for i, tile in enumerate(LONG_PLATE))
+        wide = len(LONG_PLATE) if long else 1
+        done.update((x + i, z) for i in range(wide))
+        (lying if (x, z - 1) in walked else hung).append([x, z, wide])
+    return lying, hung
+
+
 def table(place, zone):
     """The zone file's keys for an added place: `floor`, `floor_kinds`, `heights` (a shut cell takes the highest walked level nearest it, so
     that a mass of rock between two levels takes the higher) and, for a cave, `walls` (a town's and a route's are written with the zone)."""
@@ -468,14 +485,16 @@ def table(place, zone):
         out['fall_shut'] = [list(c) for c in sorted(shut, key=lambda c: (c[1], c[0]))]
     if bath:
         out['bath'] = [list(c) for c in bath]
-    slabs = [[x, z] for x, z in every if rows[z][x] == '#' and zone.get('kind') == 'cave'
-             and any(place['cells'][z * width + x] & METATILE in BRAILLE_SLAB.get(tileset, ()) for tileset in place.get('tilesets') or ())]
-    if slabs:
-        out['slabs'] = slabs
+    lying_plates, hung_plates = _plates(place, zone, walked)
+    if lying_plates:
+        out['slabs'] = lying_plates
+    if hung_plates:
+        out['wall_slabs'] = hung_plates
     if rocks:
         out['searocks'] = [list(c) for c in sorted(rocks, key=lambda c: (c[1], c[0]))]
     if zone.get('kind') == 'cave' and not zone.get('walls'):
-        out['walls'] = [''.join('r' if c == '#' else ' ' for c in row) for row in rows]
+        plated = {(x + i, z) for x, z, wide in lying_plates for i in range(wide)}
+        out['walls'] = [''.join('r' if c == '#' and (x, z) not in plated else ' ' for x, c in enumerate(row)) for z, row in enumerate(rows)]
     if lying and (walls := out.get('walls') or zone.get('walls')):
         out['walls'] = [''.join(' ' if (x, z) in lying else c for x, c in enumerate(row)) for z, row in enumerate(walls)]
     if ways := _shut_ways(place, zone):

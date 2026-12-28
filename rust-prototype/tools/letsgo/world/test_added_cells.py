@@ -305,6 +305,37 @@ def test_the_dotted_hole_s_four_floors_are_dry_stone_with_a_pale_platform_and_it
     for floor in ('b1f', 'b2f', 'b3f', 'b4f'):
         made = place(['.....'], {}, {**{(x, 0): 0x281 for x in range(5)}, (1, 0): 0x2F3, (2, 0): 0x2C0, (3, 0): 0x305},
                      tilesets=('primary/general', 'secondary/navel_rock'))
-        got = added_cells.table(dict(made, id='dotted_hole_' + floor), zone(['..#..'], 'cave'))
-        assert [kind_of(got, x, 0) for x in (0, 1, 3, 4)] == ['cave', 'pale', 'pale', 'cave'], floor
-        assert got['slabs'] == [[2, 0]], floor
+        made['signs'] = [{'at': [2, 0], 'script': 'X_EventScript_BrailleUp'}]
+        made['tiles'], made['behaviors'], made['cells'] = made['tiles'] * 3, made['behaviors'] * 3, made['cells'] * 3
+        made['signs'][0]['at'] = [2, 1]
+        got = added_cells.table(dict(made, id='dotted_hole_' + floor), zone(['.....', '..#..', '.....'], 'cave'))
+        assert [kind_of(got, x, 1) for x in (0, 1, 3, 4)] == ['cave', 'pale', 'pale', 'cave'], floor
+        assert got['slabs'] == [[2, 1, 1]], floor
+
+
+def test_a_braille_message_on_a_cave_wall_is_found_for_its_slab():
+    """BUG-5e1a7c22: the Sapphire Room's north wall wears FireRed's braille slab above the gem, and ours wore bare rock."""
+    made = place(['.....', '.....'], {}, {(x, z): 0x281 for x in range(5) for z in range(2)}, tilesets=('primary/general', 'secondary/navel_rock'))
+    made['signs'] = [{'at': [2, 0], 'script': 'X_EventScript_Braille'}, {'at': [3, 1], 'script': 'X_EventScript_Sign'}]
+    got = added_cells.table(dict(made, id='dotted_hole_sapphire_room'), zone(['##.##'.replace('.', '#'), '.....'], 'cave'))
+    assert got['wall_slabs'] == [[2, 0, 1]]
+    outside = added_cells.table(dict(made, id='x'), zone(['#####', '.....'], 'route'))
+    assert 'wall_slabs' not in outside
+
+
+def test_every_braille_cell_of_the_ruby_path_s_reading_room_carries_a_plate():
+    """BUG-5e1a7c2a: B4F's twenty-seven braille cells stood as bare blocks of rock. FireRed lays the letters on the floor: three cells make
+    one plate (0x350 0x351 0x352), 0x353 is a plate of one cell."""
+    rows = ['.............', '.###.###.#...', '.............', '.###.###.#...', '.............']
+    tiles, signs = {}, []
+    for z in (1, 3):
+        for first in (1, 5):
+            tiles.update({(first + i, z): 0x350 + i for i in range(3)})
+        tiles[9, z] = 0x353
+    signs = [{'at': list(c), 'script': 'X_EventScript_Braille'} for c in sorted(tiles)]
+    made = place(['.' * 13] * 5, {}, tiles, tilesets=('primary/general', 'secondary/mt_ember'))
+    made['signs'] = signs
+    got = added_cells.table(dict(made, id='mt_ember_ruby_path_b4f'), zone(rows, 'cave'))
+    assert got['slabs'] == [[1, 1, 3], [5, 1, 3], [9, 1, 1], [1, 3, 3], [5, 3, 3], [9, 3, 1]]
+    assert sum(w for _, _, w in got['slabs']) == len(signs) and 'wall_slabs' not in got
+    assert all(got['walls'][z][x] == ' ' for x, z in tiles), 'no rock of a wall on a plate\'s cell'
