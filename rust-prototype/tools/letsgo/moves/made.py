@@ -1,7 +1,6 @@
 """What Setup makes for a move that is played as its own game made it: <letsgo_effects>/made/<number>.json (a two-turn move of Let's Go has <number>_charge.json beside it, its first turn) =
 {format, move: the read move (FORM.md), files: {particle file: [emitter record with its picture]}}. The game reads it
 (src/made_move.rs); a move without the file keeps our look."""
-import collections
 import contextlib
 import copy
 import hashlib
@@ -653,57 +652,6 @@ def lay(files, infos, out_dir):
                 draw_picture(name, alone, apart, further, infos.get(name, {}), out_dir, squared)
                 if not shows_at_border(name, alone, out_dir):
                     held_within(e, alone, out_dir)
-    for emitters in files.values():
-        for e in emitters:
-            rim_cleared(e, out_dir)
-
-
-def rim(mesh):
-    """The points on a mesh's open edge: those of an edge that only one triangle has (points in one place are one)."""
-    places = {}
-    ids = [places.setdefault(tuple(round(c, 1) for c in p), len(places)) for p in mesh['pos']]
-    sides = collections.Counter()
-    for at in range(0, len(mesh['tris']) - 2, 3):
-        a, b, c = (ids[i] for i in mesh['tris'][at:at + 3])
-        sides.update(frozenset(side) for side in ((a, b), (b, c), (c, a)) if side[0] != side[1])
-    edge = {i for side, count in sides.items() if count == 1 for i in side}
-    return [i for i, place in enumerate(ids) if place in edge]
-
-
-def rim_cleared(e, out_dir):
-    """A mesh whose open edge would be drawn whole, a plate with corners (HYPER BEAM's hit), has its V turned where that leaves
-    the edge clear: its picture is a crown of spikes or a fade, and the edge is where it ends."""
-    from PIL import Image
-    picture, mesh = e.get('picture'), e.get('mesh')
-    if not mesh or not picture or 'shift' in e or 'bend' in e or picture.get('across', 1) != 1 or picture.get('down', 1) != 1:
-        return
-    edge = rim(mesh)
-    if not edge:
-        return
-    with Image.open(os.path.join(out_dir, picture['file'])) as img:
-        shows = _drawn(*img.convert('RGBA').split(), e)
-    wrap = (picture.get('wrap') or [['repeat', 'repeat']])[0]
-    scale = ((e.get('slide') or [[1.0, 1.0]])[0])[:2]
-
-    def texel(x, way, size):
-        if way == 'clamp':
-            x = min(max(x, 0.0), 0.999)
-        elif way == 'mirror':
-            x = min(1.0 - abs(x % 2.0 - 1.0), 0.999)
-        else:
-            x = x % 1.0
-        return int(x * size)
-
-    def seen(turned):
-        total = 0
-        for i in edge:
-            u, v = mesh['uv'][i]
-            v = 1.0 - v if turned else v
-            total += shows.getpixel((texel((u - 0.5) * scale[0] + 0.5, wrap[0], shows.width), texel((v - 0.5) * scale[1] + 0.5, wrap[1], shows.height)))
-        return total / len(edge) / 255
-
-    if seen(False) > 0.5 and seen(True) < 0.1:
-        e['mesh'] = dict(mesh, uv=[[u, round(1.0 - v, 4) + 0.0] for u, v in mesh['uv']])
 
 
 def held_within(e, alone, out_dir):
