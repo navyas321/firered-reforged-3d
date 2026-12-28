@@ -745,6 +745,13 @@ impl Sounds {
     }
     /// The same at `level` of the effects' volume (a scene that lays several waves over one another).
     pub fn wave_at(&mut self, path: &str, level: f32) {
+        self.wave_played(path, level, 0);
+    }
+    /// The same at a pan (-64 left to 63 right): a move's wave heard from one side.
+    pub fn wave_panned(&mut self, path: &str, pan: i32) {
+        self.wave_played(path, 1.0, pan);
+    }
+    fn wave_played(&mut self, path: &str, level: f32, pan: i32) {
         self.note(Request::Wave(path.to_string()));
         let Some(clip) = self.waves.entry(path.to_string()).or_insert_with(|| std::fs::read(path).ok().and_then(|b| Clip::from_wav(&b)).map(Arc::new)).clone() else {
             return;
@@ -756,7 +763,7 @@ impl Sounds {
         // Keys past FireRed's song numbers, one a file.
         let key = path.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193)) | 0x8000_0000;
         let gain = volume_gain(self.sound_volume) * level;
-        self.mixer.play(Play { key, kind: Kind::Effect, clip, gain, pan: 0, semitones: 0.0, chorus: None, hold: None, release: 0, reverse: false });
+        self.mixer.play(Play { key, kind: Kind::Effect, clip, gain, pan, semitones: 0.0, chorus: None, hold: None, release: 0, reverse: false });
     }
     /// The sounds of the place the player stands in, each by its wave's file and how loud it is there (`Mixer::set_ambient`), at the
     /// effects' volume. One that does not read is silence.

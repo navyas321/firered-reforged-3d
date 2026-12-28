@@ -94,6 +94,7 @@ def test_a_card_that_stands_by_the_camera_s_yaw_and_turns_by_nothing_stands_upri
 def born_card(stand, born, chance=(0.0, 0.0, 0.0), mesh=False):
     block = bytearray(0xb00)
     block[0x8aa] = stand
+    block[0x8b0:0x8b3] = b'\x01\x01\x01'     # turns about all three axes (BUG-5e1a7c27)
     struct.pack_into('<3f', block, 0x700, *born)
     struct.pack_into('<3f', block, 0x710, *chance)
     e = {'mesh': {}} if mesh else {}

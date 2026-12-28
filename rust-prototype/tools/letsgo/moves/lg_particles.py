@@ -27,6 +27,14 @@ def _three(b, at):
     return [_f(b, at + 4 * i) for i in range(3)]
 
 
+def turns(block):
+    """The four angle triples a particle turns by, about its own axes: born (0x700), by chance (0x710), spin (0x720), spin by
+    chance (0x730). An axis whose byte (0x8b0, 0x8b1, 0x8b2) is 0 takes no turn at all, whatever the triples hold for it
+    (BUG-5e1a7c27: DIG's heap turned about every axis, and lies level in Let's Go)."""
+    on = [block[0x8b0 + i] != 0 for i in range(3)]
+    return [[v if on[i] else 0.0 for i, v in enumerate(_three(block, at))] for at in (0x700, 0x710, 0x720, 0x730)]
+
+
 def _keys(b, where, wide):
     """[[time, value x wide]] of a table, as many keys as its count word says."""
     count, table = where
@@ -69,7 +77,7 @@ def said(block):
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`), 'bend' (a distortion emitter, 0x908 = 1: it paints nothing and bends what is behind it).
 # A kind that is not here is read and changes nothing (a distortion emitter then keeps its move from being made).
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'camera_ground', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'bd_push', 'stop_fade', 'converge', 'motion_12', 'rim_unseen', 'camera_file', 'sphere_parts'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'camera_ground', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'bd_push', 'stop_fade', 'converge', 'motion_12', 'rim_unseen', 'camera_file', 'stage_light_unseen', 'smoke_tone', 'light_norml', 'model_program', 'dissolve', 'sphere_parts'))
 # How far a distortion's shift reaches: the number its program adds to the projected place, in units of the game's world.
 BEND_REACH = 25.0
 
@@ -97,7 +105,8 @@ def stands_by_yaw(block):
     """0x8aa 7: the program turns the card's corner by the particle's own angles with the camera's yaw added about the upright,
     and reads no turn of the emitter's. With no angle of its own (born, by chance) it is an upright card that faces the eye's
     yaw; with one the card is not built (none of FireRed's moves' cards)."""
-    return block[0x8aa] == 7 and not any(_three(block, 0x700) + _three(block, 0x710))
+    born, chance = turns(block)[:2]
+    return block[0x8aa] == 7 and not any(born + chance)
 
 
 def _motion(block):
@@ -108,12 +117,13 @@ def _motion(block):
         e['fall'] = fall
     if 0 < _f(block, 0xc0) < 1:
         e['drag'] = _f(block, 0xc0)
-    spin, more = _f(block, 0x728), _f(block, 0x738)
+    _, _, spins, mores = turns(block)
+    spin, more = spins[2], mores[2]
     if spin or more:
         e['spin'], e['spin_random'] = spin, 2 * more      # either way by the filed figure
         if 0 < _f(block, 0x72c) < 1:
             e['spin_drag'] = _f(block, 0x72c)
-    across = [[_f(block, 0x720 + 4 * i), 2 * _f(block, 0x730 + 4 * i)] for i in range(2)]
+    across = [[spins[i], 2 * mores[i]] for i in range(2)]
     if any(v for axis in across for v in axis):     # about x and y: what a mesh tumbles by (PAY DAY's coins)
         e['spin_across'] = across
     size = _three(block, 0x9c0)
@@ -241,11 +251,12 @@ def emitter(name, block):
         e['through'] = True
     # The turn a particle is born with, three angles from 0x700. A half turn alone is the lower jaw of a bite (the upper one's
     # picture turned over), and a mesh takes it; any other turn about the line of sight is a card's alone (`card_turn`).
-    x, y, z = _three(block, 0x700)
+    born, chance = turns(block)[:2]
+    x, y, z = born
     if not x and not y and abs(abs(z) - math.pi) < 0.01:
         e['rotation'] = abs(z)
-    if _f(block, 0x718):                                # a random turn at birth; the turn all start with is not read
-        e['turn_random'] = abs(_f(block, 0x718))
+    if chance[2]:                                       # a random turn at birth; the turn all start with is not read
+        e['turn_random'] = abs(chance[2])
     if block[0x7f2]:                                    # it fires by the distance it goes, not by the clock
         e['travels'] = True
         unit = _f(block, 0x824)                         # one particle each this far (read by its place after gravity: a reading)
@@ -335,16 +346,53 @@ def trail(e, tag, body, world=False):
                 e['trail']['facing'] = 'ribbon'
 
 
-def sized_over(e, body):
-    """Adds the emitter's own size keys (`size_over`, moves/FORM.md), the EASL part: a switch, a number of keys, a loop, then x,
-    y, z and the emitter's frame for each. A particle born then has that size in place of the block's (a reading: taken at its
-    birth). A looping one or another switch word is left."""
-    if len(body) < 12:
+# An emitter's own animation parts: each stands for one number of its block, by its frames since the effect began (the particle
+# step's: the emitter's delay is inside). tag: (the made row's field, how many of x, y, z say something).
+ANIMATION = {'EASL': ('size_over', 3), 'EASS': ('radius_over', 3), 'EAES': ('scale_over', 3), 'EATR': ('count_over', 1),
+             'EAOV': ('out_over', 1), 'EADV': ('push_over', 1), 'EAC0': ('own_colour', 3), 'EAA0': ('own_alpha', 1),
+             'EAC1': ('own_colour_2', 3), 'EAA1': ('own_alpha_2', 1), 'EAER': ('tilt_over', 3), 'EAGV': ('fall_over', 1),
+             'EAPL': ('life_over', 1)}
+# The birth shape's and the emitter's own scale, x, y, z.
+SHAPE_SCALE, SCALE = 0x868, 0x7a0
+
+
+def keys_of(body, wide):
+    """`[[frame, v1 .. v wide]]` of an animation part: a switch byte, a loop byte, a byte not read, a zero, the number of keys, a
+    word, then x, y, z and the frame of each. Empty where it is off, loops, or the bytes are not that."""
+    if len(body) < 12 or body[0] != 1 or body[1]:
+        return []
+    many = struct.unpack_from('<I', body, 4)[0]
+    if not 1 <= many <= 8 or len(body) != 12 + 16 * many:
+        return []
+    keys = [struct.unpack_from('<4f', body, 12 + 16 * i) for i in range(many)]
+    return [[round(k[3], 2) + 0.0] + [round(v, 4) + 0.0 for v in k[:wide]] for k in keys]
+
+
+def keyed(e, tag, body, block):
+    """Adds what an animation part says to the emitter's record, by its tag (moves/FORM.md, one line a field)."""
+    if tag not in ANIMATION:
         return
-    on, many, loop = struct.unpack_from('<3I', body)
-    if on == 1 and not loop and many and len(body) >= 12 + 16 * many:
-        keys = [struct.unpack_from('<4f', body, 12 + 16 * i) for i in range(many)]
-        e['size_over'] = [[round(f, 2), round(x, 4), round(y, 4), round(z, 4)] for x, y, z, f in keys]
+    field, wide = ANIMATION[tag]
+    keys = keys_of(body, wide)
+    if not keys:
+        return
+    if field == 'count_over' and block[0x838] == 2:     # the circle in equal parts, as the constant's: one to each
+        keys = [[f, v * max(1, _i(block, 0x880))] for f, v in keys]
+    elif field == 'tilt_over':                          # the keys are degrees, the block's own turn radians
+        keys = [[k[0]] + [round(math.radians(v), 4) + 0.0 for v in k[1:]] for k in keys]
+    elif field == 'fall_over':                          # the fall's strength by the way it goes (0xb0), as `fall` is
+        keys = [[f] + [round(v * _f(block, 0xb0 + 4 * i), 4) + 0.0 for i in range(3)] for f, v in keys]
+    e[field] = keys
+
+
+def scaled(e, block):
+    """The constants of the birth shape's and the emitter's own scale, where no part says them by the frame: the radius is written
+    already times the first (not a line's: its words are its own), the second is one key."""
+    shape, own = _three(block, SHAPE_SCALE), _three(block, SCALE)
+    if 'radius_over' not in e and shape != [1.0, 1.0, 1.0] and block[0x838] not in (12, 13):
+        e['radius'] = [round(r * s, 4) + 0.0 for r, s in zip(e['radius'], shape)]
+    if 'scale_over' not in e and own != [1.0, 1.0, 1.0]:
+        e['scale_over'] = [[0.0] + own]
 
 
 def strip_alone(e, vertex):
@@ -367,7 +415,9 @@ def child(e, block, parent, life, size):
         e.pop('size_random', None)
         e['born_of']['inherit'].append('size')      # and it grows with the parent's as that stands at the birth
     e['duration'] = life
-    e.pop('size_over', None)        # its keys are by the emitter's frames, and a child's emitter is its parent's particle
+    e.pop('tilt_frame', None)
+    for field, _ in ANIMATION.values():     # keys are by the emitter's frames, and a child's emitter is its parent's particle
+        e.pop(field, None)
 
 
 def takes_colour(e, parent):
@@ -589,24 +639,36 @@ def stand(e, block):
 TURN = 0x788
 
 
+# the byte of an emitter's block that says its pull is in the world's axes (Emission.IsWorldGravity); 0: in the emitter's own
+WORLD_PULL = 0x7f1
+
+
 def turned(e, block):
-    """`e` turned as its emitter says: its push, and as `tilt` the shape of birth and the speed out of it (the player's order: about z, then
-    x, then y; the order where two are said is a reading)."""
+    """`e` turned as its emitter says: its push, its pull where the file says that is in the emitter's own axes (BUG-5e1a7c33: PAY
+    DAY's coins hung in the air, pulled aside), and as `tilt` the shape of birth and the speed out of it (the player's order: about z,
+    then x, then y; the order where two are said is a reading)."""
     turn = _three(block, TURN)
     if any(turn):
-        (x, y, z), (a, b, c) = e['direction'], turn
-        x, y = x * math.cos(c) - y * math.sin(c), x * math.sin(c) + y * math.cos(c)
-        y, z = y * math.cos(a) - z * math.sin(a), y * math.sin(a) + z * math.cos(a)
-        x, z = x * math.cos(b) + z * math.sin(b), z * math.cos(b) - x * math.sin(b)
-        e['direction'] = [round(v, 3) + 0.0 for v in (x, y, z)]
+        a, b, c = turn
+
+        def turn_of(v):
+            x, y, z = v
+            x, y = x * math.cos(c) - y * math.sin(c), x * math.sin(c) + y * math.cos(c)
+            y, z = y * math.cos(a) - z * math.sin(a), y * math.sin(a) + z * math.cos(a)
+            x, z = x * math.cos(b) + z * math.sin(b), z * math.cos(b) - x * math.sin(b)
+            return [x, y, z]
+
+        e['direction'] = [round(v, 3) + 0.0 for v in turn_of(e['direction'])]
         e['tilt'] = turn
+        if e.get('fall') and not block[WORLD_PULL]:
+            e['fall'] = [round(v, 5) + 0.0 for v in turn_of(e['fall'])]
     return e
 
 
 def card_turn(e, block):
     """A card's turn at birth about the line of sight, of any size (HARDEN's stars stand as an X: their upright picture an eighth
     turned). The sign is the spin's (a reading)."""
-    z = _f(block, 0x708)
+    z = turns(block)[0][2]
     if z and 'mesh' not in e and 'rotation' not in e:
         e['rotation'] = round(z, 4)
     return e
@@ -616,7 +678,7 @@ def born_turned(e, block):
     """A card in its emitter's plane or flat (0x8aa 3, 4) born turned by its block's angles at 0x700, by chance at 0x710, about x or
     y: its `turn3` as `own_turn` writes a mesh's, all three (a reading of program 3 of ew060_at_beam.ptcl: PSYBEAM's glow, a quarter
     about x and y, lies along the beam). Turned about z alone it keeps `rotation`."""
-    born, chance = _three(block, 0x700), _three(block, 0x710)
+    born, chance = turns(block)[:2]
     if block[0x8aa] == 4:      # a flat card's chance about x or y would tip it off its ground: its program is not traced, left as it lies
         chance = [0.0, 0.0, 0.0]
     if 'mesh' in e or block[0x8aa] not in (3, 4) or not any((born[0], born[1], chance[0], chance[1])):
@@ -640,14 +702,10 @@ def plane(e, block):
 
 
 def half_turned(e):
-    """A mesh born half turned is given the player as its whole start turn (`turn3`: about x, y and z); one that also turns by chance
-    at birth holds its move (the two cannot both be said)."""
-    if 'rotation' in e and 'mesh' in e:
-        if 'turn_random' in e:
-            e['unread'] = sorted(set(e.get('unread', ())) | {'starting half turn'})
-        else:
-            turn = e.pop('rotation')
-            e['turn3'] = [[0, 0], [0, 0], [turn, turn]]
+    """A mesh born half turned keeps its `rotation`, which the player turns a mesh by about z (own_turn writes its `turn3` with it);
+    one that also turns by chance at birth holds its move (the two cannot both be said)."""
+    if 'rotation' in e and 'mesh' in e and 'turn_random' in e:
+        e['unread'] = sorted(set(e.get('unread', ())) | {'starting half turn'})
     return e
 
 
@@ -655,14 +713,14 @@ def own_turn(e, block):
     """A mesh's turn at birth is about its own axes (`turn3`), its z by chance turning it about its own length: left to the upright,
     a bolt made along z swung round and crossed the eye. About x and y the particle's turn (0x700, by chance 0x710) lies with the
     emitter's own (0x788, by chance 0x794, either way); about z the player turns it by the particle's turn and chance as it does a
-    card. A mesh born half turned has its `turn3` already. The emitter's own turn is laid on a mesh only where its stand byte keeps
+    card. A mesh born half turned holds `rotation`, said as its z pair too. The emitter's own turn is laid on a mesh only where its stand byte keeps
     it in the emitter's frame (3 to 6); one that faces the eye (0, 2, 7: the stat rise's rings, which lie level) takes the
     particle's turn and chance alone, and the emitter's turn places its births only. A card with a `plane` holds its emitter's own
     turn there and nowhere else; here only its chance (BUG-5e1a7bb5)."""
     # (a card that stands in its emitter's plane takes them too: each particle tipped by chance)
     if ('mesh' not in e and e.get('draw') != 'own') or 'turn3' in e:
         return e
-    born, chance = _three(block, 0x700), _three(block, 0x710)
+    born, chance = turns(block)[:2]
     held = block[0x8aa] in (3, 4, 5, 6)
     emitter, either = (_three(block, 0x788), _three(block, 0x794)) if held else ([0.0] * 3, [0.0] * 3)
     if 'plane' in e:
@@ -674,10 +732,13 @@ def own_turn(e, block):
         high = high if high or not wide else wide / 2
         turn.append([round(high, 4) + 0.0, round(wide / high, 4) if wide else 0.0])
     about = [0.0, 0.0]      # about z a mesh born turned about x or y too keeps its own (`rotation` says it for one that is not)
-    if 'rotation' not in e and (born[0] or born[1]) and born[2]:
+    turned = 'rotation' in e and 'mesh' in e
+    if turned:
+        about = [round(e['rotation'], 4) + 0.0, 0.0]
+    elif (born[0] or born[1]) and born[2] and 'rotation' not in e:
         high = born[2] + abs(chance[2]) / 2
         about = [round(high, 4) + 0.0, round(abs(chance[2]) / high, 4) if chance[2] and high else 0.0]
-    if 'turn_random' in e or any(v for v, _ in turn):
+    if turned or 'turn_random' in e or any(v for v, _ in turn):
         e['turn3'] = turn + [about]
     return e
 
@@ -715,6 +776,15 @@ def faces_eye(e, block):
     return e
 
 
+def framed(e, block):
+    """Says which part stands in its emitter's own frame (a card in its plane, a mesh its stand byte holds there), where the emitter
+    turns by the frame: the player turns that part's picture with `tilt_over` (`tilt_frame`)."""
+    held = block[0x8aa] in (3, 4, 5, 6) if 'mesh' in e else block[0x8aa] == 3
+    if 'tilt_over' in e and held:
+        e['tilt_frame'] = True
+    return e
+
+
 def converged(e, field):
     """An emitter's `FCOV` field draws its particles to its middle, the share at byte 16 of the way each frame (a reading: the field
     of the game's own effect tool; its first sixteen bytes, where a middle would stand, are nothing in all 39 such emitters)."""
@@ -744,6 +814,30 @@ def at_second_places(made, block, programs):
         made['second_places'] = slots
     else:
         made['mesh'] = {k: v for k, v in mesh.items() if k != 'uv2'}
+
+
+def collided(made, tag, data):
+    """The plane a set's particles meet (`FCOL`, 20 bytes: byte kind, byte world, two empty, float height, float keep, int hits, float
+    slide; BUG-5e1a7c33, PAY DAY's coins lie on the floor in Let's Go): `ground` with all of them (src/made_move.rs, `Ground`)."""
+    if tag == 'FCOL' and len(data) >= 20:
+        height, keep, hits, slide = struct.unpack_from('<ffif', data, 4)
+        made['ground'] = {'at': round(height, 4) + 0.0, 'keep': round(keep, 4) + 0.0, 'hits': hits, 'slide': round(slide, 4) + 0.0,
+                          'kind': data[0], 'world': data[1] == 1}
+    return made
+
+
+def as_program(made, block, programs):
+    """What the emitter's own program does stands over what its bytes say: the cut alpha stays only where the program cuts, and a
+    third picture is worn only where the program reads one (BUG-5e1a7c2f: FIRE SPIN's ring says cut and holds three pictures; its
+    program multiplies two and cuts nothing)."""
+    number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
+    vertex, fragment = programs[number] if number < len(programs) else (None, None)
+    if not fragment:
+        return
+    if made.get('alpha_cut') and not lg_program.cuts(fragment):
+        del made['alpha_cut']
+    if not lg_program.reads_third(vertex or '', fragment):
+        made['no_third'] = True
 
 
 def own_colour(made, block, programs):
@@ -781,7 +875,7 @@ def born_together(emitters, blocks):
         return
     first = {}
     for i, (e, block) in enumerate(zip(emitters, blocks)):
-        chance = block[0x710:0x71c]
+        chance = struct.pack('<3f', *turns(block)[1])
         if 'mesh' in e and any(chance) and 'born_of' not in e:
             key = (e.get('count'), e.get('every'), e.get('delay'), e.get('duration'), e.get('life'), bytes(chance))
             if key in first:
@@ -837,13 +931,16 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
             if len(block) != BLOCK:
                 raise lg_particle.ParticleError('an emitter block of %d bytes, not %d' % (len(block), BLOCK))
             made = emitter(lg_particle.cstr(data, e['data'] + 0x10), block)
+            bred = parents.get(e['at']) in placed
             for part in e['attrs']:
                 path = path_of(data[part['data']:part['at'] + part['size']]) if part['tag'] == 'EAET' else []
                 if path:
-                    made['path'] = path
+                    # The keys count from the effect's start and the player counts from the emitter's: less its delay.
+                    made['path'] = path if bred or world else [[k[0] - made['delay']] + k[1:] for k in path]
                 trail(made, part['tag'], data[part['data']:part['at'] + part['size']], world)
-                if part['tag'] == 'EASL' and not world:
-                    sized_over(made, data[part['data']:part['at'] + part['size']])
+                if not world:
+                    keyed(made, part['tag'], data[part['data']:part['at'] + part['size']], block)
+                    collided(made, part['tag'], data[part['data']:part['at'] + part['size']])
                 if part['tag'] == 'FCOV':
                     converged(made, data[part['data']:part['at'] + part['size']])
                 if spins and part['tag'] == 'FSPN':
@@ -865,6 +962,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
             made.update(program_says(made, block, *(programs[number] if number < len(programs) else (None, None))))
             if not world:                   # (a world effect born on a mesh is left as it stands)
                 born_on(made, block, meshes)
+                scaled(made, block)
             mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
             mesh = mesh and {k: v for k, v in mesh.items() if k != 'normal'}
             if mesh:
@@ -873,6 +971,8 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                 own_colour(made, block, programs)
                 if made.get('alpha_erode') and 'colour' in made['mesh'] and number < len(programs) and lg_program.wears_after_points(programs[number][1]):
                     made['erode_points'] = True
+                if 'colour' in made['mesh'] and number < len(programs) and lg_program.adds_points(*programs[number]):
+                    made['points_added'] = True
                 vertex = programs[number][0] if number < len(programs) else None
                 times_read(made, vertex)
                 middle = [lg_program.about_middle(vertex), lg_program.about_middle(vertex, 816)]
@@ -882,6 +982,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                     # What the mesh's own program reads of its light tables: how far on the first is read, how much of the
                     # second is added.
                     made['lit'] = [_f(block, 0x680), _f(block, 0x684)]
+            as_program(made, block, programs)
             if parents.get(e['at']) in placed:
                 child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'], out[placed[parents[e['at']]]]['size'])
                 takes_colour(made, out[placed[parents[e['at']]]])
@@ -896,6 +997,8 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                     made['places'] = where
                 if block[0x908] == 2:
                     made['shifted'] = True
+            if 'tilt_over' in made:     # the keys say the emitter's turn: the block's own is not laid on anything
+                block = block[:TURN] + bytes(12) + block[TURN + 12:]
             placed[e['at']] = len(out)
             own.append(block)
             picked(made, block)
@@ -913,7 +1016,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
             if not world and 'stand' in ON:
                 plane(made, block)
             number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
-            out.append(faces_eye(cards_stand(lies_level(own_turn(half_turned(born_turned(card_turn(made, block), block)), block), block)), block))
+            out.append(framed(faces_eye(cards_stand(lies_level(own_turn(half_turned(born_turned(card_turn(made, block), block)), block), block)), block), block))
             strip_alone(out[-1], programs[number][0] if number < len(programs) else None)
             undrawn(out[-1], block)
     born_together(out, own)

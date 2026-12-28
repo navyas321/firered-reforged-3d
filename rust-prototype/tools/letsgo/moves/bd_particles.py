@@ -170,7 +170,7 @@ COMBINES = {0: 'colour', 1: 'picture', 2: 'mix', 3: 'add'}
 DRAWS = {0: 'billboard', 1: 'stretched', 2: 'flat', 3: 'upright', 4: 'mesh', 5: 'none'}
 # (`_SrcColor`, `_DestColor`, `_BlendOpColor`), Unity's numbers (0 zero, 1 one, 3 source colour, 4 one less what is behind, 5 source
 # alpha, 10 one less source alpha; op 0 add, 2 what is behind less the picture): the word, and what else the player is to do. (1, 0)
-# is drawn solid, its picture not cut by its alpha (a reading); (1, 1) adds with the alpha taken for 1 (a reading).
+# is drawn solid (a reading); (1, 1) adds with the alpha taken for 1 (a reading). Each is cut where its material asks the alpha test.
 # The particle shader's pass takes its blend from these numbers, so two more are said by what they do: (3, 10, 0) the colour
 # times itself over what is behind ("squared"), (5, 10, 2) the picture taken from what is behind ("reverse"). (5, 0, 0), nothing
 # of what is behind, stays unread: its material also asks for the alpha test, which is not read.
@@ -220,6 +220,52 @@ def component_picture(image, sx, sy, across=1, down=1, turn=0.0):
     if sx < 0:
         out = out.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
     return out.transpose(Image.Transpose.FLIP_TOP_BOTTOM) if sy < 0 else out
+
+
+def slot_said(controller, k):
+    """(turn, across, down) a `MaterialController` gives its picture `k`: each slot has its own, unturned and once where it says none."""
+    turns_, scales = controller.get('_UvRotation') or [], controller.get('_UvScale0') or []
+    return (turns_[k]['x'] if k < len(turns_) else 0.0, *(scale_said(scales[k]) if k < len(scales) else (1.0, 1.0)))
+
+
+def held_at_edge(image, sx, sy, wrap):
+    """(picture, across, down): a picture clamped on an axis (`wrap` 1 across, down) holds its edge above 1 there instead of
+    repeating, from the lower left as `component_picture` lays it; the axis that is so filled is then laid once."""
+    w, h = image.size
+    if wrap[0] == 1 and sx > 1:
+        out = image.crop((0, 0, max(w, round(w * sx)), h))
+        out.paste(image.crop((w - 1, 0, w, h)).resize((out.width - w, h)), (w, 0))
+        image, sx, w = out, 1.0, out.width
+    if wrap[1] == 1 and sy > 1:
+        out = image.crop((0, 0, w, max(h, round(h * sy))))
+        out.paste(image, (0, out.height - h))
+        out.paste(image.crop((0, 0, w, 1)).resize((w, out.height - h)), (0, 0))
+        image, sy = out, 1.0
+    return image, sx, sy
+
+
+def laid_apart(first, layers, own, sx, sy, across, down, turn):
+    """The joined picture where a further picture's slot says other than the first's: each is laid by its own (`own`, as
+    `slot_said` gives them) and they are joined then. A further picture's quarter turn turns it whole, not cell by cell: the
+    turn is of the coordinates after the sheet's cell, so a strip of frames across lies down the sheet (RAIN DANCE's splash,
+    BUG-5e1a7c1b)."""
+    from PIL import Image
+    base = component_picture(first, sx, sy, across, down, turn)
+    laid, turned = [], False
+    for (layer, times, *blends), (its_turn, x, y, wrap) in zip(layers, own):
+        quarters = round(its_turn / (math.pi / 2)) % 4
+        if quarters:
+            layer = layer.transpose((None, Image.Transpose.ROTATE_90, Image.Transpose.ROTATE_180, Image.Transpose.ROTATE_270)[quarters])
+            turned = True
+            wrap = wrap[::-1] if quarters % 2 else wrap
+        if across * down == 1:
+            layer, x, y = held_at_edge(layer, x, y, wrap)
+        if (x, y) != (1.0, 1.0):
+            layer = component_picture(layer, x, y, across, down)
+        laid.append((layer, times, *blends))
+    if turned:      # the turned picture's frames are the measure: the first's cells, long and thin after their turn, are brought to it
+        base = base.resize(laid[0][0].size)
+    return combined(base, laid)
 
 
 def scale_said(scale):
@@ -289,14 +335,38 @@ def light_bd(e, floats, unread, second):
     table is read `x` further on and `y` of the second is added, `x`, `y` of the first key `_CombinerAnim0_0`. The second colour is
     kept. Keys that differ over the life, or an emitter that is no mesh, are not read."""
     from . import lg_particles
-    keys = floats.get('_dissolve_keys') or ()
-    if (combiner_of(floats) != 'lightparam01' or 'light_bd' not in lg_particles.ON
+    keys, combiner = floats.get('_dissolve_keys') or (), combiner_of(floats)
+    # (`light_norml`, a reading of the real frames: the first picture is a map of rock facets that bends the normal, and the
+    # second table's picture is kept to the outline, between the two `_FresnelAlphaRef` numbers)
+    bent = combiner == 'lightparam01_mulvertexcol_norml' and 'light_norml' in lg_particles.ON and floats.get('_fresnel')
+    if (not (bent or combiner == 'lightparam01' and 'light_bd' in lg_particles.ON)
             or e.get('draw') != 'mesh' or not keys or held_key(keys) is None):
         return
     held = held_key(keys)
     e['lit'] = [_n(held[0]), _n(held[1])]
+    if bent:
+        e['normal'], e['linear'], e['rim'] = True, True, [_n(v) for v in floats['_fresnel']]
     e.update(second)
-    unread.discard('combiner lightparam01')
+    unread.discard('combiner ' + combiner)
+
+
+def tone_bd(e, floats, unread, second):
+    """`_COMBINER_ZOFFSET_SMOKE_ALPHAMASK` (`smoke_tone`, a reading): the first picture's red times `y` of the first key, held to
+    one, mixes the two colours. `x` moves the card in depth, drawn only where no depth test sees it or it is nothing. The third
+    number `z` is written by the vertex program and read by no fragment program. Keys that change later in the life and another
+    colour word are not read."""
+    from . import lg_particles
+    keys = floats.get('_dissolve_keys') or ()
+    if (combiner_of(floats) != 'zoffset_smoke_alphamask' or 'smoke_tone' not in lg_particles.ON or not keys
+            or held_key(keys) is None or float(floats.get('_ColorTextureExpression', 0)) != 2):
+        return
+    x, y = held_key(keys)
+    if x and floats.get('_ZTest') != 0:
+        return
+    e['tone'] = _n(y)
+    e.update(second)
+    e['combine'], e['mix'] = 'mix', True
+    unread.discard('combiner zoffset_smoke_alphamask')
 
 
 def mul_bd(e, floats, unread):
@@ -432,7 +502,11 @@ def trail_said(e, trail, turned=None):
     """A trail drawn behind each particle (`trail`, moves/FORM.md). A ribbon through the particles, a life or a width said as a
     curve and a ratio under one are unread."""
     life, width = trail.get('lifetime') or {}, trail.get('widthOverTrail') or {}
-    if trail.get('mode', 0) != 0 or trail.get('ratio', 1.0) < 1 or life.get('minMaxState', 0) != 0 or width.get('minMaxState', 0) != 0:
+    # (Unity's mode 1: one line through the emitter's live particles; its points have no past places, so no life of their own)
+    ribbon = (trail.get('mode', 0) == 1 and trail.get('ribbonCount') == 1 and not trail.get('splitSubEmitterRibbons')
+              and not trail.get('attachRibbonsToTransform'))
+    if ((trail.get('mode', 0) != 0 and not ribbon) or trail.get('ratio', 1.0) < 1 or life.get('minMaxState', 0) != 0
+            or width.get('minMaxState', 0) not in ((0,) if ribbon else (0, 3))):
         e['unread'].add('trail')
         return
     over = trail.get('colorOverTrail') or {}
@@ -443,6 +517,10 @@ def trail_said(e, trail, turned=None):
     e['trail'] = {'life': _n(life.get('scalar', 1.0)), 'width': _n(width.get('scalar', 1.0)), 'colour': colour, 'alpha': alpha,
                   'world': bool(trail.get('worldSpace')), 'dies': bool(trail.get('dieWithParticles')),
                   'inherit': bool(trail.get('inheritParticleColor'))}
+    if ribbon:
+        e['trail']['join'] = 'particles'
+    if width.get('minMaxState', 0) == 3 and width.get('scalar'):    # between two constants: one of its own to each particle
+        e['trail']['width_random'] = _n(1 - width.get('minScalar', 0.0) / width['scalar'])
     aging = trail.get('colorOverLifetime') or {}
     if aging:
         got = numbers(e, colour_record(aging))
@@ -482,6 +560,8 @@ def renderer_said(e, renderer):
         e['draw'] = draw
     if draw == 'mesh' and renderer.get('m_RenderAlignment') == 0:    # Unity's View: the mesh turns with the camera
         e['stands'] = 'view'
+    if draw == 'mesh' and renderer.get('m_RenderAlignment') == 4:    # Unity's Velocity: the mesh's forward lies along its flight
+        e['stands'] = 'way'
     pivot = [_n((renderer.get('m_Pivot') or {}).get(a, 0.0)) for a in 'xyz']
     if any(pivot):
         e['pivot'] = pivot
@@ -750,6 +830,45 @@ def worn(e, keys):
     return True
 
 
+def dissolved(e, combiner, keys, both):
+    """`dissolve_tex01_col_multi` drawn by the game's own sum (`dissolve`; read from the shader's compiled variants): the two colours
+    and both their alphas as the file holds them (the second's alpha of 10 stays 10) and the keys (j, k, m) by the share of the life.
+    The particle's own colour is no part of the sum, only its alpha. False, and `e` as it was, where it does not say all that."""
+    from . import lg_particles
+    if combiner != 'dissolve_tex01_col_multi' or 'dissolve' not in lg_particles.ON or not keys or 'colour_2' not in both or 'alpha_2' not in both:
+        return False
+    for k in ('mix', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'tint', 'tint_low'):
+        e.pop(k, None)
+    e.update(both)
+    e['combine'] = 'dissolve'
+    e['dissolve'] = [[_n(t), _n(j), _n(k), _n(m)] for t, (j, k, m) in sorted({key[3]: key[:3] for key in keys}.items())]
+    return True
+
+
+def dissolve_pictures(bundles, material, tree, controller, images):
+    """(the second picture, the third, each picture's place, each one's wraps) of a dissolving part: `_Texture1` and `_Texture2` as
+    they are stored (the program reads the second's three colours and the third's red), each laid as its own words say, with the
+    place its controller's slot gives it. All three are read at the sheet's places (a reading). None where one is not bound."""
+    envs = dict(tree['m_SavedProperties']['m_TexEnvs'])
+    bound = lambda k: (envs.get('_Texture%d' % k) or {}).get('m_Texture', {}).get('m_PathID')
+    if controller is None or not (bound(0) and bound(1) and bound(2)):
+        return None
+    names, wraps = [], []
+    for k in (0, 1, 2):
+        env = envs['_Texture%d' % k]
+        held = bundles.ref(material, env['m_Texture']).read()
+        scale, offset, wrap = placing(env, held)
+        wraps.append([WRAP_WORDS[w] for w in wrap])
+        if k:
+            name, image = held.m_Name + '-read', picture_held(held)
+            if scale != (1, 1) or offset != (0, 0):
+                image = placed(image, scale, offset, wrap)
+                name += '-st%g,%g,%g,%g,%d%d' % (*scale, *offset, *wrap)
+            images.setdefault(name, image)
+            names.append([name, 0, 0, getattr(held, 'm_ColorSpace', 1) == 0])
+    return names[0], names[1], places_of(controller), wraps
+
+
 def damps(module):
     """The share of its speed a particle keeps each frame under a limit of nothing (Unity's limit velocity over lifetime: the file's
     `dampen` of the speed over the limit is taken off a step, the whole speed here, what is laid on over its life with it); None
@@ -832,10 +951,16 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
             e['blend'], also = BLENDS[pair]
             if also:
                 e[also] = True
+            # (an alpha test cuts a card that takes its place or adds whole, as Unity's does: without it each showed its square)
+            if pair[0] == 1 and material.get('_AlphaTest') == 7 and material.get('_AlphaRef', 0) > 0:
+                e['alpha_ref'] = _n(material['_AlphaRef'])
         elif pair == (5, 0, 0) and material.get('_AlphaTest') == 7 and material.get('_AlphaRef', 0) > 0:
             # Nothing of what is behind, behind an alpha test (Unity's 7: kept at or above the reference): the kept texels take
             # its place, the colour times the alpha, and write depth as solid things do.
             e['blend'], e['solid'], e['alpha_ref'] = 'over', True, _n(material['_AlphaRef'])
+        elif pair == (5, 0, 0) and material.get('_AlphaTest') == 0:
+            # Nothing of what is behind and no test (DRAGON ASCENT's sky): the colour times its alpha takes its place.
+            e['blend'], e['cover'] = 'over', True
         else:
             unread.add('blend pair')
         unread |= unknown_keywords(material.get('_keywords', ()))
@@ -896,7 +1021,9 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     combiner = combiner_of(material or {})
     if combiner:
         e['combiner'] = combiner
-        if combiner.startswith('dissolve'):
+        if dissolved(e, combiner, (material or {}).get('_dissolve_keys') or (), both):
+            unread.discard('combiner ' + combiner)
+        elif combiner.startswith('dissolve'):
             e['combine'] = 'picture'
             e.pop('mix', None)
             for k in ('colour_2', 'colour_2_low', 'alpha_2', 'alpha_2_low', 'alpha_gain', 'alpha_cut', 'alpha_erode'):    # the first alpha alone
@@ -910,6 +1037,7 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     renderer_said(e, renderer or {})
     light_bd(e, material or {}, unread, second)
     mul_bd(e, material or {}, unread)
+    tone_bd(e, material or {}, unread, second)
     sphere(e, material or {}, unread)
     ice(e, material or {}, unread)
     if 'ice' in e:
@@ -947,11 +1075,39 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
         e['radius'] = [_n(r * shape['m_Scale'][a]) for a in 'xyz']
         if shape.get('type') in (5, 15, 16):    # a box: the unit cube by the scale, its radius no part of it
             e['radius'] = [_n(0.5 * UNIT * abs(shape['m_Scale'][a])) for a in 'xyz']
-        e['position_random'] = _n(shape.get('randomPositionAmount', 0.0) * UNIT)
+        # Unity multiplies the random position by the shape's Scale, per axis, and lays it in the shape's own space (RAPID
+        # SPIN's `up_wind` is 5 under 0.01: 5 cm, not 5 m).
+        scatter = [_n(shape.get('randomPositionAmount', 0.0) * UNIT * abs(shape['m_Scale'][a])) for a in 'xyz']
+        if any(scatter):
+            e['scatter'] = scatter
         at = shape.get('m_Position') or {}
         place = [round(at.get(a, 0.0) * UNIT * m, 4) + 0.0 for a, m in zip('xyz', (-1, 1, 1))]     # x mirrored, as every place is
         if any(abs(v) > 0.05 for v in place):
             e['path'] = [[0] + place]
+        thick = shape.get('radiusThickness', 0.0)
+        # A sphere's and a hemisphere's thickness: 0 the surface, 1 the whole inside, between a shell; a circle's between is a disc
+        # with a hole in it.
+        if e['shape'] == 'sphere' and thick >= 1:
+            e['shape'] = 'ball'
+        elif e['shape'] == 'sphere' and thick > 0:
+            e['hollow'] = _n(1 - thick)
+        elif e['shape'] == 'hemisphere' and thick > 0:
+            e['hollow'] = max(_n(1 - thick), 0.001)              # (0 is the surface: a whole inside is nearly nothing hollow)
+        elif e['shape'] == 'circle' and thick > 0:
+            e['shape'], e['hollow'] = 'disc', _n(1 - thick)
+        for key, field in (('way_out', 'sphericalDirectionAmount'), ('way_random', 'randomDirectionAmount')):
+            if shape.get(field, 0.0):
+                e[key] = _n(shape[field])
+        # A rectangle's size is its scale, its z nothing. An edge's particles go along the shape's y, a box's along its z.
+        if shape.get('type') == 18:
+            e['shape'], e['radius'] = 'block', [_n(0.5 * UNIT * abs(shape['m_Scale'][a])) for a in 'xy'] + [0.0]
+        elif e['shape'] in ('line', 'box', 'block'):
+            e['shape'] = 'line_y' if e['shape'] == 'line' else 'block_z'
+        if shape.get('type') == 18 or e['shape'] in ('line_y', 'block_z'):
+            turn = shape.get('m_Rotation') or {}
+            tilt = [_n(turn.get(a, 0.0) * 3.14159265 / 180) for a in 'xyz']
+            if any(tilt):
+                e['tilt'] = tilt
         if e['shape'] == 'donut':
             e['tube'] = _n(shape.get('donutRadius', 0.2) * UNIT)
         if e['shape'] == 'cone':
@@ -1180,14 +1336,12 @@ WRAP_WORDS = ('repeat', 'clamp', 'mirror', 'clamp')     # Unity's numbers: the f
 
 def pushed(bundles, material, tree, floats, controller, images):
     """A part whose first picture only shifts where the second is read (`_Distortion` 2), with its controller: the second is the
-    part's picture, the first its map, the third a mask, each at its own place (`places_of`), by this strength over the life. None
+    part's picture, the first its map (never a colour or an alpha, whatever the second's blend words say: they would join it to
+    the first, and it is joined to nothing), the third a mask, each at its own place (`places_of`), by this strength over the life. None
     where it is not one we can lay: it then keeps still as one picture, and why is said."""
     envs = dict(tree['m_SavedProperties']['m_TexEnvs'])
     bound = lambda k: (envs.get('_Texture%d' % k) or {}).get('m_Texture', {}).get('m_PathID')
     if controller is None or combiner_of(floats) or '_Texture1' not in multiplied(floats) or not bound(0) or not bound(1):
-        return None
-    if floats.get('_ColorTexture1BlendType', 0) or floats.get('_AlphaTexture1BlendType', 0):
-        print('  a pushed part keeps still: its second picture is not multiplied')
         return None
     wraps = {}
 
@@ -1296,18 +1450,39 @@ EVENTS = {0: 0.0, 2: 1.0}
 INHERITS = ((1, 'colour'), (2, 'size'), (4, 'rotation'))
 
 
-def floor_of(module, planes):
-    """The height of the one level plane that ends a particle of this collision module, in the record's units from the effect's
-    root; None where the particle goes on (a world's collision, a bounce that keeps life) or the plane is not level or not one.
-    `planes`: {a transform's id: (place, turn, scale)} (`chains`)."""
-    loss = module.get('m_EnergyLossOnCollision') or {}
-    if not module.get('enabled') or module.get('type', 0) != 0 or loss.get('minMaxState', 0) != 0 or loss.get('scalar', 0.0) < 1.0:
+def _level_plane(module, planes):
+    """The height of a collision module's one level plane, in the record's units from the effect's root; None where it meets the
+    world, more than one plane, or one that is not level. `planes`: {a transform's id: (place, turn, scale)} (`chains`)."""
+    if not module.get('enabled') or module.get('type', 0) != 0:
         return None
     held = [(module.get('plane%d' % k) or {}).get('m_PathID', 0) for k in range(6)]
     held = [planes.get(p) for p in held if p]
     if len(held) != 1 or held[0] is None or abs(held[0][1][3]) <= 0.99996:
         return None
     return round(held[0][0][1] * UNIT, 4) + 0.0
+
+
+def floor_of(module, planes):
+    """The floor that ends a particle of this collision module: its one level plane, where meeting it takes the whole life; None
+    where the particle goes on (`bounce_of`)."""
+    loss = module.get('m_EnergyLossOnCollision') or {}
+    if loss.get('minMaxState', 0) != 0 or loss.get('scalar', 0.0) < 1.0:
+        return None
+    return _level_plane(module, planes)
+
+
+def bounce_of(module, planes):
+    """The floor a particle of this collision module bounces on: (its height, [the share of its speed kept, the share of its life
+    lost at each collision]); None where the plane takes the whole life, where it slows the particle along it too, or where one
+    of these is not one number."""
+    said = [module.get(k) or {} for k in ('m_EnergyLossOnCollision', 'm_Bounce', 'm_Dampen')]
+    if any(v.get('minMaxState', 0) != 0 for v in said):
+        return None
+    loss, bounce, dampen = (v.get('scalar', 0.0) for v in said)
+    height = _level_plane(module, planes)
+    if height is None or loss >= 1.0 or dampen:
+        return None
+    return height, [_n(bounce), _n(loss)]
 
 
 def children(systems):
@@ -1362,9 +1537,9 @@ def grid_said(grids, picture, t, renderer):
 
 def settle(files, grids):
     """A stretched particle's sheet square neither way (`grid_of`: its picture's name and the grid as said) takes the grid that
-    emitters which are not stretched say of the same picture and cell count (a reading that a picture has one layout). Said by
-    none, a strip one cell wide runs along the particle's length (its pictures show the cells side by side); said both ways, another
-    shape, or wider and said by none, it stays unread. `files`: {particle file: its made records}."""
+    emitters which are not stretched say of the same picture and cell count, where all of them say it the other way round (a
+    reading that a picture has one layout); a strip one cell wide said by none runs along the particle's length (its pictures show
+    the cells side by side). Any other is cut by its own columns and rows. `files`: {particle file: its made records}."""
     for emitters in files.values():
         for e in emitters:
             of = e.pop('grid_of', None)
@@ -1374,8 +1549,6 @@ def settle(files, grids):
             ways = grids.get((name, across * down))
             if (ways == {(down, across)} or not ways and across == 1) and 'picture' in e:
                 e['picture'] = dict(e['picture'], across=down, down=across, quarter=True, reversed=True)
-            elif ways != {(across, down)}:
-                continue
             e['unread'] = [u for u in e['unread'] if u != 'sheet grid']
             if not e['unread']:
                 del e['unread']
@@ -1480,7 +1653,9 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
     aparts = {}      # a picture held apart from the first (the sphere map's), by its game object
     furthers = {}    # and a second one so held
     worn = {}                                           # a game object's first material: its numbers and its picture's name
+    dissolves = {}                                      # a dissolving part's further pictures (`dissolve_pictures`)
     flow_only = set()                                   # game objects left out: nothing of ours can colour them
+    apart_laid = {}                                     # a joined picture whose further ones are steered each by itself
     from . import lg_particles                          # (it imports this module)
     controllers, pushes = {}, {}                        # a game object's `MaterialController`; what a pushed part wears
     for o in bundles.of_type('MonoBehaviour'):
@@ -1555,11 +1730,23 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
                 furthers[t['m_GameObject']['m_PathID']] = [name, *joins]
             more, layers = layers_of(bundles, material, tree, floats, (apart, further))
             if layers:
+                steers = controllers.get(t['m_GameObject']['m_PathID'])
+                if steers and t['m_GameObject']['m_PathID'] not in pushes:
+                    envs = dict(tree['m_SavedProperties']['m_TexEnvs'])
+                    own = [(*slot_said(steers, int(n[-1])), placing(envs[n], bundles.ref(material, envs[n]['m_Texture']).read())[2])
+                           for n in multiplied(floats, (apart, further))
+                           if envs.get(n) and envs[n]['m_Texture']['m_PathID'] and bundles.ref(material, envs[n]['m_Texture'])]
+                    if any(o[:3] != slot_said(steers, 0) for o in own):
+                        apart_laid[t['m_GameObject']['m_PathID']] = image, layers, own
                 image = combined(image, layers)
             picture = held.m_Name + suffix + more
             linear = getattr(held, 'm_ColorSpace', 1) == 0      # Unity: 0 its values are linear ones
             images.setdefault(picture, image)
         worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t), t, picture and images[picture].size, raw
+        if picture and images is not None and 'dissolve' in lg_particles.ON and combiner_of(floats) == 'dissolve_tex01_col_multi':
+            held_three = dissolve_pictures(bundles, material, tree, controllers.get(t['m_GameObject']['m_PathID']), images)
+            if held_three:
+                dissolves[t['m_GameObject']['m_PathID']] = held_three
         if images is not None and combiner_of(floats) == 'lightparam01':
             tables[t['m_GameObject']['m_PathID']] = tables_of(bundles, material, tree)
     # (a game object's first picture's turn and scale; a pushed part's are its places')
@@ -1584,6 +1771,11 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             if raw and 'sheet grid' in made.get('unread', ()) and renderer.get('m_RenderMode') == 1:
                 made['grid_of'] = [raw, t['UVModule']['tilesX'], t['UVModule']['tilesY']]
         part = turns.get(t['m_GameObject']['m_PathID'])
+        three = dissolves.get(t['m_GameObject']['m_PathID']) if made.get('combine') == 'dissolve' else None
+        if three:                               # its picture's turn and scale are its place's (`places_of`)
+            part = None
+        elif made.get('combine') == 'dissolve':  # its pictures are not all there: the move is held
+            made['unread'] = sorted({*made.get('unread', ()), 'combiner dissolve_tex01_col_multi'})
         if part and picture and renderer and renderer.get('m_RenderMode') in (0, 1, 4) and (part[0] or (part[1], part[2]) != (1, 1)):
             turn, sx, sy = part
             sheet = t.get('UVModule') or {}
@@ -1591,7 +1783,12 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             if component_applies(renderer['m_RenderMode'], turn, sx, sy):
                 worn_as = '%s-part%g,%g' % (picture, sx, sy) + ('' if across * down == 1 else ',%dx%d' % (across, down)) + (',turn%d' % (round(turn / (math.pi / 2)) % 4) if turn else '')
                 if images is not None:
-                    images.setdefault(worn_as, component_picture(images[picture], sx, sy, across, down, turn))
+                    own = apart_laid.get(t['m_GameObject']['m_PathID'])
+                    if own:
+                        worn_as += ',own'
+                        images.setdefault(worn_as, laid_apart(*own, sx, sy, across, down, turn))
+                    else:
+                        images.setdefault(worn_as, component_picture(images[picture], sx, sy, across, down, turn))
                     picture = worn_as
             else:
                 made['unapplied'] = True
@@ -1613,6 +1810,9 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
                     made['further'] = furthers[t['m_GameObject']['m_PathID']]
                 if linear:
                     made['linear'] = True
+        if three and picture and fires(made):
+            made['apart'], made['further'], made['places'], made['wraps'] = three
+            made['places_by_life'] = True
         if picture and t['m_GameObject']['m_PathID'] in pushes:
             made.update(pushes[t['m_GameObject']['m_PathID']])
             made['unread'] = [u for u in made.get('unread', ()) if u != 'picture scroll']
@@ -1625,6 +1825,9 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
         planes = {o.path_id: stands.get(bundles.typetree(o)['m_GameObject']['m_PathID']) for o in bundles.of_type('Transform')}
         for t, made in colliding:
             floor = floor_of(t['CollisionModule'], planes)
+            bounce = bounce_of(t['CollisionModule'], planes)
+            if bounce:
+                floor, made['bounce'] = bounce
             if floor is not None:
                 made['floor'] = floor
                 made['unread'] = [u for u in made.get('unread', ()) if u != 'collision']
