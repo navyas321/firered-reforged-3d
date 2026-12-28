@@ -56,3 +56,13 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - In Lost Cave the ways out to the sides are holes in the wall's face, and the way south has its light on the floor.
 - In a Saffron City house the Pidgey no longer hides behind the sofa, and a house with a Pokémon of its own no longer has a second one of its kind beside it.
 - In the Resort Gorgeous house the two tall pieces are now yellow, and the joints along the foot of its wall stay inside the skirting.
+- In Dotted Hole the wall behind a hole in the floor no longer stands open in a wedge.
+- At the head of a flight of steps on the Sevii Islands and in the Safari Zone there is no longer a dark square between two thin boards.
+- At the foot of Navel Rock no near-black sheets lie on the floor of the cave any more.
+- PSYCHIC's and CONFUSION's balls of light stand before the foe and colour its body, and none hangs in the trees behind it.
+- A spark, star or burst that is large at its birth is seen at that size in its first picture.
+- A battle no longer opens on a flat blue screen or a half-drawn field: the screen stays covered until the ground, the trees and the Pokémon are there.
+- SOLAR BEAM looks up into the sky with its ball and beam in the picture.
+- The rings, sparks and balls of many moves, EXPLOSION, FIRE SPIN and DOUBLE-EDGE among them, now grow and shrink as they appear.
+- The rings of a stat going up climb from the body's middle to over the head, and no ring lies on the ground.
+- After your Pokémon faints, "Use next POKéMON?" is now written once.
