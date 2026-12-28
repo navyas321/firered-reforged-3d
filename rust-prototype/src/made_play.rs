@@ -402,6 +402,18 @@ mod moves_stage_tests {
     /// BUG-c6de142b: the arena left as soon as the file hid it, some pictures ahead of the move's own floor, and the bare blue sky
     /// showed with both Pokemon in it. It stays until the stage's models are in the world; once gone, a part that comes later does
     /// not bring it back, and the next look begins again.
+    /// BUG-5e1a7c35: Unity turns a mesh aligned to its velocity so that its own forward lies along the flight, its start turn inside.
+    #[test]
+    fn a_mesh_of_a_way_is_turned_along_it() {
+        let turned = |stands: &str, way: Option<[f32; 3]>| stood(stands, Quat::IDENTITY, Quat::IDENTITY, way) * Vec3::Z;
+        for way in [Vec3::X, -Vec3::X, Vec3::Z, -Vec3::Z] {
+            assert!(turned("way", Some(way.to_array())).distance(way) < 1e-4, "{way}");
+            assert!((stood("way", Quat::IDENTITY, Quat::IDENTITY, Some(way.to_array())) * Vec3::Y).distance(Vec3::Y) < 1e-4, "upright: {way}");
+        }
+        assert_eq!(turned("", Some([1., 0., 0.])), Vec3::Z);
+        assert_eq!(turned("way", None), Vec3::Z, "no way known: as its turn says");
+    }
+
     #[test]
     fn the_arena_stays_until_the_moves_stage_can_stand() {
         let mut held = None;
@@ -1056,7 +1068,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let (shape, place) = match &emitter.mesh {
             _ if strip => ({ let mut laid = strip_mesh(&s, turned * Vec3::Z, emitter.trail.as_ref().is_some_and(|t| t.lay == "across"), emitter.trail.as_ref().is_some_and(|t| t.facing == "ribbon"), emitter.trail.as_ref().is_some_and(|t| t.first == "tail")); if let Some(scale) = emitter.trail.as_ref().and_then(|t| t.scale) { scale_picture(&mut laid, scale); } meshes.add(laid) }, Transform::from_translation(Vec3::from(s.pos))),
             Some(data) => {
-                let rotation = stood(&emitter.stands, turned, mesh_turn(&emitter.draw, &s, turned, camera.translation - Vec3::from(s.pos)));
+                let rotation = stood(&emitter.stands, turned, mesh_turn(&emitter.draw, &s, turned, camera.translation - Vec3::from(s.pos)), s.along);
                 (
                     made.meshes.entry((s.file.clone(), s.emitter)).or_insert_with(|| meshes.add(particle_mesh(data))).clone(),
                     mesh_place(Vec3::from(s.pos), rotation, mesh_scale(&s), if s.screen { emitter.pivot } else { [0.; 3] }),
@@ -1425,9 +1437,17 @@ fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat, to_eye: Vec3) -> Quat
     if s.lens { eye * rotation } else { rotation }
 }
 
-/// A mesh that faces the view (`view`) is turned with the camera, its own up the camera's; any other stands in the world.
-fn stood(stands: &str, eye: Quat, turn: Quat) -> Quat {
-    if stands == "view" { eye * turn } else { turn }
+/// A mesh that faces the view (`view`) is turned with the camera, its own up the camera's; one that stands along its flight (`way`,
+/// Unity's velocity alignment) has its own forward there, up kept up; any other stands in the world.
+fn stood(stands: &str, eye: Quat, turn: Quat, way: Option<[f32; 3]>) -> Quat {
+    match (stands, way.and_then(|w| Vec3::from(w).try_normalize())) {
+        ("view", _) => eye * turn,
+        ("way", Some(way)) => {
+            let right = Vec3::Y.cross(way).try_normalize().unwrap_or(Vec3::X);
+            Quat::from_mat3(&Mat3::from_cols(right, way.cross(right), way)) * turn
+        }
+        _ => turn,
+    }
 }
 
 /// How the own material lays a particle on (`made_material`): 0 over, 1 added, 2 solid, 3 premultiplied, 4 multiplied,

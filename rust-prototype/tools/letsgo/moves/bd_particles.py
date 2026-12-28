@@ -560,6 +560,8 @@ def renderer_said(e, renderer):
         e['draw'] = draw
     if draw == 'mesh' and renderer.get('m_RenderAlignment') == 0:    # Unity's View: the mesh turns with the camera
         e['stands'] = 'view'
+    if draw == 'mesh' and renderer.get('m_RenderAlignment') == 4:    # Unity's Velocity: the mesh's forward lies along its flight
+        e['stands'] = 'way'
     pivot = [_n((renderer.get('m_Pivot') or {}).get(a, 0.0)) for a in 'xyz']
     if any(pivot):
         e['pivot'] = pivot

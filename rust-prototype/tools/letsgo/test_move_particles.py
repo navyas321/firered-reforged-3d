@@ -1,5 +1,6 @@
 """Both games' particle emitters read into one record (moves/FORM.md, "Particle files"), on made-up emitters: nothing here is from
 either game."""
+import math
 import os
 import struct
 
@@ -2174,3 +2175,30 @@ def test_an_alpha_is_cut_only_where_the_program_cuts_it():
 def test_a_third_picture_is_worn_only_where_the_program_reads_one():
     assert _as_program(_CUT + _TWO)['no_third'] is True
     assert 'no_third' not in _as_program(_CUT + _TWO + 'LDC.U64 D0.x, buf14[16];\n')
+
+
+# BUG-5e1a7c33 (PAY DAY's coins hang in the air): the pull turns with the emitter, and the ground the file says holds them
+def test_a_pull_in_the_emitters_own_axes_turns_with_it_and_one_in_the_worlds_does_not():
+    from moves import lg_particles
+    block = bytearray(0x900)
+    struct.pack_into('<3f', block, lg_particles.TURN, -math.pi / 2, 0.0, 0.0)
+    of = lambda fall: lg_particles.turned({'direction': [0.0, 0.0, 1.0], 'fall': list(fall)}, bytes(block))
+    coins = of((0.0, 0.0, -0.15))
+    assert coins['direction'] == [0.0, 1.0, 0.0] and coins['fall'] == [0.0, -0.15, 0.0]      # up, and down again
+    block[lg_particles.WORLD_PULL] = 1
+    assert of((0.0, -0.01, 0.0))['fall'] == [0.0, -0.01, 0.0]                                  # said in the world's: as it stands
+
+
+def test_a_mesh_unity_turns_to_its_flight_stands_along_it():
+    # BUG-5e1a7c35: EARTH POWER's rocks stood all one way in a ring; in Brilliant Diamond they lean in over the foe
+    from moves import bd_particles
+    said = lambda mode, alignment: (lambda e: (bd_particles.renderer_said(e, {'m_RenderMode': mode, 'm_RenderAlignment': alignment}), e.get('stands'))[1])({'unread': set()})
+    assert said(4, 4) == 'way' and said(4, 0) == 'view' and said(4, 2) is None
+
+
+def test_a_plane_that_turns_a_particle_back_is_its_ground():
+    from moves import lg_particles
+    said = lambda head, height: lg_particles.collided({}, 'FCOL', bytes(head) + struct.pack('<2fIf', height, 1.0, 1, 1.0))
+    assert said((0, 1, 0, 0), 0.0) == {'ground': 0.0} and said((0, 1, 0, 0), 21.0) == {'ground': 21.0}
+    assert said((1, 1, 0, 0), 0.0) == {} and said((0, 0, 0, 0), 0.0) == {}                     # the emitter's own plane, another kind
+    assert lg_particles.collided({}, 'CSDP', bytes(20)) == {}

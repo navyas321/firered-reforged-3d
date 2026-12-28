@@ -580,17 +580,29 @@ def stand(e, block):
 TURN = 0x788
 
 
+# the byte of an emitter's block that says its pull is in the world's axes (Emission.IsWorldGravity); 0: in the emitter's own
+WORLD_PULL = 0x7f1
+
+
 def turned(e, block):
-    """`e` turned as its emitter says: its push, and as `tilt` the shape of birth and the speed out of it (the player's order: about z, then
-    x, then y; the order where two are said is a reading)."""
+    """`e` turned as its emitter says: its push, its pull where the file says that is in the emitter's own axes (BUG-5e1a7c33: PAY
+    DAY's coins hung in the air, pulled aside), and as `tilt` the shape of birth and the speed out of it (the player's order: about z,
+    then x, then y; the order where two are said is a reading)."""
     turn = _three(block, TURN)
     if any(turn):
-        (x, y, z), (a, b, c) = e['direction'], turn
-        x, y = x * math.cos(c) - y * math.sin(c), x * math.sin(c) + y * math.cos(c)
-        y, z = y * math.cos(a) - z * math.sin(a), y * math.sin(a) + z * math.cos(a)
-        x, z = x * math.cos(b) + z * math.sin(b), z * math.cos(b) - x * math.sin(b)
-        e['direction'] = [round(v, 3) + 0.0 for v in (x, y, z)]
+        a, b, c = turn
+
+        def turn_of(v):
+            x, y, z = v
+            x, y = x * math.cos(c) - y * math.sin(c), x * math.sin(c) + y * math.cos(c)
+            y, z = y * math.cos(a) - z * math.sin(a), y * math.sin(a) + z * math.cos(a)
+            x, z = x * math.cos(b) + z * math.sin(b), z * math.cos(b) - x * math.sin(b)
+            return [x, y, z]
+
+        e['direction'] = [round(v, 3) + 0.0 for v in turn_of(e['direction'])]
         e['tilt'] = turn
+        if e.get('fall') and not block[WORLD_PULL]:
+            e['fall'] = [round(v, 5) + 0.0 for v in turn_of(e['fall'])]
     return e
 
 
@@ -737,6 +749,14 @@ def at_second_places(made, block, programs):
         made['mesh'] = {k: v for k, v in mesh.items() if k != 'uv2'}
 
 
+def collided(made, tag, data):
+    """The plane a set's particles meet (`FCOL`): one that turns them back (second byte 1) and stands in the world (first byte 0) is
+    their ground, at the height it says (BUG-5e1a7c33; PAY DAY's coins lie on it in Let's Go). The other kinds are not read."""
+    if tag == 'FCOL' and len(data) >= 8 and data[0] == 0 and data[1] == 1:
+        made['ground'] = round(struct.unpack_from('<f', data, 4)[0], 4) + 0.0
+    return made
+
+
 def as_program(made, block, programs):
     """What the emitter's own program does stands over what its bytes say: the cut alpha stays only where the program cuts, and a
     third picture is worn only where the program reads one (BUG-5e1a7c2f: FIRE SPIN's ring says cut and holds three pictures; its
@@ -842,6 +862,8 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                 if path:
                     made['path'] = path
                 trail(made, part['tag'], data[part['data']:part['at'] + part['size']], world)
+                if not world:
+                    collided(made, part['tag'], data[part['data']:part['at'] + part['size']])
                 if part['tag'] == 'EASL' and not world:
                     sized_over(made, data[part['data']:part['at'] + part['size']])
                 if part['tag'] == 'FCOV':

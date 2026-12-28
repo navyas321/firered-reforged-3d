@@ -57,6 +57,9 @@ pub struct Step {
     /// Set as a particle is drawn: what its set's scale is times (its place's `by_size`; 0: nothing).
     #[serde(skip)]
     pub sized: f32,
+    /// Set as a particle is drawn: the height in the world of the ground its foe stands on (`Emitter::ground`).
+    #[serde(skip)]
+    pub floor_at: f32,
     pub fov: f32,
     pub handle: u32,
     pub file: String,
@@ -359,6 +362,8 @@ pub struct BornOf {
 pub struct Emitter {
     /// The height (record units, from its effect's root) of the level plane a particle ends on; none: it flies its whole life.
     pub floor: Option<f32>,
+    /// Let's Go's plane in the world: the height (record units over the field's ground) a particle is never under; it lies there.
+    pub ground: Option<f32>,
     /// With `floor`, `[speed kept, life lost]`: a particle that comes down there hops once by that share of its speed, then lies,
     /// and each meeting with the floor takes that share of its life.
     pub bounce: Option<[f32; 2]>,
@@ -2378,7 +2383,7 @@ impl Made {
         let mut out = Vec::new();
         for s in self.steps.iter().filter(|s| s.what == "particle" && s.at <= frame && s.from <= frame && (frame <= s.to.max(s.at) || self.outlives && !self.lets_go())) {
             let Some(emitters) = self.files.get(&s.file) else { continue };
-            let s = &Step { sized: self.sized_by("particle_place", s.handle, frame, &anchor), ..s.clone() };
+            let s = &Step { sized: self.sized_by("particle_place", s.handle, frame, &anchor), floor_at: anchor(1, 0).pos[1], ..s.clone() };
             let lens = self.before_lens(s, frame);
             let middle = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
             let origin = |f: f32| {
@@ -2558,7 +2563,11 @@ impl Made {
     fn flight(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, origin: &dyn Fn(f32) -> ([f32; 3], f32), when: f32, now: f32) -> [f32; 3] {
         let from = if self.goes_with(s, e, now) { when } else { born };
         let (world, yaw) = origin(from);
-        Anchor { pos: world, yaw }.place(tilted(self.flown(s, e, r, born, when, now), self.set_roll(s.handle, from)))
+        let mut at = Anchor { pos: world, yaw }.place(tilted(self.flown(s, e, r, born, when, now), self.set_roll(s.handle, from)));
+        if let Some(over) = e.ground {
+            at[1] = at[1].max(s.floor_at + over * UNIT);
+        }
+        at
     }
 
     /// The turn about x and z (radians) a set's latest turn command gives it by `frame`; its turn about the upright is the way it
@@ -2872,8 +2881,13 @@ impl Made {
             let pos = place(age);
             // The way it flies, from a frame of its own path about its emitter: a beam flies 0.00002 m a frame only to say its way, less than the
             // sway of the node it goes with, and lost in a battle's own numbers (its stage stands 4000 m off).
-            let flight: Option<([f32; 3], f32)> = (e.draw == "stretched" || e.draw == "heading" || e.draw == "along").then(|| {
-                let (a, b) = (self.flown(s, e, &r, born, born + (age - 1.).max(0.), frame), self.flown(s, e, &r, born, born + age.max(1.), frame));
+            let flight: Option<([f32; 3], f32)> = (e.draw == "stretched" || e.draw == "heading" || e.draw == "along" || e.stands == "way").then(|| {
+                let step = |from: f32, to: f32| (self.flown(s, e, &r, born, born + from, frame), self.flown(s, e, &r, born, born + to, frame));
+                let (mut a, mut b) = step((age - 1.).max(0.), age.max(1.));
+                // (a mesh that has stopped stands on as it set out)
+                if e.stands == "way" && (0..3).all(|i| (b[i] - a[i]).abs() < 1e-3) {
+                    (a, b) = step(0., 1.);
+                }
                 let yaw = origin(if follows { frame } else { born }).1;
                 let roll = self.set_roll(s.handle, if follows { frame } else { born });
                 let way = Anchor { pos: [0.; 3], yaw }.place(tilted(std::array::from_fn(|i| b[i] - a[i]), roll));
@@ -6026,6 +6040,43 @@ mod tests {
 
     /// HAIL while it stands: its stones hop on the ground and lie there for a while (Brilliant Diamond's collision: an eighth of
     /// the speed kept, a tenth of the life lost each time). Flown on through the ground, almost none was in any picture.
+    /// BUG-5e1a7c35 (EARTH POWER's rocks stood apart, all one way): a mesh that stands along its flight is told the way it left the ring.
+    #[test]
+    fn a_mesh_that_stands_along_its_flight_is_told_its_way_also_once_it_has_stopped() {
+        let made = Made::parse(r#"{"format":1,"move":{"rate":30,"end":90,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+            {"count":4,"parts":4,"duration":1,"life":60,"speed":10,"drag":0.5,"shape":"circle","radius":[100,100,100],"size":[1,1,1],"draw":"mesh","stands":"way",
+             "mesh":{"pos":[[0,0,0],[1,0,0],[0,0,1]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}}]}}"#).expect("reads");
+        for frame in [3., 50.] {
+            let rocks = made.sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. });
+            assert_eq!(rocks.len(), 4);
+            for rock in rocks {
+                let (way, out) = (rock.along.expect("its way"), [rock.pos[0], rock.pos[2]]);
+                let far = (out[0] * out[0] + out[1] * out[1]).sqrt();
+                assert!((way[0] * out[0] + way[2] * out[1]) / far > 0.999, "straight out from the ring's middle at {frame}: {way:?} {out:?}");
+            }
+        }
+    }
+
+    /// BUG-5e1a7c33 (PAY DAY's coins hang in the air): a particle pulled down comes down, and its file's ground holds it.
+    #[test]
+    fn a_pulled_particle_comes_down_and_rests_on_its_ground() {
+        let made = |ground: &str| Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":90,"steps":[{{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}}]}},"files":{{"f":[
+            {{"count":1,"life":60,"push":5,"direction":[0,1,0],"fall":[0,-0.5,0]{ground},"size":[1,1,1]}}]}}}}"#)).expect("reads");
+        let y = |m: &Made, frame: f32| m.sprites(frame, |_, _| Anchor { pos: [0., 0.3, 0.], yaw: 0. })[0].pos[1];
+        let held = made(r#","ground":0"#);
+        assert!(y(&held, 10.) > 0.3, "up first: {}", y(&held, 10.));
+        assert_eq!([y(&held, 40.), y(&held, 55.)], [0., 0.], "then on the ground, and it lies there");
+        assert!(y(&made(""), 55.) < 0., "with no ground said it falls on through");
+        // PAY DAY's coins by their own rows (METAPOD: its middle 0.3 m up): no higher than the rows carry them, and all lie at the end
+        let coins = Made::parse(r#"{"format":1,"move":{"rate":60,"end":200,"steps":[{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+            {"count":30,"duration":2,"every":22,"life":100,"speed":7.5,"push":5,"direction":[0,1,0],"radius":[3.22,3.22,3.22],"shape":"ball","arc":4.1888,"arc_from":-2.0944,
+             "tilt":[-1.5708,0,0],"fall":[0,-0.15,0],"drag":0.95,"ground":0,"size":[0.5,0.5,0.5]}]}}"#).expect("reads");
+        let heights = |frame: f32| -> Vec<f32> { coins.sprites(frame, |_, node| Anchor { pos: [0., if node == 0 { 0. } else { 0.3 }, 0.], yaw: 0. }).iter().map(|s| s.pos[1]).collect() };
+        let most = (1..100).flat_map(|f| heights(f as f32)).fold(0., f32::max);
+        assert!(most > 0.6 && most < 2.2, "they spray up and come down: {most}");
+        assert!(heights(95.).len() >= 30 && heights(95.).iter().all(|&y| y == 0.), "and lie on the ground: {:?}", heights(95.));
+    }
+
     #[test]
     fn a_particle_that_keeps_part_of_its_life_on_its_floor_hops_and_lies_there() {
         let text = r#"{"format":1,"move":{"rate":60,"end":90,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
