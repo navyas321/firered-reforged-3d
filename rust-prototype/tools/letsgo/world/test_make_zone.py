@@ -6108,6 +6108,22 @@ def test_lorelei_s_house_has_her_bed_cabinet_drawers_and_bookcase():
     said = {(r['part'] if 'part' in r else r['rule'], tuple(r['cells'])) for r in make_zone.furniture_rows(dict(zone='four_island_lorelei_house'))}
     assert ('bm_shelf01', (9, 1, 2, 1)) in said, "her bookcase is Let's Go's with books in it, not an empty steel case"
     assert {('rug', (3, 3, 6, 4)), ('rug', (4, 7, 1, 1))} <= said, "FireRed's rug under the table and its mat at the door"
+
+    class Pieces:      # the drawers and the case at their own sizes, as the game's files have them
+        low = {}
+        size = {'shelf05_1': (0.76, 0.69), 'bm_shelf01': (1.82, 0.60)}
+
+        def part(self, zone, part, **kw):
+            return part, set(), self.size[part][0], False
+    pair = [r for r in make_zone.furniture_rows(dict(zone='four_island_lorelei_house')) if r.get('part') in Pieces.size]
+    zone = dict(zone='four_island_lorelei_house', cells=['###########'] * 2 + ['...........'])
+    real, make_zone.furniture_rows = make_zone.furniture_rows, lambda z: pair
+    try:
+        out, _, _ = make_zone.furnished(zone, Pieces(), print)
+    finally:
+        make_zone.furniture_rows = real
+    ends = {p['model']: (p['at'][0] - Pieces.size[p['model']][0] / 2, p['at'][0] + Pieces.size[p['model']][0] / 2) for p in out}
+    assert abs(ends['bm_shelf01'][0] - ends['shelf05_1'][1]) < 0.03, 'no gap between her drawers and her bookcase: %s' % ends
 def test_the_path_runs_on_to_a_way_out_that_it_passes_by():
     """Green Path's ways into Pattern Bush: the path lay three cells west of the way in, lawn between (BUG-5e1a7bc4)."""
     zone = dict(zone='z', kind='route', cells=['##..##', '#...##', '......', '######'],
