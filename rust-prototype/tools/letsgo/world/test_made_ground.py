@@ -1548,3 +1548,12 @@ def test_a_rock_cell_no_walk_touches_is_drawn_as_rock_not_as_the_beach():
     assert faces[edge][1] == 'sand', 'the one a walk touches goes on as its ground: the maker stands a rock on it'
     lawn = dict(zone, floor=['ggggg'] + ['   gg'] * 3, floor_kinds={'g': 'grass'})
     assert made_ground.rock_field(lawn)[1][0, 3][1] == 'grass', 'a lawn carried over rock is as before'
+
+
+def test_two_columns_of_one_flight_climb_alike_where_the_ground_at_one_foot_lies_lower():
+    """Four Island (33,26): the sand south of one column lay at the water's height, that column climbed nearly a cell to its neighbour's half
+    and the flight stood as two halves at two heights (BUG-5e1a7bc1)."""
+    zone = dict(cells=['..', '..', '..'], floor=['gg', 'xx', 'gs'], floor_kinds={'g': 'grass', 'x': 'stairs', 's': 'sand'},
+                heights=[[81, 81], [56, 56], [31, -9]], kind='route')
+    stairs = {(0, 1), (1, 1)}
+    assert [made_ground.stair_rise(zone, stairs, x, 1) for x in (0, 1)] == [0.5, 0.5]
