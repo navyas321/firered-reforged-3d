@@ -4571,6 +4571,10 @@ fainted!".into(), id: None },
         };
         let theirs = cues(Some(&made(r#","waves":["b"]"#)));
         assert_eq!(theirs, (2, vec![Ask::Wave("a".into())], vec![(0.5, Ask::Wave("b".into()))]));
+        // A wave the file says is heard from one of the two is panned to that one's side, as FireRed pans a side's sounds.
+        let sided = made(r#","heard":1,"waves":["b"]},{"at":0,"to":0,"do":"sound","cue":"c","heard":0,"waves":["c"]"#);
+        let heard = cues(Some(&sided));
+        assert_eq!((heard.1, heard.2), (vec![Ask::Wave("a".into()), Ask::WaveAt("c".into(), -64)], vec![(0.5, Ask::WaveAt("b".into(), 63))]));
         let ours = cues(None);
         assert!(ours.0 == 3 && ours.2.iter().all(|(_, a)| !matches!(a, Ask::Wave(_))), "{ours:?}");
         assert_eq!(cues(Some(&made(""))), ours);
