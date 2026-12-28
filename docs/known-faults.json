@@ -4,7 +4,7 @@
     {
       "id": "made-added-places-unfinished",
       "area": "Sevii Islands",
-      "sees": "The Sevii Islands, the Safari Zone and the other places Let's Go does not have are not finished: flat lawns, torn cliffs, bare trees, and caves and rooms with walls missing.",
+      "sees": "On the Sevii Islands and in the Safari Zone some ledges are torn, strips of lawn lie on some beaches, and in places the way is shut with nothing standing there to show it. The Trainer Tower and LORELEI's house still lack a few of FireRed's furnishings.",
       "since": "2.0.0",
       "kind": "fault",
       "in_readme": false
@@ -76,11 +76,10 @@
     {
       "id": "view-hidden-in-places",
       "area": "Maps",
-      "sees": "In a few places something hides you or another person, as an awning by the S.S. ANNE or a tan sheet in the Safari Zone, or a pale glare lies on the walls.",
+      "sees": "When someone comes up and talks to you, they can stand hidden behind you.",
       "since": "1.3.2",
       "kind": "fault",
-      "in_readme": false,
-      "mended": true
+      "in_readme": false
     },
     {
       "id": "generic-move-looks",
