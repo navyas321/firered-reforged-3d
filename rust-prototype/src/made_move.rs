@@ -254,9 +254,9 @@ impl Picture {
         Self::way(&self.join)
     }
 
-    /// The same of its colour.
+    /// The same of its colour; 3: added with no clip (`sum`: the particle's colour is timed by what may pass one).
     pub fn joined_colour(&self) -> f32 {
-        Self::way(&self.colour_join)
+        if self.colour_join == "sum" { 3. } else { Self::way(&self.colour_join) }
     }
 
     fn way(join: &str) -> f32 {
@@ -1167,6 +1167,8 @@ pub struct Sprite {
     pub rgba: [f32; 4],
     /// The cell of the picture's sheet.
     pub cell: u32,
+    /// The cell of the second picture's sheet, where a mesh wears one apart.
+    pub worn_cell: u32,
     pub turn: f32,
     pub blend: Blend,
     /// The colour of the picture's dark parts, where it is another one.
@@ -2145,6 +2147,22 @@ impl Made {
         (pictures.into_values().collect(), models)
     }
 
+    /// The animations its models play, each once, as (the .glb, the animation's number in it): asked for with the models, or a model
+    /// stands in its bind pose until its own is read (VINE WHIP's vine was a stiff stick and its coils passed unplayed).
+    pub fn motions_drawn(&self) -> Vec<(&str, usize)> {
+        let mut motions = std::collections::BTreeSet::new();
+        for s in self.steps.iter().filter(|s| s.what == "model") {
+            let Some(file) = self.models.get(&s.file).filter(|file| self.animated.contains(file)) else { continue };
+            motions.insert((file.as_str(), 0));
+            for p in self.steps.iter().filter(|p| p.what == "model_state" && p.handle == s.handle) {
+                if let Some(index) = self.states.get(&s.file).and_then(|list| list.iter().position(|n| *n == p.state)) {
+                    motions.insert((file.as_str(), index));
+                }
+            }
+        }
+        motions.into_iter().collect()
+    }
+
     /// The table pictures its models' looks read, each once: asked for with the rest.
     pub fn tables_drawn(&self) -> Vec<&str> {
         let tables: std::collections::BTreeSet<&str> = self.looks.values().flat_map(HashMap::values).filter_map(|l| l.lit.as_ref())
@@ -2535,9 +2553,30 @@ impl Made {
         Some(emitters.iter().map(|e| if e.direction[2].abs() > e.direction[1].abs() { e.clone() } else { Emitter { direction: turn(e.direction), ..e.clone() } }).collect())
     }
 
+    /// A particle set's scale at `frame`: each of its scale steps eases to its three numbers, or, its word `relative` set, to those
+    /// times the scale that stands as it starts (a reading, BUG-5e1a7bfe: DARK PULSE's pool goes 0.5, then twice to 2.5 times that).
+    fn set_scale(&self, handle: u32, frame: f32) -> [f32; 3] {
+        let steps: Vec<&Step> = self.steps.iter().filter(|s| s.what == "particle_scale" && s.handle == handle && s.at <= frame).collect();
+        Self::scaled(&steps, frame).unwrap_or([1.; 3])
+    }
+
+    /// The scale steps `steps` of one set, as they stand at `frame`.
+    fn scaled(steps: &[&Step], frame: f32) -> Option<[f32; 3]> {
+        let mut now: Option<[f32; 3]> = None;
+        for (n, s) in steps.iter().enumerate() {
+            let said = s.scale.unwrap_or([1.; 3]);
+            let stood = if s.relative != 0 { Self::scaled(&steps[..n], s.at) } else { None };
+            let to = stood.map_or(said, |was| std::array::from_fn(|i| was[i] * said[i]));
+            let from = now.unwrap_or(to);
+            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            now = Some(std::array::from_fn(|i| from[i] + (to[i] - from[i]) * k));
+        }
+        now
+    }
+
     /// How large an emitter is made at a frame (`now`: the frame being drawn).
     fn emitter_scale(&self, s: &Step, when: f32, now: f32) -> [f32; 3] {
-        let own = self.along("particle_scale", s.handle, when, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
+        let own = self.set_scale(s.handle, when);
         let sized = if s.sized > 0. { s.sized } else { 1. };
         let own = own.map(|v| v * sized);
         match self.followed("particle", s.handle, now).filter(|p| p.on_scale != 0) {
@@ -2934,6 +2973,11 @@ impl Made {
                     }
                 })
             });
+            // (a worn sheet goes by its own keys, else it shows the first's cell)
+            let worn_cell = e.picture.as_ref().and_then(|p| p.second.as_deref()).map_or(0, |q| {
+                let cells = (q.across * q.down).max(1);
+                if q.frames_at.is_empty() { cell % cells } else { (at_keys(&q.frames_at, t, 1, 0.).clamp(0., 0.9999) * cells as f32) as u32 }
+            });
             let spin = e.spin + (r(11) - 0.5) * e.spin_random;
             let way = if r(31) < e.spin_flip { -1. } else { 1. };
             let turn = e.turn_random * (r(9) - 0.5) + way * (e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0) + turned;
@@ -3038,7 +3082,7 @@ impl Made {
             ([1, 2, 3].map(|a| at_keys(&e.dissolve, t, a, 1.)), alpha(&e.alpha_2, &e.alpha_2_low), own)
         });
         let masked = e.picture.as_ref().is_some_and(|p| p.third.is_some()) && e.places.is_empty();
-        let apart = (!e.places.is_empty() || masked).then(|| {
+        let mut apart = (!e.places.is_empty() || masked).then(|| {
             let wraps = e.picture.as_ref().map_or([0.; 6], |p| {
                 let ([a, b, c, d], [x, y]) = (p.wraps(), p.third_wraps());
                 [a, b, c, d, x, y]
@@ -3048,7 +3092,17 @@ impl Made {
                 false => placed(&e.places, if e.places_by_life { t } else { age }, r(30), wraps),
             }
         });
-        let sprite = Sprite { water: None, plus, dissolve, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
+        // A third picture that is a sheet lies in the cell of its particle's life.
+        if let (Some((lie, _)), Some(p)) = (apart.as_mut(), e.picture.as_ref().and_then(|p| p.third.as_ref())) {
+            let cells = p.across * p.down;
+            if cells > 1 {
+                let cell = ((t * cells as f32) as u32).min(cells - 1);
+                let [across, down] = [p.across as f32, p.down as f32];
+                let [sx, sy, ox, oy] = lie[2];
+                lie[2] = [sx / across, sy / down, (ox + (cell % p.across) as f32) / across, (oy + (cell / p.across) as f32) / down];
+            }
+        }
+        let sprite = Sprite { water: None, plus, dissolve, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, worn_cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
             // Each particle's own chance place, by the number `placed` takes for a card's.
             let at: [[f32; 2]; 2] = std::array::from_fn(|i| {
                 let [from, chance] = [&e.slide_at, &e.slide_chance].map(|v| v.get(i).copied().unwrap_or([0.; 2]));
@@ -4154,6 +4208,33 @@ mod tests {
         };
         assert!(far(0.) > 0.1, "born out from the middle: {}", far(0.));
         assert!((far(10.) / far(0.) - 0.9f32.powi(10)).abs() < 1e-3, "{} {}", far(10.), far(0.));
+    }
+
+    #[test]
+    fn a_moves_model_animations_are_asked_for_as_the_battle_opens() {
+        let made = |animated: &str| Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":100,"steps":[{{"at":0,"to":90,"do":"model","handle":1,"file":"a.gfbmdl"}},{{"at":30,"do":"model_state","handle":1,"state":"swing"}},{{"at":50,"do":"model_state","handle":1,"state":"a"}}]}},"files":{{}},"models":{{"a.gfbmdl":"models/a.glb"}},{animated}"states":{{"a.gfbmdl":["a","swing"]}}}}"#)).expect("a made-up move");
+        assert_eq!(made(r#""animated":["models/a.glb"],"#).motions_drawn(), [("models/a.glb", 0), ("models/a.glb", 1)]);
+        assert!(made("").motions_drawn().is_empty(), "a model with no animation of its own asks for none");
+    }
+
+    #[test]
+    fn a_worn_sheets_cell_goes_by_its_own_keys_or_the_firsts() {
+        let of = |keys: &str| {
+            let m = lone(&format!(r#"{{"count":1,"life":40,"size":[5,5,5],"picture":{{"file":"p","across":1,"down":8,"frames":8,"second":{{"file":"q","across":1,"down":8,"frames":6{keys}}}}}}}"#));
+            m.sprites(20., anchor)[0].clone()
+        };
+        let own = of(r#","frames_at":[[0,0.3125],[0.4999,0.3125],[0.5,0.6875],[1,0.6875]]"#);
+        assert_eq!((own.cell, own.worn_cell), (4, 5));
+        assert_eq!(of("").worn_cell, 4);
+    }
+
+    #[test]
+    fn a_third_picture_that_is_a_sheet_lies_in_the_cell_of_its_life() {
+        let of = |frame: f32| {
+            let m = lone(r#"{"count":1,"life":40,"size":[5,5,5],"picture":{"file":"p","across":1,"down":1,"frames":1,"second":{"file":"q","across":1,"down":1,"frames":1},"third":{"file":"r","across":1,"down":8,"frames":8,"join":"add"}}}"#);
+            m.sprites(frame, anchor)[0].apart.expect("the third's own place").0
+        };
+        assert_eq!((of(0.), of(20.), of(39.)), ([1., 0.125, 0., 0.], [1., 0.125, 0., 0.5], [1., 0.125, 0., 0.875]));
     }
 
     #[test]
@@ -5585,6 +5666,22 @@ mod tests {
         )
         .expect("the made-up move reads");
         assert_eq!((m.files["f"][0].bend, m.files["f"][1].bend), (Some([0.2, 0.1]), None));
+    }
+
+    #[test]
+    fn a_relative_scale_step_is_times_the_scale_that_stands() {
+        let made = |steps: &str| Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":60,"steps":[{steps}]}},"files":{{}}}}"#)).expect("reads");
+        let two = |word: u32| made(&format!(r#"{{"at":10,"do":"particle_scale","handle":1,"scale":[0.5,0.5,0.5],"relative":1}},
+            {{"at":26,"to":41,"do":"particle_scale","handle":1,"scale":[2,2.5,2],"relative":{word}}}"#));
+        let m = two(1);
+        assert_eq!(m.set_scale(1, 20.), [0.5; 3], "a first step multiplies one");
+        assert_eq!(m.set_scale(1, 33.5), [0.75, 0.875, 0.75]);
+        assert_eq!(m.set_scale(1, 50.), [1., 1.25, 1.]);
+        assert_eq!(two(0).set_scale(1, 50.), [2., 2.5, 2.], "without the word it is the scale itself");
+        assert_eq!(made(r#"{"at":0,"do":"particle_scale","handle":1,"scale":[1.5,1.5,1.5],"relative":1}"#).set_scale(1, 5.), [1.5; 3]);
+        let eased = made(r#"{"at":0,"do":"particle_scale","handle":1,"scale":[2,2,2]},{"at":10,"to":20,"do":"particle_scale","handle":1,"scale":[4,4,4]},
+            {"at":10,"do":"particle_scale","handle":1,"scale":[1.5,1.5,1.5],"relative":1}"#);
+        assert_eq!(eased.set_scale(1, 30.), [3.; 3], "times what stood as it started, not the ramp's end");
     }
 
     #[test]

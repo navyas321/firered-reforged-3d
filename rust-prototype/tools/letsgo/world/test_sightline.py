@@ -184,3 +184,14 @@ def test_every_walked_cell_in_a_box_of_ours_is_shown_or_listed():
             if not sightline.shown(drawn.near(*feet), feet, sightline.pitch_of(box), sightline.IN_PART):
                 found.setdefault(name, []).append(c)
     assert not found, found
+
+
+def test_a_box_starts_to_rise_a_cell_before_the_cell_that_needs_it():
+    """BUG-5e1a7bf8, Route 23 (12,19): the game takes a box by the cell he is in and eases the eye from there, so a box over the hidden cells
+    alone left him behind the ledge for the first steps of the walk into it."""
+    rock = block(-4, 4, 3.6, 3.8, 2.4)      # hides the second cell south from play's eye, not the first
+    cells = ['.', '.', '#', '#']
+    assert sightline.hidden_at_play(rock, sightline.walked_of(cells), None) == [(0, 1)]
+    out, unseen = laid(rock, cells)
+    assert not unseen and [b['box'] for b in out] == [[0, 0, 1, 2]], out
+    assert all(shown_by(sightline.taken(out, c), rock, c) for c in ((0, 0), (0, 1)))

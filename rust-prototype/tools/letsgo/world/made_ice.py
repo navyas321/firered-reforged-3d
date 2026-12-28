@@ -130,6 +130,23 @@ def _model(entries):
     return dict(textures=names, materials=materials), settings
 
 
+def pale_picture():
+    """The paler stone of a cave's floor (the ring round a gem's stone, the Dotted Hole's platform): flat pale stone, small flecks."""
+    rng = random.Random(17)
+    out = Image.new('RGB', (SIZE, SIZE), (222, 222, 212))
+    draw = ImageDraw.Draw(out)
+    for _ in range(420):
+        x, y, wide = rng.randrange(SIZE), rng.randrange(SIZE), rng.randrange(2, 6)
+        draw.ellipse((x, y, x + wide, y + wide), fill=rng.choice(((204, 204, 194), (212, 212, 202), (234, 234, 226))))
+    return out.convert('RGBA')
+
+
+def pale_material():
+    """(model of the material `stone_pale`, its settings, {name: picture})."""
+    model, settings = _model([_entry('stone_pale', [('Texture01', 'stone_pale')])])
+    return model, settings, dict(stone_pale=pale_picture())
+
+
 def material(snow=False):
     """(model of the materials `ice_made` and `ice_frost`, their settings, {name: picture})."""
     entries = [_entry('ice_made', [('Texture01', 'ice_made'), ('EmissionMap', 'ice_glow')], glow=True),

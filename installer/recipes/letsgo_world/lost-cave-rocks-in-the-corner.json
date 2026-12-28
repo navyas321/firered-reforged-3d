@@ -1,0 +1,10 @@
+{
+ "id": "lost-cave-rocks-in-the-corner",
+ "areas": [
+  "lost_cave_room2",
+  "lost_cave_room9"
+ ],
+ "changes": "A boulder FireRed draws in a cave behind other boulders, in a corner of the wall, is a rock and no block of wall",
+ "gains": "The rocks along the wall of two Lost Cave rooms are rocks again",
+ "at": "2.2.8"
+}
