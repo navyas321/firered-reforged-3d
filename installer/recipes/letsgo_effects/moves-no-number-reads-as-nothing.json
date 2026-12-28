@@ -1,0 +1,1 @@
+{"id": "moves-no-number-reads-as-nothing", "areas": "all", "changes": "Brilliant Diamond's colour channels that hold \"not a number\" are read as none of that colour (our reading), and the moves they held are made", "gains": "With Brilliant Diamond's files, Hidden Power, Psycho Shift, Cross Poison, Hex and Leaf Tornado play as their own", "at": "2.2.5"}

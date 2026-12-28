@@ -896,14 +896,16 @@ def test_a_materials_picture_is_placed_as_its_scale_offset_and_wrap_say():
     assert bd_particles.placed(quarter, (1.0, 1.0), (0.0, 0.0), (2, 2)) is quarter
 
 
-def test_a_colour_the_file_holds_no_number_for_holds_its_move():
-    """Two of Brilliant Diamond's emitters hold "not a number" for one channel of the second colour: the made file held it too and
-    the game could not read the file (number 440). No number is made up: the move keeps our look, and the maker writes none."""
+def test_a_colour_the_file_holds_as_no_number_is_read_as_nothing():
+    """Five moves' emitters hold "not a number" in one channel. It is read as 0, as a screen writes such a number (a reading, not
+    the file's word; this test held the move until that reading was taken). Only that: a number without end still holds it."""
     import json
-    broken = {'minMaxState': 0, 'maxColor': {'r': 0.4, 'g': float('nan'), 'b': 1.0, 'a': 1.0}}
-    e = bd_particles.emitter('made', system(CustomDataModule={'enabled': True, 'color1': broken}))
-    assert 'colour state' in e['unread']
-    json.dumps([e[k] for k in e if k.startswith(('colour', 'alpha', 'tint'))], allow_nan=False)
+    for bad, held in ((float('nan'), False), (float('inf'), True)):
+        record = {'minMaxState': 0, 'maxColor': {'r': 0.4, 'g': bad, 'b': 1.0, 'a': 1.0}}
+        e = bd_particles.emitter('made', system(CustomDataModule={'enabled': True, 'color1': record}))
+        assert ('colour state' in e.get('unread', ())) == held, bad
+        assert e['colour_2'] == [[0.0, 0.4, 0.0, 1.0]]
+        json.dumps([e[k] for k in e if k.startswith(('colour', 'alpha', 'tint'))], allow_nan=False)
 
 
 def test_a_flipbook_whose_picture_the_material_scales_shows_in_each_frame_that_part_of_the_placed_picture():

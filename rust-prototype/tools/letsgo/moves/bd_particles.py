@@ -63,6 +63,18 @@ def colour_record(rec):
     return None
 
 
+def numbers(e, x):
+    """`x` with 0 where the file holds "not a number" (read as a screen writes one; a reading). A number without end is none
+    either, and holds the move."""
+    if isinstance(x, (list, tuple)):
+        return type(x)(numbers(e, v) for v in x)
+    if isinstance(x, float) and not math.isfinite(x):
+        if x == x:
+            e['unread'].add('colour state')
+        return 0.0
+    return x
+
+
 def _at(keys, t):
     """The values of `keys` ([[time, value, ...], ...]) at `t`, straight between two keys and held past the ends."""
     before = keys[0]
@@ -90,20 +102,11 @@ def colours(e, t, stripe=None):
     custom data: a trail cannot carry the particle's two."""
     custom, over = t.get('CustomDataModule') or {}, t.get('ColorModule') or {}
 
-    def numbers(x):
-        """`x` with 0 where it holds no number (the file's own "not a number"), and the move held: none is made up."""
-        if isinstance(x, (list, tuple)):
-            return type(x)(numbers(v) for v in x)
-        if isinstance(x, float) and x != x:
-            e['unread'].add('colour state')
-            return 0.0
-        return x
-
     def read(rec):
         got = colour_record(rec)
         if got is None:
             e['unread'].add('colour state')
-        return numbers(got)
+        return numbers(e, got)
 
     def put(key, got):
         colour, alpha, low, pick = got
@@ -353,7 +356,7 @@ def trail_said(e, trail, turned=None):
                   'inherit': bool(trail.get('inheritParticleColor'))}
     aging = trail.get('colorOverLifetime') or {}
     if aging:
-        got = colour_record(aging)
+        got = numbers(e, colour_record(aging))
         if got is None:
             e['unread'].add('colour state')
         elif any(v != 1.0 for keys in got[:2] for key in keys for v in key[1:]):
