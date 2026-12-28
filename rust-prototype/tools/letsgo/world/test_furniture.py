@@ -112,9 +112,11 @@ def test_a_face_is_asked_its_height_only_over_its_own_ground(monkeypatch):
     assert [r["points"] for r in got if "points" in r] == [[[15.19, 0.52, 11.51], [15.84, 0.52, 11.51], [16.52, 0.52, 11.51]]]
 
 
-def test_a_light_card_of_the_room_takes_no_wall():
-    """Let's Go lays its glow as sheets named flame_*, across a whole room (Hideout B2F): no thing stands there, a picture may hang."""
-    wall = [[(0, 0, 100), (400, 0, 100), (400, 300, 100)], [(0, 0, 100), (400, 300, 100), (0, 300, 100)]]
-    glow = [[(0, 0, 130), (400, 0, 130), (400, 300, 130)]]
-    faces = furniture.walls([("made/wall_01", wall), ("made/flame_02", glow)], (0, 0))
-    assert faces and not faces[0]['taken'], faces
+def test_a_frame_as_wide_as_the_room_is_its_wall_and_a_small_one_is_a_thing():
+    """Let's Go says "flame" for frame: a Center's wall is com_pc_flame_01; a framed picture is a flame part too, and takes its place."""
+    frame = [[(0, 0, 100), (1000, 0, 100), (1000, 300, 100)], [(0, 0, 100), (1000, 300, 100), (0, 300, 100)]]
+    faces = furniture.walls([("made/com_pc_flame_01", frame)], (0, 0))
+    assert [(f['from'], f['to'], f['taken']) for f in faces] == [(0.0, 10.0, [])], faces
+    picture = [[(200, 150, 105), (300, 150, 105), (300, 220, 105)]]
+    faces = furniture.walls([("made/com_pc_flame_01", frame), ("made/flame01_02", picture)], (0, 0))
+    assert [t[4] for t in faces[0]['taken']] == ['flame01_02'], faces
