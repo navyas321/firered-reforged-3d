@@ -915,6 +915,14 @@ mod tests {
         assert!(WGSL.contains("fn sphere_at(") && WGSL.contains("p.places.z > 0.5"));
     }
 
+    /// PAY DAY's shower was white flecks (BUG-5e1a7b75): a lit mesh's own highlight was added all over it, wherever its picture is
+    /// bright. As on the models, it shows only where the light mirrored at the face meets the eye.
+    #[test]
+    fn a_lit_mesh_s_highlight_shows_only_where_the_light_mirrored_meets_the_eye() {
+        assert!(WGSL.contains("reflect(-sun, n)") && WGSL.contains("pow(clamp(dot(mirrored, eye), 0.0, 1.0), 3.0)"));
+        assert!(WGSL.contains("textureSampleLevel(shine, shine_sampler, own_place, 0.0).r * gloss"));
+    }
+
     /// The ice combiner's colour, from Let's Go's own program: a face seen edge on takes the whole rim of the second colour,
     /// one seen squarely none; the first picture mixes the second colour (three quarters of it) into the first.
     #[test]
