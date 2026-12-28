@@ -2662,13 +2662,13 @@ impl Made {
     fn flight(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, origin: &dyn Fn(f32) -> ([f32; 3], f32), when: f32, now: f32) -> [f32; 3] {
         match e.ground {
             Some(g) => self.grounded(s, e, r, born, origin, when, now, g),
-            None => self.placed(s, e, r, born, origin, when, now),
+            None => self.unstopped(s, e, r, born, origin, when, now),
         }
     }
 
     /// `flight` with no ground to stop it.
     #[allow(clippy::too_many_arguments)]
-    fn placed(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, origin: &dyn Fn(f32) -> ([f32; 3], f32), when: f32, now: f32) -> [f32; 3] {
+    fn unstopped(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, origin: &dyn Fn(f32) -> ([f32; 3], f32), when: f32, now: f32) -> [f32; 3] {
         let from = if self.goes_with(s, e, now) { when } else { born };
         let (world, yaw) = origin(from);
         Anchor { pos: world, yaw }.place(tilted(self.flown(s, e, r, born, when, now), self.set_roll(s.handle, from)))
@@ -2689,7 +2689,7 @@ impl Made {
         let (mut over, mut last) = (false, None);
         for k in 0..=age.floor() as u32 {
             let w = born + k as f32;
-            let (at, level) = (self.placed(s, e, r, born, origin, w, now), plane(w));
+            let (at, level) = (self.unstopped(s, e, r, born, origin, w, now), plane(w));
             if over && at[1] <= level {
                 let was: [f32; 3] = last.unwrap_or(at);
                 let way: [f32; 3] = std::array::from_fn(|a| at[a] - was[a]);
@@ -2698,7 +2698,7 @@ impl Made {
             over |= at[1] > level;
             last = Some(at);
         }
-        let mut at = self.placed(s, e, r, born, origin, when, now);
+        let mut at = self.unstopped(s, e, r, born, origin, when, now);
         if over {
             at[1] = at[1].max(plane(when));
         }

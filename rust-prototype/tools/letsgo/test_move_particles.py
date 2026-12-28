@@ -2427,3 +2427,11 @@ def test_hardens_star_keeps_its_eighth_turn():
 
 def test_psybeams_glow_keeps_its_quarter_turns():
     assert real_emitters('ew060', 'ew060_at_beam.ptcl')['glow']['turn3'] == [[1.5708, 0.0], [1.5708, 0.0], [0.0, 0.0]]
+
+
+def test_superpowers_bands_lie_as_modelled_round_the_feet():
+    """BUG-5e1a7bf6: the three zimen bands of ew276_muzzle_under switch every axis off and hold a full turn by chance in all three;
+    taken, each band tumbled into a dark blade in the lawn, where Let's Go shows a ring round the user."""
+    found = real_emitters('ew276', 'ew276_muzzle_under.ptcl')
+    for name in ('zimen_Copy1', 'zimen_Copy1_Copy1', 'zimen_Copy1_Copy2'):
+        assert 'turn_random' not in found[name] and not any(v for v, _ in found[name].get('turn3', [])), name
