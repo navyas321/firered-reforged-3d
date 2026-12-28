@@ -2727,25 +2727,49 @@ def way_shades(zone, pieces):
     return rows, files
 
 
-def way_flanked(zone):
-    """`zone` with a fir on each side of every way out that runs between trees, as far in as its shade reaches: where FireRed's side cells
-    were left open rock the gap read wider than one tree and its dark as a mat on a lawn (BUG-5e1a7bc4)."""
-    walls, cells = zone.get('walls'), zone.get('cells')
-    if not walls or not cells:
-        return zone
-    rows = [list(r) for r in walls]
+def way_runs(zone):
+    """[(the way's door, its side cells, [its cells outward, row by row])] of every way out that runs between trees: from the door's own row
+    to the map's edge, or to a tree across it (BUG-5e1a7bc4)."""
+    walls, out = zone.get('walls'), []
+    if not walls:
+        return out
+    inside = lambda x, z: 0 <= z < len(walls) and 0 <= x < len(walls[z])
     for d in zone.get('doors', ()):
         if not d.get('dir') or not d.get('cells'):
             continue
         dx, dz = WAY[d['dir']]
         xs, zs = [c[0] for c in d['cells']], [c[1] for c in d['cells']]
         sides = [(min(xs) - 1, min(zs)), (max(xs) + 1, min(zs))] if dz else [(min(xs), min(zs) - 1), (min(xs), max(zs) + 1)]
-        inside = lambda x, z: 0 <= z < len(rows) and 0 <= x < len(rows[z])
         if not all(inside(x, z) and walls[z][x] == 't' for x, z in sides):
             continue
-        for k in range(1, made_gates.SHADE_DEEP):
+        rows, k = [], 0
+        while True:
+            row = [(x + dx * k, z + dz * k) for x, z in d['cells']]
+            if not all(inside(x, z) and walls[z][x] != 't' for x, z in row):
+                break
+            rows.append(row)
+            k += 1
+        out.append((d, sides, rows))
+    return out
+
+
+def way_cleared(zone):
+    """{(x, z)}: the cells a way out between trees runs over: nothing stands there, so the way never reads as shut."""
+    return {c for _, _, rows in way_runs(zone) for row in rows for c in row}
+
+
+def way_flanked(zone):
+    """`zone` with a fir on each side of every way out that runs between trees, all the way to the map's edge: where FireRed's side cells
+    were left open rock the gap read wider than one tree (BUG-5e1a7bc4)."""
+    walls, cells = zone.get('walls'), zone.get('cells')
+    if not walls or not cells:
+        return zone
+    rows = [list(r) for r in walls]
+    for d, sides, run in way_runs(zone):
+        dx, dz = WAY[d['dir']]
+        for k in range(1, len(run)):
             for x, z in ((x + dx * k, z + dz * k) for x, z in sides):
-                if inside(x, z) and cells[z][x] == '#' and walls[z][x] in '? ':
+                if 0 <= z < len(rows) and 0 <= x < len(rows[z]) and cells[z][x] == '#' and walls[z][x] in '? g':
                     rows[z][x] = 't'
     out = [''.join(r) for r in rows]
     return zone if out == list(walls) else dict(zone, walls=out)
@@ -2788,8 +2812,14 @@ def way_open(zone):
             while cell:
                 rows[cell[1]][cell[0]] = ground
                 cell = seen[cell]
+    kinds_, cleared = dict(kinds), way_cleared(zone) if zone.get('tileset') in WOODS else set()
+    if cleared:      # out of a wood FireRed draws a sand path to the map's edge
+        letter = next((k for k, v in kinds_.items() if v == 'path'), 'p')
+        kinds_[letter] = 'path'
+        for x, z in cleared:
+            rows[z][x] = letter
     out = [''.join(r) for r in rows]
-    return zone if out == list(floor) else dict(zone, floor=out)
+    return zone if out == list(floor) else dict(zone, floor=out, floor_kinds=kinds_)
 
 
 def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
@@ -2801,7 +2831,8 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     cells, out = zone.get('cells', []), []
     # a way out takes no plant, neither the kind's own length nor its block: its cell and the one past it stay open lawn or path
     open_ways = {(x, z) for x, z in way_cells(zone) if zone.get('walls') and 0 <= z < len(zone['walls']) and 0 <= x < len(zone['walls'][z]) and zone['walls'][z][x] in PLANTS}
-    taken = set(taken) | open_ways | made_ground.pier_heads(zone) | {(x, z) for x, z, _ in zone.get('hall_deck', ())}      # (a harbour hall's deck is pier: no wall piece)
+    cleared = way_cleared(zone)
+    taken = set(taken) | open_ways | cleared | made_ground.pier_heads(zone) | {(x, z) for x, z, _ in zone.get('hall_deck', ())}      # (a harbour hall's deck is pier: no wall piece)
     open_ = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '# ~'}
     wet = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~'}
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
@@ -2922,7 +2953,7 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
                 if (x, z) in low:
                     out += [dict(model=uri, at=[round(x + dx, 4), round(height(x, z) + up, 4), round(z + dz, 4)], turn=turn, scale=[1, 1, 1], dress=True)
                             for uri, up, dx, dz, reach, turn in cover_at(dress['cover'], x, z)
-                            if not any((u, v) in open_ for u in range(math.floor(x + dx - reach), math.floor(x + dx + reach) + 1)
+                            if not any((u, v) in open_ or (u, v) in cleared for u in range(math.floor(x + dx - reach), math.floor(x + dx + reach) + 1)
                                        for v in range(math.floor(z + dz - reach), math.floor(z + dz + reach) + 1) if (u, v) != (x, z))]
                 continue
             deep = 'wall_scale' in dress and walls and walls[z][x] == 't'      # a wood: a tree on every cell of it, not only its edge
@@ -5972,6 +6003,8 @@ class Maker:
                     log('world: %s: %d cells behind our houses closed' % (name, len(shut_in)))
                 solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)      # D-1561
                 blind = unseen.cells(world, name, zone, placed_, solid, own=bool(key))      # a wall nobody sees is stood up
+                cleared = way_cleared(zone)
+                blind = [c for c in blind if tuple(c) not in cleared]
                 if zone.get('walls') and not key:      # a way out is no wall nobody sees: a hedge there shut it (BUG-5e1a7bc4)
                     blind = [c for c in blind if tuple(c) not in way_cells(zone) or zone['walls'][c[1]][c[0]] not in PLANTS]
                 if blind:
