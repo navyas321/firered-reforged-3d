@@ -1408,7 +1408,7 @@ mod tests {
         use super::{drawn, made_move, mesh_turn};
         use bevy::prelude::{Quat, Vec3};
         let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
-            {"count":1,"life":60,"size":[1,4,1],"draw":"along","speed":0.005,"direction":[0,0,1]}]}}"#;
+            {"count":1,"life":60,"size":[1,4,1],"draw":"along","push":0.005,"direction":[0,0,1]}]}}"#;
         let made = made_move::Made::parse(text).expect("the made-up move reads");
         let s = made.sprites(10., |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. }).remove(0);
         let way = Vec3::from(s.along.expect("it is told the way it flies"));
