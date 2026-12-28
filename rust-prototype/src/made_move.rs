@@ -389,6 +389,8 @@ pub struct Emitter {
     pub arc_from: f32,
     /// Let's Go: a circle in this many equal parts, one particle to each in turn (0: each by chance).
     pub parts: u32,
+    /// Let's Go: a ball in this many equal parts, one particle to each (0: each by chance).
+    pub sphere_parts: u32,
     /// The `points` shape: where particles are born and the way they fly, [x, y, z, nx, ny, nz] each.
     pub points: Vec<[f32; 6]>,
     /// A donut: units from its ring to the skin of its tube.
@@ -1336,6 +1338,17 @@ fn trail(e: &Emitter, start: f32, frame: f32, last: f32, at: &dyn Fn(f32) -> [f3
 
 /// The particles an emitter that starts at `start` has fired by `frame` and that may still live, as (their number, when born).
 /// Nothing is fired after `last`.
+/// The turn `turn` (what it makes of a vector) as the angles `[x, y, z]` a sprite hands on: turned about z, then x, then y
+/// (`tilted`). Where x stands straight up or down, the whole turn about the upright is said by y.
+fn euler_yxz(turn: impl Fn([f32; 3]) -> [f32; 3]) -> [f32; 3] {
+    let [right, up, ahead] = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]].map(turn);
+    let x = (-ahead[1]).clamp(-1., 1.).asin();
+    if ahead[1].abs() > 0.999_999 {
+        return [x, (-right[2]).atan2(right[0]), 0.];
+    }
+    [x, ahead[0].atan2(ahead[2]), right[1].atan2(up[1])]
+}
+
 fn births(e: &Emitter, start: f32, frame: f32, last: f32, keep: f32) -> Vec<(u32, f32)> {
     let cycle = if e.again && e.duration > 0. { e.duration } else { f32::INFINITY };
     // (a prewarmed loop began a loop and a life before it was asked for)
@@ -2570,7 +2583,15 @@ impl Made {
             // (the second chance is the turn about the shape: in equal parts, each particle takes the next)
             // (9, 11, 12, 16 to 18 and 20 are the turns: a part born with another takes that one's)
             let turner = |d: u32| e.turns_with.filter(|_| matches!(d, 9 | 11 | 12 | 16..=18 | 20)).unwrap_or(n as u32);
-            let r = |d: u32| if d == 2 && e.parts > 0 { (index % e.parts) as f32 / e.parts as f32 } else { roll(s.handle, turner(d), index, d) };
+            // (a ball's parts stand on an even spiral: the height by the part's number, the turn by the golden share; the engine's own
+            // table of points is not in the files, a reading)
+            let ball = (e.sphere_parts > 0 && e.shape == "sphere").then(|| index % e.sphere_parts);
+            let r = |d: u32| match ball {
+                Some(k) if d == 1 => (k as f32 + 0.5) / e.sphere_parts as f32,
+                Some(k) if d == 2 => (k as f32 * 0.618_034).fract(),
+                _ if d == 2 && e.parts > 0 => (index % e.parts) as f32 / e.parts as f32,
+                _ => roll(s.handle, turner(d), index, d),
+            };
             let life = e.life * (1. - e.life_random * r(0));
             let age = frame - born;
             // A trail that does not go with its particle is seen until its tail reaches the particle's end.
@@ -2720,13 +2741,22 @@ impl Made {
         };
         // A part in its emitter's own plane stands as that emitter does in the world: the row's heading is turned about the upright
         // ahead of everything else (a card with no turn of the emitter's keeps its own in that plane, a mesh about the upright).
-        let turn3 = if e.draw == "own" {
+        // A card born turned (its `turn3`): the corner turns about y, then z (with the card's own turn), then x, inside the
+        // emitter's plane and the set's turn; a flat card lies first as a flat one does.
+        let born_card = e.mesh.is_none().then_some(e.turn3).flatten().zip(turn3).filter(|_| e.draw == "own" || e.draw == "flat").map(|(t, [x, ny, _])| {
+            let z = t[2][0] * (1. - t[2][1] * r(18)) + turn;
+            move |v: [f32; 3]| tilted(tilted(tilted(v, [0., -ny, 0.]), [0., 0., z]), [x, 0., 0.])
+        });
+        let turn3 = if e.draw == "flat" {
+            born_card.map(|born| euler_yxz(|v| born(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.]))))
+        } else if e.draw == "own" {
             let yaw = origin(if follows { frame } else { born }).1;
             let still = if e.mesh.is_some() { [0., turn, 0.] } else { e.plane.map_or([0., 0., turn], |p| [p[0], p[1], turn + p[2]]) };
-            let [x, y, z] = turn3.unwrap_or(still);
+            let [x, y, z] = if born_card.is_some() { e.plane.unwrap_or_default() } else { turn3.unwrap_or(still) };
             // (and the set's own roll, which its place above took too)
             let [roll_x, _, roll_z] = self.set_roll(s.handle, if follows { frame } else { born });
-            Some([x + roll_x, y + yaw, z + roll_z])
+            let outer = [x + roll_x, y + yaw, z + roll_z];
+            Some(born_card.map_or(outer, |born| euler_yxz(|v| tilted(born(v), outer))))
         } else {
             turn3
         };
@@ -3478,6 +3508,72 @@ mod tests {
             let apart = (turns[(i + 1) % 5] - turns[i]).rem_euclid(360.);
             assert!((apart - 72.).abs() < 1., "{turns:?}");
         }
+    }
+
+    /// The sprites of one set at the origin heading `yaw`, ten frames in.
+    fn set_at(emitters: &str, yaw: f32) -> Vec<Sprite> {
+        let text = r#"{"format":1,"move":{"rate":30,"end":100,"steps":[{"at":0,"to":50,"do":"particle","handle":1,"file":"f"},
+            {"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}]},"files":{"f":[EMITTERS]}}"#;
+        Made::parse(&text.replace("EMITTERS", emitters)).expect("the made-up move reads").sprites(10., |_, _| Anchor { pos: [0.; 3], yaw })
+    }
+
+    const GLOW: &str = r#"{"count":1,"life":120,"size":[100,500,100],"draw":"own","pivot":[0,0.4,0],"turn3":[[1.5708,0],[1.5708,0],[0,0]]}"#;
+
+    /// PSYBEAM's glow (BUG-5e1a7bfd, design part D): born a quarter about x and a quarter about y, it lies along the beam.
+    #[test]
+    fn a_card_in_its_emitters_plane_is_laid_by_its_turn_at_birth() {
+        let corners = |emitter: &str| -> [[f32; 2]; 3] {
+            let s = set_at(emitter, 0.).remove(0);
+            let (turn, [w, l]) = (s.turn3.expect("laid in its plane"), s.size);
+            let at = |a: [f32; 3], b: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| a[i] + b[i]) };
+            let middle = at(s.pos, tilted([0., 0.4 * l, 0.], turn));
+            let all: Vec<[f32; 3]> = [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]].iter().map(|[a, b]| at(middle, tilted([a * w, b * l, 0.], turn))).collect();
+            std::array::from_fn(|k| [all.iter().map(|c| c[k]).fold(f32::MAX, f32::min), all.iter().map(|c| c[k]).fold(f32::MIN, f32::max)])
+        };
+        let near = |a: [[f32; 2]; 3], b: [[f32; 2]; 3]| (0..3).all(|k| (0..2).all(|n| (a[k][n] - b[k][n]).abs() < 1e-3));
+        let turned = corners(GLOW);
+        assert!(near(turned, [[0., 0.], [-0.5, 0.5], [-0.5, 4.5]]), "{turned:?}");
+        let upright = corners(&GLOW.replace(r#","turn3":[[1.5708,0],[1.5708,0],[0,0]]"#, ""));
+        assert!(near(upright, [[-0.5, 0.5], [-0.5, 4.5], [0., 0.]]), "{upright:?}");
+    }
+
+    #[test]
+    fn a_cards_turn_goes_about_y_then_z_then_x() {
+        let s = set_at(&GLOW.replace("[[1.5708,0],[1.5708,0],[0,0]]", "[[0.3,0],[0.5,0],[0.7,0]]"), 0.).remove(0);
+        let turn = s.turn3.expect("laid in its plane");
+        let (a, c, b) = (0.3_f32, 0.5_f32, 0.7_f32);
+        let up = [-b.sin(), a.cos() * b.cos(), a.sin() * b.cos()];
+        let across = [c.cos() * b.cos(), b.sin() * c.cos() * a.cos() + a.sin() * c.sin(), a.sin() * c.cos() * b.sin() - a.cos() * c.sin()];
+        let (y, x) = (tilted([0., 1., 0.], turn), tilted([1., 0., 0.], turn));
+        assert!((0..3).all(|i| (y[i] - up[i]).abs() < 1e-4 && (x[i] - across[i]).abs() < 1e-4), "{y:?} {x:?}");
+    }
+
+    #[test]
+    fn a_card_and_a_mesh_laid_by_a_quarter_about_x_lie_on_one_axis() {
+        let card = r#"{"count":1,"life":120,"size":[100,500,100],"draw":"own","turn3":[[1.5708,0],[0,0],[0,0]]}"#;
+        let mesh = r#"{"count":1,"life":120,"size":[1,1,1],"draw":"own","turn3":[[1.5708,0],[0,0],[0,0]],"mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}}"#;
+        for yaw in [0., -std::f32::consts::FRAC_PI_2] {
+            let long: Vec<[f32; 3]> = set_at(&format!("{card},{mesh}"), yaw).iter().map(|s| tilted([0., 1., 0.], s.turn3.expect("laid"))).collect();
+            assert_eq!(long.len(), 2);
+            assert!((0..3).all(|i| (long[0][i] - long[1][i]).abs() < 1e-4) && long[0][1].abs() < 1e-3, "{long:?}");
+        }
+    }
+
+    /// JUMP KICK's rays (BUG-5e1a7be5): the file's ball in equal parts, twenty streaks to every side, not by chance.
+    #[test]
+    fn a_ball_in_equal_parts_spreads_its_births_evenly() {
+        let m = lone(r#"{"count":20,"life":30,"size":[5,5,5],"shape":"sphere","sphere_parts":20,"radius":[10,10,10],"speed":5,"draw":"stretched"}"#);
+        let unit = |v: [f32; 3]| { let n = v.iter().map(|c| c * c).sum::<f32>().sqrt(); v.map(|c| c / n) };
+        let ways: Vec<[f32; 3]> = m.sprites(2., anchor).iter().map(|s| unit(s.along.expect("flies"))).collect();
+        assert_eq!(ways.len(), 20);
+        for (i, a) in ways.iter().enumerate() {
+            for b in &ways[i + 1..] {
+                let cos: f32 = (0..3).map(|k| a[k] * b[k]).sum();
+                assert!(cos < 0.3f32.cos(), "{a:?} {b:?}");
+            }
+        }
+        let sum: f32 = (0..3).map(|k| ways.iter().map(|w| w[k]).sum::<f32>().powi(2)).sum::<f32>().sqrt();
+        assert!(sum < 2., "{ways:?}");
     }
 
     /// How far the births of forty lie apart on each axis.

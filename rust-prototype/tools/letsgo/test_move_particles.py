@@ -1126,7 +1126,7 @@ def test_a_mesh_of_stand_one_says_it_faces_the_eye():
 
 def test_a_card_whose_standing_is_not_known_says_so(monkeypatch):
     monkeypatch.setattr(lg_particles, 'ON', frozenset())
-    e = lg_particles.emitter('made', block(bytes_=[(0x8aa, 7)]))
+    e = lg_particles.emitter('made', block(bytes_=[(0x8aa, 7)], floats=[(0x704, 1.571)]))     # turned from the camera's yaw by its own angle
     assert 'stand 7' in e['unread'] and 'draw' not in e
     assert 'unread' not in lg_particles.emitter('made', block(bytes_=[(0x8aa, 2)]))
     own = block(bytes_=[(0x8aa, 3)])
@@ -1743,7 +1743,9 @@ def test_a_world_emitter_is_turned_as_its_file_says():
         return lg_particles.read(vfxb(block(floats=floats, bytes_=[(0x8aa, 3)] if own else []), block()), world=world)[0]
     assert read(True, (0.0, 1.5708, 0.0))['tilt'] == [0.0, 1.5708, 0.0]
     assert [round(v, 4) for v in read(True, (-0.6109, 0.0, 0.0), own=True)['plane']] == [-0.6109, 0.0, 0.0]
-    assert 'plane' not in read(False, (-0.6109, 0.0, 0.0), own=True) and 'plane' not in read(True, (-0.6109, 0.0, 0.0))
+    # a move's card keeps its plane's turn too (BUG-5e1a7bfd, PSYBEAM's lines); a card of no plane has none
+    assert [round(v, 4) for v in read(False, (-0.6109, 0.0, 0.0), own=True)['plane']] == [-0.6109, 0.0, 0.0]
+    assert 'plane' not in read(True, (-0.6109, 0.0, 0.0))
 
 
 def test_a_world_part_marked_never_to_die_is_born_once_and_stays():
