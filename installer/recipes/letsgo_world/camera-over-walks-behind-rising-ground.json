@@ -1,0 +1,1 @@
+{"id": "camera-over-walks-behind-rising-ground", "areas": ["road002_2", "road008", "road010_2", "road022", "road023", "road023_2", "town002"], "changes": "Camera boxes where higher ground hides the walk: 7 places, 11 boxes, 102 walked cells", "gains": "RED is seen where a bank or a cliff stood before him", "at": "2.2.6"}

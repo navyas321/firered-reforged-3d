@@ -136,6 +136,12 @@ def ledges(origin, width, height, walls, heights, floor):
     return out
 
 
+def met_grass(found, walked, under, rows):
+    """The grass cells a zone is written with: walked, under no terrace, and no ledge's (the game reads a grass cell as tall grass, so
+    a ledge named here lost its jump)."""
+    return sorted([list(c) for c in found if c in walked and c not in under and rows[c[1]][c[0]] not in '^v<>'])
+
+
 def grass(origin, width, height, patches):
     """The cells whose middle a patch of tall grass covers."""
     if not len(patches):

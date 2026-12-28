@@ -188,8 +188,10 @@ def test_a_shut_pool_lies_at_one_height_a_bank_under_its_lowest_walk(monkeypatch
 def test_a_pond_walked_through_is_a_hollow_with_its_water_under_the_lawn():
     """Four Island: FireRed's small ponds (MB_PUDDLE) lay as flat panes on the lawn (BUG-5e1a7bba)."""
     got = added_cells.applied(place(['...'], {(1, 0): 0x16}), dict(zone(['...']), spots=[{'cell': [1, 0], 'at': [1.5, 0, 0.5]}]))
-    assert got['heights'] == [[0, -added_cells.BATH, 0]]
-    assert got['spots'][0]['at'][1] == -added_cells.BATH / 100
+    # BUG-5e1a7bc1: a pond is waded with feet wet, not sat in: its floor lies a little under the lawn, not at the spa's depth, or the near
+    # bank stands up to RED's knees; the water over that floor (make_zone.SPA_DEPTH) still lies under the lawn
+    assert got['heights'] == [[0, -added_cells.PUDDLE_DEPTH, 0]] and 0.08 < added_cells.PUDDLE_DEPTH / 100 <= 0.12 < added_cells.BATH / 100
+    assert got['spots'][0]['at'][1] == -added_cells.PUDDLE_DEPTH / 100
     assert 'bath' not in got, 'its water lies over the sunk floor, under the lawn, not at the rim'
 
 

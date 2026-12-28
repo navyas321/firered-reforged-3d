@@ -6,6 +6,7 @@ use bevy::camera::visibility::RenderLayers;
 use super::made_light;
 use super::presentation::SceneSun;
 use super::letsgo_material::LgSeen;
+use super::gpu_uploads::GpuUploads;
 use super::made_material::{lit_way, program_part, sphere_place, Bend, Bending, Glow, Glowing, Held as ProgramHeld, Particle, ProgramPart, TwoColour};
 use bevy::gltf::GltfMaterialName;
 use super::move_kit::Kit;
@@ -380,6 +381,16 @@ fn arena_leaves(gone: bool, parts_in: bool, held: &mut Option<u32>, serial: u32)
     leaves
 }
 
+/// Whether the models of a move's own stage are on the screen: in the world (`in_world`), every pipeline built, and on the card
+/// since the picture they came in (`since`). In the world alone is not yet seen: EARTHQUAKE began with five pictures of blue.
+fn stage_drawn(in_world: bool, pipelines_idle: bool, since: &mut Option<u64>, card: GpuUploads) -> bool {
+    if !in_world {
+        *since = None;
+        return false;
+    }
+    pipelines_idle && card.done_since(*since.get_or_insert(card.extracts))
+}
+
 #[cfg(test)]
 mod moves_stage_tests {
     use super::*;
@@ -395,6 +406,24 @@ mod moves_stage_tests {
         assert!(arena_leaves(true, false, &mut held, 1), "a part that comes later");
         assert!(!arena_leaves(false, true, &mut held, 1), "the file brings the arena back");
         assert!(!arena_leaves(true, false, &mut held, 2), "the next look waits again");
+    }
+
+    /// EARTHQUAKE still began with five pictures of bare blue: the floor's meshes were in the world and not yet on the screen (its
+    /// pipeline and pictures on their way to the card). The stage counts as standing once the render side has them.
+    #[test]
+    fn a_moves_stage_stands_once_it_is_drawn_and_not_merely_in() {
+        let mut since = None;
+        let mut card = GpuUploads { render_side: true, extracts: 10, ..Default::default() };
+        assert!(!stage_drawn(false, true, &mut since, card), "not in the world");
+        assert!(!stage_drawn(true, true, &mut since, card), "in this picture: not on the card yet");
+        card.extracts = 12;
+        assert!(!stage_drawn(true, false, &mut since, card), "a pipeline is still being built");
+        card.unprepared = 1;
+        assert!(!stage_drawn(true, true, &mut since, card), "a picture of its own is still on its way");
+        card.unprepared = 0;
+        assert!(stage_drawn(true, true, &mut since, card), "drawn");
+        assert!(!stage_drawn(false, true, &mut since, card), "gone: the next look counts again");
+        assert_eq!(since, None);
     }
 }
 
@@ -711,7 +740,7 @@ pub(super) fn draw(
     mut models_up: Query<(Entity, &mut MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>)>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     // The Pokemon, and their models' own points by name.
-    (mut pokemon, parts, bones, meshes_up, mut left): (Query<(Entity, &mut models::Character)>, Query<&Children>, Query<(&Name, &GlobalTransform)>, Query<(), With<Mesh3d>>, Local<Option<u32>>),
+    (mut pokemon, parts, bones, meshes_up, mut left, pipelines, card, mut in_since): (Query<(Entity, &mut models::Character)>, Query<&Children>, Query<(&Name, &GlobalTransform)>, Query<(), With<Mesh3d>>, Local<Option<u32>>, Option<Res<super::title_gate::PipelinesIdle>>, Option<Res<GpuUploads>>, Local<Option<u64>>),
 ) {
     move_stage.0 = false;
     if !screen.active {
@@ -901,7 +930,8 @@ pub(super) fn draw(
         (graphs.add(graph), node, clip)
     };
     let in_the_world = standing.iter().all(|s| models_up.iter().any(|(e, was, _)| was.handle == s.handle && was.file == s.file && parts.iter_descendants(e).any(|d| meshes_up.contains(d))));
-    move_stage.0 = arena_leaves(stage.arena_gone, in_the_world, &mut left, look.serial);
+    let on_screen = stage_drawn(in_the_world, pipelines.is_none_or(|p| p.0), &mut in_since, card.as_deref().copied().unwrap_or_default());
+    move_stage.0 = arena_leaves(stage.arena_gone, on_screen, &mut left, look.serial);
     for s in standing {
         let place = Transform { translation: Vec3::from(s.pos), rotation: Quat::from_euler(EulerRot::YXZ, s.rot[1], s.rot[0], s.rot[2]), scale: Vec3::from(s.scale) };
         match models_up.iter_mut().find(|(_, was, _)| was.handle == s.handle && was.file == s.file) {

@@ -1517,6 +1517,8 @@ pub(super) struct Player {
     ghost_cry: Option<String>,
     /// Each side's Pokemon has fainted and is gone from the stage.
     pub gone: [bool; 4],
+    /// Each side's Pokemon has begun its fall and no other has been sent out there.
+    pub down: [bool; 4],
     /// A trainer's Pokemon that has not been sent out yet in the opening: its card is not shown until its send-out begins (FireRed shows the
     /// healthbox with the Pokemon, after the trainer's ball row).
     pub unsent: [bool; 4],
@@ -2397,6 +2399,7 @@ impl Player {
                         // A trainer's Pokemon and the player's own go back in Let's Go's light as they fall; a wild one has no ball.
                         let lit = !(self.wild && *side & 1 == 1) && self.start_light("ee620", *side);
                         self.faints_shown[*side] += 1;
+                        self.down[*side] = true;
                         self.view = Some(View::Main);
                         self.held_gone[*side] = false;
                         // MO-22: wide and a little low; no hold. No ring under it as it falls: its marks are cleared.
@@ -2710,6 +2713,7 @@ impl Player {
                     self.balls[side] = ball;
                     self.boxes[side] = Some(b);
                     self.gone[side] = false;
+                    self.down[side] = false;
                     self.inside[side] = 1.;
                 }
                 _ => {}
@@ -2771,6 +2775,7 @@ impl Player {
                     self.lunge.swap(a, b);
                     self.walking.swap(a, b);
                     self.gone.swap(a, b);
+                    self.down.swap(a, b);
                     self.unsent.swap(a, b);
                     self.held_gone.swap(a, b);
                     self.mon_pose.swap(a, b);
@@ -6564,6 +6569,19 @@ RATTATA") } else { name.to_string() };
     }
 
     /// A double battle has four battlers (0 and 2 the player's, 1 and 3 the foe's): the second Pokemon of either side faints like the first.
+    #[test]
+    fn a_pokemon_is_down_from_its_fall_until_another_is_sent_out_there() {
+        let mut p = Player::default();
+        p.begin(vec![Beat::Act(Act::Faint { side: 1 }), Beat::Choose]);
+        for _ in 0..600 {
+            p.step(1. / 60., false, false);
+        }
+        assert_eq!(p.down, [false, true, false, false], "the fall has begun");
+        p.chosen(vec![Beat::SendOut(BoxMon { side: 1, name: "PIDGEY".into(), species: "Pidgey".into(), level: 3, hp: 1, max: 1, status: 0, form: None }, 4), Beat::Choose]);
+        p.step(1. / 60., false, false);
+        assert_eq!(p.down, [false; 4], "a new one stands");
+    }
+
     #[test]
     fn each_of_a_double_battle_s_four_faints() {
         let mut p = Player::default();
