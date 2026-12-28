@@ -626,6 +626,16 @@ def test_the_whole_backgrounds_switch_is_the_background_and_the_cameras_ground_w
     assert made.NOTHING_READ['CameraCheckGroundFlg'] in lg_particles.ON
 
 
+def test_a_scale_of_the_waists_node_is_the_whole_pokemons():
+    from moves import bd
+
+    def command(node):
+        values = {'node': node, 'trg': '0', 'scale': '0.1'}
+        return {'IsActive': True, 'StartFrame': 13, 'EndFrame': 17, 'group': 1, 'Macro': {'Name': 'PokemonScaleNode', 'Values': [{'Name': k, 'Values': [v] if k != 'scale' else [v] * 3} for k, v in values.items()]}}
+    move = bd.convert([command('15')], 528)
+    assert [(s['do'], s['who'], s['scale']) for s in move['steps']] == [('scale', 0, [0.1, 0.1, 0.1])] and not move.get('unread')
+
+
 def test_a_change_of_the_near_plane_alone_is_nothing():
     near = command(36, 'CameraNearFarFovSet', enableElem='1,0,0', near='0.001', far='10000', fov='0', relative='0')
     assert bd.convert([near], 7)['unread'] == []

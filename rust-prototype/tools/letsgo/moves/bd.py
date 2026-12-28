@@ -61,8 +61,9 @@ def convert(commands, number):
         same, more = ALSO.get(name, (name, {}))
         if name == 'DprPokemonMoveResetAll' and 'move_reset_all' in lg_particles.ON:      # both Pokemon back, by its name
             same = 'PokemonMoveResetAll'
-        # A scale of the model's node 0 is taken for the whole Pokemon's (a reading; another node stays unread).
-        if name == 'PokemonScaleNode' and values.get('node', ['0'])[0] == '0':
+        # A scale of the model's node 0, or of 15 (the waist a hit is placed at), is taken for the whole Pokemon's (a reading:
+        # GYRO BALL draws its user small while it spins, WILD CHARGE to a tenth inside its ball; another node stays unread).
+        if name == 'PokemonScaleNode' and values.get('node', ['0'])[0] in ('0', '15'):
             same = 'PokemonScale'
         # The reset of the Pokemon's special moves stands beside its ordinary move reset, which puts it back: nothing of its own
         # to show (a reading).
