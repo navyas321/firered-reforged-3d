@@ -1496,6 +1496,18 @@ def test_the_rock_behind_and_beside_a_cave_mouth_stands_as_tall_as_its_gate():
     assert not tops, 'a walk just north of the mass would be hidden behind it'
 
 
+def test_the_rock_beside_a_cave_gate_rises_though_its_door_row_is_laid_floor_under_the_gate():
+    """Eight gates stood in rock 0.70 high: the door's row and the one north of it are floor under the gate's feet, and the rise walked its
+    columns along the door's row, so only the door's own column went up."""
+    cells = ['#########'] * 6 + ['#########', '.........', '.........', '.........']
+    zone = rock_zone(cells, [[31] * 9 for _ in cells])
+    zone['cells'] = [r if n != 7 else '.........' for n, r in enumerate(zone['cells'])]
+    zone['mouths'] = [[4, 8]]
+    tops, _ = made_ground.rock_field(zone)
+    high = round(0.31 + made_ground.GATE_ROCK, 4)
+    assert [tops.get((u, 6)) for u in (2, 3, 5)] == [high] * 3, 'the columns beside the door rise too'
+
+
 def test_the_rock_by_a_cave_mouth_stays_under_the_gates_lid():
     """A rock top a little over the gate's roof showed through it as a square of dirt (Three Isle Port). The piece's top is 2.35 over its walk."""
     assert 2.0 < made_ground.GATE_ROCK < 2.35

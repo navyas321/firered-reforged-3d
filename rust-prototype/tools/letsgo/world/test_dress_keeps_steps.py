@@ -100,6 +100,19 @@ def test_the_second_dress_floors_every_shut_cell_the_first_dress_floored(tmp_pat
     assert cells_floored(floored) == {(1, 0), (1, 1), (2, 0), (2, 1)} and cells_floored(set()) == {(2, 0), (2, 1)}
 
 
+def test_a_cell_the_whole_place_s_floor_piece_covers_is_floored_in_the_second_dress_too(tmp_path, monkeypatch):
+    """Mt. Ember's summit (11, 15): a walked cell shut in by rock lay under the first dress's one ground model, which stands at the place's
+    corner; only that corner counted as floored, and the second dress left a hole there."""
+    import numpy as np
+    import unseen
+    square = np.array([[[1, 0, 0], [1, 0, 1], [2, 0, 1]], [[1, 0, 0], [2, 0, 1], [2, 0, 0]]], float)
+    monkeypatch.setattr(unseen, 'parts', lambda path: [('soil', square)])
+    listed = tmp_path / 'models' / 'summit.json'
+    listed.parent.mkdir()
+    listed.write_text(json.dumps(dict(pieces=[dict(model='pieces/ground.glb', at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress='floor')])), encoding='utf-8')
+    assert (1, 0) in sinnoh_dress.floored_by(str(tmp_path), 'summit')
+
+
 def test_a_cell_something_stands_on_is_floored_and_gets_no_second_thing(tmp_path, monkeypatch):
     """Trainer Tower's posts (BUG-5e1a7bfa): a free post got the set's own frame over it, a post on the outline no floor under it."""
     put = []

@@ -3181,6 +3181,21 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
         out.append(dict(model=dress['wall'], at=[at_x, round(ground + dress.get('wall_lift', 0) * grow, 4), at_z], turn=0,
                         scale=[round(dress['wall_scale'] * grow, 4)] * 3, dress=True))
 
+    # where FireRed draws blocks of trees beside one another or row on row the crowns meet (BUG-5e1a7c00): a block that touches another
+    # stands a fir of the mouth's size, unless that one would hide a walked cell the small one leaves seen
+    footprint_of = {(x, z): {(x + i, z + k) for i in (0, 1) for k in range(3 if (x, z) in feet else 2)} for x, z in blocks}
+    floor_at = lambda a, b: height(min(max(a, 0), len(cells[0]) - 1), min(max(b, 0), len(cells) - 1))
+
+    def full(x, z, stand):
+        if not any((u + du, v + dv) in fours - footprint_of[x, z] for u, v in footprint_of[x, z] for du, dv in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+            return False
+        if not dress.get('wall_profile'):
+            return True
+        small, large = (dict(at=[stand[0], 0, stand[1]], scale=[dress['wall_scale'] * grow]) for grow in (1, MOUTH))
+        near_by = [(a, b) for a, b in open_ if 0 < stand[1] - b - 0.5 < 8 and abs(stand[0] - a - 0.5) < 2]
+        return not any(hides([large], dress['wall_profile'], dress['pitch'], c, floor_at) and not hides([small], dress['wall_profile'], dress['pitch'], c, floor_at)
+                       for c in near_by)
+
     for x, z in blocks:      # the firs at a way's mouth fill their two cells (BUG-5e1a7bc4)
         near = any(max(abs(x + i - a), abs(z + k - b)) <= 2 for i in (0, 1) for k in range(3 if (x, z) in feet else 2) for a, b in dark)
         grow = MOUTH if near or any(x <= x1 and x + 1 >= x0 and z < door for x0, x1, door in behind) else 1
@@ -3190,7 +3205,8 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
             left.remove(foot)
             fir(foot[0], height(int(foot[0]), int(foot[1])), foot[1], MOUTH)
         else:
-            fir(stand[0], height(x, z), stand[1], grow)
+            row = z + (2 if (x, z) in feet else 1)      # the ground it stands on, not the block's corner: a foot lay half a cell under it
+            fir(stand[0], min(height(x, row), height(x + 1, row)), stand[1], MOUTH if grow == MOUTH or full(x, z, stand) else 1)
     for a, b in left if 'wall_scale' in dress else ():      # a foot no block stood on has its own fir
         fir(a, height(int(a), int(b)), b, MOUTH)
     for z, row in enumerate(cells):
@@ -3774,6 +3790,18 @@ def ring_rock(rises, beside):
     return {role: quads for role, quads in shapes.items() if quads}
 
 
+BACKDROP_REACH = 12      # cells along a north edge: how far to each side play's camera sees past it
+
+
+def backdrop(cells, tops):
+    """The ring `cells` [(x, z, letter, height)] with the rock past the north edge raised to the highest of `tops` (the edge's floor height,
+    column by column) within BACKDROP_REACH: the camera looks north, and from a mountain's terrace sky showed over the ring behind its low
+    part (BUG-5e1a7bc7)."""
+    w = len(tops)
+    near = lambda x: max(tops[max(0, min(x - BACKDROP_REACH, w - 1)):max(0, min(x + BACKDROP_REACH, w - 1)) + 1])
+    return [(x, z, letter, max(height, near(x)) if letter == 'r' and z < 0 else height) for x, z, letter, height in cells]
+
+
 def bordered(zone, tile, zones, dress, housed=(), world=None, files=None):
     """(pieces, the sides that are water) past an added place's open edges: FireRed's border block (skirt.past), each cell of it dressed as a shut
     cell of its letter inside the place (dressed), over its own ground."""
@@ -3785,6 +3813,11 @@ def bordered(zone, tile, zones, dress, housed=(), world=None, files=None):
     sea = set()
     tops_, faced = made_ground.rock_field(made_ground.laid(zone, housed)) if zone.get('kind') in OPEN else ({}, {})
     w, h = zone['width'], zone['height']
+    worn = {role: (donor, how) for donor, wear in dress.get('ground') or () for role, how in wear.items() if role in ('rock', 'wall')}
+    own = bool(world) and {'rock', 'wall'} <= set(worn) and zone.get('kind') in OPEN      # the rock past an edge is a ground of its own
+    if own:
+        floor_of = lambda x: zone['heights'][0][x] / 100 if 'heights' in zone else 0.0
+        cells = backdrop(cells, [max(floor_of(x), (tops_[x, 0] if (x, 0) in tops_ else faced[x, 0][0] if (x, 0) in faced else 0.0) - 1.0) for x in range(w)])
     for x, z, letter, height in cells:
         i, k = x + reach, z + reach
         if letter == 'r':      # past a top or a face the edge cell's height goes on (the ring's block stands a cell high)
@@ -3798,8 +3831,6 @@ def bordered(zone, tile, zones, dress, housed=(), world=None, files=None):
         else:
             grid[k][i], walls[k][i] = ('.', ' ') if letter == '.' else ('#', letter)
     ring = dict(kind=zone.get('kind'), width=wide, height=deep, cells=[''.join(r) for r in grid], walls=[''.join(r) for r in walls], heights=heights)
-    worn = {role: (donor, how) for donor, wear in dress.get('ground') or () for role, how in wear.items() if role in ('rock', 'wall')}
-    own = bool(world) and {'rock', 'wall'} <= set(worn) and zone.get('kind') in OPEN      # the rock past an edge is a ground of its own
     # it wears no cut beside its own sides: the grass cliff's lengths stood on them with their fringe torn over the face (BUG-5e1a7bc1)
     faced_off = {(x + reach, z + reach) for x, z, letter, _ in cells if letter == 'r'} if own else set()
     stood = dressed(ring, dict(dress, wall_scale=dress.get('wall_scale', 1)), taken=faced_off)      # `wall_scale`: a tree on every cell of a wood
@@ -5456,7 +5487,7 @@ def model_bounds(world):
     return bounds
 
 
-def made_blocked(rows, zone, pieces, log, hops=None):
+def made_blocked(rows, zone, pieces, log, hops=None, under=()):
     """(pieces, files) for the layers' `blocked` rows: nothing blocks unseen. In a town or on a route a tree is the town's tree and a fence, rock,
     bush or wall Let's Go's own length of it, joined in runs; in a room or a cave each is that kind's wall block (a fence keeps its own length).
     Another `what` is that model; what cannot be had is a wall block, never nothing."""
@@ -5517,7 +5548,7 @@ def made_blocked(rows, zone, pieces, log, hops=None):
             if zone['walls'][z][x] == 'r':
                 if masses is None:
                     tops_, faces_ = made_ground.rock_field(zone) if 'heights' in zone else ({}, {})
-                    masses = {**{c: f[0] for c, f in faces_.items()}, **tops_}
+                    masses = {c: h for c, h in ({c: f[0] for c, f in faces_.items()} | tops_).items() if c not in under}      # floor was laid there
                 # (a fall's cells show nothing of what lies beside them)
                 beside = lambda near: [(a, b) for a, b in near if 0 <= b < len(cells) and 0 <= a < len(cells[b]) and cells[b][a] not in '#~ '
                                        and (a, b) not in falls]
@@ -6578,7 +6609,7 @@ class Maker:
                 if blind:
                     rims = unseen.rims(world, name, zone, blind) if key else set()
                     ground = unseen.on_ground(world, name, zone, blind) if key else zone      # on a ledge, not under it
-                    hedges, theirs = made_blocked([dict(cell=list(c), what='wall', rim=c in rims) for c in blind], ground, pieces, log)
+                    hedges, theirs = made_blocked([dict(cell=list(c), what='wall', rim=c in rims) for c in blind], ground, pieces, log, under=() if key else housed)
                     if outdoor:
                         with open(DRESS, encoding='utf-8') as f:
                             pitch = json.load(f)['views']['open'][0]
