@@ -6388,12 +6388,12 @@ def _make_unit(unit):
     return made, said, len(passed)
 
 
-def make_world(romfs, world, work, log=print, only=None, tick=None, workers=1, setup=None):
+def make_world(romfs, world, work, log=print, only=None, tick=None, workers=1, setup=None, made=None):
     """models/<zone>.glb for every zone file that has a `source`, and for every zone whose spots name a model its models/<zone>.json and the
     pieces. A zone a stopped run finished from the same zone file (its record in `.made`, every file at its size) is taken as it is (goes_on).
     Returns the zones made now; a zone that
     cannot be made is named in a line ('refused', with its cause) and the rest go on. Let's Go's own Pokemon are stood first (stood.py): the
-    layers have run, so FireRed's cells are known."""
+    layers have run, so FireRed's cells are known. `made(name)`: told of each place made, as soon as it is."""
     stood.stand(world, log)
     zones = zones_of(world)
     hall_over(zones)
@@ -6422,15 +6422,26 @@ def make_world(romfs, world, work, log=print, only=None, tick=None, workers=1, s
     n = par.workers(len(units)) if workers is None else workers
     if n <= 1 or len(units) <= 1:
         state = Maker(*held_of, zones)
-        return [name for unit in units for key, boxes in unit for name in state.source(key, boxes, log, count)]
+        out = []
+        for unit in units:
+            for key, boxes in unit:
+                for name in state.source(key, boxes, log, count):
+                    out.append(name)
+                    if made:
+                        made(name)
+        return out
 
     def done(i, unit, got):      # a unit's lines and its places, as it comes back
         for line in got[1]:
             log(line)
         for _ in range(got[2]):
             count()
+        for name in got[0] if made else ():
+            made(name)
+    # (where places are handed on as they are made, a unit with an added one goes first: they are what is handed on)
+    ahead = {name for name, zone in zones.items() if made and not zone.get('source')}
     got = par.run_ordered(_make_unit, units, n=n, initializer=_start_maker, initargs=(held_of, setup), memory=True, gate='world', finished=done,
-                          longest_first=lambda unit: sum(box[2] * box[3] for _, boxes in unit for box in boxes.values()),
+                          longest_first=lambda unit: (1 << 40) * any(name in ahead for _, boxes in unit for name in boxes) + sum(box[2] * box[3] for _, boxes in unit for box in boxes.values()),
                           unit_key=lambda unit: 'world:' + next(iter(unit[0][1])), again_alone=True)
     return [name for made, _, _ in got for name in made]
 
