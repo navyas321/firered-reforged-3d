@@ -231,6 +231,15 @@ def combiner_of(floats):
     return next((w[len('_COMBINER_'):].lower() for w in sorted(said_words(floats.get('_keywords', ()))) if w.startswith('_COMBINER_')), None)
 
 
+def real_keys(keys):
+    """A material's `_CombinerAnim0_0..7` without the slots it does not use: all four numbers nothing, after the first. A key past the
+    first stands later in the life than the one before, so it is never all nothing."""
+    keys = list(keys)
+    while len(keys) > 1 and not any(keys[-1]):
+        keys.pop()
+    return keys
+
+
 def light_bd(e, floats, unread, second):
     """`_COMBINER_LIGHTPARAM01` on a mesh (`light_bd`): as Let's Go's lit meshes, whose twins hold the same numbers, the first light
     table is read `x` further on and `y` of the second is added, `x`, `y` of the first key `_CombinerAnim0_0`. The second colour is
@@ -1288,7 +1297,7 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             floats['_fresnel'] = [anim['_FresnelAlphaRef'][c] for c in 'rg']
         if '_StripeColor0' in anim and '_StripeColor1' in anim:
             floats['_stripe'] = [tuple(anim[k][c] for c in 'rgba') for k in ('_StripeColor0', '_StripeColor1')]
-        floats['_dissolve_keys'] = [tuple(anim[k][c] for c in 'rgba') for k in ('_CombinerAnim0_%d' % i for i in range(8)) if k in anim]
+        floats['_dissolve_keys'] = real_keys([tuple(anim[k][c] for c in 'rgba') for k in ('_CombinerAnim0_%d' % i for i in range(8)) if k in anim])
         bound, moved = main_env(tree), False
         if colour and images is not None and bound:
             go = t['m_GameObject']['m_PathID']

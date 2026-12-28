@@ -189,3 +189,15 @@ def test_an_iced_mesh_keeps_the_second_colour_the_colour_word_takes_from_others(
     assert 'colour_2' not in e and 'alpha_2' not in e, 'the word takes them'
     bd_particles.iced(e, both)
     assert e['colour_2'] == both['colour_2'] and e['alpha_2'] == both['alpha_2']
+
+
+def test_a_materials_unused_key_slots_are_no_keys():
+    one = (1.0, 0.5, 1.0, 1.0)
+    assert bd_particles.real_keys([one] + [(0.0, 0.0, 0.0, 0.0)] * 7) == [one]
+    two = [(0.1, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.19)]
+    assert bd_particles.real_keys(two + [(0.0, 0.0, 0.0, 0.0)] * 6) == two, "a later key has a time of its own"
+    assert bd_particles.real_keys([(0.0, 0.0, 0.0, 0.0)] * 8) == [(0.0, 0.0, 0.0, 0.0)]
+    floats = {'_keywords': {'_COMBINER_LIGHTPARAM01'}, '_dissolve_keys': bd_particles.real_keys([one] + [(0.0,) * 4] * 7)}
+    e, unread = {'draw': 'mesh'}, {'combiner lightparam01'}
+    bd_particles.light_bd(e, floats, unread, {'colour_2': [[0.0, 1.0, 1.0, 1.0]]})
+    assert not unread and e['lit'] == [1.0, 0.5] and e['colour_2'], "one key over seven empty slots is a figure that stands: %r" % e
