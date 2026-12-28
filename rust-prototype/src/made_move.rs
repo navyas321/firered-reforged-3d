@@ -1634,6 +1634,11 @@ impl Made {
             (back, back_on) = ([back[0] * share, back[1] * share, back[2] * share, 1.], true);
         }
         (out.tint, out.on_backdrop) = if fade[3] > 0. { (fade, false) } else if back_on && back[3] > 0. { (back, true) } else { ([0.; 4], false) };
+        // Let's Go's numbers for a screen colour are light, not screen values (HARDEN's violet ground in a film of the game): the
+        // veil below is written as a screen value.
+        if !self.screen && out.on_backdrop {
+            out.tint[..3].iter_mut().for_each(|v| *v = screen_value(*v));
+        }
         // Brilliant Diamond lays its black veil over screen values; ours is laid over light: the alpha that leaves the same.
         if self.screen && out.tint[..3].iter().all(|&v| v <= 0.) {
             out.tint[3] = 1. - (1. - out.tint[3].clamp(0., 1.)).powf(2.2);
@@ -2582,6 +2587,11 @@ const PUSH_OUT: f32 = 2. / 60.;
 const PUSH_HELD: f32 = 0.3;
 const PUSH_BACK: f32 = 0.18;
 
+/// A value of light (0 to 1) as the screen value that shows it (sRGB).
+fn screen_value(v: f32) -> f32 {
+    if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1. / 2.4) - 0.055 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3263,6 +3273,24 @@ mod tests {
         assert!((a - 0.225).abs() < 1e-4 && (b - 0.325).abs() < 1e-4, "{a} {b}");
         let [a, b] = read(place(""));
         assert!((a - 0.45).abs() < 1e-4 && (b - 0.55).abs() < 1e-4, "once, about the middle: {a} {b}");
+    }
+
+    #[test]
+    fn hardens_ground_turns_as_violet_as_in_lets_go() {
+        // Read in a film of the game: the arena's floor, grey 79, stands at (79, 71, 104) as the screen colour goes from black at a
+        // half to violet at nothing. The file's numbers taken for screen values leave it (69, 68, 84).
+        let text = r#"{"format":1,"move":{"rate":60,"end":130,"game":"lgpe","steps":[{"at":0,"to":0,"do":"screen_colour_on","visible":1},
+            {"at":60,"to":63,"do":"screen_colour","colour":[0,0,0],"alpha":0.5},{"at":64,"to":77,"do":"screen_colour","colour":[0.2,0,0.8],"alpha":0}]},"files":{}}"#;
+        let made = Made::parse(text).expect("the made-up move reads");
+        let floor = |frame: f32| {
+            let t = made.stage(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).tint;
+            let light = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+            [0, 1, 2].map(|i| screen_value(light(79. / 255.) * (1. - t[3]) + light(t[i]) * t[3]) * 255.)
+        };
+        for (frame, game) in [(63., [58., 59., 58.]), (70., [79., 71., 104.])] {
+            let ours = floor(frame);
+            assert!((0..3).all(|i| (ours[i] - game[i]).abs() < 8.), "frame {frame}: {ours:?}, the game {game:?}");
+        }
     }
 
     #[test]
