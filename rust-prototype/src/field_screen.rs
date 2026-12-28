@@ -2152,9 +2152,10 @@ fn give_double_exp(screen: &mut super::battle_screen::Screen, session: &mut Sess
 /// - A switch the player chose: "X, come back!", "Go! Y!", and the foe moves against the newcomer (a
 ///   switch costs the turn). Stat changes and confusion stay behind with the old battle state; bad
 ///   poison stays (FireRed's SwitchInClearSetData does not touch it).
-/// - Yours faints with others healthy: "X fainted!" and the battle goes on. With two or more healthy:
-///   the chooser asks "Who will you send in?", no way back, its cursor on the first healthy one. With
-///   exactly one: it goes in by itself. A whiteout only when the whole team has fainted.
+/// - Yours faints with others healthy: "X fainted!" and the battle goes on. In a wild battle "Use next
+///   POKéMON?" comes first; then the chooser asks "Who will you send in?", no way back, its cursor on the
+///   first healthy one, one left or many. A trainer's battle asks no question: with two or more healthy
+///   the chooser, with exactly one it goes in by itself. A whiteout only when the whole team has fainted.
 /// - The foe faints: the experience is shared between the participants still standing (Cmd_getexp);
 ///   the benched ones are credited here.
 pub(super) fn send_in(
@@ -2403,7 +2404,7 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
         field.shift_pending = true;
         // The party screen is not opened yet: the fainted line waits for its button, the two lines follow, then the YES/NO box
         // (Cmd_yesnobox); YES opens the party screen (team_in_battle), NO lets the foe's next Pokémon come in.
-        battle.use_next = Some(super::battle_screen::UseNext { cursor: 0, answer: None, first, single: false, shift: true });
+        battle.use_next = Some(super::battle_screen::UseNext { cursor: 0, answer: None, first, shift: true });
         return;
     }
     bring_next_foe(field, battle, session);
@@ -2890,10 +2891,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
         screen.use_next = None;
         let ran = !yes && screen.battle.run_after_faint() == firered_native_prototype::battle::RunResult::Escaped;
         if !ran {
-            if ask.single {
-                screen.switch_to = Some((ask.first, true));
-                return send_now(field, screen, state, data);
-            }
+            // FireRed opens the party screen whatever is left, one healthy Pokemon too (openpartyscreen BS_FAINTED).
             screen.team = Some(super::battle_screen::TeamPick { forced: true, cursor: ask.first, note: None, baton: None, item: None });
         }
     }
@@ -2919,7 +2917,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             // A wild battle asks first, whether one or several are left (the question is FireRed's; a trainer's never is).
             if b.is_wild && !b.double && screen.integrated {
                 b.say(super::battle_screen::USE_NEXT_LINE, Some("STRINGID_USENEXTPKMN"));
-                screen.use_next = Some(super::battle_screen::UseNext { cursor: 0, answer: None, first, single: healthy.len() == 1, shift: false });
+                screen.use_next = Some(super::battle_screen::UseNext { cursor: 0, answer: None, first, shift: false });
                 return;
             }
             if healthy.len() == 1 {
@@ -3078,7 +3076,7 @@ fn ask_first(screen: &mut super::battle_screen::Screen, data: &firered_native_pr
     screen.battle.say_all(intro);
 }
 
-/// The one healthy Pokémon left goes in by itself after a faint (D-42 3b), with "Go! Y!".
+/// In a trainer's battle the one healthy Pokémon left goes in by itself after a faint (D-42 3b), with "Go! Y!".
 fn send_now(
     field: &mut Field,
     screen: &mut super::battle_screen::Screen,
@@ -10512,7 +10510,7 @@ pub(crate) mod trainer_battle_tests {
     }
     /// Review row 10: when the player's Pokemon faints in a WILD battle and another can go on, FireRed asks "Use next POKéMON?"
     /// (BattleScript_HandleFaintedMon; a trainer's battle goes straight to the party screen). YES opens the party screen
-    /// (or sends the only one), NO tries to run: away when it can, else "Can't escape!" and the party screen.
+    /// (one Pokemon left too), NO tries to run: away when it can, else "Can't escape!" and the party screen.
     #[test]
     fn a_wild_faint_asks_use_next_pokemon() {
         use super::super::battle_screen::{Action, UseNext, USE_NEXT_LINE};
@@ -10542,7 +10540,7 @@ pub(crate) mod trainer_battle_tests {
         };
         // Wild, two others: the question first, the line said, the party screen not yet open.
         let (mut field, mut screen, mut session) = setup(2, (50, 50), true);
-        assert!(matches!(screen.use_next, Some(UseNext { answer: None, cursor: 0, single: false, .. })), "{:?}", screen.use_next);
+        assert!(matches!(screen.use_next, Some(UseNext { answer: None, cursor: 0, .. })), "{:?}", screen.use_next);
         assert!(screen.team.is_none() && screen.battle.winner.is_none());
         assert_eq!(screen.battle.log.last().map(String::as_str), Some(USE_NEXT_LINE));
         team_in_battle(&mut field, &mut screen, &mut session);
@@ -10551,12 +10549,21 @@ pub(crate) mod trainer_battle_tests {
         screen.act(Action::UseNext(true), &mut session);
         team_in_battle(&mut field, &mut screen, &mut session);
         assert!(screen.use_next.is_none() && screen.team.as_ref().is_some_and(|t| t.forced), "YES opens the party screen");
-        // The one Pokemon left asks too, and YES sends it in.
+        // The one Pokemon left asks too, and YES opens the party screen: nothing is sent until one is picked.
         let (mut field, mut screen, mut session) = setup(1, (50, 50), true);
-        assert!(matches!(screen.use_next, Some(UseNext { single: true, .. })));
+        assert!(screen.use_next.is_some());
         screen.act(Action::UseNext(true), &mut session);
         team_in_battle(&mut field, &mut screen, &mut session);
-        assert_eq!((field.wild_party_slot, screen.use_next.is_none()), (1, true), "the only one goes in");
+        assert!(screen.team.as_ref().is_some_and(|t| t.forced), "YES opens the party screen for the only one too");
+        assert_eq!((field.wild_party_slot, screen.switch_to), (0, None), "nothing is sent yet");
+        screen.act(Action::Slot(1), &mut session);
+        team_in_battle(&mut field, &mut screen, &mut session);
+        assert_eq!((field.wild_party_slot, screen.team.is_none()), (1, true), "the picked one goes in");
+        // With one left and no way to run, NO ends in the same party screen.
+        let (mut field, mut screen, mut session) = setup(1, (1, 255), true);
+        screen.act(Action::UseNext(false), &mut session);
+        team_in_battle(&mut field, &mut screen, &mut session);
+        assert!(screen.team.as_ref().is_some_and(|t| t.forced) && field.wild_party_slot == 0);
         // NO, and it can run (as fast as the foe): the battle ends as RAN.
         let (mut field, mut screen, mut session) = setup(2, (60, 50), true);
         screen.act(Action::UseNext(false), &mut session);
@@ -10585,7 +10592,7 @@ pub(crate) mod trainer_battle_tests {
             let session = Session::open(Default::default(), false, &mut game, &world);
             let mut screen = Screen::new(false);
             screen.active = true;
-            screen.use_next = Some(UseNext { cursor, answer: None, first: 1, single: false, shift: true });
+            screen.use_next = Some(UseNext { cursor, answer: None, first: 1, shift: true });
             let mut app = App::new();
             app.insert_resource(screen)
                 .insert_resource(Preferences::load(Default::default()))

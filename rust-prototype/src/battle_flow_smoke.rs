@@ -40,8 +40,8 @@ enum Case {
     FailCatch,
     Run,
     FailRun,
-    /// The lead faints; the caught Pidgey, the only other healthy one, goes in by itself and wins (T4;
-    /// D-42 3b: no chooser).
+    /// The lead faints; "Use next POKéMON?" YES, the chooser with the caught Pidgey the only healthy one;
+    /// it is picked, goes in and wins (T4).
     SendIn,
     /// D-42: "Pokémon", switch to Pidgey (the foe moves against it), win; experience shared.
     Switch,
@@ -1787,6 +1787,7 @@ pub(super) fn drive(
             let mega_press = case == Case::Mega && battle.battle.mega_offer().is_some() && !battle.battle.mega.choice[0];
             keys.press(match (case, sm.then_run) {
                 (Case::Mega, _) => if mega_press { KeyCode::KeyM } else { KeyCode::Digit1 },
+                (Case::SendIn, _) if battle.team.is_some() => KeyCode::Space,
                 (Case::TwoTurns | Case::SendIn, _) => KeyCode::Digit1,
                 (_, true) | (Case::Run | Case::FailRun, _) => KeyCode::Digit5,
                 (Case::Catch | Case::CatchFull | Case::Mark | Case::FailCatch | Case::Ball, _) => KeyCode::KeyC,
@@ -1900,8 +1901,8 @@ pub(super) fn drive(
                     Case::Run => has("Got away safely!"),
                     Case::FailRun => has("Can't escape!") && has("Got away safely!"),
                     // The lead faints, the next goes in, and the battle is won.
-                    // With one healthy left no chooser comes up (D-42 3b).
-                    Case::SendIn => has("BULBASAUR fainted!") && has("Go! PIDGEY!") && has("EXP. Points!") && !sm.chooser_seen,
+                    // One healthy left: FireRed's party screen all the same.
+                    Case::SendIn => has("BULBASAUR fainted!") && has("Go! PIDGEY!") && has("EXP. Points!") && sm.chooser_seen,
                     Case::Switch => {
                         // The foe moved against the newcomer, and both shared the experience equally.
                         let go = sm.lines.iter().position(|l| l == "Go! SKY!");
