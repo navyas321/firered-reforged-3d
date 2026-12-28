@@ -307,8 +307,7 @@ def holds(name):
     return name in HOLDS or name.startswith('distortion ') or name.startswith('keyword ') or name.startswith('combiner ') and name != 'combiner motion'
 MODULES = (('SubModule', 'sub-emitter'), ('NoiseModule', 'noise'), ('CollisionModule', 'collision'))
 # (the start of a material number's name, the values that ask nothing, what is said of any other)
-NUMBERS = (('_CombinerAnim', (0,), 'combiner motion'), ('_UvScroll', (0,), 'picture scroll'),
-           ('_SoftParticlesEnabled', (0,), 'soft particle'))
+NUMBERS = (('_CombinerAnim', (0,), 'combiner motion'), ('_UvScroll', (0,), 'picture scroll'))
 
 
 def numbers_of(tree):
@@ -636,6 +635,8 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
         unread |= unknown_keywords(material.get('_keywords', ()))
         if material.get('_TexRgbPowRef', 1) not in (0, 1):
             e['picture_power'] = _n(material['_TexRgbPowRef'])
+        if material.get('_SoftParticlesEnabled', 0):      # thinned where the scene is this close behind, in cells (Unity's metres)
+            e['soft'] = _n(material.get('_SoftParticlesFarFadeDistance', 0.0))
         for start_of, asks_nothing, said in NUMBERS:
             if any(k.startswith(start_of) and v not in asks_nothing for k, v in material.items()):
                 unread.add(said)

@@ -165,6 +165,7 @@ not give, or the reader does not know in that game, is left out.
 | `bend_over`, `bend_reach`, `bend_masked` | Let's Go: the strength over a life as keys [share, value]; how far the shift reaches (units of the game's world, divided by the part's distance); whether the mask scales the shift as well as being the alpha |
 | `mesh` | Brilliant Diamond: each particle is drawn as this mesh (`pos`, `uv`, `tris`), `size` times, lying as the game made it, turned about the upright; its points' own `alpha` and `colour`, where not whole, multiply the particle's |
 | `stands` | `view` where the mesh turns with the camera: Brilliant Diamond's renderer says so; Let's Go's stand byte 0x8aa = 1 does (its twins in Brilliant Diamond say Unity's Facing). Else it stands as made, in the world |
+| `soft` | the particles thin where the solid scene is closer than this many cells behind them: Let's Go's from its file's fade distance, Brilliant Diamond's material with soft particles its far fade distance |
 | `path` | Let's Go: the emitter moves of itself, `[frame, x, y, z]` keys from its start (its `EAET` part). A move's or a placed effect's emitter that says a place of its own (0x770) has it added to every key |
 | `mix` | Brilliant Diamond: the material mixes `colour` and `colour_2` by the picture (`_ColorTextureExpression` 2: the first times the picture plus the second times one less it) |
 | `colour`, `colour_2` | `[[time, r, g, b], ...]` over a life (time 0 to 1); values may pass 1 (Let's Go: an emitter without keys has its one `colour` and `alpha` here, at time 0) |

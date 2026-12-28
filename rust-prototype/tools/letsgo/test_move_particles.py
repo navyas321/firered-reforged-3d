@@ -1066,6 +1066,14 @@ def test_a_lets_go_trails_alpha_runs_from_its_parts_head_to_its_tail(monkeypatch
         assert lg_particles.read(with_part(plain, tag, body))[0]['trail']['alpha'] == [[0.0, 1.0], [1.0, 0.0]], tag
 
 
+def test_a_brilliant_diamond_material_with_soft_particles_thins_where_the_scene_is_as_close_as_it_says():
+    soft = {'_SoftParticlesEnabled': 1.0, '_SoftParticlesNearFadeDistance': 0.01, '_SoftParticlesFarFadeDistance': 0.25}
+    got = bd_particles.emitter('made', system(), soft)
+    assert got['soft'] == 0.25 and 'soft particle' not in got.get('unread', ())
+    off = bd_particles.emitter('made', system(), dict(soft, _SoftParticlesEnabled=0.0))
+    assert 'soft' not in off
+
+
 def test_a_mesh_of_stand_one_says_it_faces_the_eye():
     one = block(bytes_=[(0x8aa, 1)])
     mesh = lg_particles.faces_eye({'mesh': {}, 'unread': ['picture channel', 'stand 1']}, one)
