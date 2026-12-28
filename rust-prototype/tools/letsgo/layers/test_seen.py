@@ -55,6 +55,19 @@ def test_a_doll_on_a_table_or_in_the_wall_row_stands_on_the_piece_and_a_person_o
     assert seen.rested(tops, cells, None, [1, 0], 'creature', False) == (1.5, 0.0, 0.5)
     assert seen.rested(tops, cells, None, [1, 1], 'person', False) == (1.5, 0.0, 1.5)
     assert seen.rested(tops, cells, None, [1, 1], 'creature', False, shown=[2.0, 0.4, 1.0]) == (2.0, 0.4, 1.0)
+    shelf = {'solid': [[1, 1, 230]]}                                          # LORELEI's lockers: a doll sits on them, a wall is higher
+    assert seen.rested(shelf, cells, None, [1, 0], 'creature', True) == (1.5, 2.3, 1.5)
+    assert seen.rested(shelf, cells, None, [1, 1], 'creature', True) == (1.5, 0.0, 1.5)
+    assert seen.rested({'solid': [[1, 1, 291]]}, cells, None, [1, 0], 'creature', True) == (1.5, 0.0, 0.5)
+
+
+def test_a_room_is_looked_down_at_as_steeply_as_the_game_raises_it_for_red():
+    """A wall south of the one walked cell hides RED at the place's own angle; a measured camera is not raised."""
+    wall = np.array([[[-9, 0, 2], [9, 0, 2], [9, 2.5, 2]], [[-9, 0, 2], [9, 2.5, 2], [-9, 2.5, 2]]], float)
+    cell = {(0, 0)}
+    assert seen.room_pitch(np.zeros((0, 3, 3)), cell, None, 'pokemon_tower_6f') == 26
+    assert 40 < seen.room_pitch(wall, cell, None, 'pokemon_tower_6f') <= 55
+    assert seen.room_pitch(wall, cell, None, 'saffron_copycat_1f_house') == 26
 
 
 @pytest.mark.skipif(not (os.environ.get('FIRERED_MADE_WORLD') and os.environ.get('FR3D_WORLD_JSON')), reason='no made world named')

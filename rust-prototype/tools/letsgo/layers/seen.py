@@ -13,10 +13,13 @@ from world import sightline, unseen
 
 SHARE = 0.5
 TARGET = 1.15                                   # riding.rs CAMERA_TARGET: the point looked at, over the player's feet
+RED_MIDDLE = 0.6                                # riding.rs RED_LINES[0]
+ROOM_PITCH_MOST = 55                            # presentation.rs: how steep a room's one angle may be, in degrees
 BODY = {'person': (0.5, 1.45), 'creature': (0.6, 0.8)}      # width and height in cells: RED's size, and a low creature's
 FOV = 34.5                                      # CAMERA_FOV_MADE, the picture's height in degrees
 ASPECT = 16 / 9
 FURNITURE_MOST = 1.5                            # world_zone.rs: the most a thing is lifted onto what stands in its cell
+SHELF_MOST = 2.5                                # world_zone.rs: and a doll onto the shelf or locker south of its wall row
 
 
 def view_of(place):
@@ -36,6 +39,29 @@ def view_of(place):
     if place.endswith('_gym'):
         return 30, 8.5
     return 26, 6
+
+
+def room_pitch(triangles, walked, heights, place):
+    """The angle the game looks down at in this room (presentation.rs `room_pitch`): its place's own, raised a degree at a time, to 55,
+    until the line to RED's middle is clear from every cell he can stand on. A measured camera is not raised."""
+    pitch, boom = view_of(place)
+    if (pitch, boom) != (26, 6) or '_house' in place or place in ('home', 'rival_home', 'bedroom'):
+        return pitch
+
+    def seen_from(cell, degrees):
+        feet = np.array(sightline.feet_of(cell, heights))
+        p = math.radians(degrees)
+        eye = feet + np.array([0.0, TARGET + boom * math.sin(p), boom * math.cos(p)])
+        return blocked(eye, feet[None, :] + np.array([0.0, RED_MIDDLE, 0.0]), triangles)[0] < 0
+
+    at, cells = pitch, sorted(walked)
+    while True:
+        before = at
+        for cell in cells:
+            if not seen_from(cell, at):
+                at = next((s for s in range(at + 1, ROOM_PITCH_MOST + 1) if seen_from(cell, s)), at)
+        if at in (before, ROOM_PITCH_MOST):
+            return at
 
 
 def eye_of(cell, heights, cameras, pitch, boom):
@@ -105,17 +131,17 @@ def rested(tops, cells, heights, cell, kind, doll, shown=None):
     if shown:
         return tuple(shown)
     if cells[z][x] == '#':
-        for c in [(x, z), (x, z + 1)][:2 if doll else 1]:
+        for c, most in [((x, z), FURNITURE_MOST), ((x, z + 1), SHELF_MOST)][:2 if doll else 1]:
             for key in ('tops', 'solid'):
                 top = next((row[2] / 100 for row in tops.get(key) or () if (row[0], row[1]) == c), None)
-                if top is not None and top - floor <= FURNITURE_MOST:
+                if top is not None and top - floor <= most:
                     return (c[0] + 0.5, top, c[1] + 0.5)
     return (x + 0.5, floor, z + 0.5)
 
 
 def hidden(people, walked, heights, triangles, names, place, cameras=()):
     """[(who, cell, the best share seen, the material most in the way)] of `people` [(who, cell, kind)] that no cell a player stands at it on sees."""
-    pitch, boom = view_of(place)
+    boom, pitch = view_of(place)[1], room_pitch(triangles, walked, heights, place)
     out = []
     for who, cell, kind, *stand in people:
         x, z = cell
