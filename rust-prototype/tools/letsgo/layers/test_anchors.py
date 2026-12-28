@@ -1210,11 +1210,16 @@ def test_a_thing_on_a_desk_lies_on_the_desk_not_inside_what_stands_there():
     """Oak's two POKeDEXes: one was put on a picture frame's own points, inside it, and one, on the desk's shelf, not drawn at all
     (BUG-5e1a7bde)."""
     dex = "OBJ_EVENT_GFX_POKEDEX"
-    fr = place(npcs=[npc(9, (1, 1), graphics=dex), npc(10, (3, 1), graphics=dex)], tiles=[[0] * 8] * 8, cells=[1 << 10] * 64)
+    # FireRed has them side by side, a cell each: a row of two, which the frame's two points took
+    fr = place(npcs=[npc(9, (1, 1), graphics=dex), npc(10, (2, 1), graphics=dex)], tiles=[[0] * 8] * 8, cells=[1 << 10] * 64)
     cells = {"npc:9": (11, 9), "npc:10": (13, 9)}
     furniture = [{"name": "room/desk/desk_01", "cells": [[10, 9], [11, 9]], "at": [11.03, 0.78, 9.44]},
                  {"name": "room/desk/flame02", "cells": [[11, 9]], "at": [11.52, 1.14, 9.47], "points": [[11.41, 0.97, 9.45], [11.63, 0.97, 9.45]]},
-                 {"name": "room/desk/shelf_01", "cells": [[12, 9], [13, 9]], "at": [12.99, 0.78, 9.42]}]
+                 {"name": "room/desk/shelf_01", "cells": [[12, 9], [13, 9]], "at": [12.99, 0.78, 9.42]},
+                 {"name": "room/desk/stationery", "cells": [[10, 9], [11, 9]], "at": [10.95, 1.12, 9.22]},
+                 {"name": "room/desk/teaset1", "cells": [[13, 9]], "at": [13.24, 1.04, 9.32]},
+                 {"name": "room/desk/bm_book01", "cells": [[13, 9]], "at": [13.67, 1.57, 9.52]}]
     shown = anchors.on_points(fr, cells, furniture)
     assert shown == {}
-    assert anchors.on_tables(fr, cells, furniture, shown) == {"npc:9": [11.5, 0.78, 9.7], "npc:10": [13.5, 0.78, 9.5]}
+    # each to the free part of its cell's top: before the frame, and before the cup, clear of the tall books
+    assert anchors.on_tables(fr, cells, furniture, shown) == {"npc:9": [11.25, 0.78, 9.7], "npc:10": [13.25, 0.78, 9.7]}

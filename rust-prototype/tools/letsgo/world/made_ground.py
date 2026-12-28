@@ -656,21 +656,31 @@ def walk_seen(zone, half):
 
 def seen_over(zone, half):
     """surface()'s half cells with no shut one higher than the camera's line to somebody or a ball standing north of it in its column (`stood`:
-    their cells; `pitch`: the camera's, in degrees): Two Island's ball, a man in Dunsparce Tunnel and Navel Rock's HO-OH lay behind made rock."""
+    their cells; `pitch`: the camera's, in degrees): Two Island's ball, a man in Dunsparce Tunnel and Navel Rock's HO-OH lay behind made rock.
+    Out of doors the whole level stretch of walk he stands on is seen over, so the edge runs straight: the ball's column alone was a slot two
+    cells deep in Two Island's cliff, a saw's edge of leaning sides (BUG-5e1a7bc1)."""
     cells = zone['cells']
     heights = zone.get('heights') or [[0] * len(row) for row in cells]
     for x, z in zone.get('stood', ()):
         if not (0 <= z < len(cells) and 0 <= x < len(cells[z])):
             continue
         floor = heights[z][x] / 100
-        for south in range(z, len(cells)):
-            if cells[south][x] != '#':
-                continue
-            cap = floor if south == z else floor + SHOWN_LINE + (south - z - 0.5) * math.tan(math.radians(zone['pitch']))
-            cap = math.floor(cap * 100) / 100
-            for q in ((i, j) for i in (2 * x, 2 * x + 1) for j in (2 * south, 2 * south + 1)):
-                if q in half and half[q][0] > cap:
-                    half[q] = cap, half[q][1]
+        along = [x]
+        if zone.get('kind') in ('town', 'route') and cells[z][x] not in '#~ ':
+            for step in (-1, 1):
+                n = x + step
+                while 0 <= n < len(cells[z]) and cells[z][n] not in '#~ ' and heights[z][n] == heights[z][x]:
+                    along.append(n)
+                    n += step
+        for column in along:
+            for south in range(z, len(cells)):
+                if cells[south][column] != '#':
+                    continue
+                cap = floor if south == z else floor + SHOWN_LINE + (south - z - 0.5) * math.tan(math.radians(zone['pitch']))
+                cap = math.floor(cap * 100) / 100
+                for q in ((i, j) for i in (2 * column, 2 * column + 1) for j in (2 * south, 2 * south + 1)):
+                    if q in half and half[q][0] > cap:
+                        half[q] = cap, half[q][1]
     return half
 
 
@@ -1160,6 +1170,11 @@ def faces(zone, tops, row=None):
         left, right = (at_v, at_w) if rising else (at_w[::-1], at_v[::-1])
         (low, high), qh = ((first, second), b) if rising else ((second, first), a)
         role, name = named(low, high)
+        # the face over a cell FireRed draws its cliff in is the cliff's brown, whatever grows above (five_isle_meadow (17, 22))
+        walls = zone.get('walls') or ()
+        cliff = lambda q: q in half and 0 <= q[1] // 2 < len(walls) and 0 <= q[0] // 2 < len(walls[q[1] // 2]) and walls[q[1] // 2][q[0] // 2] == 'r'
+        if name and cliff(a if rising else b) and not cliff(qh):
+            name = row('rock') or name
         course, bank = (('bare', name) if name == 'sand' else (name, name)) if name else (None, None)      # Let's Go has no sand cliff
         bank = name and pooled.get((qh, a if rising else b), bank)      # a pool's one row dresses its water walls alone
         face = ('course_' + course, True) if name else (role, False)
