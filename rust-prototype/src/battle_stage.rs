@@ -5,6 +5,7 @@
 use super::*;
 use bevy::mesh::skinning::SkinnedMesh;
 use firered_native_prototype::battle_camera;
+use firered_native_prototype::battle_seen;
 use firered_native_prototype::battle_waiting;
 use firered_native_prototype::camera_measure;
 use std::collections::HashMap;
@@ -200,6 +201,10 @@ pub(super) struct StageState {
     /// The faces of the arena this battle stands in, which its waiting clips must see past; none on the world's floor or the far set.
     wait_walls: Vec<[[f32; 3]; 3]>,
     started: f32,
+    /// When the legendaries' arrival was first drawn (its clock begins then, not when the arena is laid).
+    legend_from: Option<f32>,
+    /// How long the menu or an entry's line has been watched from home: Let's Go's clips take their turn after it.
+    at_home: f32,
     shake: f32,
     /// The director's hit count last seen (the camera shakes when a hit is shown, WS-2).
     shake_seen: u32,
@@ -1072,6 +1077,8 @@ pub(super) fn update(
         state.arc.key.clear();
         state.spawned = true;
         state.started = time.elapsed_secs();
+        state.legend_from = None;
+        state.at_home = 0.;
         state.shake_seen = director.player.shake_serial;
     } else if !want && state.spawned {
         for e in &parts {
@@ -1234,6 +1241,47 @@ pub(super) fn battle_boards(
 
 /// The camera's vertical field of view.
 const FOV_Y_DEGREES: f32 = WIDE_SINGLE.lens;
+/// How long home is watched before Let's Go's clips take their turn (ours: no file says).
+const HOME_FIRST_SECS: f32 = 4.;
+
+/// A made move whose file places no camera (only `camera_reset`, or none) and brings no view of its own.
+fn told_from_home(made: Option<&firered_native_prototype::made_move::Made>) -> bool {
+    made.is_some_and(|m| !m.places_camera() && m.view.is_none())
+}
+
+/// Which of home's two views shows the moment: while something is told (a line that names an act, a falling bar) home as it
+/// stands, while the battle only waits the slow turn from it.
+fn from_home((still, turning): ((Vec3, Vec3), (Vec3, Vec3)), telling: bool) -> (Vec3, Vec3) {
+    if telling { still } else { turning }
+}
+
+/// What the waiting clips are fitted by: the heights of all, who STANDS, and the battle's shape and window. A new key, a new fit.
+fn clips_key(tall: &[f32], stand: &[bool], shape: [i32; 6]) -> Vec<i32> {
+    tall.iter().map(|h| (h * 100.).round() as i32).chain(stand.iter().map(|s| i32::from(*s))).chain(shape).collect()
+}
+
+/// The legendaries' arrival begins when its picture is first seen, not while the rings and the white still cover the field.
+fn legend_begins(from: &mut Option<f32>, now: f32, over_field: bool) -> f32 {
+    if !over_field {
+        from.get_or_insert(now);
+    }
+    from.unwrap_or(now)
+}
+
+fn front_now(view: Option<super::battle_director::View>) -> bool {
+    matches!(view, Some(super::battle_director::View::Front(_)))
+}
+
+fn seen_body(feet: Vec3, reach: f32, top: f32) -> battle_seen::Body {
+    battle_seen::Body { feet: feet.to_array(), reach, top }
+}
+
+/// The part of the picture a single battle's views keep their subject in: over the text box and under the two cards.
+fn home_safe() -> battle_waiting::Safe {
+    let (w, h) = window_size();
+    battle_waiting::Safe { aspect: w / h.max(1.), bottom: safe_bottom(), cards: [(0., 0.3, SAFE_TOP), (0.7, 1., SAFE_TOP)] }
+}
+
 /// The part of the screen a battle view keeps its subject in, as fractions of the screen's height from the top: under the
 /// name cards, above the text box (the box's top edge is about 0.74 of the way down).
 pub(super) const SAFE_TOP: f32 = 0.17;
@@ -2529,7 +2577,9 @@ pub(super) fn camera(
     let people_n = if layout.pair { 3 } else { 2 };
     let people: Vec<Body> = (0..people_n).filter(|i| *i == 0 || heads.0[*i].is_some()).map(|i| Body::new(layout.person(i), trainer_height(heads.0[i]), Some(PERSON_RADIUS))).collect();
     let (win_w, win_h) = window_size();
-    let key: Vec<i32> = heights.iter().chain(people.iter().map(|b| &b.height)).map(|h| (h * 100.).round() as i32).chain([i32::from(layout.double), i32::from(layout.pair), people.len() as i32, win_w as i32, win_h as i32, battle_strip::arc_room().min(1000.) as i32]).collect();
+    let tall: Vec<f32> = heights.iter().chain(people.iter().map(|b| &b.height)).copied().collect();
+    let stand: Vec<bool> = (0..layout.count()).map(|b| director.player.stands(b)).collect();
+    let key = clips_key(&tall, &stand, [i32::from(layout.double), i32::from(layout.pair), people.len() as i32, win_w as i32, win_h as i32, battle_strip::arc_room().min(1000.) as i32]);
     let dt = time.delta_secs().min(0.1);
     if state.arc.key != key {
         let fresh = arc_table(layout, &subjects, &people, cards.as_ref());
@@ -2539,9 +2589,9 @@ pub(super) fn camera(
         // Who stands where, facing whom: the Pokemon (the player's side has the even numbers) and the people who are on the stage.
         let turned = |own: bool| if own { std::f32::consts::PI } else { 0. };
         let mut battlers: Vec<battle_waiting::Battler> = subjects.iter().enumerate()
-            .map(|(b, (at, h))| battle_waiting::Battler { at: (*at - STAGE).to_array(), yaw: turned(b % 2 == 0), height: *h, own: b % 2 == 0, trainer: false }).collect();
+            .map(|(b, (at, h))| battle_waiting::Battler { at: (*at - STAGE).to_array(), yaw: turned(b % 2 == 0), height: *h, own: b % 2 == 0, trainer: false, stands: director.player.stands(b) }).collect();
         battlers.extend((0..people_n).filter(|i| *i == 0 || heads.0[*i].is_some())
-            .map(|i| battle_waiting::Battler { at: (layout.person(i) - STAGE).to_array(), yaw: turned(i == 0), height: trainer_height(heads.0[i]), own: i == 0, trainer: true }));
+            .map(|i| battle_waiting::Battler { at: (layout.person(i) - STAGE).to_array(), yaw: turned(i == 0), height: trainer_height(heads.0[i]), own: i == 0, trainer: true, stands: true }));
         let safe = battle_waiting::Safe { aspect: win_w / win_h.max(1.), bottom: safe_bottom(), cards: card_columns_for(win_w, win_h).columns };
         (state.wait_clips, state.wait_ok) = match state.outdoor.as_ref() {
             Some(o) => battle_waiting::fitted_by(&stages.waiting, &battlers, safe, &[], &|clip, keep| o.clip(frame, clip, keep, &[], None)),
@@ -2586,6 +2636,31 @@ pub(super) fn camera(
     let breath = (1. + breath) * share - 1.;
     let (eye, look) = arc_view(&state.arc.table, layout, degrees, breath, &subjects);
     let (mut eye, mut look) = (eye, look);
+    // D-2023: a single battle's own view is Let's Go's home, told from those who stand; the slow turn starts from it.
+    let stood = (!layout.double).then(|| {
+        let one = |b: usize| {
+            let at = (0..b).filter(|c| !director.player.gone[*c]).count();
+            let reach = drawn.get(at).filter(|_| !director.player.gone[b]).map_or_else(|| half_width(heights[b]), |d| d.reach);
+            director.player.stands(b).then(|| seen_body(layout.battler(b), reach, heights[b]))
+        };
+        let red = seen_body(layout.person(0), PERSON_RADIUS, trainer_height(heads.0[0]));
+        let by: Vec<battle_seen::Body> = drawn.iter().filter(|d| d.stands_by).map(|d| seen_body(d.feet, d.reach, d.top)).collect();
+        (one(0), one(1), red, by)
+    });
+    let home = stood.as_ref().map(|(near, far, red, by)| {
+        let row = battle_seen::Row { near_spot: layout.battler(0).to_array(), far_spot: layout.battler(1).to_array(), near: *near, far: *far, red: Some(*red), others: by };
+        let turn = if pin.is_none() && !holds {
+            battle_camera::arc_degrees(state.arc.t, battle_seen::most_turn(&row, home_safe()))
+        } else {
+            0.
+        };
+        let pose = |v: battle_seen::View| (Vec3::from(v.eye), Vec3::from(v.eye) + Vec3::from(v.forward) * 8.);
+        let still = pose(battle_seen::home(&row, home_safe()));
+        (still, battle_seen::home_turned(&row, turn, home_safe()).map_or(still, pose))
+    });
+    if let Some(home) = home {
+        (eye, look) = from_home(home, !director.player.waiting_views_play());
+    }
     if camera_measure::on() {
         let moving = director.player.look.as_ref().map(|l| l.move_id.as_str());
         let part = camera_measure::part_of(moving, director.player.waits_for_the_player());
@@ -2603,7 +2678,14 @@ pub(super) fn camera(
     // A made move whose file places no camera is seen from the home view for its length (D-1725): a close waiting clip, or the
     // side view, would leave its pieces out of sight or across the lens.
     let held = director.player.look.as_ref().filter(|l| l.delay <= 0.).and_then(|l| firered_native_prototype::made_move::plays(&l.move_id, l.charging).map(|m| m.seen_by(l.side)));
-    if held.is_some_and(|m| !m.places_camera() && m.view.is_none()) {
+    if let (Some(((eye, look), _)), true) = (home, told_from_home(held)) {
+        let shown: Vec<(Vec3, f32)> = (0..layout.count()).filter(|b| !director.player.gone[*b]).map(|b| (real.battler(b), heights[b])).collect();
+        let (eye, look) = home_on_field(state.outdoor.as_mut(), frame, (eye, look), &shown);
+        *camera.0 = Transform::from_translation(world(over_lawn(eye, BATTLE_NEAR, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
+        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: battle_seen::HOME_FOV, near: BATTLE_NEAR, far: 600., ..default() });
+        return;
+    }
+    if told_from_home(held) {
         let home = arc_view(&state.arc.table, layout, 0., 0., &subjects);
         let shown: Vec<(Vec3, f32)> = (0..layout.count()).filter(|b| !director.player.gone[*b]).map(|b| (real.battler(b), heights[b])).collect();
         let (mut eye, mut look) = home_on_field(state.outdoor.as_mut(), frame, home, &shown);
@@ -2640,12 +2722,17 @@ pub(super) fn camera(
         wait.spot = spot;
         // (and only while the battle waits: its clock stands while a turn is told)
         let may = director.player.waiting_views_play();
-        wait.beside(event, wait_clips, wait_ok, if running && may { dt } else { 0. }).filter(|_| may)
+        // (home first, then the clips in turn)
+        state.at_home = if may && !event { state.at_home + dt } else { 0. };
+        let turn = layout.double || state.at_home >= HOME_FIRST_SECS;
+        let StageState { wait, wait_clips, wait_ok, .. } = &mut *state;
+        wait.beside(event, wait_clips, wait_ok, if running && may && turn { dt } else { 0. }).filter(|_| may && turn)
     };
     // A send-out, and a legendary's arrival, have Let's Go's own camera: it cuts there, told from the Pokemon it is about.
+    let legend_from = legend_begins(&mut state.legend_from, time.elapsed_secs(), director.player.over_field);
     let (outdoor, row) = (state.outdoor.as_ref(), frame);
     let own = (!barred && director.player.battle_camera).then(|| {
-        let by = |b: usize, height: f32| battle_waiting::Battler { at: (layout.battler(b) - STAGE).to_array(), yaw: if b % 2 == 0 { std::f32::consts::PI } else { 0. }, height, own: b % 2 == 0, trainer: false };
+        let by = |b: usize, height: f32| battle_waiting::Battler { at: (layout.battler(b) - STAGE).to_array(), yaw: if b % 2 == 0 { std::f32::consts::PI } else { 0. }, height, own: b % 2 == 0, trainer: false, stands: true };
         // One of Let's Go's clips about Pokemon `b`, at its frame `n`: out of doors only where the whole of it sees him.
         let held = |track: &battle_waiting::Clip, b: usize, n: f32, until: usize| {
             let one = by(b, heights.get(b).copied().unwrap_or(1.));
@@ -2653,7 +2740,7 @@ pub(super) fn camera(
             if let Some(o) = outdoor {
                 // (that side's trainer, where the side has one in the picture: RED, or the foe's person of a trainer's battle)
                 let person = director.player.person_of(b);
-                let with = (b % 2 == 0 || screen.trainer_graphics.is_some()).then(|| (battle_waiting::Battler { at: (layout.person(person) - STAGE).to_array(), yaw: 0., height: trainer_height(heads.0[person]), own: b % 2 == 0, trainer: true }, until));
+                let with = (b % 2 == 0 || screen.trainer_graphics.is_some()).then(|| (battle_waiting::Battler { at: (layout.person(person) - STAGE).to_array(), yaw: 0., height: trainer_height(heads.0[person]), own: b % 2 == 0, trainer: true, stands: true }, until));
                 let (as_here, may) = o.clip(row, &played, &[one], &[], with);
                 if !may {
                     return None;
@@ -2674,12 +2761,34 @@ pub(super) fn camera(
             return shown(battle_waiting::send_out_name(b, heights.get(b).copied().unwrap_or(1.)), b, &|c| battle_waiting::send_out_frame(c, t, release, opens), &|c| if c.appear > 0. { c.appear as usize } else { c.position.len() });
         }
         let arrives = screen.battle.is_wild && director.player.boxes[1].as_ref().is_some_and(|m| battle_waiting::legend(&m.species));
-        arrives.then(|| shown("legend", 1, &|c| (time.elapsed_secs() - state.started) * c.fps, &|_| 0)).flatten()
+        arrives.then(|| shown("legend", 1, &|c| (time.elapsed_secs() - legend_from) * c.fps, &|_| 0)).flatten()
             .map(|p| battle_waiting::holds_head(p, (layout.battler(1) - STAGE).to_array(), heights.get(1).copied().unwrap_or(1.)))
     }).flatten();
     let light = director.player.light_view().is_some();
     LIGHT_REFUSED.store(outdoor.is_some() && light && !light_hides(light, own.map(|_| (0, 0.))), std::sync::atomic::Ordering::Relaxed);
     let clip = own.or(clip).map(|p| if battle_strip::in_world() { p } else { battle_waiting::off_the_floor(p, 8.) });
+    // D-2023: a view that fails its moment is not shown, home is: a send-out's sees the thrower until the ball opens and the
+    // Pokemon after, a legendary's the legendary, and none has one who stands by across its subject.
+    let clip = clip.filter(|p| {
+        let Some((near, far, red, by)) = stood.as_ref() else { return true };
+        // (a ball's light is told from the Pokemon it is about, standing or not)
+        let thrown = director.player.coming_out().map(|(b, t, _, opens)| match t < opens {
+            true => Some(seen_body(layout.person(director.player.person_of(b)), PERSON_RADIUS, trainer_height(heads.0[director.player.person_of(b)]))),
+            false => if b == 0 { *near } else { *far },
+        });
+        let lit = director.player.light_view().map(|(b, ..)| seen_body(layout.battler(b), half_width(heights[b]), heights[b]));
+        let subjects: Vec<battle_seen::Body> = match lit.map(Some).or(thrown) {
+            Some(subject) => subject.into_iter().collect(),
+            None => far.iter().copied().collect(),
+        };
+        let others: Vec<battle_seen::Body> = by.iter().copied().chain([*red].into_iter().filter(|r| !subjects.contains(r))).collect();
+        let view = battle_seen::View { eye: p.eye, forward: p.forward, fov: p.fov };
+        if thrown.is_some() || own.is_some() {
+            return battle_seen::may_show(view, battle_seen::Must::Whole, &subjects, &others, home_safe());
+        }
+        let stand: Vec<battle_seen::Body> = near.iter().chain(far).copied().collect();
+        battle_seen::may_show(view, battle_seen::Must::One, &stand, by, home_safe())
+    });
     if let Some(p) = clip {
         eye = STAGE + Vec3::from(p.eye);
         look = eye + Vec3::from(p.forward) * 8.;
@@ -2812,7 +2921,7 @@ pub(super) fn camera(
     // THE HIDDEN TARGET RULE: a move on the other side is seen past its user. The camera's paths are still in pictures and with a small
     // lean, so this is its own step: found once when the look begins, eased in over half a second and out when it ends.
     {
-        let playing = director.player.look.as_ref().filter(|l| firered_native_prototype::made_move::plays(&l.move_id, l.charging).is_none() && director.player.battle_camera && director.player.shot.is_none() && !l.at_self && l.side < layout.count() && l.target < layout.count() && l.target != l.side);
+        let playing = director.player.look.as_ref().filter(|l| layout.double && firered_native_prototype::made_move::plays(&l.move_id, l.charging).is_none() && director.player.battle_camera && director.player.shot.is_none() && !l.at_self && l.side < layout.count() && l.target < layout.count() && l.target != l.side);
         if let Some(l) = playing {
             if state.clear.0 != Some(l.serial) {
                 let body = |b: usize| Body::new(layout.battler(b), heights[b], None);
@@ -2926,7 +3035,18 @@ pub(super) fn camera(
     eye += right * shake[0] + up * shake[1] - forward * shake[2];
     // Last of all, whatever view it is: the eye stands in nobody's drawn body.
     let keep = to_keep(eye, look, &mons);
-    let (mut eye, mut look) = if state.outdoor.is_some() { (eye, look) } else { kept_held(&mut state.kept, time.delta_secs(), eye, look, &drawn, &keep, kept_cards.as_ref()) };
+    // (in a single battle only a move's own shot is moved: home and the clips are clear by the rule)
+    let shot = state.side_k > 0.001 || state.path.move_k > 0.001 || big.0 > 0.001 || front_now(director.player.view);
+    let (mut eye, mut look) = if state.outdoor.is_some() || (!layout.double && !shot) { (eye, look) } else { kept_held(&mut state.kept, time.delta_secs(), eye, look, &drawn, &keep, kept_cards.as_ref()) };
+    // And a shot that keeps none of those who stand gives way to home.
+    if let (Some((near, far, _, by)), Some((still, _)), true) = (stood.as_ref(), home, shot) {
+        let fov = battle_waiting::lens(clip.map(|p| p.fov), FOV_Y_DEGREES.to_radians(), 1.);
+        let view = battle_seen::View { eye: eye.to_array(), forward: (look - eye).normalize_or_zero().to_array(), fov };
+        let stand: Vec<battle_seen::Body> = near.iter().chain(far).copied().collect();
+        if !battle_seen::may_show(view, battle_seen::Must::One, &stand, by, home_safe()) {
+            (eye, look) = still;
+        }
+    }
     // BC-28: `--battle-camera-log <file>` writes one line a frame for the checker (hidden runs).
     let sink = log.get_or_insert_with(|| {
         let args: Vec<String> = std::env::args().collect();
@@ -2960,8 +3080,8 @@ pub(super) fn camera(
         let _ = out.flush();
     }
     // Until the ball opens a send-out's picture holds the one who threw it: a throw's camera that comes to lie on bare ground
-    // (BUG-5e1a7bb6, at a small Pokemon's) gives way to the wide view.
-    if let Some((b, t, _, opens)) = director.player.coming_out() {
+    // (BUG-5e1a7bb6, at a small Pokemon's) gives way to the wide view. (A single battle's is asked above.)
+    if let Some((b, t, _, opens)) = director.player.coming_out().filter(|_| layout.double) {
         let person = director.player.person_of(b);
         if t < opens && !holds_body(eye, look, layout.person(person), trainer_height(heads.0[person])) {
             (eye, look) = (layout.eye(), layout.aim());
@@ -2970,7 +3090,8 @@ pub(super) fn camera(
     *camera.0 = Transform::from_translation(world(over_lawn(eye, BATTLE_NEAR, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
     let front = matches!(director.player.view, Some(super::battle_director::View::Front(_)));
     let away = if front { 1. } else { state.side_k.max(state.path.move_k).max(big.0) };
-    let fov = battle_waiting::lens(clip.map(|p| p.fov), FOV_Y_DEGREES.to_radians(), away);
+    let own_lens = if layout.double { FOV_Y_DEGREES.to_radians() } else { battle_seen::HOME_FOV };
+    let fov = battle_waiting::lens(clip.map(|p| p.fov), if shot { FOV_Y_DEGREES.to_radians() } else { own_lens }, away);
     *camera.1 = Projection::Perspective(PerspectiveProjection { fov, near: BATTLE_NEAR, far: 600., ..default() });
 }
 
@@ -4235,6 +4356,41 @@ pub(super) fn hud_style(
 
 #[cfg(test)]
 mod tests {
+    /// Design 12-28 test 4: a made move with only `camera_reset`, and a bar's beat, are shown from home as it stands.
+    #[test]
+    fn a_move_with_no_camera_and_a_falling_bar_are_seen_from_home() {
+        use firered_native_prototype::made_move::Made;
+        let made = |steps: &str| Made::parse(&format!(r#"{{"format":1,"move":{{"format":1,"move":1,"game":"letsgo","rate":60,"end":60,"steps":[{steps}]}},"files":{{}}}}"#)).unwrap();
+        let reset = made(r#"{"at":0,"to":0,"do":"camera_reset"}"#);
+        assert!(super::told_from_home(Some(&reset)), "a reset places no camera");
+        let placed = made(r#"{"at":0,"to":0,"do":"camera_to","who":1,"node":5,"pos":[0,0,100],"look":[0,0,0]}"#);
+        assert!(!super::told_from_home(Some(&placed)));
+        let still = (bevy::math::Vec3::X, bevy::math::Vec3::Y);
+        let turning = (bevy::math::Vec3::Z, bevy::math::Vec3::Y);
+        assert_eq!(super::from_home((still, turning), true), still, "a bar falls in home as it stands");
+        assert_eq!(super::from_home((still, turning), false), turning, "the battle only waits");
+    }
+
+    /// Design 12-28 test 7: the clips are fitted again when someone comes out or falls.
+    #[test]
+    fn the_clips_are_fitted_again_when_someone_comes_out_or_falls() {
+        let shape = [0, 0, 1, 1280, 720, 0];
+        let key = |stand: [bool; 2]| super::clips_key(&[0.3, 2.0, 1.6], &stand, shape);
+        assert_ne!(key([true, true]), key([false, true]), "the own one in its ball");
+        assert_ne!(key([true, true]), key([true, false]), "the foe fallen");
+    }
+
+    /// Design 12-28 test 10: the legendaries' track is at its frame 0 at the first picture the camera draws of the arena.
+    #[test]
+    fn the_legendaries_track_begins_when_its_picture_is_first_seen() {
+        let mut from = None;
+        for now in [10., 10.5, 11.] {
+            assert_eq!(super::legend_begins(&mut from, now, true), now, "covered: still at its beginning");
+        }
+        assert_eq!(super::legend_begins(&mut from, 11.5, false), 11.5);
+        assert_eq!(super::legend_begins(&mut from, 12., false), 11.5, "its clock runs from the first picture");
+    }
+
     /// DRAGONITE hovers in its idle: the battle's views took it to be as tall as it rests and its head left the frame.
     /// (height, the model's own reach): VENUSAUR, SNORLAX, ONIX, GYARADOS and a WAILORD-sized one, the widest and longest.
     const BIG: [(f32, f32); 5] = [(1.79, 1.43), (2.02, 1.18), (2.2, 1.49), (2.2, 3.26), (2.2, 2.6)];
@@ -5393,8 +5549,8 @@ mod tests {
         use firered_native_prototype::battle_waiting::{Battler, Clip, Lens};
         let o = Outdoor { tall: [0.7; 2], watching: Vec::new(), eases: Default::default(), sight: Sight::new(Vec::new(), STAGE), floor: STAGE.y, seen: Default::default(), cleared: Vec::new() };
         let clip = Clip { name: "w".into(), fps: 30., fov: Lens::One(0.7), position: vec![[0., 1., 4.]], rotation: vec![[0., 0., 0., 1.]], ..Clip::default() };
-        let one = Battler { at: [0., 0., 0.], yaw: 0., height: 1., own: true, trainer: false };
-        let behind = Battler { at: [0., 0., 12.], yaw: 0., height: 1.6, own: true, trainer: true };
+        let one = Battler { at: [0., 0., 0.], yaw: 0., height: 1., own: true, trainer: false, stands: true };
+        let behind = Battler { at: [0., 0., 12.], yaw: 0., height: 1.6, own: true, trainer: true, stands: true };
         assert!(o.clip(Frame::STAGE, &clip, &[one], &[], None).1, "the Pokemon alone is held");
         assert!(!o.clip(Frame::STAGE, &clip, &[one], &[], Some((behind, 1))).1, "the thrower is out of the picture");
         assert!(o.clip(Frame::STAGE, &clip, &[one], &[], Some((behind, 0))).1, "once the ball is open he is not asked for");
@@ -5409,7 +5565,7 @@ mod tests {
         let wall = [[at(-0.3, 0., 2.), at(0.3, 0., 2.), at(0.3, 4., 2.)], [at(-0.3, 0., 2.), at(0.3, 4., 2.), at(-0.3, 4., 2.)]];
         let o = Outdoor { tall: [0.7; 2], watching: Vec::new(), eases: Default::default(), sight: Sight::new(wall.to_vec(), STAGE), floor: STAGE.y, seen: Default::default(), cleared: Vec::new() };
         let clip = Clip { name: "w".into(), fps: 30., fov: Lens::One(0.7), position: vec![[0., 1., 4.]], rotation: vec![[0., 0., 0., 1.]], ..Clip::default() };
-        let one = Battler { at: [0., 0., 0.], yaw: 0., height: 1., own: true, trainer: false };
+        let one = Battler { at: [0., 0., 0.], yaw: 0., height: 1., own: true, trainer: false, stands: true };
         let (played, may) = o.clip(Frame::STAGE, &clip, &[one], &[], None);
         assert!(may, "some turn sees past the wall");
         assert!(played.position[0] != clip.position[0] && played.rotation[0] != clip.rotation[0], "and the clip that plays is that turn");
