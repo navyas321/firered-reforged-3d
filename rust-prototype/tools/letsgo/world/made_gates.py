@@ -28,6 +28,12 @@ def parts(kind, length):
         return [(name, (-w, w, y0, y1, -d, d)) for name, r, y0, y1 in (('post_stone', 0.33, 0.0, 1.1), ('post_band', 0.34, 1.1, 1.16),
                 ('post_cap', 0.35, 1.16, 1.36), ('post_cap', 0.27, 1.36, 1.44), ('post_cap', 0.15, 1.44, 1.5))
                 for w, d in ((r, r * 0.45), (r * 0.78, r * 0.78), (r * 0.45, r))]
+    if kind == 'temple_front':      # FireRed's brick front of Tanoby: three wide, its doorway one cell, a gable in two steps; z 0 its face
+        return [('temple_brick', (x0, x1, y0, y1, -0.3, 0.0)) for x0, x1, y0, y1 in
+                ((-1.5, -0.5, 0.0, 1.0), (-1.5, -0.5, 1.0, 2.0), (0.5, 1.5, 0.0, 1.0), (0.5, 1.5, 1.0, 2.0), (-0.5, 0.5, 1.48, 2.0),
+                 (-1.25, 1.25, 2.0, 2.3), (-0.75, 0.75, 2.3, 2.6))]
+    if kind == 'temple_pillar':      # the pillar at each side of its door: the chambers' panel, a brick cap
+        return [('temple_panel', (-0.3, 0.3, 0.0, 1.6, -0.3, 0.3)), ('temple_brick', (-0.3, 0.3, 1.6, 1.75, -0.3, 0.3))]
     if kind == 'floor_lamp':      # a round-enough orange lamp lying on a counter's top
         return [('lamp_orange', (-0.11, 0.11, 0.0, 0.05, -0.08, 0.08)), ('lamp_orange', (-0.08, 0.08, 0.0, 0.05, -0.11, 0.11))]
     if kind == 'wall_phone':      # on the wall behind it (z 0): its box, the handset across it
@@ -255,7 +261,8 @@ def own(kind, length):
     names = list(dict.fromkeys(n for n, _ in parts(kind, length)))
     folder = tempfile.mkdtemp()
     for name in names:
-        picture = (hole_picture() if name == 'hole_soft' else ball_picture() if name == 'mark_face' else
+        picture = (north_picture('brick') if name == 'temple_brick' else north_picture('pillar') if name == 'temple_panel' else
+                   hole_picture() if name == 'hole_soft' else ball_picture() if name == 'mark_face' else
                    shade_band(sides=1.5 / length) if name == 'way_shade' else Image.new('RGBA', (8, 8), OWN[name]))
         picture.save(os.path.join(folder, name + '.png'))
     # clear round the hole and the ball; the shade is laid over the ground by its own alpha (BlendMode 5)
@@ -263,5 +270,7 @@ def own(kind, length):
                      ({}, dict(BlendMode=5)) if n == 'way_shade' else ({}, {}))
     materials = [dict(name=n, shader='FieldObjectShader', maps=[('Texture01', i)], switches=cut(n)[0], values=cut(n)[1], colors={}) for i, n in enumerate(names)]
     settings = [dict(name=n, shader='FieldObjectShader', switches=cut(n)[0], values=cut(n)[1], colors={}, render={}, maps=[dict(slot='Texture01', picture=n, sampler={})]) for n in names]
-    model = built(kind, [(names.index(n), block, (0, 0, 1, 1)) for n, block in parts(kind, length)], names, materials, [i for i, n in enumerate(names) if n in ('hole_soft', 'mark_face', 'way_shade')])
+    # the brick picture is one cell's square: a block takes as much of it as it is wide and high
+    taken = lambda n, b: (0, 0, b[1] - b[0], b[3] - b[2]) if n == 'temple_brick' else (0, 0, 1, 1)
+    model = built(kind, [(names.index(n), block, taken(n, block)) for n, block in parts(kind, length)], names, materials, [i for i, n in enumerate(names) if n in ('hole_soft', 'mark_face', 'way_shade')])
     return model, settings, folder
