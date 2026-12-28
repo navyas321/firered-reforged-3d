@@ -72,6 +72,13 @@ def test_every_post_cell_wears_one_post():
         assert {kind for _, kind, _, _ in quads} == {'wall'}, 'pale as FireRed draws its pillars, never the dark top of a low wall'
 
 
+def test_a_rest_house_s_counter_is_the_dressed_one():
+    '''The lodge's own counter picture is one plain teal slab (BUG-5e1a7b85): the rest houses' counter wears the Center's, with its front.'''
+    with open(os.path.join(HERE, 'dress.json'), encoding='utf-8') as f:
+        kinds = json.load(f)['kinds']
+    assert kinds['room_lodge']['counter'] == kinds['room_tower']['counter']
+
+
 def test_no_bare_block_in_a_made_room():
     out = stood(layout((10, 3, 0x2E6), (11, 3, 0x2E7)))[0]
     assert [r['model'] for r in out] == ['worn rail'], 'the rail wears the counter\'s material, never our flat colour'
