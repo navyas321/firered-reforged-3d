@@ -1,0 +1,7 @@
+{
+  "id": "moves-leaf-own-shape",
+  "areas": "all",
+  "changes": "A piece of a move that bakes the same picture as another keeps its own shape",
+  "gains": "LEECH SEED's leaves are leaf shaped, without a darker square behind them",
+  "at": "2.2.5"
+}

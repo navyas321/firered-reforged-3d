@@ -1,0 +1,7 @@
+{
+  "id": "moves-mesh-faces-eye",
+  "areas": "all",
+  "changes": "A move's mesh that Let's Go turns to the eye is turned so: THUNDER SHOCK, CONFUSION, PSYCHIC, SHADOW BALL, CALM MIND",
+  "gains": "CONFUSION's ripples and the balls of PSYCHIC and SHADOW BALL face you instead of lying edge on",
+  "at": "2.2.5"
+}
