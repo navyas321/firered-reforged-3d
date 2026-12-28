@@ -5161,7 +5161,9 @@ mod tests {
             [40., 75.].map(|f| made.stage(f, anchor).tint[3]).into_iter().chain([f32::from(u8::from(made.stage(40., anchor).other_boxes))]).collect::<Vec<_>>()
         };
         let rain = read("B_ANIM_RAIN_CONTINUES");
-        assert!((rain[0] - 0.6).abs() < 1e-4 && (rain[1] - 0.3).abs() < 1e-4 && rain[2] == 1., "{rain:?}");
+        // The file's 0.6 and half-way 0.3 are the game's screen values: this black veil is laid in light so that it leaves them.
+        let laid = |a: f32| 1. - (1. - a).powf(2.2);
+        assert!((rain[0] - laid(0.6)).abs() < 1e-4 && (rain[1] - laid(0.3)).abs() < 1e-4 && rain[2] == 1., "{rain:?}");
         assert_eq!(read("B_ANIM_SANDSTORM_CONTINUES"), [0., 0., 1.]);
         assert_eq!(read("MOVE_SANDSTORM")[2], 0., "a move keeps its own file");
     }
