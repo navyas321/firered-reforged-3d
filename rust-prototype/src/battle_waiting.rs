@@ -754,8 +754,9 @@ mod tests {
         assert_eq!(holds_head(was, small.at, small.height), was, "a small one is seen as before");
     }
 
-    /// BUG-5e1a7b81, every kind: the clip a battle starts on is played with the whole head in the picture, however tall the foe (the
-    /// models' heights run to under 3.7 m). A tall one was left to a clip by one Pokemon, which may cut its head off.
+    /// BUG-5e1a7b81, every kind: the clip a battle starts on never shows the foe with its head cut (the models' heights run to under
+    /// 3.7 m). It is an arena clip, so it plays only where both are SEEN (D-2023): a head that would stand under the foe's card
+    /// (2.1 m here) leaves the opening to the game's own view.
     #[test]
     fn a_battle_starts_on_the_default_clip_with_every_height_of_head_in_the_picture() {
         let safe = Safe { aspect: 16. / 9., bottom: 0.74, cards: [(0., 0.3, 0.2), (0.7, 1., 0.2)] };
@@ -766,11 +767,16 @@ mod tests {
             // (the own one far enough from the eye for its feet to stand over the text box: it is asked too, D-2023)
             let both = [pokemon(-0.5, 1., true), pokemon(-2.2, height, false)];
             let (clips, ok) = fitted(std::slice::from_ref(&first), &both, safe, &[]);
-            assert_eq!(ok, [true], "a foe of {height} m");
-            let top = down(at(&clips[0], 0.), [0., height, -2.2]);
-            assert!(top >= 0., "a foe of {height} m: its head {top} of a picture from the top");
-            if height <= 2. {
+            if ok[0] {
+                let top = down(at(&clips[0], 0.), [0., height, -2.2]);
+                assert!(top >= 0., "a foe of {height} m: its head {top} of a picture from the top");
+            }
+            if tenths <= 20 {
+                assert_eq!(ok, [true], "a foe of {height} m");
                 assert_eq!(clips[0].position, first.position, "a foe of {height} m is seen as before");
+            }
+            if tenths == 21 {
+                assert_eq!(ok, [false], "a foe of {height} m: its head would stand under its card");
             }
         }
     }
