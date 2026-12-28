@@ -52,6 +52,15 @@ fn mouth_for_2<T: Copy>(at: &mut [Option<T>; 16], lets_go: bool) {
     }
 }
 
+/// Let's Go's moves take number 4 at the point over the head where the model names one, Brilliant Diamond's at the head bone, its
+/// own name for the number (a reading: no file of Let's Go gives the number a name; its powders and stones fall from over the head,
+/// and on SNORLAX the head bone stands at the shoulders, inside the body).
+fn over_head_for_4<T: Copy>(at: &mut [Option<T>; 16], lets_go: bool, over_head: Option<T>) {
+    if lets_go && over_head.is_some() {
+        at[4] = over_head;
+    }
+}
+
 /// A Pokemon's point in the world: `spot` where it stands, `side` whose it is, `height` its model's, `own` where its model's own
 /// point of that number is now (none: the model names no such point, or the caller wants a point that holds still).
 pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32, own: Option<Vec3>) -> Anchor {
@@ -591,15 +600,21 @@ pub(super) fn draw(
     let mut who = 0;
     let points = sides.map(|b| {
         let (mut at, mut by_name) = ([None; 16], [false; 16]);
+        let mut over = [None; 2];
         if let Some((root, _)) = pokemon.iter().find(|(_, ch)| ch.battle_side() == Some(b) && !ch.is_trainer()) {
             for (name, place) in parts.iter_descendants(root).filter_map(|e| bones.get(e).ok()) {
                 for n in take(&mut at, &mut by_name, name.as_str(), place.translation()) {
                     ways[who][n] = Some(place.rotation() * Vec3::Z);
                 }
+                if name.as_str() == "EffOverHead01" {
+                    over = [Some(place.translation()), Some(place.rotation() * Vec3::Z)];
+                }
             }
         }
         mouth_for_2(&mut at, m.lets_go());
         mouth_for_2(&mut ways[who], m.lets_go());
+        over_head_for_4(&mut at, m.lets_go(), over[0]);
+        over_head_for_4(&mut ways[who], m.lets_go(), over[1]);
         who += 1;
         at
     });
@@ -1804,6 +1819,10 @@ mod tests {
         assert_eq!((old[2], old[4], old[5], old[15]), (Some("EffMouth01"), Some("EffOverHead01"), Some("EffCenter01"), Some("EffCenter01")));
     }
 }
+
+#[cfg(test)]
+#[path = "made_play_node_tests.rs"]
+mod node_tests;
 
 #[cfg(test)]
 mod join_tests {
