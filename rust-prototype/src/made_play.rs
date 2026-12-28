@@ -1348,44 +1348,60 @@ fn cover_of(s: &made_move::Sprite, files: &HashMap<String, Vec<made_move::Emitte
     }
 }
 
-/// A part that tests no depth reads none, so only its turn says what it lies over (BUG-5e1a7bfd: PSYBEAM's hit lights lay under the
-/// beam's head, which stands 19 cm nearer the lens). Let's Go lays the sets in the order the move's steps start them and a set's
-/// parts in the order its file lists them. Among the sets of one move placed on one body, a part that tests no depth is painted over
-/// every covering part (not added, not screened) laid ahead of it, and a covering part over every no-depth part laid ahead of it.
-/// For each sprite, the view depth it is raised to, 0.01 m over what it must lie over and in the turn's order; none where it lies
-/// there already. Two parts that both test depth stay as their distance has them.
+/// What the pass knows of a part: its set (the step's start frame and its place in the file) and how it is drawn.
+#[derive(Clone, Copy, PartialEq)]
+struct Laid {
+    set: (u32, u32),
+    /// It reads no depth.
+    through: bool,
+    /// It covers what is behind it: not added, not screened.
+    covering: bool,
+}
+
+/// Whether `p` is painted over `ahead`, a part of the same body laid before it, whatever the distance between them. A part that
+/// tests no depth reads none, so only the turn says what it lies over (BUG-5e1a7bfd: PSYBEAM's hit lights lay under the beam's
+/// head, which stands 19 cm nearer the lens). Inside one file no see-through part writes depth, so of two parts one of which
+/// covers, the listed order alone says which shows (BUG-5e1a7c38: WATERFALL's rock lay over its water). Between sets, two parts
+/// that both test depth stay as their distance has them (D-2124: that waits on a lookup of the format).
+fn lies_over(p: Laid, ahead: Laid) -> bool {
+    p.through && ahead.covering || p.covering && ahead.through || p.set == ahead.set && (p.covering || ahead.covering)
+}
+
+/// Let's Go lays the sets in the order the move's steps start them and a set's parts in the order its file lists them. Among the
+/// sets of one move placed on one body, a part is painted over every part laid ahead of it that `lies_over` says; a solid part is
+/// left to the depth test. For each sprite, the view depth it is raised to, 0.01 m over what it must lie over and in the turn's
+/// order; none where it lies there already.
 fn lifts(sprites: &[(made_move::Sprite, &HashMap<String, Vec<made_move::Emitter>>)], tied: &[Option<f32>], covers: &HashMap<String, Vec<(usize, f32)>>, camera: &Transform) -> Vec<Option<f32>> {
     struct Part {
         at: usize,
-        /// Its move's files and its body; its set's start and step, and its number in the file.
+        /// Its move's files and its body; its set and its number in the file.
         body: (usize, usize),
-        turn: (u32, u32, usize),
+        number: usize,
+        kind: Laid,
         stands: f32,
         drawn: f32,
-        through: bool,
-        covering: bool,
     }
     let mut parts: Vec<Part> = sprites.iter().zip(tied).enumerate().filter_map(|(at, ((s, files), tied))| {
         let emitter = files.get(&s.file)?.get(s.emitter)?;
         let (who, start, step) = s.turn_of?;
-        if s.screen || s.lens || !s.strip.is_empty() || emitter.picture.is_none() || shows_nothing(s.rgba[3], s.erode, 1.) {
+        if s.screen || s.lens || !s.strip.is_empty() || emitter.solid || emitter.picture.is_none() || shows_nothing(s.rgba[3], s.erode, 1.) {
             return None;
         }
         let stands = view_depth(camera, Vec3::from(s.pos));
         let cover = cover_of(s, files, emitter, *tied, covers);
         let drawn = stands + order_bias(camera, s.file_place, cover, s.emitter, Vec3::from(s.pos)) + tied.unwrap_or(0.) + said_bias(emitter.order);
-        let covering = !matches!(s.blend, Blend::Add | Blend::Screen);
-        Some(Part { at, body: (std::ptr::from_ref(*files) as usize, who), turn: (start, step, s.emitter), stands, drawn, through: s.through, covering })
+        let kind = Laid { set: (start, step), through: s.through, covering: !matches!(s.blend, Blend::Add | Blend::Screen) };
+        Some(Part { at, body: (std::ptr::from_ref(*files) as usize, who), number: s.emitter, kind, stands, drawn })
     }).collect();
-    parts.sort_by_key(|p| (p.body, p.turn));
+    parts.sort_by_key(|p| (p.body, p.kind.set, p.number));
     let mut out = vec![None; sprites.len()];
     for body in parts.chunk_by_mut(|a, b| a.body == b.body) {
-        // The nearest drawn of the covering parts and of the no-depth parts laid so far, and of the raised ones.
-        let (mut covering, mut through, mut raised) = (None::<f32>, None::<f32>, None::<f32>);
-        for one in body.chunk_by_mut(|a, b| a.turn == b.turn) {
+        // The nearest drawn of each kind of part laid so far, and of the raised ones.
+        let (mut laid, mut raised) = (Vec::<(Laid, f32)>::new(), None::<f32>);
+        for one in body.chunk_by_mut(|a, b| (a.kind.set, a.number) == (b.kind.set, b.number)) {
             let farthest = one.iter().map(|p| p.stands).fold(f32::MAX, f32::min);
             for p in one.iter_mut() {
-                let under = [covering.filter(|_| p.through), through.filter(|_| p.covering)].into_iter().flatten().reduce(f32::max);
+                let under = laid.iter().filter(|(ahead, _)| lies_over(p.kind, *ahead)).map(|(_, drawn)| *drawn).reduce(f32::max);
                 if let Some(under) = under.filter(|u| p.drawn <= *u) {
                     // (two particles of one emitter keep their own distance order)
                     p.drawn = raised.map_or(under, |r| r.max(under)) + 0.01 + ((p.stands - farthest) * 0.001).min(0.005);
@@ -1394,15 +1410,12 @@ fn lifts(sprites: &[(made_move::Sprite, &HashMap<String, Vec<made_move::Emitter>
             }
             // (the parts of one emitter are laid at once: none lies over another for this)
             for p in one.iter() {
-                let nearer = |held: Option<f32>| Some(held.map_or(p.drawn, |h| h.max(p.drawn)));
-                if p.covering {
-                    covering = nearer(covering);
-                }
-                if p.through {
-                    through = nearer(through);
+                match laid.iter_mut().find(|(kind, _)| *kind == p.kind) {
+                    Some((_, nearest)) => *nearest = nearest.max(p.drawn),
+                    None => laid.push((p.kind, p.drawn)),
                 }
                 if out[p.at].is_some() {
-                    raised = nearer(raised);
+                    raised = Some(raised.map_or(p.drawn, |r| r.max(p.drawn)));
                 }
             }
         }
@@ -2248,14 +2261,19 @@ mod tests {
     /// The sprites of a made-up or cut-down move as `lay` paints them from a lens 9 m off: (file, row, where it stands in view depth,
     /// that plus its material's order: the greater is painted later).
     fn painted(text: &str, frame: f32, anchor: impl Fn(usize, u32) -> made_move::Anchor + Send + Sync + 'static) -> Vec<(String, usize, f32, f32)> {
+        painted_from(9., text, frame, anchor)
+    }
+
+    /// `painted` from a lens `off` metres off.
+    fn painted_from(off: f32, text: &str, frame: f32, anchor: impl Fn(usize, u32) -> made_move::Anchor + Send + Sync + 'static) -> Vec<(String, usize, f32, f32)> {
         use bevy::ecs::system::RunSystemOnce;
         let (mut app, depth) = lay_app();
-        let camera = Transform::from_xyz(0., 0., 9.);
+        let camera = Transform::from_xyz(0., 0., off);
         let parsed = made_move::Made::parse(text).expect("the move reads");
         app.world_mut().run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
             mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
             let sprites: Vec<_> = parsed.sprites(frame, &anchor).into_iter().filter(|s| !super::shows_nothing(s.rgba[3], s.erode, 1.)).collect();
-            let stood: Vec<(String, usize, f32)> = sprites.iter().map(|s| (s.file.clone(), s.emitter, s.pos[2] - 9.)).collect();
+            let stood: Vec<(String, usize, f32)> = sprites.iter().map(|s| (s.file.clone(), s.emitter, s.pos[2] - off)).collect();
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", sprites.into_iter().map(|s| (s, &parsed.files)), &camera,
                 std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
@@ -2314,9 +2332,9 @@ mod tests {
         let (first, second) = (drawn.iter().find(|d| d.1 == 0).unwrap(), drawn.iter().find(|d| d.1 == 1).unwrap());
         assert!(first.2 > second.2 + 0.2, "the first stands nearer the lens: {drawn:?}");
         assert!(second.3 > first.3, "and the covering card listed after it lies over it: {drawn:?}");
-        // An added mesh that tests depth is left where it stands (an added card would be lifted by the in-file rule already).
+        // An added mesh of another set that tests depth is left where it stands.
         let added = HEAD.replace(r#""follows":true"#, r#""follows":true,"blend":"add""#);
-        let drawn = painted(&sets(&[("f", 0, 1, 0.)], &[("f", vec![near, &added])]), 20., middle);
+        let drawn = painted(&sets(&[("f", 0, 1, 0.), ("g", 7, 1, 0.)], &[("f", vec![near]), ("g", vec![&added])]), 20., middle);
         assert!(drawn.iter().all(|d| (d.3 - d.2).abs() < 1e-4), "nothing is raised: {drawn:?}");
     }
 
@@ -2366,6 +2384,28 @@ mod tests {
         // Ahead of the hit the head lies where it stands.
         let drawn = painted(PSYBEAM, 80., across);
         assert!(drawn.iter().filter(|d| d.0 == beam && d.1 == 0).all(|d| d.3 == d.2), "{drawn:?}");
+    }
+
+    /// WATERFALL's water and drops over its rock (BUG-5e1a7c38), by the move's own five rows (ew127_waterfall; the rock's mesh cut to
+    /// its three outmost points) and its step at 25: the rock's path stands it half a metre nearer the lens, no part of the file
+    /// writes depth, and Let's Go paints them as listed.
+    #[test]
+    fn waterfalls_water_and_drops_lie_over_its_rock() {
+        let row = |more: &str| format!(r#"{{"follows":true,"alpha":[[0,1]],{more},"picture":{{"file":"a.png","across":1,"down":1,"frames":1}}}}"#);
+        let sheet = |more: &str| row(&format!(r#""count":1,"every":100,"life":100,"duration":1,"draw":"own","fade_out":1,{more}"#));
+        let rows = [sheet(r#""size":[15,15,5],"bright":1.6,"path":[[0,0,0,50]],"colour":[[0,0.5794,0.8175,1]],"mesh":{"pos":[[-44.0961,-100,-1.0698],[44.0961,-100,-1.0698],[0,100,-27.5]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}"#),
+            sheet(r#""size":[600,2000,500],"bright":1.5,"colour":[[0,0.0714,0.7143,1]]"#),
+            sheet(r#""size":[700,2000,500],"colour":[[0,0.6111,1,1]]"#),
+            sheet(r#""size":[600,2000,500],"blend":"add","colour":[[0,0.6111,1,1]]"#),
+            row(r#""count":10,"every":1,"life":16,"life_random":0.5,"duration":1,"loop":true,"shape":"box","radius":[150,1,800],"size":[50,50,50],"size_random":[0.9,0.9,0.9],"speed":5,"push":10,"direction":[0,-1,1],"fall":[0,-2,0],"fall_whole":true,"path":[[0,0,200,0]],"colour":[[0,1,1,1]]"#)];
+        let text = format!(r#"{{"format":1,"move":{{"game":"letsgo","rate":60,"end":174,"steps":[{{"at":25,"to":160,"do":"particle","handle":13,"file":"f"}},
+            {{"at":25,"to":25,"do":"particle_place","handle":13,"who":1,"node":0,"pos":[0,-100,10]}},
+            {{"at":25,"to":25,"do":"particle_scale","handle":13,"scale":[1.5,1.2,1.2],"relative":0,"ease":0}}]}},"files":{{"f":[{}]}}}}"#, rows.join(","));
+        let drawn = painted_from(30., &text, 40., middle);
+        for part in 1..4 {
+            assert!(span(&drawn, "f", part).0 > span(&drawn, "f", part - 1).1, "part {part} over the one listed ahead of it: {drawn:?}");
+        }
+        assert!(span(&drawn, "f", 4).0 > span(&drawn, "f", 3).1, "every drop over the highlight: {drawn:?}");
     }
 
     #[test]
