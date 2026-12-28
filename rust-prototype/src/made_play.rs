@@ -1,6 +1,8 @@
 //! Draws a move played as its game made it (made_move.rs) while the director's look of it runs: its camera over the battle's own,
 //! its particles as flat pictures turned to the camera, each laid on as its emitter says. Our look's pieces, shots and camera path stand aside for it
 //! (move_look.rs, battle_stage.rs).
+use super::screen_layer::{MadeScreen, SCREEN_LAYER};
+use bevy::camera::visibility::RenderLayers;
 use super::made_light;
 use super::presentation::SceneSun;
 use super::letsgo_material::LgSeen;
@@ -885,7 +887,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         // Two colours are laid on by the own material, as is every particle whose colours are screen values (the picture and
         // the colours meet there before they are made linear); subtracting and multiplying ones keep their one colour. A
         // subtracting part is always the own material's: the plain one cannot take light away.
-        let stated = crate::made_material::file_blend(s.blend).is_some();
+        let stated = crate::made_material::file_blend(s.blend, s.screen).is_some();
         let second = s.second.filter(|_| stated || matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         // (a soft particle's thinning is the own material's work too, whatever its blend: a plain one is cut hard by the floor)
         let soft = emitter.soft.filter(|d| fades && *d > 0.).unwrap_or(0.);
@@ -895,7 +897,8 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let light = emitter.light.as_ref().filter(|_| emitter.mesh.is_some());
         // The shift now, in shares of the picture, where the worn picture only shifts it.
         let push: [f32; 2] = emitter.shift.map_or([0., 0.], |own| own.map(|v| v * s.bend));
-        let own = strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || emitter.mesh.is_some() && !(emitter.sphere.is_empty() && emitter.ice.is_empty()) || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || stated || soft > 0. || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some() || cover.is_some() || emitter.order != 0 || emitter.picture_power > 0.) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        // (every part of screen values: it is drawn onto a picture of screen values, screen_layer.rs)
+        let own = s.screen || strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || emitter.mesh.is_some() && !(emitter.sphere.is_empty() && emitter.ice.is_empty()) || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || stated || soft > 0. || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some() || cover.is_some() || emitter.order != 0 || emitter.picture_power > 0.) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
@@ -938,7 +941,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let turn = Vec4::new(f32::from(stands[12]) / 64., f32::from(stands[13]) / 64., f32::from(stands[14]) / 64., f32::from(u8::from(card)));
                     let [across, down] = picture.third_wraps();
                     let third_wrap = under.map_or(Vec4::ZERO, |t| Vec4::new(across, down, t.joined(), t.joined_colour()));
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if emitter.ice.len() == 4 { 4. } else if light.is_some() { 3. } else { f32::from(combine as u8) }, f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none())) + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), 0.), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), emitter.picture_power), places: at_second(places) + Vec4::new(0., 0., emitter.mesh.as_ref().map_or(0., |_| sphere_place(&emitter.sphere)), 0.), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap };
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if emitter.ice.len() == 4 { 4. } else if light.is_some() { 3. } else { f32::from(combine as u8) }, if s.screen { 2. } else { 0. }, f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none())) + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), 0.), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), emitter.picture_power), places: at_second(places) + Vec4::new(0., 0., emitter.mesh.as_ref().map_or(0., |_| sphere_place(&emitter.sphere)), 0.), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap };
                     TwoColour { particle, picture: image, worn, shine, last, through: s.through, blend: s.blend, depth: depth.clone(), order: 0. }
             };
             let mut part = 0;               // an ordered part's number among its file's and emitter's
@@ -1002,9 +1005,18 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                         drawn.0 = shape.clone();
                         *seen = Visibility::Visible;
                         c.entity(entity).try_insert_if_new(bevy::camera::visibility::NoFrustumCulling);
+                        // (an entity kept from the frame before may have been the other kind's)
+                        if s.screen {
+                            c.entity(entity).try_insert((MadeScreen, RenderLayers::layer(SCREEN_LAYER)));
+                        } else {
+                            c.entity(entity).try_remove::<(MadeScreen, RenderLayers)>();
+                        }
                     }
                     None => {
-                        c.spawn((mark.clone(), MadeSprite, MadeTwo, Mesh3d(shape.clone()), MeshMaterial3d(own), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+                        let mut new = c.spawn((mark.clone(), MadeSprite, MadeTwo, Mesh3d(shape.clone()), MeshMaterial3d(own), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+                        if s.screen {
+                            new.insert((MadeScreen, RenderLayers::layer(SCREEN_LAYER)));
+                        }
                     }
                 }
             }
@@ -1016,10 +1028,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             .or_insert_with(|| {
                 let image = image_of(kit, server, root, picture);
                 let (size, corner) = cell_of(picture, s.cell);
-                let [mut r, mut g, mut b, a] = step.map(|v| f32::from(v) / 16.);
-                if s.screen {
-                    (r, g, b) = (r.powf(2.2), g.powf(2.2), b.powf(2.2));
-                }
+                let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
                 // The material cannot take light away: a subtracting picture darkens by its shape instead.
                 let ([r, g, b], alpha_mode) = match s.blend {
                     // (the two blends of the file's own are the own material's always: never here)

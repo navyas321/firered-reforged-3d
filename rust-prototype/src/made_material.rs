@@ -186,8 +186,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 #ifdef VERTEX_COLORS
     colour *= in.color.rgb;
 #endif
-    // z: the numbers are screen values: made linear light once put together.
-    if (p.added.z > 0.5) {
+    // z 1: the numbers are screen values: made linear light once put together. z 2: screen values drawn onto a picture of screen
+    // values (screen_layer.rs), given as they are.
+    if (p.added.z > 0.5 && p.added.z < 1.5) {
         colour = pow(max(colour, vec3<f32>(0.0)), vec3<f32>(2.2));
     }
     // A soft card of the made world, laid over, holds no colour over white: Let's Go's picture cannot.
@@ -326,6 +327,7 @@ pub(super) fn soft_fade(behind: f32, distance: f32) -> f32 {
 /// What a two-colour particle's pipeline depends on: whether it is laid over everything.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct TwoKey {
+    screen: bool,
     through: bool,
     takes: bool,
     floors: bool,
@@ -334,7 +336,7 @@ pub(super) struct TwoKey {
 
 impl From<&TwoColour> for TwoKey {
     fn from(m: &TwoColour) -> Self {
-        TwoKey { through: m.through, takes: m.particle.added.x > 4.5 && m.particle.added.x < 5.5, floors: m.particle.added.x > 5.5, blend: m.blend }
+        TwoKey { screen: m.particle.added.z > 1.5, through: m.through, takes: m.particle.added.x > 4.5 && m.particle.added.x < 5.5, floors: m.particle.added.x > 5.5, blend: m.blend }
     }
 }
 
@@ -404,7 +406,7 @@ impl Material for TwoColour {
                 target.blend = Some(takes_away());
             }
         }
-        if let Some(state) = file_blend(key.bind_group_data.blend) && let Some(fragment) = descriptor.fragment.as_mut() {
+        if let Some(state) = file_blend(key.bind_group_data.blend, key.bind_group_data.screen) && let Some(fragment) = descriptor.fragment.as_mut() {
             for target in fragment.targets.iter_mut().flatten() {
                 target.blend = Some(state);
             }
@@ -420,11 +422,13 @@ impl Material for TwoColour {
 
 /// The blends a material of the effect files states that no alpha mode gives: none for the others. What covers what is behind
 /// (its alpha) is left as it is.
-pub(super) fn file_blend(blend: Blend) -> Option<bevy::render::render_resource::BlendState> {
+pub(super) fn file_blend(blend: Blend, screen: bool) -> Option<bevy::render::render_resource::BlendState> {
     use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState};
     let (src_factor, dst_factor, operation) = match blend {
         Blend::Squared => (BlendFactor::Src, BlendFactor::OneMinusSrcAlpha, BlendOperation::Add),
         Blend::Reverse => (BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha, BlendOperation::ReverseSubtract),
+        // On a picture of screen values a screen blend is the game's own pair: the source by what is left below white.
+        Blend::Screen if screen => (BlendFactor::OneMinusDst, BlendFactor::One, BlendOperation::Add),
         Blend::Over | Blend::Add | Blend::Screen | Blend::Subtract | Blend::Multiply => return None,
     };
     Some(BlendState {

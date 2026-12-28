@@ -54,6 +54,7 @@ mod made_material;
 mod made_play;
 mod scene_depth;
 mod bend_layer;
+mod screen_layer;
 mod move_screen;
 use fr3d_app_base::move_kit;
 mod looks_smoke;
@@ -1519,6 +1520,7 @@ fn main() {
         .add_plugins(made_material::plugin())
         .add_plugins(scene_depth::SceneDepthPlugin)
         .add_plugins(bend_layer::BendLayerPlugin)
+        .add_plugins(screen_layer::ScreenLayerPlugin)
         .add_plugins(made_material::glow_plugin())
         .add_plugins(made_material::bend_plugin())
         .add_plugins(made_light::plugin())
