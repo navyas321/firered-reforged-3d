@@ -344,7 +344,8 @@ def table(place, zone):
     for c in _dead_ends(place, zone, walked, wet):      # they take the height of the mass they lie in
         heights.pop(c, None)
     heights.update(_under_banks(place, width, height, rows, heights))
-    heights.update(_behind_faces(place, width, height, rows, heights))
+    behind = _behind_faces(place, width, height, rows, heights)
+    heights.update(behind)
     for ring, reaches in ((set(heights) - wet - pools, lambda c: not (walls and walls[c[1]][c[0]] == 'w')), (None, lambda c: True)):
         ring = set(heights) if ring is None else ring
         while ring:
@@ -376,6 +377,8 @@ def table(place, zone):
     used = {c for row in letters for c in row} - {' '}
     out = {'floor': [''.join(row) for row in letters], 'floor_kinds': {letter: kind for kind, letter in LETTERS.items() if letter in used},
            'heights': [[heights.get((x, z), 0) for x in range(width)] for z in range(height)]}
+    if behind:      # the rock's field takes a face from its neighbours; these keep the upper ground's height (made_ground.rock_field)
+        out['upper'] = [list(c) for c in sorted(behind, key=lambda c: (c[1], c[0]))]
     if shut:
         out['fall_shut'] = [list(c) for c in sorted(shut, key=lambda c: (c[1], c[0]))]
     if bath:
