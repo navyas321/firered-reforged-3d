@@ -5055,7 +5055,10 @@ def made_blocked(rows, zone, pieces, log, hops=None):
                 # a mass the ground draws with a step to a walk beside it is seen; one level with all of them looks like floor
                 stepped = (x, z) in masses and any(abs(height(a, b) - masses[x, z]) > 0.05 for a, b in
                                                    beside((x + i, z + k) for i in (-1, 0, 1) for k in (-1, 0, 1)))
-                if stepped or any(abs(height(a, b) - height(x, z)) > 0.05 for a, b in beside(((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)))):
+                # and at the foot of a face, higher ground beside it walked or not, the face is what is seen (five_isle_meadow (17, 22))
+                foot = any(masses.get((a, b), height(a, b)) - masses.get((x, z), height(x, z)) > 0.05
+                           for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if 0 <= b < len(cells) and 0 <= a < len(cells[b]))
+                if foot or stepped or any(abs(height(a, b) - height(x, z)) > 0.05 for a, b in beside(((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)))):
                     continue
             what = 'boulder'      # on land, beside water too
         if what in ('wall', 'rock') and cave_lone:
