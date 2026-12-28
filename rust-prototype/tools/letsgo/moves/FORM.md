@@ -242,6 +242,8 @@ and 1 on the steps, in place of `variant`). (110,111) stand mostly on whom the u
 target (`who` 1), and neither mirrors: a thing of the Pokemon shown (its size is the likeliest) that no field of the record names
 and whose direction the files do not settle: the second stands nearer about twice as often as farther, not always.
 
+Since D-2063 (12-28) the maker keeps of each such pair the far camera alone (`far_cameras`), a reading from Let's Go's films.
+
 ## The ball's light (events.py)
 
 Five made files by name, `made/ee410.json` (the player's send-out), `ee420` (a trainer's), `ee630` (in mid battle), `ee610` (the recall)

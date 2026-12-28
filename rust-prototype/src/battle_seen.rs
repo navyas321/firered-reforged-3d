@@ -245,7 +245,10 @@ pub enum Must {
 }
 
 /// Whether a waiting view may be shown, the wild one `far` and the own one `near` standing or not.
-pub fn waiting_may_show(view: View, opening: bool, near: Option<Body>, far: Option<Body>, by: &[Body], safe: Safe) -> bool {
+pub fn waiting_may_show(view: View, opening: bool, near: Option<Body>, far: Option<Body>, red: Option<Body>, by: &[Body], safe: Safe) -> bool {
+    // (RED stands before a Pokemon as much as anyone does: one behind him is not in the picture)
+    let by: Vec<Body> = by.iter().copied().chain(red).collect();
+    let by = by.as_slice();
     // (in the opening, before the own one is out, the one who stands is the moment: whole, or home is shown)
     if opening && near.is_none() {
         return may_show(view, Must::Whole, &far.into_iter().collect::<Vec<_>>(), by, safe);
@@ -389,10 +392,21 @@ mod tests {
             let cut = (1..60).map(|n| View { forward: unit([home.forward[0], home.forward[1] + n as f32 * 0.005, home.forward[2]]), ..home })
                 .find(|v| !seen(*v, foe, &[], safe()) && kept(*v, foe, &[], safe()))
                 .unwrap_or_else(|| panic!("no view cuts it, sizes {p:?}"));
-            assert!(!waiting_may_show(cut, true, None, Some(foe), &[], safe()), "the opening shows it cut, sizes {p:?}");
-            assert!(waiting_may_show(home, true, None, Some(foe), &[], safe()), "home is refused, sizes {p:?}");
-            assert!(waiting_may_show(cut, false, None, Some(foe), &[], safe()), "between moves the one kept is enough, sizes {p:?}");
+            assert!(!waiting_may_show(cut, true, None, Some(foe), None, &[], safe()), "the opening shows it cut, sizes {p:?}");
+            assert!(waiting_may_show(home, true, None, Some(foe), None, &[], safe()), "home is refused, sizes {p:?}");
+            assert!(waiting_may_show(cut, false, None, Some(foe), None, &[], safe()), "between moves the one kept is enough, sizes {p:?}");
         }
+    }
+
+    #[test]
+    fn a_waiting_view_whose_only_pokemon_stands_behind_red_is_not_shown() {
+        // BUG-5e1a7bb6 (program 95): as the move buttons came up RED alone stood in the picture for four seconds; the wild RATTATA was
+        // counted as held though RED stood between it and the eye.
+        let foe = body(FAR, 0.3);
+        let red = Body { feet: [FAR[0], 0., FAR[2] + 2.], reach: 0.35, top: 1.6 };
+        let view = View { eye: [FAR[0], 0.4, FAR[2] + 6.], forward: [0., 0., -1.], fov: HOME_FOV };
+        assert!(waiting_may_show(view, false, None, Some(foe), None, &[], safe()), "the foe is held with no one before it");
+        assert!(!waiting_may_show(view, false, None, Some(foe), Some(red), &[], safe()), "RED stands before the only Pokemon in it");
     }
 
     #[test]

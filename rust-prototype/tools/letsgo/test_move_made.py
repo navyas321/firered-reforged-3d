@@ -2196,6 +2196,37 @@ def test_splash_hops_three_times_where_its_one_unnamed_command_stands():
     assert other['unread'] and not other['steps'], "NASTY PLOT's frames show nothing done three times"
 
 
+def camera(at, to, variant, pos, look, do='camera_to'):
+    return {'at': at, 'to': to, 'do': do, 'handle': 0, 'pos': pos, 'look': look, 'variant': variant}
+
+
+def test_every_move_is_watched_from_the_far_camera_of_each_pair():
+    """In Let's Go the camera at the foe and in the sky part stood at a middle distance or farther in every use found, whatever the foe's
+    size (lookup sections 78 and 81, D-2063, a reading); the file holds a near and a far camera and the game's code picks. Of each
+    pair of one frame the far one is kept, with every record of its number."""
+    steps = [camera(0, 0, 110, [200, 20, 450], [0, 80, 0]), camera(0, 0, 111, [200, 10, 300], [0, 40, 0]),
+             camera(92, 145, 110, [200, 20, 450], [0, 280, 50]), camera(92, 145, 111, [300, -100, 450], [-30, 120, 50]),
+             camera(190, 190, 112, [200, 200, 350], [0, 30, 0]), camera(190, 190, 113, [100, 100, 250], [0, 30, 0]),
+             camera(190, 277, 112, [200, 60, 400], [0, 30, 0]), camera(190, 277, 113, [120, 40, 260], [0, 20, 0]),
+             # a pair whose second is the farther at first and the nearer after: one number is kept whole (the player pairs by frame)
+             camera(300, 300, 112, [0, 0, 100], [0, 0, 0]), camera(300, 300, 113, [0, 0, 500], [0, 0, 0]),
+             camera(300, 350, 112, [0, 0, 120], [0, 0, 0]), camera(300, 350, 113, [0, 0, 110], [0, 0, 0]),
+             {'at': 30, 'to': 190, 'do': 'particle', 'handle': 0, 'file': 'a', 'variant': 110},
+             {'at': 30, 'to': 190, 'do': 'particle', 'handle': 0, 'file': 'a', 'variant': 111}]
+    for number in (76, 11, 35):      # SOLAR BEAM and two more of the fifty
+        move = {'steps': list(steps)}
+        made.far_cameras(move)
+        kept = [(x['at'], x['to'], x['variant']) for x in move['steps'] if x['do'] == 'camera_to']
+        assert kept == [(0, 0, 110), (92, 145, 111), (190, 190, 112), (190, 277, 112), (300, 300, 113), (300, 350, 113)], (number, kept)
+        assert [x for x in move['steps'] if x['do'] == 'particle'] == steps[-2:]
+
+
+def test_a_turned_standing_card_is_whole():
+    move = {'steps': [{'do': 'particle', 'file': 'f'}], 'unread': []}
+    card = {'draw': 'own', 'turn3': [[1.5708, 0.0], [1.5708, 0.0], [0.0, 0.0]], 'count': 1.0}
+    assert made.lacks(move, {'f': [card]}, {}) == []
+
+
 def test_a_sheet_of_quarter_circles_closes_each_about_its_outer_corner(tmp_path):
     """A 2x2 sheet drawn twice each way, mirrored, from an offset of (-0.5, 0.5) holds a quarter in each cell about that cell's own
     outer corner: each is mirrored about it into a whole ring at the card's middle (TAIL WHIP's thin circles round its stars)."""
@@ -2307,5 +2338,3 @@ def test_jump_kicks_foot_is_told_to_be_sized_by_its_foe():
     move = made.fitted({'steps': [{'do': 'model', 'file': 'ew026_foot_u.gfbmdl'}, {'do': 'model', 'file': 'other.gfbmdl'}]})
     assert move['steps'][0]['of_body'] == 1.8 and move['steps'][0]['tall'] == 1.66
     assert 'of_body' not in move['steps'][1]
-
-

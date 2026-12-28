@@ -69,7 +69,7 @@ def said(block):
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`), 'bend' (a distortion emitter, 0x908 = 1: it paints nothing and bends what is behind it).
 # A kind that is not here is read and changes nothing (a distortion emitter then keeps its move from being made).
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'camera_ground', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'bd_push', 'stop_fade', 'converge', 'motion_12', 'rim_unseen', 'camera_file'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'camera_ground', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'bd_push', 'stop_fade', 'converge', 'motion_12', 'rim_unseen', 'camera_file', 'sphere_parts'))
 # How far a distortion's shift reaches: the number its program adds to the projected place, in units of the game's world.
 BEND_REACH = 25.0
 
@@ -93,6 +93,13 @@ def baked(words):
     return {k: words[k] for k in keys}
 
 
+def stands_by_yaw(block):
+    """0x8aa 7: the program turns the card's corner by the particle's own angles with the camera's yaw added about the upright,
+    and reads no turn of the emitter's. With no angle of its own (born, by chance) it is an upright card that faces the eye's
+    yaw; with one the card is not built (none of FireRed's moves' cards)."""
+    return block[0x8aa] == 7 and not any(_three(block, 0x700) + _three(block, 0x710))
+
+
 def _motion(block):
     """Falling, drag, turning, laying on and the shape of birth: what an emitter says only where it is not the usual."""
     e = {}
@@ -114,6 +121,8 @@ def _motion(block):
     if block[0x8aa] in stands and (stands[block[0x8aa]] != 'stretched' or size[1] > size[0]):
         # (A square card along its flight keeps facing the eye: which way its sheet turns then is not read, and it was seen right so.)
         e['draw'] = stands[block[0x8aa]]
+    if stands_by_yaw(block):
+        e['draw'] = 'upright'
     e['blend'] = BLENDS[block[0x89e]] if block[0x89e] < len(BLENDS) else 'over'
     if _f(block, 0x3b0) not in (0.0, 1.0):
         e['bright'] = _f(block, 0x3b0)
@@ -194,6 +203,10 @@ def emitter(name, block):
          'radius': _three(block, 0x85c), 'position_random': _f(block, 0x810), 'follows': block[0x753] != 1}
     if block[0x838] == 2:               # the circle in equal parts, their number at 0x880: a burst is one to each (a reading)
         e['count'] *= max(1, _i(block, 0x880))
+    if block[0x838] == 6 and 'sphere_parts' in ON and block[0x83d] > 1:
+        # A ball in equal parts, their number at 0x83d: one emission bears one particle at each, the count word does not multiply it
+        # (a reading: JUMP KICK's twenty rays; Brilliant Diamond's twins: the byte in 49 of 110 pairs, the count word in 25).
+        e['count'], e['sphere_parts'] = float(block[0x83d]), block[0x83d]
     e.update(_motion(block))
     if block[0x995] in (1, 2) and 'fade' in ON:
         # A part fades by how squarely its face is to the eye: a smooth step from the first number to the second (the file's
@@ -246,7 +259,7 @@ def emitter(name, block):
     if second not in ([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]):
         e.setdefault('colour_2', [[0.0] + second])
     unread = set()
-    if block[0x8aa] and block[0x8aa] not in STANDS and not (block[0x8aa] == 3 and 'own' in ON):
+    if block[0x8aa] and block[0x8aa] not in STANDS and not (block[0x8aa] == 3 and 'own' in ON) and not stands_by_yaw(block):
         unread.add('stand %d' % block[0x8aa])      # only said: the card faces the eye
     # 0x908: 1 the first picture is a map that shifts the scene behind the part (its program's text); 2 it shifts where the second
     # picture is read, in shares of that picture, by the same strength with no other factor (its program's text). Its strength: 0x100, 0x104; over the life: the keys from 0x680, their
@@ -466,15 +479,6 @@ def primitives(d):
         return []
 
 
-def v_turned(mesh, block):
-    """A mesh whose first picture repeats across is read with V turned (a reading: of 34 faded-edge meshes of the moves, 16 of 16 with
-    a repeating first picture fit only turned and 14 of 14 with a clamped one only as filed; why the file does it is not known)."""
-    at = lg_particle.SLOT_ID
-    if not struct.unpack_from('<Q', block, at)[0] or block[at + lg_particle.SLOT_WRAP] != lg_particle.WRAPS.index('repeat'):
-        return mesh
-    return dict(mesh, uv=[[u, round(1.0 - v, 4) + 0.0] for u, v in mesh['uv']])
-
-
 def _meshes(data, flat):
     """{a primitive's number: its mesh} of a particle file."""
     held = next((s for s in flat if s['tag'] == 'G3PR'), None)
@@ -573,6 +577,25 @@ def card_turn(e, block):
     return e
 
 
+def born_turned(e, block):
+    """A card in its emitter's plane or flat (0x8aa 3, 4) born turned by its block's angles at 0x700, by chance at 0x710, about x or
+    y: its `turn3` as `own_turn` writes a mesh's, all three (a reading of program 3 of ew060_at_beam.ptcl: PSYBEAM's glow, a quarter
+    about x and y, lies along the beam). Turned about z alone it keeps `rotation`."""
+    born, chance = _three(block, 0x700), _three(block, 0x710)
+    if block[0x8aa] == 4:      # a flat card's chance about x or y would tip it off its ground: its program is not traced, left as it lies
+        chance = [0.0, 0.0, 0.0]
+    if 'mesh' in e or block[0x8aa] not in (3, 4) or not any((born[0], born[1], chance[0], chance[1])):
+        return e
+    turn = []
+    for k in range(3):
+        high, wide = born[k] + abs(chance[k]) / 2, abs(chance[k])
+        high = high if high or not wide else wide / 2
+        turn.append([round(high, 4) + 0.0, round(wide / high, 4) if wide else 0.0])
+    e['turn3'] = turn
+    e.pop('rotation', None)
+    return e
+
+
 def plane(e, block):
     """`e` whose card stands in its emitter's own plane (0x8aa 3) with that plane's turn, as the file says it."""
     turn = _three(block, TURN)
@@ -612,8 +635,12 @@ def own_turn(e, block):
         wide = abs(chance[k]) + 2 * abs(either[k])
         high = high if high or not wide else wide / 2
         turn.append([round(high, 4) + 0.0, round(wide / high, 4) if wide else 0.0])
+    about = [0.0, 0.0]      # about z a mesh born turned about x or y too keeps its own (`rotation` says it for one that is not)
+    if 'rotation' not in e and (born[0] or born[1]) and born[2]:
+        high = born[2] + abs(chance[2]) / 2
+        about = [round(high, 4) + 0.0, round(abs(chance[2]) / high, 4) if chance[2] and high else 0.0]
     if 'turn_random' in e or any(v for v, _ in turn):
-        e['turn3'] = turn + [[0.0, 0.0]]
+        e['turn3'] = turn + [about]
     return e
 
 
@@ -787,7 +814,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
             mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
             mesh = mesh and {k: v for k, v in mesh.items() if k != 'normal'}
             if mesh:
-                made['mesh'] = mesh if world else v_turned(mesh, block)
+                made['mesh'] = mesh
                 at_second_places(made, block, programs)
                 own_colour(made, block, programs)
                 if made.get('alpha_erode') and 'colour' in made['mesh'] and number < len(programs) and lg_program.wears_after_points(programs[number][1]):
@@ -829,6 +856,8 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                     turned(stand(made, block), block)
             elif 'stand' in ON:
                 turned(stand(made, block), block)
-            out.append(faces_eye(cards_stand(lies_level(own_turn(half_turned(card_turn(made, block)), block), block)), block))
+            if not world and 'stand' in ON:
+                plane(made, block)
+            out.append(faces_eye(cards_stand(lies_level(own_turn(half_turned(born_turned(card_turn(made, block), block)), block), block)), block))
     born_together(out, own)
     return [e for e in out if not guide(e['name'])]
