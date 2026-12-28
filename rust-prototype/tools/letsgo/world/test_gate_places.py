@@ -110,3 +110,21 @@ def test_out_of_doors_the_dress_lays_no_floor_of_its_own(monkeypatch):
     assert any('mountain' in line for line in said)
     drawn = sinnoh_dress.tiled(zone, [piece], mesh, first=[face_], log=said.append)
     assert sum(len(t) for *_, t in drawn) == 1
+
+
+def test_out_of_doors_the_dress_is_handed_the_first_dress_s_floor_faces(monkeypatch, tmp_path):
+    """outdoor_floor() is what make() draws the second floor on: with nothing handed over, the dressed place would have no floor."""
+    listed = tmp_path / 'models' / 'ember.letsgo.json'
+    listed.parent.mkdir()
+    floor = dict(model='pieces/floor.glb', at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress='floor')
+    listed.write_text(json.dumps(dict(pieces=[floor, dict(floor, model='pieces/wall.glb', dress='wall')])), encoding='utf-8')
+    import numpy
+    import unseen
+    read = []
+    face_ = numpy.array([[(0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)]])
+    monkeypatch.setattr(unseen, 'parts', lambda path: read.append(path.replace('\\', '/').split('/')[-1]) or [('m', face_)])
+    monkeypatch.setattr(unseen, 'stood', lambda t, row: t)
+    for kind in ('route', 'town'):
+        assert sinnoh_dress.outdoor_floor(str(tmp_path), 'ember', dict(kind=kind)) == [[(0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)]]
+    assert read == ['floor.glb', 'floor.glb']
+    assert sinnoh_dress.outdoor_floor(str(tmp_path), 'ember', dict(kind='cave')) == []
