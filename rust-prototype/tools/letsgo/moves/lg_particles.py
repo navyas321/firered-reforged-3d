@@ -325,6 +325,13 @@ def trail(e, tag, body, world=False):
                 e['trail']['facing'] = 'ribbon'
 
 
+def strip_alone(e, vertex):
+    """An emitter whose own program is a strip program (it reads the strip's numbers, buf9, and builds no card's corners) draws its strip
+    and no card (BUG-5e1a7bf6: SUPERPOWER's black zigzags hung in the air)."""
+    if 'trail' in e and vertex and 'buf9[' in vertex:
+        e['draw'] = 'none'
+
+
 def child(e, block, parent, life, size):
     """Adds to the record of a child emitter whose particles bear it (`born_of`, moves/FORM.md): `parent` the parent's place in the
     file's list, `life` the frames that one's particles live, which is as long as the child goes on from each, `size` the parent's.
@@ -861,6 +868,8 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                 turned(stand(made, block), block)
             if not world and 'stand' in ON:
                 plane(made, block)
+            number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
             out.append(faces_eye(cards_stand(lies_level(own_turn(half_turned(born_turned(card_turn(made, block), block)), block), block)), block))
+            strip_alone(out[-1], programs[number][0] if number < len(programs) else None)
     born_together(out, own)
     return [e for e in out if not guide(e['name'])]

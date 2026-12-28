@@ -12,6 +12,8 @@ import struct
 import sys
 import unittest
 
+import pytest
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import lg_particle as P
@@ -580,3 +582,12 @@ def test_one_motion_not_named_play_is_recorded_for_the_move_that_asks_for_it():
     assert E.named_motions(['made_handsmade_clap']) == ['made_handsmade_clap']
     assert E.named_motions(['Play', 'made_open']) == ['Play', 'made_open']
     assert E.named_motions(['Play']) == [] and E.named_motions([]) == []
+
+
+@pytest.mark.skipif(not os.path.isdir(os.path.join(ROMFS, 'bin')), reason="needs the game's files")
+def test_superpower_s_strips_draw_no_card():
+    """The one strip emitter of SUPERPOWER's muzzle set reads buf9 (BUG-5e1a7bf6)."""
+    from moves import lg_particles
+    with open(os.path.join(ROMFS, 'bin', 'battle', 'waza', 'particle', 'ew276', 'ew276_muzzle_under.ptcl'), 'rb') as f:
+        made, = [e for e in lg_particles.read(f.read()) if e['name'] == 'Electric_Cylinder']
+    assert made['draw'] == 'none' and made['trail']
