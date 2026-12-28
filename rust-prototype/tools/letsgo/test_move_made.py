@@ -198,13 +198,17 @@ def test_only_a_whole_move_goes_on_the_widened_list():
     # The user's clip by an attack's number is its attack clip, where no other step starts that one.
     assert made.lacks(move(('motion', {'who': 0, 'motion': 31})), {}, {}) == []
     assert made.lacks(move(('attack_motion', {'who': 0, 'motion': 31}), ('motion', {'who': 0, 'motion': 31})), {}, {}) == ['step motion']
-    assert made.lacks(move(('motion', {'who': 1, 'motion': 31})), {}, {}) == ['step motion']
+    # The target asked for a clip by an attack's number plays its own attack (made_move.rs `slot_clip`); another number holds.
+    assert made.lacks(move(('motion', {'who': 1, 'motion': 31})), {}, {}) == []
+    assert made.lacks(move(('motion', {'who': 1, 'motion': 30}), ('attack_motion', {'who': 0, 'motion': 31})), {}, {}) == []
+    assert made.lacks(move(('motion', {'who': 1, 'motion': 12})), {}, {}) == ['step motion']
     assert made.lacks(move(('visible_all', {'visible': 0})), {}, {}) == []
     assert made.lacks(move(('particle_follow_model', {'model': 3, 'on_pos': 1})), {}, {}) == []      # drawn (made_move.rs)
     assert made.lacks(move(('feedback_on', {'visible': 1}), ('feedback', {'weight': 0.5})), {}, {}) == []      # drawn (feedback.rs)
-    # A turn to a special spot is played for spot 1 alone (the other side's middle); another spot's place is not known.
+    # A turn to a special spot is played for spot 1 (the other side's middle) and 2 (between the two: the same way from either).
     assert made.lacks(move(('turn_special', {'who': 0, 'spot': 1})), {}, {}) == []
-    assert made.lacks(move(('turn_special', {'who': 0, 'spot': 2})), {}, {}) == ['step turn_special']
+    assert made.lacks(move(('turn_special', {'who': 0, 'spot': 2})), {}, {}) == []
+    assert made.lacks(move(('turn_special', {'who': 0, 'spot': 0})), {}, {}) == ['step turn_special']
 
     # Let's Go has 1 and 2, Brilliant Diamond 2, 3 and 4; 2 has a record nobody reads in Let's Go's, 4 does not read at all.
     def read(number, game):
@@ -1833,7 +1837,9 @@ def test_a_sheets_cells_take_the_component_scale_each_by_itself():
 def test_stretched_cards_and_meshes_take_the_component_scale_as_cards_do():
     from moves import bd_particles
     assert all(bd_particles.component_applies(mode, 0.0, 2.0, 1.0) for mode in (0, 1, 4))
-    assert not bd_particles.component_applies(0, 1.5708, 2.0, 1.0), 'a turn is not read for a card'
+    assert bd_particles.component_applies(0, 1.5708, 1.0, 1.0) and bd_particles.component_applies(0, -3.1416, 1.0, 1.0), 'a card turned by quarters'
+    assert not bd_particles.component_applies(0, 0.3, 1.0, 1.0), 'another turn is not read'
+    assert not bd_particles.component_applies(1, 1.5708, 1.0, 1.0), 'a stretched card already takes its picture along its length'
     assert not bd_particles.component_applies(5, 0.0, 2.0, 1.0), 'an emitter that draws nothing has no picture to lay'
 
 
@@ -2001,3 +2007,51 @@ def test_a_second_table_that_is_a_picture_is_laid_on_the_mesh_as_lets_gos_is(tmp
         assert img.convert('RGB').getpixel((200, 0))[1] == 0
     monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'light_shine'})
     assert bd_particles.picture_second((ramp, own), [0.3, 0.19])
+
+
+def test_the_maker_runs_a_twice_drawn_card_to_its_end(tmp_path):
+    from PIL import Image
+    files, before, manifest, infos = _sky(tmp_path, places=[{'times': [0.1, 0.1], 'copies': [2, 2]}, {}])
+    os.replace(tmp_path / 'pictures' / 'flow.png', tmp_path / 'pictures' / 'flow-mm.png')
+    slots = manifest['f/f.ptcl']['emitters'][0]['slots']
+    slots[0].update(file='flow-mm', picture='flow', repeat=[2, 2])
+    for emitters in (files['f.ptcl'], before['f.ptcl']):
+        emitters[0]['picture']['file'] = 'pictures/flow-mm.png'
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    assert files['f.ptcl'][0]['places'][0] == {'times': [0.1, 0.1], 'copies': [2, 2]}
+    one = {'name': 'a', 'blend': 'over', 'picture': {'file': 'pictures/flow-mm.png'}, 'places': [{'times': [0.1, 0.1]}, {}]}
+    assert made._lay_one(one, {'slots': slots[:1]}) and one['places'] == [{'times': [0.1, 0.1], 'copies': [2, 2]}]
+
+
+def test_a_components_quarter_turn_turns_each_cell_of_its_cards_picture():
+    """Life Dew's hit is a sheet of four cells one under another, its component turned a quarter: we drew the streak lying, the
+    game draws it standing. Which way the quarter goes is the reading the trail's turn already takes (the top row goes left)."""
+    from PIL import Image
+    from moves import bd_particles
+    sheet = Image.new('L', (4, 4))
+    sheet.putpixel((2, 0), 255)         # the top row of the upper cell
+    sheet.putpixel((2, 2), 255)         # and of the lower
+    out = bd_particles.component_picture(sheet, 1.0, 1.0, down=2, turn=1.570796)
+    assert out.size == (2, 8)           # each cell stands, the sheet keeps its two cells
+    assert [(x, y) for y in range(8) for x in range(2) if out.getpixel((x, y))] == [(0, 1), (0, 5)]
+    assert bd_particles.component_picture(sheet, 1.0, 1.0, down=2, turn=0.0).tobytes() == sheet.tobytes()
+
+
+def test_earthquakes_two_words_hold_no_move():
+    move = {'unread': [{'code': '0x58', 'count': 1, 'frames': [20]}], 'steps': [{'do': 'particle', 'file': 'a'}]}
+    assert made.lacks(move, {'a': [{'shape': 'points'}]}, {}) == []
+
+
+def test_diamond_s_map_and_third_picture_are_saved_beside_the_first_with_their_wraps(tmp_path):
+    from PIL import Image
+    (tmp_path / 'made' / 'pictures').mkdir(parents=True)
+    images = {n: Image.new('RGBA', (4, 4)) for n in ('face', 'flow_n-bend', 'grain')}
+    files = {'a': [{'texture': 'face', 'map': ['flow_n-bend', True], 'third': ['grain', 0, 1, False],
+                    'wraps': [['mirror', 'repeat'], ['repeat', 'repeat'], ['clamp', 'clamp']]}]}
+    made.bd_pictures(files, images, str(tmp_path))
+    picture = files['a'][0]['picture']
+    assert picture['second']['linear'] is True and picture['third']['join'] == 'add' and 'colour_join' not in picture['third']
+    assert len(picture['wrap']) == 3
+    assert sorted(p.name for p in (tmp_path / 'made' / 'pictures').iterdir()) == ['bd-face.png', 'bd-flow_n-bend.png', 'bd-grain.png']
+    assert not {'map', 'third', 'wraps'} & set(files['a'][0])
+
