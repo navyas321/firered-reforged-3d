@@ -307,7 +307,19 @@ def floored_by(world, name):
         return set()
     with open(listed, encoding='utf-8') as f:
         rows = json.load(f)['pieces']
-    return {(math.floor(p['at'][0]), math.floor(p['at'][2])) for p in rows if p.get('dress') == make_zone.FLOOR}
+    out = set()
+    for p in (p for p in rows if p.get('dress') == make_zone.FLOOR):
+        if p['at'] != [0, 0, 0]:
+            out.add((math.floor(p['at'][0]), math.floor(p['at'][2])))
+            continue
+        import unseen      # one model for the whole place: every cell whose middle it covers
+        drawn = [(m, unseen.stood(t, p)) for m, t in unseen.parts(os.path.join(world, p['model'])) if len(t)]
+        if not drawn:
+            continue
+        points = [c for _, t in drawn for c in t.reshape(-1, 3)]
+        xs, zs = [c[0] for c in points], [c[2] for c in points]
+        out |= set(unseen.tops(drawn, [(x, z) for x in range(math.floor(min(xs)), math.ceil(max(xs))) for z in range(math.floor(min(zs)), math.ceil(max(zs)))]))
+    return out
 
 
 def stood_by(world, name, zone):
@@ -364,7 +376,7 @@ def _recorded(world, name, file):
 
 
 def make(world, name, scene, log=print):
-    """models/<name>.sinnoh.glb; False where the zone has no set made here or the set cannot dress it (said why).
+    """models/<name>.sinnoh.glb; False where the zone has no set made here. A set that cannot dress it raises ValueError (the caller names the map).
     `scene(bundle)` -> (bdsp_place.pieces, mesh id -> surfaces, picture id -> PIL image)."""
     asked = set_of(world, name)
     with open(os.path.join(world, 'zones', name + '.json'), encoding='utf-8') as f:
@@ -378,21 +390,17 @@ def make(world, name, scene, log=print):
         return False
     pieces, mesh_of, picture_of = scene(bundle)
     facade, shell = None, False
-    try:
-        if door:
-            drawn, facade = front(zone, door, pieces, mesh_of)
-        elif asked.get('grade', '').startswith('B'):      # the set's floor and wall on FireRed's own shape, never the room whole
+    if door:
+        drawn, facade = front(zone, door, pieces, mesh_of)
+    elif asked.get('grade', '').startswith('B'):      # the set's floor and wall on FireRed's own shape, never the room whole
+        drawn = tiled(zone, pieces, mesh_of, floored_by(world, name), stood_by(world, name, zone))
+    else:
+        try:
+            drawn = built(zone, pieces, mesh_of, log)
+            shell = True
+        except NoRoom as e:
+            log('world: %s: the Sinnoh dress: %s' % (name, e))
             drawn = tiled(zone, pieces, mesh_of, floored_by(world, name), stood_by(world, name, zone))
-        else:
-            try:
-                drawn = built(zone, pieces, mesh_of, log)
-                shell = True
-            except NoRoom as e:
-                log('world: %s: the Sinnoh dress: %s' % (name, e))
-                drawn = tiled(zone, pieces, mesh_of, floored_by(world, name), stood_by(world, name, zone))
-    except ValueError as e:
-        log('world: %s: the Sinnoh dress: %s' % (name, e))
-        return False
     folder = tempfile.mkdtemp()
     try:
         model, settings = as_model(drawn, picture_of, folder)

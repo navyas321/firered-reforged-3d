@@ -595,7 +595,9 @@ fn object_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     }
     // In light, once, as the ground, the cliffs and the crowns take theirs: to the power 2.2 first it was about laid on twice, and a
     // sign's board in a tree's shadow came out almost black where Let's Go's stays brown.
-    let base = col * mix(lg.shadow.rgb, vec3<f32>(1.0), object_lit(l));
+    // One shade, not two (`one_shade`): a face AutoShadow has taken toward its ShadowColor is not taken again by the light's shade colour.
+    let taken = select(0.0, auto_shade(normalize(in.world_normal)), fade_data.f.x < 1.0);
+    let base = col * mix(lg.shadow.rgb, vec3<f32>(1.0), max(object_lit(l), taken));
     return (base + col * lg.deep.rgb * high * l.open) * (l.full / lg.light_ref);
 }
 
@@ -988,6 +990,14 @@ fn ground_whole(in: VertexOutput) -> vec3<f32> {
 #endif
 #endif
 
+// A level face of a cliff that lays the lawn again (white.w 1) is the ground: it lies beside floors of the same two pictures (Seafoam B3F's
+// floor under its grass), so it places the blend picture as they do, by the first coordinates the file names for it (Tex00_UV 0); by the
+// world's, the two soil pictures mixed otherwise on each side and a straight step in tone ran along the floor's edge (BUG-5e1a7bdf). Its
+// rim light stays: the cliff's file switches RimLight on.
+fn lawn_top(kind: u32, mixed: f32, normal: vec3<f32>) -> bool {
+    return kind == KIND_CLIFF && mixed > 0.5 && mixed < 1.5 && normalize(normal).y > 0.99;
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
@@ -1036,7 +1046,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if (lg.kind == KIND_BLEND2) {
             at = in.world_position.xz * GROUND_BLEND_REPEAT / 3.0;
         }
-        if (lg.kind == 1u) {
+        if (lg.kind == 1u || lawn_top(lg.kind, lg.white.w, in.world_normal)) {
             at = ground_blend_at(in.uv);
         }
 #ifdef VERTEX_UVS_B

@@ -33,6 +33,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import stopped
 import lg_particle
 import lg_timeline
 import goes_on
@@ -79,6 +80,7 @@ def read_timelines(romfs):
             out[number][suffix or 'main'] = lg_timeline.summarize(data)
         except (lg_timeline.TimelineError, struct.error, IndexError) as e:
             not_read.append(dict(file=name, move=number, reason=f'{type(e).__name__}: {e}'))
+            print('  timeline not read:', name, not_read[-1]['reason'])
     return dict(out), not_read
 
 
@@ -100,6 +102,7 @@ def read_sequence_timelines(romfs, stems, not_read):
             out[stem] = {'main': lg_timeline.summarize(data)}
         except (lg_timeline.TimelineError, struct.error, IndexError) as e:
             not_read.append(dict(file=stem + '.bseq', move=None, reason=f'{type(e).__name__}: {e}'))
+            print('  timeline not read:', stem + '.bseq', not_read[-1]['reason'])
     return out
 
 
@@ -511,6 +514,7 @@ def added_cries(banks, decode, out_dir):
         os.makedirs(os.path.join(out_dir, 'cries'), exist_ok=True)
         if data is not None and decode(data, os.path.join(out_dir, 'cries', 'cry-%d.wav' % number)):
             written.append(number)
+    stopped.left_out('letsgo_effects cries', [number for _dex, number in ADDED_CRIES], written)
     return written
 
 
