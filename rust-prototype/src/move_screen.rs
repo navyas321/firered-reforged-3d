@@ -45,6 +45,9 @@ const TINT_DISTANCE: f32 = 0.3;
 /// A tint of the backdrop stands behind each battler's spot by this share of the model's height, and this many metres more.
 const BEHIND_BY: f32 = 1.;
 const BEHIND_GAP: f32 = 0.25;
+/// How far the sheet behind a move stands while the arena is away (metres): beyond the widest floor a move lays (125 m across),
+/// short of the camera's far plane (600 m).
+const ARENA_AWAY_AT: f32 = 400.;
 
 /// How far along the camera's forward the tint quad stands (metres). A tint of the whole screen (a flash, an invert, an overlay):
 /// `TINT_DISTANCE`, in front of everything. A tint of the backdrop alone (BUG-7b2dfc40: FireRed's blend of the background palette, which
@@ -60,8 +63,12 @@ pub(super) fn tint_distance(on_backdrop: bool, battlers: &[(f32, f32)], room: f3
 }
 
 /// Where a darkening's sheet stands, and whether its part on the ground is wanted: (metres along the camera's forward, ground).
-/// (stub: the arena being away is not read yet)
-pub(super) fn tint_place(on_backdrop: bool, _away: bool, battlers: &[(f32, f32)], room: f32) -> (f32, bool) {
+/// With the arena gone for a move (`away`) the colour behind is one far sheet with no part on the ground: every part of the move,
+/// solid or blended, on the ground or over it, stands in front of it (BUG-b2c8d680: the ground part covered the open box's walls).
+pub(super) fn tint_place(on_backdrop: bool, away: bool, battlers: &[(f32, f32)], room: f32) -> (f32, bool) {
+    if on_backdrop && away {
+        return (ARENA_AWAY_AT, false);
+    }
     (tint_distance(on_backdrop, battlers, room), on_backdrop)
 }
 
@@ -489,8 +496,9 @@ pub(super) fn update(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut last: Local<Last>,
-    (prefs, sim, scenery): (Res<Preferences>, Res<Simulation>, Res<models::Scenery>),
+    (prefs, sim, scenery, arena): (Res<Preferences>, Res<Simulation>, Res<models::Scenery>, Option<Res<battle_stage::MoveStage>>),
 ) {
+    let away = arena.is_some_and(|gone| gone.0);
     let height = |side: usize| -> f32 { roots.iter().find(|ch| ch.ready && ch.battle_side() == Some(side)).map_or(0.7, |ch| catalog.height(&ch.key).max(0.2)) };
     // The stage's measures: FireRed's two Pokemon are ~104 pixels apart on its 240 pixel wide screen (the single battle's two, in a
     // double too: the pixel is the screen's, not the layout's).
@@ -513,10 +521,10 @@ pub(super) fn update(
     // a veil behind the battlers may stand too.
     for (under, colour, on_backdrop, falls) in [(false, out.tint, out.tint_on_backdrop, out.tint_falls), (true, out.under, true, false)] {
         let want = if colour[3] > 0.002 { Some(colour) } else { None };
-        let tint_at = cam_pose.map_or(TINT_DISTANCE, |(pos, rot)| {
+        let (tint_at, on_floor) = cam_pose.map_or((TINT_DISTANCE, false), |(pos, rot)| {
             let forward = rot * Vec3::NEG_Z;
             let battlers: Vec<(f32, f32)> = (0..layout.count()).map(|s| ((layout.battler(s) - pos).dot(forward), height(s))).collect();
-            tint_distance(on_backdrop, &battlers, battle_strip::back_room())
+            tint_place(on_backdrop, away, &battlers, battle_strip::back_room())
         });
         if want.is_some() && !tint.iter().any(|t| t.6 == under) {
             if under {
@@ -528,7 +536,7 @@ pub(super) fn update(
         // Big enough to fill any view from that far (6 metres across at TINT_DISTANCE).
         let size = 6. / TINT_DISTANCE * tint_at;
         // Only a veil of the backdrop has a lower edge to close.
-        let floor = cam_pose.filter(|_| on_backdrop).and_then(|(pos, rot)| tint_floor(pos, rot * Vec3::NEG_Z, tint_at, layout.battler(0), layout.battler(1), size));
+        let floor = cam_pose.filter(|_| on_floor).and_then(|(pos, rot)| tint_floor(pos, rot * Vec3::NEG_Z, tint_at, layout.battler(0), layout.battler(1), size));
         // A tint that falls is gone at the walls: the upright quad alone, its corners' strength by their height on the screen.
         let floor = floor.filter(|_| !falls);
         let half_view = match cam { Some((_, Projection::Perspective(p))) => tint_at * (p.fov * 0.5).tan(), _ => size * 0.5 };

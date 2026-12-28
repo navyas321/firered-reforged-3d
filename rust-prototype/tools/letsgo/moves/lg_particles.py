@@ -124,6 +124,10 @@ def _motion(block):
     if stands_by_yaw(block):
         e['draw'] = 'upright'
     e['blend'] = BLENDS[block[0x89e]] if block[0x89e] < len(BLENDS) else 'over'
+    # 0x898 blending on (the render state: blend, depth test, its way, depth write). Off, the particle is a solid thing: written over
+    # what is behind it, its alpha unused, and the blend word says nothing (CELEBRATE's ground, stones, coins: BUG-b2c8d680).
+    if block[0x898] == 0:
+        e['solid'], e['blend'] = True, 'over'
     if _f(block, 0x3b0) not in (0.0, 1.0):
         e['bright'] = _f(block, 0x3b0)
     e['shape'] = SHAPES[block[0x838]] if block[0x838] < len(SHAPES) else 'point'
