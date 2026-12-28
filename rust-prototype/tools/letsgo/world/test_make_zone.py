@@ -6265,7 +6265,7 @@ def test_a_skinned_room_s_walls_and_their_top_wear_the_skin_too(tmp_path, monkey
     monkeypatch.setattr(make_zone, 'triangles', lambda *a: [])
     monkeypatch.setattr(make_zone, 'repeat_of', lambda *a: 1.0)
     monkeypatch.setattr(make_zone.made_gates, 'parts', lambda kind, n: [(0, None)])
-    monkeypatch.setattr(make_zone.made_gates, 'built', lambda kind, blocks, textures, materials: blocks[0][0])
+    monkeypatch.setattr(make_zone.made_gates, 'built', lambda kind, blocks, textures, materials, **_: blocks[0][0])
     monkeypatch.setattr(make_zone, 'zone_glb', lambda built, *a: (b'm', []))
     monkeypatch.setattr(make_zone, 'write', lambda path, data: None)
     monkeypatch.setattr(make_zone, 'worn', lambda data: set())

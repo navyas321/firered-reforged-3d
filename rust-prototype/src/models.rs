@@ -804,8 +804,8 @@ pub(super) struct Scenery {
     pub scenes: HashMap<String, Vec<String>>,
     /// The made world's zones by id, for the floor's height (world_zone.rs); empty with the zones off.
     pub zones: HashMap<String, firered_native_prototype::Map>,
-    /// Each made zone's `origin` in its area (`world_zone::origin`): where its picture coordinates start.
-    pub area: HashMap<String, [i32; 2]>,
+    /// What moves each made zone's cells into the frame its joined zones share (`zone_scene::sea_frames`): where the made sea's picture is read.
+    pub sea_frame: HashMap<String, [i32; 2]>,
     /// What each map's scene files weigh: their sizes on disk times `LOADED_FACTOR`, read once when the manifest is (crossing-ahead). The cap on
     /// what is held ahead is worked out from it, as the largest sum over any drawn set; the factor cancels, so it is a count of file sizes on disk,
     /// not of loaded bytes. Nothing is read from disk again while the game runs.
