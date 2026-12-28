@@ -181,6 +181,12 @@ fn clip_of(folder: &std::path::Path, zone: &str) -> Option<std::sync::Arc<super:
     clip
 }
 
+/// A piece still waiting for its scene, as a test needs one.
+#[cfg(test)]
+pub(super) fn held_back() -> ZoneLater {
+    ZoneLater(Handle::default(), false)
+}
+
 /// The pieces one frame gives their scenes; a zone's own model is the only thing in its frame.
 const ROOTS_A_FRAME: usize = 8;
 

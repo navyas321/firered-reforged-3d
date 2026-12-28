@@ -185,6 +185,15 @@ def test_the_second_dress_draws_nothing_over_a_stair_that_goes_down():
     assert (x, z) not in got and (x - 1, z) in got
 
 
+def test_a_thing_that_stands_outside_the_plan_is_no_step_of_it():
+    """Mt. Ember's summit: its rock stands out to 22 cells left of a plan 19 cells wide, and a cell read from the row's other end stopped the whole place."""
+    pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)]
+    zone = dict(zone='c', cells=['####', '#..#', '#..#', '####'], floor=['aaaa', 'aaas', 'aaaa', 'aaaa'], floor_kinds=dict(a='rock', s='stairs'))
+    laid = lambda things: sorted(tuple(p) for m in sinnoh_dress.tiled(zone, pieces, MESHES.__getitem__, things=things) for p in m[1])
+    assert laid({(-22, 1), (1, -9), (30, 1), (1, 30)}) == laid(())
+    assert laid({(-1, 1)}) == laid(())      # never the cell at the row's other end
+
+
 def test_the_dress_keeps_the_first_dresss_walls(tmp_path):
     (tmp_path / 'models').mkdir()
     rows = [dict(model='pieces/floor.glb', at=[1.5, 0.0, 1.5], turn=0, scale=[1, 1, 1], dress='floor'),
