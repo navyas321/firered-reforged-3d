@@ -2038,6 +2038,27 @@ def needed_bd_waves(game, romfs, commands=None):
     return sorted(want - {None})
 
 
+# Moves whose real game was looked up and stands at the far camera of each pair (SOLAR BEAM: lookup section 78, D-2062). Of the other
+# moves with such pairs the player takes the nearer camera (moves/FORM.md, `variant`) until their own frames are read.
+FAR_CAMERAS = frozenset((76,))
+
+
+def far_cameras(move, number):
+    """Of each pair of cameras of one frame and span numbered 110 and 111, or 112 and 113, keeps the one farther from the point it
+    looks at, for a move of FAR_CAMERAS."""
+    if number not in FAR_CAMERAS:
+        return
+    far = lambda s: math.dist(s.get('pos', (0, 0, 0)), s.get('look', (0, 0, 0)))
+    pair = lambda s: (s['do'], s['at'], s.get('to'), s.get('handle'), s['variant'] // 2)
+    held = {}
+    for s in move['steps']:
+        if s['do'] in ('camera_to', 'camera_spot') and s.get('variant') in (110, 111, 112, 113):
+            if pair(s) not in held or far(s) > far(held[pair(s)]):
+                held[pair(s)] = s
+    move['steps'] = [s for s in move['steps'] if not (s['do'] in ('camera_to', 'camera_spot') and s.get('variant') in (110, 111, 112, 113))
+                     or s is held[pair(s)]]
+
+
 def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
     """Reads the move of `sequence` and writes made/<into>.json; False where it keeps our look."""
     stem = number if isinstance(number, str) else None
@@ -2047,6 +2068,7 @@ def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
         move = lg.read(script, int(stem[2:]) if stem else number)
         if not stem:
             hops(move, number)
+            far_cameras(move, number)
         event = stem if stem in events.EVENTS else None
         if event:
             move, marks = events.shape(event, move, script)
