@@ -4358,6 +4358,16 @@ def sea_rocks(zone, dress, pieces, log):
     return out, files
 
 
+SKIRT = 0.13      # cells: a boulder's lowest band, painted with its donor's own ground
+
+
+def without_skirt(faces, run):
+    """`run` of `faces` less the band round a boulder's foot: that band wears the donor's ground, a square of another picture on FireRed's
+    floor, where FireRed draws the same sand under a boulder as round it (BUG-5e1a7c08)."""
+    low = min(p[1] for n in run for p in faces[n][3])
+    return [n for n in run if not low + 1e-3 < max(p[1] for p in faces[n][3]) <= low + SKIRT]      # (a flat underside stays)
+
+
 def boulders(model, small=False):
     """Up to two of Let's Go's own boulders out of a cave model's merged rock meshes (parts named iwa or stone), as `alone` gives one, the
     tallest first, no two of one size: a run of faces sharing corners, about a cell wide, that stands up. `small`: the two that stand
@@ -4376,7 +4386,7 @@ def boulders(model, small=False):
                 found.setdefault(key, (faces, run))
                 flat.setdefault(key, high / max(wide, deep))
     keys = sorted(found, key=flat.get)[:2] if small else sorted(found, reverse=True)[:2]
-    return [alone(model, *found[key]) for key in keys]
+    return [alone(model, found[key][0], without_skirt(*found[key])) for key in keys]      # (stood on the floor by what is kept)
 
 
 def own_dress(zone):

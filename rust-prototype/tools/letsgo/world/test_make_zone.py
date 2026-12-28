@@ -6705,3 +6705,10 @@ def test_two_bookshelf_cells_take_one_bookcase_with_books_at_its_own_size(tmp_pa
                    ('bm_shelf05_03', 8.5, 1), ('bm_shelf05_03', 9.5, 1)], got
     from world import made_furniture
     assert ('t008r0101', 'shelf06') not in made_furniture.FROM.values(), 'the locker (bm_shelf15_01) stands for nothing FireRed draws'
+
+
+def test_a_boulder_stands_without_the_ground_band_round_its_foot():
+    """Mt. Ember's summit (BUG-5e1a7c08): each boulder lay on a square of the donor's own ground, a cell wide, on FireRed's floor."""
+    band = lambda y0, y1: (0, 0, [], [(0.0, y0, 0.0), (1.0, y0, 0.0), (1.0, y1, 0.0)])
+    faces = [band(0.0, 0.12), band(0.12, 0.4), band(0.4, 0.9)]
+    assert make_zone.without_skirt(faces, [0, 1, 2]) == [1, 2]
