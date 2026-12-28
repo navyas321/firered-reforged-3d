@@ -27,10 +27,12 @@ import contextlib
 import re
 import shutil
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)      # before the importer's own modules: Setup starts a stage isolated (test_isolated_start.py)
 import arenas  # noqa: E402
+import dress_beside  # noqa: E402
 import named_write  # noqa: E402
 import par  # noqa: E402
 import read_cache  # noqa: E402
@@ -83,9 +85,12 @@ def layers(world, data, only=None):
     return lay.lay(world, data, read=None, only=only)      # the zones are there: the reader ran
 
 
-def maker(romfs, world, work, log, only=None):
+def maker(romfs, world, work, log, only=None, beside=None):
     import make_zone
-    make_zone.make_world(romfs, world, work, log=log, only=only, workers=None, tick=lambda done, of: log('world: place %d of %d' % (done, of)))
+    make_zone.make_world(romfs, world, work, log=log, only=only, workers=None, tick=lambda done, of: log('world: place %d of %d' % (done, of)),
+                         **(dict(made=beside.place) if beside else {}))
+    if beside:
+        beside.wait()      # before the effects write into the zone files
     from world import made_effects
     made_effects.make(romfs, world, log=log)      # Let's Go's cave drips, mists, fires and jet, for every zone that places one
     from world import made_sounds
@@ -100,11 +105,26 @@ NO_PLACE = ('saffron_connection',)
 
 def under(place, zone, sets):
     """`zone` saying whether its place is under the open sky (open_sky.py), and lit so: the open air's lights at the whole of daylight where it
-    is, else those of its kind. A harbour or a deck stands on the sea under its sky and keeps the light it has."""
+    is, else those of its kind. A harbour or a deck stands on the sea under its sky and keeps the light it has. A cave the maker dresses as a
+    room (dress.json: the Tanoby chambers, built of dressed stone, which FireRed draws lit whole) is lit as a room and stays a cave."""
     import open_sky
     from world.read import light_keys
     sky = open_sky.of(place)
-    return dict(zone, sky=sky, **light_keys('route' if sky and not open_sky.on_the_sea(place) else zone['kind'], sets))
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'world', 'dress.json'), encoding='utf-8') as f:
+        built = str(json.load(f)['places'].get(zone.get('zone'), '')).startswith('room')
+    kind = 'route' if sky and not open_sky.on_the_sea(place) else 'room' if built and zone['kind'] == 'cave' else zone['kind']
+    return dict(zone, sky=sky, **light_keys(kind, sets))
+
+
+def ring_of(zone, place, attributes):
+    """FireRed's border block as the made zone carries it past its edge (world/skirt.py past), or None: an open-air town, route or wood, and
+    a cave under the open sky (a crag's summit) whose border is land, not sky."""
+    import open_sky
+    import wall_kinds
+    from world import skirt
+    if zone['kind'] in skirt.OUTDOOR or zone['kind'] == 'cave' and zone.get('sky') and not open_sky.border(place):
+        return wall_kinds.border(place, attributes)
+    return None
 
 
 def added(world, data, say):
@@ -153,13 +173,14 @@ def added(world, data, say):
         zone = under(maps[name], zone, sets)
         if name not in rooms and zone['kind'] in ('town', 'route'):
             zone['walls'] = wall_kinds.of(maps[name], zone['cells'])
+            zone['walls'], zone['boulders'] = wall_kinds.bouldered(maps[name], zone['cells'], zone['walls'])
             zone['tops'] = wall_kinds.top_rows(maps[name], zone['cells'], topped)
             rows = wall_kinds.south_rows(maps[name], zone['cells'], southed)
             if any('S' in row for row in rows):      # where the tiles split: the tops stand in their order (made_ground.tiered)
                 zone['south_walls'] = rows
             elif any('T' in row for row in zone['tops']):
                 print('world: %s: FireRed draws no south wall of its own here: its tops stand as they are' % name)
-        if name not in rooms and zone['kind'] in skirt.OUTDOOR and (block := wall_kinds.border(maps[name], game['metatile_attributes'])):
+        if name not in rooms and (block := ring_of(zone, maps[name], game['metatile_attributes'])):
             zone['border'] = block      # what FireRed draws past its edge (world/skirt.py past)
         if name not in rooms:      # its ground's kind, its heights and a cave's walls, by FireRed's own cells (world/added_cells.py)
             zone = added_cells.applied(maps[name], zone)
@@ -270,7 +291,8 @@ def dress(second, world, say, only=None):
     return refused
 
 
-def dress_zones(fetch, world, say, only):
+def dresser(fetch, world, say):
+    """one(zone's name): the second dress of that place, nothing of another read or written; False where it failed (said)."""
     import sinnoh_dress
     opened = {}
 
@@ -284,22 +306,51 @@ def dress_zones(fetch, world, say, only):
             opened[bundle] = sinnoh_dress.read_bundle(open_bundle)(bundle)
         return opened[bundle]
 
-    refused = []
-    for file in sorted(os.listdir(os.path.join(world, 'zones')) if os.path.isdir(os.path.join(world, 'zones')) else []):
-        name = os.path.splitext(file)[0]
-        if only is not None and name not in only:
-            continue
+    def one(name):
         try:
-            with open(os.path.join(world, 'zones', file), encoding='utf-8') as f:
+            with open(os.path.join(world, 'zones', name + '.json'), encoding='utf-8') as f:
                 if json.load(f).get('source'):
-                    continue
+                    return True
             sinnoh_dress.make(world, name, scene, say)
         except Exception as e:
             if stopped.not_the_maps(e):
                 raise
-            refused.append(name)
             say('STOPPED MAP %s: step world dress: %s: %s' % (name, type(e).__name__, e))
-    return refused
+            return False
+        return True
+    return one
+
+
+def dress_zones(fetch, world, say, only):
+    one = dresser(fetch, world, say)
+    names = [os.path.splitext(f)[0] for f in sorted(os.listdir(os.path.join(world, 'zones')) if os.path.isdir(os.path.join(world, 'zones')) else [])]
+    return [name for name in names if (only is None or name in only) and not one(name)]
+
+
+def open_dresser(second, world, say):
+    """`dresser` for a process of its own (dress_beside.py): it opens Brilliant Diamond's files itself."""
+    return dresser(bd_files(second, os.path.join(world, '.bd'), say), world, say)
+
+
+def added_names(world):
+    """The zones Let's Go has no model of."""
+    names = []
+    for file in sorted(os.listdir(os.path.join(world, 'zones'))):
+        with open(os.path.join(world, 'zones', file), encoding='utf-8') as f:
+            if file.endswith('.json') and not json.load(f).get('source'):
+                names.append(file[:-5])
+    return names
+
+
+def start_beside(second, world):
+    """Step 5 begun beside step 4, or None: without Diamond's files, or where the PC has no room for one process more."""
+    given = second or (os.environ.get('FR3D_BD_GAME') and os.environ.get('FR3D_BD_KEYS'))
+    if not given or par.free_memory() < dress_beside.ROOM:
+        return None
+    mark = os.path.join(world, 'dressed')      # (it says the dress is done: not while it is under way)
+    if os.path.exists(mark):
+        os.remove(mark)
+    return dress_beside.Beside(second, world, added_names(world), open_dresser)
 
 
 # what a player reads on Setup's screen while the world is made: one line as each step starts (install.rs reads "world: step " and "world: place "), in the steps' order
@@ -332,6 +383,23 @@ def forget(world, areas):
     if (areas or '').startswith('all:'):
         with open(mark, 'w') as f:
             f.write(areas)
+
+
+@contextlib.contextmanager
+def temp_in(folder):
+    """Every temp folder made meanwhile, by this process and its workers, is made in `folder`."""
+    names = ('TEMP', 'TMP', 'TMPDIR')
+    before, own = {n: os.environ.get(n) for n in names}, tempfile.tempdir
+    os.environ.update(dict.fromkeys(names, folder))
+    tempfile.tempdir = folder
+    try:
+        yield
+    finally:
+        tempfile.tempdir = own
+        for n, value in before.items():
+            os.environ.pop(n, None)
+            if value is not None:
+                os.environ[n] = value
 
 
 @claimed()
@@ -397,13 +465,23 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
 
     work = os.path.join(world, '.work')
     os.makedirs(work, exist_ok=True)
+    beside = start_beside(second, world) if make_models is maker and dress_places is dress else None
     try:
-        make_models(romfs, world, work, log, **(dict(only=only) if only is not None else {}))
+        with temp_in(work):      # what a stopped run leaves of the maker's own folders goes with `work`, not left in the temp root
+            make_models(romfs, world, work, log, **(dict(only=only) if only is not None else {}), **(dict(beside=beside) if beside else {}))
     finally:
+        if beside:
+            beside.close()
         shutil.rmtree(work, ignore_errors=True)
     say(SCREEN[4] if second or os.environ.get('FR3D_BD_GAME') else UNDRESSED)
     room()
-    refused += [name for name in dress_places(second, world, say, **(dict(only=only) if only is not None else {})) if name not in refused]
+    left = only
+    if beside:      # what was dressed beside step 4 is told here; step 5 goes over the rest
+        for line in beside.said:
+            say(line)
+        refused += [name for name in beside.refused if name not in refused]
+        left = sorted(set(added_names(world) if only is None else only) - beside.done)
+    refused += [name for name in dress_places(second, world, say, **(dict(only=left) if left is not None else {})) if name not in refused]
     if make_models is maker:      # everyone shows from play's camera: judged once, after every piece stands
         from world import made_effects
         bd = os.path.join(world, '.bd')
@@ -429,7 +507,7 @@ def arguments(argv):
     argv, only = list(argv), None
     if '--only' in argv:
         at = argv.index('--only')
-        only = [name for name in argv[at + 1].split(',') if name] if at + 1 < len(argv) else []
+        only = [name.strip() for name in argv[at + 1].split(',') if name.strip()] if at + 1 < len(argv) else []
         del argv[at:at + 2]
     if len(argv) not in (2, 3) or only == []:
         raise SystemExit(__doc__)

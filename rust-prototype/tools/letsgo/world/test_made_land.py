@@ -1,4 +1,6 @@
 """Land FireRed has where Let's Go's zone is all sea (R15; Route 21's north end): the cells a layer names as `land` are made ground."""
+import os
+import tempfile
 import json
 import struct
 
@@ -125,3 +127,16 @@ def test_ice_with_no_sheet_of_its_own_is_made_by_rule_and_named(tmp_path):
     assert max(light) - min(light) >= 40, 'a sheet with streaks and veins, not one colour'
     assert any('ice sheet is made' in line for line in lines)
 
+
+
+def test_making_an_ice_sheet_leaves_no_folder_in_the_temp_root(tmp_path, monkeypatch):
+    """Setup made the ice sheet's three pictures in a folder of the temp root and left it there, once for every place that asks, on every
+    player's PC at every install. The pictures belong beside the place's own unpacked ones, which go with the work folder."""
+    temp, work = tmp_path / 'temp', tmp_path / 'work'
+    texdir = work / 'unpacked'
+    temp.mkdir()
+    texdir.mkdir(parents=True)
+    monkeypatch.setattr(tempfile, 'tempdir', str(temp))
+    model, made, folder = made_land.ice_sheet(dict(name='cliff002', maps=[]), str(texdir), lambda line: None)
+    assert not list(temp.iterdir())
+    assert os.path.dirname(folder) == str(work) and os.path.isfile(os.path.join(folder, 'ice_made.png'))

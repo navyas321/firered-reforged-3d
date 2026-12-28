@@ -1,4 +1,4 @@
-## FireRed Reforged 3D 2.2.2 for Windows
+## FireRed Reforged 3D 2.2.5 for Windows
 
 Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own rules and story, Let's Go's look, battles right where you stand. 2.0.0 rebuilds Kanto on Let's Go's own towns, routes, caves and rooms. The whole story is in it, from Pallet Town to the Hall of Fame, then the Sevii Islands and MEWTWO.
 
@@ -28,42 +28,30 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in 2.2.2: Battles outdoors settle down, and more of the story plays as it should
+### What's new in 2.2.5: Small boulders that are small
 
-Outdoor battles are back on Let's Go's own field with a calm camera, more moves play their games' own effects, and many scenes and places from Pewter City to Mt. Ember were put right. The list below is everything that changed.
+Boulders on the Sevii Islands, the Safari Zone's rest houses and the Trainer Tower look more like FireRed's. The list below says what changed since 2.2.4.
 
-**Game**
+**Maps**
 
-- Battles outdoors are fought on Let's Go's field again: no more jumping camera, and both Pokémon are in the picture.
-- In battle the camera no longer dips under the floor, and a blow stays in the picture.
-- A tall trainer's head is no longer cut off when he challenges you.
-- The ending's closing lines carry no speaker's name, a speaker's name stays on every page of his talk, and nobody is called WOMAN 2 or ROCKET M any more.
-- The Pokémon you ride or walk with stays in the picture until the battle opens.
-- At the Pokémon Center the healing machine and its screen play as in Let's Go: each Pokémon's own ball goes down and its picture rises on the screen.
-- A stat that rises or falls plays Let's Go's own effect.
-- A Pokémon that is hit no longer blinks out of the picture.
-- About thirty more moves play their games' own effects, Bite, Crunch, Double-Edge, Waterfall, Egg Bomb, Explosion, Leech Life and Powder Snow among them.
-- Moves and thrown Poké Balls sit at the right height on small and big Pokémon.
-- GIOVANNI no longer steps onto you at Silph Co., its last floor can be finished, and each key room is shut by its own door.
-- BILL walks into his teleporter, his boat waits at Cinnabar's shore, and the crossing to the Sevii Islands is shown.
-- In the Pokémon Mansion the way to the SECRET KEY is open again, and its statues, like those in the gyms, answer when you stand right in front of them.
-- The RUBY and the SAPPHIRE lie in their rooms as a red and a blue gem instead of Poké Balls.
-- In Cerulean City the thief with TM28 can be reached.
-- Pewter's runner walks up to you wherever you cross his way, and the Museum sells its ticket at the counter.
-- People who walk up to you in a scene stop beside you and turn to face you.
-- Victory Road's switches open when the boulder rests on the plate.
-- You no longer walk through hedges in Celadon Gym or the counter in Cinnabar's Lab.
-- Counters, windows, stairs and statues in the added rooms keep their own shape, and posters are whole.
-- The leaves of trees and hedges have Let's Go's bright edge, and the S.S. ANNE leaves with her own smoke.
-- A cave's mist no longer hides you.
-- Sea cliffs end as cliffs, with no flat wall or pale strip across them.
-- Battles in the Tanoby chambers are fought in a cave.
-- Vermilion City's Gym is reached only with Cut.
-- Brilliant Diamond's Pokémon open their mouths when they cry.
-- With MAP SCENES off, the game's own people stand on their maps.
-- A swimmer no longer challenges you from the water while you walk the shore.
+- FireRed's small round boulders are low round rocks. They stood as high as a person.
+- The switch under the truck by the S.S. Anne lies on its statue's plinth, not in the air beside it.
+- Water in a dim cave is as dim as the cave around it.
+- Eight cave ladders that lead up, on Navel Rock and in three other caves, are drawn going up.
+- Mt. Ember's summit has rock all round it, not open sky.
+- Waterfalls in caves and at Cape Brink end in flat foam. Two bright rings stood upright at the foot of each.
+- No boulder hangs in the great waterfall at Ember Spa.
+- One Island: no tree stands in front of the Pokemon Center.
 
-**Setup**
+**Rooms**
 
-- Setup asks for about 10 GB of free space instead of 13.
-- Updating from an earlier version no longer stops while building the world.
+- Trainer Tower: the round posts are pale and domed, as FireRed draws them.
+- Safari Zone: the counter in each rest house is a counter, not a plain block.
+- Celadon's Prize Room: one whole counter with a clean top, from wall to wall.
+- Saffron City: the town map in a house hangs above the television, not over it.
+
+**Battles**
+
+- A Pokemon that is asleep keeps its eyes closed, and opens them when it wakes.
+- Rain takes the light down and gives it back smoothly at the end of each turn, and a sandstorm no longer darkens the field.
+- LEECH SEED's sprouts have real leaves, with veins and no dark square behind them.

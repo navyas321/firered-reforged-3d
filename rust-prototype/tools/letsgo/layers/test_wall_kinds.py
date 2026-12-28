@@ -82,3 +82,31 @@ def test_a_place_under_the_open_sky_is_lit_by_it():
     # a harbour stands on the sea, under its sky, and keeps the light it has
     dock = made_up('island_harbor', [0] * 4, indoor=True, map_type='MAP_TYPE_INDOOR', behaviors=[0x15])
     assert lit(dock, 'room') == (True, 'room', 1.0)
+
+
+def test_a_boulder_is_the_tile_fire_red_draws_as_one_and_never_a_cliff_s_corner():
+    """Kindle Road (BUG-5e1a7bbb): a small boulder, a tall one two wide, and beside them a ledge's corner of the same rock."""
+    place = {'tilesets': ['primary/general', 'secondary/sevii_islands_123'],
+             'cells': [0x98, 0x9a, 0, 0xaf,
+                       0xa0, 0xa2, 0, 0x344,
+                       0xa8, 0xaa, 0, 0,
+                       0x71, 0xaa, 0, 0xa8]}
+    cells = ['##.#', '##.#', '##..', '##.#']
+    walls, boulders = wall_kinds.bouldered(place, cells, ['rr r', 'rr r', 'rr  ', 'rr r'])
+    assert boulders == [[0, 0, 2, 3], [3, 0, 1, 1], [3, 1, 1, 1]]
+    assert walls == ['ww w', 'ww w', 'ww  ', 'rr r']
+
+
+def test_tanoby_s_temple_tiles_are_rock():
+    """BUG-5e1a7bc5: eight tiles of the temple's roof and front were in no list, and its mound had a hole in its middle."""
+    for mid in (0x2c8, 0x2c9, 0x2ca, 0x2d0, 0x2d1, 0x2d2, 0x2d8, 0x2da):
+        assert wall_kinds.LOOKED_AT['secondary/sevii_islands_67', mid] == 'r', hex(mid)
+
+
+
+def test_a_tile_that_draws_the_flat_top_is_a_top_however_few_its_cells_are():
+    """FireRed's plain top is drawn by more tiles than the count of tops() marks: one used in few cells, or a few of them beside a walk,
+    lay as ground inside a mass of rock."""
+    place = dict(rock_place(['...', 'XXX', 'XXX'], {(0, 1): 0xba, (1, 1): 0xba, (1, 2): 0x73}), stone_metatiles=[0x73, 0xba])
+    assert wall_kinds.tops([place]) == {('primary/general', 0xba)}
+    assert wall_kinds.top_rows(place, ['...', '###', '###'], wall_kinds.tops([place]))[1] == 'TT '

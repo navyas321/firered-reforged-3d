@@ -124,7 +124,7 @@ def test_the_villa_s_house_front_stands_on_the_door_that_leads_into_it(tmp_path)
 def test_the_dress_takes_the_place_of_let_s_go_s_tiles_in_the_zone_s_own_files(tmp_path):
     """The game reads models/<zone>.glb and models/<zone>.json as it does already; Let's Go's list is kept beside them."""
     (tmp_path / 'models').mkdir()
-    rows = [dict(model='pieces/floor.glb', at=[1.5, 0.0, 1.5], turn=0, scale=[1, 1, 1], dress=True),
+    rows = [dict(model='pieces/floor.glb', at=[1.5, 0.0, 1.5], turn=0, scale=[1, 1, 1], dress='floor'),
             dict(model='pieces/boulder.glb', at=[2.5, 0.0, 1.5], turn=0, scale=[1, 1, 1]),
             dict(model='pieces/house.glb', at=[3.5, 0.0, 1.5], turn=0, scale=[1, 1, 1], house='isle:door:0')]
     (tmp_path / 'models' / 'chamber.json').write_text(json.dumps(dict(pieces=rows, tops=[[0, 0, 100]])))
@@ -187,7 +187,7 @@ def test_the_second_dress_draws_nothing_over_a_stair_that_goes_down():
 
 def test_the_dress_keeps_the_first_dresss_walls(tmp_path):
     (tmp_path / 'models').mkdir()
-    rows = [dict(model='pieces/floor.glb', at=[1.5, 0.0, 1.5], turn=0, scale=[1, 1, 1], dress=True),
+    rows = [dict(model='pieces/floor.glb', at=[1.5, 0.0, 1.5], turn=0, scale=[1, 1, 1], dress='floor'),
             dict(model='pieces/wall.glb', at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress='wall')]
     (tmp_path / 'models' / 'chamber.json').write_text(json.dumps(dict(pieces=rows)))
     (tmp_path / 'zones').mkdir()

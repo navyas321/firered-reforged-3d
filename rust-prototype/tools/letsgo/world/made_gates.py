@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw
 
 UNITS = 100.0
 BONE = dict(name='gate', parent=-1, scale=(1, 1, 1), rot=(0, 0, 0), trans=(0, 0, 0))
-OWN = {'bm_combg_made': (0, 0, 0, 255), 'wall_cap': (238, 238, 232, 255), 'wall_counter': (222, 232, 244, 255), 'ice': (168, 214, 240, 255), 'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255), 'phone_body': (214, 196, 140, 255), 'phone_hand': (60, 62, 74, 255), 'switch_rim': (112, 104, 92, 255), 'switch_plate': (204, 168, 72, 255), 'stall_pole': (156, 116, 150, 255), 'awning_cloth': (240, 228, 72, 255), 'awning_edge': (224, 156, 0, 255), 'arrow_paint': (248, 208, 48, 255), 'ruby_stone': (216, 40, 72, 255), 'sapphire_stone': (40, 96, 216, 255), 'screen_light': (150, 232, 240, 255), 'rail_paint': (64, 140, 96, 255), 'metal': (168, 176, 188, 255), 'drape': (168, 44, 60, 255), 'plush': (232, 150, 160, 255), 'stone': (178, 180, 176, 255), 'rug_edge': (132, 48, 48, 255), 'rug_cloth': (186, 84, 72, 255)}
+OWN = {'bm_combg_made': (0, 0, 0, 255), 'wall_cap': (238, 238, 232, 255), 'wall_counter': (222, 232, 244, 255), 'ice': (168, 214, 240, 255), 'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255), 'phone_body': (214, 196, 140, 255), 'phone_hand': (60, 62, 74, 255), 'screen_rim': (44, 48, 60, 255), 'switch_rim': (112, 104, 92, 255), 'switch_plate': (204, 168, 72, 255), 'stall_pole': (156, 116, 150, 255), 'awning_cloth': (240, 228, 72, 255), 'awning_edge': (224, 156, 0, 255), 'arrow_paint': (248, 208, 48, 255), 'ruby_stone': (216, 40, 72, 255), 'sapphire_stone': (40, 96, 216, 255), 'screen_light': (150, 232, 240, 255), 'rail_paint': (64, 140, 96, 255), 'metal': (168, 176, 188, 255), 'drape': (168, 44, 60, 255), 'plush': (232, 150, 160, 255), 'stone': (178, 180, 176, 255), 'rug_edge': (132, 48, 48, 255), 'rug_cloth': (186, 84, 72, 255), 'lamp_orange': (248, 112, 40, 255)}
 WORN = {'gym_barrier': 'pole', 'barrier': 'pole', 'counter': 'counter', 'floor_switch': 'switch'}      # a word in the zone's own material's name
 KINDS = ('electric_beam', 'gym_barrier', 'barrier', 'counter')
 LONG = ('rail', 'handrail', 'counter')      # the furnishing kinds made as long as their cells
@@ -21,8 +21,14 @@ def parts(kind, length):
     """[(own material, (x0, x1, y0, y1, z0, z1))] of a gate `length` cells long, along x about its middle, on the floor; `dress_floor` and
     `dress_wall`: an added place's floor tile (its top at the floor) and wall block of one cell."""
     a, b = -length / 2, length / 2
+    if kind == 'dress_studs':      # FireRed's two rows of studs on a Tanoby block's south face, over dress_wall's z 0.5
+        return [('dress_wall', (x - 0.07, x + 0.07, y - 0.07, y + 0.07, 0.5, 0.54)) for y in (0.22, 0.52) for x in (-0.25, 0.25)]
+    if kind == 'floor_lamp':      # a round-enough orange lamp lying on a counter's top
+        return [('lamp_orange', (-0.11, 0.11, 0.0, 0.05, -0.08, 0.08)), ('lamp_orange', (-0.08, 0.08, 0.0, 0.05, -0.11, 0.11))]
     if kind == 'wall_phone':      # on the wall behind it (z 0): its box, the handset across it
         return [('phone_body', (-0.16, 0.16, 0.55, 0.95, 0.0, 0.08)), ('phone_hand', (-0.14, 0.14, 0.82, 0.9, 0.08, 0.14))]
+    if kind == 'wall_screen':      # a computer hung on a wall: a dark rim round a lit face
+        return [('screen_rim', (-0.46, 0.46, 0.84, 1.46, 0.0, 0.05)), ('screen_light', (-0.39, 0.39, 0.91, 1.39, 0.05, 0.07))]
     if kind == 'floor_switch':      # a pressure plate in its rim, low enough to walk on
         return [('switch_rim', (-0.36, 0.36, 0.0, 0.03, -0.36, 0.36)), ('switch_plate', (-0.26, 0.26, 0.03, 0.06, -0.26, 0.26))]
     if kind == 'plinth':      # a low stone block a thing lies on where no table is beside it to copy
@@ -36,6 +42,8 @@ def parts(kind, length):
         return [(kind + '_stone', (-0.14, 0.14, 0.86, 1.14, 0.46, 0.6))]
     if kind == 'lit_screen':      # a screen's light on the machine's front
         return [('screen_light', (-0.4, 0.4, 0.8, 1.2, 0.48, 0.52))]
+    if kind == 'way_shade':      # the shade over a way in between trees: flat, `length` cells wide and SHADE_DEEP long, dark at its north end
+        return [('way_shade', (a, b, 0.0, 0.0, -SHADE_DEEP / 2, SHADE_DEEP / 2))]
     if kind == 'floor_hole':      # a dark mouth in the floor with a broken rim about it
         return [('hole_soft', (-0.46, 0.46, 0.0, 0.012, -0.46, 0.46))]
     if kind == 'stall_pole':      # a market awning's thin post
@@ -69,6 +77,8 @@ def parts(kind, length):
     if kind == 'column':      # a square pillar from floor to head height with its foot and capital
         return [('stone', (-0.4, 0.4, 0.0, 0.14, -0.4, 0.4)), ('stone', (-0.28, 0.28, 0.14, 1.46, -0.28, 0.28)),
                 ('stone', (-0.4, 0.4, 1.46, 1.6, -0.4, 0.4))]
+    if kind == 'ball_mark':      # FireRed's Poke Ball painted on a floor: a flat square a cell wide whose picture is the round ball, cut to it
+        return [('mark_face', (-0.49, 0.49, 0.0, 0.01, -0.49, 0.49))]
     if kind == 'rug':      # a mat one cell square, stretched by its row; a border about it
         return [('rug_edge', (-0.5, 0.5, 0.0, 0.008, -0.5, 0.5)), ('rug_cloth', (-0.44, 0.44, 0.008, 0.012, -0.44, 0.44))]
     if kind == 'ice_spike':      # FireRed's pointed ice: a tall point and two lower ones, each three blocks narrowing upward
@@ -103,23 +113,41 @@ DESK_TOP = 0.65      # cells: the made quiz desk's height over its floor (make_z
 CAP = 0.1      # of a wall picture's height: the strip its top wears
 
 
-def built(kind, blocks, textures, materials, cut=(), colours=None):
+def repictured(textures, materials, settings, index, picture):
+    """(textures, materials, settings, the new material's number): `materials[index]` once more, `<name>_top`, with `picture` for its first
+    picture (`Texture01`) and all else its own: the same shader, the same light. The lists given stay as they are."""
+    textures = list(textures) + [picture]
+    swap = lambda slot, old: len(textures) - 1 if slot == 'Texture01' else old
+    material, said = materials[index], settings[index]
+    again = dict(material, name=material['name'] + '_top', maps=[(slot, swap(slot, at)) for slot, at in material['maps']])
+    told = dict(said, name=said['name'] + '_top', maps=[dict(m, picture=picture) if m['slot'] == 'Texture01' else m for m in said['maps']])
+    return textures, list(materials) + [again], list(settings) + [told], len(materials)
+
+
+def built(kind, blocks, textures, materials, cut=(), colours=None, top=None):
     """A model (as gfbmdl.load gives one) of `blocks` [(material index, block, (u0, v0, u1, v1))]. `colours`: (of the tops, of the sides), the
-    vertex colours (RGBA bytes) the corners carry; none by default."""
+    vertex colours (RGBA bytes) the corners carry; none by default. `top` (material, (u0, v0, u1, v1)): what a wall block's top wears
+    where the dress names a material of its own for a wall's top."""
     data, by, stride = bytearray(), {}, 36 if colours else 32
     for material, block, (u0, v0, u1, v1) in blocks:
         flat = block[3] - block[2] < 0.02      # a picture on the floor: its top alone, or its sides show the picture as a square line round it
         for normal, corners in faces(*block)[:1 if flat and material in cut else None]:
             at = len(data) // stride
             cap = kind == 'dress_wall' and normal[1] and not colours
+            named = top if cap else None
             for corner, (p, q) in zip(corners, ((0, 0), (1, 0), (1, 1), (0, 1))):
                 uv = (u0 + (u1 - u0) * p, v0 + (v1 - v0) * q)
-                if cap:      # a wall's top is its picture's crown, along the run: the whole face laid flat showed stripe and skirting
+                if named:
+                    a, b, c, d = named[1]
+                    uv = (a + (c - a) * p, b + (d - b) * q)
+                elif kind == 'ball_mark' and normal[1]:      # the picture's top north, its left west (it lay a quarter turn round)
+                    uv = (q, 1 - p)
+                elif cap:      # a wall's top is its picture's crown, along the run: the whole face laid flat showed stripe and skirting
                     uv = (u0 + (u1 - u0) * q, v0 + (v1 - v0) * CAP * p)
                 data += struct.pack('<8f', *[c * UNITS for c in corner], *normal, *uv)
                 if colours:
                     data += struct.pack('<4B', *colours[0 if normal[1] else 1])
-            by.setdefault(material, []).extend([at, at + 1, at + 2, at, at + 2, at + 3])
+            by.setdefault(named[0] if named else material, []).extend([at, at + 1, at + 2, at, at + 2, at + 3])
     attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2)] + ([dict(type=7, fmt=8, count=4)] if colours else [])
     polys = [dict(material=m, faces=f) for m, f in by.items()]
     return dict(textures=textures, materials=materials, bones=[BONE], groups=[dict(bone=0, mesh=0)], meshes=[dict(polys=polys, attrs=attrs, data=bytes(data))])
@@ -138,6 +166,25 @@ def worn_of(model, kind, triangles):
     return None
 
 
+def north_picture(kind, size=128):
+    """The Tanoby chambers' north wall as FireRed draws it: yellow brick (`brick`, a cell's square of it, tiling), and between the bricks'
+    runs a grey panel in a yellow frame with a ring on it (`pillar`, once over the wall's height)."""
+    mortar, light, dark = (132, 112, 58, 255), (214, 194, 98, 255), (186, 160, 80, 255)
+    out = Image.new('RGBA', (size, size), mortar)
+    draw = ImageDraw.Draw(out)
+    if kind == 'brick':
+        high, long, gap = size // 4, size // 2, max(2, size // 40)
+        for row in range(4):
+            for k in range(-1, 3):
+                x = k * long + (row % 2) * long // 2
+                draw.rectangle((x + gap, row * high + gap, x + long - 1, (row + 1) * high - 1), fill=light if (row + k) % 3 else dark)
+        return out
+    draw.rectangle((size // 16, 0, size - size // 16, size), fill=light)
+    draw.rectangle((size // 5, size // 12, size - size // 5, size - size // 12), fill=(116, 110, 114, 255))
+    draw.ellipse((size * 0.4, size * 0.45, size * 0.6, size * 0.55), outline=(188, 188, 180, 255), width=max(2, size // 32))
+    return out
+
+
 def hole_picture(size=128):
     """A hole in the floor as Let's Go draws one: black inside, going over in steps to a dim edge of no frame, its outline not quite round."""
     out = Image.new('RGBA', (size, size), (0, 0, 0, 0))
@@ -152,14 +199,60 @@ def hole_picture(size=128):
     return out
 
 
+MARK = dict(top=(72, 132, 208), low=(196, 224, 246), band=(44, 80, 148))      # the ball's halves and its band
+
+
+def ball_picture(size=256):
+    """The floor's Poke Ball, round with a smooth edge: the top half dark, the low half pale, the band across and the button in it."""
+    big = size * 4
+    out = Image.new('RGBA', (big, big), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(out)
+    whole = (0, 0, big - 1, big - 1)
+    draw.pieslice(whole, 180, 360, fill=MARK['top'] + (255,))
+    draw.pieslice(whole, 0, 180, fill=MARK['low'] + (255,))
+    disc = Image.new('L', (big, big), 0)
+    ImageDraw.Draw(disc).ellipse(whole, fill=255)
+    band = Image.new('L', (big, big), 0)
+    ImageDraw.Draw(band).rectangle((0, big * 0.45, big, big * 0.55), fill=255)
+    out.paste(MARK['band'] + (255,), (0, 0), Image.composite(band, Image.new('L', (big, big), 0), disc))
+    button = (big * 0.37, big * 0.37, big * 0.63, big * 0.63)
+    draw.ellipse(button, fill=MARK['band'] + (255,))
+    draw.ellipse(tuple(v + d * big * 0.04 for v, d in zip(button, (1, 1, -1, -1))), fill=MARK['low'] + (255,))
+    return out.resize((size, size), Image.LANCZOS)
+
+
+SHADE_DEEP = 3      # cells: how far in from a way out FireRed's shade reaches (the way's cell and the two past it)
+SHADE_DARK = 190      # of 255: its alpha at the dark end
+
+
+SHADE_SOFT = 1 / 16      # of the shade's width at each side, over which it comes up from nothing: no hard edge
+
+
+def shade_band(width=64):
+    """FireRed's shade between the trees of a way in: black, at SHADE_DARK over the far two thirds of its length (the left end, where the
+    closing fir's foot stands), falling to nothing at the near end; faded in over a sixteenth of the width at each side."""
+    out = Image.new('RGBA', (width, width // 4), (0, 0, 0, 0))
+    for x in range(width):
+        along = x / (width - 1)
+        for y in range(width // 4):
+            across = y / (width // 4 - 1)
+            alpha = SHADE_DARK * min(1.0, (1 - along) * 3) * min(1.0, min(across, 1 - across) / SHADE_SOFT)
+            out.putpixel((x, y), (0, 0, 0, round(alpha)))
+    return out
+
+
 def own(kind, length):
     """(model, materials, texture folder) of the gate in our own flat colours."""
     names = list(dict.fromkeys(n for n, _ in parts(kind, length)))
     folder = tempfile.mkdtemp()
     for name in names:
-        (hole_picture() if name == 'hole_soft' else Image.new('RGBA', (8, 8), OWN[name])).save(os.path.join(folder, name + '.png'))
-    cut = lambda n: (dict(DiscardEnable=True), dict(DiscardValuie=0.5)) if n == 'hole_soft' else ({}, {})      # clear round the hole
+        picture = (hole_picture() if name == 'hole_soft' else ball_picture() if name == 'mark_face' else
+                   shade_band() if name == 'way_shade' else Image.new('RGBA', (8, 8), OWN[name]))
+        picture.save(os.path.join(folder, name + '.png'))
+    # clear round the hole and the ball; the shade is laid over the ground by its own alpha (BlendMode 5)
+    cut = lambda n: ((dict(DiscardEnable=True), dict(DiscardValuie=0.5)) if n in ('hole_soft', 'mark_face') else
+                     ({}, dict(BlendMode=5)) if n == 'way_shade' else ({}, {}))
     materials = [dict(name=n, shader='FieldObjectShader', maps=[('Texture01', i)], switches=cut(n)[0], values=cut(n)[1], colors={}) for i, n in enumerate(names)]
     settings = [dict(name=n, shader='FieldObjectShader', switches=cut(n)[0], values=cut(n)[1], colors={}, render={}, maps=[dict(slot='Texture01', picture=n, sampler={})]) for n in names]
-    model = built(kind, [(names.index(n), block, (0, 0, 1, 1)) for n, block in parts(kind, length)], names, materials, [i for i, n in enumerate(names) if n == 'hole_soft'])
+    model = built(kind, [(names.index(n), block, (0, 0, 1, 1)) for n, block in parts(kind, length)], names, materials, [i for i, n in enumerate(names) if n in ('hole_soft', 'mark_face', 'way_shade')])
     return model, settings, folder

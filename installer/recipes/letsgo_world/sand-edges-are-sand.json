@@ -1,1 +1,1 @@
-{"id": "sand-edges-are-sand", "areas": ["kindle_road", "one_island", "resort_gorgeous", "treasure_beach"], "changes": "FireRed's edge tiles between sand and lawn are laid as sand", "gains": "No brown squares in the grass at Treasure Beach", "at": "2.2.3"}
+{"id": "sand-edges-are-sand", "areas": ["kindle_road", "one_island", "resort_gorgeous", "treasure_beach"], "changes": "FireRed's edge tiles between sand and lawn are laid as sand", "gains": "No brown squares in the grass at Treasure Beach", "at": "2.2.4"}

@@ -58,7 +58,7 @@ pub fn stand(lo: [f32; 3], hi: [f32; 3], at: [f32; 2], facing: (i32, i32)) -> (f
 /// How tall the statue under the truck stands.
 pub const STATUE_HIGH: f32 = 1.0;
 /// The Mansion statue's plinth, in the piece's own measure: its front face (+z) and the height the switch sits at.
-pub const PLINTH_FRONT: f32 = 0.338;
+pub const PLINTH_FRONT: f32 = 0.243;
 const SWITCH_UP: f32 = 0.62;
 
 /// The switch on the plinth's front, in the statue piece's own measure: its middle, size and colour. It lies on the face, never off it:
@@ -84,8 +84,36 @@ pub fn settle(actors: &mut Actors, state: &mut State) -> bool {
     done
 }
 
+/// The gate across the departed ship's gangway, in the made world (BUG-5e1a7bdd): one span of the dock's own rail, two of its posts and the
+/// rope between, cut from Let's Go's harbour model by the parts' names. Model cells; the rail runs along z there.
+pub const GATE_PARTS: [&str; 2] = ["aad847983870ce196a", "ee9958ebb2d91171f2"];
+const GATE_FROM: [f32; 2] = [42.55, 11.55];
+const GATE_TO: [f32; 2] = [42.95, 13.2];
+pub const GATE_MIDDLE: [f32; 2] = [42.75, 12.375];
+
+/// The triangles of a harbour mesh that are the gate's span: all three corners inside it, the mesh's node standing at `shift`.
+pub fn gate_span(positions: &[[f32; 3]], indices: &[u32], shift: [f32; 3]) -> Vec<u32> {
+    let inside = |i: &u32| {
+        positions.get(*i as usize).is_some_and(|p| {
+            let (x, z) = (p[0] + shift[0], p[2] + shift[2]);
+            (GATE_FROM[0]..=GATE_TO[0]).contains(&x) && (GATE_FROM[1]..=GATE_TO[1]).contains(&z)
+        })
+    };
+    indices.chunks_exact(3).filter(|t| t.iter().all(inside)).flatten().copied().collect()
+}
+
 #[cfg(test)]
 mod tests {
+    /// The span is the two posts and the rope between them, whole: nothing of the next span, nothing across the dock.
+    #[test]
+    fn the_gate_is_one_span_of_the_docks_own_rail() {
+        // (a post at each end, the rope between them, the next post on, and the rail on the dock's other side)
+        let spots: [[f32; 2]; 5] = [[42.75, 11.75], [42.75, 13.0], [42.75, 12.4], [42.75, 14.25], [46.25, 11.75]];
+        let positions: Vec<[f32; 3]> = spots.iter().flat_map(|s| [[s[0] - 0.05, 0.0, s[1]], [s[0] + 0.05, 0.0, s[1]], [s[0], 0.6, s[1]]]).map(|p| [p[0] - 1.0, p[1], p[2]]).collect();
+        let indices: Vec<u32> = (0..positions.len() as u32).collect();
+        assert_eq!(super::gate_span(&positions, &indices, [1.0, 0.0, 0.0]), (0..9).collect::<Vec<u32>>(), "the node's own place is added");
+    }
+
     use super::*;
     use crate::actors::{Around, Data};
     use crate::core::{Data as Core, Rules};
@@ -235,6 +263,8 @@ mod statue_tests {
     /// BUG-5e1a7bbc: the switch floated beside a grey box, on the side away from the player, and pressing it showed nothing.
     #[test]
     fn the_switch_lies_on_the_plinth_s_face_toward_the_player_and_is_seen_to_go_in() {
+        // (the plinth's front face as the piece holds it at the switch's height; the piece's box is wider, by the figure's wings)
+        assert!((PLINTH_FRONT - 0.243).abs() < 1e-5, "the face the switch lies on is the plinth's own: {PLINTH_FRONT}");
         let ((out, size, red), (sunk, thin, green)) = (switch(false), switch(true));
         for (middle, size) in [(out, size), (sunk, thin)] {
             assert!((middle[2] - size[2] / 2. - PLINTH_FRONT).abs() < 1e-5, "its back on the face: {middle:?} {size:?}");

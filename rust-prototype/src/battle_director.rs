@@ -411,6 +411,16 @@ pub(super) fn is_weather_look(id: &str) -> bool {
     (0..5).any(|k| weather_sequence(k) == id)
 }
 
+/// (length, row length, hit) of a look in seconds: a weather's sequence that is drawn from its made file (`drawn`) lasts that file.
+/// It has no row, so it was cut at the short plain beat: its screen darkened, stayed four pictures and was bright again from one
+/// picture to the next (BUG-5e1a7ba7).
+fn weather_lengths(id: &str, drawn: Option<&firered_native_prototype::made_move::Made>, turn: u8, ours: (f32, f32, f32)) -> (f32, f32, f32) {
+    match drawn.filter(|_| is_weather_look(id)) {
+        Some(m) => (m.secs(turn), m.secs(turn), m.hit_secs(turn).min(m.secs(turn))),
+        None => ours,
+    }
+}
+
 /// Whether a weather sequence's look is switched off: the kind it names, or for the end's the kind that ended.
 pub(super) fn weather_held(id: &str, ended: u8, switches: [bool; 4]) -> bool {
     (0..5u8).find(|&k| weather_sequence(k) == id).is_some_and(|k| !crate::battle_stage::weather_on(if k == 0 { ended } else { k }, switches))
@@ -1253,6 +1263,13 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
     gate_looks(beats)
 }
 
+/// The frame of a ball's light's own view `t` seconds in: to the file's last, which is its last spark's (the Pokemon is unseen
+/// well before it); after that there is none, and home is back (D-2023).
+fn light_frame(t: f32, fps: f32, frames: usize) -> Option<f32> {
+    let frame = t * fps;
+    (frame < frames as f32).then(|| frame.min(frames.saturating_sub(1) as f32))
+}
+
 /// Beats that must not begin while a look is playing: text, buttons, the balls, another look, a send-out, the status looks.
 fn waits_for_look(b: &Beat) -> bool {
     matches!(
@@ -1567,6 +1584,8 @@ pub(super) struct Player {
     pub made_hurt: [bool; 4],
     /// The run a made move last asked of each battler (a count that goes up with each asking, and its seconds).
     pub made_run: [(u32, f32); 4],
+    /// A side's Pokemon has just come out of its ball and lands (its own motion): from the opening to the send-out's end.
+    pub landing: [bool; 4],
     pub screen_fx: ScreenFx,
     /// A side whose charge turn took it off the stage stays gone until its release turn's look has played (or the battle,
     /// a faint or a switch ends it): never left hidden otherwise.
@@ -1801,6 +1820,11 @@ impl Player {
     }
     /// Whether Let's Go's waiting views may play: while the battle opens or waits for the player. A turn being told is seen from the
     /// view that holds both sides: a waiting view is often by one Pokemon alone, and stood on it while the other's HP bar fell.
+    /// Battler `b` STANDS (D-2023): out of its ball and drawn, not fainted or away, and a send-out of its own past the ball's opening.
+    pub fn stands(&self, b: usize) -> bool {
+        let opened = self.coming_out().is_none_or(|(c, t, _, opens)| c != b || t >= opens);
+        !self.gone[b] && !self.held_gone[b] && self.inside[b] < 0.5 && opened
+    }
     pub fn waiting_views_play(&self) -> bool {
         self.in_opening() || self.waits_for_the_player()
     }
@@ -1994,10 +2018,25 @@ impl Player {
     /// The camera Let's Go baked for the light of a return, while it plays under BATTLE SCENES FULL: the battler it is
     /// about, the track and where it stands in it.
     pub fn light_view(&self) -> Option<(usize, &'static firered_native_prototype::battle_waiting::Clip, f32)> {
-        let look = self.look.as_ref().filter(|_| self.scenes && self.battle_scenes == firered_native_prototype::big_moments::Scenes::Full)?;
-        let id = ["ee610", "ee620"].into_iter().find(|id| *id == look.move_id)?;
-        let view = self.light_file(id)?.view.as_ref()?;
-        Some((look.side, view, (look.t * view.fps).min(view.position.len().saturating_sub(1) as f32)))
+        use firered_native_prototype::big_moments::Scenes;
+        let look = self.look.as_ref().filter(|_| self.scenes)?;
+        // A return's own camera is BATTLE SCENES FULL's; a move's plays wherever the move's made file does.
+        let file = match ["ee610", "ee620"].into_iter().find(|id| *id == look.move_id) {
+            Some(id) => self.light_file(id).filter(|_| self.battle_scenes == Scenes::Full),
+            None => self.moves_file(&look.move_id, look.charging),
+        };
+        let view = file?.view.as_ref()?;
+        Some((look.side, view, light_frame(look.t, view.fps, view.position.len())?))
+    }
+    fn moves_file(&self, id: &str, charging: bool) -> Option<&'static firered_native_prototype::made_move::Made> {
+        match self.light_files {
+            Some(files) => files.get(id),
+            None => firered_native_prototype::made_move::plays(id, charging),
+        }
+    }
+    /// Whether the view `light_view` gives is a move's own camera file.
+    pub fn moves_view(&self) -> bool {
+        self.light_view().is_some() && self.look.as_ref().is_some_and(|l| !matches!(l.move_id.as_str(), "ee610" | "ee620"))
     }
     fn light_file(&self, id: &'static str) -> Option<&'static firered_native_prototype::made_move::Made> {
         match self.light_files {
@@ -2066,6 +2105,7 @@ impl Player {
                 view.clip = Some((BallClip::Open, o * OPEN_SECS));
                 self.inside[side] = 1. - o;
             }
+            self.landing[side] = t >= opens && t < self.send_out_secs(side);
             if t >= self.send_out_secs(side) {
                 view = BallView { side, from: side, item: self.balls[side], ..Default::default() };
                 self.inside[side] = 0.;
@@ -2248,6 +2288,7 @@ impl Player {
                 let hit_secs = row.as_ref().map_or(0., |r| if plain && !charging { r.plain_hit_secs() } else { r.hit_secs() }).min(length);
                 // A move played as its game made it is as long as its game's and lands where it does.
                 let (length, row_length, hit_secs) = made.map_or((length, row_length, hit_secs), |m| (m.secs(turn), m.secs(turn), m.hit_secs(turn).min(m.secs(turn))));
+                let (length, row_length, hit_secs) = weather_lengths(&move_id, firered_native_prototype::made_move::plays(&move_id, charging), turn, (length, row_length, hit_secs));
                 // FULL: the big moment's staging (the hold at the hit, the three shots, the mark) is kept for the look's serial.
                 self.big = None;
                 if self.battle_scenes == Scenes::Full && !own && made.is_none() {
@@ -3296,6 +3337,18 @@ impl Director {
     pub fn choosing(&self) -> bool {
         self.directing && self.player.choosing()
     }
+    /// The buttons are up AND all the battle holds has been taken in to be played: only then may a turn chosen for the player
+    /// (a recharge, a charge's second turn) be played. Asked in the frame of the player's own choice the buttons are still up, and a
+    /// turn played there drops the lines of the one just chosen before they are ever shown.
+    pub fn ready_for_a_turn(&self, battle: &firered_native_prototype::battle::Battle) -> bool {
+        self.choosing() && battle.log_starts == self.starts_seen && battle.show_len() <= self.seen
+    }
+    /// A test's way to say the director has taken in what the battle holds.
+    #[cfg(test)]
+    pub fn took_in(&mut self, battle: &firered_native_prototype::battle::Battle) {
+        self.seen = battle.show_len();
+        self.starts_seen = battle.log_starts;
+    }
     /// A test's way to put the buttons up without playing a battle.
     #[cfg(test)]
     pub fn buttons_up(&mut self) {
@@ -3615,8 +3668,33 @@ pub(super) fn play(sounds: &mut firered_native_prototype::sound::Sounds, data: &
 }
 
 #[cfg(test)]
+#[path = "landing_tests.rs"]
+mod landing_tests;
+
+#[cfg(test)]
 pub(crate) mod tests {
+    /// Design 12-28 test 11: the faint's own view runs to its last spark (ee620: unseen at frame 89, its sparks to 150); from
+    /// the next frame, at most a sixtieth of a second on, there is no such view and home shows whoever stands.
+    #[test]
+    fn a_view_of_one_who_fell_ends_with_it() {
+        let at = |frame: f32| super::light_frame(frame / 60., 60., 151);
+        assert!(at(89.).is_some() && at(149.5).is_some(), "unseen at 89: its sparks still fly to 150");
+        assert_eq!(at(151.5), None, "home from frame 151");
+        assert_eq!(at(600.), None, "a line that stands longer is not read over bare ground");
+    }
+
     use super::*;
+
+    /// BUG-5e1a7ba7: a weather's sequence lasts its made file, so the light comes back over the frames the file gives.
+    #[test]
+    fn a_weathers_look_lasts_its_made_file() {
+        let made = firered_native_prototype::made_move::Made::parse(r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":80,"steps":[]},"files":{}}"#).expect("reads");
+        let ours = (0.4, 0.4, 0.2);
+        let (length, row, hit) = weather_lengths("B_ANIM_RAIN_CONTINUES", Some(&made), 0, ours);
+        assert!((length - 80. / 30.).abs() < 1e-4 && row == length && hit <= length, "{length} {row} {hit}");
+        assert_eq!(weather_lengths("B_ANIM_RAIN_CONTINUES", None, 0, ours), ours);
+        assert_eq!(weather_lengths("B_ANIM_STATUS_BRN", Some(&made), 0, ours), ours);
+    }
 
     #[test]
     fn the_leap_wears_horn_attack_s_own_look() {
@@ -5535,13 +5613,40 @@ fainted!".into(), id: None },
         assert!(both, "two lights at once");
     }
 
+    /// A move whose made file holds a view (TELEPORT, SELF-DESTRUCT: their camera file) is seen from it while its look plays, under
+    /// any BATTLE SCENES row that plays the move at all; one with no view is not.
+    #[test]
+    fn a_moves_own_view_is_played_for_its_look() {
+        use firered_native_prototype::big_moments::Scenes;
+        let still = |one: &str| vec![one; 10].join(",");
+        let view = format!(r#""view":{{"name":"ew100","fps":60,"avoid":[],"fov":[{}],"position":[{}],"rotation":[{}]}},"#, still("0.5"), still("[0,1,5]"), still("[0,0,0,1]"));
+        for (view, seen) in [(view, true), (String::new(), false)] {
+            let text = format!(r#"{{"format":1,{view}"move":{{"rate":60,"end":60,"steps":[]}},"files":{{}}}}"#);
+            let made = firered_native_prototype::made_move::Made::parse(&text).expect("the made-up move reads");
+            let files: &'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made> = Box::leak(Box::new([("MOVE_TELEPORT", made)].into_iter().collect()));
+            let mut p = Player { light_files: Some(files), ..Default::default() };
+            (p.scenes, p.battle_scenes) = (true, Scenes::Plain);
+            p.chosen(vec![Beat::MoveLook { side: 1, target: 1, move_id: "MOVE_TELEPORT".into(), class: AttackClass::Status, at_self: true, plays: true, charging: false, turn: 0, size: 1 }, Beat::Choose]);
+            p.step(1. / 60., false, false);
+            assert!(p.look.is_some());
+            assert_eq!(p.light_view().map(|(side, ..)| side), seen.then_some(1));
+            assert_eq!(p.moves_view(), seen);
+            p.look.as_mut().expect("the look plays").t = 11. / 60.;
+            assert!(p.light_view().is_none(), "past the view's last frame");
+        }
+    }
+
     /// BATTLE SCENES below FULL: the light of a return plays and its own camera is not taken.
     #[test]
     fn a_returns_camera_is_taken_only_under_the_full_battle_scenes_row() {
         use firered_native_prototype::big_moments::Scenes;
-        let made = firered_native_prototype::made_move::Made::parse(
-            r#"{"format":1,"marks":{"unseen":36},"view":{"name":"ee610","fps":60,"avoid":[],"fov":[0.5],"position":[[0,1,5]],"rotation":[[0,0,0,1]]},"move":{"rate":60,"end":87,"steps":[]},"files":{}}"#,
-        )
+        // (a view as long as the file's: past its last frame there is none, and home is back)
+        let still = |one: &str| vec![one; 87].join(",");
+        let text = format!(
+            r#"{{"format":1,"marks":{{"unseen":36}},"view":{{"name":"ee610","fps":60,"avoid":[],"fov":[{}],"position":[{}],"rotation":[{}]}},"move":{{"rate":60,"end":87,"steps":[]}},"files":{{}}}}"#,
+            still("0.5"), still("[0,1,5]"), still("[0,0,0,1]")
+        );
+        let made = firered_native_prototype::made_move::Made::parse(&text)
         .expect("the made-up recall reads");
         let files: &'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made> = Box::leak(Box::new([("ee610", made)].into_iter().collect()));
         for (row, taken) in [(Scenes::Full, true), (Scenes::Plain, false), (Scenes::Off, false)] {

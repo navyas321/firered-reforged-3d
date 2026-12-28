@@ -50,6 +50,8 @@ def lacking(asked, zone):
         if a['behavior'] == 0x80:      # a counter the layers say: Let's Go's own, nothing to make
             continue
         theirs = acts.of_kind(a['behavior'], zone.get('spots', []), zone.get('furniture', ()))
+        if a['behavior'] == acts.PHONE:      # only the room's telephone beside this one answers for it
+            theirs = acts.near_own(theirs, cell)
         if not theirs:      # a room with its own is not given a second (marts' tools, shelves, computers)
             out.setdefault(cell, a['behavior'])
     # a sign two cells wide is one board, on the cell that is not before a doorway; a sign before a doorway has none (it still reads out)
@@ -62,11 +64,11 @@ def lacking(asked, zone):
     return sorted(((c, b) for c, b in out.items() if not (b in acts.HUNG and out.get((c[0] - 1, c[1])) == b)), key=lambda i: (i[0][1], i[0][0]))
 
 
-def source(behavior, cell, zone, furnished):
+def source(behavior, cell, zone, furnished, hung=False):
     """FROM's word for what stands on `cell`. FireRed's computer is a screen on a wall only where the cell is one: with floor behind its shut
     cells it stands on a desk in the room, so it is the computer and its desk, or nothing more where the room's own furniture (`furnished`,
     its cells) stands there."""
-    if behavior != acts.COMPUTER:
+    if behavior != acts.COMPUTER or hung:      # `hung`: the layer found no cell for its desk, and put the screen on a wall
         return FROM.get(behavior)
     (x, z), rows = cell, zone.get('cells', [])
     while z and rows[z - 1][x] == '#':
@@ -115,14 +117,43 @@ def face(behavior, cell, zone):
     return (*open_side(rows, x, z), z)
 
 
-def cleared(middle, wide, taken):
-    """Where a thing `wide` cells wide hangs: its `middle` along the wall, moved by the fewest whole cells that leave it over none of the
-    columns `taken` by other hung things (to the west where both sides are as near); where no near place is free it stays."""
-    for step in sorted(range(-4, 5), key=lambda k: (abs(k), k)):
-        left, right = middle + step - wide / 2, middle + step + wide / 2
-        if left >= 0 and not any(column < right and column + 1 > left for column in taken):
-            return middle + step
-    return middle
+COUNTER_COLOUR = 7      # a point's own colour, where Let's Go paints the shadow of what stands on its counter
+
+
+def counter_as_placed(model, gltf, run=False):
+    """A counter part as we stand it, bare: the grey Let's Go paints into its top's points (the shadow of a till that is not
+    there) is white. `run`: one length of a counter that goes on, so its rounded end is squared. `gltf`: the reader (its `FS`,
+    the number formats). The model itself is left as it is."""
+    import struct
+    meshes = list(model['meshes'])
+    for i in sorted({g['mesh'] for g in model['groups']}):
+        mesh = meshes[i]
+        offsets, stride = {}, 0
+        for a in mesh['attrs']:
+            code, size = gltf.FS[a['fmt']]
+            offsets.setdefault(a['type'], (stride, '<' + code * a['count']))
+            stride += size * a['count']
+        data = bytearray(mesh['data'])
+        starts = range(0, len(data) - len(data) % stride, stride)
+        where, how = offsets[0]
+        points = [struct.unpack_from(how, data, s + where) for s in starts]
+        top, side = (max(p[k] for p in points) for k in (1, 0))
+        near = (top - min(p[1] for p in points)) * 0.02
+        if run:
+            # the straight side ends where the rounding begins: the farthest point that is still at the full width
+            end = max(p[2] for p in points if p[0] >= side - near)
+            for s, p in zip(starts, points):
+                if p[2] > end:
+                    struct.pack_into(how, data, s + where, p[0], p[1], end, *p[3:])
+        if COUNTER_COLOUR in offsets:
+            at, kind = offsets[COUNTER_COLOUR]
+            for s, p in zip(starts, points):
+                r, g, b, *rest = struct.unpack_from(kind, data, s + at)
+                full = 1.0 if kind[1] in 'ef' else 255
+                if p[1] >= top - near and r == g == b < full:
+                    struct.pack_into(kind, data, s + at, *([int(full) if kind[1] in 'Bh' else full] * 3), *rest)
+        meshes[i] = dict(mesh, data=bytes(data))
+    return dict(model, meshes=meshes)
 
 
 def part_of(model, word):

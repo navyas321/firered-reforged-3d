@@ -54,6 +54,7 @@ mod made_material;
 mod made_play;
 mod scene_depth;
 mod bend_layer;
+mod screen_layer;
 mod move_screen;
 use fr3d_app_base::move_kit;
 mod looks_smoke;
@@ -1395,8 +1396,6 @@ fn main() {
         .insert_resource(gamepad::PadSmoke::new(pad_smoke, base.join("pad-smoke-result.json")))
         .insert_resource(MaxFps(args.iter().position(|a| a == "--max-fps").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<f64>().ok()).filter(|n| *n >= 1.)))
         .add_systems(Last, max_fps)
-        .add_systems(Last, crossing_log::frame_end)
-        .add_systems(bevy::app::SpawnScene, (crossing_log::spawn_start.before(bevy::scene::scene_spawner), crossing_log::spawn_end.after(bevy::scene::scene_spawner_system)))
         .insert_resource(smoke::Replay::new(
             smoke,
             base.join("smoke-result.json"),
@@ -1519,6 +1518,7 @@ fn main() {
         .add_plugins(made_material::plugin())
         .add_plugins(scene_depth::SceneDepthPlugin)
         .add_plugins(bend_layer::BendLayerPlugin)
+        .add_plugins(screen_layer::ScreenLayerPlugin)
         .add_plugins(made_material::glow_plugin())
         .add_plugins(made_material::bend_plugin())
         .add_plugins(made_light::plugin())
@@ -1772,6 +1772,8 @@ fn main() {
         .init_resource::<report::ReportScreen>()
         .add_systems(PreUpdate, report::controls.after(gamepad::translate).after(launcher_smoke::drive))
         .add_plugins(cpu_copies::HandOver)
+        // The crossing and long-frame lines (after DefaultPlugins: it times the render world too).
+        .add_plugins(crossing_log::install)
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<recap::GrayMaterial>::default())
         .add_systems(Startup, recap::setup)
         .add_systems(Last, fade::drawn)
@@ -1879,9 +1881,11 @@ fn update_systems(app: &mut App) {
         .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
         .add_systems(Update, (shiny_sparkle::battle_stars, shiny_sparkle::field_stars).after(battle_director::run).after(roaming::update))
         .add_systems(Update, size_aura::field_auras.after(roaming::update))
-        .add_systems(Update, (move_screen::update, move_screen::apply_wash, move_screen::apply_stripes).chain().after(move_look::body).after(battle_stage::camera).before(models::update))
+        .add_systems(Update, (move_screen::keep_warm, move_screen::update, move_screen::apply_wash, move_screen::apply_stripes).chain().after(move_look::body).after(battle_stage::camera).before(models::update))
         .add_systems(Update, move_look::models_on_look.after(move_look::body))
         .add_systems(Update, made_play::draw.after(battle_stage::camera).before(move_screen::update))
+        .init_resource::<battle_stage::MoveStage>()
+        .add_systems(Update, battle_stage::move_stage.after(made_play::draw))
         .add_systems(Update, made_play::pose.after(made_play::draw))
         .add_systems(Update, made_play::glow.before(letsgo_material::swap))
         // The screen's feedback of a made move (feedback.rs).

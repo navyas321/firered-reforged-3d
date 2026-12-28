@@ -198,20 +198,23 @@ fn parsed<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
 
 /// A made world's json file, parsed once and kept while the file stays as it is (its length and time).
 pub fn kept_json(path: &Path) -> Result<std::sync::Arc<serde_json::Value>, String> {
-    type Kept = std::collections::HashMap<PathBuf, (std::time::SystemTime, u64, std::sync::Arc<serde_json::Value>)>;
+    // (with each file, when it came in: the number of the read that put it there)
+    type Kept = std::collections::HashMap<PathBuf, (std::time::SystemTime, u64, std::sync::Arc<serde_json::Value>, u64)>;
+    static READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     static KEPT: std::sync::LazyLock<std::sync::Mutex<Kept>> = std::sync::LazyLock::new(Default::default);
     let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     let now = std::fs::metadata(path).and_then(|m| Ok((m.modified()?, m.len()))).map_err(|e| failed(&e))?;
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((when, long, json)) = kept.get(path) && (*when, *long) == now {
+    if let Some((when, long, json, _)) = kept.get(path) && (*when, *long) == now {
         return Ok(json.clone());
     }
     let json = std::sync::Arc::new(parsed::<serde_json::Value>(path)?);
-    // (the zones round the player are a few files: what is far behind is let go rather than held for the whole play)
-    if kept.len() >= KEPT_FILES {
-        kept.clear();
+    // (the zones round the player are a few files: what came in longest ago is let go, one for one, rather than held for the whole play;
+    // emptying the store whole had the files of the place stood on parsed again on a crossing's frame, BUG-24511ded)
+    if kept.len() >= KEPT_FILES && !kept.contains_key(path) && let Some(oldest) = kept.iter().min_by_key(|(_, row)| row.3).map(|(file, _)| file.clone()) {
+        kept.remove(&oldest);
     }
-    kept.insert(path.to_owned(), (now.0, now.1, json.clone()));
+    kept.insert(path.to_owned(), (now.0, now.1, json.clone(), READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     Ok(json)
 }
 const KEPT_FILES: usize = 64;
@@ -240,6 +243,10 @@ mod kept_tests {
         assert!(kept_json(&file).is_err(), "a file that is gone is not answered from what was kept");
     }
 }
+
+#[cfg(test)]
+#[path = "world_zone_kept_test.rs"]
+mod kept_room_test;
 
 /// How many of the folder's zones the game takes, and the others by their cause.
 pub fn coverage(made: &Made, folder: &Path) -> String {
@@ -689,11 +696,13 @@ pub fn leaves(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3], 
     }).collect())
 }
 
-/// The pieces of the zone's model that are gates by themselves (FORM.md, `"gate": [[x, z], ...]`): where each stands among what
-/// `drawing` stands, with the cells it shuts.
-pub fn gate_pieces(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3], Vec<Cell>)>, String> {
+/// The pieces of the zone's model that are gates by themselves (FORM.md, `"gate": [[x, z], ...]`): each one's model, where it stands among
+/// what `drawing` stands, and the cells it shuts. (The place alone does not name one: a part cut out of the zone's model keeps its points
+/// where they lay, so every such piece stands at the zone's origin.)
+pub fn gate_pieces(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<(String, [f32; 3], Vec<Cell>)>, String> {
     #[derive(Deserialize)]
     struct Barred {
+        model: String,
         at: [f32; 3],
         #[serde(default)]
         gate: Vec<Cell>,
@@ -709,7 +718,7 @@ pub fn gate_pieces(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32;
     let pieces: Listed = kept(&list)?;
     Ok(pieces.pieces.into_iter().filter(|p| !p.gate.is_empty()).map(|p| {
         let at = placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]);
-        (at, p.gate.iter().map(|c| c.offset(offset)).collect())
+        (p.model, at, p.gate.iter().map(|c| c.offset(offset)).collect())
     }).collect())
 }
 

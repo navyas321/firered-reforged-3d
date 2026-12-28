@@ -1110,10 +1110,11 @@ fn run_for_plan(
 }
 
 /// A map as FireRed loads it with the flags of `state` (overworld.c LoadMapFromWarp: the layout afresh, then the map's ON_LOAD script,
-/// which puts back what the flags say; field_screen.rs's map load does the same): every cell a `setmetatile` changed goes back to the
+/// which puts back what the flags say; field_screen.rs's map load does the same, on a made floor with that floor's own switch flag and
+/// only the cells the layer names, then the gates the flags hold, `Map::open_held`): every cell a `setmetatile` changed goes back to the
 /// import's (`Map::shipped`), then the ON_LOAD of the map's script table (`actors::Data::table`, tag 1, as the field finds it) runs on a
 /// copy of `state` and its `setmetatile`s are made.
-fn as_entered(m: &mut firered_native_prototype::Map, state: &firered_native_prototype::core::State, core: &firered_native_prototype::core::Data) {
+fn as_entered(m: &mut firered_native_prototype::Map, world: &firered_native_prototype::World, state: &firered_native_prototype::core::State, core: &firered_native_prototype::core::Data) {
     let shipped: Vec<(usize, (u16, u16))> = m.shipped.iter().map(|(i, v)| (*i, *v)).collect();
     for (i, (cell, behavior)) in shipped {
         m.cells[i] = cell;
@@ -1124,8 +1125,15 @@ fn as_entered(m: &mut firered_native_prototype::Map, state: &firered_native_prot
     let (scripts, actors) = unlock_scripts();
     let mut st = state.clone();
     let Ok(Some(address)) = actors.table(scripts, &m.id, 1, &st) else { return };
-    let Ok(vm) = firered_native_prototype::field::Vm::at(scripts, address) else { return };
-    run_for_plan(vm, core, &mut st, |c, t, impassable| m.set_metatile(c, t, impassable));
+    let Ok(mut vm) = firered_native_prototype::field::Vm::at(scripts, address) else { return };
+    vm.switch_flag = world.laid.as_ref().and_then(|laid| laid.switch_flag(&m.id));
+    let id = m.id.clone();
+    run_for_plan(vm, core, &mut st, |c, t, impassable| {
+        if let Some(c) = world.script_cell(&id, c) {
+            m.set_metatile(c, t, impassable);
+        }
+    });
+    m.open_held(&state.events);
 }
 
 /// The flags and variables of a state, hashed: two states the act's maps load alike from hash alike.
@@ -1150,7 +1158,7 @@ fn set_unlock_maps(
     for m in maps {
         let mut map = live.map(m).clone();
         if here != Some(*m) {
-            as_entered(&mut map, state, core);
+            as_entered(&mut map, live, state, core);
         }
         if let Some(slot) = plan.maps.iter_mut().find(|x| x.id == *m) {
             *slot = map;
@@ -1270,7 +1278,8 @@ fn unlock_plan(
             .collect();
         signs.sort_by_key(|x| x.0);
         for (_, mp, cell, spot, script) in signs {
-            let Ok(vm) = firered_native_prototype::field::Vm::start(&unlock_scripts().0, &script) else { continue };
+            let Ok(mut vm) = firered_native_prototype::field::Vm::start(&unlock_scripts().0, &script) else { continue };
+            vm.switch_flag = live.laid.as_ref().and_then(|laid| laid.switch_flag(&mp));
             let mut after = st.clone();
             run_for_plan(vm, core, &mut after, |_, _, _| {});
             if seen.insert((mp.clone(), cell, events_key(&after))) {

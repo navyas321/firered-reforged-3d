@@ -121,6 +121,28 @@ def test_a_picture_that_picks_between_two_constants_is_baked_with_both(tmp_path)
     assert char2glb.fx_two(m, mat, str(tmp_path)) is None
 
 
+def test_a_stem_and_a_leaf_that_bake_one_picture_keep_their_own_shapes(tmp_path):
+    """LEECH SEED: the stem bakes the leaf's picture whole (it takes no clearness from it) and the leaf cuts its own shape; one
+    file for both held the stem's, and the leaf was drawn as a square card."""
+    pick = Image.new('L', (4, 4), 255)
+    pick.paste(0, (0, 0, 2, 4))
+    shape = Image.new('L', (4, 4), 255)
+    shape.paste(0, (0, 0, 4, 1))
+    Image.merge('RGBA', (pick, pick, pick, shape)).save(os.path.join(tmp_path, 'leaf_a.png'))
+    m = {'textures': ['leaf_a']}
+    baked = {}
+    for name, takes in (('sh_base', 0), ('sh_leaf', 1.0)):
+        mat = material([('Tex01WRAP', 0)], {'ConstantColor01': (1.0, 1.0, 1.0), 'ConstantColor02': (0.0, 0.2, 0.0)}, tex01=True)
+        mat['name'] = name
+        mat['switches']['SubColor_Tex1Enable'] = True
+        mat['values'] = {'Tex01_Color_Choice': 1, 'R0_A1_Tex01_Alpha': takes}
+        baked[name] = char2glb.fx_two(m, mat, str(tmp_path))
+    assert baked['sh_base'] != baked['sh_leaf']
+    for name, alpha in (('sh_base', 255), ('sh_leaf', 0)):
+        with Image.open(baked[name]) as out:
+            assert out.convert('RGBA').getpixel((3, 0))[3] == alpha, name
+
+
 def test_a_streak_runs_between_two_constants_along_its_picture_where_the_file_says_so(tmp_path):
     """BRICK BREAK's tail (FxMulti, `Texure_Choice` 1, `Color_Math_Choice` 3, `Alpha_Choice` 1): the picture says where between the
     second and third constants a point lies, and how clear it is."""
@@ -135,3 +157,12 @@ def test_a_streak_runs_between_two_constants_along_its_picture_where_the_file_sa
         assert [out.getpixel((x, 0)) for x in (0, 1)] == [(255, 0, 0, 0), (0, 0, 255, 255)]
     tail['values'] = dict(tail['values'], Alpha_Choice=0)
     assert char2glb.fx_streak(model_, tail, str(tmp_path)) is None
+
+
+def test_a_mesh_that_holds_its_colour_by_point_keeps_it():
+    """BUG-c6de142b: EARTHQUAKE's sky is a dome whose picture is olive and whose points are black; the points' colour was dropped and it stood olive."""
+    dome = {'shader': 'FxDefault02', 'switches': {'VertexColorEnable': True}}
+    assert char2glb.own_tint(dome, {7: [(0, 0, 0, 255), (18, 11, 0, 255)]}) == [(0.0, 0.0, 0.0, 1.0), (18 / 255, 11 / 255, 0.0, 1.0)]
+    for said in ({'shader': 'FxDefault02', 'switches': {}}, {'shader': 'PokeDefault', 'switches': {'VertexColorEnable': True}}):
+        assert char2glb.own_tint(said, {7: [(0, 0, 0, 255)]}) is None, said
+    assert char2glb.own_tint(dome, {}) is None, 'no colours by point'

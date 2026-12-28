@@ -1,0 +1,7 @@
+{
+ "id": "face-cells-by-lets-gos-place",
+ "areas": "all",
+ "changes": "Each Pokemon's eye and mouth pictures are read by the place Let's Go itself reads them, in every motion",
+ "gains": "Pokemon faces play as in Let's Go: blinks show the half-shut lid, a cry opens the mouth, and GRIMER no longer flashes red",
+ "at": "2.2.5"
+}

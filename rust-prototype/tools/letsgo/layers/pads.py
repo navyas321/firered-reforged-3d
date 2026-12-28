@@ -83,6 +83,7 @@ def keep_rooms(place, zone, layer):
     floor = {(x, y) for y, row in enumerate(rows) for x, c in enumerate(row) if c in ".~"}
     events = {}
     doors = {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}      # a card key door's sign stays on its door (gates.signs_on_doors)
+    doors |= {tuple(b["cell"]) for b in layer.get("blocked", [])}      # and a statue's on its statue, which is shut (anchors.statues)
     for kind, key in KINDS:
         for n in place.get(key, []):
             ident = "npc:%d" % n["local_id"] if kind == "npc" else "%s:%d,%d" % ((kind,) + tuple(n["at"]))

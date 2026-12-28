@@ -69,6 +69,30 @@ def test_every_post_cell_wears_one_post():
         quads = made_rooms.posts([(x, z, radius, high)])
         assert all(x < p[0] < x + 1 and z < p[2] < z + 1 and 0 <= p[1] <= high for _, _, corners, _ in quads for p, _ in corners), 'in its cell'
         assert any(look == (0, 1, 0) for _, _, _, look in quads) and len([1 for q in quads if not q[3][1]]) == 8, 'round, with a top'
+        assert {kind for _, kind, _, _ in quads} == {'wall'}, 'pale as FireRed draws its pillars, never the dark top of a low wall'
+
+
+def test_a_post_is_domed_and_ringed_in_the_counter_s_orange():
+    import made_rooms
+    import make_zone
+    from PIL import Image
+    quads = made_rooms.posts([(1, 1, 0.3, 1.0)], 1.0, (0.1, 0.2, 0.05))
+    ring = [p for _, kind, corners, _ in quads if kind == 'counter' for p, _ in corners]
+    assert ring and all(0.2 < p[1] < 0.8 for p in ring), 'a band round its middle'
+    top = [p for _, _, corners, look in quads if look == (0, 1, 0) for p, _ in corners]
+    assert max(abs(p[0] - 1.5) for p in top) < 0.2, 'a top narrower than the post: domed'
+    picture = Image.new('RGB', (64, 64), (220, 220, 220))
+    picture.paste((240, 110, 70), (0, 32, 64, 40))
+    u, v = make_zone.band_patch(picture, 1 / 16)
+    assert 0.5 <= v <= 0.5625
+    assert make_zone.band_patch(Image.new('RGB', (64, 64), (220, 220, 220)), 1 / 16) is None
+
+
+def test_a_rest_house_s_counter_is_the_dressed_one():
+    '''The lodge's own counter picture is one plain teal slab (BUG-5e1a7b85): the rest houses' counter wears the Center's, with its front.'''
+    with open(os.path.join(HERE, 'dress.json'), encoding='utf-8') as f:
+        kinds = json.load(f)['kinds']
+    assert kinds['room_lodge']['counter'] == kinds['room_tower']['counter']
 
 
 def test_no_bare_block_in_a_made_room():
@@ -120,13 +144,17 @@ def test_the_healer_stands_on_firereds_machine():
     import sys
     sys.path.insert(0, os.path.join(HERE, '..', 'layers'))
     from added import make
-    assert make.machine_of(layout((2, 9, 0x2C5), (3, 9, 0x2C6))) == [2, 9] and make.machine_of(layout()) is None
+    lobby = layout((2, 9, 0x2C5), (3, 9, 0x2C6))
+    assert make.machine_of(lobby) == [2, 9] and make.machine_of(layout()) is None
+    # the lobby's machine stands one cell west of FireRed's: on FireRed's own cells the nurse (4, 9) stood in its screen (BUG-5e1a7b85)
+    nurse = {"npcs": [{"local_id": 1, "graphics": "OBJ_EVENT_GFX_NURSE"}]}
+    assert make.healer_cell(lobby, nurse, [], {"npc:1": (4, 9)}, set()) == [1, 9]
 
 
 def test_floor_marks_and_mats_are_laid():
     import made_tiled
     marks = [(3, 12, 0x2D2), (4, 12, 0x2D3), (5, 12, 0x2D4), (10, 11, 0x2D3), (9, 15, 0x2C9)]
-    rugs = [r['cells'] for r in made_tiled.of_tiles(layout(*marks), 'trainer_tower')['rows'] if r.get('rule') == 'rug']
+    rugs = [r['cells'] for r in made_tiled.of_tiles(layout(*marks), 'trainer_tower')['rows'] if r.get('rule') in ('rug', 'ball_mark')]
     assert sorted(rugs) == [[3, 12, 3, 2], [8, 15, 3, 1], [9, 11, 3, 2]]
     assert [r['cells'] for r in made_tiled.of_tiles(layout((4, 9, 0x2AB)), 'safari_zone_building')['rows']] == [[3, 9, 3, 1]]
 
@@ -141,3 +169,10 @@ def test_every_room_kind_a_tileset_wears_is_made():
     with open(os.path.join(HERE, 'dress.json'), encoding='utf-8') as f:
         table = json.load(f)
     assert not {kind for kind in table['room_sets'].values() if kind.startswith('room')} - set(table['made'])
+
+
+def test_a_rest_house_s_stools_are_round_stools_without_a_back():
+    """FireRed's tile 291 is a round stool; Let's Go's swivel chair with a back stood there (BUG-5e1a7b85)."""
+    import made_tiled
+    rows = made_tiled.of_tiles(layout((3, 7, 0x291), (8, 7, 0x291)), 'safari_zone_building')['rows']
+    assert [(r['cells'], r['from'], r['part']) for r in rows] == [([x, 7, 1, 1], 'r005r0101', 'chair05_01') for x in (3, 8)]

@@ -36,7 +36,7 @@ TABLE = os.path.join(ROOT, 'people-models.json')
 # The ferry is the SEAGALLOP's object, which turns as it walks, so its bow is at the front of a model (+z).
 SHIP = ('demo', 'res', 'ev0440_ship', 'bg', 'model')
 SHIP_MODEL = 'ev0440_bg02_ship.gfbmdl'
-SHIPS = [('ferry', 4.0, math.pi / 2, -0.3), ('liner', 8.0, 0.0, 0.0)]
+SHIPS = [('ferry', 4.0, math.pi / 2, -0.12), ('liner', 8.0, 0.0, 0.0)]
 
 
 def ship_model(path, texdir, out, length, turn, sink):
@@ -50,7 +50,7 @@ def ship_model(path, texdir, out, length, turn, sink):
     cx, cz = (low[0] + high[0]) / 2, (low[2] + high[2]) / 2
     # the whole model is turned about its origin, then moved: its middle goes back onto the piece's cell
     place = ((-(cx * math.cos(turn) + cz * math.sin(turn)), sink / scale, -(-cx * math.sin(turn) + cz * math.cos(turn))), turn)
-    gf2glb.convert(path, texdir, out, root=(0.0, 0.0, scale), place=place)
+    gf2glb.convert(path, texdir, out, root=(0.0, 0.0, scale), place=place, shade=True)
     return dict(size=[round((high[i] - low[i]) * scale, 2) for i in range(3)])
 
 

@@ -219,6 +219,7 @@ pub mod letsgo_dress;
 pub mod battle_camera;
 pub mod camera_measure;
 pub mod battle_waiting;
+pub mod battle_seen;
 pub mod made_move;
 pub mod big_moments;
 pub mod surface_guard;
@@ -807,7 +808,7 @@ impl World {
                     n.name.clear();
                 }
                 n.name = tag_of(&m.id, n.local_id, &n.name, &n.script);
-                n.graphics = people_models::table().on_map(&m.id, &n.graphics);
+                n.graphics = actors::own_class_graphics(&m.id, n.local_id, people_models::table().on_map(&m.id, &n.graphics));
             }
         }
         // BUG-4ad0d9d7: each map gets its two tilesets' attribute tables, shared, for `set_metatile` (FireRed reads a cell's behaviour from the

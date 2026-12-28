@@ -313,7 +313,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
                 if ident in line["events"]:
                     line["cells"] = [list(cell)] if len(line["events"]) == 1 else line["cells"]
     faults += ["%s: no boulder can be pushed there" % n for n in unsolved]
-    answers = acts.lay(place, ground, data[zone_id]["spots"], made.spot_of, {**made.cells, **{"held:%d" % n: c for n, c in enumerate(held)}, **{"counter:%d" % n: tuple(c["cell"]) for n, c in enumerate(counters)}}, walked, fr_from, zone_from, pc, data[zone_id].get("furniture", ()))
+    answers = acts.lay(place, ground, data[zone_id]["spots"], made.spot_of, {**made.cells, **{"held:%d" % n: c for n, c in enumerate(held)}, **{"counter:%d" % n: tuple(c["cell"]) for n, c in enumerate(counters)}}, walked, fr_from, zone_from, pc, data[zone_id].get("furniture", ()), data[zone_id].get("wall_faces", ()))
     if pc:  # its desk is two cells wide: the cell east is shut under it where no walk needs it
         stood = ("npc:", "trigger:", "warp:")
         taken = ([tuple(c) for i, c in made.cells.items() if i.startswith(stood)] + held
@@ -522,6 +522,21 @@ def wanted(only, data, zones_of, firered):
     return out | {end for name in named for end in ends(name)} | {name for name in zones_of if ends(name) & named}
 
 
+SIDE_BY_SIDE = 24      # places: fewer are laid here, one after another
+_SHARED = []      # what every place's anchoring reads, held once in each worker
+
+
+def _start(*shared):
+    _SHARED[:] = shared
+
+
+def _laid(job):
+    """One place, or a part of one, anchored: it reads the shared files and writes nothing."""
+    key, part, zone_id = job
+    table, data, firered, field = _SHARED
+    return opened_where_needed(key, part, table, zone_id, data, firered, field)
+
+
 def run(folder, firered, rows=alias.ROWS, field=None, only=None):
     """`only`: zones; the places of these, of the zones they join and of the other ends of their ways alone are laid (`wanted`).
     `firered`: FireRed place id -> its map of world.json; `field`: field.json, for the scripts' walks."""
@@ -539,6 +554,7 @@ def run(folder, firered, rows=alias.ROWS, field=None, only=None):
     places, not_made, no_way = {}, [], []
     place_of = {zone_id: file["firered"] for zone_id, file in table.files.items()}
     some = None if only is None else wanted(only, data, table.zones_of, firered)
+    jobs = []
     for name, zone_ids in table.zones_of.items():
         if some is not None and name not in some:
             continue
@@ -550,16 +566,18 @@ def run(folder, firered, rows=alias.ROWS, field=None, only=None):
             no_way.append("%s: on %d zones and no join says which end each is" % (name, len(zone_ids)))
             continue
         for zone_id in zone_ids:
-            key = name if len(zone_ids) == 1 else name + "@" + zone_id
-            got = opened_where_needed(key, cut[zone_id], table, zone_id, data, firered, field)
-            if isinstance(got, Place):
-                # a way round that no event of FireRed's names: a barrier a row stands in it until FireRed's flag
-                barriers = [{"cells": r["gate"], "model": None, "make": "barrier", "opens": r["opens"], "shut": True}
-                            for r in table.files[zone_id]["rows"] if "gate" in r]
-                places[key] = got._replace(ledges=asked[zone_id], gates=list(got.gates) + barriers,
-                                           parts=[{"part": r["part"], "by": r["by"]} for r in table.files[zone_id]["rows"] if "part" in r])
-            else:
-                (not_made if got[0] == "not made" else no_way).append(got[1])
+            jobs.append((name if len(zone_ids) == 1 else name + "@" + zone_id, cut[zone_id], zone_id))
+    import par
+    n = 1 if len(jobs) < SIDE_BY_SIDE else par.workers(len(jobs), memory_each=1 << 29)
+    for (key, _, zone_id), got in zip(jobs, par.run_ordered(_laid, jobs, n=n, initializer=_start, initargs=(table, data, firered, field))):
+        if isinstance(got, Place):
+            # a way round that no event of FireRed's names: a barrier a row stands in it until FireRed's flag
+            barriers = [{"cells": r["gate"], "model": None, "make": "barrier", "opens": r["opens"], "shut": True}
+                        for r in table.files[zone_id]["rows"] if "gate" in r]
+            places[key] = got._replace(ledges=asked[zone_id], gates=list(got.gates) + barriers,
+                                       parts=[{"part": r["part"], "by": r["by"]} for r in table.files[zone_id]["rows"] if "part" in r])
+        else:
+            (not_made if got[0] == "not made" else no_way).append(got[1])
     for _, one, two, cells in doors.agree([(key.split("@")[0], p.anchored.cells, p.doors_made) for key, p in places.items()], firered):
         spots = next(p.anchored.spot_of for p in places.values() if p.anchored.cells is cells)
         moved = {a: spots.pop(b) for a, b in ((one, two), (two, one)) if b in spots}

@@ -138,6 +138,7 @@ struct FadeData {
     e: vec4<f32>, // x how far everything is faded toward red (SWEET SCENT: BeginNormalPaletteFade), 0 to 1
     shade: vec4<f32>, // the field weather's shade (field_weather.c ApplyGammaShift): x taken off by the normal gamma table (the world), y by the alt table (object events)
     f: vec4<f32>, // x how far a solid thing on the line may be thinned: 0.85 under an open sky, 1 in a map with no sky (letsgo_material::fade_most)
+    sea: vec4<f32>, // xy what a world position is moved by to read the made sea's picture (zone_scene::sea_frames)
     others: array<vec4<f32>, 12>, // people and items near RED that are looked at as he is (cutaway::others): xyz the point, w 1 when used
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(115) var<storage, read> fade_data: FadeData;
@@ -722,12 +723,22 @@ fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 // by half the eye's x, shown by Fresnel between the material's Min and Max times its Strength. Which speed goes with which read is
 // a reading of the constants' order.
 const SKY_SCALE: f32 = 0.1;
-fn own_water_colour(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
+// Where the sea's picture is read (letsgo_material::sea_place): a made sea under the sky by its place in the world, moved by the frame
+// its zones share, so that two sheets that meet read one picture; every other water by its own coordinates.
+fn sea_place(in: VertexOutput) -> vec2<f32> {
+    if (lg.glass_edge.w > 0.5) {
+        let at = in.world_position.xz + fade_data.sea.xy;
+        return vec2<f32>(at.x / 6.0, -at.y / 6.0);
+    }
 #ifdef VERTEX_UVS_A
-    let uv = in.uv;
+    return in.uv;
 #else
-    let uv = vec2<f32>(0.0);
+    return vec2<f32>(0.0);
 #endif
+}
+
+fn own_water_colour(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
+    let uv = sea_place(in);
     let t = globals.time;
     let s1 = lg.scroll_a.xy;
     let s3 = lg.scroll_b.xy;
@@ -837,7 +848,7 @@ fn water_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
 }
 
 // S2c: the foam (Let's Go's wave kind), the white band where water meets the bank: its picture twice, each layer laid where its own
-// offset says and slid along the shore at Let's Go's one speed (BUG-da3d236c: moved across, the white climbed the sea rocks), white, at the stronger layer's alpha times the vertex's. A material without the
+// offset says and slid along the shore at Let's Go's one speed (BUG-da3d236c: moved across, the white climbed the sea rocks), white, at the two layers' alpha added times the vertex's (a reading of Let's Go's combiner), and drawn unlit, at the light's tint. A material without the
 // picture of its own keeps its colour pulled toward white. (letsgo_material::band_uv and band_alpha are the twins.)
 fn foam_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
     let c = (*pbr_input).material.base_color;
@@ -851,7 +862,7 @@ fn foam_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
 #ifdef VERTEX_COLORS
         va = in.color.a;
 #endif
-        white = vec4<f32>(vec3<f32>(1.0), max(a1, a2) * va);
+        white = vec4<f32>(vec3<f32>(1.0), saturate(a1 + a2) * va);
     }
 #endif
     (*pbr_input).material.base_color = white;
@@ -1259,15 +1270,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let water = own_water_colour(in, pbr_input);
         // (The same level as every other surface: divided by the scene's white and given the overall gain; without it the sea stood
         // 1.3 times brighter than its own colours, near its lighter blue.)
-        // Let's Go's water program has no light term: in a place with no sky, drawn dim, water keeps its own colours and only the
-        // light's tint (letsgo_material.rs `water_light`).
-        var light = char_light(pbr_input).full / lg.light_ref;
-        var level = lg.tune.z;
-        if (fade_data.f.x >= 1.0) {
-            light = light / max(max(light.r, max(light.g, light.b)), 1e-4);
-            level = 1.0;
-        }
-        out.color = vec4<f32>(water.rgb * light * level, water.a);
+        // In a dim place the light here is the dim one: water takes the place's level as its floor and rock do (Let's Go's Cerulean Cave).
+        let light = char_light(pbr_input).full / lg.light_ref;
+        out.color = vec4<f32>(water.rgb * light * lg.tune.z, water.a);
+    } else if (lg.kind == KIND_WAVE) {
+        // The white band is not a solid thing: its own white, at the light and level water takes (BUG-5e1a7bd0).
+        let light = char_light(pbr_input).full / lg.light_ref;
+        out.color = vec4<f32>(pbr_input.material.base_color.rgb * light * lg.tune.z, pbr_input.material.base_color.a);
     } else if (lg.conifer_green.w > 0.5) {
         out.color = vec4<f32>(conifer_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else if (lg.glass_top.w > 0.5) {

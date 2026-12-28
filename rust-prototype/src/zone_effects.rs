@@ -73,9 +73,11 @@ pub(super) fn draw(
     let near = |p: &&world_effects::Placed| !screen.active && (p.at[0] - s.displayed.x).hypot(p.at[2] - s.displayed.z) <= REACH;
     // (the S.S. ANNE's smoke moves with her: not a zone's row)
     let ship = ship.as_ref().filter(|_| !screen.active);
-    let smoke = ship.and_then(|ship| ship.smoke.as_ref()).into_iter().chain(ship.and_then(|ship| ship.water.as_ref()));
-    let sprites = state.placed.iter().filter(near).chain(smoke).filter_map(|p| Some((p, state.effects.get(&p.name)?))).flat_map(|(p, effect)| {
-        world_effects::sprites(effect, state.secs, p).into_iter().map(move |sprite| (sprite, &effect.files))
+    let smoke = ship.and_then(|ship| ship.smoke.as_ref()).into_iter().chain(ship.and_then(|ship| ship.water.as_ref())).chain(ship.and_then(|ship| ship.sheen.as_ref()));
+    let age = ship.map_or(0., |ship| ship.age);
+    let timed = world_effects::timed(state.placed.iter().filter(near), smoke, state.secs, age);
+    let sprites = timed.filter_map(|(p, secs)| Some((p, secs, state.effects.get(&p.name)?))).flat_map(|(p, secs, effect)| {
+        world_effects::sprites(effect, secs, p).into_iter().map(move |sprite| (sprite, &effect.files))
     });
     made_play::lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, &format!("{name}/effects"), sprites, &camera, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), InWorld, (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), true, true));
 }

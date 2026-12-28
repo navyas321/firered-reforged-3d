@@ -1204,3 +1204,23 @@ def test_an_item_fire_red_keeps_behind_water_lies_on_water_where_let_s_go_s_grou
     assert anchors.behind_water(there, laid, walked, water) == ["hidden:7,2"]
     assert laid == {"warp:1,2": (1, 1), "hidden:7,2": (6, 1), "hidden:3,2": (3, 1)}, "the item on FireRed's dry side stays"
     assert anchors.behind_water(there, {"warp:1,2": (1, 1), "hidden:7,2": (5, 1)}, walked, set()) == [], "no water here: as it is"
+
+
+def test_a_thing_on_a_desk_lies_on_the_desk_not_inside_what_stands_there():
+    """Oak's two POKeDEXes: one was put on a picture frame's own points, inside it, and one, on the desk's shelf, not drawn at all
+    (BUG-5e1a7bde)."""
+    dex = "OBJ_EVENT_GFX_POKEDEX"
+    # FireRed has them side by side, a cell each: a row of two, which the frame's two points took
+    fr = place(npcs=[npc(9, (1, 1), graphics=dex), npc(10, (2, 1), graphics=dex)], tiles=[[0] * 8] * 8, cells=[1 << 10] * 64)
+    cells = {"npc:9": (11, 9), "npc:10": (13, 9)}
+    furniture = [{"name": "room/desk/desk_01", "cells": [[10, 9], [11, 9]], "at": [11.03, 0.78, 9.44]},
+                 {"name": "room/desk/flame02", "cells": [[11, 9]], "at": [11.52, 1.14, 9.47], "points": [[11.41, 0.97, 9.45], [11.63, 0.97, 9.45]]},
+                 {"name": "room/desk/shelf_01", "cells": [[12, 9], [13, 9]], "at": [12.99, 0.78, 9.42]},
+                 {"name": "room/desk/stationery", "cells": [[10, 9], [11, 9]], "at": [10.95, 1.12, 9.22]},
+                 {"name": "room/desk/teaset1", "cells": [[13, 9]], "at": [13.24, 1.04, 9.32]},
+                 {"name": "room/desk/bm_book01", "cells": [[13, 9]], "at": [13.67, 1.57, 9.52]}]
+    shown = anchors.on_points(fr, cells, furniture)
+    assert shown == {}
+    # each to the free part of its cell's top: before the frame, and before the cup, clear of the tall books
+    # (13.25 lay under the tea cup's saucer, which is wider than the part's middle says: a tenth of a cell further, BUG-5e1a7bde)
+    assert anchors.on_tables(fr, cells, furniture, shown) == {"npc:9": [11.15, 0.78, 9.7], "npc:10": [13.15, 0.78, 9.7]}

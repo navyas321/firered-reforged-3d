@@ -14,7 +14,9 @@ LOOKED_AT = {('secondary/fuchsia_city', 0x304): 'b', ('secondary/sevii_islands_1
              # a Center's front wall; a harbour's roof; small and great trees; a boulder ('w': low rocks); a ruin's stone front
              **{('primary/general', m): 'h' for m in (0x60, 0x61, 0x186)}, ('secondary/sevii_islands_45', 0x2cc): 'h',
              ('primary/general', 0x23): 't', ('secondary/fuchsia_city', 0x30b): 't', ('secondary/sevii_islands_45', 0x309): 'w',
-             ('secondary/sevii_islands_67', 0x2e0): 'r', ('secondary/sevii_islands_67', 0x2e2): 'r',
+             ('secondary/sevii_islands_67', 0x2e0): 'r',
+             # Tanoby's temple roof and front: in no list they were no rock, and the mound had a hole in its middle (BUG-5e1a7bc5)
+             **{('secondary/sevii_islands_67', m): 'r' for m in (0x2c8, 0x2c9, 0x2ca, 0x2d0, 0x2d1, 0x2d2, 0x2d8, 0x2da)}, ('secondary/sevii_islands_67', 0x2e2): 'r',
              # the Sevii houses' walls and roofs; a Center's and a rest house's wall; a path's sand; a rock edge
              **{('secondary/sevii_islands_45', m): 'h' for m in (0x289, 0x299, 0x29b, 0x29c, 0x29d)},
              **{('secondary/sevii_islands_123', m): 'h' for m in (0x286, 0x287, 0x29f)}, **{('secondary/sevii_islands_67', m): 'h' for m in (0x289, 0x299)},
@@ -66,6 +68,9 @@ SECONDARY = 640      # the first metatile number of a map's second tileset
 
 TOP_BESIDE, TOP_CELLS = 2, 20      # a rock tile is a top when at most 2 in 100 of its 20 or more cells lie beside a walked or water cell
 WET_BEHAVIOURS = (0x10, 0x11, 0x12, 0x13, 0x15)
+# Tiles that draw the plain flat top, looked at in FireRed's own pictures, which the count of tops() cannot tell: too few cells of a tile,
+# or a few of them beside a walked cell.
+TOP_PICTURES = {('primary/general', m) for m in (0x6b, 0xba, 0xbb)} | {('secondary/sevii_islands_123', m) for m in (0x33c, 0x33d, 0x36b)}
 
 
 def _rock(place, index):
@@ -96,7 +101,7 @@ def tops(places):
                     continue
                 seen[key] = seen.get(key, 0) + 1
                 beside[key] = beside.get(key, 0) + any(open_(x + a, z + b) for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)))
-    return {key for key, n in seen.items() if n >= TOP_CELLS and 100 * beside[key] <= TOP_BESIDE * n}
+    return {key for key, n in seen.items() if key in TOP_PICTURES or n >= TOP_CELLS and 100 * beside[key] <= TOP_BESIDE * n}
 
 
 def south_walls(places):
@@ -172,6 +177,46 @@ def border(place, attributes):
             kind = 'w'
         out += BORDER_KINDS.get(kind, '.')
     return out
+
+
+# The tiles FireRed draws a single boulder with (BUG-5e1a7bbb): one of a cell each, and a block two wide of rounded corners, its sides between
+# them where it is taller than two. A cliff's own corner or side run has no other half beside it.
+STONES = {('primary/general', m) for m in (0x9f, 0xaf, 0xb7)} | {('secondary/sevii_islands_123', m) for m in (0x344, 0x356, 0x357)} \
+    | {('secondary/sevii_islands_45', m) for m in (0x309, 0x30a)} | {('secondary/sevii_islands_67', 0x35b)}
+# A thing FireRed draws on a cell of rock, looked at in its tiles: the two stone posts beside the Dotted Hole's door. No mass of rock is raised
+# over one (R15): it takes 'w', as a boulder's cell does.
+POSTS = {('secondary/sevii_islands_67', m) for m in (0x32e, 0x367)}
+BLOCKS = [((0x98, 0x9a), (0xa0, 0xa2), (0xa8, 0xaa)), ((0x68, 0x6a), (0x70, 0x72), (0x78, 0x7a)), ((0x80, 0x82), (0x88, 0x8a), (0x90, 0x92))]
+
+
+def bouldered(place, cells, walls):
+    """(`walls` with 'w', a low rock, on every cell FireRed draws a boulder on, so no mass of rock is raised there, [[x, z, wide, deep]] of the
+    boulders)."""
+    width, tilesets = len(cells[0]), place.get('tilesets') or ()
+
+    def tile(x, z):
+        return place['cells'][z * width + x] & METATILE if 0 <= x < width and 0 <= z < len(cells) and cells[z][x] == '#' else None
+    found = []
+    for z, row in enumerate(cells):
+        for x, c in enumerate(row):
+            top = (tile(x, z), tile(x + 1, z))
+            if any((t, top[0]) in STONES for t in tilesets):
+                found.append([x, z, 1, 1])
+            for head, side, foot in BLOCKS:
+                if top != head:
+                    continue
+                last = z + 1
+                while (tile(x, last), tile(x + 1, last)) == side:
+                    last += 1
+                if (tile(x, last), tile(x + 1, last)) == foot:
+                    found.append([x, z, 2, last - z + 1])
+    letters = [list(row) for row in walls]
+    for x, z in ((x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if any((t, tile(x, z)) in POSTS for t in tilesets)):
+        letters[z][x] = 'w'
+    for x, z, wide, deep in found:
+        for k in range(deep):
+            letters[z + k][x:x + wide] = 'w' * wide
+    return [''.join(row) for row in letters], found
 
 
 def of(place, cells):

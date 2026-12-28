@@ -594,3 +594,82 @@ def test_particles_born_on_a_mesh_are_born_at_its_points_and_fly_out_along_them(
     assert got == [[-100.0, 200.0, 300.0, -1.0, 0.0, 0.0]]
     assert bd_particles.born_points(dict(shape, placementMode=1), [(1, 1, 1)], [(0, 1, 0)]) is None
     assert bd_particles.born_points(dict(shape, m_Rotation={'x': 90.0, 'y': 0.0, 'z': 0.0}), [(1, 1, 1)], [(0, 1, 0)]) is None
+
+
+def test_a_circle_with_a_thickness_of_one_bears_on_its_whole_disc():
+    """Unity's circle bears from the whole of it at `radiusThickness` 1 and from the rim alone at 0. Read as a rim for both,
+    a rain's drops and their splashes fell on a ring far round the field and none near the middle of it."""
+    from moves import bd_particles
+
+    def shaped(thickness):
+        flat = {'scalar': 1.0, 'minMaxState': 0, 'minScalar': 1.0}
+        t = {'startDelay': flat, 'lengthInSec': 1.0, 'looping': True, 'moveWithTransform': 0,
+             'InitialModule': {'startLifetime': flat, 'startSize': flat, 'startSpeed': flat, 'startRotation': flat,
+                               'gravityModifier': {'scalar': 0.0, 'minMaxState': 0, 'minScalar': 0.0}, 'maxNumParticles': 1000},
+             'EmissionModule': {'enabled': True, 'rateOverTime': flat, 'm_Bursts': []},
+             'ShapeModule': {'enabled': True, 'type': 10, 'radius': {'value': 15.0}, 'm_Scale': {'x': 1.0, 'y': 1.0, 'z': 1.0},
+                             'radiusThickness': thickness, 'arc': {'value': 360.0}}}
+        return bd_particles.emitter('drop', t)['shape']
+
+    assert shaped(1.0) == 'disc'
+    assert shaped(0.0) == 'circle'
+
+
+def test_the_whole_backgrounds_switch_is_the_background_and_the_cameras_ground_word_shows_nothing():
+    """DRAGON RUSH and HEAVY SLAM hide the background by the first word; HAMMER ARM and PRECIPICE BLADES were held by the second."""
+    from moves import bd, lg_particles, made
+
+    def command(name, **values):
+        return {'IsActive': True, 'StartFrame': 39, 'EndFrame': 39, 'group': 1, 'Macro': {'Name': name, 'Values': [{'Name': k, 'Values': [v]} for k, v in values.items()]}}
+    move = bd.convert([command('DispEffectDispBackGroundAll', isDisp='0', trg='0')], 407)
+    assert [(s['do'], s['visible']) for s in move['steps']] == [('background', 0)] and not move.get('unread')
+    assert made.NOTHING_READ['CameraCheckGroundFlg'] in lg_particles.ON
+
+
+def test_a_scale_of_the_waists_node_is_the_whole_pokemons():
+    from moves import bd
+
+    def command(node):
+        values = {'node': node, 'trg': '0', 'scale': '0.1'}
+        return {'IsActive': True, 'StartFrame': 13, 'EndFrame': 17, 'group': 1, 'Macro': {'Name': 'PokemonScaleNode', 'Values': [{'Name': k, 'Values': [v] if k != 'scale' else [v] * 3} for k, v in values.items()]}}
+    move = bd.convert([command('15')], 528)
+    assert [(s['do'], s['who'], s['scale']) for s in move['steps']] == [('scale', 0, [0.1, 0.1, 0.1])] and not move.get('unread')
+
+
+def test_a_change_of_the_near_plane_alone_is_nothing():
+    near = command(36, 'CameraNearFarFovSet', enableElem='1,0,0', near='0.001', far='10000', fov='0', relative='0')
+    assert bd.convert([near], 7)['unread'] == []
+    lens = command(36, 'CameraNearFarFovSet', enableElem='0,0,1', near='0.3', far='10000', fov='20', relative='0')
+    assert bd.convert([lens], 7)['unread'], "one that sets the lens's angle is not read yet"
+
+
+def test_a_nodes_scale_is_the_pokemons_and_a_special_moves_reset_shows_nothing():
+    """GRAVITY, GYRO BALL and WILD CHARGE were held by the one word, CHARGE BEAM, FINAL GAMBIT and PSYSTRIKE by the other."""
+    from moves import bd
+
+    def command(name, **values):
+        return {'IsActive': True, 'StartFrame': 9, 'EndFrame': 24, 'group': 1, 'Macro': {'Name': name},
+                'Values': [{'Name': k, 'Value': v} for k, v in values.items()]}
+    real = bd._values
+    bd._values = lambda c: {v['Name']: v['Value'] for v in c['Values']}
+    try:
+        move = bd.convert([command('PokemonScaleNode', node=['0'], trg=['1'], scale=['1.0', '0.6', '1.0'], relative=['0'], move=['7']),
+                           command('PokemonSpMoveReset', trg=['1'])], 356)
+        other = bd.convert([command('PokemonScaleNode', node=['3'], trg=['1'], scale=['1.0', '0.6', '1.0'])], 356)
+    finally:
+        bd._values = real
+    assert [(s['do'], s['who'], s['scale']) for s in move['steps']] == [('scale', 1, [1.0, 0.6, 1.0])] and not move.get('unread')
+    assert not other['steps'] and other['unread']
+
+
+def test_a_numbered_arenas_own_floor_is_no_part_of_the_move():
+    """MUDDY WATER's group lays the floor of arenas 15, 16 and 21 (planks, with mirrors) over the hidden background; on any other arena
+    the real game shows plain water over its own ground, with its background and no tint (lookup 53)."""
+    block = []
+    for floor in ('g015', 'g016', 'g021'):
+        block += [command(2, 'EffDispBg', group=50, isDisp='0'),
+                  command(1, 'ParticleCreate', group=50, end=144, file='cmn/ef_b_bg_cmn_%s_floor.ptcl' % floor),
+                  command(144, 'EffDispBg', group=50, isDisp='1'),
+                  command(2, 'EffSpBackColSet', group=50, col='0.1,0,0', alpha='0.7')]
+    move = bd.convert(block + [command(1, 'ParticleCreate', group=12, end=47, file='ew330_base_wave01.ptcl')], 330)
+    assert [(s['do'], s['file']) for s in move['steps']] == [('particle', 'ew330_base_wave01.ptcl')]

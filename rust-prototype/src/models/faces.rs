@@ -99,6 +99,8 @@ pub(crate) struct FacePart {
     cells: Vec<(Vec2, Handle<Mesh>)>,
     /// The playing motion keys this part: the motion's face stands, and the blink leaves it alone.
     pub(super) held: bool,
+    /// Held by the sleep clip itself: its cell stands while asleep.
+    pub(super) sleeps: bool,
 }
 
 impl FacePart {
@@ -149,7 +151,7 @@ pub(crate) fn face_scan(mut c: Commands, scenes: Query<(Entity, &GltfSceneExtras
                     None => eprintln!("models: a face stays at rest: the mesh of {name} is not held in memory as picture coordinates"),
                 }
             }
-            c.entity(d).try_insert(FacePart { block: block.clone(), name: name.to_string(), open: mesh.0.clone(), cells, held: false });
+            c.entity(d).try_insert(FacePart { block: block.clone(), name: name.to_string(), open: mesh.0.clone(), cells, held: false, sleeps: false });
         }
     }
 }
@@ -201,13 +203,19 @@ pub(crate) fn face_play(players: Query<(&AnimationPlayer, &Playback)>, roots: Qu
         let Some(at) = player.animation(pb.clips[pb.current]).map(|a| a.seek_time()) else { continue };
         let names = playing_names(pb);
         let calls = roots.get(pb.owner).is_ok_and(|r| cries(r.role, &r.key, heard.as_ref().and_then(|h| h.0.as_ref())));
+        let asleep = roots.get(pb.owner).is_ok_and(|r| r.asleep);
         for d in children.iter_descendants(pb.owner) {
             let Ok((mut part, mut mesh, blinks)) = parts.get_mut(d) else { continue };
             let shift = names.iter().find_map(|n| part.block.motions.get(*n))
                 // A frame's own time may fall a hair short of it.
                 .and_then(|m| m.tracks.get(&part.name).map(|t| t.at(at * m.fps + 0.001)));
-            if part.held != shift.is_some() {
-                part.held = shift.is_some();
+            let sleeps = shift.is_some() && names[0] == "Sleep";
+            if part.held != shift.is_some() || part.sleeps != sleeps {
+                (part.held, part.sleeps) = (shift.is_some(), sleeps);
+            }
+            // Asleep under any motion but its sleep clip, the eyes are `sleep_eyes`' to shut (D-2017).
+            if asleep && blinks && !sleeps {
+                continue;
             }
             // A motion's own mouth wins over the cry's.
             let want = match shift.or_else(|| part.block.cry.filter(|_| calls && part.name.to_ascii_lowercase().contains("mouth"))) {
@@ -245,7 +253,7 @@ mod tests {
         let (open, shut, half) = (add(), add(), add());
         let block = Arc::new(block_of(r#"{"lg_faces":{"parts":{"Eye":{}},"clips":{},"blink":[[0,-0.5,2],[0,-0.25,1]]}}"#).expect("the block"));
         let cells = vec![(Vec2::new(0., -0.5), shut.clone()), (Vec2::new(0., -0.25), half.clone())];
-        let face = FacePart { block, name: "Eye".into(), open: open.clone(), cells, held: false };
+        let face = FacePart { block, name: "Eye".into(), open: open.clone(), cells, held: false, sleeps: false };
         let mut character = Character::new("pikachu", Role::Battle(0));
         character.ready = true;
         let part = app.world_mut().spawn((EyeStep::new(Vec2::new(0., -0.5), open.clone()), face, Mesh3d(open.clone()))).id();
@@ -288,11 +296,41 @@ mod tests {
         }
     }
 
+    /// OWNER 12-28 (D-2017): asleep, a Pokemon's eyes are shut for as long as it sleeps: a motion that keys its eyes (the hit, the cry)
+    /// does not open them, the one following RED and the one lying on a map as the battler; they open when it wakes.
+    #[test]
+    fn asleep_the_eyes_stay_shut_whatever_the_motion_keys_and_wherever_it_stands() {
+        use super::super::{sleep_eyes, Character, EyeStep, Role};
+        for (name, role) in [("battle", Role::Battle(0)), ("follower", Role::Follower), ("placed", Role::Npc(10))] {
+            let mut app = App::new();
+            app.init_resource::<Assets<Mesh>>().init_resource::<Time>().add_systems(Update, sleep_eyes);
+            let open = app.world_mut().resource_mut::<Assets<Mesh>>().add(Mesh::from(Rectangle::new(1., 1.)));
+            let block = Arc::new(block_of(r#"{"lg_faces":{"parts":{"Eye":{}},"clips":{},"blink":[]}}"#).expect("the block"));
+            let face = FacePart { block, name: "Eye".into(), open: open.clone(), cells: Vec::new(), held: true, sleeps: false };
+            let mut character = Character::new("pikachu", role);
+            (character.ready, character.asleep) = (true, true);
+            let part = app.world_mut().spawn((EyeStep::new(Vec2::new(0., -0.5), open.clone()), face, Mesh3d(open.clone()))).id();
+            let root = app.world_mut().spawn(character).id();
+            app.world_mut().entity_mut(root).add_child(part);
+            app.update();
+            assert_ne!(app.world().get::<Mesh3d>(part).unwrap().0, open, "{name}: shut while it sleeps, motion or none");
+            // Awake again, the motion's own cell is the face systems' to set; a part no motion holds opens here.
+            app.world_mut().get_mut::<Character>(root).unwrap().asleep = false;
+            app.world_mut().get_mut::<FacePart>(part).unwrap().held = false;
+            app.update();
+            assert_eq!(app.world().get::<Mesh3d>(part).unwrap().0, open, "{name}: open when it wakes");
+        }
+    }
+
     /// A battler or figure with one eye part whose block holds the blink list [shut 2, half 2's half] and the tracks `clips`, run
     /// through the game's face and blink systems: what its part shows at each of `frames` updates at 60 a second, with the motion
-    /// `current` playing. 's' shut, 'h' half, 't' the track's own cell, '.' rest.
+    /// `current` playing. 's' shut, 'h' half, 't' the track's own cell, '.' the open mesh, 'c' a copy made for a closed step.
     fn eyes(role: super::super::Role, asleep: bool, current: usize, clips_json: &str, frames: usize) -> String {
-        use super::super::{sleep_eyes, Character, EyeStep};
+        eyes_of(false, role, asleep, current, clips_json, frames)
+    }
+
+    fn eyes_of(posed: bool, role: super::super::Role, asleep: bool, current: usize, clips_json: &str, frames: usize) -> String {
+        use super::super::{sleep_eyes, Character, EyeStep, StillPicture};
         let mut app = App::new();
         app.init_resource::<Assets<Mesh>>().init_resource::<Time>().init_resource::<CryHeard>().add_systems(Update, (face_play, sleep_eyes).chain());
         let mut add = || app.world_mut().resource_mut::<Assets<Mesh>>().add(Mesh::from(Rectangle::new(1., 1.)));
@@ -300,13 +338,17 @@ mod tests {
         let text = format!(r#"{{"lg_faces":{{"parts":{{"Eye":{{}}}},"clips":{clips_json},"blink":[[0,-0.5,2],[0,-0.25,1]]}}}}"#);
         let block = Arc::new(block_of(&text).expect("the block"));
         let cells = vec![(Vec2::new(0., -0.5), shut.clone()), (Vec2::new(0., -0.25), half.clone()), (Vec2::new(0., -0.75), track.clone())];
-        let face = FacePart { block, name: "Eye".into(), open: open.clone(), cells, held: false };
+        let face = FacePart { block, name: "Eye".into(), open: open.clone(), cells, held: false, sleeps: false };
         let mut character = Character::new("pikachu", role);
-        (character.ready, character.asleep, character.motion) = (true, asleep, current);
+        // As the game has it, a sleeper's own motion stays 0: the sleep clip is chosen into the player (`sleep_motion`).
+        (character.ready, character.asleep, character.motion) = (true, asleep, if asleep { 0 } else { current });
         let part = app.world_mut().spawn((EyeStep::new(Vec2::new(0., -0.5), open.clone()), face, Mesh3d(open.clone()))).id();
         let root = app.world_mut().spawn(character).id();
         app.world_mut().entity_mut(root).add_child(part);
-        let nodes: [AnimationNodeIndex; 16] = std::array::from_fn(AnimationNodeIndex::new);
+        if posed {
+            app.world_mut().entity_mut(root).insert(StillPicture);
+        }
+        let nodes: [AnimationNodeIndex; 17] = std::array::from_fn(AnimationNodeIndex::new);
         let mut player = AnimationPlayer::default();
         player.play(nodes[current]);
         app.world_mut().spawn((player, Playback { owner: root, clips: nodes, current, named: Vec::new(), riding: None, phase: 0. }));
@@ -315,7 +357,7 @@ mod tests {
                 app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f64(1. / 60.));
                 app.update();
                 let mesh = &app.world().get::<Mesh3d>(part).unwrap().0;
-                if *mesh == shut { 's' } else if *mesh == half { 'h' } else if *mesh == track { 't' } else { '.' }
+                if *mesh == shut { 's' } else if *mesh == half { 'h' } else if *mesh == track { 't' } else if *mesh == open { '.' } else { 'c' }
             })
             .collect()
     }
@@ -350,6 +392,13 @@ mod tests {
         assert_eq!(shown, "s".repeat(600));
     }
 
+    /// One posed for a picture taken once does not blink, but one asleep keeps its eyes shut in it.
+    #[test]
+    fn a_sleeper_posed_for_a_still_picture_stays_shut() {
+        let shown = eyes_of(true, super::super::Role::Battle(0), true, 0, "{}", 60);
+        assert_eq!(shown, "c".repeat(60), "the shut copy of the part's own mesh in every frame");
+    }
+
     /// A cry opens the crying side's mouth for as long as it is heard, under the motion's own mouth where it keys one.
     #[test]
     fn a_cry_opens_the_mouth_of_the_one_who_cries() {
@@ -362,10 +411,10 @@ mod tests {
             let mut character = Character::new("pikachu", Role::Battle(battler));
             character.ready = true;
             let root = app.world_mut().spawn(character).id();
-            let face = FacePart { block: block.clone(), name: "Mouth".into(), open: open.clone(), cells: vec![(Vec2::new(0., -0.25), cry.clone()), (Vec2::new(0., -0.75), hurt.clone())], held: false };
+            let face = FacePart { block: block.clone(), name: "Mouth".into(), open: open.clone(), cells: vec![(Vec2::new(0., -0.25), cry.clone()), (Vec2::new(0., -0.75), hurt.clone())], held: false, sleeps: false };
             let part = app.world_mut().spawn((face, Mesh3d(open.clone()))).id();
             app.world_mut().entity_mut(root).add_child(part);
-            let clips: [AnimationNodeIndex; 16] = std::array::from_fn(AnimationNodeIndex::new);
+            let clips: [AnimationNodeIndex; 17] = std::array::from_fn(AnimationNodeIndex::new);
             let mut player = AnimationPlayer::default();
             player.play(clips[0]);
             let actor = app.world_mut().spawn((player, Playback { owner: root, clips, current: 0, named: Vec::new(), riding: None, phase: 0. })).id();
@@ -410,7 +459,7 @@ mod tests {
         let mut add = || app.world_mut().resource_mut::<Assets<Mesh>>().add(Mesh::from(Rectangle::new(1., 1.)));
         let (open, shut) = (add(), add());
         let block = Arc::new(block_of(r#"{"lg_faces":{"parts":{"Eye":{}},"clips":{"Play":{"fps":30,"tracks":{"Eye":[[2,0,-0.5]]}}}}}"#).expect("the block"));
-        let face = FacePart { block, name: "Eye".into(), open: open.clone(), cells: vec![(Vec2::new(0., -0.5), shut.clone())], held: false };
+        let face = FacePart { block, name: "Eye".into(), open: open.clone(), cells: vec![(Vec2::new(0., -0.5), shut.clone())], held: false, sleeps: false };
         let part = app.world_mut().spawn((face, Mesh3d(open.clone()))).id();
         let mut player = AnimationPlayer::default();
         let node = AnimationNodeIndex::new(1);
@@ -541,7 +590,7 @@ mod tests {
         assert_eq!(cells, 1, "its copy is made before any motion asks for it");
         let open = app.world().get::<Mesh3d>(part).unwrap().0.clone();
         let mut player = AnimationPlayer::default();
-        let clips: [AnimationNodeIndex; 16] = std::array::from_fn(AnimationNodeIndex::new);
+        let clips: [AnimationNodeIndex; 17] = std::array::from_fn(AnimationNodeIndex::new);
         player.play(clips[4]).seek_to(2. / 30.);
         let playback = Playback { owner: root, clips, current: 4, named: Vec::new(), riding: None, phase: 0. };
         let actor = app.world_mut().spawn((player, playback)).id();

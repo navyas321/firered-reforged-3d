@@ -1,0 +1,10 @@
+{
+  "id": "flight-one-foot",
+  "areas": [
+    "four_island",
+    "kindle_road_ember_spa"
+  ],
+  "changes": "The two halves of a flight of steps climb alike where the ground at one foot lies lower",
+  "gains": "The stairs stand as one flight",
+  "at": "2.2.5"
+}

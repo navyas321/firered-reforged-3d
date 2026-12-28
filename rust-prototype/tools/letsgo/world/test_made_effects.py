@@ -475,3 +475,9 @@ def test_a_world_effect_s_stripe_is_drawn_without_the_card_at_its_head(tmp_path,
     made_effects.make(str(romfs), str(world), log=lambda line: None)
     e, = json.loads((world / 'effects.json').read_text())['effects']['ef_a']['emitters']
     assert e['draw'] == 'none' and e['trail'], e
+
+
+def test_a_field_emitter_of_stand_byte_1_lies_flat_on_the_water():
+    """The hoops at the cave falls' feet (BUG-5e1a7bae): a reading."""
+    assert made_effects.laid_on_water({'name': 'waterfall', 'unread': ['stand 1', 'x']}) == {'name': 'waterfall', 'draw': 'flat', 'unread': ['x']}
+    assert made_effects.laid_on_water({'name': 'ring'}) == {'name': 'ring'}

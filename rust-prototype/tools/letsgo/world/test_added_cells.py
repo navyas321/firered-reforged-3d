@@ -1,4 +1,6 @@
 """The cell table of an added place (added_cells.py): FireRed's own cells, made up here, to the zone file's floor, heights and walls."""
+import pytest
+
 import added_cells
 
 GRASS, SAND, STAIRS, ICE, THIN, LADDER, PIT, DROP_SOUTH = 0x02, 0x21, 0x2A, 0x23, 0x26, 0x61, 0x66, 0x3B
@@ -17,6 +19,14 @@ def zone(rows, kind='route'):
 
 def kind_of(table, x, z):
     return table['floor_kinds'].get(table['floor'][z][x])
+
+
+def test_a_stair_that_runs_on_past_a_way_out_lies_and_is_no_rock():
+    # FireRed's way up to MOLTRES: rock stairs (0x2A) nobody walks on, north of the arrow warp
+    stair = {(1, 0): 0x2A, (1, 1): 0x2A}
+    got = added_cells.table(place(['...', '...', '...'], stair), dict(zone(['###', '###', '#.#']), walls=['rrr', 'rrr', 'r r']))
+    assert [kind_of(got, 1, z) for z in (0, 1)] == ['stairs', 'stairs']
+    assert got['walls'] == ['r r', 'r r', 'r r']
 
 
 def test_a_sand_behaviour_is_sand_and_a_ledge_drops_one_step():
@@ -196,3 +206,49 @@ def test_a_walk_nothing_comes_to_at_the_edge_takes_the_height_of_the_rock_it_lie
     # on a side another map joins, the walk goes on there: it keeps its own height
     fm['connections'] = [{'direction': 'north', 'map': 'beyond'}]
     assert added_cells.table(fm, zone(rows, 'cave'))['heights'][0][2] == 0
+
+
+def test_a_walk_pocket_nothing_comes_to_takes_the_height_of_the_ground_about_it():
+    """One Island right of the upper steps: one walked cell shut in behind the bank lay at 0, the rock and lawn about it took that, and
+    FireRed's bank faced nothing (BUG-5e1a7bc1)."""
+    rows = ['######', '####.#', '######', '......', 'vvvvvv', '......']
+    fm = place(['XXXXXX', 'XXXX X', 'XXXXXX', '      ', '      ', '      '], {(x, 4): DROP_SOUTH for x in range(6)})
+    born = dict(zone(rows), spots=[{'id': 'made_up:person:0', 'cell': [0, 3], 'at': [0.5, 0.0, 3.5]}])
+    got = added_cells.table(fm, born)['heights']
+    assert got[1][4] == got[3][4] > got[5][4], 'the pocket lies as the walk about it, not at the foot of the drop'
+    assert set(got[0] + got[1] + got[2]) == {got[3][0]}
+    assert added_cells.table(fm, dict(born, kind='cave'))['heights'][1][4] == 0, 'a cave keeps its inner pockets'
+
+
+def test_the_ground_under_an_earth_bank_lies_low_up_to_the_banks_own_cell():
+    """Two Island (39,12): FireRed draws the bank on one row and trees on the low ground below it; the trees lay high and the drop behind them."""
+    rows = ['.....', '####.', '####.', '####.', '.....']
+    fm = place(['    ' + ' '] + ['XXXX '] * 3 + ['     '], {(4, 2): 0x2A}, metatiles={(x, 1): 180 for x in range(4)})
+    got = added_cells.table(fm, zone(rows))['heights']
+    high, low = got[0][0], got[4][0]
+    assert high > low and got[1][:3] == [high] * 3, 'the face\'s own cell is the high ground\'s'
+    assert got[2][:3] == [low] * 3 and got[3][:3] == [low] * 3, 'what stands below the bank is on the low ground'
+
+
+# The ladders up that FireRed's warps lead from where a map's name has no floor number (BUG-5e1a7bda): (map, where to, FireRed's metatile).
+UNNUMBERED_LADDERS_UP = (
+    ('dotted_hole_sapphire_room', 'dotted_hole_1f', 0x297), ('navel_rock_fork', 'navel_rock_summit_path_2f', 0x297),
+    ('navel_rock_fork', 'navel_rock_b1f', 0x296), ('navel_rock_summit_path_5f', 'navel_rock_summit', 0x297),
+    ('navel_rock_base_path_b1f', 'navel_rock_fork', 0x297), ('navel_rock_base', 'navel_rock_base_path_b11f', 0x337),
+    ('icefall_cave_1f', 'icefall_cave_entrance', 0x296), ('lost_cave_room1', 'lost_cave_entrance', 0x297),
+)
+
+
+def _ladder(name, to, metatile):
+    fm = dict(place(['   '], {(1, 0): LADDER}, metatiles={(1, 0): metatile}), id=name, warps=[dict(at=[1, 0], map=to)])
+    return kind_of(added_cells.table(fm, zone(['...'], 'cave')), 1, 0)
+
+
+@pytest.mark.parametrize('name, to, metatile', UNNUMBERED_LADDERS_UP)
+def test_fire_red_s_tile_says_a_ladder_goes_up_where_a_name_has_no_floor(name, to, metatile):
+    assert _ladder(name, to, metatile) == 'ladder_up'
+
+
+def test_a_ladder_down_stays_down_and_floor_numbers_go_before_the_tile():
+    assert [_ladder('navel_rock_b1f', 'navel_rock_fork', tile) for tile in (0x285, 0x2AF)] == ['ladder', 'ladder']
+    assert _ladder('made_cave_1f', 'made_cave_b1f', 0x297) == 'ladder'
