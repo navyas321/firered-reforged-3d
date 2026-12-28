@@ -6095,6 +6095,15 @@ def test_a_made_top_s_patch_is_cut_from_the_material_s_colour_picture_never_its_
     assert make_zone.counter_patch((('m', [dict(maps=maps)], Seen), 0, 1.0)) == (0.75, 0.75, 0.25)
 
 
+def test_an_added_sea_rock_takes_the_white_ring_that_lies_round_its_foot_and_no_other():
+    """BUG-5e1a7bd0, its second half: the rocks of the added sea places stood in bare water. The ring is the band's faces within reach of
+    the rock; a neighbour rock's ring, and the shore's band beyond, stay where they are."""
+    face = lambda x, z: (0, 1, [0, 1, 2], [[x, 0.0, z], [x + 0.3, 0.2, z], [x, 0.0, z + 0.3]])
+    rock = [[0.0, 0.0, 0.0], [2.0, 1.5, 2.0], [0.0, -1.0, 2.0]]
+    band = [face(-0.4, 0.5), face(1.9, 1.9), face(4.0, 1.0), face(1.0, -3.0), face(2.4, 0.5)]
+    assert make_zone.ring_round(rock, band) == band[:2]
+    assert make_zone.ring_round(rock, []) == []
+
 
 def test_a_hung_thing_stands_where_the_layer_says_on_the_wall_and_nowhere_else():
     """BUG-893e1a13 (design wall-things-design-1227): the maker looks for nothing, it fits the piece in the layer's rectangle, its back on the face."""
@@ -6256,7 +6265,7 @@ def test_a_skinned_room_s_walls_and_their_top_wear_the_skin_too(tmp_path, monkey
     monkeypatch.setattr(make_zone, 'triangles', lambda *a: [])
     monkeypatch.setattr(make_zone, 'repeat_of', lambda *a: 1.0)
     monkeypatch.setattr(make_zone.made_gates, 'parts', lambda kind, n: [(0, None)])
-    monkeypatch.setattr(make_zone.made_gates, 'built', lambda kind, blocks, textures, materials: blocks[0][0])
+    monkeypatch.setattr(make_zone.made_gates, 'built', lambda kind, blocks, textures, materials, **_: blocks[0][0])
     monkeypatch.setattr(make_zone, 'zone_glb', lambda built, *a: (b'm', []))
     monkeypatch.setattr(make_zone, 'write', lambda path, data: None)
     monkeypatch.setattr(make_zone, 'worn', lambda data: set())

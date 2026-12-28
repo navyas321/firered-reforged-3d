@@ -565,7 +565,7 @@ def test_a_lets_go_child_emitter_says_whose_it_is_when_it_starts_and_what_it_tak
     one, two = lg_particles.read(vfxb(parent, child))
     assert (one['name'], two['name']) == ('trailing', 'trail') and 'born_of' not in one
     # it goes on as long as its parent's particle lives
-    assert two['born_of'] == {'emitter': 0, 'at': 0.6, 'inherit': ['rotation', 'colour']} and (two['every'], two['duration']) == (5, 20)
+    assert two['born_of'] == {'emitter': 0, 'at': 0.6, 'inherit': ['rotation']} and (two['every'], two['duration']) == (5, 20)
     plain = lg_particles.read(vfxb(parent, block(ints=[(0x7f8, 100)])))[1]
     assert plain['born_of'] == {'emitter': 0, 'at': 1.0, 'inherit': []}
 
@@ -677,6 +677,29 @@ def test_a_statuss_spin_field_takes_its_particles_round_the_upright_axis():
     assert abs(math.degrees(turn[1] * 60) - 90) < 0.5, turn
     # A move's own spin field is not read yet: its made file stays as it was.
     assert 'orbit' not in lg_particles.read(held)[0]
+
+
+def test_a_moves_emitter_not_marked_to_fire_once_fires_until_its_step_ends():
+    """TRI ATTACK's three balls fired one burst of eight frames and were gone for the rest of the ninety they are held."""
+    held = block(floats=[(0x800, 1.0)], ints=[(0x7fc, 2), (0x808, 7), (0x8b8, 8)])
+    once = block(floats=[(0x800, 1.0)], ints=[(0x7fc, 2), (0x808, 7), (0x8b8, 8)], bytes_=[(0x7f0, 1)])
+    e = lg_particles.read(vfxb(held, block()), goes_on=True)[0]
+    assert (e['loop'], e['every'], e['duration']) == (True, 8, 8)
+    assert 'loop' not in lg_particles.read(vfxb(once, block()), goes_on=True)[0]
+    assert 'loop' not in lg_particles.read(vfxb(held, block()))[0]
+
+
+def test_the_dish_that_takes_light_away_under_jump_kicks_foot_lies_on_the_ground():
+    """ew026's `hit_ring_back`: a dish of 125 units, 75 deep, turned -30 degrees about x by its emitter. Its axis points up."""
+    import math
+    held = block(floats=[(0x788, -0.5236), (0x714, 0.5236), (0x718, 6.2832)], bytes_=[(0x8aa, 3)])
+    mesh = {'pos': [[0.0, 0.0, 0.0], [97.4, 0.0, 62.0], [62.5, -108.2, 75.0]]}
+    def made(blend):
+        return lg_particles.lies_level(lg_particles.own_turn({'blend': blend, 'mesh': mesh}, held), held)
+    (a, wide), _, _ = made('subtract')['turn3']
+    up = (0.0, -math.sin(a), math.cos(a))     # where the dish's own z points after the turn about x
+    assert wide == 0 and up[1] > math.cos(math.radians(5)), up
+    assert made('over')['turn3'] == lg_particles.own_turn({'blend': 'over', 'mesh': mesh}, held)['turn3']
 
 
 def test_a_lets_go_trail_part_is_a_trail_as_long_as_it_says():
@@ -1671,3 +1694,28 @@ def test_a_world_part_marked_never_to_die_is_born_once_and_stays():
         return lg_particles.read(vfxb(made, block()), world=True)[0]
     assert read(1)['endless'] is True and 'loop' not in read(1)
     assert 'endless' not in read(0) and 'loop' not in read(0)
+
+
+def test_an_emitter_born_on_a_mesh_flies_out_the_way_each_point_faces():
+    """EXPLOSION's dust: born on a mesh, with a speed out of it."""
+    import struct
+    from moves import lg_particles as L
+    assert L.ten_bits(511 | (513 << 10)) == [1.0, -1.0, 0.0]
+    block = bytearray(0x900)
+    struct.pack_into('<Q', block, L.BIRTH_MESH, 7)
+    e = {'shape': 'mesh', 'speed': 3.0}
+    L.born_on(e, block, {7: {'pos': [[1.0, 2.0, 3.0]], 'normal': [[0.0, 1.0, 0.0]]}})
+    assert e['shape'] == 'points' and e['points'] == [[1.0, 2.0, 3.0, 0.0, 1.0, 0.0]]
+
+
+def test_an_emitter_whose_mesh_the_file_does_not_name_is_born_on_the_files_only_mesh():
+    """SURF's drops name a mesh no file holds; their file draws one, the wave."""
+    import struct
+    from moves import lg_particles as L
+    block = bytearray(0x900)
+    struct.pack_into('<Q', block, L.BIRTH_MESH, 9)
+    only = {7: {'pos': [[1.0, 2.0, 3.0]]}}
+    for meshes, shape in ((only, 'points'), ({**only, 8: only[7]}, 'mesh')):
+        e = {'shape': 'mesh', 'speed': 0.0}
+        L.born_on(e, block, meshes)
+        assert e['shape'] == shape

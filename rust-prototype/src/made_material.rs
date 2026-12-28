@@ -73,6 +73,13 @@ fn laid(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(wrapped(at.x, wrap.x), wrapped(at.y, wrap.y));
 }
 
+// A laid picture, read with the slopes of its place before the wrap: `fract` jumps from 1 to 0 on a line, and slopes taken across the
+// jump ask for the picture's smallest level.
+fn read_laid(t: texture_2d<f32>, s: sampler, uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>, cell: vec4<f32>) -> vec4<f32> {
+    let at = uv * lie.xy + lie.zw;
+    return textureSampleGrad(t, s, laid(uv, lie, wrap) * cell.zw + cell.xy, dpdx(at) * cell.zw, dpdy(at) * cell.zw);
+}
+
 // A card's own place, held inside the card: at its edge a pixel whose centre lies outside the triangle reads a place past 0 to 1,
 // which an atlas's cell or a repeated wrap answers with the neighbouring cell or the far side: a dashed line round the card.
 fn held(uv: vec2<f32>, card: f32) -> vec2<f32> {
@@ -102,7 +109,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (p.places.z > 1.5) {
         own = ball;
     }
-    var two = textureSample(worn, worn_sampler, laid(turned(own, p.turn.y), p.over, p.wrap.zw));
+    var two = read_laid(worn, worn_sampler, turned(own, p.turn.y), p.over, p.wrap.zw, vec4<f32>(0.0, 0.0, 1.0, 1.0));
     // shift.z above a half: the worn picture is no layer but a map that shifts where the first is read, by shift.xy.
     var push = vec2<f32>(0.0);
     if (p.shift.z > 0.5) {
@@ -126,9 +133,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (p.places.z > 0.5 && p.places.z < 1.5) {
         first = ball;
     }
-    let one = textureSample(picture, picture_sampler, laid(turned(first, p.turn.x), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy) * p.cell.zw + p.cell.xy);
+    let one = read_laid(picture, picture_sampler, turned(first, p.turn.x), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy, p.cell);
     // (plain white where there is none)
-    let three = textureSample(last, last_sampler, laid(turned(own_place, p.turn.z), p.third, p.third_wrap.xy));
+    let three = read_laid(last, last_sampler, turned(own_place, p.turn.z), p.third, p.third_wrap.xy, vec4<f32>(0.0, 0.0, 1.0, 1.0));
     var t = one * two;
     // x: the second picture's alpha is added to the first's (1) or taken from it (2), not multiplied.
     if (p.join.x > 1.5) {
@@ -186,8 +193,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 #ifdef VERTEX_COLORS
     colour *= in.color.rgb;
 #endif
-    // z: the numbers are screen values: made linear light once put together.
-    if (p.added.z > 0.5) {
+    // z 1: the numbers are screen values: made linear light once put together. z 2: screen values drawn onto a picture of screen
+    // values (screen_layer.rs), given as they are.
+    if (p.added.z > 0.5 && p.added.z < 1.5) {
         colour = pow(max(colour, vec3<f32>(0.0)), vec3<f32>(2.2));
     }
     // A soft card of the made world, laid over, holds no colour over white: Let's Go's picture cannot.
@@ -326,6 +334,7 @@ pub(super) fn soft_fade(behind: f32, distance: f32) -> f32 {
 /// What a two-colour particle's pipeline depends on: whether it is laid over everything.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct TwoKey {
+    screen: bool,
     through: bool,
     takes: bool,
     floors: bool,
@@ -334,7 +343,7 @@ pub(super) struct TwoKey {
 
 impl From<&TwoColour> for TwoKey {
     fn from(m: &TwoColour) -> Self {
-        TwoKey { through: m.through, takes: m.particle.added.x > 4.5 && m.particle.added.x < 5.5, floors: m.particle.added.x > 5.5, blend: m.blend }
+        TwoKey { screen: m.particle.added.z > 1.5, through: m.through, takes: m.particle.added.x > 4.5 && m.particle.added.x < 5.5, floors: m.particle.added.x > 5.5, blend: m.blend }
     }
 }
 
@@ -404,7 +413,7 @@ impl Material for TwoColour {
                 target.blend = Some(takes_away());
             }
         }
-        if let Some(state) = file_blend(key.bind_group_data.blend) && let Some(fragment) = descriptor.fragment.as_mut() {
+        if let Some(state) = file_blend(key.bind_group_data.blend, key.bind_group_data.screen) && let Some(fragment) = descriptor.fragment.as_mut() {
             for target in fragment.targets.iter_mut().flatten() {
                 target.blend = Some(state);
             }
@@ -420,11 +429,13 @@ impl Material for TwoColour {
 
 /// The blends a material of the effect files states that no alpha mode gives: none for the others. What covers what is behind
 /// (its alpha) is left as it is.
-pub(super) fn file_blend(blend: Blend) -> Option<bevy::render::render_resource::BlendState> {
+pub(super) fn file_blend(blend: Blend, screen: bool) -> Option<bevy::render::render_resource::BlendState> {
     use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState};
     let (src_factor, dst_factor, operation) = match blend {
         Blend::Squared => (BlendFactor::Src, BlendFactor::OneMinusSrcAlpha, BlendOperation::Add),
         Blend::Reverse => (BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha, BlendOperation::ReverseSubtract),
+        // On a picture of screen values a screen blend is the game's own pair: the source by what is left below white.
+        Blend::Screen if screen => (BlendFactor::OneMinusDst, BlendFactor::One, BlendOperation::Add),
         Blend::Over | Blend::Add | Blend::Screen | Blend::Subtract | Blend::Multiply => return None,
     };
     Some(BlendState {
@@ -900,9 +911,21 @@ mod tests {
     fn a_card_s_pictures_are_read_inside_the_card() {
         let fragment = &super::WGSL[super::WGSL.find("fn fragment(").expect("the card's fragment")..];
         assert!(fragment.contains("let own_place = held(in.uv, p.turn.w);"), "the card's place is not held");
-        for line in fragment.lines().filter(|l| l.contains("textureSample")) {
+        for line in fragment.lines().filter(|l| l.contains("textureSample(")) {
             assert!(!line.contains("in.uv"), "a picture is read past the card: {line}");
         }
+    }
+
+    /// BUG-5e1a7bb3, Cerulean Cave's mist: a flow map bends where its picture is read and the repeat's jump from 1 to 0 ran through the
+    /// card, so the slopes taken there asked for the whole sheet's smallest level: dashed lines. The slopes are the unwrapped place's.
+    #[test]
+    fn a_wrapped_picture_takes_its_slopes_before_the_wrap() {
+        let fragment = &super::WGSL[super::WGSL.find("fn fragment(").expect("the card's fragment")..];
+        for line in fragment.lines().filter(|l| l.contains("textureSample(")) {
+            assert!(!line.contains("laid("), "slopes are taken across the wrap: {line}");
+        }
+        let read = &super::WGSL[super::WGSL.find("fn read_laid(").expect("the one read of a laid picture")..];
+        assert!(read.contains("let at = uv * lie.xy + lie.zw;") && read.contains("textureSampleGrad(") && read.contains("dpdx(at)") && read.contains("dpdy(at)"));
     }
 
     /// The floor of a part that takes away is drawn just after its part, in whatever order that part stands.
@@ -1031,5 +1054,53 @@ mod tests {
         assert!(WGSL.contains(&format!("var solid = textureLoad(depth, at, {NOW}, 0);")));
         assert!(WGSL.contains(&format!("let after = textureLoad(depth, at, {AFTER}, 0);")));
         assert!(WGSL.contains(&format!("if (after > textureLoad(depth, at, {BEFORE}, 0)) {{")) && WGSL.contains("solid = max(solid, after);"));
+    }
+
+    /// What one channel of a part shows over what is behind it, both given as screen values: `on_layer` on the Diamond parts'
+    /// picture (screen_layer.rs), else in the scene's light as the material lays it.
+    fn shown(behind: f32, part: f32, alpha: f32, blend: Blend, on_layer: bool) -> f32 {
+        let light = |v: f32| if on_layer { v } else { v.powf(2.2) };
+        let (back, part) = (light(behind), light(part));
+        let out = match blend {
+            Blend::Add => back + part * alpha,
+            Blend::Subtract => (back - part * alpha).max(0.),
+            _ => part * alpha + back * (1. - alpha),
+        };
+        if on_layer { out.min(1.) } else { out.min(1.).powf(1. / 2.2) }
+    }
+
+    fn near(a: f32, b: f32) {
+        assert!((a - b).abs() < 0.006, "{a} {b}");
+    }
+
+    #[test]
+    fn a_diamond_glow_adds_screen_values() {
+        near(shown(0.8, 0.4, 1., Blend::Add, true), 1.0);
+        near(shown(0.8, 0.4, 1., Blend::Add, false), 0.875);
+    }
+
+    #[test]
+    fn a_lets_go_part_is_still_blended_in_light() {
+        near(shown(0.8, 0.4, 1., Blend::Add, false), 0.875);
+    }
+
+    #[test]
+    fn a_diamond_wing_is_laid_over_screen_values() {
+        near(shown(0.25, 0.8, 0.39, Blend::Over, true), 0.465);
+        near(shown(0.25, 0.8, 0.39, Blend::Over, false), 0.549);
+    }
+
+    #[test]
+    fn a_diamond_part_takes_screen_values_away_and_stops_at_nothing() {
+        near(shown(0.6, 0.2, 1., Blend::Subtract, true), 0.4);
+        near(shown(0.3, 0.5, 1., Blend::Subtract, true), 0.0);
+    }
+
+    #[test]
+    fn a_screen_blend_takes_its_own_pair_on_the_layer_only() {
+        use bevy::render::render_resource::{BlendFactor as F, BlendOperation as O};
+        let state = |screen| file_blend(Blend::Screen, screen).map(|s| (s.color.src_factor, s.color.dst_factor, s.color.operation));
+        assert_eq!(state(true), Some((F::OneMinusDst, F::One, O::Add)));
+        assert_eq!(state(false), None);
     }
 }

@@ -107,23 +107,28 @@ DESK_TOP = 0.65      # cells: the made quiz desk's height over its floor (make_z
 CAP = 0.1      # of a wall picture's height: the strip its top wears
 
 
-def built(kind, blocks, textures, materials, cut=(), colours=None):
+def built(kind, blocks, textures, materials, cut=(), colours=None, top=None):
     """A model (as gfbmdl.load gives one) of `blocks` [(material index, block, (u0, v0, u1, v1))]. `colours`: (of the tops, of the sides), the
-    vertex colours (RGBA bytes) the corners carry; none by default."""
+    vertex colours (RGBA bytes) the corners carry; none by default. `top` (material, (u0, v0, u1, v1)): what a wall block's top wears
+    where the dress names a material of its own for a wall's top."""
     data, by, stride = bytearray(), {}, 36 if colours else 32
     for material, block, (u0, v0, u1, v1) in blocks:
         flat = block[3] - block[2] < 0.02      # a picture on the floor: its top alone, or its sides show the picture as a square line round it
         for normal, corners in faces(*block)[:1 if flat and material in cut else None]:
             at = len(data) // stride
             cap = kind == 'dress_wall' and normal[1] and not colours
+            named = top if cap else None
             for corner, (p, q) in zip(corners, ((0, 0), (1, 0), (1, 1), (0, 1))):
                 uv = (u0 + (u1 - u0) * p, v0 + (v1 - v0) * q)
-                if cap:      # a wall's top is its picture's crown, along the run: the whole face laid flat showed stripe and skirting
+                if named:
+                    a, b, c, d = named[1]
+                    uv = (a + (c - a) * p, b + (d - b) * q)
+                elif cap:      # a wall's top is its picture's crown, along the run: the whole face laid flat showed stripe and skirting
                     uv = (u0 + (u1 - u0) * q, v0 + (v1 - v0) * CAP * p)
                 data += struct.pack('<8f', *[c * UNITS for c in corner], *normal, *uv)
                 if colours:
                     data += struct.pack('<4B', *colours[0 if normal[1] else 1])
-            by.setdefault(material, []).extend([at, at + 1, at + 2, at, at + 2, at + 3])
+            by.setdefault(named[0] if named else material, []).extend([at, at + 1, at + 2, at, at + 2, at + 3])
     attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2)] + ([dict(type=7, fmt=8, count=4)] if colours else [])
     polys = [dict(material=m, faces=f) for m, f in by.items()]
     return dict(textures=textures, materials=materials, bones=[BONE], groups=[dict(bone=0, mesh=0)], meshes=[dict(polys=polys, attrs=attrs, data=bytes(data))])

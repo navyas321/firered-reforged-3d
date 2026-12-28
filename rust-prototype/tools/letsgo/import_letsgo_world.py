@@ -445,7 +445,7 @@ def arguments(argv):
     argv, only = list(argv), None
     if '--only' in argv:
         at = argv.index('--only')
-        only = [name for name in argv[at + 1].split(',') if name] if at + 1 < len(argv) else []
+        only = [name.strip() for name in argv[at + 1].split(',') if name.strip()] if at + 1 < len(argv) else []
         del argv[at:at + 2]
     if len(argv) not in (2, 3) or only == []:
         raise SystemExit(__doc__)

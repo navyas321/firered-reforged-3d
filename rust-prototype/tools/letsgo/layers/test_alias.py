@@ -46,7 +46,7 @@ def test_wave_0s_hand_rows_are_the_labs_and_under_the_stop_point():
     assert [r["walk"] for r in lab if "walk" in r] == ["PalletTown_ProfessorOaksLab_Movement_OakEnter"]
     # The design's stop point is for wave 0's six places; waves 2 and 3 have their own rows, counted per wave.
     six = ["bedroom", "home", "lab", "pallet", "rival_home", "route1"]
-    assert sum(len(table.files[table.zone_of[name]]["rows"]) for name in six) == 6 <= 10
+    assert sum(len(table.files[table.zone_of[name]]["rows"]) for name in six) == 7 <= 10          # the lab's opened cell is the seventh
 
 
 def test_route_11_is_cut_in_two_by_lets_gos_gate():

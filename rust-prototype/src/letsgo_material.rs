@@ -1930,10 +1930,10 @@ pub(super) fn band_uv(uv: [f32; 2], offsets: [f32; 4], t: f32) -> ([f32; 2], [f3
     (at(offsets[0], offsets[1]), at(offsets[2], offsets[3]))
 }
 
-/// The white band's see-through: the stronger of its two layers, times the vertex's own.
+/// The white band's see-through: its two layers added, times the vertex's own.
 #[allow(dead_code)]
 pub(super) fn band_alpha(a1: f32, a2: f32, vertex: f32) -> f32 {
-    a1.max(a2) * vertex
+    (a1 + a2).min(1.0) * vertex
 }
 
 /// Picture widths a second the white band slides along its strip: Let's Go's own clips of it move Tex01 and Tex02_Translate_U by 0.25.
@@ -3359,11 +3359,23 @@ mod tests {
         }
     }
 
+    /// BUG-5e1a7bd0: the foam round a sea rock stood dull violet: lit as a solid thing. Let's Go's water program has no light term, so its
+    /// white is its own, at the water's level.
+    #[test]
+    fn the_white_band_is_not_lit_as_a_solid_thing() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        let wave = shader.find("} else if (lg.kind == KIND_WAVE) {").expect("the band's own colour");
+        assert!(wave < shader.rfind("out.color = apply_pbr_lighting(pbr_input);").unwrap(), "ahead of the lit path");
+        let branch = &shader[wave..wave + 600];
+        assert!(branch.contains("char_light(pbr_input).full / lg.light_ref") && !branch.contains("apply_pbr_lighting"), "{branch}");
+    }
+
     #[test]
     fn the_band_keeps_its_vertex_alpha() {
         assert_eq!(super::band_alpha(1., 0.2, 0.6), 0.6);
         assert_eq!(super::band_alpha(0.5, 1., 0.6), 0.6);
         assert_eq!(super::band_alpha(0., 0., 0.6), 0.);
+        assert!((super::band_alpha(0.2, 0.3, 1.0) - 0.5).abs() < 1e-6, "the two layers lay their white together");
     }
 
     /// Every blend the Brilliant Diamond importer can write (its BLENDS tuple, read from tools/letsgo/bdsp_eyes.py) builds its own alpha mode, and a
@@ -3845,14 +3857,19 @@ mod texture_count_tests {
             assert_eq!(infos.get("letsgo/a.glb", &path), Some(first.clone()), "held again: the kept facts");
         }
         assert_eq!(infos.reads, 1, "a file held again is not read again");
+        // A check still under way from the asks above may read the new file and answer the very next ask: it is let go, so that the check
+        // which sees the change is the one that ask starts.
+        infos.checking.clear();
         glb_with(br#"{"asset":{"version":"2.0"},"textures":[{},{},{},{},{}]}   "#, &path);
         // The file system is asked off the main thread (BUG-26f13216): the kept facts answer while the check runs, and the file is read again
         // once it has ended and found the file changed.
         assert_eq!(infos.get("letsgo/a.glb", &path), Some(first.clone()), "the kept facts answer while the check runs");
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        // (3,000 tries of 10 ms: far past what a loaded PC needs, and an end the test fails on where the change is never seen)
+        let mut tries = 0;
         while infos.get("letsgo/a.glb", &path).is_some() {
-            assert!(std::time::Instant::now() < until, "the check did not find the changed file in 10 s");
-            std::thread::yield_now();
+            tries += 1;
+            assert!(tries <= 3000, "the changed file was never seen");
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert_eq!(infos.reads, 2, "a changed file is read again, once");
         read_done(&infos, "letsgo/a.glb");

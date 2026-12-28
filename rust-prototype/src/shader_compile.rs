@@ -147,6 +147,8 @@ fn every_shader_of_the_game_compiles_as_the_game_compiles_it() {
         ("feedback", crate::feedback::WGSL, "feedback.wgsl", &none[..]),
         ("weather_screen", crate::weather_screen::WGSL, "weather.wgsl", &none[..]),
         ("made_light", crate::made_light::WGSL, "made_light.wgsl", &forward[..]),
+        ("made_to_screen", crate::screen_layer::TO_SCREEN_WGSL, "made_to_screen.wgsl", &none[..]),
+        ("made_to_light", crate::screen_layer::TO_LIGHT_WGSL, "made_to_light.wgsl", &none[..]),
         ("made_light no uv", crate::made_light::WGSL, "made_light.wgsl", &forward_no_uv[..]),
         ("versus_backdrop", crate::versus_backdrop::WGSL, "versus_backdrop.wgsl", &forward[..]),
         ("made_two_colour", crate::made_material::WGSL, "made_two_colour.wgsl", &forward[..]),
