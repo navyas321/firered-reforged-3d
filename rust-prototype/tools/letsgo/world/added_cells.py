@@ -21,22 +21,27 @@ BLOCKED_SIDE = {0x30: (1, 0), 0x31: (-1, 0), 0x32: (0, -1), 0x33: (0, 1)}      #
 # FireRed's metatiles by tileset: the Sevii piers' planks, the sand it draws with no sand behaviour, a mountain's bare rock.
 PLANKS = {'primary/general': frozenset((0x1BD, 0x1BE, 0x1BF, 0x1C5, 0x1C6, 0x1C7)), 'secondary/sevii_islands_123': frozenset((692, 693, 694)),
           'secondary/sevii_islands_45': frozenset((760, 761, 762)), 'secondary/sevii_islands_67': frozenset((739, 740, 741))}
+# (0xD9 is no such sand: it is the middle of FireRed's path, three by three; as sand it cut one sandy ground in two, BUG-5e1a7c26.)
 # 0x1E5 to 0x1E7 are its edges between sand and lawn: an edge tile takes one of the two grounds it joins, never a third (laid as path they
 # were hard brown squares in Treasure Beach's lawn, BUG-5e1a7bc6)
-SAND_TILES = {'primary/general': frozenset((0xD9, 0x1E5, 0x1E6, 0x1E7))}
+SAND_TILES = {'primary/general': frozenset((0x1E5, 0x1E6, 0x1E7)),
+              'secondary/cave': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2FB, 0x2FC, 0x2FD, 0x303, 0x304, 0x305))}      # Lost Cave's yellow patch
+# FireRed's sand drawn under a thing's foot on a metatile of its own: the pillar's two walked corners in the Memorial Pillar's ring of path.
+SAND_PATH = {'secondary/sevii_islands_45': frozenset((0x2C2, 0x2CA))}
 BARE_ROCK = {'secondary/sevii_islands_123': frozenset((0x334, 0x335, 0x336, 0x337, 0x33C, 0x33D, 0x33E, 0x33F, 0x351, 0x353, 0x355, 0x357, 0x359,
                                                        0x35B, 0x35C, 0x35D, 0x35E, 0x36B, 0x36C, 0x370, 0x371, 0x372))}
 # FireRed's pale ground in a cave, by the tileset that draws it (the ring round the gems' stones, its pale patches): a paler floor than
-# the rest (BUG-5e1a7c22). The Dotted Hole's own floor is pale blue and icy, the kind its rock belongs to.
+# the rest (BUG-5e1a7c22). The Dotted Hole's floors and its Sapphire Room wear their cave's dry pale stone (ice there read as rain).
 PALE_GROUND = {'secondary/mt_ember': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2F8, 0x2F9, 0x2FB, 0x2FC, 0x2FD, 0x300, 0x301, 0x303, 0x304, 0x305)),
                'secondary/navel_rock': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2FB, 0x2FD, 0x303, 0x304, 0x305, 0x341, 0x343, 0x345, 0x346, 0x348,
                                                   0x349, 0x34A, 0x34B, 0x34C, 0x34D, 0x34E, 0x34F))}
-ICY_CAVE = ('secondary/navel_rock', 'dotted_hole')      # (tileset, how the place's name begins)
+# The three tiles FireRed draws one long braille plate with, west to east (any other braille cell is a plate of its own).
+LONG_PLATE = (0x350, 0x351, 0x352)
 METATILE = 0x3FF
 # the ground of a place where no rule names another
 PLAIN = {'town': 'grass', 'route': 'grass', 'cave': 'cave'}
 LETTERS = {'grass': 'g', 'tallgrass': 't', 'sand': 's', 'path': 'p', 'rock': 'r', 'stairs': 'x', 'plank': 'k', 'ice': 'i', 'thin_ice': 'n',
-           'cave': 'c', 'ground': 'f', 'ladder': 'l', 'ladder_up': 'u', 'pit': 'o', 'waterfall': 'a'}
+           'cave': 'c', 'ground': 'f', 'ladder': 'l', 'ladder_up': 'u', 'pit': 'o', 'waterfall': 'a', 'pale': 'e'}
 DROPS = {'>': (1, 0), '<': (-1, 0), '^': (0, -1), 'v': (0, 1)}      # a ledge's letter in `cells` -> the way down
 LEDGE_CLIMB, LEDGE_STEP = 25, 50      # in hundredths of a cell: a ledge's high side stands this far over its low one, else it is set the step over it
 FLIGHT_CLIMB, FLIGHT_STEP = 50, 100      # the same for the head of a flight of rock stairs in a cave
@@ -57,7 +62,7 @@ def _ground(place, zone, x, z):
     if kind:
         return kind
     metatile = place['cells'][at] & METATILE
-    for name, table in (('plank', PLANKS), ('sand', SAND_TILES), ('rock', BARE_ROCK)):
+    for name, table in (('path', SAND_PATH), ('plank', PLANKS), ('sand', SAND_TILES), ('rock', BARE_ROCK)):
         if any(metatile in table.get(tileset, ()) for tileset in place.get('tilesets') or ()):
             return name
     old = zone.get('floor')
@@ -66,9 +71,7 @@ def _ground(place, zone, x, z):
     if zone.get('kind') == 'cave':
         tilesets = place.get('tilesets') or ()
         if any(metatile in PALE_GROUND.get(tileset, ()) for tileset in tilesets):
-            return 'sand'
-        if ICY_CAVE[0] in tilesets and str(place.get('id', '')).startswith(ICY_CAVE[1]):
-            return 'ice'
+            return 'pale'
     return PLAIN.get(zone.get('kind'), 'ground')
 
 
@@ -379,6 +382,23 @@ def _lying_heights(rows, walls, lying, heights, dead):
 TEMPLE = {'secondary/sevii_islands_67': dict(door=(0x2E1, 0x33D), pillar=(0x2E0, 0x2E2, 0x33C, 0x33E))}
 
 
+def _plates(place, zone, walked):
+    """(lying, hung): the plates of a cave's braille messages (FireRed's `Braille` signs on its shut cells) as [x, z, cells wide], west to
+    east. Lying: walked floor north and south of it, so it lies in the floor; hung: walked floor south of it alone, on a wall's face.
+    None is left a block of rock (BUG-5e1a7c2a)."""
+    width, rows = zone['width'], zone['cells']
+    signs = {tuple(s['at']) for s in place.get('signs', ()) if 'Braille' in s.get('script', '')} if zone.get('kind') == 'cave' else set()
+    lying, hung, done = [], [], set()
+    for x, z in sorted(signs, key=lambda c: (c[1], c[0])):
+        if (x, z) in done or rows[z][x] != '#' or (x, z + 1) not in walked:
+            continue
+        long = all((x + i, z) in signs and place['cells'][z * width + x + i] & METATILE == tile for i, tile in enumerate(LONG_PLATE))
+        wide = len(LONG_PLATE) if long else 1
+        done.update((x + i, z) for i in range(wide))
+        (lying if (x, z - 1) in walked else hung).append([x, z, wide])
+    return lying, hung
+
+
 def table(place, zone):
     """The zone file's keys for an added place: `floor`, `floor_kinds`, `heights` (a shut cell takes the highest walked level nearest it, so
     that a mass of rock between two levels takes the higher) and, for a cave, `walls` (a town's and a route's are written with the zone)."""
@@ -466,10 +486,16 @@ def table(place, zone):
         out['fall_shut'] = [list(c) for c in sorted(shut, key=lambda c: (c[1], c[0]))]
     if bath:
         out['bath'] = [list(c) for c in bath]
+    lying_plates, hung_plates = _plates(place, zone, walked)
+    if lying_plates:
+        out['slabs'] = lying_plates
+    if hung_plates:
+        out['wall_slabs'] = hung_plates
     if rocks:
         out['searocks'] = [list(c) for c in sorted(rocks, key=lambda c: (c[1], c[0]))]
     if zone.get('kind') == 'cave' and not zone.get('walls'):
-        out['walls'] = [''.join('r' if c == '#' else ' ' for c in row) for row in rows]
+        plated = {(x + i, z) for x, z, wide in lying_plates for i in range(wide)}
+        out['walls'] = [''.join('r' if c == '#' and (x, z) not in plated else ' ' for x, c in enumerate(row)) for z, row in enumerate(rows)]
     if lying and (walls := out.get('walls') or zone.get('walls')):
         out['walls'] = [''.join(' ' if (x, z) in lying else c for x, c in enumerate(row)) for z, row in enumerate(walls)]
     if ways := _shut_ways(place, zone):

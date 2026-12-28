@@ -124,6 +124,10 @@ def _motion(block):
     if stands_by_yaw(block):
         e['draw'] = 'upright'
     e['blend'] = BLENDS[block[0x89e]] if block[0x89e] < len(BLENDS) else 'over'
+    # 0x898 blending on (the render state: blend, depth test, its way, depth write). Off, the particle is a solid thing: written over
+    # what is behind it, its alpha unused, and the blend word says nothing (CELEBRATE's ground, stones, coins: BUG-b2c8d680).
+    if block[0x898] == 0:
+        e['solid'], e['blend'] = True, 'over'
     if _f(block, 0x3b0) not in (0.0, 1.0):
         e['bright'] = _f(block, 0x3b0)
     e['shape'] = SHAPES[block[0x838]] if block[0x838] < len(SHAPES) else 'point'
@@ -195,25 +199,31 @@ def read_places(where, vertex):
     return out if any(out) else None
 
 
-def _solid_corners():
-    """The directions of a ball cut in equal parts, by the engine's table number: the two poles, three about a circle, and the
-    corners of the tetrahedron, octahedron, cube, icosahedron, dodecahedron, and of the last two together."""
-    def unit(v):
-        long = math.sqrt(sum(c * c for c in v))
-        return [round(c / long, 6) + 0.0 for c in v]
-
-    golden, signs = (1 + math.sqrt(5)) / 2, (1, -1)
-    two = [[0, 1, 0], [0, -1, 0]]
-    three = [[0, 1, 0], [-1, -1, 0], [1, -1, 0]]
-    four = [[0, -1, 0], [math.sqrt(2 / 9), 1 / 3, math.sqrt(2 / 3)], [math.sqrt(2 / 9), 1 / 3, -math.sqrt(2 / 3)], [-math.sqrt(8 / 9), 1 / 3, 0]]
-    six = [[0, 0, 1], [0, 1, 0], [0, 0, -1], [0, -1, 0], [1, 0, 0], [-1, 0, 0]]
-    cube = [[x, y, z] for x in signs for y in signs for z in signs]
-    twelve = [turn for a in signs for b in signs for turn in ([0, a, b * golden], [a, b * golden, 0], [b * golden, 0, a])]
-    twenty = cube + [turn for a in signs for b in signs for turn in ([0, a / golden, b * golden], [a / golden, b * golden, 0], [b * golden, 0, a / golden])]
-    return [[unit(v) for v in each] for each in (two, three, four, six, cube, twelve, twenty, twelve + twenty)]
-
-
-SPHERE_PARTS = _solid_corners()
+# The directions of a ball cut in equal parts, by the engine's table number: the values of the public descriptions of the engine
+# (2 the poles, 3 about a circle, then the corners of the tetrahedron, octahedron, cube, icosahedron, dodecahedron and the last two).
+SPHERE_PARTS = (
+    ((0, 1, 0), (0, -1, 0)),
+    ((0, 1, 0), (-0.707107, -0.707107, 0), (0.707107, -0.707107, 0)),
+    ((0, -1, 0), (0.471404, 0.333333, 0.816497), (0.471404, 0.333333, -0.816497), (-0.942809, 0.333333, 0)),
+    ((0, 0, 1), (0, 1, 0), (0, 0, -1), (0, -1, 0), (1, 0, 0), (-1, 0, 0)),
+    ((0.57735, 0.57735, -0.57735), (-0.57735, 0.57735, -0.57735), (-0.57735, 0.57735, 0.57735), (0.57735, 0.57735, 0.57735),
+     (0.57735, -0.57735, -0.57735), (-0.57735, -0.57735, -0.57735), (-0.57735, -0.57735, 0.57735), (0.57735, -0.57735, 0.57735)),
+    ((0.850651, 0, -0.525731), (0.850651, 0, 0.525731), (0.525731, -0.850651, 0), (0, -0.525731, 0.850651), (-0.525731, -0.850651, 0),
+     (0, -0.525731, -0.850651), (0, 0.525731, -0.850651), (0.525731, 0.850651, 0), (0, 0.525731, 0.850651), (-0.850651, 0, 0.525731),
+     (-0.525731, 0.850651, 0), (-0.850651, 0, -0.525731)),
+    ((0.934172, -0.356822, 0), (0.934172, 0.356822, 0), (0.356822, 0, -0.934172), (0.57735, 0.57735, -0.57735), (0.57735, -0.57735, -0.57735),
+     (0.356822, 0, 0.934172), (0.57735, -0.57735, 0.57735), (0.57735, 0.57735, 0.57735), (-0.934172, -0.356822, 0), (-0.934172, 0.356822, 0),
+     (-0.356822, 0, 0.934172), (-0.57735, -0.57735, 0.57735), (-0.57735, 0.57735, 0.57735), (-0.356822, 0, -0.934172), (-0.57735, 0.57735, -0.57735),
+     (-0.57735, -0.57735, -0.57735), (0, -0.934172, 0.356822), (0, 0.934172, 0.356822), (0, 0.934172, -0.356822), (0, -0.934172, -0.356822)),
+    ((0.188492, 0.914958, -0.356822), (-0.400983, 0.914958, 0.045431), (0.193493, 0.939234, 0.28355), (0.729968, 0.68197, 0.045431),
+     (-0.386986, 0.727076, -0.5671), (-0.223822, 0.68197, 0.696291), (0.642851, 0.514917, -0.567101), (0.475144, 0.537975, 0.696291),
+     (-0.861296, 0.448979, -0.237881), (0.092495, 0.448981, -0.888741), (-0.762436, 0.514917, 0.391857), (0.968623, 0.071996, -0.237879),
+     (0.903875, 0.171636, 0.391855), (-0.556309, 0.160992, -0.815231), (0.035359, 0.171639, 0.984525), (-0.574642, 0.071997, 0.815232),
+     (0.574642, -0.071997, -0.815232), (0.556309, -0.160992, 0.815231), (-0.903875, -0.171636, -0.391855), (-0.968623, -0.071996, 0.237879),
+     (-0.035359, -0.171639, -0.984525), (0.762436, -0.514917, -0.391857), (0.861296, -0.448979, 0.237881), (-0.475144, -0.537975, -0.696291),
+     (-0.092495, -0.448981, 0.888741), (-0.642851, -0.514917, 0.567101), (0.223822, -0.68197, -0.696291), (0.386986, -0.727076, 0.5671),
+     (-0.729968, -0.68197, -0.045431), (0.400983, -0.914958, -0.045431), (-0.193493, -0.939234, -0.28355), (-0.188492, -0.914958, 0.356822)),
+)
 
 
 def emitter(name, block):
@@ -541,13 +551,18 @@ def _model_mesh(d, model, base):
         stored, full = _PICTURE[form]
         mesh['uv2'] = [[round(v / full, 4) + 0.0 for v in struct.unpack_from(stored, d, first + stride * i)] for i in range(count)]
     # The points' own alpha (four bytes, the last): a mesh fades where its file says, the beam to nothing at its end on the target.
-    if b'_c0' in found and found[b'_c0'][0] == 0x010b:
-        _, first, stride = found[b'_c0']
-        alpha = [round(d[first + stride * i + 3] / 255, 4) + 0.0 for i in range(count)]
+    # Unsigned (255 is one), or signed (127 is one, below nothing is nothing): a ground ring, a cylinder, a bowl.
+    if b'_c0' in found and found[b'_c0'][0] in (0x010b, 0x020b):
+        form, first, stride = found[b'_c0']
+        signed = form == 0x020b
+        def of(i, k):
+            byte = d[first + stride * i + k]
+            return max(byte - 256 if byte > 127 else byte, 0) / 127 if signed else byte / 255
+        alpha = [round(of(i, 3), 4) + 0.0 for i in range(count)]
         if min(alpha) < 1.0:
             mesh['alpha'] = alpha
         # The first three bytes: the point's own colour, kept for the emitters whose program multiplies by it (`own_colour`).
-        colour = [[round(d[first + stride * i + k] / 255, 4) + 0.0 for k in range(3)] for i in range(count)]
+        colour = [[round(of(i, k), 4) + 0.0 for k in range(3)] for i in range(count)]
         if min(map(min, colour)) < 0.98:
             mesh['colour'] = colour
     return mesh
@@ -914,6 +929,10 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
             number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
             if 'squared' in ON and number < len(programs) and lg_program.squares(programs[number][1]):
                 made['squared'] = True
+            if 'squared' in ON and number < len(programs):
+                slots = lg_program.squared_slots(programs[number][1], said(block))
+                if slots:
+                    made['squared_slots'] = slots
             made.update(program_says(made, block, *(programs[number] if number < len(programs) else (None, None))))
             if not world:                   # (a world effect born on a mesh is left as it stands)
                 born_on(made, block, meshes)

@@ -173,3 +173,21 @@ def test_the_way_from_safari_west_s_entrances_to_the_secret_house_s_door_stays()
     assert reached(walked)
     for ground in (walked, land):
         assert not reached(ground) or reached(ground - shut)
+
+
+def test_a_cell_behind_our_house_is_opened_only_where_an_eye_shows_him(tmp_path, monkeypatch):
+    """BUG-5e1a7c12, Five Isle Meadow (15, 16): the porch's frame stood between two of the heights read, and the cell was opened at an eye
+    that showed the top of his cap."""
+    import numpy as np
+
+    import make_zone
+    quad = lambda a, b, c, d: [[a, b, c], [a, c, d]]
+    cells = ['.', '#', '#', '#', '#']
+    for high, shut in ((3.15, set()), (9.0, {(0, 0)})):
+        house = quad((-3, 2.5, 1.4), (4, 2.5, 1.4), (4, 2.5, 5), (-3, 2.5, 5)) + quad((-3, 0, 1.8), (4, 0, 1.8), (4, high, 1.8), (-3, high, 1.8))
+        monkeypatch.setattr(make_zone.unseen, 'parts', lambda path, house=house: [('wall', np.array(house, float))])
+        monkeypatch.setattr(make_zone.behind, 'needed', lambda zone, layers: set())
+        monkeypatch.setattr(make_zone.behind, 'closed', lambda cells, hid, need, people=(): set(hid))
+        zone = dict(kind='town', cells=cells, heights=[[0] for _ in cells])
+        row = dict(model='pieces/h.glb', at=[0, 0, 0], house='isle:door:0')
+        assert make_zone.behind_houses(str(tmp_path), 'isle', zone, [row]) == shut, high
