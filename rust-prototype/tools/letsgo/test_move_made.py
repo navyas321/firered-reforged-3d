@@ -692,6 +692,18 @@ def test_a_picture_that_tiles_is_shaped_by_the_clamped_one_laid_over_it(tmp_path
     assert [out.getpixel((x, 0)) for x in (0, 1)] == [(200, 100, 50, 0), (200, 100, 50, 255)]
 
 
+def test_a_brilliant_diamond_trail_is_drawn_whole(tmp_path):
+    """The game lays a trail's picture along its whole strip, one width: a square end seen there is the game's own, unless something
+    of the picture is left unapplied."""
+    from PIL import Image
+    (tmp_path / 'made' / 'pictures').mkdir(parents=True)
+    Image.new('RGBA', (4, 4), (255, 255, 255, 255)).save(tmp_path / 'made' / 'pictures' / 'full.png')
+    whole, left = ({'picture': {'file': 'made/pictures/full.png'}, 'trail': {'alpha': [[0.0, 1.0]]}} for _ in range(2))
+    left['unapplied'] = True
+    made.square_ends({'a': [whole, left]}, str(tmp_path), unity=True)
+    assert 'solid_edge' not in whole['trail'] and left['trail'].get('solid_edge')
+
+
 def test_a_trail_on_a_picture_solid_to_its_edge_holds_its_move(tmp_path):
     """The player lays a trail's picture along the whole strip and cuts nothing: a picture that still shows at its border ends the streak
     in a square cut (seen: Karate Chop, a yellow bar). A picture that fades out before its border does not."""

@@ -875,13 +875,14 @@ def shape(picture, mask, info, out_dir):
     picture['file'] = rel
 
 
-def square_ends(files, out_dir):
+def square_ends(files, out_dir, unity=False):
     """Marks each trail of `files` whose picture still shows at its border (over half): the player lays the picture along the whole
-    strip and cuts nothing, so the streak ends square (seen: Karate Chop)."""
+    strip and cuts nothing, so the streak ends square (seen: Karate Chop). `unity`: Brilliant Diamond's, which its game lays the same
+    way at one width: marked only where something of the picture is left unapplied."""
     from PIL import Image, ImageChops
     for emitters in files.values():
         for e in emitters:
-            if 'trail' not in e or not e.get('picture'):
+            if 'trail' not in e or not e.get('picture') or unity and not e.get('unapplied'):
                 continue
             with Image.open(os.path.join(out_dir, e['picture']['file'])) as img:
                 red, green, blue, alpha = img.convert('RGBA').split()
@@ -1763,7 +1764,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
         if grids is not None:
             from . import bd_particles
             bd_particles.settle(files, grids)
-        square_ends(files, out_dir)
+        square_ends(files, out_dir, unity=True)
         carried = {s.get('handle') for s in move['steps'] if s['do'] == 'particle_lens'}
         open_cards(files, out_dir, grids=grids, lens={s['file'] for s in move['steps'] if s['do'] == 'particle' and s.get('handle') in carried},
                    screens=screen_cards(move), unity=True)
@@ -1818,7 +1819,7 @@ def make_weather(system, out_dir):
                 for key in ('count', 'rate', 'per_unit'):
                     e.pop(key, None)
         bd_pictures(files, images, out_dir)
-        square_ends(files, out_dir)
+        square_ends(files, out_dir, unity=True)
         open_cards(files, out_dir, unity=True)
         effects[weather] = {'emitters': files[weather]}
     with open(os.path.join(out_dir, 'weather.json'), 'w', encoding='utf-8', newline='\n') as f:
