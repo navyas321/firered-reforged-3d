@@ -159,7 +159,9 @@ DRAWS = {0: 'billboard', 1: 'stretched', 2: 'flat', 3: 'upright', 4: 'mesh', 5: 
 # of what is behind, stays unread: its material also asks for the alpha test, which is not read.
 BLENDS = {(5, 1, 0): ('add', None), (5, 10, 0): ('over', None), (5, 1, 2): ('subtract', None), (0, 3, 0): ('multiply', None),
           (4, 1, 0): ('screen', None), (1, 0, 0): ('over', 'solid'), (1, 10, 0): ('over', 'premultiplied'), (1, 1, 0): ('add', 'solid'),
-          (3, 10, 0): ('squared', None), (5, 10, 2): ('reverse', None)}
+          (3, 10, 0): ('squared', None), (5, 10, 2): ('reverse', None),
+          # (one, the back's own alpha): the back of a battle is solid, so it is (1, 1)
+          (1, 7, 0): ('add', 'solid')}
 # What the reader does not read, by name. HOLDS: the move keeps our look (moves/made.py `lacks`). Every other name is only said.
 HOLDS = ('colour state', 'combine', 'blend pair', 'render mode', 'sheet grid', 'sheet time', 'sub-emitter', 'trail', 'primitive colour',
          'primitive alpha', 'alpha expression', 'fresnel', 'starting half turn', 'picture channel')

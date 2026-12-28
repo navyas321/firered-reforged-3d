@@ -224,3 +224,7 @@ def test_a_sheet_played_by_speed_or_by_one_row():
     rows = {'speed': 0.4, 'unread': set()}
     bd_particles.sheet_said(rows, {'tilesX': 8, 'tilesY': 4, 'animationType': 1, 'frameOverTime': curve}, None)
     assert not rows['unread'] and rows['frames_at'][-1][1] < 8 / 32, "the sweep stays in the first row: %r" % rows
+
+
+def test_adding_by_the_backs_alpha_is_adding_over_a_solid_back():
+    assert bd_particles.BLENDS[(1, 7, 0)] == bd_particles.BLENDS[(1, 1, 0)]
