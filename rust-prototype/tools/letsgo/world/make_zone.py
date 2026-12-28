@@ -773,15 +773,19 @@ def leaves(name, maps):
 def one_soil_order(j):
     """In a made file's JSON: a ground whose soil pair another of its grounds lays as its grass pair the other way round takes that
     order. Both are read by one blend picture (Let's Go's own program), so turned round they are two floors beside each other: a
-    grass floor's quads stood on a cave's floor with straight edges (BUG-5e1a7bdf)."""
+    grass floor's quads stood on a cave's floor with straight edges (BUG-5e1a7bdf). The floor under tall grass (Let's Go's `shadowtable`)
+    is read against every ground: where it lies on a cliff's top there is no other floor beside it."""
     picture = lambda i: j['images'][j['textures'][i]['source']]['uri'] if i >= 0 else None
     grounds = [m for m in j['materials'] if m.get('extras', {}).get('lg', {}).get('mix') == 6]
     grass = {(picture(m['extras']['lg']['tex'][0]), picture(m['extras']['lg']['tex'][1])) for m in grounds}
+    pair = lambda m: (picture(m['extras']['lg']['tex'][0]), picture(m['extras']['lg']['tex'][1]))
+    every = grass | {pair(m) for m in j['materials'] if m.get('extras', {}).get('lg', {}).get('tex') and m not in grounds}
     for m in grounds:
         lg = m['extras']['lg']
         t = lg['tex']
         soil = (picture(t[2]), picture(t[3]))
-        if soil[::-1] in grass and soil not in grass:
+        floors = every if m.get('name', '').startswith('shadowtable') else grass
+        if soil[::-1] in floors and soil not in floors:
             m['extras'] = dict(m['extras'], lg=dict(lg, tex=[t[0], t[1], t[3], t[2], *t[4:]]))
 
 
