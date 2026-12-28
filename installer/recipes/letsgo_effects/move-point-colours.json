@@ -1,0 +1,7 @@
+{
+  "id": "move-point-colours",
+  "areas": "all",
+  "changes": "A move's effect model keeps the colour its mesh holds point by point",
+  "gains": "EARTHQUAKE and FISSURE stand under their dark skies, not pale ones, and the models of GUILLOTINE, HELPING HAND and DRAGON TAIL keep their own shades",
+  "at": "2.2.6"
+}

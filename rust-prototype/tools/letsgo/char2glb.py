@@ -202,6 +202,14 @@ def by_facing(mat):
                 and (mat.get('values') or {}).get('Tex01_UVW') == 1 and mat['colors'].get('ConstantColor02'))
 
 
+def own_tint(mat, cols):
+    """(r, g, b, 1) by point of an effect material that says it holds its own colour by point (`VertexColorEnable`), else None.
+    Its alpha is left out: what thins a part is read elsewhere."""
+    if not (mat.get('shader') or '').startswith('FxDefault') or not (mat.get('switches') or {}).get('VertexColorEnable') or 7 not in cols:
+        return None
+    return [(c[0] / 255, c[1] / 255, c[2] / 255, 1.0) for c in cols[7]]
+
+
 def fx_colour(m, mat, texdir):
     """Let's Go's effect shaders (FxDefault01, FxMulti01 ...) keep a piece's colour where the character reader does not look, so the effect
     models came out white. In this order: the colour constant ConstantColor01 where it is not white (the whips, the hands, the tail, the
@@ -1633,6 +1641,9 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 wraps = mat.get('wraps', {})
                 face_seen.setdefault(mat['name'], []).append((tuv if (su, sv, tu, tv) != (1.0, 1.0, 0.0, 0.0) else uv, poly['faces'],
                                                              os.path.join(texdir, tn + '.png'), wraps.get('L0ColTex') or wraps.get('Col0Tex') or (0, 0)))
+            tint = own_tint(mat, cols)
+            if tint:
+                pa = dict(pa, COLOR_0=g.acc(tint, 'VEC4'))
             prims.append(dict(attributes=pa, indices=g.acc(poly['faces'], 'SCALAR', comp=5125, target=34963), material=mid))
         g.j['meshes'].append(dict(name=bones[grp['bone']]['name'], primitives=prims))
         node = dict(name='mesh_' + bones[grp['bone']]['name'], mesh=len(g.j['meshes']) - 1)
