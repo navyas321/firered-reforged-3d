@@ -6594,6 +6594,9 @@ def test_a_block_fir_stands_on_the_ground_of_the_row_it_stands_in():
     heights[1][2] = heights[5][2] = 50      # the corner cells alone: a three-row block and a two-row one
     firs = {r['at'][2]: r['at'][1] for r in _firs(dict(zone='z', kind='route', walls=walls, cells=cells, heights=heights))}
     assert firs == {3.0: -0.8, 6.0: -0.8}, firs
+    heights[1][2] = heights[5][2] = 150      # and none stands over it
+    firs = {r['at'][2]: r['at'][1] for r in _firs(dict(zone='z', kind='route', walls=walls, cells=cells, heights=heights))}
+    assert firs == {3.0: -0.8, 6.0: -0.8}, firs
 
 
 def _block_wood(walls, **more):
