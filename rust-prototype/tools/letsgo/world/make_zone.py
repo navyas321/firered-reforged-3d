@@ -1692,9 +1692,9 @@ class Pieces:
                     self.low[uri] = low
         return self.made[key]
 
-    def boulder(self, zone, which, skin=None):
+    def boulder(self, zone, which, skin=None, small=False):
         """One of the boulders of a Let's Go cave zone (`boulders`), as part() gives one; None where the world or the model holds none."""
-        key = ('boulders', zone, skin)
+        key = ('boulders', zone, skin, small)
         if key not in self.made:
             self.made[key] = []
             path = os.path.join(self.world, 'zones', zone + '.json')
@@ -1705,7 +1705,7 @@ class Pieces:
             if source:
                 model, materials, texdir = read_source(self.romfs, source, self.work)
                 skinned(self.romfs, self.world, self.work, texdir, skin)
-                for cut, (mx, mz), low in boulders(model):
+                for cut, (mx, mz), low in boulders(model, small):
                     data, _ = zone_glb(cut, materials, Pictures(self.world, texdir), 'piece', {'piece': (mx, mz, 1, 1)})
                     uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
                     write(os.path.join(self.world, uri), data)
@@ -3255,13 +3255,13 @@ def mounds(zone, kind, pieces, log):
         lone = json.load(f)['kinds'].get(kind, {}).get('lone')
     out, files, taken = [], set(), set()
     for group, x0, z0, side in [] if lone else boulder_blocks(zone):      # outdoors: FireRed's lone boulder is one rock, no mass with a lawn on it
-        made = pieces.boulder(land_boulder(zone), x0 + z0)
+        deep = max(z for _, z in group) - z0 + 1      # a tall boulder is one rock drawn out
+        made = pieces.boulder(land_boulder(zone), x0 + z0, small=side == 1 and deep == 1)
         if not made:
             continue
         uri, used, wide, _ = made
         scale = round(side / wide, 4) if wide else 1
         floor = boulder_heights(zone)[z0][x0] / 100 if 'heights' in zone else 0.0
-        deep = max(z for _, z in group) - z0 + 1      # a tall boulder is one rock drawn out
         out.append(dict(model=uri, at=[x0 + side / 2, round(floor - pieces.low.get(uri, 0) * scale, 4), z0 + deep / 2], turn=0,
                         scale=[scale, scale, round(scale * deep / side, 4)]))
         files |= {uri, *used}
@@ -3803,23 +3803,25 @@ def sea_rocks(zone, dress, pieces, log):
     return out, files
 
 
-def boulders(model):
+def boulders(model, small=False):
     """Up to two of Let's Go's own boulders out of a cave model's merged rock meshes (parts named iwa or stone), as `alone` gives one, the
-    tallest first, no two of one size: a run of faces sharing corners, about a cell wide, that stands up."""
-    found = {}
-    named = [(made_furniture.furniture.name_of(model['bones'], g['bone']), g) for g in model['groups']]
-    # Mt. Moon's `stone` parts are spikes, tall and narrow at the top; its `iwa` are its round boulders (BUG-5e1a7bbb: cones on Kindle Road).
-    word = 'iwa' if any('iwa' in name for name, _ in named) else 'stone'
-    for name, group in named:
-        if word not in name:
+    tallest first, no two of one size: a run of faces sharing corners, about a cell wide, that stands up. `small`: the two that stand
+    lowest for their width, for FireRed's small round boulder of one cell (a tall one is drawn over two cells)."""
+    found, flat = {}, {}
+    for group in model['groups']:
+        name = made_furniture.furniture.name_of(model['bones'], group['bone'])
+        if 'iwa' not in name and 'stone' not in name:
             continue
         faces, runs = runs_of(model, [group])
         for run in runs:
             points = [p for n in run for p in faces[n][3]]
             wide, high, deep = (max(p[i] for p in points) - min(p[i] for p in points) for i in range(3))
             if BOULDER_WIDE[0] <= wide <= BOULDER_WIDE[1] and BOULDER_WIDE[0] <= deep <= BOULDER_WIDE[1] and BOULDER_HIGH[0] <= high <= BOULDER_HIGH[1]:
-                found.setdefault((round(high, 1), round(wide, 1), len(run)), (faces, run))
-    return [alone(model, *found[key]) for key in sorted(found, reverse=True)[:2]]
+                key = (round(high, 1), round(wide, 1), len(run))
+                found.setdefault(key, (faces, run))
+                flat.setdefault(key, high / max(wide, deep))
+    keys = sorted(found, key=flat.get)[:2] if small else sorted(found, reverse=True)[:2]
+    return [alone(model, *found[key]) for key in keys]
 
 
 def own_dress(zone):
@@ -4919,7 +4921,7 @@ def made_blocked(rows, zone, pieces, log, hops=None):
                 out.append(dict(model=lip['model'], at=[x + 0.5, round(height(x, z) + lip.get('lift', 0), 4), z + 0.5], turn=turn, scale=[1, 1, 1]))
                 continue
         if outdoor and (what == 'boulder' or what in ('rock', 'made_rock') and dry(x, z)):      # on land a boulder: the sea's rocks lie half sunk
-            found = pieces.boulder(land_boulder(zone), x + z)
+            found = pieces.boulder(land_boulder(zone), x + z, small=True)
             if found:
                 uri, used, wide, _ = found
                 scale = min(1, round(1 / wide, 4)) if wide else 1
