@@ -5953,6 +5953,22 @@ mod tests {
 /// Why a battle that was to have the 3D stage is drawn on the flat panel instead, for the log.
 pub(super) fn no_stage_reason(battle_3d: bool, files: usize) -> Option<&'static str> {
     (battle_3d && files == 0).then_some("no arena files under assets/letsgo/battle (Setup makes them): the battle is drawn on the flat panel")
+
+    #[test]
+    fn the_arena_goes_while_a_move_shows_ground_of_its_own_and_comes_back() {
+        let mut app = App::new();
+        app.insert_resource(MoveStage(true)).add_systems(Update, move_stage);
+        let world = app.world_mut();
+        let arena = world.spawn((StagePart, Visibility::Inherited)).id();
+        let scenery = world.spawn((super::super::presentation::Geometry, Mesh3d::default(), Visibility::Inherited)).id();
+        let other = world.spawn((Mesh3d::default(), Visibility::Inherited)).id();
+        app.update();
+        let seen = |app: &App, e: Entity| *app.world().get::<Visibility>(e).expect("a visibility") != Visibility::Hidden;
+        assert_eq!([arena, scenery, other].map(|e| seen(&app, e)), [false, false, true]);
+        app.world_mut().resource_mut::<MoveStage>().0 = false;
+        app.update();
+        assert_eq!([arena, scenery, other].map(|e| seen(&app, e)), [true, true, true]);
+    }
 }
 
 #[cfg(test)]
@@ -5978,21 +5994,5 @@ mod model_piece_view_tests {
         let seen = camera.rotation.inverse() * (bone - wide.eye());
         let half = (wide.lens.to_radians() * 0.5).tan();
         assert!(seen.z < 0. && seen.y.abs() < half * -seen.z && seen.x.abs() < half * 16. / 9. * -seen.z, "{seen:?}");
-    }
-
-    #[test]
-    fn the_arena_goes_while_a_move_shows_ground_of_its_own_and_comes_back() {
-        let mut app = App::new();
-        app.insert_resource(MoveStage(true)).add_systems(Update, move_stage);
-        let world = app.world_mut();
-        let arena = world.spawn((StagePart, Visibility::Inherited)).id();
-        let scenery = world.spawn((super::super::presentation::Geometry, Mesh3d::default(), Visibility::Inherited)).id();
-        let other = world.spawn((Mesh3d::default(), Visibility::Inherited)).id();
-        app.update();
-        let seen = |app: &App, e: Entity| *app.world().get::<Visibility>(e).expect("a visibility") != Visibility::Hidden;
-        assert_eq!([arena, scenery, other].map(|e| seen(&app, e)), [false, false, true]);
-        app.world_mut().resource_mut::<MoveStage>().0 = false;
-        app.update();
-        assert_eq!([arena, scenery, other].map(|e| seen(&app, e)), [true, true, true]);
     }
 }
