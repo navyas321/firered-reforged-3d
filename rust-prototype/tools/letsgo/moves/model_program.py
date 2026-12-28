@@ -7,6 +7,7 @@ The program reads the material's numbers from one buffer (in the file's own orde
 instruction not listed here, are left alone."""
 import math
 import re
+import struct
 
 # What each instruction makes of its sources (four numbers each). The scalar ones take their source's first place.
 SCALAR = {'SIN': math.sin, 'COS': math.cos, 'RCP': lambda x: 1.0 / x, 'RSQ': lambda x: 1.0 / math.sqrt(x)}
@@ -241,33 +242,48 @@ def inputs(vertex):
     return out
 
 
-def _plain(sampler):
-    """A sampler's name without the word that says how its picture wraps."""
-    return re.sub('(WRAP|CLAMP|MIRROR)$', '', sampler)
+def handles(data):
+    """The samplers' names of a `.bnsh_fsh` file in the order of their handles in buffer 14, as the file's own table of the
+    program's resources gives them: a dictionary of the names for each kind, and an array of the slots, the inputs' and outputs'
+    ahead of the samplers'. None where the file holds no such table that reads."""
+    def names(at):
+        if data[at:at + 4] != b'_DIC':
+            return None
+        out = []
+        for k in range(1, struct.unpack_from('<I', data, at + 4)[0] + 1):
+            p = struct.unpack_from('<Q', data, at + 8 + 16 * k + 8)[0]
+            out.append(data[p + 2:p + 2 + struct.unpack_from('<H', data, p)[0]].decode('latin-1'))
+        return out
+    for ptr in range(16, len(data) - 44, 8):
+        dic = struct.unpack_from('<Q', data, ptr)[0]
+        samplers = names(dic) if 0 < dic < len(data) - 8 else None
+        if not samplers or not all(n.endswith(('WRAP', 'CLAMP', 'MIRROR', 'Tex')) for n in samplers):
+            continue
+        ahead = [names(struct.unpack_from('<Q', data, ptr - back)[0]) for back in (16, 8)]
+        if any(a is None for a in ahead):
+            continue
+        at = struct.unpack_from('<I', data, ptr + 40)[0] + 4 * sum(map(len, ahead))
+        slots = struct.unpack_from('<%di' % len(samplers), data, at)
+        if sorted(slots) != list(range(len(samplers))):
+            return None
+        return [name for _, name in sorted(zip(slots, samplers))]
+    return None
 
 
-def picture_order(names):
-    """The samplers' names of a material in the order of its program's handles: the pictures laid (named with how they wrap, `...WRAP`,
-    `...CLAMP`) in the alphabet's order, then the light's table and the highlight's (read from three materials whose coordinates'
-    numbers show which is which)."""
-    out = sorted(_plain(n) for n in names if _plain(n) != n and not n.endswith('Tex'))
-    return out + [n[:-3] for n in ('LightTableTex', 'HighLightTableTex') if n in names]
-
-
-def program_of(material, textures, fragment, vertex):
-    """What the player needs to draw a part of `material` (gfbmdl.load's, with the model's `textures`) by its own program: the
+def program_of(material, textures, fragment, vertex, samplers):
+    """What the player needs to draw a part of `material` (gfbmdl.load's, with the model's `textures`) by its own program, its
+    samplers in their handles' order (`handles`): the
     shader text, the numbers and colours in the program's order, the pictures' names by handle, what each input is, how it is
     blended and culled. None where the program is not read, it reads a buffer of the scene, or the material says no blend."""
     values, blend = material['values'], material['values'].get('BlendMode')
     shader = shader_of(fragment) if fragment else None
     if shader is None or blend not in (0, 5) or len(values) > 64:
         return None
-    named = {_plain(sampler) if _plain(sampler) != sampler else sampler[:-3]: textures[i] for sampler, i in material['maps'] if 0 <= i < len(textures)}
-    order = picture_order([sampler for sampler, _ in material['maps']])
+    named = {sampler: textures[i] for sampler, i in material['maps'] if 0 <= i < len(textures)}
     slots = [int(n) for n in re.findall(r'picture(\d)', shader)]
-    if any(name not in named for name in order) or max(slots, default=-1) >= min(len(order), 6):
+    if not samplers or any(name not in named for name in samplers) or max(slots, default=-1) >= min(len(samplers), 6):
         return None
     return dict(shader=shader, numbers=list(values.values()), colours=[[*c[:3], 1.0] for c in material['colors'].values()][:8],
-                pictures=[named[name] for name in order][:6], samplers=order[:6], inputs=inputs(vertex or ''),
+                pictures=[named[name] for name in samplers][:6], samplers=[re.sub('(WRAP|CLAMP|MIRROR|Tex)$', '', n) for n in samplers][:6], inputs=inputs(vertex or ''),
                 blend='solid' if blend == 0 else 'premultiplied' if values.get('PreMultiplieMode') == 1 else 'over',
                 cull=int(values.get('CullMode', 0)), through=not material['switches'].get('DepthTest', True))

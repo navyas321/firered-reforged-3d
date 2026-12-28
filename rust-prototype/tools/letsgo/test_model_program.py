@@ -1,6 +1,7 @@
 """An effect model's material ships its own program as text; the converter reads it, works it out and writes it as shader text.
 The programs here are made up: no game text stands in the repo."""
 import math
+import struct
 
 from moves import model_program as mp
 
@@ -86,11 +87,26 @@ END
     assert mp.inputs(vertex) == {0: 'normal', 1: 'place', 2: 'colour', 3: 'uv0', 4: 'uv1'}
 
 
-def test_the_pictures_of_a_program_stand_in_its_handles_order():
-    assert mp.picture_order(['Tex01WRAP', 'ColorTexWRAP', 'Tex02WRAP']) == ['ColorTex', 'Tex01', 'Tex02']
-    assert mp.picture_order(['LightTableTex', 'Tex01WRAP', 'Tex02WRAP', 'AddTexWRAP']) == ['AddTex', 'Tex01', 'Tex02', 'LightTable']
-    assert mp.picture_order(['Tex01WRAP', 'LightTableTex', 'HighLightTableTex']) == ['Tex01', 'LightTable', 'HighLightTable']
-    assert mp.picture_order(['Tex02WRAP', 'Tex01CLAMP']) == ['Tex01', 'Tex02'], 'held or repeated, the alphabet decides'
+def resources(samplers, slots):
+    """A made-up `.bnsh_fsh` table: the dictionaries of an input, an output and `samplers`, and the slots' array."""
+    blob = bytearray(b'BNSH' + bytes(12))
+    def add(b):
+        at = len(blob)
+        blob.extend(b + bytes(-len(b) % 8))
+        return at
+    def dic(names):
+        where = [add(struct.pack('<H', len(n)) + n.encode() + b'\0') for n in names]
+        return add(b'_DIC' + struct.pack('<I', len(names)) + bytes(16) + b''.join(struct.pack('<IHHQ', 0, 0, 0, at) for at in where))
+    dics = [dic(['OUT_map1']), dic(['OUT_Color0']), dic(samplers)]
+    array = add(struct.pack('<%di' % (2 + len(slots)), -1, 0, *slots))
+    add(struct.pack('<QQQ', *dics) + bytes(32) + struct.pack('<Q', array) + bytes(8))
+    return bytes(blob)
+
+
+def test_the_pictures_of_a_program_stand_in_the_slots_its_file_gives():
+    names = ['AddTexWRAP', 'LightTableTex', 'Tex01WRAP', 'Tex02CLAMP']
+    assert mp.handles(resources(names, [0, 3, 1, 2])) == ['AddTexWRAP', 'Tex01WRAP', 'Tex02CLAMP', 'LightTableTex']
+    assert mp.handles(b'BNSH' + bytes(64)) is None
 
 
 def test_a_materials_program_is_handed_over_with_its_numbers_colours_and_blend():
@@ -98,15 +114,16 @@ def test_a_materials_program_is_handed_over_with_its_numbers_colours_and_blend()
                colors={'ConstantColor03': (1.0, 1.0, 1.0), 'ConstantColor02': (0.0, 0.25, 0.5)}, switches={'DepthTest': True},
                maps=[('Tex01WRAP', 0), ('ColorTexWRAP', 1)], wraps={})
     vertex = 'MOV.F result.attrib[3].xy, vertex.attrib[3];\n'
-    got = mp.program_of(mat, ['one', 'two'], FRAGMENT, vertex)
+    HELD = ['ColorTexWRAP', 'Tex01WRAP']
+    got = mp.program_of(mat, ['one', 'two'], FRAGMENT, vertex, HELD)
     assert got['numbers'] == [9.0, 0.5, 2, 5, 1]
     assert got['colours'] == [[1.0, 1.0, 1.0, 1.0], [0.0, 0.25, 0.5, 1.0]]
     # (handle order: ColorTex first)
     assert got['pictures'] == ['two', 'one']
     assert got['inputs'] == {3: 'uv0'} and got['blend'] == 'premultiplied' and got['cull'] == 2 and got['through'] is False
     assert got['shader'] == mp.shader_of(FRAGMENT)
-    assert mp.program_of(dict(mat, values=dict(mat['values'], PreMultiplieMode=0)), ['one', 'two'], FRAGMENT, vertex)['blend'] == 'over'
-    assert mp.program_of(dict(mat, values=dict(mat['values'], BlendMode=0)), ['one', 'two'], FRAGMENT, vertex)['blend'] == 'solid'
+    assert mp.program_of(dict(mat, values=dict(mat['values'], PreMultiplieMode=0)), ['one', 'two'], FRAGMENT, vertex, HELD)['blend'] == 'over'
+    assert mp.program_of(dict(mat, values=dict(mat['values'], BlendMode=0)), ['one', 'two'], FRAGMENT, vertex, HELD)['blend'] == 'solid'
     none = {k: v for k, v in mat['values'].items() if k != 'BlendMode'}
-    assert mp.program_of(dict(mat, values=none), ['one', 'two'], FRAGMENT, vertex) is None, 'a material with no blend said'
-    assert mp.program_of(mat, ['one', 'two'], FRAGMENT + 'LDC.F32X4 R0, buf3[0];\n', vertex) is None, 'a buffer of the scene'
+    assert mp.program_of(dict(mat, values=none), ['one', 'two'], FRAGMENT, vertex, HELD) is None, 'a material with no blend said'
+    assert mp.program_of(mat, ['one', 'two'], FRAGMENT + 'LDC.F32X4 R0, buf3[0];\n', vertex, HELD) is None, 'a buffer of the scene'
