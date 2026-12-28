@@ -10106,6 +10106,68 @@ pub(crate) mod trainer_battle_tests {
         }
     }
 
+    /// BUG-5e1a7bd4 (battle_scripts_1.s 2930-2937, field_screen_effect.c states 4-6): the money and "whited out!" are said IN the battle,
+    /// the field then says only where he scurried to, on black; after a poison faint they are said where he fell and only the last
+    /// page moves him.
+    #[test]
+    fn a_lost_battle_says_its_money_in_the_battle_and_the_way_home_on_black() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route1");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        session.state.party.push(mon);
+        session.state.player_name = Some("ASH".to_string());
+        let mut field = Field::new(0);
+        let mut screen = super::super::battle_screen::Screen::new(false);
+        start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
+        field.waiting = Some(Host::TrainerBattle { mode: 0, trainer: 102, flags: 0 });
+        field.trainer_bench.clear();
+        screen.battle.winner = Some(1);
+        let sum = firered_native_prototype::money(session.state.whiteout_money_loss());
+        say_battle_end(&mut field, &mut screen, &session);
+        let at = |p: &str| screen.battle.log.iter().position(|l| l.starts_with(p));
+        let (paid, out) = (at(&format!("ASH paid {sum} as the prize")), at("ASH whited out!"));
+        assert!(at("ASH lost against") < paid && paid < out && paid.is_some(), "{:?}", screen.battle.log);
+        let start = |world: &firered_native_prototype::World| {
+            let mut game = firered_native_prototype::Game::new(world, "route1");
+            game.position = Cell(12, 30);
+            Simulation {
+                went_through: false,
+                free: firered_native_prototype::free::Controller::new(&game),
+                free_vector: [0.; 2],
+                free_active: false,
+                free_prev: None,
+                world: world.clone(),
+                game,
+                displayed: Vec3::ZERO,
+                blend: true,
+                ticks: 0,
+                accumulator: 0.,
+                controls: Input::default(),
+                moving: false,
+                dirty: false,
+            }
+        };
+        let mut simulation = start(&world);
+        let Session { data, state, .. } = &mut session;
+        let (pages, problem) = white_out(&mut simulation, state, data, &mut field, Lost::Trainer);
+        assert_eq!(problem, None);
+        assert!(pages.len() == 1 && pages[0].starts_with("ASH scurried") && pages[0].contains("POKéMON from further harm") && !pages[0].contains("Pok"), "{pages:?}");
+        assert!(field.fade.is_held() && field.fade.overlay() == (false, 1.), "black from the first");
+        assert_ne!(simulation.game.map, "route1", "moved behind the black");
+        // Poisoned to the last: said where he fell, and only the last page takes him home.
+        let (mut field, mut simulation) = (Field::new(0), start(&world));
+        let (pages, _) = white_out(&mut simulation, state, data, &mut field, Lost::Poison);
+        assert!(pages.len() > 2 && !field.fade.is_held() && simulation.game.map == "route1", "{pages:?}");
+        let last = pages.len() - 1;
+        simulation.game.dialogue = Some(("Poison".into(), pages, 0));
+        whiteout_arrives(&mut field, &mut simulation);
+        assert_eq!(simulation.game.map, "route1");
+        simulation.game.dialogue.as_mut().unwrap().2 = last;
+        whiteout_arrives(&mut field, &mut simulation);
+        assert!(simulation.game.map != "route1" && field.fade.is_held());
+    }
+
     /// The battle's end in FireRed's words (say_battle_end): a trainer beaten says "Player defeated\n{class} {name}!" and
     /// the prize line, once; in the first battle OAK's lesson follows; a loss says the player is out of usable POKéMON
     /// and whom they lost against; an early rival's loss in the first battle has OAK pay.
