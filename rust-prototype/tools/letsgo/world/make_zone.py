@@ -3791,6 +3791,25 @@ def cover_at(cover, x, z):
     return out
 
 
+def shapeless(data):
+    """Whether every corner of the .glb `data` reads one point of its second coordinates: a card that takes its shape from a picture has none
+    there and is drawn as the flat polygon it is."""
+    n = struct.unpack_from('<I', data, 12)[0]
+    j, body = json.loads(data[20:20 + n]), data[28 + n:]
+    spans = []
+    for mesh in j.get('meshes', ()):
+        for primitive in mesh['primitives']:
+            at = primitive['attributes'].get('TEXCOORD_1')
+            if at is None:
+                return False
+            a = j['accessors'][at]
+            view = j['bufferViews'][a['bufferView']]
+            start = view.get('byteOffset', 0) + a.get('byteOffset', 0)
+            points = [struct.unpack_from('<2f', body, start + i * view.get('byteStride', 8)) for i in range(a['count'])]
+            spans.append(max(max(p[i] for p in points) - min(p[i] for p in points) for i in (0, 1)))
+    return bool(spans) and max(spans) < 0.01
+
+
 def forest_cover(romfs, world, work, asked):
     """(the low cover of a forest as Let's Go lays it, its files) from `asked` (dress.json `cover`): every clump of `materials` no taller than
     `low` cells in the `window` [x, z, cells a side] of the zone `from`, each a piece of its own at its own place in its cell, set on the floor.
@@ -3815,6 +3834,8 @@ def forest_cover(romfs, world, work, asked):
                 continue
             cut, (cx, cz), bottom = alone(model, faces, run)
             data, _ = zone_glb(cut, settings, pictures, 'piece', {'piece': (cx, cz, 1, 1)})
+            if shapeless(data):      # a flat green polygon with straight edges on the lawn under a fir (BUG-5e1a7bef)
+                continue
             uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
             write(os.path.join(world, uri), data)
             files |= {uri, *worn(data)}
