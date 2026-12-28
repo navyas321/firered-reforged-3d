@@ -6196,3 +6196,11 @@ def test_a_skinned_room_s_walls_and_their_top_wear_the_skin_too(tmp_path, monkey
     monkeypatch.setattr(make_zone, 'worn', lambda data: set())
     make_zone.kind_dress('romfs', str(tmp_path), str(tmp_path), 'room')
     assert [(row['material'], row.get('skin')) for row in asked[:2]] == [('w', 's'), ('c', 's')]
+
+
+def test_the_ground_under_a_cave_s_grass_is_no_leaves():
+    """Seafoam's paler squares (BUG-5e1a7bdf): shadowtable02_t is a tree's shade outdoors and a cave's floor here."""
+    ground = [dict(slot='GroundTex01', picture='grd002')]
+    assert make_zone.scenery_kinds.is_foliage('shadowtable02_t')
+    assert not make_zone.leaves('shadowtable02_t', ground)
+    assert make_zone.leaves('shadowtable02_t', [dict(slot='ShadowToonTable', picture='x')])
