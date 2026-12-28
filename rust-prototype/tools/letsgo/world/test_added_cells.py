@@ -252,3 +252,13 @@ def test_fire_red_s_tile_says_a_ladder_goes_up_where_a_name_has_no_floor(name, t
 def test_a_ladder_down_stays_down_and_floor_numbers_go_before_the_tile():
     assert [_ladder('navel_rock_b1f', 'navel_rock_fork', tile) for tile in (0x285, 0x2AF)] == ['ladder', 'ladder']
     assert _ladder('made_cave_1f', 'made_cave_b1f', 0x297) == 'ladder'
+
+
+def test_a_walk_one_flight_joins_lies_one_flight_under_the_ground_that_flight_goes_up_to():
+    """BUG-5e1a7bf9, Mt. Ember: the terrace's only way is a flight up to ground that other flights raise. It lay at 0, down a pit."""
+    stairs = {(2, 1): 0x2A, (0, 1): 0x2A, (0, 3): 0x2A}
+    rows = ['...', '.#.', '.#.', '.##', '.##']
+    got = added_cells.table(place(['...'] * 5, stairs), zone(rows))['heights']
+    summit, mid, lawn, terrace = got[0][0], got[2][0], got[4][0], got[2][2]
+    assert lawn == 0 and 0 < mid < summit, got
+    assert summit - terrace == summit - mid, got      # one flight's climb under it, as the lawn's other flight

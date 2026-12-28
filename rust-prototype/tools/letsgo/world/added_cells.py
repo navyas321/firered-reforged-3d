@@ -126,7 +126,9 @@ def _flights(stairs):
 
 def _raised(asked):
     """{level: its height over the lowest}: each (low, high, climb, step) sets the high one `step` over the low one where it does not already
-    stand `climb` over it. An asking that would put a level above itself is left out."""
+    stand `climb` over it. An asking that would put a level above itself is left out. A level that stands over none and is joined to one
+    other alone lies a `step` under it (Mt. Ember's terrace: its one flight goes up to ground raised by other ways, and it lay at 0, six
+    cells down a pit with the camera in its wall, BUG-5e1a7bf9)."""
     above, kept = {}, []
     for low, high, climb, step in asked:
         seen, stack = set(), [high]
@@ -145,6 +147,14 @@ def _raised(asked):
             if heights.get(high, 0) - heights.get(low, 0) < climb:
                 heights[high] = heights.get(low, 0) + step
                 moved = True
+    over = {high for _, high, _, _ in kept}
+    for level in {low for low, _, _, _ in kept} - over:
+        joined = {(high, step) for low, high, _, step in kept if low == level}
+        if len({high for high, _ in joined}) == 1:
+            high = next(iter(joined))[0]
+            under = heights.get(high, 0) - max(step for _, step in joined)
+            if under > heights.get(level, 0):
+                heights[level] = under
     return heights
 
 
