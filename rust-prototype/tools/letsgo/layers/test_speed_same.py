@@ -45,3 +45,19 @@ def test_a_blocker_s_cell_parts_the_same_with_the_open_distances_held():
     cells = {"a": (7, 0), "b": (1, 0)}
     held = anchors.distances(walked, (0, 0), None)
     assert lines._parted(walked, None, {(4, 0)}, (0, 0), cells) == lines._parted(walked, None, {(4, 0)}, (0, 0), cells, held) == {"a"}
+
+
+def test_what_setup_hands_the_anchoring_workers_crosses_to_them(tmp_path, monkeypatch):
+    """Setup's own rows' reading and a field's scripts (field.json) go to workers started afresh: nothing of them may be a function made inside
+    another, and the step runs to its end with them."""
+    import pickle
+
+    import alias
+    from test_plan import world
+    from test_walks import FIELD
+    pickle.dumps(alias.read(alias.ROWS))
+    here = world(tmp_path / "a", field=FIELD, coords=[{"at": [1, 2], "type": "trigger", "script": "Made_EventScript_Trigger"}])
+    monkeypatch.setattr(plan, "SIDE_BY_SIDE", 0)
+    monkeypatch.setenv("FR3D_IMPORT_WORKERS", "2")
+    apart = world(tmp_path / "b", field=FIELD, coords=[{"at": [1, 2], "type": "trigger", "script": "Made_EventScript_Trigger"}])
+    assert written(tmp_path, "here", here) == written(tmp_path, "apart", apart)

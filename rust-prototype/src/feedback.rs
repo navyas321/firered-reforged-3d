@@ -26,6 +26,8 @@ struct Params {
     colour: vec4<f32>,
     // The radial blur: the point across and down, how strongly, how many takes.
     blur: vec4<f32>,
+    // The colour correction: how far the colours are turned over.
+    correct: vec4<f32>,
 };
 
 @group(1) @binding(0) var<uniform> params: Params;
@@ -33,6 +35,13 @@ struct Params {
 @group(1) @binding(2) var scene_sampler: sampler;
 @group(1) @binding(3) var last: texture_2d<f32>;
 @group(1) @binding(4) var last_sampler: sampler;
+
+fn turned_over(light: vec3<f32>) -> vec3<f32> {
+    let c = clamp(light, vec3<f32>(0.0), vec3<f32>(1.0));
+    let shown = select(1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3<f32>(0.0031308));
+    let over = 1.0 - shown;
+    return select(pow((over + 0.055) / 1.055, vec3<f32>(2.4)), over / 12.92, over <= vec3<f32>(0.04045));
+}
 
 @fragment
 fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
@@ -45,6 +54,8 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
         }
         now = now / f32(takes + 1);
     }
+    // Turned over as the screen stores them, not as light (a reading).
+    now = mix(now, turned_over(now), params.correct.x);
     let wide = vec2<f32>(params.place.w, 1.0);
     let off = (in.uv - 0.5) * wide;
     let s = sin(-params.place.z);
@@ -74,6 +85,8 @@ pub(super) struct FeedbackMaterial {
     colour: Vec4,
     #[uniform(0)]
     blur: Vec4,
+    #[uniform(0)]
+    correct: Vec4,
     #[texture(1)]
     #[sampler(2)]
     scene: Handle<Image>,
@@ -138,10 +151,11 @@ pub(super) fn update(
     // The pass runs for the kept picture, the blur, or both.
     let wanted = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).map(|m| (m, m.frame(l.turn, l.t)))).and_then(|(m, frame)| {
         let (fb, blur) = (m.feedback(frame), m.blur(frame));
-        (fb.is_some() || blur.is_some()).then(|| (fb.unwrap_or(Feedback::NEUTRAL), Vec4::from_array(blur.unwrap_or_default()), frame))
+        let turned = m.inversion(frame);
+        (fb.is_some() || blur.is_some() || turned > 0.).then(|| (fb.unwrap_or(Feedback::NEUTRAL), Vec4::from_array(blur.unwrap_or_default()), turned, frame))
     });
     let size = images.get(&scene.0).map(|i| i.size());
-    let (Some((fb, blur, frame)), Some(size)) = (wanted, size) else {
+    let (Some((fb, blur, turned, frame)), Some(size)) = (wanted, size) else {
         if let Some(run) = kept.run.take() {
             end(&mut c, &run);
         }
@@ -153,6 +167,9 @@ pub(super) fn update(
     let aspect = size.x as f32 / size.y.max(1) as f32;
     if kept.run.is_none() {
         kept.run = Some(start(&mut c, &mut images, &mut materials, scene.0.clone(), size, frame, params(fb, 1., 0, aspect), blur));
+        if let Some(m) = kept.run.as_ref().and_then(|r| materials.get_mut(&r.material)) {
+            m.correct.x = turned;
+        }
         return;
     }
     let Some(run) = kept.run.as_mut() else { return };
@@ -167,6 +184,7 @@ pub(super) fn update(
     if let Some(m) = materials.get_mut(&run.material) {
         (m.place, m.colour) = params(fb, frames, run.drawn, aspect);
         m.blur = blur;
+        m.correct.x = turned;
         m.last = run.images[run.into ^ 1].clone();
     }
     if let Ok(mut show) = shows.get_mut(run.show) {
@@ -181,7 +199,7 @@ fn start(c: &mut Commands, images: &mut Assets<Image>, materials: &mut Assets<Fe
         images.add(image)
     };
     let pictures = [picture(), picture()];
-    let material = materials.add(FeedbackMaterial { place, colour, blur, scene, last: pictures[1].clone() });
+    let material = materials.add(FeedbackMaterial { place, colour, blur, correct: Vec4::ZERO, scene, last: pictures[1].clone() });
     // After the scene's camera (order -1), before the window's (order 1).
     let camera = c.spawn((Camera2d, Camera { target: RenderTarget::Image(pictures[0].clone().into()), order: 0, clear_color: bevy::camera::ClearColorConfig::Custom(Color::NONE), ..default() }, Msaa::Off)).id();
     let full = Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() };

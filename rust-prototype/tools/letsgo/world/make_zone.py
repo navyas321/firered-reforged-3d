@@ -2331,7 +2331,7 @@ def stair_beyond(zone, x, z):
 def kept_open(zone, blind):
     """`blind` (the shut cells nobody sees, to be walled) without a way out between trees and without a stair lying past a way out: nothing
     stands there (BUG-5e1a7bc4, BUG-5e1a7bc7)."""
-    open_ = way_cleared(zone) | made_ground.shut_flights(zone)
+    open_ = way_cleared(zone) | made_ground.shut_flights(zone) | made_ground.shut_sand(zone)
     return [c for c in blind if tuple(c) not in open_]
 
 
@@ -2794,6 +2794,23 @@ def hides(rows, profile, pitch, cell, floors):
     return out
 
 
+def covered(rows, profile, pitch, point, floors):
+    """Whether a tree of `rows` shows over the ground `point` (x, z) to play's camera: at `pitch` degrees down a part at height y shows over
+    the ground y / tan(pitch) north of the tree's foot, so a crown's edge on the plan says nothing of what is seen (BUG-5e1a7bc4). `profile`
+    and `floors` as hides() takes them; the lines are taken as parallel."""
+    px, pz = point
+    ground, slope = floors(int(px), int(pz)), math.tan(math.radians(pitch))
+    for row in rows:
+        (ax, _, az), size = row['at'], row['scale'][0]
+        foot = floors(int(ax), int(az))
+        for (y0, r0), (y1, r1) in zip(profile, profile[1:]):
+            for k in range(9):
+                y, r = y0 + (y1 - y0) * k / 8, r0 + (r1 - r0) * k / 8
+                if math.hypot(px - ax, pz - (az - (foot + y * size - ground) / slope)) <= r * size:
+                    return True
+    return False
+
+
 WAY_LEAST = 0.3      # a tree that would fall under this share of its size is not stood at all
 
 
@@ -2841,19 +2858,21 @@ def way_shades(zone, pieces):
     rows, files = [], set()
     if not walls or zone.get('tileset') in WOODS:      # out of a wood FireRed draws a bright path, never a dark gap
         return rows, files
-    for d, _, run in way_runs(zone):      # the dark lies on the way's shut cells and a lip of the first walked row
+    # the dark is a soft shade from the door row's middle to one cell past the foot row, a cell and a half past the way at each side: its
+    # edges run in under the three firs' crowns and end on no lawn the camera sees
+    for d, _, run in way_runs(zone):
         if not run:
             continue
         dx, dz = WAY[d['dir']]
         xs, zs = [c[0] for c in d['cells']], [c[1] for c in d['cells']]
         x0, x1, z0, z1 = min(xs), max(xs), min(zs), max(zs)
         dark = min(len(run) - 1, 2)
-        long = 1.5 * dark or 0.75
+        long = dark + 2.5
         wide = x1 - x0 + 1 if dz else z1 - z0 + 1
-        uri, used, _, _ = pieces.by_rule('way_shade', wide)
+        uri, used, _, _ = pieces.by_rule('way_shade', wide + 3)
         height = zone['heights'][z0][x0] / 100 if 'heights' in zone else 0.0
-        x = (x0 + x1 + 1) / 2 if dz else (x0 - dark if dx < 0 else x1 + 1 + dark) - dx * long / 2
-        z = (z0 + z1 + 1) / 2 if dx else (z0 - dark if dz < 0 else z1 + 1 + dark) - dz * long / 2
+        x = (x0 + x1 + 1) / 2 if dz else x0 + 0.5 + dx * long / 2
+        z = (z0 + z1 + 1) / 2 if dx else z0 + 0.5 + dz * long / 2
         rows.append(dict(model=uri, at=[x, round(height + 0.02, 4), z], turn=next(t for side, t in made_edges.SIDES if side == (-dx, -dz)), scale=[1, 1, round(long / made_gates.SHADE_DEEP, 4)]))
         files |= {uri, *used}
     return rows, files
@@ -2882,6 +2901,21 @@ def way_runs(zone):
             rows.append(row)
             k += 1
         out.append((d, sides, rows))
+    return out
+
+
+def mouth_feet(zone):
+    """[(x, z)]: where FireRed's three firs of a mouth stand, at every way north between trees from outside a wood: the middle of the base row
+    of the fir at each side and of the fir behind the dark that closes the way (BUG-5e1a7bc4)."""
+    if zone.get('tileset') in WOODS:
+        return []
+    out = []
+    for d, _, run in way_runs(zone):
+        if d['dir'] != 'north' or not run:
+            continue
+        xs, door = [c[0] for c in d['cells']], d['cells'][0][1]
+        x0, x1 = min(xs), max(xs)
+        out += [(x0 - 1.0, door + 0.5), (x1 + 2.0, door + 0.5), ((x0 + x1 + 1) / 2, door - (len(run) - 1) - 0.5)]
     return out
 
 
@@ -3025,20 +3059,21 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     cells, out = zone.get('cells', []), []
     # a way out takes no plant, neither the kind's own length nor its block: its cell and the one past it stay open lawn or path
     open_ways = {(x, z) for x, z in way_cells(zone) if zone.get('walls') and 0 <= z < len(zone['walls']) and 0 <= x < len(zone['walls'][z]) and zone['walls'][z][x] in PLANTS}
-    cleared = way_cleared(zone)
+    cleared = way_cleared(zone) | made_ground.shut_sand(zone)
     taken = set(taken) | open_ways | cleared | made_ground.pier_heads(zone) | made_ground.shut_flights(zone) | {(x, z) for x, z, _ in zone.get('hall_deck', ())}      # (a harbour hall's deck is pier: no wall piece)
     open_ = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '# ~'}
     wet = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~'}
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
-    for x, z in sorted(open_, key=lambda c: (c[1], c[0])):
-        kind = zone.get('floor_kinds', {}).get(zone['floor'][z][x]) if 'floor' in zone else None
+    sand = made_ground.shut_sand(zone)      # path as far as the side strips go; nothing else of the dress is laid on it (BUG-5e1a7bc4)
+    for x, z in sorted(open_ | sand, key=lambda c: (c[1], c[0])):
+        kind = 'path' if (x, z) in sand else zone.get('floor_kinds', {}).get(zone['floor'][z][x]) if 'floor' in zone else None
         model = dress['floor'].get(kind) or next(iter(dress['floor'].values()))
         if kind == 'path' and dress.get('path_sides'):      # its strips on the sides that meet grass: a neighbour in the zone that is no path and no water
             sides = sum(1 << i for i, (dx, dz) in enumerate(made_land.PATH_SIDES)
                         if 0 <= z + dz < len(cells) and 0 <= x + dx < len(cells[z + dz]) and cells[z + dz][x + dx] != '~'
-                        and zone['floor_kinds'].get(zone['floor'][z + dz][x + dx]) != 'path')
+                        and (x + dx, z + dz) not in sand and zone['floor_kinds'].get(zone['floor'][z + dz][x + dx]) != 'path')
             model = dress['path_sides'].get(sides, model)
-        if ground or model in dress.get('path_sides', {}).values():
+        if ground and (x, z) not in sand or model in dress.get('path_sides', {}).values():
             out.append(dict(model=model, at=[x + 0.5, height(x, z) if ground else round(height(x, z) + 0.01, 4), z + 0.5], turn=0, scale=[1, 1, 1], dress=FLOOR))
     if dress.get('litter'):
         kept = set(busy) | {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', [])} | {tuple(t['cell']) for t in zone.get('spots', [])}
@@ -3137,11 +3172,27 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     for x, z in blocks:
         fours |= {(x + i, z + k) for i in (0, 1) for k in range(3 if (x, z) in feet else 2)}
     dark = {(x, z) for x, z in way_cleared(zone) if cells[z][x] == '#'}
+    # the mouth of a way between trees: its three firs on FireRed's feet, and every rank behind them full (BUG-5e1a7bc4)
+    mouth = mouth_feet(zone)
+    behind = [(min(a for a, _ in mouth[i:i + 2]) - 1, max(a for a, _ in mouth[i:i + 2]), int(mouth[i][1])) for i in range(0, len(mouth), 3)]
+    left = list(mouth)
+
+    def fir(at_x, ground, at_z, grow):
+        out.append(dict(model=dress['wall'], at=[at_x, round(ground + dress.get('wall_lift', 0) * grow, 4), at_z], turn=0,
+                        scale=[round(dress['wall_scale'] * grow, 4)] * 3, dress=True))
+
     for x, z in blocks:      # the firs at a way's mouth fill their two cells (BUG-5e1a7bc4)
         near = any(max(abs(x + i - a), abs(z + k - b)) <= 2 for i in (0, 1) for k in range(3 if (x, z) in feet else 2) for a, b in dark)
-        grow = MOUTH if near else 1
-        out.append(dict(model=dress['wall'], at=[x + 1.0, round(height(x, z) + dress.get('wall_lift', 0) * grow, 4), z + (2.0 if (x, z) in feet else 1.0)], turn=0,
-                        scale=[round(dress['wall_scale'] * grow, 4)] * 3, dress=True))
+        grow = MOUTH if near or any(x <= x1 and x + 1 >= x0 and z < door for x0, x1, door in behind) else 1
+        stand = x + 1.0, z + (2.0 if (x, z) in feet else 1.0)
+        foot = next((f for f in left if f[0] == stand[0] and 0 <= f[1] - stand[1] <= 0.75), None)
+        if foot:
+            left.remove(foot)
+            fir(foot[0], height(int(foot[0]), int(foot[1])), foot[1], MOUTH)
+        else:
+            fir(stand[0], height(x, z), stand[1], grow)
+    for a, b in left if 'wall_scale' in dress else ():      # a foot no block stood on has its own fir
+        fir(a, height(int(a), int(b)), b, MOUTH)
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
             if (x, z) in wood:      # a forest of firs: a tree stands by its room, not one to every cell

@@ -63,14 +63,17 @@ def stood(t, row):
     return np.stack([x * np.cos(turn) + z * np.sin(turn), p[..., 1], z * np.cos(turn) - x * np.sin(turn)], -1) + np.array(row['at'], float)
 
 
-def covered(t):
-    """{(x, z)}: the cells with a face of `t` that is nearer flat than upright over one of the points AT."""
+STEEP = 0.25      # a flight's face: a normal this far off upright still lies under one who climbs it (2.2 cells a cell and more)
+
+
+def covered(t, least=0.5):
+    """{(x, z)}: the cells with a face of `t` that is nearer flat than upright (its normal's height at least `least`) over one of the points AT."""
     if not len(t):
         return set()
     a, b, c = t[:, 0], t[:, 1], t[:, 2]
     normal = np.cross(b - a, c - a)
     d = (b[:, 2] - c[:, 2]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (a[:, 2] - c[:, 2])
-    flat = (d != 0) & (np.abs(normal[:, 1]) >= 0.5 * np.linalg.norm(normal, axis=1))
+    flat = (d != 0) & (np.abs(normal[:, 1]) >= least * np.linalg.norm(normal, axis=1))
     a, b, c, d = a[flat], b[flat], c[flat], d[flat]
     low = np.floor(np.minimum(np.minimum(a, b), c)[:, [0, 2]]).astype(int)
     size = np.ceil(np.maximum(np.maximum(a, b), c)[:, [0, 2]]).astype(int) - low
@@ -87,14 +90,14 @@ def covered(t):
     return set(zip(x[inside].tolist(), z[inside].tolist()))
 
 
-def drawn(world, name, pieces):
+def drawn(world, name, pieces, least=0.5):
     """(the cells, in its own frame, a place's own model and placed pieces draw under, those of them they draw land under); `pieces`: what
     was read of the pieces so far."""
     every, land = set(), set()
 
     def add(t, wet):
-        every.update(covered(t))
-        land.update(covered(t[~wet]))
+        every.update(covered(t, least))
+        land.update(covered(t[~wet], least))
 
     model = os.path.join(world, 'models', name + '.glb')
     if os.path.isfile(model):
@@ -117,10 +120,11 @@ def drawn(world, name, pieces):
 def floored(zone):
     """{(x, z)}: the cells Let's Go's own data calls land, walked or not: a floor of a kind that is no water (grid.py SEA), or a walked
     cell that is no water cell."""
-    water = {key for key, kind in (zone.get('floor_kinds') or {}).items() if 'col_' + kind in grid.SEA}
+    water = {key for key, kind in (zone.get('floor_kinds') or {}).items() if 'col_' + kind in grid.SEA or kind == 'waterfall'}
     under = zone.get('floor') or []
     return {(x, z) for z, row in enumerate(zone.get('cells', [])) for x, c in enumerate(row)
-            if c == '.' or c != '~' and z < len(under) and x < len(under[z]) and under[z][x] != ' ' and under[z][x] not in water}
+            if c == '.' and not (z < len(under) and x < len(under[z]) and (zone.get('floor_kinds') or {}).get(under[z][x]) == 'waterfall')
+            or c not in '.~' and z < len(under) and x < len(under[z]) and under[z][x] != ' ' and under[z][x] not in water}
 
 
 def report(world, say, only=None):
@@ -160,6 +164,12 @@ def report(world, say, only=None):
                 left = {(x, z) for x, z in left if (x - dx, z - dz) not in theirs}
                 wet |= {(x, z) for x, z in dry if (x - dx, z - dz) in theirs}
                 dry = {(x, z) for x, z in dry if (x - dx, z - dz) not in their_land}
+            floor, kinds = zone.get('floor') or [], zone.get('floor_kinds') or {}
+            flights = {(x, z) for x, z in left | dry if z < len(floor) and x < len(floor[z]) and kinds.get(floor[z][x]) == 'stairs'}
+            if flights:      # a flight's face is steep and is drawn under him all the same
+                steep, steep_land = drawn(world, name, pieces, STEEP)
+                left -= steep & flights
+                dry -= steep_land & flights
         except Exception as e:      # a count: it stops no run
             if stopped.not_the_maps(e):
                 raise

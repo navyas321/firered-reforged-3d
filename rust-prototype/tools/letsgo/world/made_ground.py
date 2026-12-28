@@ -235,6 +235,15 @@ def shut_flights(zone):
     return {(x, z) for z, row in enumerate(zone.get('cells', ())) for x, c in enumerate(row) if c == '#' and floor and kinds.get(floor[z][x]) == 'stairs'}
 
 
+def shut_sand(zone):
+    """{(x, z)}: the shut cells of a town or a route FireRed draws as a path's sand (walls letter `g`): the sand it draws past a way out on
+    BLOCKED cells (BUG-5e1a7bc4). The made ground lays path there and nothing of any maker's stands on it."""
+    walls = zone.get('walls')
+    if zone.get('kind') not in ('town', 'route') or not walls:
+        return set()
+    return {(x, z) for z, row in enumerate(zone.get('cells', ())) for x, c in enumerate(row) if c == '#' and walls[z][x] == 'g'}
+
+
 def sunk_bed(zone):
     """How far under its water's line a fall's ground lies: a bed, as under a pool; nothing where no water can be made (`dry_falls`)."""
     return 0.0 if zone.get('dry_falls') else BED
@@ -676,6 +685,7 @@ def surface(zone, tops):
     fall = lambda cell: -1 if edge is not None and cell[1] > edge else 1
     wells = {tuple(c) for c in zone.get('wells', ())}
     heads = pier_heads(zone)
+    sand = shut_sand(zone)
     tops_, faced = rock_field(zone)
     out = {}
     for (x, z), (cx, cz) in past.items():
@@ -702,7 +712,7 @@ def surface(zone, tops):
                                               for m, n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))):
                     top = 0      # a bank a step above the water is that cell's face already: no block stands on it
                 own = kind_at(x, z)      # a shut cell on a beach is drawn with the sand it was given (shut_ground)
-                under = own if own in BARE and zone.get('kind') in ('town', 'route') else plain
+                under = 'path' if (x, z) in sand else own if own in BARE and zone.get('kind') in ('town', 'route') else plain
                 here = [(h + top, 'lid') if top else (h, 'plank' if (x, z) in heads else under)] * 2
             elif (x, z) in stairs or (x, z) in falls:      # the north half higher; the cell's middle height between them
                 quarter = (stairs.get((x, z)) or falls[x, z])[1] / 4
@@ -1442,12 +1452,15 @@ def course_mesh(courses, wear):
             for line in (tuple(left), tuple(right)):
                 foot, top, done, ys = line[0][1], line[-1][1], 0.0, set()
                 for c in made:
-                    ys |= {round(foot + (top - foot) * (done + r['up'] * c['high']) / total, 4) for r in c['rows']}
+                    full = c['rows'][-1]['back']
+                    ys |= {(round(foot + (top - foot) * (done + r['up'] * c['high']) / total, 4),
+                            round(r['back'] / full - r['up'], 3) + 0.0 if abs(full) > 0.05 else 0.0) for r in c['rows']}
                     done += c['high']
                 heights_of.setdefault(line, []).append(ys)
     # two sides of different courses on one line bent it each its own way and the sky showed between them: such a line stays straight, and
     # both take every row point of either on it
-    uneven = {line: set().union(*all_) for line, all_ in heights_of.items() if any(ys != all_[0] for ys in all_)}
+    # (the same heights with other leans do too: cliff01 beside cliff04, FOUR ISLAND (38, 27))
+    uneven = {line: {y for ys in all_ for y, _ in ys} for line, all_ in heights_of.items() if any(ys != all_[0] for ys in all_)}
 
     def with_rows(line):
         out = [line[0]]
