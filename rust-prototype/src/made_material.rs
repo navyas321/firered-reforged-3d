@@ -175,7 +175,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if (p.added.y > 2.5) {
         colour = mix(p.second.rgb, p.first.rgb, table.x) * t.rgb + vec3<f32>(table.y);
         if (p.join.z > 0.5) {
-            colour += vec3<f32>(textureSampleLevel(shine, shine_sampler, own_place, 0.0).r);
+            // Its own highlight, as on the models (their gloss power, 3): added all over, a coin was white.
+            var sun = vec3<f32>(0.0, 1.0, 0.0);
+            if (lights.n_directional_lights > 0u) {
+                sun = lights.directional_lights[0].direction_to_light;
+            }
+            let n = normalize(in.world_normal);
+            let eye = normalize(view.world_position - in.world_position.xyz);
+            let mirrored = reflect(-sun, n);
+            let gloss = pow(clamp(dot(mirrored, eye), 0.0, 1.0), 3.0) * clamp(dot(n, sun), 0.0, 1.0);
+            colour += vec3<f32>(textureSampleLevel(shine, shine_sampler, own_place, 0.0).r * gloss);
         }
     } else if (p.added.y > 1.5) {
         colour = p.first.rgb * t.rgb + p.second.rgb;
