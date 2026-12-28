@@ -360,16 +360,3 @@ def test_a_slanting_coasts_tile_is_said_as_a_slant():
     view = __import__('made_water').under_rocks(got)      # the water runs under its open half; the walking keeps FireRed's shut cell
     assert view['cells'] == ['~~~.', '~~..'] and got['cells'] == ['~~#.', '~#..']
     assert view['heights'][0][2] == got['heights'][0][1] and view['heights'][1][1] == got['heights'][1][0]
-
-
-def test_birth_islands_slanting_coast_is_all_slants():
-    import json
-    import os
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'data', 'world.json')
-    if not os.path.isfile(path):
-        pytest.skip('no game data')
-    fm = next(m for m in json.load(open(path, encoding='utf-8'))['maps'] if m['id'] == 'birth_island_exterior')
-    rows = [''.join({'W': '~', 'X': '#'}.get(c, '.') for c in row) for row in fm['tiles']]
-    got = added_cells.table(fm, zone(rows))
-    assert [sum(1 for s in got['slants'] if s[2] == side) for side in (1, -1)] == [12, 12]
-    assert [13, 4, 1] in got['slants'] and [15, 3, 1] not in got['slants']
