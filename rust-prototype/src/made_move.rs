@@ -4425,6 +4425,40 @@ mod tests {
         assert!(off(at(20.)).iter().all(|v| v.abs() < 1e-4), "{:?}", off(at(20.)));
     }
 
+    /// BUG-5e1a7c20: EGG BOMB's egg flew by turns high and under the ground. Its file's shake is one half wave (`sdec` 0 to `edec` 0.5)
+    /// whose size grows: the egg's lob, one flight, not a jitter about the straight way.
+    #[test]
+    fn egg_bombs_egg_flies_one_arch_to_the_foe() {
+        let move_of = |shake: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":60,"end":90,"steps":[
+                    {{"at":34,"to":71,"do":"model","handle":1,"file":"egg.gfbmdl"}},
+                    {{"at":34,"to":34,"do":"model_place","handle":1,"who":0,"node":5,"pos":[0,0,0]}},
+                    {{"at":36,"to":73,"do":"model_place","handle":1,"who":1,"node":15,"pos":[0,0,0]}}{shake}]}},
+                  "files":{{}},"models":{{"egg.gfbmdl":"models/egg.glb"}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let lobbed = move_of(r#",{"at":34,"to":73,"do":"model_shake","handle":1,"srate":0,"erate":100,"sdec":0,"edec":0.5,"axis":1}"#);
+        let straight = move_of("");
+        // (30 pictures a second)
+        let frames: Vec<f32> = (17..=35).map(|n| (n * 2) as f32).collect();
+        let at = |m: &Made, f: f32| m.models(f, anchor)[0].pos;
+        let way = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt();
+        let step = way(at(&straight, 34.), at(&straight, 71.)) / 17.;
+        let mut highest = 0f32;
+        for pair in frames.windows(2) {
+            let moved = way(at(&lobbed, pair[0]), at(&lobbed, pair[1]));
+            assert!(moved < 2. * step + 0.25, "frame {}: {moved} m in one picture", pair[1]);
+        }
+        for &f in &frames {
+            let over = at(&lobbed, f)[1] - at(&straight, f)[1];
+            assert!(over > -1e-3, "frame {f}: {over} m under its way");
+            highest = highest.max(over);
+        }
+        assert!(highest > 0.4, "no arch: {highest}");
+    }
+
     /// BUG-c6de142b, FLAME WHEEL's `fire_plus`: the keys at the particle's age, both alphas inside the sum, its own apart.
     #[test]
     fn a_dissolving_particle_carries_its_keys_and_both_alphas() {
