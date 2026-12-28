@@ -2035,3 +2035,8 @@ def test_a_components_quarter_turn_turns_each_cell_of_its_cards_picture():
     assert out.size == (2, 8)           # each cell stands, the sheet keeps its two cells
     assert [(x, y) for y in range(8) for x in range(2) if out.getpixel((x, y))] == [(0, 1), (0, 5)]
     assert bd_particles.component_picture(sheet, 1.0, 1.0, down=2, turn=0.0).tobytes() == sheet.tobytes()
+
+
+def test_earthquakes_two_words_hold_no_move():
+    move = {'unread': [{'code': '0x58', 'count': 1, 'frames': [20]}], 'steps': [{'do': 'particle', 'file': 'a'}]}
+    assert made.lacks(move, {'a': [{'shape': 'points'}]}, {}) == []

@@ -3383,6 +3383,19 @@ mod tests {
         assert!(at.iter().any(|p| p[1].abs() > 0.05) && at.iter().any(|p| out(p) < 0.95) && at.iter().any(|p| out(p) > 1.05), "{at:?}");
     }
 
+    /// EARTHQUAKE's stones: born at the points of its crack's mesh, with no way of their own, and thrown up by the emitter's push.
+    #[test]
+    fn stones_born_on_a_mesh_rise_from_its_points_to_the_end_of_the_move() {
+        let m = lone(r#"{"count":15,"life":90,"size":[1,1,1],"shape":"points","radius":[1,1,1],"speed":0,"push":3,"direction":[0,1,0],"points":[[100,0,0,0,0,0],[-100,0,0,0,0,0]]}"#);
+        for frame in 0..=100 {
+            assert!(m.sprites(frame as f32, anchor).iter().all(|s| s.pos.iter().all(|v| v.is_finite())), "frame {frame}");
+        }
+        let (born, risen) = (m.sprites(0., anchor), m.sprites(10., anchor));
+        let from = anchor(0, 0).pos;
+        assert!(born.len() == 15 && born.iter().all(|s| ((s.pos[0] - from[0]).abs() - 1.).abs() < 1e-3), "at the two points");
+        assert!(risen.iter().zip(&born).all(|(now, then)| now.pos[1] > then.pos[1]), "each up from where it was born");
+    }
+
     #[test]
     fn particles_of_a_points_shape_are_born_at_its_points_and_fly_out_along_their_ways() {
         let m = lone(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"points","radius":[1,1,1],"speed":10,"points":[[100,0,0,1,0,0],[-100,0,0,-1,0,0]]}"#);
