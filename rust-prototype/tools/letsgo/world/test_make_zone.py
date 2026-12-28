@@ -6148,3 +6148,11 @@ def test_a_patch_of_a_picture_the_game_turns_is_written_turned(tmp_path):
         return make_zone.counter_patch((('m', [dict(shader=shader, maps=maps)], Seen), 0, 1.0), make_zone.band_patch)
     (u, v, side), (tu, tv, _) = patch('FieldCliffShader'), patch('FieldObjectShader_Emission')
     assert v + side <= 0.5 and (tu, tv) == (u, 1.0 - v - side)
+
+
+def test_a_house_s_front_beside_its_door_takes_no_fir():
+    """One Island's Center: a fir stood before its window (BUG-5e1a7be1)."""
+    zone = dict(zone='z', kind='town', walls=['tthh ?htt'], doors=[dict(cells=[[4, 0]], dir=None, to='z_center')])
+    assert make_zone.house_fronts(zone)['walls'] == ['tthh hhtt']
+    assert make_zone.house_fronts(dict(zone, walls=['tthh ??tt']))['walls'] == ['tthh ??tt']
+    assert make_zone.house_fronts(dict(zone, doors=[dict(cells=[[4, 0]], dir='south', to='z')]))['walls'] == ['tthh ?htt']
