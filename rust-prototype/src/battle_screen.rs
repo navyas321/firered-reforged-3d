@@ -2500,7 +2500,8 @@ fn chooser_help(team: &TeamPick, ui: bool, pad: &super::gamepad::Pad) -> String 
 
 /// The battle text with a prompt under it, or the prompt alone (`alone`: FireRed's window is cleared for it).
 fn prompt_in_box(shown: &str, prompt: &str, alone: bool) -> String {
-    if alone { prompt.to_string() } else { format!("{shown}\n{prompt}") }
+    // (a question the box already holds, printed as its line, stands once)
+    if alone || shown == prompt { prompt.to_string() } else { format!("{shown}\n{prompt}") }
 }
 
 /// The bag's controls, in the hint pill under its question (they were the message's third line).
@@ -5275,6 +5276,19 @@ mod tests {
         let ask = |shift| crate::battle_screen::UseNext { cursor: 0, answer: None, first: 1, single: false, shift };
         assert_eq!(crate::battle_screen::next_question(&ask(true)), None, "the SHIFT question has no \"Use next\" line");
         assert_eq!(crate::battle_screen::next_question(&ask(false)), Some("Use next POKéMON?"));
+    }
+}
+
+#[cfg(test)]
+mod said_once_tests {
+    use super::*;
+
+    /// BUG-5e1a7c16: the question was printed as a page, then put under itself when YES and NO came up.
+    #[test]
+    fn a_question_already_in_the_box_is_not_put_under_itself() {
+        let text = prompt_in_box(USE_NEXT_LINE, USE_NEXT_LINE, false);
+        assert_eq!(text.matches(USE_NEXT_LINE).count(), 1, "{text:?}");
+        assert_eq!(prompt_in_box("PIKACHU fainted!", USE_NEXT_LINE, false), "PIKACHU fainted!\nUse next POKéMON?");
     }
 }
 
