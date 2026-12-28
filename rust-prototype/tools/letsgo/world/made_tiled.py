@@ -28,6 +28,9 @@ SETS = {
         ((0x369, 0x36A), 'post', (0.04, 1.2)),      # the roof's aerials
         (_COUNTER_STAND + _FLOOR_LAMPS + (0x2A8, 0x2A9, 0x2AA, 0x2AB, 0x2B9, 0x2C1, 0x2E8, 0x2F0), 'counter', None),      # 0x2E8: over the console; 0x2B9, 0x2C1: the arm under the lobby's partition
     ],
+    'silph_co': [
+        ((0x99, 0x395), 'cell', {'from': 't005r0101', 'part': 'box01_1'}),      # the Rocket Warehouse's crate stacks
+    ],
     'safari_zone_building': [
         ((0x296,), 'cell', {'from': 'r025r0101', 'part': 'plant01'}),
         ((0x291,), 'cell', {'from': 'r005r0101', 'part': 'chair05_01'}),      # FireRed's round stool
