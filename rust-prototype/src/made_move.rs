@@ -389,6 +389,10 @@ pub struct Emitter {
     pub arc_from: f32,
     /// Let's Go: a circle in this many equal parts, one particle to each in turn (0: each by chance).
     pub parts: u32,
+    /// Let's Go: a line's own length and centre (-1: from the node on, 0: about it, 1: up to it); none: the radius says the line.
+    pub line: Option<[f32; 2]>,
+    /// Let's Go: the line in this many equal parts, each particle born taking the next one up (0: each by chance).
+    pub line_parts: u32,
     /// Let's Go: a ball in this many equal parts, one particle to each (0: each by chance).
     pub sphere_parts: u32,
     /// The `points` shape: where particles are born and the way they fly, [x, y, z, nx, ny, nz] each.
@@ -1146,6 +1150,17 @@ fn point_of(points: &[[f32; 6]], r: f32) -> ([f32; 3], [f32; 3]) {
     let at = ((r * points.len() as f32) as usize).min(points.len().saturating_sub(1));
     let Some(p) = points.get(at) else { return ([0.; 3], [0.; 3]) };
     ([p[0], p[1], p[2]], [p[3], p[4], p[5]])
+}
+
+/// Which one born of its loop a particle is, from 0 up, by the number `births` gave it (`count` to a wave; a later burst's and
+/// one born by rate or by the way gone count from their own first).
+fn born_number(index: u32, count: u32) -> u32 {
+    let n = index % 100_000;
+    match n {
+        0..50_000 => n / 1009 * count + n % 1009,
+        70_000.. => n - 70_000,
+        _ => n % 1009,
+    }
 }
 
 /// Where on an emitter's shape a particle is born, in shares of the radius per axis, and the way it flies from there. `r` are its
@@ -2400,6 +2415,10 @@ impl Made {
         let (from, way) = if e.shape == "points" { point_of(&e.points, own[0]) } else if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else { birth(&e.shape, e.arc, e.arc_from, own) };
         // Where on the shape, and its speed out of it, turn with the shape.
         let mut start: [f32; 3] = std::array::from_fn(|a| from[a] * e.radius[a] + way[a] * e.length * r(11));
+        // Let's Go's line has its own length and centre, along the emitter's z.
+        if let Some([length, centre]) = e.line.filter(|_| e.shape == "line_z") {
+            start = std::array::from_fn(|a| if a == 2 { length * (own[2] - (1. + centre) * 0.5) } else { 0. } + way[a] * e.length * r(11));
+        }
         let mut out_of: [f32; 3] = way.map(|w| w * e.speed);
         // The way out from the emitter's own axis, level before the tilt: a particle's own direction about it.
         let wide = (way[0] * way[0] + way[2] * way[2]).sqrt().max(1e-6);
@@ -2592,6 +2611,7 @@ impl Made {
                 Some(k) if d == 1 => (k as f32 + 0.5) / e.sphere_parts as f32,
                 Some(k) if d == 2 => (k as f32 * 0.618_034).fract(),
                 _ if d == 2 && e.parts > 0 => (index % e.parts) as f32 / e.parts as f32,
+                _ if d == 3 && e.line_parts > 0 && e.line.is_some() => (born_number(index, (e.count.round() as u32).max(1)) % e.line_parts) as f32 / (e.line_parts.max(2) - 1) as f32,
                 _ => roll(s.handle, turner(d), index, d),
             };
             let life = e.life * (1. - e.life_random * r(0));
@@ -2605,7 +2625,9 @@ impl Made {
                 continue;
             }
             *alive += 1;
-            let t = if e.endless { (age / life).fract() } else { (age / life).min(1.) };
+            // (what a particle shows over its life is read by the whole steps it has lived, so that the first picture of it, which
+            // falls up to a step after its birth, shows its birth: a large one is seen at its size. A reading of the engine's steps)
+            let t = if e.endless { (age.floor() / life).fract() } else { (age.floor() / life).min(1.) };
             let run = (born - (s.at - s.ahead + e.delay)) / e.duration.max(1.);
             let born_size = at_keys(&e.size_birth, if e.again { run.rem_euclid(1.) } else { run }, 1, 1.);
             let scale: [f32; 3] = if follows { now } else { self.emitter_scale(s, born, frame) };
@@ -3588,8 +3610,60 @@ mod tests {
     #[test]
     fn a_lets_go_line_under_a_quarter_turn_about_x_bears_up_and_down() {
         // The stat rise's rings: its line's length is on z, and the file's quarter turn stands it upright.
-        let over = born_over(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"line_z","radius":[1,1,354],"tilt":[-1.5708,0,0]}"#);
-        assert!(over[1] > 6. && over[0] < 0.02 && over[2] < 0.02, "{over:?}"); // metres
+        let over = born_over(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"line_z","radius":[1,1,354],"line":[130,0],"tilt":[-1.5708,0,0]}"#);
+        assert!(over[1] > 1. && over[1] < 1.31 && over[0] < 0.02 && over[2] < 0.02, "{over:?}"); // metres
+    }
+
+    /// Where the births of forty lie on the upright, from the lowest to the highest, the node at nothing.
+    fn born_between(line: &str) -> [f32; 2] {
+        let emitter = format!(r#"{{"count":40,"life":50,"size":[5,5,5],"shape":"line_z","radius":[1,1,354]{line},"tilt":[-1.5708,0,0]}}"#);
+        let at: Vec<f32> = lone(&emitter).sprites(0., anchor).iter().map(|s| s.pos[1]).collect();
+        let node = anchor(0, 2)[1];
+        [at.iter().copied().fold(f32::MAX, f32::min) - node, at.iter().copied().fold(f32::MIN, f32::max) - node]
+    }
+
+    /// Centre -1: the line begins at the node and goes up by its own length; 0: it lies about the node; 1: it ends there. The
+    /// radius (354) is not the line's.
+    #[test]
+    fn a_lets_go_line_lies_from_its_centre_by_its_own_length() {
+        for (centre, from, to) in [(-1, 0., 1.3), (0, -0.65, 0.65), (1, -1.3, 0.)] {
+            let [low, high] = born_between(&format!(r#","line":[130,{centre}]"#));
+            assert!((low - from).abs() < 0.15 && (high - to).abs() < 0.15 && low > from - 0.01 && high < to + 0.01, "{centre}: {low} {high}");
+        }
+        let [low, high] = born_between(""); // none said: the radius, as before
+        assert!(high - low > 6., "{low} {high}");
+    }
+
+    /// The stat rise's rings stand in equal parts, each born one the next one up.
+    #[test]
+    fn a_line_in_equal_parts_bears_each_particle_at_the_next_part() {
+        let heights = |parts: u32| -> Vec<f32> {
+            let emitter = format!(r#"{{"count":2,"every":6,"duration":30,"life":60,"size":[1,1,1],"shape":"line_z","line":[130,-1],"line_parts":{parts},"tilt":[-1.5708,0,0]}}"#);
+            let node = anchor(0, 2)[1];
+            let mut up: Vec<f32> = lone(&emitter).sprites(31., anchor).iter().map(|s| s.pos[1] - node).collect();
+            up.sort_by(f32::total_cmp);
+            up
+        };
+        let up = heights(15);
+        assert_eq!(up.len(), 10);
+        for (k, y) in up.iter().enumerate() {
+            assert!((y - k as f32 * 1.3 / 14.).abs() < 1e-3, "{k}: {up:?}");
+        }
+        // Four parts: the fifth born stands at the first's height, and so on round.
+        let up = heights(4);
+        assert_eq!(up.iter().filter(|y| y.abs() < 1e-3).count(), 3, "{up:?}");
+        assert_eq!(born_number(2 * 1009 + 1, 2), 5);
+        assert_eq!(born_number(70_003, 2), 3);
+    }
+
+    /// HARDEN's stars are 1.84 times as large at birth and shrink at once: the first picture of one, up to a whole step of the
+    /// game's after it was born, shows it as it was born.
+    #[test]
+    fn a_particles_first_picture_shows_it_as_it_was_born() {
+        let made = lone(r#"{"count":1,"life":20,"size":[10,10,10],"grow":[[0,2,2,2],[0.25,1,1,1]]}"#);
+        let wide = |frame: f32| made.sprites(frame, anchor)[0].size[0];
+        assert_eq!(wide(0.9), wide(0.));
+        assert!(wide(1.) < wide(0.), "{} {}", wide(1.), wide(0.));
     }
 
     #[test]
