@@ -2335,3 +2335,16 @@ def test_a_pair_that_keeps_nothing_behind_with_no_alpha_test_is_a_cover():
     assert (tested.get('solid'), tested.get('alpha_ref')) == (True, 0.5) and 'cover' not in tested
     assert 'blend pair' in of(_AlphaTest=7, _AlphaRef=0).get('unread', ())
     assert 'cover' in made.DRAWN and 'cover' in made.ASKS
+
+
+def test_a_trail_width_between_two_constants_is_read_with_its_share():
+    """ELECTRO BALL's tails (ew486 thunder_tail): 0.75 and 0.5, each particle's own for its whole life (a reading)."""
+    from moves import bd_particles
+    def of(width):
+        e = {'unread': set()}
+        bd_particles.trail_said(e, {'mode': 0, 'ratio': 1.0, 'lifetime': {'minMaxState': 0, 'scalar': 0.5}, 'widthOverTrail': width})
+        return e
+    e = of({'minMaxState': 3, 'scalar': 0.75, 'minScalar': 0.5})
+    assert not e['unread'] and (e['trail']['width'], e['trail']['width_random']) == (0.75, 0.3333)
+    assert 'trail' in of({'minMaxState': 1, 'scalar': 1.0})['unread']
+    assert 'width_random' not in of({'minMaxState': 0, 'scalar': 1.0})['trail']

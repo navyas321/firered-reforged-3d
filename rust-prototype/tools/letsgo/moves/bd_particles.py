@@ -432,7 +432,7 @@ def trail_said(e, trail, turned=None):
     """A trail drawn behind each particle (`trail`, moves/FORM.md). A ribbon through the particles, a life or a width said as a
     curve and a ratio under one are unread."""
     life, width = trail.get('lifetime') or {}, trail.get('widthOverTrail') or {}
-    if trail.get('mode', 0) != 0 or trail.get('ratio', 1.0) < 1 or life.get('minMaxState', 0) != 0 or width.get('minMaxState', 0) != 0:
+    if trail.get('mode', 0) != 0 or trail.get('ratio', 1.0) < 1 or life.get('minMaxState', 0) != 0 or width.get('minMaxState', 0) not in (0, 3):
         e['unread'].add('trail')
         return
     over = trail.get('colorOverTrail') or {}
@@ -443,6 +443,8 @@ def trail_said(e, trail, turned=None):
     e['trail'] = {'life': _n(life.get('scalar', 1.0)), 'width': _n(width.get('scalar', 1.0)), 'colour': colour, 'alpha': alpha,
                   'world': bool(trail.get('worldSpace')), 'dies': bool(trail.get('dieWithParticles')),
                   'inherit': bool(trail.get('inheritParticleColor'))}
+    if width.get('minMaxState', 0) == 3 and width.get('scalar'):    # between two constants: one of its own to each particle
+        e['trail']['width_random'] = _n(1 - width.get('minScalar', 0.0) / width['scalar'])
     aging = trail.get('colorOverLifetime') or {}
     if aging:
         got = numbers(e, colour_record(aging))

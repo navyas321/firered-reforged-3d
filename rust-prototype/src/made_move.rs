@@ -304,6 +304,8 @@ pub enum Blend {
 pub struct Trail {
     pub life: f32,
     pub width: f32,
+    /// The share of `width` a particle's own strip may be narrower by, its own for its whole life (0: all alike).
+    pub width_random: f32,
     pub colour: Vec<[f32; 4]>,
     pub alpha: Vec<[f32; 2]>,
     pub world: bool,
@@ -2780,7 +2782,7 @@ impl Made {
                     (point, [colour(1), colour(2), colour(3), own[3] * at_keys(&trail.alpha, u, 1, 1.) * at_keys(&trail.over_life.alpha, aged, 1, 1.)])
                 })
                 .collect();
-            let wide = sprite.size[0] * trail.width;
+            let wide = sprite.size[0] * trail.width * (1. - trail.width_random * r(41));
             out.push(Sprite { strip, size: [wide, wide], rgba: [1.; 4], along: None, turn3: None, cut: false, erode: None, ..sprite.clone() });
         }
         // Past its life only a trail that stays is left.
@@ -2951,6 +2953,18 @@ mod mesh_start_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_trails_width_between_two_is_each_particles_own() {
+        let of = |random: &str| brilliant(&format!(r#"{{"count":2,"life":20,"size":[1,1,1],"trail":{{"life":0.5,"width":0.75,"world":true{random}}}}}"#));
+        let widths = |made: &super::Made, frame: f32| made.sprites(frame, anchor).iter().filter(|s| !s.strip.is_empty()).map(|s| s.size[0]).collect::<Vec<_>>();
+        let uneven = of(r#","width_random":0.3333"#);
+        let early = widths(&uneven, 4.);
+        assert_eq!(early.len(), 2);
+        assert!(early.iter().all(|w| (0.49..=0.76).contains(w)) && (early[0] - early[1]).abs() > 1e-4, "{early:?}");
+        assert_eq!(widths(&uneven, 12.), early, "each its own for its whole life");
+        assert_eq!(widths(&of(""), 4.), [0.75, 0.75]);
+    }
+
     #[test]
     fn a_cover_is_read_and_is_no_solid() {
         let e: super::Emitter = serde_json::from_str(r#"{"cover":true}"#).expect("reads");
