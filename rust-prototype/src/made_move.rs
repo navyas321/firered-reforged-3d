@@ -5558,11 +5558,11 @@ mod tests {
     }
 
     #[test]
-    fn a_speed_that_dies_over_a_life_takes_a_particle_half_as_far() {
-        let far = |over: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"velocity":[0,-10,0]{over}}}"#)).sprites(20., anchor)[0].pos[1];
+    fn a_speed_that_dies_over_a_life_takes_a_particle_less_far() {
+        let far = |over: &str| brilliant(&format!(r#"{{"count":1,"life":40,"size":[1,1,1],"velocity":[0,-10,0]{over}}}"#)).sprites(20., anchor)[0].pos[1];
         let (whole, slowing) = (far(""), far(r#","speed_over":[[0,1],[1,0]]"#));
-        let start = brilliant(r#"{"count":1,"life":20,"size":[1,1,1]}"#).sprites(20., anchor)[0].pos[1];
-        assert!(((slowing - start) - (whole - start) * 0.5).abs() < 1e-3, "{whole} {slowing} {start}");
+        let start = brilliant(r#"{"count":1,"life":40,"size":[1,1,1]}"#).sprites(20., anchor)[0].pos[1];
+        assert!(((slowing - start) - (whole - start) * 0.75).abs() < 1e-3, "{whole} {slowing} {start}");
     }
 
     #[test]
