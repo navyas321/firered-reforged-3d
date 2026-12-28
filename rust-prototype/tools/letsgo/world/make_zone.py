@@ -4256,7 +4256,7 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
     stands = {(x, z) for x, z, _, _ in posts}
     drawn = made_rooms.walls(rows, height, pitch, repeat, set(stood) | stands, shown=stood_of(world, zone.get('zone')), counters=counters,
                              patch=counter_patch(dress.get('room_counter')), cap_patch=cap, sky=sky, beside=zone.get('tileset') not in made_tiled.SETS)
-    for quad in drawn + made_rooms.posts(posts, repeat, cap) + made_rooms.wells(wells, WELL):
+    for quad in drawn + made_rooms.posts(posts, repeat) + made_rooms.wells(wells, WELL):
         quads.setdefault(quad[1], []).append(quad)
     out, files = [], set()
 
