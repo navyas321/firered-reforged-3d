@@ -115,3 +115,24 @@ def test_the_sounds_setup_hands_over_reach_the_workers(tmp_path, monkeypatch, ca
     sounds = made.wwise.of_game(str(banks))
     assert sounds and made.make(str(waza), str(tmp_path / 'out'), manifest, sounds=sounds, sounds_in=str(banks), workers=2)
     assert 'move not made: ew054' in capsys.readouterr().out
+
+
+def test_every_move_left_out_is_named_and_the_step_counts_them(tmp_path, monkeypatch, capsys):
+    """The gate dropped 53 moves in silence and the step ended 0, looking whole."""
+    monkeypatch.setattr(made, 'SETUP_MOVES', 'gated')
+    waza, manifest = game(tmp_path)
+    for workers, name in ((1, 'one'), (4, 'four')):
+        done = made.make(str(waza), str(tmp_path / name), manifest, workers=workers)
+        said = capsys.readouterr().out
+        assert 'move held by its gate: ew050: ' in said, said
+        assert 'moves: %d made of 7 given' % len(done) in said, said
+
+
+def test_a_move_that_is_neither_made_nor_named_is_printed_and_counted(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(made, 'SETUP_MOVES', 'gated')
+    waza, manifest = game(tmp_path)
+    real = made._side_by_side
+    monkeypatch.setattr(made, '_side_by_side', lambda given, units, workers: real(given, units, workers)[1:])
+    done = made.make(str(waza), str(tmp_path / 'out'), manifest, workers=1)
+    said = capsys.readouterr().out
+    assert 26 not in done and 'move 26 lost: no gate names it' in said and ', 1 lost' in said, said

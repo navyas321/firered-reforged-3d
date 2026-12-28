@@ -13,6 +13,7 @@ UNITS = 100.0
 COURSES = (1, 2, 2, 3)      # D-1665: how many courses a cave's rock stands, by its step from the walk (the fourth and on: three)
 TOP = 1.0      # cells: how far a mass of rock's flat top stands over the highest walk beside it (one whole course)
 GATE_ROCK, GATE_DEEP = 2.25, 4     # cells: how high the rock stands by a cave's gate (its lid's top: 2.35 over the walk), and how many rows north of its door it reaches
+LID, GATE_OVER, LID_FREE = 2.37, 2.5, 1.45      # a gate's lid; the one sheet over its rear; how far behind the arch that begins (Let's Go's own gates)
 KERB = 0.5      # cells: rock with one height all round it and no top stands half a course over that ground
 LEAN = 0.5      # cells: how far back from its foot a cave's wall runs
 PIT = 1.0      # cells: how deep the pit of a ladder down lies
@@ -536,6 +537,23 @@ def stood_behind_mouths(zone, rock, tops, faces):
             if x0 - 1 <= u + 0.5 <= x1 + 1 and rear - 1 <= v + 0.5 and v <= z - 2 and not any(walked(u, v - k) for k in range(1, GATE_DEEP + 1)):
                 tops[u, v] = max(high, tops.get((u, v), faces.get((u, v), (0.0,))[0]))
                 faces.pop((u, v), None)
+    # Over the lid nothing but one level sheet across its rear, as on Let's Go's own gates: FireRed's rock under it stood there in blocks.
+    high_of = lambda c: tops.get(c, faces.get(c, (0.0,))[0])
+    mounds = {tuple(d) for d in zone.get('mound_doors', ())}
+    for x0, x1, rear, arch, size, x, z in bodies:
+        if (x, z) in mounds:
+            continue      # a door in a mound has no lid
+        floor = heights[z][x] / 100
+        under = [(u, v) for u, v in rock if min(u + 1, x1) - max(u, x0) > 0.2 and min(v + 1, arch) - max(v, rear) > 0.2]
+        back = {c for c in under if arch - (c[1] + 0.5) >= LID_FREE * size}
+        sheet = any(high_of(c) > floor + LID * size for c in back)
+        for c in under:
+            if c in back and not sheet:
+                continue
+            want = round(floor + GATE_OVER * size, 4) if c in back else min(high_of(c), round(floor + GATE_ROCK * size, 4))
+            if want != high_of(c):
+                tops[c] = want
+                faces.pop(c, None)
 
 
 def gate_body(x, z, size=1.0):
@@ -560,6 +578,7 @@ def shut_face(zone, door):
     own = [abs((b[0] + b[1]) / 2 - x - 0.5) < 1.5 and abs(b[5] - z - 0.5) < 4 for b in zone.get('mouth_boxes', [])]
     for key in ('mouth_boxes', 'mouth_darks'):
         out[key] = [v for v, its in zip(zone.get(key, []), own) if not its]
+    out['mouth_bodies'] = [b for b in zone.get('mouth_bodies', []) if list(b[5:7]) != [x, z]]
     return out
 
 

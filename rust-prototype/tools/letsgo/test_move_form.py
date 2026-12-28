@@ -27,3 +27,10 @@ def test_every_kind_of_the_table_stands_on_the_page():
     with open(os.path.join(HERE, 'moves', 'FORM.md'), encoding='utf-8') as f:
         page = f.read()
     assert [k.do for k in form.KINDS if '`%s`' % k.do not in page] == []
+
+
+def test_every_way_a_reader_can_say_a_particle_is_drawn_is_on_the_drawn_list():
+    """A way the game draws but the gate's list lacks drops every move that has it (`along`, 53 moves)."""
+    from moves import bd_particles, lg_particles, made
+    ways = set(lg_particles.STANDS.values()) | set(bd_particles.ALIGNED.values()) | (set(bd_particles.DRAWS.values()) - {'billboard'}) | {'own'}
+    assert not ways - made.DRAWN, sorted(ways - made.DRAWN)
