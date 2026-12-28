@@ -2016,10 +2016,25 @@ impl Player {
     /// The camera Let's Go baked for the light of a return, while it plays under BATTLE SCENES FULL: the battler it is
     /// about, the track and where it stands in it.
     pub fn light_view(&self) -> Option<(usize, &'static firered_native_prototype::battle_waiting::Clip, f32)> {
-        let look = self.look.as_ref().filter(|_| self.scenes && self.battle_scenes == firered_native_prototype::big_moments::Scenes::Full)?;
-        let id = ["ee610", "ee620"].into_iter().find(|id| *id == look.move_id)?;
-        let view = self.light_file(id)?.view.as_ref()?;
+        use firered_native_prototype::big_moments::Scenes;
+        let look = self.look.as_ref().filter(|_| self.scenes)?;
+        // A return's own camera is BATTLE SCENES FULL's; a move's plays wherever the move's made file does.
+        let file = match ["ee610", "ee620"].into_iter().find(|id| *id == look.move_id) {
+            Some(id) => self.light_file(id).filter(|_| self.battle_scenes == Scenes::Full),
+            None => self.moves_file(&look.move_id, look.charging),
+        };
+        let view = file?.view.as_ref()?;
         Some((look.side, view, light_frame(look.t, view.fps, view.position.len())?))
+    }
+    fn moves_file(&self, id: &str, charging: bool) -> Option<&'static firered_native_prototype::made_move::Made> {
+        match self.light_files {
+            Some(files) => files.get(id),
+            None => firered_native_prototype::made_move::plays(id, charging),
+        }
+    }
+    /// Whether the view `light_view` gives is a move's own camera file.
+    pub fn moves_view(&self) -> bool {
+        self.light_view().is_some() && self.look.as_ref().is_some_and(|l| !matches!(l.move_id.as_str(), "ee610" | "ee620"))
     }
     fn light_file(&self, id: &'static str) -> Option<&'static firered_native_prototype::made_move::Made> {
         match self.light_files {
@@ -5608,6 +5623,7 @@ fainted!".into(), id: None },
             p.step(1. / 60., false, false);
             assert!(p.look.is_some());
             assert_eq!(p.light_view().map(|(side, ..)| side), seen.then_some(1));
+            assert_eq!(p.moves_view(), seen);
             p.look.as_mut().expect("the look plays").t = 11. / 60.;
             assert!(p.light_view().is_none(), "past the view's last frame");
         }
