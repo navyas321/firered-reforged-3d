@@ -29,7 +29,7 @@ SETS = {
     ],
     'safari_zone_building': [
         ((0x296,), 'cell', {'from': 'r025r0101', 'part': 'plant01'}),
-        ((0x291,), 'cell', {'from': 'r025r0101', 'part': 'chair08_1'}),
+        ((0x291,), 'cell', {'from': 'r005r0101', 'part': 'chair05_01'}),      # FireRed's round stool
         ((0x2AF, 0x29F, 0x2BA, 0x2A6), 'cell', {'from': 't005r0101', 'part': 'box01_1'}),
         ((0x2AB,), 'mat', {'rule': 'rug'}),
         ((0x2BB, 0x29C, 0x2A4, 0x2B6, 0x2A5), 'counter', None),
