@@ -707,3 +707,17 @@ def test_one_pokemons_reset_by_brilliant_diamonds_name_is_read():
         assert [u['code'] for u in bd.convert([command(55, 'DprPokemonMoveReset', trg='0', place='0')], 431)['unread']] == ['DprPokemonMoveReset']
     finally:
         bd.lg_particles.ON = on
+
+
+def test_a_turn_to_face_runs_by_the_ease_its_command_names():
+    turn = command(5, 'PokemonRotatePoke', end=16, trgPoke='0', dirPoke='1', move='6')
+    special = command(5, 'PokemonRotateSpecialPos', end=16, trg='0', pos='1', move='3')
+    assert [s.get('ease') for s in bd.convert([turn], 177)['steps']] == [6]
+    assert [s.get('ease') for s in bd.convert([special], 181)['steps']] == [3]
+
+
+def test_a_move_to_names_the_axes_it_goes_along():
+    values = dict(moveTrg='0', posTrg='1', node='0', ofs='0,0,0', rate='100', move='8')
+    part = command(5, 'PokemonMoveRelativePoke', end=16, enableElem='0,1,0', **values)
+    whole = command(5, 'PokemonMoveRelativePoke', end=16, enableElem='1,1,1', **values)
+    assert [s.get('axes') for s in bd.convert([part, whole], 34)['steps']] == [[0.0, 1.0, 0.0], None]
