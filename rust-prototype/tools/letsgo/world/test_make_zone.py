@@ -6973,3 +6973,9 @@ def test_the_lobby_s_flap_wears_the_counter_s_own_front(monkeypatch):
     assert asked['number'] == 3 and {(q[1], tuple(q[3])) for q in asked['quads']} == {('counter', (0, 0, 1))}
     assert [max(p[1] for p, _ in q[2]) for q in asked['quads']] == [make_zone.made_rooms.COUNTER]
     assert all(11 < p[2] < 11.01 for q in asked['quads'] for p, _ in q[2])
+
+
+def test_the_rocket_warehouse_s_crate_stacks_stand_let_s_go_s_crate_on_each_cell():
+    """FireRed draws them with two tiles of its Silph Co. rooms (0x99 of the building set, 0x395): no rule read them and the wall stood bare."""
+    rows = made_tiled.of_tiles([[0x395, 0x281, 0x99]], 'silph_co')['rows']
+    assert [(r['from'], r['part'], r['cells']) for r in rows] == [('t005r0101', 'box01_1', [0, 0, 1, 1]), ('t005r0101', 'box01_1', [2, 0, 1, 1])]

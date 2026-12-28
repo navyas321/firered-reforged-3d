@@ -59,6 +59,7 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - Moves with streaking strips, SUPERPOWER among them, no longer hang extra marks in the air beside the strips, and the strips show their own two colours.
 - On Six Island no tree of a wood stands half sunk at a step.
 - The doorways of Tanoby's brick temples are dark, and the mound's rock no longer shows through their fronts.
+- The Rocket Warehouse has its stacks of crates.
 - In Icefall Cave the round ice boulders are boulders, not blocks of wall.
 - Rocks against a corner of the wall in Lost Cave are rocks, and its reward rooms have their yellow patch of sand.
 - In Lost Cave the ways out to the sides are holes in the wall's face, and the way south has its light on the floor.
