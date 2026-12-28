@@ -45,7 +45,7 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - Walking into such a spot, the view starts to rise a step earlier, so the ledge no longer covers you on the way.
 - Where the ground steps up toward you, the ledge's far edge is drawn as rock instead of a dark line.
 - In the Trainer Tower lobby the white partition stands on its arm of the counter, where a post stood on the floor.
-- The flap in the Trainer Tower lobby's counter is whole, with nothing poking through it.
+- The flap in the Trainer Tower lobby's counter is whole, with nothing poking through it, and looks like the counter beside it.
 - Dirt paths have a clean, narrow leafy edge: no more thin stripes beside them.
 - Dirt paths that touch are one piece again, with no strips of lawn between their cells (the Memorial Pillar's ring, the Green Path).
 - In Vermilion City the person in the house who could not be reached can be walked up to, and the TV in the Cerulean City house answers again.
