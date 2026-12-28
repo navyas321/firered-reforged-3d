@@ -3981,11 +3981,21 @@ def ring_ground(world, zone, dress, ring):
         if found:
             shapes, wear = by_donor.setdefault(id(found[0]), (found[0], {}, {}))[2], by_donor[id(found[0])][1]
             wear[kind] = found[1]
-            shapes.setdefault(kind, []).append([(x, y, z), (x, y, z + 1), (x + 1, y, z + 1), (x + 1, y, z)])
+            # (a way's cells in halves, so the earth is whole inside its rim)
+            step = 0.5 if kind == 'path' else 1
+            shapes.setdefault(kind, []).extend([(a, y, b), (a, y, b + step), (a + step, y, b + step), (a + step, y, b)]
+                                               for a in ((x, x + 0.5) if kind == 'path' else (x,)) for b in ((z, z + 0.5) if kind == 'path' else (z,)))
             plated.add((x, z))
+    # the rim of the zone's own ground and of the ground past it together: a way runs on over the edge
+    half = made_ground.surface(made_ground.laid(zone), made_ground.tops_of(dress))
+    for x, z, kind, y in ring:
+        for i in (2 * x, 2 * x + 1):
+            for j in (2 * z, 2 * z + 1):
+                half[i, j] = round(y, 4), kind
+    rim = made_ground.path_rim(half)
     pieces_, files = [], set()
     for donor, wear, shapes in by_donor.values():
-        piece, theirs = made_piece(world, made_ground.model_of(shapes, wear, donor[0]), donor, zone)
+        piece, theirs = made_piece(world, made_ground.model_of(shapes, wear, donor[0], rim), donor, zone)
         pieces_.append(dict(piece, dress=FLOOR))
         files |= theirs
     return pieces_, files, plated
@@ -4945,6 +4955,7 @@ def ground_of_place(world, zone, dress, under=(), cut=None):
         return name if {'whole', 'half'} & set(cliffs.get(course, ())) and 'wall' in cliffs.get(bank, ()) else None
     row = (lambda role: 'cave') if coursed_cave(zone, dress) else cliff if cliffs else None
     shapes = made_ground.faces(zone, tops, row) if dress.get('ground') else {}
+    rim = made_ground.path_rim(made_ground.surface(zone, tops)) if 'path' in shapes else set()
     chosen = {}      # role -> (donor, how it is worn): a later row of the dress says more than an earlier one
     for donor, wear in dress.get('ground') or ():
         chosen.update({role: (donor, worn_) for role, worn_ in wear.items()})
@@ -4962,7 +4973,7 @@ def ground_of_place(world, zone, dress, under=(), cut=None):
         for mark, part in sorted(parts.items(), key=lambda p: ('wall', FLOOR, True).index(p[0])):      # walls first
             if not part:
                 continue
-            model = clear_of_gates(made_ground.model_of({role: shapes[role] for role in part}, part, donor[0]), zone)
+            model = clear_of_gates(made_ground.model_of({role: shapes[role] for role in part}, part, donor[0], rim), zone)
             if cut:
                 model = within(model, cut)
                 if not any(p['faces'] for m in model['meshes'] for p in m['polys']):

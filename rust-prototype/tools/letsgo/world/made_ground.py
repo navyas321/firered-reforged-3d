@@ -7,6 +7,7 @@ import struct
 
 import added_cells
 import made_ice
+import made_land
 import skirt
 
 UNITS = 100.0
@@ -805,6 +806,20 @@ def surface(zone, tops):
                 for i in (2 * x, 2 * x + 1):
                     out[i, 2 * z + half] = round(high, 4), role
     return sea_past(zone, walk_seen(zone, seen_over(zone, out)))
+
+
+def path_rim(half):
+    """{(x, z) in cells}: the corner points of surface()'s half cells where a path meets lawn at its own height, the outline a made path wears
+    its leaf rim on (BUG-5e1a7bc4: the earth ended on the cell line, a flat rectangle)."""
+    out = set()
+    for (i, j), (high, role) in half.items():
+        if role != 'path':
+            continue
+        for a in (i, i + 1):
+            for b in (j, j + 1):
+                if any(half.get(n) == (high, 'grass') for n in ((a - 1, b - 1), (a, b - 1), (a - 1, b), (a, b))):
+                    out.add((a / 2, b / 2))
+    return out
 
 
 def sea_past(zone, half):
@@ -1660,11 +1675,12 @@ def cut_faces(cut, kept, level):
     return quads
 
 
-def model_of(shapes, wear, donor):
+def model_of(shapes, wear, donor, rim=()):
     """A model (as gfbmdl.load gives one) of `shapes` (faces(), or some of its roles) wearing `wear` {role: (the number of a material of the
     donor model, {attribute: its two picture rows} for a flat face, or None, and the picture's repeat over a cell)}. A role of courses
     (`course_<row>`, `bank_<row>`) holds sides as their two upright lines, and is worn by the profiles of its row ({'whole', 'half'} or
-    {'wall'}) in place of the picture rows."""
+    {'wall'}) in place of the picture rows. `rim` (path_rim): the corners where a road of the floor's own soil stores Let's Go's rim row; a face
+    with three of them is split so that the soil ends on the slant."""
     courses = {role: shapes[role] for role in shapes if role.startswith(COURSED)}
     shapes = {role: quads for role, quads in shapes.items() if role not in courses}
     kinds = sorted({kind for role in shapes for kind in (wear[role][1] or {}) if kind != 7} | {3})
@@ -1681,6 +1697,9 @@ def model_of(shapes, wear, donor):
                 normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
             length = math.sqrt(sum(n * n for n in normal)) or 1.0
             flat = max(p[1] for p in q) - min(p[1] for p in q) < EDGE
+            edged = [soiled and flat and (p[0], p[2]) in rim for p in q]
+            if edged.count(True) == 3 and edged.index(False) % 2 == 0:      # the two triangles share corners 0 and 2: two rim corners
+                q, edged = [*q[1:], q[0]], [*edged[1:], edged[0]]
             along = 0 if abs(normal[2]) >= abs(normal[0]) else 2      # the picture runs along the side the face looks to
             high = max(p[1] for p in q)
             at = len(data) // (4 * (6 + 2 * len(kinds) + soiled))
@@ -1688,13 +1707,16 @@ def model_of(shapes, wear, donor):
             if role in ('wall', 'pit') and not flat and stored[1] > COURSE_UP:      # flatter, the piece writer gives it the ground's picture
                 level = math.sqrt(1 - COURSE_UP * COURSE_UP) / (math.hypot(stored[0], stored[2]) or 1.0)
                 stored = [stored[0] * level, COURSE_UP, stored[2] * level]
-            for p in q:
+            for n, p in enumerate(q):
                 values = [p[0] * UNITS, p[1] * UNITS, p[2] * UNITS, *stored]
                 for kind in kinds:
                     if not flat and kind == 5:      # no lip layer on a slope: the lip is a band at a crest (zone_glb lays it where u is over it)
                         values += [-0.05, 0.0]
                     elif not flat:
                         values += [p[along] * repeat, (high - p[1]) * repeat]
+                    elif edged[n] and kind == 5:      # the picture runs along the outline
+                        upright = any(m != n and edged[m] and q[m][0] == p[0] for m in range(len(q)))
+                        values += [p[2 if upright else 0] * made_land.MASK_ALONG, 1.0 - made_land.RIM]
                     elif rows:
                         row = rows.get(kind) or next(iter(rows.values()))
                         values += [r[0] * p[0] + r[1] * p[2] + r[2] for r in row]

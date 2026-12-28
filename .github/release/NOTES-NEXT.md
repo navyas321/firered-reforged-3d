@@ -43,3 +43,5 @@ Rock you cannot walk on now looks like rock on the Sevii Islands, and Silph Co.'
 - On the Sevii Islands no strip of lawn lies at the foot of stairs and walls on sand any more.
 - By the stairs that lead up to MOLTRES no sky shows through Mt. Ember's rock any more.
 - A Pokémon that has dug itself in or flown up stays out of sight until it strikes.
+- Earth paths meet the grass with a ragged rim of leaves and round corners, not as flat brown rectangles.
+- With Brilliant Diamond's files, the foam at a waterfall is the size of the fall and no longer lies over you.
