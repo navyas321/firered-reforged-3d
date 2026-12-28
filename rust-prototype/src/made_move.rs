@@ -6193,6 +6193,12 @@ mod tests {
         assert!(close(&out_along_the_ground(&m, 40.), &[0.1, 0.3, 0.5]), "born there, it stays: {:?}", out_along_the_ground(&m, 40.));
     }
 
+    /// `brilliant` with a step long enough to be asked at the frames past its second (no particle of ours is drawn past its step).
+    fn brilliant_long(emitter: &str) -> Made {
+        let text = r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":240,"steps":[{"at":0,"to":240,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[EMITTER]}}"#;
+        Made::parse(&text.replace("EMITTER", emitter)).expect("the made-up move reads")
+    }
+
     #[test]
     fn an_emitters_scale_spreads_its_particles_and_leaves_their_size() {
         let of = |more: &str| brilliant(&format!(r#"{{"shape":"circle","radius":[8,8,8],"speed":1,"count":6,"duration":1,"life":40,"size":[50,50,50]{more}}}"#));
@@ -6219,7 +6225,7 @@ mod tests {
 
     #[test]
     fn an_emitters_alpha_fades_every_living_particle_at_once() {
-        let m = brilliant(r#"{"count":1,"every":20,"duration":21,"life":160,"size":[1,1,1],"own_alpha":[[0,1],[110,1],[130,0]]}"#);
+        let m = brilliant_long(r#"{"count":1,"every":20,"duration":21,"life":160,"size":[1,1,1],"own_alpha":[[0,1],[110,1],[130,0]]}"#);
         let seen = |frame: f32| m.sprites(frame, nought).iter().map(|s| s.rgba[3]).collect::<Vec<_>>();
         assert!(close(&seen(120.), &[0.5, 0.5]), "{:?}", seen(120.));
         assert!(seen(130.).iter().all(|a| *a == 0.), "{:?}", seen(130.));
@@ -6242,7 +6248,7 @@ mod tests {
 
     #[test]
     fn an_emitters_turn_by_the_frame_turns_its_births() {
-        let m = brilliant(r#"{"shape":"circle","radius":[70,70,70],"parts":1,"count":1,"every":90,"duration":91,"life":200,"size":[1,1,1],"tilt_over":[[0,0,0,0],[90,0,3.14159265,0]]}"#);
+        let m = brilliant_long(r#"{"shape":"circle","radius":[70,70,70],"parts":1,"count":1,"every":90,"duration":91,"life":200,"size":[1,1,1],"tilt_over":[[0,0,0,0],[90,0,3.14159265,0]]}"#);
         let at = m.sprites(90., nought);
         assert_eq!(at.len(), 2);
         assert!((at[0].pos[0] + at[1].pos[0]).abs() < 1e-3 && (at[0].pos[2] + at[1].pos[2]).abs() < 1e-3 && at[0].pos != at[1].pos, "{:?} {:?}", at[0].pos, at[1].pos);
