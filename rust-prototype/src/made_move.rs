@@ -3934,6 +3934,20 @@ mod tests {
         }
     }
 
+    /// MEGAHORN's screen colour is black at 1.0 at its hit (BUG-5e1a7c1a); Let's Go's film shows the field dimmed there, floor,
+    /// water and trees still plain.
+    #[test]
+    fn a_lets_go_black_at_one_leaves_the_arena_made_out() {
+        let tint = |colour: &str, more: &str| {
+            let text = format!(r#"{{"format":1,"move":{{"rate":60,"end":60,"game":"letsgo","steps":[{{"at":0,"to":0,"do":"screen_colour_on","visible":1}},
+                {{"at":2,"to":6,"do":"screen_colour","colour":{colour},"alpha":1.0}}{more}]}},"files":{{}}}}"#);
+            Made::parse(&text).expect("the made-up move reads").stage(20., anchor).tint
+        };
+        assert_eq!(tint("[0,0.01,0]", "")[3], 0.7);
+        assert_eq!(tint("[1,0.75,0]", "")[3], 1.0, "a colour is the file's own");
+        assert_eq!(tint("[0,0,0]", r#",{"at":3,"to":3,"do":"background","visible":0}"#)[3], 1.0, "an arena the file hides stays black");
+    }
+
     #[test]
     fn a_diamond_black_veil_of_a_half_halves_the_screen_value() {
         // The game multiplies screen values: 0.6 under a half black shows 0.30. Ours lays the veil over light, so it asks for more.
