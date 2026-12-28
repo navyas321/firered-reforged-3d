@@ -50,3 +50,15 @@ def test_the_one_cell_a_thing_is_faced_from_is_left_open():
     act = [{'acts': [{'cell': [0, 0], 'behavior': 133}]}]
     assert stood.zone_stood(zone(['###', '...'], (0, 1)), act) is None
     assert stood.zone_stood(zone(['#..', '...'], (0, 1)), act) is not None, 'faced from the east as well'
+
+
+def test_no_pokemon_of_let_s_go_s_is_stood_on_a_cell_a_thing_of_the_room_takes():
+    """Vermilion house 3 (BUG-5e1a7c09): Let's Go's own FARFETCH'D stood inside the dining table, on one of the table's cells. A floor or a
+    carpet under it is no thing."""
+    z = zone(['###', '###', '...'], (0, 0), (2, 0))
+    z['furniture'] = [{'name': 'obj/bm_table03', 'cells': [[0, 0], [1, 0]], 'at': [1.0, 0.66, 0.5]},
+                      {'name': 'room/carpet1', 'cells': [[2, 0]], 'at': [2.5, 0.51, 0.5]},
+                      {'name': 'obj/bm_window01', 'cells': [[2, 0]], 'at': [2.5, 2.07, 0.5]},      # hung over the cell, in no one's way
+                      {'name': 'room/floor01', 'cells': [[x, y] for x in range(3) for y in range(3)], 'at': [1.5, 0.0, 1.5]}]
+    made = stood.zone_stood(z, [])
+    assert [(s['kind'], s['cell']) for s in made['spots']] == [('person', [0, 0]), ('helper', [2, 0])], made['spots']
