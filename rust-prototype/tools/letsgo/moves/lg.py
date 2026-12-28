@@ -119,7 +119,7 @@ CHAIN = 0xbc
 
 def by_side(steps):
     """Marks each pair of steps numbered 20 and 21 with the side of the user it plays for; a step with no partner plays for both."""
-    for second in [s for s in steps if s.get('variant') == 21]:
+    for second in [s for s in steps if s.get('variant') == 21 and s.get('do') != 'model_light']:      # (the player takes the light's 21)
         first = next((s for s in steps if s.get('variant') == 20
                       and all(s.get(k) == second.get(k) for k in ('do', 'at', 'handle'))), None)
         if first:

@@ -331,4 +331,5 @@ def program_of(material, textures, fragment, vertex, samplers):
     return dict(shader=shader, numbers=list(values.values()), colours=[[*c[:3], 1.0] for c in material['colors'].values()][:8],
                 pictures=[named[name] for name in samplers][:6], samplers=[re.sub('(WRAP|CLAMP|MIRROR|Tex)$', '', n) for n in samplers][:6], inputs=inputs(vertex or ''),
                 blend='solid' if blend == 0 else 'premultiplied' if values.get('PreMultiplieMode') == 1 else 'over',
-                cull=int(values.get('CullMode', 0)), through=not material['switches'].get('DepthTest', True))
+                cull=int(values.get('CullMode', 0)), through=not material['switches'].get('DepthTest', True),
+                depth=bool(material['switches'].get('DepthWrite', True)))

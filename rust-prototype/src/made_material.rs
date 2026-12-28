@@ -1045,6 +1045,7 @@ pub(super) fn program_part(program: &Program, shaders: &mut Assets<Shader>, mut 
         shader: program_shader(shaders, &program.shader, &program.inputs),
         blend: program.blend.clone(),
         through: program.through,
+        depth: program.depth,
         held: Held::of(&program.numbers, &program.colours),
         picture0: pictures.next(),
         picture1: pictures.next(),
@@ -1532,17 +1533,23 @@ impl Held {
     }
 }
 
+/// Whether a blended program part writes depth, as its material says; None for a solid one, which the opaque pass writes.
+pub(super) fn program_writes_depth(blend: &str, depth: bool) -> Option<bool> {
+    (blend != "solid").then_some(depth)
+}
+
 /// What a `ProgramPart`'s pipeline depends on.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) struct ProgramKey {
     pub shader: Handle<Shader>,
     pub blend: String,
     pub through: bool,
+    pub depth: bool,
 }
 
 impl From<&ProgramPart> for ProgramKey {
     fn from(m: &ProgramPart) -> Self {
-        ProgramKey { shader: m.shader.clone(), blend: m.blend.clone(), through: m.through }
+        ProgramKey { shader: m.shader.clone(), blend: m.blend.clone(), through: m.through, depth: m.depth }
     }
 }
 
@@ -1553,6 +1560,7 @@ pub(super) struct ProgramPart {
     pub shader: Handle<Shader>,
     pub blend: String,
     pub through: bool,
+    pub depth: bool,
     #[uniform(0)]
     pub held: Held,
     #[texture(1)]
@@ -1580,10 +1588,18 @@ impl Material for ProgramPart {
         if self.blend == "solid" { AlphaMode::Opaque } else { AlphaMode::Blend }
     }
 
+    // (of two blended parts at one place the one that writes no depth is laid just after: an added shell on the cube it lies on)
+    fn depth_bias(&self) -> f32 {
+        if program_writes_depth(&self.blend, self.depth) == Some(false) { 0.01 } else { 0. }
+    }
+
     fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
         let key = key.bind_group_data;
         // Both sides are drawn, as the models' flat parts want (made_light.rs).
         descriptor.primitive.cull_mode = None;
+        if let Some(write) = program_writes_depth(&key.blend, key.depth) && let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.depth_write_enabled = Some(write);
+        }
         if let Some(fragment) = descriptor.fragment.as_mut() {
             fragment.shader = key.shader;
             if let Some(Some(target)) = fragment.targets.first_mut() {

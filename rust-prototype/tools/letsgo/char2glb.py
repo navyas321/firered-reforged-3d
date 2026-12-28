@@ -1585,9 +1585,10 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                                                       face_offsets(mat, face_motion['tables'].get('eye01')) if listed else None)
             if programs and mat['name'] in programs:
                 # The player draws this part with the material's own program: the mesh keeps what that reads, no picture is baked.
-                extra = dict(attrs)
+                # (a program turns v over itself, so its coordinates are the file's own)
+                extra = dict(attrs, TEXCOORD_0=g.acc([(u[0], u[1]) for u in cols.get(3, [(0, 0)] * n)], 'VEC2'))
                 if 4 in cols:
-                    extra['TEXCOORD_1'] = g.acc([(u[0], 1.0 - u[1] if flip_v else u[1]) for u in cols[4]], 'VEC2')
+                    extra['TEXCOORD_1'] = g.acc([(u[0], u[1]) for u in cols[4]], 'VEC2')
                 if 7 in cols:
                     extra['COLOR_0'] = g.acc([tuple(x / 255.0 for x in c[:4]) for c in cols[7]], 'VEC4')
                 mid = g.material(mat['name'], None, False, True, None, char_extras(g, m, mat, texdir, None))

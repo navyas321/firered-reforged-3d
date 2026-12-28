@@ -782,9 +782,26 @@ pub struct Program {
     /// The numbers the model's animation moves, by their place: keys of (seconds, value).
     #[serde(default)]
     pub tracks: HashMap<String, Vec<[f32; 2]>>,
+    /// The colours it moves, by their place: keys of (seconds, r, g, b).
+    #[serde(default)]
+    pub colour_tracks: HashMap<String, Vec<[f32; 4]>>,
+    /// The material writes depth (a blended part that does hides what lies behind it).
+    #[serde(default)]
+    pub depth: bool,
 }
 
 impl Program {
+    /// The colours where the model's own animation stands; their alpha is the material's.
+    pub fn colours_at(&self, secs: f32) -> Vec<[f32; 4]> {
+        let mut out = self.colours.clone();
+        for (place, keys) in &self.colour_tracks {
+            if let Some(colour) = place.parse::<usize>().ok().and_then(|at| out.get_mut(at)) {
+                *colour = [at_keys(keys, secs, 1, colour[0]), at_keys(keys, secs, 2, colour[1]), at_keys(keys, secs, 3, colour[2]), colour[3]];
+            }
+        }
+        out
+    }
+
     /// The numbers where the model's own animation stands.
     pub fn numbers_at(&self, secs: f32) -> Vec<f32> {
         let mut out = self.numbers.clone();
@@ -1549,11 +1566,12 @@ impl Made {
             return Err("no length".into());
         }
         // Of records of one frame with two numbers the lower one plays; of two cameras numbered 112 and 113 the nearer one, a
-        // stand-in for a choice the files do not show (moves/FORM.md, `variant`).
+        // stand-in for a choice the files do not show (moves/FORM.md, `variant`). Of a model light's pair the higher one plays: 21
+        // comes from nearer the eye than 20 in all five moves with a pair, and Let's Go's SHARPEN shows the camera's side lit (a reading).
         let far = |s: &Step| if matches!(s.what.as_str(), "camera_to" | "camera_spot") && matches!(s.variant, 112 | 113) { (0..3).map(|i| (s.pos[i] - s.look[i]).powi(2)).sum() } else { 0_f32 };
         let lowest: Vec<bool> = steps
             .iter()
-            .map(|s| !steps.iter().any(|o| o.what == s.what && o.at == s.at && o.handle == s.handle && o.variant != s.variant && (far(o), o.variant) < (far(s), s.variant)))
+            .map(|s| !steps.iter().any(|o| o.what == s.what && o.at == s.at && o.handle == s.handle && o.variant != s.variant && if s.what == "model_light" { o.variant > s.variant } else { (far(o), o.variant) < (far(s), s.variant) }))
             .collect();
         let pair: Vec<Step> = steps.iter().zip(&lowest).filter(|(s, kept)| !**kept && matches!(s.variant, 112 | 113)).map(|(s, _)| s.clone()).collect();
         let mut keep = lowest.into_iter();
@@ -2127,7 +2145,8 @@ impl Made {
         off
     }
 
-    /// The lights the move has on a model at a frame (see `Model::light`), turned as the user faces. The file gives the way only:
+    /// The lights the move has on a model at a frame (see `Model::light`), placed as the move's shot is: turned as the user faces,
+    /// x on the side of the row the camera stands on (the turn-over `shot_pose` gives a shot on the user). The file gives the way only:
     /// that it is the way the light travels, and that of two at one frame the second is a fill, are readings.
     fn light(&self, handle: u32, frame: f32, yaw: f32) -> Option<[[f32; 3]; 2]> {
         let (mut lights, mut set_at, mut n) = ([[0.; 3]; 2], f32::NEG_INFINITY, 0);
@@ -2141,7 +2160,7 @@ impl Made {
             let length = s.dir.iter().map(|v| v * v).sum::<f32>().sqrt();
             if n < 2 && length > 0. {
                 let [x, y, z] = s.dir.map(|v| v / length);
-                lights[n] = [x * cos + z * sin, y, z * cos - x * sin];
+                lights[n] = [-x * cos + z * sin, y, z * cos + x * sin];
             }
             n += 1;
         }

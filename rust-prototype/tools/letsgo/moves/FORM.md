@@ -32,6 +32,7 @@ A reader passes over keys and kinds it does not know.
   write the same scale). `rate`: per cent.
 - `handle`: ties a particle's or a model's steps to it, within this move.
 - `variant`: Let's Go gives some steps twice at one frame with two numbers (112 and 113, 110 and 111, 20 and 21, 10 and 13). A player takes
+  A `model_light` pair is the other way round: 21 plays, and its way is placed as the shot is (x on the camera's side).
   the lower number (of two cameras numbered 112 and 113, the nearer: see below). What makes Let's Go take the other is not in the files.
 - A key the game's record does not give is left out.
 
@@ -115,6 +116,8 @@ A particle file of the camera (`_cam` in its name) that no `particle_place` or `
 the lens's own space: x right, y up, z ahead of the camera, in the move's centimetres. Its solid card is a tint over the whole view.
 
 A move's file also holds `looks`: for each of its models' .glb, the materials the game draws unshaded, by name (`rim`: the colour added at the edge; `power`; `inner`: added where the surface faces the eye instead). Let's Go's effect shaders with a white shadow colour are these (`made.look_of`); a material not named is drawn as any other model's.
+
+A look's `program` also carries `colour_tracks` (by place among its colours: seconds, r, g, b the model's animation moves them to) and `depth` (the material writes depth).
 
 A material with a highlight table (`HighLightTableTex`) is in `looks` whatever its shadow colour, with `lit`: `shade`, `shade_range` and `shade_table` (none: how squarely the surface faces the light is its shade), `glint`, `glint_range`, `glint_table`, and `last` (added after all). Both tables are read by half of (facing the light) plus half: the shade's at that over its range, the highlight's at that times its range. For such a part `rim` is the edge colour alone and `rim_gain` its strength, held under one. The light is the model's own (`model_light`) while one is on, else the battle's sun (ours). `gloss` (a picture, read at the first picture's places) and `gloss_power`: added where the light mirrored at the surface meets the eye, to that power, times how squarely it faces the light (`SpecularEnable`).
 

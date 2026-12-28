@@ -582,6 +582,11 @@ def looks_of(models, held, materials, animation=lambda name: None, table=lambda 
                          for at, value in enumerate(m.get('values', {})) if value in tracks and not isinstance(tracks[value]['keys'][0][1], list)}
                 if moved:
                     look[m['name']]['program'] = dict(look[m['name']]['program'], tracks=moved)
+                # And its colours, by their place among the first eight (`model_program.program_of` keeps as many).
+                coloured = {str(at): [[round(f / moving['fps'], 3), *[round(v, 4) for v in value[:3]]] for f, value in tracks[name]['keys']]
+                            for at, name in enumerate(list(m.get('colors', {}))[:8]) if name in tracks and isinstance(tracks[name]['keys'][0][1], list)}
+                if coloured:
+                    look[m['name']]['program'] = dict(look[m['name']]['program'], colour_tracks=coloured)
             track = tracks.get('Alpha_Multiply')
             if track:
                 look[m['name']]['alpha'] = [[round(f / moving['fps'], 3), round(v, 4)] for f, v in track['keys']]
@@ -1582,11 +1587,14 @@ def names_its_one_motion(step, steps, states):
                for s in steps)
 
 
-def black_part(models, held, materials):
+def black_part(models, held, materials, looks=()):
     """Whether one of the move's `models` has a part that names a black colour, no picture and no edge light: the game can only be
-    adding it or mixing it by a way not read, and drawn as it stands it is a solid black shape."""
-    for name in models:
+    adding it or mixing it by a way not read, and drawn as it stands it is a solid black shape. A part drawn by its own program
+    (`looks`, by the .glb) is no such part: the program says what it adds."""
+    for name, file in models.items():
         for m in materials(held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source']):
+            if looks and 'program' in looks.get(file, {}).get(m['name'], {}):
+                continue
             if ((m.get('shader') or '').startswith('Fx') and not m['switches'].get('Tex01Enable') and not m['switches'].get('FresnelEnable')
                     and max(m['colors'].get('ConstantColor01', (1, 1, 1))[:3]) < 0.01):
                 return True
@@ -1636,13 +1644,12 @@ def glint_part(models, held, materials, table=lambda source, name: None):
 
 
 # Moves drawn with a stand-in though a part of theirs is not read (the owner's yes); the rest is the game's own file. A move's words:
-# 'black', the model part that names a black colour and no picture is left out; 'glint', a model part with a highlight table is drawn
+# 'black', a model part no program draws that names a black colour and no picture is left out; 'glint', a model part with a highlight table is drawn
 # without it (its picture, colour and edge light); 'open', the flat particles whose cards would show straight edges are left out;
 # 'edges', the cards marked open are drawn as they are: a screen card wider than the screen shows no edge;
 # '0x..', that timeline command, which has no name, is left out.
 STAND_INS = {86: ('0x1b',),             # THUNDER WAVE
              87: ('open',),             # THUNDER: its background clouds
-             159: ('black',),           # SHARPEN
              57: ('0x3b', '0x77'),      # SURF: two commands with no name (a reading that the move shows without them)
              153: ('edges',),           # EXPLOSION: its screen glow's card spans the screen (a reading)
              # Frames of the real game (reference/lookup-1228) show what these three were held for:
@@ -2276,9 +2283,9 @@ def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
         stand_edges(made['files'])
     if 'black' in stood:
         leave_out(made['move'], made['models'], [n for n in made['models']
-                                                 if black_part({n: made['models'][n]}, manifest.get('models', {}), lambda source: materials_of(waza, source))])
+                                                 if black_part({n: made['models'][n]}, manifest.get('models', {}), lambda source: materials_of(waza, source), made['looks'])])
     why = [] if not gated else ['held by name'] if number in HELD else lacks(made['move'], made['files'], made['models'], made['states'],
-                       black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
+                       black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source), made['looks']),
                        unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source), out_dir),
                        'glint' not in stood and glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source),
                                                            lambda source, name: table_picture(waza, source, name, out_dir)))

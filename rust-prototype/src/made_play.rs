@@ -363,12 +363,12 @@ pub(super) fn program_pose(models_up: Query<(Entity, &MadeModel)>, children: Que
         for part in children.iter_descendants(root) {
             let Ok((worn, program)) = parts.get(part) else { continue };
             let feeds = program.0.shader.contains("feeds[");
-            if program.0.tracks.is_empty() && !feeds {
+            if program.0.tracks.is_empty() && program.0.colour_tracks.is_empty() && !feeds {
                 continue;
             }
             let way = lit_way(lights.get(root).ok().and_then(|l| l.0), sun);
-            let held = ProgramHeld::of(&program.0.numbers_at(model.secs), &program.0.colours).fed(way, eye);
-            if made.get(&worn.0).is_some_and(|m| m.held.numbers != held.numbers || m.held.feeds != held.feeds)
+            let held = ProgramHeld::of(&program.0.numbers_at(model.secs), &program.0.colours_at(model.secs)).fed(way, eye);
+            if made.get(&worn.0).is_some_and(|m| m.held.numbers != held.numbers || m.held.colours != held.colours || m.held.feeds != held.feeds)
                 && let Some(mut material) = made.get_mut(&worn.0)
             {
                 material.held = held;
