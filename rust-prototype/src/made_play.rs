@@ -1327,6 +1327,85 @@ fn laid_with(blend: Blend, premultiplied: bool, solid: bool) -> u8 {
 
 #[cfg(test)]
 mod tests {
+    /// BUG-b2c8d680: CELEBRATE's box stands 3 m from where its points were written; Bevy drops a mesh by the box of those points.
+    #[test]
+    fn a_moves_model_is_seen_wherever_its_motion_carries_it() {
+        use bevy::prelude::*;
+        use bevy::camera::visibility::NoFrustumCulling;
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = bevy::ecs::world::World::new();
+        world.init_resource::<Assets<AnimationClip>>();
+        world.init_resource::<Assets<super::Glow>>();
+        let model = world.spawn(super::MadeModel { handle: 0, file: "box.glb".into(), motion: 0, clip: None, secs: 0., looks: Default::default() }).id();
+        let part = world.spawn((Mesh3d(Handle::default()), ChildOf(model))).id();
+        let elsewhere = world.spawn(Mesh3d(Handle::default())).id();
+        world.run_system_once(super::pose).expect("the system runs");
+        assert!(world.get::<NoFrustumCulling>(part).is_some(), "a piece is never thrown out by the box of its rest points");
+        assert!(world.get::<NoFrustumCulling>(elsewhere).is_none(), "and only a move's model is so");
+        let later = world.spawn((Mesh3d(Handle::default()), ChildOf(model))).id();
+        world.run_system_once(super::pose).expect("the system runs");
+        assert!(world.get::<NoFrustumCulling>(later).is_some(), "a mesh that comes with its scene a frame later too");
+    }
+
+    /// The made sprites as `lay` puts them on the stage, one emitter each: the materials are read from the app.
+    fn laid_made(emitter: made_move::Emitter, rgbas: &[[f32; 4]], screen: bool) -> App {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        app.init_asset::<Image>().init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<TwoColour>().init_asset::<Bend>();
+        let world = app.world_mut();
+        let kit = world.resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| world.resource_scope(|_, mut images: Mut<Assets<Image>>| Kit::new(&mut meshes, &mut images)));
+        world.insert_resource(kit);
+        let depth = world.resource_mut::<Assets<Image>>().add(Image::default());
+        let rgbas = rgbas.to_vec();
+        world.run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
+            mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
+            let files = std::collections::HashMap::from([("mist".to_string(), vec![emitter.clone()])]);
+            let sprites = rgbas.iter().map(|rgba| made_move::Sprite { water: None, file_place: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: *rgba, cell: 0, turn: 0., blend: Blend::Over,
+                second: None, combine: Combine::Product, screen, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4] });
+            let mut made = Made::default();
+            lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", sprites.map(|s| (s, &files)), &Transform::IDENTITY,
+                std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
+        }).unwrap();
+        app
+    }
+
+    fn pictured() -> made_move::Emitter {
+        made_move::Emitter { picture: Some(serde_json::from_str(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap()), ..Default::default() }
+    }
+
+    /// BUG-b2c8d680: a part whose game draws it with blending off (CELEBRATE's ground, stones, coins) is solid and writes depth.
+    #[test]
+    fn a_solid_part_of_lets_go_wears_the_solid_lay() {
+        let app = laid_made(made_move::Emitter { solid: true, ..pictured() }, &[[0.5, 0.4, 0.3, 1.]], false);
+        let twos = app.world().resource::<Assets<TwoColour>>();
+        let worn: Vec<_> = twos.iter().map(|(_, m)| (m.particle.added.x, bevy::pbr::Material::alpha_mode(m))).collect();
+        assert_eq!(worn.len(), 1, "the sprite wears the own material: {worn:?}");
+        assert_eq!(worn[0], (2., AlphaMode::Opaque));
+        assert!(app.world().resource::<Assets<StandardMaterial>>().is_empty(), "not the plain blended one");
+    }
+
+    /// BUG-b2c8d680: a colour rounded in sixteenths of light turned a dark warm brown (0.048, 0.038, 0.021) olive.
+    #[test]
+    fn a_dark_colour_keeps_its_tint() {
+        let app = laid_made(pictured(), &[[0.0476, 0.0379, 0.0212, 1.]], false);
+        let materials = app.world().resource::<Assets<StandardMaterial>>();
+        let held = materials.iter().map(|(_, m)| Srgba::from(m.base_color)).next().expect("the plain material");
+        let screen = [held.red, held.green, held.blue].map(|v| v * 255.);
+        assert!(screen.iter().zip([61., 55., 40.]).all(|(at, want)| (at - want).abs() <= 2.), "Let's Go's colour is light: {screen:?} on the screen");
+
+        let app = laid_made(pictured(), &[[0.03, 0.4, 0.8, 1.]], true);
+        let twos = app.world().resource::<Assets<TwoColour>>();
+        let held = twos.iter().map(|(_, m)| m.particle.first).next().expect("Diamond's wears the own material");
+        let screen = [held.x, held.y, held.z].map(|v| v * 255.);
+        assert!(screen.iter().zip([0.03, 0.4, 0.8]).all(|(at, want): (&f32, f32)| (at - want * 255.).abs() <= 2.), "Diamond's are screen values: {screen:?}");
+
+        let fade: Vec<[f32; 4]> = (0..60).map(|i| { let v = i as f32 / 59.; [v, v, v, 1.] }).collect();
+        let app = laid_made(pictured(), &fade, false);
+        let kept = app.world().resource::<Assets<StandardMaterial>>().len();
+        assert!((20..=65).contains(&kept), "a fade from black to white keeps no more than a material a step: {kept}");
+    }
+
     #[test]
     fn a_models_clip_holds_its_last_pose_past_its_end() {
         use bevy::prelude::*;

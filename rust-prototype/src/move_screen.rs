@@ -59,6 +59,12 @@ pub(super) fn tint_distance(on_backdrop: bool, battlers: &[(f32, f32)], room: f3
     battlers.iter().map(|(depth, height)| depth + (height * BEHIND_BY + BEHIND_GAP).min(most)).fold(TINT_DISTANCE, f32::max)
 }
 
+/// Where a darkening's sheet stands, and whether its part on the ground is wanted: (metres along the camera's forward, ground).
+/// (stub: the arena being away is not read yet)
+pub(super) fn tint_place(on_backdrop: bool, _away: bool, battlers: &[(f32, f32)], room: f32) -> (f32, bool) {
+    (tint_distance(on_backdrop, battlers, room), on_backdrop)
+}
+
 /// The veil of the backdrop that lies on the ground (with `TintQuad`, in the same material).
 #[derive(Component)]
 pub(super) struct TintFloor;
@@ -1288,5 +1294,16 @@ mod tests {
         assert_eq!(p.mon_pose[0], move_tasks::Pose::REST);
         // The kinds the looks played are counted.
         assert!(p.tasks_played["battler_hide"] >= 1 && p.tasks_played["battler_show"] >= 1, "{:?}", p.tasks_played);
+    }
+
+    /// BUG-b2c8d680: with the arena gone for a move, the black behind is one far sheet and nothing of it lies on the ground, where
+    /// the move's own floor, box and dome stand.
+    #[test]
+    fn with_the_arena_gone_the_colour_behind_is_one_far_sheet() {
+        let battlers = [(5., 1.7), (8., 0.6)];
+        let (at, ground) = super::tint_place(true, true, &battlers, 1.);
+        assert!(at > 200. && at < 600. && !ground, "farther than any part of a move (125 m sheet) and short of the camera's far plane: {at} {ground}");
+        assert_eq!(super::tint_place(true, false, &battlers, 1.), (super::tint_distance(true, &battlers, 1.), true), "with the arena, as before");
+        assert_eq!(super::tint_place(false, true, &battlers, 1.), (super::tint_distance(false, &battlers, 1.), false), "a flash stays before the lens");
     }
 }
