@@ -5278,6 +5278,19 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod said_once_tests {
+    use super::*;
+
+    /// BUG-5e1a7c16: the question was printed as a page, then put under itself when YES and NO came up.
+    #[test]
+    fn a_question_already_in_the_box_is_not_put_under_itself() {
+        let text = prompt_in_box(USE_NEXT_LINE, USE_NEXT_LINE, false);
+        assert_eq!(text.matches(USE_NEXT_LINE).count(), 1, "{text:?}");
+        assert_eq!(prompt_in_box("PIKACHU fainted!", USE_NEXT_LINE, false), "PIKACHU fainted!\nUse next POKéMON?");
+    }
+}
+
 /// The flat panel's heading, and the line under it in a trainer's battle (`moves`, `switch`: what to press).
 pub(super) fn panel_title(is_wild: bool) -> &'static str {
     if is_wild { "WILD POKÉMON BATTLE" } else { "TRAINER BATTLE" }
