@@ -1535,3 +1535,12 @@ def test_a_made_beach_s_fence_sign_and_ledge_top_are_drawn_on_its_sand_and_rock(
     assert drawn(meadow) == {'rock', 'grass'}, 'a ledge between two grounds keeps its own'
     lawn = dict(zone, floor=['gggg', 'g gg', 'g gg', 'gggg'])
     assert drawn(lawn) == {'grass'}
+
+
+def test_two_columns_of_one_flight_climb_alike_where_the_ground_at_one_foot_lies_lower():
+    """Four Island (33,26): the sand south of one column lay at the water's height, that column climbed nearly a cell to its neighbour's half
+    and the flight stood as two halves at two heights (BUG-5e1a7bc1)."""
+    zone = dict(cells=['..', '..', '..'], floor=['gg', 'xx', 'gs'], floor_kinds={'g': 'grass', 'x': 'stairs', 's': 'sand'},
+                heights=[[81, 81], [56, 56], [31, -9]], kind='route')
+    stairs = {(0, 1), (1, 1)}
+    assert [made_ground.stair_rise(zone, stairs, x, 1) for x in (0, 1)] == [0.5, 0.5]
