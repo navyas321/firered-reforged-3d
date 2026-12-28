@@ -3757,9 +3757,11 @@ def boulders(model):
     """Up to two of Let's Go's own boulders out of a cave model's merged rock meshes (parts named iwa or stone), as `alone` gives one, the
     tallest first, no two of one size: a run of faces sharing corners, about a cell wide, that stands up."""
     found = {}
-    for group in model['groups']:
-        name = made_furniture.furniture.name_of(model['bones'], group['bone'])
-        if 'iwa' not in name and 'stone' not in name:
+    named = [(made_furniture.furniture.name_of(model['bones'], g['bone']), g) for g in model['groups']]
+    # Mt. Moon's `stone` parts are spikes, tall and narrow at the top; its `iwa` are its round boulders (BUG-5e1a7bbb: cones on Kindle Road).
+    word = 'iwa' if any('iwa' in name for name, _ in named) else 'stone'
+    for name, group in named:
+        if word not in name:
             continue
         faces, runs = runs_of(model, [group])
         for run in runs:
