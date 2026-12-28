@@ -24,6 +24,8 @@ PLANKS = {'primary/general': frozenset((0x1BD, 0x1BE, 0x1BF, 0x1C5, 0x1C6, 0x1C7
 # 0x1E5 to 0x1E7 are its edges between sand and lawn: an edge tile takes one of the two grounds it joins, never a third (laid as path they
 # were hard brown squares in Treasure Beach's lawn, BUG-5e1a7bc6)
 SAND_TILES = {'primary/general': frozenset((0xD9, 0x1E5, 0x1E6, 0x1E7))}
+# FireRed's sand drawn under a thing's foot on a metatile of its own: the pillar's two walked corners in the Memorial Pillar's ring of path.
+SAND_PATH = {'secondary/sevii_islands_45': frozenset((0x2C2, 0x2CA))}
 BARE_ROCK = {'secondary/sevii_islands_123': frozenset((0x334, 0x335, 0x336, 0x337, 0x33C, 0x33D, 0x33E, 0x33F, 0x351, 0x353, 0x355, 0x357, 0x359,
                                                        0x35B, 0x35C, 0x35D, 0x35E, 0x36B, 0x36C, 0x370, 0x371, 0x372))}
 # FireRed's pale ground in a cave, by the tileset that draws it (the ring round the gems' stones, its pale patches): a paler floor than
@@ -57,7 +59,7 @@ def _ground(place, zone, x, z):
     if kind:
         return kind
     metatile = place['cells'][at] & METATILE
-    for name, table in (('plank', PLANKS), ('sand', SAND_TILES), ('rock', BARE_ROCK)):
+    for name, table in (('path', SAND_PATH), ('plank', PLANKS), ('sand', SAND_TILES), ('rock', BARE_ROCK)):
         if any(metatile in table.get(tileset, ()) for tileset in place.get('tilesets') or ()):
             return name
     old = zone.get('floor')
