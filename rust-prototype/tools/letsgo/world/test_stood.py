@@ -61,4 +61,4 @@ def test_no_pokemon_of_let_s_go_s_is_stood_on_a_cell_a_thing_of_the_room_takes()
                       {'name': 'obj/bm_window01', 'cells': [[2, 0]], 'at': [2.5, 2.07, 0.5]},      # hung over the cell, in no one's way
                       {'name': 'room/floor01', 'cells': [[x, y] for x in range(3) for y in range(3)], 'at': [1.5, 0.0, 1.5]}]
     made = stood.zone_stood(z, [])
-    assert [(s['kind'], s['cell']) for s in made['spots']] == [('person', [0, 0]), ('helper', [2, 0])], made['spots']
+    assert [(s['kind'], s['cell']) for s in made['spots']] == [('helper', [0, 2]), ('helper', [2, 0])], made['spots']      # beside the table
