@@ -97,8 +97,8 @@ def test_7_a_part_across_moltres_s_two_columns_folds_into_the_first():
 
 
 def test_8_blastoise_s_half_cell_stays_held():
-    k = dict(scale=(2.0, 1.0), t=(1.75, 0.0), base=(0.25, 0.0), raw=((0.027, 0.214), PIKACHU['raw'][1]))
-    for u in ((0.027, 0.214), (0.286, 0.473)):
+    k = dict(scale=(2.0, 1.0), t=(1.75, 0.0), base=(0.25, 0.0), raw=((0.756, 0.994), PIKACHU['raw'][1]))
+    for u in ((0.756, 0.994), (1.006, 1.243)):
         assert max(folded(k, (u, k['raw'][1]))) <= 0.5, u
 
 

@@ -635,8 +635,20 @@ def face_translate(mat):
 
 
 def file_rest(mat):
-    """R-1 (face cells, BUG-5e1a7bca): the translate a listed face part is written with."""
-    return face_translate(mat)
+    """R-1 (face cells, BUG-5e1a7bca): the translate a listed face part is written with, so that raw x scale + it is Let's Go's own place,
+    (raw - (ColorUVTranslate + ColorBase)) x ColorUVScale. The pair's mirror image comes of it by itself: neither EY-4 nor EY-10 is asked."""
+    v = mat['values']
+    return tuple(-(v.get('ColorUVTranslate' + a, 0.0) + v.get('ColorBase' + a, 0.0)) * v.get('ColorUVScale' + a, 1.0) + 0.0 for a in 'UV')
+
+
+def face_offsets(mat, table):
+    """The (dU, dV) of every cell the pack's eye table steps this material through, ten frames a cell, from where it is written (R-3)."""
+    if not table or mat['name'] not in table.get('mats', {}):
+        return None
+    v = mat['values']
+    rest = [v.get(k, 0.0) for k in FACE_KEYS]
+    scale = [v.get('ColorUVScale' + a, 1.0) for a in 'UV']
+    return [eye_steps.face_shift(lg_motion._value(table, mat['name'], f, rest), rest, scale) for f in range(0, table['frames'] - 1, 10)]
 
 
 def closed_step(mat, closed):
@@ -727,7 +739,8 @@ def eye_layered(texdir, base, layer, mat, raw_uv, flip_v, ct=None, steps=None):
       sits centred in the eye for Bulbasaur, Koffing, Meowth and Gastly alike, with them two of the four lose it.
     - The tints L1ConstantColor0 (times) and L1AddColor0 (plus) apply where they are not plain (EY-5).
     - Every frame of the sheet gets the layer at the same place in its frame (EY-6): a texel is mapped back to the
-      eye's raw UV through every step of the colour translate by whole frames.
+      eye's raw UV through every step of the colour translate by whole frames; a listed face part through `steps`, the cells its
+      pack's eye table holds (R-3).
     - Nothing is searched for or centred by guess (EY-7).
     ct, when given, is the colour translate the eye rests at (EY-10 moves a left and right pair together); else EY-4's."""
     import numpy as np
@@ -763,13 +776,13 @@ def eye_layered(texdir, base, layer, mat, raw_uv, flip_v, ct=None, steps=None):
     # U and V are independent: the texel's raw U from any frame step across, its raw V from any step down. The
     # eye's own frame first, then the nearest steps: through a mirror wrap a texel of the eye's own frame can also
     # be reached through a neighbouring step, which would put it at the wrong place in the eye.
-    for fu in sorted(range(-cells_u + 1, cells_u), key=abs):
-        du = fu / cells_u
+    across = sorted({0.0} | {d for d, _ in steps}, key=abs) if steps else [f / cells_u for f in sorted(range(-cells_u + 1, cells_u), key=abs)]
+    down = sorted({0.0} | {d for _, d in steps}, key=abs) if steps else [f / cells_v for f in sorted(range(-cells_v + 1, cells_v), key=abs)]
+    for du in across:
         c = _unwrap(tu, cw[0], lo[0] * cs[0] + ct[0] + du - mu, hi[0] * cs[0] + ct[0] + du + mu)
         r = (c - ct[0] - du) / cs[0]
         raw_u = np.where(np.isnan(raw_u), r, raw_u)
-    for fv in sorted(range(-cells_v + 1, cells_v), key=abs):
-        dv = fv / cells_v
+    for dv in down:
         c = _unwrap(tv, cw[1], lo[1] * cs[1] + ct[1] + dv - mv, hi[1] * cs[1] + ct[1] + dv + mv)
         r = (c - ct[1] - dv) / cs[1]
         raw_v = np.where(np.isnan(raw_v), r, raw_v)
@@ -1120,7 +1133,7 @@ def eye_pair_rests(m, texdir, flip_v, decoded=None, pack=None):
 SHADE_OF = {}   # a baked colour picture's name -> the name of its shadow picture baked with the same layer (eye_shade_layered)
 
 
-def eye_shade_layered(m, mat, texdir, tn, layer, raw, flip_v, rest):
+def eye_shade_layered(m, mat, texdir, tn, layer, raw, flip_v, rest, steps=None):
     """The shadow picture (ColSdw0Tex) of a material whose colour picture got its layer baked (`eye_layered`): the same layer, the same way,
     into the shadow picture. The shader draws the shaded side from the shadow picture, and that has the same clear texels where the layer
     shows through: unbaked, the shaded side of such an eye showed the colour of what lay under the clear texels (a dark hole in NIDORAN M's
@@ -1134,10 +1147,10 @@ def eye_shade_layered(m, mat, texdir, tn, layer, raw, flip_v, rest):
     with Image.open(os.path.join(texdir, sdw + '.png')) as a, Image.open(os.path.join(texdir, base + '.png')) as b:
         if a.size != b.size:
             return
-    SHADE_OF[tn] = eye_layered(texdir, sdw, layer, mat, raw, flip_v, rest)
+    SHADE_OF[tn] = eye_layered(texdir, sdw, layer, mat, raw, flip_v, rest, steps)
 
 
-def material_rules(m, mat, texdir, tn, poly, cols, flip_v, rest=None):
+def material_rules(m, mat, texdir, tn, poly, cols, flip_v, rest=None, steps=None):
     """The colour map, the colour translate, and whether the material is cut out or blended, by the rules that run on
     this model (MR-8). rest: the translate EY-10 moved this eye to (a Pokemon's eye pair), else None.
     Returns (tn, (tu, tv), cut, blend)."""
@@ -1154,8 +1167,8 @@ def material_rules(m, mat, texdir, tn, poly, cols, flip_v, rest=None):
     # The eye's second picture by its own switches and UV transform (EY-1 to EY-7): baked into this eye's own
     # copy of the colour map. Without Layer1Enable there is no layer, whatever the sampler names (EY-3).
     if has_layer and sw.get('Layer1Enable'):
-        tn = eye_layered(texdir, tn, layer, mat, raw, flip_v, rest)
-        eye_shade_layered(m, mat, texdir, tn, layer, raw, flip_v, rest)
+        tn = eye_layered(texdir, tn, layer, mat, raw, flip_v, rest, steps)
+        eye_shade_layered(m, mat, texdir, tn, layer, raw, flip_v, rest, steps)
     # An eye with a second picture rests at EY-4's translate, the same one its picture was baked for; an eye of a pair
     # EY-10 moved rests where it was moved to (its picture baked there too).
     if rest is not None:
@@ -1486,6 +1499,9 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     pair_rests, pair_report = eye_pair_rests(m, texdir, flip_v) if is_pokemon_model(m) else ({}, [])
     iris_written, iris_raws = {}, {}
     face_seen = {}      # each face part as written, for the filler rule (face_filler)
+    # The face parts a layer's mask lists, and the eye table: written by Let's Go's own place (file_rest).
+    face_motion = lg_motion.collect(files, gfpak.name_hashes(pack)) if CURRENT_PACK.startswith('pm') and is_pokemon_model(m) else None
+    face_parts = lg_motion.listed(face_motion['layers']) if face_motion else set()
     for grp in m['groups']:
         mesh = m['meshes'][grp['mesh']]
         n, cols = decode_vertices(mesh)
@@ -1520,7 +1536,10 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             mat = m['materials'][poly['material']]
             tn = tex_name(m, mat, 'L0ColTex') or tex_name(m, mat, 'Col0Tex')
             # The eye, translate and clearness rules run only on the kinds of model they were counted for (MR-8).
-            tn, (tu, tv), cut, blend = material_rules(m, mat, texdir, tn, poly, cols, flip_v, pair_rests.get(poly['material']))
+            listed = mat['name'] in face_parts
+            tn, (tu, tv), cut, blend = material_rules(m, mat, texdir, tn, poly, cols, flip_v,
+                                                      file_rest(mat) if listed else pair_rests.get(poly['material']),
+                                                      face_offsets(mat, face_motion['tables'].get('eye01')) if listed else None)
             fx_picture, fx_factor = (None, None) if tn else fx_colour(m, mat, texdir)
             tn = tn or fx_picture
             ex = char_extras(g, m, mat, texdir, tn)
@@ -1827,9 +1846,9 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     face_report = None
     if CURRENT_PACK.startswith('pm') and is_pokemon_model(m):
         # The motions' own faces, the blink and the expressions, as data beside the model (lg_motion).
-        block, face_report = lg_motion.faces(m['materials'], lg_motion.collect(files, gfpak.name_hashes(pack)),
-                                             {name: a for name, (a, _) in clips.items()}, flip_v)
-        face_filler.prune(g.j['materials'], block, face_seen)
+        block, face_report = lg_motion.faces(m['materials'], face_motion, {name: a for name, (a, _) in clips.items()}, flip_v)
+        for part, shift in face_filler.prune(g.j['materials'], block, face_seen):
+            print('  %s: %s: the face cell at %s lies on the sheet\'s filler, not written' % (CURRENT_PACK, part, shift))
         if block:
             g.j['scenes'][0].setdefault('extras', {})['lg_faces'] = block
 

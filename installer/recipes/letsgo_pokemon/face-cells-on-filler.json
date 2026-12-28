@@ -1,7 +1,0 @@
-{
- "id": "face-cells-on-filler",
- "areas": ["arcanine", "blastoise", "bulbasaur", "chansey", "charmander", "charmeleon", "clefable", "clefairy", "cloyster", "cubone", "dewgong", "diglett_alola", "ditto", "dodrio", "doduo", "dragonair", "dragonite", "dratini", "drowzee", "dugtrio", "dugtrio_alola", "eevee", "ekans", "electrode", "exeggutor", "exeggutor_alola", "farfetchd", "fearow", "flareon", "gastly", "geodude", "geodude_alola", "goldeen", "golem_alola", "graveler", "graveler_alola", "grimer", "grimer_alola", "growlithe", "haunter", "hitmonlee", "horsea", "hypno", "ivysaur", "jigglypuff", "jolteon", "jynx", "kangaskhan", "kingler", "koffing", "krabby", "lapras", "lickitung", "machamp", "machoke", "magikarp", "mankey", "marowak", "marowak_alola", "meowth", "mew", "mr_mime", "muk", "muk_alola", "nidoran_f", "nidoran_m", "nidorina", "omanyte", "omastar", "persian", "pidgeotto", "pidgey", "pinsir", "poliwag", "poliwhirl", "poliwrath", "ponyta", "primeape", "psyduck", "raichu", "raichu_alola", "raticate_alola", "rattata", "rattata_alola", "sandshrew", "sandshrew_alola", "sandslash_alola", "seaking", "seel", "shellder", "snorlax", "spearow", "squirtle", "tangela", "tentacool", "vaporeon", "vileplume", "voltorb", "vulpix", "vulpix_alola", "wartortle", "weedle", "weepinbell", "wigglytuff"],
- "changes": "No face picture is read from an undrawn part of a Pokemon's eye or mouth sheet",
- "gains": "GRIMER's head no longer turns red as it blinks, and other faces no longer flash red",
- "at": "2.2.4"
-}

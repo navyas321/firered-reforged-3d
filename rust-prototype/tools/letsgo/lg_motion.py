@@ -64,14 +64,19 @@ def _value(clip, material, frame, rest):
     return tuple(_held(tracks[k][1] if k in tracks else None, frame, r) for k, r in zip(FACE_KEYS, rest))
 
 
+def listed(layers):
+    """The materials a layer's mask lists for the face's translate: the parts of a face."""
+    return {name for values in layers.values() for name, ps in values.items() if set(ps) & set(FACE_KEYS)}
+
+
 class _Parts:
     def __init__(self, materials, layers, flip_v):
-        listed = {name for values in layers.values() for name, ps in values.items() if set(ps) & set(FACE_KEYS)}
+        parts = listed(layers)
         self.flip_v = flip_v
         self.parts = {}
         for mat in materials:
             v = mat['values']
-            if mat['name'] in listed:
+            if mat['name'] in parts:
                 self.parts[mat['name']] = dict(rest=[v.get(k, 0.0) for k in FACE_KEYS],
                                                scale=[v.get('ColorUVScale' + a, 1.0) for a in 'UV'])
 

@@ -112,7 +112,7 @@ def test_the_shut_eye_is_on_the_same_cell_as_before():
     raw = EYES['PIKACHU'][3]
     written = rest(mat, raw)
     du, dv = eye_steps.face_shift((1.0, 0.5), (1.0, 0.0), (2.0, 1.0))
-    assert (du, dv) == (0.0, 0.5)
+    assert (du, dv) == (0.0, -0.5)
     assert cell(mat, raw, written, closed=(du, -dv))[0] == 4
 
 

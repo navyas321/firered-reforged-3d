@@ -21,9 +21,9 @@ def pruned(b, step=None):
     return materials[0]['extras']['lg'].get('eye_closed')
 
 
-def test_a_blink_through_filler_is_not_written_and_the_eyes_stay_open():
+def test_the_one_cell_on_filler_is_taken_out_and_no_other():
     b = block([[0.0, -0.5, 2], [0.0, -0.25, 1]], [[0, 0.0, -0.25], [10, 0.0, -0.5]])
-    assert pruned(b) is None and b['blink'] == []
+    assert pruned(b) == [0.0, -0.5] and b['blink'] == [[0.0, -0.5, 2]]
     assert b['clips']['Hurt']['tracks']['Eye'] == [[0, 0.0, 0.0], [10, 0.0, -0.5]]
     assert sorted(b['expressions']['eye']) == ['1', '3']
 

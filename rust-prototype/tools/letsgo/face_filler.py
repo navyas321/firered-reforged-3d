@@ -51,27 +51,30 @@ def _load_png(path):
 
 
 def prune(materials, block, seen, load=_load_png):
-    """Takes out of `block` (lg_motion, or None) and of the glTF `materials`' `eye_closed` every shift that lands on filler; `load`
-    reads a picture. A blink that passes through filler is taken out whole, its shut step too: a blink shows lids or nothing."""
+    """Takes out of `block` (lg_motion, or None) and of the glTF `materials`' `eye_closed` every shift that lands on filler, that ONE
+    cell and no other; returns [(material or layer, shift)] of those taken out. `load` reads a picture. By Let's Go's own place
+    (face-cells-design-1227.md) none should: one that does says a reading fault has come back."""
     read = _reader(load)
+    out = []
 
     def bad(name, shift):
         if not (shift[0] or shift[1]):
             return False
-        return any(share(read(path), uv, faces, wraps, shift) > ON and share(read(path), uv, faces, wraps, (0, 0)) < AT_REST
-                   for uv, faces, path, wraps in seen.get(name, []) if path)
+        hit = any(share(read(path), uv, faces, wraps, shift) > ON and share(read(path), uv, faces, wraps, (0, 0)) < AT_REST
+                  for uv, faces, path, wraps in seen.get(name, []) if path)
+        if hit and (name, list(shift)) not in out:
+            out.append((name, list(shift)))
+        return hit
 
-    eyes = [n for n in seen if 'eye' in n.lower()]
-    blink_off = bool(block) and any(bad(n, cell[:2]) for n in eyes for cell in block['blink'])
     for m in materials:
         name = m['name'].removesuffix('__blend')
         lg = m.get('extras', {}).get('lg', {})
-        if 'eye_closed' in lg and (blink_off or bad(name, lg['eye_closed'])):
+        if 'eye_closed' in lg and bad(name, lg['eye_closed']):
             del lg['eye_closed']
     if not block:
-        return
-    if blink_off:
-        block['blink'] = []
+        return out
+    for n in [n for n in seen if 'eye' in n.lower()]:
+        block['blink'] = [cell for cell in block['blink'] if not bad(n, cell[:2])]
     for clip in block['clips'].values():
         for name, keys in list(clip['tracks'].items()):
             kept = []
@@ -87,5 +90,6 @@ def prune(materials, block, seen, load=_load_png):
     for layer, cells in block.get('expressions', {}).items():
         parts = [n for n in seen if layer in n.lower()]
         for number, shift in list(cells.items()):
-            if any(bad(n, shift) for n in parts):
+            if any([bad(n, shift) for n in parts]):
                 del cells[number]
+    return out
