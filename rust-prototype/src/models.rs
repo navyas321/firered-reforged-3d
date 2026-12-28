@@ -235,6 +235,8 @@ pub(super) struct Model {
     lift_m: f32,
     /// The mean height of the waist in the model's treading clip `Float`, metres (the importer's `float_waist_m`; 0 without it).
     float_waist_m: f32,
+    /// The mean height of the waist in the model's chair loop `Sit`, metres (the importer's `sit_waist_m`; 0 without it).
+    sit_waist_m: f32,
     /// The model's longest side in metres at its own size, from the importer for a thing (0 when unknown): what a close view
     /// scales it by (exhibit.rs).
     extent: f32,
@@ -849,6 +851,9 @@ pub(super) struct Scenery {
     /// FA-8: where one stands on a piece in a built room (a bed), by map id: the piece's floor rectangle (x0, z0,
     /// x1, z1) and the height one stands at. Filled with the bases.
     pub stands: HashMap<String, Vec<([f32; 4], f32)>>,
+    /// The made zones' folder, and the top of the seat under each sitter asked about so far (`seat_top`; by map and local id).
+    zone_folder: Option<std::path::PathBuf>,
+    seat_tops: std::sync::Mutex<HashMap<(String, u16), Option<f32>>>,
     /// V-1: a scene that is drawn only while a person of FireRed's is there: by map id and scene number, the map and picture of the
     /// object (Vermilion's S.S. ANNE is the object `OBJ_EVENT_GFX_SS_ANNE` of `ssanne_exterior`, gone when its hide flag is set).
     pub gone_with: HashMap<(String, usize), (String, String)>,
@@ -1316,6 +1321,15 @@ impl Scenery {
 
     fn stood_at(&self, map: &str, x: f32, z: f32) -> f32 {
         self.stands.get(map).and_then(|v| v.iter().find(|(r, _)| x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3])).map_or(0., |s| s.1)
+    }
+    /// How high the top of the seat under the sitter `id` of `map` stands over its floor, read from the made models once.
+    fn seat_of(&self, map: &str, id: u16, x: f32, z: f32) -> Option<f32> {
+        let folder = self.zone_folder.as_deref()?;
+        let mut kept = self.seat_tops.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *kept.entry((map.to_string(), id)).or_insert_with(|| {
+            let faces = firered_native_prototype::world_zone::solid_triangles(folder, &[(map.to_string(), Default::default())]);
+            seat_top(&faces, x, z, self.ground(true, map, x, z))
+        })
     }
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
         // A made zone's floor is its own, whatever the scenery setting says.
@@ -1987,6 +2001,7 @@ pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>
         return;
     }
     fit_scenery(&mut scenery, &s.world);
+    scenery.zone_folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.clone());
     if let Some(berth) = zones.and_then(|z| z.0.as_ref().and_then(|(folder, _)| zone_berth(&s.world, folder))) {
         scenery.berths.insert(HARBOUR.to_string(), berth);
     }
@@ -2611,6 +2626,35 @@ fn seat_for(stand: f32, standing: bool) -> Option<f32> {
 fn is_seated(seat: Option<f32>, laid: bool, standing: bool) -> bool {
     seat.is_some() || laid && standing
 }
+/// Let's Go's chair: its seat's top over the floor, and the height its chair loop holds the waist of one of common build (metres).
+const SEAT_TOP: f32 = 0.40;
+const SIT_WAIST: f32 = 0.58;
+/// The top of the seat under a point: the highest face there at a seat's height over the floor (a back stands higher, and not under him).
+fn seat_top(faces: &[[[f32; 3]; 3]], x: f32, z: f32, floor: f32) -> Option<f32> {
+    faces.iter().filter_map(|[a, b, c]| {
+        let across = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+        if across.abs() < 1e-6 {
+            return None;
+        }
+        let u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / across;
+        let v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / across;
+        (u >= 0. && v >= 0. && u + v <= 1.).then(|| u * a[1] + v * b[1] + (1. - u - v) * c[1] - floor)
+    }).filter(|h| (0.2..=0.65).contains(h)).reduce(f32::max)
+}
+/// How far a sitter is raised from where his loop holds him: by what his seat's top stands over Let's Go's, and by how much higher or
+/// lower than the common one his own loop sits (`waist` 0: a model made before the importer said it).
+fn sit_lift(top: Option<f32>, waist: f32) -> f32 {
+    top.map_or(0., |t| t - SEAT_TOP) + if waist > 0. { SIT_WAIST - waist } else { 0. }
+}
+/// Where one whom his layer seats stands when his model has no chair loop: the free cell beside the seat, behind it first (`way`: where
+/// he faces), as an offset in cells; none free: where he is.
+fn beside(way: (i32, i32), free: impl Fn(i32, i32) -> bool) -> (i32, i32) {
+    [(-way.0, -way.1), (-1, 0), (1, 0), (0, 1), (0, -1)].into_iter().find(|&(x, z)| free(x, z)).unwrap_or((0, 0))
+}
+/// The way a FireRed movement type faces (MOVEMENT_TYPE_FACE_*); down for any other.
+fn faced(movement: &str) -> (i32, i32) {
+    [("FACE_LEFT", (-1, 0)), ("FACE_RIGHT", (1, 0)), ("FACE_UP", (0, -1))].iter().find(|(word, _)| movement.ends_with(word)).map_or((0, 1), |(_, way)| *way)
+}
 const FAINT: usize = 5;
 /// The motions of a trainer's own clips (MOTIONS' places).
 const THROW: usize = 7;
@@ -2928,6 +2972,7 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         lift_m: entry["lift_m"].as_f64().filter(|l| l.is_finite()).unwrap_or(0.) as f32,
         // (at the file's own size in the manifest)
         float_waist_m: (entry["float_waist_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).unwrap_or(0.) * entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.)) as f32,
+        sit_waist_m: (entry["sit_waist_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).unwrap_or(0.) * entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.)) as f32,
     }
 }
 /// The manifest's `attacks`: where the first physical and the first special attack clip let the move go (seconds into the clip).
@@ -3676,6 +3721,23 @@ pub(super) fn update(
                         let laid_seats = s.world.laid.as_deref().is_some_and(|l| l.sits(&s.game.map, id));
                         root.seated = is_seated(seat, sits && laid_seats, standing);
                         transform.translation.y -= seat.unwrap_or(0.);
+                        // (one the layer seats is kept on his seat, facing as it does; without the chair loop he stands beside it)
+                        let mut seat_way = None;
+                        if thing.is_none() && laid_seats && standing {
+                            let map = s.world.map(&s.game.map);
+                            let way = map.npcs.iter().find(|n| n.local_id == id).map_or((0, 1), |n| faced(&n.movement));
+                            if sits {
+                                let top = scenery.seat_of(&s.game.map, id, at[0], at[1]);
+                                transform.translation.y += sit_lift(top, catalog.0.get(&root.key).map_or(0., |m| m.sit_waist_m));
+                                seat_way = Some(way);
+                            } else if gltfs.get(&catalog.gltf(&root.key)).is_some() {
+                                // (not before his model is read: till then nobody knows what motions it has)
+                                let cell = (at[0].round() as i32, at[1].round() as i32);
+                                let (x, z) = beside(way, |x, z| map.walkable(firered_native_prototype::Cell(cell.0 + x, cell.1 + z)));
+                                transform.translation.x += x as f32;
+                                transform.translation.z += z as f32;
+                            }
+                        }
                         // C36: a person whose cell is water swims: sunk to the water line (his chest), rocking a little on the swell.
                         // A swimmer or tuber treads water upright (swim::stance): the same depth, rising, falling and swaying.
                         let mut treading = None;
@@ -3705,6 +3767,7 @@ pub(super) fn update(
                                 }
                             }
                         }
+                        let facing = seat_way.map_or(facing, |(x, z)| firered_native_prototype::Cell(x, z));
                         // One who lies asleep never turns to the player (people_models::lies_asleep): as FireRed's map places it, facing down.
                         let facing = if root.asleep { firered_native_prototype::Cell(0, 1) } else { facing };
                         let facing = if root.key == firered_native_prototype::people_models::BOAT_KEY {
@@ -5276,6 +5339,36 @@ mod seated_tests {
         assert_eq!((super::swim_motion(0, true, false), super::swim_motion(1, false, true)), (0, 1));
         let lent = super::model_from_entry(&serde_json::json!({"key": "s", "file": "models/s/s.glb", "float_waist_m": 1.07}));
         assert_eq!(lent.float_waist_m, 1.07);
+    }
+
+    /// A made-up chair: a flat seat 0.45 high over one cell, its back standing 0.9 high behind it.
+    fn chair() -> Vec<[[f32; 3]; 3]> {
+        let plate = |y: f32, z0: f32, z1: f32| [[[2.6, y, z0], [3.4, y, z0], [3.4, y, z1]], [[2.6, y, z0], [3.4, y, z1], [2.6, y, z1]]];
+        [plate(0.45, 4.7, 5.4), plate(0.9, 4.6, 4.7), plate(0.02, 4., 6.)].concat()
+    }
+
+    #[test]
+    fn a_sitter_rests_on_the_top_of_his_own_seat() {
+        let top = seat_top(&chair(), 3., 5., 0.);
+        assert!((top.unwrap() - 0.45).abs() < 1e-5, "the seat, not the back or the floor: {top:?}");
+        assert_eq!(seat_top(&chair(), 8., 5., 0.), None, "no seat under the point");
+        // His waist stands over the seat as Let's Go's sitters stand over theirs.
+        let lift = sit_lift(top, SIT_WAIST);
+        assert!((SIT_WAIST + lift - (0.45 + SIT_WAIST - SEAT_TOP)).abs() < 1e-5, "{lift}");
+        // A loop that sits high (legs crossed) is let down by its own difference.
+        assert!((sit_lift(top, 1.17) - (0.05 + SIT_WAIST - 1.17)).abs() < 1e-5);
+        assert_eq!(sit_lift(None, 0.), 0., "nothing known: where the loop holds him");
+        let made = super::model_from_entry(&serde_json::json!({"key": "s", "file": "models/s/s.glb", "sit_waist_m": 1.17}));
+        assert_eq!(made.sit_waist_m, 1.17);
+    }
+
+    #[test]
+    fn one_without_a_chair_loop_stands_beside_his_seat() {
+        assert_eq!(faced("MOVEMENT_TYPE_FACE_LEFT"), (-1, 0));
+        assert_eq!(faced("MOVEMENT_TYPE_LOOK_AROUND"), (0, 1));
+        assert_eq!(beside((-1, 0), |_, _| true), (1, 0), "behind the chair first");
+        assert_eq!(beside((-1, 0), |x, z| (x, z) == (0, 1)), (0, 1), "else the next free cell");
+        assert_eq!(beside((0, 1), |_, _| false), (0, 0), "none free: where he is");
     }
 
     #[test]
