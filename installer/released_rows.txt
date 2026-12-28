@@ -117,11 +117,14 @@ letsgo_effects/effects-bill-scene-film
 letsgo_effects/effects-bill-scene-shots
 letsgo_effects/effects-bill-scene-smoke-aged
 letsgo_effects/effects-bill-scene-smoke-speeds
+letsgo_effects/effects-born-sizes
 letsgo_effects/effects-borrowed-further
+letsgo_effects/effects-camera-side-whole
 letsgo_effects/effects-cameras-look-and-the-lights-read
 letsgo_effects/effects-cards-turned-once
 letsgo_effects/effects-cell-scene
 letsgo_effects/effects-emitters-where-the-file-has-them
+letsgo_effects/effects-lines-own-length
 letsgo_effects/effects-models-coloured
 letsgo_effects/effects-models-leaf-cards-keep-shape
 letsgo_effects/effects-models-own-motions
@@ -164,6 +167,7 @@ letsgo_effects/effects-rocks-lit
 letsgo_effects/effects-sheet-cells-read
 letsgo_effects/effects-soft-distance
 letsgo_effects/effects-status-conditions
+letsgo_effects/effects-strips-draw-no-card
 letsgo_effects/letsgo_effects-1
 letsgo_effects/letsgo_effects-2
 letsgo_effects/meltan-and-melmetal-cry
@@ -984,7 +988,9 @@ letsgo_world/boulders-by-tile
 letsgo_world/boulders-low
 letsgo_world/boulders-round
 letsgo_world/bush-low-before-a-thing
+letsgo_world/camera-box-rises-a-step-early
 letsgo_world/camera-box-sees-over-sloping-rock
+letsgo_world/camera-box-shows-the-whole-bag
 letsgo_world/camera-over-walks-behind-our-houses
 letsgo_world/camera-over-walks-behind-rising-ground
 letsgo_world/camera-slides
@@ -1016,6 +1022,7 @@ letsgo_world/center-journal-read
 letsgo_world/center-screen-and-counter
 letsgo_world/cerulean-mart-door
 letsgo_world/cinnabar-quiz-studio
+letsgo_world/cinnabar-stage-curtain
 letsgo_world/cliff-blocks-tinted
 letsgo_world/cliff-corner-blades
 letsgo_world/cliff-corners-shut
@@ -1026,6 +1033,7 @@ letsgo_world/computer-screen-desk-and-telephone
 letsgo_world/corner-looks-up
 letsgo_world/corners-and-blocks
 letsgo_world/counter-end-closed
+letsgo_world/counter-flap-is-one-part
 letsgo_world/counter-patches-upright
 letsgo_world/counter-plain-top
 letsgo_world/crowns-clear
@@ -1074,6 +1082,7 @@ letsgo_world/flight-one-foot
 letsgo_world/flights-one-rise
 letsgo_world/floor-hole-face
 letsgo_world/floor-picture-runs-on
+letsgo_world/floor-tiles-joined
 letsgo_world/forest-cover-patch
 letsgo_world/forest-haze-red
 letsgo_world/forest-no-flat-clumps
@@ -1097,6 +1106,7 @@ letsgo_world/gates-and-walks-off-hidden-items
 letsgo_world/gates-off-walked-ways
 letsgo_world/gates-past-who-stands
 letsgo_world/gem-stone-is-a-flat-socket
+letsgo_world/gem-stone-stands-in-its-room
 letsgo_world/glow-second-coords
 letsgo_world/ground-below-a-bank
 letsgo_world/ground-sheets-own-pictures
@@ -1114,6 +1124,7 @@ letsgo_world/harbour-house-full-width
 letsgo_world/haze-read-off-frames
 letsgo_world/heal-screen-colours
 letsgo_world/healing-machine-in-made-rooms
+letsgo_world/hideout-b4f-ball-before-grunts
 letsgo_world/hideout-lift
 letsgo_world/house-doors-walked-as-drawn
 letsgo_world/house-wooden-chairs
@@ -1121,6 +1132,7 @@ letsgo_world/hung-clear-of-shelves
 letsgo_world/hung-over-counters
 letsgo_world/ice-toward-eye
 letsgo_world/ice-veins-light
+letsgo_world/icefall-ice-boulders
 letsgo_world/island-shelf-stands-on-its-cell
 letsgo_world/item-behind-water
 letsgo_world/key-doors-in-doorways
@@ -1151,6 +1163,8 @@ letsgo_world/ledge-rims-no-block
 letsgo_world/ledge-rims-over-water
 letsgo_world/ledge-sides-show
 letsgo_world/lets-go-creature-beside-a-thing
+letsgo_world/lets-go-creature-in-the-open
+letsgo_world/lets-go-creature-keeps-the-ways
 letsgo_world/lets-go-creature-out-of-a-thing
 letsgo_world/level-falls
 letsgo_world/level-rock-seen
@@ -1158,6 +1172,8 @@ letsgo_world/lift-doors-no-leaf
 letsgo_world/lifts-open
 letsgo_world/line-rows-in-order
 letsgo_world/lobby-ball-marks
+letsgo_world/lobby-flap-wears-the-counter
+letsgo_world/lobby-partition-on-the-counter
 letsgo_world/lobby-statue
 letsgo_world/loose-rocks
 letsgo_world/lorelei-house-and-ball-marks
@@ -1165,6 +1181,8 @@ letsgo_world/lorelei-house-orange-floor
 letsgo_world/lorelei-house-peach-tiles
 letsgo_world/lorelei-room
 letsgo_world/lorelei-sits
+letsgo_world/lost-cave-rocks-in-the-corner
+letsgo_world/lost-cave-yellow-patch
 letsgo_world/low-house-before-a-door
 letsgo_world/low-wall-top-plain
 letsgo_world/made-cave-corners
@@ -1185,6 +1203,7 @@ letsgo_world/map-wide-clear
 letsgo_world/maps-and-boards-own-size
 letsgo_world/maps-clear-of-shelves
 letsgo_world/mart-poster-of-its-own
+letsgo_world/meeting-fir-on-its-row
 letsgo_world/meshes-slide-their-way
 letsgo_world/mist-faded-name
 letsgo_world/mist-seen
@@ -1195,6 +1214,7 @@ letsgo_world/mists-fade-by-depth
 letsgo_world/moored-ship
 letsgo_world/mound-door-under-its-mound
 letsgo_world/navel-rock-stone
+letsgo_world/no-black-sheet-on-navel-rocks-floor
 letsgo_world/no-hedge-through-a-deck
 letsgo_world/no-one-in-a-wall
 letsgo_world/no-rock-over-a-hole
@@ -1206,8 +1226,10 @@ letsgo_world/nobody-behind-a-tree
 letsgo_world/nobody-in-a-pillar
 letsgo_world/nobody-shuts-a-machine
 letsgo_world/north-crest-lip
+letsgo_world/north-step-lip-lit
 letsgo_world/not-stood-in-a-wall
 letsgo_world/nothing-in-a-chair
+letsgo_world/nothing-stands-above-a-flights-sides
 letsgo_world/nurses-in-view
 letsgo_world/off-gate-cells
 letsgo_world/old-second-floor-gone
@@ -1221,6 +1243,8 @@ letsgo_world/own-people-on-floor
 letsgo_world/own-people-own-half
 letsgo_world/own-room
 letsgo_world/past-edge-rock-one-side
+letsgo_world/paths-rim-no-stripes
+letsgo_world/paths-touching-are-one
 letsgo_world/paved-shut-fence
 letsgo_world/paving-mask-below-zero
 letsgo_world/paxton-walks-past
@@ -1272,6 +1296,7 @@ letsgo_world/saffron-doorsteps-cerulean-seam
 letsgo_world/saffron-gym-rooms
 letsgo_world/saffron-rockets-apart
 letsgo_world/sand-edges-are-sand
+letsgo_world/sand-one-ground-and-rimmed
 letsgo_world/sand-past-an-edge-no-bushes
 letsgo_world/sea-cliff-one-body
 letsgo_world/sea-cliff-tiers
@@ -1299,6 +1324,7 @@ letsgo_world/shut-firs-are-barriers
 letsgo_world/shut-mass-stands-up
 letsgo_world/shut-mass-takes-its-ground
 letsgo_world/shut-trees-posts-named
+letsgo_world/shut-way-one-ground
 letsgo_world/sign-before-wall
 letsgo_world/sign-board-off-planter
 letsgo_world/sign-not-tree
@@ -1337,6 +1363,7 @@ letsgo_world/tanoby-sand-and-jade
 letsgo_world/tanoby-studs-north
 letsgo_world/tanoby-temple-fronts
 letsgo_world/tanoby-wall-tops
+letsgo_world/the-wall-behind-a-hole-is-whole
 letsgo_world/thin-rims-stand
 letsgo_world/things-on-parts
 letsgo_world/third-switch-picture
@@ -1370,6 +1397,7 @@ letsgo_world/trees-on-land-and-story-walks
 letsgo_world/turned-computer
 letsgo_world/victory-road-barrier
 letsgo_world/victory-road-ladder
+letsgo_world/victory-road-second-switch
 letsgo_world/viridian-lesson
 letsgo_world/w0-pallet-six-zones
 letsgo_world/w1-whole-world
@@ -1391,6 +1419,7 @@ letsgo_world/walled-mansion-3f
 letsgo_world/walls-in-one-run
 letsgo_world/walls-seen
 letsgo_world/walls-share-one-line
+letsgo_world/warehouse-crate-stacks
 letsgo_world/water-past-the-grid
 letsgo_world/water-plants-clear
 letsgo_world/waterfall-letsgo
@@ -1402,6 +1431,7 @@ letsgo_world/ways-out-stand-open
 letsgo_world/ways-run-on
 letsgo_world/where-firered-has-them
 letsgo_world/whole-posters
+letsgo_world/whole-trees-and-wood-feet
 letsgo_world/wind-head-not-drawn
 letsgo_world/wind-streak-lies-along
 letsgo_world/wind-stripe-fades
