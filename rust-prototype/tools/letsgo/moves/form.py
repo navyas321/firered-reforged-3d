@@ -47,13 +47,14 @@ KINDS = [
     K('motion', 0x10, 'PokemonMotion', [who(), ('motion', 'i', 1, 'motion')]),
     K('motion_speed', 0x15, 'PokemonSetMotionSpeed', [who(), ('speed', 'f', 1, 'speed')], True),
     K('move_to', 0x03, 'PokemonMoveRelativePoke', [who(0, 'moveTrg'), ('toward', 'i', 1, 'posTrg'), ('node', 'i', 2, 'node'),
-                                                  ('offset', '3', 3, 'ofs'), ('rate', 'i', 6, 'rate'), ease(11)]),
+                                                  ('offset', '3', 3, 'ofs'), ('rate', 'i', 6, 'rate'), ease(11),
+                                                  ('axes', '3', 12, 'enableElem')]),
     K('move_pos', 0x02, 'PokemonMovePosition', [who(), ('pos', '3', 1, 'pos'), ease(7)]),
     K('move_back', 0x05, 'PokemonMoveReset', [who(), ease(1)]),
     K('move_back_all', 0x06, 'PokemonMoveResetAll', [ease(0)], True),
-    K('turn_to', 0x09, 'PokemonRotatePoke', [who(0, 'trgPoke'), ('toward', 'i', 1, 'dirPoke')]),
+    K('turn_to', 0x09, 'PokemonRotatePoke', [who(0, 'trgPoke'), ('toward', 'i', 1, 'dirPoke'), ease(4)]),
     K('turn', 0x08, 'PokemonRotate', [who(), ('rot', '3', 1, 'scale'), ('relative', 'i', 4, 'relative'), ease(6)]),
-    K('turn_special', 0x0a, 'PokemonRotateSpecialPos', [who(0, 'trgPoke'), ('spot', 'i', 1, 'pos')], True),   # spot 1: the other side's middle (a reading)
+    K('turn_special', 0x0a, 'PokemonRotateSpecialPos', [who(0, 'trgPoke'), ('spot', 'i', 1, 'pos'), ease(None)], True),   # spot 1: the other side's middle (a reading)
     K('scale', 0x07, 'PokemonScale', [who(), ('scale', '3', 1, 'scale'), ('relative', 'i', 4, 'relative'), ease(5)]),
     K('shake', 0x1c, 'PokemonSpMoveShake', [who()] + shaken(1)),
     K('visible', 0x0c, 'PokemonVisible', [who(), ('visible', 'i', 1, 'visible')]),
@@ -128,6 +129,14 @@ KINDS = [
     K('particle_to_model', 0x3c, 'DprParticleMoveRelativeModel', [('model', 'i', 0, 'grpNo')], True),
     K('particle_follow_model', 0x44, 'DprParticleFollowModel', [('model', 'i', 0, 'grpNo'), ('on_pos', 'i', 9, 'isPos'), ('on_turn', 'i', 10, 'isRot'),
                                                                 ('on_scale', 'i', 11, 'isScl'), ('offset', '3', 12, 'pos')], True),
+    # A model that goes with another (ASSURANCE's hands with a point that is not drawn), and one sent to another's place
+    # (GRASS KNOT's grass).
+    K('model_follow_model', None, 'DprModelFollowModel', [('model', 'i', 0, 'grpNo'), ('on_pos', 'i', 9, 'isPos'), ('on_turn', 'i', 10, 'isRot'),
+                                                         ('on_scale', 'i', 11, 'isScl'), ('offset', '3', 12, 'pos')], True),
+    K('model_to_model', None, 'DprModelFollowModelMove', [('model', 'i', 0, 'grpNo')], True),
+    # The screen's colours turned over (THROAT CHOP). Its other figures are read only where they change nothing (bd.py).
+    K('screen_correct', None, 'EffColorCorrectionSet', [('inversion', 'f', 0, 'inversion')], True),
+    K('screen_correct_on', None, 'EffColorCorrectionFlg', [('visible', 'i', 0, 'visible')], True),
     # The Pokemon's voice, its cry. Let's Go's 0x74 stands in four of the five moves where Brilliant Diamond has the command (likely).
     K('cry', 0x74, 'Sound3DPlayVoice', [('who', 'i', None, 'trg')], True),
     K('model_light', 0x62, 'ModelLightDir', [('dir', '3', 1, 'dir')], True),
@@ -195,7 +204,7 @@ def move(number, game, end, steps, unread):
             'counts': {'read': len(steps), 'likely': likely, 'unread': len(unread)}}
 
 
-OTHER = ('sound', 'camera_file')                        # kinds with no row in the table
+OTHER = ('sound', 'camera_file', 'particle_drift')                        # kinds with no row in the table
 
 
 def check(made):
