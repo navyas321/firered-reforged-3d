@@ -67,7 +67,7 @@ def said(block):
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`), 'bend' (a distortion emitter, 0x908 = 1: it paints nothing and bends what is behind it).
 # A kind that is not here is read and changes nothing (a distortion emitter then keeps its move from being made).
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'sparkles', 'bd_push'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'camera_ground', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'sparkles', 'bd_push'))
 # How far a distortion's shift reaches: the number its program adds to the projected place, in units of the game's world.
 BEND_REACH = 25.0
 
@@ -368,15 +368,23 @@ BIRTH_MESH = 0x878
 
 
 def born_on(made, block, meshes):
-    """An emitter born on a mesh of its file is born at that mesh's points (`points`), taken as they lie, in the game's units (a
-    reading). Only one whose particles get no speed out of the shape: the ways the points face are not read."""
-    mesh = meshes.get(struct.unpack_from('<Q', block, BIRTH_MESH)[0])
-    if made.get('shape') == 'mesh' and mesh and not made.get('speed') and not made.get('outward'):
-        made.update(shape='points', points=[[*p, 0.0, 0.0, 0.0] for p in mesh['pos']], radius=[1.0, 1.0, 1.0])
+    """An emitter born on a mesh of its file is born at that mesh's points (`points`), taken as they lie, in the game's units, and
+    flies out the way each point faces (both readings). One whose particles get a speed out of a mesh with no ways keeps its shape.
+    Where the number names no mesh of the file and the file holds one, it is that one (a reading: SURF's drops, born on its wave)."""
+    mesh = meshes.get(struct.unpack_from('<Q', block, BIRTH_MESH)[0]) or (next(iter(meshes.values())) if len(meshes) == 1 else None)
+    ways = mesh.get('normal') if mesh else None
+    if made.get('shape') == 'mesh' and mesh and (ways or not made.get('speed') and not made.get('outward')):
+        ways = ways or [[0.0, 0.0, 0.0]] * len(mesh['pos'])
+        made.update(shape='points', points=[[*p, *w] for p, w in zip(mesh['pos'], ways)], radius=[1.0, 1.0, 1.0])
 _PLACE = {0x0518: '<3f', 0x0519: '<3f', 0x0515: '<3e'}                  # a vertex's formats that are read
 # A picture place's format, and what its number for a whole picture is: floats as they stand, else shares of a whole number.
 _PICTURE = {0x0517: ('<2f', 1), 0x0512: ('<2e', 1), 0x0109: ('<2B', 255), 0x0209: ('<2b', 127), 0x0112: ('<2H', 65535),
             0x0212: ('<2h', 32767)}
+
+
+def ten_bits(word):
+    """[x, y, z] of a packed direction: ten bits each from the lowest, signed, 511 the whole."""
+    return [round(max((((word >> at) & 1023) ^ 512) - 512, -511) / 511, 4) + 0.0 for at in (0, 10, 20)]
 
 
 def _model_mesh(d, model, base):
@@ -413,6 +421,10 @@ def _model_mesh(d, model, base):
     if max(tris, default=count) >= count:
         return None
     mesh = {'pos': pos, 'uv': uv, 'tris': tris}
+    # The points' ways out (three signed ten-bit numbers): only a mesh that particles are born on asks for them (`born_on`).
+    if b'_n0' in found and found[b'_n0'][0] == 0x020e:
+        _, first, stride = found[b'_n0']
+        mesh['normal'] = [ten_bits(struct.unpack_from('<I', d, first + stride * i)[0]) for i in range(count)]
     # A second set of places: kept for the emitters whose own program reads a picture at them (`second_places`).
     if b'_u1' in found and found[b'_u1'][0] in _PICTURE:
         form, first, stride = found[b'_u1']
@@ -575,6 +587,21 @@ def own_turn(e, block):
     return e
 
 
+def lies_level(e, block):
+    """A dish that takes light away and stands in its emitter's frame lies on the ground: its own axis, z, turned upright. A reading
+    of Let's Go's film of JUMP KICK, and not of the file's turn (-30 degrees about x): the disc under the foot darkens the ground
+    alone, never the sky or the trees behind it."""
+    if e.get('blend') != 'subtract' or block[0x8aa] != 3 or not e.get('mesh'):
+        return e
+    pos = e['mesh']['pos']
+    wide = max(math.hypot(x, y) for x, y, _ in pos)
+    deep = max(z for _, _, z in pos) - min(z for _, _, z in pos)
+    if deep < 0.7 * wide and min(math.hypot(x, y) for x, y, _ in pos) < 0.3 * wide:
+        e['turn3'] = [[-1.5708, 0.0], [0.0, 0.0], list((e.get('turn3') or [[0.0, 0.0]] * 3)[2])]
+        e.pop('tilt', None)
+    return e
+
+
 def faces_eye(e, block):
     """A mesh whose stand byte is 1 is turned to the eye: Brilliant Diamond's twins of 19 such meshes in the same effect files all
     say render alignment 3, Unity's Facing. A card faces the eye already."""
@@ -675,11 +702,12 @@ def guide(name):
     return 'guid' in name.lower()
 
 
-def read(data, world=False, spins=False, first_speed=False, places=False):
+def read(data, world=False, spins=False, first_speed=False, places=False, goes_on=False):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
     world, whose emitters go on (`kept_going`). `spins`: a spin field (`FSPN`) is read (`spun`).
     `first_speed`: the share of its first speed a card may lose by chance (`speed_random`, at 0x98c in hundredths) is read: only
     BILL's scene asks, the number being unread elsewhere.
+    `goes_on`: a move's emitters not marked to fire once fire every `every` frames until their step ends or stops them.
     `places`: each picture's own place (`places_of`) and whether the first only shifts the second (`shifted`), for `made.apart`."""
     if data[:4] != b'VFXB':
         raise lg_particle.ParticleError('not VFXB')
@@ -712,6 +740,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
             if not world:                   # (a world effect born on a mesh is left as it stands)
                 born_on(made, block, meshes)
             mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
+            mesh = mesh and {k: v for k, v in mesh.items() if k != 'normal'}
             if mesh:
                 made['mesh'] = mesh if world else v_turned(mesh, block)
                 at_second_places(made, block, programs)
@@ -745,10 +774,15 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
             if world:
                 stand(made, block)
                 kept_going(made, block)
+            elif goes_on and not block[ONCE] and made.get('count', 0) > 0 and 'born_of' not in made:
+                made['loop'] = True
+                made['duration'] = made['every']
+                if 'stand' in ON:
+                    turned(stand(made, block), block)
             elif 'stand' in ON:
                 turned(stand(made, block), block)
             if not world and 'sparkles' in ON:
                 sparkles_unhidden(made)
-            out.append(faces_eye(cards_stand(own_turn(half_turned(made), block)), block))
+            out.append(faces_eye(cards_stand(lies_level(own_turn(half_turned(made), block), block)), block))
     born_together(out, own)
     return [e for e in out if not guide(e['name'])]
