@@ -130,11 +130,12 @@ def _slide(block):
     """[[times across, times down, across a frame, down a frame]] of the first two pictures: how often a picture lies over what
     wears it and how it slides. The block holds a set 0x50 long for each picture from 0x2c0: the slide a frame at its start, the
     times 0x20 on (read in the emitters' vertex programs). None where both lie once and stand; a picture that says no times lies
-    once."""
+    once.
+    The programs read `uv x times - (start + slide x age)` and the player adds its step, so the step is the file's, taken away."""
     out = []
     for at in (0x2e0, 0x330):
         times = [_f(block, at + 4 * i) or 1.0 for i in range(2)]
-        out.append(times + [_f(block, at - 0x20 + 4 * i) + 0.0 for i in range(2)])
+        out.append(times + [0.0 - _f(block, at - 0x20 + 4 * i) for i in range(2)])     # as the player adds them
     return out if out != [[1.0, 1.0, 0.0, 0.0]] * 2 else []
 
 

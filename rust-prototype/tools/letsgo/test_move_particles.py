@@ -945,7 +945,7 @@ def test_a_pictures_repeat_and_slide_are_read_for_its_first_two_pictures():
     # Tail Whip, Sand Attack, String Shot, Confusion: a mesh wears a picture laid several times over it, sliding, and the second
     # picture moves on its own. Per picture: times across and down, then how far across and down it slides a frame.
     e = lg_particles.emitter('made', block(floats=[(0x2e0, 1.0), (0x2e4, 3.0), (0x330, 2.0), (0x334, 1.0), (0x310, -0.005), (0x314, -0.025)]))
-    assert e['slide'] == [[1.0, 3.0, 0.0, 0.0], [2.0, 1.0, -0.005, -0.025]]
+    assert e['slide'] == [[1.0, 3.0, 0.0, 0.0], [2.0, 1.0, 0.005, 0.025]]
     plain = [(0x2e0, 1.0), (0x2e4, 1.0), (0x330, 1.0), (0x334, 1.0)]
     assert 'slide' not in lg_particles.emitter('made', block(floats=plain))
     assert 'slide' not in lg_particles.emitter('made', block())            # a picture that says nothing lies once and stands
@@ -1322,7 +1322,7 @@ def test_each_picture_of_a_lets_go_emitter_slides_by_its_own_sets_numbers():
     picture's slide is not this one's."""
     e = lg_particles.emitter('made', block(floats=[(0x2c0, 0.0), (0x2c4, 0.5), (0x2e0, 5.0), (0x2e4, 1.0), (0x310, 0.25), (0x330, 3.0),
                                                    (0x334, 2.0), (0x360, 0.75)]))
-    assert e['slide'] == [[5.0, 1.0, 0.0, 0.5], [3.0, 2.0, 0.25, 0.0]]
+    assert e['slide'] == [[5.0, 1.0, 0.0, -0.5], [3.0, 2.0, -0.25, 0.0]]
 
 
 def test_each_pictures_place_is_read_from_its_own_set():
@@ -1590,3 +1590,14 @@ def test_a_box_is_its_shapes_scale_across_whatever_its_radius_says():
     for radius in (0.0, 1.0, 14.29):
         shape = {'enabled': True, 'type': 5, 'radius': {'value': radius}, 'm_Scale': {'x': 1.0, 'y': 0.2, 'z': 0.5}}
         assert bd_particles.emitter('made', system(ShapeModule=shape))['radius'] == [50.0, 10.0, 25.0], radius
+
+
+def test_a_meshs_picture_slides_the_way_its_program_takes_it():
+    """The program reads a picture at `uv x times - (start + slide x age)`; the player adds its own step, so the made step is the
+    file's, taken away. A mesh whose foot reads 1 and top 0 (a flame, a fountain's jet) and says -0.025 down then shows each
+    feature higher every frame: it rises."""
+    e = lg_particles.emitter('made', block(floats=[(0x2e0, 1.0), (0x2e4, 1.0), (0x314, -0.025), (0x330, 1.0), (0x334, 1.0)]))
+    step = e['slide'][1][3]
+    feature = 0.8                                   # a place in the picture
+    seen = [feature - step * age for age in (0, 10)]      # the mesh place that reads it: place + step x age = feature
+    assert seen[1] < seen[0], seen                  # toward 0, the top
