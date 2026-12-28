@@ -1719,6 +1719,12 @@ def bare_models(models, out_dir, held, materials, looks=()):
     return bare
 
 
+def points_only(name):
+    """A model the game names a locator or a null is one flat piece that carries points particles go with: nothing of it is
+    drawn, so it need not be made, and one that does not convert is no model lost."""
+    return 'locator' in name or '_null' in name
+
+
 def lacks(move, files, models, states=None, black=False, unshaded=False, glinting=False):
     """What the player would leave out of a read `move` with its particle `files` and made `models`; empty: the move is whole."""
     out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING and NOTHING_READ.get(u['code']) not in lg_particles.ON}
@@ -1770,7 +1776,7 @@ def lacks(move, files, models, states=None, black=False, unshaded=False, glintin
             out.add('step ' + do)
         # A model the game names a locator or a null is one flat piece that carries points particles go with: nothing of it
         # is drawn, so it need not be made. Its place is in the steps, its points' on the steps that follow them.
-        if do == 'model' and step['file'] not in models and not ('locator' in step['file'] or '_null' in step['file']):
+        if do == 'model' and step['file'] not in models and not points_only(step['file']):
             out.add('a model not made')
         if do == 'particle_follow_model':
             if 'model' not in step:
@@ -1926,7 +1932,8 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
                 try:
                     made = model(stem)
                 except Exception as e:                  # the move is made without this model
-                    print('  model not made:', stem, type(e).__name__, e)
+                    if not points_only(stem):
+                        print('  model not made:', stem, type(e).__name__, e)
                     continue
                 if not made:
                     continue
