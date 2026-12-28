@@ -32,6 +32,7 @@ LOOKED_AT = {('secondary/fuchsia_city', 0x304): 'b', ('secondary/sevii_islands_1
              **{('secondary/sevii_islands_67', m): 'h' for m in (0x29d,)},
              **{('secondary/fuchsia_city', m): 'h' for m in (0x2c4, 0x2c6, 0x2cc, 0x2ce)},
              **{('primary/general', m): 'g' for m in (0xe4, 0x1e6)},
+             ('secondary/sevii_islands_123', 0x385): 'g',      # Mt. Ember's plain sand past its flight
              **{('primary/general', m): 'f' for m in (0xe8, 0xeb)},
              **{('secondary/sevii_islands_123', m): 'f' for m in (0x327,)},
              **{('secondary/sevii_islands_67', m): 'r' for m in (0x31d, 0x31f)},
@@ -39,6 +40,10 @@ LOOKED_AT = {('secondary/fuchsia_city', 0x304): 'b', ('secondary/sevii_islands_1
              **{('primary/general', m): 't' for m in (0x1b,)},
              **{('secondary/sevii_islands_67', m): 't' for m in (0x363, 0x364, 0x365)},
              **{('secondary/sevii_islands_123', m): 't' for m in (0x340, 0x343)},
+             # shut cells no list named, drawn as bare lawn: tree crowns, fence posts, a stall's crate
+             **{('secondary/fuchsia_city', m): 't' for m in (0x325, 0x31d)}, **{('secondary/sevii_islands_67', m): 't' for m in (0x300, 0x301, 0x302, 0x303, 0x30b, 0x35c, 0x361)},
+             **{('secondary/sevii_islands_123', m): 't' for m in (0x330, 0x331, 0x332, 0x333, 0x33b)}, **{('secondary/sevii_islands_123', m): 'f' for m in (0x324, 0x32c)},
+             ('secondary/sevii_islands_45', 0x2bf): 'f', ('secondary/sevii_islands_123', 0x2a1): 'm',
              # a market's awning, a shop with a blue roof, the pillar at Memorial Pillar, Trainer Tower's foot, a ruin's door, more Sevii houses
              **{('secondary/fuchsia_city', m): 'h' for m in (0x2c7, 0x2d1, 0x2d3, 0x2d7)},
              **{('secondary/sevii_islands_67', m): 'h' for m in (0x34b, 0x31b, 0x2c3)},
@@ -233,6 +238,7 @@ def of(place, cells):
             kind = next((k for k, key in LISTS if mid in (place.get(key) or ())), None) \
                 or (BEHAVES.get(behaviors[y * width + x]) if behaviors else None) or next((LOOKED_AT[t, mid] for t in tilesets if (t, mid) in LOOKED_AT), None)
             wet = any(0 <= y + b < len(cells) and 0 <= x + a < width and cells[y + b][x + a] == '~' for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)))
-            line += kind or ('w' if wet else '?')
+            # sand by its tile: FireRed's path on a blocked cell is the path's end, seen on past a way out (BUG-5e1a7bc4)
+            line += kind or ('w' if wet else 'g' if path(place, y * width + x) else '?')
         out.append(line)
     return out

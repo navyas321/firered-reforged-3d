@@ -40,10 +40,10 @@ A reader passes over keys and kinds it does not know.
 | `attack_motion` | who, motion | the Pokemon's own attack clip; `motion` is the kind of attack (30 to 42), the same in both games |
 | `motion` | who, motion | any clip by number (16 hurt, 0 wait; 8 of the user is its run, a reading: until the last of its moves from there ends) |
 | `motion_speed` | who, speed | the clip's speed |
-| `move_to` | who, toward, node, offset, rate, ease | the body travels to a place measured from a Pokemon |
+| `move_to` | who, toward, node, offset, rate, ease, `axes` | the body travels to a place measured from a Pokemon. `axes` (Brilliant Diamond's `enableElem`; Let's Go: words 12 to 14): three switches for x, y and z, said only where one is off; the body keeps where it is on that axis, so a jump is one step along the ground and one up |
 | `move_pos` | who, pos, ease | the body travels to a spot |
 | `move_back`, `move_back_all` | who, ease | back to its place |
-| `turn_to` | who, toward | turns to face |
+| `turn_to` | who, toward, ease | turns to face, by its ease number (Let's Go: word 4, the values its ease numbers take; Brilliant Diamond: `move`). `turn_special` takes Brilliant Diamond's `move` the same way |
 | `turn` | who, rot, relative, ease | turns by angles in degrees: x leans, y turns, z rolls (which way each goes is not read) |
 | `turn_special` | who, spot | turns to face a special spot. Spot 1 is taken for the middle of the other side (a reading: the moves that have it, GROWL, ACID, EARTHQUAKE, HEAT WAVE and the like, hit that whole side); Spot 2 is taken to be between the two, as `camera_spot`'s is (a reading): a body turned to it faces as to spot 1. Any other spot's place is not known |
 | `scale` | who, scale, relative, ease | the body grows or shrinks |
@@ -85,6 +85,8 @@ A reader passes over keys and kinds it does not know.
 | `particle_lens` | handle, `length`, `ofs` | the particle of that handle stands in the lens's own space (x right, y up, z ahead) at (ofs x, ofs y, length less ofs z) in the move's centimetres, with its own scale and moves on top, from `at` on. Brilliant Diamond's `ParticlCameraAutoRotate` (a reading: a 16 x 9 card at length 17 is the view's own shape) |
 | `particle_to_point` | handle, `point`, `waist`, `frames` | the particle at the subject's place plus `point` (in its own facing), its height a trainer's waist where `waist` is 1; it gets there over `frames` |
 | `particle_to_model`, `particle_follow_model` | handle, `model`, `on_pos`, `on_turn`, `on_scale`, `offset` | it goes to a model; it moves with a model (`model` -1: the model lets it go, and it stays where it then was) |
+| `model_to_model`, `model_follow_model` | handle, `model`, `on_pos`, `on_turn`, `on_scale`, `offset` | a model the same way: it goes to another model; it moves with another model, which need not be drawn |
+| `screen_correct`, `screen_correct_on` | `inversion`; `visible` | the screen's colours turned over by that share, while it is on |
 | `model_speed` | handle, `speed` | the model's own motion plays this many times as fast (a reading) |
 | `away` | who, visible | that Pokemon is unseen from this step on (0), also between a two-turn move's turns, or seen again (1). Let's Go's 0xb9, Brilliant Diamond's `SpecialTameVisible` |
 | `model_follow` | handle, `on`, `who`, `node`, `offset` | the model goes with that Pokemon's point, `offset` beside it, while `on` is 1; at 0 it is let go and stays (likely: named by its twin, `particle_follow`) |
@@ -252,3 +254,9 @@ and `ee620` (the faint): a made move (`move`, `files`, `models`), and beside it
   the Pokemon).
 The Pokemon is `who` 0. The throw, the balls, the sounds, the cry, the Pokemon's own motions and the two starts' camera are not in
 the file: the battle plays them itself.
+
+`signed` (true, on an emitter): its picture's colour may be below nothing, stored as half of it about 128 (colour = (v * 510 - 256) / 255).
+An added card of it takes from what is behind where it is below nothing, and the picture is held at nothing after it.
+
+`converge` (Let's Go, the field `FCOV`): the share of its way to its emitter's middle a particle covers each frame; its offset is
+multiplied by (1 - converge) to the power of its age.
