@@ -2453,9 +2453,18 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             # its back stands in the rock, as Let's Go's gate stands in its cliff: only its front two rows are free of it
             stands = {c for c in stands if c[1] >= z - 1}
             zone.setdefault('mouths', []).append([x, z])      # the rock behind and beside it stands as tall (made_ground)
+            middle, wide, high, far, near = GATE_MOUTH
+            read = getattr(pieces, 'triangles', None)
+            found = made_buildings.passage(read(uri), (middle, high / 2, (far + near) / 2)) if read else None
+            if found is None:
+                log('world: %s: the gate at %s says no way through of its own: the hand figures stand' % (zone.get('zone'), door['id']))
+                found = (middle - wide / 2, middle + wide / 2, high, far, near)
+            x0, x1, tall, back, arch = found
+            at_x, at_z = row['at'][0], row['at'][2]
+            zone.setdefault('mouth_boxes', []).append([round(v, 4) for v in (at_x + size * x0, at_x + size * x1, height, height + size * tall, at_z + size * back, at_z + size * arch)])
+            zone.setdefault('mouth_darks', []).append(round(at_z + size * far, 4))      # how far in the eye sees: our dark's back
             dark = pieces.doorway(black=True)
             if dark:      # inside it Let's Go's dark from the arch in, black: floor, walls and roof, where lawn and the rock's foot showed
-                middle, wide, high, far, near = GATE_MOUTH
                 rows.append(dict(model=dark[0], at=[round(x + 0.5 + middle * size + east, 4), round(height + (dark[2] * high / DARK_TALL + 0.02) * size, 4), round(z + 0.5 + south + (far + near) / 2 * size, 4)],
                                  turn=0, scale=[round(wide * size, 4), round(high / DARK_TALL * size, 4), round((near - far) / DARK_DEEP * size, 4)], way=door['id']))
                 files |= {dark[0], *dark[1]}
@@ -4545,6 +4554,14 @@ def made_piece(world, model, donor, zone):
     return dict(model=uri, at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress=True), {uri, *worn(data)}
 
 
+def clear_of_gates(model, zone):
+    """The ground's `model` with nothing in a cave gate's own way through (the zone's `mouth_boxes`, buildings())."""
+    boxes = zone.get('mouth_boxes')
+    if not boxes:
+        return model
+    return made_edges.hollowed(model, lambda bone, point, normal=False: list(point) if normal else [v / made_ground.UNITS for v in point], boxes)
+
+
 def wear_of(chosen, role):
     """The dress's row a face's `role` wears (`chosen`: {role: row}): its own, a pier's planks, the wall's for a pit, the pool bed's for
     the ground under a fall, and the floor's for a kind with no row of its own."""
@@ -4592,7 +4609,7 @@ def ground_of_place(world, zone, dress, under=()):
         for mark, part in sorted(parts.items(), key=lambda p: ('wall', FLOOR, True).index(p[0])):      # walls first
             if not part:
                 continue
-            piece, theirs = made_piece(world, made_ground.model_of({role: shapes[role] for role in part}, part, donor[0]), donor, zone)
+            piece, theirs = made_piece(world, clear_of_gates(made_ground.model_of({role: shapes[role] for role in part}, part, donor[0]), zone), donor, zone)
             piece['dress'] = mark
             placed_.append(piece)
             files |= theirs
@@ -6195,7 +6212,7 @@ class Maker:
                         quads = made_ground.cut_faces(cut, kept, min(banks.values()))
                         if quads and 'wall' in worn_side:
                             donor, how = worn_side['wall']
-                            piece, theirs = made_piece(world, made_ground.model_of({'wall': quads}, {'wall': how}, donor[0]), donor, zone)
+                            piece, theirs = made_piece(world, clear_of_gates(made_ground.model_of({'wall': quads}, {'wall': how}, donor[0]), zone), donor, zone)
                             bank_sides.append(dict(piece, dress=True))
                             files |= theirs
                     files.update(moving(romfs, json.loads(key), os.path.join(world, 'models', name + '.glb'), log, carried=bool(motion)))

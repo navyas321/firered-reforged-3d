@@ -2,6 +2,8 @@
 kind it is; a Let's Go building of that kind is cut whole from a town that has one and stood with its door on FireRed's door cell."""
 import re
 
+import numpy as np
+
 import gf2glb
 
 WIDE = 10.0      # cells: a mesh wider than this is many buildings', or the trees', never one house's part
@@ -84,6 +86,41 @@ def gate(model, placed, door, ground=0.0):
     every = [p for _, points in chosen for p in points]
     covers = (min(p[0] for p in every) - door[0], min(p[2] for p in every) - door[1], max(p[0] for p in every) - door[0], max(p[2] for p in every) - door[1])
     return dict(model, groups=[group for group, _ in chosen]), tuple(round(v, 4) for v in covers)
+
+
+def passage(triangles, seed):
+    """(x0, x1, high, back, arch) of the way through a gate piece, in its own cells: its inner walls, its ceiling over its foot, its back wall
+    and its front face, by rays against `triangles` ([(n, 3, 3)]) from `seed` (across, up from the foot, north to south). None where a side,
+    the ceiling, the back or the front is not hit."""
+    if not len(triangles):
+        return None
+    t = np.concatenate(list(triangles))
+    foot, south = t[..., 1].min(), t[..., 2].max()
+
+    def ray(start, way):      # how far the first face stands (Moller-Trumbore), None where none does
+        a, u, v = t[:, 0], t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
+        p = np.cross(way, v)
+        d = (u * p).sum(1)
+        live = np.abs(d) > 1e-12
+        a, u, v, p, d = a[live], u[live], v[live], p[live], d[live]
+        s = start - a
+        first = (s * p).sum(1) / d
+        q = np.cross(s, u)
+        second = (q * way).sum(1) / d
+        far = (q * v).sum(1) / d
+        hit = (first >= -1e-6) & (second >= -1e-6) & (first + second <= 1 + 1e-6) & (far > 1e-6)
+        return float(far[hit].min()) if hit.any() else None
+
+    x, z = seed[0], seed[2]
+    at = np.array([x, foot + seed[1], z], float)
+    west, east, up, north = (ray(at, np.array(way, float)) for way in ((-1, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, -1)))
+    if None in (west, east, up, north):
+        return None
+    high = at[1] + up - foot
+    front = ray(np.array([x, foot + high + 0.05, south + 1], float), np.array((0, 0, -1), float))
+    if front is None:
+        return None
+    return tuple(float(v) for v in (x - west, x + east, high, z - north, south + 1 - front))
 
 
 def covered(at, covers):
