@@ -198,7 +198,10 @@ def test_only_a_whole_move_goes_on_the_widened_list():
     # The user's clip by an attack's number is its attack clip, where no other step starts that one.
     assert made.lacks(move(('motion', {'who': 0, 'motion': 31})), {}, {}) == []
     assert made.lacks(move(('attack_motion', {'who': 0, 'motion': 31}), ('motion', {'who': 0, 'motion': 31})), {}, {}) == ['step motion']
-    assert made.lacks(move(('motion', {'who': 1, 'motion': 31})), {}, {}) == ['step motion']
+    # The target asked for a clip by an attack's number plays its own attack (made_move.rs `slot_clip`); another number holds.
+    assert made.lacks(move(('motion', {'who': 1, 'motion': 31})), {}, {}) == []
+    assert made.lacks(move(('motion', {'who': 1, 'motion': 30}), ('attack_motion', {'who': 0, 'motion': 31})), {}, {}) == []
+    assert made.lacks(move(('motion', {'who': 1, 'motion': 12})), {}, {}) == ['step motion']
     assert made.lacks(move(('visible_all', {'visible': 0})), {}, {}) == []
     assert made.lacks(move(('particle_follow_model', {'model': 3, 'on_pos': 1})), {}, {}) == []      # drawn (made_move.rs)
     assert made.lacks(move(('feedback_on', {'visible': 1}), ('feedback', {'weight': 0.5})), {}, {}) == []      # drawn (feedback.rs)

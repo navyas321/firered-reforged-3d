@@ -1503,10 +1503,14 @@ impl Made {
     /// The first clip a body is asked by its slot in this turn: when, and which of the model's clips (3 attack, 6 special).
     pub fn slot_clip(&self, turn: u8, who: usize) -> Option<(f32, usize)> {
         let (from, to) = self.span(turn);
-        let step = self.steps.iter().find(|s| s.what == "clip_slot" && s.who == who && s.at >= from && s.at <= to)?;
-        let clip = match step.index {
-            5 => 3,
-            8 => 6,
+        // The target's clip may also be asked by an attack's number (the user's is `attack_secs`').
+        let asks = |s: &&Step| s.what == "clip_slot" || (who == 1 && s.what == "motion" && ATTACK_MOTIONS.contains(&s.motion));
+        let step = self.steps.iter().find(|s| asks(s) && s.who == who && s.at >= from && s.at <= to)?;
+        let clip = match (step.what.as_str(), step.index, step.motion) {
+            ("motion", _, 30) => 3,
+            ("motion", ..) => 6,
+            (_, 5, _) => 3,
+            (_, 8, _) => 6,
             _ => return None,
         };
         Some(((step.at - from) / self.rate, clip))
@@ -4475,6 +4479,20 @@ mod tests {
         assert!(away.sprites(5., anchor)[0].pos[2] < -2.);
         let at = to_user.sprites(5., anchor)[0].pos;
         assert!(at[2] > -2. && at[0].abs() < 1e-4, "{at:?}");
+    }
+
+    /// TAUNT and four more ask the target for a clip by an attack's number: it plays its own attack (30, the reading) or its
+    /// special one (the others). The user's own such clip is its attack, timed by `attack_secs`.
+    #[test]
+    fn the_targets_clip_by_an_attacks_number_is_its_own_attack() {
+        let of = |who: usize, motion: u32| {
+            let text = r#"{"format":1,"move":{"rate":30,"end":90,"steps":[{"at":30,"to":30,"do":"motion","who":WHO,"motion":N}]},"files":{}}"#;
+            Made::parse(&text.replace("WHO", &who.to_string()).replace('N', &motion.to_string())).expect("reads").slot_clip(0, who)
+        };
+        assert_eq!(of(1, 31), Some((1., 6)));
+        assert_eq!(of(1, 30), Some((1., 3)));
+        assert_eq!(of(1, 16), None, "its hurt is played by another rule");
+        assert_eq!(of(0, 31), None, "the user's is its attack");
     }
 
     #[test]
