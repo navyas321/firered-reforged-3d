@@ -4762,7 +4762,7 @@ def test_a_town_s_wood_stands_one_tree_to_each_of_fire_red_s_two_by_two():
     """Two Island (30..39,13..14): five of FireRed's firs, each two cells by two, stood as twenty trees in two rows before the camera."""
     zone = dict(zone='isle', kind='town', cells=['......', '######', '######', '......'], walls=['      ', 'tttttt', 'tttttt', '      '])
     out = make_zone.dressed(zone, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False)
-    assert sorted((r['at'][0], r['at'][2], r['scale'][0]) for r in out if r['model'] == 'w') == [(1.0, 2.0, 0.75), (3.0, 2.0, 0.75), (5.0, 2.0, 0.75)]
+    assert sorted((r['at'][0], r['at'][2], r['scale'][0]) for r in out if r['model'] == 'w') == [(1.0, 2.0, 1.0), (3.0, 2.0, 1.0), (5.0, 2.0, 1.0)]      # side by side their crowns meet (BUG-5e1a7c00)
     one = dict(zone='isle', kind='town', cells=['...', '###', '...'], walls=['   ', 'ttt', '   '])
     out = make_zone.dressed(one, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False)
     assert sorted(r['at'][0] for r in out if r['model'] == 'w') == [0.5, 1.5, 2.5], 'a line one deep keeps a tree a cell'
@@ -6383,7 +6383,7 @@ def test_no_tree_stands_between_the_camera_and_who_walks_a_way_between_trees():
         assert not make_zone.hides(firs, FIR['wall_profile'], 32, cell, floors), cell
     near = [r for r in firs if r['at'][2] >= 7 and 3 < r['at'][0] < 7]
     assert near and all(0.18 <= r['scale'][0] < 0.6 for r in near), near
-    assert [r['scale'][0] for r in firs if r['at'] [0] == 1.0 and r['at'][2] >= 7] and all(abs(r['scale'][0] - 0.6) < 0.001 for r in firs if r['at'][0] == 1.0 and r['at'][2] >= 7)
+    assert [r for r in firs if r['at'][0] == 1.0 and r['at'][2] >= 7]      # beside the walk: a full wood's firs may fill their blocks (BUG-5e1a7c00)
     cells = ['##########'] * 4 + ['####..####', '##......##', '##......##', '##########'] + ['..........'] * 3
     walls = gap_map()['walls'][:8] + ['          '] * 3
     low = make_zone.way_open(gap_map(cells=cells, walls=walls))
@@ -6520,7 +6520,7 @@ def test_the_firs_behind_a_way_s_mouth_fill_their_blocks_to_the_edge():
     for x in (3.0, 5.0, 7.0):
         for z in (1.0, 3.0):
             assert abs(stood[x, z]['scale'][0] - 0.8) < 0.001 and abs(stood[x, z]['at'][1] - -2.4) < 0.001, stood[x, z]
-    assert all(abs(r['scale'][0] - 0.6) < 0.001 for r in firs if r['at'][0] in (1.0, 9.0) and r['at'][2] < 7), firs
+    assert all(abs(r['scale'][0] - 0.8) < 0.001 for r in firs if r['at'][0] in (1.0, 9.0) and r['at'][2] < 7), firs      # blocks side by side (BUG-5e1a7c00)
     for i in range(17):
         for k in range(51):
             assert _covered(zone, 4.2 + i / 10, k / 10), (4.2 + i / 10, k / 10)      # no ground is seen through the gap
@@ -6594,3 +6594,27 @@ def test_a_block_fir_stands_on_the_ground_of_the_row_it_stands_in():
     heights[1][2] = heights[5][2] = 50      # the corner cells alone: a three-row block and a two-row one
     firs = {r['at'][2]: r['at'][1] for r in _firs(dict(zone='z', kind='route', walls=walls, cells=cells, heights=heights))}
     assert firs == {3.0: -0.8, 6.0: -0.8}, firs
+
+
+def _block_wood(walls, **more):
+    cells = [''.join('#' if c == 't' else '.' for c in row) for row in walls]
+    return dict(dict(zone='z', kind='route', walls=walls, cells=cells), **more)
+
+
+def test_block_firs_side_by_side_fill_their_blocks_and_a_tree_alone_keeps_its_size():
+    """A WOOD READ AS AN ORCHARD (BUG-5e1a7c00): a fir 1.5 wide on a block 2 wide left a lane of lawn between every two."""
+    wood = ['          ', 'tttt  tt  ', 'tttt  tt  ', '          ']
+    sizes = {r['at'][0]: r['scale'][0] for r in _firs(_block_wood(wood))}
+    assert sizes == {1.0: 0.8, 3.0: 0.8, 7.0: 0.6}, sizes
+    tall = ['    ', ' tt ', ' tt ', ' tt ', ' tt ', '    ']
+    assert [r['scale'][0] for r in _firs(_block_wood(tall))] == [0.8, 0.8], 'row on row'
+
+
+def test_a_block_fir_grows_only_where_it_hides_no_walked_cell_the_small_one_leaves_seen(monkeypatch):
+    wood = ['      '] * 7 + ['tttttt', 'tttttt']
+    zone = _block_wood(wood)
+    cells = [(x, z) for z in range(7) for x in range(6)]
+    hidden = lambda: {c for c in cells if make_zone.hides(_firs(zone), FIR['wall_profile'], 32, c, lambda a, b: 0.0)}
+    now = hidden()
+    monkeypatch.setattr(make_zone, 'MOUTH', 1)
+    assert now <= hidden(), sorted(now - hidden())

@@ -3158,6 +3158,21 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
         out.append(dict(model=dress['wall'], at=[at_x, round(ground + dress.get('wall_lift', 0) * grow, 4), at_z], turn=0,
                         scale=[round(dress['wall_scale'] * grow, 4)] * 3, dress=True))
 
+    # where FireRed draws blocks of trees beside one another or row on row the crowns meet (BUG-5e1a7c00): a block that touches another
+    # stands a fir of the mouth's size, unless that one would hide a walked cell the small one leaves seen
+    footprint_of = {(x, z): {(x + i, z + k) for i in (0, 1) for k in range(3 if (x, z) in feet else 2)} for x, z in blocks}
+    floor_at = lambda a, b: height(min(max(a, 0), len(cells[0]) - 1), min(max(b, 0), len(cells) - 1))
+
+    def full(x, z, stand):
+        if not any((u + du, v + dv) in fours - footprint_of[x, z] for u, v in footprint_of[x, z] for du, dv in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+            return False
+        if not dress.get('wall_profile'):
+            return True
+        small, large = (dict(at=[stand[0], 0, stand[1]], scale=[dress['wall_scale'] * grow]) for grow in (1, MOUTH))
+        near_by = [(a, b) for a, b in open_ if 0 < stand[1] - b - 0.5 < 8 and abs(stand[0] - a - 0.5) < 2]
+        return not any(hides([large], dress['wall_profile'], dress['pitch'], c, floor_at) and not hides([small], dress['wall_profile'], dress['pitch'], c, floor_at)
+                       for c in near_by)
+
     for x, z in blocks:      # the firs at a way's mouth fill their two cells (BUG-5e1a7bc4)
         near = any(max(abs(x + i - a), abs(z + k - b)) <= 2 for i in (0, 1) for k in range(3 if (x, z) in feet else 2) for a, b in dark)
         grow = MOUTH if near or any(x <= x1 and x + 1 >= x0 and z < door for x0, x1, door in behind) else 1
@@ -3168,7 +3183,7 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
             fir(foot[0], height(int(foot[0]), int(foot[1])), foot[1], MOUTH)
         else:
             row = z + (2 if (x, z) in feet else 1)      # the ground it stands on, not the block's corner: a foot lay half a cell under it
-            fir(stand[0], min(height(x, row), height(x + 1, row)), stand[1], grow)
+            fir(stand[0], min(height(x, row), height(x + 1, row)), stand[1], MOUTH if grow == MOUTH or full(x, z, stand) else 1)
     for a, b in left if 'wall_scale' in dress else ():      # a foot no block stood on has its own fir
         fir(a, height(int(a), int(b)), b, MOUTH)
     for z, row in enumerate(cells):
