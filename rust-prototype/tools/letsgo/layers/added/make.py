@@ -311,7 +311,7 @@ def behind(folder, names):
                 json.dump(layers[name], f)
 
 
-TILED = ("trainer_tower", "safari_zone_building")      # the second tilesets whose things the maker reads from their tiles (world/made_tiled.py)
+TILED = ("trainer_tower", "safari_zone_building", "silph_co")      # the second tilesets whose things the maker reads from their tiles (world/made_tiled.py)
 MACHINE = 0x2C5      # the west cell of the Trainer Tower's healing machine
 
 

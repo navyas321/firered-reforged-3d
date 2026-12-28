@@ -124,6 +124,10 @@ def _motion(block):
     if stands_by_yaw(block):
         e['draw'] = 'upright'
     e['blend'] = BLENDS[block[0x89e]] if block[0x89e] < len(BLENDS) else 'over'
+    # 0x898 blending on (the render state: blend, depth test, its way, depth write). Off, the particle is a solid thing: written over
+    # what is behind it, its alpha unused, and the blend word says nothing (CELEBRATE's ground, stones, coins: BUG-b2c8d680).
+    if block[0x898] == 0:
+        e['solid'], e['blend'] = True, 'over'
     if _f(block, 0x3b0) not in (0.0, 1.0):
         e['bright'] = _f(block, 0x3b0)
     e['shape'] = SHAPES[block[0x838]] if block[0x838] < len(SHAPES) else 'point'
@@ -515,13 +519,18 @@ def _model_mesh(d, model, base):
         stored, full = _PICTURE[form]
         mesh['uv2'] = [[round(v / full, 4) + 0.0 for v in struct.unpack_from(stored, d, first + stride * i)] for i in range(count)]
     # The points' own alpha (four bytes, the last): a mesh fades where its file says, the beam to nothing at its end on the target.
-    if b'_c0' in found and found[b'_c0'][0] == 0x010b:
-        _, first, stride = found[b'_c0']
-        alpha = [round(d[first + stride * i + 3] / 255, 4) + 0.0 for i in range(count)]
+    # Unsigned (255 is one), or signed (127 is one, below nothing is nothing): a ground ring, a cylinder, a bowl.
+    if b'_c0' in found and found[b'_c0'][0] in (0x010b, 0x020b):
+        form, first, stride = found[b'_c0']
+        signed = form == 0x020b
+        def of(i, k):
+            byte = d[first + stride * i + k]
+            return max(byte - 256 if byte > 127 else byte, 0) / 127 if signed else byte / 255
+        alpha = [round(of(i, 3), 4) + 0.0 for i in range(count)]
         if min(alpha) < 1.0:
             mesh['alpha'] = alpha
         # The first three bytes: the point's own colour, kept for the emitters whose program multiplies by it (`own_colour`).
-        colour = [[round(d[first + stride * i + k] / 255, 4) + 0.0 for k in range(3)] for i in range(count)]
+        colour = [[round(of(i, k), 4) + 0.0 for k in range(3)] for i in range(count)]
         if min(map(min, colour)) < 0.98:
             mesh['colour'] = colour
     return mesh
@@ -888,6 +897,10 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
             number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
             if 'squared' in ON and number < len(programs) and lg_program.squares(programs[number][1]):
                 made['squared'] = True
+            if 'squared' in ON and number < len(programs):
+                slots = lg_program.squared_slots(programs[number][1], said(block))
+                if slots:
+                    made['squared_slots'] = slots
             made.update(program_says(made, block, *(programs[number] if number < len(programs) else (None, None))))
             if not world:                   # (a world effect born on a mesh is left as it stands)
                 born_on(made, block, meshes)
