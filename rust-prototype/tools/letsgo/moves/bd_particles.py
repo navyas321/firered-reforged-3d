@@ -833,6 +833,11 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
         three = [list(map(_n, _ends(start[k]))) if k in start else [0.0, 0.0] for k in ('startRotationX', 'startRotationY', 'startRotation')]
         if any(axis[0] for axis in three):      # (about z alone too: without it the mesh is turned about the upright)
             e['turn3'] = three
+    # (a card turned over about x at birth: its pivot's up is down; its picture is not turned over)
+    if start.get('rotation3D') and 'draw' not in e and 'pivot' in e and 'startRotationX' in start:
+        turn, short = _ends(start['startRotationX'])
+        if abs(abs(turn) - math.pi) < 0.02 and not short:
+            e['pivot'] = [e['pivot'][0], -e['pivot'][1], e['pivot'][2]]
     motion_said(e, t.get('VelocityModule'))
     sheet = t.get('UVModule') or {}
     if sheet.get('enabled'):

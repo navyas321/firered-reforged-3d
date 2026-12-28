@@ -228,3 +228,20 @@ def test_a_sheet_played_by_speed_or_by_one_row():
 
 def test_adding_by_the_backs_alpha_is_adding_over_a_solid_back():
     assert bd_particles.BLENDS[(1, 7, 0)] == bd_particles.BLENDS[(1, 1, 0)]
+
+
+def test_a_card_its_file_turns_over_at_birth_hangs_the_other_way_from_its_pivot():
+    """A half turn about x at birth turns a card over: its pivot's up is down (RETALIATE: the two black bars before the lens, one
+    pivot, one turned over, close from the top and the bottom alike)."""
+    from test_move_particles import system
+    renderer = {'m_RenderMode': 0, 'm_Pivot': {'x': 0.0, 'y': 0.5, 'z': 0.0}}
+
+    def pivot(x, three=True):
+        t = system()
+        t['InitialModule'] = dict(t['InitialModule'], rotation3D=three, startRotationX={'scalar': x, 'minScalar': x, 'minMaxState': 0})
+        return bd_particles.emitter('made', t, renderer=renderer)['pivot']
+
+    assert pivot(0.0) == [0.0, 0.5, 0.0]
+    assert pivot(3.1415925) == [0.0, -0.5, 0.0] and pivot(-3.1415925) == [0.0, -0.5, 0.0]
+    assert pivot(3.1415925, three=False) == [0.0, 0.5, 0.0], 'without the three axes the file means no turn about x'
+    assert pivot(1.0) == [0.0, 0.5, 0.0], 'another turn is not read'
