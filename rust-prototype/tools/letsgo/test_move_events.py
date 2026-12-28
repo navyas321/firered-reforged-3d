@@ -159,7 +159,7 @@ def test_an_events_places_keep_their_size_by_body_word(built):
     """The five events' records carry the same size word as the moves' (word 7 of a place, word 11 of a camera): one rule for all."""
     _, held = built
     for name, one in held.items():
-        if name != 'ee024':       # (the hit's own place carries none: it is no record of the ball)
+        if name not in ('ee024', 'ee002', 'ee005', 'ee016'):       # (the engine's own effects are no record of the ball)
             assert any(s.get('by_size') for s in one['move']['steps'] if s['do'] == 'particle_place'), name
     assert any(s.get('by_size') for s in held['ee630']['move']['steps'] if s['do'] == 'camera_to')
 
@@ -175,3 +175,11 @@ def test_the_engines_hit_effect_is_made_beside_the_balls_light_and_stands_on_the
     assert (place['who'], place['node']) == (1, 5)
     assert [s['cue'] for s in steps(one, 'sound')] == ['Play_SE_w0002']
     assert not set(made.lacks(one['move'], one['files'], one.get('models', {}), one.get('states'))) - {'a sound not made'}, 'Setup holds none of it'
+
+
+@there
+def test_the_engines_other_effects_are_made_with_their_sounds(built):
+    _, held = built
+    assert {n: [s['cue'] for s in steps(held[n], 'sound')] for n in ('ee002', 'ee005', 'ee016')} == {
+        'ee002': ['Play_SE_battle_sys_009_lvup'], 'ee005': ['Play_SE_battle_sys_021_item_from_poke'], 'ee016': ['Play_SE_battle_sys_036_hp_recover']}
+    assert steps(held['ee002'], 'particle') and steps(held['ee005'], 'particle') and not steps(held['ee016'], 'particle')
