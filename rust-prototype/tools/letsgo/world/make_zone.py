@@ -4069,14 +4069,13 @@ def dress_kind(zone):
     return sets.get('_gym' if name.endswith('_gym') else name, kind)
 
 
-def wall_top(model, index, entry):
-    """What a wall block's top wears: the dress's `cap` material, laid by its own repeat; None where it names none the donor has. The
-    Tanoby chambers' walls had tops as dark as their faces, the cap only on the low walls (BUG-5e1a7bb9)."""
-    if entry.get('cap') not in index:
+def pictured(model, settings, index, texdir, material, picture):
+    """(model, settings, number): `material` of the donor once more in `picture` (made_gates.repictured); None where the row names no
+    picture or the skin wrote none."""
+    if not picture or not os.path.isfile(os.path.join(texdir, picture + '.png')):
         return None
-    material = index[entry['cap']]
-    k = repeat_of(triangles(model, (0, 0)), material)
-    return material, (0.0, 0.0, k, k)
+    textures, materials, said, number = made_gates.repictured(model['textures'], model['materials'], settings, index[material], picture)
+    return dict(model, textures=textures, materials=materials), said, number
 
 
 def kind_dress(romfs, world, work, kind):
@@ -4103,8 +4102,11 @@ def kind_dress(romfs, world, work, kind):
         material = index[entry[part]]
         k = repeat_of(triangles(model, (0, 0)), material)
         blocks = [(material, b, (0.0, 0.0, k, k)) for _, b in made_gates.parts(block, 1)]
-        top = wall_top(model, index, entry) if part == 'wall' else None
-        data, _ = zone_glb(made_gates.built(block, blocks, model['textures'], model['materials'], **({'top': top} if top else {})), settings, pictures, 'piece', {'piece': (0, 0, 1, 1)})
+        # a wall's top in a picture of its own (`top`): without it the Tanoby chambers' tops were as dark as their faces (BUG-5e1a7bb9)
+        pale = part == 'wall' and pictured(model, settings, index, texdir, entry['wall'], entry.get('top'))
+        worn_by, said = pale[:2] if pale else (model, settings)
+        shaped = made_gates.built(block, blocks, worn_by['textures'], worn_by['materials'], **({'top': (pale[2], (0.0, 0.0, k, k))} if pale else {}))
+        data, _ = zone_glb(shaped, said, pictures, 'piece', {'piece': (0, 0, 1, 1)})
         uris[part] = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
         write(os.path.join(world, uris[part]), data)
         files |= {uris[part], *worn(data)}
@@ -4193,7 +4195,11 @@ def kind_dress(romfs, world, work, kind):
     elif 'rock' in entry or 'wall' in entry:      # D-1665: every made room has its full walls, in its wall's material where no cut is named
         own = {'from': entry['from'], **({'skin': entry['skin']} if 'skin' in entry else {})}      # each read is the donor's pictures anew: skinned too
         extra['room_wall'] = room_wear(romfs, world, work, entry.get('rock') or dict(own, material=entry['wall']))
-        if 'cap' in entry:      # the top of a low wall; our own colour where the donor has no such material
+        sill = pictured(model, settings, index, texdir, entry.get('wall'), entry.get('sill'))
+        if sill:      # the top of a low wall in the wall's own material and a picture of its own
+            donor = dict(textures=sill[0]['textures'], materials=sill[0]['materials'])
+            extra['room_cap'] = (donor, sill[1], pictures), sill[2], repeat_of(triangles(model, (0, 0)), index[entry['wall']])
+        elif 'cap' in entry:      # the top of a low wall; our own colour where the donor has no such material
             extra['room_cap'] = room_wear(romfs, world, work, dict(own, material=entry['cap']))
         extra['room_counter'] = room_wear(romfs, world, work, entry.get('counter', ROOM_COUNTER))
     return dict(floor={'ground': uris['floor'], **({'path': uris['path']} if 'path' in uris else {})}, wall=uris['wall'], **extra), files
@@ -4590,7 +4596,7 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
 
 def skinned(romfs, world, work, texdir, name):
     """Lays dress.json `skins[name]` over a donor's decoded pictures: each picture of `over` becomes another zone's `picture`, its tones times
-    `gain` (one figure, or one a colour). The donor's shapes and their places on the picture stay. A row whose zone or picture the world lacks changes nothing."""
+    `gain` (one figure, or one a colour); a row with `new` writes it under that name. The donor's shapes and their places on the picture stay. A row whose zone or picture the world lacks changes nothing."""
     if not name:
         return
     with open(DRESS, encoding='utf-8') as f:
@@ -4609,7 +4615,9 @@ def skinned(romfs, world, work, texdir, name):
         gain = row.get('gain', 1.0)
         gains = gain if isinstance(gain, list) else [gain] * 3
         picture = picture.point([min(255, round(v * g)) for g in gains for v in range(256)] + list(range(256)))
-        for over in row['over']:
+        if 'new' in row:      # a picture of our own name, for a material again (made_gates.repictured)
+            picture.save(os.path.join(texdir, row['new'] + '.png'))
+        for over in row.get('over', ()):
             target = os.path.join(texdir, over + '.png')
             if os.path.isfile(target):
                 picture.save(target)

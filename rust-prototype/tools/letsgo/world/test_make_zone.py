@@ -5885,22 +5885,26 @@ def test_a_tanoby_chamber_has_fire_red_s_sandy_floor_and_jade_stone(tmp_path, mo
     with open(make_zone.DRESS, encoding='utf-8') as f:
         table = json.load(f)
     assert table['kinds']['room_tanoby']['skin'] == 'tanoby'
-    rows = {row['over'][0]: row for row in table['skins']['tanoby']}
-    assert set(rows) == {'floor01_t005r03', 'wall01_t005r03', 'tombwhite01_t005r03'}
-    assert table['kinds']['room_tanoby']['cap'] == 'tombwhite01_t005r03', 'the walls\' tops are a stone of their own'
-    assert min(rows['tombwhite01_t005r03']['gain']) > max(rows['wall01_t005r03']['gain']), 'pale on top, dark in front, as FireRed draws them'
+    rows = {row.get('new') or row['over'][0]: row for row in table['skins']['tanoby']}
+    assert set(rows) == {'floor01_t005r03', 'wall01_t005r03', 'walltop_tanoby', 'sill_tanoby'}
+    entry = table['kinds']['room_tanoby']
+    assert (entry['top'], entry['sill']) == ('walltop_tanoby', 'sill_tanoby') and 'cap' not in entry, 'the walls\' tops are the wall\'s own stone, paler'
+    face, top = rows['wall01_t005r03']['gain'], rows['walltop_tanoby']['gain']
+    assert all(t / f >= 1.4 for t, f in zip(top, face)), 'pale on top, dark in front, as FireRed draws them'
+    assert all(g * high < 255 for g, high in zip(top, (181, 235, 231))), "no channel of the top clips: the source's highest, a colour"
     world, theirs, out = tmp_path / 'world', tmp_path / 'theirs', tmp_path / 'out'
     for folder in (world / 'zones', theirs, out):
         folder.mkdir(parents=True)
     for row in rows.values():
         (world / 'zones' / (row['from'] + '.json')).write_text(json.dumps(dict(source=dict(pack=row['from']))))
         Image.new('RGBA', (2, 2), (200, 200, 200, 255)).save(theirs / (row['picture'] + '.png'))
-    for name in rows:
+    for name in ('floor01_t005r03', 'wall01_t005r03'):
         Image.new('RGBA', (2, 2), (0, 0, 0, 255)).save(out / (name + '.png'))
     monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (None, None, str(theirs)))
     make_zone.skinned('romfs', str(world), str(tmp_path), str(out), 'tanoby')
     assert Image.open(out / 'floor01_t005r03.png').getpixel((0, 0)) == (200, 200, 200, 255)
-    assert Image.open(out / 'wall01_t005r03.png').getpixel((0, 0)) == (160, 156, 156, 255), 'one gain a colour'
+    assert Image.open(out / 'wall01_t005r03.png').getpixel((0, 0)) == (142, 116, 124, 255), 'one gain a colour'
+    assert Image.open(out / 'walltop_tanoby.png').getpixel((0, 0)) == (238, 182, 176, 255)
 
 
 def test_a_way_out_has_no_plant_on_or_past_it_and_the_path_runs_on_to_it():

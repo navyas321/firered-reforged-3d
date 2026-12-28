@@ -107,6 +107,17 @@ DESK_TOP = 0.65      # cells: the made quiz desk's height over its floor (make_z
 CAP = 0.1      # of a wall picture's height: the strip its top wears
 
 
+def repictured(textures, materials, settings, index, picture):
+    """(textures, materials, settings, the new material's number): `materials[index]` once more, `<name>_top`, with `picture` for its first
+    picture (`Texture01`) and all else its own: the same shader, the same light. The lists given stay as they are."""
+    textures = list(textures) + [picture]
+    swap = lambda slot, old: len(textures) - 1 if slot == 'Texture01' else old
+    material, said = materials[index], settings[index]
+    again = dict(material, name=material['name'] + '_top', maps=[(slot, swap(slot, at)) for slot, at in material['maps']])
+    told = dict(said, name=said['name'] + '_top', maps=[dict(m, picture=picture) if m['slot'] == 'Texture01' else m for m in said['maps']])
+    return textures, list(materials) + [again], list(settings) + [told], len(materials)
+
+
 def built(kind, blocks, textures, materials, cut=(), colours=None, top=None):
     """A model (as gfbmdl.load gives one) of `blocks` [(material index, block, (u0, v0, u1, v1))]. `colours`: (of the tops, of the sides), the
     vertex colours (RGBA bytes) the corners carry; none by default. `top` (material, (u0, v0, u1, v1)): what a wall block's top wears
