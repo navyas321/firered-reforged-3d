@@ -1437,6 +1437,8 @@ def test_a_model_whose_material_names_pictures_its_file_holds_none_of_is_said(tm
     models = {n + '.gfbmdl': n + '.glb' for n in materials}
     held = {n: {'source': n} for n in materials}
     assert made.bare_models(models, str(tmp_path), held, materials.get) == ['crack.gfbmdl']
+    # One whose materials are drawn by their own program reads its pictures there.
+    assert made.bare_models(models, str(tmp_path), held, materials.get, {'crack.glb': {'m': {'program': {}}}}) == []
 
 
 def test_a_further_picture_that_lies_in_another_file_shapes_the_card_like_one_of_its_own():

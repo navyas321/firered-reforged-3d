@@ -731,6 +731,51 @@ pub struct Look {
     /// A part shaded and highlighted by its own tables, read against one light.
     #[serde(default)]
     pub lit: Option<LitBy>,
+    /// The material's own program, which draws the part in place of the rest of this.
+    #[serde(default)]
+    pub program: Option<Program>,
+}
+
+/// An effect material's own fragment program as the maker read it (`moves/model_program.py`): its text, what it is fed and how
+/// its part is laid on.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Program {
+    /// `fn program(a: array<vec4<f32>, 8>) -> vec4<f32>`.
+    pub shader: String,
+    #[serde(default)]
+    pub numbers: Vec<f32>,
+    #[serde(default)]
+    pub colours: Vec<[f32; 4]>,
+    /// The pictures' files and how each lies past its edge, by handle.
+    #[serde(default)]
+    pub pictures: Vec<String>,
+    #[serde(default)]
+    pub wraps: Vec<[u8; 2]>,
+    /// What each input of the program is worked from, by its place.
+    #[serde(default)]
+    pub inputs: HashMap<String, String>,
+    /// `solid`, `over` or `premultiplied`.
+    pub blend: String,
+    #[serde(default)]
+    pub cull: u8,
+    #[serde(default)]
+    pub through: bool,
+    /// The numbers the model's animation moves, by their place: keys of (seconds, value).
+    #[serde(default)]
+    pub tracks: HashMap<String, Vec<[f32; 2]>>,
+}
+
+impl Program {
+    /// The numbers where the model's own animation stands.
+    pub fn numbers_at(&self, secs: f32) -> Vec<f32> {
+        let mut out = self.numbers.clone();
+        for (place, keys) in &self.tracks {
+            if let Some(n) = place.parse::<usize>().ok().and_then(|at| out.get_mut(at)) {
+                *n = at_keys(keys, secs, 1, *n);
+            }
+        }
+        out
+    }
 }
 
 /// The shade and the highlight of an effect material (reports of its program): both tables are read by how squarely the surface
@@ -6156,5 +6201,18 @@ mod dim_veil_tests {
         };
         assert!((of("[0.0,0.0,0.05]") - (1. - 0.3_f32.powf(2.2))).abs() < 1e-4, "night blue: {}", of("[0.0,0.0,0.05]"));
         assert!((of("[1.0,0.2,0.0]") - 0.7).abs() < 1e-4, "a bright one is as it was");
+    }
+}
+
+#[cfg(test)]
+mod program_tests {
+    #[test]
+    fn a_looks_program_is_read() {
+        let text = r#"{"rim":[0,0,0],"power":1,"program":{"shader":"x","numbers":[1,2],"blend":"over","pictures":["p.png"],"wraps":[[1,0]],"inputs":{"3":"uv0"},"tracks":{"1":[[0,2],[1,4]]}}}"#;
+        let look: super::Look = serde_json::from_str(text).expect("reads");
+        let program = look.program.expect("its program");
+        assert_eq!((program.pictures.len(), program.inputs["3"].as_str(), program.cull), (1, "uv0", 0));
+        assert_eq!(program.numbers_at(0.5), vec![1., 3.]);
+        assert_eq!(serde_json::from_str::<super::Look>(r#"{"rim":[0,0,0],"power":1}"#).expect("one without").program, None);
     }
 }
