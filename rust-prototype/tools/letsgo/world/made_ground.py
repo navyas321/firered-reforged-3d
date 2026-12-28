@@ -776,7 +776,8 @@ def sides(zone, tops, half=None):
                 hi, lo = ((i, j), at) if first else (at, (i, j))
                 turn = (0 if first else 180) if along_x else (90 if first else 270)
                 lean, stony = 0, False
-                if low[1] not in ('out', 'pit') and (lo[0] // 2, lo[1] // 2) not in upright:
+                # (not the camera's side of a way, the face looking north: it stood alone among leaning ones, BUG-5e1a7bee)
+                if low[1] not in ('out', 'pit') and (turn == 180 or (lo[0] // 2, lo[1] // 2) not in upright):
                     if cave and high[1] == 'lid':
                         lean = LEAN
                     elif (hi[0] // 2, hi[1] // 2) in rock:
