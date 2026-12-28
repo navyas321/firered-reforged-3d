@@ -1598,6 +1598,23 @@ impl Material for ProgramPart {
 }
 
 #[cfg(test)]
+mod sharpen_tests {
+    /// SHARPEN's cube under the pair's light 21 turned to the camera's side: its three faces' green by the table's values.
+    #[test]
+    fn sharpens_cube_wears_three_tones_under_its_light() {
+        let way = bevy::math::Vec3::new(0.3586, -0.5976, -0.7171);
+        let (base, shade) = ([0.890, 0.990, 1.000], [0.2436, 0.2616, 0.2633]);
+        let green = |normal: bevy::math::Vec3, table: f32| {
+            let _h = super::shade_at(super::half_light(normal.dot(-way)), 1.);
+            super::lit_colour(base, shade, table, [0.; 3], 0.)[1]
+        };
+        for (normal, table, want) in [(bevy::math::Vec3::Y, 0.154, 0.371), (bevy::math::Vec3::Z, 0.424, 0.567), (bevy::math::Vec3::NEG_X, 0.004, 0.262)] {
+            assert!((green(normal, table) - want).abs() < 0.002, "{normal}: {}", green(normal, table));
+        }
+    }
+}
+
+#[cfg(test)]
 mod program_tests {
     use super::{program_blend, program_shader, program_source, Held};
     use bevy::prelude::*;
@@ -1650,6 +1667,19 @@ mod program_tests {
         assert_eq!(asked, [("a.png".to_string(), [1, 0]), ("b.png".to_string(), [0, 0])]);
         assert_eq!((part.blend.as_str(), part.through, part.held.numbers[1].x), ("premultiplied", true, 7.));
         assert!(part.picture1.is_some() && part.picture2.is_none());
+    }
+
+    #[test]
+    fn a_blended_part_that_writes_depth_writes_it_and_one_that_writes_none_is_laid_after() {
+        use bevy::pbr::Material;
+        let part = |blend: &str, depth: bool| {
+            let program = firered_native_prototype::made_move::Program { shader: TEXT.replace("held_tint()", "numbers[0]"), inputs: places(), blend: blend.into(), depth, ..Default::default() };
+            super::program_part(&program, &mut Assets::default(), |_, _| Handle::default())
+        };
+        let (solid, writes, adds) = (part("solid", false), part("over", true), part("premultiplied", false));
+        assert_eq!((super::program_writes_depth(&writes.blend, writes.depth), writes.depth_bias()), (Some(true), 0.));
+        assert_eq!((super::program_writes_depth(&adds.blend, adds.depth), adds.depth_bias()), (Some(false), 0.01));
+        assert_eq!((super::program_writes_depth(&solid.blend, solid.depth), solid.depth_bias()), (None, 0.));
     }
 
     #[test]

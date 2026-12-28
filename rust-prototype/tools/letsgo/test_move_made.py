@@ -982,6 +982,17 @@ def test_a_black_part_with_no_picture_holds_its_move():
     assert made.lacks(move, {}, {}) == []
 
 
+def test_a_part_drawn_by_its_own_program_is_no_black_part():
+    # SHARPEN's shell (BUG-a8ff6408): a black colour at rest that its animation raises to white, added by its own program.
+    shell = {'name': 'Highlight_MT', 'shader': 'FxMulti01', 'colors': {'ConstantColor01': (0.0, 0.0, 0.0)}, 'switches': {}, 'values': {}, 'maps': [('Tex01WRAP', 0)]}
+    held = {'glint': {'source': 'glint/glint.gfbmdl'}}
+    models = {'glint.gfbmdl': 'models/glint.glb'}
+    drawn = {'models/glint.glb': {'Highlight_MT': {'program': {'shader': 's'}}}}
+    assert not made.black_part(models, held, lambda source: [shell], drawn)
+    assert made.black_part(models, held, lambda source: [shell])
+    assert 159 not in made.STAND_INS
+
+
 def test_the_users_run_holds_no_move():
     # motion 8, read as the run: the player plays it for the user; asked of the target it is still not played
     move = lambda who: {'unread': [], 'steps': [{'do': 'motion', 'at': 0, 'who': who, 'motion': 8}]}
@@ -999,13 +1010,13 @@ def test_a_move_with_stand_ins_is_drawn_without_its_unread_parts():
     made.leave_out(move, models, ['glint.gfbmdl'])
     assert models == {'a.gfbmdl': 'models/a.glb'}
     assert [(s['do'], s['handle']) for s in move['steps']] == [('model', 1), ('model_scale', 1), ('particle', 2)]
-    assert made.STAND_INS[159] == ('black',)    # its highlight is drawn now (design H2): only the black block is left out
+    assert 159 not in made.STAND_INS    # its shell is drawn by its own program now
     assert made.STAND_INS[57] == ('0x3b', '0x77') and made.STAND_INS[153] == ('edges',), 'SURF and EXPLOSION go in as readings'
     assert made.lacks(move, {'p.ptcl': []}, models) == []
 
 
-def test_setup_makes_sharpen_without_its_black_part_and_holds_any_other_move_with_the_same_parts(tmp_path, monkeypatch):
-    # the whole of `make` on a made-up move: the file is written for 159 with the cube alone; 160 with the same models is held
+def test_setup_holds_a_black_part_no_program_draws_and_makes_one_drawn_by_its_program(tmp_path, monkeypatch):
+    # the whole of `make` on a made-up move: with no program the black part holds it; drawn by its program the move is made whole
     part = lambda **said: {'name': 'm', 'shader': 'FxDefault02', 'colors': {}, 'switches': {}, 'values': {}, 'maps': [], 'textures': ['web'], **said}
     # The cube's highlight table stands (design H2): it holds no move by itself; 160 is held by its black part.
     monkeypatch.setattr(made, 'table_picture', lambda waza, source, name, out_dir: 'pictures/lit_%s.png' % name)
@@ -1020,10 +1031,12 @@ def test_setup_makes_sharpen_without_its_black_part_and_holds_any_other_move_wit
     for number in (159, 160):
         (tmp_path / 'waza' / 'sequence' / ('ew%03d.bseq' % number)).write_bytes(b'')
     out = tmp_path / 'out'
-    assert made.make(str(tmp_path / 'waza'), str(out), {'particles': {}, 'models': held, 'moves': {'159': {}, '160': {}}}) == [159]
+    manifest = {'particles': {}, 'models': held, 'moves': {'159': {}, '160': {}}}
+    assert made.make(str(tmp_path / 'waza'), str(out), manifest) == []
+    monkeypatch.setattr(made, 'program_of', lambda waza, source, material, out_dir: {'shader': 's', 'blend': 'premultiplied'} if source == 'black' else None)
+    assert made.make(str(tmp_path / 'waza'), str(out), manifest) == [159, 160]
     wrote = json.loads((out / 'made' / '159.json').read_text())
-    assert wrote['models'] == {'cube.gfbmdl': 'models/cube.glb'}
-    assert [(s['do'], s['handle']) for s in wrote['move']['steps']] == [('model', 1)]
+    assert wrote['models'] == {'cube.gfbmdl': 'models/cube.glb', 'black.gfbmdl': 'models/black.glb'}
 
 
 def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, monkeypatch):

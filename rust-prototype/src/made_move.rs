@@ -5587,6 +5587,40 @@ mod tests {
         assert_eq!(at(45.), None);
     }
 
+    /// The light of the first model of a made-up move at frame 40, the user turned `yaw`: its steps beside one model on track 10.
+    fn first_light(steps: &str, yaw: f32) -> [f32; 3] {
+        let text = r#"{"format":1,"move":{"rate":30,"end":90,"steps":[{"at":0,"to":90,"do":"model","handle":10,"file":"made/coin.gfbmdl"},STEPS]},"files":{},"models":{"made/coin.gfbmdl":"models/coin.glb"}}"#;
+        let made = Made::parse(&text.replace("STEPS", steps)).expect("the made-up move reads");
+        made.models(40., |_, _| Anchor { pos: [0.; 3], yaw })[0].light.expect("a light is on")[0]
+    }
+
+    fn near(a: [f32; 3], b: [f32; 3]) -> bool {
+        a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.001)
+    }
+
+    #[test]
+    fn of_two_model_lights_of_one_frame_the_one_numbered_21_plays() {
+        let pair = r#"{"at":30,"to":30,"do":"model_light","handle":11,"dir":[-0.3,-0.5,0.6],"variant":20},{"at":30,"to":30,"do":"model_light","handle":11,"dir":[-0.3,-0.5,-0.6],"variant":21}"#;
+        let way = first_light(pair, 0.);
+        assert!(near(way, [0.3586, -0.5976, -0.7171]), "{way:?}");
+    }
+
+    #[test]
+    fn a_model_lights_way_has_its_x_on_the_shots_side_of_the_row() {
+        let light = r#"{"at":30,"to":30,"do":"model_light","handle":11,"dir":[1,0,0]}"#;
+        assert!(near(first_light(light, 0.), [-1., 0., 0.]), "{:?}", first_light(light, 0.));
+        let quarter = std::f32::consts::FRAC_PI_2;
+        let at = Anchor { pos: [0.; 3], yaw: quarter }.place([-1., 0., 0.]);
+        let long = at.iter().map(|v| v * v).sum::<f32>().sqrt();
+        assert!(near(first_light(light, quarter), at.map(|v| v / long)), "{:?}", first_light(light, quarter));
+    }
+
+    #[test]
+    fn a_programs_colour_follows_its_models_animation() {
+        let program: Program = serde_json::from_str(r#"{"shader":"","blend":"over","colours":[[0,0,0,1]],"colour_tracks":{"0":[[0,0,0,0],[0.26666668,1,1,1]]}}"#).expect("reads");
+        assert_eq!(program.colours_at(8. / 60.), [[0.5, 0.5, 0.5, 1.]]);
+    }
+
     #[test]
     fn a_light_on_a_track_with_no_model_lights_the_moves_models_and_one_on_a_models_track_that_model_alone() {
         let made = |light: u32| {

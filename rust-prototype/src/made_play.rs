@@ -2613,6 +2613,26 @@ mod bend_edge_tests {
 }
 
 #[cfg(test)]
+mod model_light_tests {
+    use super::*;
+
+    /// SHARPEN's own lines: the camera on the user at (300, 250, 350) looking at (0, 80, 0), the light pair at frame 30.
+    #[test]
+    fn sharpens_light_comes_from_where_its_camera_stands() {
+        let text = r#"{"format":1,"move":{"rate":60,"end":190,"steps":[{"at":0,"to":190,"do":"model","handle":10,"file":"made/coin.gfbmdl"},
+            {"at":0,"to":0,"do":"camera_to","who":0,"node":0,"pos":[300,250,350],"look":[0,80,0]},
+            {"at":30,"to":30,"do":"model_light","handle":11,"dir":[-0.3,-0.5,0.6],"variant":20},{"at":30,"to":30,"do":"model_light","handle":11,"dir":[-0.3,-0.5,-0.6],"variant":21}]},
+            "files":{},"models":{"made/coin.gfbmdl":"models/coin.glb"}}"#;
+        let made = made_move::Made::parse(text).expect("the made-up move reads");
+        let anchor = |who: usize, _: u32| made_move::Anchor { pos: [0., 0., if who == 0 { 2. } else { -2. }], yaw: if who == 0 { std::f32::consts::PI } else { 0. } };
+        let way = Vec3::from(made.models(40., anchor)[0].light.expect("a light is on")[0]);
+        let (eye, look, _) = shot_pose(Some(made.cuts()[0].0), anchor, (Vec3::ZERO, Vec3::ZERO, 0.));
+        let toward_eye = (eye - look).normalize();
+        assert!((-way).dot(toward_eye) > 0.9, "{}", (-way).dot(toward_eye));
+    }
+}
+
+#[cfg(test)]
 mod glare_tests {
     use super::*;
 

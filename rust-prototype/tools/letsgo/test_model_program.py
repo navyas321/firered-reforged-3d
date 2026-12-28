@@ -212,3 +212,48 @@ def test_earthquakes_dome_is_solid_under_its_program():
                     maps=[('Tex01WRAP', 0)], switches={'DepthTest': True})
     got = mp.program_of(material, ['fxmt_0_mask003_m'], text, '', ['Tex01WRAP'])
     assert got['blend'] == 'solid' and not got['through'] and got['pictures'] == ['fxmt_0_mask003_m'], got
+
+
+@pytest.mark.skipif(not os.path.isdir(MODELS), reason="Let's Go's files are not here")
+def test_a_program_part_keeps_the_files_own_v(tmp_path):
+    """A program turns v over itself (`1 - (v - TranslateV)`), so the .glb of its part holds the file's own: SHARPEN's shell (BUG-a8ff6408),
+    whose standing sides run from 0 at the foot to 0.25 at the top."""
+    import import_letsgo_effects as imp
+    romfs = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(MODELS))))
+    out = str(tmp_path / 'shell.glb')
+    imp.convert_model(romfs, 'ew159_Highlight/ew159_Highlight.gfbmdl', None, out)
+    with open(out, 'rb') as f:
+        data = f.read()
+    length = struct.unpack_from('<I', data, 12)[0]
+    j, binary = json.loads(data[20:20 + length]), data[28 + length:]
+
+    def read(at, width):
+        a = j['accessors'][at]
+        view = j['bufferViews'][a['bufferView']]
+        start = view.get('byteOffset', 0) + a.get('byteOffset', 0)
+        step = view.get('byteStride', 4 * width)
+        return [struct.unpack_from('<%df' % width, binary, start + i * step) for i in range(a['count'])]
+
+    prim = j['meshes'][0]['primitives'][0]
+    where, normal, uv = (read(prim['attributes'][k], n) for k, n in (('POSITION', 3), ('NORMAL', 3), ('TEXCOORD_0', 2)))
+    standing = [(p, t) for p, nr, t in zip(where, normal, uv) if abs(nr[1]) < 0.5]
+    foot = {round(t[1], 2) for p, t in standing if p[1] < 0}
+    top = {round(t[1], 2) for p, t in standing if p[1] > 0}
+    assert (foot, top) == ({0.0}, {0.25}), (sorted(foot), sorted(top))
+
+
+def test_a_program_says_whether_its_material_writes_depth():
+    mat = dict(shader='FxMulti01', values={'Tex01Rot': 9.0, 'S': 0.5, 'CullMode': 2, 'BlendMode': 5},
+               colors={'ConstantColor03': (1.0, 1.0, 1.0), 'ConstantColor02': (0.0, 0.25, 0.5)}, switches={'DepthWrite': True},
+               maps=[('Tex01WRAP', 0), ('ColorTexWRAP', 1)], wraps={})
+    said = lambda write: mp.program_of(dict(mat, switches={'DepthWrite': write}), ['one', 'two'], FRAGMENT, 'MOV.F result.attrib[3].xy, vertex.attrib[3];\n', ['ColorTexWRAP', 'Tex01WRAP'])['depth']
+    assert said(True) is True and said(False) is False
+
+
+def test_a_moving_colour_of_a_program_is_carried(monkeypatch):
+    """SHARPEN's shell (BUG-a8ff6408): its animation moves ConstantColor01 from black to white. A colour is carried by its place."""
+    material = {'name': 'm', 'shader': 'FxMulti01', 'values': {'BlendMode': 5}, 'switches': {}, 'colors': {'ConstantColor01': (0.0, 0.0, 0.0)}, 'maps': []}
+    monkeypatch.setattr(made, 'look_of', lambda read, table, program: {'m': {'rim': [0, 0, 0], 'power': 1.0, 'program': {'shader': ''}}})
+    moving = {'fps': 30, 'materials': {'m': {'ConstantColor01': {'kind': 3, 'keys': [[0, [0.0, 0.0, 0.0]], [30, [1.0, 1.0, 1.0]]]}}}}
+    out = made.looks_of({'a.gfbmdl': 'a.glb'}, {'a': {'source': 'a'}}, lambda source: [material], lambda name: moving)
+    assert out['a.glb']['m']['program']['colour_tracks'] == {'0': [[0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 1.0, 1.0]]}

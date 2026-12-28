@@ -272,3 +272,9 @@ def test_a_move_to_names_the_axes_it_goes_along():
     words = lambda x, y, z: (0, 1, 0, 0, 0, 0, 100, 0, 0, 1, 1, 8, x, y, z)
     move = lg.read(timeline(record(5, 16, 0, 0x03, words=words(1, 0, 1)), record(5, 16, 0, 0x03, words=words(1, 1, 1))), 34)
     assert [s.get('axes') for s in move['steps']] == [[1, 0, 1], None]
+
+
+def test_a_pair_of_model_lights_is_not_marked_by_side():
+    steps = [{'do': 'model_light', 'at': 30, 'handle': 11, 'variant': 20}, {'do': 'model_light', 'at': 30, 'handle': 11, 'variant': 21}]
+    lg.by_side(steps)
+    assert [s.get('variant') for s in steps] == [20, 21] and not any('user' in s for s in steps)
