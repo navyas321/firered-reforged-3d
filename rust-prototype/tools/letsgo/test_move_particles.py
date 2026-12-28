@@ -896,14 +896,16 @@ def test_a_materials_picture_is_placed_as_its_scale_offset_and_wrap_say():
     assert bd_particles.placed(quarter, (1.0, 1.0), (0.0, 0.0), (2, 2)) is quarter
 
 
-def test_a_colour_the_file_holds_no_number_for_holds_its_move():
-    """Two of Brilliant Diamond's emitters hold "not a number" for one channel of the second colour: the made file held it too and
-    the game could not read the file (number 440). No number is made up: the move keeps our look, and the maker writes none."""
+def test_a_colour_the_file_holds_as_no_number_is_read_as_nothing():
+    """Five moves' emitters hold "not a number" in one channel. It is read as 0, as a screen writes such a number (a reading, not
+    the file's word; this test held the move until that reading was taken). Only that: a number without end still holds it."""
     import json
-    broken = {'minMaxState': 0, 'maxColor': {'r': 0.4, 'g': float('nan'), 'b': 1.0, 'a': 1.0}}
-    e = bd_particles.emitter('made', system(CustomDataModule={'enabled': True, 'color1': broken}))
-    assert 'colour state' in e['unread']
-    json.dumps([e[k] for k in e if k.startswith(('colour', 'alpha', 'tint'))], allow_nan=False)
+    for bad, held in ((float('nan'), False), (float('inf'), True)):
+        record = {'minMaxState': 0, 'maxColor': {'r': 0.4, 'g': bad, 'b': 1.0, 'a': 1.0}}
+        e = bd_particles.emitter('made', system(CustomDataModule={'enabled': True, 'color1': record}))
+        assert ('colour state' in e.get('unread', ())) == held, bad
+        assert e['colour_2'] == [[0.0, 0.4, 0.0, 1.0]]
+        json.dumps([e[k] for k in e if k.startswith(('colour', 'alpha', 'tint'))], allow_nan=False)
 
 
 def test_a_flipbook_whose_picture_the_material_scales_shows_in_each_frame_that_part_of_the_placed_picture():
@@ -945,7 +947,7 @@ def test_a_pictures_repeat_and_slide_are_read_for_its_first_two_pictures():
     # Tail Whip, Sand Attack, String Shot, Confusion: a mesh wears a picture laid several times over it, sliding, and the second
     # picture moves on its own. Per picture: times across and down, then how far across and down it slides a frame.
     e = lg_particles.emitter('made', block(floats=[(0x2e0, 1.0), (0x2e4, 3.0), (0x330, 2.0), (0x334, 1.0), (0x310, -0.005), (0x314, -0.025)]))
-    assert e['slide'] == [[1.0, 3.0, 0.0, 0.0], [2.0, 1.0, -0.005, -0.025]]
+    assert e['slide'] == [[1.0, 3.0, 0.0, 0.0], [2.0, 1.0, 0.005, 0.025]]
     plain = [(0x2e0, 1.0), (0x2e4, 1.0), (0x330, 1.0), (0x334, 1.0)]
     assert 'slide' not in lg_particles.emitter('made', block(floats=plain))
     assert 'slide' not in lg_particles.emitter('made', block())            # a picture that says nothing lies once and stands
@@ -1064,6 +1066,24 @@ def test_a_lets_go_trails_alpha_runs_from_its_parts_head_to_its_tail(monkeypatch
         assert lg_particles.read(with_part(plain, tag, body))[0]['trail']['alpha'] == [[0.0, 1.0]]
         monkeypatch.setattr(lg_particles, 'ON', frozenset(('trail',)))
         assert lg_particles.read(with_part(plain, tag, body))[0]['trail']['alpha'] == [[0.0, 1.0], [1.0, 0.0]], tag
+
+
+def test_a_brilliant_diamond_material_with_soft_particles_thins_where_the_scene_is_as_close_as_it_says():
+    soft = {'_SoftParticlesEnabled': 1.0, '_SoftParticlesNearFadeDistance': 0.01, '_SoftParticlesFarFadeDistance': 0.25}
+    got = bd_particles.emitter('made', system(), soft)
+    assert got['soft'] == 0.25 and 'soft particle' not in got.get('unread', ())
+    off = bd_particles.emitter('made', system(), dict(soft, _SoftParticlesEnabled=0.0))
+    assert 'soft' not in off
+
+
+def test_a_mesh_of_stand_one_says_it_faces_the_eye():
+    one = block(bytes_=[(0x8aa, 1)])
+    mesh = lg_particles.faces_eye({'mesh': {}, 'unread': ['picture channel', 'stand 1']}, one)
+    assert mesh['stands'] == 'view' and mesh['unread'] == ['picture channel']
+    assert lg_particles.faces_eye({'mesh': {}, 'unread': ['stand 1']}, one) == {'mesh': {}, 'stands': 'view'}
+    # a card faces the eye already, and a mesh of another byte stands as it did
+    assert lg_particles.faces_eye({'unread': ['stand 1']}, one) == {'unread': ['stand 1']}
+    assert lg_particles.faces_eye({'mesh': {}}, block(bytes_=[(0x8aa, 2)])) == {'mesh': {}}
 
 
 def test_a_card_whose_standing_is_not_known_says_so(monkeypatch):
@@ -1304,7 +1324,7 @@ def test_each_picture_of_a_lets_go_emitter_slides_by_its_own_sets_numbers():
     picture's slide is not this one's."""
     e = lg_particles.emitter('made', block(floats=[(0x2c0, 0.0), (0x2c4, 0.5), (0x2e0, 5.0), (0x2e4, 1.0), (0x310, 0.25), (0x330, 3.0),
                                                    (0x334, 2.0), (0x360, 0.75)]))
-    assert e['slide'] == [[5.0, 1.0, 0.0, 0.5], [3.0, 2.0, 0.25, 0.0]]
+    assert e['slide'] == [[5.0, 1.0, 0.0, -0.5], [3.0, 2.0, -0.25, 0.0]]
 
 
 def test_each_pictures_place_is_read_from_its_own_set():
@@ -1572,3 +1592,64 @@ def test_a_box_is_its_shapes_scale_across_whatever_its_radius_says():
     for radius in (0.0, 1.0, 14.29):
         shape = {'enabled': True, 'type': 5, 'radius': {'value': radius}, 'm_Scale': {'x': 1.0, 'y': 0.2, 'z': 0.5}}
         assert bd_particles.emitter('made', system(ShapeModule=shape))['radius'] == [50.0, 10.0, 25.0], radius
+
+
+def test_a_meshs_picture_slides_the_way_its_program_takes_it():
+    """The program reads a picture at `uv x times - (start + slide x age)`; the player adds its own step, so the made step is the
+    file's, taken away. A mesh whose foot reads 1 and top 0 (a flame, a fountain's jet) and says -0.025 down then shows each
+    feature higher every frame: it rises."""
+    e = lg_particles.emitter('made', block(floats=[(0x2e0, 1.0), (0x2e4, 1.0), (0x314, -0.025), (0x330, 1.0), (0x334, 1.0)]))
+    step = e['slide'][1][3]
+    feature = 0.8                                   # a place in the picture
+    seen = [feature - step * age for age in (0, 10)]      # the mesh place that reads it: place + step x age = feature
+    assert seen[1] < seen[0], seen                  # toward 0, the top
+
+
+def test_a_moves_own_sparkles_are_not_hidden_by_the_body_they_are_born_in():
+    """HARDEN's large stars (a reading): born standing in a filled ball about KINGLER, added, depth tested, so those born
+    inside the body were never seen; the real game shows them in front of it. A part that flies, a shell or a ring of
+    births and a smoke laid over keep their depth test."""
+    def of(shape=7, blend=1, radius=20.0, mesh=False, **floats):
+        e = lg_particles.emitter('made', block(floats=[(0x85c, radius), (0x860, radius), (0x864, radius)] + [(int(k[1:], 16), v) for k, v in floats.items()],
+                                               bytes_=[(0x838, shape), (0x89e, blend), (0x899, 1)]))
+        if mesh:
+            e['mesh'] = {}
+        return lg_particles.sparkles_unhidden(e).get('through', False)
+    assert of()
+    assert not of(shape=4), 'born on a sphere'
+    assert not of(blend=0), 'laid over'
+    assert not of(x964=2.5), 'flies'
+    assert not of(radius=1.0), 'born at a point'
+    assert not of(mesh=True)
+
+
+def test_a_cards_place_names_its_pictures_copies():
+    """A slot's repeat byte 3 draws the picture twice each way: the card's place says so, so that it is laid about the first
+    copy's middle (the faint's white square)."""
+    e = lg_particles.places_of(block(floats=[(0x2e0, 0.1), (0x2e4, 0.1)], bytes_=[(0xa54, 3)]))
+    assert e[0]['copies'] == [2, 2] and e[1:] == [{}, {}]
+    assert 'copies' not in lg_particles.places_of(block(floats=[(0x2e0, 0.1), (0x2e4, 0.1)]))[0]
+    assert lg_particles.places_of(block(bytes_=[(0xa54, 3)])) is None, 'a picture that stands whole needs no place'
+
+
+def test_a_card_takes_only_the_sets_its_program_reads():
+    where = [{'slide': [0.0, 0.3], 'times': [0.1, 0.1], 'turn': [0.0, 6.28, 0.0]}, {}, {}]
+    read = lg_particles.read_places(where, 'LDC.F32X4 R1, buf6[704]; LDC.F32X4 R4, buf6[736];')
+    assert read[0] == {'slide': [0.0, 0.3], 'times': [0.1, 0.1]}
+    assert lg_particles.read_places(where, 'LDC.F32X4 R1, buf6[752];')[0] == {'turn': [0.0, 6.28, 0.0]}
+
+
+def test_an_emitter_born_on_a_mesh_is_born_at_its_points():
+    """EARTHQUAKE was held whole for this: its stones and smoke are born on a flat mesh of its own file."""
+    import struct
+    from moves import lg_particles as L
+    block = bytearray(0x900)
+    struct.pack_into('<Q', block, L.BIRTH_MESH, 7)
+    meshes = {7: {'pos': [[-400.0, 0.0, 30.0], [400.0, 0.0, -30.0]]}}
+    e = {'shape': 'mesh', 'speed': 0.0, 'radius': [80.0, 80.0, 80.0], 'push': 3.0}
+    L.born_on(e, block, meshes)
+    assert e['shape'] == 'points' and e['radius'] == [1.0, 1.0, 1.0]
+    assert e['points'] == [[-400.0, 0.0, 30.0, 0.0, 0.0, 0.0], [400.0, 0.0, -30.0, 0.0, 0.0, 0.0]]
+    for held, found in (({'shape': 'mesh', 'speed': 3.0}, meshes), ({'shape': 'mesh', 'speed': 0.0}, {})):
+        L.born_on(held, block, found)
+        assert held['shape'] == 'mesh', 'the ways of its points, or the mesh itself, are not read'
