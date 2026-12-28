@@ -3523,7 +3523,7 @@ def furnished(zone, pieces, log, solid=None, held=()):
                 back -= 1
             if all(cells[cz][cx] == '#' for cz in range(z, z + back) for cx in range(x, x + w)):      # a stair or a seat walked through stays
                 d = back
-        if 'rule' in row and 'of' not in row and row['rule'] not in FLAT and str(zone.get('zone')).startswith('trainer_tower'):
+        if 'rule' in row and 'of' not in row and row['rule'] not in FLAT + OWN_COLOURED and str(zone.get('zone')).startswith('trainer_tower'):
             row = dict(row, of=['t002pc01', 'counter02_com_pc'])      # never our flat colour in the Tower (its lift's panel and rail)
         if 'rule' in row:
             kind = row['rule']
@@ -3563,6 +3563,7 @@ def furnished(zone, pieces, log, solid=None, held=()):
 
 
 FLAT = ('rug', 'ball_mark', 'floor_arrow', 'floor_switch')      # made by rule, and walked over
+OWN_COLOURED = ('partition',)      # made by rule in its own colours where the Tower's others wear its counter
 WELL = 1.2      # cells: how deep the stair that goes down stands (its well is closed from there)
 
 

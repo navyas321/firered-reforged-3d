@@ -554,7 +554,26 @@ def rock_field(zone):
     stood_up(zone, cells, heights, rock, out)
     clear_of_walks(zone, cells, heights, tops, out)
     mouth_open(zone, heights, tops, out)
+    flight_sides(zone, heights, tops, out)
     return tops, out
+
+
+def flight_sides(zone, heights, tops, faces):
+    """The rock beside a flight and beside the walk at its head stands no higher than that head: a course over it the head was a notch with
+    a dark floor, and the notch's sides two thin boards over the ground (BUG-5e1a7c08)."""
+    cells, stairs = zone['cells'], flights(zone)
+    for x, z in stairs:
+        head = z
+        while (x, head) in stairs:
+            head -= 1
+        if head < 0 or cells[head][x] in '#~ ':
+            continue
+        high = round(heights[head][x] / 100, 4)
+        for side in ((x - 1, z), (x + 1, z), (x - 1, head), (x + 1, head)):
+            if side in tops and tops[side] > high:
+                tops[side] = high
+            if side in faces and faces[side][0] > high:
+                faces[side] = (high, faces[side][1])
 
 
 def stood_behind_mouths(zone, rock, tops, faces):
@@ -675,9 +694,15 @@ def filled(tops, faces, near):
                 done = False
 
 
+def flat_hole(zone, x, z):
+    """Whether FireRed draws a hole flat in the floor of the cell (a ladder's sunk pit is none)."""
+    floor = zone.get('floor')
+    return bool(floor) and 0 <= z < len(floor) and 0 <= x < len(floor[z]) and zone.get('floor_kinds', {}).get(floor[z][x]) == 'pit'
+
+
 def doorways(zone):
-    """The cells of a place's doors: a cave's wall stands upright beside one."""
-    return {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', [])}
+    """The cells of a place's doors: a cave's wall stands upright beside one. A hole in the floor is a door and no mouth in a wall."""
+    return {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', []) if not flat_hole(zone, *c)}
 
 
 def flank(zone, way, dx):
@@ -1284,8 +1309,7 @@ def faces(zone, tops, row=None):
         leaning = lambda o: q[1] > o[1] or q[0] // 2 != o[0] // 2 and flank(zone, (o[0] // 2, o[1] // 2), q[0] // 2 - o[0] // 2)
         # a ladder's sunk pit does not bring the mass down; a hole FireRed draws flat in the floor is floor (BUG-5e1a7c14: Dotted Hole's
         # south rock stood as a wedge over the hole at its foot)
-        floor, kinds = zone.get('floor'), zone.get('floor_kinds', {})
-        holed = lambda o: bool(floor) and 0 <= o[1] // 2 < len(floor) and 0 <= o[0] // 2 < len(floor[o[1] // 2]) and kinds.get(floor[o[1] // 2][o[0] // 2]) == 'pit'
+        holed = lambda o: flat_hole(zone, o[0] // 2, o[1] // 2)
         return min([here] + sky + [level(o, vj) for o in round_ if (half[o][1] != 'pit' or holed(o)) and ((o[0] // 2, o[1] // 2) not in upright or leaning(o))])
     ring = lambda i, j: ((i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j))      # a quarter's corners, round the face that looks up
     heights = {q: tuple(corner(q, *v) for v in ring(*q)) for q in half}

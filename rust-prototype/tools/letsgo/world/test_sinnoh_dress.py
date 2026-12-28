@@ -278,6 +278,20 @@ def test_a_wall_picture_that_is_an_atlas_gives_only_its_straight_courses(tmp_pat
         assert struct.unpack_from('<8f', data, 64)[7] == (1.0 if name == 'atlas' else 0.5), name      # as large on the wall as before
 
 
+def test_a_floor_picture_with_see_through_texels_gives_only_its_whole_columns(tmp_path):
+    """A set's floor picture is a sheet of several panels, its unused corner see-through: laid whole and drawn solid it put near-black
+    sheets on the floor, two cells wide, every ten cells (BUG-5e1a7c07, NAVEL ROCK)."""
+    sheet = Image.new('RGBA', (64, 64), (60, 50, 40, 255))      # the darker panel
+    sheet.paste((71, 63, 65, 0), (0, 32, 32, 64))      # nothing painted there
+    sheet.paste((140, 134, 115, 255), (32, 0, 64, 64))      # the whole columns
+    drawn = [(dict(name='floor', ground=True, pictures={slot: 'floor' for slot in sinnoh_dress.PICTURE}), [(0, 0, 0), (1, 0, 0), (1, 0, 1)],
+              [(0, 1, 0)] * 3, [(0.0, 0.0), (1.0, 0.0), (1.0, 0.5)], [(0, 1, 2)])]
+    model, _ = sinnoh_dress.as_model(drawn, lambda p: sheet, str(tmp_path))
+    with Image.open(tmp_path / 'floor.png') as made:
+        assert made.size == (32, 64) and made.convert('RGBA').getextrema()[3] == (255, 255) and made.getpixel((1, 40))[:3] == (140, 134, 115)
+    assert struct.unpack_from('<8f', model['meshes'][0]['data'], 32)[6] == 2.0      # as large on the floor as before
+
+
 def test_icefall_s_floor_is_snow_and_its_thin_ice_a_bluer_sheet(tmp_path):
     """FireRed draws Icefall's plain floor icy, though only its thin cells behave as ice: the set's dark floor left the cave with no ice at all."""
     import made_ice
