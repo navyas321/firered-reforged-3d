@@ -289,3 +289,11 @@ def test_a_cave_s_pale_ground_is_a_paler_floor_and_the_dotted_hole_s_is_icy():
     assert kinds('dotted_hole_sapphire_room', 'secondary/navel_rock', {**plain, (1, 0): 0x346, (3, 0): 0x2F4}) == ['ice', 'sand', 'ice', 'sand', 'ice']
     assert kinds('navel_rock_fork', 'secondary/navel_rock', plain) == ['cave'] * 5      # Navel Rock's own halls stay as they are
     assert kinds('mt_ember_exterior', 'secondary/mt_ember', {**plain, (1, 0): 0x2F4}, 'route') == ['grass'] * 5
+
+
+def test_the_middle_of_fire_red_s_path_block_is_the_path_and_no_pale_sand():
+    """Three Isle Port: FireRed draws one sandy ground, ours was brown dirt beside pale sand with a stepped cut (BUG-5e1a7c26): 0xD9 is
+    the middle of its path's three by three."""
+    was = dict(zone(['...']), floor_kinds={'p': 'path'}, floor=['ppp'])
+    got = added_cells.table(place(['...'], {}, metatiles={(0, 0): 0xD0, (1, 0): 0xD9, (2, 0): 0xD9}), was)
+    assert [got['floor_kinds'][c] for c in got['floor'][0]] == ['path'] * 3
