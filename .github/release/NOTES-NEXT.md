@@ -105,3 +105,4 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - Flames and glows of move effects square their pictures and add their colours as the game's program does.
 - With Let's Go's files, TAKE DOWN's comet is drawn once and is gone after the hit.
 - With Let's Go's files, hit sparks, beams and glows deepen their colours where the game does.
+- With Let's Go's files, BUBBLE BEAM's bubbles are clear with bright rims.

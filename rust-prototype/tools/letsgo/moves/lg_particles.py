@@ -37,7 +37,7 @@ def _keys(b, where, wide):
 
 
 # how the picture is laid on what is behind it
-BLENDS = ('over', 'add', 'subtract', 'screen', 'multiply')
+BLENDS = ('over', 'add', 'subtract', 'multiply', 'screen')
 # the volume particles are born in, by its number (circle: the edge; disc: all of it; ball: a filled sphere; drum: a filled cylinder;
 # line_z: a line along the emitter's z, in equal parts (13) or by chance (12); its length, centre and parts are words of its own)
 SHAPES = ('point', 'circle', 'circle', 'disc', 'sphere', 'sphere', 'sphere', 'ball', 'cylinder', 'drum', 'box', 'block', 'line_z', 'line_z',

@@ -2029,3 +2029,9 @@ def test_pound_s_and_tackle_s_hit_flecks_square_their_colour():
     with open(path, 'rb') as f:
         fleck = {e['name']: e for e in lg_particles.read(f.read())}['kona_plus02']
     assert fleck.get('squared') or 0 in fleck.get('colour_squared', []) or 0 in fleck.get('squared_slots', []), fleck
+
+
+def test_blend_byte_three_multiplies_and_byte_four_lightens():
+    """BUG-5e1a7c3f: the effect file's public layout names 3 multiply and 4 screen; BUBBLE BEAM's bubbles were laid as multiply."""
+    words = {n: lg_particles.emitter('made', block(bytes_=[(0x89e, n)]))['blend'] for n in (3, 4)}
+    assert words == {3: 'multiply', 4: 'screen'}
