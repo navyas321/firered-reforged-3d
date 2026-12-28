@@ -150,10 +150,10 @@ def cells(world, name, zone, rows, solid, own=True):
         return []
     walked, shut = rows_of(zone, layers)
     standing = {(x, z) for x, z, _ in solid}
-    from make_zone import harbour_feet      # (here: make_zone imports this file)
+    from make_zone import harbour_feet, lying_stairs      # (here: make_zone imports this file)
     # a harbour's deck is no wall: nothing of ours grows through it
     deck = harbour_feet(zone) | {(x, z) for x, z, _ in zone.get('hall_deck', ())}
-    some = {c for c in shut - standing - held(layers, zone) - deck if any((c[0] + dx, c[1] + dz) in walked for dx, dz in NEAR)}
+    some = {c for c in shut - standing - held(layers, zone) - deck - set(lying_stairs(zone)) if any((c[0] + dx, c[1] + dz) in walked for dx, dz in NEAR)}
     if not some:
         return []
     glb = os.path.join(world, 'models', name + '.glb')

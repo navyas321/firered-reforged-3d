@@ -2237,6 +2237,37 @@ def test_no_doorway_stands_where_firered_s_stair_runs_on():
     assert make_zone.buildings(zone, {'isle': zone, 'top': {'kind': 'cave'}}, Doors())[0] == []
 
 
+def test_a_stair_past_a_way_out_is_laid_as_a_flat_flight_and_stands_no_block():
+    """Mt. Ember (29,2..6): the stair FireRed draws past the way up was four wall blocks stacked like crates (BUG-5e1a7bc7)."""
+    cells = ['.#.', '.#.', '...', '...']
+    zone = dict(zone='isle', kind='route', cells=cells, heights=[[50] * 3] * 4, floor=['rxr', 'rxr', 'rrr', 'rrr'],
+                floor_kinds={'x': 'stairs', 'r': 'rock'}, doors=[dict(id='isle:door:0', cells=[[1, 2]], dir='north', to='top')])
+    assert make_zone.lying_stairs(zone) == {(1, 1): 0, (1, 0): 0}
+    cuts = {part: (part, 0.0) for part in ('left', 'middle', 'right', 'narrow_left', 'narrow_right')}
+    got = make_zone.stair_pieces(zone, cuts)
+    assert sorted((r['model'], r['at'], r['turn']) for r in got) == [
+        ('narrow_left', [1.25, 0.535, 0.5], 0), ('narrow_left', [1.25, 0.535, 1.5], 0),
+        ('narrow_right', [1.75, 0.535, 0.5], 0), ('narrow_right', [1.75, 0.535, 1.5], 0)]
+    assert all(r['scale'][1] == make_zone.STAIR_LAIN for r in got)
+
+
+def test_a_boulder_firered_draws_against_a_wall_is_one_on_a_place_with_rocks_of_its_own():
+    """Mt. Ember (28,7) and (31,10): a mountain's own rocks stand only in cells walked on all four sides, so the drawn boulder against the
+    wall was a wall's block (BUG-5e1a7bc7)."""
+    class Pieces:
+        low = {}
+
+        def boulder(self, zone, which, skin=None, small=False):
+            return 'pieces/round.glb' if small else 'pieces/tall.glb', set(), 1.0, False
+
+        def part(self, zone, word):
+            return 'pieces/point.glb', set(), 1.0, False
+    cells = ['#####', '#.#.#', '#...#', '#####']
+    zone = dict(zone='isle', kind='route', cells=cells, walls=['rrrrr', 'r w r', 'r   r', 'rrrrr'], boulders=[[2, 1, 1, 1]])
+    rows, _, taken = make_zone.mounds(zone, 'mountain', Pieces(), lambda line: None)
+    assert taken == {(2, 1)} and [r['model'] for r in rows] == ['pieces/round.glb']
+
+
 def test_one_piece_is_the_smallest_run_of_a_material_s_faces_that_share_corners():
     data = b''
     for x, z in ((100, 100), (200, 100), (100, 200), (900, 900), (1000, 900), (900, 1000), (1000, 1000)):
