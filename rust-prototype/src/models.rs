@@ -3470,6 +3470,12 @@ pub(super) fn late_clips(
         }
     }
 }
+/// Whether someone of `role` is drawn while a move's own stage stands in the arena's place.
+fn on_the_stage(role: &Role, stage: bool) -> bool {
+    // (the two Pokemon, and the trainers where the file itself shows them; the drawings off the battle's picture stay)
+    !stage || !matches!(role, Role::Player | Role::Npc(_) | Role::Wild(_) | Role::Onlooker(_))
+}
+
 /// Whether the people round an arena battle are drawn: not in the versus shot, which holds the two who meet (BUG-5e1a7b4a).
 fn onlooker_shown(battle: bool, view: Option<super::battle_director::View>, film: Option<u32>) -> bool {
     !battle_stage::in_its_own_set(battle, view, film)
@@ -3486,7 +3492,7 @@ pub(super) fn update(
     shift: Res<presentation::WorldShift>,
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
-    (roamers, mut director, team, close, replay, lift, follow, held, printer, gltfs, session, stage_state): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>, Query<(), With<presentation::AheadPerson>>, Res<super::field_hud::BoxPrinter>, Res<Assets<bevy::gltf::Gltf>>, Option<Res<super::persistence::Session>>, Option<Res<battle_stage::StageState>>),
+    (roamers, mut director, team, close, replay, lift, follow, held, printer, gltfs, session, stage_state, move_stage): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>, Query<(), With<presentation::AheadPerson>>, Res<super::field_hud::BoxPrinter>, Res<Assets<bevy::gltf::Gltf>>, Option<Res<super::persistence::Session>>, Option<Res<battle_stage::StageState>>, Option<Res<battle_stage::MoveStage>>),
     mut cue: Local<BattleCue>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
@@ -4008,7 +4014,7 @@ pub(super) fn update(
             }
         };
         // (a person made ahead of a border stays hidden until the crossing: `presentation::AheadPerson`)
-        *visibility = body_visibility(&root, enabled, held.contains(entity));
+        *visibility = body_visibility(&root, enabled && on_the_stage(&root.role, move_stage.as_ref().is_some_and(|m| m.0)), held.contains(entity));
         let distance = root.previous.map_or(0., |at| {
             let delta = transform.translation - at;
             Vec2::new(delta.x, delta.z).length()
@@ -5255,6 +5261,16 @@ mod crossing_tests {
 mod tests {
     /// BUG-5e1a7b4a: three onlookers stood in the versus shot, one without his head in the picture. None is drawn in any of its frames,
     /// and all are drawn again in the frame after it.
+    /// BUG-c6de142b: the route's onlooker stood on EARTHQUAKE's own floor. Only the two sides stand on a move's stage.
+    #[test]
+    fn only_the_two_sides_stand_on_a_moves_stage() {
+        use super::Role;
+        for role in [Role::Onlooker(3), Role::Npc(2), Role::Player, Role::Wild(1)] {
+            assert!(!super::on_the_stage(&role, true) && super::on_the_stage(&role, false));
+        }
+        assert!(super::on_the_stage(&Role::Battle(0), true) && super::on_the_stage(&Role::Trainer(0), true));
+    }
+
     #[test]
     fn no_onlooker_is_drawn_in_the_versus_shot_and_all_are_the_frame_after() {
         use super::super::battle_director::View;
