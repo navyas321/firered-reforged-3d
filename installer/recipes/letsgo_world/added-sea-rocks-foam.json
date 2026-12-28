@@ -1,0 +1,22 @@
+{
+ "id": "added-sea-rocks-foam",
+ "areas": [
+  "bond_bridge",
+  "five_island",
+  "five_isle_meadow",
+  "green_path",
+  "kindle_road",
+  "memorial_pillar",
+  "one_island",
+  "outcast_island",
+  "resort_gorgeous",
+  "seven_island_trainer_tower",
+  "tanoby_ruins",
+  "treasure_beach",
+  "water_labyrinth",
+  "water_path"
+ ],
+ "changes": "The rocks in the sea of the islands stand with the white ring Let's Go draws round a rock's foot",
+ "gains": "Island sea rocks no longer stand in bare water",
+ "at": "2.2.5"
+}
