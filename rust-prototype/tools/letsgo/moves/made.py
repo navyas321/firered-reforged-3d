@@ -1993,7 +1993,8 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             records, infos, lent, further, steps, lies = {}, {}, {}, {}, {}, {}
             for step in move['steps']:
                 if step['do'] == 'particle' and step['file'] not in records:
-                    rel = next(r for r in manifest['particles'] if r.replace('\\', '/').rsplit('/', 1)[-1] == step['file'])
+                    # (a hit sequence's particle file is in no manifest entry: it stands where its name says)
+                    rel = next((r for r in manifest['particles'] if r.replace('\\', '/').rsplit('/', 1)[-1] == step['file']), '%s/%s' % (step['file'].split('_')[0], step['file']))
                     with open(os.path.join(waza, 'particle', rel), 'rb') as f:
                         data = f.read()
                     records[step['file']] = lg_particles.read(data, spins=True, places=True, goes_on=True)
