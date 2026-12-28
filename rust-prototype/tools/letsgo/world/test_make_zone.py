@@ -6180,6 +6180,23 @@ def test_a_hung_thing_is_fitted_from_the_piece_s_own_file_as_the_game_s_world_ho
     json.dumps(out)
 
 
+def test_no_rock_stands_on_a_fall_s_cells():
+    """Ember Spa: a boulder hung in the great fall (BUG-5e1a7be2); its shut cells are water."""
+    class Pieces:
+        low = {}
+
+        def boulder(self, zone, which, skin=None, small=False):
+            return 'pieces/b.glb', set(), 2.0, False
+
+        def part(self, zone, word):
+            return 'pieces/p.glb', set(), 2.0, False
+    zone = dict(zone='z', kind='cave', cells=['.' + '#' * 11] + ['#' * 12] * 11)
+    rows, _ = make_zone.top_rocks(zone, 'cave', Pieces(), {'r': 1.0}, set())
+    fall = (int(rows[0]['at'][0]), int(rows[0]['at'][2]))
+    again, _ = make_zone.top_rocks(dict(zone, fall_shut=[list(fall)]), 'cave', Pieces(), {'r': 1.0}, set())
+    assert len(again) == len(rows) - 1 and fall not in {(int(r['at'][0]), int(r['at'][2])) for r in again}
+
+
 def test_a_house_s_front_beside_its_door_takes_no_fir():
     """One Island's Center: a fir stood before its window (BUG-5e1a7be1)."""
     zone = dict(zone='z', kind='town', walls=['tthh ?htt'], doors=[dict(cells=[[4, 0]], dir=None, to='z_center')])
