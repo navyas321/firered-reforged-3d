@@ -3835,6 +3835,8 @@ mod tests {
         };
         // The weather's shade (written by weather_screen::step) is not the fade's to change: it survives the fade's frame.
         app.world_mut().resource_mut::<super::FadeLine>().0.shade = Vec4::new(0.1875, 0., 0., 0.);
+        // Nor is the sea's place (written by `zone_scene::sea_frames`): the eighth vector, after the fade's cap.
+        app.world_mut().resource_mut::<super::FadeLine>().0.sea = Vec4::new(0.25, 0.5, 0., 0.);
         frame(&mut app);
         // What the shader reads: the bytes `upload_fade` writes (a = eye and strength, b = head and radius), a fixed length.
         let bytes = super::fade_bytes(app.world().resource::<super::FadeLine>().0);
@@ -3844,6 +3846,7 @@ mod tests {
         assert_eq!((eye, f(3)), (Vec3::new(10., 3.2, 14.), 1.), "the camera's eye and the fade's full strength");
         assert_eq!(head, Vec3::new(10., 1.15, 10.), "RED's head");
         assert_eq!((f(20), f(21), bytes.len()), (0.1875, 0., 320), "the shade the weather wrote stays, in the sixth vector of 320 bytes");      // (320: the lines to the people near RED, twelve vectors, and the sea's place)
+        assert_eq!((f(28), f(29)), (0.25, 0.5), "the sea's place stays through the fade's frame");
         assert_eq!(f(24), 0.85, "an open-sky map: the fade thins by at most 85 percent");
         // The shader's rule is: scenery within the radius of the line eye-head is thinned. The tree between is on it; the other is not.
         let off = |p: Vec3| {
