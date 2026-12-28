@@ -634,6 +634,21 @@ def face_translate(mat):
     return tuple(laid_translate(t, v.get('ColorUVScale' + a, 1.0)) for t, a in zip(own, 'UV'))
 
 
+def file_rest(mat):
+    """R-1 (face cells, BUG-5e1a7bca): the translate a listed face part is written with."""
+    return face_translate(mat)
+
+
+def closed_step(mat, closed):
+    """(dU, dV), in the sheet's own units, from where an eye material was written to the closed cell its clip holds."""
+    v = mat['values']
+    own = (v.get('ColorUVTranslateU', 0.0), v.get('ColorUVTranslateV', 0.0))
+    sheet = (v.get('ColorUVScaleU', 1.0), v.get('ColorUVScaleV', 1.0))
+    if lays_faces():
+        return eye_steps.face_shift(closed, own, sheet)
+    return tuple(round(c * s - t if s >= 1.5 else c - t, 4) for c, t, s in zip(closed, own, sheet))      # written unlaid
+
+
 def eye_rest_translate(mat, raw_uv):
     """The colour translate an eye rests at (EY-4, MODELS-import-faults-and-fixes.md section 3): per axis, the
     material's ColorUVTranslate, or that plus ColorBase, whichever puts the eye's raw UV range inside one frame of
@@ -698,7 +713,7 @@ def alpha_in_use(texpath, mat, poly, cols, flip_v, ct=None):
     return float((al < 0.5).mean()), float(((al > 0.02) & (al < 0.98)).mean())
 
 
-def eye_layered(texdir, base, layer, mat, raw_uv, flip_v, ct=None):
+def eye_layered(texdir, base, layer, mat, raw_uv, flip_v, ct=None, steps=None):
     """A Pokemon's eye with its second picture (LyCol0Tex), by the files' own switches (BL-2947, D-259; rules EY-1 to
     EY-7 of MODELS-import-faults-and-fixes.md section 3), baked into this material's own copy of the eye sheet:
     - Layer1Enable off: no layer (EY-3); the caller does not ask.
@@ -1514,13 +1529,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             step = CURRENT_EYE_STEPS.get(mat['name'])      # a Pokemon's and a person's: the game blinks both
             closed = CURRENT_EYE_CLOSED.get(mat['name'])
             if closed:      # from where the material was written to the clip's closed cell
-                v = mat['values']
-                own = (v.get('ColorUVTranslateU', 0.0), v.get('ColorUVTranslateV', 0.0))
-                sheet = (v.get('ColorUVScaleU', 1.0), v.get('ColorUVScaleV', 1.0))
-                if lays_faces():
-                    step = eye_steps.face_shift(closed, own, sheet)
-                else:       # written unlaid: the cell itself lies at closed x scale
-                    step = tuple(round(c * s - t if s >= 1.5 else c - t, 4) for c, t, s in zip(closed, own, sheet))
+                step = closed_step(mat, closed)
             if step and any(step) and ex['kind'] == KIND_CHAR:
                 # Sleep look: the eye's colour cell moves by the eye clip's closed step. The glTF's v runs down where Let's
                 # Go's translate runs the other way (the UVs below are written 1 - v when flipped).
