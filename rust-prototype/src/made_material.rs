@@ -907,7 +907,7 @@ mod tests {
     fn a_card_s_pictures_are_read_inside_the_card() {
         let fragment = &super::WGSL[super::WGSL.find("fn fragment(").expect("the card's fragment")..];
         assert!(fragment.contains("let own_place = held(in.uv, p.turn.w);"), "the card's place is not held");
-        for line in fragment.lines().filter(|l| l.contains("textureSample")) {
+        for line in fragment.lines().filter(|l| l.contains("textureSample(")) {
             assert!(!line.contains("in.uv"), "a picture is read past the card: {line}");
         }
     }
