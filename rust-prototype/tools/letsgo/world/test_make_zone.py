@@ -5972,6 +5972,16 @@ def test_a_cave_gate_stands_in_the_rock_and_is_dark_inside():
     assert 'pictures/dark.ktx2' in files
 
 
+def test_no_grass_tuft_stands_on_a_ledge_of_rock():
+    """Mt. Ember's far terrace: a jump ledge comes with the grass letter wherever it lies, and a row of loose blades lay on the bare ground
+    (BUG-5e1a7bd1). The ground under it is rock (made_ground.shut_ground); what grows on it follows."""
+    zone = dict(zone='z', kind='route', cells=['...', 'vvv', '...'], floor=['rrr', 'ggg', 'rrr'], floor_kinds=dict(r='rock', g='grass'))
+    dress = dict(floor=dict(rock='rock', grass='lawn'), wall='wall', tuft=('tuft', 0.0))
+    assert not [p for p in make_zone.dressed(zone, dress) if p['model'] == 'tuft']
+    lawn = dict(zone, floor=['ggg'] * 3)
+    assert len([p for p in make_zone.dressed(lawn, dress) if p['model'] == 'tuft']) == 18, "a ledge in a lawn keeps them"
+
+
 def test_let_s_go_s_doorway_is_shaded_by_its_second_picture(tmp_path):
     """The piece's first picture is pale grey; its second, on the second coordinates, says where no light reaches. Without it the doorway stood
     as a pale slab at Mt. Ember, and a cave gate would have held a pale box."""
