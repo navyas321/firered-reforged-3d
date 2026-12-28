@@ -44,6 +44,7 @@ import hidden_feet  # noqa: E402
 import made_buildings  # noqa: E402
 import made_ice  # noqa: E402
 import floor_chunks  # noqa: E402
+import placed_chunks  # noqa: E402
 import made_edges  # noqa: E402
 import made_gates  # noqa: E402
 import made_helpers  # noqa: E402
@@ -7120,6 +7121,11 @@ class Maker:
                     if joined:
                         used = used | chunks
                         log('world: %s: %d floor pieces joined into %d' % (name, joined, len(chunks)))
+                    placed_, chunks, joined = placed_chunks.join(world, placed_, write,
+                                                                   {(x, z) for z, row in enumerate(zone.get('floor') or ()) for x, c in enumerate(row) if c == 't'})
+                    if joined:
+                        used = used | chunks
+                        log('world: %s: %d trees, waves, rocks and other still pieces joined into %d' % (name, joined, len(chunks)))
                 if placed_ or tops or sea or solid or water or shown:
                     write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}), **({'sea': sea} if sea else {}),
                                                                                         **({'solid': solid} if solid else {}), **({'water': water} if water else {}),
