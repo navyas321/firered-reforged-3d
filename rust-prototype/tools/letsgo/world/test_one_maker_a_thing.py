@@ -69,6 +69,7 @@ def test_every_post_cell_wears_one_post():
         quads = made_rooms.posts([(x, z, radius, high)])
         assert all(x < p[0] < x + 1 and z < p[2] < z + 1 and 0 <= p[1] <= high for _, _, corners, _ in quads for p, _ in corners), 'in its cell'
         assert any(look == (0, 1, 0) for _, _, _, look in quads) and len([1 for q in quads if not q[3][1]]) == 8, 'round, with a top'
+        assert {kind for _, kind, _, _ in quads} == {'wall'}, 'pale as FireRed draws its pillars, never the dark top of a low wall'
 
 
 def test_no_bare_block_in_a_made_room():
