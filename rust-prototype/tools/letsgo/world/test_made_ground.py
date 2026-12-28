@@ -1677,3 +1677,17 @@ def test_a_corner_read_once_is_the_corner_read_every_time(monkeypatch):
     monkeypatch.setattr(made_ground, 'cache', lambda f: f)
     anew = made_ground.faces(zone, {'r': 1.0})
     assert kept == anew and kept.get('wall')
+
+
+def test_two_rows_of_one_height_and_their_own_leans_leave_no_slit_on_a_shared_line():
+    """FOUR ISLAND (38, 27) (BUG-5e1a7bc1): cliff01 and cliff04 share an upright line; their rows stand at the same heights and are drawn back
+    by their own amounts (37.79 and 37.90 two thirds up), and the sky showed between them. Such a line stays straight for both."""
+    line = lambda z: [(38.0, 0.31, z), (37.75, 0.81, z)]
+    wear = {role: (None, dict(whole=None, half=dict(a_profile(0.5, backs=backs, ups=(0.0, 0.34, 0.7, 1.0)), material=0)), 1.0)
+            for role, backs in (('course_cliff01', (0.0, 0.053, 0.105, 0.25)), ('course_cliff04', (0.0, 0.068, 0.209, 0.25)))}
+    mesh = made_ground.course_mesh({'course_cliff01': [(line(26.5), line(27.0))], 'course_cliff04': [(line(27.0), line(27.5))]}, wear)
+    across = {}
+    for p in struct.iter_unpack('<12f4B', mesh['data']):
+        if abs(p[2] / made_ground.UNITS - 27.0) < 1e-3:
+            across.setdefault(round(p[1] / made_ground.UNITS, 3), set()).add(round(p[0] / made_ground.UNITS, 3))
+    assert len(across) >= 4 and all(len(x) == 1 for x in across.values()), across
