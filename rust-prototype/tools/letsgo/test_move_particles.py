@@ -1905,13 +1905,13 @@ def part(keys, switch=1, loop=0, third=0):
     return struct.pack('<4B2I', switch, loop, third, 0, len(keys), 0) + b''.join(struct.pack('<4f', *k) for k in keys)
 
 
-def lg_file(*names):
+def lg_file(*names, **how):
     path = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'),
                         'bin', 'battle', 'waza', 'particle', *names)
     if not os.path.isfile(path):
         pytest.skip('no Let\'s Go files here')
     with open(path, 'rb') as f:
-        return {e['name']: e for e in lg_particles.read(f.read())}
+        return {e['name']: e for e in lg_particles.read(f.read(), **how)}
 
 
 def test_an_emitters_own_size_keys_are_read():
@@ -1994,6 +1994,17 @@ def test_an_emitters_turn_keys_are_radians():
     e = {}
     lg_particles.keyed(e, 'EAER', part([(90, 0, 0, 0), (90, 0, 540, 180)]), block())
     assert e['tilt_over'] == [[0.0, 1.5708, 0.0, 0.0], [180.0, 1.5708, 0.0, 9.4248]]
+
+
+def test_an_emitter_that_turns_by_the_frame_keeps_its_direction_and_no_turn_of_its_own():
+    """MEGAHORN's horn: the keys say the emitter's turn, so the block's own is laid on nothing."""
+    horn = lg_file('ew224', 'ew224_horn.ptcl')['horn']
+    assert horn['tilt_over'][-1] == [52.0, 0.0, 0.0, 0.0] and 'tilt' not in horn and 'plane' not in horn and horn['tilt_frame']
+
+
+def test_an_effect_of_the_world_keeps_none_of_the_lists():
+    made = lg_file('ew153', 'ew153_df_hit_under.ptcl', world=True)
+    assert made and not [k for e in made.values() for k in e if k.endswith('_over') or k.startswith('own_')]
 
 
 def test_a_part_in_its_emitters_frame_says_so_where_the_emitter_turns():
