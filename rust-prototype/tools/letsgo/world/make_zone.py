@@ -3365,10 +3365,11 @@ def top_rocks(zone, kind, pieces, tops, taken):
     cells = zone['cells']
     walked = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c != '#']
     half = made_ground.surface(zone, tops)
+    edge = made_ground.summit_edge(zone)
     out, files = [], set()
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
-            if c != '#' or (x, z) in taken:
+            if c != '#' or (x, z) in taken or edge is not None and z > edge:      # no rock stands on a summit's flank
                 continue
             steps = min((abs(x - a) + abs(z - b) for a, b in walked), default=0)
             if steps < 3 or (x + z) % 2 or (steps > 3 and x % 2):
