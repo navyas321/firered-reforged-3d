@@ -482,6 +482,18 @@ def ridden(count, bone):
     return [(bone, 0, 0, 0)] * count, [(1.0, 0.0, 0.0, 0.0)] * count
 
 
+def in_bone_space(points, normals, rest):
+    """The points and normals of a mesh without weights, taken from its own bone's space (where the file holds them) to the model's by the
+    bone's rest matrix: eight equal eighths on eight turned bones make SHARPEN's one ball."""
+    turn = np.linalg.inv(rest[:3, :3]).T
+    out = [tuple(float(v) for v in rest[:3, :3] @ np.array(p, dtype=float) + rest[:3, 3]) for p in points]
+    faced = []
+    for n in normals:
+        v = turn @ np.array(n, dtype=float)
+        faced.append(tuple(float(x) for x in v / (np.linalg.norm(v) or 1.0)))
+    return out, faced
+
+
 def pose_locals(bones, bind, anim, frame):
     """Every joint's local (translation, rotation, scale) at `frame` of `anim` (bones the clip does not move keep their
     bind transform)."""
@@ -1477,6 +1489,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
         for v in cols.get(1, [(0, 1, 0)] * n):
             l = math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2) or 1
             nrm.append((v[0] / l, v[1] / l, v[2] / l))
+        if ride and not (11 in cols and 12 in cols):     # an effect model's weightless mesh
+            pos, nrm = in_bone_space(pos, nrm, world_matrices(bones, bind)[grp['bone']])
         uv = [(u[0], 1.0 - u[1] if flip_v else u[1]) for u in cols.get(3, [(0, 0)] * n)]   # trainer V runs bottom-up
         attrs = dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nrm, 'VEC3'), TEXCOORD_0=g.acc(uv, 'VEC2'))
         joints = weights = None

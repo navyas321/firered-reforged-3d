@@ -1731,7 +1731,9 @@ impl Made {
     fn light(&self, handle: u32, frame: f32, yaw: f32) -> Option<[[f32; 3]; 2]> {
         let (mut lights, mut set_at, mut n) = ([[0.; 3]; 2], f32::NEG_INFINITY, 0);
         let (sin, cos) = yaw.sin_cos();
-        for s in self.steps.iter().filter(|s| s.what == "model_light" && s.handle == handle && s.at <= frame) {
+        // A light on a track that holds no model lights every model of the move (SHARPEN's cube); one on a model's track, that one.
+        let loose = |h: u32| !self.steps.iter().any(|m| m.what == "model" && m.handle == h);
+        for s in self.steps.iter().filter(|s| s.what == "model_light" && (s.handle == handle || loose(s.handle)) && s.at <= frame) {
             if s.at != set_at {
                 (lights, set_at, n) = ([[0.; 3]; 2], s.at, 0);
             }
@@ -4454,6 +4456,19 @@ mod tests {
         assert_eq!(at(5.), None);
         assert_eq!(at(20.), Some([[0., -1., 0.], [0., 1., 0.]]));
         assert_eq!(at(45.), None);
+    }
+
+    #[test]
+    fn a_light_on_a_track_with_no_model_lights_the_moves_models_and_one_on_a_models_track_that_model_alone() {
+        let made = |light: u32| {
+            let json = r#"{"format":1,"move":{"rate":30,"end":60,"steps":[
+                {"at":0,"to":60,"do":"model","handle":10,"file":"made/coin.gfbmdl"},{"at":0,"to":60,"do":"model","handle":15,"file":"made/coin.gfbmdl"},
+                {"at":0,"to":0,"do":"model_light","handle":LIGHT,"dir":[0,-1,0]}]},"files":{},"models":{"made/coin.gfbmdl":"models/coin.glb"}}"#;
+            let m = Made::parse(&json.replace("LIGHT", &light.to_string())).expect("the made-up move reads");
+            m.models(5., anchor).into_iter().map(|x| x.light.is_some()).collect::<Vec<_>>()
+        };
+        assert_eq!(made(11), [true, true]);
+        assert_eq!(made(15), [false, true]);
     }
 
     /// The user asked for an attack's clip by its number (30 to 42) attacks then; an attack step, where there is one, says when.
