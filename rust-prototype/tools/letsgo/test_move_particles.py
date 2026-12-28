@@ -1653,3 +1653,15 @@ def test_an_emitter_born_on_a_mesh_is_born_at_its_points():
     for held, found in (({'shape': 'mesh', 'speed': 3.0}, meshes), ({'shape': 'mesh', 'speed': 0.0}, {})):
         L.born_on(held, block, found)
         assert held['shape'] == 'mesh', 'the ways of its points, or the mesh itself, are not read'
+
+
+def test_an_emitter_born_on_a_mesh_flies_out_the_way_each_point_faces():
+    """EXPLOSION's dust: born on a mesh, with a speed out of it."""
+    import struct
+    from moves import lg_particles as L
+    assert L.ten_bits(511 | (513 << 10)) == [1.0, -1.0, 0.0]
+    block = bytearray(0x900)
+    struct.pack_into('<Q', block, L.BIRTH_MESH, 7)
+    e = {'shape': 'mesh', 'speed': 3.0}
+    L.born_on(e, block, {7: {'pos': [[1.0, 2.0, 3.0]], 'normal': [[0.0, 1.0, 0.0]]}})
+    assert e['shape'] == 'points' and e['points'] == [[1.0, 2.0, 3.0, 0.0, 1.0, 0.0]]

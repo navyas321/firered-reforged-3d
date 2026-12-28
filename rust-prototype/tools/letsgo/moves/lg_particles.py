@@ -341,15 +341,22 @@ BIRTH_MESH = 0x878
 
 
 def born_on(made, block, meshes):
-    """An emitter born on a mesh of its file is born at that mesh's points (`points`), taken as they lie, in the game's units (a
-    reading). Only one whose particles get no speed out of the shape: the ways the points face are not read."""
+    """An emitter born on a mesh of its file is born at that mesh's points (`points`), taken as they lie, in the game's units, and
+    flies out the way each point faces (both readings). One whose particles get a speed out of a mesh with no ways keeps its shape."""
     mesh = meshes.get(struct.unpack_from('<Q', block, BIRTH_MESH)[0])
-    if made.get('shape') == 'mesh' and mesh and not made.get('speed') and not made.get('outward'):
-        made.update(shape='points', points=[[*p, 0.0, 0.0, 0.0] for p in mesh['pos']], radius=[1.0, 1.0, 1.0])
+    ways = mesh.get('normal') if mesh else None
+    if made.get('shape') == 'mesh' and mesh and (ways or not made.get('speed') and not made.get('outward')):
+        ways = ways or [[0.0, 0.0, 0.0]] * len(mesh['pos'])
+        made.update(shape='points', points=[[*p, *w] for p, w in zip(mesh['pos'], ways)], radius=[1.0, 1.0, 1.0])
 _PLACE = {0x0518: '<3f', 0x0519: '<3f', 0x0515: '<3e'}                  # a vertex's formats that are read
 # A picture place's format, and what its number for a whole picture is: floats as they stand, else shares of a whole number.
 _PICTURE = {0x0517: ('<2f', 1), 0x0512: ('<2e', 1), 0x0109: ('<2B', 255), 0x0209: ('<2b', 127), 0x0112: ('<2H', 65535),
             0x0212: ('<2h', 32767)}
+
+
+def ten_bits(word):
+    """[x, y, z] of a packed direction: ten bits each from the lowest, signed, 511 the whole."""
+    return [round(max((((word >> at) & 1023) ^ 512) - 512, -511) / 511, 4) + 0.0 for at in (0, 10, 20)]
 
 
 def _model_mesh(d, model, base):
@@ -386,6 +393,10 @@ def _model_mesh(d, model, base):
     if max(tris, default=count) >= count:
         return None
     mesh = {'pos': pos, 'uv': uv, 'tris': tris}
+    # The points' ways out (three signed ten-bit numbers): only a mesh that particles are born on asks for them (`born_on`).
+    if b'_n0' in found and found[b'_n0'][0] == 0x020e:
+        _, first, stride = found[b'_n0']
+        mesh['normal'] = [ten_bits(struct.unpack_from('<I', d, first + stride * i)[0]) for i in range(count)]
     # A second set of places: kept for the emitters whose own program reads a picture at them (`second_places`).
     if b'_u1' in found and found[b'_u1'][0] in _PICTURE:
         form, first, stride = found[b'_u1']
@@ -664,6 +675,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
             if not world:                   # (a world effect born on a mesh is left as it stands)
                 born_on(made, block, meshes)
             mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
+            mesh = mesh and {k: v for k, v in mesh.items() if k != 'normal'}
             if mesh:
                 made['mesh'] = mesh
                 at_second_places(made, block, programs)
