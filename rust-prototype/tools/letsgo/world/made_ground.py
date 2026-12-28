@@ -487,6 +487,12 @@ def stood_behind_mouths(zone, rock, tops, faces):
                 faces.pop((u, v), None)
 
 
+def mouth_cells(zone):
+    """{(x, z)}: the cells a cave gate stands over, three wide and two deep behind its door cell. A wall of ours stood there pokes into
+    the arch (BUG-5e1a7bc5)."""
+    return {(x + a, z - b) for x, z in zone.get('mouths', ()) for a in (-1, 0, 1) for b in (1, 2)}
+
+
 def mouth_open(zone, heights, tops, faces):
     """The two rows behind a cave gate's door cell lie at its floor: the gate's black dark stands there (make_zone.GATE_MOUTH), and rock
     raised in them stood in front of it, a brown face with steps inside the arch (BUG-5e1a7bc5)."""
