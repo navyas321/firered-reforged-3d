@@ -2251,7 +2251,7 @@ mod tests {
         let (over, added) = orders_of(true, 0);
         assert!((added - over - 0.005).abs() < 1e-6, "{over} {added}");
         assert_eq!(orders_of(true, -5), (0., 500.), "a part with its own order keeps it");
-        assert_eq!(orders_of(false, 0), (0., 0.), "Let's Go's sets are as they were");
+        assert_eq!(orders_of(false, 0), (0., 0.01), "Let's Go's sets are as they were: the line's cover order alone, no half step added");
     }
 
     #[test]

@@ -3560,9 +3560,10 @@ mod tests {
         assert_eq!(band_blend(KIND_WAVE, whole_water(KIND_WAVE, AlphaMode::Blend)), AlphaMode::Premultiplied);
         assert!(!picture_turn("FieldWaterShader02", KIND_WAVE, "wave_com", "letsgo/a_piece.glb", &Default::default()));
         let code = include_str!("letsgo_material.rs");
-        let built = &code[..code.find("#[cfg(test)]").unwrap_or(code.len())];
-        assert!(built.contains("std.alpha_mode = band_blend(kind, whole_water(kind, std.alpha_mode));"), "where the material is built");
-        assert!(built.contains("if kind == KIND_WATER || kind == KIND_WAVE { 0. }"), "no cut in a band: the program has none");
+        // (whole lines of the code, which this test's own quoting of them is not)
+        let lines: Vec<&str> = code.lines().map(str::trim).collect();
+        assert!(lines.contains(&"std.alpha_mode = band_blend(kind, whole_water(kind, std.alpha_mode));"), "where the material is built");
+        assert!(lines.iter().any(|l| l.starts_with("let discard = if kind == KIND_WATER || kind == KIND_WAVE { 0. }")), "no cut in a band: the program has none");
     }
 
     /// BUG-5e1a7bd0: the foam round a sea rock stood dull violet: lit as a solid thing. Let's Go's water program has no light term, so its

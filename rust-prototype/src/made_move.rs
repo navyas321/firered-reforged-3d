@@ -3499,7 +3499,7 @@ mod tests {
     }
 
     fn near(a: [f32; 3], b: [f32; 3]) -> bool {
-        (0..3).all(|i| (a[i] - b[i]).abs() < 0.01)
+        a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.001)
     }
 
     #[test]
@@ -4399,7 +4399,7 @@ mod tests {
     #[test]
     fn a_whole_ball_keeps_every_place() {
         for (r, place) in [([0.5, 0.25, 1., 0.], [0., 0., 1.]), ([0.5, 0.5, 0.125, 0.], [-0.5, 0., 0.]), ([0.75, 0., 1., 0.], [0.866_025, 0.5, 0.])] {
-            let at = birth("ball", 0., 0., r).0;
+            let at = birth("ball", 0., 0., 0., r).0;
             assert!((0..3).all(|a| (at[a] - place[a]).abs() < 1e-5), "{r:?}: {at:?}");
         }
     }
@@ -5770,9 +5770,6 @@ mod tests {
         made.models(40., |_, _| Anchor { pos: [0.; 3], yaw })[0].light.expect("a light is on")[0]
     }
 
-    fn near(a: [f32; 3], b: [f32; 3]) -> bool {
-        a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.001)
-    }
 
     #[test]
     fn of_two_model_lights_of_one_frame_the_one_numbered_21_plays() {
