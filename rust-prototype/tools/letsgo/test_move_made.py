@@ -1528,10 +1528,14 @@ def test_a_card_whose_picture_another_file_holds_is_laid_by_its_own_set(tmp_path
     assert e['places'] == [place] and e['picture']['wrap'] == [['mirror', 'mirror']]
 
 
-def test_a_one_picture_card_that_only_turns_keeps_its_record(tmp_path):
+def test_a_one_picture_card_that_only_turns_takes_its_set(tmp_path):
+    """A set that only turns its picture (`turn`: a frame, at the start, by each particle's chance; the set's bytes from 48) or
+    only lays it by chance (`chance`, from 16) is read where the emitter's own program loads those bytes (`read_places`), and the
+    player draws both (`placed`). This test held such a card to its plain record with no reason said; the card then stood as its
+    picture lies, where the game turns it."""
     for place in ({'turn': [0.0, 0.0, 1.0]}, {'chance': [1.0, 1.0]}):
         e = _one_card(tmp_path, place)
-        assert 'places' not in e and 'wrap' not in e['picture'], place
+        assert e['places'] == [place] and e['picture']['wrap'], place
 
 
 def test_a_one_picture_sheet_keeps_its_record(tmp_path):
@@ -2195,3 +2199,13 @@ def test_a_sliding_meshes_third_picture_is_worn_by_its_own_wraps(tmp_path):
     third = e['picture']['third']
     assert third['file'].endswith('.png') and third['colour_join'] == 'add' and 'join' not in third
     assert e['picture']['wrap'] == [['repeat', 'repeat'], ['repeat', 'repeat'], ['mirror', 'clamp']]
+
+
+def test_a_one_picture_card_whose_picture_slides_or_grows_takes_its_set():
+    """A set that only slid the picture or grew it over the particle's life was dropped, and the card's picture stood still."""
+    slot = {'slot': 0, 'file': 'p', 'wrap': ['clamp', 'clamp']}
+    for said in ({'slide': [0.0, -0.01]}, {'times_step': [0.01, 0.0]}, {'turn': [0.1, 0.0, 0.0]}, {'chance': [1.0, 0.0]}):
+        e = {'name': 'a', 'blend': 'add', 'picture': {'file': 'pictures/p.png'}, 'places': [dict(said), {}]}
+        assert made._lay_one(e, {'slots': [slot]}) and e['places'] == [said], said
+        e = {'name': 'a', 'blend': 'add', 'picture': {'file': 'pictures/p.png'}, 'places': [dict(said), {}]}
+        assert not made._lay_one(e, {'slots': [dict(slot, repeat=[2, 1])]}), 'how it lies on a picture drawn twice is not read'
