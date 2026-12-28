@@ -41,3 +41,10 @@ def test_the_prize_room_s_counter_runs_from_wall_to_wall():
     assert all(r.get('run') for r in rows)
     spans = sorted((r['cells'][0], r['cells'][0] + r['cells'][2]) for r in rows)
     assert spans == [(1, 4), (4, 6), (6, 8)]
+
+
+def test_the_lobby_s_counter_under_its_post_is_counter_and_its_flap_is_not():
+    """FireRed's cell with the post's foot drawn on the counter (2C1) has no counter behaviour: it stood grey with a white front in the middle
+    of the red counter. The flap two cells east (2B4) stays as it is (BUG-5e1a7b85)."""
+    import made_tiled
+    assert made_tiled.of_tiles([[0x2B6, 0x2C1, 0x2B7, 0x2B4]], 'trainer_tower')['counters'] == {(1, 0)}
