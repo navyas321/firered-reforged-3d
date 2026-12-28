@@ -5546,6 +5546,12 @@ fn next_look(look: (Option<u16>, bool), focus: Option<u16>, drawn: bool, active:
 fn scene_aim(scripted: Option<Vec3>, other: Option<Vec3>, red: Vec3) -> Vec3 {
     scripted.unwrap_or_else(|| other.map_or(red, |t| sighting_goal(red, t)))
 }
+/// Where the one framed counts for the aim (BUG-5e1a7bcf).
+fn held_by_red(red: Vec3, other: Vec3) -> Vec3 {
+    // (no farther than 4 cells over the ground: the aim, half way, then never leaves RED by more than 2, and he stays in the picture)
+    let off = Vec3::new(other.x - red.x, 0., other.z - red.z);
+    other - (off - off.clamp_length_max(4.))
+}
 /// Whom a talk's camera frames where no sighting began it (BUG-94fa66d0): the one who walked in the running script, once a line is up.
 /// A talk started by RED's own press walks nobody and leaves the camera where it is.
 fn talk_walker(came: Option<u16>, line_up: bool, active: bool) -> Option<u16> {
@@ -5858,6 +5864,22 @@ pub(super) mod scene_rig {
                 heads_seen(|_| { reads.set(reads.get() + 1); standing }, eye, &heads)
             });
             assert!((1..=4 * 110).contains(&reads.get()), "{standing:?}: {}", reads.get());
+        }
+    }
+
+    /// BUG-5e1a7bcf: BLUE runs off after the battle (S.S. ANNE 2F); the view went with him and RED left the picture.
+    #[test]
+    fn a_speaker_who_walks_8_cells_off_never_takes_red_out_of_the_picture() {
+        let red = Vec3::new(0., HEAD, 0.);
+        for dir in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
+            let mut last = red;
+            for step in 1..=32 {
+                let speaker = red + dir * (step as f32 * 0.25);
+                let aim = scene_aim(None, Some(held_by_red(red, speaker)), red);
+                assert!(aim.distance(red) <= 2.001, "{dir:?} step {step}: {aim}");
+                assert!(aim.distance(last) <= 0.126, "no jump: {dir:?} step {step}: {last} to {aim}");
+                last = aim;
+            }
         }
     }
 
@@ -6980,7 +7002,7 @@ pub(super) fn animate(
         let scripted = field.actors.camera_at().map(|at| head_of(&scenery, p.letsgo_scenery, &s.game.map, at));
         let red = s.displayed + Vec3::Y * (frame_height + add_up) + Vec3::Z * add_south;
         // A sighting shows the trainer WITH RED; a script's camera object is looked at alone.
-        let paired = pair.map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at));
+        let paired = pair.map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at)).map(|other| if focus.is_none() { held_by_red(red, other) } else { other });
         // On a made zone a boat a script moves is looked at as its camera object is.
         rig.6 = boat_look(rig.6, field.actors.boat_walking().filter(|_| made.is_some()), s.game.dialogue.is_some(), field.active());
         let boat = rig.6.and_then(|(id, _)| field.actors.displayed(id)).map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at));

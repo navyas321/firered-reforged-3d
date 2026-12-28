@@ -1733,6 +1733,13 @@ class Pieces:
                 found = whole_rock(faces, runs)
                 if found is not None:
                     cut, _, low = alone(model, faces, runs[found])
+                    rock = over_water(faces, runs[found])
+                    band = [f for i, m in enumerate(model['materials']) if (m.get('shader') or '').startswith(made_water.BAND)
+                            for f in runs_of(model, model['groups'], i)[0]]
+                    ring = ring_round(rock, band)      # the white ring Let's Go lays about the rock's foot (BUG-5e1a7bd0)
+                    if ring:
+                        whole = [faces[n] for n in runs[found]] + ring
+                        cut = alone(model, whole, range(len(whole)))[0]
                     up = over_water(faces, runs[found])
                     ends = [(min(p[i] for p in up), max(p[i] for p in up)) for i in (0, 2)]
                     data, _ = zone_glb(cut, materials, Pictures(self.world, texdir), 'piece', {'piece': tuple((a + b) / 2 for a, b in ends) + (1, 1)})
@@ -3914,6 +3921,15 @@ def whole_rock(faces, runs):
         if best is None or top > best[0]:
             best = top, k
     return best and best[1]
+
+
+RING_REACH = 0.6      # cells: how far out of a sea rock's own reach its white ring lies (Let's Go's lies 0.2 m out)
+
+
+def ring_round(rock, band):
+    """The faces of `band` (runs_of's form) that lie wholly within RING_REACH of the reach of the points `rock`, across the water."""
+    reach = [(min(p[i] for p in rock) - RING_REACH, max(p[i] for p in rock) + RING_REACH) for i in (0, 2)]
+    return [f for f in band if all(low <= p[i] <= high for p in f[3] for i, (low, high) in zip((0, 2), reach))]
 
 
 def sea_rocks(zone, dress, pieces, log):

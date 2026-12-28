@@ -41,6 +41,8 @@ pub(super) struct Follow {
     pub trail: Trail,
     /// The model key of the Pokemon chosen (None: nobody follows under these rules, or nobody is chosen).
     pub key: Option<String>,
+    /// The Pokemon that follows is asleep (its status): its model's eyes are shut (D-2017).
+    pub asleep: bool,
     /// battle-152-plus-pictures-census: the picture it is drawn as when its look has no model (billboard::follower_file: its look's front
     /// picture, the shiny one when it is shiny), with its frame height in metres. None: it has a model, or no picture is there.
     pub card: Option<(String, f32)>,
@@ -127,6 +129,7 @@ pub(super) fn observe(
     let rule = session.state.rules().following_pokemon();
     let who = firered_native_prototype::follower::who(party).map(|i| &party[i]);
     follow.slot = firered_native_prototype::follower::who(party).filter(|_| rule);
+    follow.asleep = who.is_some_and(|m| firered_native_prototype::sleep_look::asleep(m.status));
     follow.key = who.filter(|_| rule).map(|m| models::species_form_key(&session.data, m.species, m.form));
     let (model, height, stride) = match (&catalog, &follow.key) {
         (Some(c), Some(key)) if p.pokemon_models => (c.has(key), c.height(key), c.stride(key)),
