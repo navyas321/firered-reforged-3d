@@ -1433,12 +1433,15 @@ def course_mesh(courses, wear):
             for line in (tuple(left), tuple(right)):
                 foot, top, done, ys = line[0][1], line[-1][1], 0.0, set()
                 for c in made:
-                    ys |= {round(foot + (top - foot) * (done + r['up'] * c['high']) / total, 4) for r in c['rows']}
+                    full = c['rows'][-1]['back']
+                    ys |= {(round(foot + (top - foot) * (done + r['up'] * c['high']) / total, 4),
+                            round(r['back'] / full - r['up'], 3) + 0.0 if abs(full) > 0.05 else 0.0) for r in c['rows']}
                     done += c['high']
                 heights_of.setdefault(line, []).append(ys)
     # two sides of different courses on one line bent it each its own way and the sky showed between them: such a line stays straight, and
     # both take every row point of either on it
-    uneven = {line: set().union(*all_) for line, all_ in heights_of.items() if any(ys != all_[0] for ys in all_)}
+    # (the same heights with other leans do too: cliff01 beside cliff04, FOUR ISLAND (38, 27))
+    uneven = {line: {y for ys in all_ for y, _ in ys} for line, all_ in heights_of.items() if any(ys != all_[0] for ys in all_)}
 
     def with_rows(line):
         out = [line[0]]

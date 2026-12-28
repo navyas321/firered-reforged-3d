@@ -36,3 +36,4 @@ Rock you cannot walk on now looks like rock on the Sevii Islands, and Silph Co.'
 - On the Sevii Islands the low rock beside a path stands up as a cliff, so you can see where you can walk. Navel Rock's boulders and sandy paths are back.
 - In Pattern Bush and Berry Forest no flat dark shape lies on the grass under the firs any more.
 - The second Pokédex on Professor Oak's desk no longer lies under the tea cup.
+- Caves are lit as evenly as rooms, by day and by night: you and the rock no longer have one hard bright side.
