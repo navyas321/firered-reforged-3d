@@ -3229,13 +3229,19 @@ def given_way(zone, asked):
     return [a for a in asked if not (a[0] == 'act' and tuple(a[1]['cell']) in cells)]
 
 
+ON_FURNITURE = frozenset((0x96, 0x8C, 0x90, 0x99, 0x9B))      # a telephone, dishes, a board, a cup, a kettle: they stand on what a row stands
+
+
 def held_by_layers(zone, asked):
     """The cells the layers' answers take, where no row of dress.json stands its furniture (one maker for one thing). FireRed's computer in a
     room takes none: its desk and computer are the row's (made_furniture.source), and held here they stood in neither (BUG-5e1a7bf3)."""
     theirs = furnished_cells(zone)
     stands = lambda a: (a['behavior'] != made_furniture.acts.COMPUTER
                         or made_furniture.source(a['behavior'], tuple(a['cell']), zone, theirs, bool(a.get('hang'))) is not None)
-    held = {tuple(a['cell']) for what, a in given_way(zone, asked) if what == 'act' and a['behavior'] != COUNTER_BEHAVIOUR and stands(a)}
+    answers = {(tuple(a['cell']), a['behavior']) for what, a in asked if what == 'act'}
+    folded = lambda a: a['behavior'] in made_furniture.acts.HUNG and ((a['cell'][0] - 1, a['cell'][1]), a['behavior']) in answers
+    held = {tuple(a['cell']) for what, a in given_way(zone, asked) if what == 'act' and a['behavior'] != COUNTER_BEHAVIOUR
+            and a['behavior'] not in ON_FURNITURE and not folded(a) and stands(a)}
     held |= {tuple(c) for what, c in asked if what == 'pc'}
     return held | {(c[0] + k, c[1]) for what, c in asked if what == 'healer' for k in (0, 1)}
 

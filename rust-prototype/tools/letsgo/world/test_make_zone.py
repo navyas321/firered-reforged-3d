@@ -6436,3 +6436,13 @@ def test_a_desk_a_row_stands_is_not_given_up_to_the_computer_on_it():
     held = make_zone.held_by_layers(zone, [('act', dict(cell=[3, 5], behavior=0x97)), ('act', dict(cell=[1, 1], behavior=0x81)), ('pc', [6, 3]),
                                            ('healer', [8, 7])])
     assert held == {(1, 1), (6, 3), (8, 7), (9, 7)}, held
+
+
+def test_a_telephone_a_small_thing_or_a_folded_picture_takes_no_row_s_cell():
+    """R15: a row of dress.json stands aside for an act on its cell, but for the telephone on a desk, the cutting board on a fridge and the
+    cells of a picture run that make no piece of their own the act stands no furniture: the desk, the fridge and two pictures were dropped."""
+    zone = dict(zone='z', kind='room', cells=['#' * 10] * 2 + ['.' * 10] * 3)
+    acts = [('act', dict(cell=[x, 1], behavior=0x94)) for x in (5, 6, 7)]
+    acts += [('act', dict(cell=[1, 3], behavior=0x96)), ('act', dict(cell=[2, 3], behavior=0x90)), ('act', dict(cell=[3, 3], behavior=0x81))]
+    held = make_zone.held_by_layers(zone, acts)
+    assert held == {(5, 1), (3, 3)}, held
