@@ -558,7 +558,10 @@ def motion_said(e, velocity):
         e['orbit'] = orbit
     if far('radial'):
         e['radial'] = _n(far('radial') * UNIT / RATE)
-    if 'speedModifier' in velocity:
+    modifier = velocity.get('speedModifier') or {}
+    if modifier.get('minMaxState') == 1 and (modifier.get('maxCurve') or {}).get('m_Curve'):    # it changes over the life
+        e['speed_over'] = _curve(modifier)
+    elif 'speedModifier' in velocity:
         high, short = _ends(velocity['speedModifier'])
         low = _n(high * (1 - short))
         if low != 1.0:
@@ -739,9 +742,16 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
         life, life_random = FOREVER, 0.0
     unread = set()
 
+    born_by = {}
+
     def sized(curve):
         if curve['minMaxState'] not in (1, 2):
             return _ends(curve)
+        keys = curve.get('maxCurve', {}).get('m_Curve') or []
+        top = max((k['value'] for k in keys), default=0.0)
+        if curve['minMaxState'] == 1 and top > 0:       # one curve: its size by when in the emitter's run a particle is born
+            born_by.setdefault('keys', [(at, _n(v / top)) for at, v in _curve(dict(curve, scalar=1.0))])
+            return curve['scalar'] * top, 0.0
         unread.add('start size curve')              # a size that changes as the emitter runs: its largest
         keys = curve.get('maxCurve', {}).get('m_Curve') or []
         return curve['scalar'] * max((k['value'] for k in keys), default=1.0), 0.0
@@ -752,6 +762,8 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
          'life': round(life * RATE), 'life_random': life_random,
          'size': [_n(s * UNIT) for s, _ in sizes], 'size_random': [r for _, r in sizes],
          'speed': _n(_ends(start['startSpeed'])[0] * UNIT / RATE), 'follows': t['moveWithTransform'] == 0, 'unread': unread}
+    if born_by:
+        e['size_birth'] = born_by['keys']
     damp = damps(t.get('ClampVelocityModule') or {})
     if damp:
         e['drag'], e['damps_all'] = damp, True

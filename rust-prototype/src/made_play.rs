@@ -521,6 +521,11 @@ fn emitters_turn(s: &made_move::Sprite) -> Quat {
     s.turn3.map_or_else(|| Quat::from_rotation_z(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z))
 }
 
+/// A colour join as the shader takes it: Let's Go's added pictures are not held at 1 before the two colours meet them (3).
+fn past_one(join: f32, brilliant: bool) -> f32 {
+    if !brilliant && join == 1. { 3. } else { join }
+}
+
 /// How a second picture joins the first, as the shader reads it (`Particle::join`): x its alpha, y its colour.
 fn joins(second: Option<&made_move::Picture>) -> Vec4 {
     second.map_or(Vec4::ZERO, |p| Vec4::new(p.joined(), p.joined_colour(), 0., 0.))
@@ -993,8 +998,8 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     // (w 1: a card, whose places the shader holds inside it; a strip or a mesh lays its pictures past 0 to 1 on purpose)
                     let turn = Vec4::new(f32::from(stands[12]) / 64., f32::from(stands[13]) / 64., f32::from(stands[14]) / 64., f32::from(u8::from(card)));
                     let [across, down] = picture.third_wraps();
-                    let third_wrap = under.map_or(Vec4::ZERO, |t| Vec4::new(across, down, t.joined(), t.joined_colour()));
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 || emitter.ice.len() == 4 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if emitter.ice.len() == 4 { 4. } else if light.is_some() { 3. } else { f32::from(combine as u8) }, if s.screen { 2. } else { 0. }, emitter.alpha_ref.map_or_else(|| f32::from(worn_as[0].max(u8::from(s.cut))), |r| -r)), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none())) + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), f32::from(u8::from(emitter.signed))), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), emitter.picture_power), places: at_second(places) + Vec4::new(0., 0., sphere_place(&emitter.sphere), 0.), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap, plus: Vec4::from(s.plus) };
+                    let third_wrap = under.map_or(Vec4::ZERO, |t| Vec4::new(across, down, t.joined(), past_one(t.joined_colour(), s.screen)));
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 || emitter.ice.len() == 4 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if emitter.ice.len() == 4 { 4. } else if light.is_some() { 3. } else { f32::from(combine as u8) }, if s.screen { 2. } else { 0. }, emitter.alpha_ref.map_or_else(|| f32::from(worn_as[0].max(u8::from(s.cut))), |r| -r)), lie: one, over, wrap, join: Some(joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none()))).map(|j| Vec4::new(j.x, past_one(j.y, s.screen), j.z, j.w)).unwrap_or_default() + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), f32::from(u8::from(emitter.signed))), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), emitter.picture_power), places: at_second(places) + Vec4::new(0., 0., sphere_place(&emitter.sphere), 0.), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap, plus: Vec4::from(s.plus) };
                     TwoColour { particle, picture: image, worn, shine, last, through: s.through, blend: s.blend, depth: depth.clone(), order: 0. }
             };
             let mut part = 0;               // an ordered part's number among its file's and emitter's
@@ -1539,6 +1544,13 @@ mod tests {
 
     /// A card aligned to its flight (Unity's Velocity) takes its plane from the way it flies: turned a quarter about x at birth,
     /// its long side follows the flight, whatever the eye does.
+    #[test]
+    fn lets_gos_added_pictures_are_not_held_at_one() {
+        assert_eq!((super::past_one(1., false), super::past_one(1., true), super::past_one(2., false)), (3., 1., 2.));
+        assert!(crate::made_material::WGSL.contains("if (p.join.y > 2.5) {\n        t = vec4<f32>(one.rgb + two.rgb, t.a);"));
+        assert!(crate::made_material::WGSL.contains("if (p.third_wrap.w > 2.5) {\n        t = vec4<f32>(joined.rgb + three.rgb, t.a);"));
+    }
+
     #[test]
     fn a_velocity_cards_long_side_follows_its_flight() {
         let mut s = strip_of([0.; 3]);

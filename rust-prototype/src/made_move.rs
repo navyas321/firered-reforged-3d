@@ -533,6 +533,10 @@ pub struct Emitter {
     pub speed_share: Option<f32>,
     /// Let's Go: the share of its whole first speed (the way out and the push) a particle may lose by chance.
     pub speed_random: f32,
+    /// Brilliant Diamond: what its speed is times over its life [life share, times].
+    pub speed_over: Vec<[f32; 2]>,
+    /// Brilliant Diamond: what a particle's size is times by when in the emitter's run it is born [share of the run, times].
+    pub size_birth: Vec<[f32; 2]>,
     /// Let's Go: a speed out from the emitter's upright axis, a particle's own at birth.
     pub outward: f32,
     /// Let's Go: a card nearer the lens than these two numbers melts (`near_fade_at`).
@@ -1026,6 +1030,19 @@ fn travel(keep: f32, age: f32) -> (f32, f32) {
     }
     let run = (1. - keep.powf(age)) / (1. - keep);
     (run, (age - run) / (1. - keep))
+}
+
+/// The mean of the keys' value from 0 to share `t` (1 where there are no keys): straight from key to key.
+fn mean_to(keys: &[[f32; 2]], t: f32) -> f32 {
+    if keys.is_empty() {
+        return 1.;
+    }
+    let t = t.clamp(0., 1.);
+    if t <= 0. {
+        return at_keys(keys, 0., 1, 1.);
+    }
+    let cuts = std::iter::once(0.).chain(keys.iter().map(|k| k[0]).filter(|at| *at > 0. && *at < t)).chain([t]).collect::<Vec<_>>();
+    cuts.windows(2).map(|w| (w[1] - w[0]) * at_keys(keys, (w[0] + w[1]) * 0.5, 1, 1.)).sum::<f32>() / t
 }
 
 /// The point of a `points` shape the particle of chance `r` (0 to 1) takes, and its way out; the middle where it has none.
@@ -2271,6 +2288,9 @@ impl Made {
         let (run, fell) = travel(e.drag, age);
         // (a speed limit takes its share off what is laid on over the life as well)
         let laid = if e.damps_all { run } else { age };
+        // A speed that changes over the life: the way gone is by the mean of what it has been times.
+        let pace = mean_to(&e.speed_over, age / (e.life * (1. - e.life_random * r(0))).max(1e-3));
+        let (run, laid) = (run * pace, laid * pace);
         // Where the emitter itself has moved to: by the particle's birth, or by now where the particle goes with it.
         let moved = along_path(&e.path, if follows { when } else { born } - s.at - e.delay);
         let mut own: [f32; 3] = std::array::from_fn(|a| {
@@ -2440,6 +2460,8 @@ impl Made {
             }
             *alive += 1;
             let t = (age / life).min(1.);
+            let run = (born - (s.at - s.ahead + e.delay)) / e.duration.max(1.);
+            let born_size = at_keys(&e.size_birth, if e.again { run.rem_euclid(1.) } else { run }, 1, 1.);
             let scale: [f32; 3] = if follows { now } else { self.emitter_scale(s, born, frame) };
             let (over, turned, sized) = taken(born);
             let place = |age: f32| self.flight(s, e, &r, born, origin, born + age, frame);
@@ -2454,7 +2476,7 @@ impl Made {
                 let far = way.iter().map(|v| v * v).sum::<f32>().sqrt();
                 (far > 1e-8).then(|| (way.map(|v| v / far), far))
             }).flatten();
-            let grown = |a: usize| e.size[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * scale[a] * UNIT * sized;
+            let grown = |a: usize| e.size[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * born_size * scale[a] * UNIT * sized;
             let bright = if e.bright > 0. { e.bright } else { 1. };
             // Where in its keys a particle reads its colours, and its share between the two ends of a colour said as two.
             let (at, share) = (if e.colour_pick { r(14) } else { t }, r(13));
@@ -5462,6 +5484,22 @@ mod tests {
         assert!(turns("").iter().all(|t| *t > 0.));
         let both = turns(r#","spin_flip":0.5"#);
         assert!(both.iter().any(|t| *t > 0.) && both.iter().any(|t| *t < 0.), "{both:?}");
+    }
+
+    #[test]
+    fn a_particles_size_is_by_when_it_was_born() {
+        let m = brilliant(r#"{"count":1,"every":1,"duration":20,"life":60,"size":[10,10,10],"size_birth":[[0,0.5],[1,1]]}"#);
+        let mut sizes: Vec<f32> = m.sprites(20., anchor).iter().map(|s| s.size[0]).collect();
+        sizes.sort_by(f32::total_cmp);
+        assert!(sizes.len() > 1 && sizes[0] < sizes[sizes.len() - 1] * 0.7, "{sizes:?}");
+    }
+
+    #[test]
+    fn a_speed_that_dies_over_a_life_takes_a_particle_half_as_far() {
+        let far = |over: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"velocity":[0,-10,0]{over}}}"#)).sprites(20., anchor)[0].pos[1];
+        let (whole, slowing) = (far(""), far(r#","speed_over":[[0,1],[1,0]]"#));
+        let start = brilliant(r#"{"count":1,"life":20,"size":[1,1,1]}"#).sprites(20., anchor)[0].pos[1];
+        assert!(((slowing - start) - (whole - start) * 0.5).abs() < 1e-3, "{whole} {slowing} {start}");
     }
 
     #[test]

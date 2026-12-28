@@ -325,3 +325,23 @@ def test_a_share_of_a_systems_particles_turns_the_other_way():
     t['InitialModule']['randomizeRotationDirection'] = 0.5
     assert bd_particles.emitter('made', t)['spin_flip'] == 0.5
     assert 'spin_flip' not in bd_particles.emitter('made', system())
+
+
+def test_a_size_that_changes_as_the_emitter_runs_is_kept_by_its_keys():
+    from test_move_particles import system
+    t = system()
+    key = lambda time, value: dict(time=time, value=value, inSlope=1.0, outSlope=1.0)
+    t['InitialModule']['startSize'] = dict(minMaxState=1, scalar=4.0, minScalar=4.0, maxCurve=dict(m_Curve=[key(0.0, 0.0), key(1.0, 1.0)]))
+    e = bd_particles.emitter('made', t)
+    assert e['size_birth'] == [(0.0, 0.0), (1.0, 1.0)] and e['size'][0] == bd_particles._n(4.0 * bd_particles.UNIT)
+    assert 'start size curve' not in e.get('unread', ())
+
+
+def test_a_speed_that_changes_over_a_life_is_kept_by_its_keys():
+    from test_move_particles import system
+    t = system()
+    key = lambda time, value: dict(time=time, value=value, inSlope=-1.0, outSlope=-1.0)
+    t['VelocityModule'] = dict(enabled=True, speedModifier=dict(minMaxState=1, scalar=2.0, minScalar=2.0, maxCurve=dict(m_Curve=[key(0.0, 1.0), key(1.0, 0.0)])))
+    e = bd_particles.emitter('made', t)
+    assert e['speed_over'] == [(0.0, 2.0), (1.0, 0.0)] and 'speed_share' not in e
+    assert 'speed modifier' not in e.get('unread', ())

@@ -149,7 +149,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         t.a = min(one.a + two.a, 1.0);
     }
     // y: the colour's own join, the same three ways.
-    if (p.join.y > 1.5) {
+    if (p.join.y > 2.5) {
+        t = vec4<f32>(one.rgb + two.rgb, t.a);
+    } else if (p.join.y > 1.5) {
         t = vec4<f32>(max(one.rgb - two.rgb, vec3<f32>(0.0)), t.a);
     } else if (p.join.y > 0.5) {
         t = vec4<f32>(min(one.rgb + two.rgb, vec3<f32>(1.0)), t.a);
@@ -163,7 +165,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else {
         t.a = joined.a * three.a;
     }
-    if (p.third_wrap.w > 1.5) {
+    if (p.third_wrap.w > 2.5) {
+        t = vec4<f32>(joined.rgb + three.rgb, t.a);
+    } else if (p.third_wrap.w > 1.5) {
         t = vec4<f32>(max(joined.rgb - three.rgb, vec3<f32>(0.0)), t.a);
     } else if (p.third_wrap.w > 0.5) {
         t = vec4<f32>(min(joined.rgb + three.rgb, vec3<f32>(1.0)), t.a);
