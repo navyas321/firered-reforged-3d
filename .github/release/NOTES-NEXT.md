@@ -38,6 +38,8 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - The first turn of DIG, FLY and their like no longer plays under the line before it.
 - The camera that waits for your move always has a Pokémon in the picture.
 - A game's start no longer shows the sea's foam rings before their rocks.
+- In Victory Road the second boulder switch opens its stairs again, and no stone wall stands across the way.
+- In the Rocket Hideout the last item can be picked up before the two grunts are beaten.
 - BLAINE's stage curtain is gone once his last quiz gate is open.
 - A move's lights, stars and pools are no longer blown up on a large Pokémon.
 - PAY DAY's coins are gold again, and the rocks and spikes of nine other moves are no longer washed white.
@@ -57,6 +59,7 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - Moves with streaking strips, SUPERPOWER among them, no longer hang extra marks in the air beside the strips, and the strips show their own two colours.
 - On Six Island no tree of a wood stands half sunk at a step.
 - The doorways of Tanoby's brick temples are dark, and the mound's rock no longer shows through their fronts.
+- The Rocket Warehouse has its stacks of crates.
 - In Icefall Cave the round ice boulders are boulders, not blocks of wall.
 - Rocks against a corner of the wall in Lost Cave are rocks, and its reward rooms have their yellow patch of sand.
 - In Lost Cave the ways out to the sides are holes in the wall's face, and the way south has its light on the floor.
@@ -69,7 +72,7 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - At the head of a flight of steps on the Sevii Islands and in the Safari Zone there is no longer a dark square between two thin boards.
 - On the Sevii Islands and in the Safari Zone, sand that meets a lawn now ends in a leafy rim, and a sandy path is one ground, not brown dirt cut against pale sand.
 - At the foot of Navel Rock no near-black sheets lie on the floor of the cave any more.
-- PSYCHIC's and CONFUSION's balls of light stand before the foe and colour its body, and none hangs in the trees behind it.
+- PSYCHIC's and CONFUSION's balls of light stand before the foe, and none hangs in the trees behind it.
 - A spark, star or burst that is large at its birth is seen at that size in its first picture.
 - A battle no longer opens on a flat blue screen or a half-drawn field: the screen stays covered until the ground, the trees and the Pokémon are there.
 - SOLAR BEAM's ball of light and its beam are now seen in the sky.
