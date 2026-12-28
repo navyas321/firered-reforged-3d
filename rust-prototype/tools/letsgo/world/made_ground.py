@@ -470,6 +470,14 @@ def lean_of(high, low, low_role):
     return max(0.0, min(LEAN, round((high - foot) / 2, 4)))
 
 
+def summit_edge(zone):
+    """The last row of floor of a summit (a cave under the open sky), else None. FireRed draws the mountain's flank falling away south of it:
+    the shut cells past this row go down a course a step, where a cave's mass rises (BUG-5e1a7bdb: Navel Rock's cut RED off at the waist)."""
+    if zone.get('kind') != 'cave' or not zone.get('sky'):
+        return None
+    return max((z for z, row in enumerate(zone['cells']) if any(c not in '# ' for c in row)), default=None)
+
+
 def surface(zone, tops):
     """{(i, j) of a half cell: (height in cells, role)}. A role is a kind of ground, 'lid' (the top of a mass: a shut cell whose letter has a
     height in `tops` {letter: cells}; in a cave a shut cell of no letter is rock too) or 'bed'."""
@@ -483,12 +491,14 @@ def surface(zone, tops):
     past = carried(zone)
     far = steps(zone, past) if cave else {}
     course = lambda cell: COURSES[min(far.get(cell, len(COURSES)), len(COURSES)) - 1]
+    edge = summit_edge(zone)
+    fall = lambda cell: -1 if edge is not None and cell[1] > edge else 1
     wells = {tuple(c) for c in zone.get('wells', ())}
     heads = pier_heads(zone)
     tops_, faced = rock_field(zone)
     out = {}
     for (x, z), (cx, cz) in past.items():
-        here = round(heights[cz][cx] / 100 + tops.get('r', 0) * course((x, z)), 4), 'lid'
+        here = round(heights[cz][cx] / 100 + tops.get('r', 0) * course((x, z)) * fall((x, z)), 4), 'lid'
         for i in (2 * x, 2 * x + 1):
             out[i, 2 * z] = out[i, 2 * z + 1] = here
     for z, row in enumerate(cells):
@@ -506,7 +516,7 @@ def surface(zone, tops):
                     for i in (2 * x, 2 * x + 1):
                         out[i, 2 * z] = out[i, 2 * z + 1] = (tops_[x, z], 'rock') if (x, z) in tops_ else faced[x, z]
                     continue
-                top = tops.get(letter, 0) * (course((x, z)) if cave and letter == 'r' else 1)
+                top = tops.get(letter, 0) * (course((x, z)) * fall((x, z)) if cave and letter == 'r' else 1)
                 if any(0 <= n < len(cells) and 0 <= m < len(cells[n]) and cells[n][m] == '~' and heights[z][x] - heights[n][m] >= BANK * 100
                                               for m, n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))):
                     top = 0      # a bank a step above the water is that cell's face already: no block stands on it

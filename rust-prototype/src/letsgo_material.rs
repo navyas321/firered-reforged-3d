@@ -1203,7 +1203,7 @@ pub(super) fn water_ready(mut c: Commands, materials: Res<Assets<FieldMaterial>>
 /// The look program's log only (`--shots`): what a mesh still waits for in `swap`, once in 120 frames. A tool line that names why a
 /// PIDGEY in Vermilion's house kept its plain material; put away when that is named.
 fn swap_wait_line(shots: bool, tick: u32, material: Option<&str>, path: &str, why: &dyn Fn() -> String) -> Option<String> {
-    (shots && tick % 120 == 0).then(|| format!("[swap-wait] {} of {path}: {}", material.unwrap_or("a material"), why()))
+    (shots && tick % 30 == 0).then(|| format!("[swap-wait] {} of {path}: {}", material.unwrap_or("a material"), why()))
 }
 
 pub(super) fn swap(
@@ -6348,12 +6348,12 @@ mod lawn_tests {
 
 #[cfg(test)]
 mod swap_wait_tests {
-    /// A player's log does not grow: the line is the look program's alone, and once in 120 frames.
+    /// A player's log does not grow: the line is the look program's alone, and once in 30 frames (a wait of a second is said: a send-out's flame, BUG-5e1a7be0).
     #[test]
     fn swap_wait_line_is_said_to_the_look_program_only_and_seldom() {
         let why = || "textures [2] not taken".to_string();
         assert_eq!(super::swap_wait_line(false, 120, Some("Body"), "models/x.glb", &why), None);
         assert_eq!(super::swap_wait_line(true, 121, Some("Body"), "models/x.glb", &why), None);
-        assert_eq!(super::swap_wait_line(true, 240, Some("Body"), "models/x.glb", &why).as_deref(), Some("[swap-wait] Body of models/x.glb: textures [2] not taken"));
+        assert_eq!(super::swap_wait_line(true, 150, Some("Body"), "models/x.glb", &why).as_deref(), Some("[swap-wait] Body of models/x.glb: textures [2] not taken"));
     }
 }

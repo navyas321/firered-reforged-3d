@@ -71,6 +71,7 @@ def faults(zone, tris, pieces):
             high_of = max(p[1] for p in points)
             if any(abs(p[1] - high_of) < 1e-3 and u[0] <= RIM_UP for p, u in zip(points, third)):
                 out["rim"].append(points)
+    wet = {tuple(c) for c in [*zone.get("pools", ()), *zone.get("fall_shut", ())]}
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
             if c == "#":
@@ -83,6 +84,12 @@ def faults(zone, tris, pieces):
                 continue
             for dx, dz in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
                 if not (shut(x + dx, z) and shut(x, z + dz) and shut(x + dx, z + dz)):
+                    continue
+                beside = [(x + dx, z), (x, z + dz), (x + dx, z + dz)]
+                if wet.intersection(beside):      # a pool or a fall: water, no wall
+                    continue
+                rise = [high[b][a] / 100 - floor for a, b in beside if 0 <= b < len(high) and 0 <= a < len(high[b])]
+                if rise and max(rise) < 0.05 and min(rise) < -0.05:      # a ledge's corner: the rock only falls away
                     continue
                 corner = (x + (dx > 0), z + (dz > 0))
                 here = at.get(corner, [])
@@ -127,6 +134,15 @@ def test_a_torn_wall_is_found():
     low = ("edge_wall", [(0.0, 0.0, 0.0), (0.0, 1.0, 0.0), (1.0, 1.0, 0.0)], [(-0.05, 0.0)] * 3)
     got = faults(zone, [line, point, low], [{"at": [0.5, 1.9, 0.5]}])
     assert len(got["torn"]) == 1 and len(got["rim"]) == 1 and got["boulder"] == [(0, 0)] and got["corner"] == [(1, 1)]
+
+
+def test_water_and_a_drop_are_no_torn_corner():
+    """Ember Spa's pools and fall, and the Summit Path's ledge: no wall rises beside water or over lower rock."""
+    zone = {"zone": "a", "cells": ["##", "#."], "heights": [[0, 0], [0, 0]]}
+    assert faults(dict(zone, pools=[[0, 0]]), [], [])["corner"] == []
+    assert faults(dict(zone, fall_shut=[[1, 0]]), [], [])["corner"] == []
+    assert faults(dict(zone, heights=[[400, 0], [0, 400]]), [], [])["corner"] == []
+    assert faults(dict(zone, heights=[[500, 0], [0, 400]]), [], [])["corner"] == [(1, 1)], "rock that rises has its wall"
 
 
 @pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
