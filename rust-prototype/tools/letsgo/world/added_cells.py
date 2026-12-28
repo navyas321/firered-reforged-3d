@@ -37,6 +37,9 @@ BANK = 31      # how far the land of a place with water lies over it: made_water
 SIDES = ((0, -1), (1, 0), (0, 1), (-1, 0))
 
 
+BANK_FACES = (180, 181)      # primary/general: the middle of an earth bank's south face
+
+
 def _ground(place, zone, x, z):
     """The kind of ground on a walked cell: its behaviour first, then its metatile, else a path the zone already names, else the place's own."""
     at = z * zone['width'] + x
@@ -235,6 +238,23 @@ def _lift_falls(place, zone, heights, blocks):
     return rock
 
 
+def _under_banks(place, width, height, rows, heights):
+    """{shut cell: height} below FireRed's earth bank: its face is drawn on one cell and what lies south of it, down to the next walk, is the
+    low ground. The ring fill gives a shut cell the highest walk near it, which took the drop behind whatever stands below the bank."""
+    out = {}
+    if (place.get('tilesets') or [''])[0] != 'primary/general':
+        return out
+    for i, word in enumerate(place['cells']):
+        z, x = divmod(i, width)
+        if word & 0x3ff not in BANK_FACES or rows[z][x] != '#' or (x, z - 1) not in heights:
+            continue
+        under = [(x, y) for y in range(z + 1, min(z + 5, height))]
+        foot = next((c for c in under if c in heights), None)
+        if foot and rows[foot[1]][foot[0]] != '~' and heights[foot] < heights[x, z - 1]:
+            out.update({c: heights[foot] for c in under[:foot[1] - z - 1] if rows[c[1]][c[0]] == '#'})
+    return out
+
+
 def table(place, zone):
     """The zone file's keys for an added place: `floor`, `floor_kinds`, `heights` (a shut cell takes the highest walked level nearest it, so
     that a mass of rock between two levels takes the higher) and, for a cave, `walls` (a town's and a route's are written with the zone)."""
@@ -275,6 +295,7 @@ def table(place, zone):
     # outwards, a ring at a time: first from the walked cells through the shut ones, then from the water what no walk reaches (a rock in the sea)
     for c in _dead_ends(place, zone, walked, wet):      # they take the height of the mass they lie in
         heights.pop(c, None)
+    heights.update(_under_banks(place, width, height, rows, heights))
     for ring, reaches in ((set(heights) - wet - pools, lambda c: not (walls and walls[c[1]][c[0]] == 'w')), (None, lambda c: True)):
         ring = set(heights) if ring is None else ring
         while ring:
