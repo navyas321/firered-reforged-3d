@@ -1866,3 +1866,14 @@ def test_a_card_in_its_emitter_s_plane_holds_its_emitter_s_turn_once(monkeypatch
     assert made['plane'] == pytest.approx([0.6632, 1.5708, 0.0], abs=1e-4)
     meshed = lg_particles.own_turn({'mesh': {}}, block(floats=turn, bytes_=[(0x8aa, 3)]))
     assert meshed['turn3'][0] == [0.6632, 0.0] and meshed['turn3'][1] == [1.5708, 0.0] and 'plane' not in meshed
+
+
+def test_a_strip_emitter_draws_no_card():
+    """Its own program builds a strip from the strip's numbers (buf9) and has no corner of a card (BUG-5e1a7bf6: the zigzags in the air)."""
+    trail = {'trail': {'life': 1.0}}
+    made = dict(trail, draw='own')
+    lg_particles.strip_alone(made, 'vec4 v = buf9[32];')
+    assert made['draw'] == 'none' and made['trail']
+    for held, vertex in ((dict(trail, draw='own'), 'vec4 v = buf6[32];'), (dict(trail, draw='own'), None), ({'draw': 'own'}, 'buf9[32]')):
+        lg_particles.strip_alone(held, vertex)
+        assert held['draw'] == 'own'
