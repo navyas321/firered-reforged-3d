@@ -3857,7 +3857,7 @@ def tower_lamps(world, zone, tiles):
     uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
     write(os.path.join(world, uri), data)
     x, z = front[0]
-    out = [dict(model=uri, at=[round(x + 0.5 + (i - (many - 1) / 2) * 0.45, 4), made_rooms.COUNTER, z - 1 + down], turn=0, scale=[1, 1, 1], dress=True)
+    out = [dict(model=uri, at=[round(x + 0.5 + (i - (many - 1) / 2) * 0.45, 4), made_rooms.COUNTER, z - 1 + down], turn=0, scale=[1, 1, 1], ours=True)      # not `dress`: a second dress takes those out
            for many, down in zip(TOWER_LAMPS[int(named[1])], (0.3, 0.7)) for i in range(many)]
     return out, {uri, *worn(data)}
 
@@ -6041,9 +6041,19 @@ def forget_kept(world, name):
 
 def by_area(sources, zones):
     """The sources in units that share no place: an area's zones read one another's cells (walk_of, owners_ground) and its water packs, so one
-    worker makes them, in their order."""
-    units = []      # [(areas, [(key, boxes)])]
+    worker makes them, in their order. The places Let's Go lacks come under one key (None) and share no source: each area's (a place with none is
+    its own) is a part of its own, or one process made every one of them, one after another."""
+    parts = []
     for key, boxes in sources.items():
+        if key is None:
+            alone = {}
+            for name, box in boxes.items():
+                alone.setdefault(zones[name].get('area') or name, {})[name] = box
+            parts += [(None, held) for held in alone.values()]
+        else:
+            parts.append((key, boxes))
+    units = []      # [(areas, [(key, boxes)])]
+    for key, boxes in parts:
         areas = {zones[name].get('area') or name for name in boxes}
         joined = [u for u in units if u[0] & areas]
         for u in joined:
@@ -6418,12 +6428,12 @@ def _make_unit(unit):
     return made, said, len(passed)
 
 
-def make_world(romfs, world, work, log=print, only=None, tick=None, workers=1, setup=None):
+def make_world(romfs, world, work, log=print, only=None, tick=None, workers=1, setup=None, made=None):
     """models/<zone>.glb for every zone file that has a `source`, and for every zone whose spots name a model its models/<zone>.json and the
     pieces. A zone a stopped run finished from the same zone file (its record in `.made`, every file at its size) is taken as it is (goes_on).
     Returns the zones made now; a zone that
     cannot be made is named in a line ('refused', with its cause) and the rest go on. Let's Go's own Pokemon are stood first (stood.py): the
-    layers have run, so FireRed's cells are known."""
+    layers have run, so FireRed's cells are known. `made(name)`: told of each place made, as soon as it is."""
     stood.stand(world, log)
     zones = zones_of(world)
     hall_over(zones)
@@ -6452,15 +6462,26 @@ def make_world(romfs, world, work, log=print, only=None, tick=None, workers=1, s
     n = par.workers(len(units)) if workers is None else workers
     if n <= 1 or len(units) <= 1:
         state = Maker(*held_of, zones)
-        return [name for unit in units for key, boxes in unit for name in state.source(key, boxes, log, count)]
+        out = []
+        for unit in units:
+            for key, boxes in unit:
+                for name in state.source(key, boxes, log, count):
+                    out.append(name)
+                    if made:
+                        made(name)
+        return out
 
     def done(i, unit, got):      # a unit's lines and its places, as it comes back
         for line in got[1]:
             log(line)
         for _ in range(got[2]):
             count()
+        for name in got[0] if made else ():
+            made(name)
+    # (where places are handed on as they are made, a unit with an added one goes first: they are what is handed on)
+    ahead = {name for name, zone in zones.items() if made and not zone.get('source')}
     got = par.run_ordered(_make_unit, units, n=n, initializer=_start_maker, initargs=(held_of, setup), memory=True, gate='world', finished=done,
-                          longest_first=lambda unit: sum(box[2] * box[3] for _, boxes in unit for box in boxes.values()),
+                          longest_first=lambda unit: (1 << 40) * any(name in ahead for _, boxes in unit for name in boxes) + sum(box[2] * box[3] for _, boxes in unit for box in boxes.values()),
                           unit_key=lambda unit: 'world:' + next(iter(unit[0][1])), again_alone=True)
     return [name for made, _, _ in got for name in made]
 
