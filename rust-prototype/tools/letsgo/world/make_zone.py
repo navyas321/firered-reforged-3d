@@ -4069,6 +4069,16 @@ def dress_kind(zone):
     return sets.get('_gym' if name.endswith('_gym') else name, kind)
 
 
+def wall_top(model, index, entry):
+    """What a wall block's top wears: the dress's `cap` material, laid by its own repeat; None where it names none the donor has. The
+    Tanoby chambers' walls had tops as dark as their faces, the cap only on the low walls (BUG-5e1a7bb9)."""
+    if entry.get('cap') not in index:
+        return None
+    material = index[entry['cap']]
+    k = repeat_of(triangles(model, (0, 0)), material)
+    return material, (0.0, 0.0, k, k)
+
+
 def kind_dress(romfs, world, work, kind):
     """(the dress of `kind` of added place, its files) from dress.json: a floor tile and a wall block wearing the named Let's Go zone's own
     materials; None where the table makes no dress for the kind or the world lacks what it names."""
@@ -4093,7 +4103,8 @@ def kind_dress(romfs, world, work, kind):
         material = index[entry[part]]
         k = repeat_of(triangles(model, (0, 0)), material)
         blocks = [(material, b, (0.0, 0.0, k, k)) for _, b in made_gates.parts(block, 1)]
-        data, _ = zone_glb(made_gates.built(block, blocks, model['textures'], model['materials']), settings, pictures, 'piece', {'piece': (0, 0, 1, 1)})
+        top = wall_top(model, index, entry) if part == 'wall' else None
+        data, _ = zone_glb(made_gates.built(block, blocks, model['textures'], model['materials'], **({'top': top} if top else {})), settings, pictures, 'piece', {'piece': (0, 0, 1, 1)})
         uris[part] = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
         write(os.path.join(world, uris[part]), data)
         files |= {uris[part], *worn(data)}
