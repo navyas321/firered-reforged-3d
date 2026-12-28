@@ -382,6 +382,12 @@ pub struct Emitter {
     pub slide: Vec<[f32; 4]>,
     /// Let's Go, a mesh laid about its middle: where each of those two pictures starts to be read; empty: at the corner.
     pub slide_at: Vec<[f32; 2]>,
+    /// Let's Go: a mesh's pictures' chance: each particle takes its own place that much either way.
+    #[serde(default)]
+    pub slide_chance: Vec<[f32; 2]>,
+    /// Let's Go: the wearing program multiplies the picture by the point's alpha before it takes the wear off.
+    #[serde(default)]
+    pub erode_points: bool,
     /// Let's Go: the emitter of this file whose turns by chance are this one's too (born together: our grouping).
     pub turns_with: Option<u32>,
     /// Let's Go, a card of two pictures kept apart: where each lies (`placed`); empty: the pictures of `slide`.
@@ -897,15 +903,17 @@ pub fn placed(places: &[Place], age: f32, chance: f32, wraps: [f32; 6]) -> ([[f3
 /// How the first two pictures of `slide` lie at `age` frames: `[times across, times down, slid across, slid down]`, the slide kept
 /// within two pictures, so that a mirrored wrap comes round as well as a repeated one.
 pub fn laid(slide: &[[f32; 4]], age: f32) -> [[f32; 4]; 2] {
-    laid_from(slide, &[], age)
+    laid_from(slide, &[], [2.; 4], age)
 }
 
-/// `laid`, each picture read from its own start in `at`.
-pub fn laid_from(slide: &[[f32; 4]], at: &[[f32; 2]], age: f32) -> [[f32; 4]; 2] {
+/// `laid`, each picture read from its own start in `at`. `wraps` (as `Picture::wraps` gives them): a mirrored or repeated place
+/// is kept within two pictures, a clamped one is left where it is (folded, a start of -0.7 read the full edge).
+pub fn laid_from(slide: &[[f32; 4]], at: &[[f32; 2]], wraps: [f32; 4], age: f32) -> [[f32; 4]; 2] {
     std::array::from_fn(|i| {
         let [across, down, x, y] = slide.get(i).copied().unwrap_or([1., 1., 0., 0.]);
         let [from_x, from_y] = at.get(i).copied().unwrap_or([0.; 2]);
-        [across, down, (x * age + from_x).rem_euclid(2.), (y * age + from_y).rem_euclid(2.)]
+        let kept = |place: f32, wrap: f32| if wrap == 1. || wrap == 2. { place.rem_euclid(2.) } else { place };
+        [across, down, kept(x * age + from_x, wraps[2 * i]), kept(y * age + from_y, wraps[2 * i + 1])]
     })
 }
 
@@ -2510,7 +2518,14 @@ impl Made {
                 false => placed(&e.places, if e.places_by_life { t } else { age }, r(30), wraps),
             }
         });
-        let sprite = Sprite { apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| laid_from(&e.slide, &e.slide_at, age), |(lie, _)| [lie[0], lie[1]])) };
+        let sprite = Sprite { apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
+            // Each particle's own chance place, by the number `placed` takes for a card's.
+            let at: [[f32; 2]; 2] = std::array::from_fn(|i| {
+                let [from, chance] = [&e.slide_at, &e.slide_chance].map(|v| v.get(i).copied().unwrap_or([0.; 2]));
+                std::array::from_fn(|n| from[n] - chance[n] * (1. - 2. * r(30)))
+            });
+            laid_from(&e.slide, &at, e.picture.as_ref().map_or([2.; 4], |p| p.wraps()), age)
+        }, |(lie, _)| [lie[0], lie[1]])) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
@@ -2694,6 +2709,10 @@ const PUSH_BACK: f32 = 0.18;
 fn screen_value(v: f32) -> f32 {
     if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1. / 2.4) - 0.055 }
 }
+
+#[cfg(test)]
+#[path = "mesh_start_tests.rs"]
+mod mesh_start_tests;
 
 #[cfg(test)]
 mod tests {
@@ -3431,7 +3450,7 @@ mod tests {
     fn the_added_fins_alpha_falls_from_core_to_rim() {
         // A picture doubled down the fin and laid 1.2 times about its middle: the core is read near the doubled picture's
         // middle, the rim past its end. (The ramp is made up: brightest in the middle, gone toward the ends.)
-        let [first, _] = laid_from(&[[1.2, 1.2, 0., 0.]], &[[-0.1, -0.05]], 0.);
+        let [first, _] = laid_from(&[[1.2, 1.2, 0., 0.]], &[[-0.1, -0.05]], [2.; 4], 0.);
         let alpha = |t: f32| (1.2 - 3.2 * (t.rem_euclid(1.) - 0.5).abs()).clamp(0., 1.);
         let read = |v: f32| alpha(v * first[1] + first[3]);
         assert!(read(0.5) > 0.8 && read(1.) < 0.1, "{} {}", read(0.5), read(1.));
