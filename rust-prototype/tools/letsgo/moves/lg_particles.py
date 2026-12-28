@@ -321,6 +321,33 @@ def child(e, block, parent, life, size):
     e['duration'] = life
 
 
+def takes_colour(e, parent):
+    """A child that takes its parent's colour wears it IN PLACE of its own, not times it: ROCK THROW's chunks, a tan of their own
+    born of a tan boulder, are tan in Let's Go and were nearly black multiplied (a reading of the real game's frames). Written into
+    the child's record as the parent's colour stands at the birth, its alpha times the child's; the second colour stays the child's."""
+    of = e.get('born_of')
+    if not of or 'colour' not in of['inherit']:
+        return
+
+    def stood(keys, k):
+        keys = keys or [[0.0, 1.0, 1.0, 1.0]]
+        at = of['at']
+        for a, b in zip(keys, keys[1:]):
+            if a[0] <= at <= b[0]:
+                return a[k] + (b[k] - a[k]) * ((at - a[0]) / (b[0] - a[0]) if b[0] > a[0] else 1.0)
+        return keys[0][k] if at < keys[0][0] else keys[-1][k]
+
+    bright = parent['bright'] if parent.get('bright', 0) > 0 else 1.0
+    e['colour'] = [[0.0] + [round(stood(parent.get('colour'), k) * stood(parent.get('tint'), k) * bright, 4) for k in (1, 2, 3)]]
+    e.pop('colour_low', None)
+    share = stood([key[:2] for key in parent.get('alpha') or [[0.0, 1.0]]], 1) * stood([key[:2] for key in parent.get('tint_alpha') or [[0.0, 1.0]]], 1)
+    if share != 1.0:
+        for keys in ('alpha', 'alpha_low'):
+            if e.get(keys) or keys == 'alpha':
+                e[keys] = [[t, round(v * share, 4)] for t, v in e.get(keys) or [[0.0, 1.0]]]
+    of['inherit'] = [what for what in of['inherit'] if what != 'colour']
+
+
 def path_of(held):
     """[[frame, x, y, z]] of an emitter's own movement (its `EAET` part: three words, the second the number of keys, then a
     position and its frame each, the frames from the emitter's start); empty where the bytes are not that."""
@@ -419,6 +446,15 @@ def primitives(d):
         return out
     except (struct.error, IndexError):
         return []
+
+
+def v_turned(mesh, block):
+    """A mesh whose first picture repeats across is read with V turned (a reading: of 34 faded-edge meshes of the moves, 16 of 16 with
+    a repeating first picture fit only turned and 14 of 14 with a clamped one only as filed; why the file does it is not known)."""
+    at = lg_particle.SLOT_ID
+    if not struct.unpack_from('<Q', block, at)[0] or block[at + lg_particle.SLOT_WRAP] != lg_particle.WRAPS.index('repeat'):
+        return mesh
+    return dict(mesh, uv=[[u, round(1.0 - v, 4) + 0.0] for u, v in mesh['uv']])
 
 
 def _meshes(data, flat):
@@ -633,6 +669,12 @@ def born_together(emitters, blocks):
                 first[key] = i
 
 
+def guide(name):
+    """An emitter its makers placed to build an effect by (EARTHQUAKE's `pri_guid`: a plain red floor, four metres round, under the
+    cracked one), which the real game does not show (a reading, by films of it; the files hold one such)."""
+    return 'guid' in name.lower()
+
+
 def read(data, world=False, spins=False, first_speed=False, places=False):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
     world, whose emitters go on (`kept_going`). `spins`: a spin field (`FSPN`) is read (`spun`).
@@ -671,7 +713,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
                 born_on(made, block, meshes)
             mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
             if mesh:
-                made['mesh'] = mesh
+                made['mesh'] = mesh if world else v_turned(mesh, block)
                 at_second_places(made, block, programs)
                 own_colour(made, block, programs)
                 vertex = programs[number][0] if number < len(programs) else None
@@ -685,6 +727,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
                     made['lit'] = [_f(block, 0x680), _f(block, 0x684)]
             if parents.get(e['at']) in placed:
                 child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'], out[placed[parents[e['at']]]]['size'])
+                takes_colour(made, out[placed[parents[e['at']]]])
             if places:
                 where = places_of(block)
                 # (a program may read fewer sets than its block holds, and no turn it holds by chance)
@@ -708,4 +751,4 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
                 sparkles_unhidden(made)
             out.append(faces_eye(cards_stand(own_turn(half_turned(made), block)), block))
     born_together(out, own)
-    return out
+    return [e for e in out if not guide(e['name'])]
