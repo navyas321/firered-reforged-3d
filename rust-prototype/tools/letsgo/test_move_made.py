@@ -2135,3 +2135,16 @@ def test_a_sheet_of_quarter_circles_closes_each_about_its_outer_corner(tmp_path)
     for other in ({'repeat': [1, 1]}, {'wrap': ['repeat', 'repeat']}, {'across': 4, 'down': 1}):
         e = card()
         assert not made._close_sheet('set', e, {'slots': [dict(told['slots'][0], **other)]}, str(tmp_path)) and e == card()
+
+
+def test_the_record_beside_three_sounds_cues_draws_nothing():
+    # 0x77 stands only beside a sound's cue, on its frame and track, with the same six words (3 of 3 in Let's Go's timelines,
+    # ROCK SLIDE's and DAZZLING GLEAM's among them): no picture, no place. Read so, it is of the sounds' companions' kind.
+    move = {'steps': [{'do': 'sound', 'waves': ['made/sounds/lg-1.wav']}], 'unread': [{'code': '0x77', 'count': 1, 'frames': [53]}]}
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'sound_companion'}
+        assert made.lacks(move, {}, {}) == ['unread 0x77']
+    finally:
+        made.lg_particles.ON = on

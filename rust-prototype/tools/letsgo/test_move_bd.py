@@ -694,3 +694,16 @@ def test_a_nodes_scale_is_the_pokemons_and_a_special_moves_reset_shows_nothing()
 def test_a_pokemons_light_turned_for_a_while_holds_no_move_back():
     move = bd.convert([command(2, 'EffPokeLightDirection', dir='0,1,0', trg='0', type='2'), command(17, 'PokemonAttackMotion', motion='41', trg='0')], 326)
     assert [s['do'] for s in move['steps']] == ['attack_motion'] and not move.get('unread')
+
+
+def test_one_pokemons_reset_by_brilliant_diamonds_name_is_read():
+    """ROCK CLIMB's `DprPokemonMoveReset` (place 0): the one Pokemon back where it stands, as the reset of every Pokemon by the
+    same name is read."""
+    move = bd.convert([command(55, 'DprPokemonMoveReset', trg='0', place='0')], 431)
+    assert [(s['do'], s['at'], s.get('who')) for s in move['steps']] == [('move_back', 55, 0)] and move['unread'] == []
+    on = bd.lg_particles.ON
+    try:
+        bd.lg_particles.ON = on - {'move_reset_all'}
+        assert [u['code'] for u in bd.convert([command(55, 'DprPokemonMoveReset', trg='0', place='0')], 431)['unread']] == ['DprPokemonMoveReset']
+    finally:
+        bd.lg_particles.ON = on

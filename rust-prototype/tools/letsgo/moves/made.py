@@ -1396,6 +1396,8 @@ NOTHING = frozenset(('0x58', '0x78', '0xa4', '0xba', '0xcc', 'DprCameraGroundChe
 # Records read as showing nothing, each under a kind of `lg_particles.ON` so it can be switched off. 0x79 stands only beside a
 # sound's cue, on its frame and track; no file names what it does to the sound.
 NOTHING_READ = {'0x79': 'sound_companion',
+                # (beside a sound's cue too, on its frame and track, the same words each time: a reading)
+                '0x77': 'sound_companion',
                 # (the scene's own field and ground effects hidden for a move, by the command's names: we have none to hide)
                 'SpecialObjectRenderVisible': 'scene_hidden',
                 # (the camera told to mind the ground, or not: ours stands where its step puts it; a reading, as
