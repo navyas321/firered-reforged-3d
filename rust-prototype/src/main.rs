@@ -322,6 +322,24 @@ struct SpeedBadgeText;
 #[derive(Resource)]
 struct TextBoxShown(bool);
 
+/// What a film's bot run keeps of a player's own game, each by its flag and off without it: `--free-move` (free movement, a player's
+/// default, in place of the grid) and `--roaming` (wild Pokémon in the grass and walking about). Arrows move him smoothly under
+/// `--free-move`: `walk <way> <n>` counts the cells entered, `walkto <x> <y>` arrives at a cell.
+fn film_flags(args: &[String], prefs: &mut Preferences) {
+    let has = |flag: &str| args.iter().any(|a| a == flag);
+    if !has("--bot") {
+        return;
+    }
+    if has("--free-move") {
+        prefs.free_move = true;
+        prefs.third_person = true;
+    }
+    if has("--roaming") {
+        prefs.wild_encounters = true;
+        prefs.roaming = true;
+    }
+}
+
 /// MOVE FREELY walks the player by `free::Controller`: only with the third-person camera. One place says it; the walking and OPTION both ask here.
 pub(crate) fn free_walk_active(free_move: bool, third_person: bool) -> bool {
     free_move && third_person
@@ -1227,6 +1245,7 @@ fn main() {
         prefs.third_person = true;
         prefs.diagonal = true;
     }
+    film_flags(&args, &mut prefs);
     if args.iter().any(|a| a == "--plain-art") {
         prefs.source_art = false;
     }
