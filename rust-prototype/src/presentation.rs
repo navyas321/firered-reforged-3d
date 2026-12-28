@@ -2072,7 +2072,7 @@ fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
                     info!("{line}");
                 }
                 // The map's own water look (`outer_water_look`), not the field's flat water colour: beside the made sea that was a pale torn sheet.
-                spawn_made_water(c, a, meshes, pond_water_donor(&m.id), made_water_meshes(pos, &local, idx), Transform::from_translation(origin()), None);
+                spawn_made_water(c, a, meshes, pond_water_donor(&m.id), made_water_meshes(pos, &local, idx, SEA_BED_UNDER), Transform::from_translation(origin()), None, None);
             }
         }
     }
@@ -2189,11 +2189,11 @@ fn spawn_pond_sheets(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, ponds
         }
         // One look for every still water: the sheet and its bed are made as the sea past a map's edge is (`made_water_meshes`, the sea's picture scale) and wear the made
         // water of `pond_water_donor(map)` (`outer_water_look`).
-        spawn_made_water(c, a, meshes, pond_water_donor(map), made_water_meshes(pos, &local, idx), Transform::from_translation(origin()), None);
+        spawn_made_water(c, a, meshes, pond_water_donor(map), made_water_meshes(pos, &local, idx, SEA_BED_UNDER), Transform::from_translation(origin()), None, None);
     }
 }
 /// berry-pond-flat-2: a pond's cells as a sheet at its level: two triangles a cell, the points as drawn and in the owner map's frame (what `made_water_meshes` takes).
-fn pond_sheet_points(level: f32, cells: &[(i32, i32)]) -> (Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>) {
+pub(super) fn pond_sheet_points(level: f32, cells: &[(i32, i32)]) -> (Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>) {
     let (mut pos, mut local, mut idx) = (Vec::new(), Vec::new(), Vec::new());
     for &(x, z) in cells {
         let first = pos.len() as u32;
@@ -2348,33 +2348,24 @@ const SEA_UV: f32 = 1. / 6.;
 const SEA_ALPHA: f32 = 0.898;
 /// A laid sea's bed lies this far under its plane (`SEA_BED_UNDER` of the importer): the sand the water is seen over, so the sea past the edge is as dark as beside it.
 const SEA_BED_UNDER: f32 = 0.3;
+/// The far sea's bed lies this far under it: a little over the sand the maker lays under a zone's own sheet, so that one bed is seen.
+pub(super) const SEA_FLOOR_UNDER: f32 = 0.2;
+/// The sea laid past the made zones' edges and the bed under it: the height it was laid at, and for the sheet its cells and the drawn
+/// zones (where each lies), so that what a zone's own sheet turns out to cover is left out (`letsgo_material::outer_water_look`).
+#[derive(Component, Clone)]
+pub(super) struct FarSea {
+    pub level: f32,
+    pub cells: Vec<(i32, i32)>,
+    pub zones: Vec<(String, Cell)>,
+}
+/// The sheet of cells of the place's frame, its picture by their places.
+pub(super) fn far_sheet(level: f32, cells: &[(i32, i32)]) -> Mesh {
+    let (pos, local, idx) = pond_sheet_points(level, cells);
+    made_water_meshes(pos, &local, idx, SEA_FLOOR_UNDER).0
+}
 /// The sheet's picture coordinates of a point of the map's own frame.
-fn sea_uv(x: f32, z: f32) -> [f32; 2] {
+pub(super) fn sea_uv(x: f32, z: f32) -> [f32; 2] {
     [x * SEA_UV, -z * SEA_UV]
-}
-/// The point of a made zone's picture that the view's point (`x`, `z`) stands on, where the zone's zero lies at `at` in the view's frame
-/// and on `origin` of its area: a made sheet's picture coordinates are the area's cells, and its model is placed half a cell off them.
-fn area_place(x: f32, z: f32, at: [f32; 2], origin: [i32; 2]) -> [f32; 2] {
-    let shift = firered_native_prototype::world_zone::CELL_SHIFT;
-    [x - at[0] - shift + origin[0] as f32, z - at[1] - shift + origin[1] as f32]
-}
-
-#[cfg(test)]
-mod sea_place_tests {
-    use super::*;
-
-    /// Six Island: the net of the sea laid past the zone's edge did not meet the net of the sheet inside it, along a straight line
-    /// (BUG-5e1a7bcd).
-    #[test]
-    fn the_sea_past_a_made_zone_s_edge_carries_the_picture_of_the_sheet_inside_it() {
-        for (at, origin) in [([0., 0.], [0, 0]), ([24., -30.], [-3, 82])] {
-            let (px, pz) = (7.0_f32, 5.0_f32);
-            let drawn = firered_native_prototype::world_zone::placed([px, 0., pz]);
-            let made = sea_uv(origin[0] as f32 + px, origin[1] as f32 + pz);
-            let place = area_place(at[0] + drawn[0], at[1] + drawn[2], at, origin);
-            assert_eq!(sea_uv(place[0], place[1]), made, "at {at:?}, origin {origin:?}");
-        }
-    }
 }
 /// Marks the water laid past a map's edge (the sea sheet, or the bed under it): `outer_water_look` gives it the map's own made water when that is drawn.
 #[derive(Component)]
@@ -2388,7 +2379,7 @@ pub(super) struct OuterFoam {
     pub map: String,
 }
 /// The sea sheet and its bed as meshes: `pos` as drawn, `local` the same points in the owner map's frame (the picture's coordinates).
-fn made_water_meshes(pos: Vec<[f32; 3]>, local: &[[f32; 2]], idx: Vec<u32>) -> (Mesh, Mesh) {
+fn made_water_meshes(pos: Vec<[f32; 3]>, local: &[[f32; 2]], idx: Vec<u32>, under: f32) -> (Mesh, Mesh) {
     let n = pos.len();
     let sea = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, local.iter().map(|p| sea_uv(p[0], p[1])).collect::<Vec<_>>())
@@ -2398,7 +2389,7 @@ fn made_water_meshes(pos: Vec<[f32; 3]>, local: &[[f32; 2]], idx: Vec<u32>) -> (
         .with_inserted_indices(Indices::U32(idx.clone()));
     let bed = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, local.to_vec())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos.iter().map(|p| [p[0], p[1] - SEA_BED_UNDER, p[2]]).collect::<Vec<_>>())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos.iter().map(|p| [p[0], p[1] - under, p[2]]).collect::<Vec<_>>())
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
         .with_inserted_indices(Indices::U32(idx));
     (sea, bed)
@@ -2406,7 +2397,7 @@ fn made_water_meshes(pos: Vec<[f32; 3]>, local: &[[f32; 2]], idx: Vec<u32>) -> (
 /// Lays the sea sheet and its bed of `map`: the sheet in the plain water colour until the map's own made water is drawn (`outer_water_look`, which
 /// swaps it; a map with none keeps the colour), the bed hidden until then.
 #[track_caller]
-fn spawn_made_water(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, map: &str, (sea, bed): (Mesh, Mesh), at: Transform, parent: Option<Entity>) {
+fn spawn_made_water(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, map: &str, (sea, bed): (Mesh, Mesh), at: Transform, parent: Option<Entity>, far: Option<FarSea>) {
     // the caller's line, not this helper's: it says which water this is
     let from = SpawnedAt(std::panic::Location::caller());
     let mut one = |mesh: Mesh, material: Handle<StandardMaterial>, bed_: bool| {
@@ -2420,6 +2411,9 @@ fn spawn_made_water(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, map: &
             e.insert(Visibility::Hidden);
         }
         e.insert(from);
+        if let Some(far) = &far {
+            e.insert(if bed_ { FarSea { level: far.level, cells: vec![], zones: vec![] } } else { far.clone() });
+        }
         let id = e.id();
         if let Some(p) = parent {
             c.entity(p).add_child(id);
@@ -2872,7 +2866,7 @@ fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world
     let kinds = if kit_on { Some((&a.kit_tree, &a.kit_trees_more[..])) } else { None };
     fill_rows(&mut fill, &cells, 0, None, world, around, scenery, preferences, kinds, trees, &mut loose);
     if let Some((owner, pair)) = view_sea(world, around, scenery, preferences) {
-        spawn_made_water(c, a, meshes, &owner, pair, Transform::default(), None);
+        spawn_made_water(c, a, meshes, &owner, pair, Transform::default(), None, None);
     }
     for (deep, look) in [(false, LOOK_STRIP), (true, LOOK_STONE)] {
         if let Some(mesh) = fill.face_mesh(deep) {
@@ -2914,13 +2908,12 @@ fn view_sea(world: &firered_native_prototype::World, around: &[(String, Vec3)], 
     if idx.is_empty() {
         return None;
     }
-    // the picture's coordinates are the world's place in the view's frame: it runs on across every map border. On a made world they are
-    // the area's cells, as the sheets inside its zones carry them (BUG-5e1a7bcd)
-    let made = around.iter().find_map(|(id, at)| scenery.area.get(id).map(|origin| ([at.x, at.z], *origin)));
-    let local: Vec<[f32; 2]> = pos.iter().map(|p| made.map_or([p[0], p[2]], |(at, origin)| area_place(p[0], p[2], at, origin))).collect();
+    // the picture's coordinates are the world's place in the view's frame: it runs on across every map border (a made sea's sheet is
+    // placed by the shader: letsgo_material::sea_place)
+    let local: Vec<[f32; 2]> = pos.iter().map(|p| [p[0], p[2]]).collect();
     let donor = maps.iter().zip(around).find(|(m, _)| m.open).map(|(_, (id, _))| id)
         .or_else(|| around.iter().map(|(id, _)| id).find(|id| scenery.sea(on, id).is_some()))?;
-    Some((pond_water_donor(donor).to_string(), made_water_meshes(pos, &local, idx)))
+    Some((pond_water_donor(donor).to_string(), made_water_meshes(pos, &local, idx, SEA_BED_UNDER)))
 }
 /// The cells of the border fill around `maps` (in view, with the ring `around`), in their frame (`world_fill::border_cells`).
 fn fill_cells(world: &firered_native_prototype::World, maps: &[(String, Vec3)], around: &[(String, Vec3)], scenery: &models::Scenery, preferences: &Preferences, more_kinds: usize) -> Vec<super::world_fill::FillCell> {
@@ -3316,7 +3309,7 @@ pub(super) fn build_ahead_border(
             }
             Finish::Sea => {
                 if let Some((owner, pair)) = view_sea(world, &j.around, &scenery, &preferences) {
-                    spawn_made_water(&mut c, &a, &mut meshes, &owner, pair, Transform::default(), j.ground);
+                    spawn_made_water(&mut c, &a, &mut meshes, &owner, pair, Transform::default(), j.ground, None);
                 }
                 j.done = true;
             }
@@ -6372,6 +6365,7 @@ pub(super) fn rebuild(
     kit: Res<models::Kit>,
     (mut clear, mut sun, mut roles, look): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>, Query<&mut models::Character>, Res<super::daynight_scene::DayLook>),
     (field, session, residency, zones, server, stood): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, Option<Res<super::zone_scene::ZoneScenes>>, Res<AssetServer>, Query<(Entity, &super::zone_scene::Stood, Has<super::zone_scene::MadeAhead>)>),
+    mut sea_line: Option<ResMut<super::letsgo_material::FadeLine>>,
     (mut trees, fade, mut ahead, mut scene_ahead, mut border_ahead): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>, ResMut<BorderAhead>),
 ) {
     let _slow = Slow::new("rebuild");
@@ -6417,6 +6411,12 @@ pub(super) fn rebuild(
         shift.0 = Vec3::ZERO;
     }
     shift.1 = m.id.clone();
+    if let Some(line) = sea_line.as_mut() {
+        // the made sea's picture is read by the place in the world, in the frame the drawn zones share; 60 is a whole number of the
+        // picture's 6 cells, which keeps the figures small
+        let frame = scenery.sea_frame.get(&m.id).copied().unwrap_or([0; 2]);
+        line.0.sea = Vec4::new((frame[0] as f32 + 0.5).rem_euclid(60.), (frame[1] as f32 + 0.5).rem_euclid(60.), 0., 0.);
+    }
     let wanted: Vec<u64> = maps.iter().map(|(id, _)| map_tag(id)).collect();
     // The maps whose ground and scenery are built here.
     let built: &[(String, Vec3)] = if zone { &[] } else { &maps };
@@ -6583,7 +6583,7 @@ pub(super) fn rebuild(
         // an indoor harbour (the S.S. Anne's dock) has no border fill; its sea is the one sheet's too
         None => {
             if let Some((owner, pair)) = view_sea(&s.world, &maps, &scenery, &preferences) {
-                spawn_made_water(&mut c, &a, &mut meshes, &owner, pair, Transform::default(), None);
+                spawn_made_water(&mut c, &a, &mut meshes, &owner, pair, Transform::default(), None, None);
             }
         }
     }
@@ -6603,6 +6603,10 @@ pub(super) fn rebuild(
         timed!(sp.terrain, spawn_markers(&mut c, &a, &mut meshes, m));
     }
     if zone {
+        let mut seas: Vec<super::zone_scene::SeaZone> = Vec::new();
+        let mut reach: Vec<(String, Cell)> = Vec::new();
+        // the water the far sea wears: a zone's own where its model holds it and names a side, else the first such zone's donor
+        let (mut own_look, mut donor_look): (Option<String>, Option<String>) = (None, None);
         for (id, offset) in std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned()) {
             ORIGIN.with(|v| v.set(Vec3::new(offset.0 as f32, 0., offset.1 as f32)));
             let mut ponds = super::zone_scene::water(s.world.map(&id));
@@ -6619,17 +6623,18 @@ pub(super) fn rebuild(
             spawn_pond_sheets(&mut c, &a, &mut meshes, &ponds, donor, "zone");
             // FORM.md's `sea`: the sides that end in water with nothing past them.
             if let Some(folder) = folder {
+                let map = s.world.map(&id);
                 let sides: Vec<_> = drawn.iter().flat_map(|(zone, _)| firered_native_prototype::world_zone::sea(folder, zone)).collect();
-                if let Some((level, strip)) = super::zone_scene::sea_out(s.world.map(&id), &sides) {
-                    // A neighbour's sea is not carried over another drawn zone's ground.
-                    let lie: Vec<_> = std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned())
-                        .map(|(zone, at)| { let zone = s.world.map(&zone); (at, zone.width() as i32, zone.height() as i32) }).collect();
-                    let out = (level, super::zone_scene::outside_zones(strip, offset, &lie));
-                    // The sea carried past a zone's side wears that zone's own water, where its model holds it.
-                    let own = drawn.iter().map(|(zone, _)| zone).find(|zone| holding.contains(zone) && !firered_native_prototype::world_zone::sea(folder, zone).is_empty());
-                    let out = (super::zone_scene::carried_level(out.0, own.is_some()), out.1);
-                    spawn_pond_sheets(&mut c, &a, &mut meshes, &[out], own.map_or(donor, |zone| zone.as_str()), "zone");
+                let out = super::zone_scene::sea_out(map, &sides);
+                let own = out.as_ref().map_or_else(Vec::new, |(level, _)| super::zone_scene::water(map).into_iter().filter(|(at, _)| at == level).flat_map(|(_, cells)| cells).collect());
+                if out.is_some() {
+                    donor_look.get_or_insert_with(|| donor.to_string());
+                    if own_look.is_none() {
+                        own_look = drawn.iter().map(|(zone, _)| zone).find(|zone| holding.contains(zone) && !firered_native_prototype::world_zone::sea(folder, zone).is_empty()).cloned();
+                    }
                 }
+                reach.extend(drawn.iter().map(|(zone, at)| (zone.clone(), Cell(offset.0 + at.0, offset.1 + at.1))));
+                seas.push(super::zone_scene::SeaZone { at: offset, width: map.width() as i32, height: map.height() as i32, out, own });
             }
             for (level, cells) in &ponds {      // the pale shore line along the bank: the donor's foam look, hidden until it is drawn
                 c.spawn((geo(), Mesh3d(meshes.add(pond_foam_mesh(cells, *level))), MeshMaterial3d(a.colors[WATER].clone()), Visibility::Hidden, NotShadowCaster,
@@ -6637,6 +6642,17 @@ pub(super) fn rebuild(
             }
         }
         ORIGIN.with(|v| v.set(Vec3::ZERO));
+        // The sea past the zones' edges is one sheet and one bed, each cell once, laid when every drawn zone has been read.
+        if let Some(look) = own_look.or(donor_look) {
+            let far = super::zone_scene::far_sea(&seas);
+            for (level, bed) in super::zone_scene::sea_bed(&seas) {
+                let cells = far.iter().find(|(at, _)| *at == level).map_or_else(Vec::new, |(_, cells)| cells.clone());
+                let (pos, local, idx) = pond_sheet_points(level, &bed);
+                let pair = (far_sheet(level, &cells), made_water_meshes(pos, &local, idx, SEA_FLOOR_UNDER).1);
+                let laid = FarSea { level, cells, zones: reach.clone() };
+                spawn_made_water(&mut c, &a, &mut meshes, pond_water_donor(&look), pair, Transform::default(), None, Some(laid));
+            }
+        }
     }
     // What stands of the made world is kept where it is still drawn; the rest of it goes.
     let mut standing: std::collections::HashMap<String, Vec<Entity>> = Default::default();

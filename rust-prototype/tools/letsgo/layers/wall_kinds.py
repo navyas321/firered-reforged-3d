@@ -68,6 +68,9 @@ SECONDARY = 640      # the first metatile number of a map's second tileset
 
 TOP_BESIDE, TOP_CELLS = 2, 20      # a rock tile is a top when at most 2 in 100 of its 20 or more cells lie beside a walked or water cell
 WET_BEHAVIOURS = (0x10, 0x11, 0x12, 0x13, 0x15)
+# Tiles that draw the plain flat top, looked at in FireRed's own pictures, which the count of tops() cannot tell: too few cells of a tile,
+# or a few of them beside a walked cell.
+TOP_PICTURES = {('primary/general', m) for m in (0x6b, 0xba, 0xbb)} | {('secondary/sevii_islands_123', m) for m in (0x33c, 0x33d, 0x36b)}
 
 
 def _rock(place, index):
@@ -98,7 +101,7 @@ def tops(places):
                     continue
                 seen[key] = seen.get(key, 0) + 1
                 beside[key] = beside.get(key, 0) + any(open_(x + a, z + b) for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)))
-    return {key for key, n in seen.items() if n >= TOP_CELLS and 100 * beside[key] <= TOP_BESIDE * n}
+    return {key for key, n in seen.items() if key in TOP_PICTURES or n >= TOP_CELLS and 100 * beside[key] <= TOP_BESIDE * n}
 
 
 def south_walls(places):
@@ -180,6 +183,9 @@ def border(place, attributes):
 # them where it is taller than two. A cliff's own corner or side run has no other half beside it.
 STONES = {('primary/general', m) for m in (0x9f, 0xaf, 0xb7)} | {('secondary/sevii_islands_123', m) for m in (0x344, 0x356, 0x357)} \
     | {('secondary/sevii_islands_45', m) for m in (0x309, 0x30a)} | {('secondary/sevii_islands_67', 0x35b)}
+# A thing FireRed draws on a cell of rock, looked at in its tiles: the two stone posts beside the Dotted Hole's door. No mass of rock is raised
+# over one (R15): it takes 'w', as a boulder's cell does.
+POSTS = {('secondary/sevii_islands_67', m) for m in (0x32e, 0x367)}
 BLOCKS = [((0x98, 0x9a), (0xa0, 0xa2), (0xa8, 0xaa)), ((0x68, 0x6a), (0x70, 0x72), (0x78, 0x7a)), ((0x80, 0x82), (0x88, 0x8a), (0x90, 0x92))]
 
 
@@ -205,6 +211,8 @@ def bouldered(place, cells, walls):
                 if (tile(x, last), tile(x + 1, last)) == foot:
                     found.append([x, z, 2, last - z + 1])
     letters = [list(row) for row in walls]
+    for x, z in ((x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if any((t, tile(x, z)) in POSTS for t in tilesets)):
+        letters[z][x] = 'w'
     for x, z, wide, deep in found:
         for k in range(deep):
             letters[z + k][x:x + wide] = 'w' * wide

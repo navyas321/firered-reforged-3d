@@ -46,9 +46,13 @@ def record_model(folder, name, held, files):
         return
     os.makedirs(os.path.join(folder, RECORDS), exist_ok=True)
     path = _path(folder, name)
-    with open(path + '.part', 'w', encoding='utf-8') as f:
+    part = '%s.%d.part' % (path, os.getpid())      # (two workers may record one shared picture)
+    with open(part, 'w', encoding='utf-8') as f:
         json.dump({'made': held, 'sizes': sizes, 'sha1': sums}, f)
-    os.replace(path + '.part', path)
+    try:
+        os.replace(part, path)
+    except PermissionError:      # another worker reads the record it wrote: its own stands
+        os.remove(part)
 
 
 def read_model(folder, name):

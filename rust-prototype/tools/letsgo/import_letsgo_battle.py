@@ -47,6 +47,44 @@ def convert_stage(romfs, name, dst):
     battle_cave_top.apply(dst, name)
     return info
 
+# The files of this folder that shape an arena's file: a change of one makes every arena again. battle_cave_top shapes a cave's far ring alone.
+CODE = ('import_letsgo_battle', 'gfpak', 'bntx', 'gfbmdl', 'gf2glb', 'mips', 'scenery_kinds', 'tree_crowns', 'step_clock', 'battle_floor',
+        'battle_layers', 'battle_shade')
+MADE = 'made.json'      # {arena: the key it was made from, its file's sha256, what convert_stage said}
+
+
+def key_of(romfs, name):
+    """What `name`'s file is made of: Let's Go's own pack and the code that reads it."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    seen = hashlib.sha256()
+    for path in [os.path.join(here, m + '.py') for m in CODE + (('battle_cave_top',) if name.startswith('btl_F_cave') else ())] + [
+            os.path.join(romfs, 'bin', 'archive', 'background', name + '.gfpak')]:
+        with open(path, 'rb') as f:
+            seen.update(hashlib.sha256(f.read()).digest())
+    return seen.hexdigest()
+
+
+def sha_of(path):
+    with open(path, 'rb') as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def kept_or_made(romfs, name, dst, before, made):
+    """convert_stage(), or what it said last time where `dst` stands as it was left and nothing it is made of changed."""
+    try:
+        key = key_of(romfs, name)
+    except OSError:      # no pack to read: convert_stage says so
+        key = None
+    last = before.get(name)
+    if key and last and last['key'] == key and os.path.isfile(dst) and sha_of(dst) == last['sha256']:
+        made[name] = last
+        return dict(last['info'])
+    info = convert_stage(romfs, name, dst)
+    if key and os.path.isfile(dst):
+        made[name] = dict(key=key, sha256=sha_of(dst), info=info)
+    return info
+
+
 def main(romfs, out, only=()):
     dst_dir = os.path.join(out, 'battle')
     os.makedirs(dst_dir, exist_ok=True)
@@ -54,12 +92,17 @@ def main(romfs, out, only=()):
         for name in only:
             print(name, convert_stage(romfs, name, os.path.join(dst_dir, name + '.glb')))
         return
-    manifest = {}
+    manifest, made = {}, {}
+    try:
+        with open(os.path.join(dst_dir, MADE), encoding='utf-8') as f:
+            before = json.load(f)
+    except (OSError, ValueError):
+        before = {}
     named = sorted(set(arenas.read(romfs).values()) - set(STAGES))
     for name, maps in list(STAGES.items()) + [(name, []) for name in named]:
         dst = os.path.join(dst_dir, name + '.glb')
         try:
-            info = convert_stage(romfs, name, dst)
+            info = kept_or_made(romfs, name, dst, before, made)
         except Exception as e:
             if name in STAGES or stopped.not_the_maps(e):
                 raise
@@ -73,7 +116,7 @@ def main(romfs, out, only=()):
             ring = name.replace('btl_N_', 'btl_F_')
         if there(ring):
             try:
-                convert_stage(romfs, ring, os.path.join(dst_dir, ring + '.glb'))
+                kept_or_made(romfs, ring, os.path.join(dst_dir, ring + '.glb'), before, made)
                 manifest[name]['far'] = 'letsgo/battle/%s.glb' % ring
             except Exception as e:
                 if stopped.not_the_maps(e):
@@ -81,6 +124,8 @@ def main(romfs, out, only=()):
                 print('battle: %s not made: %s: %s' % (ring, type(e).__name__, e))
         print(name, info)
     json.dump(manifest, open(os.path.join(dst_dir, 'battle.json'), 'w'), indent=1)
+    with open(os.path.join(dst_dir, MADE), 'w', encoding='utf-8') as f:
+        json.dump(made, f)
     battle_waiting.write(romfs, dst_dir)
 
 if __name__ == '__main__':

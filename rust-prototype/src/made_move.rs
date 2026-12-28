@@ -437,6 +437,10 @@ pub struct Emitter {
     pub grow: Vec<[f32; 4]>,
     /// A child emitter: whose particles bear it.
     pub born_of: Option<BornOf>,
+    /// An `own` card's plane in the world, turned about z, then x, then y (Let's Go's world effects, the emitter's own turn).
+    pub plane: Option<[f32; 3]>,
+    /// The particle never dies; what runs over its life starts over each `life` frames.
+    pub endless: bool,
     /// A strip drawn behind each particle along its own way.
     pub trail: Option<Trail>,
     pub picture: Option<Picture>,
@@ -1213,6 +1217,11 @@ fn along_path(path: &[[f32; 4]], age: f32) -> [f32; 3] {
 
 impl Emitter {
     /// How long one of its particles is drawn, in its lives.
+    /// How long past its birth a particle is still looked for.
+    fn keep(&self) -> f32 {
+        if self.endless { f32::INFINITY } else { self.life * self.stays() }
+    }
+
     fn stays(&self) -> f32 {
         1. + self.trail.as_ref().filter(|t| !t.dies).map_or(0., |t| t.life)
     }
@@ -2342,8 +2351,8 @@ impl Made {
         let born_of = e.born_of.as_ref().and_then(|of| Some((of, emitters.get(of.emitter)?)))
             .filter(|(of, parent)| of.emitter != n && above(parent).is_none_or(|(g, grand)| g.emitter != n && g.emitter != of.emitter && grand.born_of.is_none()));
         let Some((of, parent)) = born_of else {
-            let mut fired = births(e, s.at - s.ahead + e.delay, frame, last, e.life * e.stays());
-            fired.extend(trail(e, s.at - s.ahead + e.delay, frame, last, &|f| origin(f).0, e.life * e.stays()));
+            let mut fired = births(e, s.at - s.ahead + e.delay, frame, last, e.keep());
+            fired.extend(trail(e, s.at - s.ahead + e.delay, frame, last, &|f| origin(f).0, e.keep()));
             self.particles(frame, s, n, e, fired, origin, &|_| ([1.; 4], 0., 1.), &mut alive, out);
             return;
         };
@@ -2419,8 +2428,8 @@ impl Made {
             }
             let at = |when: f32| self.flight(s, parent, &pr, born, origin, when, frame);
             let there = |when: f32| (at(when.min(end)), origin(when.min(end)).1);
-            let mut fired = births(e, start, frame, until, e.life * e.stays());
-            fired.extend(trail(e, start, frame, until, &at, e.life * e.stays()));
+            let mut fired = births(e, start, frame, until, e.keep());
+            fired.extend(trail(e, start, frame, until, &at, e.keep()));
             for particle in &mut fired {
                 particle.0 = particle.0.wrapping_add(index.wrapping_mul(1_000_003));
             }
@@ -2464,7 +2473,7 @@ impl Made {
         let now = self.emitter_scale(s, frame, frame);
         // Over the guard's count the emitter is thinned over all its ages: cut at the count, the oldest alone were kept, and no
         // particle was seen young.
-        let living = fired.iter().filter(|(index, born)| frame - born < e.life * (1. - e.life_random * roll(s.handle, n as u32, *index, 0)) * e.stays()).count();
+        let living = fired.iter().filter(|(index, born)| e.endless || frame - born < e.life * (1. - e.life_random * roll(s.handle, n as u32, *index, 0)) * e.stays()).count();
         // (Let's Go says no limit of its own: its count is drawn whole, TOXIC's 300 droplets, up to the bound on births)
         let most = if e.most > 0 { e.most as usize } else if self.lets_go() { 10 * MOST } else { MOST };
         let share = most as f32 / living.max(most) as f32;
@@ -2476,7 +2485,7 @@ impl Made {
             let life = e.life * (1. - e.life_random * r(0));
             let age = frame - born;
             // A trail that does not go with its particle is seen until its tail reaches the particle's end.
-            if life <= 0. || age >= life * e.stays() || *alive >= most || (share < 1. && r(15) >= share) {
+            if life <= 0. || (!e.endless && age >= life * e.stays()) || *alive >= most || (share < 1. && r(15) >= share) {
                 continue;
             }
             // (a particle that came down on its floor is gone; its colour and size over life stay counted by its whole life)
@@ -2484,7 +2493,7 @@ impl Made {
                 continue;
             }
             *alive += 1;
-            let t = (age / life).min(1.);
+            let t = if e.endless { (age / life).fract() } else { (age / life).min(1.) };
             let run = (born - (s.at - s.ahead + e.delay)) / e.duration.max(1.);
             let born_size = at_keys(&e.size_birth, if e.again { run.rem_euclid(1.) } else { run }, 1, 1.);
             let scale: [f32; 3] = if follows { now } else { self.emitter_scale(s, born, frame) };
@@ -2624,7 +2633,7 @@ impl Made {
         // ahead of everything else (a card with no turn of the emitter's keeps its own in that plane, a mesh about the upright).
         let turn3 = if e.draw == "own" {
             let yaw = origin(if follows { frame } else { born }).1;
-            let still = if e.mesh.is_some() { [0., turn, 0.] } else { [0., 0., turn] };
+            let still = if e.mesh.is_some() { [0., turn, 0.] } else { e.plane.map_or([0., 0., turn], |p| [p[0], p[1], turn + p[2]]) };
             let [x, y, z] = turn3.unwrap_or(still);
             // (and the set's own roll, which its place above took too)
             let [roll_x, _, roll_z] = self.set_roll(s.handle, if follows { frame } else { born });
@@ -2673,7 +2682,7 @@ impl Made {
             out.push(Sprite { strip, size: [wide, wide], rgba: [1.; 4], along: None, turn3: None, cut: false, erode: None, ..sprite.clone() });
         }
         // Past its life only a trail that stays is left.
-        if e.draw != "none" && age < life {
+        if e.draw != "none" && (e.endless || age < life) {
             out.push(sprite);
         }
         }
@@ -3755,6 +3764,49 @@ mod tests {
         assert_eq!(m.sprites(18., anchor).len(), 3);
         assert_eq!(m.sprites(25., anchor).len(), 1);
         assert!(m.sprites(30., anchor).is_empty());
+    }
+
+    /// A card that stands in its emitter's plane leans as that emitter is turned (the S.S. ANNE's three sheets lean against her plates).
+    #[test]
+    fn an_own_card_leans_as_its_emitter_is_turned() {
+        let card = |plane: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[{{"at":0,"to":50,"do":"particle","handle":1,"file":"f"}},
+                  {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}}]}},
+                  "files":{{"f":[{{"count":1,"life":60,"size":[1,1,1],"draw":"own","plane":{plane}}}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+            .sprites(2., |_, _| Anchor { pos: [0.; 3], yaw: 0. })[0]
+                .turn3
+                .expect("a card of its own plane")
+        };
+        for (plane, want) in [("[-0.6109,0,0]", [-0.6109, 0., 0.]), ("[0.6632,1.5708,0]", [0.6632, 1.5708, 0.])] {
+            let got = card(plane);
+            assert!((0..3).all(|a| (got[a] - want[a]).abs() < 1e-4), "{got:?} for {plane}");
+            // the card's up, turned about x and then y as the player draws it
+            let [x, y] = [got[0], got[1]];
+            let up = [x.sin() * y.sin(), x.cos(), x.sin() * y.cos()];
+            assert!(if y == 0. { up[2] < -0.5 } else { up[0] > 0.5 }, "out from her, or astern: {up:?}");
+        }
+    }
+
+    #[test]
+    fn an_endless_particle_is_still_there_long_after_its_life() {
+        let made = |endless: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":10000,"steps":[{{"at":0,"to":9000,"do":"particle","handle":1,"file":"f"}},
+                  {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}}]}},
+                  "files":{{"f":[{{"count":1,"duration":1,"every":30,"life":100,"size":[1,1,1],"speed":1,"direction":[1,0,0]{endless}}}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let here = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
+        let stays = made(r#","endless":true"#);
+        let (early, late) = (stays.sprites(5., here), stays.sprites(5000., here));
+        assert!(early.len() == 1 && late.len() == 1, "{} and {}", early.len(), late.len());
+        let out = |p: [f32; 3]| p.iter().map(|v| v * v).sum::<f32>().sqrt();
+        assert!(out(late[0].pos) > 100. * out(early[0].pos), "not born again: {:?} and {:?}", early[0].pos, late[0].pos);
+        assert!(made("").sprites(5000., here).is_empty());
     }
 
     /// TAKE DOWN's comet is stopped as its user arrives, and Let's Go's film shows none of it after: what hangs on a stopped set ends

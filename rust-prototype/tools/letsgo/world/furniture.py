@@ -80,11 +80,24 @@ def stand_points(parts, origin, heights=None):
             return []
         return [h for h in heights_at(b, x, z) if top - UNDER - 1e-6 <= h <= top + 1e-6]
 
+    # (each body's area once, and the bodies by the cells their box reaches: a point asks only those, in `every`'s order. A room has thousands of
+    # bodies, and asking all of them for each was most of the world's reading: 11 of its 14 minutes)
+    by_cell = {}
+    for body in every:
+        body['area'] = area(body)
+        x0, z0, x1, z1 = body['box']
+        for i in range(math.floor(x0 - SAME), math.floor(x1 + SAME) + 1):
+            for j in range(math.floor(z0 - SAME), math.floor(z1 + SAME) + 1):
+                by_cell.setdefault((i, j), []).append(body)
+
+    def at(x, z):
+        return by_cell.get((math.floor(x), math.floor(z)), ())
+
     found = []
     for body in every:
         x, z = middle(body)
         if (max(wide(body)) <= STAND and LOW <= body['top'] - floor(x, z) <= HIGH_UP
-                and any(area(o) > area(body) and over(o, x, z, body['top']) for o in every if o is not body)):
+                and any(o['area'] > body['area'] and over(o, x, z, body['top']) for o in at(x, z) if o is not body)):
             found.append(body)
     found.sort(key=area, reverse=True)
     stands = []
@@ -100,7 +113,7 @@ def stand_points(parts, origin, heights=None):
     held = {}
     for body in stands:
         x, z = middle(body)
-        holders = [(max(h), o) for o in every if o is not body and area(o) > area(body) for h in [over(o, x, z, body['top'])] if h]
+        holders = [(max(h), o) for o in at(x, z) if o is not body and o['area'] > body['area'] for h in [over(o, x, z, body['top'])] if h]
         if holders:
             holder = max(holders, key=lambda i: i[0])[1]
             held.setdefault(id(holder), (holder, []))[1].append(body)
@@ -109,7 +122,7 @@ def stand_points(parts, origin, heights=None):
         kept = [b for b in of_it if sum(all(abs(p - q) <= SAME for p, q in zip(wide(b), wide(o))) for o in of_it) > 1]
         for b in kept:
             x, z = middle(b)
-            near = [o for o in every if o['box'][0] - SAME <= x <= o['box'][2] + SAME and o['box'][1] - SAME <= z <= o['box'][3] + SAME]
+            near = [o for o in at(x, z) if o['box'][0] - SAME <= x <= o['box'][2] + SAME and o['box'][1] - SAME <= z <= o['box'][3] + SAME]
             tops = [h for o in near for h in heights_at(o, x, z) if h <= b['reach'] + 1e-6]
             out.setdefault(holder['name'], []).append([round(x, 2), round(max(tops), 2), round(z, 2)])
     for name, points in out.items():      # along the holder's longer side

@@ -15,6 +15,7 @@ from PIL import Image
 import make_materials
 import made_buildings
 import gf2glb
+import made_ground
 import make_zone
 import made_land
 import made_gates
@@ -2237,18 +2238,18 @@ def test_no_doorway_stands_where_firered_s_stair_runs_on():
     assert make_zone.buildings(zone, {'isle': zone, 'top': {'kind': 'cave'}}, Doors())[0] == []
 
 
-def test_a_stair_past_a_way_out_is_laid_as_a_flat_flight_and_stands_no_block():
+def test_a_stair_past_a_way_out_is_laid_as_a_climbing_flight_and_stands_no_block():
     """Mt. Ember (29,2..6): the stair FireRed draws past the way up was four wall blocks stacked like crates (BUG-5e1a7bc7)."""
     cells = ['.#.', '.#.', '...', '...']
-    zone = dict(zone='isle', kind='route', cells=cells, heights=[[50] * 3] * 4, floor=['rxr', 'rxr', 'rrr', 'rrr'],
+    zone = dict(zone='isle', kind='route', cells=cells, heights=[[50, 125, 50], [50, 75, 50], [50] * 3, [50] * 3], floor=['rxr', 'rxr', 'rrr', 'rrr'],
                 floor_kinds={'x': 'stairs', 'r': 'rock'}, doors=[dict(id='isle:door:0', cells=[[1, 2]], dir='north', to='top')])
-    assert make_zone.lying_stairs(zone) == {(1, 1): 0, (1, 0): 0}
+    assert made_ground.shut_flights(zone) == {(1, 1), (1, 0)}
     cuts = {part: (part, 0.0) for part in ('left', 'middle', 'right', 'narrow_left', 'narrow_right')}
     got = make_zone.stair_pieces(zone, cuts)
     assert sorted((r['model'], r['at'], r['turn']) for r in got) == [
-        ('narrow_left', [1.25, 0.535, 0.5], 0), ('narrow_left', [1.25, 0.535, 1.5], 0),
-        ('narrow_right', [1.75, 0.535, 0.5], 0), ('narrow_right', [1.75, 0.535, 1.5], 0)]
-    assert all(r['scale'][1] == make_zone.STAIR_LAIN for r in got)
+        ('narrow_left', [1.25, 0.535, 1.5], 0), ('narrow_left', [1.25, 1.035, 0.5], 0),
+        ('narrow_right', [1.75, 0.535, 1.5], 0), ('narrow_right', [1.75, 1.035, 0.5], 0)]
+    assert all(r['scale'][1] == 1 for r in got)
 
 
 def test_a_boulder_firered_draws_against_a_wall_is_one_on_a_place_with_rocks_of_its_own():
@@ -4267,13 +4268,14 @@ def test_past_an_open_edge_stand_the_border_s_own_pieces_level():
 
 
 def test_a_cave_s_course_stands_on_the_back_line_of_its_slope():
-    """D-1665: the cut is stood by its top line, half a cell back into the rock, so its foot comes down at the cell's edge; a door side stays."""
+    """D-1665: the cut is stood by its top line, half a cell back into the rock, so its foot comes down at the cell's edge; a door side stays, but the
+    camera's side of a way leans like its neighbours (BUG-5e1a7bee: standing alone it left a wedge of rock before a ladder)."""
     zone = dict(zone='den', kind='cave', width=4, height=2, cells=['....', '####'], heights=[[0] * 4] * 2, walls=['    ', 'rrrr'])
     edge = dict(model='pieces/long.glb', length=2, top=1.0, lengths={2: [('pieces/long.glb', 0.0)], 1: [('pieces/one.glb', 0.0)]}, corner=None)
     dress = dict(floor={'cave': 'pieces/floor.glb'}, wall='pieces/block.glb', edges={'r': edge}, rock=True)
     stood = lambda z: {p['at'][2] for p in make_zone.dressed(z, dress, ground=False) if p['model'] != 'pieces/floor.glb' and p['turn'] == 180 and 0 < p['at'][0] < 4 and p['at'][2] < 2}      # the first course
     assert stood(zone) == {1.35}      # 0.15 proud of the made slope, or only its bulges show
-    assert 1.0 in stood(dict(zone, doors=[dict(cells=[[0, 0]])]))
+    assert stood(dict(zone, doors=[dict(cells=[[0, 0]])])) == {1.35}
 
 
 def test_a_cave_s_made_ground_wears_the_course_s_own_top_and_its_pit(tmp_path, monkeypatch):
@@ -5885,22 +5887,26 @@ def test_a_tanoby_chamber_has_fire_red_s_sandy_floor_and_jade_stone(tmp_path, mo
     with open(make_zone.DRESS, encoding='utf-8') as f:
         table = json.load(f)
     assert table['kinds']['room_tanoby']['skin'] == 'tanoby'
-    rows = {row['over'][0]: row for row in table['skins']['tanoby']}
-    assert set(rows) == {'floor01_t005r03', 'wall01_t005r03', 'tombwhite01_t005r03'}
-    assert table['kinds']['room_tanoby']['cap'] == 'tombwhite01_t005r03', 'the walls\' tops are a stone of their own'
-    assert min(rows['tombwhite01_t005r03']['gain']) > max(rows['wall01_t005r03']['gain']), 'pale on top, dark in front, as FireRed draws them'
+    rows = {row.get('new') or row['over'][0]: row for row in table['skins']['tanoby']}
+    assert set(rows) == {'floor01_t005r03', 'wall01_t005r03', 'walltop_tanoby', 'sill_tanoby'}
+    entry = table['kinds']['room_tanoby']
+    assert (entry['top'], entry['sill']) == ('walltop_tanoby', 'sill_tanoby') and 'cap' not in entry, 'the walls\' tops are the wall\'s own stone, paler'
+    face, top = rows['wall01_t005r03']['gain'], rows['walltop_tanoby']['gain']
+    assert all(t / f >= 1.4 for t, f in zip(top, face)), 'pale on top, dark in front, as FireRed draws them'
+    assert all(g * high < 255 for g, high in zip(top, (181, 235, 231))), "no channel of the top clips: the source's highest, a colour"
     world, theirs, out = tmp_path / 'world', tmp_path / 'theirs', tmp_path / 'out'
     for folder in (world / 'zones', theirs, out):
         folder.mkdir(parents=True)
     for row in rows.values():
         (world / 'zones' / (row['from'] + '.json')).write_text(json.dumps(dict(source=dict(pack=row['from']))))
         Image.new('RGBA', (2, 2), (200, 200, 200, 255)).save(theirs / (row['picture'] + '.png'))
-    for name in rows:
+    for name in ('floor01_t005r03', 'wall01_t005r03'):
         Image.new('RGBA', (2, 2), (0, 0, 0, 255)).save(out / (name + '.png'))
     monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (None, None, str(theirs)))
     make_zone.skinned('romfs', str(world), str(tmp_path), str(out), 'tanoby')
     assert Image.open(out / 'floor01_t005r03.png').getpixel((0, 0)) == (200, 200, 200, 255)
-    assert Image.open(out / 'wall01_t005r03.png').getpixel((0, 0)) == (160, 156, 156, 255), 'one gain a colour'
+    assert Image.open(out / 'wall01_t005r03.png').getpixel((0, 0)) == (142, 116, 124, 255), 'one gain a colour'
+    assert Image.open(out / 'walltop_tanoby.png').getpixel((0, 0)) == (238, 182, 176, 255)
 
 
 def test_a_way_out_has_no_plant_on_or_past_it_and_the_path_runs_on_to_it():
@@ -6167,7 +6173,7 @@ def test_a_way_in_is_one_tree_wide_and_its_dark_has_no_hard_edge():
     band = make_zone.made_gates.shade_band()
     alpha, (w, h) = band.getchannel('A'), band.size
     assert all(alpha.getpixel((x, y)) == 0 for x in range(w) for y in (0, h - 1)), 'no edge at the sides'
-    assert alpha.getpixel((w - 1, h // 2)) == 0 and alpha.getpixel((0, h // 2)) < alpha.getpixel((w // 8, h // 2)), 'soft at the far end'
+    assert alpha.getpixel((w - 1, h // 2)) == 0 and alpha.getpixel((0, h // 2)) == alpha.getpixel((w // 8, h // 2)), 'full at the far end: the fir\'s foot stands there'
 
 
 def test_a_patch_of_a_picture_the_game_turns_is_written_turned(tmp_path):
@@ -6265,9 +6271,97 @@ def test_a_skinned_room_s_walls_and_their_top_wear_the_skin_too(tmp_path, monkey
     monkeypatch.setattr(make_zone, 'triangles', lambda *a: [])
     monkeypatch.setattr(make_zone, 'repeat_of', lambda *a: 1.0)
     monkeypatch.setattr(make_zone.made_gates, 'parts', lambda kind, n: [(0, None)])
-    monkeypatch.setattr(make_zone.made_gates, 'built', lambda kind, blocks, textures, materials: blocks[0][0])
+    monkeypatch.setattr(make_zone.made_gates, 'built', lambda kind, blocks, textures, materials, **_: blocks[0][0])
     monkeypatch.setattr(make_zone, 'zone_glb', lambda built, *a: (b'm', []))
     monkeypatch.setattr(make_zone, 'write', lambda path, data: None)
     monkeypatch.setattr(make_zone, 'worn', lambda data: set())
     make_zone.kind_dress('romfs', str(tmp_path), str(tmp_path), 'room')
     assert [(row['material'], row.get('skin')) for row in asked[:2]] == [('w', 's'), ('c', 's')]
+
+
+def gap_map(**more):
+    """Bond Bridge's way into Berry Forest (BUG-5e1a7bc4): the row before the trees is the closing fir's foot, FireRed's dark below it."""
+    walls = ['tttttttttt', 'tttttttttt', 'tttt??tttt', 'ttttbbtttt', 'tttt  tttt', 'tt      tt', 'tt      tt'] + ['tttttttttt'] * 4
+    cells = ['##########'] * 4 + ['####..####', '##......##', '##......##'] + ['##########'] * 4
+    return dict(dict(zone='z', kind='route', walls=walls, cells=cells, doors=[dict(cells=[[4, 4], [5, 4]], dir='north', to='w')]), **more)
+
+
+FIR = dict(floor={'ground': 'g'}, wall='w', wall_scale=0.6, wall_lift=-1.8, wall_profile=[(0.0, 0.3), (1.2, 1.25), (3.2, 1.25), (3.6, 0.45), (4.15, 0.0)], pitch=32)
+
+
+class _Shades:
+    def by_rule(self, kind, length=1):
+        return 'pieces/%s%d.glb' % (kind, length), set(), 0, True
+
+
+def _firs(zone):
+    return [r for r in make_zone.dressed(zone, FIR, ground=False) if r['model'] == 'w']
+
+
+def test_the_row_behind_a_way_s_dark_is_the_foot_of_the_fir_that_closes_it():
+    zone = make_zone.way_flanked(gap_map())
+    assert zone['walls'][2] == 'tttttttttt', zone['walls']
+    assert make_zone.way_cleared(zone) == {(4, 4), (5, 4), (4, 3), (5, 3)}
+    at = [(r['at'][0], r['at'][2]) for r in _firs(zone)]
+    assert (5.0, 2.0) in at and (5.0, 1.0) not in at, at
+    assert not [a for a in at if 4 < a[0] < 6 and 3 <= a[1] < 5], at
+    far = dict(zone='z', kind='route', walls=['t????t', 't????t', 'tt  tt', '      '], cells=['######', '######', '##..##', '......'],
+               doors=[dict(cells=[[2, 2], [3, 2]], dir='north', to='w')])
+    assert make_zone.way_flanked(far)['walls'][0] == 'tt??tt'
+
+
+def test_a_way_s_dark_lies_on_its_shut_cells_and_a_lip_of_the_first_walked_row():
+    rows, _ = make_zone.way_shades(make_zone.way_flanked(gap_map()), _Shades())
+    assert [(r['at'], r['scale']) for r in rows] == [([5.0, 0.02, 3.75], [1, 1, 0.5])], rows
+    walls = list(gap_map()['walls'])
+    walls[2:4] = ['tttttttttt', 'tttttttttt']
+    rows, _ = make_zone.way_shades(gap_map(walls=walls), _Shades())
+    assert [(r['at'], r['scale']) for r in rows] == [([5.0, 0.02, 4.375], [1, 1, 0.25])], rows
+    alpha = make_zone.made_gates.shade_band().getchannel('A')
+    w, h = alpha.size
+    dark = make_zone.made_gates.SHADE_DARK
+    for x in range(0, 2 * w // 3):
+        assert alpha.getpixel((x, h // 4)) == alpha.getpixel((x, h // 2)) >= 0.95 * dark, x
+    assert alpha.getpixel((w - 1, h // 2)) == 0
+    assert alpha.getpixel((w // 2, max(1, h // 16))) >= 0.9 * alpha.getpixel((w // 2, h // 2))
+
+
+def test_the_firs_at_a_way_between_trees_fill_their_blocks_and_touch_the_dark():
+    firs = _firs(make_zone.way_open(gap_map()))
+    mouth = {(r['at'][0], r['at'][2]) for r in firs if abs(r['scale'][0] - 0.8) < 0.001}
+    assert {(5.0, 2.0), (3.0, 4.0), (7.0, 4.0)} <= mouth, mouth
+    for r in firs:
+        size = r['scale'][0]
+        if (r['at'][0], r['at'][2]) in mouth:
+            assert abs(r['at'][1] - -1.8 * size / 0.6) < 0.001, r
+    assert all(abs(r['scale'][0] - 0.6) < 0.001 for r in firs if (r['at'][0], r['at'][2]) not in mouth and r['at'][2] < 7)
+    crowns = [(r['at'][0], r['at'][2], 1.25 * r['scale'][0]) for r in firs]
+    assert any(abs(x + r - 4.0) < 0.05 and z - r <= 3 and z + r >= 4 for x, z, r in crowns), crowns
+    assert any(abs(x - r - 6.0) < 0.05 and z - r <= 3 and z + r >= 4 for x, z, r in crowns), crowns
+    assert any(z + r >= 2.95 and x - r <= 4.0 and x + r >= 6.0 for x, z, r in crowns), crowns
+
+
+def test_a_kind_s_dress_says_how_wide_its_tree_is_at_each_height(monkeypatch):
+    box = lambda half, lo, hi: [(0, [(dx, y, dz) for dx in (-half, half) for y in (lo, hi) for dz in (-half, half)][i:i + 3], None) for i in (0, 3)]
+    tris = box(1.0, 0.0, 1.0) + box(0.25, 1.0, 2.0) + [(0, [(1.0, 0.5, 1.0), (-1.0, 0.0, -1.0), (0.0, 2.0, 0.0)], None)]
+    monkeypatch.setattr(make_zone, 'triangles', lambda model, origin: tris)
+    profile = make_zone.tree_profile(None, (0.0, 0.0))
+    assert len(profile) >= 8 and [y for y, _ in profile] == sorted(y for y, _ in profile) and profile[-1][0] == 2.0, profile
+    assert abs(profile[0][1] - math.hypot(1, 1)) < 0.001 and profile[-1][1] <= math.hypot(1, 1)
+
+
+def test_no_tree_stands_between_the_camera_and_who_walks_a_way_between_trees():
+    """The named check: from play's camera, south and 32 degrees down, nobody on the six walked cells of the way is behind a fir."""
+    floors = lambda x, z: 0.0
+    zone = make_zone.way_open(gap_map())
+    walked = [(x, z) for x in (4, 5) for z in (4, 5, 6)]
+    firs = _firs(zone)
+    for cell in walked:
+        assert not make_zone.hides(firs, FIR['wall_profile'], 32, cell, floors), cell
+    near = [r for r in firs if r['at'][2] >= 7 and 3 < r['at'][0] < 7]
+    assert near and all(0.18 <= r['scale'][0] < 0.6 for r in near), near
+    assert [r['scale'][0] for r in firs if r['at'] [0] == 1.0 and r['at'][2] >= 7] and all(abs(r['scale'][0] - 0.6) < 0.001 for r in firs if r['at'][0] == 1.0 and r['at'][2] >= 7)
+    cells = ['##########'] * 4 + ['####..####', '##......##', '##......##', '##########'] + ['..........'] * 3
+    walls = gap_map()['walls'][:8] + ['          '] * 3
+    low = make_zone.way_open(gap_map(cells=cells, walls=walls))
+    assert not [r for r in _firs(low) if 4 <= r['at'][0] <= 6 and 7 <= r['at'][2] < 8], _firs(low)
