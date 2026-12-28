@@ -109,11 +109,13 @@ def wells(cells, depth):
     return out
 
 
-def walls(cells, height, pitch, repeat=1.0, stood=(), shown=(), counters=(), patch=None, cap_patch=None, sky=False, beside=True):
+def walls(cells, height, pitch, repeat=1.0, stood=(), shown=(), counters=(), patch=None, cap_patch=None, sky=False, beside=True, bands=()):
     """[(shut cell, 'wall' | 'cap' | 'counter' | 'black', [(point, picture point)] x 4, the way it looks)] of a room whose rows are `cells`:
     '.' floor, '~' water (floor too, but with no wall at the grid's edge), any other shut. `stood`, `shown`: shut cells a thing takes, or
     somebody or a ball stands on: nothing is drawn over them. The second item is the picture a quad wears. `patch` (u, v, side): the part
-    of its picture every counter's top wears, a cell each, and every other low top too unless `cap_patch` says theirs. `sky`: a roof."""
+    of its picture every counter's top wears, a cell each, and every other low top too unless `cap_patch` says theirs. `sky`: a roof.
+    `bands` [(top, v)]: a wall's picture cut as its donor's room cuts it: from the band below up to `top` cells (None: all the
+    rest) a face wears the picture from `v` + its height times `repeat`."""
     rows, wide = len(cells), max((len(row) for row in cells), default=0)
     water = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~'}
     heights = field(cells, counters, height, pitch, set(stood) | set(shown), sky, beside)
@@ -142,9 +144,17 @@ def walls(cells, height, pitch, repeat=1.0, stood=(), shown=(), counters=(), pat
             # the picture runs on along the wall from cell to cell: begun again on each face, a picture longer than a cell showed
             # its joints doubled at every seam (BUG-5e1a7c18)
             u = (ends[0][0] * dz - ends[0][1] * dx) * repeat
-            corners = [((ends[0][0], low, ends[0][1]), (u, low * repeat)), ((ends[1][0], low, ends[1][1]), (u + repeat, low * repeat)),
-                       ((ends[1][0], high, ends[1][1]), (u + repeat, high * repeat)), ((ends[0][0], high, ends[0][1]), (u, high * repeat))]
-            out.append(((x, z), 'counter' if kind == 'counter' else 'wall', corners, (dx, 0, dz)))
+            # (the face itself where no bands are named; else one piece a band, its picture from the band's own place)
+            pieces, foot = [], low
+            for top, v in (bands if kind != 'counter' else ()):
+                to = high if top is None else min(high, top)
+                if to > foot:
+                    pieces.append((foot, to, v))
+                    foot = to
+            for foot, to, v in pieces or [(low, high, 0.0)]:
+                corners = [((ends[0][0], foot, ends[0][1]), (u, v + foot * repeat)), ((ends[1][0], foot, ends[1][1]), (u + repeat, v + foot * repeat)),
+                           ((ends[1][0], to, ends[1][1]), (u + repeat, v + to * repeat)), ((ends[0][0], to, ends[0][1]), (u, v + to * repeat))]
+                out.append(((x, z), 'counter' if kind == 'counter' else 'wall', corners, (dx, 0, dz)))
         if high < height:      # its top, seen from above
             if kind == 'counter':
                 wears = 'counter'
