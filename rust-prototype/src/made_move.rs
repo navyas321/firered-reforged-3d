@@ -698,6 +698,16 @@ pub const SIZE: u32 = 0x200;
 pub fn body_size(anchor: &dyn Fn(usize, u32) -> Anchor, who: usize) -> f32 {
     anchor(who.min(1), SIZE).pos[1]
 }
+
+/// A step's size on its body: none where it does not say `by_size`; `GROWN` only grows, on a body taller than a metre.
+fn place_size(by_size: u32, who: usize, anchor: &dyn Fn(usize, u32) -> Anchor) -> f32 {
+    match by_size {
+        0 => 1.,
+        GROWN => body_size(anchor, who).max(1.),
+        _ => body_size(anchor, who),
+    }
+}
+const GROWN: u32 = u32::MAX;
 /// The game's number for the mouth.
 const MOUTH: u32 = 2;
 /// A trainer's waist, in the game's units (Brilliant Diamond places the far point of the ball's light at 120).
@@ -1851,7 +1861,7 @@ impl Made {
                 Some("_place") => {
                     let beside = anchor(s.who, s.node);
                     yaw = beside.yaw;
-                    let size = if s.by_size != 0 { body_size(anchor, s.who) } else { 1. };
+                    let size = place_size(s.by_size, s.who, anchor);
                     beside.place(s.pos.map(|v| v * size))
                 }
                 Some("_move") if s.relative != 0 => Anchor { pos: now.unwrap_or(user.pos), yaw }.place(s.pos),
@@ -2024,10 +2034,19 @@ impl Made {
         out
     }
 
+    /// Makes every place of this effect as large as a body taller than a metre. A stat change's files are one fixed size and say no
+    /// `by_size`; round SNORLAX the fall's curtain stood inside the body and showed as a blue patch under its feet (a reading: Let's Go's
+    /// frames show the curtain round each body seen).
+    fn grow_with_large_bodies(&mut self) {
+        for s in self.steps.iter_mut().filter(|s| s.what == "particle_place") {
+            s.by_size = GROWN;
+        }
+    }
+
     /// What a handle's scale is times at `frame`: the size of the body its latest place stands on, where that place says so.
     fn sized_by(&self, place: &str, handle: u32, frame: f32, anchor: &dyn Fn(usize, u32) -> Anchor) -> f32 {
         let latest = self.steps.iter().rev().find(|p| p.what == place && p.handle == handle && p.at <= frame);
-        latest.filter(|p| p.by_size != 0).map_or(1., |p| body_size(anchor, p.who))
+        latest.map_or(1., |p| place_size(p.by_size, p.who, anchor))
     }
 
     /// Whether nothing but a follow record says where the particle handle stands.
@@ -2567,6 +2586,9 @@ pub fn read(assets: &std::path::Path) -> HashMap<&'static str, Made> {
     for (name, stem) in made_files(&assets.join("letsgo_effects/made")) {
         if let Some(mut made) = read_one(assets, name, &stem) {
             made.charge = read_one(assets, name, &format!("{stem}_charge")).map(Box::new);
+            if STAT_FILES.iter().any(|&(file, _)| file == stem) {
+                made.grow_with_large_bodies();
+            }
             out.insert(name, made);
         }
     }
@@ -5238,6 +5260,16 @@ mod by_size_tests {
         let (plain, sized) = (of(0), of(1));
         assert!((sized.size[0] - plain.size[0] * 0.5).abs() < 1e-4, "{} of {}", sized.size[0], plain.size[0]);
         assert!((plain.pos[2] - 8.).abs() < 1e-4 && (sized.pos[2] - 7.).abs() < 1e-4, "{} {}", plain.pos[2], sized.pos[2]);
+    }
+
+    #[test]
+    fn a_stat_changes_effect_grows_round_a_large_body_and_stays_on_a_small_one() {
+        let large = |who: usize, node: u32| if node == 0x200 { Anchor { pos: [0., 2., 0.], yaw: 0. } } else { anchor(who, node) };
+        let mut grown = made(r#"{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":5,"pos":[0,0,200]}"#);
+        let plain = grown.sprites(10., large).remove(0);
+        grown.grow_with_large_bodies();
+        assert!((grown.sprites(10., large).remove(0).size[0] - plain.size[0] * 2.).abs() < 1e-4);
+        assert!((grown.sprites(10., anchor).remove(0).size[0] - plain.size[0]).abs() < 1e-4);
     }
 
     /// A stat's rise is born on its Pokemon: the folder's own file, taken for a rise's look, gives a particle at the place
