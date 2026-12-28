@@ -174,6 +174,9 @@ pub struct Ready {
     pub missing: Vec<String>,
 }
 
+/// BUG-5e1a7c1c: said when the added places' Brilliant Diamond look cannot be put on and no group of its own has a line.
+const UNDRESSED_LINE: &str = "The places added to Let's Go's maps keep Let's Go's look: choose your Brilliant Diamond files again to dress them.";
+
 /// D-58: for an installed game, the sources whose groups were made by an older recipe, split into those
 /// whose remembered files are all still there (added again with no question) and those that need the player.
 pub fn ready(dir: &Path) -> Ready {
@@ -199,7 +202,25 @@ fn ready_by(dir: &Path, reader: &mut impl Reader, given: [bool; 3]) -> Ready {
             _ => out.missing.extend(notes::stale_line(&states, "FireRed")),
         }
     }
-    if due("Let's Go") && !given_letsgo {
+    // BUG-5e1a7c1c: the made world's added places wear Brilliant Diamond's look, so whatever makes the world is handed its files, though no
+    // group of its own is due; and a whole world left without it (no `dressed` mark) is made again from both games to put it on.
+    let world = dir.join("assets/letsgo/world");
+    let had_bd = c.bdsp_game.is_some();
+    let undressed = had_bd && world.join("whole").is_file() && !world.join("dressed").is_file();
+    let dresses = undressed || had_bd && states.iter().any(|(r, s, _)| r.group == "letsgo_world" && matches!(s, State::CanBeImproved(_) | State::Damaged));
+    let mut bd_lines = Vec::new();
+    if (due("Brilliant Diamond") || dresses) && !given_bdsp {
+        let game = c.bdsp_game.as_ref().filter(|r| still_there(r, reader));
+        let update_ok = c.bdsp_update.as_ref().is_none_or(|r| still_there(r, reader));
+        let keys = c.keys.as_ref().filter(|r| still_there(r, reader));
+        match (game, keys) {
+            (Some(g), Some(k)) if update_ok => {
+                out.bdsp = Some((g.path.clone(), c.bdsp_update.as_ref().map(|u| u.path.clone()), k.path.clone()));
+            }
+            _ => bd_lines.extend(notes::stale_line(&states, "Brilliant Diamond").or_else(|| dresses.then(|| UNDRESSED_LINE.to_string()))),
+        }
+    }
+    if (due("Let's Go") || undressed && (out.bdsp.is_some() || given_bdsp)) && !given_letsgo {
         let game = c.letsgo_game.as_ref().filter(|r| still_there(r, reader));
         let update_ok = c.letsgo_update.as_ref().is_none_or(|r| still_there(r, reader));
         let keys = c.keys.as_ref().filter(|r| still_there(r, reader));
@@ -210,17 +231,7 @@ fn ready_by(dir: &Path, reader: &mut impl Reader, given: [bool; 3]) -> Ready {
             _ => out.missing.extend(notes::stale_line(&states, "Let's Go")),
         }
     }
-    if due("Brilliant Diamond") && !given_bdsp {
-        let game = c.bdsp_game.as_ref().filter(|r| still_there(r, reader));
-        let update_ok = c.bdsp_update.as_ref().is_none_or(|r| still_there(r, reader));
-        let keys = c.keys.as_ref().filter(|r| still_there(r, reader));
-        match (game, keys) {
-            (Some(g), Some(k)) if update_ok => {
-                out.bdsp = Some((g.path.clone(), c.bdsp_update.as_ref().map(|u| u.path.clone()), k.path.clone()));
-            }
-            _ => out.missing.extend(notes::stale_line(&states, "Brilliant Diamond")),
-        }
-    }
+    out.missing.extend(bd_lines);
     out
 }
 
@@ -463,6 +474,64 @@ mod tests {
         let mut all: Vec<_> = others.iter().map(|g| notes::note(g, vec![], "")).collect();
         all.push(if older { n.made_before_rows(1) } else { n });
         notes::write(dir, &all).unwrap();
+    }
+
+    /// An install whose every group is current but, where `world_older`, the made world; with every Let's Go and Brilliant Diamond file
+    /// remembered where `brilliant`, Let's Go's alone else. The files: Let's Go's game, Brilliant Diamond's game.
+    fn world_install(dir: &Path, world_older: bool, brilliant: bool) -> (PathBuf, PathBuf) {
+        bdsp_install(dir, false);
+        if world_older {
+            let others = ["letsgo_pokemon", "letsgo_scenery", "letsgo_people", "letsgo_items", "firered_music", "firered_battle", "firered_items", "bdsp_pokemon"];
+            let mut all: Vec<_> = others.iter().map(|g| notes::note(g, vec![], "")).collect();
+            all.push(notes::note("letsgo_world", vec![], "").made_before_rows(1));
+            notes::write(dir, &all).unwrap();
+        }
+        std::fs::create_dir_all(dir.join("assets/letsgo/world")).unwrap();
+        std::fs::write(dir.join("assets/letsgo/world/whole"), "").unwrap();
+        let (lg, bd, keys) = (dir.join("g.nsp"), dir.join("bd.nsp"), dir.join("prod.keys"));
+        for (p, b) in [(&lg, 1u8), (&bd, 2), (&keys, 3)] {
+            std::fs::write(p, vec![b; 2048]).unwrap();
+        }
+        let mut c = Choices { letsgo_game: remembered(&lg, true), keys: remembered(&keys, false), ..Default::default() };
+        if brilliant {
+            c.bdsp_game = remembered(&bd, true);
+        }
+        write(dir, &c).unwrap();
+        (lg, bd)
+    }
+
+    /// BUG-5e1a7c1c: 2.2.6 changed only maps; an update handed Brilliant Diamond's files over only for a group of its own, so the world
+    /// was made again with no second dress on any added place.
+    #[test]
+    fn an_update_that_makes_the_world_again_is_handed_brilliant_diamonds_files() {
+        let (_g, dir) = install("choices-world-due");
+        let (lg, bd) = world_install(&dir, true, true);
+        std::fs::write(dir.join("assets/letsgo/world/dressed"), "").unwrap();
+        let r = ready(&dir);
+        assert_eq!((r.letsgo.map(|f| f.0), r.bdsp.map(|f| f.0), r.missing), (Some(lg), Some(bd), vec![]));
+    }
+
+    #[test]
+    fn a_whole_world_left_undressed_is_dressed_by_the_next_update() {
+        let (_g, dir) = install("choices-world-undressed");
+        let (lg, bd) = world_install(&dir, false, true);
+        let r = ready(&dir);
+        assert_eq!((r.letsgo.map(|f| f.0), r.bdsp.map(|f| f.0), r.missing), (Some(lg), Some(bd.clone()), vec![]));
+        std::fs::write(dir.join("assets/letsgo/world/dressed"), "").unwrap();
+        assert_eq!(ready(&dir), Ready::default(), "dressed: nothing to do");
+        // Gone: nothing is read, and one line says what stays undressed.
+        std::fs::remove_file(dir.join("assets/letsgo/world/dressed")).unwrap();
+        std::fs::remove_file(&bd).unwrap();
+        let r = ready(&dir);
+        assert_eq!((&r.letsgo, &r.bdsp, r.missing.len()), (&None, &None, 1), "{:?}", r.missing);
+        assert!(r.missing[0].contains("Brilliant Diamond"), "{:?}", r.missing);
+    }
+
+    #[test]
+    fn a_player_without_brilliant_diamond_is_handed_nothing_of_it() {
+        let (_g, dir) = install("choices-world-plain");
+        world_install(&dir, false, false);
+        assert_eq!(ready(&dir), Ready::default());
     }
 
     /// BUG-6d8abaac (1.3.1): an update that is GIVEN the Brilliant Diamond files in the run makes the models from them, so it has no
