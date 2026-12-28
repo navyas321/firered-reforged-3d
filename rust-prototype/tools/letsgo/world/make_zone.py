@@ -4585,7 +4585,7 @@ def ground_of_place(world, zone, dress, under=()):
         parts = {}
         for r, w in wear.items():
             parts.setdefault('wall' if standing(r) else True if r in lawn else FLOOR, {})[r] = w
-        for mark, part in sorted(parts.items(), key=lambda p: str(p[0])):
+        for mark, part in sorted(parts.items(), key=lambda p: ('wall', FLOOR, True).index(p[0])):      # walls first
             if not part:
                 continue
             piece, theirs = made_piece(world, made_ground.model_of({role: shapes[role] for role in part}, part, donor[0]), donor, zone)

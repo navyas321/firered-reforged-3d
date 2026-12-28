@@ -1624,3 +1624,16 @@ def test_a_gate_s_foot_on_a_beach_is_sand_though_one_lawn_cell_lies_two_off():
     zone = dict(zone='x', kind='route', cells=['.####'] * 5, walls=['     '] * 5, floor=['g    ', 's    ', 's    ', 's    ', 's    '],
                 floor_kinds={'s': 'sand', 'g': 'grass'})
     assert made_ground.laid(zone)['floor'][2][2] == 's'
+
+
+def test_a_corner_read_once_is_the_corner_read_every_time(monkeypatch):
+    """`faces` keeps each flat's corner once read (the second dress spent most of its time reading them again): a rocky zone of every side
+    comes out the same as with every read made anew."""
+    wide, down = 7, 6
+    cells = [''.join('#' if (x * 5 + z * 3) % 7 < 2 else '.' for x in range(wide)) for z in range(down)]
+    zone = dict(kind='cave', width=wide, height=down, cells=cells, walls=[''.join('r' if c == '#' else ' ' for c in r) for r in cells],
+                heights=[[100 * ((x // 2 + z // 3) % 3) for x in range(wide)] for z in range(down)])
+    kept = made_ground.faces(zone, {'r': 1.0})
+    monkeypatch.setattr(made_ground, 'cache', lambda f: f)
+    anew = made_ground.faces(zone, {'r': 1.0})
+    assert kept == anew and kept.get('wall')
