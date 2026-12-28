@@ -280,13 +280,33 @@ fn changes(before: (&[u8], &[u16]), after: (&[u8], &[u16])) -> Changes {
     let vars = before.1.iter().zip(after.1).enumerate().filter(|(n, (a, b))| *n >= 0x50 && a != b).map(|(n, (_, b))| (0x4000 + n as u16, *b)).collect();
     Changes { flags, vars, ..Default::default() }
 }
+/// FireRed's Mansion has one switch flag where the made house keeps one for each floor (world_layer.rs `mansion_switch_flag`):
+/// a floor's own is read as FireRed's when the two runs are compared.
+fn as_firered(flags: &std::collections::BTreeMap<u16, bool>) -> std::collections::BTreeMap<u16, bool> {
+    use firered_native_prototype::world_layer::{mansion_switch_flag, MANSION_SWITCH};
+    let own: Vec<u16> = ["pokemon_mansion_2f", "pokemon_mansion_3f", "pokemon_mansion_b1f"].iter().filter_map(|f| mansion_switch_flag(f)).collect();
+    flags.iter().map(|(&k, &set)| (if own.contains(&k) { MANSION_SWITCH } else { k }, set)).collect()
+}
+
+#[test]
+fn a_mansion_floor_s_own_switch_is_compared_as_firered_s_one() {
+    let did = |flag: u16| Changes { flags: std::collections::BTreeMap::from([(flag, true)]), ..Default::default() };
+    let firered = did(firered_native_prototype::world_layer::MANSION_SWITCH);
+    for floor in ["pokemon_mansion_1f", "pokemon_mansion_2f", "pokemon_mansion_3f", "pokemon_mansion_b1f"] {
+        let own = firered_native_prototype::world_layer::mansion_switch_flag(floor).unwrap();
+        assert_eq!(differs(&did(own), &firered), None, "{floor}");
+    }
+    assert!(differs(&did(0x300), &firered).is_some());
+}
+
 fn differs(made: &Changes, firered: &Changes) -> Option<String> {
+    let made_flags = as_firered(&made.flags);
     if made.speakers != firered.speakers {
         return Some(format!("speakers made {:?} firered {:?}", made.speakers, firered.speakers));
     }
-    let flag = made.flags.keys().chain(firered.flags.keys()).find(|k| made.flags.get(k) != firered.flags.get(k));
+    let flag = made_flags.keys().chain(firered.flags.keys()).find(|k| made_flags.get(k) != firered.flags.get(k));
     if let Some(k) = flag {
-        return Some(format!("flag 0x{k:03x} made {:?} firered {:?}", made.flags.get(k), firered.flags.get(k)));
+        return Some(format!("flag 0x{k:03x} made {:?} firered {:?}", made_flags.get(k), firered.flags.get(k)));
     }
     let var = made.vars.keys().chain(firered.vars.keys()).find(|k| made.vars.get(k) != firered.vars.get(k));
     if let Some(k) = var {
