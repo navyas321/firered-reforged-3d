@@ -10,6 +10,7 @@ from moves import bd_particles, lg_particles, lg_program
 
 def block(floats=(), ints=(), bytes_=()):
     b = bytearray(lg_particles.BLOCK)
+    b[0x898] = 1                                # blending on, as most of the game's emitters have it
     for at, v in floats:
         struct.pack_into('<f', b, at, v)
     for at, v in ints:
@@ -1877,3 +1878,19 @@ def test_a_strip_emitter_draws_no_card():
     for held, vertex in ((dict(trail, draw='own'), 'vec4 v = buf6[32];'), (dict(trail, draw='own'), None), ({'draw': 'own'}, 'buf9[32]')):
         lg_particles.strip_alone(held, vertex)
         assert held['draw'] == 'own'
+
+
+def test_an_emitter_whose_blending_is_off_is_a_solid_thing_lying_over():
+    """CELEBRATE's ground sheet, FISSURE's dome, stones, coins and horns: 0x898 is nothing, so the blend word beside it says nothing."""
+    off = lg_particles.emitter('made', block(bytes_=[(0x898, 0), (0x89e, 1)]))
+    assert (off.get('solid'), off['blend']) == (True, 'over')
+    on = lg_particles.emitter('made', block(bytes_=[(0x89e, 1)]))
+    assert 'solid' not in on and on['blend'] == 'add'
+    stem = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'), 'bin', 'battle', 'waza', 'particle', 'ew606')
+    path = os.path.join(stem, 'ew606_bg_uplight.ptcl')
+    if not os.path.isfile(path):
+        pytest.skip('no Let\'s Go files here')
+    with open(path, 'rb') as f:
+        six = lg_particles.read(f.read())
+    assert [(e['name'], e.get('solid', False)) for e in six] == [(e['name'], e['name'] == 'zimen_base02') for e in six]
+    assert len(six) == 6 and any(e.get('solid') for e in six)

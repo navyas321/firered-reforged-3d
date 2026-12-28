@@ -206,7 +206,7 @@ pub(super) struct MadeTwo;
 /// What one bending material holds: the map and its cell, the particle's colour and alpha in 16ths, the strength now in 64ths,
 /// where map and mask lie, the mask, how it is laid on, and
 /// (1) whether the mask is read at the mesh's second places, (2) whether the mesh's points thin it.
-type BendState = (String, u32, [u8; 4], u16, [i16; 8], Option<String>, bool, bool, Option<[u8; 3]>, Option<String>, u8);
+type BendState = (String, u32, [u16; 4], u16, [i16; 8], Option<String>, bool, bool, Option<[u16; 3]>, Option<String>, u8);
 
 /// A sprite that bends what is behind it (the same way).
 #[derive(Component)]
@@ -480,12 +480,18 @@ pub(super) fn pose(
     mut c: Commands,
     models_up: Query<(Entity, &MadeModel)>,
     children: Query<&Children>,
+    culled: Query<(), (With<Mesh3d>, Without<bevy::camera::visibility::NoFrustumCulling>)>,
     mut players: Query<(&mut AnimationPlayer, Option<&AnimationGraphHandle>)>,
     faded: Query<(&MeshMaterial3d<Glow>, &Faded)>,
     mut glows: ResMut<Assets<Glow>>,
     clips: Res<Assets<AnimationClip>>,
 ) {
     for (root, model) in &models_up {
+        // Bevy drops a mesh by the box of its stored points, and a skinned one's are where it rests, not where its bones carry it:
+        // CELEBRATE's box, written 3 m over its place, fell to the ground and was never drawn (BUG-b2c8d680).
+        for part in children.iter_descendants(root).filter(|part| culled.contains(*part)) {
+            c.entity(part).try_insert(bevy::camera::visibility::NoFrustumCulling);
+        }
         for part in children.iter_descendants(root) {
             let Ok((worn, fade)) = faded.get(part) else { continue };
             if let Some(mut glow) = glows.get_mut(&worn.0) {
@@ -514,8 +520,28 @@ fn within(secs: f32, duration: Option<f32>) -> f32 {
     duration.map_or(secs, |d| secs.min(d - 1e-4))
 }
 
+/// A colour's step, by which a material is keyed: even steps of its value ON THE SCREEN, 64 to the unit. Let's Go's colours are
+/// light and go through the screen's curve; Diamond's are screen values already. Sixteenths of light turned a dark warm brown
+/// (0.048, 0.038, 0.021) into an olive with no blue (BUG-b2c8d680).
+fn keyed(v: f32, screen: bool) -> u16 {
+    let v = v.clamp(0., 15.);
+    let seen = if screen { v } else { Srgba::from(LinearRgba::rgb(v, 0., 0.)).red };
+    (seen * 64.).round() as u16
+}
+
+/// The colour a step holds, in the value it was given in.
+fn unkeyed(step: u16, screen: bool) -> f32 {
+    let seen = f32::from(step) / 64.;
+    if screen { seen } else { LinearRgba::from(Srgba::rgb(seen, 0., 0.)).red }
+}
+
+/// A step's colour and its alpha (sixteenths).
+fn held_colour([r, g, b, a]: [u16; 4], screen: bool) -> [f32; 4] {
+    [unkeyed(r, screen), unkeyed(g, screen), unkeyed(b, screen), f32::from(a) / 16.]
+}
+
 /// What one of the own materials is made from.
-type TwoState = (String, [u32; 2], [u8; 4], [u8; 3], Blend, Combine, bool, u8, [u8; 2], [i16; 15], u8, (u16, Option<[u32; 2]>, Option<[[u32; 4]; 3]>, Option<(String, Option<String>)>, [i16; 2]));
+type TwoState = (String, [u32; 2], [u16; 4], [u16; 3], Blend, Combine, bool, u8, [u8; 2], [i16; 15], u8, (u16, Option<[u32; 2]>, Option<[[u32; 4]; 3]>, Option<(String, Option<String>)>, [i16; 2]));
 
 /// The materials made so far in this battle, by picture, cell, colour in sixteenths and how it is laid on.
 #[derive(Default)]
@@ -523,7 +549,7 @@ pub(super) struct Made {
     quad: Option<Handle<Mesh>>,
     /// The meshes of mesh particles, by particle file and emitter.
     meshes: HashMap<(String, usize), Handle<Mesh>>,
-    materials: HashMap<(String, u32, [u8; 4], Blend), Handle<StandardMaterial>>,
+    materials: HashMap<(String, u32, [u16; 4], Blend), Handle<StandardMaterial>>,
     two: HashMap<TwoState, Handle<TwoColour>>,
     /// The materials of the parts ordered from their file's place: one for each particle, rewritten as it moves.
     ordered: HashMap<(String, usize, usize), (TwoState, i32, Handle<TwoColour>)>,
@@ -983,7 +1009,8 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let cover = if added_light { nearest_cover(&covers, &s.file, s.emitter) } else { None };
         // A card at the lens melts, where its emitter says how near (BILL's scene).
         let near = emitter.near_fade.map_or(1., |fade| made_move::near_fade_at(fade, camera.translation.distance(Vec3::from(s.pos))));
-        let step = [s.rgba[0], s.rgba[1], s.rgba[2], s.rgba[3] * near].map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
+        let [r, g, b] = [s.rgba[0], s.rgba[1], s.rgba[2]].map(|v| keyed(v, s.screen));
+        let step = [r, g, b, ((s.rgba[3] * near).clamp(0., 15.) * 16.).round() as u16];
         if step[3] == 0 {
             continue;
         }
@@ -1013,7 +1040,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             let mask = picture.second.as_deref().filter(|_| game);
             let added = game && s.blend == Blend::Add;
             // Two colours: the second in 16ths, as the own material's; what scales the shift is the maker's `scale`, else the mask.
-            let dark = s.second.filter(|_| game && s.combine == Combine::Mix).map(|v| v.map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8));
+            let dark = s.second.filter(|_| game && s.combine == Combine::Mix).map(|v| v.map(|v| keyed(v, s.screen)));
             let scale = picture.scale.as_deref().filter(|_| game);
             let seconds = emitter.mesh.is_some() && made_move::bend_mask_place([0.; 2], [1.; 2], &emitter.second_places) == [1.; 2];
             let thinned = emitter.mesh.as_ref().is_some_and(|m| m.alpha.len() == m.pos.len());
@@ -1025,9 +1052,9 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let map = image_of(kit, server, root, picture);
                     let mask_image = mask.map(|m| image_of(kit, server, root, m));
                     let scale_image = scale.map(|m| image_of(kit, server, root, m)).or_else(|| mask_image.clone());
-                    let [dr, dg, db] = dark.unwrap_or_default().map(|v| f32::from(v) / 16.);
+                    let [dr, dg, db] = dark.unwrap_or_default().map(|v| unkeyed(v, s.screen));
                     let (size, corner) = cell_of(picture, s.cell);
-                    let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
+                    let [r, g, b, a] = held_colour(step, s.screen);
                     let [one, over] = std::array::from_fn(|k| Vec4::from_array(std::array::from_fn(|i| f32::from(stands[4 * k + i]) / 64.)));
                     // (the map's wraps, then those of its second picture, the mask)
                     let [across, down, mask_across, mask_down] = picture.wraps();
@@ -1074,14 +1101,16 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         // The shift now, in shares of the picture, where the worn picture only shifts it.
         let push: [f32; 2] = emitter.shift.map_or([0., 0.], |own| own.map(|v| v * s.bend));
         // (every part of screen values: it is drawn onto a picture of screen values, screen_layer.rs)
-        let own = s.screen || strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || !emitter.sphere.is_empty() || emitter.mesh.is_some() && !emitter.ice.is_empty() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || emitter.signed || s.plus != [0.; 4] || emitter.alpha_ref.is_some() || stated || soft > 0. || s.water.is_some() || (s.screen || s.cut || emitter.alpha_test > 0. || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some() || cover.is_some() || emitter.order != 0 || emitter.picture_power > 0.) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen)) || tied.is_some();
+        // (a part whose game draws it with blending off is solid: the own material's solid lay writes its depth)
+        let solid = emitter.solid && s.blend == Blend::Over;
+        let own = s.screen || solid || strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || !emitter.sphere.is_empty() || emitter.mesh.is_some() && !emitter.ice.is_empty() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || emitter.signed || s.plus != [0.; 4] || emitter.alpha_ref.is_some() || stated || soft > 0. || s.water.is_some() || (s.screen || s.cut || emitter.alpha_test > 0. || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some() || cover.is_some() || emitter.order != 0 || emitter.picture_power > 0.) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen)) || tied.is_some();
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
             let second = second.unwrap_or(if light.is_some() { [s.rgba[0], s.rgba[1], s.rgba[2]] } else { Default::default() });
             // How it is laid on (`made_material`): added, solid where it lies over with its alpha taken for 1, premultiplied.
             let lay = laid_with(s.blend, emitter.premultiplied, emitter.solid);
-            let dark = second.map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
+            let dark = second.map(|v| keyed(v, s.screen));
             // A wearing picture: which way (2 once, 3 four times over; 4 and 5 the same after the point's own alpha; 0 none) and the alpha that
             // multiplies what is left, in 64ths.
             let worn_as: [u8; 2] = s.erode.map_or([0, 0], |[times, fade]| {
@@ -1107,8 +1136,8 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             let mut build = || {
                     let image = image_of(kit, server, root, picture);
                     let (size, corner) = cell_of(picture, s.cell);
-                    let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
-                    let [x, y, z] = dark.map(|v| f32::from(v) / 16.);
+                    let [r, g, b, a] = held_colour(step, s.screen);
+                    let [x, y, z] = dark.map(|v| unkeyed(v, s.screen));
                     // A lit mesh wears its light tables (it has no second sliding picture).
                     let worn = light.or(picture.second.as_deref().filter(|_| s.lie.is_some() || !(emitter.sphere.is_empty() && emitter.ice.is_empty()))).map(|second| held_as(kit, server, root, second, if light.is_some() { TABLE_MARK } else { "made:" }));
                     // (a lit mesh's tables and a map that shifts are read whole)
@@ -1213,7 +1242,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             .or_insert_with(|| {
                 let image = image_of(kit, server, root, picture);
                 let (size, corner) = cell_of(picture, s.cell);
-                let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
+                let [r, g, b, a] = held_colour(step, s.screen);
                 // The material cannot take light away: a subtracting picture darkens by its shape instead.
                 let ([r, g, b], alpha_mode) = match s.blend {
                     // (the two blends of the file's own are the own material's always: never here)
@@ -1374,6 +1403,85 @@ fn laid_with(blend: Blend, premultiplied: bool, solid: bool) -> u8 {
 
 #[cfg(test)]
 mod tests {
+    /// BUG-b2c8d680: CELEBRATE's box stands 3 m from where its points were written; Bevy drops a mesh by the box of those points.
+    #[test]
+    fn a_moves_model_is_seen_wherever_its_motion_carries_it() {
+        use bevy::prelude::*;
+        use bevy::camera::visibility::NoFrustumCulling;
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = bevy::ecs::world::World::new();
+        world.init_resource::<Assets<AnimationClip>>();
+        world.init_resource::<Assets<super::Glow>>();
+        let model = world.spawn(super::MadeModel { handle: 0, file: "box.glb".into(), motion: 0, clip: None, secs: 0., looks: Default::default() }).id();
+        let part = world.spawn((Mesh3d(Handle::default()), ChildOf(model))).id();
+        let elsewhere = world.spawn(Mesh3d(Handle::default())).id();
+        world.run_system_once(super::pose).expect("the system runs");
+        assert!(world.get::<NoFrustumCulling>(part).is_some(), "a piece is never thrown out by the box of its rest points");
+        assert!(world.get::<NoFrustumCulling>(elsewhere).is_none(), "and only a move's model is so");
+        let later = world.spawn((Mesh3d(Handle::default()), ChildOf(model))).id();
+        world.run_system_once(super::pose).expect("the system runs");
+        assert!(world.get::<NoFrustumCulling>(later).is_some(), "a mesh that comes with its scene a frame later too");
+    }
+
+    /// The made sprites as `lay` puts them on the stage, one emitter each: the materials are read from the app.
+    fn laid_made(emitter: made_move::Emitter, rgbas: &[[f32; 4]], screen: bool) -> App {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        app.init_asset::<Image>().init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<TwoColour>().init_asset::<Bend>();
+        let world = app.world_mut();
+        let kit = world.resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| world.resource_scope(|_, mut images: Mut<Assets<Image>>| Kit::new(&mut meshes, &mut images)));
+        world.insert_resource(kit);
+        let depth = world.resource_mut::<Assets<Image>>().add(Image::default());
+        let rgbas = rgbas.to_vec();
+        world.run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
+            mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
+            let files = std::collections::HashMap::from([("mist".to_string(), vec![emitter.clone()])]);
+            let sprites = rgbas.iter().map(|rgba| made_move::Sprite { water: None, file_place: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: *rgba, cell: 0, turn: 0., blend: Blend::Over,
+                second: None, combine: Combine::Product, screen, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4] });
+            let mut made = Made::default();
+            lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", sprites.map(|s| (s, &files)), &Transform::IDENTITY,
+                std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
+        }).unwrap();
+        app
+    }
+
+    fn pictured() -> made_move::Emitter {
+        made_move::Emitter { picture: Some(serde_json::from_str(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap()), ..Default::default() }
+    }
+
+    /// BUG-b2c8d680: a part whose game draws it with blending off (CELEBRATE's ground, stones, coins) is solid and writes depth.
+    #[test]
+    fn a_solid_part_of_lets_go_wears_the_solid_lay() {
+        let app = laid_made(made_move::Emitter { solid: true, ..pictured() }, &[[0.5, 0.4, 0.3, 1.]], false);
+        let twos = app.world().resource::<Assets<TwoColour>>();
+        let worn: Vec<_> = twos.iter().map(|(_, m)| (m.particle.added.x, bevy::pbr::Material::alpha_mode(m))).collect();
+        assert_eq!(worn.len(), 1, "the sprite wears the own material: {worn:?}");
+        assert_eq!(worn[0], (2., AlphaMode::Opaque));
+        assert!(app.world().resource::<Assets<StandardMaterial>>().is_empty(), "not the plain blended one");
+    }
+
+    /// BUG-b2c8d680: a colour rounded in sixteenths of light turned a dark warm brown (0.048, 0.038, 0.021) olive.
+    #[test]
+    fn a_dark_colour_keeps_its_tint() {
+        let app = laid_made(pictured(), &[[0.0476, 0.0379, 0.0212, 1.]], false);
+        let materials = app.world().resource::<Assets<StandardMaterial>>();
+        let held = materials.iter().map(|(_, m)| Srgba::from(m.base_color)).next().expect("the plain material");
+        let screen = [held.red, held.green, held.blue].map(|v| v * 255.);
+        assert!(screen.iter().zip([61., 55., 40.]).all(|(at, want)| (at - want).abs() <= 2.), "Let's Go's colour is light: {screen:?} on the screen");
+
+        let app = laid_made(pictured(), &[[0.03, 0.4, 0.8, 1.]], true);
+        let twos = app.world().resource::<Assets<TwoColour>>();
+        let held = twos.iter().map(|(_, m)| m.particle.first).next().expect("Diamond's wears the own material");
+        let screen = [held.x, held.y, held.z].map(|v| v * 255.);
+        assert!(screen.iter().zip([0.03, 0.4, 0.8]).all(|(at, want): (&f32, f32)| (at - want * 255.).abs() <= 2.), "Diamond's are screen values: {screen:?}");
+
+        let fade: Vec<[f32; 4]> = (0..60).map(|i| { let v = i as f32 / 59.; [v, v, v, 1.] }).collect();
+        let app = laid_made(pictured(), &fade, false);
+        let kept = app.world().resource::<Assets<StandardMaterial>>().len();
+        assert!((20..=65).contains(&kept), "a fade from black to white keeps no more than a material a step: {kept}");
+    }
+
     #[test]
     fn a_models_clip_holds_its_last_pose_past_its_end() {
         use bevy::prelude::*;

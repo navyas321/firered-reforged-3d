@@ -1,0 +1,7 @@
+{
+  "id": "moves-own-model-and-solid-parts",
+  "areas": "all",
+  "changes": "A move's own model is drawn wherever its motion carries it, a part its game draws solid is solid, and a dark colour keeps its tint",
+  "gains": "CELEBRATE's gift box falls into the light, stands and opens",
+  "at": "2.2.8"
+}
