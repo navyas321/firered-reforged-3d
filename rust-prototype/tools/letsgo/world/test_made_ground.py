@@ -1905,3 +1905,15 @@ def test_a_crest_that_faces_north_wears_the_cliff_s_lit_rock_not_its_shaded_brow
     mesh = made_ground.model_of({'course_grass': [north]}, wear, donor)['meshes'][0]
     lip = [p for p in struct.iter_unpack('<12f4B', mesh['data']) if p[2] / 100 < 1.95]
     assert lip and all(p[12] == 255 and p[13] == 255 for p in lip), {p[12:] for p in lip}
+
+
+def test_the_lip_of_a_dirt_top_wears_no_grass_fringe():
+    """SAFARI ZONE EAST's square grass tabs at the water: a path's north edge turned the cliff's grass fringe out over it (BUG-5e1a7c25)."""
+    zone = dict(kind='route', cells=['...', '...'], heights=[[31] * 3, [81] * 3], walls=['   '] * 2, floor=['ggg', 'ppp'],
+                floor_kinds=dict(g='grass', p='path'))
+    sides = made_ground.faces(zone, {}, lambda role: 'grass')['course_grass']
+    donor = dict(textures=[], materials=[dict(name='cliff03')])
+    wear = {'course_grass': (None, dict(whole=dict(fringed(1.0), material=0), half=dict(fringed(0.5), material=0)), 1.0)}
+    mesh = made_ground.model_of({'course_grass': sides}, wear, donor)['meshes'][0]
+    lip = [p for p in struct.iter_unpack('<12f4B', mesh['data']) if p[2] / 100 < 0.99]
+    assert lip and all(round(p[10], 3) == -0.05 for p in lip), {round(p[10], 2) for p in lip}
