@@ -1775,3 +1775,35 @@ def test_an_emitter_marked_to_fade_at_a_stop_says_over_how_many_frames():
     bending, hit = emitters('ew093_dist_hit01.ptcl'), emitters('ew093_hit.ptcl')
     assert (bending['dist_prim_sph01']['fade_out'], bending['dist_prim_ring01']['fade_out']) == (30, 30)
     assert 'fade_out' not in hit['flash_hit']
+
+
+def test_a_picture_scale_of_nothing_by_nothing_is_no_scale_given(monkeypatch):
+    """A component's first picture scale of 0 by 0 is taken as none given (1 by 1): read flat, the emitter would draw its picture's
+    middle point alone, and a twin of a drawn ring would draw nothing (Disarming Voice). A scale on one axis only stays as it is said."""
+    from types import SimpleNamespace
+    import bdsp_unity
+
+    def part(game_object, x, y):
+        return {'m_GameObject': {'m_PathID': game_object}, '_UvRotation': [{'x': 0.0}], '_UvScale0': [{'x': x, 'y': y}]}
+
+    trees = {'GameObject': {n: {'m_Name': 'e%d' % n} for n in (1, 2, 3)},
+             'ParticleSystem': {20 + n: {'m_GameObject': {'m_PathID': n}} for n in (1, 2, 3)},
+             'MonoBehaviour': {31: part(1, 0.0, 0.0), 32: part(2, 2.0, 1.0), 33: part(3, 0.0, 1.0)}}
+
+    class Bundles:
+        def __init__(self, data):
+            pass
+
+        def of_type(self, kind):
+            return [SimpleNamespace(path_id=i, tree=t) for i, t in trees.get(kind, {}).items()]
+
+        def typetree(self, o):
+            return o.tree
+
+    turned = {}
+    monkeypatch.setattr(bdsp_unity, 'Bundles', Bundles)
+    monkeypatch.setattr(bd_particles, 'emitter', lambda name, t, *held: turned.setdefault(name, held[-1]) and {'name': name})
+    monkeypatch.setattr(bd_particles, 'fires', lambda made: True)
+    monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
+    bd_particles.read(b'')
+    assert turned == {'e1': (0.0, 1.0, 1.0), 'e2': (0.0, 2.0, 1.0), 'e3': (0.0, 0.0, 1.0)}

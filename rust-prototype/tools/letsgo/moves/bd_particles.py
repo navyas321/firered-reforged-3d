@@ -205,6 +205,11 @@ def component_picture(image, sx, sy, across=1, down=1, turn=0.0):
     return out.transpose(Image.Transpose.FLIP_TOP_BOTTOM) if sy < 0 else out
 
 
+def scale_said(scale):
+    """A component's first picture scale as (across, down): 0 by 0 is taken as none given (1 by 1)."""
+    return (1.0, 1.0) if scale['x'] == 0 and scale['y'] == 0 else (scale['x'], scale['y'])
+
+
 def component_applies(mode, turn, sx, sy):
     """Whether the component's scale (and turn) is laid on the emitter's picture: cards, stretched cards and meshes (Unity's render
     modes 0, 1 and 4), unturned; a card (mode 0) also where it is turned by quarters."""
@@ -1454,7 +1459,8 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
         if images is not None and combiner_of(floats) == 'lightparam01':
             tables[t['m_GameObject']['m_PathID']] = tables_of(bundles, material, tree)
     # (a game object's first picture's turn and scale; a pushed part's are its places')
-    turns = {go: (t['_UvRotation'][0]['x'], t['_UvScale0'][0]['x'], t['_UvScale0'][0]['y'])
+    # (a scale of 0 by 0 is none given: our reading, BD's Disarming Voice draws such a ring's twin)
+    turns = {go: (t['_UvRotation'][0]['x'], *scale_said(t['_UvScale0'][0]))
              for go, t in controllers.items() if go not in pushes}
     out, off = [], switched_off(bundles)
     for o in bundles.of_type('ParticleSystem'):
