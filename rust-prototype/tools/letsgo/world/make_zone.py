@@ -5405,7 +5405,7 @@ def model_bounds(world):
     return bounds
 
 
-def made_blocked(rows, zone, pieces, log, hops=None):
+def made_blocked(rows, zone, pieces, log, hops=None, under=()):
     """(pieces, files) for the layers' `blocked` rows: nothing blocks unseen. In a town or on a route a tree is the town's tree and a fence, rock,
     bush or wall Let's Go's own length of it, joined in runs; in a room or a cave each is that kind's wall block (a fence keeps its own length).
     Another `what` is that model; what cannot be had is a wall block, never nothing."""
@@ -5466,7 +5466,7 @@ def made_blocked(rows, zone, pieces, log, hops=None):
             if zone['walls'][z][x] == 'r':
                 if masses is None:
                     tops_, faces_ = made_ground.rock_field(zone) if 'heights' in zone else ({}, {})
-                    masses = {**{c: f[0] for c, f in faces_.items()}, **tops_}
+                    masses = {c: h for c, h in ({c: f[0] for c, f in faces_.items()} | tops_).items() if c not in under}      # floor was laid there
                 # (a fall's cells show nothing of what lies beside them)
                 beside = lambda near: [(a, b) for a, b in near if 0 <= b < len(cells) and 0 <= a < len(cells[b]) and cells[b][a] not in '#~ '
                                        and (a, b) not in falls]
@@ -6527,7 +6527,7 @@ class Maker:
                 if blind:
                     rims = unseen.rims(world, name, zone, blind) if key else set()
                     ground = unseen.on_ground(world, name, zone, blind) if key else zone      # on a ledge, not under it
-                    hedges, theirs = made_blocked([dict(cell=list(c), what='wall', rim=c in rims) for c in blind], ground, pieces, log)
+                    hedges, theirs = made_blocked([dict(cell=list(c), what='wall', rim=c in rims) for c in blind], ground, pieces, log, under=() if key else housed)
                     if outdoor:
                         with open(DRESS, encoding='utf-8') as f:
                             pitch = json.load(f)['views']['open'][0]
