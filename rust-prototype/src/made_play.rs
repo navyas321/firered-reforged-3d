@@ -389,11 +389,33 @@ fn stage_drawn(in_world: bool, pipelines_idle: bool, since: &mut Option<u64>, ca
     pipelines_idle && card.done_since(*since.get_or_insert(card.extracts))
 }
 
+/// The views a move's cut is judged by: where it starts and where it ends; from the battle's own view (`from_home`) by its end
+/// alone. That start is not the move's to choose, and the user large before it refused every step that goes to the foe past him
+/// (SUPER FANG's bite seen from behind RATICATE, BUG-5e1a7c3c).
+fn judged(from_home: bool, from: View, to: View) -> Vec<View> {
+    if from_home { vec![to] } else { vec![from, to] }
+}
+
 #[cfg(test)]
 mod moves_stage_tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::ecs::world::World;
+
+    #[test]
+    fn a_step_to_the_foe_from_the_battles_own_view_is_judged_by_where_it_ends() {
+        let stand = |z: f32, height: f32, radius: f32| Stand { feet: Vec3::new(0., 0., z), height, radius };
+        let (user, foe) = (stand(2., 1.8, 1.), stand(-2., 0.9, 0.4));
+        // Home behind the user; the file's shot past him, on the foe.
+        let home = View { eye: Vec3::new(1.2, 1.6, 6.), look: Vec3::new(0., 0.6, -1.), lens: 42. };
+        let shot = View { eye: Vec3::new(1., 1., 0.3), look: Vec3::new(0., 0.4, -2.), lens: 34.5 };
+        let open = battle_sight::Sight::new(Vec::new(), Vec3::ZERO);
+        let clear = |clip: &[View]| clip.iter().all(|v| !battle_sight::crowded(*v, foe, &[user], battle_sight::CROWD)) && open.shot(clip, &[foe], &[user, foe], 0.);
+        let take = |clip: &[View]| battle_sight::taken(clip, None, foe.feet + Vec3::Y * 0.45, clear, clear);
+        assert_ne!(take(&[home, shot]), Taken::Stands, "the user fills the view the step starts from");
+        assert_eq!(take(&judged(true, home, shot)), Taken::Stands);
+        assert_eq!(judged(false, home, shot).len(), 2, "a cut between two of the file's own is judged whole");
+    }
 
     #[test]
     fn a_moves_model_is_not_drawn_ahead_of_its_own_movement() {
@@ -926,14 +948,14 @@ pub(super) fn draw(
                 let taken = cut.hold((sides, at.from, at.to), || {
                     let others: Vec<Stand> = stage.bodies.iter().filter(|(n, _)| n.is_none_or(|n| !named.contains(&n))).map(|(_, s)| *s).collect();
                     let bodies: Vec<Stand> = stage.bodies.iter().map(|(_, s)| *s).collect();
-                    let clip = [view(from), view(to)];
-                    let pair = other(at.to).map(|o| [view(pose(other(at.from).or(Some(o)))), view(pose(Some(o)))]);
+                    let clip = judged(at.from.is_none(), view(from), view(to));
+                    let pair = other(at.to).map(|o| judged(at.from.is_none(), view(pose(other(at.from).or(Some(o)))), view(pose(Some(o)))));
                     // (whom the file's own view has whole, another view must have whole and unhidden too)
                     let cast: Vec<Stand> = [a, b].into_iter().filter(|one| clip.iter().all(|v| battle_sight::holds_whole(*v, *one))).collect();
                     let open = battle_sight::Sight::default();
                     let (sight, floor) = stage.faces().unwrap_or((&open, own.feet.y));
                     let clear = |clip: &[View]| clip.iter().all(|v| !battle_sight::crowded(*v, own, &others, battle_sight::CROWD));
-                    let taken = battle_sight::taken(&clip, pair.as_ref().map(|p| &p[..]), about, clear, |c| clear(c) && sight.shot(c, &cast, &bodies, floor));
+                    let taken = battle_sight::taken(&clip, pair.as_deref(), about, clear, |c| clear(c) && sight.shot(c, &cast, &bodies, floor));
                     // (which view a cut got: a film's picture alone does not say)
                     info!("move camera: {taken:?}, eye {:.1} {:.1} {:.1} at frame {frame:.0}", clip[1].eye.x, clip[1].eye.y, clip[1].eye.z);
                     taken
@@ -945,7 +967,8 @@ pub(super) fn draw(
                             (from, to) = (pose(other(at.from).or(Some(o))), pose(Some(o)));
                         }
                     }
-                    Taken::Turned(degrees) => turn = Some((degrees, about)),
+                    // (from the battle's own view the turn grows with the glide: its start stands)
+                    Taken::Turned(degrees) => turn = Some((if at.from.is_none() { degrees * made_move::eased(at.ease, at.k) } else { degrees }, about)),
                     Taken::Home => (from, to) = (pose(None), pose(None)),
                 }
             }
