@@ -564,6 +564,23 @@ def card_turn(e, block):
     return e
 
 
+def born_turned(e, block):
+    """A card in its emitter's plane or flat (0x8aa 3, 4) born turned by its block's angles at 0x700, by chance at 0x710, about x or
+    y: its `turn3` as `own_turn` writes a mesh's, all three (a reading of program 3 of ew060_at_beam.ptcl: PSYBEAM's glow, a quarter
+    about x and y, lies along the beam). Turned about z alone it keeps `rotation`."""
+    born, chance = _three(block, 0x700), _three(block, 0x710)
+    if 'mesh' in e or block[0x8aa] not in (3, 4) or not any((born[0], born[1], chance[0], chance[1])):
+        return e
+    turn = []
+    for k in range(3):
+        high, wide = born[k] + abs(chance[k]) / 2, abs(chance[k])
+        high = high if high or not wide else wide / 2
+        turn.append([round(high, 4) + 0.0, round(wide / high, 4) if wide else 0.0])
+    e['turn3'] = turn
+    e.pop('rotation', None)
+    return e
+
+
 def plane(e, block):
     """`e` whose card stands in its emitter's own plane (0x8aa 3) with that plane's turn, as the file says it."""
     turn = _three(block, TURN)
@@ -602,8 +619,12 @@ def own_turn(e, block):
         wide = abs(chance[k]) + 2 * abs(either[k])
         high = high if high or not wide else wide / 2
         turn.append([round(high, 4) + 0.0, round(wide / high, 4) if wide else 0.0])
+    about = [0.0, 0.0]      # about z a mesh born turned about x or y too keeps its own (`rotation` says it for one that is not)
+    if 'rotation' not in e and (born[0] or born[1]) and born[2]:
+        high = born[2] + abs(chance[2]) / 2
+        about = [round(high, 4) + 0.0, round(abs(chance[2]) / high, 4) if chance[2] and high else 0.0]
     if 'turn_random' in e or any(v for v, _ in turn):
-        e['turn3'] = turn + [[0.0, 0.0]]
+        e['turn3'] = turn + [about]
     return e
 
 
@@ -810,6 +831,6 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                 turned(stand(made, block), block)
             if not world and 'stand' in ON:
                 plane(made, block)
-            out.append(faces_eye(cards_stand(lies_level(own_turn(half_turned(card_turn(made, block)), block), block)), block))
+            out.append(faces_eye(cards_stand(lies_level(own_turn(half_turned(born_turned(card_turn(made, block), block)), block), block)), block))
     born_together(out, own)
     return [e for e in out if not guide(e['name'])]

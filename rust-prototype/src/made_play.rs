@@ -516,7 +516,7 @@ fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye:
     // A card told which way it reaches (`particle_length`) lies along that way.
     let draw = if draw == "flat" && s.along.is_some() { "stretched" } else { draw };
     let rotation = match draw {
-        "flat" => Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2) * Quat::from_rotation_z(s.turn),
+        "flat" => s.turn3.map_or_else(|| Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2) * Quat::from_rotation_z(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z)),
         "upright" => Quat::from_rotation_y(back.x.atan2(back.z)) * Quat::from_rotation_z(s.turn),
         "stretched" => {
             // Its long side is its way, and it is rolled about that to face the eye as nearly as it can (the stretched mesh's

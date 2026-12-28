@@ -1259,6 +1259,12 @@ fn trail(e: &Emitter, start: f32, frame: f32, last: f32, at: &dyn Fn(f32) -> [f3
 
 /// The particles an emitter that starts at `start` has fired by `frame` and that may still live, as (their number, when born).
 /// Nothing is fired after `last`.
+/// `q` as the angles `[x, y, z]` a sprite hands on: turned about y, then x, then z.
+fn euler_yxz(q: bevy::math::Quat) -> [f32; 3] {
+    let (y, x, z) = q.to_euler(bevy::math::EulerRot::YXZ);
+    [x, y, z]
+}
+
 fn births(e: &Emitter, start: f32, frame: f32, last: f32, keep: f32) -> Vec<(u32, f32)> {
     let cycle = if e.again && e.duration > 0. { e.duration } else { f32::INFINITY };
     // (a prewarmed loop began a loop and a life before it was asked for)
@@ -2573,13 +2579,27 @@ impl Made {
         };
         // A part in its emitter's own plane stands as that emitter does in the world: the row's heading is turned about the upright
         // ahead of everything else (a card with no turn of the emitter's keeps its own in that plane, a mesh about the upright).
-        let turn3 = if e.draw == "own" {
+        // A card born turned (its `turn3`): the corner turns about y, then z (with the card's own turn), then x, inside the
+        // emitter's plane and the set's turn; a flat card lies first as a flat one does.
+        let born_card = e.mesh.is_none().then_some(e.turn3).flatten().zip(turn3).filter(|_| e.draw == "own" || e.draw == "flat").map(|(t, [x, ny, _])| {
+            use bevy::math::Quat;
+            let z = t[2][0] * (1. - t[2][1] * r(18)) + turn;
+            Quat::from_rotation_x(x) * Quat::from_rotation_z(z) * Quat::from_rotation_y(-ny)
+        });
+        let turn3 = if e.draw == "flat" {
+            born_card.map(|q| euler_yxz(q * bevy::math::Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)))
+        } else if e.draw == "own" {
             let yaw = origin(if follows { frame } else { born }).1;
             let still = if e.mesh.is_some() { [0., turn, 0.] } else { e.plane.map_or([0., 0., turn], |p| [p[0], p[1], turn + p[2]]) };
-            let [x, y, z] = turn3.unwrap_or(still);
+            let [x, y, z] = if born_card.is_some() { e.plane.unwrap_or_default() } else { turn3.unwrap_or(still) };
             // (and the set's own roll, which its place above took too)
             let [roll_x, _, roll_z] = self.set_roll(s.handle, if follows { frame } else { born });
-            Some([x + roll_x, y + yaw, z + roll_z])
+            let outer = [x + roll_x, y + yaw, z + roll_z];
+            Some(born_card.map_or(outer, |born| {
+                use bevy::math::Quat;
+                let [x, y, z] = outer;
+                euler_yxz(Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z) * born)
+            }))
         } else {
             turn3
         };
