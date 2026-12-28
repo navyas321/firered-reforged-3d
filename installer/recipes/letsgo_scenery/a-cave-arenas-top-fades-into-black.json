@@ -1,0 +1,9 @@
+{
+ "id": "a-cave-arenas-top-fades-into-black",
+ "areas": [
+  "battle"
+ ],
+ "changes": "In the cave battle arenas the rock darkens toward the top of the far wall and is black above it, so the wall no longer ends in a hard curved edge and no hanging rock is cut out of the black.",
+ "gains": "cave battles whose walls fade into the dark overhead, as in Let's Go",
+ "at": "2.2.5"
+}

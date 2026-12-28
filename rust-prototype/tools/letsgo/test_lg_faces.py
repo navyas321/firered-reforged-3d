@@ -42,15 +42,15 @@ def test_a_clip_s_track_is_written_as_the_cells_it_steps_through():
     got, report = block({'Hurt': HURT})
     hurt = got['clips']['Hurt']
     assert (hurt['frames'], hurt['fps']) == (21, 30)
-    assert hurt['tracks']['EyeL'] == [[0, 0.0, -0.75], [15, 0.0, -0.5], [17, 0.0, -0.25], [20, 0.0, 0.0]]
-    assert hurt['tracks']['Mouth'] == [[0, 0.0, 0.0], [4, -1.0, 0.0]]
+    assert hurt['tracks']['EyeL'] == [[0, 0.0, 0.75], [15, 0.0, 0.5], [17, 0.0, 0.25], [20, 0.0, 0.0]]
+    assert hurt['tracks']['Mouth'] == [[0, 0.0, 0.0], [4, 1.0, 0.0]]
     assert got['version'] == 1 and got['parts']['EyeL'] == dict(rest=[1.0, 0.0], scale=[2.0, 1.0])
     assert report == dict(parts=2, clips=1, unlisted=0)
 
 
 def test_a_held_face_is_listed_and_a_resting_one_is_not():
     got, _ = block({'Sleep': clip(EyeL={V: fixed(0.5)}), 'Idle': clip(EyeL={U: fixed(1.0), V: fixed(0.0)})})
-    assert got['clips'] == {'Sleep': dict(frames=21, fps=30, tracks={'EyeL': [[0, 0.0, -0.5]]})}
+    assert got['clips'] == {'Sleep': dict(frames=21, fps=30, tracks={'EyeL': [[0, 0.0, 0.5]]})}
 
 
 def test_a_material_no_mask_lists_is_counted_and_not_written():
@@ -59,11 +59,11 @@ def test_a_material_no_mask_lists_is_counted_and_not_written():
     assert 'BodyB' not in got['parts'] and got['clips'] == {} and report['unlisted'] == 1
 
 
-def test_an_axis_laid_once_keeps_the_plain_difference():
+def test_an_axis_laid_once_steps_the_same_way_by_its_own_scale():
     got, _ = block({'Hurt': clip(EyeL={U: fixed(1.5), V: fixed(0.25)})}, materials=[material('EyeL', scale=(1.0, 1.0))], layers=MASKS)
-    assert got['clips']['Hurt']['tracks']['EyeL'] == [[0, 0.5, -0.25]]
+    assert got['clips']['Hurt']['tracks']['EyeL'] == [[0, -0.5, 0.25]]
     got, _ = block({'Hurt': clip(EyeL={U: fixed(1.5), V: fixed(0.25)})}, materials=[material('EyeL', scale=(2.0, 2.0))])
-    assert got['clips']['Hurt']['tracks']['EyeL'] == [[0, 1.0, -0.5]]
+    assert got['clips']['Hurt']['tracks']['EyeL'] == [[0, -1.0, 0.5]]
 
 
 def test_no_layer_no_block():
@@ -100,13 +100,13 @@ def test_the_blink_is_shut_for_two_frames_and_half_shut_for_one():
     # the eye table: a cell every ten frames of 81
     table = clip(81, EyeL={V: keyed((0, 0.0), (10, 0.25), (20, 0.5), (30, 0.75))})
     got, _ = block({}, machines=dict(eye01=machine('eye01')), tables=dict(eye01=table))
-    assert got['blink'] == [[0.0, -0.5, 2], [0.0, -0.25, 1]]
+    assert got['blink'] == [[0.0, 0.5, 2], [0.0, 0.25, 1]]
 
 
 def test_the_expressions_are_the_cells_the_numbered_states_start_at():
     table = clip(81, Mouth={U: fixed(1.0), V: keyed((0, 0.0), (10, 0.25), (20, 0.5))})
     got, _ = block({}, machines=dict(mouth01=machine('mouth01')), tables=dict(mouth01=table))
-    assert got['expressions'] == {'mouth': {'1': [0.0, 0.0], '2': [0.0, -0.25], '3': [0.0, -0.5]}}
+    assert got['expressions'] == {'mouth': {'1': [0.0, 0.0], '2': [0.0, 0.25], '3': [0.0, 0.5]}}
 
 
 def test_the_mood_clips_follow_the_attack_clips():
@@ -118,7 +118,7 @@ def test_the_mood_clips_follow_the_attack_clips():
 
 
 def test_the_closed_step_is_the_clip_s_cell_less_the_resting_one():
-    assert eye_steps.face_shift((1.0, 0.5), (1.0, 0.0), (2.0, 1.0)) == (0.0, 0.5)          # PIKACHU: eye_closed [0.0, -0.5] in glTF
+    assert eye_steps.face_shift((1.0, 0.5), (1.0, 0.0), (2.0, 1.0)) == (0.0, -0.5)         # PIKACHU: eye_closed [0.0, 0.5] in glTF
     assert eye_steps.face_shift((1.0, 0.5), (1.0, 0.5), (1.0, 1.0)) == (0.0, 0.0)          # an eye standing shut takes no step
 
 
@@ -138,11 +138,11 @@ def test_pikachu_s_own_files_hold_keyed_faces_in_the_hit_the_faint_and_the_attac
             data = f.read()
     j = json.loads(data[20:20 + struct.unpack_from('<I', data, 12)[0]])
     faces = j['scenes'][0]['extras']['lg_faces']
-    assert faces['blink'] == [[0.0, -0.5, 2], [0.0, -0.25, 1]]
+    assert faces['blink'] == [[0.0, 0.5, 2], [0.0, 0.25, 1]]
     for name in ('Hurt', 'Faint', 'Attack'):
         tracks = faces['clips'][name]['tracks']
         assert len(tracks['EyeL']) > 2 and len(tracks['Mouth']) > 1, (name, tracks)
-    assert faces['clips']['Hurt']['tracks']['EyeL'][0] == [0, 0.0, -0.75]
-    assert faces['clips']['Sleep']['tracks']['EyeL'] == [[0, 0.0, -0.5]]
+    assert faces['clips']['Hurt']['tracks']['EyeL'][0] == [0, 0.0, 0.75]
+    assert faces['clips']['Sleep']['tracks']['EyeL'] == [[0, 0.0, 0.5]]
     closed = {m['name']: m['extras']['lg'].get('eye_closed') for m in j['materials'] if m['name'] in ('EyeL', 'EyeR')}
-    assert closed == {'EyeL': [0.0, -0.5], 'EyeR': [0.0, -0.5]}
+    assert closed == {'EyeL': [0.0, 0.5], 'EyeR': [0.0, 0.5]}

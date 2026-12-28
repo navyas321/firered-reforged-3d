@@ -32,7 +32,8 @@ def tracks(mat, clips, flip_v):
         keys = []
         for f in frames:
             value = [_held(mine[k][1] if k in mine else None, f, r) for k, r in zip(LAYER_KEYS, rest)]
-            du, dv = eye_steps.face_shift(value, rest, scale)
+            # (the iris's own translate as it was written before the face cells' rule: that rule was read for the eye's colour alone)
+            du, dv = (round((x - r) * (s if s >= 1.5 else 1.0), 4) for x, r, s in zip(value, rest, scale))
             shift = [du + 0.0, (-dv if flip_v else dv) + 0.0]
             if not keys or keys[-1][1:] != shift:
                 keys.append([f] + shift)
