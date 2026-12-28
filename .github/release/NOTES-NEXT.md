@@ -57,6 +57,8 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - In Lost Cave the ways out to the sides are holes in the wall's face, and the way south has its light on the floor.
 - In a Saffron City house the Pidgey no longer hides behind the sofa, and a house with a Pokémon of its own no longer has a second one of its kind beside it.
 - In the Resort Gorgeous house the two tall pieces are now yellow, and the joints along the foot of its wall stay inside the skirting.
+- Trainer Tower's posts have FireRed's dark ring with a small orange mark at the front.
+- A waterfall's white bands are wavy and soft at every row, not straight strips.
 - Trees stand whole: a fir's lower boughs reach its neighbour's, and a wood's edge has ferns and grass at its feet.
 - In Dotted Hole the wall behind a hole in the floor no longer stands open in a wedge.
 - At the head of a flight of steps on the Sevii Islands and in the Safari Zone there is no longer a dark square between two thin boards.
