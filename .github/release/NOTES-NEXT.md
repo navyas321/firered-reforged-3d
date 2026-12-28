@@ -66,7 +66,7 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - A spark, star or burst that is large at its birth is seen at that size in its first picture.
 - A battle no longer opens on a flat blue screen or a half-drawn field: the screen stays covered until the ground, the trees and the Pokémon are there.
 - SOLAR BEAM looks up into the sky with its ball and beam in the picture.
-- The rings, sparks and balls of many moves, EXPLOSION, FIRE SPIN and DOUBLE-EDGE among them, now grow and shrink as they appear.
+- The rings, sparks and balls of many moves, EXPLOSION, FIRE SPIN and DOUBLE-EDGE among them, now appear at the sizes the game's own files give them.
 - The rings of a stat going up climb from the body's middle to over the head, and no ring lies on the ground.
 - After your Pokémon faints, "Use next POKéMON?" is now written once.
 - While your Pokémon faints, the foe stays where it stands.
