@@ -477,6 +477,13 @@ fn through_lens(pos: &mut [f32; 3], along: &mut Option<[f32; 3]>, strip: &mut [(
     strip.iter_mut().for_each(|point| point.0 = place(point.0));
 }
 
+/// Let's Go's stand byte 6 (`along`): y the way it flies, x level across it (the way crossed with the upright; flying straight up,
+/// the world's x), z the third. The eye has no say (read from the emitters' own vertex programs).
+fn laid_along(way: Vec3) -> Quat {
+    let side = way.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
+    Quat::from_mat3(&Mat3::from_cols(side, way, side.cross(way)))
+}
+
 fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye: Quat) -> Transform {
     let [wide, long] = s.size;
     let back = eye * Vec3::Z;
@@ -494,6 +501,10 @@ fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye:
             };
             Quat::from_mat3(&Mat3::from_cols(up.cross(front), up, front)) * Quat::from_rotation_z(s.turn)
         }
+        "along" => match s.along.and_then(|way| Vec3::from(way).try_normalize()) {
+            Some(way) => laid_along(way) * Quat::from_rotation_z(s.turn),
+            None => eye * Quat::from_rotation_z(s.turn),
+        },
         // In its emitter's own plane: the emitter's turn, not the eye's.
         "own" => s.turn3.map_or_else(|| Quat::from_rotation_z(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z)),
         _ => eye * Quat::from_rotation_z(s.turn),
@@ -1167,6 +1178,10 @@ fn mesh_scale(s: &made_move::Sprite) -> Vec3 {
 /// lies along its flight (which the camera has already turned, where it flies before the lens).
 fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat, to_eye: Vec3) -> Quat {
     let rotation = s.turn3.map_or_else(|| Quat::from_rotation_y(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z));
+    if let Some(way) = s.along.filter(|_| draw == "along") {
+        let [end, about] = s.turn3.map_or([0.; 2], |[x, y, _]| [x, y]);
+        return laid_along(Vec3::from(way).normalize_or_zero()) * Quat::from_rotation_y(s.turn + about) * Quat::from_rotation_x(end);
+    }
     if let Some(way) = s.along.filter(|_| draw == "stretched") {
         // Laid along its way, rolled about it until its own z axis points at the eye (which face shows is a reading), then the
         // particle's own turns: about its length, and end for end (`made_move` leaves only those in a stretched mesh's turn).
@@ -1383,6 +1398,27 @@ mod tests {
         assert!(bolts.len() > 1 && !bolts[0].abs_diff_eq(bolts[1], 0.05), "{bolts:?}");
         for front in faces("[[0,0],[3.1416,0],[0,0]]") {
             assert!(front.abs_diff_eq(Vec3::X, 0.01), "{front:?}");
+        }
+    }
+
+    /// Let's Go's stand byte 6: its program builds the particle from its flight and the emitter's upright alone (the long side the
+    /// flight, the width level across it), so the eye's place turns neither a card nor a mesh of it.
+    #[test]
+    fn a_particle_laid_along_its_flight_is_never_turned_to_the_eye() {
+        use super::{drawn, made_move, mesh_turn};
+        use bevy::prelude::{Quat, Vec3};
+        let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+            {"count":1,"life":60,"size":[1,4,1],"draw":"along","speed":0.005,"direction":[0,0,1]}]}}"#;
+        let made = made_move::Made::parse(text).expect("the made-up move reads");
+        let s = made.sprites(10., |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. }).remove(0);
+        let way = Vec3::from(s.along.expect("it is told the way it flies"));
+        assert!(way.abs_diff_eq(Vec3::Z, 1e-3), "{way:?}");
+        for eye in [Quat::IDENTITY, Quat::from_rotation_y(1.2), Quat::from_rotation_x(-0.8)] {
+            let card = drawn("along", [0.; 3], false, &s, eye).rotation;
+            assert!((card * Vec3::Y).abs_diff_eq(way, 1e-4), "{:?}", card * Vec3::Y);
+            assert!((card * Vec3::Z).abs_diff_eq(Vec3::Y, 1e-4), "it lies level: {:?}", card * Vec3::Z);
+            let mesh = mesh_turn("along", &s, Quat::IDENTITY, eye * Vec3::Z);
+            assert!((mesh * Vec3::Y).abs_diff_eq(way, 1e-4) && (mesh * Vec3::Z).abs_diff_eq(Vec3::Y, 1e-4), "{mesh:?}");
         }
     }
 

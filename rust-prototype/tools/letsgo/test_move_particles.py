@@ -901,6 +901,7 @@ def test_a_lets_go_emitters_byte_says_how_its_cards_stand():
     draw = lambda kind: lg_particles.emitter('made', block(bytes_=[(0x8aa, kind)], floats=[(0x9c0, 1.0), (0x9c4, 8.0)])).get('draw')      # a long card
     assert [draw(k) for k in (0, 2, 4, 5)] == [None, 'upright', 'flat', 'stretched']      # 5: its long side lies along its flight
     assert draw(3) == 'own'                                                               # in its emitter's own plane (the kind 'own')
+    assert draw(6) == 'along'                     # its program lays it along its flight, on the level across it, never turned to the eye
 
 
 def test_a_square_card_that_goes_along_its_flight_keeps_facing_the_eye():
@@ -1122,8 +1123,8 @@ def test_a_mesh_of_stand_one_says_it_faces_the_eye():
 
 def test_a_card_whose_standing_is_not_known_says_so(monkeypatch):
     monkeypatch.setattr(lg_particles, 'ON', frozenset())
-    e = lg_particles.emitter('made', block(bytes_=[(0x8aa, 6)]))
-    assert 'stand 6' in e['unread'] and 'draw' not in e
+    e = lg_particles.emitter('made', block(bytes_=[(0x8aa, 7)]))
+    assert 'stand 7' in e['unread'] and 'draw' not in e
     assert 'unread' not in lg_particles.emitter('made', block(bytes_=[(0x8aa, 2)]))
     own = block(bytes_=[(0x8aa, 3)])
     assert 'draw' not in lg_particles.emitter('made', own) and 'stand 3' in lg_particles.emitter('made', own)['unread']
