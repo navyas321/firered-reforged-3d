@@ -1124,6 +1124,10 @@ pub struct Sprite {
     pub through: bool,
     /// Where its particle file stands, where that file holds a stretched mesh: the place its parts are ordered at in the draw.
     pub file_place: Option<[f32; 3]>,
+    /// Let's Go: the body its set is placed on (the `who` of the set's latest `particle_place`), and the set's turn (the frame its
+    /// step starts, the step's place in the file). A part that tests no depth is painted by this turn (`lifts`). None: a set placed on
+    /// no body, or before the lens.
+    pub turn_of: Option<(usize, u32, u32)>,
     /// A mesh's fade by the view angle (`view_fade_at`), done by its program.
     pub view_fade: Option<[f32; 2]>,
     /// A bent part's strength now (`bend_share` of its life).
@@ -2320,7 +2324,7 @@ impl Made {
     /// Every particle alive at a frame. `anchor` gives a Pokemon's point (the user 0, the target 1; the game's node number).
     pub fn sprites(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Vec<Sprite> {
         let mut out = Vec::new();
-        for s in self.steps.iter().filter(|s| s.what == "particle" && s.at <= frame && s.from <= frame && (frame <= s.to.max(s.at) || self.outlives && !self.lets_go())) {
+        for (step, s) in self.steps.iter().enumerate().filter(|(_, s)| s.what == "particle" && s.at <= frame && s.from <= frame && (frame <= s.to.max(s.at) || self.outlives && !self.lets_go())) {
             let Some(emitters) = self.files.get(&s.file) else { continue };
             let s = &Step { sized: self.sized_by("particle_place", s.handle, frame, &anchor), ..s.clone() };
             let lens = self.before_lens(s, frame);
@@ -2381,6 +2385,10 @@ impl Made {
             // The latest stencil command by now.
             let behind = view && self.steps.iter().rev().find(|p| p.what == "stencil" && p.at <= frame).is_some_and(|p| p.on != 0);
             out[first..].iter_mut().for_each(|one| (one.lens, one.view, one.behind) = (lens, view, behind));
+            let body = self.steps.iter().rev().find(|p| p.what == "particle_place" && p.handle == s.handle && p.at <= frame).filter(|_| self.lets_go() && !lens);
+            if let Some(body) = body {
+                out[first..].iter_mut().for_each(|one| one.turn_of = Some((body.who, s.at.max(0.) as u32, step as u32)));
+            }
             // A tube aimed at a target has its own place far up the beam, behind the lens in a shot at the target: the parts of its
             // file are ordered in the draw from where the file stands.
             if !lens && emitters.iter().any(|e| e.mesh.is_some() && e.draw == "stretched") {
@@ -2943,7 +2951,7 @@ impl Made {
                 false => placed(&e.places, if e.places_by_life { t } else { age }, r(30), wraps),
             }
         });
-        let sprite = Sprite { water: None, plus, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
+        let sprite = Sprite { water: None, plus, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, turn_of: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
             // Each particle's own chance place, by the number `placed` takes for a card's.
             let at: [[f32; 2]; 2] = std::array::from_fn(|i| {
                 let [from, chance] = [&e.slide_at, &e.slide_chance].map(|v| v.get(i).copied().unwrap_or([0.; 2]));

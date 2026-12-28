@@ -1008,20 +1008,12 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         }
     }
     let tied = tied_order(&sprites);
-    for ((mut s, files), tied) in sprites.into_iter().zip(tied) {
+    let lifted = if world { vec![None; sprites.len()] } else { lifts(&sprites, &tied, &covers, camera) };
+    for (((mut s, files), tied), lifted) in sprites.into_iter().zip(tied).zip(lifted) {
         let Some(emitter) = files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
         let Some(picture) = emitter.picture.as_ref() else { continue };
         let strip = !s.strip.is_empty();
-        // A card of added light (not a mesh, not flat on the ground, not a trail) listed after a covering part of its file.
-        let added_light = !s.screen && matches!(s.blend, Blend::Add | Blend::Screen) && !strip && emitter.mesh.is_none() && emitter.draw != "flat";
-        let mut cover = if added_light { nearest_cover(&covers, &s.file, s.emitter) } else { None };
-        // An added mesh listed after a covering part of the very same shape is its glow, and lies over it wherever it stands
-        // (PSYBEAM's hit: `top_add` on `top`, BUG-5e1a7bfd).
-        let glow = !s.screen && matches!(s.blend, Blend::Add | Blend::Screen) && !strip && tied.is_none();
-        if let Some(mesh) = emitter.mesh.as_ref().filter(|_| glow) {
-            let doubled = |n: usize| files.get(&s.file).and_then(|f| f.get(n)).and_then(|e| e.mesh.as_ref()).is_some_and(|m| m.pos == mesh.pos && m.uv == mesh.uv);
-            cover = covers.get(&s.file).into_iter().flatten().filter(|(n, _)| *n < s.emitter && doubled(*n)).map(|(_, depth)| *depth).reduce(f32::max);
-        }
+        let cover = cover_of(&s, files, emitter, tied, &covers);
         // A card at the lens melts, where its emitter says how near (BILL's scene).
         let near = emitter.near_fade.map_or(1., |fade| made_move::near_fade_at(fade, camera.translation.distance(Vec3::from(s.pos))));
         if shows_nothing(s.rgba[3], s.erode, near) {
@@ -1117,7 +1109,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         // The shift now, in shares of the picture, where the worn picture only shifts it.
         let push: [f32; 2] = emitter.shift.map_or([0., 0.], |own| own.map(|v| v * s.bend));
         // (every part of screen values: it is drawn onto a picture of screen values, screen_layer.rs)
-        let own = s.screen || strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || !emitter.sphere.is_empty() || emitter.mesh.is_some() && !emitter.ice.is_empty() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || emitter.signed || s.plus != [0.; 4] || emitter.alpha_ref.is_some() || stated || soft > 0. || s.water.is_some() || (s.screen || s.cut || emitter.alpha_test > 0. || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some() || cover.is_some() || emitter.order != 0 || emitter.picture_power > 0.) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen)) || tied.is_some();
+        let own = s.screen || strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || !emitter.sphere.is_empty() || emitter.mesh.is_some() && !emitter.ice.is_empty() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || emitter.signed || s.plus != [0.; 4] || emitter.alpha_ref.is_some() || stated || soft > 0. || s.water.is_some() || (s.screen || s.cut || emitter.alpha_test > 0. || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some() || cover.is_some() || lifted.is_some() || emitter.order != 0 || emitter.picture_power > 0.) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen)) || tied.is_some();
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
@@ -1168,10 +1160,12 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     TwoColour { particle, picture: image, worn, shine, last, through: s.through, blend: s.blend, depth: depth.clone(), order: 0. }
             };
             let mut part = 0;               // an ordered part's number among its file's and emitter's
-            let material = if s.file_place.is_none() && cover.is_none() && tied.is_none() && emitter.order == 0 {
+            let material = if s.file_place.is_none() && cover.is_none() && lifted.is_none() && tied.is_none() && emitter.order == 0 {
                 made.two.entry(state.clone()).or_insert_with(|| twos.add(build())).clone()
             } else {
                 let order = order_bias(camera, s.file_place, cover, s.emitter, place.translation) + tied.unwrap_or(0.) + said_bias(emitter.order);
+                // (never under what its set's turn lays it over)
+                let order = lifted.map_or(order, |to| order.max(to - view_depth(camera, place.translation)));
                 // (to the millimetre: a material is rewritten only where it changes)
                 let at = (order * 1000.).round() as i32;
                 let nth = ordered.entry((s.file.clone(), s.emitter)).or_default();
@@ -1201,7 +1195,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                 at.7 |= 128;
                 let mut own = twos.get(&material).cloned().expect("the material just made");
                 own.particle.added.x = 6.;
-                if s.file_place.is_none() && tied.is_none() && emitter.order == 0 {
+                if s.file_place.is_none() && lifted.is_none() && tied.is_none() && emitter.order == 0 {
                     return made.two.entry(at).or_insert_with(|| twos.add(own)).clone();
                 }
                 // An ordered part's floor holds that part's order: its own entry, rewritten as the part's is.
@@ -1333,6 +1327,87 @@ fn tied_order<'a>(sprites: &[(made_move::Sprite, &'a std::collections::HashMap<S
         *at.entry(*place).or_default() += 1;
     }
     sprites.iter().zip(&shared).map(|((s, _), place)| place.filter(|p| at[p] > 1).map(|_| 0.01 * s.emitter as f32)).collect()
+}
+
+fn view_depth(camera: &Transform, p: Vec3) -> f32 {
+    (camera.rotation.inverse() * (p - camera.translation)).z
+}
+
+/// The view depth of the covering part a light of its own file is drawn over (`order_bias`): the nearest listed ahead of a card of
+/// added light (not a mesh, not flat on the ground, not a trail), or, for an added mesh, of the covering meshes of the very same
+/// shape, whose glow it is and lies over wherever it stands (PSYBEAM's hit: `top_add` on `top`, BUG-5e1a7bfd).
+fn cover_of(s: &made_move::Sprite, files: &HashMap<String, Vec<made_move::Emitter>>, emitter: &made_move::Emitter, tied: Option<f32>, covers: &HashMap<String, Vec<(usize, f32)>>) -> Option<f32> {
+    let glow = !s.screen && matches!(s.blend, Blend::Add | Blend::Screen) && s.strip.is_empty();
+    match emitter.mesh.as_ref() {
+        Some(mesh) if glow && tied.is_none() => {
+            let doubled = |n: usize| files.get(&s.file).and_then(|f| f.get(n)).and_then(|e| e.mesh.as_ref()).is_some_and(|m| m.pos == mesh.pos && m.uv == mesh.uv);
+            covers.get(&s.file).into_iter().flatten().filter(|(n, _)| *n < s.emitter && doubled(*n)).map(|(_, depth)| *depth).reduce(f32::max)
+        }
+        None if glow && emitter.draw != "flat" => nearest_cover(covers, &s.file, s.emitter),
+        _ => None,
+    }
+}
+
+/// A part that tests no depth reads none, so only its turn says what it lies over (BUG-5e1a7bfd: PSYBEAM's hit lights lay under the
+/// beam's head, which stands 19 cm nearer the lens). Let's Go lays the sets in the order the move's steps start them and a set's
+/// parts in the order its file lists them. Among the sets of one move placed on one body, a part that tests no depth is painted over
+/// every covering part (not added, not screened) laid ahead of it, and a covering part over every no-depth part laid ahead of it.
+/// For each sprite, the view depth it is raised to, 0.01 m over what it must lie over and in the turn's order; none where it lies
+/// there already. Two parts that both test depth stay as their distance has them.
+fn lifts(sprites: &[(made_move::Sprite, &HashMap<String, Vec<made_move::Emitter>>)], tied: &[Option<f32>], covers: &HashMap<String, Vec<(usize, f32)>>, camera: &Transform) -> Vec<Option<f32>> {
+    struct Part {
+        at: usize,
+        /// Its move's files and its body; its set's start and step, and its number in the file.
+        body: (usize, usize),
+        turn: (u32, u32, usize),
+        stands: f32,
+        drawn: f32,
+        through: bool,
+        covering: bool,
+    }
+    let mut parts: Vec<Part> = sprites.iter().zip(tied).enumerate().filter_map(|(at, ((s, files), tied))| {
+        let emitter = files.get(&s.file)?.get(s.emitter)?;
+        let (who, start, step) = s.turn_of?;
+        if s.screen || s.lens || !s.strip.is_empty() || emitter.picture.is_none() || shows_nothing(s.rgba[3], s.erode, 1.) {
+            return None;
+        }
+        let stands = view_depth(camera, Vec3::from(s.pos));
+        let cover = cover_of(s, files, emitter, *tied, covers);
+        let drawn = stands + order_bias(camera, s.file_place, cover, s.emitter, Vec3::from(s.pos)) + tied.unwrap_or(0.) + said_bias(emitter.order);
+        let covering = !matches!(s.blend, Blend::Add | Blend::Screen);
+        Some(Part { at, body: (std::ptr::from_ref(*files) as usize, who), turn: (start, step, s.emitter), stands, drawn, through: s.through, covering })
+    }).collect();
+    parts.sort_by_key(|p| (p.body, p.turn));
+    let mut out = vec![None; sprites.len()];
+    for body in parts.chunk_by_mut(|a, b| a.body == b.body) {
+        // The nearest drawn of the covering parts and of the no-depth parts laid so far, and of the raised ones.
+        let (mut covering, mut through, mut raised) = (None::<f32>, None::<f32>, None::<f32>);
+        for one in body.chunk_by_mut(|a, b| a.turn == b.turn) {
+            let farthest = one.iter().map(|p| p.stands).fold(f32::MAX, f32::min);
+            for p in one.iter_mut() {
+                let under = [covering.filter(|_| p.through), through.filter(|_| p.covering)].into_iter().flatten().reduce(f32::max);
+                if let Some(under) = under.filter(|u| p.drawn <= *u) {
+                    // (two particles of one emitter keep their own distance order)
+                    p.drawn = raised.map_or(under, |r| r.max(under)) + 0.01 + ((p.stands - farthest) * 0.001).min(0.005);
+                    out[p.at] = Some(p.drawn);
+                }
+            }
+            // (the parts of one emitter are laid at once: none lies over another for this)
+            for p in one.iter() {
+                let nearer = |held: Option<f32>| Some(held.map_or(p.drawn, |h| h.max(p.drawn)));
+                if p.covering {
+                    covering = nearer(covering);
+                }
+                if p.through {
+                    through = nearer(through);
+                }
+                if out[p.at].is_some() {
+                    raised = nearer(raised);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// What is added to a part's view depth for the order number its renderer says: the lower number is drawn later, whatever
@@ -1813,7 +1888,7 @@ mod tests {
     fn a_card_in_its_emitters_plane_does_not_turn_with_the_eye() {
         let s = made_move::Sprite {
             water: None,
-            file_place: None,
+            file_place: None, turn_of: None,
             file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 1.], deep: 1., rgba: [1.; 4], cell: 0, turn: 0.5, blend: made_move::Blend::Over,
             second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
             lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4],
@@ -1866,7 +1941,7 @@ mod tests {
             water: None,
             file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 1.], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: made_move::Blend::Over,
             second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
-            lens: false, view: false, behind: false, strip: vec![([0.; 3], [1.; 4]), (tail, [1.; 4])], lie: None, apart: None, bend: 1., plus: [0.; 4], file_place: None,
+            lens: false, view: false, behind: false, strip: vec![([0.; 3], [1.; 4]), (tail, [1.; 4])], lie: None, apart: None, bend: 1., plus: [0.; 4], file_place: None, turn_of: None,
         }
     }
 
@@ -1925,7 +2000,7 @@ mod tests {
         // VINE WHIP's hit spark, 30 units nearer the eye than the foe's middle where it is placed.
         let mut s = made_move::Sprite {
             water: None,
-            file_place: None,
+            file_place: None, turn_of: None,
             file: "f".into(), emitter: 0, pos: [0., 1., -3.], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: made_move::Blend::Over,
             second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
             lens: false, view: false, behind: false, strip: vec![([0., 0., 0.], [1.; 4])], lie: None, apart: None, bend: 1., plus: [0.; 4],
@@ -1945,7 +2020,7 @@ mod tests {
     fn a_stretched_card_lies_along_its_flight() {
         let mut s = made_move::Sprite {
             water: None,
-            file_place: None,
+            file_place: None, turn_of: None,
             file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 5.], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: made_move::Blend::Over,
             second: None, combine: made_move::Combine::Product, screen: false, along: Some([0., 0., -1.]), turn3: None, cut: false, erode: None, through: false, view_fade: None,
             lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4],
@@ -1984,7 +2059,7 @@ mod tests {
             let files = std::collections::HashMap::from([("f".to_string(), vec![
                 made_move::Emitter { picture: Some(picture()), ..Default::default() },
                 made_move::Emitter { picture: Some(picture()), bend: Some([0.1, 0.1]), ..Default::default() }])]);
-            let sprite = |emitter| made_move::Sprite { water: None, file_place: None, file: "f".into(), emitter, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
+            let sprite = |emitter| made_move::Sprite { water: None, file_place: None, turn_of: None, file: "f".into(), emitter, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
                 second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: true, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4] };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite(0), &files), (sprite(1), &files)].into_iter(), &Transform::IDENTITY,
@@ -2030,7 +2105,7 @@ mod tests {
             mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap();
             let files = std::collections::HashMap::from([("mist".to_string(), vec![made_move::Emitter { picture: Some(picture), soft, signed, ..Default::default() }])]);
-            let sprite = made_move::Sprite { water: None, file_place: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1., 1., 1., alpha], cell: 0, turn: 0., blend,
+            let sprite = made_move::Sprite { water: None, file_place: None, turn_of: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1., 1., 1., alpha], cell: 0, turn: 0., blend,
                 second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4] };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
@@ -2080,7 +2155,7 @@ mod tests {
             mut held_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>)>| {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap();
             let files = std::collections::HashMap::from([("mist".to_string(), vec![made_move::Emitter { picture: Some(picture), ..Default::default() }])]);
-            let sprite = made_move::Sprite { water: None, file_place: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend,
+            let sprite = made_move::Sprite { water: None, file_place: None, turn_of: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend,
                 second: None, combine: Combine::Product, screen, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4] };
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
                 std::iter::empty(), held_two.iter_mut(), std::iter::empty(), (), (&lent, false, false));
@@ -2108,7 +2183,7 @@ mod tests {
     }
 
     fn part(file: &str, emitter: usize, pos: [f32; 3]) -> made_move::Sprite {
-        made_move::Sprite { water: None, file_place: None, file: file.into(), emitter, pos, size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: if emitter == 2 { Blend::Add } else { Blend::Over },
+        made_move::Sprite { water: None, file_place: None, turn_of: None, file: file.into(), emitter, pos, size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: if emitter == 2 { Blend::Add } else { Blend::Over },
             second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), plus: [0.; 4], apart: None, lie: None, bend: 0. }
     }
 
@@ -2168,6 +2243,137 @@ mod tests {
         let ((near, over), (far, under)) = (at(0), at(1));
         assert!(near > far, "the shard stands nearer the lens: {near} {far}");
         assert!(far - 9. + under > near - 9. + over, "and the ball is drawn over it: {drawn:?}");
+    }
+
+    /// The sprites of a made-up or cut-down move as `lay` paints them from a lens 9 m off: (file, row, where it stands in view depth,
+    /// that plus its material's order: the greater is painted later).
+    fn painted(text: &str, frame: f32, anchor: impl Fn(usize, u32) -> made_move::Anchor + Send + Sync + 'static) -> Vec<(String, usize, f32, f32)> {
+        use bevy::ecs::system::RunSystemOnce;
+        let (mut app, depth) = lay_app();
+        let camera = Transform::from_xyz(0., 0., 9.);
+        let parsed = made_move::Made::parse(text).expect("the move reads");
+        app.world_mut().run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
+            mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
+            let sprites: Vec<_> = parsed.sprites(frame, &anchor).into_iter().filter(|s| !super::shows_nothing(s.rgba[3], s.erode, 1.)).collect();
+            let stood: Vec<(String, usize, f32)> = sprites.iter().map(|s| (s.file.clone(), s.emitter, s.pos[2] - 9.)).collect();
+            let mut made = Made::default();
+            lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", sprites.into_iter().map(|s| (s, &parsed.files)), &camera,
+                std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
+            let mut counted: std::collections::HashMap<(String, usize), usize> = Default::default();
+            stood.into_iter().map(|(file, row, z)| {
+                let nth = counted.entry((file.clone(), row)).or_default();
+                let order = made.ordered.get(&(file.clone(), row, *nth)).and_then(|(_, _, h)| twos.get(h)).map_or(0., |m| m.order);
+                *nth += 1;
+                (file, row, z, z + order)
+            }).collect::<Vec<_>>()
+        }).unwrap()
+    }
+
+    /// (lowest, highest) of the painted values of one row of one file.
+    fn span(drawn: &[(String, usize, f32, f32)], file: &str, row: usize) -> (f32, f32) {
+        let of = drawn.iter().filter(|d| d.0 == file && d.1 == row).map(|d| d.3);
+        let (low, high) = of.fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(v), h.max(v)));
+        assert!(low <= high, "{file} {row} is not drawn: {drawn:?}");
+        (low, high)
+    }
+
+    const ADDED_CARD: &str = r#"{"count":1,"life":60,"size":[50,50,50],"blend":"add","through":true,"follows":true,"picture":{"file":"c.png","across":1,"down":1,"frames":1}}"#;
+    const COVERING_CARD: &str = r#"{"count":1,"life":60,"size":[50,50,50],"through":true,"follows":true,"picture":{"file":"c.png","across":1,"down":1,"frames":1}}"#;
+    const HEAD: &str = r#"{"count":1,"life":60,"size":[1,1,1],"draw":"own","follows":true,"mesh":{"pos":[[0,0,0],[10,0,0],[0,10,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]},"picture":{"file":"h.png","across":1,"down":1,"frames":1}}"#;
+
+    /// Sets as (file, start, body, how far toward the lens in cm).
+    fn sets(sets: &[(&str, u32, u32, f32)], files: &[(&str, Vec<&str>)]) -> String {
+        let steps: Vec<String> = sets.iter().enumerate().map(|(n, (file, at, who, near))| {
+            format!(r#"{{"at":{at},"to":60,"do":"particle","handle":{n},"file":"{file}"}},{{"at":{at},"to":{at},"do":"particle_place","handle":{n},"who":{who},"node":5,"pos":[0,0,{near}]}}"#)
+        }).collect();
+        let files: Vec<String> = files.iter().map(|(name, rows)| format!(r#""{name}":[{}]"#, rows.join(","))).collect();
+        format!(r#"{{"format":1,"move":{{"game":"letsgo","rate":30,"end":100,"steps":[{}]}},"files":{{{}}}}}"#, steps.join(","), files.join(","))
+    }
+
+    fn middle(_: usize, _: u32) -> made_move::Anchor {
+        made_move::Anchor { pos: [0.; 3], yaw: 0. }
+    }
+
+    #[test]
+    fn a_no_depth_part_lies_over_a_covering_part_of_a_set_started_ahead_on_its_body() {
+        let files = [("head", vec![HEAD]), ("hit", vec![ADDED_CARD, ADDED_CARD])];
+        let drawn = painted(&sets(&[("head", 0, 1, 20.), ("hit", 7, 1, 0.)], &files), 20., middle);
+        assert!(span(&drawn, "hit", 0).0 > span(&drawn, "head", 0).1 && span(&drawn, "hit", 1).0 > span(&drawn, "head", 0).1, "over the head: {drawn:?}");
+        // The same cards on the other body, and with the head's set started later, lie where their distance has them.
+        for moved in [[("head", 0, 1, 20.), ("hit", 7, 0, 0.)], [("head", 7, 1, 20.), ("hit", 0, 1, 0.)]] {
+            let drawn = painted(&sets(&moved, &files), 20., middle);
+            assert!(span(&drawn, "hit", 1).1 < span(&drawn, "head", 0).0, "not raised: {drawn:?}");
+        }
+    }
+
+    #[test]
+    fn a_covering_part_lies_over_a_no_depth_part_laid_ahead_of_it() {
+        let near = r#"{"count":1,"life":60,"size":[50,50,50],"through":true,"follows":true,"radius":[100,100,100],"shape":"points","points":[[0,0,0.3,0,0,0]],"picture":{"file":"c.png","across":1,"down":1,"frames":1}}"#;
+        let covering = r#"{"count":1,"life":60,"size":[50,50,50],"follows":true,"picture":{"file":"c.png","across":1,"down":1,"frames":1}}"#;
+        let drawn = painted(&sets(&[("f", 0, 1, 0.)], &[("f", vec![near, covering])]), 20., middle);
+        let (first, second) = (drawn.iter().find(|d| d.1 == 0).unwrap(), drawn.iter().find(|d| d.1 == 1).unwrap());
+        assert!(first.2 > second.2 + 0.2, "the first stands nearer the lens: {drawn:?}");
+        assert!(second.3 > first.3, "and the covering card listed after it lies over it: {drawn:?}");
+        // An added mesh that tests depth is left where it stands (an added card would be lifted by the in-file rule already).
+        let added = HEAD.replace(r#""follows":true"#, r#""follows":true,"blend":"add""#);
+        let drawn = painted(&sets(&[("f", 0, 1, 0.)], &[("f", vec![near, &added])]), 20., middle);
+        assert!(drawn.iter().all(|d| (d.3 - d.2).abs() < 1e-4), "nothing is raised: {drawn:?}");
+    }
+
+    #[test]
+    fn no_depth_parts_of_two_sets_at_one_place_are_painted_in_the_order_the_sets_start() {
+        let files = [("a", vec![ADDED_CARD, ADDED_CARD]), ("b", vec![COVERING_CARD, ADDED_CARD])];
+        let drawn = painted(&sets(&[("a", 0, 1, 0.), ("b", 7, 1, 0.)], &files), 20., middle);
+        assert!(span(&drawn, "b", 0).0 > span(&drawn, "a", 1).1, "the later set over the earlier one's last card: {drawn:?}");
+        assert!(span(&drawn, "b", 1).0 > span(&drawn, "b", 0).1, "and its own light over that: {drawn:?}");
+    }
+
+    #[test]
+    fn parts_raised_together_keep_the_turn_and_their_own_distance() {
+        // Two particles of one emitter, the older one nearer the lens (10 cm a frame toward it), and one of the next emitter.
+        let two = r#"{"count":1,"every":5,"duration":6,"life":60,"size":[50,50,50],"through":true,"speed":10,"direction":[0,0,1],"picture":{"file":"c.png","across":1,"down":1,"frames":1}}"#;
+        let files = [("head", vec![HEAD]), ("f", vec![two, COVERING_CARD])];
+        let drawn = painted(&sets(&[("head", 0, 1, 200.), ("f", 1, 1, 0.)], &files), 8., middle);
+        let mut of_two: Vec<_> = drawn.iter().filter(|d| d.0 == "f" && d.1 == 0).map(|d| (d.2, d.3)).collect();
+        of_two.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert!(of_two.len() == 2 && of_two[1].0 > of_two[0].0 + 0.1, "two particles at two distances: {drawn:?}");
+        assert!(of_two[0].1 > span(&drawn, "head", 0).1, "both over the head: {drawn:?}");
+        assert!(of_two[1].1 > of_two[0].1, "the nearer stays over the farther: {drawn:?}");
+        assert!(span(&drawn, "f", 1).0 > of_two[1].1, "the next emitter over both: {drawn:?}");
+    }
+
+    /// PSYBEAM's made rows (the head and its glow of `ew060_df_beam`, all of `ew060_df_hit01`, a three-point mesh for the head's) and
+    /// the move's own steps at 77 and 84.
+    const PSYBEAM: &str = r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":195,"steps":[{"at":77,"to":178,"do":"particle","handle":4,"file":"ew060_df_beam.ptcl"},{"at":77,"to":77,"do":"particle_place","handle":4,"who":1,"node":5,"pos":[0.0,0.0,0.0],"rate":100,"ease":1},{"at":77,"to":77,"do":"particle_turn","handle":4,"rot":[0.0,180.0,0.0],"relative":1,"ease":0},{"at":77,"to":77,"do":"particle_scale","handle":4,"scale":[0.9,0.9,0.9],"relative":1,"ease":0},{"at":84,"to":144,"do":"particle","handle":5,"file":"ew060_df_hit01.ptcl"},{"at":84,"to":84,"do":"particle_place","handle":5,"who":1,"node":5,"pos":[0.0,0.0,0.0],"rate":100,"ease":0},{"at":84,"to":84,"do":"particle_turn_to","handle":5,"toward":0},{"at":84,"to":84,"do":"particle_scale","handle":5,"scale":[0.9,0.9,0.9],"relative":1,"ease":0}]},"files":{"ew060_df_beam.ptcl":[{"name":"top","delay":0,"duration":65,"count":1.0,"every":2,"life":2,"life_random":0.0,"size":[1.0,2.0,1.0],"size_random":[0.0,0.0,0.0],"speed":0.0,"push":0.0,"direction":[0.0,1.0,0.0],"radius":[1.0,1.0,1.0],"position_random":0.0,"follows":true,"draw":"own","blend":"over","shape":"point","slide":[[1.0,1.0,0.0,0.1],[1.0,1.0,0.0,0.0]],"alpha":[[0.0,1.0]],"grow":[[0.0,1.0,1.0,1.0]],"colour":[[0.0,1.0,0.0,0.79]],"combine":"colour","path":[[0.0,0.0,0.0,-380.0],[12.0,0.0,0.0,-21.4]],"mesh":{"pos":[[0,0,0],[10,0,0],[0,10,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]},"turn3":[[1.5708,0.0],[0.0,0.0],[3.1416,0.0]],"picture":{"file":"made/pictures/fxpt_0_mask002_m-w.png","across":1,"down":1,"frames":2,"tiles":true,"second":{"file":"made/pictures/fxpt_3_shock001_m.png","across":1,"down":1,"frames":2,"linear":true,"colour_join":"add"},"wrap":[["repeat","repeat"],["repeat","repeat"]],"linear":true},"slide_chance":[[0.0,0.0],[1.0,0.0]]},{"name":"top_add","delay":0,"duration":2,"count":1.0,"every":20,"life":60,"life_random":0.0,"size":[0.5,0.8,0.5],"size_random":[0.0,0.0,0.0],"speed":0.0,"push":0.0,"direction":[0.0,1.0,0.0],"radius":[1.0,1.0,1.0],"position_random":0.0,"follows":true,"draw":"own","blend":"add","shape":"point","slide":[[1.0,1.0,0.0,0.1],[1.0,1.0,0.0,0.1]],"alpha":[[0.0,0.4762],[0.8,0.4921],[1.0,0.0]],"grow":[[0.0,1.0,1.0,1.0]],"colour":[[0.0,1.0,1.0,1.0]],"combine":"colour","path":[[0.0,0.0,0.0,-382.2],[12.0,0.0,0.0,0.0]],"mesh":{"pos":[[0,0,0],[10,0,0],[0,10,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]},"turn3":[[1.5708,0.0],[0.0,0.0],[0.0,0.0]],"picture":{"file":"made/pictures/fxpt_0_mask002_m-w.png","across":1,"down":1,"frames":2,"tiles":true,"second":{"file":"made/pictures/fxpt_0_mask002_m.png","across":1,"down":1,"frames":2,"linear":true,"colour_join":"add","join":"add"},"wrap":[["repeat","repeat"],["repeat","repeat"]],"linear":true}}],"ew060_df_hit01.ptcl":[{"name":"flash","delay":0,"duration":2,"count":1.0,"every":4,"life":60,"life_random":0.0,"size":[130.0,130.0,130.0],"size_random":[0.0,0.0,0.0],"speed":0.0,"push":0.5,"direction":[0.0,1.0,0.0],"radius":[1.0,1.0,1.0],"position_random":0.0,"follows":true,"drag":0.9,"blend":"over","shape":"point","through":true,"turn_random":6.2832,"alpha":[[0.0,1.0],[0.36,1.0],[1.0,0.0]],"alpha_2":[[0.0,1.0]],"grow":[[0.0,0.7,0.7,0.7],[0.24,1.47,1.47,1.47],[1.0,2.18,2.18,2.18]],"colour":[[0.0,1.0,0.0,1.0]],"colour_2":[[0.0,0.218,0.0,1.0]],"combine":"mix","mix":true,"picture":{"file":"made/pictures/fxpt_1_circle004_m-mm-r.png","across":1,"down":1,"frames":1,"linear":true}},{"name":"wave01_ring","delay":0,"duration":24,"count":1.0,"every":10,"life":35,"life_random":0.0,"size":[180.0,180.0,180.0],"size_random":[0.0,0.0,0.0],"speed":0.0,"push":0.0,"direction":[0.0,1.0,0.0],"radius":[1.0,1.0,1.0],"position_random":0.0,"follows":true,"blend":"over","bright":2.0,"shape":"point","turn_random":6.2832,"colour":[[0.1,1.0,1.0,0.0],[0.3,1.0,0.218,0.0],[0.6,0.9606,0.0,1.0]],"alpha":[[0.0,0.0],[0.05,0.6587],[0.35,0.5556],[0.83,0.0]],"alpha_2":[[0.0,1.0]],"grow":[[0.0,0.1939,0.1939,0.1939],[0.13,0.3455,0.3455,0.3455],[0.35,0.5273,0.5273,0.5273],[0.61,0.6576,0.6576,0.6576],[0.82,0.7636,0.7636,0.7636],[1.0,0.8758,0.8758,0.8758]],"colour_2":[[0.0,0.9603,0.3431,0.0381]],"shift":[0.2,0.2],"bend_over":[[0.0,0.0],[0.34,1.0],[0.61,1.0],[1.0,0.0]],"combine":"add","picture":{"file":"made/pictures/fxpt_0_ring005_m.png","across":1,"down":1,"frames":1,"second":{"file":"made/pictures/fxpt_3_flow701_o.png","across":1,"down":1,"frames":1,"linear":true},"wrap":[["clamp","clamp"],["clamp","clamp"]],"linear":true},"slide":[[1.0,1.0,0.0,0.0],[1.0,1.0,0.0,0.0]]},{"name":"wind_bashi01","delay":6,"duration":24,"count":5.0,"every":4,"life":16,"life_random":0.0,"size":[16.0,16.0,16.0],"size_random":[0.25,0.25,0.25],"speed":0.0,"push":0.5,"direction":[0.0,0.0,0.001],"radius":[0.0,0.0,0.0],"position_random":0.0,"follows":true,"draw":"along","blend":"add","shape":"circle","pivot":[0.0,0.45,0.0],"through":true,"colour":[[0.12,1.0,0.218,0.218],[0.4,1.0,1.0,0.0],[0.6,1.0,0.218,0.0]],"alpha":[[0.0,0.0],[0.2,1.0],[0.61,1.0],[1.0,0.0]],"alpha_2":[[0.0,1.0]],"grow":[[0.0,0.98,0.98,0.98],[0.33,2.62,4.96,2.62],[1.0,3.46,5.74,3.46]],"colour_2":[[0.0,1.0,0.0,0.218]],"combine":"mix","mix":true,"tilt":[1.5708,0.0,0.0],"picture":{"file":"made/pictures/fxpt_2_hit010_m-r.png","across":8,"down":1,"frames":8,"linear":true}},{"name":"ball1_add","delay":0,"duration":40,"count":1.0,"every":8,"life":14,"life_random":0.0,"size":[90.0,90.0,90.0],"size_random":[0.0,0.0,0.0],"speed":0.0,"push":0.0,"direction":[0.0,0.0,1.0],"radius":[20.0,20.0,20.0],"position_random":0.0,"follows":true,"blend":"add","shape":"point","fade_out":12,"through":true,"turn_random":4.7719,"alpha":[[0.0,0.0],[0.12,1.0],[1.0,0.0]],"alpha_2":[[0.0,1.0]],"grow":[[0.0,0.4,0.4,0.4],[0.55,1.0,1.0,1.0],[1.0,1.6,1.6,1.6]],"colour":[[0.0,1.0,0.793,1.0]],"colour_2":[[0.0,1.0,0.0,0.218]],"combine":"mix","mix":true,"tilt":[1.5708,0.0,0.0],"picture":{"file":"made/pictures/fxpt_1_circle005_m-mm-r.png","across":1,"down":1,"frames":1,"linear":true}},{"name":"hit01_add","delay":0,"duration":40,"count":1.0,"every":4,"life":12,"life_random":0.2,"size":[130.0,130.0,130.0],"size_random":[0.3,0.3,0.3],"speed":0.0,"push":0.0,"direction":[0.0,0.0,0.0],"radius":[1.0,1.0,1.0],"position_random":0.0,"follows":true,"blend":"add","shape":"point","through":true,"turn_random":6.2832,"colour":[[0.4,1.0,1.0,1.0],[0.7,1.0,0.0,0.218],[0.9,0.218,0.0,0.029]],"alpha":[[0.0,0.0],[0.17,1.0],[0.82,1.0],[1.0,0.0]],"alpha_2":[[0.0,1.0]],"grow":[[0.0,0.0,0.0,0.0],[0.2,1.0,1.0,1.0],[1.0,0.0,0.0,0.0]],"colour_2":[[0.0,0.218,0.0,1.0]],"combine":"mix","mix":true,"picture":{"file":"made/pictures/fxpt_0_ring004_m-r.png","across":1,"down":1,"frames":1,"linear":true}},{"name":"light03_add","delay":0,"duration":30,"count":1.0,"every":12,"life":32,"life_random":0.0,"size":[80.0,80.0,80.0],"size_random":[0.0,0.0,0.0],"speed":0.0,"push":0.0,"direction":[0.0,0.0,0.0],"radius":[1.0,1.0,1.0],"position_random":0.0,"follows":true,"blend":"add","shape":"point","through":true,"turn_random":6.2832,"colour":[[0.4,1.0,1.0,1.0],[0.7,1.0,0.0,0.218],[0.9,0.218,0.0,0.029]],"alpha":[[0.0,0.0],[0.17,1.0],[0.82,1.0],[1.0,0.0]],"alpha_2":[[0.0,1.0]],"grow":[[0.0,0.0,0.0,0.0],[0.2,1.0,1.0,1.0],[0.8,1.0,1.0,1.0],[1.0,0.0,0.0,0.0]],"colour_2":[[0.0,0.218,0.0,1.0]],"combine":"mix","mix":true,"picture":{"file":"made/pictures/fxpt_1_circle005_m-mm-r.png","across":1,"down":1,"frames":1,"linear":true}},{"name":"hit_many_alp","delay":0,"duration":40,"count":2.0,"every":6,"life":16,"life_random":0.1,"size":[25.0,25.0,25.0],"size_random":[0.4,0.4,0.4],"speed":0.0,"push":0.0,"direction":[0.0,1.0,0.0],"radius":[20.0,20.0,20.0],"position_random":0.0,"follows":true,"blend":"over","shape":"ball","through":true,"turn_random":6.2832,"colour":[[0.0,1.0,0.0,0.218],[0.3333,1.0,0.0,0.218],[0.3333,1.0,0.0,1.0],[0.6667,1.0,0.0,1.0],[0.6667,0.218,0.0,1.0],[1.0,0.218,0.0,1.0]],"alpha":[[0.0,1.0],[0.68,1.0],[1.0,0.0]],"alpha_2":[[0.0,1.0]],"grow":[[0.0,0.5,0.5,0.5],[0.34,0.91,0.91,0.91],[1.0,1.69,1.69,1.69]],"colour_2":[[0.0,0.218,0.0,1.0]],"combine":"mix","mix":true,"colour_pick":true,"picture":{"file":"made/pictures/fxpt_2_hit008_m-r.png","across":4,"down":1,"frames":4,"linear":true}},{"name":"hit_many_add","delay":0,"duration":40,"count":2.0,"every":6,"life":16,"life_random":0.1,"size":[25.0,25.0,25.0],"size_random":[0.4,0.4,0.4],"speed":0.0,"push":0.0,"direction":[0.0,1.0,0.0],"radius":[20.0,20.0,20.0],"position_random":0.0,"follows":true,"blend":"add","shape":"ball","through":true,"turn_random":6.2832,"colour":[[0.0,1.0,0.0,0.218],[0.3333,1.0,0.0,0.218],[0.3333,1.0,0.0,1.0],[0.6667,1.0,0.0,1.0],[0.6667,0.218,0.0,1.0],[1.0,0.218,0.0,1.0]],"alpha":[[0.0,0.5],[0.68,0.5],[1.0,0.0]],"alpha_2":[[0.0,1.0]],"grow":[[0.0,0.5,0.5,0.5],[0.34,0.91,0.91,0.91],[1.0,1.69,1.69,1.69]],"colour_2":[[0.0,0.218,0.0,1.0]],"combine":"mix","mix":true,"colour_pick":true,"picture":{"file":"made/pictures/fxpt_2_hit008_m-r.png","across":4,"down":1,"frames":4,"linear":true}}]}}"#;
+
+    /// The user on the lens's side of the foe.
+    fn across(who: usize, _: u32) -> made_move::Anchor {
+        made_move::Anchor { pos: [0., 0., if who == 0 { 4. } else { 0. }], yaw: 0. }
+    }
+
+    #[test]
+    fn psybeams_hit_lights_lie_over_its_beams_head() {
+        let drawn = painted(PSYBEAM, 96., across);
+        let (beam, hit) = ("ew060_df_beam.ptcl", "ew060_df_hit01.ptcl");
+        let top = span(&drawn, beam, 0);
+        let under = span(&drawn, hit, 0);
+        assert!(under.0 > top.1, "flash over the head: {drawn:?}");
+        for light in [2, 3, 4, 5] {
+            assert!(span(&drawn, hit, light).0 > under.1, "row {light} over flash and the head: {drawn:?}");
+            assert!(span(&drawn, hit, 6).0 > span(&drawn, hit, light).1, "hit_many_alp over row {light}: {drawn:?}");
+        }
+        assert!(span(&drawn, hit, 1).0 > under.1, "wave01_ring over flash: {drawn:?}");
+        // Ahead of the hit the head lies where it stands.
+        let drawn = painted(PSYBEAM, 80., across);
+        assert!(drawn.iter().filter(|d| d.0 == beam && d.1 == 0).all(|d| d.3 == d.2), "{drawn:?}");
+    }
+
+    #[test]
+    fn psybeams_head_wears_its_glow() {
+        let drawn = painted(PSYBEAM, 96., across);
+        let beam = "ew060_df_beam.ptcl";
+        assert!(span(&drawn, beam, 1).0 > span(&drawn, beam, 0).1, "top_add over top: {drawn:?}");
+        assert!(drawn.iter().filter(|d| d.0 == beam && d.1 == 0).all(|d| d.3 == d.2), "and the head is not moved: {drawn:?}");
     }
 
     #[test]
@@ -2337,7 +2543,7 @@ mod tests {
             let shape = mesh.then(|| serde_json::from_str(r#"{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}"#).unwrap());
             let files = std::collections::HashMap::from([("f".to_string(), vec![made_move::Emitter { picture: Some(picture), bend: Some([2., 2.]), bend_reach: 25., mesh: shape, second_places: second.clone(), ..Default::default() }])]);
             let line = if strip { vec![([0.; 3], [1.; 4]), ([0., 1., 0.], [1.; 4])] } else { Vec::new() };
-            let sprite = made_move::Sprite { water: None, file_place: None, file: "f".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
+            let sprite = made_move::Sprite { water: None, file_place: None, turn_of: None, file: "f".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
                 second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: line, lie: None, apart: None, bend: 1., plus: [0.; 4] };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
@@ -2374,7 +2580,7 @@ mod tests {
             mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap();
             let files = std::collections::HashMap::from([("mist".to_string(), vec![made_move::Emitter { picture: Some(picture), ..Default::default() }])]);
-            let sprites: Vec<_> = boxes.iter().map(|&water| made_move::Sprite { water, file_place: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
+            let sprites: Vec<_> = boxes.iter().map(|&water| made_move::Sprite { water, file_place: None, turn_of: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
                 second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), plus: [0.; 4], apart: None, lie: None, bend: 0. }).collect();
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", sprites.into_iter().map(|s| (s, &files)), &Transform::IDENTITY,
@@ -2552,7 +2758,7 @@ mod view_fade_tests {
                 drawn.third = apart.then(|| Box::new(picture()));
                 let emitter = made_move::Emitter { picture: Some(drawn), mesh: (!card).then_some(mesh), sphere: sphere.clone(), ice: ice.clone(), ..Default::default() };
                 let files = std::collections::HashMap::from([("mist".to_string(), vec![emitter])]);
-                let sprite = made_move::Sprite { water: None, file_place: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
+                let sprite = made_move::Sprite { water: None, file_place: None, turn_of: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
                     second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: apart.then_some(([2., 2., 0.5, 0.25], [0.; 3])), bend: 1., plus };
                 let mut made = Made::default();
                 lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
