@@ -776,7 +776,8 @@ def sides(zone, tops, half=None):
                 hi, lo = ((i, j), at) if first else (at, (i, j))
                 turn = (0 if first else 180) if along_x else (90 if first else 270)
                 lean, stony = 0, False
-                if low[1] not in ('out', 'pit') and (lo[0] // 2, lo[1] // 2) not in upright:
+                # (not the camera's side of a way, the face looking north: it stood alone among leaning ones, BUG-5e1a7bee)
+                if low[1] not in ('out', 'pit') and (turn == 180 or (lo[0] // 2, lo[1] // 2) not in upright):
                     if cave and high[1] == 'lid':
                         lean = LEAN
                     elif (hi[0] // 2, hi[1] // 2) in rock:
@@ -992,7 +993,9 @@ def faces(zone, tops, row=None):
             return here
         # a blank cell is open sky: the mass comes down to its height too, else its side stood open to it
         sky = [blank[a // 2, b // 2] for a in (vi - 1, vi) for b in (vj - 1, vj) if (a // 2, b // 2) in blank]
-        return min([here] + sky + [level(o, vj) for o in round_ if half[o][1] != 'pit' and (o[0] // 2, o[1] // 2) not in upright])
+        # a way's quarters do not bring the mass down (its sides stand upright), but for the rock south of them, the camera's side, which leans
+        # like the rock beside it and so comes down too (BUG-5e1a7bee)
+        return min([here] + sky + [level(o, vj) for o in round_ if half[o][1] != 'pit' and ((o[0] // 2, o[1] // 2) not in upright or q[1] > o[1])])
     ring = lambda i, j: ((i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j))      # a quarter's corners, round the face that looks up
     heights = {q: tuple(corner(q, *v) for v in ring(*q)) for q in half}
 
