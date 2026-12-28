@@ -1032,10 +1032,10 @@ mod tests {
             "FLARE_BLITZ", "FLASH", "FLY", "FOCUS_BLAST", "FOCUS_PUNCH", "FOLLOW_ME", "FRENZY_PLANT", "FUTURE_SIGHT", "GIGA_IMPACT", "GROWTH",
             "GUILLOTINE", "GUNK_SHOT", "HAMMER_ARM", "HARDEN", "HAZE", "HEADLONG_RUSH", "HEAD_SMASH", "HEAL_BELL", "HI_JUMP_KICK", "HORN_DRILL",
             "HURRICANE", "HYDRO_CANNON", "HYDRO_PUMP", "HYPER_BEAM", "HYPER_DRILL", "ICE_PUNCH", "INFERNO", "IRON_DEFENSE", "IRON_TAIL", "JUMP_KICK",
-            "KINESIS", "LAST_RESORT", "LEAF_STORM", "LOVELY_KISS", "LUSTER_PURGE", "MAGNITUDE", "MEGAHORN", "MEGA_KICK", "MEMENTO", "METRONOME",
+            "KINESIS", "LAST_RESORT", "LEAF_STORM", "LEECH_LIFE", "LOVELY_KISS", "LUSTER_PURGE", "MAGNITUDE", "MEGAHORN", "MEGA_KICK", "MEMENTO", "METRONOME",
             "MINIMIZE", "MIRROR_MOVE", "MIST_BALL", "ODOR_SLEUTH", "ORIGIN_PULSE", "OUTRAGE", "OVERHEAT", "PETAL_DANCE", "PLAY_ROUGH", "POISON_FANG",
             "POWDER_SNOW", "POWER_TRIP", "POWER_WHIP", "PRECIPICE_BLADES", "PRESENT", "PSYCHIC", "PSYCHO_BOOST", "PSYSTRIKE", "PURSUIT", "RAIN_DANCE",
-            "REFRESH", "REVERSAL", "SACRED_FIRE", "SELF_DESTRUCT", "SHEER_COLD", "SKULL_BASH", "SKY_ATTACK", "SMELLING_SALT", "SNATCH", "SOLAR_BEAM",
+            "REFRESH", "REVERSAL", "ROLLOUT", "SACRED_FIRE", "SELF_DESTRUCT", "SHEER_COLD", "SKULL_BASH", "SKY_ATTACK", "SMELLING_SALT", "SNATCH", "SOLAR_BEAM",
             "SPARK", "SPIT_UP", "SPLASH", "STONE_EDGE", "STRENGTH", "SUBMISSION", "SUBSTITUTE", "SUPERPOWER", "SWAGGER", "SWALLOW", "SWEET_KISS",
             "TAUNT", "TELEPORT", "THRASH", "THUNDER", "TRANSFORM", "TRI_ATTACK", "VOLT_TACKLE", "WATER_SPOUT", "WAVE_CRASH", "WEATHER_BALL",
             "WILL_O_WISP", "WITHDRAW", "WOOD_HAMMER", "WRAP", "ZAP_CANNON",
@@ -1045,6 +1045,6 @@ mod tests {
         // 1.4.0: 31 later moves call their own FireRed animation, so AROMATHERAPY, TWISTER, VITAL_THROW and WATER_PULSE share theirs with a later move now.
         // D-1280 (Q4): SHED TAIL is paired with SUBSTITUTE by hand, so the two share one look: SUBSTITUTE is a family move now.
         assert_eq!(own, own_today, "the moves with a look of their own");
-        assert_eq!((own.len(), family.len(), generic.len()), (137, 419, 0));
+        assert_eq!((own.len(), family.len(), generic.len()), (139, 417, 0));
     }
 }
