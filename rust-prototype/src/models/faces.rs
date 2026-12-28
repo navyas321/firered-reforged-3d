@@ -324,7 +324,7 @@ mod tests {
 
     /// A battler or figure with one eye part whose block holds the blink list [shut 2, half 2's half] and the tracks `clips`, run
     /// through the game's face and blink systems: what its part shows at each of `frames` updates at 60 a second, with the motion
-    /// `current` playing. 's' shut, 'h' half, 't' the track's own cell, '.' rest.
+    /// `current` playing. 's' shut, 'h' half, 't' the track's own cell, '.' the open mesh, 'c' a copy made for a closed step.
     fn eyes(role: super::super::Role, asleep: bool, current: usize, clips_json: &str, frames: usize) -> String {
         eyes_of(false, role, asleep, current, clips_json, frames)
     }
@@ -357,7 +357,7 @@ mod tests {
                 app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f64(1. / 60.));
                 app.update();
                 let mesh = &app.world().get::<Mesh3d>(part).unwrap().0;
-                if *mesh == shut { 's' } else if *mesh == half { 'h' } else if *mesh == track { 't' } else { '.' }
+                if *mesh == shut { 's' } else if *mesh == half { 'h' } else if *mesh == track { 't' } else if *mesh == open { '.' } else { 'c' }
             })
             .collect()
     }
@@ -396,7 +396,7 @@ mod tests {
     #[test]
     fn a_sleeper_posed_for_a_still_picture_stays_shut() {
         let shown = eyes_of(true, super::super::Role::Battle(0), true, 0, "{}", 60);
-        assert!(!shown.contains('.'), "{shown}");
+        assert_eq!(shown, "c".repeat(60), "the shut copy of the part's own mesh in every frame");
     }
 
     /// A cry opens the crying side's mouth for as long as it is heard, under the motion's own mouth where it keys one.
