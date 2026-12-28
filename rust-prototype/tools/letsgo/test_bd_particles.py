@@ -345,3 +345,40 @@ def test_a_speed_that_changes_over_a_life_is_kept_by_its_keys():
     e = bd_particles.emitter('made', t)
     assert e['speed_over'] == [(0.0, 2.0), (1.0, 0.0)] and 'speed_share' not in e
     assert 'speed modifier' not in e.get('unread', ())
+
+
+def _noise(**over):
+    """A particle system whose noise module is on, as PRESENT's sparks' (a curve of the strength, one octave)."""
+    curve = lambda top, keys=(): {'minMaxState': 1 if keys else 0, 'scalar': top, 'minScalar': top,
+                                  'maxCurve': {'m_Curve': [{'time': t, 'value': v} for t, v in keys]}}
+    noise = {'enabled': True, 'separateAxes': False, 'strength': curve(5.0, ((0.0, 0.1), (1.0, 0.01))),
+             'strengthY': curve(0.0), 'strengthZ': curve(0.0), 'frequency': 5.0, 'scrollSpeed': curve(0.0), 'octaves': 1,
+             'octaveMultiplier': 0.5, 'octaveScale': 2.0, 'damping': True, 'remapEnabled': False, 'positionAmount': curve(1.0)}
+    noise.update(over)
+    from test_move_particles import system
+    return bd_particles.emitter('made', dict(system(), NoiseModule=noise))
+
+
+def test_a_noise_module_s_figures_are_written_into_the_emitter():
+    made = _noise()
+    # strength 0.5 m/s at birth, 0.05 at the end of its life: units a frame (100 a metre, 30 frames a second); frequency per unit
+    assert made['noise'] == {'over': [[0.0, 1.6667, 1.6667, 1.6667], [1.0, 0.1667, 0.1667, 0.1667]], 'frequency': 0.05}
+    assert 'noise' not in made.get('unread', ())
+
+
+def test_a_noise_module_s_own_axes_scroll_and_octaves_are_kept():
+    curve = lambda v: {'minMaxState': 0, 'scalar': v, 'minScalar': v}
+    made = _noise(separateAxes=True, strength=curve(0.3), strengthY=curve(0.6), strengthZ=curve(0.0), scrollSpeed=curve(3.0),
+                  octaves=2, positionAmount=curve(0.5))
+    assert made['noise'] == {'over': [[0.0, 0.5, 1.0, 0.0]], 'frequency': 0.05, 'scroll': 0.1, 'octaves': [2, 0.5, 2.0]}
+
+
+def test_a_noise_module_of_no_strength_or_switched_off_writes_nothing():
+    still = {'minMaxState': 0, 'scalar': 0.0, 'minScalar': 0.0}
+    assert 'noise' not in _noise(strength=still)
+    assert 'noise' not in _noise(enabled=False)
+
+
+def test_a_noise_remap_is_said_and_its_field_still_drifts():
+    made = _noise(remapEnabled=True)
+    assert 'noise' in made and 'noise remap' in made.get('unread', ()) and not bd_particles.holds('noise remap')

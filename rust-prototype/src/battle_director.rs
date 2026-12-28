@@ -1584,6 +1584,8 @@ pub(super) struct Player {
     pub made_hurt: [bool; 4],
     /// The run a made move last asked of each battler (a count that goes up with each asking, and its seconds).
     pub made_run: [(u32, f32); 4],
+    /// A side's Pokemon has just come out of its ball and lands (its own motion): from the opening to the send-out's end.
+    pub landing: [bool; 4],
     pub screen_fx: ScreenFx,
     /// A side whose charge turn took it off the stage stays gone until its release turn's look has played (or the battle,
     /// a faint or a switch ends it): never left hidden otherwise.
@@ -2016,10 +2018,25 @@ impl Player {
     /// The camera Let's Go baked for the light of a return, while it plays under BATTLE SCENES FULL: the battler it is
     /// about, the track and where it stands in it.
     pub fn light_view(&self) -> Option<(usize, &'static firered_native_prototype::battle_waiting::Clip, f32)> {
-        let look = self.look.as_ref().filter(|_| self.scenes && self.battle_scenes == firered_native_prototype::big_moments::Scenes::Full)?;
-        let id = ["ee610", "ee620"].into_iter().find(|id| *id == look.move_id)?;
-        let view = self.light_file(id)?.view.as_ref()?;
+        use firered_native_prototype::big_moments::Scenes;
+        let look = self.look.as_ref().filter(|_| self.scenes)?;
+        // A return's own camera is BATTLE SCENES FULL's; a move's plays wherever the move's made file does.
+        let file = match ["ee610", "ee620"].into_iter().find(|id| *id == look.move_id) {
+            Some(id) => self.light_file(id).filter(|_| self.battle_scenes == Scenes::Full),
+            None => self.moves_file(&look.move_id, look.charging),
+        };
+        let view = file?.view.as_ref()?;
         Some((look.side, view, light_frame(look.t, view.fps, view.position.len())?))
+    }
+    fn moves_file(&self, id: &str, charging: bool) -> Option<&'static firered_native_prototype::made_move::Made> {
+        match self.light_files {
+            Some(files) => files.get(id),
+            None => firered_native_prototype::made_move::plays(id, charging),
+        }
+    }
+    /// Whether the view `light_view` gives is a move's own camera file.
+    pub fn moves_view(&self) -> bool {
+        self.light_view().is_some() && self.look.as_ref().is_some_and(|l| !matches!(l.move_id.as_str(), "ee610" | "ee620"))
     }
     fn light_file(&self, id: &'static str) -> Option<&'static firered_native_prototype::made_move::Made> {
         match self.light_files {
@@ -2088,6 +2105,7 @@ impl Player {
                 view.clip = Some((BallClip::Open, o * OPEN_SECS));
                 self.inside[side] = 1. - o;
             }
+            self.landing[side] = t >= opens && t < self.send_out_secs(side);
             if t >= self.send_out_secs(side) {
                 view = BallView { side, from: side, item: self.balls[side], ..Default::default() };
                 self.inside[side] = 0.;
@@ -3650,6 +3668,10 @@ pub(super) fn play(sounds: &mut firered_native_prototype::sound::Sounds, data: &
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "landing_tests.rs"]
+mod landing_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -5591,6 +5613,29 @@ fainted!".into(), id: None },
             }
         }
         assert!(both, "two lights at once");
+    }
+
+    /// A move whose made file holds a view (TELEPORT, SELF-DESTRUCT: their camera file) is seen from it while its look plays, under
+    /// any BATTLE SCENES row that plays the move at all; one with no view is not.
+    #[test]
+    fn a_moves_own_view_is_played_for_its_look() {
+        use firered_native_prototype::big_moments::Scenes;
+        let still = |one: &str| vec![one; 10].join(",");
+        let view = format!(r#""view":{{"name":"ew100","fps":60,"avoid":[],"fov":[{}],"position":[{}],"rotation":[{}]}},"#, still("0.5"), still("[0,1,5]"), still("[0,0,0,1]"));
+        for (view, seen) in [(view, true), (String::new(), false)] {
+            let text = format!(r#"{{"format":1,{view}"move":{{"rate":60,"end":60,"steps":[]}},"files":{{}}}}"#);
+            let made = firered_native_prototype::made_move::Made::parse(&text).expect("the made-up move reads");
+            let files: &'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made> = Box::leak(Box::new([("MOVE_TELEPORT", made)].into_iter().collect()));
+            let mut p = Player { light_files: Some(files), ..Default::default() };
+            (p.scenes, p.battle_scenes) = (true, Scenes::Plain);
+            p.chosen(vec![Beat::MoveLook { side: 1, target: 1, move_id: "MOVE_TELEPORT".into(), class: AttackClass::Status, at_self: true, plays: true, charging: false, turn: 0, size: 1 }, Beat::Choose]);
+            p.step(1. / 60., false, false);
+            assert!(p.look.is_some());
+            assert_eq!(p.light_view().map(|(side, ..)| side), seen.then_some(1));
+            assert_eq!(p.moves_view(), seen);
+            p.look.as_mut().expect("the look plays").t = 11. / 60.;
+            assert!(p.light_view().is_none(), "past the view's last frame");
+        }
     }
 
     /// BATTLE SCENES below FULL: the light of a return plays and its own camera is not taken.

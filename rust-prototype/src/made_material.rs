@@ -17,7 +17,7 @@ pub(super) const WGSL: &str = r#"
 #import bevy_pbr::view_transformations::depth_ndc_to_view_z
 #import bevy_pbr::mesh_view_bindings::{view, lights}
 
-struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32> };
+struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32>, kill: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
@@ -195,7 +195,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if (p.added.y > 2.5) {
         colour = mix(p.second.rgb, p.first.rgb, table.x) * t.rgb + vec3<f32>(table.y);
         if (p.join.z > 0.5) {
-            colour += vec3<f32>(textureSampleLevel(shine, shine_sampler, own_place, 0.0).r);
+            // Its own highlight, as on the models (their gloss power, 3): added all over, a coin was white.
+            var sun = vec3<f32>(0.0, 1.0, 0.0);
+            if (lights.n_directional_lights > 0u) {
+                sun = lights.directional_lights[0].direction_to_light;
+            }
+            let n = normalize(in.world_normal);
+            let eye = normalize(view.world_position - in.world_position.xyz);
+            let mirrored = reflect(-sun, n);
+            let gloss = pow(clamp(dot(mirrored, eye), 0.0, 1.0), 3.0) * clamp(dot(n, sun), 0.0, 1.0);
+            colour += vec3<f32>(textureSampleLevel(shine, shine_sampler, own_place, 0.0).r * gloss);
         }
     } else if (p.added.y > 1.5) {
         colour = p.first.rgb * t.rgb + p.second.rgb;
@@ -226,12 +235,20 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (p.added.w > 1.5) {
         alpha = clamp((t.a - p.first.a) * select(1.0, 4.0, p.added.w > 2.5), 0.0, 1.0) * p.second.a;
     }
-    // A mesh whose points hold their own alpha thins with it.
+    // A mesh whose points hold their own alpha thins with it. w 4 and 5: the wear is taken off the picture times that alpha.
 #ifdef VERTEX_COLORS
-    alpha *= in.color.a;
+    if (p.added.w > 3.5) {
+        alpha = clamp((t.a * in.color.a - p.first.a) * select(1.0, 4.0, p.added.w > 4.5), 0.0, 1.0) * p.second.a;
+    } else {
+        alpha *= in.color.a;
+    }
 #endif
     // The primitive words Plus and Minus on the alpha.
     alpha = clamp(alpha + p.plus.w, 0.0, 1.0);
+    // The emitter's alpha test (kill.x): its picture program kills what is at or under it, ahead of the soft edge's fade.
+    if (p.kill.x > 0.0 && alpha <= p.kill.x) {
+        discard;
+    }
     // w under zero: an alpha test at that much; what it keeps takes the place of what is behind, its colour times its alpha.
     if (p.added.w < 0.0) {
         if (alpha < -p.added.w) {
@@ -287,6 +304,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 }
 "#;
 
+#[cfg(test)]
+mod alpha_test_tests {
+    #[test]
+    fn a_texel_at_or_under_the_emitters_alpha_figure_is_not_drawn() {
+        assert!(super::WGSL.contains("if (p.join.w > 0.0 && alpha <= p.join.w) {\n        discard;"));
+    }
+}
+
 #[derive(Clone, Debug, ShaderType)]
 pub(super) struct Particle {
     pub first: Vec4,
@@ -316,6 +341,8 @@ pub(super) struct Particle {
     pub third_wrap: Vec4,
     /// Added to the finished colour (xyz) and alpha (w).
     pub plus: Vec4,
+    /// x: a texel whose alpha is at most this is not drawn (`made_move::Emitter::alpha_test`; 0: none).
+    pub kill: Vec4,
 }
 
 /// The colour of a laid-over card: a soft card of the made world (`world` 1) holds none over white, as Let's Go's picture
@@ -323,6 +350,14 @@ pub(super) struct Particle {
 #[cfg(test)]
 pub(super) fn world_cut(colour: [f32; 3], soft: f32, world: f32, laid: f32) -> [f32; 3] {
     if soft > 0. && world > 0.5 && !(0.5..=2.5).contains(&laid) { colour.map(|c| c.min(1.)) } else { colour }
+}
+
+/// The shader's wear of a mesh whose points hold their own alpha, for the tests: that alpha before the wear (`points_first`) or
+/// after it.
+#[cfg(test)]
+pub(super) fn worn_alpha(picture: f32, point: f32, worn: f32, times: f32, fade: f32, points_first: bool) -> f32 {
+    let (before, after) = if points_first { (point, 1.) } else { (1., point) };
+    ((picture * before - worn) * times).clamp(0., 1.) * fade * after
 }
 
 /// The shader's raising of a picture's colour, for the tests (0: none said).
@@ -939,6 +974,10 @@ mod cut_tests {
 }
 
 #[cfg(test)]
+#[path = "worn_points_tests.rs"]
+mod worn_points_tests;
+
+#[cfg(test)]
 mod tests {
     /// `_TexRgbPowRef` 2: a picture's 0.5 meets the two colours as 0.25.
     #[test]
@@ -978,6 +1017,14 @@ mod tests {
         // A face turned away is taken as one seen nearly edge on: the normal's depth is held at 0.2.
         assert_eq!(sphere_at(Vec3::new(0.6, 0., -0.5), Vec3::new(0., 0., -1.)), sphere_at(Vec3::new(0.6, 0., 0.2), Vec3::new(0., 0., -1.)));
         assert!(WGSL.contains("fn sphere_at(") && WGSL.contains("p.places.z > 0.5"));
+    }
+
+    /// PAY DAY's shower was white flecks (BUG-5e1a7b75): a lit mesh's own highlight was added all over it, wherever its picture is
+    /// bright. As on the models, it shows only where the light mirrored at the face meets the eye.
+    #[test]
+    fn a_lit_mesh_s_highlight_shows_only_where_the_light_mirrored_meets_the_eye() {
+        assert!(WGSL.contains("reflect(-sun, n)") && WGSL.contains("pow(clamp(dot(mirrored, eye), 0.0, 1.0), 3.0)"));
+        assert!(WGSL.contains("textureSampleLevel(shine, shine_sampler, own_place, 0.0).r * gloss"));
     }
 
     /// The ice combiner's colour, from Let's Go's own program: a face seen edge on takes the whole rim of the second colour,

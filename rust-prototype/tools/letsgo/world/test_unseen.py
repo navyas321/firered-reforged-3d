@@ -147,3 +147,57 @@ def test_nothing_of_ours_stands_up_a_wall_under_a_harbour_s_deck(tmp_path):
     finally:
         unseen.parts = real
 
+
+
+def test_a_walked_cell_something_stands_over_is_told(tmp_path, monkeypatch):
+    """The other way round (unseen.covered): a block over the whole cell is told; a bough over one corner and a flower bed are not."""
+    zone = dict(cells=['....'], heights=[[0] * 4])
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'z.json').write_text('{}')
+    drawn = dict(block=('wall', flat(0, 0, 1.0)), bough=('tree', flat(1, 0, 1.0) * np.array([0.5, 1, 0.5]) + np.array([0.5, 0, 0])),
+                 bed=('flower01', flat(2, 0, 0.6)), high=('arch', flat(3, 0, 4.0)))
+    monkeypatch.setattr(unseen, 'parts', lambda path: [drawn[os.path.basename(path)]])
+    assert unseen.covered(str(tmp_path), 'z', zone, [dict(model=n, at=[0, 0, 0]) for n in drawn]) == {(0, 0): (1.0, 'wall')}
+
+
+# Walked cells that look shut, as run 2's world stands (head 77564a06ab), not yet mended. The places of our making, cell by cell: the Ember
+# Spa's water (one wades in it), a computer on two cells of the secret house, a roof's eave on Two Island.
+OURS = {
+   
+    'kindle_road_ember_spa': [(11, 11), (12, 11), (13, 11), (14, 11), (11, 12), (12, 12), (13, 12), (14, 12), (15, 12), (12, 13), (14, 13), (15, 13), (11, 14), (12, 14), (13, 14), (14, 14), (15, 14)],
+    'safari_secret_house': [(4, 6), (5, 6)], 'two_island': [(28, 2), (29, 2)],
+}
+# Let's Go's own zones, by count: road023 and road023_2 a second ground half a cell over the walk (to be seen in a still), gogo_park01 no
+# place of FireRed's, the rest boughs, fences and signs as Let's Go stands them.
+LETS_GO = {
+    'five_island_center': 2, 'forest001': 2, 'four_island_center': 2, 'gogo_park01': 95, 'r003pc01': 1, 'r009pc01': 1, 'r011g0101': 1,
+    'r012g0101': 1, 'r015g0101': 2, 'r018g0101': 1, 'r023d0101': 2, 'r023d0102': 4, 'r023d0103': 2, 'road001': 8, 'road002_1': 3,
+    'road002_2': 2, 'road003': 4, 'road004_2': 7, 'road005': 8, 'road006': 3, 'road007': 3, 'road008': 7, 'road009': 1, 'road010_1': 1,
+    'road010_2': 2, 'road011_1': 5, 'road012': 2, 'road013': 5, 'road014': 8, 'road015_1': 2, 'road016_2': 1, 'road020': 2, 'road022': 8,
+    'road023': 73, 'road023_2': 111, 'road024': 4, 'road025': 6, 'seven_island_center': 2, 'six_island_center': 2, 't002pc01': 1,
+    't003pc01': 1, 't003r0101': 4, 't004d0101': 1, 't004gym01': 1, 't004pc01': 1, 't005pc01': 1, 't005r0305': 1, 't005r0306': 1,
+    't006pc01': 1, 't007gym01': 1, 't007pc01': 1, 't007r0101': 1, 't007r0102': 5, 't007r0103': 5, 't007r0502': 2, 't007r0503': 2,
+    't007r0504': 2, 't007r0505': 2, 't008pc01': 1, 't009pc01': 1, 't009r0101': 1, 't009r0201': 1, 't009r0202': 2, 't010champ01': 1,
+    't010champ06': 1, 't011pc01': 1, 't011r0101': 1, 'three_island_center': 2, 'town002': 3, 'town003': 7, 'town004': 2, 'town007': 2,
+    'town009': 1, 'town011': 3, 'two_island_center': 2,
+}
+
+
+@pytest.mark.skipif(not MADE, reason='FIRERED_MADE_WORLD names no made world')
+def test_no_walked_cell_looks_shut():
+    ours, theirs = {}, {}
+    for file in sorted(os.listdir(os.path.join(MADE, 'zones'))):
+        name = file[:-len('.json')]
+        listed = os.path.join(MADE, 'models', name + '.json')
+        if not os.path.isfile(listed):
+            continue
+        with open(listed, encoding='utf-8') as f:
+            made = json.load(f)
+        with open(os.path.join(MADE, 'zones', file), encoding='utf-8') as f:
+            zone = json.load(f)
+        found = sorted(unseen.covered(MADE, name, zone, made.get('pieces', [])), key=lambda c: (c[1], c[0]))
+        if found and zone.get('source'):
+            theirs[name] = len(found)
+        elif found:
+            ours[name] = found
+    assert ours == OURS and theirs == LETS_GO, (ours, theirs)

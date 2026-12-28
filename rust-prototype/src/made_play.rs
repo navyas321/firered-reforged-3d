@@ -478,6 +478,13 @@ fn through_lens(pos: &mut [f32; 3], along: &mut Option<[f32; 3]>, strip: &mut [(
     strip.iter_mut().for_each(|point| point.0 = place(point.0));
 }
 
+/// Let's Go's stand byte 6 (`along`): y the way it flies, x level across it (the way crossed with the upright; flying straight up,
+/// the world's x), z the third. The eye has no say (read from the emitters' own vertex programs).
+fn laid_along(way: Vec3) -> Quat {
+    let side = way.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
+    Quat::from_mat3(&Mat3::from_cols(side, way, side.cross(way)))
+}
+
 fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye: Quat) -> Transform {
     let [wide, long] = s.size;
     let back = eye * Vec3::Z;
@@ -495,6 +502,10 @@ fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye:
             };
             Quat::from_mat3(&Mat3::from_cols(up.cross(front), up, front)) * Quat::from_rotation_z(s.turn)
         }
+        "along" => match s.along.and_then(|way| Vec3::from(way).try_normalize()) {
+            Some(way) => laid_along(way) * Quat::from_rotation_z(s.turn),
+            None => eye * Quat::from_rotation_z(s.turn),
+        },
         // In its emitter's own plane: the emitter's turn, not the eye's.
         "own" => emitters_turn(s),
         // Its flight's plane: its normal lies along the way it flies (up kept up), and its turn at birth is laid on that. One that does
@@ -956,7 +967,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         // The shift now, in shares of the picture, where the worn picture only shifts it.
         let push: [f32; 2] = emitter.shift.map_or([0., 0.], |own| own.map(|v| v * s.bend));
         // (every part of screen values: it is drawn onto a picture of screen values, screen_layer.rs)
-        let own = s.screen || strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || !emitter.sphere.is_empty() || emitter.mesh.is_some() && !emitter.ice.is_empty() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || emitter.signed || s.plus != [0.; 4] || emitter.alpha_ref.is_some() || stated || soft > 0. || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some() || cover.is_some() || emitter.order != 0 || emitter.picture_power > 0.) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        let own = s.screen || strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || !emitter.sphere.is_empty() || emitter.mesh.is_some() && !emitter.ice.is_empty() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || emitter.signed || s.plus != [0.; 4] || emitter.alpha_ref.is_some() || stated || soft > 0. || (s.screen || s.cut || emitter.alpha_test > 0. || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some() || cover.is_some() || emitter.order != 0 || emitter.picture_power > 0.) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
@@ -964,8 +975,12 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             // How it is laid on (`made_material`): added, solid where it lies over with its alpha taken for 1, premultiplied.
             let lay = laid_with(s.blend, emitter.premultiplied, emitter.solid);
             let dark = second.map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
-            // A wearing picture: which way (2 once, 3 four times over) and the alpha that multiplies what is left, in 64ths.
-            let worn_as: [u8; 2] = s.erode.map_or([0, 0], |[times, fade]| [if times > 1. { 3 } else if times > 0. { 2 } else { 0 }, (fade.clamp(0., 3.9) * 64.).round() as u8]);
+            // A wearing picture: which way (2 once, 3 four times over; 4 and 5 the same after the point's own alpha; 0 none) and the alpha that
+            // multiplies what is left, in 64ths.
+            let worn_as: [u8; 2] = s.erode.map_or([0, 0], |[times, fade]| {
+                let way = if times > 1. { 3 } else if times > 0. { 2 } else { 0 };
+                [way + if emitter.erode_points && way > 0 { 2 } else { 0 }, (fade.clamp(0., 3.9) * 64.).round() as u8]
+            });
             // A sliding picture's place, in steps of a 64th of it: one material for each step it stands at.
             let mut lie = s.lie.unwrap_or([[1., 1., 0., 0.]; 2]);
             if picture.second.is_some() && s.lie.is_some() && light.is_none() && emitter.places.is_empty() {
@@ -981,7 +996,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                 (v * 64.).round() as i16
             });
             let card = !strip && emitter.mesh.is_none();
-            let state: TwoState = (picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through) + 16 * u8::from(world) + 32 * u8::from(card) + 64 * u8::from(emitter.alpha_ref.is_some()), worn_as, stands, picture.second.as_ref().map_or(0, |p| p.joined() as u8 + 4 * p.joined_colour() as u8) + 16 * (at_second(places).x as u8 + 2 * at_second(places).y as u8), ((soft * 100.).round() as u16, s.view_fade.map(|f| f.map(f32::to_bits)), light.map(|l| (l.file.clone(), emitter.shine.as_ref().map(|s| s.file.clone()))), push.map(|v| (v * 256.).round() as i16)));
+            let state: TwoState = (picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through) + 16 * u8::from(world) + 32 * u8::from(card) + 64 * u8::from(emitter.alpha_ref.is_some()) + 128 * u8::from(emitter.alpha_test > 0.), worn_as, stands, picture.second.as_ref().map_or(0, |p| p.joined() as u8 + 4 * p.joined_colour() as u8) + 16 * (at_second(places).x as u8 + 2 * at_second(places).y as u8), ((soft * 100.).round() as u16, s.view_fade.map(|f| f.map(f32::to_bits)), light.map(|l| (l.file.clone(), emitter.shine.as_ref().map(|s| s.file.clone()))), push.map(|v| (v * 256.).round() as i16)));
             let mut build = || {
                     let image = image_of(kit, server, root, picture);
                     let (size, corner) = cell_of(picture, s.cell);
@@ -999,7 +1014,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let turn = Vec4::new(f32::from(stands[12]) / 64., f32::from(stands[13]) / 64., f32::from(stands[14]) / 64., f32::from(u8::from(card)));
                     let [across, down] = picture.third_wraps();
                     let third_wrap = under.map_or(Vec4::ZERO, |t| Vec4::new(across, down, t.joined(), past_one(t.joined_colour(), s.screen)));
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 || emitter.ice.len() == 4 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if emitter.ice.len() == 4 { 4. } else if light.is_some() { 3. } else { f32::from(combine as u8) }, if s.screen { 2. } else { 0. }, emitter.alpha_ref.map_or_else(|| f32::from(worn_as[0].max(u8::from(s.cut))), |r| -r)), lie: one, over, wrap, join: Some(joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none()))).map(|j| Vec4::new(j.x, past_one(j.y, s.screen), j.z, j.w)).unwrap_or_default() + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), f32::from(u8::from(emitter.signed))), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), emitter.picture_power), places: at_second(places) + Vec4::new(0., 0., sphere_place(&emitter.sphere), 0.), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap, plus: Vec4::from(s.plus) };
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 || emitter.ice.len() == 4 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if emitter.ice.len() == 4 { 4. } else if light.is_some() { 3. } else { f32::from(combine as u8) }, if s.screen { 2. } else { 0. }, emitter.alpha_ref.map_or_else(|| f32::from(worn_as[0].max(u8::from(s.cut))), |r| -r)), lie: one, over, wrap, join: Some(joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none()))).map(|j| Vec4::new(j.x, past_one(j.y, s.screen), j.z, j.w)).unwrap_or_default() + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), f32::from(u8::from(emitter.signed))), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), emitter.picture_power), places: at_second(places) + Vec4::new(0., 0., sphere_place(&emitter.sphere), 0.), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap, plus: Vec4::from(s.plus), kill: Vec4::new(emitter.alpha_test, 0., 0., 0.) };
                     TwoColour { particle, picture: image, worn, shine, last, through: s.through, blend: s.blend, depth: depth.clone(), order: 0. }
             };
             let mut part = 0;               // an ordered part's number among its file's and emitter's
@@ -1191,6 +1206,10 @@ fn mesh_scale(s: &made_move::Sprite) -> Vec3 {
 /// lies along its flight (which the camera has already turned, where it flies before the lens).
 fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat, to_eye: Vec3) -> Quat {
     let rotation = s.turn3.map_or_else(|| Quat::from_rotation_y(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z));
+    if let Some(way) = s.along.filter(|_| draw == "along") {
+        let [end, about] = s.turn3.map_or([0.; 2], |[x, y, _]| [x, y]);
+        return laid_along(Vec3::from(way).normalize_or_zero()) * Quat::from_rotation_y(s.turn + about) * Quat::from_rotation_x(end);
+    }
     if let Some(way) = s.along.filter(|_| draw == "stretched") {
         // Laid along its way, rolled about it until its own z axis points at the eye (which face shows is a reading), then the
         // particle's own turns: about its length, and end for end (`made_move` leaves only those in a stretched mesh's turn).
@@ -1407,6 +1426,27 @@ mod tests {
         assert!(bolts.len() > 1 && !bolts[0].abs_diff_eq(bolts[1], 0.05), "{bolts:?}");
         for front in faces("[[0,0],[3.1416,0],[0,0]]") {
             assert!(front.abs_diff_eq(Vec3::X, 0.01), "{front:?}");
+        }
+    }
+
+    /// Let's Go's stand byte 6: its program builds the particle from its flight and the emitter's upright alone (the long side the
+    /// flight, the width level across it), so the eye's place turns neither a card nor a mesh of it.
+    #[test]
+    fn a_particle_laid_along_its_flight_is_never_turned_to_the_eye() {
+        use super::{drawn, made_move, mesh_turn};
+        use bevy::prelude::{Quat, Vec3};
+        let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+            {"count":1,"life":60,"size":[1,4,1],"draw":"along","push":0.005,"direction":[0,0,1]}]}}"#;
+        let made = made_move::Made::parse(text).expect("the made-up move reads");
+        let s = made.sprites(10., |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. }).remove(0);
+        let way = Vec3::from(s.along.expect("it is told the way it flies"));
+        assert!(way.abs_diff_eq(Vec3::Z, 1e-3), "{way:?}");
+        for eye in [Quat::IDENTITY, Quat::from_rotation_y(1.2), Quat::from_rotation_x(-0.8)] {
+            let card = drawn("along", [0.; 3], false, &s, eye).rotation;
+            assert!((card * Vec3::Y).abs_diff_eq(way, 1e-4), "{:?}", card * Vec3::Y);
+            assert!((card * Vec3::Z).abs_diff_eq(Vec3::Y, 1e-4), "it lies level: {:?}", card * Vec3::Z);
+            let mesh = mesh_turn("along", &s, Quat::IDENTITY, eye * Vec3::Z);
+            assert!((mesh * Vec3::Y).abs_diff_eq(way, 1e-4) && (mesh * Vec3::Z).abs_diff_eq(Vec3::Y, 1e-4), "{mesh:?}");
         }
     }
 

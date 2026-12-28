@@ -177,8 +177,8 @@ def test_only_a_whole_move_goes_on_the_widened_list():
            ('sound', {'waves': ['made/sounds/lg-1.wav']})]
     files = {'a': [{'shape': 'cone'}, {'travels': True, 'per_unit': 0.1}]}
     assert made.lacks(move(*hit, unread=['0x78', 'DprCameraGroundCheckFlg']), files, {}) == []        # (the stencil is read now: a step)
-    assert made.lacks(move(('turn_to', {}), ('camera_file', {}), ('motion', {'motion': 7}), ('model', {'file': 'm'}), unread=['0x37x']), {}, {}) == [
-        'a model not made', 'step camera_file', 'step motion', 'unread 0x37x']
+    assert made.lacks(move(('turn_to', {}), ('made_step', {}), ('motion', {'motion': 7}), ('model', {'file': 'm'}), unread=['0x37x']), {}, {}) == [
+        'a model not made', 'step made_step', 'step motion', 'unread 0x37x']
     assert made.lacks(move(('particle', {'file': 'b'}), ('particle', {'file': 'c'})), {'c': [{'shape': 'mesh'}, {'travels': True}]}, {}) == [
         'a particle system does not read', 'born on a mesh', 'fires as it travels, spacing unknown']
     # A model the game names a locator is a point for particles to go with: nothing of it is drawn, so none has to be made.
@@ -558,6 +558,67 @@ def test_a_models_own_motion_started_later_is_what_the_player_does():
     left = lambda *steps: made.lacks({'steps': [model, *steps], 'unread': []}, {}, {'x/made_hand.gfbmdl': 'models/h.glb'})
     assert left(state) == [] and left(state, settings) == []
     assert left(dict(state, state='made_other'), settings) == ['step model_config', 'step model_state']
+
+
+def test_a_state_named_beside_a_one_clip_models_own_motion_is_that_motion():
+    """Brilliant Diamond's 480 and 501 (a reading): the model holds one clip, no file holds the state's name, and the move asks for it
+    in the frame the model starts, together with the clip by its number or with the model's own settings file."""
+    model = {'do': 'model', 'at': 5, 'to': 20, 'handle': 3, 'file': 'x/made_hand.gfbmdl'}
+    state = {'do': 'model_state', 'at': 5, 'to': 5, 'handle': 3, 'state': 'made_hand_y'}
+    clip = {'do': 'model_clip', 'at': 5, 'to': 5, 'handle': 3, 'index': 0}
+    settings = {'do': 'model_config', 'at': 5, 'to': 5, 'handle': 3, 'file': 'anm/made_hand.gfbanmcfg'}
+    left = lambda *steps, states=None: made.lacks({'steps': [model, *steps], 'unread': []}, {}, {'x/made_hand.gfbmdl': 'models/h.glb'}, states)
+    assert left(clip, state) == [] and left(settings, state) == []
+    assert left(state) == ['step model_state']                                     # named alone: nothing says it is the one motion
+    assert left(dict(clip, at=9), dict(state, at=9)) == ['step model_clip', 'step model_state']          # later than the start
+    assert left(clip, state, states={'x/made_hand.gfbmdl': ['Play', 'made_shut']}) == ['step model_state']      # it holds others
+    assert left(dict(settings, file='anm/made_other.gfbanmcfg'), state) == ['step model_config', 'step model_state']
+
+
+def test_a_late_clip_of_the_models_own_settings_passes_with_a_state_the_model_holds():
+    """GUILLOTINE (ew012): the claws are unseen until frame 91 of 60 a second, where the move shows them, asks for the clip of the
+    model's own settings file and, in the same frame, for the state that opens them."""
+    model = {'do': 'model', 'at': 10, 'to': 90, 'handle': 4, 'file': 'x/made.gfbmdl'}
+    clip = {'do': 'model_clip', 'at': 40, 'to': 40, 'handle': 4, 'file': 'made.gfbanmcfg'}
+    state = {'do': 'model_state', 'at': 40, 'to': 40, 'handle': 4, 'state': 'made_open'}
+    held = {'x/made.gfbmdl': ['made_close', 'made_open']}
+    left = lambda states, *steps: made.lacks({'steps': [model, *steps], 'unread': []}, {}, {'x/made.gfbmdl': 'models/made.glb'}, states)
+    assert left(held, clip, state) == []
+    assert left({}, clip, state) == ['step model_clip', 'step model_state']
+    assert left(held, clip, dict(state, at=41, to=41)) == ['step model_clip']
+    assert left(held, dict(clip, file='made_foot.gfbanmcfg'), state) == ['step model_clip']
+
+
+def test_a_camera_file_move_is_whole_under_its_switch(monkeypatch):
+    """TELEPORT and SELF-DESTRUCT name a camera file; the three records beside it show nothing we draw (a reading)."""
+    steps = [{'do': 'camera_reset', 'at': 0, 'to': 0}, {'do': 'camera_file', 'at': 0, 'to': 0, 'file': 'made/made.gfbcam'},
+             {'do': 'camera_reset', 'at': 180, 'to': 180}]
+    move = {'steps': steps, 'unread': [{'code': c} for c in ('0x31', '0x33', '0x34')]}
+    on = tuple(k for k in made.lg_particles.ON if k != 'camera_file')
+    monkeypatch.setattr(made.lg_particles, 'ON', on + ('camera_file',))
+    assert made.lacks(move, {}, {}) == []
+    monkeypatch.setattr(made.lg_particles, 'ON', on)
+    assert made.lacks(move, {}, {}) == ['step camera_file', 'unread 0x31', 'unread 0x33', 'unread 0x34']
+
+
+def test_a_made_move_with_a_camera_file_carries_its_view(tmp_path, monkeypatch):
+    from moves import events
+    import import_letsgo_trade
+    monkeypatch.setattr(made.lg, 'read', lambda data, number: {'number': number, 'unread': [], 'steps': [
+        {'do': 'camera_file', 'at': 0, 'to': 0, 'file': 'made/made.gfbcam'}]})
+    monkeypatch.setattr(events, 'view', lambda stem, data, waza, camera: {'name': stem, 'position': [[0, 0, 0]], 'camera': camera})
+    monkeypatch.setattr(import_letsgo_trade, 'camera', 'the reader')
+    monkeypatch.setattr(made.points, 'bake', lambda move, waza: None)
+    for step in ('lay', 'square_ends', 'open_cards', 'apart'):
+        monkeypatch.setattr(made, step, lambda *a, **k: None)
+    waza = tmp_path / 'waza'
+    (waza / 'sequence').mkdir(parents=True)
+    (waza / 'sequence' / 'ew100.bseq').write_bytes(b'')
+    out = tmp_path / 'out'
+    stubbed = events.view
+    monkeypatch.setattr(events, 'view', lambda *a: {k: v for k, v in stubbed(*a).items() if k != 'camera'} | {'by': a[3]})
+    assert made.make(str(waza), str(out), {'particles': {}, 'models': {}, 'moves': {'100': {}}}, moves=(100,)) == [100]
+    assert json.loads((out / 'made' / '100.json').read_text())['view'] == {'name': 'ew100', 'position': [[0, 0, 0]], 'by': 'the reader'}
 
 
 def test_a_picture_that_lies_in_another_particle_file_is_given_to_its_emitter():
@@ -2248,19 +2309,3 @@ def test_jump_kicks_foot_is_told_to_be_sized_by_its_foe():
     assert 'of_body' not in move['steps'][1]
 
 
-def test_a_card_that_stands_by_its_flight_is_read_as_heading():
-    """The stand byte 6 (TACKLE's two ray sets): Brilliant Diamond's twins of the same files and names say render alignment 4,
-    Velocity, 79 of 82. The card faces its flight's way, not the eye; turned at birth by its own 0x700, chance 0x710."""
-    import struct
-    from moves import lg_particles
-    block = bytearray(0x900)
-    block[0x8aa] = 6
-    card = lg_particles.heads({'speed': 1.0, 'unread': ['stand 6']}, block)
-    assert card['draw'] == 'heading' and 'unread' not in card and 'turn3' not in card
-    struct.pack_into('<3f', block, 0x700, 0.5, 0.0, 0.0)
-    struct.pack_into('<3f', block, 0x710, 0.0, 1.0, 0.0)
-    assert lg_particles.heads({'speed': 1.0, 'unread': ['stand 6']}, block)['turn3'] == [[0.5, 0.0], [1.0, 1.0], [0.0, 0.0]]
-    # (one drawn along its flight already stays so; one that does not move, and a mesh, are not read)
-    assert lg_particles.heads({'speed': 1.0, 'draw': 'stretched', 'unread': ['stand 6']}, block) == {'speed': 1.0, 'draw': 'stretched'}
-    assert lg_particles.heads({'speed': 0.0, 'unread': ['stand 6']}, block)['unread'] == ['stand 6']
-    assert lg_particles.heads({'speed': 1.0, 'mesh': {}, 'unread': ['stand 6']}, block)['unread'] == ['stand 6']

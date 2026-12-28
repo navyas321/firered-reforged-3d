@@ -397,7 +397,7 @@ def tables_of(bundles, material, tree):
 def holds(name):
     """Whether what is said of an emitter keeps its move from being made (moves/made.py `lacks`)."""
     return name in HOLDS or name.startswith('distortion ') or name.startswith('keyword ') or name.startswith('combiner ') and name != 'combiner motion'
-MODULES = (('SubModule', 'sub-emitter'), ('NoiseModule', 'noise'), ('CollisionModule', 'collision'))
+MODULES = (('SubModule', 'sub-emitter'), ('CollisionModule', 'collision'))
 # (the start of a material number's name, the values that ask nothing, what is said of any other)
 NUMBERS = (('_CombinerAnim', (0,), 'combiner motion'), ('_UvScroll', (0,), 'picture scroll'))
 
@@ -542,6 +542,34 @@ def sheet_said(e, sheet, picture):
         e['play'], e['first'] = 'held', cell(over if over['scalar'] else first or over)
     if sheet.get('cycles', 1) != 1:
         e['unread'].add('sheet cycles')
+
+
+def noise_said(e, noise):
+    """The noise module (the engine's own drifting field, no program in the files): `noise`, with `over` the units a frame the field
+    pushes along each axis as keys of (share of life, x, y, z), its cells a unit (`frequency`), how far it moves through itself a
+    frame (`scroll`) and, past one layer, `octaves` [layers, strength of each next, fineness of each next]. A field of no strength
+    writes nothing. That strength is a speed, and that damping (switched on in nearly every file) changes nothing at the sizes the
+    moves are drawn, are readings."""
+    if not noise or not noise.get('enabled'):
+        return
+    own = ('strength', 'strengthY', 'strengthZ') if noise.get('separateAxes') else ('strength',) * 3
+    amount = _ends(noise['positionAmount'])[0] if noise.get('positionAmount') else 1.0
+    def keys(curve):            # a curve's own keys; one number, or the larger end of two
+        return _curve(curve) if curve['minMaxState'] in (1, 2) and curve.get('maxCurve', {}).get('m_Curve') else [(0.0, _ends(curve)[0])]
+    axes = [keys(noise[name]) for name in own]
+    over = [[at] + [_n(_at([list(k) for k in axis], at)[0] * amount * UNIT / RATE) for axis in axes]
+            for at in sorted({k[0] for axis in axes for k in axis})]
+    if not any(abs(v) > 1e-4 for key in over for v in key[1:]):
+        return
+    said = {'over': over, 'frequency': _n(noise.get('frequency', 0.5) / UNIT)}
+    scroll = _ends(noise['scrollSpeed'])[0] if noise.get('scrollSpeed') else 0.0
+    if scroll:
+        said['scroll'] = _n(scroll / RATE)
+    if noise.get('octaves', 1) > 1:
+        said['octaves'] = [noise['octaves'], _n(noise.get('octaveMultiplier', 0.5)), _n(noise.get('octaveScale', 2.0))]
+    e['noise'] = said
+    if noise.get('remapEnabled'):
+        e['unread'].add('noise remap')
 
 
 def motion_said(e, velocity):
@@ -897,6 +925,7 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
             e['pivot'] = [e['pivot'][0], -e['pivot'][1], e['pivot'][2]]
     aligned(e, start, renderer or {})
     motion_said(e, t.get('VelocityModule'))
+    noise_said(e, t.get('NoiseModule'))
     sheet = t.get('UVModule') or {}
     if sheet.get('enabled'):
         sheet_said(e, sheet, picture)

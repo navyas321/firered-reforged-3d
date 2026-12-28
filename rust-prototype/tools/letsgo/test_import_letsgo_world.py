@@ -1,5 +1,6 @@
 """Setup's world stage on a made-up world: no Let's Go or FireRed data."""
 import json
+import tempfile
 import os
 
 import pytest
@@ -557,3 +558,25 @@ def test_a_made_cave_dressed_as_a_room_is_lit_as_a_room():
     assert (chamber['light'], chamber['light_level'], chamber['kind']) == ('room', 1.0, 'cave'), "lit as a room; still a cave to everything else"
     cave = made.under(place, dict(zone='mt_ember_ruby_path_1f', kind='cave'), sets)
     assert (cave['light'], cave['light_level']) == ('dungeon', 0.3), "a cave stays dim"
+
+
+def test_the_maker_s_own_temp_folders_go_with_the_work_folder_even_when_it_stops(tmp_path, monkeypatch):
+    """The ice and gate pictures are made in folders of the maker's own and removed after use: a run that stopped between the two left them in
+    the temp root, on the player's PC. They are made inside the work folder, which is removed however the maker ends."""
+    temp = tmp_path / 'temp'
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, 'tempdir', str(temp))
+    made = []
+
+    def stops(romfs, world, work, log):
+        made.append((tempfile.mkdtemp(), work, os.environ['TEMP'], os.environ['TMP'], os.environ['TMPDIR']))
+        raise MemoryError()
+    steps = list(fakes([]))
+    steps[3] = stops
+    before = os.environ.get('TEMP')
+    with pytest.raises(MemoryError):
+        stage.make('romfs', game(tmp_path), say=lambda line: None, steps=tuple(steps))
+    (folder, work, *named), = made
+    assert os.path.dirname(folder) == work and named == [work] * 3, 'the worker processes make theirs there too'
+    assert not list(temp.iterdir()) and not os.path.exists(work)
+    assert tempfile.gettempdir() == str(temp) and os.environ.get('TEMP') == before

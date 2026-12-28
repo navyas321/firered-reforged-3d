@@ -160,9 +160,20 @@ def test_lets_gos_falling_and_drag():
     assert 'fall' not in still and 'drag' not in still
 
 
+def test_what_the_program_itself_does_with_the_alpha_and_the_fall():
+    """The programs' own lines: the picture program kills a texel whose alpha is at most the block's figure at 0x5e8; a vertex program
+    that loads the gravity (0xb0) works the fall out itself, over the frames as a whole, not frame by frame."""
+    fragment = 'LDC.F32X4 R0.z, buf6[1504];\nSLE.F32 R0.y, R0.x, R0.z;\nKIL NE.x;'
+    vertex = 'LDC.F32X4 R1.xyz, buf6[176];'
+    said = lg_particles.program_says({'fall': [0.0, -1.0, 0.0]}, block(floats=[(0x5e8, 0.5)]), vertex, fragment)
+    assert said == {'alpha_test': 0.5, 'fall_whole': True}
+    assert lg_particles.program_says({}, block(), vertex, fragment) == {}
+    assert lg_particles.program_says({'fall': [0.0, -1.0, 0.0]}, block(floats=[(0x5e8, 0.5)]), None, 'MOV.F R0, R1;') == {}
+
+
 def test_lets_gos_turning_over_a_life():
     e = lg_particles.emitter('made', block(floats=[(0x728, 0.0436), (0x72c, 0.98), (0x738, 0.1745)]))
-    assert (e['spin'], e['spin_random'], e['spin_drag']) == (0.0436, 0.1745, 0.98)
+    assert (e['spin'], e['spin_random'], e['spin_drag']) == (0.0436, 0.349, 0.98)      # either way by 0.1745: the whole width
     assert not {'spin', 'spin_random', 'spin_drag'} & set(lg_particles.emitter('made', block(floats=[(0x72c, 1.0)])))
 
 
@@ -893,6 +904,7 @@ def test_a_lets_go_emitters_byte_says_how_its_cards_stand():
     draw = lambda kind: lg_particles.emitter('made', block(bytes_=[(0x8aa, kind)], floats=[(0x9c0, 1.0), (0x9c4, 8.0)])).get('draw')      # a long card
     assert [draw(k) for k in (0, 2, 4, 5)] == [None, 'upright', 'flat', 'stretched']      # 5: its long side lies along its flight
     assert draw(3) == 'own'                                                               # in its emitter's own plane (the kind 'own')
+    assert draw(6) == 'along'                     # its program lays it along its flight, on the level across it, never turned to the eye
 
 
 def test_a_square_card_that_goes_along_its_flight_keeps_facing_the_eye():
@@ -1114,8 +1126,8 @@ def test_a_mesh_of_stand_one_says_it_faces_the_eye():
 
 def test_a_card_whose_standing_is_not_known_says_so(monkeypatch):
     monkeypatch.setattr(lg_particles, 'ON', frozenset())
-    e = lg_particles.emitter('made', block(bytes_=[(0x8aa, 6)]))
-    assert 'stand 6' in e['unread'] and 'draw' not in e
+    e = lg_particles.emitter('made', block(bytes_=[(0x8aa, 7)]))
+    assert 'stand 7' in e['unread'] and 'draw' not in e
     assert 'unread' not in lg_particles.emitter('made', block(bytes_=[(0x8aa, 2)]))
     own = block(bytes_=[(0x8aa, 3)])
     assert 'draw' not in lg_particles.emitter('made', own) and 'stand 3' in lg_particles.emitter('made', own)['unread']
@@ -1133,7 +1145,7 @@ def test_a_lets_go_mesh_turns_at_birth_about_its_own_axes():
     assert own([(0x718, 6.2832)], turn_random=6.2832)['turn3'] == [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]
     lying = own([(0x788, 0.2618), (0x798, 3.1416)])['turn3']
     assert lying[0] == [0.2618, 0.0] and lying[1] == [3.1416, 2.0], 'any way round the upright, tipped as the emitter is'
-    assert own([(0x714, 6.2832)])['turn3'][1] == [6.2832, 1.0]
+    assert own([(0x714, 6.2832)])['turn3'][1] == [3.1416, 2.0], 'either way of the born angle, half the chance each'
     assert 'turn3' not in own([]), 'a mesh that is born as it was made is left so'
     assert 'turn3' not in lg_particles.own_turn({'turn_random': 1.0}, block(floats=[(0x798, 3.1416)])), 'a card turns on the screen'
     half = {'mesh': {}, 'turn3': [[0, 0], [0, 0], [3.1416, 3.1416]]}
@@ -1166,7 +1178,7 @@ def test_a_meshs_spin_about_its_other_two_axes_is_read():
     # PAY DAY's coin: 0.0873 a frame about x, y and z, by chance 0.1396 either way; only z was read, so no coin ever tumbled.
     floats = [(0x720, 0.0873), (0x724, 0.0873), (0x728, 0.0873), (0x730, 0.1396), (0x734, 0.1396), (0x738, 0.1396)]
     e = lg_particles.emitter('koban', block(floats=floats))
-    assert [[round(v, 4) for v in axis] for axis in e['spin_across']] == [[0.0873, 0.1396], [0.0873, 0.1396]]
+    assert [[round(v, 4) for v in axis] for axis in e['spin_across']] == [[0.0873, 0.2792], [0.0873, 0.2792]]      # either way by 0.1396
     assert 'spin_across' not in lg_particles.emitter('card', block(floats=[(0x728, 0.0873)]))
 
 
@@ -1637,14 +1649,14 @@ def test_a_mesh_that_faces_the_eye_takes_no_turn_of_its_emitter():
     floats = [(0x788, -1.5708), (0x710, 0.349), (0x714, 6.283), (0x718, 0.524)]
     for stand in (0, 2, 7):
         got = lg_particles.own_turn({'mesh': {}, 'tilt': [-1.5708, 0.0, 0.0]}, block(floats=floats, bytes_=[(0x8aa, stand)]))
-        assert got['turn3'][0] == [0.349, 1.0] and got['tilt'] == [-1.5708, 0.0, 0.0], stand
+        assert got['turn3'][0] == [0.1745, 2.0] and got['tilt'] == [-1.5708, 0.0, 0.0], stand
 
 
 def test_a_mesh_in_its_emitters_plane_keeps_the_emitters_turn():
     floats = [(0x788, -1.5708), (0x710, 0.349)]
     for stand in (3, 4, 5, 6):
         got = lg_particles.own_turn({'mesh': {}}, block(floats=floats, bytes_=[(0x8aa, stand)]))
-        assert got['turn3'][0][0] == round(-1.5708 + 0.349, 4), stand
+        assert got['turn3'][0][0] == round(-1.5708 + 0.1745, 4), stand
 
 
 def test_a_line_of_births_says_its_length_along_the_emitters_z():
@@ -1679,35 +1691,16 @@ def test_a_meshs_picture_slides_the_way_its_program_takes_it():
     assert seen[1] < seen[0], seen                  # toward 0, the top
 
 
-def test_a_moves_own_sparkles_are_not_hidden_by_the_body_they_are_born_in():
-    """HARDEN's large stars (a reading): born standing in a filled ball about KINGLER, added, depth tested, so those born
-    inside the body were never seen; the real game shows them in front of it. A part that flies, a shell or a ring of
-    births and a smoke laid over keep their depth test."""
-    def of(shape=7, blend=1, radius=20.0, mesh=False, **floats):
-        e = lg_particles.emitter('made', block(floats=[(0x85c, radius), (0x860, radius), (0x864, radius)] + [(int(k[1:], 16), v) for k, v in floats.items()],
-                                               bytes_=[(0x838, shape), (0x89e, blend), (0x899, 1)]))
-        if mesh:
-            e['mesh'] = {}
-        return lg_particles.sparkles_unhidden(e).get('through', False)
-    assert of()
-    assert not of(shape=4), 'born on a sphere'
-    assert not of(blend=0), 'laid over'
-    assert not of(x964=2.5), 'flies'
-    assert not of(radius=1.0), 'born at a point'
-    assert not of(mesh=True)
-
-
 def test_a_field_that_draws_particles_to_the_middle_is_read():
     """PSYCHIC's ball_fly: born 1.8 m out (3.6 as the move scales it) and drawn in by its `FCOV` field (the share of the way to the
     middle covered each frame at byte 16). Unread, they stayed out among the trees as solid discs; and drawn in, they keep their
-    depth test (no sparkle that stands in a ball about a body)."""
+    depth test ."""
     import struct
     field = bytearray(200)
     struct.pack_into('<f', field, 16, 0.0915)
     e = {'shape': 'ball', 'blend': 'add', 'radius': [180.0] * 3}
     lg_particles.converged(e, bytes(field))
     assert e['converge'] == 0.0915
-    assert 'through' not in lg_particles.sparkles_unhidden(e)
     assert 'converge' not in lg_particles.converged({}, bytes(200))
 
 
@@ -1847,15 +1840,5 @@ def test_a_standing_cards_turn_at_birth_by_chance_is_kept():
     block[0x8aa] = 3
     struct.pack_into('<3f', block, 0x710, 0.0, 6.2832, 0.0)
     e = lg_particles.own_turn({'draw': 'own'}, bytes(block))
-    assert e['turn3'][1] == [6.2832, 1.0], e
+    assert e['turn3'][1] == [3.1416, 2.0], e     # (a full turn, lying either way)
     assert 'turn3' not in lg_particles.own_turn({'draw': 'upright'}, bytes(block))
-
-
-def test_a_standing_card_is_born_with_the_turn_its_block_holds():
-    from moves import lg_particles
-    block = bytearray(0xac0)
-    block[0x8aa] = 4
-    struct.pack_into('<3f', block, 0x700, 0.0, 0.0, -1.0472)
-    assert lg_particles.own_turn({'draw': 'flat'}, bytes(block))['rotation'] == -1.0472
-    block[0x8aa] = 0
-    assert 'rotation' not in lg_particles.own_turn({}, bytes(block))
