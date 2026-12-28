@@ -4192,7 +4192,14 @@ def counter_patch(worn, pick=None):
     side = min(repeat, 0.25) if pick is None else min(repeat, 0.25) / 4      # a stripe is narrow
     with Image.open(path) as picture:
         found = (pick or plain_patch)(picture, side)
-        return found and (*found, side)
+    if not found:
+        return None
+    u, v = found
+    # the game turns an object shader's picture (v read from the foot): written as found, the Tower's orange ring sampled the grey strip
+    # under it (BUG-5e1a7b85)
+    if (settings[number].get('shader') or '').startswith(GAME_TURNED):
+        v = 1.0 - v - side
+    return u, v, side
 
 
 def room_wear(romfs, world, work, asked):

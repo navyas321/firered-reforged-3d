@@ -6128,3 +6128,20 @@ def test_a_way_in_is_one_tree_wide_and_its_dark_has_no_hard_edge():
     alpha, (w, h) = band.getchannel('A'), band.size
     assert all(alpha.getpixel((x, y)) == 0 for x in range(w) for y in (0, h - 1)), 'no edge at the sides'
     assert alpha.getpixel((w - 1, h // 2)) == 0 and alpha.getpixel((0, h // 2)) < alpha.getpixel((w // 8, h // 2)), 'soft at the far end'
+
+
+def test_a_patch_of_a_picture_the_game_turns_is_written_turned(tmp_path):
+    """The Tower's posts (BUG-5e1a7b85): the counter's orange lies at the top of its picture, and the game reads an object shader's v from
+    the foot, so the ring sampled the grey strip at the bottom."""
+    colour = Image.new('RGB', (64, 64), (200, 200, 200))
+    colour.paste((230, 100, 80), (0, 0, 64, 32))
+    colour.save(tmp_path / 'counter.png')
+
+    class Seen:
+        texdir = str(tmp_path)
+    maps = [dict(picture='counter', slot='Texture01')]
+
+    def patch(shader):
+        return make_zone.counter_patch((('m', [dict(shader=shader, maps=maps)], Seen), 0, 1.0), make_zone.band_patch)
+    (u, v, side), (tu, tv, _) = patch('FieldCliffShader'), patch('FieldObjectShader_Emission')
+    assert v + side <= 0.5 and (tu, tv) == (u, 1.0 - v - side)
