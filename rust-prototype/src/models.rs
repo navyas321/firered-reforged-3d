@@ -5074,8 +5074,9 @@ pub(super) fn sleep_eyes(time: Res<Time>, roots: Query<(Entity, &Character, Has<
         let since = firered_native_prototype::sleep_look::blink_since(t, e.to_bits()).filter(|_| !posed && !at_a_motion(root));
         for d in children.iter_descendants(e) {
             if let Ok((mut step, mut mesh, face)) = eyes.get_mut(d) {
-                // A motion that keys its own eyes holds them; sleep shuts them under any motion (D-2017).
-                if !root.asleep && face.is_some_and(|f| f.held) {
+                // A motion that keys its own eyes holds them, and so does the sleep motion (its eyes are the shut ones); sleep
+                // shuts them under any other (D-2017).
+                if face.is_some_and(|f| f.held) && (!root.asleep || root.motion == SLEEP) {
                     continue;
                 }
                 // Let's Go's own blink, with its half-shut frame, wherever no motion holds the eyes.

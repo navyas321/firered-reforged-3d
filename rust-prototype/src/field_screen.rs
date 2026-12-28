@@ -2634,7 +2634,7 @@ fn walked(came: u16, id: u16) -> u16 {
 fn red_s_own_list_leaves_who_walked_up() {
     assert_eq!(walked(0, 5), 5);
     assert_eq!(walked(5, 3), 3, "the last person walked");
-    assert_eq!((walked(5, 0xff), walked(5, 0x7f), walked(5, 0)), (5, 5, 5), "RED, the camera, no one");
+    assert_eq!((walked(5, 0xff), walked(5, 0x7f), walked(5, 0)), (5, 5, 5), "the player, the camera, no one");
 }
 
 /// What a person's step leaves done, in the system that moved him and before the next game tick reads the cells (BUG-5e1a7bcb).
@@ -8175,7 +8175,8 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     }
     let simulation = app.world().resource::<Simulation>();
     assert_eq!(simulation.game.map, "viridian_center");
-    assert_eq!(simulation.game.position, poison_from);
+    // Poisoned out, he reads where he fell first; he is moved once no line but where he scurried to is left.
+    assert_eq!(simulation.game.position, poison_to);
     assert_eq!(
         simulation
             .game
@@ -8188,6 +8189,11 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     // Task_TryFieldPoisonWhiteOut: the faint's line is FireRed's gText_PkmnFainted3 with the nickname or the kind's name.
     let line = &simulation.game.dialogue.as_ref().ok_or("no dialogue")?.1[0];
     assert!(line.ends_with(" fainted…") && !line.starts_with(' '), "{line}");
+    if let Some(dialogue) = app.world_mut().resource_mut::<Simulation>().game.dialogue.as_mut() {
+        dialogue.2 = dialogue.1.len() - 1;
+    }
+    app.update();
+    assert_eq!(app.world().resource::<Simulation>().game.position, poison_from);
     Ok(())
 }
 
