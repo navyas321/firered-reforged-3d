@@ -34,6 +34,7 @@ Boulders on the Sevii Islands, the Safari Zone's rest houses and the Trainer Tow
 
 **Maps**
 
+- A Pokémon let out of its ball jumps down and lands, as in Let's Go.
 - FireRed's small round boulders are low round rocks. They stood as high as a person.
 - The switch under the truck by the S.S. Anne lies on its statue's plinth, not in the air beside it.
 - Water in a dim cave is as dim as the cave around it.

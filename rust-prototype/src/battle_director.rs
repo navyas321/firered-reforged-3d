@@ -2090,6 +2090,7 @@ impl Player {
                 view.clip = Some((BallClip::Open, o * OPEN_SECS));
                 self.inside[side] = 1. - o;
             }
+            self.landing[side] = t >= opens && t < self.send_out_secs(side);
             if t >= self.send_out_secs(side) {
                 view = BallView { side, from: side, item: self.balls[side], ..Default::default() };
                 self.inside[side] = 0.;
