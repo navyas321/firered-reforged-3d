@@ -301,6 +301,20 @@ pub(super) fn glow(
     }
 }
 
+/// The parts of a model that still wait for their own material (`glow`).
+type Awaiting<'w, 's> = Query<'w, 's, &'static GltfMaterialName, (With<MeshMaterial3d<StandardMaterial>>, Without<LgSeen>, Without<MadeSprite>)>;
+
+/// Whether the drawing of every part of the model at `root` is in hand: none still waits for its own material, and each own one's pictures
+/// are read. A material is not prepared, and so not drawn, until they are (BUG-5e1a7c13: at its first use a floor's meshes were in the world,
+/// drawn by nothing, and the arena had already left).
+fn dressed(root: Entity, looks: &HashMap<String, Look>, children: &Query<&Children>, awaiting: &Awaiting, own: &Query<&MeshMaterial3d<Glow>>, glows: &Assets<Glow>, images: &Assets<Image>) -> bool {
+    children.iter_descendants(root).all(|part| {
+        let waits = awaiting.get(part).is_ok_and(|name| made_move::look_in(looks, &name.0).is_some());
+        let read = |g: &Glow| [&g.picture, &g.shade_table, &g.glint_table, &g.gloss].into_iter().flatten().all(|h| images.contains(h));
+        !waits && own.get(part).ok().is_none_or(|worn| glows.get(&worn.0).is_some_and(read))
+    })
+}
+
 /// Whether the arena has gone for a move's own stage.
 fn arena_leaves(gone: bool, parts_in: bool, held: &mut Option<u32>, serial: u32) -> bool {
     // (the file hides it in the frame it names its stage's models, which are read from disk after that: BUG-c6de142b)
@@ -322,6 +336,34 @@ fn stage_drawn(in_world: bool, pipelines_idle: bool, since: &mut Option<u64>, ca
 #[cfg(test)]
 mod moves_stage_tests {
     use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::ecs::world::World;
+
+    /// BUG-5e1a7c13: at its first use EARTHQUAKE's floor was in the world and drawn by nothing, its own material not yet prepared (its
+    /// pictures still being read), and the arena had already left: blue sky for the whole move. A made-up model of one part.
+    #[test]
+    fn a_stages_part_counts_once_its_own_drawing_and_pictures_are_in_hand() {
+        let mut world = World::new();
+        world.init_resource::<Assets<Glow>>();
+        world.init_resource::<Assets<Image>>();
+        let looks = HashMap::from([("top".to_string(), Look::default())]);
+        let root = world.spawn_empty().id();
+        let part = world.spawn((ChildOf(root), GltfMaterialName("top".into()), MeshMaterial3d::<StandardMaterial>(Handle::default()))).id();
+        let ask = |world: &mut World| {
+            let looks = looks.clone();
+            world.run_system_once(move |children: Query<&Children>, awaiting: Awaiting, own: Query<&MeshMaterial3d<Glow>>, glows: Res<Assets<Glow>>, images: Res<Assets<Image>>| {
+                dressed(root, &looks, &children, &awaiting, &own, &glows, &images)
+            })
+            .expect("it runs")
+        };
+        assert!(!ask(&mut world), "it still waits for its own material");
+        let picture = world.resource::<Assets<Image>>().reserve_handle();
+        let glow = world.resource_mut::<Assets<Glow>>().add(Glow { through: false, glowing: Glowing::default(), picture: Some(picture.clone()), shade_table: None, glint_table: None, gloss: None, alpha: AlphaMode::Opaque });
+        world.entity_mut(part).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(glow), LgSeen));
+        assert!(!ask(&mut world), "its picture is not read");
+        world.resource_mut::<Assets<Image>>().insert(&picture, Image::default()).expect("the picture comes");
+        assert!(ask(&mut world));
+    }
 
     /// BUG-c6de142b: the arena left as soon as the file hid it, some pictures ahead of the move's own floor, and the bare blue sky
     /// showed with both Pokemon in it. It stays until the stage's models are in the world; once gone, a part that comes later does
@@ -658,7 +700,7 @@ pub(super) fn draw(
     mut models_up: Query<(Entity, &mut MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>)>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     // The Pokemon, and their models' own points by name.
-    (mut pokemon, parts, bones, meshes_up, mut left, pipelines, card, mut in_since): (Query<(Entity, &mut models::Character)>, Query<&Children>, Query<(&Name, &GlobalTransform)>, Query<(), With<Mesh3d>>, Local<Option<u32>>, Option<Res<super::title_gate::PipelinesIdle>>, Option<Res<GpuUploads>>, Local<Option<u64>>),
+    (mut pokemon, parts, bones, meshes_up, mut left, pipelines, card, mut in_since, awaiting, own, glows, images): (Query<(Entity, &mut models::Character)>, Query<&Children>, Query<(&Name, &GlobalTransform)>, Query<(), With<Mesh3d>>, Local<Option<u32>>, Option<Res<super::title_gate::PipelinesIdle>>, Option<Res<GpuUploads>>, Local<Option<u64>>, Awaiting, Query<&MeshMaterial3d<Glow>>, Res<Assets<Glow>>, Res<Assets<Image>>),
 ) {
     move_stage.0 = false;
     if !screen.active {
@@ -838,7 +880,7 @@ pub(super) fn draw(
         let (graph, node) = AnimationGraph::from_clip(clip.clone());
         (graphs.add(graph), node, clip)
     };
-    let in_the_world = standing.iter().all(|s| models_up.iter().any(|(e, was, _)| was.handle == s.handle && was.file == s.file && parts.iter_descendants(e).any(|d| meshes_up.contains(d))));
+    let in_the_world = standing.iter().all(|s| models_up.iter().any(|(e, was, _)| was.handle == s.handle && was.file == s.file && parts.iter_descendants(e).any(|d| meshes_up.contains(d)) && dressed(e, &was.looks, &parts, &awaiting, &own, &glows, &images)));
     let on_screen = stage_drawn(in_the_world, pipelines.is_none_or(|p| p.0), &mut in_since, card.as_deref().copied().unwrap_or_default());
     move_stage.0 = arena_leaves(stage.arena_gone, on_screen, &mut left, look.serial);
     for s in standing {
