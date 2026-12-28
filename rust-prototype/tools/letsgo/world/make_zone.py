@@ -3285,7 +3285,7 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
         large = dict(at=[stand[0], 0, stand[1]], scale=[dress['wall_scale'] * MOUTH])
         if dress.get('wall_profile') and any(hides([large], dress['wall_profile'], dress['pitch'], (a, b), floor_at) for a, b in open_ if 0 < stand[1] - b - 0.5 < 8 and abs(stand[0] - a - 0.5) < 2):
             continue
-        fir(stand[0], min(height(x + i, z + k) for i in (1, 2) for k in (deep - 1, deep)), stand[1], MOUTH)
+        fir(stand[0], min(height(x + i, z + deep) for i in (1, 2)), stand[1], MOUTH)      # the row it stands in, as a block's own fir
     for a, b in left if 'wall_scale' in dress else ():      # a foot no block stood on has its own fir
         fir(a, height(int(a), int(b)), b, MOUTH)
     for z, row in enumerate(cells):
