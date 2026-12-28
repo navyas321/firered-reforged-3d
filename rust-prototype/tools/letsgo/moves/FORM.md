@@ -99,7 +99,7 @@ A reader passes over keys and kinds it does not know.
 | `model_delete` | handle | the end of a model made in one frame: its `model` step stands until here. Brilliant Diamond's `ModelDelete` |
 | `model_spot` | handle, `spot`, pos, ease | the model stands at a spot as `particle_spot`'s. Brilliant Diamond's `ModelMoveSpecialPos` |
 | `clip_slot` | who, index, clip_start, clip_frames | a body plays the clip in that slot of its model's animation player: 5 the attack, 8 the special attack; other slots and a clip begun part way are not played (Brilliant Diamond's `DprPokemonMotionIndex`) |
-| `model_shake` | handle, srate, erate, sdec, edec, axis | the model goes from side to side of its place as a shaken particle does: the swing's size at start and end, the files' units; `axis` 0 sideways, 1 up and down (Brilliant Diamond's `ModelSpMoveShake`) |
+| `model_shake` | handle, srate, erate, sdec, edec, axis | the model is moved off its place by a wave: the size at start and end, the files' units; the wave goes from `sdec` to `edec` turns over the step (0 to 0.5: one arch); `axis` 0 sideways, 1 up and down (Brilliant Diamond's `ModelSpMoveShake`). `particle_shake` reads the same |
 | `model_state`, `model_clip` | handle, file or state or index | which animation it plays; a state is a motion named after the model, held in its .glb (`states`: model to motions, in the .glb's order) |
 | `cry` | who | the Pokemon's voice, its cry (Let's Go's 0x74, likely) |
 | `model_light` | handle, dir | the way the light on that effect model travels, in the move's own frame; two of one frame: the main one and a second (a reading); all nothing: the scene's own light again |

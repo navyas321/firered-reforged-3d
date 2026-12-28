@@ -149,6 +149,9 @@ pub struct Step {
     /// way (bits: 1 up and down, 2 sideways, 4 along; guessed).
     pub dec: f32,
     pub axis: u32,
+    /// A shaken model's or emitter's wave: where on it the shake begins and ends, in turns (`swung`).
+    pub sdec: f32,
+    pub edec: f32,
     /// `particle_length`: the length its card has as made, in the game's units (the file's 50 is 0.5 m).
     pub base: f32,
     /// `particle_to_point`: 1: the height is a trainer's waist's, whatever its point says.
@@ -980,6 +983,19 @@ fn swing(axis: u32, size: f32, none: [f32; 3]) -> [f32; 3] {
         return none.map(|v| v * size);
     }
     [2, 1, 4].map(|bit| if axis & bit != 0 { size } else { 0. })
+}
+
+/// A shaken model's or emitter's place off its own at `frame`, in the step's units. The size goes from `srate` to `erate`, and the
+/// swing is a wave that goes from `sdec` to `edec` turns over the step (EGG BOMB's 0 to 0.5 is one arch, its lob; BONEMERANG's 0 to
+/// 0.5 and 0.5 to 1 are its way out and back). A step that gives neither swings side to side every two frames (a reading).
+fn swung(q: &Step, frame: f32) -> f32 {
+    let k = ((frame - q.at) / (q.to - q.at).max(1.)).clamp(0., 1.);
+    let wave = if q.sdec == 0. && q.edec == 0. {
+        if ((frame - q.at) / 2.) as u32 % 2 == 0 { 1. } else { -1. }
+    } else {
+        (std::f32::consts::TAU * (q.sdec + (q.edec - q.sdec) * k)).sin()
+    };
+    (q.srate + (q.erate - q.srate) * k) * wave
 }
 
 /// 1 or -1: which side of its swing a shake that began at `at` is on.
@@ -2131,9 +2147,7 @@ impl Made {
             let (mut pos, mut yaw) = self.placed("model", s.handle, frame, &anchor);
             // A shaken model goes from side to side of its place, as a shaken particle does.
             for q in self.steps.iter().filter(|q| q.what == "model_shake" && q.handle == s.handle && q.at <= frame && frame < q.to) {
-                let k = (frame - q.at) / (q.to - q.at).max(1.);
-                let size = (q.srate + (q.erate - q.srate) * k) * if ((frame - q.at) / 2.) as u32 % 2 == 0 { 1. } else { -1. };
-                pos = Anchor { pos, yaw }.place(swing(q.axis, size, [1., 0., 0.]));
+                pos = Anchor { pos, yaw }.place(swing(q.axis, swung(q, frame), [1., 0., 0.]));
             }
             // Turned to face a Pokemon: the way is taken once, from where the model stood at that step, and stands in place of
             // the facing of its place.
@@ -2326,9 +2340,7 @@ impl Made {
                 };
                 // A shaking emitter goes from side to side.
                 if let Some(q) = held("particle_shake").filter(|q| f < q.to) {
-                    let k = (f - q.at) / (q.to - q.at).max(1.);
-                    let size = (q.srate + (q.erate - q.srate) * k) * if (f / 2.) as u32 % 2 == 0 { 1. } else { -1. };
-                    world = Anchor { pos: world, yaw }.place(swing(q.axis, size, [1., 0., 0.]));
+                    world = Anchor { pos: world, yaw }.place(swing(q.axis, swung(q, f), [1., 0., 0.]));
                 }
                 // Told to turn itself, it faces the way it is travelling (a reading of what "auto rotate" means).
                 if held("particle_auto_turn").is_some_and(|p| p.on != 0) {
