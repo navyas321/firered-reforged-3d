@@ -622,8 +622,11 @@ def a_fall_beside_a_lawn():
 
 
 def a_lawn_beside_a_top_over_water():
-    """A lawn at 1.81, a top at 2.81 east of it, water south of both."""
-    return rock_zone(['.###', '~~~~'], [[181] * 4, [0] * 4], ['   T', '    '])
+    """A lawn at 1.81, a top at 2.81 east of it, water south of both. A low rock cell beside a higher one, for the mesher's crest and hip: no
+    floor of FireRed's, so made_ground.foot_stood (which raises such a cell) stays out of it."""
+    zone = rock_zone(['.###', '~~~~'], [[181] * 4, [0] * 4], ['   T', '    '])
+    del zone['floor'], zone['floor_kinds']
+    return zone
 
 
 def beside_the_fall(zone):

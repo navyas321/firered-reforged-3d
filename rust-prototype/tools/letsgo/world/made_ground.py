@@ -373,18 +373,19 @@ def stood_up(zone, cells, heights, rock, faces):
 
 def foot_stood(zone, cells, heights, tops, faces):
     """Raises in `faces` a rock cell that lies level with a walk beside it, with higher rock on the far side: FireRed draws the cliff's face
-    on that very cell, and flat at the walk's height it read as open ground. No loose rock stands there (make_zone.made_blocked's stepped
-    cell). A cell FireRed puts a thing or a way on stays (boulder_lanes)."""
+    on that very cell, lawn beside it or not (20 of 20 sampled), and flat at the walk's height it read as open ground. It wears rock. No loose
+    rock stands there (make_zone.made_blocked's stepped cell). A cell FireRed puts a thing or a way on stays (boulder_lanes)."""
     if not zone.get('floor'):
         return
     kept, up = boulder_lanes(zone), {}
     for (x, z), (high, ground) in faces.items():
-        if (x, z) in kept or ground not in BARE:      # a lawn carried over rock is as before
+        if (x, z) in kept:
             continue
         for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             a, b, behind = x + dx, z + dz, (x - dx, z - dz)
-            # a face two cells deep or more under a marked top: one cell between a walk and a top is the ledge the ground already draws
-            far = faces[behind][0] if behind in faces and (x - 2 * dx, z - 2 * dz) in tops else None
+            # more rock past it: a mass, not the two cells that part two walks (those split at the middle)
+            deeper = (x - 2 * dx, z - 2 * dz)
+            far = faces[behind][0] if behind in faces and (deeper in tops or deeper in faces and ground not in BARE) else None
             if (far is not None and far > high + 0.05 and 0 <= b < len(cells) and 0 <= a < len(cells[b]) and cells[b][a] not in '#~ '
                     and abs(heights[b][a] / 100 - high) < EDGE):
                 up[x, z] = max(far, up.get((x, z), far))
