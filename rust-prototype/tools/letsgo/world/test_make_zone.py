@@ -6806,3 +6806,15 @@ def test_the_path_past_an_open_edge_has_its_leaf_rim_too(monkeypatch, tmp_path):
     (shapes, rim), = made
     assert len(shapes['path']) == 4 and len(shapes['grass']) == 1
     assert {(2.0, 1.0), (2.5, 1.0), (3.0, 1.0)} <= set(rim) and (2.5, 0.5) not in rim
+
+
+def test_a_barrier_between_two_counter_cells_is_the_counter_s_flap_one_part_whole_and_in_its_line():
+    """BUG-5e1a7b85: in the Trainer Tower's lobby the room's walls drew their block on the flap's cell and the barrier's posts and rails poked
+    up through its top; the block also stood when the flap opened."""
+    act = lambda x, z: ('act', dict(cell=[x, z], behavior=make_zone.COUNTER_BEHAVIOUR))
+    gate = lambda *cells: ('gate', dict(cells=[list(c) for c in cells], make='barrier', shut=True))
+    asked = [act(16, 10), act(18, 10), act(3, 2), gate((17, 10)), gate((4, 2)), gate((8, 8))]
+    assert make_zone.flap_cells(asked) == {(17, 10)}, 'counter on both its sides, or it is a barrier'
+    (name, block), (line, paint) = make_zone.made_gates.parts('flap', 1)
+    assert block == (-0.5, 0.5, 0.0, make_zone.made_rooms.COUNTER, -0.5, 0.5), "the counter's height, the whole cell, its front in the line"
+    assert (name, line) == ('gate_counter', 'drape') and paint[2] >= block[3] and paint[3] - block[3] < 0.01, 'paint on its top'
