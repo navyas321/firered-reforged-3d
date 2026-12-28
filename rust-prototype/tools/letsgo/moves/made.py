@@ -149,7 +149,8 @@ def merge(move, records, manifest):
                     e['picture']['mask'] = mask
                 wear(e, slots)
                 if 'said' in e:      # every picture by its slot, for `lay` to join as the block says
-                    e['pictures'] = {s['slot']: {'file': 'pictures/%s.png' % s['file'], 'across': s.get('across') or 1, 'down': s.get('down') or 1}
+                    e['pictures'] = {s['slot']: {'file': 'pictures/%s.png' % s['file'], 'across': s.get('across') or 1, 'down': s.get('down') or 1,
+                                                 **({'wrap': wraps_of(s)} if s.get('wrap') and None not in s['wrap'] else {})}
                                      for s in slots if s.get('file') and s['slot'] in (1, 2)}
                 # Further pictures that may be the card's shape (`lay` takes one where the first picture shows at its border).
                 others = [s['file'] for s in slots[1:] if s.get('file') and s.get('wrap') == ['clamp', 'clamp']
@@ -838,10 +839,19 @@ def bake(e, words, further, infos, out_dir):
         one, blends = further.get(k), (words.get('_ColorTexture%dBlendType' % k, 0), words.get('_AlphaTexture%dBlendType' % k, 0))
         if not one or 'mesh' in e and light_table(one) or not any('BlendType' in name for name in words):
             continue
-        if sliding:     # the player joins the two it wears: the second's colour and alpha may be added or taken away; a third is not worn
+        if sliding:     # the player joins the two it wears, by their words, and a third after them (where its wraps are read)
+            worn = picture['second']
+            if k == 2:
+                if not one.get('wrap') or len(picture.get('wrap') or ()) != 2 or (one['across'], one['down']) != (1, 1) or max(blends) > 2:
+                    continue
+                worn = picture['third'] = {'file': one['file'], 'across': 1, 'down': 1, 'frames': 1}
+                picture['wrap'] = picture['wrap'] + [one['wrap']]
             for key, blend in (('colour_join', blends[0]), ('join', blends[1])):
-                if k == 1 and blend:
-                    picture['second'][key] = ('add', 'subtract')[min(blend, 2) - 1]
+                if blend:
+                    worn[key] = ('add', 'subtract')[min(blend, 2) - 1]
+            if k == 2:
+                sampled(worn, infos, out_dir)
+                _shaped(worn, words, 2, infos, out_dir)
             continue
         other, more, layer = held(one, k)
         # once on each card: a card shows one cell of the first sheet, so the further picture lies as many times as that sheet has cells

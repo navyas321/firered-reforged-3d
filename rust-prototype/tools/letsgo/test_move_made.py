@@ -2177,3 +2177,21 @@ def test_the_record_beside_three_sounds_cues_draws_nothing():
         assert made.lacks(move, {}, {}) == ['unread 0x77']
     finally:
         made.lg_particles.ON = on
+
+
+def test_a_sliding_meshes_third_picture_is_worn_by_its_own_wraps(tmp_path):
+    """PSYCHIC's ball round the foe: its colour is the two cloud pictures and then a rainbow one, added. The third was dropped on
+    every mesh whose pictures slide, so the ball showed thin streaks only and the body kept its own colour."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for name in ('p', 'q', 'r'):
+        Image.new('RGBA', (2, 1), (100, 100, 100, 100)).save(tmp_path / 'pictures' / (name + '.png'))
+    infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in 'pqr'}
+    one = lambda name, **more: dict({'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1}, **more)
+    e = {'name': 'a', 'mesh': {}, 'said': {'_ColorTexture2BlendType': 1, '_AlphaTexture2BlendType': 0},
+         'picture': {**one('p'), 'frames': 1, 'second': one('q'), 'wrap': [['repeat', 'repeat'], ['repeat', 'repeat']]},
+         'pictures': {1: one('q'), 2: one('r', wrap=['mirror', 'clamp'])}}
+    made.lay({'f.ptcl': [e]}, {'f.ptcl': infos}, str(tmp_path))
+    third = e['picture']['third']
+    assert third['file'].endswith('.png') and third['colour_join'] == 'add' and 'join' not in third
+    assert e['picture']['wrap'] == [['repeat', 'repeat'], ['repeat', 'repeat'], ['mirror', 'clamp']]
