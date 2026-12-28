@@ -37,6 +37,9 @@ BANK = 31      # how far the land of a place with water lies over it: made_water
 SIDES = ((0, -1), (1, 0), (0, 1), (-1, 0))
 
 
+BANK_FACES = (180, 181)      # primary/general: the middle of an earth bank's south face
+
+
 def _ground(place, zone, x, z):
     """The kind of ground on a walked cell: its behaviour first, then its metatile, else a path the zone already names, else the place's own."""
     at = z * zone['width'] + x
@@ -53,6 +56,9 @@ def _ground(place, zone, x, z):
     return PLAIN.get(zone.get('kind'), 'ground')
 
 
+LADDERS_UP = frozenset((0x296, 0x297, 0x337))      # FireRed's metatiles that draw a ladder going up (0x285 and 0x2AF: down)
+
+
 def _floor_of(name):
     """The floor a map's name says (`_2f` is 2, `_b1f` is -1), or None."""
     found = re.search(r'_(b?)(\d+)f(?=_|$)', name or '')
@@ -60,13 +66,18 @@ def _floor_of(name):
 
 
 def _up_ladders(place):
-    """The ladder cells whose warp leads to a higher floor: a ladder that only goes up has no opening in the floor. A warp whose floor cannot be
-    told from the names is not one."""
+    """The ladder cells whose warp leads to a higher floor: a ladder that only goes up has no opening in the floor. Where a name has no floor
+    number (BUG-5e1a7bda: Dotted Hole's Sapphire room, Navel Rock's fork), FireRed's own tile says it."""
     own = _floor_of(place.get('id'))
     out = set()
     for warp in place.get('warps', ()):
         there = _floor_of(warp.get('map'))
-        if own is not None and there is not None and there > own:
+        if own is not None and there is not None:
+            up = there > own
+        else:
+            x, z = warp['at']
+            up = place['cells'][z * len(place['tiles'][0]) + x] & METATILE in LADDERS_UP
+        if up:
             out.add(tuple(warp['at']))
     return out
 
@@ -168,8 +179,9 @@ def _walked_heights(place, zone, walked, ledges, stairs):
 
 
 def _dead_ends(place, zone, walked, wet):
-    """The walked cells nothing comes to (no warp, no thing, on no side another map joins) that lie at the edge: FireRed's picture goes on
-    there. Their walk has no level of its own and lay at 0, and the rock about it took that: a stair stood upright before open sky."""
+    """The walked cells nothing comes to (no warp, no thing, on no side another map joins): their walk has no level of its own and lay at 0,
+    and the rock about it took that. At the edge a stair stood upright before open sky; inside an open-air place, one cell shut in behind a bank put the lawn
+    above it under the lawn below, and the bank faced nothing."""
     width, height = zone['width'], zone['height']
     joined = {c['direction'] for c in place.get('connections', ())}
     reached = {tuple(w['at']) for w in place.get('warps', ())} | {tuple(s['cell']) for s in zone.get('spots', ()) if s.get('cell')}
@@ -179,7 +191,8 @@ def _dead_ends(place, zone, walked, wet):
     out = set()
     for body in bodies:
         sides = {side for x, z in body for side, at in (('west', x == 0), ('east', x == width - 1), ('north', z == 0), ('south', z == height - 1)) if at}
-        if sides and not sides & joined and not reached.intersection(body) and not wet.intersection(body):
+        open_air = zone.get('kind') in ('town', 'route')      # indoors and in caves only what lies at the edge: the walls there stand high
+        if (sides or open_air) and not sides & joined and not reached.intersection(body) and not wet.intersection(body):
             out |= set(body)
     return out
 
@@ -233,6 +246,23 @@ def _lift_falls(place, zone, heights, blocks):
     return rock
 
 
+def _under_banks(place, width, height, rows, heights):
+    """{shut cell: height} below FireRed's earth bank: its face is drawn on one cell and what lies south of it, down to the next walk, is the
+    low ground. The ring fill gives a shut cell the highest walk near it, which took the drop behind whatever stands below the bank."""
+    out = {}
+    if (place.get('tilesets') or [''])[0] != 'primary/general':
+        return out
+    for i, word in enumerate(place['cells']):
+        z, x = divmod(i, width)
+        if word & 0x3ff not in BANK_FACES or rows[z][x] != '#' or (x, z - 1) not in heights:
+            continue
+        under = [(x, y) for y in range(z + 1, min(z + 5, height))]
+        foot = next((c for c in under if c in heights), None)
+        if foot and rows[foot[1]][foot[0]] != '~' and heights[foot] < heights[x, z - 1]:
+            out.update({c: heights[foot] for c in under[:foot[1] - z - 1] if rows[c[1]][c[0]] == '#'})
+    return out
+
+
 def table(place, zone):
     """The zone file's keys for an added place: `floor`, `floor_kinds`, `heights` (a shut cell takes the highest walked level nearest it, so
     that a mass of rock between two levels takes the higher) and, for a cave, `walls` (a town's and a route's are written with the zone)."""
@@ -273,6 +303,7 @@ def table(place, zone):
     # outwards, a ring at a time: first from the walked cells through the shut ones, then from the water what no walk reaches (a rock in the sea)
     for c in _dead_ends(place, zone, walked, wet):      # they take the height of the mass they lie in
         heights.pop(c, None)
+    heights.update(_under_banks(place, width, height, rows, heights))
     for ring, reaches in ((set(heights) - wet - pools, lambda c: not (walls and walls[c[1]][c[0]] == 'w')), (None, lambda c: True)):
         ring = set(heights) if ring is None else ring
         while ring:

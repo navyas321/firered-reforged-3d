@@ -1,4 +1,4 @@
-## FireRed Reforged 3D 2.2.3 for Windows
+## FireRed Reforged 3D 2.2.4 for Windows
 
 Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own rules and story, Let's Go's look, battles right where you stand. 2.0.0 rebuilds Kanto on Let's Go's own towns, routes, caves and rooms. The whole story is in it, from Pallet Town to the Hall of Fame, then the Sevii Islands and MEWTWO.
 
@@ -28,16 +28,23 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in 2.2.3: The Pokémon Mansion works like Let's Go's, and nobody walks past the Elite Four
+### What's new in 2.2.4: The ferry lies at Cinnabar, and the Burglars look the part
 
-The Mansion has Let's Go's own puzzle, the League can't be walked through, and people who stood in the wrong place are put right. The list below is everything that changed.
+The ferry is there when you step out at Cinnabar Island, the Pokémon Mansion's Burglars wear their own clothes, and several places on the Sevii Islands are put right. The list below says what changed since 2.2.3.
 
 **Game**
 
-- The Pokémon Mansion has Let's Go's shutters and statues: each floor's statues open and shut that floor's own shutters. FireRed's trainers and items are all still there.
-- At the League, the way on opens only once you have beaten the Elite Four member in the room.
-- SUNNY DAY's light stays over the battle while the sun lasts.
-- The Day Care man comes back to his own spot after you hand him a Pokémon.
-- The truck you push at Vermilion's dock stays in sight, and what lay under it shows at once.
-- On Route 20 the swimmers and trainers stand on the side of the rocks where you can reach them.
-- Trainers no longer stand with their faces to a wall.
+- After a lost battle the lines are FireRed's own: one for a wild Pokémon, one for a trainer, one for poison.
+- The Burglars in the Pokémon Mansion look like Let's Go's Burglars. They wore the Poké Maniacs' pink costume.
+
+**Maps**
+
+- Cinnabar Island: the whole ferry lies on the open sea, seen from the Pokémon Center and from the Gym.
+- Where sand meets lawn, the edge is sand or lawn, with no brown squares between.
+- Kindle Road and Three Isle Port: the cave gates stand in the rock, and no rock comes through their roofs.
+- Trainer Tower: from outside it is one whole building, with no loose panes.
+
+**Rooms**
+
+- Victory Road 2F: all the floor switches for the boulders are round plates.
+- Lorelei's house on Four Island has its bed, cabinet and drawers.

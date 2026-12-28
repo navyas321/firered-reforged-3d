@@ -110,3 +110,13 @@ def test_a_face_is_asked_its_height_only_over_its_own_ground(monkeypatch):
     got = furniture.of([("lab/balltable7", table), ("lab/0123456789abcdef0123", stands)], (0, 0), 20, 14)
     assert not asked_off
     assert [r["points"] for r in got if "points" in r] == [[[15.19, 0.52, 11.51], [15.84, 0.52, 11.51], [16.52, 0.52, 11.51]]]
+
+
+def test_a_frame_as_wide_as_the_room_is_its_wall_and_a_small_one_is_a_thing():
+    """Let's Go says "flame" for frame: a Center's wall is com_pc_flame_01; a framed picture is a flame part too, and takes its place."""
+    frame = [[(0, 0, 100), (1000, 0, 100), (1000, 300, 100)], [(0, 0, 100), (1000, 300, 100), (0, 300, 100)]]
+    faces = furniture.walls([("made/com_pc_flame_01", frame)], (0, 0))
+    assert [(f['from'], f['to'], f['taken']) for f in faces] == [(0.0, 10.0, [])], faces
+    picture = [[(200, 150, 105), (300, 150, 105), (300, 220, 105)]]
+    faces = furniture.walls([("made/com_pc_flame_01", frame), ("made/flame01_02", picture)], (0, 0))
+    assert [t[4] for t in faces[0]['taken']] == ['flame01_02'], faces

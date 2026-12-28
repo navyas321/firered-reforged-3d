@@ -532,3 +532,28 @@ def test_an_update_s_pass_over_a_world_that_holds_our_own_zones_runs_to_its_end(
     for name in ('ours', 'read'):
         with open(os.path.join(zones, name + '.json'), encoding='utf-8') as f:
             assert json.load(f).get('arena') is not None or name
+
+
+def test_a_crag_under_the_open_sky_carries_firered_s_rock_past_its_edge():
+    """Mt. Ember's summit (BUG-5e1a7bc7): a cave by its kind, under the sky, walked to its west and east edges, and blue sky past them."""
+    import import_letsgo_world as stage
+    place = dict(border=[113] * 4, tilesets=['primary/general', 'secondary/sevii_islands_123'], map_type='MAP_TYPE_UNDERGROUND', stone_metatiles=[113], cells=[])
+    attributes = {}
+    assert stage.ring_of(dict(kind='cave', sky=True), place, attributes) == 'rrrr'
+    assert stage.ring_of(dict(kind='cave', sky=False), place, attributes) is None, 'a cave underground ends in its own dark'
+    navel = dict(place, border=[695] * 4, tilesets=['primary/general', 'secondary/navel_rock'])
+    assert stage.ring_of(dict(kind='cave', sky=True), navel, attributes) is None, 'FireRed draws the sky itself round that summit'
+    assert stage.ring_of(dict(kind='route', sky=True), place, attributes) == 'rrrr'
+
+
+def test_a_made_cave_dressed_as_a_room_is_lit_as_a_room():
+    """The Tanoby chambers are built rooms of dressed stone, which FireRed draws lit whole; taken for caves they stood at a dark cave's
+    light (BUG-5e1a7bb9)."""
+    import import_letsgo_world as made
+    one = dict(directed=[dict(toward=[0.0, -1.0, 0.0])], shadow=dict(toward=[0.0, -1.0, 0.0]))
+    sets = dict(default=one, dungeon=one, room=one)
+    place = dict(map_type='MAP_TYPE_UNDERGROUND', tilesets=['primary/building', 'secondary/tanoby_ruins'])
+    chamber = made.under(place, dict(zone='tanoby_ruins_monean_chamber', kind='cave'), sets)
+    assert (chamber['light'], chamber['light_level'], chamber['kind']) == ('room', 1.0, 'cave'), "lit as a room; still a cave to everything else"
+    cave = made.under(place, dict(zone='mt_ember_ruby_path_1f', kind='cave'), sets)
+    assert (cave['light'], cave['light_level']) == ('dungeon', 0.3), "a cave stays dim"

@@ -313,7 +313,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
                 if ident in line["events"]:
                     line["cells"] = [list(cell)] if len(line["events"]) == 1 else line["cells"]
     faults += ["%s: no boulder can be pushed there" % n for n in unsolved]
-    answers = acts.lay(place, ground, data[zone_id]["spots"], made.spot_of, {**made.cells, **{"held:%d" % n: c for n, c in enumerate(held)}, **{"counter:%d" % n: tuple(c["cell"]) for n, c in enumerate(counters)}}, walked, fr_from, zone_from, pc, data[zone_id].get("furniture", ()))
+    answers = acts.lay(place, ground, data[zone_id]["spots"], made.spot_of, {**made.cells, **{"held:%d" % n: c for n, c in enumerate(held)}, **{"counter:%d" % n: tuple(c["cell"]) for n, c in enumerate(counters)}}, walked, fr_from, zone_from, pc, data[zone_id].get("furniture", ()), data[zone_id].get("wall_faces", ()))
     if pc:  # its desk is two cells wide: the cell east is shut under it where no walk needs it
         stood = ("npc:", "trigger:", "warp:")
         taken = ([tuple(c) for i, c in made.cells.items() if i.startswith(stood)] + held
