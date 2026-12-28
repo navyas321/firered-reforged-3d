@@ -48,8 +48,11 @@ TYPE_MIN_MOVES = 2         # a picture counts for a type only when at least this
 STATUS_SEQUENCES = tuple('es%03d' % n for n in range(1, 8))
 # Let's Go's own effects of a stat's change, one each for every stat: es008 a rise, es009 a fall (read and made as a status's).
 STAT_SEQUENCES = ('es008', 'es009')
-# The ball's light (moves/events.py): the two sides' send-outs, the one of mid battle, the recall and the faint.
-EVENT_SEQUENCES = ('ee410', 'ee420', 'ee630', 'ee610', 'ee620')
+# The ball's light (moves/events.py): the two sides' send-outs, the one of mid battle, the recall and the faint. And the engine's
+# own effect of a level up, `ee002`.
+EVENT_SEQUENCES = ('ee410', 'ee420', 'ee630', 'ee610', 'ee620', 'ee002')
+# Let's Go's own effect of HP coming back: its sound, a green dome and sparkles (`ee016` holds the sound alone).
+HEAL_SEQUENCES = ('es010',)
 
 
 def shipped_moves():
@@ -83,7 +86,7 @@ def read_timelines(romfs):
 
 
 def read_status_timelines(romfs, not_read):
-    return read_sequence_timelines(romfs, STATUS_SEQUENCES + STAT_SEQUENCES, not_read)
+    return read_sequence_timelines(romfs, STATUS_SEQUENCES + STAT_SEQUENCES + HEAL_SEQUENCES, not_read)
 
 
 def read_sequence_timelines(romfs, stems, not_read):

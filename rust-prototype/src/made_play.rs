@@ -17,7 +17,7 @@ use bevy::image::ImageLoaderSettings;
 use bevy::math::Affine2;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode};
-use firered_native_prototype::made_move::{self, Anchor, Blend, Combine, Look, Shot};
+use firered_native_prototype::made_move::{self, Anchor, Blend, Combine, Emitter, Look, Shot, Sprite};
 
 /// The game's numbers for a Pokemon's points: each with the bone of the game's own name for it (Brilliant Diamond's
 /// `SEQ_DEF_NODE`: 2 SHOOT, 3 WAIST, 4 HEAD, 5 FRONT, 6 FACE, 7 EYE, 8 MOUTH, 9 HORN, 10 TAIL, 11 and 12 the hands, 13 and 14 the
@@ -653,6 +653,16 @@ fn toward_eye(s: &mut made_move::Sprite, units: f32, camera: Quat) {
 /// A move's soft card thins where it meets the scene, as a field effect's does.
 const MOVES_FADE: bool = true;
 
+/// The particles of a file that stands on one battler's points beside the move's look, or alone: a double's second ball light, the
+/// hit's burst.
+fn beside(look: Option<&battle_director::Look>, director: &battle_director::Director, screen: &battle_screen::Screen, catalog: &models::Catalog) -> Vec<(Sprite, &'static HashMap<String, Vec<Emitter>>)> {
+    let Some((side, made, at)) = look.and_then(|l| made_move::plays(&l.move_id, false).map(|m| (l.side, m, m.frame(0, l.t)))) else { return Vec::new() };
+    let key = director.player.kind_on(side, director.directing(), &screen.battle);
+    let (height, float) = if catalog.has(&key) { (catalog.height(&key), catalog.float_height(&key)) } else { (HEIGHT_M, 0.) };
+    let spot = battle_stage::Layout::of(screen).battler(side);
+    made.sprites(at, move |_, node| anchor_at(hovering(spot, float, node), side, height, node, None)).into_iter().map(|s| (s, &made.files)).collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
     mut c: Commands,
@@ -687,14 +697,23 @@ pub(super) fn draw(
     }
     let playing = director.player.look.as_ref().filter(|l| screen.active && l.delay <= 0.);
     let playing = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).map(|m| (l, m.seen_by(l.side))));
-    let (Some((look, m)), Some(catalog)) = (playing, catalog) else {
+    let (Some((look, m)), Some(catalog)) = (playing, catalog.as_ref()) else {
         cut.clear();
         for (_, mut ch) in &mut pokemon {
             if ch.pace != 1. || ch.lean != 0. || ch.veiled {
                 (ch.pace, ch.lean, ch.veiled) = (1., 0., false);
             }
         }
-        for e in live.iter().map(|q| q.0).chain(live_two.iter().map(|q| q.0)).chain(live_bend.iter().map(|q| q.0)).chain(models_up.iter().map(|q| q.0)) {
+        // (the hit's burst goes on where the move's look is over, or is none of that game's)
+        let burst = catalog.as_ref().map(|catalog| beside(director.player.burst.as_ref(), &director, &screen, catalog)).unwrap_or_default();
+        if burst.is_empty() {
+            for e in live.iter().map(|q| q.0).chain(live_two.iter().map(|q| q.0)).chain(live_bend.iter().map(|q| q.0)) {
+                c.entity(e).despawn();
+            }
+        } else {
+            lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", burst.into_iter(), &camera.0, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), MOVES_FADE, false));
+        }
+        for e in models_up.iter().map(|q| q.0) {
             c.entity(e).despawn();
         }
         return;
@@ -899,14 +918,8 @@ pub(super) fn draw(
         }
         (s, &m.files)
     });
-    // A second light at once (a double's send-out): its particles, at its own Pokemon.
-    let second = director.player.second_look.as_ref().and_then(|l| made_move::plays(&l.move_id, false).map(|two| (l.side, two, two.frame(0, l.t))));
-    let drawn = drawn.chain(second.into_iter().flat_map(|(side, two, at)| {
-        let key = director.player.kind_on(side, director.directing(), &screen.battle);
-        let (height, float) = if catalog.has(&key) { (catalog.height(&key), catalog.float_height(&key)) } else { (HEIGHT_M, 0.) };
-        let spot = layout.battler(side);
-        two.sprites(at, move |_, node| anchor_at(hovering(spot, float, node), side, height, node, None)).into_iter().map(move |s| (s, &two.files))
-    }));
+    // A second light at once (a double's send-out) and the hit's burst: their particles, at their own Pokemon.
+    let drawn = drawn.chain([director.player.second_look.as_ref(), director.player.burst.as_ref()].into_iter().flat_map(|l| beside(l, &director, &screen, &catalog)));
     lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", drawn, &camera.0, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), MOVES_FADE, false));
 }
 

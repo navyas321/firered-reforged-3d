@@ -151,6 +151,8 @@ pub(super) enum Beat {
     Cry(usize, CryMode),
     /// The Pokemon that fainted is gone from the stage.
     Gone(usize),
+    /// One of Let's Go's engine effects (`engine_effect`) on a battler, as its event comes.
+    Engine(usize, &'static str),
 }
 
 /// The screens of what follows a catch, FireRed's order (battle scripts BattleScript_SuccessBallThrow): the Pokedex page of a kind caught
@@ -487,7 +489,7 @@ fn plain_event_sounds(e: &ShowEvent) -> Vec<Beat> {
 impl Beat {
     /// Takes no time: the player applies it and goes on to the next at once.
     fn instant(&self) -> bool {
-        matches!(self, Beat::Act(_) | Beat::Moment(_) | Beat::MoveLook { .. } | Beat::Away { .. } | Beat::View(_) | Beat::Weather(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. })
+        matches!(self, Beat::Act(_) | Beat::Moment(_) | Beat::MoveLook { .. } | Beat::Away { .. } | Beat::View(_) | Beat::Weather(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Engine(..) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. })
     }
 }
 
@@ -1114,6 +1116,9 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
                 }
             }
         }
+        if let Some(beat) = engine_beat(events, i) {
+            beats.push(beat);
+        }
         match e {
             ShowEvent::WeatherChanged { kind } => weather = Some(*kind),
             ShowEvent::PlayAnimation { anim, .. } if anim != "B_ANIM_WEATHER_END" && is_weather_look(anim) => beats.extend([weather_look(anim), Beat::UntilLookEnd]),
@@ -1271,6 +1276,17 @@ fn light_frame(t: f32, fps: f32, frames: usize) -> Option<f32> {
     (frame < frames as f32).then(|| frame.min(frames.saturating_sub(1) as f32))
 }
 
+/// Let's Go's own effect of HP coming back (es010: its sound, a green dome and sparkles) stands at every bar that rises in battle
+/// (a drain, LEECH SEED, an item, WISH), but where the Pokemon's own move on itself has just healed it: that move's look is its own.
+fn engine_beat(events: &[ShowEvent], i: usize) -> Option<Beat> {
+    let ShowEvent::HealthBarUpdate { side, from, to, plays: true, .. } = &events[i] else { return None };
+    let own = events[..i].iter().rev().find_map(|e| match e {
+        ShowEvent::AttackAnimation { side: by, at_self, .. } => Some(*at_self && by == side),
+        _ => None,
+    });
+    (to > from && own != Some(true)).then_some(Beat::Engine(usize::from(*side), "es010"))
+}
+
 /// Beats that must not begin while a look is playing: text, buttons, the balls, another look, a send-out, the status looks.
 fn waits_for_look(b: &Beat) -> bool {
     matches!(
@@ -1410,6 +1426,8 @@ pub(super) struct Player {
     lit: u8,
     /// The second of two lights at once (a double's second send-out): the same kind of look, drawn and posed beside the first.
     pub second_look: Option<Look>,
+    /// The engine effect in play (`engine_effect`): drawn beside whatever look runs, or alone; it poses nothing.
+    pub burst: Option<Look>,
     /// The weather's kind the stage shows (`Beat::Weather`).
     pub weather: u8,
     /// The kind that last ended, which its end's sequence is switched by.
@@ -2011,6 +2029,22 @@ impl Player {
         self.look = Some(Look { serial: self.look_serial, side, target: side, move_id: id.into(), at_self: true, charging: false, turn: 0, t: 0., length: secs, row_length: secs, hit_secs: 0., delay: 0. });
         true
     }
+    /// One of Let's Go's engine effects, which no move's file holds, at `side`: its particles beside whatever look runs, and its
+    /// sound. Without the made file, nothing.
+    fn engine_effect(&mut self, id: &'static str, side: usize) {
+        let Some(made) = self.light_file(id) else { return };
+        self.look_serial = self.look_serial.wrapping_add(1);
+        let secs = made.secs(0);
+        for (at, wave) in made.own_sounds(0).unwrap_or_default() {
+            if at <= 0. {
+                self.sounds.push(Ask::Wave(wave));
+            } else {
+                self.later.push((at, Ask::Wave(wave)));
+            }
+        }
+        // (a slot of its own, so the move's look runs on beside it; its points are all the hit Pokemon's)
+        self.burst = Some(Look { serial: self.look_serial, side, target: side, move_id: id.into(), at_self: true, charging: false, turn: 0, t: 0., length: secs, row_length: secs, hit_secs: 0., delay: 0. });
+    }
     /// Whether the light `id` that is playing has taken its Pokemon out of sight (its mark `unseen`).
     fn light_unseen(&self, id: &'static str) -> bool {
         let Some(look) = self.look.as_ref().filter(|l| l.move_id == id) else { return false };
@@ -2390,6 +2424,7 @@ impl Player {
                     }
                 }
             }
+            Beat::Engine(side, id) => self.engine_effect(id, side),
             Beat::Gone(side) => {
                 self.gone[side] = true;
                 self.held_gone[side] = false;
@@ -2531,6 +2566,12 @@ impl Player {
             }
         }
         // The look's own clock runs on whatever beat is playing; the sounds' `later` counts the same game seconds.
+        if let Some(l) = self.burst.as_mut() {
+            l.t += dt;
+            if l.t >= l.length {
+                self.burst = None;
+            }
+        }
         if let Some(l) = self.second_look.as_mut() {
             l.t += dt;
             if l.t >= l.length {
@@ -3123,6 +3164,9 @@ impl Player {
                     self.sounds.push(Ask::Stop("exp"));
                     if *level_up {
                         self.sounds.push(Ask::Hook("level.full"));
+                        // (Let's Go's own level-up effect on the one that rose)
+                        let side = *side;
+                        self.engine_effect("ee002", side);
                     }
                 }
                 let ended = now >= fill_end + if *level_up { LEVEL_UP_FRAMES } else { 0 };
@@ -3201,7 +3245,7 @@ impl Player {
                 self.come_out(&[b.side], self.t);
                 self.t >= self.send_out_secs(b.side)
             }
-            Beat::Act(_) | Beat::Weather(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. } => true,
+            Beat::Act(_) | Beat::Weather(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Engine(..) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. } => true,
             Beat::Return => {
                 // A battle that is over shows nobody away (a flee or a catch while a Pokemon was held gone).
                 self.held_gone = [false; 4];
@@ -5135,6 +5179,64 @@ fainted!".into(), id: None },
         assert!((wheel as i64 - own as i64 - 30).abs() <= 1, "the wheel half a second after: {}", wheel - own);
         assert!(f[..own].iter().all(|x| x.1[0] && x.1[1]), "no card before");
         assert!(f[own..].iter().all(|x| !x.1[0] && !x.1[1]), "and they stay");
+    }
+
+    /// One of Let's Go's engine effects is played at its battler with its sound, and ends by itself; without the made file, nothing.
+    #[test]
+    fn an_engine_effect_plays_at_its_battler_with_its_sound() {
+        let made = firered_native_prototype::made_move::Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":40,"steps":[{"at":0,"to":0,"do":"sound","cue":"Play_SE_lvup","waves":["made/sounds/lg-2.wav"]}]},"files":{}}"#,
+        )
+        .expect("a made-up effect reads");
+        let files: &'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made> = Box::leak(Box::new([("es010", made)].into_iter().collect()));
+        let mut p = Player { light_files: Some(files), ..Default::default() };
+        p.begin(vec![Beat::Engine(1, "es010"), Beat::Choose]);
+        p.step(1. / 60., false, false);
+        let burst = p.burst.as_ref().expect("it plays");
+        assert_eq!((burst.move_id.as_str(), burst.side, burst.target), ("es010", 1, 1));
+        assert!(p.sounds.iter().any(|s| matches!(s, Ask::Wave(w) if w == "made/sounds/lg-2.wav")), "its own sound");
+        for _ in 0..60 {
+            p.step(1. / 60., false, false);
+        }
+        assert!(p.burst.is_none());
+        let mut bare = Player { light_files: Some(Box::leak(Box::default())), ..Default::default() };
+        bare.begin(vec![Beat::Engine(1, "es010"), Beat::Choose]);
+        bare.step(1. / 60., false, false);
+        assert!(bare.burst.is_none());
+    }
+
+    /// Let's Go's level-up effect stands on the Pokemon in the field once its bar is full, ahead of the "grew to" line.
+    #[test]
+    fn a_level_up_plays_lets_gos_effect_before_its_line() {
+        let made = firered_native_prototype::made_move::Made::parse(r#"{"format":1,"move":{"rate":60,"end":40,"steps":[]},"files":{}}"#).expect("a made-up effect reads");
+        let files: &'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made> = Box::leak(Box::new([("ee002", made)].into_iter().collect()));
+        let mut p = Player { light_files: Some(files), ..Default::default() };
+        p.begin(vec![Beat::ExpFill { side: 0, from: 0, to: 10, max: 10, level_up: true, stats: None }, Beat::Line("PIDGEY grew to\nLV. 6!".into()), Beat::Choose]);
+        let mut steps = 0;
+        while p.burst.is_none() && steps < 2000 {
+            assert!(!p.showing_line(), "not before the effect");
+            p.step(1. / 60., false, false);
+            steps += 1;
+        }
+        let burst = p.burst.as_ref().expect("it plays");
+        assert_eq!((burst.move_id.as_str(), burst.side), ("ee002", 0));
+        assert!(!p.showing_line());
+    }
+
+    /// Let's Go's effect of HP coming back stands at every rise of a bar, but that of a Pokemon's own healing move.
+    #[test]
+    fn every_heal_but_a_moves_own_plays_lets_gos_effect() {
+        let bar = |side, from, to| ShowEvent::HealthBarUpdate { side, from, to, max: 20, plays: true };
+        let attack = |side, at_self| ShowEvent::AttackAnimation { side, target: 1 - side, move_id: "MOVE_ABSORB".into(), class: AttackClass::Special, at_self, plays: true, charging: false, turn: 0 };
+        let of = |events: &[ShowEvent]| match engine_beat(events, events.len() - 1) {
+            Some(Beat::Engine(side, id)) => Some((side, id)),
+            _ => None,
+        };
+        assert_eq!(of(&[bar(1, 5, 9)]), Some((1, "es010")), "an item, WISH, LEECH SEED");
+        assert_eq!(of(&[attack(0, false), bar(1, 9, 5), bar(0, 5, 9)]), Some((0, "es010")), "a drain");
+        assert_eq!(of(&[attack(1, true), bar(1, 5, 9)]), None, "RECOVER has its own");
+        assert_eq!(of(&[attack(0, true), bar(1, 5, 9)]), Some((1, "es010")), "another's move on itself");
+        assert_eq!(of(&[bar(1, 9, 5)]), None);
     }
 
     #[test]
