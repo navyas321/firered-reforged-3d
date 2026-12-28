@@ -30,12 +30,10 @@ SAND_PATH = {'secondary/sevii_islands_45': frozenset((0x2C2, 0x2CA))}
 BARE_ROCK = {'secondary/sevii_islands_123': frozenset((0x334, 0x335, 0x336, 0x337, 0x33C, 0x33D, 0x33E, 0x33F, 0x351, 0x353, 0x355, 0x357, 0x359,
                                                        0x35B, 0x35C, 0x35D, 0x35E, 0x36B, 0x36C, 0x370, 0x371, 0x372))}
 # FireRed's pale ground in a cave, by the tileset that draws it (the ring round the gems' stones, its pale patches): a paler floor than
-# the rest (BUG-5e1a7c22). The Sapphire Room's own floor is pale blue and icy, the kind its rock belongs to; the Dotted Hole's four
-# floors over it wear their cave's dry pale stone (ice there read as rain).
+# the rest (BUG-5e1a7c22). The Dotted Hole's floors and its Sapphire Room wear their cave's dry pale stone (ice there read as rain).
 PALE_GROUND = {'secondary/mt_ember': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2F8, 0x2F9, 0x2FB, 0x2FC, 0x2FD, 0x300, 0x301, 0x303, 0x304, 0x305)),
                'secondary/navel_rock': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2FB, 0x2FD, 0x303, 0x304, 0x305, 0x341, 0x343, 0x345, 0x346, 0x348,
                                                   0x349, 0x34A, 0x34B, 0x34C, 0x34D, 0x34E, 0x34F))}
-ICY_CAVE = ('secondary/navel_rock', 'dotted_hole_sapphire_room')      # (tileset, the place)
 # FireRed's braille slab lying in a cave's floor: a flat slab of our making, no rock of the cave's.
 BRAILLE_SLAB = {'secondary/navel_rock': frozenset((0x2C0,))}
 METATILE = 0x3FF
@@ -73,8 +71,6 @@ def _ground(place, zone, x, z):
         tilesets = place.get('tilesets') or ()
         if any(metatile in PALE_GROUND.get(tileset, ()) for tileset in tilesets):
             return 'pale'
-        if ICY_CAVE[0] in tilesets and place.get('id') == ICY_CAVE[1]:
-            return 'ice'
     return PLAIN.get(zone.get('kind'), 'ground')
 
 
