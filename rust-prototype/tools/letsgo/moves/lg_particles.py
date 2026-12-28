@@ -808,6 +808,8 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                     turned(stand(made, block), block)
             elif 'stand' in ON:
                 turned(stand(made, block), block)
+            if not world and 'stand' in ON:
+                plane(made, block)
             out.append(faces_eye(cards_stand(lies_level(own_turn(half_turned(card_turn(made, block)), block), block)), block))
     born_together(out, own)
     return [e for e in out if not guide(e['name'])]
