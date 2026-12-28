@@ -1545,7 +1545,7 @@ mod tests {
         s.strip = Vec::new();
         (s.along, s.turn3) = (Some([1., 0., 0.]), Some([std::f32::consts::FRAC_PI_2, 0., 0.]));
         let [a, b] = [Quat::IDENTITY, Quat::from_rotation_y(1.2)].map(|eye| drawn("heading", [0.; 3], false, &s, eye).rotation);
-        assert!(a.angle_between(b) < 1e-4, "it turned with the eye");
+        assert_eq!(a, b, "it turned with the eye");
         assert!((a * Vec3::Y - Vec3::X).length() < 1e-4, "{:?}", a * Vec3::Y);
         // With no turn at birth it faces along its flight: its normal is the way.
         s.turn3 = None;
