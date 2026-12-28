@@ -1880,3 +1880,15 @@ def test_nothing_stands_above_a_flight_s_sides():
     half = made_ground.surface(zone, {'r': 1.0})
     beside = [half[i, j][0] for x in (1, 3) for z in (1, 2) for i in (2 * x, 2 * x + 1) for j in (2 * z, 2 * z + 1)]
     assert max(beside) <= 1.0, sorted(set(beside))
+
+
+def test_a_path_s_corner_is_rounded_not_cut_across_the_cell():
+    """Let's Go's way ends square with rounded corners (reference 124): the chamfer cut half of the whole cell away."""
+    grass, leaf, soil = (round(1.0 - row, 4) for row in (made_land.MASK_GRASS, made_land.RIM, made_land.MASK_SOIL))
+    q = [(0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 1.0), (1.0, 0.0, 0.0)]
+    at = {(round(p[0], 3), round(p[2], 3)): round(row, 4) for piece, band in made_ground.rim_pieces(q, [True, True, False, True])
+          for p, row in zip(piece, band)}      # inner corner (1, 1): the outline runs x 0 and z 0
+    assert at[0.0, 0.0] == grass, 'the very corner is lawn'
+    assert at[0.0, 1.0] == leaf and at[1.0, 0.0] == leaf, 'the sides keep their outline'
+    assert min(row for (x, z), row in at.items() if x >= 0.4 and z >= 0.4) == soil, 'whole soil well inside: no slant across the cell'
+
