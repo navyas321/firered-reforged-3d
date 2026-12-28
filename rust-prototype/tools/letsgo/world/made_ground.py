@@ -13,7 +13,8 @@ UNITS = 100.0
 COURSES = (1, 2, 2, 3)      # D-1665: how many courses a cave's rock stands, by its step from the walk (the fourth and on: three)
 TOP = 1.0      # cells: how far a mass of rock's flat top stands over the highest walk beside it (one whole course)
 GATE_ROCK, GATE_DEEP = 2.25, 4     # cells: how high the rock stands by a cave's gate (its lid's top: 2.35 over the walk), and how many rows north of its door it reaches
-LID, GATE_OVER, LID_FREE = 2.37, 2.5, 1.45      # a gate's lid; the one sheet over its rear; how far behind the arch that begins (Let's Go's own gates)
+LID, GATE_OVER, LID_FREE = 2.37, 2.5, 1.45
+MOUND_OVER = 1.56      # cells over the door's floor: the rock behind a mound's door (its slab and dark are 1.48 tall)      # a gate's lid; the one sheet over its rear; how far behind the arch that begins (Let's Go's own gates)
 KERB = 0.5      # cells: rock with one height all round it and no top stands half a course over that ground
 LEAN = 0.5      # cells: how far back from its foot a cave's wall runs
 PIT = 1.0      # cells: how deep the pit of a ladder down lies
@@ -542,7 +543,13 @@ def stood_behind_mouths(zone, rock, tops, faces):
     mounds = {tuple(d) for d in zone.get('mound_doors', ())}
     for x0, x1, rear, arch, size, x, z in bodies:
         if (x, z) in mounds:
-            continue      # a door in a mound has no lid
+            # A door in a mound has no lid: the row behind it stands over its slab, else the dark's roof stood out of the mound.
+            want = round(heights[z][x] / 100 + MOUND_OVER, 4)
+            for c in [(u, z - 1) for u in range(x - 2, x + 3) if (u, z - 1) in rock and all((i, z - 1) in rock for i in range(min(u, x), max(u, x)))]:
+                if want > high_of(c):
+                    tops[c] = want
+                    faces.pop(c, None)
+            continue
         floor = heights[z][x] / 100
         under = [(u, v) for u, v in rock if min(u + 1, x1) - max(u, x0) > 0.2 and min(v + 1, arch) - max(v, rear) > 0.2]
         back = {c for c in under if arch - (c[1] + 0.5) >= LID_FREE * size}
