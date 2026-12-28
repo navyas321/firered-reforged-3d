@@ -271,6 +271,14 @@ def light_bd(e, floats, unread, second):
     unread.discard('combiner lightparam01')
 
 
+def mul_bd(e, floats, unread):
+    """`_COMBINER_ALPHABLEND_MUL_TEX0`: taken for the first picture times the colour, laid by its alpha, which is what an emitter's
+    stand-in draws (a reading by the combiner's name; its shader is not read). One that lays another way, or holds a further
+    picture, is held."""
+    if combiner_of(floats) == 'alphablend_mul_tex0' and e.get('blend') == 'over' and not e.get('second') and not e.get('third'):
+        unread.discard('combiner alphablend_mul_tex0')
+
+
 def sphere_slots(floats):
     """Which pictures the material's words place by the sphere map."""
     return sorted(int(w[len('_SPHEREMAPENABLED_TEX')]) for w in floats.get('_keywords', ()) if w.startswith('_SPHEREMAPENABLED_TEX') and w.endswith('_ON'))
@@ -747,6 +755,7 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
                     e['combine'], e['mix'] = 'mix', True
     renderer_said(e, renderer or {})
     light_bd(e, material or {}, unread, second)
+    mul_bd(e, material or {}, unread)
     sphere(e, material or {}, unread)
     ice(e, material or {}, unread)
     if 'ice' in e:
