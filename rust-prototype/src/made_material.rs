@@ -17,7 +17,7 @@ pub(super) const WGSL: &str = r#"
 #import bevy_pbr::view_transformations::depth_ndc_to_view_z
 #import bevy_pbr::mesh_view_bindings::{view, lights}
 
-struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32>, kill: vec4<f32>, norml: vec4<f32> };
+struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32>, kill: vec4<f32>, norml: vec4<f32>, dis: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
@@ -204,7 +204,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (p.kill.w > 0.0) {
         colour = mix(p.second.rgb, p.first.rgb, clamp(t.r * p.kill.w, 0.0, 1.0));
     }
-    if (p.added.y > 3.5) {
+    var dissolved_alpha = 0.0;
+    if (p.added.y > 4.5) {
+        // y 5: `dissolve_tex01_col_multi` by the game's own program (made_material.rs `dissolved`): dis j, k, m, own alpha.
+        let n = three.r;
+        let e1 = clamp((2.0 * n + p.dis.x) * p.first.a, 0.0, 1.0);
+        let e2 = clamp((2.0 * n + 1.0) * p.first.a, 0.0, 1.0);
+        colour = p.first.rgb * (p.dis.y + (1.0 - p.dis.y) * one.rgb * two.rgb) + p.second.rgb * p.second.a * e2 * (1.0 - e1);
+        dissolved_alpha = one.a * e2 * p.dis.w * p.dis.z;
+    } else if (p.added.y > 3.5) {
         // y 4: the ice combiner (`ice_colour`): third holds the rim's edges, its power and its share; the second picture is
         // added by the second colour's alpha, and only the first picture's alpha counts.
         let facing = abs(dot(normalize(in.world_normal), normalize(view.world_position - in.world_position.xyz)));
@@ -269,6 +277,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         alpha *= in.color.a;
     }
 #endif
+    if (p.added.y > 4.5) {
+        alpha = clamp(dissolved_alpha, 0.0, 1.0);
+    }
     // The primitive words Plus and Minus on the alpha.
     alpha = clamp(alpha + p.plus.w, 0.0, 1.0);
     // The emitter's alpha test (kill.x): its picture program kills what is at or under it, ahead of the soft edge's fade.

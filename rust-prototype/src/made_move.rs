@@ -549,6 +549,8 @@ pub struct Emitter {
     /// A smoke's two colours mixed by its picture's red times this, held to one (0: none).
     #[serde(default)]
     pub tone: f32,
+    /// `dissolve_tex01_col_multi`, drawn by the game's own sum: [share of the life, j, k, m], straight between.
+    pub dissolve: Vec<[f32; 4]>,
     /// The first picture is a map that bends the lit mesh's normal (its stored values), and its highlight picture is kept to the
     /// outline: none where the eye meets the face squarely (`rim`: the two facings it steps between).
     #[serde(default)]
@@ -654,6 +656,8 @@ pub enum Combine {
     Product,
     /// That plus the second colour.
     Add,
+    /// `made_material::dissolved`: the two colours, the second along the noise's edge.
+    Dissolve,
 }
 
 /// A mesh particle's mesh: points in the player's space, the picture's points from its top, triangles three numbers each.
@@ -1136,6 +1140,8 @@ pub struct Sprite {
     pub strip_wide: Vec<f32>,
     /// A mesh whose pictures are laid more than once or slide: how each lies now (`laid`).
     pub lie: Option<[[f32; 4]; 2]>,
+    /// A dissolve now: (j, k, m), the second colour's alpha, the particle's own.
+    pub dissolve: Option<([f32; 3], f32, f32)>,
     /// A card laid apart: how its third picture lies, and how far each of the three is turned (radians).
     pub apart: Option<([f32; 4], [f32; 3])>,
 }
@@ -2731,6 +2737,7 @@ impl Made {
                 _ if e.light.is_some() && e.mesh.is_some() => (Combine::Mix, true),
                 // The ice combiner mixes its two colours whatever the word says.
                 _ if iced => (Combine::Mix, true),
+                "dissolve" if !e.dissolve.is_empty() => (Combine::Dissolve, true),
                 "add" => (Combine::Add, true),
                 "mix" => (Combine::Mix, true),
                 "colour" | "picture" => (Combine::Product, false),
@@ -2804,6 +2811,12 @@ impl Made {
             rgba[3] *= view_fade_at(fade, 1.);
         }
         let view_fade = e.view_fade.filter(|_| e.mesh.is_some());
+        // A dissolve's two alphas are inside its sum, the particle's own apart from them: every fade is that one's.
+        let dissolve = (combine == Combine::Dissolve).then(|| {
+            let own = alpha(&e.tint_alpha, &e.tint_alpha_low) * over[3] * tint[3] * faded;
+            rgba[3] = alpha(&e.alpha, &e.alpha_low);
+            ([1, 2, 3].map(|a| at_keys(&e.dissolve, t, a, 1.)), alpha(&e.alpha_2, &e.alpha_2_low), own)
+        });
         let masked = e.picture.as_ref().is_some_and(|p| p.third.is_some()) && e.places.is_empty();
         let apart = (!e.places.is_empty() || masked).then(|| {
             let wraps = e.picture.as_ref().map_or([0.; 6], |p| {
@@ -2815,7 +2828,7 @@ impl Made {
                 false => placed(&e.places, if e.places_by_life { t } else { age }, r(30), wraps),
             }
         });
-        let sprite = Sprite { plus, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
+        let sprite = Sprite { plus, dissolve, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
             // Each particle's own chance place, by the number `placed` takes for a card's.
             let at: [[f32; 2]; 2] = std::array::from_fn(|i| {
                 let [from, chance] = [&e.slide_at, &e.slide_chance].map(|v| v.get(i).copied().unwrap_or([0.; 2]));
@@ -2846,7 +2859,7 @@ impl Made {
                 })
                 .collect();
             let wide = sprite.size[0] * trail.width * (1. - trail.width_random * r(41));
-            out.push(Sprite { strip, size: [wide, wide], rgba: [1.; 4], along: None, turn3: None, cut: false, erode: None, ..sprite.clone() });
+            out.push(Sprite { strip, size: [wide, wide], rgba: [1.; 4], along: None, turn3: None, cut: false, erode: None, dissolve: None, ..sprite.clone() });
         }
         // Past its life only a trail that stays is left.
         if e.draw != "none" && (e.endless || age < life) {
@@ -2857,7 +2870,7 @@ impl Made {
             line.sort_by(|a, b| a.0.total_cmp(&b.0));
             let strip: Vec<_> = line.iter().map(|p| (p.1, p.2)).collect();
             let strip_wide: Vec<f32> = line.iter().map(|p| p.3).collect();
-            out.push(Sprite { pos: strip[0].0, strip, strip_wide, rgba: [1.; 4], along: None, turn3: None, cut: false, erode: None, ..one });
+            out.push(Sprite { pos: strip[0].0, strip, strip_wide, rgba: [1.; 4], along: None, turn3: None, cut: false, erode: None, dissolve: None, ..one });
         }
     }
 }
@@ -4199,6 +4212,18 @@ mod tests {
         assert!((first[0].abs() - 1.).abs() < 1e-4 && (first[1] - 0.5).abs() < 1e-4, "{first:?}");
         assert!((next[0] + first[0]).abs() < 1e-4 && (next[1] + 0.5).abs() < 1e-4, "{next:?}");
         assert!(off(at(20.)).iter().all(|v| v.abs() < 1e-4), "{:?}", off(at(20.)));
+    }
+
+    /// BUG-c6de142b, FLAME WHEEL's `fire_plus`: the keys at the particle's age, both alphas inside the sum, its own apart.
+    #[test]
+    fn a_dissolving_particle_carries_its_keys_and_both_alphas() {
+        let m = brilliant(r#"{"count":1,"life":20,"size":[1,1,1],"combine":"dissolve","dissolve":[[0,0.9,1.84,1],[1,0.85,0.42,1]],
+            "colour":[[0,1,0.5,0.2]],"alpha":[[0,0.42]],"colour_2":[[0,0.29,0.2,0.14]],"alpha_2":[[0,10]]}"#);
+        let one = m.sprites(10., |_, _| Anchor { pos: [0.; 3], yaw: 0. }).remove(0);
+        assert_eq!(one.combine, Combine::Dissolve);
+        let ([j, k, m], second, own) = one.dissolve.expect("a dissolve");
+        assert!((j - 0.875).abs() < 1e-3 && (k - 1.13).abs() < 1e-3 && m == 1. && second == 10. && own == 1., "{j} {k} {m} {second} {own}");
+        assert!((one.rgba[3] - 0.42).abs() < 0.01 && one.second.is_some(), "{:?}", one.rgba);
     }
 
     #[test]
