@@ -3036,22 +3036,6 @@ mod mesh_start_tests;
 #[cfg(test)]
 mod tests {
     #[test]
-    fn zz_probe() {
-        let Ok(path) = std::env::var("FR_PROBE") else { return };
-        let m = Made::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
-        for f in [99.0f32, 101., 104., 108., 112., 116.] {
-            let mut n = 0;
-            for s in m.sprites(f, |w, _| Anchor { pos: [0., 1., if w == 0 { 3. } else { -3. }], yaw: 0. }) {
-                let big = s.rgba[0] > 0.5 && s.rgba[1] > 0.5 || s.emitter == 0;
-                if s.file.contains("absorb") && (big || !s.strip.is_empty()) && n < 14 {
-                    n += 1;
-                    println!("f{f} e{} {} size{:?} rgba{:?} sec{:?} {:?} {:?} pos{:?} strip{} lie{:?} erode{:?}", s.emitter, s.file, s.size, s.rgba, s.second, s.combine, s.blend, s.pos, s.strip.len(), s.lie, s.erode);
-                }
-            }
-        }
-    }
-
-    #[test]
     fn a_lit_mesh_with_a_normal_map_says_so() {
         let e: super::Emitter = serde_json::from_str(r#"{"normal":true,"rim":[0,1]}"#).expect("reads");
         assert!(e.normal && e.rim == [0., 1.]);
