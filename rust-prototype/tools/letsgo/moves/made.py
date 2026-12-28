@@ -2142,6 +2142,16 @@ def far_cameras(move):
         if of not in kept or d > far[of, kept[of]]:
             kept[of] = variant
     move['steps'] = [s for s in move['steps'] if not any(s is c for c in cameras) or kept[pair(s)] == s['variant']]
+    # The user's pair (110, 111): the places set at the frame of a camera chosen between the two are that camera's. SOLAR BEAM's ball
+    # is set as the sky shot begins, and the lower number's (which the player takes of records that differ) stood over the picture's
+    # edge. The foe's pair (112, 113) keeps the lower places: MEGAHORN's were seen right so.
+    chosen = {s['at']: s['variant'] for s in move['steps'] if any(s is c for c in cameras) and s['variant'] in (110, 111)
+              and len({c['variant'] for c in cameras if c['at'] == s['at'] and c['variant'] in (110, 111)}) == 2}
+    same = lambda s: (s['do'], s.get('handle'), s['at'])
+    theirs = {same(s) for s in move['steps'] if s.get('variant') in (110, 111) and s.get('variant') == chosen.get(s['at'])}
+    move['steps'] = [s for s in move['steps']
+                     if not (s.get('variant') in (110, 111) and chosen.get(s['at'], s['variant']) != s['variant'] and same(s) in theirs
+                             and not s['do'].startswith('camera'))]
 
 
 # A model the game sizes by the Pokemon it comes at, which no word of its file says (D-2060, a reading of frames): JUMP KICK's foot
