@@ -1,1 +1,1 @@
-{"id": "moves-own-camera-file", "areas": "all", "changes": "A move that names a camera file is seen from that camera", "gains": "TELEPORT and SELF-DESTRUCT are drawn from Let's Go's own files, the camera going round as theirs does", "at": "2.2.5"}
+{"id": "moves-own-camera-file", "areas": "all", "changes": "A move that names a camera file is seen from that camera", "gains": "TELEPORT and SELF-DESTRUCT are drawn from Let's Go's own files, the camera going round as theirs does", "at": "2.2.6"}
