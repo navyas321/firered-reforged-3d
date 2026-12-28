@@ -18761,7 +18761,8 @@ pub(crate) mod tests {
         assert_eq!(b.mons[0].last_move.as_deref(), Some("MOVE_NATURE_POWER"));
         assert_eq!(b.last_resulting_move[0].as_deref(), Some("MOVE_SWIFT"));
         // The look shown is the called move's own: NATURE POWER has no animation of its own in FireRed's script.
-        let shown: Vec<&str> = b.show_events().iter().filter_map(|e| match e { crate::show::ShowEvent::AttackAnimation { move_id, side: 0, .. } => Some(move_id.as_str()), _ => None }).collect();
+        let events = b.show_events();
+        let shown: Vec<&str> = events.iter().filter_map(|e| match e { crate::show::ShowEvent::AttackAnimation { move_id, side: 0, .. } => Some(move_id.as_str()), _ => None }).collect();
         assert_eq!(shown, ["MOVE_SWIFT"]);
         for (g, called) in [(GRASS, "STUN SPORE"), (SAND, "EARTHQUAKE"), (WATER, "SURF"), (POND, "BUBBLEBEAM"), (CAVE, "SHADOW BALL"), (BUILDING, "SWIFT")] {
             let log = lines(&nature(g));
