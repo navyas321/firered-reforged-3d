@@ -5028,7 +5028,7 @@ def test_every_thing_made_by_rule_has_a_colour():
     said = inspect.getsource(made_gates.parts)
     kinds = {kind for line in re.findall(r'kind (?:==|in) \(?([^)\n:]+)', said) for kind in re.findall(r"'(\w+)'", line)}
     assert {'ice_spike', 'pillar', 'rug', 'statue', 'dress_wall', 'kerb'} <= kinds
-    bare = {kind: sorted({name for name, _ in made_gates.parts(kind, 1)} - set(made_gates.OWN) - {'hole_soft', 'way_shade'}) for kind in kinds | set(made_gates.KINDS)}
+    bare = {kind: sorted({name for name, _ in made_gates.parts(kind, 1)} - set(made_gates.OWN) - {'hole_soft', 'mark_face', 'way_shade'}) for kind in kinds | set(made_gates.KINDS)}
     assert not {kind: names for kind, names in bare.items() if names}
 
 
@@ -5960,9 +5960,11 @@ def test_trainer_tower_s_floor_marks_are_balls_not_mats():
     tiles = [[0, 0, 0], [0, 0x2D3, 0]]
     assert [r['rule'] for r in made_tiled.of_tiles(tiles, 'trainer_tower')['rows']] == ['ball_mark']
     parts = made_gates.parts('ball_mark', 1)
-    assert all(y1 <= 0.02 and x0 ** 2 + z0 ** 2 <= 0.5 and x1 ** 2 + z1 ** 2 <= 0.5 for _, (x0, x1, _, y1, z0, z1) in parts), 'flat and round'
-    assert {c for c, _ in parts} == {'mark_top', 'mark_low', 'mark_band'} and 'ball_mark' in make_zone.FLAT
-    assert max(x1 for _, (_, x1, _, _, _, z1) in parts) - min(x0 for _, (x0, *_) in parts) > 0.9
+    assert all(y1 <= 0.02 for _, (x0, x1, _, y1, z0, z1) in parts), 'flat'
+    assert 'ball_mark' in make_zone.FLAT and max(x1 for _, (_, x1, _, _, _, z1) in parts) - min(x0 for _, (x0, *_) in parts) > 0.9
+    ball = made_gates.ball_picture()      # round with a smooth edge, not steps of strips: clear corners, the halves and the band
+    assert ball.getpixel((3, 3))[3] == 0 and any(0 < a < 255 for a in ball.getchannel('A').getdata())
+    assert ball.getpixel((128, 40))[:3] == made_gates.MARK['top'] and ball.getpixel((128, 215))[:3] == made_gates.MARK['low'] and ball.getpixel((30, 128))[:3] == made_gates.MARK['band']
 
 
 def test_lorelei_s_house_has_her_bed_cabinet_drawers_and_bookcase():
@@ -5974,6 +5976,25 @@ def test_lorelei_s_house_has_her_bed_cabinet_drawers_and_bookcase():
     asked = [('act', dict(cell=[x, 1], behavior=b)) for x, b in ((3, 0x89), (8, 0x8B), (9, 0x81), (5, 0x97))] + [('pc', [2, 2])]
     left = make_zone.given_way(dict(zone='four_island_lorelei_house'), asked)
     assert left == asked[3:], 'a named piece stands alone on its cells; every other thing stays'
+    said = {(r['part'] if 'part' in r else r['rule'], tuple(r['cells'])) for r in make_zone.furniture_rows(dict(zone='four_island_lorelei_house'))}
+    assert ('bm_shelf01', (9, 1, 2, 1)) in said, "her bookcase is Let's Go's with books in it, not an empty steel case"
+    assert {('rug', (3, 3, 6, 4)), ('rug', (4, 7, 1, 1))} <= said, "FireRed's rug under the table and its mat at the door"
+
+    class Pieces:      # the drawers and the case at their own sizes, as the game's files have them
+        low = {}
+        size = {'shelf05_1': (0.76, 0.69), 'bm_shelf01': (1.82, 0.60)}
+
+        def part(self, zone, part, **kw):
+            return part, set(), self.size[part][0], False
+    pair = [r for r in make_zone.furniture_rows(dict(zone='four_island_lorelei_house')) if r.get('part') in Pieces.size]
+    zone = dict(zone='four_island_lorelei_house', cells=['###########'] * 2 + ['...........'])
+    real, make_zone.furniture_rows = make_zone.furniture_rows, lambda z: pair
+    try:
+        out, _, _ = make_zone.furnished(zone, Pieces(), print)
+    finally:
+        make_zone.furniture_rows = real
+    ends = {p['model']: (p['at'][0] - Pieces.size[p['model']][0] / 2, p['at'][0] + Pieces.size[p['model']][0] / 2) for p in out}
+    assert abs(ends['bm_shelf01'][0] - ends['shelf05_1'][1]) < 0.03, 'no gap between her drawers and her bookcase: %s' % ends
 def test_the_path_runs_on_to_a_way_out_that_it_passes_by():
     """Green Path's ways into Pattern Bush: the path lay three cells west of the way in, lawn between (BUG-5e1a7bc4)."""
     zone = dict(zone='z', kind='route', cells=['##..##', '#...##', '......', '######'],

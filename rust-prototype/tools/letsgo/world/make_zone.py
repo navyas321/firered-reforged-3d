@@ -3035,7 +3035,7 @@ def furnished(zone, pieces, log, solid=None, held=()):
         foot = height(x, z)
         if row.get('on') == 'counter':      # its foot on the counter's top, never hung over it or sunk in it
             foot = round(foot + made_rooms.COUNTER - pieces.low.get(uri, 0), 4)
-        at = [x + w / 2, foot, face + 0.06 if row.get('wall') else z + d / 2]
+        at = [round(x + w / 2 + row.get('over', 0), 4), foot, face + 0.06 if row.get('wall') else z + d / 2]      # `over`: cells east, to meet the piece beside
         out.append(dict(model=uri, at=at, turn=turn, scale=[sx, 1, sz]))
         files |= {uri, *used}
         if solid is not None and not (row.get('wall') or row.get('sunk') or row.get('rule') in FLAT):      # what a walker would pass through
