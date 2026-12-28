@@ -2746,6 +2746,39 @@ def tree_blocks(timber):
     return blocks
 
 
+MOUTH = 2.0 / 1.5      # a fir beside a way's dark is this much larger: two cells wide on its two-by-two block (the others are 1.5)
+
+
+def way_walked(zone):
+    """{(x, z)}: the walked cells of every way out between trees: the door's cells and the open rows straight back from them, three in all."""
+    cells, out = zone.get('cells') or (), set()
+    for d, _, _ in way_runs(zone):
+        dx, dz = WAY[d['dir']]
+        for k in range(3):
+            row = [(x - dx * k, z - dz * k) for x, z in d['cells']]
+            if not all(0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '#~ ' for x, z in row):
+                break
+            out.update(row)
+    return out
+
+
+def hides(rows, profile, pitch, cell, floors):
+    """The trees of `rows` with a part between play's camera (south of them, `pitch` degrees down) and someone on `cell`. `profile`: [(height
+    over its foot, radius)] of the tree at scale 1; `floors(x, z)`: the floor's height."""
+    cx, cz = cell[0] + 0.5, cell[1] + 0.5
+    widest, slope = max(r for _, r in profile), math.tan(math.radians(pitch))
+    out = []
+    for row in rows:
+        (ax, _, az), size = row['at'], row['scale'][0]
+        d = az - cz
+        if d > 0 and abs(ax - cx) < widest * size + 0.3 and any(floors(int(ax), int(az)) + y * size > floors(*cell) + (d - r * size) * slope + 1e-6 for y, r in profile):
+            out.append(row)
+    return out
+
+
+WAY_LEAST = 0.3      # a tree that would fall under this share of its size is not stood at all
+
+
 def tree_feet(timber, blocks):
     """The blocks with one more row of wood under them and none under that: FireRed's tree is drawn three tiles high (crown, middle, base), so
     that row is its base, no tree of its own."""
@@ -2790,26 +2823,20 @@ def way_shades(zone, pieces):
     rows, files = [], set()
     if not walls or zone.get('tileset') in WOODS:      # out of a wood FireRed draws a bright path, never a dark gap
         return rows, files
-    tree = lambda x, z: 0 <= z < len(walls) and 0 <= x < len(walls[z]) and walls[z][x] == 't'
-    for d in zone.get('doors', ()):
-        if not d.get('dir') or not d.get('cells'):
+    for d, _, run in way_runs(zone):      # the dark lies on the way's shut cells and a lip of the first walked row
+        if not run:
             continue
         dx, dz = WAY[d['dir']]
         xs, zs = [c[0] for c in d['cells']], [c[1] for c in d['cells']]
         x0, x1, z0, z1 = min(xs), max(xs), min(zs), max(zs)
-        sides = [(x0 - 1, z0), (x1 + 1, z0)] if dz else [(x0, z0 - 1), (x0, z1 + 1)]
-        if not all(tree(*c) for c in sides):
-            continue
-        deep = 0
-        while deep < made_gates.SHADE_DEEP and not any(tree(x + dx * deep, z + dz * deep) for x, z in d['cells']):
-            deep += 1
-        if not deep:
-            continue
+        dark = min(len(run) - 1, 2)
+        long = 1.5 * dark or 0.75
         wide = x1 - x0 + 1 if dz else z1 - z0 + 1
         uri, used, _, _ = pieces.by_rule('way_shade', wide)
         height = zone['heights'][z0][x0] / 100 if 'heights' in zone else 0.0
-        at = [(x0 + x1 + 1) / 2 + dx * (deep - 1) / 2, round(height + 0.02, 4), (z0 + z1 + 1) / 2 + dz * (deep - 1) / 2]
-        rows.append(dict(model=uri, at=at, turn=next(t for side, t in made_edges.SIDES if side == (-dx, -dz)), scale=[1, 1, round(deep / made_gates.SHADE_DEEP, 4)]))
+        x = (x0 + x1 + 1) / 2 if dz else (x0 - dark if dx < 0 else x1 + 1 + dark) - dx * long / 2
+        z = (z0 + z1 + 1) / 2 if dx else (z0 - dark if dz < 0 else z1 + 1 + dark) - dz * long / 2
+        rows.append(dict(model=uri, at=[x, round(height + 0.02, 4), z], turn=next(t for side, t in made_edges.SIDES if side == (-dx, -dz)), scale=[1, 1, round(long / made_gates.SHADE_DEEP, 4)]))
         files |= {uri, *used}
     return rows, files
 
@@ -2857,6 +2884,11 @@ def way_flanked(zone):
         for k in range(1, len(run)):
             for x, z in ((x + dx * k, z + dz * k) for x, z in sides):
                 if 0 <= z < len(rows) and 0 <= x < len(rows[z]) and cells[z][x] == '#' and walls[z][x] in '? g':
+                    rows[z][x] = 't'
+        for row in run[1:]:      # FireRed draws the closing fir's foot on the row before the trees: it is wood, not way
+            past = [(x + dx, z + dz) for x, z in row]
+            if all(walls[z][x] == '?' and cells[z][x] == '#' for x, z in row) and all(0 <= z < len(walls) and 0 <= x < len(walls[z]) and walls[z][x] == 't' for x, z in past):
+                for x, z in row:
                     rows[z][x] = 't'
     out = [''.join(r) for r in rows]
     return zone if out == list(walls) else dict(zone, walls=out)
@@ -3050,8 +3082,12 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     feet = tree_feet(timber, blocks)
     for x, z in blocks:
         fours |= {(x + i, z + k) for i in (0, 1) for k in range(3 if (x, z) in feet else 2)}
-    out += [dict(model=dress['wall'], at=[x + 1.0, round(height(x, z) + dress.get('wall_lift', 0), 4), z + (2.0 if (x, z) in feet else 1.0)], turn=0,
-                 scale=[dress['wall_scale']] * 3, dress=True) for x, z in blocks]
+    dark = {(x, z) for x, z in way_cleared(zone) if cells[z][x] == '#'}
+    for x, z in blocks:      # the firs at a way's mouth fill their two cells (BUG-5e1a7bc4)
+        near = any(max(abs(x + i - a), abs(z + k - b)) <= 2 for i in (0, 1) for k in range(3 if (x, z) in feet else 2) for a, b in dark)
+        grow = MOUTH if near else 1
+        out.append(dict(model=dress['wall'], at=[x + 1.0, round(height(x, z) + dress.get('wall_lift', 0) * grow, 4), z + (2.0 if (x, z) in feet else 1.0)], turn=0,
+                        scale=[round(dress['wall_scale'] * grow, 4)] * 3, dress=True))
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
             if (x, z) in wood:      # a forest of firs: a tree stands by its room, not one to every cell
@@ -3077,6 +3113,26 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
                         uri, lift = cut['lengths'][min(cut['lengths'])][0]
                         out.append(dict(model=uri, at=[round(x + 0.5 + 0.54 * dx, 4), round(height(x, z) + lift * cut['low'], 4), round(z + 0.5 + 0.54 * dz, 4)],
                                         turn=turn, scale=[1, cut['low'], 1], dress=True))
+    walked = way_walked(zone) if dress.get('wall_profile') else set()
+    if walked:      # nothing stands between play's camera and who walks a way between trees (BUG-5e1a7bc4)
+        floor = lambda a, b: height(min(max(a, 0), len(cells[0]) - 1), min(max(b, 0), len(cells) - 1))
+        slope = math.tan(math.radians(dress['pitch']))
+        kept_ = []
+        for row in out:
+            if row['model'] == dress['wall']:
+                (ax, up, az), size = row['at'], row['scale'][0]
+                foot = floor(int(ax), int(az))
+                least = size
+                for c in walked:
+                    if hides([row], dress['wall_profile'], dress['pitch'], c, floor):
+                        fit = ((az - c[1] - 0.5) * slope - (foot - floor(*c))) / max(y + r * slope for y, r in dress['wall_profile'])
+                        least = min(least, math.floor(fit * 10000) / 10000)
+                if least < WAY_LEAST * size:
+                    continue
+                if least < size:
+                    row = dict(row, at=[ax, round(foot + (up - foot) * least / size, 4), az], scale=[least] * 3)
+            kept_.append(row)
+        out = kept_
     return out
 
 
@@ -4182,7 +4238,7 @@ def kind_dress(romfs, world, work, kind):
         files |= {uris['wall'], *worn(data)}
         wide = footprint(tree)
         scale = min(1, round(1.5 / wide, 4)) if wide else 1      # a crown may lean a quarter cell over its neighbours
-        extra.update(wall_scale=scale, wall_lift=round(-low * scale, 4))
+        extra.update(wall_scale=scale, wall_lift=round(-low * scale, 4), wall_profile=tree_profile(tree, (mx, mz)), pitch=table['views']['open'][0])
         if entry['tree']['trunk'] == entry['tree']['crown'] and tree.get('whole'):      # a fir of the forest: a second, big size
             big = min(1, round(3.5 / wide, 4)) if wide else 1
             extra['wall_big'] = dict(scale=big, lift=round(-low * big, 4))
@@ -4767,6 +4823,19 @@ def edge_shapes(romfs, world, work, asked, boxed=False):
     let_go(source)
     model, lift = lengths[max(lengths)][0]      # what a wall the layers shut wears (made_blocked)
     return dict(model=model, lift=lift, length=max(lengths), lengths=lengths, corner=corner, **({'inside': inside} if inside else {}), **({'heights': heights} if heights else {}), **({'raised': longer} if longer else {}), **({'tall': tall} if tall else {}), **({'boxed': True} if boxed else {})), files
+
+
+def tree_profile(model, middle, bands=12):
+    """[(height over the tree's lowest point, its widest distance from the trunk's middle)] in `bands` heights, the top last."""
+    points = [c for _, corners, _ in triangles(model, (0, 0)) for c in corners]
+    low = min(p[1] for p in points)
+    high = max(p[1] for p in points) - low
+    out, wide = [], 0.0
+    for i in range(bands):
+        inside = [math.hypot(p[0] - middle[0], p[2] - middle[1]) for p in points if high * i / bands <= p[1] - low <= high * (i + 1) / bands + 1e-9]
+        wide = max(inside) if inside else wide
+        out.append((round(high * (i + 1) / bands, 4), round(wide, 4)))
+    return out
 
 
 def footprint(model):

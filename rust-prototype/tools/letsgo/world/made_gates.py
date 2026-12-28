@@ -204,19 +204,18 @@ SHADE_DEEP = 3      # cells: how far in from a way out FireRed's shade reaches (
 SHADE_DARK = 190      # of 255: its alpha at the dark end
 
 
-SHADE_SOFT = 0.25      # of the shade's width at each side, and of its length at the far end, over which it comes up from nothing: no hard edge
+SHADE_SOFT = 1 / 16      # of the shade's width at each side, over which it comes up from nothing: no hard edge
 
 
 def shade_band(width=64):
-    """FireRed's shade between the trees of a way in: black, its alpha from SHADE_DARK at the left (the far end) to nothing, faded out at
-    both sides and softened at the far end so no edge of the plate shows."""
+    """FireRed's shade between the trees of a way in: black, at SHADE_DARK over the far two thirds of its length (the left end, where the
+    closing fir's foot stands), falling to nothing at the near end; faded in over a sixteenth of the width at each side."""
     out = Image.new('RGBA', (width, width // 4), (0, 0, 0, 0))
-    soft = lambda t: min(1.0, t / SHADE_SOFT)
     for x in range(width):
         along = x / (width - 1)
         for y in range(width // 4):
             across = y / (width // 4 - 1)
-            alpha = SHADE_DARK * (1 - along) * soft(min(across, 1 - across)) * soft(along + SHADE_SOFT / 2)
+            alpha = SHADE_DARK * min(1.0, (1 - along) * 3) * min(1.0, min(across, 1 - across) / SHADE_SOFT)
             out.putpixel((x, y), (0, 0, 0, round(alpha)))
     return out
 
