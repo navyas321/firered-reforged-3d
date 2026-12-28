@@ -2386,18 +2386,22 @@ impl Made {
     /// A particle set's scale at `frame`: each of its scale steps eases to its three numbers, or, its word `relative` set, to those
     /// times the scale that stands as it starts (a reading, BUG-5e1a7bfe: DARK PULSE's pool goes 0.5, then twice to 2.5 times that).
     fn set_scale(&self, handle: u32, frame: f32) -> [f32; 3] {
+        let steps: Vec<&Step> = self.steps.iter().filter(|s| s.what == "particle_scale" && s.handle == handle && s.at <= frame).collect();
+        Self::scaled(&steps, frame).unwrap_or([1.; 3])
+    }
+
+    /// The scale steps `steps` of one set, as they stand at `frame`.
+    fn scaled(steps: &[&Step], frame: f32) -> Option<[f32; 3]> {
         let mut now: Option<[f32; 3]> = None;
-        for s in self.steps.iter().filter(|s| s.what == "particle_scale" && s.handle == handle && s.at <= frame) {
+        for (n, s) in steps.iter().enumerate() {
             let said = s.scale.unwrap_or([1.; 3]);
-            let to = match now {
-                Some(was) if s.relative != 0 => std::array::from_fn(|i| was[i] * said[i]),
-                _ => said,
-            };
+            let stood = if s.relative != 0 { Self::scaled(&steps[..n], s.at) } else { None };
+            let to = stood.map_or(said, |was| std::array::from_fn(|i| was[i] * said[i]));
             let from = now.unwrap_or(to);
             let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
             now = Some(std::array::from_fn(|i| from[i] + (to[i] - from[i]) * k));
         }
-        now.unwrap_or([1.; 3])
+        now
     }
 
     /// How large an emitter is made at a frame (`now`: the frame being drawn).
@@ -5108,6 +5112,9 @@ mod tests {
         assert_eq!(m.set_scale(1, 50.), [1., 1.25, 1.]);
         assert_eq!(two(0).set_scale(1, 50.), [2., 2.5, 2.], "without the word it is the scale itself");
         assert_eq!(made(r#"{"at":0,"do":"particle_scale","handle":1,"scale":[1.5,1.5,1.5],"relative":1}"#).set_scale(1, 5.), [1.5; 3]);
+        let eased = made(r#"{"at":0,"do":"particle_scale","handle":1,"scale":[2,2,2]},{"at":10,"to":20,"do":"particle_scale","handle":1,"scale":[4,4,4]},
+            {"at":10,"do":"particle_scale","handle":1,"scale":[1.5,1.5,1.5],"relative":1}"#);
+        assert_eq!(eased.set_scale(1, 30.), [3.; 3], "times what stood as it started, not the ramp's end");
     }
 
     #[test]
