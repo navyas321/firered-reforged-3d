@@ -2126,32 +2126,13 @@ def needed_bd_waves(game, romfs, commands=None):
 
 
 def far_cameras(move):
-    """The file holds a near and a far camera in pairs numbered 110 and 111, 112 and 113, and the game's code picks. In every use of
-    Let's Go found the camera stood at a middle distance or farther, whatever the foe's size (lookup sections 78 and 81, D-2063: a
-    reading). Of each pair of one frame the number whose camera stands farthest from the point it looks at is kept, with all its
-    records; the player then finds no pair."""
-    pair = lambda s: (s['do'], s['at'], s.get('handle'), s['variant'] // 2)
-    cameras = [s for s in move['steps'] if s['do'] in ('camera_to', 'camera_spot') and s.get('variant') in (110, 111, 112, 113)]
-    far = {}
-    for s in cameras:
-        d = math.dist(s.get('pos', (0, 0, 0)), s.get('look', (0, 0, 0)))
-        key = pair(s), s['variant']
-        far[key] = max(d, far.get(key, 0.0))
-    kept = {}
-    for (of, variant), d in sorted(far.items(), key=lambda item: item[0][1]):
-        if of not in kept or d > far[of, kept[of]]:
-            kept[of] = variant
-    move['steps'] = [s for s in move['steps'] if not any(s is c for c in cameras) or kept[pair(s)] == s['variant']]
-    # The user's pair (110, 111): the places set at the frame of a camera chosen between the two are that camera's. SOLAR BEAM's ball
-    # is set as the sky shot begins, and the lower number's (which the player takes of records that differ) stood over the picture's
-    # edge. The foe's pair (112, 113) keeps the lower places: MEGAHORN's were seen right so.
-    chosen = {s['at']: s['variant'] for s in move['steps'] if any(s is c for c in cameras) and s['variant'] in (110, 111)
-              and len({c['variant'] for c in cameras if c['at'] == s['at'] and c['variant'] in (110, 111)}) == 2}
-    same = lambda s: (s['do'], s.get('handle'), s['at'])
-    theirs = {same(s) for s in move['steps'] if s.get('variant') in (110, 111) and s.get('variant') == chosen.get(s['at'])}
-    move['steps'] = [s for s in move['steps']
-                     if not (s.get('variant') in (110, 111) and chosen.get(s['at'], s['variant']) != s['variant'] and same(s) in theirs
-                             and not s['do'].startswith('camera'))]
+    """The file gives many moves two whole tracks, numbered 110 and 111 or 112 and 113, and the game plays one. Of each pair the move
+    holds both numbers of, the lower number's records stay, every kind and every frame, and the higher's go: the "far camera" of
+    D-2062 and D-2063 was the lower track in each film, and where the two differ (SOLAR BEAM's sky shot, frame 92) the lower is what
+    the game shows (design solar-beam-sky-design-1228.md, rule A: a reading). The player then finds no pair."""
+    numbers = {s.get('variant') for s in move['steps']}
+    gone = {low + 1 for low in (110, 112) if {low, low + 1} <= numbers}
+    move['steps'] = [s for s in move['steps'] if s.get('variant') not in gone]
 
 
 # A model the game sizes by the Pokemon it comes at, which no word of its file says (D-2060, a reading of frames): JUMP KICK's foot
