@@ -2153,9 +2153,9 @@ fn give_double_exp(screen: &mut super::battle_screen::Screen, session: &mut Sess
 ///   switch costs the turn). Stat changes and confusion stay behind with the old battle state; bad
 ///   poison stays (FireRed's SwitchInClearSetData does not touch it).
 /// - Yours faints with others healthy: "X fainted!" and the battle goes on. In a wild battle "Use next
-///   POKéMON?" comes first; then the chooser asks "Who will you send in?", no way back, its cursor on the
-///   first healthy one, one left or many. A trainer's battle asks no question: with two or more healthy
-///   the chooser, with exactly one it goes in by itself. A whiteout only when the whole team has fainted.
+///   POKéMON?" comes first, a trainer's battle asks none. Then the chooser asks "Who will you send in?", no
+///   way back, its cursor on the first healthy one, one left or many. A whiteout only when the whole team
+///   has fainted.
 /// - The foe faints: the experience is shared between the participants still standing (Cmd_getexp);
 ///   the benched ones are credited here.
 pub(super) fn send_in(
@@ -2920,11 +2920,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 screen.use_next = Some(super::battle_screen::UseNext { cursor: 0, answer: None, first, shift: false });
                 return;
             }
-            if healthy.len() == 1 {
-                screen.switch_to = Some((first, true));
-                // Sent in at once, below, in this same frame.
-                return send_now(field, screen, state, data);
-            }
+            // The party screen whatever is left, one healthy Pokemon too (openpartyscreen BS_FAINTED).
             screen.team = Some(super::battle_screen::TeamPick { forced: true, cursor: first, note: None, baton: None, item: None });
         }
     }
@@ -3074,33 +3070,6 @@ fn ask_first(screen: &mut super::battle_screen::Screen, data: &firered_native_pr
     let Some(ask) = screen.learn.front() else { return };
     let intro = super::battle_screen::learn_intro(&ask.name, &firered_native_prototype::learn::move_label(data, ask.move_id));
     screen.battle.say_all(intro);
-}
-
-/// In a trainer's battle the one healthy Pokémon left goes in by itself after a faint (D-42 3b), with "Go! Y!".
-fn send_now(
-    field: &mut Field,
-    screen: &mut super::battle_screen::Screen,
-    state: &mut firered_native_prototype::core::State,
-    data: &firered_native_prototype::core::Data,
-) {
-    let Some((next, _)) = screen.switch_to.take() else { return };
-    let Ok(incoming) = firered_native_prototype::battle::Mon::from_pokemon(&screen.data, data, &state.party[next]) else {
-        return;
-    };
-    let name = incoming.name.to_uppercase();
-    if let Err(e) = screen.battle.send_in_saying(&screen.data, 0, incoming, format!("Go! {name}!"), "STRINGID_SWITCHINMON") {
-        screen.error = e;
-    }
-    if let Err(e) = screen.battle.after_replacement(&screen.data) {
-        screen.error = e;
-    }
-    field.wild_party_slot = next;
-    screen.party_slot = next;
-    field.participants |= 1 << next;
-    let current = next;
-    screen.battle.benched_standing = (0..state.party.len())
-        .filter(|&slot| slot != current && field.participants & (1 << slot) != 0 && state.party[slot].hp > 0)
-        .count() as u32;
 }
 
 /// The player's badges as the battle reads them (S-8): bit n set when FLAG_BADGE0{n+1}_GET is set (the flags the
@@ -10579,6 +10548,13 @@ pub(crate) mod trainer_battle_tests {
         // A trainer's battle never asks (running is not FireRed's option there): straight to the party screen.
         let (_, screen, _) = setup(2, (50, 50), false);
         assert!(screen.use_next.is_none() && screen.team.as_ref().is_some_and(|t| t.forced));
+        // With one left too: the party screen, nothing sent until it is picked.
+        let (mut field, mut screen, mut session) = setup(1, (50, 50), false);
+        assert!(screen.use_next.is_none() && screen.team.as_ref().is_some_and(|t| t.forced), "a trainer's battle, one left");
+        assert_eq!((field.wild_party_slot, screen.switch_to), (0, None), "nothing is sent yet");
+        screen.act(Action::Slot(1), &mut session);
+        team_in_battle(&mut field, &mut screen, &mut session);
+        assert_eq!((field.wild_party_slot, screen.team.is_none()), (1, true), "the picked one goes in");
     }
     /// The YES/NO question has one scheme (FireRed's yes/no box): the cursor starts on YES, left/right (D-pad) moves it, A (Space)
     /// answers the lit one, B (Shift) is always NO; no A/B glyph sits on the buttons and the message holds no controls. Through the
