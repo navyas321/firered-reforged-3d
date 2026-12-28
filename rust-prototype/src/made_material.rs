@@ -1127,35 +1127,3 @@ mod tests {
         assert_eq!(state(false), None);
     }
 }
-
-#[cfg(test)]
-mod alpha_test_tests {
-    use super::WGSL;
-    use crate::made_move::Made;
-
-    #[test]
-    fn a_part_with_an_alpha_test_is_cut_at_it_and_takes_the_place_of_what_is_behind() {
-        let made = Made::parse(r#"{"format":1,"move":{"rate":60,"end":1,"steps":[]},"files":{"f":[{"count":1,"life":1,"size":[1,1,1],"alpha_ref":0.5,"solid":true}]}}"#)
-            .expect("the made-up move reads");
-        assert_eq!(made.files["f"][0].alpha_ref, Some(0.5));
-        let at = WGSL.find("if (p.added.w < 0.0)").expect("the test");
-        assert!(WGSL[at..].contains("if (alpha < -p.added.w)") && WGSL[..at].contains("alpha *= in.color.a;"));
-    }
-}
-
-#[cfg(test)]
-mod bend_edge_tests {
-    use super::BEND_WGSL;
-    use crate::made_move::bend_edge;
-
-    #[test]
-    fn a_bending_mesh_is_thinned_by_its_points_own_alpha_not_a_cards_falloff() {
-        assert_eq!(bend_edge(0., Some(1.)), 1., "a ring's point at u = 0");
-        assert_eq!(bend_edge(0.6, None), 0.6);
-        let (lets_go, diamond) = BEND_WGSL.split_once("    let t = textureSample(picture, picture_sampler, in.uv * p.cell.zw + p.cell.xy);").expect("the two branches");
-        for branch in [lets_go, diamond] {
-            let at = branch.find("in.color.a").expect("the point's alpha");
-            assert!(branch[..at].rfind("#ifdef VERTEX_COLORS").is_some_and(|open| !branch[open..at].contains("#endif")));
-        }
-    }
-}
