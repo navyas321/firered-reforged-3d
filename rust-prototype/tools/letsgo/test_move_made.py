@@ -202,7 +202,7 @@ def test_only_a_whole_move_goes_on_the_widened_list():
     # The target asked for a clip by an attack's number plays its own attack (made_move.rs `slot_clip`); another number holds.
     assert made.lacks(move(('motion', {'who': 1, 'motion': 31})), {}, {}) == []
     assert made.lacks(move(('motion', {'who': 1, 'motion': 30}), ('attack_motion', {'who': 0, 'motion': 31})), {}, {}) == []
-    assert made.lacks(move(('motion', {'who': 1, 'motion': 12})), {}, {}) == ['step motion']
+    assert made.lacks(move(('motion', {'who': 1, 'motion': 17})), {}, {}) == ['step motion']     # (17, the fall: not played; 12 was held here until its name was read)
     assert made.lacks(move(('visible_all', {'visible': 0})), {}, {}) == []
     assert made.lacks(move(('particle_follow_model', {'model': 3, 'on_pos': 1})), {}, {}) == []      # drawn (made_move.rs)
     assert made.lacks(move(('feedback_on', {'visible': 1}), ('feedback', {'weight': 0.5})), {}, {}) == []      # drawn (feedback.rs)
@@ -467,6 +467,35 @@ def test_a_light_table_is_not_laid_on_a_meshes_picture(tmp_path):
     made.bake(e, words, further, {}, str(tmp_path))
     with Image.open(tmp_path / e['picture']['file']) as img:
         assert img.convert('RGBA').getpixel((4, 4)) == (230, 200, 28, 255)
+
+
+def test_what_a_picture_takes_from_an_added_card_is_kept_below_nothing(tmp_path):
+    """PSYCHIC's ring: its program takes the third picture's colour off the first two and adds the second colour after, so what
+    goes below nothing comes off that colour. Held at nothing the ring was pale all round."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    Image.new('RGBA', (8, 8), (50, 50, 50, 255)).save(tmp_path / 'pictures' / 'fxpt_ring_m.png')
+    Image.new('RGBA', (8, 8), (250, 150, 10, 255)).save(tmp_path / 'pictures' / 'fxpt_color_m.png')
+    words = {'_ColorTexture2BlendType': 2, '_AlphaTexture2BlendType': 0}
+    further = {2: {'file': 'pictures/fxpt_color_m.png', 'across': 1, 'down': 1}}
+    for blend in ('add', 'over'):
+        e = {'blend': blend, 'combine': 'add', 'picture': {'file': 'pictures/fxpt_ring_m.png'}}
+        made.bake(e, words, further, {}, str(tmp_path))
+        with Image.open(tmp_path / e['picture']['file']) as img:
+            got = img.convert('RGB').getpixel((4, 4))
+        if blend == 'add':
+            assert e['signed'] and got == (28, 78, 148)
+        else:
+            assert 'signed' not in e and got == (0, 0, 40)
+    assert 'signed' in made.DRAWN and 'signed' in made.ASKS
+
+
+def test_a_move_whose_edges_the_real_game_shows_is_drawn_with_them():
+    """KARATE CHOP, FLY and REFLECT: frames show a straight-cut end, no cut where one was feared and square tiles."""
+    files = {'a.ptcl': [{'open_card': True}, {'trail': {'width': 1.0, 'solid_edge': True}}, {}]}
+    made.stand_edges(files)
+    assert files == {'a.ptcl': [{}, {'trail': {'width': 1.0}}, {}]}
+    assert [made.STAND_INS.get(n) for n in (2, 19, 115)] == [('edges',)] * 3
 
 
 def test_a_meshes_light_tables_are_put_together_as_its_own_program_reads_them(tmp_path):
@@ -1560,10 +1589,14 @@ def test_a_card_whose_picture_another_file_holds_is_laid_by_its_own_set(tmp_path
     assert e['places'] == [place] and e['picture']['wrap'] == [['mirror', 'mirror']]
 
 
-def test_a_one_picture_card_that_only_turns_keeps_its_record(tmp_path):
+def test_a_one_picture_card_that_only_turns_takes_its_set(tmp_path):
+    """A set that only turns its picture (`turn`: a frame, at the start, by each particle's chance; the set's bytes from 48) or
+    only lays it by chance (`chance`, from 16) is read where the emitter's own program loads those bytes (`read_places`), and the
+    player draws both (`placed`). This test held such a card to its plain record with no reason said; the card then stood as its
+    picture lies, where the game turns it."""
     for place in ({'turn': [0.0, 0.0, 1.0]}, {'chance': [1.0, 1.0]}):
         e = _one_card(tmp_path, place)
-        assert 'places' not in e and 'wrap' not in e['picture'], place
+        assert e['places'] == [place] and e['picture']['wrap'], place
 
 
 def test_a_one_picture_sheet_keeps_its_record(tmp_path):
@@ -2161,3 +2194,118 @@ def test_splash_hops_three_times_where_its_one_unnamed_command_stands():
     other = {'unread': [{'code': '0x0b', 'count': 1, 'frames': [122]}], 'steps': []}
     made.hops(other, 417)
     assert other['unread'] and not other['steps'], "NASTY PLOT's frames show nothing done three times"
+
+
+def test_a_sheet_of_quarter_circles_closes_each_about_its_outer_corner(tmp_path):
+    """A 2x2 sheet drawn twice each way, mirrored, from an offset of (-0.5, 0.5) holds a quarter in each cell about that cell's own
+    outer corner: each is mirrored about it into a whole ring at the card's middle (TAIL WHIP's thin circles round its stars)."""
+    import math
+    from PIL import Image
+    sheet = Image.new('RGBA', (128, 128), (0, 0, 0, 0))
+    for cx, cy, radius in ((0, 0, 30), (0, 1, 20), (1, 1, 28)):       # the upper right cell holds nothing
+        ox, oy = cx * 127, cy * 127
+        for step in range(400):
+            a = step / 400 * math.pi / 2
+            x, y = round(ox + (1 - 2 * cx) * radius * math.cos(a)), round(oy + (1 - 2 * cy) * radius * math.sin(a))
+            sheet.putpixel((x, y), (255, 255, 255, 255))
+    os.makedirs(tmp_path / 'made' / 'pictures')
+    sheet.save(tmp_path / 'made' / 'pictures' / 'ring.png')
+
+    def card():
+        return {'name': 'add', 'blend': 'add', 'size': [1, 1, 1], 'open_card': True, 'places': [{'at': [-0.5, 0.5], 'copies': [2, 2]}, {}, {}],
+                'picture': {'file': 'made/pictures/ring.png', 'across': 2, 'down': 2, 'frames': 1, 'linear': True}}
+
+    told = {'slots': [{'slot': 0, 'across': 2, 'down': 2, 'cells': 4, 'wrap': ['mirror', 'mirror'], 'repeat': [2, 2], 'file': 'pictures/sheet'}]}
+    e = card()
+    assert made._close_sheet('set', e, told, str(tmp_path)) and 'places' not in e and 'open_card' not in e, e
+    assert e['picture']['across'] == 2 and e['picture']['down'] == 2 and e['picture']['file'] != 'made/pictures/ring.png'
+    closed = Image.open(tmp_path / e['picture']['file']).convert('RGBA').getchannel('A')
+    assert closed.size == (256, 256)
+    for cx, cy, radius in ((0, 0, 30), (0, 1, 20), (1, 1, 28)):
+        cell = closed.crop((cx * 128, cy * 128, cx * 128 + 128, cy * 128 + 128))
+        box = cell.getbbox()
+        assert box == (64 - radius - 1, 64 - radius - 1, 64 + radius + 1, 64 + radius + 1), (cx, cy, box)
+    assert closed.crop((128, 0, 256, 128)).getbbox() is None, 'the empty cell stays empty'
+    for other in ({'repeat': [1, 1]}, {'wrap': ['repeat', 'repeat']}, {'across': 4, 'down': 1}):
+        e = card()
+        assert not made._close_sheet('set', e, {'slots': [dict(told['slots'][0], **other)]}, str(tmp_path)) and e == card()
+
+
+def test_the_record_beside_three_sounds_cues_draws_nothing():
+    # 0x77 stands only beside a sound's cue, on its frame and track, with the same six words (3 of 3 in Let's Go's timelines,
+    # ROCK SLIDE's and DAZZLING GLEAM's among them): no picture, no place. Read so, it is of the sounds' companions' kind.
+    move = {'steps': [{'do': 'sound', 'waves': ['made/sounds/lg-1.wav']}], 'unread': [{'code': '0x77', 'count': 1, 'frames': [53]}]}
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'sound_companion'}
+        assert made.lacks(move, {}, {}) == ['unread 0x77']
+    finally:
+        made.lg_particles.ON = on
+
+
+def test_a_sliding_meshes_third_picture_is_worn_by_its_own_wraps(tmp_path):
+    """PSYCHIC's ball round the foe: its colour is the two cloud pictures and then a rainbow one, added. The third was dropped on
+    every mesh whose pictures slide, so the ball showed thin streaks only and the body kept its own colour."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for name in ('p', 'q', 'r'):
+        Image.new('RGBA', (2, 1), (100, 100, 100, 100)).save(tmp_path / 'pictures' / (name + '.png'))
+    infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in 'pqr'}
+    one = lambda name, **more: dict({'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1}, **more)
+    e = {'name': 'a', 'mesh': {}, 'said': {'_ColorTexture2BlendType': 1, '_AlphaTexture2BlendType': 0},
+         'picture': {**one('p'), 'frames': 1, 'second': one('q'), 'wrap': [['repeat', 'repeat'], ['repeat', 'repeat']]},
+         'pictures': {1: one('q'), 2: one('r', wrap=['mirror', 'clamp'])}}
+    made.lay({'f.ptcl': [e]}, {'f.ptcl': infos}, str(tmp_path))
+    third = e['picture']['third']
+    assert third['file'].endswith('.png') and third['colour_join'] == 'add' and 'join' not in third
+    assert e['picture']['wrap'] == [['repeat', 'repeat'], ['repeat', 'repeat'], ['mirror', 'clamp']]
+
+
+def test_a_one_picture_card_whose_picture_slides_or_grows_takes_its_set():
+    """A set that only slid the picture or grew it over the particle's life was dropped, and the card's picture stood still."""
+    slot = {'slot': 0, 'file': 'p', 'wrap': ['clamp', 'clamp']}
+    for said in ({'slide': [0.0, -0.01]}, {'times_step': [0.01, 0.0]}, {'turn': [0.1, 0.0, 0.0]}, {'chance': [1.0, 0.0]}):
+        e = {'name': 'a', 'blend': 'add', 'picture': {'file': 'pictures/p.png'}, 'places': [dict(said), {}]}
+        assert made._lay_one(e, {'slots': [slot]}) and e['places'] == [said], said
+        e = {'name': 'a', 'blend': 'add', 'picture': {'file': 'pictures/p.png'}, 'places': [dict(said), {}]}
+        assert not made._lay_one(e, {'slots': [dict(slot, repeat=[2, 1])]}), 'how it lies on a picture drawn twice is not read'
+
+
+def test_the_special_attack_clip_asked_of_a_body_passes(monkeypatch):
+    # Motion 12, the game's own name MOTION_ATK_TOKUSHU1: FLATTER's target flaps (2 s in the real game), MIRROR COAT's user.
+    for who in (0, 1):
+        move = {'steps': [{'do': 'motion', 'who': who, 'motion': 12, 'at': 7}], 'unread': []}
+        assert made.lacks(move, {}, {}, {}) == [], who
+        monkeypatch.setattr(made.lg_particles, 'ON', made.lg_particles.ON - {'motion_12'})
+        assert made.lacks(move, {}, {}, {}) == ['step motion'], who
+        monkeypatch.undo()
+
+
+def test_a_settings_file_of_any_name_sent_with_the_models_own_state_says_nothing():
+    steps = [{'do': 'model', 'handle': 1, 'at': 17, 'file': 'ew692_aura_fol.gfbmdl'},
+             {'do': 'model_state', 'handle': 1, 'at': 17, 'state': 'ew692_aura_fol'},
+             {'do': 'model_config', 'handle': 1, 'at': 17, 'file': 'anm/battlebg_obj_lb_floatobj_m'}]
+    assert made.own_clip(steps[2], steps)
+    assert not made.own_clip(steps[2], steps[:1] + steps[2:]), 'alone it still asks for another table'
+
+
+def test_the_command_that_lifts_a_set_of_particles_is_read_by_its_height():
+    """STEALTH ROCK's rocks, after they land: up by 50 over the command's frames."""
+    import struct
+    from types import SimpleNamespace
+    from moves import lg
+    def record(*words):
+        params = b''.join(struct.pack('<f', w) if isinstance(w, float) else struct.pack('<I', w) for w in words)
+        return SimpleNamespace(start=80, end=237, track=18, op=0x3b, params=params)
+    assert lg.step(record(1, 0.0, 50.0, 0.0, 1, 1, 0)) == {'at': 80, 'to': 237, 'do': 'particle_drift', 'handle': 18, 'rise': 50.0}
+    assert lg.step(record(2, 0.0, 5.0, 800.0, 1, 1, 0)) is None, "SURF's other form is not read"
+    assert 446 not in made.STAND_INS
+
+
+def test_jump_kicks_foot_is_told_to_be_sized_by_its_foe():
+    move = made.fitted({'steps': [{'do': 'model', 'file': 'ew026_foot_u.gfbmdl'}, {'do': 'model', 'file': 'other.gfbmdl'}]})
+    assert move['steps'][0]['of_body'] == 1.8 and move['steps'][0]['tall'] == 1.66
+    assert 'of_body' not in move['steps'][1]
+
+

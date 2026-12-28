@@ -31,7 +31,24 @@ def _over_life(curve):
 def _curve(module_curve):
     top = module_curve['scalar']
     keys = module_curve.get('maxCurve', {}).get('m_Curve') or []
-    return [(_n(k['time']), _n(k['value'] * top)) for k in keys]
+    out = [(_n(k['time']), _n(k['value'] * top)) for k in keys[:1]]
+    for a, b in zip(keys, keys[1:]):
+        t0, t1, p0, p1 = a['time'], b['time'], a['value'], b['value']
+        into, away = a.get('outSlope', float('inf')), b.get('inSlope', float('inf'))
+        if 'outSlope' in a and (math.isinf(into) or math.isinf(away)):     # a step: the value is held until the next key
+            out.append((_n(t1), _n(p0 * top)))
+        elif 'outSlope' in a:
+            # Unity's Hermite from key to key by their slopes (a weighted key's weights are left as a third): points between only
+            # where the curve leaves the straight line.
+            m0, m1 = into * (t1 - t0), away * (t1 - t0)
+            between = []
+            for s in (0.25, 0.5, 0.75):
+                v = ((2 * s ** 3 - 3 * s * s + 1) * p0 + (s ** 3 - 2 * s * s + s) * m0 + (3 * s * s - 2 * s ** 3) * p1 + (s ** 3 - s * s) * m1)
+                between.append((s, v))
+            if any(abs(v - (p0 + (p1 - p0) * s)) > 0.02 for s, v in between):
+                out += [(_n(t0 + (t1 - t0) * s), _n(v * top)) for s, v in between]
+        out.append((_n(t1), _n(p1 * top)))
+    return out
 
 
 def _keys(g):
@@ -205,6 +222,11 @@ def component_picture(image, sx, sy, across=1, down=1, turn=0.0):
     return out.transpose(Image.Transpose.FLIP_TOP_BOTTOM) if sy < 0 else out
 
 
+def scale_said(scale):
+    """A component's first picture scale as (across, down): 0 by 0 is taken as none given (1 by 1)."""
+    return (1.0, 1.0) if scale['x'] == 0 and scale['y'] == 0 else (scale['x'], scale['y'])
+
+
 def component_applies(mode, turn, sx, sy):
     """Whether the component's scale (and turn) is laid on the emitter's picture: cards, stretched cards and meshes (Unity's render
     modes 0, 1 and 4), unturned; a card (mode 0) also where it is turned by quarters."""
@@ -214,6 +236,10 @@ def component_applies(mode, turn, sx, sy):
 
 # Keywords the game's shader holds no variant of (`no_variant`): the material says them and nothing is drawn differently.
 NO_VARIANT = frozenset(('_COMBINER_ZOFFSET_WATER_ALPHA',))
+# A rim by the view angle that the real move does not show (BLAST BURN's smoke: one dark colour to its soft edge, no other-coloured
+# rim; a reading borne out by one frame): the combiner no longer holds its move and is drawn as every combiner's stand-in, the first
+# picture times the colour. Its further pictures are not multiplied in: joined so, the puffs all but vanished, unlike the frame.
+UNSEEN_RIM = frozenset(('_COMBINER_FRESNEL_ONECOLOR_TEX2MULTIPLY',))
 
 
 def said_words(words):
@@ -224,8 +250,10 @@ def said_words(words):
 
 def unknown_keywords(words):
     """What is said of the keywords the reader has no row for: a combiner by its name, any other as a keyword."""
+    from . import lg_particles
     return {'combiner ' + w[len('_COMBINER_'):].lower() if w.startswith('_COMBINER_') else 'keyword ' + w.lstrip('_').lower()
-            for w in said_words(words) if w not in KEYWORDS and not w.startswith(KEYWORD_STARTS)}
+            for w in said_words(words) if w not in KEYWORDS and not w.startswith(KEYWORD_STARTS)
+            and (w not in UNSEEN_RIM or 'rim_unseen' not in lg_particles.ON)}
 
 
 def combiner_of(floats):
@@ -271,6 +299,14 @@ def light_bd(e, floats, unread, second):
     unread.discard('combiner lightparam01')
 
 
+def mul_bd(e, floats, unread):
+    """`_COMBINER_ALPHABLEND_MUL_TEX0`: taken for the first picture times the colour, laid by its alpha, which is what an emitter's
+    stand-in draws (a reading by the combiner's name; its shader is not read). One that lays another way, or holds a further
+    picture, is held."""
+    if combiner_of(floats) == 'alphablend_mul_tex0' and e.get('blend') == 'over' and not e.get('second') and not e.get('third'):
+        unread.discard('combiner alphablend_mul_tex0')
+
+
 def sphere_slots(floats):
     """Which pictures the material's words place by the sphere map."""
     return sorted(int(w[len('_SPHEREMAPENABLED_TEX')]) for w in floats.get('_keywords', ()) if w.startswith('_SPHEREMAPENABLED_TEX') and w.endswith('_ON'))
@@ -278,33 +314,50 @@ def sphere_slots(floats):
 
 def sphere_apart(floats):
     """The further picture the sphere map places, None else: it is read at another place than the first, so it is not joined
-    into it (`apart_of`)."""
+    into it (`apart_of`). Of two, the first; the other is `apart_second`."""
     from . import lg_particles
-    slots = sphere_slots(floats)
-    return slots[0] if len(slots) == 1 and slots[0] in (1, 2) and 'sphere' in lg_particles.ON else None
+    slots = [s for s in sphere_slots(floats) if s in (1, 2)]
+    return slots[0] if slots and 'sphere' in lg_particles.ON else None
+
+
+def apart_second(floats):
+    """The third picture, where the sphere map places it and the second both."""
+    return 2 if sphere_apart(floats) == 1 and 2 in sphere_slots(floats) and combiner_of(floats) != 'ice01' else None
+
+
+def apart_slot(floats):
+    """The picture the player samples by itself: the ice combiner's second, else the one the sphere map places."""
+    return 1 if combiner_of(floats) == 'ice01' else sphere_apart(floats)
 
 
 def sphere(e, floats, unread):
-    """A mesh's picture on the sphere map (`sphere`, the slot): the player places it by how the surface mirrors the eye's ray (the formula
-    of Let's Go's bubbles, whose twins say the same word; taken as Brilliant Diamond's: a reading). A card, or two slots, is held."""
+    """A picture on the sphere map (`sphere`, the slot): the player places it by how the surface mirrors the eye's ray (the formula
+    of Let's Go's bubbles, whose twins say the same word; taken as Brilliant Diamond's: a reading). A card is a flat mesh and is
+    read by its own face (a reading). Each picture switched on is read so, on its own."""
     from . import lg_particles
     slots = sphere_slots(floats)
-    if len(slots) != 1 or e.get('draw') != 'mesh' or 'sphere' not in lg_particles.ON:
+    if not slots or any(s > 2 for s in slots) or 'sphere' not in lg_particles.ON:
         return
     e['sphere'] = slots
-    unread.discard('keyword spheremapenabled_tex%d_on' % slots[0])
+    unread.difference_update('keyword spheremapenabled_tex%d_on' % s for s in slots)
 
 
 def ice(e, floats, unread):
-    """`_COMBINER_ICE01` on a mesh: the four figures of Let's Go's program for it (its twins carry it as text): the two
-    `_FresnelAlphaRef` numbers the rim steps between, its power and its share (the first key's x and y). A card, or keys
-    that change over the life, is held."""
+    """`_COMBINER_ICE01`: the four figures of Let's Go's program for it (its twins carry it as text): the two
+    `_FresnelAlphaRef` numbers the rim steps between, its power and its share (the key's x and y, as `held_key` reads it). A
+    card faces the eye: where the rim is nothing at that facing it takes no share (a reading), else it is held, as are keys
+    that change later in the life."""
     from . import lg_particles
     keys, edge = floats.get('_dissolve_keys') or [], floats.get('_fresnel')
-    if (combiner_of(floats) != 'ice01' or 'ice01' not in lg_particles.ON or e.get('draw') != 'mesh' or not keys or not edge
-            or len({tuple(k[:2]) for k in keys}) != 1):
+    held = held_key(keys) if combiner_of(floats) == 'ice01' and 'ice01' in lg_particles.ON and keys and edge else None
+    if held is None:
         return
-    e['ice'] = [_n(edge[0]), _n(edge[1]), _n(keys[0][0]), _n(keys[0][1])]
+    share = held[1]
+    if e.get('draw') != 'mesh':
+        if edge[0] == edge[1] or (1 - edge[0]) / (edge[1] - edge[0]) > 0:
+            return
+        share = 0
+    e['ice'] = [_n(edge[0]), _n(edge[1]), _n(held[0]), _n(share)]
     unread.discard('combiner ice01')
 
 
@@ -399,6 +452,22 @@ def trail_said(e, trail, turned=None):
             e['trail']['over_life'] = {'colour': got[0], 'alpha': got[1]}
     if turned:
         trail_lay(e, turned)
+
+
+# Unity's render alignments that are not the eye's: 2 Local (the emitter's own plane) and 4 Velocity (the flight's); 1, World, is in no
+# file of the game's moves. 0 View and 3 Facing face the eye.
+ALIGNED = {2: 'own', 4: 'heading'}
+
+
+def aligned(e, start, renderer):
+    """A card whose renderer does not turn it to the eye: its plane (`draw`) and its turn at birth about x and y (`turn3`)."""
+    draw = ALIGNED.get(renderer.get('m_RenderAlignment'))
+    if not draw or 'draw' in e or renderer.get('m_RenderMode', 0) != 0:
+        return
+    e['draw'] = draw
+    three = start.get('rotation3D')
+    e['turn3'] = [list(map(_n, _ends(start[k]))) if three and k in start else [0.0, 0.0]
+                  for k in ('startRotationX', 'startRotationY')] + [[0.0, 0.0]]
 
 
 def renderer_said(e, renderer):
@@ -517,7 +586,10 @@ def motion_said(e, velocity):
         e['orbit'] = orbit
     if far('radial'):
         e['radial'] = _n(far('radial') * UNIT / RATE)
-    if 'speedModifier' in velocity:
+    modifier = velocity.get('speedModifier') or {}
+    if modifier.get('minMaxState') == 1 and (modifier.get('maxCurve') or {}).get('m_Curve'):    # it changes over the life
+        e['speed_over'] = _curve(modifier)
+    elif 'speedModifier' in velocity:
         high, short = _ends(velocity['speedModifier'])
         low = _n(high * (1 - short))
         if low != 1.0:
@@ -532,57 +604,100 @@ SHAPES = {0: 'sphere', 2: 'hemisphere', 4: 'cone', 8: 'cone', 5: 'block', 15: 'b
 
 
 def primitive(e, floats, unread):
-    """The particle's own colour in the shader's sum (`_ColorPrimitiveChannel`, `_ColorPrimitiveExpression`; reading it as the
-    colour handed in with each point is ours, until a frame of the game agrees). RGB times the finished colour is what is drawn
-    already. ONE: white stands in its place, its alpha kept. PLUS: it is added to the finished colour. Read only where the two colours come from the custom data: without
-    it the particle's colour is the colour itself. `own_colours`, set by `colours` and taken away here, says so."""
-    own = e.pop('own_colours', False)
-    one, plus = floats.get('_ColorPrimitiveChannel', 0) == 1, floats.get('_ColorPrimitiveExpression', 0) == 1
-    if not one and not plus and floats.get('_ColorPrimitiveChannel', 0) == 0 and floats.get('_ColorPrimitiveExpression', 0) == 0:
+    """The particle's own colour in the shader's sum, by the words the shader's property list names: `_ColorPrimitiveChannel`
+    Rgb, One, OneMinusRgb, Alpha, OneMinusAlpha and `_ColorPrimitiveExpression` Mul, Plus, Minus (that the particle's colour is the
+    one handed in with each point is ours, until a frame of the game agrees). Mul: it stands where the tint stood. Plus, Minus: it
+    is added to, or taken from, the finished colour (`plus_colour`), the tint no longer multiplied. Read only where the two colours
+    come from the custom data: without it the particle's colour is the colour itself. `own_colours`, set by `colours` and taken
+    away here, says so."""
+    own, held = e.pop('own_colours', False), e.pop('particle_alpha', None)
+    channel, expression = floats.get('_ColorPrimitiveChannel', 0), floats.get('_ColorPrimitiveExpression', 0)
+    if not channel and not expression:
         return
-    white = all(v == 1.0 for low in ('tint', 'tint_low') for k in e.get(low, ()) for v in k[1:])     # a tint of white is none
-    added = plus and not one and own and white and (
-        e.get('combine') in ('mix', 'colour') or e.get('combine') == 'picture' and e.get('bright', 1.0) >= 1.0)
-    if one and not plus and own:
-        e.pop('tint', None)
-        e.pop('tint_low', None)
-    elif floats.get('_ColorPrimitiveChannel', 0) == 3 and not plus and own:     # ALPHA: the particle's alpha stands for its colour
-        for low in ('', '_low'):
-            if 'tint_alpha' + low in e:
-                e['tint' + low] = [[k[0], k[1], k[1], k[1]] for k in e['tint_alpha' + low]]
-    elif added:                         # the particle's colour is white: one more on each colour, before the colour's gain
+    if channel not in (0, 1, 2, 3, 4) or expression not in (0, 1, 2) or not own:
+        unread.add('primitive colour')
+        return
+    alphas = held if held is not None else (e.get('tint_alpha'), e.get('tint_alpha_low'))
+    tint, low = e.pop('tint', None), e.pop('tint_low', None)
+    white = [[0.0, 1.0, 1.0, 1.0]]
+
+    def said(colour, alpha):
+        if channel == 0:
+            return colour or white
+        if channel == 1:
+            return white
+        if channel == 2:
+            return [[k[0]] + [_n(1.0 - v) for v in k[1:]] for k in colour or white]
+        rows = alpha or [[0.0, 1.0]]
+        return [[t] + [v if channel == 3 else _n(1.0 - v)] * 3 for t, v in rows]
+
+    both = [said(tint, alphas[0])]
+    if low and channel in (0, 2) or alphas[1] and channel in (3, 4):
+        both.append(said(low or tint, alphas[1] or alphas[0]))
+    flat = lambda value: all(v == value for keys in both for k in keys for v in k[1:])
+    if not expression:
+        if not flat(1.0):
+            e['tint'] = both[0]
+            if len(both) > 1:
+                e['tint_low'] = both[1]
+    elif expression == 1 and flat(1.0) and (e.get('combine') in ('mix', 'colour')
+                                            or e.get('combine') == 'picture' and e.get('bright', 1.0) >= 1.0):
+        # one more on each colour, before the colour's gain
         for key in ('colour', 'colour_low', 'colour_2', 'colour_2_low'):
             if key in e:
                 e[key] = [[k[0]] + [_n(v + 1.0) for v in k[1:]] for k in e[key]]
         if e['combine'] == 'picture':   # white or more everywhere: the picture's colour shows nowhere
             e['combine'] = 'colour'
-    else:
-        unread.add('primitive colour')
+    elif not flat(0.0):
+        sign = 1.0 if expression == 1 else -1.0
+        for key, keys in zip(('plus_colour', 'plus_colour_low'), both):
+            e[key] = [[k[0]] + [_n(sign * v) for v in k[1:]] for k in keys]
 
 
 def primitive_alpha(e, floats, unread):
-    """The particle's own alpha in the shader's sum (`_AlphaPrimitiveChannel` 0 its alpha, 1 its colour's red, 2 one;
-    `_AlphaPrimitiveExpression` 0 times, 1 plus; our reading of the keywords' names, as `primitive`'s is). Read where the two
-    colours come from the custom data, so that the particle's own alpha is the tint's."""
-    channel, plus = floats.get('_AlphaPrimitiveChannel', 0), floats.get('_AlphaPrimitiveExpression', 0)
-    if not channel and not plus:
+    """The particle's own alpha in the shader's sum, by the words the shader's property list names: `_AlphaPrimitiveChannel`
+    Alpha, R, One, OneMinusAlpha, OneMinusR and `_AlphaPrimitiveExpression` Mul, Plus, Minus. Mul: it stands where the tint's alpha
+    stood. Plus, Minus: it is added to, or taken from, the finished alpha (`plus_alpha`). Read where the two colours come from the
+    custom data, so that the particle's own alpha is the tint's."""
+    channel, expression = floats.get('_AlphaPrimitiveChannel', 0), floats.get('_AlphaPrimitiveExpression', 0)
+    if not channel and not expression:
         return
     from . import lg_particles
-    known = 'primitive_alpha' in lg_particles.ON and channel in (0, 1, 2) and plus in (0, 1)
+    known = 'primitive_alpha' in lg_particles.ON and channel in (0, 1, 2, 3, 4) and expression in (0, 1, 2)
     if not known or not e.get('own_colours'):
         unread.add('primitive alpha')
-    elif not plus:                      # the particle's alpha is left out: one, or its colour's red
-        tint, low = e.get('tint'), e.get('tint_low')
-        for key in ('tint_alpha', 'tint_alpha_low'):
-            e.pop(key, None)
-        if channel == 1 and tint:
-            e['tint_alpha'] = [[k[0], k[1]] for k in tint]
-            if low:
-                e['tint_alpha_low'] = [[k[0], k[1]] for k in low]
-    elif not channel and 'tint_alpha' not in e and 'tint_alpha_low' not in e:
+        return
+    tint, low = e.get('tint'), e.get('tint_low')
+    alphas = e.pop('tint_alpha', None), e.pop('tint_alpha_low', None)
+    if floats.get('_ColorPrimitiveChannel', 0) in (3, 4):
+        e['particle_alpha'] = alphas        # the colour's word reads it as it was
+
+    def said(colour, alpha):
+        if channel == 2:
+            return [[0.0, 1.0]]
+        if channel in (1, 4):
+            rows = [[k[0], k[1]] for k in colour or [[0.0, 1.0]]]
+        else:
+            rows = alpha or [[0.0, 1.0]]
+        return [[t, _n(1.0 - v)] for t, v in rows] if channel >= 3 else rows
+
+    both = [said(tint, alphas[0])]
+    if low and channel in (1, 4) or alphas[1] and channel in (0, 3):
+        both.append(said(low or tint, alphas[1] or alphas[0]))
+    flat = lambda value: all(k[1] == value for keys in both for k in keys)
+    if not expression:
+        names, sign = ('tint_alpha', 'tint_alpha_low'), 1.0
+        if flat(1.0):
+            return
+    elif expression == 1 and flat(1.0):
         e['solid'] = True               # one more on the finished alpha: never under one
+        return
+    elif flat(0.0):
+        return
     else:
-        unread.add('primitive alpha')
+        names, sign = ('plus_alpha', 'plus_alpha_low'), 1.0 if expression == 1 else -1.0
+    for key, keys in zip(names, both):
+        e[key] = [[k[0], _n(sign * k[1])] for k in keys]
 
 
 def words(e, floats, unread):
@@ -655,9 +770,16 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
         life, life_random = FOREVER, 0.0
     unread = set()
 
+    born_by = {}
+
     def sized(curve):
         if curve['minMaxState'] not in (1, 2):
             return _ends(curve)
+        keys = curve.get('maxCurve', {}).get('m_Curve') or []
+        top = max((k['value'] for k in keys), default=0.0)
+        if curve['minMaxState'] == 1 and top > 0:       # one curve: its size by when in the emitter's run a particle is born
+            born_by.setdefault('keys', [(at, _n(v / top)) for at, v in _curve(dict(curve, scalar=1.0))])
+            return curve['scalar'] * top, 0.0
         unread.add('start size curve')              # a size that changes as the emitter runs: its largest
         keys = curve.get('maxCurve', {}).get('m_Curve') or []
         return curve['scalar'] * max((k['value'] for k in keys), default=1.0), 0.0
@@ -668,6 +790,8 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
          'life': round(life * RATE), 'life_random': life_random,
          'size': [_n(s * UNIT) for s, _ in sizes], 'size_random': [r for _, r in sizes],
          'speed': _n(_ends(start['startSpeed'])[0] * UNIT / RATE), 'follows': t['moveWithTransform'] == 0, 'unread': unread}
+    if born_by:
+        e['size_birth'] = born_by['keys']
     damp = damps(t.get('ClampVelocityModule') or {})
     if damp:
         e['drag'], e['damps_all'] = damp, True
@@ -708,6 +832,10 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
             e['blend'], also = BLENDS[pair]
             if also:
                 e[also] = True
+        elif pair == (5, 0, 0) and material.get('_AlphaTest') == 7 and material.get('_AlphaRef', 0) > 0:
+            # Nothing of what is behind, behind an alpha test (Unity's 7: kept at or above the reference): the kept texels take
+            # its place, the colour times the alpha, and write depth as solid things do.
+            e['blend'], e['solid'], e['alpha_ref'] = 'over', True, _n(material['_AlphaRef'])
         else:
             unread.add('blend pair')
         unread |= unknown_keywords(material.get('_keywords', ()))
@@ -734,8 +862,14 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     if turn[0]:
         e['rotation'], e['rotation_random'] = _n(turn[0]), turn[1]
     spin = t.get('RotationModule') or {}
-    if spin.get('enabled') and abs(spin['curve']['scalar']) >= 0.001:
-        e['spin'] = _n(spin['curve']['scalar'] / RATE)
+    if spin.get('enabled'):
+        turns, by_chance = _over_life(spin['curve'])
+        if abs(turns) >= 0.001 or by_chance >= 0.001:
+            e['spin'] = turns
+            if by_chance:
+                e['spin_random'] = by_chance
+    if start.get('randomizeRotationDirection'):         # that share of them turns the other way
+        e['spin_flip'] = _n(start['randomizeRotationDirection'])
     if spin.get('enabled') and spin.get('separateAxes'):    # about its own x and y too (a mesh's: a band rolling about its axle)
         across = [_over_life(spin.get(k)) for k in ('x', 'y')]
         if any(abs(v) >= 0.001 for pair in across for v in pair):
@@ -775,6 +909,7 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
                     e['combine'], e['mix'] = 'mix', True
     renderer_said(e, renderer or {})
     light_bd(e, material or {}, unread, second)
+    mul_bd(e, material or {}, unread)
     sphere(e, material or {}, unread)
     ice(e, material or {}, unread)
     if 'ice' in e:
@@ -783,6 +918,12 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
         three = [list(map(_n, _ends(start[k]))) if k in start else [0.0, 0.0] for k in ('startRotationX', 'startRotationY', 'startRotation')]
         if any(axis[0] for axis in three):      # (about z alone too: without it the mesh is turned about the upright)
             e['turn3'] = three
+    # (a card turned over about x at birth: its pivot's up is down; its picture is not turned over)
+    if start.get('rotation3D') and 'draw' not in e and 'pivot' in e and 'startRotationX' in start:
+        turn, short = _ends(start['startRotationX'])
+        if abs(abs(turn) - math.pi) < 0.02 and not short:
+            e['pivot'] = [e['pivot'][0], -e['pivot'][1], e['pivot'][2]]
+    aligned(e, start, renderer or {})
     motion_said(e, t.get('VelocityModule'))
     noise_said(e, t.get('NoiseModule'))
     sheet = t.get('UVModule') or {}
@@ -938,28 +1079,33 @@ def picture_of(image, floats, k=0):
 def multiplied(floats, apart=None):
     """The further pictures the material's mode counts (`_MultiTextureMode`: Tex1 0 and 1, one picture; Tex2 2 to 5, two; Tex3 6 to
     13, three). One bound past the count is left over from the effect tool and is not drawn. None where a combiner keyword is in
-    force: its pictures are not layers. Without `apart`, which is read at a place of its own."""
+    force: its pictures are not layers. Without `apart` (one or several), which is read at a place of its own."""
     if combiner_of(floats):
         return []
     mode = int(floats.get('_MultiTextureMode', 0))
-    return ['_Texture%d' % k for k in range(1, 1 if mode < 2 else 2 if mode < 6 else 3) if k != apart]
+    return ['_Texture%d' % k for k in range(1, 1 if mode < 2 else 2 if mode < 6 else 3)
+            if k not in (apart if isinstance(apart, tuple) else (apart,))]
 
 
-def combined(image, layers):
+def combined(image, layers, signed=False):
     """`image` with each of `layers` ((picture, (across, down), colour blend, alpha blend)) joined to it: 0 multiplied, 1 added,
-    2 taken away, clamped. A layer lies over the picture that many times. It is held still: the game's scrolling of it is not read."""
+    2 taken away, clamped. A layer lies over the picture that many times. It is held still: the game's scrolling of it is not read.
+    `signed`: the colour the last layer takes away is kept below nothing, stored as half of it about 128 (moves/FORM.md, `signed`)."""
     from PIL import Image, ImageChops
     joins = (ImageChops.multiply, ImageChops.add, ImageChops.subtract)
     out = image.convert('RGBA')
     w, h = out.size
-    for layer, (across, down), *blends in layers:
+    for n, (layer, (across, down), *blends) in enumerate(layers):
         colour, alpha = blends or (0, 0)
         tile = layer.convert('RGBA').resize((max(1, round(w / (across or 1))), max(1, round(h / (down or 1)))))
         sheet = Image.new('RGBA', (w, h))
         for x in range(0, w, tile.width):
             for y in range(0, h, tile.height):
                 sheet.paste(tile, (x, y))
-        rgb = joins[colour](out.convert('RGB'), sheet.convert('RGB'))
+        if signed and n == len(layers) - 1:
+            rgb = ImageChops.subtract(out.convert('RGB'), sheet.convert('RGB'), 2, 128)
+        else:
+            rgb = joins[colour](out.convert('RGB'), sheet.convert('RGB'))
         rgb.putalpha(joins[alpha](out.getchannel('A'), sheet.getchannel('A')))
         out = rgb
     return out
@@ -1286,10 +1432,18 @@ def stand(e, chain):
     a = math.asin(max(-1.0, min(1.0, -2 * (y * z - w * x))))       # about z, then x, then y: the player's order and Unity's
     b = math.atan2(2 * (x * z + w * y), 1 - 2 * (x * x + y * y))
     c = math.atan2(2 * (x * y + w * z), 1 - 2 * (x * x + z * z))
+    if abs(a) > math.pi / 2 - 0.002:                       # a quarter about x: the other two are one turn, said about y
+        a, b, c = math.copysign(math.pi / 2, a), math.atan2(-2 * (x * z - w * y), 1 - 2 * (y * y + z * z)), 0.0
     angles = [round(v, 4) + 0.0 for v in (a, b, c)]
     if 'velocity' in e:
         e['velocity'] = [_n(round(v, 4)) for v in _turned_by(turn, e['velocity'])]
     e['tilt'] = [round(v + u * m, 4) + 0.0 for v, u, m in zip(e.get('tilt', (0, 0, 0)), angles, (1, -1, -1))]
+    # (a card of its emitter's plane or its flight's turns about its own normal by its roll alone: the transform's z goes there)
+    if e.get('draw') in ('own', 'heading'):
+        held = e.get('turn3', [[0.0, 0.0]] * 3)
+        e['turn3'] = [[round(v + u, 4) + 0.0, chance] for (v, chance), u in zip(held[:2], angles)] + [held[2]]
+        if angles[2]:
+            e['rotation'] = round(e.get('rotation', 0.0) + angles[2], 4) + 0.0
     if 'mesh' in e:
         held = e.get('turn3', [[0.0, 0.0]] * 3)
         e['turn3'] = [[round(v + u, 4) + 0.0, chance] for (v, chance), u in zip(held, angles)]
@@ -1324,6 +1478,7 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
     names = {o.path_id: o for o in bundles.of_type('GameObject')}
     tables = {}      # a lit material's two light tables, by its game object
     aparts = {}      # a picture held apart from the first (the sphere map's), by its game object
+    furthers = {}    # and a second one so held
     worn = {}                                           # a game object's first material: its numbers and its picture's name
     flow_only = set()                                   # game objects left out: nothing of ours can colour them
     from . import lg_particles                          # (it imports this module)
@@ -1387,13 +1542,18 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             if moved:
                 image = placed(image, scale, offset, wrap)
                 suffix += '-st%g,%g,%g,%g,%d%d' % (*scale, *offset, *wrap)
-            apart = (1 if combiner_of(floats) == 'ice01' else sphere_apart(floats)) if t.get('m_RenderMode') == 4 else None
+            apart, further = apart_slot(floats), apart_second(floats)
             held_apart = apart and apart_of(bundles, material, tree, floats, apart)
             if held_apart:
                 name, sheet, *joins = held_apart
                 images.setdefault(name, sheet)
                 aparts[t['m_GameObject']['m_PathID']] = [name, *joins]
-            more, layers = layers_of(bundles, material, tree, floats, apart)
+            held_further = held_apart and further and apart_of(bundles, material, tree, floats, further)
+            if held_further:
+                name, sheet, *joins = held_further
+                images.setdefault(name, sheet)
+                furthers[t['m_GameObject']['m_PathID']] = [name, *joins]
+            more, layers = layers_of(bundles, material, tree, floats, (apart, further))
             if layers:
                 image = combined(image, layers)
             picture = held.m_Name + suffix + more
@@ -1403,7 +1563,8 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
         if images is not None and combiner_of(floats) == 'lightparam01':
             tables[t['m_GameObject']['m_PathID']] = tables_of(bundles, material, tree)
     # (a game object's first picture's turn and scale; a pushed part's are its places')
-    turns = {go: (t['_UvRotation'][0]['x'], t['_UvScale0'][0]['x'], t['_UvScale0'][0]['y'])
+    # (a scale of 0 by 0 is none given: our reading, BD's Disarming Voice draws such a ring's twin)
+    turns = {go: (t['_UvRotation'][0]['x'], *scale_said(t['_UvScale0'][0]))
              for go, t in controllers.items() if go not in pushes}
     out, off = [], switched_off(bundles)
     for o in bundles.of_type('ParticleSystem'):
@@ -1448,6 +1609,8 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
                 made['texture'] = picture
                 if t['m_GameObject']['m_PathID'] in aparts:
                     made['apart'] = aparts[t['m_GameObject']['m_PathID']]
+                if t['m_GameObject']['m_PathID'] in furthers:
+                    made['further'] = furthers[t['m_GameObject']['m_PathID']]
                 if linear:
                     made['linear'] = True
         if picture and t['m_GameObject']['m_PathID'] in pushes:
