@@ -222,6 +222,33 @@ def component_picture(image, sx, sy, across=1, down=1, turn=0.0):
     return out.transpose(Image.Transpose.FLIP_TOP_BOTTOM) if sy < 0 else out
 
 
+def slot_said(controller, k):
+    """(turn, across, down) a `MaterialController` gives its picture `k`: each slot has its own, unturned and once where it says none."""
+    turns_, scales = controller.get('_UvRotation') or [], controller.get('_UvScale0') or []
+    return (turns_[k]['x'] if k < len(turns_) else 0.0, *(scale_said(scales[k]) if k < len(scales) else (1.0, 1.0)))
+
+
+def laid_apart(first, layers, own, sx, sy, across, down, turn):
+    """The joined picture where a further picture's slot says other than the first's: each is laid by its own (`own`, as
+    `slot_said` gives them) and they are joined then. A further picture's quarter turn turns it whole, not cell by cell: the
+    turn is of the coordinates after the sheet's cell, so a strip of frames across lies down the sheet (RAIN DANCE's splash,
+    BUG-5e1a7c1b)."""
+    from PIL import Image
+    base = component_picture(first, sx, sy, across, down, turn)
+    laid, turned = [], False
+    for (layer, times, *blends), (its_turn, x, y) in zip(layers, own):
+        quarters = round(its_turn / (math.pi / 2)) % 4
+        if quarters:
+            layer = layer.transpose((None, Image.Transpose.ROTATE_90, Image.Transpose.ROTATE_180, Image.Transpose.ROTATE_270)[quarters])
+            turned = True
+        if (x, y) != (1.0, 1.0):
+            layer = component_picture(layer, x, y, across, down)
+        laid.append((layer, times, *blends))
+    if turned:      # the turned picture's frames are the measure: the first's cells, long and thin after their turn, are brought to it
+        base = base.resize(laid[0][0].size)
+    return combined(base, laid)
+
+
 def scale_said(scale):
     """A component's first picture scale as (across, down): 0 by 0 is taken as none given (1 by 1)."""
     return (1.0, 1.0) if scale['x'] == 0 and scale['y'] == 0 else (scale['x'], scale['y'])
@@ -1559,6 +1586,7 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
     worn = {}                                           # a game object's first material: its numbers and its picture's name
     dissolves = {}                                      # a dissolving part's further pictures (`dissolve_pictures`)
     flow_only = set()                                   # game objects left out: nothing of ours can colour them
+    apart_laid = {}                                     # a joined picture whose further ones are steered each by itself
     from . import lg_particles                          # (it imports this module)
     controllers, pushes = {}, {}                        # a game object's `MaterialController`; what a pushed part wears
     for o in bundles.of_type('MonoBehaviour'):
@@ -1633,6 +1661,13 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
                 furthers[t['m_GameObject']['m_PathID']] = [name, *joins]
             more, layers = layers_of(bundles, material, tree, floats, (apart, further))
             if layers:
+                steers = controllers.get(t['m_GameObject']['m_PathID'])
+                if steers and t['m_GameObject']['m_PathID'] not in pushes:
+                    envs = dict(tree['m_SavedProperties']['m_TexEnvs'])
+                    own = [slot_said(steers, int(n[-1])) for n in multiplied(floats, (apart, further))
+                           if envs.get(n) and envs[n]['m_Texture']['m_PathID'] and bundles.ref(material, envs[n]['m_Texture'])]
+                    if any(o != slot_said(steers, 0) for o in own):
+                        apart_laid[t['m_GameObject']['m_PathID']] = image, layers, own
                 image = combined(image, layers)
             picture = held.m_Name + suffix + more
             linear = getattr(held, 'm_ColorSpace', 1) == 0      # Unity: 0 its values are linear ones
@@ -1678,7 +1713,12 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             if component_applies(renderer['m_RenderMode'], turn, sx, sy):
                 worn_as = '%s-part%g,%g' % (picture, sx, sy) + ('' if across * down == 1 else ',%dx%d' % (across, down)) + (',turn%d' % (round(turn / (math.pi / 2)) % 4) if turn else '')
                 if images is not None:
-                    images.setdefault(worn_as, component_picture(images[picture], sx, sy, across, down, turn))
+                    own = apart_laid.get(t['m_GameObject']['m_PathID'])
+                    if own:
+                        worn_as += ',own'
+                        images.setdefault(worn_as, laid_apart(*own, sx, sy, across, down, turn))
+                    else:
+                        images.setdefault(worn_as, component_picture(images[picture], sx, sy, across, down, turn))
                     picture = worn_as
             else:
                 made['unapplied'] = True
