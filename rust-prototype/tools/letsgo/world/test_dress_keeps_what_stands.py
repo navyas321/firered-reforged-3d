@@ -24,7 +24,8 @@ def test_the_dress_floor_lies_on_the_raised_cliff_cells_the_walls_were_cut_to():
     with open(make_zone.DRESS, encoding='utf-8') as f:
         row = json.load(f)['kinds'].get(make_zone.dress_kind(zone)) or {}
     first = made_ground.faces(made_ground.laid(made_water.under_rocks(dict(zone))), made_ground.tops_of(row))
-    drawn = sinnoh_dress.tiled(dict(zone), [piece('P_D_004_Floor_01_1F_02', 1)], MESHES.__getitem__)
+    faces = [q for role, qs in first.items() if role not in ('wall', 'lid', 'shore', 'nose', 'pit', 'waterfall') for q in qs]
+    drawn = sinnoh_dress.tiled(dict(zone), [piece('P_D_004_Floor_01_1F_02', 1)], MESHES.__getitem__, first=faces)
     quads = [positions[i:i + 4] for _, positions, _, _, _ in drawn for i in range(0, len(positions), 4)]
     want = levels(q for role, qs in first.items() if role not in ('wall', 'lid', 'shore', 'nose', 'pit', 'waterfall') for q in qs)
     assert want[1, 0] == {0.81} and levels(quads) == want

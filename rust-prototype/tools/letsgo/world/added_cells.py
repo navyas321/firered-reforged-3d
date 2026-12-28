@@ -363,6 +363,10 @@ def _lying_heights(rows, walls, lying, heights, dead):
     return out
 
 
+# The metatiles of a brick temple's door and the pillar at each side of it (Monean's stand on another ground: other numbers).
+TEMPLE = {'secondary/sevii_islands_67': dict(door=(0x2E1, 0x33D), pillar=(0x2E0, 0x2E2, 0x33C, 0x33E))}
+
+
 def table(place, zone):
     """The zone file's keys for an added place: `floor`, `floor_kinds`, `heights` (a shut cell takes the highest walked level nearest it, so
     that a mass of rock between two levels takes the higher) and, for a cave, `walls` (a town's and a route's are written with the zone)."""
@@ -458,9 +462,26 @@ def table(place, zone):
         out['walls'] = [''.join(' ' if (x, z) in lying else c for x, c in enumerate(row)) for z, row in enumerate(walls)]
     if ways := _shut_ways(place, zone):
         out['shut_ways'] = ways
+    if fronts := _fronts(place, zone):
+        out['fronts'] = fronts
     tiles = place.get('tiles') or ()
     if flowers := [[x, z] for z, row in enumerate(tiles[:height]) for x, c in enumerate(row[:width]) if c == 'f' and (x, z) in walked]:
         out['flowers'] = flowers      # FireRed's flower beds (R15): Let's Go's own flowers stand on them
+    return out
+
+
+def _fronts(place, zone):
+    """[[x, z, 'temple', [the pillar cells beside it in its row]]] for each door with no arrow that FireRed draws as a brick temple's
+    (Tanoby's seven, BUG-5e1a7c0b): make_zone stands that front there and no gatehouse."""
+    width, out = zone['width'], []
+    for name, front in TEMPLE.items():
+        if name not in place.get('tilesets', ()):
+            continue
+        tile = lambda x, z: place['cells'][z * width + x] & 0x3FF
+        for door in zone.get('doors', []):
+            for x, z in [] if door.get('dir') else door.get('cells', [])[:1]:
+                if tile(x, z) in front['door']:
+                    out.append([x, z, 'temple', [[x + a, z] for a in (-1, 1) if 0 <= x + a < width and tile(x + a, z) in front['pillar']]])
     return out
 
 
