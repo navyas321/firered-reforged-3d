@@ -6074,3 +6074,7 @@ mod model_piece_view_tests {
         assert!(seen.z < 0. && seen.y.abs() < half * -seen.z && seen.x.abs() < half * 16. / 9. * -seen.z, "{seen:?}");
     }
 }
+
+#[cfg(test)]
+#[path = "battle_must_hold_tests.rs"]
+mod must_hold;
