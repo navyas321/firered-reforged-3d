@@ -466,20 +466,6 @@ def primitives(d):
         return []
 
 
-def v_turned(mesh, block):
-    """A mesh whose first picture repeats across is read with V turned (a reading: of 34 faded-edge meshes of the moves, 16 of 16 with
-    a repeating first picture fit only turned and 14 of 14 with a clamped one only as filed; why the file does it is not known).
-    Not where that picture is clamped down and the file gives it a slide or a start down (0x2c4, 0x2cc), or its sheet has cells under
-    one another (0x30c): the program lays V as filed, and turned the band or the crown is gone (design 12-28: TRI ATTACK, JUMP KICK)."""
-    at = lg_particle.SLOT_ID
-    wrap = block[at + lg_particle.SLOT_WRAP:at + lg_particle.SLOT_WRAP + 2]
-    if not struct.unpack_from('<Q', block, at)[0] or wrap[0] != lg_particle.WRAPS.index('repeat'):
-        return mesh
-    if wrap[1] == lg_particle.WRAPS.index('clamp') and (_f(block, 0x2c4) or _f(block, 0x2cc) or _f(block, lg_particle.SLOT_CELLS + 4) > 1):
-        return mesh
-    return dict(mesh, uv=[[u, round(1.0 - v, 4) + 0.0] for u, v in mesh['uv']])
-
-
 def _meshes(data, flat):
     """{a primitive's number: its mesh} of a particle file."""
     held = next((s for s in flat if s['tag'] == 'G3PR'), None)
@@ -780,7 +766,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
             mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
             mesh = mesh and {k: v for k, v in mesh.items() if k != 'normal'}
             if mesh:
-                made['mesh'] = mesh if world else v_turned(mesh, block)
+                made['mesh'] = mesh
                 at_second_places(made, block, programs)
                 own_colour(made, block, programs)
                 if made.get('alpha_erode') and 'colour' in made['mesh'] and number < len(programs) and lg_program.wears_after_points(programs[number][1]):
