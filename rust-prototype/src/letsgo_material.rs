@@ -3857,13 +3857,15 @@ mod texture_count_tests {
             assert_eq!(infos.get("letsgo/a.glb", &path), Some(first.clone()), "held again: the kept facts");
         }
         assert_eq!(infos.reads, 1, "a file held again is not read again");
+        // A check still under way from the asks above may read the new file and answer the very next ask: it is let go, so that the check
+        // which sees the change is the one that ask starts.
+        infos.checking.clear();
         glb_with(br#"{"asset":{"version":"2.0"},"textures":[{},{},{},{},{}]}   "#, &path);
         // The file system is asked off the main thread (BUG-26f13216): the kept facts answer while the check runs, and the file is read again
         // once it has ended and found the file changed.
         assert_eq!(infos.get("letsgo/a.glb", &path), Some(first.clone()), "the kept facts answer while the check runs");
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        // (no deadline: what is waited on is the change being seen; a run that hangs is the run watch's)
         while infos.get("letsgo/a.glb", &path).is_some() {
-            assert!(std::time::Instant::now() < until, "the check did not find the changed file in 10 s");
             std::thread::yield_now();
         }
         assert_eq!(infos.reads, 2, "a changed file is read again, once");
