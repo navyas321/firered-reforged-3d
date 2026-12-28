@@ -4787,6 +4787,11 @@ def test_a_town_s_wood_stands_one_tree_to_each_of_fire_red_s_two_by_two():
     deep = dict(zone='isle', kind='town', cells=['####'] * 4 + ['....'], walls=['tttt'] * 4 + ['    '])
     out = make_zone.dressed(deep, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False)
     assert (2.0, 2.0) in [(r['at'][0], r['at'][2]) for r in out if r['model'] == 'w'], out
+    # Six Island: the two rows of blocks lie on a step; the meeting fir takes the height of the row it stands in, as a block's own fir does
+    stepped = dict(deep, heights=[[31] * 4, [31] * 4, [81] * 4, [81] * 4, [81] * 4])
+    out = make_zone.dressed(stepped, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False)
+    at = [r['at'] for r in out if r['model'] == 'w' and (r['at'][0], r['at'][2]) == (2.0, 2.0)]
+    assert len(at) == 1 and abs(at[0][1] - 0.81) < 1e-6, at
 
 
 def test_dotted_hole_stands_pale_as_fire_red_s_does():
