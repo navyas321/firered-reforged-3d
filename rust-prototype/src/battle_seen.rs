@@ -259,8 +259,8 @@ mod tests {
 
     const NEAR: V = [0., 0., 1.6];
     const FAR: V = [0., 0., -3.8];
-    /// (own, foe), metres: a small own Pokemon before a big foe, and the reverse; and two of each.
-    const PAIRS: [[f32; 2]; 4] = [[0.3, 2.0], [2.0, 0.3], [0.3, 0.3], [2.0, 2.0]];
+    /// (own, foe), metres: a small own Pokemon before a big foe, and the reverse; two of each; a VENUSAUR before a KADABRA.
+    const PAIRS: [[f32; 2]; 5] = [[0.3, 2.0], [2.0, 0.3], [0.3, 0.3], [2.0, 2.0], [2.4, 1.3]];
 
     fn safe() -> Safe {
         Safe { aspect: 16. / 9., bottom: 0.649, cards: [(0.0, 0.3, 0.17), (0.7, 1.0, 0.17)] }
