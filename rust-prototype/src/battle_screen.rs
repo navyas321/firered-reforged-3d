@@ -2500,7 +2500,8 @@ fn chooser_help(team: &TeamPick, ui: bool, pad: &super::gamepad::Pad) -> String 
 
 /// The battle text with a prompt under it, or the prompt alone (`alone`: FireRed's window is cleared for it).
 fn prompt_in_box(shown: &str, prompt: &str, alone: bool) -> String {
-    if alone { prompt.to_string() } else { format!("{shown}\n{prompt}") }
+    // (a question the box already holds, printed as its line, stands once)
+    if alone || shown == prompt { prompt.to_string() } else { format!("{shown}\n{prompt}") }
 }
 
 /// The bag's controls, in the hint pill under its question (they were the message's third line).
