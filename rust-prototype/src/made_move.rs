@@ -420,6 +420,9 @@ pub struct Emitter {
     /// Let's Go: the wearing program multiplies the picture by the point's alpha before it takes the wear off.
     #[serde(default)]
     pub erode_points: bool,
+    /// The mesh's points' own colour is added to what the pictures made, not multiplied into it (`lg_program.adds_points`).
+    #[serde(default)]
+    pub points_added: bool,
     /// Let's Go: the emitter of this file whose turns by chance are this one's too (born together: our grouping).
     pub turns_with: Option<u32>,
     /// Let's Go, a card of two pictures kept apart: where each lies (`placed`); empty: the pictures of `slide`.
@@ -2945,6 +2948,13 @@ mod mesh_start_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_mesh_whose_points_colour_is_added_says_so() {
+        let e: super::Emitter = serde_json::from_str(r#"{"points_added":true}"#).expect("reads");
+        assert!(e.points_added);
+        assert!(!serde_json::from_str::<super::Emitter>("{}").expect("reads").points_added);
+    }
+
     use super::*;
 
     #[test]

@@ -1842,3 +1842,15 @@ def test_a_standing_cards_turn_at_birth_by_chance_is_kept():
     e = lg_particles.own_turn({'draw': 'own'}, bytes(block))
     assert e['turn3'][1] == [3.1416, 2.0], e     # (a full turn, lying either way)
     assert 'turn3' not in lg_particles.own_turn({'draw': 'upright'}, bytes(block))
+
+
+def test_a_program_that_adds_its_points_colour_says_so():
+    """SUPERPOWER's hoop (ew276 zimen): the fragment program ends by adding the point's own colour, orange and yellow, to its dark
+    pictures. Multiplied by it, as every other mesh is, the hoop stood there as a dark blade."""
+    from moves import lg_program
+    vertex = 'MOV.F result.attrib[4], vertex.attrib[3];'
+    fragment = 'ADD.F32 result_color0.xyz, R1, fragment.attrib[4];'
+    assert lg_program.adds_points(vertex, fragment)
+    assert not lg_program.adds_points(vertex, 'MUL.F32 result_color0.xyz, R1, fragment.attrib[4];')
+    assert not lg_program.adds_points('MOV.F result.attrib[4], vertex.attrib[2];', fragment), 'another thing by point'
+    assert not lg_program.adds_points(None, None)

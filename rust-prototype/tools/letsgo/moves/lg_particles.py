@@ -792,6 +792,8 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                 own_colour(made, block, programs)
                 if made.get('alpha_erode') and 'colour' in made['mesh'] and number < len(programs) and lg_program.wears_after_points(programs[number][1]):
                     made['erode_points'] = True
+                if 'colour' in made['mesh'] and number < len(programs) and lg_program.adds_points(*programs[number]):
+                    made['points_added'] = True
                 vertex = programs[number][0] if number < len(programs) else None
                 times_read(made, vertex)
                 middle = [lg_program.about_middle(vertex), lg_program.about_middle(vertex, 816)]

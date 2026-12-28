@@ -213,7 +213,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     // A mesh whose points hold their own colour is multiplied by it (white where they hold none).
 #ifdef VERTEX_COLORS
-    colour *= in.color.rgb;
+    // (kill.y: the emitter's program adds it, SUPERPOWER's hoop)
+    colour = select(colour * in.color.rgb, colour + in.color.rgb, p.kill.y > 0.5);
 #endif
     // The primitive words Plus and Minus: added to the finished colour.
     colour += p.plus.rgb;
@@ -342,6 +343,7 @@ pub(super) struct Particle {
     /// Added to the finished colour (xyz) and alpha (w).
     pub plus: Vec4,
     /// x: a texel whose alpha is at most this is not drawn (`made_move::Emitter::alpha_test`; 0: none).
+    /// y: the points' colour is added.
     pub kill: Vec4,
 }
 
