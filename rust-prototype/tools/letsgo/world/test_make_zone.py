@@ -6109,9 +6109,25 @@ def test_lorelei_s_house_has_an_orange_floor():
     kind = make_zone.dress_kind(dict(zone='four_island_lorelei_house', kind='room', tileset='safari_zone_building'))
     row, lodge = table['kinds'][kind], table['kinds']['room_lodge']
     assert kind in table['made'] and dict(row, skin=None) == dict(lodge, skin=None), 'walls and counter stay the lodge\'s'
-    laid = [r for r in table['skins'][row['skin']] if row['floor'] in r.get('over', ())]
-    assert [r['picture'] for r in laid] == ['floor04_com_pc'] and laid[0]['from'] == table['kinds']['room_center']['from']
     assert make_zone.dress_kind(dict(zone='three_island_house1', kind='room', tileset='house')) == 'room_lodge', 'the other houses keep it'
+
+
+def test_lorelei_s_floor_piece_wears_the_center_s_peach_tiles(tmp_path, monkeypatch):
+    """Her floor stayed the lodge's green tiles: the skin was laid over the floor's MATERIAL's name, and its picture has another
+    (floor03_s001r01); the picture it named was the peach floor's white shading layer (BUG-5e1a7b85)."""
+    from PIL import Image
+    theirs, texdir, world = tmp_path / 'theirs', tmp_path / 'lodge', tmp_path / 'world'
+    for folder in (theirs, texdir, world / 'zones'):
+        folder.mkdir(parents=True)
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        source = json.load(f)['kinds']['room_center']['from']
+    (world / 'zones' / (source + '.json')).write_text(json.dumps(dict(source=dict(room='r'))))
+    Image.new('RGBA', (4, 4), (254, 190, 134, 255)).save(theirs / 'floor02_com_pc.png')      # the tiles
+    Image.new('RGBA', (4, 4), (255, 250, 240, 255)).save(theirs / 'floor04_com_pc.png')      # their shading layer
+    Image.new('RGBA', (4, 4), (170, 215, 150, 255)).save(texdir / 'floor03_s001r01.png')     # what the lodge's floor wears
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, src, work: (None, None, str(theirs)))
+    make_zone.skinned('romfs', str(world), str(tmp_path), str(texdir), 'peach')
+    assert Image.open(texdir / 'floor03_s001r01.png').convert('RGB').getpixel((0, 0)) == (254, 190, 134)
 
 
 def test_lorelei_s_house_has_her_bed_cabinet_drawers_and_bookcase():
