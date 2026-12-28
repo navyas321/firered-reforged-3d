@@ -2197,11 +2197,11 @@ def test_a_mesh_unity_turns_to_its_flight_stands_along_it():
     assert said(4, 4) == 'way' and said(4, 0) == 'view' and said(4, 2) is None
 
 
-def test_a_plane_that_turns_a_particle_back_is_its_ground():
+def test_a_ground_stop_is_read_whole():
     from moves import lg_particles
-    said = lambda head, height: lg_particles.collided({}, 'FCOL', bytes(head) + struct.pack('<2fIf', height, 1.0, 1, 1.0))
-    assert said((0, 1, 0, 0), 0.0) == {'ground': 0.0} and said((0, 1, 0, 0), 21.0) == {'ground': 21.0}
-    assert said((1, 1, 0, 0), 0.0) == {} and said((0, 0, 0, 0), 0.0) == {}                     # the emitter's own plane, another kind
+    said = lambda head, height, keep, hits, slide: lg_particles.collided({}, 'FCOL', bytes(head) + struct.pack('<ffif', height, keep, hits, slide))
+    assert said((0, 1, 0, 0), 0.0, 1.0, 1, 1.0) == {'ground': {'at': 0.0, 'keep': 1.0, 'hits': 1, 'slide': 1.0, 'kind': 0, 'world': True}}   # PAY DAY
+    assert said((1, 0, 0, 0), 21.0, 0.0, -1, 0.5) == {'ground': {'at': 21.0, 'keep': 0.0, 'hits': -1, 'slide': 0.5, 'kind': 1, 'world': False}}
     assert lg_particles.collided({}, 'CSDP', bytes(20)) == {}
 
 

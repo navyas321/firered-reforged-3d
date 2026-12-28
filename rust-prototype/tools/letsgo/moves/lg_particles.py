@@ -759,10 +759,12 @@ def at_second_places(made, block, programs):
 
 
 def collided(made, tag, data):
-    """The plane a set's particles meet (`FCOL`): one that turns them back (second byte 1) and stands in the world (first byte 0) is
-    their ground, at the height it says (BUG-5e1a7c33; PAY DAY's coins lie on it in Let's Go). The other kinds are not read."""
-    if tag == 'FCOL' and len(data) >= 8 and data[0] == 0 and data[1] == 1:
-        made['ground'] = round(struct.unpack_from('<f', data, 4)[0], 4) + 0.0
+    """The plane a set's particles meet (`FCOL`, 20 bytes: byte kind, byte world, two empty, float height, float keep, int hits, float
+    slide; BUG-5e1a7c33, PAY DAY's coins lie on the floor in Let's Go): `ground` with all of them (src/made_move.rs, `Ground`)."""
+    if tag == 'FCOL' and len(data) >= 20:
+        height, keep, hits, slide = struct.unpack_from('<ffif', data, 4)
+        made['ground'] = {'at': round(height, 4) + 0.0, 'keep': round(keep, 4) + 0.0, 'hits': hits, 'slide': round(slide, 4) + 0.0,
+                          'kind': data[0], 'world': data[1] == 1}
     return made
 
 
