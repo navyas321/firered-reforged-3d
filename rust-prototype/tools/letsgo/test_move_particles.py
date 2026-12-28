@@ -1921,3 +1921,14 @@ def test_solar_beams_rings_at_the_foe_say_their_sizes():
     with open(path, 'rb') as f:
         ring = {e['name']: e for e in lg_particles.read(f.read())}['ring']
     assert ring['size_over'] == [[74.0, 0.6, 0.1, 0.6], [80.0, 1.5, 0.1, 1.5]]
+
+
+def test_a_strip_emitter_draws_no_card():
+    """Its own program builds a strip from the strip's numbers (buf9) and has no corner of a card (BUG-5e1a7bf6: the zigzags in the air)."""
+    trail = {'trail': {'life': 1.0}}
+    made = dict(trail, draw='own')
+    lg_particles.strip_alone(made, 'vec4 v = buf9[32];')
+    assert made['draw'] == 'none' and made['trail']
+    for held, vertex in ((dict(trail, draw='own'), 'vec4 v = buf6[32];'), (dict(trail, draw='own'), None), ({'draw': 'own'}, 'buf9[32]')):
+        lg_particles.strip_alone(held, vertex)
+        assert held['draw'] == 'own'

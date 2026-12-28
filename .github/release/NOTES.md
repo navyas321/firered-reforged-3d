@@ -28,24 +28,17 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in 2.2.7: the Sevii Islands' cliffs stand up
+### What's new in 2.2.7: the Brilliant Diamond look comes back after updating
 
-Rock you cannot walk on now looks like rock on the Sevii Islands, and Silph Co.'s seventh floor is put in order.
+Updating to 2.2.6 took the Brilliant Diamond look off the places added to Let's Go's maps. 2.2.7 gives it back by itself, also to an install that already lost it, as long as Setup still finds your Brilliant Diamond files. Your saves were not touched. The list below is everything that changed since 2.2.6.
 
-- On Silph Co. 7F the two computers are lit screens on the wall, the machines stand whole on the reception desk, and one telephone hangs by the door instead of two.
-- On the Sevii Islands the low rock beside a path stands up as a cliff, so you can see where you can walk. Navel Rock's boulders and sandy paths are back.
-- In Pattern Bush and Berry Forest no flat dark shape lies on the grass under the firs any more.
-- The second Pokédex on Professor Oak's desk no longer lies under the tea cup.
-- Caves are lit as evenly as rooms, by day and by night: you and the rock no longer have one hard bright side.
-- The chambers of the Tanoby Ruins look as FireRed drew them: low jade walls with rows of blue studs, and a yellow brick wall with grey pillars at the back.
-- The Safari Zone's secret house has its two desks with computers again, and no healing machine in the middle of the room.
-- On Mt. Ember the terrace below the summit's stair stands at its right height, so you see yourself on it and not the inside of the rock.
-- On the Sevii Islands no strip of lawn lies at the foot of stairs and walls on sand any more.
-- By the stairs that lead up to MOLTRES no sky shows through Mt. Ember's rock any more.
-- A Pokémon that has dug itself in or flown up stays out of sight until it strikes.
+- The places added to Let's Go's maps have their Brilliant Diamond look again after updating.
 - Earth paths meet the grass with a ragged rim of leaves and round corners, not as flat brown rectangles.
 - With Brilliant Diamond's files, the foam at a waterfall is the size of the fall and no longer lies over you.
 - A wild Pokémon that faints stays down.
 - Bookcases on the islands, in the Safari rest houses and in LORELEI's house are wooden and full of books.
 - Boulders on Mt. Ember, in the Dotted Hole, the Lost Cave and the Altering Cave are loose rocks, not pieces of wall.
 - RED's legs are seen in Four Island's pond.
+- LORELEI's house has an orange floor again, as in FireRed.
+- The Trainer Tower lobby's counter is one red counter, with no grey piece under its post.
+- The lawn past a route's open edge runs on with no straight seam.

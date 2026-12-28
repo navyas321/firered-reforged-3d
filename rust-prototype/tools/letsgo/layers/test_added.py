@@ -460,3 +460,20 @@ def test_the_safari_s_secret_house_gets_no_healing_machine():
     place = lambda second: {"tilesets": ["primary/building", "secondary/" + second], "npcs": []}
     assert make.healer_cell(tiles, place("safari_zone_building"), [], {}, set()) is None
     assert make.healer_cell(tiles, place("trainer_tower"), [], {}, set()) == [1, 0]
+
+
+def test_a_gem_that_lies_on_a_flat_stone_has_that_stand_in_an_added_place(tmp_path):
+    """The Ruby and the Sapphire lie on a flat square stone FireRed draws under them: the cell takes that stand and no wall of rock
+    (BUG-5e1a7c10: an added place's layer never asked for one, and the cave's own rock stood there)."""
+    rows = ["XXXXXX", "X.....", "X..X..", "X.....", "X....."]
+    cells = [0x0400 if c == "X" else 0x3000 for row in rows for c in row]
+    cells[2 * W + 3] |= 852
+    place = dict(PLACE, id="made_cave", map_type="MAP_TYPE_UNDERGROUND", tiles=rows, cells=cells, terrains=[0] * (W * H), behaviors=[0] * (W * H),
+                 tilesets=["primary/general", "secondary/mt_ember"], npcs=[{"local_id": 1, "at": [3, 2], "graphics": "OBJ_EVENT_GFX_RUBY"}],
+                 signs=[], coords=[], warps=[{"at": [2, 4], "map": "made_town", "to": [7, 8]}])
+    (tmp_path / "index.json").write_text('{"format": 1, "zones": [], "areas": {}}', encoding="utf-8")
+    make.write(str(tmp_path), [place], {"floor": "f", "light": "l"}, FIELD_OF_NOTHING)
+    zone = json.loads((tmp_path / "zones" / "made_cave.json").read_text(encoding="utf-8"))
+    layer = json.loads((tmp_path / "layers" / "made_cave.json").read_text(encoding="utf-8"))
+    assert {"cell": [3, 2], "what": "what the thing lies on", "piece": "stone_stand"} in layer.get("blocked", [])
+    assert zone["cells"][2][3] == "."      # floor under the stone; the layer's row shuts it

@@ -14,6 +14,7 @@ from added import copy
 import checks
 import dress2
 import gates
+import off_table
 import walks
 import wall_kinds
 import zone_form
@@ -356,6 +357,15 @@ def layer(place, made, field=None):
             "unplaced": [], "triggers": [], "walks": laid.walks, "named": laid.named, "stands": [], "trees": [], "faces": checks.faces(place, zone_form.zone(made), plan, zone_form.fr_grid(place)[0]), "doors_made": [], "pc": None, **({"healer": healer} if healer else {})}
 
 
+def stood(place, made, laid):
+    """A thing FireRed draws on a stand of its own (the gems' flat stone, off_table.KINDS) gets that stand. Its cell is floor under it, so that no
+    wall of rock is stood there, and the layer's row shuts it, as in a room (BUG-5e1a7c10: an added place's layer never asked for one)."""
+    for ident, _, (x, z) in off_table.off(place, laid, made):
+        if kind := off_table.kind_of(place, ident):
+            laid["blocked"] = [b for b in laid.get("blocked", []) if tuple(b["cell"]) != (x, z)] + [{"cell": [x, z], "what": off_table.LIES_ON, "piece": kind}]
+            made["cells"][z] = made["cells"][z][:x] + "." + made["cells"][z][x + 1:]
+
+
 def faults(place, made, field=None, above=None):
     """The plan checks over a made place, and its walks' starts: nothing, unless the maker is wrong. The grid being FireRed's, what FireRed's own grid
     cannot walk to either (a part the story opens) is left to the story."""
@@ -457,6 +467,7 @@ def write(folder, places, dress, field=None, rooms=(), heals=()):
                 x, y = heals[place["id"]]
                 made["spots"].append({"id": "%s:heal:0" % place["id"], "kind": "heal", "cell": [x, y], "at": [x + 0.5, 0.0, y + 0.5], "facing": "north"})
             laid, wrong = layer(place, made, field), faults(place, made, field, by_id.get(HOLES.get(place["id"])))
+            stood(place, made, laid)
         written[place["id"]] = made
         for sub, data in (("zones", made), ("layers", laid)):
             if data is None:

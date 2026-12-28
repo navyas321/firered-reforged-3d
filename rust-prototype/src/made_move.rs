@@ -1038,9 +1038,14 @@ pub fn laid_from(slide: &[[f32; 4]], at: &[[f32; 2]], wraps: [f32; 4], age: f32)
     })
 }
 
+/// A fall's water box for its cards: [fall x0, x1, pool x0, x1], [z north, foot, south, 0], [level, high, 1, 0], where the zone is drawn.
+pub type Water = [[f32; 4]; 3];
+
 /// One particle as it is drawn.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sprite {
+    /// The box of water a fall's card is held to (`made_material::water_share`), none for every other particle.
+    pub water: Option<Water>,
     pub file: String,
     pub emitter: usize,
     pub pos: [f32; 3],
@@ -2297,6 +2302,13 @@ impl Made {
                 let place = self.placed("particle", s.handle, frame, &anchor).0;
                 out[first..].iter_mut().for_each(|one| one.file_place = Some(place));
             }
+            // The cards of one file that test no depth are painted in the order the file lists them, as its tubes are (BUG-5e1a7bf6:
+            // SUPERPOWER's shards lay over the ball listed after them by chance): each is ordered from the file's place.
+            let card = |e: &Emitter| e.through && e.mesh.is_none() && e.draw != "none";
+            if !lens && !self.screen && emitters.iter().filter(|e| card(e)).count() > 1 {
+                let place = self.placed("particle", s.handle, frame, &anchor).0;
+                out[first..].iter_mut().filter(|one| one.strip.is_empty() && card(&emitters[one.emitter])).for_each(|one| one.file_place = Some(place));
+            }
             self.reach(s.handle, frame, &anchor, &mut out[first..]);
             self.drift(s.handle, frame, &mut out[first..]);
         }
@@ -2819,7 +2831,7 @@ impl Made {
                 false => placed(&e.places, if e.places_by_life { t } else { age }, r(30), wraps),
             }
         });
-        let sprite = Sprite { plus, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
+        let sprite = Sprite { water: None, plus, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
             // Each particle's own chance place, by the number `placed` takes for a card's.
             let at: [[f32; 2]; 2] = std::array::from_fn(|i| {
                 let [from, chance] = [&e.slide_at, &e.slide_chance].map(|v| v.get(i).copied().unwrap_or([0.; 2]));
@@ -2840,14 +2852,16 @@ impl Made {
                         let (was, is) = (origin(from).0, origin(if follows { frame } else { born }).0);
                         point = std::array::from_fn(|a| point[a] + is[a] - was[a]);
                     }
-                    let own = if trail.inherit { sprite.rgba } else { [1.; 4] };
                     let aged = (age / life.max(f32::EPSILON)).clamp(0., 1.);
-                    let colour = |a: usize| own[a - 1] * at_keys(&trail.colour, u, a, 1.) * at_keys(&trail.over_life.colour, aged, a, 1.);
-                    (point, [colour(1), colour(2), colour(3), own[3] * at_keys(&trail.alpha, u, 1, 1.) * at_keys(&trail.over_life.alpha, aged, 1, 1.)])
+                    let colour = |a: usize| at_keys(&trail.colour, u, a, 1.) * at_keys(&trail.over_life.colour, aged, a, 1.);
+                    (point, [colour(1), colour(2), colour(3), at_keys(&trail.alpha, u, 1, 1.) * at_keys(&trail.over_life.alpha, aged, 1, 1.)])
                 })
                 .collect();
             let wide = sprite.size[0] * trail.width;
-            out.push(Sprite { strip, size: [wide, wide], rgba: [1.; 4], along: None, turn3: None, cut: false, erode: None, ..sprite.clone() });
+            // The strip's points hold its own keys; where it takes its particle's colour, the sprite keeps it, so that a picture mixing two
+            // colours mixes the particle's two and not the second with white (BUG-5e1a7bf6: a black first colour made black needles).
+            let rgba = if trail.inherit { sprite.rgba } else { [1.; 4] };
+            out.push(Sprite { strip, size: [wide, wide], rgba, along: None, turn3: None, cut: false, erode: None, ..sprite.clone() });
         }
         // Past its life only a trail that stays is left.
         if e.draw != "none" && (e.endless || age < life) {
@@ -3588,6 +3602,26 @@ mod tests {
         let across = [c.cos() * b.cos(), b.sin() * c.cos() * a.cos() + a.sin() * c.sin(), a.sin() * c.cos() * b.sin() - a.cos() * c.sin()];
         let (y, x) = (tilted([0., 1., 0.], turn), tilted([1., 0., 0.], turn));
         assert!((0..3).all(|i| (y[i] - up[i]).abs() < 1e-4 && (x[i] - across[i]).abs() < 1e-4), "{y:?} {x:?}");
+    }
+
+    /// PSYBEAM's three tubes are born at the set's own point and stay on it: where they part, the rule that orders them
+    /// (`made_play::tied_order`) no longer reaches them (BUG-5e1a7bfd).
+    #[test]
+    fn the_tubes_of_a_beam_stand_at_one_place() {
+        let tube = |size: &str, blend: &str| format!(r#"{{"count":1,"life":120,"size":{size},"draw":"own","follows":true,"blend":"{blend}","turn3":[[1.5708,0],[0,0],[0,0]],"mesh":{{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}}}}"#);
+        let tubes = set_at(&[tube("[1,1,1]", "over"), tube("[0.5,1,0.5]", "over"), tube("[0.5,1,0.5]", "add")].join(","), 0.3);
+        assert_eq!(tubes.len(), 3);
+        assert!(tubes.iter().all(|s| s.pos == tubes[0].pos && s.file_place.is_none()));
+    }
+
+    /// The beam's thin white lines: a card in its emitter's plane, laid once, lies level along the beam (BUG-5e1a7bfd, its strokes).
+    #[test]
+    fn a_thin_card_in_its_emitters_plane_lies_along_its_row() {
+        for yaw in [0., std::f32::consts::FRAC_PI_2, std::f32::consts::PI] {
+            let line = set_at(r#"{"count":1,"life":20,"size":[2,70,2],"draw":"own","plane":[1.5708,0,0]}"#, yaw);
+            let long = tilted([0., 1., 0.], line[0].turn3.expect("laid in its plane"));
+            assert!(long[1].abs() < 0.01 && (long[0] * yaw.sin() + long[2] * yaw.cos()).abs() > 0.99, "{long:?} at {yaw}");
+        }
     }
 
     #[test]
@@ -5658,6 +5692,38 @@ mod tests {
             assert!(along[2] > 0.999, "{frame}: {along:?}");
             assert!((s.deep / s.size[0] - 2.).abs() < 1e-3 && s.size[1] / s.size[0] > 3.5, "{frame}: {:?} {}", s.size, s.deep);
         }
+    }
+
+    /// SUPERPOWER's shards lay over its ball by chance (BUG-5e1a7bf6): cards of one file that test no depth are painted in the file's order,
+    /// so each holds the file's place; a card that tests depth, a file's only such card and a strip keep their own.
+    #[test]
+    fn cards_of_one_file_that_test_no_depth_hold_the_files_place() {
+        let card = |through: bool, z: f32| format!(r#"{{"count":1,"life":60,"size":[1,1,1],"through":{through},"pos":[0,0,{z}]}}"#);
+        let trail = r#"{"count":1,"life":60,"size":[1,1,1],"through":true,"draw":"none","trail":{"life":1,"width":1}}"#;
+        let at = |_: usize, _: u32| Anchor { pos: [1., 2., 3.], yaw: 0. };
+        let places = |rows: &str| {
+            let text = format!(r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[{{"at":0,"to":50,"do":"particle","handle":1,"file":"f"}},
+                {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}}]}},"files":{{"f":[{rows}]}}}}"#);
+            Made::parse(&text).expect("the made-up move reads").sprites(10., at).iter().map(|s| (s.emitter, s.file_place)).collect::<Vec<_>>()
+        };
+        let here = places(&[card(true, 0.), card(false, 5.), card(true, -5.)].join(","));
+        assert!(here.iter().any(|p| p.0 == 0 && p.1.is_some()) && here.iter().any(|p| p.0 == 2 && p.1 == here[0].1), "{here:?}");
+        assert!(here.iter().any(|p| p.0 == 1 && p.1.is_none()), "{here:?}");
+        assert!(places(&[card(true, 0.), card(false, 5.)].join(",")).iter().all(|p| p.1.is_none()), "alone");
+        assert!(places(&[card(true, 0.), trail.to_string()].join(",")).iter().all(|p| p.1.is_none()), "a strip is no card");
+    }
+
+    /// The strip's points hold its own keys and its sprite the particle's two colours, as the strip's program has it (BUG-5e1a7bf6: a
+    /// black first colour painted the whole strip black).
+    #[test]
+    fn a_strip_wears_its_emitters_two_colours() {
+        let m = lone(r#"{"count":1,"life":16,"size":[60,60,60],"colour":[[0,0,0,0]],"colour_2":[[0,1,1,1]],"combine":"mix","mix":true,"draw":"none",
+            "trail":{"life":1,"width":1,"colour":[[0,1,1,1]],"alpha":[[0,1]],"inherit":true}}"#);
+        let sprites = m.sprites(8., anchor);
+        assert_eq!(sprites.len(), 1, "a strip emitter that draws no card gives its strip alone");
+        let s = &sprites[0];
+        assert!(!s.strip.is_empty() && s.rgba[..3] == [0.; 3] && s.second == Some([1.; 3]), "{:?} {:?}", s.rgba, s.second);
+        assert!(s.strip.iter().all(|(_, c)| c[..3] == [1.; 3]), "{:?}", s.strip[0]);
     }
 
     /// HYPER BEAM's hit tubes stand 9.75 m up their beam from where their file stands: the order of the draw is taken at the file's.
