@@ -55,3 +55,4 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - In Lost Cave the ways out to the sides are holes in the wall's face, and the way south has its light on the floor.
 - In a Saffron City house the Pidgey no longer hides behind the sofa, and a house with a Pokémon of its own no longer has a second one of its kind beside it.
 - In the Resort Gorgeous house the two tall pieces are now yellow, and the joints along the foot of its wall stay inside the skirting.
+- While your Pokemon faints, the foe stays where it stands.
