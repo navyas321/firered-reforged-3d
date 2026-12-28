@@ -318,7 +318,11 @@ mod tests {
     /// through the game's face and blink systems: what its part shows at each of `frames` updates at 60 a second, with the motion
     /// `current` playing. 's' shut, 'h' half, 't' the track's own cell, '.' rest.
     fn eyes(role: super::super::Role, asleep: bool, current: usize, clips_json: &str, frames: usize) -> String {
-        use super::super::{sleep_eyes, Character, EyeStep};
+        eyes_of(false, role, asleep, current, clips_json, frames)
+    }
+
+    fn eyes_of(posed: bool, role: super::super::Role, asleep: bool, current: usize, clips_json: &str, frames: usize) -> String {
+        use super::super::{sleep_eyes, Character, EyeStep, StillPicture};
         let mut app = App::new();
         app.init_resource::<Assets<Mesh>>().init_resource::<Time>().init_resource::<CryHeard>().add_systems(Update, (face_play, sleep_eyes).chain());
         let mut add = || app.world_mut().resource_mut::<Assets<Mesh>>().add(Mesh::from(Rectangle::new(1., 1.)));
@@ -332,6 +336,9 @@ mod tests {
         let part = app.world_mut().spawn((EyeStep::new(Vec2::new(0., -0.5), open.clone()), face, Mesh3d(open.clone()))).id();
         let root = app.world_mut().spawn(character).id();
         app.world_mut().entity_mut(root).add_child(part);
+        if posed {
+            app.world_mut().entity_mut(root).insert(StillPicture);
+        }
         let nodes: [AnimationNodeIndex; 16] = std::array::from_fn(AnimationNodeIndex::new);
         let mut player = AnimationPlayer::default();
         player.play(nodes[current]);
@@ -374,6 +381,13 @@ mod tests {
     fn a_sleeper_in_the_field_keeps_its_sleep_clip_s_eyes() {
         let shown = eyes(super::super::Role::Npc(1), true, 13, r#"{"Sleep":{"fps":30,"tracks":{"Eye":[[0,0,-0.5]]}}}"#, 600);
         assert_eq!(shown, "s".repeat(600));
+    }
+
+    /// One posed for a picture taken once does not blink, but one asleep keeps its eyes shut in it.
+    #[test]
+    fn a_sleeper_posed_for_a_still_picture_stays_shut() {
+        let shown = eyes_of(true, super::super::Role::Battle(0), true, 0, "{}", 60);
+        assert!(!shown.contains('.'), "{shown}");
     }
 
     /// A cry opens the crying side's mouth for as long as it is heard, under the motion's own mouth where it keys one.
