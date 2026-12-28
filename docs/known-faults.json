@@ -10,6 +10,14 @@
       "in_readme": false
     },
     {
+      "id": "made-cave-battle-sky",
+      "area": "Battle",
+      "sees": "A battle in a cave can show a blue sky behind it.",
+      "since": "2.0.0",
+      "kind": "fault",
+      "in_readme": false
+    },
+    {
       "id": "moves-keep-our-earlier-look",
       "area": "Battle",
       "sees": "POWER TRIP still plays with our earlier look: neither Let's Go nor Brilliant Diamond holds effects for it.",
@@ -63,6 +71,14 @@
       "sees": "Galarian forms and 26 of the Mega Evolutions.",
       "since": "0.17.0",
       "kind": "left-out",
+      "in_readme": false
+    },
+    {
+      "id": "view-hidden-in-places",
+      "area": "Maps",
+      "sees": "When someone comes up and talks to you, they can stand hidden behind you.",
+      "since": "1.3.2",
+      "kind": "fault",
       "in_readme": false
     },
     {
