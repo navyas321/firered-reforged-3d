@@ -3,7 +3,7 @@ FireRed walks RED where something south of him rises over play's view (riding.rs
 get a camera box, the means Let's Go's own zones carry (`cameras`).
 
 One measure for all who ask: RED is SHOWN on a cell from an eye when every straight line from three upright lines on him (his middle and
-0.22 to either side, from his waist and the bag's lower edge to the cap's top) to that eye crosses no triangle of what is drawn."""
+0.22 to either side, from his waist and the bag's lower edge to the cap's top, at his back) to that eye crosses no triangle of what is drawn."""
 import math
 
 import numpy as np
@@ -15,6 +15,7 @@ FROM = 0.64      # the Waist joint (0.637) and the bag's lower edge: all of the 
 IN_PART = 0.9      # the shoulders: only "shown in part"
 TOP = 1.47      # riding.rs RED_LINES' highest
 STEP = 0.03
+BACK = 0.21      # his back, the bag, stands this far toward the eye of his cell's middle (red.glb, facing north)
 STEEPEST = 70      # whole degrees; Let's Go's own boxes out of doors stand up to 73
 UNDRAWN = ('grassdecoration', 'flower', 'tufts', 'encgrass', 'plane0', 'tree', '_sha', 'water', 'sea_', 'wave', 'light', 'shadow', 'effect',
            'mist')      # walked through or not solid to the eye (by the material's name)
@@ -55,7 +56,7 @@ def lowest_seen(near, feet, pitch):
     if not len(near):
         return FROM
     seen_from = np.array(feet, float) + eye(pitch)
-    points = np.array([[feet[0] + side, feet[1] + h, feet[2]] for h in HEIGHTS for side in LINES])
+    points = np.array([[feet[0] + side, feet[1] + h, feet[2] + BACK] for h in HEIGHTS for side in LINES])
     e1, e2 = near[:, 1] - near[:, 0], near[:, 2] - near[:, 0]
     d = seen_from - points      # (rays, 3)
     pv = np.cross(d[:, None, :], e2[None, :, :])

@@ -68,7 +68,7 @@ def test_flat_ground_a_low_step_a_room_and_let_s_go_s_own_camera_ask_for_none():
 
 def test_a_rock_whose_edge_runs_by_his_middle_is_cleared_for_both_shoulders():
     """Route 23 (18, 35): the rock's edge 0.1 east of RED's middle hid his west half from the waist."""
-    rock = block(-4, 0.6, 1.5, 3.1, 3.5)
+    rock = block(-4, 0.6, 1.5 + sightline.BACK, 3.1 + sightline.BACK, 3.5)
     (box,), unseen = laid(rock, ['.'])
     assert not unseen and shown_by(box, rock, (0, 0)), box
     assert 60 < sightline.pitch_of(box) <= sightline.STEEPEST + 0.01
@@ -99,7 +99,7 @@ def test_shown_takes_the_whole_bag():
     at = math.tan(math.radians(sightline.PITCH))
 
     def behind(height):      # a wall 1 south that the eye at play's pitch clears from `height` up
-        drawn = sightline.Drawn(wall(-4, 4, 1.5, 0.0, height + 1.0 * at))
+        drawn = sightline.Drawn(wall(-4, 4, 1.5 + sightline.BACK, 0.0, height + 1.0 * at))
         return sightline.shown(drawn.near(*feet), feet, sightline.PITCH), sightline.shown(drawn.near(*feet), feet, sightline.PITCH, sightline.IN_PART)
 
     assert behind(0.82) == (False, True)
@@ -109,7 +109,7 @@ def test_shown_takes_the_whole_bag():
 def test_the_proof_takes_the_box_the_game_takes():
     """riding.rs camera_in: the smallest box that holds the cell, not the highest eye: a box of one cell with a low eye in a stretch whose
     eye is high gets the cell's own box."""
-    rock = block(-4, 0.6, 1.5, 3.1, 3.5)
+    rock = block(-4, 0.6, 1.5 + sightline.BACK, 3.1 + sightline.BACK, 3.5)
     low = dict(sightline.row([(0, 0)], 40), box=[0, 0, 1, 1])
     out, unseen = sightline.settle(rock, [(0, 0), (1, 0)], [(0, 0), (1, 0)], None, [low])
     assert sightline.taken(out + [low], (0, 0)) is low or shown_by(sightline.taken(out + [low], (0, 0)), rock, (0, 0))
@@ -245,3 +245,13 @@ def test_the_named_edge_cells_are_seen(name, cells, monkeypatch):
             continue      # road012 (14, 19): a roof stands over it, no eye up to the steepest shows him (D-2074's case, not a box's)
         pitch = sightline.pitch_of(box) if box else sightline.PITCH
         assert sightline.shown(drawn.near(*feet), feet, pitch, sightline.IN_PART), (name, c, box)
+
+
+def test_red_s_bag_stands_toward_the_eye_of_his_cell_s_middle():
+    """BUG-5e1a7c12, Four Island (14, 10): the sum drew RED's lines through his cell's middle and said the whole bag showed, the picture a
+    strip of it. His back stands BACK nearer the eye (red.glb: the bag to 0.21), and at 66 degrees that is half a cell of height."""
+    edge = wall(-3, 4, 0.9, 0.0, 1.4)      # 0.4 south of his middle: a line from the bag's lower edge at the middle passes over it
+    drawn = sightline.Drawn(edge)
+    feet = sightline.feet_of((0, 0), None)
+    assert not sightline.shown(drawn.near(*feet), feet, 66), 'the bag is behind the edge'
+    assert sightline.shown(sightline.Drawn(wall(-3, 4, 0.9, 0.0, 0.9)).near(*feet), feet, 66), 'a lower edge leaves it seen'
