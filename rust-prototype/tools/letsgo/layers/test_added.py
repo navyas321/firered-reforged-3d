@@ -477,3 +477,4 @@ def test_a_gem_that_lies_on_a_flat_stone_has_that_stand_in_an_added_place(tmp_pa
     layer = json.loads((tmp_path / "layers" / "made_cave.json").read_text(encoding="utf-8"))
     assert {"cell": [3, 2], "what": "what the thing lies on", "piece": "stone_stand"} in layer.get("blocked", [])
     assert zone["cells"][2][3] == "."      # floor under the stone; the layer's row shuts it
+    assert layer["shown"]["npc:1"] == [3.5, 0.26, 2.5]      # the gem lies on the stone's top, not inside its block

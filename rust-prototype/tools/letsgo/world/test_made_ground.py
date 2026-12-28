@@ -1801,7 +1801,7 @@ def test_a_path_s_outline_against_lawn_is_named():
 
 
 def rim_model(zone):
-    """[(x, z, blend row, (the four corners of its face))] of the path's corners, as model_of stores them."""
+    """[(soiled, [(x, z, blend row, blend column) of a face's two triangles])], as model_of stores them."""
     shapes = {role: quads for role, quads in made_ground.faces(zone, {}).items() if role != 'wall'}
     rows = {3: [(0.5, 0.0, 0.0), (0.0, 0.5, 0.0)], 5: [(0.0, 0.0, 0.1), (0.0, 0.0, 0.5)]}
     wear = {role: (0, made_land.soil_rows(rows) if role == 'path' else rows, 0.5) for role in shapes}
@@ -1816,22 +1816,45 @@ def rim_model(zone):
                 corners = []
                 for i in poly['faces'][n:n + 6]:
                     v = struct.unpack_from('<%df' % (6 + 2 * len(kinds)), mesh['data'], i * size)
-                    corners.append((v[0] / made_ground.UNITS, v[2] / made_ground.UNITS, round(v[6 + 2 * kinds.index(5) + 1], 4)))
+                    corners.append((v[0] / made_ground.UNITS, v[2] / made_ground.UNITS, round(v[6 + 2 * kinds.index(5) + 1], 4), v[6 + 2 * kinds.index(5)]))
                 out.append((soiled, corners))
     return out
 
 
-def test_the_made_ground_s_path_meets_lawn_through_the_leaf_band():
-    zone = rim_map()
-    rim = made_ground.path_rim(made_ground.surface(made_ground.laid(zone), {}))
-    assert made_land.RIM == 0.06
-    for soiled, corners in rim_model(zone):
-        for x, z, row in corners:
-            want = 0.5 if not soiled else round(1.0 - (made_land.RIM if (x, z) in rim else made_land.MASK_SOIL), 4)
-            assert row == want, (x, z, soiled)
-    outer = [c for soiled, c in rim_model(rim_map(3)) if soiled and len({(v[0], v[1]) for v in c if v[2] == round(1.0 - made_land.RIM, 4)}) == 3
-             and (2.0, 3.0) in {(v[0], v[1]) for v in c}]
-    face, = outer
-    # two triangles (0 1 2, 3 4 5): the side they share joins two rim corners
-    shared = {v for v in face[:3]} & {v for v in face[3:]}
-    assert len(shared) == 2 and all(v[2] == round(1.0 - made_land.RIM, 4) for v in shared)
+def rim_far(x, z, lines):
+    """How far (x, z) lies from the nearest of the path's outline pieces."""
+    def one(a, b):
+        ux, uz = b[0] - a[0], b[1] - a[1]
+        t = max(0.0, min(1.0, ((x - a[0]) * ux + (z - a[1]) * uz) / (ux * ux + uz * uz)))
+        return math.hypot(x - a[0] - t * ux, z - a[1] - t * uz)
+    return min(one(a, b) for a, b in lines)
+
+
+def test_the_made_ground_s_path_meets_lawn_through_a_hand_wide_leaf_band():
+    """BUG-5e1a7c21: the rim's corners ran the picture by the map's own x or z and the inner ones stood at 0.12, so a half cell swept the
+    picture five to eight times over: thin lines of brown and green beside every path, and a see-through slant at a lane's end."""
+    assert made_land.RIM == 0.06 and made_land.RIM_WIDE <= 0.21
+    soil, leaf, grass = (round(1.0 - row, 4) for row in (made_land.MASK_SOIL, made_land.RIM, made_land.MASK_GRASS))
+    for zone in (rim_map(), rim_map(3)):
+        rim = made_ground.path_rim(made_ground.surface(made_ground.laid(zone), {}))
+        rimmed, every = 0, []
+        for soiled, corners in rim_model(zone):
+            if not soiled:
+                assert all(v[2] == 0.5 for v in corners)
+                continue
+            every += corners
+            if all(v[2] == soil for v in corners):
+                continue
+            rimmed += 1
+            # across the piece the picture's column moves no further than the piece is wide: never a sweep
+            assert max(v[3] for v in corners) - min(v[3] for v in corners) <= made_land.MASK_ALONG + 1e-6, [tuple(round(c, 3) for c in v) for v in corners]
+            wide = min(max(v[i] for v in corners) - min(v[i] for v in corners) for i in (0, 1))
+            assert wide <= made_land.RIM_WIDE + 1e-6, corners
+            assert all(grass - 1e-6 <= v[2] <= soil + 1e-6 for v in corners), corners
+            assert len({v[2] for v in corners}) > 1 or corners[0][2] == grass, 'a flat piece half seen'
+        assert rimmed
+        # on the outline the leaf row, a hand's breadth inside it the soil whole
+        assert all(v[2] in (leaf, grass) for v in every if (v[0], v[1]) in rim)
+        assert any(v[2] == leaf for v in every)
+        lines = [(a, b) for a in rim for b in rim if a < b and math.dist(a, b) <= 1.5 and (a[0] == b[0] or a[1] == b[1] or abs(a[0] - b[0]) == abs(a[1] - b[1]))]      # sides and slants
+        assert all(v[2] in (soil, grass) for v in every if rim_far(v[0], v[1], lines) > 0.36), 'clear soil inside the band, lawn past a slant'
