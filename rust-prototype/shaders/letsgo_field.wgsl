@@ -397,7 +397,8 @@ fn pokemon_colour(col: vec3<f32>, in: VertexOutput, turn: f32) -> vec3<f32> {
 #endif
     var sdw: vec3<f32>;
     if ((lg.flags & F_T1) != 0u) {
-        sdw = textureSampleBias(t1_tex, t1_smp, uv, lg.mip_bias).rgb;
+        // (the material's own colour is on it as on the lit side: a move's tint multiplies that colour, SUPERPOWER's gold)
+        sdw = textureSampleBias(t1_tex, t1_smp, uv, lg.mip_bias).rgb * pbr_bindings::material.base_color.rgb;
     } else {
         let dark = col * DERIVED_DARK;
         let grey = dot(dark, LUMA);
@@ -682,7 +683,8 @@ fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 #endif
     var sdw: vec3<f32>;
     if ((lg.flags & F_T1) != 0u) {
-        sdw = textureSampleBias(t1_tex, t1_smp, uv, lg.mip_bias).rgb;
+        // (the material's own colour is on it as on the lit side: a move's tint multiplies that colour, SUPERPOWER's gold)
+        sdw = textureSampleBias(t1_tex, t1_smp, uv, lg.mip_bias).rgb * pbr_bindings::material.base_color.rgb;
     } else {
         let dark = col * DERIVED_DARK;
         let grey = dot(dark, LUMA);

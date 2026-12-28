@@ -5427,6 +5427,17 @@ mod picture_turn_tests {
         assert!(far.contains("direction_to_light.xyz * SELF_CLEAR") && number("SELF_CLEAR") >= 1.0, "looked up beyond the model itself: {far}");
     }
 
+    /// SUPERPOWER's gold (BUG-5e1a7bf6): a move's tint multiplies the material's colour, and a Pokemon's or person's shaded side is drawn
+    /// from its shadow picture. Without the material's colour on that picture too, the side the camera sees of the user stayed grey.
+    #[test]
+    fn a_moves_tint_takes_the_shaded_side_of_a_model_too() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        for of in ["fn pokemon_colour(", "fn char_shading("] {
+            let body = shader.split(of).nth(1).expect(of).split("\n}\n").next().unwrap();
+            assert!(body.contains("sdw = textureSampleBias(t1_tex, t1_smp, uv, lg.mip_bias).rgb * pbr_bindings::material.base_color.rgb;"), "{body}");
+        }
+    }
+
     /// material-parts (b): a made material that carries Let's Go's shade tint says so (make_zone: `tint`), and the shader lays it on the
     /// shaded side of what the standard lighting draws (cliffs, rocks, ground), its hue only.
     #[test]

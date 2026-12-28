@@ -2795,6 +2795,9 @@ impl Made {
         let tint: [f32; 4] = std::array::from_fn(|i| all[i] * set[i]);
         let mut rgba: [f32; 4] = std::array::from_fn(|i| rgba[i] * tint[i]);
         let second = second.map(|c| std::array::from_fn(|i| c[i] * tint[i]));
+        // A colour that takes nothing from its pictures (`combine` colour, `_ColorTextureExpression` 0) is mixed with itself, so no picture's
+        // own colour has a say: times the picture, TAKE DOWN's comet was black where its grey pictures are dark (BUG-5e1a7be6).
+        let (second, combine) = if e.combine == "colour" && combine == Combine::Product { (Some([rgba[0], rgba[1], rgba[2]]), Combine::Mix) } else { (second, combine) };
         // (a wearing picture's fades multiply what is left of it, not how much is worn)
         let erode = match erode {
             Some([way, left]) if !iced => Some([way, left * faded]),
@@ -5604,6 +5607,22 @@ mod tests {
         let [r, g, b, a] = of("bdsp");
         assert!((r - 1.).abs() < 1e-4 && (g - 0.214).abs() < 0.01 && b == 0. && a == 0.5, "{r} {g} {b} {a}");
         assert_eq!(of("lgpe"), [1., 0.5, 0., 0.5]);
+    }
+
+    #[test]
+    fn a_colour_that_takes_nothing_from_its_pictures_is_the_same_under_any_picture() {
+        // TAKE DOWN's comet (BUG-5e1a7be6): three grey pictures over a mesh whose points are cream and salmon. The kind `colour` takes no
+        // colour from them, so both of the two colours are the particle's own: times the picture the comet was black where they are.
+        let m = Made::parse(
+            r#"{"format":1,"move":{"game":"letsgo","rate":30,"end":30,"steps":[{"at":0,"to":30,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+                {"count":1,"life":20,"combine":"colour","blend":"over","colour":[[0,1,1,1]],"mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2],"colour":[[1,0,0],[1,1,1],[1,1,1]]},"picture":{"file":"p","across":1,"down":1,"frames":1,"linear":true}},
+                {"count":1,"life":20,"combine":"colour","colour":[[0,0.5,0.25,1]],"colour_2":[[0,1,0,0]],"picture":{"file":"p","across":1,"down":1,"frames":1}}]}}"#,
+        )
+        .expect("the made-up move reads");
+        for born in m.sprites(0., anchor) {
+            assert_eq!(born.combine, Combine::Mix);
+            assert_eq!(born.second, Some([born.rgba[0], born.rgba[1], born.rgba[2]]));
+        }
     }
 
     #[test]
