@@ -2379,7 +2379,10 @@ def test_a_smokes_tone_is_read_under_its_switch(monkeypatch):
     e, unread = of()
     assert (e['tone'], e['combine'], e['mix'], 'colour_2' in e, unread) == (10.0, 'mix', True, True, set())
     assert of(ztest=4, through=False)[1] == {word}, 'a depth offset over a depth test is not drawn'
-    assert of(keys=(0, 1, 1))[1] == {word}, 'z is not read'
+    # the third key is written by the vertex program and read by no fragment program (the game's compiled variants, a[0xe8])
+    assert of(keys=(0, 1, 1))[0]['tone'] == 1.0, 'DRACO METEOR (ew434)'
+    assert of(keys=(20, 10, 0))[0]['tone'] == 10.0 and of(keys=(20, 1, 15.48), ztest=0)[0]['tone'] == 1.0, 'ew021, ew438'
+    assert of(keys=(20, 1, 15.48), ztest=4, through=False)[1] == {word}, 'its x is still a depth figure over a depth test'
     assert of(keys=(0, 1, 0), ztest=4, through=False)[0]['tone'] == 1.0
     monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'smoke_tone'})
     assert of()[1] == {word}

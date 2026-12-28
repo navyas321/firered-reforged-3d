@@ -306,12 +306,13 @@ def light_bd(e, floats, unread, second):
 
 def tone_bd(e, floats, unread, second):
     """`_COMBINER_ZOFFSET_SMOKE_ALPHAMASK` (`smoke_tone`, a reading): the first picture's red times `y` of the first key, held to
-    one, mixes the two colours. `x` moves the card in depth, drawn only where no depth test sees it or it is nothing; a `z` past
-    nothing, keys that change later in the life and another colour word are not read."""
+    one, mixes the two colours. `x` moves the card in depth, drawn only where no depth test sees it or it is nothing. The third
+    number `z` is written by the vertex program and read by no fragment program. Keys that change later in the life and another
+    colour word are not read."""
     from . import lg_particles
     keys = floats.get('_dissolve_keys') or ()
     if (combiner_of(floats) != 'zoffset_smoke_alphamask' or 'smoke_tone' not in lg_particles.ON or not keys
-            or held_key(keys) is None or round(keys[0][2], 4) or float(floats.get('_ColorTextureExpression', 0)) != 2):
+            or held_key(keys) is None or float(floats.get('_ColorTextureExpression', 0)) != 2):
         return
     x, y = held_key(keys)
     if x and floats.get('_ZTest') != 0:
