@@ -4265,8 +4265,12 @@ def kind_dress(romfs, world, work, kind):
         # a wall's top in a picture of its own (`top`): without it the Tanoby chambers' tops were as dark as their faces (BUG-5e1a7bb9)
         pale = part == 'wall' and pictured(model, settings, index, texdir, entry['wall'], entry.get('top'))
         worn_by, said = pale[:2] if pale else (model, settings)
-        if pale and entry.get('studs'):      # FireRed's studs, in the top's pale stone (BUG-5e1a7bb9)
-            blocks += [(pale[2], b, (0.0, 0.0, k, k)) for _, b in made_gates.parts('dress_studs', 1)]
+        if pale and entry.get('studs'):      # FireRed's studs, blue in a violet ring (BUG-5e1a7bb9)
+            for stud in ('stud_ring', 'stud_blue'):
+                made_gates.stud_picture(stud).save(os.path.join(texdir, stud + '.png'))
+                textures, materials, said, number = made_gates.repictured(worn_by['textures'], worn_by['materials'], said, index[entry['wall']], stud, '_' + stud)
+                worn_by = dict(worn_by, textures=textures, materials=materials)
+                blocks += [(number, b, (0.0, 0.0, 1.0, 1.0)) for m, b in made_gates.parts('dress_studs', 1) if m == stud]
         shaped = made_gates.built(block, blocks, worn_by['textures'], worn_by['materials'], **({'top': (pale[2], (0.0, 0.0, k, k))} if pale else {}))
         tiles = []
         for shaped_ in (floor_phases(shaped, k) if block == 'dress_floor' else []) or [shaped]:
