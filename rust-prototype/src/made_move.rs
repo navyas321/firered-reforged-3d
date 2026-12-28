@@ -2627,6 +2627,10 @@ fn screen_value(v: f32) -> f32 {
 }
 
 #[cfg(test)]
+#[path = "mesh_start_tests.rs"]
+mod mesh_start_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
