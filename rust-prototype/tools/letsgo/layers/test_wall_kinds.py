@@ -112,6 +112,18 @@ def test_a_tile_that_draws_the_flat_top_is_a_top_however_few_its_cells_are():
     assert wall_kinds.top_rows(place, ['...', '###', '###'], wall_kinds.tops([place]))[1] == 'TT '
 
 
+def test_a_blocked_cell_drawn_with_a_path_s_tile_is_sand_whatever_tile_it_is():
+    """Kindle Road's way past the flight: metatile 0d9, sand no list and no look had named, was '?' and laid as lawn (BUG-5e1a7bc4)."""
+    place = dict(cells=[0x0D9 | 1 << 10, 0x001 | 1 << 10, 0x0D9], tilesets=['primary/general'], behaviors=[0, 0, 0])
+    assert wall_kinds.of(place, ['##.']) == ['g? ']
+
+
+def test_mt_ember_s_plain_sand_past_its_flight_is_sand():
+    """Metatile 385 of the Sevii's second tileset, in no list of paths: eight blocked cells past Mt. Ember's flight were lawn (BUG-5e1a7bc4)."""
+    place = dict(cells=[0x385 | 1 << 10], tilesets=['primary/general', 'secondary/sevii_islands_123'], behaviors=[0])
+    assert wall_kinds.of(place, ['#']) == ['g']
+
+
 def test_trees_fence_posts_and_a_stall_s_crate_no_list_named_are_named():
     """FireRed's own tiles on shut cells of made towns and routes that stood as bare lawn: tree crowns (Safari Zone, Green Path, Bond Bridge,
     Birth Island), fence posts (Four Island, Three Isle Port) and a market stall's crate (Two Island)."""

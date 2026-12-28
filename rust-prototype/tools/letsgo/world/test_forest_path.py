@@ -10,3 +10,7 @@ with open(os.path.join(os.path.dirname(__file__), 'dress.json'), encoding='utf-8
 def test_the_kind_a_wood_wears_names_a_path():
     for place in ('pattern_bush', 'berry_forest'):
         assert DRESS['kinds'][DRESS['places'][place]].get('path'), place
+
+
+def test_the_safari_names_a_path_for_its_lanes():
+    assert DRESS['kinds']['safari'].get('path')

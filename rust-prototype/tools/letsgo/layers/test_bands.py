@@ -156,3 +156,21 @@ def test_route_23_s_guards_stand_on_their_lines_and_every_line_is_crossed_on_the
                     todo.append(c)
         assert min(y for _, y in seen) > min(row), "the way north goes round the line at row %d" % min(row)
 
+
+
+def test_each_check_s_guard_stands_beside_his_own_line_when_ground_is_shut_beside_it():
+    """BUG-5e1a7bf8: Route 23's seventh guard stood across a terrace from the line he keeps: his row ran on past ground RED cannot walk.
+    The reading shuts that ground first, so the line and its guard lie in one unbroken stretch."""
+    walked = {(x, z) for x in range(12) for z in range(30)} - {(x, z) for x in range(5, 11) for z in range(0, 11)}
+    zone = {"walked": walked, "water": set(), "spots": []}
+    p = place({})
+    p["npcs"] = [{"local_id": n, "at": [4, y], "graphics": "OBJ_EVENT_GFX_POLICEMAN", "script": "Route_EventScript_%sBadgeGuard" % badge}
+                 for n, badge, y in ((1, "Cascade", 15), (2, "Thunder", 10), (3, "Rainbow", 5))]
+    cells = {"npc:1": (2, 27), "npc:2": (2, 20), "npc:3": (2, 3)}
+    cells.update({"trigger:%d,%d" % tuple(c["at"]): (0, 0) for c in p["coords"]})
+    made = plan(cells)
+    lines = bands.lay(p, zone, made, FR, (1, 19), (1, 29))
+    assert len(lines) == 3
+    for n, line in zip((1, 2, 3), lines):
+        guard = made.cells["npc:%d" % n]
+        assert guard in walked and min(abs(guard[0] - x) + abs(guard[1] - z) for x, z in line["cells"]) == 1, (n, guard, line["cells"])

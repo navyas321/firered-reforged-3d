@@ -6191,10 +6191,10 @@ def test_a_way_in_between_firs_goes_dark_towards_the_edge_of_the_map(tmp_path):
         def by_rule(self, kind, length=1):
             return 'pieces/%s%d.glb' % (kind, length), {'pictures/dark.ktx2'}, 0, True
     rows, files = make_zone.way_shades(zone, Shades())
-    assert [(r['model'], r['at'], r['turn'], r['scale']) for r in rows] == [('pieces/way_shade2.glb', [3.0, 1.02, 2.5], 0, [1, 1, 1])], rows
-    assert files == {'pieces/way_shade2.glb', 'pictures/dark.ktx2'}
+    assert [(r['model'], r['at'], r['turn'], r['scale']) for r in rows] == [('pieces/way_shade5.glb', [3.0, 1.02, 1.25], 0, [1, 1, round(4.5 / 3.5, 4)])], rows
+    assert files == {'pieces/way_shade5.glb', 'pictures/dark.ktx2'}
     assert make_zone.way_shades(dict(zone, tileset='berry_forest'), Shades()) == ([], set()), 'out of the wood the path is bright'
-    model, settings, folder = make_zone.made_gates.own('way_shade', 2)
+    model, settings, folder = make_zone.made_gates.own('way_shade', 5)
     assert make_zone.shade_picture(os.path.join(folder, 'way_shade.png'))
     data, missing = make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path), folder), 'piece', {'piece': (0, 0, 1, 1)})
     assert not missing and b'"BLEND"' in data.replace(b' ', b'')
@@ -6214,7 +6214,7 @@ def test_a_way_in_is_one_tree_wide_and_its_dark_has_no_hard_edge():
     band = make_zone.made_gates.shade_band()
     alpha, (w, h) = band.getchannel('A'), band.size
     assert all(alpha.getpixel((x, y)) == 0 for x in range(w) for y in (0, h - 1)), 'no edge at the sides'
-    assert alpha.getpixel((w - 1, h // 2)) == 0 and alpha.getpixel((0, h // 2)) == alpha.getpixel((w // 8, h // 2)), 'full at the far end: the fir\'s foot stands there'
+    assert alpha.getpixel((w - 1, h // 2)) == 0 and alpha.getpixel((0, h // 2)) == 0, 'nothing at either end: the shade runs in under the crowns'
 
 
 def test_a_patch_of_a_picture_the_game_turns_is_written_turned(tmp_path):
@@ -6344,41 +6344,23 @@ def test_the_row_behind_a_way_s_dark_is_the_foot_of_the_fir_that_closes_it():
     assert zone['walls'][2] == 'tttttttttt', zone['walls']
     assert make_zone.way_cleared(zone) == {(4, 4), (5, 4), (4, 3), (5, 3)}
     at = [(r['at'][0], r['at'][2]) for r in _firs(zone)]
-    assert (5.0, 2.0) in at and (5.0, 1.0) not in at, at
+    assert (5.0, 2.5) in at and (5.0, 1.0) not in at, at
     assert not [a for a in at if 4 < a[0] < 6 and 3 <= a[1] < 5], at
     far = dict(zone='z', kind='route', walls=['t????t', 't????t', 'tt  tt', '      '], cells=['######', '######', '##..##', '......'],
                doors=[dict(cells=[[2, 2], [3, 2]], dir='north', to='w')])
     assert make_zone.way_flanked(far)['walls'][0] == 'tt??tt'
 
 
-def test_a_way_s_dark_lies_on_its_shut_cells_and_a_lip_of_the_first_walked_row():
-    rows, _ = make_zone.way_shades(make_zone.way_flanked(gap_map()), _Shades())
-    assert [(r['at'], r['scale']) for r in rows] == [([5.0, 0.02, 3.75], [1, 1, 0.5])], rows
-    walls = list(gap_map()['walls'])
-    walls[2:4] = ['tttttttttt', 'tttttttttt']
-    rows, _ = make_zone.way_shades(gap_map(walls=walls), _Shades())
-    assert [(r['at'], r['scale']) for r in rows] == [([5.0, 0.02, 4.375], [1, 1, 0.25])], rows
-    alpha = make_zone.made_gates.shade_band().getchannel('A')
-    w, h = alpha.size
-    dark = make_zone.made_gates.SHADE_DARK
-    for x in range(0, 2 * w // 3):
-        assert alpha.getpixel((x, h // 4)) == alpha.getpixel((x, h // 2)) >= 0.95 * dark, x
-    assert alpha.getpixel((w - 1, h // 2)) == 0
-    assert alpha.getpixel((w // 2, max(1, h // 16))) >= 0.9 * alpha.getpixel((w // 2, h // 2))
-
-
 def test_the_firs_at_a_way_between_trees_fill_their_blocks_and_touch_the_dark():
     firs = _firs(make_zone.way_open(gap_map()))
     mouth = {(r['at'][0], r['at'][2]) for r in firs if abs(r['scale'][0] - 0.8) < 0.001}
-    assert {(5.0, 2.0), (3.0, 4.0), (7.0, 4.0)} <= mouth, mouth
+    assert {(5.0, 2.5), (3.0, 4.5), (7.0, 4.5)} <= mouth, mouth
     for r in firs:
         size = r['scale'][0]
         if (r['at'][0], r['at'][2]) in mouth:
             assert abs(r['at'][1] - -1.8 * size / 0.6) < 0.001, r
     assert all(abs(r['scale'][0] - 0.6) < 0.001 for r in firs if (r['at'][0], r['at'][2]) not in mouth and r['at'][2] < 7)
     crowns = [(r['at'][0], r['at'][2], 1.25 * r['scale'][0]) for r in firs]
-    assert any(abs(x + r - 4.0) < 0.05 and z - r <= 3 and z + r >= 4 for x, z, r in crowns), crowns
-    assert any(abs(x - r - 6.0) < 0.05 and z - r <= 3 and z + r >= 4 for x, z, r in crowns), crowns
     assert any(z + r >= 2.95 and x - r <= 4.0 and x + r >= 6.0 for x, z, r in crowns), crowns
 
 
@@ -6483,3 +6465,122 @@ def test_a_telephone_a_small_thing_or_a_folded_picture_takes_no_row_s_cell():
     acts += [('act', dict(cell=[1, 3], behavior=0x96)), ('act', dict(cell=[2, 3], behavior=0x90)), ('act', dict(cell=[3, 3], behavior=0x81))]
     held = make_zone.held_by_layers(zone, acts)
     assert held == {(5, 1), (3, 3)}, held
+
+
+def deep_map(**more):
+    """gap_map with two more ranks of wood behind: door cells (4, 8) (5, 8), dark row 7, foot row 6."""
+    walls = ['tttttttttt'] * 4 + gap_map()['walls']
+    cells = ['##########'] * 4 + gap_map()['cells']
+    return dict(gap_map(walls=walls, cells=cells, doors=[dict(cells=[[4, 8], [5, 8]], dir='north', to='w')]), **more)
+
+
+def _covered(zone, x, z):
+    return make_zone.covered(_firs(zone), FIR['wall_profile'], 32, (x, z), lambda a, b: 0.0)
+
+
+def test_the_camera_does_not_see_the_ground_a_crown_shows_over():
+    """BUG-5e1a7bc4: at play's 32 degrees a crown shows over the ground north of its foot; the first design judged the plan."""
+    fir = [dict(model='w', at=[5.0, -2.4, 2.5], scale=[0.8] * 3)]
+    seen = lambda x, z: make_zone.covered(fir, FIR['wall_profile'], 32, (x, z), lambda a, b: 0.0)
+    for point in ((5.0, 1.0), (5.0, 2.7), (4.1, 1.3), (4.1, -1.9)):
+        assert seen(*point), point
+    for point in ((5.0, 2.8), (4.1, 1.5), (3.9, 1.0), (5.0, -3.0)):
+        assert not seen(*point), point
+
+
+def test_the_firs_of_a_way_s_mouth_stand_on_firered_s_feet():
+    """BUG-5e1a7bc4: the three firs of a mouth stood half a cell north of FireRed's trunks, and beside the dark no crown showed."""
+    feet = [(3.0, 4.5), (7.0, 4.5), (5.0, 2.5)]
+    assert make_zone.mouth_feet(make_zone.way_flanked(gap_map())) == feet
+    assert make_zone.mouth_feet(make_zone.way_flanked(gap_map(tileset='berry_forest'))) == []
+    assert make_zone.mouth_feet(gap_map(doors=[dict(cells=[[4, 4], [5, 4]], dir='south', to='w')])) == []
+    assert make_zone.mouth_feet(gap_map(walls=[r.replace('t', 'r') for r in gap_map()['walls']])) == []
+    zone = make_zone.way_open(gap_map())
+    stood = {(r['at'][0], r['at'][2]): r for r in _firs(zone)}
+    for at in feet:
+        assert at in stood and abs(stood[at]['scale'][0] - 0.8) < 0.001 and abs(stood[at]['at'][1] - -2.4) < 0.001, (at, sorted(stood))
+    assert not {(3.0, 4.0), (7.0, 4.0), (5.0, 2.0)} & set(stood), sorted(stood)
+    heights = [[100] * 10 for _ in gap_map()['walls']]
+    heights[2][2] = 50
+    low = {(r['at'][0], r['at'][2]): r for r in _firs(make_zone.way_open(gap_map(heights=heights)))}
+    assert abs(low[3.0, 4.5]['at'][1] - -1.4) < 0.001, low[3.0, 4.5]      # the foot's own cell, not the block's corner
+    bare = [r[:2] + ('?' if 2 <= z <= 4 else r[2]) + r[3:] for z, r in enumerate(gap_map()['walls'])]
+    assert (3.0, 4.5) in {(r['at'][0], r['at'][2]) for r in _firs(make_zone.way_open(gap_map(walls=bare)))}, 'a foot no block took gets its own fir'
+    firs = _firs(zone)
+    for k in range(6):
+        for x in (3.8, 6.2):      # a crown shows beside the dark at both sides
+            assert make_zone.covered(firs, FIR['wall_profile'], 32, (x, 3.0 + k / 10), lambda a, b: 0.0), (x, 3.0 + k / 10)
+
+
+def test_the_firs_behind_a_way_s_mouth_fill_their_blocks_to_the_edge():
+    """BUG-5e1a7bc4: the ranks behind kept the small size, so lawn and sea showed between them."""
+    zone = make_zone.way_open(deep_map())
+    firs = _firs(zone)
+    stood = {(r['at'][0], r['at'][2]): r for r in firs}
+    for x in (3.0, 5.0, 7.0):
+        for z in (1.0, 3.0):
+            assert abs(stood[x, z]['scale'][0] - 0.8) < 0.001 and abs(stood[x, z]['at'][1] - -2.4) < 0.001, stood[x, z]
+    assert all(abs(r['scale'][0] - 0.6) < 0.001 for r in firs if r['at'][0] in (1.0, 9.0) and r['at'][2] < 7), firs
+    for i in range(17):
+        for k in range(51):
+            assert _covered(zone, 4.2 + i / 10, k / 10), (4.2 + i / 10, k / 10)      # no ground is seen through the gap
+
+
+def test_a_way_s_shade_is_a_pool_under_its_firs_with_no_edge():
+    """BUG-5e1a7bc4: the dark was asked as a plate with hard sides and a hard far end, and lay as a rectangle on open lawn."""
+    band = make_zone.made_gates.shade_band(sides=0.3)
+    alpha, (w, h) = band.getchannel('A'), band.size
+    dark = make_zone.made_gates.SHADE_DARK
+    assert w >= 96 and h >= 80
+    at = lambda a, u: alpha.getpixel((round(a / 3.5 * (w - 1)), round(u / 5 * (h - 1))))      # a: cells from the far end, u: from a side
+    assert all(alpha.getpixel((x, y)) == 0 for x in range(w) for y in (0, h - 1))
+    assert all(alpha.getpixel((x, y)) == 0 for y in range(h) for x in (0, w - 1))
+    for a in (1.0, 1.5, 2.0, 2.25):
+        assert abs(at(a, 2.5) - dark) <= 2, a
+    assert abs(at(3.0, 2.5) - 0.6 * dark) <= 4
+    assert 0.25 * at(1.0, 2.5) <= at(0.5, 2.5) <= 0.6 * at(1.0, 2.5)
+    assert 0.25 * at(3.0, 2.5) <= at(3.25, 2.5) <= 0.6 * at(3.0, 2.5)
+    assert abs(at(1.5, 1.5) - dark) <= 2 and abs(at(1.5, 3.5) - dark) <= 2
+    assert 0.4 * dark <= at(1.5, 0.75) <= 0.6 * dark and at(1.5, 1.2) >= 0.8 * dark
+    for x in range(w):
+        for y in range(h):
+            here = alpha.getpixel((x, y))
+            assert x == 0 or abs(here - alpha.getpixel((x - 1, y))) <= 0.1 * dark, (x, y)
+            assert y == 0 or abs(here - alpha.getpixel((x, y - 1))) <= 0.1 * dark, (x, y)
+
+
+def test_a_way_s_shade_lies_from_the_door_row_s_middle_to_a_cell_past_the_foot_row():
+    rows, _ = make_zone.way_shades(make_zone.way_flanked(gap_map()), _Shades())
+    assert [(r['model'], r['at'], r['scale']) for r in rows] == [('pieces/way_shade5.glb', [5.0, 0.02, 2.75], [1, 1, 1])], rows
+    walls = list(gap_map()['walls'])
+    walls[2:4] = ['tttttttttt', 'tttttttttt']
+    rows, _ = make_zone.way_shades(gap_map(walls=walls), _Shades())      # no shut row
+    assert [(r['at'], r['scale']) for r in rows] == [([5.0, 0.02, 3.25], [1, 1, round(2.5 / 3.5, 4)])], rows
+    assert make_zone.way_shades(make_zone.way_flanked(gap_map(tileset='berry_forest')), _Shades()) == ([], set())
+
+
+@pytest.mark.parametrize('made', [gap_map, deep_map])
+def test_nothing_lit_is_seen_through_or_beside_a_way_s_dark(made):
+    """BUG-5e1a7bc4, the named check: the ranks, the three feet and the shade together leave no lit lawn behind or beside the dark."""
+    zone = make_zone.way_open(made())
+    door = zone['doors'][0]['cells'][0][1]
+    (row,), _ = make_zone.way_shades(zone, _Shades())
+    band = make_zone.made_gates.shade_band(sides=0.3).getchannel('A')
+    wide, long = 5.0, 3.5 * row['scale'][2]
+    x0, z0 = row['at'][0] - wide / 2, row['at'][2] - long / 2
+
+    def shade(x, z):
+        u, a = (x - x0) / wide, (z - z0) / long
+        return band.getpixel((round(a * (band.width - 1)), round(u * (band.height - 1)))) if 0 <= u <= 1 and 0 <= a <= 1 else 0
+    least = 0.25 * make_zone.made_gates.SHADE_DARK
+    points = [(4.2 + i / 10, door - k / 10) for i in range(17) for k in range(10 * door + 1)]
+    points += [(x + i / 10, door - 1 + k / 10) for x in (3.6, 6.0) for i in range(5) for k in range(11)]
+    lit = [p for p in points if not _covered(zone, *p) and shade(*p) < least]
+    assert not lit, lit[:20]
+
+
+def test_the_ways_in_are_made_again_in_a_player_s_world():
+    root = Path(__file__).resolve().parents[4]
+    with open(root / 'installer' / 'recipes' / 'letsgo_world' / 'forest-ways-soft-shade.json', encoding='utf-8') as f:
+        row = json.load(f)
+    assert row['areas'] == ['bond_bridge', 'green_path'] and row['id'] == 'forest-ways-soft-shade'
