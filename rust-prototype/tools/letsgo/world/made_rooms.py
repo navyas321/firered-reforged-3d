@@ -63,9 +63,9 @@ def field(cells, counters, height, pitch, shown=(), sky=False, beside=True):
     return out
 
 
-def posts(found, repeat=1.0, band=None):
+def posts(found, repeat=1.0, band=False):
     """walls()'s rows of the round posts made by rule: `found` [(x, z, radius, height)], one on the middle of its cell, eight sides under a
-    domed top, in the wall's pale material; `band` (u, v, side), the orange of the counter's picture, rings it as FireRed draws its pillars."""
+    domed top, in the wall's pale material; with `band` a ring of kind 'band' (our own orange) goes round it as FireRed draws its pillars."""
     out = []
     for x, z, radius, high in found:
         def ring(part, at):
@@ -74,7 +74,7 @@ def posts(found, repeat=1.0, band=None):
         shoulder = high - min(radius * 0.6, high / 4)      # where the dome begins
         cuts = [(0.0, 'wall', (0.0, 0.0, repeat)), (shoulder, None, None)]
         if band:
-            cuts = [cuts[0], (shoulder * 0.55, 'counter', band), (shoulder * 0.75, 'wall', (0.0, 0.0, repeat)), cuts[1]]
+            cuts = [cuts[0], (shoulder * 0.55, 'band', (0.0, 0.0, repeat)), (shoulder * 0.75, 'wall', (0.0, 0.0, repeat)), cuts[1]]
         courses = [(1.0, lo, 1.0, hi, kind, look_, 0.0) for (lo, kind, look_), (hi, _, _) in zip(cuts, cuts[1:])]
         courses.append((1.0, shoulder, 0.55, high, 'wall', (0.0, 0.0, repeat), 0.7))
         for below, lo, above, hi, kind, (u, v, side), up in courses:

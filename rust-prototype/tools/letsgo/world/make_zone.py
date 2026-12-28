@@ -4662,16 +4662,6 @@ def plain_side(picture, side):
     return side / 4
 
 
-def band_patch(picture, side):
-    """(u, v) of the corner of the orangest square of `picture`, `side` of it wide; None where it holds no orange."""
-    a = np.asarray(picture.convert('RGB'), dtype=float)
-    high, wide = a.shape[:2]
-    across, down, step = max(1, round(wide * side)), max(1, round(high * side)), max(1, wide // 64)
-    found = max(((a[y:y + down, x:x + across].mean(axis=(0, 1)) @ (1.0, -0.5, -0.5), y, x)
-                 for y in range(0, high - down + 1, step) for x in range(0, wide - across + 1, step)), default=None)
-    return (found[2] / wide, found[1] / high) if found and found[0] > 60 else None
-
-
 def counter_patch(worn, pick=None, small=False):
     """(u, v, side) of the part of a counter's picture its made top wears, or None where its picture cannot be read. Let's Go paints the
     shadows of what stood on its own counter into that picture; ours stands bare."""
@@ -4940,7 +4930,7 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
                 part = 'pillar' if x in north['pillars'] else 'brick'
                 scale = height if part == 'pillar' else 1.0
                 drawn[i] = ((x, z), part, [(point, (point[0] - x, point[1] / scale)) for point, _ in corners], normal)
-    for quad in drawn + made_rooms.posts(posts, repeat, posts and counter_patch(dress.get('room_counter'), band_patch) or None) + made_rooms.wells(wells, WELL):
+    for quad in drawn + made_rooms.posts(posts, repeat, True) + made_rooms.wells(wells, WELL):
         quads.setdefault(quad[1], []).append(quad)
     out, files = [], set()
 
@@ -4962,7 +4952,7 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
     black = next((n for n, m in enumerate(donor[0]['materials']) if m.get('name', '').startswith(BACKDROP)), None)
     black = None if black is None else (donor, black, 1.0)
     for kind, worn, own in (('wall', worn_, None), ('cap', dress.get('room_cap'), 'wall_cap'), ('counter', dress.get('room_counter'), 'wall_counter'),
-                            ('black', black, 'bm_combg_made'), ('brick', (north or {}).get('brick'), None), ('pillar', (north or {}).get('pillar'), None)):
+                            ('black', black, 'bm_combg_made'), ('band', None, 'floor_lamp'), ('brick', (north or {}).get('brick'), None), ('pillar', (north or {}).get('pillar'), None)):
         if quads.get(kind):
             piece(quads[kind], worn, own)
     if not sky:      # a roof is open
