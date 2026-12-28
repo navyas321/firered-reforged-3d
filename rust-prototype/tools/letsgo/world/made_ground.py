@@ -154,9 +154,12 @@ def shut_ground(zone):
             if not (bare_cell or ledge):
                 continue
             for far in (1, 2):      # the inside of a shut mass has no ground beside it: the ground two cells off (BUG-5e1a7bd1)
-                round_ = {floor[b][a] for b in range(max(0, z - far), min(len(floor), z + far + 1))
-                          for a in range(max(0, x - far), min(len(floor[b]), x + far + 1)) if cells[b][a] != '~' and cells[b][a] not in LEDGE_CELLS}
-                round_ = {l for l in round_ - {' '} if kinds.get(l) not in NO_GROUND}
+                near = [floor[b][a] for b in range(max(0, z - far), min(len(floor), z + far + 1))
+                        for a in range(max(0, x - far), min(len(floor[b]), x + far + 1)) if cells[b][a] != '~' and cells[b][a] not in LEDGE_CELLS]
+                near = [l for l in near if l != ' ' and kinds.get(l) not in NO_GROUND]
+                round_ = set(near)
+                if far == 2 and len(round_) > 1:      # two cells off, a ground that holds three in four is the one (a gate's foot on a beach)
+                    round_ = {l for l in round_ if 4 * near.count(l) >= 3 * len(near)} or round_
                 if round_:
                     break
             if len(round_) == 1 and kinds.get(next(iter(round_))) in BARE:

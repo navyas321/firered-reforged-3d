@@ -1616,3 +1616,10 @@ def test_a_shut_mass_beside_a_sand_walk_stands_higher_than_the_walk():
     assert faces[1, 1][0] < 1.5, 'one deep: an edge'
     _, faces = made_ground.rock_field(dict(zone, floor=['g  g'] * 3))
     assert faces[1, 1][0] < 1.5, 'a lawn walk keeps its edge'
+
+
+def test_a_gate_s_foot_on_a_beach_is_sand_though_one_lawn_cell_lies_two_off():
+    """Three Isle Port (14,3), left of the gate: one lawn cell two off kept the shut cell at the gate's foot in lawn (BUG-5e1a7bc5)."""
+    zone = dict(zone='x', kind='route', cells=['.####'] * 5, walls=['     '] * 5, floor=['g    ', 's    ', 's    ', 's    ', 's    '],
+                floor_kinds={'s': 'sand', 'g': 'grass'})
+    assert made_ground.laid(zone)['floor'][2][2] == 's'
