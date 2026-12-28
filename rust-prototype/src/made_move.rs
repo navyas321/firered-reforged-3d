@@ -74,6 +74,8 @@ pub struct Step {
     pub erate: f32,
     pub on: u32,
     pub relative: u32,
+    /// `move_to`: which of x, y and z the body goes along (1) or keeps (0); not said, all three.
+    pub axes: Option<[f32; 3]>,
     /// `camera_twist`: the camera's roll in degrees.
     pub twist: f32,
     pub rot: [f32; 3],
@@ -1715,7 +1717,15 @@ impl Made {
                     let part = if s.rate > 0. { s.rate / 100. } else { 1. };
                     // Along the ground, unless it is let off it.
                     let up = if aloft[who] { (dest[1] - home[1]) * part } else { 0. };
-                    out.offset[who] = mixed(out.offset[who], [(dest[0] - home[0]) * part, up, (dest[2] - home[2]) * part]);
+                    let to = [(dest[0] - home[0]) * part, up, (dest[2] - home[2]) * part];
+                    // An axis it does not go along keeps where the body has got to (another step may be moving it there).
+                    let mut next = mixed(out.offset[who], to);
+                    for (i, on) in s.axes.unwrap_or([1.; 3]).iter().enumerate() {
+                        if *on == 0. {
+                            next[i] = out.offset[who][i];
+                        }
+                    }
+                    out.offset[who] = next;
                 }
                 // Put back on the ground, it stands on it at once.
                 "float" => {
@@ -4183,6 +4193,18 @@ mod tests {
         assert_eq!(m.run(0, 100.), Some((0, 0.7)));
         // It is no hurt and no wait.
         assert_eq!(m.clips(0, 100.), [None, None]);
+    }
+
+    #[test]
+    fn two_moves_of_one_body_each_go_along_their_own_axes() {
+        // A jump: one step along the ground, one up, at once. The second leaves the first's way alone.
+        let m = Made::parse(r#"{"format":1,"move":{"rate":30,"end":90,"steps":[{"at":0,"to":0,"do":"float","who":0,"on":1},
+            {"at":10,"to":20,"do":"move_to","who":0,"toward":1,"node":0,"offset":[0,0,0],"rate":100,"axes":[1,0,1]},
+            {"at":10,"to":20,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,100,0],"rate":100,"axes":[0,1,0]}]},"files":{}}"#)
+            .expect("the made-up move reads");
+        let anchor = |who: usize, _: u32| Anchor { pos: [0., 0., if who == 0 { 1. } else { -2. }], yaw: 0. };
+        let at = m.stage(30., anchor).offset[0];
+        assert!(at[1] > 0.5 && (at[2] + 3.).abs() < 1e-4, "{at:?}");
     }
 
     #[test]

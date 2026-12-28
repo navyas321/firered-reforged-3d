@@ -40,7 +40,7 @@ A reader passes over keys and kinds it does not know.
 | `attack_motion` | who, motion | the Pokemon's own attack clip; `motion` is the kind of attack (30 to 42), the same in both games |
 | `motion` | who, motion | any clip by number (16 hurt, 0 wait; 8 of the user is its run, a reading: until the last of its moves from there ends) |
 | `motion_speed` | who, speed | the clip's speed |
-| `move_to` | who, toward, node, offset, rate, ease | the body travels to a place measured from a Pokemon |
+| `move_to` | who, toward, node, offset, rate, ease, `axes` | the body travels to a place measured from a Pokemon. `axes` (Brilliant Diamond's `enableElem`; Let's Go: words 12 to 14): three switches for x, y and z, said only where one is off; the body keeps where it is on that axis, so a jump is one step along the ground and one up |
 | `move_pos` | who, pos, ease | the body travels to a spot |
 | `move_back`, `move_back_all` | who, ease | back to its place |
 | `turn_to` | who, toward, ease | turns to face, by its ease number (Let's Go: word 4, the values its ease numbers take; Brilliant Diamond: `move`). `turn_special` takes Brilliant Diamond's `move` the same way |

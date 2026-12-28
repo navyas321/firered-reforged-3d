@@ -26,6 +26,10 @@ def _values(kind, words):
             continue
         if name == 'by_size' and words[at] != 1:        # (absent: the file's own lengths)
             continue
+        if name == 'axes':                                 # three switches, and nothing is said where all are on
+            if list(words[at:at + 3]) != [1, 1, 1]:
+                out[name] = list(words[at:at + 3])
+            continue
         out[name] = _int(words[at]) if sort == 'i' else _num(words[at]) if sort == 'f' else [_num(w) for w in words[at:at + 3]]
     return out
 
