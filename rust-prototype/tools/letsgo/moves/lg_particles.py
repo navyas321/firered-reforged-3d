@@ -67,7 +67,7 @@ def said(block):
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`), 'bend' (a distortion emitter, 0x908 = 1: it paints nothing and bends what is behind it).
 # A kind that is not here is read and changes nothing (a distortion emitter then keeps its move from being made).
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'sparkles', 'bd_push'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size'))
 # How far a distortion's shift reaches: the number its program adds to the projected place, in units of the game's world.
 BEND_REACH = 25.0
 
@@ -210,8 +210,8 @@ def emitter(name, block):
         e['pivot'] = [round(_f(block, 0xd0) / 2, 3), round(_f(block, 0xd4) / 2, 3), 0.0]
     if block[0x899] == 0:       # no depth test (the render state from 0x898: blend on, depth test, its way, depth write): a reading
         e['through'] = True
-    # The turn a particle is born with, three angles from 0x700. Only the half turn about the line of sight is read (the lower jaw
-    # of a bite: the upper one's picture turned over): the card's turn at birth.
+    # The turn a particle is born with, three angles from 0x700. A half turn alone is the lower jaw of a bite (the upper one's
+    # picture turned over), and a mesh takes it; any other turn about the line of sight is a card's alone (`card_turn`).
     x, y, z = _three(block, 0x700)
     if not x and not y and abs(abs(z) - math.pi) < 0.01:
         e['rotation'] = abs(z)
@@ -540,6 +540,15 @@ def turned(e, block):
     return e
 
 
+def card_turn(e, block):
+    """A card's turn at birth about the line of sight, of any size (HARDEN's stars stand as an X: their upright picture an eighth
+    turned). The sign is the spin's (a reading)."""
+    z = _f(block, 0x708)
+    if z and 'mesh' not in e and 'rotation' not in e:
+        e['rotation'] = round(z, 4)
+    return e
+
+
 def half_turned(e):
     """A mesh born half turned is given the player as its whole start turn (`turn3`: about x, y and z); one that also turns by chance
     at birth holds its move (the two cannot both be said)."""
@@ -590,16 +599,6 @@ def faces_eye(e, block):
     unread = [u for u in e.pop('unread', ()) if u != 'stand 1']
     if unread:
         e['unread'] = unread
-    return e
-
-
-def sparkles_unhidden(e):
-    """A move's own sparkles (a reading, by Let's Go's HARDEN): parts born standing in a filled ball about a body and added are
-    drawn over it. The file asks for a depth test, which hides every one born inside the body; the real game shows the large
-    ones in front."""
-    if (e.get('shape') == 'ball' and 'mesh' not in e and e.get('blend') == 'add' and not e.get('draw') and max(e.get('radius') or [0]) > 1
-            and not any(e.get(k) for k in ('speed', 'push', 'outward'))):
-        e['through'] = True
     return e
 
 
@@ -747,8 +746,6 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
                 kept_going(made, block)
             elif 'stand' in ON:
                 turned(stand(made, block), block)
-            if not world and 'sparkles' in ON:
-                sparkles_unhidden(made)
-            out.append(faces_eye(cards_stand(own_turn(half_turned(made), block)), block))
+            out.append(faces_eye(cards_stand(own_turn(half_turned(card_turn(made, block)), block)), block))
     born_together(out, own)
     return [e for e in out if not guide(e['name'])]

@@ -156,7 +156,7 @@ not give, or the reader does not know in that game, is left out.
 | `shape`, `arc` | born in a `point`, on a `circle`, in a `disc`, on a `sphere`, in a `ball`, on a `cylinder`, in a `drum`, on a `box`, in a `block`, on a `line` (`line_z`: Let's Go's, along the emitter's z) or `rectangle` (Brilliant Diamond also `hemisphere`, `cone`, `donut`), a `mesh`, at its `points`; `arc` radians of the round ones, when not the whole way, and `arc_from` the angle it starts at (none: straight ahead) |
 | `points` | Brilliant Diamond's shape mesh, born at its vertices: each [x, y, z, nx, ny, nz], units from the emitter and the way it flies (radius 1); each particle takes one by chance |
 | `angle`, `length`, `hollow`, `tilt` | Brilliant Diamond's `cone`: radians its sides lean from its axis (+z), units it is filled along the axis, the share of the radius in from the edge that is empty, the shape's own turn in radians (z, then x, then y). Let's Go: `tilt` is a move emitter's own turn (0x788), its `direction` turned with it |
-| `rotation`, `rotation_random`, `spin` | Brilliant Diamond: radians at birth, the share it may fall short, radians a frame |
+| `rotation`, `rotation_random`, `spin` | radians at birth (Let's Go: a card's turn about the line of sight, any size; a mesh's only a half turn), the share it may fall short (Brilliant Diamond), radians a frame |
 | `turn_random` | Let's Go: each particle starts turned by up to this many radians |
 | `radius`, `position_random` | how far about the emitter a particle is born, per axis; and a further scatter |
 | `follows` | the particles move with the emitter |
@@ -195,7 +195,7 @@ not give, or the reader does not know in that game, is left out.
 | `second_places` | Let's Go, a mesh: which of its two pictures (0 the first, 1 the second) its own program reads at the mesh's second set of places (`uv2`) |
 | `pivot` (Let's Go) | the card hangs by this share of its size: half the block's words 0x0d0 and 0x0d4 (two Diamond twins) |
 | `toward_eye` | Let's Go: the particle is drawn this many units nearer the eye than it stands (negative: farther), along the view |
-| `through` | no depth test: laid over whatever stands before it (a camera flash, the jaws of a bite); also, a reading, on Let's Go's standing added sparkles born in a filled ball, which the real game shows over the body they are born in |
+| `through` | no depth test: laid over whatever stands before it (a camera flash, the jaws of a bite) |
 | `combiner` | Brilliant Diamond: the material's combiner, by its keyword's name; it keeps the move's look until it has a drawing. A dissolve whose material has keys is drawn by a stand-in: its picture wears away (`alpha_erode`), as much as the second key has fallen or, where it does not fall, by the reader's own curve, and the second colour draws the dark parts |
 | `play`, `first` | how a sheet's cells are played when not once through: `held` (the cell `first`), `random` (one cell a particle) |
 | `unread` | the names of what the file says and the reader does not read. The move keeps our look for `colour state` (a colour record of an unknown state, or a number without end; "not a number" is read as 0, a reading), `combine`, `blend pair`, `render mode`, `sheet grid`, `fresnel`, `sub-emitter`, `trail`, `primitive colour`, `primitive alpha`, `alpha expression`, `picture channel` (a channel number past the known ones), `combiner <name>` and `keyword <name>` (a material keyword the reader has no row for); the others are only said |

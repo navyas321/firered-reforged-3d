@@ -1603,26 +1603,6 @@ def test_a_meshs_picture_slides_the_way_its_program_takes_it():
     feature = 0.8                                   # a place in the picture
     seen = [feature - step * age for age in (0, 10)]      # the mesh place that reads it: place + step x age = feature
     assert seen[1] < seen[0], seen                  # toward 0, the top
-
-
-def test_a_moves_own_sparkles_are_not_hidden_by_the_body_they_are_born_in():
-    """HARDEN's large stars (a reading): born standing in a filled ball about KINGLER, added, depth tested, so those born
-    inside the body were never seen; the real game shows them in front of it. A part that flies, a shell or a ring of
-    births and a smoke laid over keep their depth test."""
-    def of(shape=7, blend=1, radius=20.0, mesh=False, **floats):
-        e = lg_particles.emitter('made', block(floats=[(0x85c, radius), (0x860, radius), (0x864, radius)] + [(int(k[1:], 16), v) for k, v in floats.items()],
-                                               bytes_=[(0x838, shape), (0x89e, blend), (0x899, 1)]))
-        if mesh:
-            e['mesh'] = {}
-        return lg_particles.sparkles_unhidden(e).get('through', False)
-    assert of()
-    assert not of(shape=4), 'born on a sphere'
-    assert not of(blend=0), 'laid over'
-    assert not of(x964=2.5), 'flies'
-    assert not of(radius=1.0), 'born at a point'
-    assert not of(mesh=True)
-
-
 def test_a_cards_place_names_its_pictures_copies():
     """A slot's repeat byte 3 draws the picture twice each way: the card's place says so, so that it is laid about the first
     copy's middle (the faint's white square)."""
