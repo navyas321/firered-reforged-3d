@@ -195,6 +195,27 @@ fn veil_mesh((at, tris): (Vec<[f32; 3]>, Vec<u32>)) -> Mesh {
         .with_inserted_indices(Indices::U32(tris))
 }
 
+/// A falling tint's strength at the top of the view over the one its file names, and how far down the view it is gone (both read from
+/// SWORDS DANCE's frame: sky 59,3,2 at the top, the wall from 0.6 of the height as it is).
+const FALL_TOP: f32 = 2.25;
+const FALL_END: f32 = 0.6;
+
+/// The upright veil of a falling tint: the unit quad in rows, whole down to the view's top, gone at `FALL_END` of the view.
+/// `half_view` is half the view's height at the veil, `size` the quad's side.
+fn fall_mesh(size: f32, half_view: f32) -> Mesh {
+    let y = |down: f32| ((0.5 - down) * 2. * half_view / size).clamp(-0.5, 0.5);
+    let rows = [(0.5, 1.), (y(0.), 1.), (y(FALL_END), 0.), (-0.5, 0.)];
+    let at: Vec<[f32; 3]> = rows.iter().flat_map(|(y, _)| [[-0.5, *y, 0.], [0.5, *y, 0.]]).collect();
+    let colour: Vec<[f32; 4]> = rows.iter().flat_map(|(_, a)| [[1., 1., 1., *a]; 2]).collect();
+    let tris: Vec<u32> = (0..3).flat_map(|r| { let a = r * 2; [a, a + 2, a + 1, a + 1, a + 2, a + 3] }).collect();
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 0., 1.]; 8])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0., 0.]; 8])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colour)
+        .with_inserted_indices(Indices::U32(tris))
+}
+
 #[derive(Default)]
 pub(super) struct Last {
     serial: Option<u32>,
@@ -202,7 +223,7 @@ pub(super) struct Last {
     charging: bool,
     ends_hidden: bool,
     backdrop_key: Option<(move_tasks::Backdrop, Vec3, Quat)>,
-    tint_key: Option<([f32; 4], Vec3, Quat, f32)>,
+    tint_key: Option<([f32; 4], Vec3, Quat, f32, bool)>,
     ground_key: Option<[f32; 3]>,
     /// The step of each Pokemon's clip the made move asked for last (the user's, the target's).
     clips: [Option<usize>; 2],
@@ -254,7 +275,7 @@ fn made_out(made: &firered_native_prototype::made_move::Made, frame: f32, sides:
         let b = sides[who.min(1)];
         super::made_play::anchor_at(spots[b], b, heights[b], node, None)
     });
-    let mut out = move_tasks::Out { tint: stage.tint, tint_on_backdrop: stage.on_backdrop, ..move_tasks::Out::REST };
+    let mut out = move_tasks::Out { tint: stage.tint, tint_on_backdrop: stage.on_backdrop, tint_falls: stage.falls, ..move_tasks::Out::REST };
     if !stage.others && !keep_others {
         out.pose = [move_tasks::Pose::GONE; move_tasks::SIDES];
     }
@@ -439,8 +460,11 @@ pub(super) fn update(
     let size = 6. / TINT_DISTANCE * tint_at;
     // Only a veil of the backdrop has a lower edge to close.
     let floor = cam_pose.filter(|_| out.tint_on_backdrop).and_then(|(pos, rot)| tint_floor(pos, rot * Vec3::NEG_Z, tint_at, layout.battler(0), layout.battler(1), size));
+    // A tint that falls is gone at the walls: the upright quad alone, its corners' strength by their height on the screen.
+    let floor = floor.filter(|_| !out.tint_falls);
+    let half_view = match cam { Some((_, Projection::Perspective(p))) => tint_at * (p.fov * 0.5).tan(), _ => size * 0.5 };
     // Written only when the colour or the pose changed, both veils in that frame.
-    let key = want.zip(cam_pose).map(|(w, (pos, rot))| (w, pos, rot, tint_at));
+    let key = want.zip(cam_pose).map(|(w, (pos, rot))| (w, pos, rot, tint_at, out.tint_falls));
     let changed = key.is_some() && last.tint_key != key;
     last.tint_key = key;
     for (_, mut t, m, mesh, mut vis, on_ground) in &mut tint {
@@ -459,8 +483,12 @@ pub(super) fn update(
                         }
                         None => Transform::from_translation(pos + rot * (Vec3::NEG_Z * tint_at)).with_rotation(rot).with_scale(Vec3::new(size, size, 1.)),
                     };
+                    if !on_ground {
+                        let _ = meshes.insert(&mesh.0, if out.tint_falls { fall_mesh(size, half_view) } else { Rectangle::new(1., 1.).into() });
+                    }
                     if let Some(mat) = materials.get_mut(&m.0) {
-                        mat.base_color = Color::srgba(w[0], w[1], w[2], w[3]);
+                        let strength = if out.tint_falls { (w[3] * FALL_TOP).min(1.) } else { w[3] };
+                        mat.base_color = Color::srgba(w[0], w[1], w[2], strength);
                     }
                 }
                 if *vis != Visibility::Visible {
@@ -720,6 +748,20 @@ fn restore(
 
 #[cfg(test)]
 mod tests {
+    /// A falling tint's veil: whole at the view's top, gone 0.6 of the way down it.
+    #[test]
+    fn a_falling_veil_is_whole_at_the_top_of_the_view_and_gone_at_the_walls() {
+        use bevy::mesh::VertexAttributeValues as V;
+        // A view 2 high at the veil, a quad 4 on a side.
+        let mesh = super::fall_mesh(4., 1.);
+        let (Some(V::Float32x3(at)), Some(V::Float32x4(colour))) = (mesh.attribute(bevy::mesh::Mesh::ATTRIBUTE_POSITION), mesh.attribute(bevy::mesh::Mesh::ATTRIBUTE_COLOR)) else { panic!("corners and colours") };
+        let rows: Vec<(f32, f32)> = at.iter().zip(colour).step_by(2).map(|(p, c)| (p[1] * 4., c[3])).collect();
+        assert_eq!(rows.len(), 4);
+        for ((y, a), (want_y, want_a)) in rows.iter().zip([(2., 1.), (1., 1.), (-0.2, 0.), (-2., 0.)]) {
+            assert!((y - want_y).abs() < 1e-5 && *a == want_a, "{rows:?}");
+        }
+    }
+
     /// A return's light hides the others for its own close camera; where that camera is refused they stay drawn (BUG-5e1a7ba0).
     #[test]
     fn a_light_whose_camera_is_refused_hides_nobody_else() {
