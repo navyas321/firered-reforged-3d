@@ -1,0 +1,11 @@
+{
+ "id": "icefall-ice-boulders",
+ "areas": [
+  "icefall_cave_1f",
+  "icefall_cave_b1f",
+  "icefall_cave_back"
+ ],
+ "changes": "An ice boulder FireRed draws in Icefall Cave is a boulder, no block of wall",
+ "gains": "The round ice boulders of Icefall Cave stand as rocks again",
+ "at": "2.2.8"
+}
