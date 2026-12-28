@@ -3348,11 +3348,23 @@ mod tests {
         }
     }
 
+    /// BUG-5e1a7bd0: the foam round a sea rock stood dull violet: lit as a solid thing. Let's Go's water program has no light term, so its
+    /// white is its own, at the water's level.
+    #[test]
+    fn the_white_band_is_not_lit_as_a_solid_thing() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        let wave = shader.find("} else if (lg.kind == KIND_WAVE) {").expect("the band's own colour");
+        assert!(wave < shader.rfind("out.color = apply_pbr_lighting(pbr_input);").unwrap(), "ahead of the lit path");
+        let branch = &shader[wave..wave + 600];
+        assert!(branch.contains("char_light(pbr_input).full / lg.light_ref") && !branch.contains("apply_pbr_lighting"), "{branch}");
+    }
+
     #[test]
     fn the_band_keeps_its_vertex_alpha() {
         assert_eq!(super::band_alpha(1., 0.2, 0.6), 0.6);
         assert_eq!(super::band_alpha(0.5, 1., 0.6), 0.6);
         assert_eq!(super::band_alpha(0., 0., 0.6), 0.);
+        assert!((super::band_alpha(0.2, 0.3, 1.0) - 0.5).abs() < 1e-6, "the two layers lay their white together");
     }
 
     /// Every blend the Brilliant Diamond importer can write (its BLENDS tuple, read from tools/letsgo/bdsp_eyes.py) builds its own alpha mode, and a
