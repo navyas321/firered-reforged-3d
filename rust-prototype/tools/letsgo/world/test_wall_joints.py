@@ -83,7 +83,8 @@ def test_a_corner_with_one_foot_or_a_leaning_tier_is_as_it_was(monkeypatch, name
     assert all(float(2 * p[0]).is_integer() and float(2 * p[2]).is_integer() for quad in faces[G] for p in quad), faces[G]
     if name == 'a_lower_tier_that_leans':
         feet = {line[0] for line in course_lines(faces) if line[-1] == (2.5, 3.0, 1.5)}
-        assert feet == {(2.0, 1.0, 2.0), (2.0, 2.0, 1.5), (2.5, 1.0, 2.0)}, feet
+        # two cells tall: the middle ground stands on the one corner line, also where its own bank leans (design 12-28 rule C)
+        assert feet == {(2.0, 1.0, 2.0), (2.25, 2.0, 1.75), (2.5, 1.0, 2.0)}, feet
 
 
 def test_a_low_shore_under_a_lawn_is_no_wall_to_join():
