@@ -99,14 +99,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let second = own_place;
 #endif
     // With no second picture the texture is plain white and changes nothing.
-    // Where the sphere map reads: z 1 places the first picture by it, z 2 the one worn over it.
+    // Where the sphere map reads: z's bits say which pictures it places, 1 the first, 2 the one worn over it, 4 the third.
+    let mapped = u32(p.places.z + 0.5);
     var ball = vec2<f32>(0.0);
     if (p.places.z > 0.5) {
         let n = normalize((view.view_from_world * vec4<f32>(normalize(in.world_normal), 0.0)).xyz);
         ball = sphere_at(n, normalize((view.view_from_world * vec4<f32>(in.world_position.xyz, 1.0)).xyz));
     }
     var own = select(own_place, second, p.places.y > 0.5);
-    if (p.places.z > 1.5) {
+    if ((mapped & 2u) != 0u) {
         own = ball;
     }
     var two = read_laid(worn, worn_sampler, turned(own, p.turn.y), p.over, p.wrap.zw, vec4<f32>(0.0, 0.0, 1.0, 1.0));
@@ -130,12 +131,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     // z 1: the first picture is placed by the sphere map (`ball`), then laid by its own numbers as any other.
     var first = select(own_place, second, p.places.x > 0.5);
-    if (p.places.z > 0.5 && p.places.z < 1.5) {
+    if ((mapped & 1u) != 0u) {
         first = ball;
     }
     let one = read_laid(picture, picture_sampler, turned(first, p.turn.x), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy, p.cell);
     // (plain white where there is none)
-    let three = read_laid(last, last_sampler, turned(own_place, p.turn.z), p.third, p.third_wrap.xy, vec4<f32>(0.0, 0.0, 1.0, 1.0));
+    var three_place = own_place;
+    if ((mapped & 4u) != 0u) {
+        three_place = ball;
+    }
+    let three = read_laid(last, last_sampler, turned(three_place, p.turn.z), p.third, p.third_wrap.xy, vec4<f32>(0.0, 0.0, 1.0, 1.0));
     var t = one * two;
     // x: the second picture's alpha is added to the first's (1) or taken from it (2), not multiplied.
     if (p.join.x > 1.5) {
@@ -597,13 +602,13 @@ pub(super) fn sphere_at(n: Vec3, e: Vec3) -> Vec2 {
 /// Which picture a mesh's sphere map places, as the shader reads it (`Particle::places.z`): 0 none, 1 the first, 2 the one
 /// worn over it.
 pub(super) fn sphere_place(slots: &[u32]) -> f32 {
-    if slots.contains(&0) {
-        1.
-    } else if slots.is_empty() {
-        0.
-    } else {
-        2.
-    }
+    // A bit for each picture it places: the first 1, the one worn over it 2, the third 4. One further picture is the worn one.
+    let further = match slots.iter().filter(|&&s| s != 0).count() {
+        0 => 0.,
+        1 => 2.,
+        _ => 6.,
+    };
+    further + if slots.contains(&0) { 1. } else { 0. }
 }
 
 /// The gloss added at a point: the picture times the mirrored light met by the eye, to `power`, times how squarely it faces the light.
@@ -983,6 +988,9 @@ mod tests {
     #[test]
     fn a_sphere_maps_slot_says_which_picture_it_places() {
         assert_eq!([sphere_place(&[]), sphere_place(&[0]), sphere_place(&[1]), sphere_place(&[2])], [0., 1., 2., 2.]);
+        // Each picture switched on has a bit of its own: the first 1, the one worn over it 2, the third 4.
+        assert_eq!([sphere_place(&[0, 1]), sphere_place(&[1, 2]), sphere_place(&[0, 1, 2])], [3., 6., 7.]);
+        assert!(WGSL.contains("turned(three_place, p.turn.z)"));
         assert!(WGSL.contains("p.places.z > 1.5"));
     }
 

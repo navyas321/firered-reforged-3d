@@ -1707,7 +1707,7 @@ def bd_pictures(files, images, out_dir):
                         e['shine'] = shine_picture({'file': rel}, strength, out_dir)
                     tables, lit = (tables[0], None), [lit[0], 0.0]
                 e['light'] = bd_light(tables, lit, out_dir)
-            apart = e.pop('apart', None)
+            apart, further = e.pop('apart', None), e.pop('further', None)
             under, third, wraps = (e.pop(k, None) for k in ('map', 'third', 'wraps'))
             cells = {k: e.pop(k) for k in ('quarter', 'reversed', 'play', 'first', 'frames_at', 'first_random', 'fps') if k in e}
             if name:
@@ -1732,6 +1732,12 @@ def bd_pictures(files, images, out_dir):
                     e['picture']['second'] = bd_second('made/pictures/bd-%s.png' % other, colour, alpha)
                     if linear_too:
                         e['picture']['second']['linear'] = True
+                if further:
+                    other, colour, alpha, linear_too = further
+                    images[other].save(os.path.join(out_dir, 'made/pictures/bd-%s.png' % other))
+                    e['picture']['third'] = bd_second('made/pictures/bd-%s.png' % other, colour, alpha)
+                    if linear_too:
+                        e['picture']['third']['linear'] = True
 
 
 def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, gated=False, grids=None):

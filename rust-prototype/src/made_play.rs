@@ -973,7 +973,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let shine = emitter.shine.as_ref().filter(|_| light.is_some()).map(|own| image_of(kit, server, root, own));
                     let [one, over] = std::array::from_fn(|k| Vec4::from_array(std::array::from_fn(|i| f32::from(stands[4 * k + i]) / 64.)));
                     let wrap = if s.lie.is_some() { Vec4::from_array(picture.wraps()) } else { Vec4::ZERO };
-                    let under = picture.third.as_deref().filter(|_| s.apart.is_some());
+                    let under = picture.third.as_deref().filter(|_| s.apart.is_some() || emitter.sphere.len() > 1);
                     let last = under.map(|third| image_of(kit, server, root, third));
                     let third = Vec4::from_array(std::array::from_fn(|i| f32::from(stands[8 + i]) / 64.));
                     // (w 1: a card, whose places the shader holds inside it; a strip or a mesh lays its pictures past 0 to 1 on purpose)
@@ -2113,7 +2113,7 @@ mod view_fade_tests {
         // The third joins what the first two made, after them.
         let joins = |text: &str| shader.find(text).unwrap_or_else(|| panic!("{text}"));
         assert!(joins("var t = one * two;") < joins("let joined = t;") && joins("let joined = t;") < joins("t.a = joined.a * three.a;"));
-        assert!(shader.contains("turned(own_place, p.turn.z), p.third, p.third_wrap.xy"));
+        assert!(shader.contains("turned(three_place, p.turn.z), p.third, p.third_wrap.xy"));
         // A shifting card's mask is read where its own numbers say, unshifted.
         assert!(!shader.contains("p.third + vec4<f32>(0.0, 0.0, push)"));
     }

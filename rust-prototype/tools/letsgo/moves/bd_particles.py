@@ -286,10 +286,15 @@ def sphere_slots(floats):
 
 def sphere_apart(floats):
     """The further picture the sphere map places, None else: it is read at another place than the first, so it is not joined
-    into it (`apart_of`)."""
+    into it (`apart_of`). Of two, the first; the other is `apart_second`."""
     from . import lg_particles
-    slots = sphere_slots(floats)
-    return slots[0] if len(slots) == 1 and slots[0] in (1, 2) and 'sphere' in lg_particles.ON else None
+    slots = [s for s in sphere_slots(floats) if s in (1, 2)]
+    return slots[0] if slots and 'sphere' in lg_particles.ON else None
+
+
+def apart_second(floats):
+    """The third picture, where the sphere map places it and the second both."""
+    return 2 if sphere_apart(floats) == 1 and 2 in sphere_slots(floats) and combiner_of(floats) != 'ice01' else None
 
 
 def apart_slot(floats):
@@ -300,13 +305,13 @@ def apart_slot(floats):
 def sphere(e, floats, unread):
     """A picture on the sphere map (`sphere`, the slot): the player places it by how the surface mirrors the eye's ray (the formula
     of Let's Go's bubbles, whose twins say the same word; taken as Brilliant Diamond's: a reading). A card is a flat mesh and is
-    read by its own face (a reading). Two slots are held."""
+    read by its own face (a reading). Each picture switched on is read so, on its own."""
     from . import lg_particles
     slots = sphere_slots(floats)
-    if len(slots) != 1 or 'sphere' not in lg_particles.ON:
+    if not slots or any(s > 2 for s in slots) or 'sphere' not in lg_particles.ON:
         return
     e['sphere'] = slots
-    unread.discard('keyword spheremapenabled_tex%d_on' % slots[0])
+    unread.difference_update('keyword spheremapenabled_tex%d_on' % s for s in slots)
 
 
 def ice(e, floats, unread):
@@ -977,11 +982,12 @@ def picture_of(image, floats, k=0):
 def multiplied(floats, apart=None):
     """The further pictures the material's mode counts (`_MultiTextureMode`: Tex1 0 and 1, one picture; Tex2 2 to 5, two; Tex3 6 to
     13, three). One bound past the count is left over from the effect tool and is not drawn. None where a combiner keyword is in
-    force: its pictures are not layers. Without `apart`, which is read at a place of its own."""
+    force: its pictures are not layers. Without `apart` (one or several), which is read at a place of its own."""
     if combiner_of(floats):
         return []
     mode = int(floats.get('_MultiTextureMode', 0))
-    return ['_Texture%d' % k for k in range(1, 1 if mode < 2 else 2 if mode < 6 else 3) if k != apart]
+    return ['_Texture%d' % k for k in range(1, 1 if mode < 2 else 2 if mode < 6 else 3)
+            if k not in (apart if isinstance(apart, tuple) else (apart,))]
 
 
 def combined(image, layers):
@@ -1363,6 +1369,7 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
     names = {o.path_id: o for o in bundles.of_type('GameObject')}
     tables = {}      # a lit material's two light tables, by its game object
     aparts = {}      # a picture held apart from the first (the sphere map's), by its game object
+    furthers = {}    # and a second one so held
     worn = {}                                           # a game object's first material: its numbers and its picture's name
     flow_only = set()                                   # game objects left out: nothing of ours can colour them
     from . import lg_particles                          # (it imports this module)
@@ -1426,13 +1433,18 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             if moved:
                 image = placed(image, scale, offset, wrap)
                 suffix += '-st%g,%g,%g,%g,%d%d' % (*scale, *offset, *wrap)
-            apart = apart_slot(floats)
+            apart, further = apart_slot(floats), apart_second(floats)
             held_apart = apart and apart_of(bundles, material, tree, floats, apart)
             if held_apart:
                 name, sheet, *joins = held_apart
                 images.setdefault(name, sheet)
                 aparts[t['m_GameObject']['m_PathID']] = [name, *joins]
-            more, layers = layers_of(bundles, material, tree, floats, apart)
+            held_further = held_apart and further and apart_of(bundles, material, tree, floats, further)
+            if held_further:
+                name, sheet, *joins = held_further
+                images.setdefault(name, sheet)
+                furthers[t['m_GameObject']['m_PathID']] = [name, *joins]
+            more, layers = layers_of(bundles, material, tree, floats, (apart, further))
             if layers:
                 image = combined(image, layers)
             picture = held.m_Name + suffix + more
@@ -1487,6 +1499,8 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
                 made['texture'] = picture
                 if t['m_GameObject']['m_PathID'] in aparts:
                     made['apart'] = aparts[t['m_GameObject']['m_PathID']]
+                if t['m_GameObject']['m_PathID'] in furthers:
+                    made['further'] = furthers[t['m_GameObject']['m_PathID']]
                 if linear:
                     made['linear'] = True
         if picture and t['m_GameObject']['m_PathID'] in pushes:
