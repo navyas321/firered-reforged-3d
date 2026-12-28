@@ -41,6 +41,7 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - A move's lights, stars and pools are no longer blown up on a large Pokémon.
 - PAY DAY's coins are gold again, and the rocks and spikes of nine other moves are no longer washed white.
 - The gate on the S.S. ANNE's empty dock now closes the whole gangway.
+- On Route 23 and the Sevii Islands, where a rock or a house stood between you and the camera, the view rises until you are seen from the waist up.
 - The flap in the Trainer Tower lobby's counter is whole, with nothing poking through it.
 - Dirt paths have a clean, narrow leafy edge: no more thin stripes beside them.
 - In Vermilion City the person in the house who could not be reached can be walked up to, and the TV in the Cerulean City house answers again.
@@ -51,6 +52,7 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - Moves with streaking strips, SUPERPOWER among them, no longer hang extra marks in the air beside the strips, and the strips show their own two colours.
 - The Ruby's and the Sapphire's rooms have FireRed's pale ring round the stone, and the Sapphire Room's floor is pale ice.
 - On Six Island no tree of a wood stands half sunk at a step.
+- In Lost Cave the ways out to the sides are holes in the wall's face, and the way south has its light on the floor.
 - In a Saffron City house the Pidgey no longer hides behind the sofa, and a house with a Pokémon of its own no longer has a second one of its kind beside it.
 - In the Resort Gorgeous house the two tall pieces are now yellow, and the joints along the foot of its wall stay inside the skirting.
 - In Dotted Hole the wall behind a hole in the floor no longer stands open in a wedge.
