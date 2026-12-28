@@ -555,6 +555,7 @@ pub(super) fn draw(
     // The Pokemon, and their models' own points by name.
     (mut pokemon, parts, bones): (Query<(Entity, &mut models::Character)>, Query<&Children>, Query<(&Name, &GlobalTransform)>),
 ) {
+    move_stage.0 = false;
     if !screen.active {
         made.materials.clear();
         made.two.clear();
