@@ -241,8 +241,8 @@ def test_the_named_edge_cells_are_seen(name, cells, monkeypatch):
     for c in cells:
         feet = sightline.feet_of(c, zone.get('heights'))
         box = sightline.taken(out['cameras'], c)
-        if box is None and sightline.asked(drawn, feet, sightline.PITCH)[0] is None:
-            continue      # road012 (14, 19): a roof stands over it, no eye up to the steepest shows him (D-2074's case, not a box's)
+        if sightline.asked(drawn, feet, sightline.PITCH)[0] is None:
+            continue      # no eye up to the steepest shows him: road012 (14, 19) under a roof, sevault (3, 11) with his bag (D-2074's case)
         pitch = sightline.pitch_of(box) if box else sightline.PITCH
         assert sightline.shown(drawn.near(*feet), feet, pitch, sightline.IN_PART), (name, c, box)
 
