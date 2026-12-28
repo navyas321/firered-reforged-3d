@@ -1205,7 +1205,11 @@ def faces(zone, tops, row=None):
         # a way's quarters do not bring the mass down (its sides stand upright), but for the rock south of them, the camera's side, which leans
         # like the rock beside it and so comes down too (BUG-5e1a7bee)
         leaning = lambda o: q[1] > o[1] or q[0] // 2 != o[0] // 2 and flank(zone, (o[0] // 2, o[1] // 2), q[0] // 2 - o[0] // 2)
-        return min([here] + sky + [level(o, vj) for o in round_ if half[o][1] != 'pit' and ((o[0] // 2, o[1] // 2) not in upright or leaning(o))])
+        # a ladder's sunk pit does not bring the mass down; a hole FireRed draws flat in the floor is floor (BUG-5e1a7c14: Dotted Hole's
+        # south rock stood as a wedge over the hole at its foot)
+        floor, kinds = zone.get('floor'), zone.get('floor_kinds', {})
+        holed = lambda o: bool(floor) and 0 <= o[1] // 2 < len(floor) and 0 <= o[0] // 2 < len(floor[o[1] // 2]) and kinds.get(floor[o[1] // 2][o[0] // 2]) == 'pit'
+        return min([here] + sky + [level(o, vj) for o in round_ if (half[o][1] != 'pit' or holed(o)) and ((o[0] // 2, o[1] // 2) not in upright or leaning(o))])
     ring = lambda i, j: ((i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j))      # a quarter's corners, round the face that looks up
     heights = {q: tuple(corner(q, *v) for v in ring(*q)) for q in half}
 
