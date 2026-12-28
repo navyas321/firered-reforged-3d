@@ -207,7 +207,11 @@ pub fn carry(clip: &Clip, b: &Battler) -> Clip {
 
 /// `clip` seen in a mirror across its own middle (x for -x): the side it passes its subject on is the other one.
 pub fn mirrored(clip: &Clip) -> Clip {
-    clip.clone()
+    let mut out = clip.clone();
+    out.position.iter_mut().for_each(|p| p[0] = -p[0]);
+    // (a turn in a mirror: its parts about the two axes the mirror does not keep change sign)
+    out.rotation.iter_mut().for_each(|q| (q[1], q[2]) = (-q[1], -q[2]));
+    out
 }
 
 /// One lens (radians) for the clip, or one a frame.

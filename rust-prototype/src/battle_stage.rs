@@ -2755,6 +2755,11 @@ pub(super) fn camera(
             (n < track.position.len() as f32).then(|| held(track, b, n, until(track))).flatten()
         };
         if let Some((b, track, n)) = director.player.light_view() {
+            // A move's own camera passes the player's Pokemon on its right in Let's Go, where its file's runs on the left: mirrored
+            // for that side. The foe's side is not seen; unmirrored, it passes on the same side of the arena (a reading).
+            if director.player.moves_view() && b % 2 == 0 {
+                return held(&battle_waiting::mirrored(track), b, n, track.position.len());
+            }
             return held(track, b, n, track.position.len());
         }
         if let Some((b, t, release, opens)) = director.player.coming_out() {
