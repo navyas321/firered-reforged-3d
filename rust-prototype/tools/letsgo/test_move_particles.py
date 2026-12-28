@@ -679,6 +679,29 @@ def test_a_statuss_spin_field_takes_its_particles_round_the_upright_axis():
     assert 'orbit' not in lg_particles.read(held)[0]
 
 
+def test_a_moves_emitter_not_marked_to_fire_once_fires_until_its_step_ends():
+    """TRI ATTACK's three balls fired one burst of eight frames and were gone for the rest of the ninety they are held."""
+    held = block(floats=[(0x800, 1.0)], ints=[(0x7fc, 2), (0x808, 7), (0x8b8, 8)])
+    once = block(floats=[(0x800, 1.0)], ints=[(0x7fc, 2), (0x808, 7), (0x8b8, 8)], bytes_=[(0x7f0, 1)])
+    e = lg_particles.read(vfxb(held, block()), goes_on=True)[0]
+    assert (e['loop'], e['every'], e['duration']) == (True, 8, 8)
+    assert 'loop' not in lg_particles.read(vfxb(once, block()), goes_on=True)[0]
+    assert 'loop' not in lg_particles.read(vfxb(held, block()))[0]
+
+
+def test_the_dish_that_takes_light_away_under_jump_kicks_foot_lies_on_the_ground():
+    """ew026's `hit_ring_back`: a dish of 125 units, 75 deep, turned -30 degrees about x by its emitter. Its axis points up."""
+    import math
+    held = block(floats=[(0x788, -0.5236), (0x714, 0.5236), (0x718, 6.2832)], bytes_=[(0x8aa, 3)])
+    mesh = {'pos': [[0.0, 0.0, 0.0], [97.4, 0.0, 62.0], [62.5, -108.2, 75.0]]}
+    def made(blend):
+        return lg_particles.lies_level(lg_particles.own_turn({'blend': blend, 'mesh': mesh}, held), held)
+    (a, wide), _, _ = made('subtract')['turn3']
+    up = (0.0, -math.sin(a), math.cos(a))     # where the dish's own z points after the turn about x
+    assert wide == 0 and up[1] > math.cos(math.radians(5)), up
+    assert made('over')['turn3'] == lg_particles.own_turn({'blend': 'over', 'mesh': mesh}, held)['turn3']
+
+
 def test_a_lets_go_trail_part_is_a_trail_as_long_as_it_says():
     plain = vfxb(block(ints=[(0x8b8, 40)]), block(ints=[(0x7f8, 100)]))
     assert 'trail' not in lg_particles.read(plain)[0]

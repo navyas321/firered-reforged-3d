@@ -443,6 +443,13 @@ def bare(e):
         e['draw'] = 'none'
 
 
+def lie_on_the_sea(name, e):
+    """The leaving ship's water sheets lie on the sea. The file stands them in their emitter's plane (`own`), 21 m by 5 m, leaned by a
+    turn the player does not read: upright they were a net over her hull and across the pier, which Let's Go's frames do not show."""
+    if name == 'ev0440_WaterSplash' and e.get('draw') == 'own' and 'mesh' not in e:
+        e['draw'] = 'flat'
+
+
 def plain(out_dir):
     """The picture of a mesh whose file names none (a fountain's jet): white, so that it shows the colour and the blend the file
     gives it. The game draws no emitter without a picture."""
@@ -479,6 +486,17 @@ def effect_of(name, records, read):
     return {'emitters': [dict(e, set=t['set']) for e, t in zip(records, read)]}
 
 
+def laid_on_water(e):
+    """A field emitter of stand byte 1 lies flat (BUG-5e1a7bae). A READING: nobody has read that byte and no frame of a cave fall's
+    foot was found (D-2034); facing the eye, the splash's ring frames stood as two hoops at the foot of every cave fall, and Let's
+    Go's one still shows a flat smudge there. In the field's files it is the fall foot's `waterfall` alone; the battle's 70 odd
+    emitters of the byte (grains, flashes, balls) are left as they are."""
+    if 'stand 1' in e.get('unread', ()):
+        e['draw'] = 'flat'
+        e['unread'] = [u for u in e['unread'] if u != 'stand 1']
+    return e
+
+
 def make(romfs, world, log=print):
     """world/effects.json: {"effects": {name: {"emitters": the made moves' form of a particle file (moves/FORM.md, "Particle files"),
     each with its set's name}}, "not_made": [names]}, for every effect a zone places or a scene plays (SCENES); their pictures under world/effects, which an
@@ -512,7 +530,7 @@ def make(romfs, world, log=print):
                     lent.setdefault(who, picture)
             # The moves' own words for joining an emitter's pictures (`said`) are a move's: a field effect keeps its pictures as
             # they are, shaped by the grain or sheet laid over them.
-            records = [{k: v for k, v in e.items() if k != 'said'} for e in lg_particles.read(data, world=True)]
+            records = [laid_on_water({k: v for k, v in e.items() if k != 'said'}) for e in lg_particles.read(data, world=True)]
             own = None      # each picture's own place, read only for a card that may be kept apart
             laid = made.merge(0, {key: records}, {key: {'emitters': told}})['files']
             for (i, emitter), picture in lent.items():
@@ -542,6 +560,7 @@ def make(romfs, world, log=print):
                 unpack(e, out_dir)
                 white(e, out_dir)
                 bare(e)
+                lie_on_the_sea(name, e)
                 if i in steps:
                     made.in_step(e, steps[i])
             made.square_ends(laid, out_dir)

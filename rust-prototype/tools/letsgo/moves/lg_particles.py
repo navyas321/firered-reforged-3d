@@ -551,6 +551,21 @@ def own_turn(e, block):
     return e
 
 
+def lies_level(e, block):
+    """A dish that takes light away and stands in its emitter's frame lies on the ground: its own axis, z, turned upright. A reading
+    of Let's Go's film of JUMP KICK, and not of the file's turn (-30 degrees about x): the disc under the foot darkens the ground
+    alone, never the sky or the trees behind it."""
+    if e.get('blend') != 'subtract' or block[0x8aa] != 3 or not e.get('mesh'):
+        return e
+    pos = e['mesh']['pos']
+    wide = max(math.hypot(x, y) for x, y, _ in pos)
+    deep = max(z for _, _, z in pos) - min(z for _, _, z in pos)
+    if deep < 0.7 * wide and min(math.hypot(x, y) for x, y, _ in pos) < 0.3 * wide:
+        e['turn3'] = [[-1.5708, 0.0], [0.0, 0.0], list((e.get('turn3') or [[0.0, 0.0]] * 3)[2])]
+        e.pop('tilt', None)
+    return e
+
+
 def faces_eye(e, block):
     """A mesh whose stand byte is 1 is turned to the eye: Brilliant Diamond's twins of 19 such meshes in the same effect files all
     say render alignment 3, Unity's Facing. A card faces the eye already."""
@@ -639,11 +654,12 @@ def born_together(emitters, blocks):
                 first[key] = i
 
 
-def read(data, world=False, spins=False, first_speed=False, places=False):
+def read(data, world=False, spins=False, first_speed=False, places=False, goes_on=False):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
     world, whose emitters go on (`kept_going`). `spins`: a spin field (`FSPN`) is read (`spun`).
     `first_speed`: the share of its first speed a card may lose by chance (`speed_random`, at 0x98c in hundredths) is read: only
     BILL's scene asks, the number being unread elsewhere.
+    `goes_on`: a move's emitters not marked to fire once fire every `every` frames until their step ends or stops them.
     `places`: each picture's own place (`places_of`) and whether the first only shifts the second (`shifted`), for `made.apart`."""
     if data[:4] != b'VFXB':
         raise lg_particle.ParticleError('not VFXB')
@@ -709,10 +725,15 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
             if world:
                 stand(made, block)
                 kept_going(made, block)
+            elif goes_on and not block[ONCE] and made.get('count', 0) > 0 and 'born_of' not in made:
+                made['loop'] = True
+                made['duration'] = made['every']
+                if 'stand' in ON:
+                    turned(stand(made, block), block)
             elif 'stand' in ON:
                 turned(stand(made, block), block)
             if not world and 'sparkles' in ON:
                 sparkles_unhidden(made)
-            out.append(faces_eye(cards_stand(own_turn(half_turned(made), block)), block))
+            out.append(faces_eye(cards_stand(lies_level(own_turn(half_turned(made), block), block)), block))
     born_together(out, own)
     return out

@@ -4944,6 +4944,20 @@ def test_rock_stands_on_a_cave_s_tops_far_from_a_walk(tmp_path):
     assert rows and all('iwa' in r['model'] for r in rows)
 
 
+def test_no_boulder_stands_on_a_summit_s_flank():
+    class Pieces:
+        low = {}
+
+        def boulder(self, source, n, skin=None, small=False):
+            return 'pieces/b.glb', set(), 2.0, False
+
+        def part(self, source, name):
+            return 'pieces/b.glb', set(), 2.0, False
+    zone = dict(zone='z', kind='cave', sky=True, cells=['#' * 9] * 5 + ['.' * 9] + ['#' * 9] * 5)
+    rows, _ = make_zone.top_rocks(zone, 'cave', Pieces(), {'r': 1.0}, set())
+    assert rows and all(r['at'][2] < 5 for r in rows), 'north of the floor alone'
+
+
 def test_a_thick_cave_wall_carries_boulders_along_its_middle():
     class Pieces:
         low = {}
@@ -5953,8 +5967,8 @@ def test_a_cave_gate_stands_in_the_rock_and_is_dark_inside():
         def building(self, source, to, *cut):
             return 'pieces/gate.glb', set(), (-2.16, -3.16, 2.16, 0.72), 0.0, None
 
-        def doorway(self, *a):
-            return 'pieces/dark.glb', {'pictures/dark.ktx2'}, -1.05
+        def doorway(self, *a, black=False):
+            return 'pieces/%s.glb' % ('dark' if black else 'pale'), {'pictures/dark.ktx2'}, -1.05
 
         def piece(self, *a, **k):
             return None
@@ -5966,8 +5980,20 @@ def test_a_cave_gate_stands_in_the_rock_and_is_dark_inside():
     assert middle == pytest.approx(4.5) and 1.6 < dark['scale'][0] < 1.77      # on the door cell, not past the gate's posts
     gate = next(r for r in rows if r['model'] == 'pieces/gate.glb')
     assert gate['at'][0] == pytest.approx(4.5 + make_zone.GATE_EAST * gate['scale'][0]) and dark['at'][0] == pytest.approx(4.5 + (make_zone.GATE_EAST + make_zone.GATE_MOUTH[0]) * gate['scale'][0])
-    assert 3.0 <= dark['at'][2] - depth / 2 < 3.5 and 4.5 < dark['at'][2] + depth / 2 < 4.72      # from the rock's face to the gate's front
+    # black from the arch inwards: a box whose mouth stood at the gate's front was a pale frame out of the gateway (BUG-5e1a7bc5)
+    front, arch = dark['at'][2] + depth / 2, gate['at'][2] + make_zone.GATE_MOUTH[4] * gate['scale'][0]
+    assert front == pytest.approx(arch, abs=1e-3) and make_zone.GATE_MOUTH[4] <= -1.25 and depth >= 0.9
     assert 'pictures/dark.ktx2' in files
+
+
+def test_no_grass_tuft_stands_on_a_ledge_of_rock():
+    """Mt. Ember's far terrace: a jump ledge comes with the grass letter wherever it lies, and a row of loose blades lay on the bare ground
+    (BUG-5e1a7bd1). The ground under it is rock (made_ground.shut_ground); what grows on it follows."""
+    zone = dict(zone='z', kind='route', cells=['...', 'vvv', '...'], floor=['rrr', 'ggg', 'rrr'], floor_kinds=dict(r='rock', g='grass'))
+    dress = dict(floor=dict(rock='rock', grass='lawn'), wall='wall', tuft=('tuft', 0.0))
+    assert not [p for p in make_zone.dressed(zone, dress) if p['model'] == 'tuft']
+    lawn = dict(zone, floor=['ggg'] * 3)
+    assert len([p for p in make_zone.dressed(lawn, dress) if p['model'] == 'tuft']) == 18, "a ledge in a lawn keeps them"
 
 
 def test_let_s_go_s_doorway_is_shaded_by_its_second_picture(tmp_path):
@@ -5986,6 +6012,8 @@ def test_let_s_go_s_doorway_is_shaded_by_its_second_picture(tmp_path):
     glb = struct.pack('<4sII', b'glTF', 2, 28 + len(said) + len(body)) + struct.pack('<I4s', len(said), b'JSON') + said + struct.pack('<I4s', len(body), b'BIN\0') + body
     got = make_zone.shaded_by_mask(glb, str(tmp_path))
     assert struct.unpack('<8f', got[-48:-16]) == (0, 0, 0, 1, 0.5, 0.25, 1, 0) and got[:-48] == glb[:-48] and got[-16:] == glb[-16:]
+    black = make_zone.shaded_by_mask(glb, str(tmp_path), black=True)      # a cave's mouth: no corner of it lit
+    assert struct.unpack('<8f', black[-48:-16]) == (0, 0, 0, 1, 0, 0, 0, 0) and black[-16:] == glb[-16:]
 
 
 def test_trainer_tower_s_floor_marks_are_balls_not_mats():
@@ -6148,6 +6176,44 @@ def test_a_patch_of_a_picture_the_game_turns_is_written_turned(tmp_path):
         return make_zone.counter_patch((('m', [dict(shader=shader, maps=maps)], Seen), 0, 1.0), make_zone.band_patch)
     (u, v, side), (tu, tv, _) = patch('FieldCliffShader'), patch('FieldObjectShader_Emission')
     assert v + side <= 0.5 and (tu, tv) == (u, 1.0 - v - side)
+
+
+def test_the_ground_under_a_cave_s_grass_is_no_leaves():
+    """Seafoam's paler squares (BUG-5e1a7bdf): shadowtable02_t is a tree's shade outdoors and a cave's floor here."""
+    ground = [dict(slot='GroundTex01', picture='grd002')]
+    assert make_zone.scenery_kinds.is_foliage('shadowtable02_t')
+    assert not make_zone.leaves('shadowtable02_t', ground)
+    assert make_zone.leaves('shadowtable02_t', [dict(slot='ShadowToonTable', picture='x')])
+
+
+def test_a_hung_thing_is_fitted_from_the_piece_s_own_file_as_the_game_s_world_holds_it(tmp_path):
+    """BUG-893e1a13: the run stopped at Silph 7F ("truth value of an array"): a piece's triangles are read part by part, each part an array, and
+    the test above handed the step a flat list. Here the piece is a made .glb on disk, read by Pieces' own reader."""
+    points = [(-0.16, 0.0, 0.0), (0.16, 0.0, 0.0), (0.16, 0.4, 0.07), (-0.16, 0.4, 0.07)]
+    order = [0, 1, 2, 0, 2, 3]
+    binary = b''.join(struct.pack('<3f', *p) for p in points) + struct.pack('<6H', *order)
+    head = {'asset': {'version': '2.0'}, 'buffers': [{'byteLength': len(binary)}],
+            'bufferViews': [{'buffer': 0, 'byteLength': 48}, {'buffer': 0, 'byteOffset': 48, 'byteLength': 12}],
+            'accessors': [{'bufferView': 0, 'componentType': 5126, 'count': 4, 'type': 'VEC3'}, {'bufferView': 1, 'componentType': 5123, 'count': 6, 'type': 'SCALAR'}],
+            'meshes': [{'primitives': [{'attributes': {'POSITION': 0}, 'indices': 1}]}], 'nodes': [{'mesh': 0}]}
+    text = json.dumps(head).encode()
+    text += b' ' * (-len(text) % 4)
+    (tmp_path / 'phone.glb').write_bytes(struct.pack('<3I', 0x46546C67, 2, 28 + len(text) + len(binary)) + struct.pack('<2I', len(text), 0x4E4F534A) + text
+                                        + struct.pack('<2I', len(binary), 0x004E4942) + binary)
+
+    class Pieces(make_zone.Pieces):
+        def __init__(self):
+            self.world, self.low, self.tall = str(tmp_path), {}, {}
+
+        def by_rule(self, *args):
+            return 'phone.glb', set(), 0, True
+    zone = dict(zone='floor', cells=['#########'] * 2 + ['.........'], heights=[[0] * 9] * 3)
+    asked = [('act', {'cell': [4, 1], 'behavior': 0x96, 'hang': [4.34, 4.66, 0.55, 0.95, 1.5], 'from': [4, 2]})]
+    out, _ = make_zone.make_things(asked, zone, None, None, None, Pieces(), str(tmp_path), print)
+    assert [(p['turn'], p['scale'][0]) for p in out] == [(0, 1.0)], out
+    x, y, z = out[0]['at']
+    assert abs(x - 4.5) < 1e-3 and abs(y - 0.55) < 1e-3 and abs(z - 1.5) < 1e-3, out
+    json.dumps(out)
 
 
 def test_no_rock_stands_on_a_fall_s_cells():

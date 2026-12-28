@@ -632,10 +632,16 @@ pub fn look_in(looks: &HashMap<String, Look>, material: &str) -> Option<Look> {
     looks.get(material.strip_suffix("__blend").unwrap_or(material)).cloned()
 }
 
+/// RAPID SPIN's bands are born to frame 27 and live to 52, so they are drawn past the step's end: a reading (how long Diamond's own
+/// last is not found).
+const OUTLIVES: bool = true;
+
 #[derive(Debug, Clone)]
 pub struct Made {
     /// Its colour numbers are screen values (a Brilliant Diamond move).
     screen: bool,
+    /// A Brilliant Diamond particle born in its step lives out its own life after it (`OUTLIVES`).
+    outlives: bool,
     pub rate: f32,
     pub end: f32,
     steps: Vec<Step>,
@@ -1256,7 +1262,7 @@ impl Made {
                 scale.screen = screen;
             }
         }
-        Ok(Made { pair, screen, rate, end, steps, hits, marks: file.marks, view: file.view, files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None, charge: None })
+        Ok(Made { pair, screen, outlives: OUTLIVES, rate, end, steps, hits, marks: file.marks, view: file.view, files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None, charge: None })
     }
 
     /// The frames the look of the engine's hit number `turn` plays: the whole move, or a chain attack's window for that hit (the last
@@ -1954,10 +1960,11 @@ impl Made {
         self.lens_step(s.handle, frame).is_some() || self.on_screen(s) || s.file.contains("_cam") && self.unplaced(s)
     }
 
-    /// The effect with its emitters stopped from `frame` on: nothing is born after it, what was born lives out.
+    /// The effect with its emitters stopped from `frame` on: nothing is born after it, what was born lives out (each step is marked
+    /// `on`: a move file's own stop takes its followers with it).
     pub fn stopped_at(&self, frame: f32) -> Made {
         let mut out = self.clone();
-        let stops: Vec<Step> = out.steps.iter().filter(|s| s.what == "particle").map(|s| Step { what: "particle_stop".into(), handle: s.handle, at: frame, to: frame, ..Step::default() }).collect();
+        let stops: Vec<Step> = out.steps.iter().filter(|s| s.what == "particle").map(|s| Step { what: "particle_stop".into(), handle: s.handle, at: frame, to: frame, on: 1, ..Step::default() }).collect();
         out.steps.extend(stops);
         out
     }
@@ -1970,7 +1977,7 @@ impl Made {
     /// Every particle alive at a frame. `anchor` gives a Pokemon's point (the user 0, the target 1; the game's node number).
     pub fn sprites(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Vec<Sprite> {
         let mut out = Vec::new();
-        for s in self.steps.iter().filter(|s| s.what == "particle" && s.at <= frame && s.from <= frame && frame <= s.to.max(s.at)) {
+        for s in self.steps.iter().filter(|s| s.what == "particle" && s.at <= frame && s.from <= frame && (frame <= s.to.max(s.at) || self.outlives && !self.lets_go())) {
             let Some(emitters) = self.files.get(&s.file) else { continue };
             let s = &Step { sized: self.sized_by("particle_place", s.handle, frame, &anchor), ..s.clone() };
             let lens = self.before_lens(s, frame);
@@ -2011,16 +2018,20 @@ impl Made {
                 }
                 (world, yaw)
             };
-            // Stopped, it fires no more; what is in the air lives on.
-            let last = self.steps.iter().find(|p| p.what == "particle_stop" && p.handle == s.handle && p.at >= s.at).map_or(s.to, |p| p.at.min(s.to));
+            // Stopped, it fires no more; what is in the air lives on, and what hangs on the set ends with the move's own stop (a
+            // reading of Let's Go's film of TAKE DOWN: its comet is not seen after).
+            let stop = self.steps.iter().find(|p| p.what == "particle_stop" && p.handle == s.handle && p.at >= s.at);
+            let last = stop.map_or(s.to, |p| p.at.min(s.to));
+            let taken = stop.is_some_and(|p| p.on == 0 && p.at <= frame && p.at < s.to);
             let turned = (!lens).then(|| self.turned(s, emitters, frame, &anchor)).flatten();
             let emitters = turned.as_deref().unwrap_or(emitters.as_slice());
             let first = out.len();
             for (n, e) in emitters.iter().enumerate() {
-                if last < s.to && last <= s.at + e.delay {
+                // Past its step only what was born in it lives on, and nothing that was meant to stand as long as the step did.
+                if last < s.to && last <= s.at + e.delay || taken && self.goes_with(s, e, frame) || frame > s.to.max(s.at) && (e.life > self.end || s.to <= s.at + e.delay) {
                     continue;
                 }
-                self.emit(frame, s, n, emitters, &origin, last, &mut out);
+                self.emit(frame, s, n, emitters, &origin, last.min(s.to.max(s.at)), &mut out);
             }
             // Brilliant Diamond's screen is its own view; Let's Go's places are the lens's centimetres already.
             let view = self.screen && self.on_screen(s) && self.lens_step(s.handle, frame).is_none();
@@ -3574,6 +3585,59 @@ mod tests {
         assert_eq!(m.sprites(18., anchor).len(), 3);
         assert_eq!(m.sprites(25., anchor).len(), 1);
         assert!(m.sprites(30., anchor).is_empty());
+    }
+
+    /// TAKE DOWN's comet is stopped as its user arrives, and Let's Go's film shows none of it after: what hangs on a stopped set ends
+    /// with it. What was left in the air lives on, and an effect ended from outside (a weather's) lets all of it live out.
+    #[test]
+    fn a_stopped_sets_followers_end_with_it() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":100,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"},
+                {"at":10,"to":10,"do":"particle_stop","handle":1}]},
+              "files":{"f":[{"count":1,"life":100,"size":[5,5,5],"follows":true},{"count":1,"life":100,"size":[5,5,5]}]}}"#,
+        )
+        .expect("the made-up move reads");
+        assert_eq!(m.sprites(9., anchor).len(), 2);
+        assert_eq!(m.sprites(10., anchor).iter().map(|s| s.emitter).collect::<Vec<_>>(), [1]);
+        let ended = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":100,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},
+              "files":{"f":[{"count":1,"life":100,"size":[5,5,5],"follows":true}]}}"#,
+        )
+        .expect("the made-up move reads")
+        .stopped_at(10.);
+        assert_eq!(ended.sprites(20., anchor).len(), 1);
+    }
+
+    /// TAKE DOWN's `aura_org` as made (one every 4 frames, 20 frames of life, held on the set), run to its step's end: without the
+    /// move's stop it goes on the whole step, with the stop at 88 it is gone from there.
+    #[test]
+    fn take_downs_comet_fires_on_until_its_stop_and_to_the_end_of_its_step() {
+        let of = |stop: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":60,"end":150,"steps":[{{"at":75,"to":124,"do":"particle","handle":3,"file":"f"}}{stop}]}},
+                  "files":{{"f":[{{"count":1,"every":4,"duration":4,"loop":true,"life":20,"size":[1,1,1],"follows":true}}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let count = |m: &Made, f: f32| m.sprites(f, anchor).len();
+        let (all, stopped) = (of(""), of(r#",{"at":88,"to":88,"do":"particle_stop","handle":3}"#));
+        assert_eq!([75., 87., 123.].map(|f| count(&all, f)), [1, 4, 5]);
+        assert_eq!([87., 88., 123.].map(|f| count(&stopped, f)), [4, 0, 0]);
+    }
+
+    /// A Diamond step ends at 10 with a particle of 30 frames' life in the air and one meant to stand for good.
+    #[test]
+    fn a_diamond_particle_may_live_out_past_its_step() {
+        let mut m = Made::parse(
+            r#"{"format":1,"screen":true,"move":{"rate":30,"end":40,"steps":[{"at":0,"to":10,"do":"particle","handle":1,"file":"f"}]},
+              "files":{"f":[{"count":1,"life":30,"size":[5,5,5]},{"count":1,"life":3000000,"size":[5,5,5]}]}}"#,
+        )
+        .expect("the made-up move reads");
+        m.outlives = false;
+        assert_eq!(m.sprites(20., anchor).len(), 0);
+        m.outlives = true;
+        assert_eq!(m.sprites(20., anchor).iter().map(|s| s.emitter).collect::<Vec<_>>(), [0]);
+        assert_eq!(m.sprites(31., anchor).len(), 0);
     }
 
     /// A set turned about z rolls with it what stands off its point (a path, a shape) and a card of its own plane: CRUNCH's rows of
