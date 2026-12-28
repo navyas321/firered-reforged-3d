@@ -1042,10 +1042,10 @@ mod tests {
             // The made dock is three cells wide where FireRed's gangway is one: the gate's two ends stand on cells of the made ground alone
             // (BUG-5e1a7bdd), held by the layers' own test (test_own_people.py, the dock's gate shuts its whole width).
             if p.id == "MEW_GATE_WEST" || p.id == "MEW_GATE_EAST" {
-                assert!(!map.terrain_walkable(p.at), "{}: FireRed's map walks there now: it is checked as every person is", p.id);
-                continue;
+                assert!(!map.terrain_walkable(p.at), "{}: FireRed's map walks there now: the line below holds for it as for every person", p.id);
+            } else {
+                assert!(map.terrain_walkable(p.at) || crate::mew_truck::on_truck_ground(&p.map, p.at), "{}: {:?} is blocked by the map", p.id, p.at);
             }
-            assert!(map.terrain_walkable(p.at) || crate::mew_truck::on_truck_ground(&p.map, p.at), "{}: {:?} is blocked by the map", p.id, p.at);
             let source = &actors.maps[&p.map];
             assert!(!map.npcs.iter().any(|n| n.at == p.at), "{}: another person holds {:?}", p.id, p.at);
             assert!(!source.objects.iter().any(|o| o.at == p.at && o.local_id != p.local_id && ![(761, 763), (763, 761)].contains(&(p.local_id, o.local_id))), "{}: another object holds {:?}", p.id, p.at);
