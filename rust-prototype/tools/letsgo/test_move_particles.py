@@ -1831,3 +1831,13 @@ def test_a_standing_cards_turn_at_birth_by_chance_is_kept():
     e = lg_particles.own_turn({'draw': 'own'}, bytes(block))
     assert e['turn3'][1] == [6.2832, 1.0], e
     assert 'turn3' not in lg_particles.own_turn({'draw': 'upright'}, bytes(block))
+
+
+def test_a_standing_card_is_born_with_the_turn_its_block_holds():
+    from moves import lg_particles
+    block = bytearray(0xac0)
+    block[0x8aa] = 4
+    struct.pack_into('<3f', block, 0x700, 0.0, 0.0, -1.0472)
+    assert lg_particles.own_turn({'draw': 'flat'}, bytes(block))['rotation'] == -1.0472
+    block[0x8aa] = 0
+    assert 'rotation' not in lg_particles.own_turn({}, bytes(block))
