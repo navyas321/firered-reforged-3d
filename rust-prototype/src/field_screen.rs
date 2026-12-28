@@ -76,23 +76,37 @@ pub(super) fn white_out(
     };
     state.quest_warped = true;
     let home = map == "home";
-    // Turned north, to the nurse behind her counter and at home to Mom (field_screen_effect.c Task_RushInjuredPokemonToCenter).
-    simulation.place(&map, cell, Some(firered_native_prototype::Cell(0, -1)));
-    field.last_step_cell = Some((map, cell));
     // BL-2959: after the two lines, the nurse (or Mom at home) plays FireRed's own scene
     // (white_out.inc), run by the same script engine as talking to her.
     field.after_whiteout = Some(if home { "EventScript_AfterWhiteOutMomHeal" } else { "EventScript_AfterWhiteOutHeal" }.into());
     // The player's own name, as every line says it (#114): the save's, RED only by default.
     let player = state.player_name().to_string();
-    let mut pages = whiteout_lines(&player, lost, loss);
+    let mut pages = if std::mem::take(&mut field.whiteout_said) { Vec::new() } else { whiteout_lines(&player, lost, loss) };
     pages.push(
         if home {
-            format!("{player} scurried back home, protecting the exhausted and fainted Pokémon from further harm…")
+            format!("{player} scurried back home, protecting the exhausted and fainted POKéMON from further harm…")
         } else {
-            format!("{player} scurried to a Pokémon Center, protecting the exhausted and fainted Pokémon from further harm…")
+            format!("{player} scurried to a POKéMON CENTER, protecting the exhausted and fainted POKéMON from further harm…")
         },
     );
+    field.whiteout_to = Some((map, cell));
+    // After a battle the one line left is said on black, the place built behind it; poisoned out, he reads where he fell first.
+    if !matches!(lost, Lost::Poison) {
+        whiteout_arrives(field, simulation);
+    }
     (pages, problem)
+}
+
+/// The move of a whiteout, behind a black screen, once no line but the last (where he scurried to) is up.
+pub(super) fn whiteout_arrives(field: &mut Field, simulation: &mut Simulation) {
+    if simulation.game.dialogue.as_ref().is_some_and(|(_, pages, at)| field.whiteout_to.is_some() && *at + 1 < pages.len()) {
+        return;
+    }
+    let Some((map, cell)) = field.whiteout_to.take() else { return };
+    field.fade.hold_black();
+    // Turned north, to the nurse behind her counter and at home to Mom (field_screen_effect.c Task_RushInjuredPokemonToCenter).
+    simulation.place(&map, cell, Some(firered_native_prototype::Cell(0, -1)));
+    field.last_step_cell = Some((map, cell));
 }
 
 
@@ -402,6 +416,10 @@ pub(super) struct Field {
     exp_credited: bool,
     /// The battle's end has been said (say_battle_end): once per battle.
     end_said: bool,
+    /// The battle said the lost battle's money and "whited out!" (say_battle_end): the field's whiteout does not say them again.
+    whiteout_said: bool,
+    /// Where a poisoned-out player goes once the lines said where he fell are read (`whiteout_arrives`).
+    whiteout_to: Option<(String, firered_native_prototype::Cell)>,
     /// The save's player and rival names ({PLAYER}, {RIVAL}) for the scripts' texts (Y-6), kept from the session.
     pub names: [String; 2],
     /// The one in battle has been offered its level-up moves at the battle's end (BL-2967).
@@ -698,6 +716,8 @@ impl Field {
             participants: 0,
             exp_credited: false,
             end_said: false,
+            whiteout_said: false,
+            whiteout_to: None,
             names: [firered_native_prototype::core::DEFAULT_PLAYER_NAME.into(), firered_native_prototype::core::DEFAULT_RIVAL_NAME.into()],
             learned: false,
             trade_mon: None,
@@ -2169,7 +2189,7 @@ pub(super) fn send_in(
 /// - Lost (BattleScript_LocalBattleLost 2925-2937): an early rival (trainerbattle mode 9) says its victory text
 ///   (STRINGID_TRAINER1WINTEXT) and, in the first battle, OAK pays; any other loss says "{player} is out of\nusable
 ///   POKéMON!" (STRINGID_PLAYERWHITEOUT) and, against a trainer, "Player lost against\n{class} {name}!"
-///   (sText_PlayerWhiteoutAgainstTrainer); the field's whiteout follows with its own lines.
+///   (sText_PlayerWhiteoutAgainstTrainer), then the money and "whited out!"; the field says only where he scurried to.
 fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, session: &Session) {
     if field.end_said || !battle.learn.is_empty() || battle.battle.caught || battle.battle.fled {
         return;
@@ -2229,6 +2249,14 @@ fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 }
                 if trainer.is_some() {
                     lines.push((firered_native_prototype::engine::trainer_end_line(false, player, &field.trainer_label), Some("STRINGID_PLAYERLOSTAGAINSTENEMYTRAINER".to_string())));
+                }
+                // ... then the money and "whited out!", still in the battle (STRINGID_PLAYERWHITEOUT2 / PLAYERPAIDPRIZEMONEY).
+                if mode != firered_native_prototype::master_trainers::DUEL_MODE && mode != TOWER_MODE {
+                    let lost = if trainer.is_some() { Lost::Trainer } else { Lost::Wild };
+                    let pages = whiteout_lines(player, lost, session.state.whiteout_money_loss());
+                    let last = pages.len() - 1;
+                    lines.extend(pages.into_iter().enumerate().map(|(i, l)| (l, Some(if i < last { firered_native_prototype::engine::SPEECH_ID } else { firered_native_prototype::engine::SPEECH_LAST_ID }.to_string()))));
+                    field.whiteout_said = true;
                 }
             }
         }
@@ -4822,13 +4850,18 @@ pub(super) fn update(
     if session.loaded_standing.is_none() && prefs.actor_scenes && prefs.field_scripts {
         session.standing = (field.actors.map.clone(), field.actors.where_they_stand());
     }
+    whiteout_arrives(&mut field, &mut simulation);
     // Who healed him looks at him from the first of the whiteout's lines (white_out.inc turns her as the room is shown).
-    if field.after_whiteout.is_some() {
+    if field.after_whiteout.is_some() && field.whiteout_to.is_none() {
         field.actors.face_talker(&simulation.game, true);
     }
     // The after-whiteout scene starts once the whiteout's lines are read (BL-2959).
     if simulation.game.dialogue.is_none() && !simulation.game.busy() && simulation.game.pending_script.is_none() {
         if let Some(script) = field.after_whiteout.take() {
+            // The line on black is read: the room, built behind it, fades in (field_screen_effect.c state 6).
+            if field.fade.is_held() {
+                field.fade.start(super::script_music::FADE_FROM_BLACK, 0);
+            }
             // The healer speaks: her name on the text box, as when talking to her.
             let map = simulation.world.map(&simulation.game.map);
             let name = map.npcs.iter().find(|n| map.service(n) == Some(firered_native_prototype::Service::Heal)).map_or(String::new(), |n| n.name.clone());
@@ -7394,7 +7427,7 @@ pub(super) fn update(
         end_early(&mut field, &session, &mut simulation.game, &error);
     }
     // A fade to black or white keeps the screen that colour until a fade from it, or until the script is over.
-    if field.vm.is_none() && field.waiting.is_none() {
+    if field.vm.is_none() && field.waiting.is_none() && field.after_whiteout.is_none() {
         field.fade.release();
     }
     if field.actors.fixture {
