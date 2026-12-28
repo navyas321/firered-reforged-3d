@@ -833,6 +833,17 @@ def test_past_an_edge_rock_that_has_its_own_sides_wears_no_cliff_cut(monkeypatch
     assert 'cut' in {p['model'] for p in bare}, 'a ring with no rock of its own keeps the cut'
 
 
+def test_no_ring_of_rock_stands_on_a_summit_s_flank():
+    """Mt. Ember's summit: its ring of rock past the edges stood a cell high beside and south of a flank three courses down."""
+    import make_zone
+    zone = dict(rock_zone(['.....', '#####'], [[0] * 5] * 2, [' ' * 5] * 2), kind='cave', sky=True, width=5, height=2, border='rrrr', zone='s')
+    dress = dict(floor=dict(cave='floor'), wall='wall', edges=dict(r=dict(model='cut', length=1, top=1.0)))
+    pieces, _ = make_zone.bordered(zone, 'tile', {}, dress)
+    assert pieces and max(p['at'][2] for p in pieces) <= 1, 'north of the floor and beside it alone'
+    under, _ = make_zone.bordered(dict(zone, sky=False), 'tile', {}, dress)
+    assert max(p['at'][2] for p in under) > 2, 'a cave under rock keeps its whole ring'
+
+
 def sloped_wall():
     """The model of one wall quad rising 0.5 over 0.5 back, beside a lid whose rows hold the lip's own third set."""
     shapes = {'wall': [((0.0, 0.0, 1.0), (1.0, 0.0, 1.0), (1.0, 0.5, 0.5), (0.0, 0.5, 0.5))], 'lid': [((0.0, 0.5, 0.0), (0.0, 0.5, 0.5), (1.0, 0.5, 0.5), (1.0, 0.5, 0.0))]}
