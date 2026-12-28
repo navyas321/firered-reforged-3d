@@ -139,6 +139,16 @@ def test_a_door_in_a_mound_gets_no_gatehouse():
     assert zone['mouth_boxes'] == [[5.0, 6.0, 0.0, make_zone.SLAB_TALL, 3.0, 4.0]] and zone['mouth_darks'] == [3.0]
 
 
+def test_the_rock_behind_a_mound_s_door_stands_over_its_slab():
+    """Its dark is as tall as the slab; over rock a cell high its roof stood out of the mound, a black hole over the door (BUG-5e1a7bc5,
+    Ruin Valley)."""
+    zone, zones = mound()
+    make_zone.buildings(zone, zones, Posts(), shuts={(5, 4): FLAG})
+    got = stand(zone)
+    assert all(got[u, 3] >= make_zone.SLAB_TALL + 0.05 for u in range(3, 8)), {u: got.get((u, 3)) for u in range(3, 8)}
+    assert all(got[u, 3] <= 2.4 for u in range(3, 8)), 'a mound, not a tower'
+
+
 def test_a_post_stands_at_each_side_of_a_mound_s_door():
     zone, zones = mound()
     rows, _, taken = make_zone.buildings(zone, zones, Posts())
