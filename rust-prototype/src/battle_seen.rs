@@ -244,6 +244,16 @@ pub enum Must {
     One,
 }
 
+/// Whether a waiting view may be shown, the wild one `far` and the own one `near` standing or not.
+pub fn waiting_may_show(view: View, opening: bool, near: Option<Body>, far: Option<Body>, by: &[Body], safe: Safe) -> bool {
+    // (in the opening, before the own one is out, the one who stands is the moment: whole, or home is shown)
+    if opening && near.is_none() {
+        return may_show(view, Must::Whole, &far.into_iter().collect::<Vec<_>>(), by, safe);
+    }
+    let stand: Vec<Body> = near.into_iter().chain(far).collect();
+    may_show(view, Must::One, &stand, by, safe)
+}
+
 /// Whether `view`, with its own lens, shows its moment: a view that fails is not shown, home is.
 pub fn may_show(view: View, must: Must, subjects: &[Body], others: &[Body], safe: Safe) -> bool {
     let but = |s: Body| -> Vec<Body> { others.iter().copied().filter(|o| *o != s).collect() };
@@ -366,6 +376,22 @@ mod tests {
             let view = View { eye: [-0.3, 2.0, 5.0], forward: unit([0., -0.9, -0.4]), fov: 0.8 };
             assert!(view.on_screen(red().feet, safe().aspect).is_some_and(|(x, y)| (0. ..=1.).contains(&x) && y < 0.5), "RED's feet in the top half, sizes {p:?}");
             assert!(!may_show(view, Must::One, &[n, f], &[red()], safe()), "a view of the floor is shown, sizes {p:?}");
+        }
+    }
+
+    #[test]
+    fn until_the_own_one_is_out_a_battle_s_opening_shows_the_one_standing_whole() {
+        // BUG-5e1a7bb6: from the field's first picture to the button the wild one whole. A waiting view that only keeps it (its
+        // feet under the text box) is one for later, between the moves of two who stand.
+        for p in PAIRS {
+            let foe = body(FAR, p[1]);
+            let home = home(&Row { near: None, ..row(p, &[]) }, safe());
+            let cut = (1..60).map(|n| View { forward: unit([home.forward[0], home.forward[1] + n as f32 * 0.005, home.forward[2]]), ..home })
+                .find(|v| !seen(*v, foe, &[], safe()) && kept(*v, foe, &[], safe()))
+                .unwrap_or_else(|| panic!("no view cuts it, sizes {p:?}"));
+            assert!(!waiting_may_show(cut, true, None, Some(foe), &[], safe()), "the opening shows it cut, sizes {p:?}");
+            assert!(waiting_may_show(home, true, None, Some(foe), &[], safe()), "home is refused, sizes {p:?}");
+            assert!(waiting_may_show(cut, false, None, Some(foe), &[], safe()), "between moves the one kept is enough, sizes {p:?}");
         }
     }
 
