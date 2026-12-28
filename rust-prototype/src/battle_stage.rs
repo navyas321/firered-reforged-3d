@@ -3659,7 +3659,8 @@ pub(super) fn light_hides(light: bool, chosen: Option<(usize, f32)>) -> bool {
 /// light's hiding is refused.
 fn light_shot<P: Copy>(light: bool, own: Option<P>, waiting: Option<P>, passes: impl FnOnce(&P) -> bool) -> (Option<P>, bool) {
     let clip = own.or(waiting).filter(|p| passes(p));
-    (clip, !light_hides(light, own.map(|_| (0, 0.))) && light)
+    // (its own view is shown only where the light has one and it passed)
+    (clip, light && !light_hides(light, own.filter(|_| clip.is_some()).map(|_| (0, 0.))))
 }
 
 /// The home view as it is played: on the field it passes the sight test as every other shot does (the spot was chosen by another view
