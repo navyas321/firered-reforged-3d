@@ -67,13 +67,15 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
         fade.placed_at = None;
         fade.white = field.fade.take_white();
         fade.fresh = true;
-        if fade.root.is_none() {
+        if let Some(root) = fade.root {
+            c.entity(root).insert(GlobalZIndex(field.fade.cover_z()));
+        } else {
             let root = c
                 .spawn((
                     Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
                     BackgroundColor(if fade.white { Color::WHITE } else { Color::BLACK }),
-                    // Over the scene and the field's HUD, under the menus and the text box's question.
-                    GlobalZIndex(super::ui_tokens::MENU_Z - 1),
+                    // Over the scene and the field's HUD, under the menus; under the text box while a line is said on black.
+                    GlobalZIndex(field.fade.cover_z()),
                 ))
                 .id();
             fade.root = Some(root);

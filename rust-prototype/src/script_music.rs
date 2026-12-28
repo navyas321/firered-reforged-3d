@@ -352,6 +352,8 @@ pub struct ScriptFade {
     pub count: u32,
     /// A script warped away from a screen held white: the new map lifts from white (fade.rs takes this once).
     carry_white: bool,
+    /// A line is said on the held black (the whiteout's "scurried back home"): the covers lie under the text box until the next fade.
+    words: bool,
 }
 
 impl ScriptFade {
@@ -365,6 +367,7 @@ impl ScriptFade {
         self.delay = delay;
         self.elapsed = Some(0.);
         self.held = None;
+        self.words = false;
         self.count += 1;
     }
 
@@ -373,6 +376,13 @@ impl ScriptFade {
         self.mode = FADE_TO_BLACK;
         self.elapsed = None;
         self.held = Some(FADE_TO_BLACK);
+        self.words = true;
+    }
+
+    /// The layer of a cover over the field (this fade's and the way-through's, fade.rs): over the scene and the HUD, under the menus;
+    /// while a line is said on black, under the text box (BUG-5e1a7bd4: the line was drawn behind the black and never seen).
+    pub fn cover_z(&self) -> i32 {
+        if self.words { super::ui_tokens::WORDS_COVER_Z } else { super::ui_tokens::MENU_Z - 1 }
     }
 
     /// The fade is under way (IsPaletteNotActive is false): the script waits.
@@ -457,14 +467,15 @@ pub struct FadeOverlay;
 
 /// The colour over everything while a fade runs or holds: over the scene and the field's HUD, under the menus (as the way-through
 /// fade of fade.rs), so no layer changes its order.
-pub fn draw(mut c: Commands, field: Res<super::field_screen::Field>, mut overlay: Query<(Entity, &mut BackgroundColor), With<FadeOverlay>>) {
+pub fn draw(mut c: Commands, field: Res<super::field_screen::Field>, mut overlay: Query<(Entity, &mut BackgroundColor, &mut GlobalZIndex), With<FadeOverlay>>) {
     let (white, alpha) = field.fade.shown(field.ferry_frames);
     match overlay.single_mut() {
-        Ok((entity, mut fill)) => {
+        Ok((entity, mut fill, mut layer)) => {
             if alpha <= 0. {
                 c.entity(entity).despawn();
             } else {
                 fill.0 = overlay_color(white, alpha);
+                layer.0 = field.fade.cover_z();
             }
         }
         Err(_) => {
@@ -473,7 +484,7 @@ pub fn draw(mut c: Commands, field: Res<super::field_screen::Field>, mut overlay
                     FadeOverlay,
                     Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() },
                     BackgroundColor(overlay_color(white, alpha)),
-                    GlobalZIndex(super::ui_tokens::MENU_Z - 1),
+                    GlobalZIndex(field.fade.cover_z()),
                 ));
             }
         }
@@ -630,6 +641,13 @@ mod tests {
     #[test]
     fn a_screen_fade_takes_firereds_frames_and_a_fade_out_holds() {
         assert_eq!((fade_frames(0), fade_frames(1), fade_frames(-2)), (23., 31., 15.));
+        // A whiteout's line is said on the held black: the covers lie under the text box (z 100), back over it at the next fade.
+        let mut f = ScriptFade::default();
+        assert!(f.cover_z() > 100);
+        f.hold_black();
+        assert!(f.is_held() && f.cover_z() < 100 && f.cover_z() > crate::ui_tokens::FIELD_HUD_Z, "{}", f.cover_z());
+        f.start(FADE_FROM_BLACK, 0);
+        assert!(f.cover_z() > 100);
         let mut f = ScriptFade::default();
         f.start(FADE_TO_BLACK, 0);
         f.tick(22.);
