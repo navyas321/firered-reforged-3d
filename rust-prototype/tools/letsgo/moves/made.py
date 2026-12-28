@@ -1637,10 +1637,11 @@ def leave_out(move, models, names):
     move['steps'] = [s for s in move['steps'] if not (s['do'].startswith('model') and s.get('handle') in handles)]
 
 
-def bare_models(models, out_dir, held, materials):
+def bare_models(models, out_dir, held, materials, looks=()):
     """The names of `models` with a material that lays several pictures (FxMulti01) while the made .glb holds none: the pictures
     are its shape and cover, so drawn like that it is a flat sheet of one colour, and it is left undrawn until they are read. A
-    lookup table of its shading is no picture. (A plain body, FxDefault01, has had its picture read: its colour is the one it names.)"""
+    lookup table of its shading is no picture. (A plain body, FxDefault01, has had its picture read: its colour is the one it names.)
+    A material drawn by its own program (`looks`, by the .glb) reads its pictures there and holds none in the .glb."""
     import struct
     bare = []
     for name, file in models.items():
@@ -1650,6 +1651,8 @@ def bare_models(models, out_dir, held, materials):
             size = struct.unpack_from('<I', f.read(20), 12)[0]
             if json.loads(f.read(size)).get('images'):
                 continue
+        if any('program' in one for one in (looks.get(file, {}) if looks else {}).values()):
+            continue
         source = held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source']
         if any('Table' not in slot for m in materials(source) if m.get('shader') == 'FxMulti01' for slot, *_ in m.get('maps', ())):
             bare.append(name)
@@ -2213,7 +2216,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             held.add(number)
             continue
         # The rest of the move plays without them.
-        bare = bare_models(made['models'], out_dir, manifest.get('models', {}), lambda source: materials_of(waza, source))
+        bare = bare_models(made['models'], out_dir, manifest.get('models', {}), lambda source: materials_of(waza, source), made['looks'])
         if bare:
             print('  models left undrawn (no pictures):', number, ', '.join(bare))
             files = [made['models'][n] for n in bare]
