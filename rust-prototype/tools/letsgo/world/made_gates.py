@@ -24,6 +24,9 @@ def parts(kind, length):
     if kind == 'dress_studs':      # FireRed's two rows of studs on a Tanoby block's south face, over dress_wall's z 0.5
         return [(kind_, (x - w, x + w, y - h, y + h, 0.5, out)) for y in (0.2, 0.52) for x in (-0.25, 0.25)
                 for kind_, r, out in (('stud_ring', 0.125, 0.53), ('stud_blue', 0.072, 0.55)) for w, h in ((r, r * 0.45), (r * 0.78, r * 0.78), (r * 0.45, r))]
+    if kind == 'stone_post':      # the pale post at each side of a door in a mound: round, a domed top
+        return [('stone', (-w, w, y0, y1, -d, d)) for r, y0, y1 in ((0.35, 0.0, 1.3), (0.27, 1.3, 1.42), (0.15, 1.42, 1.5))
+                for w, d in ((r, r * 0.45), (r * 0.78, r * 0.78), (r * 0.45, r))]
     if kind == 'floor_lamp':      # a round-enough orange lamp lying on a counter's top
         return [('lamp_orange', (-0.11, 0.11, 0.0, 0.05, -0.08, 0.08)), ('lamp_orange', (-0.08, 0.08, 0.0, 0.05, -0.11, 0.11))]
     if kind == 'wall_phone':      # on the wall behind it (z 0): its box, the handset across it

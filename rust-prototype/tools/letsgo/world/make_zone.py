@@ -2409,6 +2409,12 @@ def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, plug=None):
             foot, ends = hall_cells(zone.get('cells', []), x, z)
             if foot:
                 kind = 'ferry'
+        if cave and [x, z, 'door'] in zone.get('shut_ways', ()):      # a door of its own in FireRed's mound: no gatehouse in either state
+            theirs, used, posted = mound_door(zone, door, pieces)
+            rows += theirs
+            files |= used
+            cells |= posted
+            continue
         if not kind or kind not in table:
             continue
         found = pieces.building(table[kind]['from'], table[kind]['door'], *([made_buildings.gate] if cave else []))
@@ -3548,7 +3554,8 @@ def boulder_blocks(zone):
         if (walls[z][x] == 'w' and any(walked(x + a, z + b) for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)))
                 and not any(water(x + a, z + b) for a in (-1, 0, 1) for b in (-1, 0, 1))):
             found.append(({(x, z)}, x, z, 1))
-    return [d for d in drawn if d[0] <= {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#'}] + found
+    posts = {(x + a, z) for x, z, way in zone.get('shut_ways', ()) if way == 'door' for a in (-1, 1)}      # a post stands there (mound_door)
+    return [d for d in drawn + found if d[0] <= {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#'} and not d[0] & posts]
 
 
 def under_boulders(zone):
@@ -4649,6 +4656,33 @@ def wear_of(chosen, role):
     if role == 'pit':
         return chosen.get('wall')
     return None if role in ('wall', 'lid', 'shore', 'frost') else chosen.get('ground')
+
+
+SLAB_TALL = 1.48      # cells: the height of the slab (Let's Go's kairiki_wall, one cell wide) that shuts a door in its mound
+
+
+def mound_door(zone, door, pieces):
+    """(rows, files, the cells the posts stand in) of a way FireRed draws as a door of its own in a mound: Let's Go's dark doorway, the slab's
+    size, in the cell north of the door cell (its mouth on the door cell's north edge), and a post on each cell beside it that FireRed draws
+    one (`walls` w). The layers' slab stands in the mouth until the gate opens; the zone says the box the ground is cut by."""
+    x, z = door['cells'][0]
+    height = zone['heights'][z][x] / UNITS if zone.get('heights') else 0.0
+    rows, files, posted = [], set(), set()
+    dark = pieces.doorway(black=True)
+    if dark:
+        rows.append(dict(model=dark[0], at=[x + 0.5, round(height + dark[2] * SLAB_TALL / DARK_TALL + 0.02, 4), z - 0.5], turn=0,
+                         scale=[1.0, round(SLAB_TALL / DARK_TALL, 4), round(1 / DARK_DEEP, 4)], way=door['id']))
+        files |= {dark[0], *dark[1]}
+    zone.setdefault('mouth_boxes', []).append([float(x), x + 1.0, height, round(height + SLAB_TALL, 4), z - 1.0, float(z)])
+    zone.setdefault('mouth_darks', []).append(z - 1.0)
+    zone.setdefault('mound_doors', []).append([x, z])
+    for a in (-1, 1):
+        if 0 <= x + a < len(zone['walls'][z]) and zone['walls'][z][x + a] == 'w':
+            uri, used, _, _ = pieces.by_rule('stone_post')
+            rows.append(dict(model=uri, at=[x + a + 0.5, height, z + 0.65], turn=0, scale=[1, 1, 1]))
+            files |= {uri, *used}
+            posted.add((x + a, z))
+    return rows, files, posted
 
 
 def within(model, rect):

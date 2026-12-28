@@ -113,3 +113,39 @@ def test_nothing_of_the_plug_lies_past_its_cells():
     got = make_zone.within(slab, (1.0, 4.0, 2.0, 5.0))
     pts = [p for f in made_edges.faced(got, lambda bone, p, normal=False: list(p) if normal else [v / made_ground.UNITS for v in p], '') for p in f[6]]
     assert min(p[0] for p in pts) == 1.0 and max(p[0] for p in pts) == 4.0 and min(p[2] for p in pts) == 2.0 and max(p[2] for p in pts) == 5.0
+
+
+def mound():
+    """A mound five wide and four deep in a pond, a door in its foot row between two cells FireRed draws a post on, a walk south of it."""
+    cells = ['~' * 11] + ['~~~#####~~~'] * 3 + ['~~~##.##~~~', '~~~~~.~~~~~']
+    walls = [' ' * 11] + ['   rrrrr   '] * 3 + ['   rw wr   ', ' ' * 11]
+    zone = dict(zone='pond', kind='route', width=11, height=6, cells=cells, walls=walls, heights=[[0] * 11 for _ in cells],
+                floor=[' ' * 11] * 4 + ['     p     '] * 2, floor_kinds={'p': 'path'}, doors=[dict(id='pond:door:0', cells=[[5, 4]], to='hole')], shut_ways=[[5, 4, 'door']])
+    return zone, {'pond': zone, 'hole': dict(kind='cave')}
+
+
+class Posts(Gates):
+    def by_rule(self, kind, length=1):
+        return 'pieces/%s.glb' % kind, set(), 0, True
+
+
+def test_a_door_in_a_mound_gets_no_gatehouse():
+    zone, zones = mound()
+    rows, _, _ = make_zone.buildings(zone, zones, Posts(), shuts={(5, 4): FLAG})
+    assert not any(r.get('house') for r in rows) and 'mouths' not in zone and zone['mound_doors'] == [[5, 4]]
+    [dark] = [r for r in rows if r.get('way') == 'pond:door:0']
+    assert dark['model'] == 'pieces/dark.glb' and dark['scale'][0] == 1.0 and dark['scale'][1] * make_zone.DARK_TALL <= make_zone.SLAB_TALL + 1e-3
+    assert dark['at'][0] == 5.5 and dark['at'][2] == 3.5
+    assert zone['mouth_boxes'] == [[5.0, 6.0, 0.0, make_zone.SLAB_TALL, 3.0, 4.0]] and zone['mouth_darks'] == [3.0]
+
+
+def test_a_post_stands_at_each_side_of_a_mound_s_door():
+    zone, zones = mound()
+    rows, _, taken = make_zone.buildings(zone, zones, Posts())
+    posts = [r for r in rows if r['model'] == 'pieces/stone_post.glb']
+    assert sorted((r['at'][0], r['at'][2]) for r in posts) == [(4.5, 4.65), (6.5, 4.65)] and {(4, 4), (6, 4)} <= taken
+    boxes = [b for _, b in made_gates.parts('stone_post', 1)]
+    assert 1.4 <= max(b[3] for b in boxes) <= 1.6 and max(b[1] - b[0] for b in boxes) == 0.7
+    lawn = dict(zone, cells=['.....', '..#..', '.....'], walls=['     ', '  w  ', '     '], width=5, height=3)
+    assert {c for group, _, _, _ in make_zone.boulder_blocks(dict(lawn, shut_ways=[])) for c in group} == {(2, 1)}
+    assert not make_zone.boulder_blocks(dict(lawn, shut_ways=[[1, 1, 'door']]))
