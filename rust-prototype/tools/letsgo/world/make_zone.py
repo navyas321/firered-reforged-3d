@@ -3791,6 +3791,29 @@ def cover_at(cover, x, z):
     return out
 
 
+# the lamps of a Trainer Tower floor's stand, a floor: how many in FireRed's upper and lower row of dots
+TOWER_LAMPS = {1: (0, 1), 2: (0, 2), 3: (1, 2), 4: (2, 2), 5: (3, 2), 6: (3, 3), 7: (4, 3), 8: (4, 4)}
+STAND_FRONT = 0x382      # the middle of the stand's front row (FireRed's trainer_tower tiles)
+
+
+def tower_lamps(world, zone, tiles):
+    """(the orange lamps on a Trainer Tower floor's stand, their files): as many as its floor, on the counter's top in the row behind its front
+    (FireRed draws 1 to 8 dots there; BUG-5e1a7b85)."""
+    named = re.fullmatch(r'trainer_tower_([1-8])f', str(zone.get('zone')))
+    front = [(x, z) for z, row in enumerate(tiles or ()) for x, tile in enumerate(row) if tile == STAND_FRONT]
+    if not named or not front:
+        return [], set()
+    shape, settings, folder = made_gates.own('floor_lamp', 1)
+    data, _ = zone_glb(shape, settings, Pictures(world, folder), 'piece', {'piece': (0, 0, 1, 1)})
+    shutil.rmtree(folder, ignore_errors=True)
+    uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+    write(os.path.join(world, uri), data)
+    x, z = front[0]
+    out = [dict(model=uri, at=[round(x + 0.5 + (i - (many - 1) / 2) * 0.45, 4), made_rooms.COUNTER, z - 1 + down], turn=0, scale=[1, 1, 1], dress=True)
+           for many, down in zip(TOWER_LAMPS[int(named[1])], (0.3, 0.7)) for i in range(many)]
+    return out, {uri, *worn(data)}
+
+
 def shapeless(data):
     """Whether every corner of the .glb `data` reads one point of its second coordinates: a card that takes its shape from a picture has none
     there and is drawn as the flat polygon it is."""
@@ -6125,7 +6148,8 @@ class Maker:
                         walls_, their_walls, walled = room_walls(world, laid, walled_in, laid['cells'], set(taken),
                                                              {tuple(a['cell']) for what, a in asked[name] if what == 'act' and a['behavior'] == COUNTER_BEHAVIOUR} | here['counters'],
                                                              here['posts'], stairwells(zone))
-                        return base + walls_ + dressed(laid, dress, set(taken) | walled, busy, ground=not base, under=housed), theirs | their_walls
+                        lamps, their_lamps = tower_lamps(world, zone, tiles)
+                        return base + walls_ + lamps + dressed(laid, dress, set(taken) | walled, busy, ground=not base, under=housed), theirs | their_walls | their_lamps
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
                         of_form, theirs = whole(other['cells'], tiles_of_form.get(form, ()))
                         files |= theirs
