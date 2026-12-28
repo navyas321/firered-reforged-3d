@@ -5975,7 +5975,9 @@ def test_a_tanoby_chamber_has_fire_red_s_sandy_floor_and_jade_stone(tmp_path, mo
         table = json.load(f)
     assert table['kinds']['room_tanoby']['skin'] == 'tanoby'
     rows = {row['over'][0]: row for row in table['skins']['tanoby']}
-    assert set(rows) == {'floor01_t005r03', 'wall01_t005r03'}
+    assert set(rows) == {'floor01_t005r03', 'wall01_t005r03', 'tombwhite01_t005r03'}
+    assert table['kinds']['room_tanoby']['cap'] == 'tombwhite01_t005r03', 'the walls\' tops are a stone of their own'
+    assert min(rows['tombwhite01_t005r03']['gain']) > max(rows['wall01_t005r03']['gain']), 'pale on top, dark in front, as FireRed draws them'
     world, theirs, out = tmp_path / 'world', tmp_path / 'theirs', tmp_path / 'out'
     for folder in (world / 'zones', theirs, out):
         folder.mkdir(parents=True)

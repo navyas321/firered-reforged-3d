@@ -31,7 +31,11 @@ def stair_rise(zone, stairs, x, z):
     high = lambda zz: zone['heights'][zz][x] / 100 if 'heights' in zone and 0 <= zz < len(zone['cells']) and zone['cells'][zz][x] != '#' else None
     north, south = high(z0 - 1), high(z1 + 1)
     if north is not None and south is not None:
-        return (north - south) / (z1 - z0 + 1)
+        rise = (north - south) / (z1 - z0 + 1)
+        # the plan's own middle of the head cell says the climb where the ground at the foot lies lower than the flight ends: else one column
+        # of a flight climbed nearly twice its neighbour's and it stood as two halves (BUG-5e1a7bc1)
+        said = 2 * (north - zone['heights'][z0][x] / 100) if 'heights' in zone else rise
+        return said if 0 < said < rise - 0.05 else rise
     # an end is shut (a sign stone at the head): the column beside it in the same flight says the climb, or one flight had two heights
     for way in (-1, 1):
         n = x + way
@@ -383,6 +387,12 @@ def rock_field(zone):
         if (x, z) in out and heights[z][x] / 100 > out[x, z][0]:
             out[x, z] = (round(heights[z][x] / 100, 4), out[x, z][1])
     stood_behind_mouths(zone, rock, tops, out)
+    # a rock cell no walk touches is rock to look at, not the beach carried on: level with the walk and laid as sand it was a wall nobody
+    # saw (BUG-5e1a7bd7); the cells a walk touches keep their ground, the maker stands a rock on them (make_zone.made_blocked)
+    walked = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '#~ '
+    for (x, z), (high, ground) in list(out.items()):
+        if ground == 'sand' and not any(walked(x + a, z + b) for a in (-1, 0, 1) for b in (-1, 0, 1)):
+            out[x, z] = (high, 'rock')
     return tops, out
 
 

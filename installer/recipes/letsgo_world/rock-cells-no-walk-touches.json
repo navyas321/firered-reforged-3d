@@ -1,0 +1,16 @@
+{
+  "id": "rock-cells-no-walk-touches",
+  "areas": [
+    "bond_bridge",
+    "five_island",
+    "five_isle_meadow",
+    "navel_rock_exterior",
+    "safari_zone_west",
+    "tanoby_ruins",
+    "three_isle_port",
+    "two_island"
+  ],
+  "changes": "Rock that no walk touches is drawn as rock, not as the beach carried on",
+  "gains": "Rock stands to be seen where the way is shut",
+  "at": "2.2.5"
+}
