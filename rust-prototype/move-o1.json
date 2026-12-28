@@ -1057,7 +1057,7 @@
     "flame_burst"
    ],
    "steps": [],
-   "settled_at": 1,
+   "settled_at": 7,
    "signature": "9fec6098df57"
   },
   "MOVE_EARTHQUAKE": {
@@ -2025,7 +2025,7 @@
    "steps": [
     "gHorizontalLungeSpriteTemplate"
    ],
-   "settled_at": 5,
+   "settled_at": 1,
    "signature": "d982e650c68d"
   },
   "MOVE_KARATE_CHOP": {
@@ -3592,7 +3592,7 @@
     "gSlideMonToOffsetSpriteTemplate",
     "gSlideMonToOriginalPosSpriteTemplate"
    ],
-   "settled_at": 2,
+   "settled_at": 5,
    "signature": "939681c34be3"
   },
   "MOVE_SLACK_OFF": {
@@ -5498,15 +5498,15 @@
    "power": 75,
    "by_damage": false,
    "forms": [
-    "needle",
-    "splat",
-    "charge_orb",
-    "sparkles"
+    "splat"
    ],
-   "steps": [],
-   "settled_at": 1,
-   "signature": "b02ec610969b",
-   "like": "MOVE_LEECH_LIFE"
+   "steps": [
+    "gSlideMonToOffsetSpriteTemplate",
+    "gSlideMonToOriginalPosSpriteTemplate"
+   ],
+   "settled_at": 5,
+   "signature": "bb5cc6a21aa0",
+   "like": "MOVE_SKY_UPPERCUT"
   },
   "MOVE_DRILL_RUN": {
    "type": "GROUND",
@@ -6005,15 +6005,14 @@
    "power": 100,
    "by_damage": false,
    "forms": [
-    "foot",
-    "splat"
+    "fist",
+    "splat",
+    "flame_burst"
    ],
-   "steps": [
-    "gHorizontalLungeSpriteTemplate"
-   ],
-   "settled_at": 5,
-   "signature": "3bde3536c921",
-   "like": "MOVE_JUMP_KICK"
+   "steps": [],
+   "settled_at": 7,
+   "signature": "9ece74b07d56",
+   "like": "MOVE_DYNAMIC_PUNCH"
   },
   "MOVE_HEADLONG_RUSH": {
    "type": "GROUND",
@@ -6038,14 +6037,13 @@
    "power": 150,
    "by_damage": false,
    "forms": [
-    "dust",
-    "rocks",
+    "glow_user",
     "splat"
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "238db2d43efb",
-   "like": "MOVE_ROLLOUT"
+   "signature": "8fb2fcab07c8",
+   "like": "MOVE_HEADBUTT"
   },
   "MOVE_HEALING_WISH": {
    "type": "PSYCHIC",
@@ -7700,13 +7698,13 @@
    "power": 80,
    "by_damage": false,
    "forms": [
-    "fist",
+    "glow_user",
     "splat"
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "0e6dbe5317ac",
-   "like": "MOVE_MEGA_PUNCH"
+   "signature": "2efce1933649",
+   "like": "MOVE_HEADBUTT"
   }
  }
 }

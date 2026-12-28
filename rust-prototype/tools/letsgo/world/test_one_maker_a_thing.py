@@ -169,3 +169,10 @@ def test_every_room_kind_a_tileset_wears_is_made():
     with open(os.path.join(HERE, 'dress.json'), encoding='utf-8') as f:
         table = json.load(f)
     assert not {kind for kind in table['room_sets'].values() if kind.startswith('room')} - set(table['made'])
+
+
+def test_a_rest_house_s_stools_are_round_stools_without_a_back():
+    """FireRed's tile 291 is a round stool; Let's Go's swivel chair with a back stood there (BUG-5e1a7b85)."""
+    import made_tiled
+    rows = made_tiled.of_tiles(layout((3, 7, 0x291), (8, 7, 0x291)), 'safari_zone_building')['rows']
+    assert [(r['cells'], r['from'], r['part']) for r in rows] == [([x, 7, 1, 1], 'r005r0101', 'chair05_01') for x in (3, 8)]

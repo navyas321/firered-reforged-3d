@@ -1,0 +1,1 @@
+{"id": "rest-house-counter-end", "areas": ["safari_center_rest_house", "safari_east_rest_house", "safari_north_rest_house", "safari_west_rest_house"], "changes": "A counter that ends at a room's south wall closes its end", "gains": "No black hole at the end of the Safari Zone rest houses' counter", "at": "2.2.5"}
