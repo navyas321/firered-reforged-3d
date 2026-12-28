@@ -3864,9 +3864,12 @@ mod texture_count_tests {
         // The file system is asked off the main thread (BUG-26f13216): the kept facts answer while the check runs, and the file is read again
         // once it has ended and found the file changed.
         assert_eq!(infos.get("letsgo/a.glb", &path), Some(first.clone()), "the kept facts answer while the check runs");
-        // (no deadline: what is waited on is the change being seen; a run that hangs is the run watch's)
+        // (3,000 tries of 10 ms: far past what a loaded PC needs, and an end the test fails on where the change is never seen)
+        let mut tries = 0;
         while infos.get("letsgo/a.glb", &path).is_some() {
-            std::thread::yield_now();
+            tries += 1;
+            assert!(tries <= 3000, "the changed file was never seen");
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert_eq!(infos.reads, 2, "a changed file is read again, once");
         read_done(&infos, "letsgo/a.glb");
