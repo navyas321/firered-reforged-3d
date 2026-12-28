@@ -594,6 +594,7 @@ pub(super) fn cache(
     session: Res<persistence::Session>,
     s: Res<Simulation>,
     field: Res<field_screen::Field>,
+    battle: Res<battle_screen::Screen>,
     roots: Query<&Character>,
 ) {
     let cache = &mut *cache;
@@ -604,8 +605,9 @@ pub(super) fn cache(
             }
         }
     }
-    // Team: always.
-    let team: Vec<String> = session.state.party.iter().filter_map(|m| cache.species.get(&m.species).cloned()).collect();
+    // Team: always. In a battle the other side's whole team with it, from its start.
+    let mut team: Vec<String> = session.state.party.iter().filter_map(|m| cache.species.get(&m.species).cloned()).collect();
+    team.extend(field.foe_kinds(&battle));
     // On entering a map: every kind in its wild table, warmed one per frame.
     let near = maps_to_warm(&s.world, &s.game.map, (s.game.position.0, s.game.position.1));
     if cache.near != near {

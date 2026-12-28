@@ -772,7 +772,14 @@ impl Field {
     /// The kinds the other side brings to the battle that is on, known from its start: what the models are loaded and warmed by
     /// (a later one was first asked for as it came out, its flame 1.3 s late).
     pub(super) fn foe_kinds(&self, screen: &super::battle_screen::Screen) -> Vec<String> {
-        screen.battle.mons.get(1).filter(|_| screen.active).map(|m| m.kind_key()).into_iter().collect()
+        if !screen.active {
+            return Vec::new();
+        }
+        // (a single's bench is the field's; a double's whole party stands in the battle's own order)
+        let mut kinds: Vec<String> = self.trainer_bench.iter().chain(&screen.battle.party_order[1]).chain(screen.battle.mons.get(1)).map(|m| m.kind_key()).collect();
+        kinds.sort();
+        kinds.dedup();
+        kinds
     }
     /// The trainer's party slot of the Pokemon in battle.
     pub(super) fn foe_active_index(&self) -> usize {
