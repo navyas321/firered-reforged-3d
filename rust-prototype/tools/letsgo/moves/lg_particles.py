@@ -575,7 +575,8 @@ def own_turn(e, block):
     card. A mesh born half turned has its `turn3` already. The emitter's own turn is laid on a mesh only where its stand byte keeps
     it in the emitter's frame (3 to 6); one that faces the eye (0, 2, 7: the stat rise's rings, which lie level) takes the
     particle's turn and chance alone, and the emitter's turn places its births only."""
-    if 'mesh' not in e or 'turn3' in e:
+    # (a card that stands in its emitter's plane takes them too: each particle tipped by chance)
+    if ('mesh' not in e and e.get('draw') != 'own') or 'turn3' in e:
         return e
     born, chance = _three(block, 0x700), _three(block, 0x710)
     held = block[0x8aa] in (3, 4, 5, 6)

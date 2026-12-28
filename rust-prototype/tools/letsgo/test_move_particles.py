@@ -1821,3 +1821,13 @@ def test_a_picture_scale_of_nothing_by_nothing_is_no_scale_given(monkeypatch):
     monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
     bd_particles.read(b'')
     assert turned == {'e1': (0.0, 1.0, 1.0), 'e2': (0.0, 2.0, 1.0), 'e3': (0.0, 0.0, 1.0)}
+
+
+def test_a_standing_cards_turn_at_birth_by_chance_is_kept():
+    from moves import lg_particles
+    block = bytearray(0xac0)
+    block[0x8aa] = 3
+    struct.pack_into('<3f', block, 0x710, 0.0, 6.2832, 0.0)
+    e = lg_particles.own_turn({'draw': 'own'}, bytes(block))
+    assert e['turn3'][1] == [6.2832, 1.0], e
+    assert 'turn3' not in lg_particles.own_turn({'draw': 'upright'}, bytes(block))
