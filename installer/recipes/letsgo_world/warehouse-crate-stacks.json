@@ -1,0 +1,9 @@
+{
+ "id": "warehouse-crate-stacks",
+ "areas": [
+  "rocket_warehouse"
+ ],
+ "changes": "In an added room, FireRed's crate stacks take Let's Go's crate, one a cell",
+ "gains": "The Rocket Warehouse has its crates again",
+ "at": "2.2.8"
+}
