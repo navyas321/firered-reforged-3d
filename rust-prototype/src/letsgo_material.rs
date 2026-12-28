@@ -1200,6 +1200,12 @@ pub(super) fn water_ready(mut c: Commands, materials: Res<Assets<FieldMaterial>>
         }
     }
 }
+/// The look program's log only (`--shots`): what a mesh still waits for in `swap`, once in 120 frames. A tool line that names why a
+/// PIDGEY in Vermilion's house kept its plain material; put away when that is named.
+fn swap_wait_line(shots: bool, tick: u32, material: Option<&str>, path: &str, why: &dyn Fn() -> String) -> Option<String> {
+    (shots && tick % 30 == 0).then(|| format!("[swap-wait] {} of {path}: {}", material.unwrap_or("a material"), why()))
+}
+
 pub(super) fn swap(
     mut c: Commands,
     meshes: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &GltfMaterialExtras, Option<&bevy::gltf::GltfMaterialName>), (Without<LgSeen>, Without<LgUnswappable>)>,
@@ -1223,6 +1229,7 @@ pub(super) fn swap(
     if *tick % 120 == 0 {
         cache.retain(|(id, _), _| standard.get(*id).is_some());
     }
+    let shots = std::env::args().any(|a| a == "--shots");
     for (entity, material, extras, material_name) in &meshes {
         // A piece's material is shared by every zone that places it, under a roof or not: one field material for each.
         let sky = std::iter::successors(Some(entity), |e| parents.get(*e).ok().map(ChildOf::parent)).take(65).any(|e| under.contains(e));
@@ -1270,7 +1277,15 @@ pub(super) fn swap(
             c.entity(entity).try_insert(LgUnswappable);
             continue;
         };
-        let Some(base) = standard.get(&material.0) else { continue };
+        let said = |why: &dyn Fn() -> String| {
+            if let Some(line) = swap_wait_line(shots, *tick, material_name.map(|n| n.0.as_str()), &path.to_string(), why) {
+                eprintln!("{line}");
+            }
+        };
+        let Some(base) = standard.get(&material.0) else {
+            said(&|| format!("its standard material {:?} is gone", material.0.id()));
+            continue;
+        };
         let kind = lg["kind"].as_u64().unwrap_or(0) as u32;
         let slots: Vec<i64> = lg["tex"].as_array().into_iter().flatten().map(|x| x.as_i64().unwrap_or(-1)).collect();
         // Each texture from what holds it (BL-3287); one not taken yet waits, so no request reads the whole file for it, and so does every
@@ -1285,6 +1300,13 @@ pub(super) fn swap(
         }
         let found: Vec<Option<Tex>> = wanted.iter().map(|&i| (i >= 0).then(|| texture_source(file.as_deref(), waiting, i as usize))).collect();
         if found.iter().any(|t| matches!(t, Some(Tex::Wait))) {
+            said(&|| {
+                let slots: Vec<i64> = wanted.iter().zip(&found).filter(|(_, t)| matches!(t, Some(Tex::Wait))).map(|(&i, _)| i).collect();
+                match file.as_deref() {
+                    Some(f) => format!("textures {slots:?} not taken (second read under way: {}, reads tried: {}, lost: {:?})", f.again.is_some(), f.tries, f.lost),
+                    None => format!("textures {slots:?}: the file's facts are not read yet"),
+                }
+            });
             if let Some(f) = file {
                 f.needed = true;
             }
@@ -6321,5 +6343,17 @@ mod lawn_tests {
     #[test]
     fn a_whole_ground_s_mark_is_its_own() {
         assert_eq!(ground_mix(&serde_json::json!({"mix": 6})), 5.);
+    }
+}
+
+#[cfg(test)]
+mod swap_wait_tests {
+    /// A player's log does not grow: the line is the look program's alone, and once in 30 frames (a wait of a second is said: a send-out's flame, BUG-5e1a7be0).
+    #[test]
+    fn swap_wait_line_is_said_to_the_look_program_only_and_seldom() {
+        let why = || "textures [2] not taken".to_string();
+        assert_eq!(super::swap_wait_line(false, 120, Some("Body"), "models/x.glb", &why), None);
+        assert_eq!(super::swap_wait_line(true, 121, Some("Body"), "models/x.glb", &why), None);
+        assert_eq!(super::swap_wait_line(true, 150, Some("Body"), "models/x.glb", &why).as_deref(), Some("[swap-wait] Body of models/x.glb: textures [2] not taken"));
     }
 }

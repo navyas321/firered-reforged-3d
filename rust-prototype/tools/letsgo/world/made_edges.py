@@ -209,6 +209,10 @@ def complete(shapes, along, first, length, level, top):
     return True
 
 
+# How far behind its cell's line a leaning side's course stands (made_ground.LEAN - make_zone.PROUD): an inside corner's mitre goes no further.
+STOOD_BACK = 0.35
+
+
 def box_cut(model, faces, line, x0, length, z_at, high, upright, ends=(False, False)):
     """(the cut, (middle x, its level, the z of its crest line, or of a standing wall's own)) of the course of `length` cells from x0 among the
     band `faces`, `high` cells: only what looks out, cut on all sides; None where it is not a whole course."""
@@ -236,7 +240,8 @@ def box_cut(model, faces, line, x0, length, z_at, high, upright, ends=(False, Fa
     if not complete([tri for _, s in pieces for tri in fanned(s)], 0, x0, length, level, top):
         return None
     if any(ends) and not upright:      # at an inside corner the two courses meet in a mitre: a lean longer there, cut on the diagonal
-        lean, foot = max(ahead) - stands, max(ahead)
+        lean = min(max(ahead) - stands, STOOD_BACK)
+        foot = stands + lean
         west, east = x0 - (lean if ends[0] else 0), x0 + length + (lean if ends[1] else 0)
         wide = [(0, west, True), (0, east, False)] + run[2:] + depth
         if ends[0]:
@@ -308,14 +313,14 @@ def straights(model, placed, prefix, length, count, tall=1.2, foot=None, high=No
             crest = [p[2] for p in corners if p[1] >= top_ - 0.05]
             z_at = sum(crest) / len(crest)
         if foot is None and any(ends):      # a leaning course at an inside corner: a lean longer there, cut on the diagonal (box_cut's mitre)
-            foot_z = max(p[2] for p in corners)
-            lean = foot_z - z_at
-            west, east = x0 - (lean if ends[0] else 0), x0 + length + (lean if ends[1] else 0)
+            lean = max(p[2] for p in corners) - z_at
+            back = min(lean, STOOD_BACK)      # the other course's crest stands that far behind the corner: past it this one is a blade
+            west, east = x0 - (back if ends[0] else 0), x0 + length + (back if ends[1] else 0)
             wide = [(0, west, True), (0, east, False)]
             if ends[0]:
-                wide.append(((1.0, 0.0, -1.0), x0 - foot_z, True))
+                wide.append(((1.0, 0.0, -1.0), x0 - z_at - back, True))
             if ends[1]:
-                wide.append(((1.0, 0.0, 1.0), x0 + length + foot_z, False))
+                wide.append(((1.0, 0.0, 1.0), x0 + length + z_at + back, False))
             mine = [f for f in faces if max(p[0] for p in f[6]) > west + 1e-6 and min(p[0] for p in f[6]) < east - 1e-6
                     and level - 0.25 <= f[3][1] and abs(f[3][2] - z_at) <= REACH]
             pieces = [(f, boxed_to(f[6], wide)) for f in mine]
