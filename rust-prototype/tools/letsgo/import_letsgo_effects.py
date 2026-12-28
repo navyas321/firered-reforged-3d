@@ -37,6 +37,7 @@ import lg_particle
 import lg_timeline
 import goes_on
 import model_records
+import par
 
 WAZA = os.path.join('bin', 'battle', 'waza')
 MANIFEST_VERSION = 2   # 2: each part also lists the cameras its timeline names (O4)
@@ -261,6 +262,48 @@ def convert_model(romfs, model_rel, anim_rel, out_path):
         gfpak.read = original
 
 
+def _model(job):
+    """(the motions, the pictures not made, None) of one effect model made by `job` (convert_model's arguments), or
+    (None, None, why) where it does not read."""
+    try:
+        info, gaps = convert_model(*job)
+    except MemoryError:
+        raise
+    except Exception as e:
+        return None, None, '%s %s' % (type(e).__name__, e)
+    return info.get('clips', ()), gaps, None
+
+
+def make_models(romfs, out_dir, wanted):
+    """({stem: its entry of the manifest}, {stem: why it was not made}) of the effect models `wanted` ({stem: the timeline's
+    record of it}), made side by side; one a stopped run finished is taken as it is."""
+    models, failed, jobs = {}, {}, []
+    for stem, md in wanted.items():
+        held = model_records.kept(out_dir, 'lg-' + stem)
+        if held:
+            models[stem] = held
+        else:
+            jobs.append((stem, md))
+
+    def took(i, _job, result):
+        stem, md = jobs[i]
+        clips, gaps, why = result
+        if why:
+            failed[stem] = why
+            return
+        # `textures_not_made` lists the pictures the model names that the .glb lacks: a model with any is
+        # incomplete (`complete` false) and the game must not draw it as if it were whole.
+        models[stem] = dict(file=f'models/{stem}.glb', source=md['file'], animation=md['animation'],
+                            complete=not gaps, textures_not_made=gaps)
+        # The motions the .glb holds, in its order: a move's `model_state` names one.
+        if named_motions(clips):
+            models[stem]['clips'] = clips
+        model_records.keep(out_dir, 'lg-' + stem, models[stem], [models[stem]['file']])
+    par.run_ordered(_model, [(romfs, md['file'], md['animation'], os.path.join(out_dir, 'models', stem + '.glb')) for stem, md in jobs],
+                    memory=True, gate='models', finished=took, again_alone=True, again_name=lambda job: 'effect model ' + os.path.basename(job[1]))
+    return models, failed
+
+
 def type_materials(move_pictures, types):
     """ML-10, by a written rule from the timelines' own file names: the pictures a type's material uses are the ones its moves'
     particle files use more than moves in general do. For a type T and a picture p: n_T(p) the moves of type T that use p, N_T the
@@ -295,6 +338,12 @@ def build(romfs, out_dir):
     wanted_statuses = [(stem, None, parts) for stem, parts in read_status_timelines(romfs, not_read).items()]
     events = read_sequence_timelines(romfs, EVENT_SEQUENCES, not_read)
     wanted_statuses += [(stem, None, parts) for stem, parts in events.items()]
+    wanted_models = {}
+    for _number, _kind, parts in wanted_moves + wanted_statuses:
+        for _part, s in sorted(parts.items()):
+            for md in s['models']:
+                wanted_models.setdefault(os.path.splitext(os.path.basename(md['file']))[0], md)
+    made_models, not_made = make_models(romfs, out_dir, wanted_models)
     for number, kind, parts in wanted_moves + wanted_statuses:
         entry = dict(type=kind, parts={}) if kind else dict(parts={})
         pics = set()
@@ -312,26 +361,11 @@ def build(romfs, out_dir):
                     pics.update(sl['picture'] for sl in e['slots'])
             for md in s['models']:
                 stem = os.path.splitext(os.path.basename(md['file']))[0]
-                if stem not in models and stem not in failed_models:
-                    held = model_records.kept(out_dir, 'lg-' + stem)
-                    if held:
-                        models[stem] = held
-                        continue
-                    try:
-                        _info, gaps = model_records.alone('effect model ' + stem, convert_model, romfs, md['file'], md['animation'], os.path.join(out_dir, 'models', stem + '.glb'))
-                        # `textures_not_made` lists the pictures the model names that the .glb lacks: a model with any is
-                        # incomplete (`complete` false) and the game must not draw it as if it were whole.
-                        models[stem] = dict(file=f'models/{stem}.glb', source=md['file'], animation=md['animation'],
-                                            complete=not gaps, textures_not_made=gaps)
-                        # The motions the .glb holds, in its order: a move's `model_state` names one.
-                        if named_motions(_info.get('clips', ())):
-                            models[stem]['clips'] = _info['clips']
-                        model_records.keep(out_dir, 'lg-' + stem, models[stem], [models[stem]['file']])
-                    except MemoryError:
-                        raise
-                    except Exception as e:
-                        failed_models.append(stem)
-                        print('  model not made:', stem, type(e).__name__, e)
+                if stem in made_models:
+                    models.setdefault(stem, made_models[stem])
+                elif stem not in failed_models:
+                    failed_models.append(stem)
+                    print('  model not made:', stem, not_made[stem])
             for k, v in s['skipped'].items():
                 skipped_total[k] += v
             entry['parts'][part] = {k: s[k] for k in ('first', 'last', 'hit', 'particles', 'models', 'cameras', 'skipped')}
@@ -469,8 +503,9 @@ if __name__ == '__main__':
         else:
             print(f'letsgo_effects trade scene: {len(trade["models"])} models, {len(trade["cameras"])} cameras')
         from moves import made
-        sounds = made.wwise.of_game(os.path.join(romfs, *made.LG_BANKS.split('/')), "Let's Go's")
-        done = made.make(os.path.join(romfs, WAZA), out, manifest, sounds=sounds)
+        banks = os.path.join(romfs, *made.LG_BANKS.split('/'))
+        sounds = made.wwise.of_game(banks, "Let's Go's")
+        done = made.make(os.path.join(romfs, WAZA), out, manifest, sounds=sounds, sounds_in=banks, workers=None)
         print(f'letsgo_effects cries of the added kinds: {len(added_cries(*sounds, out)) if sounds else 0}')
         print(f'letsgo_effects moves played as the game made them: {len(done)}')
         print(f'letsgo_effects: {len(manifest["moves"])} moves, {len(manifest["pictures"])} pictures, {len(manifest["models"])} models; '
