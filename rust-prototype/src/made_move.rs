@@ -2353,7 +2353,7 @@ impl Made {
             let pos = place(age);
             // The way it flies, from a frame of its own path about its emitter: a beam flies 0.00002 m a frame only to say its way, less than the
             // sway of the node it goes with, and lost in a battle's own numbers (its stage stands 4000 m off).
-            let flight: Option<([f32; 3], f32)> = (e.draw == "stretched").then(|| {
+            let flight: Option<([f32; 3], f32)> = (e.draw == "stretched" || e.draw == "along").then(|| {
                 let (a, b) = (self.flown(s, e, &r, born, born + (age - 1.).max(0.), frame), self.flown(s, e, &r, born, born + age.max(1.), frame));
                 let yaw = origin(if follows { frame } else { born }).1;
                 let roll = self.set_roll(s.handle, if follows { frame } else { born });
@@ -2453,7 +2453,7 @@ impl Made {
         });
         // A stretched mesh lies along its flight, and the emitter's turn is in the way it flies. Its own are left: the chance turn
         // and the spin about its length, and a half turn about x, which lays it end for end.
-        let turn3 = if e.draw == "stretched" && e.mesh.is_some() {
+        let turn3 = if (e.draw == "stretched" || e.draw == "along") && e.mesh.is_some() {
             turn3.map(|_| {
                 let born = e.turn3.filter(|t| t[1][1] != 0.).map_or(0., |t| t[1][0] * (1. - t[1][1] * r(17)));
                 let spin = e.spin_across.map_or(0., |s| (s[1][0] + (r(20) - 0.5) * s[1][1]) * travel(e.spin_drag, age).0);

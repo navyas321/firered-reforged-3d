@@ -46,7 +46,9 @@ SHAPES = ('point', 'circle', 'circle', 'disc', 'sphere', 'sphere', 'sphere', 'ba
 
 # How an emitter's cards stand, by the byte at 0x8aa: read against Brilliant Diamond's renderers of the same files and names (5 goes
 # with `stretched`, 656 of 690; 2 with `upright`, 13 of 17; 4 with `flat`, 53 of 84). The other numbers are not known and face the eye.
-STANDS = {2: 'upright', 4: 'flat', 5: 'stretched'}
+# 6 is read from its own vertex programs: they build the particle from its flight and the emitter's upright alone (the long side
+# the flight, the width level across it), with no view matrix in it: `along`.
+STANDS = {2: 'upright', 4: 'flat', 5: 'stretched', 6: 'along'}
 
 
 # The words of an emitter's material, plain bytes of the block, under Brilliant Diamond's names for the same numbers (read against its twin
