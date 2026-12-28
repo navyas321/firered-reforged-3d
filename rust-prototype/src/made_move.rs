@@ -2024,6 +2024,13 @@ impl Made {
         out
     }
 
+    /// Draws every part of this effect over the body it stands in. A stat change's files are born at its Pokemon's middle point, one
+    /// size for every body: round SNORLAX all of it but the curtain's lower end was hidden inside (a reading: Let's Go shows the fall
+    /// half way up a large body, reference/lookup-1228, TAIL WHIP on ONIX).
+    fn over_its_pokemon(&mut self) {
+        self.files.values_mut().flatten().for_each(|e| e.through = true);
+    }
+
     /// What a handle's scale is times at `frame`: the size of the body its latest place stands on, where that place says so.
     fn sized_by(&self, place: &str, handle: u32, frame: f32, anchor: &dyn Fn(usize, u32) -> Anchor) -> f32 {
         let latest = self.steps.iter().rev().find(|p| p.what == place && p.handle == handle && p.at <= frame);
@@ -2567,6 +2574,9 @@ pub fn read(assets: &std::path::Path) -> HashMap<&'static str, Made> {
     for (name, stem) in made_files(&assets.join("letsgo_effects/made")) {
         if let Some(mut made) = read_one(assets, name, &stem) {
             made.charge = read_one(assets, name, &format!("{stem}_charge")).map(Box::new);
+            if STAT_FILES.iter().any(|&(file, _)| file == stem) {
+                made.over_its_pokemon();
+            }
             out.insert(name, made);
         }
     }
@@ -5238,6 +5248,14 @@ mod by_size_tests {
         let (plain, sized) = (of(0), of(1));
         assert!((sized.size[0] - plain.size[0] * 0.5).abs() < 1e-4, "{} of {}", sized.size[0], plain.size[0]);
         assert!((plain.pos[2] - 8.).abs() < 1e-4 && (sized.pos[2] - 7.).abs() < 1e-4, "{} {}", plain.pos[2], sized.pos[2]);
+    }
+
+    #[test]
+    fn a_stat_changes_effect_is_drawn_over_the_body_it_is_born_in() {
+        let mut fall = made(r#"{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":5,"pos":[0,0,200]}"#);
+        assert!(!fall.sprites(10., anchor)[0].through);
+        fall.over_its_pokemon();
+        assert!(fall.sprites(10., anchor)[0].through);
     }
 
     /// A stat's rise is born on its Pokemon: the folder's own file, taken for a rise's look, gives a particle at the place
