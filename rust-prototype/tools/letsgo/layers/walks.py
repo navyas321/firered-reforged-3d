@@ -74,10 +74,18 @@ class Named(set):
         self.seats = set()
 
 
+_CODE = [None, b"", []]      # the last field's script bytes and command names: made again for every walk, they were most of a walk's read
+
+
+def _code(field):
+    if _CODE[0] is not field["bytes"]:
+        _CODE[:] = field["bytes"], bytes(field["bytes"]), [h.replace("ScrCmd_", "") for h in field["handlers"]]
+    return _CODE[1], _CODE[2]
+
+
 def _explore(field, entry, player, talked, templates, grid, walks, named, seen, left=None, tiles=None):
     """`left`: a list that takes where the people stand at each way out of the script."""
-    data = bytes(field["bytes"])
-    names = [h.replace("ScrCmd_", "") for h in field["handlers"]]
+    data, names = _code(field)
     start = dict(templates)
     start[PLAYER] = player
     todo = [(entry, (), {}, start, None, None)]

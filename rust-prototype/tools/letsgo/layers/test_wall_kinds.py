@@ -102,3 +102,11 @@ def test_tanoby_s_temple_tiles_are_rock():
     for mid in (0x2c8, 0x2c9, 0x2ca, 0x2d0, 0x2d1, 0x2d2, 0x2d8, 0x2da):
         assert wall_kinds.LOOKED_AT['secondary/sevii_islands_67', mid] == 'r', hex(mid)
 
+
+
+def test_a_tile_that_draws_the_flat_top_is_a_top_however_few_its_cells_are():
+    """FireRed's plain top is drawn by more tiles than the count of tops() marks: one used in few cells, or a few of them beside a walk,
+    lay as ground inside a mass of rock."""
+    place = dict(rock_place(['...', 'XXX', 'XXX'], {(0, 1): 0xba, (1, 1): 0xba, (1, 2): 0x73}), stone_metatiles=[0x73, 0xba])
+    assert wall_kinds.tops([place]) == {('primary/general', 0xba)}
+    assert wall_kinds.top_rows(place, ['...', '###', '###'], wall_kinds.tops([place]))[1] == 'TT '

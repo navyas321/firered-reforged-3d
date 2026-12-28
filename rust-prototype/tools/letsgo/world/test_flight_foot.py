@@ -23,5 +23,12 @@ def test_each_end_of_a_flight_wears_the_ground_of_its_own_walk():
     assert roles(zone('g', 's')) == ['grass', 'sand', 'grass', 'sand']
 
 
+def test_a_flight_that_ends_on_a_dirt_path_or_on_planks_wears_them_at_that_end():
+    for letter in 'pk':
+        z = zone('g', letter)
+        z['floor_kinds'] = dict(KINDS, p='path', k='plank')
+        assert roles(z) == ['grass', {'p': 'path', 'k': 'plank'}[letter]] * 2
+
+
 def test_a_flight_on_the_lawn_stays_on_the_lawn():
     assert roles(zone('g', 'g')) == ['grass'] * 4
