@@ -406,9 +406,14 @@ def posts(tiles, named, piece, to, ground, walked):
 
 
 def lifted(zone, gated):
-    """A room's shutters of Let's Go's that no gate wears: they stand open for good (the maker stands none)."""
+    """A room's shutters of Let's Go's that no gate wears: they stand open for good (the maker stands none). So does a cave's
+    slab of its own that no gate wears and that lies over a walked cell."""
     worn = {g.get("spot") for g in gated}
-    return [s["id"] for s in zone.get("spots", []) if zone.get("kind") == "room" and s["kind"] == "object" and "door01" in str(s.get("model"))
+    ground = {(x, z) for z, row in enumerate(zone.get("cells", ())) for x, c in enumerate(row) if c in ".~"}
+    under = lambda x, z, turn: ((x, z), (x, z - 1) if turn == 90.0 else (x - 1, z))
+    slabs = [s["id"] for s in zone.get("spots", []) if s["kind"] == "object" and "kairiki_wall" in str(s.get("model")) and s["id"] not in worn
+             and ground & set(under(*s["cell"], s.get("turn")))]
+    return slabs + [s["id"] for s in zone.get("spots", []) if zone.get("kind") == "room" and s["kind"] == "object" and "door01" in str(s.get("model"))
             and "gym_door" not in str(s.get("model")) and s.get("conditioned") and s["id"] not in worn]
 
 

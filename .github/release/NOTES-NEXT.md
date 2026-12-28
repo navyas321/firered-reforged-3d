@@ -39,6 +39,8 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - The first turn of DIG, FLY and their like no longer plays under the line before it.
 - The camera that waits for your move always has a Pokémon in the picture.
 - A game's start no longer shows the sea's foam rings before their rocks.
+- In Victory Road the second boulder switch opens its stairs again, and no stone wall stands across the way.
+- In the Rocket Hideout the last item can be picked up before the two grunts are beaten.
 - BLAINE's stage curtain is gone once his last quiz gate is open.
 - A move's lights, stars and pools are no longer blown up on a large Pokémon.
 - PAY DAY's coins are gold again, and the rocks and spikes of nine other moves are no longer washed white.
@@ -71,13 +73,28 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - At the head of a flight of steps on the Sevii Islands and in the Safari Zone there is no longer a dark square between two thin boards.
 - On the Sevii Islands and in the Safari Zone, sand that meets a lawn now ends in a leafy rim, and a sandy path is one ground, not brown dirt cut against pale sand.
 - At the foot of Navel Rock no near-black sheets lie on the floor of the cave any more.
-- PSYCHIC's and CONFUSION's balls of light stand before the foe and colour its body, and none hangs in the trees behind it.
+- PSYCHIC's and CONFUSION's balls of light stand before the foe, and none hangs in the trees behind it.
 - A spark, star or burst that is large at its birth is seen at that size in its first picture.
 - A battle no longer opens on a flat blue screen or a half-drawn field: the screen stays covered until the ground, the trees and the Pokémon are there.
 - SOLAR BEAM's ball of light and its beam are now seen in the sky.
 - The rings, sparks and balls of many moves, EXPLOSION and DOUBLE-EDGE among them, now appear at the sizes the game's own files give them.
 - The rings of a stat going up climb from the body's middle to over the head, and no ring lies on the ground.
 - After your Pokémon faints, "Use next POKéMON?" is now written once.
+- Dotted Hole's floors below the entrance are dry stone with a pale platform and a flat slab.
+- The rings round the Ruby's and the Sapphire's stones are pale stone, the Sapphire Room's floor is dry stone, and Ruby Path's pale ground is no longer brown earth.
 - Mt. Ember's shut cave way has no dark gap and no pale piece round it.
 - While your Pokémon faints, the foe stays where it stands.
+- A tall cliff corner ends on one edge, with no thin leaning piece beside it.
+- Braille messages on the way to the Ruby, in the Dotted Hole and in the Sapphire Room show as grey plates with yellow dots, not as rock.
 - Setup no longer loses a move's effect when two moves share a picture.
+- A move that brings its own ground keeps the arena until that ground can be drawn, and its models' movements are loaded as the battle starts.
+- The second and third pictures a move effect wears are read cell by cell, as the game's files say.
+- A cliff's level lawn top, as on Seafoam, is lit the same as the ground beside it.
+- TOXIC and other moves' colour washes keep their hue on pale Pokemon.
+- A move's own model is drawn wherever its movement carries it, not only where it rests.
+- Stones, coins and other solid parts of move effects are solid, no longer see-through.
+- Dark colours in move effects keep their tint.
+- A sheet of pictures in a move effect is timed and slid over the whole sheet, as the game lays it.
+- Move rings and bowls read their signed point colours.
+- A move effect's later size steps are taken times the size that stands.
+- Flames and glows of move effects square their pictures and add their colours as the game's program does.
