@@ -1940,6 +1940,8 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
                     animated.append(rel)
                 if len(made) > 2 and made[2]:
                     looks[rel] = made[2]
+                    from . import bd_model
+                    bd_model.lit_tables(out_dir, made[2])
             points.bake_glb(move, glbs)
             if sounds:
                 wwise.give_waves(move, *sounds, out_dir, 'bd')

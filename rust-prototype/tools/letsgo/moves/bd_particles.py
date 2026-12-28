@@ -1334,14 +1334,12 @@ WRAP_WORDS = ('repeat', 'clamp', 'mirror', 'clamp')     # Unity's numbers: the f
 
 def pushed(bundles, material, tree, floats, controller, images):
     """A part whose first picture only shifts where the second is read (`_Distortion` 2), with its controller: the second is the
-    part's picture, the first its map, the third a mask, each at its own place (`places_of`), by this strength over the life. None
+    part's picture, the first its map (never a colour or an alpha, whatever the second's blend words say: they would join it to
+    the first, and it is joined to nothing), the third a mask, each at its own place (`places_of`), by this strength over the life. None
     where it is not one we can lay: it then keeps still as one picture, and why is said."""
     envs = dict(tree['m_SavedProperties']['m_TexEnvs'])
     bound = lambda k: (envs.get('_Texture%d' % k) or {}).get('m_Texture', {}).get('m_PathID')
     if controller is None or combiner_of(floats) or '_Texture1' not in multiplied(floats) or not bound(0) or not bound(1):
-        return None
-    if floats.get('_ColorTexture1BlendType', 0) or floats.get('_AlphaTexture1BlendType', 0):
-        print('  a pushed part keeps still: its second picture is not multiplied')
         return None
     wraps = {}
 
