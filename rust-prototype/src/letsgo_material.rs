@@ -1840,21 +1840,6 @@ pub(super) fn water_eye(ndv: f32, lift: f32) -> f32 {
     (ndv.clamp(0., 1.).asin() + lift).min(std::f32::consts::FRAC_PI_2).sin()
 }
 
-/// The light water is drawn by, `light` being the place's own over the scene's white: under an open sky as it is; with none, where the
-/// place is drawn dim, at full strength in the light's tint (the shader's `own_water` branch).
-#[allow(dead_code)]
-pub(super) fn water_light(light: [f32; 3], open_sky: bool) -> [f32; 3] {
-    let most = light[0].max(light[1]).max(light[2]).max(1e-4);
-    if open_sky { light } else { light.map(|c| c / most) }
-}
-
-/// The level water is drawn at: under an open sky the field's overall gain (tune.z); with none, 1, as Let's Go's water program has it
-/// (its shade table is all 255): no gain of ours takes from a cave's sheet (the shader's `own_water` branch).
-#[allow(dead_code)]
-pub(super) fn water_level(open_sky: bool) -> f32 {
-    if open_sky { TUNE.z } else { 1. }
-}
-
 /// How much of the mirrored sky the water shows at `ndv` (the eye against the sheet's own normal): the shader's `sky_share`.
 #[allow(dead_code)]
 pub(super) fn water_sky_share(ndv: f32, fleck: [f32; 3]) -> f32 {
@@ -6221,31 +6206,20 @@ mod foam_order_tests {
         assert_eq!(band_bias(0), 0.);
     }
 
-    /// The sea read near its lighter blue: it was lit at the scene's white level itself (LIGHT_REF, 1.2), where every other surface is
-    /// divided by that level and then takes the overall gain (tune.z).
+    /// Let's Go's Cerulean Cave draws its water a dull slate blue, dimmed with the cave: no sheet keeps its full colours under a roof. A
+    /// place lit whole (Seafoam, Icefall) has full light to give it (zone_scene `an_ice_cave_is_lit_whole_and_every_other_cave_is_not`).
     #[test]
-    fn water_keeps_its_colours_in_a_dim_place() {
-        assert_eq!(super::water_light([0.3; 3], false), super::water_light([1.; 3], false));
-        assert_eq!(super::water_light([0.3; 3], false), [1.; 3]);
-        assert_eq!(super::water_light([0.5, 0.4, 0.25], false), [1., 0.8, 0.5], "the tint stays");
-        assert_eq!(super::water_light([0.5, 0.4, 0.25], true), [0.5, 0.4, 0.25], "out of doors the hour's light as before");
+    fn water_is_dimmed_with_its_cave_like_the_floor() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        assert!(shader.contains("if (fade_data.f.x >= 1.0) {\n            light = light / max(max(light.r, max(light.g, light.b)), 1e-4);"), "no sky only");
-    }
-
-    /// Let's Go's water program has no level of ours under a roof (its shade table is all 255): a cave's sheet is its file's numbers and no more.
-    #[test]
-    fn a_closed_over_map_s_water_takes_no_gain_of_ours() {
-        assert_eq!(super::water_level(false), 1.0);
-        assert_eq!(super::water_level(true), super::TUNE.z, "out of doors as before");
-        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        assert!(shader.contains("var level = lg.tune.z;") && shader.contains("light = light / max(max(light.r, max(light.g, light.b)), 1e-4);\n            level = 1.0;"), "no sky: the level is 1");
+        let branch = shader.split("} else if (own_water) {").nth(1).and_then(|rest| rest.split("} else if").next()).expect("the water's branch");
+        assert!(!branch.contains("fade_data") && !branch.contains("max(light.r") && !branch.contains("level = 1.0"), "no roof keeps the water bright: {branch}");
+        assert!(branch.contains("let light = char_light(pbr_input).full / lg.light_ref;") && branch.contains("water.rgb * light * lg.tune.z"), "the place's own level");
     }
 
     #[test]
     fn water_takes_the_same_light_level_as_every_other_surface() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        assert!(shader.contains("var light = char_light(pbr_input).full / lg.light_ref;") && shader.contains("out.color = vec4<f32>(water.rgb * light * level, water.a);"), "the sea's light level");
+        assert!(shader.contains("let light = char_light(pbr_input).full / lg.light_ref;") && shader.contains("out.color = vec4<f32>(water.rgb * light * lg.tune.z, water.a);"), "the sea's light level");
     }
 
     /// Cerulean gym: the glass walkway stands 0.28 over the pool and both are blended; the pool, one wide sheet, was drawn after the
