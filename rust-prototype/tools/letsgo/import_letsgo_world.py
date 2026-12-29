@@ -173,6 +173,7 @@ def added(world, data, say):
         zone = under(maps[name], zone, sets)
         if zone['kind'] == 'cave':      # FireRed's boulders stand as rocks beside a cave's wall too (BUG-5e1a7c05)
             zone['boulders'] = wall_kinds.bouldered(maps[name], zone['cells'], zone.get('walls') or zone['cells'])[1]
+            zone['rubble'] = wall_kinds.rubble(maps[name], zone['cells'], zone['boulders'])
         if name not in rooms and zone['kind'] in ('town', 'route'):
             zone['walls'] = wall_kinds.of(maps[name], zone['cells'])
             zone['walls'], zone['boulders'] = wall_kinds.bouldered(maps[name], zone['cells'], zone['walls'])
