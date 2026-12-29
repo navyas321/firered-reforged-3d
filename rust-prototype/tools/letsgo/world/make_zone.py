@@ -5107,7 +5107,7 @@ def ground_wear(romfs, world, work, entry, table):
     source = edge_source(romfs, world, work, dict(entry, **{'from': entry['from']}))
     if source:
         model, settings, texdir = source[:3]
-        ground, roles = None, {}
+        ground, roles, floor_at = None, {}, None
         for role, name in (('ground', entry['floor']), ('path', entry.get('path'))):
             found, soil = name and material_of(model, name), False
             if found is None and role == 'path' and name:      # Let's Go has no road material: its road is the floor's own second layer, opened whole
@@ -5119,6 +5119,18 @@ def ground_wear(romfs, world, work, entry, table):
             said = made_land.sample(model, lambda m, name=model['materials'][found]['name']: m['name'] == name)
             ground, material, repeat = worn_of(world, model, settings, texdir, found)
             roles[role] = material, said and (made_land.soil_rows(said[1]) if soil else said[1]), repeat
+            if role == 'ground' and said and 5 in said[1] and (entry.get('rock') or {}).get('top'):      # a cave's floor of two grounds
+                floor_at = found, material, said[1], repeat
+        if floor_at and model['materials'][floor_at[0]].get('values', {}).get('UV_tex02') == 2:
+            # a ground FireRed lays apart in a cave is the floor material's second ground (sand), or our pale stone in a copy of it
+            found, material, said, repeat = floor_at
+            roles['apart_sand'] = material, made_land.apart_rows(said), repeat
+            made_ice.saved(dict(pale_ground=made_ice.pale_picture()), texdir)
+            textures, materials, told, number = made_gates.repictured(ground[0]['textures'], ground[0]['materials'], ground[1], found, 'pale_ground',
+                                                                      '_pale', ('GroundTex01', 'GroundTex02'))
+            ground[0]['textures'], ground[0]['materials'] = textures, materials      # in place: the roles above keep this donor
+            ground = ground[0], told, ground[2]
+            roles['apart_pale'] = number, made_land.apart_rows(said), repeat
         if roles:
             out.append((ground, roles))
         let_go(source)
@@ -5389,9 +5401,20 @@ def ground_of_place(world, zone, dress, under=(), cut=None, beyond_=()):
         chosen.update({role: (donor, worn_) for role, worn_ in wear.items()})
     chosen, pictured_in = snowed(world, zone, chosen)
     half = made_ground.surface(zone, tops) if shapes else {}
+    apart = set()
+    if zone.get('kind') == 'cave':      # a kind of floor laid apart: fewer half cells than the plain floor (G1)
+        count = collections.Counter(role for _, role in half.values())
+        apart = {r for r in ('sand', 'pale') if 0 < count[r] < count['cave'] + count['ground'] and 'apart_' + r in chosen}
+        chosen.update({r: chosen['apart_' + r] for r in apart})
     beach = made_ground.beaches(half) if 'beach' in chosen else set()      # sand against lawn wears the lawn's leaf rim (BUG-5e1a7c26)
     shapes = made_ground.beach_faces(shapes, beach)
     rim = made_ground.path_rim(half, beach) if 'path' in shapes or beach else set()
+    band = {}
+    if apart:      # a soft band inside its own cells, corners round (G2)
+        kinds = zone.get('floor_kinds', {})
+        shut = {(x, z) for z, row in enumerate(zone.get('floor', ())) for x, c in enumerate(row) if kinds.get(c) in ('pit', 'ladder', 'ladder_up', 'stairs')}
+        shut |= {(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c != '.'}      # a shut cell: a wall or a thing
+        rim, band = made_ground.apart_rim(half, apart, shut), dict(band=made_land.CAVE_BAND)
     by_donor = {}
     for role in shapes:
         found = wear_of(chosen, role)
@@ -5401,12 +5424,13 @@ def ground_of_place(world, zone, dress, under=(), cut=None, beyond_=()):
     lawn = {'grass'} if dress.get('lawn') else set()      # the lawn under grass cells stands on a second dress's floor: the tufts grow from it
     for donor, wear in by_donor.values():      # the walls and the floor in pieces of their own: a second dress takes the floor's alone
         parts = {}
-        for r, w in wear.items():
-            parts.setdefault('wall' if standing(r) else True if r in lawn else FLOOR, {})[r] = w
-        for mark, part in sorted(parts.items(), key=lambda p: ('wall', FLOOR, True).index(p[0])):      # walls first
+        for r, w in wear.items():      # a ground apart in a piece of its own: a second dress keeps it (sinnoh_dress.APART)
+            parts.setdefault('wall' if standing(r) else True if r in lawn else 'apart' if r in apart else FLOOR, {})[r] = w
+        for mark, part in sorted(parts.items(), key=lambda p: ('wall', FLOOR, 'apart', True).index(p[0])):      # walls first
+            mark = FLOOR if mark == 'apart' else mark
             if not part:
                 continue
-            model = clear_of_gates(made_ground.model_of({role: shapes[role] for role in part}, part, donor[0], rim), zone)
+            model = clear_of_gates(made_ground.model_of({role: shapes[role] for role in part}, part, donor[0], rim, **band), zone)
             if cut or beyond_:
                 model = within(model, cut) if cut else model
                 for box in beyond_:

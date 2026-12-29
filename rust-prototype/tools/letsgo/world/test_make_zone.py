@@ -7245,3 +7245,91 @@ def test_a_window_on_a_gate_s_wall_keeps_clear_of_the_column_painted_in_the_wall
     moved = make_zone.clear_of_columns(9.0, 0.8, 8, 10, columns)
     assert 8.4 <= moved <= 8.7 + 1e-6 and moved + 0.4 <= (4 + 0.385) / 0.482 + 1e-3, moved
     assert make_zone.clear_of_columns(9.0, 1.9, 8, 10, columns) == 9.0      # nowhere to go: it stays
+
+
+# BUG-5e1a7c22, BUG-5e1a7c2c: a cave's ground laid apart is its floor material's second ground, banded inside its own cells
+def apart_drawn(tmp_path, monkeypatch, zone):
+    """[(roles, wear, rim, band)] of each made piece of `zone`'s ground under a dress whose rows name each role's wear by a word."""
+    drawn = []
+
+    def model_of(shapes, wear, donor, rim=(), band=None):
+        drawn.append((sorted(shapes), dict(wear), set(rim), band))
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', model_of)
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='piece'), set()))
+    monkeypatch.setattr(make_zone, 'clear_of_gates', lambda model, zone: model)
+    floor = ('floor',)
+    wear = {role: role for role in ('cave', 'sand', 'pale', 'apart_sand', 'apart_pale', 'wall', 'lid')}
+    make_zone.ground_of_place(str(tmp_path), zone, dict(ground=[(floor, wear)]))
+    return drawn
+
+
+def real_cave(cells, walls, floor, kinds, **more):
+    return dict(kind='cave', cells=cells, walls=walls, floor=floor, floor_kinds=kinds, heights=[[0] * len(cells[0]) for _ in cells], **more)
+
+
+def cell_sides(cells, rim):
+    """The sides of the cells of `cells` whose two half middles lie on the outline `rim`, as (cell, (dx, dz))."""
+    out = set()
+    for x, z in cells:
+        for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            along = lambda t: (x + 0.5 + dx / 2 + t * abs(dz), z + 0.5 + dz / 2 + t * abs(dx))
+            if along(-0.25) in rim and along(0.25) in rim:
+                out.add(((x, z), (dx, dz)))
+    return out
+
+
+def test_dotted_hole_b1f_s_ring_is_banded_toward_the_floor_and_not_toward_its_plate(tmp_path, monkeypatch):
+    zone = real_cave(['#############', '#...........#', '#...........#', '#.........#.#', '#...........#', '#.....#.....#', '#...........#', '#...#.......#',
+                      '#...........#', '#...........#', '#############'],
+                     ['rrrrrrrrrrrrr', 'r           r', 'r           r', 'r         r r', 'r           r', 'r           r', 'r           r', 'r   r       r',
+                      'r           r', 'r           r', 'rrrrrrrrrrrrr'],
+                     ['             ', ' cccccoccccc ', ' ccccccccccc ', ' ccccccccc c ', ' cccceeecccc ', ' occce eccco ', ' cccceeecccc ', ' ccc ccccccc ',
+                      ' ccccccccccc ', ' cccccoccccc ', '             '], {'c': 'cave', 'o': 'pit', 'e': 'pale'})
+    [(roles, wear, rim, band)] = [d for d in apart_drawn(tmp_path, monkeypatch, zone) if 'pale' in d[0]]
+    assert roles == ['pale'] and wear['pale'] == 'apart_pale' and band == made_land.CAVE_BAND, (roles, wear, band)
+    ring = [(x, z) for x in (5, 6, 7) for z in (4, 5, 6) if (x, z) != (6, 5)]
+    outer = {(c, d) for c, d in cell_sides(ring, rim)}
+    assert len(outer) == 12 and not [s for s in outer if (s[0][0] + s[1][0], s[0][1] + s[1][1]) == (6, 5)], sorted(outer)
+    assert {(5.0, 4.0), (8.0, 4.0), (5.0, 7.0), (8.0, 7.0)} <= rim
+
+
+def test_lost_cave_room_13_s_sand_is_the_floor_s_second_ground_with_a_band(tmp_path, monkeypatch):
+    walls = ['rrrrrrrrrrr', 'rrrrrrrrrrr'] + ['rr       rr'] * 7 + ['rrrrrrrrrrr', 'rrrrrrrrrrr']
+    cells = ['###########', '###########'] + ['##.......##'] * 7 + ['###########', '###########']
+    floor = ['           ', '           ', '  ccccccc  ', '  ccccccc  ', '  ccssscc  ', '  ccssscc  ', '  ccssscc  ', '  ccccccc  ', '  ccccccc  ',
+             '           ', '           ']
+    zone = real_cave(cells, walls, floor, {'s': 'sand', 'c': 'cave'}, doors=[dict(cells=[[5, 8]], dir='south')])
+    drawn = apart_drawn(tmp_path, monkeypatch, zone)
+    [(roles, wear, rim, band)] = [d for d in drawn if 'sand' in d[0]]
+    assert roles == ['sand'] and wear['sand'] == 'apart_sand' and band == made_land.CAVE_BAND, (roles, wear, band)
+    assert len(cell_sides([(x, z) for x in (4, 5, 6) for z in (4, 5, 6)], rim)) == 12 and {(4.0, 4.0), (7.0, 4.0), (4.0, 7.0), (7.0, 7.0)} <= rim
+
+
+def test_a_cave_s_commonest_sand_stays_as_it_stands(tmp_path, monkeypatch):
+    zone = real_cave(['.....'] * 3, ['     '] * 3, ['sssss', 'sssss', 'ssccs'], {'s': 'sand', 'c': 'cave'}, doors=[dict(cells=[[2, 2]], dir='south')])
+    sand = [wear['sand'] for _, wear, _, _ in apart_drawn(tmp_path, monkeypatch, zone) if 'sand' in wear]
+    assert sand == ['sand'], sand
+
+
+def test_sand_in_a_cave_is_the_floor_s_own_second_ground(tmp_path, monkeypatch):
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=5, fmt=0, count=2)]
+    data = b''.join(struct.pack('<3f2f2f', x, 0, z, x / 100, z / 100, 0.1, 0.79) for x, z in ((100, 100), (200, 100), (100, 200)))
+    maps = [('GrassTex01', 0), ('GroundTex01', 1), ('GroundTex02', 2), ('BlendTex', 3)]
+    model = dict(textures=['stone', 'sand', 'sand2', 'holes'], materials=[dict(name='greenblend01_com', shader='FieldGroundShader01', maps=maps, switches={}, values={'UV_tex02': 2}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+    settings = [dict(name='greenblend01_com', shader='FieldGroundShader01', switches={}, values={'UV_tex02': 2}, colors={}, render={},
+                     maps=[dict(slot=s, picture=p, sampler={}) for s, p in zip(('GrassTex01', 'GroundTex01', 'GroundTex02', 'BlendTex'), ('stone', 'sand', 'sand2', 'holes'))])]
+    tex = folder(tmp_path / 'tex', stone=(90, 90, 90, 255), sand=(180, 170, 130, 255), sand2=(160, 150, 120, 255), holes=(255, 255, 255, 128))
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'road001.json').write_text(json.dumps(dict(zone='road001', origin=[0, 0], source=dict(pack='made/up'))))
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, tex))
+    entry = {'from': 'road001', 'floor': 'greenblend01_com', 'rock': {'from': 'road001', 'material': 'none', 'top': 1.0, 'foot': 0}}
+    got = make_zone.ground_wear('romfs', str(tmp_path), str(tmp_path), entry, {})
+    roles = {role: (donor, w) for donor, wear in got for role, w in wear.items()}
+    donor, (number, rows, _) = roles['apart_sand']
+    assert donor[0]['materials'][number]['name'] == 'greenblend01_com' and rows[5][1][2] == 1.0 - made_land.CAVE_BAND[1] and 7 in rows
+    donor, (number, _, _) = roles['apart_pale']
+    pale = donor[0]['materials'][number]
+    said = {slot: donor[0]['textures'][at] for slot, at in pale['maps']}
+    assert pale['name'].endswith('_pale') and said['GroundTex01'] == said['GroundTex02'] == 'pale_ground' and said['GrassTex01'] == 'stone', said
+    assert donor[1][number]['name'].endswith('_pale') and os.path.isfile(os.path.join(tex, 'pale_ground.png'))

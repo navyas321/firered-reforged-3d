@@ -228,14 +228,14 @@ def stud_picture(kind, size=16):
     return Image.new('RGBA', (size, size), OWN[kind])
 
 
-def repictured(textures, materials, settings, index, picture, suffix='_top'):
+def repictured(textures, materials, settings, index, picture, suffix='_top', slots=('Texture01',)):
     """(textures, materials, settings, the new material's number): `materials[index]` once more, `<name><suffix>`, with `picture` for its first
     picture (`Texture01`) and all else its own: the same shader, the same light. The lists given stay as they are."""
     textures = list(textures) + [picture]
-    swap = lambda slot, old: len(textures) - 1 if slot == 'Texture01' else old
+    swap = lambda slot, old: len(textures) - 1 if slot in slots else old
     material, said = materials[index], settings[index]
     again = dict(material, name=material['name'] + suffix, maps=[(slot, swap(slot, at)) for slot, at in material['maps']])
-    told = dict(said, name=said['name'] + suffix, maps=[dict(m, picture=picture) if m['slot'] == 'Texture01' else m for m in said['maps']])
+    told = dict(said, name=said['name'] + suffix, maps=[dict(m, picture=picture) if m['slot'] in slots else m for m in said['maps']])
     return textures, list(materials) + [again], list(settings) + [told], len(materials)
 
 
