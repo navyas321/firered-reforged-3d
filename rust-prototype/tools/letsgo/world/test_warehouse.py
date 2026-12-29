@@ -1,6 +1,12 @@
 """The Rocket Warehouse on FireRed's own cells (BUG-5e1a7c2e): where FireRed has a cage (metatiles 3F0, 3F1, 3F8, 3F9 of the Silph Co. set)
 a wire cage stands, never a table; his computer's cell holds a computer with its screen."""
+import json
+import os
+
+import pytest
+
 import made_gates
+import made_tiled
 import make_zone
 
 # the 22 cells of those metatiles, each with FireRed's `..._EventScript_Cage` sign, and the computer's sign cell
@@ -54,14 +60,57 @@ def test_a_cage_has_fire_red_s_flat_orange_top_and_bars_on_its_front():
     assert r > 200 and 120 < g < 190 and b < 110
 
 
-def test_three_island_lab_s_display_case_is_a_stand_with_a_round_brown_thing_on_it():
+TOP, TOP_WIDE = 0.761, 0.69      # the top of Let's Go's `stand1` cabinet, the case FireRed draws at (2,1)
+
+
+class _Rocks:
+    """pieces() as furnished() asks it: our rules' real shapes, and Let's Go's small round boulder (0.98 wide, its foot at 0)."""
+    def __init__(self):
+        self.low, self.size, self.asked = {}, {}, []
+
+    def by_rule(self, kind, length=1):
+        self.shape = made_gates.parts(kind, length)
+        return kind, [], 0, False
+
+    def boulder(self, zone, which, skin=None, small=False):
+        self.asked.append((zone, small))
+        self.low['rock'] = 0.0
+        return 'rock', [], 0.98, False
+
+
+def test_a_display_case_fire_red_draws_holds_a_round_rock_of_let_s_go_s_on_a_low_stand():
+    """BUG-5e1a7c2e: metatile 806 on 814 of the lab's tiles is a round rock on an orange stand ("Rare rocks and gems are displayed."),
+    drawn as two square blocks. A made-up room with that pair: the rock is Let's Go's, within the cabinet's top, its foot on the stand."""
+    tiles = [[1, 1, 1], [1, 806, 1], [1, 814, 1], [1, 806, 1], [1, 1, 1]]
+    rows = made_tiled.of_tiles(tiles, 'lab')['rows']
+    assert [(r['rule'], r['cells']) for r in rows] == [('case_rock', [1, 1, 1, 1])], 'the pair, not 806 alone'
+    pieces = _Rocks()
+    zone = dict(zone='made_up', kind='room', cells=['###'] * 5, tiled_rows=rows)
+    out, _, _ = make_zone.furnished(zone, pieces, print)
+    assert [p['model'] for p in out] == ['case_stand', 'rock'] and pieces.asked == [('r004d0101', True)]
+    stand, rock = out
+    top = max(b[3] for _, b in pieces.shape)
+    assert min(b[2] for _, b in pieces.shape) <= TOP and top <= TOP + 0.1, 'a low stand, on the cabinet'
+    assert 0.5 <= 0.98 * rock['scale'][0] <= TOP_WIDE and len(set(rock['scale'])) == 1, 'as wide as the top, not drawn out'
+    assert abs(rock['at'][1] - top) < 0.002 and rock['at'][0] == stand['at'][0] == 1.5 and rock['at'][2] == stand['at'][2] == 1.5
+    r, g, b = made_gates.OWN[pieces.shape[0][0]][:3]
+    assert r > 200 and 100 < g < 190 and b < 110, 'orange'
+
+
+def test_fire_red_s_own_tiles_name_one_rock_at_three_island_s_case():
+    path = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'data', 'world.json')
+    if not os.path.isfile(path):
+        pytest.skip('no data/world.json in this tree')
+    with open(path, encoding='utf-8') as f:
+        place = next(m for m in json.load(f)['maps'] if m['id'] == 'three_island_house1')
+    w = len(place['tiles'][0])
+    tiles = [[c & 0x3FF for c in place['cells'][z * w:(z + 1) * w]] for z in range(len(place['tiles']))]
+    assert [r['cells'] for r in made_tiled.of_tiles(tiles, 'lab')['rows']] == [[2, 1, 1, 1]]
+
+
+def test_three_island_lab_s_display_case_is_the_cabinet_and_what_its_tiles_say_lies_on_it():
     mine = [r for r in make_zone.furniture_rows(dict(zone='three_island_house1')) if cells_of(r) == {(2, 1)}]
-    assert [(r.get('part'), r.get('rule')) for r in mine] == [('stand1', None), (None, 'case_thing')]
-    boxes = made_gates.parts('case_thing', 1)
-    assert min(b[2] for _, b in boxes) >= 0.75, 'it lies on the stand s top, 0.77 high'
-    assert len({b[1] - b[0] for _, b in boxes}) >= 2, 'round: its middle wider than its foot and crown'
-    r, g, b = made_gates.OWN[boxes[0][0]][:3]
-    assert r > g > b, 'brown'
+    assert [(r.get('part'), r.get('rule')) for r in mine] == [('stand1', None)], 'no hand row for the thing: the tiles name it'
 
 
 def test_the_orange_sofa_is_a_sofa_facing_the_room_and_the_round_stool_is_on_its_own_cell():

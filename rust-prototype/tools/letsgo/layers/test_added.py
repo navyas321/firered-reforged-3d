@@ -485,6 +485,12 @@ def test_a_silph_co_room_s_tile_numbers_are_written_for_the_maker():
     assert len(tiles) == H and tiles[0][0] == CELLS[0] & 0x3FF
 
 
+def test_a_lab_room_s_tile_numbers_are_written_for_the_maker():
+    """BUG-5e1a7c2e: what lies on Three Island's display case is a picture alone (metatile 806 on 814), so the maker reads the tiles."""
+    tiles, _ = make.tiles_of(dict(PLACE, tilesets=["primary/building", "secondary/lab"]))
+    assert len(tiles) == H and tiles[0][0] == CELLS[0] & 0x3FF
+
+
 def real(name):
     """FireRed's own place `name` as data/world.json holds it; the test is skipped where a tree holds none."""
     path = os.path.join(os.path.dirname(__file__), "..", "..", "..", "data", "world.json")
