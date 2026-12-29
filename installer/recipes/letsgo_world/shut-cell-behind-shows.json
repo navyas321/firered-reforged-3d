@@ -1,0 +1,7 @@
+{
+  "id": "shut-cell-behind-shows",
+  "areas": ["mt_ember_exterior"],
+  "changes": "A level rock cell with higher rock only behind it, where the camera never sees that face, takes a rock",
+  "gains": "Beside a stair on Mt. Ember a rock stands where you cannot walk",
+  "at": "2.2.9"
+}

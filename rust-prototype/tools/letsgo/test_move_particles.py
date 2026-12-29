@@ -12,6 +12,7 @@ from moves import bd_particles, lg_particles, lg_program
 def block(floats=(), ints=(), bytes_=()):
     b = bytearray(lg_particles.BLOCK)
     b[0x898] = 1                                # blending on, as most of the game's emitters have it
+    b[0x8b0] = b[0x8b1] = b[0x8b2] = 1          # every axis turns, as the made-up turns of these tests say
     for at, v in floats:
         struct.pack_into('<f', b, at, v)
     for at, v in ints:
@@ -141,7 +142,7 @@ def test_every_key_an_emitter_can_have_stands_on_the_page():
                                   'm_Bursts': [{'time': 0.0, 'countCurve': constant(1.0), 'cycleCount': 1, 'repeatInterval': 0.1}] * 2},
                   RotationModule={'enabled': True, 'curve': constant(1.0)}, looping=True,
                   SizeModule={'enabled': True, 'curve': {'scalar': 1.0, 'maxCurve': {'m_Curve': [{'time': 0.0, 'value': 1.0}]}}},
-                  ShapeModule={'enabled': True, 'radius': {'value': 1.0}, 'm_Scale': {'x': 1, 'y': 1, 'z': 1}})
+                  ShapeModule={'enabled': True, 'radius': {'value': 1.0}, 'm_Scale': {'x': 1, 'y': 1, 'z': 1}, 'randomPositionAmount': 1.0})
     full['InitialModule'].update(gravityModifier=constant(1.0), startRotation=constant(1.0))
     full['ForceModule'] = {'enabled': True, 'x': constant(1.0), 'y': constant(1.0), 'z': constant(1.0)}
     full['ShapeModule'].update(type=10, arc={'value': 90.0})
@@ -209,6 +210,65 @@ def test_lets_gos_arc_stands_as_its_blocks_byte_says_about_the_angle_it_names():
     assert 'arc_from' not in of(3.1416, 1.5708)
     assert 'arc_from' not in of(6.2832, 0.0)
     assert 'arc_from' not in of(4.7124, 0.0, random=1)
+
+
+def scattered(amount, scale):
+    shape = {'enabled': True, 'type': 0, 'radius': {'value': 0.0001}, 'm_Scale': dict(zip('xyz', scale)), 'randomPositionAmount': amount}
+    return bd_particles.emitter('made', system(ShapeModule=shape))
+
+
+def test_brilliant_diamonds_random_position_is_scaled_by_its_shape():
+    # RAPID SPIN's `up_wind`: Unity multiplies the amount by the shape's Scale, so 5 under 0.01 is 5 units (5 cm), not 500.
+    e = scattered(5.0, (0.01, 0.01, 0.01))
+    assert e['scatter'] == [5.0, 5.0, 5.0] and 'position_random' not in e
+
+
+def test_a_flat_shapes_random_position_stays_in_its_plane():
+    assert scattered(10.0, (0.01, 0.0, 0.01))['scatter'] == [10.0, 0.0, 10.0]
+
+
+def test_a_random_position_under_a_scale_of_one_is_the_amount():
+    assert scattered(0.1, (1, 1, 1))['scatter'] == [10.0, 10.0, 10.0]
+
+
+def test_no_random_position_writes_no_scatter():
+    e = scattered(0.0, (0.01, 0.01, 0.01))
+    assert 'scatter' not in e and 'position_random' not in e
+
+
+def shaped(type_, **more):
+    shape = {'enabled': True, 'type': type_, 'radius': {'value': 1.0}, 'm_Scale': {'x': 1, 'y': 1, 'z': 1}}
+    shape.update(more)
+    return bd_particles.emitter('made', system(ShapeModule=shape))
+
+
+def test_a_spheres_thickness_says_how_much_of_it_bears():
+    assert shaped(0, radiusThickness=1.0)['shape'] == 'ball'
+    e = shaped(0, radiusThickness=0.0)
+    assert e['shape'] == 'sphere' and 'hollow' not in e
+    e = shaped(0, radiusThickness=0.25)
+    assert (e['shape'], e['hollow']) == ('sphere', 0.75)
+    e = shaped(10, radiusThickness=0.25)
+    assert (e['shape'], e['hollow']) == ('disc', 0.75)
+
+
+def test_a_rectangles_size_is_its_scale():
+    e = shaped(18, m_Scale={'x': 2.0, 'y': 1.2, 'z': 0.0})
+    assert (e['shape'], e['radius']) == ('block', [100.0, 60.0, 0.0])
+
+
+def test_an_edge_bears_along_y_and_a_box_along_z_each_turned_as_it_is():
+    turn = {'x': -90.0, 'y': 0.0, 'z': 0.0}
+    for type_, word in ((12, 'line_y'), (5, 'block_z'), (15, 'block_z')):
+        e = shaped(type_, m_Rotation=turn)
+        assert (e['shape'], e['tilt']) == (word, [-1.5708, 0.0, 0.0])
+
+
+def test_the_two_shares_of_a_particles_way_are_read():
+    e = shaped(0, sphericalDirectionAmount=0.5, randomDirectionAmount=0.25)
+    assert (e['way_out'], e['way_random']) == (0.5, 0.25)
+    e = shaped(0, sphericalDirectionAmount=0.0)
+    assert 'way_out' not in e and 'way_random' not in e
 
 
 def test_brilliant_diamonds_falling_shape_and_blend():
@@ -664,10 +724,21 @@ def test_a_stretched_grid_square_neither_way_takes_the_pictures_grid_from_the_no
     assert settled(said) == ({'across': 8, 'down': 1, 'quarter': True, 'reversed': True}, False)
     assert settled({('p', 8): {(1, 8)}}) == ({'across': 1, 'down': 8}, False)
     for grids in ({('p', 8): {(8, 1), (1, 8)}}, {('p', 8): {(4, 2)}}):
-        assert settled(grids) == ({'across': 1, 'down': 8}, True), grids
+        assert settled(grids) == ({'across': 1, 'down': 8}, False), grids      # nothing settles it: its own counts
     # Said by no other: a strip one cell wide runs along the particle's length (the pictures of the twenty such show their cells side by
     # side), so it is turned as any other stretched one is.
     assert settled({}) == ({'across': 8, 'down': 1, 'quarter': True, 'reversed': True}, False)
+
+def test_a_stretched_sheet_nothing_else_settles_is_cut_by_its_own_columns_and_rows():
+    """AURA SPHERE's lightning (12 by 1: twelve bolts side by side), GIGA IMPACT's shards (4 by 1: four side by side) and ICICLE
+    CRASH's smoke (1 by 4, said another way elsewhere) are square neither way: each is cut as the file says and held no longer."""
+    for (across, down), size, said in (((12, 1), (1024, 128), {}), ((4, 1), (128, 128), {}), ((1, 4), (512, 512), {('p', 4): {(2, 2)}})):
+        e = bd_particles.emitter('made', system(UVModule={'enabled': True, 'tilesX': across, 'tilesY': down}), renderer={'m_RenderMode': 1}, picture=size)
+        assert 'sheet grid' in e['unread'] and e['sheet'] == [across, down]
+        e.update(picture={'across': across, 'down': down}, grid_of=['p', across, down])
+        bd_particles.settle({'a.ptcl': [e]}, said)
+        assert 'sheet grid' not in e.get('unread', ()) and e['picture'] == {'across': across, 'down': down}, (across, down)
+
 
 def with_part(data, tag, body):
     """`vfxb`'s file with one plugin part on its first emitter."""
@@ -784,11 +855,13 @@ def test_a_dissolve_keeps_its_first_picture_whole():
     assert e['combine'] == 'picture' and 'colour_2' not in e and 'mix' not in e
 
 
-def test_a_dissolve_with_keys_wears_its_picture_away_and_keeps_the_second_colour_its_material_uses():
+def test_a_dissolve_with_keys_wears_its_picture_away_and_keeps_the_second_colour_its_material_uses(monkeypatch):
     """The dissolve's stand-in once the material says its keys: the picture wears away (`alpha_erode`), more as the second key falls,
     the fade the first colour had multiplies what is left, a second colour the material uses (`_ColorTextureExpression` 2) draws the dark
     parts, and the move is no longer held. A material that says the first colour alone (1) keeps the first alone: mixing its unused
     second in turned a flame brown."""
+    from moves import lg_particles
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'dissolve'})     # the stand-in, where the sum is not drawn
     colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
     words = {'_ColorTextureExpression': 2.0, '_keywords': {'_COMBINER_DISSOLVE_TEX01_COL_MULTI', '_COMBINERANIM0'}}
     keys = [(0.9, 2.0, 1.0, 0.0), (0.88, 1.5, 1.0, 0.5), (0.85, 0.5, 1.0, 1.0), (0.85, 0.5, 1.0, 1.0)]
@@ -848,7 +921,7 @@ def test_a_picture_of_sixteen_bits_a_channel_is_read():
 
 
 def test_the_cut_alpha_expression_is_said_for_the_player():
-    """`_AlphaExpression` 2, ComboAMinusOneMinusA0MulTwo: the particle's alpha less twice what the picture's alpha lacks of 1 (the names
+    """`_AlphaExpression` 2, ComboAMinusOneMinusA0MulTwo: twice what the picture's alpha and the particle's together have over 1 (the names
     read as the shader's other expressions do: Mul before Minus)."""
     e = bd_particles.emitter('made', system(), {'_AlphaExpression': 2.0})
     assert e['alpha_cut'] is True and 'unread' not in e and 'alpha_gain' not in e
@@ -1646,6 +1719,19 @@ def test_one_level_plane_that_takes_a_particles_whole_life_is_its_floor():
         assert bd_particles.floor_of(other, level) is None
 
 
+def test_one_level_plane_that_keeps_part_of_a_particles_life_is_a_floor_it_bounces_on():
+    """HAIL's stones meet one plane, lose a tenth of their life there and keep an eighth of their speed: they hop on the ground and
+    lie there. Flown on through it they were out of sight a few frames after they came down, and almost none was seen."""
+    def module(loss=0.1, dampen=0.0, planes=(7,)):
+        return dict({'enabled': True, 'type': 0, 'm_EnergyLossOnCollision': constant(loss), 'm_Bounce': constant(0.12), 'm_Dampen': constant(dampen)},
+                    **{'plane%d' % k: {'m_PathID': p} for k, p in enumerate(planes)})
+    level = {7: ([0.0, -0.5, 0.0], [0.0, 0.0, 0.0, 1.0], [1.0, 1.0, 1.0])}
+    assert bd_particles.bounce_of(module(), level) == (-50.0, [0.12, 0.1])
+    # a plane that takes the whole life ends them (floor_of); one that slows them along it is not read
+    for other in (module(loss=1.0), module(dampen=0.5), module(planes=())):
+        assert bd_particles.bounce_of(other, level) is None
+
+
 def test_a_mesh_that_faces_the_eye_takes_no_turn_of_its_emitter():
     """The stat rise's rings (stand byte 7) stood upright: the emitter's quarter turn places their births and does not turn them."""
     floats = [(0x788, -1.5708), (0x710, 0.349), (0x714, 6.283), (0x718, 0.524)]
@@ -1843,9 +1929,56 @@ def test_a_standing_cards_turn_at_birth_by_chance_is_kept():
     block = bytearray(0xac0)
     block[0x8aa] = 3
     struct.pack_into('<3f', block, 0x710, 0.0, 6.2832, 0.0)
+    block[0x8b1] = 1            # that axis turns
     e = lg_particles.own_turn({'draw': 'own'}, bytes(block))
     assert e['turn3'][1] == [3.1416, 2.0], e     # (a full turn, lying either way)
     assert 'turn3' not in lg_particles.own_turn({'draw': 'upright'}, bytes(block))
+
+
+def test_a_program_that_adds_its_points_colour_says_so():
+    """SUPERPOWER's hoop (ew276 zimen): the fragment program ends by adding the point's own colour, orange and yellow, to its dark
+    pictures. Multiplied by it, as every other mesh is, the hoop stood there as a dark blade."""
+    from moves import lg_program
+    vertex = 'MOV.F result.attrib[4], vertex.attrib[3];'
+    fragment = 'ADD.F32 result_color0.xyz, R1, fragment.attrib[4];'
+    assert lg_program.adds_points(vertex, fragment)
+    assert not lg_program.adds_points(vertex, 'MUL.F32 result_color0.xyz, R1, fragment.attrib[4];')
+    assert not lg_program.adds_points('MOV.F result.attrib[4], vertex.attrib[2];', fragment), 'another thing by point'
+    assert not lg_program.adds_points(None, None)
+
+
+def test_a_dissolve_is_written_with_its_keys_both_colours_and_both_alphas(monkeypatch):
+    """`dissolve_tex01_col_multi` drawn by the game's own sum (FLAME WHEEL's wheel): both colours and both alphas as the file holds
+    them, the keys (j, k, m) by the life's share, no particle colour and no wearing stand-in."""
+    from moves import lg_particles, made
+    def ramp_a(a):
+        return {'maxColor': {'r': 0.29, 'g': 0.2, 'b': 0.14, 'a': a}, 'minMaxState': 0}
+    colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp_a(10.0)}
+    words = {'_ColorTextureExpression': 1.0, '_keywords': {'_COMBINER_DISSOLVE_TEX01_COL_MULTI', '_COMBINERANIM0'}}
+    keys = [(0.9, 1.84, 1.0, 0.0), (0.85, 0.42, 1.0, 1.0), (0.85, 0.42, 1.0, 1.0)]
+    e = bd_particles.emitter('made', system(CustomDataModule=colours), {**words, '_dissolve_keys': keys})
+    assert e['combine'] == 'dissolve' and e['dissolve'] == [[0.0, 0.9, 1.84, 1.0], [1.0, 0.85, 0.42, 1.0]]
+    assert e['colour_2'][0][1:] == [0.29, 0.2, 0.14] and e['alpha_2'][0][1] == 10.0
+    assert not {'alpha_erode', 'mix', 'tint'} & set(e) and 'combiner dissolve_tex01_col_multi' not in e.get('unread', ())
+    assert made.lacks({'unread': [], 'steps': []}, {'f': [e]}, {}) == []
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'dissolve'})
+    off = bd_particles.emitter('made', system(CustomDataModule=colours), {**words, '_dissolve_keys': keys})
+    assert off['combine'] == 'picture' and off['alpha_erode'] == 1 and 'dissolve' not in off and 'colour_2' not in off
+
+
+# The made-up dissolve move the player's test lays (`made_play.rs`, DISSOLVE_MOVE holds the same text).
+DISSOLVE_PART = {
+    "name": "made", "delay": 15, "duration": 30, "life": 12, "life_random": 0.5, "size": [120.0, 100.0, 80.0], "size_random": [0.0, 0.0, 0.0], "speed": 2.0,
+    "follows": True, "count": 5.0, "every": 3, "blend": "over", "colour": [[0.0, 1, 0, 0], [1.0, 1, 0, 0]], "alpha": [[0.0, 1.0]], "combine": "dissolve",
+    "combiner": "dissolve_tex01_col_multi", "colour_2": [[0.0, 0.29, 0.2, 0.14]], "alpha_2": [[0.0, 10.0]], "dissolve": [[0.0, 0.9, 1.84, 1.0], [1.0, 0.85, 0.42, 1.0]]}
+
+
+def test_a_made_up_dissolve_is_written_as_the_player_reads_it():
+    """BUG-c6de142b, end to end, the maker's half: the whole record of a dissolve part."""
+    colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': {'maxColor': {'r': 0.29, 'g': 0.2, 'b': 0.14, 'a': 10.0}, 'minMaxState': 0}}
+    words = {'_ColorTextureExpression': 1.0, '_keywords': {'_COMBINER_DISSOLVE_TEX01_COL_MULTI', '_COMBINERANIM0'}}
+    keys = [(0.9, 1.84, 1.0, 0.0), (0.85, 0.42, 1.0, 1.0)]
+    assert bd_particles.emitter('made', system(CustomDataModule=colours), {**words, '_dissolve_keys': keys}) == DISSOLVE_PART
 
 
 def test_a_lines_length_centre_and_parts_are_read_from_their_own_words():
@@ -1900,6 +2033,93 @@ def test_a_card_in_its_emitter_s_plane_holds_its_emitter_s_turn_once(monkeypatch
     assert made['plane'] == pytest.approx([0.6632, 1.5708, 0.0], abs=1e-4)
     meshed = lg_particles.own_turn({'mesh': {}}, block(floats=turn, bytes_=[(0x8aa, 3)]))
     assert meshed['turn3'][0] == [0.6632, 0.0] and meshed['turn3'][1] == [1.5708, 0.0] and 'plane' not in meshed
+
+
+def test_a_further_picture_the_controller_does_not_scale_shows_once_on_the_card():
+    """RAIN DANCE's splash (BUG-5e1a7c1b): the controller scales the first picture twice and not the mask, a strip of frames
+    across that a quarter turn lays down the card's sheet. Joined first and scaled after, the mask's row was repeated into lines."""
+    import math
+
+    from PIL import Image, ImageDraw
+
+    first = Image.new('RGBA', (32, 64), (255, 255, 255, 255))
+    strip = Image.new('RGBA', (64, 16), (0, 0, 0, 0))
+    for frame in range(4):
+        ImageDraw.Draw(strip).rectangle((frame * 16 + 2, 2, frame * 16 + 3, 3), fill=(255, 255, 255, (frame + 1) * 60))
+    out = bd_particles.laid_apart(first, [(strip, (1, 1), 0, 0)], [(math.pi / 2, 1.0, 1.0, (0, 0))], 2.0, 2.0, 1, 4, math.pi / 2)
+    assert out.size == (16, 64)
+    for row in range(4):
+        cell = out.getchannel('A').crop((0, row * 16, 16, row * 16 + 16))
+        lit = [v for v in cell.getdata() if v]
+        assert lit == [(4 - row) * 60] * 4, (row, lit)      # one mark, the frames from the foot up
+
+
+def test_a_further_picture_clamped_in_its_file_is_not_repeated_above_its_edge():
+    """A further picture whose slot scales it above 1 on a clamped axis holds its edge there (BUG-5e1a7c1b's rule): it was laid as a
+    repeated picture. A repeating axis repeats as before, and a quarter turn takes the clamped axis with it."""
+    import math
+
+    from PIL import Image
+
+    def laid(wrap, turn=0.0, times=(2.0, 1.0)):
+        layer = Image.new('RGBA', (4, 4), (255, 255, 255, 0))
+        layer.putpixel((1, 1), (255, 255, 255, 255))
+        first = Image.new('RGBA', (8, 8), (255, 255, 255, 255))
+        return bd_particles.laid_apart(first, [(layer, (1, 1), 0, 0)], [(turn, *times, wrap)], 1.0, 1.0, 1, 1, 0.0).getchannel('A')
+
+    lit = lambda a: sum(1 for v in a.getdata() if v > 200)
+    repeated, held = laid((0, 0)), laid((1, 0))
+    assert lit(held) * 2 == lit(repeated), (lit(held), lit(repeated))
+    assert lit(laid((0, 1))) == lit(repeated)                                   # the clamped axis is not the one scaled
+    assert lit(laid((0, 1), math.pi / 2)) * 2 == lit(laid((0, 0), math.pi / 2))     # turned, the clamped axis lies across
+
+
+def test_a_solid_material_under_an_alpha_test_is_cut_by_it():
+    """GIGA IMPACT's flying rocks (BUG-5e1a7c1d): blend one and zero, with the alpha test at a half. Drawn solid with no cut, each
+    card showed its whole square, black where the particle's colour is black. An opaque material that asks no test stays whole."""
+    def read(source, destination, **floats):
+        return bd_particles.emitter('made', system(), material=dict(_SrcColor=source, _DestColor=destination, _BlendOpColor=0.0, **floats))
+    for pair, word in (((1.0, 0.0), 'over'), ((1.0, 1.0), 'add'), ((1.0, 10.0), 'over')):
+        cut = read(*pair, _AlphaTest=7.0, _AlphaRef=0.5)
+        assert (cut['blend'], cut['alpha_ref']) == (word, 0.5), pair
+    assert read(1.0, 0.0, _AlphaTest=7.0, _AlphaRef=0.5)['solid'] is True
+    assert 'alpha_ref' not in read(1.0, 0.0, _AlphaTest=0.0, _AlphaRef=0.5)
+    assert 'alpha_ref' not in read(1.0, 0.0, _AlphaTest=7.0, _AlphaRef=0.0)
+    assert 'alpha_ref' not in read(5.0, 10.0, _AlphaTest=7.0, _AlphaRef=0.5)     # laid over by its own alpha: nothing to cut
+
+
+@pytest.mark.skipif(not os.environ.get('FR3D_MADE_SET'), reason='a made set to look through is named by FR3D_MADE_SET')
+def test_no_solid_card_of_the_made_set_shows_its_square():
+    """Every card drawn solid (no ground, pillar or screen) is cut to nothing along its cells' rims (BUG-5e1a7c1d)."""
+    import glob
+    import json
+
+    from PIL import Image
+    folder = os.path.join(os.environ['FR3D_MADE_SET'], 'letsgo_effects')
+    squares = {}
+    for path in glob.glob(os.path.join(folder, 'made', '*.json')):
+        with open(path, encoding='utf-8') as f:
+            move = json.load(f)
+        if move['move'].get('game') != 'bdsp':
+            continue
+        for stem, parts in move['files'].items():
+            for e in parts:
+                p = e.get('picture') or {}
+                if not e.get('solid') or 'mesh' in e or e.get('draw') in ('flat', 'mesh', 'upright') or not p.get('file'):
+                    continue
+                alpha = Image.open(os.path.join(folder, p['file'])).convert('RGBA').getchannel('A')
+                alpha = alpha.point(lambda v, ref=e.get('alpha_ref'): 255 if ref is None or v >= ref * 255 else 0)
+                wide, high = alpha.width // p.get('across', 1), alpha.height // p.get('down', 1)
+                rim = 0
+                for row in range(p.get('down', 1)):
+                    for col in range(p.get('across', 1)):
+                        cell = alpha.crop((col * wide, row * high, (col + 1) * wide, (row + 1) * high))
+                        edge = b''.join(cell.crop(box).tobytes() for box in
+                                        ((0, 0, wide, 1), (0, high - 1, wide, high), (0, 0, 1, high), (wide - 1, 0, wide, high)))
+                        rim = max(rim, sum(v > 0 for v in edge) / len(edge))
+                if rim > 0.25:      # a quarter of a cell's rim left: its square shows
+                    squares.setdefault('%s %s' % (stem, e.get('name')), []).append(os.path.basename(path)[:-5])
+    assert not squares, squares
 
 
 def part(keys, switch=1, loop=0, third=0):
@@ -2062,7 +2282,59 @@ def test_the_stat_falls_cones_stand_up():
         found = {e['name']: e for e in lg_particles.read(f.read(), spins=True, places=True, goes_on=True)}
     for name in ('down', 'down_add', 'glow'):
         assert found[name]['rotation'] == 3.1416, name
-        assert found[name]['turn3'] == [[0.4766, 2.0], [3.1416, 2.0], [3.1416, 0.0]], name
+        # (their x and y are switched off, 0x8b0 and 0x8b1: the chance the block still holds for them is not taken, D-2127)
+        assert found[name]['turn3'] == [[0.0, 0.0], [0.0, 0.0], [3.1416, 0.0]], name
+
+
+# BUG-5e1a7c2f (FIRE SPIN's ring of fire): what an emitter's own program does stands over what its bytes say
+_CUT = 'ADD.F32 R0.z, R1.x, fragment.attrib[0].w;\nMAD.F32.SAT R1.w, R0.z, {2, 0, 0, 0}.x, -{2, 0, 0, 0}.x;\n'
+_PLAIN = 'MUL.F32 R1.x, fragment.attrib[0].w, R0.w;\nMAD.F32 R1.y, -R2.x, {2, 3, 0, 0}.x, {2, 3, 0, 0};\n'
+_TWO = 'LDC.U64 D1.x, buf14[0];\nLDC.U64 D0.x, buf14[8];\n'
+
+
+def _as_program(fragment):
+    from moves import lg_particles, lg_program
+    block = bytearray(lg_program.PROGRAM + 4)
+    made = {'alpha_cut': True}
+    lg_particles.as_program(made, bytes(block), [('', fragment)])
+    return made
+
+
+def test_an_alpha_is_cut_only_where_the_program_cuts_it():
+    assert _as_program(_CUT + _TWO)['alpha_cut'] is True
+    assert 'alpha_cut' not in _as_program(_PLAIN + _TWO)
+
+
+def test_a_third_picture_is_worn_only_where_the_program_reads_one():
+    assert _as_program(_CUT + _TWO)['no_third'] is True
+    assert 'no_third' not in _as_program(_CUT + _TWO + 'LDC.U64 D0.x, buf14[16];\n')
+
+
+# BUG-5e1a7c33 (PAY DAY's coins hang in the air): the pull turns with the emitter, and the ground the file says holds them
+def test_a_pull_in_the_emitters_own_axes_turns_with_it_and_one_in_the_worlds_does_not():
+    from moves import lg_particles
+    block = bytearray(0x900)
+    struct.pack_into('<3f', block, lg_particles.TURN, -math.pi / 2, 0.0, 0.0)
+    of = lambda fall: lg_particles.turned({'direction': [0.0, 0.0, 1.0], 'fall': list(fall)}, bytes(block))
+    coins = of((0.0, 0.0, -0.15))
+    assert coins['direction'] == [0.0, 1.0, 0.0] and coins['fall'] == [0.0, -0.15, 0.0]      # up, and down again
+    block[lg_particles.WORLD_PULL] = 1
+    assert of((0.0, -0.01, 0.0))['fall'] == [0.0, -0.01, 0.0]                                  # said in the world's: as it stands
+
+
+def test_a_mesh_unity_turns_to_its_flight_stands_along_it():
+    # BUG-5e1a7c35: EARTH POWER's rocks stood all one way in a ring; in Brilliant Diamond they lean in over the foe
+    from moves import bd_particles
+    said = lambda mode, alignment: (lambda e: (bd_particles.renderer_said(e, {'m_RenderMode': mode, 'm_RenderAlignment': alignment}), e.get('stands'))[1])({'unread': set()})
+    assert said(4, 4) == 'way' and said(4, 0) == 'view' and said(4, 2) is None
+
+
+def test_a_ground_stop_is_read_whole():
+    from moves import lg_particles
+    said = lambda head, height, keep, hits, slide: lg_particles.collided({}, 'FCOL', bytes(head) + struct.pack('<ffif', height, keep, hits, slide))
+    assert said((0, 1, 0, 0), 0.0, 1.0, 1, 1.0) == {'ground': {'at': 0.0, 'keep': 1.0, 'hits': 1, 'slide': 1.0, 'kind': 0, 'world': True}}   # PAY DAY
+    assert said((1, 0, 0, 0), 21.0, 0.0, -1, 0.5) == {'ground': {'at': 21.0, 'keep': 0.0, 'hits': -1, 'slide': 0.5, 'kind': 1, 'world': False}}
+    assert lg_particles.collided({}, 'CSDP', bytes(20)) == {}
 
 
 def test_an_emitter_whose_blending_is_off_is_a_solid_thing_lying_over():
@@ -2105,3 +2377,61 @@ def test_point_alpha_in_the_signed_form_is_read():
     at = lambda radius: [a for r, a in zip(far, ring['alpha']) if abs(r - radius) < 2.0]
     assert max(at(47.8)) == 0 and max(at(94)) > 0.75 and max(at(162.1)) == 0      # (the points of a ring differ round it)
     assert 'alpha' not in under['Up_under_ring2_p']['mesh']
+
+
+def real_emitters(move, name):
+    waza = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'), 'bin', 'battle', 'waza', 'particle', move)
+    if not os.path.isdir(waza):
+        pytest.skip('no Let\'s Go files here')
+    with open(os.path.join(waza, name), 'rb') as f:
+        return {e['name']: e for e in lg_particles.read(f.read())}
+
+
+def test_an_axis_switched_off_takes_no_turn():
+    chance = [(0x710 + 4 * i, 6.2832) for i in range(3)]
+    b = block(floats=chance, bytes_=[(0x8aa, 3), (0x8b0, 0), (0x8b1, 1), (0x8b2, 0)])
+    e = lg_particles.emitter('made', b)
+    e['mesh'] = {'pos': []}
+    e = lg_particles.own_turn(e, b)
+    assert e['turn3'] == [[0.0, 0.0], [3.1416, 2.0], [0.0, 0.0]] and 'turn_random' not in e
+
+
+def test_a_spin_about_an_axis_switched_off_is_not_read():
+    b = block(floats=[(0x720, -0.0873)], bytes_=[(0x8b0, 0), (0x8b1, 0), (0x8b2, 1)])
+    assert 'spin_across' not in lg_particles.emitter('made', b)
+
+
+def test_a_fixed_turn_on_an_axis_switched_off_is_not_read():
+    b = block(floats=[(0x708, 3.1416)], bytes_=[(0x8b2, 0)])
+    assert 'rotation' not in lg_particles.card_turn(lg_particles.emitter('made', b), b)
+
+
+def test_digs_heap_turns_about_the_upright_alone():
+    rock = real_emitters('ew091', 'ew091_rock_ground.ptcl')['rock1']
+    assert rock['turn3'] == [[0.0, 0.0], [3.1416, 2.0], [0.0, 0.0]] and 'turn_random' not in rock
+
+
+def test_growls_rings_do_not_tumble():
+    ring = real_emitters('ew045', 'ew045_voice.ptcl')['ring_nor']
+    assert 'spin_across' not in ring and ring['turn3'][0] == ring['turn3'][1] == [0.0, 0.0]
+
+
+def test_pay_days_coins_still_tumble():
+    coin = real_emitters('ew006', 'ew006_koban.ptcl')['koban']
+    assert coin['spin_across'] == [[0.0873, 0.2792], [0.0873, 0.2792]] and coin['turn3'][1] == [3.1416, 2.0]
+
+
+def test_hardens_star_keeps_its_eighth_turn():
+    assert real_emitters('ew106', 'ew106_release.ptcl')['kirakira']['rotation'] == 0.7854
+
+
+def test_psybeams_glow_keeps_its_quarter_turns():
+    assert real_emitters('ew060', 'ew060_at_beam.ptcl')['glow']['turn3'] == [[1.5708, 0.0], [1.5708, 0.0], [0.0, 0.0]]
+
+
+def test_superpowers_bands_lie_as_modelled_round_the_feet():
+    """BUG-5e1a7bf6: the three zimen bands of ew276_muzzle_under switch every axis off and hold a full turn by chance in all three;
+    taken, each band tumbled into a dark blade in the lawn, where Let's Go shows a ring round the user."""
+    found = real_emitters('ew276', 'ew276_muzzle_under.ptcl')
+    for name in ('zimen_Copy1', 'zimen_Copy1_Copy1', 'zimen_Copy1_Copy2'):
+        assert 'turn_random' not in found[name] and not any(v for v, _ in found[name].get('turn3', [])), name

@@ -29,7 +29,8 @@ SAND_TILES = {'primary/general': frozenset((0x1E5, 0x1E6, 0x1E7)),
 # FireRed's sand drawn under a thing's foot on a metatile of its own: the pillar's two walked corners in the Memorial Pillar's ring of path.
 SAND_PATH = {'secondary/sevii_islands_45': frozenset((0x2C2, 0x2CA))}
 BARE_ROCK = {'secondary/sevii_islands_123': frozenset((0x334, 0x335, 0x336, 0x337, 0x33C, 0x33D, 0x33E, 0x33F, 0x351, 0x353, 0x355, 0x357, 0x359,
-                                                       0x35B, 0x35C, 0x35D, 0x35E, 0x36B, 0x36C, 0x370, 0x371, 0x372))}
+                                                       0x35B, 0x35C, 0x35D, 0x35E, 0x36B, 0x36C, 0x370, 0x371, 0x372)),
+             'secondary/sevii_islands_67': frozenset((0x359, 0x35A))}      # Birth Island's stone: its tip and its middle (BUG-5e1a7c48)
 # What FireRed draws as sand on a mountain's top (behaviour MB_MOUNTAIN_TOP says only how it is walked: Mt. Ember's way, Sevault Canyon's and
 # Ruin Valley's floors and their edges to lawn). Laid as rock, the way and the shut tops beside it were one brown floor (BUG-5e1a7c39).
 # The rest of the mountain tops (Birth Island's grey stone) is rock.
@@ -41,6 +42,9 @@ MOUNTAIN_SAND = {'primary/general': frozenset((0x207,)),
 PALE_GROUND = {'secondary/mt_ember': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2F8, 0x2F9, 0x2FB, 0x2FC, 0x2FD, 0x300, 0x301, 0x303, 0x304, 0x305)),
                'secondary/navel_rock': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2FB, 0x2FD, 0x303, 0x304, 0x305, 0x341, 0x343, 0x345, 0x346, 0x348,
                                                   0x349, 0x34A, 0x34B, 0x34C, 0x34D, 0x34E, 0x34F))}
+# The rim tile of a plateau FireRed also draws round a mountain's sand way: the sand way's edge only where the map's own tileset draws such a
+# way (MOUNTAIN_SAND); elsewhere (the Safari's raised ways) it is the path it rims, the same tan with a thin line.
+MOUNTAIN_RIM = 0x207
 # The three tiles FireRed draws one long braille plate with, west to east (any other braille cell is a plate of its own).
 LONG_PLATE = (0x350, 0x351, 0x352)
 METATILE = 0x3FF
@@ -67,7 +71,10 @@ def _ground(place, zone, x, z):
     at = z * zone['width'] + x
     if place['behaviors'][at] == MB_MOUNTAIN_TOP:
         metatile = place['cells'][at] & METATILE
-        if any(metatile in MOUNTAIN_SAND.get(tileset, ()) for tileset in place.get('tilesets') or ()):
+        tilesets = place.get('tilesets') or ()
+        if metatile == MOUNTAIN_RIM and not any(tileset in MOUNTAIN_SAND for tileset in tilesets if tileset != 'primary/general'):
+            return 'path'
+        if any(metatile in MOUNTAIN_SAND.get(tileset, ()) for tileset in tilesets):
             return 'sand'
     kind = BY_BEHAVIOUR.get(place['behaviors'][at])
     if kind:

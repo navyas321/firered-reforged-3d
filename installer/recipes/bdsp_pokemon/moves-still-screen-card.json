@@ -1,0 +1,7 @@
+{
+  "id": "moves-still-screen-card",
+  "areas": ["moves"],
+  "changes": "A Brilliant Diamond screen card that does not turn is read as one, so NIGHT SLASH plays its own effects",
+  "gains": "With Brilliant Diamond's files, NIGHT SLASH plays its own effects",
+  "at": "2.2.9"
+}
