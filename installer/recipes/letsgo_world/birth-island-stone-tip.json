@@ -1,0 +1,7 @@
+{
+  "id": "birth-island-stone-tip",
+  "areas": ["birth_island_exterior"],
+  "changes": "The metatiles of the grey ground's tip and middle are stone, not the lawn's floor",
+  "gains": "Birth Island's stone ground reaches its tip with no grass down its middle",
+  "at": "2.2.9"
+}

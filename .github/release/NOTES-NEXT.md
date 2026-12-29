@@ -63,6 +63,7 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - No ridge of rock stands on a way where the ground falls away beside it.
 - Beside a stair on Mt. Ember a rock now stands where you can't walk.
 - The display case in Three Island's lab holds a rock, as FireRed's does.
+- The stone ground on Birth Island reaches its tip, with no grass down its middle.
 - With Brilliant Diamond's files, the sand patches in Lost Cave stay sand.
 - Round the holes in the Dotted Hole's floors the floor reaches the hole's edge, with no pale square.
 - With Brilliant Diamond's files, the Dotted Hole's platforms, the rings round the Ruby's and the Sapphire's stones and Ruby Path's pale ground are pale stone.
