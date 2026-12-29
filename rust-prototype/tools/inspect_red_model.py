@@ -1,6 +1,7 @@
+import os
 import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)
-bpy.ops.import_scene.fbx(filepath=r'C:\Users\benpu\Desktop\FireRedRemaster-Project\rust-prototype\assets\models\red\source\tr0022_00_red.fbx')
+bpy.ops.import_scene.fbx(filepath=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets', 'models', 'red', 'source', 'tr0022_00_red.fbx'))
 from mathutils import Vector
 pts=[]
 for o in bpy.context.scene.objects:
