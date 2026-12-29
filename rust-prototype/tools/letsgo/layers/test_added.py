@@ -1,5 +1,6 @@
 """The maker of added zones, first piece: a place Let's Go lacks, made of FireRed's own cells in the form of any zone."""
 import glob
+import wall_kinds
 import json
 import os
 
@@ -523,3 +524,17 @@ def test_a_mark_s_tile_number_is_its_own_tileset_s():
 def test_the_sides_of_birth_island_s_great_tree_are_tree():
     """BUG-5e1a7c48: metatiles 0x360 and 0x362 are the crown's two sides; unread they took no tree and the great tree was not whole."""
     assert [make.wall_kinds.LOOKED_AT.get(('secondary/sevii_islands_67', m)) for m in (0x360, 0x361, 0x362)] == ['t', 't', 't']
+
+
+def test_the_round_grey_marks_of_navel_rock_s_floor_are_named_wherever_firered_lays_their_four_tiles():
+    cells = {(x, z) for x, z, mark in make.marks_of(real("dotted_hole_b1f")) if mark == "floor_blot"}
+    assert cells == {(3, 2), (4, 2), (3, 3), (4, 3), (9, 7), (10, 7), (9, 8), (10, 8)}
+    place = dict(PLACE, tilesets=["primary/general", "secondary/navel_rock"], tiles=["..."], cells=[0x2D5, 0x2DE, 0x281])
+    assert make.marks_of(place) == [[0, 0, "floor_blot"], [1, 0, "floor_blot"]]
+
+
+def test_firered_s_small_rubble_is_told_apart_from_its_boulder():
+    place = real("dotted_hole_b2f")
+    cells = ["#" * len(place["tiles"][0])] * len(place["tiles"])
+    found = wall_kinds.bouldered(place, cells, cells)[1]
+    assert wall_kinds.rubble(place, cells, found) == [[8, 3], [2, 7], [9, 8]]
