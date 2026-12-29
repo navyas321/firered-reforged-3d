@@ -397,7 +397,8 @@ fn pokemon_colour(col: vec3<f32>, in: VertexOutput, turn: f32) -> vec3<f32> {
 #endif
     var sdw: vec3<f32>;
     if ((lg.flags & F_T1) != 0u) {
-        sdw = textureSampleBias(t1_tex, t1_smp, uv, lg.mip_bias).rgb;
+        // (the material's own colour is on it as on the lit side: a move's tint multiplies that colour, SUPERPOWER's gold)
+        sdw = textureSampleBias(t1_tex, t1_smp, uv, lg.mip_bias).rgb * pbr_bindings::material.base_color.rgb;
     } else {
         let dark = col * DERIVED_DARK;
         let grey = dot(dark, LUMA);
@@ -683,7 +684,8 @@ fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 #endif
     var sdw: vec3<f32>;
     if ((lg.flags & F_T1) != 0u) {
-        sdw = textureSampleBias(t1_tex, t1_smp, uv, lg.mip_bias).rgb;
+        // (the material's own colour is on it as on the lit side: a move's tint multiplies that colour, SUPERPOWER's gold)
+        sdw = textureSampleBias(t1_tex, t1_smp, uv, lg.mip_bias).rgb * pbr_bindings::material.base_color.rgb;
     } else {
         let dark = col * DERIVED_DARK;
         let grey = dot(dark, LUMA);
@@ -848,22 +850,23 @@ fn water_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
     (*pbr_input).material.perceptual_roughness = 0.3;
 }
 
-// S2c: the foam (Let's Go's wave kind), the white band where water meets the bank: its picture twice, each layer laid where its own
-// offset says and slid along the shore at Let's Go's one speed (BUG-da3d236c: moved across, the white climbed the sea rocks), white, at the two layers' alpha added times the vertex's (a reading of Let's Go's combiner), and drawn unlit, at the light's tint. A material without the
-// picture of its own keeps its colour pulled toward white. (letsgo_material::band_uv and band_alpha are the twins.)
+// S2c: the foam (Let's Go's wave kind), the white band where water meets the bank, as its own program draws it (wave_com.bnsh_fsh,
+// BUG-5e1a7bd0): its picture twice, each layer read from the bottom less its own offsets and slid along the strip at Let's Go's one speed
+// (BUG-da3d236c: never across), colours and covers summed with no cap, times the vertex's, and written with alpha 0 to be added. A
+// material without the picture of its own keeps its colour pulled toward white. (letsgo_material::band_uv and band_light are the twins.)
 fn foam_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
     let c = (*pbr_input).material.base_color;
-    var white = vec4<f32>(mix(c.rgb, vec3<f32>(1.0), 0.65), c.a);
+    var white = vec4<f32>(mix(c.rgb, vec3<f32>(1.0), 0.65) * c.a, 0.0);
 #ifdef VERTEX_UVS_A
     if ((lg.flags & F_T0) != 0u) {
         let t = globals.time * BAND_RATE;
-        let a1 = textureSampleBias(t0_tex, t0_smp, in.uv + lg.scroll_b.xy + vec2<f32>(t, 0.0), lg.mip_bias).a;
-        let a2 = textureSampleBias(t0_tex, t0_smp, in.uv + lg.scroll_b.zw + vec2<f32>(t, 0.0), lg.mip_bias).a;
-        var va = 1.0;
+        let one = textureSampleBias(t0_tex, t0_smp, vec2<f32>(in.uv.x - lg.scroll_b.x - t, 1.0 - in.uv.y + lg.scroll_b.y), lg.mip_bias);
+        let two = textureSampleBias(t0_tex, t0_smp, vec2<f32>(in.uv.x - lg.scroll_b.z - t, 1.0 - in.uv.y + lg.scroll_b.w), lg.mip_bias);
+        var vc = vec4<f32>(1.0);
 #ifdef VERTEX_COLORS
-        va = in.color.a;
+        vc = in.color;
 #endif
-        white = vec4<f32>(vec3<f32>(1.0), saturate(a1 + a2) * va);
+        white = vec4<f32>((one.rgb + two.rgb) * vc.rgb * ((one.a + two.a) * vc.a), 0.0);
     }
 #endif
     (*pbr_input).material.base_color = white;
@@ -1285,7 +1288,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     } else if (lg.kind == KIND_WAVE) {
         // The white band is not a solid thing: its own white, at the light and level water takes (BUG-5e1a7bd0).
         let light = char_light(pbr_input).full / lg.light_ref;
-        out.color = vec4<f32>(pbr_input.material.base_color.rgb * light * lg.tune.z, pbr_input.material.base_color.a);
+        out.color = vec4<f32>(pbr_input.material.base_color.rgb * light * lg.tune.z, 0.0);
     } else if (lg.conifer_green.w > 0.5) {
         out.color = vec4<f32>(conifer_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else if (lg.glass_top.w > 0.5) {

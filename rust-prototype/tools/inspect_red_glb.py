@@ -1,7 +1,8 @@
+import os
 import bpy
 from mathutils import Vector
 bpy.ops.wm.read_factory_settings(use_empty=True)
-bpy.ops.import_scene.gltf(filepath=r'C:\Users\benpu\Desktop\FireRedRemaster-Project\rust-prototype\assets\models\red\red.glb')
+bpy.ops.import_scene.gltf(filepath=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets', 'models', 'red', 'red.glb'))
 pts=[]
 for o in bpy.context.scene.objects:
  if o.type=='MESH':
