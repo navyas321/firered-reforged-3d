@@ -1,0 +1,8 @@
+{
+  "id": "cliff-lips-level",
+  "areas": ["four_island", "kindle_road", "memorial_pillar", "mt_ember_exterior", "one_island", "ruin_valley", "safari_zone_east", "safari_zone_north",
+    "safari_zone_west", "sevault_canyon", "sevault_canyon_entrance", "seven_island_trainer_tower", "water_path"],
+  "changes": "A cliff's lip, walked ground on one side and lower ground on the other, lies level with the way instead of standing up as a ridge",
+  "gains": "No ridge of rock stands on a way where the ground falls away beside it",
+  "at": "2.2.9"
+}

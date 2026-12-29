@@ -60,6 +60,11 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - On Birth Island, Cape Brink and two other shores, a slanting coast is one slanting cliff, not a flight of square corners.
 - Where the camera climbs to see over rocks or a house, it now does so for the last step and the corners of the walk too.
 - An item on a table or desk rests on its top.
+- No ridge of rock stands on a way where the ground falls away beside it.
+- Beside a stair on Mt. Ember a rock now stands where you can't walk.
+- The display case in Three Island's lab holds a rock, as FireRed's does.
+- The stone ground on Birth Island reaches its tip, with no grass down its middle.
+- One large tree stands at the tip of Birth Island, as in FireRed, not a clump of small ones.
 - With Brilliant Diamond's files, the sand patches in Lost Cave stay sand.
 - Round the holes in the Dotted Hole's floors the floor reaches the hole's edge, with no pale square.
 - With Brilliant Diamond's files, the Dotted Hole's platforms, the rings round the Ruby's and the Sapphire's stones and Ruby Path's pale ground are pale stone.
@@ -78,6 +83,7 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - A battle's text box no longer drops out for a moment between two lines as the battle opens.
 - After you black out, MOM and the NURSE begin to speak only when the room has faded in.
 - In the Safari Zone meadow the camera now rises where a bank hid RED.
+- The Safari Zone's raised ways have no pale band along their edges.
 - The odd white square on the floor beside the Ember Spa pool is gone.
 - A level up and HP coming back show Let's Go's own effects and sounds.
 - The floors, domes and auras of many moves are drawn as Let's Go draws them.
