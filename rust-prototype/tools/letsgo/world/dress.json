@@ -131,7 +131,6 @@
     "three_island_house1": [
       {"cells": [0, 1, 2, 1], "from": "t001r0201", "part": "bm_shelf06"},
       {"cells": [2, 1, 1, 1], "from": "t009r0103", "part": "stand1"},
-      {"cells": [2, 1, 1, 1], "rule": "case_thing"},
       {"cells": [4, 1, 2, 0], "from": "t004r0101", "part": "window05_01", "turn": 270, "wall": true},
       {"cells": [8, 1, 2, 1], "from": "t001r0101", "part": "kitchen01", "turn": 270, "replaces": true},
       {"cells": [10, 1, 1, 1], "from": "t001r0101", "part": "icebox01"},

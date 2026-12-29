@@ -1,0 +1,9 @@
+{
+  "id": "lab-case-round-rock",
+  "areas": [
+    "three_island_house1"
+  ],
+  "changes": "A display case FireRed draws holds a round rock of Let's Go's own on a low orange stand, in place of two square blocks",
+  "gains": "The display case in Three Island's lab holds a rock",
+  "at": "2.2.9"
+}
