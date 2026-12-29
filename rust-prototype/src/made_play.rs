@@ -664,7 +664,9 @@ pub(super) fn pose(
         }
         let Some((graph, node, clip)) = &model.clip else { continue };
         // Never drawn without its movement: unposed, VINE WHIP's vine was a stiff stick (BUG-5e1a7b7e).
-        c.entity(root).try_insert(if clips.contains(clip) { Visibility::Inherited } else { Visibility::Hidden });
+        // Nor ahead of its nodes, which the scene brings after the pass that spawned it: this pass poses them as it shows them.
+        let posed = clips.contains(clip) && children.iter_descendants(root).next().is_some();
+        c.entity(root).try_insert(if posed { Visibility::Inherited } else { Visibility::Hidden });
         let secs = within(model.secs, clips.get(clip).map(|c| c.duration()));
         for part in children.iter_descendants(root) {
             let Ok((mut player, worn)) = players.get_mut(part) else { continue };
