@@ -193,7 +193,7 @@ def mound_of(zone, door):
     return {(u, v) for u in range(x - 2, x + 3) for v in range(z - 4, z + 1) if rock(u, v) and (u, v) != (x, z)} or None
 
 
-BARE = ('sand', 'rock')      # a ground a shut cell takes from the walk round it
+BARE = ('sand', 'rock', 'greystone')      # a ground a shut cell takes from the walk round it
 LEDGE_CELLS = 'v<>^'      # a jump ledge's cell, by the way it is jumped (FORM.md)
 NO_GROUND = ('stairs', 'plank', 'waterfall', 'ladder')      # a letter that is a thing on the ground, no ground of its own
 
