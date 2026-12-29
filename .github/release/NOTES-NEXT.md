@@ -57,5 +57,7 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - With Let's Go's files, TAKE DOWN's comet is drawn once and is gone after the hit.
 - With Let's Go's files, hit sparks, beams and glows deepen their colours where the game does.
 - With Let's Go's files, BUBBLE BEAM's bubbles are clear with bright rims.
+- On Mt. Ember, Sevault Canyon, Ruin Valley and other places, the sandy way you walk is sand again, apart from the rock beside it.
+- The grunt behind the wall in the Rocket Hideout's first basement can be seen when you come near him.
 - RED and the people by his way stand on the grass you see on Route 23, Route 20 and Route 1, no longer with their legs inside it.
 - Behind a house or a rock the camera now rises far enough to show RED and his bag.
