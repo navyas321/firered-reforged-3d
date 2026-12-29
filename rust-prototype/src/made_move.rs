@@ -6341,10 +6341,12 @@ mod tests {
         assert!(at95.len() >= 30 && at95.iter().all(|&y| y >= 0.) && at95.iter().filter(|&&y| y == 0.).count() >= at95.len() - 2, "all but the two highest lie on the ground: {at95:?}");
         assert!(at95.iter().zip(heights(99.)).all(|(&was, now)| if was == 0. { now == 0. } else { now < was }), "what lies stays, what is up still comes down: {at95:?} {:?}", heights(99.));
         // (the design's pay_days_coins_lie_on_the_floor_to_the_end: a coin once on the floor never moves again)
+        // At 80 a coin is down where its throw's upright share is at most 0.55 ((5 + 7.5 u) x 19.7 + 3.2 u <= the pull's 181
+        // units), which of a ball within its arc is two in three: 20 of 30 expected.
         let places = |frame: f32| -> Vec<[f32; 3]> { coins.sprites(frame, |_, node| Anchor { pos: [0., if node == 0 { 0. } else { 0.3 }, 0.], yaw: 0. }).iter().map(|s| s.pos).collect() };
         let (at80, later) = (places(80.), places(95.));
         let down = at80.iter().filter(|p| p[1] == 0.).count();
-        assert!(down >= 15 && at80.iter().zip(&later).filter(|(p, _)| p[1] == 0.).all(|(p, q)| p == q), "they lie still: {down} {at80:?} {later:?}");
+        assert!((15..=25).contains(&down) && at80.iter().zip(&later).filter(|(p, _)| p[1] == 0.).all(|(p, q)| p == q), "they lie still: {down} {at80:?} {later:?}");
     }
 
     /// A particle thrown up from 0.3 m over a floor at nought, over Let's Go's plane `ground`; its height at `frame`.
