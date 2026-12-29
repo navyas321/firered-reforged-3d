@@ -118,6 +118,8 @@ pub(super) struct Character {
     action: Option<(usize, f32)>,
     /// The director asked for a clip and it has not ended yet (the director's beat waits for it).
     acting: bool,
+    /// The attack clip a move asks by name, played in the class clip's place (`asked_motion`).
+    asked_clip: Option<String>,
     /// When the update loop first saw it, and when it started growing in (D-31).
     first_seen: Option<f32>,
     grown_from: Option<f32>,
@@ -239,6 +241,9 @@ pub(super) struct Model {
     float_waist_m: f32,
     /// The mean height of the waist in the model's chair loop `Sit`, metres (the importer's `sit_waist_m`; 0 without it).
     sit_waist_m: f32,
+    /// The clip this Pokemon plays for each attack motion number from 30 (the importer's `motions`, its row of Let's Go's table; empty
+    /// without one).
+    motions: Vec<String>,
     /// The model's longest side in metres at its own size, from the importer for a thing (0 when unknown): what a close view
     /// scales it by (exhibit.rs).
     extent: f32,
@@ -2557,6 +2562,8 @@ pub(super) struct Playback {
     /// Throw, LoseStart and Lose. A pack that lacks one uses the other attack clip, then its Idle (W-1, WS-3). A
     /// trainer's Idle is its BattleIdle where the model has it.
     clips: [AnimationNodeIndex; 17],
+    /// The model's own physical and special clips: `clips` holds another in their place while a move asks one by name.
+    home: [AnimationNodeIndex; 2],
     current: usize,
     /// The model's riding motions by name (every clip called `Ride...`), and the one playing now (Character::ride).
     named: Vec<(String, AnimationNodeIndex)>,
@@ -2960,6 +2967,7 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
     let legs = legs_of(entry, speeds);
     let seconds = |name: &str| entry["ride_s"][name].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32;
     Model {
+        motions: entry["motions"].as_array().map_or_else(Vec::new, |a| a.iter().map(|n| n.as_str().unwrap_or_default().to_owned()).collect()),
         path: entry["file"].as_str().unwrap().to_owned(),
         height: entry["height"].as_f64().unwrap_or(1.) as f32,
         moves: entry["moves"].as_str().unwrap_or("walk").to_owned(),
@@ -3217,7 +3225,7 @@ fn attach_clips(
                 named("Land").unwrap_or_else(|| base[0].clone()),
             ];
             // The riding motions (RD-6) follow the twelve, each under its own name.
-            let mut ride: Vec<String> = gltf.named_animations.keys().filter(|n| n.starts_with("Ride") || n.starts_with("kw3")).map(|n| n.to_string()).collect();
+            let mut ride: Vec<String> = gltf.named_animations.keys().filter(|n| n.starts_with("Ride") || n.starts_with("kw3") || n.starts_with("ba2")).map(|n| n.to_string()).collect();
             ride.sort();
             let riding: Vec<_> = ride.iter().filter_map(|n| gltf.named_animations.get(n.as_str()).cloned()).collect();
             let (graph, indices) = AnimationGraph::from_clips(base.into_iter().chain(extra).chain(riding));
@@ -3232,7 +3240,7 @@ fn attach_clips(
         if let Ok(mut player) = players.get_mut(child) {
             let mut transitions = AnimationTransitions::new();
             transitions.play(&mut player, clips[0], Duration::ZERO).repeat();
-            c.entity(child).try_insert((AnimationGraphHandle(graph.clone()), transitions, Playback { owner, clips, current: 0, named: named.clone(), riding: None, phase: 0. }));
+            c.entity(child).try_insert((AnimationGraphHandle(graph.clone()), transitions, Playback { owner, clips, home: [clips[3], clips[6]], current: 0, named: named.clone(), riding: None, phase: 0. }));
         }
     }
     true
@@ -3975,16 +3983,19 @@ pub(super) fn update(
                             AttackClass::Special | AttackClass::Status => 6,
                         };
                         // A made move that names the user's clip by its slot has that one.
-                        // Else the one its attack step's number names.
+                        // Else the one the user's own row gives for its attack step's number (`asked_motion`).
                         let made = firered_native_prototype::made_move::plays(move_id, false);
-                        let asked = made.and_then(|m| m.slot_clip(0, 0).map(|(_, clip)| clip).or_else(|| m.attack_slot()));
-                        let clip = asked.unwrap_or_else(|| attack_clip(move_id, class_clip));
+                        let slot = made.and_then(|m| m.slot_clip(0, 0).map(|(_, clip)| clip));
+                        let numbered = made.filter(|_| slot.is_none()).and_then(|m| m.attack_number()).map(|n| asked_motion(n, catalog.0.get(&root.key).map_or(&[][..], |m| m.motions.as_slice())));
+                        root.asked_clip = numbered.and_then(|(_, name)| name.map(str::to_owned));
+                        let clip = slot.or(numbered.map(|(clip, _)| clip)).unwrap_or_else(|| attack_clip(move_id, class_clip));
                         let _ = at_self;
                         // Its whole clip: it ends by itself (`finished` below), or at this limit.
                         root.action = Some((clip, now + ATTACK_LIMIT_SECS));
                         root.acting = true;
                     }
                     Some(battle_director::Act::Clip { side, clip }) if *side == i => {
+                        root.asked_clip = None;
                         root.action = Some((*clip, now + ATTACK_LIMIT_SECS));
                         root.acting = true;
                     }
@@ -4002,6 +4013,7 @@ pub(super) fn update(
                 let (count, asked) = director.player.made_clip[i];
                 if directed && count != root.clip_seen {
                     root.clip_seen = count;
+                    if asked == made_move::Asked::Special { root.asked_clip = None; }
                     (root.action, root.acting) = asked_action(asked, now, root.action, root.acting);
                 }
                 let landing = directed && director.player.landing[i];
@@ -4222,7 +4234,7 @@ pub(super) fn update(
             }
         }
         if let Some((clip, until)) = root.action {
-            if time.elapsed_secs() < until && p.character_animation { root.motion = clip; } else { root.action = None; root.acting = false; }
+            if time.elapsed_secs() < until && p.character_animation { root.motion = clip; } else { root.action = None; root.acting = false; root.asked_clip = None; }
         }
         if matches!(root.role, Role::Player) && p.character_animation && !p.menu {
             if let Some(motion) = preview.0 { root.motion = motion; }
@@ -4323,6 +4335,11 @@ pub(super) fn update(
                 player.stop(*node);
             }
         }
+        // The clip a move asked by name stands in its class clip's place; every other attack has the model's own.
+        let asked = root.asked_clip.as_ref().filter(|_| matches!(root.motion, 3 | 6)).and_then(|n| playback.named.iter().find(|(m, _)| m == n)).map(|&(_, node)| node);
+        let home = playback.home;
+        playback.clips[3] = asked.filter(|_| root.motion == 3).unwrap_or(home[0]);
+        playback.clips[6] = asked.filter(|_| root.motion == 6).unwrap_or(home[1]);
         // An attack clip that has played to its end hands back to the idle.
         let over = || player.animation(playback.clips[playback.current]).is_some_and(|a| a.is_finished());
         if root.acting && (matches!(playback.current, 3..=6) || playback.current == LAND) && root.motion == playback.current && over() {
@@ -4518,7 +4535,7 @@ mod ride_clock_tests {
         let node = AnimationNodeIndex::new(1);
         let mut player = AnimationPlayer::default();
         player.play(node).repeat().seek_to(at);
-        let playback = Playback { owner, clips: [node; 17], current: 0, named: vec![("RideIdle".to_owned(), node)], riding: Some("RideIdle".to_owned()), phase: 0. };
+        let playback = Playback { owner, clips: [node; 17], home: [node; 2], current: 0, named: vec![("RideIdle".to_owned(), node)], riding: Some("RideIdle".to_owned()), phase: 0. };
         world.spawn((player, playback)).id()
     }
 
@@ -4864,7 +4881,7 @@ impl Character {
         }
     }
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, water_y: 0., gliding: false, sway: 0., floating: 0., tube: None, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, mood: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, clip_seen: 0, run_seen: 0, landed: false, in_light: false, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
+        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, water_y: 0., gliding: false, sway: 0., floating: 0., tube: None, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, mood: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, asked_clip: None, clip_seen: 0, run_seen: 0, landed: false, in_light: false, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
@@ -4974,6 +4991,14 @@ fn attack_clip(move_id: &str, class_clip: usize) -> usize {
     let named = looks.row(move_id).and_then(|row| firered_native_prototype::move_looks::motion_clip(row, &|n| NAMED_CLIPS.iter().any(|(name, _)| *name == n)));
     named.and_then(|n| NAMED_CLIPS.iter().find(|(name, _)| *name == n).map(|(_, clip)| *clip)).unwrap_or(class_clip)
 }
+/// The user's clip for the attack motion number a move's step asks (BUG-5e1a7c36, D-2134): the class clip it stands for and, where
+/// the Pokemon's own `row` names one, that clip (column number - 30: a reading of Let's Go's table); else the split of the numbers.
+fn asked_motion(number: u32, row: &[String]) -> (usize, Option<&str>) {
+    match number.checked_sub(30).and_then(|i| row.get(i as usize)).filter(|name| !name.is_empty()) {
+        Some(name) => (if name.starts_with("ba20") { 3 } else { 6 }, Some(name)),
+        None => (made_move::attack_split(number), None),
+    }
+}
 /// The longest an attack clip is given (they run 1.7 to 2.4 s), and a hurt clip (the Pokemon is held that long at most).
 const ATTACK_LIMIT_SECS: f32 = 4.0;
 const HURT_SECS: f32 = 1.0;
@@ -4993,6 +5018,20 @@ fn asked_action(asked: made_move::Asked, now: f32, action: Option<(usize, f32)>,
 mod asked_clip_tests {
     use super::*;
     use made_move::Asked;
+
+    #[test]
+    fn the_users_clip_is_the_one_its_own_row_names() {
+        // PIKACHU's and GOLEM's rows of Let's Go's table, numbers 30 to 42.
+        let row = |slots: [usize; 13]| slots.map(|v| if v < 4 { format!("ba20_buturi{:02}", v + 1) } else { format!("ba21_tokusyu{:02}", v - 3) }).to_vec();
+        let (pikachu, golem) = (row([1, 4, 1, 1, 0, 0, 1, 1, 4, 5, 4, 4, 4]), row([0, 4, 0, 0, 0, 0, 0, 0, 4, 4, 4, 4, 4]));
+        assert_eq!(asked_motion(33, &pikachu), (3, Some("ba20_buturi02")));
+        assert_eq!(asked_motion(39, &pikachu), (6, Some("ba21_tokusyu02")));
+        assert_eq!(asked_motion(38, &golem), (6, Some("ba21_tokusyu01")), "EXPLOSION stays on its own ball");
+        assert_eq!(asked_motion(33, &[]), (3, None), "no row: the split");
+        assert_eq!(asked_motion(38, &[]), (6, None));
+        let held: Vec<String> = golem.iter().enumerate().map(|(i, n)| if i == 8 { String::new() } else { n.clone() }).collect();
+        assert_eq!(asked_motion(38, &held), (6, None), "a clip the model does not hold");
+    }
 
     #[test]
     fn a_named_asking_starts_the_special_clip_and_the_wait_ends_a_hurt_only() {
