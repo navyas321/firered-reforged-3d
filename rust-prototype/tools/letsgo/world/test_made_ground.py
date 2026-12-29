@@ -705,12 +705,13 @@ def test_a_crest_runs_straight_to_the_foot_of_a_higher_side():
 
 
 def test_no_level_ground_has_a_slanted_outline():
-    """But at a tall corner's own point (rule F, D-2120): the lawn beside the top over water ends on the corner line, at (2.34, 0.72)."""
-    at_corner = (2.3443, 1.81, 0.7181)
+    """But at a tall corner's own point (rule F, D-2120): the lawn beside the top over water ends on the corner line, at (2.34, 0.72);
+    and on the leaning face's last half cell at a flat's one corner (rule G), the crest (1.0, 1.0) to (1.5, 0.5)."""
+    at_corner, crest = (2.3443, 1.81, 0.7181), [(1.0, 1.81, 1.0), (1.5, 1.81, 0.5)]
     near = lambda p: max(abs(a - b) for a, b in zip(p, at_corner)) < 1e-2
     for zone in (a_lawn_beside_a_top_over_water(), a_fall_beside_a_lawn()):
         found = slanted_outline(flats(made_ground.faces(zone, {'r': 1.0}, lambda role: 'grass')))
-        assert not [e for e in found if not any(near(p) for p in e)], found
+        assert not [e for e in found if not any(near(p) for p in e) and e != crest], found
 
 
 def test_a_hip_runs_from_its_corner_to_the_lowest_foot():
@@ -2194,7 +2195,7 @@ def test_the_floor_round_a_flat_hole_is_its_neighbours_ground():
 # BUG-5e1a7bc1's pieces left after rules A to F (reports/tall-pieces-left-1228.md, 12-28 20:3x): one field a kind, from the real cells.
 LEFT = {      # NW, NE, SW, SE
     'square_ruin_35_10': [(0.31, G), (0.31, G), (1.81, G), (1.81, R)],      # walked ground on the wall's line: base_point keeps it upright
-    'cornerwise_sevault_8_25': [(4.31, R), (1.31, 'tall'), (3.43, R), (4.31, R)],      # two highest cornerwise: no one corner line
+    'square_ember_40_19': [(6.5, 'sand'), (7.5, R), (5.5, G), (7.5, R)],      # a square turn with a third level beside it
     'low_kindle_19_104': [(0.31, 'sand'), (0.1, B), (1.31, 'sand'), (1.31, R)],      # two low heights (sand and bed): no one foot
 }
 
@@ -2203,6 +2204,24 @@ LEFT = {      # NW, NE, SW, SE
 def test_the_tall_pieces_left_have_no_piece_on_one_foot(monkeypatch, name):
     zone = block_field(monkeypatch, LEFT[name])
     assert not tall_on_one_foot(zone)
+
+
+def test_at_a_tall_corner_a_flat_has_one_corner():
+    """Rule G: no coursed piece on the foot (1.0, -0.4, 1.2) with two tops (reports/cave-corners-design-1228.md, section 9.3)."""
+    foot, tops = (1.0, -0.4, 1.2), []
+    for left, right in caps_of(a_lawn_beside_a_top_over_water()):
+        if max(abs(a - b) for a, b in zip(left[0], foot)) < 1e-2 and max(abs(a - b) for a, b in zip(right[0], foot)) < 1e-2:
+            tops.append((left[-1], right[-1]))
+    assert not [t for t in tops if t[0] != t[1]], tops
+
+
+def test_rock_behind_a_cell_that_stays_up_is_not_lowered():
+    """Rule H: a column comes down for the camera whole or not at all. A walk at 1.31, two shut cells, land at 3.31 south: the cell by the
+    walk stays up (its land lies over its cap), so the one behind it opens no view and both tops stand 4.31."""
+    zone = dict(kind='route', cells=['.', '#', '#', '.'], walls=[' ', 'r', 'r', ' '], floor=['g', ' ', ' ', 'g'], floor_kinds={'g': 'grass'},
+                heights=[[131], [131], [131], [331]], pitch=32)
+    half = {(i, j): (4.31, 'rock') for i in (0, 1) for j in range(2, 6)}
+    assert {h for h, _ in made_ground.walk_seen(zone, half).values()} == {4.31}
 
 
 def test_one_flat_has_one_corner_where_a_walked_edge_meets_a_leaning_one():
