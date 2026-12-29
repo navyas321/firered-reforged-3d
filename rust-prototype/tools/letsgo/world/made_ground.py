@@ -193,7 +193,7 @@ def mound_of(zone, door):
     return {(u, v) for u in range(x - 2, x + 3) for v in range(z - 4, z + 1) if rock(u, v) and (u, v) != (x, z)} or None
 
 
-BARE = ('sand', 'rock')      # a ground a shut cell takes from the walk round it
+BARE = ('sand', 'rock', 'greystone')      # a ground a shut cell takes from the walk round it
 LEDGE_CELLS = 'v<>^'      # a jump ledge's cell, by the way it is jumped (FORM.md)
 NO_GROUND = ('stairs', 'plank', 'waterfall', 'ladder')      # a letter that is a thing on the ground, no ground of its own
 
@@ -572,6 +572,9 @@ def rock_field(zone):
     for cell in lips(cells, heights, out):      # the cliff's own rocky edge: in the way's ground the lip read as open way
         if out[cell][1] in ('path', 'sand'):      # (a lawn's bank shows its own edge)
             out[cell] = (out[cell][0], 'rock')
+    for x, z, side in zone.get('slants', ()):      # behind a slanting coast's cell FireRed draws the cliff's rocky crest (BUG-5e1a7c46)
+        if (x + side, z) in out:
+            out[x + side, z] = (out[x + side, z][0], 'rock')
     return tops, out
 
 

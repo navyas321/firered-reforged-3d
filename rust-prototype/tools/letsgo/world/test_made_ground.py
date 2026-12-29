@@ -2183,6 +2183,18 @@ def test_a_slanting_coast_is_one_slanting_line(side):
         assert not lawn(across(x), z), (x, z)
 
 
+def test_the_shut_cell_at_a_slanting_coast_s_edge_is_the_rim_of_rock_fire_red_draws():
+    """BUG-5e1a7c46, Birth Island (23,11): the cell behind a slanting coast's cell is shut, level with the walk, and drew as open lawn;
+    FireRed draws the cliff's rocky crest there, so he is stopped by something he can see."""
+    cells = ['....#~', '...##~', '..##~~']
+    zone = {'kind': 'route', 'width': 6, 'height': 3, 'cells': cells, 'heights': [[0 if c == '~' else 181 for c in row] for row in cells],
+            'walls': [''.join('r' if c == '#' else ' ' for c in row) for row in cells],
+            'floor': [''.join('g' if c == '.' else ' ' for c in row) for row in cells], 'floor_kinds': {'g': 'grass'},
+            'slants': [[5, 0, -1], [5, 1, -1], [4, 2, -1]]}
+    _, faces = made_ground.rock_field(made_water.under_rocks(zone))
+    assert [faces[c] for c in ((4, 0), (4, 1), (3, 2))] == [(1.81, 'rock')] * 3, faces
+
+
 def test_the_floor_round_a_flat_hole_is_its_neighbours_ground():
     """BUG-5e1a7c22: a hole FireRed draws in a floor got no floor tile, so the wall's mesh showed as a pale square round its soft edge."""
     for kind, letter in (('cave', 'c'), ('pale', 'e')):
