@@ -999,21 +999,33 @@ pub fn rest_top(folder: &Path, zone: &str, cell: Cell, floor: f32, doll: bool) -
     [(cell, FURNITURE_MOST), (below, SHELF_MOST)].into_iter().take(if doll { 2 } else { 1 }).find_map(|(at, most)| said("tops", at, most).or_else(|| said("solid", at, most)).map(|top| (top, at)))
 }
 
+/// Reads `zone`'s faces for `face_under` now: asked on a task while the player walks to the zone, so that the frame that crosses
+/// into it reads no file (BUG-24511ded).
+pub fn warm_faces(folder: &Path, zone: &str) {
+    faces_of(folder, zone);
+}
+
+type Faces = std::collections::HashMap<Cell, Vec<f32>>;
+
+/// The faces drawn over each cell of `zone`, read once. (Read outside the lock: a task that reads ahead holds up no frame.)
+fn faces_of(folder: &Path, zone: &str) -> std::sync::Arc<Faces> {
+    static READ: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<(PathBuf, String), std::sync::Arc<Faces>>>> = std::sync::LazyLock::new(Default::default);
+    let key = (folder.to_path_buf(), zone.to_owned());
+    if let Some(faces) = READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key) {
+        return faces.clone();
+    }
+    let mut faces = Faces::new();
+    for t in stood(folder, &drawing(folder, zone, Cell(0, 0)).unwrap_or_default()) {
+        under(&t, 0., |cell, height| faces.entry(cell).or_default().push(height));
+    }
+    READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(key).or_insert_with(|| std::sync::Arc::new(faces)).clone()
+}
+
 /// The height of the highest face the made zone draws under the middle of `cell`, from the floor there up to `most` over it; None where
 /// none is drawn there; where nothing at all is drawn under the point, the zone's own figure (`rest_top`), up to `most`. A thing with no shown point rests on it: the cell's `tops` and `solid` figures are the highest of anything that reaches
 /// into the cell, and a piece at its corner held item balls in the air (BUG-5e1a7c41). A zone's faces are read once.
 pub fn face_under(folder: &Path, zone: &str, cell: Cell, floor: f32, most: f32) -> Option<f32> {
-    type Faces = std::collections::HashMap<Cell, Vec<f32>>;
-    static READ: std::sync::Mutex<Option<std::collections::HashMap<(PathBuf, String), Faces>>> = std::sync::Mutex::new(None);
-    let mut read = READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let faces = read.get_or_insert_with(Default::default).entry((folder.to_path_buf(), zone.to_owned())).or_insert_with(|| {
-        let mut faces = Faces::new();
-        for t in stood(folder, &drawing(folder, zone, Cell(0, 0)).unwrap_or_default()) {
-            under(&t, 0., |cell, height| faces.entry(cell).or_default().push(height));
-        }
-        faces
-    });
-    match faces.get(&cell) {
+    match faces_of(folder, zone).get(&cell) {
         Some(here) => here.iter().copied().filter(|h| *h >= floor - 0.01 && *h - floor <= most).reduce(f32::max),
         None => rest_top(folder, zone, cell, floor, false).map(|(top, _)| top).filter(|top| *top - floor <= most),
     }
@@ -1660,6 +1672,19 @@ mod tests {
         assert_eq!(at(2, 1.5), Some(0.65), "on the table");
         assert_eq!(at(2, 0.25), None, "a walked cell takes a step, not a table");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// BUG-24511ded: a zone's faces read on the way to it leave the crossing's frame no file to read.
+    #[test]
+    fn a_zone_s_faces_warmed_ahead_are_answered_with_its_files_gone() {
+        let table = [[1., 0.65, 0.], [2., 0.65, 0.], [2., 0.65, 1.], [1., 0.65, 1.], [1., 0.65, 0.], [2., 0.65, 0.], [2., 0.65, 1.], [1., 0.65, 1.]];
+        let dir = std::env::temp_dir().join(format!("fr3d-warm-faces-{}", crate::test_run_id()));
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        std::fs::rename(made_glb(&table, [0, 0], serde_json::json!({})), dir.join("models").join("hall.glb")).unwrap();
+        std::fs::write(dir.join("models").join("hall.json"), r#"{"pieces": []}"#).unwrap();
+        warm_faces(&dir, "hall");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(face_under(&dir, "hall", Cell(1, 0), 0., 1.5), Some(0.65));
     }
 
     /// BUG-e16e9cc9: the highest solid point over each cell, from what is drawn: ground, and what stands on a moved node.
