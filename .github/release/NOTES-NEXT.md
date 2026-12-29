@@ -58,3 +58,4 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - People who sat on chairs in FireRed stand beside them, no longer through the seat.
 - RED and the people by his way stand on the grass you see on Route 23, Route 20 and Route 1, no longer with their legs inside it.
 - Behind a house or a rock the camera now rises far enough to show RED and his bag.
+- In the Safari Zone meadow the camera now rises where a bank hid RED.

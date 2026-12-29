@@ -205,3 +205,19 @@ def test_red_s_bag_stands_toward_the_eye_of_his_cell_s_middle():
     feet = sightline.feet_of((0, 0), None)
     assert not sightline.shown(drawn.near(*feet), feet, 66), 'the bag is behind the edge'
     assert sightline.shown(sightline.Drawn(wall(-3, 4, 0.9, 0.0, 0.9)).near(*feet), feet, 66), 'a lower edge leaves it seen'
+
+
+def test_a_cell_the_layer_opens_behind_a_bank_gets_a_camera_box(tmp_path, monkeypatch):
+    """BUG-5e1a7bf8, Safari (21, 27): the layer opens the meadow's pens, the zone holds them shut, and no box rule looked at them."""
+    import json
+
+    import make_zone
+    bank = wall(-1, 4, 1.4, 0.0, 1.6)      # south of the first row
+    monkeypatch.setattr(make_zone, 'drawn_around', lambda *a: [('cliff', np.array(bank, float))])
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'meadow.json').write_text(json.dumps({'open': [[1, 0]]}))
+    zone = {'cells': ['###', '...'], 'heights': [[0] * 3] * 2, 'kind': 'route'}
+    out = make_zone.viewed_over_houses(str(tmp_path), 'meadow', zone, [], lambda line: None)
+    boxes = out.get('cameras', [])
+    assert boxes and shown_by(sightline.taken(boxes, (1, 0)), bank, (1, 0)) and out['cells'] == zone['cells'], boxes
