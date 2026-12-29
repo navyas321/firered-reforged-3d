@@ -218,12 +218,14 @@ def tiled(zone, pieces, mesh_of, floored=(), things=(), first=(), log=print):
                and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'stairs'}
     ice = [r for r in ('ice', 'thin_ice') if r in shapes]      # no set has a sheet of its own: the one made ice (made_ice.py), as the first dress
     lawn = ('grass',) if make_zone.lawned(zone) else ()      # the first dress's lawn under its tufts stays
-    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', 'frost', 'nose', 'waterfall', 'pit', *ice, *lawn)]), ('ice', ice),
-                        ('frost', [r for r in ('frost',) if r in shapes])):
+    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', 'frost', 'nose', 'waterfall', 'pit', 'pale', *ice, *lawn)]), ('ice', ice),
+                        ('frost', [r for r in ('frost',) if r in shapes]), ('pale', [r for r in ('pale',) if r in shapes])):
         if not roles:
             continue
         material, repeat = (dict(name='ice_made', made_ice=True), made_ice.REPEAT) if role == 'ice' else (
-            (dict(name='ice_frost', made_ice=True), 1.0) if role == 'frost' else worn[role])
+            (dict(name='ice_frost', made_ice=True), 1.0) if role == 'frost' else
+            # the pale stone our own rules lay for FireRed's sake (a gem's ring, a platform, Ruby Path's ground): no set holds it
+            (dict(name='stone_pale', ground=True, made_pale=True), made_ice.REPEAT) if role == 'pale' else worn[role])
         if role == 'floor' and not material.get('made_ice'):      # ground, not an object: a cast shadow darkened it all the way (BUG-5e1a7c07)
             material = dict(material, ground=True)
         quads = [q for r in roles for q in shapes[r]]
@@ -268,12 +270,13 @@ def as_model(drawn, picture_of, folder):
     for name in names:
         if of[name].get('made_ice'):
             continue
-        picture = picture_of(pictured(of[name]))
-        panel = whole_columns(picture) if of[name].get('ground') else None
+        ours = of[name].get('made_pale')
+        picture = made_ice.pale_picture() if ours else picture_of(pictured(of[name]))
+        panel = whole_columns(picture) if of[name].get('ground') and not ours else None
         if panel:      # as large on the floor as before: the picture goes over more cells less often
             narrowed[name] = picture.width / (panel[1] - panel[0])
             picture = picture.crop((panel[0], 0, panel[1], picture.height))
-        if atlas(picture):      # its straight courses alone, the lower half
+        if not ours and atlas(picture):      # its straight courses alone, the lower half
             picture = picture.crop((0, picture.height // 2, picture.width, picture.height))
             cropped.add(name)
         picture.save(os.path.join(folder, name + '.png'))
