@@ -2308,7 +2308,7 @@ mod tests {
             water: None,
             file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 1.], deep: 1., rgba: [1.; 4], cell: 0, worn_cell: 0, turn: 0., blend: made_move::Blend::Over,
             second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
-            lens: false, view: false, behind: false, strip: vec![([0.; 3], [1.; 4]), (tail, [1.; 4])], lie: None, apart: None, bend: 1., plus: [0.; 4], file_place: None, turn_of: None,
+            lens: false, view: false, behind: false, strip: vec![([0.; 3], [1.; 4]), (tail, [1.; 4])], lie: None, apart: None, bend: 1., plus: [0.; 4], file_place: None, turn_of: None, dissolve: None, strip_wide: Vec::new(),
         }
     }
 
@@ -3403,7 +3403,7 @@ mod view_fade_tests {
         use bevy::prelude::{Quat, Vec3};
         // The camera looks 20 degrees down: a view mesh's own up is the camera's up, one that stands in the world keeps the world's.
         let eye = Quat::from_rotation_x(-20f32.to_radians());
-        let up = |stands| super::stood(stands, eye, Quat::IDENTITY) * Vec3::Y;
+        let up = |stands| super::stood(stands, eye, Quat::IDENTITY, None) * Vec3::Y;
         assert!((up("view") - eye * Vec3::Y).length() < 1e-5 && (up("view") - Vec3::Y).length() > 0.3);
         assert!((up("") - Vec3::Y).length() < 1e-5);
         let made: super::made_move::Emitter = serde_json::from_str(r#"{"stands":"view"}"#).unwrap();
