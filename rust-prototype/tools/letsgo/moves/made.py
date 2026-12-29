@@ -189,9 +189,23 @@ def merge(move, records, manifest):
                 if others and not mask and 'mesh' not in e and 'trail' not in e:
                     e['picture']['shapes'] = others
             e.pop('middle', None)    # a mesh drawn any other way is laid from its corner, as before
+            rests(e, slots)
             out.append(e)
         files[name] = out
     return {'format': FORMAT, 'move': move, 'files': files}
+
+
+def rests(e, slots):
+    """A sheet that plays no table shows the cell its file says (`lg_particle.rest_cell`), never any of them (BUG-5e1a7c42:
+    the punches' flying fist showed its bare outline as often as not)."""
+    picture = e.get('picture')
+    if not picture or picture.get('frames') != 1:
+        return
+    slot = next((s for s in slots if s.get('file') and 'pictures/%s.png' % s['file'] == picture['file']), {})
+    if 'rest' in slot:
+        play, cell = slot['rest']
+        picture['play'] = play
+        picture['first' if play == 'held' else 'among'] = cell
 
 
 def bent(e, first, slots):

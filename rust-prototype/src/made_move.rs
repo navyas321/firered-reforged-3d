@@ -257,6 +257,9 @@ pub struct Picture {
     pub play: String,
     #[serde(default)]
     pub first: u32,
+    /// Let's Go, with `random`: the particle's one cell is among this many of the first; nought: among all.
+    #[serde(default)]
+    pub among: u32,
     /// Brilliant Diamond: the cell as a share of the sheet over a life, when that is not one straight rise; the share each
     /// particle starts from, between two; cells a second (frames at 30), when it goes by a rate.
     #[serde(default)]
@@ -3183,6 +3186,7 @@ impl Made {
                 } else {
                     match p.play.as_str() {
                         "held" => p.first % cells,
+                        "random" if p.among > 0 => (r(8) * p.among as f32) as u32 % p.among.min(cells),
                         "random" => any,
                         _ if p.frames > 1 => ((t * p.frames as f32) as u32).min(p.frames - 1) % cells,
                         _ => any,
@@ -4456,6 +4460,19 @@ mod tests {
         let own = of(r#","frames_at":[[0,0.3125],[0.4999,0.3125],[0.5,0.6875],[1,0.6875]]"#);
         assert_eq!((own.cell, own.worn_cell), (4, 5));
         assert_eq!(of("").worn_cell, 4);
+    }
+
+    /// BUG-5e1a7c42 (the flying fist of FIRE PUNCH and ICE PUNCH an empty outline): a sheet that plays no table shows the cell
+    /// its file says, one held or one by chance among the first so many, never any of them.
+    #[test]
+    fn a_sheet_that_plays_no_table_shows_the_cell_its_file_says() {
+        let cells = |more: &str| -> std::collections::BTreeSet<u32> {
+            let m = lone(&format!(r#"{{"count":60,"life":40,"size":[5,5,5],"picture":{{"file":"p","across":4,"down":1,"frames":1{more}}}}}"#));
+            m.sprites(5., anchor).iter().map(|s| s.cell).collect()
+        };
+        assert_eq!(Vec::from_iter(cells(r#","play":"held","first":0"#)), [0]);
+        assert_eq!(Vec::from_iter(cells(r#","play":"random","among":2"#)), [0, 1]);
+        assert_eq!(Vec::from_iter(cells(r#","play":"random","among":4"#)), [0, 1, 2, 3]);
     }
 
     #[test]
@@ -6433,7 +6450,8 @@ mod tests {
     fn a_pulled_particle_comes_down_and_rests_on_its_ground() {
         let made = |ground: &str| Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":90,"steps":[{{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}}]}},"files":{{"f":[
             {{"count":1,"life":60,"push":5,"direction":[0,1,0],"fall":[0,-0.5,0]{ground},"size":[1,1,1]}}]}}}}"#)).expect("reads");
-        let y = |m: &Made, frame: f32| m.sprites(frame, |_, _| Anchor { pos: [0., 0.3, 0.], yaw: 0. })[0].pos[1];
+        // (the target's feet are the battle floor, the user's middle 0.3 m up)
+        let y = |m: &Made, frame: f32| m.sprites(frame, |who, _| Anchor { pos: [0., if who == 1 { 0. } else { 0.3 }, 0.], yaw: 0. })[0].pos[1];
         let held = made(r#","ground":{"at":0,"keep":1,"hits":1,"slide":1,"world":true}"#);
         assert!(y(&held, 10.) > 0.3, "up first: {}", y(&held, 10.));
         assert_eq!([y(&held, 40.), y(&held, 55.)], [0., 0.], "then on the ground, and it lies there");
@@ -6453,7 +6471,7 @@ mod tests {
 
     /// A particle thrown up from 0.3 m over a floor at nought, over Let's Go's plane `ground`; its height at `frame`.
     fn over_ground(ground: &str, frame: f32) -> f32 {
-        let m = Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":300,"steps":[{{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}}]}},"files":{{"f":[
+        let m = Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":300,"steps":[{{"at":0,"to":300,"do":"particle","handle":1,"file":"f"}}]}},"files":{{"f":[
             {{"count":1,"life":200,"push":5,"direction":[0,1,0],"fall":[0,-0.5,0],"ground":{ground},"size":[1,1,1]}}]}}}}"#)).expect("reads");
         m.sprites(frame, |who, _| Anchor { pos: [0., if who == 1 { 0. } else { 0.3 }, 0.], yaw: 0. })[0].pos[1]
     }
