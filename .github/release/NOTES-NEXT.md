@@ -35,6 +35,7 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - The PIKACHU doll in Copycat's room is no longer hidden behind the screen.
 - The gate house on Route 16 has its two windows.
 - The cliff at a coast's corner ends on one edge from the water to the top.
+- The snow lumps, floor cracks, sand, door mats, the Route 16 gate's carpet and loose rocks FireRed draws are there again.
 - A tall cliff corner ends on one edge, with no thin leaning piece beside it.
 - Braille messages on the way to the Ruby, in the Dotted Hole and in the Sapphire Room show as pale plates with yellow dots, not as rock.
 - The Rocket Warehouse's cages are wire cages with orange tops, not dining tables, its computer has a screen, and its sofa is no longer a desk.
@@ -53,6 +54,7 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - Flames and glows of move effects square their pictures and add their colours as the game's program does.
 - On Mt. Ember, Sevault Canyon, Ruin Valley and other places, the sandy way you walk is sand again, apart from the rock beside it.
 - The grunt behind the wall in the Rocket Hideout's first basement can be seen when you come near him.
+- People who sat on chairs in FireRed stand beside them, no longer through the seat.
 - RED and the people by his way stand on the grass you see on Route 23, Route 20 and Route 1, no longer with their legs inside it.
 - Behind a house or a rock the camera now rises far enough to show RED and his bag.
 - On Birth Island, Cape Brink and two other shores, a slanting coast is one slanting cliff, not a flight of square corners.

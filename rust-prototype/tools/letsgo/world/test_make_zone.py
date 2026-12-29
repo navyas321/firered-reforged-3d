@@ -7086,3 +7086,57 @@ def test_a_walked_cell_under_a_drawn_lawn_is_stood_on_the_lawn(tmp_path, monkeyp
     assert out['heights'] == [[0, 50, 0, 0, 48, 0]] and zone['heights'] == [[0, 0, 0, 0, 0, 0]]
     assert json.loads((tmp_path / 'zones' / 'town.json').read_text())['heights'] == out['heights']
     assert any('2 walked cells' in line for line in said), said
+
+
+def test_a_cell_the_layer_opens_is_walked_and_stood_on_its_lawn_and_a_bench_is_no_ground(tmp_path, monkeypatch):
+    """BUG-5e1a7c3a, the Safari meadow: the layer opens its pens' cells ('open'), the zone holds them shut, so RED stood in the lawn there. A
+    bench over a cell is no ground."""
+    import numpy as np
+    flat = lambda x0, x1, y: [[(x0, y, 0), (x1, y, 0), (x1, y, 1)], [(x0, y, 0), (x1, y, 1), (x0, y, 1)]]
+    drawn = [('grass01', flat(0, 3, 0.0)), ('grass01', flat(1, 2, 0.94)), ('roadbench02', flat(2, 3, 0.5))]
+    monkeypatch.setattr(make_zone, 'drawn_around', lambda *a: [(m, np.array(t, float)) for m, t in drawn])
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'meadow.json').write_text(json.dumps({'open': [[1, 0], [2, 0]]}))
+    zone = {'cells': ['###'], 'heights': [[0, 0, 0]]}
+    assert make_zone.stood_on_lawn(str(tmp_path), 'meadow', zone, lambda line: None)['heights'] == [[0, 94, 0]]
+
+
+def test_a_mark_lies_on_the_top_of_what_its_cell_is_drawn_with_and_a_run_of_mat_cells_is_one_mat():
+    asked = []
+
+    class Pieces:
+        low = {}
+
+        def by_rule(self, kind):
+            asked.append(kind)
+            return 'pieces/%s.glb' % kind, ['pictures/%s.png' % kind], 0, True
+
+    zone = dict(zone='isle', kind='cave', width=6, height=3, cells=['######', '......', '......'], walls=['rrrrrr', '      ', '      '],
+                heights=[[0] * 6] * 3)
+    marks = [[1, 0, 'snow_lumps'], [1, 2, 'door_mat'], [3, 2, 'door_mat']]
+    out, files = make_zone.ground_marks(zone, marks, {'r': 1.0}, Pieces())
+    at = {p['model']: (p['at'], p['scale']) for p in out}
+    top = make_zone.made_ground.surface(zone, {'r': 1.0})[2, 0][0]
+    assert at['pieces/snow_lumps.glb'][0][1] > top - 0.001 and top > 0.5, 'on the rock, not inside it'
+    assert at['pieces/door_mat.glb'] == ([2.5, 0.004, 2.5], [3, 1, 1]) and len(out) == 2 and len(files) == 4
+
+
+def test_every_mark_s_kind_is_a_shape_of_its_own_in_its_own_colours():
+    for kind in ('snow_lumps', 'sand_dimples', 'floor_crack', 'gravel', 'door_mat', 'blue_carpet'):
+        shape = make_zone.made_gates.parts(kind, 1)
+        assert shape and all(name in make_zone.made_gates.OWN and box[3] <= 0.3 and -0.5 <= box[0] < box[1] <= 0.5 for name, box in shape), kind
+
+
+def test_an_exit_mat_outside_the_floor_lies_on_the_door_s_row_and_gives_way_to_a_rug_there():
+    """FireRed draws the mat half on the door's row and half below the room, where ours has no floor; a side door's mat runs down its cells."""
+    class Pieces:
+        def by_rule(self, kind):
+            return kind, [], 0, True
+
+    zone = dict(zone='isle', kind='room', width=7, height=4, cells=['.......', '.......', '.......', '#######'])
+    mat = lambda z: [(o['at'][0], o['at'][2], o['scale'][0], o['scale'][2]) for o in make_zone.ground_marks(z, [[1, 3, 'door_mat'], [3, 3, 'door_mat']], {}, Pieces())[0]]
+    assert mat(zone) == [(2.5, 2.5, 3, 1)]
+    assert mat(dict(zone, tiled_rows=[dict(rule='rug', cells=[2, 2, 1, 1])])) == []
+    side = make_zone.ground_marks(zone, [[0, 0, 'door_mat'], [0, 2, 'door_mat']], {}, Pieces())[0]
+    assert [(o['at'][0], o['at'][2], o['scale']) for o in side] == [(0.5, 1.5, [1, 1, 3])]

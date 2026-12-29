@@ -10,7 +10,7 @@ import acts
 import anchors
 import boulders
 import centre
-from added import copy
+from added import copy, seats
 import checks
 import dress2
 import gates
@@ -325,6 +325,30 @@ def tiles_of(place):
     return rows(place["cells"]), {a["name"]: rows(a["cells"]) for a in place.get("alt_layouts") or () if len(a["cells"]) == len(place["cells"])}
 
 
+# What FireRed draws flat on a floor or on a rock's top and no other maker reads: tileset -> {tile number: the mark the world maker lays
+# there (world/made_gates.py)}. A tile number is its own tileset's: under 640 the first's, else the second's.
+MARKS = {
+    "building": {m: "door_mat" for m in (0x1A, 0x1B, 0x1C, 0x13F, 0x14F)},
+    "game_corner": {m: "door_mat" for m in (0x2D0, 0x2D2, 0x30A, 0x30C)},
+    "pokemon_center": {m: "door_mat" for m in (0x2C2, 0x2C4)},
+    "generic_building_2": {**{m: "door_mat" for m in (0x2D1, 0x2D9, 0x2E1, 0x2D2, 0x2F6, 0x2DA, 0x2E2)},      # a side door's, down its column
+                           **{m: "blue_carpet" for m in (0x28E, 0x29A, 0x29B, 0x29D, 0x2A2, 0x2A3, 0x2C2, 0x2CA, 0x2CB)}},
+    "seafoam_islands": {m: "snow_lumps" for m in (0x2CF, 0x2D7)},
+    "mt_ember": {**{m: "floor_crack" for m in (0x2F0, 0x2F1)}, **{m: "sand_dimples" for m in (0x328, 0x329, 0x32A, 0x32B)}},
+    "sevii_islands_67": {m: "gravel" for m in (0x359, 0x35A)},
+}
+
+
+def marks_of(place):
+    """[[x, z, mark]] of the cells FireRed draws one of MARKS on."""
+    sets = [s.split("/")[-1] for s in place.get("tilesets") or ()]
+    if len(sets) < 2:
+        return []
+    w = len(place["tiles"][0])
+    found = ((i, MARKS.get(sets[int((c & 0x3FF) >= 640)], {}).get(c & 0x3FF)) for i, c in enumerate(place["cells"]))
+    return [[i % w, i // w, mark] for i, mark in found if mark]
+
+
 def machine_of(tiles):
     """The cell of FireRed's healing machine where the tiles name one, else None."""
     return next(([x, z] for z, row in enumerate(tiles) for x, tile in enumerate(row) if tile == MACHINE), None)
@@ -352,8 +376,10 @@ def layer(place, made, field=None):
     rocks = shut_rows(place, made["cells"])
     second = dress2.of(place)
     tiles, forms = tiles_of(place)
+    seats.clear(place.get("npcs", []), seats.rows_of(made["zone"]), made["cells"], plan.cells)
     healer = healer_cell(tiles, place, seen["spots"], plan.cells, seen["walked"])
-    return {**({"tiles": tiles} if tiles else {}), **({"tiles_forms": forms} if forms else {}), **({"dress2": second} if second else {}), **({"acts": answers} if answers else {}), **({"currents": flows} if flows else {}), **({"gates": shut} if shut else {}), **({"blocked": rocks} if rocks else {}), "format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,
+    marks = marks_of(place)
+    return {**({"marks": marks} if marks else {}), **({"tiles": tiles} if tiles else {}), **({"tiles_forms": forms} if forms else {}), **({"dress2": second} if second else {}), **({"acts": answers} if answers else {}), **({"currents": flows} if flows else {}), **({"gates": shut} if shut else {}), **({"blocked": rocks} if rocks else {}), "format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,
             "unplaced": [], "triggers": [], "walks": laid.walks, "named": laid.named, "stands": [], "trees": [], "faces": checks.faces(place, zone_form.zone(made), plan, zone_form.fr_grid(place)[0]), "doors_made": [], "pc": None, **({"healer": healer} if healer else {})}
 
 
