@@ -7154,3 +7154,13 @@ def test_a_gate_s_piece_stands_over_the_cells_it_shuts(tmp_path, monkeypatch):
     assert of((-0.05, 0.06), (-1.0, 1.0), [14.0, 0.0, 4.5], [[13, 2], [13, 6]]) == [14.0, 0.0, 4.5]      # a thin leaf on its cell's edge
     assert of((-4.5, 4.5), (-3.5, 4.0), [42.5, 0.0, 38.0], [[42, 39]]) == [42.5, 0.0, 38.0]      # over all its cells
     assert of((0.0, 2.8), (-4.5, 0.0), [0.1, 0.12, 5], [[0, 4]]) == [0.1, 0.12, 5]      # a cover wider than its cell
+
+
+def test_a_window_on_a_gate_s_wall_keeps_clear_of_the_column_painted_in_the_wall():
+    """BUG-5e1a7c34: Route 16 gate 1F's right window lay half over the red column of the wall's picture (x 9.10 to 9.57 at the
+    donor's 0.482 pictures a cell); it moves within FireRed's two cells, and the left one stays."""
+    columns = (0.385, 0.611, 0.482)
+    assert make_zone.clear_of_columns(4.0, 0.8, 3, 5, columns) == 4.0
+    moved = make_zone.clear_of_columns(9.0, 0.8, 8, 10, columns)
+    assert 8.4 <= moved <= 8.7 + 1e-6 and moved + 0.4 <= (4 + 0.385) / 0.482 + 1e-3, moved
+    assert make_zone.clear_of_columns(9.0, 1.9, 8, 10, columns) == 9.0      # nowhere to go: it stays

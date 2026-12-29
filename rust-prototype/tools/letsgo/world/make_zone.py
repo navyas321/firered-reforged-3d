@@ -3599,7 +3599,20 @@ def held_by_layers(zone, asked):
     return held | {(c[0] + k, c[1]) for what, c in asked if what == 'healer' for k in (0, 1)}
 
 
-def furnished(zone, pieces, log, solid=None, held=()):
+def clear_of_columns(at, wide, low, high, columns):
+    """The middle of a flat thing `wide` across that hangs on a north wall, within its cells `low` to `high`: where it stands, else the nearest place
+    at which it covers no column of the wall's picture (`columns` (from, to, repeat): the column's place in the picture, which goes `repeat` times
+    over a cell, its left edge at x 0). No such place: where it stands."""
+    first, last, repeat = columns
+    spans = [((k + first) / repeat - wide / 2, (k + last) / repeat + wide / 2) for k in range(int(high * repeat) + 2)]
+    clear = lambda x: low + wide / 2 - 1e-6 <= x <= high - wide / 2 + 1e-6 and not any(a + 1e-6 < x < b - 1e-6 for a, b in spans)
+    if clear(at):
+        return at
+    near = sorted((x for span in spans for x in span if clear(x)), key=lambda x: abs(x - at))
+    return round(near[0], 4) if near else at
+
+
+def furnished(zone, pieces, log, solid=None, held=(), columns=None):
     """(pieces, files, shut cells they stand in) for an added room FireRed furnishes and Let's Go has no copy of (dress.json `furnished`): Let's Go's own things
     of the nearest rooms on FireRed's plan (R15). A row: `cells` [x, z, w, d], the FireRed cells the thing stands on (made no wider or deeper
     than they are); `takes`, the shut cells that are floored under it in place of a wall block (else `cells`); `wall`: a flat thing on the
@@ -3643,6 +3656,9 @@ def furnished(zone, pieces, log, solid=None, held=()):
         if row.get('on') == 'counter':      # its foot on the counter's top, never hung over it or sunk in it
             foot = round(foot + made_rooms.COUNTER - pieces.low.get(uri, 0), 4)
         at = [round(x + w / 2 + row.get('over', 0), 4), foot, face + 0.06 if row.get('wall') else z + d / 2]      # `over`: cells east, to meet the piece beside
+        if columns and row.get('wall') and zone.get('kind') == 'room' and w > 1:
+            own = 1 if turn in (90, 270) else 0
+            at[0] = clear_of_columns(at[0], pieces.size[uri][own] * (sz if own else sx), x, x + w, columns)
         out.append(dict(model=uri, at=at, turn=turn, scale=[sx, 1, sz]))
         files |= {uri, *used}
         if solid is not None and not (row.get('wall') or row.get('sunk') or row.get('rule') in FLAT):      # what a walker would pass through
@@ -4868,6 +4884,8 @@ def kind_dress(romfs, world, work, kind):
         elif 'cap' in entry:      # the top of a low wall; our own colour where the donor has no such material
             extra['room_cap'] = room_wear(romfs, world, work, dict(own, material=entry['cap']))
         extra['room_counter'] = room_wear(romfs, world, work, entry.get('counter', ROOM_COUNTER))
+        if entry.get('wall_columns'):      # the columns painted in the wall's picture, which what hangs on the wall keeps clear of
+            extra['room_columns'] = entry['wall_columns']
         if entry.get('north'):      # a north wall of its own look, in pictures made by rule in the wall's material
             worn_by = {}
             for part in ('brick', 'pillar'):
@@ -7085,7 +7103,8 @@ class Maker:
                         zones[name] = zone = dict(zone, tiled_rows=tiled['rows'])
                         write(os.path.join(world, 'zones', name + '.json'), json.dumps(zone).encode())
                     by_layers = held_by_layers(zone, asked[name])
-                    room, room_files, filled = furnished(zone, pieces, log, solid_rows, by_layers)
+                    columns = (*dress['room_columns'], dress['room_wall'][2]) if dress.get('room_columns') and dress.get('room_wall') else None
+                    room, room_files, filled = furnished(zone, pieces, log, solid_rows, by_layers, columns)
                     if solid_rows and zone.get('kind') == 'room':
                         room, rows, moved_to = seated(zone, room, solid_rows, world, name, log)
                         filled = filled | moved_to
