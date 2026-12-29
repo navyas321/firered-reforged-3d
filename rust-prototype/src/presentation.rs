@@ -4252,9 +4252,9 @@ pub(super) fn build_ahead(
     }
 }
 /// How many people's models one frame makes ahead of a border (each is a whole glTF scene: skin, clips, materials).
-const PEOPLE_AHEAD_PER_FRAME: usize = 2;
+const PEOPLE_AHEAD_PER_FRAME: usize = 4;
 /// The neighbours' people made each frame after a crossing; its own frame makes none (design/DESIGN-CROSSING-PAUSE-1222.md, B(3)).
-const LATE_PEOPLE_PER_FRAME: usize = 4;
+const LATE_PEOPLE_PER_FRAME: usize = PEOPLE_AHEAD_PER_FRAME;
 
 /// A neighbour map's person still to be made: where she stands, and how far from the player (squared tiles).
 #[derive(Clone, Debug)]
@@ -4475,21 +4475,33 @@ struct AheadPersonSpec {
     map: String,
     cell: (i32, i32),
 }
-/// The people (with a model) of the planned maps, standing at their places in the frame of the map the player is on (`frame`, the
+/// The maps whose people a crossing from `map` over a border to one of `vias` would newly show: those bordering that neighbour
+/// (world_fill::people_in_view) that do not border `map`, whose people stand already (design B(3), D-2151: she is made on the walk).
+fn people_shown_by(world: &firered_native_prototype::World, map: &str, vias: &[String]) -> Vec<String> {
+    let standing = neighbourhood(world, map, 1);
+    let mut out: Vec<String> = Vec::new();
+    for via in vias {
+        for (id, _) in neighbourhood(world, via, 1) {
+            if !standing.iter().any(|(near, _)| *near == id) && !world.map(&id).indoor && !out.contains(&id) {
+                out.push(id);
+            }
+        }
+    }
+    out
+}
+/// The people (with a model) of `maps` (`people_shown_by`), standing at their places in the frame of the map the player is on (`frame`, the
 /// offsets of every map in it). `seen(map, person)`: whether the person is drawn from outside its map (`actors::seen_from_outside`);
 /// `model(graphics)`: whether there is a model for it.
 fn people_ahead(
     world: &firered_native_prototype::World,
-    plan: &[(String, String)],
+    maps: &[String],
     frame: &[(String, Vec3)],
     seen: &dyn Fn(&str, &firered_native_prototype::Npc) -> bool,
     model: &dyn Fn(&str) -> bool,
 ) -> Vec<AheadPersonSpec> {
     let table = firered_native_prototype::people_models::table();
     let mut out = Vec::new();
-    // `frame` starts at the player's map: only one that borders it stands its people (world_fill::people_in_view).
-    let borders = frame.first().map(|(cur, _)| neighbourhood(world, cur, 1)).unwrap_or_default();
-    for (id, _) in plan.iter().filter(|(id, _)| borders.iter().any(|(near, _)| near == id)) {
+    for id in maps {
         let Some((_, o)) = frame.iter().find(|(k, _)| k == id) else { continue };
         for n in world.map(id).npcs.iter().filter(|n| !n.invisible && seen(id.as_str(), *n) && table.is_person(&n.graphics) && model(n.graphics.as_str())) {
             out.push(AheadPersonSpec {
@@ -4620,15 +4632,17 @@ pub(super) fn build_ahead_scenery(
         }
         ahead.maps.push(tag);
     }
-    // The people.
-    if plan.is_empty() && ahead.people.is_empty() {
+    // The people: of the maps a crossing over a border in reach would newly show, whether or not their ground is in view already.
+    let vias = if world.map(&cur).indoor || !kit.ready { Vec::new() } else { borders_near(world, &cur, at, ahead_limit(held, pace.0)) };
+    let shows = people_shown_by(world, &cur, &vias);
+    if shows.is_empty() && ahead.people.is_empty() {
         return;
     }
     let flag = |f: u16| session.state.events.flag_get(f);
     let scenes = preferences.actor_scenes && preferences.field_scripts;
     let seen = |map: &str, n: &firered_native_prototype::Npc| field.actor_data.seen_from_outside(map, n, scenes.then_some(&flag as &dyn Fn(u16) -> bool));
     let frame = neighbourhood(world, &cur, usize::MAX);
-    let want = people_ahead(world, &plan, &frame, &seen, &|g| models::npc_key(g).is_some_and(|k| catalog.has(k)));
+    let want = people_ahead(world, &shows, &frame, &seen, &|g| models::npc_key(g).is_some_and(|k| catalog.has(k)));
     let keys: Vec<PersonKey> = ahead.people.iter().map(|p| p.0).collect();
     let spots: Vec<(PersonKey, Vec3)> = want.iter().map(|w| (w.key, w.at)).collect();
     let moves = tree_plan(&keys, &spots, s.displayed, PEOPLE_AHEAD_PER_FRAME);
@@ -7336,15 +7350,61 @@ mod tests {
             for p in crate::world_fill::people_in_view(&world, &start.id, &drawn, &seen) {
                 assert!(near.contains(&p.map), "{}: {} {} is drawn around it", start.id, p.map, p.local_id);
             }
-            let plan: Vec<(String, String)> = drawn.iter().map(|(id, _)| (id.clone(), start.id.clone())).collect();
             let frame = super::neighbourhood(&world, &start.id, usize::MAX);
-            for p in super::people_ahead(&world, &plan, &frame, &seen, &|_| true) {
-                assert!(near.contains(&p.map), "{}: {} is made ahead", start.id, p.map);
+            let shows = super::people_shown_by(&world, &start.id, &near[1..]);
+            for p in super::people_ahead(&world, &shows, &frame, &seen, &|_| true) {
+                assert!(!near.contains(&p.map), "{}: {} stands already", start.id, p.map);
+                assert!(near[1..].iter().any(|via| super::neighbourhood(&world, via, 1).iter().any(|(id, _)| *id == p.map)), "{}: {} is made ahead", start.id, p.map);
             }
         }
         assert!(further > 0, "the case: a drawn map with people that does not border the player's");
     }
 
+
+    /// BUG-24511ded, D-2151: whoever a crossing would newly show is made on the walk to the border, no more than the count a frame.
+    #[test]
+    fn who_a_crossing_newly_shows_is_made_on_the_walk_to_the_border() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let seen = |_: &str, _: &firered_native_prototype::Npc| true;
+        let table = firered_native_prototype::people_models::table();
+        let mut crossings = 0;
+        for start in world.maps.iter().filter(|m| !m.indoor) {
+            let standing: Vec<String> = super::neighbourhood(&world, &start.id, 1).into_iter().map(|(id, _)| id).collect();
+            let frame = super::neighbourhood(&world, &start.id, usize::MAX);
+            let (w, h) = (start.width() as i32, start.height() as i32);
+            for border in start.connections.iter().filter(|c| !world.map(&c.map).indoor) {
+                let drawn = super::in_view(&world, &border.map).0;
+                let new: Vec<_> = crate::world_fill::people_in_view(&world, &border.map, &drawn, &seen).into_iter()
+                    .filter(|p| !standing.contains(&p.map) && table.is_person(&p.graphics)).map(|p| (super::map_tag(&p.map), p.local_id)).collect();
+                if new.is_empty() {
+                    continue;
+                }
+                crossings += 1;
+                let mut held = Vec::new();
+                // the last cells to that border, one frame each (a walked tile is sixteen)
+                for gap in (0..=8).rev() {
+                    let at = match border.direction.as_str() {
+                        "up" => (w / 2, gap),
+                        "down" => (w / 2, h - 1 - gap),
+                        "left" => (gap, h / 2),
+                        _ => (w - 1 - gap, h / 2),
+                    };
+                    let shows = super::people_shown_by(&world, &start.id, &super::borders_near(&world, &start.id, at, 8));
+                    let want = super::people_ahead(&world, &shows, &frame, &seen, &|_| true);
+                    let spots: Vec<_> = want.iter().map(|p| (p.key, p.at)).collect();
+                    let moves = super::tree_plan(&held, &spots, bevy::math::Vec3::new(at.0 as f32, 0., at.1 as f32), super::PEOPLE_AHEAD_PER_FRAME);
+                    assert!(moves.make.len() <= super::PEOPLE_AHEAD_PER_FRAME);
+                    let mut next: Vec<_> = moves.keep.iter().map(|(n, _)| held[*n]).collect();
+                    next.extend(moves.make.iter().map(|i| spots[*i].0));
+                    held = next;
+                }
+                for p in &new {
+                    assert!(held.contains(p), "{} -> {}: {p:?} is not standing at the border", start.id, border.map);
+                }
+            }
+        }
+        assert!(crossings >= 32, "{crossings}");
+    }
 
     /// berry-pond-flat-2: a pond's sheet is made as the made maps' water is: the sea's picture scale (`sea_uv`), and the made water of a map with one; the ten maps with a
     /// pond and no made water of their own wear a donor's.
