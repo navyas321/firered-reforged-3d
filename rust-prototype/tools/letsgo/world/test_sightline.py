@@ -255,3 +255,9 @@ def test_red_s_bag_stands_toward_the_eye_of_his_cell_s_middle():
     feet = sightline.feet_of((0, 0), None)
     assert not sightline.shown(drawn.near(*feet), feet, 66), 'the bag is behind the edge'
     assert sightline.shown(sightline.Drawn(wall(-3, 4, 0.9, 0.0, 0.9)).near(*feet), feet, 66), 'a lower edge leaves it seen'
+
+
+def test_a_tree_crown_does_not_raise_the_view_because_that_is_lets_gos_look_d_2130():
+    crown = np.array(block(-1, 2, 0.9, 0.0, 4.0), float)
+    assert len(sightline.drawn_of([('tree004_sha', crown), ('area02_tree2_tree_miki', crown)])) == 0
+    assert len(sightline.drawn_of([('rock', crown)])) == len(crown)
