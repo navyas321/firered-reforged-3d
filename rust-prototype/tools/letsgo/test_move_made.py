@@ -2657,3 +2657,47 @@ def test_a_squared_parts_worn_picture_is_squared_ahead_of_its_word(tmp_path):
     made.lay({'f.ptcl': [e]}, {'f.ptcl': infos}, str(tmp_path))
     with Image.open(tmp_path / e['picture']['second']['file']) as img:
         assert abs(img.convert('RGBA').getpixel((0, 0))[3] - 191) <= 1, e['picture']['second']['file']
+
+
+def _sheet_block(kind, among, count=0, first=0):
+    """A made-up emitter block whose first picture is a sheet of four cells across that plays no table."""
+    b = bytearray(0xb00)
+    struct.pack_into('<Q', b, lg_particle.SLOT_ID, 7)
+    struct.pack_into('<f', b, lg_particle.SLOT_PATTERN, count)
+    struct.pack_into('<f', b, lg_particle.SLOT_PATTERN + 8, among)
+    struct.pack_into('<I', b, lg_particle.SLOT_PATTERN + 0x10, first)
+    struct.pack_into('<2f', b, lg_particle.SLOT_CELLS, 4, 1)
+    b[0xa50] = kind
+    return bytes(b)
+
+
+def test_a_sheet_that_plays_no_table_shows_the_cell_its_file_says():
+    """BUG-5e1a7c42 (the flying fist of FIRE PUNCH and ICE PUNCH an empty outline): a sheet with no play showed any of its cells."""
+    of = lambda *a: lg_particle.slot_of(_sheet_block(*a), 0, {7: 'p'}, {'p': {'w': 64, 'h': 16}}).get('rest')
+    assert [of(4, n) for n in (1, 2, 4)] == [['held', 0], ['random', 2], ['random', 4]]
+    assert of(0, 0) == ['held', 0], 'no play at all: the first cell'
+    assert of(1, 0, 1, 2) == ['held', 2], 'the table run once, of one entry: that cell'
+    assert of(3, 0) is None and of(2, 0) is None, 'the loops are not read'
+    records = {'made.ptcl': [{'name': 'a', 'size': [5, 5, 5]}, {'name': 'b', 'size': [5, 5, 5]}]}
+    slot = {'slot': 0, 'picture': 'p', 'file': 'p', 'across': 4, 'down': 1, 'cells': 4, 'frames': 1}
+    manifest = {'made/made.ptcl': {'emitters': [{'name': 'a', 'slots': [dict(slot, rest=['held', 0])]},
+                                                {'name': 'b', 'slots': [dict(slot, rest=['random', 2])]}]}}
+    move = {'steps': [{'at': 0, 'to': 9, 'do': 'particle', 'handle': 1, 'file': 'made.ptcl'}], 'end': 60}
+    a, b = made.merge(move, records, manifest)['files']['made.ptcl']
+    assert (a['picture']['play'], a['picture']['first']) == ('held', 0)
+    assert (b['picture']['play'], b['picture']['among']) == ('random', 2)
+
+
+def test_the_punches_flying_fist_is_the_solid_one():
+    """ew007_punch's and ew008_punch's own emitter `punch`: a sheet of four (two solid, its knuckle lines, the bare outline)."""
+    romfs = os.environ.get('FIRERED_LETSGO_ROMFS')
+    if not romfs:
+        pytest.skip('the Let\'s Go files are not named (FIRERED_LETSGO_ROMFS)')
+    for move in ('ew007', 'ew008'):
+        data = open(os.path.join(romfs, 'bin', 'battle', 'waza', 'particle', move, move + '_punch.ptcl'), 'rb').read()
+        flat = lg_particle.flatten(lg_particle.walk(data, 0x40))
+        blocks = [data[s['data']:s['data'] + 0xb00] for s in flat if s['tag'] == 'EMTR']
+        punch = next(b for b in blocks if b[0x10:0x50].split(b'\0')[0] == b'punch')
+        ident = struct.unpack_from('<Q', punch, lg_particle.SLOT_ID)[0]
+        slot = lg_particle.slot_of(punch, 0, {ident: 'fist'}, {'fist': {'w': 256, 'h': 64}})
+        assert slot['rest'] == ['held', 0], move

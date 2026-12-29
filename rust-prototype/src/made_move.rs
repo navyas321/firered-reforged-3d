@@ -221,6 +221,9 @@ pub struct Picture {
     pub play: String,
     #[serde(default)]
     pub first: u32,
+    /// Let's Go, with `random`: the particle's one cell is among this many of the first; nought: among all.
+    #[serde(default)]
+    pub among: u32,
     /// Brilliant Diamond: the cell as a share of the sheet over a life, when that is not one straight rise; the share each
     /// particle starts from, between two; cells a second (frames at 30), when it goes by a rate.
     #[serde(default)]
@@ -3122,6 +3125,7 @@ impl Made {
                 } else {
                     match p.play.as_str() {
                         "held" => p.first % cells,
+                        "random" if p.among > 0 => (r(8) * p.among as f32) as u32 % p.among.min(cells),
                         "random" => any,
                         _ if p.frames > 1 => ((t * p.frames as f32) as u32).min(p.frames - 1) % cells,
                         _ => any,
@@ -4389,6 +4393,19 @@ mod tests {
         let own = of(r#","frames_at":[[0,0.3125],[0.4999,0.3125],[0.5,0.6875],[1,0.6875]]"#);
         assert_eq!((own.cell, own.worn_cell), (4, 5));
         assert_eq!(of("").worn_cell, 4);
+    }
+
+    /// BUG-5e1a7c42 (the flying fist of FIRE PUNCH and ICE PUNCH an empty outline): a sheet that plays no table shows the cell
+    /// its file says, one held or one by chance among the first so many, never any of them.
+    #[test]
+    fn a_sheet_that_plays_no_table_shows_the_cell_its_file_says() {
+        let cells = |more: &str| -> std::collections::BTreeSet<u32> {
+            let m = lone(&format!(r#"{{"count":60,"life":40,"size":[5,5,5],"picture":{{"file":"p","across":4,"down":1,"frames":1{more}}}}}"#));
+            m.sprites(5., anchor).iter().map(|s| s.cell).collect()
+        };
+        assert_eq!(Vec::from_iter(cells(r#","play":"held","first":0"#)), [0]);
+        assert_eq!(Vec::from_iter(cells(r#","play":"random","among":2"#)), [0, 1]);
+        assert_eq!(Vec::from_iter(cells(r#","play":"random","among":4"#)), [0, 1, 2, 3]);
     }
 
     #[test]
