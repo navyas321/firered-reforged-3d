@@ -3613,6 +3613,21 @@ def furnished(zone, pieces, log, solid=None, held=()):
                 d = back
         if 'rule' in row and 'of' not in row and row['rule'] not in FLAT + OWN_COLOURED and str(zone.get('zone')).startswith('trainer_tower'):
             row = dict(row, of=['t002pc01', 'counter02_com_pc'])      # never our flat colour in the Tower (its lift's panel and rail)
+        if row.get('rule') == 'case_rock':      # a round rock of Let's Go's own on a low stand, on the cabinet (BUG-5e1a7c2e)
+            stand, rock = pieces.by_rule('case_stand'), pieces.boulder(*CASE_ROCK, small=True)
+            if not rock:
+                log('world: %s: no rock of %s, its display case holds nothing' % (zone['zone'], CASE_ROCK[0]))
+                continue
+            at, scale = [x + 0.5, height(x, z), z + 0.5], round(CASE_ROCK_WIDE / rock[2], 4)
+            out.append(dict(model=stand[0], at=at, turn=0, scale=[1, 1, 1]))
+            solid_at = len(out) - 1
+            out.append(dict(model=rock[0], at=[at[0], round(at[1] + CASE_STAND_TOP - pieces.low.get(rock[0], 0) * scale, 4), at[2]],
+                            turn=0, scale=[scale] * 3))
+            files |= {stand[0], rock[0], *stand[1], *rock[1]}
+            if solid is not None:
+                solid[solid_at] = (w, d)
+            taken |= {(x, z)} if cells[z][x] == '#' else set()
+            continue
         if 'rule' in row:
             kind = row['rule']
             length = row.get('length', (d if turn in (90, 270) else w) if kind in made_gates.LONG else 1)
@@ -3650,6 +3665,8 @@ def furnished(zone, pieces, log, solid=None, held=()):
     return out, files, taken
 
 
+CASE_ROCK = ('r004d0101', 1)      # the display case's rock: a small round boulder of Mt. Moon's
+CASE_ROCK_WIDE, CASE_STAND_TOP = 0.6, 0.83      # cells: within the cabinet's 0.69 wide top; the stand's top (made_gates case_stand)
 FLAT = ('rug', 'ball_mark', 'floor_arrow', 'floor_switch', 'tower_face')      # made by rule, and walked over (or never met: a wall below)
 OWN_COLOURED = ('partition',)      # made by rule in its own colours where the Tower's others wear its counter
 WELL = 1.2      # cells: how deep the stair that goes down stands (its well is closed from there)

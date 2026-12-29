@@ -485,6 +485,12 @@ def test_a_silph_co_room_s_tile_numbers_are_written_for_the_maker():
     assert len(tiles) == H and tiles[0][0] == CELLS[0] & 0x3FF
 
 
+def test_a_lab_room_s_tile_numbers_are_written_for_the_maker():
+    """BUG-5e1a7c2e: what lies on Three Island's display case is a picture alone (metatile 806 on 814), so the maker reads the tiles."""
+    tiles, _ = make.tiles_of(dict(PLACE, tilesets=["primary/building", "secondary/lab"]))
+    assert len(tiles) == H and tiles[0][0] == CELLS[0] & 0x3FF
+
+
 def real(name):
     """FireRed's own place `name` as data/world.json holds it; the test is skipped where a tree holds none."""
     path = os.path.join(os.path.dirname(__file__), "..", "..", "..", "data", "world.json")
@@ -492,6 +498,12 @@ def real(name):
         pytest.skip("no data/world.json in this tree")
     with open(path, encoding="utf-8") as f:
         return next(m for m in json.load(f)["maps"] if m["id"] == name)
+
+
+def test_fire_red_s_own_tiles_hold_the_case_s_pair_at_three_island_s_cell_alone():
+    """BUG-5e1a7c2e: made_tiled lays the rock where 806 lies on 814; Three Island's case is at (2,1)."""
+    tiles, _ = make.tiles_of(real("three_island_house1"))
+    assert [(x, z) for z, row in enumerate(tiles[:-1]) for x, tile in enumerate(row) if tile == 806 and tiles[z + 1][x] == 814] == [(2, 1)]
 
 
 @pytest.mark.parametrize("name,kind,cells", [
