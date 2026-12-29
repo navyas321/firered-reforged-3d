@@ -49,6 +49,7 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - Behind a house or a rock the camera now rises far enough to show RED and his bag.
 - On Birth Island, Cape Brink and two other shores, a slanting coast is one slanting cliff, not a flight of square corners.
 - Where the camera climbs to see over rocks or a house, it now does so for the last step and the corners of the walk too.
+- The rocks that shut Victory Road's ways and the Game Corner's poster wall stand on the very spot that stops RED.
 - No ridge of rock stands on a way where the ground falls away beside it.
 - Beside a stair on Mt. Ember a rock now stands where you can't walk.
 - The display case in Three Island's lab holds a rock, as FireRed's does.
