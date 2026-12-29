@@ -170,7 +170,8 @@ def slot_of(block, k, names, infos):
     rep = block[r_at] if len(block) > r_at else 0
     repeat = [1 + (rep & 1), 1 + (rep >> 1 & 1)] if rep <= 3 else [1, 1]
     rest = rest_cell(block, k, count, table) if count <= 1 and lay and lay[0] * lay[1] > 1 else None
-    return dict(slot=k, picture=name, frames=max(count, 1), cells=cells, **({'rest': rest} if rest else {}),
+    anim = table_play(block, k, count)
+    return dict(slot=k, picture=name, frames=max(count, 1), cells=cells, **({'rest': rest} if rest else {}), **({'anim': anim} if anim else {}),
                 across=lay[0] if lay else None, down=lay[1] if lay else None, layout='read' if read_cells else 'likely' if lay else 'unknown',
                 wrap=wrap, repeat=repeat,
                 # the frame table, kept where it is not simply the cells one after another (a cell held for some steps)
@@ -191,6 +192,16 @@ def rest_cell(block, k, count, table):
     if kind == 1:
         return ['held', 0]
     return None
+
+
+def table_play(block, k, count):
+    """How a slot's table runs when not once over the life, from its kind (PatternAnimType) and Frequency (frames an entry):
+    ['clamp', frames] (the last entry then held) or ['loop', frames, whether it starts by chance]; None for the others."""
+    kind = block[SLOT_REPEAT - 4 + SLOT_REPEAT_STEP * k]
+    every = struct.unpack_from('<f', block, SLOT_PATTERN + SLOT_PATTERN_STEP * k + 4)[0]
+    if count <= 1 or kind not in (2, 3) or not every > 0:
+        return None
+    return ['clamp', every] if kind == 2 else ['loop', every, block[SLOT_REPEAT + 3 + SLOT_REPEAT_STEP * k]]
 
 
 def unnamed(block, names):
