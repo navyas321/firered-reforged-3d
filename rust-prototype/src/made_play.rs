@@ -3250,3 +3250,55 @@ mod onlooker_view_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod surf_sheet_tests {
+    use super::{made_move, mesh_place, mesh_scale, mesh_turn, Anchor, Quat, Vec3};
+
+    /// SURF's flat sheet (ew057_base_wave02, made103's row 57; BUG-5e1a7c43) as the player lays it: its four corners in the
+    /// battle's frame, the user at the origin facing +z, the foe 6 m ahead, the eye 0.6 m up over (2, 8). The mesh is its box.
+    #[test]
+    fn surfs_sheet_lies_level_from_behind_the_user_to_under_the_eye() {
+        let mut pos = Vec::new();
+        for x in [-500., 500.] {
+            for y in [-14.3, 14.3] {
+                for z in [-350., 350.] {
+                    pos.push(format!("[{x},{y},{z}]"));
+                }
+            }
+        }
+        let uv = vec!["[0,0]"; pos.len()].join(",");
+        let text = r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":286,"steps":[
+            {"at":0,"to":186,"do":"particle","handle":0,"file":"w"},
+            {"at":0,"to":0,"do":"particle_place","handle":0,"who":0,"node":0,"pos":[0,50,0],"rate":100,"ease":1},
+            {"at":0,"to":0,"do":"particle_scale","handle":0,"scale":[2,0.1,2],"relative":0,"ease":0},
+            {"at":0,"to":39,"do":"particle_scale","handle":0,"scale":[2,1.5,2],"relative":0,"ease":0},
+            {"at":0,"to":186,"do":"particle_move","handle":0,"pos":[300,0,0],"relative":1,"ease":0}]},
+          "files":{"w":[{"name":"sheet","delay":0,"duration":2,"count":1,"every":40,"life":300,"size":[2,1,2],"draw":"own","shape":"point","blend":"over",
+            "radius":[300,300,300],"direction":[0,1,0],"pivot":[0,0.12,0],"grow":[[0,1,0.5,1],[0.35,1,0.85,1],[1,1,1,1]],"follows":true,
+            "mesh":{"pos":[POS],"uv":[UV],"tris":[0,1,2]}}]}}"#;
+        let made = made_move::Made::parse(&text.replace("POS", &pos.join(",")).replace("UV", &uv)).expect("SURF's row reads");
+        let anchor = |who: usize, _: u32| if who == 0 { Anchor { pos: [0.; 3], yaw: 0. } } else { Anchor { pos: [0., 0., 6.], yaw: std::f32::consts::PI } };
+        let foot = anchor(0, 0).place([200., 0., 800.]);
+        for frame in [100., 186.] {
+            let sprites = made.sprites(frame, anchor);
+            let s = sprites.first().expect("the sheet is out");
+            let turn = mesh_turn("own", s, Quat::IDENTITY, Vec3::Z);
+            let place = mesh_place(Vec3::from(s.pos), turn, mesh_scale(s), [0.; 3]);
+            let (mut low, mut high) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+            for x in [-500., 500.] {
+                for y in [-14.3, 14.3] {
+                    for z in [-350., 350.] {
+                        let p = place.transform_point(Vec3::new(x, y, z));
+                        (low, high) = (low.min(p), high.max(p));
+                    }
+                }
+            }
+            let told = format!("SURF sheet at {frame}: box {low} to {high}, size {:?} deep {}, turn3 {:?} turn {}, eye foot {foot:?}", s.size, s.deep, s.turn3, s.turn);
+            eprintln!("{told}");
+            assert!(high.y - low.y <= 0.6 && low.y >= 0. && high.y <= 0.9, "level, at or just over the floor: {told}");
+            assert!(low.z <= -0.5 && high.z >= 6.5 && low.x <= -1. && high.x >= 1., "from behind the user to past the foe: {told}");
+            assert!((low.x..=high.x).contains(&foot[0]) && (low.z..=high.z).contains(&foot[2]), "under the eye: {told}");
+        }
+    }
+}
