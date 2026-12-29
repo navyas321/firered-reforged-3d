@@ -392,3 +392,11 @@ def test_a_sevault_mountain_top_is_sand_by_its_own_tilesets_tile():
                tilesets=('primary/general', 'secondary/sevii_islands_67'))
     got = added_cells.table(fm, zone(['...']))
     assert [kind_of(got, x, 0) for x in range(3)] == ['sand', 'sand', 'rock']
+
+
+def test_birth_island_s_stone_is_stone_to_its_tip_and_down_its_middle():
+    """BUG-5e1a7c48: the two metatiles that draw the tip of the grey ground (0x359) and its middle cell (0x35A) are walked as plain floor,
+    so they came out lawn between the rock: two brown squares with grass where FireRed's middle is bare."""
+    place = dict(tilesets=['primary/general', 'secondary/sevii_islands_67'], behaviors=[0, 0, 0], cells=[0x359, 0x35A, 0x008])
+    zone = dict(width=3, kind='route')
+    assert [added_cells._ground(place, zone, x, 0) for x in range(3)] == ['rock', 'rock', 'grass']

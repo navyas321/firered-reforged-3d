@@ -40,6 +40,8 @@ SETS = {
         ((0x2BB, 0x29C, 0x2A4, 0x2B6, 0x2A5), 'counter', None),
     ],
 }
+# tileset -> (a tile, the tile under it, what stands on the upper one's cell): a pair FireRed draws one thing with
+UNDER = {'lab': ((806, 814, {'rule': 'case_rock'}),)}      # the display case's rock, on its orange stand (BUG-5e1a7c2e)
 CONSOLE_ARM = 0x2F0      # the console's counter runs under the cell west of it too
 
 
@@ -81,4 +83,7 @@ def of_tiles(tiles, tileset):
             for x, z in cells:
                 box = [x - 1, z, 3, 2] if how == 'mark' else [x - 1, z, 3, 1] if how == 'mat' else [x, z, 2 if how == 'pair' else 1, 0 if thing.get('wall') else 1]
                 out['rows'].append(dict(thing, cells=box))
+    for upper, lower, thing in UNDER.get(tileset, ()):
+        out['rows'] += [dict(thing, cells=[x, z, 1, 1]) for z, (row, below) in enumerate(zip(tiles, tiles[1:])) for x, tile in enumerate(row)
+                        if tile == upper and below[x] == lower]
     return out
