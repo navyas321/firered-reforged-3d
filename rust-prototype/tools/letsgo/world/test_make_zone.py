@@ -7171,3 +7171,13 @@ def test_one_great_tree_of_three_cells_by_two_stands_once():
     assert [(p['at'], p['scale'][0]) for p in stood] == [([2.5, 0.0, 2.0], 0.75)]
     wide = dict(zone='z', cells=['......', '.####.', '.####.', '......'], walls=['      ', ' tttt ', ' tttt ', '      '])
     assert len([p for p in make_zone.dressed(wide, dress, ground=False) if p['model'] == 'tree']) == 2, 'four wide: two trees of two, as before'
+
+
+def test_a_window_on_a_gate_s_wall_keeps_clear_of_the_column_painted_in_the_wall():
+    """BUG-5e1a7c34: Route 16 gate 1F's right window lay half over the red column of the wall's picture (x 9.10 to 9.57 at the
+    donor's 0.482 pictures a cell); it moves within FireRed's two cells, and the left one stays."""
+    columns = (0.385, 0.611, 0.482)
+    assert make_zone.clear_of_columns(4.0, 0.8, 3, 5, columns) == 4.0
+    moved = make_zone.clear_of_columns(9.0, 0.8, 8, 10, columns)
+    assert 8.4 <= moved <= 8.7 + 1e-6 and moved + 0.4 <= (4 + 0.385) / 0.482 + 1e-3, moved
+    assert make_zone.clear_of_columns(9.0, 1.9, 8, 10, columns) == 9.0      # nowhere to go: it stays
