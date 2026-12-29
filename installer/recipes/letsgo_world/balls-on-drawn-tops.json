@@ -1,0 +1,10 @@
+{
+  "id": "balls-on-drawn-tops",
+  "areas": [
+    "sevault_canyon_house",
+    "t006r0326"
+  ],
+  "changes": "A thing on a table or desk lies on the part's drawn top: a table leg's joint under the top is no place for it, and no cell past the drawn edge",
+  "gains": "The item balls in a Sevault Canyon house and in an S.S. Anne cabin rest on the table and the desk",
+  "at": "2.2.9"
+}
