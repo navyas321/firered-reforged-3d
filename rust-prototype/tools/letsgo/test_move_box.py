@@ -7,9 +7,10 @@ import struct
 
 import pytest
 
+import game_files
 import import_letsgo_effects as effects
 
-ROMFS = os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs')
+ROMFS = game_files.named('FIRERED_LG_ROMFS')
 MODEL = os.path.join(ROMFS, effects.WAZA, 'model', 'ew606_box01', 'ew606_box01.gfbmdl')
 
 np = pytest.importorskip('numpy')

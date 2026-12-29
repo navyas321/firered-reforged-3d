@@ -4,9 +4,10 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game_files  # noqa: E402
 import import_letsgo_items as I  # noqa: E402
 
-ROMFS = os.environ.get("LETSGO_ROMFS", r"C:/Users/navya/Downloads/workspace/firered-build/lg-work/romfs")
+ROMFS = game_files.named("FIRERED_LG_ROMFS")
 
 
 def real_textures():
