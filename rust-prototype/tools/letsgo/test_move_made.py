@@ -2701,3 +2701,20 @@ def test_the_punches_flying_fist_is_the_solid_one():
         ident = struct.unpack_from('<Q', punch, lg_particle.SLOT_ID)[0]
         slot = lg_particle.slot_of(punch, 0, {ident: 'sheet'}, {'sheet': {'w': 256, 'h': 256}})
         assert slot['rest'] == ['held', cell], (move, name)
+
+
+def test_surfs_water_sheets_do_not_turn():
+    """BUG-5e1a7c43 (SURF's water a bare lower third and a wall): move 57's `pri_wave*` sheets file a spin of 3 degrees a frame
+    about x with all three axis switches off, so they take no turn and lie level over the field."""
+    from moves import lg_particles
+    romfs = os.environ.get('FIRERED_LETSGO_ROMFS')
+    if not romfs:
+        pytest.skip('the Let\'s Go files are not named (FIRERED_LETSGO_ROMFS)')
+    seen = []
+    for part in (2, 3, 4, 5):
+        path = os.path.join(romfs, 'bin', 'battle', 'waza', 'particle', 'ew057', 'ew057_base_wave%02d.ptcl' % part)
+        for e in lg_particles.read(open(path, 'rb').read()):
+            if e['name'].startswith('pri_'):
+                seen.append(e['name'])
+                assert not {'spin', 'spin_random', 'spin_across'} & set(e), (e['name'], {k: e[k] for k in e if 'spin' in k})
+    assert len(seen) == 7, seen
