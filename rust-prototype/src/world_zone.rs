@@ -979,7 +979,9 @@ pub fn sea(folder: &Path, zone: &str) -> Vec<Side> {
 }
 
 /// The most a thing is lifted onto what stands in a cell, in tiles over the floor (FORM.md's own limit for `tops`): over it, it is a wall.
-const FURNITURE_MOST: f32 = 1.5;
+pub const FURNITURE_MOST: f32 = 1.5;
+/// The most a thing on a walked cell is lifted onto what is drawn over the ground there: a stair's tread, not a table.
+pub const STEP_MOST: f32 = 0.25;
 
 /// The top of what a FireRed thing on the shut cell `cell` rests on, and the cell it is drawn on: what the made zone has on its own cell,
 /// else, for a doll (D-1122: FireRed draws a piece's top in the wall row, where the doll sits), what stands on the cell south of it.
@@ -993,6 +995,23 @@ pub fn rest_top(folder: &Path, zone: &str, cell: Cell, floor: f32, doll: bool) -
     };
     let below = Cell(cell.0, cell.1 + 1);
     [cell, below].into_iter().take(if doll { 2 } else { 1 }).find_map(|at| said("tops", at).or_else(|| said("solid", at)).map(|top| (top, at)))
+}
+
+/// The height of the highest face the made zone draws under the middle of `cell`, from the floor there up to `most` over it; None where
+/// none is drawn. A thing with no shown point rests on it: the cell's `tops` and `solid` figures are the highest of anything that reaches
+/// into the cell, and a piece at its corner held item balls in the air (BUG-5e1a7c41). A zone's faces are read once.
+pub fn face_under(folder: &Path, zone: &str, cell: Cell, floor: f32, most: f32) -> Option<f32> {
+    type Faces = std::collections::HashMap<Cell, Vec<f32>>;
+    static READ: std::sync::Mutex<Option<std::collections::HashMap<(PathBuf, String), Faces>>> = std::sync::Mutex::new(None);
+    let mut read = READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let faces = read.get_or_insert_with(Default::default).entry((folder.to_path_buf(), zone.to_owned())).or_insert_with(|| {
+        let mut faces = Faces::new();
+        for t in stood(folder, &drawing(folder, zone, Cell(0, 0)).unwrap_or_default()) {
+            under(&t, 0., |cell, height| faces.entry(cell).or_default().push(height));
+        }
+        faces
+    });
+    faces.get(&cell)?.iter().copied().filter(|h| *h >= floor - 0.01 && *h - floor <= most).reduce(f32::max)
 }
 
 /// FORM.md's `light_level` of `zones/<zone>.json`: the share of full daylight the place is drawn at.
@@ -1611,6 +1630,23 @@ mod tests {
         assert_eq!(rest(3, 3, true), Some((0.66, Cell(3, 3))), "a flat top before the highest point");
         assert_eq!(rest(9, 0, false), None, "a ball is not moved");
         assert_eq!(rest(1, 0, true), None, "a wall is no furniture");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// BUG-5e1a7c41: item balls hung in the air beside a machine, a box, a desk: the cell's figure is the highest of anything in it.
+    #[test]
+    fn a_thing_rests_on_what_is_drawn_under_its_own_point_and_not_on_a_piece_that_only_reaches_into_its_cell() {
+        // Maker's frame (half a cell off the game's): a tall piece in the corner of cell (1, 0), a table over cell (2, 0).
+        let points: [[f32; 3]; 8] = [[1.7, 1.25, 0.7], [1.95, 1.25, 0.7], [1.95, 1.25, 0.95], [1.7, 1.25, 0.95], [2., 0.65, 0.], [3., 0.65, 0.], [3., 0.65, 1.], [2., 0.65, 1.]];
+        let file = made_glb(&points, [0, 0], serde_json::json!({}));
+        let dir = std::env::temp_dir().join(format!("fr3d-face-under-{}", crate::test_run_id()));
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        std::fs::rename(&file, dir.join("models").join("house.glb")).unwrap();
+        std::fs::write(dir.join("models").join("house.json"), r#"{"pieces": [], "solid": [[1, 0, 125], [2, 0, 65]]}"#).unwrap();
+        let at = |x, most| face_under(&dir, "house", Cell(x, 0), 0., most);
+        assert_eq!(at(1, 1.5), None, "nothing under its own point: the floor");
+        assert_eq!(at(2, 1.5), Some(0.65), "on the table");
+        assert_eq!(at(2, 0.25), None, "a walked cell takes a step, not a table");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
