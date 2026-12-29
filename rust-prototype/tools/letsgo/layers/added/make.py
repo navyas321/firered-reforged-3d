@@ -311,7 +311,7 @@ def behind(folder, names):
                 json.dump(layers[name], f)
 
 
-TILED = ("trainer_tower", "safari_zone_building", "silph_co")      # the second tilesets whose things the maker reads from their tiles (world/made_tiled.py)
+TILED = ("trainer_tower", "safari_zone_building", "silph_co", "lab")      # the second tilesets whose things the maker reads from their tiles (world/made_tiled.py)
 MACHINE = 0x2C5      # the west cell of the Trainer Tower's healing machine
 
 
@@ -377,7 +377,9 @@ def layer(place, made, field=None):
     second = dress2.of(place)
     tiles, forms = tiles_of(place)
     sitting = seats.sitters(place)
-    seats.clear(place.get("npcs", []), seats.rows_of(made["zone"]), made["cells"], plan.cells, keep=sitting if seats.SITS else ())
+    ways = [tuple(w["at"]) for w in place.get("warps", [])] + [tuple(c) for d in made.get("doors", []) for c in d["cells"]]
+    passage = (seen["walked"] - {tuple(r["cell"]) for r in rocks}, zone_form.fr_grid(place)[1], ways)
+    seats.clear(place.get("npcs", []), seats.rows_of(made["zone"]), made["cells"], plan.cells, keep=sitting if seats.SITS else (), ground=passage)
     healer = healer_cell(tiles, place, seen["spots"], plan.cells, seen["walked"])
     marks = marks_of(place)
     return {**({"marks": marks} if marks else {}), **({"tiles": tiles} if tiles else {}), **({"tiles_forms": forms} if forms else {}), **({"dress2": second} if second else {}), **({"acts": answers} if answers else {}), **({"currents": flows} if flows else {}), **({"gates": shut} if shut else {}), **({"blocked": rocks} if rocks else {}), **({"seat_sitters": sitting} if sitting else {}), **({"sits": sitting} if sitting and seats.SITS else {}), "format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,

@@ -30,6 +30,9 @@ SAND_TILES = {'primary/general': frozenset((0x1E5, 0x1E6, 0x1E7)),
 SAND_PATH = {'secondary/sevii_islands_45': frozenset((0x2C2, 0x2CA))}
 BARE_ROCK = {'secondary/sevii_islands_123': frozenset((0x334, 0x335, 0x336, 0x337, 0x33C, 0x33D, 0x33E, 0x33F, 0x351, 0x353, 0x355, 0x357, 0x359,
                                                        0x35B, 0x35C, 0x35D, 0x35E, 0x36B, 0x36C, 0x370, 0x371, 0x372))}
+# DEOXYS's burnt ground: FireRed draws it grey and stony, unlike any path or mountain top of the islands (BUG-5e1a7c48); two of its tiles
+# (the tip and the middle) are walked with no behaviour. Its own kind, worn in a cave's grey floor (dress.json), else as rock is.
+GREY_STONE = {'secondary/sevii_islands_67': frozenset((0x329, 0x32B, 0x32C, 0x32D, 0x331, 0x332, 0x333, 0x339, 0x33A, 0x33B, 0x359, 0x35A))}
 # What FireRed draws as sand on a mountain's top (behaviour MB_MOUNTAIN_TOP says only how it is walked: Mt. Ember's way, Sevault Canyon's and
 # Ruin Valley's floors and their edges to lawn). Laid as rock, the way and the shut tops beside it were one brown floor (BUG-5e1a7c39).
 # The rest of the mountain tops (Birth Island's grey stone) is rock.
@@ -41,13 +44,17 @@ MOUNTAIN_SAND = {'primary/general': frozenset((0x207,)),
 PALE_GROUND = {'secondary/mt_ember': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2F8, 0x2F9, 0x2FB, 0x2FC, 0x2FD, 0x300, 0x301, 0x303, 0x304, 0x305)),
                'secondary/navel_rock': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2FB, 0x2FD, 0x303, 0x304, 0x305, 0x341, 0x343, 0x345, 0x346, 0x348,
                                                   0x349, 0x34A, 0x34B, 0x34C, 0x34D, 0x34E, 0x34F))}
+# The rim tile of a plateau FireRed also draws round a mountain's sand way: the sand way's edge only where the map's own tileset draws such a
+# way (MOUNTAIN_SAND); elsewhere (the Safari's raised ways) it is the path it rims, the same tan with a thin line.
+MOUNTAIN_RIM = 0x207
 # The three tiles FireRed draws one long braille plate with, west to east (any other braille cell is a plate of its own).
 LONG_PLATE = (0x350, 0x351, 0x352)
 METATILE = 0x3FF
 # the ground of a place where no rule names another
 PLAIN = {'town': 'grass', 'route': 'grass', 'cave': 'cave'}
 LETTERS = {'grass': 'g', 'tallgrass': 't', 'sand': 's', 'path': 'p', 'rock': 'r', 'stairs': 'x', 'plank': 'k', 'ice': 'i', 'thin_ice': 'n',
-           'cave': 'c', 'ground': 'f', 'ladder': 'l', 'ladder_up': 'u', 'pit': 'o', 'waterfall': 'a', 'pale': 'e'}
+           'cave': 'c', 'ground': 'f', 'ladder': 'l', 'ladder_up': 'u', 'pit': 'o', 'waterfall': 'a', 'pale': 'e',
+           'greystone': 'y'}
 DROPS = {'>': (1, 0), '<': (-1, 0), '^': (0, -1), 'v': (0, 1)}      # a ledge's letter in `cells` -> the way down
 LEDGE_CLIMB, LEDGE_STEP = 25, 50      # in hundredths of a cell: a ledge's high side stands this far over its low one, else it is set the step over it
 FLIGHT_CLIMB, FLIGHT_STEP = 50, 100      # the same for the head of a flight of rock stairs in a cave
@@ -67,8 +74,13 @@ def _ground(place, zone, x, z):
     at = z * zone['width'] + x
     if place['behaviors'][at] == MB_MOUNTAIN_TOP:
         metatile = place['cells'][at] & METATILE
-        if any(metatile in MOUNTAIN_SAND.get(tileset, ()) for tileset in place.get('tilesets') or ()):
+        tilesets = place.get('tilesets') or ()
+        if metatile == MOUNTAIN_RIM and not any(tileset in MOUNTAIN_SAND for tileset in tilesets if tileset != 'primary/general'):
+            return 'path'
+        if any(metatile in MOUNTAIN_SAND.get(tileset, ()) for tileset in tilesets):
             return 'sand'
+    if any(place['cells'][at] & METATILE in GREY_STONE.get(tileset, ()) for tileset in place.get('tilesets') or ()):
+        return 'greystone'
     kind = BY_BEHAVIOUR.get(place['behaviors'][at])
     if kind:
         return kind
@@ -427,7 +439,7 @@ def table(place, zone):
         y = z + 1
         while kinds.get((x, y)) == 'stairs':
             y += 1
-        if kinds.get((x, y)) in ('sand', 'rock'):
+        if kinds.get((x, y)) in ('sand', 'rock', 'greystone'):
             kinds[x, z] = kinds[x, y]
     stairs = {c for c in walked if kinds[c] == 'stairs' and c not in ledges}
     heights = _walked_heights(place, zone, walked, ledges, stairs)

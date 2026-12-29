@@ -193,7 +193,7 @@ def mound_of(zone, door):
     return {(u, v) for u in range(x - 2, x + 3) for v in range(z - 4, z + 1) if rock(u, v) and (u, v) != (x, z)} or None
 
 
-BARE = ('sand', 'rock')      # a ground a shut cell takes from the walk round it
+BARE = ('sand', 'rock', 'greystone')      # a ground a shut cell takes from the walk round it
 LEDGE_CELLS = 'v<>^'      # a jump ledge's cell, by the way it is jumped (FORM.md)
 NO_GROUND = ('stairs', 'plank', 'waterfall', 'ladder')      # a letter that is a thing on the ground, no ground of its own
 
@@ -405,17 +405,30 @@ def risen(zone):
 SHUT_UP = 1.0      # cells: what a shut mass beside a sand walk stands over it
 
 
+def lips(cells, heights, faces):
+    """{(x, z)}: the rock cells that are a cliff's lip: walked ground of their own height on one side and water or lower ground on the other.
+    FireRed's ground ends there and falls away; raised, it stood a ridge on the way (BUG-5e1a7c45)."""
+    inside = lambda a, b: 0 <= b < len(cells) and 0 <= a < len(cells[b])
+    walk = lambda a, b: inside(a, b) and cells[b][a] not in '#~ '
+    lower = lambda a, b, high: inside(a, b) and (cells[b][a] == '~' or walk(a, b) and heights[b][a] / 100 <= high - 0.2)
+    return {(x, z) for (x, z), (high, _) in faces.items()
+            for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))
+            if walk(x + dx, z + dz) and abs(heights[z + dz][x + dx] / 100 - high) < EDGE and lower(x - dx, z - dz, high)}
+
+
 def stood_up(zone, cells, heights, rock, faces):
     """Raises in `faces` a shut rock cell that lies level with a sand walk beside it, with rock behind it, and the cell behind: flat at the
     walk's own height it read as ground one can walk on, where FireRed draws rock taller than a man (Navel Rock, BUG-5e1a7bd7). A rock one
-    cell deep is a ledge's or a shore's edge and stays."""
+    cell deep is a ledge's or a shore's edge and stays, and so does a lip (lips)."""
     floor, kinds = zone.get('floor'), zone.get('floor_kinds', {})
     if not floor:
         return
-    up = {}
+    up, edge = {}, lips(cells, heights, faces)
     for (x, z), (high, _) in faces.items():
         for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             a, b, behind = x + dx, z + dz, (x - dx, z - dz)
+            if (x, z) in edge or behind in edge:
+                continue
             if (0 <= b < len(cells) and 0 <= a < len(cells[b]) and cells[b][a] not in '#~ ' and kinds.get(floor[b][a]) == 'sand'
                     and abs(heights[b][a] / 100 - high) < EDGE and behind in rock and abs(faces.get(behind, (high + 9,))[0] - high) < EDGE):
                 up[x, z] = up[behind] = round(high + SHUT_UP, 4)
@@ -433,7 +446,7 @@ def clear_of_walks(zone, cells, heights, tops, faces):
         return
     walls, falls = zone.get('walls') or [], flights(zone, 'waterfall')
     kept = boulder_lanes(zone) | shut_flights(zone) | doorways(zone) | {tuple(c) for c in zone.get('fall_shut', ())}
-    kept |= {tuple(s['cell']) for s in zone.get('spots', ()) if s.get('cell')}
+    kept |= {tuple(s['cell']) for s in zone.get('spots', ()) if s.get('cell')} | lips(cells, heights, faces)
     inside = lambda a, b: 0 <= b < len(cells) and 0 <= a < len(cells[b])
     walk = lambda a, b: inside(a, b) and cells[b][a] not in '#~ '
     level = lambda cell, high: cell in faces and abs(faces[cell][0] - high) < EDGE
@@ -556,6 +569,12 @@ def rock_field(zone):
     clear_of_walks(zone, cells, heights, tops, out)
     mouth_open(zone, heights, tops, out)
     flight_sides(zone, heights, tops, out)
+    for cell in lips(cells, heights, out):      # the cliff's own rocky edge: in the way's ground the lip read as open way
+        if out[cell][1] in ('path', 'sand'):      # (a lawn's bank shows its own edge)
+            out[cell] = (out[cell][0], 'rock')
+    for x, z, side in zone.get('slants', ()):      # behind a slanting coast's cell FireRed draws the cliff's rocky crest (BUG-5e1a7c46)
+        if (x + side, z) in out:
+            out[x + side, z] = (out[x + side, z][0], 'rock')
     return tops, out
 
 
@@ -1347,7 +1366,7 @@ class OwnRock(tuple):
 
 
 class DirtTop(tuple):
-    """A banded side under a path's or a beach's edge: its lip turned out on the crest wears no grass fringe, which lay on the dirt in
+    """A banded side under a path's or a beach's edge, or bare rock's over water: its lip turned out on the crest wears no grass fringe, which lay on the dirt in
     square green tabs (SAFARI ZONE EAST, BUG-5e1a7c25)."""
 
 
@@ -1633,7 +1652,7 @@ def faces(zone, tops, row=None):
                 return
             coursed, role = False, ground
         if coursed:
-            side = OwnRock((left, right)) if own else DirtTop((left, right)) if ground in ('path', 'sand') else (left, right)
+            side = OwnRock((left, right)) if own else DirtTop((left, right)) if ground in ('path', 'sand') or (ground == 'rock' and low[1] == 'bed') else (left, right)
             out.setdefault(role, []).append(side)
         elif len(left) == 2 and len(right) == 2:
             quad = [left[0], right[0], right[1], left[1]]
