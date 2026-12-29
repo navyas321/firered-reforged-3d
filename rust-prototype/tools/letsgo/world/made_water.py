@@ -60,9 +60,20 @@ def under_rocks(zone):
     """`zone` with the water running under its rocks (`searocks`) and lying in its shut pools (`pools`): the cells its ground and sheet are
     made by. The walking keeps its own."""
     rocks = {(x, z) for key in ('searocks', 'pools') for x, z in zone.get(key, ())}
-    if not rocks:
+    slants = zone.get('slants') or ()
+    if not rocks and not slants:
         return zone
-    return dict(zone, cells=[''.join('~' if (x, z) in rocks else c for x, c in enumerate(row)) for z, row in enumerate(zone['cells'])])
+    wet = rocks | {(x, z) for x, z, _ in slants}
+    out = dict(zone, cells=[''.join('~' if (x, z) in wet else c for x, c in enumerate(row)) for z, row in enumerate(zone['cells'])])
+    if slants and zone.get('heights'):      # a slanting coast's cell is water at its sea's height, not at the land's
+        heights = [list(row) for row in zone['heights']]
+        for x, z, side in slants:
+            for m, n in ((x - side, z), (x, z - 1)):
+                if 0 <= n < len(heights) and 0 <= m < len(heights[n]) and zone['cells'][n][m] == '~':
+                    heights[z][x] = heights[n][m]
+                    break
+        out['heights'] = heights
+    return out
 
 
 def falls_of(zone):
