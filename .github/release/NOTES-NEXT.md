@@ -41,11 +41,14 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - The Rocket Warehouse's cages are wire cages with orange tops, not dining tables, its computer has a screen, and its sofa is no longer a desk.
 - The display case in Three Island's lab has its round brown thing on a stand.
 - The Sevii harbors have their grey wall box beside the door, not a poster.
+- A move's models have their movements loaded as the battle starts.
+- SWORDS DANCE shows its hard gold spikes.
 - A cliff's level lawn top, as on Seafoam, is lit the same as the ground beside it.
 - TOXIC and other moves' colour washes keep their hue on pale Pokemon.
 - A move's own model is drawn wherever its movement carries it, not only where it rests.
 - Stones, coins and other solid parts of move effects are solid, no longer see-through.
 - Dark colours in move effects keep their tint.
+- DARK PULSE shows its thin magenta and blue ribbons curling round the Pokemon's feet.
 - A move effect's later size steps are taken times the size that stands.
 - Flames and glows of move effects square their pictures and add their colours as the game's program does.
 - On Mt. Ember, Sevault Canyon, Ruin Valley and other places, the sandy way you walk is sand again, apart from the rock beside it.
