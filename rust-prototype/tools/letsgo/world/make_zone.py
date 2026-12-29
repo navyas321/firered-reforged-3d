@@ -6084,6 +6084,7 @@ def made_blocked(rows, zone, pieces, log, hops=None, under=()):
                 level = lambda a, b: abs(height(a, b) - masses.get((x, z), height(x, z))) <= 0.05
                 foot = any(masses.get((2 * x - a, 2 * z - b), height(2 * x - a, 2 * z - b)) - masses.get((x, z), height(x, z)) > 0.05
                            for a, b in beside(((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))) if level(a, b)
+                           and (a, b) != (x, z - 1)      # walked north of it, the face is turned from the camera (BUG-5e1a7c46)
                            and 0 <= 2 * z - b < len(cells) and 0 <= 2 * x - a < len(cells[2 * z - b]))
                 if foot or stepped or any(abs(height(a, b) - height(x, z)) > 0.05 for a, b in beside(((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)))):
                     continue

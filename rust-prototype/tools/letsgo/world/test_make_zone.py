@@ -3708,6 +3708,27 @@ def test_a_rock_a_layer_shuts_on_land_is_a_boulder_and_only_in_water_a_sea_rock(
     assert [p['model'] for p in made if p['at'][0] > 2] == ['searock']
 
 
+def test_a_face_turned_from_the_camera_hides_no_cell_it_stands_behind(monkeypatch):
+    """BUG-5e1a7c46, Mt. Ember (27,49): a level rock cell between the walk north of it and higher rock south of it. The camera looks north and
+    never sees that face, so the cell read as open floor: it takes a rock. With the higher rock north of it the face is seen, and it takes none."""
+    class Pieces:
+        made, low = {('dress', 'town'): (dict(wall='tree', edges={}), set())}, {}
+
+        def boulder(self, zone, which, skin=None, small=False):
+            return 'pieces/boulder.glb', set(), 1, True
+
+        def piece(self, *a, **k):
+            return None
+
+    def stand(high):
+        monkeypatch.setattr(make_zone.made_ground, 'rock_field', lambda zone: ({}, {(1, 1): (0.0, 'rock'), (1, high): (1.0, 'rock')}))
+        cells = [''.join('#' if (x, z) in ((1, 1), (1, high)) else '.' for x in range(3)) for z in range(3)]
+        zone = dict(zone='z', kind='route', cells=cells, walls=[''.join('r' if c == '#' else ' ' for c in row) for row in cells], heights=[[0] * 3] * 3)
+        return [p['model'] for p in make_zone.made_blocked([dict(cell=[1, 1], what='wall')], zone, Pieces(), print)[0]]
+    assert stand(2) == ['pieces/boulder.glb']
+    assert stand(0) == []
+
+
 def test_a_boulder_is_what_fire_red_draws_as_one_and_a_ledge_takes_no_rock():
     """Kindle Road's boulders stood as green shrubs, and pointed rocks stood in the corners and side runs of ledges (BUG-5e1a7bbb): the size of
     a group of rock cells told the two apart, and told them wrong both ways. FireRed's tile says which is which."""
