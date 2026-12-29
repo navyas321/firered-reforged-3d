@@ -1,0 +1,7 @@
+{
+  "id": "effects-moves-added-point-colours",
+  "areas": "all",
+  "changes": "Effect meshes whose own colours are added by their shader are made so",
+  "gains": "SUPERPOWER's hoop glows orange instead of standing as a dark blade",
+  "at": "2.2.9"
+}

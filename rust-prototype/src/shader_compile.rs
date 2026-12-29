@@ -159,6 +159,15 @@ fn every_shader_of_the_game_compiles_as_the_game_compiles_it() {
         cases.push((format!("{what}.wgsl"), src, path.to_string(), defs(d)));
     }
 
+    // An effect model's program is made text behind our head (`made_material::program_source`): one that reads every kind of input,
+    // the numbers, the colours, the scene's two and the first and the last picture, on a mesh that has all and on one that has none.
+    let inputs = [("0", "uv0"), ("1", "uv1"), ("2", "colour"), ("3", "normal"), ("4", "place")].iter().map(|(at, kind)| (at.to_string(), kind.to_string())).collect();
+    let text = "fn program(a: array<vec4<f32>, 8>) -> vec4<f32> {\n    var r = textureSample(picture0, sample0, a[0].xy) + textureSample(picture5, sample5, a[1].xy);\n    r = r * a[2] * numbers[0] + colours[0] + feeds[0] + a[3] + a[4];\n    return r;\n}\n";
+    let program = crate::made_material::program_source(text, &inputs);
+    let all = [&forward[..], &["VERTEX_UVS_A", "VERTEX_UVS_B", "VERTEX_COLORS"]].concat();
+    cases.push(("made_program.wgsl".to_string(), &program, "made_program.wgsl".to_string(), defs(&all)));
+    cases.push(("made_program.wgsl (bare mesh)".to_string(), &program, "made_program.wgsl".to_string(), defs(&forward_no_uv)));
+
     // Made rock carries a second UV set (the ground under it): its field fragment stage and its own vertex stage, as each pass builds them.
     let rock = [&forward[..], &["VERTEX_UVS_B"]].concat();
     let shadow = ["PREPASS_PIPELINE", "DEPTH_PREPASS", "VERTEX_OUTPUT_INSTANCE_INDEX", "VERTEX_POSITIONS", "VERTEX_UVS", "VERTEX_UVS_A", "VERTEX_UVS_B", "UNCLIPPED_DEPTH_ORTHO_EMULATION"];
