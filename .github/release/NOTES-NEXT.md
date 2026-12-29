@@ -106,3 +106,5 @@ The camera stays level after a talk and over ledges of rock, and PAY DAY's coins
 - With Let's Go's files, TAKE DOWN's comet is drawn once and is gone after the hit.
 - With Let's Go's files, hit sparks, beams and glows deepen their colours where the game does.
 - With Let's Go's files, BUBBLE BEAM's bubbles are clear with bright rims.
+- With Let's Go's files, WATERFALL's splash rides up with your Pokemon.
+- With Let's Go's files, a move that brings its own ground lets the arena go once that ground is drawn, the first time too.
