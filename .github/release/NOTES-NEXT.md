@@ -35,7 +35,6 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - The PIKACHU doll in Copycat's room is no longer hidden behind the screen.
 - The gate house on Route 16 has its two windows.
 - The cliff at a coast's corner ends on one edge from the water to the top.
-- Under the Trainer Tower's roof the Tower's own wall is blue, with its two windows and glass at the corners, not one plain face.
 - A tall cliff corner ends on one edge, with no thin leaning piece beside it.
 - Braille messages on the way to the Ruby, in the Dotted Hole and in the Sapphire Room show as pale plates with yellow dots, not as rock.
 - The Rocket Warehouse's cages are wire cages with orange tops, not dining tables, its computer has a screen, and its sofa is no longer a desk.
