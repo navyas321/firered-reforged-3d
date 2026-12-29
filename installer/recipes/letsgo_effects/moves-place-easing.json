@@ -1,0 +1,7 @@
+{
+  "id": "moves-place-easing",
+  "areas": "all",
+  "changes": "A move's effect that travels is eased as the move's file says",
+  "gains": "WHIRLWIND's rings and other travelling effects speed up and slow down as Let's Go's do",
+  "at": "2.2.9"
+}
