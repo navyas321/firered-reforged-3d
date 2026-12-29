@@ -478,3 +478,31 @@ def test_a_gem_that_lies_on_a_flat_stone_has_that_stand_in_an_added_place(tmp_pa
     assert {"cell": [3, 2], "what": "what the thing lies on", "piece": "stone_stand"} in layer.get("blocked", [])
     assert zone["cells"][2][3] == "."      # floor under the stone; the layer's row shuts it
     assert layer["shown"]["npc:1"] == [3.5, 0.26, 2.5]      # the gem lies on the stone's top, not inside its block
+
+
+def test_a_silph_co_room_s_tile_numbers_are_written_for_the_maker():
+    tiles, forms = make.tiles_of(dict(PLACE, tilesets=["primary/building", "secondary/silph_co"]))
+    assert len(tiles) == H and tiles[0][0] == CELLS[0] & 0x3FF
+
+
+def real(name):
+    """FireRed's own place `name` as data/world.json holds it; the test is skipped where a tree holds none."""
+    path = os.path.join(os.path.dirname(__file__), "..", "..", "..", "data", "world.json")
+    if not os.path.isfile(path):
+        pytest.skip("no data/world.json in this tree")
+    with open(path, encoding="utf-8") as f:
+        return next(m for m in json.load(f)["maps"] if m["id"] == name)
+
+
+@pytest.mark.parametrize("name,kind,cells", [
+    ("icefall_cave_1f", "snow_lumps", 1), ("mt_ember_ruby_path_b3f", "floor_crack", 10), ("mt_ember_ruby_path_b3f", "sand_dimples", 1),
+    ("birth_island_exterior", "gravel", 2), ("three_island_house1", "door_mat", 2), ("celadon_prize_room", "door_mat", 3),
+    ("route16_gate_1f", "door_mat", 12), ("route16_gate_1f", "blue_carpet", 33)])
+def test_a_mark_firered_draws_on_a_floor_or_a_rock_s_top_is_named_in_the_layer(name, kind, cells):
+    """FireRed's snow lumps, cracks, dimples, gravel, exit mats and the gate's carpet had nothing of ours on their cells (R15)."""
+    marks = [m for m in make.marks_of(real(name)) if m[2] == kind]
+    assert len(marks) >= cells and len({(x, z) for x, z, _ in marks}) == len(marks), (name, kind, marks)
+
+
+def test_a_mark_s_tile_number_is_its_own_tileset_s():
+    assert make.marks_of(dict(PLACE, tilesets=["primary/building", "secondary/trainer_tower"])) == []

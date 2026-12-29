@@ -3,7 +3,7 @@ FireRed walks RED where something south of him rises over play's view (riding.rs
 get a camera box, the means Let's Go's own zones carry (`cameras`).
 
 One measure for all who ask: RED is SHOWN on a cell from an eye when every straight line from three upright lines on him (his middle and
-0.22 to either side, from his waist and the bag's lower edge to the cap's top) to that eye crosses no triangle of what is drawn."""
+0.22 to either side, from his waist and the bag's lower edge to the cap's top, at his back) to that eye crosses no triangle of what is drawn."""
 import math
 
 import numpy as np
@@ -15,9 +15,11 @@ FROM = 0.64      # the Waist joint (0.637) and the bag's lower edge: all of the 
 IN_PART = 0.9      # the shoulders: only "shown in part"
 TOP = 1.47      # riding.rs RED_LINES' highest
 STEP = 0.03
+BACK = 0.21      # his back, the bag, stands this far toward the eye of his cell's middle (red.glb, facing north)
 STEEPEST = 70      # whole degrees; Let's Go's own boxes out of doors stand up to 73
 UNDRAWN = ('grassdecoration', 'flower', 'tufts', 'encgrass', 'plane0', 'tree', '_sha', 'water', 'sea_', 'wave', 'light', 'shadow', 'effect',
            'mist')      # walked through or not solid to the eye (by the material's name)
+# Tree crowns ('tree', '_sha') hide nothing here on purpose (D-2130): behind a crown is Let's Go's own look, no mend of this sum.
 
 
 def drawn_of(parts):
@@ -55,7 +57,7 @@ def lowest_seen(near, feet, pitch):
     if not len(near):
         return FROM
     seen_from = np.array(feet, float) + eye(pitch)
-    points = np.array([[feet[0] + side, feet[1] + h, feet[2]] for h in HEIGHTS for side in LINES])
+    points = np.array([[feet[0] + side, feet[1] + h, feet[2] + BACK] for h in HEIGHTS for side in LINES])
     e1, e2 = near[:, 1] - near[:, 0], near[:, 2] - near[:, 0]
     d = seen_from - points      # (rays, 3)
     pv = np.cross(d[:, None, :], e2[None, :, :])
@@ -139,6 +141,20 @@ def boxes(asking):
     return out
 
 
+def led(box, walked):
+    """`box` a cell larger to the north, west and east where a walked cell lies there: the game takes a box by the cell he is in and eases
+    the eye from where it is, so the rise begins a cell before the ledge near the eye would reach him (BUG-5e1a7bf8, Route 23 (12,19)).
+    The south side, towards the eye, is what hides him: none is added there."""
+    x0, z0, x1, z1 = box['box']
+    if any((x, z0 - 1) in walked for x in range(x0, x1)):
+        z0 -= 1
+    if any((x0 - 1, z) in walked for z in range(z0, z1)):
+        x0 -= 1
+    if any((x1, z) in walked for z in range(z0, z1)):
+        x1 += 1
+    return dict(box, box=[x0, z0, x1, z1])
+
+
 def settle(drawn, asking, walked, heights, own=(), log=lambda line: None):
     """(camera rows, the cells no eye shows) for the walked cells `asking`, measured against `drawn` (triangles): each takes the least eye
     that shows it, touching ones one box; then every walked cell a box holds is proved against the box the game takes (Let's Go's `own`
@@ -153,7 +169,8 @@ def settle(drawn, asking, walked, heights, own=(), log=lambda line: None):
         wanted[c] = pitch
         if bar != FROM:
             part.add(c)
-    out = boxes(wanted)
+    there = set(walked)
+    out = [led(b, there) for b in boxes(wanted)]
     others = {}
     for c in sorted(walked):
         if c not in unseen:
@@ -190,6 +207,22 @@ def hidden_at_play(drawn, cells, heights):
     """Those of `cells` play's own eye does not show."""
     drawn = drawn if isinstance(drawn, Drawn) else Drawn(drawn)
     return [c for c in cells if not shown(drawn.near(*feet_of(c, heights)), feet_of(c, heights), PITCH)]
+
+
+def beside(drawn, held, walked, heights):
+    """Those of the `walked` cells outside `held` (the cells some camera box holds) that play's eye shows less than half of and that the walk
+    reaches from a box through such cells only, past a side or round a corner: Let's Go's box ends a row short of where FireRed walks
+    (BUG-5e1a7bf8, Route 23 (19, 23); resort_gorgeous (43, 4))."""
+    drawn = drawn if isinstance(drawn, Drawn) else Drawn(drawn)
+    there, held = set(walked), set(held)
+    found, next_ = set(), list(held)
+    while next_:
+        x, z = next_.pop()
+        for c in ((x + i, z + k) for i in (-1, 0, 1) for k in (-1, 0, 1)):
+            if c in there and c not in held and c not in found and not shown(drawn.near(*feet_of(c, heights)), feet_of(c, heights), PITCH, IN_PART):
+                found.add(c)
+                next_.append(c)
+    return found
 
 
 def of_houses(drawn, cells, heights):

@@ -1,0 +1,7 @@
+{
+  "id": "dressed-grounds-apart",
+  "areas": ["lost_cave_room11", "lost_cave_room12", "lost_cave_room13", "lost_cave_room14"],
+  "changes": "Under Brilliant Diamond's dress a sand patch stays Let's Go's sand: the set holds one floor",
+  "gains": "With Brilliant Diamond's files the sand patches of Lost Cave are sand again, not the cave's floor",
+  "at": "2.2.9"
+}

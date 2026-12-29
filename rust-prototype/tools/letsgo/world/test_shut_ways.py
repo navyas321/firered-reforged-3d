@@ -2,6 +2,7 @@
 hole and nothing walks into as it stands (behaviour 0) is closed rock where it is drawn as the rock beside it, else a door of its own. All
 places made up."""
 import json
+import math
 import struct
 
 import added_cells
@@ -10,6 +11,7 @@ import made_ground
 import make_zone
 from test_added_cells import place, zone
 from test_gate_maps import FACE, Gates, face
+from test_made_ground import unshared
 from test_make_zone import folder, part
 from world import made_edges
 
@@ -40,24 +42,76 @@ def shut_rock():
 
 def test_a_way_firered_draws_as_rock_is_rock_while_shut():
     zone, zones = shut_rock()
-    asked = []
-
-    def plug(zone, door, rect):
-        asked.append((door, rect))
-        return [dict(model='pieces/plug.glb', at=[0, 0, 0], turn=0, scale=[1, 1, 1], gate=[list(door)])], {'pieces/plug.glb'}
-    rows, files, _ = make_zone.buildings(zone, zones, Gates(), shuts={DOOR: FLAG}, plug=plug)
+    ways = []
+    rows, _, _ = make_zone.buildings(zone, zones, Gates(), shuts={DOOR: FLAG}, rock_ways=ways)
     by = {r['model']: r for r in rows}
     assert by['pieces/gate.glb']['shown_when'] == by['pieces/dark.glb']['shown_when'] == FLAG
-    assert by['pieces/plug.glb']['gate'] == [list(DOOR)] and 'shown_when' not in by['pieces/plug.glb'] and 'pieces/plug.glb' in files
-    [(door, (x0, x1, z0, z1))] = asked
-    assert door == DOOR and x0 <= DOOR[0] < x1 - 1 and z0 <= DOOR[1] - 2 and z1 == DOOR[1] + 1
+    [(door, when, under)] = ways      # the way, its gate's flag and the cells under the gate: the shut ground is made with nothing laid there
+    assert door == DOOR and when == FLAG and (DOOR[0], DOOR[1]) in under and all(z <= DOOR[1] for _, z in under)
     zone, zones = face({DOOR[0]: 'cave'})
-    rows, _, _ = make_zone.buildings(zone, zones, Gates(), shuts={DOOR: FLAG}, plug=plug)
-    assert not any('shown_when' in r or 'gate' in r for r in rows), 'a hole FireRed draws: the gate as it was'
+    ways = []
+    rows, _, _ = make_zone.buildings(zone, zones, Gates(), shuts={DOOR: FLAG}, rock_ways=ways)
+    assert not any('shown_when' in r or 'gate' in r for r in rows) and not ways, 'a hole FireRed draws: the gate as it was'
     lines = []
     zone, zones = shut_rock()
-    rows, _, _ = make_zone.buildings(zone, zones, Gates(), log=lines.append, plug=plug)
-    assert not any('shown_when' in r or 'gate' in r for r in rows) and any('no gate' in line for line in lines)
+    rows, _, _ = make_zone.buildings(zone, zones, Gates(), log=lines.append, rock_ways=ways)
+    assert not any('shown_when' in r or 'gate' in r for r in rows) and not ways and any('no gate' in line for line in lines)
+
+
+def test_each_state_of_a_shut_way_is_one_whole_ground(monkeypatch):
+    """BUG-5e1a7bc1: the rock over Mt. Ember's shut way was the shut ground cut to the gate's cells and laid OVER the open ground: the two
+    differ well past those cells, a trench half a cell wide round it showed the floor under the gate. Drawn now: one ground everywhere the
+    two are the same, the open one's inside their box while the way is open, the shut one's while it is shut."""
+    zone, zones = shut_rock()
+    for x in (2, 3, 7, 8):
+        for z in (DOOR[1] - 1, DOOR[1]):
+            zone['heights'][z][x] += 100      # a terrace a step up at each side of the door
+    ways = []
+    _, _, cells = make_zone.buildings(zone, zones, Gates(), shuts={DOOR: FLAG}, rock_ways=ways, log=lambda line: None)
+    models = {}
+
+    def piece(world, model, donor, zone):
+        name = 'pieces/%d.glb' % len(models)
+        models[name] = model
+        return dict(model=name, dress=True), {name}
+    monkeypatch.setattr(make_zone, 'made_piece', piece)
+    donor = (dict(textures=[], materials=[dict(name='rock')]), [], None)
+    dress = dict(ground=[(donor, {role: (0, None, 1.0) for role in ('ground', 'wall', 'lid', 'shore', 'pit')})])
+    drawn, _ = make_zone.grounds_of('', zone, dress, under=set(cells), ways=ways)
+    whole, _ = make_zone.ground_of_place('', zone, dress, under=set(cells))
+
+    def tris(rows):
+        placed = lambda bone, point, normal=False: list(point) if normal else [v / made_ground.UNITS for v in point]
+        return [tuple(f[6]) for r in rows for f in made_edges.faced(models[r['model']], placed, '')
+                if min(math.dist(p, q) for p, q in zip(f[6], f[6][1:] + f[6][:1])) > 1e-4]      # (a cut leaves slivers of no length)
+    shut, opened = [r for r in drawn if 'shown_when' not in r], [r for r in drawn if 'gate' not in r]
+    assert [r for r in drawn if r.get('gate') == [list(DOOR)]] and [r for r in drawn if r.get('shown_when') == FLAG]
+    width, deep = len(zone['cells'][0]), len(zone['cells'])
+    inside = (0.01, 0.01, width - 0.01, deep - 0.01)
+    assert not unshared(tris(shut), inside), 'shut: one whole ground'
+    assert len(unshared(tris(opened), inside)) <= len(unshared(tris(whole), inside)) + 0, 'open: nothing opens that the whole open ground does not'
+    pts = [p for t in tris([r for r in drawn if 'gate' in r or 'shown_when' in r]) for p in t]
+    x0, x1, z0, z1 = min(p[0] for p in pts), max(p[0] for p in pts), min(p[2] for p in pts), max(p[2] for p in pts)
+    for t in tris([r for r in drawn if 'gate' not in r and 'shown_when' not in r]):
+        x, z = sum(p[0] for p in t) / 3, sum(p[2] for p in t) / 3
+        assert not (x0 + 0.01 < x < x1 - 0.01 and z0 + 0.01 < z < z1 - 0.01), 'two grounds on one spot at %s' % ((x, z),)
+    # R15: every cell walked stands walked in both states, on the same floor, and the walk itself is the zone's own, untouched
+    def floors(rows):
+        out = {}
+        for t in tris(rows):
+            if max(p[1] for p in t) - min(p[1] for p in t) > 1e-3:
+                continue
+            for x in range(width):
+                for z in range(deep):
+                    u, v = x + 0.5, z + 0.5
+                    side = [(b[0] - a_[0]) * (v - a_[2]) - (b[2] - a_[2]) * (u - a_[0]) for a_, b in zip(t, t[1:] + t[:1])]
+                    if all(n >= -1e-6 for n in side) or all(n <= 1e-6 for n in side):
+                        out[x, z] = max(out.get((x, z), -9.0), round(t[0][1], 3))
+        return out
+    walked = [(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c not in '#~ ']
+    whole_floor, shut_floor, open_floor = floors(whole), floors(shut), floors(opened)
+    assert [c for c in walked if c in whole_floor and open_floor.get(c) != whole_floor[c]] == [], 'open: the walk\'s floor as it was'
+    assert [c for c in walked if c != DOOR and c in whole_floor and shut_floor.get(c) != whole_floor[c]] == [], 'shut: every walked cell but the way itself'
 
 
 def test_the_written_place_keeps_a_shut_way_s_gate_for_when_it_opens(tmp_path, monkeypatch):
@@ -70,13 +124,6 @@ def test_the_written_place_keeps_a_shut_way_s_gate_for_when_it_opens(tmp_path, m
     model = dict(textures=['leaf'], materials=materials, bones=[dict(part(), name='a_combldg_cave_gate01')], meshes=[shape(wall)], groups=[dict(bone=0, mesh=0)])
     settings = [dict(name='cavegate01', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='leaf', sampler={})])]
     monkeypatch.setattr(make_zone, 'read_source', lambda romfs, src, work: (model, settings, folder(tmp_path / 'tex', leaf=(40, 120, 40, 255))))
-    plugged = []
-
-    def plug(world, zone, dress, door, rect):
-        uri, used, _, _ = make_zone.Pieces('no romfs', world, world).by_rule('kerb')
-        plugged[:] = [dict(model=uri, at=[0, 0, 0], turn=0, scale=[1, 1, 1], gate=[list(door)])]
-        return plugged, {uri, *used}
-    monkeypatch.setattr(make_zone, 'plug_of', plug)
     (tmp_path / 'zones').mkdir()
     (tmp_path / 'layers').mkdir()
     write = lambda name, **z: (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone=name, origin=[0, 0], **z)))
@@ -89,7 +136,7 @@ def test_the_written_place_keeps_a_shut_way_s_gate_for_when_it_opens(tmp_path, m
     (tmp_path / 'layers' / 'isle.json').write_text(json.dumps(dict(gates=[dict(cells=[[6, 6]], make='rock_barrier', opens=FLAG)])))
     assert 'isle' in make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=print)
     got = json.loads((tmp_path / 'models' / 'isle.json').read_text())
-    assert [r for r in got['pieces'] if r.get('house')] == [] and plugged[0] in got['pieces']
+    assert [r for r in got['pieces'] if r.get('house')] == []
     assert [r['shown_when'] for r in got['shown'] if r.get('house')] == [FLAG]
 
 
@@ -136,7 +183,7 @@ def test_a_door_in_a_mound_gets_no_gatehouse():
     [dark] = [r for r in rows if r.get('way') == 'pond:door:0']
     assert dark['model'] == 'pieces/dark.glb' and dark['scale'][0] == 1.0 and dark['scale'][1] * make_zone.DARK_TALL <= make_zone.SLAB_TALL + 1e-3
     assert dark['at'][0] == 5.5 and dark['at'][2] == 3.5
-    assert zone['mouth_boxes'] == [[5.0, 6.0, 0.0, make_zone.SLAB_TALL, 3.0, 4.0]] and zone['mouth_darks'] == [3.0]
+    assert zone['mouth_boxes'] == [[5.0, 6.0, 0.0, make_zone.SLAB_TALL, 3.0, 4.02]] and zone['mouth_darks'] == [3.0]
 
 
 def test_the_rock_behind_a_mound_s_door_stands_over_its_slab():

@@ -1,49 +1,97 @@
-"""Two FireRed cells, two made cells: a seat a script sets a person on never answers to a cell another person holds."""
+"""BUG-5e1a7c3d, Seven Island: FireRed seats the old woman on her chair; our people have no sitting pose, so she stood through its seat.
+All places made up but the census, which reads our own rows."""
 import json
 import os
+import re
 
-import pytest
+from added import seats
 
-import anchors
-import walks
-
-MADE = os.environ.get("FIRERED_MADE_WORLD")
-
-
-def test_a_seat_moves_off_a_persons_own_place_and_off_another_seat():
-    place = {"npcs": [{"local_id": 3, "at": [3, 13]}]}
-    cells = {"npc:3": [6, 7]}
-    named = [[4, 6, 6, 7], [7, 5, 9, 2], [10, 3, 9, 2], [1, 1, 2, 2]]
-    ground = {(x, y) for x in range(12) for y in range(12)}
-    moved = anchors.reseat(place, cells, named, {(4, 6), (7, 5), (10, 3)}, ground)
-    assert moved == [(4, 6), (10, 3)]
-    seats = [tuple(n[2:]) for n in named[:3]]
-    assert len(set(seats)) == 3 and (6, 7) not in seats and seats[1] == (9, 2)
-    assert named[3] == [1, 1, 2, 2], "a cell no one is set on stays"
+ROWS = [{"cells": [1, 1, 1, 1], "from": "t002r0201", "part": "bm_chair02_4"},
+        {"cells": [2, 1, 2, 2], "from": "t001r0101", "part": "bm_table03"},
+        {"cells": [4, 1, 1, 1], "from": "r025r0101", "part": "plant01"}]
+GRID = [".....",
+        "..##.",
+        "....."]
 
 
-def test_one_seated_on_his_own_fire_red_place_stays():
-    named = [[3, 13, 6, 7]]
-    assert anchors.reseat({"npcs": [{"local_id": 3, "at": [3, 13]}]}, {"npc:3": [6, 7]}, named, {(3, 13)}, {(1, 1)}) == []
+def npc(n, x, y, movement="MOVEMENT_TYPE_FACE_RIGHT", graphics="OBJ_EVENT_GFX_OLD_WOMAN"):
+    return {"local_id": n, "at": [x, y], "movement": movement, "graphics": graphics}
 
 
-@pytest.mark.skipif(not MADE, reason="FIRERED_MADE_WORLD names no made world")
-def test_no_two_firered_cells_of_a_person_or_seat_share_a_made_cell():
-    data = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "data")
-    with open(os.path.join(data, "world.json"), encoding="utf-8") as f:
-        maps = {m["id"]: m for m in json.load(f)["maps"]}
-    with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
-        field = json.load(f)
-    bad = []
-    for name in sorted(os.listdir(os.path.join(MADE, "layers"))):
-        with open(os.path.join(MADE, "layers", name), encoding="utf-8") as f:
-            top = json.load(f)
-        for layer in [top] + top.get("also", []):
-            place = maps.get(layer["firered"])
-            if not place or not layer.get("named"):
-                continue
-            seats = walks.read(place, field).seats
-            rows = [list(n) for n in layer["named"]]
-            if anchors.reseat(place, layer["cells"], rows, seats, {(n[2], n[3] + k) for n in rows for k in range(1, 30)}):
-                bad.append("%s (%s)" % (layer["firered"], name))
-    assert not bad, bad
+def test_a_person_in_a_seat_stands_on_the_free_floor_beside_it_behind_the_chair_first():
+    cells = {"npc:1": (1, 1)}
+    moved = seats.clear([npc(1, 1, 1)], ROWS, GRID, cells)
+    assert cells["npc:1"] == (0, 1) and moved == ["npc:1"], cells      # facing east, to the table: the cell west of her
+
+
+def test_a_person_in_a_table_s_shut_cell_is_moved_and_a_taken_cell_is_not_stood_in():
+    cells = {"npc:1": (1, 1), "npc:2": (0, 1)}
+    seats.clear([npc(1, 1, 1), npc(2, 0, 1)], ROWS, GRID, cells)
+    assert cells["npc:1"] not in ((1, 1), (0, 1)) and GRID[cells["npc:1"][1]][cells["npc:1"][0]] == ".", cells
+    assert cells["npc:2"] == (0, 1)
+
+
+def test_a_doll_a_ball_a_table_s_walked_front_and_a_plant_move_nobody():
+    cells = {"npc:1": (2, 1), "npc:2": (2, 2), "npc:3": (4, 1)}
+    moved = seats.clear([npc(1, 2, 1, graphics="OBJ_EVENT_GFX_SEEL"), npc(2, 2, 2), npc(3, 4, 1)], ROWS, GRID, cells)
+    assert moved == [] and cells == {"npc:1": (2, 1), "npc:2": (2, 2), "npc:3": (4, 1)}
+
+
+def test_the_added_places_rows_name_the_seats_our_people_sit_in():
+    """Every person of FireRed's on a chair's cell in an added room is one the rule moves (Seven Island, Resort Gorgeous, One Island's
+    center, Lorelei's house, the Rocket Warehouse)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "..", "..", "..", "data", "world.json"), encoding="utf-8") as f:
+        world = {m["id"]: m for m in json.load(f)["maps"]}
+    found = set()
+    for name in seats.rows_named():
+        for n in world.get(name, {}).get("npcs", []):
+            if seats.person(n) and tuple(n["at"]) in seats.seat_cells(seats.rows_of(name), None):
+                found.add(name)
+    assert {"seven_island_house_room1", "resort_gorgeous_house", "one_island_center", "four_island_lorelei_house"} <= found, found
+    assert all(re.match("[a-z0-9_]+$", name) for name in found)
+
+
+def test_a_hand_row_on_one_of_let_s_go_s_chairs_seats_only_who_the_row_says_sits():
+    """D-2128: the game has no sitting pose, so a person a row puts on a chair stands through it unless the row's "sits" switch is on."""
+    import plan
+    spots = [{"id": "z:person:0", "cell": [1, 1], "pose": "chairwait01"}, {"id": "z:person:1", "cell": [2, 1], "pose": "stand"}]
+    rows = [{"event": "npc:1", "spot": "z:person:0"}, {"event": "npc:2", "spot": "z:person:1"}]
+    assert plan.seated(rows, spots) == set()
+    assert plan.seated([dict(rows[0], sits=True), rows[1]], spots) == {"npc:1"}
+
+
+def test_no_row_of_ours_keeps_anyone_on_a_chair_yet():
+    """Every row file: a "sits" switch is off until Let's Go's people are read to hold a sitting animation."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for name in sorted(os.listdir(os.path.join(here, "rows"))):
+        with open(os.path.join(here, "rows", name), encoding="utf-8") as f:
+            data = json.load(f)
+        assert not any(row.get("sits") for row in data.get("rows", [])), name
+
+
+def world():
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "..", "..", "..", "data", "world.json"), encoding="utf-8") as f:
+        return json.load(f)["maps"]
+
+
+def test_every_tile_firered_draws_as_a_seat_under_one_of_its_people_is_listed():
+    """BUG-5e1a7c3d, the Rocket Warehouse's grunt on an office chair: the list was read from 90 cells and missed four seats."""
+    found = {p["id"]: seats.sitters(p) for p in world()}
+    for name, who in (("rocket_warehouse", 25), ("safari_zone_entrance", 7), ("viridian_school", 4), ("celadon_dept_store_3f", 4)):
+        place = next(p for p in world() if p["id"] == name)
+        mine = ["npc:%d" % n["local_id"] for n in place["npcs"] if n["at"][0] == who and "npc:%d" % n["local_id"] in found[name]]
+        assert mine, (name, who)
+
+
+def test_who_sits_is_who_stands_on_a_seat_s_tile_98_of_them_in_71_maps():
+    """FireRed has no seated movement: a person sits when the metatile under him is a seat's (Fixer 4's reading, seat_metatiles.json)."""
+    found = {p["id"]: seats.sitters(p) for p in world()}
+    assert sum(len(v) for v in found.values()) == 98 and sum(bool(v) for v in found.values()) == 71
+
+
+def test_with_the_switch_off_they_stand_beside_and_with_it_on_they_keep_the_seat():
+    cells = {"npc:1": (1, 1)}
+    assert seats.clear([npc(1, 1, 1)], ROWS, GRID, dict(cells), keep=()) == ["npc:1"]
+    assert seats.clear([npc(1, 1, 1)], ROWS, GRID, cells, keep={"npc:1"}) == [] and cells == {"npc:1": (1, 1)}

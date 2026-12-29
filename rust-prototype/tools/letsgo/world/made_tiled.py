@@ -26,7 +26,11 @@ SETS = {
         ((0x380, 0x388, 0x389, 0x38B), 'post', _FLOOR_POST),
         ((0x2B9,), 'cell', {'rule': 'partition', 'on': 'counter'}),      # the lobby's white partition, on an arm of its counter (BUG-5e1a7b85)
         ((0x369, 0x36A), 'post', (0.04, 1.2)),      # the roof's aerials
+        ((0x321, 0x322, 0x325, 0x326, 0x328), 'face', {'rule': 'tower_face', 'on': 'face'}),      # the top row of the Tower's own wall
         (_COUNTER_STAND + _FLOOR_LAMPS + (0x2A8, 0x2A9, 0x2AA, 0x2AB, 0x2B9, 0x2C1, 0x2E8, 0x2F0), 'counter', None),      # 0x2E8: over the console; 0x2B9, 0x2C1: the arm under the lobby's partition
+    ],
+    'silph_co': [
+        ((0x99, 0x395), 'cell', {'from': 't005r0101', 'part': 'box01_1'}),      # the Rocket Warehouse's crate stacks
     ],
     'safari_zone_building': [
         ((0x296,), 'cell', {'from': 'r025r0101', 'part': 'plant01'}),
@@ -65,6 +69,10 @@ def of_tiles(tiles, tileset):
             out['counters'] |= {(x - 1, z) for x, z in cells if tiles[z][x] == CONSOLE_ARM}
         elif how == 'post':
             out['posts'] += [(x, z, *thing) for x, z in cells]
+        elif how == 'face':      # one row for the whole wall face, in the row of cells north of its tiles (its face is their north edge)
+            if cells:
+                xs, zs = [x for x, _ in cells], [z for _, z in cells]
+                out['rows'].append(dict(thing, cells=[min(xs), min(zs) - 1, max(xs) - min(xs) + 1, 1]))
         elif how == 'region':
             for group in _touching(cells):
                 xs, zs = [x for x, _ in group], [z for _, z in group]

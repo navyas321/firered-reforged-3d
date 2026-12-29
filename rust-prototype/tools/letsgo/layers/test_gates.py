@@ -4,7 +4,9 @@ import json
 import os
 import pytest
 import anchors
+import alias
 import boulders
+import close
 import gates
 import things
 import walks
@@ -169,8 +171,10 @@ def test_on_every_floor_with_a_boulder_switch_a_boulder_is_pushed_onto_it_with_e
 @pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
 def test_victory_road_2f_is_walked_from_the_1f_ladder_to_the_3f_ladder():
     """From the ladder from 1F, the first barrier shut: a boulder is pushed onto its switch and no ladder to 3F is reached. That barrier
-    open: four are. FireRed's own two barriers stand where FireRed has them."""
+    open: three are, and the stairs FireRed's second barrier shuts are not (BUG-5e1a7c32). Both open: four are. FireRed's own two
+    barriers stand where FireRed has them."""
     _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    close.keep_rowed(layers, alias.read())
     layer = next((x for x in layers if x["firered"] == "victory_road_2f"), None)
     if layer is None:
         pytest.skip("this world holds no Victory Road 2F")
@@ -178,6 +182,7 @@ def test_victory_road_2f_is_walked_from_the_1f_ladder_to_the_3f_ladder():
     shut = {tuple(c) for g in layer["gates"] for c in g["cells"]}
     own = {(19, 16), (19, 17), (24, 23), (24, 24)}
     # (38, 30) and (38, 31): barrier 2's two cells more since row barrier-two-gate, which closes the way round it by row 25
+    assert {o.get("var") for g in layer["gates"] if (38, 30) in [tuple(c) for c in g["cells"]] for o in g["opens"]} == {16486}
     assert own <= shut and shut - own == {(11, 18), (16, 24), (17, 23), (38, 30), (38, 31)}
     assert {o.get("var") for g in layer["gates"] if (11, 18) in [tuple(c) for c in g["cells"]] for o in g["opens"]} == {16485}
     up = [tuple(layer["cells"]["warp:%d,%d" % tuple(w["at"])]) for w in place["warps"] if w["map"] == "victory_road_3f"]
@@ -188,7 +193,12 @@ def test_victory_road_2f_is_walked_from_the_1f_ladder_to_the_3f_ladder():
         return got | {(x + dx, z + dz) for x, z in got for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))}
 
     assert not [c for c in up if c in walked(())], "the boulder is still needed: no ladder to 3F round the barrier"
-    assert {c for c in up if c in walked({16485})} == {(6, 15), (37, 21), (39, 30), (37, 31)}
+    assert {c for c in up if c in walked({16485})} == {(6, 15), (37, 21), (37, 31)}, "FireRed's stairs at (36,17) wait for switch 2"
+    assert {c for c in up if c in walked({16485, 16486})} == {(6, 15), (37, 21), (39, 30), (37, 31)}
+    goal, rocks = tuple(layer["cells"]["trigger:14,19"]), rocks_of(layer, place)
+    ground = floor_of(layers, zones, layer, {16485}) - rocks
+    for at in ((4, 20), (39, 33)):      # the ladder from 1F, and where the boulder's hole puts one down
+        assert any(goal in boulders.pushes(ground | {box}, box, [at]) for box in rocks), ("switch 2", at)
 
 
 @pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
@@ -203,6 +213,53 @@ def test_from_every_landing_of_a_floor_with_a_boulder_switch_some_door_is_reache
         for at in (tuple(d["arrive"]) for z in zones.values() for d in z.get("doors", []) if d["to"] == layer["zone"]):
             got = set(anchors.distances(ground, at)) if at in ground else set()
             assert any((x + dx, z + dz) in doors for x, z in got for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1), (0, 0))), (layer["firered"], at)
+
+
+def test_a_row_keys_a_gate_s_cells_as_another_gate_of_the_floor():
+    """Victory Road 2F: the cells that close the way round barrier 2 were grown with barrier 1's switch (the widening copies the floor's
+    first gate), so the first boulder opened the stairs the second one should."""
+    one, two = [{"var": 1}], [{"var": 2}]
+    layer = {"zone": "z", "cells": {}, "gates": [{"cells": [[1, 1]], "opens": one}, {"cells": [[5, 5]], "opens": two}, {"cells": [[8, 8], [8, 9]], "opens": one}]}
+    table = alias.Table({}, {"z": {"rows": [{"keyed": [[8, 8], [8, 9]], "as": [5, 5]}]}}, {})
+    close.keep_rowed([layer], table)
+    assert [g["opens"] for g in layer["gates"]] == [one, two, two]
+
+
+def test_a_slab_of_let_s_go_s_no_gate_wears_is_not_stood_across_a_walked_way():
+    """Victory Road 2F (35,31) and (15,24): Let's Go's walls stood for good over cells that are walked, so one went through stone."""
+    slab = lambda n, x, z: {"id": "z:object:%d" % n, "kind": "object", "cell": [x, z], "model": "kairiki_wall.gfbmdl", "turn": 90.0}
+    zone = {"kind": "cave", "cells": ["....", "....", "##..", "##.."], "spots": [slab(1, 2, 1), slab(2, 3, 1), slab(3, 0, 3)]}
+    assert gates.lifted(zone, [{"spot": "z:object:2"}]) == ["z:object:1"], "a worn one stays, one over rock stays"
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_the_hideout_s_last_item_is_taken_from_the_elevator_before_the_grunts_as_in_firered():
+    """Rocket Hideout B4F: FireRed's ball at (6,23) is reached from the elevator with the two grunts' barrier shut; ours lay behind it."""
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    layer = next((x for x in layers if x["firered"] == "rocket_hideout_b4f"), None)
+    if layer is None:
+        pytest.skip("this world holds no Rocket Hideout B4F")
+    for row in alias.read().files.get(layer["zone"], {}).get("rows", ()):
+        if "event" in row and "cell" in row:
+            layer["cells"][row["event"]] = row["cell"]
+    ground = floor_of(layers, zones, layer) - {tuple(layer["cells"]["npc:9"])}
+    got = set(anchors.distances(ground, (14, 16)))      # out of the elevator
+    x, z = layer["cells"]["npc:9"]
+    assert got & {(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)}, "the ball waits for the grunts"
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_no_gate_of_ours_on_any_place_stands_over_a_shutting_piece_of_let_s_go_s():
+    """BUG-5e1a7c30, over every layer of the world, the added places' too: a gate that opens cells names the piece drawn over them."""
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    bad = []
+    for layer in layers:
+        worn = {g.get("spot") for g in layer.get("gates", [])}
+        for g in layer.get("gates", []):
+            on = {tuple(c) for c in g["cells"]}
+            bad += [(layer["zone"], s["model"], s["cell"]) for s in zones[layer["zone"]].get("spots", []) if not g.get("model") and s["kind"] == "object"
+                    and any(w in str(s.get("model")) for w in gates.PIECES) and s["id"] not in worn and tuple(s["cell"]) in on]
+    assert bad == []
 
 
 def test_nothing_is_laid_on_a_gate_s_own_cell_but_what_firered_has_there():

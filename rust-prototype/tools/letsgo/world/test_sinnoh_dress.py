@@ -320,3 +320,44 @@ def test_a_place_the_set_cannot_dress_is_a_stopped_map(tmp_path, monkeypatch):
     said = []
     assert not import_letsgo_world.dresser(None, str(tmp_path), said.append)('chamber')
     assert any(line.startswith('STOPPED MAP chamber: step world dress: ValueError') for line in said), said
+
+
+def test_a_pale_cell_keeps_our_own_pale_stone_under_the_second_dress(tmp_path):
+    """BUG-5e1a7c22: the set holds one floor, so the Dotted Hole's platform, the gems' rings and Ruby Path's pale ground were its brown."""
+    import made_ice
+    zone = dict(zone='dotted_hole_b1f', kind='cave', width=13, height=11, origin=[0, 0], cells=['#############'] + ['#...........#'] * 9 + ['#############'],
+                floor_kinds={'c': 'cave', 'o': 'pit', 'e': 'pale'},
+                floor=['             ', ' cccccoccccc ', ' ccccccccccc ', ' ccccccccc c ', ' cccceeecccc ', ' occce eccco ', ' cccceeecccc ', ' ccc ccccccc ',
+                       ' ccccccccccc ', ' cccccoccccc ', '             '])
+    drawn = sinnoh_dress.tiled(zone, [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)], MESHES.__getitem__)
+    cells = lambda name: {tuple(int(sum(p[i] for p in m[1][k:k + 4]) // 4) for i in (0, 2)) for m in drawn if m[0]['name'] == name
+                          for k in range(0, len(m[1]), 4) if len({p[1] for p in m[1][k:k + 4]}) == 1}
+    pale = {(x, z) for z, row in enumerate(zone['floor']) for x, c in enumerate(row) if c == 'e'}
+    assert cells('stone_pale') == pale and not cells('m_P_D_004_Floor_01_1F_02') & pale
+    model, settings = sinnoh_dress.as_model(drawn, lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255)), str(tmp_path))
+    with Image.open(tmp_path / 'stone_pale.png') as stone:
+        assert stone.convert('RGBA').tobytes() == made_ice.pale_picture().tobytes()
+
+
+def test_a_dressed_place_draws_as_many_grounds_as_its_zone_names(tmp_path, monkeypatch):
+    """D-2137: Lost Cave's rooms 11 to 14 name a sand patch in a cave floor; the set holds one floor and drew it all as that."""
+    import numpy
+    import unseen
+    cells = ['.....'] * 3
+    zone = dict(zone='lost_cave_room11', kind='cave', width=5, height=3, origin=[0, 0], cells=cells, floor_kinds={'c': 'cave', 's': 'sand'},
+                floor=['ccccc', 'cssscc'[:5], 'ccccc'])
+    drawn = sinnoh_dress.tiled(zone, [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)], MESHES.__getitem__)
+    laid = {tuple(int(sum(p[i] for p in m[1][k:k + 4]) // 4) for i in (0, 2)) for m in drawn for k in range(0, len(m[1]), 4)
+            if len({p[1] for p in m[1][k:k + 4]}) == 1}
+    sand = {(1, 1), (2, 1), (3, 1)}
+    assert not laid & sand and (0, 0) in laid
+    # and Let's Go's own sand piece stays in the list where the floor's piece goes
+    flat = lambda xs: numpy.array([[[x, 0.0, 1.0], [x + 1, 0.0, 1.0], [x + 1, 0.0, 2.0]] for x in xs])
+    monkeypatch.setattr(unseen, 'parts', lambda path: [('m', flat((1, 2, 3)) if 'sand' in path else flat((0, 1)))])
+    monkeypatch.setattr(unseen, 'stood', lambda t, row: t)
+    rows = [dict(model='pieces/%s.glb' % n, at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress='floor') for n in ('cave', 'sand')]
+    listed = tmp_path / 'models' / 'room.json'
+    listed.parent.mkdir()
+    listed.write_text(json.dumps(dict(pieces=rows)), encoding='utf-8')
+    sinnoh_dress.undressed(str(tmp_path), 'room', shell=False, keep=sinnoh_dress.apart_cells(zone))
+    assert json.loads(listed.read_text(encoding='utf-8'))['pieces'] == rows[1:]

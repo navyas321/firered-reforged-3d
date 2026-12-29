@@ -1,0 +1,10 @@
+{
+ "id": "sand-way-by-tile",
+ "areas": [
+  "mt_ember_exterior", "mt_ember_summit", "sevault_canyon", "sevault_canyon_entrance", "ruin_valley", "kindle_road", "water_path",
+  "cape_brink", "safari_zone_east", "safari_zone_north", "safari_zone_west", "tanoby_ruins"
+ ],
+ "changes": "In an added place, a mountain top FireRed draws as sand wears sand, one it draws as rock stays rock",
+ "gains": "The sandy ways of Mt. Ember, Sevault Canyon, Ruin Valley and their neighbours show as sand beside the rock",
+ "at": "2.2.9"
+}

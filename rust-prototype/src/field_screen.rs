@@ -97,6 +97,29 @@ pub(super) fn white_out(
     (pages, problem)
 }
 
+/// The healer's scene after a whiteout (BL-2959), once the whiteout's lines are read and the room, built behind the last of them, has
+/// faded in whole: FireRed starts her words after its fade (field_screen_effect.c; BUG-5e1a7c2d: MOM spoke over a half dark room).
+fn after_whiteout_scene(field: &mut Field, simulation: &mut Simulation) {
+    if field.after_whiteout.is_none() || field.whiteout_to.is_some() {
+        return;
+    }
+    if simulation.game.dialogue.is_some() || simulation.game.busy() || simulation.game.pending_script.is_some() {
+        return;
+    }
+    // The line on black is read: the room fades in (field_screen_effect.c state 6).
+    if field.fade.is_held() {
+        field.fade.start(super::script_music::FADE_FROM_BLACK, 0);
+    }
+    if field.fade.active() || !simulation.game.fade_done {
+        return;
+    }
+    let Some(script) = field.after_whiteout.take() else { return };
+    // The healer speaks: her name on the text box, as when talking to her.
+    let map = simulation.world.map(&simulation.game.map);
+    let name = map.npcs.iter().find(|n| map.service(n) == Some(firered_native_prototype::Service::Heal)).map_or(String::new(), |n| n.name.clone());
+    simulation.game.pending_script = Some((script, name));
+}
+
 /// The move of a whiteout, behind a black screen, once no line but the last (where he scurried to) is up.
 pub(super) fn whiteout_arrives(field: &mut Field, simulation: &mut Simulation) {
     if simulation.game.dialogue.as_ref().is_some_and(|(_, pages, at)| field.whiteout_to.is_some() && *at + 1 < pages.len()) {
@@ -1065,6 +1088,34 @@ impl Field {
         simulation.game.pending_script = None;
         simulation.game.dialogue = None;
     }
+    /// A test run with MAP SCENES off (a still, a look; a player always has them on): the map's ON_LOAD script sets its tiles, so a gate, a
+    /// barrier or a door stands as a player finds it on entering. Nothing walks, talks or starts by itself, and the save is not written.
+    fn load_tiles(&mut self, simulation: &mut Simulation, session: &Session, map: &str) -> Result<(), String> {
+        if !self.actor_data.maps.contains_key(map) {
+            return Ok(());
+        }
+        // Tag 1 is MAP_SCRIPT_ON_LOAD.
+        let Some(address) = self.actor_data.table(&self.data, map, 1, &session.state)? else {
+            return Ok(());
+        };
+        let label = self.data.labels.iter().find(|(_, a)| **a == address).map(|(s, _)| s.clone()).ok_or("Unlabelled scene")?;
+        let mut vm = Vm::start(&self.data, &label)?;
+        let mut state = session.state.clone();
+        for _ in 0..64 {
+            match vm.run(&self.data, &session.data, &mut state, 64)? {
+                Step::Budget => {}
+                Step::Host(Host::SetMetatile { x, y, metatile, impassable }) => {
+                    let cell = simulation.world.script_cell(map, firered_native_prototype::Cell(i32::from(x), i32::from(y)));
+                    if let (Some(cell), Some(m)) = (cell, simulation.world.maps.iter_mut().find(|m| m.id == map)) {
+                        m.set_metatile(cell, metatile, impassable);
+                    }
+                }
+                // The end, or a command that needs the field running: what is set by now stands.
+                _ => break,
+            }
+        }
+        Ok(())
+    }
     fn scene(
         &mut self,
         simulation: &mut Simulation,
@@ -1097,6 +1148,7 @@ impl Field {
                 self.actors.send_home(&mut simulation.world);
                 self.actors.load_fixture(&self.actor_data, &map, &mut simulation.world);
                 self.actors.add_own(&self.actor_data, &session.state, &mut simulation.world);
+                self.load_tiles(simulation, session, &map)?;
                 simulation.dirty = true;
             }
             self.taken_in = map;
@@ -2152,9 +2204,10 @@ fn give_double_exp(screen: &mut super::battle_screen::Screen, session: &mut Sess
 /// - A switch the player chose: "X, come back!", "Go! Y!", and the foe moves against the newcomer (a
 ///   switch costs the turn). Stat changes and confusion stay behind with the old battle state; bad
 ///   poison stays (FireRed's SwitchInClearSetData does not touch it).
-/// - Yours faints with others healthy: "X fainted!" and the battle goes on. With two or more healthy:
-///   the chooser asks "Who will you send in?", no way back, its cursor on the first healthy one. With
-///   exactly one: it goes in by itself. A whiteout only when the whole team has fainted.
+/// - Yours faints with others healthy: "X fainted!" and the battle goes on. In a wild battle "Use next
+///   POKéMON?" comes first, a trainer's battle asks none. Then the chooser asks "Who will you send in?", no
+///   way back, its cursor on the first healthy one, one left or many. A whiteout only when the whole team
+///   has fainted.
 /// - The foe faints: the experience is shared between the participants still standing (Cmd_getexp);
 ///   the benched ones are credited here.
 pub(super) fn send_in(
@@ -2403,7 +2456,7 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
         field.shift_pending = true;
         // The party screen is not opened yet: the fainted line waits for its button, the two lines follow, then the YES/NO box
         // (Cmd_yesnobox); YES opens the party screen (team_in_battle), NO lets the foe's next Pokémon come in.
-        battle.use_next = Some(super::battle_screen::UseNext { cursor: 0, answer: None, first, single: false, shift: true });
+        battle.use_next = Some(super::battle_screen::UseNext { cursor: 0, answer: None, first, shift: true });
         return;
     }
     bring_next_foe(field, battle, session);
@@ -2890,10 +2943,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
         screen.use_next = None;
         let ran = !yes && screen.battle.run_after_faint() == firered_native_prototype::battle::RunResult::Escaped;
         if !ran {
-            if ask.single {
-                screen.switch_to = Some((ask.first, true));
-                return send_now(field, screen, state, data);
-            }
+            // FireRed opens the party screen whatever is left, one healthy Pokemon too (openpartyscreen BS_FAINTED).
             screen.team = Some(super::battle_screen::TeamPick { forced: true, cursor: ask.first, note: None, baton: None, item: None });
         }
     }
@@ -2919,14 +2969,10 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             // A wild battle asks first, whether one or several are left (the question is FireRed's; a trainer's never is).
             if b.is_wild && !b.double && screen.integrated {
                 b.say(super::battle_screen::USE_NEXT_LINE, Some("STRINGID_USENEXTPKMN"));
-                screen.use_next = Some(super::battle_screen::UseNext { cursor: 0, answer: None, first, single: healthy.len() == 1, shift: false });
+                screen.use_next = Some(super::battle_screen::UseNext { cursor: 0, answer: None, first, shift: false });
                 return;
             }
-            if healthy.len() == 1 {
-                screen.switch_to = Some((first, true));
-                // Sent in at once, below, in this same frame.
-                return send_now(field, screen, state, data);
-            }
+            // The party screen whatever is left, one healthy Pokemon too (openpartyscreen BS_FAINTED).
             screen.team = Some(super::battle_screen::TeamPick { forced: true, cursor: first, note: None, baton: None, item: None });
         }
     }
@@ -3076,33 +3122,6 @@ fn ask_first(screen: &mut super::battle_screen::Screen, data: &firered_native_pr
     let Some(ask) = screen.learn.front() else { return };
     let intro = super::battle_screen::learn_intro(&ask.name, &firered_native_prototype::learn::move_label(data, ask.move_id));
     screen.battle.say_all(intro);
-}
-
-/// The one healthy Pokémon left goes in by itself after a faint (D-42 3b), with "Go! Y!".
-fn send_now(
-    field: &mut Field,
-    screen: &mut super::battle_screen::Screen,
-    state: &mut firered_native_prototype::core::State,
-    data: &firered_native_prototype::core::Data,
-) {
-    let Some((next, _)) = screen.switch_to.take() else { return };
-    let Ok(incoming) = firered_native_prototype::battle::Mon::from_pokemon(&screen.data, data, &state.party[next]) else {
-        return;
-    };
-    let name = incoming.name.to_uppercase();
-    if let Err(e) = screen.battle.send_in_saying(&screen.data, 0, incoming, format!("Go! {name}!"), "STRINGID_SWITCHINMON") {
-        screen.error = e;
-    }
-    if let Err(e) = screen.battle.after_replacement(&screen.data) {
-        screen.error = e;
-    }
-    field.wild_party_slot = next;
-    screen.party_slot = next;
-    field.participants |= 1 << next;
-    let current = next;
-    screen.battle.benched_standing = (0..state.party.len())
-        .filter(|&slot| slot != current && field.participants & (1 << slot) != 0 && state.party[slot].hp > 0)
-        .count() as u32;
 }
 
 /// The player's badges as the battle reads them (S-8): bit n set when FLAG_BADGE0{n+1}_GET is set (the flags the
@@ -4871,19 +4890,7 @@ pub(super) fn update(
     if field.after_whiteout.is_some() && field.whiteout_to.is_none() {
         field.actors.face_talker(&simulation.game, true);
     }
-    // The after-whiteout scene starts once the whiteout's lines are read (BL-2959).
-    if simulation.game.dialogue.is_none() && !simulation.game.busy() && simulation.game.pending_script.is_none() {
-        if let Some(script) = field.after_whiteout.take() {
-            // The line on black is read: the room, built behind it, fades in (field_screen_effect.c state 6).
-            if field.fade.is_held() {
-                field.fade.start(super::script_music::FADE_FROM_BLACK, 0);
-            }
-            // The healer speaks: her name on the text box, as when talking to her.
-            let map = simulation.world.map(&simulation.game.map);
-            let name = map.npcs.iter().find(|n| map.service(n) == Some(firered_native_prototype::Service::Heal)).map_or(String::new(), |n| n.name.clone());
-            simulation.game.pending_script = Some((script, name));
-        }
-    }
+    after_whiteout_scene(&mut field, &mut simulation);
     note_text_song(&mut field, &simulation, &mut script_music);
     // FLASH is a technique (field_move.rs FH-6, FH-15): in a dark cave, once it is on, its Pokemon comes out and lights the cave by itself;
     // nothing is chosen. The same scene a card's FLASH starts (below, `flash_use`), with FH-17's Pokemon.
@@ -8621,6 +8628,34 @@ fn begin_map_load(session: &mut Session, world: &firered_native_prototype::World
 #[cfg(test)]
 mod map_load_tests {
     use super::*;
+    /// A still is taken with MAP SCENES off, and Victory Road 2F still stands as a player finds it: its ON_LOAD script shuts the barrier by
+    /// its switch (scripts.inc VictoryRoad_2F_SetRockBarrier1). Nobody is locked and no scene starts.
+    #[test]
+    fn with_map_scenes_off_a_maps_load_script_still_sets_its_tiles() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let place = world.maps.iter().find(|m| m.source == "VictoryRoad_2F").expect("Victory Road 2F").id.clone();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut session = Session::new_game(Default::default(), &mut game, &world);
+        let mut simulation = Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            accumulator: 0.,
+            blend: false,
+            dirty: false,
+        };
+        simulation.game.map = place.clone();
+        let barrier = world.script_cell(&place, firered_native_prototype::Cell(13, 10)).expect("the barrier's cell");
+        let open = |s: &Simulation| s.world.maps.iter().find(|m| m.id == place).unwrap().terrain_walkable(barrier);
+        assert!(open(&simulation), "the layout draws the barrier's cell open");
+        Field::new(0).scene(&mut simulation, &mut session, false).unwrap();
+        assert!(!open(&simulation), "the barrier stands");
+        assert!(!simulation.game.script_locked && simulation.game.pending_script.is_none());
+    }
     /// A script that walks him onto a trigger's cell does not run it: FireRed runs a step's script only after his own step. (On the game
     /// before this rule OAK's trigger fires here at once.)
     #[test]
@@ -10213,6 +10248,27 @@ pub(crate) mod trainer_battle_tests {
         assert!(simulation.went_through, "the way-through's dark waits for the room that is moved to");
         assert!(field.fade.cover_z() < 100, "the line on black is over the black");
         assert_ne!(simulation.game.map, "route1", "moved behind the black");
+        // The line read: the room fades in, and no word of the healer's scene is begun until it has (BUG-5e1a7c2d): MOM's at home
+        // and the NURSE's at a POKéMON CENTER alike.
+        for (home, script) in [(true, "EventScript_AfterWhiteOutMomHeal"), (false, "EventScript_AfterWhiteOutHeal")] {
+            let wakes = |r: &firered_native_prototype::Respawn| r.map.as_deref().is_some_and(|m| (m == "home") == home && world.maps.iter().any(|x| x.id == m));
+            state.respawn = 1 + world.respawns.iter().position(wakes).expect("a place to wake at") as u16;
+            let (mut field, mut simulation) = (Field::new(0), start(&world));
+            let (_, problem) = white_out(&mut simulation, state, data, &mut field, Lost::Trainer);
+            assert_eq!((problem, field.after_whiteout.as_deref()), (None, Some(script)));
+            for _ in 0..3 {
+                after_whiteout_scene(&mut field, &mut simulation);
+                assert!(field.fade.active() && simulation.game.pending_script.is_none() && field.after_whiteout.is_some(), "{script} waits for the fade");
+            }
+            field.fade.tick(600.);
+            // (and for the dark of the way through, while the room is not drawn)
+            simulation.game.fade_done = false;
+            after_whiteout_scene(&mut field, &mut simulation);
+            assert!(simulation.game.pending_script.is_none(), "{script} waits for the room");
+            simulation.game.fade_done = true;
+            after_whiteout_scene(&mut field, &mut simulation);
+            assert!(simulation.game.pending_script.is_some() && field.after_whiteout.is_none() && !field.fade.active(), "then {script} runs");
+        }
         // Poisoned to the last: said where he fell, and only the last page takes him home.
         let (mut field, mut simulation) = (Field::new(0), start(&world));
         let (pages, _) = white_out(&mut simulation, state, data, &mut field, Lost::Poison);
@@ -10512,7 +10568,7 @@ pub(crate) mod trainer_battle_tests {
     }
     /// Review row 10: when the player's Pokemon faints in a WILD battle and another can go on, FireRed asks "Use next POKéMON?"
     /// (BattleScript_HandleFaintedMon; a trainer's battle goes straight to the party screen). YES opens the party screen
-    /// (or sends the only one), NO tries to run: away when it can, else "Can't escape!" and the party screen.
+    /// (one Pokemon left too), NO tries to run: away when it can, else "Can't escape!" and the party screen.
     #[test]
     fn a_wild_faint_asks_use_next_pokemon() {
         use super::super::battle_screen::{Action, UseNext, USE_NEXT_LINE};
@@ -10542,7 +10598,7 @@ pub(crate) mod trainer_battle_tests {
         };
         // Wild, two others: the question first, the line said, the party screen not yet open.
         let (mut field, mut screen, mut session) = setup(2, (50, 50), true);
-        assert!(matches!(screen.use_next, Some(UseNext { answer: None, cursor: 0, single: false, .. })), "{:?}", screen.use_next);
+        assert!(matches!(screen.use_next, Some(UseNext { answer: None, cursor: 0, .. })), "{:?}", screen.use_next);
         assert!(screen.team.is_none() && screen.battle.winner.is_none());
         assert_eq!(screen.battle.log.last().map(String::as_str), Some(USE_NEXT_LINE));
         team_in_battle(&mut field, &mut screen, &mut session);
@@ -10551,12 +10607,21 @@ pub(crate) mod trainer_battle_tests {
         screen.act(Action::UseNext(true), &mut session);
         team_in_battle(&mut field, &mut screen, &mut session);
         assert!(screen.use_next.is_none() && screen.team.as_ref().is_some_and(|t| t.forced), "YES opens the party screen");
-        // The one Pokemon left asks too, and YES sends it in.
+        // The one Pokemon left asks too, and YES opens the party screen: nothing is sent until one is picked.
         let (mut field, mut screen, mut session) = setup(1, (50, 50), true);
-        assert!(matches!(screen.use_next, Some(UseNext { single: true, .. })));
+        assert!(screen.use_next.is_some());
         screen.act(Action::UseNext(true), &mut session);
         team_in_battle(&mut field, &mut screen, &mut session);
-        assert_eq!((field.wild_party_slot, screen.use_next.is_none()), (1, true), "the only one goes in");
+        assert!(screen.team.as_ref().is_some_and(|t| t.forced), "YES opens the party screen for the only one too");
+        assert_eq!((field.wild_party_slot, screen.switch_to), (0, None), "nothing is sent yet");
+        screen.act(Action::Slot(1), &mut session);
+        team_in_battle(&mut field, &mut screen, &mut session);
+        assert_eq!((field.wild_party_slot, screen.team.is_none()), (1, true), "the picked one goes in");
+        // With one left and no way to run, NO ends in the same party screen.
+        let (mut field, mut screen, mut session) = setup(1, (1, 255), true);
+        screen.act(Action::UseNext(false), &mut session);
+        team_in_battle(&mut field, &mut screen, &mut session);
+        assert!(screen.team.as_ref().is_some_and(|t| t.forced) && field.wild_party_slot == 0);
         // NO, and it can run (as fast as the foe): the battle ends as RAN.
         let (mut field, mut screen, mut session) = setup(2, (60, 50), true);
         screen.act(Action::UseNext(false), &mut session);
@@ -10572,6 +10637,13 @@ pub(crate) mod trainer_battle_tests {
         // A trainer's battle never asks (running is not FireRed's option there): straight to the party screen.
         let (_, screen, _) = setup(2, (50, 50), false);
         assert!(screen.use_next.is_none() && screen.team.as_ref().is_some_and(|t| t.forced));
+        // With one left too: the party screen, nothing sent until it is picked.
+        let (mut field, mut screen, mut session) = setup(1, (50, 50), false);
+        assert!(screen.use_next.is_none() && screen.team.as_ref().is_some_and(|t| t.forced), "a trainer's battle, one left");
+        assert_eq!((field.wild_party_slot, screen.switch_to), (0, None), "nothing is sent yet");
+        screen.act(Action::Slot(1), &mut session);
+        team_in_battle(&mut field, &mut screen, &mut session);
+        assert_eq!((field.wild_party_slot, screen.team.is_none()), (1, true), "the picked one goes in");
     }
     /// The YES/NO question has one scheme (FireRed's yes/no box): the cursor starts on YES, left/right (D-pad) moves it, A (Space)
     /// answers the lit one, B (Shift) is always NO; no A/B glyph sits on the buttons and the message holds no controls. Through the
@@ -10585,7 +10657,7 @@ pub(crate) mod trainer_battle_tests {
             let session = Session::open(Default::default(), false, &mut game, &world);
             let mut screen = Screen::new(false);
             screen.active = true;
-            screen.use_next = Some(UseNext { cursor, answer: None, first: 1, single: false, shift: true });
+            screen.use_next = Some(UseNext { cursor, answer: None, first: 1, shift: true });
             let mut app = App::new();
             app.insert_resource(screen)
                 .insert_resource(Preferences::load(Default::default()))

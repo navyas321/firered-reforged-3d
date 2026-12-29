@@ -10,8 +10,8 @@ def square(x, z, y=0.0, side=100.0):
 def test_each_part_stands_on_the_cells_its_faces_lie_over():
     got = furniture.of([("made/bm_tv01", square(300, 100)), ("made/bm_shelf01", square(500, 100, side=200.0)), ("made/bm_tv01", square(400, 100))],
                        (1, 0), 8, 6)
-    assert got == [{"name": "made/bm_shelf01", "cells": [[4, 1], [5, 1], [4, 2], [5, 2]], "at": [5.0, 0.0, 2.0]},
-                   {"name": "made/bm_tv01", "cells": [[2, 1], [3, 1]], "at": [3.0, 0.0, 1.5]}]
+    assert got == [{"name": "made/bm_shelf01", "cells": [[4, 1], [5, 1], [4, 2], [5, 2]], "at": [5.0, 0.0, 2.0], "box": [4.0, 1.0, 6.0, 3.0]},
+                   {"name": "made/bm_tv01", "cells": [[2, 1], [3, 1]], "at": [3.0, 0.0, 1.5], "box": [2.0, 1.0, 4.0, 2.0]}]
 
 
 def test_what_hangs_high_and_what_has_no_name_is_no_piece():
@@ -131,3 +131,16 @@ def test_a_room_s_floor_and_its_wall_s_cap_take_no_wall():
     desk = [[(200, 0, 140), (300, 0, 140), (300, 75, 140)]]
     faces = furniture.walls([("r/wall_r", wall), ("r/floor_r/shutterfloor_r", floor), ("r/base_r", cap), ("made/desk01", desk)], (0, 0))
     assert [t[4] for t in faces[0]['taken']] == ['desk01'], faces[0]['taken']
+
+
+def test_a_joint_the_holder_s_own_top_covers_is_no_stand():
+    """Sevault Canyon's house: the table's four leg joints (top 0.57) under its top (0.65) were read as stand points, so a ball lay inside."""
+    table = box(3.5, 3.5, 1.6, 0.51, 0.65)       # the top, a slab; the joints sit inside it
+    joints = box(2.8, 2.8, 0.14, 0.51, 0.57) + box(4.2, 2.8, 0.14, 0.51, 0.57)
+    rows = {r["name"]: r for r in furniture.of([("a/bm_table03", table), ("a/bm_table03", joints)], (0, 0), 8, 8)}
+    assert "points" not in rows["a/bm_table03"], rows["a/bm_table03"].get("points")
+
+
+def test_a_part_carries_the_box_its_faces_lie_in():
+    rows = furniture.of([("a/bm_desk", box(2.65, 3.3, 0.98, 0.0, 0.65, deep=2.34))], (0, 0), 8, 8)
+    assert rows[0]["box"] == [2.16, 2.13, 3.14, 4.47]
