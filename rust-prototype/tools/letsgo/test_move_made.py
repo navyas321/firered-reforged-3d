@@ -2714,7 +2714,9 @@ def test_a_sheet_that_plays_no_table_shows_the_cell_its_file_says():
     assert [of(4, n) for n in (1, 2, 4)] == [['held', 0], ['random', 2], ['random', 4]]
     assert of(0, 0) == ['held', 0], 'no play at all: the first cell'
     assert of(1, 0, 1, 2) == ['held', 2], 'the table run once, of one entry: that cell'
-    assert of(3, 0) is None and of(2, 0) is None, 'the loops are not read'
+    assert of(2, 0, 1, 3) == ['held', 3], 'a clamped table of one entry: that cell'
+    assert of(4, 0) == ['held', 0], 'chance among none: the first cell (a reading)'
+    assert of(3, 0, 4) is None and of(2, 0, 4) is None, 'the loops are not read'
     records = {'made.ptcl': [{'name': 'a', 'size': [5, 5, 5]}, {'name': 'b', 'size': [5, 5, 5]}]}
     slot = {'slot': 0, 'picture': 'p', 'file': 'p', 'across': 4, 'down': 1, 'cells': 4, 'frames': 1}
     manifest = {'made/made.ptcl': {'emitters': [{'name': 'a', 'slots': [dict(slot, rest=['held', 0])]},
@@ -2738,3 +2740,20 @@ def test_the_punches_flying_fist_is_the_solid_one():
         ident = struct.unpack_from('<Q', punch, lg_particle.SLOT_ID)[0]
         slot = lg_particle.slot_of(punch, 0, {ident: 'sheet'}, {'sheet': {'w': 256, 'h': 256}})
         assert slot['rest'] == ['held', cell], (move, name)
+
+
+def test_surfs_water_sheets_do_not_turn():
+    """BUG-5e1a7c43 (SURF's water a bare lower third and a wall): move 57's `pri_wave*` sheets file a spin of 3 degrees a frame
+    about x with all three axis switches off, so they take no turn and lie level over the field."""
+    from moves import lg_particles
+    romfs = os.environ.get('FIRERED_LETSGO_ROMFS')
+    if not romfs:
+        pytest.skip('the Let\'s Go files are not named (FIRERED_LETSGO_ROMFS)')
+    seen = []
+    for part in (2, 3, 4, 5):
+        path = os.path.join(romfs, 'bin', 'battle', 'waza', 'particle', 'ew057', 'ew057_base_wave%02d.ptcl' % part)
+        for e in lg_particles.read(open(path, 'rb').read()):
+            if e['name'].startswith('pri_'):
+                seen.append(e['name'])
+                assert not {'spin', 'spin_random', 'spin_across'} & set(e), (e['name'], {k: e[k] for k in e if 'spin' in k})
+    assert len(seen) == 7, seen

@@ -35,16 +35,13 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - The PIKACHU doll in Copycat's room is no longer hidden behind the screen.
 - The gate house on Route 16 has its two windows.
 - The cliff at a coast's corner ends on one edge from the water to the top.
-- Under the Trainer Tower's roof the Tower's own wall is blue, with its two windows and glass at the corners, not one plain face.
 - The snow lumps, floor cracks, sand, door mats, the Route 16 gate's carpet and loose rocks FireRed draws are there again.
-- Dotted Hole's floors below the entrance are dry stone with a pale platform and a flat slab.
-- The rings round the Ruby's and the Sapphire's stones are pale stone, the Sapphire Room's floor is dry stone, and Ruby Path's pale ground is no longer brown earth.
 - A tall cliff corner ends on one edge, with no thin leaning piece beside it.
 - Braille messages on the way to the Ruby, in the Dotted Hole and in the Sapphire Room show as pale plates with yellow dots, not as rock.
 - The Rocket Warehouse's cages are wire cages with orange tops, not dining tables, its computer has a screen, and its sofa is no longer a desk.
 - The display case in Three Island's lab has its round brown thing on a stand.
 - The Sevii harbors have their grey wall box beside the door, not a poster.
-- A move that brings its own ground keeps the arena until that ground can be drawn, and its models' movements are loaded as the battle starts.
+- A move's models have their movements loaded as the battle starts.
 - The second and third pictures a move effect wears are read cell by cell, as the game's files say.
 - A cliff's level lawn top, as on Seafoam, is lit the same as the ground beside it.
 - TOXIC and other moves' colour washes keep their hue on pale Pokemon.
@@ -62,3 +59,19 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - Behind a house or a rock the camera now rises far enough to show RED and his bag.
 - On Birth Island, Cape Brink and two other shores, a slanting coast is one slanting cliff, not a flight of square corners.
 - Where the camera climbs to see over rocks or a house, it now does so for the last step and the corners of the walk too.
+- An item on a table or desk rests on its top.
+- With Brilliant Diamond's files, the Dotted Hole's platforms, the rings round the Ruby's and the Sapphire's stones and Ruby Path's pale ground are pale stone.
+- Nobody watching a battle stands in front of the camera of a move's own shot any more.
+- The sea runs on past the edge of the map with no straight end.
+- EXPLOSION's burst along the ground is born in a ring of its file's own width.
+- A move's dust and rings spread out as they run where the move's file says so.
+- A move's shine and dust thin and fade away where its file says so.
+- MEGAHORN's horn swings round as it comes down.
+- The curtain of a stat going down hangs round the Pokemon.
+- The parts of a stat change that are behind a body are now hidden by it.
+- What a move sizes by the body, as HARDEN's stars, now takes Let's Go's own battle size of each Pokemon.
+- Walking into or out of a spot with its own camera view, the camera now starts to move as gently as it stops.
+- After one of your Pokemon faints, your team opens so you pick the next one, also when only one is left.
+- A line of text in battle no longer blinks away for a moment while it is being written.
+- A battle's text box no longer drops out for a moment between two lines as the battle opens.
+- After you black out, MOM and the NURSE begin to speak only when the room has faded in.
