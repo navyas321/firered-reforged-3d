@@ -69,7 +69,6 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - The mist and foam at a waterfall's foot now spread to the pool's width and thin down into the water.
 - LORELEI's PIDGEOT and FEAROW sit on top of her shelves, where they were hidden behind them.
 - Setup no longer reports three effect models as not made when they were never needed.
-- DEOXYS's ground on Birth Island is grey stone, not the brown of a path.
 - A level up and HP coming back show Let's Go's own effects and sounds.
 - DRACO METEOR, METAL BURST, ELECTRO BALL, DRAGON HAMMER, DRAGON ASCENT, RETALIATE, ROCK CLIMB, AURA SPHERE, GIGA IMPACT and ICICLE CRASH play their own effects.
 - With Brilliant Diamond's files, SACRED FIRE and NIGHT SLASH play their own effects too.
