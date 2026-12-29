@@ -1,0 +1,7 @@
+{
+  "id": "effects-switched-off-pictures",
+  "areas": "all",
+  "changes": "a move effect's picture whose switches are all off lies once and stands, and a slide its program never takes is left out",
+  "gains": "DARK PULSE's spikes rise from the pool in one row",
+  "at": "2.2.9"
+}
