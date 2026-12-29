@@ -287,6 +287,8 @@ def test_a_cave_s_pale_ground_is_a_paler_floor_and_the_dotted_hole_s_is_icy():
     plain = {(x, 0): 0x281 for x in range(5)}
     assert kinds('mt_ember_ruby_path_b5f', 'secondary/mt_ember', {**plain, (1, 0): 0x2F4, (3, 0): 0x300}) == ['cave', 'pale', 'cave', 'pale', 'cave']
     assert kinds('dotted_hole_sapphire_room', 'secondary/navel_rock', {**plain, (1, 0): 0x346, (3, 0): 0x2F4}) == ['cave', 'pale', 'cave', 'pale', 'cave']
+    # one pale tile alone in a place is a fleck of its floor (the Ember Spa draws it as its neighbours): no patch of another stone
+    assert kinds('kindle_road_ember_spa', 'secondary/mt_ember', {**plain, (1, 0): 0x2FC}) == ['cave'] * 5
     assert kinds('navel_rock_fork', 'secondary/navel_rock', plain) == ['cave'] * 5      # Navel Rock's own halls stay as they are
     assert kinds('mt_ember_exterior', 'secondary/mt_ember', {**plain, (1, 0): 0x2F4}, 'route') == ['grass'] * 5
 
