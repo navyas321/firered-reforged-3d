@@ -2677,7 +2677,9 @@ def test_a_sheet_that_plays_no_table_shows_the_cell_its_file_says():
     assert [of(4, n) for n in (1, 2, 4)] == [['held', 0], ['random', 2], ['random', 4]]
     assert of(0, 0) == ['held', 0], 'no play at all: the first cell'
     assert of(1, 0, 1, 2) == ['held', 2], 'the table run once, of one entry: that cell'
-    assert of(3, 0) is None and of(2, 0) is None, 'the loops are not read'
+    assert of(2, 0, 1, 3) == ['held', 3], 'a clamped table of one entry: that cell'
+    assert of(4, 0) == ['held', 0], 'chance among none: the first cell (a reading)'
+    assert of(3, 0, 4) is None and of(2, 0, 4) is None, 'the loops are not read'
     records = {'made.ptcl': [{'name': 'a', 'size': [5, 5, 5]}, {'name': 'b', 'size': [5, 5, 5]}]}
     slot = {'slot': 0, 'picture': 'p', 'file': 'p', 'across': 4, 'down': 1, 'cells': 4, 'frames': 1}
     manifest = {'made/made.ptcl': {'emitters': [{'name': 'a', 'slots': [dict(slot, rest=['held', 0])]},

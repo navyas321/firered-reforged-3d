@@ -179,15 +179,17 @@ def slot_of(block, k, names, infos):
 
 def rest_cell(block, k, count, table):
     """The cell a sheet that plays no table shows, from the slot's kind (PatternAnimType) and NumRandom: ['held', cell] or
-    ['random', how many of the first cells]; None for the kinds not read (the loops, 2 and 3)."""
+    ['random', how many of the first cells]; None where not read (a loop, kinds 2 and 3, with a table to run)."""
     kind = block[SLOT_REPEAT - 4 + SLOT_REPEAT_STEP * k]
     among = int(struct.unpack_from('<f', block, SLOT_PATTERN + SLOT_PATTERN_STEP * k + 8)[0])
-    if kind == 4 and among >= 1:
+    if kind == 4:       # (chance among none: the first cell, a reading)
         return ['random', among] if among > 1 else ['held', 0]
     if kind == 0:
         return ['held', 0]
-    if kind == 1:       # the table run once: of one entry, that cell
-        return ['held', table[0] if count == 1 else 0]
+    if kind in (1, 2) and count == 1:       # a table of one entry: that cell
+        return ['held', table[0]]
+    if kind == 1:
+        return ['held', 0]
     return None
 
 
