@@ -1,0 +1,7 @@
+{
+  "id": "effects-camera-side-whole",
+  "areas": "all",
+  "changes": "A sky shot's places are taken with the camera that films them",
+  "gains": "SOLAR BEAM's sky shot holds the ball and the beam",
+  "at": "2.2.8"
+}

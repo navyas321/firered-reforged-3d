@@ -1,5 +1,6 @@
 """Both games' particle emitters read into one record (moves/FORM.md, "Particle files"), on made-up emitters: nothing here is from
 either game."""
+import math
 import os
 import struct
 
@@ -10,6 +11,7 @@ from moves import bd_particles, lg_particles, lg_program
 
 def block(floats=(), ints=(), bytes_=()):
     b = bytearray(lg_particles.BLOCK)
+    b[0x898] = 1                                # blending on, as most of the game's emitters have it
     for at, v in floats:
         struct.pack_into('<f', b, at, v)
     for at, v in ints:
@@ -1846,6 +1848,38 @@ def test_a_standing_cards_turn_at_birth_by_chance_is_kept():
     assert 'turn3' not in lg_particles.own_turn({'draw': 'upright'}, bytes(block))
 
 
+def test_a_lines_length_centre_and_parts_are_read_from_their_own_words():
+    """The stat rise's rings: the line's length is at 0x858 (130), its centre at 0x854 (-1) and its equal parts at 0x888 (15). The
+    radius (354 along z) is not the line's."""
+    e = lg_particles.emitter('made', block(floats=[(0x854, -1.0), (0x858, 130.0), (0x85c, 1.0), (0x860, 1.0), (0x864, 354.0)],
+                                           ints=[(0x888, 15), (0x88c, 20)], bytes_=[(0x838, 13)]))
+    assert e['shape'] == 'line_z'
+    assert e['line'] == [130.0, -1.0]
+    assert e['line_parts'] == 15
+
+
+def test_a_line_by_chance_says_no_parts():
+    words = dict(floats=[(0x854, 0.0), (0x858, 50.0)], ints=[(0x888, 15)])
+    chance = lg_particles.emitter('made', block(bytes_=[(0x838, 12)], **words))
+    assert chance['line'] == [50.0, 0.0] and 'line_parts' not in chance
+    other = lg_particles.emitter('made', block(bytes_=[(0x838, 7)], **words))
+    assert 'line' not in other and 'line_parts' not in other
+
+
+def test_the_stat_changes_rings_say_their_lines():
+    waza = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'), 'bin', 'battle', 'waza', 'particle')
+    if not os.path.isdir(os.path.join(waza, 'es008')):
+        pytest.skip('no Let\'s Go files here')
+
+    def ring(move, name):
+        with open(os.path.join(waza, move, name), 'rb') as f:
+            return {e['name']: e for e in lg_particles.read(f.read())}['ring']
+
+    up, down = ring('es008', 'es008_up.ptcl'), ring('es009', 'es009_down.ptcl')
+    assert (up['line'], up['line_parts']) == ([130.0, -1.0], 15)
+    assert (down['line'], down['line_parts']) == ([100.0, -1.0], 10)
+
+
 def test_a_card_in_its_emitter_s_plane_holds_its_emitter_s_turn_once(monkeypatch):
     """A card kept in its emitter's own plane (stand byte 3) has that plane's turn (0x788) as `plane` alone: said again as the card's
     own turn at birth (`turn3`) it was laid twice, and the leaving ship's stern sheet stood upright (BUG-5e1a7bb5). The particle's own
@@ -1868,6 +1902,29 @@ def test_a_card_in_its_emitter_s_plane_holds_its_emitter_s_turn_once(monkeypatch
     assert meshed['turn3'][0] == [0.6632, 0.0] and meshed['turn3'][1] == [1.5708, 0.0] and 'plane' not in meshed
 
 
+def test_an_emitters_own_size_keys_are_read():
+    """SOLAR BEAM's rings at the foe: the emitter's size goes from 0.6 to 1.5 over the six frames it bears in (the EASL part: a
+    switch, a number of keys, a loop, then x, y, z and the emitter's frame for each)."""
+    body = struct.pack('<3I8f', 1, 2, 0, 0.6, 0.1, 0.6, 74, 1.5, 0.1, 1.5, 80)
+    e = {}
+    lg_particles.sized_over(e, body)
+    assert e['size_over'] == [[74.0, 0.6, 0.1, 0.6], [80.0, 1.5, 0.1, 1.5]]
+    for other in (struct.pack('<3I', 0, 0, 0), struct.pack('<3I4f', 65537, 1, 0, 2, 2, 2, 0)):
+        e = {}
+        lg_particles.sized_over(e, other)
+        assert e == {}
+
+
+def test_solar_beams_rings_at_the_foe_say_their_sizes():
+    path = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'),
+                        'bin', 'battle', 'waza', 'particle', 'ew076', 'ew076_hitbeam.ptcl')
+    if not os.path.isfile(path):
+        pytest.skip('no Let\'s Go files here')
+    with open(path, 'rb') as f:
+        ring = {e['name']: e for e in lg_particles.read(f.read())}['ring']
+    assert ring['size_over'] == [[74.0, 0.6, 0.1, 0.6], [80.0, 1.5, 0.1, 1.5]]
+
+
 def test_a_strip_emitter_draws_no_card():
     """Its own program builds a strip from the strip's numbers (buf9) and has no corner of a card (BUG-5e1a7bf6: the zigzags in the air)."""
     trail = {'trail': {'life': 1.0}}
@@ -1877,3 +1934,45 @@ def test_a_strip_emitter_draws_no_card():
     for held, vertex in ((dict(trail, draw='own'), 'vec4 v = buf6[32];'), (dict(trail, draw='own'), None), ({'draw': 'own'}, 'buf9[32]')):
         lg_particles.strip_alone(held, vertex)
         assert held['draw'] == 'own'
+
+
+def test_an_emitter_whose_blending_is_off_is_a_solid_thing_lying_over():
+    """CELEBRATE's ground sheet, FISSURE's dome, stones, coins and horns: 0x898 is nothing, so the blend word beside it says nothing."""
+    off = lg_particles.emitter('made', block(bytes_=[(0x898, 0), (0x89e, 1)]))
+    assert (off.get('solid'), off['blend']) == (True, 'over')
+    on = lg_particles.emitter('made', block(bytes_=[(0x89e, 1)]))
+    assert 'solid' not in on and on['blend'] == 'add'
+    stem = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'), 'bin', 'battle', 'waza', 'particle', 'ew606')
+    path = os.path.join(stem, 'ew606_bg_uplight.ptcl')
+    if not os.path.isfile(path):
+        pytest.skip('no Let\'s Go files here')
+    with open(path, 'rb') as f:
+        six = lg_particles.read(f.read())
+    assert [(e['name'], e.get('solid', False)) for e in six] == [(e['name'], e['name'] == 'zimen_base02') for e in six]
+    assert len(six) == 6 and any(e.get('solid') for e in six)
+
+
+def dark_pulse(name):
+    path = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'), 'bin', 'battle', 'waza', 'particle', 'ew399', name)
+    if not os.path.isfile(path):
+        pytest.skip('no Let\'s Go files here')
+    with open(path, 'rb') as f:
+        return {e['name']: e for e in lg_particles.read(f.read())}
+
+
+def test_a_block_that_does_not_blend_is_written_solid():
+    """DARK PULSE's comb band is drawn solid by its file (blending off), cut at its test; the ground ring beside it blends."""
+    under = dark_pulse('ew399_muzzle_under.ptcl')
+    assert (under['Up_under_ring2_p'].get('solid'), under['Up_under_ring2_p']['alpha_test']) == (True, 0.5)
+    assert 'solid' not in under['Up_under_ring_p']
+
+
+def test_point_alpha_in_the_signed_form_is_read():
+    """A mesh's point colours in the signed form (four signed bytes, 127 = one) were not read: the ground ring was drawn whole where
+    the game shows only a band at a third of its width, fading at both rims."""
+    under = dark_pulse('ew399_muzzle_under.ptcl')
+    ring = under['Up_under_ring_p']['mesh']
+    far = [math.hypot(p[0], p[2]) for p in ring['pos']]
+    at = lambda radius: [a for r, a in zip(far, ring['alpha']) if abs(r - radius) < 2.0]
+    assert max(at(47.8)) == 0 and max(at(94)) > 0.75 and max(at(162.1)) == 0      # (the points of a ring differ round it)
+    assert 'alpha' not in under['Up_under_ring2_p']['mesh']

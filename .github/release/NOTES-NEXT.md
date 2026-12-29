@@ -28,27 +28,32 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: a steadier camera, and PAY DAY's coins in gold
+### What's new in <version>: rooms that keep FireRed's things, and moves that show more
 
-The camera stays level after a talk and over ledges of rock, and PAY DAY's coins are gold again. The list below is everything that changed since 2.2.7.
+Cages, braille plates and floors are back where FireRed draws them, and Let's Go's move effects show more of what the game shows. The list below is everything that changed since 2.2.8.
 
-- The camera stays level when the person you were talking to walks off.
-- The view no longer jumps when the camera crosses a ledge of rock.
-- After a lost battle the line that takes you home is seen again, and the room fades in whole.
-- The first turn of DIG, FLY and their like no longer plays under the line before it.
-- The camera that waits for your move always has a Pokémon in the picture.
-- A game's start no longer shows the sea's foam rings before their rocks.
-- A move's lights, stars and pools are no longer blown up on a large Pokémon.
-- PAY DAY's coins are gold again, and the rocks and spikes of nine other moves are no longer washed white.
-- The gate on the S.S. ANNE's empty dock now closes the whole gangway.
-- The flap in the Trainer Tower lobby's counter is whole, with nothing poking through it.
-- Dirt paths have a clean, narrow leafy edge: no more thin stripes beside them.
-- In Vermilion City the person in the house who could not be reached can be walked up to, and the TV in the Cerulean City house answers again.
-- The Ruby and the Sapphire lie on their flat square stones, not on rocks.
-- With Brilliant Diamond's files, a waterfall's mist fades out at the edge of its water instead of lying over rock and floor.
-- PSYBEAM's and SIGNAL BEAM's beam keeps one look, a magenta core with pink streaks inside its pale skin, and no longer turns flat magenta by turns.
-- The parts of one move effect are painted in their own order, not by chance: SUPERPOWER's yellow burst lies over its shards.
-- Moves with streaking strips, SUPERPOWER among them, no longer hang extra marks in the air beside the strips, and the strips show their own two colours.
-- The Ruby's and the Sapphire's rooms have FireRed's pale ring round the stone, and the Sapphire Room's floor is pale ice.
-- On Six Island no tree of a wood stands half sunk at a step.
-- In the Resort Gorgeous house the two tall pieces are now yellow, and the joints along the foot of its wall stay inside the skirting.
+- The PIKACHU doll in Copycat's room is no longer hidden behind the screen.
+- The gate house on Route 16 has its two windows.
+- The cliff at a coast's corner ends on one edge from the water to the top.
+- Under the Trainer Tower's roof the Tower's own wall is blue, with its two windows and glass at the corners, not one plain face.
+- Dotted Hole's floors below the entrance are dry stone with a pale platform and a flat slab.
+- The rings round the Ruby's and the Sapphire's stones are pale stone, the Sapphire Room's floor is dry stone, and Ruby Path's pale ground is no longer brown earth.
+- A tall cliff corner ends on one edge, with no thin leaning piece beside it.
+- Braille messages on the way to the Ruby, in the Dotted Hole and in the Sapphire Room show as pale plates with yellow dots, not as rock.
+- The Rocket Warehouse's cages are wire cages with orange tops, not dining tables, its computer has a screen, and its sofa is no longer a desk.
+- The display case in Three Island's lab has its round brown thing on a stand.
+- The Sevii harbors have their grey wall box beside the door, not a poster.
+- A move that brings its own ground keeps the arena until that ground can be drawn, and its models' movements are loaded as the battle starts.
+- The second and third pictures a move effect wears are read cell by cell, as the game's files say.
+- A cliff's level lawn top, as on Seafoam, is lit the same as the ground beside it.
+- TOXIC and other moves' colour washes keep their hue on pale Pokemon.
+- A move's own model is drawn wherever its movement carries it, not only where it rests.
+- Stones, coins and other solid parts of move effects are solid, no longer see-through.
+- Dark colours in move effects keep their tint.
+- A sheet of pictures in a move effect is timed and slid over the whole sheet, as the game lays it.
+- Move rings and bowls read their signed point colours.
+- A move effect's later size steps are taken times the size that stands.
+- Flames and glows of move effects square their pictures and add their colours as the game's program does.
+- The grunt behind the wall in the Rocket Hideout's first basement can be seen when you come near him.
+- RED and the people by his way stand on the grass you see on Route 23, Route 20 and Route 1, no longer with their legs inside it.
+- Behind a house or a rock the camera now rises far enough to show RED and his bag.

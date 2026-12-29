@@ -39,7 +39,7 @@ def _keys(b, where, wide):
 # how the picture is laid on what is behind it
 BLENDS = ('over', 'add', 'subtract', 'screen', 'multiply')
 # the volume particles are born in, by its number (circle: the edge; disc: all of it; ball: a filled sphere; drum: a filled cylinder;
-# line_z: a line along the emitter's z, where Let's Go keeps a line's length, its x left at 1)
+# line_z: a line along the emitter's z, in equal parts (13) or by chance (12); its length, centre and parts are words of its own)
 SHAPES = ('point', 'circle', 'circle', 'disc', 'sphere', 'sphere', 'sphere', 'ball', 'cylinder', 'drum', 'box', 'block', 'line_z', 'line_z',
           'rectangle', 'mesh')
 
@@ -124,6 +124,10 @@ def _motion(block):
     if stands_by_yaw(block):
         e['draw'] = 'upright'
     e['blend'] = BLENDS[block[0x89e]] if block[0x89e] < len(BLENDS) else 'over'
+    # 0x898 blending on (the render state: blend, depth test, its way, depth write). Off, the particle is a solid thing: written over
+    # what is behind it, its alpha unused, and the blend word says nothing (CELEBRATE's ground, stones, coins: BUG-b2c8d680).
+    if block[0x898] == 0:
+        e['solid'], e['blend'] = True, 'over'
     if _f(block, 0x3b0) not in (0.0, 1.0):
         e['bright'] = _f(block, 0x3b0)
     e['shape'] = SHAPES[block[0x838]] if block[0x838] < len(SHAPES) else 'point'
@@ -208,6 +212,12 @@ def emitter(name, block):
         # (a reading: JUMP KICK's twenty rays; Brilliant Diamond's twins: the byte in 49 of 110 pairs, the count word in 25).
         e['count'], e['sphere_parts'] = float(block[0x83d]), block[0x83d]
     e.update(_motion(block))
+    if block[0x838] in (12, 13):
+        # A line has words of its own, its length and its centre (-1: from the node on, 0: about it, 1: up to it); the radius is
+        # not the line's. Kind 13 stands in equal parts (their number), kind 12 by chance.
+        e['line'] = [_f(block, 0x858), _f(block, 0x854)]
+        if block[0x838] == 13 and _i(block, 0x888) > 0:
+            e['line_parts'] = _i(block, 0x888)
     if block[0x995] in (1, 2) and 'fade' in ON:
         # A part fades by how squarely its face is to the eye: a smooth step from the first number to the second (the file's
         # own program). Kinds 1 and 2 do the same sum.
@@ -325,6 +335,18 @@ def trail(e, tag, body, world=False):
                 e['trail']['facing'] = 'ribbon'
 
 
+def sized_over(e, body):
+    """Adds the emitter's own size keys (`size_over`, moves/FORM.md), the EASL part: a switch, a number of keys, a loop, then x,
+    y, z and the emitter's frame for each. A particle born then has that size in place of the block's (a reading: taken at its
+    birth). A looping one or another switch word is left."""
+    if len(body) < 12:
+        return
+    on, many, loop = struct.unpack_from('<3I', body)
+    if on == 1 and not loop and many and len(body) >= 12 + 16 * many:
+        keys = [struct.unpack_from('<4f', body, 12 + 16 * i) for i in range(many)]
+        e['size_over'] = [[round(f, 2), round(x, 4), round(y, 4), round(z, 4)] for x, y, z, f in keys]
+
+
 def strip_alone(e, vertex):
     """An emitter whose own program is a strip program (it reads the strip's numbers, buf9, and builds no card's corners) draws its strip
     and no card (BUG-5e1a7bf6: SUPERPOWER's black zigzags hung in the air)."""
@@ -345,6 +367,7 @@ def child(e, block, parent, life, size):
         e.pop('size_random', None)
         e['born_of']['inherit'].append('size')      # and it grows with the parent's as that stands at the birth
     e['duration'] = life
+    e.pop('size_over', None)        # its keys are by the emitter's frames, and a child's emitter is its parent's particle
 
 
 def takes_colour(e, parent):
@@ -457,13 +480,18 @@ def _model_mesh(d, model, base):
         stored, full = _PICTURE[form]
         mesh['uv2'] = [[round(v / full, 4) + 0.0 for v in struct.unpack_from(stored, d, first + stride * i)] for i in range(count)]
     # The points' own alpha (four bytes, the last): a mesh fades where its file says, the beam to nothing at its end on the target.
-    if b'_c0' in found and found[b'_c0'][0] == 0x010b:
-        _, first, stride = found[b'_c0']
-        alpha = [round(d[first + stride * i + 3] / 255, 4) + 0.0 for i in range(count)]
+    # Unsigned (255 is one), or signed (127 is one, below nothing is nothing): a ground ring, a cylinder, a bowl.
+    if b'_c0' in found and found[b'_c0'][0] in (0x010b, 0x020b):
+        form, first, stride = found[b'_c0']
+        signed = form == 0x020b
+        def of(i, k):
+            byte = d[first + stride * i + k]
+            return max(byte - 256 if byte > 127 else byte, 0) / 127 if signed else byte / 255
+        alpha = [round(of(i, 3), 4) + 0.0 for i in range(count)]
         if min(alpha) < 1.0:
             mesh['alpha'] = alpha
         # The first three bytes: the point's own colour, kept for the emitters whose program multiplies by it (`own_colour`).
-        colour = [[round(d[first + stride * i + k] / 255, 4) + 0.0 for k in range(3)] for i in range(count)]
+        colour = [[round(of(i, k), 4) + 0.0 for k in range(3)] for i in range(count)]
         if min(map(min, colour)) < 0.98:
             mesh['colour'] = colour
     return mesh
@@ -809,6 +837,8 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                 if path:
                     made['path'] = path
                 trail(made, part['tag'], data[part['data']:part['at'] + part['size']], world)
+                if part['tag'] == 'EASL' and not world:
+                    sized_over(made, data[part['data']:part['at'] + part['size']])
                 if part['tag'] == 'FCOV':
                     converged(made, data[part['data']:part['at'] + part['size']])
                 if spins and part['tag'] == 'FSPN':
@@ -818,6 +848,10 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
             number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
             if 'squared' in ON and number < len(programs) and lg_program.squares(programs[number][1]):
                 made['squared'] = True
+            if 'squared' in ON and number < len(programs):
+                slots = lg_program.squared_slots(programs[number][1], said(block))
+                if slots:
+                    made['squared_slots'] = slots
             made.update(program_says(made, block, *(programs[number] if number < len(programs) else (None, None))))
             if not world:                   # (a world effect born on a mesh is left as it stands)
                 born_on(made, block, meshes)

@@ -11,10 +11,18 @@ from PIL import Image, ImageDraw
 
 UNITS = 100.0
 BONE = dict(name='gate', parent=-1, scale=(1, 1, 1), rot=(0, 0, 0), trans=(0, 0, 0))
-OWN = {'socket_side': (112, 108, 120, 255), 'socket_frame': (72, 66, 80, 255), 'socket_stone': (168, 174, 176, 255), 'socket_light': (236, 236, 218, 255), 'socket_hole': (62, 62, 60, 255), 'bm_combg_made': (0, 0, 0, 255), 'wall_cap': (238, 238, 232, 255), 'wall_counter': (222, 232, 244, 255), 'ice': (168, 214, 240, 255), 'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255), 'phone_body': (214, 196, 140, 255), 'phone_hand': (60, 62, 74, 255), 'screen_rim': (44, 48, 60, 255), 'switch_rim': (112, 104, 92, 255), 'switch_plate': (204, 168, 72, 255), 'stall_pole': (156, 116, 150, 255), 'awning_cloth': (240, 228, 72, 255), 'awning_edge': (224, 156, 0, 255), 'arrow_paint': (248, 208, 48, 255), 'ruby_stone': (216, 40, 72, 255), 'sapphire_stone': (40, 96, 216, 255), 'screen_light': (150, 232, 240, 255), 'rail_paint': (64, 140, 96, 255), 'metal': (168, 176, 188, 255), 'drape': (168, 44, 60, 255), 'plush': (232, 150, 160, 255), 'stone': (178, 180, 176, 255), 'rug_edge': (132, 48, 48, 255), 'rug_cloth': (186, 84, 72, 255), 'stud_ring': (78, 66, 104, 255), 'post_stone': (188, 200, 214, 255), 'post_band': (112, 116, 136, 255), 'post_cap': (234, 240, 248, 255), 'stud_blue': (80, 130, 184, 255), 'lamp_orange': (248, 112, 40, 255), 'temple_brick': (214, 194, 98, 255), 'temple_lattice': (72, 74, 100, 255), 'temple_ledge': (232, 222, 164, 255), 'temple_shaft': (226, 208, 122, 255), 'temple_foot': (124, 120, 132, 255), 'temple_step': (236, 228, 176, 255), 'way_light': (236, 222, 170, 255), 'gilt_head': (228, 204, 56, 255), 'gilt_side': (232, 204, 72, 255), 'gilt_frame': (204, 164, 48, 255), 'gilt_pale': (246, 232, 152, 255)}
+OWN = {'face_blue': (64, 124, 172, 255), 'face_band': (48, 100, 150, 255), 'face_trim': (232, 240, 248, 255), 'face_shade': (136, 160, 176, 255), 'face_frame': (32, 68, 120, 255), 'face_pane': (96, 164, 232, 255), 'face_sky': (192, 224, 248, 255), 'face_glass': (112, 170, 248, 255), 'face_green': (188, 230, 168, 255), 'braille_dot': (255, 230, 65, 255), 'socket_side': (112, 108, 120, 255), 'socket_frame': (72, 66, 80, 255), 'socket_stone': (168, 174, 176, 255), 'socket_light': (236, 236, 218, 255), 'socket_hole': (62, 62, 60, 255), 'bm_combg_made': (0, 0, 0, 255), 'wall_cap': (238, 238, 232, 255), 'wall_counter': (222, 232, 244, 255), 'ice': (168, 214, 240, 255), 'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255), 'flap_face': (180, 180, 164, 255), 'flap_lip': (238, 238, 232, 255), 'flap_line': (205, 82, 65, 255), 'phone_body': (214, 196, 140, 255), 'phone_hand': (60, 62, 74, 255), 'screen_rim': (44, 48, 60, 255), 'switch_rim': (112, 104, 92, 255), 'switch_plate': (204, 168, 72, 255), 'stall_pole': (156, 116, 150, 255), 'awning_cloth': (240, 228, 72, 255), 'awning_edge': (224, 156, 0, 255), 'arrow_paint': (248, 208, 48, 255), 'ruby_stone': (216, 40, 72, 255), 'sapphire_stone': (40, 96, 216, 255), 'screen_light': (150, 232, 240, 255), 'rail_paint': (64, 140, 96, 255), 'metal': (168, 176, 188, 255), 'drape': (168, 44, 60, 255), 'plush': (232, 150, 160, 255), 'stone': (178, 180, 176, 255), 'rug_edge': (132, 48, 48, 255), 'rug_cloth': (186, 84, 72, 255), 'stud_ring': (78, 66, 104, 255), 'post_stone': (188, 200, 214, 255), 'post_band': (112, 116, 136, 255), 'post_cap': (234, 240, 248, 255), 'post_ring': (84, 84, 96, 255), 'post_foot': (196, 198, 204, 255), 'stud_blue': (80, 130, 184, 255), 'lamp_orange': (248, 112, 40, 255), 'temple_brick': (214, 194, 98, 255), 'temple_lattice': (72, 74, 100, 255), 'temple_ledge': (232, 222, 164, 255), 'temple_shaft': (226, 208, 122, 255), 'temple_foot': (124, 120, 132, 255), 'temple_step': (236, 228, 176, 255), 'way_light': (236, 222, 170, 255), 'gilt_head': (228, 204, 56, 255), 'gilt_side': (232, 204, 72, 255), 'gilt_frame': (204, 164, 48, 255), 'gilt_pale': (246, 232, 152, 255), 'box_grey': (140, 140, 156, 255), 'box_light': (192, 200, 224, 255), 'box_dark': (58, 58, 107, 255), 'box_slot': (99, 99, 123, 255), 'cage_orange': (232, 160, 72, 255), 'cage_bar': (112, 112, 140, 255), 'case_brown': (150, 104, 64, 255), 'braille_plate': (205, 205, 180, 255), 'braille_lip': (230, 230, 205, 255), 'braille_shade': (164, 164, 148, 255), 'braille_edge': (123, 123, 106, 255), 'braille_side': (74, 65, 74, 255)}
 WORN = {'gym_barrier': 'pole', 'barrier': 'pole', 'counter': 'counter', 'floor_switch': 'switch'}      # a word in the zone's own material's name
 KINDS = ('electric_beam', 'gym_barrier', 'barrier', 'counter', 'flap')
 LONG = ('rail', 'handrail', 'counter')      # the furnishing kinds made as long as their cells
+
+
+# FireRed's braille plates, pixel for pixel: the four rows (8 to 11 of the cell's 16) its yellow dots stand in (metatiles 350 to 353 of
+# Mt. Ember; the Sapphire Room's sign has a dot fewer), and the colour of each row of the plate from its top (BUG-5e1a7c2a)
+BRAILLE_DOTS = {3: ('.......#.#..#....#...#.#.#..#....#...#.#.#......', '......#.#.##..#....#..#.#.##..#....#..#.#.......', '.......#.#..#.##.#.#.#...#..#.##.#.#.#...#......', '......#.#..#.#..#...#.#.#..#.#..#...#.#.#.......'),
+                1: ('.......#.#......', '......#.#.......', '.......#.#......', '......#.#.......'),
+                'sapphire': ('.......#.#......', '......#.........', '.......#.#......', '......#.#.......')}
+BRAILLE_ROWS = ('braille_edge', 'braille_plate', 'braille_plate', 'braille_lip') + ('braille_plate',) * 9 + ('braille_shade',) * 2 + ('braille_edge',)
 
 
 def parts(kind, length):
@@ -24,8 +32,34 @@ def parts(kind, length):
     if kind == 'dress_studs':      # FireRed's two rows of studs on a Tanoby block's south face, over dress_wall's z 0.5
         return [(kind_, (x - w, x + w, y - h, y + h, 0.5, out)) for y in (0.2, 0.52) for x in (-0.25, 0.25)
                 for kind_, r, out in (('stud_ring', 0.125, 0.53), ('stud_blue', 0.072, 0.55)) for w, h in ((r, r * 0.45), (r * 0.78, r * 0.78), (r * 0.45, r))]
-    if kind == 'flap':      # a counter's flap: one block as high as the counter and as deep as its cell, a red line painted on its top
-        return [('gate_counter', (a, b, 0.0, 0.74, -0.5, 0.5)), ('drape', (a, b, 0.74, 0.746, -0.06, 0.06))]
+    if kind in ('cage', 'cage_wire'):      # FireRed's cage over a block of two cells by two (BUG-5e1a7c2e): posts and rails, wire on its sides
+        e, t, high = 0.9, 0.035, 1.15
+        if kind == 'cage_wire':
+            return [('metal', (-e, e, 0.06, high - 0.06, s - 0.01, s + 0.01)) for s in (-e, e)] + [('metal', (s - 0.01, s + 0.01, 0.06, high - 0.06, -e, e)) for s in (-e, e)]
+        posts = [(x, z) for x in (-e, 0.0, e) for z in (-e, 0.0, e) if x or z]
+        return ([('metal', (x - t, x + t, 0.0, high, z - t, z + t)) for x, z in posts]
+                + [('metal', (-e, e, y, y + 0.06, s - t, s + t)) for y in (0.0, high - 0.06) for s in (-e, e)]
+                + [('metal', (s - t, s + t, y, y + 0.06, -e, e)) for y in (0.0, high - 0.06) for s in (-e, e)])
+    if kind == 'cage_top':      # FireRed's cage over its two by two: the flat orange top, a base board and the bars of its front
+        e = 0.9
+        return ([('cage_orange', (-e - 0.03, e + 0.03, 1.15, 1.21, -e - 0.03, e + 0.03)), ('cage_orange', (-e, e, 0.0, 0.18, e, e + 0.04))]
+                + [('cage_bar', (x - 0.025, x + 0.025, 0.18, 1.15, e + 0.02, e + 0.07)) for x in (-0.72, -0.48, -0.24, 0.0, 0.24, 0.48, 0.72)])
+    if kind == 'case_thing':      # the round brown thing on the display case's stand (its top 0.77 high)
+        return [('case_brown', (-w, w, y0, y1, -w, w)) for w, y0, y1 in ((0.13, 0.77, 0.83), (0.19, 0.83, 0.97), (0.12, 0.97, 1.04))]
+    if kind == 'flap':      # a counter's flap as FireRed draws it: a grey-beige block, a white lip at its far edge and a thin line of the
+        return [('flap_face', (a, b, 0.0, 0.74, -0.5, 0.5)),      # counter's red near its front (BUG-5e1a7b85)
+                ('flap_lip', (a, b, 0.74, 0.746, -0.5, -0.38)), ('flap_line', (a, b, 0.74, 0.746, 0.28, 0.34))]
+    if kind.startswith(('braille_slab', 'wall_braille')):      # FireRed's plate `length` cells wide, its pixels in their places
+        lying, px = kind.startswith('braille_slab'), 1 / 16
+        dots = BRAILLE_DOTS['sapphire' if kind.endswith('_sapphire') else length]
+        def box(x0, x1, row0, row1, lift):      # from the plate's left and its top, in FireRed's pixels
+            x = (a + x0 * px, a + x1 * px)
+            return (*x, lift, lift + 0.01, row0 * px - 0.5, row1 * px - 0.5) if lying else (*x, 1.05 - row1 * 0.05, 1.05 - row0 * 0.05, lift, lift + 0.01)
+        base = 0.05 if lying else 0.04
+        return ([('braille_plate', (a, b, 0.0, base, -0.5, 0.5) if lying else (a, b, 0.25, 1.05, 0.0, base))]
+                + [(name, box(0, 16 * length, row, row + 1, base)) for row, name in enumerate(BRAILLE_ROWS) if name != 'braille_plate']
+                + [('braille_side', box(x, x + 1, 0, 16, base + 0.01)) for x in (0, 16 * length - 1)]
+                + [('braille_dot', box(x, x + 1, 8 + n, 9 + n, base + 0.01)) for n, line in enumerate(dots) for x, c in enumerate(line) if c == '#'])
     if kind == 'stone_socket':      # the stone a gem lies on, as FireRed draws it: a block with sides to see, a dark frame round its
         e, w = 0.36, 0.29                      # top, a lighter stepped diamond round a small square hole
         frame = [(-e, e, -e, -w), (-e, e, w, e), (-e, -w, -w, w), (w, e, -w, w)]
@@ -48,7 +82,9 @@ def parts(kind, length):
     if kind == 'temple_steps':      # three pale steps in the doorway, in the door cell's north part: its middle stays clear
         return [('temple_step', (-0.5, 0.5, y - 0.15, y, 0.0, deep)) for y, deep in ((0.15, 0.45), (0.3, 0.3), (0.45, 0.15))]
     if kind == 'way_light':      # the light at the foot of a cave's south way: a flat strip just north of the way cell's edge (z 0)
-        return [('way_light', (-0.45, 0.45, 0.0, 0.02, -0.22, 0.0))]
+        return [('way_light', (-0.45, 0.45, 0.0, 0.02, -0.75, 0.0))]
+    if kind == 'partition':      # a thin white wall along z on a counter's top, a cell long, on a grey foot
+        return [('post_band', (-0.17, 0.17, 0.0, 0.12, -0.5, 0.5)), ('post_cap', (-0.15, 0.15, 0.12, 0.55, -0.5, 0.5))]
     if kind == 'floor_lamp':      # a round-enough orange lamp lying on a counter's top
         return [('lamp_orange', (-0.11, 0.11, 0.0, 0.05, -0.08, 0.08)), ('lamp_orange', (-0.08, 0.08, 0.0, 0.05, -0.11, 0.11))]
     if kind == 'wall_phone':      # on the wall behind it (z 0): its box, the handset across it
@@ -76,7 +112,7 @@ def parts(kind, length):
         return [('stall_pole', (-0.06, 0.06, 0.0, 1.25, -0.06, 0.06))]
     if kind == 'awning':      # a market stall's cloth at its poles' height, its edge hanging in front; its middle a quarter cell north of them
         return [('awning_cloth', (a, b, 1.25, 1.33, -0.75, 0.75)), ('awning_edge', (a, b, 1.07, 1.25, 0.69, 0.75))]
-    if kind in ('bm_combg_made', 'wall_cap', 'wall_counter'):      # a room's black, cap and counter (made_rooms.walls): the material alone is taken
+    if kind in ('bm_combg_made', 'wall_cap', 'wall_counter', 'post_ring', 'post_foot'):      # a room's black, cap and counter (made_rooms.walls): the material alone is taken
         return [(kind, (a, b, 0.0, 0.0, 0.0, 0.0))]
     if kind == 'dress_floor':
         return [(kind, (a, b, -0.02, 0.0, -0.5, 0.5))]
@@ -96,6 +132,32 @@ def parts(kind, length):
         ends = [('gilt_frame', (-0.36, 0.36, y, y + 0.2, 0.0, 0.08)) for y in (0.3, 2.3)]
         return sides + ends + [('gilt_frame', (-0.46, 0.46, 0.0, 0.3, 0.0, 0.12)), ('gilt_pale', (-0.36, 0.36, 0.5, 2.3, 0.0, 0.04)),
                                ('gilt_head', (-0.48, 0.48, 2.5, 2.9, 0.0, 0.14))]
+    if kind == 'wall_box':      # FireRed's grey metal box beside a harbor's door: a lit top edge, a dark slot and a knob
+        return ([('box_dark', (-0.36, 0.4, 0.42, 1.12, 0.0, 0.08)), ('box_grey', (-0.36, 0.34, 0.47, 1.12, 0.0, 0.12)),
+                 ('box_light', (-0.36, 0.34, 1.12, 1.16, 0.0, 0.12))]
+                + [('box_slot', (-0.2, 0.18, 0.93, 1.02, 0.12, 0.13)), ('box_light', (-0.26, -0.18, 0.74, 0.82, 0.12, 0.15))])
+    if kind == 'tower_face':      # the Trainer Tower's wall under its roof as FireRed draws it: x from the middle of its 16 cells, its
+        z, over, top = 0.5, 0.52, -0.4      # face on the floor's south edge
+        out = [('face_blue', (-6.2, 6.2, -6.0, 0.0, z, z + 0.01)), ('face_trim', (-8.0, 8.0, -0.25, 0.0, z, over + 0.01)),
+               ('face_shade', (-8.0, 8.0, top, -0.25, z, over))]
+        for x in (-4.9, -2.9, -0.9, 1.0, 3.0, 5.0):      # the dark banding, broken by the windows
+            runs = ((-6.0, -4.55), (-2.5, top)) if abs(x) in (2.9, 3.0) else ((-6.0, top),)
+            out += [('face_band', (x + d - 0.12, x + d + 0.12, y0, y1, z, z + 0.015)) for y0, y1 in runs for d in (-0.22, 0.22)]
+        for x in (-3.0, 3.0):      # the two windows: a dark frame, two panes, the lower one's sky, a sill
+            out += [('face_frame', (x - 0.85, x + 0.85, -4.45, -2.55, z, over)), ('face_pane', (x - 0.65, x + 0.65, -3.45, -2.75, z, over + 0.01)),
+                    ('face_pane', (x - 0.65, x + 0.65, -4.25, -3.55, z, over + 0.01)), ('face_sky', (x - 0.65, x + 0.65, -4.25, -4.0, z, over + 0.015)),
+                    ('face_shade', (x - 0.75, x + 0.75, -4.55, -4.45, z, over + 0.02))]
+        for side in (-1, 1):      # a slant face of glass at each corner, its green stripes falling to the outside
+            def span(a, b):
+                return (a, b) if side > 0 else (-b, -a)
+            out.append(('face_glass', (*span(6.2, 8.0), -6.0, top, z, z + 0.01)))
+            for k in range(4):
+                for i in range(6):
+                    high = round(-0.6 - 1.5 * k - 0.3 * i, 2)
+                    low = max(-6.0, round(high - 0.7, 2))
+                    if low < high:
+                        out.append(('face_green', (*span(round(6.2 + 0.3 * i, 2), round(6.2 + 0.3 * (i + 1), 2)), low, high, z, over)))
+        return out
     if kind == 'curtain':      # a drawn drape on the wall, its rod over it
         folds = [('drape', (x, x + 0.2, 0.0, 1.15, 0.0, 0.08 + 0.04 * (i % 2))) for i, x in enumerate((-0.4, -0.2, 0.0, 0.2))]
         return folds + [('metal', (-0.46, 0.46, 1.15, 1.2, 0.0, 0.1))]

@@ -1,4 +1,5 @@
 {"zone": "t007r0804", "firered": "rocket_hideout_b4f", "rows": [
+ {"event": "npc:9", "cell": [11, 17], "why": "FireRed's ball here is taken from the elevator before the grunts fall: ours lay behind their barrier"},
  {"event": "warp:20,23", "cell": [14, 15], "why": "the lift opens into its own hall, not on the stairs side"},
  {"event": "warp:21,23", "cell": [14, 15], "why": "the lift opens into its own hall, not on the stairs side"},
  {"event": "npc:5", "cell": [11, 15], "why": "a door guard beside the shutter, on the lift's side"},
