@@ -2116,3 +2116,15 @@ def test_point_alpha_in_the_signed_form_is_read():
     at = lambda radius: [a for r, a in zip(far, ring['alpha']) if abs(r - radius) < 2.0]
     assert max(at(47.8)) == 0 and max(at(94)) > 0.75 and max(at(162.1)) == 0      # (the points of a ring differ round it)
     assert 'alpha' not in under['Up_under_ring2_p']['mesh']
+
+
+def test_a_child_born_on_a_turning_meshs_points_turns_with_it():
+    """SURF's spray (BUG-5e1a7c43) is born on the rolling crest's own vertices: the crest's turn keys are the spray's birth turn,
+    its own 20 degrees added; a child born of anything else takes none."""
+    crest = {'mesh': {}, 'tilt_frame': True, 'tilt_over': [[0.0, 1.2217, 0.0, 0.0], [220.0, 6.2832, 0.0, 0.0]]}
+    spray = {'shape': 'points', 'tilt': [0.3491, 0.0, 0.0]}
+    lg_particles.child(spray, block(), 0, 300, [1.0, 1.0, 1.0], crest)
+    assert spray['tilt_over'] == [[0.0, 1.5708, 0.0, 0.0], [220.0, 6.6323, 0.0, 0.0]] and 'tilt_frame' not in spray
+    for e, of in ((dict(shape='circle'), crest), (dict(shape='points'), {'mesh': {}, 'tilt_over': crest['tilt_over']}), (dict(shape='points'), None)):
+        lg_particles.child(e, block(), 0, 300, [1.0, 1.0, 1.0], of)
+        assert 'tilt_over' not in e, e
