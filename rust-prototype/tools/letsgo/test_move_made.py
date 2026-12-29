@@ -2523,7 +2523,7 @@ def test_the_command_that_lifts_a_set_of_particles_is_read_by_its_height():
 def test_jump_kicks_foot_on_a_small_foe_is_2_18_of_its_heights_long():
     """D-2145: measured at equal age on Let's Go's frames, the foot on a POLIWAG (0.6 m) is 2.18 of its heights long; ours was 1.80."""
     foot = made.fitted({'steps': [{'do': 'model', 'file': 'ew026_foot_u.gfbmdl'}]})['steps'][0]
-    assert abs(foot['of_body'] * 0.6 / 0.6 - 2.18) < 1e-6
+    assert foot['of_body'] * 0.6 == pytest.approx(2.18 * 0.6), 'metres long on POLIWAG'
 
 
 def test_jump_kicks_foot_is_told_to_be_sized_by_its_foe():
