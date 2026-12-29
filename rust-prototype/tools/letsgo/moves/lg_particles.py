@@ -434,7 +434,7 @@ def strip_alone(e, vertex):
         e['draw'] = 'none'
 
 
-def child(e, block, parent, life, size):
+def child(e, block, parent, life, size, of=None):
     """Adds to the record of a child emitter whose particles bear it (`born_of`, moves/FORM.md): `parent` the parent's place in the
     file's list, `life` the frames that one's particles live, which is as long as the child goes on from each, `size` the parent's.
     With the byte at `CHILD_SCALED` the child is as large as its parent's particle times the rate at `CHILD_RATE`, and its own size
@@ -450,6 +450,18 @@ def child(e, block, parent, life, size):
     e.pop('tilt_frame', None)
     for field, _ in ANIMATION.values():     # keys are by the emitter's frames, and a child's emitter is its parent's particle
         e.pop(field, None)
+    borne_on_a_turning_mesh(e, of)
+
+
+def borne_on_a_turning_mesh(e, of):
+    """A child born on the points of a mesh that turns by the frame (`of`, its parent's record, with `tilt_frame`) is born on the
+    mesh as it stands: the parent's keys turn its birth points, its own tilt added (a reading: SURF's spray is born on the rolling
+    crest's own 2143 vertices, `ew057_base_wave04`, and lay at the rest pose, a white lump beside the foe, BUG-5e1a7c43). The keys
+    count from the effect's start, as the one parent particle's age does where it is born there."""
+    if not of or not of.get('tilt_frame') or 'mesh' not in of or e.get('shape') != 'points':
+        return
+    own = e.get('tilt') or [0.0, 0.0, 0.0]
+    e['tilt_over'] = [[k[0]] + [round(k[1 + a] + own[a], 4) for a in range(3)] for k in of['tilt_over']]
 
 
 def takes_colour(e, parent):
@@ -1006,7 +1018,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                     made['lit'] = [_f(block, 0x680), _f(block, 0x684)]
             as_program(made, block, programs)
             if parents.get(e['at']) in placed:
-                child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'], out[placed[parents[e['at']]]]['size'])
+                child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'], out[placed[parents[e['at']]]]['size'], out[placed[parents[e['at']]]])
                 takes_colour(made, out[placed[parents[e['at']]]])
             if places:
                 where = places_of(block)

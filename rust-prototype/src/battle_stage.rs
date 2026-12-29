@@ -5595,7 +5595,7 @@ mod tests {
         let mut sight = Sight::default();
         for x in -1..=1 {
             let at = STAGE + Vec3::new(x as f32, 0., 3.);
-            sight.add_grass(&tuft(x as f32, 3.), at, Vec3::ZERO);
+            sight.add_grass(&tuft(x as f32, 3.), at, STAGE);
         }
         let mut o = Outdoor { tall: [0.7; 2], watching: Vec::new(), eases: Default::default(), sight, floor: STAGE.y, seen: Default::default(), cleared: Vec::new() };
         let still = (STAGE + Vec3::new(0., 0.8, 5.), STAGE + Vec3::new(0., 0.6, 0.));

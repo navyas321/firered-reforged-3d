@@ -2446,3 +2446,15 @@ def test_superpowers_bands_lie_as_modelled_round_the_feet():
     found = real_emitters('ew276', 'ew276_muzzle_under.ptcl')
     for name in ('zimen_Copy1', 'zimen_Copy1_Copy1', 'zimen_Copy1_Copy2'):
         assert 'turn_random' not in found[name] and not any(v for v, _ in found[name].get('turn3', [])), name
+
+
+def test_a_child_born_on_a_turning_meshs_points_turns_with_it():
+    """SURF's spray (BUG-5e1a7c43) is born on the rolling crest's own vertices: the crest's turn keys are the spray's birth turn,
+    its own 20 degrees added; a child born of anything else takes none."""
+    crest = {'mesh': {}, 'tilt_frame': True, 'tilt_over': [[0.0, 1.2217, 0.0, 0.0], [220.0, 6.2832, 0.0, 0.0]]}
+    spray = {'shape': 'points', 'tilt': [0.3491, 0.0, 0.0]}
+    lg_particles.child(spray, block(), 0, 300, [1.0, 1.0, 1.0], crest)
+    assert spray['tilt_over'] == [[0.0, 1.5708, 0.0, 0.0], [220.0, 6.6323, 0.0, 0.0]] and 'tilt_frame' not in spray
+    for e, of in ((dict(shape='circle'), crest), (dict(shape='points'), {'mesh': {}, 'tilt_over': crest['tilt_over']}), (dict(shape='points'), None)):
+        lg_particles.child(e, block(), 0, 300, [1.0, 1.0, 1.0], of)
+        assert 'tilt_over' not in e, e

@@ -2028,7 +2028,8 @@ mod tests {
         assert!((turned * Vec3::Y).dot(way).abs() > 0.999, "{:?} along {way:?}", turned * Vec3::Y);
         for k in 0..12 {
             let a = k as f32 * std::f32::consts::TAU / 12.;
-            let at = seen(Vec3::from(ring.pos) + turned * Vec3::new(2. * a.cos(), 0., 2. * a.sin()));
+            // (1.57 m: the row's own ring at its size key, 49 cm times 4 times the set's 0.8)
+            let at = seen(Vec3::from(ring.pos) + turned * Vec3::new(1.57 * a.cos(), 0., 1.57 * a.sin()));
             assert!(at[0].abs() < 1. && at[1].abs() < 1., "{at:?}");
         }
         let ball = seen(Vec3::from(ring.pos));
@@ -3644,7 +3645,6 @@ mod surf_sheet_tests {
                 }
             }
             let told = format!("SURF sheet at {frame}: box {low} to {high}, size {:?} deep {}, turn3 {:?} turn {}, eye foot {foot:?}", s.size, s.deep, s.turn3, s.turn);
-            eprintln!("{told}");
             assert!(high.y - low.y <= 0.6 && low.y >= 0. && high.y <= 0.9, "level, at or just over the floor: {told}");
             assert!(low.z <= -0.5 && high.z >= 6.5 && low.x <= -1. && high.x >= 1., "from behind the user to past the foe: {told}");
             assert!((low.x..=high.x).contains(&foot[0]) && (low.z..=high.z).contains(&foot[2]), "under the eye: {told}");
