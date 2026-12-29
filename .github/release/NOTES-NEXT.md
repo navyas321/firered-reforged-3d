@@ -34,6 +34,7 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 
 - The PIKACHU doll in Copycat's room is no longer hidden behind the screen.
 - The gate house on Route 16 has its two windows.
+- The window of the Route 16 gate house stands clear of the red pillar in the wall.
 - The cliff at a coast's corner ends on one edge from the water to the top.
 - The snow lumps, floor cracks, sand, door mats, the Route 16 gate's carpet and loose rocks FireRed draws are there again.
 - A tall cliff corner ends on one edge, with no thin leaning piece beside it.
@@ -42,14 +43,13 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - The display case in Three Island's lab has its round brown thing on a stand.
 - The Sevii harbors have their grey wall box beside the door, not a poster.
 - A move's models have their movements loaded as the battle starts.
-- The second and third pictures a move effect wears are read cell by cell, as the game's files say.
+- SWORDS DANCE shows its hard gold spikes.
 - A cliff's level lawn top, as on Seafoam, is lit the same as the ground beside it.
 - TOXIC and other moves' colour washes keep their hue on pale Pokemon.
 - A move's own model is drawn wherever its movement carries it, not only where it rests.
 - Stones, coins and other solid parts of move effects are solid, no longer see-through.
 - Dark colours in move effects keep their tint.
-- A sheet of pictures in a move effect is timed and slid over the whole sheet, as the game lays it.
-- Move rings and bowls read their signed point colours.
+- DARK PULSE shows its thin magenta and blue ribbons curling round the Pokemon's feet.
 - A move effect's later size steps are taken times the size that stands.
 - Flames and glows of move effects square their pictures and add their colours as the game's program does.
 - On Mt. Ember, Sevault Canyon, Ruin Valley and other places, the sandy way you walk is sand again, apart from the rock beside it.
@@ -82,3 +82,5 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - A line of text in battle no longer blinks away for a moment while it is being written.
 - A battle's text box no longer drops out for a moment between two lines as the battle opens.
 - After you black out, MOM and the NURSE begin to speak only when the room has faded in.
+- In the Safari Zone meadow the camera now rises where a bank hid RED.
+- The odd white square on the floor beside the Ember Spa pool is gone.
