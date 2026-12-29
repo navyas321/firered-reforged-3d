@@ -173,18 +173,16 @@ def parts(kind, length):
     if kind == 'ball_mark':      # FireRed's Poke Ball painted on a floor: a flat square a cell wide whose picture is the round ball, cut to it
         return [('mark_face', (-0.49, 0.49, 0.0, 0.01, -0.49, 0.49))]
     if kind == 'snow_lumps':      # FireRed's two lumps of snow: two round heaps, each on its round shade
-        return [('snow_shade', Heap(-0.38, 0.0, -0.02, 0.03, -0.12, 0.26)), ('snow', Heap(-0.35, -0.03, -0.02, 0.13, -0.09, 0.23)),
-                ('snow_shade', Heap(0.02, 0.34, -0.02, 0.025, -0.32, 0.0)), ('snow', Heap(0.05, 0.31, -0.02, 0.1, -0.29, -0.03))]
+        return [('snow_shade', (-0.38, 0.0, 0.004, 0.004, -0.12, 0.26)), ('snow', Heap(-0.35, -0.03, -0.02, 0.13, -0.09, 0.23)),
+                ('snow_shade', (0.02, 0.34, 0.004, 0.004, -0.32, 0.0)), ('snow', Heap(0.05, 0.31, -0.02, 0.1, -0.29, -0.03))]
     if kind == 'sand_dimples':      # FireRed's speckled patch of pale sand
-        spots = ((-0.3, -0.18), (-0.08, -0.3), (0.16, -0.14), (-0.18, 0.04), (0.04, 0.1), (0.26, 0.2), (-0.1, 0.26))
-        return [('dimple', (x - 0.07, x + 0.07, 0.0, 0.008, z - 0.06, z + 0.06)) for x, z in spots]
+        return [('dimple', (-0.45, 0.45, 0.008, 0.008, -0.45, 0.45))]
     if kind == 'floor_crack':      # FireRed's crack: a dark zigzag
         return [('crack', box) for box in ((-0.36, -0.14, 0.0, 0.008, -0.14, -0.08), (-0.18, -0.12, 0.0, 0.008, -0.1, 0.1),
                                            (-0.14, 0.14, 0.0, 0.008, 0.06, 0.12), (0.1, 0.16, 0.0, 0.008, -0.06, 0.08),
                                            (0.14, 0.38, 0.0, 0.008, -0.08, -0.02), (-0.02, 0.04, 0.0, 0.008, 0.1, 0.3))]
     if kind == 'gravel':      # FireRed's patch of grey gravel, its tip
-        return [('gravel', box) for box in ((-0.3, 0.3, 0.0, 0.008, -0.3, 0.34), (-0.4, -0.3, 0.0, 0.008, -0.12, 0.2),
-                                            (0.3, 0.4, 0.0, 0.008, -0.16, 0.1))]
+        return [('gravel', (-0.4, 0.4, 0.008, 0.008, -0.3, 0.34))]
     if kind == 'door_mat':      # FireRed's red mat at a door, stretched over its cells
         return [('rug_edge', (-0.5, 0.5, 0.0, 0.008, -0.4, 0.4)), ('rug_cloth', (-0.44, 0.44, 0.008, 0.012, -0.3, 0.3))]
     if kind == 'blue_carpet':      # the Route 16 gate's blue carpet, stretched over its cells
@@ -373,6 +371,32 @@ def ball_picture(size=256):
     return out.resize((size, size), Image.LANCZOS)
 
 
+def speck_picture(name, size=128, dots=170, radius=(0.022, 0.045), seed=5):
+    """FireRed's patch of specks: round dots of OWN[name], thick at the middle and thinning outward, the rest clear."""
+    out = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+    draw, rng = ImageDraw.Draw(out), random.Random(seed)
+    for _ in range(dots):
+        reach, turn = 0.44 * size * rng.random(), rng.uniform(0, 2 * math.pi)      # even in the radius: thick at the middle
+        x, y, r = size / 2 + math.cos(turn) * reach, size / 2 + math.sin(turn) * reach, size * rng.uniform(*radius)
+        draw.ellipse((x - r, y - r, x + r, y + r), fill=OWN[name][:3] + (255,))
+    return out
+
+
+def disc_picture(name='snow_shade', size=128):
+    """A flat round disc of OWN[name] for the shade under a heap, its outline not quite round, the rest clear."""
+    out = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+    rng = random.Random(7)
+    rough = [rng.uniform(0.93, 1.0) for _ in range(24)]
+    ImageDraw.Draw(out).polygon([(size / 2 + math.cos(i * math.pi / 12) * size * 0.49 * r, size / 2 + math.sin(i * math.pi / 12) * size * 0.49 * r)
+                                 for i, r in enumerate(rough)], fill=OWN[name][:3] + (255,))
+    return out
+
+
+# a material whose face is cut to a made picture (clear round its shape): {name: the picture's maker}
+SOFT = {'hole_soft': lambda: hole_picture(), 'mark_face': lambda: ball_picture(), 'snow_shade': lambda: disc_picture(),
+        'dimple': lambda: speck_picture('dimple'), 'gravel': lambda: speck_picture('gravel', dots=240, radius=(0.028, 0.055), seed=9)}
+
+
 SHADE_DEEP = 3.5      # cells: the shade over a way in between trees, from the door row's middle to a cell past the closing fir's foot row
 SHADE_DARK = 190      # of 255: its alpha where it is darkest
 
@@ -398,11 +422,11 @@ def own(kind, length):
     folder = tempfile.mkdtemp()
     for name in names:
         picture = (north_picture('brick') if name == 'temple_brick' else north_picture('lattice') if name == 'temple_lattice' else
-                   hole_picture() if name == 'hole_soft' else ball_picture() if name == 'mark_face' else
+                   SOFT[name]() if name in SOFT else
                    shade_band(sides=1.5 / length) if name == 'way_shade' else Image.new('RGBA', (8, 8), OWN[name]))
         picture.save(os.path.join(folder, name + '.png'))
     # clear round the hole and the ball; the shade is laid over the ground by its own alpha (BlendMode 5)
-    cut = lambda n: ((dict(DiscardEnable=True), dict(DiscardValuie=0.5)) if n in ('hole_soft', 'mark_face') else
+    cut = lambda n: ((dict(DiscardEnable=True), dict(DiscardValuie=0.5)) if n in SOFT else
                      ({}, dict(BlendMode=5)) if n == 'way_shade' else
                      # a wall thing takes no shadow, as Let's Go's own: its head, further out than the rest, shaded all of it green
                      (dict(ReceiveShadow=False), {}) if n.startswith('gilt_') else ({}, {}))
@@ -410,5 +434,5 @@ def own(kind, length):
     settings = [dict(name=n, shader='FieldObjectShader', switches=cut(n)[0], values=cut(n)[1], colors={}, render={}, maps=[dict(slot='Texture01', picture=n, sampler={})]) for n in names]
     # the brick picture is one cell's square: a block takes as much of it as it is wide and high
     taken = lambda n, b: (0, 0, b[1] - b[0], b[3] - b[2]) if n == 'temple_brick' else (0, 0, 1, 1)
-    model = built(kind, [(names.index(n), block, taken(n, block)) for n, block in parts(kind, length)], names, materials, [i for i, n in enumerate(names) if n in ('hole_soft', 'mark_face', 'way_shade')])
+    model = built(kind, [(names.index(n), block, taken(n, block)) for n, block in parts(kind, length)], names, materials, [i for i, n in enumerate(names) if n in SOFT or n == 'way_shade'])
     return model, settings, folder

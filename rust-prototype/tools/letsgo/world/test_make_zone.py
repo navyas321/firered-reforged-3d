@@ -7171,7 +7171,7 @@ def test_a_heap_of_snow_is_round_and_soft_no_side_of_it_upright():
     units = make_zone.made_gates.UNITS
     assert all(c[4] > 0.45 for c in corners), 'nothing stands upright: every side slopes'
     assert any(c[4] > 0.999 for c in corners), 'the top is flat-crowned, no sharp edge'
-    for piece in make_zone.made_gates.parts('snow_lumps', 1):
+    for piece in [p for p in make_zone.made_gates.parts('snow_lumps', 1) if isinstance(p[1], make_zone.made_gates.Heap)]:
         x0, x1, y0, y1, z0, z1 = piece[1]
         assert x1 - x0 == pytest.approx(z1 - z0), 'round from above'
         rim = [c for c in corners if c[1] == pytest.approx(y0 * units, abs=0.01) and x0 - 0.001 <= c[0] / units <= x1 + 0.001 and z0 - 0.001 <= c[2] / units <= z1 + 0.001]
@@ -7215,3 +7215,91 @@ def test_a_window_on_a_gate_s_wall_keeps_clear_of_the_column_painted_in_the_wall
     moved = make_zone.clear_of_columns(9.0, 0.8, 8, 10, columns)
     assert 8.4 <= moved <= 8.7 + 1e-6 and moved + 0.4 <= (4 + 0.385) / 0.482 + 1e-3, moved
     assert make_zone.clear_of_columns(9.0, 1.9, 8, 10, columns) == 9.0      # nowhere to go: it stays
+
+
+# The real places' own rows (the standing world, 12-28): cells, walls, floor, heights ("." 0, "h" 50, "1" 100, "q" 25, "t" 75) and the layer's marks.
+RUBY_B3F = dict(floor_kinds={'x': 'stairs', 'c': 'cave', 'l': 'ladder', 'u': 'ladder_up'},
+    cells=['###############################', '###############################', '#####...#.....###.#############', '####....##..##....#############', '#......#.......#....###########', '#.........#.#.####..###########', '######...##..#####........#####', '###################.###......##', '###################.######....#', '###################.######.#.##', '###################.######.#.##', '###################.######.#.##', 'vv###############...#####....##', '#####...............######.####', '###.....###########.######.####', '#####.####################.####', '#####.#####vv#############.####', '####..####################.####', '###....###vv#########......####', '###....############.......#####', '###############################', '###vv##vv######################', '###############################'],
+    walls=['rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr', 'rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr', 'rrrrr   r     rrr rrrrrrrrrrrrr', 'rrrr    rr  rr    rrrrrrrrrrrrr', 'r      r       r    rrrrrrrrrrr', 'r         r r rrrr  rrrrrrrrrrr', 'rrrrrr   rr  rrrrr        rrrrr', 'rrrrrrrrrrrrrrrrrrr rrr      rr', 'rrrrrrrrrrrrrrrrrrr rrrrrr    r', 'rrrrrrrrrrrrrrrrrrr rrrrrr r rr', 'rrrrrrrrrrrrrrrrrrr rrrrrr r rr', 'rrrrrrrrrrrrrrrrrrr rrrrrr r rr', '  rrrrrrrrrrrrrrr   rrrrr    rr', 'rrrrr               rrrrrr rrrr', 'rrr     rrrrrrrrrrr rrrrrr rrrr', 'rrrrr rrrrrrrrrrrrrrrrrrrr rrrr', 'rrrrr rrrrr  rrrrrrrrrrrrr rrrr', 'rrrr  rrrrrrrrrrrrrrrrrrrr rrrr', 'rrr    rrr  rrrrrrrrr      rrrr', 'rrr    rrrrrrrrrrrr       rrrrr', 'rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr', 'rrr  rr  rrrrrrrrrrrrrrrrrrrrrr', 'rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr'],
+    floor=['                               ', '                               ', '     ccc ccccc   c             ', '    cccc  cc  cccc             ', ' uccccc ccccccc cccc           ', ' ccccccccc c c    cc           ', '      ccc  cc     cccccccc     ', '                   c   cccccc  ', '                   c      cccc ', '                   c      c c  ', '                   c      c c  ', '                   c      c c  ', 'cc               ccc     cccc  ', '     ccccccccccccccc      c    ', '   ccccc           c      c    ', '     x                    c    ', '     x     cc             c    ', '    cc                    c    ', '   cccc   cc         cccccc    ', '   cclc            ucccccc     ', '                               ', '   cc  cc                      ', '                               '],
+    heights=['1111111111111111111111111111111', '1111111111111111111111111111111', '1111111111111111111111111111111', '1111111111111111111111111111111', '1111111111111111111111111111111', '1111111111111111111111111111111', '1111111111111111111111111111111', '1111111111111111111111111111111', '1111111111111111111111111111111', '1111111111111111111111111111111', '1111111111111111111111111111111', '1111111111111111111111111111111', '1111111111111111111111111111111', '1111111111111111111111111111111', '1111111111111111111111111111111', '11111t11111..111111111111111111', '1111qqq11......1111111111111111', '...............1111111111111111', '................111111111111111', '...............1111111111111111', '...............1111111111111111', '...............1111111111111111', '...............1111111111111111'],
+    marks=[(7, 0), (12, 0), (2, 1), (19, 1), (26, 4), (2, 7), (9, 7), (15, 7), (9, 10), (14, 10), (22, 10), (6, 11), (2, 12), (30, 13), (12, 14), (10, 16), (18, 16), (28, 20), (0, 21)])
+ICEFALL_1F = dict(floor_kinds={'n': 'thin_ice', 'c': 'cave', 'l': 'ladder', 'u': 'ladder_up'},
+    cells=['####################', '####################', '#############..#####', '#######..###....####', '#######...###...####', '#######....###..####', '###.##..######..####', '###..#.#....##...###', '##...#.#.#..###...##', '##...#......###...##', '##...###..##########', '##...###..<..#######', '##...###..<..#######', '##vvv###..<..#######', '##...###.###########', '##........<.....####', '##........<.....####', '##........<.....####', '####################', '####################'],
+    walls=['rrrrrrrrrrrrrrrrrrrr', 'rrrrrrrrrrrrrrrrrrrr', 'rrrrrrrrrrrrr  rrrrr', 'rrrrrrr  rrr    rrrr', 'rrrrrrr   rrr   rrrr', 'rrrrrrr    rrr  rrrr', 'rrr rr  rrrrrr  rrrr', 'rrr  r r    rr   rrr', 'rr   r r r  rrr   rr', 'rr   r      rrr   rr', 'rr   rrr  rrrrrrrrrr', 'rr   rrr     rrrrrrr', 'rr   rrr     rrrrrrr', 'rr   rrr     rrrrrrr', 'rr   rrr rrrrrrrrrrr', 'rr              rrrr', 'rr              rrrr', 'rr              rrrr', 'rrrrrrrrrrrrrrrrrrrr', 'rrrrrrrrrrrrrrrrrrrr'],
+    floor=['                    ', '                    ', '             cc     ', '       cn   lccc    ', '       ccc   ccc    ', '       cccn   cn    ', '   c  cc      cc    ', '   cc c cccc  ccc   ', '  ucc c c cc   ccc  ', '  ccc ccnncc   cnc  ', '  ccc   nn          ', '  ccc   ccccc       ', '  ccc   ccccl       ', '  ccc   ccccc       ', '  ccc   n           ', '  cccccccccccccc    ', '  cccccccccccccl    ', '  cccccccccccccc    ', '                    ', '                    '],
+    heights=['hhhh................', 'hhhh................', 'hhhh................', 'hhhh................', 'hhhhh...............', 'hhhhh...............', 'hhhhh...............', 'hhhhhh..............', 'hhhhhh..............', 'hhhhhh..............', 'hhhhhh....hhhh......', 'hhhhhhh...hhhhh.....', 'hhhhhhh...hhhhhh....', 'hhhhhhh...hhhhhhhhhh', '..........hhhhhhhhhh', '..........hhhhhhhhhh', '..........hhhhhhhhhh', '..........hhhhhhhhhh', '..........hhhhhhhhhh', '..........hhhhhhhhhh'],
+    marks=[(5, 0), (8, 1), (10, 1), (18, 1), (3, 2), (10, 2), (1, 3), (19, 3), (19, 4), (14, 10), (17, 10), (15, 11), (16, 11), (19, 13), (10, 18), (18, 18), (7, 19), (14, 19)])
+
+
+def _real(row, mark):
+    heights = [[dict(zip('.qht1', (0, 25, 50, 75, 100)))[c] for c in r] for r in row['heights']]
+    zone = dict(zone='z', kind='cave', width=len(row['cells'][0]), height=len(row['cells']), heights=heights,
+                **{k: row[k] for k in ('cells', 'walls', 'floor', 'floor_kinds')})
+    return zone, [[x, z, mark] for x, z in row['marks']]
+
+
+def _level(faces, x, z, y):
+    """Whether (x, z) lies over a level face at the height y."""
+    for face in faces:
+        if all(abs(p[1] - y) < 0.03 for p in face):
+            inside, n = False, len(face)
+            for i in range(n):
+                (ax, az), (bx, bz) = (face[i][0], face[i][2]), (face[(i + 1) % n][0], face[(i + 1) % n][2])
+                if (az > z) != (bz > z) and x < ax + (z - az) / (bz - az) * (bx - ax):
+                    inside = not inside
+            if inside:
+                return True
+    return False
+
+
+def _off_level(zone, marks, tops):
+    """[(x, z)] of the marks whose piece has a part with no level face of its cell's ground under it."""
+    class Pieces:
+        def by_rule(self, kind):
+            return kind, [], 0, True
+
+    faces = [f for fs in make_zone.made_ground.faces(zone, tops).values() for f in fs]
+    out = make_zone.ground_marks(zone, marks, tops, Pieces())[0]
+    assert len(out) == len(marks), 'no mark is dropped'
+    bad = []
+    for (cx, cz, mark), piece in zip(sorted(marks, key=lambda m: (m[2], m[0], m[1])), out):
+        boxes = [b for _, b in make_zone.made_gates.parts(mark, 1)]
+        (x, y, z), (sx, _, sz) = piece['at'], piece['scale']
+        x0, x1 = x + sx * min(b[0] for b in boxes), x + sx * max(b[1] for b in boxes)
+        z0, z1 = z + sz * min(b[4] for b in boxes), z + sz * max(b[5] for b in boxes)
+        assert cx - 0.001 <= x0 and x1 <= cx + 1.001 and cz - 0.001 <= z0 and z1 <= cz + 1.001, ('in its own cell', cx, cz)
+        if not all(_level(faces, x0 + (x1 - x0) * (i + 0.5) / 8, z0 + (z1 - z0) * (j + 0.5) / 8, y - 0.004) for i in range(8) for j in range(8)):
+            bad.append((cx, cz))
+    return bad
+
+
+@pytest.mark.parametrize('row, mark, ridge', [(RUBY_B3F, 'sand_dimples', [(12, 14)]), (ICEFALL_1F, 'snow_lumps', [(10, 2)])])
+def test_every_mark_of_a_real_cave_lies_wholly_on_level_ground(row, mark, ridge):
+    """BUG-5e1a7c34: a mark a cell wide at its cell's highest half hung over the rock's rim. `ridge`: the cell has no level face at all
+    (its ground runs to an edge), so its mark stays at the middle, never dropped."""
+    zone, marks = _real(row, mark)
+    assert len(marks) >= 18 and _off_level(zone, marks, {'r': 1.0}) == ridge
+
+
+def test_a_mark_at_a_rock_s_rim_is_shrunk_onto_the_level_top():
+    zone = dict(zone='z', kind='cave', width=5, height=4, cells=['.....', '.###.', '.###.', '.....'],
+                walls=['     ', ' rrr ', ' rrr ', '     '], heights=[[0] * 5] * 4)
+    assert _off_level(zone, [[1, 1, 'sand_dimples'], [2, 2, 'gravel'], [3, 1, 'snow_lumps']], {'r': 1.0}) == []
+
+
+@pytest.mark.parametrize('mark', ['sand_dimples', 'gravel'])
+def test_a_flat_mark_is_one_cut_face(mark):
+    parts = make_zone.made_gates.parts(mark, 1)
+    assert len(parts) == 1 and parts[0][1][2] == parts[0][1][3], 'one flat face, not boxes'
+    picture = make_zone.made_gates.SOFT[parts[0][0]]()
+    w, h = picture.size
+    alphas = [picture.getpixel((x, y))[3] for x, y in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1))]
+    assert alphas == [0, 0, 0, 0] and picture.getextrema()[3] == (0, 255), 'cut to its shape, clear corners'
+
+
+def test_a_heap_s_shade_is_one_flat_cut_disc():
+    shades = [b for n, b in make_zone.made_gates.parts('snow_lumps', 1) if n == 'snow_shade']
+    assert shades and all(not isinstance(b, make_zone.made_gates.Heap) and b[2] == b[3] for b in shades)
+    disc = make_zone.made_gates.SOFT['snow_shade']()
+    assert disc.getpixel((0, 0))[3] == 0 and disc.getpixel((disc.width // 2, disc.height // 2))[3] == 255

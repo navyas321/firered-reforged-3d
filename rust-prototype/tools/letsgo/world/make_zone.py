@@ -4035,6 +4035,46 @@ def marks_of(world, name):
         return json.load(f).get('marks', [])
 
 
+def level_box(faces, x, z, w, d, top, half_w, half_d, step=16):
+    """(x0, z0, x1, z1) of the box inside the cells (x..x+w, z..z+d) over level `faces` at the height `top` that holds the largest share of a
+    mark `2 * half_w` by `2 * half_d`, the largest such box, or None."""
+    grid = [[False] * (w * step) for _ in range(d * step)]
+    for face in faces:
+        if any(abs(p[1] - top) > 0.03 for p in face):
+            continue
+        xs, zs, n = [p[0] for p in face], [p[2] for p in face], len(face)
+        for j in range(max(0, int((min(zs) - z) * step)), min(d * step, math.ceil((max(zs) - z) * step))):
+            pz = z + (j + 0.5) / step
+            for i in range(max(0, int((min(xs) - x) * step)), min(w * step, math.ceil((max(xs) - x) * step))):
+                px, inside = x + (i + 0.5) / step, False
+                for k in range(n):
+                    a, b = face[k], face[(k + 1) % n]
+                    if (a[2] > pz) != (b[2] > pz) and px < a[0] + (pz - a[2]) / (b[2] - a[2]) * (b[0] - a[0]):
+                        inside = not inside
+                if inside:
+                    grid[j][i] = True
+    best, tall = None, [0] * (w * step)
+    for j, row in enumerate(grid):
+        tall = [h + 1 if g else 0 for h, g in zip(tall, row)]
+        stack = []
+        for i, h in enumerate(tall + [0]):
+            start = i
+            while stack and stack[-1][1] >= h:
+                start, high = stack.pop()
+                wide, deep = (i - start) / step, high / step
+                score = min(1.0, wide / (2 * half_w), deep / (2 * half_d)), wide * deep
+                if best is None or score > best[0]:
+                    best = score, (x + start / step, z + (j + 1 - high) / step, x + i / step, z + (j + 1) / step)
+            stack.append((start, h))
+    if best is None:
+        return None
+    x0, z0, x1, z1 = best[1]
+    return best[1] if min(x1 - x0, z1 - z0) >= LEVEL_LEAST else None
+
+
+LEVEL_LEAST = 0.25      # cells: a level strip narrower than this holds no mark (the cell's ground is a ridge)
+
+
 def ground_marks(zone, marks, tops, pieces):
     """(pieces, files) of the marks `marks`, each on the top of what its cell is drawn with (a rock's top or the floor): made by rule, walked
     over, in FireRed's own colours (R15). A mat a furnished rug already covers a cell of is that rug."""
@@ -4046,6 +4086,7 @@ def ground_marks(zone, marks, tops, pieces):
     if not kinds:
         return [], set()
     half = made_ground.surface(zone, tops)
+    faces = [f for fs in made_ground.faces(zone, tops).values() for f in fs] if set(kinds) - set(STRETCHED_MARKS) else []
     out, files = [], set()
     for mark, cells in sorted(kinds.items()):
         if mark in STRETCHED_MARKS:      # FireRed's mat is wider than its door: the cell between two of its tiles is part of it
@@ -4066,7 +4107,19 @@ def ground_marks(zone, marks, tops, pieces):
             xs, zs = [x for x, _ in run], [z for _, z in run]
             x, z, w, d = min(xs), min(zs), max(xs) - min(xs) + 1, max(zs) - min(zs) + 1
             top = max((half[i, j][0] for cx, cz in run for i in (2 * cx, 2 * cx + 1) for j in (2 * cz, 2 * cz + 1) if (i, j) in half), default=0.0)
-            out.append(dict(model=uri, at=[x + w / 2, round(top + 0.004, 4), z + d / 2], turn=0, scale=[w, 1, d]))
+            at, scale = [x + w / 2, round(top + 0.004, 4), z + d / 2], [w, 1, d]
+            if mark not in STRETCHED_MARKS:      # S3: never hanging over a rim: shrunk evenly into the level part of its own cells
+                boxes = [b for _, b in made_gates.parts(mark, 1)]
+                half_w = w * max(abs(v) for b in boxes for v in b[:2])
+                half_d = d * max(abs(v) for b in boxes for v in b[4:])
+                box = level_box(faces, x, z, w, d, top, half_w, half_d)
+                if box:      # no level ground at all: it stays at its cell's middle, never dropped
+                    x0, z0, x1, z1 = box
+                    shrink = min(1.0, (x1 - x0) / (2 * half_w), (z1 - z0) / (2 * half_d))
+                    if shrink < 1:
+                        at = [round((x0 + x1) / 2, 4), at[1], round((z0 + z1) / 2, 4)]
+                        scale = [round(w * shrink, 4), round(shrink, 4), round(d * shrink, 4)]
+            out.append(dict(model=uri, at=at, turn=0, scale=scale))
     return out, files
 
 
