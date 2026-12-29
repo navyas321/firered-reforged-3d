@@ -6088,6 +6088,7 @@ def made_blocked(rows, zone, pieces, log, hops=None, under=()):
                     tops_, faces_ = made_ground.rock_field(zone) if 'heights' in zone else ({}, {})
                     masses = {c: h for c, h in ({c: f[0] for c, f in faces_.items()} | tops_).items() if c not in under}      # floor was laid there
                     lips = made_ground.lips(cells, zone['heights'], faces_) if faces_ else set()
+                    lips = {c for c in lips if faces_[c][1] == 'rock'}      # a lip in a lawn's own ground is seen by its rock alone
                 if (x, z) in lips:      # a cliff's lip: its drop is seen, and nothing stands above the way (BUG-5e1a7c45)
                     continue
                 # (a fall's cells show nothing of what lies beside them)
