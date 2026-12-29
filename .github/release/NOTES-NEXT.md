@@ -34,6 +34,7 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 
 - The PIKACHU doll in Copycat's room is no longer hidden behind the screen.
 - The gate house on Route 16 has its two windows.
+- The window of the Route 16 gate house stands clear of the red pillar in the wall.
 - The cliff at a coast's corner ends on one edge from the water to the top.
 - The snow lumps, floor cracks, sand, door mats, the Route 16 gate's carpet and loose rocks FireRed draws are there again.
 - A tall cliff corner ends on one edge, with no thin leaning piece beside it.

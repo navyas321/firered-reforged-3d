@@ -7140,3 +7140,13 @@ def test_an_exit_mat_outside_the_floor_lies_on_the_door_s_row_and_gives_way_to_a
     assert mat(dict(zone, tiled_rows=[dict(rule='rug', cells=[2, 2, 1, 1])])) == []
     side = make_zone.ground_marks(zone, [[0, 0, 'door_mat'], [0, 2, 'door_mat']], {}, Pieces())[0]
     assert [(o['at'][0], o['at'][2], o['scale']) for o in side] == [(0.5, 1.5, [1, 1, 3])]
+
+
+def test_a_window_on_a_gate_s_wall_keeps_clear_of_the_column_painted_in_the_wall():
+    """BUG-5e1a7c34: Route 16 gate 1F's right window lay half over the red column of the wall's picture (x 9.10 to 9.57 at the
+    donor's 0.482 pictures a cell); it moves within FireRed's two cells, and the left one stays."""
+    columns = (0.385, 0.611, 0.482)
+    assert make_zone.clear_of_columns(4.0, 0.8, 3, 5, columns) == 4.0
+    moved = make_zone.clear_of_columns(9.0, 0.8, 8, 10, columns)
+    assert 8.4 <= moved <= 8.7 + 1e-6 and moved + 0.4 <= (4 + 0.385) / 0.482 + 1e-3, moved
+    assert make_zone.clear_of_columns(9.0, 1.9, 8, 10, columns) == 9.0      # nowhere to go: it stays
