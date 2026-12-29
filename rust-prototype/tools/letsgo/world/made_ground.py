@@ -572,6 +572,9 @@ def rock_field(zone):
     for cell in lips(cells, heights, out):      # the cliff's own rocky edge: in the way's ground the lip read as open way
         if out[cell][1] in ('path', 'sand'):      # (a lawn's bank shows its own edge)
             out[cell] = (out[cell][0], 'rock')
+    for x, z, side in zone.get('slants', ()):      # behind a slanting coast's cell FireRed draws the cliff's rocky crest (BUG-5e1a7c46)
+        if (x + side, z) in out:
+            out[x + side, z] = (out[x + side, z][0], 'rock')
     return tops, out
 
 
