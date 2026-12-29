@@ -1886,7 +1886,8 @@ mod tests {
         assert!((turned * Vec3::Y).dot(way).abs() > 0.999, "{:?} along {way:?}", turned * Vec3::Y);
         for k in 0..12 {
             let a = k as f32 * std::f32::consts::TAU / 12.;
-            let at = seen(Vec3::from(ring.pos) + turned * Vec3::new(2. * a.cos(), 0., 2. * a.sin()));
+            // (1.57 m: the row's own ring at its size key, 49 cm times 4 times the set's 0.8)
+            let at = seen(Vec3::from(ring.pos) + turned * Vec3::new(1.57 * a.cos(), 0., 1.57 * a.sin()));
             assert!(at[0].abs() < 1. && at[1].abs() < 1., "{at:?}");
         }
         let ball = seen(Vec3::from(ring.pos));
