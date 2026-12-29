@@ -698,6 +698,8 @@ def lay(files, infos, out_dir):
                 sampled(e['picture'], infos.get(name, {}), out_dir)
                 sampled(e['picture']['second'], infos.get(name, {}), out_dir)
                 e['picture']['second']['linear'] = True
+                if 1 in slots or 1 in rgb:      # its program takes the shifted picture times itself (DARK PULSE's haze)
+                    _squared(e['picture']['second'], out_dir, colour_only=1 not in slots)
                 if 'third' in e['picture']:
                     sampled(e['picture']['third'], infos.get(name, {}), out_dir)
                     _shaped(e['picture']['third'], words or {}, 2, infos.get(name, {}), out_dir)

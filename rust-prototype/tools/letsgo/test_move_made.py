@@ -2108,6 +2108,20 @@ def test_a_worn_third_picture_is_squared_and_joined_colours_add_without_a_clip(t
     assert laid()['picture']['second']['colour_join'] == 'add'
 
 
+def test_a_shifted_pictures_colour_is_squared_where_its_program_squares_it(tmp_path):
+    """DARK PULSE's haze (BUG-5e1a7bfe): slot 0 only shifts where slot 1 is read, and the program takes slot 1 times itself. The shift's
+    branch laid both as stored."""
+    from PIL import Image
+    (tmp_path / 'pictures').mkdir()
+    Image.new('RGBA', (4, 4), (128, 128, 128, 128)).save(tmp_path / 'pictures' / 'flow.png')
+    one = lambda: {'file': 'pictures/flow.png', 'across': 1, 'down': 1, 'frames': 1}
+    e = {'name': 'a', 'mesh': {}, 'shift': [0.05, 0.05], 'colour_squared': [1], 'picture': {**one(), 'second': one()}}
+    made.lay({'f.ptcl': [e]}, {'f.ptcl': {}}, str(tmp_path))
+    with Image.open(tmp_path / e['picture']['second']['file']) as img:
+        assert img.convert('RGBA').getpixel((0, 0)) == (64, 64, 64, 128)
+    assert e['picture']['file'] == 'pictures/flow.png', 'the shift is read as stored'
+
+
 def test_a_card_laid_apart_adds_its_colours_without_a_clip_too(tmp_path):
     from PIL import Image
     files, before, manifest, infos = _sky(tmp_path)
