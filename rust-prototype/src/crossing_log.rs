@@ -7,6 +7,9 @@
 //! A `[LONG]` line also names the three timed systems that took the most of the frame, and the frame's parts beside them: the main
 //! world's schedules, what lay outside them, the render world's schedule and its render-graph set (the last frame it finished), the
 //! entities with a place made and dropped, and the asset events. A frame under the limit prints none of it.
+//! `rebuild_flush` is the applying of the commands `rebuild` queued (and their observers). A system that runs inside another one is told in
+//! brackets behind it (`INSIDE`), never beside it. `post_update` is the time from the scene spawner's end to `Last` (animation, transforms,
+//! visibility), with the animation players born in the frame (`new_characters`) beside it.
 use bevy::prelude::*;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use std::collections::VecDeque;
@@ -55,6 +58,9 @@ pub struct Row {
     pub despawned: usize,
     /// Asset events of the frame: meshes, images, materials, scenes.
     pub events: [usize; 4],
+    /// From the scene spawner's end to `Last`, and the animation players born in the frame.
+    pub post_ms: f32,
+    pub new_characters: usize,
 }
 
 impl Row {
@@ -89,11 +95,17 @@ pub fn line(map: &str, k: i64, r: &Row) -> String {
     )
 }
 
+/// The timed systems that run inside another one: (the inner one, the one it runs in).
+const INSIDE: [(&str, &str); 1] = [("zone_spawn", "rebuild")];
+fn outer(name: &str) -> Option<&'static str> {
+    INSIDE.iter().find(|(inner, _)| *inner == name).map(|(_, o)| *o)
+}
+
 /// The two slowest timed systems that have no column of their own on an `[XFRAME]` line, `name:ms`.
 fn other(r: &Row) -> String {
     let mut rest: Vec<_> = r.systems.iter().filter(|(n, _)| !["rebuild", "keep_scenes", "release_pieces", "settle"].contains(n)).collect();
     rest.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let top: Vec<String> = rest.iter().take(2).map(|(n, ms)| format!("{n}:{ms:.1}")).collect();
+    let top: Vec<String> = rest.iter().take(2).map(|(n, ms)| outer(n).map_or_else(|| format!("{n}:{ms:.1}"), |o| format!("in_{o}/{n}:{ms:.1}"))).collect();
     if top.is_empty() { "none".to_string() } else { top.join(",") }
 }
 
@@ -111,15 +123,24 @@ pub fn long_line(r: &Row) -> String {
 
 /// The end of a `[LONG]` line: where else the frame's time may have gone.
 fn parts(r: &Row) -> String {
-    let mut by_time = r.systems.clone();
+    let held = |name: &str| r.systems.iter().any(|(n, _)| *n == name);
+    let mut by_time: Vec<_> = r.systems.iter().filter(|(n, _)| !outer(n).is_some_and(held)).collect();
     by_time.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let top: Vec<String> = by_time.iter().take(3).map(|(n, ms)| format!("{n}:{ms:.1}")).collect();
+    let top: Vec<String> = by_time
+        .iter()
+        .take(3)
+        .map(|(n, ms)| {
+            let inner: Vec<String> = r.systems.iter().filter(|(i, _)| outer(i) == Some(*n)).map(|(i, ms)| format!("{i}:{ms:.1}")).collect();
+            let inner = if inner.is_empty() { String::new() } else { format!("[{}]", inner.join(",")) };
+            format!("{n}:{ms:.1}{inner}")
+        })
+        .collect();
     let top = if top.is_empty() { "none".to_string() } else { top.join(",") };
     let [mesh, image, material, scene] = r.events;
     let stages: String = STAGE_NAMES.iter().zip(r.stages).map(|(name, ms)| format!(" {name}={ms:.2}")).collect();
     format!(
-        " top={top} main={:.2} outside_main={:.2} render={:.2} render_graph={:.2} entities=+{}/-{} events=mesh:{mesh},image:{image},material:{material},scene:{scene} extract={:.2}{stages} pipelines_new={}",
-        r.main_ms, (r.frame_ms - r.main_ms).max(0.), r.render_ms, r.graph_ms, r.spawned, r.despawned, r.extract_ms, r.pipelines_new
+        " top={top} main={:.2} outside_main={:.2} render={:.2} render_graph={:.2} entities=+{}/-{} events=mesh:{mesh},image:{image},material:{material},scene:{scene} extract={:.2}{stages} pipelines_new={} post_update={:.2} new_characters={}",
+        r.main_ms, (r.frame_ms - r.main_ms).max(0.), r.render_ms, r.graph_ms, r.spawned, r.despawned, r.extract_ms, r.pipelines_new, r.post_ms, r.new_characters
     )
 }
 
@@ -176,6 +197,8 @@ struct State {
     last: Option<Instant>,
     spawn_from: Option<Instant>,
     main_from: Option<Instant>,
+    post_from: Option<Instant>,
+    flush_from: Option<Instant>,
     render_from: Option<Instant>,
     graph_from: Option<Instant>,
     render_ms: f32,
@@ -195,7 +218,7 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
     let mut g = STATE.lock().ok()?;
-    let s = g.get_or_insert_with(|| State { window: Window::default(), cur: Row::default(), last: None, spawn_from: None, main_from: None, render_from: None, graph_from: None, render_ms: 0., graph_ms: 0., extract_ms: 0., mark: None, stages_now: [0.; STAGES], stages: [0.; STAGES], pipelines_new: 0, pipelines: 0, materials: 0 });
+    let s = g.get_or_insert_with(|| State { window: Window::default(), cur: Row::default(), last: None, spawn_from: None, main_from: None, post_from: None, flush_from: None, render_from: None, graph_from: None, render_ms: 0., graph_ms: 0., extract_ms: 0., mark: None, stages_now: [0.; STAGES], stages: [0.; STAGES], pipelines_new: 0, pipelines: 0, materials: 0 });
     Some(f(s))
 }
 
@@ -230,6 +253,26 @@ pub fn spawn_end() {
         if let Some(t) = s.spawn_from.take() {
             s.cur.spawn_ms += t.elapsed().as_secs_f32() * 1000.;
         }
+        s.post_from = Some(Instant::now());
+    });
+}
+fn post_end() {
+    with(|s| s.post_from.take().map(|t| s.cur.post_ms = ms_since(t)));
+}
+/// A stamp among `rebuild`'s own commands: queued ahead of its first and behind its last, so that the two bracket the applying of them
+/// all (and their observers), told as `rebuild_flush`.
+pub fn flush_from(c: &mut Commands) {
+    c.queue(|_: &mut World| {
+        with(|s| s.flush_from = Some(Instant::now()));
+    });
+}
+pub fn flush_to(c: &mut Commands) {
+    c.queue(|_: &mut World| {
+        with(|s| {
+            if let Some(t) = s.flush_from.take() {
+                s.cur.note("rebuild_flush", ms_since(t));
+            }
+        });
     });
 }
 
@@ -291,6 +334,7 @@ fn count_pipelines(cache: Res<bevy::render::render_resource::PipelineCache>) {
 /// What the frame made, dropped and was told about its assets.
 fn count_changes(
     spawned: Query<(), Added<Transform>>,
+    characters: Query<(), Added<AnimationPlayer>>,
     mut despawned: RemovedComponents<Transform>,
     mut meshes: MessageReader<AssetEvent<Mesh>>,
     mut images: MessageReader<AssetEvent<Image>>,
@@ -299,13 +343,14 @@ fn count_changes(
 ) {
     let (made, gone) = (spawned.iter().count(), despawned.read().count());
     let events = [meshes.read().count(), images.read().count(), materials.read().count(), scenes.read().count()];
-    with(|s| (s.cur.spawned, s.cur.despawned, s.cur.events) = (made, gone, events));
+    let born = characters.iter().count();
+    with(|s| (s.cur.spawned, s.cur.despawned, s.cur.events, s.cur.new_characters) = (made, gone, events, born));
 }
 
 /// The log's systems, in the main world and (where there is one) the render world.
 pub fn install(app: &mut App) {
     app.add_systems(First, main_start)
-        .add_systems(Last, (count_changes, frame_end).chain())
+        .add_systems(Last, (post_end, count_changes, frame_end).chain())
         .add_systems(bevy::app::SpawnScene, (spawn_start.before(bevy::scene::scene_spawner), spawn_end.after(bevy::scene::scene_spawner_system)));
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render.add_systems(
@@ -380,12 +425,12 @@ mod tests {
 
     #[test]
     fn a_long_frame_names_its_three_slowest_systems_and_the_parts_beside_them() {
-        let mut r = Row { frame_ms: 200.0, main_ms: 40.0, render_ms: 150.0, graph_ms: 140.0, spawned: 3, despawned: 1, events: [2, 0, 4, 1], extract_ms: 4.0, stages: [12.0, 30.0, 2.0, 7.5], pipelines_new: 3, prepared: 16, ..Default::default() };
+        let mut r = Row { frame_ms: 200.0, main_ms: 40.0, render_ms: 150.0, graph_ms: 140.0, spawned: 3, despawned: 1, events: [2, 0, 4, 1], extract_ms: 4.0, stages: [12.0, 30.0, 2.0, 7.5], pipelines_new: 3, prepared: 16, post_ms: 21.0, new_characters: 14, ..Default::default() };
         for (name, ms) in [("zone_spawn", 6.0), ("rebuild", 9.0), ("hold_textures", 1.0), ("zone_spawn", 5.0), ("settle", 2.0)] {
             r.note(name, ms);
         }
         let line = long_line(&r);
-        assert!(line.ends_with(" top=zone_spawn:11.0,rebuild:9.0,settle:2.0 main=40.00 outside_main=160.00 render=150.00 render_graph=140.00 entities=+3/-1 events=mesh:2,image:0,material:4,scene:1 extract=4.00 assets=12.00 specialize=30.00 queue=2.00 prepare=7.50 pipelines_new=3"), "{line}");
+        assert!(line.ends_with(" top=rebuild:9.0[zone_spawn:11.0],settle:2.0,hold_textures:1.0 main=40.00 outside_main=160.00 render=150.00 render_graph=140.00 entities=+3/-1 events=mesh:2,image:0,material:4,scene:1 extract=4.00 assets=12.00 specialize=30.00 queue=2.00 prepare=7.50 pipelines_new=3 post_update=21.00 new_characters=14"), "{line}");
         assert!(long_line(&Row::default()).contains(" top=none "));
         assert!(Window::default().end_frame(Row { frame_ms: LONG_FRAME_MS - 1.0, ..r }).is_empty());
     }
@@ -411,12 +456,25 @@ mod tests {
     }
 
     #[test]
+    fn the_applying_of_the_commands_between_the_two_stamps_is_timed() {
+        let mut app = App::new();
+        app.add_systems(Update, |mut c: Commands| {
+            flush_from(&mut c);
+            c.queue(|_: &mut World| std::thread::sleep(std::time::Duration::from_millis(20)));
+            flush_to(&mut c);
+        });
+        app.update();
+        let timed = with(|s| s.cur.systems.iter().find(|(n, _)| *n == "rebuild_flush").map(|(_, ms)| *ms)).flatten();
+        assert!(timed.is_some_and(|ms| ms >= 19.0), "{timed:?}");
+    }
+
+    #[test]
     fn a_crossing_line_names_the_two_slowest_systems_without_a_column() {
         let mut r = Row::default();
         for (name, ms) in [("rebuild", 30.0), ("zone_spawn", 6.0), ("own_ground", 1.0), ("zones_ahead", 9.0), ("zone_spawn", 5.0)] {
             r.note(name, ms);
         }
-        assert!(line("vermilion", 0, &r).contains(" settle=0.00 other=zone_spawn:11.0,zones_ahead:9.0 spawn="), "{}", line("vermilion", 0, &r));
+        assert!(line("vermilion", 0, &r).contains(" settle=0.00 other=in_rebuild/zone_spawn:11.0,zones_ahead:9.0 spawn="), "{}", line("vermilion", 0, &r));
         assert!(line("vermilion", 0, &Row::default()).contains(" other=none "));
     }
 }

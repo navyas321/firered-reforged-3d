@@ -6462,6 +6462,7 @@ pub(super) fn rebuild(
         return;
     }
     s.dirty = false;
+    super::crossing_log::flush_from(&mut c);
     let m = s.world.map(&s.game.map);
     let inside = m.indoor;
     // A made zone (world_zone.rs) is drawn from its own files (zone_scene::spawn): nothing below builds anything from its cells.
@@ -6883,6 +6884,7 @@ pub(super) fn rebuild(
     sp.total = started.elapsed().as_secs_f32() * 1000.;
     eprintln!("[SPANS] {}{}: total {:.1} ms = terrain {:.1} + scenery {:.1} (scene-queue {:.1}, border-fill {:.1}) + people {:.1} + models {:.1} (queue time; the scenes they name are made later)", m.id, if crossing { " (crossing)" } else { "" }, sp.total, sp.terrain, sp.scenery, sp.scene_queue, sp.border_fill, sp.people, sp.models);
     super::stutter_smoke::record_spans(sp);
+    super::crossing_log::flush_to(&mut c);
 }
 /// The stand-in block of a person or a placed Pokemon is drawn when there is no model for it, when its models are off, or when its
 /// load FAILED; never while the model is loading (nobody is seen as a block that turns into a person) and not once it is drawn.
