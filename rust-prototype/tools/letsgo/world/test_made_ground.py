@@ -2145,3 +2145,11 @@ def test_a_slanting_coast_is_one_slanting_line(side):
         assert lawn(across(x), z), (x, z)
     for x, z in ((2.42, 3.4), (2.6, 3.25), (3.25, 2.6), (4.42, 1.45)):
         assert not lawn(across(x), z), (x, z)
+
+
+def test_the_floor_round_a_flat_hole_is_its_neighbours_ground():
+    """BUG-5e1a7c22: a hole FireRed draws in a floor got no floor tile, so the wall's mesh showed as a pale square round its soft edge."""
+    for kind, letter in (('cave', 'c'), ('pale', 'e')):
+        zone = _cave('.....', '.....', '.....', floor=[letter * 5, letter * 2 + 'o' + letter * 2, letter * 5], floor_kinds={letter: kind, 'o': 'pit'})
+        half = made_ground.surface(zone, TOPS)
+        assert {half[i, j][1] for i in (4, 5) for j in (2, 3)} == {kind}, kind
