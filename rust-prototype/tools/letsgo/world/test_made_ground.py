@@ -2177,3 +2177,17 @@ def test_the_floor_round_a_flat_hole_is_its_neighbours_ground():
         zone = _cave('.....', '.....', '.....', floor=[letter * 5, letter * 2 + 'o' + letter * 2, letter * 5], floor_kinds={letter: kind, 'o': 'pit'})
         half = made_ground.surface(zone, TOPS)
         assert {half[i, j][1] for i in (4, 5) for j in (2, 3)} == {kind}, kind
+
+
+# BUG-5e1a7bc1's pieces left after rules A to F (reports/tall-pieces-left-1228.md, 12-28 20:3x): one field a kind, from the real cells.
+LEFT = {      # NW, NE, SW, SE
+    'square_ruin_35_10': [(0.31, G), (0.31, G), (1.81, G), (1.81, R)],      # walked ground on the wall's line: base_point keeps it upright
+    'cornerwise_sevault_8_25': [(4.31, R), (1.31, 'tall'), (3.43, R), (4.31, R)],      # two highest cornerwise: no one corner line
+    'low_kindle_19_104': [(0.31, 'sand'), (0.1, B), (1.31, 'sand'), (1.31, R)],      # two low heights (sand and bed): no one foot
+}
+
+
+@pytest.mark.parametrize('name', sorted(LEFT))
+def test_the_tall_pieces_left_have_no_piece_on_one_foot(monkeypatch, name):
+    zone = block_field(monkeypatch, LEFT[name])
+    assert not tall_on_one_foot(zone)
