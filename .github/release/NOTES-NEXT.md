@@ -63,3 +63,4 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - On Birth Island, Cape Brink and two other shores, a slanting coast is one slanting cliff, not a flight of square corners.
 - Where the camera climbs to see over rocks or a house, it now does so for the last step and the corners of the walk too.
 - In the Safari Zone meadow the camera now rises where a bank hid RED.
+- The odd white square on the floor beside the Ember Spa pool is gone.
