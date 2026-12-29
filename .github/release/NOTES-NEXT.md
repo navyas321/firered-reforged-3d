@@ -49,7 +49,6 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - Behind a house or a rock the camera now rises far enough to show RED and his bag.
 - On Birth Island, Cape Brink and two other shores, a slanting coast is one slanting cliff, not a flight of square corners.
 - Where the camera climbs to see over rocks or a house, it now does so for the last step and the corners of the walk too.
-- An item on a table or desk rests on its top.
 - No ridge of rock stands on a way where the ground falls away beside it.
 - Beside a stair on Mt. Ember a rock now stands where you can't walk.
 - The display case in Three Island's lab holds a rock, as FireRed's does.
@@ -62,6 +61,7 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - Walking into or out of a spot with its own camera view, the camera now starts to move as gently as it stops.
 - After you black out, MOM and the NURSE begin to speak only when the room has faded in.
 - In the Safari Zone meadow the camera now rises where a bank hid RED.
+- No black slab hangs over a counter in the Trainer Tower and a few other rooms.
 - The Safari Zone's raised ways have no pale band along their edges.
 - The odd white square on the floor beside the Ember Spa pool is gone.
 - The foam on sea rocks, shores and the feet of waterfalls is now drawn by Let's Go's own sum: whiter.
