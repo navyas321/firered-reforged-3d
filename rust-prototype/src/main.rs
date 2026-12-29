@@ -1516,6 +1516,7 @@ fn main() {
         .add_systems(Startup, letsgo_material::lowered_shader)
         // A made move's two-colour particles.
         .add_plugins(made_material::plugin())
+        .add_plugins(made_material::program_plugin())
         .add_plugins(scene_depth::SceneDepthPlugin)
         .add_plugins(bend_layer::BendLayerPlugin)
         .add_plugins(screen_layer::ScreenLayerPlugin)
@@ -1888,6 +1889,8 @@ fn update_systems(app: &mut App) {
         .add_systems(Update, battle_stage::move_stage.after(made_play::draw))
         .add_systems(Update, made_play::pose.after(made_play::draw))
         .add_systems(Update, made_play::glow.before(letsgo_material::swap))
+        .add_systems(Update, made_play::wear_programs.before(letsgo_material::swap))
+        .add_systems(Update, made_play::program_pose.after(made_play::draw))
         // The screen's feedback of a made move (feedback.rs).
         .add_systems(Update, feedback::update.after(made_play::draw))
         .add_systems(Update, made_play::glare)
