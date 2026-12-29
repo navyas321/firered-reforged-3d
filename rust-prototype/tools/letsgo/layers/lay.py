@@ -9,6 +9,7 @@ import sys
 
 import alias
 import anchors
+import asked
 import audience
 import close
 import gates
@@ -50,6 +51,7 @@ def lay(world, data, read, rows=alias.ROWS, only=None):
     mine += gates.unwritten_of(world, maps, field)      # after every pass that moves a gate or shuts a cell
     mine += gates.ways_shut_of(world, maps, field)      # after every pass that moves a gate
     gates.mark_ours(world)      # after every pass that places a piece
+    mine.append(asked.lay(world, maps))      # after every pass that moves a person or shuts a cell
     return "\n".join([plan.report(got)] + left + mine)
 
 
