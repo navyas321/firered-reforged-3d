@@ -6652,6 +6652,29 @@ def moored(cells, spot, path):
     return [round(c - way * gap, 4) if i == axis else c for i, c in enumerate(sunk)]
 
 
+def over_cells(path, at, turn, scale, cells):
+    """Where a gate's piece stands (its made piece at `path`): a Let's Go object has its own place and its model its own middle, which may lie
+    beside the cells it shuts (BUG-5e1a7c49: Victory Road 1F and 3F, the Game Corner's poster wall). A piece that lies over half of its cells
+    along both sides (a cover wider than them), or whose box has its middle over them (a thin leaf on a cell's edge), stands where it is;
+    else it is moved over the cells' middle."""
+    with open(path, 'rb') as f:
+        points = [c for _, three in made_triangles(f.read(), at, turn, scale) for c in three]
+    if not points:
+        return at
+    off, lies = [], True
+    for i, k in ((0, 0), (2, 1)):
+        low, high = min(p[i] for p in points), max(p[i] for p in points)
+        first, last = min(c[k] for c in cells), max(c[k] for c in cells) + 1
+        lies = lies and min(high, last) - max(low, first) >= (last - first) / 2
+        off.append((i, (first + last) / 2 - (low + high) / 2, (last - first) / 2 + 0.05))
+    if lies or all(abs(move) <= within for _, move, within in off):
+        return at
+    moved = list(at)
+    for i, move, _ in off:
+        moved[i] = round(moved[i] + move, 4)
+    return moved
+
+
 def afloat(cells, spot, path):
     """Where a water plant (its `spot`, its made piece at `path`) stands: never over a walked cell. It is moved off one by as much as it reaches
     over it, the shorter way; None where no water near holds it."""
@@ -6736,6 +6759,8 @@ def place(zone, pieces, log, shut=None, taken=None, idle=()):
             if all(over_walked(zone['cells'], data, a, spot.get('turn', 0), spot.get('scale', [1, 1, 1])) for a in at):
                 log('world: %s: %s stands lifted (%s)' % (zone.get('zone'), spot['model'], spot['id']))
                 continue
+        if gate and spot.get('kind') == 'object':
+            at = [over_cells(os.path.join(pieces.world, uri), a, spot.get('turn', 0), spot.get('scale', [1, 1, 1]), gate) for a in at]
         out += [dict(model=uri, at=a, turn=spot.get('turn', 0), scale=spot.get('scale', [1, 1, 1]), **({'gate': gate} if gate else {}),
                      **({'removable': gone} if gone else {}),
                      **({'heal': pieces.heal()} if spot['model'] == 'pc_machine.gfbmdl' else {})) for a in at]

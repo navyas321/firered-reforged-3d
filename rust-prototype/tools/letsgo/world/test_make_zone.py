@@ -7140,3 +7140,17 @@ def test_an_exit_mat_outside_the_floor_lies_on_the_door_s_row_and_gives_way_to_a
     assert mat(dict(zone, tiled_rows=[dict(rule='rug', cells=[2, 2, 1, 1])])) == []
     side = make_zone.ground_marks(zone, [[0, 0, 'door_mat'], [0, 2, 'door_mat']], {}, Pieces())[0]
     assert [(o['at'][0], o['at'][2], o['scale']) for o in side] == [(0.5, 1.5, [1, 1, 3])]
+
+
+def test_a_gate_s_piece_stands_over_the_cells_it_shuts(tmp_path, monkeypatch):
+    """BUG-5e1a7c49: a box beside its cells is moved over them; a leaf on a cell's edge, and a piece over all its cells, stay."""
+    (tmp_path / 'p.glb').write_bytes(b'x')
+    box = {}
+    monkeypatch.setattr(make_zone, 'made_triangles', lambda data, at, turn, scale: [(0, [(at[0] + x, 0.0, at[2] + z) for x in box['x'] for z in box['z']])])
+    of = lambda x, z, at, cells: (box.update(x=x, z=z), make_zone.over_cells(str(tmp_path / 'p.glb'), at, 0, [1, 1, 1], cells))[1]
+    assert of((-0.48, 0.47), (-1.27, 1.28), [16.5, 1.0, 18.0], [[15, 17], [15, 18]]) == [15.505, 1.0, 17.995]      # one column east
+    assert of((-0.48, 0.45), (-1.27, 1.28), [15.5, 1.0, 23.0], [[16, 22], [16, 23]]) == [16.515, 1.0, 22.995]      # one column west
+    assert of((0.0, 1.5), (0.0, 0.01), [5.15, 0.0, 5.5], [[4, 6], [5, 6]]) == [4.25, 0.0, 6.495]      # half a cell north
+    assert of((-0.05, 0.06), (-1.0, 1.0), [14.0, 0.0, 4.5], [[13, 2], [13, 6]]) == [14.0, 0.0, 4.5]      # a thin leaf on its cell's edge
+    assert of((-4.5, 4.5), (-3.5, 4.0), [42.5, 0.0, 38.0], [[42, 39]]) == [42.5, 0.0, 38.0]      # over all its cells
+    assert of((0.0, 2.8), (-4.5, 0.0), [0.1, 0.12, 5], [[0, 4]]) == [0.1, 0.12, 5]      # a cover wider than its cell
