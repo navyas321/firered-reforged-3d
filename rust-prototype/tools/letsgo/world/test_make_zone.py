@@ -3708,6 +3708,27 @@ def test_a_rock_a_layer_shuts_on_land_is_a_boulder_and_only_in_water_a_sea_rock(
     assert [p['model'] for p in made if p['at'][0] > 2] == ['searock']
 
 
+def test_a_face_turned_from_the_camera_hides_no_cell_it_stands_behind(monkeypatch):
+    """BUG-5e1a7c46, Mt. Ember (27,49): a level rock cell between the walk north of it and higher rock south of it. The camera looks north and
+    never sees that face, so the cell read as open floor: it takes a rock. With the higher rock north of it the face is seen, and it takes none."""
+    class Pieces:
+        made, low = {('dress', 'town'): (dict(wall='tree', edges={}), set())}, {}
+
+        def boulder(self, zone, which, skin=None, small=False):
+            return 'pieces/boulder.glb', set(), 1, True
+
+        def piece(self, *a, **k):
+            return None
+
+    def stand(high):
+        monkeypatch.setattr(make_zone.made_ground, 'rock_field', lambda zone: ({}, {(1, 1): (0.0, 'rock'), (1, high): (1.0, 'rock')}))
+        cells = [''.join('#' if (x, z) in ((1, 1), (1, high)) else '.' for x in range(3)) for z in range(3)]
+        zone = dict(zone='z', kind='route', cells=cells, walls=[''.join('r' if c == '#' else ' ' for c in row) for row in cells], heights=[[0] * 3] * 3)
+        return [p['model'] for p in make_zone.made_blocked([dict(cell=[1, 1], what='wall')], zone, Pieces(), print)[0]]
+    assert stand(2) == ['pieces/boulder.glb']
+    assert stand(0) == []
+
+
 def test_a_boulder_is_what_fire_red_draws_as_one_and_a_ledge_takes_no_rock():
     """Kindle Road's boulders stood as green shrubs, and pointed rocks stood in the corners and side runs of ledges (BUG-5e1a7bbb): the size of
     a group of rock cells told the two apart, and told them wrong both ways. FireRed's tile says which is which."""
@@ -7086,3 +7107,77 @@ def test_a_walked_cell_under_a_drawn_lawn_is_stood_on_the_lawn(tmp_path, monkeyp
     assert out['heights'] == [[0, 50, 0, 0, 48, 0]] and zone['heights'] == [[0, 0, 0, 0, 0, 0]]
     assert json.loads((tmp_path / 'zones' / 'town.json').read_text())['heights'] == out['heights']
     assert any('2 walked cells' in line for line in said), said
+
+
+def test_a_cell_the_layer_opens_is_walked_and_stood_on_its_lawn_and_a_bench_is_no_ground(tmp_path, monkeypatch):
+    """BUG-5e1a7c3a, the Safari meadow: the layer opens its pens' cells ('open'), the zone holds them shut, so RED stood in the lawn there. A
+    bench over a cell is no ground."""
+    import numpy as np
+    flat = lambda x0, x1, y: [[(x0, y, 0), (x1, y, 0), (x1, y, 1)], [(x0, y, 0), (x1, y, 1), (x0, y, 1)]]
+    drawn = [('grass01', flat(0, 3, 0.0)), ('grass01', flat(1, 2, 0.94)), ('roadbench02', flat(2, 3, 0.5))]
+    monkeypatch.setattr(make_zone, 'drawn_around', lambda *a: [(m, np.array(t, float)) for m, t in drawn])
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'meadow.json').write_text(json.dumps({'open': [[1, 0], [2, 0]]}))
+    zone = {'cells': ['###'], 'heights': [[0, 0, 0]]}
+    assert make_zone.stood_on_lawn(str(tmp_path), 'meadow', zone, lambda line: None)['heights'] == [[0, 94, 0]]
+
+
+def test_a_mark_lies_on_the_top_of_what_its_cell_is_drawn_with_and_a_run_of_mat_cells_is_one_mat():
+    asked = []
+
+    class Pieces:
+        low = {}
+
+        def by_rule(self, kind):
+            asked.append(kind)
+            return 'pieces/%s.glb' % kind, ['pictures/%s.png' % kind], 0, True
+
+    zone = dict(zone='isle', kind='cave', width=6, height=3, cells=['######', '......', '......'], walls=['rrrrrr', '      ', '      '],
+                heights=[[0] * 6] * 3)
+    marks = [[1, 0, 'snow_lumps'], [1, 2, 'door_mat'], [3, 2, 'door_mat']]
+    out, files = make_zone.ground_marks(zone, marks, {'r': 1.0}, Pieces())
+    at = {p['model']: (p['at'], p['scale']) for p in out}
+    top = make_zone.made_ground.surface(zone, {'r': 1.0})[2, 0][0]
+    assert at['pieces/snow_lumps.glb'][0][1] > top - 0.001 and top > 0.5, 'on the rock, not inside it'
+    assert at['pieces/door_mat.glb'] == ([2.5, 0.004, 2.5], [3, 1, 1]) and len(out) == 2 and len(files) == 4
+
+
+def test_every_mark_s_kind_is_a_shape_of_its_own_in_its_own_colours():
+    for kind in ('snow_lumps', 'sand_dimples', 'floor_crack', 'gravel', 'door_mat', 'blue_carpet'):
+        shape = make_zone.made_gates.parts(kind, 1)
+        assert shape and all(name in make_zone.made_gates.OWN and box[3] <= 0.3 and -0.5 <= box[0] < box[1] <= 0.5 for name, box in shape), kind
+
+
+def test_an_exit_mat_outside_the_floor_lies_on_the_door_s_row_and_gives_way_to_a_rug_there():
+    """FireRed draws the mat half on the door's row and half below the room, where ours has no floor; a side door's mat runs down its cells."""
+    class Pieces:
+        def by_rule(self, kind):
+            return kind, [], 0, True
+
+    zone = dict(zone='isle', kind='room', width=7, height=4, cells=['.......', '.......', '.......', '#######'])
+    mat = lambda z: [(o['at'][0], o['at'][2], o['scale'][0], o['scale'][2]) for o in make_zone.ground_marks(z, [[1, 3, 'door_mat'], [3, 3, 'door_mat']], {}, Pieces())[0]]
+    assert mat(zone) == [(2.5, 2.5, 3, 1)]
+    assert mat(dict(zone, tiled_rows=[dict(rule='rug', cells=[2, 2, 1, 1])])) == []
+    side = make_zone.ground_marks(zone, [[0, 0, 'door_mat'], [0, 2, 'door_mat']], {}, Pieces())[0]
+    assert [(o['at'][0], o['at'][2], o['scale']) for o in side] == [(0.5, 1.5, [1, 1, 3])]
+
+
+def test_one_great_tree_of_three_cells_by_two_stands_once():
+    """BUG-5e1a7c48, Birth Island's tip: FireRed draws one large tree over three cells by two; a clump of four small ones stood there."""
+    zone = dict(zone='z', cells=['.....', '.###.', '.###.', '.....'], walls=['     ', ' ttt ', ' ttt ', '     '])
+    dress = dict(floor=dict(ground='g'), wall='tree', wall_scale=0.5, wall_lift=0.0)
+    stood = [p for p in make_zone.dressed(zone, dress, ground=False) if p['model'] == 'tree']
+    assert [(p['at'], p['scale'][0]) for p in stood] == [([2.5, 0.0, 2.0], 0.75)]
+    wide = dict(zone='z', cells=['......', '.####.', '.####.', '......'], walls=['      ', ' tttt ', ' tttt ', '      '])
+    assert len([p for p in make_zone.dressed(wide, dress, ground=False) if p['model'] == 'tree']) == 2, 'four wide: two trees of two, as before'
+
+
+def test_a_window_on_a_gate_s_wall_keeps_clear_of_the_column_painted_in_the_wall():
+    """BUG-5e1a7c34: Route 16 gate 1F's right window lay half over the red column of the wall's picture (x 9.10 to 9.57 at the
+    donor's 0.482 pictures a cell); it moves within FireRed's two cells, and the left one stays."""
+    columns = (0.385, 0.611, 0.482)
+    assert make_zone.clear_of_columns(4.0, 0.8, 3, 5, columns) == 4.0
+    moved = make_zone.clear_of_columns(9.0, 0.8, 8, 10, columns)
+    assert 8.4 <= moved <= 8.7 + 1e-6 and moved + 0.4 <= (4 + 0.385) / 0.482 + 1e-3, moved
+    assert make_zone.clear_of_columns(9.0, 1.9, 8, 10, columns) == 9.0      # nowhere to go: it stays

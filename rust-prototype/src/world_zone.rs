@@ -982,19 +982,21 @@ pub fn sea(folder: &Path, zone: &str) -> Vec<Side> {
 pub const FURNITURE_MOST: f32 = 1.5;
 /// The most a thing on a walked cell is lifted onto what is drawn over the ground there: a stair's tread, not a table.
 pub const STEP_MOST: f32 = 0.25;
+/// A doll of the wall row also sits on a shelf or locker south of it that is taller than that (LORELEI's: 2.3).
+const SHELF_MOST: f32 = 2.5;
 
 /// The top of what a FireRed thing on the shut cell `cell` rests on, and the cell it is drawn on: what the made zone has on its own cell,
 /// else, for a doll (D-1122: FireRed draws a piece's top in the wall row, where the doll sits), what stands on the cell south of it.
 /// A top is `tops`' flat face, else the highest point of the piece (`solid`: a locker's top is not flat). `floor`: the ground there.
 pub fn rest_top(folder: &Path, zone: &str, cell: Cell, floor: f32, doll: bool) -> Option<(f32, Cell)> {
     let json = kept_json(&folder.join("models").join(format!("{zone}.json"))).ok();
-    let said = |key: &str, at: Cell| {
+    let said = |key: &str, at: Cell, most: f32| {
         let rows = json.as_ref()?[key].as_array()?;
         let row = rows.iter().find(|t| t[0].as_i64() == Some(at.0.into()) && t[1].as_i64() == Some(at.1.into()))?;
-        Some(row[2].as_f64()? as f32 / 100.).filter(|h| *h - floor <= FURNITURE_MOST)
+        Some(row[2].as_f64()? as f32 / 100.).filter(|h| *h - floor <= most)
     };
     let below = Cell(cell.0, cell.1 + 1);
-    [cell, below].into_iter().take(if doll { 2 } else { 1 }).find_map(|at| said("tops", at).or_else(|| said("solid", at)).map(|top| (top, at)))
+    [(cell, FURNITURE_MOST), (below, SHELF_MOST)].into_iter().take(if doll { 2 } else { 1 }).find_map(|(at, most)| said("tops", at, most).or_else(|| said("solid", at, most)).map(|top| (top, at)))
 }
 
 /// The height of the highest face the made zone draws under the middle of `cell`, from the floor there up to `most` over it; None where
@@ -1626,13 +1628,16 @@ mod tests {
     fn a_thing_on_a_shut_cell_rests_on_the_made_piece_there_and_a_doll_in_the_wall_row_on_the_one_below() {
         let dir = std::env::temp_dir().join(format!("fr3d-rest-top-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("models")).unwrap();
-        std::fs::write(dir.join("models").join("house.json"), r#"{"solid": [[9, 1, 146], [1, 0, 291], [1, 1, 291], [3, 3, 80]], "tops": [[3, 3, 66]]}"#).unwrap();
+        std::fs::write(dir.join("models").join("house.json"), r#"{"solid": [[9, 1, 146], [1, 0, 291], [1, 1, 291], [3, 3, 80], [5, 1, 230]], "tops": [[3, 3, 66]]}"#).unwrap();
         let rest = |x, y, doll| rest_top(&dir, "house", Cell(x, y), 0., doll);
         assert_eq!(rest(9, 0, true), Some((1.46, Cell(9, 1))), "on the lockers in front of its wall");
         assert_eq!(rest(9, 1, false), Some((1.46, Cell(9, 1))), "no flat top: the piece's highest point");
         assert_eq!(rest(3, 3, true), Some((0.66, Cell(3, 3))), "a flat top before the highest point");
         assert_eq!(rest(9, 0, false), None, "a ball is not moved");
         assert_eq!(rest(1, 0, true), None, "a wall is no furniture");
+        // BUG-5e1a7c31: LORELEI's PIDGEOT and FEAROW stood unseen on the floor behind shelves 2.3 high
+        assert_eq!(rest(5, 0, true), Some((2.3, Cell(5, 1))), "a doll sits on the tall shelf south of its wall row");
+        assert_eq!(rest(5, 1, true), None, "on its own cell that is a wall");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -41,7 +41,7 @@ LOOKED_AT = {('secondary/fuchsia_city', 0x304): 'b', ('secondary/sevii_islands_1
              **{('secondary/sevii_islands_67', m): 't' for m in (0x363, 0x364, 0x365)},
              **{('secondary/sevii_islands_123', m): 't' for m in (0x340, 0x343)},
              # shut cells no list named, drawn as bare lawn: tree crowns, fence posts, a stall's crate
-             **{('secondary/fuchsia_city', m): 't' for m in (0x325, 0x31d)}, **{('secondary/sevii_islands_67', m): 't' for m in (0x300, 0x301, 0x302, 0x303, 0x30b, 0x35c, 0x361)},
+             **{('secondary/fuchsia_city', m): 't' for m in (0x325, 0x31d)}, **{('secondary/sevii_islands_67', m): 't' for m in (0x300, 0x301, 0x302, 0x303, 0x30b, 0x35c, 0x360, 0x361, 0x362)},
              **{('secondary/sevii_islands_123', m): 't' for m in (0x330, 0x331, 0x332, 0x333, 0x33b)}, **{('secondary/sevii_islands_123', m): 'f' for m in (0x324, 0x32c)},
              ('secondary/sevii_islands_45', 0x2bf): 'f', ('secondary/sevii_islands_123', 0x2a1): 'm',
              # a market's awning, a shop with a blue roof, the pillar at Memorial Pillar, Trainer Tower's foot, a ruin's door, more Sevii houses
@@ -190,7 +190,8 @@ STONES = {('primary/general', m) for m in (0x9f, 0xaf, 0xb7)} | {('secondary/sev
     | {('secondary/sevii_islands_45', m) for m in (0x309, 0x30a)} | {('secondary/sevii_islands_67', 0x35b)} \
     | {('secondary/' + t, m) for t in ('cave', 'navel_rock', 'rock_tunnel') for m in (0x282, 0x283)} \
     | {('secondary/seafoam_islands', m) for m in (0x282, 0x283, 0x33F, 0x342, 0x344, 0x347, 0x34F, 0x352, 0x354, 0x35C, 0x35E, 0x35F, 0x362,
-                                                  0x363, 0x370, 0x371, 0x372, 0x373, 0x374)}      # a cave's boulder and its pebbles, Icefall's of ice
+                                                  0x363, 0x370, 0x371, 0x372, 0x373, 0x374)} \
+    | {('secondary/mt_ember', m) for m in (0x282, 0x283, 0x29F, 0x2A7)} | {('secondary/navel_rock', 0x317)}      # a cave's boulder and its pebbles, Icefall's of ice
 # A thing FireRed draws on a cell of rock, looked at in its tiles: the two stone posts beside the Dotted Hole's door. No mass of rock is raised
 # over one (R15): it takes 'w', as a boulder's cell does.
 POSTS = {('secondary/sevii_islands_67', m) for m in (0x32e, 0x367)}

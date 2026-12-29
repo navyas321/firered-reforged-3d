@@ -29,7 +29,8 @@ SAND_TILES = {'primary/general': frozenset((0x1E5, 0x1E6, 0x1E7)),
 # FireRed's sand drawn under a thing's foot on a metatile of its own: the pillar's two walked corners in the Memorial Pillar's ring of path.
 SAND_PATH = {'secondary/sevii_islands_45': frozenset((0x2C2, 0x2CA))}
 BARE_ROCK = {'secondary/sevii_islands_123': frozenset((0x334, 0x335, 0x336, 0x337, 0x33C, 0x33D, 0x33E, 0x33F, 0x351, 0x353, 0x355, 0x357, 0x359,
-                                                       0x35B, 0x35C, 0x35D, 0x35E, 0x36B, 0x36C, 0x370, 0x371, 0x372))}
+                                                       0x35B, 0x35C, 0x35D, 0x35E, 0x36B, 0x36C, 0x370, 0x371, 0x372)),
+             'secondary/sevii_islands_67': frozenset((0x359, 0x35A))}      # Birth Island's stone: its tip and its middle (BUG-5e1a7c48)
 # What FireRed draws as sand on a mountain's top (behaviour MB_MOUNTAIN_TOP says only how it is walked: Mt. Ember's way, Sevault Canyon's and
 # Ruin Valley's floors and their edges to lawn). Laid as rock, the way and the shut tops beside it were one brown floor (BUG-5e1a7c39).
 # The rest of the mountain tops (Birth Island's grey stone) is rock.
@@ -81,7 +82,8 @@ def _ground(place, zone, x, z):
         return 'path'
     if zone.get('kind') == 'cave':
         tilesets = place.get('tilesets') or ()
-        if any(metatile in PALE_GROUND.get(tileset, ()) for tileset in tilesets):
+        pale = {m for tileset in tilesets for m in PALE_GROUND.get(tileset, ())}
+        if metatile in pale and sum(cell & METATILE in pale for cell in place['cells']) > 1:      # one alone is a fleck of the plain floor
             return 'pale'
     return PLAIN.get(zone.get('kind'), 'ground')
 

@@ -287,6 +287,8 @@ def test_a_cave_s_pale_ground_is_a_paler_floor_and_the_dotted_hole_s_is_icy():
     plain = {(x, 0): 0x281 for x in range(5)}
     assert kinds('mt_ember_ruby_path_b5f', 'secondary/mt_ember', {**plain, (1, 0): 0x2F4, (3, 0): 0x300}) == ['cave', 'pale', 'cave', 'pale', 'cave']
     assert kinds('dotted_hole_sapphire_room', 'secondary/navel_rock', {**plain, (1, 0): 0x346, (3, 0): 0x2F4}) == ['cave', 'pale', 'cave', 'pale', 'cave']
+    # one pale tile alone in a place is a fleck of its floor (the Ember Spa draws it as its neighbours): no patch of another stone
+    assert kinds('kindle_road_ember_spa', 'secondary/mt_ember', {**plain, (1, 0): 0x2FC}) == ['cave'] * 5
     assert kinds('navel_rock_fork', 'secondary/navel_rock', plain) == ['cave'] * 5      # Navel Rock's own halls stay as they are
     assert kinds('mt_ember_exterior', 'secondary/mt_ember', {**plain, (1, 0): 0x2F4}, 'route') == ['grass'] * 5
 
@@ -379,3 +381,11 @@ def test_a_sevault_mountain_top_is_sand_by_its_own_tilesets_tile():
                tilesets=('primary/general', 'secondary/sevii_islands_67'))
     got = added_cells.table(fm, zone(['...']))
     assert [kind_of(got, x, 0) for x in range(3)] == ['sand', 'sand', 'rock']
+
+
+def test_birth_island_s_stone_is_stone_to_its_tip_and_down_its_middle():
+    """BUG-5e1a7c48: the two metatiles that draw the tip of the grey ground (0x359) and its middle cell (0x35A) are walked as plain floor,
+    so they came out lawn between the rock: two brown squares with grass where FireRed's middle is bare."""
+    place = dict(tilesets=['primary/general', 'secondary/sevii_islands_67'], behaviors=[0, 0, 0], cells=[0x359, 0x35A, 0x008])
+    zone = dict(width=3, kind='route')
+    assert [added_cells._ground(place, zone, x, 0) for x in range(3)] == ['rock', 'rock', 'grass']

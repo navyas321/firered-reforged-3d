@@ -1,0 +1,7 @@
+{
+  "id": "pale-stone-kept-dressed",
+  "areas": ["dotted_hole_b1f", "dotted_hole_b2f", "dotted_hole_b3f", "dotted_hole_b4f", "dotted_hole_sapphire_room", "mt_ember_ruby_path_b4f", "mt_ember_ruby_path_b5f"],
+  "changes": "Under Brilliant Diamond's floor a pale cell keeps our own pale stone: the gems' rings, the Dotted Hole's platform, Ruby Path's pale ground",
+  "gains": "With Brilliant Diamond's files the Dotted Hole's platforms and the rings round the gems' stones are pale stone, not the floor's brown",
+  "at": "2.2.9"
+}

@@ -1139,6 +1139,7 @@ def papers(place, cells, spots):
 
 
 TABLE = "table|desk|stand|shelf"      # the names of the pieces a thing lies on top of
+BALL = 0.15      # cells: half a ball and a little: how far inside a part's edge a thing lies
 
 
 def _table_tops(furniture, cell):
@@ -1210,12 +1211,24 @@ def _free_spot(furniture, cell, top):
     """Where a thing lies on `cell`'s table top: the middle; where something stands near that, the spot before it or to a side that is
     farthest from all that stands on the table."""
     x, z = cell[0] + 0.5, cell[1] + 0.5
+    # the part's faces may end short of a cell it is listed on (S.S. Anne's desk): the thing lies on the part as drawn
+    on = [f["box"] for f in furniture if "box" in f and f.get("at", [0, 0, 0])[1] == top and re.search(TABLE, f.get("name", "").split("/")[-1])
+          and list(cell) in [list(c) for c in f["cells"]]]
+
+    def inside(x, z):
+        if not on:
+            return x, z
+        x0, z0, x1, z1 = min(on, key=lambda b: max(b[0] - x, x - b[2], 0) + max(b[1] - z, z - b[3], 0))
+        keep = lambda v, low, high: (low + high) / 2 if high - low < 2 * BALL else min(max(v, low + BALL), high - BALL)
+        return round(keep(x, x0, x1), 2), round(keep(z, z0, z1), 2)
+
+    x, z = inside(x, z)
     stands = [f["at"] for f in furniture if "at" in f and top < f["at"][1] <= top + 0.9]
     away = lambda p: min((max(abs(a[0] - p[0]), abs(a[2] - p[1])) for a in stands), default=9)
     clear = lambda p: (away(p), min((math.hypot(a[0] - p[0], a[2] - p[1]) for a in stands), default=9))      # a tie: the farther off
     if away((x, z)) > 0.25:
         return x, z
-    return max(((x, z + 0.2), (x - 0.35, z + 0.2), (x + 0.35, z + 0.2)), key=clear)
+    return max((inside(*p) for p in ((x, z + 0.2), (x - 0.35, z + 0.2), (x + 0.35, z + 0.2))), key=clear)
 
 
 def on_points(place, cells, furniture, faults=None):

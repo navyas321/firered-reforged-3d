@@ -1655,6 +1655,30 @@ def test_the_inside_of_a_shut_mass_takes_the_sand_two_cells_off_and_no_lawn():
     assert made_ground.laid(lawn)['floor'] == ['ss g'] * 3, 'the cell beside the lawn stays lawn'
 
 
+def test_a_rock_lip_over_lower_ground_stands_no_higher_than_the_way_beside_it():
+    """BUG-5e1a7c45: a shut column with the way on one side and water on the other is FireRed's cliff falling away, top level with the walk.
+    The sand walk at its foot raised it a man high (stood_up's rock "behind" lay along the lip), a ridge on the way."""
+    way = dict(zone='x', kind='route', cells=['~#.#~'] * 3 + ['~...~'], walls=[' r r '] * 3 + ['     '], floor=['  s  '] * 3 + [' sss '],
+               floor_kinds={'s': 'sand'}, heights=[[0, 81, 81, 81, 0]] * 4)
+    _, faces = made_ground.rock_field(way)
+    assert {(x, z): faces[x, z] for x in (1, 3) for z in range(3)} == {(x, z): (0.81, 'rock') for x in (1, 3) for z in range(3)}, \
+        'level with the way, its own rock ground: in the way s sand it read as open'
+    rows = [dict(cell=[x, z], what='wall') for x in (1, 3) for z in range(3)]
+    # no boulder, no block: nothing stands above the way
+    assert make_zone.made_blocked(rows, way, object(), print)[0] == []
+
+
+def test_safari_zone_east_s_west_cliff_lies_level_with_its_way():
+    """The place's own rows, x 32 to 40, z 16 to 24 (cell (4, z) here is (36, 16 + z) there): no ridge at (36,20 to 22)."""
+    east = dict(zone='safari_zone_east', kind='route', floor_kinds={'g': 'grass', 't': 'tallgrass', 's': 'sand', 'p': 'path', 'x': 'stairs'},
+                cells=['~~~~.....', '~~#......', '~~#......', '~~###..#.', '~~~~#..#.', '~~~~#..#.', '....#..#.', '.......#.', '.......#.'],
+                walls=['         ', '  r      ', '  r      ', '  rrr  r ', '    r  r ', '    r  r ', '    r  r ', '       r ', '       r '],
+                floor=['ggggppppp', 'gg pppppp', 'gg pppppp', 'gg   pp x', 'gggg pp p', 'gggg pp p', 'gggg pp p', 'ssssspp g', 'ppppppp t'],
+                heights=[[0, 0, 0, 0, 31, 31, 31, 31, 31], [0, 0, 81, 81, 81, 81, 81, 81, 81], [0, 0, 81, 81, 81, 81, 81, 81, 81], [0, 0, 81, 81, 81, 81, 81, 81, 56], [0, 0, 0, 0, 81, 81, 81, 81, 31], [0, 0, 0, 0, 81, 81, 81, 81, 31], [31, 31, 31, 31, 81, 81, 81, 81, 31], [81, 81, 81, 81, 81, 81, 81, 81, 31], [81, 81, 81, 81, 81, 81, 81, 81, 31]])
+    _, faces = made_ground.rock_field(east)
+    assert [faces[4, z] for z in (4, 5, 6)] == [(0.81, 'rock')] * 3, faces
+
+
 def test_a_shut_mass_beside_a_sand_walk_stands_higher_than_the_walk():
     """Navel Rock: the shut ground beside the walk lay flat at its height and read as ground one can walk on (BUG-5e1a7bd7). A rock one
     cell deep is an edge and stays."""
@@ -2145,3 +2169,11 @@ def test_a_slanting_coast_is_one_slanting_line(side):
         assert lawn(across(x), z), (x, z)
     for x, z in ((2.42, 3.4), (2.6, 3.25), (3.25, 2.6), (4.42, 1.45)):
         assert not lawn(across(x), z), (x, z)
+
+
+def test_the_floor_round_a_flat_hole_is_its_neighbours_ground():
+    """BUG-5e1a7c22: a hole FireRed draws in a floor got no floor tile, so the wall's mesh showed as a pale square round its soft edge."""
+    for kind, letter in (('cave', 'c'), ('pale', 'e')):
+        zone = _cave('.....', '.....', '.....', floor=[letter * 5, letter * 2 + 'o' + letter * 2, letter * 5], floor_kinds={letter: kind, 'o': 'pit'})
+        half = made_ground.surface(zone, TOPS)
+        assert {half[i, j][1] for i in (4, 5) for j in (2, 3)} == {kind}, kind

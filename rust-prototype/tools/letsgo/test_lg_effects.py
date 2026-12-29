@@ -591,3 +591,21 @@ def test_superpower_s_strips_draw_no_card():
     with open(os.path.join(ROMFS, 'bin', 'battle', 'waza', 'particle', 'ew276', 'ew276_muzzle_under.ptcl'), 'rb') as f:
         made, = [e for e in lg_particles.read(f.read()) if e['name'] == 'Electric_Cylinder']
     assert made['draw'] == 'none' and made['trail']
+
+
+def test_a_piece_that_only_carries_points_is_not_reported_as_a_model_not_made(tmp_path, monkeypatch, capsys):
+    import import_letsgo_effects as fx
+    def record(stem):
+        return dict(file='model/%s.gfbmdl' % stem, animation=None, start=0, end=1)
+    stems = ('made_locator00', 'made_locator', 'made_null_move01', 'made_ball')
+    part = dict(first=0, last=1, hit=False, particles=[], models=[record(s) for s in stems], cameras=[], skipped={})
+    monkeypatch.setattr(fx, 'shipped_moves', lambda: {1: 'normal'})
+    monkeypatch.setattr(fx, 'read_timelines', lambda romfs: ({1: {'attack': part}}, []))
+    monkeypatch.setattr(fx, 'read_status_timelines', lambda romfs, not_read: {})
+    monkeypatch.setattr(fx, 'read_sequence_timelines', lambda romfs, names, not_read: {})
+    monkeypatch.setattr(fx, 'make_models', lambda romfs, out, wanted: ({}, {s: 'picture is L' for s in wanted}))
+    manifest = fx.build(str(tmp_path), str(tmp_path / 'out'))[0]
+    said = capsys.readouterr().out
+    assert manifest['models_not_made'] == ['made_ball']
+    assert 'made_ball' in said
+    assert 'locator' not in said and '_null' not in said

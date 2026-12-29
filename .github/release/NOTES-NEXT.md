@@ -34,29 +34,92 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 
 - The PIKACHU doll in Copycat's room is no longer hidden behind the screen.
 - The gate house on Route 16 has its two windows.
+- The window of the Route 16 gate house stands clear of the red pillar in the wall.
 - The cliff at a coast's corner ends on one edge from the water to the top.
-- Under the Trainer Tower's roof the Tower's own wall is blue, with its two windows and glass at the corners, not one plain face.
-- Dotted Hole's floors below the entrance are dry stone with a pale platform and a flat slab.
-- The rings round the Ruby's and the Sapphire's stones are pale stone, the Sapphire Room's floor is dry stone, and Ruby Path's pale ground is no longer brown earth.
+- The snow lumps, floor cracks, sand, door mats, the Route 16 gate's carpet and loose rocks FireRed draws are there again.
 - A tall cliff corner ends on one edge, with no thin leaning piece beside it.
 - Braille messages on the way to the Ruby, in the Dotted Hole and in the Sapphire Room show as pale plates with yellow dots, not as rock.
 - The Rocket Warehouse's cages are wire cages with orange tops, not dining tables, its computer has a screen, and its sofa is no longer a desk.
 - The display case in Three Island's lab has its round brown thing on a stand.
 - The Sevii harbors have their grey wall box beside the door, not a poster.
-- A move that brings its own ground keeps the arena until that ground can be drawn, and its models' movements are loaded as the battle starts.
-- The second and third pictures a move effect wears are read cell by cell, as the game's files say.
+- A move's models have their movements loaded as the battle starts.
+- SWORDS DANCE shows its hard gold spikes.
 - A cliff's level lawn top, as on Seafoam, is lit the same as the ground beside it.
 - TOXIC and other moves' colour washes keep their hue on pale Pokemon.
 - A move's own model is drawn wherever its movement carries it, not only where it rests.
 - Stones, coins and other solid parts of move effects are solid, no longer see-through.
 - Dark colours in move effects keep their tint.
-- A sheet of pictures in a move effect is timed and slid over the whole sheet, as the game lays it.
-- Move rings and bowls read their signed point colours.
+- DARK PULSE shows its thin magenta and blue ribbons curling round the Pokemon's feet.
 - A move effect's later size steps are taken times the size that stands.
 - Flames and glows of move effects square their pictures and add their colours as the game's program does.
 - On Mt. Ember, Sevault Canyon, Ruin Valley and other places, the sandy way you walk is sand again, apart from the rock beside it.
 - The grunt behind the wall in the Rocket Hideout's first basement can be seen when you come near him.
+- People who sat on chairs in FireRed stand beside them, no longer through the seat.
 - RED and the people by his way stand on the grass you see on Route 23, Route 20 and Route 1, no longer with their legs inside it.
 - Behind a house or a rock the camera now rises far enough to show RED and his bag.
 - On Birth Island, Cape Brink and two other shores, a slanting coast is one slanting cliff, not a flight of square corners.
 - Where the camera climbs to see over rocks or a house, it now does so for the last step and the corners of the walk too.
+- An item on a table or desk rests on its top.
+- No ridge of rock stands on a way where the ground falls away beside it.
+- Beside a stair on Mt. Ember a rock now stands where you can't walk.
+- The display case in Three Island's lab holds a rock, as FireRed's does.
+- The stone ground on Birth Island reaches its tip, with no grass down its middle.
+- One large tree stands at the tip of Birth Island, as in FireRed, not a clump of small ones.
+- With Brilliant Diamond's files, the sand patches in Lost Cave stay sand.
+- Round the holes in the Dotted Hole's floors the floor reaches the hole's edge, with no pale square.
+- With Brilliant Diamond's files, the Dotted Hole's platforms, the rings round the Ruby's and the Sapphire's stones and Ruby Path's pale ground are pale stone.
+- Nobody watching a battle stands in front of the camera of a move's own shot any more.
+- The sea runs on past the edge of the map with no straight end.
+- EXPLOSION's burst along the ground is born in a ring of its file's own width.
+- A move's dust and rings spread out as they run where the move's file says so.
+- A move's shine and dust thin and fade away where its file says so.
+- MEGAHORN's horn swings round as it comes down.
+- The curtain of a stat going down hangs round the Pokemon.
+- The parts of a stat change that are behind a body are now hidden by it.
+- What a move sizes by the body, as HARDEN's stars, now takes Let's Go's own battle size of each Pokemon.
+- Walking into or out of a spot with its own camera view, the camera now starts to move as gently as it stops.
+- After one of your Pokemon faints, your team opens so you pick the next one, also when only one is left.
+- A line of text in battle no longer blinks away for a moment while it is being written.
+- A battle's text box no longer drops out for a moment between two lines as the battle opens.
+- After you black out, MOM and the NURSE begin to speak only when the room has faded in.
+- In the Safari Zone meadow the camera now rises where a bank hid RED.
+- The odd white square on the floor beside the Ember Spa pool is gone.
+- A level up and HP coming back show Let's Go's own effects and sounds.
+- The floors, domes and auras of many moves are drawn as Let's Go draws them.
+- DRACO METEOR, METAL BURST, ELECTRO BALL, DRAGON HAMMER, DRAGON ASCENT, RETALIATE and ROCK CLIMB play their own effects.
+- Fire that dissolves in a move is now drawn by the game's own program, as on FLAME WHEEL's wheel.
+- A move's sounds come from the side they belong to.
+- RAIN DANCE's drops land in small crowns of water.
+- GIGA IMPACT's flying rocks are now cut to their own shape.
+- SUPERPOWER's gold now tints a Pokemon's shaded side too.
+- TAKE DOWN's comet now takes its own cream and salmon colours.
+- PERISH SONG no longer draws the black card before the camera.
+- With Brilliant Diamond's files, HAMMER ARM's arm takes its own orange colour and a lit edge; other models like it take their colours too.
+- RAPID SPIN's user now holds its stance while its bands spin round it.
+- In Diamond-made moves, stones and drops now bounce and lie where they meet the ground, as hail does.
+- The fire rings of FLAME WHEEL's hit now thin out by their own transparency.
+- In Diamond-made moves, glows are now drawn over the parts beside them, as on DRAGON DANCE, POISON FANG and METEOR MASH.
+- The dark behind a Pokemon now starts with the move's first darkening.
+- A move's screen glow now follows the game's own figure: brighter and wider.
+- AURA SPHERE, GIGA IMPACT and ICICLE CRASH now play their own effects.
+- With Brilliant Diamond's files, SACRED FIRE and NIGHT SLASH now play their own effects.
+- The foam on sea rocks, shores and the feet of waterfalls is now drawn by Let's Go's own sum: whiter.
+- The white water beside the S.S. ANNE is now placed against her hull as she leaves.
+- EGG BOMB's egg now flies to the foe in one arch; BONEMERANG, SLUDGE BOMB and other thrown things move by the same file wave.
+- With Brilliant Diamond's files, the effects of that game's moves are now placed as their files say, RAPID SPIN's ribbons among them.
+- SHARPEN is now lit from the camera's side, with its bright band sliding down the cube.
+- Other effect models drawn by their own programs now keep their pictures' way up, their depth and their moving colours, and are lit from the camera's side.
+- DIG's heap of earth and its dust are now laid on the ground where the Pokémon goes in and comes out.
+- The landing dust of HIGH JUMP KICK, SKY UPPERCUT, MAGNITUDE and U-TURN and CLAMP's shell are laid from the ground as well.
+- GIGA IMPACT's rocks and streaks and part of WATER SPOUT's splash are now drawn from their own pictures; the picture that only bends them is no longer drawn over them.
+- HAMMER ARM's arm is now lit from above in flat steps; other effect models without a picture are shaded the same way.
+- The mist and foam at a waterfall's foot now spread to the pool's width and thin down into the water.
+- FIRE SPIN's ring of fire and many moves' flames and sparks are drawn fuller, as Let's Go's own files work them.
+- PAY DAY's coins fall back and lie on the ground, and do not hang in the air.
+- DIG's heap of earth lies level.
+- GROWL's rings no longer tumble.
+- EARTH POWER's and STONE EDGE's rocks are turned along their own flight, as Brilliant Diamond turns them.
+- LORELEI's PIDGEOT and FEAROW sit on top of her shelves, where they were hidden behind them.
+- Setup no longer reports three effect models as not made when they were never needed.
+- FIRE PUNCH's and ICE PUNCH's flying fist is solid.
+- SWORDS DANCE's rising streaks are long, and so are HYPER BEAM's flying lines.
