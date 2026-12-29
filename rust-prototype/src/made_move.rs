@@ -956,17 +956,34 @@ pub struct Anchor {
 pub struct Stood {
     look: Option<(u32, u8)>,
     at: HashMap<(u32, usize, u32), Anchor>,
+    /// Where the points of followed sets stood, frame by frame: a part born of such a set that its emitter does not carry stays
+    /// where the point was at its birth.
+    gone: HashMap<(usize, u32), Vec<(f32, Anchor)>>,
 }
 
 impl Stood {
     /// Holds every place record reached by `frame` that is not held yet. `look`: the move's look and its turn; a new one starts afresh.
     pub fn take(&mut self, look: (u32, u8), made: &Made, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) {
         if self.look != Some(look) {
-            (self.look, self.at) = (Some(look), HashMap::new());
+            (self.look, self.at, self.gone) = (Some(look), HashMap::new(), HashMap::new());
         }
         for s in made.steps.iter().filter(|s| s.at <= frame && s.what.ends_with("_place")) {
             self.at.entry((s.at.to_bits(), s.who, s.node)).or_insert_with(|| anchor(s.who, s.node));
         }
+        for f in made.steps.iter().filter(|f| f.what == "particle_follow" && f.on != 0 && f.at <= frame) {
+            let points = made.steps.iter().filter(|s| s.handle == f.handle && s.what == "particle_place").map(|s| (s.who, s.node));
+            for (who, node) in points.chain(f.whom.map(|w| ((w as usize).min(1), f.node))) {
+                let held = self.gone.entry((who, node)).or_default();
+                if held.last().is_none_or(|l| l.0 < frame) {
+                    held.push((frame, anchor(who, node)));
+                }
+            }
+        }
+    }
+
+    /// Where the point stood at `frame`, by what was held of it.
+    fn then(&self, frame: f32, who: usize, node: u32) -> Option<Anchor> {
+        self.gone.get(&(who, node))?.iter().rev().find(|h| h.0 <= frame).map(|h| h.1)
     }
 
     fn of(&self, s: &Step) -> Option<Anchor> {
@@ -2394,7 +2411,7 @@ impl Made {
         for s in self.steps.iter().filter(|s| s.handle == handle && s.at <= frame) {
             let to = match s.what.strip_prefix(kind) {
                 Some("_place") => {
-                    let beside = stood.of(s).filter(|_| !follows).unwrap_or_else(|| anchor(s.who, s.node));
+                    let beside = if follows { stood.then(frame, s.who, s.node) } else { stood.of(s) }.unwrap_or_else(|| anchor(s.who, s.node));
                     yaw = beside.yaw;
                     let size = if s.by_size != 0 { effect_size(anchor, s.who) } else { 1. };
                     beside.place(s.pos.map(|v| v * size))
@@ -2422,7 +2439,8 @@ impl Made {
                 }
                 Some("_follow") if kind == "particle" && s.on != 0 && self.only_follows(handle) => {
                     let Some(whom) = s.whom else { continue };
-                    let beside = anchor((whom as usize).min(1), s.node);
+                    let whom = (whom as usize).min(1);
+                    let beside = stood.then(frame, whom, s.node).unwrap_or_else(|| anchor(whom, s.node));
                     yaw = beside.yaw;
                     beside.place(s.offset)
                 }
@@ -2695,8 +2713,8 @@ impl Made {
         }
     }
 
-    fn goes_with(&self, s: &Step, e: &Emitter, frame: f32) -> bool {
-        e.follows || self.steps.iter().any(|p| p.what == "particle_follow" && p.handle == s.handle && p.on != 0 && p.at <= frame)
+    fn goes_with(&self, _: &Step, e: &Emitter, _: f32) -> bool {
+        e.follows
     }
 
     /// Where a particle of `e` born at `born` (its own numbers `r`) is at frame `when`, in the world. `now`: the frame drawn.
@@ -5015,16 +5033,16 @@ mod tests {
         let plain = made("");
         let follow = made(r#"{"at":0,"to":0,"do":"particle_follow","handle":1,"on":1,"node":2},"#);
         // The emitter goes from the user (z 1, facing -z) to the target (z -2, facing +z): a particle that was born stays, 2 m out
-        // from the user; one that follows stands 2 m out the way the emitter now faces.
+        // from the user. A follow record carries the SET, not a born part whose emitter leaves it (`follows` unsaid: left).
         assert!((at(&plain, 20.)[2] + 1.).abs() < 1e-4 && at(&plain, 20.)[0].abs() < 1e-4);
-        assert!(at(&follow, 20.)[2].abs() < 1e-4, "{:?}", at(&follow, 20.));
+        assert!((at(&follow, 20.)[2] + 1.).abs() < 1e-4, "{:?}", at(&follow, 20.));
         let turned = made(r#"{"at":0,"to":0,"do":"particle_turn","handle":1,"rot":[0,180,0]},"#);
         assert!((at(&turned, 2.)[2] - 1.2).abs() < 1e-4, "{:?}", at(&turned, 2.));
         let shaken = made(r#"{"at":0,"to":8,"do":"particle_shake","handle":1,"srate":10,"erate":10},"#);
         // Born while the emitter is off to one side, a particle stays there; one that follows is back once the shake ends.
         assert!((at(&shaken, 0.)[0].abs() - 0.1).abs() < 1e-4 && (at(&shaken, 9.)[0].abs() - 0.1).abs() < 1e-4, "{:?}", at(&shaken, 9.));
         let both = made(r#"{"at":0,"to":8,"do":"particle_shake","handle":1,"srate":10,"erate":10},{"at":0,"to":0,"do":"particle_follow","handle":1,"on":1,"node":2},"#);
-        assert!(at(&both, 9.)[0].abs() < 1e-4, "{:?}", at(&both, 9.));
+        assert!((at(&both, 9.)[0].abs() - 0.1).abs() < 1e-4, "born off to one side it stays there, followed set or not: {:?}", at(&both, 9.));
     }
 
     #[test]
@@ -5164,6 +5182,49 @@ mod tests {
         let steps = r#"{"at":10,"to":10,"do":"particle_place","handle":2,"who":1,"node":5,"pos":[0,0,0]},{"at":10,"to":10,"do":"particle_follow","handle":2,"on":1,"who":1,"node":5}"#;
         let at = stands(steps, 20., &[10., 25.]);
         assert!((at[1][2] - at[0][2] - 0.2).abs() < 1e-4, "{at:?}");
+    }
+
+    /// The particles' places at `frame`, the player having held the points frame by frame on the way.
+    fn watched(m: &Made, frame: f32, moves: f32) -> Vec<[f32; 3]> {
+        let mut stood = Stood::default();
+        for f in 0..=frame as u32 {
+            stood.take((1, 0), m, f as f32, flinching(f as f32, moves));
+        }
+        m.sprites_stood(frame, &stood, flinching(frame, moves)).iter().map(|s| s.pos).collect()
+    }
+
+    /// Under a follow record the SET goes with its point; a part already born goes with the set only where its emitter carries it
+    /// (byte 0x753 = 0, `follows`). AGILITY's child lines hold 1: they stay where the body passed.
+    #[test]
+    fn a_followed_sets_part_stays_where_born_unless_its_emitter_carries_it() {
+        let made = |follows: bool| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":60,"end":200,"steps":[{{"at":10,"to":80,"do":"particle","handle":2,"file":"f"}},
+                  {{"at":10,"to":10,"do":"particle_place","handle":2,"who":0,"node":15,"pos":[0,0,0]}},
+                  {{"at":10,"to":10,"do":"particle_follow","handle":2,"on":1,"who":0,"node":15}}]}},
+                  "files":{{"f":[{{"count":1,"life":60,"size":[1,1,1],"follows":{follows}}}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let at = |follows: bool, frame: f32| watched(&made(follows), frame, 20.)[0];
+        assert_eq!(at(false, 25.), at(false, 15.), "left where born while the set goes with its point");
+        assert!((at(true, 25.)[2] - at(true, 15.)[2] - 0.2).abs() < 1e-4, "carried: {:?}", at(true, 25.));
+    }
+
+    /// Row 97's own steps (ew097.bseq): the lines' sets placed on the user's point 15 and given a follow record in their place
+    /// frame (40), the user darting in those frames: the carried main line rides, the child lines stay in the band where born.
+    #[test]
+    fn agilitys_child_lines_stay_where_the_body_passed() {
+        let text = r#"{"format":1,"move":{"rate":60,"end":200,"steps":[{"at":40,"to":100,"do":"particle","handle":2,"file":"f"},
+          {"at":40,"to":40,"do":"particle_place","handle":2,"who":0,"node":15,"pos":[0,0,0]},
+          {"at":40,"to":40,"do":"particle_follow","handle":2,"on":1,"who":0,"node":15,"offset":[0,20,0]}]},
+          "files":{"f":[{"count":1,"life":60,"size":[1,1,1],"follows":true},{"count":1,"life":60,"size":[1,1,1],"follows":false}]}}"#;
+        let m = Made::parse(text).expect("the made-up move reads");
+        let at = |frame: f32| watched(&m, frame, 45.);
+        let (born, darted) = (at(42.), at(52.));
+        assert_eq!(born.len(), 2, "{born:?}");
+        assert!((darted[0][2] - born[0][2] - 0.2).abs() < 1e-4, "the main line rides: {darted:?}");
+        assert_eq!(darted[1], born[1], "the child line stays where the body passed: {darted:?}");
     }
 
     /// A place record over frames (four of Let's Go's are long ones) travels to its point as it stood in its first frame, then stays.
