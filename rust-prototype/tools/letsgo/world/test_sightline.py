@@ -271,3 +271,9 @@ def test_a_cell_the_layer_opens_behind_a_bank_gets_a_camera_box(tmp_path, monkey
     out = make_zone.viewed_over_houses(str(tmp_path), 'meadow', zone, [], lambda line: None)
     boxes = out.get('cameras', [])
     assert boxes and shown_by(sightline.taken(boxes, (1, 0)), bank, (1, 0)) and out['cells'] == zone['cells'], boxes
+
+
+def test_a_tree_crown_does_not_raise_the_view_because_that_is_lets_gos_look_d_2130():
+    crown = np.array(block(-1, 2, 0.9, 0.0, 4.0), float)
+    assert len(sightline.drawn_of([('tree004_sha', crown), ('area02_tree2_tree_miki', crown)])) == 0
+    assert len(sightline.drawn_of([('rock', crown)])) == len(crown)

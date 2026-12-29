@@ -41,6 +41,8 @@ pub(super) struct View<'a> {
     pub battlers: &'a [Vec3],
     /// The views the moves' own shots cut to in this battle (`battle_stage::shot_views`), and a person's half width and height.
     pub shots: &'a [(Vec3, Vec3)],
+    /// The views the made moves' own cameras cut to (`made_play::made_cameras`): eye, what it looks at, the lens in degrees.
+    pub made: &'a [(Vec3, Vec3, f32)],
     pub body: (f32, f32),
 }
 
@@ -120,7 +122,8 @@ pub(super) fn ring(people: &[(i32, i32)], red: (i32, i32), toward: (i32, i32), v
     }).collect();
     row.sort_by(|a, b| a.1.total_cmp(&b.1));
     let step = 0.5_f32.to_radians();
-    let clear = |at: Vec3| view.shots.iter().all(|s| share(s.0, s.1, view.lens, at, view.body) <= ONLOOKER_SHARE);
+    let clear = |at: Vec3| view.shots.iter().all(|s| share(s.0, s.1, view.lens, at, view.body) <= ONLOOKER_SHARE)
+        && view.made.iter().all(|s| share(s.0, s.1, s.2, at, view.body) <= ONLOOKER_SHARE);
     let open = |at: Vec3, placed: &[(usize, Vec3, f32)]| placed.iter().all(|p| p.1.distance(at) >= APART) && view.battlers.iter().all(|b| (at.x - b.x).hypot(at.z - b.z) >= FROM_BATTLERS);
     let free = |at: Vec3, placed: &[(usize, Vec3, f32)]| clear(at) && open(at, placed);
     // From the left, each at its bearing or the next free one to the right of the one before in the picture.
@@ -157,21 +160,38 @@ pub(super) fn ring(people: &[(i32, i32)], red: (i32, i32), toward: (i32, i32), v
 }
 
 /// `ring`, laid once for what it is asked of: it is asked at every picture, and each place against every shot.
-pub(super) fn ring_held(people: &[(i32, i32)], red: (i32, i32), toward: (i32, i32), view: &View) -> Vec<Onlooker> {
-    type Asked = (Vec<(i32, i32)>, (i32, i32), (i32, i32), Vec<(Vec3, Vec3)>, Vec<Vec3>);
+/// `made` is asked only when the ring is laid: it is laid anew for another `cast` (the Pokemon of both parties), and not for a move
+/// learned on the way, so nobody moves in the middle of a battle.
+pub(super) fn ring_held(people: &[(i32, i32)], red: (i32, i32), toward: (i32, i32), view: &View, cast: &[u32], made: impl FnOnce() -> Vec<(Vec3, Vec3, f32)>) -> Vec<Onlooker> {
+    type Asked = (Vec<(i32, i32)>, (i32, i32), (i32, i32), Vec<(Vec3, Vec3)>, Vec<Vec3>, Vec<u32>);
     thread_local! {
         static LAID: std::cell::RefCell<Option<(Asked, Vec<Onlooker>)>> = const { std::cell::RefCell::new(None) };
     }
-    let asked: Asked = (people.to_vec(), red, toward, view.shots.to_vec(), view.battlers.to_vec());
+    let asked: Asked = (people.to_vec(), red, toward, view.shots.to_vec(), view.battlers.to_vec(), cast.to_vec());
     LAID.with_borrow_mut(|laid| match laid {
         Some((of, ring)) if *of == asked => ring.clone(),
-        _ => laid.insert((asked, ring(people, red, toward, view))).1.clone(),
+        _ => laid.insert((asked, ring(people, red, toward, &View { made: &made(), ..*view }))).1.clone(),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-5e1a7c0a: a move's own camera stood behind the foe with a HIKER of the map before the lens. Those who watch yield to it as to
+    /// our own shots (D-1931).
+    #[test]
+    fn one_who_stands_by_yields_to_a_made_moves_camera_too() {
+        let people = [(0, -3)];
+        let at = ring(&people, (0, 0), (0, -1), &view())[0].at;
+        // a camera 2.5 m short of him on the line to the middle, at head height, its own narrow lens
+        let toward = (MIDDLE - at).normalize();
+        let eye = at + toward * 2.5 + Vec3::Y * 1.2;
+        let made = [(eye, at + Vec3::Y * 0.8, 34.5)];
+        assert!(share(eye, made[0].1, 34.5, at, (0.35, 1.7)) > ONLOOKER_SHARE);
+        let moved = ring(&people, (0, 0), (0, -1), &View { made: &made, ..view() });
+        assert!(moved.iter().all(|o| share(eye, made[0].1, 34.5, o.at, (0.35, 1.7)) <= ONLOOKER_SHARE && o.at.distance(at) > 0.1), "{moved:?}");
+    }
 
     #[test]
     fn the_foe_s_own_figure_never_stands_among_the_onlookers() {
@@ -196,7 +216,7 @@ mod tests {
     const BATTLERS: [Vec3; 4] = [Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -3.8), Vec3::new(-0.3, 0., 3.9), Vec3::new(0.3, 0., -6.1)];
 
     fn view() -> View<'static> {
-        View { middle: MIDDLE, eye: Vec3::new(0.9, 1.5, 5.6), aim: Vec3::new(-0.1, 0.45, -1.0), lens: 42., battlers: &BATTLERS, shots: &[], body: (0.35, 1.7) }
+        View { middle: MIDDLE, eye: Vec3::new(0.9, 1.5, 5.6), aim: Vec3::new(-0.1, 0.45, -1.0), lens: 42., battlers: &BATTLERS, shots: &[], made: &[], body: (0.35, 1.7) }
     }
 
     /// BUG-5e1a7b8f: in GIGA IMPACT's own shot an onlooker's legs filled the picture.
