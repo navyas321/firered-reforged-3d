@@ -59,7 +59,7 @@ import skirt  # noqa: E402
 import make_materials  # noqa: E402
 from world import made_furniture, plates, through  # noqa: E402
 from world.meshes import UNITS, stood_all, triangles  # noqa: E402
-from world import behind, sightline, under_crowns, unseen  # noqa: E402
+from world import behind, room_views, sightline, under_crowns, unseen  # noqa: E402
 from world import stood  # noqa: E402
 from world import source as source_  # noqa: E402
 import material_anim  # noqa: E402
@@ -2937,6 +2937,28 @@ def drawn_around(world, name, zone, placed):
         if os.path.isfile(near):
             out += read(near, dict(at=[join['offset'][0], 0, join['offset'][1]]))
     return out + [part for p in placed for part in read(os.path.join(world, p['model']), p)]
+
+
+def viewed_over_walls(world, name, zone, log):
+    """`zone`, a room with cameras of Let's Go's, with a box for each one its layer draws whom the room's own wall hides from every cell
+    he is asked from (world/room_views.py); written where there is one."""
+    path = os.path.join(world, 'layers', name + '.json')
+    model = os.path.join(world, 'models', name + '.glb')
+    if not os.path.isfile(path) or not os.path.isfile(model) or not zone.get('cells'):
+        return zone
+    with open(path, encoding='utf-8') as f:
+        bodies = json.load(f).get('bodies')
+    if not bodies:
+        return zone
+    rows = room_views.of_room(zone['cameras'], zone['cells'], zone.get('heights'), bodies, sightline.drawn_of(unseen.parts(model)),
+                              log=lambda line: log('world: %s: %s' % (name, line)))
+    new = [row for row in rows if row not in zone['cameras']]
+    if not new:
+        return zone
+    out = dict(zone, cameras=zone['cameras'] + new)
+    write(os.path.join(world, 'zones', name + '.json'), json.dumps(out).encode())
+    log('world: %s: the view rises in %d places for one behind a wall' % (name, len(new)))
+    return out
 
 
 LAWN = (0.1, 1.5)      # cells: a lawn this far over a walked cell's height lies over who walks there (the Safari meadow's stands 0.94)
@@ -7150,6 +7172,8 @@ class Maker:
                 if outdoor:      # no rock, house or neighbour's ground hides a walked cell from its camera (BUG-5e1a7bf8, BUG-5e1a7c0f)
                     zone = stood_on_lawn(world, name, zone, log) if zone.get('kind') in ('town', 'route') else zone
                     zones[name] = zone = viewed_over_houses(world, name, zone, placed_, log)
+                if key and zone.get('kind') == 'room' and zone.get('cameras'):      # one behind a wall of the room's own (D-2123)
+                    zones[name] = zone = viewed_over_walls(world, name, zone, log)
                 shown, theirs = shown_pieces(zone, world, pieces)
                 shown, used = by_our_rule(shown) + ice_rows + held_back, used | theirs
                 path = os.path.join(world, 'layers', name + '.json')
