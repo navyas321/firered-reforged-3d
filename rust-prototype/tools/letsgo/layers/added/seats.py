@@ -68,10 +68,50 @@ def seat_cells(rows, grid):
     return out
 
 
-def clear(npcs, rows, grid, cells, keep=()):
+def lanes(walked, movers):
+    """The cells an arrow's ride passes."""
+    out = set()
+    for cell, (way, kind) in movers.items():
+        if kind != "arrow" or way is None:
+            continue
+        seen = set()
+        while True:
+            cell = (cell[0] + way[0], cell[1] + way[1])
+            if cell not in walked or (cell, way) in seen:
+                break
+            seen.add((cell, way))
+            out.add(cell)
+            if cell in movers:
+                if movers[cell][0] is None:
+                    break
+                way = movers[cell][0]
+    return out
+
+
+def keeps_way(cell, others, walked, ledges, ways):
+    """Whether a person on `cell`, with the `others` standing where they are, leaves every way as it was: no mover, no arrow's lane, no
+    doorway, and every cell walked to from the `ways` still is but his own."""
+    movers = ledges.movers
+    steps = [(x + dx, z + dz) for x, z in ways for dx, dz in ((0, 0),) + anchors.STEPS]
+    if cell not in walked or cell in movers or cell in lanes(walked, movers) or cell in steps:
+        return False
+
+    def reach(taken):
+        floor, got = walked - taken, set()
+        for s in steps:
+            if s in floor and s not in got:
+                got |= set(anchors.distances(floor, s, ledges))
+        return got
+
+    return reach(others) - {cell} <= reach(others | {cell})
+
+
+def clear(npcs, rows, grid, cells, keep=(), ground=None):
     """Move each of the people `npcs` who stands in a seat or a table of `rows` onto free floor beside it; `cells`: {event: cell}, moved
-    in place, those of `keep` left in their seats. -> the events moved."""
+    in place, those of `keep` left in their seats. `ground` (walked, ledges with their movers, the ways in): where given, only a cell that
+    keeps every way (keeps_way); with none such he stays on the seat's own cell. -> the events moved."""
     taken_seats = seat_cells(rows, grid)
+    people = ["npc:%d" % n["local_id"] for n in npcs if not str(n.get("graphics", "")).endswith(ON_TOP)]
     moved = []
     for npc in npcs:
         ident = "npc:%d" % npc["local_id"]
@@ -82,7 +122,8 @@ def clear(npcs, rows, grid, cells, keep=()):
         held = {tuple(c) for c in cells.values()}
         for dx, dz in ((-way[0], -way[1]), (-1, 0), (1, 0), (0, 1), (0, -1)):
             x, z = at[0] + dx, at[1] + dz
-            if 0 <= z < len(grid) and 0 <= x < len(grid[z]) and grid[z][x] == "." and (x, z) not in held and (x, z) not in taken_seats:
+            if 0 <= z < len(grid) and 0 <= x < len(grid[z]) and grid[z][x] == "." and (x, z) not in held and (x, z) not in taken_seats and (
+                    ground is None or keeps_way((x, z), {tuple(cells[p]) for p in people if p != ident and p in cells}, *ground)):
                 cells[ident] = (x, z)
                 moved.append(ident)
                 break

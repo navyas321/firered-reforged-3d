@@ -51,19 +51,20 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - Behind a house or a rock the camera now rises far enough to show RED and his bag.
 - On Birth Island, Cape Brink and two other shores, a slanting coast is one slanting cliff, not a flight of square corners.
 - Where the camera climbs to see over rocks or a house, it now does so for the last step and the corners of the walk too.
-- An item on a table or desk rests on its top.
+- The rocks that shut Victory Road's ways and the Game Corner's poster wall stand on the very spot that stops RED.
 - No ridge of rock stands on a way where the ground falls away beside it.
 - Beside a stair on Mt. Ember a rock now stands where you can't walk.
 - The display case in Three Island's lab holds a rock, as FireRed's does.
 - The stone ground on Birth Island reaches its tip, with no grass down its middle.
 - One large tree stands at the tip of Birth Island, as in FireRed, not a clump of small ones.
-- With Brilliant Diamond's files, the sand patches in Lost Cave stay sand.
+- DEOXYS's ground on Birth Island is grey stone, not the brown of a path.
 - Round the holes in the Dotted Hole's floors the floor reaches the hole's edge, with no pale square.
 - With Brilliant Diamond's files, the Dotted Hole's platforms, the rings round the Ruby's and the Sapphire's stones and Ruby Path's pale ground are pale stone.
 - The sea runs on past the edge of the map with no straight end.
 - Walking into or out of a spot with its own camera view, the camera now starts to move as gently as it stops.
 - After you black out, MOM and the NURSE begin to speak only when the room has faded in.
 - In the Safari Zone meadow the camera now rises where a bank hid RED.
+- No black slab hangs over a counter in the Trainer Tower and a few other rooms.
 - The Safari Zone's raised ways have no pale band along their edges.
 - The odd white square on the floor beside the Ember Spa pool is gone.
 - The foam on sea rocks, shores and the feet of waterfalls is now drawn by Let's Go's own sum: whiter.
@@ -71,7 +72,6 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - The mist and foam at a waterfall's foot now spread to the pool's width and thin down into the water.
 - LORELEI's PIDGEOT and FEAROW sit on top of her shelves, where they were hidden behind them.
 - Setup no longer reports three effect models as not made when they were never needed.
-- DEOXYS's ground on Birth Island is grey stone, not the brown of a path.
 - A level up and HP coming back show Let's Go's own effects and sounds.
 - DRACO METEOR, METAL BURST, ELECTRO BALL, DRAGON HAMMER, DRAGON ASCENT, RETALIATE, ROCK CLIMB, AURA SPHERE, GIGA IMPACT and ICICLE CRASH play their own effects.
 - With Brilliant Diamond's files, SACRED FIRE and NIGHT SLASH play their own effects too.
