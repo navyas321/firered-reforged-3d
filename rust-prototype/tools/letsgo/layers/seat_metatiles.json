@@ -1,0 +1,60 @@
+{
+ "about": "FireRed's seat metatiles (BUG-5e1a7c3d): a person whose cell holds one of these sits. Metatile id = world.json cells[y*w+x] & 0x3ff; the tileset is the map's primary under 640, else its secondary. Read from the places page's seated cells, applied to all maps.",
+ "seats": {
+  "primary/building": [
+   75,
+   78,
+   198,
+   199,
+   294,
+   295,
+   359,
+   367
+  ],
+  "secondary/fan_club_daycare": [
+   704,
+   705,
+   712,
+   713,
+   714,
+   715
+  ],
+  "secondary/game_corner": [
+   683,
+   690,
+   691,
+   698,
+   699
+  ],
+  "secondary/generic_building_2": [
+   742,
+   743
+  ],
+  "secondary/museum": [
+   661,
+   669
+  ],
+  "secondary/pokemon_center": [
+   757,
+   765
+  ],
+  "secondary/restaurant_hotel": [
+   717,
+   718,
+   741
+  ],
+  "secondary/safari_zone_building": [
+   739
+  ],
+  "secondary/silph_co": [
+   740,
+   786,
+   809,
+   902
+  ],
+  "secondary/ss_anne": [
+   820,
+   828
+  ]
+ }
+}
