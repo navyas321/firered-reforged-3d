@@ -518,3 +518,8 @@ def test_a_mark_firered_draws_on_a_floor_or_a_rock_s_top_is_named_in_the_layer(n
 
 def test_a_mark_s_tile_number_is_its_own_tileset_s():
     assert make.marks_of(dict(PLACE, tilesets=["primary/building", "secondary/trainer_tower"])) == []
+
+
+def test_the_sides_of_birth_island_s_great_tree_are_tree():
+    """BUG-5e1a7c48: metatiles 0x360 and 0x362 are the crown's two sides; unread they took no tree and the great tree was not whole."""
+    assert [make.wall_kinds.LOOKED_AT.get(('secondary/sevii_islands_67', m)) for m in (0x360, 0x361, 0x362)] == ['t', 't', 't']
