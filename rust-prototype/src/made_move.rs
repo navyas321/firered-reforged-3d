@@ -10,6 +10,11 @@ use std::collections::HashMap;
 pub const UNIT: f32 = 0.01;
 /// The games' numbers for a Pokemon's attack clips (those their attack steps name).
 const ATTACK_MOTIONS: std::ops::RangeInclusive<u32> = 30..=42;
+/// The class clip of an attack motion number where the Pokemon has no row of its own: 30 and 32 to 37 are asked by moves that touch
+/// (the physical clip, 3), 31 and 38 to 42 by moves that shoot, breathe or work on their user (the special clip, 6).
+pub fn attack_split(number: u32) -> usize {
+    if matches!(number, 30 | 32..=37) { 3 } else { 6 }
+}
 /// The games' number for a Pokemon's hurt clip.
 const HURT_MOTION: u32 = 16;
 /// The games' own name for clip 12 is MOTION_ATK_TOKUSHU1 (Brilliant Diamond's metadata; 16 is MOTION_DAMAGE and 30 up the attack
@@ -1995,16 +2000,13 @@ impl Made {
         self.steps.iter().filter(|s| s.what == "cry" && s.at >= from && s.at <= to).map(|s| ((s.at - from) / self.rate, s.who.min(1))).collect()
     }
 
-    /// The clip the user's attack step asks for by its number, never the move's class alone (BUG-5e1a7c36: EXPLOSION asks 38 and the
-    /// physical clip lifts GOLEM off its own ball). Let's Go's numbers: 30 and 32 to 37 are asked by moves that touch (the Attack
-    /// clip), 31 and 38 to 42 by moves that shoot, breathe or work on their user (the Special clip). None: no such step, or Brilliant
-    /// Diamond's file.
-    pub fn attack_slot(&self) -> Option<usize> {
+    /// The attack motion number the user's attack step asks (BUG-5e1a7c36): which clip that is, the Pokemon's own row says (the
+    /// importer's `motions`), else Let's Go's split of the numbers (`attack_split`). None: no such step, or Brilliant Diamond's file.
+    pub fn attack_number(&self) -> Option<u32> {
         if self.screen {
             return None;
         }
-        let step = self.steps.iter().find(|s| s.what == "attack_motion" && s.who == 0 && ATTACK_MOTIONS.contains(&s.motion))?;
-        Some(if matches!(step.motion, 30 | 32..=37) { 3 } else { 6 })
+        self.steps.iter().find(|s| s.what == "attack_motion" && s.who == 0 && ATTACK_MOTIONS.contains(&s.motion)).map(|s| s.motion)
     }
 
     /// When the user's own attack clip starts.
@@ -6236,18 +6238,16 @@ mod tests {
     }
 
     #[test]
-    fn the_users_clip_is_the_one_its_attack_steps_number_names() {
+    fn without_a_row_the_step_s_number_splits_between_the_two_class_clips() {
         let of = |game: &str, motion: u32| {
             let text = r#"{"format":1,"move":{"game":"GAME","rate":60,"end":200,"steps":[{"at":90,"to":90,"do":"attack_motion","who":0,"motion":N}]},"files":{}}"#;
-            Made::parse(&text.replace("GAME", game).replace('N', &motion.to_string())).expect("reads").attack_slot()
+            Made::parse(&text.replace("GAME", game).replace('N', &motion.to_string())).expect("reads").attack_number()
         };
-        assert_eq!(of("letsgo", 38), Some(6), "EXPLOSION's: the special clip, though the move is a physical one");
-        assert_eq!(of("letsgo", 31), Some(6));
-        assert_eq!(of("letsgo", 41), Some(6));
-        assert_eq!(of("letsgo", 30), Some(3));
-        assert_eq!(of("letsgo", 33), Some(3), "a punch");
-        assert_eq!(of("letsgo", 16), None, "no attack's number");
-        assert_eq!(of("bdsp", 38), None, "Brilliant Diamond's numbers are not read");
+        assert_eq!(of("letsgo", 38), Some(38), "EXPLOSION's");
+        assert_eq!(of("letsgo", 16), None, "no attack motion");
+        assert_eq!(of("bdsp", 38), None, "Brilliant Diamond's file");
+        assert_eq!([30, 32, 37].map(super::attack_split), [3, 3, 3]);
+        assert_eq!([31, 38, 41].map(super::attack_split), [6, 6, 6]);
     }
 
     #[test]
