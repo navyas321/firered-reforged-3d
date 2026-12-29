@@ -1,0 +1,7 @@
+{
+  "id": "gorgeous-gold-pieces-yellow",
+  "areas": ["resort_gorgeous_house", "t003r0101", "t003r0102"],
+  "changes": "The Resort Gorgeous house's gold pieces are yellow, and its wall's joints end at the skirting",
+  "gains": "The house's gold pieces and wall as they are made now, in a game that was updated",
+  "at": "2.2.9"
+}
