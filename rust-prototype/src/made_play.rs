@@ -3296,7 +3296,6 @@ mod surf_sheet_tests {
                 }
             }
             let told = format!("SURF sheet at {frame}: box {low} to {high}, size {:?} deep {}, turn3 {:?} turn {}, eye foot {foot:?}", s.size, s.deep, s.turn3, s.turn);
-            eprintln!("{told}");
             assert!(high.y - low.y <= 0.6 && low.y >= 0. && high.y <= 0.9, "level, at or just over the floor: {told}");
             assert!(low.z <= -0.5 && high.z >= 6.5 && low.x <= -1. && high.x >= 1., "from behind the user to past the foe: {told}");
             assert!((low.x..=high.x).contains(&foot[0]) && (low.z..=high.z).contains(&foot[2]), "under the eye: {told}");
