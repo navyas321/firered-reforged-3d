@@ -2659,6 +2659,69 @@ def test_a_squared_parts_worn_picture_is_squared_ahead_of_its_word(tmp_path):
         assert abs(img.convert('RGBA').getpixel((0, 0))[3] - 191) <= 1, e['picture']['second']['file']
 
 
+def _sheet_block(kind, among, count=0, first=0):
+    """A made-up emitter block whose first picture is a sheet of four cells across that plays no table."""
+    b = bytearray(0xb00)
+    struct.pack_into('<Q', b, lg_particle.SLOT_ID, 7)
+    struct.pack_into('<f', b, lg_particle.SLOT_PATTERN, count)
+    struct.pack_into('<f', b, lg_particle.SLOT_PATTERN + 8, among)
+    struct.pack_into('<I', b, lg_particle.SLOT_PATTERN + 0x10, first)
+    struct.pack_into('<2f', b, lg_particle.SLOT_CELLS, 4, 1)
+    b[0xa50] = kind
+    return bytes(b)
+
+
+def test_a_sheet_that_plays_no_table_shows_the_cell_its_file_says():
+    """BUG-5e1a7c42 (the flying fist of FIRE PUNCH and ICE PUNCH an empty outline): a sheet with no play showed any of its cells."""
+    of = lambda *a: lg_particle.slot_of(_sheet_block(*a), 0, {7: 'p'}, {'p': {'w': 64, 'h': 16}}).get('rest')
+    assert [of(4, n) for n in (1, 2, 4)] == [['held', 0], ['random', 2], ['random', 4]]
+    assert of(0, 0) == ['held', 0], 'no play at all: the first cell'
+    assert of(1, 0, 1, 2) == ['held', 2], 'the table run once, of one entry: that cell'
+    assert of(2, 0, 1, 3) == ['held', 3], 'a clamped table of one entry: that cell'
+    assert of(4, 0) == ['held', 0], 'chance among none: the first cell (a reading)'
+    assert of(3, 0, 4) is None and of(2, 0, 4) is None, 'the loops are not read'
+    records = {'made.ptcl': [{'name': 'a', 'size': [5, 5, 5]}, {'name': 'b', 'size': [5, 5, 5]}]}
+    slot = {'slot': 0, 'picture': 'p', 'file': 'p', 'across': 4, 'down': 1, 'cells': 4, 'frames': 1}
+    manifest = {'made/made.ptcl': {'emitters': [{'name': 'a', 'slots': [dict(slot, rest=['held', 0])]},
+                                                {'name': 'b', 'slots': [dict(slot, rest=['random', 2])]}]}}
+    move = {'steps': [{'at': 0, 'to': 9, 'do': 'particle', 'handle': 1, 'file': 'made.ptcl'}], 'end': 60}
+    a, b = made.merge(move, records, manifest)['files']['made.ptcl']
+    assert (a['picture']['play'], a['picture']['first']) == ('held', 0)
+    assert (b['picture']['play'], b['picture']['among']) == ('random', 2)
+
+
+def test_the_punches_flying_fist_is_the_solid_one():
+    """ew007_punch's and ew008_punch's own emitter `punch`: a sheet of four (two solid, its knuckle lines, the bare outline)."""
+    romfs = os.environ.get('FIRERED_LETSGO_ROMFS')
+    if not romfs:
+        pytest.skip('the Let\'s Go files are not named (FIRERED_LETSGO_ROMFS)')
+    for move, name, cell in (('ew007', b'punch', 0), ('ew008', b'punch', 0), ('ew007', b'hit_mark', 2)):
+        data = open(os.path.join(romfs, 'bin', 'battle', 'waza', 'particle', move, move + ('_punch.ptcl' if name == b'punch' else '_hit.ptcl')), 'rb').read()
+        flat = lg_particle.flatten(lg_particle.walk(data, 0x40))
+        blocks = [data[s['data']:s['data'] + 0xb00] for s in flat if s['tag'] == 'EMTR']
+        punch = next(b for b in blocks if b[0x10:0x50].split(b'\0')[0] == name)
+        ident = struct.unpack_from('<Q', punch, lg_particle.SLOT_ID)[0]
+        slot = lg_particle.slot_of(punch, 0, {ident: 'sheet'}, {'sheet': {'w': 256, 'h': 256}})
+        assert slot['rest'] == ['held', cell], (move, name)
+
+
+def test_surfs_water_sheets_do_not_turn():
+    """BUG-5e1a7c43 (SURF's water a bare lower third and a wall): move 57's `pri_wave*` sheets file a spin of 3 degrees a frame
+    about x with all three axis switches off, so they take no turn and lie level over the field."""
+    from moves import lg_particles
+    romfs = os.environ.get('FIRERED_LETSGO_ROMFS')
+    if not romfs:
+        pytest.skip('the Let\'s Go files are not named (FIRERED_LETSGO_ROMFS)')
+    seen = []
+    for part in (2, 3, 4, 5):
+        path = os.path.join(romfs, 'bin', 'battle', 'waza', 'particle', 'ew057', 'ew057_base_wave%02d.ptcl' % part)
+        for e in lg_particles.read(open(path, 'rb').read()):
+            if e['name'].startswith('pri_'):
+                seen.append(e['name'])
+                assert not {'spin', 'spin_random', 'spin_across'} & set(e), (e['name'], {k: e[k] for k in e if 'spin' in k})
+    assert len(seen) == 7, seen
+
+
 # Two forms of a program that squares a picture's colour and SQUARED does not see (BUG-5e1a7c3e), as two emitters hold them.
 WHOLE_READ = ('LDC.U64 D1.x, buf14[8];\nTEX.F R1, fragment.attrib[2].zwzw, handle(D1.x), 2D;\nLDC.U64 D0.x, buf14[0];\n'       # ew009_hit kona_plus02
               'TEX.F R0, fragment.attrib[2], handle(D0.x), 2D;\nMUL.F32 R0.w, R0, R1;\nMUL.F32 R0.xyz, R0, R0;\nMUL.F32 R1.xyz, R1, R1;\n')

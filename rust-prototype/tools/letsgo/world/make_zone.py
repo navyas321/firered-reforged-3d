@@ -2961,7 +2961,7 @@ def viewed_over_walls(world, name, zone, log):
     return out
 
 
-LAWN = (0.1, 0.9)      # cells: a lawn this far over a walked cell's height lies over who walks there
+LAWN = (0.1, 1.5)      # cells: a lawn this far over a walked cell's height lies over who walks there (the Safari meadow's stands 0.94)
 LAWN_POINTS = tuple((a, b) for a in (0.32, 0.5, 0.68) for b in (0.32, 0.5, 0.68))      # the cell's middle: a next cell's lip is not it
 LAWN_MOST = 5      # of those points
 
@@ -2981,6 +2981,10 @@ def stood_on_lawn(world, name, zone, log):
     if not heights or not ground:
         return zone
     walked = sightline.walked_of(zone['cells'])
+    path = os.path.join(world, 'layers', name + '.json')
+    if os.path.isfile(path):      # a cell the layer opens is walked too
+        with open(path, encoding='utf-8') as f:
+            walked = sorted(set(walked) | {tuple(c) for c in json.load(f).get('open', [])})
     over = {c: [] for c in walked}
     for point in LAWN_POINTS:
         for c, (_, y) in unseen.tops(ground, walked, point).items():
@@ -3000,7 +3004,8 @@ def stood_on_lawn(world, name, zone, log):
 
 def viewed_over_houses(world, name, zone, placed, log):
     """`zone` with the camera boxes it needs against everything drawn there (sightline.settle): the ground's model, the joined neighbours'
-    and every placed piece. The cells asking are those of the boxes its ground laid and those the houses we stood hide from play's eye; a
+    and every placed piece. The cells asking are those of the boxes its ground laid, those the houses we stood hide from play's eye and those
+    hidden past a box's side or corner (sightline.beside); a
     cell no eye shows is shut where FireRed can do without it, else said in the log (world/hidden_walks.json)."""
     houses = [(m, unseen.stood(t, p)) for p in placed if p.get('house') for m, t in unseen.parts(os.path.join(world, p['model']))]
     cameras = zone.get('cameras', [])
@@ -3012,9 +3017,14 @@ def viewed_over_houses(world, name, zone, placed, log):
     if houses:
         hid = sightline.drawn_of(houses)
         asking |= set(sightline.hidden_at_play(hid, [c for c in walked if not any(sightline.holds(b, c) for b in theirs)], heights))
+    if not asking and not theirs:
+        return zone
+    drawn = sightline.Drawn(sightline.drawn_of(drawn_around(world, name, zone, placed)))
+    boxed = {c for c in walked if c in asking or any(sightline.holds(b, c) for b in theirs)}
+    asking |= sightline.beside(drawn, boxed, walked, heights)      # past a box's side and round its corner
     if not asking:
         return zone
-    views, unseen_ = sightline.settle(sightline.drawn_of(drawn_around(world, name, zone, placed)), asking, walked, heights, theirs, log=lambda line: log('world: %s: %s' % (name, line)))
+    views, unseen_ = sightline.settle(drawn, asking, walked, heights, theirs, log=lambda line: log('world: %s: %s' % (name, line)))
     out = zone
     if unseen_:
         shut = behind_closed(world, name, zone, unseen_)
@@ -3951,6 +3961,50 @@ def top_rocks(zone, kind, pieces, tops, taken):
             out.append(dict(model=uri, at=[x + 0.5, round(half[2 * x, 2 * z][0] - 0.1 - pieces.low.get(uri, 0) * scale, 4), z + 0.5],
                             turn=(x + z) % 4 * 90, scale=[scale] * 3))
             files |= {uri, *used}
+    return out, files
+
+
+STRETCHED_MARKS = ('door_mat', 'blue_carpet')      # one piece over a run of cells; every other mark is one a cell
+
+
+def marks_of(world, name):
+    """[[x, z, mark]] of the place's cells FireRed draws a flat thing on, as layers/<name>.json holds them (layers/added/make.py, MARKS)."""
+    path = os.path.join(world, 'layers', name + '.json')
+    if not os.path.isfile(path):
+        return []
+    with open(path, encoding='utf-8') as f:
+        return json.load(f).get('marks', [])
+
+
+def ground_marks(zone, marks, tops, pieces):
+    """(pieces, files) of the marks `marks`, each on the top of what its cell is drawn with (a rock's top or the floor): made by rule, walked
+    over, in FireRed's own colours (R15). A mat a furnished rug already covers a cell of is that rug."""
+    covered = {(cx, cz) for row in furniture_rows(zone) if row.get('rule') in ('rug', 'ball_mark')
+               for x, z, w, d in [row['cells']] for cx in range(x, x + w) for cz in range(z, z + d)}
+    kinds = {}
+    for x, z, mark in marks:
+        kinds.setdefault(mark, set()).add((x, z))
+    if not kinds:
+        return [], set()
+    half = made_ground.surface(zone, tops)
+    out, files = [], set()
+    for mark, cells in sorted(kinds.items()):
+        if mark in STRETCHED_MARKS:      # FireRed's mat is wider than its door: the cell between two of its tiles is part of it
+            if mark == 'door_mat':      # FireRed's mat lies half below the room, where ours has no floor: it is laid on the row above
+                floor, rows = zone['cells'], len(zone['cells'])
+                cells = {(x, z - 1) if 0 < z < rows and floor[z][x] == '#' and floor[z - 1][x] != '#' else (x, z) for x, z in cells}
+            cells = cells | {(x + 1, z) for x, z in cells if (x + 2, z) in cells} | {(x, z + 1) for x, z in cells if (x, z + 2) in cells}
+            runs = made_tiled._touching(cells)
+        else:
+            runs = [{c} for c in sorted(cells)]
+        runs = [r for r in runs if not r & covered]      # a furnished rug stands for the whole mat
+        uri, used, _, _ = pieces.by_rule(mark)
+        files |= {uri, *used}
+        for run in runs:
+            xs, zs = [x for x, _ in run], [z for _, z in run]
+            x, z, w, d = min(xs), min(zs), max(xs) - min(xs) + 1, max(zs) - min(zs) + 1
+            top = max((half[i, j][0] for cx, cz in run for i in (2 * cx, 2 * cx + 1) for j in (2 * cz, 2 * cz + 1) if (i, j) in half), default=0.0)
+            out.append(dict(model=uri, at=[x + w / 2, round(top + 0.004, 4), z + d / 2], turn=0, scale=[w, 1, d]))
     return out, files
 
 
@@ -7013,6 +7067,8 @@ class Maker:
                     placed_, worn_dress = placed_ + far, worn_dress | far_files
                     sea, sea_files = sea_rocks(zone, dress, pieces, log)
                     placed_, worn_dress = placed_ + sea, worn_dress | sea_files
+                    flat, flat_files = ground_marks(zone, marks_of(world, name), made_ground.tops_of(dress), pieces)
+                    placed_, worn_dress = placed_ + flat, worn_dress | flat_files
                     shades, shade_files = way_shades(zone, pieces)
                     placed_, worn_dress = placed_ + shades, worn_dress | shade_files
                     taken = taken | stairwells(zone) | {tuple(c) for c in zone.get('pools', ())}      # no rock of a dress in a pool

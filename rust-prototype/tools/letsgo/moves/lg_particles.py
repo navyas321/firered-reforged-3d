@@ -133,6 +133,10 @@ def _motion(block):
         e['draw'] = stands[block[0x8aa]]
     if stands_by_yaw(block):
         e['draw'] = 'upright'
+    # A card along its flight with byte 0x9da on is moved, each corner, by its speed x the word at 0x5f0 (its program): its own
+    # length and 2 x word frames of its flight (BUG-5e1a7bb2), square and wide ones too, where they fly at all.
+    if block[0x8aa] == 5 and block[0x9da] == 1 and _f(block, 0x5f0) and any(_f(block, at) for at in (0x964, 0x968, 0x97c)):
+        e['draw'], e['stretch'] = 'stretched', [1.0, round(2 * _f(block, 0x5f0), 4)]
     e['blend'] = BLENDS[block[0x89e]] if block[0x89e] < len(BLENDS) else 'over'
     # 0x898 blending on (the render state: blend, depth test, its way, depth write). Off, the particle is a solid thing: written over
     # what is behind it, its alpha unused, and the blend word says nothing (CELEBRATE's ground, stones, coins: BUG-b2c8d680).

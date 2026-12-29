@@ -1,5 +1,6 @@
 """The particle reader's trails."""
 import os
+import pytest
 import struct
 import sys
 
@@ -125,3 +126,49 @@ def test_a_standing_card_is_born_turned_by_its_three_angles():
 def test_a_mesh_born_turned_about_x_and_z_keeps_both():
     block, e = born_card(3, (1.5708, 0.0, 3.1416), mesh=True)
     assert lg_particles.own_turn(e, bytes(block))['turn3'] == [[1.5708, 0.0], [0.0, 0.0], [3.1416, 0.0]]
+
+
+def along_its_flight(switch, word=1.2, size=(10.0, 28.9), push=10.0):
+    block, _ = born_card(5, (0.0, 0.0, 0.0))
+    struct.pack_into('<3f', block, 0x9c0, size[0], size[1], 1.0)
+    struct.pack_into('<f', block, 0x968, push)
+    struct.pack_into('<f', block, 0x5f0, word)
+    block[0x9da] = switch
+    return lg_particles._motion(bytes(block))
+
+
+def test_a_card_along_its_flight_lengthens_by_its_speed():
+    """BUG-5e1a7bb2 (SWORDS DANCE's streaks short): the program moves each corner of a card that stands along its flight by the
+    speed x the word at 0x5f0, so the card is its own length and 2 x word frames of its flight."""
+    e = along_its_flight(1)
+    assert e['draw'] == 'stretched' and e['stretch'] == [1.0, 2.4]
+
+
+def test_a_speed_word_with_its_switch_off_says_nothing():
+    assert 'stretch' not in along_its_flight(0)
+
+
+def test_a_square_or_wide_card_that_flies_is_drawn_long_along_its_flight_too():
+    """HYPER BEAM's lines (10 x 10, flying 200) and EXPLOSION's (4 x 2): the program lengthens any card that stands along its flight;
+    one at rest keeps facing the eye."""
+    for size in ((10.0, 10.0), (4.0, 2.0)):
+        e = along_its_flight(1, size=size)
+        assert e['draw'] == 'stretched' and e['stretch'] == [1.0, 2.4]
+    still = along_its_flight(1, size=(10.0, 10.0), push=0.0)
+    assert 'draw' not in still and 'stretch' not in still
+    assert 'draw' not in along_its_flight(0, size=(10.0, 10.0))
+
+
+def test_swords_dances_dust_lengthens_by_its_speed():
+    romfs = os.environ.get('FIRERED_LETSGO_ROMFS')
+    if not romfs:
+        pytest.skip('the Let\'s Go files are not named (FIRERED_LETSGO_ROMFS)')
+    def read(name):
+        path = os.path.join(romfs, 'bin', 'battle', 'waza', 'particle', 'ew014', name)
+        return {e['name']: e for e in lg_particles.read(open(path, 'rb').read())}
+    up = read('ew014_up.ptcl')
+    assert [up[n].get('stretch') for n in ('dust', 'kona_up', 'kona_up_Copy1')] == [[1.0, 2.4], [1.0, 0.4], [1.0, 1.0]]
+    assert 'stretch' not in read('ew014_hitA.ptcl')['dust']
+    beam = os.path.join(romfs, 'bin', 'battle', 'waza', 'particle', 'ew063', 'ew063_beam.ptcl')
+    tubu = next(e for e in lg_particles.read(open(beam, 'rb').read()) if e['name'] == 'tubu')
+    assert (tubu['draw'], tubu['stretch']) == ('stretched', [1.0, 4.0])
