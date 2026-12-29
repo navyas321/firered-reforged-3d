@@ -4408,6 +4408,17 @@ mod tests {
         assert_eq!(Vec::from_iter(cells(r#","play":"random","among":4"#)), [0, 1, 2, 3]);
     }
 
+    /// PatternAnimType 2 and 3: the table's entries each `every` frames, then the last held or from the first again.
+    #[test]
+    fn a_looping_sheet_runs_its_table_by_the_files_frames_a_cell() {
+        let cell = |play: &str, frame: f32| {
+            let m = lone(&format!(r#"{{"count":1,"life":40,"size":[5,5,5],"picture":{{"file":"p","across":4,"down":1,"frames":4,"play":"{play}","every":2}}}}"#));
+            m.sprites(frame, anchor)[0].cell
+        };
+        assert_eq!([1., 3., 9., 20.].map(|f| cell("clamp", f)), [0, 1, 3, 3]);
+        assert_eq!([1., 3., 9., 20.].map(|f| cell("loop", f)), [0, 1, 0, 2]);
+    }
+
     #[test]
     fn a_third_picture_that_is_a_sheet_lies_in_the_cell_of_its_life() {
         let of = |frame: f32| {
