@@ -87,17 +87,25 @@ const SEA_OUT: i32 = 48;
 
 /// The water past the sides `sides` of the made zone `m` (FORM.md's `sea`), at the height of the sea on those sides: a strip the
 /// whole width of each, and the corner where two of them meet. The ground the maker carries out and down lies over it.
-pub(super) fn sea_out(m: &firered_native_prototype::Map, sides: &[Side]) -> Option<(f32, Vec<(i32, i32)>)> {
+pub(super) fn sea_out(m: &firered_native_prototype::Map, sides: &[Side], around: [i32; 4]) -> Option<(f32, Vec<(i32, i32)>)> {
     let (w, h) = (m.width() as i32, m.height() as i32);
     let has = |side| sides.contains(&side);
     let on = |x: i32, z: i32| (has(Side::West) && x == 0) || (has(Side::East) && x == w - 1) || (has(Side::North) && z == 0) || (has(Side::South) && z == h - 1);
     let level = water(m).into_iter().filter(|(_, cells)| cells.iter().any(|&(x, z)| on(x, z))).map(|(level, _)| level).reduce(f32::min)?;
-    let reaches = |v: i32, len: i32, low: Side, high: Side| if v < 0 { has(low) } else if v >= len { has(high) } else { true };
-    let cells = (-SEA_OUT..h + SEA_OUT).flat_map(|z| (-SEA_OUT..w + SEA_OUT).map(move |x| (x, z)))
+    Some((level, past((w, h), around, sides)))
+}
+
+/// The cells a `size` zone's sea is carried over, in its own cells. `around` [x0, z0, x1, z1]: the box of all the drawn zones, in
+/// the same cells: the sea goes on past every one of them, not past this zone alone (BUG-5e1a7b36).
+pub(super) fn past(size: (i32, i32), around: [i32; 4], sides: &[Side]) -> Vec<(i32, i32)> {
+    let (w, h) = size;
+    let [x0, z0, x1, z1] = [around[0].min(0), around[1].min(0), around[2].max(w), around[3].max(h)];
+    let has = |side| sides.contains(&side);
+    let reaches = |v: i32, from: i32, to: i32, low: Side, high: Side| if v < from { has(low) } else if v >= to { has(high) } else { true };
+    (z0 - SEA_OUT..z1 + SEA_OUT).flat_map(|z| (x0 - SEA_OUT..x1 + SEA_OUT).map(move |x| (x, z)))
         .filter(|&(x, z)| !(0..w).contains(&x) || !(0..h).contains(&z))
-        .filter(|&(x, z)| reaches(x, w, Side::West, Side::East) && reaches(z, h, Side::North, Side::South))
-        .collect();
-    Some((level, cells))
+        .filter(|&(x, z)| reaches(x, x0, x1, Side::West, Side::East) && reaches(z, z0, z1, Side::North, Side::South))
+        .collect()
 }
 
 /// A drawn zone as the far sea knows it: where it lies in the place's frame, its size, the sea carried past its sides (`sea_out`, its
@@ -1638,6 +1646,34 @@ mod tests {
         assert_eq!(shown(&mut app), [false]);
         app.world_mut().resource_mut::<persistence::Session>().state.events.flag_set(1823);
         assert_eq!(shown(&mut app), [true]);
+    }
+
+    /// BUG-5e1a7bc1 (Mt. Ember's shut cave way): the shut ground's pieces carry the gate's cells and the open ground's the gate's flag.
+    /// When a script sets the flag and opens the cell, both change in one frame: no frame shows both grounds, or neither.
+    #[test]
+    fn a_gate_s_pieces_and_its_flag_s_pieces_switch_in_the_same_frame() {
+        use crate::{Simulation, persistence, presentation};
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [{"model": "pieces/shutrock.glb", "at": [3.5, 0, 4.5], "gate": [[3, 4]]}],
+                "shown": [{"model": "pieces/openrock.glb", "at": [3.5, 0, 4.5], "shown_when": [{"flag": 1823, "set": true}]}]}"#).unwrap();
+        });
+        app.add_systems(PostUpdate, (show_gates, show_appearing));
+        let stands = |app: &mut App| {
+            app.update();
+            let w = app.world_mut();
+            let found: Vec<(String, bool)> = w.query_filtered::<(&SceneRoot, &Visibility), With<presentation::Geometry>>().iter(w)
+                .filter_map(|(r, v)| r.0.path().map(|p| (p.to_string(), *v != Visibility::Hidden))).collect();
+            ["shutrock", "openrock"].map(|name| found.iter().any(|(p, v)| p.contains(name) && *v))
+        };
+        let shut = |app: &mut App, shut: bool| {
+            let mut s = app.world_mut().resource_mut::<Simulation>();
+            s.world.maps.iter_mut().find(|m| m.id == "pallet").unwrap().set_metatile(Cell(3, 4), 1, shut);
+        };
+        shut(&mut app, true);
+        assert_eq!(stands(&mut app), [true, false], "shut: the shut ground alone");
+        app.world_mut().resource_mut::<persistence::Session>().state.events.flag_set(1823);
+        shut(&mut app, false);
+        assert_eq!(stands(&mut app), [false, true], "opened: the open ground alone, in the same frame");
     }
 
     /// A floor showing another of its layouts is drawn by that layout's model.

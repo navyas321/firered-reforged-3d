@@ -30,6 +30,12 @@ SAND_TILES = {'primary/general': frozenset((0x1E5, 0x1E6, 0x1E7)),
 SAND_PATH = {'secondary/sevii_islands_45': frozenset((0x2C2, 0x2CA))}
 BARE_ROCK = {'secondary/sevii_islands_123': frozenset((0x334, 0x335, 0x336, 0x337, 0x33C, 0x33D, 0x33E, 0x33F, 0x351, 0x353, 0x355, 0x357, 0x359,
                                                        0x35B, 0x35C, 0x35D, 0x35E, 0x36B, 0x36C, 0x370, 0x371, 0x372))}
+# What FireRed draws as sand on a mountain's top (behaviour MB_MOUNTAIN_TOP says only how it is walked: Mt. Ember's way, Sevault Canyon's and
+# Ruin Valley's floors and their edges to lawn). Laid as rock, the way and the shut tops beside it were one brown floor (BUG-5e1a7c39).
+# The rest of the mountain tops (Birth Island's grey stone) is rock.
+MOUNTAIN_SAND = {'primary/general': frozenset((0x207,)),
+                 'secondary/sevii_islands_123': frozenset((0x2C1, 0x37C, 0x37D, 0x37E, 0x384, 0x385, 0x386, 0x38C, 0x38D, 0x38E, 0x390, 0x391, 0x392, 0x393)),
+                 'secondary/sevii_islands_67': frozenset((*range(0x340, 0x347), *range(0x348, 0x34B), *range(0x350, 0x353)))}
 # FireRed's pale ground in a cave, by the tileset that draws it (the ring round the gems' stones, its pale patches): a paler floor than
 # the rest (BUG-5e1a7c22). The Dotted Hole's floors and its Sapphire Room wear their cave's dry pale stone (ice there read as rain).
 PALE_GROUND = {'secondary/mt_ember': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2F8, 0x2F9, 0x2FB, 0x2FC, 0x2FD, 0x300, 0x301, 0x303, 0x304, 0x305)),
@@ -53,11 +59,16 @@ SIDES = ((0, -1), (1, 0), (0, 1), (-1, 0))
 LEDGE_WEST_FACE, LEDGE_WEST_CORNER = 112, 120      # primary/general: a ledge's west face, and where it turns into the south one
 LEDGE_EAST_CORNER = 122      # primary/general: where a ledge's south face turns up into its east one
 BANK_FACES = (180, 181)      # primary/general: the middle of an earth bank's south face
+SLANTS = {0x27A: 1, 0x27C: -1}      # primary/general: a cell half sea, half cliff, the edge at 45 degrees: its land lies east (1) or west
 
 
 def _ground(place, zone, x, z):
     """The kind of ground on a walked cell: its behaviour first, then its metatile, else a path the zone already names, else the place's own."""
     at = z * zone['width'] + x
+    if place['behaviors'][at] == MB_MOUNTAIN_TOP:
+        metatile = place['cells'][at] & METATILE
+        if any(metatile in MOUNTAIN_SAND.get(tileset, ()) for tileset in place.get('tilesets') or ()):
+            return 'sand'
     kind = BY_BEHAVIOUR.get(place['behaviors'][at])
     if kind:
         return kind
@@ -493,6 +504,10 @@ def table(place, zone):
         out['wall_slabs'] = hung_plates
     if rocks:
         out['searocks'] = [list(c) for c in sorted(rocks, key=lambda c: (c[1], c[0]))]
+    if (place.get('tilesets') or [''])[0] == 'primary/general':
+        if slants := [[x, z, SLANTS[place['cells'][z * width + x] & METATILE]] for x, z in every
+                      if rows[z][x] == '#' and place['cells'][z * width + x] & METATILE in SLANTS]:
+            out['slants'] = slants
     if zone.get('kind') == 'cave' and not zone.get('walls'):
         plated = {(x + i, z) for x, z, wide in lying_plates for i in range(wide)}
         out['walls'] = [''.join('r' if c == '#' and (x, z) not in plated else ' ' for x, c in enumerate(row)) for z, row in enumerate(rows)]

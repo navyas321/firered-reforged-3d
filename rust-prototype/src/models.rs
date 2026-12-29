@@ -173,6 +173,8 @@ pub(super) struct Model {
     path: String,
     /// Drawn height in tiles (metres), from the importer.
     height: f32,
+    /// What a move sizes by this Pokemon's body (the importer's `battle_m`, from Let's Go's own files; none without them).
+    battle_m: Option<f32>,
     /// "walk", "hop" (no walking clip: it gets around on its idle animation) or "static".
     moves: String,
     /// Pokédex number (0 for people).
@@ -357,6 +359,10 @@ impl Catalog {
     /// Drawn height in metres (1 when unknown).
     pub(super) fn height(&self, key: &str) -> f32 {
         self.entry(key).map_or(1., |m| m.height)
+    }
+    /// The kind's battle size in metres, where the import read one from Let's Go's files.
+    pub(super) fn battle_size(&self, key: &str) -> Option<f32> {
+        self.entry(key).and_then(|m| m.battle_m)
     }
     /// Length of the kind's Idle clip in seconds.
     pub(super) fn idle_seconds(&self, key: &str) -> f32 {
@@ -2922,6 +2928,7 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         ride_speed: entry["ride_speed"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32,
         ride_top: entry["ride_top_m"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32,
         lift_m: entry["lift_m"].as_f64().filter(|l| l.is_finite()).unwrap_or(0.) as f32,
+        battle_m: entry["battle_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).map(|l| l as f32),
         // (at the file's own size in the manifest)
         float_waist_m: (entry["float_waist_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).unwrap_or(0.) * entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.)) as f32,
     }
@@ -3571,10 +3578,18 @@ pub(super) fn update(
             .map(|m| tall(m.form_key().map_or_else(|| m.kind_key(), |form| drawn_key(&form, &m.kind_key())))).collect());
         let shots = battle_stage::shot_views(layout, [&mine, &theirs]);
         let body = (battle_stage::PERSON_RADIUS / layout.frame.scale, battle_stage::trainer_height(None));
-        let view = battle_onlookers::View { middle: Vec3::new(0., 0., -0.3), eye: stage_local.eye(), aim: stage_local.aim(), lens: stage_local.lens(), battlers: &battlers, shots: &shots, body };
+        let view = battle_onlookers::View { middle: Vec3::new(0., 0., -0.3), eye: stage_local.eye(), aim: stage_local.aim(), lens: stage_local.lens(), battlers: &battlers, shots: &shots, made: &[], body };
+        // And to the cameras of the made moves the Pokemon of this battle know (BUG-5e1a7c0a).
+        let cast = |side: usize| battle.battle.party_order[side].iter().chain(battle.battle.mons.iter().skip(side).step_by(2))
+            .chain(battle.battle.foe_bench.iter().filter(move |_| side == 1));
+        let mut who: Vec<u32> = (0..2).flat_map(|side| cast(side).map(|m| m.personality)).collect();
+        who.sort_unstable();      // (a switch only reorders them: the same cast)
+        who.dedup();
+        let made = || made_play::made_cameras(stage_local, &[0, 1].map(|side| cast(side)
+            .map(|m| (tall(m.form_key().map_or_else(|| m.kind_key(), |form| drawn_key(&form, &m.kind_key()))), m.moves.clone())).collect()));
         // Turned so that the foe the map shows lies ahead, as in the arena; else the way RED faces.
         let foe = talked.and_then(|id| field.actors.actors.iter().find(|a| a.object.local_id == id && a.present)).map(|a| (a.at.0 - red.0, a.at.1 - red.1)).filter(|w| *w != (0, 0));
-        battle_onlookers::ring_held(&cells, red, foe.unwrap_or((s.game.facing.0 as i32, s.game.facing.1 as i32)), &view)
+        battle_onlookers::ring_held(&cells, red, foe.unwrap_or((s.game.facing.0 as i32, s.game.facing.1 as i32)), &view, &who, made)
             .into_iter()
             .map(|o| (people[o.who].0, people[o.who].1.to_string(), layout.frame.world(o.at), layout.frame.rot() * o.facing))
             .collect()
