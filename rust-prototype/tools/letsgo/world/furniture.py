@@ -119,6 +119,10 @@ def stand_points(parts, origin, heights=None):
             held.setdefault(id(holder), (holder, []))[1].append(body)
     out = {}
     for holder, of_it in held.values():
+        # a small body the holder's own top covers is inside it (the joints of a table's legs, Sevault Canyon's house), not on it
+        covered = lambda b: any(b['reach'] + SAME < h <= b['reach'] + UNDER for o in at(*middle(b)) if o['name'] == holder['name']
+                                and o is not b for h in over(o, *middle(b), b['reach'] + UNDER))
+        of_it = [b for b in of_it if not covered(b)]
         kept = [b for b in of_it if sum(all(abs(p - q) <= SAME for p, q in zip(wide(b), wide(o))) for o in of_it) > 1]
         for b in kept:
             x, z = middle(b)
@@ -149,8 +153,12 @@ def of(parts, origin, width, height, heights=None):
         xs, ys, zs = ([p[i] for p in boxes[name]] for i in range(3))
         return [round((min(xs) + max(xs)) / 2 / CELL - origin[0], 2), round(max(ys) / CELL, 2), round((min(zs) + max(zs)) / 2 / CELL - origin[1], 2)]
 
+    def drawn(name):  # the cells' box the part's faces lie in: what lies on it lies inside this, whatever cells it is listed on
+        xs, zs = ([p[i] / CELL - origin[i // 2] for p in boxes[name]] for i in (0, 2))
+        return [round(min(xs), 2), round(min(zs), 2), round(max(xs), 2), round(max(zs), 2)]
+
     points = stand_points(parts, origin, heights)
-    return [{"name": name, "cells": [list(c) for c in sorted(cells, key=lambda c: (c[1], c[0]))], "at": top(name),
+    return [{"name": name, "cells": [list(c) for c in sorted(cells, key=lambda c: (c[1], c[0]))], "at": top(name), "box": drawn(name),
              **({"points": points[name]} if name in points else {})} for name, cells in sorted(found.items()) if cells]
 
 

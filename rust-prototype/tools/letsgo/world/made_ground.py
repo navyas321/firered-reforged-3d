@@ -842,7 +842,12 @@ def surface(zone, tops):
                 north, south = ('waterfall', 'waterfall') if (x, z) in falls else (flight_end(zone, stairs, x, z, step, plain) for step in (-1, 1))
                 here = [(under + quarter, north), (under - quarter, south)]
             else:
-                here = [(h, kind_at(x, z))] * 2
+                kind = kind_at(x, z)
+                if flat_hole(zone, x, z):      # the hole's piece is clear round its edge: the floor under it is its neighbours' (BUG-5e1a7c22)
+                    around = [kind_at(a, b) for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))
+                              if 0 <= b < len(cells) and 0 <= a < len(cells[b]) and cells[b][a] not in '# ' and not flat_hole(zone, a, b)]
+                    kind = max(sorted(set(around)), key=around.count) if around else plain
+                here = [(h, kind)] * 2
                 if cave and kind_at(x, z) == 'ladder':      # a ladder down stands in a pit in the cell's north half
                     here = [(h - PIT, 'pit'), (h, plain)]
             for half, (high, role) in enumerate(here):
