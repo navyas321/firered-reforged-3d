@@ -2191,3 +2191,13 @@ LEFT = {      # NW, NE, SW, SE
 def test_the_tall_pieces_left_have_no_piece_on_one_foot(monkeypatch, name):
     zone = block_field(monkeypatch, LEFT[name])
     assert not tall_on_one_foot(zone)
+
+
+def test_one_flat_has_one_corner_where_a_walked_edge_meets_a_leaning_one():
+    """A rock cell and a walked cell of one height over one lower ground: the walked side stands upright, the rock's leans. Two corners over
+    their meeting point left a square cheek, a triangle across the wall (Ruin Valley (35,10), tall-corners design 2 section 9.9)."""
+    zone = rock_zone(['#.', '..'], [[181, 181], [31, 31]])
+    zone['walls'] = ['r ', '  ']
+    faces = made_ground.faces(zone, made_ground.rock_field(zone)[0])
+    across = [q for quads in faces.values() for q in quads if all(abs(x - 1.0) < 1e-6 for x, _, _ in q) and max(y for _, y, _ in q) - min(y for _, y, _ in q) > 1]
+    assert not across, across
