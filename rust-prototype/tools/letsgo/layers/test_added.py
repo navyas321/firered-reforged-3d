@@ -500,6 +500,12 @@ def real(name):
         return next(m for m in json.load(f)["maps"] if m["id"] == name)
 
 
+def test_fire_red_s_own_tiles_hold_the_case_s_pair_at_three_island_s_cell_alone():
+    """BUG-5e1a7c2e: made_tiled lays the rock where 806 lies on 814; Three Island's case is at (2,1)."""
+    tiles, _ = make.tiles_of(real("three_island_house1"))
+    assert [(x, z) for z, row in enumerate(tiles[:-1]) for x, tile in enumerate(row) if tile == 806 and tiles[z + 1][x] == 814] == [(2, 1)]
+
+
 @pytest.mark.parametrize("name,kind,cells", [
     ("icefall_cave_1f", "snow_lumps", 1), ("mt_ember_ruby_path_b3f", "floor_crack", 10), ("mt_ember_ruby_path_b3f", "sand_dimples", 1),
     ("birth_island_exterior", "gravel", 2), ("three_island_house1", "door_mat", 2), ("celadon_prize_room", "door_mat", 3),

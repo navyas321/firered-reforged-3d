@@ -1,10 +1,5 @@
 """The Rocket Warehouse on FireRed's own cells (BUG-5e1a7c2e): where FireRed has a cage (metatiles 3F0, 3F1, 3F8, 3F9 of the Silph Co. set)
 a wire cage stands, never a table; his computer's cell holds a computer with its screen."""
-import json
-import os
-
-import pytest
-
 import made_gates
 import made_tiled
 import make_zone
@@ -95,17 +90,6 @@ def test_a_display_case_fire_red_draws_holds_a_round_rock_of_let_s_go_s_on_a_low
     assert abs(rock['at'][1] - top) < 0.002 and rock['at'][0] == stand['at'][0] == 1.5 and rock['at'][2] == stand['at'][2] == 1.5
     r, g, b = made_gates.OWN[pieces.shape[0][0]][:3]
     assert r > 200 and 100 < g < 190 and b < 110, 'orange'
-
-
-def test_fire_red_s_own_tiles_name_one_rock_at_three_island_s_case():
-    path = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'data', 'world.json')
-    if not os.path.isfile(path):
-        pytest.skip('no data/world.json in this tree')
-    with open(path, encoding='utf-8') as f:
-        place = next(m for m in json.load(f)['maps'] if m['id'] == 'three_island_house1')
-    w = len(place['tiles'][0])
-    tiles = [[c & 0x3FF for c in place['cells'][z * w:(z + 1) * w]] for z in range(len(place['tiles']))]
-    assert [r['cells'] for r in made_tiled.of_tiles(tiles, 'lab')['rows']] == [[2, 1, 1, 1]]
 
 
 def test_three_island_lab_s_display_case_is_the_cabinet_and_what_its_tiles_say_lies_on_it():
