@@ -998,7 +998,7 @@ pub fn rest_top(folder: &Path, zone: &str, cell: Cell, floor: f32, doll: bool) -
 }
 
 /// The height of the highest face the made zone draws under the middle of `cell`, from the floor there up to `most` over it; None where
-/// none is drawn. A thing with no shown point rests on it: the cell's `tops` and `solid` figures are the highest of anything that reaches
+/// none is drawn there; where nothing at all is drawn under the point, the zone's own figure (`rest_top`), up to `most`. A thing with no shown point rests on it: the cell's `tops` and `solid` figures are the highest of anything that reaches
 /// into the cell, and a piece at its corner held item balls in the air (BUG-5e1a7c41). A zone's faces are read once.
 pub fn face_under(folder: &Path, zone: &str, cell: Cell, floor: f32, most: f32) -> Option<f32> {
     type Faces = std::collections::HashMap<Cell, Vec<f32>>;
@@ -1011,7 +1011,10 @@ pub fn face_under(folder: &Path, zone: &str, cell: Cell, floor: f32, most: f32) 
         }
         faces
     });
-    faces.get(&cell)?.iter().copied().filter(|h| *h >= floor - 0.01 && *h - floor <= most).reduce(f32::max)
+    match faces.get(&cell) {
+        Some(here) => here.iter().copied().filter(|h| *h >= floor - 0.01 && *h - floor <= most).reduce(f32::max),
+        None => rest_top(folder, zone, cell, floor, false).map(|(top, _)| top).filter(|top| *top - floor <= most),
+    }
 }
 
 /// FORM.md's `light_level` of `zones/<zone>.json`: the share of full daylight the place is drawn at.
@@ -1636,15 +1639,19 @@ mod tests {
     /// BUG-5e1a7c41: item balls hung in the air beside a machine, a box, a desk: the cell's figure is the highest of anything in it.
     #[test]
     fn a_thing_rests_on_what_is_drawn_under_its_own_point_and_not_on_a_piece_that_only_reaches_into_its_cell() {
-        // Maker's frame (half a cell off the game's): a tall piece in the corner of cell (1, 0), a table over cell (2, 0).
+        // Maker's frame (half a cell off the game's): a floor under cell (1, 0), a tall piece in the corner of cell (1, 0), a table over cell (2, 0).
         let points: [[f32; 3]; 8] = [[1.7, 1.25, 0.7], [1.95, 1.25, 0.7], [1.95, 1.25, 0.95], [1.7, 1.25, 0.95], [2., 0.65, 0.], [3., 0.65, 0.], [3., 0.65, 1.], [2., 0.65, 1.]];
         let file = made_glb(&points, [0, 0], serde_json::json!({}));
         let dir = std::env::temp_dir().join(format!("fr3d-face-under-{}", crate::test_run_id()));
         std::fs::create_dir_all(dir.join("models")).unwrap();
         std::fs::rename(&file, dir.join("models").join("house.glb")).unwrap();
-        std::fs::write(dir.join("models").join("house.json"), r#"{"pieces": [], "solid": [[1, 0, 125], [2, 0, 65]]}"#).unwrap();
+        let under = [[1., 0., 0.], [2., 0., 0.], [2., 0., 1.], [1., 0., 1.], [1., 0., 0.], [2., 0., 0.], [2., 0., 1.], [1., 0., 1.]];
+        std::fs::create_dir_all(dir.join("pieces")).unwrap();
+        std::fs::rename(made_glb(&under, [0, 0], serde_json::json!({})), dir.join("pieces").join("floor.glb")).unwrap();
+        std::fs::write(dir.join("models").join("house.json"), r#"{"pieces": [{"model": "pieces/floor.glb", "at": [0, 0, 0]}], "solid": [[1, 0, 125], [2, 0, 65], [3, 0, 49]]}"#).unwrap();
         let at = |x, most| face_under(&dir, "house", Cell(x, 0), 0., most);
-        assert_eq!(at(1, 1.5), None, "nothing under its own point: the floor");
+        assert_eq!(at(1, 1.5), Some(0.), "only the floor is under its own point");
+        assert_eq!((at(3, 1.5), at(3, 0.25)), (Some(0.49), None), "nothing drawn there at all: the zone's own figure");
         assert_eq!(at(2, 1.5), Some(0.65), "on the table");
         assert_eq!(at(2, 0.25), None, "a walked cell takes a step, not a table");
         std::fs::remove_dir_all(&dir).unwrap();
