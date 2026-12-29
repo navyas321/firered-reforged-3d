@@ -60,3 +60,17 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - Behind a house or a rock the camera now rises far enough to show RED and his bag.
 - On Birth Island, Cape Brink and two other shores, a slanting coast is one slanting cliff, not a flight of square corners.
 - Where the camera climbs to see over rocks or a house, it now does so for the last step and the corners of the walk too.
+- Nobody watching a battle stands in front of the camera of a move's own shot any more.
+- The sea runs on past the edge of the map with no straight end.
+- EXPLOSION's burst along the ground is born in a ring of its file's own width.
+- A move's dust and rings spread out as they run where the move's file says so.
+- A move's shine and dust thin and fade away where its file says so.
+- MEGAHORN's horn swings round as it comes down.
+- The curtain of a stat going down hangs round the Pokemon.
+- The parts of a stat change that are behind a body are now hidden by it.
+- What a move sizes by the body, as HARDEN's stars, now takes Let's Go's own battle size of each Pokemon.
+- Walking into or out of a spot with its own camera view, the camera now starts to move as gently as it stops.
+- After one of your Pokemon faints, your team opens so you pick the next one, also when only one is left.
+- A line of text in battle no longer blinks away for a moment while it is being written.
+- A battle's text box no longer drops out for a moment between two lines as the battle opens.
+- After you black out, MOM and the NURSE begin to speak only when the room has faded in.
