@@ -11,6 +11,9 @@
    359,
    367
   ],
+  "secondary/department_store": [
+   734
+  ],
   "secondary/fan_club_daycare": [
    704,
    705,
@@ -44,9 +47,14 @@
    741
   ],
   "secondary/safari_zone_building": [
+   672,
    739
   ],
+  "secondary/school": [
+   648
+  ],
   "secondary/silph_co": [
+   739,
    740,
    786,
    809,

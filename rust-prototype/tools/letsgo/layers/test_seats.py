@@ -76,10 +76,19 @@ def world():
         return json.load(f)["maps"]
 
 
-def test_who_sits_is_who_stands_on_a_seat_s_tile_92_of_them_in_68_maps():
+def test_every_tile_firered_draws_as_a_seat_under_one_of_its_people_is_listed():
+    """BUG-5e1a7c3d, the Rocket Warehouse's grunt on an office chair: the list was read from 90 cells and missed four seats."""
+    found = {p["id"]: seats.sitters(p) for p in world()}
+    for name, who in (("rocket_warehouse", 25), ("safari_zone_entrance", 7), ("viridian_school", 4), ("celadon_dept_store_3f", 4)):
+        place = next(p for p in world() if p["id"] == name)
+        mine = ["npc:%d" % n["local_id"] for n in place["npcs"] if n["at"][0] == who and "npc:%d" % n["local_id"] in found[name]]
+        assert mine, (name, who)
+
+
+def test_who_sits_is_who_stands_on_a_seat_s_tile_98_of_them_in_71_maps():
     """FireRed has no seated movement: a person sits when the metatile under him is a seat's (Fixer 4's reading, seat_metatiles.json)."""
     found = {p["id"]: seats.sitters(p) for p in world()}
-    assert sum(len(v) for v in found.values()) == 92 and sum(bool(v) for v in found.values()) == 68
+    assert sum(len(v) for v in found.values()) == 98 and sum(bool(v) for v in found.values()) == 71
 
 
 def test_with_the_switch_off_they_stand_beside_and_with_it_on_they_keep_the_seat():
