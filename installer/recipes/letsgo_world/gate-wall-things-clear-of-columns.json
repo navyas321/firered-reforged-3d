@@ -1,0 +1,1 @@
+{"id": "gate-wall-things-clear-of-columns", "areas": ["route16_gate_1f", "seven_island_house_room2"], "changes": "What hangs on a gate house wall keeps clear of the column painted in the wall", "gains": "A window no longer lies half over a red pillar", "at": "2.2.9"}

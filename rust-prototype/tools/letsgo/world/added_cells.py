@@ -81,7 +81,8 @@ def _ground(place, zone, x, z):
         return 'path'
     if zone.get('kind') == 'cave':
         tilesets = place.get('tilesets') or ()
-        if any(metatile in PALE_GROUND.get(tileset, ()) for tileset in tilesets):
+        pale = {m for tileset in tilesets for m in PALE_GROUND.get(tileset, ())}
+        if metatile in pale and sum(cell & METATILE in pale for cell in place['cells']) > 1:      # one alone is a fleck of the plain floor
             return 'pale'
     return PLAIN.get(zone.get('kind'), 'ground')
 
