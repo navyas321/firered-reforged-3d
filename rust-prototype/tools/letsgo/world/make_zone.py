@@ -4049,11 +4049,14 @@ def ground_marks(zone, marks, tops, pieces):
     out, files = [], set()
     for mark, cells in sorted(kinds.items()):
         if mark in STRETCHED_MARKS:      # FireRed's mat is wider than its door: the cell between two of its tiles is part of it
+            filled = lambda c: c | {(x + 1, z) for x, z in c if (x + 2, z) in c} | {(x, z + 1) for x, z in c if (x, z + 2) in c}
             if mark == 'door_mat':      # FireRed's mat lies half below the room, where ours has no floor: it is laid on the row above
-                floor, rows = zone['cells'], len(zone['cells'])
-                cells = {(x, z - 1) if 0 < z < rows and floor[z][x] == '#' and floor[z - 1][x] != '#' else (x, z) for x, z in cells}
-            cells = cells | {(x + 1, z) for x, z in cells if (x + 2, z) in cells} | {(x, z + 1) for x, z in cells if (x, z + 2) in cells}
-            runs = made_tiled._touching(cells)
+                floor, rows, laid = zone['cells'], len(zone['cells']), set()
+                for run in made_tiled._touching(filled(cells)):      # a wall's end anywhere on a row of it takes that whole row up
+                    walled = {z for x, z in run if 0 < z < rows and floor[z][x] == '#' and floor[z - 1][x] != '#'}
+                    laid |= {(x, z - 1 if z in walled else z) for x, z in run}
+                cells = laid
+            runs = made_tiled._touching(filled(cells))
         else:
             runs = [{c} for c in sorted(cells)]
         runs = [r for r in runs if not r & covered]      # a furnished rug stands for the whole mat

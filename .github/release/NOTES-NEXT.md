@@ -36,7 +36,7 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - The gate house on Route 16 has its two windows.
 - The window of the Route 16 gate house stands clear of the red pillar in the wall.
 - The cliff at a coast's corner ends on one edge from the water to the top.
-- The snow lumps, floor cracks, sand, door mats, the Route 16 gate's carpet and loose rocks FireRed draws are there again.
+- The floor cracks, door mats, the Route 16 gate's carpet and loose rocks FireRed draws are there again.
 - A tall cliff corner ends on one edge, with no thin leaning piece beside it.
 - Braille messages on the way to the Ruby, in the Dotted Hole and in the Sapphire Room show as pale plates with yellow dots, not as rock.
 - The Rocket Warehouse's cages are wire cages with orange tops, not dining tables, its computer has a screen, and its sofa is no longer a desk.

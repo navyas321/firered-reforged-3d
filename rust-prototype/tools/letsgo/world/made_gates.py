@@ -172,9 +172,9 @@ def parts(kind, length):
                 ('stone', (-0.4, 0.4, 1.46, 1.6, -0.4, 0.4))]
     if kind == 'ball_mark':      # FireRed's Poke Ball painted on a floor: a flat square a cell wide whose picture is the round ball, cut to it
         return [('mark_face', (-0.49, 0.49, 0.0, 0.01, -0.49, 0.49))]
-    if kind == 'snow_lumps':      # FireRed's two lumps of snow: two low mounds, each on its shade
-        return [('snow_shade', (-0.36, 0.0, 0.0, 0.06, -0.1, 0.24)), ('snow', (-0.3, -0.06, 0.06, 0.16, -0.04, 0.18)),
-                ('snow_shade', (0.04, 0.34, 0.0, 0.05, -0.3, -0.02)), ('snow', (0.09, 0.29, 0.05, 0.12, -0.25, -0.07))]
+    if kind == 'snow_lumps':      # FireRed's two lumps of snow: two round heaps, each on its round shade
+        return [('snow_shade', Heap(-0.38, 0.0, -0.02, 0.03, -0.12, 0.26)), ('snow', Heap(-0.35, -0.03, -0.02, 0.13, -0.09, 0.23)),
+                ('snow_shade', Heap(0.02, 0.34, -0.02, 0.025, -0.32, 0.0)), ('snow', Heap(0.05, 0.31, -0.02, 0.1, -0.29, -0.03))]
     if kind == 'sand_dimples':      # FireRed's speckled patch of pale sand
         spots = ((-0.3, -0.18), (-0.08, -0.3), (0.16, -0.14), (-0.18, 0.04), (0.04, 0.1), (0.26, 0.2), (-0.1, 0.26))
         return [('dimple', (x - 0.07, x + 0.07, 0.0, 0.008, z - 0.06, z + 0.06)) for x, z in spots]
@@ -208,6 +208,30 @@ def parts(kind, length):
         return [('gate_counter', (a, b, 0.0, 0.66, -0.35, 0.35)), ('gate_counter', (a, b, 0.66, 0.74, -0.42, 0.42))]
     posts = [('gate_barrier', (x, x + 0.18, 0.0, 0.85, -0.09, 0.09)) for x in (a, b - 0.18)]
     return posts + [('gate_barrier', (a + 0.18, b - 0.18, y, y + 0.1, -0.05, 0.05)) for y in (0.35, 0.65)]
+
+
+class Heap(tuple):
+    """A round heap in the box (x0, x1, y0, y1, z0, z1): a low dome, its foot a circle at y0, its crown flat at y1."""
+
+    def __new__(cls, *box):
+        return super().__new__(cls, box)
+
+
+def heap_faces(x0, x1, y0, y1, z0, z1, sides=14, rings=4):
+    """The faces of a `Heap`, as faces() gives an upright block's, with each corner's own normal (four of them) for a soft surface."""
+    cx, cz, radius, high = (x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) / 2, y1 - y0
+
+    def point(ring, side):
+        out, turn = ring / rings, 2 * math.pi * (side % sides) / sides
+        x, z = math.cos(turn), math.sin(turn)
+        slope = 2 * high * out / radius      # of y = y1 - high * out ** 2
+        length = math.hypot(slope, 1)
+        return (cx + radius * out * x, y1 - high * out * out, cz + radius * out * z), (slope * x / length, 1 / length, slope * z / length)
+
+    for ring in range(rings):
+        for side in range(sides):
+            four = point(ring + 1, side + 1), point(ring + 1, side), point(ring, side), point(ring, side + 1)
+            yield [n for _, n in four], [c for c, _ in four]
 
 
 def faces(x0, x1, y0, y1, z0, z1):
@@ -246,9 +270,11 @@ def built(kind, blocks, textures, materials, cut=(), colours=None, top=None):
     data, by, stride = bytearray(), {}, 36 if colours else 32
     for material, block, (u0, v0, u1, v1) in blocks:
         flat = block[3] - block[2] < 0.02      # a picture on the floor: its top alone, or its sides show the picture as a square line round it
-        for normal, corners in faces(*block)[:1 if flat and material in cut else None]:
+        sides = list(heap_faces(*block)) if isinstance(block, Heap) else faces(*block)[:1 if flat and material in cut else None]
+        for normal, corners in sides:
             at = len(data) // stride
-            cap = kind == 'dress_wall' and normal[1] and not colours
+            soft = isinstance(normal, list)      # a heap's face: a normal at each corner
+            cap = kind == 'dress_wall' and not soft and normal[1] and not colours
             named = top if cap else None
             for corner, (p, q) in zip(corners, ((0, 0), (1, 0), (1, 1), (0, 1))):
                 uv = (u0 + (u1 - u0) * p, v0 + (v1 - v0) * q)
@@ -259,9 +285,10 @@ def built(kind, blocks, textures, materials, cut=(), colours=None, top=None):
                     uv = (q, 1 - p)
                 elif cap:      # a wall's top is its picture's crown, along the run: the whole face laid flat showed stripe and skirting
                     uv = (u0 + (u1 - u0) * q, v0 + (v1 - v0) * CAP * p)
-                data += struct.pack('<8f', *[c * UNITS for c in corner], *normal, *uv)
+                way = normal[len(data) // stride - at] if soft else normal
+                data += struct.pack('<8f', *[c * UNITS for c in corner], *way, *uv)
                 if colours:
-                    data += struct.pack('<4B', *colours[0 if normal[1] else 1])
+                    data += struct.pack('<4B', *colours[0 if way[1] else 1])
             by.setdefault(named[0] if named else material, []).extend([at, at + 1, at + 2, at, at + 2, at + 3])
     attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2)] + ([dict(type=7, fmt=8, count=4)] if colours else [])
     polys = [dict(material=m, faces=f) for m, f in by.items()]

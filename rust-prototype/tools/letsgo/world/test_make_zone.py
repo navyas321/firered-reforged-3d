@@ -7163,6 +7163,40 @@ def test_an_exit_mat_outside_the_floor_lies_on_the_door_s_row_and_gives_way_to_a
     assert [(o['at'][0], o['at'][2], o['scale']) for o in side] == [(0.5, 1.5, [1, 1, 3])]
 
 
+def test_a_heap_of_snow_is_round_and_soft_no_side_of_it_upright():
+    """BUG-5e1a7c34: FireRed's lumps of snow were pairs of white boxes."""
+    model, _, _ = make_zone.made_gates.own('snow_lumps', 1)
+    data = model['meshes'][0]['data']
+    corners = [struct.unpack_from('<6f', data, at) for at in range(0, len(data), 32)]
+    units = make_zone.made_gates.UNITS
+    assert all(c[4] > 0.45 for c in corners), 'nothing stands upright: every side slopes'
+    assert any(c[4] > 0.999 for c in corners), 'the top is flat-crowned, no sharp edge'
+    for piece in make_zone.made_gates.parts('snow_lumps', 1):
+        x0, x1, y0, y1, z0, z1 = piece[1]
+        assert x1 - x0 == pytest.approx(z1 - z0), 'round from above'
+        rim = [c for c in corners if c[1] == pytest.approx(y0 * units, abs=0.01) and x0 - 0.001 <= c[0] / units <= x1 + 0.001 and z0 - 0.001 <= c[2] / units <= z1 + 0.001]
+        out = {round(math.hypot(c[0] / units - (x0 + x1) / 2, c[2] / units - (z0 + z1) / 2), 3) for c in rim}
+        assert round((x1 - x0) / 2, 3) in out, 'its foot is a circle'
+    for poly in model['meshes'][0]['polys']:      # every face looks the way it is wound
+        faces = poly['faces']
+        for i in range(0, len(faces), 3):
+            a, b, c = (corners[j] for j in faces[i:i + 3])
+            u, v = [b[k] - a[k] for k in range(3)], [c[k] - a[k] for k in range(3)]
+            cross = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+            assert sum(cross[k] * (a[3 + k] + b[3 + k] + c[3 + k]) for k in range(3)) >= -1e-6
+
+
+def test_an_exit_mat_does_not_lie_under_the_front_wall_between_two_door_steps():
+    """BUG-5e1a7c34, Celadon's prize room: the wall's end between the two steps stood on the mat."""
+    class Pieces:
+        def by_rule(self, kind):
+            return kind, [], 0, True
+
+    zone = dict(zone='prize', kind='room', width=9, height=10, cells=['.........'] * 9 + ['###.#.###'])
+    out = make_zone.ground_marks(zone, [[x, z, 'door_mat'] for x, z in ((3, 8), (5, 8), (3, 9), (4, 9), (5, 9))], {}, Pieces())[0]
+    assert [(o['at'][0], o['at'][2], o['scale']) for o in out] == [(4.5, 8.5, [3, 1, 1])]
+
+
 def test_one_great_tree_of_three_cells_by_two_stands_once():
     """BUG-5e1a7c48, Birth Island's tip: FireRed draws one large tree over three cells by two; a clump of four small ones stood there."""
     zone = dict(zone='z', cells=['.....', '.###.', '.###.', '.....'], walls=['     ', ' ttt ', ' ttt ', '     '])
