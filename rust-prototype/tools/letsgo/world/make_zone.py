@@ -1820,10 +1820,25 @@ class Pieces:
         band, water = ring_round(rock, of(made_water.BAND)), water_at(rock, of(made_water.SHEET))
         if not band or water is None:
             return None
-        data, _ = zone_glb(alone(sea, band, range(len(band)))[0], materials, Pictures(self.world, texdir), 'piece', {'piece': middle})
-        uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
-        write(os.path.join(self.world, uri), data)
-        return uri, worn(data), water
+        cut = alone(sea, band, range(len(band)))[0]
+
+        def laid(model):
+            data, _ = zone_glb(model, materials, Pictures(self.world, texdir), 'piece', {'piece': middle})
+            uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+            write(os.path.join(self.world, uri), data)
+            return uri, worn(data)
+        uri, used = laid(cut)
+        # our rock is drawn small, and its ring with it: the outer row is as wide on the water as Let's Go's rock of that size wears it
+        sized, table = {}, ring_widths(sea)
+        line, _ = ring_rows(sea, band, range(len(band)))
+        if table and line:
+            donor = max(max(p[k] for e in line for p in e) - min(p[k] for e in line for p in e) for k in (0, 1))
+            wide = max(max(p[i] for p in rock) - min(p[i] for p in rock) for i in (0, 2))
+            for side in (1, 2):
+                size = side / wide
+                sized[side], theirs = laid(widened(cut, band, range(len(band)), strip_of(table, donor * size) / size))
+                used = [*used, *(u for u in theirs if u not in used)]
+        return (uri, used, water, sized) if sized else (uri, used, water)
 
     def part(self, zone, word, one=False, run=False):
         """(the piece's path, its pictures, its width in cells, whether it hangs) of the part named `word` of a Let's Go zone's room model,
@@ -2916,7 +2931,7 @@ def coursed_cave(zone, dress):
 
 WAY = dict(north=(0, -1), south=(0, 1), east=(1, 0), west=(-1, 0))
 PLANTS = 'tb'      # the walls' letters that wear a tree or a bush
-TRODDEN = ('path', 'sand', 'rock', 'plank')
+TRODDEN = ('path', 'sand', 'rock', 'plank', 'greystone')
 
 
 def way_cells(zone):
@@ -4660,6 +4675,87 @@ def water_at(rock, sheet):
     return near[len(near) // 2] if near else None
 
 
+def _plan(p):
+    return p[0], p[2]
+
+
+def ring_rows(model, faces, run):
+    """A foam ring's rows by the band's own v: ([the waterline row's edges, (x, z) ends], {(mesh, corner): point} of the outer row)."""
+    line, outer = [], {}
+    for n in run:
+        mesh, _, ids, points = faces[n]
+        if mesh >= len(model['meshes']):
+            continue
+        _, cols = gf2glb.decoded(model['meshes'][mesh])
+        rows = [(i, _plan(p), p, cols[3][i][1]) for i, p in zip(ids, points)]
+        outer.update({(mesh, i): p for i, _, p, v in rows if v < 0.35})
+        on = [at for _, at, _, v in rows if 0.45 < v < 0.7]
+        line += [(a, b) for a, b in zip(on, on[1:] + on[:1]) if a != b]
+    return line, outer
+
+
+def _from_line(point, line):
+    """(how far `point` lies from the nearest of the edges `line` across the water, the nearest place on them)."""
+    px, pz = _plan(point)
+    best = None
+    for (ax, az), (bx, bz) in line:
+        dx, dz = bx - ax, bz - az
+        t = max(0.0, min(1.0, ((px - ax) * dx + (pz - az) * dz) / (dx * dx + dz * dz)))
+        at = ax + dx * t, az + dz * t
+        far = math.hypot(px - at[0], pz - at[1])
+        if best is None or far < best[0]:
+            best = far, at
+    return best
+
+
+def ring_widths(model):
+    """{how far a ring of Let's Go's sea model lies across at the waterline: how wide its strip is on the water}, over its rings round a
+    rock (a shore's open strip is none)."""
+    found = {}
+    for i, material in enumerate(model['materials']):
+        if not (material.get('shader') or '').startswith(made_water.BAND):
+            continue
+        faces, runs = runs_of(model, model['groups'], i)
+        for run in runs:
+            line, outer = ring_rows(model, faces, run)
+            if not line or not outer:
+                continue
+            xs, zs = ([p[k] for edge in line for p in edge] for k in (0, 1))
+            middle, across = ((min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2), max(max(xs) - min(xs), max(zs) - min(zs))
+            turns = sorted(math.atan2(p[2] - middle[1], p[0] - middle[0]) for p in outer.values())
+            if across > 6 or max(b - a for a, b in zip(turns, turns[1:] + [turns[0] + 2 * math.pi])) > 1.7:
+                continue
+            found.setdefault(round(across, 2), []).append(sorted(_from_line(p, line)[0] for p in outer.values())[len(outer) // 2])
+    return {across: round(sorted(wide)[len(wide) // 2], 2) for across, wide in found.items()}
+
+
+def strip_of(table, across):
+    """The strip of Let's Go's smallest rock no smaller than `across` (ring_widths' table; the largest where ours is larger), the middle
+    one of the rings of that size. Not simply the nearest: Let's Go's little rock of about 1 cell wears a thinner strip (0.16) than its
+    1.3 one (0.28), and a single of ours (1.17) is to wear the latter (design section 9.2)."""
+    near = min((size for size in table if size >= across), default=max(table))
+    wide = sorted(w for size, w in table.items() if near <= size <= near + 0.25)
+    return wide[len(wide) // 2]
+
+
+def widened(model, faces, run, wide):
+    """`model` (`alone`'s cut of the ring `run`) with the outer row lying `wide` cells out from the waterline row; no other corner moves."""
+    line, outer = ring_rows(dict(model, meshes=model['meshes']), faces, run)
+    meshes = list(model['meshes'])
+    for m in {mesh for mesh, _ in outer}:
+        _, cols = gf2glb.decoded(meshes[m])
+        moved = [list(p[:3]) for p in cols[0]]
+        for (mesh, i), point in outer.items():
+            if mesh != m:
+                continue
+            far, at = _from_line(point, line)
+            if far > 1e-6:
+                moved[i][0] += (at[0] + (point[0] - at[0]) * wide / far - point[0]) * UNITS
+                moved[i][2] += (at[1] + (point[2] - at[1]) * wide / far - point[2]) * UNITS
+        meshes[m] = dict(meshes[m], _pos=[tuple(p) for p in moved])
+    return dict(model, meshes=meshes)
+
+
 RING_REACH = 0.6      # cells: how far out of a sea rock's own reach its white ring lies (Let's Go's lies 0.2 m out)
 
 
@@ -4698,8 +4794,9 @@ def sea_rocks(zone, dress, pieces, log):
         out.append(row)
         files |= {uri, *used}
         if ring:
-            out.append(dict(row, model=ring[0]))
-            files |= {ring[0], *ring[1]}
+            of_size = ring[3][side] if len(ring) > 3 else ring[0]
+            out.append(dict(row, model=of_size))
+            files |= {of_size, *ring[1]}
     return out, files
 
 
@@ -5461,7 +5558,7 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
         if quads.get(kind):
             piece(quads[kind], worn, own)
     if not sky:      # a roof is open
-        piece(made_rooms.lid(rows, height, skirt.BORDER_REACH, skirt.BORDER_REACH_SOUTH, pitch, stood, stood_of(world, zone.get('zone'))), black, 'bm_combg_made')
+        piece(made_rooms.lid(rows, height, skirt.BORDER_REACH, skirt.BORDER_REACH_SOUTH, pitch, stood, stood_of(world, zone.get('zone')), counters), black, 'bm_combg_made')
     return out, files, found
 
 
