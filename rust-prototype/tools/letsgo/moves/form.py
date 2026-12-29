@@ -39,7 +39,7 @@ def shaken(at=0):
 
 
 def placed():
-    return [who(0), ('node', 'i', 1, 'node'), ('pos', '3', 2, 'pos'), ('rate', 'i', 5, 'rate'), ease(6), ('by_size', 'i', 7, None)]
+    return [who(0), ('node', 'i', 1, 'node'), ('pos', '3', 2, 'pos'), ('rate', 'i', 5, 'rate'), ('by_size', 'i', 7, None), ease(11)]
 
 
 KINDS = [

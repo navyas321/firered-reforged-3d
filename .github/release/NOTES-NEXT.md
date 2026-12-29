@@ -38,6 +38,8 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - The cliff at a coast's corner ends on one edge from the water to the top.
 - The floor cracks, door mats, the Route 16 gate's carpet and loose rocks FireRed draws are there again.
 - The exit mat in the Celadon prize room is no longer half hidden under the end of a wall.
+- The Dotted Hole has the round grey marks on its floors again, and its rocks and rubble are white.
+- In caves, the light at a way out to the south is on the wall, not a pale square on the floor.
 - A tall cliff corner ends on one edge, with no thin leaning piece beside it.
 - Braille messages on the way to the Ruby, in the Dotted Hole and in the Sapphire Room show as pale plates with yellow dots, not as rock.
 - The Rocket Warehouse's cages are wire cages with orange tops, not dining tables, its computer has a screen, and its sofa is no longer a desk.
@@ -108,3 +110,4 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - A line of text in battle no longer blinks away for a moment while it is being written.
 - A battle's text box no longer drops out for a moment between two lines as the battle opens.
 - Many moves are drawn closer to Let's Go's.
+- In Icefall Cave the snow lies on the high ground and the floor you walk is pale ice.
