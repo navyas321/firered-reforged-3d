@@ -60,4 +60,6 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - People who sat on chairs in FireRed stand beside them, no longer through the seat.
 - RED and the people by his way stand on the grass you see on Route 23, Route 20 and Route 1, no longer with their legs inside it.
 - Behind a house or a rock the camera now rises far enough to show RED and his bag.
+- On Birth Island, Cape Brink and two other shores, a slanting coast is one slanting cliff, not a flight of square corners.
+- Where the camera climbs to see over rocks or a house, it now does so for the last step and the corners of the walk too.
 - In the Safari Zone meadow the camera now rises where a bank hid RED.

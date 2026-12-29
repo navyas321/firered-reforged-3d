@@ -208,6 +208,22 @@ def hidden_at_play(drawn, cells, heights):
     return [c for c in cells if not shown(drawn.near(*feet_of(c, heights)), feet_of(c, heights), PITCH)]
 
 
+def beside(drawn, held, walked, heights):
+    """Those of the `walked` cells outside `held` (the cells some camera box holds) that play's eye shows less than half of and that the walk
+    reaches from a box through such cells only, past a side or round a corner: Let's Go's box ends a row short of where FireRed walks
+    (BUG-5e1a7bf8, Route 23 (19, 23); resort_gorgeous (43, 4))."""
+    drawn = drawn if isinstance(drawn, Drawn) else Drawn(drawn)
+    there, held = set(walked), set(held)
+    found, next_ = set(), list(held)
+    while next_:
+        x, z = next_.pop()
+        for c in ((x + i, z + k) for i in (-1, 0, 1) for k in (-1, 0, 1)):
+            if c in there and c not in held and c not in found and not shown(drawn.near(*feet_of(c, heights)), feet_of(c, heights), PITCH, IN_PART):
+                found.add(c)
+                next_.append(c)
+    return found
+
+
 def of_houses(drawn, cells, heights):
     """The camera boxes over the walked cells of a place we made that the houses we stood there hide: `drawn`, their triangles as they
     stand (cells)."""
