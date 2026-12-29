@@ -4349,8 +4349,8 @@ pub(super) fn hud_style(
     mut log_vis: Query<&mut Visibility, With<battle_screen::LogBox>>,
     parts: Query<(Entity, &battle_screen::CardPart)>,
 ) {
-    // No line up in the opening: no box (an empty one showed as a grey bar in the wipe).
-    let empty = screen.active && ((screen.integrated && !director.directing()) || (director.opening() && !director.player.showing_line()) || director.player.line_cleared);
+    // No line said yet in the opening: no box (an empty one showed as a grey bar in the wipe). Between two lines it stands.
+    let empty = screen.active && ((screen.integrated && !director.directing()) || (director.opening() && !director.player.box_up()) || director.player.line_cleared);
     for mut v in &mut log_vis {
         let want = if empty { Visibility::Hidden } else { Visibility::Inherited };
         if *v != want {

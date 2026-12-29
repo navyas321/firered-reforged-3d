@@ -1,0 +1,7 @@
+{
+  "id": "a-pokemons-battle-size-is-its-own",
+  "areas": "all",
+  "changes": "Each Pokemon's battle size is read from Let's Go's own files",
+  "gains": "HARDEN's stars and other parts sized by the body are larger on a small Pokemon",
+  "at": "2.2.8"
+}
