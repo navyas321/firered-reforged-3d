@@ -224,6 +224,9 @@ pub struct Picture {
     /// Let's Go, with `random`: the particle's one cell is among this many of the first; nought: among all.
     #[serde(default)]
     pub among: u32,
+    /// Let's Go, with `clamp` (the table once, its last cell then held) or `loop` (round and round): the frames each cell stands.
+    #[serde(default)]
+    pub every: f32,
     /// Brilliant Diamond: the cell as a share of the sheet over a life, when that is not one straight rise; the share each
     /// particle starts from, between two; cells a second (frames at 30), when it goes by a rate.
     #[serde(default)]
@@ -3119,6 +3122,10 @@ impl Made {
                 let from = p.first_random.map(|[low, high]| low + (high - low) * r(8));
                 counted(if p.fps > 0. {
                     ((from.unwrap_or(0.) * cells as f32) + age * p.fps / 30.) as u32 % cells
+                } else if p.every > 0. && matches!(p.play.as_str(), "clamp" | "loop") {
+                    let steps = p.frames.max(1);
+                    let at = (age.max(0.) / p.every) as u32;
+                    if p.play == "loop" { (at + (from.unwrap_or(0.) * steps as f32) as u32) % steps % cells } else { at.min(steps - 1) % cells }
                 } else if !p.frames_at.is_empty() || from.is_some() {
                     let at = if p.frames_at.is_empty() { t } else { at_keys(&p.frames_at, t, 1, 0.) };
                     ((from.unwrap_or(0.) + at.clamp(0., 0.9999)) * cells as f32) as u32 % cells
