@@ -135,9 +135,10 @@ def rows_cut(file):
 
 
 def seated(rows, spots):
-    """The events a row seats on one of Let's Go's chairs: they sit, whatever furniture is under them."""
+    """The events a row seats on one of Let's Go's chairs with its "sits" switch on: they keep the seat. The game has no sitting pose yet
+    (D-2128), so without it one stands through the seat and is moved off it (anchors.off_furniture)."""
     chairs = {s["id"] for s in spots if str(s.get("pose", "")).startswith("chair")}
-    return {r.get("event") for r in rows if r.get("spot") in chairs}
+    return {r.get("event") for r in rows if r.get("spot") in chairs and r.get("sits")}
 
 
 def _lay(key, place, table, zone_id, data, firered, field):
