@@ -226,8 +226,9 @@ def test_the_named_edge_cells_are_seen(name, cells, monkeypatch):
     import json
     import os
 
+    import game_files
     import make_zone
-    world = os.path.join(os.environ.get('FIRERED_STANDING_WORLD', r'C:\Users\navya\Downloads\workspace\firered-build\runs\fixer2-w8'), 'assets', 'letsgo', 'world')
+    world = os.path.join(game_files.named('FIRERED_STANDING_WORLD'), 'assets', 'letsgo', 'world')
     path = os.path.join(world, 'zones', name + '.json')
     if not os.path.isfile(path):
         pytest.skip('no standing world')

@@ -5,7 +5,7 @@
 # (never --squash: the line keeps each PR's commits) and --match-head-commit, marks <card> merged on the board with the PR number, and prints ONE line for
 # design/DECISIONS.md (the coordinator appends it). DRY=1 checks and prints what it would do, merges nothing.
 PR=${1:?a PR number}; HEAD=${2:?the head commit the suites ran on}; CARD=${3:?the board card}
-FB=/c/Users/navya/Downloads/workspace/firered-build
+FB=${FR3D_FB:-$(cd "$(dirname "$0")/../.." && pwd)}      # the folder the worktrees stand in
 REPO=${REPO:-navyas321/firered-reforged-3d}
 J=$(gh pr view "$PR" --repo "$REPO" --json headRefOid,state,mergeable,baseRefName,title,headRefName 2>&1) || { echo "REFUSED: gh could not read PR $PR: $J"; exit 2; }
 field() { printf '%s' "$J" | python -I -c "import json,sys; print(json.load(sys.stdin)['$1'])"; }
