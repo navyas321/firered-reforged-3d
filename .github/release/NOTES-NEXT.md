@@ -61,3 +61,5 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - The grunt behind the wall in the Rocket Hideout's first basement can be seen when you come near him.
 - RED and the people by his way stand on the grass you see on Route 23, Route 20 and Route 1, no longer with their legs inside it.
 - Behind a house or a rock the camera now rises far enough to show RED and his bag.
+- With Let's Go's files, WATERFALL's splash rides up with your Pokemon.
+- With Let's Go's files, a move that brings its own ground lets the arena go once that ground is drawn, the first time too.
