@@ -60,6 +60,8 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - On Birth Island, Cape Brink and two other shores, a slanting coast is one slanting cliff, not a flight of square corners.
 - Where the camera climbs to see over rocks or a house, it now does so for the last step and the corners of the walk too.
 - An item on a table or desk rests on its top.
+- With Brilliant Diamond's files, the sand patches in Lost Cave stay sand.
+- Round the holes in the Dotted Hole's floors the floor reaches the hole's edge, with no pale square.
 - With Brilliant Diamond's files, the Dotted Hole's platforms, the rings round the Ruby's and the Sapphire's stones and Ruby Path's pale ground are pale stone.
 - Nobody watching a battle stands in front of the camera of a move's own shot any more.
 - The sea runs on past the edge of the map with no straight end.
