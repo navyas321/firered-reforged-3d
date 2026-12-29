@@ -77,4 +77,5 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - A battle's text box no longer drops out for a moment between two lines as the battle opens.
 - After you black out, MOM and the NURSE begin to speak only when the room has faded in.
 - In the Safari Zone meadow the camera now rises where a bank hid RED.
+- No black slab hangs over a counter in the Trainer Tower and a few other rooms.
 - The odd white square on the floor beside the Ember Spa pool is gone.
