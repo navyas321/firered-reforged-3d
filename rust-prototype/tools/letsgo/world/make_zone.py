@@ -3000,7 +3000,8 @@ def stood_on_lawn(world, name, zone, log):
 
 def viewed_over_houses(world, name, zone, placed, log):
     """`zone` with the camera boxes it needs against everything drawn there (sightline.settle): the ground's model, the joined neighbours'
-    and every placed piece. The cells asking are those of the boxes its ground laid and those the houses we stood hide from play's eye; a
+    and every placed piece. The cells asking are those of the boxes its ground laid, those the houses we stood hide from play's eye and those
+    hidden past a box's side or corner (sightline.beside); a
     cell no eye shows is shut where FireRed can do without it, else said in the log (world/hidden_walks.json)."""
     houses = [(m, unseen.stood(t, p)) for p in placed if p.get('house') for m, t in unseen.parts(os.path.join(world, p['model']))]
     cameras = zone.get('cameras', [])
@@ -3012,9 +3013,14 @@ def viewed_over_houses(world, name, zone, placed, log):
     if houses:
         hid = sightline.drawn_of(houses)
         asking |= set(sightline.hidden_at_play(hid, [c for c in walked if not any(sightline.holds(b, c) for b in theirs)], heights))
+    if not asking and not theirs:
+        return zone
+    drawn = sightline.Drawn(sightline.drawn_of(drawn_around(world, name, zone, placed)))
+    boxed = {c for c in walked if c in asking or any(sightline.holds(b, c) for b in theirs)}
+    asking |= sightline.beside(drawn, boxed, walked, heights)      # past a box's side and round its corner
     if not asking:
         return zone
-    views, unseen_ = sightline.settle(sightline.drawn_of(drawn_around(world, name, zone, placed)), asking, walked, heights, theirs, log=lambda line: log('world: %s: %s' % (name, line)))
+    views, unseen_ = sightline.settle(drawn, asking, walked, heights, theirs, log=lambda line: log('world: %s: %s' % (name, line)))
     out = zone
     if unseen_:
         shut = behind_closed(world, name, zone, unseen_)
