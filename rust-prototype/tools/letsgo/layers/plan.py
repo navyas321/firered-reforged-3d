@@ -22,6 +22,7 @@ import checks
 import sights
 import lines
 import meadow
+from added import seats
 import split
 import walks
 import zone_form
@@ -56,6 +57,7 @@ class Place(NamedTuple):
     off: dict = {}  # keepers drawn off their cell's middle, where Let's Go's own stands: {event: [dx, dz]}
     things: list = []  # events of what lies or is in the way (balls, trees, rocks): no crown moves them (crowns.py)
     hand: list = []  # events a final rows file placed: no later step moves them
+    sitters: list = []  # events of those who stand on a seat's metatile (added/seats.py)
     lifted: list = []  # spots of Let's Go's shutters no gate wears: not stood
     parts: list = []  # parts of the room's own model a zone's rows move for the maker: [{"part": [names], "by": [dx, dz]}]
 
@@ -283,7 +285,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     led = anchors.leaders(dict(place, npcs=[n for n in place.get("npcs", []) if "npc:%d" % n["local_id"] not in hand]), made.cells, data[zone_id]["spots"], zone["walked"])
     made.spot_of.update(led)
     for ident in anchors.off_furniture(place, made.cells, zone["walked"], data[zone_id]["cells"], data[zone_id].get("furniture", ()), tuple(zone_from), held,
-                                       set(served) | set(led) | seated(file["rows"], data[zone_id]["spots"]), data[zone_id]["spots"]):
+                                       set(served) | set(led) | seated(file["rows"], data[zone_id]["spots"]) | (set(seats.sitters(place)) if seats.SITS else set()), data[zone_id]["spots"]):
         made.spot_of.pop(ident, None)
     for ident in anchors.workable(place, made.cells, zone["walked"], tuple(zone_from), held, set(served) | set(led)):
         made.spot_of.pop(ident, None)
@@ -411,7 +413,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
                  land, flows,
                  still,
                  off=anchors.keepers_off(place, made.cells, made.spot_of, data[zone_id]["spots"]),
-                 reach=checks.reach(place, zone, made.cells, made.spot_of, turned, walked), things=things, hand=hand_placed, lifted=gates.lifted(data[zone_id], gated))
+                 reach=checks.reach(place, zone, made.cells, made.spot_of, turned, walked), things=things, hand=hand_placed, lifted=gates.lifted(data[zone_id], gated), sitters=seats.sitters(place))
 
 
 LEDGE = {">": (1, 0), "<": (-1, 0), "v": (0, 1), "^": (0, -1)}
@@ -595,6 +597,11 @@ def write(got, folder):
                 "spots": p.anchored.spot_of, "unplaced": p.anchored.unplaced,
                 "triggers": p.triggers, "walks": p.walks, "named": p.named,
                 "stands": [list(c) for c in p.stands], "trees": [list(c) for c in p.anchored.trees], "faces": p.faces, "doors_made": [dict(d, cell=list(d["cell"])) for d in p.doors_made], "pc": p.pc}
+        sitting = [i for i in p.sitters if i in made["cells"]]
+        if sitting:
+            made["seat_sitters"] = sitting
+            if seats.SITS:
+                made["sits"] = sitting
         if p.opened:
             made["open"] = p.opened
         if p.parts:
