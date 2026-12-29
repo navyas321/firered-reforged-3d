@@ -1,0 +1,7 @@
+{
+  "id": "floor-round-flat-holes",
+  "areas": ["dotted_hole_1f", "dotted_hole_b1f", "dotted_hole_b2f", "dotted_hole_b3f", "dotted_hole_b4f"],
+  "changes": "The cell of a hole drawn flat in a floor wears its neighbours' ground under the hole's soft edge",
+  "gains": "No pale square shows round the holes in the Dotted Hole's floors",
+  "at": "2.2.9"
+}

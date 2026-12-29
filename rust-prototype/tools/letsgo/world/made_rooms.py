@@ -201,16 +201,18 @@ def gaps(heights, quads, water=()):
     return out
 
 
-def lid(cells, height, reach, south, pitch=None, stood=(), shown=()):
+def lid(cells, height, reach, south, pitch=None, stood=(), shown=(), counters=()):
     """walls()'s rows of the black that closes a room (D-1665): flat at the walls' `height` over its full-height cells and `reach` cells past
     the grid north, west and east, and at UNDER `south` cells past it to the south, under the floor's level. A lower cell has its own top."""
     rows, wide = len(cells), max((len(row) for row in cells), default=0)
     floor = floors(cells, set(stood) | set(shown))
+    # a counter has its own top (walls()): the lid over one that stands against the north wall was a black slab above it (BUG-5e1a7b85)
+    counters = set(counters)
     out = []
     for z in range(-reach, rows + south):
         for x in range(-reach, wide + reach):
             off = not (0 <= z < rows and 0 <= x < len(cells[z]))
-            if (x, z) in floor or (not off and any(a == x and b < z for a, b in floor)):
+            if (x, z) in floor or (x, z) in counters or (not off and any(a == x and b < z for a, b in floor)):
                 continue
             y = UNDER if z >= rows else height
             top = [(x, z + 1), (x + 1, z + 1), (x + 1, z), (x, z)]

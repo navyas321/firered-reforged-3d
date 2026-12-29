@@ -292,8 +292,9 @@ def test_a_floor_picture_with_see_through_texels_gives_only_its_whole_columns(tm
     assert struct.unpack_from('<8f', model['meshes'][0]['data'], 32)[6] == 2.0      # as large on the floor as before
 
 
-def test_icefall_s_floor_is_snow_and_its_thin_ice_a_bluer_sheet(tmp_path):
-    """FireRed draws Icefall's plain floor icy, though only its thin cells behave as ice: the set's dark floor left the cave with no ice at all."""
+def test_icefall_s_floor_is_a_pale_ice_and_its_thin_ice_a_bluer_sheet(tmp_path):
+    """FireRed draws Icefall's plain floor icy, though only its thin cells behave as ice: the set's dark floor left the cave with no ice at all.
+    His floor is the paler icy one and his snow lies on the high ground (BUG-5e1a7c4b)."""
     import made_ice
     (tmp_path / 'zones').mkdir()
     (tmp_path / 'layers').mkdir()
@@ -301,12 +302,12 @@ def test_icefall_s_floor_is_snow_and_its_thin_ice_a_bluer_sheet(tmp_path):
     pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)]
     drawn = sinnoh_dress.tiled(zone, pieces, MESHES.__getitem__)
     names = [m[0]['name'] for m in drawn]
-    assert 'ice_snow' in names and 'm_P_D_004_Floor_01_1F_02' not in names and 'ice_made' in names
+    assert 'ice_floor' in names and 'ice_snow' not in names and 'm_P_D_004_Floor_01_1F_02' not in names and 'ice_made' in names
     sinnoh_dress.as_model(drawn, lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255)), str(tmp_path))
     mean = lambda name: Image.open(tmp_path / name).convert('RGB').resize((1, 1)).getpixel((0, 0))
-    snow, sheet = mean('ice_snow.png'), mean('ice_made.png')
-    assert min(snow) > 200 and snow[2] >= snow[0]      # pale, never yellow
-    assert snow[0] - sheet[0] >= 30, 'the thin sheet is seen on the snow'
+    floor, sheet = mean('ice_floor.png'), mean('ice_made.png')
+    assert min(floor) > 160 and floor[2] >= floor[0]      # pale, never yellow
+    assert sum(abs(a - b) for a, b in zip(floor, sheet)) >= 30, 'the thin sheet is told from the floor'
 
 
 def test_a_place_the_set_cannot_dress_is_a_stopped_map(tmp_path, monkeypatch):
@@ -337,3 +338,27 @@ def test_a_pale_cell_keeps_our_own_pale_stone_under_the_second_dress(tmp_path):
     model, settings = sinnoh_dress.as_model(drawn, lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255)), str(tmp_path))
     with Image.open(tmp_path / 'stone_pale.png') as stone:
         assert stone.convert('RGBA').tobytes() == made_ice.pale_picture().tobytes()
+
+
+def test_a_dressed_place_draws_as_many_grounds_as_its_zone_names(tmp_path, monkeypatch):
+    """D-2137: Lost Cave's rooms 11 to 14 name a sand patch in a cave floor; the set holds one floor and drew it all as that."""
+    import numpy
+    import unseen
+    cells = ['.....'] * 3
+    zone = dict(zone='lost_cave_room11', kind='cave', width=5, height=3, origin=[0, 0], cells=cells, floor_kinds={'c': 'cave', 's': 'sand'},
+                floor=['ccccc', 'cssscc'[:5], 'ccccc'])
+    drawn = sinnoh_dress.tiled(zone, [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)], MESHES.__getitem__)
+    laid = {tuple(int(sum(p[i] for p in m[1][k:k + 4]) // 4) for i in (0, 2)) for m in drawn for k in range(0, len(m[1]), 4)
+            if len({p[1] for p in m[1][k:k + 4]}) == 1}
+    sand = {(1, 1), (2, 1), (3, 1)}
+    assert not laid & sand and (0, 0) in laid
+    # and Let's Go's own sand piece stays in the list where the floor's piece goes
+    flat = lambda xs: numpy.array([[[x, 0.0, 1.0], [x + 1, 0.0, 1.0], [x + 1, 0.0, 2.0]] for x in xs])
+    monkeypatch.setattr(unseen, 'parts', lambda path: [('m', flat((1, 2, 3)) if 'sand' in path else flat((0, 1)))])
+    monkeypatch.setattr(unseen, 'stood', lambda t, row: t)
+    rows = [dict(model='pieces/%s.glb' % n, at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress='floor') for n in ('cave', 'sand')]
+    listed = tmp_path / 'models' / 'room.json'
+    listed.parent.mkdir()
+    listed.write_text(json.dumps(dict(pieces=rows)), encoding='utf-8')
+    sinnoh_dress.undressed(str(tmp_path), 'room', shell=False, keep=sinnoh_dress.apart_cells(zone))
+    assert json.loads(listed.read_text(encoding='utf-8'))['pieces'] == rows[1:]

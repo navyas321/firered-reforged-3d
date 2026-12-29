@@ -97,6 +97,8 @@ use std::collections::HashMap;
 pub(super) struct HeldHead {
     look: Option<u32>,
     at: [[Option<Vec3>; 16]; 2],
+    /// The points the move's place records took (`made_move::Stood`): a set stays where it was put when a body moves.
+    placed: made_move::Stood,
 }
 
 impl HeldHead {
@@ -1054,6 +1056,7 @@ pub(super) fn draw(
     };
     // A camera is placed by the points that hold still: one that rode a head's idle motion would sway. A model's own points
     // are taken as they stood at the look's first frame.
+    held.placed.take((look.serial, look.turn), m, frame, anchor);
     held.hold(look.serial, [points[0], points[1].map(|own| unpushed(own, by))]);
     let still = |who: usize, node: u32| {
         let who = who.min(1);
@@ -1152,7 +1155,7 @@ pub(super) fn draw(
     }
 
     // The effect models: one entity each while its step holds it, its own animation held by `pose`.
-    let standing = m.models(frame, anchor);
+    let standing = m.models_stood(frame, &held.placed, anchor);
     for (e, was, _) in &models_up {
         if !standing.iter().any(|s| s.handle == was.handle && s.file == was.file) {
             c.entity(e).despawn();
@@ -1200,7 +1203,7 @@ pub(super) fn draw(
         let battlers = [0, 1].map(|who| ((layout.battler(sides[who]) - eye).dot(forward), heights[who]));
         super::move_screen::tint_distance(true, &battlers, super::battle_strip::back_room()) - 0.01
     };
-    let drawn = m.sprites(frame, anchor).into_iter().map(|mut s| {
+    let drawn = m.sprites_stood(frame, &held.placed, anchor).into_iter().map(|mut s| {
         if s.view {
             let depth = if s.behind { behind } else { SCREEN_DEPTH };
             in_view(&mut s, fov, aspect, depth);

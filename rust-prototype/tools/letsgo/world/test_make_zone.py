@@ -3708,6 +3708,27 @@ def test_a_rock_a_layer_shuts_on_land_is_a_boulder_and_only_in_water_a_sea_rock(
     assert [p['model'] for p in made if p['at'][0] > 2] == ['searock']
 
 
+def test_a_face_turned_from_the_camera_hides_no_cell_it_stands_behind(monkeypatch):
+    """BUG-5e1a7c46, Mt. Ember (27,49): a level rock cell between the walk north of it and higher rock south of it. The camera looks north and
+    never sees that face, so the cell read as open floor: it takes a rock. With the higher rock north of it the face is seen, and it takes none."""
+    class Pieces:
+        made, low = {('dress', 'town'): (dict(wall='tree', edges={}), set())}, {}
+
+        def boulder(self, zone, which, skin=None, small=False):
+            return 'pieces/boulder.glb', set(), 1, True
+
+        def piece(self, *a, **k):
+            return None
+
+    def stand(high):
+        monkeypatch.setattr(make_zone.made_ground, 'rock_field', lambda zone: ({}, {(1, 1): (0.0, 'rock'), (1, high): (1.0, 'rock')}))
+        cells = [''.join('#' if (x, z) in ((1, 1), (1, high)) else '.' for x in range(3)) for z in range(3)]
+        zone = dict(zone='z', kind='route', cells=cells, walls=[''.join('r' if c == '#' else ' ' for c in row) for row in cells], heights=[[0] * 3] * 3)
+        return [p['model'] for p in make_zone.made_blocked([dict(cell=[1, 1], what='wall')], zone, Pieces(), print)[0]]
+    assert stand(2) == ['pieces/boulder.glb']
+    assert stand(0) == []
+
+
 def test_a_boulder_is_what_fire_red_draws_as_one_and_a_ledge_takes_no_rock():
     """Kindle Road's boulders stood as green shrubs, and pointed rocks stood in the corners and side runs of ledges (BUG-5e1a7bbb): the size of
     a group of rock cells told the two apart, and told them wrong both ways. FireRed's tile says which is which."""
@@ -4871,6 +4892,11 @@ def test_a_sea_rock_and_its_ring_stand_with_let_s_go_s_waterline_on_our_water():
     # (the water lies 0.12 under its land; a rock of one cell is drawn at half: its donor water, 0.5 down, comes to 0.25 under its origin)
     assert [(r['model'], r['at'], r['scale']) for r in rows] == [('pieces/sea.glb', [1.5, 0.13, 1.5], [0.5] * 3), ('pieces/ring.glb', [1.5, 0.13, 1.5], [0.5] * 3)]
     assert rows[0]['turn'] == rows[1]['turn'] and {'pieces/ring.glb', 'pictures/foam.ktx2'} <= files
+    # the ring cut for the rock's size is the one laid (step 8)
+    sized = ('pieces/ring.glb', ['pictures/foam.ktx2'], -0.5, {1: 'pieces/ring_single.glb', 2: 'pieces/ring_block.glb'})
+    Pieces.sea_rock = lambda self, z, m: ('pieces/sea.glb', ['pictures/stone.ktx2'], 2.0, -1.2, sized)
+    rows, files = make_zone.sea_rocks(zone, dress, Pieces(), print)
+    assert rows[1]['model'] == 'pieces/ring_single.glb' and 'pieces/ring_single.glb' in files
 
 
 def test_the_sea_s_whole_rock_is_the_tallest_of_middle_size_by_what_shows_over_the_water():
@@ -6786,6 +6812,51 @@ def test_two_bookshelf_cells_take_one_bookcase_with_books_at_its_own_size(tmp_pa
     assert ('t008r0101', 'shelf06') not in made_furniture.FROM.values(), 'the locker (bm_shelf15_01) stands for nothing FireRed draws'
 
 
+def _ring_model(monkeypatch, rings):
+    """A made-up sea model: square rings (across, strip) by the band's three rows, v 0.54 at the waterline, 0.15 out, 0.85 in and up."""
+    faces, pos, uv = [], [], []
+    for n, (across, strip) in enumerate(rings):
+        half, x0 = across / 2, 20 * n
+        corner = lambda r, y: [[x0 + a * r, y, b * r] for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        rows = [(corner(half, 0.0), 0.54), (corner(half + strip, 0.0), 0.15), (corner(half - 0.1, 0.27), 0.85)]
+        if strip:      # the outer corners straight out of their edges' middles, one a side, as a ring's own run beside them
+            h, o = half, half + strip
+            rows[1] = ([[x0, 0.0, -o], [x0 + o, 0.0, 0.0], [x0, 0.0, o], [x0 - o, 0.0, 0.0]], 0.15)
+        ids = []
+        for points, v in rows:
+            ids.append(range(len(pos), len(pos) + 4))
+            pos += points
+            uv += [(0.0, v)] * 4
+        for k in range(4):
+            for tri in ((ids[0][k], ids[0][(k + 1) % 4], ids[1][k]), (ids[0][k], ids[0][(k + 1) % 4], ids[2][k])):
+                faces.append((0, 0, list(tri), [pos[i] for i in tri], n))
+    mesh = dict(name='band', polys=[])
+    model = dict(materials=[dict(name='wave', shader='FieldWaterShader02')], groups=['sea'], meshes=[mesh])
+    monkeypatch.setattr(make_zone, 'runs_of', lambda m, groups, material=None: ([f[:4] for f in faces], [{i for i, f in enumerate(faces) if f[4] == n} for n in range(len(rings))]))
+    monkeypatch.setattr(make_zone.gf2glb, 'decoded', lambda m: (len(pos), {0: [[c * make_zone.UNITS for c in p] for p in pos], 3: uv}))
+    return model, [f[:4] for f in faces], pos
+
+
+def test_let_s_go_s_ring_widths_are_read_by_rock_size(monkeypatch):
+    model, _, _ = _ring_model(monkeypatch, [(1.3, 0.29), (2.75, 0.26), (4.2, 0.34)])
+    assert make_zone.ring_widths(model) == {1.3: 0.29, 2.75: 0.26, 4.2: 0.34}
+
+
+def test_an_added_rock_s_ring_is_as_wide_on_the_water_as_let_s_go_s_rock_of_its_size(monkeypatch):
+    """BUG-5e1a7bd0, step 8: our rocks shrank the ring with them: 0.10 m on a single, 0.19 on a block, where Let's Go's wear 0.29 and 0.26."""
+    table = {1.3: 0.29, 2.75: 0.26, 4.2: 0.34}
+    assert make_zone.strip_of({1.07: 0.16, **table}, 1.17) == 0.29, 'the little rock just under ours is not the measure'
+    model, faces, pos = _ring_model(monkeypatch, [(4.1, 0.34)])
+    for size, strip in ((0.2862, 0.29), (0.5725, 0.26)):
+        assert make_zone.strip_of(table, 4.1 * size) == strip
+        got = make_zone.widened(model, faces, range(len(faces)), strip / size)
+        moved = [[c / make_zone.UNITS for c in p] for p in got['meshes'][0]['_pos']]
+        outer = moved[4:8]
+        for p in outer:
+            assert abs(math.hypot(p[0], p[2]) - (2.05 + strip / size)) < 1e-6 and p[1] == 0.0, p
+        assert moved[:4] == pos[:4] and moved[8:] == pos[8:], 'the waterline row and the row on the stone are unmoved'
+
+
 def test_a_boulder_stands_without_the_ground_band_round_its_foot():
     """Mt. Ember's summit (BUG-5e1a7c08): each boulder lay on a square of the donor's own ground, a cell wide, on FireRed's floor."""
     band = lambda y0, y1: (0, 0, [], [(0.0, y0, 0.0), (1.0, y0, 0.0), (1.0, y1, 0.0)])
@@ -7123,7 +7194,7 @@ def test_a_mark_lies_on_the_top_of_what_its_cell_is_drawn_with_and_a_run_of_mat_
 
 
 def test_every_mark_s_kind_is_a_shape_of_its_own_in_its_own_colours():
-    for kind in ('snow_lumps', 'sand_dimples', 'floor_crack', 'gravel', 'door_mat', 'blue_carpet'):
+    for kind in ('snow_lumps', 'sand_dimples', 'floor_crack', 'gravel', 'door_mat', 'blue_carpet', 'floor_blot'):
         shape = make_zone.made_gates.parts(kind, 1)
         assert shape and all(name in make_zone.made_gates.OWN and box[3] <= 0.3 and -0.5 <= box[0] < box[1] <= 0.5 for name, box in shape), kind
 
@@ -7140,3 +7211,81 @@ def test_an_exit_mat_outside_the_floor_lies_on_the_door_s_row_and_gives_way_to_a
     assert mat(dict(zone, tiled_rows=[dict(rule='rug', cells=[2, 2, 1, 1])])) == []
     side = make_zone.ground_marks(zone, [[0, 0, 'door_mat'], [0, 2, 'door_mat']], {}, Pieces())[0]
     assert [(o['at'][0], o['at'][2], o['scale']) for o in side] == [(0.5, 1.5, [1, 1, 3])]
+
+
+def test_a_gate_s_piece_stands_over_the_cells_it_shuts(tmp_path, monkeypatch):
+    """BUG-5e1a7c49: a box beside its cells is moved over them; a leaf on a cell's edge, and a piece over all its cells, stay."""
+    (tmp_path / 'p.glb').write_bytes(b'x')
+    box = {}
+    monkeypatch.setattr(make_zone, 'made_triangles', lambda data, at, turn, scale: [(0, [(at[0] + x, 0.0, at[2] + z) for x in box['x'] for z in box['z']])])
+    of = lambda x, z, at, cells: (box.update(x=x, z=z), make_zone.over_cells(str(tmp_path / 'p.glb'), at, 0, [1, 1, 1], cells))[1]
+    assert of((-0.48, 0.47), (-1.27, 1.28), [16.5, 1.0, 18.0], [[15, 17], [15, 18]]) == [15.505, 1.0, 17.995]      # one column east
+    assert of((-0.48, 0.45), (-1.27, 1.28), [15.5, 1.0, 23.0], [[16, 22], [16, 23]]) == [16.515, 1.0, 22.995]      # one column west
+    assert of((0.0, 1.5), (0.0, 0.01), [5.15, 0.0, 5.5], [[4, 6], [5, 6]]) == [4.25, 0.0, 6.495]      # half a cell north
+    assert of((-0.05, 0.06), (-1.0, 1.0), [14.0, 0.0, 4.5], [[13, 2], [13, 6]]) == [14.0, 0.0, 4.5]      # a thin leaf on its cell's edge
+    assert of((-4.5, 4.5), (-3.5, 4.0), [42.5, 0.0, 38.0], [[42, 39]]) == [42.5, 0.0, 38.0]      # over all its cells
+    assert of((0.0, 2.8), (-4.5, 0.0), [0.1, 0.12, 5], [[0, 4]]) == [0.1, 0.12, 5]      # a cover wider than its cell
+
+
+def test_one_great_tree_of_three_cells_by_two_stands_once():
+    """BUG-5e1a7c48, Birth Island's tip: FireRed draws one large tree over three cells by two; a clump of four small ones stood there."""
+    zone = dict(zone='z', cells=['.....', '.###.', '.###.', '.....'], walls=['     ', ' ttt ', ' ttt ', '     '])
+    dress = dict(floor=dict(ground='g'), wall='tree', wall_scale=0.5, wall_lift=0.0)
+    stood = [p for p in make_zone.dressed(zone, dress, ground=False) if p['model'] == 'tree']
+    assert [(p['at'], p['scale'][0]) for p in stood] == [([2.5, 0.0, 2.0], 0.75)]
+    wide = dict(zone='z', cells=['......', '.####.', '.####.', '......'], walls=['      ', ' tttt ', ' tttt ', '      '])
+    assert len([p for p in make_zone.dressed(wide, dress, ground=False) if p['model'] == 'tree']) == 2, 'four wide: two trees of two, as before'
+
+
+def test_a_window_on_a_gate_s_wall_keeps_clear_of_the_column_painted_in_the_wall():
+    """BUG-5e1a7c34: Route 16 gate 1F's right window lay half over the red column of the wall's picture (x 9.10 to 9.57 at the
+    donor's 0.482 pictures a cell); it moves within FireRed's two cells, and the left one stays."""
+    columns = (0.385, 0.611, 0.482)
+    assert make_zone.clear_of_columns(4.0, 0.8, 3, 5, columns) == 4.0
+    moved = make_zone.clear_of_columns(9.0, 0.8, 8, 10, columns)
+    assert 8.4 <= moved <= 8.7 + 1e-6 and moved + 0.4 <= (4 + 0.385) / 0.482 + 1e-3, moved
+    assert make_zone.clear_of_columns(9.0, 1.9, 8, 10, columns) == 9.0      # nowhere to go: it stays
+
+
+def test_navel_rock_s_round_marks_are_one_mark_over_their_two_by_two():
+    class Pieces:
+        low = {}
+
+        def by_rule(self, kind):
+            return 'pieces/%s.glb' % kind, [], 0, True
+
+    zone = dict(zone='hole', kind='cave', width=5, height=4, cells=['.....'] * 4)
+    marks = [[x, z, 'floor_blot'] for x in (1, 2) for z in (1, 2)]
+    (row,), _ = make_zone.ground_marks(zone, marks, {'r': 1.0}, Pieces())
+    assert (row['at'], row['scale']) == ([2.0, 0.004, 2.0], [2, 1, 2])
+    (name, _), = make_zone.made_gates.parts('floor_blot', 1)
+    alpha = make_zone.made_gates.blot_picture(128).getchannel('A')
+    assert name == 'blot_face' and {alpha.getpixel(p) for p in ((0, 0), (127, 0), (0, 127), (127, 127))} == {0}, 'round: clear at the corners'
+    assert alpha.getpixel((48, 94)) == 255 and sum(alpha.histogram()[20:236]) > 200, 'solid inside, its edge soft'
+
+
+def test_firered_s_white_lumps_stand_pale_the_boulder_as_one_stone_and_the_rubble_as_four_small_ones():
+    asked = []
+
+    class Pieces:
+        low = {}
+
+        def boulder(self, zone, which, skin=None, small=False):
+            asked.append((zone, skin, small))
+            return 'pieces/%s.glb' % ('small' if small else 'big'), [], 1.0, False
+
+        def part(self, zone, word):
+            return 'pieces/blue.glb', [], 1.0, False
+
+    cells = ['#######', '#.....#', '#.#.#.#', '#.....#', '#..#..#', '#.....#', '#######']
+    zone = dict(zone='dotted_hole_b2f', kind='cave', tileset='navel_rock', cells=cells, boulders=[[2, 2, 1, 1], [4, 2, 1, 1]], rubble=[[4, 2]])
+    rows, _, taken = make_zone.mounds(zone, 'cave_seafoam', Pieces(), lambda line: None)
+    at = lambda x, z: [r for r in rows if (int(r['at'][0]), int(r['at'][2])) == (x, z)]
+    assert [r['model'] for r in at(2, 2)] == ['pieces/big.glb'] and at(2, 2)[0]['scale'] == [1, 1, 1]
+    assert [r['model'] for r in at(4, 2)] == ['pieces/small.glb'] * 4 and max(r['scale'][0] for r in at(4, 2)) < 0.7
+    assert set(asked) == {('t004d0103', 'pale', False), ('t004d0103', 'pale', True)}
+    assert [r['model'] for r in at(3, 4)] == ['pieces/blue.glb'], 'a lone mound FireRed draws no lump on keeps the cave\'s own rock'
+    assert {(2, 2), (4, 2), (3, 4)} <= taken
+    asked.clear()
+    rows, _, _ = make_zone.mounds(dict(zone, zone='icefall_cave_1f', tileset='seafoam_islands'), 'cave_seafoam', Pieces(), lambda line: None)
+    assert not asked and {r['model'] for r in rows} == {'pieces/blue.glb'}, "Icefall's lumps stay its own"

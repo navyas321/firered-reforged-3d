@@ -4,9 +4,10 @@ import os
 
 import pytest
 
+import game_files
 from world import made_effects
 
-ROMFS = os.environ.get('LETSGO_ROMFS') or r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'
+ROMFS = game_files.named('FIRERED_LG_ROMFS')
 
 
 def test_the_leaving_ship_s_smoke_and_water_are_made_with_the_zones_effects(tmp_path):
@@ -18,7 +19,7 @@ def test_the_leaving_ship_s_smoke_and_water_are_made_with_the_zones_effects(tmp_
                    'ev0440_WaterSplash': 'bin/demo/res/effect/ev0440_ship/particle/ev0440_WaterSplash.ptcl'}
 
 
-@pytest.mark.skipif(not os.path.isdir(os.path.join(ROMFS, 'bin', 'demo')), reason="Let's Go's files are not on this machine (set LETSGO_ROMFS)")
+@pytest.mark.skipif(not os.path.isdir(os.path.join(ROMFS, 'bin', 'demo')), reason="Let's Go's files are not on this machine (set FIRERED_LG_ROMFS)")
 def test_the_leaving_ship_s_water_is_made_as_its_file_stands_it(tmp_path):
     """The whole step on the real file: her three sheets lean and never die, her spray flies astern, the ring goes on as before."""
     (tmp_path / 'zones').mkdir()

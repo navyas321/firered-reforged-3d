@@ -248,8 +248,10 @@ def test_an_update_is_read_over_the_game_range_by_range(tmp_path, monkeypatch):
 
 # ---------------------------------------------------------------- the real files
 
-KEEP = r'C:\Users\navya\Downloads\workspace\firered-build\runs\bd-ten-1221\keep'
-CHOICES = r'C:\Users\navya\Downloads\workspace\firered-build\playtest-install-1.2.1\setup-choices.json'
+import game_files  # noqa: E402
+
+KEEP = game_files.named('FIRERED_BD_KEEP')
+CHOICES = game_files.named('FIRERED_BD_CHOICES')
 
 
 @pytest.mark.skipif(not (os.path.isdir(KEEP) and os.path.exists(CHOICES)), reason='the kept bundles or the game files are not on this PC')

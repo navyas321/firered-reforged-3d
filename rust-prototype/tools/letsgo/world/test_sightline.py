@@ -226,18 +226,21 @@ def test_the_named_edge_cells_are_seen(name, cells, monkeypatch):
     import json
     import os
 
+    import game_files
     import make_zone
-    world = os.path.join(os.environ.get('FIRERED_STANDING_WORLD', r'C:\Users\navya\Downloads\workspace\firered-build\runs\fixer2-w8'), 'assets', 'letsgo', 'world')
-    path = os.path.join(world, 'zones', name + '.json')
-    if not os.path.isfile(path):
-        pytest.skip('no standing world')
-    with open(path, encoding='utf-8') as f:
-        zone = json.load(f)
-    with open(os.path.join(world, 'models', name + '.json'), encoding='utf-8') as f:
-        placed = json.load(f)['pieces']
-    monkeypatch.setattr(make_zone, 'write', lambda *a: None)
-    out = make_zone.viewed_over_houses(world, name, zone, placed, lambda line: None)
-    drawn = sightline.Drawn(sightline.drawn_of(make_zone.drawn_around(world, name, zone, placed)))
+    import standing_world
+    world = os.path.join(game_files.named('FIRERED_STANDING_WORLD'), 'assets', 'letsgo', 'world')
+    with standing_world.reading(world):      # never halfway through a run's swap
+        path = os.path.join(world, 'zones', name + '.json')
+        if not os.path.isfile(path):
+            pytest.skip('no standing world')
+        with open(path, encoding='utf-8') as f:
+            zone = json.load(f)
+        with open(os.path.join(world, 'models', name + '.json'), encoding='utf-8') as f:
+            placed = json.load(f)['pieces']
+        monkeypatch.setattr(make_zone, 'write', lambda *a: None)
+        out = make_zone.viewed_over_houses(world, name, zone, placed, lambda line: None)
+        drawn = sightline.Drawn(sightline.drawn_of(make_zone.drawn_around(world, name, zone, placed)))
     for c in cells:
         feet = sightline.feet_of(c, zone.get('heights'))
         box = sightline.taken(out['cameras'], c)
@@ -255,6 +258,22 @@ def test_red_s_bag_stands_toward_the_eye_of_his_cell_s_middle():
     feet = sightline.feet_of((0, 0), None)
     assert not sightline.shown(drawn.near(*feet), feet, 66), 'the bag is behind the edge'
     assert sightline.shown(sightline.Drawn(wall(-3, 4, 0.9, 0.0, 0.9)).near(*feet), feet, 66), 'a lower edge leaves it seen'
+
+
+def test_a_cell_the_layer_opens_behind_a_bank_gets_a_camera_box(tmp_path, monkeypatch):
+    """BUG-5e1a7bf8, Safari (21, 27): the layer opens the meadow's pens, the zone holds them shut, and no box rule looked at them."""
+    import json
+
+    import make_zone
+    bank = wall(-1, 4, 1.4, 0.0, 1.6)      # south of the first row
+    monkeypatch.setattr(make_zone, 'drawn_around', lambda *a: [('cliff', np.array(bank, float))])
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'meadow.json').write_text(json.dumps({'open': [[1, 0]]}))
+    zone = {'cells': ['###', '...'], 'heights': [[0] * 3] * 2, 'kind': 'route'}
+    out = make_zone.viewed_over_houses(str(tmp_path), 'meadow', zone, [], lambda line: None)
+    boxes = out.get('cameras', [])
+    assert boxes and shown_by(sightline.taken(boxes, (1, 0)), bank, (1, 0)) and out['cells'] == zone['cells'], boxes
 
 
 def test_a_tree_crown_does_not_raise_the_view_because_that_is_lets_gos_look_d_2130():
