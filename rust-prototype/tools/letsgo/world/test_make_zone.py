@@ -4892,6 +4892,11 @@ def test_a_sea_rock_and_its_ring_stand_with_let_s_go_s_waterline_on_our_water():
     # (the water lies 0.12 under its land; a rock of one cell is drawn at half: its donor water, 0.5 down, comes to 0.25 under its origin)
     assert [(r['model'], r['at'], r['scale']) for r in rows] == [('pieces/sea.glb', [1.5, 0.13, 1.5], [0.5] * 3), ('pieces/ring.glb', [1.5, 0.13, 1.5], [0.5] * 3)]
     assert rows[0]['turn'] == rows[1]['turn'] and {'pieces/ring.glb', 'pictures/foam.ktx2'} <= files
+    # the ring cut for the rock's size is the one laid (step 8)
+    sized = ('pieces/ring.glb', ['pictures/foam.ktx2'], -0.5, {1: 'pieces/ring_single.glb', 2: 'pieces/ring_block.glb'})
+    Pieces.sea_rock = lambda self, z, m: ('pieces/sea.glb', ['pictures/stone.ktx2'], 2.0, -1.2, sized)
+    rows, files = make_zone.sea_rocks(zone, dress, Pieces(), print)
+    assert rows[1]['model'] == 'pieces/ring_single.glb' and 'pieces/ring_single.glb' in files
 
 
 def test_the_sea_s_whole_rock_is_the_tallest_of_middle_size_by_what_shows_over_the_water():
@@ -6807,6 +6812,51 @@ def test_two_bookshelf_cells_take_one_bookcase_with_books_at_its_own_size(tmp_pa
     assert ('t008r0101', 'shelf06') not in made_furniture.FROM.values(), 'the locker (bm_shelf15_01) stands for nothing FireRed draws'
 
 
+def _ring_model(monkeypatch, rings):
+    """A made-up sea model: square rings (across, strip) by the band's three rows, v 0.54 at the waterline, 0.15 out, 0.85 in and up."""
+    faces, pos, uv = [], [], []
+    for n, (across, strip) in enumerate(rings):
+        half, x0 = across / 2, 20 * n
+        corner = lambda r, y: [[x0 + a * r, y, b * r] for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        rows = [(corner(half, 0.0), 0.54), (corner(half + strip, 0.0), 0.15), (corner(half - 0.1, 0.27), 0.85)]
+        if strip:      # the outer corners straight out of their edges' middles, one a side, as a ring's own run beside them
+            h, o = half, half + strip
+            rows[1] = ([[x0, 0.0, -o], [x0 + o, 0.0, 0.0], [x0, 0.0, o], [x0 - o, 0.0, 0.0]], 0.15)
+        ids = []
+        for points, v in rows:
+            ids.append(range(len(pos), len(pos) + 4))
+            pos += points
+            uv += [(0.0, v)] * 4
+        for k in range(4):
+            for tri in ((ids[0][k], ids[0][(k + 1) % 4], ids[1][k]), (ids[0][k], ids[0][(k + 1) % 4], ids[2][k])):
+                faces.append((0, 0, list(tri), [pos[i] for i in tri], n))
+    mesh = dict(name='band', polys=[])
+    model = dict(materials=[dict(name='wave', shader='FieldWaterShader02')], groups=['sea'], meshes=[mesh])
+    monkeypatch.setattr(make_zone, 'runs_of', lambda m, groups, material=None: ([f[:4] for f in faces], [{i for i, f in enumerate(faces) if f[4] == n} for n in range(len(rings))]))
+    monkeypatch.setattr(make_zone.gf2glb, 'decoded', lambda m: (len(pos), {0: [[c * make_zone.UNITS for c in p] for p in pos], 3: uv}))
+    return model, [f[:4] for f in faces], pos
+
+
+def test_let_s_go_s_ring_widths_are_read_by_rock_size(monkeypatch):
+    model, _, _ = _ring_model(monkeypatch, [(1.3, 0.29), (2.75, 0.26), (4.2, 0.34)])
+    assert make_zone.ring_widths(model) == {1.3: 0.29, 2.75: 0.26, 4.2: 0.34}
+
+
+def test_an_added_rock_s_ring_is_as_wide_on_the_water_as_let_s_go_s_rock_of_its_size(monkeypatch):
+    """BUG-5e1a7bd0, step 8: our rocks shrank the ring with them: 0.10 m on a single, 0.19 on a block, where Let's Go's wear 0.29 and 0.26."""
+    table = {1.3: 0.29, 2.75: 0.26, 4.2: 0.34}
+    assert make_zone.strip_of({1.07: 0.16, **table}, 1.17) == 0.29, 'the little rock just under ours is not the measure'
+    model, faces, pos = _ring_model(monkeypatch, [(4.1, 0.34)])
+    for size, strip in ((0.2862, 0.29), (0.5725, 0.26)):
+        assert make_zone.strip_of(table, 4.1 * size) == strip
+        got = make_zone.widened(model, faces, range(len(faces)), strip / size)
+        moved = [[c / make_zone.UNITS for c in p] for p in got['meshes'][0]['_pos']]
+        outer = moved[4:8]
+        for p in outer:
+            assert abs(math.hypot(p[0], p[2]) - (2.05 + strip / size)) < 1e-6 and p[1] == 0.0, p
+        assert moved[:4] == pos[:4] and moved[8:] == pos[8:], 'the waterline row and the row on the stone are unmoved'
+
+
 def test_a_boulder_stands_without_the_ground_band_round_its_foot():
     """Mt. Ember's summit (BUG-5e1a7c08): each boulder lay on a square of the donor's own ground, a cell wide, on FireRed's floor."""
     band = lambda y0, y1: (0, 0, [], [(0.0, y0, 0.0), (1.0, y0, 0.0), (1.0, y1, 0.0)])
@@ -7195,6 +7245,20 @@ def test_an_exit_mat_does_not_lie_under_the_front_wall_between_two_door_steps():
     zone = dict(zone='prize', kind='room', width=9, height=10, cells=['.........'] * 9 + ['###.#.###'])
     out = make_zone.ground_marks(zone, [[x, z, 'door_mat'] for x, z in ((3, 8), (5, 8), (3, 9), (4, 9), (5, 9))], {}, Pieces())[0]
     assert [(o['at'][0], o['at'][2], o['scale']) for o in out] == [(4.5, 8.5, [3, 1, 1])]
+
+
+def test_a_gate_s_piece_stands_over_the_cells_it_shuts(tmp_path, monkeypatch):
+    """BUG-5e1a7c49: a box beside its cells is moved over them; a leaf on a cell's edge, and a piece over all its cells, stay."""
+    (tmp_path / 'p.glb').write_bytes(b'x')
+    box = {}
+    monkeypatch.setattr(make_zone, 'made_triangles', lambda data, at, turn, scale: [(0, [(at[0] + x, 0.0, at[2] + z) for x in box['x'] for z in box['z']])])
+    of = lambda x, z, at, cells: (box.update(x=x, z=z), make_zone.over_cells(str(tmp_path / 'p.glb'), at, 0, [1, 1, 1], cells))[1]
+    assert of((-0.48, 0.47), (-1.27, 1.28), [16.5, 1.0, 18.0], [[15, 17], [15, 18]]) == [15.505, 1.0, 17.995]      # one column east
+    assert of((-0.48, 0.45), (-1.27, 1.28), [15.5, 1.0, 23.0], [[16, 22], [16, 23]]) == [16.515, 1.0, 22.995]      # one column west
+    assert of((0.0, 1.5), (0.0, 0.01), [5.15, 0.0, 5.5], [[4, 6], [5, 6]]) == [4.25, 0.0, 6.495]      # half a cell north
+    assert of((-0.05, 0.06), (-1.0, 1.0), [14.0, 0.0, 4.5], [[13, 2], [13, 6]]) == [14.0, 0.0, 4.5]      # a thin leaf on its cell's edge
+    assert of((-4.5, 4.5), (-3.5, 4.0), [42.5, 0.0, 38.0], [[42, 39]]) == [42.5, 0.0, 38.0]      # over all its cells
+    assert of((0.0, 2.8), (-4.5, 0.0), [0.1, 0.12, 5], [[0, 4]]) == [0.1, 0.12, 5]      # a cover wider than its cell
 
 
 def test_one_great_tree_of_three_cells_by_two_stands_once():
