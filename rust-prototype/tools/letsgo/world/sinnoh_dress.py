@@ -218,7 +218,7 @@ def tiled(zone, pieces, mesh_of, floored=(), things=(), first=(), log=print):
                and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'stairs'}
     ice = [r for r in ('ice', 'thin_ice') if r in shapes]      # no set has a sheet of its own: the one made ice (made_ice.py), as the first dress
     lawn = ('grass',) if make_zone.lawned(zone) else ()      # the first dress's lawn under its tufts stays
-    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', 'frost', 'nose', 'waterfall', 'pit', 'pale', *ice, *lawn)]), ('ice', ice),
+    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', 'frost', 'nose', 'waterfall', 'pit', 'pale', *APART, *ice, *lawn)]), ('ice', ice),
                         ('frost', [r for r in ('frost',) if r in shapes]), ('pale', [r for r in ('pale',) if r in shapes])):
         if not roles:
             continue
@@ -384,6 +384,23 @@ def state(row):
     return 'gate' in row or 'shown_when' in row
 
 
+# the grounds FireRed draws apart from the floor round them that no set holds a piece of: Let's Go's own stays under the second dress (D-2137)
+APART = ('sand', 'plank')
+
+
+def apart_cells(zone):
+    return {(x, z) for z, row in enumerate(zone.get('floor', ())) for x, c in enumerate(row) if zone.get('floor_kinds', {}).get(c) in APART}
+
+
+def lies_on(world, row, cells):
+    """Whether every face of the floor row `row` lies on `cells`: the piece of one of the grounds apart."""
+    if not cells:
+        return False
+    import unseen
+    faces = [t for _, part in unseen.parts(os.path.join(world, row['model'])) if len(part) for t in unseen.stood(part, row)]
+    return bool(faces) and {(math.floor(sum(p[0] for p in t) / 3), math.floor(sum(p[2] for p in t) / 3)) for t in faces} <= cells
+
+
 def floored_by(world, name):
     """The cells the first dress floored in the zone `name` (its list as it was kept, else as it is): what undressed() takes the floor of."""
     listed = next((f for f in (os.path.join(world, 'models', name + end) for end in ('.letsgo.json', '.json')) if os.path.isfile(f)), None)
@@ -440,7 +457,7 @@ def stood_by(world, name, zone):
     return out
 
 
-def undressed(world, name, door=None, facade=None, shell=True, restated=None):
+def undressed(world, name, door=None, facade=None, shell=True, restated=None, keep=frozenset()):
     """Takes from the zone's piece lists what the dress stands in the place of: the made floor (`dress`: make_zone.FLOOR) and walls ("wall"), or (the villa) the house on `door`; steps, edges and what stands stay.
     Let's Go's list is kept as <zone>.letsgo.json, and every run starts from it. Without `shell` (the dress is no room of its own) the first
     dress's walls (`dress`: "wall") stay."""
@@ -454,7 +471,8 @@ def undressed(world, name, door=None, facade=None, shell=True, restated=None):
             shutil.copyfile(os.path.join(models, file), kept)
         with open(kept, encoding='utf-8') as f:
             listed = json.load(f)
-        listed['pieces'] = [p for p in listed['pieces'] if not (p.get('house') == door['id'] if door else not state(p) and p.get('dress') in ((make_zone.FLOOR, 'wall') if shell else (make_zone.FLOOR,)))]
+        listed['pieces'] = [p for p in listed['pieces'] if not (p.get('house') == door['id'] if door else not state(p) and p.get('dress') in ((make_zone.FLOOR, 'wall') if shell else (make_zone.FLOOR,))
+                                                                and not (p.get('dress') == make_zone.FLOOR and lies_on(world, p, keep)))]
         for part in ('pieces', 'shown'):      # a state's floor in the set's picture (state_floors)
             if restated and part in listed:
                 listed[part] = [restated.get(json.dumps(p, sort_keys=True), p) for p in listed[part]]
@@ -510,7 +528,8 @@ def make(world, name, scene, log=print):
         model, settings = as_model(drawn, picture_of, folder)
         data, _ = make_zone.zone_glb(model, settings, make_zone.Pictures(world, folder), 'piece', {'piece': (0, 0, zone['width'], zone['height'])})
         make_zone.write(os.path.join(world, 'models', name + '.glb'), data)
-        undressed(world, name, door, facade, shell, {} if door else state_floors(world, name, zone, pieces, mesh_of, picture_of))
+        undressed(world, name, door, facade, shell, {} if door else state_floors(world, name, zone, pieces, mesh_of, picture_of),
+                  keep=frozenset() if door or shell else apart_cells(zone))
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     return True
