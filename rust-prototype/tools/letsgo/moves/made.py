@@ -2271,8 +2271,8 @@ def far_cameras(move):
 
 
 # A model the game sizes by the Pokemon it comes at, which no word of its file says (D-2060, a reading of frames): JUMP KICK's foot
-# stands about 1.8 times as tall as the foe (POLIWAG). `tall`: its height in metres as the file's own scale draws it.
-FITTED = {'ew026_foot_u.gfbmdl': {'of_body': 1.8, 'tall': 1.66}}
+# is 2.18 of the foe's heights long (POLIWAG, measured at equal age, D-2145). `tall`: the length in metres the file's own scale draws it.
+FITTED = {'ew026_foot_u.gfbmdl': {'of_body': 2.18, 'tall': 1.66}}
 
 
 def fitted(move):

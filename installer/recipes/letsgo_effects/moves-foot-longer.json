@@ -1,0 +1,7 @@
+{
+  "id": "moves-foot-longer",
+  "areas": "all",
+  "changes": "JUMP KICK's foot was smaller than Let's Go's beside its target",
+  "gains": "JUMP KICK's foot comes down as large beside the foe as it does in Let's Go",
+  "at": "2.2.9"
+}
