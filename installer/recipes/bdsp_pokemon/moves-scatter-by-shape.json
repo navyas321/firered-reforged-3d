@@ -1,0 +1,7 @@
+{
+  "id": "moves-scatter-by-shape",
+  "areas": ["moves"],
+  "changes": "A move's particles are born about their emitter by the emitter's own size and shape",
+  "gains": "With Brilliant Diamond's files, the loose pieces of that game's moves (RAPID SPIN's upper bands, PRESENT's bits, ROCK SMASH's stones) stay at their move, filled rounds are filled, and particles leave their shape the way the game sends them",
+  "at": "2.2.9"
+}

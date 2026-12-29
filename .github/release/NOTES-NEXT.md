@@ -79,3 +79,42 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - After you black out, MOM and the NURSE begin to speak only when the room has faded in.
 - In the Safari Zone meadow the camera now rises where a bank hid RED.
 - The odd white square on the floor beside the Ember Spa pool is gone.
+- A level up and HP coming back show Let's Go's own effects and sounds.
+- The floors, domes and auras of many moves are drawn as Let's Go draws them.
+- DRACO METEOR, METAL BURST, ELECTRO BALL, DRAGON HAMMER, DRAGON ASCENT, RETALIATE and ROCK CLIMB play their own effects.
+- Fire that dissolves in a move is now drawn by the game's own program, as on FLAME WHEEL's wheel.
+- A move's sounds come from the side they belong to.
+- RAIN DANCE's drops land in small crowns of water.
+- GIGA IMPACT's flying rocks are now cut to their own shape.
+- SUPERPOWER's gold now tints a Pokemon's shaded side too.
+- TAKE DOWN's comet now takes its own cream and salmon colours.
+- PERISH SONG no longer draws the black card before the camera.
+- With Brilliant Diamond's files, HAMMER ARM's arm takes its own orange colour and a lit edge; other models like it take their colours too.
+- RAPID SPIN's user now holds its stance while its bands spin round it.
+- In Diamond-made moves, stones and drops now bounce and lie where they meet the ground, as hail does.
+- The fire rings of FLAME WHEEL's hit now thin out by their own transparency.
+- In Diamond-made moves, glows are now drawn over the parts beside them, as on DRAGON DANCE, POISON FANG and METEOR MASH.
+- The dark behind a Pokemon now starts with the move's first darkening.
+- A move's screen glow now follows the game's own figure: brighter and wider.
+- AURA SPHERE, GIGA IMPACT and ICICLE CRASH now play their own effects.
+- With Brilliant Diamond's files, SACRED FIRE and NIGHT SLASH now play their own effects.
+- The foam on sea rocks, shores and the feet of waterfalls is now drawn by Let's Go's own sum: whiter.
+- The white water beside the S.S. ANNE is now placed against her hull as she leaves.
+- EGG BOMB's egg now flies to the foe in one arch; BONEMERANG, SLUDGE BOMB and other thrown things move by the same file wave.
+- With Brilliant Diamond's files, the effects of that game's moves are now placed as their files say, RAPID SPIN's ribbons among them.
+- SHARPEN is now lit from the camera's side, with its bright band sliding down the cube.
+- Other effect models drawn by their own programs now keep their pictures' way up, their depth and their moving colours, and are lit from the camera's side.
+- DIG's heap of earth and its dust are now laid on the ground where the Pokémon goes in and comes out.
+- The landing dust of HIGH JUMP KICK, SKY UPPERCUT, MAGNITUDE and U-TURN and CLAMP's shell are laid from the ground as well.
+- GIGA IMPACT's rocks and streaks and part of WATER SPOUT's splash are now drawn from their own pictures; the picture that only bends them is no longer drawn over them.
+- HAMMER ARM's arm is now lit from above in flat steps; other effect models without a picture are shaded the same way.
+- The mist and foam at a waterfall's foot now spread to the pool's width and thin down into the water.
+- FIRE SPIN's ring of fire and many moves' flames and sparks are drawn fuller, as Let's Go's own files work them.
+- PAY DAY's coins fall back and lie on the ground, and do not hang in the air.
+- DIG's heap of earth lies level.
+- GROWL's rings no longer tumble.
+- EARTH POWER's and STONE EDGE's rocks are turned along their own flight, as Brilliant Diamond turns them.
+- LORELEI's PIDGEOT and FEAROW sit on top of her shelves, where they were hidden behind them.
+- Setup no longer reports three effect models as not made when they were never needed.
+- FIRE PUNCH's and ICE PUNCH's flying fist is solid.
+- SWORDS DANCE's rising streaks are long, and so are HYPER BEAM's flying lines.
