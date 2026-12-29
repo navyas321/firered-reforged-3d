@@ -848,7 +848,34 @@ def surface(zone, tops):
             for half, (high, role) in enumerate(here):
                 for i in (2 * x, 2 * x + 1):
                     out[i, 2 * z + half] = round(high, 4), role
-    return sea_past(zone, walk_seen(zone, seen_over(zone, out)))
+    return sea_past(zone, slanted(zone, walk_seen(zone, seen_over(zone, out))))
+
+
+def slanted(zone, half):
+    """surface()'s half cells with each cell of a slanting coast (`slants`: [x, z, the side its land lies on]) laid as sea but for the quarter
+    against the land behind, which takes that land's height; slant_points() carries its edge out to the cell's diagonal."""
+    if zone.get('kind') not in ('town', 'route'):
+        return half
+    for x, z, side in zone.get('slants', ()):
+        east = side > 0
+        land = half.get((2 * x + 2 if east else 2 * x - 1, 2 * z + 1))
+        sea = next((half[q] for q in ((2 * x - 1 if east else 2 * x + 2, 2 * z + 1), (2 * x + east, 2 * z - 1)) if q in half and half[q][1] == 'bed'), None)
+        if land and sea and land[1] != 'bed':
+            half.update({(i, j): sea for i in (2 * x, 2 * x + 1) for j in (2 * z, 2 * z + 1)})
+            half[2 * x + east, 2 * z + 1] = land
+    return half
+
+
+def slant_points(zone, half):
+    """{(vi, vj) lattice point: (dx, dz) in cells} that moves the square corners of a slanting coast's land quarter onto one straight line,
+    the cell's diagonal from corner to corner (FireRed's tile)."""
+    out = {}
+    for x, z, side in zone.get('slants', ()):
+        q = 2 * x + (side > 0), 2 * z + 1
+        if q in half and half[q][1] != 'bed':
+            move = -0.25 * side, -0.25
+            out[2 * x + 1 + side, 2 * z + 1] = out[2 * x + 1, 2 * z + 2] = move
+    return out
 
 
 def beaches(half):
@@ -1149,6 +1176,11 @@ def sides(zone, tops, half=None):
                 out.append(dict(cell=(hi[0] // 2, hi[1] // 2), turn=turn, line=z1 if along_x else x1, start=x0 if along_x else z0, length=0.5,
                                 low=low[0], high=high[0], low_role=low[1], high_role=high[1], foot=low[0], lean=lean, hi=hi, lo=lo, rock=stony))
     runs_of(out, slopes, flights(zone), half)
+    moved = slant_points(zone, half)
+    for s in out if moved else ():      # a slanting coast's face stands upright: leant, its line would break
+        a, b = round(2 * s['start']), round(2 * s['line'])
+        if any(v in moved for v in (((a, b), (a + 1, b)) if s['turn'] in (0, 180) else ((b, a), (b, a + 1)))):
+            s['rock'], s['lean'] = False, 0
     return out
 
 
@@ -1390,14 +1422,23 @@ def faces(zone, tops, row=None):
         """The four half cells round the lattice point `v`."""
         return [(a, b) for a in (v[0] - 1, v[0]) for b in (v[1] - 1, v[1])]
 
+    slant = slant_points(zone, half)
+
+    def at_point(vi, vj, x=None, z=None):
+        """(x, z) of the lattice point (vi, vj), or of a point standing by it: a slanting coast's corners move onto its line."""
+        dx, dz = slant.get((vi, vj), (0.0, 0.0))
+        return (vi / 2 if x is None else x) + dx, (vj / 2 if z is None else z) + dz
+
     def wall_point(vi, vj, h):
         """A point of a water wall (or of the bed at its foot): out from the cell's line by WALL_OUT, toward the water."""
         sign = lambda n: (n > 0) - (n < 0)
         bed, land, _ = shore(vi, vj)
         if not bed:
-            return vi / 2, h, vj / 2
+            x, z = at_point(vi, vj)
+            return x, h, z
         x = vi / 2 + sign(sum(a for a, _ in bed) * len(land) - sum(a for a, _ in land) * len(bed)) * WALL_OUT
         z = vj / 2 + sign(sum(b for _, b in bed) * len(land) - sum(b for _, b in land) * len(bed)) * WALL_OUT
+        x, z = at_point(vi, vj, x, z)
         return round(x, 4), h, round(z, 4)
 
     @cache      # read over and over from the same quarter and point (15 million times in the second dress's 51 places)
@@ -1432,8 +1473,8 @@ def faces(zone, tops, row=None):
             s = side_at.get((q, n))
             if s and not s['rock'] and high_of(n, v) < h - EDGE:
                 move[axis][q[axis] >= v[axis]] = 0.0
-        x, z = (round(v[axis] / 2 - move[axis][0] + move[axis][1], 4) for axis in (0, 1))
-        return x, h, z
+        x, z = at_point(vi, vj, *(v[axis] / 2 - move[axis][0] + move[axis][1] for axis in (0, 1)))
+        return round(x, 4), h, round(z, 4)
 
     @cache
     def flat_point(q, vi, vj):
@@ -1528,7 +1569,7 @@ def faces(zone, tops, row=None):
             elif not cliff_in_water(high[0], low[0]):
                 land = min(land_over(bed_y, 'bed'), top)
                 moved = top_point[::2] != (v[0] / 2, v[1] / 2) and base_point(qh, *v)[::2] == (v[0] / 2, v[1] / 2)      # carried onto a spine
-                under = (top_point[0], land, top_point[2]) if moved else (v[0] / 2, land, v[1] / 2)
+                under = (top_point[0], land, top_point[2]) if moved else (at_point(*v)[0], land, at_point(*v)[1])
                 run = [foot_point, wall_point(*v, land), under, top_point]
                 whole = False
         if whole:      # every other quarter's point that lies on the line is a point of it

@@ -197,6 +197,56 @@ def test_a_box_starts_to_rise_a_cell_before_the_cell_that_needs_it():
     assert all(shown_by(sightline.taken(out, c), rock, c) for c in ((0, 0), (0, 1)))
 
 
+def test_a_walk_that_goes_on_past_a_box_and_round_its_corner_is_seen_from_above(tmp_path, monkeypatch):
+    """BUG-5e1a7bf8 (places, 12-28): nine walked cells stood one step past Let's Go's camera box, along its side or at its corner, where play's
+    own eye does not show RED. Here the box holds (0, 0); the walk runs two cells east of it and on one row south round the corner."""
+    import make_zone
+    cells = ['....##', '##..##', '######', '######']
+    face = block(-1, 6, 2.6, 3.0, 2.5)      # a face 2.5 high south of the walk: play's eye does not clear it
+    hidden = sightline.hidden_at_play(face, sightline.walked_of(cells), None)
+    theirs = dict(sightline.row([(0, 0)], 65), eye=[0, 99.0, 1.0], look=[-0.002, -2.765])
+    assert {(1, 0), (2, 0), (3, 0), (2, 1), (3, 1)} <= set(hidden), hidden
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'models').mkdir()
+    (tmp_path / 'models' / 'isle.glb').write_bytes(b'')
+    monkeypatch.setattr(make_zone.unseen, 'parts', lambda path: [('rock', np.array(face, float))])
+    zone = dict(zone='isle', cells=cells, heights=None, cameras=[theirs])
+    out = make_zone.viewed_over_houses(str(tmp_path), 'isle', zone, [], lambda line: None)
+    drawn = sightline.Drawn(face)
+    for c in ((1, 0), (2, 0), (3, 0), (2, 1), (3, 1)):
+        box = sightline.taken(out['cameras'], c)
+        assert box and box is not theirs and shown_by(box, face, c), (c, out['cameras'])
+    assert theirs in out['cameras'], "Let's Go's own camera stays"
+
+
+@pytest.mark.parametrize('name, cells', [('road010_2', [(14, 21), (15, 21)]), ('road012', [(14, 19)]), ('road023', [(12, 129)]), ('road023_2', [(19, 23)]),
+                                         ('resort_gorgeous', [(44, 3), (43, 4), (44, 4)]), ('sevault_canyon', [(3, 11)])])
+def test_the_named_edge_cells_are_seen(name, cells, monkeypatch):
+    """The places agent's nine cells, with the pieces the standing world placed there (models/<zone>.json)."""
+    import json
+    import os
+
+    import make_zone
+    world = os.path.join(os.environ.get('FIRERED_STANDING_WORLD', r'C:\Users\navya\Downloads\workspace\firered-build\runs\fixer2-w8'), 'assets', 'letsgo', 'world')
+    path = os.path.join(world, 'zones', name + '.json')
+    if not os.path.isfile(path):
+        pytest.skip('no standing world')
+    with open(path, encoding='utf-8') as f:
+        zone = json.load(f)
+    with open(os.path.join(world, 'models', name + '.json'), encoding='utf-8') as f:
+        placed = json.load(f)['pieces']
+    monkeypatch.setattr(make_zone, 'write', lambda *a: None)
+    out = make_zone.viewed_over_houses(world, name, zone, placed, lambda line: None)
+    drawn = sightline.Drawn(sightline.drawn_of(make_zone.drawn_around(world, name, zone, placed)))
+    for c in cells:
+        feet = sightline.feet_of(c, zone.get('heights'))
+        box = sightline.taken(out['cameras'], c)
+        if sightline.asked(drawn, feet, sightline.PITCH)[0] is None:
+            continue      # no eye up to the steepest shows him: road012 (14, 19) under a roof, sevault (3, 11) with his bag (D-2074's case)
+        pitch = sightline.pitch_of(box) if box else sightline.PITCH
+        assert sightline.shown(drawn.near(*feet), feet, pitch, sightline.IN_PART), (name, c, box)
+
+
 def test_red_s_bag_stands_toward_the_eye_of_his_cell_s_middle():
     """BUG-5e1a7c12, Four Island (14, 10): the sum drew RED's lines through his cell's middle and said the whole bag showed, the picture a
     strip of it. His back stands BACK nearer the eye (red.glb: the bag to 0.21), and at 66 degrees that is half a cell of height."""

@@ -9,6 +9,7 @@ import sys
 
 import made_ground
 import made_land
+import made_water
 import make_zone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -2117,3 +2118,30 @@ def test_the_named_shore_corners_have_no_tall_piece_on_one_foot(monkeypatch, nam
     zone = block_field(monkeypatch, SHORE_CORNERS[name])
     assert not tall_on_one_foot(zone)
     assert not holes(zone, (0.5, 0.5, 3.5, 3.5), lambda role: 'grass')
+
+
+def slanting(side):
+    """A coast that runs cornerwise, land to the south-east (side 1) or south-west (-1), each step a cell of FireRed's slanting tile."""
+    flip = (lambda row: row) if side == 1 else (lambda row: row[::-1])
+    cells = [flip(row) for row in ('~~~~~#.', '~~~~#..', '~~~#...', '~~#....', '~#.....', '#......')]
+    slants = [[5 - z if side == 1 else 1 + z, z, side] for z in range(6)]
+    heights = [[0 if c == '~' else 181 for c in row] for row in cells]
+    return {'kind': 'route', 'width': 7, 'height': 6, 'cells': cells, 'heights': heights,
+            'walls': [''.join('r' if c == '#' else ' ' for c in row) for row in cells],
+            'floor': [''.join('g' if c == '.' else ' ' for c in row) for row in cells], 'floor_kinds': {'g': 'grass'}, 'slants': slants}
+
+
+@pytest.mark.parametrize('side', (1, -1))
+def test_a_slanting_coast_is_one_slanting_line(side):
+    """The cliff over the sea crosses each slant cell from corner to corner: no step of square corners, lawn behind the line, none before."""
+    zone = made_water.under_rocks(slanting(side))
+    faces = made_ground.faces(zone, {})
+    across = (lambda x: x) if side == 1 else (lambda x: 7 - x)
+    tops = {(across(p[0]), p[2]) for role, q in walls(faces) for p in q if abs(p[1] - 1.81) < 1e-6 and 0.9 < p[2] < 5.1 and 0.9 < across(p[0]) < 5.1}
+    assert tops and all(abs(x + z - 6) < 1e-6 for x, z in tops), sorted(tops)
+    lawn = lambda x, z: [q for quads in faces.values() for q in quads if all(abs(p[1] - 1.81) < 1e-6 for p in q)
+                         and over({'here': [q]}, x, z)]
+    for x, z in ((2.62, 3.6), (2.8, 3.35), (3.35, 2.8), (4.62, 1.55)):
+        assert lawn(across(x), z), (x, z)
+    for x, z in ((2.42, 3.4), (2.6, 3.25), (3.25, 2.6), (4.42, 1.45)):
+        assert not lawn(across(x), z), (x, z)
