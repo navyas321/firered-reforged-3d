@@ -54,6 +54,8 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - Move rings and bowls read their signed point colours.
 - A move effect's later size steps are taken times the size that stands.
 - Flames and glows of move effects square their pictures and add their colours as the game's program does.
+- On Mt. Ember, Sevault Canyon, Ruin Valley and other places, the sandy way you walk is sand again, apart from the rock beside it.
+- The grunt behind the wall in the Rocket Hideout's first basement can be seen when you come near him.
 - RED and the people by his way stand on the grass you see on Route 23, Route 20 and Route 1, no longer with their legs inside it.
 - Behind a house or a rock the camera now rises far enough to show RED and his bag.
 - In a move, a Pokemon makes the motion Let's Go asks of it: EXPLOSION no longer lifts its user off its own ball.
