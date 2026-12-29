@@ -1,0 +1,7 @@
+{
+  "id": "cave-side-ways-cut",
+  "areas": ["altering_cave", "dotted_hole_1f", "icefall_cave_1f", "icefall_cave_back", "icefall_cave_entrance", "kindle_road_ember_spa", "lost_cave_entrance", "lost_cave_room1", "lost_cave_room10", "lost_cave_room12", "lost_cave_room13", "lost_cave_room14", "lost_cave_room2", "lost_cave_room3", "lost_cave_room4", "lost_cave_room5", "lost_cave_room6", "lost_cave_room7", "lost_cave_room8", "lost_cave_room9", "mt_ember_ruby_path_1f", "mt_ember_summit_path_1f", "mt_ember_summit_path_2f", "mt_ember_summit_path_3f", "navel_rock_1f", "tanoby_key", "tanoby_ruins_dilford_chamber", "tanoby_ruins_liptoo_chamber", "tanoby_ruins_monean_chamber", "tanoby_ruins_rixy_chamber", "tanoby_ruins_scufib_chamber", "tanoby_ruins_viapois_chamber", "tanoby_ruins_weepth_chamber", "three_island_dunsparce_tunnel"],
+  "changes": "A cave's side way is a hole in the wall's face, and a way out to the south shows its light",
+  "gains": "The ways out of the added caves are seen, in a game that was updated",
+  "at": "2.2.9"
+}
