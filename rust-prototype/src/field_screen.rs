@@ -1088,6 +1088,34 @@ impl Field {
         simulation.game.pending_script = None;
         simulation.game.dialogue = None;
     }
+    /// A test run with MAP SCENES off (a still, a look; a player always has them on): the map's ON_LOAD script sets its tiles, so a gate, a
+    /// barrier or a door stands as a player finds it on entering. Nothing walks, talks or starts by itself, and the save is not written.
+    fn load_tiles(&mut self, simulation: &mut Simulation, session: &Session, map: &str) -> Result<(), String> {
+        if !self.actor_data.maps.contains_key(map) {
+            return Ok(());
+        }
+        // Tag 1 is MAP_SCRIPT_ON_LOAD.
+        let Some(address) = self.actor_data.table(&self.data, map, 1, &session.state)? else {
+            return Ok(());
+        };
+        let label = self.data.labels.iter().find(|(_, a)| **a == address).map(|(s, _)| s.clone()).ok_or("Unlabelled scene")?;
+        let mut vm = Vm::start(&self.data, &label)?;
+        let mut state = session.state.clone();
+        for _ in 0..64 {
+            match vm.run(&self.data, &session.data, &mut state, 64)? {
+                Step::Budget => {}
+                Step::Host(Host::SetMetatile { x, y, metatile, impassable }) => {
+                    let cell = simulation.world.script_cell(map, firered_native_prototype::Cell(i32::from(x), i32::from(y)));
+                    if let (Some(cell), Some(m)) = (cell, simulation.world.maps.iter_mut().find(|m| m.id == map)) {
+                        m.set_metatile(cell, metatile, impassable);
+                    }
+                }
+                // The end, or a command that needs the field running: what is set by now stands.
+                _ => break,
+            }
+        }
+        Ok(())
+    }
     fn scene(
         &mut self,
         simulation: &mut Simulation,
@@ -1120,6 +1148,7 @@ impl Field {
                 self.actors.send_home(&mut simulation.world);
                 self.actors.load_fixture(&self.actor_data, &map, &mut simulation.world);
                 self.actors.add_own(&self.actor_data, &session.state, &mut simulation.world);
+                self.load_tiles(simulation, session, &map)?;
                 simulation.dirty = true;
             }
             self.taken_in = map;
@@ -8599,6 +8628,34 @@ fn begin_map_load(session: &mut Session, world: &firered_native_prototype::World
 #[cfg(test)]
 mod map_load_tests {
     use super::*;
+    /// A still is taken with MAP SCENES off, and Victory Road 2F still stands as a player finds it: its ON_LOAD script shuts the barrier by
+    /// its switch (scripts.inc VictoryRoad_2F_SetRockBarrier1). Nobody is locked and no scene starts.
+    #[test]
+    fn with_map_scenes_off_a_maps_load_script_still_sets_its_tiles() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let place = world.maps.iter().find(|m| m.source == "VictoryRoad_2F").expect("Victory Road 2F").id.clone();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut session = Session::new_game(Default::default(), &mut game, &world);
+        let mut simulation = Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            accumulator: 0.,
+            blend: false,
+            dirty: false,
+        };
+        simulation.game.map = place.clone();
+        let barrier = world.script_cell(&place, firered_native_prototype::Cell(13, 10)).expect("the barrier's cell");
+        let open = |s: &Simulation| s.world.maps.iter().find(|m| m.id == place).unwrap().terrain_walkable(barrier);
+        assert!(open(&simulation), "the layout draws the barrier's cell open");
+        Field::new(0).scene(&mut simulation, &mut session, false).unwrap();
+        assert!(!open(&simulation), "the barrier stands");
+        assert!(!simulation.game.script_locked && simulation.game.pending_script.is_none());
+    }
     /// A script that walks him onto a trigger's cell does not run it: FireRed runs a step's script only after his own step. (On the game
     /// before this rule OAK's trigger fires here at once.)
     #[test]
