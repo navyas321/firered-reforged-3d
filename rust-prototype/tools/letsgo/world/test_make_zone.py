@@ -1,5 +1,6 @@
 """One zone's model on a made-up area of two zones: no Let's Go data."""
 import io
+import glob
 import os
 import sys
 import re
@@ -7253,11 +7254,78 @@ def _level(faces, x, z, y):
     return False
 
 
+class _Marks:
+    def by_rule(self, kind):
+        return kind, [], 0, True
+
+    def tilted(self, kind, a, b):
+        return (kind, a, b), [], 0, True
+
+
+def _over(face, x, z):
+    """The height of `face` at (x, z), None where the face does not lie there."""
+    inside, n = False, len(face)
+    for i in range(n):
+        (ax, az), (bx, bz) = (face[i][0], face[i][2]), (face[(i + 1) % n][0], face[(i + 1) % n][2])
+        if (az > z) != (bz > z) and x < ax + (z - az) / (bz - az) * (bx - ax):
+            inside = not inside
+    if not inside:
+        return None
+    at = make_zone.np.array([[p[0], p[2], 1.0] for p in face])
+    a, b, c = make_zone.np.linalg.lstsq(at, make_zone.np.array([p[1] for p in face]), rcond=None)[0]
+    return a * x + b * z + c
+
+
+def _hanging(zone, marks, tops):
+    """[(x, z)] of the marks with a corner that stands over no ground of its own cell, or above it."""
+    faces = [f for fs in make_zone.made_ground.faces(zone, tops).values() for f in fs]
+    out = make_zone.ground_marks(zone, marks, tops, _Marks())[0]
+    assert len(out) == len(marks), 'no mark is dropped'
+    bad = []
+    for (cx, cz, mark), piece in zip(sorted(marks, key=lambda m: (m[2], m[0], m[1])), out):
+        boxes = [b for _, b in make_zone.made_gates.parts(mark, 1)]
+        (x, y, z), (sx, _, sz) = piece['at'], piece['scale']
+        a, b = piece['model'][1:] if isinstance(piece['model'], tuple) else (0.0, 0.0)
+        for px in (min(q[0] for q in boxes) + 0.01, max(q[1] for q in boxes) - 0.01):
+            for pz in (min(q[4] for q in boxes) + 0.01, max(q[5] for q in boxes) - 0.01):
+                wx, wz = x + sx * px, z + sz * pz
+                corner = y + sx * (a * px + b * pz)
+                under = [h for f in faces if all(cx - 0.001 <= p[0] <= cx + 1.001 and cz - 0.001 <= p[2] <= cz + 1.001 for p in f)
+                         for h in [_over(f, wx, wz)] if h is not None]
+                if not (cx - 0.001 <= wx <= cx + 1.001 and cz - 0.001 <= wz <= cz + 1.001 and any(abs(corner - h) < 0.04 for h in under)):
+                    bad.append((cx, cz))
+    return sorted(set(bad))
+
+
+@pytest.mark.parametrize('row, mark', [(RUBY_B3F, 'sand_dimples'), (ICEFALL_1F, 'snow_lumps')])
+def test_no_mark_of_a_real_cave_stands_over_nothing(row, mark):
+    """BUG-5e1a7c34: not even on a cell with no level ground, where the mark lies along its largest face."""
+    zone, marks = _real(row, mark)
+    assert _hanging(zone, marks, {'r': 1.0}) == []
+
+
+@pytest.mark.skipif(not os.environ.get('FIRERED_MADE_WORLD'), reason='FIRERED_MADE_WORLD names no made world')
+def test_no_mark_of_any_added_place_stands_over_nothing():
+    world, bad = os.environ['FIRERED_MADE_WORLD'], []
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        kinds = json.load(f)['kinds']
+    for name in sorted(glob.glob(os.path.join(world, 'layers', '*.json'))):
+        with open(name, encoding='utf-8') as f:
+            marks = [m for m in json.load(f).get('marks', []) if m[2] not in make_zone.STRETCHED_MARKS]
+        if not marks:
+            continue
+        with open(os.path.join(world, 'zones', os.path.basename(name)), encoding='utf-8') as f:
+            zone = json.load(f)
+        if zone.get('source'):
+            continue
+        tops = make_zone.made_ground.tops_of(kinds.get(make_zone.dress_kind(zone)) or {})
+        bad += [(zone['zone'], c) for c in _hanging(zone, marks, tops)]
+    assert bad == []
+
+
 def _off_level(zone, marks, tops):
     """[(x, z)] of the marks whose piece has a part with no level face of its cell's ground under it."""
-    class Pieces:
-        def by_rule(self, kind):
-            return kind, [], 0, True
+    Pieces = _Marks
 
     faces = [f for fs in make_zone.made_ground.faces(zone, tops).values() for f in fs]
     out = make_zone.ground_marks(zone, marks, tops, Pieces())[0]
@@ -7277,7 +7345,7 @@ def _off_level(zone, marks, tops):
 @pytest.mark.parametrize('row, mark, ridge', [(RUBY_B3F, 'sand_dimples', [(12, 14)]), (ICEFALL_1F, 'snow_lumps', [(10, 2)])])
 def test_every_mark_of_a_real_cave_lies_wholly_on_level_ground(row, mark, ridge):
     """BUG-5e1a7c34: a mark a cell wide at its cell's highest half hung over the rock's rim. `ridge`: the cell has no level face at all
-    (its ground runs to an edge), so its mark stays at the middle, never dropped."""
+    (its ground runs to an edge), so its mark lies along the largest face there (the test below)."""
     zone, marks = _real(row, mark)
     assert len(marks) >= 18 and _off_level(zone, marks, {'r': 1.0}) == ridge
 
@@ -7288,7 +7356,7 @@ def test_a_mark_at_a_rock_s_rim_is_shrunk_onto_the_level_top():
     assert _off_level(zone, [[1, 1, 'sand_dimples'], [2, 2, 'gravel'], [3, 1, 'snow_lumps']], {'r': 1.0}) == []
 
 
-@pytest.mark.parametrize('mark', ['sand_dimples', 'gravel'])
+@pytest.mark.parametrize('mark', ['sand_dimples', 'gravel', 'pale_specks'])
 def test_a_flat_mark_is_one_cut_face(mark):
     parts = make_zone.made_gates.parts(mark, 1)
     assert len(parts) == 1 and parts[0][1][2] == parts[0][1][3], 'one flat face, not boxes'
@@ -7303,3 +7371,38 @@ def test_a_heap_s_shade_is_one_flat_cut_disc():
     assert shades and all(not isinstance(b, make_zone.made_gates.Heap) and b[2] == b[3] for b in shades)
     disc = make_zone.made_gates.SOFT['snow_shade']()
     assert disc.getpixel((0, 0))[3] == 0 and disc.getpixel((disc.width // 2, disc.height // 2))[3] == 255
+
+
+def _warehouse_tiles():
+    """FireRed's tiles of the warehouse's cells (25..28, 19..21): the arrows at (26,20), (27,20) between stop tiles."""
+    tiles = [[0] * 30 for _ in range(30)]
+    for x, z, number in ((26, 19, 0x28F), (27, 19, 0x28F), (26, 20, 0x2A8), (27, 20, 0x2A8), (26, 21, 0x28F), (27, 21, 0x28F),
+                         (2, 8, 0x2A0), (3, 8, 0x2A1), (4, 8, 0x2A9)):
+        tiles[z][x] = number
+    return tiles
+
+
+def test_a_spin_arrow_tile_is_laid_by_its_tile_and_turned_its_way():
+    """FireRed's arrows spin the player: up, left, down and right, each tile its own turn; no row of dress.json names a cell."""
+    rows = made_tiled.of_tiles(_warehouse_tiles(), 'silph_co')['rows']
+    turns = {tuple(r['cells'][:2]): r['turn'] for r in rows if r.get('rule') == 'floor_arrow'}
+    assert turns == {(2, 8): 0, (3, 8): 90, (26, 20): 180, (27, 20): 180, (4, 8): 270}
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        hand = json.load(f)['furnished']
+    assert not [1 for rows in hand.values() if isinstance(rows, list) for r in rows if r.get('rule') == 'floor_arrow']
+
+
+def test_the_warehouse_s_two_scripted_arrows_point_down_till_the_admin_is_beaten_and_up_after(tmp_path):
+    """FireRed draws them as down arrows and its script makes them up arrows: ours drew nothing before."""
+    class Pieces:
+        def by_rule(self, kind):
+            return kind, [], 0, True
+
+    tiled = made_tiled.of_tiles(_warehouse_tiles(), 'silph_co')['rows']
+    zone = dict(zone='rocket_warehouse', tiled_rows=tiled, heights=[[0] * 30] * 30)
+    assert not [r for r in make_zone.furniture_rows(zone) if r.get('rule') == 'floor_arrow' and r['cells'][:2] in ([26, 20], [27, 20])]
+    os.makedirs(tmp_path / 'layers')
+    (tmp_path / 'layers' / 'rocket_warehouse.json').write_text(json.dumps({'named': [[26, 20, 26, 20], [27, 20, 27, 20]]}), encoding='utf-8')
+    rows, _ = make_zone.shown_pieces(zone, str(tmp_path), Pieces())
+    seen = sorted((r['removable'], r['turn'], r['shown_when'][0]['set']) for r in rows)
+    assert seen == [([26, 20], 0, True), ([26, 20], 180, False), ([27, 20], 0, True), ([27, 20], 180, False)]

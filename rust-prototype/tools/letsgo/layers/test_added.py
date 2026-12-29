@@ -523,3 +523,21 @@ def test_a_mark_s_tile_number_is_its_own_tileset_s():
 def test_the_sides_of_birth_island_s_great_tree_are_tree():
     """BUG-5e1a7c48: metatiles 0x360 and 0x362 are the crown's two sides; unread they took no tree and the great tree was not whole."""
     assert [make.wall_kinds.LOOKED_AT.get(('secondary/sevii_islands_67', m)) for m in (0x360, 0x361, 0x362)] == ['t', 't', 't']
+
+
+SPECKS = {"mt_ember_ruby_path_1f": [(25, 8), (17, 10), (23, 15), (21, 17)], "mt_ember_ruby_path_b1f": [(1, 7), (3, 11), (6, 20)],
+          "mt_ember_ruby_path_b2f": [(13, 1), (7, 3)], "mt_ember_ruby_path_b3f": [(5, 5), (13, 5), (3, 14), (7, 14), (3, 18), (21, 18), (6, 19)],
+          "mt_ember_summit_path_1f": [(10, 2), (12, 3)], "mt_ember_summit_path_2f": [(40, 8), (28, 9), (25, 11), (13, 20), (16, 21), (15, 27), (11, 32), (7, 36), (9, 39)],
+          "mt_ember_summit_path_3f": [(12, 6), (10, 8)]}
+
+
+@pytest.mark.parametrize("name", sorted(SPECKS))
+def test_mt_ember_s_pale_speck_patches_have_a_mark(name):
+    """Metatiles 0x321 and 0x323, pale specks on the floor, had nothing of ours (R15)."""
+    assert sorted((x, z) for x, z, kind in make.marks_of(real(name)) if kind == "pale_specks") == sorted(SPECKS[name])
+
+
+def test_a_pale_speck_tile_is_marked_on_a_made_up_floor_of_mt_ember_alone():
+    made = dict(tilesets=["primary/general", "secondary/mt_ember"], tiles=["..."], cells=[0x321, 0x1, 0x323])
+    assert make.marks_of(made) == [[0, 0, "pale_specks"], [2, 0, "pale_specks"]]
+    assert make.marks_of(dict(made, tilesets=["primary/general", "secondary/cinnabar_island"])) == []
