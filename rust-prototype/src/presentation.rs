@@ -4253,10 +4253,8 @@ pub(super) fn build_ahead(
 }
 /// How many people's models one frame makes ahead of a border (each is a whole glTF scene: skin, clips, materials).
 const PEOPLE_AHEAD_PER_FRAME: usize = 2;
-/// The neighbours' people a crossing's own frame makes, and each frame after it (BUG-24511ded).
+/// The neighbours' people made each frame after a crossing; its own frame makes none (design/DESIGN-CROSSING-PAUSE-1222.md, B(3)).
 const LATE_PEOPLE_PER_FRAME: usize = 4;
-/// Nobody this close to the player (tiles) is left to a later frame.
-const LATE_PEOPLE_REACH: f32 = 30.;
 
 /// A neighbour map's person still to be made: where she stands, and how far from the player (squared tiles).
 #[derive(Clone, Debug)]
@@ -4272,21 +4270,31 @@ pub(super) struct LatePerson {
 #[derive(Resource, Default)]
 pub(super) struct LatePeople {
     waiting: std::collections::VecDeque<LatePerson>,
+    /// The list was held this frame, the crossing's own: the first asking after it gives nobody.
+    crossing: bool,
 }
 
 impl LatePeople {
-    /// Takes the whole list of a rebuild (the list before it goes) and gives back the nearest, to be made now: `most` of them, and
-    /// every one within `LATE_PEOPLE_REACH` however many they are.
-    fn hold(&mut self, mut people: Vec<LatePerson>, most: usize) -> Vec<LatePerson> {
+    /// Takes the whole list of a crossing's rebuild (the list before it goes).
+    fn hold(&mut self, mut people: Vec<LatePerson>) {
         people.sort_by(|a, b| a.far.total_cmp(&b.far));
-        let near = people.iter().take_while(|p| p.far <= LATE_PEOPLE_REACH * LATE_PEOPLE_REACH).count();
         self.waiting = people.into();
-        self.take(most.max(near))
+        self.crossing = true;
     }
 
+    /// The `most` nearest still waiting; none on the frame the list was held.
     fn take(&mut self, most: usize) -> Vec<LatePerson> {
+        if std::mem::take(&mut self.crossing) {
+            return Vec::new();
+        }
         let count = most.min(self.waiting.len());
         self.waiting.drain(..count).collect()
+    }
+
+    /// Nobody waits: every one was made at once.
+    fn clear(&mut self) {
+        self.waiting.clear();
+        self.crossing = false;
     }
 }
 
@@ -4312,30 +4320,24 @@ pub(super) fn make_late_people(mut c: Commands, a: Option<Res<Art>>, catalog: Re
 mod late_people_tests {
     use super::*;
 
-    /// BUG-24511ded: a crossing's frame makes no more than its share of the neighbours' people; the rest follow, nearest first.
+    /// BUG-24511ded (design B(3)): a crossing's frame makes none of the neighbours' people; they follow, nearest first.
     #[test]
-    fn a_crossing_makes_the_nearest_people_and_the_rest_follow_in_their_turn() {
+    fn a_crossing_s_frame_makes_no_person_and_the_nearest_stand_first() {
         let person = |far: f32| LatePerson { key: (1, far as u16), graphics: String::new(), at: Vec3::ZERO, y: 0., far };
         let ids = |list: Vec<LatePerson>| list.iter().map(|p| p.key.1).collect::<Vec<_>>();
         let mut late = LatePeople::default();
-        // `far` is in squared tiles: all of these stand beyond the reach
-        let now = late.hold([9000., 1000., 7000., 3000., 5000., 8000., 2000.].map(person).into(), 3);
-        assert_eq!(ids(now), [1000, 2000, 3000], "the crossing's own frame: the nearest, no more than its share");
-        assert_eq!((ids(late.take(3)), ids(late.take(3)), ids(late.take(3))), (vec![5000, 7000, 8000], vec![9000], vec![]));
-        // within the reach (30 tiles) nobody waits, however small the share
-        let now = late.hold([900., 4., 2000., 100.].map(person).into(), 1);
-        assert_eq!((ids(now), ids(late.take(3))), (vec![4, 100, 900], vec![2000]), "nobody the player sees is missing");
-        late.hold([4000., 6000.].map(person).into(), 1);
-        assert_eq!(ids(late.hold([2000.].map(person).into(), 1)), [2000], "the list before goes with its rebuild");
-        assert!(late.take(3).is_empty());
-        // the most one crossing brings in FireRed's maps: 22 people (Route 18 into Fuchsia City; Route 10 into Lavender Town), all
-        // beyond the reach: six frames at four a frame, the crossing's own among them
-        let far: Vec<LatePerson> = (0..22).map(|i| person(1000. + i as f32)).collect();
-        let mut frames = vec![late.hold(far, LATE_PEOPLE_PER_FRAME).len()];
-        while let n @ 1.. = late.take(LATE_PEOPLE_PER_FRAME).len() {
-            frames.push(n);
-        }
-        assert_eq!(frames, [4, 4, 4, 4, 4, 2]);
+        late.hold([9., 1., 7., 3., 5., 8., 2.].map(person).into());
+        assert_eq!(ids(late.take(3)), [0u16; 0], "the crossing's own frame makes none");
+        assert_eq!((ids(late.take(3)), ids(late.take(3)), ids(late.take(3)), ids(late.take(3))), (vec![1, 2, 3], vec![5, 7, 8], vec![9], vec![]));
+        late.hold([4., 6.].map(person).into());
+        late.hold([2.].map(person).into());
+        assert_eq!((ids(late.take(3)), ids(late.take(3))), (vec![], vec![2]), "the list before goes with its rebuild");
+        // FireRed's maps: within 30 tiles of a crossing cell at most four newly shown people, so they all stand on the first
+        // frame after; the most a crossing brings is 22 (Route 18 into Fuchsia City; Route 10 into Lavender Town): six frames
+        late.hold((0..22).map(|i| person(if i < 4 { i as f32 } else { 1000. + i as f32 })).collect());
+        let frames: Vec<Vec<u16>> = (0..8).map(|_| ids(late.take(LATE_PEOPLE_PER_FRAME))).collect();
+        assert_eq!(frames.iter().map(Vec::len).collect::<Vec<_>>(), [0, 4, 4, 4, 4, 4, 2, 0]);
+        assert_eq!(frames[1], [0, 1, 2, 3], "those within the reach first");
     }
 }
 /// Whether a crossing carries a person's model over: its map is still drawn (the people of the map the player was on and of the one
@@ -6887,9 +6889,9 @@ pub(super) fn rebuild(
         unmade.push(LatePerson { key: pkey, graphics: p.graphics.clone(), at, y, far: from_him });
     }
     if let Some(late) = late.as_mut().filter(|_| crossing) {
-        unmade = late.hold(unmade, LATE_PEOPLE_PER_FRAME);
+        late.hold(std::mem::take(&mut unmade));
     } else if let Some(late) = late.as_mut() {
-        late.waiting.clear();      // (under a door's darkness every one is made at once)
+        late.clear();      // (under a door's darkness every one is made at once)
     }
     for p in unmade {
         sp.people_made += 1;
