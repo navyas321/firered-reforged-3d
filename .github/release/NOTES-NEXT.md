@@ -43,7 +43,7 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - The Rocket Warehouse's cages are wire cages with orange tops, not dining tables, its computer has a screen, and its sofa is no longer a desk.
 - The display case in Three Island's lab has its round brown thing on a stand.
 - The Sevii harbors have their grey wall box beside the door, not a poster.
-- A move that brings its own ground keeps the arena until that ground can be drawn, and its models' movements are loaded as the battle starts.
+- A move's models have their movements loaded as the battle starts.
 - The second and third pictures a move effect wears are read cell by cell, as the game's files say.
 - A cliff's level lawn top, as on Seafoam, is lit the same as the ground beside it.
 - TOXIC and other moves' colour washes keep their hue on pale Pokemon.
