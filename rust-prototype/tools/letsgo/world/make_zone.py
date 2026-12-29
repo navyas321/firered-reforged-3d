@@ -2814,6 +2814,18 @@ def rock_on_sides(zone, dress, edge, letter, letters, under):
     return out
 
 
+def great_trees(timber):
+    """The north-west cells of FireRed's great trees: three cells by two of wood with no wood beside them (Birth Island's tip, BUG-5e1a7c48:
+    four small trees stood in a clump)."""
+    out = []
+    for x, z in sorted(timber, key=lambda c: (c[1], c[0])):
+        six = {(x + i, z + k) for i in range(3) for k in range(2)}
+        beside = {(u + du, v + dv) for u, v in six for du, dv in ((1, 0), (-1, 0), (0, 1), (0, -1))} - six
+        if six <= set(timber) and not beside & set(timber):
+            out.append((x, z))
+    return out
+
+
 def tree_blocks(timber):
     """The north-west cells of the two-by-two blocks that part a wood's cells, taken row by row: FireRed's tree is two cells by two, and stands once."""
     blocks, left = [], set(timber)
@@ -3358,7 +3370,10 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     low = {(x, z) for x, z in wood if dress.get('cover') and any((x + dx, z - k) in open_ for dx in (-1, 0, 1) for k in range(1, TREES_BACK + 1))}
     firs, saplings = forest_rooms(wood, max(map(len, cells), default=0), len(cells), low)
     timber = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if walls and c == '#' and walls[z][x] == 't' and 'wall_scale' in dress and zone.get('zone')} - wood - set(worn_as) - taken      # (the ring past an edge keeps its own)
-    blocks, fours = tree_blocks(timber), set()
+    greats = great_trees(timber)
+    great_cells = {(x + i, z + k) for x, z in greats for i in range(3) for k in range(2)}
+    timber -= great_cells
+    blocks, fours = tree_blocks(timber), set(great_cells)
     feet = tree_feet(timber, blocks)
     for x, z in blocks:
         fours |= {(x + i, z + k) for i in (0, 1) for k in range(3 if (x, z) in feet else 2)}
@@ -3387,6 +3402,8 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
         return not any(hides([large], dress['wall_profile'], dress['pitch'], c, floor_at) and not hides([small], dress['wall_profile'], dress['pitch'], c, floor_at)
                        for c in near_by)
 
+    for x, z in greats:      # one tree as wide as its three cells (a block's is two)
+        fir(x + 1.5, min(height(x + i, z + 1) for i in range(3)), z + 1.0, 1.5)
     fulls = set()      # the cells of the blocks whose fir is the full one: their rim wears the feet (design 3)
     for x, z in blocks:      # the firs at a way's mouth fill their two cells (BUG-5e1a7bc4)
         near = any(max(abs(x + i - a), abs(z + k - b)) <= 2 for i in (0, 1) for k in range(3 if (x, z) in feet else 2) for a, b in dark)

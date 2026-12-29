@@ -7161,3 +7161,13 @@ def test_an_exit_mat_outside_the_floor_lies_on_the_door_s_row_and_gives_way_to_a
     assert mat(dict(zone, tiled_rows=[dict(rule='rug', cells=[2, 2, 1, 1])])) == []
     side = make_zone.ground_marks(zone, [[0, 0, 'door_mat'], [0, 2, 'door_mat']], {}, Pieces())[0]
     assert [(o['at'][0], o['at'][2], o['scale']) for o in side] == [(0.5, 1.5, [1, 1, 3])]
+
+
+def test_one_great_tree_of_three_cells_by_two_stands_once():
+    """BUG-5e1a7c48, Birth Island's tip: FireRed draws one large tree over three cells by two; a clump of four small ones stood there."""
+    zone = dict(zone='z', cells=['.....', '.###.', '.###.', '.....'], walls=['     ', ' ttt ', ' ttt ', '     '])
+    dress = dict(floor=dict(ground='g'), wall='tree', wall_scale=0.5, wall_lift=0.0)
+    stood = [p for p in make_zone.dressed(zone, dress, ground=False) if p['model'] == 'tree']
+    assert [(p['at'], p['scale'][0]) for p in stood] == [([2.5, 0.0, 2.0], 0.75)]
+    wide = dict(zone='z', cells=['......', '.####.', '.####.', '......'], walls=['      ', ' tttt ', ' tttt ', '      '])
+    assert len([p for p in make_zone.dressed(wide, dress, ground=False) if p['model'] == 'tree']) == 2, 'four wide: two trees of two, as before'
