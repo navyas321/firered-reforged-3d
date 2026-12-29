@@ -88,3 +88,19 @@ fn one_bed_lies_under_the_zone_s_own_sea_and_past_its_edge() {
     assert!(corners.iter().any(|p| p[2] < edge) && corners.iter().any(|p| p[2] > edge), "under the zone's own sea and past it");
     assert!(corners.iter().all(|p| (p[1] + SEA_FLOOR_UNDER).abs() < 1e-5));
 }
+
+/// BUG-5e1a7b36: One Island's strip ended 8 cells past Treasure Beach, a straight end in open sea: the sea is carried past the
+/// drawn zones, not past the one.
+#[test]
+fn the_far_sea_reaches_past_every_drawn_zone() {
+    let all = [Side::West, Side::East, Side::North, Side::South];
+    // a zone of 24 by 20 with one of 40 by 40 under it, 10 cells further west
+    let cells: std::collections::HashSet<(i32, i32)> = past((24, 20), [-10, 0, 30, 60], &all).into_iter().collect();
+    for far in [(0, 60 + 47), (-10 - 48, 0), (29 + 48, 59), (0, -48)] {
+        assert!(cells.contains(&far), "{far:?}");
+    }
+    assert!(!cells.contains(&(0, 60 + 48)) && !cells.contains(&(-10 - 49, 0)) && !cells.contains(&(5, 5)));
+    // a side that is not sea is carried past none of them
+    let north: std::collections::HashSet<(i32, i32)> = past((24, 20), [-10, 0, 30, 60], &[Side::North]).into_iter().collect();
+    assert!(north.contains(&(5, -48)) && !north.contains(&(5, 61)) && !north.contains(&(31, 5)));
+}
