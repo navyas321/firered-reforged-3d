@@ -364,6 +364,17 @@ def test_a_slanting_coasts_tile_is_said_as_a_slant():
     assert view['heights'][0][2] == got['heights'][0][1] and view['heights'][1][1] == got['heights'][1][0]
 
 
+def test_a_plateau_s_rim_is_the_path_it_rims_and_mt_ember_s_stays_sand():
+    # SAFARI WEST (26,20): metatile 0x207 is the plateau's rim, the same tan as the way beside it (0x0D9) with a thin line: laid as sand
+    # it was a pale band one cell wide; on Mt. Ember's and Sevault's tilesets the same tile edges a sand way (BUG-5e1a7c39)
+    cells = dict(place(['     '], {(0, 0): 0x0C}, metatiles={(0, 0): 0x207, (1, 0): 0x0D9}, tilesets=('primary/general', 'secondary/fuchsia_city')))
+    walked = dict(zone(['.....']), floor=['ppppp'], floor_kinds={'p': 'path'})
+    got = added_cells.table(cells, walked)
+    assert [kind_of(got, x, 0) for x in range(2)] == ['path', 'path']
+    ember = place(['     '], {(0, 0): 0x0C}, metatiles={(0, 0): 0x207}, tilesets=('primary/general', 'secondary/sevii_islands_123'))
+    assert kind_of(added_cells.table(ember, walked), 0, 0) == 'sand'
+
+
 def test_a_mountain_top_wears_the_ground_firereds_tile_draws_and_walks_as_before():
     # BUG-5e1a7c39: Mt. Ember's sand way (metatile 0x385 and its edges, behaviour 0x0C) was laid as rock like the tops beside it
     sand = {(0, 0): 0x385, (1, 0): 0x2C1, (2, 0): 0x207}
