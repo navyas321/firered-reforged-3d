@@ -206,16 +206,16 @@ def test_the_pool_wears_its_shore_band_along_a_fall_s_foot_and_the_fall_none_on_
     assert along >= {0.0, 1.0, 2.0, 3.0}, along
 
 
-def test_a_fall_wears_the_shore_band_across_its_lip_and_every_row_line():
+def test_a_fall_s_white_line_keeps_its_crest_downhill_under_the_bottom_read():
     zone = dict(zone='isle', kind='town', origin=[0, 0], cells=['~~~', '...', '...', '...', '~~~'], floor=['ggg', 'aaa', 'aaa', 'aaa', 'ggg'],
                 floor_kinds={'g': 'grass', 'a': 'waterfall'}, heights=[[300] * 3, [275] * 3, [250] * 3, [225] * 3, [200] * 3])
     _, band = made_water.shapes(zone, {(x, z) for z in range(5) for x in range(3)})
     line = lambda z: [c for c in band if abs(c[0][2] - z) < 0.21 and c[0][2] >= z - 1e-6 and c[2] == made_water.BAND_ALPHA and c[1][1] in (0.15, 0.54, 0.85)
                       and abs(c[0][1] - (3.0 - (c[0][2] - 1) / 3 - 0.0) - made_water.BAND_LIFT) < 1e-3]
     for z in (1, 2, 3):
-        got = line(z)
+        got = [c for c in line(z) if not (z == 3 and abs(c[0][2] - z) < 1e-6 and c[1][1] == 0.85)]      # (not the foot's own strip, which ends there)
         assert {round(p[0]) for p, _, _ in got} >= {0, 1, 2, 3}, (z, got)
-        assert all(abs(p[2] - (z + 0.2)) <= made_water.WAVE + 1e-6 for p, (_, v), _ in got if v == 0.15), 'the crest lies downhill'
+        assert all(abs(p[2] - (z + 0.2)) <= made_water.WAVE + 1e-6 for p, (_, v), _ in got if v == 0.85), 'the crest lies downhill'
 
 
 def test_a_fall_s_row_band_bends_at_both_edges_and_thins_to_nothing_at_both():
@@ -238,14 +238,29 @@ def test_a_fall_s_row_band_bends_at_both_edges_and_thins_to_nothing_at_both():
         assert dict(got)[top[x]] == 0 == dict(got)[low[x]], 'thinned to nothing at both sides'
 
 
-def test_the_foot_s_foam_covers_the_fall_s_last_row_at_the_picture_s_whole_alpha():
+def test_the_foot_s_foam_covers_the_fall_s_last_row_at_the_alpha_let_s_go_s_own_strips_wear():
+    """BUG-5e1a7bd0: Let's Go's wave strips at a fall (r020d0105_1) wear vertex alpha 153 of 255; our foot wore 255, a broad plain white."""
     zone, wet = _fall_water()
     _, band = made_water.shapes(zone, wet)
-    foam = [c for c in band if c[2] == made_water.FOAM_ALPHA]
     slope_at = lambda z: 3.0 - (z - 1) / 2
-    top = [p for p, (_, v), _ in foam if v == 0.85]
-    assert top and all(p[2] == 2.0 and abs(p[1] - slope_at(2) - made_water.BAND_LIFT) < 1e-3 for p in top), top
-    assert made_water.FOAM_ALPHA == 255 and any(a == made_water.BAND_ALPHA for _, _, a in band), 'a bank s band stays thinned'
+    at = 3.0 - made_water.BAND_UP
+    top = [a for p, (_, v), a in band if v == 0.85 and abs(p[2] - at) < 1e-3 and abs(p[1] - slope_at(at) - made_water.BAND_LIFT) < 1e-3]
+    assert top and set(top) == {153}, set(top)
+    assert {a for _, _, a in band} == {0, 153}, 'a fall s foot and a shore wear one band; a fall s rows thin to nothing'
+
+
+def test_the_band_at_a_fall_s_foot_stands_no_higher_than_a_shore_s(monkeypatch):
+    """BUG-5e1a7bd0, step 7: the foot's third row lay a whole cell up the slope; read from the bottom it holds the teeth, a cell long."""
+    monkeypatch.setattr(made_water, 'WAVE', 0)      # the fall's own rows straight on their lines, to tell them from the foot's strip
+    zone, wet = _fall_water()
+    _, band = made_water.shapes(zone, wet)
+    slope_at = lambda z: 3.0 - (z - 1) / 2      # the fall's cells run from z 1 to the pool's line at z 3
+    third = [p for p, (_, v), _ in band if v == 0.85 and 1.0 < p[2] < 3.0 and min(abs(p[2] % 1 - into) for into in (0.2, 0.2 + made_water.FEATHER)) > 1e-3]      # (not the lines across the fall)
+    assert third, 'the foot has its third row on the slope'
+    for p in third:
+        assert abs(p[2] - (3.0 - made_water.BAND_UP)) < 1e-3 and abs(p[1] - slope_at(p[2]) - made_water.BAND_LIFT) < 1e-3, p
+    low = round(2.0 + made_water.BAND_LIFT, 4)
+    assert all(abs(p[1] - low) < 1e-3 for p, (_, v), _ in band if v in (0.15, 0.54) and p[2] >= 3.0), 'the first two rows as they were'
 
 
 def test_a_fall_s_net_lies_four_times_as_often_across_as_along():
