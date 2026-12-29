@@ -25,7 +25,6 @@ SETS = {'ruin_room': 'prefab_map/d07r0103', 'turnback': 'prefab_map/d17r0102', '
         'ruin_hall': 'prefab_map/d07r0101', 'icefall': 'prefab_map/d20r0102', 'spear_pillar': 'prefab_map/d05r0114', 'legend_room': 'prefab_map/d10r0502',
         'villa': 'fields/area014'}
 HOUSE = 'P_D_014_House_01'      # a Resort Area house: 4 squares wide from its mesh's x 0, 3 deep behind z 0, its door in the second square
-SNOWED = 'icefall_cave_'      # the places whose floor is snow (made_ice.snow_picture)
 PICTURE = ('_MainTex', '_LayerTex')      # a material's picture; Sinnoh's floors and walls bind only their second layer's
 
 
@@ -109,7 +108,7 @@ def repeat_of(surface, positions, triangles):
 
 
 def floor_of(zone, pieces, mesh_of):
-    """(material, repeat) of the set's floor: its first floor piece with a picture, and in a snowed place the made snow."""
+    """(material, repeat) of the set's floor: its first floor piece with a picture, and in an icy place the made pale ice."""
     found = None
     for p in pieces:
         if role_of(p['name']) == 'floor' and not found:
@@ -119,8 +118,8 @@ def floor_of(zone, pieces, mesh_of):
                 if triangles and pictured(material) is not None:
                     found = material, repeat_of(surface, positions, triangles)
                     break
-    if zone.get('zone', '').startswith(SNOWED):      # FireRed draws its plain floor icy (no behaviour says so): snow made by rule, not the set's floor
-        return dict(name='ice_snow', made_ice=True), made_ice.REPEAT
+    if zone.get('zone', '').startswith(made_ice.SNOWED):      # FireRed draws its plain floor icy (no behaviour says so): a pale ice made by rule
+        return dict(name='ice_floor', made_ice=True), made_ice.REPEAT
     if not found:
         raise ValueError('no floor piece with a picture')
     return found

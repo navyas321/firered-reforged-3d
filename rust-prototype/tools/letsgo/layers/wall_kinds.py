@@ -228,6 +228,11 @@ def bouldered(place, cells, walls):
     return [''.join(row) for row in letters], found
 
 
+def rubble(place, cells, found):
+    """[[x, z]] of the boulders `found` (bouldered()) that FireRed draws as small rubble (tile 0x283), not one big rock (0x282)."""
+    return [[x, z] for x, z, wide, _ in found if wide == 1 and place['cells'][z * len(cells[0]) + x] & METATILE == 0x283]
+
+
 def of(place, cells):
     """Rows of letters like the zone's `cells`, ' ' where the cell is not blocked."""
     width, out = len(cells[0]), []
