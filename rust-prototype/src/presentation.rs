@@ -4253,6 +4253,75 @@ pub(super) fn build_ahead(
 }
 /// How many people's models one frame makes ahead of a border (each is a whole glTF scene: skin, clips, materials).
 const PEOPLE_AHEAD_PER_FRAME: usize = 2;
+/// The neighbours' people a crossing's own frame makes, and each frame after it (BUG-24511ded).
+const LATE_PEOPLE_PER_FRAME: usize = 4;
+
+/// A neighbour map's person still to be made: where she stands, and how far from the player (squared tiles).
+#[derive(Clone, Debug)]
+pub(super) struct LatePerson {
+    key: PersonKey,
+    graphics: String,
+    at: Vec3,
+    y: f32,
+    far: f32,
+}
+
+/// The neighbours' people a crossing left to the frames after it, nearest first.
+#[derive(Resource, Default)]
+pub(super) struct LatePeople {
+    waiting: std::collections::VecDeque<LatePerson>,
+}
+
+impl LatePeople {
+    /// Takes the whole list of a rebuild (the list before it goes) and gives back the `most` nearest, to be made now.
+    fn hold(&mut self, mut people: Vec<LatePerson>, most: usize) -> Vec<LatePerson> {
+        people.sort_by(|a, b| a.far.total_cmp(&b.far));
+        self.waiting = people.into();
+        self.take(most)
+    }
+
+    fn take(&mut self, most: usize) -> Vec<LatePerson> {
+        let count = most.min(self.waiting.len());
+        self.waiting.drain(..count).collect()
+    }
+}
+
+/// Makes a neighbour's person: her model where Let's Go has one, over the plain figure.
+fn make_neighbour(c: &mut Commands, a: &Art, catalog: &models::Catalog, p: &LatePerson) {
+    let model = models::npc_key(&p.graphics).filter(|key| catalog.has(key)).map(|key| {
+        let entity = models::spawn(c, catalog, key, models::Role::Npc(0), Vec3::new(p.at.x, p.y, p.at.z));
+        c.entity(entity).try_insert((Geometry, PersonModel(p.key)));
+        entity
+    });
+    character(c, a, p.at, false, 0, model);
+}
+
+/// The frames after a crossing: the next nearest of the neighbours' people.
+pub(super) fn make_late_people(mut c: Commands, a: Option<Res<Art>>, catalog: Res<models::Catalog>, mut late: ResMut<LatePeople>) {
+    let Some(a) = a else { return };
+    for p in late.take(LATE_PEOPLE_PER_FRAME) {
+        make_neighbour(&mut c, &a, &catalog, &p);
+    }
+}
+
+#[cfg(test)]
+mod late_people_tests {
+    use super::*;
+
+    /// BUG-24511ded: a crossing's frame makes no more than its share of the neighbours' people; the rest follow, nearest first.
+    #[test]
+    fn a_crossing_makes_the_nearest_people_and_the_rest_follow_in_their_turn() {
+        let person = |far: f32| LatePerson { key: (1, far as u16), graphics: String::new(), at: Vec3::ZERO, y: 0., far };
+        let ids = |list: Vec<LatePerson>| list.iter().map(|p| p.key.1).collect::<Vec<_>>();
+        let mut late = LatePeople::default();
+        let now = late.hold([9., 1., 7., 3., 5., 8., 2.].map(person).into(), 3);
+        assert_eq!(ids(now), [1, 2, 3], "the crossing's own frame: the nearest, no more than its share");
+        assert_eq!((ids(late.take(3)), ids(late.take(3)), ids(late.take(3))), (vec![5, 7, 8], vec![9], vec![]));
+        late.hold([4., 6.].map(person).into(), 1);
+        assert_eq!(ids(late.hold([2.].map(person).into(), 1)), [2], "the list before goes with its rebuild");
+        assert!(late.take(3).is_empty());
+    }
+}
 /// Whether a crossing carries a person's model over: its map is still drawn (the people of the map the player was on and of the one
 /// he is on now are the same models, in the other part: `carry_person`); at a crossing only.
 fn person_kept(key: PersonKey, crossing: bool, wanted: &[u64]) -> bool {
@@ -6438,7 +6507,7 @@ pub(super) fn rebuild(
     (mut clear, mut sun, mut roles, look): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>, Query<&mut models::Character>, Res<super::daynight_scene::DayLook>),
     (field, session, residency, zones, server, stood): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, Option<Res<super::zone_scene::ZoneScenes>>, Res<AssetServer>, Query<(Entity, &super::zone_scene::Stood, Has<super::zone_scene::MadeAhead>)>),
     mut sea_line: Option<ResMut<super::letsgo_material::FadeLine>>,
-    (mut trees, fade, mut ahead, mut scene_ahead, mut border_ahead): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>, ResMut<BorderAhead>),
+    (mut trees, fade, mut ahead, mut scene_ahead, mut border_ahead, mut late): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>, ResMut<BorderAhead>, Option<ResMut<LatePeople>>),
 ) {
     let _slow = Slow::new("rebuild");
     // A door between the two grids of a place that stand apart draws the other one (world_layer.rs `about`).
@@ -6767,6 +6836,8 @@ pub(super) fn rebuild(
     let scenes = preferences.actor_scenes && preferences.field_scripts;
     let seen = |map: &str, n: &firered_native_prototype::Npc| field.actor_data.seen_from_outside(map, n, scenes.then_some(&flag as &dyn Fn(u16) -> bool));
     let mut claimed: Vec<Entity> = Vec::new();
+    // (the neighbours' people not yet standing: on a crossing the nearest are made in this frame and the rest follow, BUG-24511ded)
+    let mut unmade: Vec<LatePerson> = Vec::new();
     for p in super::world_fill::people_in_view(&s.world, &m.id, &maps, &seen).into_iter().filter(|p| p.map != m.id) {
         let at = Vec3::new(p.at.0 as f32, 0., p.at.1 as f32);
         let o = maps.iter().find(|(id, _)| *id == p.map).map_or(Vec3::ZERO, |(_, o)| *o);
@@ -6792,16 +6863,21 @@ pub(super) fn rebuild(
             character(&mut c, &a, at, false, 0, Some(entity));
             continue;
         }
-        sp.people_made += 1;
         if std::env::var_os("FR3D_LOG_DRAWN").is_some() {
             eprintln!("neighbour person: {} {} {} at {},{}", p.map, p.local_id, p.graphics, at.x, at.z);
         }
-        let model = models::npc_key(&p.graphics).filter(|key| catalog.has(key)).map(|key| {
-            let entity = timed!(sp.models, { let y = models::ahead_swim_y(&s.world, &scenery, preferences.letsgo_scenery, &p.map, at.x - o.x, at.z - o.z, key, &catalog, 0.025 + lift); models::spawn(&mut c, &catalog, key, models::Role::Npc(0), Vec3::new(at.x, y, at.z)) });
-            c.entity(entity).try_insert((Geometry, PersonModel(pkey)));
-            entity
-        });
-        character(&mut c, &a, at, false, 0, model);
+        let y = models::npc_key(&p.graphics).map_or(0.025 + lift, |key| models::ahead_swim_y(&s.world, &scenery, preferences.letsgo_scenery, &p.map, at.x - o.x, at.z - o.z, key, &catalog, 0.025 + lift));
+        let from_him = Vec2::new(at.x - s.game.position.0 as f32, at.z - s.game.position.1 as f32).length_squared();
+        unmade.push(LatePerson { key: pkey, graphics: p.graphics.clone(), at, y, far: from_him });
+    }
+    if let Some(late) = late.as_mut().filter(|_| crossing) {
+        unmade = late.hold(unmade, LATE_PEOPLE_PER_FRAME);
+    } else if let Some(late) = late.as_mut() {
+        late.waiting.clear();      // (under a door's darkness every one is made at once)
+    }
+    for p in unmade {
+        sp.people_made += 1;
+        timed!(sp.models, make_neighbour(&mut c, &a, &catalog, &p));
     }
     // BL-3184: what a thing rests on is the furniture on its cell: the built room's piece at its measured top, else a table's height.
     let plan = m.indoor.then(|| firered_native_prototype::furniture_plan::plan(m));
