@@ -1763,6 +1763,19 @@ mod tests {
         assert_eq!(world.get::<AnimationPlayer>(part).expect("its player").animation(node).expect("posed as it shows").seek_time(), 0.25);
     }
 
+    /// The guard of the test above: a model with no clip waits for nothing and is shown at once.
+    #[test]
+    fn a_model_with_no_clip_is_shown_at_once() {
+        use bevy::prelude::*;
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = bevy::ecs::world::World::new();
+        world.insert_resource(Assets::<AnimationClip>::default());
+        world.init_resource::<Assets<super::Glow>>();
+        let model = world.spawn((super::MadeModel { handle: 0, file: "box.glb".into(), motion: 0, clip: None, secs: 0., looks: Default::default() }, Visibility::default())).id();
+        world.run_system_once(super::pose).expect("the system runs");
+        assert_eq!(world.get::<Visibility>(model), Some(&Visibility::Inherited));
+    }
+
     #[test]
     fn a_models_clip_holds_its_last_pose_past_its_end() {
         use bevy::prelude::*;
