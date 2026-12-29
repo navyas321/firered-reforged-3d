@@ -1,0 +1,7 @@
+{
+  "id": "effects-meshes-born-half-turned",
+  "areas": "all",
+  "changes": "A mesh of a move born turned over stands that way",
+  "gains": "The curtain of a stat going down hangs round the Pokemon",
+  "at": "2.2.9"
+}

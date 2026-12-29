@@ -145,3 +145,8 @@ def test_icefall_s_round_ice_boulders_are_boulders_and_no_wall():
     letters, found = wall_kinds.bouldered(place, cells, ['r' * len(tiles), ' ' * len(tiles)])
     assert found == [[x, 0, 1, 1] for x in range(len(tiles))]
     assert letters[0] == 'w' * len(tiles)
+
+
+def test_a_cave_s_rock_piles_of_mt_ember_and_navel_rock_are_boulders():
+    """Ruby Path's and Navel Rock's loose rocks stood as a block of wall (R15)."""
+    assert {("secondary/mt_ember", m) for m in (0x282, 0x283, 0x29F, 0x2A7)} | {("secondary/navel_rock", 0x317)} <= wall_kinds.STONES
