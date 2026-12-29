@@ -6305,7 +6305,8 @@ mod tests {
     fn a_pulled_particle_comes_down_and_rests_on_its_ground() {
         let made = |ground: &str| Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":90,"steps":[{{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}}]}},"files":{{"f":[
             {{"count":1,"life":60,"push":5,"direction":[0,1,0],"fall":[0,-0.5,0]{ground},"size":[1,1,1]}}]}}}}"#)).expect("reads");
-        let y = |m: &Made, frame: f32| m.sprites(frame, |_, _| Anchor { pos: [0., 0.3, 0.], yaw: 0. })[0].pos[1];
+        // (the target's feet are the battle floor, the user's middle 0.3 m up)
+        let y = |m: &Made, frame: f32| m.sprites(frame, |who, _| Anchor { pos: [0., if who == 1 { 0. } else { 0.3 }, 0.], yaw: 0. })[0].pos[1];
         let held = made(r#","ground":{"at":0,"keep":1,"hits":1,"slide":1,"world":true}"#);
         assert!(y(&held, 10.) > 0.3, "up first: {}", y(&held, 10.));
         assert_eq!([y(&held, 40.), y(&held, 55.)], [0., 0.], "then on the ground, and it lies there");
@@ -6325,7 +6326,7 @@ mod tests {
 
     /// A particle thrown up from 0.3 m over a floor at nought, over Let's Go's plane `ground`; its height at `frame`.
     fn over_ground(ground: &str, frame: f32) -> f32 {
-        let m = Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":300,"steps":[{{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}}]}},"files":{{"f":[
+        let m = Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":300,"steps":[{{"at":0,"to":300,"do":"particle","handle":1,"file":"f"}}]}},"files":{{"f":[
             {{"count":1,"life":200,"push":5,"direction":[0,1,0],"fall":[0,-0.5,0],"ground":{ground},"size":[1,1,1]}}]}}}}"#)).expect("reads");
         m.sprites(frame, |who, _| Anchor { pos: [0., if who == 1 { 0. } else { 0.3 }, 0.], yaw: 0. })[0].pos[1]
     }
