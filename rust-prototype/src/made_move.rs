@@ -3340,8 +3340,8 @@ impl Made {
         if faded <= 0. {
             return;
         }
-        // A particle that goes with its emitter is as large as that is made now; one left where it was born keeps the size the
-        // emitter had then, so a stream that grows as it goes is thin at its start and wide at its end.
+        // Every particle is as large as its set is made now, whether it goes with its emitter or not (Let's Go's programs size both
+        // by one number of the emitter at the frame drawn); one that does not go keeps only the place it was born at.
         let now = self.emitter_scale(s, frame, frame);
         // Over the guard's count the emitter is thinned over all its ages: cut at the count, the oldest alone were kept, and no
         // particle was seen young.
@@ -3391,7 +3391,6 @@ impl Made {
             let t = if e.endless { (lived / life).fract() } else { (lived / life).min(1.) };
             let run = (born - (s.at - s.ahead + e.delay)) / e.duration.max(1.);
             let born_size = at_keys(&e.size_birth, if e.again { run.rem_euclid(1.) } else { run }, 1, 1.);
-            let scale: [f32; 3] = if follows { now } else { self.emitter_scale(s, born, frame) };
             let (over, turned, sized) = taken(born);
             let place = |age: f32| self.flight(s, e, &r, born, origin, born + age, frame);
             let pos = place(age);
@@ -3425,7 +3424,7 @@ impl Made {
             let born_as: [f32; 3] = std::array::from_fn(|a| at_keys(&e.size_over, born - (s.at - s.ahead), a + 1, e.size[a]));
             let flickered = e.flicker.as_ref().map_or(1., |f| f.at(age, r(43)));
             let swells = if e.flicker.as_ref().is_some_and(|f| f.size) { flickered } else { 1. };
-            let grown = |a: usize| born_as[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * born_size * scale[a] * UNIT * sized * swells;
+            let grown = |a: usize| born_as[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * born_size * now[a] * UNIT * sized * swells;
             let bright = if e.bright > 0. { e.bright } else { 1. };
             // Where in its keys a particle reads its colours, and its share between the two ends of a colour said as two.
             let (at, share) = (if e.colour_pick { r(14) } else { t }, r(13));
@@ -6644,7 +6643,7 @@ mod tests {
     }
 
     #[test]
-    fn a_particle_left_where_it_was_born_keeps_the_size_its_emitter_had_then() {
+    fn a_particle_left_where_it_was_born_is_as_large_as_its_set_is_now() {
         let m = Made::parse(
             r#"{"format":1,"move":{"rate":30,"end":60,"steps":[
                 {"at":0,"to":60,"do":"particle","handle":1,"file":"f"},
@@ -6655,7 +6654,52 @@ mod tests {
         )
         .expect("the made-up move reads");
         let size: Vec<f32> = m.sprites(20., anchor).iter().map(|p| p.size[0]).collect();
-        assert_eq!(size, vec![1., 3.]);
+        assert_eq!(size, vec![3., 3.]);
+    }
+
+    /// BUG-5e1a7bfe: the black cards of DARK PULSE's pool do not follow, and stayed at the half scale of their birth.
+    #[test]
+    fn a_part_that_does_not_follow_is_as_large_as_its_set_is_now() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":60,"steps":[
+                {"at":0,"to":60,"do":"particle","handle":1,"file":"f"},
+                {"at":0,"to":0,"do":"particle_scale","handle":1,"scale":[0.5,0.5,0.5]},
+                {"at":26,"to":41,"do":"particle_scale","handle":1,"scale":[1,1,1]}]},
+              "files":{"f":[{"count":1,"delay":10,"life":60,"duration":1,"size":[100,100,100],"shape":"circle","radius":[100,0,100]}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let (at_26, at_41) = (m.sprites(26., anchor)[0].clone(), m.sprites(41., anchor)[0].clone());
+        assert!((at_41.size[0] - 2. * at_26.size[0]).abs() < 1e-4, "{} {}", at_26.size[0], at_41.size[0]);
+        assert_eq!(at_26.pos, at_41.pos, "it stands where it was born");
+    }
+
+    /// DARK PULSE's `ring_long`: a card born at step 10, of 280, is drawn at step 41 at the pool's full scale, not at 0.5.
+    #[test]
+    fn dark_pulses_black_blobs_grow_with_the_pool() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":70,"steps":[
+                {"at":10,"to":70,"do":"particle","handle":1,"file":"f"},
+                {"at":10,"to":10,"do":"particle_scale","handle":1,"scale":[0.5,0.5,0.5]},
+                {"at":26,"to":41,"do":"particle_scale","handle":1,"scale":[1,1,1]}]},
+              "files":{"f":[{"count":1,"every":5,"duration":1,"life":45,"size":[280,280,280]}]}}"#,
+        )
+        .expect("the made-up move reads");
+        assert!((m.sprites(41., anchor)[0].size[0] - 2.8).abs() < 1e-3, "{}", m.sprites(41., anchor)[0].size[0]);
+    }
+
+    /// Its pool's rising pieces (`line01_nor`) follow, and were sized by the frame's set before rule P too: the two rules apart.
+    #[test]
+    fn a_part_that_follows_is_sized_by_the_frame_too() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":60,"steps":[
+                {"at":0,"to":60,"do":"particle","handle":1,"file":"f"},
+                {"at":0,"to":0,"do":"particle_scale","handle":1,"scale":[0.5,0.5,0.5]},
+                {"at":26,"to":41,"do":"particle_scale","handle":1,"scale":[1,1,1]}]},
+              "files":{"f":[{"count":1,"delay":10,"life":60,"duration":1,"size":[100,100,100],"follows":true}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let width = |frame: f32| m.sprites(frame, anchor)[0].size[0];
+        assert!((width(41.) - 2. * width(26.)).abs() < 1e-4, "{} {}", width(26.), width(41.));
     }
 
     #[test]
