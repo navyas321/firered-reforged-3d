@@ -3013,7 +3013,16 @@ def viewed_over_houses(world, name, zone, placed, log):
     theirs = [c for c in cameras if c not in ours]
     heights = zone.get('heights')
     walked = sightline.walked_of(zone['cells'])
+    opened = []
+    path = os.path.join(world, 'layers', name + '.json')
+    if os.path.isfile(path):      # a cell the layer opens is walked too (the Safari meadow's pens)
+        with open(path, encoding='utf-8') as f:
+            opened = sorted({tuple(c) for c in json.load(f).get('open', [])} - set(walked))
+    walked = walked + [c for c in opened if zone['cells'][c[1]][c[0]] != ' ']
     asking = {c for c in walked if any(sightline.holds(b, c) for b in ours) and not any(sightline.holds(b, c) for b in theirs)}
+    if opened:      # nothing asked for a box over them when the zone was read
+        over = sightline.drawn_of(drawn_around(world, name, zone, placed))
+        asking |= set(sightline.hidden_at_play(over, [c for c in walked if c in set(opened) and not any(sightline.holds(b, c) for b in theirs)], heights))
     if houses:
         hid = sightline.drawn_of(houses)
         asking |= set(sightline.hidden_at_play(hid, [c for c in walked if not any(sightline.holds(b, c) for b in theirs)], heights))
@@ -3027,7 +3036,7 @@ def viewed_over_houses(world, name, zone, placed, log):
     views, unseen_ = sightline.settle(drawn, asking, walked, heights, theirs, log=lambda line: log('world: %s: %s' % (name, line)))
     out = zone
     if unseen_:
-        shut = behind_closed(world, name, zone, unseen_)
+        shut = behind_closed(world, name, zone, unseen_ - set(opened))      # (an opened cell is the layer's to shut)
         if shut:
             out = dict(out, cells=[''.join('#' if (x, z) in shut else c for x, c in enumerate(row)) for z, row in enumerate(out['cells'])])
             log('world: %s: %d cells no camera shows closed' % (name, len(shut)))
