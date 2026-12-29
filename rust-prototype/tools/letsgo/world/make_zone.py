@@ -2916,7 +2916,7 @@ def coursed_cave(zone, dress):
 
 WAY = dict(north=(0, -1), south=(0, 1), east=(1, 0), west=(-1, 0))
 PLANTS = 'tb'      # the walls' letters that wear a tree or a bush
-TRODDEN = ('path', 'sand', 'rock', 'plank')
+TRODDEN = ('path', 'sand', 'rock', 'plank', 'greystone')
 
 
 def way_cells(zone):
