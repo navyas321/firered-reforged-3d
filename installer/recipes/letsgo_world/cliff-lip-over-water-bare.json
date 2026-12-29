@@ -1,0 +1,31 @@
+{
+  "id": "cliff-lip-over-water-bare",
+  "areas": [
+    "birth_island_exterior",
+    "bond_bridge",
+    "cape_brink",
+    "five_isle_meadow",
+    "four_island",
+    "green_path",
+    "kindle_road",
+    "memorial_pillar",
+    "navel_rock_exterior",
+    "one_island",
+    "outcast_island",
+    "ruin_valley",
+    "safari_zone_east",
+    "sevault_canyon",
+    "sevault_canyon_entrance",
+    "seven_island",
+    "seven_island_trainer_tower",
+    "six_island",
+    "tanoby_ruins",
+    "three_isle_port",
+    "treasure_beach",
+    "two_island",
+    "water_path"
+  ],
+  "changes": "A raised ground's far edge wears no grass fringe where its top is bare rock",
+  "gains": "Over the water, a raised ground's far edge of bare rock no longer shows a dark olive bar (Safari Zone East and other islands)",
+  "at": "2.2.9"
+}

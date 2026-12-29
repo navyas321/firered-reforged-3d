@@ -199,10 +199,16 @@ def rests(e, slots):
     """A sheet that plays no table shows the cell its file says (`lg_particle.rest_cell`), never any of them (BUG-5e1a7c42:
     the punches' flying fist showed its bare outline as often as not)."""
     picture = e.get('picture')
-    if not picture or picture.get('frames') != 1:
+    if not picture:
         return
     slot = next((s for s in slots if s.get('file') and 'pictures/%s.png' % s['file'] == picture['file']), {})
-    if 'rest' in slot:
+    if picture.get('frames') != 1:      # a table: how it runs (`lg_particle.table_play`)
+        if 'anim' in slot:
+            play, every, *chance = slot['anim']
+            picture['play'], picture['every'] = play, every
+            if chance and chance[0]:
+                picture['first_random'] = [0.0, 1.0]
+    elif 'rest' in slot:
         play, cell = slot['rest']
         picture['play'] = play
         picture['first' if play == 'held' else 'among'] = cell

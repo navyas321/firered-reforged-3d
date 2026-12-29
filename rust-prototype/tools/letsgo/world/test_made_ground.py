@@ -2084,6 +2084,18 @@ def test_the_lip_of_a_dirt_top_wears_no_grass_fringe():
     assert lip and all(round(p[10], 3) == -0.05 for p in lip), {round(p[10], 2) for p in lip}
 
 
+def test_the_lip_of_a_rock_top_over_water_wears_no_grass_fringe():
+    """SAFARI ZONE EAST (34..35,17): the raised ground's north edge over the water, its top the rock mass's brown, wore the cliff's grass
+    fringe turned out on it: a dark olive bar ending in square steps (BUG-5e1a7c25)."""
+    zone = dict(kind='route', cells=['~~~~~', '~~#..', '~~#..'], heights=[[0] * 5, [0, 0, 81, 81, 81], [0, 0, 81, 81, 81]],
+                walls=['     ', '  r  ', '  r  '], floor=['ggggg', 'gg pp', 'gg pp'], floor_kinds=dict(g='grass', p='path'))
+    assert made_ground.surface(zone, {'r': 1.0})[4, 2][1] == 'rock'
+    sides = made_ground.faces(zone, {'r': 1.0}, lambda role: 'grass')['course_grass']
+    over = [s for s in sides if max(p[0] for p in s[0] + s[1]) <= 3.0 and all(abs(p[2] - 1) < 0.4 for p in s[0] + s[1])
+            and math.dist(s[0][0], s[1][0]) > 0.1]
+    assert over and all(isinstance(s, made_ground.DirtTop) for s in over), [type(s).__name__ for s in over]
+
+
 def tall_on_one_foot(zone):
     """The caps of `zone` with an area that stand 1.5 cells or more over their one foot."""
     out = []
