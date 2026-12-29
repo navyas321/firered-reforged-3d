@@ -37,6 +37,45 @@ def test_a_doll_a_ball_a_table_s_walked_front_and_a_plant_move_nobody():
     assert moved == [] and cells == {"npc:1": (2, 1), "npc:2": (2, 2), "npc:3": (4, 1)}
 
 
+def test_nobody_is_put_beside_his_seat_where_he_shuts_a_way_or_stops_a_ride():
+    """The Rocket Warehouse's grunt (REACH, 12-28): the cell he was moved to was the one way past; and an arrow's lane beside a chair."""
+    import anchors
+    rows = [{"cells": [2, 1, 1, 1], "part": "bm_chair02_4"}]
+    grid = [".....",
+            ".....",
+            "....."]
+    walked = {(x, z) for z in range(3) for x in range(5)} - {(3, 0), (3, 1)}      # a wall: the bottom row is the one way east
+    ledges = anchors.Ledges()
+    cells = {"npc:1": (2, 1)}
+    seats.clear([npc(1, 2, 1, "MOVEMENT_TYPE_FACE_UP")], rows, grid, cells, ground=(walked, ledges, [(0, 0)]))
+    assert cells["npc:1"] == (1, 1), cells      # behind the chair, (2, 2), is the one way past: the next free cell
+    ride = anchors.Ledges()
+    ride.movers = {(0, 2): ((1, 0), "arrow")}
+    cells = {"npc:1": (2, 1)}
+    seats.clear([npc(1, 2, 1, "MOVEMENT_TYPE_FACE_UP")], rows, grid, cells, ground=({(x, z) for z in range(3) for x in range(5)}, ride, [(0, 0)]))
+    assert cells["npc:1"] == (1, 1), cells      # (2, 2) lies on the lane
+    cells = {"npc:1": (2, 1)}
+    moved = seats.clear([npc(1, 2, 1, "MOVEMENT_TYPE_FACE_UP")], rows, grid, cells, ground=({(2, 1), (2, 2), (2, 3)}, anchors.Ledges(), [(2, 3)]))
+    assert moved == [] and cells["npc:1"] == (2, 1), cells      # no cell keeps the ways: he stays on the seat's own cell
+
+
+def test_the_warehouse_s_grunt_does_not_stand_in_the_one_way_past_his_chair():
+    import anchors
+    import zone_form
+    place = next(p for p in world() if p["id"] == "rocket_warehouse")
+    walked, ledges = zone_form.fr_grid(place)
+    grid = ["".join("." if (x, z) in walked else "#" for x in range(len(place["tiles"][0]))) for z in range(len(place["tiles"]))]
+    ways = [tuple(w["at"]) for w in place["warps"]]
+    cells = {"npc:%d" % n["local_id"]: tuple(n["at"]) for n in place["npcs"]}
+    cells.update({"warp:%d,%d" % w: w for w in ways})
+    seats.clear(place["npcs"], seats.rows_of("rocket_warehouse"), grid, cells, ground=(walked, ledges, ways))
+    for name, cell in cells.items():
+        if name.startswith("npc:") and cell != tuple(next(n["at"] for n in place["npcs"] if "npc:%d" % n["local_id"] == name)):
+            others = {c for k, c in cells.items() if k.startswith("npc:") and k != name}
+            assert seats.keeps_way(cell, others, walked, ledges, ways), (name, cell)
+    assert cells["npc:6"] != (27, 5), cells["npc:6"]
+
+
 def test_the_added_places_rows_name_the_seats_our_people_sit_in():
     """Every person of FireRed's on a chair's cell in an added room is one the rule moves (Seven Island, Resort Gorgeous, One Island's
     center, Lorelei's house, the Rocket Warehouse)."""
