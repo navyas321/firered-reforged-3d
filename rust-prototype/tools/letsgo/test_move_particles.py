@@ -8,6 +8,7 @@ import pytest
 
 from moves import bd_particles, lg_particles, lg_program
 import game_files
+import lg_particle
 
 
 def block(floats=(), ints=(), bytes_=()):
@@ -2386,6 +2387,19 @@ def real_emitters(move, name):
         pytest.skip('no Let\'s Go files here')
     with open(os.path.join(waza, name), 'rb') as f:
         return {e['name']: e for e in lg_particles.read(f.read())}
+
+
+def test_psychics_taking_card_is_read_as_its_file_says():
+    """PSYCHIC's violet is Let's Go's own card: it takes all the green and part of the blue from what stands behind (BUG-5e1a7be4).
+    Its dark red on a foe's shaded side is that shade, not a misread card: the card stays as the file lays it (a guard)."""
+    e = real_emitters('ew094', 'ew094_hit.ptcl')['ball_enb']
+    assert e['blend'] == 'subtract' and e['mix']
+    assert e['colour'] == [[0.0, 0.0, 1.0, 1.0]] and e['colour_2'] == [[0.0, 0.0, 1.0, 0.0]]
+    assert e['alpha'] == [[0.0, 0.0], [0.36, 0.5], [0.39, 0.5], [1.0, 0.0]]
+    assert e['shape'] == 'ball' and e['radius'] == [25.0, 25.0, 25.0] and e['arc'] == 3.1416 and e['arc_from'] == -1.5708
+    path = os.path.join(game_files.named('FIRERED_LG_ROMFS'), 'bin', 'battle', 'waza', 'particle', 'ew094', 'ew094_hit.ptcl')
+    with open(path, 'rb') as f:
+        assert [x['soft'] for x in lg_particle.read(f.read())['emitters'] if x['name'] == 'ball_enb'] == [0.15]
 
 
 def test_an_axis_switched_off_takes_no_turn():
