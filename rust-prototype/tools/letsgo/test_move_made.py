@@ -2693,11 +2693,11 @@ def test_the_punches_flying_fist_is_the_solid_one():
     romfs = os.environ.get('FIRERED_LETSGO_ROMFS')
     if not romfs:
         pytest.skip('the Let\'s Go files are not named (FIRERED_LETSGO_ROMFS)')
-    for move in ('ew007', 'ew008'):
-        data = open(os.path.join(romfs, 'bin', 'battle', 'waza', 'particle', move, move + '_punch.ptcl'), 'rb').read()
+    for move, name, cell in (('ew007', b'punch', 0), ('ew008', b'punch', 0), ('ew007', b'hit_mark', 2)):
+        data = open(os.path.join(romfs, 'bin', 'battle', 'waza', 'particle', move, move + ('_punch.ptcl' if name == b'punch' else '_hit.ptcl')), 'rb').read()
         flat = lg_particle.flatten(lg_particle.walk(data, 0x40))
         blocks = [data[s['data']:s['data'] + 0xb00] for s in flat if s['tag'] == 'EMTR']
-        punch = next(b for b in blocks if b[0x10:0x50].split(b'\0')[0] == b'punch')
+        punch = next(b for b in blocks if b[0x10:0x50].split(b'\0')[0] == name)
         ident = struct.unpack_from('<Q', punch, lg_particle.SLOT_ID)[0]
-        slot = lg_particle.slot_of(punch, 0, {ident: 'fist'}, {'fist': {'w': 256, 'h': 64}})
-        assert slot['rest'] == ['held', 0], move
+        slot = lg_particle.slot_of(punch, 0, {ident: 'sheet'}, {'sheet': {'w': 256, 'h': 256}})
+        assert slot['rest'] == ['held', cell], (move, name)
