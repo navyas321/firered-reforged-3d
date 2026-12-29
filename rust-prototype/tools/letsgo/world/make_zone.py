@@ -5405,6 +5405,18 @@ def ground_shapes(world, zone, dress, under=()):
     return zone, tops, row, made_ground.faces(zone, tops, row) if dress.get('ground') else {}
 
 
+def snowed(world, zone, chosen):
+    """(`chosen`, the folder of the made pictures or None). Icefall: FireRed lays white snow on the high ground, the level tops of its mass,
+    and a pale icy floor where RED walks (BUG-5e1a7c4b); both dresses, the second dress's floor by sinnoh_dress.floor_of."""
+    if not world or not zone.get('zone', '').startswith(made_ice.SNOWED):
+        return chosen, None
+    model, settings, pictures = made_ice.material(snow=True)
+    folder = made_ice.saved(pictures)
+    donor = (model, settings, Pictures(world, folder))
+    at = {m['name']: n for n, m in enumerate(model['materials'])}
+    return dict(chosen, lid=(donor, (at['ice_snow'], None, made_ice.REPEAT)), cave=(donor, (at['ice_floor'], None, made_ice.REPEAT))), folder
+
+
 def ground_of_place(world, zone, dress, under=(), cut=None, beyond_=()):
     """(the pieces of an added place's made ground, their files); ([], set()) where its kind has none. `cut`: the cells (x0, x1, z0, z1) it is
     cut to; `beyond_`: boxes of cells it keeps nothing over."""
@@ -5413,6 +5425,7 @@ def ground_of_place(world, zone, dress, under=(), cut=None, beyond_=()):
     chosen = {}      # role -> (donor, how it is worn): a later row of the dress says more than an earlier one
     for donor, wear in dress.get('ground') or ():
         chosen.update({role: (donor, worn_) for role, worn_ in wear.items()})
+    chosen, pictured_in = snowed(world, zone, chosen)
     half = made_ground.surface(zone, tops) if shapes else {}
     beach = made_ground.beaches(half) if 'beach' in chosen else set()      # sand against lawn wears the lawn's leaf rim (BUG-5e1a7c26)
     shapes = made_ground.beach_faces(shapes, beach)
@@ -5442,6 +5455,8 @@ def ground_of_place(world, zone, dress, under=(), cut=None, beyond_=()):
             piece['dress'] = mark
             placed_.append(piece)
             files |= theirs
+    if pictured_in:
+        shutil.rmtree(pictured_in, ignore_errors=True)
     return placed_, files
 
 
