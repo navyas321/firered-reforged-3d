@@ -44,6 +44,9 @@ MOUNTAIN_SAND = {'primary/general': frozenset((0x207,)),
 PALE_GROUND = {'secondary/mt_ember': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2F8, 0x2F9, 0x2FB, 0x2FC, 0x2FD, 0x300, 0x301, 0x303, 0x304, 0x305)),
                'secondary/navel_rock': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2FB, 0x2FD, 0x303, 0x304, 0x305, 0x341, 0x343, 0x345, 0x346, 0x348,
                                                   0x349, 0x34A, 0x34B, 0x34C, 0x34D, 0x34E, 0x34F))}
+# The rim tile of a plateau FireRed also draws round a mountain's sand way: the sand way's edge only where the map's own tileset draws such a
+# way (MOUNTAIN_SAND); elsewhere (the Safari's raised ways) it is the path it rims, the same tan with a thin line.
+MOUNTAIN_RIM = 0x207
 # The three tiles FireRed draws one long braille plate with, west to east (any other braille cell is a plate of its own).
 LONG_PLATE = (0x350, 0x351, 0x352)
 METATILE = 0x3FF
@@ -71,7 +74,10 @@ def _ground(place, zone, x, z):
     at = z * zone['width'] + x
     if place['behaviors'][at] == MB_MOUNTAIN_TOP:
         metatile = place['cells'][at] & METATILE
-        if any(metatile in MOUNTAIN_SAND.get(tileset, ()) for tileset in place.get('tilesets') or ()):
+        tilesets = place.get('tilesets') or ()
+        if metatile == MOUNTAIN_RIM and not any(tileset in MOUNTAIN_SAND for tileset in tilesets if tileset != 'primary/general'):
+            return 'path'
+        if any(metatile in MOUNTAIN_SAND.get(tileset, ()) for tileset in tilesets):
             return 'sand'
     if any(place['cells'][at] & METATILE in GREY_STONE.get(tileset, ()) for tileset in place.get('tilesets') or ()):
         return 'greystone'

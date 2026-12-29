@@ -82,6 +82,7 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - A battle's text box no longer drops out for a moment between two lines as the battle opens.
 - After you black out, MOM and the NURSE begin to speak only when the room has faded in.
 - In the Safari Zone meadow the camera now rises where a bank hid RED.
+- The Safari Zone's raised ways have no pale band along their edges.
 - The odd white square on the floor beside the Ember Spa pool is gone.
 - A level up and HP coming back show Let's Go's own effects and sounds.
 - The floors, domes and auras of many moves are drawn as Let's Go draws them.
