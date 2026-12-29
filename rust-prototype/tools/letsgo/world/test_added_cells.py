@@ -360,3 +360,22 @@ def test_a_slanting_coasts_tile_is_said_as_a_slant():
     view = __import__('made_water').under_rocks(got)      # the water runs under its open half; the walking keeps FireRed's shut cell
     assert view['cells'] == ['~~~.', '~~..'] and got['cells'] == ['~~#.', '~#..']
     assert view['heights'][0][2] == got['heights'][0][1] and view['heights'][1][1] == got['heights'][1][0]
+
+
+def test_a_mountain_top_wears_the_ground_firereds_tile_draws_and_walks_as_before():
+    # BUG-5e1a7c39: Mt. Ember's sand way (metatile 0x385 and its edges, behaviour 0x0C) was laid as rock like the tops beside it
+    sand = {(0, 0): 0x385, (1, 0): 0x2C1, (2, 0): 0x207}
+    rows = ['....', '####']
+    fm = place(['    ', 'XXXX'], {(x, 0): 0x0C for x in range(4)}, metatiles={**sand, (3, 0): 0x332},
+               tilesets=('primary/general', 'secondary/sevii_islands_123'))
+    asked = dict(zone(rows), walls=['    ', 'rrrr'])
+    got = added_cells.table(fm, asked)
+    assert [kind_of(got, x, 0) for x in range(4)] == ['sand', 'sand', 'sand', 'rock']
+    assert asked['cells'] == rows and asked['walls'] == ['    ', 'rrrr'] and 'cells' not in got      # the walk and the shut tops as they were
+
+
+def test_a_sevault_mountain_top_is_sand_by_its_own_tilesets_tile():
+    fm = place(['   '], {(x, 0): 0x0C for x in range(3)}, metatiles={(0, 0): 0x349, (1, 0): 0x351, (2, 0): 0x332},
+               tilesets=('primary/general', 'secondary/sevii_islands_67'))
+    got = added_cells.table(fm, zone(['...']))
+    assert [kind_of(got, x, 0) for x in range(3)] == ['sand', 'sand', 'rock']
