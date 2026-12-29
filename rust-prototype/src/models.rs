@@ -2628,6 +2628,20 @@ fn seat_under(stand: f32) -> Option<f32> {
 fn seat_for(stand: f32, standing: bool) -> Option<f32> {
     seat_under(stand).filter(|_| standing)
 }
+/// What becomes of one whom his layer seats: he sits, stands beside the seat (no chair loop), or, a Pokemon, stands on it.
+#[derive(Debug, PartialEq)]
+enum Seating {
+    Sit,
+    Beside,
+    OnTop,
+}
+fn seating(pokemon: bool, sits: bool) -> Seating {
+    match (pokemon, sits) {
+        (true, _) => Seating::OnTop,
+        (false, true) => Seating::Sit,
+        (false, false) => Seating::Beside,
+    }
+}
 /// A person sits while he stands: lowered onto a built seat (`seat`), or where his layer says he sits (`laid`).
 fn is_seated(seat: Option<f32>, laid: bool, standing: bool) -> bool {
     seat.is_some() || laid && standing
@@ -3736,21 +3750,27 @@ pub(super) fn update(
                         let laid_seats = s.world.laid.as_deref().is_some_and(|l| l.sits(&s.game.map, id));
                         root.seated = is_seated(seat, sits && laid_seats, standing);
                         transform.translation.y -= seat.unwrap_or(0.);
-                        // (one the layer seats is kept on his seat, facing as it does; without the chair loop he stands beside it)
+                        // (one the layer seats is kept on his seat, facing as it does; without the chair loop he stands beside it; a Pokemon
+                        // has no such loop and stands on its seat, as FireRed draws it there)
                         let mut seat_way = None;
-                        if thing.is_none() && laid_seats && standing {
+                        if thing.map_or(true, |t| t.pokemon) && laid_seats && standing {
                             let map = s.world.map(&s.game.map);
                             let way = map.npcs.iter().find(|n| n.local_id == id).map_or((0, 1), |n| faced(&n.movement));
-                            if sits {
-                                let top = scenery.seat_of(&s.game.map, id, at[0], at[1]);
-                                transform.translation.y += sit_lift(top, catalog.0.get(&root.key).map_or(0., |m| m.sit_waist_m));
-                                seat_way = Some(way);
-                            } else if gltfs.get(&catalog.gltf(&root.key)).is_some() {
+                            match seating(thing.is_some(), sits) {
+                                Seating::OnTop => transform.translation.y += scenery.seat_of(&s.game.map, id, at[0], at[1]).unwrap_or(0.),
+                                Seating::Sit => {
+                                    let top = scenery.seat_of(&s.game.map, id, at[0], at[1]);
+                                    transform.translation.y += sit_lift(top, catalog.0.get(&root.key).map_or(0., |m| m.sit_waist_m));
+                                    seat_way = Some(way);
+                                }
                                 // (not before his model is read: till then nobody knows what motions it has)
-                                let cell = (at[0].round() as i32, at[1].round() as i32);
-                                let (x, z) = beside(way, |x, z| map.walkable(firered_native_prototype::Cell(cell.0 + x, cell.1 + z)));
-                                transform.translation.x += x as f32;
-                                transform.translation.z += z as f32;
+                                Seating::Beside if gltfs.get(&catalog.gltf(&root.key)).is_some() => {
+                                    let cell = (at[0].round() as i32, at[1].round() as i32);
+                                    let (x, z) = beside(way, |x, z| map.walkable(firered_native_prototype::Cell(cell.0 + x, cell.1 + z)));
+                                    transform.translation.x += x as f32;
+                                    transform.translation.z += z as f32;
+                                }
+                                Seating::Beside => {}
                             }
                         }
                         // C36: a person whose cell is water swims: sunk to the water line (his chest), rocking a little on the swell.
@@ -5364,6 +5384,12 @@ mod seated_tests {
         [plate(0.45, 4.7, 5.4), plate(0.9, 4.6, 4.7), plate(0.02, 4., 6.)].concat()
     }
 
+    #[test]
+    fn a_pokemon_the_layer_seats_stands_on_its_seat_and_a_person_without_the_chair_loop_beside_it() {
+        assert_eq!(super::seating(true, false), super::Seating::OnTop, "PIKACHU and SEEL of Vermilion's Fan Club");
+        assert_eq!(super::seating(false, true), super::Seating::Sit);
+        assert_eq!(super::seating(false, false), super::Seating::Beside);
+    }
     #[test]
     fn a_sitter_rests_on_the_top_of_his_own_seat() {
         let top = seat_top(&chair(), 3., 5., 0.);
