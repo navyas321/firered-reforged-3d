@@ -6024,7 +6024,7 @@ def made_blocked(rows, zone, pieces, log, hops=None, under=()):
         return dresses[kind]
 
     out, files, lines, at_sea, walls = [], set(), {}, [], {}
-    masses = None
+    masses, lips = None, set()
     outdoor = zone.get('kind') in ('town', 'route')
     cells = zone.get('cells') or ()
     wet = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '~'
@@ -6070,6 +6070,9 @@ def made_blocked(rows, zone, pieces, log, hops=None, under=()):
                 if masses is None:
                     tops_, faces_ = made_ground.rock_field(zone) if 'heights' in zone else ({}, {})
                     masses = {c: h for c, h in ({c: f[0] for c, f in faces_.items()} | tops_).items() if c not in under}      # floor was laid there
+                    lips = made_ground.lips(cells, zone['heights'], faces_) if faces_ else set()
+                if (x, z) in lips:      # a cliff's lip: its drop is seen, and nothing stands above the way (BUG-5e1a7c45)
+                    continue
                 # (a fall's cells show nothing of what lies beside them)
                 beside = lambda near: [(a, b) for a, b in near if 0 <= b < len(cells) and 0 <= a < len(cells[b]) and cells[b][a] not in '#~ '
                                        and (a, b) not in falls]
