@@ -2350,6 +2350,11 @@ pub(super) fn zone_water_donor<'a>(map: &'a str, scenes: &HashMap<String, Vec<St
     let made = scenes.get(donor).into_iter().flatten().any(|f| super::letsgo_material::water_file(f).is_some_and(|(m, _)| m == donor));
     if made { donor } else { "route20" }
 }
+/// The SEAGALLOP's sea: the water of the harbour the boat leaves, where that map's zone holds its own (its look is recorded already, the
+/// zone being drawn when the crossing begins), else the donor's.
+pub(super) fn crossing_sea<'a>(map: &'a str, holds: bool, scenes: &HashMap<String, Vec<String>>) -> &'a str {
+    if holds { map } else { zone_water_donor(map, scenes) }
+}
 /// berry-pond-flat-2: the water of an outdoor map the importer made no ground for (Berry Forest: no height file, so no pond and no sea of its own): its water cells in
 /// bodies (4-joined), each one sheet level with the kit's ground blocks' top. Drawn cell by cell as thin blocks they were a flat dark square with the grid of the
 /// cells in it and no ripples. A map with ground (`terrain`) or an indoor one has none: its water is drawn by the ponds of its height file, or is a floor.
@@ -7570,6 +7575,19 @@ mod ground_picture_tests {
         made.heights = vec![0.; made.width() * made.height()];
         let held = ground_pictures_held([&old, &made].into_iter(), &|_| true);
         assert_eq!(held, vec![format!("{}_ground", old.id)], "the made place's old picture is asked");
+    }
+}
+
+#[cfg(test)]
+mod crossing_sea_tests {
+    use super::*;
+
+    /// BUG-5e1a7c7d: the crossing asked for the water of a zone 'route20' that today's world does not make, and stayed flat.
+    #[test]
+    fn the_crossing_s_sea_is_water_the_world_holds() {
+        let scenes = HashMap::new();
+        assert_eq!(crossing_sea("two_island_harbor", true, &scenes), "two_island_harbor");
+        assert_eq!(crossing_sea("two_island_harbor", false, &scenes), zone_water_donor("two_island_harbor", &scenes));
     }
 }
 

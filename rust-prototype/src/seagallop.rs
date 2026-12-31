@@ -87,6 +87,17 @@ pub fn sea_slide(east: bool, frame: u32) -> f32 {
     -course * WATER_PX as f32 * frame as f32 / 16.
 }
 
+/// Where the eye is along the course at frame `frame`: the sea lies still and the eye and the boat go, the sea passing as
+/// [`sea_slide`] says (its water reads its picture by its place in the world: a sheet that slid kept its picture still, BUG-5e1a7c7d).
+pub fn eye_along(east: bool, frame: u32) -> f32 {
+    -sea_slide(east, frame)
+}
+
+/// Where the boat is along the course: the eye's place and the ferry's own on the screen.
+pub fn boat_along(east: bool, frame: u32) -> Option<f32> {
+    ferry_x(east, frame).map(|x| (x - SCREEN_PX / 2) as f32 / 16. + eye_along(east, frame))
+}
+
 /// The water the ferry throws: Let's Go's own of the S.S. ANNE, its churned water and soft rings, at the ferry's size, turned as she is
 /// (`turn`, a turn about the upright; 0 is bow west), on the sea at height `sea`. Her two standing sheets are not thrown: cards made to
 /// be seen low from the quay, a white rectangle and a white line from this eye (BUG-5e1a7c7d).
@@ -291,6 +302,23 @@ mod tests {
                 assert!((step + WATER_PX as f32 / 16.).abs() < 1e-4, "frame {frame}: {step}");
                 // the screen is at most ten tiles to each side of the middle
                 assert!(half - sea_slide(east, frame).abs() > 10., "the sheet stays over the screen at {frame}");
+            }
+        }
+    }
+
+    /// BUG-5e1a7c7d: the harbour's water reads its picture by its place in the world, so the sheet lies still and the eye and the boat go:
+    /// on the screen nothing changes place, and the eye never reaches the sheet's end.
+    #[test]
+    fn the_sea_lies_still_and_the_picture_is_the_same() {
+        for east in [true, false] {
+            for frame in 1..TOTAL_FRAMES {
+                let eye = eye_along(east, frame);
+                assert!((eye + sea_slide(east, frame)).abs() < 1e-4, "frame {frame}: {eye}");
+                assert_eq!(boat_along(east, frame).is_some(), ferry_x(east, frame).is_some());
+                if let (Some(boat), Some(x)) = (boat_along(east, frame), ferry_x(east, frame)) {
+                    assert!((boat - eye - (x - SCREEN_PX / 2) as f32 / 16.).abs() < 1e-4, "frame {frame}: {boat} {eye}");
+                }
+                assert!(eye.abs() + 7.5 < SEA_HALF[0] as f32, "frame {frame}: the sheet runs out");
             }
         }
     }
