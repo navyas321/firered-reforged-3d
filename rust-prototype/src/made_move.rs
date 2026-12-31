@@ -6565,6 +6565,39 @@ mod tests {
 
     /// SOLAR BEAM's beam goes with a point that is not drawn, 40 degrees tipped and 10 to one side of it (words 15 to 17 of its
     /// follow record): the player took the point's place and facing alone, and the beam left level (BUG-5e1a7bf7).
+    /// BUG-5e1a7c94: a part with the follow word 2 goes with its set's middle and takes its size of now; its turn and its offset
+    /// about the middle stay as born (by the parts' own programs). It was played as word 0.
+    #[test]
+    fn a_part_that_takes_the_place_alone_keeps_its_turn_and_offset_as_born() {
+        let made = |more: &str, changed: bool| {
+            let then = if changed {
+                r#",{"at":10,"to":10,"do":"particle_scale","handle":1,"scale":[3,3,3]},{"at":10,"to":10,"do":"particle_turn","handle":1,"rot":[90,0,0]},{"at":10,"to":10,"do":"particle_move","handle":1,"pos":[300,0,0],"relative":1}"#
+            } else {
+                ""
+            };
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[
+                {{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}},
+                {{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]}}{then}]}},
+              "files":{{"f":[{{"count":1,"every":100,"duration":1,"life":60,"size":[50,50,50],"follows":true,"direction":[0,0,1],"push":5,"draw":"own","plane":[0.3,0,0]{more}}}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let one = |more: &str, changed: bool| made(more, changed).sprites(20., anchor)[0].clone();
+        let (born, now) = (one(r#","place_only":true"#, false), one(r#","place_only":true"#, true));
+        let middle = |changed: bool| made(r#","push":0"#, changed).sprites(20., anchor)[0].pos;
+        let (before, after) = (middle(false), made(r#","place_only":true"#, true));
+        let _ = after;
+        let moved: [f32; 3] = std::array::from_fn(|a| now.pos[a] - born.pos[a]);
+        let set: [f32; 3] = std::array::from_fn(|a| middle(true)[a] - before[a]);
+        assert!(set.iter().map(|v| v.abs()).sum::<f32>() > 1., "the set moved: {set:?}");
+        assert!((0..3).all(|a| (moved[a] - set[a]).abs() < 1e-4), "its middle with the set, its offset as born: {moved:?} {set:?}");
+        assert!((now.size[0] - 3. * born.size[0]).abs() < 1e-5, "as large as the set is now");
+        assert_eq!(now.turn3, born.turn3, "turned as born");
+        let all = one("", true);
+        assert!((0..3).any(|a| (all.pos[a] - now.pos[a]).abs() > 0.05) && all.turn3 != born.turn3, "word 0 takes both");
+    }
+
     #[test]
     fn a_followers_own_turn_tips_its_set() {
         let made = |on_turn: i32, follow: &str, turn: &str| {
