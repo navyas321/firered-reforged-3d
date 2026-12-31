@@ -655,6 +655,8 @@ pub struct Emitter {
     pub through: bool,
     /// Brilliant Diamond: a mesh that shows its inside alone, the faces toward the eye cut (moves/FORM.md, `inside`).
     pub inside: bool,
+    /// Brilliant Diamond: a mesh that draws its near faces alone, the faces turned from the eye cut (moves/FORM.md, `near`).
+    pub near: bool,
     /// Let's Go: how many units nearer the eye than it stands the particle is drawn (moves/FORM.md, `toward_eye`).
     pub toward_eye: f32,
     /// Brilliant Diamond: what the finished colour and alpha are multiplied by over a life (nothing: white).

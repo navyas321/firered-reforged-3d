@@ -538,8 +538,8 @@ fn culled(inside: bool) -> Option<bevy::render::render_resource::Face> {
 }
 
 /// `culled`, and for a mesh that draws its near faces alone (`_Cull` 2) the faces turned from the eye.
-fn cull_of(inside: bool, _near: bool) -> Option<bevy::render::render_resource::Face> {
-    culled(inside)
+fn cull_of(inside: bool, near: bool) -> Option<bevy::render::render_resource::Face> {
+    culled(inside).or(near.then_some(bevy::render::render_resource::Face::Back))
 }
 
 #[test]
@@ -559,6 +559,7 @@ pub(super) struct TwoKey {
     screen: bool,
     through: bool,
     inside: bool,
+    near: bool,
     takes: bool,
     floors: bool,
     blend: Blend,
@@ -566,7 +567,7 @@ pub(super) struct TwoKey {
 
 impl From<&TwoColour> for TwoKey {
     fn from(m: &TwoColour) -> Self {
-        TwoKey { screen: m.particle.added.z > 1.5, through: m.through, inside: m.inside, takes: m.particle.added.x > 4.5 && m.particle.added.x < 5.5, floors: m.particle.added.x > 5.5, blend: m.blend }
+        TwoKey { screen: m.particle.added.z > 1.5, through: m.through, inside: m.inside, near: m.near, takes: m.particle.added.x > 4.5 && m.particle.added.x < 5.5, floors: m.particle.added.x > 5.5, blend: m.blend }
     }
 }
 
@@ -593,6 +594,8 @@ pub(super) struct TwoColour {
     pub through: bool,
     /// A mesh that shows its inside alone.
     pub inside: bool,
+    /// A mesh that draws its near faces alone.
+    pub near: bool,
     /// The part's blend: the pipeline's own where the file states one (`file_blend`).
     pub blend: Blend,
     /// The scene's depth (`scene_depth`), read by a soft particle alone.
@@ -629,7 +632,7 @@ impl Material for TwoColour {
 
     fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
         // A mesh particle is seen from both sides, but for one whose file cuts its near faces.
-        descriptor.primitive.cull_mode = culled(key.bind_group_data.inside);
+        descriptor.primitive.cull_mode = cull_of(key.bind_group_data.inside, key.bind_group_data.near);
         if key.bind_group_data.through && let Some(depth) = descriptor.depth_stencil.as_mut() {
             depth.depth_compare = bevy::render::render_resource::CompareFunction::Always;
         }

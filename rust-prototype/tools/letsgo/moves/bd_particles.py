@@ -1015,6 +1015,8 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
         # Unity's cull word 1 cuts the faces toward the eye: a mesh shows its inside alone.
         if material.get('_Cull') == 1 and (renderer or {}).get('m_RenderMode') == 4:
             e['inside'] = True
+        if material.get('_Cull') == 2 and (renderer or {}).get('m_RenderMode') == 4:
+            e['near'] = True      # the faces turned from the eye are cut
         pair = (int(material.get('_SrcColor', 5)), int(material.get('_DestColor', 10)), int(material.get('_BlendOpColor', 0)))
         if pair in BLENDS:
             e['blend'], also = BLENDS[pair]
