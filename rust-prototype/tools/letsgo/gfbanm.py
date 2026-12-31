@@ -1,7 +1,7 @@
 """Let's Go .gfbanm reader (schema/quaternion packing from Switch Toolbox gfbanim.cs / GFBANM.cs).
 Returns per-bone keyframe lists of local scale / rotation (quaternion xyzw) / translation, and which
 meshes the clip shows: table 3 holds one visibility track per mesh (kind 1: a fixed flag, left out of
-the file when false)."""
+the file when false; kinds 2 to 4: keyed flags, a bit a key)."""
 import struct, math
 from gfbmdl import T
 
@@ -53,6 +53,21 @@ def _vec_track(kind, tt, nframes, width=3):
     frames = struct.unpack_from('<%d%s' % (n, fmt), tt.d, fb) if n else ()
     m, vb = tt._vec(1)
     return [(frames[i] if i < len(frames) else i, struct.unpack_from(fl, tt.d, vb + sz * i)) for i in range(m)]
+
+def flag_keys(kind, tt, nframes):
+    """[(frame, shown)] of a keyed flag track: one a frame (kind 2) or at its own frames (3 and 4), the flags a bit a key, the lowest
+    bit of the first byte first."""
+    if tt is None:
+        return []
+    if kind == 2:
+        n, b = tt._vec(0)
+        frames, at, held = range(min(nframes, 8 * n)), b, n
+    else:
+        n, fb = tt._vec(0)
+        frames = struct.unpack_from('<%d%s' % (n, 'H' if kind == 3 else 'B'), tt.d, fb) if n else ()
+        held, at = tt._vec(1)
+    return [(f, bool(tt.d[at + i // 8] >> (i % 8) & 1)) for i, f in enumerate(frames) if i < 8 * held]
+
 
 def _rot_track(kind, tt):
     if not kind or tt is None:
@@ -120,8 +135,9 @@ def load(d):
             rk, rt = _union(b, 3, 4)
             tk, tt = _union(b, 5, 6)
             bones[name] = dict(scale=_vec_track(sk, st, frames), rot=_rot_track(rk, rt), trans=_vec_track(tk, tt, frames))
-    # Mesh visibility: name -> shown (a fixed flag). Other track kinds (keyed flags) count as shown.
-    visible = {}
+    # Mesh visibility: name -> shown at the clip's start; `shows`: name -> [(frame, shown)] of a track that is keyed (GOLEM's plates
+    # over its sockets, BUG-5e1a7c91).
+    visible, shows = {}, {}
     vl = root.table(3)
     if vl:
         for e in vl.tables(0):
@@ -130,8 +146,14 @@ def load(d):
                 continue
             kind = e.scalar(1, 'B')
             inner = e.table(2)
-            visible[name] = bool(inner.scalar(0, 'B')) if kind == 1 and inner else True
-    return dict(frames=frames, fps=fps or 30, bones=bones, visible=visible, events=_events(root),
+            if kind == 1:
+                visible[name] = bool(inner.scalar(0, 'B')) if inner else True
+                continue
+            keys = flag_keys(kind, inner, frames) if kind in (2, 3, 4) else []
+            visible[name] = keys[0][1] if keys else True
+            if keys:
+                shows[name] = keys
+    return dict(frames=frames, fps=fps or 30, bones=bones, visible=visible, shows=shows, events=_events(root),
                 mats=material_tracks(root, frames))
 
 def is_gfbanm(d):
