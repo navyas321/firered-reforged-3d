@@ -1138,8 +1138,11 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                 loose = tri[0] in rocks and shader.startswith('FieldRockShader')
                 # In a cave (where Let's Go's own picture says so; out of doors not looked at) a sloped face of a cliff that the file lays by its side set wears the side picture whatever its slope: the level tops alone
                 # carry the set's no-side mark (BUG-5e1a7c86: Mt. Moon's low stone course drawn as flat soil).
-                laid_aside = (cave and up < LEVEL_TOP and 4 in cols and source['values'].get('Tex01_UV', 0) == 1
-                              and shader.startswith(('FieldCliffShader', 'FieldRockShader')) and any(abs(cols[4][v][0] - NO_SIDE) > 0.005 for v in tri))
+                # Out of doors (BUG-5e1a7c87) the mark is another (u -0.05 v 0.95) and a cliff's lips lie apart on its picture: a face whose side
+                # corners are not one point is laid by it. A rock's tops carry no mark out of doors, so the file does not say for them.
+                sided = up < LEVEL_TOP and 4 in cols and source['values'].get('Tex01_UV', 0) == 1
+                laid_aside = sided and (shader.startswith(('FieldCliffShader', 'FieldRockShader')) and any(abs(cols[4][v][0] - NO_SIDE) > 0.005 for v in tri)
+                                        if cave else shader.startswith('FieldCliffShader') and len({tuple(round(c, 4) for c in cols[4][v][:2]) for v in tri}) > 1)
                 first = gf2glb.choose(shader, source, model, up, 0.0, rock_all=loose or laid_aside)[0]      # the ground: the grass under every face
                 shape = card(poly['material']) if 4 in cols else None
                 if shape and not shape[1]:
