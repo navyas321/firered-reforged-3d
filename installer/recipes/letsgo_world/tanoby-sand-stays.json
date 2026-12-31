@@ -1,0 +1,1 @@
+{"id": "tanoby-sand-stays", "areas": ["tanoby_key"], "changes": "a ground's own piece is read on the walked cells only, and the sand at a round turn is kept with it", "gains": "Tanoby Key's floor is sand again, not brown earth", "at":"2.3.2"}
