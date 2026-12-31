@@ -1291,8 +1291,7 @@ const KEPT_MODELS: usize = 256;
 
 /// A GLB's JSON chunk, read without the binary that follows it. Gates, healers, doors and the ship ask the same pieces at every crossing.
 fn glb_json(file: &Path) -> Option<std::sync::Arc<serde_json::Value>> {
-    static KEPT: Stamped<std::sync::Arc<serde_json::Value>> = std::sync::LazyLock::new(Default::default);
-    by_stamp(&KEPT, file, || {
+    by_stamp(&HEADS, file, || {
         use std::io::Read;
         let mut f = std::fs::File::open(file).ok()?;
         let mut head = [0u8; 20];
@@ -1308,6 +1307,14 @@ fn glb_json(file: &Path) -> Option<std::sync::Arc<serde_json::Value>> {
 fn triangles_of(file: &Path) -> std::sync::Arc<Vec<(u64, [[f32; 3]; 3])>> {
     static KEPT: Stamped<std::sync::Arc<Vec<(u64, [[f32; 3]; 3])>>> = std::sync::LazyLock::new(Default::default);
     by_stamp(&KEPT, file, || model_triangles(&std::fs::read(file).ok()?).map(std::sync::Arc::new)).unwrap_or_default()
+}
+
+/// The heads of the models' files read so far.
+static HEADS: Stamped<std::sync::Arc<serde_json::Value>> = std::sync::LazyLock::new(Default::default);
+
+/// Whether `file`'s head (its motions) is read and kept, so that asking it opens no file.
+pub fn head_kept(file: &Path) -> bool {
+    HEADS.lock().unwrap_or_else(|e| e.into_inner()).contains_key(file)
 }
 
 /// The names of a GLB's motions, in the file's order.
