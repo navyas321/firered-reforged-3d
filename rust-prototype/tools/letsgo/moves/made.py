@@ -720,11 +720,16 @@ def lay(files, infos, out_dir):
                 sampled(e['picture'], infos.get(name, {}), out_dir)
                 sampled(e['picture']['second'], infos.get(name, {}), out_dir)
                 e['picture']['second']['linear'] = True
-                if 1 in slots or 1 in rgb:      # its program takes the shifted picture times itself (DARK PULSE's haze)
-                    _squared(e['picture']['second'], out_dir, colour_only=1 not in slots)
-                if 'third' in e['picture']:
-                    sampled(e['picture']['third'], infos.get(name, {}), out_dir)
-                    _shaped(e['picture']['third'], words or {}, 2, infos.get(name, {}), out_dir)
+                third = e['picture'].get('third')
+                if third:
+                    sampled(third, infos.get(name, {}), out_dir)
+                    _shaped(third, words or {}, 2, infos.get(name, {}), out_dir)
+                # What its program takes times itself, slot by slot: the shifted picture (DARK PULSE's haze) is slot 1, the
+                # card's picture by now (`shifted`), and its map, slot 0, is the card's second.
+                for k, worn in ((1, e['picture']), (0, e['picture']['second']), (2, third)):
+                    whole = k in slots or squared and k == 0
+                    if worn and (whole or k in rgb):
+                        _squared(worn, out_dir, colour_only=not whole)
                 continue
             if 'bend' in e:
                 # A map and a mask: nothing of theirs is shaped or painted.
@@ -1198,6 +1203,8 @@ def _apart_one(name, e, told, infos, out_dir):
         wraps.append(['repeat' if whole and n == 2 and w == 'mirror' else w for n, w in zip(repeat, s['wrap'])])
     r = copy.deepcopy(e)
     r.pop('said'), r.pop('pictures', None)
+    # What its program squares (`lay` takes these from a record; this one is `before` it).
+    squared, slots_squared, rgb = r.pop('squared', False), r.pop('squared_slots', ()), r.pop('colour_squared', ())
     picture = r['picture']
     for key in ('mask', 'shapes', 'tiles'):
         picture.pop(key, None)
@@ -1217,12 +1224,14 @@ def _apart_one(name, e, told, infos, out_dir):
                 picture[key][join] = ('add', 'subtract')[blend - 1]
     if 'places' in r:
         r['places'] = places = counted(places, worn)
-    draw_picture(name, r, {k: v for k, v in words.items() if 'BlendType' not in k}, {}, infos, out_dir)
+    draw_picture(name, r, {k: v for k, v in words.items() if 'BlendType' not in k}, {}, infos, out_dir, squared, slots_squared, rgb)
     for k, key, _slot in further:
         one = picture[key]
         if key == 'third':      # (`draw_picture` samples the first two)
             sampled(one, infos, out_dir)
         _shaped(one, words, k, infos, out_dir)
+        if k in slots_squared or k in rgb:
+            _squared(one, out_dir, colour_only=k not in slots_squared)
         if one.get('colour_join') == 'add' and r.get('combine') == 'add':
             one['colour_join'] = 'sum'      # no clip (`bake`)
     return r
