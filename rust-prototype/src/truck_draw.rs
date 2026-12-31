@@ -13,6 +13,20 @@ pub(super) struct DockPart {
     id: u16,
 }
 
+/// One of the harbour truck's wheels, parted from its mesh: its axle (the model's cells) and radius, where the truck last stood and how
+/// far the wheel has turned (BUG-5e1a7c71: they stood still while it rolled).
+#[derive(Component)]
+pub(super) struct Rolls {
+    axle: Vec3,
+    radius: f32,
+    last: Option<Vec3>,
+    angle: f32,
+}
+
+/// The harbour truck's mesh once its wheels are parted from it.
+#[derive(Component)]
+pub(super) struct Parted;
+
 /// The switch's cap, and whether it is drawn pressed.
 #[derive(Component)]
 pub(super) struct Switch(bool);
@@ -60,7 +74,9 @@ pub(super) fn update(
     boxes: Query<&Aabb>,
     zones: Option<Res<crate::zone_scene::ZoneScenes>>,
     drawn: Drawn,
-    mut switches: Query<(&mut Switch, &mut Transform, &MeshMaterial3d<StandardMaterial>), (Without<DockPart>, Without<Name>)>,
+    mut switches: Query<(&mut Switch, &mut Transform, &MeshMaterial3d<StandardMaterial>), (Without<DockPart>, Without<Name>, Without<Rolls>)>,
+    mut wheels: Query<(&mut Rolls, &mut Transform), (Without<DockPart>, Without<Name>, Without<Switch>)>,
+    parted: Query<(), With<Parted>>,
 ) {
     let table = firered_native_prototype::people_models::table();
     // What is to be drawn now: the truck's and the switch's objects of the map the player is on, where they are.
@@ -103,6 +119,30 @@ pub(super) fn update(
         }
     }
     let truck = wanted.iter().position(|w| w.1 == TRUCK.as_slice()).filter(|_| lo.x < hi.x).map(|i| wanted.remove(i));
+    // Its wheels are of one mesh with its body: parted from it once that is dressed. (Each keeps every vertex, so no box changes.)
+    for (name, _, children, _) in &nodes {
+        if name.as_str() != "truck_main" {
+            continue;
+        }
+        let holder = children.iter().filter(|child| !parted.contains(*child)).find_map(|child| drawn.get(child).ok().map(|d| (child, d)));
+        let Some((child, (mesh, look))) = holder else { continue };
+        let Some(source) = meshes.get(&mesh.0).cloned() else { continue };
+        let Some(positions) = source.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()) else { continue };
+        let indices: Vec<u32> = source.indices().map(|i| i.iter().map(|i| i as u32).collect()).unwrap_or_default();
+        let (body, found) = firered_native_prototype::mew_truck::wheels(positions, &indices);
+        let of = |kept: Vec<u32>| {
+            let mut part = source.clone();
+            part.insert_indices(bevy::mesh::Indices::U32(kept));
+            part
+        };
+        if !found.is_empty() {
+            c.entity(child).insert((Mesh3d(meshes.add(of(body))), Parted));
+            for (kept, axle, radius) in found {
+                let wheel = (Rolls { axle: Vec3::from(axle), radius, last: None, angle: 0. }, Mesh3d(meshes.add(of(kept))), look.clone(), Transform::IDENTITY);
+                c.spawn(wheel).insert(ChildOf(child));
+            }
+        }
+    }
     for (name, parent, _, mut transform) in &mut nodes {
         if !theirs(name) {
             continue;
@@ -117,6 +157,20 @@ pub(super) fn update(
         }
         if *transform != stood {
             *transform = stood;
+        }
+    }
+    // The wheels turn by the way the truck has rolled, the way it faces, and stop with it. Its cab is the model's west end.
+    if let Some((_, _, at, yaw)) = &truck {
+        let facing = Vec3::new(yaw.sin().round(), 0., yaw.cos().round());
+        let size = firered_native_prototype::mew_truck::stand(lo.to_array(), hi.to_array(), [at.x, at.z], (facing.x as i32, facing.z as i32)).1;
+        for (mut wheel, mut transform) in &mut wheels {
+            let way = wheel.last.map_or(0., |last| (*at - last).dot(facing));
+            wheel.last = Some(*at);
+            if way != 0. {
+                wheel.angle += firered_native_prototype::mew_truck::wheel_turn(way / size, wheel.radius);
+                let turn = Quat::from_rotation_z(wheel.angle);
+                *transform = Transform { translation: wheel.axle - turn * wheel.axle, rotation: turn, scale: Vec3::ONE };
+            }
         }
     }
     for (entity, part, mut transform) in &mut parts {

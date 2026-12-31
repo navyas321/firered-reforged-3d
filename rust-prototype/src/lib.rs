@@ -2181,7 +2181,8 @@ impl Game {
             && match self.last_collision {
                 Collision::Elevation => self.stop_surfing(world, d),
                 Collision::Npc => self.push_boulder(world, d),
-                _ => false,
+                // The Mew truck's other half stands on open floor (strength.rs).
+                _ => self.map == mew_truck::DOCK && self.push_boulder(world, d),
             };
         if acted {
             return;
