@@ -6250,6 +6250,8 @@ def test_let_s_go_s_doorway_is_shaded_by_its_second_picture(tmp_path):
     glb = struct.pack('<4sII', b'glTF', 2, 28 + len(said) + len(body)) + struct.pack('<I4s', len(said), b'JSON') + said + struct.pack('<I4s', len(body), b'BIN\0') + body
     got = make_zone.shaded_by_mask(glb, str(tmp_path))
     assert struct.unpack('<8f', got[-48:-16]) == (0, 0, 0, 1, 0.5, 0.25, 1, 0) and got[:-48] == glb[:-48] and got[-16:] == glb[-16:]
+    dim = make_zone.shaded_by_mask(glb, str(tmp_path), dim=0.5)      # a cave's mouth: the same fall of light, at the rock's shade
+    assert struct.unpack('<8f', dim[-48:-16]) == (0, 0, 0, 1, 0.25, 0.125, 0.5, 0)
     black = make_zone.shaded_by_mask(glb, str(tmp_path), black=True)      # a cave's mouth: no corner of it lit
     assert struct.unpack('<8f', black[-48:-16]) == (0, 0, 0, 1, 0, 0, 0, 0) and black[-16:] == glb[-16:]
 
@@ -7869,7 +7871,7 @@ def test_a_cave_s_way_up_the_wall_with_the_dark_on_its_cell_wears_a_mouth():
     """BUG-5e1a7c5c, Icefall Cave (10,21): FireRed draws a black opening in the wall over a warp of the same cave; ours had a notch with
     plain floor running into bare rock."""
     class Pieces:
-        def doorway(self, black=False):
+        def doorway(self, black=False, dim=1.0):
             return 'dark', ['p'], -0.0
     def cave(floor, north='#'):
         return dict(zone='z', kind='cave', floor_kinds={'c': 'cave', 'l': 'ladder'}, floor=['ccc', 'c%sc' % floor, 'ccc'],
@@ -7877,7 +7879,8 @@ def test_a_cave_s_way_up_the_wall_with_the_dark_on_its_cell_wears_a_mouth():
                     doors=[dict(id='z:door:1', cells=[[1, 1]], dir=None, to='z2', face='north')])
     zone = cave('c')
     rows, files, _ = make_zone.cave_ways(zone, Pieces())
-    assert [(r['model'], r['at'][0], r['at'][2], r['way']) for r in rows] == [('dark', 1.5, 0.5, 'z:door:1')] and 'dark' in files
+    # (BUG-5e1a7c82: the dark's middle was the cell's, 0.5, its front on the wall's foot, and stood proud of the leaning face)
+    assert [(r['model'], r['at'][0], r['at'][2], r['way']) for r in rows] == [('dark', 1.5, 0.25, 'z:door:1')] and 'dark' in files
     assert zone['mound_doors'] == [[1, 1]] and zone['mouth_boxes'][0][:2] == [1.0, 2.0], 'the rock is cut and stands round it'
     for other in (cave('l'), cave('c', '.')):      # a ladder, or open floor north of the warp: no mouth
         assert make_zone.cave_ways(other, Pieces())[0] == [] and 'mound_doors' not in other
@@ -8713,6 +8716,23 @@ def test_altering_cave_s_stones_are_as_light_on_the_screen_as_fire_red_s():
     for mine, was in zip(theirs, white):
         assert np.allclose(np.ravel(mine['gain']) / np.ravel(was['gain']), 0.55, atol=0.02), mine
     assert 'cave_altering' in table['made']
+
+
+def test_a_heap_beside_a_course_keeps_to_the_ground_that_is_drawn():
+    """BUG-5e1a7c4b, Icefall 1F (10,1): the made faces call the whole cell level, the drawn course's slope takes half of it: the small heap
+    stood out over the slope. The footprint is taken from the triangles of the ground as drawn."""
+    zone = dict(zone='z', kind='cave', cells=['...'] * 3, floor=['ccc'] * 3, floor_kinds={'c': 'cave'}, heights=[[0] * 3 for _ in range(3)])
+    class Ground:      # a piece's parts as the maker reads them: arrays, about the piece's own corner
+        def triangles(self, uri):
+            return [np.array([[(0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.5, 0.0, 1.0)], [(0.0, 0.0, 0.0), (0.5, 0.0, 1.0), (0.5, 0.0, 0.0)]])]
+
+    rows = [dict(model='pieces/course.glb', at=[1.0, 0.0, 1.0], turn=0, dress='floor'), dict(model='pieces/other.glb', at=[9.0, 0.0, 9.0])]
+    drawn = make_zone.drawn_ground(rows, Ground())
+    assert len(drawn) == 2
+    out, = make_zone.ground_marks(zone, [[1, 1, 'snow_lumps']], {'r': 1.0}, _Marks(), drawn=drawn)[0]
+    boxes = [b for _, b in make_zone.made_gates.parts('snow_lumps', 1)]
+    (x, _, _), (sx, _, _) = out['at'], out['scale']
+    assert 1.0 - 1e-3 <= x + sx * min(b[0] for b in boxes) and x + sx * max(b[1] for b in boxes) <= 1.5 + 1e-3, (x, sx)
 
 
 def test_a_cliff_s_sloped_stone_course_wears_the_cliff_picture_where_the_file_lays_it(tmp_path):
