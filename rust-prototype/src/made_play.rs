@@ -422,18 +422,7 @@ pub(super) fn wear_programs(
         for part in children.iter_descendants(root) {
             let Ok(name) = parts.get(part) else { continue };
             let Some(program) = made_move::look_in(&model.looks, &name.0).and_then(|look| look.program) else { continue };
-            let worn = program_part(&program, &mut shaders, |file, wrap| {
-                // (the values as stored: the program does its own sums on them)
-                server.load_with_settings(format!("letsgo_effects/{file}"), move |s: &mut ImageLoaderSettings| {
-                    picture_settings(true, s);
-                    let mode = |w: u8| match w {
-                        0 => bevy::image::ImageAddressMode::Repeat,
-                        1 => bevy::image::ImageAddressMode::ClampToEdge,
-                        _ => bevy::image::ImageAddressMode::MirrorRepeat,
-                    };
-                    s.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor { address_mode_u: mode(wrap[0]), address_mode_v: mode(wrap[1]), ..bevy::image::ImageSamplerDescriptor::linear() });
-                })
-            });
+            let worn = program_part(&program, &mut shaders, |file, wrap| program_picture(&server, file, wrap));
             let mut worn = worn;
             worn.held = worn.held.fed(way_of(root), eye);
             let material = made.add(worn);
@@ -902,6 +891,19 @@ pub(super) fn picture_settings(linear: bool, s: &mut ImageLoaderSettings) {
     s.is_srgb = !linear;
     // The game's loader reads a picture without a sampler of its own as nearest (its pixel art): these are smooth pictures.
     s.sampler = bevy::image::ImageSampler::linear();
+}
+
+/// A picture a model's program samples, lying past its edge as `wrap` says; its values as stored: the program does its own sums on them.
+pub(super) fn program_picture(server: &AssetServer, file: &str, wrap: [u8; 2]) -> Handle<Image> {
+    server.load_with_settings(format!("letsgo_effects/{file}"), move |s: &mut ImageLoaderSettings| {
+        picture_settings(true, s);
+        let mode = |w: u8| match w {
+            0 => bevy::image::ImageAddressMode::Repeat,
+            1 => bevy::image::ImageAddressMode::ClampToEdge,
+            _ => bevy::image::ImageAddressMode::MirrorRepeat,
+        };
+        s.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor { address_mode_u: mode(wrap[0]), address_mode_v: mode(wrap[1]), ..bevy::image::ImageSamplerDescriptor::linear() });
+    })
 }
 
 /// The mark of a light's table in the kit's list: let go with the battle's others, and never widened as a grey picture.
@@ -1714,11 +1716,20 @@ const GLOW_CUT: f32 = 0.40;
 const GLOW_WHITE: f32 = 1.5;
 const GLOW_THRESHOLD_SEEN: f32 = 0.8;
 
+/// BUG-5e1a7bfd (design/hit-covering-order-design-1231, rule 2; D-2293): while a Let's Go move plays with no glow word of its own on the
+/// frame, light past white glows, so a small dark shape inside summed light is taken by it, as PSYBEAM's stars are in Let's Go. The
+/// threshold is white, which one covering part never passes. The strength is a reading, in no file of the game: the least that takes a
+/// stroke 8 pixels wide inside light of 2.5.
+const STANDING: f32 = 1.5;
+const STANDING_THRESHOLD: f32 = 1.0;
+/// Over how many of the look's frames the standing glow comes and goes.
+const STANDING_GLIDE: f32 = 12.0;
+
 /// The screen's glow while a move sets it: the camera's own bloom is changed and given back. With bloom switched off in the
 /// settings there is none to change.
 pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res<super::battle_screen::Screen>, mut cameras: Query<&mut Bloom>, mut own: Local<Option<Bloom>>) {
     let playing = director.player.look.as_ref().filter(|l| screen.active && l.delay <= 0.);
-    let set = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).and_then(|m| m.seen_by(l.side).glare(m.frame(l.turn, l.t))));
+    let set = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).and_then(|m| glow_of(m.seen_by(l.side), l.turn, l.t)));
     for mut bloom in &mut cameras {
         let Some((share, luminance, threshold)) = set else {
             if let Some(was) = own.take() {
@@ -1729,6 +1740,17 @@ pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res
         let was = own.get_or_insert_with(|| bloom.clone()).clone();
         *bloom = glow_set(&was, share, luminance, threshold);
     }
+}
+
+/// The glow of the move `made`, `t` seconds into hit `turn`'s look: its own word where one stands on the frame, else, for a Let's Go
+/// move, the standing glow, glided in and out over the look's ends; else None, the camera's own.
+fn glow_of(made: &made_move::Made, turn: u8, t: f32) -> Option<(f32, f32, f32)> {
+    let frame = made.frame(turn, t);
+    made.glare(frame).or_else(|| {
+        let ends = (frame - made.frame(turn, 0.)).min(made.frame(turn, made.secs(turn)) - frame);
+        let share = (ends / STANDING_GLIDE).clamp(0., 1.);
+        (made.lets_go() && share > 0.).then_some((share, STANDING, STANDING_THRESHOLD))
+    })
 }
 
 /// The camera's own glow `was`, as a move's glare sets it over it.
@@ -3108,6 +3130,19 @@ mod tests {
         assert!(drawn.iter().all(|d| (d.3 - d.2).abs() < 1e-4), "nothing is raised: {drawn:?}");
     }
 
+    /// HYPER BEAM's black bolt lies on its young white ball in Let's Go: a covering card with no depth test stays over the white and the
+    /// light listed ahead of it, though it stands farther from the lens (BUG-5e1a7bfd).
+    #[test]
+    fn a_covering_card_with_no_depth_test_lies_over_the_white_and_the_light_listed_ahead_of_it() {
+        let white = r#"{"blend":"over","count":1,"life":60,"size":[50,50,50],"through":true,"follows":true,"picture":{"file":"c.png","across":1,"down":1,"frames":1}}"#;
+        let light = r#"{"blend":"add","count":1,"life":60,"size":[50,50,50],"through":true,"follows":true,"picture":{"file":"c.png","across":1,"down":1,"frames":1}}"#;
+        let black = r#"{"blend":"over","count":1,"life":60,"size":[50,50,50],"through":true,"follows":true,"radius":[100,100,100],"shape":"points","points":[[0,0,-0.3,0,0,0]],"picture":{"file":"c.png","across":1,"down":1,"frames":1}}"#;
+        let drawn = painted(&sets(&[("f", 0, 1, 0.)], &[("f", vec![white, light, black])]), 20., middle);
+        let of = |row| *drawn.iter().find(|d| d.1 == row).unwrap();
+        assert!(of(2).2 < of(0).2 - 0.2, "it stands farther from the lens: {drawn:?}");
+        assert!(of(2).3 > of(0).3 && of(2).3 > of(1).3, "and is painted over both: {drawn:?}");
+    }
+
     /// Both parts test depth: neither writes it, so the set started later lies over (D-2126).
     #[test]
     fn a_later_sets_covering_card_lies_over_an_earlier_sets_covering_mesh_that_stands_nearer() {
@@ -4122,6 +4157,69 @@ mod glare_tests {
         assert!(seen(256) >= 1.5, "the ball: {}", seen(256));
         let soft = (256..=456).filter(|&x| (0.5..0.9).contains(&((seen(x).min(1.) - 0.15) / 0.85))).count();
         assert!(soft >= 6, "the fall takes {soft} pixels: {}", row());
+    }
+
+    fn a_move(game: &str, steps: &str) -> made_move::Made {
+        made_move::Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":60,"game":"{game}","steps":[{steps}]}},"files":{{}}}}"#)).expect("reads")
+    }
+
+    /// BUG-5e1a7bfd: PSYBEAM's dark stars stood on its white hit; its file sets no glow.
+    #[test]
+    fn a_lets_go_move_with_no_word_glows_past_white_alone() {
+        let plain = a_move("lgpe", "");
+        for (frame, share) in [(0., None), (6., Some(0.5)), (12., Some(1.)), (30., Some(1.)), (54., Some(0.5)), (60., None)] {
+            assert_eq!(glow_of(&plain, 0, frame / 60.), share.map(|s| (s, STANDING, 1.0)), "frame {frame}");
+        }
+        let set = glow_set(&standing(), 1., STANDING, STANDING_THRESHOLD);
+        assert!(set.intensity > 0. && set.prefilter.threshold == 1.0, "{} {}", set.intensity, set.prefilter.threshold);
+        assert_eq!(glow_of(&a_move("bdsp", ""), 0, 0.5), None, "Brilliant Diamond's keeps the camera's own glow");
+    }
+
+    #[test]
+    fn a_move_s_own_glow_word_is_untouched_where_it_stands() {
+        let worded = a_move("lgpe", r#"{"at":10,"to":10,"do":"glare","luminance":20,"threshold":0.8},{"at":20,"to":20,"do":"glare","reset":1}"#);
+        for frame in [10., 15., 19.] {
+            assert_eq!(glow_of(&worded, 0, frame / 60.), Some((1., 20., 0.8)), "frame {frame}");
+        }
+        assert_eq!(glow_of(&worded, 0, 30. / 60.), Some((1., STANDING, STANDING_THRESHOLD)), "after its word");
+    }
+
+    /// A disc of `disc` on a field of 0.15, `core` in its middle 40 pixels, a black stroke 8 pixels wide across it.
+    fn stroke(disc: f32, core: f32) -> Vec<f32> {
+        (0..512 * 512)
+            .map(|p| {
+                let (x, y) = ((p % 512) as f32 + 0.5 - 256., (p / 512) as f32 + 0.5 - 256.);
+                let r = x.hypot(y);
+                if r > 100. { 0.15 } else if y.abs() < 4. { 0. } else if r <= 40. { core } else { disc }
+            })
+            .collect()
+    }
+
+    fn standing_glow() -> Bloom {
+        glow_set(&standing(), 1., STANDING, STANDING_THRESHOLD)
+    }
+
+    #[test]
+    fn a_dark_stroke_in_light_summed_past_white_is_taken() {
+        let out = glowed(&stroke(2.5, 2.5), 512, &standing_glow());
+        assert!(out[256 * 512 + 256] >= 0.30, "the stroke's middle: {}", out[256 * 512 + 256]);
+        assert!(out[226 * 512 + 256] >= 2.5, "the light beside it: {}", out[226 * 512 + 256]);
+    }
+
+    /// This does not hold the threshold (0.8 passes it too): `light_at_white_or_under_gets_no_fringe` (the design's test 4) does.
+    #[test]
+    fn a_dark_stroke_on_light_at_white_stays_as_dark_as_today() {
+        let picture = stroke(1.0, 1.25);
+        let (out, today) = (glowed(&picture, 512, &standing_glow()), glowed(&picture, 512, &standing()));
+        assert!(out[256 * 512 + 256] <= today[256 * 512 + 256] + 0.01, "{} against {}", out[256 * 512 + 256], today[256 * 512 + 256]);
+    }
+
+    #[test]
+    fn light_at_white_or_under_gets_no_fringe() {
+        let picture: Vec<f32> = (0..512 * 512).map(|p| if (p % 512).abs_diff(256) < 60 && (p / 512).abs_diff(256) < 60 { 1.0 } else { 0.5 }).collect();
+        let out = glowed(&picture, 512, &standing_glow());
+        let most = out.iter().zip(&picture).map(|(a, b)| (a - b).abs()).fold(0., f32::max);
+        assert!(most <= 0.005, "{most}");
     }
 }
 

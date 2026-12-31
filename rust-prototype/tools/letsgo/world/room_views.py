@@ -69,11 +69,20 @@ def seen_from(box, cell, heights, points, triangles, pitch=None):
     return share(eye, feet + np.array([0.0, box['look'][0], box['look'][1]]), points, triangles)
 
 
-def of_room(cameras, cells, heights, bodies, triangles, log=lambda line: None):
+def across(people, walked):
+    """The cells one of `people` (their cells) is spoken to from over a counter: two straight off, the cell between not walked."""
+    return {(x + 2 * dx, z + 2 * dz) for x, z in people for dx, dz in ((0, 1), (0, -1), (1, 0), (-1, 0))
+            if (x + dx, z + dz) not in walked and (x + 2 * dx, z + 2 * dz) in walked}
+
+
+def of_room(cameras, cells, heights, bodies, triangles, log=lambda line: None, people=()):
     """The camera rows to add to a room's `cameras` so that each of `bodies` hidden from every cell he is asked from is seen from them:
-    one for each such body, over those cells and a step ahead of them (sightline.led), at the least angle that shows him from each."""
+    one for each such body, over those cells and a step ahead of them (sightline.led), at the least angle that shows him from each. The
+    step a box is led by takes no cell one of `people` is spoken to from over a counter (BUG-5e1a7c7f: the Center's NURSE lost her head
+    to the view raised for one behind the wall beside her)."""
     triangles = np.array(triangles, float).reshape(-1, 3, 3)
     walked = set(sightline.walked_of(cells))
+    kept = across([tuple(p) for p in people], walked)
     out = []
     for body in bodies:
         x, z = body['cell']
@@ -94,5 +103,12 @@ def of_room(cameras, cells, heights, bodies, triangles, log=lambda line: None):
         box, pitch = wanted[0][2], max(p for _, p, _ in wanted)
         xs, zs = [c[0] for c, _, _ in wanted], [c[1] for c, _, _ in wanted]
         row = {'box': [min(xs), min(zs), max(xs) + 1, max(zs) + 1], 'eye': raised(box, pitch), 'look': list(box['look']), 'fov': box['fov']}
-        out.append(sightline.led(row, walked))
+        led = sightline.led(row, walked)
+        x0, z0, x1, z1 = row['box']
+        for x, z in sorted(kept):
+            box = led['box']
+            if box[0] <= x < box[2] and box[1] <= z < box[3] and not (x0 <= x < x1 and z0 <= z < z1):
+                side, to = (1, z0) if z < z0 else (0, x0) if x < x0 else (2, x1)
+                led = dict(led, box=box[:side] + [to] + box[side + 1:])
+        out.append(led)
     return out
