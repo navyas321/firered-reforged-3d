@@ -2826,6 +2826,14 @@ pub(super) fn camera(
     });
     if let Some(((e, l, _), _)) = home {
         (eye, look) = (e, l);
+        // The way over is not the view that was tried for tall grass: with one gone, what stands before the winner from here is
+        // not drawn (BUG-5e1a7c3b).
+        let left: Vec<(Vec3, f32)> = (0..layout.count()).filter(|b| !director.player.gone[*b]).map(|b| (real.battler(b), heights[b])).collect();
+        if left.len() < layout.count() {
+            if let Some(o) = state.outdoor.as_mut() {
+                o.clear_before(frame, eye, &left);
+            }
+        }
     }
     // (home's own lens: Let's Go's, or the row's view's where the field passed no other)
     let home_lens = home.map(|((_, _, lens), _)| lens);
@@ -3736,6 +3744,31 @@ impl Outdoor {
         found
     }
 
+    /// The tall grass between `eye` (the stage's own frame) and each of `shown` (feet in the world, height) is not drawn: a view
+    /// on its way from one place to another passes where none was tried (BUG-5e1a7c3b). Only where the line to the middle of the
+    /// body runs low enough for blades to stand in it.
+    fn clear_before(&mut self, frame: Frame, eye: Vec3, shown: &[(Vec3, f32)]) {
+        let from = frame.from_stage(eye);
+        let mut cells = Vec::new();
+        for (feet, height) in shown {
+            let to = *feet + Vec3::Y * (height * 0.5);
+            let steps = (from.distance(to) * 32.).ceil().max(1.) as u32;
+            for i in 0..=steps {
+                let p = from.lerp(to, i as f32 / steps as f32);
+                if p.y - feet.y < GRASS_HIGH {
+                    cells.push((p.x.round() as i32, p.z.round() as i32));
+                }
+            }
+        }
+        cells.sort_unstable();
+        cells.dedup();
+        for at in self.sight.grass_on(&cells) {
+            if !self.cleared.contains(&at) {
+                self.cleared.push(at);
+            }
+        }
+    }
+
     /// The view `k` of the way through an ease (`blend`, in the stage's own frame). It plays only if every step of it passes the
     /// one test for each of `shown`; else the camera cuts at its middle.
     fn eased(&mut self, frame: Frame, k: f32, shown: &[(Vec3, f32)], blend: &dyn Fn(f32) -> (Vec3, Vec3)) -> (Vec3, Vec3) {
@@ -3850,6 +3883,9 @@ fn home_on_field(outdoor: Option<&mut Outdoor>, frame: Frame, home: (Vec3, Vec3)
         None => Some(home),
     }
 }
+
+/// No blade of the tall grass stands higher than this over the ground, in cells.
+const GRASS_HIGH: f32 = 1.5;
 
 /// The faces a battle out of doors is asked against: every zone's model and every piece as it stands, none ever taken away, and
 /// each tuft of tall grass as a block on its cell.
@@ -6054,6 +6090,33 @@ mod tests {
         let (eye, _) = home_on_field(Some(&mut o), Frame::STAGE, home, FOV_Y_DEGREES, &shown).expect("a turn that sees them");
         assert!(o.sight.sees(eye, &stands, &[], &[], o.floor, &[]), "seen from {eye}");
         assert_eq!(home_on_field(None, Frame::STAGE, home, FOV_Y_DEGREES, &shown), Some(home), "the arena keeps its home");
+    }
+
+    /// BUG-5e1a7c3b with the view's way over (BUG-5e1a7c5a): the grass is tried for the view it ends on, not for the way there,
+    /// and after a faint the view passed through blades. At every step no tuft stands uncleared before the winner.
+    #[test]
+    fn no_grass_stands_before_the_winner_while_the_view_moves_over() {
+        use super::{Frame, Outdoor, Sight, STAGE};
+        let mut sight = Sight::default();
+        let tufts: Vec<Vec3> = (-4..=4).flat_map(|x| (1..=4).map(move |z| STAGE + Vec3::new(x as f32, 0., z as f32))).collect();
+        for at in &tufts {
+            let v = |dx: f32, y: f32| [at.x + dx, STAGE.y + y, at.z];
+            sight.add_grass(&[[v(-0.5, 0.), v(0.5, 0.), v(0.5, 1.4)], [v(-0.5, 0.), v(0.5, 1.4), v(-0.5, 1.4)]], *at, STAGE);
+        }
+        let mut o = Outdoor { tall: [0.7; 2], watching: Vec::new(), eases: Default::default(), sight, floor: STAGE.y, seen: Default::default(), cleared: Vec::new() };
+        let winner = [(STAGE, 1.)];
+        let (from, to) = (STAGE + Vec3::new(-4., 0.8, 5.), STAGE + Vec3::new(4., 0.8, 5.));
+        for i in 0..=30 {
+            let eye = from.lerp(to, i as f32 / 30.);
+            o.clear_before(Frame::STAGE, eye, &winner);
+            let line = STAGE + Vec3::Y * 0.5;
+            for k in 1..40 {
+                let p = eye.lerp(line, k as f32 / 40.);
+                let on = tufts.iter().find(|t| (t.x.round(), t.z.round()) == (p.x.round(), p.z.round()));
+                assert!(on.is_none_or(|t| o.cleared.contains(t)), "a tuft at {on:?} before him from {eye}");
+            }
+        }
+        assert!(o.cleared.len() < tufts.len(), "not the whole field");
     }
 
     /// A battle on four grass cells: their tufts are not drawn while it lasts and all are drawn again after it.

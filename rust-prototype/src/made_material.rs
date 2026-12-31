@@ -17,7 +17,7 @@ pub(super) const WGSL: &str = r#"
 #import bevy_pbr::view_transformations::depth_ndc_to_view_z
 #import bevy_pbr::mesh_view_bindings::{view, lights}
 
-struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32>, kill: vec4<f32>, norml: vec4<f32>, dis: vec4<f32>, water_x: vec4<f32>, water_z: vec4<f32>, water_y: vec4<f32>, over_cell: vec4<f32> };
+struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32>, kill: vec4<f32>, norml: vec4<f32>, dis: vec4<f32>, water_x: vec4<f32>, water_z: vec4<f32>, water_y: vec4<f32>, over_cell: vec4<f32>, lit_rim: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
@@ -269,6 +269,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if (p.added.y > 0.5) {
         colour = p.first.rgb * t.rgb;
     }
+    // A rim the program lights (`rim_at`): the body is the first colour alone, and the second is added where the surface turns
+    // edge on (BUG-5e1a7c2f).
+    if (p.lit_rim.w > 0.0) {
+        let facing = abs(dot(normalize(in.world_normal), normalize(view.world_position - in.world_position.xyz)));
+        colour = p.first.rgb + p.second.rgb * p.lit_rim.w * pow(1.0 - smoothstep(p.lit_rim.x, p.lit_rim.y, facing), p.lit_rim.z);
+    }
     // A mesh whose points hold their own colour is multiplied by it (white where they hold none).
 #ifdef VERTEX_COLORS
     // (kill.y: the emitter's program adds it, SUPERPOWER's hoop)
@@ -439,6 +445,8 @@ pub(super) struct Particle {
     pub water_y: Vec4,
     /// The worn picture's cell, as `cell` is the first's (0, 0, 1, 1: all of it).
     pub over_cell: Vec4,
+    /// `made_move::Emitter::lit_rim` (from, to, power, strength; all nothing: none).
+    pub lit_rim: Vec4,
 }
 
 /// The colour of a laid-over card: a soft card of the made world (`world` 1) holds none over white, as Let's Go's picture
@@ -472,6 +480,12 @@ fn turned(uv: [f32; 2], angle: f32) -> [f32; 2] {
 
 #[cfg(test)]
 mod turn_tests {
+    #[test]
+    fn a_half_turn_lays_a_picture_s_first_row_at_its_bottom() {
+        let [u, v] = super::turned([0.5, 0.0], 3.1416);
+        assert!((u - 0.5).abs() < 1e-3 && (v - 1.0).abs() < 1e-3, "{u} {v}");
+    }
+
     #[test]
     fn a_quarter_turn_lays_the_pictures_across_along_the_cards_down() {
         for down in [0.1, 0.5, 0.9] {
@@ -1182,6 +1196,8 @@ mod arm_sums_tests {
 
 #[cfg(test)]
 mod cut_tests {
+    use bevy::prelude::Vec3;
+
     /// ComboAMinusOneMinusA0MulTwo, as Let's Go's own program has it: twice what the particle's and the picture's alpha pass one.
     /// A sliding mesh whose file adds the second picture's alpha, or takes it away, is not multiplied by it.
     #[test]
@@ -1212,6 +1228,22 @@ mod cut_tests {
             assert!((cut_alpha(picture, point, particle) - shows).abs() < 1e-5, "{picture} {point} {particle}");
         }
         assert!(super::WGSL.contains("} else if (p.added.w > 0.5 && p.added.w < 1.5) {\n        alpha = clamp((p.first.a + t.a * in.color.a - 1.0) * 2.0, 0.0, 1.0);"));
+    }
+
+    /// BUG-5e1a7bf6 (a guard for 92e145270): two grey pictures of one sheet each at its own cell do not meet: the alphas add and the
+    /// colours multiply, so where one alone shows the second colour stands, whole, and where both do the first.
+    #[test]
+    fn two_pictures_that_do_not_meet_show_the_second_colour() {
+        let shown = |one: (f32, f32), two: (f32, f32), first: Vec3, second: Vec3| {
+            let (colour, alpha) = (one.0 * two.0, (one.1 + two.1).min(1.));
+            (second.lerp(first, colour), alpha)
+        };
+        let (first, second) = (Vec3::new(1., 0.9, 0.2), Vec3::new(0.1, 0.1, 0.1));
+        assert_eq!(shown((1., 1.), (0., 0.), first, second), (second, 1.));
+        assert_eq!(shown((1., 1.), (1., 1.), first, second), (first, 1.));
+        assert!(super::WGSL.contains("var t = one * two;"));
+        assert!(super::WGSL.contains("} else if (p.join.x > 0.5) {\n        t.a = min(one.a + two.a, 1.0);"));
+        assert!(super::WGSL.contains("var colour = mix(p.second.rgb, p.first.rgb, t.rgb);"));
     }
 
     #[test]
@@ -1551,6 +1583,8 @@ mod tests {
         assert_eq!((at(5.5, 0.2, 4.5), at(6.5, -0.25, 6.)), (0., 0.), "outside the fall north of its foot; under the water");
         assert_eq!(water_share(Vec3::new(99., 9., 99.), None), 1.);
         assert!(WGSL.contains("if (p.water_y.z > 0.5)") && WGSL.contains("fn water_share(at: vec3<f32>) -> f32"));
+        // (the lit rim: `made_move::rim_at`'s figures, the second colour over the first alone)
+        assert!(WGSL.contains("colour = p.first.rgb + p.second.rgb * p.lit_rim.w * pow(1.0 - smoothstep(p.lit_rim.x, p.lit_rim.y, facing), p.lit_rim.z);"));
     }
 
     /// BUG-5e1a7bcc: a pale strip with ruler-straight edges lay across the pool beside the fall's foot: the box took the fall's sides north
