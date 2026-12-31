@@ -471,3 +471,16 @@ def test_a_way_into_a_cave_that_a_story_flag_lays_open_is_walked_once_it_is_set(
     for opens in ({"flag": 739, "set": True}, {"var": 16502, "op": ">=", "value": 4}):
         [gate] = gates.lay({(1, 1): {0}}, [[1, 1, 4, 4]], {"spots": []}, walked, ["secondary/sevii_islands_123"], when={(1, 1): opens})
         assert gate["cells"] == [[4, 4]] and gate["opens"] == [opens] and gates.starts_shut(gate["opens"], True)
+
+
+def test_a_gate_under_a_slab_shuts_the_slabs_own_cells():
+    """BUG-5e1a7c49: Let's Go's floor has a bed for its slab (Victory Road 1F a column east of FireRed's cells, 3F a column west), so
+    the gate takes the slab's two cells and the script writes there; the slab does not leave its bed."""
+    walked = {(x, y) for x in range(20) for y in range(20)}
+    for cell, shut in (([16, 18], [[16, 17], [16, 18]]), ([14, 18], [[14, 17], [14, 18]])):
+        slab = {"id": "z:object:1", "kind": "object", "model": "kairiki_wall.gfbmdl", "cell": cell, "at": [cell[0] + 0.5, 1.0, 18.0], "turn": 90.0}
+        zone = {"spots": [slab], "cells": ["." * 20] * 20}
+        named = [[12, 14, 15, 17], [12, 15, 15, 18]]
+        got = gates.lay({(12, 14): {1}, (12, 15): {1}}, named, zone, walked)
+        assert [g["cells"] for g in got] == [shut] and got[0]["spot"] == "z:object:1"
+        assert [n[2:] for n in named] == shut, "setmetatile writes where the slab stands"

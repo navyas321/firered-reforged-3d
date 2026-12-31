@@ -1112,6 +1112,8 @@ def walk_seen(zone, half):
             while end < len(cells) and cells[end][x] == '#':
                 end += 1
             land = heights[end][x] / 100 if end < len(cells) and cells[end][x] not in '~ ' else floor
+            if land > math.floor((floor + WALKED_OVER) * 100) / 100:
+                continue      # the cell by the walk stays up and hides it, so a lower cell behind opens no view and only splits the mass in two
             for south in range(z + 1, end):
                 cap = math.floor((floor + WALKED_OVER + (south - z - 1) * rise) * 100) / 100
                 if land > cap:
@@ -1563,10 +1565,15 @@ def faces(zone, tops, row=None):
                 if s and s['rock'] and (g[0] // 2, g[1] // 2) in slopes and high_of(n, v) > h + EDGE:      # a slope under a face
                     toward = 1 if n[axis] >= v[axis] else -1
                     move[axis][toward > 0] = max(move[axis][toward > 0], s['lean'])
-        for axis, n in enumerate(beside(q)):      # ground that drops upright of itself here keeps its line: the rock beside it turns square
-            s = side_at.get((q, n))
-            if s and not s['rock'] and high_of(n, v) < h - EDGE:
-                move[axis][q[axis] >= v[axis]] = 0.0
+        # ground that drops upright of itself here keeps its line: the rock beside it turns square. At a tall corner that is asked of every
+        # quarter of the flat, so the flat has ONE corner over the point (asked of `q` alone, its neighbour of the same flat stood moved back
+        # by the lean, and a cheek TALL or more closed the two on one foot: BUG-5e1a7bc1)
+        lowest = min(high_of(g, v) for g in four if g in half)
+        for g in (group if h - lowest >= TALL - EDGE else (q,)):
+            for axis, n in enumerate(beside(g)):
+                s = side_at.get((g, n))
+                if s and not s['rock'] and high_of(n, v) < h - EDGE:
+                    move[axis][g[axis] >= v[axis]] = 0.0
         x, z = at_point(vi, vj, *(v[axis] / 2 - move[axis][0] + move[axis][1] for axis in (0, 1)))
         return round(x, 4), h, round(z, 4)
 
