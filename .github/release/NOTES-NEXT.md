@@ -35,3 +35,7 @@ The game pauses less when you walk into a town or onto a route. The list below i
 - Walking into a town or onto a route pauses less: the people you are about to see are made as you walk up to the edge.
 - Mt. Ember's summit has a floor under your feet again with Brilliant Diamond's look.
 - The rocks that shut Victory Road's ways stand in the gap of the wall.
+- DARK PULSE's ring of teeth stands once round the pool.
+- People on chairs sit in the middle of the seat with their backs to the chair's back.
+- In cutscenes and at a battle's end the camera moves over to what it shows next; it no longer jumps.
+- From a faint to the next send-out, and under a question or a list in battle, the view holds still.

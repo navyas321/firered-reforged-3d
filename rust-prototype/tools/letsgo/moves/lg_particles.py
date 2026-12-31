@@ -158,6 +158,12 @@ def _motion(block):
     return e
 
 
+def switched_off(block, k):
+    """Whether all three of picture `k`'s switches are off (slide 0xa51 + 0x10 k, turn 0xa52, size 0xa53): what it holds of times
+    and slide is then left over from a copied emitter, and the game lays it once and still (BUG-5e1a7bfe, DARK PULSE's comb)."""
+    return not any(block[0xa51 + 0x10 * k + i] for i in range(3))
+
+
 def _slide(block):
     """[[times across, times down, across a frame, down a frame]] of the first two pictures: how often a picture lies over what
     wears it and how it slides. The block holds a set 0x50 long for each picture from 0x2c0: the slide a frame at its start, the
@@ -165,7 +171,10 @@ def _slide(block):
     once.
     The programs read `uv x times - (start + slide x age)` and the player adds its step, so the step is the file's, taken away."""
     out = []
-    for at in (0x2e0, 0x330):
+    for k, at in enumerate((0x2e0, 0x330)):
+        if switched_off(block, k):
+            out.append([1.0, 1.0, 0.0, 0.0])
+            continue
         times = [_f(block, at + 4 * i) or 1.0 for i in range(2)]
         out.append(times + [0.0 - _f(block, at - 0x20 + 4 * i) for i in range(2)])     # as the player adds them
     return out if out != [[1.0, 1.0, 0.0, 0.0]] * 2 else []
@@ -189,6 +198,8 @@ def places_of(block):
             times = [t or 1.0 for t in times]       # a picture that says no times lies once
         if times != [1.0, 1.0]:
             one['times'] = times
+        if switched_off(block, k):
+            one = {key: part for key, part in one.items() if key == 'turn'}
         # A picture drawn twice (the slot's repeat) lies about the middle of its first copy (`made_move.rs`, `placed`).
         repeat = block[lg_particle.SLOT_REPEAT + lg_particle.SLOT_REPEAT_STEP * k]
         if one and 0 < repeat <= 3:
@@ -948,11 +959,13 @@ def spun(e, raw):
 
 
 def times_read(e, vertex):
-    """A picture's times that the mesh's own program never takes are not applied: that picture lies once. No program read: the
-    file's numbers as they stand."""
-    for slide, at in zip(e.get('slide') or (), (736, 816)):
+    """A picture's times or slide that the mesh's own program never takes are not applied: that picture lies once, or stands. No
+    program read: the file's numbers as they stand."""
+    for slide, at, speed in zip(e.get('slide') or (), (736, 816), (704, 784)):
         if vertex and not lg_program.reads_times(vertex, at):
             slide[0] = slide[1] = 1.0
+        if vertex and not lg_program.reads_slide(vertex, speed):
+            slide[2] = slide[3] = 0.0
 
 
 def born_together(emitters, blocks):
