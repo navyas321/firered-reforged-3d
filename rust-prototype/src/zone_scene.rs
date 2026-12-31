@@ -103,6 +103,20 @@ pub(super) fn sea_out(m: &firered_native_prototype::Map, sides: &[Side], around:
     Some((level, cells))
 }
 
+/// The `size` cells of `m` from `by`, as a map of their own (tiles and heights): one part of a place stood apart, for its sea.
+pub(super) fn part(m: &firered_native_prototype::Map, by: Cell, size: (i32, i32)) -> firered_native_prototype::Map {
+    let mut out = m.clone();
+    let at = |x: i32, y: i32| (by.1 + y) as usize * m.width() + (by.0 + x) as usize;
+    out.tiles = (0..size.1).map(|y| {
+        let row = m.tiles.get((by.1 + y) as usize).map(|r| r.as_bytes());
+        (0..size.0).map(|x| row.and_then(|r| r.get((by.0 + x) as usize)).map_or(' ', |&c| c as char)).collect()
+    }).collect();
+    out.heights = if m.heights.is_empty() { Vec::new() } else {
+        (0..size.1).flat_map(|y| (0..size.0).map(move |x| (x, y))).map(|(x, y)| m.heights.get(at(x, y)).copied().unwrap_or(0.)).collect()
+    };
+    out
+}
+
 /// The blank cells of the grid between a sea side's edge and the place: nothing is drawn on them, so the sea past that side goes on
 /// over them too (Route 13's south: eight blank rows west of its water).
 pub(super) fn bare(m: &firered_native_prototype::Map, sides: &[Side]) -> Vec<(i32, i32)> {
