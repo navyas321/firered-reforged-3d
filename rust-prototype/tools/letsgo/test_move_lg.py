@@ -31,7 +31,8 @@ def test_a_camera_gives_whom_it_looks_from_its_place_and_its_time():
 
 
 def test_a_particle_carries_its_handle_and_its_place_is_bound_to_it():
-    place = (1, 5, f(0), f(10), f(0), 100, 0, 0, 1, 1, 0, 0, 1, 1, 0)
+    # words 12 to 14 are the axes, read since EARTH POWER's mend (BUG-5e1a7c35): all on, so none is said
+    place = (1, 5, f(0), f(10), f(0), 100, 0, 0, 1, 1, 0, 0, 1, 1, 1)
     move = lg.read(timeline(record(49, 84, 12, 0x36, (0, 0, 2, 6, 0), text='data:/bin/battle/waza/particle/ew999/ew999_hit.ptcl'),
                             record(49, 49, 12, 0x3a, place),
                             record(49, 49, 12, 0x3e, (f(0.5), f(0.5), f(0.5), 1, 0))), 999)

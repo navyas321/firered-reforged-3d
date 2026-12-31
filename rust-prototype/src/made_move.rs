@@ -116,7 +116,7 @@ pub struct Step {
     pub erate: f32,
     pub on: u32,
     pub relative: u32,
-    /// `move_to`: which of x, y and z the body goes along (1) or keeps (0); not said, all three.
+    /// `move_to`, `particle_place`, `model_place`: which of x, y and z the body or the set goes to (1) or keeps (0); not said, all three.
     pub axes: Option<[f32; 3]>,
     /// `particle_drift`: how far up the set's particles drift over the step's frames, in the move's centimetres.
     #[serde(default)]
@@ -2027,7 +2027,8 @@ impl Made {
     /// globe: from the ground it was at the eye's height, and out of the picture.
     fn carried(&self, frame: f32) -> f32 {
         let off = self.steps.iter().filter(|s| s.what == "float" && s.who == 1 && s.at <= frame).last().is_some_and(|s| s.on != 0);
-        if !off {
+        // Two bodies on one ground line (WATERFALL) keep their view and their models on the ground (design/seismic-toss-design-1231.md B4).
+        if !off || self.one_ground_line().is_some() {
             return 0.;
         }
         self.stage(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).offset[1][1].max(0.)
@@ -2669,7 +2670,16 @@ impl Made {
                     let beside = if follows { stood.then(frame, s.who, s.node) } else { stood.of(s) }.unwrap_or_else(|| anchor(s.who, s.node));
                     yaw = beside.yaw;
                     let size = self.measure(s, stood, anchor);
-                    beside.place(s.pos.map(|v| v * size))
+                    let to = beside.place(s.pos.map(|v| v * size));
+                    // An axis the step switches off (`axes`, Diamond's enableElem) keeps the set's place on it: with none before, the
+                    // battle's middle across and along, the ground under the body in height (EARTH POWER's rocks stay down).
+                    match s.axes {
+                        Some(axes) => {
+                            let kept = now.unwrap_or([field.pos[0], anchor(s.who, 0).pos[1], field.pos[2]]);
+                            std::array::from_fn(|i| if axes[i] == 0. { kept[i] } else { to[i] })
+                        }
+                        None => to,
+                    }
                 }
                 Some("_move") if s.relative != 0 => Anchor { pos: now.unwrap_or(user.pos), yaw }.place(s.pos),
                 Some("_move") => field.place(s.pos),
@@ -6486,8 +6496,9 @@ mod tests {
                 {"at":41,"to":52,"do":"move_to","who":1,"toward":1,"node":0,"offset":[0,350,0],"rate":100},
                 {"at":53,"to":53,"do":"float","who":1,"on":1},
                 {"at":53,"to":53,"do":"camera_to","who":1,"node":4,"pos":[0,300,1],"look":[0,0,0]},
-                {"at":53,"to":100,"do":"model","handle":50,"file":"made.gfbmdl"},
+                {"at":53,"to":132,"do":"model","handle":50,"file":"made.gfbmdl"},
                 {"at":53,"to":53,"do":"model_place","handle":50,"who":1,"pos":[0,0,0]},
+                {"at":91,"to":132,"do":"camera_to","who":1,"node":0,"pos":[0,50,1],"look":[0,0,0]},
                 {"at":115,"to":115,"do":"move_back","who":1},
                 {"at":133,"to":133,"do":"float","who":1},
                 {"at":133,"to":133,"do":"camera_to","who":1,"node":4,"pos":[350,0,350],"look":[0,0,0]},
@@ -6500,6 +6511,61 @@ mod tests {
         assert_eq!(m.camera(140.).lift[1], 0., "put back on the ground");
         let high = |frame: f32| m.models(frame, anchor)[0].pos[1];
         assert!((high(60.) - high(140.) - 3.5).abs() < 0.05, "{} {}", high(60.), high(140.));
+        // The shot of 91 keeps the height it began at though the unseen foe is put back at 115, and the globe stays up with it.
+        assert!((m.camera(120.).lift[1] - 3.5).abs() < 0.05, "{:?}", m.camera(120.).lift);
+        assert!((high(120.) - high(140.) - 3.5).abs() < 0.05, "{} {}", high(120.), high(140.));
+    }
+
+    /// WATERFALL says the same words as SEISMIC TOSS, but its two bodies stand on one ground line: its view stays on the ground.
+    #[test]
+    fn a_move_of_one_ground_line_keeps_its_view_on_the_ground() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":60,"steps":[
+                {"at":2,"to":2,"do":"background","visible":0},
+                {"at":25,"to":25,"do":"move_pos","who":0,"pos":[0,500,0]},
+                {"at":25,"to":25,"do":"move_pos","who":1,"pos":[0,500,0]},
+                {"at":25,"to":25,"do":"float","who":0,"on":1},
+                {"at":25,"to":25,"do":"float","who":1,"on":1},
+                {"at":25,"to":40,"do":"camera_to","who":1,"node":4,"pos":[0,300,300],"look":[0,0,0]}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        assert_eq!(m.camera(30.).lift, [0., 0.]);
+    }
+
+    /// Diamond's enableElem on a set's place: EARTH POWER's rocks take the foe's place across and along, not its height.
+    #[test]
+    fn a_particle_place_with_an_axis_off_keeps_that_axis() {
+        let at = |axes: &str| {
+            let m = Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":60,"steps":[{{"at":0,"to":30,"do":"particle","handle":1,"file":"f"}},
+                  {{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":3,"pos":[0,0,0]{axes}}}]}},
+                  "files":{{"f":[{{"count":1,"life":20,"size":[10,10,10]}}]}}}}"#
+            ))
+            .expect("the made-up move reads");
+            m.sprites(0., |who, node| Anchor { pos: [who as f32 * 2., if node == 3 { 0.6 } else { 0. }, who as f32 * 4.], yaw: 0. })[0].pos
+        };
+        let (kept, whole) = (at(r#","axes":[1,0,1]"#), at(""));
+        assert!((kept[0] - 2.).abs() < 1e-4 && kept[1].abs() < 1e-4 && (kept[2] - 4.).abs() < 1e-4, "{kept:?}");
+        assert!((whole[1] - 0.6).abs() < 1e-4, "{whole:?}");
+    }
+
+    /// SEISMIC TOSS's landing ring, on the made row's own numbers: born pale blue 2.1 m across, orange a fifth of its life on.
+    #[test]
+    fn seismic_toss_s_ring_is_born_pale_and_turns_orange() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":60,"steps":[
+                {"at":0,"to":30,"do":"particle","handle":1,"file":"made.ptcl"},
+                {"at":0,"to":0,"do":"particle_scale","handle":1,"scale":[1.4,1.4,1.4]}]},
+              "files":{"made.ptcl":[{"delay":4,"duration":2,"count":1,"every":2,"life":24,"size":[250,250,250],"draw":"flat","blend":"add","shape":"point",
+                  "colour":[[0.05,0.036,0.737,1.0],[0.21,1.0,0.525,0.0],[0.68,1.0,0.0,0.0]],"grow":[[0,0.6,0.6,0.6],[0.35,1.5,1.5,1.5],[1,2.35,2.35,2.35]]}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let ring = |age: f32| m.sprites(4. + age, anchor).first().map(|s| (s.rgba, s.size[0])).expect("alive");
+        let near = |a: [f32; 4], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 0.02);
+        assert!(near(ring(0.05 * 24.).0, [0.036, 0.737, 1.0]), "{:?}", ring(1.2));
+        assert!(near(ring(0.21 * 24.).0, [1.0, 0.525, 0.0]), "{:?}", ring(5.04));
+        assert!((ring(0.).1 - 2.1).abs() < 0.02, "{}", ring(0.).1);
+        assert!((ring(0.35 * 24.).1 / ring(0.).1 - 2.5).abs() < 0.03, "{}", ring(8.4).1);
     }
 
     /// The radial blur is there between its switches, from the point the step names (counted from the top here); the arena hidden
