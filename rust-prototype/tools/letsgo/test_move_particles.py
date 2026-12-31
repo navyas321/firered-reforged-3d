@@ -2536,6 +2536,16 @@ def test_a_ground_stop_is_read_whole():
     assert lg_particles.collided({}, 'CSDP', bytes(20)) == {}
 
 
+def test_a_ball_in_parts_bears_the_count_alone_where_its_word_says_so():
+    """BUG-5e1a7c59 (D-2342's word on a ball): WRAP's hit marks are born 3 and 2 a burst, each at a part by chance (word 1); one at
+    each of 16 parts made five and eight times the sparks."""
+    words = lambda word: block(floats=[(0x800, 3.0)], ints=[(0x874, word)], bytes_=[(0x838, 6), (0x83d, 16)])
+    every, chance, turn = (lg_particles.emitter('made', words(w)) for w in (0, 1, 2))
+    assert (every['count'], every['sphere_parts'], every.get('parts_pick')) == (16.0, 16, None)
+    assert (chance['count'], chance['sphere_parts'], chance['parts_pick']) == (3.0, 16, 'chance')
+    assert (turn['count'], turn['sphere_parts'], turn.get('parts_pick')) == (3.0, 16, None)
+
+
 def test_a_ball_cut_by_a_table_bears_one_at_each_of_its_points():
     # EXPLOSION's rays (BUG-5e1a7c36): volume kind 5, tables 2, 2 and 3 are 4, 4 and 6 rays; ours bore one card for each emitter.
     for table, parts in ((0, 2), (2, 4), (3, 6), (4, 8), (5, 12), (6, 20), (7, 32)):

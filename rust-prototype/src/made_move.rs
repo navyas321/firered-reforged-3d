@@ -5931,6 +5931,16 @@ mod tests {
         assert!(alphas(31.).is_empty(), "gone when its fade is over");
     }
 
+    /// BUG-5e1a7c59: a ball's part may be taken by chance: WRAP's three marks a burst do not stand at the first three parts.
+    #[test]
+    fn a_ball_s_part_is_taken_by_chance_where_said() {
+        let at = |more: &str| lone(&format!(r#"{{"count":3,"life":30,"size":[1,1,1],"shape":"sphere","sphere_parts":16,"radius":[100,100,100]{more}}}"#))
+            .sprites(1., |_, _| Anchor { pos: [0.; 3], yaw: 0. }).iter().map(|s| s.pos).collect::<Vec<_>>();
+        let (turn, chance) = (at(""), at(r#","parts_pick":"chance""#));
+        assert_eq!((turn.len(), chance.len()), (3, 3));
+        assert!(turn != chance, "{turn:?}");
+    }
+
     /// TAKE DOWN's `aura_org` as made (one every 4 frames, 20 frames of life, held on the set), run to its step's end: without the
     /// move's stop it goes on the whole step, with the stop at 88 it is gone from there.
     #[test]
