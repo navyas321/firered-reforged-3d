@@ -42,7 +42,7 @@ The light at a cave's way out, boulders, ledges and rock walls look as they shou
 - Slanting rock walls, as beside the Trainer Tower, run in one line, not in square steps.
 - The falling water at Cape Brink, Icefall Cave and Ember Spa has its own pale, see-through bands of light.
 - At Mt. Ember the sand meets the grass in a soft leafy edge, not a straight seam.
-- Raised ground beside water, as in the Safari Zone, has clean corners and edges.
+- Raised ground beside water, as in the Safari Zone, has clean corners, with nothing sticking out over the water.
 - Icefall Cave's small heaps of ice pebbles are drawn.
 - In the Sevii Islands' woods, the firs' boughs reach the ground, so you no longer look under them.
 - Tanoby Key has a sand floor again with Brilliant Diamond's look, and Ruby Path's two pools are round.
