@@ -1027,10 +1027,12 @@ def own_colour(made, block, programs):
 
 def spun(e, raw):
     """`e` with its spin field: radians a frame about one axis (0 x, 1 y, 2 z), by which its particles are taken round (`orbit`).
-    That axis 1 is the upright is a reading; the field's third number, a speed outward, is not read (the block's own is, `outward`)."""
-    turn, axis = struct.unpack_from('<fI', raw, 0)
+    That axis 1 is the upright is a reading; the field's third number is a speed outward a frame (`orbit_out`)."""
+    turn, axis, out = struct.unpack_from('<fIf', raw, 0)
     if turn and axis < 3:
         e['orbit'] = [round(turn, 5) if k == axis else 0.0 for k in range(3)]
+        if out:
+            e['orbit_out'] = round(out, 5)
 
 
 def times_read(e, vertex):

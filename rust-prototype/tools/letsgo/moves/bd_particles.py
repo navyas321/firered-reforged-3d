@@ -315,9 +315,9 @@ def part_picture(image, sx, sy, across, down, turn, wrap):
 
 def component_applies(mode, turn, sx, sy):
     """Whether the component's scale (and turn) is laid on the emitter's picture: cards, stretched cards and meshes (Unity's render
-    modes 0, 1 and 4), unturned; a card (mode 0) also where it is turned by quarters."""
+    modes 0, 1 and 4), unturned; a card (mode 0) or a mesh (mode 4) also where it is turned by quarters."""
     quarter = abs(turn - round(turn / (math.pi / 2)) * math.pi / 2) < 0.02
-    return mode in (0, 1, 4) and (not turn or mode == 0 and quarter) and sx != 0 and sy != 0
+    return mode in (0, 1, 4) and (not turn or mode in (0, 4) and quarter) and sx != 0 and sy != 0
 
 
 # Keywords the game's shader holds no variant of (`no_variant`): the material says them and nothing is drawn differently.
@@ -1006,6 +1006,10 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
          'life': round(life * RATE), 'life_random': life_random,
          'size': [_n(s * UNIT) for s, _ in sizes], 'size_random': [r for _, r in sizes],
          'speed': _n(_ends(start['startSpeed'])[0] * UNIT / RATE), 'follows': t['moveWithTransform'] == 0, 'unread': unread}
+    # A part left in the world takes this share of its system's own speed at birth (BUG-5e1a7c56: FLAME WHEEL's clumps).
+    inherit = t.get('InheritVelocityModule') or {}
+    if inherit.get('enabled') and t['moveWithTransform'] == 1 and _ends(inherit['m_Curve'])[0]:
+        e['carry'] = _n(_ends(inherit['m_Curve'])[0])
     if born_by:
         e['size_birth'] = born_by['keys']
     if 'low' in born_by:

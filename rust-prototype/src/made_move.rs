@@ -729,6 +729,10 @@ pub struct Emitter {
     pub velocity: [f32; 3],
     pub radial: f32,
     pub orbit: [f32; 3],
+    /// Let's Go: a spin field's speed outward from its axis, in the file's units a frame.
+    pub orbit_out: f32,
+    /// Brilliant Diamond: the share of its set's own step at its birth that a particle left in the world goes on by.
+    pub carry: f32,
     pub speed_share: Option<f32>,
     /// Let's Go: the share of its whole first speed (the way out and the push) a particle may lose by chance.
     pub speed_random: f32,
@@ -3073,7 +3077,7 @@ impl Made {
             let first = out.len();
             for (n, e) in emitters.iter().enumerate() {
                 // Past its step only what was born in it lives on, and nothing that was meant to stand as long as the step did.
-                if last < s.to && last <= s.at + e.delay || taken && self.goes_with(s, e, frame) || frame > s.to.max(s.at) && (e.life > self.end || s.to <= s.at + e.delay) {
+                if last < s.to && last <= s.at + e.delay || taken && self.goes_with(s, e, frame) || frame > s.to.max(s.at) && (e.life * (1. - e.life_random) > self.end || s.to <= s.at + e.delay) {
                     continue;
                 }
                 self.emit(frame, s, n, emitters, &origin, last.min(s.to.max(s.at)), &mut out);
@@ -3251,7 +3255,14 @@ impl Made {
         let from = if self.goes_with(s, e, now) { when } else { born };
         let as_of = if Self::turns_with_set(e) { when } else { born };
         let (world, yaw) = (origin(from).0, origin(as_of).1);
-        Anchor { pos: world, yaw }.place(tilted(self.flown(s, e, r, born, when, when, now), self.set_roll(s.handle, as_of)))
+        let mut at = Anchor { pos: world, yaw }.place(tilted(self.flown(s, e, r, born, when, when, now), self.set_roll(s.handle, as_of)));
+        if e.carry != 0. && !self.goes_with(s, e, now) {
+            // (the set's own step at the birth, as speed the part's drag takes as any)
+            let (here, before) = (origin(born).0, origin(born - 1.).0);
+            let gone = e.carry * travel(e.drag, (when - born).max(0.)).0;
+            at = std::array::from_fn(|a| at[a] + (here[a] - before[a]) * gone);
+        }
+        at
     }
 
     /// `flight` over Let's Go's plane (`Ground`): a hit is the first whole frame at or under it after being over it. At the hit
@@ -3434,8 +3445,11 @@ impl Made {
             let speed = (out_of[a] * keeps + direction[a] * push_now) * kept + outward[a];
             start[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + velocity[a] * keeps * laid + from_middle[a] / far * e.radial * laid
         });
-        if e.magnet[0] != 0. {
-            // Frame by frame: the way by the speed, then the speed by its drag, its fall and the pull toward the point.
+        // A spin field of Let's Go's (BUG-5e1a7c81, design/aurora-strands-design-1231.md): it turns the place alone, never the speed.
+        let spun = self.lets_go() && orbit != [0.; 3];
+        if e.magnet[0] != 0. || spun {
+            // Frame by frame: the way by the speed, then the speed by its drag, its fall and the pull toward the point, then the
+            // place turned about the spin's axis and moved outward from it.
             let [power, x, y, z, on @ ..] = e.magnet;
             let mut place: [f32; 3] = std::array::from_fn(|a| start[a] + (r(4 + a as u32) - 0.5) * e.position_random);
             let mut speed: [f32; 3] = std::array::from_fn(|a| (out_of[a] * keeps + direction[a] * push_now) * kept + outward[a]);
@@ -3445,17 +3459,25 @@ impl Made {
                 for a in 0..3 {
                     place[a] += speed[a] * share;
                     speed[a] = speed[a] * drag + e.fall[a];
-                    if on[a] != 0. {
+                    if on[a] != 0. && power != 0. {
                         speed[a] += ([x, y, z][a] - place[a] - speed[a]) * power;
+                    }
+                }
+                if spun {
+                    place = tilted(place, orbit.map(|v| v * share));
+                    let axis: [bool; 3] = std::array::from_fn(|a| orbit[a] != 0.);
+                    let far = (0..3).filter(|a| !axis[*a]).map(|a| place[a] * place[a]).sum::<f32>().sqrt();
+                    if far > 1e-6 {
+                        let by = (far + e.orbit_out * share) / far;
+                        place = std::array::from_fn(|a| if axis[a] { place[a] } else { place[a] * by });
                     }
                 }
             }
             // (the pull is the whole of the flight: what else was laid on above is kept out)
             own = place;
         }
-        // The way round the emitter's axis turns whatever flight stands, a magnet's too (BUG-5e1a7c81: AURORA BEAM's rays flew straight).
-        // With the magnet's point on that axis, as in every move that has both, this is the same as turning at each frame.
-        if orbit != [0.; 3] {
+        // Brilliant Diamond's `orbit` is Unity's velocity about the axis: it turns whatever flight stands.
+        if orbit != [0.; 3] && !spun {
             own = tilted(own, orbit.map(|v| v * age));
         }
         if e.converge > 0. {
@@ -3469,7 +3491,7 @@ impl Made {
                 std::array::from_fn(|i| start[i] + (out_of[i] * keeps + direction[i] * push_now) * kept * gone + velocity[i] * keeps * a)
             })
         });
-        let fall = if e.magnet[0] != 0. { [0.; 3] } else if e.fall_over.is_empty() { e.fall.map(|f| f * fell) } else { fallen_by(&e.fall_over, e.drag, since(born), age) };
+        let fall = if e.magnet[0] != 0. || spun { [0.; 3] } else if e.fall_over.is_empty() { e.fall.map(|f| f * fell) } else { fallen_by(&e.fall_over, e.drag, since(born), age) };
         // (the emitter's own scale spreads what stands about it, not the emitter itself)
         std::array::from_fn(|a| middle[a] * moved[a] + scale[a] * at_keys(&e.scale_over, stands, a + 1, 1.) * (own[a] + fall[a] + drift[a]))
     }
