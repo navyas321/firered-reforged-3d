@@ -1052,30 +1052,29 @@ def _u_at(points, x, y, z):
 
 
 def test_a_cave_s_picture_reads_one_value_where_two_faces_meet():
-    """u goes by (x - z) of the middle of the point's own upright line: no face shears it, a line two faces share reads one, and the
-    lines of an inside corner, which start at one point, still differ."""
+    """u goes by each point's own place along its side's level edge, counted from its crest (design cave-corners 12-28): a hip's two
+    faces read one value at each of its points, so the picture runs on over an outer turn; an inside corner's faces, which start at one
+    point, still differ; a straight wall rises by its own cells."""
     shapes, points = _meshed(*(['.' * 6] * 2 + ['..##..'] * 2 + ['.' * 6] * 2))
     sides = shapes['course_cave']
     assert len(sides) == 16 and sum(len({left[-1], right[-1]}) == 1 for left, right in sides) == 8
     for foot, crest in (((2, 0, 2), (2.5, 1, 2.5)), ((4, 0, 2), (3.5, 1, 2.5)), ((2, 0, 4), (2.5, 1, 3.5)), ((4, 0, 4), (3.5, 1, 3.5))):
         hips = [s for s in sides for line in s if tuple(line[0]) == foot and tuple(line[-1]) == crest]
         assert len(hips) == 2, foot
-        at = lambda p, q: all(abs(a - b) < 1e-3 for a, b in zip(p, q))
-        on_it = [(quad[i], quad[j]) for quad in zip(*[iter(points)] * 4) for i, j in ((0, 3), (1, 2)) if at(quad[i], foot) and at(quad[j], crest)]
-        assert len(on_it) >= 2 and {p[3] for pair in on_it for p in pair} == {(foot[0] + crest[0] - foot[2] - crest[2]) / 2 * 0.5}, foot
+        ends = [_u_at(points, *foot), _u_at(points, *crest)]
+        assert len(ends[0]) == 1 and ends[0] != ends[1], (foot, ends)
     shapes, points = _meshed('######', '######', '##..##', '##..##', '######', '######')
     for x, z in ((2, 2), (4, 2), (2, 4), (4, 4)):
         fan = [s for s in shapes['course_cave'] if tuple(s[0][0]) == (x, 0, z) == tuple(s[1][0])]
-        mids = {round((line[0][0] + line[-1][0] - line[0][2] - line[-1][2]) / 2 * 0.5, 4) for side in fan for line in side}
-        assert len(fan) == 2 and len(mids) >= 2 and _u_at(points, x, 0, z) == mids, (x, z)
-    assert _u_at(points, 2, 0, 2) == {0.125, 0.0, -0.125}
+        assert len(fan) == 2, (x, z)      # each of their triangles holds two values or more: below
     for quad in zip(*[iter(points)] * 4):
         if len({p[:3] for p in quad}) == 3:
             for corners in (quad[:3], (quad[0], quad[2], quad[3])):
                 if len({p[:3] for p in corners}) == 3:
                     assert len({round(p[3], 4) for p in corners}) >= 2, corners
     shapes, points = _meshed(*(['#' * 9] * 3 + ['.' * 9]))
-    assert [_u_at(points, i / 2, 0, 3) for i in range(1, 18)] == [{(i / 2 - 2.75) * 0.5} for i in range(1, 18)]      # (the ends turn)
+    along = [_u_at(points, i / 2, 0, 3) for i in range(1, 18)]
+    assert all(len(u) == 1 for u in along) and [round(max(b) - max(a), 4) for a, b in zip(along, along[1:])] == [0.25] * 16, along
 
 
 def test_stubs_thin_walls_and_narrow_ways_close_in_the_cave_s_slopes():

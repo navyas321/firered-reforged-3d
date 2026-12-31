@@ -203,6 +203,9 @@ pub struct Layer {
     pub bed: Vec<Cell>,
     #[serde(default)]
     pub audience: Vec<Seat>,
+    /// People who sit where they stand (`npc:<local id>`): FireRed seats them, on a seat of the zone's model.
+    #[serde(default)]
+    pub sits: Vec<String>,
     /// The zone's cells that are this place's, `[x0, z0, x1, z1]` (x1, z1 out), where the zone holds two places.
     #[serde(default)]
     pub part: Option<[i32; 4]>,
@@ -564,6 +567,12 @@ impl Laid {
     /// How far from its cell's middle the person `id` of `place` is drawn: `[x, z]`, none where its layer names nothing.
     pub fn off(&self, place: &str, id: u16) -> [f32; 2] {
         self.layers.iter().filter(|l| l.firered == place).find_map(|l| l.off.get(&format!("npc:{id}")).copied()).unwrap_or_default()
+    }
+
+    /// Whether the person `id` of `place` sits where he stands.
+    pub fn sits(&self, place: &str, id: u16) -> bool {
+        let who = format!("npc:{id}");
+        self.layers.iter().filter(|l| l.firered == place).any(|l| l.sits.contains(&who))
     }
 
     /// How the cut tree on `cell` of `place` is drawn: (`[x, z]` off the cell's middle, its turn in radians); nothing where no layer says.
@@ -1273,6 +1282,7 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
     }
     layer.spots.extend(other.spots);
     layer.off.extend(other.off);
+    layer.sits.extend(other.sits);
     layer.poses.extend(other.poses);
     layer.faces.extend(other.faces);
     layer.reach.extend(other.reach);
@@ -3343,6 +3353,17 @@ mod tests {
         absorb(&mut first, second, Cell(0, 5));
         let laid = Laid { layers: vec![first], ..Default::default() };
         assert_eq!((laid.off("town", 1), laid.off("town", 2), laid.off("mr", 1)), ([-0.5, 0.], [0., 0.], [0., 0.]));
+    }
+
+    /// BUG-5e1a7c3d: a layer says who sits, from a place's second grid as from its first.
+    #[test]
+    fn who_sits_is_read_and_kept_from_a_second_grid() {
+        let mut first: Layer = serde_json::from_str(r#"{"zone": "mt", "firered": "town", "sits": ["npc:2"]}"#).unwrap();
+        let second: Layer = serde_json::from_str(r#"{"zone": "mr", "firered": "town", "sits": ["npc:3"]}"#).unwrap();
+        absorb(&mut first, second, Cell(0, 5));
+        let laid = Laid { layers: vec![first], ..Default::default() };
+        assert_eq!([1, 2, 3].map(|id| laid.sits("town", id)), [false, true, true]);
+        assert!(!laid.sits("mr", 2));
     }
 
     /// D-1743: a cut tree stands as Let's Go's does, turned and off its cell's middle, also from a place's second grid.
