@@ -6879,11 +6879,13 @@ mod tests {
                   "colour":[[0.05,0.036,0.737,1.0],[0.21,1.0,0.525,0.0],[0.68,1.0,0.0,0.0]],"grow":[[0,0.6,0.6,0.6],[0.35,1.5,1.5,1.5],[1,2.35,2.35,2.35]]}]}}"#,
         )
         .expect("the made-up move reads");
-        // (parts are born the frame after their delay and age in whole frames, every move alike)
-        let ring = |age: f32| m.sprites(5. + age, anchor).first().map(|s| (s.rgba, s.size[0])).expect("alive");
+        // (the ring is born at its delay and has lived whole pictures, two frames of the move each: it is asked at even ages, and
+        // the colour and size at those ages are the row's own)
+        let ring = |lived: f32| m.sprites(4. + lived, anchor).first().map(|s| (s.rgba, s.size[0])).expect("alive");
         let near = |a: [f32; 4], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 0.02);
-        assert!(near(ring(1.).0, [0.036, 0.737, 1.0]), "{:?}", ring(1.));
-        assert!(near(ring(5.).0, [1.0, 0.525, 0.0]), "{:?}", ring(5.));
+        assert!(near(ring(0.).0, [0.036, 0.737, 1.0]), "{:?}", ring(0.));
+        // (6 frames of 24: past orange's key at 0.21 and 0.04 of the 0.47 on to red at 0.68)
+        assert!(near(ring(6.).0, [1.0, 0.480, 0.0]), "{:?}", ring(6.));
         assert!((ring(0.).1 - 2.1).abs() < 0.02, "{}", ring(0.).1);
         // (8 frames of 24 on the row's way from 0.6 to 1.5 at 0.35: 1.457, 2.43 times the birth's)
         assert!((ring(8.).1 / ring(0.).1 - 2.43).abs() < 0.03, "{}", ring(8.).1);
