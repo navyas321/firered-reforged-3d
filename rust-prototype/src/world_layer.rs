@@ -271,6 +271,17 @@ pub struct Laid {
     shared: HashMap<String, Vec<(String, [i32; 4])>>,
 }
 
+/// One grid the sea is laid about (`Laid::sea_grids`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SeaGrid {
+    /// The laid place it belongs to.
+    pub place: String,
+    /// Where it lies, in the frame of the place stood on.
+    pub at: Cell,
+    /// A part of a cut place stood apart: its zone, where its grid begins in the place's map, its width and height. None: the whole map.
+    pub part: Option<(String, Cell, (i32, i32))>,
+}
+
 /// `layers/*.json` under the made world's folder, in the files' name order; none where there is no such folder.
 pub fn read(folder: &Path) -> Result<Vec<Layer>, String> {
     let dir = folder.join("layers");
@@ -549,6 +560,25 @@ impl Laid {
             }
         }
         self.drawn(place, offset)
+    }
+
+    /// The grids the sea past the edges is laid about, for a player on `at` of `place`: those of the places that are drawn (`about`) and no
+    /// other, each where it lies. A cut place stood apart is one grid for each part drawn, never its whole map: the other part, and what
+    /// only it meets, cut a hole in the sea where nothing stands (Route 18, BUG-5e1a7c5e).
+    pub fn sea_grids(&self, place: &str, at: Cell, joined: &[(String, Cell)], own: (i32, i32)) -> Vec<SeaGrid> {
+        let drawn = self.about(place, at, joined, own);
+        let mut grids = Vec::new();
+        for (id, offset) in std::iter::once((place.to_owned(), Cell::default())).chain(joined.iter().cloned()) {
+            if let (true, Some(parts)) = (self.stacked.contains(&id), self.parts.get(&id)) {
+                grids.extend(drawn.iter().filter_map(|(zone, at)| {
+                    let (_, by) = parts.iter().find(|(z, _)| z == zone)?;
+                    Some(SeaGrid { place: id.clone(), at: *at, part: Some((zone.clone(), *by, *self.sizes.get(zone)?)) })
+                }));
+            } else if self.drawn(&id, offset).iter().any(|(zone, _)| drawn.iter().any(|(shown, _)| shown == zone)) {
+                grids.push(SeaGrid { place: id, at: offset, part: None });
+            }
+        }
+        grids
     }
 
     /// The point of the zone the thing `id` of `place` is drawn at, where its layer names one.
@@ -2388,6 +2418,36 @@ mod tests {
         let stood = |at: Cell| laid.about("town", at, &[], (5, 11)).into_iter().map(|(zone, at)| (zone, at.0, at.1)).collect::<Vec<_>>();
         assert_eq!(stood(Cell(1, 1)), [("mt", 0, 0), ("mr", 0, 1)].map(|(z, x, y)| (z.to_owned(), x, y)));
         assert_eq!(stood(Cell(1, 6)), [("mr", 0, 6), ("mt", 0, 5)].map(|(z, x, y)| (z.to_owned(), x, y)));
+    }
+
+    /// Route 18 (BUG-5e1a7c5e): the sea past the edges read the whole map of a place stood apart, and the places only its other part meets:
+    /// none of them is drawn, and the sheet was left out over their grids.
+    #[test]
+    fn the_sea_is_laid_about_the_grids_that_are_drawn_and_no_other() {
+        let (mut zones, mut layers, present) = made();
+        let more = ZonePlaces(vec![zone("mv", &["...", "...", "..."]), zone("mn", &["...", "...", "..."])]).world(&|_, _| true).unwrap();
+        zones.maps.extend(more.maps);
+        let join = |zones: &mut World, from: &str, to: &str, at: Cell| zones.maps.iter_mut().find(|m| m.id == from).unwrap().joined.push((to.into(), at));
+        join(&mut zones, "mt", "mv", Cell(0, 3));
+        join(&mut zones, "mv", "mt", Cell(0, -3));
+        join(&mut zones, "mr", "mn", Cell(0, -3));
+        join(&mut zones, "mn", "mr", Cell(0, 3));
+        layers.push(serde_json::from_value(json!({"zone": "mr", "firered": "town"})).unwrap());
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let laid = world.laid.as_deref().unwrap();
+        let town = world.map("town");
+        let own = (town.width() as i32, town.height() as i32);
+        let grids = |on: Cell| laid.sea_grids("town", on, &town.joined, own);
+        // on the upper part: its own grid alone, and the neighbour it meets; the lower part's neighbour cuts no sea
+        let upper = grids(Cell(1, 1));
+        assert_eq!(upper.iter().map(|g| (g.place.as_str(), g.at.1)).collect::<Vec<_>>(), [("town", 0), ("mv", town.joined.iter().find(|(p, _)| p == "mv").unwrap().1 .1)]);
+        let (zone, by, size) = upper[0].part.clone().unwrap();
+        assert_eq!((zone.as_str(), by, size), ("mt", Cell(0, 0), (own.0.min(size.0), size.1)));
+        assert!(size.1 < own.1, "the part is not the whole stood-apart map");
+        assert_eq!(grids(Cell(1, 6)).iter().map(|g| g.place.as_str()).collect::<Vec<_>>(), ["town", "mn"]);
+        // a place in one piece is one grid with its whole map
+        let house = world.map("house");
+        assert_eq!(laid.sea_grids("house", Cell(0, 0), &[], (house.width() as i32, house.height() as i32)), [SeaGrid { place: "house".into(), at: Cell(0, 0), part: None }]);
     }
 
     /// Route 2 into Pewter: each half of a place stood apart meets its own neighbours, and both neighbours may lie over the rows between
