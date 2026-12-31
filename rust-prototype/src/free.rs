@@ -725,6 +725,8 @@ impl Controller {
     fn laid_door(&mut self, game: &mut Game, world: &World) -> bool {
         let opens = game.facing == Cell(0, -1) && game.motion.is_none() && game.try_laid_door(world);
         if opens {
+            // The door's step began inside that call: it is drawn from where the body stands (BUG-5e1a7c6e).
+            self.begin_motion();
             self.warp_ready = false;
         }
         opens
@@ -1043,6 +1045,7 @@ impl Controller {
                         if game.motion.is_none() && game.position == south {
                             game.facing = Cell(0, -1);
                             if game.try_door_warp(world) {
+                                self.begin_motion();
                                 self.warp_ready = false;
                                 return;
                             }
