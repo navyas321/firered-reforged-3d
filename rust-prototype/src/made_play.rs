@@ -2763,7 +2763,8 @@ mod tests {
         let text = format!(
             r#"{{"format":1,"move":{{"game":"bdsp","rate":30,"end":120,"steps":[{{"at":42,"to":96,"do":"particle","handle":1,"file":"f"}},
               {{"at":42,"to":42,"do":"particle_place","handle":1,"who":1,"node":0,"pos":[0,0,0]}},
-              {{"at":42,"to":42,"do":"particle_scale","handle":1,"scale":[1.5,1.5,1.5],"relative":1}}]}},"files":{{"f":[
+              {{"at":42,"to":42,"do":"particle_scale","handle":1,"scale":[1.5,1.5,1.5],"relative":1}},
+              {{"at":42,"to":53,"do":"move_to","who":1,"toward":1,"node":0,"offset":[0,50,0]}}]}},"files":{{"f":[
             {{"delay":1,"count":8,"parts":8,"life":60,"speed":10,"size":[30,40,50],"size_random":[0.3,0.3,0.3],"spin_across":[[0.0582,0],[0,0]],
               "spin_across_keys":[[[0,1],[0.0625,0.8906],[0.125,0.625],[0.1875,0.2969],[0.25,0]],[]],{large}}},
             {{"delay":3,"count":16,"parts":16,"life":50,"speed":40,"speed_share":0.5,"scatter":[20,20,20],"size":[20,20,30],"size_random":[0.5,0.5,0.5],
@@ -2771,20 +2772,32 @@ mod tests {
               "spin_across_keys_low":[[[0,0.5],[0.0625,0.4219],[0.125,0.25],[0.1875,0.0781],[0.25,0]],[]],{mesh}}}]}}}}"#
         );
         let made = made_move::Made::parse(&text).expect("the made-up move reads");
-        for frame in [60., 85.] {
-            let slabs = made.sprites(frame, |_, _| made_move::Anchor { pos: [0.; 3], yaw: std::f32::consts::PI });
+        let way = |s: &made_move::Sprite| stood("way", Quat::IDENTITY, mesh_turn("mesh", s, Quat::IDENTITY, Vec3::Z), s.along) * Vec3::Z;
+        // Section 9.4: the figures that tell the player from the rows. The place is held at 42, the foe then on the ground, and drawn with
+        // the foe where it stands or lifted 0.5 m by the row's own `move_to` (the game's anchor is the live body's).
+        for (frame, lift) in [(58., 0.), (85., 0.), (58., 0.5), (85., 0.5)] {
+            let foe = |y: f32| move |_: usize, _: u32| made_move::Anchor { pos: [0., y, 0.], yaw: std::f32::consts::PI };
+            let mut held = made_move::Stood::default();
+            held.take((1, 0), &made, 42., foe(0.));
+            let slabs = made.sprites_stood(frame, &held, foe(lift));
             for (emitter, count) in [(0, 8), (1, 16)] {
                 let of: Vec<_> = slabs.iter().filter(|s| s.emitter == emitter).collect();
-                assert_eq!(of.len(), count, "at {frame}");
+                assert_eq!(of.len(), count, "at {frame} lifted {lift}");
                 for s in of {
-                    let long = stood("way", Quat::IDENTITY, mesh_turn("mesh", s, Quat::IDENTITY, Vec3::Z), s.along) * Vec3::Z;
+                    let long = way(s);
                     let foot = Vec3::new(s.pos[0], 0., s.pos[2]);
-                    assert!(long.dot(foot.normalize()) < if emitter == 0 { -0.7 } else { 0. }, "at {frame}: {long} {foot}");
-                    let up = if emitter == 0 { 0.565..0.644 } else { 0.70..0.995 };
-                    assert!(up.contains(&long.y), "at {frame}: {long}");
-                    assert!(s.pos[1] > -0.3, "at {frame}: {:?}", s.pos);
+                    let inward = Vec3::new(long.x, 0., long.z).normalize().dot(-foot.normalize());
+                    assert!(s.pos[1] > -0.3, "at {frame} lifted {lift}: {:?}", s.pos);
                     if emitter == 0 {
-                        assert!((2.10..2.30).contains(&foot.length()), "at {frame}: {}", foot.length());
+                        assert!((2.10..2.30).contains(&foot.length()), "at {frame} lifted {lift}: foot {}", foot.length());
+                        assert!(s.pos[1] < 0.02, "at {frame} lifted {lift}: point {}", s.pos[1]);
+                        assert!((0.565..0.644).contains(&long.y), "at {frame} lifted {lift}: up {long}");
+                        assert!(inward > 0.866, "at {frame} lifted {lift}: inward {inward} {long} {foot}");
+                        // (the made row's mesh is 3.0 long and 1.171 wide)
+                        assert!((1.57..2.26).contains(&(3.0 * s.deep)), "at {frame} lifted {lift}: long {}", 3.0 * s.deep);
+                        assert!((0.26..0.53).contains(&(1.171 * s.size[0])), "at {frame} lifted {lift}: wide {}", 1.171 * s.size[0]);
+                    } else {
+                        assert!(inward > 0. && (0.70..0.995).contains(&long.y), "at {frame} lifted {lift}: {long} {foot}");
                     }
                 }
             }
