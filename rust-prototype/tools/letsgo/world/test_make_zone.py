@@ -7289,3 +7289,18 @@ def test_firered_s_white_lumps_stand_pale_the_boulder_as_one_stone_and_the_rubbl
     asked.clear()
     rows, _, _ = make_zone.mounds(dict(zone, zone='icefall_cave_1f', tileset='seafoam_islands'), 'cave_seafoam', Pieces(), lambda line: None)
     assert not asked and {r['model'] for r in rows} == {'pieces/blue.glb'}, "Icefall's lumps stay its own"
+
+
+def test_a_round_tree_keeps_the_leaf_cards_that_stand_within_its_crown():
+    """SAFARI's round trees were smooth green eggs: the crown's inner shell was cut and the leaf cards round it, further from the trunk than
+    half a cell, were left in the forest (BUG-5e1a7c52)."""
+    tri = lambda *p: struct.pack('<9f', *[c for q in p for c in q])
+    data = (tri((0, 0, 0), (40, 0, 0), (0, 600, 0))                  # the trunk
+            + tri((-150, 400, 0), (150, 400, 0), (0, 700, 40))       # the shell, 3 cells wide, reaching to the trunk
+            + tri((100, 500, 0), (140, 500, 0), (100, 540, 0))       # a leaf card 0.8 cells out, within the shell
+            + tri((400, 500, 0), (440, 500, 0), (400, 540, 0)))      # another tree's card, far outside it
+    model = dict(textures=[], materials=[dict(name='trunk'), dict(name='crown')], bones=[part()], groups=[dict(bone=0, mesh=0)],
+                 meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2]), dict(material=1, faces=list(range(3, 12)))],
+                              attrs=[dict(type=0, fmt=0, count=3)], data=data)])
+    tree = make_zone.one_tree(model, 'trunk', 'crown')[0]
+    assert [p['faces'] for p in tree['meshes'][0]['polys']] == [[0, 1, 2], [3, 4, 5, 6, 7, 8]]
