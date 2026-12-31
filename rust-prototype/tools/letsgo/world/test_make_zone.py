@@ -7152,6 +7152,51 @@ def test_the_rim_of_a_wood_wears_the_ledge_s_clumps_and_no_walked_cell_does():
     assert not [r for r in make_zone.dressed(single, dress, ground=False) if r['model'] == 'clump'], 'a tree alone wears none'
 
 
+# BUG-5e1a7c00 (design/fir-wood-first-row-design-1231.md): a wood's fir stands with its boughs to the ground
+def test_a_kind_s_dress_says_how_far_over_its_foot_a_tree_s_crown_begins(tmp_path, monkeypatch):
+    dress = _route_dress(tmp_path, monkeypatch)[0]
+    assert dress.get('wall_bare') == 1.0, dress.get('wall_bare')
+
+
+BARE = dict(FIR, wall_bare=1.0)      # FIR's lift says the piece's lowest point is 3.0; its crown begins 1.0 over it
+
+
+def _bough(row, ground):
+    """How far over the ground the lowest bough of a fir stands."""
+    return row['at'][1] + (3.0 + 1.0) * row['scale'][0] - ground
+
+
+def test_a_wood_s_fir_stands_with_its_boughs_to_the_ground():
+    wood = _block_wood(['        ', 'tttt    ', 'tttt    ', 'tttt    ', 'tttt    ', '        '], heights=[[40] * 8] * 6)
+    firs = [r for r in make_zone.dressed(wood, BARE, ground=False) if r['model'] == 'w']
+    assert len(firs) == 4
+    for r in firs:
+        assert abs(_bough(r, 0.40) - 0.125) < 1e-3, ('the crown begins %.3f over the ground' % _bough(r, 0.40), r['at'])
+    mouth = {(r['at'][0], r['at'][2]): r for r in make_zone.dressed(make_zone.way_open(gap_map()), BARE, ground=False) if r['model'] == 'w'}
+    for at in ((3.0, 4.5), (7.0, 4.5), (5.0, 2.5)):
+        assert abs(_bough(mouth[at], 0.0) - 0.125) < 1e-3, ('the crown begins %.3f over the ground' % _bough(mouth[at], 0.0), at)
+
+
+def test_only_the_height_of_a_wood_s_fir_changes_and_a_tree_alone_stands_on_its_foot():
+    field = _block_wood(['        ', 'tttt  t ', 'tttt    ', 'ttttt   ', '        ', ' ttt    ', ' ttt    ', '        '], heights=[[40] * 8] * 8)
+    for zone, ground in ((make_zone.way_open(gap_map()), 0.0), (field, 0.40)):
+        rows = lambda dress, z: [r for r in make_zone.dressed(z, dress, ground=False) if r['model'] == 'w']
+        was, now = rows(FIR, zone), rows(BARE, zone)
+        assert [(r['at'][0], r['at'][2], r['scale']) for r in was] == [(r['at'][0], r['at'][2], r['scale']) for r in now]
+        alone = [n for n, r in enumerate(now) if (r['at'][0], r['at'][2]) == (2.5, 6.0)] if zone is field else []
+        for n, (a, b) in enumerate(zip(was, now)):
+            if n in alone:
+                assert b['at'][1] == a['at'][1], 'a tree alone stands on its foot'
+            else:
+                assert a['at'][1] - b['at'][1] > 0.2, ('fir %s is lower by %.3f, its crown %.2f up' % (b['at'], a['at'][1] - b['at'][1], _bough(a, ground)))
+                assert _bough(b, ground) <= 0.125 + 1e-3, (b['at'], _bough(b, ground))
+        if zone is field:
+            assert alone and len(now) == 5, "two block firs, two single cells of the wood, the tree alone"
+    nameless = {k: v for k, v in field.items() if k != 'zone'}      # the ring past an edge is laid of a field with no name and no way
+    rows = lambda dress: [r for r in make_zone.dressed(nameless, dress, ground=False) if r['model'] == 'w']
+    assert rows(BARE) == rows(FIR), 'the ring past an edge stands as it did'
+
+
 def test_the_route_and_the_town_name_route_1_s_clumps():
     with open(make_zone.DRESS, encoding='utf-8') as f:
         kinds = json.load(f)['kinds']
