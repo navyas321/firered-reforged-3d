@@ -7246,7 +7246,7 @@ def test_a_mark_lies_on_the_top_of_what_its_cell_is_drawn_with_and_a_run_of_mat_
 
 
 def test_every_mark_s_kind_is_a_shape_of_its_own_in_its_own_colours():
-    for kind in ('snow_lumps', 'sand_dimples', 'floor_crack', 'gravel', 'door_mat', 'blue_carpet', 'floor_blot'):
+    for kind in ('snow_lumps', 'sand_dimples', 'floor_crack', 'door_mat', 'blue_carpet', 'floor_blot'):
         shape = make_zone.made_gates.parts(kind, 1)
         assert shape and all(name in make_zone.made_gates.OWN and box[3] <= 0.3 and -0.5 <= box[0] < box[1] <= 0.5 for name, box in shape), kind
 
@@ -7318,9 +7318,39 @@ def test_one_great_tree_of_three_cells_by_two_stands_once():
     zone = dict(zone='z', cells=['.....', '.###.', '.###.', '.....'], walls=['     ', ' ttt ', ' ttt ', '     '])
     dress = dict(floor=dict(ground='g'), wall='tree', wall_scale=0.5, wall_lift=0.0)
     stood = [p for p in make_zone.dressed(zone, dress, ground=False) if p['model'] == 'tree']
-    assert [(p['at'], p['scale'][0]) for p in stood] == [([2.5, 0.0, 2.0], 0.75)]
+    assert [(p['at'], p['scale'][0]) for p in stood] == [([2.5, 0.0, 2.0], 0.5)]
     wide = dict(zone='z', cells=['......', '.####.', '.####.', '......'], walls=['      ', ' tttt ', ' tttt ', '      '])
     assert len([p for p in make_zone.dressed(wide, dress, ground=False) if p['model'] == 'tree']) == 2, 'four wide: two trees of two, as before'
+
+
+def _trees_of(rows, walls):
+    zone = dict(zone='z', cells=rows, walls=walls)
+    dress = dict(floor=dict(ground='g'), wall='tree', wall_scale=0.5, wall_lift=0.0)
+    return sorted((p['at'], p['scale'][0]) for p in make_zone.dressed(zone, dress, ground=False) if p['model'] == 'tree')
+
+
+def test_a_lone_tree_drawn_over_three_columns_stands_once():
+    """BUG-5e1a7c48: Birth Island's tip has SEVEN tree cells, the crown's tip beside the three by two; four firs stood."""
+    rows = ['.....', '.###.', '.###.', '.###.', '.....']
+    assert _trees_of(rows, ['     ', ' ttt ', ' ttt ', ' ttt ', '     ']) == [([2.5, 0.0, 3.0], 0.5)]
+    tip = ['.....', '..#..', '.###.', '.###.', '.....']
+    assert _trees_of(tip, ['     ', '  t  ', ' ttt ', ' ttt ', '     ']) == [([2.5, 0.0, 3.0], 0.5)]
+
+
+def test_a_lone_pair_one_cell_over_the_other_stands_once():
+    assert _trees_of(['...', '.#.', '.#.', '...'], ['   ', ' t ', ' t ', '   ']) == [([1.5, 0.0, 2.0], 0.5)]
+
+
+def test_blocks_and_woods_keep_their_trees():
+    def shape(w, d):
+        rows = ['.' * (w + 2)] + ['.' + '#' * w + '.'] * d + ['.' * (w + 2)]
+        walls = [' ' * (w + 2)] + [' ' + 't' * w + ' '] * d + [' ' * (w + 2)]
+        return [at for at, _ in _trees_of(rows, walls)]
+    assert shape(2, 2) == [[2.0, 0.0, 2.0]]
+    assert shape(2, 3) == [[2.0, 0.0, 3.0]]
+    assert len(shape(4, 2)) == 2
+    assert len(shape(2, 4)) == 2
+    assert shape(1, 1) == [[1.5, 0.0, 1.5]]
 
 
 def test_a_window_on_a_gate_s_wall_keeps_clear_of_the_column_painted_in_the_wall():
@@ -7745,3 +7775,31 @@ def test_the_way_out_s_light_is_let_s_go_s_own_sheet_cut_from_its_cave(tmp_path,
     uri, used, wide, deep = make_zone.Pieces('', str(tmp_path), str(tmp_path)).way_sheet()
     assert (wide, deep) == (5.0, 3.0) and used and (tmp_path / uri).is_file()
     assert make_zone.Pieces('', str(tmp_path / 'nothing'), str(tmp_path)).way_sheet() is None
+
+
+def test_a_round_tree_keeps_the_leaf_cards_that_stand_within_its_crown():
+    """SAFARI's round trees were smooth green eggs: the crown's inner shell was cut and the leaf cards round it, further from the trunk than
+    half a cell, were left in the forest (BUG-5e1a7c52)."""
+    tri = lambda *p: struct.pack('<9f', *[c for q in p for c in q])
+    data = (tri((0, 0, 0), (40, 0, 0), (0, 600, 0))                  # the trunk
+            + tri((-150, 400, 0), (150, 400, 0), (0, 700, 40))       # the shell, 3 cells wide, reaching to the trunk
+            + tri((100, 500, 0), (140, 500, 0), (100, 540, 0))       # a leaf card 0.8 cells out, within the shell
+            + tri((400, 500, 0), (440, 500, 0), (400, 540, 0)))      # another tree's card, far outside it
+    model = dict(textures=[], materials=[dict(name='trunk'), dict(name='crown')], bones=[part()], groups=[dict(bone=0, mesh=0)],
+                 meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2]), dict(material=1, faces=list(range(3, 12)))],
+                              attrs=[dict(type=0, fmt=0, count=3)], data=data)])
+    tree = make_zone.one_tree(model, 'trunk', 'crown')[0]
+    assert [p['faces'] for p in tree['meshes'][0]['polys']] == [[0, 1, 2], [3, 4, 5, 6, 7, 8]]
+
+
+def test_a_scripted_walk_across_a_lone_tree_is_given_the_tree_s_top():
+    """D-2172: DEOXYS is walked down from behind Birth Island's one tree; on the shut cells under its crown it is drawn over the tree's top."""
+    rows = ['.....', '.###.', '.###.', '.###.', '.....', '.....', '.....']
+    zone = dict(zone='z', cells=rows, walls=['     ', ' ttt ', ' ttt ', ' ttt ', '     ', '     ', '     '])
+    cone = [(0.0, 1.5), (3.0, 0.0)]
+    dress = dict(floor=dict(ground='g'), wall='tree', wall_scale=0.5, wall_lift=0.0)
+    firs = [p for p in make_zone.dressed(zone, dress, ground=False) if p['model'] == 'tree']
+    down = lambda x: dict(steps=['down'] * 5, ends=[dict(**{'from': [x, 1], 'to': [x, 6]})])
+    assert make_zone.walked_over(zone, [down(2)], firs, cone) == [[2, 2, 150], [2, 3, 150]]
+    assert make_zone.walked_over(zone, [down(0)], firs, cone) == []
+    assert make_zone.walked_over(zone, [], firs, cone) == []

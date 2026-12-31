@@ -16,6 +16,7 @@ import dress2
 import gates
 import off_table
 import walks
+from world import added_cells
 import wall_kinds
 import zone_form
 
@@ -336,7 +337,6 @@ MARKS = {
     "seafoam_islands": {m: "snow_lumps" for m in (0x2CF, 0x2D7)},
     "mt_ember": {**{m: "floor_crack" for m in (0x2F0, 0x2F1)}, **{m: "sand_dimples" for m in (0x328, 0x329, 0x32A, 0x32B)},
                  **{m: "pale_specks" for m in (0x321, 0x323)}},
-    "sevii_islands_67": {m: "gravel" for m in (0x359, 0x35A)},
     "navel_rock": {m: "floor_blot" for m in (0x2D5, 0x2D6, 0x2DD, 0x2DE)},
     "rock_tunnel": {m: "floor_blot" for m in (0x2D5, 0x2D6, 0x2DD, 0x2DE)},      # Altering Cave's, in its own olive
 }
@@ -349,7 +349,7 @@ def marks_of(place):
         return []
     w = len(place["tiles"][0])
     found = ((i, MARKS.get(sets[int((c & 0x3FF) >= 640)], {}).get(c & 0x3FF)) for i, c in enumerate(place["cells"]))
-    return [[i % w, i // w, mark] for i, mark in found if mark]
+    return [[i % w, i // w, mark] for i, mark in found if mark and not added_cells.ground_tile(place["tilesets"], place["cells"][i] & 0x3FF)]      # ground or a thing on it, never both (BUG-5e1a7c48)
 
 
 def machine_of(tiles):
