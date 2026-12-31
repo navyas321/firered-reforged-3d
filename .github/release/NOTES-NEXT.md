@@ -37,7 +37,7 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - The window of the Route 16 gate house stands clear of the red pillar in the wall.
 - The cliff at a coast's corner ends on one edge from the water to the top.
 - The snow lumps, floor cracks, sand, door mats, the Route 16 gate's carpet and loose rocks FireRed draws are there again.
-- The Dotted Hole has the round grey marks on its floors again, and its rocks and rubble are white.
+- The Dotted Hole has the round grey marks on its floors again, and its rubble.
 - In caves, the light at a way out to the south is on the wall, not a pale square on the floor.
 - More tall cliff corners end on one edge, with no thin leaning piece beside them.
 - Braille messages on the way to the Ruby, in the Dotted Hole and in the Sapphire Room show as pale plates with yellow dots, not as rock.
@@ -68,7 +68,7 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - No black slab hangs over a counter in the Trainer Tower and a few other rooms.
 - The Safari Zone's raised ways have no pale band along their edges.
 - The odd white square on the floor beside the Ember Spa pool is gone.
-- The foam on sea rocks, shores and the feet of waterfalls is now drawn by Let's Go's own sum: whiter.
+- The foam on shores and at the feet of waterfalls is now drawn by Let's Go's own sum: whiter.
 - The white water beside the S.S. ANNE is now placed against her hull as she leaves.
 - The mist and foam at a waterfall's foot now spread to the pool's width and thin down into the water.
 - LORELEI's PIDGEOT and FEAROW sit on top of her shelves, where they were hidden behind them.
