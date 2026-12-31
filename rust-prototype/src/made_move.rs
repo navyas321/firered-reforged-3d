@@ -5914,6 +5914,22 @@ mod tests {
         assert_eq!(ended.sprites(20., anchor).len(), 1);
     }
 
+    /// BUG-5e1a7ca7: SKY ATTACK's pale rim follows its set and its file marks it to fade at a stop; it went out in one picture.
+    #[test]
+    fn a_follower_marked_to_fade_at_a_stop_fades_and_does_not_go_at_once() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":100,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"},
+                {"at":10,"to":10,"do":"particle_stop","handle":1}]},
+              "files":{"f":[{"count":1,"every":4,"duration":60,"life":100,"size":[5,5,5],"follows":true,"fade_out":20}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let alphas = |frame: f32| m.sprites(frame, anchor).iter().map(|s| s.rgba[3]).collect::<Vec<_>>();
+        let (before, half) = (alphas(9.), alphas(20.));
+        assert_eq!((before.len(), half.len()), (3, 3), "born at 0, 4 and 8, and no more after the stop");
+        assert!(half.iter().zip(&before).all(|(a, b)| (a - b / 2.).abs() < 0.02), "half way through its fade: {half:?} of {before:?}");
+        assert!(alphas(31.).is_empty(), "gone when its fade is over");
+    }
+
     /// TAKE DOWN's `aura_org` as made (one every 4 frames, 20 frames of life, held on the set), run to its step's end: without the
     /// move's stop it goes on the whole step, with the stop at 88 it is gone from there.
     #[test]
