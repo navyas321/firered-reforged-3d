@@ -107,14 +107,7 @@ def parts(kind, length):
     if kind == 'snow_cap':      # the snow on an ice cave's rock: one round soft dome, its rim under its crown (BUG-5e1a7c4b)
         return [('snow', Heap(-0.26, 0.26, 0.0, 0.16, -0.26, 0.26))]
     if kind == 'wall_pool':      # a half-round pool, its straight side on the wall (z 0), and the thread of water down the rock over it
-        out = [('pool', (-0.04, 0.04, 0.0, 1.0, 0.02, 0.06))]
-        for k in range(8):
-            z0, z1 = k * 0.0625, (k + 1) * 0.0625
-            half = math.sqrt(max(0.0, 1.0 - ((z0 + z1) / 2 / 0.5) ** 2))
-            out.append(('pool', (-half, half, 0.0, 0.012, z0, z1)))
-            if k < 5:
-                out.append(('pool_light', (-half * 0.6, half * 0.6, 0.012, 0.016, z0, z1)))
-        return out
+        return [('pool', (-0.04, 0.04, 0.0, 1.0, 0.02, 0.06)), ('pool', HalfDisc(1.0, 0.5, 0.012)), ('pool_light', HalfDisc(0.6, 0.32, 0.016))]
     if kind == 'side_niche':      # a cave's side way: one black opening lying in the wall's own face, rock above and beside (BUG-5e1a7c50)
         return [('niche_back', Opening(-0.3, 0.3))]
     if kind == 'floor_hole':      # a dark mouth in the floor with a broken rim about it
@@ -224,6 +217,16 @@ class Heap(tuple):
 
     def __new__(cls, *box):
         return super().__new__(cls, box)
+
+
+class HalfDisc(tuple):
+    """A flat half round on the ground: its straight side on z 0, `across` cells to each side, `out` cells from the side, `y` high."""
+
+    def __new__(cls, across, out, y, sides=16):
+        rim = [(across * math.cos(math.pi * (sides - k) / sides), y, out * math.sin(math.pi * (sides - k) / sides)) for k in range(sides + 1)]
+        self = super().__new__(cls, (-across, across, 0.0, y, 0.0, out))
+        self.quads = [([(0, 1, 0)] * 4, [(0.0, y, 0.0)] + rim[k:k + 3]) for k in range(0, sides, 2)]
+        return self
 
 
 def heap_faces(x0, x1, y0, y1, z0, z1, sides=14, rings=4):

@@ -7825,8 +7825,12 @@ def test_a_wall_pool_lies_half_round_at_the_wall_with_its_thread_of_water_up_it(
     assert {n for n, _ in parts} == {'pool', 'pool_light'}
     flat = [b for _, b in parts if b[3] <= 0.03]
     assert min(b[0] for b in flat) <= -0.9 and max(b[1] for b in flat) >= 0.9 and min(b[4] for b in flat) >= 0 and max(b[5] for b in flat) <= 0.6
-    widths = [b[1] - b[0] for b in sorted(flat, key=lambda b: b[4]) if b[2] == 0.0]
-    assert widths == sorted(widths, reverse=True) and widths[0] > 2 * widths[-1], 'half round: widest at the wall'
+    for name, b in parts:
+        if b[3] <= 0.03:      # a smooth half round, no square steps: every corner but the middle lies on the half ellipse of its own ring
+            rim = [c for _, four in b.quads for c in four[1:]]
+            assert all(abs((x / b[1]) ** 2 + (z / b[5]) ** 2 - 1) < 1e-6 for x, _, z in rim), name
+            assert len({round(x, 3) for x, _, _ in rim}) >= 16, name
+    assert [b[1] for n, b in parts if n == 'pool_light'] == [0.6], 'the paler ring inside'
     assert [b for _, b in parts if b[3] >= 0.9 and b[5] <= 0.1], 'the thread on the wall'
     class Pieces:
         low = {}
