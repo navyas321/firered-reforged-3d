@@ -363,11 +363,12 @@ class MemoryGate:
             import field_peaks
             self.shipped = {'world:%s' % m: b for m, b in field_peaks.WORLD.items()}
 
-    def measure(self, peak, unit=None):
-        """A unit's peak. `unit` (a name): the unit's own peak is kept by name too (read_units), so the next run reserves each unit's own figure."""
+    def measure(self, peak, unit=None, own=None):
+        """A unit's peak. `unit` (a name): the unit's own peak `own` (`_measured`'s third; its worker's lifetime `peak` without one) is kept by
+        name too (read_units), so the next run reserves each unit's own figure, not what an earlier unit of the same worker held."""
         self.measured = max(self.measured, peak)
         if unit is not None:
-            self.own[unit] = int(peak)
+            self.own[unit] = int(own or peak)
             write_units(self.kept_file, self.own)
         if self.kept_file and self.measured > self.kept:
             self.kept = self.measured
@@ -729,42 +730,81 @@ def _died(seen, e):
                       'error is in the log above (%s)' % (', '.join('pid %d, exit code %s' % x for x in ended) or 'none seen ended yet', e))
 
 
+# A unit passed over this many times by later units that fitted is asked alone until it starts: the largest is never starved.
+PASSED_OVER = 8
+
+
+class Queue:
+    """The units still to start, in their order. The first that the gate lets start goes (a small one does not wait behind a large one that
+    memory does not hold), until one has been passed over PASSED_OVER times: then it alone is asked. With nothing running the gate lets the
+    first start whatever its figure, so the run always goes on."""
+
+    def __init__(self, count):
+        self.waiting, self.passed = list(range(count)), {}
+
+    def __bool__(self):
+        return bool(self.waiting)
+
+    def take(self, figure_of, asks, refused):
+        """The unit that starts now, taken off the queue, or None. `figure_of(i)`: the unit's figure (None: not known); `asks(i)`: whether the
+        gate lets it start; `refused(i)`: told of each it did not. A figure no smaller than one already refused is not asked again."""
+        least = None
+        for place, i in enumerate(self.waiting):
+            figure = figure_of(i)
+            if least is None or (figure is not None and figure < least):
+                if asks(i):
+                    for passed in self.waiting[:place]:
+                        self.passed[passed] = self.passed.get(passed, 0) + 1
+                    del self.waiting[place]
+                    return i
+                refused(i)
+                if figure is None:      # the same figure for every unit: none later fits either
+                    return None
+                least = figure
+            if self.passed.get(i, 0) >= PASSED_OVER:
+                return None
+        return None
+
+
 def _run_gated(func, units, n, started, finished, initializer, initargs, results, gate=None, unit_key=None, fresh=False, peak_line=None):
     """run_ordered(memory=True) with more than one process: the units handed out one by one as MemoryGate lets them start."""
     pids = multiprocessing.get_context('spawn').Queue()
     name = gate or getattr(func, '__name__', 'units')
-    gate, procs, futures, nxt, seen = MemoryGate(gate), {}, {}, 0, {}
+    gate, procs, futures, queued, seen = MemoryGate(gate), {}, {}, Queue(len(units)), {}
     # D-1466: what held the pool back, for its `timing:` line: each unit's seconds from handed out to back, and the seconds a unit waited.
     began, out_at, ran, held_worker, held_memory = time.monotonic(), {}, 0.0, 0.0, 0.0
     figures = GateFigures()
     try:
         with pool(n, initializer, initargs, pids, fresh) as ex:
             try:
-                while nxt < len(units) or futures:
+                while queued or futures:
                     while True:
                         try:
                             pid = pids.get_nowait()
                         except queue.Empty:
                             break
                         procs[pid] = ProcessMemory(pid)
-                    def asks():
+                    def figure_of(i):
+                        return None if unit_key is None else gate.figure_for(unit_key(units[i]))
+
+                    def asks(i):
                         if unit_key is None:
                             return gate.may_start(len(futures), list(procs.values()))
-                        return gate.may_start(len(futures), list(procs.values()), figure=gate.figure_for(unit_key(units[nxt])),
-                                              running_figures=[gate.figure_for(unit_key(units[i])) for i in futures.values()])
-                    while nxt < len(units) and len(futures) < n and asks():
+                        return gate.may_start(len(futures), list(procs.values()), figure=figure_of(i),
+                                              running_figures=[figure_of(j) for j in futures.values()])
+                    while queued and len(futures) < n:
+                        i = queued.take(figure_of, asks, lambda j: figures.refused(j, time.monotonic()))
+                        if i is None:
+                            break
                         if started:
-                            started(nxt, units[nxt])
-                        futures[ex.submit(_measured, func, units[nxt])] = nxt
-                        out_at[nxt] = time.monotonic()
-                        figures.started(nxt, out_at[nxt])
+                            started(i, units[i])
+                        futures[ex.submit(_measured, func, units[i])] = i
+                        out_at[i] = time.monotonic()
+                        figures.started(i, out_at[i])
                         seen.update(ex._processes)
-                        nxt += 1
                     # Held back by memory, the gate is asked again each second (other programs may let memory go); else the next result.
-                    waits_for = None if nxt >= len(units) else 'worker' if len(futures) >= n else 'memory'
+                    waits_for = None if not queued else 'worker' if len(futures) >= n else 'memory'
                     since = time.monotonic()
-                    if waits_for == 'memory':
-                        figures.refused(nxt, since)
                     figures.free(free_memory())
                     done, _ = concurrent.futures.wait(futures, timeout=1.0,      # a look at the memory each second, to the last unit
                                                       return_when=concurrent.futures.FIRST_COMPLETED)
@@ -777,11 +817,11 @@ def _run_gated(func, units, n, started, finished, initializer, initargs, results
                         ran += time.monotonic() - out_at.pop(i)
                         results[i], peak, own = fut.result()
                         figures.own = max(figures.own, own)
-                        gate.measure(peak, unit=None if unit_key is None else unit_key(units[i]))
+                        gate.measure(peak, unit=None if unit_key is None else unit_key(units[i]), own=own)
                         if peak_line:
                             memory_line(peak_line, units[i], peak)
                         if unit_key is not None:      # the log keeps each unit's own peak: what start figures are taken from (field_peaks.py)
-                            print('unit memory: %s %d bytes at most' % (unit_key(units[i]), peak), flush=True)
+                            print('unit memory: %s %d bytes at most' % (unit_key(units[i]), own), flush=True)
                         if finished:
                             finished(i, units[i], results[i])
             except concurrent.futures.process.BrokenProcessPool as e:
