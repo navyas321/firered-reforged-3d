@@ -579,6 +579,8 @@ pub struct Emitter {
     pub rate: f32,
     /// Brilliant Diamond: particles a unit of the emitter's own way, where it fires as it travels.
     pub per_unit: f32,
+    /// Let's Go: the least and the most way counted in one frame (the file's units; no most: all of it).
+    pub way: [f32; 2],
     pub more_bursts: Vec<[f32; 2]>,
     #[serde(rename = "loop")]
     pub again: bool,
@@ -1828,7 +1830,13 @@ fn trail(e: &Emitter, start: f32, frame: f32, last: f32, at: &dyn Fn(f32) -> [f3
     while before < end {
         let now = (before + 1.).min(end);
         let there = at(now);
-        let way = (0..3).map(|i| (there[i] - was[i]).powi(2)).sum::<f32>().sqrt() / UNIT * e.per_unit;
+        let mut moved = (0..3).map(|i| (there[i] - was[i]).powi(2)).sum::<f32>().sqrt() / UNIT;
+        // The file holds the way counted in a frame between two words (D-2332); what is born of it lies along the frame's whole way.
+        // One that stands still bears none.
+        if e.way[1] > 0. && moved > 1e-3 {
+            moved = moved.max(e.way[0]).min(e.way[1]);
+        }
+        let way = moved * e.per_unit;
         while (fired as f32) + 1. <= gone + way + 1e-3 && (fired as usize) < 10 * MOST {
             let born = before + (now - before) * ((fired as f32 + 1. - gone) / way).clamp(0., 1.);
             if frame - born < keep {
