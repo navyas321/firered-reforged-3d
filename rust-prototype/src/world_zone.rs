@@ -995,6 +995,11 @@ pub fn rest_top(folder: &Path, zone: &str, cell: Cell, floor: f32, doll: bool) -
     [(cell, FURNITURE_MOST), (below, SHELF_MOST)].into_iter().take(if doll { 2 } else { 1 }).find_map(|(at, most)| said("tops", at, most).or_else(|| said("solid", at, most)).map(|top| (top, at)))
 }
 
+/// Where a doll on `cell` rests, and the cell it is drawn on: `rest_top`, and `walked` is whether FireRed walks that cell.
+pub fn doll_top(folder: &Path, zone: &str, cell: Cell, floor: f32, walked: bool) -> Option<(f32, Cell)> {
+    rest_top(folder, zone, cell, floor, !walked)
+}
+
 /// Reads `zone`'s faces for `face_under` now: asked on a task while the player walks to the zone, so that the frame that crosses
 /// into it reads no file (BUG-24511ded).
 pub fn warm_faces(folder: &Path, zone: &str) {
@@ -1785,6 +1790,20 @@ mod tests {
         };
         assert_eq!(with("wall"), 4, "a wall's faces are solid");
         assert_eq!(with("wall_fourthwall"), 2, "the fourth wall's are not read");
+    }
+
+    #[test]
+    fn a_doll_stands_on_the_made_piece_in_its_cell_whether_the_cell_is_walked_or_not() {
+        let dir = std::env::temp_dir().join(format!("fr3d-doll-top-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        std::fs::write(dir.join("models").join("house.json"), r#"{"solid": [[0, 3, 74], [0, 2, 74], [9, 1, 230], [4, 5, 74]]}"#).unwrap();
+        let doll = |x, y, walked| doll_top(&dir, "house", Cell(x, y), 0., walked);
+        // BUG-5e1a7c31: JIGGLYPUFF stands on a cell FireRed walks, with a piece 0.74 high in it
+        assert_eq!(doll(0, 3, true), Some((0.74, Cell(0, 3))), "walked, a piece in the cell: on its top");
+        assert_eq!(doll(1, 5, true), None, "walked and bare: the floor");
+        assert_eq!(doll(4, 4, true), None, "a walked cell takes nothing from the one south of it");
+        assert_eq!(doll(9, 0, false), Some((2.3, Cell(9, 1))), "the wall row's doll on the tall shelf south of it");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// LORELEI's dolls stood on the floor behind the lockers: a doll of the wall row rests on the piece south of it, at its highest
