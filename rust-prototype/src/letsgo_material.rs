@@ -405,6 +405,7 @@ impl Plugin for FadeUpload {
             .add_plugins((ExtractResourcePlugin::<FadeLine>::default(), ExtractResourcePlugin::<FadeBuffer>::default(), ExtractResourcePlugin::<NearTable>::default()));
         if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
             render.add_systems(bevy::render::Render, (upload_fade, upload_near).in_set(bevy::render::RenderSystems::Prepare));
+            render.add_systems(bevy::render::Render, steady_see_through.after(bevy::render::RenderSystems::Queue).before(bevy::render::RenderSystems::PhaseSort));
         }
     }
 }
@@ -1426,6 +1427,7 @@ pub(super) fn swap(
         let (mode, colour_added_whole, unknown) = built_blend(lg, kind, blend5, std.alpha_mode);
         std.alpha_mode = mode;
         std.depth_bias += soil_bias(kind, std.alpha_mode);
+        std.depth_bias += object_bias(kind, lg["blend5"].as_bool().unwrap_or(false), std.alpha_mode);
         if colour_added_whole {
             std.base_color.set_alpha(0.);
         }
@@ -2396,13 +2398,26 @@ fn soil_bias(kind: u32, mode: AlphaMode) -> f32 {
     if kind == 1 && matches!(mode, AlphaMode::Blend) { SOIL_FIRST } else { 0. }
 }
 
-/// Stub.
-fn object_bias(_kind: u32, _blend5: bool, _mode: AlphaMode) -> f32 {
-    0.
+/// BUG-5e1a7c70: a see-through object laid on the ground (a cave mouth's light) is drawn after the ground's own see-through bands:
+/// a band drawn over it showed its dark edge as a line. Under 1, so the polygon offset is as it was.
+const OBJECT_OVER_GROUND: f32 = 0.5;
+fn object_bias(kind: u32, blend5: bool, mode: AlphaMode) -> f32 {
+    if kind == 0 && matches!(mode, AlphaMode::Blend) && is_overlay_decal(kind, blend5, mode) { OBJECT_OVER_GROUND } else { 0. }
 }
 
-/// Stub.
-fn ties_in_order<T>(_items: &mut [T], _of: impl Fn(&T) -> u64) {}
+/// BUG-5e1a7c70: every piece of a made place loads at one point, so its see-through pieces have one sort distance; the engine's sort is
+/// stable and keeps the order it was handed, which the visibility threads change from picture to picture. Equal ones are put in one order
+/// (by entity) ahead of it.
+fn ties_in_order<T>(items: &mut [T], of: impl Fn(&T) -> u64) {
+    items.sort_by_key(of);
+}
+
+fn steady_see_through(mut phases: ResMut<bevy::render::render_phase::ViewSortedRenderPhases<bevy::core_pipeline::core_3d::Transparent3d>>) {
+    use bevy::render::render_phase::PhaseItem;
+    for phase in phases.values_mut() {
+        ties_in_order(&mut phase.items, |item| item.main_entity().id().to_bits());
+    }
+}
 
 #[cfg(test)]
 mod steady_order_tests {
