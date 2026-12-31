@@ -34,3 +34,6 @@ The rock of caves and cliffs looks more like Let's Go's. The list below is every
 
 - In MT. MOON and other caves, the low rows of stones by the paths look like stone instead of flat dirt.
 - Cliff edges on the routes and in VIRIDIAN FOREST show their rock, as in Let's Go.
+- In the free walk, doors, stairs, ledges and boulders answer wherever you walk across them.
+- The SEAGALLOP's crossing shows real harbour water, and the S.S. ANNE has foam at her hull.
+- Moves: WRAP, DIG, SOLAR BEAM, HAMMER ARM and PSYBEAM look more like the games they come from, and no rock stands in the way of a move's view.
