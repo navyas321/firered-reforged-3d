@@ -163,7 +163,7 @@ not give, or the reader does not know in that game, is left out.
 | `life_over` | Let's Go: a particle's life by those frames, `[[frame, life]]`, at birth |
 | `speed` | units a frame outward from its shape |
 | `push`, `direction` | Let's Go: units a frame along `direction` |
-| `parts` | Let's Go: the circle in this many equal parts, a particle to each in turn (said with `outward`) |
+| `parts` | the circle in this many equal parts, a particle to each in turn (Let's Go: its circle in equal parts; Brilliant Diamond: arc mode 3, BurstSpread) |
 | `outward` | Let's Go: units a frame out from the emitter's upright axis, before its tilt, worn by the drag (a reading) |
 | `fall` | `[x, y, z]` units a frame added to the speed each frame (falling, or rising) |
 | `fall_whole` | the emitter's own program works the fall out: over the frames as a whole (g t^2/2; with drag its integral), not frame by frame |
@@ -171,9 +171,11 @@ not give, or the reader does not know in that game, is left out.
 | `drag` | the share of its speed a particle keeps each frame (Let's Go; Brilliant Diamond: its limit of nothing, `1 - dampen`) |
 | `damps_all` | Brilliant Diamond: `drag` is of the speed laid on over the life (`velocity`, `radial`) too |
 | `spin`, `spin_random`, `spin_drag` | Let's Go: radians a frame, the width of the random part about it, the share kept each frame |
-| `spin_across` | a mesh's spin about x and y, `[[a frame, by chance], [the same]]` (read; the player does not turn by it yet) |
+| `spin_across` | a mesh's spin about x and y, `[[a frame, by chance], [the same]]` |
+| `spin_keys`, `spin_across_keys`, `..._low` | Brilliant Diamond: a turn over life given as a curve: `[[share of life, share of the spin], ...]` (across: one list for x, one for y, empty where that axis has none); the turn so far is the sum of spin times the curve. `_low`: the lower of two curves, each particle between by its dice |
 | `blend` | how the picture is laid on: `over`, `add`, `subtract`, `screen`, `multiply` |
 | `bright` | the colour is multiplied by this (Let's Go: likely) |
+| `lit_rim` | Let's Go: the emitter's program adds its second colour by the rim: `[from, to, power, strength]`; the factor is (1 - smoothstep(from, to, facing))^power x strength, facing being how squarely the surface is to the eye (made_move.rs `rim_at`) |
 | `order` | Brilliant Diamond: the renderer's sorting number; of one file's parts the lower one is drawn over; left out at 0 |
 | `picture_power` | Brilliant Diamond: the picture's colour is raised to this before the two colours meet (`_TexRgbPowRef`, a reading from the name) |
 | `shape`, `arc` | born in a `point`, on a `circle`, in a `disc`, on a `sphere`, in a `ball`, on a `cylinder`, in a `drum`, on a `box`, in a `block`, on a `line` (`line_z`: Let's Go's, along the emitter's z) or `rectangle` (Brilliant Diamond also `hemisphere`, `cone`, `donut`), a `mesh`, at its `points`; `arc` radians of the round ones, when not the whole way, and `arc_from` the angle it starts at (none: straight ahead); on a `sphere` or `ball` the arc counts where `arc_from` is said |
@@ -234,7 +236,7 @@ not give, or the reader does not know in that game, is left out.
 | `ground` | Let's Go's stop on a plane (`FCOL`): `{at, keep, hits, slide, kind, world}`: the plane is `at` record units over the battle floor (`world`) or over the emitter's own point; a particle coming down on it bounces (its upright way turned over times `keep`, its level ways times `slide`) until `hits` are spent, or rests at the first hit (`kind` 1), and lies there to the end of its life |
 | `floor` | a particle of this emitter ends where it comes down on this height (record units from the effect's root): one level plane that takes its whole life (Brilliant Diamond's collision) |
 | `bounce` | with `floor`: `[speed kept, life lost]`: a particle that comes down on the floor does not end there. It hops once by that share of the speed it came down with, then lies (it keeps its way along the floor), and each time it meets the floor it loses that share of its life (lying: every frame). Brilliant Diamond's collision with one level plane |
-| `born_of` | a child emitter: `{emitter, at, inherit, hit}` (`hit`: born only where the parent's particle ends on its `floor`): its parent's place in the list, the share of each parent particle's life at which this one starts from it (0 as it is born, 1 as it dies), and what it takes over then (`rotation`, `colour` with its alpha (Let's Go: the maker writes the parent's colour into the child's record IN PLACE of the child's own and lists no `colour`), `size`: it grows with the parent's as that stands at its birth, and Let's Go's file then has the maker write its own `size` from the parent's); its own delay, count, `every` and bursts run from there, at where that particle then is. Let's Go: the start share and what it takes over are readings, and it goes on as long as the parent particle lives; a child of such a child is born from that one's particles in turn (two generations, no more) |
+| `born_of` | a child emitter: `{emitter, at, inherit, hit}` (`hit`: born only where the parent's particle ends on its `floor`): its parent's place in the list, the share of each parent particle's life at which this one starts from it (0 as it is born, 1 as it dies), and what it takes over then (`rotation`, `colour` with its alpha (Let's Go: the maker writes the parent's colour into the child's record IN PLACE of the child's own and lists no `colour`), `size`: it grows with the parent's as that stands at its birth, and Let's Go's file then has the maker write its own `size` from the parent's); its own delay, count, `every` and bursts run from there, at where that particle then is. Let's Go: the start share and what it takes over are readings, and it goes on as long as the parent particle lives, unless it is marked once (then for its own Duration); its own movement keys (`path`) count from the frame the parent's particle bears it; a child of such a child is born from that one's particles in turn (two generations, no more) |
 
 The pictures and their sheet of cells are read by `lg_particle.py` (Let's Go).
 
@@ -285,3 +287,7 @@ An added card of it takes from what is behind where it is below nothing, and the
 
 `converge` (Let's Go, the field `FCOV`): the share of its way to its emitter's middle a particle covers each frame; its offset is
 multiplied by (1 - converge) to the power of its age.
+
+`flicker` (Let's Go): {`depth`, `cycle`, `chance`, `start`, `wave` "cosine" | "saw" | "square", `size`, `alpha`}. With p = (age + `start`) /
+`cycle` + the particle's own chance number x `chance`, the factor is 1 - depth x (0.5 + 0.5 cos 2 pi p), |1 - depth x frac p| or
+(|1 - depth| while frac p < 0.5, else 1); it multiplies the particle's size where `size`, its alpha where `alpha`.
