@@ -4890,6 +4890,16 @@ mod tests {
         assert!(down(true) < 0. && (down(false) / down(true) - 60.).abs() < 0.01, "{} {}", down(false), down(true));
     }
 
+    /// RAPID SPIN's streaks (BUG-5e1a7bea): a strip two and a half pictures long in its life runs off its end, a whole picture by two
+    /// fifths of the life.
+    #[test]
+    fn a_strip_s_picture_runs_off_its_end_over_its_life() {
+        let one = Place { times: [1.5, 1.], at: [0.77, 0.], slide: [-2.5, 0.], ..Default::default() };
+        let from = |t: f32| placed(&[one], t, 0.5, [2.; 6]).0[0][2];
+        let (born, later) = (from(0.), from(0.4));
+        assert!((later - born - 1.).abs() < 1e-5 && (0. ..2.).contains(&born) && (0. ..2.).contains(&later), "{born} {later}");
+    }
+
     /// A guard: a Brilliant Diamond mesh is pushed and laid as a card is (no check of the mesh stands in the way).
     #[test]
     fn a_mesh_with_places_and_a_shift_lies_by_them() {
