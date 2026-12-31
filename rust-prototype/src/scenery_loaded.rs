@@ -781,7 +781,7 @@ pub(super) fn track(
         out.bare_at = now.extracts;
     }
     out.bare = drawn;
-    out.room_up = drawn && now.done_since(out.bare_at);
+    out.room_up = drawn && now.lifts_since(out.bare_at);
     if out.map != map || out.loaded != loaded || out.waiting != waiting || out.failed != failed {
         out.map = map;
         out.loaded = loaded;
