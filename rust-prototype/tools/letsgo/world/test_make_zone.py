@@ -6205,8 +6205,9 @@ def test_a_cave_gate_stands_in_the_rock_and_is_dark_inside():
         def building(self, source, to, *cut):
             return 'pieces/gate.glb', set(), (-2.16, -3.16, 2.16, 0.72), 0.0, None
 
-        def doorway(self, *a, black=False):
-            return 'pieces/%s.glb' % ('dark' if black else 'pale'), {'pictures/dark.ktx2'}, -1.05
+        def doorway(self, *a, black=False, dim=1.0):
+            # (the shade asked, not flat black: Let's Go's own opening is a dark teal the path fades into)
+            return 'pieces/%s.glb' % ('dark' if dim == make_zone.MOUTH_LIT and not black else 'pale'), {'pictures/dark.ktx2'}, -1.05
 
         def piece(self, *a, **k):
             return None
@@ -6218,7 +6219,7 @@ def test_a_cave_gate_stands_in_the_rock_and_is_dark_inside():
     assert middle == pytest.approx(4.5) and 1.6 < dark['scale'][0] < 1.77      # on the door cell, not past the gate's posts
     gate = next(r for r in rows if r['model'] == 'pieces/gate.glb')
     assert gate['at'][0] == pytest.approx(4.5 + make_zone.GATE_EAST * gate['scale'][0]) and dark['at'][0] == pytest.approx(4.5 + (make_zone.GATE_EAST + make_zone.GATE_MOUTH[0]) * gate['scale'][0])
-    # black from the arch inwards: a box whose mouth stood at the gate's front was a pale frame out of the gateway (BUG-5e1a7bc5)
+    # dark from the arch inwards: a box whose mouth stood at the gate's front was a pale frame out of the gateway (BUG-5e1a7bc5)
     front, arch = dark['at'][2] + depth / 2, gate['at'][2] + make_zone.GATE_MOUTH[4] * gate['scale'][0]
     assert front == pytest.approx(arch, abs=1e-3) and make_zone.GATE_MOUTH[4] <= -1.25 and depth >= 0.9
     assert 'pictures/dark.ktx2' in files
