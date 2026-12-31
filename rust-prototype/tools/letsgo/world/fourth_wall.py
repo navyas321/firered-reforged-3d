@@ -16,6 +16,11 @@ EPS = 0.02
 PROUD = 0.3      # cells
 
 
+# how high the way out stands open, cells: over RED's cap (1.47) as the camera sees him from half a cell behind the wall, at play's 0.42 rad and
+# the steeper rooms (BUG-5e1a7c5d: the lintel cut his cap); a lower wall keeps a lintel a tenth under its own top
+DOOR = 2.2
+
+
 def read(data):
     """(the glb's JSON, its bytes) as they stand."""
     size = struct.unpack_from('<I', data, 12)[0]
@@ -321,7 +326,7 @@ def running(piece):
     return {material: sorted(all_)[len(all_) // 2] for material, all_ in found.items()}
 
 
-def add(data, zone, door_tall=made_rooms.DOORWAY):
+def add(data, zone, door_tall=DOOR):
     """`data` (models/<zone>.glb) with the room's fourth wall, or as it is: no room or gate house, under the sky, water to the south, or no box
     (no black sheet, no wall to copy). The fourth wall is the plainest wall the room has: a plain cell of the west wall, of the east, of the
     north turned half round; where no cell is plain, the north wall whole (a room with none: the longer side wall)."""
@@ -364,6 +369,7 @@ def add(data, zone, door_tall=made_rooms.DOORWAY):
         source = 'whole'
         piece, length, high = found
     height = max(high, max((c['POSITION'][1] for m, t in tris if m == black for c in t), default=0))
+    door_tall = min(door_tall, height - 0.1)
     left = walls['w']['at'] if walls['w'] else float(first)
     right = walls['e']['at'] if walls['e'] else float(last + 1)
     new = {}      # material -> triangles
@@ -393,6 +399,9 @@ def add(data, zone, door_tall=made_rooms.DOORWAY):
         for t, _ in parts:
             lay(material, t)
 
+    # the wall's face may stand behind its own line (a panel in its frame): the side walls and the south wall run that far past their
+    # meeting, or each stops short of the other's face and a slit shows the dark up the corner
+    over = max([c['POSITION'][2] for _, t in piece for c in t if all(v['NORMAL'][2] < -0.7 for v in t) and c['POSITION'][2] <= 0.1] + [0.0]) if source != 'whole' else 0.0      # (rough rock is thick and uneven: left as it was)
     run = running(piece)
 
     def on(material, tri, k):
@@ -418,14 +427,14 @@ def add(data, zone, door_tall=made_rooms.DOORWAY):
         for offset in offsets:
             line = line_of(math.floor(offset + length / 2))
             for material, tri in piece:
-                poly = clipped(clipped(placed(material, tri, offset, line), 0, left, 1), 0, right, -1)
+                poly = clipped(clipped(placed(material, tri, offset, line), 0, left - over, 1), 0, right + over, -1)
                 for f in fan(poly) if len(poly) >= 3 else ():
                     south(material, f, line)
     else:
-        for x in range(math.floor(left + 1e-4), math.ceil(right - 1e-4)):
+        for x in range(math.floor(left - over + 1e-4), math.ceil(right + over - 1e-4)):
             line = line_of(x)
             for material, tri in piece:
-                poly = clipped(clipped(placed(material, tri, x, line), 0, left, 1), 0, right, -1)
+                poly = clipped(clipped(placed(material, tri, x, line), 0, left - over, 1), 0, right + over, -1)
                 for t in fan(poly) if len(poly) >= 3 else ():
                     south(material, t, line)
     # a side wall that stops short of the south line is carried on to it with a length of the south wall's own piece
@@ -435,8 +444,8 @@ def add(data, zone, door_tall=made_rooms.DOORWAY):
             continue
         line = lines[first if side == 'w' else last]
         z, sign, at = wall['hi'], 1 if side == 'w' else -1, wall['at']
-        while z < line - 1e-6:
-            step = min(1.0, length, line - z)
+        while z < line + over - 1e-6:
+            step = min(1.0, length, line + over - z)
             for material, tri in piece:
                 poly = clipped(on(material, tri, z - wall['hi']), 0, step, -1)
                 for t in fan(poly) if len(poly) >= 3 else ():
