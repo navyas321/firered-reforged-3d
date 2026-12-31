@@ -226,7 +226,7 @@ mod tests {
         assert_eq!((from, way), (Cell(55, 3), EAST));
         assert!(actors.push_boulder(from, way));
         let mut settled = 0;
-        for _ in 0..crate::strength::PUSH_FRAMES + 2 {
+        for _ in 0..crate::strength::TRUCK_PUSH_FRAMES + 2 {
             game.tick(&world, Input::default());
             actors.tick(&scripts, &mut game, &Around { world: &world, frozen: false, selected: 0 }).unwrap();
             if settle(&mut actors, &mut state) {
@@ -287,7 +287,7 @@ mod tests {
         assert!(actors.push_boulder(from, way));
         let answers = |actors: &Actors| actors.actors.iter().any(|a| a.present && a.object.script == "OwnScene_MewSwitch");
         let (mut xs, mut settled) = (vec![of(&actors, "MEW_TRUCK").unwrap().1[0]], false);
-        for _ in 0..crate::strength::PUSH_FRAMES + 2 {
+        for _ in 0..crate::strength::TRUCK_PUSH_FRAMES + 2 {
             game.tick(&world, Input::default());
             actors.tick(&scripts, &mut game, &Around { world: &world, frozen: false, selected: 0 }).unwrap();
             if settle(&mut actors, &mut state) {
@@ -375,3 +375,7 @@ mod stand_tests {
         assert!((origin[1] + size * lo[1]).abs() < 1e-4, "on the ground");
     }
 }
+
+#[cfg(test)]
+#[path = "mew_truck_push_test.rs"]
+mod push_test;

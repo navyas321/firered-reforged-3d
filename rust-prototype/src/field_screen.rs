@@ -8873,7 +8873,7 @@ mod map_load_tests {
         let (from, way) = simulation.game.pending_push.take().expect("the push begins");
         assert!(field.actors.push_boulder(from, way));
         let stands = |field: &Field, script: &str| field.actors.actors.iter().find(|a| a.present && a.object.script == script).map(|a| a.at);
-        for _ in 0..firered_native_prototype::strength::PUSH_FRAMES + 8 {
+        for _ in 0..firered_native_prototype::strength::TRUCK_PUSH_FRAMES + 8 {
             simulation.game.tick(&simulation.world, Input::default());
             field.scene(&mut simulation, &mut session, true).unwrap();
             // (the field moves its people once a frame, then surf_field asks after the truck)

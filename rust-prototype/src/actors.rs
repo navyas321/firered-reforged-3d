@@ -1174,7 +1174,7 @@ impl Actors {
         let Some(a) = self.actors.iter_mut().find(|a| a.present && a.at == at && a.task.is_none() && a.walk.step.is_none() && crate::mew_truck::is_pushable_script(&a.object.script)) else {
             return false;
         };
-        let frames = u16::from(crate::strength::PUSH_FRAMES);
+        let frames = u16::from(crate::strength::push_frames(&a.object.script));
         let to = at.offset(d);
         a.at = to;
         a.walk.step = Some(Stride { from: at, to, remaining: frames, duration: frames });
