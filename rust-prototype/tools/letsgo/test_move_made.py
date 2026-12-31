@@ -2824,6 +2824,15 @@ def test_a_shifted_meshs_pictures_are_laid_as_any_meshs():
     assert shift['slide_chance'] == [[1.0, 1.0], [0.0, 0.0]]
 
 
+def test_a_worn_sheet_lent_by_another_file_is_told_its_words_too(monkeypatch):
+    """BUG-5e1a7c59: WRAP's second ring wears a sheet its own particle file only names by number."""
+    def read(data, names=None):
+        slot = {'slot': 1, 'worn': ['held', 3]}
+        return {'emitters': [{'unnamed': [(1, 5)], 'slots': [slot] if names and 5 in names else []}]}
+    monkeypatch.setattr(lg_particle, 'read', read)
+    assert made.worn_slots(b'', read(b'')) == {0: {1: ['held', 3]}}
+
+
 def test_a_sheet_that_plays_no_table_shows_the_cell_its_file_says():
     """BUG-5e1a7c42 (the flying fist of FIRE PUNCH and ICE PUNCH an empty outline): a sheet with no play showed any of its cells."""
     of = lambda *a: lg_particle.slot_of(_sheet_block(*a), 0, {7: 'p'}, {'p': {'w': 64, 'h': 16}}).get('rest')
