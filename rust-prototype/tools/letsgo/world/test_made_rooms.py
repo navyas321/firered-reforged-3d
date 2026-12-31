@@ -160,6 +160,19 @@ def test_no_block_higher_than_a_counter_stands_inside_a_room_and_none_under_a_th
     assert not (inner & {cell for cell, _, _, _ in made_rooms.lid(cells, 3.0, 2, 2, 41.0, stood=stood)})
 
 
+def test_the_black_lid_lies_over_no_counter_that_stands_against_the_north_wall():
+    """Trainer Tower's lobby (BUG-5e1a7b85): the counter's arm that runs up to the wall with the white partition on it had no floor north
+    of it, so the lid lay over it at the walls' height, a black slab above the arm. A counter has its own top."""
+    cells = ['#####', '#.#.#', '#.#.#', '#####', '#...#']
+    counters = {(2, 1), (2, 2), (2, 3), (1, 3), (3, 3)}
+    arm = {(2, 1), (2, 2)}
+    covered = {cell for cell, _, _, _ in made_rooms.lid(cells, 3.0, 2, 2, 41.0, counters=counters)}
+    assert not arm & covered
+    assert {(0, 1), (4, 2), (2, 0)} <= covered, 'the room is still closed all round'
+    tops = [at for at, _, _, n in made_rooms.walls(cells, 3.0, 41.0, counters=counters) if at in arm and n == (0, 1, 0)]
+    assert sorted(tops) == sorted(arm), 'the arm keeps its own top'
+
+
 #  rooms copied from the made cells
 PRIZE = ['#########', '#########', '#.......#', '#########']      # Celadon's Prize Room, rows 0 to 3
 PRIZE_STOOD = {(1, 1), (2, 1), (6, 1), (7, 1), (0, 2), (8, 2)} | {(x, 3) for x in range(9)}

@@ -2301,14 +2301,12 @@ def camera(at, to, variant, pos, look, do='camera_to'):
 
 
 def test_every_move_is_watched_from_the_far_camera_of_each_pair():
-    """In Let's Go the camera at the foe and in the sky part stood at a middle distance or farther in every use found, whatever the foe's
-    size (lookup sections 78 and 81, D-2063, a reading); the file holds a near and a far camera and the game's code picks. Of each
-    pair of one frame the far one is kept, with every record of its number."""
+    """The far camera of D-2062/D-2063 was the lower-numbered track in every film (design solar-beam-sky-design-1228.md, rule A): of
+    each pair the lower number's records stay, every kind and every frame, and the higher's go."""
     steps = [camera(0, 0, 110, [200, 20, 450], [0, 80, 0]), camera(0, 0, 111, [200, 10, 300], [0, 40, 0]),
              camera(92, 145, 110, [200, 20, 450], [0, 280, 50]), camera(92, 145, 111, [300, -100, 450], [-30, 120, 50]),
              camera(190, 190, 112, [200, 200, 350], [0, 30, 0]), camera(190, 190, 113, [100, 100, 250], [0, 30, 0]),
              camera(190, 277, 112, [200, 60, 400], [0, 30, 0]), camera(190, 277, 113, [120, 40, 260], [0, 20, 0]),
-             # a pair whose second is the farther at first and the nearer after: one number is kept whole (the player pairs by frame)
              camera(300, 300, 112, [0, 0, 100], [0, 0, 0]), camera(300, 300, 113, [0, 0, 500], [0, 0, 0]),
              camera(300, 350, 112, [0, 0, 120], [0, 0, 0]), camera(300, 350, 113, [0, 0, 110], [0, 0, 0]),
              {'at': 30, 'to': 190, 'do': 'particle', 'handle': 0, 'file': 'a', 'variant': 110},
@@ -2317,12 +2315,52 @@ def test_every_move_is_watched_from_the_far_camera_of_each_pair():
         move = {'steps': list(steps)}
         made.far_cameras(move)
         kept = [(x['at'], x['to'], x['variant']) for x in move['steps'] if x['do'] == 'camera_to']
-        assert kept == [(0, 0, 110), (92, 145, 111), (190, 190, 112), (190, 277, 112), (300, 300, 113), (300, 350, 113)], (number, kept)
-        assert [x for x in move['steps'] if x['do'] == 'particle'] == steps[-2:]
+        assert kept == [(0, 0, 110), (92, 145, 110), (190, 190, 112), (190, 277, 112), (300, 300, 112), (300, 350, 112)], (number, kept)
+        assert [x for x in move['steps'] if x['do'] == 'particle'] == [steps[-2]]
 
 
 def _place(at, variant, node, pos, do='model_place', handle=20, to=None):
     return {'at': at, 'to': at if to is None else to, 'do': do, 'handle': handle, 'node': node, 'pos': pos, 'variant': variant}
+
+
+def test_one_track_of_a_pair_plays_the_whole_move():
+    """SOLAR BEAM played number 110 at its opening and 111 at its sky shot (rule A)."""
+    steps = [camera(0, 0, 110, [200, 20, 500], [0, 80, 0]), camera(0, 0, 111, [200, 10, 300], [0, 40, 0]),
+             camera(92, 145, 110, [200, 20, 450], [0, 280, 50]), camera(92, 145, 111, [300, -100, 450], [-30, 120, 50])]
+    for at in (30, 92):
+        for variant in (110, 111):
+            steps += [_place(at, variant, 5, [0, 400, -50]), _place(at, variant, 0, [1, 1, 1], 'model_scale'),
+                      _place(at, variant, 0, [0, 0, 0], 'model_move')]
+    steps.append(_place(94, 112, 5, [0, 0, 1], 'model_place'))
+    move = {'steps': list(steps)}
+    made.far_cameras(move)
+    assert not [x for x in move['steps'] if x['variant'] in (111, 113)]
+    assert move['steps'] == [x for x in steps if x['variant'] in (110, 112)]
+
+
+def test_the_sky_shot_holds_the_ball_and_not_the_one_who_shoots():
+    """SOLAR BEAM's sky shot (frame 92): the game shows open sky with the ball of light in it and no one who shoots."""
+    steps = [camera(92, 145, 110, [200, 20, 450], [0, 280, 50]), camera(92, 145, 111, [300, -100, 450], [-30, 120, 50]),
+             _place(92, 110, 5, [0, 400, -50], to=130), _place(92, 111, 6, [0, 300, -50], to=130)]
+    move = {'steps': steps}
+    made.far_cameras(move)
+    shot = next(x for x in move['steps'] if x['do'] == 'camera_to')
+    ball = min((x for x in move['steps'] if x['do'] == 'model_place'), key=lambda x: x['variant'])    # as the player takes it
+    unit = lambda v: [c / math.hypot(*v) for c in v]
+    ahead = unit([b - a for a, b in zip(shot['pos'], shot['look'])])
+    right = unit([ahead[1] * 0 - ahead[2] * 1, ahead[2] * 0 - ahead[0] * 0, ahead[0] * 1 - ahead[1] * 0])
+    up = [right[1] * ahead[2] - right[2] * ahead[1], right[2] * ahead[0] - right[0] * ahead[2], right[0] * ahead[1] - right[1] * ahead[0]]
+    half = math.tan(math.radians(34.5 / 2))
+
+    def seen(point):
+        d = [b - a for a, b in zip(shot['pos'], point)]
+        z = sum(a * b for a, b in zip(d, ahead))
+        return [sum(a * b for a, b in zip(d, axis)) / z / half for axis in (right, up)]
+
+    _, feet = seen([0, 0, 0])      # the point the camera is told from
+    across, high = seen(ball['pos'])
+    assert feet < -1.0, (feet, high)
+    assert 0.2 < high < 0.4 and abs(across) / (16 / 9) < 0.2, (across, high)
 
 
 def test_solar_beams_ball_stands_inside_its_sky_shots_picture():
@@ -2341,13 +2379,12 @@ def test_solar_beams_ball_stands_inside_its_sky_shots_picture():
 
 
 def test_the_foes_pairs_places_are_not_moved_by_its_camera():
-    """MEGAHORN at frame 86: the foe's pair (112, 113), whose far camera is kept and whose places stay the lower number's, as
-    seen right on METAPOD (BUG-5e1a7be8). The other number's stand 2.4 m over the ground point, over a small foe's head."""
+    """MEGAHORN at frame 86: the lower number's places stay, as seen right on METAPOD (BUG-5e1a7be8); the other number's go."""
     low = _place(86, 112, 5, [0, 0, 500], 'particle_place', 6)
     high = _place(86, 113, 0, [0, 240, 800], 'particle_place', 6)
     move = {'steps': [camera(86, 86, 112, [280, 80, 320], [0, 20, -50]), camera(86, 86, 113, [280, 300, 660], [-100, 240, 120]), low, high]}
     made.far_cameras(move)
-    assert [x for x in move['steps'] if x['do'] == 'particle_place'] == [low, high]
+    assert [x for x in move['steps'] if x['do'] == 'particle_place'] == [low]
 
 
 def test_a_turned_standing_card_is_whole():
