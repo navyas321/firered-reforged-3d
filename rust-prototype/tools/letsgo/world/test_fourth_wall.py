@@ -221,3 +221,61 @@ def test_a_thing_hung_on_the_wall_is_not_laid_along_the_south():
     pot = [('pot01', _quad([(1.1, 1.0, 3.6), (1.1, 1.0, 3.4), (1.1, 1.4, 3.4), (1.1, 1.4, 3.6)], (1, 0, 0)))]
     got = _fourth(fourth_wall.add(_box(_sides('wall01', 'wall02'), pot), _zone()))
     assert _south(got) and {n for n, _ in _south(got)} == {'wall01_fourthwall'}
+
+
+# -- BUG-5e1a7c5d, seen in twelve turned views: a black trench, a black slit at the corners, the picture started again at every cell
+
+def test_the_wall_stands_on_the_low_wall_s_line_though_the_way_out_s_mat_sticks_out_a_row():
+    cells = ['#######', '#.....#', '#.....#', '#.....#', '#.....#', '###..##']      # one way is listed, the mat is two cells wide
+    got = _fourth(fourth_wall.add(_model(), _zone(cells=cells, doors=[(3, 5)])))
+    south = [p for n, p, normal in got if n == 'wall01_fourthwall' and normal[2] < -0.9]
+    assert {c[2] for p in south for c in p} == {5.0}, 'no floor of nothing between the low wall and the new one'
+    for p in south:
+        if min(c[0] for c in p) >= 3 - 1e-4 and max(c[0] for c in p) <= 5 + 1e-4:
+            assert min(c[1] for c in p) >= 1.48 - 1e-4, 'both cells of the mat are open'
+    dark = [p for n, p, normal in got if n == 'bm_combg01_01_fourthwall' and max(c[1] for c in p) <= 1.48 + 1e-4]
+    assert dark and max(c[2] for p in dark for c in p) == 6.0 and min(c[0] for p in dark for c in p) == 3.0 and max(c[0] for p in dark for c in p) == 5.0
+
+
+def test_a_floor_that_reaches_further_south_with_no_way_out_there_keeps_the_wall_past_it():
+    cells = ['#######', '#.....#', '#.....#', '#.....#', '#.....#', '#..####']
+    got = _fourth(fourth_wall.add(_model(), _zone(cells=cells)))
+    assert {c[2] for n, p, normal in got if n == 'wall01_fourthwall' and normal[2] < -0.9 for c in p} == {6.0}
+
+
+def test_the_wall_s_picture_runs_on_from_cell_to_cell():
+    def run(x, look):
+        out = _plane(x, look)
+        for tri in out:
+            for c in tri:
+                c['TEXCOORD_0'] = (c['POSITION'][2] * 0.25, c['POSITION'][1])
+        return out
+    got_data = fourth_wall.add(_box([('wall01', run(1.0, 1)), ('wall02', run(6.0, -1))]), _zone())
+    j, binary = fourth_wall.read(got_data)
+    names = [m['name'] for m in j['materials']]
+    south = [t for m, t in fourth_wall.triangles(j, binary) if names[m].endswith('_fourthwall') and not names[m].startswith('bm_') and t[0]['NORMAL'][2] < -0.9]
+    for x in (2.0, 3.0, 4.0, 5.0):
+        us = {round(c['TEXCOORD_0'][0], 4) for t in south for c in t if abs(c['POSITION'][0] - x) < 1e-4}
+        assert len(us) == 1, (x, us)
+
+
+def test_a_north_wall_taken_whole_reaches_both_side_walls_faces():
+    sides = [('seat01', _stands(-1.0, 1)), ('seat02', _stands(8.0, -1))]
+    got = _fourth(fourth_wall.add(_box(sides, [], _rock()), _zone()))
+    rock = [p for n, p, _ in got if n == 'wall09_fourthwall' and min(c[2] for c in p) >= 5 - 1e-4]
+    assert min(c[0] for p in rock for c in p) == -1.0 and max(c[0] for p in rock for c in p) == 8.0
+
+
+def test_the_wall_goes_on_behind_the_furniture_at_the_floor_s_side():
+    cells = ['#######', '#.....#', '#.....#', '##....#', '##....#']      # something stands on the floor's south west
+    got = _fourth(fourth_wall.add(_model(), _zone(cells=cells)))
+    south = [p for n, p, normal in got if n == 'wall01_fourthwall' and normal[2] < -0.9]
+    assert {c[2] for p in south for c in p} == {5.0}, 'one wall on one line'
+    assert min(c[0] for p in south for c in p) == 1.0 and max(c[0] for p in south for c in p) == 6.0
+
+
+def test_where_the_room_itself_steps_back_the_wall_steps_with_it():
+    cells = ['#######', '#.....#', '#.....#', '  ....#', '  ....#']      # nothing of the room lies south west
+    got = _fourth(fourth_wall.add(_model(), _zone(cells=cells)))
+    south = [p for n, p, normal in got if n == 'wall01_fourthwall' and normal[2] < -0.9]
+    assert {c[2] for p in south for c in p} == {3.0, 5.0}
