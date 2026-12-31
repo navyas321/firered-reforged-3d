@@ -649,6 +649,8 @@ pub struct Emitter {
     /// Let's Go: no depth test, so it is laid over whatever stands before it (moves/FORM.md, `through`).
     #[serde(default)]
     pub through: bool,
+    /// Brilliant Diamond: a mesh that shows its inside alone, the faces toward the eye cut (moves/FORM.md, `inside`).
+    pub inside: bool,
     /// Let's Go: how many units nearer the eye than it stands the particle is drawn (moves/FORM.md, `toward_eye`).
     pub toward_eye: f32,
     /// Brilliant Diamond: what the finished colour and alpha are multiplied by over a life (nothing: white).
@@ -7704,6 +7706,13 @@ mod tests {
         let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"alpha":[[0,0.2]],"alpha_2":[[0,4]]{more}}}"#)).sprites(0., anchor)[0].rgba[3];
         assert!((of("") - 0.2).abs() < 1e-6, "not asked: the second alpha is not used");
         assert!((of(r#","alpha_gain":true"#) - 0.8).abs() < 1e-6);
+    }
+
+    /// BUG-5e1a7c4e: `opq_cly_prim`'s shell round GIGA IMPACT's target shows its far side alone.
+    #[test]
+    fn an_emitter_read_as_inside_says_so() {
+        let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1]{more}}}"#)).files["f"][0].inside;
+        assert_eq!((of(""), of(r#","inside":true"#)), (false, true));
     }
 
     /// `_AlphaExpression` ComboAMinusOneMinusA0MulTwo: the sprite says so, and the particle's own shader cuts it texel by texel.

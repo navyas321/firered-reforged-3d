@@ -634,3 +634,58 @@ def test_a_clamped_part_picture_holds_its_edge_and_is_not_repeated():
     assert [clamped.getpixel((x, 0))[3] for x in range(6)] == [255, 255, 255, 0, 0, 0]
     repeated = bd_particles.part_picture(picture, 1.5, 1.0, 1, 1, 0.0, (0, 0))
     assert [repeated.getpixel((x, 0))[3] for x in range(6)] == [255, 255, 255, 0, 255, 255]
+
+
+def _by_speed(**module):
+    from test_move_particles import constant, system
+    t = system()
+    t['InitialModule'].update(startSize=constant(0.01), size3D=False)
+    if module:
+        t['SizeBySpeedModule'] = dict(dict(enabled=True, separateAxes=False, range=dict(x=0.0, y=1.0)), **module)
+    return t
+
+
+def _between(low, high):
+    return dict(minMaxState=3, scalar=high, minScalar=low)
+
+
+def test_the_size_by_speed_multiplies_the_size():
+    """BUG-5e1a7c4e (GIGA IMPACT): Unity's SizeBySpeedModule, read nowhere, left the clouds a hundred times too small."""
+    from test_move_particles import constant
+    plain = bd_particles.emitter('made', _by_speed())['size']
+    hundred = bd_particles.emitter('made', _by_speed(curve=_between(100.0, 100.0)))
+    assert hundred['size'] == [v * 100 for v in plain] and 'size_by_speed' not in hundred
+    assert bd_particles.emitter('made', _by_speed(curve=constant(100.0)))['size'] == hundred['size']
+    assert bd_particles.emitter('made', _by_speed(enabled=False, curve=constant(100.0)))['size'] == plain
+    axes = bd_particles.emitter('made', _by_speed(separateAxes=True, curve=constant(4.0), y=constant(1.0), z=constant(1.0)))
+    assert axes['size'] == [plain[0] * 4, plain[1], plain[2]]
+    two = bd_particles.emitter('made', _by_speed(curve=_between(1.0, 3.0)))
+    assert two['size'] == [v * 3 for v in plain] and two['size_random'] == pytest.approx([2 / 3] * 3, abs=1e-3)
+
+
+def test_a_child_takes_its_parents_size_by_speed():
+    from test_move_particles import constant
+    parent = bd_particles.emitter('cloud', _by_speed(curve=constant(100.0)))
+    sizes = []
+    for held in (parent, bd_particles.emitter('cloud', _by_speed())):
+        tree = dict(SubModule=dict(enabled=True, subEmitters=[dict(emitter=dict(m_PathID=2), type=0, properties=2)]))
+        child = dict(name='chip', size=[50.0, 50.0, 50.0], count=1)
+        bd_particles.children([(1, tree, dict(held, count=1)), (2, {}, child)])
+        sizes.append(child['size'][0])
+    assert sizes[0] == pytest.approx(sizes[1] * 100, rel=1e-2)
+
+
+def test_a_size_by_speed_curve_is_said_and_leaves_the_size():
+    curve = _by_curve(1.0, [(0.0, 0.0), (1.0, 1.0)])
+    e = bd_particles.emitter('made', _by_speed(curve=curve))
+    assert e['size'] == bd_particles.emitter('made', _by_speed())['size']
+    assert 'size by speed' in e['unread'] and 'size by speed' not in bd_particles.HOLDS
+    assert [k[1] for k in e['size_by_speed']['keys']] == [0.0, 1.0]
+
+
+def test_a_mesh_its_material_culls_the_front_of_shows_its_inside_alone():
+    """BUG-5e1a7c4e: `opq_cly_prim`, a shell round the target once its size is read, is drawn from inside only (`_Cull` 1)."""
+    from test_move_particles import system
+    inside = lambda cull, mode: bd_particles.emitter('made', system(), material={'_Cull': cull}, renderer={'m_RenderMode': mode}).get('inside')
+    assert inside(1, 4) is True
+    assert inside(2, 4) is None and inside(0, 4) is None and inside(1, 0) is None
