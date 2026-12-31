@@ -1,0 +1,1 @@
+{"id": "warehouse-scripted-arrows", "areas": ["rocket_warehouse"], "changes": "FireRed's two arrows that the Rocket Warehouse's switch turns are drawn", "gains": "No floor in the Rocket Warehouse turns you without an arrow to show it", "at": "2.2.9"}
