@@ -75,6 +75,12 @@ def read(romfs):
     return ground_table(ground, arena_names(background))
 
 
+def fought_as(kind):
+    """The ground of Let's Go's attribute table whose battle arena a floor kind of ours takes: our grey stone is fought on as rock."""
+    of = kind.removesuffix('_safe')
+    return {'greystone': 'rock'}.get(of, of)
+
+
 def name_zones(world, table):
     """Writes into every zone file `arenas` ({a floor kind of its floor_kinds, or "~" for its water: arena}) and `arena` (the arena of the
     ground most of it is walked on, else of its kind of place)."""
@@ -94,7 +100,7 @@ def name_zones(world, table):
         kinds = zone.get('floor_kinds', {})
         if zone.get('source'):
             # a "_safe" floor (no wild Pokemon on it) is fought on as its own kind is: the table names no _safe ground
-            found = {v: table[of] for v in kinds.values() if (of := v.removesuffix('_safe')) in table}
+            found = {v: table[of] for v in kinds.values() if (of := fought_as(v)) in table}
             walked = {}
             for row, cells in zip(zone.get('floor', []), zone.get('cells', [])):
                 for letter, cell in zip(row, cells):

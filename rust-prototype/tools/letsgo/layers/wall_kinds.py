@@ -41,7 +41,7 @@ LOOKED_AT = {('secondary/fuchsia_city', 0x304): 'b', ('secondary/sevii_islands_1
              **{('secondary/sevii_islands_67', m): 't' for m in (0x363, 0x364, 0x365)},
              **{('secondary/sevii_islands_123', m): 't' for m in (0x340, 0x343)},
              # shut cells no list named, drawn as bare lawn: tree crowns, fence posts, a stall's crate
-             **{('secondary/fuchsia_city', m): 't' for m in (0x325, 0x31d)}, **{('secondary/sevii_islands_67', m): 't' for m in (0x300, 0x301, 0x302, 0x303, 0x30b, 0x35c, 0x361)},
+             **{('secondary/fuchsia_city', m): 't' for m in (0x325, 0x31d)}, **{('secondary/sevii_islands_67', m): 't' for m in (0x300, 0x301, 0x302, 0x303, 0x30b, 0x35c, 0x360, 0x361, 0x362)},
              **{('secondary/sevii_islands_123', m): 't' for m in (0x330, 0x331, 0x332, 0x333, 0x33b)}, **{('secondary/sevii_islands_123', m): 'f' for m in (0x324, 0x32c)},
              ('secondary/sevii_islands_45', 0x2bf): 'f', ('secondary/sevii_islands_123', 0x2a1): 'm',
              # a market's awning, a shop with a blue roof, the pillar at Memorial Pillar, Trainer Tower's foot, a ruin's door, more Sevii houses
@@ -226,6 +226,11 @@ def bouldered(place, cells, walls):
         for k in range(deep):
             letters[z + k][x:x + wide] = 'w' * wide
     return [''.join(row) for row in letters], found
+
+
+def rubble(place, cells, found):
+    """[[x, z]] of the boulders `found` (bouldered()) that FireRed draws as small rubble (tile 0x283), not one big rock (0x282)."""
+    return [[x, z] for x, z, wide, _ in found if wide == 1 and place['cells'][z * len(cells[0]) + x] & METATILE == 0x283]
 
 
 def of(place, cells):

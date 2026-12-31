@@ -164,10 +164,12 @@ def test_a_pushed_part_names_its_seen_picture_its_map_and_its_strength(monkeypat
     assert 'unread' not in part and {'face', 'flow_n-bend', 'grain'} <= set(images)
 
 
-def test_a_pushed_part_whose_second_picture_is_added_keeps_still_with_one_line(monkeypatch, capsys):
-    part, _images = _pushed(monkeypatch, floats={'_ColorTexture1BlendType': 1}.items())
-    assert 'shift' not in part and part['unread'] == ['picture scroll']
-    assert capsys.readouterr().out == '  a pushed part keeps still: its second picture is not multiplied\n'
+def test_a_pushed_part_whose_second_picture_says_plus_is_pushed_all_the_same(monkeypatch):
+    """GIGA IMPACT's rocks (BUG-5e1a7c1d): the second picture's blend word says how it joins the first, and a picture that only
+    shifts is joined to nothing: the second is the part's picture, its thin lit edge with it."""
+    part, images = _pushed(monkeypatch, floats={'_ColorTexture1BlendType': 1, '_AlphaTexture1BlendType': 1}.items())
+    assert (part['texture'], part['map'], part['shift']) == ('face', ['flow_n-bend', True], [0.2, -0.05])
+    assert 'flow_n' not in images
 
 
 def test_a_trail_with_no_card_is_left_as_it_is(monkeypatch):
@@ -382,3 +384,47 @@ def test_a_noise_module_of_no_strength_or_switched_off_writes_nothing():
 def test_a_noise_remap_is_said_and_its_field_still_drifts():
     made = _noise(remapEnabled=True)
     assert 'noise' in made and 'noise remap' in made.get('unread', ()) and not bd_particles.holds('noise remap')
+
+
+def test_a_dissolve_names_its_three_pictures_each_at_its_place(monkeypatch):
+    """`dissolve_tex01_col_multi` reads three pictures: the second's colours and the third's red as they are stored, each at its
+    controller slot's place."""
+    from types import SimpleNamespace
+    import bdsp_unity
+    from PIL import Image
+    go = dict(m_PathID=2)
+    xyzw = lambda x=0.0, y=0.0: dict(x=x, y=y, z=0.0, w=0.0)
+    envs = [['_Texture%d' % i, dict(m_Texture=dict(m_PathID=i + 1, name=n), m_Scale=dict(x=1, y=1))] for i, n in enumerate(('water', 'cloud', 'flow'))]
+    numbers = dict(_MultiTextureMode=6, _ColorTextureExpression=1)
+    obj = lambda i, tree: SimpleNamespace(path_id=i, tree=tree)
+    held = {'GameObject': [obj(2, dict(m_Name='fire_plus'))], 'Transform': [],
+            'MonoBehaviour': [obj(5, dict(m_GameObject=go, _UvRotation=[xyzw()] * 3, _UvScale0=[xyzw(1, 1), xyzw(8, 1), xyzw(8, 1)],
+                                          _UvScroll1=[xyzw(), xyzw(), xyzw(0, 1.0)]))],
+            'ParticleSystemRenderer': [obj(12, dict(m_GameObject=go, m_RenderMode=0, m_Materials=['worn']))],
+            'ParticleSystem': [obj(22, dict(m_GameObject=go))]}
+    worn = obj(30, dict(m_ValidKeywords=['_COMBINER_DISSOLVE_TEX01_COL_MULTI'], m_SavedProperties=dict(m_TexEnvs=envs, m_Floats=numbers, m_Colors=[])))
+
+    class Bundles:
+        def __init__(self, files):
+            pass
+
+        def of_type(self, kind):
+            return held.get(kind, [])
+
+        def typetree(self, o):
+            return o.tree
+
+        def ref(self, holder, pointer):
+            if pointer == 'worn':
+                return worn
+            return SimpleNamespace(read=lambda: SimpleNamespace(m_Name=pointer['name'], image=Image.new('RGBA', (4, 4)), m_ColorSpace=1))
+
+    monkeypatch.setattr(bdsp_unity, 'Bundles', Bundles)
+    monkeypatch.setattr(bd_particles, 'emitter', lambda name, t, *rest: {'name': name, 'combine': 'dissolve'})
+    monkeypatch.setattr(bd_particles, 'fires', lambda made: True)
+    monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
+    images = {}
+    part = bd_particles.read(b'prefab', images=images)[0]
+    assert (part['apart'][0], part['further'][0]) == ('cloud-read', 'flow-read') and {'cloud-read', 'flow-read'} <= set(images)
+    assert part['places'] == [{}, {'times': [8.0, 1.0]}, {'times': [8.0, 1.0], 'slide': [0.0, -1.0]}] and part['places_by_life'] is True
+    assert len(part['wraps']) == 3

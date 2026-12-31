@@ -23,7 +23,7 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($PerGame -lt 1) { throw '-PerGame is at least 1' }
 $root = Split-Path $PSScriptRoot -Parent
-$fb = 'C:\Users\navya\Downloads\workspace\firered-build'
+$fb = if ($env:FR3D_FB) { $env:FR3D_FB } else { (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path }
 $list = Join-Path $Install 'assets\models\slice-models.json'
 if (!(Test-Path -LiteralPath $list)) { throw "no models list at $list" }
 $entries = Get-Content -LiteralPath $list -Raw -Encoding UTF8 | ConvertFrom-Json

@@ -169,11 +169,39 @@ def slot_of(block, k, names, infos):
     r_at = SLOT_REPEAT + SLOT_REPEAT_STEP * k
     rep = block[r_at] if len(block) > r_at else 0
     repeat = [1 + (rep & 1), 1 + (rep >> 1 & 1)] if rep <= 3 else [1, 1]
-    return dict(slot=k, picture=name, frames=max(count, 1), cells=cells,
+    rest = rest_cell(block, k, count, table) if count <= 1 and lay and lay[0] * lay[1] > 1 else None
+    anim = table_play(block, k, count)
+    return dict(slot=k, picture=name, frames=max(count, 1), cells=cells, **({'rest': rest} if rest else {}), **({'anim': anim} if anim else {}),
                 across=lay[0] if lay else None, down=lay[1] if lay else None, layout='read' if read_cells else 'likely' if lay else 'unknown',
                 wrap=wrap, repeat=repeat,
                 # the frame table, kept where it is not simply the cells one after another (a cell held for some steps)
                 **({'table': used} if max(used) and used != list(range(len(used))) else {}))
+
+
+def rest_cell(block, k, count, table):
+    """The cell a sheet that plays no table shows, from the slot's kind (PatternAnimType) and NumRandom: ['held', cell] or
+    ['random', how many of the first cells]; None where not read (a loop, kinds 2 and 3, with a table to run)."""
+    kind = block[SLOT_REPEAT - 4 + SLOT_REPEAT_STEP * k]
+    among = int(struct.unpack_from('<f', block, SLOT_PATTERN + SLOT_PATTERN_STEP * k + 8)[0])
+    if kind == 4:       # (chance among none: the first cell, a reading)
+        return ['random', among] if among > 1 else ['held', 0]
+    if kind == 0:
+        return ['held', 0]
+    if kind in (1, 2) and count == 1:       # a table of one entry: that cell
+        return ['held', table[0]]
+    if kind == 1:
+        return ['held', 0]
+    return None
+
+
+def table_play(block, k, count):
+    """How a slot's table runs when not once over the life, from its kind (PatternAnimType) and Frequency (frames an entry):
+    ['clamp', frames] (the last entry then held) or ['loop', frames, whether it starts by chance]; None for the others."""
+    kind = block[SLOT_REPEAT - 4 + SLOT_REPEAT_STEP * k]
+    every = struct.unpack_from('<f', block, SLOT_PATTERN + SLOT_PATTERN_STEP * k + 4)[0]
+    if count <= 1 or kind not in (2, 3) or not every > 0:
+        return None
+    return ['clamp', every] if kind == 2 else ['loop', every, block[SLOT_REPEAT + 3 + SLOT_REPEAT_STEP * k]]
 
 
 def unnamed(block, names):

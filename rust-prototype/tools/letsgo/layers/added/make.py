@@ -311,7 +311,7 @@ def behind(folder, names):
                 json.dump(layers[name], f)
 
 
-TILED = ("trainer_tower", "safari_zone_building", "silph_co")      # the second tilesets whose things the maker reads from their tiles (world/made_tiled.py)
+TILED = ("trainer_tower", "safari_zone_building", "silph_co", "lab")      # the second tilesets whose things the maker reads from their tiles (world/made_tiled.py)
 MACHINE = 0x2C5      # the west cell of the Trainer Tower's healing machine
 
 
@@ -336,6 +336,7 @@ MARKS = {
     "seafoam_islands": {m: "snow_lumps" for m in (0x2CF, 0x2D7)},
     "mt_ember": {**{m: "floor_crack" for m in (0x2F0, 0x2F1)}, **{m: "sand_dimples" for m in (0x328, 0x329, 0x32A, 0x32B)}},
     "sevii_islands_67": {m: "gravel" for m in (0x359, 0x35A)},
+    "navel_rock": {m: "floor_blot" for m in (0x2D5, 0x2D6, 0x2DD, 0x2DE)},
 }
 
 
@@ -376,10 +377,13 @@ def layer(place, made, field=None):
     rocks = shut_rows(place, made["cells"])
     second = dress2.of(place)
     tiles, forms = tiles_of(place)
-    seats.clear(place.get("npcs", []), seats.rows_of(made["zone"]), made["cells"], plan.cells)
+    sitting = seats.sitters(place)
+    ways = [tuple(w["at"]) for w in place.get("warps", [])] + [tuple(c) for d in made.get("doors", []) for c in d["cells"]]
+    passage = (seen["walked"] - {tuple(r["cell"]) for r in rocks}, zone_form.fr_grid(place)[1], ways)
+    seats.clear(place.get("npcs", []), seats.rows_of(made["zone"]), made["cells"], plan.cells, keep=sitting if seats.SITS else (), ground=passage)
     healer = healer_cell(tiles, place, seen["spots"], plan.cells, seen["walked"])
     marks = marks_of(place)
-    return {**({"marks": marks} if marks else {}), **({"tiles": tiles} if tiles else {}), **({"tiles_forms": forms} if forms else {}), **({"dress2": second} if second else {}), **({"acts": answers} if answers else {}), **({"currents": flows} if flows else {}), **({"gates": shut} if shut else {}), **({"blocked": rocks} if rocks else {}), "format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,
+    return {**({"marks": marks} if marks else {}), **({"tiles": tiles} if tiles else {}), **({"tiles_forms": forms} if forms else {}), **({"dress2": second} if second else {}), **({"acts": answers} if answers else {}), **({"currents": flows} if flows else {}), **({"gates": shut} if shut else {}), **({"blocked": rocks} if rocks else {}), **({"seat_sitters": sitting} if sitting else {}), **({"sits": sitting} if sitting and seats.SITS else {}), "format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,
             "unplaced": [], "triggers": [], "walks": laid.walks, "named": laid.named, "stands": [], "trees": [], "faces": checks.faces(place, zone_form.zone(made), plan, zone_form.fr_grid(place)[0]), "doors_made": [], "pc": None, **({"healer": healer} if healer else {})}
 
 

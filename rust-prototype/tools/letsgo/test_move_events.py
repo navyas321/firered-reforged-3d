@@ -7,8 +7,9 @@ import pytest
 
 from moves import form, lg
 from test_move_lg import f, record, timeline
+import game_files
 
-WAZA = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'), 'bin', 'battle', 'waza')
+WAZA = os.path.join(game_files.named('FIRERED_LG_ROMFS'), 'bin', 'battle', 'waza')
 there = pytest.mark.skipif(not os.path.isdir(WAZA), reason="Let's Go's files are not here")
 
 
@@ -159,7 +160,8 @@ def test_an_events_places_keep_their_size_by_body_word(built):
     """The five events' records carry the same size word as the moves' (word 7 of a place, word 11 of a camera): one rule for all."""
     _, held = built
     for name, one in held.items():
-        assert any(s.get('by_size') for s in one['move']['steps'] if s['do'] == 'particle_place'), name
+        if name != 'ee002':                               # (a level up is no record of the ball)
+            assert any(s.get('by_size') for s in one['move']['steps'] if s['do'] == 'particle_place'), name
     assert any(s.get('by_size') for s in held['ee630']['move']['steps'] if s['do'] == 'camera_to')
 
 
@@ -185,3 +187,20 @@ def test_a_moves_view_runs_from_its_camera_file_to_the_next_reset():
     # A return's reset stands after its camera file, as ever.
     back = events.view('ee610', timeline(record(0, 0x2c, name), record(87, 0x26)), 'waza', lambda folder, leaf: clip)
     assert len(back['position']) == 88
+
+
+@there
+def test_a_level_up_is_made_with_its_sound(built):
+    _, held = built
+    assert [s['cue'] for s in steps(held['ee002'], 'sound')] == ['Play_SE_battle_sys_009_lvup']
+    assert steps(held['ee002'], 'particle')
+
+
+@there
+def test_hp_coming_back_is_lets_gos_heal_with_its_dome_and_sparkles():
+    """es010 holds the sound and the particle file (the dome and the sparkles); ee016 the sound alone."""
+    import import_letsgo_effects as imp
+    assert imp.HEAL_SEQUENCES == ('es010',)
+    moves = imp.read_sequence_timelines(os.path.dirname(os.path.dirname(os.path.dirname(WAZA))), imp.HEAL_SEQUENCES, [])
+    told = str(moves['es010'])
+    assert 'Play_SE_battle_sys_036_hp_recover' in told and 'es010_heal.ptcl' in told

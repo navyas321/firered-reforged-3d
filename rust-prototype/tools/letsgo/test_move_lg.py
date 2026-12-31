@@ -60,6 +60,19 @@ def test_a_sound_is_kept_as_a_time_mark_and_a_negative_word_stays_negative():
                              {'at': 2, 'to': 2, 'do': 'model_turn', 'handle': 11, 'rot': [-60.0, 180.0, 0.0], 'relative': 1, 'ease': 0}]
 
 
+def test_the_record_beside_a_sound_says_whom_it_is_heard_from():
+    """Let's Go's 0x78 stands on a sound cue's frame and track (332 of 332); its second word is the side of the particle
+    placed at that frame (143 of 144): 0 the user, 1 the target (a reading of the files)."""
+    def cue(at, track, name):
+        return record(at, at, track, 0x70, (7,), text=name, text_size=64)
+
+    def beside(at, track, who):
+        return record(at, at, track, 0x78, (1, who, 0, 0, 0, 0))
+
+    move = lg.read(timeline(cue(10, 3, 'a'), beside(10, 3, 1), cue(20, 3, 'b'), beside(20, 3, 0), cue(30, 3, 'c'), beside(30, 4, 1)), 1)
+    assert [(s['cue'], s.get('heard')) for s in move['steps']] == [('a', 1), ('b', 0), ('c', None)]
+
+
 def test_a_particle_records_fifth_word_after_its_path_is_the_frames_it_has_already_run():
     """AURORA BEAM's beam on the target holds 80 there, nearly every other move's record 0 (a reading: the place of a move's
     pre-run, as a scene's record holds it in its own)."""
@@ -227,6 +240,14 @@ def test_a_follow_record_names_its_pokemon():
     assert (step['do'], step['whom'], step['node'], step['offset']) == ('particle_follow', 1, 15, [0.0, 0.0, 5.0])
 
 
+def test_a_follow_of_a_model_brings_its_own_turn():
+    """Words 15 to 17 of 0x44 are the follower's own turn beside its model, in degrees (SOLAR BEAM's beam, 40 and -10); none is nothing."""
+    words = lambda *turn: (19,) + (0,) * 8 + (1, 1, 0, f(0), f(0), f(0)) + tuple(map(f, turn))
+    turned = lg.read(timeline(record(10, 10, 8, 0x44, words(40, -10, 0))), 76)['steps'][0]
+    assert (turned['do'], turned['model'], turned['on_turn'], turned['turn']) == ('particle_follow_model', 19, 1, [40.0, -10.0, 0.0])
+    assert 'turn' not in lg.read(timeline(record(10, 10, 8, 0x44, words(0, 0, 0))), 76)['steps'][0]
+
+
 def test_record_0x6e_shakes_a_model():
     move = lg.read(timeline(record(24, 39, 10, 0x6e, (f(150), f(150), f(0), f(0.5), 1))), 7)
     assert move['steps'] == [{'at': 24, 'to': 39, 'do': 'model_shake', 'handle': 10, 'srate': 150.0, 'erate': 150.0, 'sdec': 0.0,
@@ -259,3 +280,17 @@ def test_a_move_to_names_the_axes_it_goes_along():
     words = lambda x, y, z: (0, 1, 0, 0, 0, 0, 100, 0, 0, 1, 1, 8, x, y, z)
     move = lg.read(timeline(record(5, 16, 0, 0x03, words=words(1, 0, 1)), record(5, 16, 0, 0x03, words=words(1, 1, 1))), 34)
     assert [s.get('axes') for s in move['steps']] == [[1, 0, 1], None]
+
+
+def test_a_pair_of_model_lights_is_not_marked_by_side():
+    steps = [{'do': 'model_light', 'at': 30, 'handle': 11, 'variant': 20}, {'do': 'model_light', 'at': 30, 'handle': 11, 'variant': 21}]
+    lg.by_side(steps)
+    assert [s.get('variant') for s in steps] == [20, 21] and not any('user' in s for s in steps)
+
+
+def test_a_travelling_place_takes_its_easing_from_word_11():
+    """Words 6 and 11 of a place record (0x3a, 0x51) are isFlip and the travel's easing (Brilliant Diamond's names for the same record)."""
+    def place(flip, easing):
+        return (1, 5, f(0), f(10), f(0), 100, flip, 0, 1, 1, 0, easing, 1, 1, 1)
+    steps = lg.read(timeline(record(1, 30, 12, 0x3a, place(0, 9)), record(31, 60, 12, 0x3a, place(1, 0)), record(61, 90, 13, 0x51, place(1, 8))), 7)['steps']
+    assert [s['ease'] for s in steps] == [9, 0, 8]

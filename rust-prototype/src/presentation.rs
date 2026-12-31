@@ -6836,15 +6836,24 @@ pub(super) fn rebuild(
                     // The point's own height: measured from the ground under the point, which every later frame adds again there.
                     ground = scenery.ground(preferences.letsgo_scenery, &m.id, x - 0.5, z - 0.5);
                     (shift, rest) = (Vec2::new(x - 0.5 - n.at.0 as f32, z - 0.5 - n.at.1 as f32), y - ground);
-                } else if !m.terrain_walkable(n.at) {
+                } else {
                     let (made, cell) = laid.map_or((m.id.as_str(), n.at), |l| l.file_at(&m.id, n.at));
                     let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path());
-                    if let Some((top, on)) = folder.and_then(|f| firered_native_prototype::world_zone::rest_top(f, made, cell, ground, n.is_doll())) {
-                        // (a doll in the wall row is drawn on the piece south of it)
-                        let drawn = Cell(n.at.0 + on.0 - cell.0, n.at.1 + on.1 - cell.1);
-                        ground = scenery.ground(preferences.letsgo_scenery, &m.id, drawn.0 as f32, drawn.1 as f32);
-                        shift = Vec2::new((drawn.0 - n.at.0) as f32, (drawn.1 - n.at.1) as f32);
-                        rest = top - ground;
+                    let walked = m.terrain_walkable(n.at);
+                    if n.is_doll() {
+                        if let Some((top, on)) = folder.filter(|_| !walked).and_then(|f| firered_native_prototype::world_zone::rest_top(f, made, cell, ground, true)) {
+                            // (a doll in the wall row is drawn on the piece south of it)
+                            let drawn = Cell(n.at.0 + on.0 - cell.0, n.at.1 + on.1 - cell.1);
+                            ground = scenery.ground(preferences.letsgo_scenery, &m.id, drawn.0 as f32, drawn.1 as f32);
+                            shift = Vec2::new((drawn.0 - n.at.0) as f32, (drawn.1 - n.at.1) as f32);
+                            rest = top - ground;
+                        }
+                    } else {
+                        // BUG-5e1a7c41: on what is drawn under its own point; a walked cell takes a step or a plank, never more.
+                        let most = if walked { firered_native_prototype::world_zone::STEP_MOST } else { firered_native_prototype::world_zone::FURNITURE_MOST };
+                        if let Some(top) = folder.and_then(|f| firered_native_prototype::world_zone::face_under(f, made, cell, ground, most)) {
+                            rest = top - ground;
+                        }
                     }
                 }
             }
