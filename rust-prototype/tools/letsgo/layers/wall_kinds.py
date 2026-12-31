@@ -142,6 +142,21 @@ def top_rows(place, cells, found):
     return [''.join('T' if c == '#' and _rock(place, z * width + x) in found else ' ' for x, c in enumerate(row)) for z, row in enumerate(cells)]
 
 
+# FireRed's south wall by tile, looked at in FireRed's pictures: the face, its corners, and on rock the wall's cut ends (BUG-5e1a7bc1)
+FACE_PICTURES = ({('primary/general', m) for m in (0x78, 0x79, 0x7a, 0x7b, 0x7c, 0x7d, 0x90, 0x92, 0xa8, 0xaa)}
+                 | {('secondary/sevii_islands_123', m) for m in (0x35b, 0x35c, 0x35d, 0x358, 0x359, 0x35a, 0x33e, 0x33f, 0x345, 0x347, 0x335, 0x334)})
+
+
+def face_rows(place, cells):
+    """Rows like the zone's `cells`: 'U' on a shut cell of one of FireRed's south-wall tiles, else ' '."""
+    tilesets, width = place.get('tilesets') or (), len(cells[0])
+
+    def key(index):
+        tile = place['cells'][index] & METATILE
+        return (tilesets[tile >= SECONDARY], tile) if len(tilesets) > (tile >= SECONDARY) else None
+    return [''.join('U' if c == '#' and key(z * width + x) in FACE_PICTURES else ' ' for x, c in enumerate(row)) for z, row in enumerate(cells)]
+
+
 def skied(place, zone):
     """`zone` with each shut cell FireRed draws as open sky outside it (' ' in its cells and walls): no floor and nothing standing there, so no
     mass of rock is raised where the place stands in the sky (open_sky.py)."""
