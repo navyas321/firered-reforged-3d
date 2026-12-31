@@ -8,10 +8,6 @@ use bevy::camera::primitives::Aabb;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
-/// The little dust at the rolling truck's back wheels.
-#[derive(Component)]
-pub(super) struct Dust(f32);
-
 #[derive(Component)]
 pub(super) struct DockPart {
     id: u16,
@@ -62,14 +58,13 @@ pub(super) fn update(
     session: Res<crate::persistence::Session>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut parts: Query<(Entity, &DockPart, &mut Transform), Without<Dust>>,
-    mut nodes: Query<(&Name, &ChildOf, &Children, &mut Transform), (Without<DockPart>, Without<Dust>)>,
+    mut parts: Query<(Entity, &DockPart, &mut Transform)>,
+    mut nodes: Query<(&Name, &ChildOf, &Children, &mut Transform), Without<DockPart>>,
     stands: Query<&GlobalTransform>,
     boxes: Query<&Aabb>,
     (zones, server): (Option<Res<crate::zone_scene::ZoneScenes>>, Res<AssetServer>),
     drawn: Drawn,
-    mut dust: Query<(Entity, &Dust, &mut Transform), (Without<DockPart>, Without<Name>, Without<Switch>)>,
-    mut switches: Query<(&mut Switch, &mut Transform, &MeshMaterial3d<StandardMaterial>), (Without<DockPart>, Without<Name>, Without<Dust>)>,
+    mut switches: Query<(&mut Switch, &mut Transform, &MeshMaterial3d<StandardMaterial>), (Without<DockPart>, Without<Name>)>,
 ) {
     let table = firered_native_prototype::people_models::table();
     // What is to be drawn now: the truck's and the statue's objects of the map the player is on, where they are.
@@ -99,26 +94,6 @@ pub(super) fn update(
             let facing = match p.facing.as_str() { "south" => 0.0, "north" => std::f32::consts::PI, "east" => std::f32::consts::FRAC_PI_2, _ => -std::f32::consts::FRAC_PI_2 };
             wanted.push((p.local_id, shapes, Vec3::new(p.at.0 as f32, 0.0, p.at.1 as f32), facing));
         }
-    }
-    // Dust at the wheels while it rolls: a puff by each, swelling and gone as the truck comes to rest.
-    let roll = firered_native_prototype::mew_truck::rolling(&field.actors).filter(|_| field.actors.map == s.game.map);
-    let tail = wanted.iter().find(|w| w.1 == TRUCK.as_slice()).map(|w| (w.2, Quat::from_rotation_y(w.3)));
-    match (roll, tail) {
-        (Some(t), Some((at, turn))) => {
-            let puff = (std::f32::consts::PI * t).sin();
-            let place = |side: f32| Transform::from_translation(at + turn * Vec3::new(side, 0.08 + 0.10 * puff, -0.35 - 0.20 * t)).with_scale(Vec3::splat(0.08 + 0.24 * puff));
-            if dust.is_empty() {
-                let ball = meshes.add(Sphere::new(0.5));
-                let pale = materials.add(StandardMaterial { base_color: Color::srgba(0.78, 0.73, 0.64, 0.55), alpha_mode: AlphaMode::Blend, unlit: true, ..default() });
-                for side in [-0.45, 0.5, 1.45] {
-                    c.spawn((Dust(side), NotShadowCaster, Mesh3d(ball.clone()), MeshMaterial3d(pale.clone()), place(side)));
-                }
-            }
-            for (_, d, mut transform) in &mut dust {
-                *transform = place(d.0);
-            }
-        }
-        _ => dust.iter().for_each(|(e, _, _)| c.entity(e).despawn()),
     }
     // The statue's front and its switch look at the player, who stands behind the way its object faces.
     for w in wanted.iter_mut().filter(|w| w.1 == STATUE.as_slice()) {
@@ -152,7 +127,12 @@ pub(super) fn update(
             *transform = stood;
         }
     }
+    let shows = firered_native_prototype::mew_truck::statue_shows(&field.actors);
+    let seen = |statue: bool| if statue && !shows { Visibility::Hidden } else { Visibility::Inherited };
     for (entity, part, mut transform) in &mut parts {
+        if let Some(w) = wanted.iter().find(|w| w.0 == part.id) {
+            c.entity(entity).try_insert(seen(w.1 == STATUE.as_slice()));
+        }
         match wanted.iter().find(|w| w.0 == part.id) {
             Some(w) => *transform = Transform { translation: w.2, rotation: Quat::from_rotation_y(w.3), scale: transform.scale },
             None => c.entity(entity).despawn(),
@@ -222,7 +202,8 @@ pub(super) fn update(
             let size = firered_native_prototype::mew_truck::STATUE_HIGH / high;
             let scene: Handle<Scene> = server.load(bevy::gltf::GltfAssetLabel::Scene(0).from_asset(file));
             let at = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw)).with_scale(Vec3::splat(size));
-            c.spawn((DockPart { id }, crate::presentation::geo(), SceneRoot(scene), at, Visibility::default())).with_children(|p| {
+            // (no map piece: the truck's coming to rest makes the map anew, and the statue was gone for a picture until it was made again)
+            c.spawn((DockPart { id }, SceneRoot(scene), at, seen(true))).with_children(|p| {
                 let place = Transform::from_translation(Vec3::from(knob)).with_scale(Vec3::from(knob_size));
                 p.spawn((Switch(pressed), Mesh3d(cube.clone()), MeshMaterial3d(materials.add(painted(knob_colour))), place));
             });

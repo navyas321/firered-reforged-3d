@@ -1174,7 +1174,7 @@ impl Actors {
         let Some(a) = self.actors.iter_mut().find(|a| a.present && a.at == at && a.task.is_none() && a.walk.step.is_none() && crate::mew_truck::is_pushable_script(&a.object.script)) else {
             return false;
         };
-        let frames = u16::from(crate::strength::PUSH_FRAMES);
+        let frames = u16::from(crate::strength::push_frames(&a.object.script));
         let to = at.offset(d);
         a.at = to;
         a.walk.step = Some(Stride { from: at, to, remaining: frames, duration: frames });
@@ -1295,9 +1295,14 @@ impl Actors {
     /// Where a person is DRAWN (C35): `displayed`, eased a little away from a standing person it would overlap (people_spacing.rs).
     /// Only the models and the marks above them ask for this; collision, talk and scripts use the cells as FireRed has them.
     pub fn displayed_apart(&self, id: u16) -> Option<([f32; 2], Cell)> {
-        let (at, facing) = self.displayed(id)?;
-        // Only people are bodies a cell wide: a thing (a ball, a tree) stands where it is put and pushes nobody (BUG-f3d4a4ba).
+        let (at, mut facing) = self.displayed(id)?;
         let table = crate::people_models::table();
+        // A thing keeps the side it was laid with: FireRed turns a rock or a tree (LOOK_AROUND) unseen, its one picture being the same
+        // from every side; a model turned with it shows the turn.
+        if let Some(a) = self.actors.iter().find(|a| a.object.local_id == id && table.keeps_side(&a.object.graphics)) {
+            facing = crate::actors::facing(a.object.movement);
+        }
+        // Only people are bodies a cell wide: a thing (a ball, a tree) stands where it is put and pushes nobody (BUG-f3d4a4ba).
         let standing = |a: &Actor| table.is_person(&a.object.graphics) && a.present && a.visible && a.task.as_ref().map_or(true, |t| t.remaining == 0)
             && a.walk.step.is_none();
         if !self.actors.iter().any(|a| a.object.local_id == id && standing(a)) {
@@ -1835,6 +1840,38 @@ pub fn hop_lift(frame: u16) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    /// BUG-5e1a7c7e: rocks, boulders and CUT trees turned on the spot like people. Every thing FireRed places, on every map, is drawn by
+    /// the side it was laid with, whichever way it is turned; a person and the boat show their turn.
+    #[test]
+    fn a_thing_is_drawn_by_the_side_it_was_laid_with() {
+        use super::{Actor, Actors, Data, Object, facing};
+        let table = crate::people_models::table();
+        let mut held = std::collections::BTreeSet::new();
+        let shows = |object: &Object, way| {
+            let mut actors = Actors::default();
+            actors.actors = vec![Actor::new(object.clone(), true, true)];
+            actors.actors[0].facing = way;
+            actors.displayed_apart(object.local_id).expect("shown").1
+        };
+        for map in Data::source().maps.values() {
+            for object in &map.objects {
+                let kind = table.kind(&object.graphics);
+                for way in super::STANDARD {
+                    if ["ITEM_BALL", "CUT_TREE", "PUSHABLE_BOULDER", "ROCK_SMASH_ROCK", "CLIPBOARD", "POKEDEX", "FOSSIL", "OLD_AMBER"].contains(&kind) {
+                        assert_eq!(shows(object, way), facing(object.movement), "{} turned {way:?}", object.graphics);
+                        held.insert(kind.to_string());
+                    } else if kind == "SEAGALLOP" || table.is_person(&object.graphics) {
+                        assert_eq!(shows(object, way), way, "{} turned {way:?}", object.graphics);
+                        held.insert(if kind == "SEAGALLOP" { kind.to_string() } else { "a person".to_string() });
+                    }
+                }
+            }
+        }
+        for kind in ["ITEM_BALL", "CUT_TREE", "PUSHABLE_BOULDER", "ROCK_SMASH_ROCK", "SEAGALLOP", "a person"] {
+            assert!(held.contains(kind), "{kind} is on a map");
+        }
+    }
+
     /// BUG (Cinnabar, 12-26): FireRed does not call its ferry inanimate, so the boat was set on a walked cell and sailed over the lawn.
     #[test]
     fn a_boat_is_set_where_the_map_lays_it_and_a_person_on_a_walked_cell() {

@@ -220,6 +220,7 @@ letsgo_effects/moves-bd-emitters-own-place
 letsgo_effects/moves-bd-goes-with
 letsgo_effects/moves-bd-mesh-turns
 letsgo_effects/moves-blend-bytes
+letsgo_effects/moves-born-alike
 letsgo_effects/moves-borrowed-shapes
 letsgo_effects/moves-camera-roll
 letsgo_effects/moves-camera-spot
@@ -1006,6 +1007,7 @@ letsgo_world/a-hidden-stair-s-doorway-is-shut-until-shown
 letsgo_world/a-house-pokemons-iris-pictures
 letsgo_world/a-keyed-row-turns-its-own-cells
 letsgo_world/a-ledge-s-end-wears-no-block
+letsgo_world/a-sign-or-shelf-can-be-faced
 letsgo_world/added-caves-rock-box
 letsgo_world/added-caves-rock-whole
 letsgo_world/added-cliffs
@@ -1026,6 +1028,7 @@ letsgo_world/added-stairs-whole-climb
 letsgo_world/added-step-sounds
 letsgo_world/added-tops-no-stray-corner
 letsgo_world/added-water-rocks
+letsgo_world/altering-cave-stones
 letsgo_world/altering-sand-patch
 letsgo_world/arrow-floor-met
 letsgo_world/badge-lines-at-posts
@@ -1092,6 +1095,7 @@ letsgo_world/cave-rock-south
 letsgo_world/cave-rock-spots
 letsgo_world/cave-sand-pale-floor
 letsgo_world/cave-side-ways-cut
+letsgo_world/cave-wall-behind-somebody
 letsgo_world/cave-wall-picture-own-size
 letsgo_world/cave-walls-are-rock
 letsgo_world/cave-walls-firered-ratio
@@ -1243,8 +1247,10 @@ letsgo_world/ice-veins-light
 letsgo_world/icefall-growth
 letsgo_world/icefall-ice-boulders
 letsgo_world/icefall-ice-pebbles
+letsgo_world/icefall-open-snow-level
 letsgo_world/icefall-pillar-caps
 letsgo_world/icefall-round-caps
+letsgo_world/icefall-second-dress-whole
 letsgo_world/icefall-snow-design
 letsgo_world/icefall-snow-high-ground
 letsgo_world/island-shelf-stands-on-its-cell
@@ -1399,8 +1405,10 @@ letsgo_world/raised-ground-rim-corner
 letsgo_world/rest-house-counter-end
 letsgo_world/rest-house-counters
 letsgo_world/rest-house-stools
+letsgo_world/rim-rock-past-its-band
 letsgo_world/rock-behind-ledge-faces
 letsgo_world/rock-behind-the-mountain-s-low-side
+letsgo_world/rock-beside-a-boulder
 letsgo_world/rock-beside-a-gates-feet
 letsgo_world/rock-cells-no-walk-touches
 letsgo_world/rock-foot-rises-with-its-face
@@ -1427,6 +1435,7 @@ letsgo_world/route19-swimmers-open-water
 letsgo_world/route19-trainer-order
 letsgo_world/route20-people-keep-their-side
 letsgo_world/rows-boulders-and-the-aide
+letsgo_world/ruby-path-pale-band
 letsgo_world/ruby-pools-tanoby-sand
 letsgo_world/ruin-valley-notch
 letsgo_world/safari-and-forest-way-sand
@@ -1489,9 +1498,11 @@ letsgo_world/snorlax-in-let-s-go-s-place
 letsgo_world/snow-heaps
 letsgo_world/soft-holes
 letsgo_world/soft-soil-cards
+letsgo_world/south-wall-under-its-top
 letsgo_world/stair-edges
 letsgo_world/stair-head-step
 letsgo_world/stair-past-the-way-open
+letsgo_world/stairs-pale-stone
 letsgo_world/statue-switches
 letsgo_world/still-models-joined
 letsgo_world/story-ways-open
@@ -1519,6 +1530,8 @@ letsgo_world/tanoby-sand-and-jade
 letsgo_world/tanoby-studs-north
 letsgo_world/tanoby-temple-fronts
 letsgo_world/tanoby-wall-tops
+letsgo_world/tanoby-walls-over-sand
+letsgo_world/tanoby-worn-patch
 letsgo_world/the-wall-behind-a-hole-is-whole
 letsgo_world/thin-rims-stand
 letsgo_world/things-on-parts

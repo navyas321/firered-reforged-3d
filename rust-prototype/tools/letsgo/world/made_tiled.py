@@ -11,9 +11,9 @@ _FLOOR_POST = (0.18, 0.55)      # (radius, height) in cells: FireRed draws a sho
 # the next east; 'mat': one flat rug under its mark; 'post': a round post made by rule in the cell; 'counter': the cell is counter.
 SETS = {
     'trainer_tower': [
-        ((0x2E1, 0x2E2, 0x2E4, 0x2E5), 'region', {'from': 't007r0801', 'part': 'stairs_01_02_002', 'turn': 270}),      # the lobby's stairs up
+        ((0x2E1, 0x2E2, 0x2E4, 0x2E5), 'region', {'from': 't007r0801', 'part': 'stairs_01_02_001|stairs_01_02_003', 'turn': 270}),      # the lobby's stairs up
         ((0x2E6, 0x2E7), 'region', {'rule': 'rail', 'of': ['t002pc01', 'counter02_com_pc']}),
-        ((0x303, 0x304, 0x306, 0x307), 'region', {'from': 't007r0801', 'part': 'stairs_01_02_002', 'turn': 90}),      # a floor's stairs up
+        ((0x303, 0x304, 0x306, 0x307), 'region', {'from': 't007r0801', 'part': 'stairs_01_02_001|stairs_01_02_003', 'turn': 90}),      # a floor's stairs up
         ((0x30D, 0x30E, 0x310, 0x311), 'region', {'from': 't001r0102', 'part': 'floor_stairs', 'turn': 90, 'sunk': True}),
         ((0x363, 0x364, 0x366, 0x367), 'region', {'from': 't001r0102', 'part': 'floor_stairs', 'turn': 90, 'sunk': True}),
         ((0x2C7,), 'cell', {'from': 't001r0101', 'part': 'bm_shelf05'}),      # the cabinet with the cross (its lower cell)
