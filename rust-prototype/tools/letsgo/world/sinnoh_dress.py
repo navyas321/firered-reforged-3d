@@ -217,7 +217,7 @@ def tiled(zone, pieces, mesh_of, floored=(), things=(), first=(), log=print):
                and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'stairs'}
     ice = [r for r in ('ice', 'thin_ice') if r in shapes]      # no set has a sheet of its own: the one made ice (made_ice.py), as the first dress
     lawn = ('grass',) if make_zone.lawned(zone) else ()      # the first dress's lawn under its tufts stays
-    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', 'frost', 'nose', 'waterfall', 'pit', 'pale', 'growth', 'growth_edge', *APART, *ice, *lawn)]), ('ice', ice),
+    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', 'frost', 'nose', 'waterfall', 'pit', 'pale', 'growth', 'growth_edge', *apart_kinds(plan), *ice, *lawn)]), ('ice', ice),
                         ('frost', [r for r in ('frost',) if r in shapes]), ('pale', [r for r in ('pale',) if r in shapes]),
                         ('growth', [r for r in ('growth',) if r in shapes]), ('growth_edge', [r for r in ('growth_edge',) if r in shapes])):
         if not roles:
@@ -389,8 +389,16 @@ def state(row):
 APART = ('sand', 'plank')
 
 
+def apart_kinds(zone):
+    """The APART grounds that do lie apart here: a kind with fewer cells than the rest of the named floor. The sand of Mt. Ember's summit is
+    all the floor there is (BUG-5e1a7c5b)."""
+    kinds = [zone.get('floor_kinds', {}).get(c) for row in zone.get('floor', ()) for c in row if c != ' ']
+    return tuple(k for k in APART if 0 < kinds.count(k) < len(kinds) - kinds.count(k))
+
+
 def apart_cells(zone):
-    return {(x, z) for z, row in enumerate(zone.get('floor', ())) for x, c in enumerate(row) if zone.get('floor_kinds', {}).get(c) in APART}
+    apart = apart_kinds(zone)
+    return {(x, z) for z, row in enumerate(zone.get('floor', ())) for x, c in enumerate(row) if zone.get('floor_kinds', {}).get(c) in apart}
 
 
 def lies_on(world, row, cells):
