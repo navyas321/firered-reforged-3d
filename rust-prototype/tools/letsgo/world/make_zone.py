@@ -959,9 +959,9 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
         ramp = next((m for m in s['maps'] if m['slot'] == 'ShadowToonTable' and m['picture']), None)
         shines = (shader == 'FieldObjectShader_Emission' and any((s['colors'].get('EmissionColor') or [0, 0, 0])[:3])      # a lamp's globe: the flat
                   and any(m['slot'] == 'EmissionMap' and m['picture'] for m in s['maps']))      # shading reads no glow, and it stood black
-        if (ramp and not shines and shader not in OBJECT_SHADERS and 'foliage' not in lg and lg['kind'] in (gf2glb.KIND_PLAIN, gf2glb.KIND_GROUND, gf2glb.KIND_CLIFF)
+        if (ramp and not shines and shader not in OBJECT_SHADERS and 'foliage' not in lg and lg['kind'] in (gf2glb.KIND_PLAIN, gf2glb.KIND_GROUND, gf2glb.KIND_CLIFF, gf2glb.KIND_BLEND2)
                 and flat_white(os.path.join(pictures.texdir, ramp['picture'] + '.png'))):
-            lg['flat'] = 1      # the ramp darkens no face (letsgo_field.wgsl, flat_shading)
+            lg['flat'] = 1      # the ramp darkens no face (letsgo_field.wgsl, flat_shading). A card takes it as the ground under it does.
             # A rock's or cliff's light ramp goes in slot 2 and its light colour in `deep`: black where the file adds none.
             glow = next((m for m in s['maps'] if m['slot'] == 'lightToonTable' and m['picture']), None)
             light = s['colors'].get('lightColor') if said(s, 'switches').get('LightDir_Hilight') else None
