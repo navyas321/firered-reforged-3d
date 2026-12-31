@@ -5498,7 +5498,35 @@ def ground_wear(romfs, world, work, entry, table):
                 donor, material, repeat = worn_of(world, model, settings, texdir, found)
                 out.append((donor, {'grass': (material, said and said[1], repeat)}))
             let_go(source)
-    return out
+    return out + rim_wear(out)
+
+
+def rim_wear(out):
+    """[(donor, {'rim_way' | 'rim_beach': (material, rows, repeat)})] for ground_wear()'s rows `out` (BUG-5e1a7c25, rule B2): the way's own
+    material once more, its lawn pictures the rock top's ground pictures. None where the way is not a soil opened over a lawn layer."""
+    worn = {role: (donor, row) for donor, wear in out for role, row in wear.items()}
+    if 'rock' not in worn:
+        return []
+    (_, said, stone), (number, _, _) = worn['rock']
+    ground = {m['slot']: m.get('picture') for m in said[number].get('maps', ())}
+    pictures = [ground.get('GroundTex01'), ground.get('GroundTex02')]
+    added = []
+    for way, role in (('path', 'rim_way'), ('beach', 'rim_beach')):
+        if way not in worn:
+            continue
+        (model, settings, theirs), (material, rows, repeat) = worn[way]
+        if 7 not in (rows or {}) or not {'GrassTex01', 'GrassTex02'} <= {m['slot'] for m in settings[material].get('maps', ())}:
+            continue
+        found = [name and os.path.join(stone.texdir, name + '.png') for name in pictures]
+        if not all(path and os.path.isfile(path) for path in found):
+            print('world: no ground pictures of the rock: the rim beside a way stays the rock')
+            return added
+        for path in found:
+            shutil.copy(path, theirs.texdir)
+        textures, materials, told, again = made_gates.repictured(model['textures'], model['materials'], settings, material, pictures[0], '_rim', ('GrassTex01',))
+        textures, materials, told, again = made_gates.repictured(textures, materials, told, again, pictures[1], '_soft', ('GrassTex02',))
+        added.append(((dict(textures=textures, materials=materials), told, theirs), {role: (again, rows, repeat)}))
+    return added
 
 
 def plain_patch(picture, side):
@@ -5730,6 +5758,10 @@ def ground_of_place(world, zone, dress, under=(), cut=None, beyond_=()):
         chosen.update({r: chosen['apart_' + r] for r in apart})
     beach = made_ground.beaches(half) if 'beach' in chosen else set()      # sand against lawn wears the lawn's leaf rim (BUG-5e1a7c26)
     shapes = made_ground.beach_faces(shapes, beach)
+    way = {}
+    if zone.get('kind') in OPEN and {'rim_way', 'rim_beach'} & set(chosen):      # the cliff's rim beside a way (BUG-5e1a7c25)
+        made_ground.rock_field(zone, way)
+    shapes, soft = made_ground.way_rim(shapes, half, {c: r for c, g in way.items() if (r := 'rim_beach' if g == 'sand' else 'rim_way') in chosen})
     rim = made_ground.path_rim(half, beach) if 'path' in shapes or beach else set()
     band = {}
     if apart:      # a soft band inside its own cells, corners round (G2)
@@ -5752,7 +5784,8 @@ def ground_of_place(world, zone, dress, under=(), cut=None, beyond_=()):
             mark = FLOOR if mark == 'apart' else mark
             if not part:
                 continue
-            model = clear_of_gates(made_ground.model_of({role: shapes[role] for role in part}, part, donor[0], rim, **band), zone)
+            model = clear_of_gates(made_ground.model_of({role: shapes[role] for role in part}, part, donor[0], rim, **band,
+                                                      **({'own': soft} if soft else {})), zone)
             if cut or beyond_:
                 model = within(model, cut) if cut else model
                 for box in beyond_:

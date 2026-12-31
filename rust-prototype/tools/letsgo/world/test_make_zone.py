@@ -17,6 +17,7 @@ import make_materials
 import made_buildings
 import gf2glb
 import made_ground
+import made_water
 import make_zone
 import made_land
 import made_gates
@@ -7955,3 +7956,57 @@ def test_a_ledge_s_end_tile_lays_no_rock():
     zone = dict(zone='dotted_hole_1f', kind='cave', cells=['.<..', '.#vv', '....', '...#'])
     out, _ = make_zone.made_blocked([dict(cell=[1, 1], what='wall'), dict(cell=[3, 3], what='wall')], zone, Pieces(), print)
     assert [p['at'] for p in out] == [[3.5, 0.0, 3.5]], out
+
+
+# BUG-5e1a7c25 (rule B2): the rim beside a way is the way's own material with the rock top's ground pictures for its lawn, banded soft
+def test_a_raised_way_s_rim_wears_the_way_s_material_with_the_rock_s_ground(tmp_path, monkeypatch):
+    way_maps = ('GrassTex01', 'GrassTex02', 'GroundTex01', 'GroundTex02', 'BlendTex')
+    way = dict(textures=list('abcde'), materials=[dict(name='greenblend01_com', maps=[(slot, n) for n, slot in enumerate(way_maps)], values={'UV_tex02': 2})])
+    way_said = [dict(name='greenblend01_com', maps=[dict(slot=slot, picture=p) for slot, p in zip(way_maps, 'abcde')])]
+    stone = dict(textures=['soil09_com', 'soil10_com'], materials=[dict(name='cliff04_com_soil09_com', maps=[('GroundTex01', 0), ('GroundTex02', 1)])])
+    stone_said = [dict(name='cliff04_com_soil09_com', maps=[dict(slot='GroundTex01', picture='soil09_com'), dict(slot='GroundTex02', picture='soil10_com')])]
+    way_tex, stone_tex = folder(tmp_path / 'way'), folder(tmp_path / 'stone', soil09_com=(120, 90, 60, 255), soil10_com=(110, 80, 50, 255))
+    rows = {3: 'uv', 5: 'band', 7: ()}
+    out = [((way, way_said, make_zone.Pictures(str(tmp_path), way_tex)), {'path': (0, rows, 0.5)}),
+           ((stone, stone_said, make_zone.Pictures(str(tmp_path), stone_tex)), {'rock': (0, None, 1.0)})]
+    got = {role: (donor, worn) for donor, wear in make_zone.rim_wear(out) for role, worn in wear.items()}
+    assert sorted(got) == ['rim_way'], sorted(got)
+    donor, (number, theirs, repeat) = got['rim_way']
+    said = {slot: donor[0]['textures'][at] for slot, at in donor[0]['materials'][number]['maps']}
+    assert (said['GrassTex01'], said['GrassTex02'], said['GroundTex01'], said['BlendTex']) == ('soil09_com', 'soil10_com', 'c', 'e'), said
+    assert [m['picture'] for m in donor[1][number]['maps']][:2] == ['soil09_com', 'soil10_com'] and theirs == rows and repeat == 0.5
+    assert os.path.isfile(os.path.join(way_tex, 'soil09_com.png')) and os.path.isfile(os.path.join(way_tex, 'soil10_com.png'))
+    assert way['materials'][0]['maps'][0] == ('GrassTex01', 0) and len(way['materials']) == 1, 'the way keeps its own material'
+
+
+def test_the_rim_s_band_lies_inside_its_own_cells_toward_the_way(tmp_path, monkeypatch):
+    cells = ['~~~~~', '~#...', '~#...', '~###.', '~~~#.', '~~~#.']
+    zone = dict(zone='x', kind='route', cells=cells, heights=[[0 if c == '~' else 81 for c in r] for r in cells],
+                walls=[''.join('r' if c == '#' else ' ' for c in r) for r in cells], floor=[''.join('p' if c == '.' else ' ' for c in r) for r in cells],
+                floor_kinds={'p': 'path'})
+    drawn = []
+
+    def model_of(shapes, wear, donor, rim=(), band=None, own=None):
+        drawn.append((shapes, own or {}))
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', model_of)
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='piece'), set()))
+    monkeypatch.setattr(make_zone, 'clear_of_gates', lambda model, zone: model)
+    wear = {role: role for role in ('ground', 'path', 'rock', 'rim_way')}
+    make_zone.ground_of_place(str(tmp_path), zone, dict(ground=[(('floor',), wear)]))
+    [(shapes, own)] = [d for d in drawn if 'rim_way' in d[0]]
+    way = {}
+    made_ground.rock_field(made_ground.laid(made_water.under_rocks(zone)), way)
+    assert way and set(way.values()) == {'path'}
+    cell = lambda q: (int(sum(p[0] for p in q) // len(q)), int(sum(p[2] for p in q) // len(q)))
+    assert {cell(q) for q in shapes['rim_way']} <= set(way) and not {cell(q) for q in shapes.get('rock', ())} & set(way), 'the rim leaves the rock role'
+    points, band = own['rim_way']
+    assert band == made_land.SOFT_BAND and points
+    walked = lambda x, z: 0 <= int(z) < len(cells) and 0 <= int(x) < len(cells[0]) and cells[int(z)][int(x)] == '.'
+    assert all(any(walked(x + a, z + b) for a in (-0.01, 0.01) for b in (-0.01, 0.01)) for x, z in points), sorted(points)
+    q = [(1.0, 0.81, 1.0), (2.0, 0.81, 1.0), (2.0, 0.81, 2.0), (1.0, 0.81, 2.0)]
+    edged = [False, True, True, False]      # the way lies east
+    rows = [(p, v) for piece, vs in made_ground.rim_pieces(q, edged, band=made_land.SOFT_BAND) for p, v in zip(piece, vs)]
+    assert all(1.0 <= p[0] <= 2.0 and 1.0 <= p[2] <= 2.0 for p, _ in rows), 'inside the rim\'s cell'
+    assert all(abs(v - (1 - made_land.MASK_SOIL)) < 1e-6 for p, v in rows if p[0] == 2.0), 'the soil whole on the outline'
+    assert all(abs(v - (1 - made_land.MASK_GRASS)) < 1e-6 for p, v in rows if p[0] <= 2.0 - made_land.RIM_SOFT + 1e-6), 'the rock whole past the band'
+

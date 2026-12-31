@@ -76,7 +76,8 @@ SIDES = ((0, -1), (1, 0), (0, 1), (-1, 0))
 LEDGE_WEST_FACE, LEDGE_WEST_CORNER = 112, 120      # primary/general: a ledge's west face, and where it turns into the south one
 LEDGE_EAST_CORNER = 122      # primary/general: where a ledge's south face turns up into its east one
 BANK_FACES = (180, 181)      # primary/general: the middle of an earth bank's south face
-SLANTS = {0x27A: 1, 0x27C: -1}      # primary/general: a cell half sea, half cliff, the edge at 45 degrees: its land lies east (1) or west
+SLANTS = {'primary/general': {0x27A: 1, 0x27C: -1, 0x117: 1, 0x11F: -1},      # half sea, half cliff, at 45 degrees: land east (1) or west
+          'secondary/sevii_islands_123': {0x370: 1, 0x372: -1}}
 # FireRed's corner tiles cut at 45 degrees on walked ground (BUG-5e1a7bc1): half the cell shows the ground behind; the rock lies east (1) or west
 CUTS = {'primary/general': {0x068: 1, 0x06A: -1, 0x080: 1, 0x082: -1, 0x098: 1, 0x09A: -1},
         'secondary/sevii_islands_123': {0x360: 1, 0x362: -1, 0x35E: 1, 0x36C: -1, 0x348: 1, 0x34A: -1}}
@@ -567,10 +568,15 @@ def table(place, zone):
         out['wall_slabs'] = hung_plates
     if rocks:
         out['searocks'] = [list(c) for c in sorted(rocks, key=lambda c: (c[1], c[0]))]
-    if (place.get('tilesets') or [''])[0] == 'primary/general':
-        if slants := [[x, z, SLANTS[place['cells'][z * width + x] & METATILE]] for x, z in every
-                      if rows[z][x] == '#' and place['cells'][z * width + x] & METATILE in SLANTS]:
-            out['slants'] = slants
+    kept_by = place.get('tilesets') or ()
+    slants = []
+    for x, z in every:
+        tile = place['cells'][z * width + x] & METATILE
+        second = int(tile >= 640)
+        if rows[z][x] == '#' and len(kept_by) > second and (side := SLANTS.get(kept_by[second], {}).get(tile)):
+            slants.append([x, z, side])
+    if slants:
+        out['slants'] = slants
     # a wall's line slants only where two or more cut corners stand in a stair; a single one is a mass's corner and stays square
     drawn, stone, sets = {}, out.get('walls') or zone.get('walls'), place.get('tilesets') or ()
     for x, z in every:
