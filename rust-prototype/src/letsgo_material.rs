@@ -242,7 +242,7 @@ fn drawn_blend(lg: &serde_json::Value, own: AlphaMode) -> (AlphaMode, bool, Opti
 fn built_blend(lg: &serde_json::Value, kind: u32, blend5: bool, own: AlphaMode) -> (AlphaMode, bool, Option<String>) {
     let mut mode = band_blend(kind, whole_water(kind, own));
     if blend5 {
-        mode = AlphaMode::Blend;
+        mode = band_blend(kind, AlphaMode::Blend);
     }
     drawn_blend(lg, mode)
 }
