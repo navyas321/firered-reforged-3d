@@ -69,7 +69,7 @@ pub(super) fn draw(
         // The field's middle, between the two sides.
         let layout = battle_stage::Layout::of(&screen);
         let at = (layout.battler(0) + layout.battler(1)) * 0.5;
-        let place = world_effects::Placed { name: String::new(), at: at.to_array(), turn: 0., scale: [1.; 3], part: Default::default(), later: 0., water: None };
+        let place = world_effects::Placed { name: String::new(), at: at.to_array(), turn: 0., scale: [1.; 3], part: Default::default(), later: 0., water: None, going: [0.; 3] };
         world_effects::sprites(effect, secs, &place).into_iter().map(move |sprite| (sprite, &effect.files))
     });
     made_play::lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", sprites, &camera, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (InWorld, Weathered), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), true, false));
@@ -86,7 +86,7 @@ mod tests {
     #[test]
     fn a_standing_effect_keeps_its_files_count_alive_60_frames_in_and_at_a_turns_end() {
         let made = firered_native_prototype::world_effects::parse(r#"{"rate":30,"effects":{"rain":{"emitters":[{"count":6,"every":1,"duration":2,"life":60,"loop":true,"most":1000,"size":[2,3,3]}]}}}"#);
-        let place = firered_native_prototype::world_effects::Placed { name: String::new(), at: [0.; 3], turn: 0., scale: [1.; 3], part: Default::default(), later: 0., water: None };
+        let place = firered_native_prototype::world_effects::Placed { name: String::new(), at: [0.; 3], turn: 0., scale: [1.; 3], part: Default::default(), later: 0., water: None, going: [0.; 3] };
         for secs in [2., 600.] {
             assert_eq!(firered_native_prototype::world_effects::sprites(&made["rain"], secs, &place).len(), 360, "{secs} s in");
         }
@@ -164,7 +164,7 @@ mod tests {
     fn an_ended_weather_bears_no_more_and_its_particles_live_out() {
         let file = r#"{"effects":{"rain":{"emitters":[{"name":"drop","count":1.0,"every":1,"duration":1000,"life":30,"loop":true,"picture":{"file":"a.png","across":1,"down":1,"frames":1}}]}}}"#;
         let effect = &world_effects::parse(file)["rain"];
-        let place = world_effects::Placed { name: String::new(), at: [0.; 3], turn: 0., scale: [1.; 3], part: Default::default(), later: 0., water: None };
+        let place = world_effects::Placed { name: String::new(), at: [0.; 3], turn: 0., scale: [1.; 3], part: Default::default(), later: 0., water: None, going: [0.; 3] };
         let count = |m: &made_move::Made, frame: f32| world_effects::sprites(m, frame / m.rate, &place).len();
         let ended = effect.stopped_at(60.);
         assert!(count(effect, 80.) > 0 && count(&ended, 80.) > 0, "what was born lives on");
