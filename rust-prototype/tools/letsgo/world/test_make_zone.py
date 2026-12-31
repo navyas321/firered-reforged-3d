@@ -7289,3 +7289,17 @@ def test_firered_s_white_lumps_stand_pale_the_boulder_as_one_stone_and_the_rubbl
     asked.clear()
     rows, _, _ = make_zone.mounds(dict(zone, zone='icefall_cave_1f', tileset='seafoam_islands'), 'cave_seafoam', Pieces(), lambda line: None)
     assert not asked and {r['model'] for r in rows} == {'pieces/blue.glb'}, "Icefall's lumps stay its own"
+
+
+def test_the_way_out_s_light_is_let_s_go_s_own_sheet_cut_from_its_cave(tmp_path, monkeypatch):
+    """BUG-5e1a7c4c: the faces of `bm_comlight` of Mt. Moon's model, alone, their size in cells told."""
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'r004d0101.json').write_text(json.dumps(dict(source={'pack': 'x'})))
+    tex = folder(tmp_path / 'tex', light=(255, 235, 214, 255))
+    model = dict(textures=['light'], materials=[dict(name='bm_comlight01_01', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((1600, 3700), (2100, 3700), (1600, 4000)))])
+    settings = [dict(name='bm_comlight01_01', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='light', sampler={})])]
+    monkeypatch.setattr(make_zone, 'read_source', lambda *a: (model, settings, tex))
+    uri, used, wide, deep = make_zone.Pieces('', str(tmp_path), str(tmp_path)).way_sheet()
+    assert (wide, deep) == (5.0, 3.0) and used and (tmp_path / uri).is_file()
+    assert make_zone.Pieces('', str(tmp_path / 'nothing'), str(tmp_path)).way_sheet() is None

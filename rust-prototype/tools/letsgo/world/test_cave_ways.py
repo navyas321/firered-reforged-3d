@@ -1,5 +1,7 @@
 """A way out of a cave room through its west, east or south side shows: a dark doorway in the rock at a side way, the rock cut there,
 and a strip of light on the floor at a south way. All places made up."""
+import json
+
 import made_gates
 import make_zone
 from world import made_edges
@@ -47,12 +49,23 @@ def test_a_caves_side_ways_are_open_and_dark_in_the_rock(monkeypatch):
         assert y1 <= 0.85 and z0 > 2.05 and z1 < 2.95, 'the cut is the opening\'s own: %s' % [x0, x1, y0, y1, z0, z1]
 
 
-def test_the_light_at_a_south_way_lies_on_the_wall_s_north_edge_where_firered_draws_it():
-    """FireRed draws the light spot on the wall's tile, never on the floor (Lost Cave 12)."""
-    assert make_zone.way_lights(room()) == [[4, 3, 'way_light']]
-    [(_, (x0, x1, y0, y1, z0, z1))] = made_gates.parts('way_light', 1)
-    (row,), _ = make_zone.ground_marks(room(), make_zone.way_lights(room()), {'r': 1.0}, Pieces())
-    assert row['at'][2] + z0 == 3.0 and z1 <= 0.0 and x1 - x0 >= 0.8 and row['at'][1] > 0.9, (row, z0, z1)
+def test_a_south_way_wears_let_s_go_s_light_lying_on_its_floor_and_nothing_hangs():
+    """BUG-5e1a7c4c: Let's Go's way out is a pale light on the floor, soft at its inner side, under RED's feet; our plate hung before his legs."""
+    class Sheets(Pieces):
+        low = {'pieces/sheet.glb': 0.005}
+        def way_sheet(self):
+            return 'pieces/sheet.glb', {'pieces/sheet.png'}, 5.0, 3.0
+    zone = room()
+    zone['heights'] = [[50] * 10 for _ in range(4)]
+    assert make_zone.way_lights(zone) == [[4, 3, 'way_light']]
+    rows, files = make_zone.way_sheets(zone, Sheets())
+    # its north edge one cell north of the way's cell (4, 2), on that cell's floor, as wide as the way
+    assert rows == [dict(model='pieces/sheet.glb', at=[4.5, 0.505, 2.5], turn=0, scale=[0.2, 1, 1])], rows
+    assert files == {'pieces/sheet.glb', 'pieces/sheet.png'}
+    zone['doors'][2]['cells'] = [[4, 2], [5, 2]]
+    (row,), _ = make_zone.way_sheets(zone, Sheets())
+    assert row['at'][0] == 5.0 and row['scale'][0] == 0.4, 'one sheet for the whole way: %s' % row
+    assert not made_gates.parts.__code__.co_consts.count('way_light'), 'no plate of ours is left to stand or hang'
 
 
 def test_a_cave_way_with_firereds_stair_beyond_it_keeps_the_stair():
@@ -61,3 +74,11 @@ def test_a_cave_way_with_firereds_stair_beyond_it_keeps_the_stair():
     zone['floor_kinds'] = {'s': 'stairs'}
     rows, _, _ = make_zone.buildings(zone, {}, Pieces())
     assert not any(r.get('way') == 'made_up:door:0' for r in rows)
+
+
+def test_every_picture_a_pale_rock_wears_is_one_the_skin_paints():
+    """BUG-5e1a7c4c: the boulders of the cave's donor wear cliff002, the rocks in a line cliff001: unpainted, a white rock stood navy."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        painted = {over for row in json.load(f)['skins']['pale'] if row['picture'] == 'cliff01_01_area03' for over in row['over']}
+    worn = {'cliff001_%02d_t004d01' % n for n in (1, 2, 3)} | {'cliff002_%02d_t004d01' % n for n in (1, 2, 3, 4)}
+    assert worn <= painted, sorted(worn - painted)

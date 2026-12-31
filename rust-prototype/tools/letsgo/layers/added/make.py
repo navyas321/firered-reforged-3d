@@ -337,6 +337,7 @@ MARKS = {
     "mt_ember": {**{m: "floor_crack" for m in (0x2F0, 0x2F1)}, **{m: "sand_dimples" for m in (0x328, 0x329, 0x32A, 0x32B)}},
     "sevii_islands_67": {m: "gravel" for m in (0x359, 0x35A)},
     "navel_rock": {m: "floor_blot" for m in (0x2D5, 0x2D6, 0x2DD, 0x2DE)},
+    "rock_tunnel": {m: "floor_blot" for m in (0x2D5, 0x2D6, 0x2DD, 0x2DE)},      # Altering Cave's, in its own olive
 }
 
 

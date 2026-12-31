@@ -1757,6 +1757,31 @@ class Pieces:
                     self.low[uri] = low
         return self.made[key]
 
+    def way_sheet(self):
+        """(uri, pictures, wide, deep in cells) of the light Let's Go lays at a cave's way out (material `bm_comlight`, Mt. Moon's), its
+        foot's height in `low`; None where the world or the model holds none."""
+        key = ('way sheet',)
+        if key not in self.made:
+            self.made[key] = None
+            path = os.path.join(self.world, 'zones', 'r004d0101.json')
+            source = None
+            if os.path.isfile(path):
+                with open(path, encoding='utf-8') as f:
+                    source = json.load(f).get('source')
+            if source:
+                model, materials, texdir = read_source(self.romfs, source, self.work)
+                index = next((i for i, m in enumerate(model['materials']) if m['name'].startswith('bm_comlight')), None)
+                faces, runs = runs_of(model, model['groups'], index) if index is not None else ([], [])
+                if runs:
+                    cut, (mx, mz), low = alone(model, faces, set().union(*runs))
+                    data, _ = zone_glb(cut, materials, Pictures(self.world, texdir), 'piece', {'piece': (mx, mz, 1, 1)})
+                    uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+                    write(os.path.join(self.world, uri), data)
+                    wide, deep = (round(max(p[i] for f in faces for p in f[3]) - min(p[i] for f in faces for p in f[3]), 4) for i in (0, 2))
+                    self.made[key] = uri, worn(data), wide, deep
+                    self.low[uri] = low
+        return self.made[key]
+
     def boulder(self, zone, which, skin=None, small=False):
         """One of the boulders of a Let's Go cave zone (`boulders`), as part() gives one; None where the world or the model holds none."""
         key = ('boulders', zone, skin, small)
@@ -2392,7 +2417,7 @@ SIDE_HIGH, SIDE_WIDE = 0.8, 0.8      # cells: a side way's opening, under the to
 def cave_ways(zone, pieces, log=print):
     """(rows, files, no cells) of a cave room's ways out through its west, east and south sides, which the room's rock hid (BUG-5e1a7c11):
     at a side way Let's Go's dark doorway in the rock cell beyond, open to the room, the zone saying the box the rock is cut by (`side_boxes`);
-    a south way, which the camera looks away from, takes FireRed's light on the wall (way_lights)."""
+    a south way, which the camera looks away from, takes Let's Go's light on its floor (way_sheets)."""
     rows, files = [], set()
     heights = zone.get('heights')
     for door in zone.get('doors', []):
@@ -2403,7 +2428,7 @@ def cave_ways(zone, pieces, log=print):
         if all(stair_beyond(zone, x + dx, z + dz) for x, z in door['cells']):
             continue      # FireRed's stair runs on there
         if way == 'south':
-            continue      # FireRed draws its light on the wall: way_lights() lays it there with the place's other marks
+            continue      # its light lies on the floor: way_sheets()
         found = pieces.doorway(black=True)
         if not found:
             log('world: %s: no doorway is cut: the way through %s stands bare' % (zone['zone'], door['id']))
@@ -2423,8 +2448,7 @@ def cave_ways(zone, pieces, log=print):
 
 
 def way_lights(zone):
-    """[[x, z, 'way_light']]: the wall cell south of each cell of a cave's south way, where FireRed draws its spot of light: on the wall,
-    never on the floor (BUG-5e1a7c4c)."""
+    """[[x, z, 'way_light']]: the wall cell south of each cell of a cave's south way, where FireRed draws its spot of light."""
     cells, walls, out = zone.get('cells') or (), zone.get('walls'), []
     if zone.get('kind') != 'cave':
         return out
@@ -2436,6 +2460,30 @@ def way_lights(zone):
                 continue
             out.append([x, z + 1, 'way_light'])
     return out
+
+
+def way_sheets(zone, pieces, log=print):
+    """(rows, files): Let's Go's own light of a way out, lying on the floor of each south way of a cave (BUG-5e1a7c4c): one sheet as wide as
+    the way, its soft edge a cell north of the way's own cells, running on south past the floor's edge as Let's Go's does."""
+    runs = []
+    for x, z, _ in sorted(way_lights(zone), key=lambda c: (c[1], c[0])):
+        if runs and runs[-1][-1] == (x - 1, z):
+            runs[-1].append((x, z))
+        else:
+            runs.append([(x, z)])
+    made = pieces.way_sheet() if runs else None
+    if not made:
+        if runs:
+            log('world: %s: no light lies at its way out: Let\'s Go\'s sheet is not in the world' % zone['zone'])
+        return [], set()
+    uri, used, wide, deep = made
+    rows = []
+    for run in runs:
+        x, z = run[0]      # the wall's cell; the way's own is north of it
+        floor = zone['heights'][z - 1][x] / UNITS if zone.get('heights') else 0.0
+        rows.append(dict(model=uri, at=[x + len(run) / 2, round(floor - pieces.low.get(uri, 0) + 0.01, 4), round(z - 2 + deep / 2, 4)], turn=0,
+                         scale=[round(len(run) / wide, 4), 1, 1]))
+    return rows, {uri, *used}
 
 
 def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, rock_ways=None):
@@ -7309,8 +7357,10 @@ class Maker:
                     placed_, worn_dress = placed_ + far, worn_dress | far_files
                     sea, sea_files = sea_rocks(zone, dress, pieces, log)
                     placed_, worn_dress = placed_ + sea, worn_dress | sea_files
-                    flat, flat_files = ground_marks(zone, marks_of(world, name) + way_lights(zone), made_ground.tops_of(dress), pieces)
+                    flat, flat_files = ground_marks(zone, marks_of(world, name), made_ground.tops_of(dress), pieces)
                     placed_, worn_dress = placed_ + flat, worn_dress | flat_files
+                    lights, light_files = way_sheets(zone, pieces, log)
+                    placed_, worn_dress = placed_ + lights, worn_dress | light_files
                     shades, shade_files = way_shades(zone, pieces)
                     placed_, worn_dress = placed_ + shades, worn_dress | shade_files
                     taken = taken | stairwells(zone) | {tuple(c) for c in zone.get('pools', ())}      # no rock of a dress in a pool
