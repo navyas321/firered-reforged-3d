@@ -53,3 +53,4 @@ Some fifty moves, THUNDERBOLT and HYPER BEAM among them, have their Let's Go eff
 - Walking from one map into the next, the next map is read as you walk towards it, so the crossing itself no longer stalls.
 - Icefall Cave's rocks wear round caps of snow, and its snow mound is whole.
 - In the Rocket Warehouse the chairs stand beside the computer desk, not inside it.
+- Tanoby Key has a sand floor again with Brilliant Diamond's look, and Ruby Path's two pools are round.
