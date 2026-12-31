@@ -658,6 +658,8 @@ pub struct Placed {
     pub at: [f32; 3],
     pub turn: f32,
     pub scale: [f32; 3],
+    /// A piece a script makes appear (`shown`): what must all hold for this one row to be shown; empty for every other.
+    pub shown_when: Vec<When>,
 }
 
 /// Where each door's leaf stands among what `drawing` stands, with the cells of its door (FORM.md "A door"): the maker's piece that
@@ -797,12 +799,15 @@ pub fn drawing(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<Placed>, S
     let mut out = Vec::new();
     let model = format!("models/{zone}.glb");
     if folder.join(&model).is_file() {
-        out.push(Placed { file: model, at: stand([0.; 3]), turn: 0., scale: whole() });
+        out.push(Placed { file: model, at: stand([0.; 3]), turn: 0., scale: whole(), shown_when: Vec::new() });
     }
     let list = folder.join("models").join(format!("{zone}.json"));
     if list.is_file() {
         let pieces: Pieces = kept(&list)?;
-        out.extend(pieces.pieces.into_iter().chain(pieces.shown).map(|p| Placed { file: p.model, at: stand(p.at), turn: p.turn.to_radians(), scale: p.scale }));
+        let here = |w: When| When { cell: w.cell.map(|c| c.offset(offset)), ..w };
+        // (a condition goes with its own row: two rows of one model on one cell are a switch's two ways round, BUG-5e1a7c4d)
+        out.extend(pieces.pieces.into_iter().map(|p| Placed { file: p.model, at: stand(p.at), turn: p.turn.to_radians(), scale: p.scale, shown_when: Vec::new() }));
+        out.extend(pieces.shown.into_iter().map(|p| Placed { file: p.model, at: stand(p.at), turn: p.turn.to_radians(), scale: p.scale, shown_when: p.shown_when.into_iter().map(here).collect() }));
     }
     Ok(out)
 }
@@ -818,19 +823,6 @@ pub fn removable(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3
     Ok(pieces.pieces.into_iter().filter_map(|p| {
         let cell = p.removable?.offset(offset);
         Some((placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]), cell))
-    }).collect())
-}
-
-/// The zone's pieces that a script makes appear (`shown`): where each stands, as `drawing` places it, and when it is shown.
-pub fn appearing(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<(String, [f32; 3], Vec<When>)>, String> {
-    let list = folder.join("models").join(format!("{zone}.json"));
-    if !list.is_file() {
-        return Ok(Vec::new());
-    }
-    let pieces: Pieces = kept(&list)?;
-    Ok(pieces.shown.into_iter().map(|p| {
-        let at = placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]);
-        (p.model, at, p.shown_when.into_iter().map(|w| When { cell: w.cell.map(|c| c.offset(offset)), ..w }).collect())
     }).collect())
 }
 
@@ -1901,7 +1893,7 @@ mod tests {
         let file = made_glb(&points, [0, 3], serde_json::json!({"translation": [0, 5, 0]}));
         let folder = file.parent().unwrap();
         let name = file.file_name().unwrap().to_str().unwrap().to_owned();
-        let stood = Placed { file: name, at: [2., 1., 0.], turn: 0., scale: [1.; 3] };
+        let stood = Placed { file: name, at: [2., 1., 0.], turn: 0., scale: [1.; 3], shown_when: Vec::new() };
         let tops = solid_tops(folder, std::slice::from_ref(&stood));
         std::fs::remove_file(&file).unwrap();
         assert_eq!((tops.get(&Cell(2, 0)), tops.get(&Cell(3, 0)), tops.get(&Cell(3, 1))), (Some(&1.), Some(&6.), Some(&1.)));
@@ -2398,8 +2390,8 @@ mod tests {
         std::fs::write(dir.join("models").join("a.glb"), "glb").unwrap();
         std::fs::write(dir.join("models").join("a.json"), r#"{"pieces":[{"model":"pieces/p.glb","at":[2.0,0.5,3.0],"turn":90,"scale":[2,1,1]}]}"#).unwrap();
         let drawn = drawing(&dir, "a", Cell(10, -4)).unwrap();
-        assert_eq!(drawn[0], Placed { file: "models/a.glb".into(), at: [9.5, 0., -4.5], turn: 0., scale: [1.; 3] });
-        assert_eq!(drawn[1], Placed { file: "pieces/p.glb".into(), at: [11.5, 0.5, -1.5], turn: std::f32::consts::FRAC_PI_2, scale: [2., 1., 1.] });
+        assert_eq!(drawn[0], Placed { file: "models/a.glb".into(), at: [9.5, 0., -4.5], turn: 0., scale: [1.; 3], shown_when: Vec::new() });
+        assert_eq!(drawn[1], Placed { file: "pieces/p.glb".into(), at: [11.5, 0.5, -1.5], turn: std::f32::consts::FRAC_PI_2, scale: [2., 1., 1.], shown_when: Vec::new() });
         std::fs::write(dir.join("models").join("a.json"), "{").unwrap();
         assert!(drawing(&dir, "a", Cell(0, 0)).unwrap_err().contains("a.json"));
     }
@@ -2491,7 +2483,7 @@ mod kept_glb_tests {
         let dir = crate::TestPath::new(format!("kept-glb-{}", crate::test_run_id()));
         std::fs::create_dir_all(&*dir).unwrap();
         let file = dir.join("door.glb");
-        let placed = [Placed { file: "door.glb".to_owned(), at: [0.; 3], turn: 0., scale: [1.; 3] }];
+        let placed = [Placed { file: "door.glb".to_owned(), at: [0.; 3], turn: 0., scale: [1.; 3], shown_when: Vec::new() }];
         glb(&file, "start", 2.);
         let when = std::fs::metadata(&file).unwrap().modified().unwrap();
         assert_eq!(motions(&file), ["start"]);

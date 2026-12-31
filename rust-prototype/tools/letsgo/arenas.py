@@ -95,7 +95,7 @@ def name_zones(world, table):
             # a cave stays a cave: a ruin's hall is a house's (BUG-5e1a7bb0)
             ground = next((g for word, g in NAMED if word in name and not (kind == 'cave' and g == 'ruins')), ground)
         if zone.get('sky') and ground == 'cave':      # HO-OH's summit: open ground under the sky, never a cave's dark ring
-            ground = 'mountain' if 'mountain' in table else 'grass'
+            ground = 'ground' if 'ground' in table else 'grass'      # col_ground names the rock arena (btl_N_mountain); no kind is named 'mountain'
         fallback = table.get(ground)
         kinds = zone.get('floor_kinds', {})
         if zone.get('source'):
