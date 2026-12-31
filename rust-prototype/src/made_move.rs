@@ -1147,8 +1147,19 @@ fn swung(q: &Step, frame: f32) -> f32 {
 
 /// The height, in the world, of a mesh's own triangles over the point (x, z): the highest of them; none beside it. `place`: a
 /// point of the mesh into the world.
-pub fn sheet_under(_mesh: &MeshData, _place: impl Fn([f32; 3]) -> [f32; 3], _x: f32, _z: f32) -> Option<f32> {
-    None
+pub fn sheet_under(mesh: &MeshData, place: impl Fn([f32; 3]) -> [f32; 3], x: f32, z: f32) -> Option<f32> {
+    let of = |i: u32| mesh.pos.get(i as usize).map(|p| place(*p));
+    mesh.tris.chunks_exact(3).filter_map(|t| {
+        let [a, b, c] = [of(t[0])?, of(t[1])?, of(t[2])?];
+        let side = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+        if side.abs() < 1e-12 {
+            return None;
+        }
+        let u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / side;
+        let v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / side;
+        let w = 1. - u - v;
+        (u >= -1e-4 && v >= -1e-4 && w >= -1e-4).then(|| u * a[1] + v * b[1] + w * c[1])
+    }).reduce(f32::max)
 }
 
 /// 1 or -1: which side of its swing a shake that began at `at` is on.

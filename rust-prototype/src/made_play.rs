@@ -283,13 +283,19 @@ fn a_move_camera_s_last_key_under_the_floor_is_drawn_over_it() {
 }
 
 /// The highest solid sheet a move has laid under the eye as its keys place it, of those the eye stands a near over.
-fn sheets_under(_sprites: &[made_move::Sprite], _files: &std::collections::HashMap<String, Vec<made_move::Emitter>>, _turned: Quat, _eye: Vec3, _near: f32) -> Option<f32> {
-    None
+fn sheets_under(sprites: &[made_move::Sprite], files: &std::collections::HashMap<String, Vec<made_move::Emitter>>, turned: Quat, eye: Vec3, near: f32) -> Option<f32> {
+    sprites.iter().filter(|s| s.blend == Blend::Over && !s.screen && !s.view && !s.lens && !shows_nothing(s.rgba[3], s.erode, 1.)).filter_map(|s| {
+        let emitter = files.get(&s.file)?.get(s.emitter).filter(|e| e.solid)?;
+        let mesh = emitter.mesh.as_ref()?;
+        let rotation = stood(&emitter.stands, turned, mesh_turn(&emitter.draw, s, turned, eye - Vec3::from(s.pos)), s.along);
+        let place = mesh_place(Vec3::from(s.pos), rotation, mesh_scale(s), [0.; 3]);
+        made_move::sheet_under(mesh, |p| place.transform_point(Vec3::from(p)).to_array(), eye.x, eye.z)
+    }).filter(|h| eye.y >= h + near).reduce(f32::max)
 }
 
 /// The shaken eye, kept no nearer a sheet under it than the camera sees (as `over_lawn` does the arena's floor).
-fn eye_over(shaken: Vec3, _sheet: Option<f32>, _near: f32) -> Vec3 {
-    shaken
+fn eye_over(shaken: Vec3, sheet: Option<f32>, near: f32) -> Vec3 {
+    sheet.map_or(shaken, |h| Vec3::new(shaken.x, shaken.y.max(h + near), shaken.z))
 }
 
 /// SURF's shake at its wave met the eye where its rise had only begun: at the level sheet and under it, and the floor showed under
