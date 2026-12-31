@@ -8936,7 +8936,7 @@ mod map_load_tests {
         simulation.game.facing = EAST;
         let held = Input { direction: Some(EAST), run: false, interact: false };
         let mut pushed = false;
-        for _ in 0..u32::from(firered_native_prototype::strength::PUSH_FRAMES) * 3 {
+        for _ in 0..u32::from(firered_native_prototype::strength::TRUCK_PUSH_FRAMES) * 2 {
             simulation.game.tick(&simulation.world, held);
             if let Some((from, way)) = simulation.game.pending_push.take() {
                 assert!(field.actors.push_boulder(from, way));
