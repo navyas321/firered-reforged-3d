@@ -230,7 +230,7 @@ not give, or the reader does not know in that game, is left out.
 | `alpha_cut` | Brilliant Diamond, and Let's Go (0x8f9) for a kind that is on: the alpha is twice what the picture's and the particle's together have over 1 (`_AlphaExpression` ComboAMinusOneMinusA0MulTwo; Let's Go's programs: sat(2 (picture + particle) - 2), and where an emitter's program does not work it, it is not cut) |
 | `alpha_erode` | Brilliant Diamond, and Let's Go (0x8f9) for a kind that is on: 1 or 4: the alpha is the pictures' less the first colour's (times this), clamped, times the second colour's (`_AlphaExpression` ComboAMinusA0MulA1, ClampComboAMinusA0MulFourMulA1; read from the names and from the keys, whose first alpha grows from 0) |
 | `colour` of a mesh | Let's Go: red, green and blue of each point, where the emitter's program multiplies the picture by them |
-| `second_places` | Let's Go, a mesh: which of its two pictures (0 the first, 1 the second) its own program reads at the mesh's second set of places (`uv2`) |
+| `second_places` | Let's Go, a mesh: which of its two pictures (0 `picture`, 1 `picture.second`) its own program reads at the mesh's second set of places (`uv2`) |
 | `pivot` (Let's Go) | the card hangs by this share of its size: half the block's words 0x0d0 and 0x0d4 (two Diamond twins) |
 | `toward_eye` | Let's Go: the particle is drawn this many units nearer the eye than it stands (negative: farther), along the view |
 | `through` | no depth test: laid over whatever stands before it (a camera flash, the jaws of a bite) |

@@ -2994,3 +2994,13 @@ def test_every_word_the_player_takes_is_on_the_drawn_list():
             words |= set(re.findall(r'"(\w+)"(?= *(?:\||=>| if ))', block))
     assert {'loop', 'clamp', 'held', 'random', 'stretched', 'along', 'mix', 'add'} <= words, words      # the walk finds them
     assert not words - made.DRAWN, sorted(words - made.DRAWN)
+
+
+def test_a_shifted_emitters_second_places_follow_the_pictures_that_change_places():
+    """BUG-5e1a7be6: TAKE DOWN's aura_main covered the whole comet. Its program reads the drawn picture (its second slot) at the
+    mesh's second places; `shifted` makes that slot the card's `picture`, so the number it is told by changes with it."""
+    pictures = [{'file': name, 'across': 1, 'down': 1, 'slot': i} for i, name in enumerate(('flow', 'shock'))]
+    for told, want in (([1], [0]), ([0], [1]), ([0, 1], [0, 1])):
+        e = {'shift': [0.3, 0.3], 'second_places': list(told)}
+        made.shifted(e, pictures[1], pictures[0])
+        assert e['picture']['file'] == 'pictures/shock.png' and e['second_places'] == want
