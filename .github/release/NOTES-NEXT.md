@@ -28,4 +28,12 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>
+### What's new in <version>: caves and rock walls are tidier
+
+The light at a cave's way out, boulders, ledges and rock walls look as they should. The list below is everything that changed since the last release.
+
+- The light at a cave's way out lies flat on the floor, with nothing standing up at its corners.
+- Navel Rock's and the Dotted Hole's boulders are white, as in FireRed.
+- In caves the walls' tops stay level to where they join the rock, and ledges and the sides of pits and pools show real stone in place of smeared stripes.
+- The Sevii Islands' rock walls have fewer pits and notches, beside stairs and under buildings too.
+- The sea round the S.S. Anne runs on when you turn the camera.
