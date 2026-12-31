@@ -14,6 +14,8 @@ TALL = 1.5      # cells: and at least so high (a low ledge is no wall)
 ABOVE = 0.6      # cells: how far the rail and cap stand over a wall row's top
 EPS = 0.02
 PROUD = 0.3      # cells
+BACK = 0.15      # cells: how far back along a side wall its carried length also lies, just behind the wall's own faces
+UNDER = 0.004      # cells: how far the added wall's level faces lie under the room's own where both cover a spot
 
 
 # how high the way out stands open, cells: over RED's cap (1.47) as the camera sees him from half a cell behind the wall, at play's 0.42 rad and
@@ -469,6 +471,19 @@ def add(data, zone, door_tall=DOOR):
                                 NORMAL=(-sign * c['NORMAL'][2], c['NORMAL'][1], c['NORMAL'][0])) for c in t]
                     lay(material, out if side == 'w' else out[::-1])
             z += step
+        # a material of the side wall may end short of the wall's own end, and the dark showed in the slit (BUG-5e1a7c5d, THREE ISLAND
+        # MART): the faces that look into the room also lie BACK along it, a hair behind, so that they show in a gap and nowhere else
+        if wall['hi'] < line + over - 1e-6:
+            for material, tri in piece:
+                if not all(c['NORMAL'][2] < -0.7 for c in tri):
+                    continue
+                poly = clipped(clipped(on(material, tri, -length), 0, length - BACK, 1), 0, length, -1)
+                if deep and len(poly) >= 3:
+                    poly = clipped(poly, 2, deep, -1)
+                for t in fan(poly) if len(poly) >= 3 else ():
+                    out = [dict(c, POSITION=(at - sign * (c['POSITION'][2] + 0.005), c['POSITION'][1], wall['hi'] + c['POSITION'][0] - length),
+                                NORMAL=(-sign * c['NORMAL'][2], c['NORMAL'][1], c['NORMAL'][0])) for c in t]
+                    lay(material, out if side == 'w' else out[::-1])
 
     def quad(corners, normal):
         four = [dict(POSITION=p, NORMAL=normal, TEXCOORD_0=(0.0, 0.0), COLOR_0=(1.0, 1.0, 1.0, 1.0)) for p in corners]
@@ -486,6 +501,11 @@ def add(data, zone, door_tall=DOOR):
     for x in range(math.floor(left + 1e-4) - made_rooms.ROUND, math.ceil(right - 1e-4) + made_rooms.ROUND):
         z = line_of(x)
         quad([(x, height, z + made_rooms.ROUND), (x + 1, height, z + made_rooms.ROUND), (x + 1, height, z), (x, height, z)], (0, 1, 0))
+    # the room's own top and the wall's in one plane fought as a torn pale patch (BUG-5e1a7c5d, SILPH CO.): the added one gives way
+    for material, tris_ in new.items():
+        if material != black:
+            new[material] = [[dict(c, POSITION=(c['POSITION'][0], c['POSITION'][1] - UNDER, c['POSITION'][2])) for c in t]
+                             if all(c['NORMAL'][1] > 0.7 for c in t) else t for t in tris_]
     return append(j, binary, new)
 
 
