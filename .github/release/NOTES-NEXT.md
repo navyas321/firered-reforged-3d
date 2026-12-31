@@ -49,3 +49,7 @@ Some fifty moves, THUNDERBOLT and HYPER BEAM among them, have their Let's Go eff
 - With the camera turned, the ground and rock of routes and caves reach on to the south; a place no longer ends in open air there.
 - Lost Cave's side passages are dark openings in the wall.
 - Cave floors no longer show brown scraps beside the rocks.
+- You step out of a building ready to move: the game no longer plays the door and a step while you wait, and going in you step the moment you press.
+- Walking from one map into the next, the next map is read as you walk towards it, so the crossing itself no longer stalls.
+- Icefall Cave's rocks wear round caps of snow, and its snow mound is whole.
+- In the Rocket Warehouse the chairs stand beside the computer desk, not inside it.
