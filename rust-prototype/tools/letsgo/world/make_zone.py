@@ -52,6 +52,7 @@ import moved  # noqa: E402
 import made_land  # noqa: E402
 import made_water  # noqa: E402
 import made_ground  # noqa: E402
+import fourth_wall
 import made_rooms
 import made_tiled  # noqa: E402
 import par  # noqa: E402
@@ -7232,9 +7233,9 @@ def place(zone, pieces, log, shut=None, taken=None, idle=()):
     return out, files
 
 
-def made_triangles(data, at=(0, 0, 0), turn=0, scale=(1, 1, 1)):
+def made_triangles(data, at=(0, 0, 0), turn=0, scale=(1, 1, 1), fourth=False):
     """(shader, three (x, y, z) in cells) of a made .glb's triangles, stood as a piece's row stands it (scaled, turned anticlockwise seen from
-    above, moved to `at`)."""
+    above, moved to `at`). A room's fourth wall is left out unless `fourth`: it gives way, and is no solid to any rule of the maker's."""
     size = struct.unpack_from('<I', data, 12)[0]
     j, binary = json.loads(data[20:20 + size]), data[28 + size:]
 
@@ -7252,6 +7253,8 @@ def made_triangles(data, at=(0, 0, 0), turn=0, scale=(1, 1, 1)):
         off = node.get('translation', (0, 0, 0))
         for prim in j['meshes'][node['mesh']]['primitives']:
             material = j['materials'][prim['material']] if 'material' in prim else {}
+            if not fourth and material.get('name', '').endswith(fourth_wall.MARK):
+                continue
             shader = ((material.get('extras') or {}).get('lg') or {}).get('shader') or ''
             points = []
             for p in values(prim['attributes']['POSITION']):
@@ -7277,8 +7280,7 @@ def solid_of(world, zone, model, rows):
         if model:
             yield from made_triangles(data(model))
         for row in rows:
-            if not row.get('fourth_wall'):      # the wall that gives way is no solid to the camera's own rules (BUG-5e1a7c5d)
-                yield from made_triangles(data(row['model']), row['at'], row.get('turn', 0), row.get('scale', (1, 1, 1)))
+            yield from made_triangles(data(row['model']), row['at'], row.get('turn', 0), row.get('scale', (1, 1, 1)))
     return stand.solids(zone['cells'], zone.get('heights'), every()) if zone.get('cells') else []
 
 
@@ -7481,6 +7483,7 @@ class Maker:
                         except (OSError, KeyError):
                             log('world: %s: no other half %s to read a current from' % (name, other['pack']))
                     data, missing = zone_glb(whole, wears, pictures, name, boxes, motion=motion, walk=walk, below=below, banks=banks, currents=currents)
+                    data = fourth_wall.add(data, zone)      # a room's side to the south, which Let's Go lacks (BUG-5e1a7c5d)
                     write(os.path.join(world, 'models', name + '.glb'), data)
                     files.update(['models/%s.glb' % name], worn(data))
                     if banks:      # the ledge cut over a way by water stands its sides down to it

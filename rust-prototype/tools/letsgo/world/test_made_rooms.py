@@ -397,7 +397,7 @@ def test_an_added_room_s_south_row_stands_as_its_side_walls_do(tmp_path):
     pieces, files, _ = make_zone.room_walls(str(tmp_path), zone, dict(room_wall=(donor, 0, 1.0), edges=dict(r=dict(tall=2.0))), cells)
     faces = []
     for p in pieces:
-        for material, three in make_zone.made_triangles((tmp_path / p['model']).read_bytes()):
+        for material, three in make_zone.made_triangles((tmp_path / p['model']).read_bytes(), fourth=True):
             faces.append((material, three, p))
     with_wall = [(m, t, p) for m, t, p in faces if p.get('fourth_wall')]
     assert with_wall and {p['model'] for p in pieces} <= files
