@@ -5779,7 +5779,9 @@ fainted!".into(), id: None },
     }
 
     fn fall_beats(sides: &[usize]) -> Vec<Beat> {
-        let mut beats: Vec<Beat> = sides.iter().flat_map(|side| turn_beats(&[ShowEvent::FaintAnimation { side: *side as u8 }], false, "", true)).collect();
+        // One turn's events: a turn's beats end by asking for the next choice, so two turns' beats in one row would stop after the first.
+        let events: Vec<ShowEvent> = sides.iter().map(|side| ShowEvent::FaintAnimation { side: *side as u8 }).collect();
+        let mut beats = turn_beats(&events, false, "", true);
         beats.extend([Beat::Line("fainted!".into()), Beat::Choose]);
         beats
     }
@@ -5814,7 +5816,8 @@ fainted!".into(), id: None },
     fn two_falls_in_a_row_cut_once_between_them() {
         for wild in [false, true] {
             let (views, _, _) = falls(wild, Some(falls_file()), fall_beats(&[1, 3]));
-            let seen: Vec<usize> = views.windows(2).filter(|w| w[0] != w[1]).filter_map(|w| w[1]).collect();
+            // (the first fall may already hold the first picture)
+            let seen: Vec<usize> = std::iter::once(views[0]).chain(views.windows(2).filter(|w| w[0] != w[1]).map(|w| w[1])).flatten().collect();
             assert_eq!(seen, [1, 3], "wild {wild}: {views:?}");
             assert_eq!(cuts(&views).0, 3, "wild {wild}: one near, one across, one back");
         }
