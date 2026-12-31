@@ -2,9 +2,6 @@
 use super::*;
 
 pub const RADIUS: f32 = 0.22;
-/// A warp tile fires when the body is within 0.30 of its centre; it fires again only once the body has been this far from
-/// every warp's centre (a little past that), so the stairs' landing, which is itself a warp tile (BL-3256), re-arms at once
-/// when the player walks on towards the stairs a cell away.
 /// How far a solid body claims around its cell's centre: a mover's centre stays this far from it (the player's radius and
 /// the width of a person's own body).
 pub const CLAIM: f32 = RADIUS + 0.32;
