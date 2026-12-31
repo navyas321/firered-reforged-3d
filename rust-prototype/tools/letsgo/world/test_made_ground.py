@@ -2735,3 +2735,96 @@ def test_a_small_mound_of_snow_has_no_raised_spine():
     wide = ['########'] * 8
     deep = made_ground.surface(dict(_cave(*(['.' * 8] + wide + ['.' * 8])), zone='icefall_cave_1f'), {'r': 1.0})
     assert deep[8, 10][0] > 1.0, 'a wide mass still rises in courses'
+
+def _made(zone):
+    """faces() of a made cave with the rock row, taken on through model_of to its end."""
+    faces = made_ground.faces(zone, TOPS, lambda role: 'cave')
+    rows = [dict(up=u, back=u * 0.5, up_value=u, fringe=None, colour=(255, 255, 255, 255)) for u in (0.0, 1.0)]
+    wear = {role: (0, None, 0.25) for role in faces}
+    wear['course_cave'] = (None, {'whole': dict(high=1.0, rows=rows, material=0, rate=0.5, donor='d')}, 1.0)
+    model = made_ground.model_of(faces, wear, dict(textures=[], materials=[{}]))
+    return faces, model
+
+
+_SPUR_ICE = dict(heights=[[100] * 9] * 2 + [[0] * 9] * 3)
+
+
+@pytest.mark.parametrize('cells, more, top, stretches, sides', [
+    (['.......', '...#...', '...#...', '.#####.', '.#####.', '.#####.', '.......'], {}, 1.0, [(3.5, 1.7, 3.5, 'z')], 2),      # on its own height
+    (['#########'] * 3 + ['##.###.##', '.........'], _SPUR_ICE, 2.0, [(4.5, 1.5, 2.5, 'z')], 2),      # Icefall's: under a higher course
+    (['........', '....###.', '....###.', '.######.', '........'], {}, 1.0, [(3.5, 1.7, 4.5, 'x')], 1),      # into a mass's corner
+    (['.......', '...#...', '...#...', '.###...', '...#...', '...#...', '.......'], {}, 1.0, [(3.5, 1.7, 5.3, 'z'), (3.5, 1.7, 3.2, 'x')], 2),
+    (['.......', '...#...', '...#...', '.#####.', '...#...', '...#...', '.......'], {}, 1.0, [(3.5, 1.7, 5.3, 'z'), (3.5, 1.7, 5.3, 'x')], 2),
+])
+def test_a_one_cell_cave_wall_s_top_runs_level_to_the_rock_it_joins(cells, more, top, stretches, sides):
+    """BUG-5e1a7c44: at its root the level top closed to one point, a white gable on the foot of the wall behind (Icefall's entrance)."""
+    zone = _cave(*cells, **more)
+    faces, _ = _made(zone)
+    tris = triangles(faces)
+    flat = [t for t in tris if all(abs(p[1] - top) < 1e-6 for p in t)]
+    lost = []
+    for across, start, end, along in stretches:
+        for n in range(int(round((end - start) / 0.05)) + 1):
+            s = start + 0.05 * n
+            at = lambda off: (across + off, s) if along == 'z' else (s, across + off)
+            wide = [any(_covers(t, *at(off)) for t in flat) for off in (-0.15, 0.15)]
+            if not any(_covers(t, *at(0)) for t in flat) or sum(wide) < sides:
+                lost.append(at(0))
+    assert not lost, (len(lost), lost[:6])
+    width, height = len(cells[0]), len(cells)
+    assert not unshared(tris, (0.26, 0.26, width - 0.26, height - 0.26))
+
+
+_LADDER = dict(floor=['ccccc', 'cclcc', 'ccccc'], floor_kinds={'c': 'cave', 'l': 'ladder'})
+
+
+@pytest.mark.parametrize('cells, more', [(['.....'] * 3, _LADDER), (['.....', '.....', '#####', '#####', '#####', '.....'], dict(stood=[(2, 1)], pitch=46))])
+def test_the_top_step_lays_nothing_where_no_ridge_parts_a_cell_s_halves(cells, more):
+    """BUG-5e1a7c44: a ladder pit's wall and rock lowered for somebody stood got an upright face in the top's picture, over the side's own."""
+    faces, _ = _made(_cave(*cells, **more))
+    assert not [f for f in faces.get('lid', ()) if max(p[1] for p in f) - min(p[1] for p in f) > 1e-6]
+    seen = [tuple(sorted(tuple(round(c, 3) for c in p) for p in t)) for t in triangles(faces)]
+    seen = [t for t in seen if len(set(t)) == 3]
+    assert len(seen) == len(set(seen)), len(seen) - len(set(seen))
+
+
+@pytest.mark.parametrize('cells, more, high', [
+    (['....'] * 4, dict(heights=[[50] * 4] * 2 + [[0] * 4] * 2), 0.5),
+    (['....'] * 4, dict(heights=[[4] * 4] * 2 + [[0] * 4] * 2), 0.04),
+    (['.....', '.....', '#####', '#####', '#####', '.....'], dict(stood=[(2, 1)], pitch=46), None),
+])
+def test_every_upright_side_of_a_coursed_cave_is_a_side_of_its_course(cells, more, high):
+    """BUG-5e1a7c44: FireRed's ledge on Ruby Path was a band of broad smeared stripes: a cave's upright faces never reached its course."""
+    faces, model = _made(_cave(*cells, **more))
+    width, height = len(cells[0]), len(cells)
+    inside = [f for f in faces.get('wall', ()) if all(0.01 < p[0] < width - 0.01 and 0.01 < p[2] < height - 0.01 for p in f)]
+    assert not inside, inside[:2]
+    assert faces.get('course_cave')
+    if high is None:
+        return
+    course = made_ground.model_of({'course_cave': faces['course_cave']}, {'course_cave': (None, {'whole': dict(high=1.0, rows=[
+        dict(up=u, back=u * 0.5, up_value=u, fringe=None, colour=(255, 255, 255, 255)) for u in (0.0, 1.0)], material=0, rate=0.5, donor='d')}, 1.0)},
+        dict(textures=[], materials=[{}]))
+    mesh = course['meshes'][-1]
+    corners = [struct.unpack_from('<12f', mesh['data'], at) for at in range(0, len(mesh['data']), 52)]
+    step = [(round(c[1] / made_ground.UNITS, 3), round(c[9], 3)) for c in corners if abs(c[2] / made_ground.UNITS - 2) < 1e-3]
+    assert {v for y, v in step if y < 1e-3} == {round(1 - high, 3)} and {v for y, v in step if abs(y - high) < 1e-3} == {1.0}, sorted(set(step))
+
+@pytest.mark.parametrize('role, cells, more', [
+    ('pit', ['.....'] * 3, _LADDER),
+    ('shore', ['.....', '.~~~.', '.~~~.', '.....'], {}),
+])
+def test_a_pit_s_and_a_pool_s_sides_wear_the_walls_stone_at_the_walls_measure(role, cells, more):
+    """BUG-5e1a7c44: they stood on the plain rule at the ground's measure, the wall's stone twice as wide, taller and upside down."""
+    faces, _ = _made(_cave(*cells, **more))
+    sides = [f for f in faces[role] if max(p[1] for p in f) - min(p[1] for p in f) > 1e-6]
+    assert sides
+    rows = [dict(up=u, back=u * 0.5, up_value=u, fringe=None, colour=(255, 255, 255, 255)) for u in (0.0, 1.0)]
+    wear = {role: (0, None, 0.25), 'course_cave': (None, {'whole': dict(high=1.0, rows=rows, material=0, rate=0.5, donor='d')}, 1.0)}
+    mesh = made_ground.model_of({role: sides}, wear, dict(textures=[], materials=[{}]))['meshes'][-1]
+    corners = [struct.unpack_from('<8f', mesh['data'], at) for at in range(0, len(mesh['data']), 32)]
+    for k, side in enumerate(sides):
+        high = max(p[1] for p in side)
+        for p, c in zip(side, corners[4 * k:4 * k + 4]):
+            along = p[0] if len({q[2] for q in side}) == 1 else p[2]
+            assert (round(c[6], 4), round(c[7], 4)) == (round(along * 0.5, 4), round(1.0 - (high - p[1]), 4)), (p, c[6], c[7])
