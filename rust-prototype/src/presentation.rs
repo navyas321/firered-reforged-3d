@@ -92,6 +92,9 @@ impl Art {
     pub(super) fn water(&self) -> Handle<StandardMaterial> {
         self.colors[WATER].clone()
     }
+    pub(super) fn sea_bed(&self) -> Handle<StandardMaterial> {
+        self.colors[SEA_BED].clone()
+    }
 }
 #[derive(Resource, Default)]
 pub(super) struct Art {
@@ -2342,7 +2345,7 @@ fn pond_water_donor(map: &str) -> &str {
 }
 /// 2.0.0: the water a zone's ponds wear: the map's own (or its donor's) where the install has the sheet, else the sea of Route 20 (the places FireRed has and the old
 /// import made no water for: the Sevii Islands' routes and towns).
-fn zone_water_donor<'a>(map: &'a str, scenes: &HashMap<String, Vec<String>>) -> &'a str {
+pub(super) fn zone_water_donor<'a>(map: &'a str, scenes: &HashMap<String, Vec<String>>) -> &'a str {
     let donor = pond_water_donor(map);
     let made = scenes.get(donor).into_iter().flatten().any(|f| super::letsgo_material::water_file(f).is_some_and(|(m, _)| m == donor));
     if made { donor } else { "route20" }
@@ -2428,7 +2431,7 @@ pub(super) struct OuterFoam {
     pub map: String,
 }
 /// The sea sheet and its bed as meshes: `pos` as drawn, `local` the same points in the owner map's frame (the picture's coordinates).
-fn made_water_meshes(pos: Vec<[f32; 3]>, local: &[[f32; 2]], idx: Vec<u32>, under: f32) -> (Mesh, Mesh) {
+pub(super) fn made_water_meshes(pos: Vec<[f32; 3]>, local: &[[f32; 2]], idx: Vec<u32>, under: f32) -> (Mesh, Mesh) {
     let n = pos.len();
     let sea = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, local.iter().map(|p| sea_uv(p[0], p[1])).collect::<Vec<_>>())
@@ -6618,7 +6621,7 @@ pub(super) fn donor_water_files_for_test(maps: &[String], scenes: &HashMap<Strin
 /// while that map is in view (Berry Forest, the Safari Zone and the cave floors never have Route 22's or Seafoam's), so the pond's look would never arrive. Each file
 /// is held as a hidden scene: `swap` gives its sheet the field material and `record_made_water` notes it (`MadeWater`), which `outer_water_look` gives the
 /// pond. Until it has loaded, and when it never does, the pond keeps the plain colour. A file no longer wanted is let go with its entity.
-fn hold_donor_water<'a>(c: &mut Commands, held: &mut HashMap<String, Entity>, maps: impl IntoIterator<Item = &'a String>, scenes: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>, zone: &dyn Fn(&str) -> bool) {
+pub(super) fn hold_donor_water<'a>(c: &mut Commands, held: &mut HashMap<String, Entity>, maps: impl IntoIterator<Item = &'a String>, scenes: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>, zone: &dyn Fn(&str) -> bool) {
     let wanted = donor_water_files(maps, scenes, zone);
     held.retain(|file, entity| {
         let keep = wanted.contains(file);
