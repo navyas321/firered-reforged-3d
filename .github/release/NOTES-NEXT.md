@@ -42,6 +42,7 @@ The light at a cave's way out, boulders, ledges and rock walls look as they shou
 - Slanting rock walls, as beside the Trainer Tower, run in one line, not in square steps.
 - The falling water at Cape Brink, Icefall Cave and Ember Spa has its own pale, see-through bands of light.
 - At Mt. Ember the sand meets the grass in a soft leafy edge, not a straight seam.
+- Raised ground beside water, as in the Safari Zone, has clean corners and edges, and Mt. Ember has no odd points of rock among its flat tops.
 - Icefall Cave's small heaps of ice pebbles are drawn.
 - Setup keeps more memory free while it makes the maps, so your PC should stay easier to use meanwhile.
 - Past Routes 12 and 13 and Cerulean City, no strips of brown ground run out over the sea.
