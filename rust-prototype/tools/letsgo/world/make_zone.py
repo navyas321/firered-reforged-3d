@@ -487,6 +487,20 @@ def middle_of(area, tri):
     return (math.floor(mid[0] / UNITS), math.floor(mid[2] / UNITS)), mid[1]
 
 
+# A neighbour's rock leans a little over the walked cell beside it: a face that keeps this near one side of the cell hides nobody, and left out
+# it was a square hole (Mt. Moon's way out: a fifth of a cell).
+LIP = 0.25
+
+
+def along_a_side(area, tri, cell):
+    """Whether the whole triangle (Let's Go units) keeps within LIP of one side of the walk cell."""
+    for axis, at in ((0, cell[0]), (2, cell[1])):
+        across = [area[v][axis] / UNITS - at for v in tri]
+        if min(across) >= 1 - LIP - 1e-6 or max(across) <= LIP + 1e-6:
+            return True
+    return False
+
+
 def ground_at_walk(model, walk, fits=lambda over: abs(over) <= AT_WALK * UNITS):
     """The walked cells whose ground the model draws at their height: a ground, cliff or rock face covers the cell's middle there. `fits` asks
     another height over the walk."""
@@ -1131,7 +1145,7 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                         continue
                 if floored_ and shader.startswith(GROUND_SHADERS):      # ground overhead of a walked cell hides who walks it
                     cell_, high = middle_of(area, tri)
-                    if cell_ in floored_ and high - walk[cell_] > OVERHEAD * UNITS:
+                    if cell_ in floored_ and high - walk[cell_] > OVERHEAD * UNITS and not along_a_side(area, tri, cell_):
                         continue
                 up = sum(normals[v][1] for v in tri) / 3
                 ground = shader.startswith('FieldGroundShader')
