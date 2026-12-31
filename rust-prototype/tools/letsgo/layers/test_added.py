@@ -598,8 +598,109 @@ def test_the_round_marks_of_altering_cave_s_floor_are_named_as_navel_rock_s():
     assert cells == {(x + i, z + k) for x, z in ((17, 13), (20, 15), (18, 17)) for i in (0, 1) for k in (0, 1)}
 
 
+def test_the_shut_cells_firered_draws_slate_are_told():
+    """BUG-5e1a7c4c: Navel Rock's base is slate, palette 12; its boulders are dark there."""
+    cells = ['##.', '##.']
+    place = dict(tilesets=['primary/general', 'secondary/navel_rock'], cells=[0x317, 0x32d, 0x32c, 0x282, 0x291, 0x32c])
+    assert wall_kinds.slate(place, cells) == [[0, 0], [1, 0]]
+    assert wall_kinds.slate(dict(place, tilesets=['primary/general', 'secondary/cave']), cells) == []
+
+
+def test_firered_s_snow_lumps_on_an_ice_cave_s_floor_are_told_from_his_capped_rocks():
+    """BUG-5e1a7c4b: a capped rock and a white lump with a blue foot are two things FireRed draws."""
+    cells = ['####']
+    place = dict(tilesets=['primary/general', 'secondary/seafoam_islands'], cells=[0x282, 0x283, 0x33F, 0x35F])
+    found = [[x, 0, 1, 1] for x in range(4)]
+    assert wall_kinds.snow_lumps(place, cells, found) == [[1, 0], [2, 0]]
+    assert wall_kinds.snow_lumps(dict(place, tilesets=['primary/general', 'secondary/navel_rock']), cells, found) == []
+
+
+def test_firered_s_rubble_is_told_by_its_tileset_and_not_by_a_number():
+    """BUG-5e1a7c4c, rule R1: Seafoam's 0x283 is one lump of snow, and Navel Rock's 0x317 is a heap of pebbles."""
+    cells = ['####']
+    place = lambda t, tiles: dict(tilesets=['primary/general', 'secondary/' + t], cells=tiles)
+    found = [[x, 0, 1, 1] for x in range(4)]
+    assert wall_kinds.rubble(place('navel_rock', [0x282, 0x283, 0x317, 0x291]), cells, found) == [[1, 0], [2, 0]]
+    assert wall_kinds.rubble(place('seafoam_islands', [0x282, 0x283, 0x33F, 0x291]), cells, found) == []
+    for t in ('rock_tunnel', 'cave', 'mt_ember'):
+        assert wall_kinds.rubble(place(t, [0x282, 0x283, 0x291, 0x291]), cells, found) == [[1, 0]], t
+
+
 def test_firered_s_small_rubble_is_told_apart_from_its_boulder():
     place = real("dotted_hole_b2f")
     cells = ["#" * len(place["tiles"][0])] * len(place["tiles"])
     found = wall_kinds.bouldered(place, cells, cells)[1]
     assert wall_kinds.rubble(place, cells, found) == [[8, 3], [2, 7], [9, 8]]
+
+
+def test_the_small_ice_pebbles_of_icefall_cave_s_floor_are_named_on_every_cell_that_wears_them():
+    """BUG-5e1a7c34: a 2x2 block of small pebble heaps (tiles 0x2D5, 0x2D6 over 0x2DD, 0x2DE of the Seafoam set) had nothing of ours."""
+    tiles, seen = {0x2D5, 0x2D6, 0x2DD, 0x2DE}, []
+    for name in ("icefall_cave_entrance", "icefall_cave_1f", "icefall_cave_b1f", "icefall_cave_back", "seafoam_islands_1f", "seafoam_islands_b1f", "seafoam_islands_b2f", "seafoam_islands_b3f", "seafoam_islands_b4f"):
+        place = real(name)
+        assert place["tilesets"][1].endswith("/seafoam_islands"), name
+        w = len(place["tiles"][0])
+        worn = {(i % w, i // w) for i, c in enumerate(place["cells"]) if c & 0x3FF in tiles}
+        assert worn == {(x, z) for x, z, mark in make.marks_of(place) if mark == "pebble_heap"}, name
+        seen += [(name, c) for c in worn]
+    assert ("icefall_cave_entrance", (10, 22)) in seen and ("icefall_cave_b1f", (8, 9)) in seen
+
+def _fire_red_wall_over_floor(tileset, secondary):
+    """FireRed's cave wall faces over its floor, by the cells of every layout of the tileset, drawn from the tileset's own files."""
+    import numpy as np
+    import struct
+    from PIL import Image
+    root = os.environ.get('FIRERED_POKEFIRERED') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'reference', 'pokefirered')
+    if not os.path.isdir(os.path.join(root, 'data/tilesets/secondary', secondary)):
+        pytest.skip("FireRed's tiles are not linked here")
+
+    def palette(path):
+        with open(path) as f:
+            lines = f.read().split('\n')
+        return [tuple(int(v) for v in lines[3 + i].split()) for i in range(int(lines[2]))]
+    primary, own = (os.path.join(root, 'data/tilesets', where) for where in ('primary/general', 'secondary/' + secondary))
+    palettes = [palette(os.path.join(primary, 'palettes/%02d.pal' % i)) for i in range(7)] + [palette(os.path.join(own, 'palettes/%02d.pal' % i)) for i in range(7, 13)]
+    sheets = []
+    for folder in (primary, own):
+        a = np.asarray(Image.open(os.path.join(folder, 'tiles.png')))
+        sheets.append([a[y:y + 8, x:x + 8] for y in range(0, a.shape[0], 8) for x in range(0, a.shape[1], 8)])
+    with open(os.path.join(primary, 'metatiles.bin'), 'rb') as f:
+        first = f.read()
+    with open(os.path.join(own, 'metatiles.bin'), 'rb') as f:
+        second = f.read()
+
+    def light(metatile):
+        data, at = (first, metatile) if metatile < 640 else (second, metatile - 640)
+        out = np.zeros((16, 16, 3))
+        for k, entry in enumerate(struct.unpack_from('<8H', data, at * 16)):
+            tile, p = entry & 0x3ff, entry >> 12
+            sheet, tile = (sheets[0], tile) if tile < 640 else (sheets[1], tile - 640)
+            if tile >= len(sheet) or p >= len(palettes):
+                continue
+            a = sheet[tile][::-1 if entry >> 11 & 1 else 1, ::-1 if entry >> 10 & 1 else 1]
+            y0, x0 = k % 4 // 2 * 8, k % 2 * 8
+            colours = np.array(palettes[p], float)[a]
+            out[y0:y0 + 8, x0:x0 + 8] = np.where(((k >= 4) & (a == 0))[..., None], out[y0:y0 + 8, x0:x0 + 8], colours)
+        return float((out * (0.2126, 0.7152, 0.0722)).sum(axis=2).mean())
+    with open(os.path.join(root, 'data/layouts/layouts.json')) as f:
+        layouts = [l for l in json.load(f)['layouts'] if l.get('secondary_tileset') == tileset]
+    walls, floors = {}, {}
+    for layout in layouts:
+        with open(os.path.join(root, layout['blockdata_filepath']), 'rb') as f:
+            raw = f.read()
+        for word in struct.unpack('<%dH' % (len(raw) // 2), raw):
+            tile, shut = word & 0x3ff, word >> 10 & 3
+            if shut and tile in (0x290, 0x292, 0x299, 0x29b, 0x29c, 0x2c4, 0x2c6, 0x2c7):
+                walls[tile] = walls.get(tile, 0) + 1
+            elif not shut and tile == 0x281:
+                floors[tile] = floors.get(tile, 0) + 1
+    mean = lambda cells: sum(light(t) * n for t, n in cells.items()) / sum(cells.values())
+    return mean(walls) / mean(floors)
+
+
+@pytest.mark.parametrize('tileset, secondary, said', [('gTileset_NavelRock', 'navel_rock', 'navel_rock'), ('gTileset_SeafoamIslands', 'seafoam_islands', 'seafoam_islands'),
+                                                      ('gTileset_DiglettsCave', 'digletts_cave', 'digletts_cave')])
+def test_the_dress_s_wall_over_floor_is_fire_red_s_own(tileset, secondary, said):
+    """BUG-5e1a7c6d: the figure the walls are held to is read from FireRed's own tiles."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'world', 'dress.json'), encoding='utf-8') as f:
+        assert json.load(f)['wall_over_floor'][said] == pytest.approx(_fire_red_wall_over_floor(tileset, secondary), abs=0.02)

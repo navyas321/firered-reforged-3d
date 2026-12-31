@@ -22,8 +22,20 @@ PICTURE_CELLS = 6.0
 BAND_ROWS = ((0.20, 0.15), (0.03, 0.54), (0.0, 0.85))      # (how far into the water, the picture's v)
 BAND_LIFT, BAND_UP, BAND_U = 0.02, 0.19, 0.7
 # A fall's band at a row is wavy and soft, as FireRed draws it (BUG-5e1a7c23): both edges move up and down the slope together, WAVE cells
-# either way, a crest each CREST cells, in PIECES short pieces a crest, and the strip runs FEATHER cells further at each side to nothing.
-WAVE, CREST, PIECES, FEATHER = 0.06, 0.7, 6, 0.05
+# either way, a crest each CREST cells, in PIECES short pieces a crest.
+WAVE, CREST, PIECES = 0.06, 0.7, 6
+# A row band of a fall is not the shore's foam: the game adds the band's light (#2172), and at the shore's strength it drew near white strings
+# (BUG-5e1a7bd0). Its own: (how far down the slope, the picture's v, the vertex's cover), lit in the middle and nothing at both sides, the
+# picture's own soft span stretched over a quarter of a row; a quarter of the shore's strength, tinted pale blue.
+FALL_ALPHA, FALL_TINT = 40, (190, 225, 255)
+
+
+class Tinted(int):
+    """A corner's cover with the colour of its light (model_of writes it; any other corner's is white)."""
+    rgb = FALL_TINT
+
+
+FALL_ROWS = ((0.27, 0.25, Tinted(0)), (0.12, 0.5, Tinted(FALL_ALPHA)), (-0.03, 0.75, Tinted(0)))
 FALL_NET = 4      # how often the fall's net lies across for once along (Diamond's own foam net on its fall)
 SINK = 0.12      # a sheet level with its land lies this far under it (the game's own pond sink)
 # Where Let's Go keeps the water of each kind of place: {water_kind: a zone, or a pack of an area}
@@ -206,8 +218,7 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None):
         if falling:      # white across the flow, its crest downhill, on the line of each of the fall's cells: its lip and its rows
             ends_x = (x + 1 + under(1, 0), x - under(-1, 0))      # east, then west: the face up
 
-            rows_ = ((BAND_ROWS[0][0] + FEATHER, BAND_ROWS[0][1], 0), *((i, v, BAND_ALPHA) for i, v in BAND_ROWS),
-                     (BAND_ROWS[-1][0] - FEATHER, BAND_ROWS[-1][1], 0))
+            rows_ = FALL_ROWS
 
             def across(px, row):
                 into, v, alpha = rows_[row]
@@ -260,7 +271,7 @@ def model_of(parts, source):
     theirs, settings = source
     meshes = []
     for i, (corners, _) in enumerate(parts):
-        data = b''.join(struct.pack('<3f3f2f4B', x * UNITS, y * UNITS, z * UNITS, 0.0, 1.0, 0.0, u, v, 255, 255, 255, alpha)
+        data = b''.join(struct.pack('<3f3f2f4B', x * UNITS, y * UNITS, z * UNITS, 0.0, 1.0, 0.0, u, v, *getattr(alpha, 'rgb', (255, 255, 255)), alpha)
                         for (x, y, z), (u, v), alpha in corners)
         attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=7, fmt=3, count=4)]
         meshes.append(dict(polys=[dict(material=i, faces=list(range(len(corners))))], attrs=attrs, data=data))

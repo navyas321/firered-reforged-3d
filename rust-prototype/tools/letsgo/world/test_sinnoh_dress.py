@@ -440,6 +440,18 @@ def test_a_dressed_place_draws_as_many_grounds_as_its_zone_names(tmp_path, monke
     assert json.loads(listed.read_text(encoding='utf-8'))['pieces'] == rows[1:]
 
 
+def test_the_second_dress_keeps_a_rock_s_snow_and_the_lumps(tmp_path):
+    """BUG-5e1a7c4b: a fence (it holds today): both dresses stand the same rocks, snow and lumps."""
+    stands = [dict(model='pieces/%s.glb' % n, at=[0.5, 0, 0.5], turn=0, scale=[1, 1, 1]) for n in ('rock', 'snow', 'lump')]
+    rows = [dict(stands[0], model='pieces/floor.glb', dress='floor'), dict(stands[0], model='pieces/wall.glb', dress='wall'), *stands]
+    listed = tmp_path / 'models' / 'icefall_cave_1f.json'
+    listed.parent.mkdir()
+    listed.write_text(json.dumps(dict(pieces=rows)), encoding='utf-8')
+    sinnoh_dress.undressed(str(tmp_path), 'icefall_cave_1f')
+    assert json.loads(listed.read_text(encoding='utf-8'))['pieces'][-3:] == stands
+    assert json.loads((tmp_path / 'models' / 'icefall_cave_1f.letsgo.json').read_text(encoding='utf-8'))['pieces'] == rows
+
+
 def test_the_second_dress_keeps_icefall_s_growth_and_its_edge(tmp_path):
     """BUG-5e1a7c4b: under the second dress too the growth is its own pale green, not the set's floor nor the plain ice."""
     (tmp_path / 'zones').mkdir()
@@ -465,6 +477,26 @@ def test_a_sand_floor_that_is_the_whole_place_is_floored_like_any_floor():
             if len({p[1] for p in m[1][k:k + 4]}) == 1}
     assert laid >= {(x, z) for z in range(3) for x in range(5)}, 'every walked cell has a floor'
     assert sinnoh_dress.apart_cells(zone) == set(), 'and no piece of the first dress is owed for it'
+
+
+def test_a_sand_floor_of_let_s_go_s_own_piece_stays_though_most_of_the_place_is_sand(tmp_path, monkeypatch):
+    """BUG-5e1a7c34, Tanoby Key: 39 of 52 cells are sand and Let's Go's own sand piece lies on all of them, yet the set's brown floor was
+    laid over the whole. A piece shared with other floor (Mt. Ember's summit) is not sand's own: the set floors there as before."""
+    import numpy
+    import unseen
+    zone = dict(zone='tanoby_key', kind='cave', width=4, height=2, origin=[0, 0], cells=['....'] * 2, floor_kinds={'c': 'cave', 's': 'sand'},
+                floor=['ssss', 'sscc'])
+    sand = [(x, z) for z, row in enumerate(zone['floor']) for x, c in enumerate(row) if c == 's']
+    (tmp_path / 'models').mkdir()
+    for mixed in (False, True):
+        under = sand + ([(2, 1), (3, 1)] if mixed else [])
+        faces = numpy.array([[[x + 0.2, 0.0, z + 0.2], [x + 0.2, 0.0, z + 0.8], [x + 0.8, 0.0, z + 0.8]] for x, z in under])
+        (tmp_path / 'models' / 'tanoby_key.json').write_text(json.dumps(dict(pieces=[dict(model='pieces/s.glb', at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress='floor')])), encoding='utf-8')
+        monkeypatch.setattr(unseen, 'parts', lambda path: [('m', faces)])
+        monkeypatch.setattr(unseen, 'stood', lambda t, row: t)
+        got = sinnoh_dress.own_ground(str(tmp_path), 'tanoby_key', zone)
+        assert got == (() if mixed else ('sand',))
+        assert sinnoh_dress.apart_cells(dict(zone, own_ground=got)) == (set() if mixed else set(sand))
 
 
 def flat_piece(path, cells):
@@ -512,3 +544,87 @@ def test_the_set_s_floor_is_not_laid_over_the_sand_out_of_doors(tmp_path, monkey
     monkeypatch.setattr(sinnoh_dress, 'first_floor', lambda world, name: [face(0), face(1), face(2)])
     zone = dict(kind='route', floor_kinds={'c': 'cave', 's': 'sand'}, floor=['csc'])
     assert sinnoh_dress.outdoor_floor(str(tmp_path), 'mt', zone) == [face(0), face(2)]
+
+
+def laid_cells(drawn):
+    return [tuple(int(sum(p[i] for p in m[1][k:k + 4]) // 4) for i in (0, 2)) for m in drawn for k in range(0, len(m[1]), 4)
+            if len({p[1] for p in m[1][k:k + 4]}) == 1]
+
+
+def test_a_pale_main_floor_is_laid_in_the_second_dress_as_in_the_first(tmp_path):
+    """BUG-5e1a7c22: the pale that is most of Ruby Path B4F was the set's brown."""
+    zone = dict(zone='z', kind='cave', width=5, height=5, origin=[0, 0], cells=['.....'] * 5, floor_kinds={'e': 'pale', 'c': 'cave'},
+                floor=['eeeee', 'eeeee', 'eccce', 'eeeee', 'eeeee'])
+    pale = {(x, z) for z, row in enumerate(zone['floor']) for x, c in enumerate(row) if c == 'e'}
+    plain = {(x, z) for x in range(5) for z in range(5)} - pale
+    assert sinnoh_dress.apart_cells(zone) == pale
+    drawn = sinnoh_dress.tiled(zone, [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)], MESHES.__getitem__)
+    laid = set(laid_cells(drawn))
+    assert not laid & pale and plain <= laid
+    flat_piece(tmp_path / 'pieces' / 'pale.glb', sorted(pale))
+    flat_piece(tmp_path / 'pieces' / 'plain.glb', sorted(plain))
+    rows = [dict(model='pieces/%s.glb' % n, at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress='floor') for n in ('plain', 'pale')]
+    listed = tmp_path / 'models' / 'z.json'
+    listed.parent.mkdir()
+    listed.write_text(json.dumps(dict(pieces=rows)), encoding='utf-8')
+    sinnoh_dress.undressed(str(tmp_path), 'z', shell=False, keep=sinnoh_dress.apart_cells(zone))
+    kept, = json.loads(listed.read_text(encoding='utf-8'))['pieces']
+    assert kept['model'] == 'pieces/pale.glb' and drawn_cells(str(tmp_path), kept) == pale
+
+
+def test_a_thing_s_cell_inside_a_ground_apart_has_one_floor_under_it(tmp_path):
+    """BUG-5e1a7c22: a shut plate's cell in a pale ring had no floor after the second dress."""
+    zone = dict(zone='z', kind='cave', width=5, height=5, origin=[0, 0], cells=['.....', '.....', '..#..', '.....', '.....'],
+                floor_kinds={'e': 'pale', 'c': 'cave'}, floor=['ccccc', 'ceeec', 'ce ec', 'ceeec', 'ccccc'])
+    things = {(2, 2)}
+    cells = sinnoh_dress.apart_cells(zone, things, things)
+    ring = {(x, z) for x in (1, 2, 3) for z in (1, 2, 3)}
+    assert cells == ring
+    drawn = sinnoh_dress.tiled(zone, [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)], MESHES.__getitem__, floored=things, things=things, apart=cells)
+    set_floor = laid_cells(drawn)
+    flat_piece(tmp_path / 'pieces' / 'pale.glb', sorted(ring))
+    kept = drawn_cells(str(tmp_path), sinnoh_dress.kept_part(str(tmp_path), dict(model='pieces/pale.glb', at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress='floor'), cells))
+    assert (2, 2) in kept and not set(set_floor) & kept
+    assert kept | set(set_floor) == {(x, z) for x in range(5) for z in range(5)}
+
+
+def test_the_gem_room_s_ring_is_kept_as_it_stands():
+    """BUG-5e1a7c22, a fence (it holds what is right): Ruby Path B5F's ring stays the pale ground apart and the ladder's cell is not in it."""
+    floor = ['            ', ' cccccccccc ', ' cccccccccc ', ' cccccccccc ', ' cceeeeeecc ', ' cceccccecc ', ' cceccccecc ', ' cceccccecc ',
+             ' cceccccecc ', ' cceccccecc ', ' cceeeeeecc ', ' cccccccccc ', ' cccccclccc ', ' cccccccccc ', '            ']
+    cells = ['############'] + ['#..........#'] * 13 + ['############']
+    zone = dict(zone='z', kind='cave', width=12, height=15, origin=[0, 0], cells=cells, floor_kinds={'c': 'cave', 'e': 'pale', 'l': 'ladder'}, floor=floor)
+    pale = {(x, z) for z, row in enumerate(floor) for x, c in enumerate(row) if c == 'e'}
+    assert sinnoh_dress.apart_cells(zone) == pale and len(pale) == 22
+
+
+def test_a_cave_s_walls_under_fire_red_s_ratio_of_its_second_floor_are_lifted(tmp_path):
+    """BUG-5e1a7c6d: Tanoby Key's walls stood at 0.65 of the second dress's floor; FireRed's are 0.96 of its own."""
+    import numpy
+    (tmp_path / 'pieces').mkdir()
+    (tmp_path / 'models').mkdir()
+
+    def wall(name, grey):
+        (tmp_path / 'pictures').mkdir(exist_ok=True)
+        folder = tmp_path / name
+        folder.mkdir()
+        Image.new('RGBA', (8, 8), (grey, grey, grey, 255)).save(folder / 'w.png')
+        uri = sinnoh_dress.make_zone.Pictures(str(tmp_path), str(folder)).uri('w', {})
+        j = dict(textures=[dict(source=0, sampler=0)], samplers=[{}], images=[dict(uri='../' + uri, mimeType='image/ktx2')],
+                 materials=[dict(extras=dict(lg_world=dict(maps=[dict(slot='CliffTex01', texture=0)])))])
+        head = json.dumps(j).encode()
+        head += b' ' * (-len(head) % 4)
+        (tmp_path / 'pieces' / (name + '.glb')).write_bytes(struct.pack('<4sII', b'glTF', 2, 20 + len(head)) + struct.pack('<I4s', len(head), b'JSON') + head)
+        return dict(model='pieces/%s.glb' % name, at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress='wall')
+    dark, light = wall('dark', 80), wall('light', 130)
+    (tmp_path / 'models' / 'room.json').write_text(json.dumps(dict(pieces=[dark, light])), encoding='utf-8')
+    zone = dict(zone='room', kind='cave', tileset='digletts_cave', width=3, height=3)
+    floor = lambda p: Image.new('RGBA', (8, 8), (130, 130, 130, 255))
+    out = sinnoh_dress.lit_walls(str(tmp_path), 'room', zone, [piece('P_D_004_Floor_01_1F_02', 1)], MESHES.__getitem__, floor)
+    assert list(out) == [json.dumps(dark, sort_keys=True)], 'the wall already near the floor is left'
+    data = (tmp_path / out[json.dumps(dark, sort_keys=True)]['model']).read_bytes()
+    j = json.loads(data[20:20 + struct.unpack_from('<I', data, 12)[0]])
+    with open(tmp_path / 'pieces' / j['images'][j['textures'][0]['source']]['uri'], 'rb') as f:
+        got = float(sinnoh_dress.mips.rgba(f.read())[..., 0].mean())
+    assert abs(got / 130 - 0.963) < 0.05, got
+    assert sinnoh_dress.lit_walls(str(tmp_path), 'room', dict(zone, tileset='none'), [], None, None) == {}

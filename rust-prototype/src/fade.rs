@@ -1,7 +1,8 @@
 //! Going through a door or a stair is seen (BL-2859 V-6, V-12, step W2): the screen goes dark at the
 //! moment the player arrives, stays dark while the new place is built (the scenery hitch of BL-2940 is
-//! paid here, unseen), then lifts over a quarter of a second. It lifts as soon as two frames have drawn
-//! at a normal pace, or after 0.6 s at most. The player can move at once; the fade only draws.
+//! paid here, unseen), then lifts over a quarter of a second. A made zone lifts as soon as it is drawn;
+//! another place once two frames have drawn at a normal pace, or after 0.6 s. The player can move at
+//! once; the fade only draws.
 use bevy::prelude::*;
 
 /// The longest the screen stays dark waiting for the new place (s).
@@ -38,6 +39,32 @@ pub(super) struct Fade {
     placed_at: Option<u64>,
     /// The "Loading" word on the darkness, while a made zone's model is slow to come.
     word: Option<Entity>,
+    /// The darkness's age when each of `WAITS` last held it (s).
+    waited: [f32; WAITS.len()],
+    /// The wait that held latest, with what it named in that frame.
+    last: Option<(usize, String)>,
+}
+
+/// What the darkness can wait for, as the `[fade]` line names them.
+const WAITS: [&str; 5] = ["people", "scene_files", "meshes", "placing", "zone"];
+
+/// One `[fade]` line when the darkness starts to lift: how long the screen was dark and the age at which each wait last held it
+/// (0 = it never did), then the wait that held latest and what it waited for.
+fn dark_line(dark: f32, waited: [f32; WAITS.len()], last: Option<(usize, &str)>) -> String {
+    let all: String = WAITS.iter().zip(waited).map(|(name, at)| format!(" {name}={at:.2}")).collect();
+    let last = last.map_or(String::new(), |(i, what)| {
+        let what = if what.is_empty() { String::new() } else { format!(" ({what})") };
+        format!("; last: {}{what} to {:.2} s", WAITS[i], waited[i])
+    });
+    format!("[fade] dark={dark:.2} s, held until:{all}{last}")
+}
+
+#[cfg(test)]
+impl Fade {
+    /// A darkness that stands full.
+    pub(super) fn full() -> Self {
+        Self { root: Some(Entity::PLACEHOLDER), ..default() }
+    }
 }
 
 impl Fade {
@@ -65,6 +92,9 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
         fade.lift = None;
         fade.calm = 0;
         fade.placed_at = None;
+        fade.waited = [0.; WAITS.len()];
+        fade.last = None;
+        super::crossing_log::arm(&s.game.map);
         fade.white = field.fade.take_white();
         fade.fresh = true;
         if let Some(root) = fade.root {
@@ -111,7 +141,26 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
                 let word = c.spawn((ChildOf(root), Text::new("Loading"), font, TextColor(ink))).id();
                 fade.word = Some(word);
             }
-            if !hold && lifts(fade.calm, fade.dark, waiting) {
+            for (i, left) in [people_left, scenes, meshes, placing, usize::from(hold)].into_iter().enumerate() {
+                if left == 0 {
+                    continue;
+                }
+                fade.waited[i] = fade.dark;
+                let lines = drawn.as_ref().map(|d| d.own_lines(&s.game.map).join(", ")).unwrap_or_default();
+                let what = match WAITS[i] {
+                    "people" => format!("{left} people"),
+                    "placing" if not_placed > 0 => format!("{not_placed} pieces not placed"),
+                    "zone" if !room_up && !lines.is_empty() => lines,
+                    "zone" if zone_left > 0 => format!("{zone_left} pieces not placed"),
+                    "scene_files" => String::new(),
+                    // (nothing of the place left to name: the render side's report)
+                    _ => uploads.upload_words(),
+                };
+                fade.last = Some((i, what));
+            }
+            // A made zone is drawn when it says so (`room_up`): no frames of a normal pace are asked of it besides.
+            if !hold && lifts(if zone { CALM_FRAMES } else { fade.calm }, fade.dark, waiting) {
+                eprintln!("{}", dark_line(fade.dark, fade.waited, fade.last.as_ref().map(|(i, what)| (*i, what.as_str()))));
                 if let Some(word) = fade.word.take() {
                     c.entity(word).try_despawn();
                 }
@@ -150,7 +199,7 @@ pub(super) fn update_after_every_warp() -> bevy::ecs::schedule::ScheduleConfigs<
     update.after(super::advance).after(super::field_screen::update)
 }
 
-/// What the game is told of the screen each frame: a player just out of a door is held (`Game::door_held`), its frames waiting while the
+/// What the game is told of the screen each frame: a player just through any warp is held (`Game::door_held`), its frames waiting while the
 /// screen is dark for the new place (a way through begun, or its darkness full and held), and its last step waits for the screen to be lit
 /// (FieldFadeTransitionBackgroundEffectIsFinished).
 pub(super) fn tell_the_game(fade: Res<Fade>, mut s: ResMut<super::Simulation>) {
@@ -202,7 +251,7 @@ fn placed_and_up(not_placed: usize, placed_at: &mut Option<u64>, uploads: &super
         return false;
     }
     let at = *placed_at.get_or_insert(uploads.extracts);
-    uploads.done_since(at)
+    uploads.lifts_since(at)
 }
 
 /// The end of the frame that started the darkness: it has been drawn, the new place may be built in the next frame.
@@ -237,6 +286,19 @@ pub(super) fn zone_holds(dark: f32, zone_left: usize, room_up: bool) -> (bool, b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_dark_line_names_each_wait_and_when_it_last_held() {
+        assert_eq!(dark_line(0.9, [0.0, 0.0, 0.25, 0.8, 0.0], None), "[fade] dark=0.90 s, held until: people=0.00 scene_files=0.00 meshes=0.25 placing=0.80 zone=0.00");
+    }
+
+    #[test]
+    fn the_dark_line_names_the_last_wait() {
+        assert_eq!(dark_line(0.42, [0.0, 0.0, 0.0, 0.31, 0.38], Some((4, "forest001: 2 pieces not instanced"))),
+            "[fade] dark=0.42 s, held until: people=0.00 scene_files=0.00 meshes=0.00 placing=0.31 zone=0.38; last: zone (forest001: 2 pieces not instanced) to 0.38 s");
+        assert_eq!(dark_line(0.42, [0.0, 0.0, 0.38, 0.0, 0.0], Some((2, ""))),
+            "[fade] dark=0.42 s, held until: people=0.00 scene_files=0.00 meshes=0.38 placing=0.00 zone=0.00; last: meshes to 0.38 s");
+    }
 
     /// A made zone without its model is black: the darkness holds for it past the people's two seconds, and says it is loading.
     #[test]

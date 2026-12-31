@@ -519,7 +519,9 @@ pub(super) fn setup(
     let mut textures = HashMap::new();
     // Only the ground pictures this install holds are asked for: the import makes one for some maps, and a request for the rest is a
     // "Path not found" line each (one run logged 216). A map without one draws the block ground, with no request.
-    let held = ground_pictures_held(simulation.world.maps.iter().map(|m| m.id.as_str()), &|id| super::models::asset_root().join(format!("textures/{id}_ground.png")).is_file());
+    // A made place's old ground picture is not asked (no ground is built for a made zone, `rebuild`): 418 of them were read at every
+    // start, decoded and queued for their mip chains, and the first door waited out the queue in the dark.
+    let held = ground_pictures_held(simulation.world.maps.iter(), &|id| super::models::asset_root().join(format!("textures/{id}_ground.png")).is_file());
     for name in held
         .into_iter()
         .chain(
@@ -4060,10 +4062,18 @@ pub(super) struct TreeSpec {
 /// How close to a border (tiles) the player has to come before the terrain of the maps beyond it is built ahead, and how far he has
 /// to be from it again before what was built is dropped.
 /// Logs the time of a system that took over 3 ms (`[SLOW]`), when it ends.
-pub(super) struct Slow(&'static str, std::time::Instant);
+pub(super) struct Slow(&'static str, std::time::Instant, String);
 impl Slow {
     pub(super) fn new(name: &'static str) -> Self {
-        Slow(name, std::time::Instant::now())
+        Slow(name, std::time::Instant::now(), String::new())
+    }
+    /// How long the call has run (ms).
+    pub(super) fn so_far(&self) -> f32 {
+        self.1.elapsed().as_secs_f32() * 1000.
+    }
+    /// What the call's time went to, said after its line.
+    pub(super) fn parts(&mut self, parts: String) {
+        self.2 = parts;
     }
 }
 impl Drop for Slow {
@@ -4071,7 +4081,7 @@ impl Drop for Slow {
         let ms = self.1.elapsed().as_secs_f32() * 1000.;
         super::title_gate::system_time(self.0, ms);
         if ms > 3. {
-            eprintln!("[SLOW] t={:.3} {} {ms:.1} ms", super::stutter_smoke::seconds(), self.0);
+            eprintln!("[SLOW] t={:.3} {} {ms:.1} ms{}", super::stutter_smoke::seconds(), self.0, self.2);
         }
     }
 }
@@ -5885,6 +5895,30 @@ mod talk_view_tests {
         both_seen(top, super::super::battle_sight::View { eye, look: aim, lens: 42. }, [red, speaker])
     }
 
+    /// BUG-5e1a7c47: the talk's sight asks the same solid figure as the camera: under a hanging lamp it neither turns nor rises.
+    #[test]
+    fn a_talk_under_a_hanging_lamp_keeps_play_s_view() {
+        let level = |z: f32, y: f32| [[[-1.5, y, z - 0.5], [-1.5, y, z + 0.5], [2.5, y, z + 0.5]], [[-1.5, y, z - 0.5], [2.5, y, z + 0.5], [2.5, y, z - 0.5]]];
+        let mut faces = level(3., 0.).to_vec();
+        faces.extend(level(3., 2.6));
+        faces.extend(level(3., 4.6));
+        let mut tops: std::collections::HashMap<Cell, f32> = [(Cell(0, 3), 4.6), (Cell(1, 3), 4.6)].into();
+        firered_native_prototype::world_zone::unhang(&mut tops, &faces, |_| Some(0.));
+        let beside = Vec3::new(1., HEAD_POINT, 0.);
+        let top = |cell| tops.get(&cell).copied();
+        assert_eq!(talk_view(PLAY.0, PLAY.1, 1., |_| PLAY.1, |t, p, b| sees(beside, t, p, b, top)), (0., PLAY.0, PLAY.1), "a lamp is over the sight, not in it");
+        // two made cells of the standing world, each with only a hung thing over its floor (from, to): Viridian Gym (13,16), Pewter Gym (10,4)
+        for (from, to) in [(1.96, 3.3), (2.95, 2.95)] {
+            let mut faces = level(3., 0.).to_vec();
+            faces.extend(level(3., from));
+            faces.extend(level(3., to));
+            let mut tops: std::collections::HashMap<Cell, f32> = [(Cell(0, 3), to), (Cell(1, 3), to)].into();
+            firered_native_prototype::world_zone::unhang(&mut tops, &faces, |_| Some(0.));
+            let top = |cell| tops.get(&cell).copied();
+            assert_eq!(talk_view(PLAY.0, PLAY.1, 1., |_| PLAY.1, |t, p, b| sees(beside, t, p, b, top)), (0., PLAY.0, PLAY.1), "hung from {from} to {to}");
+        }
+    }
+
     #[test]
     fn a_speaker_straight_ahead_behind_red_is_not_seen_and_the_least_turn_shows_him() {
         let speaker = Vec3::new(0., HEAD_POINT, -1.);
@@ -6189,21 +6223,46 @@ pub(super) fn box_adds(camera: &firered_native_prototype::riding::PlaceCamera, r
     [view.pitch - row.pitch - room_turn, view.boom - row.boom, view.fov - firered_native_prototype::riding::camera_fov(Some(row)), camera.look[0] - firered_native_prototype::riding::CAMERA_TARGET, camera.look[1], camera.eye[0].atan2(camera.eye[2])]
 }
 
-/// D-1561: the camera's angle on a made zone: raised only while the eye or the near end of its line would be inside something solid
-/// (`tops`: the highest solid point over each cell). Its distance is kept, and what only stands between it and RED moves nothing.
-pub(super) fn out_of_solid(tops: &std::collections::HashMap<Cell, f32>, target: Vec3, angle: f32, pitch: f32, boom: f32) -> f32 {
+/// The angles a lift tries, from `pitch` to the steepest.
+fn lift_angles(pitch: f32) -> impl Iterator<Item = f32> {
     const STEPS: usize = 14;
-    (0..=STEPS)
-        .map(|k| pitch + (PITCH_MOST - pitch).max(0.) * k as f32 / STEPS as f32)
-        .find(|&lifted| {
-            let direction = boom_direction(angle, lifted);
-            [0., 0.5, 1.].iter().all(|back| {
-                let point = target + direction * (boom - back);
-                tops.get(&Cell(point.x.round() as i32, point.z.round() as i32)).is_none_or(|&top| point.y > top)
-            })
-        })
-        // (under something higher than the steepest angle clears: the steepest)
-        .unwrap_or(pitch.max(PITCH_MOST))
+    (0..=STEPS).map(move |k| pitch + (PITCH_MOST - pitch).max(0.) * k as f32 / STEPS as f32)
+}
+
+/// Whether the eye and the near end of its line at `lifted` are over everything solid (`tops`: the highest solid point over each cell).
+fn is_clear(tops: &std::collections::HashMap<Cell, f32>, target: Vec3, angle: f32, lifted: f32, boom: f32) -> bool {
+    let direction = boom_direction(angle, lifted);
+    [0., 0.5, 1.].iter().all(|back| {
+        let point = target + direction * (boom - back);
+        tops.get(&Cell(point.x.round() as i32, point.z.round() as i32)).is_none_or(|&top| point.y > top)
+    })
+}
+
+/// D-1561: the camera's angle on a made zone: raised only while the eye or the near end of its line would be inside something solid.
+/// Its distance is kept, and what only stands between it and RED moves nothing.
+pub(super) fn out_of_solid(tops: &std::collections::HashMap<Cell, f32>, target: Vec3, angle: f32, pitch: f32, boom: f32) -> f32 {
+    // (under something higher than the steepest angle clears: the steepest)
+    lift_angles(pitch).find(|&lifted| is_clear(tops, target, angle, lifted, boom)).unwrap_or(pitch.max(PITCH_MOST))
+}
+
+/// The lift of one of Let's Go's cameras (a zone's box): out of something solid only as far as RED stays in the picture (`keeps`), else
+/// it stands as measured. The solid figure is the highest of anything in a cell, a ceiling light included, and a box looks at a point
+/// beside RED, so the steep lift slid him off the picture on BLAINE's stage (BUG-5e1a7c47).
+pub(super) fn box_out_of_solid(tops: &std::collections::HashMap<Cell, f32>, target: Vec3, angle: f32, pitch: f32, boom: f32, keeps: impl Fn(f32) -> bool) -> f32 {
+    lift_angles(pitch)
+        .take_while(|&lifted| keeps(lifted))
+        .find(|&lifted| is_clear(tops, target, angle, lifted, boom))
+        .unwrap_or(pitch)
+}
+
+/// Whether RED, standing on `feet`, is whole in the picture of the eye at `eye` looking at `target` with the lens `fov` (top to bottom, radians).
+pub(super) fn red_in_frame(eye: Vec3, target: Vec3, fov: f32, feet: Vec3) -> bool {
+    let camera = Transform::from_translation(eye).looking_at(target, Vec3::Y).compute_affine().inverse();
+    let tall = (fov / 2.).tan();
+    [feet, feet + Vec3::Y * firered_native_prototype::riding::RED_LINES[2]].iter().all(|&point| {
+        let local = camera.transform_point3(point);
+        local.z < -0.1 && (local.y / local.z).abs() <= tall && (local.x / local.z).abs() <= tall * 16. / 9.
+    })
 }
 
 /// How steep the one angle of a room may be.
@@ -6611,6 +6670,7 @@ pub(super) fn rebuild(
         return;
     }
     s.dirty = false;
+    super::crossing_log::flush_from(&mut c);
     let m = s.world.map(&s.game.map);
     let inside = m.indoor;
     // A made zone (world_zone.rs) is drawn from its own files (zone_scene::spawn): nothing below builds anything from its cells.
@@ -6828,10 +6888,13 @@ pub(super) fn rebuild(
         let mut reach: Vec<(String, Cell)> = Vec::new();
         // the water the far sea wears: a zone's own where its model holds it and names a side, else the first such zone's donor
         let (mut own_look, mut donor_look): (Option<String>, Option<String>) = (None, None);
-        // The box of every zone drawn here, in the place's cells: the far sea is carried past all of them.
-        let around = std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned()).fold([0, 0, 0, 0], |a: [i32; 4], (id, at)| {
-            let zone = s.world.map(&id);
-            [a[0].min(at.0), a[1].min(at.1), a[2].max(at.0 + zone.width() as i32), a[3].max(at.1 + zone.height() as i32)]
+        // The grids of what is drawn (never of a part or neighbour that is not), and their box in the place's cells: the far sea is carried past all of them.
+        let grids = s.world.laid.as_deref().map_or_else(
+            || std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned()).map(|(place, at)| firered_native_prototype::world_layer::SeaGrid { place, at, part: None }).collect(),
+            |laid| laid.sea_grids(&m.id, s.game.position, &m.joined, (m.width() as i32, m.height() as i32)));
+        let around = grids.iter().fold([0, 0, 0, 0], |a: [i32; 4], g| {
+            let (w, h) = g.part.as_ref().map_or_else(|| { let z = s.world.map(&g.place); (z.width() as i32, z.height() as i32) }, |(_, _, size)| *size);
+            [a[0].min(g.at.0), a[1].min(g.at.1), a[2].max(g.at.0 + w), a[3].max(g.at.1 + h)]
         });
         for (id, offset) in std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned()) {
             ORIGIN.with(|v| v.set(Vec3::new(offset.0 as f32, 0., offset.1 as f32)));
@@ -6847,20 +6910,29 @@ pub(super) fn rebuild(
             }
             let donor = zone_water_donor(&id, &scenery.scenes);
             spawn_pond_sheets(&mut c, &a, &mut meshes, &mut ahead.water, &ponds, donor, "zone");
-            // FORM.md's `sea`: the sides that end in water with nothing past them.
+            // FORM.md's `sea`: the sides that end in water with nothing past them, grid by grid.
             if let Some(folder) = folder {
-                let map = s.world.map(&id);
-                let sides: Vec<_> = drawn.iter().flat_map(|(zone, _)| firered_native_prototype::world_zone::sea(folder, zone)).collect();
-                let out = super::zone_scene::sea_out(map, &sides, [around[0] - offset.0, around[1] - offset.1, around[2] - offset.0, around[3] - offset.1]);
-                let own = out.as_ref().map_or_else(Vec::new, |(level, _)| super::zone_scene::water(map).into_iter().filter(|(at, _)| at == level).flat_map(|(_, cells)| cells).collect());
-                if out.is_some() {
-                    donor_look.get_or_insert_with(|| donor.to_string());
-                    if own_look.is_none() {
-                        own_look = drawn.iter().map(|(zone, _)| zone).find(|zone| holding.contains(zone) && !firered_native_prototype::world_zone::sea(folder, zone).is_empty()).cloned();
+                for grid in grids.iter().filter(|g| g.place == id) {
+                    let map = match &grid.part {
+                        Some((_, by, size)) => std::borrow::Cow::Owned(super::zone_scene::part(s.world.map(&id), *by, *size)),
+                        None => std::borrow::Cow::Borrowed(s.world.map(&id)),
+                    };
+                    let shown = match &grid.part {
+                        Some((zone, _, _)) => vec![(zone.clone(), Cell::default())],
+                        None => drawn.clone(),
+                    };
+                    let sides: Vec<_> = shown.iter().flat_map(|(zone, _)| firered_native_prototype::world_zone::sea(folder, zone)).collect();
+                    let out = super::zone_scene::sea_out(&map, &sides, [around[0] - grid.at.0, around[1] - grid.at.1, around[2] - grid.at.0, around[3] - grid.at.1]);
+                    let own = out.as_ref().map_or_else(Vec::new, |(level, _)| super::zone_scene::water(&map).into_iter().filter(|(at, _)| at == level).flat_map(|(_, cells)| cells).collect());
+                    if out.is_some() {
+                        donor_look.get_or_insert_with(|| donor.to_string());
+                        if own_look.is_none() {
+                            own_look = shown.iter().map(|(zone, _)| zone).find(|zone| holding.contains(zone) && !firered_native_prototype::world_zone::sea(folder, zone).is_empty()).cloned();
+                        }
                     }
+                    reach.extend(shown.iter().map(|(zone, at)| (zone.clone(), Cell(grid.at.0 + at.0, grid.at.1 + at.1))));
+                    seas.push(super::zone_scene::SeaZone { at: grid.at, width: map.width() as i32, height: map.height() as i32, out, own, bare: super::zone_scene::bare(&map, &sides).into_iter().collect() });
                 }
-                reach.extend(drawn.iter().map(|(zone, at)| (zone.clone(), Cell(offset.0 + at.0, offset.1 + at.1))));
-                seas.push(super::zone_scene::SeaZone { at: offset, width: map.width() as i32, height: map.height() as i32, out, own, bare: super::zone_scene::bare(map, &sides).into_iter().collect() });
             }
             for (level, cells) in &ponds {      // the pale shore line along the bank: the donor's foam look, hidden until it is drawn
                 let foam = kept_water(&mut ahead.water, &mut meshes, (2, level.to_bits(), cells), || pond_foam_mesh(cells, *level));
@@ -7017,6 +7089,19 @@ pub(super) fn rebuild(
                         }
                     }
                 }
+                // A ball lies on what is under part of it and keeps out of what stands beside it (BUG-5e1a7c41).
+                if n.graphics.ends_with("ITEM_BALL") {
+                    let (made, cell) = laid.map_or((m.id.as_str(), n.at), |l| l.file_at(&m.id, n.at));
+                    let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path());
+                    let at = match laid.and_then(|l| l.shown(&m.id, n.local_id)) {
+                        Some([x, _, z]) => [x, z],
+                        None => [cell.0 as f32 + 0.5, cell.1 as f32 + 0.5],
+                    };
+                    if let Some(round) = folder.and_then(|f| firered_native_prototype::world_zone::round_over(f, made, at)) {
+                        let (aside, height) = firered_native_prototype::world_zone::ball_rest(&round, ground + rest);
+                        (shift, rest) = (shift + Vec2::from(aside), height - ground);
+                    }
+                }
             }
             thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::new(shift.x, ground, shift.y), rest, plan.as_ref().filter(|_| firered_native_prototype::furniture_plan::built(m)), n.is_doll(), seat, shift, m.indoor);
             continue;
@@ -7054,6 +7139,7 @@ pub(super) fn rebuild(
     sp.total = started.elapsed().as_secs_f32() * 1000.;
     eprintln!("[SPANS] {}{}: total {:.1} ms = terrain {:.1} + scenery {:.1} (scene-queue {:.1}, border-fill {:.1}) + people {:.1} + models {:.1} (queue time; the scenes they name are made later)", m.id, if crossing { " (crossing)" } else { "" }, sp.total, sp.terrain, sp.scenery, sp.scene_queue, sp.border_fill, sp.people, sp.models);
     super::stutter_smoke::record_spans(sp);
+    super::crossing_log::flush_to(&mut c);
 }
 /// The stand-in block of a person or a placed Pokemon is drawn when there is no model for it, when its models are off, or when its
 /// load FAILED; never while the model is loading (nobody is seen as a block that turns into a person) and not once it is drawn.
@@ -7298,7 +7384,11 @@ pub(super) fn animate(
         let open_air = made == Some(false);
         // (a room with its one angle is looked at from that angle from every cell, at the same distance: nothing lifts or nears it)
         let (lifted, distance) = if open_air || room.is_some() || boxed.is_some() { (pitch, frame_boom) } else { eased_view(&s.world, &s.game.map, &scenery, letsgo, target, angle, pitch, frame_boom) };
-        let lifted = solid.as_deref().filter(|_| made.is_some() && (room.is_none() || boxed.is_some())).map_or(lifted, |solid| out_of_solid(&solid.tops, target, angle, lifted, distance));
+        let lifted = solid.as_deref().filter(|_| made.is_some() && (room.is_none() || boxed.is_some())).map_or(lifted, |solid| if boxed.is_some() {
+            box_out_of_solid(&solid.tops, target, angle, lifted, distance, |raised| red_in_frame(target + boom_direction(angle, raised) * distance, target, fov, s.displayed))
+        } else {
+            out_of_solid(&solid.tops, target, angle, lifted, distance)
+        });
         let lift = lifted - pitch;
         rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 6. } else { 3.5 }) * dt).exp()) };
         let direction = boom_direction(angle, pitch + rig.3);
@@ -7382,13 +7472,29 @@ pub(super) fn animate(
     }
 }
 
-/// The texture names (`<map>_ground`) of the maps whose ground picture the install holds, in map order.
-pub(super) fn ground_pictures_held<'a>(maps: impl Iterator<Item = &'a str>, installed: &dyn Fn(&str) -> bool) -> Vec<String> {
-    maps.filter(|id| installed(id)).map(|id| format!("{id}_ground")).collect()
+/// The texture names (`<map>_ground`) of the maps that draw their own ground from a picture (no heights of their own: not a made
+/// place) and whose picture the install holds, in map order.
+pub(super) fn ground_pictures_held<'a>(maps: impl Iterator<Item = &'a firered_native_prototype::Map>, installed: &dyn Fn(&str) -> bool) -> Vec<String> {
+    maps.filter(|m| m.heights.is_empty() && installed(&m.id)).map(|m| format!("{}_ground", m.id)).collect()
 }
 
 #[path = "one_sea.rs"]
 mod one_sea;
+
+#[cfg(test)]
+mod ground_picture_tests {
+    use super::*;
+
+    #[test]
+    fn a_made_place_s_old_ground_picture_is_not_asked() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let old = world.map("pallet").clone();
+        let mut made = world.map("route1").clone();
+        made.heights = vec![0.; made.width() * made.height()];
+        let held = ground_pictures_held([&old, &made].into_iter(), &|_| true);
+        assert_eq!(held, vec![format!("{}_ground", old.id)], "the made place's old picture is asked");
+    }
+}
 
 #[cfg(test)]
 mod fill_sea_look_tests {
@@ -8327,6 +8433,38 @@ mod solid_camera_tests {
         assert!(crown.get(&Cell(at.x.round() as i32, at.z.round() as i32)).is_none_or(|top| at.y > *top), "and the eye is out: {at:?}");
         let cliff = [(Cell(5, 8), 4.)].into();
         assert_eq!(out_of_solid(&cliff, target, 0., pitch, boom), pitch, "hidden is not inside");
+    }
+
+    /// BUG-5e1a7c47, CINNABAR GYM: the box camera of BLAINE's stage looks at a point south of RED, and a ceiling light over the wall behind
+    /// him counted as something the eye stood inside: from (21,10) on the camera hung steeply and RED slid off the picture. On every cell
+    /// of the stage he is whole in it.
+    #[test]
+    fn a_box_camera_keeps_red_in_the_picture_on_every_cell_of_blaine_s_stage() {
+        use firered_native_prototype::riding::PlaceCamera;
+        let stage = PlaceCamera { area: [8., 5.8, 24., 17.8], eye: [0., 1.57, 4.49], look: [1.33, 1.58], fov: 35., north: None };
+        let view = stage.view();
+        // the light over (16..26, 13), 4.59 high, with only the floor under it
+        let tops: std::collections::HashMap<Cell, f32> = (8..27).map(|x| (Cell(x, 13), 4.59)).collect();
+        let mut lost = Vec::new();
+        for z in 8..18 {
+            for x in 9..24 {
+                let feet = Vec3::new(x as f32, 0.37, z as f32);
+                let target = feet + Vec3::new(0., stage.look[0], stage.look[1]);
+                let keeps = |raised: f32| red_in_frame(target + boom_direction(0., raised) * view.boom, target, view.fov, feet);
+                let lifted = box_out_of_solid(&tops, target, 0., view.pitch, view.boom, keeps);
+                // (and as large as Let's Go's own frames of this stage show him: 0.46 and 0.41 of the picture's height)
+                let camera = Transform::from_translation(target + boom_direction(0., lifted) * view.boom).looking_at(target, Vec3::Y).compute_affine().inverse();
+                let up = |point: Vec3| {
+                    let local = camera.transform_point3(point);
+                    local.y / -local.z / (view.fov / 2.).tan() / 2.
+                };
+                let share = up(feet + Vec3::Y * firered_native_prototype::riding::RED_LINES[2]) - up(feet);
+                if !keeps(lifted) || !(0.40..=0.55).contains(&share) {
+                    lost.push((x, z));
+                }
+            }
+        }
+        assert!(lost.is_empty(), "RED is out of the picture, or not about half of it high, from {lost:?}");
     }
 }
 
