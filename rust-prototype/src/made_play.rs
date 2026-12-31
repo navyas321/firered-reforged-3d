@@ -467,6 +467,12 @@ fn stage_drawn(in_world: bool, pipelines_idle: bool, since: &mut Option<u64>, ca
     pipelines_idle && card.done_since(*since.get_or_insert(card.extracts))
 }
 
+/// Whether a shot told as an offset on the battle's view loses the one who acts, whom that view holds whole. The offsets are Let's
+/// Go's, whose view stands farther back: from ours 2 m forward put the eye in the user's own shell (BUG-5e1a7c58: RAGE, BLIZZARD).
+fn offset_loses_user(home: View, moved: View, user: Stand) -> bool {
+    battle_sight::holds_whole(home, user) && !battle_sight::holds_whole(moved, user)
+}
+
 /// The views a move's cut is judged by: where it starts and where it ends; from the battle's own view (`from_home`) by its end
 /// alone. That start is not the move's to choose, and the user large before it refused every step that goes to the foe past him
 /// (SUPER FANG's bite seen from behind RATICATE, BUG-5e1a7c3c).
@@ -478,6 +484,17 @@ fn judged(from_home: bool, from: View, to: View) -> Vec<View> {
 mod moves_stage_tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
+
+    /// BUG-5e1a7c58: BLIZZARD's offset (50 cm up, 2 m on) from our nearer view ran the eye into LAPRAS.
+    #[test]
+    fn an_offset_shot_that_loses_the_one_who_acts_is_not_taken() {
+        let user = Stand { feet: Vec3::ZERO, height: 2.5, radius: 1. };
+        let home = View { eye: Vec3::new(0., 2., 6.), look: Vec3::new(0., 1.2, 0.), lens: 40. };
+        let on = |by: f32| View { eye: home.eye + Vec3::new(0., 0.5, -by), look: home.look, lens: 30. };
+        assert!(battle_sight::holds_whole(home, user), "the user is whole in the battle's own view");
+        assert!(offset_loses_user(home, on(4.), user), "4 m on, into it");
+        assert!(!offset_loses_user(home, View { lens: 40., ..home }, user), "the view itself");
+    }
     use bevy::ecs::world::World;
 
     #[test]
@@ -1070,6 +1087,15 @@ pub(super) fn draw(
         // A shot with a nearer body across it gives way: the file's other camera, the shot turned about whom it is placed by,
         // the battle's own view; each of the first two is also asked of the faces about the battle. Chosen once, at the cut.
         let mut turn = None;
+        // (an offset on the battle's own view is not turned: where it would lose the one who acts, the view stands as it is)
+        if let (Some(stage), Some(shot)) = (standing.as_deref(), at.to.filter(|s| s.own)) {
+            if let Some((_, user)) = stage.bodies.iter().find(|(n, _)| *n == Some(sides[shot.who.min(1)])) {
+                let view = |(eye, look, lens): (Vec3, Vec3, f32)| View { eye, look, lens: lens.to_degrees() };
+                if cut.hold((sides, at.from, at.to), || if offset_loses_user(view(pose(None)), view(to), *user) { Taken::Home } else { Taken::Stands }) == Taken::Home {
+                    (from, to) = (pose(None), pose(None));
+                }
+            }
+        }
         if let (Some(stage), Some(shot)) = (standing.as_deref(), at.to.filter(|s| !s.own)) {
             let named = if shot.who < 2 { [sides[shot.who]; 2] } else { sides };
             let of = |b: usize| stage.bodies.iter().find(|(n, _)| *n == Some(b)).map(|(_, s)| *s);
