@@ -474,11 +474,40 @@ fn judged(from_home: bool, from: View, to: View) -> Vec<View> {
     if from_home { vec![to] } else { vec![from, to] }
 }
 
+/// What a move's cut gets: asked once, when the cut is made. `clip`: the step's views (`judged`: one from the battle's own view, two
+/// between two shots), `pair` the file's other camera's, `own` whom the shot is placed by and `named` the one or two it is placed by.
+#[allow(clippy::too_many_arguments)]
+fn cut_taken(clip: Vec<View>, pair: Option<Vec<View>>, own: Stand, named: [Stand; 2], others: &[Stand], bodies: &[Stand], sight: &battle_sight::Sight, floor: f32, about: Vec3, frame: f32) -> Taken {
+    // (whom the file's own view has whole, another view must have whole and unhidden too)
+    let cast: Vec<Stand> = named.into_iter().filter(|one| clip.iter().all(|v| battle_sight::holds_whole(*v, *one))).collect();
+    let clear = |clip: &[View]| clip.iter().all(|v| !battle_sight::crowded(*v, own, others, battle_sight::CROWD));
+    let taken = battle_sight::taken(&clip, pair.as_deref(), about, clear, |c| clear(c) && sight.shot(c, &cast, bodies, floor));
+    // (which view a cut got: a film's picture alone does not say)
+    let eye = clip.last().map_or(about, |v| v.eye);
+    info!("move camera: {taken:?}, eye {:.1} {:.1} {:.1} at frame {frame:.0}", eye.x, eye.y, eye.z);
+    taken
+}
+
 #[cfg(test)]
 mod moves_stage_tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::ecs::world::World;
+
+    /// BUG-5e1a7c62: PSYBEAM's view cut from the battle's own view and the line that says which view it got read a second one: the
+    /// game ended. The lines of the log are on here, as in a player's game.
+    #[test]
+    fn a_cut_from_the_battle_s_own_view_is_taken_to_its_end_as_one_between_two_shots_is() {
+        let own = Stand { feet: Vec3::ZERO, height: 1., radius: 0.4 };
+        let view = |x: f32| View { eye: Vec3::new(x, 1., 4.), look: Vec3::new(0., 0.5, 0.), lens: 30. };
+        for from_home in [true, false] {
+            let clip = judged(from_home, view(1.), view(0.));
+            let taken = bevy::log::tracing::subscriber::with_default(bevy::log::tracing_subscriber::registry(), || {
+                cut_taken(clip, None, own, [own, own], &[], &[own], &battle_sight::Sight::default(), 0., Vec3::Y * 0.5, 0.)
+            });
+            assert_eq!(taken, Taken::Stands, "from home: {from_home}");
+        }
+    }
 
     #[test]
     fn a_step_to_the_foe_from_the_battles_own_view_is_judged_by_where_it_ends() {
@@ -1084,17 +1113,10 @@ pub(super) fn draw(
                 let taken = cut.hold((sides, at.from, at.to), || {
                     let others: Vec<Stand> = stage.bodies.iter().filter(|(n, _)| n.is_none_or(|n| !named.contains(&n))).map(|(_, s)| *s).collect();
                     let bodies: Vec<Stand> = stage.bodies.iter().map(|(_, s)| *s).collect();
-                    let clip = judged(at.from.is_none(), view(from), view(to));
                     let pair = other(at.to).map(|o| judged(at.from.is_none(), view(pose(other(at.from).or(Some(o)))), view(pose(Some(o)))));
-                    // (whom the file's own view has whole, another view must have whole and unhidden too)
-                    let cast: Vec<Stand> = [a, b].into_iter().filter(|one| clip.iter().all(|v| battle_sight::holds_whole(*v, *one))).collect();
                     let open = battle_sight::Sight::default();
                     let (sight, floor) = stage.faces().unwrap_or((&open, own.feet.y));
-                    let clear = |clip: &[View]| clip.iter().all(|v| !battle_sight::crowded(*v, own, &others, battle_sight::CROWD));
-                    let taken = battle_sight::taken(&clip, pair.as_deref(), about, clear, |c| clear(c) && sight.shot(c, &cast, &bodies, floor));
-                    // (which view a cut got: a film's picture alone does not say)
-                    info!("move camera: {taken:?}, eye {:.1} {:.1} {:.1} at frame {frame:.0}", clip[1].eye.x, clip[1].eye.y, clip[1].eye.z);
-                    taken
+                    cut_taken(judged(at.from.is_none(), view(from), view(to)), pair, own, [a, b], &others, &bodies, sight, floor, about, frame)
                 });
                 match taken {
                     Taken::Stands => {}

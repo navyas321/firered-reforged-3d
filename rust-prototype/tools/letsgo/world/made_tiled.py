@@ -31,6 +31,10 @@ SETS = {
     ],
     'silph_co': [
         ((0x99, 0x395), 'cell', {'from': 't005r0101', 'part': 'box01_1'}),      # the Rocket Warehouse's crate stacks
+        ((0x2A0,), 'cell', {'rule': 'floor_arrow', 'turn': 0}),      # the spin arrows, each tile its own way: up, left, down, right
+        ((0x2A1,), 'cell', {'rule': 'floor_arrow', 'turn': 90}),
+        ((0x2A8,), 'cell', {'rule': 'floor_arrow', 'turn': 180}),
+        ((0x2A9,), 'cell', {'rule': 'floor_arrow', 'turn': 270}),
     ],
     'safari_zone_building': [
         ((0x296,), 'cell', {'from': 'r025r0101', 'part': 'plant01'}),

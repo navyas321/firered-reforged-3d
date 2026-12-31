@@ -1735,6 +1735,19 @@ class Pieces:
             self.made[key] = uri, worn(data), 0, True
         return self.made[key]
 
+    def tilted(self, kind, a, b):
+        """by_rule()'s `kind`, laid along a face that rises `a` a cell east and `b` a cell south."""
+        key = ('tilted', kind, a, b)
+        if key not in self.made:
+            shape, settings, folder = made_gates.own(kind, 1)
+            made_gates.tilt(shape, a, b)
+            data, _ = zone_glb(shape, settings, Pictures(self.world, folder), 'piece', {'piece': (0, 0, 1, 1)})
+            shutil.rmtree(folder, ignore_errors=True)
+            uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+            write(os.path.join(self.world, uri), data)
+            self.made[key] = uri, worn(data), 0, True
+        return self.made[key]
+
     def worn_rule(self, kind, zone, material, length=1):
         """A thing of our own shape (made_gates.parts) in the material `material` of the Let's Go zone `zone`, as part() gives one; None where
         the world or the model holds none."""
@@ -3709,7 +3722,8 @@ def furniture_rows(zone):
         furnishing = json.load(f).get('furnished', {})
     rows = furnishing.get(zone.get('zone'), [])
     rows = furnishing[rows] if isinstance(rows, str) else rows      # a room FireRed draws on another's layout (the harbours, the lifts)
-    return list(rows) + list(zone.get('tiled_rows', ()))
+    scripted = {cell for cell, kind, _ in APPEARS.get(zone.get('zone'), ()) if kind == 'floor_arrow'}      # shown_pieces lays these
+    return list(rows) + [r for r in zone.get('tiled_rows', ()) if not (r.get('rule') == 'floor_arrow' and tuple(r['cells'][:2]) in scripted)]
 
 
 def given_way(zone, asked):
@@ -4178,6 +4192,7 @@ def top_rocks(zone, kind, pieces, tops, taken):
 
 
 STRETCHED_MARKS = ('door_mat', 'blue_carpet', 'floor_blot')      # one piece over a run of cells; every other mark is one a cell
+ON_WALL = ('way_light',)      # laid on the wall north of its cell's edge, not on the cell's floor: never fitted into a level face
 
 
 def marks_of(world, name):
@@ -4187,6 +4202,68 @@ def marks_of(world, name):
         return []
     with open(path, encoding='utf-8') as f:
         return json.load(f).get('marks', [])
+
+
+def level_box(faces, x, z, w, d, top, half_w, half_d, step=16):
+    """(x0, z0, x1, z1) of the box inside the cells (x..x+w, z..z+d) over level `faces` at the height `top` that holds the largest share of a
+    mark `2 * half_w` by `2 * half_d`, the largest such box, or None."""
+    grid = [[False] * (w * step) for _ in range(d * step)]
+    for face in faces:
+        if any(abs(p[1] - top) > 0.03 for p in face):
+            continue
+        xs, zs, n = [p[0] for p in face], [p[2] for p in face], len(face)
+        for j in range(max(0, int((min(zs) - z) * step)), min(d * step, math.ceil((max(zs) - z) * step))):
+            pz = z + (j + 0.5) / step
+            for i in range(max(0, int((min(xs) - x) * step)), min(w * step, math.ceil((max(xs) - x) * step))):
+                px, inside = x + (i + 0.5) / step, False
+                for k in range(n):
+                    a, b = face[k], face[(k + 1) % n]
+                    if (a[2] > pz) != (b[2] > pz) and px < a[0] + (pz - a[2]) / (b[2] - a[2]) * (b[0] - a[0]):
+                        inside = not inside
+                if inside:
+                    grid[j][i] = True
+    best, tall = None, [0] * (w * step)
+    for j, row in enumerate(grid):
+        tall = [h + 1 if g else 0 for h, g in zip(tall, row)]
+        stack = []
+        for i, h in enumerate(tall + [0]):
+            start = i
+            while stack and stack[-1][1] >= h:
+                start, high = stack.pop()
+                wide, deep = (i - start) / step, high / step
+                score = min(1.0, wide / (2 * half_w), deep / (2 * half_d)), wide * deep
+                if best is None or score > best[0]:
+                    best = score, (x + start / step, z + (j + 1 - high) / step, x + i / step, z + (j + 1) / step)
+            stack.append((start, h))
+    if best is None:
+        return None
+    x0, z0, x1, z1 = best[1]
+    return best[1] if min(x1 - x0, z1 - z0) >= LEVEL_LEAST else None
+
+
+LEVEL_LEAST = 0.25      # cells: a level strip narrower than this holds no mark (the cell's ground is a ridge)
+
+
+def largest_face(faces, x, z):
+    """(box, (a, b), y) of the face of cell (x, z) with the most area seen from above, the highest of equals: its box, its slope (y rises a
+    a cell east and b a cell south) and its height at the box's middle; None where the cell has no face."""
+    found = None
+    for face in faces:
+        if not all(x - 0.001 <= p[0] <= x + 1.001 and z - 0.001 <= p[2] <= z + 1.001 for p in face):
+            continue
+        area = abs(sum(face[i][0] * face[(i + 1) % len(face)][2] - face[(i + 1) % len(face)][0] * face[i][2] for i in range(len(face)))) / 2
+        rank = (round(area, 3), sum(p[1] for p in face) / len(face))
+        if area > 0.01 and (found is None or rank > found[0]):
+            found = rank, face
+    if found is None:
+        return None
+    face = found[1]
+    at = np.array([[p[0], p[2], 1.0] for p in face])
+    a, b, c = np.linalg.lstsq(at, np.array([p[1] for p in face]), rcond=None)[0]
+    xs, zs = [p[0] for p in face], [p[2] for p in face]
+    box = (min(xs), min(zs), max(xs), max(zs))
+    lift = max(p[1] - (a * p[0] + b * p[2] + c) for p in face)
+    return box, (round(float(a), 3), round(float(b), 3)), float(a * (box[0] + box[2]) / 2 + b * (box[1] + box[3]) / 2 + c + max(0.0, lift))
 
 
 def ground_marks(zone, marks, tops, pieces):
@@ -4200,25 +4277,50 @@ def ground_marks(zone, marks, tops, pieces):
     if not kinds:
         return [], set()
     half = made_ground.surface(zone, tops)
+    faces = [f for fs in made_ground.faces(zone, tops).values() for f in fs] if set(kinds) - set(STRETCHED_MARKS) else []
     out, files = [], set()
     for mark, cells in sorted(kinds.items()):
         if mark in STRETCHED_MARKS:      # FireRed's mat is wider than its door: the cell between two of its tiles is part of it
+            filled = lambda c: c | {(x + 1, z) for x, z in c if (x + 2, z) in c} | {(x, z + 1) for x, z in c if (x, z + 2) in c}
             if mark == 'door_mat':      # FireRed's mat lies half below the room, where ours has no floor: it is laid on the row above
-                floor, rows = zone['cells'], len(zone['cells'])
-                cells = {(x, z - 1) if 0 < z < rows and floor[z][x] == '#' and floor[z - 1][x] != '#' else (x, z) for x, z in cells}
+                floor, rows, laid = zone['cells'], len(zone['cells']), set()
+                for run in made_tiled._touching(filled(cells)):      # a wall's end anywhere on a row of it takes that whole row up
+                    walled = {z for x, z in run if 0 < z < rows and floor[z][x] == '#' and floor[z - 1][x] != '#'}
+                    laid |= {(x, z - 1 if z in walled else z) for x, z in run}
+                cells = laid
             if mark != 'floor_blot':      # two blotches a cell apart are two
-                cells = cells | {(x + 1, z) for x, z in cells if (x + 2, z) in cells} | {(x, z + 1) for x, z in cells if (x, z + 2) in cells}
+                cells = filled(cells)
             runs = made_tiled._touching(cells)
         else:
             runs = [{c} for c in sorted(cells)]
         runs = [r for r in runs if not r & covered]      # a furnished rug stands for the whole mat
-        uri, used, _, _ = pieces.by_rule(mark)
-        files |= {uri, *used}
+        plain_uri, used, _, _ = pieces.by_rule(mark)
+        files |= {plain_uri, *used}
         for run in runs:
+            uri = plain_uri
             xs, zs = [x for x, _ in run], [z for _, z in run]
             x, z, w, d = min(xs), min(zs), max(xs) - min(xs) + 1, max(zs) - min(zs) + 1
             top = max((half[i, j][0] for cx, cz in run for i in (2 * cx, 2 * cx + 1) for j in (2 * cz, 2 * cz + 1) if (i, j) in half), default=0.0)
-            out.append(dict(model=uri, at=[x + w / 2, round(top + 0.004, 4), z + d / 2], turn=0, scale=[w, 1, d]))
+            at, scale = [x + w / 2, round(top + 0.004, 4), z + d / 2], [w, 1, d]
+            if mark not in STRETCHED_MARKS + ON_WALL:      # S3: never hanging over a rim: shrunk evenly into the level part of its own cells
+                boxes = [b for _, b in made_gates.parts(mark, 1)]
+                half_w = w * max(abs(v) for b in boxes for v in b[:2])
+                half_d = d * max(abs(v) for b in boxes for v in b[4:])
+                box = level_box(faces, x, z, w, d, top, half_w, half_d)
+                if box:
+                    x0, z0, x1, z1 = box
+                    shrink = min(1.0, (x1 - x0) / (2 * half_w), (z1 - z0) / (2 * half_d))
+                    if shrink < 1:
+                        at = [round((x0 + x1) / 2, 4), at[1], round((z0 + z1) / 2, 4)]
+                        scale = [round(w * shrink, 4), round(shrink, 4), round(d * shrink, 4)]
+                elif lies := largest_face(faces, x, z):      # no level ground at all: it lies along the cell's largest face
+                    (x0, z0, x1, z1), slope, height = lies
+                    shrink = min(1.0, (x1 - x0) / (2 * half_w), (z1 - z0) / (2 * half_d))
+                    at = [round((x0 + x1) / 2, 4), round(height + 0.006, 4), round((z0 + z1) / 2, 4)]
+                    scale = [round(shrink, 4)] * 3
+                    uri, used, _, _ = pieces.tilted(mark, *slope)
+                    files |= {uri, *used}
+            out.append(dict(model=uri, at=at, turn=0, scale=scale))
     return out, files
 
 
@@ -6159,6 +6261,10 @@ def shown_pieces(zone, world, pieces):
         floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
         rows.append(dict(model=uri, at=[x + 0.5, floor, z + 0.5], turn=0, scale=[1, 1, 1], removable=[x, z], shown_when=when))
         files |= {uri, *used}
+        for tiled in zone.get('tiled_rows', ()):      # FireRed's own arrow stands there till its script turns it
+            if kind == 'floor_arrow' and tiled.get('rule') == kind and tuple(tiled['cells'][:2]) == theirs:
+                rows.append(dict(model=uri, at=[x + 0.5, floor, z + 0.5], turn=tiled['turn'], scale=[1, 1, 1], removable=[x, z],
+                                 shown_when=[dict(w, set=False) for w in when]))
     return rows, files
 # The layers' word for what shuts a cell -> the edge of dress.json that stands on it in a town or on a route ('wall' there is a hedge)
 LAND_BOULDER = 'r023d0101'      # whose boulder stands on a cell the layers shut with rock on land (Route 23's own mountain)

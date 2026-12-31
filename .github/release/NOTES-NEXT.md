@@ -28,10 +28,13 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: shorter pauses where maps meet
+### What's new in <version>: battles no longer close the game
 
-The game pauses less when you walk into a town or onto a route. The list below is everything that changed since the last release.
+Battles no longer close the game when a move's camera cuts in, and Victory Road can be walked through again. The list below is everything that changed since the last release.
 
+- Battles no longer close the game when a move's camera cuts in.
+- Victory Road can be walked through again: the first boulder switch opens the way on.
+- The exit mat in the Celadon prize room is no longer half hidden under the end of a wall.
 - Walking into a town or onto a route pauses less: the people you are about to see are made as you walk up to the edge.
 - Mt. Ember's summit has a floor under your feet again with Brilliant Diamond's look.
 - The ways up in Icefall Cave, the Lost Cave and the summit path of Mt. Ember show their dark opening in the wall.
@@ -50,4 +53,4 @@ The game pauses less when you walk into a town or onto a route. The list below i
 - The camera turns all the way round again on the new maps, and stays where you leave it.
 - White foam lies along shores, round sea rocks and at the feet of waterfalls again.
 - People FireRed seats on a chair sit on it.
-- Victory Road can be walked through again: the first boulder switch opens the way on.
+- Walking over the border between two maps pauses less: what you leave behind is cleared a little at a time, and a door's or gate's files are read on the way.
