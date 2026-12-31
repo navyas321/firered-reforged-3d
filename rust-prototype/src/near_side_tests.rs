@@ -168,6 +168,24 @@ fn no_drawn_face_stands_between_the_camera_and_red_at_four_turns() {
     }
 }
 
+/// The owner, 12-31: "Stay solid." A room's own walls are drawn from every turn of the camera; only the wall the maker adds is taken
+/// away, and only for an eye that stands behind it.
+#[test]
+fn a_room_s_own_walls_are_drawn_from_every_turn_of_the_camera() {
+    let room = room(&ROOM, 3);
+    let table = room.table();
+    for &cell in &room.walked {
+        for turn in [0., 90., 180., 270.] {
+            let eye = eye_of(cell, turn);
+            for (n, face) in room.faces.iter().enumerate().filter(|(_, f)| !f.fourth) {
+                for p in points(face) {
+                    assert!(seen(&table, eye, p, face), "turn {turn}, the player on {cell:?}: the room's own face {n} is gone at {p:?}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn the_resting_view_draws_today_s_faces() {
     resting_picture_is_today_s(&room(&ROOM, 3));

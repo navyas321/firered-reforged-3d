@@ -369,6 +369,11 @@ impl NearTable {
     }
 }
 
+/// The material's mark (`LgParams.fourth`): 1 the wall the maker adds, 2 a room's own shell, 0 the rest.
+fn near_mark(material: Option<&str>) -> f32 {
+    f32::from(u8::from(is_fourth(material)))
+}
+
 /// A material of a room's fourth wall.
 fn is_fourth(material: Option<&str>) -> bool {
     material.is_some_and(|n| n.ends_with(firered_native_prototype::near_side::FOURTH))
@@ -4771,6 +4776,20 @@ mod card_tests {
         for s in ["FieldEncGrassShader01", "FieldTreeShader05", "FieldGroundShader01", "FieldObjectShader", ""] {
             assert!(!is_grass_card(s, &cut, true), "{s} is not a grass card");
         }
+    }
+
+    /// BUG-5e1a7c5d, the owner's "Stay solid": a room's own wall seen from behind is a dark wall, never a hole.
+    #[test]
+    fn a_room_s_own_wall_is_solid_from_behind() {
+        for shell in ["wall01_t004r05", "frame01_t008r04", "base02_t001r02", "window01_t011r04", "wood01_t008r04_2"] {
+            assert_eq!(super::near_mark(Some(shell)), 2., "{shell}");
+        }
+        for other in ["bm_shelf01_t001r02", "wall01", "wall01_t001", "combg01_01"] {
+            assert_eq!(super::near_mark(Some(other)), 0., "{other}");
+        }
+        assert_eq!(super::near_mark(Some("wall01_t004r05_fourthwall")), 1.);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("if (lg.fourth > 1.5 && !is_front) {"), "its back is drawn dark");
     }
 
     /// BUG-5e1a7c5d: the shader reads the room's table as near_side::packed lays it.
