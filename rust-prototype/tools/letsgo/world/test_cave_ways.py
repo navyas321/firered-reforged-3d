@@ -325,12 +325,12 @@ def test_the_dark_is_a_skin_on_the_notch_clear_at_its_edge_black_a_cell_in(build
             t = (x - nx - 0.5) * dx + (z - nz - 0.5) * dz + 0.5
             s = (x - nx - 0.5) * px + (z - nz - 0.5) * pz
             assert -0.011 <= t <= 2.011 and abs(s) <= 1.511 and y < high, (way, x, y, z, high)
-            assert abs(alpha - min(max(t, 0.0), 1.0)) <= 0.02, (way, t, alpha)
+            assert abs(alpha - min(max(t, 0.0), 1.0) * min(max((1.5 - abs(s)) / 0.5, 0.0), 1.0)) <= 0.02, (way, t, s, alpha)
             assert min(off((x, y, z), tri) for tri in triangles) <= 0.0101, (way, x, y, z)
         assert min(a for *_, a in corners) <= 0.02 and max(a for *_, a in corners) >= 0.98
         assert any(abs(((x - nx - 0.5) * dx + (z - nz - 0.5) * dz + 0.5) - 1.0) < 0.02 for x, y, z, a in corners), 'cut where the black is full'
         floor = zone['heights'][nz - dz][nx - dx] / 100
-        assert min(y for x, y, z, a in corners if abs(x - nx - 0.5) < 0.6 and abs(z - nz - 0.5) < 0.6) >= floor - 1e-6 and any(abs(y - floor - make_zone.NOTCH_LIFT) < 1e-4 for x, y, z, a in corners), 'the floor\'s skin lifted off it'
+        assert min(y for x, y, z, a in corners if abs(x - nx - 0.5) < 0.6 and abs(z - nz - 0.5) < 0.6) >= floor + 0.2 * make_zone.NOTCH_LIFT, 'the floor\'s skin lifted off it'
 
 
 def test_the_dark_s_piece_is_blended_and_keeps_its_corners_alpha(tmp_path):
@@ -362,3 +362,25 @@ def test_the_dark_s_piece_is_blended_and_keeps_its_corners_alpha(tmp_path):
                 assert max(r, g, b) <= 0.01
                 alphas.append(a)
     assert min(alphas) <= 0.01 and max(alphas) >= 0.99
+
+
+@pytest.mark.parametrize('build', [room_field, step_field])
+def test_the_dark_s_skin_fades_out_sideways_and_parts_nowhere(build):
+    """The second reader's two finds on the gap: the skin ended upright a cell beyond the gap while still dark at the crest (two seams),
+    and each face lifted along its own normal left white pinholes where bent neighbours meet."""
+    zone, laid = made(build())
+    triangles = ground_triangles(made_ground.faces(laid, UP, ROW))
+    half = made_ground.surface(laid, UP)
+    for notch, (way, skin) in zip(zone['notches'], make_zone.way_darks(laid, UP, triangles)):
+        nx, nz, dx, dz = notch[:4]
+        high = made_ground.notch_top(laid, half, notch)
+        into = lambda p: (p[0] - nx - 0.5) * dx + (p[2] - nz - 0.5) * dz + 0.5
+        across = lambda p: (p[2] - nz - 0.5) * dx - (p[0] - nx - 0.5) * dz
+        corners = [p for t in skin for p in t]
+        assert all(p[3] <= 0.05 for p in corners if abs(across(p)) >= 1.45), (way, max(p[3] for p in corners if abs(across(p)) >= 1.45))
+        shared = {tuple(round(float(v), 4) for v in p) for t in triangles for p in t}
+        for v in shared:
+            if not (0.05 < into(v) < 0.95 and abs(across(v)) < 1.4 and v[1] < high - 0.05):
+                continue
+            near = [p[:3] for p in corners if math.dist(p[:3], v) <= 0.0105]
+            assert all(math.dist(a, near[0]) < 1e-5 for a in near), (way, v, near)
