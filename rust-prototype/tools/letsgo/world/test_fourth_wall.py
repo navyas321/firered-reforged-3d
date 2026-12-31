@@ -1,6 +1,8 @@
 """BUG-5e1a7c5d, design fourth-wall A: a room of Let's Go's gets the side it lacks, from its own side wall. Made-up models."""
 import json
 
+import pytest
+
 import fourth_wall
 import make_zone
 
@@ -299,3 +301,18 @@ def test_a_part_cut_from_a_sheet_keeps_its_place_in_every_cell():
     names = [m['name'] for m in j['materials']]
     laid = [c['TEXCOORD_0'][0] for m, t in fourth_wall.triangles(j, binary) if names[m].startswith('frame') and names[m].endswith('_fourthwall') for c in t]
     assert laid and 0.25 - 1e-4 <= min(laid) and max(laid) <= 0.75 + 1e-4, (min(laid), max(laid))
+
+
+def test_the_doorway_s_black_starts_at_the_wall_s_face_and_the_black_top_behind_the_cap():
+    """BUG-5e1a7c5d, RED's HOME: the black sides stood out before the wall's face and behind its cut edge (a dotted pale line), and the
+    black top lay 0.004 over the wooden cap, which showed through."""
+    panel = [('wall01b', _quad([(0.95, 0.5, 4), (0.95, 0.5, 1), (0.95, 1.0, 1), (0.95, 1.0, 4)], (1, 0, 0)))]      # 0.05 behind the face
+    got = _fourth(fourth_wall.add(_model(panel), _zone(doors=[(2, 4), (3, 4)])))
+    black = [(p, n) for name, p, n in got if name.startswith('bm_')]
+    sides = [p for p, n in black if abs(n[0]) > 0.9]
+    assert sorted({round(c[0], 3) for p in sides for c in p}) == [2.004, 3.996], 'before the cut edge'
+    assert min(c[2] for p in sides for c in p) == pytest.approx(5.05), 'from the wall\'s face'
+    tops = [p for p, n in black if n[1] > 0.9]
+    over_cap = [c[2] for p in tops if 1 - 1e-4 <= min(c[0] for c in p) and max(c[0] for c in p) <= 6 + 1e-4 for c in p]
+    beside = [c[2] for p in tops if max(c[0] for c in p) <= 1 + 1e-4 for c in p]
+    assert min(over_cap) == pytest.approx(5.5) and min(beside) == pytest.approx(5.0), (min(over_cap), min(beside))
