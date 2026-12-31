@@ -11,7 +11,9 @@
 //! size (the picture is 64 pixels, four tiles), else a small ship built of solid shapes in FireRed's colours (the ferry's white hull,
 //! red band and blue deck house).
 use super::{field_screen::Field, models, presentation::Art, SceneCamera};
+use bevy::asset::RenderAssetUsages;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
+use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use firered_native_prototype::seagallop as sea;
 
@@ -27,10 +29,6 @@ const LOOK: Vec3 = Vec3::new(0., 0.3, 0.);
 const FOV_DEGREES: f32 = 40.;
 /// The black bars above and below the band: 24 of the 160 rows each.
 const BAR_PERCENT: f32 = 24. / 160. * 100.;
-/// The rows of the wave crests across the sea, and the spacing along it (the water picture repeats every 64 pixels), in tiles.
-const ROWS: [f32; 5] = [-3.6, -1.8, 0., 1.8, 3.6];
-const SPACING: f32 = 4.;
-const COLUMNS: usize = 8;
 /// How many wakes are alive at once (a new one each 5 frames for 55).
 const WAKES: usize = 11;
 
@@ -44,8 +42,8 @@ pub(super) struct FerryDraw {
 struct Parts {
     ship: Entity,
     water: Entity,
-    crests: Vec<(Entity, usize, f32)>,
-    wakes: Vec<(Entity, Handle<StandardMaterial>)>,
+    bed: Entity,
+    wakes: Vec<([Entity; 2], Handle<StandardMaterial>)>,
     bars: [Entity; 2],
     fade: Entity,
 }
@@ -72,8 +70,8 @@ pub(super) fn update(
 ) {
     if field.ferry_frames == 0 {
         if let Some(old) = draw.parts.take() {
-            let Parts { ship, water, crests, wakes, bars, fade } = old;
-            for e in [ship, water, fade].into_iter().chain(bars).chain(crests.into_iter().map(|c| c.0)).chain(wakes.into_iter().map(|w| w.0)) {
+            let Parts { ship, water, bed, wakes, bars, fade } = old;
+            for e in [ship, water, bed, fade].into_iter().chain(bars).chain(wakes.into_iter().flat_map(|w| w.0)) {
                 c.entity(e).despawn();
             }
         }
@@ -82,16 +80,19 @@ pub(super) fn update(
     if draw.parts.is_none() {
         let hidden = || (FerryPart, NotShadowCaster, NotShadowReceiver, Visibility::Hidden);
         let cube = meshes.add(Cuboid::new(1., 1., 1.));
-        // The sea: one wide sheet of the field's water, and the lighter crests of its waves laid on it.
-        let water = c.spawn((Mesh3d(cube.clone()), MeshMaterial3d(art.water()), Transform::from_translation(STAGE + Vec3::new(0., -0.05, 0.)).with_scale(Vec3::new(120., 0.1, 60.)), FerryPart, NotShadowCaster)).id();
-        let crest_mesh = meshes.add(Cuboid::new(1.4, 0.02, 0.14));
-        let crest_material = soft(&mut materials, [1., 1., 1.], 0.32);
-        let mut crests = Vec::new();
-        for (row, _) in ROWS.iter().enumerate() {
-            for column in 0..COLUMNS {
-                crests.push((c.spawn((Mesh3d(crest_mesh.clone()), MeshMaterial3d(crest_material.clone()), Transform::default(), hidden())).id(), column, row as f32));
-            }
-        }
+        // The sea: one wide sheet of the field's water, its ripples as large as a pond's (seagallop::sea_sheet), over a dark bed.
+        let (at, uv) = sea::sea_sheet();
+        let mut sheet = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at.to_vec())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; 4])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv.to_vec())
+            .with_inserted_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3]));
+        // (the water's ripples are a normal map: they need the sheet's tangents)
+        let _ = sheet.generate_tangents();
+        let water = c.spawn((Mesh3d(meshes.add(sheet)), MeshMaterial3d(art.water()), Transform::from_translation(STAGE), FerryPart, NotShadowCaster)).id();
+        let [wide, deep] = sea::SEA_SIZE;
+        let under = solid(&mut materials, [0.04, 0.22, 0.42]);
+        let bed = c.spawn((Mesh3d(cube.clone()), MeshMaterial3d(under), Transform::from_translation(STAGE + Vec3::new(0., -0.35, 0.)).with_scale(Vec3::new(wide, 0.1, deep)), FerryPart, NotShadowCaster)).id();
         // The ferry: a model or a built hull, drawn bow to the west; it is turned to its course when placed.
         let ship = c.spawn((Transform::default(), Visibility::Hidden, FerryPart, NotShadowCaster, NotShadowReceiver)).id();
         if catalog.has(super::ss_anne_screen::LETS_GO_SHIP) {
@@ -113,11 +114,13 @@ pub(super) fn update(
                 }
             });
         }
-        let wake_mesh = meshes.add(Cuboid::new(1., 0.02, 1.));
+        // Round foam: a flat disc, one for each arm of a wake.
+        let foam = meshes.add(Cylinder::new(1., 0.02));
         let wakes = (0..WAKES)
             .map(|_| {
                 let material = soft(&mut materials, [1., 1., 1.], 0.5);
-                (c.spawn((Mesh3d(wake_mesh.clone()), MeshMaterial3d(material.clone()), Transform::default(), hidden())).id(), material)
+                let arms = [(); 2].map(|()| c.spawn((Mesh3d(foam.clone()), MeshMaterial3d(material.clone()), Transform::default(), hidden())).id());
+                (arms, material)
             })
             .collect();
         // The black bars and the fade over the picture, above the scene and under the field's windows.
@@ -139,13 +142,12 @@ pub(super) fn update(
                 FerryPart,
             ))
             .id();
-        draw.parts = Some(Parts { ship, water, crests, wakes, bars, fade });
+        draw.parts = Some(Parts { ship, water, bed, wakes, bars, fade });
     }
     let Some(parts) = &draw.parts else { return };
     // The frame of the scene: the first tick is frame 1.
     let frame = sea::TOTAL_FRAMES - field.ferry_frames + 1;
     let east = field.ferry_east;
-    let course = if east { 1. } else { -1. };
     // A point of the 240-pixel screen, in the stage's tiles from its middle.
     let along = |pixel: i32| (pixel - sea::SCREEN_PX / 2) as f32 / TILE;
     if let Ok((mut t, mut p)) = camera.single_mut() {
@@ -164,14 +166,8 @@ pub(super) fn update(
             *v = if shown { Visibility::Inherited } else { Visibility::Hidden };
         }
     };
-    // The waves pass the other way to the boat: a crest keeps its place on the sea, which moves under the screen.
-    let scrolled = sea::water_scroll(east, frame) as f32 / TILE;
-    let span = SPACING * COLUMNS as f32;
-    for (e, column, row) in &parts.crests {
-        let stagger = if (*row as i32) % 2 == 0 { 0. } else { SPACING / 2. };
-        let x = (*column as f32 * SPACING + stagger - scrolled).rem_euclid(span) - span / 2.;
-        place(*e, STAGE + Vec3::new(x, 0.02, ROWS[*row as usize]), None, None, true);
-    }
+    // The sea passes the other way to the boat: the sheet slides and jumps back a whole ripple picture, which does not show.
+    place(parts.water, STAGE + Vec3::new(sea::sea_offset(east, frame), 0., 0.), None, None, true);
     let ferry = sea::ferry_x(east, frame);
     // The bow points the way the boat goes: the model's bow is to the west.
     let turn = Quat::from_rotation_y(if east { std::f32::consts::PI } else { 0. });
@@ -179,18 +175,19 @@ pub(super) fn update(
         Some(x) => place(parts.ship, STAGE + Vec3::new(along(x), 0., 0.), None, Some(turn), true),
         None => place(parts.ship, STAGE, None, None, false),
     }
-    // A wake lies where the ferry was when it was made, spreading and thinning as it ages, a little behind the stern.
+    // A wake's foam lies where the ferry was when it was made, its two arms spreading and thinning as it ages (seagallop::wake_puffs).
     let alive = sea::wakes(east, frame);
-    for (i, (e, material)) in parts.wakes.iter().enumerate() {
+    for (i, (arms, material)) in parts.wakes.iter().enumerate() {
         match alive.get(i) {
             Some((x, age)) => {
-                let life = *age as f32 / sea::WAKE_LIFE as f32;
-                place(*e, STAGE + Vec3::new(along(*x) - course * 1.7, 0.03, 0.), Some(Vec3::new(0.9 + life * 1.4, 1., 0.5 + life * 0.9)), None, true);
-                if let Some(m) = materials.get_mut(material) {
-                    m.base_color = Color::srgba(1., 1., 1., 0.55 * (1. - life));
+                for (e, ([dx, dz], half, strength)) in arms.iter().zip(sea::wake_puffs(east, *age)) {
+                    place(*e, STAGE + Vec3::new(along(*x) + dx, 0.03, dz), Some(Vec3::new(half * 2., 1., half)), None, true);
+                    if let Some(m) = materials.get_mut(material) {
+                        m.base_color = Color::srgba(1., 1., 1., strength);
+                    }
                 }
             }
-            None => place(*e, STAGE, None, None, false),
+            None => arms.iter().for_each(|e| place(*e, STAGE, None, None, false)),
         }
     }
     if let Ok(mut black) = fades.get_mut(parts.fade) {
