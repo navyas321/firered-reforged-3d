@@ -2204,8 +2204,9 @@ fn input(
         ..Default::default()
     };
     // F5 saves while exploring (V3-8): this game's own current save, with no menu and no question; with no save
-    // of its own yet, SAVE's menu opens. A test run's own file is saved as before.
-    if keys.just_pressed(KeyCode::F5) && !p.menu && field_screen::may_save(&field, &s.game, battle.active, director.returning()) {
+    // of its own yet, SAVE's menu opens. A test run's own file is saved as before. Not under a warp's black, where no key acts
+    // (the save made on quitting is not held).
+    if keys.just_pressed(KeyCode::F5) && !p.menu && !s.game.screen_held && field_screen::may_save(&field, &s.game, battle.active, director.returning()) {
         if start_menu::quick_save_direct(&session) {
             let saved = session.save_now(&s.game);
             session.say_saved(&saved);
