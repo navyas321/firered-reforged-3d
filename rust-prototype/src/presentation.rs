@@ -2173,12 +2173,32 @@ fn plain_water_line(map: &str, cells: usize, path: &str) -> Option<String> {
 /// S-17: FireRed's water cells on a fitted map, one surface per pond at the pond's own level (the import measures it: one
 /// rim below the lowest ground beside the pond), drawn with the water colour the field's blocks use; the banks are the
 /// ground's faces (spawn_ground).
+/// Meshes of the water of the maps last drawn, by what is in them.
+pub(super) type KeptWater = std::collections::HashMap<u64, Handle<Mesh>>;
+/// The mesh `make` gives for `of` (what it is made of): the one already made, where it is still held.
+fn kept_water(kept: &mut KeptWater, meshes: &mut Assets<Mesh>, of: (u8, u32, &[(i32, i32)]), make: impl FnOnce() -> Mesh) -> Handle<Mesh> {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    of.hash(&mut hash);
+    let key = hash.finish();
+    if let Some(handle) = kept.get(&key).filter(|handle| meshes.contains(handle.id())) {
+        return handle.clone();
+    }
+    // (a view holds a handful of bodies of water: what is far behind is let go rather than held for the whole play)
+    if kept.len() >= KEPT_WATER {
+        kept.clear();
+    }
+    let handle = meshes.add(make());
+    kept.insert(key, handle.clone());
+    handle
+}
+const KEPT_WATER: usize = 96;
 fn spawn_ponds(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, g: &models::Heights, map: &str) {
-    spawn_pond_sheets(c, a, meshes, &g.ponds, map, "spawn_ponds");
+    spawn_pond_sheets(c, a, meshes, &mut KeptWater::default(), &g.ponds, map, "spawn_ponds");
 }
 /// berry-pond-flat-2: one surface per body of water, the shore line and the ripples included: the ponds of a height file (`spawn_ponds`) and the water of a map no
 /// ground was made for (`own_water_bodies`).
-fn spawn_pond_sheets(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, ponds: &[(f32, Vec<(i32, i32)>)], map: &str, path: &str) {
+fn spawn_pond_sheets(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, kept: &mut KeptWater, ponds: &[(f32, Vec<(i32, i32)>)], map: &str, path: &str) {
     if let Some(line) = plain_water_line(map, ponds.iter().map(|(_, cells)| cells.len()).sum(), path) {
         info!("{line}");
     }
@@ -2189,7 +2209,18 @@ fn spawn_pond_sheets(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, ponds
         }
         // One look for every still water: the sheet and its bed are made as the sea past a map's edge is (`made_water_meshes`, the sea's picture scale) and wear the made
         // water of `pond_water_donor(map)` (`outer_water_look`).
-        spawn_made_water(c, a, meshes, pond_water_donor(map), made_water_meshes(pos, &local, idx, SEA_BED_UNDER), Transform::from_translation(origin()), None, None);
+        let mut pair = None;
+        let mut make = |bed: bool| {
+            let (sheet, under) = pair.get_or_insert_with(|| {
+                let (sheet, under) = made_water_meshes(pos.clone(), &local, idx.clone(), SEA_BED_UNDER);
+                (Some(sheet), Some(under))
+            });
+            if bed { under.take() } else { sheet.take() }.expect("each asked once")
+        };
+        let level = level.to_bits();
+        let sheet = kept_water(kept, meshes, (0, level, cells), || make(false));
+        let bed = kept_water(kept, meshes, (1, level, cells), || make(true));
+        lay_made_water(c, a, pond_water_donor(map), (sheet, bed), Transform::from_translation(origin()), None, None);
     }
 }
 /// berry-pond-flat-2: a pond's cells as a sheet at its level: two triangles a cell, the points as drawn and in the owner map's frame (what `made_water_meshes` takes).
@@ -2398,10 +2429,15 @@ fn made_water_meshes(pos: Vec<[f32; 3]>, local: &[[f32; 2]], idx: Vec<u32>, unde
 /// swaps it; a map with none keeps the colour), the bed hidden until then.
 #[track_caller]
 fn spawn_made_water(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, map: &str, (sea, bed): (Mesh, Mesh), at: Transform, parent: Option<Entity>, far: Option<FarSea>) {
+    lay_made_water(c, a, map, (meshes.add(sea), meshes.add(bed)), at, parent, far);
+}
+/// `spawn_made_water` with meshes already made.
+#[track_caller]
+fn lay_made_water(c: &mut Commands, a: &Art, map: &str, (sea, bed): (Handle<Mesh>, Handle<Mesh>), at: Transform, parent: Option<Entity>, far: Option<FarSea>) {
     // the caller's line, not this helper's: it says which water this is
     let from = SpawnedAt(std::panic::Location::caller());
-    let mut one = |mesh: Mesh, material: Handle<StandardMaterial>, bed_: bool| {
-        let mut e = c.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), at, NotShadowCaster, OuterWater { map: map.to_string(), bed: bed_ }));
+    let mut one = |mesh: Handle<Mesh>, material: Handle<StandardMaterial>, bed_: bool| {
+        let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(material), at, NotShadowCaster, OuterWater { map: map.to_string(), bed: bed_ }));
         if parent.is_some() {
             e.insert((Geometry, MapPiece(0)));
         } else {
@@ -3449,7 +3485,7 @@ pub(super) fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Me
         );
     }
     let own_water = own_water_bodies(m, terrain);
-    spawn_pond_sheets(c, a, meshes, &own_water, &m.id, "own_water_bodies");
+    spawn_pond_sheets(c, a, meshes, &mut KeptWater::default(), &own_water, &m.id, "own_water_bodies");
     for (level, cells) in &own_water {
         // water-edge-unmade-maps: the bank round the sunk sheet, from the kit's grass top down to the bed under it (the sand the made water's bed shows)
         c.spawn((geo(), Mesh3d(meshes.add(pond_bank_mesh(cells, KIT_GROUND_TOP, *level - SEA_BED_UNDER))), MeshMaterial3d(a.colors[PATH].clone()), Transform::from_translation(origin())));
@@ -4066,6 +4102,8 @@ pub(super) struct TerrainAhead {
     frame: String,
     /// Maps a crossing found in view with no terrain made, left to `build_ahead` (`terrain_waits_for_slices`); a rebuild sets them.
     late: Vec<String>,
+    /// The meshes of the made view's water, so that a crossing builds none it has (BUG-24511ded).
+    water: KeptWater,
 }
 struct AheadJob {
     id: String,
@@ -6547,7 +6585,7 @@ pub(super) fn rebuild(
     mut shift: ResMut<WorldShift>,
     kit: Res<models::Kit>,
     (mut clear, mut sun, mut roles, look): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>, Query<&mut models::Character>, Res<super::daynight_scene::DayLook>),
-    (field, session, residency, zones, server, stood): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, Option<Res<super::zone_scene::ZoneScenes>>, Res<AssetServer>, Query<(Entity, &super::zone_scene::Stood, Has<super::zone_scene::MadeAhead>)>),
+    (field, session, residency, zones, server, mut zones_ahead, stood): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, Option<Res<super::zone_scene::ZoneScenes>>, Res<AssetServer>, Option<ResMut<super::zone_scene::ZonesAhead>>, Query<(Entity, &super::zone_scene::Stood, Has<super::zone_scene::MadeAhead>)>),
     mut sea_line: Option<ResMut<super::letsgo_material::FadeLine>>,
     (mut trees, fade, mut ahead, mut scene_ahead, mut border_ahead, mut late): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>, ResMut<BorderAhead>, Option<ResMut<LatePeople>>),
 ) {
@@ -6808,7 +6846,7 @@ pub(super) fn rebuild(
                 ponds.retain(|(_, cells)| !cells.is_empty());
             }
             let donor = zone_water_donor(&id, &scenery.scenes);
-            spawn_pond_sheets(&mut c, &a, &mut meshes, &ponds, donor, "zone");
+            spawn_pond_sheets(&mut c, &a, &mut meshes, &mut ahead.water, &ponds, donor, "zone");
             // FORM.md's `sea`: the sides that end in water with nothing past them.
             if let Some(folder) = folder {
                 let map = s.world.map(&id);
@@ -6822,10 +6860,11 @@ pub(super) fn rebuild(
                     }
                 }
                 reach.extend(drawn.iter().map(|(zone, at)| (zone.clone(), Cell(offset.0 + at.0, offset.1 + at.1))));
-                seas.push(super::zone_scene::SeaZone { at: offset, width: map.width() as i32, height: map.height() as i32, out, own });
+                seas.push(super::zone_scene::SeaZone { at: offset, width: map.width() as i32, height: map.height() as i32, out, own, bare: super::zone_scene::bare(map, &sides).into_iter().collect() });
             }
             for (level, cells) in &ponds {      // the pale shore line along the bank: the donor's foam look, hidden until it is drawn
-                c.spawn((geo(), Mesh3d(meshes.add(pond_foam_mesh(cells, *level))), MeshMaterial3d(a.colors[WATER].clone()), Visibility::Hidden, NotShadowCaster,
+                let foam = kept_water(&mut ahead.water, &mut meshes, (2, level.to_bits(), cells), || pond_foam_mesh(cells, *level));
+                c.spawn((geo(), Mesh3d(foam), MeshMaterial3d(a.colors[WATER].clone()), Visibility::Hidden, NotShadowCaster,
                          OuterFoam { map: donor.to_string() }, Transform::from_translation(origin())));
             }
         }
@@ -6852,7 +6891,7 @@ pub(super) fn rebuild(
         }
     }
     if let (true, Some(zones)) = (zone, &zones) {
-        super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref(), &mut standing, &ahead, s.game.position);
+        super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref(), &mut standing, &ahead, s.game.position, zones_ahead.as_deref_mut());
     }
     for e in standing.into_values().flatten() {
         // (a walk over a border only hides them: the despawn is a budget a frame after, BUG-24511ded)
@@ -8329,5 +8368,24 @@ mod sun_tests {
     fn the_suns_shadows_are_off_only_when_a_tool_asks() {
         assert!(super::sun_casts(None));
         assert!(!super::sun_casts(Some("1".into())));
+    }
+}
+
+/// BUG-24511ded: every crossing built the water sheets of every map in view anew, those that stayed in view too.
+#[cfg(test)]
+mod water_kept_tests {
+    use super::*;
+
+    #[test]
+    fn the_water_of_a_map_still_in_view_is_not_built_again() {
+        let (mut kept, mut meshes) = (KeptWater::default(), Assets::<Mesh>::default());
+        let cells = [(1, 2), (2, 2)];
+        let make = || Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        let first = kept_water(&mut kept, &mut meshes, (0, 1.0_f32.to_bits(), &cells), make);
+        let again = kept_water(&mut kept, &mut meshes, (0, 1.0_f32.to_bits(), &cells), || panic!("built again"));
+        assert_eq!((first.id(), meshes.len()), (again.id(), 1));
+        let bed = kept_water(&mut kept, &mut meshes, (1, 1.0_f32.to_bits(), &cells), make);
+        let higher = kept_water(&mut kept, &mut meshes, (0, 2.0_f32.to_bits(), &cells), make);
+        assert!(bed != first && higher != first && meshes.len() == 3, "another part and another level are meshes of their own");
     }
 }

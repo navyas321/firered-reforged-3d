@@ -1464,6 +1464,8 @@ pub(super) struct Player {
     pub answered: Vec<firered_native_prototype::battle_camera::Cue>,
     /// The player has chosen at least once: the opening is over (`OPENING_LINE_SECS` no longer holds a line).
     turns_begun: bool,
+    /// The battle's ending has been told (its `Return` is among the beats): no waiting view plays again (BUG-5e1a7c5a).
+    over_told: bool,
     /// The ball, while a catch or a send-out plays (W3), whose Pokemon it is (`ball_side`), who throws it, its item
     /// number (`ball_item`: which model), and the clip it plays with how many seconds in (`ball_clip`).
     pub ball: Option<Ball>,
@@ -1866,8 +1868,10 @@ impl Player {
         let opened = self.coming_out().is_none_or(|(c, t, _, opens)| c != b || t >= opens);
         !self.gone[b] && !self.held_gone[b] && self.inside[b] < 0.5 && opened
     }
+    /// Not once the battle's ending has been told: a last page may wait for its button past the home view's first seconds, and a waiting
+    /// view begun there flashed by ahead of the fade (BUG-5e1a7c5a).
     pub fn waiting_views_play(&self) -> bool {
-        self.in_opening() || self.waits_for_the_player()
+        !self.over_told && (self.in_opening() || self.waits_for_the_player())
     }
     /// Waiting for the player's choice (the buttons are up).
     pub fn choosing(&self) -> bool {
@@ -3394,6 +3398,7 @@ impl Player {
             self.current = None;
         }
         self.turns_begun = true;
+        self.over_told |= beats.contains(&Beat::Return);
         // The engine has already given the experience; the bar shows what it was until the fill's own beat, after the
         // move, the faint and the line (BL-3272: FireRed's order is the attack, the faint, then the experience).
         if let Some(bar) = exp_bar_before(&beats) {
@@ -6873,6 +6878,37 @@ RATTATA") } else { name.to_string() };
         assert!(!p.waiting_views_play(), "a beat of a turn: the view holds both, the one whose bar falls with them");
         p.current = Some(Beat::Choose);
         assert!(p.waiting_views_play(), "the buttons are up");
+    }
+
+    #[test]
+    fn a_battle_that_is_over_has_no_waiting_view_on_any_of_its_last_pages() {
+        // Each kind of end: won, lost, fled, caught, the foe fled.
+        for line in ["PLAYER got \u{a5}120 for winning!", "PLAYER is out of\nusable POK\u{e9}MON!", "Got away safely!", "Gotcha!\nPIDGEY was caught!", "Wild PIDGEY fled!"] {
+            let ends = vec![Beat::Page(line.into(), false), Beat::Return];
+            let mut p = Player::default();
+            p.begin(vec![Beat::Choose]);
+            p.step(0.05, false, false);
+            p.chosen(ends);
+            // The last page stands for its button as long as the player likes, then the button is taken and the picture goes black.
+            let mut answered = false;
+            for i in 0..600 {
+                assert!(!p.waiting_views_play(), "{line}: step {i}, {}", p.standing_at());
+                if p.step(0.05, i == 300, false).is_some() {
+                    answered = true;
+                    break;
+                }
+            }
+            assert!(answered, "{line}: the battle was never left, {}", p.standing_at());
+            // (and with nothing queued before the field stands)
+            p.current = None;
+            p.queue.clear();
+            p.fading_in = false;
+            assert!(!p.waiting_views_play(), "{line}: nothing queued");
+            // The next battle's opening plays them again.
+            p.begin(vec![Beat::Choose]);
+            p.step(0.05, false, false);
+            assert!(p.waiting_views_play(), "{line}: the next battle");
+        }
     }
 
     #[test]

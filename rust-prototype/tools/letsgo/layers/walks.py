@@ -299,6 +299,25 @@ def opened(field, label, walked, doors=()):
     return out
 
 
+def hidden_ways(field, label, ways):
+    """What a map's on-load script hides until a flag is set and a script then shows: {cell: {"flag", "set": True}} of every tile set under
+    "that flag is unset" in a block that sets a way's own cell (`ways`: the warps') — CELADON GAME CORNER's stair behind the poster.
+    Walking says nothing here: the shown stair's sides are solid and the hidden floor is not."""
+    data = bytes(field["bytes"])
+    names = [h.replace("ScrCmd_", "") for h in field["handlers"]]
+    flag, out = None, {}
+    for name, arg in _block(data, names, field["labels"][label]):
+        if name == "checkflag":
+            flag = arg(0)
+        elif name in ("checktrainerflag", "compare_var_to_value"):
+            flag = None
+        elif name in ("call_if", "goto_if") and flag is not None and arg(0, 1) == 0:
+            cells = [(v(0), v(2)) for n, v in _block(data, names, arg(1, 4)) if n == "setmetatile"]
+            if set(cells) & set(ways):
+                out.update({c: {"flag": flag, "set": True} for c in cells})
+    return out
+
+
 # Where the ferry puts the player ashore (seagallop.c sSeag): no warp tile of the map, so no way in of its own.
 FERRY = dict({"%s_island_harbor" % n: (8, 5) for n in ("one", "two", "three", "four", "five", "six", "seven")},
              vermilion_city=(23, 32), cinnabar_island=(21, 7), navel_rock_harbor=(8, 5), birth_island_harbor=(8, 5))
