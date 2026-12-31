@@ -1424,7 +1424,42 @@ pub const HANGS: f32 = 1.8;
 /// and what is higher starts HANGS or more over it with a gap under it (a ceiling light, a sign, a lintel). Nothing is inside the air
 /// under a lamp: the camera and the sights read this figure as a column from the floor (BUG-5e1a7c47, the light behind BLAINE's stage).
 pub fn unhang(tops: &mut std::collections::HashMap<Cell, f32>, triangles: &[[[f32; 3]; 3]], floor: impl Fn(Cell) -> Option<f32>) {
-    let _ = (tops, triangles, floor);
+    let mut faces: std::collections::HashMap<Cell, Vec<(f32, f32)>> = Default::default();
+    for t in triangles {
+        let (u, v): ([f32; 3], [f32; 3]) = (std::array::from_fn(|k| t[1][k] - t[0][k]), std::array::from_fn(|k| t[2][k] - t[0][k]));
+        let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        let length = n.iter().map(|k| k * k).sum::<f32>().sqrt().max(1e-9);
+        // a face belongs to the cell on its solid side: its footprint stepped a tenth of a cell against its normal
+        let span = |k: usize| {
+            let at = t.map(|p| p[k] - n[k] / length * 0.1);
+            (at[0].min(at[1]).min(at[2]), at[0].max(at[1]).max(at[2]))
+        };
+        let ((x0, x1), (z0, z1)) = (span(0), span(2));
+        let high = (t[0][1].min(t[1][1]).min(t[2][1]), t[0][1].max(t[1][1]).max(t[2][1]));
+        for x in (x0 - 0.48).floor() as i32 + 1..(x1 + 0.48).ceil() as i32 {
+            for z in (z0 - 0.48).floor() as i32 + 1..(z1 + 0.48).ceil() as i32 {
+                if tops.contains_key(&Cell(x, z)) {
+                    faces.entry(Cell(x, z)).or_default().push(high);
+                }
+            }
+        }
+    }
+    for (cell, mut over) in faces {
+        let Some(floor) = floor(cell) else { continue };
+        // (with no floor drawn under it, what is high over a cell may be the ground itself: left as it is)
+        if !over.iter().any(|(_, top)| *top <= floor + 0.45) {
+            continue;
+        }
+        // (only a figure a hanging thing made is lowered: what no drawn face accounts for stays as the zone says it)
+        if !over.iter().any(|&(low, high)| low >= floor + HANGS && tops.get(&cell).is_some_and(|top| high >= *top - 0.1)) {
+            continue;
+        }
+        over.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let stands = over.iter().fold(floor, |reach, &(low, top)| if low < floor + HANGS || low <= reach + 0.1 { reach.max(top) } else { reach });
+        if let Some(top) = tops.get_mut(&cell).filter(|top| stands < **top - 0.1) {
+            *top = stands;
+        }
+    }
 }
 
 /// The solid triangles of what the drawn zones stand, in the drawn place's frame (tiles).

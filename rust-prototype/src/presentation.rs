@@ -6090,8 +6090,10 @@ pub(super) fn out_of_solid(tops: &std::collections::HashMap<Cell, f32>, target: 
 /// it stands as measured. The solid figure is the highest of anything in a cell, a ceiling light included, and a box looks at a point
 /// beside RED, so the steep lift slid him off the picture on BLAINE's stage (BUG-5e1a7c47).
 pub(super) fn box_out_of_solid(tops: &std::collections::HashMap<Cell, f32>, target: Vec3, angle: f32, pitch: f32, boom: f32, keeps: impl Fn(f32) -> bool) -> f32 {
-    let _ = keeps;
-    out_of_solid(tops, target, angle, pitch, boom)
+    lift_angles(pitch)
+        .take_while(|&lifted| keeps(lifted))
+        .find(|&lifted| is_clear(tops, target, angle, lifted, boom))
+        .unwrap_or(pitch)
 }
 
 /// Whether RED, standing on `feet`, is whole in the picture of the eye at `eye` looking at `target` with the lens `fov` (top to bottom, radians).
