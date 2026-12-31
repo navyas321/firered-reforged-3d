@@ -557,18 +557,21 @@ SHADE_DARK = 190      # of 255: its alpha where it is darkest
 BLOTS = ((0.39, 0.18, 0.11, 0.095), (0.74, 0.46, 0.145, 0.125), (0.375, 0.73, 0.25, 0.205))
 
 
+# the blot's shade, of 255: rim and middle. FireRed's blot is 0.77 (ALTERING CAVE) and 0.81 (DOTTED HOLE) of its floor as shown, so ours is
+# a black shade over whatever floor it lies on (blended in linear light), never a colour of its own (lighter than a dim floor, BUG-5e1a7c4c)
+BLOT_RIM, BLOT_MIDDLE = 115, 97
+
+
 def blot_picture(size=128):
-    """FireRed's round grey blotches, each a grey middle in a darker rim, their edges soft and round (no square tile)."""
+    """FireRed's round grey blotches, each a middle in a darker rim, their edges soft and round (no square tile): a shade on the floor."""
     big = size * 4
-    out = Image.new('RGBA', (big, big), (132, 148, 138, 0))
     alpha = Image.new('L', (big, big), 0)
-    colour = ImageDraw.Draw(out)
     cover = ImageDraw.Draw(alpha)
     for x, y, wide, deep in BLOTS:
         box = lambda s: ((x - wide * s) * big, (y - deep * s) * big, (x + wide * s) * big, (y + deep * s) * big)
-        cover.ellipse(box(1.0), fill=255)
-        colour.ellipse(box(0.72), fill=(164, 172, 170, 0))
-    out = out.filter(ImageFilter.GaussianBlur(big / 90))
+        cover.ellipse(box(1.0), fill=BLOT_RIM)
+        cover.ellipse(box(0.72), fill=BLOT_MIDDLE)
+    out = Image.new('RGBA', (big, big), (0, 0, 0, 0))
     out.putalpha(alpha.filter(ImageFilter.GaussianBlur(big / 70)))
     return out.resize((size, size), Image.LANCZOS)
 
