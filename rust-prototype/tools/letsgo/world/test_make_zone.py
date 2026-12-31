@@ -7899,6 +7899,24 @@ def test_a_scripted_walk_across_a_lone_tree_is_given_the_tree_s_top():
     assert make_zone.walked_over(zone, [], firs, cone) == []
 
 
+def test_icefall_s_ice_pebbles_stand_as_five_round_heaps_over_their_two_by_two_cells():
+    """BUG-5e1a7c34: a block is one piece; two blocks a cell apart are two."""
+    class Pieces:
+        low = {}
+
+        def by_rule(self, kind):
+            return 'pieces/%s.glb' % kind, [], 0, True
+
+    zone = dict(zone='ice', kind='cave', width=8, height=4, cells=['........'] * 4)
+    marks = [[x, z, 'pebble_heap'] for x in (1, 2, 4, 5) for z in (1, 2)]
+    rows, _ = make_zone.ground_marks(zone, marks, {'r': 1.0}, Pieces())
+    assert [(r['at'][0], r['scale']) for r in rows] == [(2.0, [2, 1, 2]), (5.0, [2, 1, 2])]
+    parts = make_zone.made_gates.parts('pebble_heap', 1)
+    heaps = [box for name, box in parts if name == 'pebble']
+    assert len(heaps) == 5 and all(-0.5 <= box[0] < box[1] <= 0.5 and -0.5 <= box[4] < box[5] <= 0.5 for box in heaps)
+    assert all(name in make_zone.made_gates.OWN for name, _ in parts)
+
+
 def test_a_rock_of_icefall_wears_one_round_cap_no_wider_than_itself():
     """BUG-5e1a7c4b: the caps were stacks of crossed blocks, as wide on every rock."""
     parts = make_zone.made_gates.parts('snow_cap', 1)
