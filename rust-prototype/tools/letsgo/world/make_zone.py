@@ -4415,22 +4415,11 @@ def plate_cells(zone):
     return [{(x + i, z) for i in range(wide)} for x, z, wide in zone.get('slabs', ())]
 
 
-def ladder_backs(zone):
-    """The cells of a cave that hold one of FireRed's rocks just behind a way up: each stays wall for Let's Go's ladder to lean on, and
-    the rock stands on it (ICEFALL CAVE B1F: the ladder leaned on a rock half a cell high on open floor)."""
-    cells, floor, kinds = zone.get('cells', []), zone.get('floor', []), zone.get('floor_kinds', {})
-    if zone.get('kind') != 'cave':
-        return set()
-    up = lambda x, z: 0 <= z < len(floor) and x < len(floor[z]) and kinds.get(floor[z][x]) == 'ladder_up' and cells[z][x] not in '# ~'
-    return {(x, z) for x, z, wide, deep in zone.get('boulders', ()) if wide == deep == 1 and cells[z][x] == '#' and up(x, z + 1)}
-
-
 def under_boulders(zone):
     """The zone's `floor` with a lone boulder's cells wearing the floor beside it: their own letter is FireRed's rock, laid as lawn."""
     cells, floor = zone.get('cells', []), [list(row) for row in zone.get('floor', [])]
     laid = set()
-    backs = ladder_backs(zone)
-    for group in [g for g, _, _, _ in boulder_blocks(zone) if not g & backs] + plate_cells(zone):
+    for group in [g for g, _, _, _ in boulder_blocks(zone)] + plate_cells(zone):
         beside = sorted(n for x, z in group for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if n not in group)
         worn = [floor[z][x] for x, z in beside if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and (cells[z][x] not in '# ~' or (x, z) in laid)]
         for x, z in group if worn else ():
@@ -4445,8 +4434,7 @@ def boulder_heights(zone):
     if not heights:
         return heights
     laid = set()
-    backs = ladder_backs(zone)
-    for group in [g for g, _, _, _ in boulder_blocks(zone) if not g & backs] + plate_cells(zone):
+    for group in [g for g, _, _, _ in boulder_blocks(zone)] + plate_cells(zone):
         high = max((heights[z + b][x + a] for x, z in group for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))
                     if 0 <= z + b < len(cells) and 0 <= x + a < len(cells[z + b]) and (cells[z + b][x + a] not in '# ~' or (x + a, z + b) in laid)),
                    default=None)
@@ -4512,7 +4500,6 @@ def mounds(zone, kind, pieces, log):
     open_at = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '# ~'
     stones = {(b[1], b[2]): b for b in boulder_blocks(zone)} if lone and zone.get('kind') == 'cave' else {}
     first_rock = len(out)
-    backs = ladder_backs(zone)
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
             if (x, z) in taken or c != '#' or (x, z) not in stones and not all(open_at(x + dx, z + dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
@@ -4522,8 +4509,6 @@ def mounds(zone, kind, pieces, log):
             small = (x, z) in rubble
             if (x, z) in drawn or small and lone.get('boulder'):      # FireRed's rubble is four small stones of the place's own rock (R2)
                 floor = boulder_heights(zone)[z][x] / 100 if 'heights' in zone else 0.0
-                if (x, z) in backs:
-                    floor = zone['heights'][z + 1][x] / 100 + 1.0 if 'heights' in zone else 1.0
                 donor, skin = (stone['from'], [stone.get('skin')]) if (x, z) in drawn else (lone['from'], rock_skin(lone, (x, z) in slate))
                 for k, (across, down, size) in enumerate(RUBBLE if small else ((0.5, 0.5, 1),)):
                     made = pieces.boulder(donor, x + z + k, *skin, small=small)
@@ -4534,8 +4519,7 @@ def mounds(zone, kind, pieces, log):
                     scale = round(min(1, size / wide), 4) if wide else size
                     out.append(dict(model=uri, at=[x + across, round(floor - pieces.low.get(uri, 0) * scale, 4), z + down], turn=(x + z + k) % 4 * 90, scale=[scale] * 3))
                     files |= {uri, *used}
-                    if (x, z) not in backs:
-                        taken.add((x, z))
+                    taken.add((x, z))
                 continue
             group, side = stones[x, z][0::3] if (x, z) in stones else ({(x, z)}, 1)      # a block of two by two is one rock (BUG-5e1a7c44)
             word = 'boulder' if lone.get('boulder') else lone['parts'][(x + z) % len(lone['parts'])]
@@ -4548,11 +4532,9 @@ def mounds(zone, kind, pieces, log):
             uri, used, wide, _ = made
             scale = min(side, round(side / wide, 4)) if wide else side
             floor = boulder_heights(zone)[z][x] / 100 if 'heights' in zone else 0.0
-            if (x, z) in backs:      # on the wall behind a way up, a course over the floor before it
-                floor = zone['heights'][z + 1][x] / 100 + 1.0 if 'heights' in zone else 1.0
             out.append(dict(model=uri, at=[x + side / 2, round(floor - pieces.low.get(uri, 0) * scale, 4), z + side / 2], turn=0, scale=[scale, scale, scale]))
             files |= {uri, *used}
-            taken |= set() if (x, z) in backs else group
+            taken |= group
     lumps = {tuple(c) for c in zone.get('snow_lumps_on_floor', ())}
     snow, snow_files = snow_on(zone, out[first_rock:], pieces, lumps)
     out += snow
