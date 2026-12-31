@@ -117,3 +117,90 @@ fn a_sea_side_carries_the_sea_from_the_water_furthest_out_and_over_its_blank_cel
     let far: Vec<(i32, i32)> = far_sea(&zones).into_iter().flat_map(|(_, c)| c).collect();
     assert!(far.contains(&(2, 4)) && far.contains(&(0, 3)) && !far.contains(&(1, 1)) && !far.contains(&(0, 0)), "{far:?}");
 }
+
+/// A made-up own sheet of one height over `w` by `h` cells from `(x0, z0)`, noted as `water_under` notes it.
+fn own_water(own: &mut Corners, low: &mut std::collections::HashMap<(i32, i32), f32>, (x0, z0, w, h): (i32, i32, i32, i32), y: f32) {
+    for z in z0..=z0 + h {
+        for x in x0..=x0 + w {
+            own.entry((x, z)).and_modify(|v| *v = v.min(y)).or_insert(y);
+            if x < x0 + w && z < z0 + h {
+                low.insert((x, z), y);
+            }
+        }
+    }
+}
+
+/// The sea and the bed of a made-up place, as `outer_water_look` works them out: `waters` its own sheets (box and height), the
+/// carried cells every other cell of `around` [x0, z0, x1, z1].
+struct MadeSea {
+    carried: Vec<(i32, i32)>,
+    own: Corners,
+    low: std::collections::HashMap<(i32, i32), f32>,
+    sea: Corners,
+    bed: Corners,
+}
+
+fn made_sea(waters: &[((i32, i32, i32, i32), f32)], around: [i32; 4], laid: f32) -> MadeSea {
+    let (mut own, mut low) = (Corners::new(), std::collections::HashMap::new());
+    for &(at, y) in waters {
+        own_water(&mut own, &mut low, at, y);
+    }
+    let carried: Vec<(i32, i32)> = (around[1]..around[3]).flat_map(|z| (around[0]..around[2]).map(move |x| (x, z))).filter(|c| !low.contains_key(c)).collect();
+    let cells: Vec<(i32, i32)> = carried.iter().copied().chain(low.keys().copied()).collect();
+    let pins = sea_pins(&carried, &own);
+    let sea = sea_heights(&carried, &pins, laid);
+    let bed = bed_heights(&cells, &sea_heights(&cells, &pins, laid), &own, &low);
+    MadeSea { carried, own, low, sea, bed }
+}
+
+fn corners(x: i32, z: i32) -> [(i32, i32); 4] {
+    [(x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1)]
+}
+
+/// No bed corner of a cell with own water lies less than the floor's depth under that water.
+fn bed_over_water(m: &MadeSea) -> usize {
+    m.low.iter().filter(|((x, z), y)| corners(*x, *z).iter().any(|c| m.bed[c] > **y - SEA_FLOOR_UNDER + 1e-5)).count()
+}
+
+/// The corners of carried cells that own water reaches and that are not at its height.
+fn off_the_water(m: &MadeSea) -> usize {
+    let at: std::collections::HashSet<(i32, i32)> = m.carried.iter().flat_map(|&(x, z)| corners(x, z)).filter(|c| m.own.contains_key(c)).collect();
+    at.iter().filter(|c| (m.sea[*c] - m.own[*c]).abs() > 1e-5).count()
+}
+
+/// ROUTE 13's corner (BUG-5e1a7c5e): a sea, and south of it a pool half a cell lower, with the carried sea round the pool.
+const STEPPED: [((i32, i32, i32, i32), f32); 2] = [((0, 0, 8, 4), -0.5), ((0, 4, 4, 4), -1.0)];
+const AROUND: [i32; 4] = [-6, -6, 14, 14];
+
+#[test]
+fn the_bed_lies_under_the_water_at_every_height_the_place_holds() {
+    let m = made_sea(&STEPPED, AROUND, -0.5);
+    assert_eq!(bed_over_water(&m), 0, "cells whose bed lies over their own water");
+}
+
+#[test]
+fn the_carried_sea_lies_at_the_height_of_the_water_it_meets() {
+    let m = made_sea(&STEPPED, AROUND, -0.5);
+    assert_eq!(off_the_water(&m), 0, "corners off the own water");
+}
+
+#[test]
+fn between_two_heights_the_carried_sea_slopes_and_never_steps() {
+    let m = made_sea(&[((0, 0, 4, 4), -0.5), ((14, 0, 4, 4), -1.0)], [-4, -4, 22, 8], -0.5);
+    assert_eq!(off_the_water(&m), 0);
+    assert!(m.sea.values().all(|y| (-1.0 - 1e-5..=-0.5 + 1e-5).contains(y)), "outside the two heights");
+    let steep = m.carried.iter().map(|&(x, z)| {
+        let ys = corners(x, z).map(|c| m.sea[&c]);
+        ys.into_iter().fold(f32::MIN, f32::max) - ys.into_iter().fold(f32::MAX, f32::min)
+    }).fold(0., f32::max);
+    assert!(steep <= 0.15, "a step of {steep} in one cell");
+    assert_eq!(bed_over_water(&m), 0);
+}
+
+/// CAPE BRINK beside TWO ISLAND: two drawn places, their seas at two heights.
+#[test]
+fn two_drawn_places_keep_each_its_bed_under_its_own_sea() {
+    let m = made_sea(&[((0, 0, 8, 4), 1.5), ((16, 0, 8, 6), -0.12)], [-6, -6, 30, 12], 1.5);
+    assert_eq!(bed_over_water(&m), 0, "cells whose bed lies over their own water");
+    assert_eq!(off_the_water(&m), 0, "corners off the own water");
+}
