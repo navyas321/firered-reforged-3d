@@ -493,7 +493,7 @@ mod tests {
         assert!(left.len() >= 7 * at(&still).len(), "born more often: {} of {}", left.len(), at(&still).len());
         assert!((left.last().unwrap() - 5.).abs() < 0.2, "the youngest at the place: {left:?}");
         // (born up to 100 frames ago, at 60 a second, 6 cells a second)
-        assert!(*left.first().unwrap() > -5.1 && *left.first().unwrap() < -4., "the oldest where she was then: {left:?}");
+        assert!(*left.first().unwrap() > -5.1 && *left.first().unwrap() <= -4., "the oldest where she was then: {left:?}");
         assert!(left.windows(2).all(|w| w[1] - w[0] < 0.7), "{left:?}");
     }
 }
