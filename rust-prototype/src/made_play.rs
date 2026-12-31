@@ -3671,7 +3671,7 @@ mod onlooker_view_tests {
         let made = made_move::Made::parse(r#"{"format":1,"move":{"rate":60,"end":90,"game":"lgpe","steps":[
             {"at":46,"to":70,"do":"camera_to","who":1,"node":5,"pos":[150,80,280],"look":[0,50,50],"by_size":1}]},"files":{}}"#).expect("reads");
         for user in [0, 1] {
-            let views = camera_views(layout, &made, user, [0.7, 0.7]);
+            let views = camera_views(layout, &made, user, [0.7, 0.7], [1.; 2]);
             assert_eq!(views.len(), 4 * battle_sight::turns().count(), "the quarters of the way there, each as it stands and turned");
             let (eye, look, lens) = views[3];
             // (the camera's give-way turns the shot about the one it is placed by: the foe)
@@ -3682,6 +3682,87 @@ mod onlooker_view_tests {
             assert!(look.distance(target) < look.distance(other), "user {user}: {look} is not at the one shot");
             assert!(eye.distance(target) > 0.5 && (lens - GAME_LENS_DEGREES).abs() < 1e-3, "{eye} {lens}");
         }
+    }
+}
+
+#[cfg(test)]
+mod own_shot_size_tests {
+    use super::*;
+
+    const BEHIND: (Vec3, Vec3, f32) = (Vec3::new(1., 1.3, 8.8), Vec3::ZERO, 0.75);
+    /// SNORLAX drawn 1.35 times as large as Let's Go's battle draws him, at 1.50 m there.
+    const GROWN: f32 = 1.35;
+
+    fn body(height: f32) -> impl Fn(usize, u32) -> Anchor {
+        move |_, _| Anchor { pos: [0., 0.8 * height, 0.], yaw: 0. }
+    }
+
+    fn plain(who: usize, node: u32) -> Shot {
+        Shot { who, node, eye: [120., 60., 300.], look: [0.; 3], fov: 30., own: false }
+    }
+
+    /// The angle at the eye between the head's top and the feet.
+    fn share(eye: Vec3, height: f32) -> f32 {
+        (Vec3::Y * height - eye).angle_between(-eye)
+    }
+
+    /// BUG-5e1a7bb2: HYPER BEAM's gathering view cut SNORLAX's head or feet off.
+    #[test]
+    fn a_move_s_own_shot_round_a_body_keeps_that_body_s_share_of_the_picture() {
+        let big = 1.5 * GROWN;
+        let (small_eye, ..) = shot_pose_beside(Some(plain(0, 2)), body(1.5), BEHIND, [1.; 2]);
+        let (eye, ..) = shot_pose_beside(Some(plain(0, 2)), body(big), BEHIND, [GROWN; 2]);
+        assert!((share(eye, big) - share(small_eye, 1.5)).abs() < 1e-3, "{eye} {small_eye}");
+        let point = |h: f32| Vec3::Y * 0.8 * h;
+        assert!((eye.distance(point(big)) - GROWN * small_eye.distance(point(1.5))).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_shot_moved_from_where_it_stands_keeps_the_body_s_share() {
+        let made = made_move::Made::parse(r#"{"format":1,"move":{"rate":60,"end":60,"game":"lgpe","steps":[
+            {"at":0,"to":0,"do":"camera_to","who":0,"node":2,"pos":[120,60,300],"look":[0,0,0],"fov":30},
+            {"at":10,"to":10,"do":"camera_pos","pos":[0,50,0],"look":[0,0,0],"relative":1}]},"files":{}}"#).expect("reads");
+        let (eye, ..) = shot_pose_beside(made.camera(20.).to, body(2.), BEHIND, [GROWN; 2]);
+        let want = GROWN * Vec3::new(120., 110., 300.).length() * made_move::UNIT;
+        assert!((eye.distance(Vec3::Y * 1.6) - want).abs() < 1e-3, "{eye}");
+    }
+
+    #[test]
+    fn a_shot_sized_by_its_body_takes_no_second_measure() {
+        let sized = plain(0, 2 | made_move::SIZE);
+        assert_eq!(shot_pose_beside(Some(sized), body(2.), BEHIND, [GROWN; 2]), shot_pose(Some(sized), body(2.), BEHIND));
+    }
+
+    #[test]
+    fn a_shot_between_the_two_or_of_the_battle_s_own_camera_keeps_its_metres() {
+        for shot in [plain(2, 0), Shot { own: true, ..plain(0, 0) }] {
+            assert_eq!(shot_pose_beside(Some(shot), body(2.), BEHIND, [GROWN; 2]), shot_pose(Some(shot), body(2.), BEHIND), "{shot:?}");
+        }
+        let point = Vec3::Y * 1.6;
+        let (eye, ..) = shot_pose_beside(Some(plain(1, 0)), body(2.), BEHIND, [1., GROWN]);
+        assert!((eye.distance(point) - GROWN * shot_pose(Some(plain(1, 0)), body(2.), BEHIND).0.distance(point)).abs() < 1e-4, "{eye}");
+    }
+
+    fn made_of(game: &str) -> made_move::Made {
+        let text = format!(r#"{{"format":1,"move":{{"rate":60,"end":60,"game":"{game}","steps":[
+            {{"at":0,"to":0,"do":"camera_to","who":0,"node":2,"pos":[120,60,300],"look":[0,0,0],"fov":30}}]}},"files":{{}}}}"#);
+        made_move::Made::parse(&text).expect("reads")
+    }
+
+    #[test]
+    fn a_brilliant_diamond_shot_keeps_its_own_metres() {
+        let layout = battle_stage::Layout::SINGLE.local();
+        let views = |grown| camera_views(layout, &made_of("bdsp"), 0, [2., 2.], grown);
+        assert_eq!(views([GROWN; 2]), views([1.; 2]));
+    }
+
+    #[test]
+    fn the_views_the_ring_is_asked_about_are_the_views_drawn() {
+        let layout = battle_stage::Layout::SINGLE.local();
+        let (eye, ..) = camera_views(layout, &made_of("lgpe"), 0, [2., 2.], [GROWN; 2])[3];
+        let point = Vec3::from(anchor_at(layout.battler(0), 0, 2., 2, None).pos);
+        let want = GROWN * Vec3::new(120., 60., 300.).length() * made_move::UNIT;
+        assert!((eye.distance(point) - want).abs() < 1e-3, "{eye} {point}");
     }
 }
 
