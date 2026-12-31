@@ -7,7 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from PIL import Image  # noqa: E402
-from moves import lg_particles, made  # noqa: E402
+from moves import lg_particles, lg_program, made  # noqa: E402
 
 
 def test_a_world_effect_s_stripe_fades_as_its_file_says():
@@ -217,3 +217,83 @@ def test_swords_dances_dust_lengthens_by_its_speed():
     beam = os.path.join(romfs, 'bin', 'battle', 'waza', 'particle', 'ew063', 'ew063_beam.ptcl')
     tubu = next(e for e in lg_particles.read(open(beam, 'rb').read()) if e['name'] == 'tubu')
     assert (tubu['draw'], tubu['stretch']) == ('stretched', [1.0, 4.0])
+
+
+def test_a_field_magnet_is_read_with_its_point_and_axes():
+    """TOXIC's `FMAG` (BUG-ad706e76): the axes at bytes 1 to 3, the power at 4, the point from 8."""
+    field = bytes([0, 1, 1, 0]) + struct.pack('<4f', 0.0035, 0.0, 400.0, 20.0) + bytes(8)
+    assert lg_particles.magnet({}, field) == {'magnet': [0.0035, 0.0, 400.0, 20.0, 1, 1, 0]}
+    assert lg_particles.magnet({}, bytes(28)) == {}
+
+
+def _child(once):
+    block = bytearray(lg_particles.BLOCK)
+    block[lg_particles.ONCE] = once
+    struct.pack_into('<i', block, 0x7fc, 2)
+    struct.pack_into('<i', block, 0x808, 1)
+    e = lg_particles.emitter('e', bytes(block))
+    lg_particles.child(e, bytes(block), 0, 32, [8, 6, 8])
+    return e
+
+
+def test_a_child_marked_once_fires_for_its_own_duration():
+    """BUG-5e1a7c2f (FIRE SPIN): one glow to a band, not fifteen: a child marked once keeps its own Duration."""
+    assert _child(1)['duration'] == 2
+
+
+def test_a_child_not_marked_once_goes_on_for_its_parents_life():
+    assert _child(0)['duration'] == 32
+
+
+def test_a_circle_in_equal_parts_says_its_parts_with_no_speed_out():
+    """BUG-5e1a7c27 (DIG's heap stood by chance): a circle in equal parts says so whether or not it flies out."""
+    def of(parts, out):
+        b = bytearray(lg_particles.BLOCK)
+        b[0x838] = 2
+        struct.pack_into('<i', b, 0x880, parts)
+        struct.pack_into('<f', b, 0x800, 1.0)
+        struct.pack_into('<f', b, 0x97c, out)
+        return lg_particles.emitter('e', bytes(b))
+    e = of(5, 0.0)
+    assert e['count'] == 5.0 and e.get('parts') == 5 and 'outward' not in e
+    e = of(5, 1.5)
+    assert e['parts'] == 5 and e['outward'] == 1.5
+    assert 'parts' not in of(1, 0.0) and 'parts' not in of(1, 1.5)
+
+
+_RIM = '''POW.F32 R2.x, R2.x, fragment.attrib[4].y;
+MUL.F32 R1.x, R2, fragment.attrib[5].y;
+MAD.F32 result_color0.xyz, fragment.attrib[1], R1.x, R0;
+'''
+_SELF = '''MAD.F32 R1.xyz, fragment.attrib[0], -R0, fragment.attrib[0];
+MAD.F32 R0.xyz, fragment.attrib[0], R0, R1;
+'''
+
+
+def _programmed(fragment, vertex='LDC.F32X4 R0.xyz, buf6[1664];', floats=()):
+    b = bytearray(lg_particles.BLOCK)
+    for at, v in floats:
+        struct.pack_into('<f', b, at, v)
+    made = {'combine': 'add', 'mix': True}
+    lg_particles.rimmed(made, bytes(b), [(vertex, fragment)])
+    return made
+
+
+def test_a_program_that_adds_its_second_colour_by_the_rim_says_so():
+    """BUG-5e1a7c2f: FIRE SPIN's bands are white-hot where they turn edge on."""
+    floats = [(0x5cc, 1.0), (0x680, 1.0), (0x684, 2.5)]
+    assert _programmed('LDC.F32X4 R2.zw, buf6[1472];\n' + _RIM, floats=floats)['lit_rim'] == [0.0, 1.0, 1.0, 2.5]
+    assert lg_program.adds_rim(_RIM) and not lg_program.adds_rim('MUL.F32 R0.w, R0, R1;')
+    unknown = _programmed(_RIM, floats=floats)
+    assert 'lit_rim' not in unknown and unknown['unread'] == ['rim']
+
+
+def test_a_program_that_mixes_its_first_colour_with_itself_takes_no_colour_of_its_pictures():
+    made = _programmed(_SELF)
+    assert made['combine'] == 'colour' and 'mix' not in made
+    assert _programmed('MUL.F32 R0.w, R0, R1;')['combine'] == 'add'
+
+
+def test_the_rim_is_a_drawn_word():
+    move = {'steps': [{'do': 'particle', 'file': 'f'}], 'unread': []}
+    assert made.lacks(move, {'f': [{'lit_rim': [0, 1, 1, 2.5]}]}, {}) == []
