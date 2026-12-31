@@ -300,7 +300,7 @@ fn made_out(made: &firered_native_prototype::made_move::Made, frame: f32, sides:
         let visible = if stage.visible[who] { 1. } else { 0. };
         let [_, yaw, roll] = stage.turn[who];
         out.pose[sides[who]] = move_tasks::Pose { offset: stage.offset[who], scale: stage.scale[who], yaw, roll, visible };
-        out.battler_tint[sides[who]] = made_wash(stage.wash[who], who == 0);
+        out.battler_tint[sides[who]] = made_wash(stage.wash[who]);
         out.battler_shade[sides[who]] = made_shade(stage.wash[who]);
         out.boxes_hidden[sides[who]] = !stage.boxes[who];
     }
@@ -641,13 +641,13 @@ pub(super) fn update(
 }
 
 /// The wash a made move's `tint` puts on a Pokemon.
-fn made_wash(w: [f32; 4], user: bool) -> [f32; 4] {
+fn made_wash(w: [f32; 4]) -> [f32; 4] {
     // Bounded as our own moves' washes are (move_tasks: at most 0.65 of the colour).
-    // But a made move's own darkening of its user goes as far as its file says (Harden turns it black), and so does a colour on either
-    // side (TOXIC's magenta at 0.8 on its foe); white light does not.
+    // But a made move's own darkening goes as far as its file says, on either side (Harden turns its user black; PERISH SONG's foe
+    // goes as dark as its field, BUG-5e1a7c55), and so does a colour (TOXIC's magenta at 0.8 on its foe); white light does not.
     let (high, low) = (w[0].max(w[1]).max(w[2]), w[0].min(w[1]).min(w[2]));
     let hue = if high > 0. { ((high - low) / high).clamp(0., 1.) } else { 0. };
-    let dark = if user { 1. - high.clamp(0., 1.) } else { 0. };
+    let dark = 1. - high.clamp(0., 1.);
     [w[0], w[1], w[2], w[3].min(0.65 + 0.35 * hue.max(dark))]
 }
 
@@ -985,13 +985,13 @@ mod tests {
 
     /// stands for the user's darkening. A wash of light on it, and any wash on the other side, keep the bound.
     #[test]
-    fn a_made_move_darkens_its_user_as_far_as_its_file_says() {
-        let (colour, _, keep) = washed(made_wash([0., 0., 0., 1.], true), [0.; 3], Color::WHITE);
+    fn a_made_move_darkens_a_pokemon_as_far_as_its_file_says() {
+        let (colour, _, keep) = washed(made_wash([0., 0., 0., 1.]), [0.; 3], Color::WHITE);
         let c = colour.to_linear();
         assert!(c.red < 1e-6 && c.green < 1e-6 && c.blue < 1e-6 && keep < 1e-6, "flat black: {c:?} {keep}");
-        assert_eq!(made_wash([1., 1., 1., 1.], true)[3], 0.65, "a flash of white keeps the bound");
-        assert_eq!(made_wash([0., 0., 0., 1.], false)[3], 0.65, "the other side keeps it");
-        assert_eq!(made_wash([0.2, 0., 0.8, 0.4], true), [0.2, 0., 0.8, 0.4], "a wash under the bound is as the file says");
+        assert_eq!(made_wash([1., 1., 1., 1.])[3], 0.65, "a flash of white keeps the bound");
+        assert!((made_wash([0.1, 0.1, 0.1, 1.])[3] - 0.965).abs() < 1e-4, "a dim field's Pokemon goes with it, either side");
+        assert_eq!(made_wash([0.2, 0., 0.8, 0.4]), [0.2, 0., 0.8, 0.4], "a wash under the bound is as the file says");
         assert_eq!(washed([0., 0., 0., 0.65], [0.; 3], Color::WHITE).2, 1., "up to the bound its own light and shine stay");
     }
 
@@ -999,7 +999,7 @@ mod tests {
     #[test]
     fn a_made_colour_on_the_foe_goes_as_far_as_its_file_says() {
         let body = Color::srgb(0.98, 0.82, 0.24);
-        let (own, light, _) = washed(made_wash([0.7, 0.1, 0.5, 0.8], false), made_shade([0.7, 0.1, 0.5, 0.8]), body);
+        let (own, light, _) = washed(made_wash([0.7, 0.1, 0.5, 0.8]), made_shade([0.7, 0.1, 0.5, 0.8]), body);
         let (own, body, tint) = (own.to_linear(), body.to_linear(), Color::srgb(0.7, 0.1, 0.5).to_linear());
         let shown = [own.red + light.red, own.green + light.green, own.blue + light.blue];
         let asked = [(body.red, tint.red), (body.green, tint.green), (body.blue, tint.blue)].map(|(b, t)| b * 0.2 + t * 0.8);
@@ -1010,7 +1010,7 @@ mod tests {
     #[test]
     fn a_made_colour_with_no_power_multiplies_the_pokemons_own() {
         let grey = Color::srgb(0.6, 0.6, 0.6);
-        let (own, light, _) = washed(made_wash([1., 0.6, 0.3, 0.], true), made_shade([1., 0.6, 0.3, 0.]), grey);
+        let (own, light, _) = washed(made_wash([1., 0.6, 0.3, 0.]), made_shade([1., 0.6, 0.3, 0.]), grey);
         let (own, was) = (own.to_linear(), grey.to_linear());
         assert!((own.red - was.red).abs() < 1e-4 && own.green < was.green * 0.5 && own.blue < was.blue * 0.2, "{own:?}");
         assert_eq!(light, LinearRgba::new(0., 0., 0., 1.));

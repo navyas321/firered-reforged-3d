@@ -470,3 +470,13 @@ def test_a_dissolve_names_its_three_pictures_each_at_its_place(monkeypatch):
     assert (part['apart'][0], part['further'][0]) == ('cloud-read', 'flow-read') and {'cloud-read', 'flow-read'} <= set(images)
     assert part['places'] == [{}, {'times': [8.0, 1.0]}, {'times': [8.0, 1.0], 'slide': [0.0, -1.0]}] and part['places_by_life'] is True
     assert len(part['wraps']) == 3
+
+
+def test_a_child_that_takes_its_parents_size_is_that_many_times_it():
+    """BUG-5e1a7c55 (PERISH SONG): Unity multiplies the child's start size by the parent's, in metres."""
+    parent = dict(name='note', size=[40.0, 40.0, 40.0])
+    for inherit, want in ((['colour', 'size'], [20.0, 20.0, 20.0]), (['colour'], [50.0, 50.0, 50.0])):
+        tree = dict(SubModule=dict(enabled=True, subEmitters=[dict(emitter=dict(m_PathID=2), type=0, properties=(1 if 'colour' in inherit else 0) | (2 if 'size' in inherit else 0))]))
+        child = dict(name='chip', size=[50.0, 50.0, 50.0], count=1)
+        bd_particles.children([(1, tree, dict(parent, count=1)), (2, {}, child)])
+        assert child['size'] == want and child['born_of']['inherit'] == inherit, child

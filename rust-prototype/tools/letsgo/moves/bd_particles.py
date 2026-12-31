@@ -1522,6 +1522,7 @@ def children(systems):
                 out[place[child]][2]['born_of'] = {'emitter': place[i], 'at': 1.0 if hit else EVENTS[s.get('type', 0)],
                                                    **({'hit': True} if hit else {}),
                                                    'inherit': [what for bit, what in INHERITS if s.get('properties', 0) & bit]}
+                sized_by_parent(out[place[child]][2], made)
         if whole and 'sub-emitter' in made.get('unread', ()):
             made['unread'].remove('sub-emitter')
             if not made['unread']:
@@ -1535,6 +1536,14 @@ def children(systems):
             if 'born_of' in made:
                 made['born_of']['emitter'] = moved[made['born_of']['emitter']]
     return kept
+
+
+def sized_by_parent(child, parent):
+    """Unity multiplies a sub-emitter's start size by its parent particle's where it inherits size (PERISH SONG's red chips,
+    BUG-5e1a7c55: a chip of 50 borne by a note of 40 is 20, not 50). The player still follows the parent's size over its life."""
+    size = parent.get('size')
+    if 'size' in child['born_of']['inherit'] and size and child.get('size'):
+        child['size'] = [_n(c * p / UNIT) for c, p in zip(child['size'], size)]
 
 
 def grid_said(grids, picture, t, renderer):
