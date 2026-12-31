@@ -4905,6 +4905,32 @@ mod tests {
         one_view_to_the_end(then(fall(0), &["SNORLAX fainted!", "PLAYER is out of\nusable POKéMON!"], Beat::Return), None, "lost");
     }
 
+    /// BUG-5e1a7c3b's two cases the films still owe, on the beats a turn's events make: two falls one after the other, both of one
+    /// turn, and one's own last faint. One view from the first of the choice to the leaving.
+    #[test]
+    fn two_of_a_trainer_s_fall_one_after_the_other_and_no_view_starts_at_either_fall() {
+        use super::super::battle_director::turn_beats;
+        use firered_native_prototype::show::ShowEvent;
+        let faint = |side| ShowEvent::FaintAnimation { side };
+        let next = ShowEvent::SwitchInAnim { side: 1, name: "ZUBAT".into(), species: "ZUBAT".into(), level: 10, hp: 20, max: 20, status: 0, ball: 4, form: None };
+        one_view_to_the_end(turn_beats(&[faint(1), next, faint(1)], true, "", true), None, "two of a trainer's");
+    }
+
+    #[test]
+    fn both_fall_in_one_turn_and_the_view_that_stood_is_kept() {
+        use super::super::battle_director::turn_beats;
+        use firered_native_prototype::show::ShowEvent;
+        let faint = |side| ShowEvent::FaintAnimation { side };
+        one_view_to_the_end(turn_beats(&[faint(1), faint(0)], true, "", true), None, "the foe, then one's own");
+    }
+
+    #[test]
+    fn one_s_own_last_falls_and_the_view_stands_to_the_leaving() {
+        use super::super::battle_director::turn_beats;
+        use firered_native_prototype::show::ShowEvent;
+        one_view_to_the_end(turn_beats(&[ShowEvent::FaintAnimation { side: 0 }], true, "", true), None, "one's own last");
+    }
+
     #[test]
     fn fled_the_view_stands_from_got_away_to_the_black() {
         use super::super::battle_director::Beat;
