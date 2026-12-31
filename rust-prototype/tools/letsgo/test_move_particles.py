@@ -393,6 +393,14 @@ def test_a_lets_go_emitters_one_second_colour_is_read_where_it_says_something(mo
     assert 'colour_2' not in lg_particles.emitter('made', block(floats=[(0x9b0, 1.0), (0x9b4, 1.0), (0x9b8, 1.0)]))     # white: the usual
 
 
+def test_a_lets_go_emitter_that_fires_as_it_travels_says_the_least_and_the_most_way_of_a_frame():
+    """BUG-5e1a7be6, D-2332: TAKE DOWN's hoops, one each 3 units with at most 5 units of way counted a frame."""
+    e = lg_particles.emitter('made', block(bytes_=[(0x7f2, 1)], floats=[(0x824, 3.0), (0x828, 1.0), (0x82c, 5.0)]))
+    assert e['way'] == [1.0, 5.0]
+    assert 'way' not in lg_particles.emitter('made', block(bytes_=[(0x7f2, 1)], floats=[(0x824, 3.0)]))
+    assert 'way' not in lg_particles.emitter('made', block(floats=[(0x828, 1.0), (0x82c, 5.0)]))
+
+
 def test_a_lets_go_emitter_that_fires_as_it_travels_has_its_spacing_and_no_bursts():
     e = lg_particles.emitter('made', block(bytes_=[(0x7f2, 1)], floats=[(0x800, 3.0), (0x824, 4.0)]))
     assert e['travels'] is True and e['per_unit'] == 0.25 and 'count' not in e and 'every' not in e

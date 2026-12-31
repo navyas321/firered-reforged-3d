@@ -5601,6 +5601,23 @@ mod tests {
         assert_eq!((of(4., 2), of(5., 2)), (2, 5));
     }
 
+    /// BUG-5e1a7be6, D-2332: TAKE DOWN's hoops were a dense coil: the file caps the way counted in a frame. 30 units a frame
+    /// for 6 frames, one each 3 units with at most 5 a frame: ten, not sixty, spread along the whole way.
+    #[test]
+    fn the_way_counted_in_a_frame_is_held_between_the_files_two_words() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":100,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"},
+                {"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]},
+                {"at":10,"to":16,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,180]}]},
+              "files":{"f":[{"duration":60,"life":100,"size":[5,5,5],"per_unit":0.33333334,"way":[0,5]}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let mut at: Vec<f32> = m.sprites(40., anchor).iter().map(|s| s.pos[2]).collect();
+        at.sort_by(f32::total_cmp);
+        assert_eq!(at.len(), 10, "{at:?}");
+        assert!(at[9] - at[0] > 1.5, "along the whole of the 1.8 m: {at:?}");
+    }
+
     #[test]
     fn an_emitter_that_fires_as_it_travels_leaves_a_particle_every_so_far() {
         let m = Made::parse(
