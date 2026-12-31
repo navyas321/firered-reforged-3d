@@ -2707,9 +2707,17 @@ def test_a_lone_mound_of_icefall_wears_a_seafoam_rock_on_the_floor(tmp_path):
             uri = 'pieces/%s.glb' % word[-10:]
             self.low[uri] = 0.5
             return uri, set(), 2.0, False
+
+        def by_rule(self, kind):
+            return kind, [], 0, True
+
+        def triangles(self, uri):
+            return [[(-0.4, 0.0, -0.4), (0.4, 1.2, 0.0), (-0.4, 0.0, 0.4)]]
     cells = ['#####', '#...#', '#.#.#', '#...#', '#####']
     zone = dict(zone='icefall_cave_1f', cells=cells)
     rows, files, taken = make_zone.mounds(zone, 'cave_seafoam', Pieces(), lambda line: None)
+    assert [r['model'] for r in rows[1:]] == ['snow_cap']      # Icefall's rocks wear snow (BUG-5e1a7c4b)
+    rows = rows[:1]
     assert taken == {(2, 2)} and len(rows) == 1 and rows[0]['model'] in files
     assert rows[0]['at'] == [2.5, -0.25, 2.5] and rows[0]['scale'] == [0.5, 0.5, 0.5]
     assert make_zone.floored(cells, taken)[2] == '#...#'
@@ -7409,6 +7417,12 @@ def test_firered_s_white_lumps_stand_pale_the_boulder_as_one_stone_and_the_rubbl
         def part(self, zone, word):
             return 'pieces/blue.glb', [], 1.0, False
 
+        def by_rule(self, kind):
+            return kind, [], 0, True
+
+        def triangles(self, uri):
+            return [[(-0.4, 0.0, -0.4), (0.4, 1.2, 0.0), (-0.4, 0.0, 0.4)]]
+
     cells = ['#######', '#.....#', '#.#.#.#', '#.....#', '#..#..#', '#.....#', '#######']
     zone = dict(zone='dotted_hole_b2f', kind='cave', tileset='navel_rock', cells=cells, boulders=[[2, 2, 1, 1], [4, 2, 1, 1]], rubble=[[4, 2]])
     rows, _, taken = make_zone.mounds(zone, 'cave_seafoam', Pieces(), lambda line: None)
@@ -7420,7 +7434,7 @@ def test_firered_s_white_lumps_stand_pale_the_boulder_as_one_stone_and_the_rubbl
     assert {(2, 2), (4, 2), (3, 4)} <= taken
     asked.clear()
     rows, _, _ = make_zone.mounds(dict(zone, zone='icefall_cave_1f', tileset='seafoam_islands'), 'cave_seafoam', Pieces(), lambda line: None)
-    assert not asked and {r['model'] for r in rows} == {'pieces/blue.glb'}, "Icefall's lumps stay its own"
+    assert not asked and {r['model'] for r in rows} == {'pieces/blue.glb', 'snow_cap'}, "Icefall's lumps stay its own"
 
 
 def test_a_cave_s_way_up_the_wall_with_the_dark_on_its_cell_wears_a_mouth():
@@ -7471,7 +7485,7 @@ def test_icefall_s_pointed_ice_is_a_smooth_pale_pillar_not_square_blocks():
     assert 1.2 <= max(b[3] for _, b in made) <= 1.6 and max(b[1] - b[0] for _, b in made) < 0.8
     with open(make_zone.DRESS, encoding='utf-8') as f:
         furnished = json.load(f)['furnished']
-    rows = [r for z in furnished.values() for r in z if r.get('rule') == 'ice_spike']
+    rows = [r for z in furnished.values() if isinstance(z, list) for r in z if r.get('rule') == 'ice_spike']
     assert rows and not [r for r in rows if 'of' in r]
     model, _, _ = make_zone.made_gates.own('ice_spike', 1)
     assert sum(len(p['faces']) for p in model['meshes'][0]['polys']) == 6 * sum(len(b.quads) for _, b in made)
