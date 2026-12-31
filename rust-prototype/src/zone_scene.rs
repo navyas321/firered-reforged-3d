@@ -272,11 +272,18 @@ const ROOTS_A_FRAME: usize = 8;
 
 /// The frame's share of the waiting pieces (design crossing-pause, card C): a walk over a border asks no frame for a whole map's scenes.
 /// The zones' own models first (the ground), then what stands nearest him.
-pub(super) fn give_zone_scenes(mut c: Commands, waiting: Query<(Entity, &ZoneLater, &Transform)>, s: Res<Simulation>) {
+/// Under the full darkness nobody sees a long frame: every waiting piece is given at once.
+pub(super) fn give_zone_scenes(mut c: Commands, waiting: Query<(Entity, &ZoneLater, &Transform)>, s: Res<Simulation>, fade: Option<Res<super::fade::Fade>>) {
     let him = Vec2::new(s.game.position.0 as f32 + 0.5, s.game.position.1 as f32 + 0.5);
     let mut order: Vec<_> = waiting.iter().map(|(e, later, at)| (!later.1, at.translation.xz().distance(him), e, later)).collect();
     order.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-    let share = if order.first().is_some_and(|first| !first.0) { 1 } else { ROOTS_A_FRAME };
+    let share = if fade.is_some_and(|f| f.alpha() >= 1.) {
+        order.len()
+    } else if order.first().is_some_and(|first| !first.0) {
+        1
+    } else {
+        ROOTS_A_FRAME
+    };
     for (_, _, e, later) in order.into_iter().take(share) {
         c.entity(e).try_insert(SceneRoot(later.0.clone())).remove::<ZoneLater>();
     }
@@ -1024,7 +1031,7 @@ pub(super) struct Waiting {
 pub(super) struct MadeAhead;
 
 /// The `ZonePiece` tag of a piece made ahead: no place's, so no door's fade waits for it.
-const AHEAD_TAG: u64 = u64::MAX;
+pub(super) const AHEAD_TAG: u64 = u64::MAX;
 
 /// Which of a zone's drawn things this is, wherever the zone lies from the player's place (`Stood`).
 pub(super) fn stood_key(zone: &str, p: &firered_native_prototype::world_zone::Placed, offset: Cell) -> String {
@@ -2194,6 +2201,60 @@ mod tests {
                 assert_eq!(left, 0, "nothing waits for what was given up");
             }
         }
+    }
+
+    /// Under the full darkness nobody sees a long frame: every piece that waits gets its scene at once. In the light the ground's model
+    /// goes alone, then eight a frame.
+    #[test]
+    fn under_the_darkness_every_waiting_piece_gets_its_scene_at_once() {
+        use crate::fade::Fade;
+        use bevy::ecs::system::RunSystemOnce;
+        let (mut app, _dir) = five_frames_of_pallet_as_a_zone(Default::default());
+        let waiting = |app: &mut App| app.world_mut().query::<&ZoneLater>().iter(app.world()).count();
+        let stand = |app: &mut App| {
+            let old: Vec<Entity> = app.world_mut().query_filtered::<Entity, With<ZoneLater>>().iter(app.world()).collect();
+            old.into_iter().for_each(|e| {
+                app.world_mut().despawn(e);
+            });
+            let scene = app.world_mut().resource_mut::<Assets<Scene>>().reserve_handle();
+            for i in 0..21 {
+                app.world_mut().spawn((ZoneLater(scene.clone(), i == 0), Transform::from_xyz(i as f32, 0., 0.)));
+            }
+        };
+        stand(&mut app);
+        app.insert_resource(Fade::full());
+        app.world_mut().run_system_once(give_zone_scenes).unwrap();
+        assert_eq!(waiting(&mut app), 0, "in the dark every piece is given at once");
+        stand(&mut app);
+        app.insert_resource(Fade::default());
+        app.world_mut().run_system_once(give_zone_scenes).unwrap();
+        assert_eq!(waiting(&mut app), 20, "in the light the ground's model is alone in its frame");
+        app.world_mut().run_system_once(give_zone_scenes).unwrap();
+        assert_eq!(waiting(&mut app), 12, "then eight a frame");
+    }
+
+    /// A made zone that is drawn lifts at once: it is not asked for two frames at a normal pace, which a busy PC never gives.
+    #[test]
+    fn a_made_zone_lifts_when_it_is_drawn_without_calm_frames() {
+        use crate::{Simulation, fade, gpu_uploads, models};
+        let (mut app, _dir) = five_frames_of_pallet_as_a_zone(Default::default());
+        app.insert_resource(HeldStill).init_resource::<models::MeshHandover>().init_resource::<gpu_uploads::GpuUploads>();
+        let stood: Vec<Entity> = app.world_mut().query_filtered::<Entity, Or<(With<ZonePiece>, With<models::Character>)>>().iter(app.world()).collect();
+        for e in stood {
+            app.world_mut().despawn(e);
+        }
+        let ready = app.world_mut().resource_mut::<Assets<Scene>>().add(Scene::new(World::new()));
+        app.world_mut().spawn((SceneRoot(ready), ZonePiece(crate::presentation::map_tag("pallet"))));
+        for _ in 0..3 {
+            app.update();
+        }
+        app.add_systems(Update, fade::update).insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(100)));
+        app.world_mut().resource_mut::<Simulation>().went_through = true;
+        for _ in 0..4 {
+            app.update();
+        }
+        let dark = app.world().resource::<fade::Fade>().alpha();
+        assert!(dark < 1., "the room is drawn and the screen stays dark: {dark}");
     }
 
     /// The door's darkness counts a made zone's model and pieces as the arriving place's scenery: it holds while they are not placed (the
