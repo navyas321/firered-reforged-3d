@@ -891,10 +891,13 @@ fn through_lens(pos: &mut [f32; 3], along: &mut Option<[f32; 3]>, strip: &mut [(
     strip.iter_mut().for_each(|point| point.0 = place(point.0));
 }
 
-/// Let's Go's stand byte 6 (`along`): y the way it flies, x level across it (the way crossed with the upright; flying straight up,
-/// the world's x), z the third. The eye has no say (read from the emitters' own vertex programs).
-fn laid_along(way: Vec3) -> Quat {
-    let side = way.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
+/// Let's Go's stand byte 6 (`along`): y the way it flies, x across it (the way crossed with the emitter's upright; flying along
+/// that, with its z), z the third. The eye has no say (read from the emitters' own vertex programs). `axes`: the upright and the z
+/// (none: the world's y and z).
+fn laid_along(way: Vec3, axes: Option<[[f32; 3]; 2]>) -> Quat {
+    let [upright, ahead] = axes.map_or([Vec3::Y, Vec3::Z], |a| a.map(Vec3::from));
+    let crossed = |with: Vec3| Some(way.cross(with)).filter(|v| v.length() > 1e-3).map(Vec3::normalize);
+    let side = crossed(upright).or_else(|| crossed(ahead)).unwrap_or(Vec3::X);
     Quat::from_mat3(&Mat3::from_cols(side, way, side.cross(way)))
 }
 
@@ -916,7 +919,7 @@ fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye:
             Quat::from_mat3(&Mat3::from_cols(up.cross(front), up, front)) * Quat::from_rotation_z(s.turn)
         }
         "along" => match s.along.and_then(|way| Vec3::from(way).try_normalize()) {
-            Some(way) => laid_along(way) * Quat::from_rotation_z(s.turn),
+            Some(way) => laid_along(way, s.across) * Quat::from_rotation_z(s.turn),
             None => eye * Quat::from_rotation_z(s.turn),
         },
         // In its emitter's own plane: the emitter's turn, not the eye's.
@@ -1270,6 +1273,7 @@ pub(super) fn draw(
         }
         if s.lens {
             through_lens(&mut s.pos, &mut s.along, &mut s.strip, &camera.0);
+            s.across = s.across.map(|axes| axes.map(|[x, y, z]| (camera.0.rotation * Vec3::new(x, y, -z)).to_array()));
         }
         (s, &m.files)
     });
@@ -1787,7 +1791,7 @@ fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat, to_eye: Vec3) -> Quat
     let rotation = s.turn3.map_or_else(|| Quat::from_rotation_y(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z));
     if let Some(way) = s.along.filter(|_| draw == "along") {
         let [end, about] = s.turn3.map_or([0.; 2], |[x, y, _]| [x, y]);
-        return laid_along(Vec3::from(way).normalize_or_zero()) * Quat::from_rotation_y(s.turn + about) * Quat::from_rotation_x(end);
+        return laid_along(Vec3::from(way).normalize_or_zero(), s.across) * Quat::from_rotation_y(s.turn + about) * Quat::from_rotation_x(end);
     }
     if let Some(way) = s.along.filter(|_| draw == "stretched") {
         // Laid along its way, rolled about it until its own z axis points at the eye (which face shows is a reading), then the
@@ -1868,7 +1872,7 @@ mod tests {
             mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
             let files = std::collections::HashMap::from([("mist".to_string(), vec![emitter.clone()])]);
             let sprites = rgbas.iter().map(|rgba| made_move::Sprite { strip_wide: Vec::new(), dissolve: None, water: None, file_place: None, turn_of: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: *rgba, cell: 0, worn_cell: 0, turn: 0., blend: Blend::Over,
-                second: None, combine: Combine::Product, screen, along: None, turn3: None, cut: emitter.alpha_cut, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4] });
+                second: None, combine: Combine::Product, screen, along: None, across: None, turn3: None, cut: emitter.alpha_cut, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4] });
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", sprites.map(|s| (s, &files)), &Transform::IDENTITY,
                 std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
@@ -2395,7 +2399,7 @@ mod tests {
             water: None,
             file_place: None, turn_of: None,
             file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 1.], deep: 1., rgba: [1.; 4], cell: 0, worn_cell: 0, turn: 0.5, blend: made_move::Blend::Over,
-            second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
+            second: None, combine: made_move::Combine::Product, screen: false, along: None, across: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
             lens: false, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4], dissolve: None,
         };
         let eyes = [Quat::IDENTITY, Quat::from_rotation_y(1.2)];
@@ -2445,7 +2449,7 @@ mod tests {
         made_move::Sprite {
             water: None,
             file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 1.], deep: 1., rgba: [1.; 4], cell: 0, worn_cell: 0, turn: 0., blend: made_move::Blend::Over,
-            second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
+            second: None, combine: made_move::Combine::Product, screen: false, along: None, across: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
             lens: false, view: false, behind: false, strip: vec![([0.; 3], [1.; 4]), (tail, [1.; 4])], lie: None, apart: None, bend: 1., plus: [0.; 4], file_place: None, turn_of: None, dissolve: None, strip_wide: Vec::new(),
         }
     }
@@ -2507,7 +2511,7 @@ mod tests {
             water: None,
             file_place: None, turn_of: None,
             file: "f".into(), emitter: 0, pos: [0., 1., -3.], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, worn_cell: 0, turn: 0., blend: made_move::Blend::Over,
-            second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
+            second: None, combine: made_move::Combine::Product, screen: false, along: None, across: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
             lens: false, view: false, behind: false, strip: vec![([0., 0., 0.], [1.; 4])], strip_wide: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4], dissolve: None,
         };
         super::toward_eye(&mut s, 30., Quat::IDENTITY);
@@ -2527,7 +2531,7 @@ mod tests {
             water: None,
             file_place: None, turn_of: None,
             file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 5.], deep: 1., rgba: [1.; 4], cell: 0, worn_cell: 0, turn: 0., blend: made_move::Blend::Over,
-            second: None, combine: made_move::Combine::Product, screen: false, along: Some([0., 0., -1.]), turn3: None, cut: false, erode: None, through: false, view_fade: None,
+            second: None, combine: made_move::Combine::Product, screen: false, along: Some([0., 0., -1.]), across: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
             lens: false, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4], dissolve: None,
         };
         let back = Vec3::new(0.335, 0.084, 0.938).normalize();
@@ -2565,7 +2569,7 @@ mod tests {
                 made_move::Emitter { picture: Some(picture()), ..Default::default() },
                 made_move::Emitter { picture: Some(picture()), bend: Some([0.1, 0.1]), ..Default::default() }])]);
             let sprite = |emitter| made_move::Sprite { strip_wide: Vec::new(), dissolve: None, water: None, file_place: None, turn_of: None, file: "f".into(), emitter, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, worn_cell: 0, turn: 0., blend: Blend::Over,
-                second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: true, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4] };
+                second: None, combine: Combine::Product, screen: false, along: None, across: None, turn3: None, cut: false, erode: None, through: true, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4] };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite(0), &files), (sprite(1), &files)].into_iter(), &Transform::IDENTITY,
                 std::iter::empty(), held_two.iter_mut(), held_bend.iter_mut(), (), (&depth, false, false));
@@ -2611,7 +2615,7 @@ mod tests {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap();
             let files = std::collections::HashMap::from([("mist".to_string(), vec![made_move::Emitter { picture: Some(picture), soft, signed, ..Default::default() }])]);
             let sprite = made_move::Sprite { strip_wide: Vec::new(), dissolve: None, water: None, file_place: None, turn_of: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1., 1., 1., alpha], cell: 0, worn_cell: 0, turn: 0., blend,
-                second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4] };
+                second: None, combine: Combine::Product, screen: true, along: None, across: None, turn3: None, cut: false, erode, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4] };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
                 std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&lent, fades, world_s));
@@ -2650,7 +2654,7 @@ mod tests {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"p.png","across":1,"down":8,"frames":8,"second":{"file":"q.png","across":1,"down":8,"frames":6}}"#).unwrap();
             let files = std::collections::HashMap::from([("crown".to_string(), vec![made_move::Emitter { picture: Some(picture), ..Default::default() }])]);
             let sprite = made_move::Sprite { strip_wide: Vec::new(), dissolve: None, water: None, file_place: None, turn_of: None, file: "crown".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 3, worn_cell: 5, turn: 0., blend: Blend::Over,
-                second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: Some([[1., 1., 0., 0.]; 2]), apart: None, bend: 1., plus: [0.; 4] };
+                second: None, combine: Combine::Product, screen: true, along: None, across: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: Some([[1., 1., 0., 0.]; 2]), apart: None, bend: 1., plus: [0.; 4] };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
                 std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
@@ -2681,7 +2685,7 @@ mod tests {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap();
             let files = std::collections::HashMap::from([("mist".to_string(), vec![made_move::Emitter { picture: Some(picture), ..Default::default() }])]);
             let sprite = made_move::Sprite { strip_wide: Vec::new(), dissolve: None, water: None, file_place: None, turn_of: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, worn_cell: 0, turn: 0., blend,
-                second: None, combine: Combine::Product, screen, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4] };
+                second: None, combine: Combine::Product, screen, along: None, across: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4] };
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
                 std::iter::empty(), held_two.iter_mut(), std::iter::empty(), (), (&lent, false, false));
             made
@@ -2709,7 +2713,7 @@ mod tests {
 
     fn part(file: &str, emitter: usize, pos: [f32; 3]) -> made_move::Sprite {
         made_move::Sprite { strip_wide: Vec::new(), dissolve: None, water: None, file_place: None, turn_of: None, file: file.into(), emitter, pos, size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, worn_cell: 0, turn: 0., blend: if emitter == 2 { Blend::Add } else { Blend::Over },
-            second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), plus: [0.; 4], apart: None, lie: None, bend: 0. }
+            second: None, combine: Combine::Product, screen: false, along: None, across: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), plus: [0.; 4], apart: None, lie: None, bend: 0. }
     }
 
     #[test]
@@ -3002,7 +3006,7 @@ mod tests {
                 "second":{"file":"noise.png","across":1,"down":1,"frames":1},"third":{"file":"wave.png","across":1,"down":1,"frames":1}}"#).unwrap();
             let files = std::collections::HashMap::from([("f".to_string(), vec![made_move::Emitter { picture: Some(picture), ..Default::default() }])]);
             let sprite = made_move::Sprite { worn_cell: 0, turn_of: None, water: None, file_place: None, file: "f".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1., 0.5, 0.2, 0.42], cell: 0, turn: 0., blend: Blend::Over,
-                second: Some([0.29, 0.2, 0.14]), combine: Combine::Dissolve, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: Some([[1., 1., 0., 0.]; 2]), apart: Some(([1., 1., 0., 0.], [0.; 3])), bend: 1., plus: [0.; 4], dissolve: Some(([0.9, 1.84, 1.], 10., 0.75)) };
+                second: Some([0.29, 0.2, 0.14]), combine: Combine::Dissolve, screen: true, along: None, across: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: Some([[1., 1., 0., 0.]; 2]), apart: Some(([1., 1., 0., 0.], [0.; 3])), bend: 1., plus: [0.; 4], dissolve: Some(([0.9, 1.84, 1.], 10., 0.75)) };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
                 std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
@@ -3025,7 +3029,7 @@ mod tests {
             let mesh: made_move::MeshData = serde_json::from_str(r#"{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2],"alpha":[1,0.5,1]}"#).unwrap();
             let files = std::collections::HashMap::from([("f".to_string(), vec![made_move::Emitter { picture: Some(picture), mesh: Some(mesh), ..Default::default() }])]);
             let sprite = made_move::Sprite { worn_cell: 0, turn_of: None, water: None, file_place: None, file: "f".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1., 0.5, 0.2, 0.6], cell: 0, turn: 0., blend: Blend::Add,
-                second: Some([0.29, 0.2, 0.14]), combine: Combine::Dissolve, screen: true, along: None, turn3: None, cut: false, erode: None, through: true, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: Some([[1., 1., 0., 0.]; 2]), apart: Some(([1., 1., 0., 0.], [0.; 3])), bend: 1., plus: [0.; 4], dissolve: Some(([0.9, 1.84, 1.], 1., 1.)) };
+                second: Some([0.29, 0.2, 0.14]), combine: Combine::Dissolve, screen: true, along: None, across: None, turn3: None, cut: false, erode: None, through: true, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: Some([[1., 1., 0., 0.]; 2]), apart: Some(([1., 1., 0., 0.], [0.; 3])), bend: 1., plus: [0.; 4], dissolve: Some(([0.9, 1.84, 1.], 1., 1.)) };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
                 std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
@@ -3078,7 +3082,7 @@ mod tests {
             let emitter = |blend, order| made_move::Emitter { picture: Some(picture.clone()), blend, order, ..Default::default() };
             let files = std::collections::HashMap::from([("f".to_string(), vec![emitter(Blend::Over, 0), emitter(Blend::Add, added_order)])]);
             let sprite = |n: usize, blend| made_move::Sprite { worn_cell: 0, turn_of: None, water: None, file_place: None, file: "f".into(), emitter: n, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend,
-                second: Some([0.; 3]), combine: Combine::Product, screen, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4], dissolve: None };
+                second: Some([0.; 3]), combine: Combine::Product, screen, along: None, across: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4], dissolve: None };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite(0, Blend::Over), &files), (sprite(1, Blend::Add), &files)].into_iter(),
                 &Transform::IDENTITY, std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
@@ -3230,7 +3234,7 @@ mod tests {
             let files = std::collections::HashMap::from([("f".to_string(), vec![made_move::Emitter { picture: Some(picture), bend: Some([2., 2.]), bend_reach: 25., mesh: shape, second_places: second.clone(), ..Default::default() }])]);
             let line = if strip { vec![([0.; 3], [1.; 4]), ([0., 1., 0.], [1.; 4])] } else { Vec::new() };
             let sprite = made_move::Sprite { strip_wide: Vec::new(), dissolve: None, water: None, file_place: None, turn_of: None, file: "f".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, worn_cell: 0, turn: 0., blend: Blend::Over,
-                second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: line, lie: None, apart: None, bend: 1., plus: [0.; 4] };
+                second: None, combine: Combine::Product, screen: false, along: None, across: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: line, lie: None, apart: None, bend: 1., plus: [0.; 4] };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
                 std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
@@ -3267,7 +3271,7 @@ mod tests {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap();
             let files = std::collections::HashMap::from([("mist".to_string(), vec![made_move::Emitter { picture: Some(picture), ..Default::default() }])]);
             let sprites: Vec<_> = boxes.iter().map(|&water| made_move::Sprite { strip_wide: Vec::new(), dissolve: None, water, file_place: None, turn_of: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, worn_cell: 0, turn: 0., blend: Blend::Over,
-                second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), plus: [0.; 4], apart: None, lie: None, bend: 0. }).collect();
+                second: None, combine: Combine::Product, screen: true, along: None, across: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), plus: [0.; 4], apart: None, lie: None, bend: 0. }).collect();
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", sprites.into_iter().map(|s| (s, &files)), &Transform::IDENTITY,
                 std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, true, true));
@@ -3455,7 +3459,7 @@ mod view_fade_tests {
                 let emitter = made_move::Emitter { picture: Some(drawn), mesh: (!card).then_some(mesh), sphere: sphere.clone(), ice: ice.clone(), ..Default::default() };
                 let files = std::collections::HashMap::from([("mist".to_string(), vec![emitter])]);
                 let sprite = made_move::Sprite { strip_wide: Vec::new(), dissolve: None, water: None, file_place: None, turn_of: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, worn_cell: 0, turn: 0., blend: Blend::Over,
-                    second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: apart.then_some(([2., 2., 0.5, 0.25], [0.; 3])), bend: 1., plus };
+                    second: None, combine: Combine::Product, screen: true, along: None, across: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: apart.then_some(([2., 2., 0.5, 0.25], [0.; 3])), bend: 1., plus };
                 let mut made = Made::default();
                 lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
                     std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
