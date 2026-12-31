@@ -974,12 +974,13 @@ fn judged(from_home: bool, from: View, to: View) -> Vec<View> {
     if from_home { vec![to] } else { vec![from, to] }
 }
 
-/// The stage's bodies where the move has carried them: the user's and the target's (`sides`) by the move's `offset`, the others on
-/// their spots.
-fn carried_off(bodies: &[(Option<usize>, Stand)], sides: [usize; 2], offset: [[f32; 3]; 2]) -> Vec<(Option<usize>, Stand)> {
-    bodies.iter().map(|&(battler, stand)| {
+/// The stage's bodies as a move's shot meets them: the user's and the target's (`sides`) where the move's `offset` has carried them,
+/// the others on their spots.
+fn carried_off(bodies: &[(Option<usize>, Stand)], own: &[battle_stage::Own], sides: [usize; 2], offset: [[f32; 3]; 2]) -> Vec<(Option<usize>, Stand)> {
+    bodies.iter().zip(own).map(|(&(battler, stand), o)| {
         let by = battler.and_then(|b| sides.iter().position(|&s| s == b)).map_or(Vec3::ZERO, |who| Vec3::from(offset[who]));
-        (battler, Stand { feet: stand.feet + by, ..stand })
+        // (as posed, a moved body's height and reach hold the move already: where it is, it is its own size)
+        (battler, if by == Vec3::ZERO { stand } else { Stand { feet: stand.feet + by, height: o.height, radius: o.radius } })
     }).collect()
 }
 
@@ -1437,14 +1438,19 @@ mod moves_stage_tests {
     }
 
     /// BUG-5e1a7c38: WATERFALL carries its user under the foe, and GYARADOS was still counted on its battle spot: the file's shot was
-    /// refused and the eye glided home.
+    /// refused and the eye glided home. A body as posed already holds the move's lift in its height (PIDGEOT, 8.1 m high in FLY), so
+    /// a carried one is its own size where it is.
     #[test]
     fn a_body_the_move_has_carried_off_is_counted_where_it_is() {
+        use super::super::battle_stage::Own;
         let stand = |x: f32, z: f32, height: f32, radius: f32| Stand { feet: Vec3::new(x, 0., z), height, radius };
-        let (user, foe, watcher) = (stand(0., 2.5, 3.3, 1.2), stand(0., -2., 0.9, 0.4), stand(6., 6., 1.7, 0.3));
-        let bodies = [(Some(1), user), (Some(0), foe), (None, watcher)];
-        let got = carried_off(&bodies, [1, 0], [[0., -2., -4.5], [0., 5., 0.]]);
-        assert_eq!(got.iter().map(|(n, s)| (*n, s.feet)).collect::<Vec<_>>(), [(Some(1), Vec3::new(0., -2., -2.)), (Some(0), Vec3::new(0., 5., -2.)), (None, watcher.feet)]);
+        let own = |radius: f32, height: f32| Own { radius, height };
+        let (user, foe, person, watcher) = (stand(0., 2.5, 8.1, 3.), stand(0., -2., 0.9, 0.4), stand(0., -4., 1.7, 0.3), stand(6., 6., 1.7, 0.3));
+        let bodies = [(Some(1), user), (Some(0), foe), (None, person), (None, watcher)];
+        let owns = [own(1.2, 2.1), own(0.4, 0.9), own(0.3, 1.7), own(0.3, 1.7)];
+        let got = carried_off(&bodies, &owns, [1, 0], [[0., 6., 0.], [0.; 3]]);
+        assert_eq!(got.iter().map(|(n, s)| (*n, s.feet, s.height, s.radius)).collect::<Vec<_>>(),
+            [(Some(1), Vec3::new(0., 6., 2.5), 2.1, 1.2), (Some(0), foe.feet, 0.9, 0.4), (None, person.feet, 1.7, 0.3), (None, watcher.feet, 1.7, 0.3)]);
     }
 }
 
@@ -1996,7 +2002,7 @@ pub(super) fn draw(
         if let (Some(stage), Some(shot)) = (standing.as_deref(), at.to.filter(|s| !s.own)) {
             let named = if shot.who < 2 { [sides[shot.who]; 2] } else { sides };
             // (a body the move has carried off counts where it is, never at its empty spot: BUG-5e1a7c38)
-            let here = carried_off(&stage.bodies, sides, moved_by);
+            let here = carried_off(&stage.bodies, &stage.own, sides, moved_by);
             let of = |b: usize| here.iter().find(|(n, _)| *n == Some(b)).map(|(_, s)| *s);
             if let (Some(a), Some(b)) = (of(named[0]), of(named[1])) {
                 let own = Stand { feet: (a.feet + b.feet) / 2., height: a.height.max(b.height), radius: a.radius.max(b.radius) };
