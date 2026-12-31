@@ -78,9 +78,9 @@ pub fn statue_turn(facing: (i32, i32)) -> f32 {
 /// How far (cells) the truck rolls with RED's hands still on it: he goes this far after it and no further, so that no arm of his reaches
 /// the statue (BUG-5e1a7c71).
 pub const HANDS: f32 = 0.15;
-/// How far the truck has rolled when the statue is first drawn: its back edge is then over the plinth's near face, so the statue comes
-/// into the picture under the truck and nothing of it shows between the wheels before the push.
-pub const STATUE_SHOWS: f32 = 0.1;
+/// How far the truck has rolled when the statue is first drawn: it has started to roll. The statue is then wholly inside the truck's
+/// body, which uncovers it bit by bit; before the push it is hidden, so nothing of it shows between the wheels.
+pub const STATUE_SHOWS: f32 = 0.001;
 
 /// Whether the statue is seen: not while the truck has yet to roll off its near face.
 pub fn statue_shows(actors: &Actors) -> bool {
@@ -301,6 +301,8 @@ mod tests {
         assert!(actors.push_boulder(from, way));
         let answers = |actors: &Actors| actors.actors.iter().any(|a| a.present && a.object.script == "OwnScene_MewSwitch");
         let (mut xs, mut settled) = (vec![of(&actors, "MEW_TRUCK").unwrap().1[0]], false);
+        assert!(!statue_shows(&actors), "hidden ahead of the push");
+        let mut shown = false;
         for _ in 0..crate::strength::TRUCK_PUSH_FRAMES + 2 {
             game.tick(&world, Input::default());
             actors.tick(&scripts, &mut game, &Around { world: &world, frozen: false, selected: 0 }).unwrap();
@@ -317,6 +319,8 @@ mod tests {
             if x - 55.0 > HANDS + 0.02 {
                 assert!(crate::strength::push_pace(&game).is_none(), "his push ends when the truck has left his hands, at {x}");
             }
+            assert!(!shown || statue_shows(&actors), "once shown it is never undrawn, at {x}");
+            shown |= statue_shows(&actors);
             if !settled {
                 assert_eq!(statue_shows(&actors), x - 55.0 >= STATUE_SHOWS, "the statue shows only once the truck has rolled off its near face, at {x}");
             }

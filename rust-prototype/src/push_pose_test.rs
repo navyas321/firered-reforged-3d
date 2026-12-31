@@ -23,3 +23,9 @@ fn the_push_draws_no_disc_of_dust() {
     let drawn = include_str!("truck_draw.rs");
     assert!(!drawn.contains("Sphere::new") && !drawn.contains("Dust"), "no made field dust can be played there: none at all, never a disc");
 }
+
+#[test]
+fn the_statue_is_not_a_piece_the_map_s_making_anew_takes_away() {
+    // The truck's coming to rest makes the map anew (surf_field::truck_comes_to_rest sets dirty): what is shown stays drawn.
+    assert!(!include_str!("truck_draw.rs").contains("presentation::geo()"));
+}
