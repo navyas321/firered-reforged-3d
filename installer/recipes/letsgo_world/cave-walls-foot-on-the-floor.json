@@ -1,0 +1,23 @@
+{
+  "id": "cave-walls-foot-on-the-floor",
+  "areas": [
+    "altering_cave",
+    "dotted_hole_1f",
+    "icefall_cave_1f",
+    "icefall_cave_b1f",
+    "icefall_cave_back",
+    "icefall_cave_entrance",
+    "kindle_road_ember_spa",
+    "mt_ember_ruby_path_1f",
+    "mt_ember_ruby_path_b2f",
+    "mt_ember_ruby_path_b3f",
+    "mt_ember_summit",
+    "mt_ember_summit_path_2f",
+    "navel_rock_base",
+    "navel_rock_fork",
+    "navel_rock_summit"
+  ],
+  "changes": "A cave wall lower than a whole course stands on the floor's edge",
+  "gains": "No more black slots at the foot of a cave's walls",
+  "at": "2.2.10"
+}

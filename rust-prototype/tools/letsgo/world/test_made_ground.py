@@ -1080,11 +1080,14 @@ def test_a_cave_s_picture_reads_one_value_where_two_faces_meet():
 
 def test_stubs_thin_walls_and_narrow_ways_close_in_the_cave_s_slopes():
     shapes, _ = _meshed('...', '.#.', '...')
-    assert len(shapes['course_cave']) == 8 and {tuple(line[-1]) for s in shapes['course_cave'] for line in s if len({tuple(s[0][-1]), tuple(s[1][-1])}) == 1} == {(1.5, 1.0, 1.5)}
+    # (a block one cell wide: its slopes end on a level top 0.4 across, no point in the middle, BUG-5e1a7c44)
+    assert len(shapes['course_cave']) == 12 and {tuple(line[-1]) for s in shapes['course_cave'] for line in s} == {(x, 1.0, z) for x in (1.3, 1.7) for z in (1.3, 1.7)}
     above = lambda got, cells: [q for r, qs in got.items() if r != 'course_cave' for q in qs if min(p[1] for p in q) > 0.5 and all(0 <= p[0] <= len(cells[0]) and 0 <= p[2] <= len(cells) for p in q)]
-    assert not above(shapes, ['...'] * 3)
+    level = lambda got: [p for q in above(got, ['...'] * 3) for p in q]
+    assert {(p[0], p[1], p[2]) for p in level(shapes)} == {(x, 1.0, z) for x in (1.3, 1.7) for z in (1.3, 1.7)}      # nothing but the top
     shapes, _ = _meshed('...', '###', '...')
-    assert not above(shapes, ['...'] * 3) and {p[2] for s in shapes['course_cave'] for line in s for p in line if p[1] == 1.0 and 0 <= p[0] <= 3} == {1.5}
+    assert {(p[1], p[2]) for p in level(shapes)} == {(1.0, 1.3), (1.0, 1.7)}
+    assert {p[2] for s in shapes['course_cave'] for line in s for p in line if p[1] == 1.0 and 0 <= p[0] <= 3} == {1.3, 1.7}
     shapes, _ = _meshed('###', '#.#', '#.#', '###')
     along = [(line[0][0], line[-1][0]) for s in shapes['course_cave'] for line in s if line[0][1] == 0 and 1 < line[0][2] < 3 and 0 <= line[0][0] <= 3]
     assert {a for a, _ in along} == {1, 2} and {b for _, b in along} == {0.5, 2.5}
@@ -1102,8 +1105,10 @@ def test_a_cave_s_second_course_starts_behind_the_first_crest():
     half = made_ground.surface(thick, {'r': 1.0})
     assert [half[0, 2 * z][0] for z in (1, 2, 3)] == [1.0, 2.0, 1.0]
     got = made_ground.faces(thick, {'r': 1.0}, lambda role: 'cave')
-    assert not [q for r, qs in got.items() if r != 'course_cave' for q in qs if all(p[1] == 2.0 and 0 <= p[0] <= 1 and 2 <= p[2] <= 3 for p in q)]
-    assert {p[2] for s in got['course_cave'] for line in s for p in line if p[1] == 2.0 and 0 <= p[0] <= 1 and 2 <= p[2] <= 3} == {2.5}
+    # (the second course of a wall one cell wide ends on its own level top, 0.4 across, BUG-5e1a7c44)
+    crest = [p for r, qs in got.items() if r != 'course_cave' for q in qs if all(p[1] == 2.0 and 0 <= p[0] <= 1 and 2 <= p[2] <= 3 for p in q) for p in q]
+    assert {p[0] for p in crest} == {0.0, 0.5, 1.0} and {p[2] for p in crest} == {2.3, 2.7}
+    assert {p[2] for s in got['course_cave'] for line in s for p in line if p[1] == 2.0 and 0 <= p[0] <= 1 and 2 <= p[2] <= 3} == {2.3, 2.7}
 
 
 def test_a_cave_s_cell_by_a_walk_s_inside_corner_stands_one_course():
@@ -2203,6 +2208,77 @@ def test_the_floor_round_a_flat_hole_is_its_neighbours_ground():
         assert {half[i, j][1] for i in (4, 5) for j in (2, 3)} == {kind}, kind
 
 
+# BUG-5e1a7c22, BUG-5e1a7c2c: a ground a cave lays apart is the floor material's second ground with a soft band inside its own cells
+def apart_floor_model(rows, floor=None, heights=None, role='pale'):
+    """The made floor of a cave 7 by 7 whose letters are `rows` ('.' plain, 'p' the apart ground, '#' rock, 'o' a pit), as [(x, z, third u,
+    third v)] a corner of each face of the apart ground; with the half cells."""
+    zone = dict(kind='cave', cells=[''.join('#' if c == '#' else '.' for c in row) for row in rows],
+                walls=[''.join('r' if c == '#' else ' ' for c in row) for row in rows],
+                floor=[''.join(' ' if c == '#' else c for c in row) for row in rows], floor_kinds={'.': 'cave', 'p': role, 'o': 'pit'},
+                heights=heights or [[0] * len(row) for row in rows])
+    half = made_ground.surface(zone, {'r': 1.0})
+    shapes = made_ground.faces(zone, {'r': 1.0})
+    wear = {role: (0, made_land.apart_rows({3: [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]}), 0.25)}
+    model = made_ground.model_of({role: shapes[role]}, wear, dict(textures=[], materials=[dict(name='floor')]),
+                                 made_ground.apart_rim(half, (role,), {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == 'o'}), made_land.CAVE_BAND)
+    data = model['meshes'][0]['data']
+    size = struct.calcsize('<6f2f2f4B')
+    corners = [struct.unpack_from('<6f2f2f4B', data, n * size) for n in range(len(data) // size)]
+    return [(c[0] / made_ground.UNITS, c[2] / made_ground.UNITS, c[8], c[9]) for c in corners]
+
+
+PATCH = ['.......', '.......', '..ppp..', '..ppp..', '..ppp..', '.......', '.......']
+STONE, SAND = 1.0 - made_land.CAVE_BAND[0], 1.0 - made_land.CAVE_BAND[1]      # the stored third v on the outline and inside
+
+
+def near(a, b):
+    return abs(a - b) < 1e-4
+
+
+def test_a_pale_platform_in_a_cave_floor_has_a_rim_on_every_side_that_meets_floor():
+    corners = apart_floor_model(PATCH)
+    for axis, line in ((0, 2.0), (0, 5.0), (1, 2.0), (1, 5.0)):      # each outline side, away from the corners
+        side = [c for c in corners if near(c[axis], line) and 2.5 <= c[1 - axis] <= 4.5]
+        assert side and all(near(c[3], STONE) for c in side), (axis, line, side[:3])
+    inner = [c for c in corners if near(c[0], 3.0) and near(c[1], 3.6)]
+    assert inner and all(near(c[3], SAND) for c in inner), inner      # half a cell in, the sand whole
+    assert all(near(c[2], (c[0] + c[1]) * made_land.CAVE_BAND[3]) for c in corners if c[3] < SAND - 1e-3)      # the picture runs on: no run of the line is straight
+
+
+def test_a_patch_s_corner_is_round_not_a_right_angle():
+    corners = apart_floor_model(PATCH)
+    for x, z, sx, sz in ((2, 2, 1, 1), (5, 2, -1, 1), (2, 5, 1, -1), (5, 5, -1, -1)):
+        at = lambda a, b: {round(c[3], 4) for c in corners if near(c[0], x + sx * a) and near(c[1], z + sz * b)}
+        assert at(0.0, 0.0) == {round(STONE, 4)} and at(0.2, 0.2), (x, z)
+        # on the diagonal, as far from both sides, the row lies nearer the stone than beside a straight side: the corner is cut round
+        assert max(at(0.2, 0.2)) < max({round(c[3], 4) for c in corners if near(c[0], x + sx * 0.2) and near(c[1], z + sz * 1.4)}), (x, z)
+
+
+def test_an_apart_ground_runs_whole_to_a_wall_a_drop_and_a_hole():
+    rows = ['.......', '..###..', '..pppo.', '..pppo.', '..pppo.', '.......', '.......']
+    heights = [[0] * 7 for _ in rows]
+    for z in (2, 3, 4):
+        heights[z][1] = -100      # a drop west of it
+    corners = apart_floor_model(rows, heights=heights)
+    assert not [c for c in corners if not (2 - 1e-4 <= c[0] <= 5 + 1e-4 and 2 - 1e-4 <= c[1] <= 5 + 1e-4)]      # nothing outside its cells
+    for where in (lambda c: near(c[0], 2.0) and 2.5 < c[1] < 4.5, lambda c: near(c[1], 2.0) and 3.0 <= c[0] <= 4.0, lambda c: near(c[0], 5.0) and 3.0 <= c[1] <= 4.0):
+        side = [c for c in corners if where(c)]
+        assert side and all(near(c[3], SAND) for c in side), side[:3]      # toward the drop, the wall, the hole
+    floor = [c for c in corners if near(c[1], 5.0) and 2.5 <= c[0] <= 4.5]
+    assert floor and all(near(c[3], STONE) for c in floor), floor
+
+
+def test_icefall_s_growth_has_a_ragged_strip_on_the_floor_beside_it():
+    """BUG-5e1a7c4b: the growth's edge is a strip laid on the floor cell beside it, none toward a shut cell or past the growth itself."""
+    import made_ice
+    zone = dict(zone='icefall_cave_1f', kind='cave', width=4, height=1, cells=['...#'], walls=['   r'], floor=['cmm '], floor_kinds={'c': 'cave', 'm': 'growth'},
+                heights=[[0, 0, 0, 0]])
+    faces = made_ground.faces(zone, {'r': 1.0})
+    wide = made_ice.FROST
+    spans = sorted((min(p[0] for p in q), max(p[0] for p in q)) for q in faces['growth_edge'])
+    assert spans == [(1 - wide, 1)], spans
+
+
 # BUG-5e1a7bc1's pieces left after rules A to F (reports/tall-pieces-left-1228.md, 12-28 20:3x): one field a kind, from the real cells.
 LEFT = {      # NW, NE, SW, SE
     'square_ruin_35_10': [(0.31, G), (0.31, G), (1.81, G), (1.81, R)],      # walked ground on the wall's line: base_point keeps it upright
@@ -2243,3 +2319,41 @@ def test_one_flat_has_one_corner_where_a_walked_edge_meets_a_leaning_one():
     faces = made_ground.faces(zone, made_ground.rock_field(zone)[0])
     across = [q for quads in faces.values() for q in quads if all(abs(x - 1.0) < 1e-6 for x, _, _ in q) and max(y for _, y, _ in q) - min(y for _, y, _ in q) > 1]
     assert not across, across
+
+
+def test_a_cave_side_lower_than_a_course_stands_on_the_floor_s_edge():
+    """BUG-5e1a7c44: the lowest course is cut by the ground. The donor's row at the cut lies back from its foot's line, and drawn back by
+    that the rock's foot stood behind the floor's edge, with nothing between the two (ICEFALL CAVE, black slots)."""
+    rows = [dict(up=u, back=b, up_value=u, fringe=None, colour=(255, 255, 255, 255)) for u, b in ((0.0, 0.0), (0.31, 0.37), (1.0, 0.5))]
+    wear = {'course_cave': (None, {'whole': dict(high=1.0, rows=rows, material=0, rate=1.0, donor='d')}, 1.0)}
+    for rise in (0.69, 1.69):      # alone, and under a whole course
+        side = ([(9.0, 0.31, 23.0), (8.5, 0.31 + rise, 23.0)], [(9.0, 0.31, 22.0), (8.5, 0.31 + rise, 22.0)])
+        beside = ([(9.0, 0.31, 24.0), (8.5, 0.31 + rise, 24.0)], side[0])      # a wall's sides share their lines
+        mesh = made_ground.course_mesh({'course_cave': [side, beside]}, wear)
+        corners = [struct.unpack_from('<12f', mesh['data'], at) for at in range(0, len(mesh['data']), 52)]
+        points = {tuple(round(c / made_ground.UNITS, 3) for c in p[:3]) for p in corners}
+        for x, y in ((9.0, 0.31), (8.5, round(0.31 + rise, 3))):
+            assert {(x, y, 22.0), (x, y, 23.0)} <= points, (rise, sorted(points))
+
+
+@pytest.mark.parametrize('cells, level', [
+    (('.....', '..#..', '..#..', '..#..', '.....'), [(2.35, 1.55), (2.65, 2.5), (2.35, 2.5), (2.65, 3.45)]),      # one cell wide, along z
+    (('.....', '.....', '.###.', '.....', '.....'), [(1.55, 2.35), (2.5, 2.65), (2.5, 2.35), (3.45, 2.65)]),      # and along x
+    (('.....', '.....', '..#..', '.....', '.....'), [(2.35, 2.35), (2.65, 2.65), (2.35, 2.65), (2.65, 2.35)]),      # a block alone
+    (('.....', '.##..', '..#..', '..#..', '.....'), [(1.55, 1.35), (1.55, 1.65), (2.35, 2.5), (2.65, 3.45)])])     # a bend
+def test_a_cave_wall_one_cell_wide_has_a_flat_top(cells, level):
+    """BUG-5e1a7c44: the two slopes of a wall one cell wide met in a sharp ridge (beside Navel Rock's stair, two points higher than
+    the rock next to them). FireRed's wall there has a flat top: 0.4 of the cell stands level along it, and nothing opens in the rock."""
+    faces = made_ground.faces(_cave(*cells), TOPS, lambda role: 'cave')
+    tris = triangles(faces)
+    top = max(p[1] for t in tris for p in t)
+    flat = [t for t in tris if all(abs(p[1] - top) < 1e-6 for p in t)]
+    for x, z in level:
+        assert any(_covers(t, x, z) for t in flat), (x, z)
+    assert not unshared(tris, (0.76, 0.76, 4.24, 4.24))
+
+
+def _covers(tri, x, z):
+    """The point lies in the triangle or on its edge, seen from straight above."""
+    turns = [(tri[(n + 1) % 3][0] - tri[n][0]) * (z - tri[n][2]) - (tri[(n + 1) % 3][2] - tri[n][2]) * (x - tri[n][0]) for n in range(3)]
+    return all(t >= -1e-9 for t in turns) or all(t <= 1e-9 for t in turns)

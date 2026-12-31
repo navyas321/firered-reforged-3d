@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 UNITS = 100.0
 BONE = dict(name='gate', parent=-1, scale=(1, 1, 1), rot=(0, 0, 0), trans=(0, 0, 0))
-OWN = {'face_blue': (64, 124, 172, 255), 'face_band': (48, 100, 150, 255), 'face_trim': (232, 240, 248, 255), 'face_shade': (136, 160, 176, 255), 'face_frame': (32, 68, 120, 255), 'face_pane': (96, 164, 232, 255), 'face_sky': (192, 224, 248, 255), 'face_glass': (112, 170, 248, 255), 'face_green': (188, 230, 168, 255), 'braille_dot': (255, 230, 65, 255), 'socket_side': (112, 108, 120, 255), 'socket_frame': (72, 66, 80, 255), 'socket_stone': (168, 174, 176, 255), 'socket_light': (236, 236, 218, 255), 'socket_hole': (62, 62, 60, 255), 'bm_combg_made': (0, 0, 0, 255), 'wall_cap': (238, 238, 232, 255), 'wall_counter': (222, 232, 244, 255), 'ice': (168, 214, 240, 255), 'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255), 'flap_face': (180, 180, 164, 255), 'flap_lip': (238, 238, 232, 255), 'flap_line': (205, 82, 65, 255), 'phone_body': (214, 196, 140, 255), 'phone_hand': (60, 62, 74, 255), 'screen_rim': (44, 48, 60, 255), 'switch_rim': (112, 104, 92, 255), 'switch_plate': (204, 168, 72, 255), 'stall_pole': (156, 116, 150, 255), 'awning_cloth': (240, 228, 72, 255), 'awning_edge': (224, 156, 0, 255), 'arrow_paint': (248, 208, 48, 255), 'ruby_stone': (216, 40, 72, 255), 'sapphire_stone': (40, 96, 216, 255), 'screen_light': (150, 232, 240, 255), 'rail_paint': (64, 140, 96, 255), 'metal': (168, 176, 188, 255), 'drape': (168, 44, 60, 255), 'plush': (232, 150, 160, 255), 'stone': (178, 180, 176, 255), 'rug_edge': (132, 48, 48, 255), 'rug_cloth': (186, 84, 72, 255), 'stud_ring': (78, 66, 104, 255), 'post_stone': (188, 200, 214, 255), 'post_band': (112, 116, 136, 255), 'post_cap': (234, 240, 248, 255), 'post_ring': (84, 84, 96, 255), 'post_foot': (196, 198, 204, 255), 'stud_blue': (80, 130, 184, 255), 'lamp_orange': (248, 112, 40, 255), 'temple_brick': (214, 194, 98, 255), 'temple_lattice': (72, 74, 100, 255), 'temple_ledge': (232, 222, 164, 255), 'temple_shaft': (226, 208, 122, 255), 'temple_foot': (124, 120, 132, 255), 'temple_step': (236, 228, 176, 255), 'way_light': (236, 222, 170, 255), 'blot_face': (164, 172, 170, 255), 'gilt_head': (228, 204, 56, 255), 'gilt_side': (232, 204, 72, 255), 'gilt_frame': (204, 164, 48, 255), 'gilt_pale': (246, 232, 152, 255), 'box_grey': (140, 140, 156, 255), 'box_light': (192, 200, 224, 255), 'box_dark': (58, 58, 107, 255), 'box_slot': (99, 99, 123, 255), 'cage_orange': (232, 160, 72, 255), 'cage_bar': (112, 112, 140, 255), 'braille_plate': (205, 205, 180, 255), 'braille_lip': (230, 230, 205, 255), 'braille_shade': (164, 164, 148, 255), 'braille_edge': (123, 123, 106, 255), 'braille_side': (74, 65, 74, 255), 'snow': (240, 246, 252, 255), 'snow_shade': (168, 196, 232, 255), 'dimple': (226, 212, 180, 255), 'speck': (222, 218, 196, 255), 'crack': (70, 40, 40, 255), 'gravel': (150, 146, 146, 255), 'carpet_edge': (232, 224, 160, 255), 'carpet_cloth': (96, 128, 184, 255)}
+OWN = {'niche_back': (6, 5, 8, 255), 'niche_roof': (16, 13, 16, 255), 'niche_side': (30, 25, 27, 255), 'niche_floor': (48, 41, 40, 255), 'face_blue': (64, 124, 172, 255), 'face_band': (48, 100, 150, 255), 'face_trim': (232, 240, 248, 255), 'face_shade': (136, 160, 176, 255), 'face_frame': (32, 68, 120, 255), 'face_pane': (96, 164, 232, 255), 'face_sky': (192, 224, 248, 255), 'face_glass': (112, 170, 248, 255), 'face_green': (188, 230, 168, 255), 'braille_dot': (255, 230, 65, 255), 'socket_side': (112, 108, 120, 255), 'socket_frame': (72, 66, 80, 255), 'socket_stone': (168, 174, 176, 255), 'socket_light': (236, 236, 218, 255), 'socket_hole': (62, 62, 60, 255), 'bm_combg_made': (0, 0, 0, 255), 'wall_cap': (238, 238, 232, 255), 'wall_counter': (222, 232, 244, 255), 'ice': (168, 214, 240, 255), 'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255), 'flap_face': (180, 180, 164, 255), 'flap_lip': (238, 238, 232, 255), 'flap_line': (205, 82, 65, 255), 'phone_body': (214, 196, 140, 255), 'phone_hand': (60, 62, 74, 255), 'screen_rim': (44, 48, 60, 255), 'switch_rim': (112, 104, 92, 255), 'switch_plate': (204, 168, 72, 255), 'stall_pole': (156, 116, 150, 255), 'awning_cloth': (240, 228, 72, 255), 'awning_edge': (224, 156, 0, 255), 'arrow_paint': (248, 208, 48, 255), 'ruby_stone': (216, 40, 72, 255), 'sapphire_stone': (40, 96, 216, 255), 'screen_light': (150, 232, 240, 255), 'rail_paint': (64, 140, 96, 255), 'metal': (168, 176, 188, 255), 'drape': (168, 44, 60, 255), 'plush': (232, 150, 160, 255), 'stone': (178, 180, 176, 255), 'rug_edge': (132, 48, 48, 255), 'rug_cloth': (186, 84, 72, 255), 'stud_ring': (78, 66, 104, 255), 'post_stone': (188, 200, 214, 255), 'post_band': (112, 116, 136, 255), 'post_cap': (234, 240, 248, 255), 'post_ring': (84, 84, 96, 255), 'post_foot': (196, 198, 204, 255), 'stud_blue': (80, 130, 184, 255), 'lamp_orange': (248, 112, 40, 255), 'temple_brick': (214, 194, 98, 255), 'temple_lattice': (72, 74, 100, 255), 'temple_ledge': (232, 222, 164, 255), 'temple_shaft': (226, 208, 122, 255), 'temple_foot': (124, 120, 132, 255), 'temple_step': (236, 228, 176, 255), 'pool': (74, 116, 172, 255), 'pool_light': (104, 150, 200, 255), 'blot_face': (164, 172, 170, 255), 'gilt_head': (228, 204, 56, 255), 'gilt_side': (232, 204, 72, 255), 'gilt_frame': (204, 164, 48, 255), 'gilt_pale': (246, 232, 152, 255), 'box_grey': (140, 140, 156, 255), 'box_light': (192, 200, 224, 255), 'box_dark': (58, 58, 107, 255), 'box_slot': (99, 99, 123, 255), 'cage_orange': (232, 160, 72, 255), 'cage_bar': (112, 112, 140, 255), 'braille_plate': (205, 205, 180, 255), 'braille_lip': (230, 230, 205, 255), 'braille_shade': (164, 164, 148, 255), 'braille_edge': (123, 123, 106, 255), 'braille_side': (74, 65, 74, 255), 'snow': (240, 246, 252, 255), 'snow_shade': (168, 196, 232, 255), 'dimple': (226, 212, 180, 255), 'crack': (70, 40, 40, 255), 'gravel': (150, 146, 146, 255), 'carpet_edge': (232, 224, 160, 255), 'carpet_cloth': (96, 128, 184, 255), 'way_light': (236, 222, 170, 255), 'speck': (222, 218, 196, 255)}
 WORN = {'gym_barrier': 'pole', 'barrier': 'pole', 'counter': 'counter', 'floor_switch': 'switch'}      # a word in the zone's own material's name
 KINDS = ('electric_beam', 'gym_barrier', 'barrier', 'counter', 'flap')
 LONG = ('rail', 'handrail', 'counter')      # the furnishing kinds made as long as their cells
@@ -81,8 +81,6 @@ def parts(kind, length):
         return [('temple_foot', (-0.25, 0.25, 0.0, 0.5, -0.25, 0.25)), ('temple_shaft', (-0.25, 0.25, 0.5, 1.5, -0.25, 0.25))]
     if kind == 'temple_steps':      # three pale steps in the doorway, in the door cell's north part: its middle stays clear
         return [('temple_step', (-0.5, 0.5, y - 0.15, y, 0.0, deep)) for y, deep in ((0.15, 0.45), (0.3, 0.3), (0.45, 0.15))]
-    if kind == 'way_light':      # the light of a cave's south way: a flat strip on the north edge of the wall's top south of it
-        return [('way_light', (-0.45, 0.45, 0.0, 0.02, -0.5, 0.0))]
     if kind == 'partition':      # a thin white wall along z on a counter's top, a cell long, on a grey foot
         return [('post_band', (-0.17, 0.17, 0.0, 0.12, -0.5, 0.5)), ('post_cap', (-0.15, 0.15, 0.12, 0.55, -0.5, 0.5))]
     if kind == 'floor_lamp':      # a round-enough orange lamp lying on a counter's top
@@ -106,6 +104,22 @@ def parts(kind, length):
         return [('screen_light', (-0.4, 0.4, 0.8, 1.2, 0.48, 0.52))]
     if kind == 'way_shade':      # the shade over a way in between trees: flat, `length` cells wide and SHADE_DEEP long, soft all round
         return [('way_shade', (a, b, 0.0, 0.0, -SHADE_DEEP / 2, SHADE_DEEP / 2))]
+    if kind == 'snow_cap':      # the snow on an ice cave's rock: a low stepped dome, each step crossed so it reads round (BUG-5e1a7c4b)
+        return [('snow' if k else 'snow_shade', box) for k, (r, y0, y1) in enumerate(((0.26, 0.0, 0.05), (0.2, 0.05, 0.1), (0.11, 0.1, 0.14)))
+                for box in ((-r, r, y0, y1, -r * 0.62, r * 0.62), (-r * 0.62, r * 0.62, y0, y1, -r, r))]
+    if kind == 'wall_pool':      # a half-round pool, its straight side on the wall (z 0), and the thread of water down the rock over it
+        out = [('pool', (-0.04, 0.04, 0.0, 1.0, 0.02, 0.06))]
+        for k in range(8):
+            z0, z1 = k * 0.0625, (k + 1) * 0.0625
+            half = math.sqrt(max(0.0, 1.0 - ((z0 + z1) / 2 / 0.5) ** 2))
+            out.append(('pool', (-half, half, 0.0, 0.012, z0, z1)))
+            if k < 5:
+                out.append(('pool_light', (-half * 0.6, half * 0.6, 0.012, 0.016, z0, z1)))
+        return out
+    if kind == 'side_niche':      # a cave's side way, open to the south as it lies: a hole set in the wall, dark toward its back (BUG-5e1a7c50)
+        return [('niche_back', (-0.4, 0.4, 0.0, 0.8, -0.5, -0.48)), ('niche_side', (-0.4, -0.38, 0.0, 0.8, -0.48, 0.5)),
+                ('niche_side', (0.38, 0.4, 0.0, 0.8, -0.48, 0.5)), ('niche_floor', (-0.38, 0.38, 0.0, 0.012, -0.48, 0.5)),
+                ('niche_roof', (-0.38, 0.38, 0.78, 0.8, -0.48, 0.5))]
     if kind == 'floor_hole':      # a dark mouth in the floor with a broken rim about it
         return [('hole_soft', (-0.46, 0.46, 0.0, 0.012, -0.46, 0.46))]
     if kind == 'stall_pole':      # a market awning's thin post
@@ -193,13 +207,9 @@ def parts(kind, length):
         return [('carpet_edge', (-0.5, 0.5, 0.0, 0.008, -0.5, 0.5)), ('carpet_cloth', (-0.47, 0.47, 0.008, 0.012, -0.47, 0.47))]
     if kind == 'rug':      # a mat one cell square, stretched by its row; a border about it
         return [('rug_edge', (-0.5, 0.5, 0.0, 0.008, -0.5, 0.5)), ('rug_cloth', (-0.44, 0.44, 0.008, 0.012, -0.44, 0.44))]
-    if kind == 'ice_spike':      # FireRed's pointed ice: a tall point and two lower ones, each three blocks narrowing upward
-        out = []
-        for cx, cz, high, wide in ((0.0, -0.05, 1.45, 0.3), (-0.24, 0.2, 0.85, 0.2), (0.26, 0.14, 1.0, 0.22)):
-            for i, (low, top, part) in enumerate(((0.0, 0.45, 1.0), (0.45, 0.75, 0.62), (0.75, 1.0, 0.28))):
-                half = wide * part
-                out.append(('ice', (cx - half, cx + half, low * high, top * high, cz - half, cz + half)))
-        return out
+    if kind == 'ice_spike':      # FireRed's pointed ice: one rounded pillar with a domed top, two of its sides white in the light (BUG-5e1a7c4b)
+        rings = ((0.0, 0.36), (0.28, 0.31), (0.95, 0.27), (1.2, 0.22), (1.34, 0.13), (1.42, 0.0))
+        return [('snow' if k in (1, 3) else 'ice', facet(rings, k, 12)) for k in range(12)]
     if kind == 'pillar':      # Memorial Pillar's stacked stones: five courses narrowing upward, 2 cells wide at the foot (FireRed's cells)
         courses = ((0.92, 0.0, 0.55), (0.74, 0.55, 1.1), (0.58, 1.1, 1.65), (0.4, 1.65, 2.2), (0.22, 2.2, 2.7))
         return [('stone', (-w, w, low, top, -w, w)) for w, low, top in courses]
@@ -236,6 +246,24 @@ def heap_faces(x0, x1, y0, y1, z0, z1, sides=14, rings=4):
             yield [n for _, n in four], [c for c, _ in four]
 
 
+class facet(tuple):
+    """One side of a round upright thing through `rings` [(height, radius)], the `k`th of `sides`, turning smoothly: a block's bounds, with its
+    own `quads` [(a normal at each corner, four corners)]. Side 2 of 12 looks south."""
+
+    def __new__(cls, rings, k, sides):
+        turns = [(math.cos(t), math.sin(t)) for t in (2 * math.pi * k / sides, 2 * math.pi * (k + 1) / sides)]
+        quads = []
+        for (y0, r0), (y1, r1) in zip(rings, rings[1:]):
+            lean = math.atan2(r0 - r1, y1 - y0)
+            a, b = [(c * math.cos(lean), math.sin(lean), s * math.cos(lean)) for c, s in turns]
+            (c0, s0), (c1, s1) = turns
+            quads.append(([b, a, a, b], [(c1 * r0, y0, s1 * r0), (c0 * r0, y0, s0 * r0), (c0 * r1, y1, s0 * r1), (c1 * r1, y1, s1 * r1)]))
+        points = [p for _, corners in quads for p in corners]
+        self = super().__new__(cls, [f(p[i] for p in points) for i in range(3) for f in (min, max)])
+        self.quads = quads
+        return self
+
+
 def faces(x0, x1, y0, y1, z0, z1):
     """The faces (all but the bottom) of an upright block: (normal, four corners)."""
     return [((0, 1, 0), [(x0, y1, z0), (x0, y1, z1), (x1, y1, z1), (x1, y1, z0)]),
@@ -254,14 +282,14 @@ def stud_picture(kind, size=16):
     return Image.new('RGBA', (size, size), OWN[kind])
 
 
-def repictured(textures, materials, settings, index, picture, suffix='_top'):
+def repictured(textures, materials, settings, index, picture, suffix='_top', slots=('Texture01',)):
     """(textures, materials, settings, the new material's number): `materials[index]` once more, `<name><suffix>`, with `picture` for its first
     picture (`Texture01`) and all else its own: the same shader, the same light. The lists given stay as they are."""
     textures = list(textures) + [picture]
-    swap = lambda slot, old: len(textures) - 1 if slot == 'Texture01' else old
+    swap = lambda slot, old: len(textures) - 1 if slot in slots else old
     material, said = materials[index], settings[index]
     again = dict(material, name=material['name'] + suffix, maps=[(slot, swap(slot, at)) for slot, at in material['maps']])
-    told = dict(said, name=said['name'] + suffix, maps=[dict(m, picture=picture) if m['slot'] == 'Texture01' else m for m in said['maps']])
+    told = dict(said, name=said['name'] + suffix, maps=[dict(m, picture=picture) if m['slot'] in slots else m for m in said['maps']])
     return textures, list(materials) + [again], list(settings) + [told], len(materials)
 
 
@@ -272,13 +300,17 @@ def built(kind, blocks, textures, materials, cut=(), colours=None, top=None):
     data, by, stride = bytearray(), {}, 36 if colours else 32
     for material, block, (u0, v0, u1, v1) in blocks:
         flat = block[3] - block[2] < 0.02      # a picture on the floor: its top alone, or its sides show the picture as a square line round it
-        sides = list(heap_faces(*block)) if isinstance(block, Heap) else faces(*block)[:1 if flat and material in cut else None]
-        for normal, corners in sides:
+        if isinstance(block, Heap):      # a heap's faces have a normal at each corner
+            sides = list(heap_faces(*block))
+        else:
+            sides = getattr(block, 'quads', None) or [([normal] * 4, corners) for normal, corners in faces(*block)]
+        for normals, corners in sides[:1 if flat and material in cut else None]:
+            normal = normals[0]
             at = len(data) // stride
-            soft = isinstance(normal, list)      # a heap's face: a normal at each corner
+            soft = isinstance(block, Heap)
             cap = kind == 'dress_wall' and not soft and normal[1] and not colours
             named = top if cap else None
-            for corner, (p, q) in zip(corners, ((0, 0), (1, 0), (1, 1), (0, 1))):
+            for corner, turned, (p, q) in zip(corners, normals, ((0, 0), (1, 0), (1, 1), (0, 1))):
                 uv = (u0 + (u1 - u0) * p, v0 + (v1 - v0) * q)
                 if named:
                     a, b, c, d = named[1]
@@ -287,10 +319,9 @@ def built(kind, blocks, textures, materials, cut=(), colours=None, top=None):
                     uv = (q, 1 - p)
                 elif cap:      # a wall's top is its picture's crown, along the run: the whole face laid flat showed stripe and skirting
                     uv = (u0 + (u1 - u0) * q, v0 + (v1 - v0) * CAP * p)
-                way = normal[len(data) // stride - at] if soft else normal
-                data += struct.pack('<8f', *[c * UNITS for c in corner], *way, *uv)
+                data += struct.pack('<8f', *[c * UNITS for c in corner], *turned, *uv)
                 if colours:
-                    data += struct.pack('<4B', *colours[0 if way[1] else 1])
+                    data += struct.pack('<4B', *colours[0 if (turned if soft else normal)[1] else 1])
             by.setdefault(named[0] if named else material, []).extend([at, at + 1, at + 2, at, at + 2, at + 3])
     attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2)] + ([dict(type=7, fmt=8, count=4)] if colours else [])
     polys = [dict(material=m, faces=f) for m, f in by.items()]

@@ -338,6 +338,7 @@ MARKS = {
                  **{m: "pale_specks" for m in (0x321, 0x323)}},
     "sevii_islands_67": {m: "gravel" for m in (0x359, 0x35A)},
     "navel_rock": {m: "floor_blot" for m in (0x2D5, 0x2D6, 0x2DD, 0x2DE)},
+    "rock_tunnel": {m: "floor_blot" for m in (0x2D5, 0x2D6, 0x2DD, 0x2DE)},      # Altering Cave's, in its own olive
 }
 
 
