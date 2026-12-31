@@ -43,6 +43,13 @@ def test_size_speed_and_direction():
     assert (e['radius'], e['position_random'], e['follows']) == ([10.0, 0.0, 10.0], 3.0, True)
 
 
+def test_the_spread_of_a_speed_along_its_direction_is_read():
+    way = [(0x968, 0.5), (0x970, 1.0)]
+    assert lg_particles.emitter('made', block(floats=way + [(0x978, 70.0)]))['spread'] == 70.0
+    assert 'spread' not in lg_particles.emitter('made', block(floats=way))
+    assert 'spread' not in lg_particles.emitter('made', block(floats=[(0x970, 1.0), (0x978, 70.0)])), 'no speed along it: nothing to throw'
+
+
 def test_the_tables_over_a_life_are_as_long_as_their_counts_say():
     floats = [(0x3c0 + 4 * i, v) for i, v in enumerate((1.0, 0.5, 0.0, 0.0, 0.2, 0.2, 0.2, 1.0))]
     floats += [(0x440 + 4 * i, v) for i, v in enumerate((0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.25))]
