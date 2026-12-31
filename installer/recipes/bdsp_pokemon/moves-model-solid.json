@@ -1,0 +1,7 @@
+{
+  "id": "moves-model-solid",
+  "areas": ["moves"],
+  "changes": "A Brilliant Diamond effect model that its file draws solid is drawn solid, not see-through",
+  "gains": "With Brilliant Diamond's files, HAMMER ARM's fist is no longer patched by its own far side",
+  "at": "2.3.1"
+}
