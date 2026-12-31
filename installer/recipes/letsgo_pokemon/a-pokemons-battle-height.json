@@ -1,0 +1,7 @@
+{
+  "id": "a-pokemons-battle-height",
+  "areas": "all",
+  "changes": "Each Pokemon's height in Let's Go's battles is read from Let's Go's own files",
+  "gains": "A stat going down hangs its curtain round a large Pokemon, and a move's effects fit the body they are on",
+  "at": "2.2.10"
+}
