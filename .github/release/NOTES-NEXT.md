@@ -41,3 +41,4 @@ The game pauses less when you walk into a town or onto a route. The list below i
 - From a faint to the next send-out, and under a question or a list in battle, the view holds still.
 - The camera turns all the way round again on the new maps, and stays where you leave it.
 - White foam lies along shores, round sea rocks and at the feet of waterfalls again.
+- People FireRed seats on a chair sit on it.
