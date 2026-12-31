@@ -32,6 +32,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 Cages, braille plates and floors are back where FireRed draws them, and Let's Go's move effects show more of what the game shows. The list below is everything that changed since 2.2.8.
 
+- EARTHQUAKE's cracks and SEISMIC TOSS's flight show black behind them, not the sky.
 - The PIKACHU doll in Copycat's room is no longer hidden behind the screen.
 - The gate house on Route 16 has its two windows.
 - The window of the Route 16 gate house stands clear of the red pillar in the wall.
