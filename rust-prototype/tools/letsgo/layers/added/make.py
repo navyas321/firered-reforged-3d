@@ -337,6 +337,7 @@ MARKS = {
     "mt_ember": {**{m: "floor_crack" for m in (0x2F0, 0x2F1)}, **{m: "sand_dimples" for m in (0x328, 0x329, 0x32A, 0x32B)},
                  **{m: "pale_specks" for m in (0x321, 0x323)}},
     "sevii_islands_67": {m: "gravel" for m in (0x359, 0x35A)},
+    "navel_rock": {m: "floor_blot" for m in (0x2D5, 0x2D6, 0x2DD, 0x2DE)},
 }
 
 
@@ -378,7 +379,9 @@ def layer(place, made, field=None):
     second = dress2.of(place)
     tiles, forms = tiles_of(place)
     sitting = seats.sitters(place)
-    seats.clear(place.get("npcs", []), seats.rows_of(made["zone"]), made["cells"], plan.cells, keep=sitting if seats.SITS else ())
+    ways = [tuple(w["at"]) for w in place.get("warps", [])] + [tuple(c) for d in made.get("doors", []) for c in d["cells"]]
+    passage = (seen["walked"] - {tuple(r["cell"]) for r in rocks}, zone_form.fr_grid(place)[1], ways)
+    seats.clear(place.get("npcs", []), seats.rows_of(made["zone"]), made["cells"], plan.cells, keep=sitting if seats.SITS else (), ground=passage)
     healer = healer_cell(tiles, place, seen["spots"], plan.cells, seen["walked"])
     marks = marks_of(place)
     return {**({"marks": marks} if marks else {}), **({"tiles": tiles} if tiles else {}), **({"tiles_forms": forms} if forms else {}), **({"dress2": second} if second else {}), **({"acts": answers} if answers else {}), **({"currents": flows} if flows else {}), **({"gates": shut} if shut else {}), **({"blocked": rocks} if rocks else {}), **({"seat_sitters": sitting} if sitting else {}), **({"sits": sitting} if sitting and seats.SITS else {}), "format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,

@@ -7,8 +7,9 @@ import pytest
 
 from moves import form, lg
 from test_move_lg import f, record, timeline
+import game_files
 
-WAZA = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'), 'bin', 'battle', 'waza')
+WAZA = os.path.join(game_files.named('FIRERED_LG_ROMFS'), 'bin', 'battle', 'waza')
 there = pytest.mark.skipif(not os.path.isdir(WAZA), reason="Let's Go's files are not here")
 
 

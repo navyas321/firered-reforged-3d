@@ -193,7 +193,7 @@ def mound_of(zone, door):
     return {(u, v) for u in range(x - 2, x + 3) for v in range(z - 4, z + 1) if rock(u, v) and (u, v) != (x, z)} or None
 
 
-BARE = ('sand', 'rock')      # a ground a shut cell takes from the walk round it
+BARE = ('sand', 'rock', 'greystone')      # a ground a shut cell takes from the walk round it
 LEDGE_CELLS = 'v<>^'      # a jump ledge's cell, by the way it is jumped (FORM.md)
 NO_GROUND = ('stairs', 'plank', 'waterfall', 'ladder')      # a letter that is a thing on the ground, no ground of its own
 
@@ -572,6 +572,9 @@ def rock_field(zone):
     for cell in lips(cells, heights, out):      # the cliff's own rocky edge: in the way's ground the lip read as open way
         if out[cell][1] in ('path', 'sand'):      # (a lawn's bank shows its own edge)
             out[cell] = (out[cell][0], 'rock')
+    for x, z, side in zone.get('slants', ()):      # behind a slanting coast's cell FireRed draws the cliff's rocky crest (BUG-5e1a7c46)
+        if (x + side, z) in out:
+            out[x + side, z] = (out[x + side, z][0], 'rock')
     return tops, out
 
 
@@ -1363,7 +1366,7 @@ class OwnRock(tuple):
 
 
 class DirtTop(tuple):
-    """A banded side under a path's or a beach's edge: its lip turned out on the crest wears no grass fringe, which lay on the dirt in
+    """A banded side under a path's or a beach's edge, or bare rock's over water: its lip turned out on the crest wears no grass fringe, which lay on the dirt in
     square green tabs (SAFARI ZONE EAST, BUG-5e1a7c25)."""
 
 
@@ -1649,7 +1652,7 @@ def faces(zone, tops, row=None):
                 return
             coursed, role = False, ground
         if coursed:
-            side = OwnRock((left, right)) if own else DirtTop((left, right)) if ground in ('path', 'sand') else (left, right)
+            side = OwnRock((left, right)) if own else DirtTop((left, right)) if ground in ('path', 'sand') or (ground == 'rock' and low[1] == 'bed') else (left, right)
             out.setdefault(role, []).append(side)
         elif len(left) == 2 and len(right) == 2:
             quad = [left[0], right[0], right[1], left[1]]
