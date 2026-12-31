@@ -34,6 +34,7 @@ The light at a cave's way out, boulders, ledges and rock walls look as they shou
 
 - The light at a cave's way out lies flat on the floor, with nothing standing up at its corners.
 - Navel Rock's walls and boulders and the Dotted Hole's boulders are white, as in FireRed, and loose rubble in caves is small stones.
+- The Dotted Hole's, Icefall Cave's and Tanoby Key's rock walls are lighter, close to FireRed's.
 - In caves, ledges and the sides of pits and pools show real stone in place of smeared stripes.
 - The Sevii Islands' rock walls have fewer pits and notches, beside stairs and under buildings too.
 - The sea round the S.S. Anne runs on when you turn the camera.
@@ -53,12 +54,12 @@ The light at a cave's way out, boulders, ledges and rock walls look as they shou
 - Item balls no longer sit inside boxes and lockers.
 - At Birth Island's tip, whoever walks past the tree is drawn over it, not through its trunk.
 - LEECH LIFE shows its fangs, and in WITHDRAW the Pokémon jumps into its shell.
-- When a stat goes down, the rings sink through the curtain, and effects fit the Pokémon they are on.
+- When a stat goes down, the curtain and its sinking rings are as big as the Pokémon they are on.
 - What glows in a move, like HYDRO PUMP's ball, fades out softly.
-- People watching a battle keep out of a move's view.
-- With the camera turned, no line runs across the sea at Route 13, and Route 18 shows no sky at the sea's corner.
+- With the camera turned, Route 18 shows no sky at the sea's corner.
 - Going into a house, its door opens as you step in.
 - After a battle, nobody starts talking until the field has lit up again.
+- In battle the camera no longer switches between a near and a far view while nobody is acting.
 - After a Pokémon faints the camera keeps its view; it no longer pulls far back or sinks into the tall grass.
 - Turn the camera round in a room and the near side opens up, so walls no longer hide you; rooms now have all four walls.
 - While the screen is black between places, the menu, the party, quick save and the ride key wait as well.
