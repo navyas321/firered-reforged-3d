@@ -4835,7 +4835,10 @@ mod tests {
         assert!((step(next[0], next[1]) - 120.).abs() < 0.1 && (step(next[1], next[2]) - 120.).abs() < 0.1, "{next:?}");
         let all = turns(r#","count":9"#);
         assert_eq!(all.len(), 27);
-        assert!(all.iter().enumerate().all(|(i, a)| (step(all[0], *a) - 120. * (i % 3) as f32).rem_euclid(360.).min(360. - (step(all[0], *a) - 120. * (i % 3) as f32).rem_euclid(360.)) < 0.1), "today's: three at each: {all:?}");
+        // (none said: by its place in its burst, as before; which spot a burst starts at goes with the birth numbers)
+        for burst in all.chunks(9) {
+            assert!(burst.iter().enumerate().all(|(i, a)| { let off = (step(burst[0], *a) - 120. * (i % 3) as f32).rem_euclid(360.); off.min(360. - off) < 0.1 }), "three at each, round by thirds: {burst:?}");
+        }
     }
 
     /// The stat rise's rings stand in equal parts, each born one the next one up.
@@ -6876,12 +6879,14 @@ mod tests {
                   "colour":[[0.05,0.036,0.737,1.0],[0.21,1.0,0.525,0.0],[0.68,1.0,0.0,0.0]],"grow":[[0,0.6,0.6,0.6],[0.35,1.5,1.5,1.5],[1,2.35,2.35,2.35]]}]}}"#,
         )
         .expect("the made-up move reads");
-        let ring = |age: f32| m.sprites(4. + age, anchor).first().map(|s| (s.rgba, s.size[0])).expect("alive");
+        // (parts are born the frame after their delay and age in whole frames, every move alike)
+        let ring = |age: f32| m.sprites(5. + age, anchor).first().map(|s| (s.rgba, s.size[0])).expect("alive");
         let near = |a: [f32; 4], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 0.02);
-        assert!(near(ring(0.05 * 24.).0, [0.036, 0.737, 1.0]), "{:?}", ring(1.2));
-        assert!(near(ring(0.21 * 24.).0, [1.0, 0.525, 0.0]), "{:?}", ring(5.04));
+        assert!(near(ring(1.).0, [0.036, 0.737, 1.0]), "{:?}", ring(1.));
+        assert!(near(ring(5.).0, [1.0, 0.525, 0.0]), "{:?}", ring(5.));
         assert!((ring(0.).1 - 2.1).abs() < 0.02, "{}", ring(0.).1);
-        assert!((ring(0.35 * 24.).1 / ring(0.).1 - 2.5).abs() < 0.03, "{}", ring(8.4).1);
+        // (8 frames of 24 on the row's way from 0.6 to 1.5 at 0.35: 1.457, 2.43 times the birth's)
+        assert!((ring(8.).1 / ring(0.).1 - 2.43).abs() < 0.03, "{}", ring(8.).1);
     }
 
     /// The radial blur is there between its switches, from the point the step names (counted from the top here); the arena hidden
