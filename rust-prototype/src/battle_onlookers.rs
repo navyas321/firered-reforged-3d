@@ -125,6 +125,8 @@ pub(super) fn ring(people: &[(i32, i32)], red: (i32, i32), toward: (i32, i32), v
     let step = 0.5_f32.to_radians();
     let clear = |at: Vec3, who: usize| view.shots.iter().all(|s| share(s.0, s.1, view.lens, at, view.body[who]) <= ONLOOKER_SHARE)
         && view.made.iter().all(|s| share(s.0, s.1, s.2, at, view.body[who]) <= ONLOOKER_SHARE);
+    // One too wide for every place does not stand by, and takes no place in the row: left in it, the others were laid about him.
+    row.retain(|&(who, _, _, radius)| (-360_i16..=360).any(|k| (0..=FURTHER).any(|out| clear(view.place(f32::from(k) * step, radius + f32::from(out)), who))));
     let open = |at: Vec3, placed: &[(usize, Vec3, f32)]| placed.iter().all(|p| p.1.distance(at) >= APART) && view.battlers.iter().all(|b| (at.x - b.x).hypot(at.z - b.z) >= FROM_BATTLERS);
     let free = |at: Vec3, who: usize, placed: &[(usize, Vec3, f32)]| clear(at, who) && open(at, placed);
     // From the left, each at its bearing or the next free one to the right of the one before in the picture.

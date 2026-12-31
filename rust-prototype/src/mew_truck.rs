@@ -377,7 +377,8 @@ mod switch_tests {
         assert!(roll(0.2) < 0.02 && (roll(0.4) - HANDS).abs() < 1e-6 && (roll(1.) - 1.).abs() < 1e-6);
         let step = |f: u32| roll(f as f32 / 90.) - roll((f - 1) as f32 / 90.);
         assert!((2..=36).all(|f| step(f) > step(f - 1)), "faster to the give");
-        assert!((38..=90).all(|f| step(f) < step(f - 1) && step(f) <= step(36) + 1e-6), "slower from it");
+        // (it leaves the give at the speed it reached it with, 2.5 ways a time; frame 36's step is the mean of the frame before it)
+        assert!((38..=90).all(|f| step(f) < step(f - 1) && step(f) <= 2.5 / 90. + 1e-6), "slower from it");
     }
 }
 
