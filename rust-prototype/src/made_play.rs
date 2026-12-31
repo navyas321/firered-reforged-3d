@@ -318,6 +318,39 @@ pub(super) struct MadeModel {
     looks: HashMap<String, Look>,
 }
 
+/// The effect models of the moves those in the battle can play, by file, with their looks (`move_look::hold_look_files`).
+#[derive(Resource, Default)]
+pub(super) struct HeldModels(pub HashMap<String, HashMap<String, Look>>);
+
+/// A held move model drawn once, unseen, when the battle opens; its count of pictures drawn.
+#[derive(Component)]
+pub(super) struct WarmModel(u32);
+
+const WARM_MODEL_PICTURES: u32 = 90;
+
+/// BUG-5e1a7c4a: each held move model is drawn once, unseen (a thousandth of its size), with its own materials, so that its drawing is
+/// in hand ahead of the move. VINE WHIP's vine was unseen for about five pictures of its first use (a reading: its pipeline was built
+/// then; the particle pieces had theirs from `move_look::warm`, the models none).
+pub(super) fn warm_models(mut c: Commands, held: Res<HeldModels>, server: Res<AssetServer>, mut warm: Query<(Entity, &mut WarmModel)>, mut drawn: Local<std::collections::HashSet<String>>) {
+    if held.0.is_empty() {
+        drawn.clear();
+    }
+    for (e, mut pictures) in &mut warm {
+        pictures.0 += 1;
+        if pictures.0 >= WARM_MODEL_PICTURES || held.0.is_empty() {
+            c.entity(e).despawn();
+        }
+    }
+    for (file, looks) in &held.0 {
+        if drawn.insert(file.clone()) {
+            let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("letsgo_effects/{file}")));
+            let at = Transform::from_translation(battle_stage::STAGE + Vec3::new(0., 0.6, 0.)).with_scale(Vec3::splat(0.001));
+            let model = MadeModel { handle: u32::MAX, file: file.clone(), motion: 0, clip: None, secs: 0., looks: looks.clone() };
+            c.spawn((model, WarmModel(0), SceneRoot(scene), at));
+        }
+    }
+}
+
 /// Gives an effect model's unshaded materials their own drawing, ahead of the swap that would light them as a Pokemon's
 /// (the model's parts come with its scene, a few frames after it).
 /// A part whose alpha follows its look's keys, from the alpha its own material had.
@@ -535,6 +568,25 @@ fn cut_taken(clip: Vec<View>, pair: Option<Vec<View>>, own: Stand, named: [Stand
 mod moves_stage_tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
+
+    #[test]
+    fn a_held_move_model_is_drawn_once_unseen_when_the_battle_opens() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        app.init_asset::<Scene>().init_resource::<HeldModels>().add_systems(Update, warm_models);
+        app.world_mut().resource_mut::<HeldModels>().0.insert("models/vine.glb".into(), HashMap::from([("vine".to_string(), Look::default())]));
+        app.update();
+        app.update();
+        let mut warm = app.world_mut().query_filtered::<(&MadeModel, &Transform), With<WarmModel>>();
+        let found: Vec<_> = warm.iter(app.world()).collect();
+        assert_eq!(found.len(), 1, "once, not every picture");
+        assert!(found[0].0.looks.contains_key("vine"), "with its own materials");
+        assert!(found[0].0.clip.is_none() && found[0].1.scale.max_element() < 0.01, "unseen");
+        for _ in 0..WARM_MODEL_PICTURES {
+            app.update();
+        }
+        assert_eq!(warm.iter(app.world()).count(), 0, "taken away again");
+    }
 
     #[test]
     fn a_model_before_the_lens_stands_ahead_of_the_camera() {
@@ -1106,7 +1158,7 @@ pub(super) fn draw(
         Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>, Without<InWorld>)>,
         Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, Without<InWorld>)>,
     ),
-    mut models_up: Query<(Entity, &mut MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>)>,
+    mut models_up: Query<(Entity, &mut MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<WarmModel>)>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     // The Pokemon, and their models' own points by name.
     (mut pokemon, parts, bones, meshes_up, mut left, mut stage_waited, pipelines, card, mut in_since, awaiting, own, glows, images): (Query<(Entity, &mut models::Character)>, Query<&Children>, Query<(&Name, &GlobalTransform)>, Query<(), With<Mesh3d>>, Local<Option<u32>>, Local<u32>, Option<Res<super::title_gate::PipelinesIdle>>, Option<Res<GpuUploads>>, Local<Option<u64>>, Awaiting, Query<&MeshMaterial3d<Glow>>, Res<Assets<Glow>>, Res<Assets<Image>>),
