@@ -5315,6 +5315,8 @@ def kind_dress(romfs, world, work, kind):
         extra['ground'] = ground_wear(romfs, world, work, entry, table)
         if 'lawn' in entry:
             extra['lawn'] = True
+        if 'sand_of' in entry:      # the FireRed tiles whose sand the floor's own second ground is (ground_wear)
+            extra['sand_of'] = entry['sand_of']
         if table.get('cliffs'):
             stairs, theirs = cliff_cuts(romfs, world, work, table['cliffs'])
             wear, rows = cliff_profiles(romfs, world, work, table['cliffs'])
@@ -5421,6 +5423,32 @@ def kind_ground(romfs, world, work, entry, table):
     return out
 
 
+def table_sand(romfs, world, work, table, ground, texdir, found):
+    """((the floor's donor, the copy `<floor>_sand` its number)): the floor material once more, its second ground the two pictures of the
+    sand Let's Go's own zone lays (dress.json `ground_from.sand`, BUG-5e1a7c2c: FireRed's cave sand is yellow, the floor's own second ground
+    is Rock Tunnel's grey); None, with one line, where the donor or a picture is not found."""
+    asked = table.get('ground_from', {}).get('sand')
+    source = asked and edge_source(romfs, world, work, asked)
+    wanted = None
+    if source:
+        model, settings, theirs = source[:3]
+        number = material_of(model, asked['material'])
+        maps = {m['slot']: m.get('picture') for m in settings[number].get('maps', ())} if number is not None else {}
+        pictures = [maps.get('GroundTex01'), maps.get('GroundTex02')]
+        files = [p and os.path.join(theirs, p + '.png') for p in pictures]
+        if all(f and os.path.isfile(f) for f in files):
+            for f in files:
+                shutil.copy(f, texdir)
+            textures, materials, told, a = made_gates.repictured(ground[0]['textures'], ground[0]['materials'], ground[1], found, pictures[0], '_sand', ('GroundTex01',))
+            textures, materials, told, b = made_gates.repictured(textures, materials, told, a, pictures[1], '', ('GroundTex02',))
+            ground[0]['textures'], ground[0]['materials'] = textures, materials      # in place: the roles keep this donor
+            wanted = (ground[0], told, ground[2]), b
+        let_go(source)
+    if wanted is None:
+        print("world: no sand of Let's Go's for a cave: its sand stays the floor's own second ground")
+    return wanted
+
+
 def ground_wear(romfs, world, work, entry, table):
     """[(donor, {role: (material, rows, repeat)})] of a kind's made ground: the floor's and the path's from the kind's own zone, the walls,
     lids and shores from the zone its rock (else the rows of `edges`) is cut from."""
@@ -5445,7 +5473,11 @@ def ground_wear(romfs, world, work, entry, table):
         if floor_at and model['materials'][floor_at[0]].get('values', {}).get('UV_tex02') == 2:
             # a ground FireRed lays apart in a cave is the floor material's second ground (sand), or our pale stone in a copy of it
             found, material, said, repeat = floor_at
-            roles['apart_sand'] = material, made_land.apart_rows(said), repeat
+            roles['apart_sand_own'] = material, made_land.apart_rows(said), repeat
+            sand = table_sand(romfs, world, work, table, ground, texdir, found)
+            if sand is not None:
+                ground, number = sand
+            roles['apart_sand'] = (number if sand is not None else material), made_land.apart_rows(said), repeat
             made_ice.saved(dict(pale_ground=made_ice.pale_picture()), texdir)
             textures, materials, told, number = made_gates.repictured(ground[0]['textures'], ground[0]['materials'], ground[1], found, 'pale_ground',
                                                                       '_pale', ('GroundTex01', 'GroundTex02'))
@@ -5741,6 +5773,10 @@ def snowed(world, zone, chosen):
     return dict(chosen, **wear), folder
 
 
+# FireRed's pale ground in a cave: no set and no floor of Let's Go's holds it, so it is a ground apart whatever its share of the cells
+APART_ANY_SHARE = ('pale',)
+
+
 def ground_of_place(world, zone, dress, under=(), cut=None, beyond_=()):
     """(the pieces of an added place's made ground, their files); ([], set()) where its kind has none. `cut`: the cells (x0, x1, z0, z1) it is
     cut to; `beyond_`: boxes of cells it keeps nothing over."""
@@ -5754,8 +5790,11 @@ def ground_of_place(world, zone, dress, under=(), cut=None, beyond_=()):
     apart = set()
     if zone.get('kind') == 'cave':      # a kind of floor laid apart: fewer half cells than the plain floor (G1)
         count = collections.Counter(role for _, role in half.values())
-        apart = {r for r in ('sand', 'pale') if 0 < count[r] < count['cave'] + count['ground'] and 'apart_' + r in chosen}
-        chosen.update({r: chosen['apart_' + r] for r in apart})
+        apart = {r for r in ('sand', 'pale') if count[r] and (r in APART_ANY_SHARE or count[r] < count['cave'] + count['ground']) and 'apart_' + r in chosen}
+        worn_as = {r: 'apart_' + r for r in apart}
+        if 'sand' in apart and zone.get('tileset') == dress.get('sand_of') and 'apart_sand_own' in chosen:      # FireRed's sand here is Rock Tunnel's
+            worn_as['sand'] = 'apart_sand_own'
+        chosen.update({r: chosen[w] for r, w in worn_as.items()})
     beach = made_ground.beaches(half) if 'beach' in chosen else set()      # sand against lawn wears the lawn's leaf rim (BUG-5e1a7c26)
     shapes = made_ground.beach_faces(shapes, beach)
     way = {}

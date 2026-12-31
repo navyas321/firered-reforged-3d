@@ -1,6 +1,7 @@
 """The made ground of an added place (FORM.md, "Added zones"), by rule from its zone file: a face over every half of every cell at its height
 (walked ground by its kind, a mass of rock's lid, the bed under water) and a closed wall on every side where two heights differ. Pure but for
 the material it is given to wear."""
+import collections
 from functools import cache
 import math
 import struct
@@ -871,6 +872,15 @@ def surface(zone, tops):
     floor = zone.get('floor')
     kind_at = lambda x, z: kinds.get(floor[z][x], plain) if floor else plain
     cave = zone.get('kind') == 'cave'
+
+    def ground_round(x, z):      # sand or pale where it is the commonest ground walked round a ladder's cell, a tie none (BUG-5e1a7c22)
+        around = collections.Counter(kind_at(a, b) for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))
+                                     if 0 <= b < len(cells) and 0 <= a < len(cells[b]) and cells[b][a] not in '# '
+                                     and kind_at(a, b) not in ('ladder', 'ladder_up')).most_common(2)
+        if around and (len(around) == 1 or around[0][1] > around[1][1]) and around[0][0] in ('sand', 'pale'):
+            return around[0][0]
+        return None
+
     stairs, falls = flights(zone), flights(zone, 'waterfall')
     past = carried(zone)
     far = steps(zone, past) if cave else {}
@@ -936,9 +946,10 @@ def surface(zone, tops):
                     around = [kind_at(a, b) for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))
                               if 0 <= b < len(cells) and 0 <= a < len(cells[b]) and cells[b][a] not in '# ' and not flat_hole(zone, a, b)]
                     kind = max(sorted(set(around)), key=around.count) if around else plain
-                here = [(h, kind)] * 2
+                floor_kind = ground_round(x, z) if cave and kind in ('ladder', 'ladder_up') else None
+                here = [(h, floor_kind or kind)] * 2
                 if cave and kind_at(x, z) == 'ladder':      # a ladder down stands in a pit in the cell's north half
-                    here = [(h - PIT, 'pit'), (h, plain)]
+                    here = [(h - PIT, 'pit'), (h, floor_kind or plain)]
             for half, (high, role) in enumerate(here):
                 for i in (2 * x, 2 * x + 1):
                     out[i, 2 * z + half] = round(high, 4), role
