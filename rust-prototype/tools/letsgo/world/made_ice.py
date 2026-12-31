@@ -162,7 +162,10 @@ def _model(entries):
     return dict(textures=names, materials=materials), settings
 
 
-def pale_picture():
+BAND = (0.744, 0.744, 0.721)      # FireRed's darker band of a pale floor (tile 0x281) over that floor (0x2FC), a channel each
+
+
+def pale_picture(tone=(1, 1, 1)):
     """The paler stone of a cave's floor (the ring round a gem's stone, the Dotted Hole's platform): flat pale stone, small flecks."""
     rng = random.Random(17)
     out = Image.new('RGB', (SIZE, SIZE), (222, 222, 212))
@@ -170,13 +173,13 @@ def pale_picture():
     for _ in range(420):
         x, y, wide = rng.randrange(SIZE), rng.randrange(SIZE), rng.randrange(2, 6)
         draw.ellipse((x, y, x + wide, y + wide), fill=rng.choice(((204, 204, 194), (212, 212, 202), (234, 234, 226))))
-    return out.convert('RGBA')
+    return out.point([round(v * t) for t in tone for v in range(256)]).convert('RGBA')
 
 
-def pale_material():
+def pale_material(tone=(1, 1, 1)):
     """(model of the material `stone_pale`, its settings, {name: picture})."""
     model, settings = _model([_entry('stone_pale', [('Texture01', 'stone_pale')])])
-    return model, settings, dict(stone_pale=pale_picture())
+    return model, settings, dict(stone_pale=pale_picture(tone))
 
 
 def material(snow=False):

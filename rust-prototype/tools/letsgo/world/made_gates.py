@@ -176,9 +176,9 @@ def parts(kind, length):
         return [('mark_face', (-0.49, 0.49, 0.0, 0.01, -0.49, 0.49))]
     if kind == 'floor_blot':      # NavelRock's round grey blotches (BUG-5e1a7c4c): one flat face over its two by two cells, cut by its own alpha
         return [('blot_face', (-0.5, 0.5, 0.008, 0.008, -0.5, 0.5))]
-    if kind == 'snow_lumps':      # FireRed's two lumps of snow, told by an outline: each body in a low collar of its blue (BUG-5e1a7c4b)
+    if kind == 'snow_lumps':      # FireRed's three lumps of snow leaning together (tiles 0x2CF, 0x2D7), each body in a low collar of its blue
         return [(name, Heap(x - r * wide, x + r * wide, -0.02, -0.02 + (top + 0.02) * high, z - r * wide, z + r * wide))
-                for x, z, r, top in ((-0.125, 0.05, 0.16, 0.13), (0.165, -0.09, 0.13, 0.1))
+                for x, z, r, top in ((0.002, -0.1565, 0.22, 0.18), (-0.128, 0.1435, 0.23, 0.19), (0.232, 0.1635, 0.15, 0.12))
                 for name, wide, high in (('snow', 1.0, 1.0), ('snow_rim', 1.3, 0.45))]
     if kind == 'pebble_heap':      # FireRed's small ice pebbles (BUG-5e1a7c34): five round heaps over its two by two cells, each on its shade
         return [part for x, z, r in ((-0.13, -0.19, 0.09), (0.24, -0.27, 0.1), (-0.03, 0.01, 0.1), (-0.34, 0.29, 0.07), (-0.04, 0.24, 0.08))

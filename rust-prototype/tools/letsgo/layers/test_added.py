@@ -704,3 +704,118 @@ def test_the_dress_s_wall_over_floor_is_fire_red_s_own(tileset, secondary, said)
     """BUG-5e1a7c6d: the figure the walls are held to is read from FireRed's own tiles."""
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'world', 'dress.json'), encoding='utf-8') as f:
         assert json.load(f)['wall_over_floor'][said] == pytest.approx(_fire_red_wall_over_floor(tileset, secondary), abs=0.02)
+
+
+def test_the_cells_fire_red_draws_white_on_icefall_s_walls_are_read_from_its_own_tiles():
+    """BUG-5e1a7c4b: snow covers every shut cell FireRed draws white, the rounded foot of a wall included."""
+    import wall_kinds
+    white = _fire_red_white('gTileset_SeafoamIslands', 'seafoam_islands')
+    assert {0x291, 0x355, 0x356} <= white and 0x2C6 not in white and 0x299 not in white
+    assert wall_kinds.SNOW_WHITE == white | {0x2D7}, 'and 0x2D7, a lump of snow on white'
+    place = real('icefall_cave_1f')
+    w = len(place['tiles'][0])
+    cells = ['#' * w] * (len(place['cells']) // w)
+    assert [17, 19] in wall_kinds.snow_white(place, cells), "the outer wall's rounded foot"
+
+
+def _fire_red_white(tileset, secondary):
+    """The metatiles FireRed's Icefall shuts a cell with that are white over seven tenths, drawn from the tileset's own files."""
+    import numpy as np
+    import struct
+    from PIL import Image
+    root = os.environ.get('FIRERED_POKEFIRERED') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'reference', 'pokefirered')
+    if not os.path.isdir(os.path.join(root, 'data/tilesets/secondary', secondary)):
+        pytest.skip("FireRed's tiles are not linked here")
+
+    def palette(path):
+        with open(path) as f:
+            lines = f.read().split('\n')
+        return [tuple(int(v) for v in lines[3 + i].split()) for i in range(int(lines[2]))]
+    primary, own = (os.path.join(root, 'data/tilesets', where) for where in ('primary/general', 'secondary/' + secondary))
+    palettes = [palette(os.path.join(primary, 'palettes/%02d.pal' % i)) for i in range(7)] + [palette(os.path.join(own, 'palettes/%02d.pal' % i)) for i in range(7, 13)]
+    sheets = []
+    for folder in (primary, own):
+        a = np.asarray(Image.open(os.path.join(folder, 'tiles.png')))
+        sheets.append([a[y:y + 8, x:x + 8] for y in range(0, a.shape[0], 8) for x in range(0, a.shape[1], 8)])
+    data = []
+    for folder in (primary, own):
+        with open(os.path.join(folder, 'metatiles.bin'), 'rb') as f:
+            data.append(f.read())
+
+    def white(metatile):
+        of, at = (data[0], metatile) if metatile < 640 else (data[1], metatile - 640)
+        out = np.zeros((16, 16, 3))
+        for k, entry in enumerate(struct.unpack_from('<8H', of, at * 16)):
+            tile, p = entry & 0x3ff, entry >> 12
+            sheet, tile = (sheets[0], tile) if tile < 640 else (sheets[1], tile - 640)
+            if tile >= len(sheet) or p >= len(palettes):
+                continue
+            a = sheet[tile][::-1 if entry >> 11 & 1 else 1, ::-1 if entry >> 10 & 1 else 1]
+            y0, x0 = k % 4 // 2 * 8, k % 2 * 8
+            colours = np.array(palettes[p], float)[a]
+            out[y0:y0 + 8, x0:x0 + 8] = np.where(((k >= 4) & (a == 0))[..., None], out[y0:y0 + 8, x0:x0 + 8], colours)
+        return float(((out * (0.2126, 0.7152, 0.0722)).sum(axis=2) > 215).mean()) >= 0.7
+    with open(os.path.join(root, 'data/layouts/layouts.json')) as f:
+        layouts = [l for l in json.load(f)['layouts'] if 'IcefallCave' in l.get('name', '')]
+    shut = set()
+    for layout in layouts:
+        with open(os.path.join(root, layout['blockdata_filepath']), 'rb') as f:
+            raw = f.read()
+        shut |= {word & 0x3ff for word in struct.unpack('<%dH' % (len(raw) // 2), raw) if word >> 10 & 3}
+    return {m for m in shut if white(m)}
+
+
+def test_the_band_of_a_pale_floor_is_fire_red_s_own_ratio_of_the_pale():
+    """BUG-5e1a7c22: Ruby Path B4F's band (tile 0x281) over its pale floor (0x2FC), a channel each, is made_ice.BAND."""
+    import made_ice
+    band, pale = _fire_red_mean('mt_ember', 0x281), _fire_red_mean('mt_ember', 0x2FC)
+    assert made_ice.BAND == pytest.approx([a / b for a, b in zip(band, pale)], abs=0.01)
+    place = real('mt_ember_ruby_path_b4f')
+    assert {c & 0x3FF for c in place['cells']} >= {0x281, 0x2FC}
+
+
+def _fire_red_mean(secondary, metatile):
+    """The mean colour of FireRed's metatile `metatile` of the tileset `secondary`, drawn from the tileset's own files."""
+    import numpy as np
+    import struct
+    from PIL import Image
+    root = os.environ.get('FIRERED_POKEFIRERED') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'reference', 'pokefirered')
+    if not os.path.isdir(os.path.join(root, 'data/tilesets/secondary', secondary)):
+        pytest.skip("FireRed's tiles are not linked here")
+
+    def palette(path):
+        with open(path) as f:
+            lines = f.read().split('\n')
+        return [tuple(int(v) for v in lines[3 + i].split()) for i in range(int(lines[2]))]
+    primary, own = (os.path.join(root, 'data/tilesets', where) for where in ('primary/general', 'secondary/' + secondary))
+    palettes = [palette(os.path.join(primary, 'palettes/%02d.pal' % i)) for i in range(7)] + [palette(os.path.join(own, 'palettes/%02d.pal' % i)) for i in range(7, 13)]
+    sheets = []
+    for folder_ in (primary, own):
+        a = np.asarray(Image.open(os.path.join(folder_, 'tiles.png')))
+        sheets.append([a[y:y + 8, x:x + 8] for y in range(0, a.shape[0], 8) for x in range(0, a.shape[1], 8)])
+    folder_, at = (primary, metatile) if metatile < 640 else (own, metatile - 640)
+    with open(os.path.join(folder_, 'metatiles.bin'), 'rb') as f:
+        data = f.read()
+    out = np.zeros((16, 16, 3))
+    for k, entry in enumerate(struct.unpack_from('<8H', data, at * 16)):
+        tile, p = entry & 0x3ff, entry >> 12
+        sheet, tile = (sheets[0], tile) if tile < 640 else (sheets[1], tile - 640)
+        if tile >= len(sheet) or p >= len(palettes):
+            continue
+        a = sheet[tile][::-1 if entry >> 11 & 1 else 1, ::-1 if entry >> 10 & 1 else 1]
+        y0, x0 = k % 4 // 2 * 8, k % 2 * 8
+        colours = np.array(palettes[p], float)[a]
+        out[y0:y0 + 8, x0:x0 + 8] = np.where(((k >= 4) & (a == 0))[..., None], out[y0:y0 + 8, x0:x0 + 8], colours)
+    return [float(v) for v in out.reshape(-1, 3).mean(axis=0)]
+
+
+def test_tanoby_key_s_wall_over_its_sand_floor_is_fire_red_s_own():
+    """BUG-5e1a7c6d: its walls over its sand (tile 0x2FC), the figure dress.json holds (wall_over_sand)."""
+    place = real('tanoby_key')
+    width = len(place['tiles'][0])
+    walls = [c & 0x3FF for c in place['cells'] if c >> 10 & 3 and (c & 0x3FF) >= 640]
+    often = [m for m in walls if walls.count(m) >= 5]
+    assert width and often
+    light = lambda m: sum(a * b for a, b in zip(_fire_red_mean('digletts_cave', m), (0.2126, 0.7152, 0.0722)))
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'world', 'dress.json'), encoding='utf-8') as f:
+        assert json.load(f)['wall_over_sand']['digletts_cave'] == pytest.approx(sum(map(light, often)) / len(often) / light(0x2FC), abs=0.015)
