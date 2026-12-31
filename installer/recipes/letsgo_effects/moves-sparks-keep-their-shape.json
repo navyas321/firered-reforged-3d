@@ -1,0 +1,7 @@
+{
+  "id": "moves-sparks-keep-their-shape",
+  "areas": "all",
+  "changes": "A move's flying sparks are small glowing shapes, not big flat squares (HYPER BEAM, TRI ATTACK's fire and others)",
+  "gains": "move sparks without square edges",
+  "at": "2.2.13"
+}

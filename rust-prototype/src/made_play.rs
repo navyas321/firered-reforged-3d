@@ -1607,6 +1607,15 @@ pub(super) fn shows_nothing(alpha: f32, erode: Option<[f32; 2]>, near: f32) -> b
     }
 }
 
+/// Whether a sprite has nothing to draw, told by the picture it wears.
+pub(super) fn sprite_shows_nothing(alpha: f32, erode: Option<[f32; 2]>, near: f32, cut: bool, second: Option<&made_move::Picture>) -> bool {
+    // Under the cut two added pictures pass one together, so a particle of no alpha still draws where they do (made_material's shader).
+    if cut && erode.is_none() && second.is_some_and(|s| s.joined() == 1.) {
+        return near <= 0.;
+    }
+    shows_nothing(alpha, erode, near)
+}
+
 /// Lays `sprites`, each with the emitters of its file, on the entities of the frame before (`live`) as far as they go; new ones are
 /// spawned with `mark` beside them and those left over are hidden. `root`: the asset folder their pictures' paths start from.
 #[allow(clippy::too_many_arguments)]
@@ -1642,7 +1651,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let cover = cover_of(&s, files, emitter, tied, &covers);
         // A card at the lens melts, where its emitter says how near (BILL's scene).
         let near = emitter.near_fade.map_or(1., |fade| made_move::near_fade_at(fade, camera.translation.distance(Vec3::from(s.pos))));
-        if shows_nothing(s.rgba[3], s.erode, near) {
+        if sprite_shows_nothing(s.rgba[3], s.erode, near, s.cut, picture.second.as_deref()) {
             continue;
         }
         // (a wearing part's alpha is how far its picture is worn, not how much of it is seen: what the lens melts is what is left)
@@ -3068,6 +3077,18 @@ mod tests {
     fn a_wearing_part_that_is_whole_is_laid() {
         let (_, _, told) = laid_sprite(Blend::Add, None, false, false, false, 0., Some([1., 1.]));
         assert_eq!(told, [(0., 2.)]);
+    }
+
+    #[test]
+    fn a_cut_sprite_of_no_alpha_still_draws_what_its_two_pictures_add_up_to() {
+        // HYPER BEAM's `tubu` (ew063_hit_under): the particle's alpha is one value, nothing; the shape is its two pictures.
+        let second: made_move::Picture = serde_json::from_str(r#"{"file":"cloud","across":1,"down":1,"frames":1,"join":"add"}"#).unwrap();
+        let multiplied: made_move::Picture = serde_json::from_str(r#"{"file":"cloud","across":1,"down":1,"frames":1}"#).unwrap();
+        assert!(!sprite_shows_nothing(0., None, 1., true, Some(&second)));
+        assert!(sprite_shows_nothing(0., None, 0., true, Some(&second)), "melted at the lens");
+        assert!(sprite_shows_nothing(0., None, 1., true, Some(&multiplied)), "one picture times another never passes one");
+        assert!(sprite_shows_nothing(0., None, 1., true, None));
+        assert!(sprite_shows_nothing(0., None, 1., false, Some(&second)));
     }
 
     #[test]
