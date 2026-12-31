@@ -491,6 +491,8 @@ pub(super) struct ZoneRead {
     heals: Vec<firered_native_prototype::world_zone::Heal>,
     taken: Vec<([f32; 3], Cell)>,
     sky: bool,
+    /// Its file says sky: its own sheet of water is noted as its sea (`OpenWater`).
+    open: bool,
     barred: Vec<(String, Vec3, Vec<Cell>)>,
 }
 
@@ -531,7 +533,8 @@ fn read_zone(folder: &std::path::Path, zone: &str, offset: Cell, form: Option<&s
         error!("zone {zone}: its gates: {e}");
         Vec::new()
     }).into_iter().map(|(file, at, cells)| (file, Vec3::from(at), cells)).collect();
-    Some(ZoneRead { model, placed, clip, doors, healers, heals, taken, sky, barred })
+    let open = firered_native_prototype::world_zone::says_sky(folder, zone);
+    Some(ZoneRead { model, placed, clip, doors, healers, heals, taken, sky, open, barred })
 }
 
 /// The read of a zone: the one done on the walk up, else done now.
@@ -561,7 +564,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
         let from = std::time::Instant::now();
         match take_read(reads_ahead, folder, &zone, offset, m.layout_showing()) {
             None => {}
-            Some(ZoneRead { model, placed, clip, doors, healers, heals, taken, sky, barred }) => {
+            Some(ZoneRead { model, placed, clip, doors, healers, heals, taken, sky, open, barred }) => {
                 // A zone that only meets the place stood on (`hold_plain_neighbours`); a place's own two halves are not.
                 let beside = laid.map_or(zone.as_str(), |l| l.place_of(&zone)) != m.id;
                 let pieces = placed.iter().filter(|p| p.file != model).count();
@@ -657,6 +660,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     }
                     if sky {
                         root.insert(UnderSky);
+                    }
+                    if open {
+                        root.insert(OpenWater);
                     }
                     if let Some((_, cells)) = gate {
                         root.insert(ZoneGate(cells.clone()));
@@ -781,6 +787,11 @@ pub(super) fn show_appearing(session: Res<super::persistence::Session>, s: Res<S
 /// A model or piece of a zone under the open sky: Let's Go's cloud shadows fall on it (letsgo_material::swap).
 #[derive(Component)]
 pub(super) struct UnderSky;
+
+/// A model or piece of a zone whose file says it lies under the sky: its own sheet is noted as the zone's sea even where the zone is
+/// lit as a room (a harbour: the SEAGALLOP's crossing wears it, BUG-5e1a7c7d).
+#[derive(Component)]
+pub(super) struct OpenWater;
 
 /// A gate's model as it stands: the cells it shuts, in the drawn place's frame.
 #[derive(Component)]
@@ -1630,6 +1641,21 @@ mod tests {
 
     /// The maker stands Let's Go's door leaf as a piece that names its door (FORM.md); its own clip moves bones no made model has, so the
     /// game takes it out of the doorway while the player is at the door.
+    /// BUG-5e1a7c7d: the harbour rooms are lit as rooms and their files say the sky is over them. Their water was noted nowhere, and the
+    /// crossing lay on a flat grey-blue.
+    #[test]
+    fn a_room_whose_file_says_sky_marks_its_model_and_pieces_for_their_water() {
+        for (says, marked) in [(r#""light": "room", "sky": true"#, 2), (r#""light": "room""#, 0), (r#""light": "default", "sky": true"#, 2)] {
+            let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+                std::fs::create_dir_all(world.join("zones")).unwrap();
+                std::fs::write(world.join("zones").join("pallet.json"), format!("{{{says}}}")).unwrap();
+                std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [{"model": "pieces/tree.glb", "at": [8.5, 0, 4.5]}]}"#).unwrap();
+            });
+            let w = app.world_mut();
+            assert_eq!(w.query_filtered::<(), (With<SceneRoot>, With<OpenWater>)>().iter(w).count(), marked, "{says}");
+        }
+    }
+
     #[test]
     fn only_a_zone_under_the_open_sky_marks_its_model_and_pieces_for_the_clouds() {
         for (light, marked) in [("default", 2), ("room", 0), ("dungeon", 0)] {

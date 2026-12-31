@@ -6,8 +6,8 @@ import json
 import os
 
 
-def lay(place, zone, plan):
-    """Moves the nurse in `plan` (whoever had her spot takes hers) and returns the PC {"cell", "from"}; None where there is no such rule to lay."""
+def keeper(place, zone):
+    """(the nurse's event, Let's Go's people spot behind the counter straight north of its heal spot) of a Center, else None."""
     heal = next((s for s in zone["spots"] if s["kind"] == "heal"), None)
     nurse = next(("npc:%d" % n["local_id"] for n in place.get("npcs", []) if n.get("graphics") == "OBJ_EVENT_GFX_NURSE"), None)
     if heal is None or nurse is None:
@@ -16,7 +16,16 @@ def lay(place, zone, plan):
     behind = [s for s in zone["spots"] if s["kind"] == "person" and s["cell"][0] == x and s["cell"][1] < z]
     if not behind:
         return None
-    spot = max(behind, key=lambda s: s["cell"][1])
+    return nurse, max(behind, key=lambda s: s["cell"][1])
+
+
+def lay(place, zone, plan):
+    """Moves the nurse in `plan` (whoever had her spot takes hers) and returns the PC {"cell", "from"}; None where there is no such rule to lay."""
+    kept = keeper(place, zone)
+    if kept is None:
+        return None
+    nurse, spot = kept
+    x = spot["cell"][0]
     at = tuple(spot["cell"])
     held = next((k for k, c in plan.cells.items() if c == at and k != nurse), None)
     if held and nurse in plan.cells:

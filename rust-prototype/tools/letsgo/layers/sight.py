@@ -207,6 +207,7 @@ def found(layer, place, zone, seen_at, field=None):
     theirs = ({(x, y) for y, row in enumerate(place["tiles"]) for x in range(width) if not (place["cells"][y * width + x] >> 10) & 3}
               if place.get("cells") else set())
     moved, left = [], []
+    fits = anchors.sided(place, cells)      # a Center's people keep FireRed's side of the nurse wherever they are moved
     held = _held(place, field, theirs)
     hand = set(layer.get("hand", ()))      # a row's cell of a final file is the last word (D-1876)
     for ident in sorted((k for k in cells if k.startswith("npc:") and k not in hand), key=lambda k: int(k[4:])):
@@ -265,7 +266,7 @@ def found(layer, place, zone, seen_at, field=None):
                    and not any(w in str(m.get("graphics", "")) for w in LOW_THINGS + ("ITEM_BALL",))
                    and abs(m["at"][0] - n["at"][0]) + abs(m["at"][1] - n["at"][1]) == 1 and beside(cells[k], here)]
         for c in sorted(far, key=lambda c: (not all(beside(c, o) for o in company), far[c], c[1] != here[1], c[1], c[0])):
-            if c == here or c in nobody or c in scripted or (c[0], c[1] + 1) in trees | (others - set(warps.values())):
+            if c == here or c in nobody or c in scripted or not fits(ident, c) or (c[0], c[1] + 1) in trees | (others - set(warps.values())):
                 continue
             if parts(open_ - (others - set(warps.values())), c, goals):      # a ball too: until it is picked up it stands in the way
                 continue
@@ -307,7 +308,7 @@ def found(layer, place, zone, seen_at, field=None):
         taken = {v for k, v in cells.items() if k != ident} | doors | gates | lines
         near = {(x + dx, y + dy): pocket[(x, y)] + 1 for x, y in sorted(pocket, key=lambda p: -pocket[p]) for dx, dy in anchors.STEPS}
         own = layer["cells"]
-        for c in sorted((c for c in near if c in free and c not in taken), key=lambda c: (near[c], c[1] != here[1], c[1], c[0])):
+        for c in sorted((c for c in near if c in free and c not in taken and fits(ident, c)), key=lambda c: (near[c], c[1] != here[1], c[1], c[0])):
             joined = [(c[0] + dx, c[1] + dy) for dx, dy in anchors.STEPS if (c[0] + dx, c[1] + dy) in walked]
             if any(n not in pocket for n in joined) or not seen_at(c, False):      # a cell that would lead round a gate or a wall is none
                 continue
@@ -344,7 +345,7 @@ def found(layer, place, zone, seen_at, field=None):
         leader = str(n.get("script", "")).upper().endswith(anchors.LEADERS)
         for spot in sorted(rows, key=lambda r: (abs(r["cell"][0] - here[0]) + abs(r["cell"][1] - here[1]), r["cell"][1], r["cell"][0])):
             c = tuple(spot["cell"])
-            if c == here or c not in walked or not seen_at(c, False):
+            if c == here or c not in walked or not seen_at(c, False) or not fits(ident, c):
                 continue
             if not any((c[0] + dx, c[1] + dy) in reached for dx, dy in anchors.STEPS):
                 continue

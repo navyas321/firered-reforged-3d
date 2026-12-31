@@ -46,6 +46,13 @@ const CROWN_AT: f32 = 0.696;
 /// The back wall's blue (its alpha is the one number to move if it reads as plastic; under 0.34 it is not seen), and the streaks' cover.
 const GLASS_TINT: [u8; 4] = [70, 180, 215, 107];
 const STREAK: f32 = 0.85;
+/// The tray under the foot, in the outline and slant of the game console the desk model has there (x, z in the game's coordinates, a
+/// hair outside the console's own 0.04 high outline), so that none of its blue and red ends shows (BUG-5e1a7c79). Its height with its
+/// rim; the dock behind starts at z 21.80.
+const TRAY: [[f32; 2]; 13] = [[4.392, 22.026], [4.482, 21.866], [4.509, 21.842], [4.529, 21.837], [4.564, 21.844], [5.022, 22.109],
+    [5.052, 22.155], [5.044, 22.192], [4.963, 22.333], [4.918, 22.363], [4.880, 22.356], [4.421, 22.091], [4.392, 22.045]];
+const TRAY_TALL: f32 = 0.046;
+const TRAY_RIM: f32 = 0.006;
 /// The egg's foot, in the blanket.
 const EGG_FOOT: f32 = 0.12;
 
@@ -147,6 +154,11 @@ fn case(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<Stan
     };
     let up = |y: f32| Transform::from_xyz(0., y, 0.);
     let ring = |major: f32, minor: f32| Mesh::from(Torus { minor_radius: minor, major_radius: major });
+    // The tray, with a small rim round its top.
+    let outline: Vec<Vec2> = TRAY.iter().map(|p| Vec2::from(*p) - Vec2::from(CASE_AT)).collect();
+    put(slab(&outline, TRAY_TALL), &violet, up(0.));
+    let edge: Vec<Vec3> = outline.iter().chain(outline.first()).map(|p| Vec3::new(p.x, TRAY_TALL, p.y)).collect();
+    put(tube(&edge, TRAY_RIM, 8), &violet, up(0.));
     // The foot, its two lights on the front, and the warm floor the blanket lies on.
     put(Cylinder::new(FOOT_RADIUS, GLASS_FOOT).mesh().resolution(48).into(), &yellow, up(GLASS_FOOT / 2.));
     put(ring(GLASS_RADIUS + 0.008, 0.016), &violet, up(GLASS_FOOT));
@@ -277,6 +289,27 @@ mod tests {
             }
         }
         assert!(blended.len() > 1, "the glass shines");
+    }
+
+    /// BUG-5e1a7c79: the desk's own game console lies under the case and its blue and red ends stuck out from under the foot. A low tray in
+    /// its outline and slant covers it, clear of the dock behind (z 21.80). The outline is the console's own, read from the room's model
+    /// (component of `bm_switch01_01`, 0.04 high), in the game's coordinates.
+    #[test]
+    fn no_point_of_the_console_shows_from_under_the_case() {
+        const CONSOLE: [[f32; 2]; 13] = [[4.400, 22.027], [4.488, 21.871], [4.512, 21.849], [4.529, 21.844], [4.561, 21.851], [5.018, 22.115],
+            [5.044, 22.156], [5.037, 22.189], [4.956, 22.329], [4.915, 22.356], [4.883, 22.349], [4.426, 22.085], [4.400, 22.044]];
+        // The tray: what is low and solid and reaches past the foot.
+        let tray: Vec<Vec2> = parts().into_iter()
+            .filter(|p| p.0.alpha_mode == AlphaMode::Opaque && p.1.iter().all(|v| v.y <= 0.06) && p.1.iter().any(|v| v.x.hypot(v.z) > FOOT_RADIUS + 0.02))
+            .flat_map(|p| p.1.into_iter().map(|v| Vec2::new(v.x + CASE_AT[0], v.z + CASE_AT[1])))
+            .collect();
+        assert!(!tray.is_empty(), "no tray under the foot");
+        for at in CONSOLE.map(Vec2::from) {
+            // (inside the tray's outline: from no side does the whole tray lie to one hand of it)
+            let out = (0..360).any(|d| { let way = Vec2::from_angle((d as f32).to_radians()); tray.iter().all(|t| (*t - at).dot(way) < 0.) });
+            assert!(!out, "the console's {at} shows past the tray");
+        }
+        assert!(tray.iter().all(|t| t.y >= 21.80), "into the dock");
     }
 
     /// Whether the ray from `from` along `way` meets the triangle.

@@ -124,6 +124,41 @@ pub(crate) fn patch(profile: &[(f32, f32)], from: f32, to: f32, steps: usize) ->
         .with_inserted_indices(Indices::U32(indices))
 }
 
+/// A flat slab on the outline `corners` (x, z; round in either direction, no dent), from y 0 up to `tall`: its top and its sides.
+pub(crate) fn slab(corners: &[Vec2], tall: f32) -> Mesh {
+    let middle = corners.iter().sum::<Vec2>() / corners.len() as f32;
+    let (mut at, mut normals, mut uvs, mut indices) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut face = |points: &[Vec3], out: Vec3| {
+        let first = at.len() as u32;
+        for p in points {
+            at.push(p.to_array());
+            normals.push(out.to_array());
+            uvs.push([0.0f32; 2]);
+        }
+        for i in 1..points.len() as u32 - 1 {
+            // (outward winding, whichever way round the outline is given)
+            let turned = (points[i as usize] - points[0]).cross(points[i as usize + 1] - points[0]).dot(out) < 0.;
+            let (a, b) = if turned { (i + 1, i) } else { (i, i + 1) };
+            indices.extend([first, first + a, first + b]);
+        }
+    };
+    let up = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
+    face(&corners.iter().map(|&p| up(p, tall)).collect::<Vec<_>>(), Vec3::Y);
+    for (i, &a) in corners.iter().enumerate() {
+        let b = corners[(i + 1) % corners.len()];
+        let mut out = (b - a).perp().normalize_or_zero();
+        if out.dot((a + b) / 2. - middle) < 0. {
+            out = -out;
+        }
+        face(&[up(a, 0.), up(b, 0.), up(b, tall), up(a, tall)], Vec3::new(out.x, 0., out.y));
+    }
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_indices(Indices::U32(indices))
+}
+
 /// The egg by rule: its foot at y 0, its tip at `EGG_TALL`.
 pub(crate) fn rule_egg() -> (Vec<[f32; 3]>, Vec<u32>) {
     const RINGS: usize = 32;
