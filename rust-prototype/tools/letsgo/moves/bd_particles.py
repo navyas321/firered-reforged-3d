@@ -1238,6 +1238,13 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
             tilt = [_n(turn.get(a, 0.0) * 3.14159265 / 180) for a in 'xyz']
             if any(tilt):
                 e['tilt'] = tilt
+        # A sphere sized unevenly is turned as its shape is (BUG-5e1a7c55, PERISH SONG's notes: long ahead of the user, not
+        # up through him); one alike in every way is the same however it is turned. y and z mirrored, as every turn is.
+        if e['shape'] in ('sphere', 'ball') and max(e['radius']) - min(e['radius']) > 0.05:
+            turn = shape.get('m_Rotation') or {}
+            tilt = [_n(turn.get(a, 0.0) * m * 3.14159265 / 180) + 0.0 for a, m in zip('xyz', (1, -1, -1))]
+            if any(tilt):
+                e['tilt'] = tilt
         if e['shape'] == 'donut':
             e['tube'] = _n(shape.get('donutRadius', 0.2) * UNIT)
         if e['shape'] == 'cone':
