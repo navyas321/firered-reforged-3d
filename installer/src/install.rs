@@ -2492,6 +2492,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             crate::goes_on::begin(work, dir, s);
         }
         let mut cmd = letsgo_import_cmd(work, &romfs, scripts, whole);
+        keep_reading(&mut cmd, dir, fingerprint.as_deref());
         if beside.live() {
             cmd.env("FR3D_IMPORT_CLAIMS", claims_dir(work));
         } else {
@@ -2831,6 +2832,26 @@ fn letsgo_import_cmd(work: &Path, romfs: &Path, scripts: &[&str], whole: bool) -
     cmd
 }
 
+/// The world's step 1 reads all of the player's Let's Go game and FireRed's data: minutes of every update that changed neither, nor the reader.
+/// Its result is kept beside the unpacked game, one folder for these files (`fingerprint`), and taken again while everything it was read from is
+/// as it was (read_cache.py; the files it writes are the same). A game file that changed leaves the old folder, which goes.
+fn keep_reading(cmd: &mut std::process::Command, install: &Path, fingerprint: Option<&str>) {
+    let Some(fingerprint) = fingerprint else {
+        cmd.env_remove("FR3D_WORLD_READ_CACHE");
+        cmd.env_remove("FR3D_WORLD_READ_WHOLE");
+        return;
+    };
+    let root = install.join(crate::romfs_cache::FOLDER).join("world-reading");
+    let name = sha1_smol::Sha1::from(fingerprint.as_bytes()).digest().to_string()[..16].to_string();
+    for other in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+        if other.file_name() != name.as_str() {
+            let _ = std::fs::remove_dir_all(other.path());
+        }
+    }
+    cmd.env("FR3D_WORLD_READ_CACHE", root.join(name));
+    cmd.env("FR3D_WORLD_READ_WHOLE", "1");
+}
+
 /// The scripts alone, in that order (recipes.json names each group's).
 pub const LETSGO_SCRIPTS: [&str; 8] = [STAGES[0].0, STAGES[1].0, STAGES[2].0, STAGES[3].0, STAGES[4].0, STAGES[5].0, STAGES[6].0, STAGES[7].0];
 const POKEMON_STAGE: &str = "Pokémon";
@@ -3053,6 +3074,23 @@ fn payload_top_names(archive: &mut payload::Archive) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_world_s_reading_is_kept_for_these_game_files_and_the_old_ones_go() {
+        let t = tempfile::tempdir().unwrap();
+        let env = |cmd: &std::process::Command, key: &str| cmd.get_envs().find(|(k, _)| *k == key).and_then(|(_, v)| v.map(std::ffi::OsString::from));
+        let root = t.path().join(".setup-cache/world-reading");
+        let mut cmd = std::process::Command::new("x");
+        super::keep_reading(&mut cmd, t.path(), Some("size=1"));
+        let first = std::path::PathBuf::from(env(&cmd, "FR3D_WORLD_READ_CACHE").unwrap());
+        assert!(first.starts_with(&root) && env(&cmd, "FR3D_WORLD_READ_WHOLE").is_some());
+        std::fs::create_dir_all(&first).unwrap();
+        super::keep_reading(&mut cmd, t.path(), Some("size=1"));
+        assert!(first.is_dir(), "the same files keep their reading");
+        super::keep_reading(&mut cmd, t.path(), Some("size=2"));
+        assert!(!first.exists() && std::path::PathBuf::from(env(&cmd, "FR3D_WORLD_READ_CACHE").unwrap()) != first);
+        super::keep_reading(&mut cmd, t.path(), None);
+        assert!(env(&cmd, "FR3D_WORLD_READ_CACHE").is_none() && env(&cmd, "FR3D_WORLD_READ_WHOLE").is_none());
+    }
     #[test]
     fn lets_gos_effects_made_again_keep_brilliant_diamonds_made_moves() {
         let dir = std::env::temp_dir().join(format!("fr3d-bdmoves-{}", std::process::id()));
