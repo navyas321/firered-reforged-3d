@@ -253,13 +253,20 @@ SPHERE_PARTS = (
 )
 
 
+# How a burst is dealt to a circle's equal parts (BUG-5e1a7bf6, design superpower-bolts; the meaning from public descriptions of the
+# same particle library, not Let's Go's own program): 0 all parts at once, a burst bears count x parts; else it bears the count alone,
+# each particle at one part by chance, or at the next in turn.
+DEALT = 0x874
+DEALT_AS = {1: 'chance', 2: 'next'}
+
+
 def emitter(name, block):
     e = {'name': name, 'delay': _i(block, 0x7f4), 'duration': _i(block, 0x7fc), 'count': _f(block, 0x800), 'every': _i(block, 0x808) + 1,
          'life': _i(block, 0x8b8), 'life_random': round(_i(block, 0x8bc) / 100, 4),
          'size': _three(block, 0x9c0), 'size_random': [round(v / 100, 4) for v in _three(block, 0x9cc)],
          'speed': _f(block, 0x964), 'push': _f(block, 0x968), 'direction': _three(block, 0x96c),
          'radius': _three(block, 0x85c), 'position_random': _f(block, 0x810), 'follows': block[0x753] != 1}
-    if block[0x838] == 2:               # the circle in equal parts, their number at 0x880: a burst is one to each (a reading)
+    if block[0x838] == 2 and not _i(block, DEALT):    # the circle in equal parts, their number at 0x880: a burst is one to each (a reading)
         e['count'] *= max(1, _i(block, 0x880))
     if block[0x838] == 6 and 'sphere_parts' in ON and block[0x83d] > 1:
         # A ball in equal parts, their number at 0x83d: one emission bears one particle at each, the count word does not multiply it
@@ -286,6 +293,12 @@ def emitter(name, block):
         e['outward'] = _f(block, 0x97c)
     if block[0x838] == 2 and _i(block, 0x880) > 1:      # in equal parts about the circle, so a burst stands one at each (BUG-5e1a7c27)
         e['parts'] = _i(block, 0x880)
+        if _i(block, DEALT) in DEALT_AS:
+            e['parts_pick'] = DEALT_AS[_i(block, DEALT)]
+    if block[0x838] == 2 and block[0x839] == 1 and _f(block, 0x840) >= 6.28:    # each burst's circle starts at an angle by chance
+        e['parts_start'] = 'chance'
+    if block[0x838] == 2 and _f(block, 0x84c):       # each particle is thrown up to this many radians either way along the circle
+        e['parts_scatter'] = round(_f(block, 0x84c), 4)
     if _f(block, 0xd8):         # the particle is drawn this far (game units) toward the eye: its program adds it to the view depth
         e['toward_eye'] = round(_f(block, 0xd8), 3)
     if 'card_hang' in ON and (_f(block, 0xd0) or _f(block, 0xd4)):    # the card hangs by half this share of its size
@@ -430,7 +443,7 @@ def keyed(e, tag, body, block):
     keys = keys_of(body, wide)
     if not keys:
         return
-    if field == 'count_over' and block[0x838] == 2:     # the circle in equal parts, as the constant's: one to each
+    if field == 'count_over' and block[0x838] == 2 and not _i(block, DEALT):     # the circle in equal parts, as the constant's: one to each
         keys = [[f, v * max(1, _i(block, 0x880))] for f, v in keys]
     elif field == 'tilt_over':                          # the keys are degrees, the block's own turn radians
         keys = [[k[0]] + [round(math.radians(v), 4) + 0.0 for v in k[1:]] for k in keys]

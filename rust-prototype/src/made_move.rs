@@ -116,7 +116,7 @@ pub struct Step {
     pub erate: f32,
     pub on: u32,
     pub relative: u32,
-    /// `move_to`: which of x, y and z the body goes along (1) or keeps (0); not said, all three.
+    /// `move_to`, `particle_place`, `model_place`: which of x, y and z the body or the set goes to (1) or keeps (0); not said, all three.
     pub axes: Option<[f32; 3]>,
     /// `particle_drift`: how far up the set's particles drift over the step's frames, in the move's centimetres.
     #[serde(default)]
@@ -502,6 +502,12 @@ pub struct Emitter {
     pub arc_from: f32,
     /// Let's Go: a circle in this many equal parts, one particle to each in turn (0: each by chance).
     pub parts: u32,
+    /// Let's Go: a particle's part of them: `chance`, `next` (each born takes the next); none: by its place in its burst.
+    pub parts_pick: String,
+    /// Let's Go: `chance`: each burst's parts are turned by a chance of their own.
+    pub parts_start: String,
+    /// Let's Go: each particle thrown up to this many radians either way along the circle.
+    pub parts_scatter: f32,
     /// Let's Go: a line's own length and centre (-1: from the node on, 0: about it, 1: up to it); none: the radius says the line.
     pub line: Option<[f32; 2]>,
     /// Let's Go: the line in this many equal parts, each particle born taking the next one up (0: each by chance).
@@ -1538,6 +1544,25 @@ fn point_of(points: &[[f32; 6]], r: f32) -> ([f32; 3], [f32; 3]) {
 
 /// Which one born of its loop a particle is, from 0 up, by the number `births` gave it (`count` to a wave; a later burst's and
 /// one born by rate or by the way gone count from their own first).
+/// Where on a circle in equal parts the particle `index` stands, as a share of the circle. `turner` gives whose chances it takes.
+fn part_turn(e: &Emitter, handle: u32, turner: impl Fn(u32) -> u32, index: u32) -> f32 {
+    let count = (e.count.round() as u32).max(1);
+    let by_chance = |d: u32, of: u32| roll(handle, turner(d), of, d);
+    let part = match e.parts_pick.as_str() {
+        "chance" => ((by_chance(45, index) * e.parts as f32) as u32).min(e.parts - 1),
+        "next" => born_number(index, count) % e.parts,
+        _ => index % e.parts,
+    };
+    let mut share = part as f32 / e.parts as f32;
+    let start = e.parts_start == "chance";
+    if start {
+        // (one for the whole burst)
+        share += by_chance(46, index - born_number(index, count) % count);
+    }
+    share += (by_chance(47, index) - 0.5) * 2. * e.parts_scatter / std::f32::consts::TAU;
+    if start || e.parts_scatter != 0. { share.rem_euclid(1.) } else { share }
+}
+
 fn born_number(index: u32, count: u32) -> u32 {
     let n = index % 100_000;
     match n {
@@ -1873,11 +1898,6 @@ impl Made {
         frame >= self.end || self.steps.iter().filter(|s| s.what == "field_fog" && s.at <= frame).last().is_none_or(|s| s.reset != 0 || s.visible != 0)
     }
 
-    /// A move of Let's Go's own files (Brilliant Diamond's are read as its screen's).
-    pub fn lets_go(&self) -> bool {
-        !self.screen
-    }
-
     pub fn seen_by(&self, user: usize) -> &Made {
         self.foe.as_deref().filter(|_| user & 1 == 1).unwrap_or(self)
     }
@@ -2029,7 +2049,8 @@ impl Made {
     /// globe: from the ground it was at the eye's height, and out of the picture.
     fn carried(&self, frame: f32) -> f32 {
         let off = self.steps.iter().filter(|s| s.what == "float" && s.who == 1 && s.at <= frame).last().is_some_and(|s| s.on != 0);
-        if !off {
+        // Two bodies on one ground line (WATERFALL) keep their view and their models on the ground (design/seismic-toss-design-1231.md B4).
+        if !off || self.one_ground_line().is_some() {
             return 0.;
         }
         self.stage(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).offset[1][1].max(0.)
@@ -2219,12 +2240,17 @@ impl Made {
 
     /// When the user's own attack clip starts.
     pub fn attack_secs(&self, turn: u8) -> f32 {
+        self.attack_step(turn).unwrap_or(0.)
+    }
+
+    /// The moment of hit `turn`'s step that asks the user's attack, seconds into the look; None where no step asks one.
+    pub fn attack_step(&self, turn: u8) -> Option<f32> {
         let (from, to) = self.span(turn);
         let in_look = |s: &&Step| s.who == 0 && s.at >= from && s.at <= to;
         // Without an attack step, a clip asked by an attack's number (30 to 42, those the attack steps name) is the attack.
         let asked = self.steps.iter().filter(in_look).find(|s| s.what == "motion" && ATTACK_MOTIONS.contains(&s.motion));
         let slotted = self.steps.iter().filter(in_look).find(|s| s.what == "clip_slot");
-        self.steps.iter().filter(in_look).find(|s| s.what == "attack_motion").or(slotted).or(asked).map_or(0., |s| (s.at - from) / self.rate)
+        self.steps.iter().filter(in_look).find(|s| s.what == "attack_motion").or(slotted).or(asked).map(|s| (s.at - from) / self.rate)
     }
 
     /// Whether this turn names no clip for its user and either spins it a whole turn or more about the upright, or asks it at its
@@ -2671,7 +2697,16 @@ impl Made {
                     let beside = if follows { stood.then(frame, s.who, s.node) } else { stood.of(s) }.unwrap_or_else(|| anchor(s.who, s.node));
                     yaw = beside.yaw;
                     let size = self.measure(s, stood, anchor);
-                    beside.place(s.pos.map(|v| v * size))
+                    let to = beside.place(s.pos.map(|v| v * size));
+                    // An axis the step switches off (`axes`, Diamond's enableElem) keeps the set's place on it: with none before, the
+                    // battle's middle across and along, the ground under the body in height (EARTH POWER's rocks stay down).
+                    match s.axes {
+                        Some(axes) => {
+                            let kept = now.unwrap_or([field.pos[0], anchor(s.who, 0).pos[1], field.pos[2]]);
+                            std::array::from_fn(|i| if axes[i] == 0. { kept[i] } else { to[i] })
+                        }
+                        None => to,
+                    }
                 }
                 Some("_move") if s.relative != 0 => Anchor { pos: now.unwrap_or(user.pos), yaw }.place(s.pos),
                 Some("_move") => field.place(s.pos),
@@ -3428,7 +3463,7 @@ impl Made {
             let r = |d: u32| match ball {
                 Some(k) if d == 1 => (k as f32 + 0.5) / e.sphere_parts as f32,
                 Some(k) if d == 2 => (k as f32 * 0.618_034).fract(),
-                _ if d == 2 && e.parts > 0 => (index % e.parts) as f32 / e.parts as f32,
+                _ if d == 2 && e.parts > 0 => part_turn(e, s.handle, turner, index),
                 _ if d == 3 && e.line_parts > 0 && e.line.is_some() => (born_number(index, (e.count.round() as u32).max(1)) % e.line_parts) as f32 / (e.line_parts.max(2) - 1) as f32,
                 _ => roll(s.handle, turner(d), index, d),
             };
@@ -4632,6 +4667,45 @@ mod tests {
         }
         let [low, high] = born_between(""); // none said: the radius, as before
         assert!(high - low > 6., "{low} {high}");
+    }
+
+    /// SUPERPOWER's bolts (BUG-5e1a7bf6): a circle whose parts are taken by chance bears its count alone, each at one of the parts;
+    /// each burst may be turned by a chance of its own, and each particle thrown a little either way along the circle.
+    #[test]
+    fn a_circles_parts_by_chance_bear_the_count_at_spots_by_chance() {
+        let at = |more: &str| -> Vec<f32> {
+            let m = lone(&format!(r#"{{"count":3,"every":8,"duration":30,"life":16,"size":[1,1,1],"shape":"circle","radius":[100,100,100],"parts":3,"parts_pick":"chance"{more}}}"#));
+            let centre = anchor(0, 2).pos;
+            m.sprites(9., anchor).iter().map(|s| (s.pos[0] - centre[0]).atan2(s.pos[2] - centre[2]).to_degrees().rem_euclid(360.)).collect()
+        };
+        // the way from `a` to the nearest whole third of the circle past `from`, degrees
+        let off = |a: f32, from: f32| { let d = (a - from).rem_euclid(120.); d.min(120. - d) };
+        let still = at("");
+        assert_eq!(still.len(), 6, "two bursts of three, not of nine: {still:?}");
+        assert!(still.iter().all(|a| off(*a, still[0]) < 0.1), "each on one of three spots: {still:?}");
+        let turned = at(r#","parts_start":"chance""#);
+        assert!(turned[..3].iter().all(|a| off(*a, turned[0]) < 0.1) && turned[3..].iter().all(|a| off(*a, turned[3]) < 0.1), "one burst turns as one: {turned:?}");
+        assert!(off(turned[0], turned[3]) > 0.5, "and each burst by its own chance: {turned:?}");
+        let thrown = at(r#","parts_scatter":0.7854"#);
+        assert!(thrown.iter().all(|a| off(*a, still[0]) <= 45.1), "within 45 degrees of a part: {thrown:?}");
+        assert!(thrown.iter().any(|a| off(*a, still[0]) > 1.), "not all on one: {thrown:?}");
+    }
+
+    /// Parts taken in turn: each born takes the next, across the bursts.
+    #[test]
+    fn a_circles_parts_in_turn_are_taken_by_each_born_after_the_last() {
+        let turns = |fields: &str| -> Vec<f32> {
+            let m = lone(&format!(r#"{{"every":8,"duration":30,"life":40,"size":[1,1,1],"shape":"circle","radius":[100,100,100],"parts":3{fields}}}"#));
+            let centre = anchor(0, 2).pos;
+            m.sprites(17., anchor).iter().map(|s| (s.pos[0] - centre[0]).atan2(s.pos[2] - centre[2]).to_degrees().rem_euclid(360.)).collect()
+        };
+        let next = turns(r#","count":1,"parts_pick":"next""#);
+        let step = |a: f32, b: f32| (b - a).rem_euclid(360.);
+        assert_eq!(next.len(), 3, "{next:?}");
+        assert!((step(next[0], next[1]) - 120.).abs() < 0.1 && (step(next[1], next[2]) - 120.).abs() < 0.1, "{next:?}");
+        let all = turns(r#","count":9"#);
+        assert_eq!(all.len(), 27);
+        assert!(all.iter().enumerate().all(|(i, a)| (step(all[0], *a) - 120. * (i % 3) as f32).rem_euclid(360.).min(360. - (step(all[0], *a) - 120. * (i % 3) as f32).rem_euclid(360.)) < 0.1), "today's: three at each: {all:?}");
     }
 
     /// The stat rise's rings stand in equal parts, each born one the next one up.
@@ -6538,8 +6612,9 @@ mod tests {
                 {"at":41,"to":52,"do":"move_to","who":1,"toward":1,"node":0,"offset":[0,350,0],"rate":100},
                 {"at":53,"to":53,"do":"float","who":1,"on":1},
                 {"at":53,"to":53,"do":"camera_to","who":1,"node":4,"pos":[0,300,1],"look":[0,0,0]},
-                {"at":53,"to":100,"do":"model","handle":50,"file":"made.gfbmdl"},
+                {"at":53,"to":132,"do":"model","handle":50,"file":"made.gfbmdl"},
                 {"at":53,"to":53,"do":"model_place","handle":50,"who":1,"pos":[0,0,0]},
+                {"at":91,"to":132,"do":"camera_to","who":1,"node":0,"pos":[0,50,1],"look":[0,0,0]},
                 {"at":115,"to":115,"do":"move_back","who":1},
                 {"at":133,"to":133,"do":"float","who":1},
                 {"at":133,"to":133,"do":"camera_to","who":1,"node":4,"pos":[350,0,350],"look":[0,0,0]},
@@ -6552,6 +6627,61 @@ mod tests {
         assert_eq!(m.camera(140.).lift[1], 0., "set down on the ground again");
         let high = |frame: f32| m.models(frame, anchor)[0].pos[1];
         assert!((high(60.) - high(140.) - 3.5).abs() < 0.05, "{} {}", high(60.), high(140.));
+        // The shot of 91 keeps the height it began at though the unseen foe is put back at 115, and the globe stays up with it.
+        assert!((m.camera(120.).lift[1] - 3.5).abs() < 0.05, "{:?}", m.camera(120.).lift);
+        assert!((high(120.) - high(140.) - 3.5).abs() < 0.05, "{} {}", high(120.), high(140.));
+    }
+
+    /// WATERFALL says the same words as SEISMIC TOSS, but its two bodies stand on one ground line: its view stays on the ground.
+    #[test]
+    fn a_move_of_one_ground_line_keeps_its_view_on_the_ground() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":60,"steps":[
+                {"at":2,"to":2,"do":"background","visible":0},
+                {"at":25,"to":25,"do":"move_pos","who":0,"pos":[0,500,0]},
+                {"at":25,"to":25,"do":"move_pos","who":1,"pos":[0,500,0]},
+                {"at":25,"to":25,"do":"float","who":0,"on":1},
+                {"at":25,"to":25,"do":"float","who":1,"on":1},
+                {"at":25,"to":40,"do":"camera_to","who":1,"node":4,"pos":[0,300,300],"look":[0,0,0]}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        assert_eq!(m.camera(30.).lift, [0., 0.]);
+    }
+
+    /// Diamond's enableElem on a set's place: EARTH POWER's rocks take the foe's place across and along, not its height.
+    #[test]
+    fn a_particle_place_with_an_axis_off_keeps_that_axis() {
+        let at = |axes: &str| {
+            let m = Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":60,"steps":[{{"at":0,"to":30,"do":"particle","handle":1,"file":"f"}},
+                  {{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":3,"pos":[0,0,0]{axes}}}]}},
+                  "files":{{"f":[{{"count":1,"life":20,"size":[10,10,10]}}]}}}}"#
+            ))
+            .expect("the made-up move reads");
+            m.sprites(0., |who, node| Anchor { pos: [who as f32 * 2., if node == 3 { 0.6 } else { 0. }, who as f32 * 4.], yaw: 0. })[0].pos
+        };
+        let (kept, whole) = (at(r#","axes":[1,0,1]"#), at(""));
+        assert!((kept[0] - 2.).abs() < 1e-4 && kept[1].abs() < 1e-4 && (kept[2] - 4.).abs() < 1e-4, "{kept:?}");
+        assert!((whole[1] - 0.6).abs() < 1e-4, "{whole:?}");
+    }
+
+    /// SEISMIC TOSS's landing ring, on the made row's own numbers: born pale blue 2.1 m across, orange a fifth of its life on.
+    #[test]
+    fn seismic_toss_s_ring_is_born_pale_and_turns_orange() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":60,"steps":[
+                {"at":0,"to":30,"do":"particle","handle":1,"file":"made.ptcl"},
+                {"at":0,"to":0,"do":"particle_scale","handle":1,"scale":[1.4,1.4,1.4]}]},
+              "files":{"made.ptcl":[{"delay":4,"duration":2,"count":1,"every":2,"life":24,"size":[250,250,250],"draw":"flat","blend":"add","shape":"point",
+                  "colour":[[0.05,0.036,0.737,1.0],[0.21,1.0,0.525,0.0],[0.68,1.0,0.0,0.0]],"grow":[[0,0.6,0.6,0.6],[0.35,1.5,1.5,1.5],[1,2.35,2.35,2.35]]}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let ring = |age: f32| m.sprites(4. + age, anchor).first().map(|s| (s.rgba, s.size[0])).expect("alive");
+        let near = |a: [f32; 4], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 0.02);
+        assert!(near(ring(0.05 * 24.).0, [0.036, 0.737, 1.0]), "{:?}", ring(1.2));
+        assert!(near(ring(0.21 * 24.).0, [1.0, 0.525, 0.0]), "{:?}", ring(5.04));
+        assert!((ring(0.).1 - 2.1).abs() < 0.02, "{}", ring(0.).1);
+        assert!((ring(0.35 * 24.).1 / ring(0.).1 - 2.5).abs() < 0.03, "{}", ring(8.4).1);
     }
 
     /// The radial blur is there between its switches, from the point the step names (counted from the top here); the arena hidden

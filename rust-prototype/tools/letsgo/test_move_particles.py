@@ -1276,12 +1276,38 @@ def test_a_lets_go_mesh_turns_at_birth_about_its_own_axes():
 
 
 def test_a_circle_cut_in_equal_parts_throws_one_particle_to_each():
-    """Shape 2 is the circle in equal parts, its number at 0x880: a burst is that many particles (Crunch's ring of spikes was one)."""
+    """Shape 2 is the circle in equal parts, its number at 0x880: a burst is that many particles (Crunch's ring of spikes was one),
+    where the mode at 0x874 is 0."""
     of = lambda shape, parts: lg_particles.emitter('made', block(bytes_=[(0x838, shape)], floats=[(0x800, 2.0)], ints=[(0x880, parts)]))['count']
     assert of(2, 8) == 16.0
     assert of(2, 0) == of(2, 1) == 2.0
     assert of(1, 8) == of(0, 8) == 2.0, 'the plain circle and the point have no parts'
 
+
+
+def test_a_circle_whose_parts_are_taken_by_chance_or_in_turn_bears_its_count():
+    """BUG-5e1a7bf6 (SUPERPOWER's bolts read as broad blades): the word at 0x874 says how a burst is dealt to the parts."""
+    of = lambda mode: block(bytes_=[(0x838, 2)], floats=[(0x800, 2.0)], ints=[(0x880, 8), (0x874, mode)])
+    reads = [lg_particles.emitter('made', of(m)) for m in (0, 1, 2)]
+    assert [(e['count'], e['parts'], e.get('parts_pick')) for e in reads] == [(16.0, 8, None), (2.0, 8, 'chance'), (2.0, 8, 'next')]
+    keys = bytes([1, 0, 0, 0]) + struct.pack('<II', 1, 0) + struct.pack('<4f', 3.0, 0.0, 0.0, 0.0)
+    for mode, born in ((0, 24.0), (1, 3.0)):
+        e = {}
+        lg_particles.keyed(e, 'EATR', keys, of(mode))
+        assert e['count_over'][0][1] == born, mode
+
+
+def test_a_circles_start_by_chance_and_its_scatter_are_read():
+    of = lambda arc, start, scatter: lg_particles.emitter('made', block(bytes_=[(0x838, 2), (0x839, start)], floats=[(0x800, 1.0), (0x840, arc), (0x84c, scatter)], ints=[(0x880, 3)]))
+    assert of(6.2832, 1, 0.7854)['parts_start'] == 'chance' and of(6.2832, 1, 0.7854)['parts_scatter'] == 0.7854
+    assert 'parts_start' not in of(1.57, 1, 0.0) and 'parts_start' not in of(6.2832, 0, 0.0) and 'parts_scatter' not in of(6.2832, 0, 0.0)
+
+
+def test_superpowers_bolts_are_dealt_as_their_file_says():
+    e = real_emitters('ew276', 'ew276_muzzle_under.ptcl')['Electric_Cylinder']
+    assert (e['count'], e['parts'], e['parts_pick'], e['parts_start'], e['parts_scatter']) == (3.0, 3, 'chance', 'chance', 0.7854)
+    plus = real_emitters('ew007', 'ew007_hit.ptcl')['srash_plus03']
+    assert plus['count'] == 40.0 and 'parts_pick' not in plus
 
 
 def test_thunderbolts_kinds_of_word_are_read():
