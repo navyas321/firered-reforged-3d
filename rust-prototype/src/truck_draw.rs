@@ -136,7 +136,7 @@ pub(super) fn update(
             part
         };
         if !found.is_empty() {
-            c.entity(child).insert((Mesh3d(meshes.add(of(body))), Parted));
+            c.entity(child).try_insert((Mesh3d(meshes.add(of(body))), Parted));
             for (kept, axle, radius) in found {
                 let wheel = (Rolls { axle: Vec3::from(axle), radius, last: None, angle: 0. }, Mesh3d(meshes.add(of(kept))), look.clone(), Transform::IDENTITY);
                 c.spawn(wheel).insert(ChildOf(child));

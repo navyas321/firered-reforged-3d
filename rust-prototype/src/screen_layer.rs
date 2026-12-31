@@ -346,7 +346,7 @@ fn glow_pictures(mut commands: Commands, mut cache: ResMut<TextureCache>, device
                 [make("made_standing_level", size.0, size.1), make("made_standing_blur", size.0, size.1)]
             })
             .collect();
-        commands.entity(entity).insert(GlowPictures { without, with, levels });
+        commands.entity(entity).try_insert(GlowPictures { without, with, levels });
     }
 }
 
