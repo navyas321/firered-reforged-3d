@@ -187,12 +187,30 @@ def wears_after_points(fragment):
     return bool(fragment and POINTS_FIRST.search(fragment))
 
 
+def _whole(lines):
+    """The lines (by number) of the IFs and ENDIFs that close with nothing after them but the end: such an IF holds all that is
+    left of the program, so what is written inside it is written."""
+    opened, pairs, elses = [], [], set()
+    for n, line in enumerate(lines):
+        if line.startswith('IF '):
+            opened.append(n)
+        elif line.startswith('ELSE') and opened:
+            elses.add(opened[-1])
+        elif line.startswith('ENDIF') and opened:
+            pairs.append((opened.pop(), n))
+    return {n for start, end in pairs if start not in elses and all(x in ('', 'END') or x.startswith('ENDIF') for x in lines[end + 1:]) for n in (start, end)}
+
+
 def _followed(text, seed):
     """Runs through a program's lines in order, carrying which components hold something worked out from `seed`. Gives the
-    components so held at the end and the picture slots read at such a place. A write inside an IF leaves what was held."""
+    components so held at the end and the picture slots read at such a place. A write inside an IF leaves what was held,
+    but for an IF that holds all that is left of the program (`_whole`)."""
     held, inside, read, slots = set(seed), 0, [], {}
-    for line in text.split('\n'):
-        line = line.strip().rstrip(';').replace('result_color0', 'result.color')
+    lines = [x.strip().rstrip(';').replace('result_color0', 'result.color') for x in text.split('\n')]
+    whole = _whole(lines)
+    for n, line in enumerate(lines):
+        if n in whole:
+            continue
         if line.startswith('IF '):
             inside += 1
             continue

@@ -494,6 +494,17 @@ END
     assert lg_program.second_slots(vertex.replace('.zwzw', ''), pixel) == []
 
 
+def test_a_value_written_over_inside_an_if_that_holds_the_whole_program_is_let_go():
+    """BUG-5e1a7c59 (WRAP's swirls, thin lines for broad sickles): a register that carried the second places is written again with
+    the first inside two IFs that close at the program's end. Such an IF is no branch; one with work after it still is."""
+    body = 'MOV.F R4.xy, vertex.attrib[1].zwzw;\nMOV.F R1.xy, R4;\nMOV.F R4.xy, vertex.attrib[1];\nMOV.F result.attrib[2].xy, R4;\n'
+    pixel = 'LDC.U64 D1.x, buf14[8];\nTEX.F R1.xyz, fragment.attrib[2], handle(D1.x), 2D;\nEND\n'
+    whole = '!!NVvp5.0\nIF NE.x;\nIF NE.y;\n' + body + 'ENDIF;\nENDIF;\nEND\n'
+    assert lg_program.second_slots(whole, pixel) == []
+    partly = '!!NVvp5.0\nMOV.F R4.xy, vertex.attrib[1].zwzw;\nIF NE.x;\nMOV.F R4.xy, vertex.attrib[1];\nENDIF;\nMOV.F result.attrib[2].xy, R4;\nEND\n'
+    assert lg_program.second_slots(partly, pixel) == [1]
+
+
 def test_a_mesh_keeps_its_second_places_only_where_the_emitters_program_reads_them():
     mesh = {'pos': [], 'uv': [], 'uv2': [[0.5, 0.5]], 'tris': []}
     pair = ('MOV.F R4.xy, vertex.attrib[1].zwzw;\nMOV.F result.attrib[2].xy, R4;',
