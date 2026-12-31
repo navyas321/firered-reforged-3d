@@ -7953,3 +7953,20 @@ def test_the_mountain_s_sand_wears_the_lawn_s_leaf_rim_and_the_second_dress_keep
     dress = dict(ground=[(('floor',), dict(grass='g', sand='s')), (('road',), dict(beach='b'))])
     pieces, _ = make_zone.ground_of_place(str(tmp_path), zone, dress)
     assert {p['model']: p['dress'] for p in pieces}['beach'] is True, pieces
+
+
+def test_a_ledge_s_end_tile_lays_no_rock():
+    """BUG-5e1a7c67: where a ledge turns (Dotted Hole 1F (11,7)) a block of another cave's rock stood on the corner the ledge itself draws."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        kind = json.load(f)['places']['dotted_hole_1f']
+
+    class Pieces:
+        made = {('dress', kind): (dict(wall='pieces/rock.glb'), [])}
+
+        def piece(self, name, parts=None, opens=False):
+            return None
+
+    # the corner at (1, 1): a ledge facing west over it, one facing south beside it; (3, 3) is plain rock
+    zone = dict(zone='dotted_hole_1f', kind='cave', cells=['.<..', '.#vv', '....', '...#'])
+    out, _ = make_zone.made_blocked([dict(cell=[1, 1], what='wall'), dict(cell=[3, 3], what='wall')], zone, Pieces(), print)
+    assert [p['at'] for p in out] == [[3.5, 0.0, 3.5]], out

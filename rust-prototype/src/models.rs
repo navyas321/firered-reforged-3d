@@ -177,6 +177,8 @@ pub(super) struct Model {
     height: f32,
     /// What a move sizes by this Pokemon's body (the importer's `battle_m`, from Let's Go's own files; none without them).
     battle_m: Option<f32>,
+    /// How tall Let's Go's battle draws this Pokemon (the importer's `battle_drawn_m`; none without it).
+    battle_drawn_m: Option<f32>,
     /// "walk", "hop" (no walking clip: it gets around on its idle animation) or "static".
     moves: String,
     /// Pokédex number (0 for people).
@@ -370,6 +372,9 @@ impl Catalog {
     /// The kind's battle size in metres, where the import read one from Let's Go's files.
     pub(super) fn battle_size(&self, key: &str) -> Option<f32> {
         self.entry(key).and_then(|m| m.battle_m)
+    }
+    pub(super) fn battle_drawn(&self, key: &str) -> Option<f32> {
+        self.entry(key).and_then(|m| m.battle_drawn_m)
     }
     /// Length of the kind's Idle clip in seconds.
     pub(super) fn idle_seconds(&self, key: &str) -> f32 {
@@ -2731,6 +2736,11 @@ pub(super) struct AnimationPreview(Option<usize>);
 #[derive(Component)]
 pub(super) struct PreviewCamera;
 
+/// Where a person's feet are drawn: his floor, what he is walked over (D-2172) and his own lift.
+fn person_height(floor: f32, over: f32, lift: f32) -> f32 {
+    floor + over + lift
+}
+
 /// The model that draws a person or thing FireRed places, from the people table (people-models.json, BL-3109): the
 /// field draws the stand-in for a kind it has no row for, or whose model was not imported (`Catalog::has`).
 pub(super) fn npc_key(graphics: &str) -> Option<&'static str> {
@@ -3036,6 +3046,7 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         ride_top: entry["ride_top_m"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32,
         lift_m: entry["lift_m"].as_f64().filter(|l| l.is_finite()).unwrap_or(0.) as f32,
         battle_m: entry["battle_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).map(|l| l as f32),
+        battle_drawn_m: entry["battle_drawn_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).map(|l| l as f32),
         // (at the file's own size in the manifest)
         float_waist_m: (entry["float_waist_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).unwrap_or(0.) * entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.)) as f32,
         sit_waist_m: (entry["sit_waist_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).unwrap_or(0.) * entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.)) as f32,
@@ -3694,7 +3705,11 @@ pub(super) fn update(
         who.sort_unstable();      // (a switch only reorders them: the same cast)
         who.dedup();
         let made = || made_play::made_cameras(stage_local, &[0, 1].map(|side| cast(side)
-            .map(|m| (tall(m.form_key().map_or_else(|| m.kind_key(), |form| drawn_key(&form, &m.kind_key()))), m.moves.clone())).collect()));
+            .map(|m| {
+                let key = m.form_key().map_or_else(|| m.kind_key(), |form| drawn_key(&form, &m.kind_key()));
+                let grown = if catalog.has(&key) { made_play::body_beside(catalog.height(&key), catalog.battle_drawn(&key)) } else { 1. };
+                (tall(key), grown, m.moves.clone())
+            }).collect()));
         // Turned so that the foe the map shows lies ahead, as in the arena; else the way RED faces.
         let foe = talked.and_then(|id| field.actors.actors.iter().find(|a| a.object.local_id == id && a.present)).map(|a| (a.at.0 - red.0, a.at.1 - red.1)).filter(|w| *w != (0, 0));
         battle_onlookers::ring_held(&cells, red, foe.unwrap_or((s.game.facing.0 as i32, s.game.facing.1 as i32)), &view, &who, made)
@@ -3766,7 +3781,9 @@ pub(super) fn update(
                             _ => (at, facing),
                         };
                         let at = thing.map_or(at, |t| [at[0] + t.shift.x, at[1] + t.shift.y]);
-                        transform.translation = Vec3::new(at[0], thing.map_or(0.025, |t| firered_native_prototype::furniture_plan::thing_lift(t.rest)) + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
+                        let over = if thing.is_none() { firered_native_prototype::world_zone::over_at(s.world.map(&s.game.map), at[0], at[1]) } else { 0. };
+                        let lift = thing.map_or(0.025, |t| firered_native_prototype::furniture_plan::thing_lift(t.rest));
+                        transform.translation = Vec3::new(at[0], person_height(scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]), over, lift) + thing.map_or(0., |t| t.rest), at[1]);
                         // The boat floats: its water line (in the model) is the water's surface, not the sea's bed.
                         if root.key == firered_native_prototype::people_models::BOAT_KEY {
                             let sea = scenery.zones.get(&s.game.map).and_then(|m| firered_native_prototype::world_zone::float_level(m, at[0], at[1]));
@@ -5566,6 +5583,13 @@ mod crossing_tests {
 
 #[cfg(test)]
 mod tests {
+    /// D-2172: a person walked over a tree stands that much over its floor.
+    #[test]
+    fn a_persons_height_is_the_floor_and_what_he_is_lifted_over() {
+        assert!((super::person_height(1.81, 3.0, 0.025) - 4.835).abs() < 1e-5);
+        assert!((super::person_height(1.81, 0., 0.025) - 1.835).abs() < 1e-5);
+    }
+
     /// BUG-5e1a7b4a: three onlookers stood in the versus shot, one without his head in the picture. None is drawn in any of its frames,
     /// and all are drawn again in the frame after it.
     /// BUG-c6de142b: the route's onlooker stood on EARTHQUAKE's own floor. Only the two sides stand on a move's stage.
