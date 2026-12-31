@@ -1522,7 +1522,7 @@ impl Map {
 pub struct DoorWarp {
     pub cell: Cell,
     pub entering: door_anim::Entering,
-    walked: bool,
+    pub walked: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
