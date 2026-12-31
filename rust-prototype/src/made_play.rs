@@ -151,8 +151,14 @@ const AHEAD_M: f32 = 4.;
 /// its battle's is taken to be the same.
 const GAME_LENS_DEGREES: f32 = 34.5;
 
-/// Every view a made move's camera cuts to (both of a near and a far pair, and the quarters of the way there from the home view) with
-/// `user` acting, in the stage's own frame: (eye, what it looks at, lens in degrees). `heights`: the user's and the other's.
+/// `view` as it stands and at every turn about `about` the camera's give-way may take (`battle_sight::taken`), each turn times `k`.
+pub(super) fn give_way((eye, look, lens): (Vec3, Vec3, f32), about: Vec3, k: f32) -> Vec<(Vec3, Vec3, f32)> {
+    let view = View { eye, look, lens };
+    battle_sight::turns().map(|d| battle_sight::turned(&[view], about, d * k)[0]).map(|v| (v.eye, v.look, v.lens)).collect()
+}
+
+/// Every view a made move's camera cuts to (both of a near and a far pair, the quarters of the way there from the home view, and the
+/// give-way turns of the file's own shot, which grow with the way there) with `user` acting, in the stage's own frame: (eye, what it looks at, lens in degrees). `heights`: the user's and the other's.
 pub(super) fn camera_views(layout: battle_stage::Layout, made: &made_move::Made, user: usize, heights: [f32; 2]) -> Vec<(Vec3, Vec3, f32)> {
     let sides = [user, user ^ 1];
     let anchor = |who: usize, node: u32| {
@@ -163,13 +169,22 @@ pub(super) fn camera_views(layout: battle_stage::Layout, made: &made_move::Made,
         Anchor { yaw: if sides[who] & 1 == 1 { 0. } else { std::f32::consts::PI }, ..at }
     };
     let home = (layout.eye(), layout.aim(), layout.lens().to_radians());
-    let mut views = Vec::new();
+    const WAY: [f32; 4] = [0.25, 0.5, 0.75, 1.];
+    let way = |s: Shot| {
+        let (eye, look, lens) = shot_pose(Some(s), anchor, home);
+        WAY.map(|k| (home.0.lerp(eye, k), home.1.lerp(look, k), (home.2 + (lens - home.2) * k).to_degrees()))
+    };
+    let (mut views, mut turned) = (Vec::new(), Vec::new());
     for (shot, other) in made.cuts() {
-        for s in [Some(shot), other].into_iter().flatten() {
-            let (eye, look, lens) = shot_pose(Some(s), anchor, home);
-            views.extend([0.25, 0.5, 0.75, 1.].map(|k| (home.0.lerp(eye, k), home.1.lerp(look, k), (home.2 + (lens - home.2) * k).to_degrees())));
-        }
+        let named = if shot.who < 2 { [shot.who; 2] } else { [0, 1] };
+        let feet = (layout.battler(sides[named[0]]) + layout.battler(sides[named[1]])) / 2.;
+        let about = feet + Vec3::Y * heights[named[0]].max(heights[named[1]]) / 2.;
+        let own = way(shot);
+        views.extend(own);
+        turned.extend(own.into_iter().zip(WAY).flat_map(|(v, k)| give_way(v, about, k).into_iter().skip(1)));
+        views.extend(other.map(&way).into_iter().flatten());
     }
+    views.extend(turned);
     views
 }
 
