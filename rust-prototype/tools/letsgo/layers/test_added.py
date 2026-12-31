@@ -533,6 +533,12 @@ def test_the_round_grey_marks_of_navel_rock_s_floor_are_named_wherever_firered_l
     assert make.marks_of(place) == [[0, 0, "floor_blot"], [1, 0, "floor_blot"]]
 
 
+def test_the_round_marks_of_altering_cave_s_floor_are_named_as_navel_rock_s():
+    """BUG-5e1a7c4c: FireRed lays the same four tile numbers there, of the Rock Tunnel's own tileset: three blocks of two by two."""
+    cells = {(x, z) for x, z, mark in make.marks_of(real("altering_cave")) if mark == "floor_blot"}
+    assert cells == {(x + i, z + k) for x, z in ((17, 13), (20, 15), (18, 17)) for i in (0, 1) for k in (0, 1)}
+
+
 def test_firered_s_small_rubble_is_told_apart_from_its_boulder():
     place = real("dotted_hole_b2f")
     cells = ["#" * len(place["tiles"][0])] * len(place["tiles"])

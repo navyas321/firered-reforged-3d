@@ -1,5 +1,7 @@
+import json
 """A way out of a cave room through its west, east or south side shows: a dark doorway in the rock at a side way, the rock cut there,
 and a strip of light on the floor at a south way. All places made up."""
+import shutil
 import made_gates
 import make_zone
 from world import made_edges
@@ -52,7 +54,30 @@ def test_the_light_at_a_south_way_lies_on_the_wall_s_north_edge_where_firered_dr
     assert make_zone.way_lights(room()) == [[4, 3, 'way_light']]
     [(_, (x0, x1, y0, y1, z0, z1))] = made_gates.parts('way_light', 1)
     (row,), _ = make_zone.ground_marks(room(), make_zone.way_lights(room()), {'r': 1.0}, Pieces())
-    assert row['at'][2] + z0 == 3.0 and z1 <= 0.0 and x1 - x0 >= 0.8 and row['at'][1] > 0.9, (row, z0, z1)
+    # the wall's face slopes over its cell's north half: the light lies flat on the level top past it, never over the way's own cell
+    assert row['at'][2] + z0 >= 3.5 and row['at'][2] + z1 <= 4.0 and x1 - x0 >= 0.8 and row['at'][1] > 0.9 and y1 - y0 < 0.02, (row, z0, z1)
+
+
+def test_the_light_at_a_south_way_in_a_room_with_a_low_sill_lies_on_the_sill():
+    """The Tanoby chambers' south wall is a sill a quarter cell high: the light hung three quarters of a cell over it."""
+    sills = make_zone.way_sills(room(), {'room_wall': ['a_zone', 'a_material', 1.0]})
+    assert sills == {(4, 3): 0.24}
+    assert make_zone.way_sills(room(), {}) == {}
+    (row,), _ = make_zone.ground_marks(room(), make_zone.way_lights(room()), {'r': 1.0}, Pieces(), sills)
+    assert row['at'][1] == 0.244, row
+
+
+def test_the_light_at_a_south_way_is_soft_all_round_and_wider_towards_the_way():
+    picture = made_gates.light_picture()
+    alpha = picture.getchannel('A')
+    wide, deep = alpha.size      # the picture's left end lies north (towards the way), its top west
+    edges = [alpha.getpixel((x, y)) for x in range(wide) for y in (0, deep - 1)] + [alpha.getpixel((x, y)) for y in range(deep) for x in (0, wide - 1)]
+    assert max(edges) <= 8 and alpha.getextrema()[1] >= 150, (max(edges), alpha.getextrema())
+    across = lambda x: sum(alpha.getpixel((x, y)) > 20 for y in range(deep))
+    assert across(wide // 4) > across(wide * 3 // 4) > 0
+    model, _, folder = made_gates.own('way_light', 1)
+    shutil.rmtree(folder, ignore_errors=True)
+    assert [m['values'] for m in model['materials']] == [{'BlendMode': 5}]
 
 
 def test_a_cave_way_with_firereds_stair_beyond_it_keeps_the_stair():
@@ -61,3 +86,11 @@ def test_a_cave_way_with_firereds_stair_beyond_it_keeps_the_stair():
     zone['floor_kinds'] = {'s': 'stairs'}
     rows, _, _ = make_zone.buildings(zone, {}, Pieces())
     assert not any(r.get('way') == 'made_up:door:0' for r in rows)
+
+
+def test_every_picture_a_pale_rock_wears_is_one_the_skin_paints():
+    """BUG-5e1a7c4c: the boulders of the cave's donor wear cliff002, the rocks in a line cliff001: unpainted, a white rock stood navy."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        painted = {over for row in json.load(f)['skins']['pale'] if row['picture'] == 'cliff01_01_area03' for over in row['over']}
+    worn = {'cliff001_%02d_t004d01' % n for n in (1, 2, 3)} | {'cliff002_%02d_t004d01' % n for n in (1, 2, 3, 4)}
+    assert worn <= painted, sorted(worn - painted)
