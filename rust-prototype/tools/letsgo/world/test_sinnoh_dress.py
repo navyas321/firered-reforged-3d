@@ -467,6 +467,26 @@ def test_a_sand_floor_that_is_the_whole_place_is_floored_like_any_floor():
     assert sinnoh_dress.apart_cells(zone) == set(), 'and no piece of the first dress is owed for it'
 
 
+def test_a_sand_floor_of_let_s_go_s_own_piece_stays_though_most_of_the_place_is_sand(tmp_path, monkeypatch):
+    """BUG-5e1a7c34, Tanoby Key: 39 of 52 cells are sand and Let's Go's own sand piece lies on all of them, yet the set's brown floor was
+    laid over the whole. A piece shared with other floor (Mt. Ember's summit) is not sand's own: the set floors there as before."""
+    import numpy
+    import unseen
+    zone = dict(zone='tanoby_key', kind='cave', width=4, height=2, origin=[0, 0], cells=['....'] * 2, floor_kinds={'c': 'cave', 's': 'sand'},
+                floor=['ssss', 'sscc'])
+    sand = [(x, z) for z, row in enumerate(zone['floor']) for x, c in enumerate(row) if c == 's']
+    (tmp_path / 'models').mkdir()
+    for mixed in (False, True):
+        under = sand + ([(2, 1), (3, 1)] if mixed else [])
+        faces = numpy.array([[[x + 0.2, 0.0, z + 0.2], [x + 0.2, 0.0, z + 0.8], [x + 0.8, 0.0, z + 0.8]] for x, z in under])
+        (tmp_path / 'models' / 'tanoby_key.json').write_text(json.dumps(dict(pieces=[dict(model='pieces/s.glb', at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress='floor')])), encoding='utf-8')
+        monkeypatch.setattr(unseen, 'parts', lambda path: [('m', faces)])
+        monkeypatch.setattr(unseen, 'stood', lambda t, row: t)
+        got = sinnoh_dress.own_ground(str(tmp_path), 'tanoby_key', zone)
+        assert got == (() if mixed else ('sand',))
+        assert sinnoh_dress.apart_cells(dict(zone, own_ground=got)) == (set() if mixed else set(sand))
+
+
 def flat_piece(path, cells):
     """A made piece file with one face in each of `cells`, at [0, 0, 0] as the maker's one-piece floors stand."""
     import numpy

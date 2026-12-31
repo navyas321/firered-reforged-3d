@@ -27,6 +27,7 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 ### Report a problem
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
+- Tanoby Key has a sand floor again with Brilliant Diamond's look, and Ruby Path's two pools are round.
 
 ### What's new in <version>: caves and rock walls are tidier
 

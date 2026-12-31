@@ -476,7 +476,24 @@ def apart_kinds(zone):
     """The APART grounds that do lie apart here: a kind with fewer cells than the rest of the named floor. The sand of Mt. Ember's summit is
     all the floor there is (BUG-5e1a7c5b)."""
     kinds = [zone.get('floor_kinds', {}).get(c) for row in zone.get('floor', ()) for c in row if c != ' ']
-    return tuple(k for k in APART if 0 < kinds.count(k) < len(kinds) - kinds.count(k))
+    return tuple(k for k in APART if k in zone.get('own_ground', ()) or 0 < kinds.count(k) < len(kinds) - kinds.count(k))
+
+
+def own_ground(world, name, zone):
+    """The APART grounds Let's Go holds a piece of its own for: every one of their cells lies on a floor piece that lies on no other ground.
+    Such a ground stays though it is most of the place (Tanoby Key's sand, BUG-5e1a7c34: the set's brown floor was laid over it). A piece
+    shared with other floor is not the ground's own (Mt. Ember's summit, BUG-5e1a7c5b)."""
+    listed = next((f for f in (os.path.join(world, 'models', name + end) for end in ('.letsgo.json', '.json')) if os.path.isfile(f)), None)
+    held = {kind: {(x, z) for z, row in enumerate(zone.get('floor', ())) for x, c in enumerate(row) if zone.get('floor_kinds', {}).get(c) == kind} for kind in APART}
+    if not listed or not any(held.values()):
+        return ()
+    with open(listed, encoding='utf-8') as f:
+        rows = [p for p in json.load(f)['pieces'] if p.get('dress') == make_zone.FLOOR and not state(p)]
+    import unseen
+    lain = [{(math.floor(sum(q[0] for q in t) / 3), math.floor(sum(q[2] for q in t) / 3))
+             for _, part in unseen.parts(os.path.join(world, row['model'])) if len(part) for t in unseen.stood(part, row)} for row in rows]
+    out = [kind for kind, cells in held.items() if cells and cells <= set().union(*(under for under in lain if under <= cells))]
+    return tuple(out)
 
 
 def apart_cells(zone):
@@ -680,6 +697,7 @@ def make(world, name, scene, log=print):
         log('world: %s: the Sinnoh dress: %s lays brown earth, and FireRed draws stone here: Let\'s Go\'s floor stays' % (name, asked['set']))
         return False
     pieces, mesh_of, picture_of = scene(bundle)
+    zone = dict(zone, own_ground=own_ground(world, name, zone))
     facade, shell = None, False
     if door:
         drawn, facade = front(zone, door, pieces, mesh_of)
