@@ -28,10 +28,11 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: shorter pauses where maps meet
+### What's new in <version>: battles no longer close the game
 
-The game pauses less when you walk into a town or onto a route. The list below is everything that changed since the last release.
+Battles no longer close the game when a move's camera cuts in, and Victory Road can be walked through again. The list below is everything that changed since the last release.
 
+- Battles no longer close the game when a move's camera cuts in.
 - Victory Road can be walked through again: the first boulder switch opens the way on.
 - The exit mat in the Celadon prize room is no longer half hidden under the end of a wall.
 - Walking into a town or onto a route pauses less: the people you are about to see are made as you walk up to the edge.
@@ -53,3 +54,11 @@ The game pauses less when you walk into a town or onto a route. The list below i
 - White foam lies along shores, round sea rocks and at the feet of waterfalls again.
 - People FireRed seats on a chair sit on it.
 - Walking over the border between two maps pauses less: what you leave behind is cleared a little at a time, and a door's or gate's files are read on the way.
+- THUNDERBOLT, HYPER BEAM, HYDRO PUMP, FLAMETHROWER, PSYCHIC and some fifty more moves have their Let's Go effects again.
+- TAKE DOWN's comet shows once and is gone after the hit.
+- Hit sparks, beams and glows of moves have deeper colours.
+- BUBBLE BEAM's bubbles are clear with bright rims, and AURORA BEAM's ring lightens what is behind it.
+- WATERFALL's splash rises with your Pokémon.
+- EARTHQUAKE shows its own ground in place of the arena the first time too.
+- Behind EARTHQUAKE's cracks and SEISMIC TOSS's flight it is black, not sky.
+- DARK PULSE's haze takes the game's own tint.

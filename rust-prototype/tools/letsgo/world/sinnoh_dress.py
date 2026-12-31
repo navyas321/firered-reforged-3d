@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import os
+import numpy
 import shutil
 import struct
 import tempfile
@@ -483,13 +484,62 @@ def apart_cells(zone):
     return {(x, z) for z, row in enumerate(zone.get('floor', ())) for x, c in enumerate(row) if zone.get('floor_kinds', {}).get(c) in apart}
 
 
-def lies_on(world, row, cells):
-    """Whether every face of the floor row `row` lies on `cells`: the piece of one of the grounds apart."""
+def kept_part(world, row, cells):
+    """The floor row `row` cut to its faces on `cells`, the grounds apart: the row itself where all lie there, None where most do not. One sand
+    piece also runs under shut tops and steps (Mt. Ember), and taken whole for that the way was the set's brown floor."""
     if not cells:
-        return False
+        return None
     import unseen
-    faces = [t for _, part in unseen.parts(os.path.join(world, row['model'])) if len(part) for t in unseen.stood(part, row)]
-    return bool(faces) and {(math.floor(sum(p[0] for p in t) / 3), math.floor(sum(p[2] for p in t) / 3)) for t in faces} <= cells
+    on = lambda t: (math.floor(sum(p[0] for p in t) / 3), math.floor(sum(p[2] for p in t) / 3)) in cells
+    found = [on(t) for _, part in unseen.parts(os.path.join(world, row['model'])) if len(part) for t in unseen.stood(part, row)]
+    if 2 * sum(found) <= len(found):      # another ground's piece: it only reaches in
+        return None
+    if all(found):
+        return row
+    with open(os.path.join(world, row['model']), 'rb') as f:
+        data = f.read()
+    size = struct.unpack_from('<I', data, 12)[0]
+    head, binary = json.loads(data[20:20 + size]), bytearray(data[28 + size:])
+
+    def values(index):
+        a = head['accessors'][index]
+        view = head['bufferViews'][a['bufferView']]
+        kind = {5121: 'B', 5123: 'H', 5125: 'I', 5126: 'f'}[a['componentType']]
+        n = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[a['type']]
+        step = view.get('byteStride') or n * struct.calcsize(kind)
+        start = view.get('byteOffset', 0) + a.get('byteOffset', 0)
+        return [struct.unpack_from('<%d%s' % (n, kind), binary, start + i * step) for i in range(a['count'])]
+
+    for node in head.get('nodes', []):
+        if 'mesh' not in node:
+            continue
+        off, left = node.get('translation', (0, 0, 0)), []
+        for prim in head['meshes'][node['mesh']]['primitives']:
+            points = values(prim['attributes']['POSITION'])
+            order = [v[0] for v in values(prim['indices'])] if 'indices' in prim else list(range(len(points)))
+            tris = [order[i:i + 3] for i in range(0, len(order) // 3 * 3, 3)]
+            keep = [i for t in tris if on(unseen.stood(numpy.array([[[points[v][k] + off[k] for k in range(3)] for v in t]], float), row)[0]) for i in t]
+            if not keep:
+                continue
+            binary += bytes(-len(binary) % 4)
+            head['bufferViews'].append(dict(buffer=0, byteOffset=len(binary), byteLength=4 * len(keep)))
+            head['accessors'].append(dict(bufferView=len(head['bufferViews']) - 1, componentType=5125, count=len(keep), type='SCALAR'))
+            binary += struct.pack('<%dI' % len(keep), *keep)
+            prim['indices'] = len(head['accessors']) - 1
+            left.append(prim)
+        if left:
+            head['meshes'][node['mesh']]['primitives'] = left
+        else:
+            del node['mesh']
+    head['buffers'][0]['byteLength'] = len(binary)
+    text = json.dumps(head, separators=(',', ':')).encode()
+    text += b' ' * (-len(text) % 4)
+    binary += bytes(-len(binary) % 4)
+    data = (struct.pack('<III', 0x46546C67, 2, 28 + len(text) + len(binary)) + struct.pack('<II', len(text), 0x4E4F534A) + text
+            + struct.pack('<II', len(binary), 0x004E4942) + bytes(binary))
+    uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+    make_zone.write(os.path.join(world, uri), data)
+    return dict(row, model=uri)
 
 
 def floored_by(world, name):
@@ -527,8 +577,12 @@ def first_floor(world, name):
 
 
 def outdoor_floor(world, name, zone):
-    """first_floor() of a place out of doors: there alone the set's floor is drawn on the first one's faces (tiled)."""
-    return first_floor(world, name) if zone.get('kind') in ('town', 'route') else []
+    """first_floor() of a place out of doors: there alone the set's floor is drawn on the first one's faces (tiled). Not on the grounds
+    apart: the first floor's own piece is kept there (kept_part)."""
+    if zone.get('kind') not in ('town', 'route'):
+        return []
+    apart = apart_cells(zone)
+    return [t for t in first_floor(world, name) if (math.floor(sum(p[0] for p in t) / 3), math.floor(sum(p[2] for p in t) / 3)) not in apart]
 
 
 def stood_by(world, name, zone):
@@ -562,8 +616,16 @@ def undressed(world, name, door=None, facade=None, shell=True, restated=None, ke
             shutil.copyfile(os.path.join(models, file), kept)
         with open(kept, encoding='utf-8') as f:
             listed = json.load(f)
-        listed['pieces'] = [p for p in listed['pieces'] if not (p.get('house') == door['id'] if door else not state(p) and p.get('dress') in ((make_zone.FLOOR, 'wall') if shell else (make_zone.FLOOR,))
-                                                                and not (p.get('dress') == make_zone.FLOOR and lies_on(world, p, keep)))]
+        left = []
+        for p in listed['pieces']:
+            floor = not door and not state(p) and p.get('dress') == make_zone.FLOOR
+            if floor:
+                part = kept_part(world, p, keep)
+                if part:
+                    left.append(part)
+            elif not (p.get('house') == door['id'] if door else not state(p) and shell and p.get('dress') == 'wall'):
+                left.append(p)
+        listed['pieces'] = left
         for part in ('pieces', 'shown'):      # a state's floor in the set's picture (state_floors)
             if restated and part in listed:
                 listed[part] = [restated.get(json.dumps(p, sort_keys=True), p) for p in listed[part]]
