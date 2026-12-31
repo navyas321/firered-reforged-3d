@@ -521,8 +521,11 @@ pub struct Emitter {
     pub parts_scatter: f32,
     /// Let's Go: a line's own length and centre (-1: from the node on, 0: about it, 1: up to it); none: the radius says the line.
     pub line: Option<[f32; 2]>,
-    /// Let's Go: the line in this many equal parts, each particle born taking the next one up (0: each by chance).
+    /// Let's Go: the line in this many equal parts, each particle born taking the next one up (0: each by chance), or one by
+    /// chance where `parts_pick` says `chance`.
     pub line_parts: u32,
+    /// Let's Go: the share of a line's particles not born, by chance.
+    pub line_less: f32,
     /// Let's Go: a ball in this many equal parts, one particle to each (0: each by chance).
     pub sphere_parts: u32,
     /// The `points` shape: where particles are born and the way they fly, [x, y, z, nx, ny, nz] each.
@@ -1594,6 +1597,16 @@ fn part_turn(e: &Emitter, handle: u32, turner: impl Fn(u32) -> u32, index: u32) 
     }
     share += (by_chance(47, index) - 0.5) * 2. * e.parts_scatter / std::f32::consts::TAU;
     if start || e.parts_scatter != 0. { share.rem_euclid(1.) } else { share }
+}
+
+/// Where on a line in equal parts the particle born `born`th stands, as a share of the line: the next part up, or the one its
+/// `chance` gives; a line of one part has it at its middle.
+fn line_share(e: &Emitter, born: u32, chance: f32) -> f32 {
+    if e.line_parts == 1 {
+        return 0.5;
+    }
+    let part = if e.parts_pick == "chance" { ((chance * e.line_parts as f32) as u32).min(e.line_parts - 1) } else { born % e.line_parts };
+    part as f32 / (e.line_parts - 1) as f32
 }
 
 fn born_number(index: u32, count: u32) -> u32 {
@@ -3639,13 +3652,13 @@ impl Made {
                 Some(k) if d == 1 => (k as f32 + 0.5) / e.sphere_parts as f32,
                 Some(k) if d == 2 => (k as f32 * 0.618_034).fract(),
                 _ if d == 2 && e.parts > 0 => part_turn(e, s.handle ^ s.toss, turner, index),
-                _ if d == 3 && e.line_parts > 0 && e.line.is_some() => (born_number(index, (e.count.round() as u32).max(1)) % e.line_parts) as f32 / (e.line_parts.max(2) - 1) as f32,
+                _ if d == 3 && e.line_parts > 0 && e.line.is_some() => line_share(e, born_number(index, (e.count.round() as u32).max(1)), roll(s.handle ^ s.toss, turner(45), index, 45)),
                 _ => roll(s.handle ^ s.toss, turner(d), index, d),
             };
             let life = e.life_at(since(born)) * (1. - e.life_random * r(0));
             let age = frame - born;
             // A trail that does not go with its particle is seen until its tail reaches the particle's end.
-            if life <= 0. || (!e.endless && age >= life * e.stays()) || *alive >= most || (share < 1. && r(15) >= share) {
+            if life <= 0. || (!e.endless && age >= life * e.stays()) || *alive >= most || (share < 1. && r(15) >= share) || (e.line_less > 0. && r(48) < e.line_less) {
                 continue;
             }
             // (a particle that came down on its floor is gone; its colour and size over life stay counted by its whole life)
@@ -4993,6 +5006,29 @@ mod tests {
         assert_eq!(up.iter().filter(|y| y.abs() < 1e-3).count(), 3, "{up:?}");
         assert_eq!(born_number(2 * 1009 + 1, 2), 5);
         assert_eq!(born_number(70_003, 2), 3);
+    }
+
+    /// SOLAR BEAM's sparks (BUG-5e1a7bf7, D-2342): one born at every part stands there; a line of one part has its one at the
+    /// middle; a part may be taken by chance, and a share of the line's particles is then not born.
+    #[test]
+    fn a_line_s_particles_stand_at_its_parts_in_turn_by_chance_or_at_the_middle() {
+        let heights = |line: &str| -> Vec<f32> {
+            let emitter = format!(r#"{{"every":100,"duration":1,"life":60,"size":[1,1,1],"shape":"line_z","line":[130,-1],"tilt":[-1.5708,0,0],{line}}}"#);
+            let node = anchor(0, 2).pos[1];
+            let mut up: Vec<f32> = lone(&emitter).sprites(31., anchor).iter().map(|s| s.pos[1] - node).collect();
+            up.sort_by(f32::total_cmp);
+            up
+        };
+        let every = heights(r#""count":15,"line_parts":15"#);
+        assert_eq!(every.len(), 15);
+        assert!(every.iter().enumerate().all(|(k, y)| (y - k as f32 * 1.3 / 14.).abs() < 1e-3), "{every:?}");
+        let one = heights(r#""count":1,"line_parts":1"#);
+        assert!(one.len() == 1 && (one[0] - 0.65).abs() < 1e-3, "{one:?}");
+        let chance = heights(r#""count":100,"line_parts":5,"parts_pick":"chance""#);
+        assert!(chance.iter().all(|y| (0..5).any(|k| (y - k as f32 * 1.3 / 4.).abs() < 1e-3)), "{chance:?}");
+        assert!((0..5).all(|k| chance.iter().any(|y| (y - k as f32 * 1.3 / 4.).abs() < 1e-3)), "{chance:?}");
+        let less = heights(r#""count":100,"line_parts":100,"line_less":0.5"#).len();
+        assert!((30..=70).contains(&less), "{less}");
     }
 
     /// The stat fall's ring as the maker writes it: its emitter turned over, each part born under the last.
