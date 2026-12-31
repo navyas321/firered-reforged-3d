@@ -85,6 +85,11 @@ SLANTS = {'primary/general': {0x27A: 1, 0x27C: -1, 0x117: 1, 0x11F: -1},      # 
 # FireRed's corner tiles cut at 45 degrees on walked ground (BUG-5e1a7bc1): half the cell shows the ground behind; the rock lies east (1) or west
 CUTS = {'primary/general': {0x068: 1, 0x06A: -1, 0x080: 1, 0x082: -1, 0x098: 1, 0x09A: -1},
         'secondary/sevii_islands_123': {0x360: 1, 0x362: -1, 0x35E: 1, 0x36C: -1, 0x348: 1, 0x34A: -1}}
+# FireRed's flanks of a mass's top (rule X, BUG-5e1a7bc1): 'W' the west band, the flank of the top EAST of it; 'E' the east band, of the top
+# west of it
+BANDS = {'primary/general': {0x070: 'W', 0x073: 'W', 0x088: 'W', 0x0A0: 'W', 0x072: 'E', 0x075: 'E', 0x08A: 'E', 0x0A2: 'E'},
+         'secondary/sevii_islands_123': {0x336: 'W', 0x34E: 'W', 0x350: 'W', 0x353: 'W', 0x354: 'W', 0x337: 'E', 0x34F: 'E', 0x352: 'E',
+                                         0x355: 'E'}}
 
 
 def ground_tile(tilesets, metatile):
@@ -603,6 +608,14 @@ def table(place, zone):
             drawn[x, z] = side
     if cuts := [[x, z, s] for (x, z), s in drawn.items() if drawn.get((x + s, z - 1)) == s or drawn.get((x - s, z + 1)) == s]:
         out['cuts'] = cuts
+    banded = [[' '] * width for _ in range(height)]
+    for x, z in every:
+        tile = place['cells'][z * width + x] & METATILE
+        second = int(tile >= 640)
+        if rows[z][x] == '#' and (not stone or stone[z][x] == 'r') and len(sets) > second and (side := BANDS.get(sets[second], {}).get(tile)):
+            banded[z][x] = side
+    if any(c != ' ' for row in banded for c in row):
+        out['band_faces'] = [''.join(row) for row in banded]
     if zone.get('kind') == 'cave' and not zone.get('walls'):
         plated = {(x + i, z) for x, z, wide in lying_plates for i in range(wide)}
         out['walls'] = [''.join('r' if c == '#' and (x, z) not in plated else ' ' for x, c in enumerate(row)) for z, row in enumerate(rows)]
