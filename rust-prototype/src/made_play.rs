@@ -483,7 +483,8 @@ fn cut_taken(clip: Vec<View>, pair: Option<Vec<View>>, own: Stand, named: [Stand
     let clear = |clip: &[View]| clip.iter().all(|v| !battle_sight::crowded(*v, own, others, battle_sight::CROWD));
     let taken = battle_sight::taken(&clip, pair.as_deref(), about, clear, |c| clear(c) && sight.shot(c, &cast, bodies, floor));
     // (which view a cut got: a film's picture alone does not say)
-    info!("move camera: {taken:?}, eye {:.1} {:.1} {:.1} at frame {frame:.0}", clip[1].eye.x, clip[1].eye.y, clip[1].eye.z);
+    let eye = clip.last().map_or(about, |v| v.eye);
+    info!("move camera: {taken:?}, eye {:.1} {:.1} {:.1} at frame {frame:.0}", eye.x, eye.y, eye.z);
     taken
 }
 
