@@ -440,6 +440,18 @@ def test_a_dressed_place_draws_as_many_grounds_as_its_zone_names(tmp_path, monke
     assert json.loads(listed.read_text(encoding='utf-8'))['pieces'] == rows[1:]
 
 
+def test_the_second_dress_keeps_a_rock_s_snow_and_the_lumps(tmp_path):
+    """BUG-5e1a7c4b: a fence (it holds today): both dresses stand the same rocks, snow and lumps."""
+    stands = [dict(model='pieces/%s.glb' % n, at=[0.5, 0, 0.5], turn=0, scale=[1, 1, 1]) for n in ('rock', 'snow', 'lump')]
+    rows = [dict(stands[0], model='pieces/floor.glb', dress='floor'), dict(stands[0], model='pieces/wall.glb', dress='wall'), *stands]
+    listed = tmp_path / 'models' / 'icefall_cave_1f.json'
+    listed.parent.mkdir()
+    listed.write_text(json.dumps(dict(pieces=rows)), encoding='utf-8')
+    sinnoh_dress.undressed(str(tmp_path), 'icefall_cave_1f')
+    assert json.loads(listed.read_text(encoding='utf-8'))['pieces'][-3:] == stands
+    assert json.loads((tmp_path / 'models' / 'icefall_cave_1f.letsgo.json').read_text(encoding='utf-8'))['pieces'] == rows
+
+
 def test_the_second_dress_keeps_icefall_s_growth_and_its_edge(tmp_path):
     """BUG-5e1a7c4b: under the second dress too the growth is its own pale green, not the set's floor nor the plain ice."""
     (tmp_path / 'zones').mkdir()

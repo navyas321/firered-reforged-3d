@@ -10,6 +10,7 @@ import math
 import struct
 import shutil
 
+import numpy as np
 import pytest
 from PIL import Image
 
@@ -2710,15 +2711,15 @@ def test_a_lone_mound_of_icefall_wears_a_seafoam_rock_on_the_floor(tmp_path):
             self.low[uri] = 0.5
             return uri, set(), 2.0, False
 
-        def by_rule(self, kind):
-            return kind, [], 0, True
+        def snowed(self, uri, deep, scale):
+            return 'snow of ' + uri, [], 0, True
 
         def triangles(self, uri):
             return [[(-0.4, 0.0, -0.4), (0.4, 1.2, 0.0), (-0.4, 0.0, 0.4)]]
     cells = ['#####', '#...#', '#.#.#', '#...#', '#####']
     zone = dict(zone='icefall_cave_1f', cells=cells)
     rows, files, taken = make_zone.mounds(zone, 'cave_seafoam', Pieces(), lambda line: None)
-    assert [r['model'] for r in rows[1:]] == ['snow_cap']      # Icefall's rocks wear snow (BUG-5e1a7c4b)
+    assert [r['model'] for r in rows[1:]] == ['snow of ' + rows[0]['model']]      # Icefall's rocks wear snow (BUG-5e1a7c4b)
     rows = rows[:1]
     assert taken == {(2, 2)} and len(rows) == 1 and rows[0]['model'] in files
     assert rows[0]['at'] == [2.5, -0.25, 2.5] and rows[0]['scale'] == [0.5, 0.5, 0.5]
@@ -7576,6 +7577,50 @@ def test_a_mark_at_a_rock_s_rim_is_shrunk_onto_the_level_top():
     assert _off_level(zone, [[1, 1, 'sand_dimples'], [2, 2, 'gravel'], [3, 1, 'snow_lumps']], {'r': 1.0}) == []
 
 
+def test_a_mark_stands_in_from_every_edge_of_its_level_top():
+    """BUG-5e1a7c4b: a lump of snow filled its top's level box side to side, its foot at the brink and drawn against the wall above."""
+    zone = dict(zone='z', kind='cave', width=5, height=4, cells=['.....', '.###.', '.###.', '.....'],
+                walls=['     ', ' rrr ', ' rrr ', '     '], heights=[[0] * 5] * 4)
+
+    class Pieces:
+        def by_rule(self, kind):
+            return kind, [], 0, True
+
+    made_gates = make_zone.made_gates
+    faces = [f for fs in make_zone.made_ground.faces(zone, {'r': 1.0}).values() for f in fs]
+    wider = make_zone.MARK_IN - 0.005
+    for cell in ((2, 1), (3, 1), (2, 2)):
+        row, = make_zone.ground_marks(zone, [[*cell, 'snow_lumps']], {'r': 1.0}, Pieces())[0]
+        top = row['at'][1] - 0.004
+        for _, box in made_gates.parts('snow_lumps', 1):
+            x0, x1, _, _, z0, z1 = box
+            cx, cz = row['at'][0] + (x0 + x1) / 2 * row['scale'][0], row['at'][2] + (z0 + z1) / 2 * row['scale'][2]
+            out = (x1 - x0) / 2 * row['scale'][0] + wider
+            for k in range(32):
+                px, pz = cx + out * math.cos(k * math.pi / 16), cz + out * math.sin(k * math.pi / 16)
+                assert make_zone.level_at(faces, px, pz, top), (cell, box, px, pz)
+    flat, = make_zone.ground_marks(zone, [[2, 1, 'sand_dimples']], {'r': 1.0}, Pieces())[0]
+    assert (flat['at'][0], flat['at'][2], flat['scale'][0]) == (2.5, 1.75, 0.5556), 'a flat mark is not drawn in'
+
+
+def test_a_lump_of_snow_stands_in_a_collar_of_firered_s_outline_and_on_no_flat_disc():
+    """BUG-5e1a7c4b: white heaps on white snow, told only by a ring 0.02 wide."""
+    made_gates = make_zone.made_gates
+    parts = made_gates.parts('snow_lumps', 1)
+    assert len(parts) == 4 and all(isinstance(b, made_gates.Heap) for _, b in parts)
+    bodies, collars = [b for n, b in parts if n == 'snow'], [b for n, b in parts if n == 'snow_rim']
+    middle = lambda b: ((b[0] + b[1]) / 2, (b[4] + b[5]) / 2)
+    for body, collar in zip(bodies, collars):
+        assert middle(collar) == pytest.approx(middle(body)) and collar[1] - collar[0] == pytest.approx(1.3 * (body[1] - body[0]))
+        assert collar[3] - collar[2] <= 0.5 * (body[3] - body[2])
+    for low, high in ((0, 1), (4, 5)):
+        assert -min(b[low] for _, b in parts) == pytest.approx(max(b[high] for _, b in parts), abs=0.005), 'about its own middle'
+    _, settings, folder = made_gates.own('snow_lumps', 1)
+    assert {s['name'] for s in settings} == {'snow', 'snow_rim'}
+    assert Image.open(os.path.join(folder, 'snow_rim.png')).convert('RGB').getpixel((0, 0)) == (123, 180, 230)
+    shutil.rmtree(folder)
+
+
 @pytest.mark.parametrize('mark', ['sand_dimples', 'gravel', 'pale_specks'])
 def test_a_flat_mark_is_one_cut_face(mark):
     parts = make_zone.made_gates.parts(mark, 1)
@@ -7587,7 +7632,7 @@ def test_a_flat_mark_is_one_cut_face(mark):
 
 
 def test_a_heap_s_shade_is_one_flat_cut_disc():
-    shades = [b for n, b in make_zone.made_gates.parts('snow_lumps', 1) if n == 'snow_shade']
+    shades = [b for n, b in make_zone.made_gates.parts('pebble_heap', 1) if n == 'snow_shade']
     assert shades and all(not isinstance(b, make_zone.made_gates.Heap) and b[2] == b[3] for b in shades)
     disc = make_zone.made_gates.SOFT['snow_shade']()
     assert disc.getpixel((0, 0))[3] == 0 and disc.getpixel((disc.width // 2, disc.height // 2))[3] == 255
@@ -7749,6 +7794,9 @@ def test_firered_s_white_lumps_stand_pale_the_boulder_as_one_stone_and_the_rubbl
         def by_rule(self, kind):
             return kind, [], 0, True
 
+        def snowed(self, uri, deep, scale):
+            return 'snow of ' + uri, [], 0, True
+
         def triangles(self, uri):
             return [[(-0.4, 0.0, -0.4), (0.4, 1.2, 0.0), (-0.4, 0.0, 0.4)]]
 
@@ -7763,7 +7811,7 @@ def test_firered_s_white_lumps_stand_pale_the_boulder_as_one_stone_and_the_rubbl
     assert {(2, 2), (4, 2), (3, 4)} <= taken
     asked.clear()
     rows, _, _ = make_zone.mounds(dict(zone, zone='icefall_cave_1f', tileset='seafoam_islands'), 'cave_seafoam', Pieces(), lambda line: None)
-    assert not asked and {r['model'] for r in rows} == {'pieces/blue.glb', 'snow_cap'}, "Icefall's lumps stay its own"
+    assert not asked and {r['model'] for r in rows} == {'pieces/blue.glb', 'snow of pieces/blue.glb'}, "Icefall's lumps stay its own"
 
 
 def test_a_cave_s_way_up_the_wall_with_the_dark_on_its_cell_wears_a_mouth():
@@ -7792,16 +7840,17 @@ def test_an_icefall_rock_wears_a_snow_cap_on_its_top(monkeypatch):
             return 'rock', [], 1.0, 0
         def part(self, zone, word):
             return 'rock', [], 1.0, 0
-        def by_rule(self, kind):
-            return kind, [], 0, True
+        def snowed(self, uri, deep, scale):
+            return 'snow of ' + uri, [], 0, True
         def triangles(self, uri):
             return [[(-0.4, 0.0, -0.4), (0.4, 1.2, 0.0), (-0.4, 0.0, 0.4)]]
     monkeypatch.setattr(make_zone, 'land_boulder', lambda zone: 'z')
     zone = dict(zone='icefall_cave_1f', kind='cave', cells=['...', '.#.', '...'], boulders=[[1, 1, 1, 1]], tileset='seafoam_islands')
     rows, _, _ = make_zone.mounds(zone, 'cave_seafoam', Pieces(), print)
-    caps = [r for r in rows if r['model'] == 'snow_cap']
-    assert len(caps) == 1 and caps[0]['at'][0] == 1.5 and caps[0]['at'][2] == 1.5 and 0.9 < caps[0]['at'][1] < 1.2, rows
-    assert not [r for r in make_zone.mounds(dict(zone, zone='navel_rock_1f'), 'cave_seafoam', Pieces(), print)[0] if r['model'] == 'snow_cap']
+    caps = [r for r in rows if r['model'] == 'snow of rock']
+    rock, = [r for r in rows if r['model'] == 'rock']
+    assert len(caps) == 1 and (caps[0]['at'], caps[0]['turn'], caps[0]['scale']) == (rock['at'], rock['turn'], rock['scale']), rows
+    assert not [r for r in make_zone.mounds(dict(zone, zone='navel_rock_1f'), 'cave_seafoam', Pieces(), print)[0] if r['model'] == 'snow of rock']
 
 
 def test_icefall_s_pointed_ice_is_a_smooth_pale_pillar_not_square_blocks():
@@ -7918,31 +7967,110 @@ def test_icefall_s_ice_pebbles_stand_as_five_round_heaps_over_their_two_by_two_c
     assert all(name in make_zone.made_gates.OWN for name, _ in parts)
 
 
-def test_a_rock_of_icefall_wears_one_round_cap_no_wider_than_itself():
-    """BUG-5e1a7c4b: the caps were stacks of crossed blocks, as wide on every rock."""
-    parts = make_zone.made_gates.parts('snow_cap', 1)
-    assert parts and all(isinstance(box, make_zone.made_gates.Heap) and name == 'snow' for name, box in parts)
-    x0, x1, y0, y1, z0, z1 = parts[0][1]
-    assert x1 - x0 == pytest.approx(z1 - z0) and y1 - y0 <= 0.2
+def _ring(cx, cz, radius, y):
+    return [(cx + radius * math.cos(k * math.pi / 4), y, cz + radius * math.sin(k * math.pi / 4)) for k in range(8)]
+
+
+def _made_up_rock():
+    """An eight-sided rock: a foot, a shoulder, and a head that stands off its middle."""
+    rings = [_ring(0, 0, 0.5, 0.0), _ring(0, 0, 0.34, 0.5), _ring(-0.1, -0.08, 0.12, 0.9)]
+    out = []
+    for low, high in zip(rings, rings[1:]):
+        for k in range(8):
+            j = (k + 1) % 8
+            out += [(low[k], high[k], high[j]), (low[k], high[j], low[j])]
+    out += [(rings[-1][k], (-0.1, 1.0, -0.08), rings[-1][(k + 1) % 8]) for k in range(8)]
+    return out
+
+
+def _from_triangle(p, t):
+    """The distance from the point `p` to the triangle `t`."""
+    a, b, c = (np.array(v, float) for v in t)
+    p = np.array(p, float)
+    n = np.cross(b - a, c - a)
+    n /= np.linalg.norm(n)
+    q = p - n * np.dot(p - a, n)
+    if all(np.dot(np.cross(v - u, q - u), n) >= -1e-9 for u, v in ((a, b), (b, c), (c, a))):
+        return float(np.linalg.norm(p - q))
+    return min(float(np.linalg.norm(p - u - (v - u) * max(0.0, min(1.0, np.dot(p - u, v - u) / np.dot(v - u, v - u))))) for u, v in ((a, b), (b, c), (c, a)))
+
+
+def _stands_over(p, t):
+    """Whether the point `p` stands over the triangle `t`, seen from above."""
+    signs = [(b[0] - a[0]) * (p[2] - a[2]) - (b[2] - a[2]) * (p[0] - a[0]) for a, b in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0]))]
+    area = (t[1][0] - t[0][0]) * (t[2][2] - t[0][2]) - (t[1][2] - t[0][2]) * (t[2][0] - t[0][0])
+    return abs(area) > 1e-9 and (all(v >= -1e-6 for v in signs) or all(v <= 1e-6 for v in signs))
+
+
+def test_the_snow_on_an_icefall_rock_lies_on_the_rock_all_round(tmp_path):
+    """BUG-5e1a7c4b: the snow was one dome for every rock, its rim standing past the rock with air under it: a plate."""
+    rock = _made_up_rock()
+
+    class Pieces(make_zone.Pieces):
+        def part(self, zone, word):
+            return 'pieces/rock.glb', set(), 1.0, False
+
+        def triangles(self, uri):
+            return [np.array(rock, float)] if uri == 'pieces/rock.glb' else super().triangles(uri)
+
+    pieces = Pieces(None, str(tmp_path), None)
+    zone = dict(zone='icefall_cave_1f', kind='cave', cells=['...', '.#.', '...'], boulders=[[1, 1, 1, 1]], tileset='seafoam_islands')
+
+    def stood(zone):
+        rows, _, _ = make_zone.mounds(zone, 'cave_seafoam', pieces, print)
+        on = [r for r in rows if r['model'] == 'pieces/rock.glb']
+        snow = [r for r in rows if r['model'] != 'pieces/rock.glb']
+        assert len(on) == len(snow) == 1 and (snow[0]['at'], snow[0]['turn'], snow[0]['scale']) == (on[0]['at'], on[0]['turn'], on[0]['scale']), rows
+        corners = [p for t in pieces.triangles(snow[0]['model']) for p in make_zone.unseen.stood(t, snow[0]).reshape(-1, 3)]
+        return make_zone.unseen.stood(np.array(rock, float), on[0]), corners, on[0]['at'][1]
+
+    under, corners, floor = stood(zone)
+    far = max(min(_from_triangle(p, t) for t in under) for p in corners)
+    assert far <= make_zone.made_gates.SNOW_THICK + 0.005, far
+    rim = min(p[1] for p in corners)
+    assert all(min(_from_triangle(p, t) for t in under) <= 0.005 for p in corners if p[1] < rim + 0.001), 'the rim lies on the rock'
+    assert all(any(_stands_over(p, t) for t in under) for p in corners), 'nothing stands over nothing'
+    assert max(p[1] for p in corners) > under[..., 1].max()
+    assert rim - floor > 0.6
+    _, lower, floor = stood(dict(zone, snow_lumps_on_floor=[[1, 1]]))
+    assert min(p[1] for p in lower) - floor < 0.35
+
+
+def test_a_rock_on_icefall_s_high_ground_wears_snow_down_to_its_foot():
+    """BUG-5e1a7c4b: the rocks on the high ground stood bare."""
+    asked = []
 
     class Pieces:
         low = {}
 
         def part(self, zone, word):
-            self.low['pieces/rock.glb'] = 0.0
-            return 'pieces/rock.glb', set(), 1.0, False
+            return 'pieces/%s.glb' % word[-10:], set(), 2.0, False
 
-        def by_rule(self, kind):
-            return kind, [], 0, True
+        def snowed(self, uri, deep, scale):
+            asked.append(deep)
+            return 'snow of ' + uri, set(), 0, True
 
-        def triangles(self, uri):
-            return [[(-0.14, 0.8, 0.0), (0.0, 1.0, 0.0), (0.14, 0.8, 0.0)]]
-    cells = ['#####', '#...#', '#.#.#', '#...#', '#####']
-    rows, _, _ = make_zone.mounds(dict(zone='icefall_cave_1f', cells=cells), 'cave_seafoam', Pieces(), lambda line: None)
-    cap = rows[-1]
-    assert cap['model'] == 'snow_cap'
-    across = (x1 - x0) * cap['scale'][0]
-    assert cap['scale'][0] == cap['scale'][2] and across <= 2 * 0.14 + 1e-3, 'none hangs over its rock'
+    zone = dict(zone='icefall_cave_x', kind='cave', cells=['.' + '#' * 11] + ['#' * 12] * 11)
+    rows, _ = make_zone.top_rocks(zone, 'cave_seafoam', Pieces(), {'r': 1.0}, set())
+    rocks = [r for r in rows if not r['model'].startswith('snow of ')]
+    snow = [r for r in rows if r['model'].startswith('snow of ')]
+    assert rocks and len(snow) == len(rocks) and set(asked) == {'lump'}
+    assert [(r['model'][8:], r['at'], r['turn'], r['scale']) for r in snow] == [(r['model'], r['at'], r['turn'], r['scale']) for r in rocks]
+    assert not [r for r in make_zone.top_rocks(dict(zone, zone='z'), 'cave_seafoam', Pieces(), {'r': 1.0}, set())[0] if r['model'].startswith('snow of ')]
+
+
+def test_no_rock_of_ours_stands_on_a_cell_firered_draws_a_thing_on():
+    """BUG-5e1a7c4b: a rock of ours stood among FireRed's lumps of snow, and on his sand's dimples."""
+    class Pieces:
+        low = {}
+
+        def part(self, zone, word):
+            return 'pieces/%s.glb' % word[-10:], set(), 2.0, False
+
+    zone = dict(zone='z', kind='cave', cells=['.' + '#' * 11] + ['#' * 12] * 11)
+    stood = lambda **more: {(int(r['at'][0]), int(r['at'][2])) for r in make_zone.top_rocks(zone, 'cave_seafoam', Pieces(), {'r': 1.0}, set(), **more)[0]}
+    free = stood()
+    assert (4, 4) in free and stood(marks=[[4, 4, 'sand_dimples']]) == free - {(4, 4)}
 
 
 def test_a_sitter_s_seat_stays_under_him_and_no_seat_is_moved_into_the_table(tmp_path):
