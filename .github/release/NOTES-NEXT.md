@@ -28,29 +28,36 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: battles no longer close the game
+### What's new in <version>: caves and rock walls are tidier
 
-Battles no longer close the game when a move's camera cuts in, and Victory Road can be walked through again. The list below is everything that changed since the last release.
+The light at a cave's way out, boulders, ledges and rock walls look as they should. The list below is everything that changed since the last release.
 
-- Battles no longer close the game when a move's camera cuts in.
-- Victory Road can be walked through again: the first boulder switch opens the way on.
-- The exit mat in the Celadon prize room is no longer half hidden under the end of a wall.
-- Walking into a town or onto a route pauses less: the people you are about to see are made as you walk up to the edge.
-- Mt. Ember's summit has a floor under your feet again with Brilliant Diamond's look.
-- The ways up in Icefall Cave, the Lost Cave and the summit path of Mt. Ember show their dark opening in the wall.
-- The Lost Cave's side ways are dark openings set in the wall, not flat black shapes.
-- In Icefall Cave the pointed ice stands as smooth pillars, the rocks wear snow and the floor is less violet.
-- Ruby Path has its small pools again, and Tanoby Key's floor is sand.
-- A cave's way out to the south shows a soft light lying on the floor.
-- The Dotted Hole's rocks are white, and Altering Cave has its round floor marks.
-- Ferns and grass grow at the foot of the woods beside the way.
-- With the camera turned, the sea runs on past the edges of the coastal routes and towns.
-- The rocks that shut Victory Road's ways stand in the gap of the wall.
-- DARK PULSE's ring of teeth stands once round the pool.
-- People on chairs sit in the middle of the seat with their backs to the chair's back.
-- In cutscenes and at a battle's end the camera moves over to what it shows next; it no longer jumps.
-- From a faint to the next send-out, and under a question or a list in battle, the view holds still.
-- The camera turns all the way round again on the new maps, and stays where you leave it.
-- White foam lies along shores, round sea rocks and at the feet of waterfalls again.
-- People FireRed seats on a chair sit on it.
-- Walking over the border between two maps pauses less: what you leave behind is cleared a little at a time, and a door's or gate's files are read on the way.
+- The light at a cave's way out lies flat on the floor, with nothing standing up at its corners.
+- Navel Rock's and the Dotted Hole's boulders are white, as in FireRed.
+- In caves the walls' tops stay level to where they join the rock, and ledges and the sides of pits and pools show real stone in place of smeared stripes.
+- The Sevii Islands' rock walls have fewer pits and notches, beside stairs and under buildings too.
+- The sea round the S.S. Anne runs on when you turn the camera.
+- Going through a door, stairs, a ladder or a cave mouth, the game no longer takes your steps while the screen is black.
+- Slanting rock walls, as beside the Trainer Tower, run in one line, not in square steps.
+- The falling water at Cape Brink, Icefall Cave and Ember Spa has its own pale, see-through bands of light.
+- At Mt. Ember the sand meets the grass in a soft leafy edge, not a straight seam.
+- Raised ground beside water, as in the Safari Zone, has clean corners and edges, and Mt. Ember has no odd points of rock among its flat tops.
+- Icefall Cave's small heaps of ice pebbles are drawn.
+- Tanoby Key has a sand floor again with Brilliant Diamond's look, and Ruby Path's two pools are round.
+- In Icefall Cave the snow lies on the rocks' own tops, on the high ground too, and heaps of snow have an outline.
+- Lost Cave's sand patches are yellow, and Ruby Path's lowest floors have their pale ground with Brilliant Diamond's look.
+- Setup keeps more memory free while it makes the maps, so your PC should stay easier to use meanwhile.
+- Past Routes 12 and 13 and Cerulean City, no strips of brown ground run out over the sea.
+- On Cinnabar Gym's stage and Celadon Gym's paved way, RED stays in the picture.
+- Item balls no longer sit inside boxes and lockers.
+- At Birth Island's tip, whoever walks past the tree is drawn over it, not through its trunk.
+- The view no longer jumps near and far inside a move, or pushes into the Pokémon using it.
+- LEECH LIFE shows its fangs, and in WITHDRAW the Pokémon jumps into its shell and stays in view.
+- When a stat goes down, the rings sink through the curtain, and effects fit the Pokémon they are on.
+- A big or small Pokémon fills as much of a move's close view as in Let's Go.
+- What glows in a move, like HYDRO PUMP's ball, fades out softly.
+- People watching a battle keep out of a move's view.
+- With the camera turned, no line runs across the sea at Route 13, and Route 18 shows no sky at the sea's corner.
+- Going into a house, its door opens as you step in.
+- After a battle, nobody starts talking until the field has lit up again.
+- After a Pokémon faints the camera keeps its view; it no longer pulls far back or sinks into the tall grass.

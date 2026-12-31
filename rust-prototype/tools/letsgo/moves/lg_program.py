@@ -47,6 +47,23 @@ def cuts(fragment):
     return bool(CUT.search(fragment))
 
 
+# The second colour added by the rim: the rim raised to a power, times a strength, times colour 1, on the body's colour.
+RIM_POWER = re.compile(r'POW\.F32 (R\d)\.x, \1\.x, fragment\.attrib\[4\]\.y;\s*MUL\.F32 (R\d)\.x, \1, fragment\.attrib\[5\]\.y;\s*'
+                       r'MAD\.F32 result_color0\.xyz, fragment\.attrib\[1\], \2\.x, R\d;')
+# The body's colour as the first colour mixed with itself: whatever the pictures' colour, it is the first colour.
+SELF_MIX = re.compile(r'MAD\.F32 (R\d)\.xyz, fragment\.attrib\[0\], -(R\d), fragment\.attrib\[0\];\s*MAD\.F32 R\d\.xyz, fragment\.attrib\[0\], \2, \1;')
+
+
+def adds_rim(fragment):
+    """Whether an emitter's fragment program adds its second colour by the rim."""
+    return bool(fragment and RIM_POWER.search(fragment.replace('\r', '')))
+
+
+def mixes_itself(fragment):
+    """Whether an emitter's fragment program mixes its first colour with itself: its pictures give alpha alone."""
+    return bool(fragment and SELF_MIX.search(fragment.replace('\r', '')))
+
+
 def reads_third(vertex, fragment):
     return THIRD in vertex + fragment
 
@@ -83,6 +100,39 @@ def about_middle(vertex, at=736):
 def squares(fragment):
     """Whether an emitter's fragment program takes its picture times itself: the colour mix and the alpha come from the square."""
     return bool(fragment and SQUARED.search(fragment.replace('\r', '')))
+
+def colour_squared_slots(fragment):
+    """The pictures (by slot) whose colour the emitter's fragment program takes times itself, whether it reads the picture whole
+    first or reads another between the sample and the product (BUG-5e1a7c3e: `squares` saw neither, and never a second picture)."""
+    handle, live, out = {}, {}, set()
+    for line in (fragment or '').replace('\r', '').split('\n'):
+        line = line.strip().rstrip(';')
+        named = re.match(r'LDC\.U64 (D\d+)\.x, buf14\[(\d+)\]', line)
+        if named:
+            handle[named[1]] = int(named[2]) // 8
+            continue
+        sample = re.match(r'TEX\S* (R\d+)(?:\.(\w+))?, \S+, handle\((D\d+)\.x\), 2D', line)
+        if sample:
+            for c in 'xyzw':
+                live.pop((sample[1], c), None)
+            for c in sample[2] or 'xyzw':
+                live[sample[1], c] = (handle.get(sample[3]), c)
+            continue
+        step = re.match(r'(\w+)\.\S+ (R\d+)(?:\.(\w+))?, (.*)', line)
+        if not step:
+            continue
+        mask = step[3] or 'xyzw'
+        args = [a.strip() for a in step[4].split(',')]
+        if step[1] in ('MUL', 'MAD') and len(args) > 1 and args[0] == args[1]:
+            register, _, swizzle = args[0].partition('.')
+            for c in mask:
+                slot, component = live.get((register, swizzle[min('xyzw'.index(c), len(swizzle) - 1)] if swizzle else c), (None, None))
+                if slot is not None and component in 'xyz':
+                    out.add(slot)
+        for c in mask:
+            live.pop((step[2], c), None)
+    return sorted(out)
+
 
 def squared_slots(fragment, words):
     """The pictures (by slot) whose alpha the emitter's fragment program takes times itself: the component each picture's alpha comes

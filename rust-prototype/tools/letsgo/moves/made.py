@@ -699,10 +699,13 @@ def lay(files, infos, out_dir):
             words, further = e.pop('said', None), e.pop('pictures', {})
             squared = e.pop('squared', False)
             slots = e.pop('squared_slots', ())
+            rgb = e.pop('colour_squared', ())
             if 'shift' in e:
                 sampled(e['picture'], infos.get(name, {}), out_dir)
                 sampled(e['picture']['second'], infos.get(name, {}), out_dir)
                 e['picture']['second']['linear'] = True
+                if 1 in slots or 1 in rgb:      # its program takes the shifted picture times itself (DARK PULSE's haze)
+                    _squared(e['picture']['second'], out_dir, colour_only=1 not in slots)
                 if 'third' in e['picture']:
                     sampled(e['picture']['third'], infos.get(name, {}), out_dir)
                     _shaped(e['picture']['third'], words or {}, 2, infos.get(name, {}), out_dir)
@@ -721,14 +724,14 @@ def lay(files, infos, out_dir):
                 continue
             apart = {k: v for k, v in (words or {}).items() if 'BlendType' not in k}
             if apart == (words or {}):
-                draw_picture(name, e, words, further, infos.get(name, {}), out_dir, squared, slots)
+                draw_picture(name, e, words, further, infos.get(name, {}), out_dir, squared, slots, rgb)
                 continue
             # A card the joined pictures would leave with a straight edge (D-1713), where its own picture alone would not: the join
             # is held within that picture.
             alone = copy.deepcopy(e)
-            draw_picture(name, e, words, further, infos.get(name, {}), out_dir, squared, slots)
+            draw_picture(name, e, words, further, infos.get(name, {}), out_dir, squared, slots, rgb)
             if card(e) and shows_at_border(name, e, out_dir):
-                draw_picture(name, alone, apart, further, infos.get(name, {}), out_dir, squared, slots)
+                draw_picture(name, alone, apart, further, infos.get(name, {}), out_dir, squared, slots, rgb)
                 if not shows_at_border(name, alone, out_dir):
                     held_within(e, alone, out_dir)
 
@@ -802,19 +805,21 @@ def bend_join(e, words, further, infos, out_dir):
         picture['scale'] = saved(Image.merge('RGBA', (*[grey(product)] * 3, grey(product))), name + '-scale')
 
 
-def _squared(picture, out_dir):
-    """The picture `picture` with every channel times itself, in its own copy under made/pictures."""
+def _squared(picture, out_dir, colour_only=False):
+    """The picture `picture` with every channel times itself (`colour_only`: its alpha left as it is), in its own copy under
+    made/pictures."""
     from PIL import Image
     stem = picture['file'].rsplit('/', 1)[-1][:-len('.png')]
-    rel = 'made/pictures/%s-squared.png' % stem
+    rel = 'made/pictures/%s-squared%s.png' % (stem, '-rgb' if colour_only else '')
     os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
     with Image.open(os.path.join(out_dir, picture['file'])) as img:
         channels = img.convert('RGBA').split()
-    Image.merge('RGBA', [c.point([round(v * v / 255) for v in range(256)]) for c in channels]).save(os.path.join(out_dir, rel))
+    table = [round(v * v / 255) for v in range(256)]
+    Image.merge('RGBA', [c if colour_only and i == 3 else c.point(table) for i, c in enumerate(channels)]).save(os.path.join(out_dir, rel))
     picture.update(file=rel, linear=True)
 
 
-def draw_picture(name, e, words, further, infos, out_dir, squared=False, slots=()):
+def draw_picture(name, e, words, further, infos, out_dir, squared=False, slots=(), rgb=()):
     """The picture of one emitter `e` of the particle file `name`, as its block's `words` say (`lay`)."""
     picture = e['picture']
     if two_colours(e):      # a record with no word of its own
@@ -827,10 +832,12 @@ def draw_picture(name, e, words, further, infos, out_dir, squared=False, slots=(
             sampled(one, infos, out_dir, mixed)
     if squared or 0 in slots:      # its program takes the picture times itself (lg_program.squares, squared_slots)
         _squared(picture, out_dir)
+    elif 0 in rgb:
+        _squared(picture, out_dir, colour_only=True)
     if words:
         if any('BlendType' in k for k in words):      # the file says how its pictures join: none is picked for it
             mask, shapes = None, ()
-        bake(e, words, further, infos, out_dir, squared, slots)
+        bake(e, words, further, infos, out_dir, squared, slots, rgb)
     if mask:
         shape(picture, mask, infos.get(mask.split('-')[0]), out_dir)
     elif shapes and shows_at_border(name, e, out_dir):
@@ -907,7 +914,7 @@ def light_picture(first, second, lit, out_dir, added_as_ramp=False):
     return dict(file=rel, across=1, down=1, frames=1, linear=True)
 
 
-def bake(e, words, further, infos, out_dir, squared=False, slots=()):
+def bake(e, words, further, infos, out_dir, squared=False, slots=(), rgb=()):
     """The emitter's picture by its block's words, as Brilliant Diamond's: each picture's channels (`bd_particles.picture_of`), the further
     ones joined to the first (`combined`). A mesh whose pictures slide apart cannot be joined: it is marked (`lacks`)."""
     from PIL import Image
@@ -918,6 +925,9 @@ def bake(e, words, further, infos, out_dir, squared=False, slots=()):
         info = infos.get(stem.split('-')[0])
         with Image.open(os.path.join(out_dir, one['file'])) as img:
             image = mapped(img, info['map']) if info and info['map'] != SAME and one['file'].startswith('pictures/') else img.convert('RGBA')
+        if k and k in rgb:      # a further picture whose colour the program squares (the first is squared before this)
+            table = [round(v * v / 255) for v in range(256)]
+            image = Image.merge('RGBA', [c if i == 3 else c.point(table) for i, c in enumerate(image.split())])
         return (stem, *bd_particles.picture_of(image, words, k))
 
     picture = e['picture']
@@ -943,8 +953,8 @@ def bake(e, words, further, infos, out_dir, squared=False, slots=()):
                 worn = picture['third'] = {'file': one['file'], 'across': one['across'], 'down': one['down'], 'frames': one['across'] * one['down']}
                 picture['wrap'] = picture['wrap'] + [one['wrap']]
             else:
-                if squared or 1 in slots:      # its program takes each picture times itself, ahead of the picture's own word
-                    _squared(worn, out_dir)
+                if 1 in slots or 1 in rgb:      # its program takes this picture times itself, ahead of the picture's own word
+                    _squared(worn, out_dir, colour_only=1 not in slots)
                 _shaped(worn, words, 1, infos, out_dir)      # (JUMP KICK's crown: its second picture's alpha counts as one)
             for key, blend in (('colour_join', blends[0]), ('join', blends[1])):
                 if blend:
@@ -953,8 +963,8 @@ def bake(e, words, further, infos, out_dir, squared=False, slots=()):
                 worn['colour_join'] = 'sum'      # its program adds the pictures' colours with no clip, then times the particle's
             if k == 2:
                 sampled(worn, infos, out_dir)
-                if 2 in slots:
-                    _squared(worn, out_dir)
+                if 2 in slots or 2 in rgb:
+                    _squared(worn, out_dir, colour_only=2 not in slots)
                 _shaped(worn, words, 2, infos, out_dir)
                 continue
             continue
@@ -1122,6 +1132,21 @@ def _edge(cell):
     return sum(v for v in points if v > 32) / (255 * len(points)) if points else 0.0
 
 
+def own_sheet(told):
+    """Whether a further picture of the emitter whose slots are `told` is a sheet with a cell of its own: another size, table or
+    pace than the first's, or a start by chance (BUG-5e1a7bf6: SUPERPOWER's lightning)."""
+    slots = {s['slot']: s for s in told.get('slots', ()) if s.get('file')}
+    play = lambda s: [s.get(k) for k in ('across', 'down', 'frames', 'rest', 'anim', 'table')]
+    for k in (1, 2):
+        s = slots.get(k)
+        if not s or 0 not in slots or (s.get('across') or 1) * (s.get('down') or 1) == 1:
+            continue
+        anim = s.get('anim') or ()
+        if play(s) != play(slots[0]) or len(anim) > 2 and anim[2]:
+            return True
+    return False
+
+
 def _apart_one(name, e, told, infos, out_dir):
     """The record of the card `e` (as it was before `lay`) with its two or three pictures kept apart, as the game draws it, or None
     where anything of it is not read or not drawn: a shift, a second or third sheet of cells, a blend the player's material cannot
@@ -1130,7 +1155,8 @@ def _apart_one(name, e, told, infos, out_dir):
     from . import bd_particles
     slots = {s['slot']: s for s in told.get('slots', ())}
     words, places = e.get('said'), e.get('places') or [{}, {}, {}]
-    if not e.get('picture') or 'mesh' in e or 'trail' in e or not words or e.get('shifted') or any(bd_particles.holds(n) for n in e.get('unread', ())):
+    sheets = own_sheet(told)      # such a sheet is worn apart on a strip too: baked onto the first it showed the first's cell
+    if not e.get('picture') or 'mesh' in e or 'trail' in e and not sheets or not words or e.get('shifted') or any(bd_particles.holds(n) for n in e.get('unread', ())):
         return None
     # The program samples the slots that hold a picture, each by its own slot's words and place (the waterfall's spray: 0 and 2).
     ks = [k for k in (0, 1, 2) if slots.get(k, {}).get('file')]
@@ -1142,7 +1168,7 @@ def _apart_one(name, e, told, infos, out_dir):
         return None
     if e.get('blend', 'over') not in ('over', 'add', 'screen') or e['picture'].get('drawn'):
         return None
-    if any((s.get('across') or 1, s.get('down') or 1) != (1, 1) for s in worn[1:]):
+    if not sheets and any((s.get('across') or 1, s.get('down') or 1) != (1, 1) for s in worn[1:]):
         return None
     wraps = []
     for s, one in zip(worn, places):
@@ -1162,7 +1188,11 @@ def _apart_one(name, e, told, infos, out_dir):
     picture['wrap'] = wraps
     further = list(zip(ks[1:], ('second', 'third'), worn[1:]))
     for k, key, slot in further:
-        picture[key] = {'file': 'pictures/%s.png' % slot['file'], 'across': 1, 'down': 1, 'frames': 1}
+        picture[key] = {'file': 'pictures/%s.png' % slot['file'], 'across': slot.get('across') or 1, 'down': slot.get('down') or 1,
+                        'frames': slot.get('frames') or 1}
+        rests({'picture': picture[key]}, [slot])      # its own cell and play, as the first's
+        if 'table' in slot:
+            in_step({'picture': picture[key]}, slot['table'])
         for join, word in (('colour_join', '_ColorTexture%dBlendType' % k), ('join', '_AlphaTexture%dBlendType' % k)):
             blend = words.get(word, 0)
             if blend > 2:
@@ -1282,8 +1312,11 @@ def apart(files, before, manifest, infos, out_dir, stood=()):
             r = None
             # (a card whose pictures the file gives their own places is laid so in any move: baked into one they were lost)
             placed = 'places' in lg_particles.ON and any(e.get('places') or ())
-            if (held or placed) and i < len(told) and told[i]['name'] == e.get('name'):
+            named = i < len(told) and told[i]['name'] == e.get('name')
+            if named and (held or placed or own_sheet(told[i])):
                 r = _apart_one(name, before[name][i], told[i], infos.get(name, {}), out_dir)
+                if r is not None and e.get('trail', {}).get('solid_edge'):     # read of the baked picture by `square_ends`
+                    r['trail']['solid_edge'] = True
             if r is not None:
                 emitters[i] = e = r
                 print('  card laid apart: %s %s; largest alpha at its left %.2f, right %.2f, top %.2f, bottom %.2f'
@@ -1517,12 +1550,12 @@ STOOD_IN = frozenset(('damage',))
 # sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
 DRAWN = frozenset(('slide', 'slide_chance', 'erode_points', 'points_added', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
                    'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'through',
-                   'stretched', 'flat', 'upright', 'own', 'heading', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'places', 'light', 'shine', 'points', 'bend', 'bend_over', 'bend_reach', 'bend_masked', 'shift', 'sphere', 'ice', 'order', 'picture_power', 'alpha_ref', 'cover', 'tone', 'normal', 'rim', 'fade_out',
-                   'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge', 'dissolve', 'sphere_parts', 'line', 'line_parts', 'scatter', 'way_out', 'way_random', 'ground'))
+                   'stretched', 'flat', 'upright', 'own', 'heading', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'loop', 'clamp', 'spin_keys', 'spin_keys_low', 'spin_across_keys', 'spin_across_keys_low', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'places', 'light', 'shine', 'points', 'bend', 'bend_over', 'bend_reach', 'bend_masked', 'shift', 'sphere', 'ice', 'order', 'picture_power', 'alpha_ref', 'cover', 'tone', 'normal', 'rim', 'lit_rim', 'fade_out',
+                   'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge', 'dissolve', 'sphere_parts', 'line', 'line_parts', 'scatter', 'way_out', 'way_random', 'ground', 'spread'))
 DRAWN |= {'along'}      # stand byte 6: the game lays the card along its flight (made_play.rs)
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
         'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'cover', 'tone', 'premultiplied', 'alpha_gain', 'alpha_cut', 'alpha_erode',
-        'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge', 'dissolve', 'sphere_parts', 'scatter', 'way_out', 'way_random')
+        'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge', 'dissolve', 'sphere_parts', 'scatter', 'way_out', 'way_random', 'spin_keys', 'spin_keys_low', 'spin_across_keys', 'spin_across_keys_low', 'lit_rim', 'spread')
 # Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).
 PLAYS_CHILDREN = True
 # Whether Let's Go's trail parts (`trail_part`, moves/lg_particles.py TRAILS) are read for certain. Their emitters' own names say
@@ -1974,7 +2007,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
     `system(stem, images)` a particle system's emitters and, into `images`, their pictures by name. Returns the numbers made; a
     move that does not read keeps our look and is said. `model(name)` gives a move's effect model as (.glb bytes, has a clip, looks),
     None for one that draws nothing. `sounds` is (wwise.Banks, decoder) where the move's own sounds are made."""
-    done, absent, read = [], set(), []
+    done, absent, read, left = [], set(), [], {}      # `left` {number: why} of the moves not made, said last
     for number in moves:
         try:
             commands = sequence(number)
@@ -2021,7 +2054,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
             os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
             bd_pictures(files, images, out_dir)
         except Exception as e:                          # the move keeps our look; Setup goes on
-            print('  move not made:', number, type(e).__name__, e)
+            left[number] = '%s %s' % (type(e).__name__, e)
             continue
         read.append((number, move, files, models, animated, looks))
     # Written when every move is read: what one move's system says of a picture settles another's stretched sheet.
@@ -2033,7 +2066,9 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
         carried = {s.get('handle') for s in move['steps'] if s['do'] == 'particle_lens'}
         open_cards(files, out_dir, grids=grids, lens={s['file'] for s in move['steps'] if s['do'] == 'particle' and s.get('handle') in carried},
                    screens=screen_cards(move), unity=True)
-        if gated and lacks(move, files, models):
+        why = gated and lacks(move, files, models)
+        if why:
+            left[number] = '; '.join(sorted(why))
             continue
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
             json.dump({'format': FORMAT, 'move': move, 'files': files, 'models': models, 'animated': animated,
@@ -2041,6 +2076,10 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
         done.append(number)
     if absent:
         print('  named by moves and not in the game, so nothing is shown for them (%d): %s' % (len(absent), ', '.join(sorted(absent))))
+    if left:
+        print('  moves left out and keeping our look: %d' % len(left))
+        for number, why in sorted(left.items()):
+            print('    move %d: %s' % (number, why))
     return done
 
 
@@ -2258,8 +2297,8 @@ def far_cameras(move):
 
 
 # A model the game sizes by the Pokemon it comes at, which no word of its file says (D-2060, a reading of frames): JUMP KICK's foot
-# stands about 1.8 times as tall as the foe (POLIWAG). `tall`: its height in metres as the file's own scale draws it.
-FITTED = {'ew026_foot_u.gfbmdl': {'of_body': 1.8, 'tall': 1.66}}
+# is 2.18 of the foe's heights long (POLIWAG, measured at equal age, D-2145). `tall`: the length in metres the file's own scale draws it.
+FITTED = {'ew026_foot_u.gfbmdl': {'of_body': 2.18, 'tall': 1.66}}
 
 
 def fitted(move):

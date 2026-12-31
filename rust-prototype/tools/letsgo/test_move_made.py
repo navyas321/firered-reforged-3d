@@ -4,6 +4,7 @@ import copy
 import json
 import math
 import os
+import re
 import struct
 
 import game_data
@@ -23,6 +24,11 @@ def test_a_made_move_holds_its_steps_and_each_emitter_with_its_picture():
     a, b = out['files']['made.ptcl']
     assert a['picture'] == {'file': 'pictures/p.png', 'across': 4, 'down': 2, 'frames': 8}
     assert 'picture' not in b and b['size'] == [1, 1, 1]
+
+
+def test_a_move_whose_row_holds_a_spread_is_made_and_not_held():
+    assert 'spread' in made.ASKS, 'a player without it holds the move'
+    assert made.not_drawn({'spread': 70.0}) == set()
 
 
 def test_a_move_holds_the_whole_effect_models_its_steps_name():
@@ -365,6 +371,23 @@ def test_brilliant_diamonds_list_is_its_own_moves_once_widened(tmp_path, monkeyp
     assert made.make_bd(lambda n: [command], None, str(tmp_path), moves=(5,), gated=True) == []
     assert not (tmp_path / 'made' / '5.json').exists()
     assert made.make_bd(lambda n: [command], None, str(tmp_path), moves=(5,)) == [5]
+
+
+def test_a_move_the_gate_leaves_out_is_named_with_why_in_the_runs_last_lines(tmp_path, capsys, monkeypatch):
+    """BUG-5e1a7c4e: four moves were dropped with no word, the run said rc 0 and a player's update took their looks away."""
+    real = made.lacks
+    monkeypatch.setattr(made, 'lacks', lambda move, *a, **k: {'unread Made', 'a sound not made'} if move['move'] == 5 else set())
+    command = {'Macro': {'Name': 'MadeUpCommand', 'Values': []}, 'IsActive': True, 'StartFrame': 2, 'EndFrame': 20, 'group': 1}
+
+    def sequence(number):
+        if number == 6:
+            raise OSError('no such file')
+        return [command]
+
+    assert made.make_bd(sequence, None, str(tmp_path), moves=(416, 5, 236, 6, 311, 675), gated=True) == [416, 236, 311, 675]
+    out = capsys.readouterr().out.rstrip().splitlines()
+    assert out[-3:] == ['  moves left out and keeping our look: 2', '    move 5: a sound not made; unread Made',
+                        '    move 6: OSError no such file']
 
 
 def test_a_pokemon_let_off_the_ground_is_moved_in_height_and_leaves_nothing_out():
@@ -2108,6 +2131,20 @@ def test_a_worn_third_picture_is_squared_and_joined_colours_add_without_a_clip(t
     assert laid()['picture']['second']['colour_join'] == 'add'
 
 
+def test_a_shifted_pictures_colour_is_squared_where_its_program_squares_it(tmp_path):
+    """DARK PULSE's haze (BUG-5e1a7bfe): slot 0 only shifts where slot 1 is read, and the program takes slot 1 times itself. The shift's
+    branch laid both as stored."""
+    from PIL import Image
+    (tmp_path / 'pictures').mkdir()
+    Image.new('RGBA', (4, 4), (128, 128, 128, 128)).save(tmp_path / 'pictures' / 'flow.png')
+    one = lambda: {'file': 'pictures/flow.png', 'across': 1, 'down': 1, 'frames': 1}
+    e = {'name': 'a', 'mesh': {}, 'shift': [0.05, 0.05], 'colour_squared': [1], 'picture': {**one(), 'second': one()}}
+    made.lay({'f.ptcl': [e]}, {'f.ptcl': {}}, str(tmp_path))
+    with Image.open(tmp_path / e['picture']['second']['file']) as img:
+        assert img.convert('RGBA').getpixel((0, 0)) == (64, 64, 64, 128)
+    assert e['picture']['file'] == 'pictures/flow.png', 'the shift is read as stored'
+
+
 def test_a_card_laid_apart_adds_its_colours_without_a_clip_too(tmp_path):
     from PIL import Image
     files, before, manifest, infos = _sky(tmp_path)
@@ -2584,9 +2621,15 @@ def test_the_command_that_lifts_a_set_of_particles_is_read_by_its_height():
     assert 446 not in made.STAND_INS
 
 
+def test_jump_kicks_foot_on_a_small_foe_is_2_18_of_its_heights_long():
+    """D-2145: measured at equal age on Let's Go's frames, the foot on a POLIWAG (0.6 m) is 2.18 of its heights long; ours was 1.80."""
+    foot = made.fitted({'steps': [{'do': 'model', 'file': 'ew026_foot_u.gfbmdl'}]})['steps'][0]
+    assert foot['of_body'] * 0.6 == pytest.approx(2.18 * 0.6), 'metres long on POLIWAG'
+
+
 def test_jump_kicks_foot_is_told_to_be_sized_by_its_foe():
     move = made.fitted({'steps': [{'do': 'model', 'file': 'ew026_foot_u.gfbmdl'}, {'do': 'model', 'file': 'other.gfbmdl'}]})
-    assert move['steps'][0]['of_body'] == 1.8 and move['steps'][0]['tall'] == 1.66
+    assert move['steps'][0]['of_body'] == 2.18 and move['steps'][0]['tall'] == 1.66
     assert 'of_body' not in move['steps'][1]
 
 
@@ -2715,7 +2758,7 @@ def test_a_squared_parts_worn_picture_is_squared_ahead_of_its_word(tmp_path):
         Image.new('RGBA', (8, 16), (128, 128, 128, 255)).save(tmp_path / 'pictures' / (name + '.png'))
     infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in 'pq'}
     one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1}
-    e = {'name': 'a', 'mesh': {}, 'squared': True, 'said': {'_ColorTexture1BlendType': 0, '_AlphaTexture1Channel': 4},
+    e = {'name': 'a', 'mesh': {}, 'squared': True, 'colour_squared': [1], 'said': {'_ColorTexture1BlendType': 0, '_AlphaTexture1Channel': 4},
          'picture': {**one('p'), 'frames': 1, 'second': one('q'), 'wrap': [['repeat', 'clamp'], ['repeat', 'repeat']]},
          'pictures': {1: one('q')}}
     made.lay({'f.ptcl': [e]}, {'f.ptcl': infos}, str(tmp_path))
@@ -2786,6 +2829,52 @@ def test_surfs_water_sheets_do_not_turn():
     assert len(seen) == 7, seen
 
 
+# Two forms of a program that squares a picture's colour and SQUARED does not see (BUG-5e1a7c3e), as two emitters hold them.
+WHOLE_READ = ('LDC.U64 D1.x, buf14[8];\nTEX.F R1, fragment.attrib[2].zwzw, handle(D1.x), 2D;\nLDC.U64 D0.x, buf14[0];\n'       # ew009_hit kona_plus02
+              'TEX.F R0, fragment.attrib[2], handle(D0.x), 2D;\nMUL.F32 R0.w, R0, R1;\nMUL.F32 R0.xyz, R0, R0;\nMUL.F32 R1.xyz, R1, R1;\n')
+READ_BETWEEN = ('LDC.U64 D0.x, buf14[0];\nLDC.U64 D1.x, buf14[8];\nTEX.F R1.xyz, fragment.attrib[2], handle(D0.x), 2D;\n'        # ew008_hit kona_plus02
+                'TEX.F R0, fragment.attrib[2].zwzw, handle(D1.x), 2D;\nMUL.F32 R1.xyz, R1, R1;\nMUL.F32 R0.w, R1.x, R0;\n')
+
+
+def test_a_program_says_whose_colour_it_takes_times_itself():
+    from moves import lg_program
+    assert lg_program.colour_squared_slots(WHOLE_READ) == [0, 1]
+    assert lg_program.colour_squared_slots(READ_BETWEEN) == [0]
+    assert lg_program.colour_squared_slots(READ_BETWEEN.replace('MUL.F32 R1.xyz, R1, R1;', 'MUL.F32 R1.xyz, R1, R0;')) == []
+    assert lg_program.colour_squared_slots(None) == []
+
+
+def test_a_picture_whose_colour_the_program_squares_keeps_its_alpha(tmp_path):
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for name in ('p', 'q'):
+        Image.new('RGBA', (2, 1), (128, 128, 128, 128)).save(tmp_path / 'pictures' / (name + '.png'))
+    one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1, 'frames': 1}
+    files = {'f.ptcl': [{'name': 'a', 'colour_squared': [0], 'picture': one('p')}, {'name': 'b', 'picture': one('q')}]}
+    made.lay(files, {}, str(tmp_path))
+    a, b = files['f.ptcl']
+    assert 'colour_squared' not in a and b['picture']['file'] == 'pictures/q.png'
+    assert Image.open(tmp_path / a['picture']['file']).convert('RGBA').getpixel((0, 0)) == (64, 64, 64, 128)
+
+
+def test_a_second_picture_is_squared_only_where_its_own_program_squares_it(tmp_path):
+    """Where the program squares the first picture and only reads the second, the second stays as it is."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for name in ('p', 'q'):
+        Image.new('RGBA', (2, 1), (128, 128, 128, 128)).save(tmp_path / 'pictures' / (name + '.png'))
+    one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1, 'frames': 1, 'wrap': ['repeat', 'repeat']}
+
+    def lay(**flags):
+        e = dict({'name': 'a', 'mesh': {}, 'picture': dict(one('p'), second=one('q')), 'pictures': {1: one('q')},
+                  'said': {'_ColorTexture1BlendType': 1}}, **flags)
+        made.lay({'f.ptcl': [e]}, {}, str(tmp_path))
+        return Image.open(tmp_path / e['picture']['second']['file']).convert('RGBA').getpixel((0, 0))
+
+    assert lay(squared=True) == (128, 128, 128, 128)
+    assert lay(colour_squared=[1]) == (64, 64, 64, 128)
+
+
 def test_a_far_ground_row_goes_with_its_higher_track():
     """MEGAHORN at frame 86 (BUG-5e1a7c1a, D-2148): track 113's row on node 0 stood farther than track 112's on node 5 and was kept; Let's
     Go's film shows the lower track. A later 112 row with no partner stands."""
@@ -2829,3 +2918,79 @@ def test_a_looping_sheet_runs_its_table_by_the_files_frames_a_cell():
     manifest = {'made/made.ptcl': {'emitters': [{'name': 'a', 'slots': [dict(slot, anim=['loop', 4, 1])]}]}}
     a = made.merge(move, records, manifest)['files']['made.ptcl'][0]
     assert (a['picture']['play'], a['picture']['every'], a['picture']['first_random']) == ('loop', 4, [0.0, 1.0])
+
+
+def _two_sheets(tmp_path, strip, second=8):
+    """A made-up move of one card or strip whose two pictures are sheets 8 by 1 that loop, 4 frames a cell, from a cell by chance."""
+    from PIL import Image
+    files, before, manifest, infos = _sky(tmp_path, places=[{}, {}, {}])
+    for name, cells in (('flow', 8), ('shut', second)):
+        Image.new('RGBA', (8 * cells, 8), (255, 255, 255, 255)).save(tmp_path / 'pictures' / ('%s.png' % name))
+    slots = manifest['f/f.ptcl']['emitters'][0]['slots']
+    slots[0].update(across=8, cells=8, frames=8, anim=['loop', 4, 1])
+    if second > 1:
+        slots[1].update(across=second, cells=second, frames=second, anim=['loop', 4, 1])
+    for records in (files, before):
+        e = records['f.ptcl'][0]
+        e['picture'].update(across=8, frames=8, play='loop', every=4, first_random=[0.0, 1.0])
+        e.pop('open_card', None)
+        if strip:
+            e['trail'] = {'life': 1.0, 'width': 1.0}
+    before['f.ptcl'][0]['said']['_AlphaTexture1BlendType'] = 1
+    before['f.ptcl'][0]['pictures'][1]['across'] = second
+    return copy.deepcopy(before), before, manifest, infos      # (`lay` reads each picture's words from the record)
+
+
+def _worn_apart(tmp_path, strip):
+    files, before, manifest, infos = _two_sheets(tmp_path, strip)
+    made.lay(files, infos, str(tmp_path))
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    picture = files['f.ptcl'][0]['picture']
+    assert picture['file'] == 'pictures/flow.png', 'the first picture alone: ' + picture['file']
+    second = picture['second']
+    assert (second['across'], second['down'], second['frames']) == (8, 1, 8)
+    assert (second['play'], second['every'], second['first_random'], second['join']) == ('loop', 4, [0.0, 1.0], 'add')
+    return files['f.ptcl'][0]
+
+
+def test_a_strips_second_sheet_is_worn_apart_with_its_own_play(tmp_path):
+    """BUG-5e1a7bf6 (SUPERPOWER's lightning): the second sheet was baked onto the first and showed the first's cell, so where the two
+    cells never met the bolt was black; each takes its own."""
+    assert _worn_apart(tmp_path, True)['trail']
+
+
+def test_a_cards_second_sheet_is_worn_apart_with_its_own_play(tmp_path):
+    _worn_apart(tmp_path, False)
+    files, before, manifest, infos = _two_sheets(tmp_path, False, second=1)
+    made.lay(files, infos, str(tmp_path))
+    was = copy.deepcopy(files)
+    for e in was['f.ptcl']:
+        e.pop('places', None)
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    assert 'second' not in files['f.ptcl'][0]['picture'] and files == was, 'a second picture of one cell stays baked'
+
+
+def test_a_looping_and_a_clamped_sheet_are_made_not_held():
+    """The player has played both since #2165; the gate's list did not say so, and 51 moves (HYPER BEAM, HYDRO PUMP,
+    THUNDERBOLT, FLAMETHROWER, PSYCHIC ...) were held whole."""
+    for play in ('loop', 'clamp'):
+        files = {'f': [{'name': 'a', 'picture': {'file': 'pictures/p.png', 'across': 4, 'down': 1, 'frames': 4, 'play': play, 'every': 4}}]}
+        move = {'unread': [], 'steps': [{'at': 0, 'to': 9, 'do': 'particle', 'handle': 0, 'file': 'f'}]}
+        assert made.lacks(move, files, {}) == [], play
+
+
+def test_every_word_the_player_takes_is_on_the_drawn_list():
+    """The words src/made_move.rs and made_play.rs compare `draw`, `combine` and a sheet's `play` with: each is on `made.DRAWN`, or
+    the gate holds a move the game would play."""
+    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'src')
+    words = set()
+    for name in ('made_move.rs', 'made_play.rs'):
+        with open(os.path.join(src, name), encoding='utf-8') as f:
+            text = f.read().split('#[cfg(test)]')[0]
+        words |= set(re.findall(r'\.(?:draw|play|combine)\s*(?:==|!=)\s*"(\w+)"', text))
+        for arms in re.findall(r'matches!\(\w+\.(?:draw|play|combine)\.as_str\(\),([^)]*)\)', text):
+            words |= set(re.findall(r'"(\w+)"', arms))
+        for block in re.findall(r'match \w+\.(?:play|combine)\.as_str\(\) \{(.*?)\n\s*\};?\n', text, re.S):
+            words |= set(re.findall(r'"(\w+)"(?= *(?:\||=>| if ))', block))
+    assert {'loop', 'clamp', 'held', 'random', 'stretched', 'along', 'mix', 'add'} <= words, words      # the walk finds them
+    assert not words - made.DRAWN, sorted(words - made.DRAWN)

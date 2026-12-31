@@ -1561,8 +1561,8 @@ pub(super) fn fade_made_rock(
 pub(super) struct MadeWater {
     sea: HashMap<String, Handle<FieldMaterial>>,
     bed: HashMap<String, Handle<StandardMaterial>>,
-    /// the height a zone's own sheet lies at, and the cells of the zone its sheet covers (`cells_under`)
-    level: HashMap<String, f32>,
+    /// the area of a zone's own sheet at each height (hundredths of a cell), and the cells of the zone its sheet covers (`cells_under`)
+    level: HashMap<String, std::collections::BTreeMap<i32, f32>>,
     reach: HashMap<String, std::collections::HashSet<(i32, i32)>>,
     /// the foam strip's material of a map's made `<map>_foam.glb` (water-edge-unmade-maps: a pond of a map with no made files wears its donor's)
     foam: HashMap<String, Handle<FieldMaterial>>,
@@ -1577,20 +1577,34 @@ impl MadeWater {
     pub(super) fn bed_of(&self, map: &str) -> Option<&Handle<StandardMaterial>> {
         self.bed.get(map)
     }
+    /// The height most of a zone's water stands at (of two with one area, the lower).
     pub(super) fn level_of(&self, map: &str) -> Option<f32> {
-        self.level.get(map).copied()
+        let most = self.level.get(map)?.iter().rev().max_by(|a, b| a.1.total_cmp(b.1))?;
+        Some(*most.0 as f32 / 100.)
     }
 }
-/// Notes the height of a zone's own sheet: the lowest it is seen at.
-fn note_zone_level(made: &mut MadeWater, zone: &str, y: f32) {
-    let level = made.level.entry(zone.to_string()).or_insert(y);
-    *level = level.min(y);
+/// Notes the flat faces of a zone's own sheet, each with its area seen from above: the sea past the edge lies at the height most of the
+/// water stands at. The lowest the sheet is seen at was Route 13's little river, half a cell under its sea: a ruled line where the two
+/// met (BUG-5e1a7c5e).
+pub(super) fn note_zone_level(made: &mut MadeWater, zone: &str, points: &[Vec3], triangles: &[u32]) {
+    let heights = made.level.entry(zone.to_string()).or_default();
+    for t in triangles.chunks_exact(3) {
+        let Some(p) = t.iter().map(|&i| points.get(i as usize).copied()).collect::<Option<Vec<_>>>() else { continue };
+        let (low, high) = (p[0].y.min(p[1].y).min(p[2].y), p[0].y.max(p[1].y).max(p[2].y));
+        if high - low > 0.01 {
+            continue;      // the slope from one water to another is neither
+        }
+        let area = ((p[1].x - p[0].x) * (p[2].z - p[0].z) - (p[2].x - p[0].x) * (p[1].z - p[0].z)).abs() / 2.;
+        *heights.entry((low * 100.).round() as i32).or_default() += area;
+    }
 }
 
-/// The cells (cell x, z spans x to x + 1) whose middle lies in one of the triangles, seen from above. A middle on an edge two
-/// triangles share (a cell's own diagonal) is one of theirs; on one side of an edge only, so that a slope's edge takes no cell past it.
+/// The cells (cell x, z spans x to x + 1) that lie wholly under the triangles, seen from above: the far sea is left out over those
+/// alone and reaches under every edge of the zone's sheet. By a cell's middle, a cell the sheet covered half of was left out and the
+/// half beside it showed the bed (Route 13's brown slivers, BUG-5e1a7c5e).
 pub(super) fn cells_under(positions: &[[f32; 3]], triangles: &[u32]) -> std::collections::HashSet<(i32, i32)> {
-    let mut cells = std::collections::HashSet::new();
+    const AT: [f32; 5] = [0.02, 0.26, 0.5, 0.74, 0.98];
+    let mut hit: HashMap<(i32, i32), u32> = HashMap::new();
     for t in triangles.chunks_exact(3) {
         let Some(mut p) = t.iter().map(|&i| positions.get(i as usize).map(|p| [p[0], p[2]])).collect::<Option<Vec<_>>>() else { continue };
         let side = |a: [f32; 2], b: [f32; 2], q: [f32; 2]| (b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0]);
@@ -1605,18 +1619,18 @@ pub(super) fn cells_under(positions: &[[f32; 3]], triangles: &[u32]) -> std::col
         let ((x0, x1), (z0, z1)) = (ends(0), ends(1));
         for z in z0..z1 {
             for x in x0..x1 {
-                let q = [x as f32 + 0.5, z as f32 + 0.5];
-                let within = |a: [f32; 2], b: [f32; 2]| {
-                    let s = side(a, b, q);
-                    s > 1e-4 || (s >= -1e-4 && (b[1] < a[1] || (b[1] == a[1] && b[0] > a[0])))
-                };
-                if within(p[0], p[1]) && within(p[1], p[2]) && within(p[2], p[0]) {
-                    cells.insert((x, z));
+                for (i, dz) in AT.iter().enumerate() {
+                    for (k, dx) in AT.iter().enumerate() {
+                        let q = [x as f32 + dx, z as f32 + dz];
+                        if (0..3).all(|e| side(p[e], p[(e + 1) % 3], q) >= -1e-4) {
+                            *hit.entry((x, z)).or_default() |= 1 << (i * 5 + k);
+                        }
+                    }
                 }
             }
         }
     }
-    cells
+    hit.into_iter().filter(|(_, bits)| *bits == (1 << 25) - 1).map(|(cell, _)| cell).collect()
 }
 
 /// The map of a made foam file: `letsgo/route22_foam.glb` is the foam of `route22`.
@@ -1678,12 +1692,10 @@ pub(super) fn record_made_water(
                 && let (Some(shape), Some(points), Ok(seen), Ok(root)) = (shape, points, places.get(entity), places.get(at))
             {
                 let world: Vec<Vec3> = points.iter().map(|p| seen.transform_point(Vec3::from(*p))).collect();
-                if let Some(low) = world.iter().map(|p| p.y).reduce(f32::min) {
-                    note_zone_level(&mut made, name, low);
-                }
                 let file = root.affine().inverse();
                 let own: Vec<[f32; 3]> = world.iter().map(|p| file.transform_point3(*p).to_array()).collect();
                 let triangles: Vec<u32> = shape.indices().map_or_else(|| (0..own.len() as u32).collect(), |i| i.iter().map(|i| i as u32).collect());
+                note_zone_level(&mut made, name, &world, &triangles);
                 made.reach.entry(name.to_string()).or_default().extend(cells_under(&own, &triangles));
             }
         }
@@ -3073,6 +3085,10 @@ pub(super) fn outside(indoor: bool, cave: bool) -> Color {
 pub(super) fn outside_at(indoor: bool, cave: bool, sky: Color) -> Color {
     if indoor || cave { Color::BLACK } else { sky }
 }
+/// Behind a move's own ground there is black, never the sky: EARTHQUAKE's cracks are black in Let's Go and showed bright blue (BUG-5e1a7c13).
+pub(super) fn behind_a_move_ground(move_ground: bool, otherwise: Color) -> Color {
+    if move_ground { Color::BLACK } else { otherwise }
+}
 /// Whether the map's own black stands round the picture: a room or a cave on the field (and through a battle's opening, whose rings and smear are the
 /// field's picture: `scene_up` is only true once they have covered it), and in a battle too when the battle stands on the map's world (the far stage
 /// draws its own set).
@@ -3085,6 +3101,13 @@ mod outside_tests {
     fn no_sky_round_a_room_or_a_cave() {
         use super::*;
         assert_eq!((outside(true, false), outside(false, true), outside(false, false)), (Color::BLACK, Color::BLACK, crate::FIELD_SKY));
+    }
+
+    /// BUG-5e1a7c13: the sky showed through every crack of EARTHQUAKE's floor.
+    #[test]
+    fn a_move_s_own_ground_has_black_behind_it() {
+        use super::*;
+        assert_eq!((behind_a_move_ground(true, crate::FIELD_SKY), behind_a_move_ground(false, crate::FIELD_SKY)), (Color::BLACK, crate::FIELD_SKY));
     }
 
     /// BUG-b441a76a: at the throw the eye looks past the cave arena's wall, into black.
@@ -3228,10 +3251,11 @@ pub(super) fn sky(
     scenery: Res<super::models::Scenery>,
     mut clear: ResMut<ClearColor>,
     stage: Option<Res<super::battle_stage::StageState>>,
-    look: Res<super::daynight_scene::DayLook>,
+    (look, move_ground): (Res<super::daynight_scene::DayLook>, Option<Res<super::battle_stage::MoveStage>>),
     zones: Option<Res<super::zone_scene::ZoneScenes>>,
     mut seen: Local<(String, bool)>,
 ) {
+    let move_ground = move_ground.is_some_and(|m| m.0);
     // What is outside the map, decided here only, every frame: no sky in a room (RC-14, every indoor map, built or not) nor in
     // a cave (SF-10): black, and the dome is hidden.
     let cave = p.letsgo_scenery && scenery.caves.contains(s.game.map.as_str());
@@ -3250,6 +3274,7 @@ pub(super) fn sky(
         let dark = cave || open_arena_under_a_roof(indoor, !map.heights.is_empty(), up);
         let want = outside_at(black_round(indoor, up, super::battle_stage::world_battle()), dark, look.sky());
         let want = past_the_wall(up, super::battle_stage::world_battle(), stage.as_deref().and_then(|s| s.behind_the_wall()), want);
+        let want = behind_a_move_ground(move_ground, want);
         if clear.0 != want {
             clear.0 = want;
         }
@@ -3265,7 +3290,7 @@ pub(super) fn sky(
         return;
     }
     // (A battle on the world keeps the world's sky; the far stage has its own.)
-    let show = p.letsgo_scenery && p.letsgo_shading && !indoor && !cave && (!battle.active || super::battle_stage::world_battle()) && !shots.probe();
+    let show = p.letsgo_scenery && p.letsgo_shading && !indoor && !cave && !move_ground && (!battle.active || super::battle_stage::world_battle()) && !shots.probe();
     let at = camera.iter().next().map(|t| t.translation());
     for (mut t, mut v) in &mut domes {
         let want = if show { Visibility::Inherited } else { Visibility::Hidden };
@@ -6042,6 +6067,17 @@ mod made_water_tests {
         assert!(!bed_takes_no_shadow("letsgo/fuchsia_water.glb"), "the sheet takes none by its kind");
         assert!(!bed_takes_no_shadow("letsgo/fuchsia_0.glb"), "the ground keeps its shadows");
         assert!(!bed_takes_no_shadow("letsgo/fuchsia_bank.glb"));
+    }
+
+    /// BUG-5e1a7c5e, Route 13: a big sea half a cell over a little river: the sea past the edge is at the sea's height, whichever is seen first.
+    #[test]
+    fn a_zone_s_water_lies_at_the_height_most_of_it_stands_at() {
+        let flat = |x: f32, y: f32, w: f32| [Vec3::new(x, y, 0.), Vec3::new(x + w, y, 0.), Vec3::new(x, y, w)];
+        let points: Vec<Vec3> = [flat(0., -1., 2.), flat(10., -0.5, 8.), [Vec3::new(2., -1., 0.), Vec3::new(3., -0.5, 0.), Vec3::new(2., -1., 40.)]].concat();
+        let mut made = MadeWater::default();
+        note_zone_level(&mut made, "road013", &points, &(0..9).collect::<Vec<u32>>());
+        assert_eq!(made.level_of("road013"), Some(-0.5));
+        assert_eq!(made.level_of("road014"), None);
     }
 
     #[test]

@@ -8,9 +8,12 @@ import hashlib
 import json
 import math
 import os
+import numpy
 import shutil
 import struct
 import tempfile
+
+from PIL import Image
 
 import made_buildings
 import made_gates
@@ -173,16 +176,10 @@ def state_floors(world, name, zone, pieces, mesh_of, picture_of):
     return out
 
 
-def tiled(zone, pieces, mesh_of, floored=(), things=(), first=(), log=print):
-    """Grade B: the set's floor picture under the plan's own open cells, the made ice where it is ice, the set's props on a room's free cells. No
-    wall and no top (D-1665: those are the first dress's). `floored`: the cells the first dress floored (floored_by): each keeps a floor,
-    a shut one too. `things`: the cells something stands on already (stood_by): floored, and given no second thing. `first`: the triangles of the
-    first dress's floor (first_floor): out of doors the set's floor is drawn on those very faces, so no spot the first one covered is left open
-    (laid again from the plan it left half cells of Mt. Ember bare). [(material, positions, normals, uvs, triangles)]; ValueError where the set has no floor
-    picture."""
-    worn = {'floor': floor_of(zone, pieces, mesh_of)}
-    cells = zone['cells']
-    # the first dress's ground (made_ground.laid): a cell furniture takes is floor, a stair down is open
+def laid_plan(zone, floored=(), things=(), free=()):
+    """The first dress's ground (made_ground.laid): a cell furniture takes is floor, a stair down is open, and the cells `floored` by the
+    first dress, the `things` stand on and the `free` ones a set's thing took are floor. dict(plan: the zone as given, zone: as laid,
+    outdoor, laid: its cells opened, floor: its floor rows, shut: its shut cells)."""
     wells = make_zone.stairwells(zone)
     plan, outdoor = zone, zone.get('kind') in ('town', 'route') and bool(zone.get('walls'))
     if zone.get('boulders') and 'heights' in zone:      # a boulder's cell lies level with the floor beside it, as the first dress lays it (BUG-5e1a7c08)
@@ -191,6 +188,36 @@ def tiled(zone, pieces, mesh_of, floored=(), things=(), first=(), log=print):
     cells = zone['cells']
     near = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '# '}
     shut = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#']
+    opened = set(free) | ((set(floored) | set(things)) & set(shut))
+    laid = [''.join('.' if (x, z) in opened else c for x, c in enumerate(row)) for z, row in enumerate(cells)]
+    floor = [list(row) for row in zone.get('floor', ())]
+    for x, z in opened if floor else ():      # a shut cell names no floor: the one around it, so ice stays ice under a rock
+        around = [floor[b][a] for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if (a, b) in near]
+        if around:
+            floor[z][x] = max(sorted(set(around)), key=around.count)
+    return dict(plan=plan, zone=zone, outdoor=outdoor, laid=laid, floor=floor, shut=shut)
+
+
+def plan_dict(plan):
+    """The zone made_ground.faces and surface read for a place whose walls are not drawn here: its open cells opened."""
+    floor = plan['floor']
+    return dict(plan['zone'], **({'floor': [''.join(row) for row in floor]} if floor else {}), cells=plan['laid'],
+                walls=[''.join('r' if c == '#' else ' ' for c in row) for row in plan['laid']])
+
+
+def tiled(zone, pieces, mesh_of, floored=(), things=(), first=(), log=print, apart=None):
+    """Grade B: the set's floor picture under the plan's own open cells, the made ice where it is ice, the set's props on a room's free cells. No
+    wall and no top (D-1665: those are the first dress's). `floored`: the cells the first dress floored (floored_by): each keeps a floor,
+    a shut one too. `things`: the cells something stands on already (stood_by): floored, and given no second thing. `first`: the triangles of the
+    first dress's floor (first_floor): out of doors the set's floor is drawn on those very faces, so no spot the first one covered is left open
+    (laid again from the plan it left half cells of Mt. Ember bare). [(material, positions, normals, uvs, triangles)]; ValueError where the set has no floor
+    picture."""
+    worn = {'floor': floor_of(zone, pieces, mesh_of)}
+    cells = zone['cells']
+    zone_given = zone
+    plan = laid_plan(zone, floored, things)
+    zone, outdoor, floor = plan['zone'], plan['outdoor'], plan['floor']
+    cells, shut = zone['cells'], plan['shut']
     out = []
     free = inside(cells, shut) - set(things)
     # where the first dress's rock stands (a cave, the open air) a prop would be buried in it: only a room's block gives way to one
@@ -199,33 +226,28 @@ def tiled(zone, pieces, mesh_of, floored=(), things=(), first=(), log=print):
         for n, (x, z) in enumerate(sorted(free, key=lambda c: (c[1], c[0]))):
             out += stood_on(own[n % len(own)], x, z, zone['heights'][z][x] / make_zone.UNITS if 'heights' in zone else 0.0)
     # the floor and the ice of the first dress's made ground (made_ground.py) in the set's picture; its walls and tops are Let's Go's own
-    opened = (free if own else set()) | ((set(floored) | set(things)) & set(shut))
-    laid = [''.join('.' if (x, z) in opened else c for x, c in enumerate(row)) for z, row in enumerate(cells)]
-    floor = [list(row) for row in zone.get('floor', ())]
-    for x, z in opened if floor else ():      # a shut cell names no floor: the one around it, so ice stays ice under a rock
-        around = [floor[b][a] for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if (a, b) in near]
-        if around:
-            floor[z][x] = max(sorted(set(around)), key=around.count)
+    if own:      # the cells a set's thing took are floored too
+        plan = laid_plan(zone_given, floored, things, free)
+        floor = plan['floor']
+    laid = plan['laid']
     if outdoor:      # the first dress's own rock under the kept walls: its letters and its kind's tops, or the floor floated over them (Mt. Ember)
         with open(make_zone.DRESS, encoding='utf-8') as f:
-            row = json.load(f)['kinds'].get(make_zone.dress_kind(plan)) or {}
+            row = json.load(f)['kinds'].get(make_zone.dress_kind(plan['plan'])) or {}
         shapes = made_ground.faces(zone, made_ground.tops_of(row))
     else:
-        shapes = made_ground.faces(dict(zone, **({'floor': [''.join(row) for row in floor]} if floor else {}), cells=laid, walls=[''.join('r' if c == '#' else ' ' for c in row) for row in laid]), {'r': 1.0})
+        shapes = made_ground.faces(plan_dict(plan), {'r': 1.0})
 
     stepped = {(x, z) for x, z in set(things) if 0 <= z < len(zone.get('floor', ())) and 0 <= x < len(zone['floor'][z])
                and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'stairs'}
     ice = [r for r in ('ice', 'thin_ice') if r in shapes]      # no set has a sheet of its own: the one made ice (made_ice.py), as the first dress
     lawn = ('grass',) if make_zone.lawned(zone) else ()      # the first dress's lawn under its tufts stays
-    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', 'frost', 'nose', 'waterfall', 'pit', 'pale', 'growth', 'growth_edge', *apart_kinds(plan), *ice, *lawn)]), ('ice', ice),
-                        ('frost', [r for r in ('frost',) if r in shapes]), ('pale', [r for r in ('pale',) if r in shapes]),
+    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', 'frost', 'nose', 'waterfall', 'pit', 'growth', 'growth_edge', *ice, *lawn)]), ('ice', ice),
+                        ('frost', [r for r in ('frost',) if r in shapes]),
                         ('growth', [r for r in ('growth',) if r in shapes]), ('growth_edge', [r for r in ('growth_edge',) if r in shapes])):
         if not roles:
             continue
         material, repeat = (dict(name='ice_made', made_ice=True), made_ice.REPEAT) if role == 'ice' else (
             (dict(name='ice_frost', made_ice=True), 1.0) if role == 'frost' else
-            # the pale stone our own rules lay for FireRed's sake (a gem's ring, a platform, Ruby Path's ground): no set holds it
-            (dict(name='stone_pale', ground=True, made_pale=True), made_ice.REPEAT) if role == 'pale' else
             (dict(name='ice_' + role, made_ice=True), made_ice.REPEAT if role == 'growth' else 1.0) if role.startswith('growth') else worn[role])
         if role == 'floor' and not material.get('made_ice'):      # ground, not an object: a cast shadow darkened it all the way (BUG-5e1a7c07)
             material = dict(material, ground=True)
@@ -235,7 +257,8 @@ def tiled(zone, pieces, mesh_of, floored=(), things=(), first=(), log=print):
             if not quads:
                 log('world: %s: the first dress has no floor face: the second draws none' % zone.get('zone'))
                 continue
-        kept = [q for q in quads if tuple(int(sum(p[i] for p in q) / len(q)) for i in (0, 2)) not in stepped]      # the flight's own steps stand there: the ground's ramp cut up between them as brown slabs (BUG-5e1a7bdb)
+        under = apart if apart is not None else apart_cells(plan['plan'], floored, things)
+        kept = [q for q in quads if tuple(int(sum(p[i] for p in q) / len(q)) for i in (0, 2)) not in (stepped | under if role == 'floor' else stepped)]      # the flight's own steps stand there: the ground's ramp cut up between them as brown slabs (BUG-5e1a7bdb)
         out.append((material, *laid_over(kept, repeat)))
     return out
 
@@ -260,6 +283,90 @@ def whole_columns(picture):
     return best if picture.width // 4 <= best[1] - best[0] < picture.width else None
 
 
+def shown(material, picture_of):
+    """(a set's picture as it is laid, how many times over u, whether it goes twice over v) of the material `material`."""
+    picture, times = picture_of(pictured(material)), 1
+    panel = whole_columns(picture) if material.get('ground') else None
+    if panel:      # as large on the floor as before: the picture goes over more cells less often
+        times = picture.width / (panel[1] - panel[0])
+        picture = picture.crop((panel[0], 0, panel[1], picture.height))
+    if not atlas(picture):
+        return picture, times, False
+    return picture.crop((0, picture.height // 2, picture.width, picture.height)), times, True      # its straight courses alone, the lower half
+
+
+def uv_rate(j, binary):
+    """How many times over a cell the first pictures of a glb's first faces go (|du| / |dx| along its level edges); None where not said."""
+    def read(i):
+        a = j['accessors'][i]
+        view = j['bufferViews'][a['bufferView']]
+        n, code = dict(SCALAR=1, VEC2=2, VEC3=3, VEC4=4)[a['type']], {5121: 'B', 5123: 'H', 5125: 'I', 5126: 'f'}[a['componentType']]
+        stride = view.get('byteStride') or n * struct.calcsize(code)
+        first = view.get('byteOffset', 0) + a.get('byteOffset', 0)
+        return [struct.unpack_from('<%d%s' % (n, code), binary, first + k * stride) for k in range(a['count'])]
+    part = j['meshes'][0]['primitives'][0]
+    points, uvs = read(part['attributes']['POSITION']), read(part['attributes']['TEXCOORD_0'])
+    order = [i[0] for i in read(part['indices'])]
+    rates = sorted(abs(uvs[b][0] - uvs[a][0]) / abs(points[b][0] - points[a][0]) for k in range(0, len(order), 3)
+                   for a, b in ((order[k], order[k + 1]), (order[k + 1], order[k + 2]), (order[k + 2], order[k]))
+                   if abs(points[b][0] - points[a][0]) > 0.05 and abs(points[b][2] - points[a][2]) < 1e-3)
+    return rates[len(rates) // 2] if rates else None
+
+
+def apart_floor(world, name, zone, pieces, mesh_of, picture_of, cells=None):
+    """{a first-dress floor row of a ground apart, as written: the row with the set's floor picture as its FIRST ground} of the zone `name`
+    (design cave-floor-kinds G3): the apart piece's band then ends in the floor the set lays round it. Let's Go's ground material holds two
+    grounds, the first in its GrassTex pictures; a piece that wears another material stays as it is, and a made ice is left alone."""
+    listed = next((f for f in (os.path.join(world, 'models', name + end) for end in ('.letsgo.json', '.json')) if os.path.isfile(f)), None)
+    if not listed:
+        return {}
+    with open(listed, encoding='utf-8') as f:
+        kept = json.load(f)
+    cells = apart_cells(zone) if cells is None else cells
+    rows = [part for p in kept.get('pieces', []) if p.get('dress') == make_zone.FLOOR and not state(p) for part in [kept_part(world, p, cells)] if part]
+    if not rows:
+        return {}
+    material, repeat = floor_of(zone, pieces, mesh_of)
+    if material.get('made_ice'):
+        return {}
+    picture, over_u, over_v = shown(dict(material, ground=True), picture_of)
+    out = {}
+    for row in rows:
+        with open(os.path.join(world, row['model']), 'rb') as f:
+            data = f.read()
+        length = struct.unpack_from('<I', data, 12)[0]
+        j, rest = json.loads(data[20:20 + length]), data[20 + length:]
+        slots = [w for m in j.get('materials', []) if m.get('extras', {}).get('lg', {}).get('shader') == 'FieldGroundShader01'
+                 for w in m['extras']['lg_world']['maps'] if w['slot'] in ('GrassTex01', 'GrassTex02')]
+        if not slots:
+            continue
+        rate = uv_rate(j, rest[8:])
+        # the piece keeps its own picture places: the set's picture is repeated within one picture till it goes as often as round it
+        tiles = [max(1, round(repeat * over / rate)) if rate else 1 for over in (over_u, 2 if over_v else 1)]
+        big = Image.new(picture.mode, (picture.width * tiles[0], picture.height * tiles[1]))
+        for x in range(tiles[0]):
+            for y in range(tiles[1]):
+                big.paste(picture, (x * picture.width, y * picture.height))
+        folder = tempfile.mkdtemp()
+        try:
+            big.save(os.path.join(folder, 'set_floor.png'))
+            sampler = j['samplers'][j['textures'][slots[0]['texture']]['sampler']]
+            uri = make_zone.Pictures(world, folder).uri('set_floor', sampler)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        source = len(j['images'])
+        j['images'].append(dict(uri='../' + uri, mimeType=j['images'][0]['mimeType'], name='set_floor'))
+        for w in slots:
+            j['textures'][w['texture']]['source'], w['name'] = source, 'set_floor'
+        head = json.dumps(j, separators=(',', ':')).encode()
+        head += b' ' * (-len(head) % 4)
+        data = data[:8] + struct.pack('<I', 20 + len(head) + len(rest)) + struct.pack('<I', len(head)) + data[16:20] + head + rest
+        model = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+        make_zone.write(os.path.join(world, model), data)
+        out[json.dumps(row, sort_keys=True)] = dict(row, model=model)
+    return out
+
+
 def as_model(drawn, picture_of, folder):
     """(model, settings) as gfbmdl.load and make_materials.settings give them, of `built`'s surfaces; its pictures written into `folder`."""
     names = list(dict.fromkeys(m['name'] for m, *_ in drawn))
@@ -271,14 +378,8 @@ def as_model(drawn, picture_of, folder):
     for name in names:
         if of[name].get('made_ice'):
             continue
-        ours = of[name].get('made_pale')
-        picture = made_ice.pale_picture() if ours else picture_of(pictured(of[name]))
-        panel = whole_columns(picture) if of[name].get('ground') and not ours else None
-        if panel:      # as large on the floor as before: the picture goes over more cells less often
-            narrowed[name] = picture.width / (panel[1] - panel[0])
-            picture = picture.crop((panel[0], 0, panel[1], picture.height))
-        if not ours and atlas(picture):      # its straight courses alone, the lower half
-            picture = picture.crop((0, picture.height // 2, picture.width, picture.height))
+        picture, narrowed[name], half = shown(of[name], picture_of)
+        if half:
             cropped.add(name)
         picture.save(os.path.join(folder, name + '.png'))
     # the set's own pictures on the plain shader; the made ice as made_ice.py says it, its pictures after theirs
@@ -386,28 +487,119 @@ def state(row):
 
 
 # the grounds FireRed draws apart from the floor round them that no set holds a piece of: Let's Go's own stays under the second dress (D-2137)
-APART = ('sand', 'plank')
+APART = ('sand', 'plank', 'pale')
+# the sets whose one floor is brown earth, and the first dresses whose floor is stone: no such set lays its floor there (design
+# cave-floor-kinds G3; D-2137: else Let's Go's). FireRed draws no earth in a pale or blue cave
+EARTH = ('ruin_hall', 'turnback', 'stark', 'spear_pillar')
+STONE = ('cave_seafoam', 'cave_navel')
 
 
 def apart_kinds(zone):
-    """The APART grounds that do lie apart here: a kind with fewer cells than the rest of the named floor. The sand of Mt. Ember's summit is
-    all the floor there is (BUG-5e1a7c5b)."""
+    """The APART grounds that do lie apart here: a kind with fewer cells than the rest of the named floor, or pale stone whatever its
+    share (make_zone.APART_ANY_SHARE, BUG-5e1a7c22). The sand of Mt. Ember's summit is all the floor there is (BUG-5e1a7c5b)."""
     kinds = [zone.get('floor_kinds', {}).get(c) for row in zone.get('floor', ()) for c in row if c != ' ']
-    return tuple(k for k in APART if 0 < kinds.count(k) < len(kinds) - kinds.count(k))
+    return tuple(k for k in APART if k in zone.get('own_ground', ()) or k in make_zone.APART_ANY_SHARE and k in kinds
+                 or 0 < kinds.count(k) < len(kinds) - kinds.count(k))
 
 
-def apart_cells(zone):
+def own_ground(world, name, zone):
+    """The APART grounds Let's Go holds a piece of its own for: every one of their cells lies on a floor piece that lies on no other ground.
+    Such a ground stays though it is most of the place (Tanoby Key's sand, BUG-5e1a7c34: the set's brown floor was laid over it). A piece
+    shared with other floor is not the ground's own (Mt. Ember's summit, BUG-5e1a7c5b)."""
+    listed = next((f for f in (os.path.join(world, 'models', name + end) for end in ('.letsgo.json', '.json')) if os.path.isfile(f)), None)
+    held = {kind: {(x, z) for z, row in enumerate(zone.get('floor', ())) for x, c in enumerate(row) if zone.get('floor_kinds', {}).get(c) == kind} for kind in APART}
+    if not listed or not any(held.values()):
+        return ()
+    with open(listed, encoding='utf-8') as f:
+        rows = [p for p in json.load(f)['pieces'] if p.get('dress') == make_zone.FLOOR and not state(p)]
+    import unseen
+    lain = [{(math.floor(sum(q[0] for q in t) / 3), math.floor(sum(q[2] for q in t) / 3))
+             for _, part in unseen.parts(os.path.join(world, row['model'])) if len(part) for t in unseen.stood(part, row)} for row in rows]
+    out = [kind for kind, cells in held.items() if cells and cells <= set().union(*(under for under in lain if under <= cells))]
+    return tuple(out)
+
+
+def apart_cells(zone, floored=(), things=()):
+    """The cells of the grounds apart. In a cave they are read from the made ground itself as tiled() lays it, so a cell a thing stands on
+    (`floored`, `things`) and a ladder's cell go with the ground under them."""
     apart = apart_kinds(zone)
+    if apart and zone.get('kind') == 'cave':
+        plan = laid_plan(zone, floored, things)
+        half = made_ground.surface(plan_dict(plan), {'r': 1.0})
+        return {(i // 2, j // 2) for (i, j), (_, role) in half.items() if role in apart}
     return {(x, z) for z, row in enumerate(zone.get('floor', ())) for x, c in enumerate(row) if zone.get('floor_kinds', {}).get(c) in apart}
 
 
-def lies_on(world, row, cells):
-    """Whether every face of the floor row `row` lies on `cells`: the piece of one of the grounds apart."""
-    if not cells:
-        return False
+def covered_cells(world, name, cells):
+    """The cells a kept face of the first dress's floor covers, `cells` the grounds apart (kept_part's own test of a face): the set's
+    floor lies on every other."""
+    listed = next((f for f in (os.path.join(world, 'models', name + end) for end in ('.letsgo.json', '.json')) if os.path.isfile(f)), None)
+    if not listed or not cells:
+        return set()
+    with open(listed, encoding='utf-8') as f:
+        kept = json.load(f)
     import unseen
-    faces = [t for _, part in unseen.parts(os.path.join(world, row['model'])) if len(part) for t in unseen.stood(part, row)]
-    return bool(faces) and {(math.floor(sum(p[0] for p in t) / 3), math.floor(sum(p[2] for p in t) / 3)) for t in faces} <= cells
+    rows = [part for p in kept.get('pieces', []) if p.get('dress') == make_zone.FLOOR and not state(p) for part in [kept_part(world, p, cells)] if part]
+    return {(math.floor(sum(q[0] for q in t) / 3), math.floor(sum(q[2] for q in t) / 3)) for row in rows
+            for _, part in unseen.parts(os.path.join(world, row['model'])) if len(part) for t in unseen.stood(part, row)} & set(cells)
+
+
+def kept_part(world, row, cells):
+    """The floor row `row` cut to its faces on `cells`, the grounds apart: the row itself where all lie there, None where most do not. One sand
+    piece also runs under shut tops and steps (Mt. Ember), and taken whole for that the way was the set's brown floor."""
+    if not cells:
+        return None
+    import unseen
+    on = lambda t: (math.floor(sum(p[0] for p in t) / 3), math.floor(sum(p[2] for p in t) / 3)) in cells
+    found = [on(t) for _, part in unseen.parts(os.path.join(world, row['model'])) if len(part) for t in unseen.stood(part, row)]
+    if 2 * sum(found) <= len(found):      # another ground's piece: it only reaches in
+        return None
+    if all(found):
+        return row
+    with open(os.path.join(world, row['model']), 'rb') as f:
+        data = f.read()
+    size = struct.unpack_from('<I', data, 12)[0]
+    head, binary = json.loads(data[20:20 + size]), bytearray(data[28 + size:])
+
+    def values(index):
+        a = head['accessors'][index]
+        view = head['bufferViews'][a['bufferView']]
+        kind = {5121: 'B', 5123: 'H', 5125: 'I', 5126: 'f'}[a['componentType']]
+        n = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[a['type']]
+        step = view.get('byteStride') or n * struct.calcsize(kind)
+        start = view.get('byteOffset', 0) + a.get('byteOffset', 0)
+        return [struct.unpack_from('<%d%s' % (n, kind), binary, start + i * step) for i in range(a['count'])]
+
+    for node in head.get('nodes', []):
+        if 'mesh' not in node:
+            continue
+        off, left = node.get('translation', (0, 0, 0)), []
+        for prim in head['meshes'][node['mesh']]['primitives']:
+            points = values(prim['attributes']['POSITION'])
+            order = [v[0] for v in values(prim['indices'])] if 'indices' in prim else list(range(len(points)))
+            tris = [order[i:i + 3] for i in range(0, len(order) // 3 * 3, 3)]
+            keep = [i for t in tris if on(unseen.stood(numpy.array([[[points[v][k] + off[k] for k in range(3)] for v in t]], float), row)[0]) for i in t]
+            if not keep:
+                continue
+            binary += bytes(-len(binary) % 4)
+            head['bufferViews'].append(dict(buffer=0, byteOffset=len(binary), byteLength=4 * len(keep)))
+            head['accessors'].append(dict(bufferView=len(head['bufferViews']) - 1, componentType=5125, count=len(keep), type='SCALAR'))
+            binary += struct.pack('<%dI' % len(keep), *keep)
+            prim['indices'] = len(head['accessors']) - 1
+            left.append(prim)
+        if left:
+            head['meshes'][node['mesh']]['primitives'] = left
+        else:
+            del node['mesh']
+    head['buffers'][0]['byteLength'] = len(binary)
+    text = json.dumps(head, separators=(',', ':')).encode()
+    text += b' ' * (-len(text) % 4)
+    binary += bytes(-len(binary) % 4)
+    data = (struct.pack('<III', 0x46546C67, 2, 28 + len(text) + len(binary)) + struct.pack('<II', len(text), 0x4E4F534A) + text
+            + struct.pack('<II', len(binary), 0x004E4942) + bytes(binary))
+    uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+    make_zone.write(os.path.join(world, uri), data)
+    return dict(row, model=uri)
 
 
 def floored_by(world, name):
@@ -445,8 +637,12 @@ def first_floor(world, name):
 
 
 def outdoor_floor(world, name, zone):
-    """first_floor() of a place out of doors: there alone the set's floor is drawn on the first one's faces (tiled)."""
-    return first_floor(world, name) if zone.get('kind') in ('town', 'route') else []
+    """first_floor() of a place out of doors: there alone the set's floor is drawn on the first one's faces (tiled). Not on the grounds
+    apart: the first floor's own piece is kept there (kept_part)."""
+    if zone.get('kind') not in ('town', 'route'):
+        return []
+    apart = apart_cells(zone)
+    return [t for t in first_floor(world, name) if (math.floor(sum(p[0] for p in t) / 3), math.floor(sum(p[2] for p in t) / 3)) not in apart]
 
 
 def stood_by(world, name, zone):
@@ -480,8 +676,16 @@ def undressed(world, name, door=None, facade=None, shell=True, restated=None, ke
             shutil.copyfile(os.path.join(models, file), kept)
         with open(kept, encoding='utf-8') as f:
             listed = json.load(f)
-        listed['pieces'] = [p for p in listed['pieces'] if not (p.get('house') == door['id'] if door else not state(p) and p.get('dress') in ((make_zone.FLOOR, 'wall') if shell else (make_zone.FLOOR,))
-                                                                and not (p.get('dress') == make_zone.FLOOR and lies_on(world, p, keep)))]
+        left = []
+        for p in listed['pieces']:
+            floor = not door and not state(p) and p.get('dress') == make_zone.FLOOR
+            if floor:
+                part = kept_part(world, p, keep)
+                if part:
+                    left.append(part)
+            elif not (p.get('house') == door['id'] if door else not state(p) and shell and p.get('dress') == 'wall'):
+                left.append(p)
+        listed['pieces'] = left
         for part in ('pieces', 'shown'):      # a state's floor in the set's picture (state_floors)
             if restated and part in listed:
                 listed[part] = [restated.get(json.dumps(p, sort_keys=True), p) for p in listed[part]]
@@ -506,6 +710,18 @@ def _recorded(world, name, file):
         make_zone.write(record, json.dumps(kept).encode())
 
 
+def put_back(world, name):
+    """The zone's piece lists as they were kept (<zone>[@form].letsgo.json) and no model of the set's: what an older Setup dressed here."""
+    models = os.path.join(world, 'models')
+    kept = [f for f in (os.listdir(models) if os.path.isdir(models) else []) if f.endswith('.letsgo.json') and f[:-len('.letsgo.json')].split('@')[0] == name]
+    for file in kept:
+        stem = file[:-len('.letsgo.json')]
+        shutil.copyfile(os.path.join(models, file), os.path.join(models, stem + '.json'))
+        _recorded(world, name, 'models/%s.json' % stem)
+    if kept and os.path.isfile(os.path.join(models, name + '.glb')):
+        os.remove(os.path.join(models, name + '.glb'))
+
+
 def make(world, name, scene, log=print):
     """models/<name>.sinnoh.glb; False where the zone has no set made here. A set that cannot dress it raises ValueError (the caller names the map).
     `scene(bundle)` -> (bdsp_place.pieces, mesh id -> surfaces, picture id -> PIL image)."""
@@ -519,26 +735,35 @@ def make(world, name, scene, log=print):
         return False
     if zone.get('source'):      # Let's Go's own model: no second dress is made for such a place
         return False
+    if asked.get('set') in EARTH and zone.get('kind') == 'cave' and make_zone.dress_kind(zone) in STONE:
+        put_back(world, name)
+        log('world: %s: the Sinnoh dress: %s lays brown earth, and FireRed draws stone here: Let\'s Go\'s floor stays' % (name, asked['set']))
+        return False
     pieces, mesh_of, picture_of = scene(bundle)
+    zone = dict(zone, own_ground=own_ground(world, name, zone))
     facade, shell = None, False
+    floored, things = floored_by(world, name), stood_by(world, name, zone)
+    cells = apart_cells(zone, floored, things)      # one set for the floor the set lays, the piece that stays and the picture on it
+    covered = covered_cells(world, name, cells)
     if door:
         drawn, facade = front(zone, door, pieces, mesh_of)
     elif asked.get('grade', '').startswith('B'):      # the set's floor and wall on FireRed's own shape, never the room whole
-        drawn = tiled(zone, pieces, mesh_of, floored_by(world, name), stood_by(world, name, zone), outdoor_floor(world, name, zone), log=log)
+        drawn = tiled(zone, pieces, mesh_of, floored, things, outdoor_floor(world, name, zone), log=log, apart=covered)
     else:
         try:
             drawn = built(zone, pieces, mesh_of, log)
             shell = True
         except NoRoom as e:
             log('world: %s: the Sinnoh dress: %s' % (name, e))
-            drawn = tiled(zone, pieces, mesh_of, floored_by(world, name), stood_by(world, name, zone), outdoor_floor(world, name, zone), log=log)
+            drawn = tiled(zone, pieces, mesh_of, floored, things, outdoor_floor(world, name, zone), log=log, apart=covered)
     folder = tempfile.mkdtemp()
     try:
         model, settings = as_model(drawn, picture_of, folder)
         data, _ = make_zone.zone_glb(model, settings, make_zone.Pictures(world, folder), 'piece', {'piece': (0, 0, zone['width'], zone['height'])})
         make_zone.write(os.path.join(world, 'models', name + '.glb'), data)
-        undressed(world, name, door, facade, shell, {} if door else state_floors(world, name, zone, pieces, mesh_of, picture_of),
-                  keep=frozenset() if door or shell else apart_cells(zone))
+        undressed(world, name, door, facade, shell, {} if door else dict(state_floors(world, name, zone, pieces, mesh_of, picture_of),
+                  **({} if shell else apart_floor(world, name, zone, pieces, mesh_of, picture_of, cells))),
+                  keep=frozenset() if door or shell else cells)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     return True

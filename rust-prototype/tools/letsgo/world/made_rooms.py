@@ -201,6 +201,9 @@ def gaps(heights, quads, water=()):
     return out
 
 
+BLACK_SOUTH = 6      # how far the black under a room's floor lies to its south, where its own fourth wall stands (D-1665)
+
+
 def lid(cells, height, reach, south, pitch=None, stood=(), shown=(), counters=()):
     """walls()'s rows of the black that closes a room (D-1665): flat at the walls' `height` over its full-height cells and `reach` cells past
     the grid north, west and east, and at UNDER `south` cells past it to the south, under the floor's level. A lower cell has its own top."""

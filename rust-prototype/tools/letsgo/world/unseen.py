@@ -36,11 +36,12 @@ def rows_of(zone, layers):
     return walked, ({at for at, c in every if c == '#'} - opened) | blocked
 
 
-def alike(candidates, walked, tops, ledge=False, low=None):
+def alike(candidates, walked, tops, ledge=False, low=None, one_floor=False):
     """Those of `candidates` whose top ({cell: (material, height)}) is a walked neighbour's, and which have no walked neighbour LEVEL or more
     below them: there the cell is a ledge's rim, seen by its drop (Let's Go's own: Seafoam B4F). `ledge` (out of doors, where the maker lays no rock on a ledge):
-    a walked diagonal neighbour that much below or above shows the step too; `low` {cell: height}: a flight's low end."""
-    same = lambda a, b: a in tops and b in tops and tops[a][0] == tops[b][0] and abs(tops[a][1] - tops[b][1]) < LEVEL
+    a walked diagonal neighbour that much below or above shows the step too; `low` {cell: height}: a flight's low end. `one_floor`: the
+    place's grounds are drawn as one, so a material tells nothing."""
+    same = lambda a, b: a in tops and b in tops and (one_floor or tops[a][0] == tops[b][0]) and abs(tops[a][1] - tops[b][1]) < LEVEL
     low = low or {}
     drop = lambda a, b: a in tops and b in tops and tops[a][1] - low.get(b, tops[b][1]) >= LEVEL
     foot = lambda a, b: a in tops and b in tops and tops[b][1] - tops[a][1] >= LEVEL
@@ -177,7 +178,9 @@ def cells(world, name, zone, rows, solid, own=True, ledge=False):
         for corner in ((0.05, 0.05), (0.95, 0.05), (0.05, 0.95), (0.95, 0.95)):
             for c, (_, y) in tops(drawn, flights, corner).items():
                 low[c] = min(y, low.get(c, y))
-    return sorted(alike(some, walked, tops(drawn, some | near), ledge, low), key=lambda c: (c[1], c[0]))
+    # out of doors the second dress draws the set's floor on the first one's faces: two grounds there are one brown floor (BUG-5e1a7c46)
+    painted = bool(top.get('dress2')) and zone.get('kind') in ('town', 'route')
+    return sorted(alike(some, walked, tops(drawn, some | near), ledge, low, painted), key=lambda c: (c[1], c[0]))
 
 
 # what stands this far over a walked cell's ground looks to shut it: from a kerb's height to a man's head and a block over it

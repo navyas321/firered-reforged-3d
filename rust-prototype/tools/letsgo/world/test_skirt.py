@@ -80,7 +80,8 @@ def _added(width, height, border, joins=(), **more):
 def test_past_a_join_that_covers_half_a_side_the_border_stands():
     three = _added(24, 40, 'tttt', [dict(to='bond', side='west', offset=[-96, 0])])
     got = {(x, z): k for x, z, k, _ in skirt.past(three, dict(bond=_added(96, 20, '~~~~')))}
-    assert got[(-1, 20)] == got[(-1, 39)] == got[(-22, 30)] == 't'
+    assert got[(-1, 20)] == got[(-1, 39)] == got[(-11, 39)] == 't'
+    assert (-22, 30) not in got      # 11 south of the sea neighbour, 22 west of this one: the nearer place's
     assert not any((-1, z) in got for z in range(20))
 
 
@@ -89,17 +90,27 @@ def test_the_border_repeats_as_fire_red_s_two_by_two():
     assert [got[c] for c in ((-1, 20), (-2, 20), (-1, 21), (-2, 21))] == ['.', 't', 'r', '~']      # border[(x & 1) + 2 * (z & 1)]
 
 
-def test_the_border_reaches_as_far_as_the_camera_sees():
+def test_the_border_reaches_as_far_south_as_north():
     got = {(x, z) for x, z, _, _ in skirt.past(_added(4, 4, 'tttt'), {})}
-    assert (-22, 0) in got and (-23, 0) not in got and (25, 3) in got and (26, 3) not in got and (0, -22) in got and (0, 9) in got and (0, 10) not in got
-    assert (-22, -22) in got and (25, 9) in got      # the corners
+    assert (-22, 0) in got and (-23, 0) not in got and (25, 3) in got and (26, 3) not in got and (0, -22) in got and (0, 25) in got and (0, 26) not in got
+    assert (-22, -22) in got and (25, 25) in got and (-22, 25) in got      # the corners
     import math
-    pitch, boom, lift, lens, wide, turn = math.radians(32), 10.5, 1.15, math.radians(34.5), math.radians(58), math.radians(45)
+    pitch, boom, lift, lens, wide = math.radians(32), 10.5, 1.15, math.radians(34.5), math.radians(58)
     eye, back = lift + boom * math.sin(pitch), boom * math.cos(pitch)
     at = lambda angle: (eye / math.tan(angle) - back, eye / math.sin(angle) * math.cos(angle - pitch) * math.tan(wide / 2))
     far, side = at(pitch - lens / 2)
-    near, narrow = at(pitch + lens / 2)
-    assert skirt.BORDER_REACH == math.ceil(math.hypot(far, side)) and skirt.BORDER_REACH_SOUTH == math.ceil((narrow - near) * math.sin(turn))
+    assert skirt.BORDER_REACH == math.ceil(math.hypot(far, side))      # the picture's far corner, at any turn: south as north
+
+
+def test_the_ring_s_grid_is_as_deep_south_as_north(monkeypatch):
+    """BUG-5e1a7c5d: through make_zone.bordered to its pieces: a 4 by 3 place's ring is its own height and the reach twice."""
+    import make_zone
+    seen = []
+    monkeypatch.setattr(make_zone, 'dressed', lambda ring, dress, **kw: seen.append(ring) or [])
+    make_zone.bordered(_added(4, 3, 'tttt'), 'tile', {}, {})
+    assert (seen[0]['width'], seen[0]['height']) == (48, 3 + 44)
+    got = {(x, z) for x, z, _, _ in skirt.past(_added(4, 3, 'tttt'), {})}
+    assert (0, 3 + 21) in got and (-22, 3 + 21) in got
 
 
 def test_a_cell_past_two_places_edges_is_laid_once_land_over_sea():
@@ -125,3 +136,14 @@ def test_every_side_whose_edge_is_water_is_a_sea_side_whatever_lies_behind_its_o
     assert skirt.water_sides(dict(blank, kind='cave')) == []
     joined = dict(blank, joins=[dict(side='south', to='other')])
     assert 'south' not in skirt.water_sides(joined)
+
+
+def test_no_ground_is_carried_past_a_water_side_from_the_shut_row_that_frames_the_water():
+    # Route 13: the route ends in a shut column and row past its water; ground carried out from them stood on the far sea (BUG-5e1a7c5e)
+    rows = ['..~~~~~#', '..~~~~~#', '..~~~~~#', '########']
+    zone = {'zone': 'z', 'kind': 'route', 'width': 8, 'height': 4, 'cells': rows, 'heights': [[0] * 8 for _ in rows]}
+    cells, _ = skirt.skirt(zone, ['south', 'east'], reach=2)
+    assert not [c for c in cells if c[0] >= 8]                                     # nothing past the east side
+    assert sorted({c[0] for c in cells if c[1] >= 4}) == [0, 1]                     # past the land of the south, none past its water
+    land = dict(zone, cells=['.......#'] * 3 + ['########'])                       # a side of land carries its ground as ever
+    assert [c for c in skirt.skirt(land, ['east'], reach=1)[0]]

@@ -1,0 +1,7 @@
+{
+  "id": "effects-turn-over-life-curve",
+  "areas": ["moves"],
+  "changes": "A part that turns for a share of its life stops turning when its file says",
+  "gains": "EARTH POWER's rocks lean in over the foe and stand",
+  "at": "2.2.13"
+}

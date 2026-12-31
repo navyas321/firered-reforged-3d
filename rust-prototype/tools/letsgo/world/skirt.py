@@ -101,10 +101,21 @@ def open_sides(zone, covered, zones=None):
     return out
 
 
+def _behind(zone, side, x, z):
+    """The first cell inward from the edge cell (x, z) of `side` that is neither blank nor shut."""
+    dx, dz = {'north': (0, 1), 'south': (0, -1), 'west': (1, 0), 'east': (-1, 0)}[side]
+    while 0 <= x < zone['width'] and 0 <= z < zone['height']:
+        if zone['cells'][z][x] not in ' #':
+            return zone['cells'][z][x]
+        x, z = x + dx, z + dz
+    return None
+
+
 def skirt(zone, sides, reach=REACH, zones=None):
     """([(x, z, y)] of the ground carried out past `sides`, the sides that are water)."""
     cells, out, sea = zone.get('cells', []), [], []
     joined = beside(zone, zones)
+    watery = water_sides(zone, zones) if sides else []
     for side in sides:
         edge = edge_cells(zone, side)
         wet = sum(cells[z][x] == '~' for x, z in edge)
@@ -113,15 +124,18 @@ def skirt(zone, sides, reach=REACH, zones=None):
         for i, (x, z) in enumerate(edge):
             if cells[z][x] in '~ ' or i in joined.get(side, ()):
                 continue
+            # (the shut row or column past a sea side's water is that water's frame: ground carried from it stood on the far sea, BUG-5e1a7c5e)
+            if side in watery and cells[z][x] == '#' and _behind(zone, side, x, z) in ('~', None):
+                continue
             top = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
             out += [(*outside(zone, side, i, d), round(top - DROP * d, 4)) for d in range(1, reach + 1)]
     return out, sea
 
 
 # D-1661: how far past an added place's edge FireRed's border block stands, from the outdoor camera (10.5 cells from a point 1.15 over the feet, 32
-# degrees down, lens 34.5 high and 58 wide; the player turns it 45 degrees). On flat ground the picture's top meets the ground 16.6 cells ahead and
-# 13.9 to each side there: its corner 21.7 at any turn. Its bottom 3.1 behind, 4.7 to each side: turned 45 degrees, 5.5 to the south.
-BORDER_REACH, BORDER_REACH_SOUTH = 22, 6
+# degrees down, lens 34.5 high and 58 wide; the player turns it all the way round). On flat ground the picture's top meets the ground 16.6 cells ahead
+# and 13.9 to each side there: its corner 21.7 at any turn, so one reach on every side (BUG-5e1a7c5d: south stopped at 6).
+BORDER_REACH = 22
 
 
 def _border(zone, zones):
@@ -131,7 +145,7 @@ def _border(zone, zones):
     joined = beside(zone, zones)
     grids = [(j['offset'], zones[j['to']]) for j in zone.get('joins', []) if j.get('to') in (zones or {})]
     out = {}
-    for z in range(-BORDER_REACH, h + BORDER_REACH_SOUTH):
+    for z in range(-BORDER_REACH, h + BORDER_REACH):
         for x in range(-BORDER_REACH, w + BORDER_REACH):
             cx, cz = min(max(x, 0), w - 1), min(max(z, 0), h - 1)
             sides = [side for side, past_it in (('west', x < 0), ('east', x >= w), ('north', z < 0), ('south', z >= h)) if past_it]

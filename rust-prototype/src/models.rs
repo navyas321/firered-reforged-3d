@@ -2736,6 +2736,11 @@ pub(super) struct AnimationPreview(Option<usize>);
 #[derive(Component)]
 pub(super) struct PreviewCamera;
 
+/// Where a person's feet are drawn: his floor, what he is walked over (D-2172) and his own lift.
+fn person_height(floor: f32, over: f32, lift: f32) -> f32 {
+    floor + over + lift
+}
+
 /// The model that draws a person or thing FireRed places, from the people table (people-models.json, BL-3109): the
 /// field draws the stand-in for a kind it has no row for, or whose model was not imported (`Catalog::has`).
 pub(super) fn npc_key(graphics: &str) -> Option<&'static str> {
@@ -3776,7 +3781,9 @@ pub(super) fn update(
                             _ => (at, facing),
                         };
                         let at = thing.map_or(at, |t| [at[0] + t.shift.x, at[1] + t.shift.y]);
-                        transform.translation = Vec3::new(at[0], thing.map_or(0.025, |t| firered_native_prototype::furniture_plan::thing_lift(t.rest)) + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
+                        let over = if thing.is_none() { firered_native_prototype::world_zone::over_at(s.world.map(&s.game.map), at[0], at[1]) } else { 0. };
+                        let lift = thing.map_or(0.025, |t| firered_native_prototype::furniture_plan::thing_lift(t.rest));
+                        transform.translation = Vec3::new(at[0], person_height(scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]), over, lift) + thing.map_or(0., |t| t.rest), at[1]);
                         // The boat floats: its water line (in the model) is the water's surface, not the sea's bed.
                         if root.key == firered_native_prototype::people_models::BOAT_KEY {
                             let sea = scenery.zones.get(&s.game.map).and_then(|m| firered_native_prototype::world_zone::float_level(m, at[0], at[1]));
@@ -5576,6 +5583,13 @@ mod crossing_tests {
 
 #[cfg(test)]
 mod tests {
+    /// D-2172: a person walked over a tree stands that much over its floor.
+    #[test]
+    fn a_persons_height_is_the_floor_and_what_he_is_lifted_over() {
+        assert!((super::person_height(1.81, 3.0, 0.025) - 4.835).abs() < 1e-5);
+        assert!((super::person_height(1.81, 0., 0.025) - 1.835).abs() < 1e-5);
+    }
+
     /// BUG-5e1a7b4a: three onlookers stood in the versus shot, one without his head in the picture. None is drawn in any of its frames,
     /// and all are drawn again in the frame after it.
     /// BUG-c6de142b: the route's onlooker stood on EARTHQUAKE's own floor. Only the two sides stand on a move's stage.

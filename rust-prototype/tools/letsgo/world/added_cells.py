@@ -76,7 +76,18 @@ SIDES = ((0, -1), (1, 0), (0, 1), (-1, 0))
 LEDGE_WEST_FACE, LEDGE_WEST_CORNER = 112, 120      # primary/general: a ledge's west face, and where it turns into the south one
 LEDGE_EAST_CORNER = 122      # primary/general: where a ledge's south face turns up into its east one
 BANK_FACES = (180, 181)      # primary/general: the middle of an earth bank's south face
-SLANTS = {0x27A: 1, 0x27C: -1}      # primary/general: a cell half sea, half cliff, the edge at 45 degrees: its land lies east (1) or west
+SLANTS = {'primary/general': {0x27A: 1, 0x27C: -1, 0x117: 1, 0x11F: -1},      # half sea, half cliff, at 45 degrees: land east (1) or west
+          'secondary/sevii_islands_123': {0x370: 1, 0x372: -1}}
+# FireRed's corner tiles cut at 45 degrees on walked ground (BUG-5e1a7bc1): half the cell shows the ground behind; the rock lies east (1) or west
+CUTS = {'primary/general': {0x068: 1, 0x06A: -1, 0x080: 1, 0x082: -1, 0x098: 1, 0x09A: -1},
+        'secondary/sevii_islands_123': {0x360: 1, 0x362: -1, 0x35E: 1, 0x36C: -1, 0x348: 1, 0x34A: -1}}
+
+
+def ground_tile(tilesets, metatile):
+    """The ground a tile table names for this tile whatever its behaviour ('greystone', 'path', 'plank', 'sand', 'rock', 'pale'), else None."""
+    tables = (('greystone', GREY_STONE), ('path', SAND_PATH), ('plank', PLANKS), ('sand', SAND_TILES), ('rock', BARE_ROCK), ('pale', PALE_GROUND),
+              ('sand', MOUNTAIN_SAND))
+    return next((kind for kind, table in tables if any(metatile in table.get(t, ()) for t in tilesets or ())), None)
 
 
 def _ground(place, zone, x, z):
@@ -231,6 +242,29 @@ def _climbs(zone, cells):
     return FLIGHT_CLIMB, FLIGHT_STEP
 
 
+def _over_any(place, width, level, raised, named):
+    """{level: height} for the levels no flight or ledge names that are walked into from another level's cell of elevation 0 or 15: there is
+    no step there, so they lie as high as that ground. FireRed gives a walker behind a tall thing an elevation of its own for the drawing's
+    sake (Memorial Pillar's tip), which lay at 0 as a square pit (BUG-5e1a7bc1)."""
+    elevation = lambda c: place['cells'][c[1] * width + c[0]] >> 12
+    shut = lambda c: BLOCKED_SIDE.get(place['behaviors'][c[1] * width + c[0]])
+    got, moved = {}, True
+    while moved:
+        moved = False
+        for c, n in sorted(level.items()):
+            if n in named or n in got:
+                continue
+            for a in _around(c):
+                d = c[0] - a[0], c[1] - a[1]
+                other = level.get(a)
+                if other not in (None, n) and elevation(a) in (0, 15) and shut(a) != d and shut(c) != (-d[0], -d[1]):
+                    height = got.get(other, raised.get(other, 0) if other in named else None)
+                    if height is not None:
+                        got[n], moved = height, True
+                        break
+    return got
+
+
 def _walked_heights(place, zone, walked, ledges, stairs):
     """{walked cell: height in hundredths, 0 the lowest land}."""
     level = _levels(place, zone['width'], walked - set(ledges) - stairs)
@@ -244,6 +278,7 @@ def _walked_heights(place, zone, walked, ledges, stairs):
         if low is not None and high is not None and low != high:
             asked.append((low, high, LEDGE_CLIMB, LEDGE_STEP))
     raised = _raised(asked)
+    raised.update(_over_any(place, zone['width'], level, raised, {n for low, high, _, _ in asked for n in (low, high)}))
     out = {c: raised.get(n, 0) for c, n in level.items()}
     for x, z0, z1 in _flights(stairs):
         low, high = out.get((x, z1 + 1)), out.get((x, z0 - 1))
@@ -533,10 +568,24 @@ def table(place, zone):
         out['wall_slabs'] = hung_plates
     if rocks:
         out['searocks'] = [list(c) for c in sorted(rocks, key=lambda c: (c[1], c[0]))]
-    if (place.get('tilesets') or [''])[0] == 'primary/general':
-        if slants := [[x, z, SLANTS[place['cells'][z * width + x] & METATILE]] for x, z in every
-                      if rows[z][x] == '#' and place['cells'][z * width + x] & METATILE in SLANTS]:
-            out['slants'] = slants
+    kept_by = place.get('tilesets') or ()
+    slants = []
+    for x, z in every:
+        tile = place['cells'][z * width + x] & METATILE
+        second = int(tile >= 640)
+        if rows[z][x] == '#' and len(kept_by) > second and (side := SLANTS.get(kept_by[second], {}).get(tile)):
+            slants.append([x, z, side])
+    if slants:
+        out['slants'] = slants
+    # a wall's line slants only where two or more cut corners stand in a stair; a single one is a mass's corner and stays square
+    drawn, stone, sets = {}, out.get('walls') or zone.get('walls'), place.get('tilesets') or ()
+    for x, z in every:
+        tile = place['cells'][z * width + x] & METATILE
+        second = int(tile >= 640)
+        if rows[z][x] == '#' and (not stone or stone[z][x] == 'r') and len(sets) > second and (side := CUTS.get(sets[second], {}).get(tile)):
+            drawn[x, z] = side
+    if cuts := [[x, z, s] for (x, z), s in drawn.items() if drawn.get((x + s, z - 1)) == s or drawn.get((x - s, z + 1)) == s]:
+        out['cuts'] = cuts
     if zone.get('kind') == 'cave' and not zone.get('walls'):
         plated = {(x + i, z) for x, z, wide in lying_plates for i in range(wide)}
         out['walls'] = [''.join('r' if c == '#' and (x, z) not in plated else ' ' for x, c in enumerate(row)) for z, row in enumerate(rows)]
