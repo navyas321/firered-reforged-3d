@@ -69,6 +69,29 @@ pub fn wakes(east: bool, frame: u32) -> Vec<(i32, u32)> {
     (1..=FERRY_LAST_FRAME).step_by(WAKE_EVERY as usize).filter(|made| *made <= frame && frame - made < WAKE_LIFE).filter_map(|made| ferry_x(east, made).map(|x| (x, frame - made))).collect()
 }
 
+/// The crossing's sea: its size in tiles, and one ripple picture's side on it (the ponds' material draws 0.4 of a picture a unit).
+pub const SEA_SIZE: [f32; 2] = [120., 60.];
+pub const SEA_REPEAT: f32 = 2.5;
+
+/// The sea's sheet about its middle: its four corners and where each lies on the ripple picture.
+pub fn sea_sheet() -> ([[f32; 3]; 4], [[f32; 2]; 4]) {
+    let [w, d] = [SEA_SIZE[0] / 2., SEA_SIZE[1] / 2.];
+    ([[-w, 0., -d], [-w, 0., d], [w, 0., d], [w, 0., -d]], [[0., 0.], [0., 1.], [1., 1.], [1., 0.]])
+}
+
+/// Where the sheet lies along the course at frame `frame`: the sea passes the other way to the boat.
+pub fn sea_offset(_east: bool, _frame: u32) -> f32 {
+    0.
+}
+
+/// The foam of one wake at age `age`: each puff's place from where the ferry's middle was (along the sea, across it), its half size and
+/// its strength.
+pub fn wake_puffs(east: bool, age: u32) -> Vec<([f32; 2], f32, f32)> {
+    let course = if east { 1. } else { -1. };
+    let life = age as f32 / WAKE_LIFE as f32;
+    vec![([-course * 1.7, 0.], 0.45 + life * 0.7, 0.55 * (1. - life))]
+}
+
 /// How black the screen is at frame `frame` of the scene: from black as it opens, to black over the last frames.
 pub fn blackness(frame: u32) -> f32 {
     let opening = 1. - frame as f32 / FADE_FRAMES as f32;
@@ -246,6 +269,43 @@ mod tests {
         assert_eq!(destination_rows(VERMILION_CITY, 0).0[..4], ["ONE ISLAND", "TWO ISLAND", "THREE ISLAND", "FOUR ISLAND"]);
         assert_eq!(destination_rows(THREE_ISLAND, 0).0[..4], ["VERMILION", "ONE ISLAND", "TWO ISLAND", "FOUR ISLAND"]);
         assert_eq!(destination_rows(FIVE_ISLAND, 1).0[..3], ["FOUR ISLAND", "SIX ISLAND", "SEVEN ISLAND"]);
+    }
+
+    /// The Shorts' crossing (12-31): the sea was one ripple picture stretched over 120 tiles (a flat slab). It repeats every 2.5 tiles,
+    /// as the ponds' does, and passes under the boat at FireRed's 6 pixels a frame.
+    #[test]
+    fn the_seas_ripples_repeat_and_pass_the_other_way_to_the_boat() {
+        let (at, uv) = sea_sheet();
+        for (i, j) in [(0, 3), (0, 1)] {
+            let tiles = (at[j][0] - at[i][0]).abs() + (at[j][2] - at[i][2]).abs();
+            let pictures = ((uv[j][0] - uv[i][0]).abs() + (uv[j][1] - uv[i][1]).abs()) * 0.4;
+            assert!((tiles / pictures - SEA_REPEAT).abs() < 1e-4, "one picture every {} tiles", tiles / pictures);
+        }
+        for east in [true, false] {
+            let course = if east { 1. } else { -1. };
+            for frame in 1..TOTAL_FRAMES {
+                let step = (sea_offset(east, frame + 1) - sea_offset(east, frame)) * course;
+                let back = -(WATER_PX as f32) / 16.;
+                assert!((step - back).abs() < 1e-3 || (step - back - SEA_REPEAT).abs() < 1e-3, "frame {frame}: {step}");
+                assert!(sea_offset(east, frame).abs() <= SEA_REPEAT, "the sheet stays over the screen");
+            }
+        }
+    }
+
+    /// The wake was one white rectangle behind the stern: it is two arms of round foam that spread and thin with age.
+    #[test]
+    fn the_wake_spreads_in_two_arms_and_thins() {
+        for east in [true, false] {
+            let course = if east { 1. } else { -1. };
+            let (young, old) = (wake_puffs(east, 0), wake_puffs(east, WAKE_LIFE - 1));
+            assert_eq!((young.len(), old.len()), (2, 2));
+            for puffs in [&young, &old] {
+                assert!(puffs[0].0[1] * puffs[1].0[1] < 0., "one each side of the course");
+                assert!(puffs.iter().all(|p| p.0[0] * course < -1.5), "behind the stern");
+            }
+            assert!(old[0].0[1].abs() > young[0].0[1].abs() + 0.6, "the arms spread");
+            assert!(young[0].2 > old[0].2 && old[0].2 >= 0., "and thin out");
+        }
     }
 }
 
