@@ -2350,7 +2350,10 @@ impl Made {
         let share = |v: f32| if v > 1. { v / 255. } else { v };
         for s in self.steps.iter().filter(|s| s.at <= frame) {
             let who = s.who.min(1);
-            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            // Let's Go's screen colours lie back to back, each written to end a frame into the next one: it has its value by
+            // the time the next takes over (BUG-5e1a7c1a: MEGAHORN's two whole blacks stopped at 0.9 and neither showed black).
+            let to = if s.what == "screen_colour" && self.lets_go() && self.steps.iter().any(|n| n.what == "screen_colour" && n.at > s.at && n.at == s.to - 1.) { s.to - 1. } else { s.to };
+            let k = if to > s.at { ((frame - s.at) / (to - s.at)).clamp(0., 1.) } else { 1. };
             // A body's step runs by its ease number, as a camera's does.
             let k = if matches!(s.what.as_str(), "scale" | "tint" | "turn" | "turn_to" | "turn_special" | "move_to" | "move_pos" | "move_back") { eased(s.ease, k) } else { k };
             let mix = |a: f32, b: f32| a + (b - a) * k;
@@ -3954,6 +3957,21 @@ mod mesh_start_tests;
 
 #[cfg(test)]
 mod tests {
+    /// BUG-5e1a7c1a: MEGAHORN's screen goes black, half back, black, half back, each command a frame into the next: both blacks are
+    /// whole, and a fade the next one cuts off far from its end is left where it stands.
+    #[test]
+    fn a_screen_colour_has_its_value_when_the_next_takes_over() {
+        let anchor = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
+        let step = |at: u32, to: u32, alpha: f32| format!(r#"{{"at":{at},"to":{to},"do":"screen_colour","colour":[0,0,0],"alpha":{alpha}}}"#);
+        let made = |steps: Vec<String>| Made::parse(&format!(r#"{{"format":1,"move":{{"game":"letsgo","rate":60,"end":200,"steps":[{{"at":0,"to":0,"do":"screen_colour_on","visible":1}},{}]}},"files":{{}}}}"#, steps.join(","))).expect("reads");
+        let m = made(vec![step(108, 113, 1.), step(112, 117, 0.5), step(118, 123, 1.), step(122, 127, 0.5)]);
+        for (frame, alpha) in [(112., 1.), (117., 0.5), (122., 1.), (127., 0.5)] {
+            assert!((m.stage(frame, anchor).tint[3] - alpha).abs() < 1e-4, "{frame}: {}", m.stage(frame, anchor).tint[3]);
+        }
+        let cut = made(vec![step(0, 70, 1.), step(10, 20, 1.)]);
+        assert!(cut.stage(9., anchor).tint[3] < 0.2);
+    }
+
     #[test]
     fn a_lit_mesh_with_a_normal_map_says_so() {
         let e: super::Emitter = serde_json::from_str(r#"{"normal":true,"rim":[0,1]}"#).expect("reads");
