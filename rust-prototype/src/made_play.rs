@@ -441,18 +441,25 @@ type Awaiting<'w, 's> = Query<'w, 's, &'static GltfMaterialName, (With<MeshMater
 /// Whether the drawing of every part of the model at `root` is in hand: none still waits for its own material, and each own one's pictures
 /// are read. A material is not prepared, and so not drawn, until they are (BUG-5e1a7c13: at its first use a floor's meshes were in the world,
 /// drawn by nothing, and the arena had already left).
-fn dressed(root: Entity, looks: &HashMap<String, Look>, children: &Query<&Children>, awaiting: &Awaiting, own: &Query<&MeshMaterial3d<Glow>>, glows: &Assets<Glow>, images: &Assets<Image>) -> bool {
+fn dressed(root: Entity, looks: &HashMap<String, Look>, children: &Query<&Children>, awaiting: &Awaiting, own: &Query<&MeshMaterial3d<Glow>>, glows: &Assets<Glow>, images: &Assets<Image>, server: &AssetServer) -> bool {
     children.iter_descendants(root).all(|part| {
         let waits = awaiting.get(part).is_ok_and(|name| made_move::look_in(looks, &name.0).is_some());
-        let read = |g: &Glow| [&g.picture, &g.shade_table, &g.glint_table, &g.gloss].into_iter().flatten().all(|h| images.contains(h));
+        let read = |g: &Glow| [&g.picture, &g.shade_table, &g.glint_table, &g.gloss].into_iter().flatten().all(|h| {
+            // (a .glb's picture is the render world's alone once it has landed: the extract takes it out of `images`; one that failed never comes)
+            images.contains(h) || matches!(server.get_load_state(h.id().untyped()), Some(bevy::asset::LoadState::Loaded | bevy::asset::LoadState::Failed(_)))
+        });
         !waits && own.get(part).ok().is_none_or(|worn| glows.get(&worn.0).is_some_and(read))
     })
 }
 
+/// A stage that is not whole after this many pictures takes the arena off all the same (about two seconds: a choice, no file says it).
+const STAGE_WAITS: u32 = 120;
+
 /// Whether the arena has gone for a move's own stage.
-fn arena_leaves(gone: bool, parts_in: bool, held: &mut Option<u32>, serial: u32) -> bool {
+fn arena_leaves(gone: bool, parts_in: bool, waited: &mut u32, held: &mut Option<u32>, serial: u32) -> bool {
     // (the file hides it in the frame it names its stage's models, which are read from disk after that: BUG-c6de142b)
-    let leaves = gone && (parts_in || *held == Some(serial));
+    *waited = if gone && !parts_in && *held != Some(serial) { waited.saturating_add(1) } else { 0 };
+    let leaves = gone && (parts_in || *held == Some(serial) || *waited >= STAGE_WAITS);
     *held = leaves.then_some(serial);
     leaves
 }
@@ -561,13 +568,16 @@ mod moves_stage_tests {
         let mut world = World::new();
         world.init_resource::<Assets<Glow>>();
         world.init_resource::<Assets<Image>>();
+        let mut with_server = App::new();
+        with_server.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        world.insert_resource(with_server.world().resource::<AssetServer>().clone());      // nothing was asked of it: it knows no picture
         let looks = HashMap::from([("top".to_string(), Look::default())]);
         let root = world.spawn_empty().id();
         let part = world.spawn((ChildOf(root), GltfMaterialName("top".into()), MeshMaterial3d::<StandardMaterial>(Handle::default()))).id();
         let ask = |world: &mut World| {
             let looks = looks.clone();
-            world.run_system_once(move |children: Query<&Children>, awaiting: Awaiting, own: Query<&MeshMaterial3d<Glow>>, glows: Res<Assets<Glow>>, images: Res<Assets<Image>>| {
-                dressed(root, &looks, &children, &awaiting, &own, &glows, &images)
+            world.run_system_once(move |children: Query<&Children>, awaiting: Awaiting, own: Query<&MeshMaterial3d<Glow>>, glows: Res<Assets<Glow>>, images: Res<Assets<Image>>, server: Res<AssetServer>| {
+                dressed(root, &looks, &children, &awaiting, &own, &glows, &images, &server)
             })
             .expect("it runs")
         };
@@ -578,6 +588,50 @@ mod moves_stage_tests {
         assert!(!ask(&mut world), "its picture is not read");
         world.resource_mut::<Assets<Image>>().insert(&picture, Image::default()).expect("the picture comes");
         assert!(ask(&mut world));
+    }
+
+    /// BUG-5e1a7c13, seen wrong on #2159: a picture of a .glb is made the render world's alone as it lands, and the extract takes it out of
+    /// `Assets<Image>` (gpu_uploads.rs): asked whether it is "in" there, it never is, and the arena stayed for the whole of EARTHQUAKE.
+    #[test]
+    fn a_picture_the_render_world_has_taken_is_in_hand() {
+        let dir = std::env::temp_dir().join(format!("fr3d-stage-picture-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        // a PNG of one white pixel
+        std::fs::write(dir.join("one.png"), [137u8, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 255, 255, 255, 127, 0, 9, 251, 3, 253, 42, 134, 227, 138, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]).expect("the picture");
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin { file_path: dir.to_string_lossy().into_owned(), ..default() }, bevy::image::ImagePlugin::default()));
+        app.init_asset::<Glow>();
+        app.register_asset_loader(bevy::image::ImageLoader::new(bevy::image::CompressedImageFormats::NONE));      // the renderer's to add, and none runs here: without it the picture stays Loading
+        app.finish();
+        app.cleanup();
+        let picture: Handle<Image> = app.world().resource::<AssetServer>().load("one.png");
+        for _ in 0..30000 {
+            if app.world().resource::<Assets<Image>>().contains(&picture) { break; }
+            app.update();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let state = format!("{:?}", app.world().resource::<AssetServer>().get_load_state(picture.id().untyped()));
+        assert!(app.world_mut().resource_mut::<Assets<Image>>().remove(&picture).is_some(), "what the extract does to it: {state}");
+        let looks = HashMap::from([("top".to_string(), Look::default())]);
+        let glow = app.world_mut().resource_mut::<Assets<Glow>>().add(Glow { through: false, glowing: Glowing::default(), picture: Some(picture), shade_table: None, glint_table: None, gloss: None, alpha: AlphaMode::Opaque });
+        let root = app.world_mut().spawn_empty().id();
+        app.world_mut().spawn((ChildOf(root), GltfMaterialName("top".into()), MeshMaterial3d(glow), LgSeen));
+        let in_hand = app.world_mut().run_system_once(move |children: Query<&Children>, awaiting: Awaiting, own: Query<&MeshMaterial3d<Glow>>, glows: Res<Assets<Glow>>, images: Res<Assets<Image>>, server: Res<AssetServer>| {
+            dressed(root, &looks, &children, &awaiting, &own, &glows, &images, &server)
+        })
+        .expect("it runs");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(in_hand);
+    }
+
+    /// A stage that cannot be made whole (a picture that never comes) still takes the arena off at the end of its waiting.
+    #[test]
+    fn a_stage_that_never_stands_lets_the_arena_go_after_120_pictures_a_choice() {
+        let (mut held, mut waited) = (None, 0);
+        let leaves = (0..STAGE_WAITS + 1).map(|_| arena_leaves(true, false, &mut waited, &mut held, 1)).collect::<Vec<_>>();
+        assert_eq!((leaves.iter().position(|l| *l), leaves.last()), (Some(STAGE_WAITS as usize - 1), Some(&true)));
+        assert!(!arena_leaves(false, false, &mut waited, &mut held, 1), "the file brings the arena back");
+        assert!(!arena_leaves(true, false, &mut waited, &mut held, 2), "the next look waits again");
     }
 
     /// BUG-c6de142b: the arena left as soon as the file hid it, some pictures ahead of the move's own floor, and the bare blue sky
@@ -597,12 +651,12 @@ mod moves_stage_tests {
 
     #[test]
     fn the_arena_stays_until_the_moves_stage_can_stand() {
-        let mut held = None;
-        assert!(!arena_leaves(true, false, &mut held, 1), "the floor is not there yet");
-        assert!(arena_leaves(true, true, &mut held, 1), "it is");
-        assert!(arena_leaves(true, false, &mut held, 1), "a part that comes later");
-        assert!(!arena_leaves(false, true, &mut held, 1), "the file brings the arena back");
-        assert!(!arena_leaves(true, false, &mut held, 2), "the next look waits again");
+        let (mut held, mut waited) = (None, 0);
+        assert!(!arena_leaves(true, false, &mut waited, &mut held, 1), "the floor is not there yet");
+        assert!(arena_leaves(true, true, &mut waited, &mut held, 1), "it is");
+        assert!(arena_leaves(true, false, &mut waited, &mut held, 1), "a part that comes later");
+        assert!(!arena_leaves(false, true, &mut waited, &mut held, 1), "the file brings the arena back");
+        assert!(!arena_leaves(true, false, &mut waited, &mut held, 2), "the next look waits again");
     }
 
     /// EARTHQUAKE still began with five pictures of bare blue: the floor's meshes were in the world and not yet on the screen (its
@@ -982,7 +1036,7 @@ pub(super) fn draw(
     mut models_up: Query<(Entity, &mut MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>)>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     // The Pokemon, and their models' own points by name.
-    (mut pokemon, parts, bones, meshes_up, mut left, pipelines, card, mut in_since, awaiting, own, glows, images): (Query<(Entity, &mut models::Character)>, Query<&Children>, Query<(&Name, &GlobalTransform)>, Query<(), With<Mesh3d>>, Local<Option<u32>>, Option<Res<super::title_gate::PipelinesIdle>>, Option<Res<GpuUploads>>, Local<Option<u64>>, Awaiting, Query<&MeshMaterial3d<Glow>>, Res<Assets<Glow>>, Res<Assets<Image>>),
+    (mut pokemon, parts, bones, meshes_up, mut left, mut stage_waited, pipelines, card, mut in_since, awaiting, own, glows, images): (Query<(Entity, &mut models::Character)>, Query<&Children>, Query<(&Name, &GlobalTransform)>, Query<(), With<Mesh3d>>, Local<Option<u32>>, Local<u32>, Option<Res<super::title_gate::PipelinesIdle>>, Option<Res<GpuUploads>>, Local<Option<u64>>, Awaiting, Query<&MeshMaterial3d<Glow>>, Res<Assets<Glow>>, Res<Assets<Image>>),
 ) {
     move_stage.0 = false;
     if !screen.active {
@@ -1173,9 +1227,9 @@ pub(super) fn draw(
         let (graph, node) = AnimationGraph::from_clip(clip.clone());
         (graphs.add(graph), node, clip)
     };
-    let in_the_world = standing.iter().all(|s| models_up.iter().any(|(e, was, _)| was.handle == s.handle && was.file == s.file && parts.iter_descendants(e).any(|d| meshes_up.contains(d)) && dressed(e, &was.looks, &parts, &awaiting, &own, &glows, &images)));
+    let in_the_world = standing.iter().all(|s| models_up.iter().any(|(e, was, _)| was.handle == s.handle && was.file == s.file && parts.iter_descendants(e).any(|d| meshes_up.contains(d)) && dressed(e, &was.looks, &parts, &awaiting, &own, &glows, &images, &server)));
     let on_screen = stage_drawn(in_the_world, pipelines.is_none_or(|p| p.0), &mut in_since, card.as_deref().copied().unwrap_or_default());
-    move_stage.0 = arena_leaves(stage.arena_gone, on_screen, &mut left, look.serial);
+    move_stage.0 = arena_leaves(stage.arena_gone, on_screen, &mut stage_waited, &mut left, look.serial);
     for s in standing {
         let place = Transform { translation: Vec3::from(s.pos), rotation: Quat::from_euler(EulerRot::YXZ, s.rot[1], s.rot[0], s.rot[2]), scale: Vec3::from(s.scale) };
         match models_up.iter_mut().find(|(_, was, _)| was.handle == s.handle && was.file == s.file) {
