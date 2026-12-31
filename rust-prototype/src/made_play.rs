@@ -1844,6 +1844,15 @@ fn paste(s: &mut made_move::Sprite, lens: f32) {
 }
 
 /// Where an effect model stands: in the world, or before the lens (as `through_lens` puts a screen particle), turned with the camera.
+/// A move's own stage (`own_stage`) until the arena has left: too small to be seen, a little ahead of the eye. It is in the view,
+/// so its meshes go to the card and its drawing is built (`stage_drawn` waits on both), and its dome does not stand over the arena.
+fn until_the_arena_leaves(place: Transform, own_stage: bool, left: bool, camera: &Transform) -> Transform {
+    if !own_stage || left {
+        return place;
+    }
+    Transform { translation: camera.translation + camera.forward() * 2., scale: place.scale * 1e-5, ..place }
+}
+
 fn model_place(m: &made_move::Model, camera: &Transform, lens: f32) -> Transform {
     let turn = Quat::from_euler(EulerRot::YXZ, m.rot[1], m.rot[0], m.rot[2]);
     let [x, y, z] = m.pos;
@@ -2207,7 +2216,7 @@ pub(super) fn draw(
     let on_screen = stage_drawn(in_the_world, pipelines.is_none_or(|p| p.0), &mut in_since, card.as_deref().copied().unwrap_or_default());
     move_stage.0 = arena_leaves(stage.arena_gone, on_screen, &mut stage_waited, &mut left, look.serial);
     for s in up_now {
-        let place = model_place(&s, &camera.0, fov);
+        let place = until_the_arena_leaves(model_place(&s, &camera.0, fov), stage.own_stage, move_stage.0, &camera.0);
         match models_up.iter_mut().find(|(_, was, _)| was.handle == s.handle && was.file == s.file) {
             Some((entity, mut was, mut transform)) => {
                 c.entity(entity).try_insert(made_light::Lit(s.light));
