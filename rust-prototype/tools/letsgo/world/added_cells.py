@@ -1,6 +1,7 @@
 """(FORM.md, "Added zones") The cell table of a place Let's Go lacks: what FireRed's own cells say its ground is, how high each cell lies and what
 a shut cell is, for the zone file's own keys (`floor`, `floor_kinds`, `heights`, `walls`). Pure: a FireRed place as the world stage holds it, and its zone file.
 The rules are those the 1.x importer used to read the same cells, copied here as data and small functions; nothing of it is called."""
+import collections
 import math
 import re
 
@@ -14,6 +15,7 @@ PUDDLE_DEPTH = 10      # a pond that is waded: feet wet, the water just under th
 MB_WATERFALL = 0x13
 MB_OPEN_WATER = (0x10, 0x11, 0x12, 0x15)      # a shut cell of one of these is a rock standing in the water (R15: by itself, no land)
 MB_CAVE_DOOR = 0x60
+MB_STRENGTH_BUTTON = 0x20      # a switch in the floor
 BY_BEHAVIOUR = {MB_TALL_GRASS: 'tallgrass', MB_SHALLOW_WATER: 'sand', MB_PUDDLE: 'sand', MB_SAND: 'sand', MB_MOUNTAIN_TOP: 'rock', MB_ROCK_STAIRS: 'stairs',
                 MB_ICE: 'ice', MB_THIN_ICE: 'thin_ice', MB_LADDER: 'ladder', MB_FALL_WARP: 'pit',
                 MB_WATERFALL: 'waterfall'}
@@ -399,6 +401,10 @@ def _behind_faces(place, width, height, rows, heights):
             if tile not in (LEDGE_WEST_FACE, LEDGE_WEST_CORNER) or rows[z][x] != '#':
                 continue
             past = next((i for i in range(x + 1, width) if rows[z][i] != '#'), None)
+            if past is not None and rows[z][past] in '~ ':      # a ledge's upper ground is walked: the sea past a whole mountain is none (rule D)
+                past = None
+                if tile != LEDGE_WEST_CORNER:
+                    continue
             if tile == LEDGE_WEST_CORNER:      # its own row is the south face: it takes what the face above it took
                 top, past = out.get((x, z - 1)), x + 1
             else:
@@ -495,6 +501,12 @@ def table(place, zone):
             worn += [[x, z] for z in range(height - 1) for x in range(width - 2)
                      if all(place['cells'][(z + j) * width + x + i] & METATILE == block[j][i] for j in range(2) for i in range(3))]
     kinds.update({(x + i, z + j): 'sand' for x, z in worn for j in range(2) for i in range(3) if (x + i, z + j) in walked})
+    # a round mark in the floor (FireRed's strength button) lies in the ground about it, never on a square of its own (BUG-5e1a7c76)
+    marks = [c for c in walked if place['behaviors'][c[1] * width + c[0]] == MB_STRENGTH_BUTTON]
+    for c in marks:
+        about = collections.Counter(kinds[n] for n in _around(c) if n in kinds and n not in marks)
+        if about:
+            kinds[c] = about.most_common(1)[0][0]
     if zone.get('kind') == 'cave':      # a ledge's lip is drawn over the sand it lies in: between sand its cell is sand
         for (x, z), (dx, dz) in ledges.items():
             if kinds.get((x - dx, z - dz)) == 'sand' and kinds.get((x + dx, z + dz)) == 'sand':

@@ -260,6 +260,8 @@ def tiled(zone, pieces, mesh_of, floored=(), things=(), first=(), log=print, apa
             if not quads:
                 log('world: %s: the first dress has no floor face: the second draws none' % zone.get('zone'))
                 continue
+        if role == 'floor' and not outdoor and zone.get('kind') == 'cave':      # the ground at a round turn, in a cell the plan leaves shut
+            quads = quads + [t for t in first if laid[int(sum(p[2] for p in t) / 3)][int(sum(p[0] for p in t) / 3)] == '#']
         under = apart if apart is not None else apart_cells(plan['plan'], floored, things)
         kept = [q for q in quads if tuple(int(sum(p[i] for p in q) / len(q)) for i in (0, 2)) not in (stepped | under if role == 'floor' else stepped)]      # the flight's own steps stand there: the ground's ramp cut up between them as brown slabs (BUG-5e1a7bdb)
         out.append((material, *laid_over(kept, repeat)))
@@ -672,12 +674,16 @@ def first_floor(world, name):
 
 
 def outdoor_floor(world, name, zone):
-    """first_floor() of a place out of doors: there alone the set's floor is drawn on the first one's faces (tiled). Not on the grounds
-    apart: the first floor's own piece is kept there (kept_part)."""
-    if zone.get('kind') not in ('town', 'route'):
+    """first_floor() of a place out of doors: there the set's floor is drawn on the first one's faces (tiled). Not on the grounds apart:
+    the first floor's own piece is kept there (kept_part). In a cave the faces in the shut cells alone: the ground laid at a wall's round
+    turn lies in a shut cell whose middle no face covers (rule R, D-2312), and the plan lays none there."""
+    if zone.get('kind') not in ('town', 'route', 'cave'):
         return []
     apart = apart_cells(zone)
-    return [t for t in first_floor(world, name) if (math.floor(sum(p[0] for p in t) / 3), math.floor(sum(p[2] for p in t) / 3)) not in apart]
+    cells = zone.get('cells', ())
+    in_rock = lambda c: 0 <= c[1] < len(cells) and 0 <= c[0] < len(cells[c[1]]) and cells[c[1]][c[0]] == '#'
+    out = [(t, (math.floor(sum(p[0] for p in t) / 3), math.floor(sum(p[2] for p in t) / 3))) for t in first_floor(world, name)]
+    return [t for t, c in out if (in_rock(c) if zone['kind'] == 'cave' else c not in apart)]
 
 
 def stood_by(world, name, zone):

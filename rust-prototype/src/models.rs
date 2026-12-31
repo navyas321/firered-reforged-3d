@@ -1349,7 +1349,7 @@ impl Scenery {
         *kept.entry((map.to_string(), id)).or_insert_with(|| {
             let faces = firered_native_prototype::world_zone::solid_triangles(folder, &[(map.to_string(), Default::default())]);
             let floor = self.ground(true, map, x, z);
-            seat_top(&faces, x, z, floor).map(|top| Seat { top, front: seat_front(&faces, x, z, floor, top), middle: seat_middle(&faces, x, z, floor, top) })
+            seat_at(&faces, x, z, floor)
         })
     }
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
@@ -2715,6 +2715,17 @@ fn seat_front(faces: &[[[f32; 3]; 3]], x: f32, z: f32, floor: f32, top: f32) -> 
         return None;
     }
     Some(if dx.abs() > dz.abs() { (-dx.signum() as i32, 0) } else { (0, -dz.signum() as i32) })
+}
+/// The seat of one who sits at (x, z): under him, else a quarter cell beside, south first, where his point lies on the seat's own back
+/// (the fan club's man stood inside a deep sofa and showed a fifth of himself); `middle` is from (x, z).
+fn seat_at(faces: &[[[f32; 3]; 3]], x: f32, z: f32, floor: f32) -> Option<Seat> {
+    [(0., 0.), (0., 0.25), (0., -0.25), (0.25, 0.), (-0.25, 0.)].into_iter().find_map(|(east, south)| {
+        let (px, pz) = (x + east, z + south);
+        seat_top(faces, px, pz, floor).map(|top| {
+            let middle = seat_middle(faces, px, pz, floor, top).map_or((east, south), |m| (east + m.0, south + m.1));
+            Seat { top, front: seat_front(faces, px, pz, floor, top), middle: Some(middle) }
+        })
+    })
 }
 /// How far a sitter is raised from where his loop holds him: by what his seat's top stands over Let's Go's, and by how much higher or
 /// lower than the common one his own loop sits (`waist` 0: a model made before the importer said it).
@@ -5603,6 +5614,19 @@ mod seated_tests {
         let (east, _) = seat_middle(&chair(), 3.3, 5., 0., 0.45).unwrap();
         assert!((east + 0.3).abs() < 1e-5, "{east}");
         assert_eq!(seat_middle(&chair(), 8., 5., 0., 0.45), None);
+    }
+
+    /// The fan club's man: his point lies on his sofa's back, and he sits on the seat before it.
+    #[test]
+    fn a_sitter_whose_point_is_on_the_back_sits_on_the_seat_before_it() {
+        assert_eq!(seat_top(&chair(), 3., 4.65, 0.), None, "the back is over the point");
+        let seat = seat_at(&chair(), 3., 4.65, 0.).expect("the seat before it");
+        let (east, south) = seat.middle.expect("its middle");
+        assert!((seat.top - 0.45).abs() < 1e-5 && east.abs() < 1e-5 && (south - 0.4).abs() < 1e-4, "{} {east} {south}", seat.top);
+        assert_eq!(seat.front, Some((0, 1)), "his back to the back");
+        assert!(seat_at(&chair(), 8., 5., 0.).is_none(), "no seat near");
+        let on = seat_at(&chair(), 3., 5., 0.).expect("on his seat");
+        assert!((on.middle.expect("middle").1 - 0.05).abs() < 1e-5, "one already on it is where he was");
     }
 
     #[test]

@@ -653,6 +653,8 @@ pub struct Emitter {
     /// Let's Go: no depth test, so it is laid over whatever stands before it (moves/FORM.md, `through`).
     #[serde(default)]
     pub through: bool,
+    /// Brilliant Diamond: a mesh that shows its inside alone, the faces toward the eye cut (moves/FORM.md, `inside`).
+    pub inside: bool,
     /// Let's Go: how many units nearer the eye than it stands the particle is drawn (moves/FORM.md, `toward_eye`).
     pub toward_eye: f32,
     /// Brilliant Diamond: what the finished colour and alpha are multiplied by over a life (nothing: white).
@@ -1127,6 +1129,10 @@ pub fn shot_size(anchor: &dyn Fn(usize, u32) -> Anchor, who: usize) -> f32 {
 fn effect_size(anchor: &dyn Fn(usize, u32) -> Anchor, who: usize) -> f32 {
     anchor(who.min(1), SIZE | BATTLE).pos[1].min(1.)
 }
+/// DIG's own earth sets (move 91): they follow the whole battle size, up as well as down, where `effect_size` holds every other
+/// set to 1. No word of the file tells them apart, so they are named. Real frames: Let's Go's heap is about 1.4 times GOLEM's
+/// width and about 1.5 of CLEFAIRY's heights (D-2298).
+const DIGS_EARTH: &str = "ew091_";
 /// The game's number for the mouth.
 const MOUTH: u32 = 2;
 /// A trainer's waist, in the game's units (Brilliant Diamond places the far point of the ball's light at 120).
@@ -1867,6 +1873,11 @@ impl Made {
         frame >= self.end || self.steps.iter().filter(|s| s.what == "field_fog" && s.at <= frame).last().is_none_or(|s| s.reset != 0 || s.visible != 0)
     }
 
+    /// A move of Let's Go's own files (Brilliant Diamond's are read as its screen's).
+    pub fn lets_go(&self) -> bool {
+        !self.screen
+    }
+
     pub fn seen_by(&self, user: usize) -> &Made {
         self.foe.as_deref().filter(|_| user & 1 == 1).unwrap_or(self)
     }
@@ -1999,11 +2010,6 @@ impl Made {
 
     /// Whether the move's file places the camera anywhere (a `camera_reset` alone places nothing). One that never does is seen
     /// from the battle's home view for its length (D-1725).
-    /// A move of Let's Go's own files (Brilliant Diamond's are read as its screen's).
-    pub fn lets_go(&self) -> bool {
-        !self.screen
-    }
-
     pub fn places_camera(&self) -> bool {
         self.steps.iter().any(|s| matches!(s.what.as_str(), "camera_to" | "camera_spot" | "camera_pos" | "camera_pan" | "camera_orbit" | "camera_look_at"))
     }
@@ -2026,6 +2032,17 @@ impl Made {
         self.steps.iter().filter(|s| MOVES.contains(&s.what.as_str()))
             .flat_map(|s| [0.25_f32, 0.5, 0.75, 1.].map(|k| (self.camera(if s.to > s.at { s.at + (s.to - s.at) * k.min(0.999) } else { s.at }), k)))
             .collect()
+    }
+
+    /// The metres the target stands raised at `frame` while the move lets it off the ground: a view or a model placed by it then is
+    /// placed from where it has got to. A reading of Let's Go's film of SEISMIC TOSS, whose thrown foe is seen from above, on the
+    /// globe: from the ground it was at the eye's height, and out of the picture.
+    fn carried(&self, frame: f32) -> f32 {
+        let off = self.steps.iter().filter(|s| s.what == "float" && s.who == 1 && s.at <= frame).last().is_some_and(|s| s.on != 0);
+        if !off {
+            return 0.;
+        }
+        self.stage(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).offset[1][1].max(0.)
     }
 
     /// The camera at a frame: a step that takes no time is a cut.
@@ -2066,10 +2083,7 @@ impl Made {
             let high = match to {
                 Some(_) if kept_shot => now.lift[1],
                 Some(t) if s.what == "camera_to" && t.who == 0 && matches!(t.node & !SIZE, 0 | 16) && !t.own => self.hop(s.at, t.look[1] < 0.),
-                // (told from a foe the move set off its ground, the view goes up with it: WATERFALL's, BUG-5e1a7c38)
-                Some(t) if s.what == "camera_to" && t.who == 1 && !t.own && self.steps.iter().any(|s| s.what == "float" && s.who == 1) => {
-                    self.stage(s.at, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).offset[1][1].max(0.)
-                }
+                Some(t) if s.what == "camera_to" && t.who == 1 && !t.own => self.carried(s.at),
                 _ => 0.,
             };
             now = Camera { from: now.to, to, k, ease: s.ease, turn_from: now.turn_to, turn_to: [0.; 2], aim_from: now.aim_to, aim_to: None, lift: [now.lift[1], high], since: s.at, turns: false };
@@ -2559,6 +2573,17 @@ impl Made {
         tables.into_iter().collect()
     }
 
+    /// The pictures its models' own programs sample, each once with how it lies past its edge: asked for with the rest, or a model's
+    /// sky and beam are drawn pictures late (SEISMIC TOSS's globe stood on bare black, its streak never came). Those among the tables
+    /// are asked for there.
+    pub fn program_pictures(&self) -> Vec<(&str, [u8; 2])> {
+        let tables = self.tables_drawn();
+        let found: std::collections::BTreeMap<&str, [u8; 2]> = self.looks.values().flat_map(HashMap::values).filter_map(|l| l.program.as_ref())
+            .flat_map(|p| p.pictures.iter().enumerate().map(|(at, file)| (file.as_str(), p.wraps.get(at).copied().unwrap_or([0, 0]))))
+            .filter(|(file, _)| !tables.contains(file)).collect();
+        found.into_iter().collect()
+    }
+
     /// Those of them that are a gloss: pictures of colours.
     pub fn glosses(&self) -> Vec<&str> {
         self.looks.values().flat_map(HashMap::values).filter_map(|l| l.lit.as_ref()?.gloss.as_deref()).collect()
@@ -2655,6 +2680,9 @@ impl Made {
                 fit = s.of_body * body_size(&anchor, p.who) / s.tall;
                 let base = anchor(p.who.min(1), p.node).pos;
                 pos = std::array::from_fn(|i| base[i] + (pos[i] - base[i]) * fit);
+            }
+            if let Some(p) = held("model_place").filter(|p| p.who == 1) {
+                pos[1] += self.carried(p.at);
             }
             out.push(Model {
                 handle: s.handle,
@@ -2927,7 +2955,9 @@ impl Made {
     /// What a place record's set or model and its offset are times. By its body where the file says so (`effect_size`); else, in a
     /// Let's Go file, by how much larger we draw the body than Let's Go's battle does, its metres being for that one (BUG-5e1a7ba6).
     fn measure(&self, p: &Step, stood: &Stood, anchor: &dyn Fn(usize, u32) -> Anchor) -> f32 {
-        if p.by_size != 0 {
+        if p.by_size != 0 && self.steps.iter().any(|s| s.what == "particle" && s.handle == p.handle && s.file.starts_with(DIGS_EARTH)) {
+            anchor(p.who.min(1), SIZE | BATTLE).pos[1]
+        } else if p.by_size != 0 {
             effect_size(anchor, p.who)
         } else {
             stood.beside.filter(|_| self.lets_go()).map_or(1., |b| b[p.who.min(1)])
@@ -3662,9 +3692,10 @@ impl Made {
             move |v: [f32; 3]| tilted(tilted(tilted(v, [0., -ny, 0.]), [0., 0., z]), [x, 0., 0.])
         });
         // A flat mesh born turned holds that turn over its lay, its spin about the upright: WRAP's tubes, turned a quarter, stand
-        // on their axes again and their swirls run round level (BUG-5e1a7c59: laid alone, they hung as upright arcs).
+        // on their axes again and their swirls run round level (BUG-5e1a7c59: laid alone, they hung as upright arcs). Its turn
+        // about x is its own, ahead of the turn by chance about the upright: after it, a tube came up in any direction.
         let born_mesh = (e.draw == "flat" && e.mesh.is_some()).then_some(e.turn3).flatten().and(turn3).map(|[x, ny, _]| {
-            move |v: [f32; 3]| tilted(tilted(tilted(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.]), [0., -ny, 0.]), [x, 0., 0.]), [0., turn, 0.])
+            move |v: [f32; 3]| tilted(tilted(tilted(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.]), [x, 0., 0.]), [0., -ny, 0.]), [0., turn, 0.])
         });
         // A mesh lying flat in a set tipped out of the level takes the set's turn as a mesh of its own plane does (SOLAR BEAM's
         // rings round the foe lay level and showed edge on, BUG-5e1a7bf7).
@@ -3677,7 +3708,9 @@ impl Made {
         } else if e.draw == "own" || tipped {
             let yaw = origin(if follows { frame } else { born }).1;
             let still = if e.mesh.is_some() { [0., turn, 0.] } else { plane.map_or([0., 0., turn], |p| [p[0], p[1], turn + p[2]]) };
-            let [mut x, mut y, mut z] = if born_card.is_some() { plane.unwrap_or_default() } else { turn3.unwrap_or(still) };
+            // A flat mesh lies level of its own: its turn and its spin are about its upright, ahead of the set's tip (BUG-5e1a7bf7).
+            let lies = tipped.then(|| turn3.map_or(still, |[x, ny, _]| [x, ny + turn, 0.])).filter(|o| *o != [0.; 3]);
+            let [mut x, mut y, mut z] = if born_card.is_some() { plane.unwrap_or_default() } else if tipped { [0.; 3] } else { turn3.unwrap_or(still) };
             // (a mesh's angles are told with y and z turned over)
             if let Some([tx, ty, tz]) = turned_by.filter(|_| e.mesh.is_some()) {
                 (x, y, z) = (x + tx, y - ty, z - tz);
@@ -3685,7 +3718,7 @@ impl Made {
             // (and the set's own roll, which its place above took too)
             let [roll_x, _, roll_z] = self.set_roll(s.handle, if follows { frame } else { born });
             let outer = [x + roll_x, y + yaw, z + roll_z];
-            Some(born_card.map_or(outer, |born| euler_yxz(|v| tilted(born(v), outer))))
+            Some(born_card.map_or_else(|| lies.map_or(outer, |o| euler_yxz(|v| tilted(tilted(v, o), outer))), |born| euler_yxz(|v| tilted(born(v), outer))))
         } else {
             turn3
         };
@@ -6396,6 +6429,26 @@ mod tests {
         assert!((x - 135f32.to_radians()).abs() < 1e-4 && z.abs() < 1e-4, "{:?}", tipped.turn3);
     }
 
+    /// SOLAR BEAM's two rings after the hit (BUG-5e1a7bf7): spinning, each about its own upright, they lie one inside the other
+    /// on their set's slant; spun about the way they faced, each tipped its own way and they crossed.
+    #[test]
+    fn spinning_flat_meshes_of_a_tipped_set_lie_in_one_plane() {
+        let made = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":100,"steps":[
+            {"at":0,"to":100,"do":"particle","handle":1,"file":"f"},
+            {"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]},
+            {"at":0,"to":0,"do":"particle_turn","handle":1,"rot":[135,0,0]}]},
+          "files":{"f":[{"count":1,"every":4,"duration":6,"life":60,"size":[100,100,100],"draw":"flat","spin":0.1222,"turn3":[[0,0],[0,0],[0,0]],
+            "mesh":{"pos":[[50,0,0],[0,0,50],[-50,0,0],[0,0,-50]],"uv":[[0,0],[1,0],[1,1],[0,1]],"tris":[0,1,2,0,2,3]}}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let faces: Vec<[f32; 3]> = made.sprites(20., anchor).iter().map(|s| {
+            let [x, y, z] = s.turn3.expect("the set's turn");
+            tilted(tilted(tilted([0., 1., 0.], [0., 0., z]), [x, 0., 0.]), [0., y, 0.])
+        }).collect();
+        assert!(faces.len() == 2 && (0..3).all(|i| (faces[0][i] - faces[1][i]).abs() < 1e-3), "the rings face {faces:?}");
+    }
+
     /// WRAP's swirls (BUG-5e1a7c59): a flat mesh born a quarter turned about x stands on its own axis, level, not laid on edge.
     #[test]
     fn a_flat_mesh_born_turned_holds_its_turn_over_its_lay() {
@@ -6410,6 +6463,30 @@ mod tests {
         let [x, y, z] = made.sprites(2., anchor)[0].turn3.expect("its own turn over the lay");
         let up = tilted(tilted(tilted([0., 1., 0.], [0., 0., z]), [x, 0., 0.]), [0., y, 0.]);
         assert!(up[1] > 0.999, "the mesh's axis points {up:?}");
+    }
+
+    /// WRAP's rolls (BUG-5e1a7c59): born turned a quarter about x and by any chance about the upright, every one stands level,
+    /// and a ring turned a little about x stays within that of level.
+    #[test]
+    fn a_flat_mesh_turned_by_chance_about_the_upright_stays_level() {
+        let up_of = |turn3: &str, axis: [f32; 3]| -> Vec<f32> {
+            let made = Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[
+                {{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}},
+                {{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]}}]}},
+              "files":{{"f":[{{"count":12,"every":100,"duration":1,"life":60,"size":[100,100,100],"draw":"flat","turn3":{turn3},
+                "mesh":{{"pos":[[50,0,0],[0,100,50],[-50,0,0],[0,100,-50]],"uv":[[0,0],[1,0],[1,1],[0,1]],"tris":[0,1,2,0,2,3]}}}}]}}}}"#
+            ))
+            .expect("the made-up move reads");
+            made.sprites(2., anchor).iter().map(|s| {
+                let [x, y, z] = s.turn3.expect("its own turn over the lay");
+                tilted(tilted(tilted(axis, [0., 0., z]), [x, 0., 0.]), [0., y, 0.])[1]
+            }).collect()
+        };
+        let rolls = up_of("[[1.5708,0],[3.1416,2],[0,0]]", [0., 1., 0.]);
+        assert!(rolls.len() == 12 && rolls.iter().all(|up| *up > 0.999), "the rolls' axes point {rolls:?}");
+        let rings = up_of("[[0.3054,2],[3.1416,2],[0,0]]", [0., 0., 1.]);
+        assert!(rings.iter().all(|up| *up > 0.3054f32.cos() - 0.001), "the rings' faces point {rings:?}");
     }
 
     /// A particle its model lets go (no model: -1) stays where that one stood then, while the model goes on.
@@ -6549,6 +6626,31 @@ mod tests {
         assert!((m.stage(20., anchor).offset[0][1] - 1.5).abs() < 1e-4, "{:?}", m.stage(20., anchor).offset[0]);
         let at = m.camera(35.);
         assert!(at.lift[0] == 0. && (at.lift[1] - 1.5).abs() < 0.05, "{:?}", at.lift);
+    }
+
+    /// SEISMIC TOSS: the foe is thrown up and let off the ground; the view and the globe placed by it then rise with it, and come
+    /// down when it is put back.
+    #[test]
+    fn a_view_and_a_model_by_a_target_let_off_the_ground_are_placed_from_where_it_is() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":150,"steps":[
+                {"at":41,"to":52,"do":"move_to","who":1,"toward":1,"node":0,"offset":[0,350,0],"rate":100},
+                {"at":53,"to":53,"do":"float","who":1,"on":1},
+                {"at":53,"to":53,"do":"camera_to","who":1,"node":4,"pos":[0,300,1],"look":[0,0,0]},
+                {"at":53,"to":100,"do":"model","handle":50,"file":"made.gfbmdl"},
+                {"at":53,"to":53,"do":"model_place","handle":50,"who":1,"pos":[0,0,0]},
+                {"at":115,"to":115,"do":"move_back","who":1},
+                {"at":133,"to":133,"do":"float","who":1},
+                {"at":133,"to":133,"do":"camera_to","who":1,"node":4,"pos":[350,0,350],"look":[0,0,0]},
+                {"at":135,"to":150,"do":"model","handle":51,"file":"made.gfbmdl"},
+                {"at":135,"to":135,"do":"model_place","handle":51,"who":1,"pos":[0,0,0]}]},
+              "files":{},"models":{"made.gfbmdl":"models/made.glb"}}"#,
+        )
+        .expect("the made-up move reads");
+        assert!((m.camera(60.).lift[1] - 3.5).abs() < 0.05, "{:?}", m.camera(60.).lift);
+        assert_eq!(m.camera(140.).lift[1], 0., "set down on the ground again");
+        let high = |frame: f32| m.models(frame, anchor)[0].pos[1];
+        assert!((high(60.) - high(140.) - 3.5).abs() < 0.05, "{} {}", high(60.), high(140.));
     }
 
     /// The radial blur is there between its switches, from the point the step names (counted from the top here); the arena hidden
@@ -6744,6 +6846,15 @@ mod tests {
         let lit = look.lit.unwrap();
         assert_eq!((look.rim_gain, lit.shade_range, lit.glint_range, lit.last), (Some(3.), 1.081, 1.226, [0.; 3]));
         assert_eq!(m.tables_drawn(), ["pictures/lit_ht.png", "pictures/lit_lt.png"]);
+    }
+
+    /// SEISMIC TOSS's sky and beam are drawn by programs: their pictures are asked for with the rest, the tables once.
+    #[test]
+    fn a_move_names_the_pictures_its_models_programs_sample() {
+        let made = Made::parse(r#"{"format":1,"move":{"rate":60,"end":60,"steps":[]},"files":{},"looks":{"models/a.glb":{
+            "space":{"rim":[0,0,0],"power":1,"program":{"shader":"","pictures":["pictures/sky.png","pictures/dots.png"],"wraps":[[1,1],[0,2]],"blend":"over"}},
+            "globe":{"rim":[0,0,0],"power":1,"lit":{"shade":[1,1,1],"shade_range":1,"glint":[1,1,1],"glint_range":1,"glint_table":"pictures/lit_ht.png"},"program":{"shader":"","pictures":["pictures/lit_ht.png","pictures/sky.png"],"wraps":[[1,1],[1,1]],"blend":"over"}}}}}"#).expect("reads");
+        assert_eq!(made.program_pictures(), [("pictures/dots.png", [0, 2]), ("pictures/sky.png", [1, 1])]);
     }
 
     #[test]
@@ -7863,6 +7974,13 @@ mod tests {
         assert!((of(r#","alpha_gain":true"#) - 0.8).abs() < 1e-6);
     }
 
+    /// BUG-5e1a7c4e: `opq_cly_prim`'s shell round GIGA IMPACT's target shows its far side alone.
+    #[test]
+    fn an_emitter_read_as_inside_says_so() {
+        let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1]{more}}}"#)).files["f"][0].inside;
+        assert_eq!((of(""), of(r#","inside":true"#)), (false, true));
+    }
+
     /// `_AlphaExpression` ComboAMinusOneMinusA0MulTwo: the sprite says so, and the particle's own shader cuts it texel by texel.
     /// Let's Go's emitters with no depth test are laid over everything: the sprite says so.
     #[test]
@@ -8343,6 +8461,28 @@ mod by_size_tests {
         let (plain, sized) = (of(0), of(1));
         assert!((sized.size[0] - plain.size[0] * 0.5).abs() < 1e-4, "{} of {}", sized.size[0], plain.size[0]);
         assert!((plain.pos[2] - 8.).abs() < 1e-4 && (sized.pos[2] - 7.).abs() < 1e-4, "{} {}", plain.pos[2], sized.pos[2]);
+    }
+
+    /// DIG's heap (BUG-5e1a7c27) is as large as its digger: CLEFAIRY's, GOLEM's and RHYDON's battle sizes are 0.74, 1.30 and 1.46.
+    /// At size 1 the heap is 1.03 m across (a ring of radius 0.30 m of rocks 0.43 m wide), so theirs are 0.76, 1.34 and 1.50 m.
+    #[test]
+    fn digs_earth_follows_a_large_body_as_well_as_a_small_one() {
+        let heap = |file: &str, battle: f32| {
+            let m = Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":60,"end":60,"steps":[{{"at":0,"to":60,"do":"particle","handle":1,"file":"{file}"}},
+                {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":16,"pos":[0,0,0],"by_size":1}},
+                {{"at":0,"to":0,"do":"particle_scale","handle":1,"scale":[2,2,2]}}]}},
+                "files":{{"{file}":[{{"count":1,"every":100,"duration":1,"life":100,"size":[20,20,20]}}]}}}}"#
+            ))
+            .expect("the made-up move reads");
+            m.sprites(10., move |who, node| if node & SIZE != 0 { Anchor { pos: [0., battle, 0.], yaw: 0. } } else { anchor(who, node) }).remove(0).size[0]
+        };
+        let one = heap("ew091_in_ground.ptcl", 1.);
+        for battle in [0.74_f32, 1.30, 1.46] {
+            let across = 1.03 * heap("ew091_in_ground.ptcl", battle) / one;
+            assert!((across - 1.03 * battle).abs() < 1e-3, "{battle}: {across} m");
+        }
+        assert!((heap("ew094_hit.ptcl", 1.46) - heap("ew094_hit.ptcl", 1.)).abs() < 1e-4, "another move's set keeps the hold of 1");
     }
 
     /// Where the file sizes a set by the body, a small body shrinks it and a large one does not enlarge it: the factor is the dex

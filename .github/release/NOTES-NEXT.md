@@ -28,9 +28,9 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: The Mew truck and its statue, a new egg in Celadon, doors that open
+### What's new in <version>: Cave stones and cliff edges as in Let's Go
 
-The truck by the S.S. ANNE rolls as you push it, house doors open in both ways of walking, and things you press A on answer as they should. The list below is everything that changed since the last release.
+The rock of caves and cliffs looks more like Let's Go's. The list below is everything that changed since the last release.
 
 - The truck by the S.S. ANNE rolls as RED pushes it, throwing up dust, and uncovers the statue under it.
 - The egg on the 3D REMAKER's desk in Celadon is new: bigger, spotted in bright colours, inside a clear egg case with a yellow lid.
@@ -60,3 +60,10 @@ The truck by the S.S. ANNE rolls as you push it, house doors open in both ways o
 - WILL-O-WISP and other flying moves keep their trail of flames or sparks the whole way.
 - Setup leaves more memory free for your other programs on a first install.
 - A legendary Pokemon stays in sight after you win or flee, until the screen has gone black.
+- In MT. MOON and other caves, the low rows of stones by the paths look like stone instead of flat dirt.
+- Cliff edges on the routes and in VIRIDIAN FOREST show their rock, as in Let's Go.
+- In the free walk, doors, stairs, ledges and boulders answer wherever you walk across them.
+- The S.S. ANNE has foam at her hull.
+- Moves: WRAP, DIG, SOLAR BEAM, HAMMER ARM and PSYBEAM look more like the games they come from, and no rock stands in the way of a move's view.
+- Little heaps of snow and sand no longer hang over the edge of a step.
+- Cave gateways out of doors fade into the dark instead of standing flat black.

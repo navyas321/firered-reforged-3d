@@ -58,6 +58,7 @@ class Place(NamedTuple):
     things: list = []  # events of what lies or is in the way (balls, trees, rocks): no crown moves them (crowns.py)
     hand: list = []  # events a final rows file placed: no later step moves them
     sitters: list = []  # events of those who stand on a seat's metatile (added/seats.py)
+    unseated: list = []  # events on a spot of Let's Go's with no seat under it (unseated()): they stand
     lifted: list = []  # spots of Let's Go's shutters no gate wears: not stood
     parts: list = []  # parts of the room's own model a zone's rows move for the maker: [{"part": [names], "by": [dx, dz]}]
 
@@ -147,6 +148,14 @@ def seated(rows, spots):
     seats.sitters). Without it one FireRed stands is moved off the seat (anchors.off_furniture)."""
     chairs = {s["id"] for s in spots if str(s.get("pose", "")).startswith("chair")}
     return {r.get("event") for r in rows if r.get("spot") in chairs and r.get("sits")}
+
+
+def unseated(cells, spot_of, zone):
+    """Of the events anchored to a spot of Let's Go's, those with no seat: not a chair pose, and no chair, stool, sofa or bench of the zone on
+    their cell. Who has no seat stands (BUG-5e1a7c80)."""
+    seat = {tuple(c) for f in zone.get("furniture", []) if seats.SEAT.search(f.get("name", "")) for c in f.get("cells", [])}
+    standing = {s["id"] for s in zone.get("spots", []) if not str(s.get("pose", "")).startswith("chair")}
+    return sorted(e for e, s in spot_of.items() if s in standing and tuple(cells.get(e, ())) not in seat)
 
 
 def _lay(key, place, table, zone_id, data, firered, field):
@@ -419,7 +428,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
                  land, flows,
                  still,
                  off=anchors.keepers_off(place, made.cells, made.spot_of, data[zone_id]["spots"]),
-                 reach=checks.reach(place, zone, made.cells, made.spot_of, turned, walked), things=things, hand=hand_placed, lifted=gates.lifted(data[zone_id], gated), sitters=seats.sitters(place))
+                 reach=checks.reach(place, zone, made.cells, made.spot_of, turned, walked), things=things, hand=hand_placed, lifted=gates.lifted(data[zone_id], gated), sitters=seats.sitters(place),
+                 unseated=unseated(made.cells, made.spot_of, data[zone_id]))
 
 
 LEDGE = {">": (1, 0), "<": (-1, 0), "v": (0, 1), "^": (0, -1)}
@@ -607,7 +617,7 @@ def write(got, folder):
         if sitting:
             made["seat_sitters"] = sitting
             if seats.SITS:
-                made["sits"] = sitting
+                made["sits"] = [i for i in sitting if i not in p.unseated]
         if p.opened:
             made["open"] = p.opened
         if p.parts:

@@ -144,3 +144,31 @@ def fit(cells, door, covers, leaf_z, taken, sizes=SIZES):
             if not on:
                 return size, south
     return best[1], best[2]
+
+
+def bare_by_rock(zone, stands):
+    """[[x, z]]: the shut cells FireRed draws a building on ('?': a tile no list names) that its piece, on `stands`, leaves bare in a corner
+    of the rock: rock, or a bare cell already taken so, on two of its sides. There the rock goes on to the building's wall: lying as the
+    lot they were square hollows in the rock beside the Trainer Tower (BUG-5e1a7bc1)."""
+    cells, walls = zone.get('cells', []), zone.get('walls')
+    if not walls:
+        return []
+    inside = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z])
+    own = lambda x, z: inside(x, z) and cells[z][x] == '#' and walls[z][x] == '?' and (x, z) not in stands
+    near = lambda x, z: ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))
+    patch, todo, seen = set(), [n for c in stands for n in near(*c) if own(*n)], set()
+    while todo:      # the bare cells joined by sides to the piece's
+        c = todo.pop()
+        if c not in seen:
+            seen.add(c)
+            patch.add(c)
+            todo += [n for n in near(*c) if own(*n)]
+    rock = lambda c: inside(*c) and cells[c[1]][c[0]] == '#' and walls[c[1]][c[0]] == 'r'
+    out, more = set(), True
+    while more:
+        more = False
+        for c in sorted(patch - out):
+            if sum(rock(n) or n in out for n in near(*c)) >= 2:
+                out.add(c)
+                more = True
+    return [list(c) for c in sorted(out)]
