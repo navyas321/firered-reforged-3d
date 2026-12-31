@@ -4583,11 +4583,15 @@ def one_tree(model, trunk, crown):
     boughs = [] if trunk == crown else clusters_of(crowns)
     middles = [tuple((min(p[i] for f in c for p in f[4]) + max(p[i] for f in c for p in f[4])) / 2 for i in (0, 2)) for c in clusters_of(trunks)]
     far = lambda bough, m: min(math.hypot(p[0] - m[0], p[2] - m[1]) for f in bough for p in f[4])
-    rooted = []
-    for bough in boughs:
-        away, at_ = min((far(bough, m), n) for n, m in enumerate(middles))
+    nearest = [(*min((far(bough, m), n) for n, m in enumerate(middles)), bough) for bough in boughs]
+    # a crown wider than that wears its leaf cards out to its own half width (the Safari's round tree: a shell three cells wide, its cards a
+    # cell off the trunk; without them it was a smooth green egg, BUG-5e1a7c52)
+    reach = {}
+    for away, at_, bough in nearest:
         if away <= BOUGH_ROOT:
-            rooted.append((middles[at_], bough))
+            wide = max(max(p[i] for f in bough for p in f[4]) - min(p[i] for f in bough for p in f[4]) for i in (0, 2))
+            reach[at_] = max(reach.get(at_, BOUGH_ROOT), wide / 2)
+    rooted = [(middles[at_], bough) for away, at_, bough in nearest if away <= reach.get(at_, BOUGH_ROOT)]
     first, left = None, set(range(len(trunks)))
     for start in sorted(left, key=lambda n: (trunks[n][4][0][2], trunks[n][4][0][0])):      # trunk by trunk, until one wears the crown
         if start not in left:
