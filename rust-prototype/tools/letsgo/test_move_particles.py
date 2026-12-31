@@ -70,6 +70,14 @@ def test_an_alpha_the_block_says_is_one_value_is_that_value_whatever_its_table_h
     assert lg_particles.emitter('made', block(floats=[(0x440, 1.0)], ints=[(0x64, 1)]))['alpha'] == [[0.0, 1.0]], 'no one value: as read'
 
 
+def test_a_cut_emitter_whose_one_alpha_is_nothing_keeps_it_the_shape_being_its_pictures():
+    # HYPER BEAM's `tubu`: alpha expression 2 (the cut sum), one value 0, a table of one key that says 1
+    said = [(0x8f9, 2)]
+    cut = lg_particles.emitter('made', block(floats=[(0x440, 1.0)], ints=[(0x64, 1)], bytes_=said))
+    assert cut['alpha'] == [[0.0, 0.0]]
+    assert lg_particles.emitter('made', block(floats=[(0x440, 1.0)], ints=[(0x64, 1)]))['alpha'] == [[0.0, 1.0]], 'no cut: as read'
+
+
 def constant(v):
     return {'minMaxState': 0, 'scalar': v, 'minScalar': v}
 

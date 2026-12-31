@@ -3712,7 +3712,8 @@ pub(super) fn update(
             .map(|m| {
                 let key = m.form_key().map_or_else(|| m.kind_key(), |form| drawn_key(&form, &m.kind_key()));
                 let grown = if catalog.has(&key) { made_play::body_beside(catalog.height(&key), catalog.battle_drawn(&key)) } else { 1. };
-                (tall(key), grown, m.moves.clone())
+                let measure = if catalog.has(&key) { made_play::shot_measure(catalog.height(&key), catalog.battle_size(&key), catalog.battle_drawn(&key)) } else { tall(key.clone()) };
+                (tall(key), grown, measure, m.moves.clone())
             }).collect()));
         // Turned so that the foe the map shows lies ahead, as in the arena; else the way RED faces.
         let foe = talked.and_then(|id| field.actors.actors.iter().find(|a| a.object.local_id == id && a.present)).map(|a| (a.at.0 - red.0, a.at.1 - red.1)).filter(|w| *w != (0, 0));

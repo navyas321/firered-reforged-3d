@@ -183,7 +183,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (p.join.x > 1.5) {
         t.a = clamp(one.a - two.a, 0.0, 1.0);
     } else if (p.join.x > 0.5) {
-        t.a = min(one.a + two.a, 1.0);
+        // (under the cut the program adds them as they are, and the particle's alpha joins before it is held to one)
+        t.a = min(one.a + two.a, select(1.0, 2.0, p.added.w > 0.5 && p.added.w < 1.5));
     }
     // y: the colour's own join, the same three ways.
     if (p.join.y > 2.5) {
@@ -1202,7 +1203,8 @@ mod cut_tests {
     /// A sliding mesh whose file adds the second picture's alpha, or takes it away, is not multiplied by it.
     #[test]
     fn a_second_pictures_alpha_is_added_where_the_file_says_so() {
-        assert!(super::WGSL.contains("if (p.join.x > 1.5) {\n        t.a = clamp(one.a - two.a, 0.0, 1.0);\n    } else if (p.join.x > 0.5) {\n        t.a = min(one.a + two.a, 1.0);"));
+        assert!(super::WGSL.contains("if (p.join.x > 1.5) {\n        t.a = clamp(one.a - two.a, 0.0, 1.0);\n    } else if (p.join.x > 0.5) {\n"));
+        assert!(super::WGSL.contains("t.a = min(one.a + two.a, select(1.0, 2.0, p.added.w > 0.5 && p.added.w < 1.5));"));
         let said = |join: &str| serde_json::from_str::<firered_native_prototype::made_move::Picture>(&format!(r#"{{"file":"p","across":1,"down":1,"frames":1{join}}}"#)).unwrap().joined();
         assert_eq!([said(""), said(r#","join":"add""#), said(r#","join":"subtract""#)], [0., 1., 2.]);
         // Its colour the same way, said by itself.
@@ -1242,8 +1244,18 @@ mod cut_tests {
         assert_eq!(shown((1., 1.), (0., 0.), first, second), (second, 1.));
         assert_eq!(shown((1., 1.), (1., 1.), first, second), (first, 1.));
         assert!(super::WGSL.contains("var t = one * two;"));
-        assert!(super::WGSL.contains("} else if (p.join.x > 0.5) {\n        t.a = min(one.a + two.a, 1.0);"));
+        // (they add held to one; under the cut alone they pass it)
+        assert!(super::WGSL.contains("t.a = min(one.a + two.a, select(1.0, 2.0, p.added.w > 0.5 && p.added.w < 1.5));"));
         assert!(super::WGSL.contains("var colour = mix(p.second.rgb, p.first.rgb, t.rgb);"));
+    }
+
+    /// The program's sum for two pictures added under the cut: the two alphas are not held to one before the particle's joins.
+    #[test]
+    fn two_added_pictures_pass_one_together_and_a_particle_of_no_alpha_keeps_the_dot_s_own_shape() {
+        let shows = |one: f32, two: f32| cut_alpha((one + two).min(2.0), 1.0, 0.0);
+        assert_eq!(shows(0.0, 50.0 / 255.0), 0.0, "a corner of the card: the second picture alone");
+        assert!(shows(1.0, 126.0 / 255.0) > 0.9, "the dot's middle");
+        assert!(super::WGSL.contains("t.a = min(one.a + two.a, select(1.0, 2.0, p.added.w > 0.5 && p.added.w < 1.5));"));
     }
 
     #[test]
