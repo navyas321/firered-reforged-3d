@@ -177,6 +177,60 @@ def test_the_gate_s_three_figures_come_out_as_given():
     assert 'lowest physical memory free not read' in par.GateFigures().said(0)
 
 
+def test_a_small_unit_starts_while_a_large_one_waits_and_the_large_one_is_not_starved():
+    """BUG-5e1a7c6a: the gate asked for the next unit only, so one large place held back every small one behind it (831 s on his install)."""
+    import par
+    figures = {0: 9, **{i: 1 for i in range(1, 30)}}
+    queued, refused, taken = par.Queue(30), [], []
+
+    def asks(i):
+        return figures[i] <= 2 or (room[0] >= 9)
+    room = [2]
+    for _ in range(par.PASSED_OVER + 3):
+        i = queued.take(figures.get, asks, refused.append)
+        if i is not None:
+            taken.append(i)
+    assert taken == list(range(1, par.PASSED_OVER + 1)), 'small ones pass it, then it alone is asked'
+    assert set(refused) == {0}
+    room[0] = 9
+    assert queued.take(figures.get, asks, refused.append) == 0
+    assert queued.take(figures.get, asks, refused.append) == par.PASSED_OVER + 1
+
+
+def test_a_refused_figure_is_not_asked_again_and_a_figure_not_known_stops_the_queue():
+    import par
+    asked = []
+    queued = par.Queue(4)
+    assert queued.take({0: 5, 1: 6, 2: 5, 3: 2}.get, lambda i: asked.append(i) or False, lambda i: None) is None
+    assert asked == [0, 3]
+    asked.clear()
+    assert par.Queue(4).take(lambda i: None, lambda i: asked.append(i) or False, lambda i: None) is None
+    assert asked == [0]
+
+
+def test_a_unit_s_figure_is_its_own_and_is_read_back(tmp_path, monkeypatch):
+    """BUG-5e1a7c6a: a small place after a large one in one worker was kept at the large one's figure."""
+    import par
+    monkeypatch.setenv('FR3D_IMPORT_FIGURE_FILE', str(tmp_path / 'figure.txt'))
+    gate = par.MemoryGate('test')
+    gate.measure(4 << 30, unit='world:small', own=1 << 30)
+    again = par.MemoryGate('test')
+    assert again.figure_for('world:small') == int((1 << 30) * par.MARGIN)
+    assert again.kept == 4 << 30, 'the largest a worker held still starts a unit with no figure'
+
+
+def test_the_kept_figures_stand_in_the_install_s_setup_cache(tmp_path):
+    """BUG-5e1a7c6a: they were written into Setup's temporary assets folder, so every update started with none."""
+    import import_all
+    romfs = tmp_path / 'game' / '.setup-cache' / 'letsgo-romfs' / 'romfs'
+    romfs.mkdir(parents=True)
+    kept = import_all.figure_file('import_letsgo_world.py', [str(romfs), str(tmp_path / 'temp' / 'assets')])
+    assert kept == os.path.join(str(tmp_path), 'game', '.setup-cache', 'memory', '.import-memory-import_letsgo_world.txt')
+    assert os.path.isdir(os.path.dirname(kept))
+    elsewhere = import_all.figure_file('import_letsgo_world.py', [str(tmp_path / 'romfs'), str(tmp_path / 'assets')])
+    assert elsewhere == os.path.join(str(tmp_path / 'assets'), '.import-memory-import_letsgo_world.txt')
+
+
 def test_a_unit_s_own_peak_is_not_carried_over_from_the_unit_ahead_of_it(monkeypatch):
     """BUG-5e1a7c6a: a worker's peak counter is its life's, so a small place after a large one was said to hold the large one's memory."""
     import par
@@ -208,3 +262,83 @@ def test_a_gated_pass_says_its_figures_in_its_timing_line(capsys):
     [line] = [l for l in capsys.readouterr().out.splitlines() if ' timing: ' in l]
     assert 'units waited at the gate, longest ' in line and 'lowest physical memory free ' in line and 'most one unit held ' in line
 
+
+
+def test_a_refused_start_says_the_physical_memory_it_waits_for(monkeypatch):
+    """Owner 12-31 "Yes": Setup goes first. The developer's check leaves free what the refused unit and the running ones may still take."""
+    import par
+    monkeypatch.delenv('FR3D_IMPORT_CLAIMS', raising=False)
+    monkeypatch.delenv('FR3D_IMPORT_KEEP_FREE_GB', raising=False)
+    gb = 1 << 30
+
+    class Worker:
+        def read(self):
+            return gb, gb
+
+    gate = par.MemoryGate()
+    assert not gate.may_start(1, [Worker()], free=gb, figure=3 * gb, running_figures=[2 * gb])
+    assert gate.needs == 4 * gb, 'the running unit may still take 1 GB, the new one 3'
+    assert gate.may_start(1, [Worker()], free=9 * gb, figure=3 * gb, running_figures=[2 * gb])
+    assert gate.needs is None
+
+
+def test_the_wait_file_stands_while_a_unit_waits_and_goes_at_the_end(tmp_path):
+    import par
+    said = par.SetupWait(str(tmp_path))
+    file = tmp_path / ('gate-wait-%d.txt' % os.getpid())
+    said.say(None)
+    assert not file.exists()
+    said.say(5 << 30)
+    need, since = file.read_text().split()
+    assert int(need) == 5 << 30 and int(since) > 0
+    said.say(6 << 30)
+    assert file.read_text().split() == [str(6 << 30), since], 'one wait, one start time'
+    said.say(None)
+    assert not file.exists() and not list(tmp_path.iterdir())
+    par.SetupWait('').say(1)      # no folder named: nothing is written
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_pass_that_waits_for_memory_writes_the_file_and_leaves_none(tmp_path, monkeypatch):
+    import par
+    monkeypatch.setenv(par.WAIT_ENV, str(tmp_path))
+    said = []
+    real = par.SetupWait.say
+    monkeypatch.setattr(par.SetupWait, 'say', lambda self, need: (real(self, need), said.append((need, list(tmp_path.glob('gate-wait-*.txt')))))[0])
+    asked = []
+
+    def may_start(self, running, workers, **kw):
+        asked.append(running)
+        self.needs = None
+        if running and len(asked) < 4:
+            self.needs = 7 << 30
+            return False
+        return True
+
+    monkeypatch.setattr(par.MemoryGate, 'may_start', may_start)
+    assert par.run_ordered(len, [[1], [2, 3], [4]], n=2, memory=True) == [1, 2, 1]
+    assert any(need == 7 << 30 and files for need, files in said), said
+    assert not list(tmp_path.glob('gate-wait-*'))
+
+
+def test_the_import_names_the_wait_folder_beside_the_kept_figures(tmp_path, monkeypatch):
+    import import_all, par
+    monkeypatch.setenv(par.WAIT_ENV, '')
+    romfs = tmp_path / 'game' / '.setup-cache' / 'letsgo-romfs' / 'romfs'
+    romfs.mkdir(parents=True)
+    import_all.wait_folder([str(romfs)])
+    assert os.environ[par.WAIT_ENV] == os.path.join(str(tmp_path), 'game', '.setup-cache', 'memory')
+
+
+def test_diamonds_importer_names_the_same_wait_folder(tmp_path, monkeypatch):
+    """Owner 12-31 "Yes": an install with Diamond's files is covered too; its models go into the install's assets, or beside into .setup-cache."""
+    import bdsp_import, par
+    install = tmp_path / 'game'
+    monkeypatch.setenv(par.WAIT_ENV, '')
+    bdsp_import.wait_beside(str(install / 'assets'))
+    assert os.environ[par.WAIT_ENV] == '', 'no .setup-cache: nothing is named'
+    (install / '.setup-cache').mkdir(parents=True)
+    for assets in (install / 'assets', install / '.setup-cache' / 'bdsp-made' / 'assets'):
+        monkeypatch.setenv(par.WAIT_ENV, '')
+        bdsp_import.wait_beside(str(assets))
+        assert os.environ[par.WAIT_ENV] == str(install / '.setup-cache' / 'memory')

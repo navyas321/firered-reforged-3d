@@ -77,7 +77,7 @@ def said(block):
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`), 'bend' (a distortion emitter, 0x908 = 1: it paints nothing and bends what is behind it).
 # A kind that is not here is read and changes nothing (a distortion emitter then keeps its move from being made).
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'camera_ground', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'bd_push', 'stop_fade', 'converge', 'magnet', 'lit_rim', 'flicker', 'motion_12', 'rim_unseen', 'camera_file', 'stage_light_unseen', 'smoke_tone', 'light_norml', 'model_program', 'dissolve', 'sphere_parts', 'sphere_table'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'camera_ground', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'born_alike', 'light_third', 'light_shine', 'child_size', 'bd_push', 'stop_fade', 'converge', 'magnet', 'lit_rim', 'flicker', 'motion_12', 'rim_unseen', 'camera_file', 'stage_light_unseen', 'smoke_tone', 'light_norml', 'model_program', 'dissolve', 'sphere_parts', 'sphere_table'))
 # How far a distortion's shift reaches: the number its program adds to the projected place, in units of the game's world.
 BEND_REACH = 25.0
 
@@ -1005,6 +1005,12 @@ def times_read(e, vertex):
             slide[2] = slide[3] = 0.0
 
 
+# The byte of an emitter's block that a set's covering emitter and its added copy both hold 1 at (7 of the game's 9 exact copies): a READING, such rows
+# of one set draw their chance numbers as one, so they are born at the same places, sizes and turns (TAIL WHIP's star count in Let's Go's own
+# pictures is that of one row, not two).
+ALIKE = 0x757
+
+
 def born_together(emitters, blocks):
     """Mesh parts of one file born alike (as many, as often, when and as long) with the same turn by chance (the block's twelve
     bytes from 0x710): each after the first says the first's place (`turns_with`), whose chance turns are then its own. The
@@ -1063,6 +1069,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
     parents = {k['at']: e['at'] for e in flat if e['tag'] == 'EMTR' for k in e['kids'] if k['tag'] == 'EMTR'}
     placed = {}                                             # an emitter's place in `out`, by its section's
     for es in (s for s in flat if s['tag'] == 'ESET'):
+        alike = None                                        # the set's first emitter that holds 1 at ALIKE
         for e in (k for k in flat if k['tag'] == 'EMTR' and es['at'] < k['at'] < es['at'] + es['size']):
             cuts = [k['at'] for k in e['attrs'] + e['kids'] if e['data'] < k['at'] < e['at'] + e['size']]
             block = data[e['data']:min(cuts + [e['at'] + e['size']])]
@@ -1141,6 +1148,11 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                     made['shifted'] = True
             if 'tilt_over' in made:     # the keys say the emitter's turn: the block's own is not laid on anything
                 block = block[:TURN] + bytes(12) + block[TURN + 12:]
+            if 'born_alike' in ON and not world and block[ALIKE] == 1:
+                if alike is None:
+                    alike = len(out)
+                else:
+                    made['shares'] = alike
             placed[e['at']] = len(out)
             own.append(block)
             picked(made, block)
