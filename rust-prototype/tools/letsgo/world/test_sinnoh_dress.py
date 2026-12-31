@@ -405,7 +405,8 @@ def drawn_cells(world, row):
 
 def test_a_sand_piece_that_runs_under_the_rock_keeps_its_faces_on_the_sand(tmp_path):
     """BUG-5e1a7c39: Mt. Ember's one sand piece also lies under shut tops and steps, so the second dress took it whole and the way was brown."""
-    zone = dict(floor_kinds={'c': 'cave', 's': 'sand'}, floor=['csss '])
+    # (sand the smaller part of the named floor, as on Mt. Ember's slope: a sand that is most of it is not apart, BUG-5e1a7c5b)
+    zone = dict(floor_kinds={'c': 'cave', 's': 'sand'}, floor=['csss cccc'])
     flat_piece(tmp_path / 'pieces' / 'sand.glb', [(0, 0), (1, 0), (2, 0), (3, 0), (4, 0)])
     listed = tmp_path / 'models' / 'mt.json'
     listed.parent.mkdir()
