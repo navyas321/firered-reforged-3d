@@ -1256,7 +1256,9 @@ fn told_from_home(made: Option<&firered_native_prototype::made_move::Made>) -> b
 }
 
 /// Under a made move told from home none of the stage's own shots runs, nor stands waiting for the move's end.
-fn shots_stand_down(_side_k: &mut f32, _move_k: &mut f32) {}
+fn shots_stand_down(side_k: &mut f32, move_k: &mut f32) {
+    (*side_k, *move_k) = (0., 0.);
+}
 
 /// What the drawn home view follows: whether something is told (still) or the battle waits (turning), and what it is told from (`told_from`).
 #[derive(PartialEq, Debug)]
@@ -2857,7 +2859,11 @@ pub(super) fn camera(
     // A made move whose file places no camera is seen from the home view for its length (D-1725): a close waiting clip, or the
     // side view, would leave its pieces out of sight or across the lens.
     let held = director.player.look.as_ref().filter(|l| l.delay <= 0.).and_then(|l| firered_native_prototype::made_move::plays(&l.move_id, l.charging).map(|m| m.seen_by(l.side)));
-    if let (Some(_), true) = (home, told_from_home(held)) {
+    let told = told_from_home(held);
+    if told {
+        shots_stand_down(&mut state.side_k, &mut state.path.move_k);
+    }
+    if let (Some(_), true) = (home, told) {
         *camera.0 = Transform::from_translation(world(over_lawn(eye, BATTLE_NEAR, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection { fov: home_lens.unwrap_or(battle_seen::HOME_FOV), near: BATTLE_NEAR, far: 600., ..default() });
         return;
