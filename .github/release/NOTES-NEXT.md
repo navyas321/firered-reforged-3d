@@ -39,6 +39,14 @@ The light at a cave's way out, boulders, ledges and rock walls look as they shou
 - The sea round the S.S. Anne runs on when you turn the camera.
 - Going through a door, stairs, a ladder or a cave mouth, the game no longer takes your steps while the screen is black.
 - Slanting rock walls, as beside the Trainer Tower, run in one line, not in square steps.
+- The falling water at Cape Brink, Icefall Cave and Ember Spa has its own pale, see-through bands of light.
+- Past Routes 12 and 13 and Cerulean City, no strips of brown ground run out over the sea.
 - On Cinnabar Gym's stage and Celadon Gym's paved way, RED stays in the picture.
 - Item balls no longer sit inside boxes and lockers.
 - At Birth Island's tip, whoever walks past the tree is drawn over it, not through its trunk.
+- The view no longer jumps near and far inside a move, or pushes into the Pokémon using it.
+- LEECH LIFE shows its fangs, and in WITHDRAW the Pokémon jumps into its shell and stays in view.
+- When a stat goes down, the rings sink through the curtain, and effects fit the Pokémon they are on.
+- A big or small Pokémon fills as much of a move's close view as in Let's Go.
+- What glows in a move, like HYDRO PUMP's ball, fades out softly.
+- People watching a battle keep out of a move's view.
