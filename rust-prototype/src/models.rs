@@ -3700,7 +3700,11 @@ pub(super) fn update(
         who.sort_unstable();      // (a switch only reorders them: the same cast)
         who.dedup();
         let made = || made_play::made_cameras(stage_local, &[0, 1].map(|side| cast(side)
-            .map(|m| (tall(m.form_key().map_or_else(|| m.kind_key(), |form| drawn_key(&form, &m.kind_key()))), m.moves.clone())).collect()));
+            .map(|m| {
+                let key = m.form_key().map_or_else(|| m.kind_key(), |form| drawn_key(&form, &m.kind_key()));
+                let grown = if catalog.has(&key) { made_play::body_beside(catalog.height(&key), catalog.battle_drawn(&key)) } else { 1. };
+                (tall(key), grown, m.moves.clone())
+            }).collect()));
         // Turned so that the foe the map shows lies ahead, as in the arena; else the way RED faces.
         let foe = talked.and_then(|id| field.actors.actors.iter().find(|a| a.object.local_id == id && a.present)).map(|a| (a.at.0 - red.0, a.at.1 - red.1)).filter(|w| *w != (0, 0));
         battle_onlookers::ring_held(&cells, red, foe.unwrap_or((s.game.facing.0 as i32, s.game.facing.1 as i32)), &view, &who, made)

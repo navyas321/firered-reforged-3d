@@ -87,7 +87,7 @@ fn effect_measure(height: f32, battle: Option<f32>) -> f32 {
 }
 
 /// How many times larger we draw a body than Let's Go's battle does (`battle_drawn`, none without it).
-fn body_beside(drawn: f32, battle_drawn: Option<f32>) -> f32 {
+pub(super) fn body_beside(drawn: f32, battle_drawn: Option<f32>) -> f32 {
     battle_drawn.map_or(1., |m| drawn / m)
 }
 
@@ -159,7 +159,7 @@ pub(super) fn give_way((eye, look, lens): (Vec3, Vec3, f32), about: Vec3, k: f32
 
 /// Every view a made move's camera cuts to (both of a near and a far pair, the quarters of the way there from the home view, and the
 /// give-way turns of the file's own shot, which grow with the way there) with `user` acting, in the stage's own frame: (eye, what it looks at, lens in degrees). `heights`: the user's and the other's.
-pub(super) fn camera_views(layout: battle_stage::Layout, made: &made_move::Made, user: usize, heights: [f32; 2]) -> Vec<(Vec3, Vec3, f32)> {
+pub(super) fn camera_views(layout: battle_stage::Layout, made: &made_move::Made, user: usize, heights: [f32; 2], grown: [f32; 2]) -> Vec<(Vec3, Vec3, f32)> {
     let sides = [user, user ^ 1];
     let anchor = |who: usize, node: u32| {
         let who = who.min(1);
@@ -171,7 +171,7 @@ pub(super) fn camera_views(layout: battle_stage::Layout, made: &made_move::Made,
     let home = (layout.eye(), layout.aim(), layout.lens().to_radians());
     const WAY: [f32; 4] = [0.25, 0.5, 0.75, 1.];
     let way = |s: Shot| {
-        let (eye, look, lens) = shot_pose(Some(s), anchor, home);
+        let (eye, look, lens) = shot_pose_beside(Some(s), anchor, home, if made.lets_go() { grown } else { [1.; 2] });
         WAY.map(|k| (home.0.lerp(eye, k), home.1.lerp(look, k), (home.2 + (lens - home.2) * k).to_degrees()))
     };
     let (mut views, mut turned) = (Vec::new(), Vec::new());
@@ -188,21 +188,21 @@ pub(super) fn camera_views(layout: battle_stage::Layout, made: &made_move::Made,
     views
 }
 
-/// `camera_views` for every move the Pokemon of this battle know. `sides`: of the player's side and the foe's, each Pokemon's height
-/// and moves. A user's shots are asked with every height the other side has; views within 0.1 m of one another are asked once.
-pub(super) fn made_cameras(layout: battle_stage::Layout, sides: &[Vec<(f32, Vec<String>)>; 2]) -> Vec<(Vec3, Vec3, f32)> {
+/// `camera_views` for every move the Pokemon of this battle know. `sides`: of the player's side and the foe's, each Pokemon's height,
+/// its drawn height over Let's Go's (`body_beside`) and its moves. A user's shots are asked with every such pair the other side has; views within 0.1 m of one another are asked once.
+pub(super) fn made_cameras(layout: battle_stage::Layout, sides: &[Vec<(f32, f32, Vec<String>)>; 2]) -> Vec<(Vec3, Vec3, f32)> {
     let mut views = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for user in 0..layout.count() {
-        let mut others: Vec<f32> = sides[(user & 1) ^ 1].iter().map(|(h, _)| *h).collect();
-        others.sort_by(f32::total_cmp);
+        let mut others: Vec<(f32, f32)> = sides[(user & 1) ^ 1].iter().map(|(h, grown, _)| (*h, *grown)).collect();
+        others.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
         others.dedup();
-        for (height, moves) in &sides[user & 1] {
+        for (height, grown, moves) in &sides[user & 1] {
             for id in moves {
                 for charging in [false, true] {
                     let Some(made) = made_move::plays(id, charging) else { continue };
-                    for &other in &others {
-                        for view in camera_views(layout, made.seen_by(user), user, [*height, other]) {
+                    for &(other, other_grown) in &others {
+                        for view in camera_views(layout, made.seen_by(user), user, [*height, other], [*grown, other_grown]) {
                             let key = [view.0.x, view.0.y, view.0.z, view.1.x, view.1.y, view.1.z, view.2 / 10.].map(|v| (v * 10.).round() as i32);
                             if seen.insert(key) {
                                 views.push(view);
@@ -218,6 +218,13 @@ pub(super) fn made_cameras(layout: battle_stage::Layout, sides: &[Vec<(f32, Vec<
 
 /// Where the camera stands, what it looks at and its lens for a move's shot; the battle's own (`own`) with none.
 fn shot_pose(shot: Option<Shot>, anchor: impl Fn(usize, u32) -> Anchor, own: (Vec3, Vec3, f32)) -> (Vec3, Vec3, f32) {
+    shot_pose_beside(shot, anchor, own, [1.; 2])
+}
+
+/// `shot_pose` where the two bodies are drawn `grown` times as large as Let's Go's battle draws them (the user's, the target's): a shot
+/// placed by one of them with no by-size word is that many times as far from where it is told, so the body keeps its share of the
+/// picture (BUG-5e1a7bb2). A sized shot, one between the two and one of the battle's own camera keep their lengths.
+fn shot_pose_beside(shot: Option<Shot>, anchor: impl Fn(usize, u32) -> Anchor, own: (Vec3, Vec3, f32), grown: [f32; 2]) -> (Vec3, Vec3, f32) {
     shot.map_or(own, |s| {
         // (a sized shot's place and look are times the body it is placed by)
         let s = if s.node & made_move::SIZE != 0 {
@@ -225,7 +232,8 @@ fn shot_pose(shot: Option<Shot>, anchor: impl Fn(usize, u32) -> Anchor, own: (Ve
             let size = made_move::body_size(&anchor, s.who);
             Shot { eye: s.eye.map(|v| v * size), look: s.look.map(|v| v * size), ..s }
         } else {
-            s
+            let k = if s.own || s.who > 1 { 1. } else { grown[s.who] };
+            Shot { eye: s.eye.map(|v| v * k), look: s.look.map(|v| v * k), ..s }
         };
         // Who 2: between the two, facing as the user does (`camera_spot`).
         let a = if s.who == 2 {
@@ -1097,7 +1105,8 @@ pub(super) fn draw(
     };
     // A camera is placed by the points that hold still: one that rode a head's idle motion would sway. A model's own points
     // are taken as they stood at the look's first frame.
-    held.placed.grow(std::array::from_fn(|who| body_beside(heights[who], drawn_over[who])));
+    let grown: [f32; 2] = std::array::from_fn(|who| body_beside(heights[who], drawn_over[who]));
+    held.placed.grow(grown);
     held.placed.take((look.serial, look.turn), m, frame, anchor);
     held.hold(look.serial, [points[0], points[1].map(|own| unpushed(own, by))]);
     let still = |who: usize, node: u32| {
@@ -1122,7 +1131,8 @@ pub(super) fn draw(
         Projection::Perspective(p) => p.fov,
         _ => 42_f32.to_radians(),
     };
-    let pose = |shot: Option<Shot>| shot_pose(shot, &still, (eye, eye + forward * AHEAD_M, lens));
+    let grown = if m.lets_go() { grown } else { [1.; 2] };
+    let pose = |shot: Option<Shot>| shot_pose_beside(shot, &still, (eye, eye + forward * AHEAD_M, lens), grown);
     // With no shot of its own, a shake moves the battle's camera (both ends of the lerp are that one).
     if m.holds_camera(frame) {
         let lifted = |(eye, look, lens): (Vec3, Vec3, f32), high: f32| (eye + Vec3::Y * high, look + Vec3::Y * high, lens);
