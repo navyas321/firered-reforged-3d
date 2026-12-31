@@ -568,10 +568,11 @@ mod moves_stage_tests {
         let dir = std::env::temp_dir().join(format!("fr3d-stage-picture-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a folder");
         // a PNG of one white pixel
-        std::fs::write(dir.join("one.png"), [137u8, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 255, 255, 255, 127, 0, 9, 251, 3, 253, 5, 67, 69, 202, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]).expect("the picture");
+        std::fs::write(dir.join("one.png"), [137u8, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 255, 255, 255, 127, 0, 9, 251, 3, 253, 42, 134, 227, 138, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]).expect("the picture");
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin { file_path: dir.to_string_lossy().into_owned(), ..default() }, bevy::image::ImagePlugin::default()));
         app.init_asset::<Glow>();
+        app.register_asset_loader(bevy::image::ImageLoader::new(bevy::image::CompressedImageFormats::NONE));      // the renderer's to add, and none runs here: without it the picture stays Loading
         app.finish();
         app.cleanup();
         let picture: Handle<Image> = app.world().resource::<AssetServer>().load("one.png");
@@ -580,7 +581,8 @@ mod moves_stage_tests {
             app.update();
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        assert!(app.world_mut().resource_mut::<Assets<Image>>().remove(&picture).is_some(), "what the extract does to it");
+        let state = format!("{:?}", app.world().resource::<AssetServer>().get_load_state(picture.id().untyped()));
+        assert!(app.world_mut().resource_mut::<Assets<Image>>().remove(&picture).is_some(), "what the extract does to it: {state}");
         let looks = HashMap::from([("top".to_string(), Look::default())]);
         let glow = app.world_mut().resource_mut::<Assets<Glow>>().add(Glow { through: false, glowing: Glowing::default(), picture: Some(picture), shade_table: None, glint_table: None, gloss: None, alpha: AlphaMode::Opaque });
         let root = app.world_mut().spawn_empty().id();
