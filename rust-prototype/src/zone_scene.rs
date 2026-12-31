@@ -740,7 +740,7 @@ pub(super) fn count_piece(event: On<bevy::scene::SceneInstanceReady>, pieces: Qu
     }
 }
 
-pub(super) fn zone_solid(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut solid: ResMut<ZoneSolid>) {
+pub(super) fn zone_solid(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut solid: ResMut<ZoneSolid>, near: Option<ResMut<super::letsgo_material::NearTable>>) {
     let _slow = super::presentation::Slow::new("zone_solid");
     let map = s.world.map(&s.game.map);
     let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path()).filter(|_| !map.heights.is_empty());
@@ -759,7 +759,31 @@ pub(super) fn zone_solid(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut
         firered_native_prototype::world_zone::solid(folder, &drawn, map.layout_showing())
     });
     solid.room = folder.filter(|_| map.indoor).map(|folder| room_view(folder, &s.world, map).0);
+    if let Some(mut near) = near {
+        // a room's or a cave's table (near_side.rs, BUG-5e1a7c5d); out of doors an empty one, which cuts nothing
+        let room = folder.filter(|_| map.indoor && !map.on_the_sea() || map.closed_over());
+        let table = room.map_or_else(Default::default, |_| near_table(map, &solid.tops, solid.room));
+        near.0 = std::sync::Arc::new(firered_native_prototype::near_side::packed(&table));
+    }
     solid.read = place;
+}
+
+/// The table of the room or cave `map`: its cells, what is solid on them and how far behind RED the resting eye stands on each (a
+/// room's one angle `pitch`, inside one of Let's Go's camera boxes the box's own).
+fn near_table(map: &firered_native_prototype::Map, tops: &std::collections::HashMap<Cell, f32>, pitch: Option<f32>) -> firered_native_prototype::near_side::Table {
+    use firered_native_prototype::riding;
+    let view = riding::view_on(&map.id, Some(map.indoor), map.under_rock()).expect("a made place has a view");
+    let flat = view.boom * pitch.unwrap_or(view.pitch).cos();
+    let floor = |x: i32, z: i32| {
+        let c = Cell(x, z);
+        (map.terrain_walkable(c) || map.water(c)).then(|| map.heights[z as usize * map.width() + x as usize])
+    };
+    firered_native_prototype::near_side::table(map.width() as i32, map.height() as i32, floor, tops, |x, z| {
+        riding::camera_in(&map.cameras, Cell(x, z)).map_or(flat, |c| {
+            let seen = c.seen(z as f32 + 0.5).view();
+            seen.boom * seen.pitch.cos()
+        })
+    })
 }
 
 /// The way the drawn zone's light travels, where the player stands on a made zone.
@@ -1248,6 +1272,20 @@ mod tests {
 
     #[derive(Resource)]
     struct HeldStill;
+
+    /// BUG-5e1a7c5d: a room come into has the table its rim gives way by; out of doors there is none.
+    #[test]
+    fn a_room_come_into_has_its_table_and_a_route_has_none() {
+        for indoor in [true, false] {
+            let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |map, _| map.indoor = indoor);
+            app.init_resource::<super::ZoneSolid>().init_resource::<crate::letsgo_material::NearTable>().add_systems(Update, super::zone_solid);
+            app.update();
+            let near = app.world().resource::<crate::letsgo_material::NearTable>();
+            let map = app.world().resource::<crate::Simulation>().world.map("pallet");
+            assert_eq!(near.on(), indoor, "indoor {indoor}");
+            assert_eq!((near.0[0], near.0[1]), if indoor { (map.width() as u32, map.height() as u32) } else { (0, 0) }, "indoor {indoor}");
+        }
+    }
 
     /// The game's own drawing systems on Pallet as a zone, run five frames with a redraw asked for in each.
     fn five_frames_of_pallet_as_a_zone(scenery: super::super::models::Scenery) -> (App, firered_native_prototype::TestPath) {
