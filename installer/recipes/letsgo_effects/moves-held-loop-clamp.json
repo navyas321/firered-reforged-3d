@@ -1,0 +1,7 @@
+{
+  "id": "moves-held-loop-clamp",
+  "areas": "all",
+  "changes": "A move whose particles run round or once through their sheets of cells is made again",
+  "gains": "HYPER BEAM, HYDRO PUMP, THUNDERBOLT, FLAMETHROWER, PSYCHIC and 46 more moves show their own effects",
+  "at": "2.2.10"
+}
