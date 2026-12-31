@@ -136,6 +136,13 @@ def kept_folder(romfs):
     return folder
 
 
+def wait_folder(arguments):
+    """Names, for every stage's memory gate, the folder where it says what it waits for (par.WAIT_ENV): kept_folder of the first argument."""
+    folder = kept_folder(arguments[0]) if arguments else None
+    if folder:
+        os.environ[par.WAIT_ENV] = folder
+
+
 def figure_file(script, arguments):
     """The file that keeps what a stage's units have held (par.MemoryGate: the next run starts from it instead of running its first unit alone):
     in `kept_folder`, else in the stage's own assets folder; None for a stage that takes no folder."""
@@ -232,6 +239,7 @@ def main(romfs, only=None):
     lacking = romfs_misses(romfs, stages)
     if lacking:
         raise SystemExit(lacking[0])
+    wait_folder([romfs])
     os.makedirs(MODELS, exist_ok=True)
     seed_manifest()
     out = os.path.join(ASSETS, 'letsgo')

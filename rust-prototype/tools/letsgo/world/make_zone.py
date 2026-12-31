@@ -1819,6 +1819,23 @@ class Pieces:
                     self.low[uri] = low
         return self.made[key]
 
+    def added(self, uri):
+        """The piece `uri` again with every material's colour added over what lies behind it (the game's `lg.blend` "add")."""
+        with open(os.path.join(self.world, uri), 'rb') as f:
+            data = f.read()
+        size = struct.unpack_from('<I', data, 12)[0]
+        j = json.loads(data[20:20 + size])
+        for m in j.get('materials', ()):
+            m.setdefault('extras', {}).setdefault('lg', {})['blend'] = 'add'
+        text = json.dumps(j, separators=(',', ':')).encode()
+        text += b' ' * (-len(text) % 4)
+        rest = data[20 + size:]
+        out = struct.pack('<4sII', b'glTF', 2, 20 + len(text) + len(rest)) + struct.pack('<I4s', len(text), b'JSON') + text + rest
+        made = 'pieces/%s.glb' % hashlib.sha256(out).hexdigest()[:24]
+        write(os.path.join(self.world, made), out)
+        self.low[made] = self.low.get(uri, 0)
+        return made
+
     def way_sheet(self):
         """(uri, pictures, wide, deep in cells) of the floor of the light Let's Go lays at a cave's way out (material `bm_comlight`, Mt.
         Moon's), its height in `low`; None where the world or the model holds none. The faces that climb are a skin on Mt. Moon's own mouth
@@ -2344,6 +2361,26 @@ def moved_parts(model, rows):
 LEDGE_WAYS = {'south': ('v', 0x3B), 'north': ('^', 0x3A), 'east': ('>', 0x38), 'west': ('<', 0x39)}
 
 
+def flat_ledges(zone, made):
+    """The `ledges` rows a place Let's Go lacks asks for itself: FireRed's ledge with no lower ground beyond it (under trees no walk above it
+    was raised: SIX ISLAND's between the Center and the Mart, BUG-5e1a7c73) wears the lip a hop wears, else nothing was drawn there. `made`: the
+    rows the layers ask already."""
+    if zone.get('source') or zone.get('kind') not in ('town', 'route'):
+        return []
+    ways = {mark: way for way, (mark, _) in LEDGE_WAYS.items()}
+    held = {tuple(r['cell']) for r in made}
+    return [dict(cell=[x, z], way=ways[c]) for z, row in enumerate(zone.get('cells', [])) for x, c in enumerate(row)
+            if c in ways and (x, z) not in held and not steps_down(zone, (x, z), HOPS[LEDGE_WAYS[ways[c]][1]][0])]
+
+
+def switch_piece(pieces, zone):
+    """FireRed's switch in the floor: Let's Go's own plate where the zone has one, ours where it has none; a place Let's Go lacks draws the
+    round mark FireRed does (BUG-5e1a7c76)."""
+    if not zone.get('source') and zone.get('floor'):      # its floor is FireRed's own, painted by us
+        return pieces.by_rule('round_mark')
+    return pieces.plate(zone['zone']) or pieces.by_rule('floor_switch')
+
+
 def ledged(zone, asked):
     """The zone's rows with a made ledge marked on each `ledges` row of its layer whose ground is flat (a step of Let's Go's own is its
     ledge already, and a cell that is not plain ground is left as it is)."""
@@ -2551,13 +2588,18 @@ def way_sheets(zone, pieces, log=print):
             log('world: %s: no light lies at its way out: Let\'s Go\'s sheet is not in the world' % zone['zone'])
         return [], set()
     uri, used, wide, deep = made
-    rows = []
+    rows, models = [], set()
     for run in runs:
         x, z = run[0]      # the wall's cell; the way's own is north of it
         floor = zone['heights'][z - 1][x] / UNITS if zone.get('heights') else 0.0
-        rows.append(dict(model=uri, at=[x + len(run) / 2, round(floor - pieces.low.get(uri, 0) + 0.01, 4), round(z - 2 + deep / 2, 4)], turn=0,
-                         scale=[round(len(run) / wide, 4), 1, 1]))
-    return rows, {uri, *used}
+        # FireRed's worn earth (made_gates 'worn_patch', x+0.4..x+2.6 by z+0.45..z+2.05 at 0.012 above the floor) is seen through the light
+        worn = any(px + 0.4 < x + len(run) and px + 2.6 > x and pz + 2.05 > z - 2 and pz + 0.45 < z - 2 + deep
+                   for px, pz in zone.get('worn_patches', ()))
+        model = pieces.added(uri) if worn else uri
+        models.add(model)
+        rows.append(dict(model=model, at=[x + len(run) / 2, round(floor - pieces.low.get(model, 0) + (0.02 if worn else 0.01), 4),
+                                          round(z - 2 + deep / 2, 4)], turn=0, scale=[round(len(run) / wide, 4), 1, 1]))
+    return rows, {*models, *used}
 
 
 def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, rock_ways=None):
@@ -2829,7 +2871,7 @@ STAIR_DEEP, STAIR_PROUD, STAIR_HIGH = 1.0753, 0.035, 0.5      # cells the donor'
 def cliff_cuts(romfs, world, work, asked):
     """(dress['stairs'], files) cut from Let's Go's own stair as dress.json `cliffs` names it."""
     want = asked.get('stair')
-    from_ = want and edge_source(romfs, world, work, {'from': want['from']})
+    from_ = want and edge_source(romfs, world, work, {k: want[k] for k in ('from', 'skin') if k in want})
     stairs, files = {}, set()
 
     def kept(found):
@@ -6245,12 +6287,17 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
 
 def skinned(romfs, world, work, texdir, name):
     """Lays dress.json `skins[name]` over a donor's decoded pictures: each picture of `over` becomes another zone's `picture`, its tones times
-    `gain` (one figure, or one a colour); a row with `new` writes it under that name. The donor's shapes and their places on the picture stay. A row whose zone or picture the world lacks changes nothing."""
+    `gain` (one figure, or one a colour); a row with `new` writes it under that name. The donor's shapes and their places on the picture stay. A row whose zone or picture the world lacks changes nothing.
+    A row with `grey` [darkest, lightest] has no other picture: each picture of `over` keeps its own lines, its tones grey between the two."""
     if not name:
         return
     with open(DRESS, encoding='utf-8') as f:
         rows = json.load(f)['skins'][name]
     for row in rows:
+        if 'grey' in row:
+            for over in row['over']:
+                greyed(os.path.join(texdir, over + '.png'), *row['grey'])
+            continue
         path = os.path.join(world, 'zones', row['from'] + '.json')
         if not os.path.isfile(path):
             continue
@@ -6270,6 +6317,18 @@ def skinned(romfs, world, work, texdir, name):
             target = os.path.join(texdir, over + '.png')
             if os.path.isfile(target):
                 picture.save(target)
+
+
+def greyed(path, darkest, lightest):
+    """The picture at `path`, where one is, in grey: its darkest tone at `darkest`, its lightest at `lightest`, its alpha kept."""
+    if not os.path.isfile(path):
+        return
+    with Image.open(path) as picture:
+        picture = picture.convert('RGBA')
+    tone = picture.convert('L')
+    low, high = tone.getextrema()
+    tone = tone.point([round(darkest + (min(max(v, low), high) - low) * (lightest - darkest) / max(high - low, 1)) for v in range(256)])
+    Image.merge('RGBA', (tone, tone, tone, picture.getchannel('A'))).save(path)
 
 
 def edge_source(romfs, world, work, asked):
@@ -7237,7 +7296,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
             made = pieces.by_rule('wall_screen')      # BUG-5e1a7bd8: Let's Go's own pane alone is a bare dark square
         elif behavior in made_furniture.MADE_BY_RULE:
             kind = made_furniture.MADE_BY_RULE[behavior]      # a switch where Let's Go has no plate is a copy of the zone's own plate
-            made = kind == 'floor_switch' and pieces.plate(zone['zone']) or pieces.by_rule(kind)
+            made = switch_piece(pieces, zone) if kind == 'floor_switch' else pieces.by_rule(kind)
         else:
             source = pair or made_furniture.source(behavior, (x, z), zone, furnished, bool(stands_at.get(((x, z), behavior), {}).get('hang')))
             if source is None and behavior == made_furniture.acts.COMPUTER:
@@ -7297,6 +7356,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
         out.append(dict(model=uri, at=[middle, floor, deep], turn=turn, scale=[scale, scale, deep_scale or scale]))
         files.update([uri], used)
     made_ledges = [row for what, row in asked if what == 'ledge']      # a made ledge wears the lip a hop wears
+    made_ledges += flat_ledges(zone, made_ledges)
     barred, shut_rows = ruled_trees([row for what, row in asked if what == 'blocked'], zone)
     if barred:
         fences = [corners for material, corners, _ in triangles(model, zone['origin']) if 'fence' in model['materials'][material]['name']] if model else ()

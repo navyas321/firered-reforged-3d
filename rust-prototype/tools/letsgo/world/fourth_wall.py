@@ -393,6 +393,9 @@ def add(data, zone, door_tall=made_rooms.DOORWAY):
         for t, _ in parts:
             lay(material, t)
 
+    # the wall's face may stand behind its own line (a panel in its frame): the side walls and the south wall run that far past their
+    # meeting, or each stops short of the other's face and a slit shows the dark up the corner
+    over = max([c['POSITION'][2] for _, t in piece for c in t if all(v['NORMAL'][2] < -0.7 for v in t) and c['POSITION'][2] <= 0.1] + [0.0]) if source != 'whole' else 0.0      # (rough rock is thick and uneven: left as it was)
     run = running(piece)
 
     def on(material, tri, k):
@@ -418,14 +421,14 @@ def add(data, zone, door_tall=made_rooms.DOORWAY):
         for offset in offsets:
             line = line_of(math.floor(offset + length / 2))
             for material, tri in piece:
-                poly = clipped(clipped(placed(material, tri, offset, line), 0, left, 1), 0, right, -1)
+                poly = clipped(clipped(placed(material, tri, offset, line), 0, left - over, 1), 0, right + over, -1)
                 for f in fan(poly) if len(poly) >= 3 else ():
                     south(material, f, line)
     else:
-        for x in range(math.floor(left + 1e-4), math.ceil(right - 1e-4)):
+        for x in range(math.floor(left - over + 1e-4), math.ceil(right + over - 1e-4)):
             line = line_of(x)
             for material, tri in piece:
-                poly = clipped(clipped(placed(material, tri, x, line), 0, left, 1), 0, right, -1)
+                poly = clipped(clipped(placed(material, tri, x, line), 0, left - over, 1), 0, right + over, -1)
                 for t in fan(poly) if len(poly) >= 3 else ():
                     south(material, t, line)
     # a side wall that stops short of the south line is carried on to it with a length of the south wall's own piece
@@ -435,8 +438,8 @@ def add(data, zone, door_tall=made_rooms.DOORWAY):
             continue
         line = lines[first if side == 'w' else last]
         z, sign, at = wall['hi'], 1 if side == 'w' else -1, wall['at']
-        while z < line - 1e-6:
-            step = min(1.0, length, line - z)
+        while z < line + over - 1e-6:
+            step = min(1.0, length, line + over - z)
             for material, tri in piece:
                 poly = clipped(on(material, tri, z - wall['hi']), 0, step, -1)
                 for t in fan(poly) if len(poly) >= 3 else ():

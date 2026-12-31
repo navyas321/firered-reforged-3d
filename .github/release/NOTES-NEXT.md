@@ -28,17 +28,4 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: Icefall Cave whole in both looks, rooms' fourth wall in its place
-
-Setup makes Icefall Cave's four floors to the end again, and rooms, the turned sea and moves that gather a beam or a ball are tidied. The list below is everything that changed since the last release.
-
-- With Brilliant Diamond's files, Setup makes Icefall Cave's four floors in that game's look and no longer names them as not finished.
-- In rooms, the wall by the door stands on the room's own edge and meets the side walls, and its pattern runs on without seams.
-- With the camera turned, the sea bed no longer shows over the water at Route 13, Cape Brink and Route 10.
-- A beam or ball a Pokémon gathers starts where Let's Go starts it: before SNORLAX's chest in HYPER BEAM, at CHARMANDER's paws in EMBER, clear of BLASTOISE's snout.
-- Tanoby Key's worn earth is one ragged patch with a soft edge on its sand.
-- Altering Cave's rubble and boulders are pale, as FireRed draws them.
-- Walking into a house, the view no longer jumps across the town for a moment before the screen goes dark.
-- In the Rocket Warehouse the floor arrows the switch turns show one arrow each, turned the right way.
-- Battles on MT. EMBER's and NAVEL ROCK's summits are fought on rock under the sky, not on grass among trees.
-- By the S.S. ANNE the truck rolls as RED pushes it, starting slowly and coming to rest with a little dust, and the statue under it is there from the start.
+### What's new in <version>
