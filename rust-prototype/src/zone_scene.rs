@@ -974,6 +974,11 @@ fn said_fog_at(s: &Simulation, fog: Option<firered_native_prototype::world_zone:
     })
 }
 
+/// Bevy's fog shader with a marked fog asked by depth (not written yet).
+pub(crate) fn by_depth(_source: &str) -> Option<String> {
+    None
+}
+
 /// Puts the zone's fog on the camera while the player stands in it, and what was there back afterwards.
 pub(super) fn zone_fog(mut c: Commands, fog: Res<ZoneFog>, camera: Query<(Entity, Option<&DistanceFog>), With<super::SceneCamera>>,
     battle: Option<Res<super::battle_screen::Screen>>, mut before: Local<std::collections::HashMap<Entity, Option<DistanceFog>>>,
@@ -1412,10 +1417,24 @@ mod tests {
         app.update();
         let want = Some((Color::srgb(0.5, 0.25, 0.75), format!("{:?}", FogFalloff::Linear { start: 9.5, end: 100. })));
         assert_eq!((seen(&app, camera), seen(&app, bare)), (want.clone(), want));
+        // (D-2354: a zone's fog is asked by depth along the view; the field's own haze stays by distance)
+        let by = |app: &App, e: Entity| app.world().get::<DistanceFog>(e).unwrap().directional_light_exponent;
+        assert!(by(&app, camera) < 0. && by(&app, bare) < 0.);
         app.world_mut().resource_mut::<ZoneFog>().0 = None;
         app.update();
         app.update();
         assert_eq!((seen(&app, camera), seen(&app, bare)), (before, None));
+        assert!(app.world().get::<DistanceFog>(camera).unwrap().directional_light_exponent > 0.);
+    }
+
+    /// BUG-5e1a7c86, D-2354: Bevy's fog goes by distance from the eye, so the picture's corners went black first; a marked fog is
+    /// asked by depth along the view, as Let's Go's pass over its depth picture is.
+    #[test]
+    fn a_marked_fog_is_asked_by_depth_along_the_view() {
+        let bevy = "fn apply_fog() {\n    let distance = length(view_to_world);\n}\n";
+        let got = by_depth(bevy).expect("Bevy's line is found");
+        assert!(got.contains("fog_params.directional_light_exponent < 0.0") && got.contains("abs(dot(view_to_world, view_bindings::view.world_from_view[2].xyz))"), "{got}");
+        assert!(by_depth("fn other() {}").is_none());
     }
 
     #[derive(Resource)]
