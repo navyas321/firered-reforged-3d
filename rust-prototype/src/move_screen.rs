@@ -886,6 +886,23 @@ fn restore(
 
 #[cfg(test)]
 mod tests {
+    /// BUG-5e1a7c55: Diamond's bodies go down with the ground to a twentieth: its tint multiplies alone, shine and all. Only a
+    /// white is laid flat (a flash to white). Let's Go's lays its colour as it did.
+    #[test]
+    fn a_diamond_tint_multiplies_and_only_white_is_laid_flat() {
+        use bevy::prelude::{Color, Vec3};
+        let out = |game: &str, colour: &str| {
+            let made = firered_native_prototype::made_move::Made::parse(&format!(r#"{{"format":1,"move":{{"game":"{game}","rate":30,"end":40,"steps":[{{"at":0,"to":10,"do":"tint","who":1,"colour_from":[1,1,1],"power_from":0,"colour_to":{colour},"power_to":1}}]}},"files":{{}}}}"#)).expect("the made-up move reads");
+            super::made_out(&made, 10., [0, 1], [1.; super::move_tasks::SIDES], &[Vec3::ZERO; 4], false)
+        };
+        let dim = out("bdsp", "[0.45,0.35,0.3]");
+        assert_eq!(dim.battler_tint[1][3], 0.);
+        assert!(dim.battler_shade[1].iter().zip([0.55, 0.65, 0.7]).all(|(a, b)| (a - b).abs() < 1e-6), "{:?}", dim.battler_shade[1]);
+        assert!((super::washed(dim.battler_tint[1], dim.battler_shade[1], Color::WHITE).2 - 0.45).abs() < 1e-6, "its shine goes down with it");
+        assert_eq!(out("bdsp", "[1,1,1]").battler_tint[1][3], 0.65, "a flash to white still whitens");
+        assert!(out("lgpe", "[0.45,0.35,0.3]").battler_tint[1][3] > 0.6);
+    }
+
     /// BUG-5e1a7c55: PERISH SONG dims its user and its foe by one word each (`tint`, `who` 0 and 1); aimed at its user, both
     /// bodies were the user's and the foe stayed lit.
     #[test]
