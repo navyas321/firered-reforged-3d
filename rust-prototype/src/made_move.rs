@@ -5605,6 +5605,26 @@ mod tests {
         m.sprites_stood(frame, &stood, flinching(frame, moves)).iter().map(|s| s.pos).collect()
     }
 
+    /// BUG-5e1a7c58: WITHDRAW's shot is told from where the raised body stands; the record beside it that narrows the lens keeps
+    /// that height.
+    #[test]
+    fn a_step_beside_a_raised_shot_keeps_its_height() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":135,"steps":[
+                {"at":22,"to":22,"do":"float","who":0,"on":1},
+                {"at":22,"to":44,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,150,0]},
+                {"at":44,"to":82,"do":"camera_to","who":0,"node":0,"pos":[50,0,450],"look":[0,-100,0],"by_size":1},
+                {"at":45,"to":61,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,0,0]},
+                {"at":60,"to":60,"do":"visible","who":0,"on":0},
+                {"at":71,"to":133,"do":"camera_pos","relative":1,"pos":[0,0,0],"look":[0,0,0],"fov":29.2}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        for frame in [100., 132.] {
+            let lift = m.camera(frame).lift;
+            assert!((lift[0] - 1.5).abs() < 0.05 && (lift[1] - 1.5).abs() < 0.05, "frame {frame}: {lift:?}");
+        }
+    }
+
     /// Under a follow record the SET goes with its point; a part already born goes with the set only where its emitter carries it
     /// (byte 0x753 = 0, `follows`). AGILITY's child lines hold 1: they stay where the body passed.
     #[test]
@@ -6321,26 +6341,6 @@ mod tests {
         assert_eq!(lift(150., -100., 50.), lift(150., -100., 100.), "the view does not ride the body down");
         assert_eq!(lift(150., 90., 50.), 0., "aimed over the point: from the ground, as told");
         assert_eq!(lift(-100., -100., 50.), 0., "a body that sinks takes no view with it");
-    }
-
-    /// BUG-5e1a7c58: WITHDRAW's shot is told from where the raised body stands; the record beside it that narrows the lens keeps
-    /// that height.
-    #[test]
-    fn a_step_beside_a_raised_shot_keeps_its_height() {
-        let m = Made::parse(
-            r#"{"format":1,"move":{"rate":60,"end":135,"steps":[
-                {"at":22,"to":22,"do":"float","who":0,"on":1},
-                {"at":22,"to":44,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,150,0]},
-                {"at":44,"to":82,"do":"camera_to","who":0,"node":0,"pos":[50,0,450],"look":[0,-100,0],"by_size":1},
-                {"at":45,"to":61,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,0,0]},
-                {"at":60,"to":60,"do":"visible","who":0,"on":0},
-                {"at":71,"to":133,"do":"camera_pos","relative":1,"pos":[0,0,0],"look":[0,0,0],"fov":29.2}]},"files":{}}"#,
-        )
-        .expect("the made-up move reads");
-        for frame in [100., 132.] {
-            let lift = m.camera(frame).lift;
-            assert!((lift[0] - 1.5).abs() < 0.05 && (lift[1] - 1.5).abs() < 0.05, "frame {frame}: {lift:?}");
-        }
     }
 
     /// A user that jumps over something with no `float`, and the view placed at the top of the jump is that much higher.
