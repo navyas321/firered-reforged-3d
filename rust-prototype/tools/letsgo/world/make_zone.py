@@ -1629,7 +1629,16 @@ def pool_rock(zone, dress, housed):
     return {(i // 2, j // 2): h for (i, j), (h, role) in surface.items() if role == 'lid'}
 
 
-def water_piece(romfs, world, work, zone, cells, lakes, log, lies=None, rock=None):
+def pool_turns(zone, dress, housed):
+    """{cell: (a, b)} of a made cave's rock corners that turn round in water (rule W), for the water's part of them; else None."""
+    if not coursed_cave(zone, dress):
+        return None
+    found = {}
+    made_ground.faces(made_ground.laid(made_water.under_rocks(zone), housed), made_ground.tops_of(dress), lambda role: 'cave', found)
+    return found
+
+
+def water_piece(romfs, world, work, zone, cells, lakes, log, lies=None, rock=None, turns=None):
     """(piece, its files) of the sheet and band made for the water cells `cells` of `zone` (made_water), in Let's Go's materials for the zone's
     kind of water, or None where they cannot be had (named in a line: the game keeps its own sheet)."""
     kind = zone.get('water_kind') if zone.get('water_kind') in made_water.FROM else 'sea'
@@ -1639,7 +1648,7 @@ def water_piece(romfs, world, work, zone, cells, lakes, log, lies=None, rock=Non
         if sheet is None:
             raise ValueError('its model has no water sheet')
         falling = []
-        pools, bank = made_water.shapes(zone, cells, lies, rock, fall=falling)
+        pools, bank = made_water.shapes(zone, cells, lies, rock, fall=falling, turns=turns)
         if falling and band is None:
             log('world: the fall of %s wears no foam: its water s model has no %s' % (zone.get('zone'), made_water.BAND))
         parts = [(pools, sheet), (bank, band)]
@@ -8366,7 +8375,8 @@ class Maker:
                 wet |= set(made_water.falls_of(run)) if run.get('cells') else set()      # a fall is the zone's water too
                 if wet:
                     missing = wet - (made_water.covered(whole, placed, zone['origin']) if key else set())
-                    piece = water_piece(romfs, world, work, run, missing, lakes, log, rock=pool_rock(run, dress, housed) if not key and made_water.falls_of(run) else None) if missing else None
+                    piece = water_piece(romfs, world, work, run, missing, lakes, log, rock=None if key else pool_rock(run, dress, housed),
+                                        turns=None if key else pool_turns(run, dress, housed)) if missing else None
                     if piece:
                         placed_, used = placed_ + [dict(model=piece[0], at=[0, 0, 0], turn=0, scale=[1, 1, 1])], used | piece[1]
                     water = 1 if piece or not missing else None

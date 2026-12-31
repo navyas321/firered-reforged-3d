@@ -124,22 +124,35 @@ def levels(zone):
     return out
 
 
-def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None):
+def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None, turns=None):
     """(sheet, band) for the water cells `cells` of `zone`: each a list of corners (position in cells, picture coordinates, alpha), three a
     triangle. The picture coordinates are the area's (the zone's origin added), as Let's Go's are. `rock` {cell: the height of its top}: shut
     cells whose side leans back `lean` of a cell from the water's floor to that top; the water and its foam run in to where the water's height
     cuts the slope. A fall's cells among `cells` slope from the water above to the water below, with no shore band at their sides; the
     band lies across them along their top line and every row line, and the pool under their foot wears it up to the last row. Their
     pictures run down the slope (v: the length along it from the block's top line), and their corners go to the list `fall` where one is
-    given. The pool under a fall's foot wears its shore band along it."""
+    given. The pool under a fall's foot wears its shore band along it. `turns` {a rock cell of `rock`: (a, b) toward its inner corner}:
+    made_ground.faces()'s outer turns on a bed (rule W): the two water cells beside one have no shore toward it, and a fan of the
+    sheet and an arc of the foam run round the rock."""
     rows, heights = zone['cells'], zone.get('heights')
     ox, oz = zone.get('origin', (0, 0))
     inside = lambda x, z: 0 <= z < len(rows) and 0 <= x < len(rows[z])
     land = lambda x, z: inside(x, z) and rows[z][x] != '~' and (x, z) not in cells      # a hot spring's cells are floor under water
     height = lambda x, z: heights[z][x] / 100 if heights else 0.0
     sheet, band, lies = [], [], lies or levels(zone)
-    falls = {c: v for c, v in falls_of(zone).items() if c in cells}
     import made_ground      # (here: it imports this file)
+    bed_under = lambda x, z: height(x, z) - (made_ground.BED if inside(x, z) and rows[z][x] == '~' else 0.0)
+    rounds = []      # (the rock cell, a, b, the two water cells beside it, the fan's point, its radius at the water, the level)
+    for (rx, rz), (a, b) in sorted((turns or {}).items()):
+        beside = [(rx - a, rz), (rx, rz - b)]
+        if not all(c in cells for c in beside) or (rx, rz) not in (rock or {}):
+            continue
+        level, foot = lies[beside[0]], bed_under(*beside[0])
+        top = rock[rx, rz]
+        r = 1.0 - lean * min(1.0, max(0.0, (level - foot) / (top - foot))) if top > foot else 1.0
+        centre = (rx + (1 if a > 0 else 0), rz + (1 if b > 0 else 0))
+        rounds.append(((rx, rz), a, b, beside, (round(centre[0] - a * r, 4), round(centre[1] - b * r, 4)), r, level, centre))
+    falls = {c: v for c, v in falls_of(zone).items() if c in cells}
     # a pond of a few cells is all rim: faded there it was a pane with the grass showing through (BUG-5e1a7bba)
     wet = set(cells) | {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == '~'}
     pond = {c for patch in made_ground.components(wet) if len(patch) <= POND for c in patch}
@@ -154,7 +167,10 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None):
         foot = lies.get((x, z1 + 1), height(x, z1) - falls[x, z1][1] / 2)
         return tuple(round(top - (top - foot) * (edge - z0) / (z1 + 1 - z0), 4) for edge in (z, z + 1)), z0, top
     for x, z in sorted(cells, key=lambda c: (c[1], c[0])):
-        sides = [(dx, dz) for dx, dz in ((0, 1), (1, 0), (0, -1), (-1, 0)) if land(x + dx, z + dz)]
+        # (the rock of a round turn is no shore to the water cells beside its corner)
+        open_ = {turn[0] for turn in rounds if (x, z) in turn[3] or (x, z) == (turn[0][0] - turn[1], turn[0][1] - turn[2])}
+        land_ = lambda i, k: land(i, k) and (i, k) not in open_
+        sides = [(dx, dz) for dx, dz in ((0, 1), (1, 0), (0, -1), (-1, 0)) if land_(x + dx, z + dz)]
         falling, from_, high = slope(x, z) if (x, z) in falls else (None, 0, 0)
         shores, level = ([], None) if falling else (sides, lies[x, z])
         if not falling and (x, z - 1) in falls:      # the foot's foam
@@ -167,13 +183,13 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None):
                     return 0.0
                 # half a cell into a cave's rock, which steps from cell to cell, cut the sheet's edge into stairs
                 return ROCK_IN if zone.get('kind') == 'cave' and rock else lean
-            top, foot = (rock or {}).get((x + dx, z + dz)), height(x, z)
+            top, foot = (rock or {}).get((x + dx, z + dz)), bed_under(x, z)      # the face leans from its foot on the bed
             return lean * (level - foot) / (top - foot) if top is not None and foot < level < top else 0.0
         out_x = lambda cx: -under(-1, 0) if cx == x else under(1, 0)
         out_z = lambda cz: -under(0, -1) if cz == z else under(0, 1)
 
         def corner(cx, cz):
-            rim = any(land(cx + i, cz + j) for i in (-1, 0) for j in (-1, 0))
+            rim = any(land_(cx + i, cz + j) for i in (-1, 0) for j in (-1, 0))
             px, pz = round(cx + out_x(cx), 4), round(cz + out_z(cz), 4)
             y = falling[cz - z] if falling else level
             down = math.hypot(pz - from_, high - y) if falling else None
@@ -182,18 +198,23 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None):
         # a pond's outer corner: no other cell of the water touches it, and no rock leans over it
         round_at = lambda cx, cz: (x, z) in pond and not falling and not (rock and any((cx + i, cz + j) in rock for i in (-1, 0) for j in (-1, 0))) and sum((cx + i, cz + j) in wet for i in (-1, 0) for j in (-1, 0)) == 1
         rimmed = lambda cx, cz: corner(cx, cz)[2] == RIM_ALPHA
-        if not falling and any(rimmed(cx, cz) for cx in (x, x + 1) for cz in (z, z + 1)):
+        # the fan's point, a corner of this cell's own edge
+        mine = [turn[4] for turn in rounds if (x, z) in turn[3]]
+        cut_x = {round(px - x, 4) for px, _ in mine if 1e-3 < px - x < 1 - 1e-3}
+        cut_z = {round(pz - z, 4) for _, pz in mine if 1e-3 < pz - z < 1 - 1e-3}
+        gridded = not falling and bool(cut_x or cut_z or any(rimmed(cx, cz) for cx in (x, x + 1) for cz in (z, z + 1)))
+        if gridded:
             # a cell at a bank: cut where the rim ends, so the ramp is RIM_WIDE and not the whole cell
             cut = lambda low, high: [0.0] + ([RIM_WIDE] if low else []) + ([1 - RIM_WIDE] if high else []) + [1.0]
-            xs = cut(rimmed(x, z) or rimmed(x, z + 1), rimmed(x + 1, z) or rimmed(x + 1, z + 1))
-            zs = cut(rimmed(x, z) or rimmed(x + 1, z), rimmed(x, z + 1) or rimmed(x + 1, z + 1))
+            xs = sorted(cut_x | set(cut(rimmed(x, z) or rimmed(x, z + 1), rimmed(x + 1, z) or rimmed(x + 1, z + 1))))
+            zs = sorted(cut_z | set(cut(rimmed(x, z) or rimmed(x + 1, z), rimmed(x, z + 1) or rimmed(x + 1, z + 1))))
 
             def inner(i, k):
                 if i in (0.0, 1.0) and k in (0.0, 1.0):
                     return corner(x + int(i), z + int(k))
                 px = round(x + i + (out_x(x + int(i)) if i in (0.0, 1.0) else 0), 4)
                 pz = round(z + k + (out_z(z + int(k)) if k in (0.0, 1.0) else 0), 4)
-                edge = (i == 0.0 and land(x - 1, z)) or (i == 1.0 and land(x + 1, z)) or (k == 0.0 and land(x, z - 1)) or (k == 1.0 and land(x, z + 1))
+                edge = (i == 0.0 and land_(x - 1, z)) or (i == 1.0 and land_(x + 1, z)) or (k == 0.0 and land_(x, z - 1)) or (k == 1.0 and land_(x, z + 1))
                 return ((px, level, pz), ((ox + px) / PICTURE_CELLS, -(oz + pz) / PICTURE_CELLS), RIM_ALPHA if edge else ALPHA)
             for i, j in zip(xs, xs[1:]):
                 for k, m in zip(zs, zs[1:]):
@@ -211,7 +232,7 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None):
                 qx = round(px + sx * ROUND * (1 - math.cos(math.radians(t))), 4)
                 qz = round(pz + sz * ROUND * (1 - math.sin(math.radians(t))), 4)
                 ring.append(((qx, y, qz), ((ox + qx) / PICTURE_CELLS, -(oz + qz) / PICTURE_CELLS), ALPHA))
-        if not falling and any(rimmed(cx, cz) for cx in (x, x + 1) for cz in (z, z + 1)):
+        if gridded:
             ring = []
         for b, c in zip(ring[1:], ring[2:]):
             (sheet if fall is None or not falling else fall).extend([ring[0], b, c])
@@ -262,6 +283,35 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None):
             for row in (0, 1):
                 a, b, c, d = point(0, row), point(1, row), point(1, row + 1), point(0, row + 1)
                 band += [a, c, b, a, d, c]
+    up = lambda p, q, r: (q[0][2] - p[0][2]) * (r[0][0] - p[0][0]) - (q[0][0] - p[0][0]) * (r[0][2] - p[0][2]) > 0
+    for (rx, rz), a, b, beside, (px, pz), r, level, centre in rounds:
+        pond_ = beside[0] in pond
+        uv = lambda x, z: ((ox + x) / PICTURE_CELLS, -(oz + z) / PICTURE_CELLS)
+        # the arc from the face along the z line (west or east) to the face along the x line
+        angles = [n * math.pi / 2 / made_ground.CHORDS for n in range(made_ground.CHORDS + 1)]
+        way = lambda t, radius: (centre[0] - radius * a * math.cos(t), centre[1] - radius * b * math.sin(t))
+        arc = [(round(x, 4), round(z, 4)) for x, z in (way(t, r) for t in angles)]
+        corner = ((px, level, pz), uv(px, pz), ALPHA)
+        rim_ = [((x, level, z), uv(x, z), ALPHA if pond_ else RIM_ALPHA) for x, z in arc]
+        for p, q in zip(rim_, rim_[1:]):
+            sheet.extend([corner, p, q] if up(corner, p, q) else [corner, q, p])
+        # the foam, walked as a shore's is (the rock on the same hand): its picture's place counted on from the face it leaves
+        order = angles if a == b else angles[::-1]
+        first = way(order[0], r)
+        along = (0, -a) if order[0] == angles[0] else (b, 0)
+        start = BAND_U * ((ox + first[0]) * along[0] + (oz + first[1]) * along[1])
+        top = round(min(rock[rx, rz], level + BAND_UP), 4)
+
+        def point(n, row):
+            into, v = BAND_ROWS[row]
+            x, z = way(order[n], r + into)
+            u = start + BAND_U * r * abs(order[n] - order[0])
+            return ((round(x, 4), top if row == 2 else round(level + BAND_LIFT, 4), round(z, 4)), (u, v), BAND_ALPHA)
+        for n in range(made_ground.CHORDS):
+            for row in (0, 1):
+                four = point(n, row), point(n + 1, row), point(n + 1, row + 1), point(n, row + 1)
+                for t in ((four[0], four[2], four[1]), (four[0], four[3], four[2])):
+                    band.extend(t if up(*t) or abs(t[0][0][0] - t[1][0][0]) + abs(t[0][0][2] - t[1][0][2]) < 1e-9 else (t[0], t[2], t[1]))
     return sheet, band
 
 
