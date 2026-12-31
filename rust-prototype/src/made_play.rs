@@ -910,6 +910,32 @@ mod moves_stage_tests {
         assert_eq!(model_place(&stands, &camera, 20_f32.to_radians()), model_place(&stands, &camera, 45_f32.to_radians()));
     }
 
+    /// BUG-5e1a7c36: the two orange lights 153 hangs on the camera (`glow_up`, `glow_under`) keep their shares of the picture under the
+    /// blast's lens of 20 as under the screen lens of 30, and the band at the foot reaches across the whole width.
+    #[test]
+    fn explosion_s_screen_glows_keep_their_share_under_the_blast_s_lens() {
+        let m = made_move::Made::parse(r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":340,"steps":[{"at": 157, "to": 272, "do": "particle", "handle": 11, "file": "ew153_gamen_bom.ptcl", "draw_type": 1},{"at": 157, "to": 157, "do": "particle_scale", "handle": 11, "scale": [0.05, 0.05, 0.05], "relative": 1, "ease": 0},{"at": 157, "to": 157, "do": "particle_move", "handle": 11, "pos": [0.0, 0.0, 20.0], "relative": 0, "ease": 0}]},"files":{"ew153_gamen_bom.ptcl":[{"name": "glow_up", "delay": 0, "duration": 10, "count": 1.0, "every": 10, "life": 16, "life_random": 0.0, "size": [400.0, 400.0, 400.0], "size_random": [0.2, 0.2, 0.2], "speed": 0.0, "push": 2.5, "direction": [0.0, 1.0, 0.0], "radius": [400.0, 20.0, 60.0], "position_random": 0.0, "follows": true, "fall": [0.0, 7.5, 0.0], "blend": "add", "shape": "point", "fade_out": 12, "colour": [[0.2, 1.0, 0.512, 0.019], [0.47, 1.0, 0.078, 0.0], [0.75, 0.806, 0.003, 0.0]], "alpha": [[0.0, 1.0], [0.3, 0.457], [0.59, 0.457], [1.0, 0.0]], "alpha_2": [[0.0, 1.0]], "grow": [[0.0, 1.65, 0.94, 1.65], [0.24, 1.65, 1.39, 1.65], [0.41, 1.65, 1.39, 1.65], [1.0, 1.67, 1.67, 1.67]], "colour_2": [[0.0, 1.0, 0.068, 0.0]], "combine": "mix", "mix": true, "no_third": true, "places": [{"times_chance": [0.408, 0.0], "times": [5.0, 1.0]}, {"slide": [0.0, 0.5], "chance": [1.0, 0.0], "times_chance": [0.437, 0.0], "times": [5.0, 1.0]}], "loop": true, "path": [[0, 0.0, -120.0, 0.0]], "picture": {"file": "made/pictures/fxpt_0_mask004_m-r.png", "across": 1, "down": 1, "frames": 1, "wrap": [["mirror", "mirror"], ["mirror", "mirror"]], "second": {"file": "made/pictures/fxpt_3_cloud002_m-r.png", "across": 1, "down": 1, "frames": 1, "linear": true}, "linear": true}},{"name": "glow_under", "delay": 0, "duration": 12, "count": 1.0, "every": 12, "life": 20, "life_random": 0.0, "size": [550.0, 150.0, 550.0], "size_random": [0.0, 0.0, 0.0], "speed": 0.0, "push": 0.0, "direction": [0.0, 1.0, 0.0], "radius": [400.0, 20.0, 60.0], "position_random": 0.0, "follows": true, "blend": "add", "shape": "point", "pivot": [0.0, 0.5, 0.0], "fade_out": 12, "alpha": [[0.0, 0.0], [0.17, 1.0], [0.78, 1.0], [1.0, 0.0]], "alpha_2": [[0.0, 1.0]], "grow": [[0.0, 1.0, 1.0, 1.0], [1.0, 1.0, 1.2, 1.0]], "colour": [[0.0, 1.0, 0.228, 0.0]], "colour_2": [[0.0, 1.0, 0.059, 0.0]], "combine": "mix", "mix": true, "loop": true, "path": [[0, 0.0, -140.0, 0.0]], "picture": {"file": "made/pictures/fxpt_0_mask003_m-r.png", "across": 1, "down": 1, "frames": 1, "linear": true}}]}}"#).expect("153's lights read");
+        let corners = |lens: f32| {
+            let lens = lens.to_radians();
+            let mut cards = m.sprites(200., |_, _| Anchor { pos: [0.; 3], yaw: 0. });
+            cards.iter_mut().for_each(|s| paste(s, lens));
+            cards.iter().map(|s| {
+                assert!(s.lens && !s.view);
+                let half = s.pos[2] * (lens * 0.5).tan();
+                let at = |k: usize, side: f32| (s.pos[k] + side * s.size[k]) / half;
+                (s.emitter, [at(0, -0.5), at(0, 0.5), at(1, -0.5), at(1, 0.5)])
+            }).collect::<Vec<_>>()
+        };
+        let (at_screen, blast) = (corners(30.), corners(20.));
+        assert!(blast.len() == at_screen.len() && blast.iter().any(|c| c.0 == 0) && blast.iter().any(|c| c.0 == 1), "{blast:?}");
+        for (a, b) in at_screen.iter().zip(&blast) {
+            assert!(a.1.iter().zip(b.1).all(|(a, b)| (a - b).abs() < 1e-3), "{a:?} and {b:?}");
+        }
+        for (_, [left, right, ..]) in blast.iter().filter(|c| c.0 == 1) {
+            assert!(*left <= -16. / 9. && *right >= 16. / 9., "{left} {right}");
+        }
+    }
+
     #[test]
     fn no_end_of_leech_life_s_fangs_lies_in_the_picture() {
         let text = r#"{"format":1,"move":{"rate":60,"end":214,"steps":[

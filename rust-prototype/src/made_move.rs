@@ -3957,6 +3957,20 @@ mod mesh_start_tests;
 
 #[cfg(test)]
 mod tests {
+    /// BUG-5e1a7c36 (design/explosion-clouds-design-1231.md section 4): 153's own `smoke_any` row and set. The part goes on to its step's
+    /// end: three dozen clouds on the half disc before the user, not one dozen.
+    #[test]
+    fn explosion_s_smoke_goes_on_to_its_step_s_end() {
+        let m = Made::parse(r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":340,"steps":[{"at": 157, "to": 272, "do": "particle", "handle": 5, "file": "ew153_df_hit_under.ptcl"},{"at": 157, "to": 157, "do": "particle_place", "handle": 5, "who": 0, "node": 0, "pos": [0.0, 2.0, 0.0], "rate": 100, "ease": 0},{"at": 157, "to": 157, "do": "particle_scale", "handle": 5, "scale": [1.6, 1.6, 1.6], "relative": 0, "ease": 0},{"at": 157, "to": 157, "do": "particle_turn", "handle": 5, "rot": [0.0, 0.0, 0.0], "relative": 1, "ease": 0},{"at": 203, "to": 242, "do": "particle_scale", "handle": 5, "scale": [1.1, 1.1, 1.1], "relative": 1, "ease": 0},{"at": 241, "to": 272, "do": "particle_scale", "handle": 5, "scale": [1.3, 1.3, 1.3], "relative": 1, "ease": 0}]},"files":{"ew153_df_hit_under.ptcl":[{"name": "smoke_any", "delay": 24, "duration": 5, "count": 5.0, "every": 5, "life": 48, "life_random": 0.5, "size": [60.0, 60.0, 60.0], "size_random": [0.3, 0.3, 0.3], "speed": 0.0, "push": 0.25, "direction": [0.0, 1.0, 0.0], "radius": [6.5, 6.5, 6.5], "position_random": 0.0, "follows": true, "fall": [0.0, 0.125, 0.0], "drag": 0.975, "blend": "over", "shape": "disc", "arc": 3.1416, "arc_from": -1.5708, "spread": 3.0, "outward": 0.5, "turn_random": 6.2832, "colour": [[0.04, 1.0, 0.407, 0.0], [0.11, 0.464, 0.007, 0.0], [0.25, 0.011, 0.0, 0.0]], "alpha": [[0.0, 0.0], [0.1, 1.0], [0.58, 1.0], [1.0, 0.0]], "alpha_2": [[0.0, 1.0]], "grow": [[0.0, 0.96, 0.96, 0.96], [0.38, 2.54, 2.54, 2.54], [1.0, 3.92, 3.92, 3.92]], "colour_2": [[0.0, 0.912, 0.025, 0.0]], "combine": "mix", "mix": true, "radius_over": [[0.0, 2.0, 2.0, 2.0], [30.0, 40.0, 40.0, 40.0], [60.0, 50.0, 50.0, 50.0]], "loop": true, "path": [[0, 0.0, -10.0, 0.0]], "soft": 0.3, "picture": {"file": "made/pictures/fxpt_2_smoke002_m.png", "across": 8, "down": 2, "frames": 16, "linear": true}}]}}"#).expect("153's smoke reads");
+        let at = |frame: f32| m.sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. });
+        let young = at(190.);
+        assert_eq!(young.len(), 10, "born at 181 and 186");
+        assert!(young.iter().all(|s| s.pos[0].hypot(s.pos[2]) < 5.2 && s.pos[2] > -0.01), "{:?}", young.iter().map(|s| s.pos).collect::<Vec<_>>());
+        assert!(at(223.).len() >= 30, "{}", at(223.).len());
+        // (the last is born at 271 and lives 48 frames at most)
+        assert!(at(321.).is_empty(), "{}", at(321.).len());
+    }
+
     /// BUG-5e1a7c1a: MEGAHORN's screen goes black, half back, black, half back, each command a frame into the next: both blacks are
     /// whole, and a fade the next one cuts off far from its end is left where it stands.
     #[test]
