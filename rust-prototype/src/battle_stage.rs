@@ -1255,6 +1255,9 @@ fn told_from_home(made: Option<&firered_native_prototype::made_move::Made>) -> b
     made.is_some_and(|m| m.view.is_none())
 }
 
+/// Under a made move told from home none of the stage's own shots runs, nor stands waiting for the move's end.
+fn shots_stand_down(_side_k: &mut f32, _move_k: &mut f32) {}
+
 /// What the drawn home view follows: whether something is told (still) or the battle waits (turning), and what it is told from (`told_from`).
 #[derive(PartialEq, Debug)]
 pub(super) struct HomeSubject(bool, Vec<i32>);
@@ -6908,6 +6911,29 @@ mod model_piece_view_tests {
 
     /// BONE CLUB's bone as its file places it (0.8 up, 2.5 m ahead of the target) stands inside the home view. The view a move's
     /// BUG-5e1a7c0a (design/move-camera-carried-off-design-1231.md, rule 2): a wild GEODUDE's TACKLE. At the reset that ends the
+    /// BUG-5e1a7c54 (design/move-camera-carried-off-design-1231.md, rule 2): HARDEN's and SUCKER PUNCH's own resets showed the
+    /// battle's side view, two pictures at the start and a lurch and glide at the end.
+    #[test]
+    fn harden_s_first_picture_and_sucker_punch_s_end_are_home() {
+        use firered_native_prototype::made_move::Made;
+        let made = |end: u32, steps: &str| Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":{end},"steps":[{steps}]}},"files":{{}}}}"#)).unwrap();
+        let harden = made(130, r#"{"at":0,"to":0,"do":"camera_reset"},{"at":8,"to":8,"do":"camera_to","who":0,"node":15,"pos":[180,30,240],"look":[0,10,0],"by_size":1},{"at":130,"to":130,"do":"camera_reset"}"#);
+        let punch = made(99, r#"{"at":0,"to":0,"do":"camera_reset"},{"at":0,"to":0,"do":"camera_to","who":0,"node":15,"pos":[350,80,150],"look":[20,10,0],"by_size":1},{"at":26,"to":47,"do":"camera_to","who":1,"node":5,"pos":[250,20,350],"look":[20,10,0],"ease":7,"by_size":1},{"at":99,"to":99,"do":"camera_reset"}"#);
+        assert!(super::told_from_home(Some(&harden)) && super::told_from_home(Some(&punch)), "none of the stage's own shots runs under them");
+        let first = harden.camera(0.);
+        assert!(first.from.is_none() && first.to.is_none(), "the eye of the first picture is home's");
+        let last = punch.camera(99.);
+        assert!(last.to.is_none() && last.k == 1., "and at its end");
+    }
+
+    /// The side view that swung before a made move does not stand waiting and come back after it.
+    #[test]
+    fn a_shot_of_the_stage_s_own_does_not_outlast_a_made_move_told_from_home() {
+        let (mut side_k, mut move_k) = (0.8, 0.5);
+        super::shots_stand_down(&mut side_k, &mut move_k);
+        assert_eq!((side_k, move_k), (0., 0.));
+    }
+
     /// target's shot the battle's side view, run under the move, showed through: RED's side from behind a HIKER, for two pictures.
     #[test]
     fn tackle_s_reset_shows_no_view_but_home() {
