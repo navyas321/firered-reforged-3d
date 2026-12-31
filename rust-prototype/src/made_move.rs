@@ -552,6 +552,8 @@ pub struct Emitter {
     pub points_added: bool,
     /// Let's Go: the emitter of this file whose turns by chance are this one's too (born together: our grouping).
     pub turns_with: Option<u32>,
+    /// Let's Go: the emitter of this file whose chance numbers, all of them, are this one's (block byte 0x757, a reading).
+    pub shares: Option<u32>,
     /// Let's Go, a card of two pictures kept apart: where each lies (`placed`); empty: the pictures of `slide`.
     pub places: Vec<Place>,
     /// Brilliant Diamond: `places`' steps are a life's, not a frame's.
@@ -3215,7 +3217,7 @@ impl Made {
         let mut first = births(grand, s.at - s.ahead + grand.delay, frame, last, keep);
         first.extend(trail(grand, s.at - s.ahead + grand.delay, frame, last, &|f| origin(f).0, keep));
         for (index, born) in first {
-            let gr = |d: u32| roll(s.handle, g.emitter as u32, index, d);
+            let gr = |d: u32| roll(s.handle, grand.shares.unwrap_or(g.emitter as u32), index, d);
             let life = grand.life_at(born - (s.at - s.ahead)) * (1. - grand.life_random * gr(0));
             let (start, end) = (born + life * g.at + parent.delay, born + life);
             let until = if g.at < 1. { end } else { f32::INFINITY };
@@ -3263,7 +3265,7 @@ impl Made {
     #[allow(clippy::too_many_arguments)]
     fn bear(&self, frame: f32, s: &Step, n: usize, e: &Emitter, of: &BornOf, parent: &Emitter, held: Vec<(u32, f32)>, origin: &dyn Fn(f32) -> ([f32; 3], f32), alive: &mut usize, out: &mut Vec<Sprite>) {
         for (index, born) in held {
-            let pr = |d: u32| roll(s.handle, of.emitter as u32, index, d);
+            let pr = |d: u32| roll(s.handle, parent.shares.unwrap_or(of.emitter as u32), index, d);
             let life = parent.life_at(born - (s.at - s.ahead)) * (1. - parent.life_random * pr(0));
             let hit = self.lands(s, parent, &pr, born, frame, life);
             if of.hit && hit.is_none() {
@@ -3335,7 +3337,7 @@ impl Made {
         // Over the guard's count the emitter is thinned over all its ages: cut at the count, the oldest alone were kept, and no
         // particle was seen young.
         let since = |f: f32| f - (s.at - s.ahead);
-        let living = fired.iter().filter(|(index, born)| e.endless || frame - born < e.life_at(since(*born)) * (1. - e.life_random * roll(s.handle, n as u32, *index, 0)) * e.stays()).count();
+        let living = fired.iter().filter(|(index, born)| e.endless || frame - born < e.life_at(since(*born)) * (1. - e.life_random * roll(s.handle, e.shares.unwrap_or(n as u32), *index, 0)) * e.stays()).count();
         // The emitter's own colours and alphas, as they are now: every living particle takes them.
         let own_colour: [f32; 3] = std::array::from_fn(|i| at_keys(&e.own_colour, since(frame), i + 1, 1.));
         let own_colour_2: [f32; 3] = std::array::from_fn(|i| at_keys(&e.own_colour_2, since(frame), i + 1, 1.));
@@ -3348,7 +3350,7 @@ impl Made {
         for (index, born) in fired {
             // (the second chance is the turn about the shape: in equal parts, each particle takes the next)
             // (9, 11, 12, 16 to 18 and 20 are the turns: a part born with another takes that one's)
-            let turner = |d: u32| e.turns_with.filter(|_| matches!(d, 9 | 11 | 12 | 16..=18 | 20)).unwrap_or(n as u32);
+            let turner = |d: u32| e.turns_with.filter(|_| matches!(d, 9 | 11 | 12 | 16..=18 | 20)).or(e.shares).unwrap_or(n as u32);
             // (a ball's parts stand on an even spiral: the height by the part's number, the turn by the golden share; the engine's own
             // table of points is not in the files, a reading)
             // (and in equal parts by a table, `points`: the particle takes its own point of it)
@@ -5058,6 +5060,20 @@ mod tests {
         let [first, second] = turns(r#","turns_with":0"#);
         assert_eq!((first.len(), &first), (3, &second));
         let [first, second] = turns("");
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn a_row_that_shares_its_sets_chance_numbers_is_born_where_the_first_is() {
+        let part = |more: &str| format!(r#"{{"count":3,"life":50,"size":[5,5,5],"shape":"sphere","radius":[30,30,30]{more}}}"#);
+        let places = |more: &str| {
+            let m = lone(&format!("{},{}", part(""), part(more)));
+            let of = m.sprites(1., |_, _| Anchor { pos: [0.; 3], yaw: 0. });
+            [0, 1].map(|n| of.iter().filter(|s| s.emitter == n).map(|s| s.pos).collect::<Vec<[f32; 3]>>())
+        };
+        let [first, second] = places(r#","shares":0"#);
+        assert_eq!((first.len(), &first), (3, &second));
+        let [first, second] = places("");
         assert_ne!(first, second);
     }
 
