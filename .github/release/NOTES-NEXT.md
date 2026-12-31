@@ -49,3 +49,4 @@ The truck by the S.S. ANNE rolls as you push it, house doors open as you walk in
 - The path at Mt. Ember's spa is pale sand, as in FireRed.
 - WILL-O-WISP and other flying moves keep their trail of flames or sparks the whole way.
 - Setup leaves more memory free for your other programs on a first install.
+- A legendary Pokemon stays in sight after you win or flee, until the screen has gone black.
