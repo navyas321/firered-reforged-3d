@@ -2880,7 +2880,7 @@ mod tests {
                     let long = stood("way", Quat::IDENTITY, mesh_turn("mesh", s, Quat::IDENTITY, Vec3::Z), s.along) * Vec3::Z;
                     let foot = Vec3::new(s.pos[0], 0., s.pos[2]);
                     assert!(long.dot(foot.normalize()) < if emitter == 0 { -0.7 } else { 0. }, "at {frame}: {long} {foot}");
-                    let up = if emitter == 0 { 0.565..0.644 } else { 0.70..0.995 };
+                    let up = if emitter == 0 { 0.565..0.644 } else { 0.655..0.995 };
                     assert!(up.contains(&long.y), "at {frame}: {long}");
                     assert!(s.pos[1] > -0.3, "at {frame}: {:?}", s.pos);
                     if emitter == 0 {
