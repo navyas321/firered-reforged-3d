@@ -3842,7 +3842,7 @@ def clear_of_columns(at, wide, low, high, columns):
     return round(near[0], 4) if near else at
 
 
-def furnished(zone, pieces, log, solid=None, held=(), columns=None):
+def furnished(zone, pieces, log, solid=None, held=(), columns=None, sitting=None):
     """(pieces, files, shut cells they stand in) for an added room FireRed furnishes and Let's Go has no copy of (dress.json `furnished`): Let's Go's own things
     of the nearest rooms on FireRed's plan (R15). A row: `cells` [x, z, w, d], the FireRed cells the thing stands on (made no wider or deeper
     than they are); `takes`, the shut cells that are floored under it in place of a wall block (else `cells`); `wall`: a flat thing on the
@@ -3891,6 +3891,11 @@ def furnished(zone, pieces, log, solid=None, held=(), columns=None):
             continue
         uri, used, _, _ = made
         room = (99 if row.get('wall') else d, w) if turn in (90, 270) else (w, 99 if row.get('wall') else d)      # for its own x and z
+        way = (sitting or {}).get((x, z))
+        if way and w == d == 1 and 'chair' in str(row.get('part')):      # who sits keeps FireRed's side: the chair turns to him (BUG-5e1a7c3d)
+            with open(os.path.join(pieces.world, uri), 'rb') as f:
+                turn = chair_turn(f.read(), way, turn)
+            room = (d, w) if turn in (90, 270) else (w, d)
         if 'rule' in row:
             sx, sz = (w, d) if kind == 'rug' else (min(w, d) * 0.85,) * 2 if kind == 'ball_mark' else (1, 1)
         else:
@@ -3918,6 +3923,36 @@ def furnished(zone, pieces, log, solid=None, held=(), columns=None):
         for cz in range(z, z + d):
             taken |= {(cx, cz) for cx in range(x, x + w) if cells[cz][cx] == '#'}
     return out, files, taken
+
+
+SIT_BACK = 0.75      # cells: what of a chair stands this high is its back (the game's seat_front, models.rs: its seat's top 0.4 and 0.35 over it)
+FACING = {'north': (0, -1), 'south': (0, 1), 'east': (1, 0), 'west': (-1, 0)}
+
+
+def chair_front(data, turn=0):
+    """The way one sits on the chair `data` (a piece's .glb) stood at `turn`: away from its back; None for a seat without one."""
+    high = [[sum(p[i] for p in three) / 3 for i in (0, 2)] for _, three in made_triangles(data, turn=turn) if sum(p[1] for p in three) / 3 >= SIT_BACK]
+    if not high:
+        return None
+    x, z = (sum(c[i] for c in high) / len(high) for i in (0, 1))
+    if max(abs(x), abs(z)) < 0.1:
+        return None
+    return (-1 if x > 0 else 1, 0) if abs(x) > abs(z) else (0, -1 if z > 0 else 1)
+
+
+def chair_turn(data, facing, turn):
+    """The turn of the chair `data` under one who faces `facing`: its back behind him; a seat without one keeps its row's `turn`."""
+    return next((t for t in (turn, 0, 90, 180, 270) if chair_front(data, t) == FACING.get(facing)), turn)
+
+
+def sitting_ways(zone, world, name):
+    """{cell: FireRed's facing} of those the layers seat in the added place `name`."""
+    path = os.path.join(world, 'layers', name + '.json')
+    if not os.path.isfile(path):
+        return {}
+    with open(path, encoding='utf-8') as f:
+        sits = json.load(f).get('sits', ())
+    return {tuple(t['cell']): t['facing'] for t in zone.get('spots', []) if t.get('event') in sits and t.get('facing')}
 
 
 CASE_ROCK = ('r004d0101', 1)      # the display case's rock: a small round boulder of Mt. Moon's
@@ -7984,7 +8019,7 @@ class Maker:
                         write(os.path.join(world, 'zones', name + '.json'), json.dumps(zone).encode())
                     by_layers = held_by_layers(zone, asked[name])
                     columns = (*dress['room_columns'], dress['room_wall'][2]) if dress.get('room_columns') and dress.get('room_wall') else None
-                    room, room_files, filled = furnished(zone, pieces, log, solid_rows, by_layers, columns)
+                    room, room_files, filled = furnished(zone, pieces, log, solid_rows, by_layers, columns, sitting_ways(zone, world, name))
                     if solid_rows and zone.get('kind') == 'room':
                         room, rows, moved_to = seated(zone, room, solid_rows, world, name, log)
                         filled = filled | moved_to
