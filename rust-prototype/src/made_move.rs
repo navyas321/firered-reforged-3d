@@ -3061,6 +3061,7 @@ impl Made {
             };
             // Stopped, it fires no more; what is in the air lives on, and what hangs on the set ends with the move's own stop (a
             // reading of Let's Go's film of TAKE DOWN: its comet is not seen after).
+            // A part its file marks to fade at a stop (`fade_out`) is not cut with the followers: it fades (BUG-5e1a7ca7, `stop_fade`).
             let stop = self.steps.iter().find(|p| p.what == "particle_stop" && p.handle == s.handle && p.at >= s.at);
             let last = stop.map_or(s.to, |p| p.at.min(s.to));
             let taken = stop.is_some_and(|p| p.on == 0 && p.at <= frame && p.at < s.to);
@@ -3077,7 +3078,7 @@ impl Made {
             let first = out.len();
             for (n, e) in emitters.iter().enumerate() {
                 // Past its step only what was born in it lives on, and nothing that was meant to stand as long as the step did.
-                if last < s.to && last <= s.at + e.delay || taken && self.goes_with(s, e, frame) || frame > s.to.max(s.at) && (e.life * (1. - e.life_random) > self.end || s.to <= s.at + e.delay) {
+                if last < s.to && last <= s.at + e.delay || taken && e.fade_out.is_none() && self.goes_with(s, e, frame) || frame > s.to.max(s.at) && (e.life * (1. - e.life_random) > self.end || s.to <= s.at + e.delay) {
                     continue;
                 }
                 self.emit(frame, s, n, emitters, &origin, last.min(s.to.max(s.at)), &mut out);
