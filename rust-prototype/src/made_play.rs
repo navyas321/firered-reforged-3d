@@ -33,8 +33,8 @@ const POINTS: [(usize, &str, &str); 14] = [
 /// The one switch of the table's names: off, each number takes only the bone it took before.
 const GAMES_NAMES: bool = true;
 
-/// BUG-c6de142b: within one Diamond set an added part is drawn over its laid-over parts of the same order (a reading: in the game's own
-/// frames the glow's light lies on FLAME WHEEL's wings). Off: their turn falls to the depth sort.
+/// BUG-c6de142b, D-2331: within one Diamond set an added part is drawn after all its laid-over parts of the same order, wherever they
+/// stand (`under_added`; FLAME WHEEL's glow lies over its flames in the game's own frames). Off: their turn falls to the depth sort.
 const ADDED_LAST: bool = true;
 
 /// A model's node, `value` of it kept at each number it stands for: the game's name for the number goes ahead of the bone it took
@@ -2101,7 +2101,8 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
     }
     let tied = tied_order(&sprites);
     let lifted = if world { vec![None; sprites.len()] } else { lifts(&sprites, &tied, &covers, camera) };
-    for (((mut s, files), tied), lifted) in sprites.into_iter().zip(tied).zip(lifted) {
+    let last = under_added(&sprites, &tied, &covers, camera);
+    for ((((mut s, files), tied), lifted), last) in sprites.into_iter().zip(tied).zip(lifted).zip(last) {
         let Some(emitter) = files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
         let Some(picture) = emitter.picture.as_ref() else { continue };
         let strip = !s.strip.is_empty();
@@ -2264,14 +2265,13 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, s.dissolve.map_or_else(|| if worn_as[0] > 0 || emitter.ice.len() == 4 { f32::from(worn_as[1]) / 64. } else { 1. }, |d| d.1)), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if s.dissolve.is_some() { 5. } else if emitter.ice.len() == 4 { 4. } else if light.is_some() { 3. } else { f32::from(combine as u8) }, if s.screen { 2. } else { 0. }, emitter.alpha_ref.map_or_else(|| f32::from(worn_as[0].max(u8::from(s.cut))), |r| -r)), lie: one, over, wrap, join: Some(joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none()))).map(|j| Vec4::new(j.x, past_one(j.y, s.screen), j.z, j.w)).unwrap_or_default() + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), f32::from(u8::from(emitter.signed))), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), emitter.picture_power), places: at_second(places) + Vec4::new(0., 0., sphere_place(&emitter.sphere), f32::from(u8::from(emitter.places_on_sheet))), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap, plus: Vec4::from(s.plus), bodies: [Vec4::ZERO; 4], floors: Vec4::ZERO, kill: Vec4::new(emitter.alpha_test, f32::from(u8::from(emitter.points_added)), f32::from(u8::from(emitter.cover)), emitter.tone), norml: Vec4::new(emitter.rim[0], emitter.rim[1], f32::from(u8::from(emitter.normal)), 0.), dis: s.dissolve.map_or(Vec4::ZERO, |([j, k, m], _, own)| Vec4::new(j, k, m, own)), water_x: s.water.map_or(Vec4::ZERO, |w| w[0].into()), water_z: s.water.map_or(Vec4::ZERO, |w| w[1].into()), water_y: s.water.map_or(Vec4::ZERO, |w| w[2].into()), over_cell, lit_rim: emitter.lit_rim.map_or(Vec4::ZERO, Vec4::from) };
                     TwoColour { particle, picture: image, worn, shine, last, through: s.through, inside: emitter.inside && emitter.mesh.is_some(), near: emitter.near && emitter.mesh.is_some(), blend: s.blend, depth: depth.clone(), order: 0. }
             };
-            let over_its_set = ADDED_LAST && s.screen && matches!(s.blend, Blend::Add | Blend::Screen)
-                && files.get(&s.file).is_some_and(|set| set.iter().any(|e| e.blend == Blend::Over && e.order == emitter.order));
+            let over_its_set = last.is_some();
             let material = if s.file_place.is_none() && cover.is_none() && lifted.is_none() && tied.is_none() && emitter.order == 0 && !over_its_set {
                 made.two.entry(state.clone()).or_insert_with(|| twos.add(build())).clone()
             } else {
-                let order = order_bias(camera, s.file_place, cover, s.emitter, place.translation) + tied.unwrap_or(0.) + said_bias(emitter.order) + if over_its_set { 0.005 } else { 0. };
+                let order = order_bias(camera, s.file_place, cover, s.emitter, place.translation) + tied.unwrap_or(0.) + said_bias(emitter.order);
                 // (never under what its set's turn lays it over)
-                let order = lifted.map_or(order, |to| order.max(to - view_depth(camera, place.translation)));
+                let order = lifted.or(last).map_or(order, |to| order.max(to - view_depth(camera, place.translation)));
                 // (to the millimetre: a material is rewritten only where it changes)
                 let at = (order * 1000.).round() as i32;
                 let key = (s.file.clone(), s.emitter, part);
@@ -2469,6 +2469,28 @@ fn tied_order<'a>(sprites: &[(made_move::Sprite, &'a std::collections::HashMap<S
         *at.entry(*place).or_default() += 1;
     }
     sprites.iter().zip(&shared).map(|((s, _), place)| place.filter(|p| at[p] > 1).map(|_| 0.01 * s.emitter as f32)).collect()
+}
+
+/// For each added part of a Diamond move, the view depth it is drawn at or past: 0.005 over the nearest drawn of its set's
+/// covering parts of the same order number; none where its set has none (D-2331). A trail has no one place and counts for none.
+fn under_added(sprites: &[(made_move::Sprite, &HashMap<String, Vec<made_move::Emitter>>)], tied: &[Option<f32>], covers: &HashMap<String, Vec<(usize, f32)>>, camera: &Transform) -> Vec<Option<f32>> {
+    let of = |s: &made_move::Sprite, files: &HashMap<String, Vec<made_move::Emitter>>| files.get(&s.file).and_then(|f| f.get(s.emitter)).filter(|_| ADDED_LAST && s.screen).map(|e| e.order);
+    let mut nearest: HashMap<(&str, i32, Option<(usize, u32, u32)>), f32> = HashMap::new();
+    for ((s, files), tied) in sprites.iter().zip(tied) {
+        let Some(order) = of(s, files) else { continue };
+        let Some(emitter) = files[&s.file].get(s.emitter).filter(|e| e.picture.is_some()) else { continue };
+        if s.blend != Blend::Over || s.lens || !s.strip.is_empty() || shows_nothing(s.rgba[3], s.erode, 1.) {
+            continue;
+        }
+        let place = if emitter.mesh.is_none() { drawn(&emitter.draw, emitter.pivot, false, s, camera.rotation).translation } else { Vec3::from(s.pos) };
+        let cover = cover_of(s, files, emitter, *tied, covers);
+        let at = view_depth(camera, place) + order_bias(camera, s.file_place, cover, s.emitter, place) + tied.unwrap_or(0.) + said_bias(order);
+        nearest.entry((s.file.as_str(), order, s.turn_of)).and_modify(|n| *n = n.max(at)).or_insert(at);
+    }
+    sprites.iter().map(|(s, files)| {
+        let order = of(s, files).filter(|_| matches!(s.blend, Blend::Add | Blend::Screen))?;
+        nearest.get(&(s.file.as_str(), order, s.turn_of)).map(|at| at + 0.005)
+    }).collect()
 }
 
 fn view_depth(camera: &Transform, p: Vec3) -> f32 {
