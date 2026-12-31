@@ -852,6 +852,7 @@ def test_rapid_spin_s_pictures_run(tmp_path):
 
 def test_a_world_part_takes_the_share_of_its_sets_speed_its_module_says():
     """BUG-5e1a7c56 (design/flame-wheel-middle-1231.md): FLAME WHEEL's clumps are born with the wheel's own speed."""
+    from test_move_particles import constant, system
     def carry(share, space, on=True):
         module = {'enabled': on, 'm_Mode': 0, 'm_Curve': constant(share)}
         return bd_particles.emitter('made', dict(system(), moveWithTransform=space, InheritVelocityModule=module)).get('carry')
