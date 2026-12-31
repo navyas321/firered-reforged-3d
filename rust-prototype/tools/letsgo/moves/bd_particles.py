@@ -1816,6 +1816,60 @@ def stand(e, chain):
     return e
 
 
+def carried_by_clips(bundles):
+    """{game object's id: (its parent's id, [(x, y, z) a frame])}: how far the clip of an enabled Animator (its controller's first) has
+    carried an object from where it rests, in its parent's space and Unity's metres (BUG-5e1a7c35: EARTH POWER's slabs sink so)."""
+    import bdsp_clips
+    trees = [bundles.typetree(o) for o in bundles.of_type('Transform')]
+    at = {o.path_id: bundles.typetree(o) for o in bundles.of_type('Transform')}
+    named = {o.path_id: bundles.typetree(o).get('m_Name', '') for o in bundles.of_type('GameObject')}
+    by_go = {t['m_GameObject']['m_PathID']: t for t in trees}
+    over = {go: at[t['m_Father']['m_PathID']]['m_GameObject']['m_PathID'] for go, t in by_go.items() if t['m_Father']['m_PathID'] in at}
+    out = {}
+    for o in bundles.of_type('Animator'):
+        held = bundles.typetree(o)
+        controller = held.get('m_Enabled') and bundles.ref(o, held['m_Controller'])
+        clips = controller and bundles.typetree(controller).get('m_AnimationClips')
+        found = clips and bundles.ref(controller, clips[0])
+        if not found:
+            continue
+        clip, top = bdsp_clips.Clip(bundles.typetree(found)), held['m_GameObject']['m_PathID']
+        under = {}      # the binding's path hash -> game object
+        for go in by_go:
+            path, up = [], go
+            while up is not None and up != top:
+                path.insert(0, named.get(up, ''))
+                up = over.get(up)
+            if up == top:
+                under[bdsp_clips.crc_path('/'.join(path))] = go
+        samples = [clip.sample(min(clip.stop, clip.start + f / RATE)) for f in range(int(math.ceil((clip.stop - clip.start) * RATE - 1e-6)) + 1)]
+        for hashed, go in under.items():
+            if not all('pos' in s.get(hashed, {}) for s in samples):
+                continue
+            rest = by_go[go]['m_LocalPosition']
+            moved = [tuple(s[hashed]['pos'][i] - rest[a] for i, a in enumerate('xyz')) for s in samples]
+            if any(abs(v) > 1e-4 for d in moved for v in d):
+                out[go] = over.get(go), moved
+    return out
+
+
+def carried(e, moved, parent):
+    """`e` (standing at its one resting place) with a key a frame of where the clip has `moved` its object, through its parents' turn and
+    scale (`parent`, a `chains` row or none). The player counts a `path` from the emitter's start: its delay is taken off."""
+    _place, turn, scale = parent or ((0, 0, 0), (0.0, 0.0, 0.0, 1.0), (1.0, 1.0, 1.0))
+    rest = e.get('path', [[0, 0.0, 0.0, 0.0]])
+    if len(rest) != 1:
+        return
+    delay = e.get('delay', 0)
+    keys = []
+    for frame, d in enumerate(moved):
+        if frame >= delay:
+            v = _turned_by(turn, [d[i] * scale[i] for i in range(3)])
+            keys.append([_n(frame - delay)] + [round(b + c * UNIT * m, 4) + 0.0 for b, c, m in zip(rest[0][1:], v, (-1, 1, 1))])
+    if keys:
+        e['path'] = keys
+
+
 def switched_off(bundles):
     """The game objects that are switched off (`m_IsActive`), themselves or by one they hang under."""
     on = {o.path_id: bundles.typetree(o).get('m_IsActive', True) for o in bundles.of_type('GameObject')}
@@ -2067,6 +2121,13 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
     for i, _t, made in out:
         if at[i] in where and 'born_of' not in made:           # a child is born at its parent's particles
             stand(made, where[at[i]])
+    moved = carried_by_clips(bundles)
+    if moved:
+        stands = chains(bundles)
+        for i, _t, made in out:
+            if at[i] in moved and 'born_of' not in made:
+                parent, deltas = moved[at[i]]
+                carried(made, deltas, stands.get(parent))
     return fired
 
 

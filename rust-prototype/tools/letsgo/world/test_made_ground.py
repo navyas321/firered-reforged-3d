@@ -3317,3 +3317,31 @@ def test_what_was_seen_right_stands_as_it_is():
     assert made_ground.surface(thin, TOPS)[4, 4][0] == 0.51
 
 
+def _turning_terrace(foot=True):
+    """MT. EMBER (BUG-5e1a7bc1): a terrace that turns by a corner. Its south strip stands between the walk at its foot (1.50, west) and a
+    higher sand walk at its head (3.00, east); its north piece has the 1.50 walk alone."""
+    cells = ['#######',
+             '.######',
+             '.######',
+             '.###.#.' if not foot else '.####..',
+             '.####..',
+             '.####..',
+             '#######']
+    if not foot:
+        cells = [row if z < 3 else '#' + row[1:] for z, row in enumerate(cells)]
+    heights = [[150, 150, 150, 300, 300, 300, 300] for _ in cells]
+    marked = [[' '] * 7 for _ in cells]
+    for x, z in ((2, 1), (2, 2)):
+        marked[z][x], heights[z][x] = 'T', 150
+    for x, z in ((3, 3), (3, 4), (3, 5)):
+        marked[z][x], heights[z][x] = 'T', 300
+    zone = dict(cells=cells, heights=heights, tops=[''.join(r) for r in marked])
+    return zone, {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#'}
+
+
+def test_one_terrace_that_turns_by_a_corner_stands_at_one_height():
+    tops = made_ground.own_tops(*_turning_terrace())
+    assert {tops[c] for c in ((2, 1), (2, 2), (3, 3), (3, 4), (3, 5))} == {2.5}, tops
+    tops = made_ground.own_tops(*_turning_terrace(foot=False))      # no walk at its foot: as its own walk says
+    assert (tops[2, 2], tops[3, 3]) == (2.5, 4.0), tops
+
