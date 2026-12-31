@@ -2070,10 +2070,11 @@ impl Game {
             self.advance_motion(world);
         }
     }
-    /// Whether he is held at a door he has just gone through, either way: until the screen's darkness starts to lift.
+    /// Whether his keys wait for the picture: the screen is dark for a new place, whatever way took him there (door, stair, ladder, mat,
+    /// cave mouth), from the black's first frame until the light starts to come back (`fade::tell_the_game`; BUG-24511ded).
     pub(crate) fn door_held(&mut self) -> bool {
         self.door_arrival &= self.screen_held;
-        self.door_arrival
+        self.screen_held
     }
     /// The frame's input when no step is under way: a turn, a push, the spinner, A, or a step begun.
     fn control(&mut self, world: &World, input: Input) {
