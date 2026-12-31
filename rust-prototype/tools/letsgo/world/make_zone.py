@@ -1736,6 +1736,21 @@ class Pieces:
             self.made[key] = uri, worn(data), 0, True
         return self.made[key]
 
+    def snowed(self, uri, deep, scale):
+        """The snow on the rock piece `uri` (made_gates.Skin, `deep`: a name of SNOW_DEEP) as it stands at `scale`: in the rock's own
+        frame, so the rock's own row stands both (BUG-5e1a7c4b)."""
+        key = ('snowed', uri, deep, scale)
+        if key not in self.made:
+            triangles = [t for part in self.triangles(uri) if len(part) for t in part]
+            block = made_gates.Skin(triangles, made_gates.SNOW_DEEP[deep], made_gates.SNOW_THICK / scale, made_gates.SNOW_BAND / scale)
+            shape, settings, folder = made_gates.own('snow', 1, [('snow', block)])
+            data, _ = zone_glb(shape, settings, Pictures(self.world, folder), 'piece', {'piece': (0, 0, 1, 1)})
+            shutil.rmtree(folder, ignore_errors=True)
+            out = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+            write(os.path.join(self.world, out), data)
+            self.made[key] = out, worn(data), 0, True
+        return self.made[key]
+
     def tilted(self, kind, a, b):
         """by_rule()'s `kind`, laid along a face that rises `a` a cell east and `b` a cell south."""
         key = ('tilted', kind, a, b)
@@ -4210,17 +4225,26 @@ def mounds(zone, kind, pieces, log):
             out.append(dict(model=uri, at=[x + 0.5, round(floor - pieces.low.get(uri, 0) * scale, 4), z + 0.5], turn=0, scale=[scale, scale, scale]))
             files |= {uri, *used}
             taken.add((x, z))
-    if zone.get('zone', '').startswith(made_ice.SNOWED):      # FireRed's rocks there wear snow (BUG-5e1a7c4b)
-        for row in out[first_rock:]:
-            stood = [unseen.stood(t, row).reshape(-1, 3) for t in pieces.triangles(row['model']) if len(t)]
-            top = max(float(t[:, 1].max()) for t in stood)
-            # no wider than the rock is where the rim lies: a cap over a narrow head hung in the air
-            reach = max(max(abs(x - row['at'][0]), abs(z - row['at'][2])) for t in stood for x, y, z in t if y >= top - 0.2)
-            wide = round(min(1.0, max(0.45, float(reach) / 0.26)), 4)
-            cap, used, _, _ = pieces.by_rule('snow_cap')
-            out.append(dict(model=cap, at=[row['at'][0], round(top - 0.1, 4), row['at'][2]], turn=0, scale=[wide, 1, wide]))
-            files |= {cap, *used}
+    lumps = {tuple(c) for c in zone.get('snow_lumps_on_floor', ())}
+    snow, snow_files = snow_on(zone, out[first_rock:], pieces, lumps)
+    out += snow
+    files |= snow_files
     return out, files, taken
+
+
+def snow_on(zone, rocks, pieces, lumps):
+    """(pieces, files) of the snow on the rock rows `rocks` of a place FireRed draws icy (made_ice.SNOWED), else none: each rock's own
+    top pushed out, stood by the rock's own row. A rock on a cell of `lumps` (FireRed's white lump with a blue foot; every rock on the
+    snow) is white further down than a capped one (BUG-5e1a7c4b)."""
+    out, files = [], set()
+    if not zone.get('zone', '').startswith(made_ice.SNOWED):
+        return out, files
+    for row in rocks:
+        deep = 'lump' if (math.floor(row['at'][0]), math.floor(row['at'][2])) in lumps else 'cap'
+        uri, used, _, _ = pieces.snowed(row['model'], deep, row['scale'][0])
+        out.append(dict(model=uri, at=list(row['at']), turn=row['turn'], scale=list(row['scale'])))
+        files |= {uri, *used}
+    return out, files
 
 
 def rock_skin(lone, slate):
@@ -4230,10 +4254,10 @@ def rock_skin(lone, slate):
     return [skin] if skin else []
 
 
-def top_rocks(zone, kind, pieces, tops, taken):
+def top_rocks(zone, kind, pieces, tops, taken, marks=()):
     """(pieces, files) of the boulders on a made cave's tops: a shut cell three steps from the nearest cell that is not shut takes one of
     the kind's own (dress.json `lone`) where x + z is even, one farther in where x and z both are, sunk a tenth into its top; none where
-    `taken`."""
+    `taken`, nor on a cell of `marks` (marks_of(): FireRed draws a flat thing there, which keeps its cell, R15)."""
     with open(DRESS, encoding='utf-8') as f:
         lone = json.load(f)['kinds'].get(kind, {}).get('lone')
     if not lone or zone.get('kind') != 'cave':
@@ -4244,7 +4268,8 @@ def top_rocks(zone, kind, pieces, tops, taken):
     edge = made_ground.summit_edge(zone)
     slate = {tuple(c) for c in zone.get('slate', ())}
     out, files = [], set()
-    taken = set(taken) | {tuple(c) for c in zone.get('fall_shut', ())}      # a fall's shut cells are water: a rock hung in it (BUG-5e1a7be2)
+    taken = set(taken) | {(x, z) for x, z, _ in marks}
+    taken |= {tuple(c) for c in zone.get('fall_shut', ())}      # a fall's shut cells are water: a rock hung in it (BUG-5e1a7be2)
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
             if c != '#' or (x, z) in taken or edge is not None and z > edge:      # no rock stands on a summit's flank
@@ -4260,7 +4285,9 @@ def top_rocks(zone, kind, pieces, tops, taken):
             out.append(dict(model=uri, at=[x + 0.5, round(half[2 * x, 2 * z][0] - 0.1 - pieces.low.get(uri, 0) * scale, 4), z + 0.5],
                             turn=(x + z) % 4 * 90, scale=[scale] * 3))
             files |= {uri, *used}
-    return out, files
+    # a rock on the snow is white down to its blue foot
+    snow, snow_files = snow_on(zone, out, pieces, {(math.floor(r['at'][0]), math.floor(r['at'][2])) for r in out})
+    return out + snow, files | snow_files
 
 
 STRETCHED_MARKS = ('door_mat', 'blue_carpet', 'floor_blot', 'pebble_heap')      # one piece over a run of cells; every other mark is one a cell
@@ -4311,6 +4338,37 @@ def level_box(faces, x, z, w, d, top, half_w, half_d, step=16):
         return None
     x0, z0, x1, z1 = best[1]
     return best[1] if min(x1 - x0, z1 - z0) >= LEVEL_LEAST else None
+
+
+MARK_IN = 0.0625      # cells (one step of level_box's raster): how far a raised mark stands in from an edge of its level top
+
+
+def level_at(faces, px, pz, top):
+    """Whether a level face at the height `top` lies under the point (px, pz)."""
+    for face in faces:
+        if any(abs(p[1] - top) > 0.03 for p in face):
+            continue
+        inside = False
+        for k in range(len(face)):
+            a, b = face[k], face[(k + 1) % len(face)]
+            if (a[2] > pz) != (b[2] > pz) and px < a[0] + (pz - a[2]) / (b[2] - a[2]) * (b[0] - a[0]):
+                inside = not inside
+        if inside:
+            return True
+    return False
+
+
+def drawn_in(faces, box, top):
+    """`box` (x0, z0, x1, z1) drawn in by MARK_IN on each side that is an edge: the ground just past it is not level at `top` (a brink,
+    or a higher wall's foot)."""
+    x0, z0, x1, z1 = box
+    spots = [(k + 0.5) / 5 for k in range(5)]
+    edge = lambda points: not all(level_at(faces, px, pz, top) for px, pz in points)
+    west = edge([(x0 - 0.03, z0 + (z1 - z0) * t) for t in spots])
+    east = edge([(x1 + 0.03, z0 + (z1 - z0) * t) for t in spots])
+    north = edge([(x0 + (x1 - x0) * t, z0 - 0.03) for t in spots])
+    south = edge([(x0 + (x1 - x0) * t, z1 + 0.03) for t in spots])
+    return x0 + MARK_IN * west, z0 + MARK_IN * north, x1 - MARK_IN * east, z1 - MARK_IN * south
 
 
 LEVEL_LEAST = 0.25      # cells: a level strip narrower than this holds no mark (the cell's ground is a ridge)
@@ -4380,10 +4438,12 @@ def ground_marks(zone, marks, tops, pieces):
                 half_d = d * max(abs(v) for b in boxes for v in b[4:])
                 box = level_box(faces, x, z, w, d, top, half_w, half_d)
                 if box:
-                    x0, z0, x1, z1 = box
+                    raised = any(isinstance(b, made_gates.Heap) for b in boxes)      # a lump stands in from the edge; a flat mark fills
+                    x0, z0, x1, z1 = drawn_in(faces, box, top) if raised else box
                     shrink = min(1.0, (x1 - x0) / (2 * half_w), (z1 - z0) / (2 * half_d))
-                    if shrink < 1:
+                    if shrink < 1 or raised and (x0, z0, x1, z1) != (x, z, x + w, z + d):
                         at = [round((x0 + x1) / 2, 4), at[1], round((z0 + z1) / 2, 4)]
+                    if shrink < 1:
                         scale = [round(w * shrink, 4), round(shrink, 4), round(d * shrink, 4)]
                 elif lies := largest_face(faces, x, z):      # no level ground at all: it lies along the cell's largest face
                     (x0, z0, x1, z1), slope, height = lies
@@ -7700,7 +7760,7 @@ class Maker:
                     placed_, worn_dress, taken = placed_ + houses + stall + room, worn_dress | their_files | stall_files | room_files, set(taken) | stocked
                     rocks = [r for r in rocks if (int(r['at'][0]), int(r['at'][2])) not in filled]      # where a row's thing stands, no mound
                     placed_, worn_dress, filled = placed_ + rocks, worn_dress | rock_files, filled | mounded
-                    far, far_files = top_rocks(zone, kind, pieces, made_ground.tops_of(dress), set(taken) | filled | housed)
+                    far, far_files = top_rocks(zone, kind, pieces, made_ground.tops_of(dress), set(taken) | filled | housed, marks_of(world, name))
                     placed_, worn_dress = placed_ + far, worn_dress | far_files
                     sea, sea_files = sea_rocks(zone, dress, pieces, log)
                     placed_, worn_dress = placed_ + sea, worn_dress | sea_files
