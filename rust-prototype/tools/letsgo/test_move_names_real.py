@@ -81,7 +81,8 @@ def test_seismic_toss_lands_on_the_lower_tracks_rows():
 @pytest.mark.skipif(not (ROMFS and os.path.isdir(SEQUENCES)), reason="needs the player's Let's Go files")
 def test_every_move_plays_one_track_s_records_all_of_them():
     """A pair's two tracks repeat the whole script (camera, particle scale, places: reports/camera-track-pairs-facts-1228.md). Camera from one
-    and the rest from the other is neither."""
+    and the rest from the other is neither. A move that holds the one-target track 10 plays it whole, so 13, 112, 113 and 114 all go
+    (`far_cameras`, rule T)."""
     paired, mixed = 0, []
     for path in sorted(glob.glob(os.path.join(SEQUENCES, 'ew*.bseq'))):
         with open(path, 'rb') as f:
@@ -97,6 +98,7 @@ def test_every_move_plays_one_track_s_records_all_of_them():
         paired += 1
         move = {'steps': list(steps)}
         made.far_cameras(move)
-        if move['steps'] != [s for s in steps if s.get('variant') not in [n + 1 for n in low]]:
+        gone = {n + 1 for n in low} | ({13, 112, 113, 114} if any(s.get('variant') == 10 for s in steps) else set())
+        if move['steps'] != [s for s in steps if s.get('variant') not in gone]:
             mixed.append(name)
     assert paired >= 50 and not mixed, (paired, mixed)

@@ -149,6 +149,7 @@ const UNKNOWN_HEIGHT_M: f32 = 0.7;
 pub(super) fn setup(mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut images: ResMut<Assets<Image>>, mut assets: ResMut<Assets<StandardMaterial>>) {
     let kit = Kit::new(&mut meshes, &mut images);
     c.insert_resource(LookScenes::default());
+    c.insert_resource(made_play::HeldModels::default());
     c.insert_resource(Materials::new(&mut assets));
     c.insert_resource(DrawStats::default());
     c.insert_resource(kit);
@@ -157,8 +158,11 @@ pub(super) fn setup(mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut image
 /// O4 (MO-37): for a player with Let's Go, asks for the pictures and effect models of the dressed rows of the moves of those in the
 /// battle (and of the look playing: a move called by another), from the files Setup made; lets them go when the battle's screen goes.
 /// Before this every move's were loaded at the game's start (378 MB, held twice). Without Let's Go there are none.
-pub(super) fn hold_look_files(screen: Res<battle_screen::Screen>, director: Res<battle_director::Director>, mut kit: ResMut<Kit>, mut mats: ResMut<Materials>, mut scenes: ResMut<LookScenes>, server: Res<AssetServer>) {
+pub(super) fn hold_look_files(screen: Res<battle_screen::Screen>, director: Res<battle_director::Director>, mut kit: ResMut<Kit>, mut mats: ResMut<Materials>, mut scenes: ResMut<LookScenes>, server: Res<AssetServer>, mut held: ResMut<made_play::HeldModels>) {
     if !screen.active {
+        if !held.0.is_empty() {
+            held.0.clear();
+        }
         if !kit.external.is_empty() || !scenes.0.is_empty() {
             kit.external.clear();
             scenes.0.clear();
@@ -177,6 +181,9 @@ pub(super) fn hold_look_files(screen: Res<battle_screen::Screen>, director: Res<
         }
         for file in models {
             scenes.0.entry(format!("letsgo_effects/{file}")).or_insert_with_key(|path| server.load(GltfAssetLabel::Scene(0).from_asset(path.clone())));
+            if !held.0.contains_key(file) {
+                held.0.insert(file.to_string(), made.looks(file));
+            }
         }
         for (file, clip) in made.motions_drawn() {
             scenes.1.entry(format!("{file}#{clip}")).or_insert_with(|| server.load(GltfAssetLabel::Animation(clip).from_asset(format!("letsgo_effects/{file}"))));
