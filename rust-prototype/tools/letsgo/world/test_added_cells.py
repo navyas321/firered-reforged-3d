@@ -496,3 +496,16 @@ def test_a_cut_corner_tile_over_water_is_a_slanting_coast_cell(tiles, sets):
     table = added_cells.table(p, zone(rows))
     assert sorted(table['slants']) == [[1, 1, 1], [2, 1, -1]], table.get('slants')
 
+
+def test_a_worn_patch_of_three_by_two_tiles_is_sand_with_the_patch_listed_and_no_cell_cut_out():
+    """BUG-5e1a7c34, Tanoby Key: FireRed draws one ragged brown patch on the sand (tiles 301 304 300 over 2FD 287 2FB) under a ledge's lip;
+    laid by whole cells it was a brown slab with a square of sand cut out of its middle."""
+    block = ((0x301, 0x304, 0x300), (0x2FD, 0x287, 0x2FB))
+    lip = (0x2BE, 0x2C2, 0x2BF)
+    tiles = {(x, z): 0x2FC for x in range(5) for z in range(5)}
+    tiles.update({(1 + i, 2): t for i, t in enumerate(lip)})
+    tiles.update({(1 + i, 3 + j): t for j, row in enumerate(block) for i, t in enumerate(row)})
+    made = place(['.....'] * 5, {(x, 2): DROP_SOUTH for x in (1, 2, 3)}, tiles, tilesets=('primary/general', 'secondary/digletts_cave'))
+    got = added_cells.table(dict(made, id='tanoby_key'), zone(['.....', '.....', '.vvv.', '.....', '.....'], 'cave'))
+    assert got['worn_patches'] == [[1, 3]]
+    assert {kind_of(got, x, z) for x in range(5) for z in range(5)} == {'sand'}

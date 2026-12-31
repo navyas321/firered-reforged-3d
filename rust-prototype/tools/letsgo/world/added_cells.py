@@ -31,6 +31,10 @@ SAND_TILES = {'primary/general': frozenset((0x1E5, 0x1E6, 0x1E7)),
 # Tanoby Key's floor is sand in Diglett's Cave's tiles, the plain patch and its edges to the dirt (BUG-5e1a7c34); Diglett's Cave's two
 # entrances draw a few too.
 SAND_TILES['secondary/digletts_cave'] = frozenset((0x2F3, 0x2F4, 0x2F5, 0x2FB, 0x2FC, 0x2FD, 0x303, 0x304, 0x305))
+# FireRed's ragged patch of brown earth on a cave's sand, three tiles by two, north row then south: it is drawn on the sand, so its cells
+# are sand and the patch is laid as a mark of its own outline (BUG-5e1a7c34, Tanoby Key: laid by whole cells it was a hard slab with a square
+# of sand cut out of it).
+WORN_PATCHES = {'secondary/digletts_cave': ((0x301, 0x304, 0x300), (0x2FD, 0x287, 0x2FB))}
 # A half-round blue pool at a wall's foot, two tiles wide, west then east: Ruby Path's (BUG-5e1a7c34).
 WALL_POOLS = {'secondary/mt_ember': (0x2F6, 0x2F7)}
 # The yellow-green growth FireRed draws on an icy cave's floor, in Seafoam's tiles: walked and met as the floor, another ground to the eye
@@ -478,6 +482,17 @@ def table(place, zone):
     walked = {(x, z) for x, z in every if rows[z][x] not in '#~ '}
     ledges = {(x, z): DROPS[rows[z][x]] for x, z in walked if rows[z][x] in DROPS}
     kinds = {c: _ground(place, zone, *c) for c in walked}
+    worn = []
+    for tileset in place.get('tilesets') or ():
+        if tileset in WORN_PATCHES:
+            block = WORN_PATCHES[tileset]
+            worn += [[x, z] for z in range(height - 1) for x in range(width - 2)
+                     if all(place['cells'][(z + j) * width + x + i] & METATILE == block[j][i] for j in range(2) for i in range(3))]
+    kinds.update({(x + i, z + j): 'sand' for x, z in worn for j in range(2) for i in range(3) if (x + i, z + j) in walked})
+    if zone.get('kind') == 'cave':      # a ledge's lip is drawn over the sand it lies in: between sand its cell is sand
+        for (x, z), (dx, dz) in ledges.items():
+            if kinds.get((x - dx, z - dz)) == 'sand' and kinds.get((x + dx, z + dz)) == 'sand':
+                kinds[x, z] = 'sand'
     kinds.update({c: 'ladder_up' for c in _up_ladders(place) if kinds.get(c) == 'ladder'})
     # a cave's mouth has no ground of its own: it wears what leads into it (past a flight), where that is sand or rock
     for x, z in [c for c in walked if place['behaviors'][c[1] * width + c[0]] == MB_CAVE_DOOR]:
@@ -566,6 +581,8 @@ def table(place, zone):
         out['slabs'] = lying_plates
     if hung_plates:
         out['wall_slabs'] = hung_plates
+    if worn:
+        out['worn_patches'] = worn
     if rocks:
         out['searocks'] = [list(c) for c in sorted(rocks, key=lambda c: (c[1], c[0]))]
     kept_by = place.get('tilesets') or ()
