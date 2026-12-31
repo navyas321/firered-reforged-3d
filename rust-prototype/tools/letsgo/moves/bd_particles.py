@@ -602,7 +602,25 @@ def renderer_said(e, renderer):
         e['stretch'] = [_n(renderer.get('m_LengthScale', 1.0)), _n(renderer.get('m_VelocityScale', 0.0) * RATE)]
 
 
+def falls(keys):
+    """Whether a sheet's cell keys run back: from a later cell to an earlier one."""
+    return bool(keys) and keys[0][1] > keys[-1][1]
+
+
+def _from_the_far_end(e, keys):
+    """A quarter-turned sheet counts its cells from the far end only where its curve falls (the reading was made for a falling curve: the
+    whole flame first). One that rises, or says none, plays as cut: HAMMER ARM's burst, fat flames first and specks last, ran backwards
+    (BUG-5e1a7bce)."""
+    if e.get('reversed') and not falls(keys):
+        del e['reversed']
+
+
 def sheet_said(e, sheet, picture):
+    _sheet_said(e, sheet, picture)
+    _from_the_far_end(e, e.get('frames_at'))
+
+
+def _sheet_said(e, sheet, picture):
     """The grid of a particle's sheet and how its cells are played. A stretched particle's grid is counted along its length, so its
     two counts are swapped and the quad's picture turned a quarter (a reading); with the picture's size (`picture`) the swap is made
     only where it gives square cells and the said grid does not; a stretched one square neither way is left to `settle`."""
@@ -1701,7 +1719,9 @@ def settle(files, grids):
             name, across, down = of
             ways = grids.get((name, across * down))
             if (ways == {(down, across)} or not ways and across == 1) and 'picture' in e:
-                e['picture'] = dict(e['picture'], across=down, down=across, quarter=True, reversed=True)
+                turned = dict(e['picture'], across=down, down=across, quarter=True, reversed=True)
+                _from_the_far_end(turned, turned.get('frames_at'))
+                e['picture'] = turned
             e['unread'] = [u for u in e['unread'] if u != 'sheet grid']
             if not e['unread']:
                 del e['unread']
