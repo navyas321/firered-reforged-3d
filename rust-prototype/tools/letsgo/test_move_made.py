@@ -2784,6 +2784,32 @@ def _sheet_block(kind, among, count=0, first=0):
     return bytes(b)
 
 
+def test_a_worn_sheet_plays_by_its_own_words():
+    """BUG-5e1a7c59, D-2360 A (WRAP's yellow bands frozen on the mask's cell): a second picture of more than one cell is told how
+    its own slot says it runs; FIRE BLAST's three parts, kind 0, stay on their first cell."""
+    def second(kind, count=0, among=0, table=(), every=0.0):
+        b = bytearray(0xb00)
+        at = lg_particle.SLOT_PATTERN + lg_particle.SLOT_PATTERN_STEP
+        struct.pack_into('<Q', b, lg_particle.SLOT_ID + lg_particle.SLOT_ID_STEP, 7)
+        struct.pack_into('<3f', b, at, count, every, among)
+        struct.pack_into('<%dI' % len(table), b, at + 0x10, *table)
+        struct.pack_into('<2f', b, lg_particle.SLOT_CELLS + lg_particle.SLOT_CELLS_STEP, 8, 1)
+        b[lg_particle.SLOT_REPEAT - 4 + lg_particle.SLOT_REPEAT_STEP] = kind
+        slot = lg_particle.slot_of(bytes(b), 1, {7: 'q'}, {'q': {'w': 128, 'h': 16}})
+        e = {'picture': {'file': 'pictures/p.png', 'second': {'file': 'pictures/q.png', 'across': 8, 'down': 1, 'frames': max(count, 1)}}}
+        made.worn_says(e, {1: slot.get('worn')})
+        return e['picture']['second']
+
+    def cell(picture, share):
+        return int([v for t, v in picture['frames_at'] if t <= share][-1] * 8)
+    assert cell(second(1, 8, table=range(8)), 0.45) == 3
+    assert cell(second(1, 5, table=(2, 3, 4, 5, 6)), 0.5) == 4, 'a table that ends short of the sheet'
+    held = second(0, 2, table=(0, 0))
+    assert (held['play'], held['first']) == ('held', 0)
+    assert (second(4, 0, among=4)['play'], second(4, 0, among=4)['among']) == ('random', 4)
+    assert (second(2, 8, table=range(8), every=3.0)['play'], second(3, 8, table=range(8), every=3.0)['play']) == ('clamp', 'loop')
+
+
 def test_a_sheet_that_plays_no_table_shows_the_cell_its_file_says():
     """BUG-5e1a7c42 (the flying fist of FIRE PUNCH and ICE PUNCH an empty outline): a sheet with no play showed any of its cells."""
     of = lambda *a: lg_particle.slot_of(_sheet_block(*a), 0, {7: 'p'}, {'p': {'w': 64, 'h': 16}}).get('rest')
