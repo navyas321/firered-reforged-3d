@@ -670,6 +670,18 @@ def rock_field(zone, way=None):
                 found = [f for _, f in found]
                 if found:
                     ring[x, z] = max(found, key=lambda f: (f[0], f[1] == 'rock', f[1]))
+            if not ring:
+                # every cell left was refused its neighbours (a bare cell walled in by its building's floor): asked again for good, the
+                # making never ended (five_island). The rock beside such a cell hands it its height after all
+                for x, z in todo:
+                    beside = [f for n in near(x, z) if (f := out.get(n) if n in patch else (tops[n], 'rock') if n in tops else None)]
+                    if beside:
+                        ring[x, z] = (max(f[0] for f in beside), 'rock')
+            if not ring:      # and with no rock beside any, each is the lid of its lowest neighbour (rule D)
+                for x, z in todo:
+                    levels = [f[0] for n in near(x, z) if (f := source(*n))] + [h for n in near(x, z) if (h := water(*n)) is not None]
+                    out[x, z] = (round((min(levels) if levels else heights[z][x] / 100) + KERB, 4), 'lid')
+                break
             out.update(ring)
             todo -= set(ring)
     filled(tops, out, near)

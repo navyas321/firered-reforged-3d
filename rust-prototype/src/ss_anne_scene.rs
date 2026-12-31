@@ -109,6 +109,43 @@ pub fn sheets_drawn(emitters: &mut serde_json::Value) {
 /// The cover of the water astern at its fullest.
 const WAKE_COVER: f32 = 0.8;
 
+/// Where a side sheet's foam stands over the sea, out of her centre line (cells): from where it meets the water to its top edge.
+const FOAM_BAND: [f32; 2] = [3.87, 4.53];
+
+/// Her side sheets as they are drawn beside rocks (BUG-5e1a7bb5, D-2334): where a rock's cell stands under a sheet there is no waterline
+/// for foam to lie on, so that cell's length of that side is left out. One placement for each stretch of each side that is kept, its
+/// cards held to it; with no rock under either sheet, the sheet itself, whole. She lies along the cells' rows (turned none or half round).
+pub fn sheets_held(sheen: crate::world_effects::Placed, rocks: &[crate::Cell]) -> Vec<crate::world_effects::Placed> {
+    const FAR: f32 = 100_000.;
+    let (way, z) = (sheen.turn.cos().signum(), sheen.at[2]);
+    let ends = [FOAM_FROM, FOAM_TO].map(|v| sheen.at[0] + way * (v - SIDE_SHOT_FIRST));
+    let (first, last) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
+    // (a cell's square is half a cell to each side of where the game has it)
+    let under = [-1.0_f32, 1.].map(|side| {
+        let (near, far) = (z + side * FOAM_BAND[0], z + side * FOAM_BAND[1]);
+        let (low, high) = (near.min(far), near.max(far));
+        let mut columns: Vec<i32> = rocks.iter().filter(|c| (c.1 as f32 + 0.5) > low && (c.1 as f32 - 0.5) < high).map(|c| c.0).collect();
+        columns.sort_unstable();
+        columns.dedup();
+        columns
+    });
+    if !under.iter().flatten().any(|c| (*c as f32 + 0.5) > first && (*c as f32 - 0.5) < last) {
+        return vec![sheen];
+    }
+    let mut out = Vec::new();
+    for (columns, across) in under.iter().zip([[-FAR, z], [z, FAR]]) {
+        let mut from = -FAR;
+        for (start, end) in columns.iter().map(|c| (*c as f32 - 0.5, *c as f32 + 0.5)).chain([(FAR, FAR)]) {
+            if start > from && start > first && from < last {
+                let water = Some([[from, start, 0., 0.], [across[0], 0., across[1], 0.], [0., 0., 1., 1.]]);
+                out.push(crate::world_effects::Placed { water, ..sheen.clone() });
+            }
+            from = end;
+        }
+    }
+    out
+}
+
 /// Task_SSAnneFinish's wait, in frames.
 pub const FINISH_FRAMES: u32 = 40;
 /// The boat has gone when its x on the screen is below this (pixels).
@@ -355,6 +392,46 @@ mod tests {
             // (leaning 0.6109 out, its middle 1.1 under the sea)
             let meets = (card.pos[2] - ship[2]).abs() + 0.6109_f32.tan() * (-0.5 - card.pos[1]);
             assert!((3.8..=4.0).contains(&meets), "meets the sea {meets} out");
+        }
+    }
+
+    /// Whether her foam is drawn at a point of the ground: by one of the placements, whose box, if it has one, holds the point.
+    fn foam_at(drawn: &[crate::world_effects::Placed], x: f32, z: f32) -> usize {
+        drawn.iter().filter(|p| p.water.is_none_or(|[along, across, up]| up[2] == 1. && up[3] == 1. && x >= along[0] && x < along[1] && z >= across[0] && z < across[2])).count()
+    }
+
+    /// BUG-5e1a7bb5, D-2334: where a rock's cell stands under one of her side sheets there is no waterline for foam to lie on: that
+    /// length of that side is left out, a cell at a time, and no other.
+    #[test]
+    fn her_foam_is_left_out_where_a_rock_s_cell_stands_under_the_sheet() {
+        // As the harbour has her: her centre line at z 24.5665, so a sheet's foot and top lie 3.87 and 4.53 out, over rows 20 and 21
+        // of the one side and 28 and 29 of the other. She lies with her middle at x 30, her sheets from 25 to 42.44.
+        let ship = [30., -1.5, 24.5665];
+        for turn in [0., std::f32::consts::PI] {
+            let way: f32 = if turn == 0. { 1. } else { -1. };
+            let sheen = sheen_effect(ship, turn);
+            // Rocks: a run of two and one alone under the south side, one under the north; one far off her side, one past her ends.
+            let at = |x: f32| (30. + way * (x - 30.)).round() as i32;
+            let rocks = [(at(28.), 20), (at(29.), 21), (at(35.), 21), (at(38.), 29), (at(32.), 18), (at(60.), 20)].map(|(x, z)| crate::Cell(x, z));
+            let drawn = sheets_held(sheen.clone(), &rocks);
+            for step in 0..=170 {
+                let x = 30. + way * (-4.9 + step as f32 * 0.1);
+                // (a cell's own square, half a cell to each side of its number)
+                let under = |rows: [i32; 2]| rocks.iter().any(|r| rows.contains(&r.1) && (x - r.0 as f32).abs() < 0.5);
+                if rocks.iter().any(|r| ((x - r.0 as f32).abs() - 0.5).abs() < 0.02) {
+                    continue;
+                }
+                for z in [ship[2] - 4.5, ship[2] - 3.9] {
+                    assert_eq!(foam_at(&drawn, x, z), usize::from(!under([20, 21])), "south at {x}, turned {turn}");
+                }
+                assert_eq!(foam_at(&drawn, x, ship[2] + 4.2), usize::from(!under([28, 29])), "north at {x}, turned {turn}");
+            }
+            assert!(drawn.iter().all(|p| (&p.name, p.at, p.turn, p.part) == (&sheen.name, sheen.at, sheen.turn, sheen.part)), "the same sheet, held");
+        }
+        // With no rock under either sheet she is drawn as she was, whole.
+        let sheen = sheen_effect(ship, 0.);
+        for clear in [vec![], vec![crate::Cell(30, 18), crate::Cell(60, 20), crate::Cell(10, 21)]] {
+            assert_eq!(sheets_held(sheen.clone(), &clear), [sheen.clone()]);
         }
     }
 

@@ -1382,6 +1382,7 @@ pub fn laid_from(slide: &[[f32; 4]], at: &[[f32; 2]], wraps: [f32; 4], age: f32)
 }
 
 /// A fall's water box for its cards: [fall x0, x1, pool x0, x1], [z north, foot, south, 0], [level, high, 1, 0], where the zone is drawn.
+/// With the last number 1 the box cuts, [x0, x1, -, -] and [z0, -, z1, -] (`ss_anne_scene::sheets_held`).
 pub type Water = [[f32; 4]; 3];
 
 /// One particle as it is drawn.
