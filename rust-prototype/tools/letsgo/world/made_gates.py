@@ -388,6 +388,29 @@ def built(kind, blocks, textures, materials, cut=(), colours=None, top=None):
     return dict(textures=textures, materials=materials, bones=[BONE], groups=[dict(bone=0, mesh=0)], meshes=[dict(polys=polys, attrs=attrs, data=bytes(data))])
 
 
+def dark_skin(triangles):
+    """(model, materials, texture folder) of the black skin of a cave's way out: `triangles` [3 x (x, y, z, alpha 0..1) in cells], blended
+    by its corners' alpha (a material named a shadow is blended, not cut)."""
+    data = bytearray()
+    for triangle in triangles:
+        u, v = [triangle[1][i] - triangle[0][i] for i in range(3)], [triangle[2][i] - triangle[0][i] for i in range(3)]
+        normal = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+        length = math.sqrt(sum(n * n for n in normal)) or 1.0
+        for p in triangle:
+            data += struct.pack('<8f', *[v * UNITS for v in p[:3]], *(n / length for n in normal), 0.5, 0.5)
+            data += struct.pack('<4B', 0, 0, 0, round(p[3] * 255))
+    folder = tempfile.mkdtemp()
+    name = 'shadow_way'
+    Image.new('RGBA', (8, 8), (0, 0, 0, 255)).save(os.path.join(folder, name + '.png'))
+    cut = dict(BlendMode=5)
+    materials = [dict(name=name, shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values=cut, colors={})]
+    settings = [dict(name=name, shader='FieldObjectShader', switches={}, values=cut, colors={}, render={}, maps=[dict(slot='Texture01', picture=name, sampler={})])]
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=7, fmt=8, count=4)]
+    polys = [dict(material=0, faces=list(range(3 * len(triangles))))]
+    model = dict(textures=[name], materials=materials, bones=[BONE], groups=[dict(bone=0, mesh=0)], meshes=[dict(polys=polys, attrs=attrs, data=bytes(data))])
+    return model, settings, folder
+
+
 def tilt(model, a, b):
     """Shear a made model (own()) so that its foot lies along a face rising `a` a cell east and `b` a cell south; its normals with it."""
     for mesh in model['meshes']:
@@ -534,18 +557,21 @@ SHADE_DARK = 190      # of 255: its alpha where it is darkest
 BLOTS = ((0.39, 0.18, 0.11, 0.095), (0.74, 0.46, 0.145, 0.125), (0.375, 0.73, 0.25, 0.205))
 
 
+# the blot's shade, of 255: rim and middle. FireRed's blot is 0.77 (ALTERING CAVE) and 0.81 (DOTTED HOLE) of its floor as shown, so ours is
+# a black shade over whatever floor it lies on (blended in linear light), never a colour of its own (lighter than a dim floor, BUG-5e1a7c4c)
+BLOT_RIM, BLOT_MIDDLE = 115, 97
+
+
 def blot_picture(size=128):
-    """FireRed's round grey blotches, each a grey middle in a darker rim, their edges soft and round (no square tile)."""
+    """FireRed's round grey blotches, each a middle in a darker rim, their edges soft and round (no square tile): a shade on the floor."""
     big = size * 4
-    out = Image.new('RGBA', (big, big), (132, 148, 138, 0))
     alpha = Image.new('L', (big, big), 0)
-    colour = ImageDraw.Draw(out)
     cover = ImageDraw.Draw(alpha)
     for x, y, wide, deep in BLOTS:
         box = lambda s: ((x - wide * s) * big, (y - deep * s) * big, (x + wide * s) * big, (y + deep * s) * big)
-        cover.ellipse(box(1.0), fill=255)
-        colour.ellipse(box(0.72), fill=(164, 172, 170, 0))
-    out = out.filter(ImageFilter.GaussianBlur(big / 90))
+        cover.ellipse(box(1.0), fill=BLOT_RIM)
+        cover.ellipse(box(0.72), fill=BLOT_MIDDLE)
+    out = Image.new('RGBA', (big, big), (0, 0, 0, 0))
     out.putalpha(alpha.filter(ImageFilter.GaussianBlur(big / 70)))
     return out.resize((size, size), Image.LANCZOS)
 
