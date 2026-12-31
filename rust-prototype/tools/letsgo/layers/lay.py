@@ -19,6 +19,7 @@ import own_people
 import pads
 import poses
 import bed_row
+import centre
 import unseen_walls
 import walks
 import way
@@ -47,6 +48,7 @@ def lay(world, data, read, rows=alias.ROWS, only=None):
     mine += off_table.stand_under(world, maps)
     mine += poses.lay(world, maps) + audience.lay(world) + unseen_walls.lay(world, maps) + bed_row.lay(world) + close.turned_world(world, maps)
     mine += anchors.walk_ends_world(world, maps, lambda place: walks.read(place, field).walks)      # the last to move a person
+    mine += centre.front_world(world)      # nobody where the PC is used from, whoever moved him there
     mine += walks.ground_ends(world)      # after the last pass that shuts a cell
     mine += gates.unwritten_of(world, maps, field)      # after every pass that moves a gate or shuts a cell
     mine += gates.ways_shut_of(world, maps, field)      # after every pass that moves a gate

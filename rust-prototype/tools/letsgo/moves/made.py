@@ -480,7 +480,7 @@ def table_picture(waza, source, name, out_dir):
             found = list(bntx.textures(f.read()))
         picture = next((t for t in found if t['name'] == name), found[0])
         os.makedirs(os.path.join(out_dir, 'pictures'), exist_ok=True)
-        bntx.to_image(picture).convert('RGBA').save(os.path.join(out_dir, out))
+        bntx.written(picture).convert('RGBA').save(os.path.join(out_dir, out))
     except (OSError, ValueError, AssertionError, IndexError, struct.error):
         return None
     return out.replace(os.sep, '/')
