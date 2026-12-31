@@ -2206,6 +2206,61 @@ mod tests {
         }
     }
 
+    /// One along particle of a made-up row, at frame 10: the card's and the mesh's turns.
+    fn along_turns(row: &str, steps: &str) -> (super::made_move::Sprite, [bevy::prelude::Quat; 2]) {
+        use super::{drawn, made_move, mesh_turn};
+        use bevy::prelude::{Quat, Vec3};
+        let text = format!(r#"{{"format":1,"move":{{"rate":60,"end":60,"steps":[{{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}}{steps}]}},"files":{{"f":[{{"count":1,"life":60,"size":[1,4,1],"draw":"along","push":0.005{row}}}]}}}}"#);
+        let made = made_move::Made::parse(&text).expect("the made-up move reads");
+        let s = made.sprites(10., |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. }).remove(0);
+        let card = drawn("along", [0.; 3], false, &s, Quat::IDENTITY).rotation;
+        let mesh = mesh_turn("along", &s, Quat::IDENTITY, Vec3::Z);
+        (s, [card, mesh])
+    }
+
+    /// BUG-5e1a7bfd: Let's Go's vertex program crosses the flight with the emitter's own upright (column y of its matrix), not the
+    /// world's: an emitter turned a quarter about x lays a card flying sideways with its face along the set's forward line.
+    #[test]
+    fn a_card_along_its_flight_lies_across_its_emitters_own_upright() {
+        use super::drawn;
+        use bevy::prelude::{Quat, Vec3};
+        let (s, [card, _]) = along_turns(r#","direction":[1,0,0],"tilt":[1.5708,0,0]"#, "");
+        assert!((card * Vec3::Y).abs_diff_eq(Vec3::X, 1e-3), "{:?}", card * Vec3::Y);
+        assert!((card * Vec3::Z).cross(Vec3::Z).length() < 1e-3, "its face along the emitter's upright: {:?}", card * Vec3::Z);
+        for eye in [Quat::from_rotation_y(1.2), Quat::from_rotation_x(-0.8)] {
+            assert!(drawn("along", [0.; 3], false, &s, eye).rotation.abs_diff_eq(card, 1e-4), "the eye has no say");
+        }
+    }
+
+    #[test]
+    fn a_mesh_along_its_flight_lies_across_its_emitters_own_upright() {
+        use bevy::prelude::Vec3;
+        let (_, [_, mesh]) = along_turns(r#","direction":[1,0,0],"tilt":[1.5708,0,0]"#, "");
+        assert!((mesh * Vec3::Y).abs_diff_eq(Vec3::X, 1e-3) && (mesh * Vec3::Z).cross(Vec3::Z).length() < 1e-3, "{:?}", mesh * Vec3::Z);
+    }
+
+    #[test]
+    fn a_part_flying_straight_along_its_emitters_upright_is_crossed_with_the_emitters_z() {
+        use bevy::prelude::Vec3;
+        let (_, [card, _]) = along_turns(r#","direction":[0,1,0]"#, "");
+        assert!((card * Vec3::X).abs_diff_eq(Vec3::X, 1e-3), "no turn: as before, {:?}", card * Vec3::X);
+        // (a quarter about z: the upright lies along -x, the flight along it, the emitter's z stays)
+        let (_, [card, _]) = along_turns(r#","direction":[-1,0,0],"tilt":[0,0,1.5708]"#, "");
+        let want = Vec3::NEG_X.cross(Vec3::Z);
+        assert!((card * Vec3::X).abs_diff_eq(want, 1e-3), "{:?} not {want:?}", card * Vec3::X);
+    }
+
+    #[test]
+    fn a_set_turned_about_x_turns_such_a_card_with_it() {
+        use bevy::prelude::Vec3;
+        let turn = |rot: &str| format!(r#",{{"at":0,"to":0,"do":"particle_turn","handle":1,"rot":[{rot}]}}"#);
+        let (s, [card, _]) = along_turns(r#","direction":[1,0,0]"#, &turn("90,0,0"));
+        let way = Vec3::from(s.along.expect("the way"));
+        assert!((card * Vec3::Z).dot(Vec3::Y).abs() < 1e-3 && (card * Vec3::Z).dot(way).abs() < 1e-3, "the set's upright lies level: {:?}", card * Vec3::Z);
+        let (_, [card, _]) = along_turns(r#","direction":[1,0,0]"#, &turn("0,90,0"));
+        assert!((card * Vec3::Z).abs_diff_eq(Vec3::Y, 1e-3), "a turn about y alone leaves the world's upright: {:?}", card * Vec3::Z);
+    }
+
     #[test]
     fn a_mesh_is_made_as_large_as_its_file_says_each_way() {
         use super::{made_move, mesh_scale};
