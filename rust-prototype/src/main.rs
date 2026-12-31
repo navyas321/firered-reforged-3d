@@ -35,6 +35,7 @@ mod ferry_screen;
 mod ss_anne_screen;
 mod truck_draw;
 mod desk_egg;
+mod desk_egg_shape;
 mod battle_director;
 mod battle_flow_smoke;
 mod battle_sight;
