@@ -2757,3 +2757,28 @@ def test_surfs_water_sheets_do_not_turn():
                 seen.append(e['name'])
                 assert not {'spin', 'spin_random', 'spin_across'} & set(e), (e['name'], {k: e[k] for k in e if 'spin' in k})
     assert len(seen) == 7, seen
+
+
+def test_a_far_ground_row_goes_with_its_higher_track():
+    """MEGAHORN at frame 86 (BUG-5e1a7c1a, D-2148): track 113's row on node 0 stood farther than track 112's on node 5 and was kept; Let's
+    Go's film shows the lower track. A later 112 row with no partner stands."""
+    low, lone = camera(86, 86, 112, [280, 80, 320], [0, 20, -50]), camera(120, 130, 112, [200, 60, 400], [0, 30, 0])
+    high = camera(86, 86, 113, [280, 300, 660], [-100, 240, 120])
+    low['node'], high['node'], lone['node'] = 5, 0, 5
+    move = {'steps': [low, high, lone]}
+    made.far_cameras(move)
+    assert move['steps'] == [low, lone]
+
+
+def test_a_row_with_a_lens_or_sized_by_its_body_is_left_as_the_file_has_it():
+    lens, sized = camera(10, 20, 112, [200, 20, 450], [0, 30, 0]), camera(10, 20, 110, [100, 20, 250], [0, 30, 0])
+    lens['fov'], sized['by_size'] = 30, 1
+    only_high = camera(40, 50, 113, [300, 100, 500], [0, 0, 0])
+    only_high['fov'] = 33
+    for steps in ([lens], [sized], [only_high]):
+        move = {'steps': [dict(s) for s in steps]}
+        made.far_cameras(move)
+        assert move['steps'] == steps
+    move = {'steps': [dict(lens), camera(10, 20, 113, [280, 300, 660], [0, 0, 0])]}
+    made.far_cameras(move)
+    assert move['steps'] == [lens]
