@@ -925,6 +925,7 @@ impl Controller {
         }
         game.ticks += 1;
         game.sky_tick();
+        game.close_door_behind();
         if interact {
             // FL-11: nothing on the ground happens to a high flyer: no one is talked to from the air.
             if game.sky.is_none() || game.dialogue.is_some() {

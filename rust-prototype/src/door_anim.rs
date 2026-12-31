@@ -297,6 +297,10 @@ impl Exiting {
     pub fn new(sound: DoorSound) -> Self {
         Exiting { door: Door::Closed, case: 5, sound, opened_after: 0, closed_after: 0, done: false }
     }
+    /// Whether he has been shown and set walking out: what is left is the door.
+    pub fn walked_out(&self) -> bool {
+        self.case >= 8 || self.done
+    }
     /// Whether the field is his again (the Release event came).
     pub fn released(&self) -> bool {
         self.done

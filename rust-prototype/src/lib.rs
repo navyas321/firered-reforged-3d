@@ -1775,6 +1775,8 @@ pub struct Game {
     pub door_hidden: bool,
     /// The door sequence of an arrival under way (a way out through a door that has a record in `door_cells`).
     pub door_exit: Option<DoorExit>,
+    /// The door he has come out of and is free of, still closing behind him (BUG-24511ded).
+    pub door_closing: Option<DoorExit>,
     /// The doors a script holds open (`opendoor` until `closedoor`), each by its map and its door's own cell.
     pub script_doors: Vec<(String, Cell)>,
     /// The sounds the door sequences asked for since the field last took them (PlaySE of Task_DoorWarp and Task_ExitDoor).
@@ -1909,6 +1911,7 @@ impl Game {
             door_warp: None,
             door_hidden: false,
             door_exit: None,
+            door_closing: None,
             script_doors: Vec::new(),
             door_sounds: Vec::new(),
             step_sounds: Vec::new(),
@@ -1954,6 +1957,7 @@ impl Game {
         self.body = None;
         self.ticks += 1;
         self.sky_tick();
+        self.close_door_behind();
         // GetAdjustedInitialTransitionFlags: a map that does not allow cycling puts the player on foot, whatever brought him in.
         if self.mount.is_some() && (!world.map(&self.map).allow_cycling || self.surf.is_some()) {
             self.mount = None;
@@ -2012,6 +2016,7 @@ impl Game {
         match (&self.door_warp, &self.door_exit) {
             (Some(w), _) if has(w.cell) => w.entering.door,
             (_, Some(x)) if x.map == self.map && has(x.cell) => x.exiting.door,
+            _ if self.door_closing.as_ref().is_some_and(|x| x.map == self.map && has(x.cell)) => self.door_closing.as_ref().unwrap().exiting.door,
             _ if self.script_doors.iter().any(|(map, c)| *map == self.map && has(*c)) => door_anim::Door::Open,
             _ => door_anim::Door::Closed,
         }
@@ -2081,6 +2086,15 @@ impl Game {
             self.advance_motion(world);
         }
     }
+    /// One frame of the door closing behind him.
+    pub(crate) fn close_door_behind(&mut self) {
+        if let Some(mut de) = self.door_closing.take() {
+            de.exiting.frame(self.fade_done, true);
+            if !de.exiting.released() && de.map == self.map {
+                self.door_closing = Some(de);
+            }
+        }
+    }
     /// One frame of Task_ExitDoor: its events, then the movement of the frame. The frames wait while the screen is dark (`screen_held`).
     fn exit_frame(&mut self, world: &World) {
         let Some(mut de) = self.door_exit.take() else { return };
@@ -2107,6 +2121,10 @@ impl Game {
         }
         if self.motion.is_some() {
             self.advance_motion(world);
+        }
+        // His step out of the doorway has ended: the field is his, as in Let's Go; only the door still has frames to run.
+        if self.motion.is_none() && self.door_exit.as_ref().is_some_and(|de| de.exiting.walked_out()) {
+            self.door_closing = self.door_exit.take();
         }
     }
     /// The frame's input when no step is under way: a turn, a push, the spinner, A, or a step begun.
@@ -2372,6 +2390,7 @@ impl Game {
             if laid {
                 let out = self.position;
                 self.position = out.offset(NORTH);
+                self.door_closing = None;
                 self.door_exit = Some(DoorExit { map: self.map.clone(), cell: self.position, out, exiting: door_anim::Exiting::new(door_anim::DoorSound::Normal) });
                 self.door_hidden = true;
                 self.screen_held = true;
@@ -2380,6 +2399,7 @@ impl Game {
             }
             if let Some(sound) = record {
                 // He stays on the door's cell, hidden, until the door opens (Task_ExitDoor case 5 hides him as the task begins).
+                self.door_closing = None;
                 self.door_exit = Some(DoorExit { map: self.map.clone(), cell: self.position, out: cell, exiting: door_anim::Exiting::new(sound) });
                 self.door_hidden = true;
                 self.screen_held = true;
