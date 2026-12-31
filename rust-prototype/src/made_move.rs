@@ -3546,9 +3546,10 @@ impl Made {
             move |v: [f32; 3]| tilted(tilted(tilted(v, [0., -ny, 0.]), [0., 0., z]), [x, 0., 0.])
         });
         // A flat mesh born turned holds that turn over its lay, its spin about the upright: WRAP's tubes, turned a quarter, stand
-        // on their axes again and their swirls run round level (BUG-5e1a7c59: laid alone, they hung as upright arcs).
+        // on their axes again and their swirls run round level (BUG-5e1a7c59: laid alone, they hung as upright arcs). Its turn
+        // about x is its own, ahead of the turn by chance about the upright: after it, a tube came up in any direction.
         let born_mesh = (e.draw == "flat" && e.mesh.is_some()).then_some(e.turn3).flatten().and(turn3).map(|[x, ny, _]| {
-            move |v: [f32; 3]| tilted(tilted(tilted(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.]), [0., -ny, 0.]), [x, 0., 0.]), [0., turn, 0.])
+            move |v: [f32; 3]| tilted(tilted(tilted(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.]), [x, 0., 0.]), [0., -ny, 0.]), [0., turn, 0.])
         });
         // A mesh lying flat in a set tipped out of the level takes the set's turn as a mesh of its own plane does (SOLAR BEAM's
         // rings round the foe lay level and showed edge on, BUG-5e1a7bf7).
@@ -6201,6 +6202,30 @@ mod tests {
         let [x, y, z] = made.sprites(2., anchor)[0].turn3.expect("its own turn over the lay");
         let up = tilted(tilted(tilted([0., 1., 0.], [0., 0., z]), [x, 0., 0.]), [0., y, 0.]);
         assert!(up[1] > 0.999, "the mesh's axis points {up:?}");
+    }
+
+    /// WRAP's rolls (BUG-5e1a7c59): born turned a quarter about x and by any chance about the upright, every one stands level,
+    /// and a ring turned a little about x stays within that of level.
+    #[test]
+    fn a_flat_mesh_turned_by_chance_about_the_upright_stays_level() {
+        let up_of = |turn3: &str, axis: [f32; 3]| -> Vec<f32> {
+            let made = Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[
+                {{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}},
+                {{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]}}]}},
+              "files":{{"f":[{{"count":12,"every":100,"duration":1,"life":60,"size":[100,100,100],"draw":"flat","turn3":{turn3},
+                "mesh":{{"pos":[[50,0,0],[0,100,50],[-50,0,0],[0,100,-50]],"uv":[[0,0],[1,0],[1,1],[0,1]],"tris":[0,1,2,0,2,3]}}}}]}}}}"#
+            ))
+            .expect("the made-up move reads");
+            made.sprites(2., anchor).iter().map(|s| {
+                let [x, y, z] = s.turn3.expect("its own turn over the lay");
+                tilted(tilted(tilted(axis, [0., 0., z]), [x, 0., 0.]), [0., y, 0.])[1]
+            }).collect()
+        };
+        let rolls = up_of("[[1.5708,0],[3.1416,2],[0,0]]", [0., 1., 0.]);
+        assert!(rolls.len() == 12 && rolls.iter().all(|up| *up > 0.999), "the rolls' axes point {rolls:?}");
+        let rings = up_of("[[0.3054,2],[3.1416,2],[0,0]]", [0., 0., 1.]);
+        assert!(rings.iter().all(|up| *up > 0.3054f32.cos() - 0.001), "the rings' faces point {rings:?}");
     }
 
     /// A particle its model lets go (no model: -1) stays where that one stood then, while the model goes on.
