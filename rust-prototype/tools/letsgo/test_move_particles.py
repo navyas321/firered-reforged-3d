@@ -129,6 +129,29 @@ def test_a_mesh_that_cuts_the_faces_turned_from_the_eye_says_so():
     assert 'near' not in bd_particles.emitter('made', system(), material={'_Cull': 2.0}, renderer={'m_RenderMode': 0})
 
 
+def test_a_fixed_gradient_steps_and_does_not_glide():
+    """BUG-5e1a7c4e (GIGA IMPACT's clouds at half their cover): a gradient of mode 1 holds each key's value back to the key
+    before it, colour and alpha alike."""
+    white, red = {'r': 1.0, 'g': 1.0, 'b': 1.0, 'a': 0.0}, {'r': 1.0, 'g': 0.0, 'b': 0.0, 'a': 1.0}
+    gradient = {'m_Mode': 1, 'm_NumColorKeys': 2, 'm_NumAlphaKeys': 2, 'key0': white, 'key1': red,
+                'ctime0': int(0.2 * 65535), 'ctime1': 65535, 'atime0': int(0.2 * 65535), 'atime1': 65535}
+
+    def at(keys, when):
+        if when <= keys[0][0]:
+            return keys[0][1:]
+        for a, b in zip(keys, keys[1:]):
+            if a[0] <= when <= b[0] and b[0] > a[0]:
+                k = (when - a[0]) / (b[0] - a[0])
+                return [x + (y - x) * k for x, y in zip(a[1:], b[1:])]
+        return keys[-1][1:]
+
+    colour, alpha = bd_particles._keys(gradient)
+    assert at(alpha, 0.1) == [0.0] and at(alpha, 0.6) == [1.0]
+    assert at(colour, 0.1) == [1.0, 1.0, 1.0] and at(colour, 0.6) == [1.0, 0.0, 0.0]
+    colour, alpha = bd_particles._keys(dict(gradient, m_Mode=0))
+    assert abs(at(alpha, 0.6)[0] - 0.5) < 0.01 and abs(at(colour, 0.6)[1] - 0.5) < 0.01
+
+
 def test_local_space_goes_with_its_system():
     assert bd_particles.emitter('made', system(moveWithTransform=0))['follows'] is True
     assert bd_particles.emitter('made', system(moveWithTransform=1))['follows'] is False
@@ -651,7 +674,7 @@ def test_the_renderer_says_how_a_particle_is_drawn():
 def test_a_stretched_particles_sheet_is_counted_along_its_length():
     t = system(UVModule={'enabled': True, 'tilesX': 1, 'tilesY': 8})
     e = bd_particles.emitter('made', t, renderer={'m_RenderMode': 1})
-    assert e['sheet'] == [8, 1] and e['quarter'] is True and e['reversed'] is True      # its cells count from the far end (a reading)
+    assert e['sheet'] == [8, 1] and e['quarter'] is True and 'reversed' not in e      # no curve: it plays as cut (BUG-5e1a7bce, test_bd_hammer.py)
     e = bd_particles.emitter('made', t)
     assert e['sheet'] == [1, 8] and 'quarter' not in e
     assert bd_particles.emitter('made', t, renderer={'m_RenderMode': 1}, picture=(1024, 128))['sheet'] == [8, 1]
@@ -818,13 +841,13 @@ def test_a_stretched_grid_square_neither_way_takes_the_pictures_grid_from_the_no
         bd_particles.settle({'a.ptcl': [e]}, grids)
         assert 'grid_of' not in e
         return e['picture'], 'unread' in e
-    assert settled(said) == ({'across': 8, 'down': 1, 'quarter': True, 'reversed': True}, False)
+    assert settled(said) == ({'across': 8, 'down': 1, 'quarter': True}, False)
     assert settled({('p', 8): {(1, 8)}}) == ({'across': 1, 'down': 8}, False)
     for grids in ({('p', 8): {(8, 1), (1, 8)}}, {('p', 8): {(4, 2)}}):
         assert settled(grids) == ({'across': 1, 'down': 8}, False), grids      # nothing settles it: its own counts
     # Said by no other: a strip one cell wide runs along the particle's length (the pictures of the twenty such show their cells side by
     # side), so it is turned as any other stretched one is.
-    assert settled({}) == ({'across': 8, 'down': 1, 'quarter': True, 'reversed': True}, False)
+    assert settled({}) == ({'across': 8, 'down': 1, 'quarter': True}, False)
 
 def test_a_stretched_sheet_nothing_else_settles_is_cut_by_its_own_columns_and_rows():
     """AURA SPHERE's lightning (12 by 1: twelve bolts side by side), GIGA IMPACT's shards (4 by 1: four side by side) and ICICLE

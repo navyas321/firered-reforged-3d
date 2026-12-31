@@ -2174,8 +2174,9 @@ def faces(zone, tops, row=None, in_water=None):
         whose whole corner cell arcs() makes round. A point is read only where the four half cells round it meet at one height."""
         if not capped:
             return {}
-        # (a ladder down is a way and no mouth in a wall: only its pit's half, which is no plain half, keeps a wall square; second reader 12-31)
-        holes = {(x, z) for x, z in upright if zone.get('floor') and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'ladder'}
+        # (a ladder, down or up, is a way and no mouth in a wall: only a way down's pit half, which is no plain half, keeps a wall square;
+        # second reader 12-31, design/ladder-pocket-design-1231.md L2)
+        holes = {(x, z) for x, z in upright if zone.get('floor') and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) in ('ladder', 'ladder_up')}
         # (rule W, design 12-31: a bed is read too; a corner whose lower neighbours are not one height, rock with water on one side and
         # floor on the other or two crests, has no one height to turn on and stays square)
         plain = lambda q: (q in half and half[q][1] not in ('pit', 'waterfall') and (q[0] // 2, q[1] // 2) not in slopes
