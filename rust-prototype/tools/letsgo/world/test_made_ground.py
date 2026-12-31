@@ -1080,11 +1080,14 @@ def test_a_cave_s_picture_reads_one_value_where_two_faces_meet():
 
 def test_stubs_thin_walls_and_narrow_ways_close_in_the_cave_s_slopes():
     shapes, _ = _meshed('...', '.#.', '...')
-    assert len(shapes['course_cave']) == 8 and {tuple(line[-1]) for s in shapes['course_cave'] for line in s if len({tuple(s[0][-1]), tuple(s[1][-1])}) == 1} == {(1.5, 1.0, 1.5)}
+    # (a block one cell wide: its slopes end on a level top 0.4 across, no point in the middle, BUG-5e1a7c44)
+    assert len(shapes['course_cave']) == 12 and {tuple(line[-1]) for s in shapes['course_cave'] for line in s} == {(x, 1.0, z) for x in (1.3, 1.7) for z in (1.3, 1.7)}
     above = lambda got, cells: [q for r, qs in got.items() if r != 'course_cave' for q in qs if min(p[1] for p in q) > 0.5 and all(0 <= p[0] <= len(cells[0]) and 0 <= p[2] <= len(cells) for p in q)]
-    assert not above(shapes, ['...'] * 3)
+    level = lambda got: [p for q in above(got, ['...'] * 3) for p in q]
+    assert {(p[0], p[1], p[2]) for p in level(shapes)} == {(x, 1.0, z) for x in (1.3, 1.7) for z in (1.3, 1.7)}      # nothing but the top
     shapes, _ = _meshed('...', '###', '...')
-    assert not above(shapes, ['...'] * 3) and {p[2] for s in shapes['course_cave'] for line in s for p in line if p[1] == 1.0 and 0 <= p[0] <= 3} == {1.5}
+    assert {(p[1], p[2]) for p in level(shapes)} == {(1.0, 1.3), (1.0, 1.7)}
+    assert {p[2] for s in shapes['course_cave'] for line in s for p in line if p[1] == 1.0 and 0 <= p[0] <= 3} == {1.3, 1.7}
     shapes, _ = _meshed('###', '#.#', '#.#', '###')
     along = [(line[0][0], line[-1][0]) for s in shapes['course_cave'] for line in s if line[0][1] == 0 and 1 < line[0][2] < 3 and 0 <= line[0][0] <= 3]
     assert {a for a, _ in along} == {1, 2} and {b for _, b in along} == {0.5, 2.5}
@@ -1102,8 +1105,10 @@ def test_a_cave_s_second_course_starts_behind_the_first_crest():
     half = made_ground.surface(thick, {'r': 1.0})
     assert [half[0, 2 * z][0] for z in (1, 2, 3)] == [1.0, 2.0, 1.0]
     got = made_ground.faces(thick, {'r': 1.0}, lambda role: 'cave')
-    assert not [q for r, qs in got.items() if r != 'course_cave' for q in qs if all(p[1] == 2.0 and 0 <= p[0] <= 1 and 2 <= p[2] <= 3 for p in q)]
-    assert {p[2] for s in got['course_cave'] for line in s for p in line if p[1] == 2.0 and 0 <= p[0] <= 1 and 2 <= p[2] <= 3} == {2.5}
+    # (the second course of a wall one cell wide ends on its own level top, 0.4 across, BUG-5e1a7c44)
+    crest = [p for r, qs in got.items() if r != 'course_cave' for q in qs if all(p[1] == 2.0 and 0 <= p[0] <= 1 and 2 <= p[2] <= 3 for p in q) for p in q]
+    assert {p[0] for p in crest} == {0.0, 0.5, 1.0} and {p[2] for p in crest} == {2.3, 2.7}
+    assert {p[2] for s in got['course_cave'] for line in s for p in line if p[1] == 2.0 and 0 <= p[0] <= 1 and 2 <= p[2] <= 3} == {2.3, 2.7}
 
 
 def test_a_cave_s_cell_by_a_walk_s_inside_corner_stands_one_course():
@@ -2243,3 +2248,41 @@ def test_one_flat_has_one_corner_where_a_walked_edge_meets_a_leaning_one():
     faces = made_ground.faces(zone, made_ground.rock_field(zone)[0])
     across = [q for quads in faces.values() for q in quads if all(abs(x - 1.0) < 1e-6 for x, _, _ in q) and max(y for _, y, _ in q) - min(y for _, y, _ in q) > 1]
     assert not across, across
+
+
+def test_a_cave_side_lower_than_a_course_stands_on_the_floor_s_edge():
+    """BUG-5e1a7c44: the lowest course is cut by the ground. The donor's row at the cut lies back from its foot's line, and drawn back by
+    that the rock's foot stood behind the floor's edge, with nothing between the two (ICEFALL CAVE, black slots)."""
+    rows = [dict(up=u, back=b, up_value=u, fringe=None, colour=(255, 255, 255, 255)) for u, b in ((0.0, 0.0), (0.31, 0.37), (1.0, 0.5))]
+    wear = {'course_cave': (None, {'whole': dict(high=1.0, rows=rows, material=0, rate=1.0, donor='d')}, 1.0)}
+    for rise in (0.69, 1.69):      # alone, and under a whole course
+        side = ([(9.0, 0.31, 23.0), (8.5, 0.31 + rise, 23.0)], [(9.0, 0.31, 22.0), (8.5, 0.31 + rise, 22.0)])
+        beside = ([(9.0, 0.31, 24.0), (8.5, 0.31 + rise, 24.0)], side[0])      # a wall's sides share their lines
+        mesh = made_ground.course_mesh({'course_cave': [side, beside]}, wear)
+        corners = [struct.unpack_from('<12f', mesh['data'], at) for at in range(0, len(mesh['data']), 52)]
+        points = {tuple(round(c / made_ground.UNITS, 3) for c in p[:3]) for p in corners}
+        for x, y in ((9.0, 0.31), (8.5, round(0.31 + rise, 3))):
+            assert {(x, y, 22.0), (x, y, 23.0)} <= points, (rise, sorted(points))
+
+
+@pytest.mark.parametrize('cells, level', [
+    (('.....', '..#..', '..#..', '..#..', '.....'), [(2.35, 1.55), (2.65, 2.5), (2.35, 2.5), (2.65, 3.45)]),      # one cell wide, along z
+    (('.....', '.....', '.###.', '.....', '.....'), [(1.55, 2.35), (2.5, 2.65), (2.5, 2.35), (3.45, 2.65)]),      # and along x
+    (('.....', '.....', '..#..', '.....', '.....'), [(2.35, 2.35), (2.65, 2.65), (2.35, 2.65), (2.65, 2.35)]),      # a block alone
+    (('.....', '.##..', '..#..', '..#..', '.....'), [(1.55, 1.35), (1.55, 1.65), (2.35, 2.5), (2.65, 3.45)])])     # a bend
+def test_a_cave_wall_one_cell_wide_has_a_flat_top(cells, level):
+    """BUG-5e1a7c44: the two slopes of a wall one cell wide met in a sharp ridge (beside Navel Rock's stair, two points higher than
+    the rock next to them). FireRed's wall there has a flat top: 0.4 of the cell stands level along it, and nothing opens in the rock."""
+    faces = made_ground.faces(_cave(*cells), TOPS, lambda role: 'cave')
+    tris = triangles(faces)
+    top = max(p[1] for t in tris for p in t)
+    flat = [t for t in tris if all(abs(p[1] - top) < 1e-6 for p in t)]
+    for x, z in level:
+        assert any(_covers(t, x, z) for t in flat), (x, z)
+    assert not unshared(tris, (0.76, 0.76, 4.24, 4.24))
+
+
+def _covers(tri, x, z):
+    """The point lies in the triangle or on its edge, seen from straight above."""
+    turns = [(tri[(n + 1) % 3][0] - tri[n][0]) * (z - tri[n][2]) - (tri[(n + 1) % 3][2] - tri[n][2]) * (x - tri[n][0]) for n in range(3)]
+    return all(t >= -1e-9 for t in turns) or all(t <= 1e-9 for t in turns)

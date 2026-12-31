@@ -64,6 +64,11 @@ def reads_times(vertex, at=736):
     return any('buf6[%d]' % (at + k) in (vertex or '') for k in (0, 4))
 
 
+def reads_slide(vertex, at=704):
+    """Whether an emitter's vertex program takes a picture's slide a frame (two numbers at byte `at` of the emitter's numbers)."""
+    return any('buf6[%d]' % (at + k) in (vertex or '') for k in (0, 4))
+
+
 def about_middle(vertex, at=736):
     """Whether an emitter's vertex program lays a picture about its middle: after it takes that picture's times (at byte `at` of
     the emitter's numbers, the next picture's 80 on) it takes half off the place, and puts half on after. Else from the corner."""
