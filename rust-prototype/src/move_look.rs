@@ -158,9 +158,10 @@ pub(super) fn setup(mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut image
 /// The pictures a move's model programs sample are held with the battle's others, so none is read from the disk when its model
 /// comes (SEISMIC TOSS's sky came three pictures after its globe).
 fn hold_program_pictures(kit: &mut Kit, server: &AssetServer, made: &firered_native_prototype::made_move::Made) {
+    let screen = made.screen_pictures();
     for (file, wrap) in made.program_pictures() {
         // (by the tables' mark: a program's picture is never widened as a grey one)
-        kit.external.entry(format!("{}letsgo_effects/{file}", made_play::TABLE_MARK)).or_insert_with(|| made_play::program_picture(server, file, wrap));
+        kit.external.entry(format!("{}letsgo_effects/{file}", made_play::TABLE_MARK)).or_insert_with(|| made_play::program_picture(server, file, wrap, screen.contains(file)));
     }
 }
 

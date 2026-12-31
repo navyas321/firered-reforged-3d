@@ -807,7 +807,7 @@ pub(super) fn wear_programs(
         for part in children.iter_descendants(root) {
             let Ok(name) = parts.get(part) else { continue };
             let Some(program) = made_move::look_in(&model.looks, &name.0).and_then(|look| look.program) else { continue };
-            let worn = program_part(&program, &mut shaders, |file, wrap| program_picture(&server, file, wrap));
+            let worn = program_part(&program, &mut shaders, |file, wrap, screen| program_picture(&server, file, wrap, screen));
             let mut worn = worn;
             worn.held = worn.held.fed(way_of(root), eye);
             let material = made.add(worn);
@@ -1499,16 +1499,19 @@ pub(super) fn picture_settings(linear: bool, s: &mut ImageLoaderSettings) {
 }
 
 /// A picture a model's program samples, lying past its edge as `wrap` says; its values as stored: the program does its own sums on them.
-pub(super) fn program_picture(server: &AssetServer, file: &str, wrap: [u8; 2]) -> Handle<Image> {
-    server.load_with_settings(format!("letsgo_effects/{file}"), move |s: &mut ImageLoaderSettings| {
-        picture_settings(true, s);
-        let mode = |w: u8| match w {
-            0 => bevy::image::ImageAddressMode::Repeat,
-            1 => bevy::image::ImageAddressMode::ClampToEdge,
-            _ => bevy::image::ImageAddressMode::MirrorRepeat,
-        };
-        s.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor { address_mode_u: mode(wrap[0]), address_mode_v: mode(wrap[1]), ..bevy::image::ImageSamplerDescriptor::linear() });
-    })
+pub(super) fn program_picture(server: &AssetServer, file: &str, wrap: [u8; 2], screen: bool) -> Handle<Image> {
+    server.load_with_settings(format!("letsgo_effects/{file}"), move |s: &mut ImageLoaderSettings| program_settings(wrap, screen, s))
+}
+
+/// As stored, or, for one stored as screen values (`screen`), read as light.
+fn program_settings(wrap: [u8; 2], screen: bool, s: &mut ImageLoaderSettings) {
+    picture_settings(!screen, s);
+    let mode = |w: u8| match w {
+        0 => bevy::image::ImageAddressMode::Repeat,
+        1 => bevy::image::ImageAddressMode::ClampToEdge,
+        _ => bevy::image::ImageAddressMode::MirrorRepeat,
+    };
+    s.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor { address_mode_u: mode(wrap[0]), address_mode_v: mode(wrap[1]), ..bevy::image::ImageSamplerDescriptor::linear() });
 }
 
 /// The mark of a light's table in the kit's list: let go with the battle's others, and never widened as a grey picture.
@@ -2774,6 +2777,17 @@ mod tests {
         // One already nearer than the cover stays where it is but for its place in the list.
         let near = Vec3::new(0., 1., 4.);
         assert!((drawn(6, near) - depth(near) - 0.06).abs() < 1e-4, "{}", drawn(6, near));
+    }
+
+    /// CRABHAMMER's claw is stored as screen values: its program reads it as light, every other picture as stored.
+    #[test]
+    fn a_programs_screen_picture_is_read_as_light_and_another_as_stored() {
+        let srgb = |screen| {
+            let mut s = bevy::image::ImageLoaderSettings::default();
+            super::program_settings([0, 0], screen, &mut s);
+            s.is_srgb
+        };
+        assert!(srgb(true) && !srgb(false));
     }
 
     #[test]

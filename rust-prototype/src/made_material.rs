@@ -3,7 +3,7 @@
 //! name this mix (first times the picture plus second times one less the picture); for Let's Go's it is what their two-channel
 //! masks suggest, not read.
 use bevy::asset::uuid_handle;
-use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef, VertexFormat};
 use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
@@ -1226,9 +1226,10 @@ pub(super) fn program_plugin() -> MaterialPlugin<ProgramPart> {
 }
 
 /// The material of a part drawn by `program`, its pictures loaded by `load` (the file and how it lies past its edge).
-pub(super) fn program_part(program: &Program, shaders: &mut Assets<Shader>, mut load: impl FnMut(&str, [u8; 2]) -> Handle<Image>) -> ProgramPart {
-    let mut pictures = program.pictures.iter().enumerate().map(|(at, file)| load(file, program.wraps.get(at).copied().unwrap_or([0, 0])));
+pub(super) fn program_part(program: &Program, shaders: &mut Assets<Shader>, mut load: impl FnMut(&str, [u8; 2], bool) -> Handle<Image>) -> ProgramPart {
+    let mut pictures = program.pictures.iter().enumerate().map(|(at, file)| load(file, program.wraps.get(at).copied().unwrap_or([0, 0]), program.screen.contains(&at)));
     ProgramPart {
+        third: program.inputs.values().any(|kind| kind == "uv2").then(|| third_shader(shaders)),
         shader: program_shader(shaders, &program.shader, &program.inputs),
         blend: program.blend.clone(),
         through: program.through,
@@ -1729,6 +1730,88 @@ struct Held { numbers: array<vec4<f32>, 16>, colours: array<vec4<f32>, 8>, feeds
 @group(#{MATERIAL_BIND_GROUP}) @binding(12) var sample5: sampler;
 "#;
 
+/// A model's third set of picture places, as the scene loader takes it from the file's `_UV2` (main.rs).
+pub(crate) const ATTRIBUTE_UV2: MeshVertexAttribute = MeshVertexAttribute::new("Vertex_Uv2", 0x5556_3200_0001, VertexFormat::Float32x2);
+
+/// What a part with a third set of places hands from its points to its program.
+const THIRD_OUT: &str = r#"struct Third {
+    @builtin(position) position: vec4<f32>,
+    @location(0) world_position: vec4<f32>,
+    @location(1) world_normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) uv_b: vec2<f32>,
+    @location(4) color: vec4<f32>,
+    @location(5) uv2: vec2<f32>,
+};
+"#;
+
+/// The points' half of such a part: Bevy's own mesh vertex shader has no room for a third set.
+const THIRD_VERTEX: &str = r#"#import bevy_pbr::{mesh_functions, skinning, view_transformations::position_world_to_clip}
+struct Vertex {
+    @builtin(instance_index) instance_index: u32,
+    @location(0) position: vec3<f32>,
+#ifdef VERTEX_NORMALS
+    @location(1) normal: vec3<f32>,
+#endif
+#ifdef VERTEX_UVS_A
+    @location(2) uv: vec2<f32>,
+#endif
+#ifdef VERTEX_UVS_B
+    @location(3) uv_b: vec2<f32>,
+#endif
+#ifdef VERTEX_COLORS
+    @location(5) color: vec4<f32>,
+#endif
+#ifdef SKINNED
+    @location(6) joint_indices: vec4<u32>,
+    @location(7) joint_weights: vec4<f32>,
+#endif
+#ifdef THIRD_SET
+    @location(8) uv2: vec2<f32>,
+#endif
+};
+
+@vertex
+fn vertex(vertex: Vertex) -> Third {
+    var out: Third;
+#ifdef SKINNED
+    let world_from_local = skinning::skin_model(vertex.joint_indices, vertex.joint_weights, vertex.instance_index);
+#else
+    let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
+#endif
+    out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
+    out.position = position_world_to_clip(out.world_position.xyz);
+#ifdef VERTEX_NORMALS
+#ifdef SKINNED
+    out.world_normal = skinning::skin_normals(world_from_local, vertex.normal);
+#else
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(vertex.normal, vertex.instance_index);
+#endif
+#endif
+#ifdef VERTEX_UVS_A
+    out.uv = vertex.uv;
+#endif
+#ifdef VERTEX_UVS_B
+    out.uv_b = vertex.uv_b;
+#endif
+#ifdef VERTEX_COLORS
+    out.color = vertex.color;
+#endif
+#ifdef THIRD_SET
+    out.uv2 = vertex.uv2;
+#endif
+    return out;
+}
+"#;
+
+pub(super) fn third_shader(shaders: &mut Assets<Shader>) -> Handle<Shader> {
+    let handle = Handle::Uuid(bevy::asset::uuid::Uuid::from_u64_pair(0x6d61_6465_7468_6972, 0x6400_0000_0000_0001), std::marker::PhantomData);
+    if shaders.get(&handle).is_none() {
+        let _ = shaders.insert(handle.id(), Shader::from_wgsl(format!("{THIRD_OUT}{THIRD_VERTEX}"), "made_program_third.wgsl"));
+    }
+    handle
+}
+
 /// The whole shader of a program whose text is `text` and whose inputs, by their places, are `inputs`.
 pub(super) fn program_source(text: &str, inputs: &std::collections::HashMap<String, String>) -> String {
     let mut places: Vec<(usize, &str)> = inputs.iter().filter_map(|(at, kind)| Some((at.parse().ok().filter(|at| *at < 8)?, kind.as_str()))).collect();
@@ -1740,6 +1823,7 @@ pub(super) fn program_source(text: &str, inputs: &std::collections::HashMap<Stri
         let (value, needs) = match kind {
             "uv0" => ("vec4<f32>(in.uv, in.uv)", "VERTEX_UVS_A"),
             "uv1" => ("vec4<f32>(in.uv_b, in.uv_b)", "VERTEX_UVS_B"),
+            "uv2" => ("vec4<f32>(in.uv2, in.uv2)", ""),
             "colour" => ("in.color", "VERTEX_COLORS"),
             "normal" => ("vec4<f32>(normalize(in.world_normal), 0.0)", ""),
             "place" => ("in.world_position", ""),
@@ -1752,7 +1836,8 @@ pub(super) fn program_source(text: &str, inputs: &std::collections::HashMap<Stri
             fill += &format!("#ifdef {needs}\n{line}#endif\n");
         }
     }
-    format!("{PROGRAM_HEAD}{body}\n@fragment\nfn fragment(in: VertexOutput) -> @location(0) vec4<f32> {{\n    var a: array<vec4<f32>, 8>;\n{fill}    return program(a);\n}}\n")
+    let (out, given) = if inputs.values().any(|kind| kind == "uv2") { (THIRD_OUT, "Third") } else { ("", "VertexOutput") };
+    format!("{PROGRAM_HEAD}{out}{body}\n@fragment\nfn fragment(in: {given}) -> @location(0) vec4<f32> {{\n    var a: array<vec4<f32>, 8>;\n{fill}    return program(a);\n}}\n")
 }
 
 /// The shader of one program text, one for each text: the same text gives the same handle.
@@ -1822,11 +1907,12 @@ pub(super) struct ProgramKey {
     pub blend: String,
     pub through: bool,
     pub depth: bool,
+    pub third: Option<Handle<Shader>>,
 }
 
 impl From<&ProgramPart> for ProgramKey {
     fn from(m: &ProgramPart) -> Self {
-        ProgramKey { shader: m.shader.clone(), blend: m.blend.clone(), through: m.through, depth: m.depth }
+        ProgramKey { shader: m.shader.clone(), blend: m.blend.clone(), through: m.through, depth: m.depth, third: m.third.clone() }
     }
 }
 
@@ -1838,6 +1924,8 @@ pub(super) struct ProgramPart {
     pub blend: String,
     pub through: bool,
     pub depth: bool,
+    /// The points' own shader, where the program reads a third set of places.
+    pub third: Option<Handle<Shader>>,
     #[uniform(0)]
     pub held: Held,
     #[texture(1)]
@@ -1870,10 +1958,21 @@ impl Material for ProgramPart {
         if program_writes_depth(&self.blend, self.depth) == Some(false) { 0.01 } else { 0. }
     }
 
-    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, layout: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
         let key = key.bind_group_data;
         // Both sides are drawn, as the models' flat parts want (made_light.rs).
         descriptor.primitive.cull_mode = None;
+        if let Some(shader) = key.third {
+            // (each attribute at the place the shader reads it; the joints at Bevy's own two)
+            let held = [(Mesh::ATTRIBUTE_POSITION, 0), (Mesh::ATTRIBUTE_NORMAL, 1), (Mesh::ATTRIBUTE_UV_0, 2), (Mesh::ATTRIBUTE_UV_1, 3),
+                (Mesh::ATTRIBUTE_COLOR, 5), (Mesh::ATTRIBUTE_JOINT_INDEX, 6), (Mesh::ATTRIBUTE_JOINT_WEIGHT, 7), (ATTRIBUTE_UV2, 8)];
+            let attributes: Vec<_> = held.into_iter().filter(|(a, _)| layout.0.contains(a.id)).map(|(a, at)| a.at_shader_location(at)).collect();
+            descriptor.vertex.buffers = vec![layout.0.get_layout(&attributes)?];
+            descriptor.vertex.shader = shader;
+            if layout.0.contains(ATTRIBUTE_UV2.id) {
+                descriptor.vertex.shader_defs.push("THIRD_SET".into());
+            }
+        }
         if let Some(write) = program_writes_depth(&key.blend, key.depth) && let Some(depth) = descriptor.depth_stencil.as_mut() {
             depth.depth_write_enabled = write;
         }
@@ -1932,6 +2031,14 @@ mod program_tests {
     }
 
     #[test]
+    fn a_third_set_of_places_is_handed_to_the_program_and_a_cut_is_kept() {
+        let inputs = [("5".to_string(), "uv2".to_string())].into_iter().collect();
+        let source = program_source("fn program(a: array<vec4<f32>, 8>) -> vec4<f32> {\n    if (a[5].x != 0.0) { discard; }\n    return a[5];\n}\n", &inputs);
+        assert!(source.contains("a[5] = vec4<f32>(in.uv2, in.uv2);") && source.contains("fn fragment(in: Third)") && source.contains("discard;"), "{source}");
+        assert!(program_source(TEXT, &places()).contains("fn fragment(in: VertexOutput)"));
+    }
+
+    #[test]
     fn a_program_part_is_blended_as_its_file_says() {
         assert_eq!(program_blend("over"), Some(BlendState::ALPHA_BLENDING));
         assert_eq!(program_blend("premultiplied"), Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING));
@@ -1953,7 +2060,7 @@ mod program_tests {
             ..Default::default()
         };
         let mut asked = Vec::new();
-        let part = super::program_part(&program, &mut Assets::default(), |file, wrap| {
+        let part = super::program_part(&program, &mut Assets::default(), |file, wrap, _| {
             asked.push((file.to_string(), wrap));
             Handle::default()
         });
@@ -1967,7 +2074,7 @@ mod program_tests {
         use bevy::pbr::Material;
         let part = |blend: &str, depth: bool| {
             let program = firered_native_prototype::made_move::Program { shader: TEXT.replace("held_tint()", "numbers[0]"), inputs: places(), blend: blend.into(), depth, ..Default::default() };
-            super::program_part(&program, &mut Assets::default(), |_, _| Handle::default())
+            super::program_part(&program, &mut Assets::default(), |_, _, _| Handle::default())
         };
         let (solid, writes, adds) = (part("solid", false), part("over", true), part("premultiplied", false));
         assert_eq!((super::program_writes_depth(&writes.blend, writes.depth), writes.depth_bias()), (Some(true), 0.));

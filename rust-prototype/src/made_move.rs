@@ -910,6 +910,9 @@ pub struct Program {
     /// What each input of the program is worked from, by its place.
     #[serde(default)]
     pub inputs: HashMap<String, String>,
+    /// The pictures, by handle, stored as screen values: the program reads them as light.
+    #[serde(default)]
+    pub screen: Vec<usize>,
     /// `solid`, `over` or `premultiplied`.
     pub blend: String,
     #[serde(default)]
@@ -2615,6 +2618,12 @@ impl Made {
         let tables: std::collections::BTreeSet<&str> = self.looks.values().flat_map(HashMap::values).filter_map(|l| l.lit.as_ref())
             .flat_map(|l| l.shade_table.as_deref().into_iter().chain(l.gloss.as_deref()).chain([l.glint_table.as_str()])).collect();
         tables.into_iter().collect()
+    }
+
+    /// Those of them stored as screen values.
+    pub fn screen_pictures(&self) -> std::collections::HashSet<&str> {
+        self.looks.values().flat_map(HashMap::values).filter_map(|l| l.program.as_ref())
+            .flat_map(|p| p.screen.iter().filter_map(|at| p.pictures.get(*at).map(String::as_str))).collect()
     }
 
     /// The pictures its models' own programs sample, each once with how it lies past its edge: asked for with the rest, or a model's
@@ -7070,6 +7079,13 @@ mod tests {
         assert_eq!(m.tables_drawn(), ["pictures/lit_ht.png", "pictures/lit_lt.png"]);
     }
 
+    #[test]
+    fn a_program_row_names_its_screen_pictures_by_handle() {
+        let made = Made::parse(r#"{"format":1,"move":{"rate":30,"end":1,"steps":[]},"files":{},"looks":{"models/a.glb":{
+            "claw":{"rim":[0,0,0],"power":1,"program":{"shader":"","pictures":["pictures/flow.png","pictures/claw.png"],"screen":[1],"blend":"solid"}}}}}"#).expect("the made-up move reads");
+        assert_eq!(made.screen_pictures().into_iter().collect::<Vec<_>>(), ["pictures/claw.png"]);
+    }
+
     /// SEISMIC TOSS's sky and beam are drawn by programs: their pictures are asked for with the rest, the tables once.
     #[test]
     fn a_move_names_the_pictures_its_models_programs_sample() {
@@ -7077,6 +7093,7 @@ mod tests {
             "space":{"rim":[0,0,0],"power":1,"program":{"shader":"","pictures":["pictures/sky.png","pictures/dots.png"],"wraps":[[1,1],[0,2]],"blend":"over"}},
             "globe":{"rim":[0,0,0],"power":1,"lit":{"shade":[1,1,1],"shade_range":1,"glint":[1,1,1],"glint_range":1,"glint_table":"pictures/lit_ht.png"},"program":{"shader":"","pictures":["pictures/lit_ht.png","pictures/sky.png"],"wraps":[[1,1],[1,1]],"blend":"over"}}}}}"#).expect("reads");
         assert_eq!(made.program_pictures(), [("pictures/dots.png", [0, 2]), ("pictures/sky.png", [1, 1])]);
+        assert!(made.screen_pictures().is_empty(), "a row that names none has none");
     }
 
     #[test]

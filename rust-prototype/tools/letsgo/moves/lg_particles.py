@@ -880,15 +880,18 @@ def lies_level(e, block):
 
 def faces_eye(e, block):
     """A mesh whose stand byte is 1 is turned to the eye: Brilliant Diamond's twins of 19 such meshes in the same effect files all
-    say render alignment 3, Unity's Facing. A card faces the eye already."""
-    if 'mesh' not in e or block[0x8aa] != 1:
+    say render alignment 3, Unity's Facing. So is a flat mesh in its own upright plane whose byte is 0 (BUG-5e1a7c8c, LEECH LIFE's
+    ring on edge): the game's vertex program turns its points by the view's billboard matrix (buf5[192..224]), as a card's corners.
+    A card faces the eye already."""
+    pos = (e.get('mesh') or {}).get('pos')
+    flat = bool(pos) and max(p[2] for p in pos) - min(p[2] for p in pos) < 1e-3
+    if 'mesh' not in e or not (block[0x8aa] == 1 or (block[0x8aa] == 0 and flat)):
         return e
     e['stands'] = 'view'            # the turn Brilliant Diamond's view-aligned meshes get
 
     # A flat ring turned to the eye takes no chance turn about x or y, which would tip it edge on: PSYCHIC's rings stand
     # upright in the real game, and none of Brilliant Diamond's flat facing meshes holds such a turn (a reading).
-    pos = e['mesh'].get('pos')
-    if pos and 'turn3' in e and max(p[2] for p in pos) - min(p[2] for p in pos) < 1e-3:
+    if flat and 'turn3' in e:
         e['turn3'] = [[0.0, 0.0] if k < 2 and share else [high, share] for k, (high, share) in enumerate(e['turn3'])]
     unread = [u for u in e.pop('unread', ()) if u != 'stand 1']
     if unread:

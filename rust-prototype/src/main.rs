@@ -1444,6 +1444,8 @@ fn main() {
         .register_asset_source(bevy::asset::io::AssetSourceId::Default, asset_read::source(&asset_root))
         .add_plugins(
             DefaultPlugins
+                // An effect model's third set of picture places (made_material.rs).
+                .set(bevy::gltf::GltfPlugin::default().add_custom_vertex_attribute("UV2", made_material::ATTRIBUTE_UV2))
                 .set(bevy::log::LogPlugin { custom_layer: report::log_layer, fmt_layer: report::fmt_layer, ..default() })
                 // GPU PREPROCESSING (BL-3098): decided above, before the window is made.
                 .set(bevy::pbr::PbrPlugin { use_gpu_instance_buffer_builder: gpu_preprocessing, ..default() })
