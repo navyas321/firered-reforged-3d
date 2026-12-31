@@ -2265,6 +2265,55 @@ mod tests {
         assert!((card * Vec3::Z).abs_diff_eq(Vec3::Y, 1e-3), "a turn about y alone leaves the world's upright: {:?}", card * Vec3::Z);
     }
 
+    /// PSYBEAM's shard row (row 2 of ew060_df_hit01.ptcl) with its set placed on the one hit and turned at the user, who stands
+    /// along -z of him: the shards at frame 96, each with its card's turn.
+    fn psybeam_shards(spread: &str) -> Vec<(super::made_move::Sprite, bevy::prelude::Quat)> {
+        use super::{drawn, made_move};
+        use bevy::prelude::Quat;
+        let row = r#"{"name":"wind_bashi01","delay":6,"duration":24,"count":5.0,"every":4,"life":16,"size":[16.0,16.0,16.0],"size_random":[0.25,0.25,0.25],"speed":0.0,"push":0.5,"direction":[0.0,0.0,0.001],"radius":[0.0,0.0,0.0],"follows":true,"draw":"along","shape":"circle","pivot":[0.0,0.45,0.0],"grow":[[0.0,0.98,0.98,0.98],[0.33,2.62,4.96,2.62],[1.0,3.46,5.74,3.46]],"tilt":[1.5708,0.0,0.0]SPREAD}"#.replace("SPREAD", spread);
+        let text = format!(r#"{{"format":1,"move":{{"rate":60,"end":200,"steps":[
+            {{"at":84,"to":144,"do":"particle","handle":5,"file":"f"}},
+            {{"at":84,"to":84,"do":"particle_place","handle":5,"who":1,"node":5,"pos":[0.0,0.0,0.0],"rate":100,"by_size":1,"ease":0}},
+            {{"at":84,"to":84,"do":"particle_turn_to","handle":5,"toward":0}},
+            {{"at":84,"to":84,"do":"particle_scale","handle":5,"scale":[0.9,0.9,0.9],"relative":1,"ease":0}}]}},"files":{{"f":[{row}]}}}}"#);
+        let made = made_move::Made::parse(&text).expect("the made-up move reads");
+        let stand = |who: usize, _| match who {
+            0 => made_move::Anchor { pos: [0., 0., -3.], yaw: 0. },
+            _ => made_move::Anchor { pos: [0.; 3], yaw: std::f32::consts::PI },
+        };
+        made.sprites(96., stand).into_iter().map(|s| { let card = drawn("along", [0.; 3], false, &s, Quat::IDENTITY).rotation; (s, card) }).collect()
+    }
+
+    #[test]
+    fn psybeams_hit_shards_show_their_faces_to_the_users_side() {
+        use bevy::prelude::Vec3;
+        let shards = psybeam_shards(r#","spread":70"#);
+        assert!(shards.len() >= 10, "{}", shards.len());
+        let user = Vec3::NEG_Z;
+        let ways: Vec<Vec3> = shards.iter().map(|(s, _)| Vec3::from(s.along.expect("it flies"))).collect();
+        for (i, a) in ways.iter().enumerate() {
+            assert!(ways[..i].iter().all(|b| a.distance(*b) > 1e-4), "two shards share a way: {a:?}");
+            assert!(a.angle_between(user) < 78_f32.to_radians(), "{a:?}");
+        }
+        let off = ways.iter().filter(|a| a.angle_between(user) > 20_f32.to_radians()).count();
+        assert!(off * 5 >= ways.len() * 4, "{off} of {}", ways.len());
+        for (_, card) in &shards {
+            let side = *card * Vec3::X;
+            assert!(side.dot(user).abs() < 1e-3, "an eye on the line to the user sees its whole width: {side:?}");
+        }
+    }
+
+    /// The vertex program's fallback (its lines 124 to 128 and 178 to 182): a flight along the upright is crossed with the
+    /// emitter's z, and the card lies level.
+    #[test]
+    fn a_shard_flying_exactly_along_its_upright_lies_level_as_lets_gos_program_lays_it() {
+        use bevy::prelude::Vec3;
+        for (_, card) in psybeam_shards("") {
+            assert!((card * Vec3::Y).dot(Vec3::NEG_Z) > 0.999, "{:?}", card * Vec3::Y);
+            assert!((card * Vec3::X).dot(Vec3::X).abs() > 0.999 && (card * Vec3::Z).dot(Vec3::Y).abs() > 0.999, "{:?}", card * Vec3::Z);
+        }
+    }
+
     #[test]
     fn a_mesh_is_made_as_large_as_its_file_says_each_way() {
         use super::{made_move, mesh_scale};

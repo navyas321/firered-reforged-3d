@@ -4640,6 +4640,38 @@ mod tests {
         assert!((read(0.15) - 0.7).abs() < 0.001 && (read(0.85) - 0.7).abs() < 0.001);
     }
 
+    /// Let's Go's word at 0x978 (`spread`, degrees): the speed along the direction is thrown about it, inside a cap.
+    #[test]
+    fn a_speed_with_a_spread_is_thrown_inside_its_cap() {
+        let ways = |more: &str| {
+            let at = |push: &str| lone(&format!(r#"{{"count":40,"life":50,"size":[5,5,5],{push}{more}}}"#)).sprites(10., anchor);
+            let from = at(r#""push":0,"direction":[0,0,1]"#)[0].pos;
+            let gone = |push: &str| -> Vec<[f32; 3]> { at(push).iter().map(|s| std::array::from_fn(|i| s.pos[i] - from[i])).collect() };
+            let long = |v: &[f32; 3]| v.iter().map(|a| a * a).sum::<f32>().sqrt();
+            let ahead = gone(r#""push":0.5,"direction":[0,0,1]"#)[0];
+            let ahead = (ahead.map(|a| a / long(&ahead)), long(&ahead));
+            (gone(r#""push":0.5,"direction":[0,0,0.001]"#), ahead, long)
+        };
+        let angle = |v: &[f32; 3], to: &[f32; 3]| {
+            let long = v.iter().map(|a| a * a).sum::<f32>().sqrt();
+            ((v[0] * to[0] + v[1] * to[1] + v[2] * to[2]) / long).clamp(-1., 1.).acos().to_degrees()
+        };
+        let (thrown, (ahead, whole), long) = ways(r#","spread":70"#);
+        assert_eq!(thrown.len(), 40);
+        for (i, v) in thrown.iter().enumerate() {
+            assert!((long(v) - whole).abs() < whole * 0.01, "`push` whole, whatever the direction's own length: {} of {whole}", long(v));
+            assert!(angle(v, &ahead) < 78., "{}", angle(v, &ahead));
+            assert!(thrown[..i].iter().all(|w| (0..3).any(|a| (v[a] - w[a]).abs() > whole * 1e-3)), "none is another's: {v:?}");
+        }
+        assert!(thrown.iter().filter(|v| angle(v, &ahead) > 20.).count() >= 32);
+        let mean: [f32; 3] = std::array::from_fn(|a| thrown.iter().map(|v| v[a]).sum::<f32>() / 40.);
+        assert!(angle(&mean, &ahead) < 20., "{}", angle(&mean, &ahead));
+        let (all, (ahead, _), _) = ways(r#","spread":180"#);
+        assert!(all.iter().any(|v| angle(v, &ahead) > 90.) && all.iter().any(|v| angle(v, &ahead) < 90.));
+        let (none, (ahead, whole), long) = ways("");
+        assert!(none.iter().all(|v| angle(v, &ahead) < 0.1 && long(v) < whole * 0.01), "no word, as before");
+    }
+
     fn lone(emitter: &str) -> Made {
         Made::parse(&format!(
             r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[{{"at":0,"to":50,"do":"particle","handle":1,"file":"f"}},
