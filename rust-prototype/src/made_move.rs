@@ -1836,6 +1836,10 @@ impl Made {
         frame >= self.end || self.steps.iter().filter(|s| s.what == "field_fog" && s.at <= frame).last().is_none_or(|s| s.reset != 0 || s.visible != 0)
     }
 
+    pub fn lets_go(&self) -> bool {
+        !self.screen
+    }
+
     pub fn seen_by(&self, user: usize) -> &Made {
         self.foe.as_deref().filter(|_| user & 1 == 1).unwrap_or(self)
     }
@@ -1987,6 +1991,17 @@ impl Made {
         self.steps.iter().filter_map(|s| Some((of(s)?, self.pair.iter().find(|o| o.what == s.what && o.at == s.at).and_then(&of)))).collect()
     }
 
+    /// The metres the target stands raised at `frame` while the move lets it off the ground: a view or a model placed by it then is
+    /// placed from where it has got to. A reading of Let's Go's film of SEISMIC TOSS, whose thrown foe is seen from above, on the
+    /// globe: from the ground it was at the eye's height, and out of the picture.
+    fn carried(&self, frame: f32) -> f32 {
+        let off = self.steps.iter().filter(|s| s.what == "float" && s.who == 1 && s.at <= frame).last().is_some_and(|s| s.on != 0);
+        if !off {
+            return 0.;
+        }
+        self.stage(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).offset[1][1].max(0.)
+    }
+
     /// The camera at a frame: a step that takes no time is a cut.
     pub fn camera(&self, frame: f32) -> Camera {
         let mut now = Camera { from: None, to: None, k: 1., ease: 0, turn_from: [0.; 2], turn_to: [0.; 2], aim_from: None, aim_to: None, lift: [0.; 2] };
@@ -2022,6 +2037,7 @@ impl Made {
             };
             let high = match to {
                 Some(t) if s.what == "camera_to" && t.who == 0 && matches!(t.node & !SIZE, 0 | 16) && !t.own => self.hop(s.at, t.look[1] < 0.),
+                Some(t) if s.what == "camera_to" && t.who == 1 && !t.own => self.carried(s.at),
                 _ => 0.,
             };
             now = Camera { from: now.to, to, k, ease: s.ease, turn_from: now.turn_to, turn_to: [0.; 2], aim_from: now.aim_to, aim_to: None, lift: [now.lift[1], high] };
@@ -2452,6 +2468,17 @@ impl Made {
         tables.into_iter().collect()
     }
 
+    /// The pictures its models' own programs sample, each once with how it lies past its edge: asked for with the rest, or a model's
+    /// sky and beam are drawn pictures late (SEISMIC TOSS's globe stood on bare black, its streak never came). Those among the tables
+    /// are asked for there.
+    pub fn program_pictures(&self) -> Vec<(&str, [u8; 2])> {
+        let tables = self.tables_drawn();
+        let found: std::collections::BTreeMap<&str, [u8; 2]> = self.looks.values().flat_map(HashMap::values).filter_map(|l| l.program.as_ref())
+            .flat_map(|p| p.pictures.iter().enumerate().map(|(at, file)| (file.as_str(), p.wraps.get(at).copied().unwrap_or([0, 0]))))
+            .filter(|(file, _)| !tables.contains(file)).collect();
+        found.into_iter().collect()
+    }
+
     /// Those of them that are a gloss: pictures of colours.
     pub fn glosses(&self) -> Vec<&str> {
         self.looks.values().flat_map(HashMap::values).filter_map(|l| l.lit.as_ref()?.gloss.as_deref()).collect()
@@ -2548,6 +2575,9 @@ impl Made {
                 fit = s.of_body * body_size(&anchor, p.who) / s.tall;
                 let base = anchor(p.who.min(1), p.node).pos;
                 pos = std::array::from_fn(|i| base[i] + (pos[i] - base[i]) * fit);
+            }
+            if let Some(p) = held("model_place").filter(|p| p.who == 1) {
+                pos[1] += self.carried(p.at);
             }
             out.push(Model {
                 handle: s.handle,
@@ -6359,6 +6389,31 @@ mod tests {
         assert!(at.lift[0] == 0. && (at.lift[1] - 1.5).abs() < 0.05, "{:?}", at.lift);
     }
 
+    /// SEISMIC TOSS: the foe is thrown up and let off the ground; the view and the globe placed by it then rise with it, and come
+    /// down when it is put back.
+    #[test]
+    fn a_view_and_a_model_by_a_target_let_off_the_ground_are_placed_from_where_it_is() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":150,"steps":[
+                {"at":41,"to":52,"do":"move_to","who":1,"toward":1,"node":0,"offset":[0,350,0],"rate":100},
+                {"at":53,"to":53,"do":"float","who":1,"on":1},
+                {"at":53,"to":53,"do":"camera_to","who":1,"node":4,"pos":[0,300,1],"look":[0,0,0]},
+                {"at":53,"to":100,"do":"model","handle":50,"file":"made.gfbmdl"},
+                {"at":53,"to":53,"do":"model_place","handle":50,"who":1,"pos":[0,0,0]},
+                {"at":115,"to":115,"do":"move_back","who":1},
+                {"at":133,"to":133,"do":"float","who":1},
+                {"at":133,"to":133,"do":"camera_to","who":1,"node":4,"pos":[350,0,350],"look":[0,0,0]},
+                {"at":135,"to":150,"do":"model","handle":51,"file":"made.gfbmdl"},
+                {"at":135,"to":135,"do":"model_place","handle":51,"who":1,"pos":[0,0,0]}]},
+              "files":{},"models":{"made.gfbmdl":"models/made.glb"}}"#,
+        )
+        .expect("the made-up move reads");
+        assert!((m.camera(60.).lift[1] - 3.5).abs() < 0.05, "{:?}", m.camera(60.).lift);
+        assert_eq!(m.camera(140.).lift[1], 0., "put back on the ground");
+        let high = |frame: f32| m.models(frame, anchor)[0].pos[1];
+        assert!((high(60.) - high(140.) - 3.5).abs() < 0.05, "{} {}", high(60.), high(140.));
+    }
+
     /// The radial blur is there between its switches, from the point the step names (counted from the top here); the arena hidden
     /// is black behind the Pokemon until it is shown again.
     #[test]
@@ -6552,6 +6607,15 @@ mod tests {
         let lit = look.lit.unwrap();
         assert_eq!((look.rim_gain, lit.shade_range, lit.glint_range, lit.last), (Some(3.), 1.081, 1.226, [0.; 3]));
         assert_eq!(m.tables_drawn(), ["pictures/lit_ht.png", "pictures/lit_lt.png"]);
+    }
+
+    /// SEISMIC TOSS's sky and beam are drawn by programs: their pictures are asked for with the rest, the tables once.
+    #[test]
+    fn a_move_names_the_pictures_its_models_programs_sample() {
+        let made = Made::parse(r#"{"format":1,"move":{"rate":60,"end":60,"steps":[]},"files":{},"looks":{"models/a.glb":{
+            "space":{"rim":[0,0,0],"power":1,"program":{"shader":"","pictures":["pictures/sky.png","pictures/dots.png"],"wraps":[[1,1],[0,2]],"blend":"over"}},
+            "globe":{"rim":[0,0,0],"power":1,"lit":{"shade":[1,1,1],"shade_range":1,"glint":[1,1,1],"glint_range":1,"glint_table":"pictures/lit_ht.png"},"program":{"shader":"","pictures":["pictures/lit_ht.png","pictures/sky.png"],"wraps":[[1,1],[1,1]],"blend":"over"}}}}}"#).expect("reads");
+        assert_eq!(made.program_pictures(), [("pictures/dots.png", [0, 2]), ("pictures/sky.png", [1, 1])]);
     }
 
     #[test]
