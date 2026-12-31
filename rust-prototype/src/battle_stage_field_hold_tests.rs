@@ -137,3 +137,25 @@ fn a_ground_whose_picture_is_still_loading_is_not_revealed() {
     app.world_mut().run_system_once(hold_reveal).expect("the hold runs");
     assert!(app.world().resource::<Director>().player.hold_reveal);
 }
+
+/// The one shader read from a file: where it will not come its pipelines wait for good, and the battle does not wait with them.
+#[test]
+fn a_shader_that_will_not_come_does_not_hold_the_battle() {
+    use bevy::asset::LoadState;
+    use bevy::shader::Shader;
+    let mut app = App::new();
+    let nowhere = std::env::temp_dir().join("fr3d-no-shader-here").to_string_lossy().into_owned();
+    app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin { file_path: nowhere, ..Default::default() })).init_asset::<Scene>().init_asset::<Shader>()
+        .init_resource::<Director>().init_resource::<super::super::title_gate::PipelinesIdle>().add_systems(Update, hold_reveal);
+    let gone: Handle<Shader> = app.world().resource::<AssetServer>().load("shaders/letsgo_field.wgsl");
+    for _ in 0..600 {
+        app.update();
+        if matches!(app.world().resource::<AssetServer>().load_state(&gone), LoadState::Failed(_)) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(matches!(app.world().resource::<AssetServer>().load_state(&gone), LoadState::Failed(_)), "the made-up folder holds no shader");
+    app.update();
+    assert!(!app.world().resource::<Director>().player.hold_reveal, "its pipelines will never stand");
+}
