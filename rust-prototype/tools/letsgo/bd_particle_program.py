@@ -82,7 +82,8 @@ def listing(words, names=(), textures=(), first=0):
         elif kind == 0x193:
             text = 'MOV %s = %s' % (reg(d), second())
         elif kind == 0x195:
-            text = 'F2F %s = %s (round %d)%s' % (reg(d), second(), (w >> 39) & 3, sat)
+            way = (w >> 39) & 15            # the rounding field, bits 39 to 42
+            text = 'F2F %s = %s (%s)%s' % (reg(d), second(), {8: 'round', 9: 'floor', 10: 'ceil', 11: 'trunc'}.get(way, 'round %d' % way), sat)
         elif (op >> 7) in (0x0b3, 0x093, 0x0a3, 0x065, 0x064):
             what, nb, nc = op >> 7, neg(48), neg(49)
             x, y = {0x0b3: (reg(b), reg(c)), 0x093: (constant, reg(c)), 0x0a3: (reg(c), constant)}.get(
