@@ -894,6 +894,10 @@ def test_a_statuss_spin_field_takes_its_particles_round_the_upright_axis():
     assert turn[0] == 0 and turn[2] == 0
     # A chick at frame 60 stands a quarter of the way round the ring from where it stood at frame 0.
     assert abs(math.degrees(turn[1] * 60) - 90) < 0.5, turn
+    # The field's third number is a speed outward a frame (BUG-5e1a7c81, design/aurora-strands-design-1231.md).
+    assert 'orbit_out' not in lg_particles.read(held, spins=True)[0]
+    struct.pack_into('<fIf', body, 0, 0.08727, 2, 0.1)
+    assert lg_particles.read(with_part(plain, b'FSPN', body), spins=True)[0]['orbit_out'] == 0.1
     # A move's own spin field is not read yet: its made file stays as it was.
     assert 'orbit' not in lg_particles.read(held)[0]
 

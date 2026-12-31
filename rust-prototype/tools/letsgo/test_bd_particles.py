@@ -848,3 +848,12 @@ def test_rapid_spin_s_pictures_run(tmp_path):
     assert max(alpha(0.0, uv, own) for uv, own in points) == 0
     assert max(alpha(0.69, uv, own) for uv, own in points) > 250
     assert abs(abs(rows['spinLine_prim']['places'][0]['slide'][0]) / rows['spinLine_prim']['life'] - 0.1) < 1e-6
+
+
+def test_a_world_part_takes_the_share_of_its_sets_speed_its_module_says():
+    """BUG-5e1a7c56 (design/flame-wheel-middle-1231.md): FLAME WHEEL's clumps are born with the wheel's own speed."""
+    def carry(share, space, on=True):
+        module = {'enabled': on, 'm_Mode': 0, 'm_Curve': constant(share)}
+        return bd_particles.emitter('made', dict(system(), moveWithTransform=space, InheritVelocityModule=module)).get('carry')
+    assert [carry(1.0, 1), carry(0.2, 1), carry(-0.05, 1)] == [1.0, 0.2, -0.05]
+    assert [carry(1.0, 0), carry(0.0, 1), carry(1.0, 1, on=False)] == [None, None, None], 'a part that goes with its set, no share, module off'

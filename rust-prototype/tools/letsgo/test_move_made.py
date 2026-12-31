@@ -2025,6 +2025,8 @@ def test_stretched_cards_and_meshes_take_the_component_scale_as_cards_do():
     assert all(bd_particles.component_applies(mode, 0.0, 2.0, 1.0) for mode in (0, 1, 4))
     assert bd_particles.component_applies(0, 1.5708, 1.0, 1.0) and bd_particles.component_applies(0, -3.1416, 1.0, 1.0), 'a card turned by quarters'
     assert not bd_particles.component_applies(0, 0.3, 1.0, 1.0), 'another turn is not read'
+    assert bd_particles.component_applies(4, 1.5708, 1.0, 1.0), 'a mesh is turned by quarters too (BUG-5e1a7c56: FLAME WHEEL\'s glow)'
+    assert not bd_particles.component_applies(4, 0.3, 1.0, 1.0)
     assert not bd_particles.component_applies(1, 1.5708, 1.0, 1.0), 'a stretched card already takes its picture along its length'
     assert not bd_particles.component_applies(5, 0.0, 2.0, 1.0), 'an emitter that draws nothing has no picture to lay'
 

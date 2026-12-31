@@ -5922,6 +5922,14 @@ mod tests {
         m.outlives = true;
         assert_eq!(m.sprites(20., anchor).iter().map(|s| s.emitter).collect::<Vec<_>>(), [0]);
         assert_eq!(m.sprites(31., anchor).len(), 0);
+        // (BUG-5e1a7bea: RAPID SPIN's whirl lives 38 to 55 in a move of 54: what may end inside it lives on)
+        let mut chance = Made::parse(
+            r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":40,"steps":[{"at":0,"to":10,"do":"particle","handle":1,"file":"f"}]},
+              "files":{"f":[{"count":1,"life":41,"life_random":0.3,"size":[5,5,5]},{"count":1,"life":41,"size":[5,5,5]}]}}"#,
+        )
+        .expect("the made-up move reads");
+        chance.outlives = true;
+        assert_eq!(chance.sprites(20., anchor).iter().map(|s| s.emitter).collect::<Vec<_>>(), [0]);
     }
 
     /// A set turned about z rolls with it what stands off its point (a path, a shape) and a card of its own plane: CRUNCH's rows of
@@ -8549,17 +8557,38 @@ mod tests {
         assert!(p[1].abs() < 1e-3 && (p[2].abs() - 1.).abs() < 1e-3, "{p:?}");
     }
 
-    /// BUG-5e1a7c81 (AURORA BEAM): a magnet's flight threw the orbit away. The part is as far from the axis as without the orbit, and
-    /// turned about it by the orbit's share of each frame.
+    /// BUG-5e1a7c81 (AURORA BEAM, design/aurora-strands-design-1231.md): a Let's Go part with a spin field is flown picture by
+    /// picture: the magnet changes its speed, the spin turns its place alone and moves it out from the axis, so its strands cross and
+    /// stay apart. A part born 10 off the axis, 10 a frame along it: how far off the axis at ages 15, 30 and 45.
     #[test]
-    fn a_magnet_keeps_the_orbit() {
-        let at = |more: &str| brilliant(&format!(r#"{{"count":1,"life":40,"size":[1,1,1],"shape":"ball","radius":[100,100,100],"magnet":[0.01,0,0,0,1,1,0]{more}}}"#)).sprites(10., |_, _| Anchor { pos: [0.; 3], yaw: 0. })[0].pos;
-        let (plain, round) = (at(""), at(r#","orbit":[0,0,0.1]"#));
-        let flat = |p: [f32; 3]| (p[0] * p[0] + p[1] * p[1]).sqrt();
-        assert!(flat(plain) > 0.05, "off the axis: {plain:?}");
-        assert!((flat(plain) - flat(round)).abs() < 1e-4 && (plain[2] - round[2]).abs() < 1e-4, "{plain:?} {round:?}");
-        let turned = ((plain[0] * round[0] + plain[1] * round[1]) / (flat(plain) * flat(round))).acos();
-        assert!((turned - 1.).abs() < 0.05, "ten frames of 0.1: {turned} {plain:?} {round:?}");
+    fn a_lets_go_spin_field_turns_the_place_and_not_the_speed() {
+        let of = |more: &str| lone(&format!(r#"{{"count":1,"life":90,"size":[1,1,1],"shape":"points","points":[[10,0,0,0,0,0]],"radius":[1,1,1],"direction":[0,0,1],"push":10,"magnet":[0.01,0,0,0,1,1,0],"orbit":[0,0,0.08727]{more}}}"#));
+        let off = |m: &Made, age: f32| { let p = m.sprites(age, |_, _| Anchor { pos: [0.; 3], yaw: 0. })[0].pos; 100. * (p[0] * p[0] + p[1] * p[1]).sqrt() };
+        for (more, far) in [(r#","orbit_out":0.1"#, [5.3, 11.3, 7.6]), ("", [4.3, 9.1, 4.8])] {
+            let m = of(more);
+            let got = [15., 30., 45.].map(|age| off(&m, age));
+            assert!(got.iter().zip(far).all(|(a, b)| (a - b).abs() < 0.1), "{more}: {got:?}");
+        }
+        let out = of(r#","orbit_out":0.1"#);
+        assert!((1..=60).all(|age| off(&out, age as f32) > 4.9), "never under 5");
+    }
+
+    /// BUG-5e1a7c56 (design/flame-wheel-middle-1231.md): a part left in the world takes its share of its set's own speed at birth.
+    #[test]
+    fn a_world_part_takes_its_share_of_its_sets_speed() {
+        let x = |carry: &str, frame: f32| {
+            let m = Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[{{"at":0,"to":50,"do":"particle","handle":1,"file":"f"}},
+                  {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}},
+                  {{"at":0,"to":40,"do":"particle_move","handle":1,"pos":[400,0,0],"relative":0}}]}},
+                  "files":{{"f":[{{"count":1,"life":60,"delay":5,"size":[1,1,1]{carry}}}]}}}}"#))
+                .expect("the made-up move reads");
+            m.sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. })[0].pos[0].abs()
+        };
+        let behind = x(r#","carry":1"#, 10.);
+        assert!((behind - x("", 10.) - 0.5).abs() < 1e-3, "{behind} {}", x("", 10.));
+        assert!((x(r#","carry":0.2"#, 10.) - x("", 10.) - 0.1).abs() < 1e-3);
+        assert!((x(r#","carry":1,"follows":true"#, 10.) - x(r#","follows":true"#, 10.)).abs() < 1e-3, "a part that goes with its set takes none");
     }
 
     /// The strip is laid with its emitter's second colour and combine, as the head is (Let's Go's program adds it to the picture).
