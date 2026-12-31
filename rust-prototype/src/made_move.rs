@@ -1030,6 +1030,11 @@ pub const SIZE: u32 = 0x200;
 /// body; the camera takes the drawn height.
 pub const BATTLE: u32 = 0x400;
 
+/// The points on the ground under a Pokemon (`made_play::on_ground`).
+fn on_ground_node(node: u32) -> bool {
+    node == 0 || node == 16
+}
+
 pub fn body_size(anchor: &dyn Fn(usize, u32) -> Anchor, who: usize) -> f32 {
     anchor(who.min(1), SIZE).pos[1]
 }
@@ -1148,6 +1153,9 @@ pub struct Camera {
     /// The Pokemon the view before and the view now look at (`camera_look_at`); a new view looks where it says.
     pub aim_from: Option<usize>,
     pub aim_to: Option<usize>,
+    /// The metres the user stood up to when the view before and the view now were placed (`hop`): a view placed by its ground point
+    /// is that much higher.
+    pub lift: [f32; 2],
 }
 
 impl Camera {
@@ -1879,18 +1887,18 @@ impl Made {
 
     /// The camera at a frame: a step that takes no time is a cut.
     pub fn camera(&self, frame: f32) -> Camera {
-        let mut now = Camera { from: None, to: None, k: 1., ease: 0, turn_from: [0.; 2], turn_to: [0.; 2], aim_from: None, aim_to: None };
+        let mut now = Camera { from: None, to: None, k: 1., ease: 0, turn_from: [0.; 2], turn_to: [0.; 2], aim_from: None, aim_to: None, lift: [0.; 2] };
         for s in self.steps.iter().filter(|s| s.at <= frame) {
             let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
             // A pan or an orbit turns whatever view stands, and holds until the next camera step.
             if let Some(i) = ["camera_pan", "camera_orbit"].iter().position(|w| s.what == *w) {
                 let mut turn = now.turn_to;
                 turn[i] += s.angle;
-                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: turn, aim_from: now.aim_to, aim_to: now.aim_to };
+                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: turn, aim_from: now.aim_to, aim_to: now.aim_to, lift: [now.lift[1]; 2] };
                 continue;
             }
             if s.what == "camera_look_at" {
-                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: now.turn_to, aim_from: now.aim_to, aim_to: Some(s.who.min(1)) };
+                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: now.turn_to, aim_from: now.aim_to, aim_to: Some(s.who.min(1)), lift: [now.lift[1]; 2] };
                 continue;
             }
             let to = match s.what.as_str() {
@@ -1910,9 +1918,22 @@ impl Made {
                 },
                 _ => continue,
             };
-            now = Camera { from: now.to, to, k, ease: s.ease, turn_from: now.turn_to, turn_to: [0.; 2], aim_from: now.aim_to, aim_to: None };
+            let high = match to {
+                Some(t) if t.who == 0 && matches!(t.node & !SIZE, 0 | 16) && !t.own => self.hop(s.at),
+                _ => 0.,
+            };
+            now = Camera { from: now.to, to, k, ease: s.ease, turn_from: now.turn_to, turn_to: [0.; 2], aim_from: now.aim_to, aim_to: None, lift: [now.lift[1], high] };
         }
         now
+    }
+
+    /// The metres the user has jumped at `frame` by a `move_to` of its own height, in a move that never floats it (a floated one's
+    /// views are counted from the ground, as they are). WITHDRAW's jump (BUG-5e1a7c58).
+    fn hop(&self, frame: f32) -> f32 {
+        if self.steps.iter().any(|s| s.what == "float" && s.who == 0) {
+            return 0.;
+        }
+        self.stage(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).offset[0][1]
     }
 
     /// The screen's feedback at `frame`; None while it is off (or the move has none). A setting glides from what stood before it
@@ -2183,8 +2204,9 @@ impl Made {
                     let dest = if s.what == "move_to" { anchor(s.toward.min(1), s.node).place(s.offset) } else { anchor(who, 0).place(s.pos) };
                     let home = anchor(who, 0).pos;
                     let part = if s.rate > 0. { s.rate / 100. } else { 1. };
-                    // Along the ground, unless it is let off it.
-                    let up = if aloft[who] { (dest[1] - home[1]) * part } else { 0. };
+                    // Along the ground, unless it is let off it; a `move_to` over the ground point that says a height jumps there
+                    // (a reading of Let's Go's film of WITHDRAW, whose user jumps with no `float`).
+                    let up = if aloft[who] { (dest[1] - home[1]) * part } else if s.what == "move_to" && on_ground_node(s.node) { s.offset[1] * UNIT * part } else { 0. };
                     let to = [(dest[0] - home[0]) * part, up, (dest[2] - home[2]) * part];
                     // An axis it does not go along keeps where the body has got to (another step may be moving it there).
                     let mut next = mixed(out.offset[who], to);
@@ -5884,6 +5906,23 @@ mod tests {
         assert_eq!(at(15.)[1], 0., "on the ground");
         assert!(at(45.)[1] > 0., "in the air: {:?}", at(45.));
         assert_eq!(at(55.)[1], 0.);
+    }
+
+    /// WITHDRAW: the user jumps over the shell with no `float`, and the view placed at the top of the jump is that much higher.
+    #[test]
+    fn a_move_to_that_says_a_height_jumps_there_and_the_view_goes_with_it() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":90,"steps":[
+                {"at":0,"to":0,"do":"camera_to","who":0,"node":0,"pos":[120,100,500],"look":[0,80,0],"by_size":1},
+                {"at":10,"to":20,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,150,0]},
+                {"at":20,"to":40,"do":"camera_to","who":0,"node":0,"pos":[50,0,450],"look":[0,-100,0],"by_size":1},
+                {"at":21,"to":31,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,-150,0]},
+                {"at":50,"to":50,"do":"move_back","who":0}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        assert!((m.stage(20., anchor).offset[0][1] - 1.5).abs() < 1e-4, "{:?}", m.stage(20., anchor).offset[0]);
+        let at = m.camera(35.);
+        assert!(at.lift[0] == 0. && (at.lift[1] - 1.5).abs() < 0.05, "{:?}", at.lift);
     }
 
     /// The radial blur is there between its switches, from the point the step names (counted from the top here); the arena hidden

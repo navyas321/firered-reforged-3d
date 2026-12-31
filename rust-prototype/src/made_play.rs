@@ -1102,7 +1102,8 @@ pub(super) fn draw(
     let pose = |shot: Option<Shot>| shot_pose(shot, &still, (eye, eye + forward * AHEAD_M, lens));
     // With no shot of its own, a shake moves the battle's camera (both ends of the lerp are that one).
     if m.holds_camera(frame) {
-        let (mut from, mut to) = (pose(at.from), pose(at.to));
+        let lifted = |(eye, look, lens): (Vec3, Vec3, f32), high: f32| (eye + Vec3::Y * high, look + Vec3::Y * high, lens);
+        let (mut from, mut to) = (lifted(pose(at.from), at.lift[0]), lifted(pose(at.to), at.lift[1]));
         // A shot with a nearer body across it gives way: the file's other camera, the shot turned about whom it is placed by,
         // the battle's own view; each of the first two is also asked of the faces about the battle. Chosen once, at the cut.
         let mut turn = None;
@@ -1127,7 +1128,7 @@ pub(super) fn draw(
                     let others: Vec<Stand> = stage.bodies.iter().filter(|(n, _)| n.is_none_or(|n| !named.contains(&n))).map(|(_, s)| *s).collect();
                     let bodies: Vec<Stand> = stage.bodies.iter().map(|(_, s)| *s).collect();
                     let clip = judged(at.from.is_none(), view(from), view(to));
-                    let pair = other(at.to).map(|o| judged(at.from.is_none(), view(pose(other(at.from).or(Some(o)))), view(pose(Some(o)))));
+                    let pair = other(at.to).map(|o| judged(at.from.is_none(), view(lifted(pose(other(at.from).or(Some(o))), at.lift[0])), view(lifted(pose(Some(o)), at.lift[1]))));
                     // (whom the file's own view has whole, another view must have whole and unhidden too)
                     let cast: Vec<Stand> = [a, b].into_iter().filter(|one| clip.iter().all(|v| battle_sight::holds_whole(*v, *one))).collect();
                     let open = battle_sight::Sight::default();
@@ -1142,7 +1143,7 @@ pub(super) fn draw(
                     Taken::Stands => {}
                     Taken::Pair => {
                         if let Some(o) = other(at.to) {
-                            (from, to) = (pose(other(at.from).or(Some(o))), pose(Some(o)));
+                            (from, to) = (lifted(pose(other(at.from).or(Some(o))), at.lift[0]), lifted(pose(Some(o)), at.lift[1]));
                         }
                     }
                     // (from the battle's own view the turn grows with the glide: its start stands)
