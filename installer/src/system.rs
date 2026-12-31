@@ -598,6 +598,11 @@ pub const LINKED: [&str; 2] = ["pieces", "pictures"];
 /// (every update copied them all, minutes, though an update changes a few), everything else copied. Where a name cannot be made (another
 /// drive, a drive without them) the file is copied.
 pub fn copy_world(from: &Path, to: &Path) -> std::io::Result<()> {
+    copy_world_with(from, to, &|a, b| std::fs::hard_link(a, b))
+}
+
+/// `copy_world` with the second name made by `link`.
+fn copy_world_with(from: &Path, to: &Path, link: &dyn Fn(&Path, &Path) -> std::io::Result<()>) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
@@ -605,7 +610,7 @@ pub fn copy_world(from: &Path, to: &Path) -> std::io::Result<()> {
         if !entry.file_type()?.is_dir() {
             std::fs::copy(entry.path(), &dest)?;
         } else if LINKED.iter().any(|name| entry.file_name() == *name) {
-            link_dir(&entry.path(), &dest)?;
+            link_dir(&entry.path(), &dest, link)?;
         } else {
             copy_dir(&entry.path(), &dest)?;
         }
@@ -613,13 +618,13 @@ pub fn copy_world(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn link_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+fn link_dir(from: &Path, to: &Path, link: &dyn Fn(&Path, &Path) -> std::io::Result<()>) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
         let dest = to.join(entry.file_name());
         if entry.file_type()?.is_dir() {
-            link_dir(&entry.path(), &dest)?;
+            link_dir(&entry.path(), &dest, link)?;
             continue;
         }
         // (an earlier name there is taken away first: copying onto it would write into the file it names)
@@ -627,7 +632,7 @@ fn link_dir(from: &Path, to: &Path) -> std::io::Result<()> {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
             _ => {}
         }
-        if std::fs::hard_link(entry.path(), &dest).is_err() {
+        if link(&entry.path(), &dest).is_err() {
             std::fs::copy(entry.path(), &dest)?;
         }
     }
@@ -680,6 +685,23 @@ pub fn config_value(dir: &Path, key: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn where_no_second_name_can_be_made_the_content_files_are_copied() {
+        let t = crate::testdir::TestDir::new("copy-world-no-link");
+        let (game, work) = (t.path().join("game"), t.path().join("work"));
+        for name in ["pieces/a.glb", "pictures/sub/b.ktx2", "index.json"] {
+            std::fs::create_dir_all(game.join(name).parent().unwrap()).unwrap();
+            std::fs::write(game.join(name), name).unwrap();
+        }
+        let refused = |_: &std::path::Path, _: &std::path::Path| Err(std::io::Error::other("another drive"));
+        super::copy_world_with(&game, &work, &refused).unwrap();
+        for name in ["pieces/a.glb", "pictures/sub/b.ktx2", "index.json"] {
+            assert_eq!(std::fs::read_to_string(work.join(name)).unwrap(), name, "{name}");
+            // a copy of its own: written in place, the game's stays
+            std::fs::write(work.join(name), "made").unwrap();
+            assert_eq!(std::fs::read_to_string(game.join(name)).unwrap(), name, "{name}");
+        }
+    }
     #[test]
     fn the_world_s_work_copy_names_the_content_files_and_copies_the_rest() {
         let t = crate::testdir::TestDir::new("copy-world");
