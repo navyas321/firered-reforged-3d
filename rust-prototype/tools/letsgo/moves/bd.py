@@ -51,6 +51,9 @@ def convert(commands, number):
         name, at, to = command['Macro']['Name'], command['StartFrame'], command['EndFrame']
         end = max(end, to)
         base = {'at': at, 'to': to}
+        # (the player plays a step with a `user` when that side uses the move alone: 0 the player's, 1 the foe's)
+        if command.get('side'):
+            base['user'] = command['side'] - 1
         values = _values(command)
         if name in SOUND:
             cue = values.get('event', [''])[0]
@@ -133,15 +136,25 @@ def convert(commands, number):
 
 
 def load(romfs_file_bytes):
-    """The commands of a sequence file's bytes, each with its group's number."""
+    """The commands of a sequence file's bytes (commands_of)."""
     import bdsp_unity
     UnityPy, _ = bdsp_unity._unitypy()
     out = []
     for o in UnityPy.load(romfs_file_bytes).objects:
         if o.type.name != 'MonoBehaviour':
             continue
-        for group in o.read_typetree().get('_groupData') or []:
-            out += [dict(c, group=group['GrpNo']) for c in group['Commands']]
+        out += commands_of(o.read_typetree().get('_groupData') or [])
+    return out
+
+
+def commands_of(groups):
+    """The commands of a sequence's groups, each with its group's number and, where the group is for one side alone, that 'side' (its
+    option 1: 1 the player's, 2 the foe's; other values are not read, and such a group plays always)."""
+    out = []
+    for group in groups:
+        side = next((o['Value'] for o in group.get('GroupOption') or () if o['Option'] == 1), 0)
+        more = {'side': side} if side in (1, 2) else {}
+        out += [dict(c, group=group['GrpNo'], **more) for c in group['Commands']]
     return out
 
 
