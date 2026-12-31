@@ -32,6 +32,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 Cages, braille plates and floors are back where FireRed draws them, and Let's Go's move effects show more of what the game shows. The list below is everything that changed since 2.2.8.
 
+- Mt. Ember's summit has a floor under your feet again with Brilliant Diamond's look.
 - The PIKACHU doll in Copycat's room is no longer hidden behind the screen.
 - The gate house on Route 16 has its two windows.
 - The window of the Route 16 gate house stands clear of the red pillar in the wall.
@@ -68,7 +69,6 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - No black slab hangs over a counter in the Trainer Tower and a few other rooms.
 - The Safari Zone's raised ways have no pale band along their edges.
 - The odd white square on the floor beside the Ember Spa pool is gone.
-- The foam on shores and at the feet of waterfalls is now drawn by Let's Go's own sum: whiter.
 - The white water beside the S.S. ANNE is now placed against her hull as she leaves.
 - The mist and foam at a waterfall's foot now spread to the pool's width and thin down into the water.
 - LORELEI's PIDGEOT and FEAROW sit on top of her shelves, where they were hidden behind them.
