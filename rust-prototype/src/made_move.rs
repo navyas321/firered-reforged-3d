@@ -2066,13 +2066,16 @@ impl Made {
         self.steps.iter().filter(in_look).find(|s| s.what == "attack_motion").or(slotted).or(asked).map_or(0., |s| (s.at - from) / self.rate)
     }
 
-    /// Whether this turn spins the user a whole turn or more about the upright and names no clip for it: the user then keeps its
-    /// idle. An attack's clip goes forward from the spot, and turned with the spin it swung the body round it (RAPID SPIN, BUG-5e1a7bea).
-    pub fn spins_its_user_unasked(&self, turn: u8) -> bool {
+    /// Whether this turn names no clip for its user and either spins it a whole turn or more about the upright, or asks it at its
+    /// first frame for its idle: the user then keeps its idle. An attack's clip goes forward from the spot: turned with a spin it
+    /// swung the body round it (RAPID SPIN, BUG-5e1a7bea), and DIG's Pokemon threw itself forward out of its own heap
+    /// (BUG-5e1a7c27).
+    pub fn keeps_its_user_idle(&self, turn: u8) -> bool {
         let (from, to) = self.span(turn);
         let own = |s: &&Step| s.who == 0 && s.at >= from && s.at <= to;
         let named = self.steps.iter().filter(own).any(|s| s.what == "attack_motion" || s.what == "clip_slot" || s.what == "motion" && ATTACK_MOTIONS.contains(&s.motion));
-        !named && self.steps.iter().filter(own).any(|s| s.what == "turn" && s.rot[1].abs() >= 360.)
+        let idles = |s: &Step| s.what == "motion" && s.motion == 0 && s.at <= from;
+        !named && self.steps.iter().filter(own).any(|s| idles(s) || s.what == "turn" && s.rot[1].abs() >= 360.)
     }
 
     /// A further clip the user is asked by an attack's number at another frame than its attack step's (PAYBACK's wind-up ahead of
@@ -6735,8 +6738,13 @@ mod tests {
         // 0.94 m forward: turning, it swung round the spot and left its column of bands.
         let spins = |steps: &str| {
             let text = r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":54,"steps":[STEPS]},"files":{}}"#;
-            Made::parse(&text.replace("STEPS", steps)).expect("the made-up move reads").spins_its_user_unasked(0)
+            Made::parse(&text.replace("STEPS", steps)).expect("the made-up move reads").keeps_its_user_idle(0)
         };
+        // DIG's charge (BUG-5e1a7c27): idle asked at the first frame and no clip named; a later return to idle is after an attack.
+        let asked = r#"{"at":0,"to":0,"do":"motion","who":0,"motion":0}"#;
+        assert!(spins(asked));
+        assert!(!spins(&format!(r#"{asked},{{"at":20,"to":20,"do":"attack_motion","who":0,"motion":31}}"#)));
+        assert!(!spins(r#"{"at":20,"to":20,"do":"motion","who":0,"motion":0}"#));
         let turn = r#"{"at":0,"to":35,"do":"turn","who":0,"rot":[0,-1440,0],"relative":1}"#;
         assert!(spins(turn));
         // A clip the file names for it is played, turning or not.
