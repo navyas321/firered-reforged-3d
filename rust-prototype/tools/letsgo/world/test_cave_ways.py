@@ -331,3 +331,34 @@ def test_the_dark_is_a_skin_on_the_notch_clear_at_its_edge_black_a_cell_in(build
         assert any(abs(((x - nx - 0.5) * dx + (z - nz - 0.5) * dz + 0.5) - 1.0) < 0.02 for x, y, z, a in corners), 'cut where the black is full'
         floor = zone['heights'][nz - dz][nx - dx] / 100
         assert min(y for x, y, z, a in corners if abs(x - nx - 0.5) < 0.6 and abs(z - nz - 0.5) < 0.6) >= floor - 1e-6 and any(abs(y - floor - make_zone.NOTCH_LIFT) < 1e-4 for x, y, z, a in corners), 'the floor\'s skin lifted off it'
+
+
+def test_the_dark_s_piece_is_blended_and_keeps_its_corners_alpha(tmp_path):
+    """The file the game reads: one material, blended (not cut), black, its corners' alpha from clear to whole; the row says its way."""
+    zone, laid = made(room_field())
+    shapes = made_ground.faces(laid, UP, ROW)
+
+    class Drawn:
+        def triangles(self, model):
+            return [ground_triangles(shapes)]
+    rows = [dict(model='pieces/ground.glb', at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress=True)]
+    out, files = make_zone.dark_pieces(str(tmp_path), zone, dict(ground=[]), {(8, 5)}, rows, Drawn())
+    assert [r['way'] for r in out] == ['z:door:0', 'z:door:1'] and all(r['model'] in files for r in out)
+    with open(os.path.join(str(tmp_path), out[0]['model']), 'rb') as f:
+        glb = f.read()
+    head = struct.unpack_from('<I', glb, 12)[0]
+    said, body = json.loads(glb[20:20 + head]), glb[20 + head + 8:]
+    (material,) = said['materials']
+    assert material['alphaMode'] == 'BLEND', material
+    alphas = []
+    for mesh in said['meshes']:
+        for prim in mesh['primitives']:
+            acc = said['accessors'][prim['attributes']['COLOR_0']]
+            view = said['bufferViews'][acc['bufferView']]
+            size, form, over = {5126: (4, 'f', 1.0), 5121: (1, 'B', 255.0), 5123: (2, 'H', 65535.0)}[acc['componentType']]
+            step = view.get('byteStride') or size * 4
+            for k in range(acc['count']):
+                r, g, b, a = [v / over for v in struct.unpack_from('<4' + form, body, view.get('byteOffset', 0) + acc.get('byteOffset', 0) + k * step)]
+                assert max(r, g, b) <= 0.01
+                alphas.append(a)
+    assert min(alphas) <= 0.01 and max(alphas) >= 0.99
