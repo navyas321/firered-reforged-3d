@@ -6,8 +6,8 @@ import json
 import os
 
 
-def lay(place, zone, plan):
-    """Moves the nurse in `plan` (whoever had her spot takes hers) and returns the PC {"cell", "from"}; None where there is no such rule to lay."""
+def keeper(place, zone):
+    """(the nurse's event, Let's Go's people spot behind the counter straight north of its heal spot) of a Center, else None."""
     heal = next((s for s in zone["spots"] if s["kind"] == "heal"), None)
     nurse = next(("npc:%d" % n["local_id"] for n in place.get("npcs", []) if n.get("graphics") == "OBJ_EVENT_GFX_NURSE"), None)
     if heal is None or nurse is None:
@@ -16,7 +16,16 @@ def lay(place, zone, plan):
     behind = [s for s in zone["spots"] if s["kind"] == "person" and s["cell"][0] == x and s["cell"][1] < z]
     if not behind:
         return None
-    spot = max(behind, key=lambda s: s["cell"][1])
+    return nurse, max(behind, key=lambda s: s["cell"][1])
+
+
+def lay(place, zone, plan):
+    """Moves the nurse in `plan` (whoever had her spot takes hers) and returns the PC {"cell", "from"}; None where there is no such rule to lay."""
+    kept = keeper(place, zone)
+    if kept is None:
+        return None
+    nurse, spot = kept
+    x = spot["cell"][0]
     at = tuple(spot["cell"])
     held = next((k for k, c in plan.cells.items() if c == at and k != nurse), None)
     if held and nurse in plan.cells:
@@ -101,12 +110,14 @@ def front(pc, cells, floor, held, things=()):
 def front_world(world):
     """front over every written layer with a PC: the passes after the plan move people too. -> [report line]."""
     folder, out = os.path.join(world, "layers"), []
-    for name in sorted(os.listdir(folder)):
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
         if not name.endswith(".json"):
             continue
         with open(os.path.join(folder, name), encoding="utf-8") as f:
-            data = json.load(f)
-        lines = []
+            text = f.read()
+        if '"pc"' not in text:
+            continue
+        data, lines = json.loads(text), []
         for layer in [data] + data.get("also", []):
             pc, path = layer.get("pc"), os.path.join(world, "zones", "%s.json" % layer.get("zone"))
             if not pc or not pc.get("from") or not os.path.exists(path):
