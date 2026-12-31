@@ -301,7 +301,7 @@ def apart_floor(world, name, zone, pieces, mesh_of, picture_of):
     with open(listed, encoding='utf-8') as f:
         kept = json.load(f)
     cells = apart_cells(zone)
-    rows = [p for p in kept.get('pieces', []) if p.get('dress') == make_zone.FLOOR and not state(p) and lies_on(world, p, cells)]
+    rows = [part for p in kept.get('pieces', []) if p.get('dress') == make_zone.FLOOR and not state(p) for part in [kept_part(world, p, cells)] if part]
     if not rows:
         return {}
     material, repeat = floor_of(zone, pieces, mesh_of)
