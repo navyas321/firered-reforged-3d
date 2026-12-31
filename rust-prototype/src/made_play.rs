@@ -3651,7 +3651,7 @@ mod tests {
         let light = r#"{"blend":"add","count":1,"life":60,"size":[50,50,50],"through":true,"follows":true,"picture":{"file":"c.png","across":1,"down":1,"frames":1}}"#;
         let black = r#"{"blend":"over","count":1,"life":60,"size":[50,50,50],"through":true,"follows":true,"radius":[100,100,100],"shape":"points","points":[[0,0,-0.3,0,0,0]],"picture":{"file":"c.png","across":1,"down":1,"frames":1}}"#;
         let drawn = painted(&sets(&[("f", 0, 1, 0.)], &[("f", vec![white, light, black])]), 20., middle);
-        let of = |row| *drawn.iter().find(|d| d.1 == row).unwrap();
+        let of = |row| drawn.iter().find(|d| d.1 == row).unwrap().clone();
         assert!(of(2).2 < of(0).2 - 0.2, "it stands farther from the lens: {drawn:?}");
         assert!(of(2).3 > of(0).3 && of(2).3 > of(1).3, "and is painted over both: {drawn:?}");
     }
