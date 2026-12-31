@@ -2027,7 +2027,7 @@ fn frame_chain() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::Sche
         presentation::rebuild.run_if(title_gate::world_may_start),
         presentation::animate,
         presentation::effects,
-        (battle_stage::update, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, battle_stage::lens_pieces, battle_stage::backdrop, billboard::follower_board, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model, battle_stage::shade_ball).chain(),
+        (battle_stage::update, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, battle_stage::lens_pieces, battle_stage::backdrop, billboard::follower_board, billboard::face, models::hands, models::person_boxes, battle_stage::ball, battle_stage::ball_model, battle_stage::shade_ball).chain(),
         presentation::sway,
         models::update,
         (music::update, sound_device::output).chain(),

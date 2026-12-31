@@ -190,6 +190,25 @@ pub(super) fn camera_views(layout: battle_stage::Layout, made: &made_move::Made,
         turned.extend(own.into_iter().zip(WAY).flat_map(|(v, k)| give_way(v, about, k).into_iter().skip(1)));
         views.extend(other.map(&way).into_iter().flatten());
     }
+    // What the camera draws on the way of each step, as `reckoned` draws it: a place beside the shot before, a pan, an orbit and a
+    // look are views of their own, and those who watch yield to them as to a shot (BUG-5e1a7c0a).
+    let pose = |shot| shot_pose_beside(shot, anchor, home, if made.lets_go() { grown } else { [1.; 2] });
+    for (at, along) in made.camera_ways() {
+        let (from, to) = (lifted(pose(at.from), at.lift[0]), lifted(pose(at.to), at.lift[1]));
+        let mut kept = CameraKept { look: Some(1), last: Some(from), ..CameraKept::default() };
+        let (eye, look, lens) = reckoned(&mut kept, 1, 0, &at, home, from, to, None, anchor(1, 0).pos, [anchor(0, 5).pos, anchor(1, 5).pos]);
+        let view = (eye, look, lens.to_degrees());
+        // (a step onto a shot walks the shot's own quarters: those are asked already, with their turns)
+        if views.iter().any(|v: &(Vec3, Vec3, f32)| v.0.distance(view.0) < 0.02 && v.1.distance(view.1) < 0.02) {
+            continue;
+        }
+        views.push(view);
+        if let Some(shot) = at.to.filter(|s| !s.own) {
+            let named = if shot.who < 2 { [shot.who; 2] } else { [0, 1] };
+            let feet = (layout.battler(sides[named[0]]) + layout.battler(sides[named[1]])) / 2.;
+            turned.extend(give_way(view, feet + Vec3::Y * heights[named[0]].max(heights[named[1]]) / 2., along).into_iter().skip(1));
+        }
+    }
     views.extend(turned);
     views
 }
@@ -390,6 +409,29 @@ fn played(m: &made_move::Made, to: f32, home: CameraView, give: impl Fn(&made_mo
         let (from, end) = (lifted(pose(at.from), at.lift[0]), lifted(pose(at.to), at.lift[1]));
         (frame, reckoned(&mut kept, 1, 0, &at, home, from, end, give(&at), anchor(1, 0).pos, [anchor(0, 5).pos, anchor(1, 5).pos]))
     }).collect()
+}
+
+/// BUG-5e1a7c0a: the ring of those who watch was laid under the shots a move names, not under what a place beside, a pan, an orbit
+/// or a look makes of them.
+#[cfg(test)]
+#[test]
+fn every_camera_step_s_view_is_among_those_the_watchers_yield_to() {
+    let layout = battle_stage::Layout::SINGLE;
+    let views = |step: &str| {
+        let text = format!(r#"{{"format":1,"move":{{"rate":60,"end":120,"steps":[
+            {{"at":0,"to":0,"do":"camera_to","who":1,"node":5,"pos":[150,30,440],"look":[0,20,50],"fov":38}}{step}]}},"files":{{}}}}"#);
+        camera_views(layout, &made_move::Made::parse(&text).expect("reads"), 0, [1., 1.], [1.; 2], [1.; 2])
+    };
+    let base = views("");
+    for step in [
+        r#",{"at":20,"to":40,"do":"camera_pos","pos":[600,0,0],"look":[0,0,0],"relative":1}"#,
+        r#",{"at":20,"to":40,"do":"camera_pan","angle":90}"#,
+        r#",{"at":20,"to":40,"do":"camera_orbit","angle":90}"#,
+        r#",{"at":20,"to":40,"do":"camera_look_at","who":0}"#,
+    ] {
+        let new = views(step).iter().filter(|v| base.iter().all(|b| v.0.distance(b.0) > 0.5 || v.1.distance(b.1) > 0.5)).count();
+        assert!(new > 0, "{step}: no view of its own is laid");
+    }
 }
 
 #[cfg(test)]
@@ -5119,5 +5161,51 @@ mod node0_camera_tests {
         let off = (eye - look) * Vec3::new(1., 0., 1.);
         let bearing = off.normalize().dot(ahead()).acos().to_degrees();
         assert!((bearing - 35.).abs() < 1., "{bearing}");
+    }
+}
+
+#[cfg(test)]
+mod egg_seen_tests {
+    use super::*;
+
+    /// BUG-5e1a7c20: EGG BOMB's egg was seen only on the foe. Let's Go's flies one clear arc for half a second: the move's own camera
+    /// and egg, played through the game's own places, hold it in the picture and clear of the user for 15 pictures of 30 a second.
+    #[test]
+    fn egg_bombs_egg_is_seen_on_its_way_for_half_a_second() {
+        let layout = battle_stage::Layout::SINGLE.local();
+        let made = made_move::Made::parse(r#"{"format":1,"move":{"rate":60,"end":145,"game":"lgpe","steps":[
+            {"at":34,"to":71,"do":"model","handle":1,"file":"egg.gfbmdl"},
+            {"at":34,"to":34,"do":"model_place","handle":1,"who":0,"node":5,"pos":[0,0,0]},
+            {"at":34,"to":73,"do":"model_shake","handle":1,"srate":0,"erate":100,"sdec":0,"edec":0.5,"axis":1},
+            {"at":36,"to":67,"do":"camera_to","who":1,"node":5,"pos":[200,50,450],"look":[0,30,0],"fov":0,"rate":100,"ease":0},
+            {"at":36,"to":73,"do":"model_place","handle":1,"who":1,"node":15,"pos":[0,0,0]}]},"files":{},"models":{"egg.gfbmdl":"models/egg.glb"}}"#).expect("reads");
+        // (BLASTOISE throwing at RATTATA)
+        let heights = [1.5_f32, 0.4];
+        let anchor = |who: usize, node: u32| {
+            let who = who.min(1);
+            let at = anchor_at(layout.battler(who), who, heights[who], node & !made_move::AHEAD, None);
+            Anchor { yaw: if who == 1 { 0. } else { std::f32::consts::PI }, ..at }
+        };
+        let home = (layout.eye(), layout.aim(), layout.lens().to_radians());
+        let pose = |shot| shot_pose_beside(shot, anchor, home, [1.; 2]);
+        let (mut seen, mut rows) = (0, String::new());
+        for frame in (36..=70).step_by(2).map(|f| f as f32) {
+            let at = made.camera(frame);
+            let (from, to) = (lifted(pose(at.from), at.lift[0]), lifted(pose(at.to), at.lift[1]));
+            let mut kept = CameraKept { look: Some(1), last: Some(from), ..CameraKept::default() };
+            let (eye, look, lens) = reckoned(&mut kept, 1, 0, &at, home, from, to, None, anchor(1, 0).pos, [anchor(0, 5).pos, anchor(1, 5).pos]);
+            let egg = Vec3::from(made.models(frame, anchor)[0].pos);
+            let ahead = (look - eye).normalize();
+            let right = ahead.cross(Vec3::Y).normalize();
+            let up = right.cross(ahead);
+            let (way, half) = (egg - eye, (lens / 2.).tan());
+            let (x, y) = (way.dot(right) / (way.dot(ahead) * half * 16. / 9.), way.dot(up) / (way.dot(ahead) * half));
+            let feet = layout.battler(0);
+            let behind = (1..100).map(|k| eye + way * (k as f32 / 100.)).any(|p| (p.x - feet.x).hypot(p.z - feet.z) < 0.35 * heights[0] && p.y - feet.y < heights[0] && p.y > feet.y);
+            let good = way.dot(ahead) > 0. && x.abs() <= 1. && y.abs() <= 1. && !behind;
+            seen += u32::from(good);
+            rows += &format!("\nframe {frame}: across {x:.2} up {y:.2}{} eye {eye:.2} egg {egg:.2}", if behind { " BEHIND THE USER" } else { "" });
+        }
+        assert!(seen >= 15, "seen in {seen} pictures of 18:{rows}");
     }
 }

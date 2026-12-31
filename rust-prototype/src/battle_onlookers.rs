@@ -39,11 +39,12 @@ pub(super) struct View<'a> {
     pub aim: Vec3,
     pub lens: f32,
     pub battlers: &'a [Vec3],
-    /// The views the moves' own shots cut to in this battle (`battle_stage::shot_views`), and a person's half width and height.
+    /// The views the moves' own shots cut to in this battle (`battle_stage::shot_views`), .
     pub shots: &'a [(Vec3, Vec3)],
     /// The views the made moves' own cameras cut to (`made_play::made_cameras`): eye, what it looks at, the lens in degrees.
     pub made: &'a [(Vec3, Vec3, f32)],
-    pub body: (f32, f32),
+    /// Each person's own half width and height, in the order of `people`.
+    pub body: &'a [(f32, f32)],
 }
 
 /// The part of the picture from `eye` to `look` (16:9) that the box round a person standing at `feet` takes, 0 to 1.
@@ -122,16 +123,16 @@ pub(super) fn ring(people: &[(i32, i32)], red: (i32, i32), toward: (i32, i32), v
     }).collect();
     row.sort_by(|a, b| a.1.total_cmp(&b.1));
     let step = 0.5_f32.to_radians();
-    let clear = |at: Vec3| view.shots.iter().all(|s| share(s.0, s.1, view.lens, at, view.body) <= ONLOOKER_SHARE)
-        && view.made.iter().all(|s| share(s.0, s.1, s.2, at, view.body) <= ONLOOKER_SHARE);
+    let clear = |at: Vec3, who: usize| view.shots.iter().all(|s| share(s.0, s.1, view.lens, at, view.body[who]) <= ONLOOKER_SHARE)
+        && view.made.iter().all(|s| share(s.0, s.1, s.2, at, view.body[who]) <= ONLOOKER_SHARE);
     let open = |at: Vec3, placed: &[(usize, Vec3, f32)]| placed.iter().all(|p| p.1.distance(at) >= APART) && view.battlers.iter().all(|b| (at.x - b.x).hypot(at.z - b.z) >= FROM_BATTLERS);
-    let free = |at: Vec3, placed: &[(usize, Vec3, f32)]| clear(at) && open(at, placed);
+    let free = |at: Vec3, who: usize, placed: &[(usize, Vec3, f32)]| clear(at, who) && open(at, placed);
     // From the left, each at its bearing or the next free one to the right of the one before in the picture.
     let mut placed: Vec<(usize, Vec3, f32)> = Vec::new();
     for &(who, _, wanted, radius) in &row {
         let after = placed.last().map(|p| view.across(p.1));
         let mut b = wanted;
-        while b < std::f32::consts::PI && !(after.is_none_or(|x| view.across(view.place(b, radius)) > x) && free(view.place(b, radius), &placed)) {
+        while b < std::f32::consts::PI && !(after.is_none_or(|x| view.across(view.place(b, radius)) > x) && free(view.place(b, radius), who, &placed)) {
             b += step;
         }
         placed.push((who, view.place(b, radius), b));
@@ -142,7 +143,7 @@ pub(super) fn ring(people: &[(i32, i32)], red: (i32, i32), toward: (i32, i32), v
         for &(who, _, wanted, radius) in row.iter().rev() {
             let before = placed.last().map(|p| view.across(p.1));
             let mut b = wanted.min(view.arc(radius).1);
-            while b > -std::f32::consts::PI && !(before.is_none_or(|x| view.across(view.place(b, radius)) < x) && free(view.place(b, radius), &placed)) {
+            while b > -std::f32::consts::PI && !(before.is_none_or(|x| view.across(view.place(b, radius)) < x) && free(view.place(b, radius), who, &placed)) {
                 b -= step;
             }
             placed.push((who, view.place(b, radius), b));
@@ -152,22 +153,26 @@ pub(super) fn ring(people: &[(i32, i32)], red: (i32, i32), toward: (i32, i32), v
     let mut kept: Vec<(usize, Vec3, f32)> = Vec::new();
     for &(who, at, b) in &placed {
         let out = (at.x - view.middle.x).hypot(at.z - view.middle.z);
-        if let Some(at) = (0..=FURTHER).map(|k| view.place(b, out + f32::from(k))).find(|&p| clear(p) && (p == at || open(p, &kept))) {
+        if let Some(at) = (0..=FURTHER).map(|k| view.place(b, out + f32::from(k))).find(|&p| clear(p, who) && (p == at || open(p, &kept))) {
             kept.push((who, at, b));
         }
     }
     kept.into_iter().map(|(who, at, _)| Onlooker { who, at, facing: Quat::from_rotation_y((view.middle.x - at.x).atan2(view.middle.z - at.z)) }).collect()
 }
 
+/// How far each person's model reaches to each side of its feet and how high its top is, by its model key, as it was drawn
+/// standing on the field (`models::person_boxes`); in the field's metres.
+pub(super) static DRAWN: std::sync::Mutex<std::collections::BTreeMap<String, (f32, f32)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
 /// `ring`, laid once for what it is asked of: it is asked at every picture, and each place against every shot.
 /// `made` is asked only when the ring is laid: it is laid anew for another `cast` (the Pokemon of both parties), and not for a move
 /// learned on the way, so nobody moves in the middle of a battle.
 pub(super) fn ring_held(people: &[(i32, i32)], red: (i32, i32), toward: (i32, i32), view: &View, cast: &[u32], made: impl FnOnce() -> Vec<(Vec3, Vec3, f32)>) -> Vec<Onlooker> {
-    type Asked = (Vec<(i32, i32)>, (i32, i32), (i32, i32), Vec<(Vec3, Vec3)>, Vec<Vec3>, Vec<u32>);
+    type Asked = (Vec<(i32, i32)>, (i32, i32), (i32, i32), Vec<(Vec3, Vec3)>, Vec<Vec3>, Vec<u32>, Vec<(f32, f32)>);
     thread_local! {
         static LAID: std::cell::RefCell<Option<(Asked, Vec<Onlooker>)>> = const { std::cell::RefCell::new(None) };
     }
-    let asked: Asked = (people.to_vec(), red, toward, view.shots.to_vec(), view.battlers.to_vec(), cast.to_vec());
+    let asked: Asked = (people.to_vec(), red, toward, view.shots.to_vec(), view.battlers.to_vec(), cast.to_vec(), view.body.to_vec());
     LAID.with_borrow_mut(|laid| match laid {
         Some((of, ring)) if *of == asked => ring.clone(),
         _ => laid.insert((asked, ring(people, red, toward, &View { made: &made(), ..*view }))).1.clone(),
@@ -237,7 +242,35 @@ mod tests {
     const BATTLERS: [Vec3; 4] = [Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -3.8), Vec3::new(-0.3, 0., 3.9), Vec3::new(0.3, 0., -6.1)];
 
     fn view() -> View<'static> {
-        View { middle: MIDDLE, eye: Vec3::new(0.9, 1.5, 5.6), aim: Vec3::new(-0.1, 0.45, -1.0), lens: 42., battlers: &BATTLERS, shots: &[], made: &[], body: (0.35, 1.7) }
+        View { middle: MIDDLE, eye: Vec3::new(0.9, 1.5, 5.6), aim: Vec3::new(-0.1, 0.45, -1.0), lens: 42., battlers: &BATTLERS, shots: &[], made: &[], body: &[(0.35, 1.7); 16] }
+    }
+
+    /// BUG-5e1a7c58 (D-2316): the ring measured every person by one box, and a HIKER twice as wide passed the test and filled twice the share.
+    #[test]
+    fn each_onlooker_is_measured_by_its_own_reach_and_top() {
+        let people = [(0, -3)];
+        let at = ring(&people, (0, 0), (0, -1), &view())[0].at;
+        // a shot past a small foe at the bearing the person was given
+        let toward = (MIDDLE - at).normalize();
+        let made = [(at + toward * 3.6 + Vec3::Y * 1.2, at + Vec3::Y * 0.6, 34.5)];
+        let placed = |pair: (f32, f32)| ring(&people, (0, 0), (0, -1), &View { made: &made, body: &[pair], ..view() })[0].at;
+        let (narrow, wide) = (placed((0.35, 1.6)), placed((0.6, 1.8)));
+        for (pair, at) in [((0.35, 1.6), narrow), ((0.6, 1.8), wide)] {
+            assert!(share(made[0].0, made[0].1, made[0].2, at, pair) <= ONLOOKER_SHARE, "{pair:?} {at}");
+        }
+        assert!(share(made[0].0, made[0].1, made[0].2, narrow, (0.6, 1.8)) > ONLOOKER_SHARE && wide.distance(narrow) > 0.1, "{narrow} {wide}");
+    }
+
+    #[test]
+    fn a_person_too_wide_for_any_place_is_left_out_and_the_others_keep_their_order() {
+        let people = [(-2, -3), (0, -4), (2, -3)];
+        let whole = ring(&people, (0, 0), (0, -1), &view());
+        let bodies = [(0.35, 1.7), (40., 1.7), (0.35, 1.7)];
+        let shot = [(Vec3::new(0., 1.5, 5.), Vec3::new(0., 0.5, -4.), 34.5)];
+        let got = ring(&people, (0, 0), (0, -1), &View { made: &shot, body: &bodies, ..view() });
+        assert!(got.iter().all(|o| o.who != 1), "{got:?}");
+        let order: Vec<usize> = got.iter().map(|o| o.who).collect();
+        assert_eq!(order, whole.iter().map(|o| o.who).filter(|w| order.contains(w)).collect::<Vec<_>>());
     }
 
     /// BUG-5e1a7b8f: in GIGA IMPACT's own shot an onlooker's legs filled the picture.
