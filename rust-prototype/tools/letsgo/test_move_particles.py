@@ -119,6 +119,16 @@ def test_a_start_size_between_two_curves_is_read():
         assert 'start size curve' not in e.get('unread', [])
 
 
+def test_a_mesh_that_cuts_the_faces_turned_from_the_eye_says_so():
+    """BUG-5e1a7bea: `_Cull` 2 draws the near faces alone (RAPID SPIN's far half was drawn twice)."""
+    def of(cull):
+        return bd_particles.emitter('made', system(), material={'_Cull': cull}, renderer={'m_RenderMode': 4})
+    assert of(2.0).get('near') is True and 'inside' not in of(2.0)
+    assert of(1.0).get('inside') is True and 'near' not in of(1.0)
+    assert 'near' not in of(0.0)
+    assert 'near' not in bd_particles.emitter('made', system(), material={'_Cull': 2.0}, renderer={'m_RenderMode': 0})
+
+
 def test_local_space_goes_with_its_system():
     assert bd_particles.emitter('made', system(moveWithTransform=0))['follows'] is True
     assert bd_particles.emitter('made', system(moveWithTransform=1))['follows'] is False

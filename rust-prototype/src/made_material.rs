@@ -537,6 +537,17 @@ fn culled(inside: bool) -> Option<bevy::render::render_resource::Face> {
     inside.then_some(bevy::render::render_resource::Face::Front)
 }
 
+/// `culled`, and for a mesh that draws its near faces alone (`_Cull` 2) the faces turned from the eye.
+fn cull_of(inside: bool, _near: bool) -> Option<bevy::render::render_resource::Face> {
+    culled(inside)
+}
+
+#[test]
+fn a_mesh_that_cuts_its_far_faces_draws_the_near_ones() {
+    use bevy::render::render_resource::Face;
+    assert_eq!((cull_of(false, false), cull_of(true, false), cull_of(false, true)), (None, Some(Face::Front), Some(Face::Back)));
+}
+
 #[test]
 fn a_mesh_shown_from_inside_loses_its_near_faces_alone() {
     assert_eq!((culled(false), culled(true)), (None, Some(bevy::render::render_resource::Face::Front)));
