@@ -2521,6 +2521,7 @@ def behind_closed(world, name, zone, hid):
 # Inside Let's Go's cave gate, cells about its middle as it stands: (its middle across, the width, the height, from how far in, to how near)
 GATE_MOUTH = (-0.5, 1.74, 1.76, -2.3, -1.25)
 GATE_EAST = -GATE_MOUTH[0]      # cells, at size 1: what puts the gate's mouth on its door cell (BUG-5e1a7bc5)
+MOUTH_SET = 0.5      # cells: how far behind the door row's edge a cave's dark begins (two courses lean 0.5: WALL_FACE)
 DARK_TALL, DARK_DEEP = 1.8, 1.02      # cells: Let's Go's dark doorway, one wide
 def dark_on_the_way(zone, door):
     """Whether FireRed draws a warp of a cave as a black opening in the wall behind it: a way up (`face` north) on plain cave floor with a
@@ -2530,7 +2531,7 @@ def dark_on_the_way(zone, door):
     return bool(door.get('face') == 'north' and floor and z > 0 and zone.get('floor_kinds', {}).get(floor[z][x]) == 'cave' and zone['cells'][z - 1][x] == '#')
 
 
-def arched(zone, spring=1.0, slices=6):
+def arched(zone, spring=1.0, slices=12):
     """The last mouth box of `zone` cut as an arch: upright to `spring` cells over its floor, then `slices` narrowing to the crown, so the
     rock round a cave's mouth has a mouth's outline and the dark's own square corners lie behind rock (BUG-5e1a7c82)."""
     x0, x1, floor, top, z0, z1 = zone['mouth_boxes'].pop()
@@ -2555,6 +2556,11 @@ def cave_ways(zone, pieces, log=print):
         way = door.get('dir')
         if way is None and door.get('cells') and dark_on_the_way(zone, door):
             more, theirs, _ = mound_door(zone, door, pieces, posts=False)
+            x, z = door['cells'][0]
+            for row in more:      # the dark lies behind the leaning face, which is at the door row's edge at the floor alone and set back above
+                if row.get('way'):
+                    deep = 1.0 - MOUTH_SET
+                    row['at'][2], row['scale'][2] = round(z - 1.0 + deep / 2, 4), round(deep / DARK_DEEP, 4)
             rows, files = rows + more, files | theirs
             arched(zone)
             continue

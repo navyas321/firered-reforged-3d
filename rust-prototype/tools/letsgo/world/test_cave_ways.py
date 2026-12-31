@@ -198,3 +198,20 @@ def test_a_cave_s_way_up_is_cut_in_the_shape_of_an_arch():
     assert abs(max(b[3] for b in boxes) - make_zone.SLAB_TALL) < 1e-3 and all(abs((b[0] + b[1]) / 2 - 1.5) < 1e-3 for b in boxes)
     assert all(abs(a[3] - b[2]) < 1e-3 for a, b in zip(boxes, boxes[1:])), 'slice on slice'
     assert len(zone['mouth_darks']) == len(boxes)
+
+
+def test_a_cave_s_dark_lies_behind_the_leaning_rock_face():
+    """BUG-5e1a7c82, the first look: the dark's front stood on the door row's north edge, where the wall's face is only at the floor and
+    leans back as it rises: the dark stood proud of the rock as a flat black slab, seen from above. Its front lies well inside; the rock is
+    cut to the face."""
+    class Pieces:
+        def doorway(self, black=False):
+            return 'dark', ['p'], -0.0
+    zone = dict(zone='z', kind='cave', floor_kinds={'c': 'cave'}, floor=['ccc'] * 3, cells=['.#.', '...', '...'], heights=[[0] * 3 for _ in range(3)],
+                doors=[dict(id='z:door:1', cells=[[1, 1]], dir=None, to='z2', face='north')])
+    row, = make_zone.cave_ways(zone, Pieces())[0]
+    half = row['scale'][2] * make_zone.DARK_DEEP / 2
+    front = row['at'][2] + half
+    assert front <= 1 - 0.5 + 1e-3 and abs(row['at'][2] - half - 0.0) < 1e-3, (front, row['at'][2] - half)
+    assert max(b[5] for b in zone['mouth_boxes']) >= 1.0, 'the face itself is cut'
+    assert len(zone['mouth_boxes']) >= 13, 'an arch of small steps'
