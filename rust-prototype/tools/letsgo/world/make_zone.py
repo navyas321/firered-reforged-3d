@@ -52,6 +52,7 @@ import moved  # noqa: E402
 import made_land  # noqa: E402
 import made_water  # noqa: E402
 import made_ground  # noqa: E402
+import fourth_wall
 import made_rooms
 import made_tiled  # noqa: E402
 import par  # noqa: E402
@@ -6022,18 +6023,24 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
         quads.setdefault(quad[1], []).append(quad)
     out, files = [], set()
 
-    def piece(these, worn, own=None):
-        """One piece of `these` quads in the donor's material `worn` = (source, material, _), else in our own flat colour `own`."""
+    def piece(these, worn, own=None, mark=''):
+        """One piece of `these` quads in the donor's material `worn` = (source, material, _), else in our own flat colour `own`; `mark`: ends its
+        material's name, and the row says `fourth_wall`."""
+        def named(model, settings):
+            if mark:
+                model = dict(model, materials=[dict(m, name=m['name'] + mark) for m in model['materials']])
+                settings = [dict(s, name=s['name'] + mark) if isinstance(s, dict) and 'name' in s else s for s in settings]
+            return model, settings
         if worn:
             source, number, _ = worn
-            model, settings = made_rooms.model_of(these, number, (source[0], source[1]))
+            model, settings = named(*made_rooms.model_of(these, number, (source[0], source[1])))
             made, more = made_piece(world, model, (source[0], settings, source[2]), zone)
         else:
             shape, theirs, folder = made_gates.own(own, 1)
-            model, settings = made_rooms.model_of(these, 0, (shape, theirs))
+            model, settings = named(*made_rooms.model_of(these, 0, (shape, theirs)))
             made, more = made_piece(world, model, (shape, settings, Pictures(world, folder)), zone)
             shutil.rmtree(folder, ignore_errors=True)
-        out.append(dict(made, dress='wall'))
+        out.append(dict(made, dress='wall', **({'fourth_wall': True} if mark else {})))
         files.update(more)
 
     # the black over the walls and on a thick south wall: the donor room's own plane's material, else black by rule under that name
@@ -6043,6 +6050,12 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
                             ('black', black, 'bm_combg_made'), ('foot', None, 'post_foot'), ('band', None, 'post_ring'), ('mark', None, 'floor_lamp'), ('brick', (north or {}).get('brick'), None), ('pillar', (north or {}).get('pillar'), None)):
         if quads.get(kind):
             piece(quads[kind], worn, own)
+    if zone.get('kind') in ('room', 'gate'):      # the side it lacks, under a name the game knows (BUG-5e1a7c5d)
+        ways = {tuple(c) for d in zone.get('doors', ()) if d.get('dir') == 'south' for c in d['cells']}
+        south = made_rooms.fourth(cells, height, repeat, dress.get('room_bands') or (), ways, sky)
+        if south:
+            piece(south['wall'], worn_, mark='_fourthwall')
+            piece(south['black'], black, 'bm_combg_made', mark='_fourthwall')
     if not sky:      # a roof is open
         piece(made_rooms.lid(rows, height, skirt.BORDER_REACH, made_rooms.BLACK_SOUTH, pitch, stood, stood_of(world, zone.get('zone')), counters), black, 'bm_combg_made')
     return out, files, found
@@ -7457,9 +7470,9 @@ def place(zone, pieces, log, shut=None, taken=None, idle=()):
     return out, files
 
 
-def made_triangles(data, at=(0, 0, 0), turn=0, scale=(1, 1, 1)):
+def made_triangles(data, at=(0, 0, 0), turn=0, scale=(1, 1, 1), fourth=False):
     """(shader, three (x, y, z) in cells) of a made .glb's triangles, stood as a piece's row stands it (scaled, turned anticlockwise seen from
-    above, moved to `at`)."""
+    above, moved to `at`). A room's fourth wall is left out unless `fourth`: it gives way, and is no solid to any rule of the maker's."""
     size = struct.unpack_from('<I', data, 12)[0]
     j, binary = json.loads(data[20:20 + size]), data[28 + size:]
 
@@ -7477,6 +7490,8 @@ def made_triangles(data, at=(0, 0, 0), turn=0, scale=(1, 1, 1)):
         off = node.get('translation', (0, 0, 0))
         for prim in j['meshes'][node['mesh']]['primitives']:
             material = j['materials'][prim['material']] if 'material' in prim else {}
+            if not fourth and material.get('name', '').endswith(fourth_wall.MARK):
+                continue
             shader = ((material.get('extras') or {}).get('lg') or {}).get('shader') or ''
             points = []
             for p in values(prim['attributes']['POSITION']):
@@ -7705,6 +7720,7 @@ class Maker:
                         except (OSError, KeyError):
                             log('world: %s: no other half %s to read a current from' % (name, other['pack']))
                     data, missing = zone_glb(whole, wears, pictures, name, boxes, motion=motion, walk=walk, below=below, banks=banks, currents=currents)
+                    data = fourth_wall.add(data, zone)      # a room's side to the south, which Let's Go lacks (BUG-5e1a7c5d)
                     data = sea_carried.add(data, zone)      # a sheet of water ends in sight on a side the free camera turns to (BUG-5e1a7c5e)
                     write(os.path.join(world, 'models', name + '.glb'), data)
                     files.update(['models/%s.glb' % name], worn(data))
