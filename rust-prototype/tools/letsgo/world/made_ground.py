@@ -1054,9 +1054,11 @@ def surface(zone, tops):
     # A CAVE'S MOUTH (`mound_doors`: the maker's dark in the cell north of the door): two whole courses of rock stand beside it, over it
     # and behind it, so the dark, 1.48 tall, lies inside the rock and is seen through the mouth alone (stood_behind_mouths does this
     # for a town's rock only: a cave's mass stayed low and the dark stood out of it, a black hexagon; BUG-5e1a7c82)
-    for x, z in zone.get('mound_doors', ()) if cave else ():
+    mouths = [(x, z, [(u, v) for u in (x - 1, x, x + 1) for v in (z - 2, z - 1, z) if (u, v) != (x, z)]) for x, z in zone.get('mound_doors', ())]
+    mouths += [(x, z, [(x + a * dx, z + b) for a in (1, 2) for b in (-1, 0, 1)]) for x, z, dx in zone.get('side_mouths', ())]      # (`dx`: into the rock)
+    for x, z, round_it in mouths if cave else ():
         over = round(heights[z][x] / 100 + MOUTH_ROCK, 4)
-        for u, v in ((u, v) for u in (x - 1, x, x + 1) for v in (z - 2, z - 1, z) if (u, v) != (x, z)):
+        for u, v in round_it:
             if 0 <= v < len(cells) and 0 <= u < len(cells[v]) and cells[v][u] == '#' and (not walls or walls[v][u] in 'r '):
                 for q in ((2 * u + a, 2 * v + b) for a in (0, 1) for b in (0, 1)):
                     if q in half:

@@ -1691,10 +1691,11 @@ def read_placed(romfs, work):
 KIND_MODELS = {'iaigiri_tree': 'iaigiri_tree01.gfbmdl', 'kairiki_rock': 'kairiki_rock.gfbmdl'}
 
 
-def shaded_by_mask(data, texdir, black=False):
+def shaded_by_mask(data, texdir, black=False, dim=1.0):
     """The .glb `data` with each corner's colour as dark as Let's Go's doorway is there: its `LightMask_uv1` picture, laid by the second
     coordinates, is the light that does not reach (gf2glb.light_mask's rule: bright at the opening, dark inside). Without it the piece's first
-    picture alone, pale grey, stood as a slab. `black`: no corner is lit (a cave's mouth: its lit front was a pale box in the gateway)."""
+    picture alone, pale grey, stood as a slab. `black`: no corner is lit (a gate's mouth: its lit front was a pale box in the gateway). `dim`: how much
+    of that light is kept."""
     out, size = bytearray(data), struct.unpack_from('<I', data, 12)[0]
     j, base = json.loads(data[20:20 + size]), 28 + size
 
@@ -1717,7 +1718,7 @@ def shaded_by_mask(data, texdir, black=False):
             colour, second = part['attributes']['COLOR_0'], part['attributes']['TEXCOORD_1']
             for n in range(j['accessors'][colour]['count']):
                 u, v = struct.unpack_from('<2f', out, at(second, n, 2))
-                lit = 0.0 if black else 1.0 - img.getpixel((min(int((u % 1.0) * w), w - 1), min(int((v % 1.0) * h), h - 1))) / 255.0
+                lit = 0.0 if black else dim * (1.0 - img.getpixel((min(int((u % 1.0) * w), w - 1), min(int((v % 1.0) * h), h - 1))) / 255.0)
                 start = at(colour, n, 4 if j['accessors'][colour]['type'] == 'VEC4' else 3)
                 struct.pack_into('<3f', out, start, *[c * lit for c in struct.unpack_from('<3f', out, start)])
     return bytes(out)
@@ -2061,10 +2062,10 @@ class Pieces:
         """The triangles, in cells, of the piece `uri` of this world."""
         return [t for _, t in unseen.parts(os.path.join(self.world, uri))]
 
-    def doorway(self, zone='road002_2', material='doorway01_com', black=False):
+    def doorway(self, zone='road002_2', material='doorway01_com', black=False, dim=1.0):
         """(the piece of one of Let's Go's dark doorways, its pictures, the lift that stands its foot on the ground): open to the south as it
         lies; None where the world or the model has none."""
-        key = ('doorway', zone, material, black)
+        key = ('doorway', zone, material, black, dim)
         if key not in self.made:
             self.made[key] = None
             path = os.path.join(self.world, 'zones', zone + '.json')
@@ -2078,7 +2079,7 @@ class Pieces:
                 if found:
                     cut, (mx, mz), low = found
                     data, _ = zone_glb(cut, materials, Pictures(self.world, texdir), 'piece', {'piece': (mx, mz, 1, 1)})
-                    data = shaded_by_mask(data, texdir, black)
+                    data = shaded_by_mask(data, texdir, black, dim)
                     uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
                     write(os.path.join(self.world, uri), data)
                     self.made[key] = uri, worn(data), -low
@@ -2530,6 +2531,9 @@ def behind_closed(world, name, zone, hid):
 GATE_MOUTH = (-0.5, 1.74, 1.76, -2.3, -1.25)
 GATE_EAST = -GATE_MOUTH[0]      # cells, at size 1: what puts the gate's mouth on its door cell (BUG-5e1a7bc5)
 MOUTH_SET = 0.5      # cells: how far behind the door row's edge a cave's dark begins (two courses lean 0.5: WALL_FACE)
+# Of the light Let's Go lays in its doorway (0.81 at the mouth, none at the back), what a cave's mouth keeps: its picture is pale grey and
+# undimmed stood as a pale slab (BUG-5e1a7c50); this much of it is the rock's own shade, falling to black (BUG-5e1a7c82).
+MOUTH_LIT = 0.15
 DARK_TALL, DARK_DEEP = 1.8, 1.02      # cells: Let's Go's dark doorway, one wide
 def dark_on_the_way(zone, door):
     """Whether FireRed draws a warp of a cave as a black opening in the wall behind it: a way up (`face` north) on plain cave floor with a
@@ -2539,52 +2543,77 @@ def dark_on_the_way(zone, door):
     return bool(door.get('face') == 'north' and floor and z > 0 and zone.get('floor_kinds', {}).get(floor[z][x]) == 'cave' and zone['cells'][z - 1][x] == '#')
 
 
-def arched(zone, spring=1.0, slices=12):
+def arched(zone, spring=1.0, slices=12, across=0):
     """The last mouth box of `zone` cut as an arch: upright to `spring` cells over its floor, then `slices` narrowing to the crown, so the
     rock round a cave's mouth has a mouth's outline and the dark's own square corners lie behind rock (BUG-5e1a7c82)."""
-    x0, x1, floor, top, z0, z1 = zone['mouth_boxes'].pop()
+    box = zone['mouth_boxes'].pop()
     dark = zone['mouth_darks'].pop()
-    middle, half, from_ = (x0 + x1) / 2, (x1 - x0) / 2, floor + spring
-    boxes = [[x0, x1, floor, round(from_, 4), z0, z1]]
+    floor, top = box[2], box[3]
+    middle, half, from_ = (box[across] + box[across + 1]) / 2, (box[across + 1] - box[across]) / 2, floor + spring
+
+    def slice_(wide, low, high):
+        out = list(box)
+        out[across], out[across + 1], out[2], out[3] = round(middle - wide, 4), round(middle + wide, 4), round(low, 4), round(high, 4)
+        return out
+    boxes = [slice_(half, floor, from_)]
     for n in range(slices):
         wide = half * math.sqrt(1 - ((n + 0.5) / slices) ** 2)
-        boxes.append([round(middle - wide, 4), round(middle + wide, 4), round(from_ + (top - from_) * n / slices, 4),
-                      round(from_ + (top - from_) * (n + 1) / slices, 4), z0, z1])
+        boxes.append(slice_(wide, from_ + (top - from_) * n / slices, from_ + (top - from_) * (n + 1) / slices))
     zone['mouth_boxes'] += boxes
     zone['mouth_darks'] += [dark] * len(boxes)
 
 
+def cave_mouth(zone, pieces, way, x, z, dx, dz):
+    """(rows, files) of a cave's way out of the door cell (x, z) into the rock (dx, dz) of it: Let's Go's doorway, a tunnel of floor, sides and
+    back that darkens inward, its front MOUTH_SET behind the leaning face and as deep as its own piece where the rock is two cells thick (else
+    to the far side of its one cell); the rock cut to it in an arch (BUG-5e1a7c82)."""
+    dark = pieces.doorway(dim=MOUTH_LIT)
+    if not dark:
+        return [], set()
+    height = zone['heights'][z][x] / UNITS if zone.get('heights') else 0.0
+    cells, (u, v) = zone['cells'], (x + 2 * dx, z + 2 * dz)
+    thick = 0 <= v < len(cells) and 0 <= u < len(cells[v]) and cells[v][u] == '#'
+    deep = DARK_DEEP if thick else 1.0 - MOUTH_SET
+    s = dx or dz
+    edge = float((x if dx else z) + (s > 0))      # the line between the door's cell and the rock's
+    front = edge + s * MOUTH_SET
+    back = round(front + s * deep, 4)
+    middle = round((front + back) / 2, 4)
+    at = [middle if dx else x + 0.5, round(height + dark[2] * SLAB_TALL / DARK_TALL + 0.02, 4), middle if dz else z + 0.5]
+    turn = next(t for side, t in made_edges.SIDES if side == (-dx, -dz))
+    row = dict(model=dark[0], at=at, turn=turn, scale=[1.0, round(SLAB_TALL / DARK_TALL, 4), round(deep / DARK_DEEP, 4)], way=way)
+    low, high = sorted((round(edge - s * MOUTH_PROUD, 4), back))
+    across = [float(x if dz else z), float(x if dz else z) + 1.0]
+    ground = [height, round(height + SLAB_TALL, 4)]
+    zone.setdefault('mouth_boxes', []).append((across + ground + [low, high]) if dz else ([low, high] + ground + across))
+    zone.setdefault('mouth_darks', []).append(low if dz else float(z))      # (made_ground.mouth_cells: the rows from here are seen through it)
+    if dz:
+        zone.setdefault('mound_doors', []).append([x, z])
+    else:
+        zone.setdefault('side_mouths', []).append([x, z, dx])
+    arched(zone, across=0 if dz else 4)
+    return [row], {dark[0], *dark[1]}
+
+
 def cave_ways(zone, pieces, log=print):
-    """(rows, files, no cells) of a cave room's ways out through its west, east and south sides, which the room's rock hid (BUG-5e1a7c11):
-    at a side way a black opening lying in the face of the rock cell beyond (made_gates.Opening), the rock not cut;
-    a south way, which the camera looks away from, takes Let's Go's light on its floor (way_sheets)."""
+    """(rows, files, no cells) of a cave room's ways out into its rock, up, west and east, which the room's rock hid (BUG-5e1a7c11,
+    BUG-5e1a7c82): a tunnel in the rock (cave_mouth). A south way, which the camera looks away from, takes Let's Go's light on its floor
+    (way_sheets)."""
     rows, files = [], set()
-    heights = zone.get('heights')
     for door in zone.get('doors', []):
         way = door.get('dir')
         if way is None and door.get('cells') and dark_on_the_way(zone, door):
-            more, theirs, _ = mound_door(zone, door, pieces, posts=False)
             x, z = door['cells'][0]
-            for row in more:      # the dark lies behind the leaning face, which is at the door row's edge at the floor alone and set back above
-                if row.get('way'):
-                    deep = 1.0 - MOUTH_SET
-                    row['at'][2], row['scale'][2] = round(z - 1.0 + deep / 2, 4), round(deep / DARK_DEEP, 4)
+            more, theirs = cave_mouth(zone, pieces, door['id'], x, z, 0, -1)
             rows, files = rows + more, files | theirs
-            arched(zone)
-            continue
-        if way not in ('west', 'east', 'south') or not door.get('cells'):
+        if way not in ('west', 'east') or not door.get('cells'):
             continue
         dx, dz = WAYS[way]
         if all(stair_beyond(zone, x + dx, z + dz) for x, z in door['cells']):
             continue      # FireRed's stair runs on there
-        if way == 'south':
-            continue      # its light lies on the floor: way_sheets()
-        uri, pictures = pieces.by_rule('side_niche')[:2]      # our own niche: Let's Go's doorway drawn black read as a cut-out (BUG-5e1a7c50)
-        files |= {uri, *pictures}
         for x, z in door['cells']:
-            height = heights[z][x] / UNITS if heights else 0.0
-            turn = next(t for side, t in made_edges.SIDES if side == (-dx, -dz))
-            rows.append(dict(model=uri, at=[x + 0.5 + dx, round(height + 0.02, 4), z + 0.5], turn=turn, scale=[1, 1, 1], way=door['id']))
+            more, theirs = cave_mouth(zone, pieces, door['id'], x, z, dx, dz)
+            rows, files = rows + more, files | theirs
     return rows, files, set()
 
 

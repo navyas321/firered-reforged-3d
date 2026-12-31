@@ -3286,3 +3286,12 @@ def test_the_rock_round_a_cave_s_dark_mouth_stands_over_it():
     for x, z in ((2, 0), (3, 0), (4, 0), (2, 1), (3, 1), (4, 1), (2, 2), (4, 2)):
         assert all(half[i, j][0] >= 2.5 - 1e-3 and half[i, j][1] == 'lid' for i in (2 * x, 2 * x + 1) for j in (2 * z, 2 * z + 1)), (x, z)
     assert max(h for h, _ in made_ground.surface(dict(zone, mound_doors=[]), {'r': 0.5}).values()) < 2.45, 'no mouth: the mass as it was'
+
+
+def test_the_rock_stands_round_a_side_tunnel():
+    """BUG-5e1a7c82: a side way's dark lies inside the rock as a way up's does: the rock beside it, over it and behind it stands whole courses."""
+    zone = dict(zone='z', kind='cave', cells=['#####', '...##', '#####'], heights=[[0] * 5 for _ in range(3)], side_mouths=[[2, 1, 1]])
+    half = made_ground.surface(zone, {})
+    over = made_ground.MOUTH_ROCK
+    assert all(half[2 * u + a, 2 * v + b][0] >= over for u in (3, 4) for v in (0, 1, 2) for a in (0, 1) for b in (0, 1))
+    assert all(half[2 * u + a, 2 * v + b][0] < over for u, v in ((0, 0), (2, 1)) for a in (0, 1) for b in (0, 1) if (2 * u + a, 2 * v + b) in half)

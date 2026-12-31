@@ -6250,6 +6250,8 @@ def test_let_s_go_s_doorway_is_shaded_by_its_second_picture(tmp_path):
     glb = struct.pack('<4sII', b'glTF', 2, 28 + len(said) + len(body)) + struct.pack('<I4s', len(said), b'JSON') + said + struct.pack('<I4s', len(body), b'BIN\0') + body
     got = make_zone.shaded_by_mask(glb, str(tmp_path))
     assert struct.unpack('<8f', got[-48:-16]) == (0, 0, 0, 1, 0.5, 0.25, 1, 0) and got[:-48] == glb[:-48] and got[-16:] == glb[-16:]
+    dim = make_zone.shaded_by_mask(glb, str(tmp_path), dim=0.5)      # a cave's mouth: the same fall of light, at the rock's shade
+    assert struct.unpack('<8f', dim[-48:-16]) == (0, 0, 0, 1, 0.25, 0.125, 0.5, 0)
     black = make_zone.shaded_by_mask(glb, str(tmp_path), black=True)      # a cave's mouth: no corner of it lit
     assert struct.unpack('<8f', black[-48:-16]) == (0, 0, 0, 1, 0, 0, 0, 0) and black[-16:] == glb[-16:]
 
@@ -7869,7 +7871,7 @@ def test_a_cave_s_way_up_the_wall_with_the_dark_on_its_cell_wears_a_mouth():
     """BUG-5e1a7c5c, Icefall Cave (10,21): FireRed draws a black opening in the wall over a warp of the same cave; ours had a notch with
     plain floor running into bare rock."""
     class Pieces:
-        def doorway(self, black=False):
+        def doorway(self, black=False, dim=1.0):
             return 'dark', ['p'], -0.0
     def cave(floor, north='#'):
         return dict(zone='z', kind='cave', floor_kinds={'c': 'cave', 'l': 'ladder'}, floor=['ccc', 'c%sc' % floor, 'ccc'],

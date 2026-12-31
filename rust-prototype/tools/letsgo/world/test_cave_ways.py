@@ -14,8 +14,9 @@ from test_make_zone import folder, mouth
 
 
 class Pieces:
-    def doorway(self, black=False):
-        return ('pieces/dark.glb' if black else 'pieces/lit.glb', set(), 0.0)
+    def doorway(self, black=False, dim=1.0):
+        self.asked = getattr(self, 'asked', []) + [(black, dim)]
+        return ('pieces/dark.glb' if black else 'pieces/tunnel.glb', set(), 0.0)
 
     def by_rule(self, kind):
         return ('pieces/%s.glb' % kind, set(), 0, True)
@@ -28,18 +29,30 @@ def room():
     return dict(zone='made_up', kind='cave', width=10, height=4, cells=rows, doors=doors)
 
 
-def test_a_caves_side_ways_are_open_and_dark_in_the_rock(monkeypatch):
-    zone = room()
-    rows, files, taken = make_zone.buildings(zone, {}, Pieces())
-    dark = {r['way']: r for r in rows if r['model'] == 'pieces/side_niche.glb'}
-    assert set(dark) == {'made_up:door:0', 'made_up:door:1'}
+def test_a_caves_side_ways_are_tunnels_in_the_rock():
+    """BUG-5e1a7c82: LOST CAVE's side holes were our flat black square lying on the rock. They are Let's Go's doorway as the way up wears it:
+    open to the room, its front half a cell behind the leaning face, the rock cut to it."""
+    zone, pieces = room(), Pieces()
+    rows, files, taken = make_zone.buildings(zone, {}, pieces)
+    dark = {r['way']: r for r in rows if r['model'] == 'pieces/tunnel.glb'}
+    assert set(dark) == {'made_up:door:0', 'made_up:door:1'} and set(pieces.asked) == {(False, make_zone.MOUTH_LIT)}
     turns = {side: turn for side, turn in made_edges.SIDES}
-    assert dark['made_up:door:0']['at'][0] == 0.5 and dark['made_up:door:0']['turn'] == turns[(1, 0)], 'in the rock west, open to the room'
-    assert dark['made_up:door:1']['at'][0] == 9.5 and dark['made_up:door:1']['turn'] == turns[(-1, 0)]
+    west, east = dark['made_up:door:0'], dark['made_up:door:1']
+    assert west['turn'] == turns[(1, 0)] and east['turn'] == turns[(-1, 0)], 'open to the room'
+    # one rock cell each side (the room's edge): the dark reaches its far side and no further
+    assert abs(west['at'][0] - 0.25) < 1e-3 and abs(east['at'][0] - 9.75) < 1e-3 and abs(east['scale'][2] * make_zone.DARK_DEEP - 0.5) < 1e-3
+    assert zone['side_mouths'] == [[1, 2, -1], [8, 2, 1]] and 'mound_doors' not in zone
+    boxes = [b for b in zone['mouth_boxes'] if b[0] >= 8]
+    assert min(b[0] for b in boxes) == round(9 - make_zone.MOUTH_PROUD, 4) and max(b[1] for b in boxes) == 10.0
+    deep = [b[5] - b[4] for b in sorted(boxes, key=lambda b: b[2])]
+    assert deep[0] == 1.0 and deep == sorted(deep, reverse=True) and deep[-1] <= 0.6, ('an arch over the way', deep)
     assert not [r for r in rows if r['model'] == 'pieces/way_light.glb'], 'no light lies on the floor of a south way'
-    assert 'pieces/side_niche.glb' in files and not taken
 
-    assert 'side_boxes' not in zone, 'the rock is not cut: the opening lies in the wall\'s own face'
+
+def test_a_side_tunnel_in_a_thick_wall_is_as_deep_as_let_s_go_s_piece():
+    zone = dict(zone='z', kind='cave', cells=['#####', '...##', '#####'], doors=[dict(id='z:door:0', cells=[[2, 1]], dir='east', to='z2')])
+    (row,), _, _ = make_zone.cave_ways(zone, Pieces())
+    assert abs(row['scale'][2] - 1.0) < 1e-3 and abs(row['at'][0] - (3.5 + make_zone.DARK_DEEP / 2)) < 1e-3, row
 
 
 def test_a_south_way_wears_let_s_go_s_light_lying_on_its_floor_and_nothing_hangs():
@@ -155,24 +168,6 @@ def test_a_cave_way_with_firereds_stair_beyond_it_keeps_the_stair():
     assert not any(r.get('way') == 'made_up:door:0' for r in rows)
 
 
-def test_a_side_way_is_four_even_sides_of_one_black_lying_in_the_wall_s_face():
-    """BUG-5e1a7c50 (12-31): the niche set in a box on the leaning wall showed six sides, a second face running to a point at the floor.
-    FireRed's: a small dark opening, rock above and beside it, its foot level at the floor. One patch of the wall's own face, one black."""
-    blocks = made_gates.parts('side_niche', 1)
-    assert [name for name, _ in blocks] == ['niche_back'], 'one black, no second face'
-    quads = blocks[0][1].quads
-    corners = [c for _, four in quads for c in four]
-    assert {round(c[0], 4) for c in corners} == {-0.3, 0.3}, 'two even upright sides'
-    assert min(c[1] for c in corners) == -0.02 and 0.5 <= max(c[1] for c in corners) <= 0.75, 'its foot at the floor, its top under the wall\'s'
-    # the made cave's wall runs back from its line (z 0.5 here, the room to +z): 0.2 at 0.37 up, 0.39 at 0.9, 0.5 at 1.0
-    face = lambda y: 0.5 - (0.2 * y / 0.37 if y < 0.37 else 0.2 + 0.19 * (y - 0.37) / 0.53)
-    for normals, four in quads:
-        assert all(n[0] == 0 and n[2] > 0 for n in normals), 'every face looks into the room'
-        for _, y, z in four:
-            assert abs(z - face(max(y, 0.0)) - 0.025) < 1e-6, (y, z)
-    assert made_gates.own('side_niche', 1)[0]['meshes'][0]['polys'], 'the step to its end: the piece is made'
-
-
 def test_every_picture_a_pale_rock_wears_is_one_the_skin_paints():
     """BUG-5e1a7c4c: the boulders of the cave's donor wear cliff002, the rocks in a line cliff001: unpainted, a white rock stood navy."""
     with open(make_zone.DRESS, encoding='utf-8') as f:
@@ -187,7 +182,7 @@ def test_every_picture_a_pale_rock_wears_is_one_the_skin_paints():
 def test_a_cave_s_way_up_is_cut_in_the_shape_of_an_arch():
     """BUG-5e1a7c82: the mouth in the rock is an arch, not the doorway's box seen from outside."""
     class Pieces:
-        def doorway(self, black=False):
+        def doorway(self, black=False, dim=1.0):
             return 'dark', ['p'], -0.0
     zone = dict(zone='z', kind='cave', floor_kinds={'c': 'cave'}, floor=['ccc'] * 3, cells=['.#.', '...', '...'], heights=[[0] * 3 for _ in range(3)],
                 doors=[dict(id='z:door:1', cells=[[1, 1]], dir=None, to='z2', face='north')])
@@ -203,15 +198,15 @@ def test_a_cave_s_way_up_is_cut_in_the_shape_of_an_arch():
 def test_a_cave_s_dark_lies_behind_the_leaning_rock_face():
     """BUG-5e1a7c82, the first look: the dark's front stood on the door row's north edge, where the wall's face is only at the floor and
     leans back as it rises: the dark stood proud of the rock as a flat black slab, seen from above. Its front lies well inside; the rock is
-    cut to the face."""
+    cut to the face. The second look: half a cell deep it still read as a card. It is as deep as Let's Go's piece where the wall holds it."""
     class Pieces:
-        def doorway(self, black=False):
+        def doorway(self, black=False, dim=1.0):
             return 'dark', ['p'], -0.0
-    zone = dict(zone='z', kind='cave', floor_kinds={'c': 'cave'}, floor=['ccc'] * 3, cells=['.#.', '...', '...'], heights=[[0] * 3 for _ in range(3)],
-                doors=[dict(id='z:door:1', cells=[[1, 1]], dir=None, to='z2', face='north')])
-    row, = make_zone.cave_ways(zone, Pieces())[0]
-    half = row['scale'][2] * make_zone.DARK_DEEP / 2
-    front = row['at'][2] + half
-    assert front <= 1 - 0.5 + 1e-3 and abs(row['at'][2] - half - 0.0) < 1e-3, (front, row['at'][2] - half)
-    assert max(b[5] for b in zone['mouth_boxes']) >= 1.0, 'the face itself is cut'
-    assert len(zone['mouth_boxes']) >= 13, 'an arch of small steps'
+    for rows, z, deep in ((['.#.', '...', '...'], 1, 0.5), (['.#.', '.#.', '...'], 2, make_zone.DARK_DEEP)):
+        zone = dict(zone='z', kind='cave', floor_kinds={'c': 'cave'}, floor=['ccc'] * 3, cells=rows, heights=[[0] * 3 for _ in range(3)],
+                    doors=[dict(id='z:door:1', cells=[[1, z]], dir=None, to='z2', face='north')])
+        row, = make_zone.cave_ways(zone, Pieces())[0]
+        half = row['scale'][2] * make_zone.DARK_DEEP / 2
+        front, back = row['at'][2] + half, row['at'][2] - half
+        assert abs(front - (z - 0.5)) < 1e-3 and abs(front - back - deep) < 1e-3, (front, back)
+        assert abs(min(b[4] for b in zone['mouth_boxes']) - back) < 1e-3, 'the rock is cut as far as the dark runs'
