@@ -1892,10 +1892,6 @@ impl Made {
         frame >= self.end || self.steps.iter().filter(|s| s.what == "field_fog" && s.at <= frame).last().is_none_or(|s| s.reset != 0 || s.visible != 0)
     }
 
-    pub fn lets_go(&self) -> bool {
-        !self.screen
-    }
-
     pub fn seen_by(&self, user: usize) -> &Made {
         self.foe.as_deref().filter(|_| user & 1 == 1).unwrap_or(self)
     }
