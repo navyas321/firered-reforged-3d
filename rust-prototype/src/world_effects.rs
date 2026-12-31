@@ -176,6 +176,23 @@ mod tests {
         dir
     }
 
+    /// BUG-5e1a7c7d: the crossing draws her water's flowing rows alone; her own scene keeps the two sheets along her hull.
+    #[test]
+    fn the_crossings_wake_draws_none_of_her_standing_sheets() {
+        let row = |name: &str, endless: bool| {
+            format!(r#"{{"name":"{name}","delay":0,"duration":{},"count":1,"every":30,"life":100,"size":[100,100,100],"endless":{endless},"picture":{{"file":"pictures/p.png","across":1,"down":1,"frames":1}}}}"#, if endless { 1 } else { 600 })
+        };
+        let made = parse(&format!(r#"{{"effects":{{"{}":{{"emitters":[{},{},{},{}]}}}}}}"#, crate::ss_anne_scene::WAKE_EFFECT, row("water_back", false), row("teri_R", true), row("teri_L", true), row("teri_Back", true)));
+        let ship = [-4000., 0., 4000.];
+        let drawn = |p: &Placed, secs: f32| sprites(&made[&p.name], secs, p).into_iter().map(|s| made[&p.name].files[&s.file][s.emitter].endless).collect::<Vec<_>>();
+        for secs in [0., 1., 2.] {
+            let crossing: Vec<bool> = crate::seagallop::wake(ship, 0., 0.).iter().flat_map(|p| drawn(p, secs)).collect();
+            assert!(!crossing.is_empty() && crossing.iter().all(|stands| !stands), "at {secs}: {crossing:?}");
+        }
+        let hers = drawn(&crate::ss_anne_scene::sheen_effect(ship, 0.), 1.);
+        assert_eq!(hers, [true, true], "her sheets on her own scene, the stern's left out");
+    }
+
     /// The mask her sheets' program multiplies in (BUG-5e1a7bb5): born half round, a card lays its half turned third picture as it is
     /// stored, so its first row, nothing, is at the card's upper edge.
     #[test]
