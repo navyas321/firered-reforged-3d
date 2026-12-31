@@ -45,6 +45,10 @@ fn sphere_at(n: vec3<f32>, e: vec3<f32>) -> vec2<f32> {
 
 // How much of a fall's card is left in its water's box (made_material.rs `water_share`).
 fn water_share(at: vec3<f32>) -> f32 {
+    // A box that cuts (the S.S. ANNE's foam beside rocks): all inside it, nothing outside.
+    if (p.water_y.w > 0.5) {
+        return select(0.0, 1.0, at.x >= p.water_x.x && at.x < p.water_x.y && at.z >= p.water_z.x && at.z < p.water_z.z);
+    }
     let open = smoothstep(0.0, max(min(p.water_y.y / 2.0, (p.water_z.z - p.water_z.y) / 2.0), 0.0001), at.z - p.water_z.y);
     let west = mix(p.water_x.x, p.water_x.z, open);
     let east = mix(p.water_x.y, p.water_x.w, open);
@@ -513,6 +517,9 @@ mod turn_tests {
 #[cfg(test)]
 pub(super) fn water_share(at: Vec3, water: Option<firered_native_prototype::made_move::Water>) -> f32 {
     let Some([x, z, y]) = water else { return 1. };
+    if y[3] > 0.5 {
+        return if at.x >= x[0] && at.x < x[1] && at.z >= z[0] && at.z < z[2] { 1. } else { 0. };
+    }
     let step = |v: f32, over: f32| {
         let t = (v / over.max(1e-4)).clamp(0., 1.);
         t * t * (3. - 2. * t)
@@ -1620,6 +1627,21 @@ mod tests {
         assert!(WGSL.contains("if (p.water_y.z > 0.5)") && WGSL.contains("fn water_share(at: vec3<f32>) -> f32"));
         // (the lit rim: `made_move::rim_at`'s figures, the second colour over the first alone)
         assert!(WGSL.contains("colour = p.first.rgb + p.second.rgb * p.lit_rim.w * pow(1.0 - smoothstep(p.lit_rim.x, p.lit_rim.y, facing), p.lit_rim.z);"));
+    }
+
+    /// BUG-5e1a7bb5, D-2334: a box said to cut (the S.S. ANNE's foam beside rocks) keeps all inside it and nothing outside, with no
+    /// thinning: a length of the sheet ends where the next cell begins.
+    #[test]
+    fn a_box_that_cuts_keeps_all_inside_and_nothing_outside() {
+        let cut = Some([[6., 8., 0., 0.], [4., 0., 7., 0.], [0., 0., 1., 1.]]);
+        let at = |x: f32, y: f32, z: f32| water_share(Vec3::new(x, y, z), cut);
+        for (x, y, z) in [(6., 0.9, 4.), (6.01, -1., 5.), (7.99, 0., 6.99)] {
+            assert_eq!(at(x, y, z), 1., "{x} {y} {z}");
+        }
+        for (x, y, z) in [(5.99, 0., 5.), (8., 0., 5.), (7., 0., 3.99), (7., 0., 7.)] {
+            assert_eq!(at(x, y, z), 0., "{x} {y} {z}");
+        }
+        assert!(WGSL.contains("if (p.water_y.w > 0.5)"));
     }
 
     /// BUG-5e1a7bcc: a pale strip with ruler-straight edges lay across the pool beside the fall's foot: the box took the fall's sides north
