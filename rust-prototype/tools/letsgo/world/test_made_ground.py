@@ -213,6 +213,13 @@ def test_a_cave_s_top_is_carried_past_the_grid_and_a_town_s_is_not():
     assert max(p[0] for qs in town.values() for q in qs for p in q) == 7
 
 
+def test_a_cave_s_rock_is_carried_as_far_south_as_north():
+    cave = _cave('###', '#.#', '###')
+    got = made_ground.carried(cave)
+    assert (1, 2 + 22) in got and (1, -22) in got and (-22, 2 + 22) in got
+    assert (1, 3 + 22) not in got and (1, -23) not in got
+
+
 def test_south_of_a_summit_s_floor_the_mountain_s_flank_falls_away():
     """BUG-5e1a7bdb: Navel Rock's summit is a cave under the open sky; its mass stood south of the floor and cut RED off at the waist."""
     cells = ('#######', '##...##', '##...##', '#######', '#######', '#######')
@@ -2319,6 +2326,29 @@ def test_one_flat_has_one_corner_where_a_walked_edge_meets_a_leaning_one():
     faces = made_ground.faces(zone, made_ground.rock_field(zone)[0])
     across = [q for quads in faces.values() for q in quads if all(abs(x - 1.0) < 1e-6 for x, _, _ in q) and max(y for _, y, _ in q) - min(y for _, y, _ in q) > 1]
     assert not across, across
+
+
+def test_the_face_of_a_dirt_top_that_looks_at_the_camera_wears_no_grass_fringe():
+    """SAFARI ZONE EAST's low step at the water: the brown cell's south face wore a strip of green blades over its rock (BUG-5e1a7c25)."""
+    zone = dict(kind='route', cells=['...', '...'], heights=[[81] * 3, [31] * 3], walls=['   '] * 2, floor=['ppp', 'ggg'],
+                floor_kinds=dict(g='grass', p='path'))
+    sides = made_ground.faces(zone, {}, lambda role: 'grass')['course_grass']
+    donor = dict(textures=[], materials=[dict(name='cliff03')])
+    wear = {'course_grass': (None, dict(whole=dict(fringed(1.0), material=0), half=dict(fringed(0.5), material=0)), 1.0)}
+    mesh = made_ground.model_of({'course_grass': sides}, wear, donor)['meshes'][0]
+    face = list(struct.iter_unpack('<12f4B', mesh['data']))
+    assert face and all(round(p[10], 3) == -0.05 for p in face), {round(p[10], 2) for p in face}
+
+
+def test_a_tall_rock_corner_that_stands_out_into_water_comes_in():
+    """FireRed draws the raised ground's corner at the water round; ours stood square (BUG-5e1a7c25)."""
+    zone = dict(kind='route', cells=['~~~', '~##', '~##'], heights=[[0] * 3, [0, 81, 81], [0, 81, 81]], walls=['   ', ' rr', ' rr'],
+                floor=['   '] * 3, floor_kinds={})
+    half = made_ground.surface(zone, {})
+    assert half[2, 2][1] in ('rock', 'lid') and half[1, 1][1] == 'bed', (half[2, 2], half[1, 1])
+    assert made_ground.slant_points(zone, half) == {(2, 2): (0.25, 0.25)}
+    walked = dict(zone, cells=['~~~', '~..', '~..'])
+    assert not made_ground.slant_points(walked, made_ground.surface(walked, {})), 'a walked cell keeps its corner'
 
 
 def test_a_cave_side_lower_than_a_course_stands_on_the_floor_s_edge():

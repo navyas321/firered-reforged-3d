@@ -323,21 +323,97 @@ def test_a_place_the_set_cannot_dress_is_a_stopped_map(tmp_path, monkeypatch):
     assert any(line.startswith('STOPPED MAP chamber: step world dress: ValueError') for line in said), said
 
 
-def test_a_pale_cell_keeps_our_own_pale_stone_under_the_second_dress(tmp_path):
-    """BUG-5e1a7c22: the set holds one floor, so the Dotted Hole's platform, the gems' rings and Ruby Path's pale ground were its brown."""
-    import made_ice
+def test_a_pale_cell_is_a_ground_apart_the_set_draws_no_floor_over(tmp_path):
+    """BUG-5e1a7c22, design cave-floor-kinds G3: the set holds one floor, so the platform, the gems' rings and Ruby Path's pale ground were
+    its brown. A pale ground is one apart: the first dress's own piece of it stays in the list, and the set draws nothing of its own there."""
     zone = dict(zone='dotted_hole_b1f', kind='cave', width=13, height=11, origin=[0, 0], cells=['#############'] + ['#...........#'] * 9 + ['#############'],
                 floor_kinds={'c': 'cave', 'o': 'pit', 'e': 'pale'},
                 floor=['             ', ' cccccoccccc ', ' ccccccccccc ', ' ccccccccc c ', ' cccceeecccc ', ' occce eccco ', ' cccceeecccc ', ' ccc ccccccc ',
                        ' ccccccccccc ', ' cccccoccccc ', '             '])
     drawn = sinnoh_dress.tiled(zone, [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)], MESHES.__getitem__)
-    cells = lambda name: {tuple(int(sum(p[i] for p in m[1][k:k + 4]) // 4) for i in (0, 2)) for m in drawn if m[0]['name'] == name
-                          for k in range(0, len(m[1]), 4) if len({p[1] for p in m[1][k:k + 4]}) == 1}
     pale = {(x, z) for z, row in enumerate(zone['floor']) for x, c in enumerate(row) if c == 'e'}
-    assert cells('stone_pale') == pale and not cells('m_P_D_004_Floor_01_1F_02') & pale
-    model, settings = sinnoh_dress.as_model(drawn, lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255)), str(tmp_path))
-    with Image.open(tmp_path / 'stone_pale.png') as stone:
-        assert stone.convert('RGBA').tobytes() == made_ice.pale_picture().tobytes()
+    laid = {tuple(int(sum(p[i] for p in m[1][k:k + 4]) // 4) for i in (0, 2)) for m in drawn for k in range(0, len(m[1]), 4)
+            if len({p[1] for p in m[1][k:k + 4]}) == 1}
+    assert pale <= sinnoh_dress.apart_cells(zone) and not laid & pale
+    assert [m[0]['name'] for m in drawn if 'pale' in m[0]['name']] == []
+
+
+def dressed_cave(tmp_path, tileset, layer_set):
+    cells = ['#####', '#...#', '#####']
+    (tmp_path / 'zones').mkdir(exist_ok=True)
+    (tmp_path / 'layers').mkdir(exist_ok=True)
+    zone = dict(zone='chamber', kind='cave', tileset=tileset, origin=[0, 0], width=5, height=3, cells=cells)
+    (tmp_path / 'zones' / 'chamber.json').write_text(json.dumps(zone))
+    (tmp_path / 'layers' / 'chamber.json').write_text(json.dumps(dict(dress2=dict(set=layer_set, grade='B'))))
+    said = []
+    scene = lambda bundle: ([piece('P_D_004_Floor_01_1F_02', 1)], MESHES.__getitem__, lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255)))
+    return sinnoh_dress.make(str(tmp_path), 'chamber', scene, said.append), said
+
+
+def test_an_earth_set_lays_no_floor_in_a_stone_cave(tmp_path):
+    """Design G3: every earth set's floor is brown earth; in a pale or blue cave FireRed draws none, so Let's Go's floor stays there whole, and
+    a list an older Setup dressed is put back from its kept copy."""
+    for n, (tileset, layer_set) in enumerate((('seafoam_islands', 'ruin_hall'), ('navel_rock', 'spear_pillar'), ('seafoam_islands', 'turnback'), ('navel_rock', 'stark'))):
+        folder = tmp_path / str(n)
+        (folder / 'models').mkdir(parents=True)
+        kept = dict(pieces=[dict(model='pieces/floor.glb', at=[1.5, 0.0, 1.5], turn=0, scale=[1, 1, 1], dress='floor')])
+        (folder / 'models' / 'chamber.letsgo.json').write_text(json.dumps(kept))
+        (folder / 'models' / 'chamber.json').write_text(json.dumps(dict(pieces=[])))
+        (folder / 'models' / 'chamber.glb').write_bytes(b'the set')
+        done, said = dressed_cave(folder, tileset, layer_set)
+        assert not done and len(said) == 1, (layer_set, said)
+        assert json.loads((folder / 'models' / 'chamber.json').read_text()) == kept and not (folder / 'models' / 'chamber.glb').exists(), layer_set
+    # an earth set in an earth cave, and a set of flagstones in a pale one, dress as before
+    for n, (tileset, layer_set) in enumerate((('cave', 'ruin_hall'), ('navel_rock', 'legend_room'))):
+        (tmp_path / ('b%d' % n)).mkdir()
+        done, said = dressed_cave(tmp_path / ('b%d' % n), tileset, layer_set)
+        assert done, said
+
+
+def ground_piece(path, pictures):
+    """A glb of one cell's two triangles wearing Let's Go's ground material: {slot: picture name}, 2 pictures a cell."""
+    positions = [(1.0, 0.0, 1.0), (1.0, 0.0, 2.0), (2.0, 0.0, 2.0), (2.0, 0.0, 1.0)]
+    uvs = [(2 * x, 2 * z) for x, _, z in positions]
+    binary = struct.pack('<12f', *[c for p in positions for c in p]) + struct.pack('<8f', *[c for t in uvs for c in t]) + struct.pack('<6H', 0, 1, 2, 0, 2, 3)
+    j = dict(asset=dict(version='2.0'), buffers=[dict(byteLength=len(binary))],
+             bufferViews=[dict(buffer=0, byteOffset=0, byteLength=48), dict(buffer=0, byteOffset=48, byteLength=32), dict(buffer=0, byteOffset=80, byteLength=12)],
+             accessors=[dict(bufferView=0, componentType=5126, type='VEC3', count=4), dict(bufferView=1, componentType=5126, type='VEC2', count=4),
+                        dict(bufferView=2, componentType=5123, type='SCALAR', count=6)],
+             meshes=[dict(primitives=[dict(attributes=dict(POSITION=0, TEXCOORD_0=1), indices=2, material=0)])],
+             images=[dict(uri='../pictures/%s.ktx2' % n, mimeType='image/ktx2', name=n) for n in pictures.values()], samplers=[dict(wrapS=10497, wrapT=10497)],
+             textures=[dict(sampler=0, source=i) for i in range(len(pictures))],
+             materials=[dict(name='ground', extras=dict(lg=dict(shader='FieldGroundShader01'), lg_world=dict(maps=[dict(slot=s, name=n, texture=i) for i, (s, n) in enumerate(pictures.items())])))])
+    head = json.dumps(j).encode()
+    head += b' ' * (-len(head) % 4)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b'glTF' + struct.pack('<II', 2, 28 + len(head) + len(binary)) + struct.pack('<I4s', len(head), b'JSON') + head + struct.pack('<I4s', len(binary), b'BIN\0') + binary)
+
+
+def test_an_apart_ground_s_first_ground_is_the_floor_round_it_in_both_dresses(tmp_path, monkeypatch):
+    """Design G3: the second ground is the same in both dresses; where the set lays its floor the apart piece's FIRST ground is the set's floor
+    picture, so its band ends in the floor that lies round it."""
+    import numpy
+    import unseen
+    slots = dict(GroundTex01='sand1', GroundTex02='sand2', GrassTex01='stone1', GrassTex02='stone2', BlendTex='blend')
+    ground_piece(tmp_path / 'pieces' / 'sand.glb', slots)
+    rows = [dict(model='pieces/sand.glb', at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress='floor')]
+    (tmp_path / 'models').mkdir()
+    (tmp_path / 'models' / 'room.json').write_text(json.dumps(dict(pieces=rows)), encoding='utf-8')
+    monkeypatch.setattr(unseen, 'parts', lambda path: [('m', numpy.array([[[1.0, 0.0, 1.0], [1.0, 0.0, 2.0], [2.0, 0.0, 2.0]]]))])
+    monkeypatch.setattr(unseen, 'stood', lambda t, row: t)
+    zone = dict(zone='room', kind='cave', width=3, height=3, origin=[0, 0], cells=['...'] * 3, floor_kinds={'c': 'cave', 's': 'sand'}, floor=['ccc', 'csc', 'ccc'])
+    out = sinnoh_dress.apart_floor(str(tmp_path), 'room', zone, [piece('P_D_004_Floor_01_1F_02', 1)], MESHES.__getitem__,
+                                   lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255)))
+    assert list(out) == [json.dumps(rows[0], sort_keys=True)]
+    again = out[json.dumps(rows[0], sort_keys=True)]
+    assert again['model'] != rows[0]['model']
+    data = (tmp_path / again['model']).read_bytes()
+    j = json.loads(data[20:20 + struct.unpack_from('<I', data, 12)[0]])
+    wears = {m['slot']: j['images'][j['textures'][m['texture']]['source']] for m in j['materials'][0]['extras']['lg_world']['maps']}
+    assert [wears[s]['name'] for s in ('GroundTex01', 'GroundTex02', 'BlendTex')] == ['sand1', 'sand2', 'blend']
+    assert wears['GrassTex01']['name'] == wears['GrassTex02']['name'] == 'set_floor'
+    assert (tmp_path / wears['GrassTex01']['uri'][3:]).is_file()
+    assert data[-92:] == (tmp_path / 'pieces' / 'sand.glb').read_bytes()[-92:]      # the piece's own faces and places, as they were
 
 
 def test_a_dressed_place_draws_as_many_grounds_as_its_zone_names(tmp_path, monkeypatch):
@@ -389,3 +465,50 @@ def test_a_sand_floor_that_is_the_whole_place_is_floored_like_any_floor():
             if len({p[1] for p in m[1][k:k + 4]}) == 1}
     assert laid >= {(x, z) for z in range(3) for x in range(5)}, 'every walked cell has a floor'
     assert sinnoh_dress.apart_cells(zone) == set(), 'and no piece of the first dress is owed for it'
+
+
+def flat_piece(path, cells):
+    """A made piece file with one face in each of `cells`, at [0, 0, 0] as the maker's one-piece floors stand."""
+    import numpy
+    points = numpy.array([p for x, z in cells for p in ((x, 0.0, z), (x + 1, 0.0, z), (x + 1, 0.0, z + 1))], numpy.float32)
+    order = numpy.arange(len(points), dtype=numpy.uint32)
+    binary = points.tobytes() + order.tobytes()
+    head = dict(asset=dict(version='2.0'), buffers=[dict(byteLength=len(binary))],
+                bufferViews=[dict(buffer=0, byteOffset=0, byteLength=points.nbytes), dict(buffer=0, byteOffset=points.nbytes, byteLength=order.nbytes)],
+                accessors=[dict(bufferView=0, componentType=5126, count=len(points), type='VEC3', min=points.min(0).tolist(), max=points.max(0).tolist()),
+                           dict(bufferView=1, componentType=5125, count=len(order), type='SCALAR')],
+                materials=[dict(name='sand')], meshes=[dict(primitives=[dict(attributes=dict(POSITION=0), indices=1, material=0)])],
+                nodes=[dict(mesh=0)], scenes=[dict(nodes=[0])], scene=0)
+    text = json.dumps(head).encode()
+    text += b' ' * (-len(text) % 4)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(struct.pack('<III', 0x46546C67, 2, 28 + len(text) + len(binary)) + struct.pack('<II', len(text), 0x4E4F534A) + text
+                     + struct.pack('<II', len(binary), 0x004E4942) + binary)
+
+
+def drawn_cells(world, row):
+    import math
+    import unseen
+    return {(math.floor(sum(p[0] for p in t) / 3), math.floor(sum(p[2] for p in t) / 3))
+            for _, part in unseen.parts(os.path.join(world, row['model'])) if len(part) for t in unseen.stood(part, row)}
+
+
+def test_a_sand_piece_that_runs_under_the_rock_keeps_its_faces_on_the_sand(tmp_path):
+    """BUG-5e1a7c39: Mt. Ember's one sand piece also lies under shut tops and steps, so the second dress took it whole and the way was brown."""
+    # (sand the smaller part of the named floor, as on Mt. Ember's slope: a sand that is most of it is not apart, BUG-5e1a7c5b)
+    zone = dict(floor_kinds={'c': 'cave', 's': 'sand'}, floor=['csss cccc'])
+    flat_piece(tmp_path / 'pieces' / 'sand.glb', [(0, 0), (1, 0), (2, 0), (3, 0), (4, 0)])
+    listed = tmp_path / 'models' / 'mt.json'
+    listed.parent.mkdir()
+    listed.write_text(json.dumps(dict(pieces=[dict(model='pieces/sand.glb', at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress='floor')])), encoding='utf-8')
+    sinnoh_dress.undressed(str(tmp_path), 'mt', shell=False, keep=sinnoh_dress.apart_cells(zone))
+    kept, = json.loads(listed.read_text(encoding='utf-8'))['pieces']
+    assert drawn_cells(str(tmp_path), kept) == {(1, 0), (2, 0), (3, 0)}
+
+
+def test_the_set_s_floor_is_not_laid_over_the_sand_out_of_doors(tmp_path, monkeypatch):
+    """BUG-5e1a7c39: out of doors the set's floor takes the first floor's own faces, the sand's among them, and covered the kept piece."""
+    face = lambda x: [(x, 0.0, 0.0), (x + 1, 0.0, 0.0), (x + 1, 0.0, 1.0)]
+    monkeypatch.setattr(sinnoh_dress, 'first_floor', lambda world, name: [face(0), face(1), face(2)])
+    zone = dict(kind='route', floor_kinds={'c': 'cave', 's': 'sand'}, floor=['csc'])
+    assert sinnoh_dress.outdoor_floor(str(tmp_path), 'mt', zone) == [face(0), face(2)]
