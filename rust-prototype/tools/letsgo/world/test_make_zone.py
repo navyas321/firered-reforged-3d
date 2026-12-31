@@ -8495,3 +8495,24 @@ def test_an_added_cave_s_wall_is_within_a_tenth_of_fire_red_s_own_ratio(tmp_path
     assert ratio == pytest.approx(table['wall_over_floor'][tileset], abs=0.1), ratio
     if brightest:      # no pixel of the donor's own picture is clipped
         assert all(row['gain'] * brightest <= 255 for row in table['skins'][rock['skin']])
+
+
+def test_a_worn_patch_is_one_ragged_mark_two_cells_wide_with_a_soft_edge_and_no_hole():
+    """BUG-5e1a7c34: FireRed's outline, soft at its edge, nothing cut out of it."""
+    parts = make_zone.made_gates.parts('worn_patch', 1)
+    assert [n for n, _ in parts] == ['worn']
+    x0, x1, _, _, z0, z1 = parts[0][1]
+    assert x1 - x0 >= 2.0 and z1 - z0 >= 1.4
+    picture = make_zone.made_gates.SOFT['worn']()
+    alpha = picture.getchannel('A')
+    wide, high = picture.size
+    assert {alpha.getpixel((x, y)) for x in range(wide // 4, wide * 3 // 4) for y in range(high // 4, high * 3 // 4)} == {255}
+    assert alpha.getpixel((0, 0)) == 0 and any(0 < a < 255 for a in alpha.getdata())
+
+    class Pieces:
+        low = {}
+        def by_rule(self, kind, length=1):
+            return kind, [], 0, True
+    zone = dict(zone='tanoby_key', kind='cave', cells=['.....'] * 4, worn_patches=[[1, 1]])
+    rows, _, _ = make_zone.mounds(zone, 'none', Pieces(), print)
+    assert [(r['model'], r['at']) for r in rows] == [('worn_patch', [2.5, 0.0, 2.25])]

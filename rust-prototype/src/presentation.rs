@@ -2227,11 +2227,15 @@ fn spawn_pond_sheets(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, kept:
 }
 /// berry-pond-flat-2: a pond's cells as a sheet at its level: two triangles a cell, the points as drawn and in the owner map's frame (what `made_water_meshes` takes).
 pub(super) fn pond_sheet_points(level: f32, cells: &[(i32, i32)]) -> (Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>) {
+    sheet_points(cells, |_| level)
+}
+/// `pond_sheet_points` with a height at each corner (corner (x, z): the north-west one of cell (x, z)).
+fn sheet_points(cells: &[(i32, i32)], height: impl Fn((i32, i32)) -> f32) -> (Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>) {
     let (mut pos, mut local, mut idx) = (Vec::new(), Vec::new(), Vec::new());
     for &(x, z) in cells {
         let first = pos.len() as u32;
         for (dx, dz) in [(-0.5f32, -0.5f32), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
-            pos.push([x as f32 + dx, level, z as f32 + dz]);
+            pos.push([x as f32 + dx, height((x + i32::from(dx > 0.), z + i32::from(dz > 0.))), z as f32 + dz]);
             local.push([x as f32 + dx, z as f32 + dz]);
         }
         idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
@@ -2383,18 +2387,30 @@ const SEA_ALPHA: f32 = 0.898;
 const SEA_BED_UNDER: f32 = 0.3;
 /// The far sea's bed lies this far under it: a little over the sand the maker lays under a zone's own sheet, so that one bed is seen.
 pub(super) const SEA_FLOOR_UNDER: f32 = 0.2;
-/// The sea laid past the made zones' edges and the bed under it: the height it was laid at, and for the sheet its cells and the drawn
-/// zones (where each lies), so that what a zone's own sheet turns out to cover is left out (`letsgo_material::outer_water_look`).
+/// The sea laid past the made zones' edges and the bed under it: the height it was laid at, its cells and the drawn zones (where
+/// each lies), so that what a zone's own sheet turns out to cover is left out of the sheet and both lie with the zones' own water
+/// (`letsgo_material::outer_water_look`). `carried`: every carried cell of the picture, so all of them pin the same corners.
 #[derive(Component, Clone)]
 pub(super) struct FarSea {
     pub level: f32,
     pub cells: Vec<(i32, i32)>,
     pub zones: Vec<(String, Cell)>,
+    pub carried: std::sync::Arc<[(i32, i32)]>,
 }
 /// The sheet of cells of the place's frame, its picture by their places.
 pub(super) fn far_sheet(level: f32, cells: &[(i32, i32)]) -> Mesh {
     let (pos, local, idx) = pond_sheet_points(level, cells);
     made_water_meshes(pos, &local, idx, SEA_FLOOR_UNDER).0
+}
+/// The far sea's sheet with a height at each corner.
+pub(super) fn far_sheet_at(cells: &[(i32, i32)], heights: &super::zone_scene::Corners) -> Mesh {
+    let (pos, local, idx) = sheet_points(cells, |c| heights.get(&c).copied().unwrap_or_default());
+    made_water_meshes(pos, &local, idx, SEA_FLOOR_UNDER).0
+}
+/// Its bed, `heights` being the bed's own.
+pub(super) fn far_bed_at(cells: &[(i32, i32)], heights: &super::zone_scene::Corners) -> Mesh {
+    let (pos, local, idx) = sheet_points(cells, |c| heights.get(&c).copied().unwrap_or_default());
+    made_water_meshes(pos, &local, idx, 0.).1
 }
 /// The sheet's picture coordinates of a point of the map's own frame.
 pub(super) fn sea_uv(x: f32, z: f32) -> [f32; 2] {
@@ -2430,12 +2446,13 @@ fn made_water_meshes(pos: Vec<[f32; 3]>, local: &[[f32; 2]], idx: Vec<u32>, unde
 /// Lays the sea sheet and its bed of `map`: the sheet in the plain water colour until the map's own made water is drawn (`outer_water_look`, which
 /// swaps it; a map with none keeps the colour), the bed hidden until then.
 #[track_caller]
-fn spawn_made_water(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, map: &str, (sea, bed): (Mesh, Mesh), at: Transform, parent: Option<Entity>, far: Option<FarSea>) {
+fn spawn_made_water(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, map: &str, (sea, bed): (Mesh, Mesh), at: Transform, parent: Option<Entity>, far: Option<(FarSea, FarSea)>) {
     lay_made_water(c, a, map, (meshes.add(sea), meshes.add(bed)), at, parent, far);
 }
 /// `spawn_made_water` with meshes already made.
 #[track_caller]
-fn lay_made_water(c: &mut Commands, a: &Art, map: &str, (sea, bed): (Handle<Mesh>, Handle<Mesh>), at: Transform, parent: Option<Entity>, far: Option<FarSea>) {
+/// `far`: for a sea past the made zones' edges, the sheet's and the bed's.
+fn lay_made_water(c: &mut Commands, a: &Art, map: &str, (sea, bed): (Handle<Mesh>, Handle<Mesh>), at: Transform, parent: Option<Entity>, far: Option<(FarSea, FarSea)>) {
     // the caller's line, not this helper's: it says which water this is
     let from = SpawnedAt(std::panic::Location::caller());
     let mut one = |mesh: Handle<Mesh>, material: Handle<StandardMaterial>, bed_: bool| {
@@ -2450,7 +2467,7 @@ fn lay_made_water(c: &mut Commands, a: &Art, map: &str, (sea, bed): (Handle<Mesh
         }
         e.insert(from);
         if let Some(far) = &far {
-            e.insert(if bed_ { FarSea { level: far.level, cells: vec![], zones: vec![] } } else { far.clone() });
+            e.insert(if bed_ { far.1.clone() } else { far.0.clone() });
         }
         let id = e.id();
         if let Some(p) = parent {
@@ -6944,11 +6961,13 @@ pub(super) fn rebuild(
         // The sea past the zones' edges is one sheet and one bed, each cell once, laid when every drawn zone has been read.
         if let Some(look) = own_look.or(donor_look) {
             let far = super::zone_scene::far_sea(&seas);
+            let carried: std::sync::Arc<[(i32, i32)]> = far.iter().flat_map(|(_, cells)| cells.iter().copied()).collect();
             for (level, bed) in super::zone_scene::sea_bed(&seas) {
                 let cells = far.iter().find(|(at, _)| *at == level).map_or_else(Vec::new, |(_, cells)| cells.clone());
                 let (pos, local, idx) = pond_sheet_points(level, &bed);
                 let pair = (far_sheet(level, &cells), made_water_meshes(pos, &local, idx, SEA_FLOOR_UNDER).1);
-                let laid = FarSea { level, cells, zones: reach.clone() };
+                let under = FarSea { level, cells: bed, zones: reach.clone(), carried: carried.clone() };
+                let laid = (FarSea { level, cells, zones: reach.clone(), carried: carried.clone() }, under);
                 spawn_made_water(&mut c, &a, &mut meshes, pond_water_donor(&look), pair, Transform::default(), None, Some(laid));
             }
         }

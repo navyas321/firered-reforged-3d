@@ -201,6 +201,68 @@ pub(super) fn sea_bed(zones: &[SeaZone]) -> Vec<(f32, Vec<(i32, i32)>)> {
     once_each(far.chain(own))
 }
 
+/// Cell corners by their height (corner (x, z) is the north-west corner of cell (x, z)).
+pub(super) type Corners = std::collections::HashMap<(i32, i32), f32>;
+
+fn corners_of((x, z): (i32, i32)) -> [(i32, i32); 4] {
+    [(x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1)]
+}
+
+/// The corners of the carried cells that own water of any drawn zone reaches: the carried sea lies at the own water's height there
+/// (BUG-5e1a7c5e).
+pub(super) fn sea_pins(carried: &[(i32, i32)], own: &Corners) -> Corners {
+    carried.iter().flat_map(|&cell| corners_of(cell)).filter_map(|c| own.get(&c).map(|h| (c, *h))).collect()
+}
+
+/// The carried sea at every corner of `cells`: a pinned corner's own height; a free one between the pinned heights around it, each
+/// weighted by one over the squared distance to its nearest corner (Let's Go's own seas slope from one height to another, Route 13).
+/// One pinned height: exactly that; no pin: `laid`.
+pub(super) fn sea_heights(cells: &[(i32, i32)], pins: &Corners, laid: f32) -> Corners {
+    let hundredth = |h: f32| (h * 100.).round() as i32;
+    // the heights apart to a hundredth, each with its pins at its edge (the nearest of them is always one of those)
+    let mut heights: std::collections::BTreeMap<i32, (f32, Vec<(i32, i32)>)> = Default::default();
+    for (&(x, z), &h) in pins {
+        let (_, edge) = heights.entry(hundredth(h)).or_insert((h, Vec::new()));
+        if [(x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1)].iter().any(|c| pins.get(c).is_none_or(|other| hundredth(*other) != hundredth(h))) {
+            edge.push((x, z));
+        }
+    }
+    let mut out = Corners::new();
+    for c in cells.iter().flat_map(|&cell| corners_of(cell)) {
+        if out.contains_key(&c) {
+            continue;
+        }
+        let h = pins.get(&c).copied().unwrap_or_else(|| match heights.len() {
+            0 => laid,
+            1 => heights.values().next().map_or(laid, |(h, _)| *h),
+            _ => {
+                let (sum, weights) = heights.values().fold((0., 0.), |(sum, weights), (h, edge)| {
+                    let near = edge.iter().map(|&(x, z)| ((x - c.0) as f32).powi(2) + ((z - c.1) as f32).powi(2)).fold(f32::MAX, f32::min);
+                    (sum + h / near, weights + 1. / near)
+                });
+                sum / weights
+            }
+        });
+        out.insert(c, h);
+    }
+    out
+}
+
+/// The bed at every corner of `cells`: `SEA_FLOOR_UNDER` under the lowest of the sea there (the own water's where it reaches the
+/// corner, else `sea`) and the own water over the four cells that meet at the corner (`low`): over no cell that holds water does the
+/// bed lie over it.
+pub(super) fn bed_heights(cells: &[(i32, i32)], sea: &Corners, own: &Corners, low: &std::collections::HashMap<(i32, i32), f32>) -> Corners {
+    cells
+        .iter()
+        .flat_map(|&cell| corners_of(cell))
+        .filter_map(|(x, z)| {
+            let at = *own.get(&(x, z)).or_else(|| sea.get(&(x, z)))?;
+            let lowest = [(x - 1, z - 1), (x, z - 1), (x - 1, z), (x, z)].iter().filter_map(|c| low.get(c)).copied().fold(at, f32::min);
+            Some(((x, z), lowest - crate::presentation::SEA_FLOOR_UNDER))
+        })
+        .collect()
+}
+
 /// A made zone's model or piece, with the tag of the place it was drawn for (`presentation::map_tag`): the place's scenery
 /// (scenery_loaded.rs). Its `MapPiece` stays the one of no map, so that every rebuild makes the zones anew.
 #[derive(Component)]

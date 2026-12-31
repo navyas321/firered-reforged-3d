@@ -6123,10 +6123,16 @@ mod door_moving_tests {
         g.elevation = world.map("pallet").elevation(g.position);
         let mut c = crate::free::Controller::new(&g);
         c.warp_ready = true;
+        stale_jump(&mut c);
+        let mut drawn = c.position;
         let (mut frames, mut shown, mut into) = (0, Vec::new(), false);
         while g.map == "pallet" && frames < 200 {
             c.tick(&mut g, &world, [0., -1.], false, false);
             frames += 1;
+            if g.map == "pallet" {
+                assert!(moved(drawn, c.position) < 0.25, "frame {frames}: his body jumps from {drawn:?} to {:?}", c.position);
+                drawn = c.position;
+            }
             if g.map == "pallet" && g.door_moving(&has) != door_anim::Door::Closed || !shown.is_empty() {
                 shown.push(g.door_moving(&has));
             }
@@ -6137,6 +6143,44 @@ mod door_moving_tests {
         assert!(into, "he walks into the doorway, and no warp takes him ahead of it");
         assert!(shown.len() <= 21, "black within 0.35 s of the door's first frame: {} pictures", shown.len());
         assert_eq!(g.door_sounds.len(), 1, "one door sound going in");
+    }
+
+    /// The free body last jumped somewhere far from here: what a door's step must not be drawn from (BUG-5e1a7c6e).
+    fn stale_jump(c: &mut crate::free::Controller) {
+        let at = c.position;
+        c.position = [40., 40.];
+        c.begin_motion();
+        c.position = at;
+    }
+
+    fn moved(a: [f32; 2], b: [f32; 2]) -> f32 {
+        ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+    }
+
+    /// BUG-5e1a7c6e: the free walk into FireRed's own door tile draws his step in from where he stands.
+    #[test]
+    fn a_free_body_going_into_a_door_tile_is_drawn_from_where_it_stands() {
+        let world = World::load(&game_data("world.json")).unwrap();
+        let tile = Cell(6, 7);
+        let way = world.map("pallet").warps.iter().find(|w| w.at == tile).unwrap().map.clone();
+        let mut g = Game::new(&world, "pallet");
+        (g.position, g.facing) = (tile.offset(SOUTH), NORTH);
+        g.elevation = world.map("pallet").elevation(g.position);
+        g.door_cells.entry("pallet".to_string()).or_default().push((tile, door_anim::DoorSound::Normal));
+        let mut c = crate::free::Controller::new(&g);
+        c.warp_ready = true;
+        stale_jump(&mut c);
+        let (mut drawn, mut frames) = (c.position, 0);
+        while g.map == "pallet" && frames < 200 {
+            c.tick(&mut g, &world, [0., -1.], false, false);
+            frames += 1;
+            if g.map == "pallet" {
+                assert!(moved(drawn, c.position) < 0.25, "frame {frames}: his body jumps from {drawn:?} to {:?}", c.position);
+                drawn = c.position;
+            }
+        }
+        assert_eq!(g.map, way, "he gets in");
+        assert_eq!(g.door_sounds.len(), 1, "the door opened as he went in");
     }
 }
 

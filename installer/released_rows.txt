@@ -14,6 +14,8 @@ bdsp_pokemon/bd-unused-parts-not-made
 bdsp_pokemon/bdsp_pokemon-1
 bdsp_pokemon/brilliant-diamond-importer-finished-and
 bdsp_pokemon/brilliant-diamond-pictures-with-their-smaller-sizes
+bdsp_pokemon/effects-burst-spread-evenly
+bdsp_pokemon/effects-turn-over-life-curve
 bdsp_pokemon/moves-add-by-back
 bdsp_pokemon/moves-all-gated-bd
 bdsp_pokemon/moves-alpha-colour
@@ -21,6 +23,7 @@ bdsp_pokemon/moves-black-veil-halves
 bdsp_pokemon/moves-blend-stated-by-the-file
 bdsp_pokemon/moves-blur-not-drawn
 bdsp_pokemon/moves-born-on-mesh
+bdsp_pokemon/moves-borne-by-size
 bdsp_pokemon/moves-camera-look-at
 bdsp_pokemon/moves-camera-turns
 bdsp_pokemon/moves-cards-judged-as-drawn
@@ -68,6 +71,7 @@ bdsp_pokemon/moves-screen-cards-whole
 bdsp_pokemon/moves-screen-kind
 bdsp_pokemon/moves-set-colour
 bdsp_pokemon/moves-sheet-by-speed
+bdsp_pokemon/moves-sheet-pictures-once
 bdsp_pokemon/moves-soft-particles
 bdsp_pokemon/moves-solid-cards-cut
 bdsp_pokemon/moves-sphere-map
@@ -83,6 +87,7 @@ bdsp_pokemon/moves-trainer-other
 bdsp_pokemon/moves-turn-offset
 bdsp_pokemon/moves-turn-order
 bdsp_pokemon/moves-two-generations
+bdsp_pokemon/moves-unbound-dissolve
 bdsp_pokemon/moves-weather-files
 bdsp_pokemon/run-clips-played-at-the-rate-that-stands-the-foot
 firered_battle/battle-152-plus-pictures-census
@@ -132,7 +137,10 @@ letsgo_effects/effects-camera-side-whole
 letsgo_effects/effects-cameras-look-and-the-lights-read
 letsgo_effects/effects-cards-turned-once
 letsgo_effects/effects-cell-scene
+letsgo_effects/effects-child-fires-once
+letsgo_effects/effects-circle-in-equal-parts
 letsgo_effects/effects-emitter-animations
+letsgo_effects/effects-emitters-turned-in-the-files-order
 letsgo_effects/effects-emitters-where-the-file-has-them
 letsgo_effects/effects-flight-lengthens-cards
 letsgo_effects/effects-lines-own-length
@@ -189,6 +197,7 @@ letsgo_effects/effects-moves-turned-card-pivot
 letsgo_effects/effects-pictures-whole
 letsgo_effects/effects-pull-and-ground
 letsgo_effects/effects-punch-fist
+letsgo_effects/effects-rim-colour
 letsgo_effects/effects-rocks-lit
 letsgo_effects/effects-sheet-cells-read
 letsgo_effects/effects-sheets-loop
@@ -226,8 +235,11 @@ letsgo_effects/moves-double-edge-waterfall
 letsgo_effects/moves-earthquake-is-lets-gos
 letsgo_effects/moves-effect-parts-by-the-file
 letsgo_effects/moves-emitters-own-place
+letsgo_effects/moves-field-magnet
 letsgo_effects/moves-flat-ring-faces-eye
+letsgo_effects/moves-flicker
 letsgo_effects/moves-follow
+letsgo_effects/moves-foot-longer
 letsgo_effects/moves-gloss
 letsgo_effects/moves-glow
 letsgo_effects/moves-guide-plane-left-out
@@ -236,6 +248,7 @@ letsgo_effects/moves-hang-and-trainers
 letsgo_effects/moves-held-by-one-part
 letsgo_effects/moves-held-join
 letsgo_effects/moves-held-loop-clamp
+letsgo_effects/moves-hung-cards-lie-along
 letsgo_effects/moves-join-kind
 letsgo_effects/moves-laid-about-the-middle
 letsgo_effects/moves-leaf-own-shape
@@ -271,6 +284,7 @@ letsgo_effects/moves-run-ahead
 letsgo_effects/moves-screen-cards-lg
 letsgo_effects/moves-screen-kind-lg
 letsgo_effects/moves-second-places
+letsgo_effects/moves-second-sheet-own-cell
 letsgo_effects/moves-shaded-box
 letsgo_effects/moves-shaped-parts-turn
 letsgo_effects/moves-sharpen-drawn
@@ -286,8 +300,10 @@ letsgo_effects/moves-sparkles-over-the-body
 letsgo_effects/moves-speed-from-axis
 letsgo_effects/moves-spin-field
 letsgo_effects/moves-splash-hops
+letsgo_effects/moves-spread-speeds
 letsgo_effects/moves-squared-colour
 letsgo_effects/moves-squared-pictures
+letsgo_effects/moves-strip-picture-along
 letsgo_effects/moves-surf-and-explosion
 letsgo_effects/moves-sword-flames
 letsgo_effects/moves-take-down
@@ -340,6 +356,7 @@ letsgo_pokemon/a-follower-whose-feet-cannot-keep-the-pace-hops
 letsgo_pokemon/a-move-asks-a-pokemons-own-motion
 letsgo_pokemon/a-pokemon-lands-out-of-its-ball
 letsgo_pokemon/a-pokemon-part-follows-its-standing-clip
+letsgo_pokemon/a-pokemons-battle-height
 letsgo_pokemon/a-pokemons-battle-size-is-its-own
 letsgo_pokemon/a-pokemons-face-is-lets-gos
 letsgo_pokemon/a-short-legged-follower-bounds
@@ -988,6 +1005,7 @@ letsgo_scenery/wet-cut-past-the-edge-and-floor-under-water
 letsgo_world/a-hidden-stair-s-doorway-is-shut-until-shown
 letsgo_world/a-house-pokemons-iris-pictures
 letsgo_world/a-keyed-row-turns-its-own-cells
+letsgo_world/a-ledge-s-end-wears-no-block
 letsgo_world/added-caves-rock-box
 letsgo_world/added-caves-rock-whole
 letsgo_world/added-cliffs
@@ -1064,15 +1082,19 @@ letsgo_world/cave-gate-on-the-door
 letsgo_world/cave-gate-opening-clear
 letsgo_world/cave-ledge-ends
 letsgo_world/cave-ledges-whole
+letsgo_world/cave-light-curl-rocks
+letsgo_world/cave-light-design-2
 letsgo_world/cave-mouth-black
 letsgo_world/cave-mouth-in-a-rock-face
 letsgo_world/cave-mouth-in-rock
 letsgo_world/cave-mouths-wear-what-leads-in
 letsgo_world/cave-rock-south
 letsgo_world/cave-rock-spots
+letsgo_world/cave-sand-pale-floor
 letsgo_world/cave-side-ways-cut
 letsgo_world/cave-wall-picture-own-size
 letsgo_world/cave-walls-are-rock
+letsgo_world/cave-walls-firered-ratio
 letsgo_world/cave-walls-foot-on-the-floor
 letsgo_world/cave-walls-one-cell-flat-top
 letsgo_world/cave-walls-whole-courses
@@ -1111,6 +1133,7 @@ letsgo_world/cut-tree-off-the-pier
 letsgo_world/cut-tree-on-foot
 letsgo_world/dark-doorway-and-edge-walks
 letsgo_world/dawson-aside
+letsgo_world/deck-sea-carried
 letsgo_world/desk-on-its-cells
 letsgo_world/diamond-fall-foam-at-the-fall-s-measure
 letsgo_world/dirt-lip-without-grass
@@ -1137,6 +1160,7 @@ letsgo_world/even-side-beside-ways
 letsgo_world/everyone-shows
 letsgo_world/exit-mat-clear-of-the-wall
 letsgo_world/faces-last
+letsgo_world/fall-bands-of-their-own
 letsgo_world/fall-foam-and-ripple
 letsgo_world/fall-foot-flat
 letsgo_world/fall-lines-crest-downhill
@@ -1173,6 +1197,7 @@ letsgo_world/forest-ways-soft-shade
 letsgo_world/fountain-jet
 letsgo_world/fountain-spray
 letsgo_world/four-island-pond-depth
+letsgo_world/fourth-wall
 letsgo_world/furniture-fits-own-size
 letsgo_world/furniture-own-size
 letsgo_world/furniture-under-small-things
@@ -1217,12 +1242,15 @@ letsgo_world/ice-toward-eye
 letsgo_world/ice-veins-light
 letsgo_world/icefall-growth
 letsgo_world/icefall-ice-boulders
+letsgo_world/icefall-ice-pebbles
 letsgo_world/icefall-pillar-caps
 letsgo_world/icefall-round-caps
+letsgo_world/icefall-snow-design
 letsgo_world/icefall-snow-high-ground
 letsgo_world/island-shelf-stands-on-its-cell
 letsgo_world/item-behind-water
 letsgo_world/key-doors-in-doorways
+letsgo_world/key-sand-pool-round
 letsgo_world/koga-maze-unseen
 letsgo_world/lab-case-round-rock
 letsgo_world/lab-desk-things
@@ -1307,10 +1335,12 @@ letsgo_world/mists-cover-by-program
 letsgo_world/mists-fade-by-depth
 letsgo_world/moored-ship
 letsgo_world/mound-door-under-its-mound
+letsgo_world/mt-ember-sand-rim
 letsgo_world/mt-ember-two-shut-cells-show-why
 letsgo_world/navel-rock-stone
 letsgo_world/no-black-sheet-on-navel-rocks-floor
 letsgo_world/no-hedge-through-a-deck
+letsgo_world/no-land-on-the-far-sea
 letsgo_world/no-lid-over-a-counter
 letsgo_world/no-one-in-a-wall
 letsgo_world/no-rock-over-a-hole
@@ -1329,6 +1359,7 @@ letsgo_world/nothing-stands-above-a-flights-sides
 letsgo_world/nurses-in-view
 letsgo_world/off-gate-cells
 letsgo_world/old-second-floor-gone
+letsgo_world/one-cell-wall-point-band
 letsgo_world/one-fir-to-two-by-two
 letsgo_world/one-thing-per-cell
 letsgo_world/open-edge-border
@@ -1364,6 +1395,7 @@ letsgo_world/prize-room-walls
 letsgo_world/quiz-machines-read-from-below
 letsgo_world/quiz-trainer-seen
 letsgo_world/raised-ground-corners-at-water
+letsgo_world/raised-ground-rim-corner
 letsgo_world/rest-house-counter-end
 letsgo_world/rest-house-counters
 letsgo_world/rest-house-stools
@@ -1374,8 +1406,10 @@ letsgo_world/rock-cells-no-walk-touches
 letsgo_world/rock-foot-rises-with-its-face
 letsgo_world/rock-normal-maps
 letsgo_world/rock-not-over-people
+letsgo_world/rock-rows-whole
 letsgo_world/rock-seen-over-straight
 letsgo_world/rock-stairs-one-flight
+letsgo_world/rock-step-shoulder
 letsgo_world/rock-tops-without-holes
 letsgo_world/rocket-warehouse-cages
 letsgo_world/rocks-light-ramp
@@ -1430,6 +1464,7 @@ letsgo_world/sevii-sand-paths
 letsgo_world/sevii-things-back
 letsgo_world/ship-smoke
 letsgo_world/ship-water
+letsgo_world/ship-water-sheets-fade
 letsgo_world/shore-banks
 letsgo_world/shut-cell-behind-shows
 letsgo_world/shut-firs-are-barriers
@@ -1447,6 +1482,7 @@ letsgo_world/silph-door-signs
 letsgo_world/silph-door-step
 letsgo_world/silph-president
 letsgo_world/slanting-coast
+letsgo_world/slanting-inland-wall
 letsgo_world/sliding-card-pictures
 letsgo_world/small-things-on-level-ground
 letsgo_world/snorlax-in-let-s-go-s-place
@@ -1562,5 +1598,6 @@ letsgo_world/whole-trees-and-wood-feet
 letsgo_world/wind-head-not-drawn
 letsgo_world/wind-streak-lies-along
 letsgo_world/wind-stripe-fades
+letsgo_world/wood-firs-boughs-to-the-ground
 letsgo_world/world-soft-distance
 letsgo_world/zoo-in-its-pens
