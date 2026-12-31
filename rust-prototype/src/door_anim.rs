@@ -203,23 +203,15 @@ pub fn leaf_pose(keys: &[(f32, f32, [f32; 3])], length: f32, amount: f32) -> Lea
 /// What the caller does in the frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// PlaySE of the door's sound.
-    Sound(DoorSound),
-    /// ObjectEventSetHeldMovement: he walks one step this way (north into the door, south out of it).
+    /// ObjectEventSetHeldMovement: he walks one step this way (into the door).
     Walk(Way),
-    /// SetPlayerVisibility(FALSE) / (TRUE).
-    Hide,
-    Show,
     /// WarpFadeOutScreen and the hand-over to the warp itself (Task_Teleport2Warp): the door's part is over, the map may change.
     FadeOutAndWarp,
-    /// UnfreezeObjectEvents, UnlockPlayerFieldControls: the arrival is over.
-    Release,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
     North,
-    South,
 }
 
 /// Task_DoorWarp: walking into a warp door. He walks one step north as the door opens (its sound played by the caller as the task is made),
