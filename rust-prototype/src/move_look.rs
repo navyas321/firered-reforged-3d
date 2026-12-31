@@ -188,9 +188,10 @@ pub(super) fn hold_look_files(screen: Res<battle_screen::Screen>, director: Res<
         for (file, clip) in made.motions_drawn() {
             scenes.1.entry(format!("{file}#{clip}")).or_insert_with(|| server.load(GltfAssetLabel::Animation(clip).from_asset(format!("letsgo_effects/{file}"))));
         }
+        let screen = made.screen_pictures();
         for (file, wrap) in made.program_pictures() {
             // (by the tables' mark: a program's picture is never widened as a grey one)
-            kit.external.entry(format!("{}letsgo_effects/{file}", made_play::TABLE_MARK)).or_insert_with(|| made_play::program_picture(&server, file, wrap));
+            kit.external.entry(format!("{}letsgo_effects/{file}", made_play::TABLE_MARK)).or_insert_with(|| made_play::program_picture(&server, file, wrap, screen.contains(file)));
         }
         for table in made.tables_drawn() {
             let path = format!("letsgo_effects/{table}");
