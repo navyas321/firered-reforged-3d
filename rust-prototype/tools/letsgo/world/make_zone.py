@@ -2438,6 +2438,15 @@ def way_lights(zone):
     return out
 
 
+def way_sills(zone, dress):
+    """{cell: height} of way_lights()'s cells in a cave room whose walls are made by rule: the low wall its open south side wears."""
+    if not dress.get('room_wall'):
+        return {}
+    with open(DRESS, encoding='utf-8') as f:
+        height = made_rooms.sill(json.load(f)['room_pitch'])
+    return {(x, z): height for x, z, _ in way_lights(zone)}
+
+
 def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, rock_ways=None):
     """(the piece rows of the added town's or route's buildings, their files, the cells they cover): one for each door that leads into a room,
     of the kind the room is (made_buildings.kind_of, dress.json's `buildings`). `warps`: the cells of FireRed's warps (the layers'); one in a
@@ -4087,9 +4096,10 @@ def marks_of(world, name):
         return json.load(f).get('marks', [])
 
 
-def ground_marks(zone, marks, tops, pieces):
+def ground_marks(zone, marks, tops, pieces, sills=None):
     """(pieces, files) of the marks `marks`, each on the top of what its cell is drawn with (a rock's top or the floor): made by rule, walked
-    over, in FireRed's own colours (R15). A mat a furnished rug already covers a cell of is that rug."""
+    over, in FireRed's own colours (R15). A mat a furnished rug already covers a cell of is that rug. `sills` {cell: height}: the cells a
+    room's low wall stands on (way_sills)."""
     covered = {(cx, cz) for row in furniture_rows(zone) if row.get('rule') in ('rug', 'ball_mark')
                for x, z, w, d in [row['cells']] for cx in range(x, x + w) for cz in range(z, z + d)}
     kinds = {}
@@ -4116,6 +4126,8 @@ def ground_marks(zone, marks, tops, pieces):
             xs, zs = [x for x, _ in run], [z for _, z in run]
             x, z, w, d = min(xs), min(zs), max(xs) - min(xs) + 1, max(zs) - min(zs) + 1
             top = max((half[i, j][0] for cx, cz in run for i in (2 * cx, 2 * cx + 1) for j in (2 * cz, 2 * cz + 1) if (i, j) in half), default=0.0)
+            if sills and all(c in sills for c in run):
+                top = max(sills[c] for c in run)
             out.append(dict(model=uri, at=[x + w / 2, round(top + 0.004, 4), z + d / 2], turn=0, scale=[w, 1, d]))
     return out, files
 
@@ -7309,7 +7321,7 @@ class Maker:
                     placed_, worn_dress = placed_ + far, worn_dress | far_files
                     sea, sea_files = sea_rocks(zone, dress, pieces, log)
                     placed_, worn_dress = placed_ + sea, worn_dress | sea_files
-                    flat, flat_files = ground_marks(zone, marks_of(world, name) + way_lights(zone), made_ground.tops_of(dress), pieces)
+                    flat, flat_files = ground_marks(zone, marks_of(world, name) + way_lights(zone), made_ground.tops_of(dress), pieces, way_sills(zone, dress))
                     placed_, worn_dress = placed_ + flat, worn_dress | flat_files
                     shades, shade_files = way_shades(zone, pieces)
                     placed_, worn_dress = placed_ + shades, worn_dress | shade_files

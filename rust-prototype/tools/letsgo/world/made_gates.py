@@ -81,8 +81,8 @@ def parts(kind, length):
         return [('temple_foot', (-0.25, 0.25, 0.0, 0.5, -0.25, 0.25)), ('temple_shaft', (-0.25, 0.25, 0.5, 1.5, -0.25, 0.25))]
     if kind == 'temple_steps':      # three pale steps in the doorway, in the door cell's north part: its middle stays clear
         return [('temple_step', (-0.5, 0.5, y - 0.15, y, 0.0, deep)) for y, deep in ((0.15, 0.45), (0.3, 0.3), (0.45, 0.15))]
-    if kind == 'way_light':      # the light of a cave's south way: a flat strip on the north edge of the wall's top south of it
-        return [('way_light', (-0.45, 0.45, 0.0, 0.02, -0.5, 0.0))]
+    if kind == 'way_light':      # the light of a cave's south way: flat on the level top of the wall past it, soft by its own alpha
+        return [('way_light', (-0.5, 0.5, 0.0, 0.0, 0.0, 0.5))]
     if kind == 'partition':      # a thin white wall along z on a counter's top, a cell long, on a grey foot
         return [('post_band', (-0.17, 0.17, 0.0, 0.12, -0.5, 0.5)), ('post_cap', (-0.15, 0.15, 0.12, 0.55, -0.5, 0.5))]
     if kind == 'floor_lamp':      # a round-enough orange lamp lying on a counter's top
@@ -387,6 +387,20 @@ def shade_band(width=96, across=80, sides=0.3):
     return out
 
 
+def light_picture(size=64, strength=210):
+    """FireRed's soft light in the wall's edge at a cave's south way: warm, its left end north (towards the way). It comes up from nothing
+    over the first sixth, fades to nothing at the south end, is wider at the north, and has no hard edge anywhere."""
+    smooth = lambda t: max(0.0, min(1.0, t)) ** 2 * (3 - 2 * max(0.0, min(1.0, t)))
+    out = Image.new('RGBA', (size, size), OWN['way_light'][:3] + (0,))
+    for x in range(size):
+        a = x / (size - 1)
+        along, half = smooth(a / 0.15) * smooth((1 - a) / 0.7), 0.5 * (1 - 0.4 * a)
+        for y in range(size):
+            u = y / (size - 1)
+            out.putpixel((x, y), OWN['way_light'][:3] + (round(strength * along * smooth((half - abs(u - 0.5)) / 0.18)),))
+    return out
+
+
 def own(kind, length):
     """(model, materials, texture folder) of the gate in our own flat colours."""
     names = list(dict.fromkeys(n for n, _ in parts(kind, length)))
@@ -394,16 +408,16 @@ def own(kind, length):
     for name in names:
         picture = (north_picture('brick') if name == 'temple_brick' else north_picture('lattice') if name == 'temple_lattice' else
                    hole_picture() if name == 'hole_soft' else ball_picture() if name == 'mark_face' else blot_picture() if name == 'blot_face' else
-                   shade_band(sides=1.5 / length) if name == 'way_shade' else Image.new('RGBA', (8, 8), OWN[name]))
+                   shade_band(sides=1.5 / length) if name == 'way_shade' else light_picture() if name == 'way_light' else Image.new('RGBA', (8, 8), OWN[name]))
         picture.save(os.path.join(folder, name + '.png'))
     # clear round the hole and the ball; the shade is laid over the ground by its own alpha (BlendMode 5)
     cut = lambda n: ((dict(DiscardEnable=True), dict(DiscardValuie=0.5)) if n in ('hole_soft', 'mark_face') else
-                     ({}, dict(BlendMode=5)) if n in ('way_shade', 'blot_face') else
+                     ({}, dict(BlendMode=5)) if n in ('way_shade', 'blot_face', 'way_light') else
                      # a wall thing takes no shadow, as Let's Go's own: its head, further out than the rest, shaded all of it green
                      (dict(ReceiveShadow=False), {}) if n.startswith('gilt_') else ({}, {}))
     materials = [dict(name=n, shader='FieldObjectShader', maps=[('Texture01', i)], switches=cut(n)[0], values=cut(n)[1], colors={}) for i, n in enumerate(names)]
     settings = [dict(name=n, shader='FieldObjectShader', switches=cut(n)[0], values=cut(n)[1], colors={}, render={}, maps=[dict(slot='Texture01', picture=n, sampler={})]) for n in names]
     # the brick picture is one cell's square: a block takes as much of it as it is wide and high
     taken = lambda n, b: (0, 0, b[1] - b[0], b[3] - b[2]) if n == 'temple_brick' else (0, 0, 1, 1)
-    model = built(kind, [(names.index(n), block, taken(n, block)) for n, block in parts(kind, length)], names, materials, [i for i, n in enumerate(names) if n in ('hole_soft', 'mark_face', 'way_shade')])
+    model = built(kind, [(names.index(n), block, taken(n, block)) for n, block in parts(kind, length)], names, materials, [i for i, n in enumerate(names) if n in ('hole_soft', 'mark_face', 'way_shade', 'way_light')])
     return model, settings, folder
