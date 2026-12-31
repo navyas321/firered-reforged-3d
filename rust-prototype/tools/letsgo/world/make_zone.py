@@ -2530,6 +2530,21 @@ def dark_on_the_way(zone, door):
     return bool(door.get('face') == 'north' and floor and z > 0 and zone.get('floor_kinds', {}).get(floor[z][x]) == 'cave' and zone['cells'][z - 1][x] == '#')
 
 
+def arched(zone, spring=1.0, slices=6):
+    """The last mouth box of `zone` cut as an arch: upright to `spring` cells over its floor, then `slices` narrowing to the crown, so the
+    rock round a cave's mouth has a mouth's outline and the dark's own square corners lie behind rock (BUG-5e1a7c82)."""
+    x0, x1, floor, top, z0, z1 = zone['mouth_boxes'].pop()
+    dark = zone['mouth_darks'].pop()
+    middle, half, from_ = (x0 + x1) / 2, (x1 - x0) / 2, floor + spring
+    boxes = [[x0, x1, floor, round(from_, 4), z0, z1]]
+    for n in range(slices):
+        wide = half * math.sqrt(1 - ((n + 0.5) / slices) ** 2)
+        boxes.append([round(middle - wide, 4), round(middle + wide, 4), round(from_ + (top - from_) * n / slices, 4),
+                      round(from_ + (top - from_) * (n + 1) / slices, 4), z0, z1])
+    zone['mouth_boxes'] += boxes
+    zone['mouth_darks'] += [dark] * len(boxes)
+
+
 def cave_ways(zone, pieces, log=print):
     """(rows, files, no cells) of a cave room's ways out through its west, east and south sides, which the room's rock hid (BUG-5e1a7c11):
     at a side way a black opening lying in the face of the rock cell beyond (made_gates.Opening), the rock not cut;
@@ -2541,6 +2556,7 @@ def cave_ways(zone, pieces, log=print):
         if way is None and door.get('cells') and dark_on_the_way(zone, door):
             more, theirs, _ = mound_door(zone, door, pieces, posts=False)
             rows, files = rows + more, files | theirs
+            arched(zone)
             continue
         if way not in ('west', 'east', 'south') or not door.get('cells'):
             continue
