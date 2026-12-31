@@ -16,6 +16,11 @@ EPS = 0.02
 PROUD = 0.3      # cells
 
 
+# how high the way out stands open, cells: over RED's cap (1.47) as the camera sees him from half a cell behind the wall, at play's 0.42 rad and
+# the steeper rooms (BUG-5e1a7c5d: the lintel cut his cap); a lower wall keeps a lintel a tenth under its own top
+DOOR = 2.2
+
+
 def read(data):
     """(the glb's JSON, its bytes) as they stand."""
     size = struct.unpack_from('<I', data, 12)[0]
@@ -321,7 +326,7 @@ def running(piece):
     return {material: sorted(all_)[len(all_) // 2] for material, all_ in found.items()}
 
 
-def add(data, zone, door_tall=made_rooms.DOORWAY):
+def add(data, zone, door_tall=DOOR):
     """`data` (models/<zone>.glb) with the room's fourth wall, or as it is: no room or gate house, under the sky, water to the south, or no box
     (no black sheet, no wall to copy). The fourth wall is the plainest wall the room has: a plain cell of the west wall, of the east, of the
     north turned half round; where no cell is plain, the north wall whole (a room with none: the longer side wall)."""
@@ -364,6 +369,7 @@ def add(data, zone, door_tall=made_rooms.DOORWAY):
         source = 'whole'
         piece, length, high = found
     height = max(high, max((c['POSITION'][1] for m, t in tris if m == black for c in t), default=0))
+    door_tall = min(door_tall, height - 0.1)
     left = walls['w']['at'] if walls['w'] else float(first)
     right = walls['e']['at'] if walls['e'] else float(last + 1)
     new = {}      # material -> triangles
