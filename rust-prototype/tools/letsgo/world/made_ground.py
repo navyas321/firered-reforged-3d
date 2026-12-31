@@ -1066,6 +1066,27 @@ def one_level(half, wrote, up):
             if near and half[i, j][0] > min(near) + up + EDGE:
                 half[i, j] = round(min(near) + up, 4), 'lid'
                 moved = True
+    return no_tooth(half, wrote)
+
+
+def no_tooth(half, wrote):
+    """`half` with no course of cave rock half a cell wide (BUG-5e1a7c44, rule S): a rock half cell of a cell that is not level, laid on whole
+    courses (`wrote`, though lowered since for somebody stood) and standing over both half cells beside it in its row or its column, comes down to the higher of those two, again till
+    nothing moves. A slope takes its whole half cell (LEAN), so such a one had no top left and stood as a point."""
+    moved = True
+    while moved:
+        moved = False
+        for i, j in wrote:
+            here = half.get((i, j))
+            if not here or here[1] != 'lid':
+                continue
+            x, z = 2 * (i // 2), 2 * (j // 2)
+            if len({half[q][0] for q in ((x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1)) if q in half}) == 1:
+                continue      # a level cell, a wall one cell wide among them
+            for a, b in (((i - 1, j), (i + 1, j)), ((i, j - 1), (i, j + 1))):
+                if a in half and b in half and here[0] > max(half[a][0], half[b][0]) + EDGE:
+                    half[i, j] = here = max(half[a][0], half[b][0]), 'lid'
+                    moved = True
     return half
 
 
