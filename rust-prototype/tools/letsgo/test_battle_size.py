@@ -3,6 +3,7 @@ import os
 
 import pytest
 
+import gfpak
 import import_letsgo_pokemon as importer
 import game_files
 
@@ -13,6 +14,28 @@ def test_a_pokemons_battle_size_is_its_packs_second_height_or_the_battle_tables_
     assert importer.battle_m((70.0, 81.0, 65.0), {}, 11, 0) == 0.81
     assert importer.battle_m((575.0, 575.0, 575.0), {(95, 0): 2.8}, 95, 0) == 2.8
     assert importer.battle_m(None, {}, 11, 0) is None
+
+
+def test_a_pokemons_battle_height_is_its_models_height_times_its_packs_second_over_its_first():
+    assert importer.battle_drawn_m(2.021, (200.0, 148.0, 200.0)) == pytest.approx(1.496, abs=1e-3)
+    assert importer.battle_drawn_m(0.509, (42.0, 53.0, 42.0)) == pytest.approx(0.642, abs=1e-3)
+    assert importer.battle_drawn_m(4.166, (575.0, 575.0, 575.0)) == 4.166, "the battle table's 2.8 does not enter"
+    assert importer.battle_drawn_m(0.47, None) is None
+
+
+def test_a_made_kinds_row_holds_its_battle_height():
+    manifest, by_key = [], {}
+    for key, native, heights in (('tall', 2.0, (200.0, 148.0, 200.0)), ('small', 0.5, (42.0, 53.0, 42.0))):
+        ops = [('create', {'key': key}), ('update', importer.battle_figures(heights, {}, 1, 0, native))]
+        importer.apply_made(manifest, by_key, {'key': key, 'ops': ops})
+    assert [(e['battle_drawn_m'], e['battle_m']) for e in manifest] == [(1.48, 1.48), (0.631, 0.53)]
+
+
+@pytest.mark.skipif(not os.path.isdir(os.path.join(ROMFS, 'bin')), reason="Let's Go's files are not here")
+def test_the_games_own_files_give_the_two_heights():
+    for name, two in (('pm0143_00', (200, 148)), ('pm0019_00', (42, 53)), ('pm0010_00', (19, 38)), ('pm0095_00', (575, 575))):
+        files = gfpak.read(os.path.join(ROMFS, 'bin', 'archive', 'pokemon', name + '.gfpak'))
+        assert tuple(int(v) for v in importer.pack_heights(files)[:2]) == two, name
 
 
 def test_a_species_without_a_row_takes_its_base_forms():
