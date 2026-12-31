@@ -7883,6 +7883,17 @@ mod tests {
         assert_eq!(born_of(&m, 25., 1).len(), 3);
     }
 
+    /// BUG-5e1a7c92: a child's own delay is not added to its share of the parent's life: MEGAHORN's flash came 16 frames late,
+    /// and a child whose delay ran past its parent's life was never born.
+    #[test]
+    fn a_childs_own_delay_is_not_added_to_its_share() {
+        let parent = r#"{"count":1,"every":50,"duration":1,"life":16,"size":[1,1,1]}"#;
+        let child = r#"{"born_of":{"emitter":0,"at":0.6},"delay":15,"count":1,"every":50,"duration":2,"life":16,"size":[1,1,1]}"#;
+        let m = of_two(parent, child);
+        assert!(born_of(&m, 9., 1).is_empty());
+        assert_eq!(born_of(&m, 11., 1).len(), 1);
+    }
+
     /// BUG-5e1a7c2f: FIRE SPIN's glow is hung over its band by keys counted from the set's start.
     #[test]
     fn a_childs_own_movement_counts_from_the_childs_start() {
