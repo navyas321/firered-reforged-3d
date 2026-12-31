@@ -437,6 +437,12 @@ def stood_up(zone, cells, heights, rock, faces):
         faces[cell] = (high, 'rock')
 
 
+def kept_cells(zone, cells, heights, faces):
+    """{(x, z)}: the rock cells FireRed puts a thing or a way on (boulder_lanes, a spot, a door, a flight, a fall) and the lips."""
+    kept = boulder_lanes(zone) | shut_flights(zone) | doorways(zone) | {tuple(c) for c in zone.get('fall_shut', ())}
+    return kept | {tuple(s['cell']) for s in zone.get('spots', ()) if s.get('cell')} | lips(cells, heights, faces)
+
+
 def clear_of_walks(zone, cells, heights, tops, faces):
     """A rock cell a walk touches does not lie level with that walk, unless its own drop shows it (BUG-5e1a7bd7): flat at the walk's height
     it read as open ground, and FireRed draws cliff there. From the walk straight across the cell, on through the rock cells level with it,
@@ -446,8 +452,7 @@ def clear_of_walks(zone, cells, heights, tops, faces):
     if not zone.get('floor'):
         return
     walls, falls = zone.get('walls') or [], flights(zone, 'waterfall')
-    kept = boulder_lanes(zone) | shut_flights(zone) | doorways(zone) | {tuple(c) for c in zone.get('fall_shut', ())}
-    kept |= {tuple(s['cell']) for s in zone.get('spots', ()) if s.get('cell')} | lips(cells, heights, faces)
+    kept = kept_cells(zone, cells, heights, faces)
     inside = lambda a, b: 0 <= b < len(cells) and 0 <= a < len(cells[b])
     walk = lambda a, b: inside(a, b) and cells[b][a] not in '#~ '
     level = lambda cell, high: cell in faces and abs(faces[cell][0] - high) < EDGE
@@ -559,7 +564,9 @@ def rock_field(zone):
     for x, z in (*zone.get('corners', ()), *zone.get('upper', ())):      # and so does the column behind a ledge's face (added_cells)
         if (x, z) in out and heights[z][x] / 100 > out[x, z][0]:
             out[x, z] = (round(heights[z][x] / 100, 4), out[x, z][1])
+    before = (dict(tops), dict(out))
     stood_behind_mouths(zone, rock, tops, out)
+    gate_rock = {c for c in rock if (tops.get(c), out.get(c)) != (before[0].get(c), before[1].get(c))}
     # a rock cell no walk touches is rock to look at, not the beach carried on: level with the walk and laid as sand it was a wall nobody
     # saw (BUG-5e1a7bd7); the cells a walk touches keep their ground, the maker stands a rock on them (make_zone.made_blocked)
     walked = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '#~ '
@@ -570,6 +577,9 @@ def rock_field(zone):
     clear_of_walks(zone, cells, heights, tops, out)
     mouth_open(zone, heights, tops, out)
     flight_sides(zone, heights, tops, out)
+    held = kept_cells(zone, cells, heights, out) | gate_rock | {tuple(c) for c in (*zone.get('corners', ()), *zone.get('upper', ()))}
+    held |= {(x, v) for x, z in (tuple(m) for m in zone.get('mouths', ())) for v in (z - 1, z - 2)}
+    filled_last(cells, tops, out, near, held)
     for cell in lips(cells, heights, out):      # the cliff's own rocky edge: in the way's ground the lip read as open way
         if out[cell][1] in ('path', 'sand'):      # (a lawn's bank shows its own edge)
             out[cell] = (out[cell][0], 'rock')
@@ -729,6 +739,30 @@ def filled(tops, faces, near):
             found = [f for n in near(*cell) if (f := (tops[n], 'rock') if n in tops else faces.get(n)) and f[0] >= high + 0.5]
             if len(found) >= 3:
                 faces[cell] = min(found, key=lambda f: f[0])
+                done = False
+
+
+def filled_last(cells, tops, faces, near, held):
+    """The holes filled once more, after the steps that raise the walks' rock (BUG-5e1a7bc1): a rock cell, top or face, not `held`, with rock
+    standing half a course or more over it on three sides, or on two opposite ones, takes the lowest of those heights. It only raises, and
+    never moves a cell at the zone's edge. Repeated while one is left."""
+    inside = lambda a, b: 0 <= b < len(cells) and 0 <= a < len(cells[b])
+    done = False
+    while not done:
+        done = True
+        for cell in sorted({*tops, *faces}):
+            sides = near(*cell)
+            if cell in held or not all(inside(*n) for n in sides):
+                continue
+            high = tops[cell] if cell in tops else faces[cell][0]
+            up = [tops[n] if n in tops else faces[n][0] if n in faces else None for n in sides]
+            over = [h is not None and h >= high + 0.5 for h in up]
+            if sum(over) >= 3 or over[0] and over[1] or over[2] and over[3]:      # near: east, west, south, north
+                new = min(h for h, o in zip(up, over) if o)
+                if cell in tops:
+                    tops[cell] = new
+                else:
+                    faces[cell] = (new, 'rock')
                 done = False
 
 
