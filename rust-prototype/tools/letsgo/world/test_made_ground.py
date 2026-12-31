@@ -1053,30 +1053,29 @@ def _u_at(points, x, y, z):
 
 
 def test_a_cave_s_picture_reads_one_value_where_two_faces_meet():
-    """u goes by (x - z) of the middle of the point's own upright line: no face shears it, a line two faces share reads one, and the
-    lines of an inside corner, which start at one point, still differ."""
+    """u goes by each point's own place along its side's level edge, counted from its crest (design cave-corners 12-28): a hip's two
+    faces read one value at each of its points, so the picture runs on over an outer turn; an inside corner's faces, which start at one
+    point, still differ; a straight wall rises by its own cells."""
     shapes, points = _meshed(*(['.' * 6] * 2 + ['..##..'] * 2 + ['.' * 6] * 2))
     sides = shapes['course_cave']
     assert len(sides) == 16 and sum(len({left[-1], right[-1]}) == 1 for left, right in sides) == 8
     for foot, crest in (((2, 0, 2), (2.5, 1, 2.5)), ((4, 0, 2), (3.5, 1, 2.5)), ((2, 0, 4), (2.5, 1, 3.5)), ((4, 0, 4), (3.5, 1, 3.5))):
         hips = [s for s in sides for line in s if tuple(line[0]) == foot and tuple(line[-1]) == crest]
         assert len(hips) == 2, foot
-        at = lambda p, q: all(abs(a - b) < 1e-3 for a, b in zip(p, q))
-        on_it = [(quad[i], quad[j]) for quad in zip(*[iter(points)] * 4) for i, j in ((0, 3), (1, 2)) if at(quad[i], foot) and at(quad[j], crest)]
-        assert len(on_it) >= 2 and {p[3] for pair in on_it for p in pair} == {(foot[0] + crest[0] - foot[2] - crest[2]) / 2 * 0.5}, foot
+        ends = [_u_at(points, *foot), _u_at(points, *crest)]
+        assert len(ends[0]) == 1 and ends[0] != ends[1], (foot, ends)
     shapes, points = _meshed('######', '######', '##..##', '##..##', '######', '######')
     for x, z in ((2, 2), (4, 2), (2, 4), (4, 4)):
         fan = [s for s in shapes['course_cave'] if tuple(s[0][0]) == (x, 0, z) == tuple(s[1][0])]
-        mids = {round((line[0][0] + line[-1][0] - line[0][2] - line[-1][2]) / 2 * 0.5, 4) for side in fan for line in side}
-        assert len(fan) == 2 and len(mids) >= 2 and _u_at(points, x, 0, z) == mids, (x, z)
-    assert _u_at(points, 2, 0, 2) == {0.125, 0.0, -0.125}
+        assert len(fan) == 2, (x, z)      # each of their triangles holds two values or more: below
     for quad in zip(*[iter(points)] * 4):
         if len({p[:3] for p in quad}) == 3:
             for corners in (quad[:3], (quad[0], quad[2], quad[3])):
                 if len({p[:3] for p in corners}) == 3:
                     assert len({round(p[3], 4) for p in corners}) >= 2, corners
     shapes, points = _meshed(*(['#' * 9] * 3 + ['.' * 9]))
-    assert [_u_at(points, i / 2, 0, 3) for i in range(1, 18)] == [{(i / 2 - 2.75) * 0.5} for i in range(1, 18)]      # (the ends turn)
+    along = [_u_at(points, i / 2, 0, 3) for i in range(1, 18)]
+    assert all(len(u) == 1 for u in along) and [round(max(b) - max(a), 4) for a, b in zip(along, along[1:])] == [0.25] * 16, along
 
 
 def test_stubs_thin_walls_and_narrow_ways_close_in_the_cave_s_slopes():
@@ -2084,6 +2083,18 @@ def test_the_lip_of_a_dirt_top_wears_no_grass_fringe():
     mesh = made_ground.model_of({'course_grass': sides}, wear, donor)['meshes'][0]
     lip = [p for p in struct.iter_unpack('<12f4B', mesh['data']) if p[2] / 100 < 0.99]
     assert lip and all(round(p[10], 3) == -0.05 for p in lip), {round(p[10], 2) for p in lip}
+
+
+def test_the_lip_of_a_rock_top_over_water_wears_no_grass_fringe():
+    """SAFARI ZONE EAST (34..35,17): the raised ground's north edge over the water, its top the rock mass's brown, wore the cliff's grass
+    fringe turned out on it: a dark olive bar ending in square steps (BUG-5e1a7c25)."""
+    zone = dict(kind='route', cells=['~~~~~', '~~#..', '~~#..'], heights=[[0] * 5, [0, 0, 81, 81, 81], [0, 0, 81, 81, 81]],
+                walls=['     ', '  r  ', '  r  '], floor=['ggggg', 'gg pp', 'gg pp'], floor_kinds=dict(g='grass', p='path'))
+    assert made_ground.surface(zone, {'r': 1.0})[4, 2][1] == 'rock'
+    sides = made_ground.faces(zone, {'r': 1.0}, lambda role: 'grass')['course_grass']
+    over = [s for s in sides if max(p[0] for p in s[0] + s[1]) <= 3.0 and all(abs(p[2] - 1) < 0.4 for p in s[0] + s[1])
+            and math.dist(s[0][0], s[1][0]) > 0.1]
+    assert over and all(isinstance(s, made_ground.DirtTop) for s in over), [type(s).__name__ for s in over]
 
 
 def tall_on_one_foot(zone):

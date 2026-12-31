@@ -37,6 +37,8 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - The window of the Route 16 gate house stands clear of the red pillar in the wall.
 - The cliff at a coast's corner ends on one edge from the water to the top.
 - The snow lumps, floor cracks, sand, door mats, the Route 16 gate's carpet and loose rocks FireRed draws are there again.
+- The Dotted Hole has the round grey marks on its floors again, and its rocks and rubble are white.
+- In caves, the light at a way out to the south is on the wall, not a pale square on the floor.
 - A tall cliff corner ends on one edge, with no thin leaning piece beside it.
 - Braille messages on the way to the Ruby, in the Dotted Hole and in the Sapphire Room show as pale plates with yellow dots, not as rock.
 - The Rocket Warehouse's cages are wire cages with orange tops, not dining tables, its computer has a screen, and its sofa is no longer a desk.
@@ -44,11 +46,13 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - A cliff's level lawn top, as on Seafoam, is lit the same as the ground beside it.
 - On Mt. Ember, Sevault Canyon, Ruin Valley and other places, the sandy way you walk is sand again, apart from the rock beside it.
 - The grunt behind the wall in the Rocket Hideout's first basement can be seen when you come near him.
-- People who sat on chairs in FireRed stand beside them, no longer through the seat.
+- People FireRed seats on a chair or sofa sit again, and the Fan Club's PIKACHU and SEEL stay up on their seats.
+- Item balls in the Power Plant, Silph Co. and on the S.S. ANNE lie on the floor, no longer in the air.
 - RED and the people by his way stand on the grass you see on Route 23, Route 20 and Route 1, no longer with their legs inside it.
 - Behind a house or a rock the camera now rises far enough to show RED and his bag.
 - On Birth Island, Cape Brink and two other shores, a slanting coast is one slanting cliff, not a flight of square corners.
 - Where the camera climbs to see over rocks or a house, it now does so for the last step and the corners of the walk too.
+- The rocks that shut Victory Road's ways and the Game Corner's poster wall stand on the very spot that stops RED.
 - No ridge of rock stands on a way where the ground falls away beside it.
 - Beside a stair on Mt. Ember a rock now stands where you can't walk.
 - The display case in Three Island's lab holds a rock, as FireRed's does.
@@ -105,4 +109,15 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - After one of your Pokemon faints, your team opens so you pick the next one, also when only one is left.
 - A line of text in battle no longer blinks away for a moment while it is being written.
 - A battle's text box no longer drops out for a moment between two lines as the battle opens.
+- Effects that loop or stop on their last picture in Let's Go now do so.
+- A move's effect stays where it was put when the foe flinches (CONFUSION's white burst covers the foe).
+- Effects that travel during a move keep Let's Go's pace (WHIRLWIND's rings among them).
+- SOLAR BEAM looks up into open sky: the ball of light stands inside its rings, and the beam breaks out of it down across the picture toward you.
+- PSYBEAM's and SIGNAL BEAM's hit lights show over the beam's head.
+- WATERFALL's water and drops are painted over its rock wall.
+- EXPLOSION's rays go out all round, and its user stays on the ground.
+- SUPER FANG: the view goes to the foe for the bite.
+- SURF's water covers the field, and its spray rides the wave.
+- After a wild Pokemon faints, the view steps clear of tall grass, bushes and tree crowns.
 - Many moves are drawn closer to Let's Go's.
+- In Icefall Cave the snow lies on the high ground and the floor you walk is pale ice.

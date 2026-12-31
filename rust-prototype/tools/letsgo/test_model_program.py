@@ -8,6 +8,7 @@ import struct
 import pytest
 
 from moves import made, model_program as mp
+import game_files
 
 FRAGMENT = """!!NVfp5.0
 OPTION NV_bindless_texture;
@@ -158,7 +159,7 @@ def test_a_programs_pictures_are_written_beside_the_move_as_stored(tmp_path):
     assert made.program_of(str(waza), 'x/x.gfbmdl', dict(material, name='none'), str(out)) is None
 
 
-MODELS = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'), 'bin', 'battle', 'waza', 'model')
+MODELS = os.path.join(game_files.named('FIRERED_LG_ROMFS'), 'bin', 'battle', 'waza', 'model')
 
 
 @pytest.mark.skipif(not os.path.isdir(MODELS), reason="Let's Go's files are not here")

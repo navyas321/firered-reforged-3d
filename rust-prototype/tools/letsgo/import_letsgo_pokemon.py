@@ -111,13 +111,12 @@ def pack_heights(files):
     return None
 
 
-@functools.lru_cache(maxsize=None)
-def battle_rows(romfs):
-    """{(species, form): metres}: the battle's own table (bin/battle/data_table/poke_data.prmb), its list of rows that are each a
-    species, a form and one number twice. {} where the player's files have no such table."""
+def battle_table(romfs):
+    """(node count, kids, number) of the battle's own table (bin/battle/data_table/poke_data.prmb), or None where the player's files have
+    none: `kids(i)` are the nodes under node i, `number(i)` the number node i holds (None: none written, the table's zero)."""
     path = os.path.join(romfs, 'bin', 'battle', 'data_table', 'poke_data.prmb')
     if not os.path.isfile(path):
-        return {}
+        return None
     with open(path, 'rb') as f:
         b = f.read()
     root = flat.table(b, flat.u32(b, 0))
@@ -142,7 +141,18 @@ def battle_rows(romfs):
             return round(struct.unpack_from('<f', b, held[0])[0], 4)
         return struct.unpack_from('<i', b, held[0])[0]
 
-    for i in range(len(nodes)):
+    return len(nodes), kids, number
+
+
+@functools.lru_cache(maxsize=None)
+def battle_rows(romfs):
+    """{(species, form): metres}: the battle's own table (bin/battle/data_table/poke_data.prmb), its list of rows that are each a
+    species, a form and one number twice. {} where the player's files have no such table."""
+    table = battle_table(romfs)
+    if not table:
+        return {}
+    count, kids, number = table
+    for i in range(count):
         listed = kids(i)
         if len(listed) != 4:
             continue
@@ -150,6 +160,37 @@ def battle_rows(romfs):
         if all(len(r) == 4 and type(r[0]) is int and isinstance(r[2], float) and r[2] == r[3] and 1 < r[0] <= 151 for r in rows):
             return {(r[0], r[1]): r[2] for r in rows}
     return {}
+
+
+@functools.lru_cache(maxsize=None)
+def motion_rows(romfs):
+    """{(species, form): [13 clip slots]}: the same table's list of rows that are each a species, a form and, for the attack motion numbers
+    30 to 42 a move's step asks (BUG-5e1a7c36), the clip this Pokemon plays for each: 0 to 3 its buturi01 to 04, 4 to 7 its tokusyu01
+    to 04. That column i is number 30 + i is a reading: the plain two and the contact and shooting splits agree with the moves."""
+    table = battle_table(romfs)
+    if not table:
+        return {}
+    count, kids, number = table
+    for i in range(count):
+        listed = kids(i)
+        if not listed or len(kids(listed[0])) != 5 or len(kids(kids(listed[0])[2])) != 13:
+            continue
+        out = {}
+        for row in listed:
+            cells = kids(row)
+            out[(number(cells[0]), number(cells[1]) or 0)] = [number(x) or 0 for x in kids(cells[2])]
+        return out
+    return {}
+
+
+def motions_of(rows, dex, form, held):
+    """The 13 clip names of a model's row, one a number from 30: its form's row, else its kind's; a slot naming a clip not among `held`
+    is left empty (the game's own split answers it). None where the table has neither row."""
+    row = rows.get((dex, form)) or rows.get((dex, 0))
+    if not row:
+        return None
+    names = ('ba20_buturi%02d' % (v + 1) if v < 4 else 'ba21_tokusyu%02d' % (v - 3) for v in row)
+    return [n if n in held else '' for n in names]
 
 
 def battle_m(heights, rows, dex, form):
@@ -346,6 +387,7 @@ def make_kind(job):
                      turn_high_m=(info['envelope'] or {}).get('high_m'),
                      letsgo_pack=rel, moves=moves, dex=k['dex'],
                      attacks=attacks_of(clips),
+                     motions=motions_of(motion_rows(romfs), k['dex'], pack_form(rel), info['clips']),
                      roam_speed=roam_speed(k['base_speed']),
                      weight_kg=k['weight_kg'], clips=info['clips'],
                      clip_speed=[info['native_speed'].get(c, 0) for c in ('Idle', 'Walk', 'Run')],

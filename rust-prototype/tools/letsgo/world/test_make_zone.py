@@ -7194,7 +7194,7 @@ def test_a_mark_lies_on_the_top_of_what_its_cell_is_drawn_with_and_a_run_of_mat_
 
 
 def test_every_mark_s_kind_is_a_shape_of_its_own_in_its_own_colours():
-    for kind in ('snow_lumps', 'sand_dimples', 'floor_crack', 'gravel', 'door_mat', 'blue_carpet'):
+    for kind in ('snow_lumps', 'sand_dimples', 'floor_crack', 'gravel', 'door_mat', 'blue_carpet', 'floor_blot'):
         shape = make_zone.made_gates.parts(kind, 1)
         assert shape and all(name in make_zone.made_gates.OWN and box[3] <= 0.3 and -0.5 <= box[0] < box[1] <= 0.5 for name, box in shape), kind
 
@@ -7211,6 +7211,20 @@ def test_an_exit_mat_outside_the_floor_lies_on_the_door_s_row_and_gives_way_to_a
     assert mat(dict(zone, tiled_rows=[dict(rule='rug', cells=[2, 2, 1, 1])])) == []
     side = make_zone.ground_marks(zone, [[0, 0, 'door_mat'], [0, 2, 'door_mat']], {}, Pieces())[0]
     assert [(o['at'][0], o['at'][2], o['scale']) for o in side] == [(0.5, 1.5, [1, 1, 3])]
+
+
+def test_a_gate_s_piece_stands_over_the_cells_it_shuts(tmp_path, monkeypatch):
+    """BUG-5e1a7c49: a box beside its cells is moved over them; a leaf on a cell's edge, and a piece over all its cells, stay."""
+    (tmp_path / 'p.glb').write_bytes(b'x')
+    box = {}
+    monkeypatch.setattr(make_zone, 'made_triangles', lambda data, at, turn, scale: [(0, [(at[0] + x, 0.0, at[2] + z) for x in box['x'] for z in box['z']])])
+    of = lambda x, z, at, cells: (box.update(x=x, z=z), make_zone.over_cells(str(tmp_path / 'p.glb'), at, 0, [1, 1, 1], cells))[1]
+    assert of((-0.48, 0.47), (-1.27, 1.28), [16.5, 1.0, 18.0], [[15, 17], [15, 18]]) == [15.505, 1.0, 17.995]      # one column east
+    assert of((-0.48, 0.45), (-1.27, 1.28), [15.5, 1.0, 23.0], [[16, 22], [16, 23]]) == [16.515, 1.0, 22.995]      # one column west
+    assert of((0.0, 1.5), (0.0, 0.01), [5.15, 0.0, 5.5], [[4, 6], [5, 6]]) == [4.25, 0.0, 6.495]      # half a cell north
+    assert of((-0.05, 0.06), (-1.0, 1.0), [14.0, 0.0, 4.5], [[13, 2], [13, 6]]) == [14.0, 0.0, 4.5]      # a thin leaf on its cell's edge
+    assert of((-4.5, 4.5), (-3.5, 4.0), [42.5, 0.0, 38.0], [[42, 39]]) == [42.5, 0.0, 38.0]      # over all its cells
+    assert of((0.0, 2.8), (-4.5, 0.0), [0.1, 0.12, 5], [[0, 4]]) == [0.1, 0.12, 5]      # a cover wider than its cell
 
 
 def test_one_great_tree_of_three_cells_by_two_stands_once():
@@ -7231,3 +7245,47 @@ def test_a_window_on_a_gate_s_wall_keeps_clear_of_the_column_painted_in_the_wall
     moved = make_zone.clear_of_columns(9.0, 0.8, 8, 10, columns)
     assert 8.4 <= moved <= 8.7 + 1e-6 and moved + 0.4 <= (4 + 0.385) / 0.482 + 1e-3, moved
     assert make_zone.clear_of_columns(9.0, 1.9, 8, 10, columns) == 9.0      # nowhere to go: it stays
+
+
+def test_navel_rock_s_round_marks_are_one_mark_over_their_two_by_two():
+    class Pieces:
+        low = {}
+
+        def by_rule(self, kind):
+            return 'pieces/%s.glb' % kind, [], 0, True
+
+    zone = dict(zone='hole', kind='cave', width=5, height=4, cells=['.....'] * 4)
+    marks = [[x, z, 'floor_blot'] for x in (1, 2) for z in (1, 2)]
+    (row,), _ = make_zone.ground_marks(zone, marks, {'r': 1.0}, Pieces())
+    assert (row['at'], row['scale']) == ([2.0, 0.004, 2.0], [2, 1, 2])
+    (name, _), = make_zone.made_gates.parts('floor_blot', 1)
+    alpha = make_zone.made_gates.blot_picture(128).getchannel('A')
+    assert name == 'blot_face' and {alpha.getpixel(p) for p in ((0, 0), (127, 0), (0, 127), (127, 127))} == {0}, 'round: clear at the corners'
+    assert alpha.getpixel((48, 94)) == 255 and sum(alpha.histogram()[20:236]) > 200, 'solid inside, its edge soft'
+
+
+def test_firered_s_white_lumps_stand_pale_the_boulder_as_one_stone_and_the_rubble_as_four_small_ones():
+    asked = []
+
+    class Pieces:
+        low = {}
+
+        def boulder(self, zone, which, skin=None, small=False):
+            asked.append((zone, skin, small))
+            return 'pieces/%s.glb' % ('small' if small else 'big'), [], 1.0, False
+
+        def part(self, zone, word):
+            return 'pieces/blue.glb', [], 1.0, False
+
+    cells = ['#######', '#.....#', '#.#.#.#', '#.....#', '#..#..#', '#.....#', '#######']
+    zone = dict(zone='dotted_hole_b2f', kind='cave', tileset='navel_rock', cells=cells, boulders=[[2, 2, 1, 1], [4, 2, 1, 1]], rubble=[[4, 2]])
+    rows, _, taken = make_zone.mounds(zone, 'cave_seafoam', Pieces(), lambda line: None)
+    at = lambda x, z: [r for r in rows if (int(r['at'][0]), int(r['at'][2])) == (x, z)]
+    assert [r['model'] for r in at(2, 2)] == ['pieces/big.glb'] and at(2, 2)[0]['scale'] == [1, 1, 1]
+    assert [r['model'] for r in at(4, 2)] == ['pieces/small.glb'] * 4 and max(r['scale'][0] for r in at(4, 2)) < 0.7
+    assert set(asked) == {('t004d0103', 'pale', False), ('t004d0103', 'pale', True)}
+    assert [r['model'] for r in at(3, 4)] == ['pieces/blue.glb'], 'a lone mound FireRed draws no lump on keeps the cave\'s own rock'
+    assert {(2, 2), (4, 2), (3, 4)} <= taken
+    asked.clear()
+    rows, _, _ = make_zone.mounds(dict(zone, zone='icefall_cave_1f', tileset='seafoam_islands'), 'cave_seafoam', Pieces(), lambda line: None)
+    assert not asked and {r['model'] for r in rows} == {'pieces/blue.glb'}, "Icefall's lumps stay its own"
