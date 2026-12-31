@@ -90,9 +90,38 @@ const SEA_OUT: i32 = 48;
 pub(super) fn sea_out(m: &firered_native_prototype::Map, sides: &[Side], around: [i32; 4]) -> Option<(f32, Vec<(i32, i32)>)> {
     let (w, h) = (m.width() as i32, m.height() as i32);
     let has = |side| sides.contains(&side);
-    let on = |x: i32, z: i32| (has(Side::West) && x == 0) || (has(Side::East) && x == w - 1) || (has(Side::North) && z == 0) || (has(Side::South) && z == h - 1);
-    let level = water(m).into_iter().filter(|(_, cells)| cells.iter().any(|&(x, z)| on(x, z))).map(|(level, _)| level).reduce(f32::min)?;
-    Some((level, past((w, h), around, sides)))
+    let water = water(m);
+    // A side's sea is the water furthest out toward it: a shut row or blank cells may lie between it and the grid's edge (Route 13).
+    let out = |key: fn((i32, i32)) -> i32| water.iter().flat_map(|(_, cells)| cells.iter().map(|&c| key(c))).max();
+    let (west, east, north, south) = (out(|(x, _)| -x), out(|(x, _)| x), out(|(_, z)| -z), out(|(_, z)| z));
+    let on = |x: i32, z: i32| {
+        (has(Side::West) && Some(-x) == west) || (has(Side::East) && Some(x) == east) || (has(Side::North) && Some(-z) == north) || (has(Side::South) && Some(z) == south)
+    };
+    let level = water.iter().filter(|(_, cells)| cells.iter().any(|&(x, z)| on(x, z))).map(|(level, _)| *level).reduce(f32::min)?;
+    let mut cells = past((w, h), around, sides);
+    cells.extend(bare(m, sides));
+    Some((level, cells))
+}
+
+/// The blank cells of the grid between a sea side's edge and the place: nothing is drawn on them, so the sea past that side goes on
+/// over them too (Route 13's south: eight blank rows west of its water).
+pub(super) fn bare(m: &firered_native_prototype::Map, sides: &[Side]) -> Vec<(i32, i32)> {
+    let (w, h) = (m.width() as i32, m.height() as i32);
+    let blank = |x: i32, z: i32| m.tiles.get(z as usize).and_then(|row| row.as_bytes().get(x as usize)) == Some(&b' ');
+    let mut out = std::collections::BTreeSet::new();
+    for side in sides {
+        let (lines, long) = if matches!(side, Side::North | Side::South) { (w, h) } else { (h, w) };
+        for i in 0..lines {
+            let at = |d: i32| match side {
+                Side::North => (i, d),
+                Side::South => (i, h - 1 - d),
+                Side::West => (d, i),
+                Side::East => (w - 1 - d, i),
+            };
+            out.extend((0..long).map(at).take_while(|&(x, z)| blank(x, z)));
+        }
+    }
+    out.into_iter().collect()
 }
 
 /// The cells a `size` zone's sea is carried over, in its own cells. `around` [x0, z0, x1, z1]: the box of all the drawn zones, in
@@ -116,6 +145,8 @@ pub(super) struct SeaZone {
     pub height: i32,
     pub out: Option<(f32, Vec<(i32, i32)>)>,
     pub own: Vec<(i32, i32)>,
+    /// Its blank cells on a sea side (`bare`, its own cells): the far sea lies on them although they are inside its grid.
+    pub bare: std::collections::HashSet<(i32, i32)>,
 }
 
 /// Cells of the place's frame by their height, each cell once: the first to name it gives its height.
@@ -141,7 +172,9 @@ fn moved(at: Cell, level: f32, cells: &[(i32, i32)]) -> impl Iterator<Item = (f3
 /// The sea past the edges of the drawn zones, as one: every zone's carried cells in the place's frame, none inside a drawn zone, none
 /// twice. Two zones' strips laid over each other were two see-through sheets, darker where they crossed (BUG-5e1a7bcd).
 pub(super) fn far_sea(zones: &[SeaZone]) -> Vec<(f32, Vec<(i32, i32)>)> {
-    let inside = |(x, z): (i32, i32)| zones.iter().any(|a| x >= a.at.0 && z >= a.at.1 && x < a.at.0 + a.width && z < a.at.1 + a.height);
+    let inside = |(x, z): (i32, i32)| {
+        zones.iter().any(|a| x >= a.at.0 && z >= a.at.1 && x < a.at.0 + a.width && z < a.at.1 + a.height && !a.bare.contains(&(x - a.at.0, z - a.at.1)))
+    };
     once_each(zones.iter().filter_map(|a| a.out.as_ref().map(|(level, cells)| moved(a.at, *level, cells))).flatten().filter(|&(_, cell)| !inside(cell)))
 }
 

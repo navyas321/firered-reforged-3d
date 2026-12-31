@@ -2944,15 +2944,28 @@ def rock_on_sides(zone, dress, edge, letter, letters, under):
     return out
 
 
-def great_trees(timber):
-    """The north-west cells of FireRed's great trees: three cells by two of wood with no wood beside them (Birth Island's tip, BUG-5e1a7c48:
-    four small trees stood in a clump)."""
-    out = []
-    for x, z in sorted(timber, key=lambda c: (c[1], c[0])):
-        six = {(x + i, z + k) for i in range(3) for k in range(2)}
-        beside = {(u + du, v + dv) for u, v in six for du, dv in ((1, 0), (-1, 0), (0, 1), (0, -1))} - six
-        if six <= set(timber) and not beside & set(timber):
-            out.append((x, z))
+def lone_trees(timber):
+    """[(cells, x, z)] of the lone groups of tree cells that are one tree of FireRed's (BUG-5e1a7c48: Birth Island's seven cells stood four
+    firs): joined by their sides, at most three columns and three rows, not a whole two-by-two or two-by-three (those are tree_blocks' and
+    tree_feet's). At least two rows deep, as FireRed's picture is; the fir stands at the middle of its columns, on the north edge of its south row."""
+    out, left = [], set(timber)
+    for start in sorted(left, key=lambda c: (c[1], c[0])):
+        if start not in left:
+            continue
+        group, ahead = {start}, [start]
+        left.discard(start)
+        while ahead:
+            x, z = ahead.pop()
+            for c in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if c in left:
+                    left.discard(c)
+                    group.add(c)
+                    ahead.append(c)
+        xs, zs = sorted({x for x, _ in group}), sorted({z for _, z in group})
+        wide, deep = xs[-1] - xs[0] + 1, zs[-1] - zs[0] + 1
+        if deep < 2 or wide > 3 or deep > 3 or (wide == 2 and len(group) == wide * deep):      # a line one deep is not FireRed's two-cell-high picture
+            continue
+        out.append((frozenset(group), (xs[0] + xs[-1] + 1) / 2, float(zs[-1])))
     return out
 
 
@@ -3391,6 +3404,47 @@ def phased(rows, dress):
     return out
 
 
+WALK_STEPS = dict(up=(0, -1), down=(0, 1), left=(-1, 0), right=(1, 0))
+
+
+def walked_over(zone, walks, firs, profile):
+    """[[x, z, hundredths]]: each shut cell a script walks somebody across under the crown of one of `firs` (its middle within the crown's
+    widest radius of the foot), with the crown's top over that cell's floor. FireRed draws such a walker over the tree (D-2172: DEOXYS)."""
+    out = {}
+    for walk in walks:
+        for end in walk.get('ends', ()):
+            x, z = end['from']
+            for step in [None] + list(walk.get('steps', ())):
+                if step is not None:
+                    dx, dz = WALK_STEPS.get(step, (0, 0))
+                    x, z = x + dx, z + dz
+                if not (0 <= z < len(zone['cells']) and 0 <= x < len(zone['cells'][z])) or zone['cells'][z][x] != '#':
+                    continue
+                for fir in firs:
+                    size = fir['scale'][0]
+                    if math.hypot(x + 0.5 - fir['at'][0], z + 0.5 - fir['at'][2]) <= max(r for _, r in profile) * size:
+                        out[x, z] = max(out.get((x, z), 0), round(max(y for y, _ in profile) * size * 100))
+    return [[x, z, h] for (x, z), h in sorted(out.items())]
+
+
+def walk_over_trees(world, name, zone, placed, dress, log):
+    """`zone` with `over` (walked_over) for the walks its layers hold across its own stood firs; written where the key changes."""
+    path = os.path.join(world, 'layers', name + '.json')
+    walks = []
+    if os.path.isfile(path):
+        with open(path, encoding='utf-8') as f:
+            said = json.load(f)
+        walks = [w for layer in [said] + said.get('also', []) for w in layer.get('walks', [])]
+    firs = [p for p in placed if p['model'] == dress.get('wall')]
+    rows = walked_over(zone, walks, firs, dress['wall_profile']) if dress.get('wall_profile') else []
+    if rows == zone.get('over', []):
+        return zone
+    out = dict({k: v for k, v in zone.items() if k != 'over'}, **({'over': rows} if rows else {}))
+    write(os.path.join(world, 'zones', name + '.json'), json.dumps(out).encode())
+    log('world: %s: a script walks somebody over a tree on %d cells' % (name, len(rows)))
+    return out
+
+
 def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     """(FORM.md, "Added zones") The pieces of a place Let's Go lacks: a floor piece in every cell that is not '#' or water, its floor kind's,
     and a wall piece in every '#' cell beside one by a side that is not `taken` (a building stands there). `dress`: {"floor": {floor kind: piece}, "wall": piece}.
@@ -3509,10 +3563,10 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     low = {(x, z) for x, z in wood if dress.get('cover') and any((x + dx, z - k) in open_ for dx in (-1, 0, 1) for k in range(1, TREES_BACK + 1))}
     firs, saplings = forest_rooms(wood, max(map(len, cells), default=0), len(cells), low)
     timber = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if walls and c == '#' and walls[z][x] == 't' and 'wall_scale' in dress and zone.get('zone')} - wood - set(worn_as) - taken      # (the ring past an edge keeps its own)
-    greats = great_trees(timber)
-    great_cells = {(x + i, z + k) for x, z in greats for i in range(3) for k in range(2)}
-    timber -= great_cells
-    blocks, fours = tree_blocks(timber), set(great_cells)
+    lone = lone_trees(timber)
+    lone_cells = {c for cells_, _, _ in lone for c in cells_}
+    timber -= lone_cells
+    blocks, fours = tree_blocks(timber), set(lone_cells)
     feet = tree_feet(timber, blocks)
     for x, z in blocks:
         fours |= {(x + i, z + k) for i in (0, 1) for k in range(3 if (x, z) in feet else 2)}
@@ -3541,8 +3595,10 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
         return not any(hides([large], dress['wall_profile'], dress['pitch'], c, floor_at) and not hides([small], dress['wall_profile'], dress['pitch'], c, floor_at)
                        for c in near_by)
 
-    for x, z in greats:      # one tree as wide as its three cells (a block's is two)
-        fir(x + 1.5, min(height(x + i, z + 1) for i in range(3)), z + 1.0, 1.5)
+    for group, at_x, at_z in lone:      # one tree for one picture of FireRed's, the size a block's is
+        south = max(b for _, b in group)
+        near = any(max(abs(a - u), abs(b - v)) <= 2 for a, b in group for u, v in dark)
+        fir(at_x, min(height(a, b) for a, b in group if b == south), at_z, MOUTH if near else 1)
     fulls = set()      # the cells of the blocks whose fir is the full one: their rim wears the feet (design 3)
     for x, z in blocks:      # the firs at a way's mouth fill their two cells (BUG-5e1a7bc4)
         near = any(max(abs(x + i - a), abs(z + k - b)) <= 2 for i in (0, 1) for k in range(3 if (x, z) in feet else 2) for a, b in dark)
@@ -4790,11 +4846,15 @@ def one_tree(model, trunk, crown):
     boughs = [] if trunk == crown else clusters_of(crowns)
     middles = [tuple((min(p[i] for f in c for p in f[4]) + max(p[i] for f in c for p in f[4])) / 2 for i in (0, 2)) for c in clusters_of(trunks)]
     far = lambda bough, m: min(math.hypot(p[0] - m[0], p[2] - m[1]) for f in bough for p in f[4])
-    rooted = []
-    for bough in boughs:
-        away, at_ = min((far(bough, m), n) for n, m in enumerate(middles))
+    nearest = [(*min((far(bough, m), n) for n, m in enumerate(middles)), bough) for bough in boughs]
+    # a crown wider than that wears its leaf cards out to its own half width (the Safari's round tree: a shell three cells wide, its cards a
+    # cell off the trunk; without them it was a smooth green egg, BUG-5e1a7c52)
+    reach = {}
+    for away, at_, bough in nearest:
         if away <= BOUGH_ROOT:
-            rooted.append((middles[at_], bough))
+            wide = max(max(p[i] for f in bough for p in f[4]) - min(p[i] for f in bough for p in f[4]) for i in (0, 2))
+            reach[at_] = max(reach.get(at_, BOUGH_ROOT), wide / 2)
+    rooted = [(middles[at_], bough) for away, at_, bough in nearest if away <= reach.get(at_, BOUGH_ROOT)]
     first, left = None, set(range(len(trunks)))
     for start in sorted(left, key=lambda n: (trunks[n][4][0][2], trunks[n][4][0][0])):      # trunk by trunk, until one wears the crown
         if start not in left:
@@ -7663,6 +7723,8 @@ class Maker:
                     zones[name] = zone = viewed_over_houses(world, name, zone, placed_, log)
                 if key and zone.get('kind') == 'room' and zone.get('cameras'):      # one behind a wall of the room's own (D-2123)
                     zones[name] = zone = viewed_over_walls(world, name, zone, log)
+                if not key and zone.get('cells'):      # (before the pieces are joined: a joined fir is no fir by its name)
+                    zones[name] = zone = walk_over_trees(world, name, zone, placed_, dress, log)
                 shown, theirs = shown_pieces(zone, world, pieces)
                 shown, used = by_our_rule(shown) + ice_rows + held_back, used | theirs
                 path = os.path.join(world, 'layers', name + '.json')

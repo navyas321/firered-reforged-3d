@@ -138,6 +138,7 @@ What FireRed's layer lays on a zone. All cells are the zone's `[x, z]`.
 | `triggers` | `[{"events": [ids of one line of trigger cells], "cells": [[x, z], ...]}]`: the line fires on any of these cells |
 | `walks` | `[{"actor": local id or 255 (the player), "movement": the movement list's offset in field.json, "kind", "steps": ["up", ...], "ends": [{"from": [x, z], "to": [x, z]}]}]` |
 | `walks[].beside` | `[dx, dz]`, on a walk of somebody who comes to the player: end it on the player's cell plus this, whatever cell of the line he stands on (the written `ends` are for the line's first cells) |
+| `over` | `[[x, z, hundredths], ...]`, an added place only, written by the maker: shut cells a script walks somebody across under a tree's crown; the one walked is drawn that much higher there (D-2172) |
 | `shown` | `{"npc:<local id>": [x, y, z]}`: where a thing is drawn, a point of the zone, when its cell's middle is not the place (else a thing on a cell with furniture stands at that cell's `tops` height); it is reached from its cell all the same |
 | `named` | `[[FireRed x, y, zone x, z], ...]`: the other cells the place's scripts name (set an object's place, a door to open, a tile to change) |
 | `stands` | `[[x, z], ...]`, sorted by x then z (the order says nothing else): a small stand the maker makes there by rule, under what the layer puts on it; the cell is blocked. The game does not read it |

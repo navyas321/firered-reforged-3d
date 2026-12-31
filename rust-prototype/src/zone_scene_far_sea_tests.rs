@@ -35,8 +35,8 @@ fn strip(width: i32, height: i32, west: bool, east: bool, north: bool, south: bo
 #[test]
 fn the_far_sea_of_two_zones_is_one_sheet_with_each_cell_once() {
     let zones = [
-        SeaZone { at: Cell(0, 0), width: 24, height: 30, out: Some((0., strip(24, 30, true, false, true, true))), own: vec![] },
-        SeaZone { at: Cell(24, -40), width: 24, height: 100, out: Some((0., strip(24, 100, true, true, true, true))), own: vec![] },
+        SeaZone { at: Cell(0, 0), width: 24, height: 30, out: Some((0., strip(24, 30, true, false, true, true))), own: vec![], bare: Default::default() },
+        SeaZone { at: Cell(24, -40), width: 24, height: 100, out: Some((0., strip(24, 100, true, true, true, true))), own: vec![], bare: Default::default() },
     ];
     let cells: Vec<(i32, i32)> = far_sea(&zones).into_iter().flat_map(|(_, cells)| cells).collect();
     let once: std::collections::HashSet<_> = cells.iter().copied().collect();
@@ -71,6 +71,7 @@ fn one_bed_lies_under_the_zone_s_own_sea_and_past_its_edge() {
         height: 4,
         out: Some((0., strip(4, 4, false, false, false, true))),
         own: (0..4).map(|x| (x, 3)).collect(),
+        bare: Default::default(),
     }];
     let count = |sheets: Vec<(f32, Vec<(i32, i32)>)>, cell| sheets.into_iter().flat_map(|(_, c)| c).filter(|c| *c == cell).count();
     assert_eq!((count(sea_bed(&zones), (1, 3)), count(sea_bed(&zones), (1, 4))), (1, 1));
@@ -103,4 +104,16 @@ fn the_far_sea_reaches_past_every_drawn_zone() {
     // a side that is not sea is carried past none of them
     let north: std::collections::HashSet<(i32, i32)> = past((24, 20), [-10, 0, 30, 60], &[Side::North]).into_iter().collect();
     assert!(north.contains(&(5, -48)) && !north.contains(&(5, 61)) && !north.contains(&(31, 5)));
+}
+
+/// BUG-5e1a7c5e, Routes 13 and 18: the water ends behind a shut row, or short of the grid's edge with blank cells past it.
+#[test]
+fn a_sea_side_carries_the_sea_from_the_water_furthest_out_and_over_its_blank_cells() {
+    let rows = ["....", ".WWW", " WWW", " XXX", "    "];
+    let m = firered_native_prototype::Map::empty("made_up", rows.map(String::from).to_vec(), Cell(0, 0));
+    let (_, cells) = sea_out(&m, &[Side::South], [0, 0, 4, 5]).expect("water behind a shut row is the side's sea");
+    assert!(cells.contains(&(2, 5)) && cells.contains(&(2, 4)) && cells.contains(&(0, 2)) && !cells.contains(&(2, 3)));
+    let zones = [SeaZone { at: Cell(0, 0), width: 4, height: 5, out: Some((0., cells)), own: vec![], bare: bare(&m, &[Side::South]).into_iter().collect() }];
+    let far: Vec<(i32, i32)> = far_sea(&zones).into_iter().flat_map(|(_, c)| c).collect();
+    assert!(far.contains(&(2, 4)) && far.contains(&(0, 3)) && !far.contains(&(1, 1)) && !far.contains(&(0, 0)), "{far:?}");
 }
