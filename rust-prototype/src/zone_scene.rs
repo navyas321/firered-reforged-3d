@@ -941,6 +941,11 @@ pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut s
 pub(super) struct ZoneFog(pub Option<firered_native_prototype::world_zone::Fog>);
 
 impl ZoneFog {
+    /// The haze about him is the dark caves' black one.
+    pub(super) fn black(&self) -> bool {
+        self.0.is_some_and(|f| f.colour == [0.; 3])
+    }
+
     fn set_if_neq_fog(&mut self, fog: Option<firered_native_prototype::world_zone::Fog>) {
         if self.0 != fog {
             self.0 = fog;

@@ -186,7 +186,7 @@ pub(super) fn shine(
     let fought = battle.is_some_and(|b| b.active);
     let arena = fought && !super::battle_strip::world_battle();
     // (the black haze is off in a battle, as `zone_scene::zone_fog` has it: the level with it)
-    let hazed = !fought && fog.is_some_and(|f| f.0.is_some_and(|f| f.colour == [0.; 3]));
+    let hazed = !fought && fog.is_some_and(|f| f.black());
     let level = daynight::place_level(zone.as_ref().and_then(|z| z.2), indoors.0, arena, hazed) * dim.0;
     let (a_colour, a_brightness) = (colour(l.ambient_colour), l.ambient_brightness * level);
     if ambient.color != a_colour || ambient.brightness != a_brightness {
