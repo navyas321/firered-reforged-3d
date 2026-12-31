@@ -24,6 +24,23 @@ use bevy::render::view::{Hdr, ViewTarget};
 use bevy::render::{RenderApp, RenderStartup};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// The mirror of the standing glow's passes (stand-in).
+#[cfg(test)]
+pub(super) mod glow_mirror {
+    use bevy::prelude::Vec3;
+
+    #[derive(Clone)]
+    pub(crate) struct Picture {
+        pub width: usize,
+        pub height: usize,
+        pub at: Vec<Vec3>,
+    }
+
+    pub(crate) fn standing_glow(_before: &Picture, after: &Picture) -> Picture {
+        after.clone()
+    }
+}
+
 /// The layer the Diamond parts are on: only the third camera sees it, and it sees nothing else.
 pub(super) const SCREEN_LAYER: usize = 41;
 
@@ -269,6 +286,44 @@ mod tests {
         assert_eq!(to_screen(-0.3), 0., "below nothing is nothing, never a number that is none");
         assert!(TO_SCREEN_WGSL.contains("vec3<f32>(1.0 / 2.2)") && TO_LIGHT_WGSL.contains("vec3<f32>(2.2)"));
         assert!(TO_SCREEN_WGSL.contains("max(c.rgb") && TO_LIGHT_WGSL.contains("max(c.rgb"));
+    }
+
+    /// What each pixel gains, in screen values, by the standing glow: `before` the picture ahead of the parts, `after` with them.
+    fn gain(before: impl Fn(usize, usize) -> Vec3, after: impl Fn(usize, usize) -> Vec3) -> (Vec<Vec3>, usize) {
+        use glow_mirror::{standing_glow, Picture};
+        let (width, height) = (1280, 720);
+        let of = |f: &dyn Fn(usize, usize) -> Vec3| Picture { width, height, at: (0..width * height).map(|i| f(i % width, i / width)).collect() };
+        let (before, after) = (of(&before), of(&after));
+        (standing_glow(&before, &after).at.iter().zip(&after.at).map(|(g, a)| *g - *a).collect(), width)
+    }
+
+    /// D-2335, design/giga-impact-hit-design-1231.md section 2: a Diamond battle's one standing glow. Over 0.95 of a screen value, each
+    /// colour alone, five levels added back as 1, 2, 4, 8 and 16 quarters: a wide field takes 7.75 times its excess.
+    #[test]
+    fn a_diamond_move_s_parts_glow_by_what_passes_the_battle_s_threshold() {
+        let field = |v: Vec3| {
+            let (gain, width) = gain(|_, _| Vec3::ZERO, move |_, _| v);
+            gain[360 * width + 640]
+        };
+        for low in [0.502_f32, 0.93] {
+            assert_eq!(field(Vec3::splat(low)), Vec3::ZERO, "{low}");
+        }
+        assert!((field(Vec3::ONE) - Vec3::splat(0.3875)).abs().max_element() < 1e-3, "99 levels: {}", field(Vec3::ONE));
+        let red = field(Vec3::new(1.14, 0.93, 0.47));
+        assert!(red.x > 0.5 && red.y == 0. && red.z == 0., "red alone: {red}");
+    }
+
+    /// A small part takes a small share of that; a white arena with no part takes none (only what the parts bring glows).
+    #[test]
+    fn a_small_part_glows_little_and_the_arena_s_own_white_not_at_all() {
+        for (radius, least, most) in [(12.0_f32, 5.0_f32, 7.0_f32), (100., 58., 64.)] {
+            let disc = move |x: usize, y: usize| if (x as f32 + 0.5 - 640.).hypot(y as f32 + 0.5 - 360.) <= radius { Vec3::ONE } else { Vec3::splat(0.502) };
+            let (gain, width) = gain(|_, _| Vec3::splat(0.502), disc);
+            let levels = gain[360 * width + 640].x * 255.;
+            assert!((least..=most).contains(&levels), "radius {radius}: {levels} levels");
+        }
+        let (gain, _) = gain(|_, _| Vec3::ONE, |_, _| Vec3::ONE);
+        assert!(gain.iter().all(|g| *g == Vec3::ZERO), "a white arena flared as the move began");
     }
 
     #[test]
