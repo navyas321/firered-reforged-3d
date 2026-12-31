@@ -3038,8 +3038,10 @@ def test_an_added_cave_s_kind_is_by_fire_red_s_tileset_and_its_wall_is_the_low_c
         ['cave'] * 3 + ['mountain'] * 2 + ['cave_seafoam', 'cave_navel', 'cave_diglett']
     with open(make_zone.DRESS, encoding='utf-8') as f:
         table = json.load(f)
-    assert not [n for n in table['places'] if 'cave' in n and table['places'][n].startswith(('cave', 'mountain'))]
-    for kind in set(table['cave_sets'].values()):
+    # one cave has a dress of its own: Altering Cave, which FireRed draws blue-grey on Rock Tunnel's tiles (BUG-5e1a7c4c)
+    own = {n: table['places'][n] for n in table['places'] if 'cave' in n and table['places'][n].startswith(('cave', 'mountain'))}
+    assert own == {'altering_cave': 'cave_altering'}
+    for kind in set(table['cave_sets'].values()) | set(own.values()):
         assert kind in table['made'] and table['kinds'][kind]['rock']['material'] == 'cliff001_01', kind
 
 
@@ -4882,7 +4884,7 @@ def test_a_tanoby_chamber_stands_in_the_pokemon_tower_s_stone_not_a_cave():
     assert 'room_tanoby' in table['made'] and entry['from'] == 't005r0303'
     assert entry['floor'] == 'floor01_t005r03_ref' and entry['wall'].endswith('_t005r03')
     assert 'rock' not in entry, 'a cut rock piece has no top: seen from above each free block was a black hole'
-    assert make_zone.dress_kind(dict(zone='altering_cave', kind='cave', tileset='rock_tunnel')) == 'cave', 'a natural cave stays one'
+    assert make_zone.dress_kind(dict(zone='altering_cave', kind='cave', tileset='rock_tunnel')) == 'cave_altering', 'a natural cave stays one, in its own tones'
 
 
 def test_a_sea_rock_is_one_whole_rock_of_the_sea_s_in_each_block_and_single_cell():
@@ -8483,7 +8485,10 @@ def test_firered_s_rubble_is_four_small_stones_of_the_place_s_own_rock():
 
 @pytest.mark.parametrize('kind, donor, wall, wall_mean, brightest, floor_light, tileset', [
     ('cave_seafoam', 'r020d0101', 'cliff001_01_r020d01', (68, 111, 130), 183, 184.1, 'seafoam_islands'),      # Icefall
-    ('cave_dotted', 't004d0103', 'cliff001_01_t004d01', (90, 90, 90), 0, 184.1, 'navel_rock')])      # the Dotted Hole, on Seafoam's floor
+    ('cave_dotted', 't004d0103', 'cliff001_01_t004d01', (90, 90, 90), 0, 184.1, 'navel_rock'),      # the Dotted Hole, on Seafoam's floor
+    ('cave', 'r010d0101', 'cliff001_01_r010d01', (93, 93, 82), 140, 172.7, 'rock_tunnel'),      # Dunsparce Tunnel, on Rock Tunnel's floor
+    ('cave', 'r010d0101', 'cliff001_01_r010d01', (93, 93, 82), 140, 172.7, 'cave'),      # Lost Cave
+    ('cave_altering', 'r010d0101', 'cliff001_01_r010d01', (93, 93, 82), 140, 172.7, 'rock_tunnel')])
 def test_an_added_cave_s_wall_is_within_a_tenth_of_fire_red_s_own_ratio(tmp_path, monkeypatch, kind, donor, wall, wall_mean, brightest, floor_light, tileset):
     """BUG-5e1a7c6d: the Dotted Hole's and Icefall's walls stood at 0.56 of their floor where FireRed's white wall is 0.99 and 0.79."""
     with open(make_zone.DRESS, encoding='utf-8') as f:
@@ -8492,7 +8497,7 @@ def test_an_added_cave_s_wall_is_within_a_tenth_of_fire_red_s_own_ratio(tmp_path
     pewter = (114, 117, 122)
     assert rock['material'] == 'cliff001_01' and rock['from'] == donor
     (tmp_path / 'world/zones').mkdir(parents=True)
-    for name in ('town003', 'r020d0101'):
+    for name in ('town003', 'r020d0101', 'r010d0101'):
         (tmp_path / 'world/zones' / (name + '.json')).write_text(json.dumps(dict(source=dict(pack='a/' + name))))
     theirs = folder(tmp_path / 'theirs', cliff01_01_area03=(*pewter, 255), rock01_02_area03=(113, 113, 113, 255), **{wall: (*wall_mean, 255)})
     monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (None, None, theirs))
@@ -8502,7 +8507,7 @@ def test_an_added_cave_s_wall_is_within_a_tenth_of_fire_red_s_own_ratio(tmp_path
     ratio = (0.2126 * r + 0.7152 * g + 0.0722 * b) / floor_light
     assert ratio == pytest.approx(table['wall_over_floor'][tileset], abs=0.1), ratio
     if brightest:      # no pixel of the donor's own picture is clipped
-        assert all(row['gain'] * brightest <= 255 for row in table['skins'][rock['skin']])
+        assert all(max(np.ravel(row['gain'])) * brightest <= 255 for row in table['skins'][rock['skin']])
 
 
 def test_open_snow_stands_no_third_course_over_the_edge_of_a_cave():
@@ -8612,6 +8617,10 @@ def test_the_pale_floor_s_band_is_a_copy_of_the_floor_s_material_with_the_band_a
     said = {slot: donor[0]['textures'][at] for slot, at in donor[0]['materials'][number]['maps']}
     assert said['GrassTex01'] == 'band_ground' and said['GroundTex01'] == said['GroundTex02'] == 'pale_ground', said
     assert os.path.isfile(os.path.join(tex, 'band_ground.png'))
+    whole, (number_, _, _) = roles['band_floor']
+    said = {slot: whole[0]['textures'][at] for slot, at in whole[0]['materials'][number_]['maps']}
+    assert said['GrassTex01'] == said['GroundTex01'] == said['GroundTex02'] == 'band_ground', said
+    assert whole[0]['materials'][number_]['shader'] == 'FieldGroundShader01'
     donor, (number, _, _) = roles['apart_pale']      # the patch's own material keeps the donor's stone under it
     assert {slot: donor[0]['textures'][at] for slot, at in donor[0]['materials'][number]['maps']}['GrassTex01'] == 'stone'
 
@@ -8663,3 +8672,41 @@ def test_a_cave_of_rock_tunnel_s_stones_wears_them_pale_as_fire_red_draws_them()
         pieces = Pieces()
         make_zone.mounds(dict(zone='a_cave', kind='cave', tileset=tileset, cells=cells, boulders=[[2, 2, 1, 1]], rubble=[[2, 2]]), 'cave', pieces, print)
         assert set(pieces.asked) == {want}, tileset
+
+
+def test_altering_cave_s_walls_are_fire_red_s_blue_grey():
+    """BUG-5e1a7c4c: they stood almost black where FireRed draws light blue-grey."""
+    zone = dict(zone='altering_cave', kind='cave', tileset='rock_tunnel')
+    assert make_zone.dress_kind(zone) == 'cave_altering'
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    kinds = table['kinds']
+    assert {k: v for k, v in kinds['cave_altering'].items() if k not in ('rock', 'stone')} == {k: v for k, v in kinds['cave'].items() if k not in ('rock', 'stone')}
+    red, green, blue = table['skins'][kinds['cave_altering']['rock']['skin']][0]['gain']
+    assert blue * 82 > green * 93 > red * 93
+
+
+def test_a_pale_cave_s_whole_band_wears_the_floor_s_own_material_mottled():
+    """BUG-5e1a7c4c: Ruby Path B4F's band was one flat grey bar with a hard edge inside it: its middle wore a flat picture under another shader
+    than its soft edge."""
+    made = make_zone.made_ice
+    band = np.asarray(made.band_picture().convert('L'), float)
+    flat = np.asarray(made.pale_picture(made.BAND).convert('L'), float)
+    assert abs(band.mean() - flat.mean()) < 8 and band.std() > 2 * flat.std(), (band.mean(), flat.mean(), band.std(), flat.std())
+    zone = real_cave(['.....'] * 3, ['     '] * 3, ['eeeee', 'eccce', 'eeeee'], {'e': 'pale', 'c': 'cave'})
+    ground = (({'materials': []}, [], 'pictures'), (3, None, 1.0))
+    chosen, _ = make_zone.banded('.', zone, dict(band_floor=ground, apart_pale_floor=ground, apart_pale='patch', cave='dark'))
+    assert chosen['cave'] is ground and chosen['apart_pale'] is ground
+
+
+def test_altering_cave_s_stones_are_as_light_on_the_screen_as_fire_red_s():
+    """BUG-5e1a7c4c: with the white skin its stones showed at 1.75 times the floor's light (the still of 12-31 09:06); FireRed's are 0.95."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    dress = table['kinds']['cave_altering']
+    assert dress['stone']['sets'] == ['rock_tunnel']
+    theirs, white = table['skins'][dress['stone']['skin']], table['skins']['white']
+    assert [r['over'] for r in theirs] == [r['over'] for r in white]
+    for mine, was in zip(theirs, white):
+        assert np.allclose(np.ravel(mine['gain']) / np.ravel(was['gain']), 0.55, atol=0.02), mine
+    assert 'cave_altering' in table['made']
