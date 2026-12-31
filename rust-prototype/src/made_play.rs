@@ -4109,6 +4109,11 @@ mod tests {
 
     /// The orders of the two materials a made-up set of a laid-over and an added card is laid with, over first.
     fn orders_of(screen: bool, added_order: i32) -> (f32, f32) {
+        orders_at(screen, added_order, [0., 0.])
+    }
+
+    /// The same two cards, each `depth` along the eye's line (a larger number is nearer the eye).
+    fn orders_at(screen: bool, added_order: i32, [flame, glow]: [f32; 2]) -> (f32, f32) {
         use bevy::ecs::system::RunSystemOnce;
         let (mut app, depth) = lay_app();
         app.world_mut().run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
@@ -4116,7 +4121,7 @@ mod tests {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"wing.png","across":1,"down":1,"frames":1,"second":{"file":"noise.png","across":1,"down":1,"frames":1}}"#).unwrap();
             let emitter = |blend, order| made_move::Emitter { picture: Some(picture.clone()), blend, order, ..Default::default() };
             let files = std::collections::HashMap::from([("f".to_string(), vec![emitter(Blend::Over, 0), emitter(Blend::Add, added_order)])]);
-            let sprite = |n: usize, blend| made_move::Sprite { worn_cell: 0, turn_of: None, water: None, file_place: None, file: "f".into(), emitter: n, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend,
+            let sprite = |n: usize, blend| made_move::Sprite { worn_cell: 0, turn_of: None, water: None, file_place: None, file: "f".into(), emitter: n, pos: [0., 0., [flame, glow][n]], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend,
                 second: Some([0.; 3]), combine: Combine::Product, screen, along: None, across: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4], dissolve: None };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite(0, Blend::Over), &files), (sprite(1, Blend::Add), &files)].into_iter(),
@@ -4135,6 +4140,16 @@ mod tests {
         assert!((added - over - 0.005).abs() < 1e-6, "{over} {added}");
         assert_eq!(orders_of(true, -5), (0., 500.), "a part with its own order keeps it");
         assert_eq!(orders_of(false, 0), (0., 0.01), "Let's Go's sets are as they were: the line's cover order alone, no half step added");
+    }
+
+    /// D-2331 (FLAME WHEEL's yellow glow behind its flames): in a Diamond move a part that adds light is drawn after all the
+    /// covering parts of its set with the same order number, wherever they stand.
+    #[test]
+    fn a_diamond_glow_is_drawn_after_its_sets_flame_however_much_nearer_that_stands() {
+        let (flame, glow) = orders_at(true, 0, [-2., -2.5]);
+        assert!(((-2.5 + glow) - (-2. + flame) - 0.005).abs() < 1e-5, "{flame} {glow}");
+        assert_eq!(orders_at(true, 0, [-2.5, -2.]), (0., 0.), "a glow already nearer is drawn last where it stands");
+        assert_eq!(orders_at(false, 0, [-2., -2.5]).0, 0., "Let's Go's flame is where it was");
     }
 
     #[test]
