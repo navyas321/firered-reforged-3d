@@ -108,5 +108,8 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - After one of your Pokemon faints, your team opens so you pick the next one, also when only one is left.
 - A line of text in battle no longer blinks away for a moment while it is being written.
 - A battle's text box no longer drops out for a moment between two lines as the battle opens.
+- Effects that loop or stop on their last picture in Let's Go now do so.
+- A move's effect stays where it was put when the foe flinches (CONFUSION's white burst covers the foe).
+- Effects that travel during a move keep Let's Go's pace (WHIRLWIND's rings among them).
 - Many moves are drawn closer to Let's Go's.
 - In Icefall Cave the snow lies on the high ground and the floor you walk is pale ice.
