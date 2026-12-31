@@ -2394,7 +2394,15 @@ impl Made {
         }
         for s in self.steps.iter().filter(|s| s.what == "shake" && s.at <= frame && frame < s.to) {
             let who = s.who.min(1);
-            let side = Anchor { pos: [0.; 3], yaw: anchor(who, 0).yaw }.place([SHAKE_M / UNIT * side_of(s, frame), 0., 0.]);
+            // A shake that gives its own wave is the body's motion (DOUBLE TEAM's darts and hops): by its axes and its sizes, and
+            // its way down is a second hop, a body does not sink into its ground. One that gives none is the small jitter.
+            let way = if s.sdec == 0. && s.edec == 0. {
+                [SHAKE_M / UNIT * side_of(s, frame), 0., 0.]
+            } else {
+                let [x, y, z] = swing(s.axis, swung(s, frame), [1., 0., 0.]);
+                [x, y.abs(), z]
+            };
+            let side = Anchor { pos: [0.; 3], yaw: anchor(who, 0).yaw }.place(way);
             out.offset[who] = std::array::from_fn(|i| out.offset[who][i] + side[i]);
         }
         out.own_stage = !arena && self.steps.iter().any(|s| s.what == "model" && s.at <= frame && frame < s.to && own_ground(&s.file));
@@ -2474,6 +2482,11 @@ impl Made {
     /// The materials of the model `glb` that are not drawn as any other model's, by their names (`look_in`).
     pub fn looks(&self, glb: &str) -> HashMap<String, Look> {
         self.looks.get(glb).cloned().unwrap_or_default()
+    }
+
+    /// The file tints both its bodies, each by its own word.
+    pub fn tints_two(&self) -> bool {
+        [0, 1].iter().all(|who| self.steps.iter().any(|s| s.what == "tint" && s.who == *who))
     }
 
     /// The files a look of this move draws: its particles' pictures (each once) and its models' .glb files. The battle asks for
@@ -5527,6 +5540,18 @@ mod tests {
         assert!((first[0].abs() - 1.).abs() < 1e-4 && (first[1] - 0.5).abs() < 1e-4, "{first:?}");
         assert!((next[0] + first[0]).abs() < 1e-4 && (next[1] + 0.5).abs() < 1e-4, "{next:?}");
         assert!(off(at(20.)).iter().all(|v| v.abs() < 1e-4), "{:?}", off(at(20.)));
+    }
+
+    /// BUG-c6de142b, DOUBLE TEAM: its user's shake (80 cm, both across and up, nine turns) was played as a 5 cm jitter.
+    #[test]
+    fn a_bodys_shake_with_its_own_wave_darts_and_hops() {
+        let anchor = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
+        let m = Made::parse(r#"{"format":1,"move":{"rate":60,"end":120,"steps":[{"at":0,"to":80,"do":"shake","who":0,"srate":80,"erate":80,"sdec":0,"edec":4,"axis":3}]},"files":{}}"#).expect("reads");
+        // (a quarter of a turn is 5 frames: the far side of the swing, then three quarters: the other side)
+        let (one, two) = (m.stage(5., anchor).offset[0], m.stage(15., anchor).offset[0]);
+        assert!((one[0].abs() - 0.8).abs() < 1e-3 && (one[0] + two[0]).abs() < 1e-3, "side to side: {one:?} {two:?}");
+        assert!((one[1] - 0.8).abs() < 1e-3 && (two[1] - 0.8).abs() < 1e-3, "up, both ways: {one:?} {two:?}");
+        assert_eq!(m.stage(80., anchor).offset[0], [0.; 3]);
     }
 
     /// BUG-5e1a7c20: EGG BOMB's egg flew by turns high and under the ground. Its file's shake is one half wave (`sdec` 0 to `edec` 0.5)
