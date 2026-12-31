@@ -1904,6 +1904,7 @@ fn update_systems(app: &mut App) {
         .add_systems(Update, move_look::hold_look_files.before(move_look::warm))
         .add_systems(Update, move_look::warm)
         .add_systems(Update, made_play::warm_models.after(move_look::hold_look_files))
+        .add_systems(Update, made_play::hold_for_parts.after(made_play::warm_models))
         .add_systems(Update, move_look::widen_grey_pictures)
         .add_systems(Update, (battle_stage::sync, battle_stage::hold_reveal).chain().after(battle_director::run).before(battle_stage::update).before(move_look::body).before(models::update))
         .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))

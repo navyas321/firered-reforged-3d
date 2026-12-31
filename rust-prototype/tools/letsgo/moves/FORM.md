@@ -75,7 +75,7 @@ A reader passes over keys and kinds it does not know.
 | `particle` | handle, file, `ahead`, `draw_type` | a particle file starts and runs to `to`; `ahead` frames of it have already run when it starts (Let's Go, a reading); `draw_type` 1: on the screen, before the lens (2: by what places it; absent: in the world). One drawn on the screen is seen through a lens of 30 degrees whatever the shot's (Let's Go's `Cmn_ScreenPasteCAM`) |
 | `particle_auto_turn` | handle, on | while on, the emitter faces the way it is travelling (a reading of "auto rotate"). Brilliant Diamond's `ParticleSetAutoRotate`. Let's Go's 0x47 is A READING: one word, 1, where Brilliant Diamond's same move has that command (ABSORB, FLASH) |
 | `particle_stop` | handle | the particle fires no more; what it has fired lives out its life (until the particle's `to`). Brilliant Diamond's `ParticleStop`. Let's Go's 0x37 is A READING until a look in a video names it: it has no words, and it stands on the track of a particle that is running (321 times inside its frames, never before them) |
-| `particle_place` | handle, who, node, pos, rate, ease, `by_size` | where it stands or travels to. `by_size` 1 (word 7, a model's place too): `pos` and the set's scale are times that body's battle size, no more than 1. With no `by_size`, in a Let's Go file, both are times our drawn height over the height Let's Go's battle draws that Pokemon (`battle_drawn_m`); a model's place too. `ease` is word 11, the travel's easing. The record's words, named by Brilliant Diamond's files of the same moves: 0 side, 1 point, 2 to 4 pos, 5 rate, 6 isFlip (not read), 7 isScale (`by_size`), 8 isRot, 9 isRotPos, 10 forceUpdate, 11 move (the easing), 12 to 14 the three axes |
+| `particle_place` | handle, who, node, pos, rate, ease, `by_size` | where it stands or travels to. `by_size` 1 (word 7, a model's place too): `pos` and the set's scale are times that body's battle size, no more than 1. With no `by_size`, in a Let's Go file, both are times our drawn height over the height Let's Go's battle draws that Pokemon (`battle_drawn_m`); a model's place too. `ease` is word 11, the travel's easing. The record's words, named by Brilliant Diamond's files of the same moves: 0 side, 1 point, 2 to 4 pos, 5 rate, 6 isFlip (not read), 7 isScale (`by_size`), 8 isRot, 9 isRotPos, 10 forceUpdate, 11 move (the easing), 12 to 14 the three axes. `axes`: as `move_to` says it; an axis that is off keeps the set's place on it (none before: the battle's middle across and along, the ground under the body in height); a model's place too |
 | `particle_move` | handle, pos, relative, ease | to a position: on from where it stands (`relative`), else in the field. Brilliant Diamond's `ParticleMovePosition`; Let's Go's 0x39 is taken for its twin by its layout, that of `model_move` (likely) |
 | `particle_scale`, `particle_turn` | handle, scale or rot, relative, ease | |
 | `particle_turn_offset` | handle, rot, relative, ease | degrees added to the set's turn, from the offset before it, over the step's span (a reading) |
@@ -143,7 +143,7 @@ not give, or the reader does not know in that game, is left out.
 | `more_bursts` | Brilliant Diamond: `[[frame, count], ...]` after the first |
 | `loop` | Brilliant Diamond: it starts over |
 | `plane` | Let's Go's world effects: an `own` card's plane, turned about z, then x, then y, radians, the file's own (a world emitter's `direction` and `tilt` are turned as a move's) |
-| `endless` | Let's Go's world effects (byte 0x8a8, a reading): the particle never dies; what runs over its life starts over each `life` frames |
+| `endless` | Let's Go's world effects and moves (byte 0x8a8, a reading): the particle is born once and never dies of its age (a move's ends with its step); what runs over its life starts over each `life` frames |
 | `prewarm` | Brilliant Diamond: a looping system starts as if it had played a loop |
 | `most` | Brilliant Diamond: the system's own limit of particles alive (none said: 200) |
 | `life`, `life_random` | frames a particle lives, and the share a particle may live shorter |
@@ -165,6 +165,9 @@ not give, or the reader does not know in that game, is left out.
 | `speed` | units a frame outward from its shape |
 | `push`, `direction` | Let's Go: units a frame along `direction` |
 | `parts` | the circle in this many equal parts, a particle to each in turn (Let's Go: its circle in equal parts; Brilliant Diamond: arc mode 3, BurstSpread) |
+| `parts_pick` | Let's Go: how a particle's part is picked: `chance`, or `next` (each born takes the next); a burst then bears its count alone; none: all parts at once |
+| `parts_start` | Let's Go: `chance`: each burst's parts are turned by a chance of their own |
+| `parts_scatter` | Let's Go: each particle thrown up to this many radians either way along the circle |
 | `outward` | Let's Go: units a frame out from the emitter's upright axis, before its tilt, worn by the drag (a reading) |
 | `fall` | `[x, y, z]` units a frame added to the speed each frame (falling, or rising) |
 | `fall_whole` | the emitter's own program works the fall out: over the frames as a whole (g t^2/2; with drag its integral), not frame by frame |

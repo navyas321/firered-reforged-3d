@@ -14,10 +14,10 @@ const SHADER: Handle<Shader> = uuid_handle!("2f8a6d51-7c34-4b0e-9d18-5a63c2e91b4
 
 pub(super) const WGSL: &str = r#"
 #import bevy_pbr::forward_io::VertexOutput
-#import bevy_pbr::view_transformations::depth_ndc_to_view_z
+#import bevy_pbr::view_transformations::{depth_ndc_to_view_z, frag_coord_to_ndc, position_ndc_to_world}
 #import bevy_pbr::mesh_view_bindings::{view, lights}
 
-struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32>, kill: vec4<f32>, norml: vec4<f32>, dis: vec4<f32>, water_x: vec4<f32>, water_z: vec4<f32>, water_y: vec4<f32>, over_cell: vec4<f32>, lit_rim: vec4<f32> };
+struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32>, kill: vec4<f32>, norml: vec4<f32>, dis: vec4<f32>, water_x: vec4<f32>, water_z: vec4<f32>, water_y: vec4<f32>, over_cell: vec4<f32>, lit_rim: vec4<f32>, bodies: array<vec4<f32>, 4>, floors: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
@@ -359,8 +359,20 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             solid = max(solid, after);
         }
         let behind = depth_ndc_to_view_z(in.position.z) - depth_ndc_to_view_z(solid);
-        fade = fade * clamp(behind / p.soft.x, 0.0, 1.0);
-        alpha = alpha * clamp(behind / p.soft.x, 0.0, 1.0);
+        var share = clamp(behind / p.soft.x, 0.0, 1.0);
+        // A Let's Go move's soft part thins by the scenery, not by a Pokemon (BUG-ad706e76): where the solid thing at this pixel
+        // is one of the bodies (its place, over its floor), nothing thins. No body is given to any other part.
+        if (share < 1.0) {
+            let point = position_ndc_to_world(frag_coord_to_ndc(vec4<f32>(in.position.xy, solid, 1.0)));
+            for (var i = 0u; i < 4u; i++) {
+                let b = p.bodies[i];
+                if (b.z > 0.0 && distance(point.xz, b.xy) < b.z && point.y > p.floors[i] && point.y < b.w) {
+                    share = 1.0;
+                }
+            }
+        }
+        fade = fade * share;
+        alpha = alpha * share;
     }
     // z, w: a mesh fades by how squarely its face is to the eye, a smooth step between the two (none where they are one).
     if (p.soft.z != p.soft.w) {
@@ -458,6 +470,68 @@ pub(super) struct Particle {
     pub over_cell: Vec4,
     /// `made_move::Emitter::lit_rim` (from, to, power, strength; all nothing: none).
     pub lit_rim: Vec4,
+    /// The bodies a soft part does not thin on: x, z, radius and top of each (a radius of nothing: none).
+    pub bodies: [Vec4; 4],
+    /// Each body's floor: what lies under it is ground and thins as ever.
+    pub floors: Vec4,
+}
+
+/// How far over its feet a body's own surface begins, and how far over its height it may reach, metres and times.
+const BODY_FLOOR: f32 = 0.03;
+const BODY_TOP: f32 = 1.1;
+
+/// The bodies of a soft part's uniform from those that stand: (feet, height, radius) of each, four at most.
+pub(super) fn bodies_of(stand: &[(Vec3, f32, f32)]) -> ([Vec4; 4], Vec4) {
+    let (mut bodies, mut floors) = ([Vec4::ZERO; 4], [0.; 4]);
+    for (i, (feet, height, radius)) in stand.iter().take(4).enumerate() {
+        bodies[i] = Vec4::new(feet.x, feet.z, *radius, feet.y + height * BODY_TOP);
+        floors[i] = feet.y + BODY_FLOOR;
+    }
+    (bodies, floors.into())
+}
+
+/// Gives the moves' soft parts the bodies they do not thin on; the made world's mist (`soft.y` 1) is not touched. A material is
+/// written only where what it holds differs.
+pub(super) fn keep_bodies_out(twos: &mut Assets<TwoColour>, (bodies, floors): ([Vec4; 4], Vec4)) {
+    let stale: Vec<_> = twos
+        .iter()
+        .filter(|(_, m)| m.particle.soft.x > 0. && m.particle.soft.y < 0.5 && (m.particle.bodies != bodies || m.particle.floors != floors))
+        .map(|(id, _)| id)
+        .collect();
+    for id in stale {
+        if let Some(material) = twos.get_mut(id) {
+            (material.particle.bodies, material.particle.floors) = (bodies, floors);
+        }
+    }
+}
+
+/// How much of a soft part is left `soft` cells thick with the solid thing at its pixel `behind` it, that thing at `point`.
+/// (The shader's twin.)
+#[cfg(test)]
+fn share_left(behind: f32, soft: f32, point: Vec3, (bodies, floors): ([Vec4; 4], Vec4)) -> f32 {
+    let on_body = (0..4).any(|i| {
+        let b = bodies[i];
+        b.z > 0. && bevy::math::Vec2::new(point.x, point.z).distance(bevy::math::Vec2::new(b.x, b.y)) < b.z && point.y > floors[i] && point.y < b.w
+    });
+    if on_body { 1. } else { (behind / soft).clamp(0., 1.) }
+}
+
+/// BUG-5e1a7c36's sister, BUG-ad706e76: CONFUSION's white ball two centimetres before METAPOD was thinned by METAPOD itself.
+#[test]
+fn a_lets_go_soft_card_does_not_thin_on_a_pokemon() {
+    let body = bodies_of(&[(Vec3::new(0., 0., -3.8), 0.8, 0.4)]);
+    let none = ([Vec4::ZERO; 4], Vec4::ZERO);
+    let skin = Vec3::new(0., 0.4, -3.5);
+    assert_eq!(share_left(0.02, 0.15, skin, body), 1., "Let's Go's: the skin just behind the card does not thin it");
+    assert!((share_left(0.02, 0.15, skin, none) - 0.13).abs() < 0.01, "Diamond's: it does");
+    let ground = Vec3::new(0., 0., -3.6);
+    assert!((share_left(0.05, 0.15, ground, body) - 0.33).abs() < 0.01, "the ground at its feet thins it as ever");
+    assert_eq!(share_left(3., 0.15, ground, body), 1.);
+}
+
+#[test]
+fn the_shader_leaves_the_bodies_out_of_the_thinning() {
+    assert!(WGSL.contains("let b = p.bodies[i];") && WGSL.contains("point.y > p.floors[i]"));
 }
 
 /// The colour of a laid-over card: a soft card of the made world (`world` 1) holds none over white, as Let's Go's picture

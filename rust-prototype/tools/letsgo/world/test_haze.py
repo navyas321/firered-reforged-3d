@@ -52,3 +52,29 @@ def test_the_forest_s_veil_adds_no_red():
     59 would lift the far darks to about 32."""
     red = haze.rows()['forest001']['colour'][0]
     assert red <= 12.5 / 255, red
+
+
+def test_the_dark_caves_go_black_with_depth():
+    """BUG-5e1a7c86 (design/cave-fog-and-level-design-1231.md): Let's Go's dark caves lose light with depth; black from 8 to 17 cells."""
+    for zone in ('r004d0101', 'r004d0102', 'r004d0103', 'r010d0101', 'r010d0102', 'r023d0101', 'r023d0102', 'r023d0103'):
+        fog = haze.zone_fog(None, zone, 40, 30, haze.rows())
+        assert fog and fog['colour'] == [0, 0, 0] and fog['near'] == 8.0 and abs(fog['far'] - 17.0) < 0.01, zone
+        assert fog['box'] == {'at': [20.0, 0.0, 15.0], 'half': [20.0, 1000.0, 15.0]}, zone
+
+
+def test_an_added_cave_takes_the_haze_of_the_cave_it_is_dressed_from():
+    table = haze.rows()
+    got = haze.zone_fog(None, 'lost_cave_room1', 40, 30, table, donor='r010d0101')
+    assert got == haze.zone_fog(None, 'r010d0101', 40, 30, table)
+    assert haze.zone_fog(None, 'icefall_cave_1f', 40, 30, table, donor='r020d0101') is None      # a pale row, read in rooms of its own
+    assert haze.zone_fog(None, 'tanoby_key', 40, 30, table, donor='r011d0101') is None
+    own = dict(table, lost_cave_room1=dict(table['r020d0101']))
+    assert haze.zone_fog(None, 'lost_cave_room1', 40, 30, own, donor='r010d0101')['colour'] == table['r020d0101']['colour']
+
+
+def test_diglett_s_cave_has_its_pale_sand_haze():
+    """BUG-5e1a7c88: Let's Go's DIGLETT'S CAVE grows lighter with depth, toward a pale sand."""
+    fog = haze.zone_fog(None, 'r011d0101', 40, 30, haze.rows())
+    red, green, blue = fog['colour']
+    assert 0.4 < red and red > green > blue, fog
+    assert fog['near'] < 11 < fog['far']

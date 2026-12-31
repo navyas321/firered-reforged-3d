@@ -130,9 +130,11 @@ def ring_of(zone, place, attributes):
 def added(world, data, say):
     """The places FireRed has and Let's Go lacks (layers/added/make.py `write`), a room Let's Go has a twin of as a copy of that room."""
     import alias
+    import make_zone
     import open_sky
     import wall_kinds
     from added import copy, make as maker_of_added
+    from world import haze
     from world import added_cells, skirt
     with open(os.path.join(data, 'world.json'), encoding='utf-8') as f:
         game = json.load(f)
@@ -164,6 +166,9 @@ def added(world, data, say):
                     open_air.append(maps[name])
     topped = wall_kinds.tops(open_air)      # the tiles of a mass of rock's flat top, by these places' own cells
     southed = wall_kinds.south_walls(open_air)      # and of its south wall
+    hazes = haze.rows()
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        kinds = json.load(f)['kinds']
     for name in lacking:      # each added place: the light of its kind, and what FireRed draws on each blocked cell of an open-air one (the maker's edges)
         path = os.path.join(world, 'zones', name + '.json')
         if not os.path.isfile(path):
@@ -197,6 +202,10 @@ def added(world, data, say):
         if name not in rooms:      # its ground's kind, its heights and a cave's walls, by FireRed's own cells (world/added_cells.py)
             zone = added_cells.applied(maps[name], zone)
             zone = wall_kinds.skied(maps[name], zone)      # no rock where FireRed draws the sky (after the cave's walls)
+        # Let's Go's haze of the cave a place is dressed from (haze.json `dress`): a dark cave goes black with depth
+        donor = kinds.get(make_zone.dress_kind(zone), {}).get('from')
+        if 'fog' not in zone and (fog := haze.zone_fog(None, name, zone['width'], zone['height'], hazes, donor)):
+            zone['fog'] = fog
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(zone, f)
     for name, zone_name in table.zone_of.items():      # a place of Let's Go's own with the sky past its edge (Celadon's two roofs)
