@@ -61,3 +61,4 @@ The light at a cave's way out, boulders, ledges and rock walls look as they shou
 - Going into a house, its door opens as you step in.
 - After a battle, nobody starts talking until the field has lit up again.
 - After a Pokémon faints the camera keeps its view; it no longer pulls far back or sinks into the tall grass.
+- Turn the camera round in a room and the near side opens up, so walls no longer hide you.
