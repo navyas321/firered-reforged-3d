@@ -4,6 +4,8 @@ front, 'm' 'o' 'n' 'i' a market stall's crates, pots, flower tub and poles, 'w' 
 
 LISTS = (('t', 'tree_metatiles'), ('b', 'bush_metatiles'), ('f', 'fence_metatiles'), ('s', 'sign_metatiles'), ('r', 'stone_metatiles'))
 METATILE = 0x3FF      # of a cell's word; the rest is collision and elevation
+# a Center's and a Mart's own tiles, four wide: a building's, though FireRed's list of stone holds some of them (BUG-5e1a7c73)
+BUILDING = {('primary/general', row + i) for row in (0x30, 0x38, 0x40, 0x48) for i in range(4)}
 # in no list, told by what the tile does: a signpost, a warp's door (a building's front, 'h'), a rock in water
 BEHAVES = {0x84: 's', 0x69: 'h', 0x10: 'w', 0x11: 'w', 0x12: 'w', 0x15: 'w'}
 # in no list and doing nothing: looked at in FireRed's own tiles, by the second tileset and the number
@@ -318,7 +320,7 @@ def of(place, cells):
                 continue
             mid = place['cells'][y * width + x] & METATILE
             behaviors, tilesets = place.get('behaviors') or (), place.get('tilesets') or ()
-            kind = next((k for k, key in LISTS if mid in (place.get(key) or ())), None) \
+            kind = next(('h' for t in tilesets if (t, mid) in BUILDING), None) or next((k for k, key in LISTS if mid in (place.get(key) or ())), None) \
                 or (BEHAVES.get(behaviors[y * width + x]) if behaviors else None) or next((LOOKED_AT[t, mid] for t in tilesets if (t, mid) in LOOKED_AT), None)
             wet = any(0 <= y + b < len(cells) and 0 <= x + a < width and cells[y + b][x + a] == '~' for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)))
             # sand by its tile: FireRed's path on a blocked cell is the path's end, seen on past a way out (BUG-5e1a7bc4)
