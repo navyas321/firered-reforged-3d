@@ -52,7 +52,7 @@ The truck by the S.S. ANNE rolls as you push it, house doors open as you walk in
 - The path at Mt. Ember's spa is pale sand, as in FireRed.
 - Sparks and chips that fly off a move's hit keep their own shapes, no longer flat squares.
 - In LEECH LIFE, GLARE, WITHDRAW, RAGE and BLIZZARD the view stays with what the move shows.
-- In WATERFALL the user rises past the foe, and SURF's cameras follow the file of Let's Go.
+- In WATERFALL the user rises past the foe, and the view in SURF, SWIFT and ROCK SLIDE cuts to the foe.
 - A move's own model, such as VINE WHIP's vine, no longer stands stiff for a moment before it moves.
 - WILL-O-WISP and other flying moves keep their trail of flames or sparks the whole way.
 - Setup leaves more memory free for your other programs on a first install.
