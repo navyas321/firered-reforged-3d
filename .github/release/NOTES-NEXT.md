@@ -30,12 +30,12 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 ### What's new in <version>: The Mew truck and its statue, a new egg in Celadon, doors that open
 
-The truck by the S.S. ANNE rolls as you push it, house doors open as you walk in, and things you press A on answer as they should. The list below is everything that changed since the last release.
+The truck by the S.S. ANNE rolls as you push it, house doors open in both ways of walking, and things you press A on answer as they should. The list below is everything that changed since the last release.
 
 - The truck by the S.S. ANNE rolls as RED pushes it, throwing up dust, and uncovers the statue under it.
 - The egg on the 3D REMAKER's desk in Celadon is new: bigger, spotted in bright colours, inside a clear egg case with a yellow lid.
 - MEW answers when you press A on her in the Mansion's cellar.
-- A house's door opens as you walk into it, step by step too.
+- A house's door also opens when you walk step by step on the grid.
 - A battle no longer opens before its ground is there.
 - A room's own walls stay solid from every turn of the camera.
 - At a cave's way out no dark lines blink along the light.
@@ -48,11 +48,14 @@ The truck by the S.S. ANNE rolls as you push it, house doors open as you walk in
 - Cliffs on the Sevii Islands and in Navel Rock have closed sides, and Six Island's low ledge is one piece.
 - Altering Cave's walls and stones have FireRed's colours, and Tanoby Key's switches are round marks in the sand again.
 - In Icefall Cave, Ruby Path and other caves on the islands, walls no longer end in thin points, and the rocks behind ladders are round rocks.
-- In Pokemon Mansion's basement and in Erika's room, RED no longer stands in the foot of a bed.
+- Nobody stands inside furniture any more, in about 130 houses, Centers and gyms, the beds in Pokemon Mansion's basement among them.
 - The path at Mt. Ember's spa is pale sand, as in FireRed.
 - Sparks and chips that fly off a move's hit keep their own shapes, no longer flat squares.
 - In LEECH LIFE, GLARE, WITHDRAW, RAGE and BLIZZARD the view stays with what the move shows.
 - In WATERFALL the user rises past the foe, and the view in SURF, SWIFT and ROCK SLIDE cuts to the foe.
 - A move's own model, such as VINE WHIP's vine, no longer stands stiff for a moment before it moves.
+- RAPID SPIN's view no longer jumps near and far, and its dust runs in bands.
+- JUMP KICK's foot is as long as in Let's Go.
+- FLAME WHEEL and other flames with Brilliant Diamond's files are no longer drawn in stripes.
 - WILL-O-WISP and other flying moves keep their trail of flames or sparks the whole way.
 - Setup leaves more memory free for your other programs on a first install.
