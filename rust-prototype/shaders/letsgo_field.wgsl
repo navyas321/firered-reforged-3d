@@ -1331,7 +1331,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // The white band is not a solid thing: its own white, at the light and level water takes (BUG-5e1a7bd0).
         let light = char_light(pbr_input).full / lg.light_ref;
         // (a fog sheet keeps its cover, F_OWN_WATER's bit on a band; the band itself is written with none, to be added)
-        out.color = vec4<f32>(pbr_input.material.base_color.rgb * light * lg.tune.z, select(0.0, pbr_input.material.base_color.a, (lg.flags & F_OWN_WATER) != 0u));
+        out.color = vec4<f32>(pbr_input.material.base_color.rgb * light * lg.tune.z, 0.0);
+        if ((lg.flags & F_OWN_WATER) != 0u) {
+            out.color.a = pbr_input.material.base_color.a;
+        }
     } else if (lg.conifer_green.w > 0.5) {
         out.color = vec4<f32>(conifer_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else if (lg.glass_top.w > 0.5) {
