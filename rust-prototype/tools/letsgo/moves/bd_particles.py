@@ -70,7 +70,17 @@ def _keys(g):
     """(the colour keys, the alpha keys) of a Unity gradient."""
     colour = [[_n(g['ctime%d' % i] / 65535)] + [_n(g['key%d' % i][c]) for c in 'rgb'] for i in range(g['m_NumColorKeys'])]
     alpha = [[_n(g['atime%d' % i] / 65535), _n(g['key%d' % i]['a'])] for i in range(g['m_NumAlphaKeys'])]
+    if g.get('m_Mode') == 1:                            # Fixed: each key's value is held back to the key before it
+        colour, alpha = _stepped(colour), _stepped(alpha)
     return colour, alpha
+
+
+def _stepped(keys):
+    """Keys [time, value...] read as steps: between two keys the later one's value stands."""
+    out = keys[:1]
+    for a, b in zip(keys, keys[1:]):
+        out += [[a[0]] + b[1:], b]
+    return out
 
 
 def _one(c):
