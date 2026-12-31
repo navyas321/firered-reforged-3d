@@ -13962,7 +13962,46 @@ mod pc_back_out_tests {
     use super::*;
     use bevy::input::gamepad::GamepadButton as Gb;
     use super::super::team_screen::Team;
-    use firered_native_prototype::{core::{OtId, Pokemon}, Game, Input};
+    use firered_native_prototype::{core::{OtId, Pokemon}, Cell, Game, Input};
+
+    /// D-2156 (the owner: "I don't like how the camera is locked like let's go so revert it and open it up"): on a made zone the
+    /// turn is whole and stays where the player leaves it, in the middle of a zone, at its bare edge and in a room.
+    #[test]
+    fn a_made_zone_s_camera_stays_where_the_player_turns_it() {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        for (map, at) in [("pallet", Cell(10, 8)), ("pallet", Cell(0, 8)), ("viridian_center", Cell(7, 6))] {
+            let mut app = pc_app(&[]);
+            let mut world = app.world().resource::<Simulation>().world.clone();
+            let made = world.maps.iter_mut().find(|m| m.id == map).unwrap();
+            made.heights = vec![0.; made.width() * made.height()];
+            let mut game = Game::new(&world, map);
+            game.position = at;
+            {
+                let mut s = app.world_mut().resource_mut::<Simulation>();
+                (s.world, s.displayed) = (world, Vec3::new(at.0 as f32, 0., at.1 as f32));
+                (s.free, s.game) = (firered_native_prototype::free::Controller::new(&game), game);
+                let mut p = app.world_mut().resource_mut::<Preferences>();
+                (p.third_person, p.orbit) = (true, true);
+            }
+            // (he has turned it once: only then did the old arc take hold of it)
+            frame(&mut app, &[KeyCode::KeyE]);
+            for turn in [FRAC_PI_2, PI, 3. * FRAC_PI_2, -FRAC_PI_2] {
+                app.world_mut().resource_mut::<Preferences>().angle = turn;
+                // (two seconds with nothing pressed)
+                for _ in 0..120 {
+                    frame(&mut app, &[]);
+                }
+                assert_eq!(app.world().resource::<Preferences>().angle, turn, "{map} at {at:?}");
+            }
+            // And the keys take it all the way round.
+            app.world_mut().resource_mut::<Preferences>().angle = 0.;
+            for _ in 0..150 {
+                frame(&mut app, &[KeyCode::KeyE]);
+            }
+            let angle = app.world().resource::<Preferences>().angle;
+            assert!(angle > PI, "{map} at {at:?}: {angle}");
+        }
+    }
 
     /// The PC of the Viridian Center with one Pokemon on the team and `flags` set, its script (EventScript_PC) started, the screens
     /// the PC opens running in main.rs's order.
