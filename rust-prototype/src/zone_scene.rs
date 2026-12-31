@@ -205,7 +205,7 @@ const LEAVING_NODES_A_FRAME: usize = 500;
 /// Takes a thing out of the picture and out of every system that reads zones, for `let_leaving_go` to despawn (BUG-24511ded: a
 /// walk over a border despawned some four thousand nodes in its own frame).
 pub(super) fn leave(c: &mut Commands, e: Entity) {
-    c.entity(e).insert((Leaving, Visibility::Hidden))
+    c.entity(e).try_insert((Leaving, Visibility::Hidden))
         .remove::<(Stood, ZonePiece, MadeAhead, ZoneLater, ZoneThing, ZoneAppears, ZoneGate, ZoneLeaf, ZoneHeal, ZoneShip)>();
 }
 
