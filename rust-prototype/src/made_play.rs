@@ -1,7 +1,9 @@
 //! Draws a move played as its game made it (made_move.rs) while the director's look of it runs: its camera over the battle's own,
 //! its particles as flat pictures turned to the camera, each laid on as its emitter says. Our look's pieces, shots and camera path stand aside for it
 //! (move_look.rs, battle_stage.rs).
-use super::screen_layer::{MadeScreen, SCREEN_LAYER};
+use super::screen_layer::{layer_of, MadeScreen};
+#[cfg(test)]
+use super::screen_layer::SCREEN_LAYER;
 use bevy::camera::visibility::RenderLayers;
 use super::made_light;
 use super::presentation::SceneSun;
@@ -2327,7 +2329,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                         c.entity(entity).try_insert_if_new(bevy::camera::visibility::NoFrustumCulling);
                         // (an entity kept from the frame before may have been the other kind's)
                         if s.screen {
-                            c.entity(entity).try_insert((MadeScreen, RenderLayers::layer(SCREEN_LAYER)));
+                            c.entity(entity).try_insert((MadeScreen, RenderLayers::layer(layer_of(s.view, s.behind))));
                         } else {
                             c.entity(entity).try_remove::<(MadeScreen, RenderLayers)>();
                         }
@@ -2335,7 +2337,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     None => {
                         let mut new = c.spawn((mark.clone(), MadeSprite, MadeTwo, Mesh3d(shape.clone()), MeshMaterial3d(own), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
                         if s.screen {
-                            new.insert((MadeScreen, RenderLayers::layer(SCREEN_LAYER)));
+                            new.insert((MadeScreen, RenderLayers::layer(layer_of(s.view, s.behind))));
                         }
                     }
                 }

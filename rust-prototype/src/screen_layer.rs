@@ -104,10 +104,20 @@ pub(super) mod glow_mirror {
 /// The layer the Diamond parts are on: only the third camera sees it, and it sees nothing else.
 pub(super) const SCREEN_LAYER: usize = 41;
 
-/// The third camera; `glow`: whether its parts take the battle's standing glow (not while Settings K is off).
+/// The layer of the cards that lie over the Pokemon (draw type 1): a camera after the glow sees it, so they do not feed it.
+pub(super) const FRONT_LAYER: usize = 42;
+
+/// The layer a Diamond part is drawn on: a card of the screen that is not behind the Pokemon lies over everything.
+pub(super) fn layer_of(view: bool, behind: bool) -> usize {
+    if view && !behind { FRONT_LAYER } else { SCREEN_LAYER }
+}
+
+/// The third camera and the fourth (`front`); `glow`: whether its parts take the battle's standing glow (the third's, not while
+/// Settings K is off).
 #[derive(Component, Clone, Copy, ExtractComponent)]
 pub(super) struct DrawsScreenValues {
     glow: bool,
+    front: bool,
 }
 
 /// A part whose colours are screen values and whose blend is the game's own on them.
@@ -118,7 +128,7 @@ pub(super) struct MadeScreen;
 /// nothing cleared, the scene's depth, asleep while no Diamond part shows.
 pub(super) fn third_camera(target: Handle<Image>) -> impl Bundle {
     (
-        DrawsScreenValues { glow: true },
+        DrawsScreenValues { glow: true, front: false },
         Camera3d { depth_load_op: Camera3dDepthLoadOp::Load, ..default() },
         Camera { target: RenderTarget::Image(target.into()), order: super::bend_layer::SCENE_ORDER + 1, clear_color: ClearColorConfig::None, is_active: false, ..default() },
         Projection::default(),
@@ -126,6 +136,21 @@ pub(super) fn third_camera(target: Handle<Image>) -> impl Bundle {
         Tonemapping::None,
         Hdr,
         RenderLayers::layer(SCREEN_LAYER),
+        Transform::default(),
+    )
+}
+
+/// The fourth camera: as the third, after it, seeing the cards over the Pokemon alone, with no glow of theirs.
+pub(super) fn front_camera(target: Handle<Image>) -> impl Bundle {
+    (
+        DrawsScreenValues { glow: false, front: true },
+        Camera3d { depth_load_op: Camera3dDepthLoadOp::Load, ..default() },
+        Camera { target: RenderTarget::Image(target.into()), order: super::bend_layer::SCENE_ORDER + 2, clear_color: ClearColorConfig::None, is_active: false, ..default() },
+        Projection::default(),
+        Msaa::Off,
+        Tonemapping::None,
+        Hdr,
+        RenderLayers::layer(FRONT_LAYER),
         Transform::default(),
     )
 }
@@ -480,56 +505,74 @@ fn make(target: Res<SceneTarget>, scene: Query<Entity, With<SceneCamera>>, made:
     }
     let Ok(scene) = scene.single() else { return };
     c.entity(scene).with_child(third_camera(target.0.clone()));
+    c.entity(scene).with_child(front_camera(target.0.clone()));
 }
 
-/// The third camera looks as the scene camera does (its child: only the lens is copied) and is awake while a Diamond part shows.
+/// The third and fourth cameras look as the scene camera does (its children: only the lens is copied); each is awake while a
+/// Diamond part of its layer shows.
 fn follow(
     lens: Query<&Projection, (With<SceneCamera>, Without<DrawsScreenValues>)>,
-    mut third: Query<(&mut Projection, &mut Camera), With<DrawsScreenValues>>,
-    parts: Query<&Visibility, With<MadeScreen>>,
+    mut own: Query<(&mut Projection, &mut Camera, &RenderLayers), With<DrawsScreenValues>>,
+    parts: Query<(&Visibility, &RenderLayers), With<MadeScreen>>,
 ) {
-    let (Ok(lens), Ok((mut projection, mut camera))) = (lens.single(), third.single_mut()) else { return };
-    let awake = parts.iter().any(|v| *v != Visibility::Hidden);
-    if camera.is_active != awake {
-        camera.is_active = awake;
-    }
-    if awake {
-        *projection = lens.clone();
+    let Ok(lens) = lens.single() else { return };
+    for (mut projection, mut camera, layer) in &mut own {
+        let awake = parts.iter().any(|(v, on)| *v != Visibility::Hidden && on == layer);
+        if camera.is_active != awake {
+            camera.is_active = awake;
+        }
+        if awake {
+            *projection = lens.clone();
+        }
     }
 }
 
-/// The screen's glow, edge smoothing and tone curve stand on the last camera to draw the parts: the third while it is awake, the
-/// scene camera otherwise; on neither while Settings K is off.
+/// The screen's glow, edge smoothing and tone curve stand on the last camera to draw the parts: the fourth while it is awake, else
+/// the third, else the scene camera; on none of the Diamond cameras while Settings K is off.
 fn lend(
     In(effects): In<bool>,
     scene: Query<(Entity, Option<&Bloom>, Option<&Fxaa>, &Tonemapping), (With<SceneCamera>, Without<DrawsScreenValues>)>,
-    third: Query<(Entity, &Camera, Option<&Bloom>, Option<&Fxaa>, &Tonemapping, &DrawsScreenValues)>,
+    own: Query<(Entity, &Camera, Option<&Bloom>, Option<&Fxaa>, &Tonemapping, &DrawsScreenValues)>,
     mut c: Commands,
 ) {
-    let (Ok((scene, scene_bloom, scene_fxaa, scene_tone)), Ok((third, camera, third_bloom, third_fxaa, third_tone, draws))) = (scene.single(), third.single()) else { return };
-    if draws.glow != effects {
-        c.entity(third).try_insert(DrawsScreenValues { glow: effects });
+    let Ok((scene, scene_bloom, scene_fxaa, scene_tone)) = scene.single() else { return };
+    let mut holders = vec![(scene, scene_bloom, scene_fxaa, *scene_tone)];
+    // (the last awake of them by its place in the frame)
+    let mut last = (scene, 0);
+    for (entity, camera, bloom, fxaa, tone, draws) in &own {
+        holders.push((entity, bloom, fxaa, *tone));
+        let place = 1 + u8::from(draws.front);
+        if camera.is_active && place > last.1 {
+            last = (entity, place);
+        }
+        if !draws.front && draws.glow != effects {
+            c.entity(entity).try_insert(DrawsScreenValues { glow: effects, front: false });
+        }
     }
-    let (from, to, bloom, fxaa, tone, there) = if camera.is_active {
-        (scene, third, scene_bloom, scene_fxaa, *scene_tone, *third_tone)
-    } else {
-        (third, scene, third_bloom, third_fxaa, *third_tone, *scene_tone)
-    };
     if !effects {
-        c.entity(third).remove::<(Bloom, Fxaa)>().try_insert(Tonemapping::None);
+        for (entity, ..) in &own {
+            c.entity(entity).remove::<(Bloom, Fxaa)>().try_insert(Tonemapping::None);
+        }
         return;
     }
-    if let Some(bloom) = bloom {
-        c.entity(to).try_insert(bloom.clone());
-        c.entity(from).remove::<Bloom>();
-    }
-    if let Some(fxaa) = fxaa {
-        c.entity(to).try_insert(fxaa.clone());
-        c.entity(from).remove::<Fxaa>();
-    }
-    if tone != Tonemapping::None && there == Tonemapping::None {
-        c.entity(to).try_insert(tone);
-        c.entity(from).try_insert(Tonemapping::None);
+    let to = last.0;
+    let there = holders.iter().find(|h| h.0 == to).map_or(Tonemapping::None, |h| h.3);
+    for (from, bloom, fxaa, tone) in holders {
+        if from == to {
+            continue;
+        }
+        if let Some(bloom) = bloom {
+            c.entity(to).try_insert(bloom.clone());
+            c.entity(from).remove::<Bloom>();
+        }
+        if let Some(fxaa) = fxaa {
+            c.entity(to).try_insert(fxaa.clone());
+            c.entity(from).remove::<Fxaa>();
+        }
+        if tone != Tonemapping::None && there == Tonemapping::None {
+            c.entity(to).try_insert(tone);
+            c.entity(from).try_insert(Tonemapping::None);
+        }
     }
 }
 
@@ -619,6 +662,28 @@ mod tests {
         assert!(world.get::<Hdr>(third).is_some() && *world.get::<Msaa>(third).expect("msaa") == Msaa::Off);
         assert_eq!(TO_SCREEN_BETWEEN, (Node3d::StartMainPass, Node3d::MainOpaquePass));
         assert_eq!(TO_LIGHT_BETWEEN, (Node3d::MainTransparentPass, Node3d::EndMainPass));
+    }
+
+    /// D-2340: a card of draw type 1 is drawn by a camera of its own after the standing glow, so it takes and gives none of it.
+    #[test]
+    fn a_card_over_the_pokemon_is_drawn_after_the_glow() {
+        assert_eq!((layer_of(true, false), layer_of(true, true), layer_of(false, false)), (FRONT_LAYER, SCREEN_LAYER, SCREEN_LAYER));
+        let mut world = World::new();
+        let third = world.spawn(third_camera(Handle::default())).id();
+        let front = world.spawn(front_camera(Handle::default())).id();
+        let bent = world.spawn(crate::bend_layer::second_camera(Handle::default())).id();
+        let order = |e: Entity| world.get::<Camera>(e).expect("a camera").order;
+        assert!(order(third) < order(front) && order(front) < order(bent) && order(bent) < 0);
+        assert!(!world.get::<DrawsScreenValues>(front).expect("screen values").glow);
+        assert_eq!(world.get::<RenderLayers>(front), Some(&RenderLayers::layer(FRONT_LAYER)));
+        // (the screen's own glow and tone curve go with the last camera to draw)
+        use bevy::ecs::system::RunSystemOnce;
+        world.spawn((SceneCamera, Tonemapping::None, Bloom { intensity: 0.08, ..Bloom::NATURAL }, Fxaa::default()));
+        for camera in [third, front] {
+            world.get_mut::<Camera>(camera).expect("a camera").is_active = true;
+        }
+        world.run_system_once_with(lend, true).expect("runs");
+        assert!(world.get::<Bloom>(front).is_some() && world.get::<Fxaa>(front).is_some() && world.get::<Bloom>(third).is_none());
     }
 
     #[test]
