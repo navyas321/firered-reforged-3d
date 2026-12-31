@@ -1599,10 +1599,12 @@ pub(super) fn note_zone_level(made: &mut MadeWater, zone: &str, points: &[Vec3],
     }
 }
 
-/// The cells (cell x, z spans x to x + 1) whose middle lies in one of the triangles, seen from above. A middle on an edge two
-/// triangles share (a cell's own diagonal) is one of theirs; on one side of an edge only, so that a slope's edge takes no cell past it.
+/// The cells (cell x, z spans x to x + 1) that lie wholly under the triangles, seen from above: the far sea is left out over those
+/// alone and reaches under every edge of the zone's sheet. By a cell's middle, a cell the sheet covered half of was left out and the
+/// half beside it showed the bed (Route 13's brown slivers, BUG-5e1a7c5e).
 pub(super) fn cells_under(positions: &[[f32; 3]], triangles: &[u32]) -> std::collections::HashSet<(i32, i32)> {
-    let mut cells = std::collections::HashSet::new();
+    const AT: [f32; 5] = [0.02, 0.26, 0.5, 0.74, 0.98];
+    let mut hit: HashMap<(i32, i32), u32> = HashMap::new();
     for t in triangles.chunks_exact(3) {
         let Some(mut p) = t.iter().map(|&i| positions.get(i as usize).map(|p| [p[0], p[2]])).collect::<Option<Vec<_>>>() else { continue };
         let side = |a: [f32; 2], b: [f32; 2], q: [f32; 2]| (b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0]);
@@ -1617,88 +1619,20 @@ pub(super) fn cells_under(positions: &[[f32; 3]], triangles: &[u32]) -> std::col
         let ((x0, x1), (z0, z1)) = (ends(0), ends(1));
         for z in z0..z1 {
             for x in x0..x1 {
-                let q = [x as f32 + 0.5, z as f32 + 0.5];
-                let within = |a: [f32; 2], b: [f32; 2]| {
-                    let s = side(a, b, q);
-                    s > 1e-4 || (s >= -1e-4 && (b[1] < a[1] || (b[1] == a[1] && b[0] > a[0])))
-                };
-                if within(p[0], p[1]) && within(p[1], p[2]) && within(p[2], p[0]) {
-                    cells.insert((x, z));
+                for (i, dz) in AT.iter().enumerate() {
+                    for (k, dx) in AT.iter().enumerate() {
+                        let q = [x as f32 + dx, z as f32 + dz];
+                        if (0..3).all(|e| side(p[e], p[(e + 1) % 3], q) >= -1e-4) {
+                            *hit.entry((x, z)).or_default() |= 1 << (i * 5 + k);
+                        }
+                    }
                 }
             }
         }
     }
-    cells
+    hit.into_iter().filter(|(_, bits)| *bits == (1 << 25) - 1).map(|(cell, _)| cell).collect()
 }
 
-/// The map of a made foam file: `letsgo/route22_foam.glb` is the foam of `route22`.
-pub(super) fn foam_file(path: &str) -> Option<&str> {
-    path.rsplit(['/', '\\']).next()?.strip_suffix(".glb")?.strip_suffix("_foam")
-}
-/// The map and the kind of a made water file: `letsgo/route20_water.glb` is the sea sheet of `route20` (false), `..._bed.glb` its bed (true).
-pub(super) fn water_file(path: &str) -> Option<(&str, bool)> {
-    let name = path.rsplit(['/', '\\']).next()?.strip_suffix(".glb")?;
-    name.strip_suffix("_water").map(|m| (m, false)).or_else(|| name.strip_suffix("_bed").map(|m| (m, true)))
-}
-/// Whether a scene file is a made water's bed (`<map>_bed.glb`): the ground seen through the water, which takes no shadow.
-pub(super) fn bed_takes_no_shadow(path: &str) -> bool {
-    matches!(water_file(path), Some((_, true)))
-}
-/// Notes the material of each made sea sheet and bed as `swap` gives it (first one of a map's file wins).
-pub(super) fn record_made_water(
-    mut c: Commands,
-    new: Query<(Entity, Option<&MeshMaterial3d<FieldMaterial>>, Option<&MeshMaterial3d<StandardMaterial>>), Or<(Added<LgSeen>, Added<MeshMaterial3d<StandardMaterial>>)>>,
-    parents: Query<&ChildOf>,
-    roots: Query<&SceneRoot>,
-    stood: Query<&super::zone_scene::Stood>,
-    shapes: Query<&Mesh3d>,
-    places: Query<&GlobalTransform>,
-    mut made: ResMut<MadeWater>,
-    materials: Option<Res<Assets<FieldMaterial>>>,
-    meshes: Option<Res<Assets<Mesh>>>,
-) {
-    for (entity, field, standard) in &new {
-        let mut at = entity;
-        let mut path = None;
-        let mut zone = None;
-        for _ in 0..64 {
-            if let Ok(root) = roots.get(at) {
-                path = root.0.path().map(|p| p.without_label().to_string());
-                zone = stood.get(at).ok().map(|s| s.0.clone());
-                break;
-            }
-            match parents.get(at) {
-                Ok(parent) => at = parent.parent(),
-                Err(_) => break,
-            }
-        }
-        let Some(path) = path else { continue };
-        // fuchsia-pond-patch: the sand a made water is seen over takes no shadow, as the water takes none (`receives_shadows`): a building's hard shadow on the bed showed
-        // through the see-through sheet as a dark patch with straight edges.
-        if bed_takes_no_shadow(&path) {
-            c.entity(entity).try_insert(bevy::light::NotShadowReceiver);
-        }
-        note_made_water(&mut made, &path, field.map(|h| &h.0), standard.map(|h| &h.0));
-        // (only a sheet placed by the world runs on past its zone's edge with no line)
-        if let Some((zone, h, m)) = field.and_then(|h| Some((zone.as_ref()?, &h.0, materials.as_ref()?.get(&h.0)?))).filter(|(_, _, m)| m.extension.p.glass_edge.w > 0.5) {
-            note_zone_water(&mut made, zone, h, m.extension.p.kind);
-            // the sheet's height and the cells it covers, for the sea laid past the zone's edge
-            let name = zone.split(' ').next().unwrap_or_default();
-            let shape = shapes.get(entity).ok().and_then(|shape| meshes.as_ref()?.get(&shape.0));
-            let points = shape.and_then(|shape| shape.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3());
-            if m.extension.p.kind == KIND_WATER
-                && let (Some(shape), Some(points), Ok(seen), Ok(root)) = (shape, points, places.get(entity), places.get(at))
-            {
-                let world: Vec<Vec3> = points.iter().map(|p| seen.transform_point(Vec3::from(*p))).collect();
-                let file = root.affine().inverse();
-                let own: Vec<[f32; 3]> = world.iter().map(|p| file.transform_point3(*p).to_array()).collect();
-                let triangles: Vec<u32> = shape.indices().map_or_else(|| (0..own.len() as u32).collect(), |i| i.iter().map(|i| i as u32).collect());
-                note_zone_level(&mut made, name, &world, &triangles);
-                made.reach.entry(name.to_string()).or_default().extend(cells_under(&own, &triangles));
-            }
-        }
-    }
-}
 /// The water of a made zone's own sheet, for the sea carried past its `sea` sides. `stood` is the piece's `zone_scene::Stood` key
 /// (`<zone> <file> <x> <y> <z> ...`): the sheet is the water laid at the zone's origin; a placed thing's water is not the zone's sea.
 pub(super) fn note_zone_water(made: &mut MadeWater, stood: &str, field: &Handle<FieldMaterial>, kind: u32) {
