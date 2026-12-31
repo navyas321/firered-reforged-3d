@@ -172,6 +172,49 @@ def test_a_shaft_s_cover_is_its_shape_alone_and_the_third_picture_is_added(tmp_p
         assert abs(r - 100) <= 2 and a == 200      # (the resize rounds a step or two off)
 
 
+def test_a_tiling_card_wears_the_third_picture_its_program_reads_from_a_scene_s_file(tmp_path, monkeypatch):
+    """BUG-5e1a7bb5 (the S.S. Anne's sheets): the third picture their program multiplies in is a gradient that lies only with a
+    scene's effects, and their first two tile. It was looked for among the field's files alone and given to a clamped card
+    alone, so the sheets stood whole up to a straight top edge."""
+    from PIL import Image
+    from moves import made, lg_particles
+    romfs, world = tmp_path / 'romfs', tmp_path / 'world'
+    folder = romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a'
+    folder.mkdir(parents=True)
+    (folder / 'ef_a.ptcl').write_bytes(one_emitter())
+    scene = romfs / 'bin' / 'demo' / 'res' / 'effect' / 'ev'
+    scene.mkdir(parents=True)
+    (scene / 'ev.ptcl').write_bytes(b'the scene file')
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'one.json').write_text(json.dumps({'effects': [{'name': 'ef_a', 'file': 'bin/field/effect/particle/a/ef_a.ptcl'}]}))
+    two = [{'picture': 'net', 'slot': k, 'cells': 1, 'wrap': ['repeat', 'repeat']} for k in (0, 1)]
+    mask = {'picture': 'mask', 'slot': 2, 'cells': 1, 'wrap': ['repeat', 'repeat']}
+    mine, theirs = lg_particle.read(one_emitter()), lg_particle.read(one_emitter())
+    mine['emitters'][0].update(slots=list(two), unnamed=[(2, 7)])
+    mine['bntx'] = theirs['bntx'] = (0, 0)
+    theirs['pictures'] = {'mask': {}}
+    named = dict(mine, emitters=[dict(mine['emitters'][0], slots=[*two, mask])])
+    monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: theirs if data == b'the scene file' else named if more else mine)
+    monkeypatch.setattr(made, 'holders', lambda f, ids, elsewhere=None: {7: (str(scene / 'ev.ptcl'), 'mask')} if elsewhere else {})
+    places = [{'slide': [0.01, 0]}, {'slide': [0, 0.01]}, {'turn': [0, 3.1416, 0]}]
+    read = lg_particles.read
+    monkeypatch.setattr(lg_particles, 'read', lambda data, **kw: [dict(e, **({'places': places} if kw.get('places') else {})) for e in read(data, **kw)])
+
+    def export(m, r, wanted, out_dir, seen, saved):
+        for name, _form in wanted:
+            Image.new('RGBA', (8, 8), (200, 200, 200, 200)).save('%s/%s.png' % (out_dir, name))
+        return {(name, form): name for name, form in wanted}
+
+    monkeypatch.setattr(import_letsgo_effects, 'export_pictures', export)
+    made_effects.make(str(romfs), str(world), log=lambda line: None)
+    out = json.loads((world / 'effects.json').read_text())
+    assert 'ef_a' not in out['not_made']
+    e, = out['effects']['ef_a']['emitters']
+    third = e['picture']['third']
+    assert third['file'].endswith('mask.png') and 'join' not in third and 'colour_join' not in third, third
+    assert len(e['picture']['wrap']) == 3 and e['places'][2] == {'turn': [0, 3.1416, 0]}, e
+
+
 def test_a_mist_s_grain_takes_its_shape_from_the_sheet_of_another_file(tmp_path, monkeypatch):
     """A card whose first picture tiles (Pokemon Tower's mist: a soft noise) and whose shapes are a sheet of puffs that lies in
     another particle file: the puff is what is drawn, broken by the grain. The noise alone was drawn, a slab with straight edges."""

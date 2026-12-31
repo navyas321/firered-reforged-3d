@@ -43,6 +43,13 @@ def test_size_speed_and_direction():
     assert (e['radius'], e['position_random'], e['follows']) == ([10.0, 0.0, 10.0], 3.0, True)
 
 
+def test_the_spread_of_a_speed_along_its_direction_is_read():
+    way = [(0x968, 0.5), (0x970, 1.0)]
+    assert lg_particles.emitter('made', block(floats=way + [(0x978, 70.0)]))['spread'] == 70.0
+    assert 'spread' not in lg_particles.emitter('made', block(floats=way))
+    assert 'spread' not in lg_particles.emitter('made', block(floats=[(0x970, 1.0), (0x978, 70.0)])), 'no speed along it: nothing to throw'
+
+
 def test_the_tables_over_a_life_are_as_long_as_their_counts_say():
     floats = [(0x3c0 + 4 * i, v) for i, v in enumerate((1.0, 0.5, 0.0, 0.0, 0.2, 0.2, 0.2, 1.0))]
     floats += [(0x440 + 4 * i, v) for i, v in enumerate((0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.25))]
@@ -996,6 +1003,19 @@ def test_a_square_card_that_goes_along_its_flight_keeps_facing_the_eye():
         return lg_particles.emitter('made', block(bytes_=[(0x8aa, 5)], floats=[(0x9c0 + 4 * i, v) for i, v in enumerate(size)])).get('draw')
     assert draw((5.0, 5.0, 5.0)) is None
     assert draw((1.0, 8.0, 1.0)) == 'stretched'
+
+
+def test_a_square_or_wide_card_hung_along_its_flight_lies_along_it():
+    """BUG-5e1a7c53: FIRE PUNCH's and ICE PUNCH's burst. Its streaks (36 wide, 27 high) and flames (50 by 50) hang by 0.4 of
+    their height from their birth point, along their own height, and fly out from a circle. Stood to the eye, every one of them
+    hung above its point: a fan, with nothing under the fist. Laid along its flight, each hangs outward: a star."""
+    def draw(size, hang, speed):
+        return lg_particles.emitter('made', block(bytes_=[(0x8aa, 5)], floats=[(0xd4, hang), (0x964, speed)]
+                                                  + [(0x9c0 + 4 * i, v) for i, v in enumerate(size)])).get('draw')
+    assert draw((36.0, 27.0, 18.0), 0.8, 0.5) == 'stretched'
+    assert draw((50.0, 50.0, 50.0), 0.84, 0.5) == 'stretched'
+    assert draw((50.0, 50.0, 50.0), 0.0, 0.5) is None      # no hang: the flames seen right keep facing the eye
+    assert draw((50.0, 50.0, 50.0), 0.84, 0.0) is None     # it flies nowhere: no way to lie along
 
 
 def test_a_materials_picture_is_placed_as_its_scale_offset_and_wrap_say():
@@ -2583,3 +2603,73 @@ def test_a_child_born_on_a_turning_meshs_points_turns_with_it():
     for e, of in ((dict(shape='circle'), crest), (dict(shape='points'), {'mesh': {}, 'tilt_over': crest['tilt_over']}), (dict(shape='points'), None)):
         lg_particles.child(e, block(), 0, 300, [1.0, 1.0, 1.0], of)
         assert 'tilt_over' not in e, e
+
+
+def test_a_strip_whose_program_lays_its_picture_across_says_so():
+    """BUG-5e1a7bf6 (SUPERPOWER): an EP02 strip's own program takes the picture's across from the strip's side and its along from
+    the place along the strip; laid the other way each lightning cell lay sideways, a black needle."""
+    body = struct.pack('<8f', 0.0, 0.0, 0.0, 0.0, 0.0, 30.0, 0.0, 1.0) + bytes(16)
+    made_up = with_part(vfxb(block(), block()), b'EP02', body)
+    read = lg_particles.read(made_up)
+    assert read[0].get('trail') and 'lay' not in read[0]['trail']
+    across, along = 'SGT.F32 R1.x, vertex.attrib[0].w, {0, 0, 0, 0};\n', 'MOV.F R2.y, -vertex.attrib[1].w;\n'
+    for text, want in ((across + along, 'across'), (across, None), (along, None), (None, None), ('', None)):
+        e = {'trail': {'life': 1.0}}
+        lg_particles.lies_across(e, text)
+        assert e['trail'].get('lay') == want, text
+    e = {}
+    lg_particles.lies_across(e, across + along)
+    assert e == {}
+
+
+def test_superpower_s_and_karate_chop_s_strips_lie_along_their_pictures():
+    """BUG-5e1a7bf6 on Let's Go's own files."""
+    bolt = real_emitters('ew276', 'ew276_muzzle_under.ptcl')['Electric_Cylinder']
+    assert bolt['trail'].get('lay') == 'across' and bolt['draw'] == 'none'
+    chop = [e for f in ('ew002',) for name in sorted(os.listdir(os.path.join(game_files.named('FIRERED_LG_ROMFS'), 'bin', 'battle', 'waza', 'particle', f)))
+            for e in real_emitters(f, name).values() if e['name'] == 'tail']
+    assert chop and all(e['trail'].get('lay') == 'across' for e in chop)
+
+
+def test_a_flicker_is_read_where_the_program_takes_it():
+    """BUG-5e1a7bf6 (SUPERPOWER's chips stood whole): the emitter's own flicker of size and alpha."""
+    words = dict(floats=[(0xe0, 0.8), (0xe8, 6.0), (0xf0, 1.0)])
+    said = lambda *bytes_: block(bytes_=list(bytes_), **words)
+    read = lg_particles.read(vfxb(said((0x9e5, 1), (0x9e7, 8)), block()))
+    assert 'flicker' not in read[0], 'no program takes it'
+    def held(b, text='LDB.F32 R0, buf6[224];'):
+        e = {}
+        lg_particles.flickers(e, b, text)
+        return e.get('flicker')
+    assert held(said((0x9e5, 1), (0x9e7, 8))) == {'depth': 0.8, 'cycle': 6.0, 'chance': 1.0, 'start': 0.0, 'wave': 'cosine', 'size': True}
+    assert held(said((0x9e4, 1), (0x9e7, 16))) == {'depth': 0.8, 'cycle': 6.0, 'chance': 1.0, 'start': 0.0, 'wave': 'saw', 'alpha': True}
+    assert held(said((0x9e4, 1), (0x9e5, 1), (0x9e7, 32)))['wave'] == 'square'
+    assert held(said((0x9e5, 1), (0x9e6, 1), (0x9e7, 8))) is None, 'the second pair of numbers is not traced'
+    assert held(said((0x9e5, 1), (0x9e7, 8)), 'ADD.F R0, R1, R2;') is None and held(said((0x9e5, 1), (0x9e7, 8)), None) is None
+    assert held(block(bytes_=[(0x9e5, 1), (0x9e7, 8)])) is None, 'no cycle: nothing flickers'
+
+
+def test_superpower_s_chips_flicker_and_its_bolt_takes_none():
+    """BUG-5e1a7bf6 on Let's Go's own files."""
+    held = real_emitters('ew276', 'ew276_muzzle_under.ptcl')
+    assert held['tubu']['flicker']['size'] and held['tubu']['flicker']['depth'] == 0.8
+    assert 'flicker' not in held['Electric_Cylinder']
+
+
+def test_fire_spins_glow_is_one_to_a_band():
+    """BUG-5e1a7c2f on Let's Go's own file."""
+    held = real_emitters('ew083', 'ew083_fire_storm_p.ptcl')
+    assert held['Emitter1']['duration'] == 2 and held['ring_wind']['duration'] == 42
+
+
+def test_digs_heap_stands_in_equal_parts():
+    """BUG-5e1a7c27 on Let's Go's own file."""
+    held = real_emitters('ew091', 'ew091_in_ground.ptcl')
+    assert held['rock_l_back2']['parts'] == 5 and held['rock_l_front2']['parts'] == 5
+
+
+def test_the_ring_of_fire_spin_says_its_rim():
+    """BUG-5e1a7c2f on Let's Go's own file."""
+    held = real_emitters('ew083', 'ew083_fire_storm_p.ptcl')
+    assert held['ring_wind']['lit_rim'] == [0.0, 1.0, 1.0, 2.5] and held['ring_wind']['combine'] == 'colour'
+    assert 'lit_rim' not in held['Emitter1']
