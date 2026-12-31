@@ -702,13 +702,19 @@ const WARM_MODEL_PICTURES: u32 = 90;
 /// A warmed model's pipelines are asked in its first picture and seen as building from the next.
 const WARM_PICTURES_TO_JUDGE: u32 = 4;
 
+/// Whether a look waits for the model `file`: one that is held and neither in hand nor failed. A file nobody holds is never
+/// warmed, so a wait for it would never end.
+fn still_coming(held: &HeldModels, file: &str, failed: bool) -> bool {
+    held.0.contains_key(file) && !held.1.contains(file) && !failed
+}
+
 /// No move is begun with a part missing that is still coming (as a battle's ground, BUG-5e1a7c72): a made move's look waits at its
 /// first moment until each of its models' drawing is in hand. A model whose file failed to load is not coming.
 pub(super) fn hold_for_parts(held: Res<HeldModels>, server: Res<AssetServer>, mut director: ResMut<battle_director::Director>) {
     let coming = director.player.look.as_ref().filter(|l| l.t == 0.).and_then(|l| made_move::plays(&l.move_id, l.charging)).is_some_and(|made| {
         made.files_drawn().1.iter().any(|file| {
             let scene: Option<Handle<Scene>> = server.get_handle(GltfAssetLabel::Scene(0).from_asset(format!("letsgo_effects/{file}")));
-            !held.1.contains(*file) && !scene.is_some_and(|s| server.load_state(&s).is_failed())
+            still_coming(&held, file, scene.is_some_and(|s| server.load_state(&s).is_failed()))
         })
     });
     if director.player.parts_coming != coming {
@@ -1154,6 +1160,17 @@ mod moves_stage_tests {
 
     /// BUG-5e1a7c64: JUMP KICK's foot was unseen for its whole life at its first use (a reading of the film's log: two views short
     /// of a pipeline through the hit, none ahead of the move or after it). The move's model is among those warmed.
+    #[test]
+    fn a_file_nobody_holds_holds_no_look() {
+        let mut held = HeldModels::default();
+        assert!(!still_coming(&held, "models/wing.glb", false), "nobody holds it");
+        held.0.insert("models/wing.glb".into(), HashMap::new());
+        assert!(still_coming(&held, "models/wing.glb", false));
+        assert!(!still_coming(&held, "models/wing.glb", true), "failed: not coming");
+        held.1.insert("models/wing.glb".into());
+        assert!(!still_coming(&held, "models/wing.glb", false), "in hand");
+    }
+
     #[test]
     fn jump_kick_s_foot_is_among_the_models_warmed() {
         let made = made_move::Made::parse(r#"{"format":1,"move":{"rate":60,"end":133,"steps":[{"at":25,"to":84,"do":"model","handle":11,"file":"ew026_foot_u.gfbmdl"}]},
