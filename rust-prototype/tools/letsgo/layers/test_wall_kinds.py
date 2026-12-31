@@ -175,3 +175,11 @@ def test_the_south_wall_tiles_are_marked():
     place = rock_place(['.......', 'XXXXXXX'], {(0, 1): 0x35B, (1, 1): 0x35C, (2, 1): 0x335, (3, 1): 0x79, (4, 1): 0x7A, (5, 1): 0x71})
     place['tilesets'] = ['primary/general', 'secondary/sevii_islands_123']
     assert wall_kinds.face_rows(place, ['.......', '#######']) == ['       ', 'UUUUU  ']
+
+
+def test_fire_red_s_rim_rock_over_water_is_marked():
+    """0x10F and its two cut corners, shut; a south wall's tile and an open cell are none (BUG-5e1a7c25, rule R)."""
+    place = dict(tilesets=['primary/general', 'secondary/sevii_islands_45'], stone_metatiles=[0x10F, 0x117, 0x11F, 0x079],
+                 cells=[0x117 | 0x400, 0x10F | 0x400, 0x11F | 0x400, 0x079 | 0x400, 0x10F])
+    assert wall_kinds.rim_rows(place, ['####.']) == ['RRR  ']
+

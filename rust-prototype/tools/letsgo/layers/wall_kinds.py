@@ -157,6 +157,20 @@ def face_rows(place, cells):
     return [''.join('U' if c == '#' and key(z * width + x) in FACE_PICTURES else ' ' for x, c in enumerate(row)) for z, row in enumerate(cells)]
 
 
+# FireRed's rim rock over water, looked at in FireRed's pictures: the pale top of a mass at its north edge, and its two cut corners
+RIM_PICTURES = {('primary/general', m) for m in (0x10f, 0x117, 0x11f)}
+
+
+def rim_rows(place, cells):
+    """Rows like the zone's `cells`: 'R' on a shut cell of one of FireRed's rim-rock tiles over water, else ' '."""
+    tilesets, width = place.get('tilesets') or (), len(cells[0])
+
+    def key(index):
+        tile = place['cells'][index] & METATILE
+        return (tilesets[tile >= SECONDARY], tile) if len(tilesets) > (tile >= SECONDARY) else None
+    return [''.join('R' if c == '#' and key(z * width + x) in RIM_PICTURES else ' ' for x, c in enumerate(row)) for z, row in enumerate(cells)]
+
+
 def skied(place, zone):
     """`zone` with each shut cell FireRed draws as open sky outside it (' ' in its cells and walls): no floor and nothing standing there, so no
     mass of rock is raised where the place stands in the sky (open_sky.py)."""
