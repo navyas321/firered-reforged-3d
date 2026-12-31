@@ -33,8 +33,10 @@ mod pc_smoke;
 mod teleporter_screen;
 mod ferry_screen;
 mod ss_anne_screen;
+mod push_pose;
 mod truck_draw;
 mod desk_egg;
+mod desk_egg_shape;
 mod battle_director;
 mod battle_flow_smoke;
 mod battle_sight;
@@ -1901,6 +1903,7 @@ fn update_systems(app: &mut App) {
         .add_systems(Update, heal_screen::update.after(models::update))
         .add_systems(Update, move_look::hold_look_files.before(move_look::warm))
         .add_systems(Update, move_look::warm)
+        .add_systems(Update, made_play::warm_models.after(move_look::hold_look_files))
         .add_systems(Update, move_look::widen_grey_pictures)
         .add_systems(Update, (battle_stage::sync, battle_stage::hold_reveal).chain().after(battle_director::run).before(battle_stage::update).before(move_look::body).before(models::update))
         .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
@@ -1931,6 +1934,7 @@ fn update_systems(app: &mut App) {
         .add_systems(Update, teleporter_screen::update.after(models::update))
         .add_systems(Update, ss_anne_screen::update.after(models::update))
         .add_systems(Update, truck_draw::update.after(models::update))
+        .add_systems(PostUpdate, push_pose::update.after(bevy::app::AnimationSystems).before(bevy::transform::TransformSystems::Propagate))
         .add_systems(Update, desk_egg::update.after(models::update))
         .add_systems(Update, ferry_screen::update.after(presentation::animate).after(battle_stage::camera))
         .add_systems(Update, roam_smoke::check)

@@ -320,8 +320,10 @@ def emitter(name, block):
     # The block says which of the two an alpha is, the table over the life (2 or 3) or the one value beside (0, at 0x99e): where it says
     # the one value, what the table holds is a leftover (the same bytes say it for the colours: 0 at 0x99c is where no colour table is
     # written, in all 2,595 emitters). HYDRO PUMP's hit: its big star is 0.65 see-through, and its table's one key says 1.
-    # (A one value of 0 is left as read: an emitter that would not be seen at all, not yet read against the game.)
-    if block[0x99e] == 0 and _f(block, 0x9ac) > 0:
+    # A one value of 0 is one too where the program cuts (alpha expression 2: twice what the particle's and the pictures' alphas pass
+    # one): only where the two pictures add up past one does it show, the dot's own shape (HYPER BEAM's sparks were square plates
+    # under a table's 1). Without that word it is left as read: an emitter that would not be seen at all, not yet read.
+    if block[0x99e] == 0 and (_f(block, 0x9ac) > 0 or block[0x8f9] == 2):
         e['alpha'] = [[0.0, _f(block, 0x9ac)]]
     second = _three(block, 0x9b0)                       # white is the usual, black what an unset block holds
     if second not in ([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]):
@@ -1160,9 +1162,10 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                 turned(stand(made, block), block)
                 plane(made, block)
                 kept_going(made, block)
-            elif goes_on and not block[ONCE] and made.get('count', 0) > 0 and 'born_of' not in made:
+            elif goes_on and not block[ONCE] and (made.get('count', 0) > 0 or made.get('per_unit')) and 'born_of' not in made:
                 made['loop'] = True
-                made['duration'] = made['every']
+                if 'every' in made:     # (one fired by the way it goes holds no count by the frame: its way bears on)
+                    made['duration'] = made['every']
                 if 'stand' in ON:
                     turned(stand(made, block), block)
             elif 'stand' in ON:

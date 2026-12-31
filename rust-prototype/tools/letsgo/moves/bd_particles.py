@@ -1442,6 +1442,62 @@ def pushed(bundles, material, tree, floats, controller, images):
     return made, held, name, linear
 
 
+MOVES_PICTURE = ('at', 'slide', 'chance')                       # what of `places_of` a still baked picture cannot hold
+RIDES = ('times', 'times_step', 'chance', 'slide', 'turn')      # said alike, a further picture is joined to the first
+
+
+def shifted(layer, across, down, x, y):
+    """`layer`, tiled `across` by `down` times over the first picture, read `x` and `y` of the first further along (the second starts
+    elsewhere than the first: spinLine_prim's by 0.05 down)."""
+    from PIL import ImageChops
+    w, h = layer.size
+    return ImageChops.offset(layer, round(x * across * w), round(y * down * h))
+
+
+def moving_forms(bundles, material, tree, floats, steers, first, name, wrap, apart, further, sheet):
+    """A part whose controller says a start, a chance or a slide on a picture it wears (moves/FORM.md, `places`): {its picture's name,
+    the pictures held apart from it, each one's place and wraps}, nothing baked still. `'unread'` where the player has no form for how
+    its pictures join, and None where nothing moves. `first` is the first picture, `name` its name, `wrap` its texture's."""
+    envs = dict(tree['m_SavedProperties']['m_TexEnvs'])
+    bound = lambda k: (envs.get('_Texture%d' % k) or {}).get('m_Texture', {}).get('m_PathID')
+    joined = [int(n[-1]) for n in multiplied(floats, (apart, further))
+              if bound(int(n[-1])) and bundles.ref(material, envs[n]['m_Texture'])]
+    held = [k for k in (apart, further) if k and bound(k)]
+    said = places_of(steers)
+    if not any(said[k].get(a) for k in (0, *joined, *held) for a in MOVES_PICTURE):
+        return None
+    rides = all(said[k].get(a) == said[0].get(a) for k in joined for a in RIDES)
+    wraps_of = lambda k: [WRAP_WORDS[w] for w in placing(envs['_Texture%d' % k], bundles.ref(material, envs['_Texture%d' % k]['m_Texture']).read())[2]]
+    if rides:
+        _, layers = layers_of(bundles, material, tree, floats, (apart, further))
+        moved_by = []
+        for n, k in enumerate(joined):
+            off = [a - b for a, b in zip(said[k].get('at', (0.0, 0.0)), said[0].get('at', (0.0, 0.0)))]
+            if off != [0.0, 0.0]:
+                layer, times, *blends = layers[n]
+                layers[n] = (shifted(layer, *times, *off), times, *blends)
+                moved_by.append('%g,%g' % tuple(off))
+        if layers:
+            first = combined(first, layers)
+            name += layers_of(bundles, material, tree, floats, (apart, further))[0] + ''.join('-at' + m for m in moved_by)
+        others, slots = [], held
+    else:
+        if held or len(joined) > 2:     # (the sphere map's picture is told by its position: a layer beside it has none left)
+            return 'unread'
+        others, slots = joined, joined
+    out = {'texture': (name, first), 'places': [said[0]] + [said[k] for k in slots], 'wraps': [[WRAP_WORDS[w] for w in wrap]] + [wraps_of(k) for k in slots], 'apart': []}
+    # On a sheet of cells the game's program lays all of it on the place in the whole sheet, the cell already in that place
+    # (FxSystem/Particle, the vertex program): the pictures' places are not the cell's own.
+    if sheet.get('enabled') and (sheet.get('tilesX', 1), sheet.get('tilesY', 1)) != (1, 1):
+        out['on_sheet'] = True
+    for k in slots:
+        one = apart_of(bundles, material, tree, floats, k)
+        if not one:
+            return 'unread'
+        out['apart'].append(one)
+    return out
+
+
 def mesh_of(pos, uv, tris, colours=()):
     """A mesh particle's mesh as the made file holds it, from Unity's own values: in our right-handed space, the picture's
     points from its top, `tris` in one list; `colours`: the points' own, r g b a each (bytes or shares of one), which the
@@ -1733,6 +1789,7 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
     wraps = {}                                          # a first picture's texture wraps (across, down), by its name
     flow_only = set()                                   # game objects left out: nothing of ours can colour them
     apart_laid = {}                                     # a joined picture whose further ones are steered each by itself
+    movings = {}                                        # a part whose controller starts or slides its pictures (`moving_forms`)
     from . import lg_particles                          # (it imports this module)
     controllers, pushes = {}, {}                        # a game object's `MaterialController`; what a pushed part wears
     for o in bundles.of_type('MonoBehaviour'):
@@ -1819,6 +1876,22 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
                         apart_laid[t['m_GameObject']['m_PathID']] = image, layers, own
                 image = combined(image, layers)
             picture = held.m_Name + suffix + more
+            steers = controllers.get(t['m_GameObject']['m_PathID'])
+            if steers and t['m_GameObject']['m_PathID'] not in pushes and t.get('m_RenderMode') in (0, 1, 4) and combiner_of(floats) != 'dissolve_tex01_col_multi':
+                first = picture_of(picture_held(held), floats)[1]
+                first = placed(first, scale, offset, wrap) if moved else first
+                forms = moving_forms(bundles, material, tree, floats, steers, first, held.m_Name + suffix, own_wrap, apart, further,
+                                     sheets.get(t['m_GameObject']['m_PathID']) or {})
+                if forms:
+                    movings[t['m_GameObject']['m_PathID']] = forms
+                    if forms != 'unread':
+                        picture, image = forms['texture']
+                        apart_laid.pop(t['m_GameObject']['m_PathID'], None)
+                        aparts.pop(t['m_GameObject']['m_PathID'], None)
+                        furthers.pop(t['m_GameObject']['m_PathID'], None)
+                        for slot, held_one in zip((aparts, furthers), forms['apart']):
+                            images.setdefault(held_one[0], held_one[1])
+                            slot[t['m_GameObject']['m_PathID']] = [held_one[0], *held_one[2:]]
             wraps[picture] = own_wrap
             linear = getattr(held, 'm_ColorSpace', 1) == 0      # Unity: 0 its values are linear ones
             images.setdefault(picture, image)
@@ -1860,7 +1933,10 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             part = None
         elif made.get('combine') == 'dissolve':  # its pictures are not all there: the move is held
             made['unread'] = sorted({*made.get('unread', ()), 'combiner dissolve_tex01_col_multi'})
-        if part and picture and renderer and renderer.get('m_RenderMode') in (0, 1, 4) and (part[0] or (part[1], part[2]) != (1, 1)):
+        moving = movings.get(t['m_GameObject']['m_PathID'])
+        if moving == 'unread':
+            made['unread'] = sorted({*made.get('unread', ()), 'picture scroll'})
+        if part and picture and (not moving or moving == 'unread') and renderer and renderer.get('m_RenderMode') in (0, 1, 4) and (part[0] or (part[1], part[2]) != (1, 1)):
             turn, sx, sy = part
             sheet = t.get('UVModule') or {}
             across, down = (sheet.get('tilesX', 1), sheet.get('tilesY', 1)) if sheet.get('enabled') else (1, 1)
@@ -1897,6 +1973,10 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
         if three and picture and fires(made):
             made['apart'], made['further'], made['places'], made['wraps'] = three
             made['places_by_life'] = True
+        if picture and moving and moving != 'unread' and fires(made):
+            made['places'], made['wraps'], made['places_by_life'] = moving['places'], moving['wraps'], True
+            if moving.get('on_sheet'):
+                made['places_on_sheet'] = True
         if picture and t['m_GameObject']['m_PathID'] in pushes:
             made.update(pushes[t['m_GameObject']['m_PathID']])
             made['unread'] = [u for u in made.get('unread', ()) if u != 'picture scroll']

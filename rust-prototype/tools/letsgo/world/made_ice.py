@@ -176,6 +176,17 @@ def pale_picture(tone=(1, 1, 1)):
     return out.point([round(v * t) for t in tone for v in range(256)]).convert('RGBA')
 
 
+def band_picture():
+    """FireRed's band of a pale floor is mottled (tile 0x281): the pale stone at BAND, its flecks darker and lighter than its own ground."""
+    picture = pale_picture(BAND).convert('RGB')
+    rng = random.Random(29)
+    draw = ImageDraw.Draw(picture)
+    for _ in range(900):
+        x, y, wide = rng.randrange(SIZE), rng.randrange(SIZE), rng.randrange(2, 5)
+        draw.ellipse((x, y, x + wide, y + wide), fill=rng.choice(((132, 132, 122), (146, 146, 134), (188, 188, 174), (200, 200, 186))))
+    return picture.convert('RGBA')
+
+
 def pale_material(tone=(1, 1, 1)):
     """(model of the material `stone_pale`, its settings, {name: picture})."""
     model, settings = _model([_entry('stone_pale', [('Texture01', 'stone_pale')])])

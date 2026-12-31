@@ -16,6 +16,14 @@ use crate::{collision, Cell, Collision, Game, World};
 
 /// GetWalkSlowerMovementAction: the boulder (and the player walking in place) take 32 frames.
 pub const PUSH_FRAMES: u8 = 32;
+/// The dock's truck is heavier than a boulder: its push is long enough to be seen to start, roll and come to rest (BUG-5e1a7c71, the owner:
+/// "still looks janky"; our own thing, FireRed has no such truck to push).
+pub const TRUCK_PUSH_FRAMES: u8 = 90;
+
+/// The frames the thing with this script walks its one cell in.
+pub fn push_frames(script: &str) -> u8 {
+    if script == crate::mew_truck::TRUCK_SCRIPT { TRUCK_PUSH_FRAMES } else { PUSH_FRAMES }
+}
 /// MB_CAVE_DOOR, the one non-animated door (MetatileBehavior_IsNonAnimDoor): a boulder is not pushed onto it.
 const MB_CAVE_DOOR: u16 = 0x60;
 /// The sound of the push (SE_M_STRENGTH).
@@ -23,7 +31,9 @@ pub const PUSH_SOUND: &str = "SE_M_STRENGTH";
 
 /// The pace (cells a second) RED walks in place at while he pushes (Task_BumpBoulder: in place for as long as the thing walks); None else.
 pub fn push_pace(game: &Game) -> Option<f32> {
-    (game.pushing > 0).then(|| crate::gait::step_pace(1.0, u16::from(PUSH_FRAMES)))
+    // The dock's truck rolls on out of his hands: there the push is over for him, with the truck still on its way.
+    let gone = game.map == crate::mew_truck::DOCK && crate::mew_truck::roll(f32::from(TRUCK_PUSH_FRAMES.saturating_sub(game.pushing)) / f32::from(TRUCK_PUSH_FRAMES)) > crate::mew_truck::HANDS;
+    (game.pushing > 0 && !gone).then(|| crate::gait::step_pace(1.0, u16::from(PUSH_FRAMES)))
 }
 
 impl Game {
@@ -56,7 +66,7 @@ impl Game {
         self.leaving_seen = boulder.leaving.map(|l| (at, l));
         self.facing = d;
         self.continuous = false;
-        self.pushing = PUSH_FRAMES;
+        self.pushing = push_frames(&boulder.script);
         self.pending_push = Some((at, d));
         true
     }

@@ -89,7 +89,7 @@ def maker_code(root=None):
     named, todo = {}, []
     for base, _, names in os.walk(root):
         for n in names:
-            if not n.endswith('.py') or n.startswith('test_') or n == 'conftest.py':
+            if not n.endswith('.py') or n.startswith('test_') or n in ('conftest.py', 'par.py'):      # par.py: the queue, no made file
                 continue
             path = os.path.join(base, n)
             stem = os.path.basename(base) if n == '__init__.py' else n[:-3]
@@ -4158,11 +4158,17 @@ def boulder_blocks(zone):
     if zone.get('kind') == 'cave':      # a cave: FireRed's drawn boulders alone, one beside the wall too (BUG-5e1a7c05)
         walked = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '# ~'
         sides = ((1, 0), (-1, 0), (0, 1), (0, -1))
-        left = [(x, z) for x, z, _, _ in zone.get('boulders', ()) if cells[z][x] == '#']
-        found = [(x, z) for x, z in left if any(walked(x + a, z + b) for a, b in sides)]
-        for x, z in found:      # and one behind it, in a corner of the wall (grows as it goes; BUG-5e1a7c2b): nearest the floor first
-            found += [(x + a, z + b) for a, b in sides if (x + a, z + b) in left and (x + a, z + b) not in found]
-        return [({(x, z)}, x, z, 1) for x, z in found]
+        left = [({(x + i, z + k) for i in range(wide) for k in range(deep)}, x, z, wide)
+                for x, z, wide, deep in zone.get('boulders', ()) if cells[z][x] == '#']
+        by_cell = {c: rock for rock in left for c in rock[0]}
+        found = [rock for rock in left if any(walked(x + a, z + b) for x, z in rock[0] for a, b in sides)]
+        for rock in found:      # and one behind it, in a corner of the wall (grows as it goes; BUG-5e1a7c2b): nearest the floor first
+            for a, b in sides:
+                for x, z in sorted(rock[0]):
+                    other = by_cell.get((x + a, z + b))
+                    if other and other not in found:
+                        found.append(other)
+        return found
     if not walls or zone.get('kind') not in ('town', 'route'):
         return []
     shut = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#'}
@@ -4286,7 +4292,7 @@ def mounds(zone, kind, pieces, log):
     slate = {tuple(c) for c in zone.get('slate', ())}
     cells = zone.get('cells', []) if lone else []
     open_at = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '# ~'
-    stones = {(b[1], b[2]) for b in boulder_blocks(zone)} if lone and zone.get('kind') == 'cave' else set()
+    stones = {(b[1], b[2]): b for b in boulder_blocks(zone)} if lone and zone.get('kind') == 'cave' else {}
     first_rock = len(out)
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
@@ -4309,17 +4315,20 @@ def mounds(zone, kind, pieces, log):
                     files |= {uri, *used}
                     taken.add((x, z))
                 continue
+            group, side = stones[x, z][0::3] if (x, z) in stones else ({(x, z)}, 1)      # a block of two by two is one rock (BUG-5e1a7c44)
             word = 'boulder' if lone.get('boulder') else lone['parts'][(x + z) % len(lone['parts'])]
+            if side > 1 and not lone.get('boulder'):      # a great peak: the tallest of the place's rocks
+                word = max(lone['parts'], key=lambda part: pieces.tall.get((pieces.part(lone['from'], part) or [None])[0], 0))
             made = pieces.boulder(lone['from'], x + z, *rock_skin(lone, (x, z) in slate)) if lone.get('boulder') else pieces.part(lone['from'], word)
             if not made:
                 log('world: %s: no %s of %s, the mound at %s stays wall' % (zone['zone'], word, lone['from'], [x, z]))
                 continue
             uri, used, wide, _ = made
-            scale = min(1, round(1 / wide, 4)) if wide else 1
+            scale = min(side, round(side / wide, 4)) if wide else side
             floor = boulder_heights(zone)[z][x] / 100 if 'heights' in zone else 0.0
-            out.append(dict(model=uri, at=[x + 0.5, round(floor - pieces.low.get(uri, 0) * scale, 4), z + 0.5], turn=0, scale=[scale, scale, scale]))
+            out.append(dict(model=uri, at=[x + side / 2, round(floor - pieces.low.get(uri, 0) * scale, 4), z + side / 2], turn=0, scale=[scale, scale, scale]))
             files |= {uri, *used}
-            taken.add((x, z))
+            taken |= group
     lumps = {tuple(c) for c in zone.get('snow_lumps_on_floor', ())}
     snow, snow_files = snow_on(zone, out[first_rock:], pieces, lumps)
     out += snow
@@ -5647,12 +5656,19 @@ def ground_wear(romfs, world, work, entry, table):
             ground = ground[0], told, ground[2]
             roles['apart_pale'] = number, made_land.apart_rows(said), repeat
             # where the pale stone is the floor (made_ground.pale_floor) its band fades into FireRed's darker band: that one as its first ground
-            made_ice.saved(dict(band_ground=made_ice.pale_picture(made_ice.BAND)), texdir)
+            made_ice.saved(dict(band_ground=made_ice.band_picture()), texdir)
             textures, materials, told, number = made_gates.repictured(ground[0]['textures'], ground[0]['materials'], ground[1], number, 'band_ground',
                                                                       '_band', ('GrassTex01', 'GrassTex02'))
             ground[0]['textures'], ground[0]['materials'] = textures, materials
             ground = ground[0], told, ground[2]
             roles['apart_pale_floor'] = number, made_land.apart_rows(said), repeat
+            # and the band's middle is the same material with the band under every layer: a flat picture of another shader stood as a grey
+            # bar with a hard edge inside the soft one (BUG-5e1a7c4c)
+            textures, materials, told, number = made_gates.repictured(ground[0]['textures'], ground[0]['materials'], ground[1], number, 'band_ground',
+                                                                      '_whole', ('GroundTex01', 'GroundTex02'))
+            ground[0]['textures'], ground[0]['materials'] = textures, materials
+            ground = ground[0], told, ground[2]
+            roles['band_floor'] = number, made_land.apart_rows(said), repeat
         if roles:
             out.append((ground, roles))
         let_go(source)
@@ -6093,9 +6109,13 @@ def banded(world, zone, chosen):
     pale stone as dark as FireRed's band, and the pale stone's apart piece fades into it (BUG-5e1a7c22)."""
     if not made_ground.pale_floor(zone):
         return chosen, None
-    model, settings, pictures = made_ice.pale_material(made_ice.BAND)
-    folder = made_ice.saved(pictures)
-    out = dict(chosen, cave=((model, settings, Pictures(world, folder)), (0, None, made_ice.REPEAT)))
+    folder = None
+    if 'band_floor' in chosen:
+        out = dict(chosen, cave=chosen['band_floor'])
+    else:      # a floor laid without the two-ground material: the made stone at the band's tone
+        model, settings, pictures = made_ice.pale_material(made_ice.BAND)
+        folder = made_ice.saved(pictures)
+        out = dict(chosen, cave=((model, settings, Pictures(world, folder)), (0, None, made_ice.REPEAT)))
     if 'apart_pale_floor' in out:
         out['apart_pale'] = out['apart_pale_floor']
     return out, folder
