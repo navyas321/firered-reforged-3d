@@ -49,3 +49,30 @@ fn a_moving_piece_s_head_is_read_on_the_way_and_not_on_the_crossing_s_frame() {
     assert!(made.is_empty(), "the gate's piece is the crossing's own");
     assert!(firered_native_prototype::world_zone::head_kept(&door), "its head is read on the way");
 }
+
+/// BUG-24511ded, a door: nothing of the room behind it was asked before the screen was black, so the black lasted as long as its files.
+#[test]
+fn the_room_behind_a_door_is_asked_for_as_red_walks_up_to_it() {
+    let dir = firered_native_prototype::TestPath::new(format!("zone-door-{}", firered_native_prototype::test_run_id()));
+    std::fs::create_dir_all(dir.join("world").join("models")).unwrap();
+    let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+    let door = world.map("pallet").warps.iter().find(|w| w.to_indoor == Some(true)).expect("a house in Pallet").clone();
+    for zone in ["pallet", door.map.as_str()] {
+        std::fs::write(dir.join("world").join("models").join(format!("{zone}.glb")), b"fixture").unwrap();
+    }
+    for map in world.maps.iter_mut().filter(|m| m.id == "pallet" || m.id == door.map) {
+        map.heights = vec![0.; map.width() * map.height()];
+    }
+    let (mut app, _dir) = five_frames_of(world, "pallet", Default::default(), dir);
+    app.init_resource::<ZonesAhead>().add_systems(Update, ask_zones_ahead);
+    app.world_mut().resource_mut::<crate::Simulation>().game.position = firered_native_prototype::Cell(door.at.0, door.at.1 + 2);
+    let wanted = format!("{}.glb", door.map);
+    let held = (0..2000).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        app.update();
+        let server = app.world().resource::<AssetServer>();
+        app.world().resource::<ZonesAhead>().held.iter().any(|h| server.get_path(h.id()).is_some_and(|p| p.to_string().contains(&wanted)))
+    });
+    assert!(held, "two cells before the door of {} and its model is not asked", door.map);
+    assert!(app.world().resource::<ZonesAhead>().waiting.is_empty(), "a room's pieces are not stood in the open ahead");
+}
