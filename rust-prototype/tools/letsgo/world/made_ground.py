@@ -23,6 +23,7 @@ LEAN = 0.5      # cells: how far back from its foot a cave's wall runs
 PIT = 1.0      # cells: how deep the pit of a ladder down lies
 BED = 0.4      # cells: how far under the water's height its bed lies
 CAP = 0.2      # cells: the half of the level top on a cave wall one cell wide
+TURN = round(0.5 * (1 - math.sqrt(0.5)), 4)      # cells: how far a cave wall's corner point moves along its diagonal: onto the arc of radius LEAN through its two neighbours
 COURSED = ("course_", "bank_")      # roles whose sides are banded as Let's Go's courses
 WALL_OUT = 0.2      # cells: how far out from its line a town's or a route's side in water stands: the land runs out to the upright wall there
 TALL = 1.5         # cells: a ground with a top this much over it at a corner point stands its corner on the corner line (no cap leans there)
@@ -2043,6 +2044,22 @@ def faces(zone, tops, row=None):
         z = vj % 2 == 1 and all(high_of(q, (vi, vj + (1 if q[1] == vj else -1))) < h - EDGE for q in four)
         return x, z
 
+    def cap_moves(q, v):
+        """(along x, along z): whether rule T moves quarter `q`'s point over `v` off the lattice point (cap_point's own answer and rule R's)."""
+        x, z = ridge(*v)
+        if capped and q in half and half[q][1] == 'lid' and not (x and z):
+            p_y = high_of(q, v)
+            four = quarters(v)
+            if all(g in half and half[g][1] == 'lid' for g in four) and all(abs(high_of(g, v) - p_y) < EDGE for g in four):
+                at_top = lambda g, w: g in half and abs(high_of(g, w) - p_y) < EDGE
+                wx, cx, fx = (v[0], v[1] + (1 if q[1] == v[1] else -1)), (q[0], 2 * v[1] - 1 - q[1]), (v[0] + (1 if q[0] == v[0] else -1), v[1])
+                wz, cz, fz = (v[0] + (1 if q[0] == v[0] else -1), v[1]), (2 * v[0] - 1 - q[0], q[1]), (v[0], v[1] + (1 if q[1] == v[1] else -1))
+                x = x or (v[0] % 2 == 1 and ridge(*wx)[0] and at_top(q, wx)
+                          and ((at_top(cx, fx) and at_top(q, fx)) or (ridge(v[0], 2 * v[1] - wx[1])[0] and at_top(cx, (v[0], 2 * v[1] - wx[1])))))
+                z = z or (v[1] % 2 == 1 and ridge(*wz)[1] and at_top(q, wz)
+                          and ((at_top(cz, fz) and at_top(q, fz)) or (ridge(2 * v[0] - wz[0], v[1])[1] and at_top(cz, (2 * v[0] - wz[0], v[1])))))
+        return bool(x), bool(z)
+
     def cap_point(q, v):
         """`point`, moved to `q`'s own side of a ridge: the slopes end CAP short of the cell's middle and the top between them is
         level, as FireRed draws the top of such a wall (BUG-5e1a7c44: two sharp points beside Navel Rock's stair). At the wall's root,
@@ -2050,18 +2067,7 @@ def faces(zone, tops, row=None):
         higher wall, the crest of a mass), or if the wall goes on past a crossing: closed to one point there it stood as a white gable on
         Icefall's wall."""
         p = point(q, v)
-        x, z = ridge(*v)
-        if capped and q in half and half[q][1] == 'lid' and not (x and z):
-            four = quarters(v)
-            if all(g in half and half[g][1] == 'lid' for g in four) and all(abs(high_of(g, v) - p[1]) < EDGE for g in four):
-                at_top = lambda g, w: g in half and abs(high_of(g, w) - p[1]) < EDGE
-                # the other end of `q`'s edge along the wall, the half cell behind it across the line, and `q`'s far point on that line
-                wx, cx, fx = (v[0], v[1] + (1 if q[1] == v[1] else -1)), (q[0], 2 * v[1] - 1 - q[1]), (v[0] + (1 if q[0] == v[0] else -1), v[1])
-                wz, cz, fz = (v[0] + (1 if q[0] == v[0] else -1), v[1]), (2 * v[0] - 1 - q[0], q[1]), (v[0], v[1] + (1 if q[1] == v[1] else -1))
-                x = x or (v[0] % 2 == 1 and ridge(*wx)[0] and at_top(q, wx)
-                          and ((at_top(cx, fx) and at_top(q, fx)) or (ridge(v[0], 2 * v[1] - wx[1])[0] and at_top(cx, (v[0], 2 * v[1] - wx[1])))))
-                z = z or (v[1] % 2 == 1 and ridge(*wz)[1] and at_top(q, wz)
-                          and ((at_top(cz, fz) and at_top(q, fz)) or (ridge(2 * v[0] - wz[0], v[1])[1] and at_top(cz, (2 * v[0] - wz[0], v[1])))))
+        x, z = cap_moves(q, v)
         return (round(p[0] + (CAP if q[0] == v[0] else -CAP) * x, 4), p[1], round(p[2] + (CAP if q[1] == v[1] else -CAP) * z, 4))
 
     def cap(a, b, v, w):
@@ -2082,6 +2088,58 @@ def faces(zone, tops, row=None):
         else:
             left, right = ([va, wa], [vb, wb]) if low < high else ([wb, vb], [wa, va])
         out.setdefault('course_cave', []).append((left, right))
+
+    def turns():
+        """Rule R (design/cave-round-edges-design-1231.md): the corners of a cave wall. {lattice point: (dx, dz)} of the crest's corner
+        points at inner turns, which move TURN toward the foot's corner (into `inner`); and into `outer` the outer turns' crest corners,
+        whose whole corner cell arcs() makes round. A point is read only where the four half cells round it meet at one height."""
+        if not capped:
+            return {}
+        plain = lambda q: (q in half and half[q][1] not in ('pit', 'waterfall', 'bed') and (q[0] // 2, q[1] // 2) not in slopes
+                           and (q[0] // 2, q[1] // 2) not in upright and (q[0] // 2, q[1] // 2) not in blank)
+        level_at = {}
+        for v in {(q[0] + dx, q[1] + dz) for q in half for dx in (0, 1) for dz in (0, 1)}:
+            four = quarters(v)
+            if all(plain(q) for q in four):
+                hs = [high_of(q, v) for q in four]
+                if max(hs) - min(hs) < EDGE:
+                    level_at[v] = hs[0]
+        sign = lambda d: (d > EDGE) - (d < -EDGE)
+        held = lambda v: any(any(cap_moves(q, v)) for q in quarters(v))      # rule T's points: the level top of a wall one cell wide
+        out = {}
+        for v, h in sorted(level_at.items()):
+            near = {(a, b): level_at.get((v[0] + a, v[1] + b)) for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b}
+            if any(n is None for n in near.values()) or not all(half[q][1] == 'lid' for q in quarters(v)):
+                continue
+            s = {k: sign(n - h) for k, n in near.items()}
+            hits = []
+            for a, b in ((-1, -1), (-1, 1), (1, -1), (1, 1)):
+                if s[a, 0] or s[0, b]:
+                    continue
+                others = {near[k] for k in near if k not in ((a, 0), (0, b), (a, b))}
+                if s[a, b] == 0 and len(others) == 1 and next(iter(others)) < h - EDGE:
+                    hits.append((a, b, 'outer'))      # the crest's corner of an outer turn: its cell's inner corner lies along (a, b)
+                elif s[a, b] < 0 and all(n >= h - EDGE for n in others) and len({sign(n - h) for n in others}) == 1:
+                    hits.append((a, b, 'inner'))      # the crest's corner of an inner turn: the foot's corner lies along (a, b)
+            if len(hits) != 1:
+                continue
+            a, b, what = hits[0]
+            if what == 'inner':
+                if held(v):
+                    continue
+                out[v] = (TURN * a, TURN * b)
+                inner[v] = ((a, b), h, near[a, b])
+            else:
+                corner = (v[0] - a, v[1] - b)      # the foot's corner
+                if any(held(w) for w in (v, (v[0] + a, v[1]), (v[0], v[1] + b), (v[0] + a, v[1] + b))):
+                    continue
+                # the ground laid in to the foot's arc: the one bare ground the walk wears round the corner, the top where a higher course's
+                # foot turns on rock, else the place's plain floor (ice, thin ice and growth end on their own cells)
+                ground, floor_ = {half[q][1] for q in quarters(corner)} - {'lid'}, added_cells.PLAIN.get(zone.get('kind'), 'ground')
+                outer[v] = ((a, b), near[-a, -b], h, 'lid' if not ground else ground.pop() if len(ground) == 1 and ground <= {floor_, 'sand', 'pale'} else floor_)
+        return out
+    inner, outer = {}, {}
+    slant = {**slant, **turns()}
 
     for x, z in sorted({(i // 2, j // 2) for i, j in half}, key=lambda c: (c[1], c[0])):
         own = [(i, j) for j in (2 * z, 2 * z + 1) for i in (2 * x, 2 * x + 1) if (i, j) in half]
@@ -2246,6 +2304,156 @@ def faces(zone, tops, row=None):
                 out.setdefault('course_' + ('bare' if name == 'sand' else name), []).append((left, right))
             else:
                 add(role, ring_[0], c, d, d)
+    return arcs(out, inner, outer)
+
+
+class Turned(tuple):
+    """A banded side (left line, right line) of a cave wall's round turn. `us`: its picture's place along the wall at (the left line's
+    foot, its crest), (the right line's foot, its crest): cave_along() reads it, straight between the two on each line."""
+    us = ((0.0, 0.0), (0.0, 0.0))
+
+    def worn(self, us):
+        self.us = us
+        return self
+
+
+CHORDS = 4      # how many chords a cave wall's quarter turn runs (Let's Go's inner crest: four or five)
+
+
+def arcs(shapes, inner, outer):
+    """`shapes` (faces()'s) with a cave wall's turns run round arcs (rule R), every arc of CHORDS chords.
+    `outer`: {the crest's corner point: ((a, b) toward its cell's inner corner, the foot's height, the crest's, the ground's role)}: the
+    corner cell's own pieces (the hip, the slope either side of it, its level quarter) give way to a quarter of a round cone: the foot
+    runs a circle of two LEAN (a whole cell) about the cell's inner corner, the crest one of LEAN about the same point; the ground
+    between the old corner and the foot's arc is laid in the ground's role, the top inside the crest's arc as top. The walked cells
+    keep their corners.
+    `inner`: {the crest's corner point, moved TURN by faces(): ((a, b) toward the foot's corner, the crest's height, the foot's)}: the
+    crest runs a circle of LEAN about the foot's corner, which stays where it is; the valley's two sides become CHORDS."""
+    key = lambda p: (round(p[0], 3), round(p[1], 3), round(p[2], 3))
+    steps = [n * math.pi / 2 / CHORDS for n in range(CHORDS + 1)]
+
+    def ring(centre, first, last, r, h):      # the points of the arc about `centre` from the way `first` to the way `last` (unit, at right angles)
+        return [(round(centre[0] + r * (math.cos(t) * first[0] + math.sin(t) * last[0]), 4), h,
+                 round(centre[1] + r * (math.cos(t) * first[1] + math.sin(t) * last[1]), 4)) for t in steps]
+
+    def along(crest):      # the picture's place at each point of a crest's arc: straight from the wall before it to the wall after it
+        first, last = crest[0][0] - crest[0][2], crest[-1][0] - crest[-1][2]      # (what cave_along gives a straight wall's line there)
+        if abs(last - first) > EDGE:
+            return [first + (last - first) * n / CHORDS for n in range(CHORDS + 1)]
+        return [first + min(n, CHORDS - n) / CHORDS for n in range(CHORDS + 1)]      # the same at both ends: out and back, as a hip's does
+
+    gone, new = set(), {}
+    sides = shapes.get('course_cave', [])
+    index = {}
+    for n, side in enumerate(sides):
+        if len(side[0]) == 2 and len(side[1]) == 2:
+            index.setdefault((frozenset((key(side[0][0]), key(side[1][0]))), frozenset((key(side[0][-1]), key(side[1][-1])))), []).append(n)
+    tops = {}
+    for n, piece in enumerate(shapes.get('lid', ())):
+        tops.setdefault(frozenset(key(p) for p in piece), []).append(n)
+    lids_gone = set()
+    for (wi, wj), ((a, b), low, high, ground) in sorted(outer.items()):
+        at = lambda i, j, h: (i / 2, h, j / 2)
+        w, c, v = at(wi, wj, high), at(wi + a, wj + b, high), at(wi - a, wj - b, low)
+        n1, f0, n2, f4 = at(wi, wj - b, low), at(wi + a, wj - b, low), at(wi - a, wj, low), at(wi - a, wj + b, low)
+        c0, c4 = at(wi + a, wj, high), at(wi, wj + b, high)
+        want = [(frozenset((key(n1), key(v))), frozenset((key(w),))), (frozenset((key(v), key(n2))), frozenset((key(w),))),
+                (frozenset((key(n1), key(f0))), frozenset((key(w), key(c0)))), (frozenset((key(n2), key(f4))), frozenset((key(w), key(c4))))]
+        found = [index.get(k, []) for k in want]
+        lid = tops.get(frozenset((key(w), key(c0), key(c), key(c4))), [])
+        if any(len(f) != 1 for f in found) or len(lid) != 1 or any(f[0] in gone for f in found) or type(sides[found[2][0]]) is not tuple:
+            continue      # (22 corners in 6 caves, 12-31: rock on uneven levels; they stay square)
+        gone.update(f[0] for f in found)
+        lids_gone.add(lid[0])
+        centre, first, last = (c[0], c[2]), (0.0, -float(b)), (-float(a), 0.0)
+        foot, crest = ring(centre, first, last, 2 * LEAN, low), ring(centre, first, last, LEAN, high)
+        us = along(crest)
+        forward = key(sides[found[2][0]][0][0]) == key(f0)      # the slope beside the hip runs from the arc's first line on
+        made = []
+        for n in range(CHORDS):
+            m, k = (n, n + 1) if forward else (n + 1, n)
+            made.append(Turned(([foot[m], crest[m]], [foot[k], crest[k]])).worn(((us[m], us[m]), (us[k], us[k]))))
+        new[found[2][0]] = made if forward else made[::-1]
+        up = lambda t: t if (t[1][2] - t[0][2]) * (t[2][0] - t[0][0]) - (t[1][0] - t[0][0]) * (t[2][2] - t[0][2]) > 0 else (t[0], t[2], t[1])
+        for role, apex, arc in ((ground, v, foot), ('lid', c, crest)):
+            for p, q in zip(arc, arc[1:]):
+                t = up((apex, p, q))
+                shapes.setdefault(role, []).append((t[0], t[1], t[2], t[2]))
+    if gone:
+        kept = []
+        for n, side in enumerate(sides):
+            kept += new.get(n, []) if n in gone else [side]
+        shapes = dict(shapes, course_cave=kept, lid=[p for n, p in enumerate(shapes['lid']) if n not in lids_gone])
+    mid, fans = {}, {}
+    for (vi, vj), ((a, b), h, low) in inner.items():
+        corner = ((vi + a) / 2, (vj + b) / 2)
+        crest = ring(corner, (0.0, -float(b)), (-float(a), 0.0), LEAN, h)      # from the point on the corner's north-south line to the one on its west-east line
+        us = along(crest)
+        for n in range(CHORDS):
+            fans[key((corner[0], low, corner[1])), frozenset((key(crest[n]), key(crest[n + 1])))] = (us[n], us[n + 1])
+        for n in range(0, CHORDS, 2):      # faces() gave the arc its two ends and its middle: the points between go into every piece on a chord
+            mid[frozenset((key(crest[n]), key(crest[n + 2])))] = crest[n + 1]
+    if not mid:
+        return shapes
+    at = lambda p, q: mid.get(frozenset((key(p), key(q)))) if key(p) != key(q) else None
+
+    def ears(ring_):      # triangles of a level ring that turns one way, a point of it perhaps turned in
+        ring_ = list(ring_)
+        area = sum(p[0] * q[2] - q[0] * p[2] for p, q in zip(ring_, ring_[1:] + ring_[:1]))
+        turn = lambda p, q, r: ((q[0] - p[0]) * (r[2] - p[2]) - (q[2] - p[2]) * (r[0] - p[0])) * (1 if area > 0 else -1)
+        inside = lambda p, t: all(turn(t[k], t[(k + 1) % 3], p) > EDGE for k in range(3))
+        out = []
+        while len(ring_) > 3:
+            for k in range(len(ring_)):
+                t = ring_[k - 1], ring_[k], ring_[(k + 1) % len(ring_)]
+                if turn(*t) > EDGE and not any(inside(p, t) for p in ring_ if p not in t):
+                    out.append(t)
+                    del ring_[k]
+                    break
+            else:
+                break
+        return out + [tuple(ring_)]
+
+    def fan(side):      # a valley's piece on its chord: the picture runs along the crest, and the foot's corner reads the chord's middle
+        us = fans.get((key(side[0][0]), frozenset((key(side[0][-1]), key(side[1][-1]))))) if key(side[0][0]) == key(side[1][0]) else None
+        if us is None or type(side) is not tuple:
+            return side
+        left, right = us if (key(side[0][-1]), key(side[1][-1])) in fan_order else us[::-1]
+        return Turned(side).worn((((left + right) / 2, left), ((left + right) / 2, right)))
+    fan_order = set()
+    for (vi, vj), ((a, b), h, low) in inner.items():
+        crest = ring(((vi + a) / 2, (vj + b) / 2), (0.0, -float(b)), (-float(a), 0.0), LEAN, h)
+        fan_order |= {(key(p), key(q)) for p, q in zip(crest, crest[1:])}
+    out = {}
+    for role, pieces in shapes.items():
+        made = out.setdefault(role, [])
+        for piece in pieces:
+            if role.startswith(COURSED):
+                left, right = piece
+                kind = type(piece) if type(piece) is not tuple else (lambda side: side)
+                low, crest = at(left[0], right[0]), at(left[-1], right[-1])
+                if (low is None and crest is None) or len(left) != 2 or len(right) != 2 or isinstance(piece, Turned):
+                    made.append(piece)
+                    continue
+                if low is not None and crest is not None:
+                    line = [low, crest]
+                elif low is not None:      # the crest a point, or an edge that stays whole: the new line runs to its left end
+                    line = [low, left[-1]]
+                else:
+                    line = [left[0], crest]
+                made += [fan(kind((list(left), line))), fan(kind((line, list(right))))]
+                continue
+            ring_ = [p for n, p in enumerate(piece) if p != piece[n - 1]]
+            bent = []
+            for n, p in enumerate(ring_):
+                bent.append(p)
+                m = at(p, ring_[(n + 1) % len(ring_)])
+                if m is not None:
+                    bent.append(m)
+            if len(bent) == len(ring_) or len({p[1] for p in ring_}) != 1:
+                made.append(piece)
+                continue
+            made += [(t[0], t[1], t[2], t[2]) for t in ears(bent)]
     return out
 
 
@@ -2293,6 +2501,10 @@ def cave_along(side, line, p):
     read one value all along the hip, so at an outer turn the picture runs on over the edge; an inner turn's two walls read one value at
     the crest's corner. A side that comes to a point is at its own size: nothing is drawn out toward the point."""
     left, right = side
+    if isinstance(side, Turned):      # a round turn's side says its own (arcs())
+        low, high = side.us[0 if line is side[0] else 1]
+        rise = line[-1][1] - line[0][1]
+        return low + (high - low) * ((p[1] - line[0][1]) / rise if rise > EDGE else 1.0)
     a, b = (left[-1], right[-1]) if tuple(left[0]) == tuple(right[0]) else (left[0], right[0])
     crest = line[-1]
     if abs(b[0] - a[0]) >= abs(b[2] - a[2]):      # the level edge runs along x

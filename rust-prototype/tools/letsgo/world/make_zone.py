@@ -4392,6 +4392,10 @@ def top_rocks(zone, kind, pieces, tops, taken, marks=()):
             if steps < 3 or (x + z) % 2 or (steps > 3 and x % 2):
                 continue
             own = half[2 * x, 2 * z][0]
+            # an outer turn's corner cell (lower ground on two sides that meet) is a round slope (rule R): its middle holds no rock
+            lower = lambda a, b: half.get((2 * a, 2 * b), (own,))[0] < own
+            if (lower(x - 1, z) or lower(x + 1, z)) and (lower(x, z - 1) or lower(x, z + 1)):
+                continue
             # in the snow a lump stands on a whole top: the slope to lower ground beside takes half the cell, and the lump hung in the air
             if snowy and any(half.get((2 * a, 2 * b), (own,))[0] < own for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))):
                 continue
