@@ -1,1 +1,1 @@
-{"id": "exit-mat-clear-of-the-wall", "areas": ["celadon_prize_room"], "changes": "an exit mat never lies under a wall's end", "gains": "the prize room's door mat is seen whole", "at": "2.2.10"}
+{"id": "exit-mat-clear-of-the-wall", "areas": ["celadon_prize_room"], "changes": "an exit mat never lies under a wall's end", "gains": "the prize room's door mat is seen whole", "at": "2.2.9"}
