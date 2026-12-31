@@ -1,6 +1,11 @@
 """A field effect's part takes a colour picture: a flow map (`_n`) holds how the other pictures move, red and green only, and drawn as
 the colour it makes a yellow sheet."""
-from moves import bd_particles
+import json
+import os
+
+import pytest
+
+from moves import bd_particles, made
 
 
 def _tree(*names):
@@ -428,3 +433,63 @@ def test_a_dissolve_names_its_three_pictures_each_at_its_place(monkeypatch):
     assert (part['apart'][0], part['further'][0]) == ('cloud-read', 'flow-read') and {'cloud-read', 'flow-read'} <= set(images)
     assert part['places'] == [{}, {'times': [8.0, 1.0]}, {'times': [8.0, 1.0], 'slide': [0.0, -1.0]}] and part['places_by_life'] is True
     assert len(part['wraps']) == 3
+
+
+@pytest.mark.parametrize('bound', [(0, 2), (0,), (1, 2), ()])
+def test_a_dissolving_part_with_a_picture_not_bound_reads_the_shaders_white(monkeypatch, bound):
+    """BUG-5e1a7c4e: GIGA IMPACT, MOONLIGHT, WEATHER BALL and THROAT CHOP were dropped whole. `FxSystem/Particle` says `white` for
+    each of `_Texture0` to `_Texture2` that its material leaves empty, so the part is drawn with white there."""
+    from types import SimpleNamespace
+    import bdsp_unity
+    from PIL import Image
+    go = dict(m_PathID=2)
+    xyzw = lambda x=0.0, y=0.0: dict(x=x, y=y, z=0.0, w=0.0)
+    envs = [['_Texture%d' % i, dict(m_Texture=dict(m_PathID=i + 1 if i in bound else 0, name=n), m_Scale=dict(x=1, y=1))]
+            for i, n in enumerate(('water', 'cloud', 'flow'))]
+    obj = lambda i, tree: SimpleNamespace(path_id=i, tree=tree)
+    held = {'GameObject': [obj(2, dict(m_Name='disolv_ring'))], 'Transform': [],
+            'MonoBehaviour': [obj(5, dict(m_GameObject=go, _UvRotation=[xyzw()] * 3, _UvScale0=[xyzw(1, 1)] * 3))],
+            'ParticleSystemRenderer': [obj(12, dict(m_GameObject=go, m_RenderMode=0, m_Materials=['worn']))],
+            'ParticleSystem': [obj(22, dict(m_GameObject=go))]}
+    worn = obj(30, dict(m_ValidKeywords=['_COMBINER_DISSOLVE_TEX01_COL_MULTI'],
+                        m_SavedProperties=dict(m_TexEnvs=envs, m_Floats=dict(_ColorTextureExpression=1), m_Colors=[])))
+
+    class Bundles:
+        def __init__(self, files):
+            pass
+
+        def of_type(self, kind):
+            return held.get(kind, [])
+
+        def typetree(self, o):
+            return o.tree
+
+        def ref(self, holder, pointer):
+            if pointer == 'worn':
+                return worn
+            assert pointer['m_PathID'], 'an empty slot names nothing to read'
+            return SimpleNamespace(read=lambda: SimpleNamespace(m_Name=pointer['name'], image=Image.new('RGBA', (4, 4)), m_ColorSpace=1))
+
+    monkeypatch.setattr(bdsp_unity, 'Bundles', Bundles)
+    monkeypatch.setattr(bd_particles, 'emitter', lambda name, t, *rest: {'name': name, 'combine': 'dissolve'})
+    monkeypatch.setattr(bd_particles, 'fires', lambda made: True)
+    monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
+    images = {}
+    part = bd_particles.read(b'prefab', images=images)[0]
+    assert 'unread' not in part
+    for slot, name in enumerate((part['texture'], part['apart'][0], part['further'][0])):
+        if slot in bound:
+            assert 'white' not in name
+        else:
+            assert images[name].convert('RGBA').getcolors() == [(images[name].width * images[name].height, (255, 255, 255, 255))]
+    assert len(part['wraps']) == 3
+
+
+@pytest.mark.skipif(not os.environ.get('FIRERED_BD_ROMFS'), reason='FIRERED_BD_ROMFS is not set')
+def test_the_four_moves_whose_rings_leave_a_picture_unbound_are_made(tmp_path):
+    """BUG-5e1a7c4e on Brilliant Diamond's own files: none of the four is left out."""
+    made.make_bd_from(os.environ['FIRERED_BD_ROMFS'], str(tmp_path), moves=(416, 236, 311, 675))
+    for number in (416, 236, 311, 675):
+        with open(tmp_path / 'made' / ('%d.json' % number), encoding='utf-8') as f:
+            held = json.load(f)
+        assert not [e['name'] for emitters in held['files'].values() for e in emitters if 'dissolve' in ''.join(e.get('unread', ()))], number

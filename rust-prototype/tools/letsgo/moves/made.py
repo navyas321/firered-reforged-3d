@@ -1974,7 +1974,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
     `system(stem, images)` a particle system's emitters and, into `images`, their pictures by name. Returns the numbers made; a
     move that does not read keeps our look and is said. `model(name)` gives a move's effect model as (.glb bytes, has a clip, looks),
     None for one that draws nothing. `sounds` is (wwise.Banks, decoder) where the move's own sounds are made."""
-    done, absent, read = [], set(), []
+    done, absent, read, left = [], set(), [], {}      # `left` {number: why} of the moves not made, said last
     for number in moves:
         try:
             commands = sequence(number)
@@ -2021,7 +2021,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
             os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
             bd_pictures(files, images, out_dir)
         except Exception as e:                          # the move keeps our look; Setup goes on
-            print('  move not made:', number, type(e).__name__, e)
+            left[number] = '%s %s' % (type(e).__name__, e)
             continue
         read.append((number, move, files, models, animated, looks))
     # Written when every move is read: what one move's system says of a picture settles another's stretched sheet.
@@ -2033,7 +2033,9 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
         carried = {s.get('handle') for s in move['steps'] if s['do'] == 'particle_lens'}
         open_cards(files, out_dir, grids=grids, lens={s['file'] for s in move['steps'] if s['do'] == 'particle' and s.get('handle') in carried},
                    screens=screen_cards(move), unity=True)
-        if gated and lacks(move, files, models):
+        why = gated and lacks(move, files, models)
+        if why:
+            left[number] = '; '.join(sorted(why))
             continue
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
             json.dump({'format': FORMAT, 'move': move, 'files': files, 'models': models, 'animated': animated,
@@ -2041,6 +2043,10 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
         done.append(number)
     if absent:
         print('  named by moves and not in the game, so nothing is shown for them (%d): %s' % (len(absent), ', '.join(sorted(absent))))
+    if left:
+        print('  moves left out and keeping our look: %d' % len(left))
+        for number, why in sorted(left.items()):
+            print('    move %d: %s' % (number, why))
     return done
 
 

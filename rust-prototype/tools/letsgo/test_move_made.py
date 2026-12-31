@@ -367,6 +367,23 @@ def test_brilliant_diamonds_list_is_its_own_moves_once_widened(tmp_path, monkeyp
     assert made.make_bd(lambda n: [command], None, str(tmp_path), moves=(5,)) == [5]
 
 
+def test_a_move_the_gate_leaves_out_is_named_with_why_in_the_runs_last_lines(tmp_path, capsys, monkeypatch):
+    """BUG-5e1a7c4e: four moves were dropped with no word, the run said rc 0 and a player's update took their looks away."""
+    real = made.lacks
+    monkeypatch.setattr(made, 'lacks', lambda move, *a, **k: {'unread Made', 'a sound not made'} if move['move'] == 5 else set())
+    command = {'Macro': {'Name': 'MadeUpCommand', 'Values': []}, 'IsActive': True, 'StartFrame': 2, 'EndFrame': 20, 'group': 1}
+
+    def sequence(number):
+        if number == 6:
+            raise OSError('no such file')
+        return [command]
+
+    assert made.make_bd(sequence, None, str(tmp_path), moves=(416, 5, 236, 6, 311, 675), gated=True) == [416, 236, 311, 675]
+    out = capsys.readouterr().out.rstrip().splitlines()
+    assert out[-3:] == ['  moves left out and keeping our look: 2', '    move 5: a sound not made; unread Made',
+                        '    move 6: OSError no such file']
+
+
 def test_a_pokemon_let_off_the_ground_is_moved_in_height_and_leaves_nothing_out():
     assert made.lacks({'steps': [{'do': 'float', 'at': 5, 'to': 5, 'who': 0, 'on': 1}], 'unread': []}, {}, {}) == []
 

@@ -1,0 +1,7 @@
+{
+  "id": "moves-unbound-dissolve",
+  "areas": ["moves"],
+  "changes": "A dissolving part of a Brilliant Diamond effect whose material leaves a picture empty is drawn with the shader's white, and a move left out is named with why",
+  "gains": "With Brilliant Diamond's files, GIGA IMPACT, MOONLIGHT, WEATHER BALL and THROAT CHOP play their own effects again",
+  "at": "2.2.10"
+}

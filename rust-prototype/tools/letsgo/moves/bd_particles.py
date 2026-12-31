@@ -845,16 +845,31 @@ def dissolved(e, combiner, keys, both):
     return True
 
 
+UNBOUND = 'unbound-white'                               # the picture an empty texture slot reads
+
+
+def white():
+    from PIL import Image
+    return Image.new('RGBA', (4, 4), (255, 255, 255, 255))
+
+
 def dissolve_pictures(bundles, material, tree, controller, images):
     """(the second picture, the third, each picture's place, each one's wraps) of a dissolving part: `_Texture1` and `_Texture2` as
     they are stored (the program reads the second's three colours and the third's red), each laid as its own words say, with the
-    place its controller's slot gives it. All three are read at the sheet's places (a reading). None where one is not bound."""
+    place its controller's slot gives it. All three are read at the sheet's places (a reading). A slot the material leaves empty
+    reads the shader's own default, white (`FxSystem/Particle`: `_Texture0` to `_Texture2`). None where it has no controller."""
     envs = dict(tree['m_SavedProperties']['m_TexEnvs'])
     bound = lambda k: (envs.get('_Texture%d' % k) or {}).get('m_Texture', {}).get('m_PathID')
-    if controller is None or not (bound(0) and bound(1) and bound(2)):
+    if controller is None:
         return None
     names, wraps = [], []
     for k in (0, 1, 2):
+        if not bound(k):
+            wraps.append([WRAP_WORDS[0]] * 2)
+            if k:
+                images.setdefault(UNBOUND, white())
+                names.append([UNBOUND, 0, 0, False])
+            continue
         env = envs['_Texture%d' % k]
         held = bundles.ref(material, env['m_Texture']).read()
         scale, offset, wrap = placing(env, held)
@@ -1741,6 +1756,10 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
                 image = combined(image, layers)
             picture = held.m_Name + suffix + more
             linear = getattr(held, 'm_ColorSpace', 1) == 0      # Unity: 0 its values are linear ones
+            images.setdefault(picture, image)
+        elif images is not None and not bound and combiner_of(floats) == 'dissolve_tex01_col_multi' and 'dissolve' in lg_particles.ON:
+            picture, image = picture_of(white(), floats)      # its first slot is empty: white, as the others are
+            picture = UNBOUND + picture
             images.setdefault(picture, image)
         worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t), t, picture and images[picture].size, raw
         if picture and images is not None and 'dissolve' in lg_particles.ON and combiner_of(floats) == 'dissolve_tex01_col_multi':
