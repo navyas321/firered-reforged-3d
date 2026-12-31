@@ -1,7 +1,13 @@
 """The cell table of an added place (added_cells.py): FireRed's own cells, made up here, to the zone file's floor, heights and walls."""
 import pytest
 
+import json
+import os
+
 import added_cells
+import arenas
+import made_ground
+import make_zone
 
 GRASS, SAND, STAIRS, ICE, THIN, LADDER, PIT, DROP_SOUTH = 0x02, 0x21, 0x2A, 0x23, 0x26, 0x61, 0x66, 0x3B
 
@@ -391,7 +397,21 @@ def test_a_sevault_mountain_top_is_sand_by_its_own_tilesets_tile():
     fm = place(['   '], {(x, 0): 0x0C for x in range(3)}, metatiles={(0, 0): 0x349, (1, 0): 0x351, (2, 0): 0x332},
                tilesets=('primary/general', 'secondary/sevii_islands_67'))
     got = added_cells.table(fm, zone(['...']))
-    assert [kind_of(got, x, 0) for x in range(3)] == ['sand', 'sand', 'rock']
+    assert [kind_of(got, x, 0) for x in range(3)] == ['sand', 'sand', 'greystone']
+
+
+def test_birth_island_s_burnt_ground_is_the_grey_stone_of_a_cave_wherever_its_tiles_lie():
+    """BUG-5e1a7c48: FireRed draws DEOXYS's ground grey and stony, unlike any path of the islands; Let's Go's brown rock was laid there.
+    Its floor kind is its own, worn in Rock Tunnel's grey floor, walked and fought on as rock is."""
+    place = dict(tilesets=['primary/general', 'secondary/sevii_islands_67'], behaviors=[12, 12, 0, 12], cells=[0x329, 0x332, 0x359, 0x340])
+    zone = dict(width=4, kind='route')
+    assert [added_cells._ground(place, zone, x, 0) for x in range(4)] == ['greystone', 'greystone', 'greystone', 'sand']
+    letter = added_cells.LETTERS['greystone']
+    assert list(added_cells.LETTERS.values()).count(letter) == 1
+    table = json.load(open(os.path.join(os.path.dirname(__file__), 'dress.json'), encoding='utf-8'))
+    assert table['ground_from']['greystone'] == {'from': 'r010d0101', 'material': 'greenblend01_com'}
+    assert 'greystone' in made_ground.BARE and 'greystone' in make_zone.TRODDEN
+    assert arenas.fought_as('greystone') == 'rock' and arenas.fought_as('sand_safe') == 'sand'
 
 
 def test_birth_island_s_stone_is_stone_to_its_tip_and_down_its_middle():
@@ -399,4 +419,4 @@ def test_birth_island_s_stone_is_stone_to_its_tip_and_down_its_middle():
     so they came out lawn between the rock: two brown squares with grass where FireRed's middle is bare."""
     place = dict(tilesets=['primary/general', 'secondary/sevii_islands_67'], behaviors=[0, 0, 0], cells=[0x359, 0x35A, 0x008])
     zone = dict(width=3, kind='route')
-    assert [added_cells._ground(place, zone, x, 0) for x in range(3)] == ['rock', 'rock', 'grass']
+    assert [added_cells._ground(place, zone, x, 0) for x in range(3)] == ['greystone', 'greystone', 'grass']
