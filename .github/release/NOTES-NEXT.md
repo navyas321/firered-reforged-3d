@@ -37,6 +37,8 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - In Icefall Cave the pointed ice stands as smooth pillars, the rocks wear snow and the floor is less violet.
 - Ruby Path has its small pools again, and Tanoby Key's floor is sand.
 - Mt. Ember's summit has a floor under your feet again with Brilliant Diamond's look.
+- A cave's way out to the south shows a soft light lying on the floor.
+- The Dotted Hole's rocks are white, and Altering Cave has its round floor marks.
 - The PIKACHU doll in Copycat's room is no longer hidden behind the screen.
 - The gate house on Route 16 has its two windows.
 - The window of the Route 16 gate house stands clear of the red pillar in the wall.

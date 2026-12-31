@@ -7475,3 +7475,17 @@ def test_a_wall_pool_lies_half_round_at_the_wall_with_its_thread_of_water_up_it(
     zone = dict(zone='mt_ember_ruby_path_b3f', kind='cave', cells=['####', '....'], wall_pools=[[1, 1]])
     rows, _, _ = make_zone.mounds(zone, 'none', Pieces(), print)
     assert [(r['model'], r['at']) for r in rows] == [('wall_pool', [2.0, 0.0, 1.0])]
+
+
+def test_the_way_out_s_light_is_let_s_go_s_own_sheet_cut_from_its_cave(tmp_path, monkeypatch):
+    """BUG-5e1a7c4c: the faces of `bm_comlight` of Mt. Moon's model, alone, their size in cells told."""
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'r004d0101.json').write_text(json.dumps(dict(source={'pack': 'x'})))
+    tex = folder(tmp_path / 'tex', light=(255, 235, 214, 255))
+    model = dict(textures=['light'], materials=[dict(name='bm_comlight01_01', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((1600, 3700), (2100, 3700), (1600, 4000)))])
+    settings = [dict(name='bm_comlight01_01', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='light', sampler={})])]
+    monkeypatch.setattr(make_zone, 'read_source', lambda *a: (model, settings, tex))
+    uri, used, wide, deep = make_zone.Pieces('', str(tmp_path), str(tmp_path)).way_sheet()
+    assert (wide, deep) == (5.0, 3.0) and used and (tmp_path / uri).is_file()
+    assert make_zone.Pieces('', str(tmp_path / 'nothing'), str(tmp_path)).way_sheet() is None
