@@ -244,6 +244,10 @@ def make_person(job):
     entry.pop('float_waist_m', None)
     if 'Float' in battle:
         entry['float_waist_m'] = ride_rule.float_waist(battle['Float'], info['lift_m'])
+    # And where the chair loop holds it: the game raises or lowers a sitter whose own loop sits higher or lower than the common one.
+    entry.pop('sit_waist_m', None)
+    if ride_rule.SEAT_BONE in battle.get('Sit', {}).get('bones', {}):
+        entry['sit_waist_m'] = ride_rule.float_waist(battle['Sit'], info['lift_m'])
     # Where the throw lets the ball go (seconds into the Throw clip): the model file's own data, one rule for every pack.
     entry.pop('throw_release', None)
     if info.get('throw_release') is not None:

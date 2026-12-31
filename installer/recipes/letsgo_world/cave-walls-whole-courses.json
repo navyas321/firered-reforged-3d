@@ -1,0 +1,21 @@
+{
+  "id": "cave-walls-whole-courses",
+  "areas": [
+    "altering_cave",
+    "dotted_hole_1f",
+    "icefall_cave_1f",
+    "icefall_cave_back",
+    "icefall_cave_entrance",
+    "kindle_road_ember_spa",
+    "mt_ember_ruby_path_1f",
+    "mt_ember_ruby_path_b3f",
+    "mt_ember_summit",
+    "mt_ember_summit_path_2f",
+    "navel_rock_base",
+    "navel_rock_fork",
+    "navel_rock_summit"
+  ],
+  "changes": "A cave's rock stands on whole courses, comes down one level at a time and folds in whole faces",
+  "gains": "No more folded slivers of rock beside falls, pools and ledges in caves",
+  "at": "2.2.9"
+}
