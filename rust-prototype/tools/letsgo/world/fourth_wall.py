@@ -284,6 +284,43 @@ def whole(tris, names, side, edge):
     return out, high - low, max(c['POSITION'][1] for _, t in out for c in t)
 
 
+def lines_of(cells, ways):
+    """(made_rooms.south_lines of the room, {(column, line)} open to the dark): the wall stands on the low near wall's own line, the line of
+    most columns, though a way out's mat sticks a row past it (seen turned south as a black trench between the two walls). `ways`: the cells
+    of the ways out to the south. A floor that reaches further south anywhere else keeps the wall past it."""
+    lines = made_rooms.south_lines(cells)
+    if not lines:
+        return lines, set()
+    last = {x: z for z, row in enumerate(cells) for x, c in enumerate(row) if c in '.~'}
+    opened = set()
+    for line in set(lines.values()):
+        columns = [x for x in lines if lines[x] == line and x in last]
+        ends = [last[x] + 1 for x in columns]
+        most = max(set(ends), key=lambda end: (ends.count(end), end))
+        out = [x for x in columns if last[x] + 1 > most]
+        if most < line and all(last[x] == most and any(abs(x - w) <= 1 for w, _ in ways) for x in out):
+            lines.update({x: most for x in lines if lines[x] == line})
+            opened |= {(x, most) for x in out}
+    # a column whose floor ends early under furniture: the low wall goes on behind it (a wall of its own there left black slits)
+    mine = [lines[x] for x in last]
+    main = max(set(mine), key=lambda line: (mine.count(line), line))
+    lines.update({x: main for x, line in lines.items() if line < main and all(x < len(cells[z]) and cells[z][x] == '#' for z in range(line, main))})
+    return lines, opened | {(x, z + 1) for x, z in ways if lines.get(x) == z + 1}
+
+
+def running(piece):
+    """{material: how far its picture runs in one cell along the wall}, from the faces that look north (the middle of them all)."""
+    found = {}
+    for material, tri in piece:
+        if not all(c['NORMAL'][2] < -0.7 for c in tri):
+            continue
+        (ax, ay, au), (bx, by, bu), (cx, cy, cu) = ((c['POSITION'][0], c['POSITION'][1], c['TEXCOORD_0'][0]) for c in tri)
+        det = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
+        if abs(det) > 1e-6:
+            found.setdefault(material, []).append(((bu - au) * (cy - ay) - (cu - au) * (by - ay)) / det)
+    return {material: sorted(all_)[len(all_) // 2] for material, all_ in found.items()}
+
+
 def add(data, zone, door_tall=made_rooms.DOORWAY):
     """`data` (models/<zone>.glb) with the room's fourth wall, or as it is: no room or gate house, under the sky, water to the south, or no box
     (no black sheet, no wall to copy). The fourth wall is the plainest wall the room has: a plain cell of the west wall, of the east, of the
@@ -291,7 +328,7 @@ def add(data, zone, door_tall=made_rooms.DOORWAY):
     if zone.get('kind') not in ('room', 'gate') or zone.get('sky'):
         return data
     cells = zone.get('cells') or []
-    lines = made_rooms.south_lines(cells)
+    lines, doors = lines_of(cells, {tuple(c) for d in zone.get('doors', []) if d.get('dir') == 'south' for c in d['cells']})
     if not lines:
         return data
     j, binary = read(data)
@@ -337,13 +374,11 @@ def add(data, zone, door_tall=made_rooms.DOORWAY):
     def line_of(column):
         return lines[min(max(column, first), last)]
 
-    doors = {(x, z) for d in zone.get('doors', []) if d.get('dir') == 'south' for x, z in d['cells'] if lines.get(x) == z + 1}
-
     def south(material, tri, line):
         """A triangle of the wall in place, cut open to door height over the ways out."""
         parts = [(tri, False)]
-        for x, z in sorted(doors):
-            if z + 1 != line:
+        for x, at_line in sorted(doors):
+            if at_line != line:
                 continue
             cut = []
             for t, done in parts:
@@ -358,8 +393,15 @@ def add(data, zone, door_tall=made_rooms.DOORWAY):
         for t, _ in parts:
             lay(material, t)
 
-    def placed(tri, offset, line):
-        return [dict(c, POSITION=(offset + c['POSITION'][0], c['POSITION'][1], line + c['POSITION'][2])) for c in tri]
+    run = running(piece)
+
+    def on(material, tri, k):
+        """The piece's picture `k` cells further along the wall, so that the laid lengths show one run of it."""
+        du = run.get(material, 0.0) * k
+        return [dict(c, TEXCOORD_0=(c['TEXCOORD_0'][0] + du, c['TEXCOORD_0'][1])) for c in tri] if du else tri
+
+    def placed(material, tri, offset, line):
+        return [dict(c, POSITION=(offset + c['POSITION'][0], c['POSITION'][1], line + c['POSITION'][2])) for c in on(material, tri, offset)]
 
     if source == 'whole':
         # the run keeps its own place; a side wall begins at the west face and is begun again where the south is longer
@@ -368,24 +410,22 @@ def add(data, zone, door_tall=made_rooms.DOORWAY):
         north = walls['n'] is not None or whole(tris, names, 'n', top_row) is not None
         if north:
             found_low = min(c['POSITION'][0] for m, t in tris for c in t if usable(names, m, t) and m in {p[0] for p in piece} and top_row - 3.5 - 1e-4 <= c['POSITION'][2] <= top_row + 0.5)
-            offsets = [found_low - min(xs)]
+            start = found_low - min(xs)
+            start -= length * max(0, math.ceil((start + min(xs) - left) / length - 1e-6))      # on to the west face, and past the east one
+            offsets = [start + k * length for k in range(max(1, math.ceil((right - start) / length - 1e-6)))]
         else:
             offsets = [left + k * length for k in range(max(1, math.ceil((right - left) / length - 1e-6)))]
         for offset in offsets:
             line = line_of(math.floor(offset + length / 2))
             for material, tri in piece:
-                t = placed(tri, offset, line)
-                if not north:
-                    poly = clipped(t, 0, right, -1)
-                    for f in fan(poly) if len(poly) >= 3 else ():
-                        south(material, f, line)
-                else:
-                    south(material, t, line)
+                poly = clipped(clipped(placed(material, tri, offset, line), 0, left, 1), 0, right, -1)
+                for f in fan(poly) if len(poly) >= 3 else ():
+                    south(material, f, line)
     else:
         for x in range(math.floor(left + 1e-4), math.ceil(right - 1e-4)):
             line = line_of(x)
             for material, tri in piece:
-                poly = clipped(clipped(placed(tri, x, line), 0, left, 1), 0, right, -1)
+                poly = clipped(clipped(placed(material, tri, x, line), 0, left, 1), 0, right, -1)
                 for t in fan(poly) if len(poly) >= 3 else ():
                     south(material, t, line)
     # a side wall that stops short of the south line is carried on to it with a length of the south wall's own piece
@@ -398,7 +438,7 @@ def add(data, zone, door_tall=made_rooms.DOORWAY):
         while z < line - 1e-6:
             step = min(1.0, length, line - z)
             for material, tri in piece:
-                poly = clipped(tri, 0, step, -1)
+                poly = clipped(on(material, tri, z - wall['hi']), 0, step, -1)
                 for t in fan(poly) if len(poly) >= 3 else ():
                     out = [dict(c, POSITION=(at - sign * c['POSITION'][2], c['POSITION'][1], z + c['POSITION'][0]),
                                 NORMAL=(-sign * c['NORMAL'][2], c['NORMAL'][1], c['NORMAL'][0])) for c in t]
@@ -410,13 +450,13 @@ def add(data, zone, door_tall=made_rooms.DOORWAY):
         lay(black, [four[0], four[1], four[2]])
         lay(black, [four[0], four[2], four[3]])
 
-    for x, z in sorted(doors):
-        line, tall = z + 1, door_tall
+    for x, line in sorted(doors):
+        tall = door_tall
         quad([(x + 1, 0, line + 1), (x, 0, line + 1), (x, tall, line + 1), (x + 1, tall, line + 1)], (0, 0, -1))
         quad([(x, tall, line), (x + 1, tall, line), (x + 1, tall, line + 1), (x, tall, line + 1)], (0, -1, 0))
-        if (x - 1, z) not in doors:
+        if (x - 1, line) not in doors:
             quad([(x, 0, line + 1), (x, 0, line), (x, tall, line), (x, tall, line + 1)], (1, 0, 0))
-        if (x + 1, z) not in doors:
+        if (x + 1, line) not in doors:
             quad([(x + 1, 0, line), (x + 1, 0, line + 1), (x + 1, tall, line + 1), (x + 1, tall, line)], (-1, 0, 0))
     for x in range(math.floor(left + 1e-4) - made_rooms.ROUND, math.ceil(right - 1e-4) + made_rooms.ROUND):
         z = line_of(x)

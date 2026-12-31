@@ -80,3 +80,4 @@ The game waits less in the black between places, the battle camera holds still w
 - Many moves are drawn closer to Let's Go's.
 - With Let's Go's files, the S.S. Anne no longer leaves behind a hard white net; the water sheets at her waterline fade upward from the sea.
 - With Let's Go's files, the worn earth on Tanoby Key's sand is one ragged patch and no longer a brown slab with a square of sand in it.
+- With Let's Go's files and the camera turned south, the new wall of a room stands on the low wall's line, meets the side walls and shows its picture in one run.
