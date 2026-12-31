@@ -2430,11 +2430,12 @@ pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res
     }
 }
 
-/// The glow of the move `made`, `t` seconds into hit `turn`'s look: its own word where one stands on the frame, else, for a Let's Go
-/// move, the standing glow, glided in and out over the look's ends; else None, the camera's own.
+/// The glow of the Let's Go move `made`, `t` seconds into hit `turn`'s look: its own word where one stands on the frame, else the
+/// standing glow, glided in and out over the look's ends. None for a Diamond move: the camera's own.
 fn glow_of(made: &made_move::Made, turn: u8, t: f32) -> Option<(f32, f32, f32)> {
     let frame = made.frame(turn, t);
-    made.glare(frame).or_else(|| {
+    // (a Diamond move's `glare` step is never read by its game, D-2335)
+    made.glare(frame).filter(|_| made.lets_go()).or_else(|| {
         let ends = (frame - made.frame(turn, 0.)).min(made.frame(turn, made.secs(turn)) - frame);
         let share = (ends / STANDING_GLIDE).clamp(0., 1.);
         (made.lets_go() && share > 0.).then_some((share, STANDING, STANDING_THRESHOLD))
@@ -2609,7 +2610,8 @@ fn mesh_place(pos: Vec3, rotation: Quat, scale: Vec3, [x, y, z]: [f32; 3]) -> Tr
 }
 
 fn mesh_scale(s: &made_move::Sprite) -> Vec3 {
-    if s.screen { Vec3::splat(s.size[0]) } else { Vec3::new(s.size[0], s.size[1], s.deep) }
+    // (every mesh, Diamond's as Let's Go's, D-2337)
+    Vec3::new(s.size[0], s.size[1], s.deep)
 }
 
 /// How a particle's mesh is turned: about the upright, or as its whole start turn says; a stretched one is made along +y and
@@ -3276,8 +3278,9 @@ mod tests {
         let mut s = made_move::Made::parse(text).expect("the made-up move reads").sprites(10., |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. }).remove(0);
         s.screen = false;
         assert!(mesh_scale(&s).abs_diff_eq(Vec3::new(1., 3., 2.), 1e-4), "{:?}", mesh_scale(&s));
+        // (Diamond's too: D-2337; its air, 600 by 5000 by 600, became a ball under the ground)
         s.screen = true;
-        assert!(mesh_scale(&s).abs_diff_eq(Vec3::ONE, 1e-4), "{:?}", mesh_scale(&s));
+        assert!(mesh_scale(&s).abs_diff_eq(Vec3::new(1., 3., 2.), 1e-4), "{:?}", mesh_scale(&s));
     }
 
     #[test]
@@ -5018,6 +5021,14 @@ mod glare_tests {
         let set = glow_set(&standing(), 1., STANDING, STANDING_THRESHOLD);
         assert!(set.intensity > 0. && set.prefilter.threshold == 1.0, "{} {}", set.intensity, set.prefilter.threshold);
         assert_eq!(glow_of(&a_move("bdsp", ""), 0, 0.5), None, "Brilliant Diamond's keeps the camera's own glow");
+    }
+
+    /// BUG-5e1a7c4e, D-2335: the game never reads a Diamond move's `glare` step.
+    #[test]
+    fn a_diamond_moves_glare_step_does_nothing() {
+        let step = r#"{"at":10,"to":10,"do":"glare","luminance":45,"threshold":0.5}"#;
+        assert_eq!(glow_of(&a_move("bdsp", step), 0, 30. / 60.), None);
+        assert_eq!(glow_of(&a_move("lgpe", step), 0, 30. / 60.), Some((1., 45., 0.5)));
     }
 
     #[test]
