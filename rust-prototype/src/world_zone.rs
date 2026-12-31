@@ -114,6 +114,9 @@ pub struct Zone {
     pub cells: Vec<String>,
     /// The floor's height at each cell's centre, in hundredths of a cell.
     pub heights: Vec<Vec<i32>>,
+    /// [x, z, hundredths]: cells a script walks somebody across under a tree's crown (the maker's, D-2172).
+    #[serde(default)]
+    pub over: Vec<[i32; 3]>,
     /// Let's Go's own cameras of parts of the place (placement list 6).
     #[serde(default)]
     pub cameras: Vec<crate::riding::PlaceCamera>,
@@ -512,6 +515,7 @@ impl Zone {
         (map.map_type, map.indoor) = (kind.into(), kind == "MAP_TYPE_INDOOR");
         (map.warps, map.door_faces, map.connections, map.joined) = (warps, faces, connections, joined);
         map.heights = self.heights.iter().flatten().map(|h| *h as f32 / 100.).collect();
+        map.over = self.over.iter().map(|[x, z, h]| (Cell(*x, *z), *h as f32 / 100.)).collect();
         map.cameras = self.cameras.clone();
         map.arenas = self.arenas_by_cell(width, height);
         for (name, form) in &self.forms {
@@ -1626,6 +1630,18 @@ pub fn height_at(map: &Map, x: f32, z: f32) -> Option<f32> {
     let at = |x: usize, z: usize| map.heights[z * w + x];
     let row = |z: usize| at(x0, z) * (1. - fx) + at(x1, z) * fx;
     Some(row(z0) * (1. - fz) + row(z1) * fz)
+}
+
+/// How much higher than the floor a scripted walker is drawn at `x`, `z`: straight between cell middles, 0 on a cell the zone does not name.
+pub fn over_at(map: &Map, x: f32, z: f32) -> f32 {
+    if map.over.is_empty() {
+        return 0.;
+    }
+    let (x0, z0) = (x.floor(), z.floor());
+    let (fx, fz) = (x - x0, z - z0);
+    let at = |x: f32, z: f32| map.over.iter().find(|(c, _)| *c == crate::Cell(x as i32, z as i32)).map_or(0., |(_, h)| *h);
+    let row = |z: f32| at(x0, z) * (1. - fx) + at(x0 + 1., z) * fx;
+    row(z0) * (1. - fz) + row(z0 + 1.) * fz
 }
 
 /// Where a boat floats at `x`, `z` of a zone: the water's own height on a water cell, else (past the zone's edge, where the boat of
