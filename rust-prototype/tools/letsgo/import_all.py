@@ -122,12 +122,34 @@ AFTER = {
 }
 # Set for the Pokemon stage when the people's runs too: the file that is made when the people stage has written its list.
 PEOPLE_DONE_ENV = 'FR3D_IMPORT_PEOPLE_DONE'
+def kept_folder(romfs):
+    """The install's `.setup-cache/memory`, when the unpacked files the run reads stand in that `.setup-cache` (Setup keeps them there for the
+    next update and takes it with the game at uninstall); else None. The stages' own assets folder is Setup's temporary copy and goes with it."""
+    parts = os.path.normpath(romfs).split(os.sep)
+    if '.setup-cache' not in parts:
+        return None
+    folder = os.sep.join(parts[:parts.index('.setup-cache') + 1] + ['memory'])
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError:
+        return None
+    return folder
+
+
+def wait_folder(arguments):
+    """Names, for every stage's memory gate, the folder where it says what it waits for (par.WAIT_ENV): kept_folder of the first argument."""
+    folder = kept_folder(arguments[0]) if arguments else None
+    if folder:
+        os.environ[par.WAIT_ENV] = folder
+
+
 def figure_file(script, arguments):
-    """The file in a stage's own assets folder that keeps the most one of its units has held (par.MemoryGate: the next run starts from it
-    instead of running its first unit alone), or None for a stage that takes no folder."""
+    """The file that keeps what a stage's units have held (par.MemoryGate: the next run starts from it instead of running its first unit alone):
+    in `kept_folder`, else in the stage's own assets folder; None for a stage that takes no folder."""
     folder = arguments[1] if len(arguments) > 1 else None
     if not folder:
         return None
+    folder = kept_folder(arguments[0]) or folder
     return os.path.join(folder, '.import-memory-%s.txt' % script[:-len('.py')])
 
 
@@ -217,6 +239,7 @@ def main(romfs, only=None):
     lacking = romfs_misses(romfs, stages)
     if lacking:
         raise SystemExit(lacking[0])
+    wait_folder([romfs])
     os.makedirs(MODELS, exist_ok=True)
     seed_manifest()
     out = os.path.join(ASSETS, 'letsgo')

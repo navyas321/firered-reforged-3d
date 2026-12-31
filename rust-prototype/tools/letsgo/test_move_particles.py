@@ -1685,6 +1685,17 @@ def test_the_reader_asks_which_parts_are_born_together(monkeypatch):
     assert asked == [(2, [lg_particles.BLOCK] * 2)]
 
 
+def test_rows_of_one_set_that_hold_one_at_0x757_say_whose_chance_numbers_are_theirs(monkeypatch):
+    """A covering emitter and its added copy hold 1 there: born at the same places (a reading)."""
+    one, none, two = block(bytes_=[(0x757, 1)]), block(), block(bytes_=[(0x757, 2)])
+    shares = lambda a, b: [e.get('shares') for e in lg_particles.read(vfxb(a, b))]
+    assert shares(one, one) == [None, 0]
+    assert shares(none, one) == [None, None]
+    assert shares(one, two) == [None, None]
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'born_alike'})
+    assert shares(one, one) == [None, None]
+
+
 def test_times_a_parts_own_program_never_reads_are_not_applied():
     """A mesh's program takes each picture's times from that picture's own set; a set it never takes lays its picture once."""
     slide = lambda: {'slide': [[2.0, 1.0, 0.0, 0.0], [3.0, 2.0, 0.25, 0.0]]}

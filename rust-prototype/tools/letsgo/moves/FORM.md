@@ -212,6 +212,7 @@ not give, or the reader does not know in that game, is left out.
 | `slide_chance` | Let's Go: a mesh's pictures' chance, `[[across, down], [across, down]]` in the exported picture's measure: each particle takes its own place that much either way; else absent |
 | `erode_points` | Let's Go: `true` where the wearing program multiplies the picture by the point's alpha before it takes the wear off; else absent |
 | `slide_at` | Let's Go: a mesh whose program lays a picture about its middle: where each of the two pictures of `slide` starts to be read, `[[across, down], [across, down]]` in the exported picture's measure (a sheet's: in one cell's); else absent (from the corner) |
+| `shares` | Let's Go: the place in this file of the first emitter of its set that holds 1 at block byte 0x757; this one draws its chance numbers as that one does, so their particles are born alike. A reading (the kind `born_alike`) |
 | `turns_with` | Let's Go: the place in this file of the emitter whose turns by chance this one's particles take too: mesh parts born alike. The grouping is ours (the kind `born_together`) |
 | `turn3` | A mesh: the start turn about its own axes (Brilliant Diamond; Let's Go with its emitter's own turn about x and y) `[[x, share], [y, share], [z, share]]` in radians, Unity's own values (turned z, then x, then y; the player mirrors them) |
 | `velocity`, `radial`, `orbit` | Brilliant Diamond: units a frame along the emitter's axes, units a frame out from it, radians a frame about its axes |

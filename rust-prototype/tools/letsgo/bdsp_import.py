@@ -409,6 +409,22 @@ def moves_only(flags, rows=ROWS):
     return not new
 
 
+def wait_beside(assets):
+    """Names the folder this importer's memory gate says its wait in (par.WAIT_ENV), the one Let's Go's import uses: `.setup-cache/memory` of the
+    install the made models go into (`assets`: the install's own assets folder, or `.setup-cache/bdsp-made/assets` beside Let's Go). No
+    `.setup-cache`: nothing is named."""
+    parts = os.path.abspath(assets).split(os.sep)
+    cache = os.sep.join(parts[:parts.index('.setup-cache') + 1]) if '.setup-cache' in parts else os.path.join(os.path.dirname(os.sep.join(parts)), '.setup-cache')
+    if not os.path.isdir(cache):
+        return
+    folder = os.path.join(cache, 'memory')
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError:
+        return
+    os.environ[par.WAIT_ENV] = folder
+
+
 def main(argv):
     args = [a for a in argv if not a.startswith('--')]
     flags = [a for a in argv if a.startswith('--')]
@@ -459,6 +475,7 @@ def main(argv):
         print(__doc__)
         return 2
     romfs, out = args
+    wait_beside(out)
     if moves_only(flags):       # only the moves played as this game made them: no Pokemon is read or made
         from moves import made
         print('bdsp: moves played as the game made them: %d' % len(made.make_bd_from(romfs, os.path.join(out, 'letsgo_effects'))), flush=True)
