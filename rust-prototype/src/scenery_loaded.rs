@@ -63,6 +63,14 @@ impl SceneryLoaded {
     pub fn is(&self, map: &str) -> bool {
         self.loaded && self.map == map
     }
+    /// What `map`'s own room still waits for, the first three lines of `waiting` (the darkness's log line names them).
+    pub(super) fn own_lines(&self, map: &str) -> Vec<&str> {
+        let not_the_room = [IN_THE_DARK, NOT_TAKEN_UP, STILL_ENTERING];
+        if self.map != map {
+            return Vec::new();
+        }
+        self.waiting.iter().map(String::as_str).filter(|w| !not_the_room.contains(w)).take(3).collect()
+    }
     /// The darkness may lift on `map`: its room is drawn, or a file of it failed to load and never will be.
     pub fn room_up(&self, map: &str) -> bool {
         self.map == map && (self.room_up || !self.failed.is_empty())
@@ -476,6 +484,33 @@ pub(super) fn tour_counts(
     out.tour = tally(&facts, format!("{layers:?}"));
 }
 
+/// Whether the node is of the place the verdict is for: under a made zone's model or piece drawn for it (`tag`; the zones drawn
+/// beside carry its tag), under a scene of the old kind that is counted as drawn, or under a piece of a map in view.
+#[allow(clippy::too_many_arguments)]
+fn of_the_place(
+    entity: Entity,
+    parents: &Query<&ChildOf>,
+    zone_pieces: &Query<(&super::zone_scene::ZonePiece, Option<&SceneInstance>, Has<super::zone_scene::GivenUp>)>,
+    owners: &Query<&presentation::LetsGoScene>,
+    pieces: &Query<&presentation::MapPiece>,
+    tag: u64,
+    drawn_scenes: &HashSet<(String, usize)>,
+    drawn_tags: &[u64],
+) -> bool {
+    for e in std::iter::successors(Some(entity), |e| parents.get(*e).ok().map(ChildOf::parent)).take(65) {
+        if let Ok((piece, _, given_up)) = zone_pieces.get(e) {
+            return piece.0 == tag && !given_up;
+        }
+        if let Ok(scene) = owners.get(e) {
+            return drawn_scenes.contains(&(scene.0.clone(), scene.1));
+        }
+        if let Ok(piece) = pieces.get(e) {
+            return drawn_tags.contains(&piece.0);
+        }
+    }
+    false
+}
+
 /// Works the verdict out each frame, after the place is built (`rebuild`), its scenes given their pieces and fitted.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn track(
@@ -490,7 +525,7 @@ pub(super) fn track(
     (uploads, mip): (Option<Res<super::gpu_uploads::GpuUploads>>, Option<Res<letsgo_material::MipWork>>),
     (field, session): (Res<field_screen::Field>, Res<persistence::Session>),
     scenes: Query<(&presentation::LetsGoScene, Option<&scenery_fit::Fitted>, &Visibility, Has<Children>)>,
-    roots: Query<(&SceneRoot, Option<&SceneInstance>, Option<&presentation::MapPiece>, Option<&presentation::LetsGoScene>, Has<super::zone_scene::ZonePiece>)>,
+    roots: Query<(&SceneRoot, Option<&SceneInstance>, Option<&presentation::MapPiece>, Option<&presentation::LetsGoScene>, Option<&super::zone_scene::ZonePiece>)>,
     (pieces, zone_pieces, spawner): (Query<&presentation::MapPiece>, Query<(&super::zone_scene::ZonePiece, Option<&SceneInstance>, Has<super::zone_scene::GivenUp>)>, Res<bevy::scene::SceneSpawner>),
     deferred: Query<(), (With<presentation::Deferred>, Without<presentation::AheadPiece>)>,
     listing: (
@@ -540,56 +575,12 @@ pub(super) fn track(
     }
     // What is drawn must be there: a mesh whose asset is still on its way, or whose material or picture is, is counted in view by its visibility
     // and draws nothing (the pictures showed the trees with no ground, and a place with nothing at all, while every piece was "in view").
-    if let Some(mip) = mip.as_ref().filter(|m| m.0 > 0) {
-        waiting.push(format!("{} textures' mip chains are not built", mip.0));
-    }
     let (meshes, mesh_assets, standard, field_materials, images, gpu) = drawn_assets;
-    let (mut no_mesh, mut no_material, mut no_picture) = (0usize, 0usize, 0usize);
-    // The nodes that can never be drawn: found in the same pass (a lookup the pass makes anyway), the owner of each only afterwards.
-    let mut lost_nodes: Vec<(Entity, bool, bool)> = Vec::new();
-    let gpu_missing: HashSet<AssetId<Mesh>> = gpu.as_ref().map(|g| g.0.lock().map(|s| s.clone()).unwrap_or_default()).unwrap_or_default();
-    for (entity, mesh, plain, lg) in &meshes {
-        let on_no_gpu = off_gpu(mesh.0.id(), &gpu_missing, &mesh_assets);
-        if in_flight(&mesh_assets, &server, &mesh.0) {
-            no_mesh += 1;
-        }
-        let mut material_gone = false;
-        if let Some(m) = plain {
-            match standard.get(&m.0) {
-                None => {
-                    let loading = server.load_state(&m.0).is_loading();
-                    no_material += usize::from(loading);
-                    material_gone |= !loading;
-                }
-                Some(m) => no_picture += usize::from(standard_pictures(m).any(|h| in_flight(&images, &server, h))),
-            }
-        }
-        if let Some(m) = lg {
-            match field_materials.as_ref().and_then(|a| a.get(&m.0)) {
-                None => {
-                    let loading = server.load_state(&m.0).is_loading();
-                    no_material += usize::from(loading);
-                    material_gone |= !loading;
-                }
-                Some(m) => no_picture += usize::from(standard_pictures(&m.base).chain(m.extension.pictures()).any(|h| in_flight(&images, &server, h))),
-            }
-        }
-        if on_no_gpu || material_gone {
-            lost_nodes.push((entity, material_gone, on_no_gpu));
-        }
-    }
-    if no_mesh > 0 {
-        waiting.push(format!("{no_mesh} meshes still loading"));
-    }
-    if no_material > 0 {
-        waiting.push(format!("{no_material} materials still loading"));
-    }
-    if no_picture > 0 {
-        waiting.push(format!("{no_picture} materials with a picture still loading"));
-    }
     let here = s.world.map(&map);
     // The maps in the picture: every map in view outdoors, the room itself indoors.
     let drawn: Vec<String> = if here.indoor { vec![map.clone()] } else { presentation::in_view(&s.world, &map).0.into_iter().map(|(id, _)| id).collect() };
+    let drawn_tags: Vec<u64> = drawn.iter().map(|id| presentation::map_tag(id)).collect();
+    let tag = presentation::map_tag(&map);
     // Only the scenes of the maps counted as drawn hold the verdict (never a person's model or a neighbour's scene outside the set).
     let mut drawn_scenes: HashSet<(String, usize)> = HashSet::new();
     // A made zone (it has heights of its own) is drawn by zone_scene's model and pieces: the old map's scenes are not drawn on it.
@@ -603,6 +594,69 @@ pub(super) fn track(
             }
         }
     }
+    // The place's own pictures whose mip chains wait or are being built.
+    let mut unbuilt: HashSet<AssetId<Image>> = HashSet::new();
+    let building = mip.as_ref().map(|m| &m.1).filter(|set| !set.is_empty());
+    let (mut no_mesh, mut no_material, mut no_picture) = (0usize, 0usize, 0usize);
+    // The nodes that can never be drawn: found in the same pass (a lookup the pass makes anyway), the owner of each only afterwards.
+    let mut lost_nodes: Vec<(Entity, bool, bool)> = Vec::new();
+    let gpu_missing: HashSet<AssetId<Mesh>> = gpu.as_ref().map(|g| g.0.lock().map(|s| s.clone()).unwrap_or_default()).unwrap_or_default();
+    for (entity, mesh, plain, lg) in &meshes {
+        // What stands for another place (a view read ahead, a piece kept from the room left) holds nothing.
+        if !of_the_place(entity, &parents, &zone_pieces, &owners, &pieces, tag, &drawn_scenes, &drawn_tags) {
+            continue;
+        }
+        let on_no_gpu = off_gpu(mesh.0.id(), &gpu_missing, &mesh_assets);
+        if in_flight(&mesh_assets, &server, &mesh.0) {
+            no_mesh += 1;
+        }
+        let mut material_gone = false;
+        if let Some(m) = plain {
+            match standard.get(&m.0) {
+                None => {
+                    let loading = server.load_state(&m.0).is_loading();
+                    no_material += usize::from(loading);
+                    material_gone |= !loading;
+                }
+                Some(m) => {
+                    no_picture += usize::from(standard_pictures(m).any(|h| in_flight(&images, &server, h)));
+                    if let Some(building) = building {
+                        unbuilt.extend(standard_pictures(m).map(Handle::id).filter(|id| building.contains(id)));
+                    }
+                }
+            }
+        }
+        if let Some(m) = lg {
+            match field_materials.as_ref().and_then(|a| a.get(&m.0)) {
+                None => {
+                    let loading = server.load_state(&m.0).is_loading();
+                    no_material += usize::from(loading);
+                    material_gone |= !loading;
+                }
+                Some(m) => {
+                    no_picture += usize::from(standard_pictures(&m.base).chain(m.extension.pictures()).any(|h| in_flight(&images, &server, h)));
+                    if let Some(building) = building {
+                        unbuilt.extend(standard_pictures(&m.base).chain(m.extension.pictures()).map(Handle::id).filter(|id| building.contains(id)));
+                    }
+                }
+            }
+        }
+        if on_no_gpu || material_gone {
+            lost_nodes.push((entity, material_gone, on_no_gpu));
+        }
+    }
+    if !unbuilt.is_empty() {
+        waiting.push(format!("{} of the place's pictures' mip chains are not built", unbuilt.len()));
+    }
+    if no_mesh > 0 {
+        waiting.push(format!("{no_mesh} meshes still loading"));
+    }
+    if no_material > 0 {
+        waiting.push(format!("{no_material} materials still loading"));
+    }
+    if no_picture > 0 {
+        waiting.push(format!("{no_picture} materials with a picture still loading"));
+    }
     let lost_scenes = if lost_nodes.is_empty() { HashMap::new() } else { lost_by_scene(&lost_nodes, &parents, &owners, &drawn_scenes) };
     let owned = owned_unswapped(&unswapped_q, &parents, &owners, &drawn_scenes, |h| matches!(server.load_state(h), LoadState::Failed(_)));
     for ((id, i), (_, dead)) in owned.iter().filter(|(_, (_, dead))| !dead.is_empty()) {
@@ -615,7 +669,7 @@ pub(super) fn track(
         }
     }
     // A made zone's model and pieces are dressed by the same swap: a mesh of theirs still plain is waited for, one whose material failed is named.
-    let zone_tag = presentation::map_tag(&map);
+    let zone_tag = tag;
     let mut zone_plain: Vec<Option<&str>> = Vec::new();
     for (_, name, material) in unswapped_q.iter().filter(|(e, ..)| super::zone_scene::in_zone(*e, &parents, &zone_pieces, zone_tag)) {
         let name = name.map(|n| n.0.as_str());
@@ -681,7 +735,6 @@ pub(super) fn track(
         }
     }
     // Whatever else `rebuild` made for the place: something stands, nothing waits for its scene, every scene is instanced.
-    let tag = presentation::map_tag(&map);
     if !pieces.iter().any(|p| p.0 == tag) && !zone_pieces.iter().any(|(z, ..)| z.0 == tag) && !scenes.iter().any(|(sc, ..)| sc.0 == map) {
         waiting.push("nothing of the place is drawn yet".to_string());
     }
@@ -691,7 +744,16 @@ pub(super) fn track(
     for (root, instance, piece, scene, zone_piece) in &roots {
         let instanced = made(instance, &spawner);
         // People's models and the like carry no map's mark: the title and the fade wait for those on their own.
-        if instanced || !(scene.is_some() || zone_piece || piece.is_some_and(|p| p.0 != 0)) {
+        if instanced || !(scene.is_some() || zone_piece.is_some() || piece.is_some_and(|p| p.0 != 0)) {
+            continue;
+        }
+        // Nor is another place's root waited for: a piece made ahead or left from the room left, a scene or a map's piece not drawn here.
+        let elsewhere = match (zone_piece, scene) {
+            (Some(z), _) => z.0 != tag,
+            (None, Some(sc)) => !drawn_scenes.contains(&(sc.0.clone(), sc.1)),
+            (None, None) => piece.is_some_and(|p| !drawn_tags.contains(&p.0)),
+        };
+        if elsewhere {
             continue;
         }
         let path = root.0.path().map_or("a scene".to_string(), |p| p.path().to_string_lossy().to_string());
@@ -1113,7 +1175,7 @@ mod tests {
     fn a_made_zone_s_signal_with(map: &str, meanwhile: &dyn Fn(&mut App)) -> (bool, bool, Vec<String>) {
         use crate::zone_scene::ZoneScenes;
         let dir = firered_native_prototype::TestPath::new(format!("fr3d-zone-scenery-{map}-{}", firered_native_prototype::test_run_id()));
-        for f in [format!("world/models/{map}.glb"), format!("fx/{map}_0.glb")] {
+        for f in [format!("world/models/{map}.glb"), format!("fx/{map}_0.glb"), "slow.never".to_string()] {
             std::fs::create_dir_all(dir.join(&f).parent().unwrap()).unwrap();
             std::fs::write(dir.join(&f), b"fixture").unwrap();
         }
@@ -1194,10 +1256,124 @@ mod tests {
         app.world_mut().insert_resource(ZoneScenes(Some((dir.join("world"), "world".into()))));
         app.world_mut().resource_mut::<Simulation>().dirty = true;
         settle(&mut app);
+        app.init_asset_loader::<NeverLoads>();
         meanwhile(&mut app);
         app.update();
         let loaded = app.world().resource::<SceneryLoaded>();
         (before, loaded.is(map), loaded.waiting.clone())
+    }
+
+    /// A picture that stays on its way: its file is there and its read never ends.
+    #[derive(Default)]
+    struct NeverLoads;
+    impl AssetLoader for NeverLoads {
+        type Asset = Image;
+        type Settings = ();
+        type Error = std::io::Error;
+        async fn load(&self, _: &mut dyn Reader, _: &(), _: &mut LoadContext<'_>) -> Result<Image, Self::Error> {
+            std::future::pending().await
+        }
+        fn extensions(&self) -> &[&str] {
+            &["never"]
+        }
+    }
+
+    /// A mesh node under `parent` (none: under no piece of any place) that draws with `picture`.
+    fn node(app: &mut App, parent: Option<Entity>, picture: Handle<Image>) {
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(Cuboid::default());
+        let material = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial { base_color_texture: Some(picture), ..default() });
+        let node = app.world_mut().spawn((Mesh3d(mesh), MeshMaterial3d(material))).id();
+        if let Some(parent) = parent {
+            app.world_mut().entity_mut(node).insert(ChildOf(parent));
+        }
+    }
+
+    fn a_piece(app: &mut App) -> Entity {
+        app.world_mut().query_filtered::<Entity, With<crate::zone_scene::ZonePiece>>().iter(app.world()).next().expect("a piece stands")
+    }
+
+    /// Five pictures that wait for their mip chains, bound by nothing.
+    fn a_queue_of_five(app: &mut App) -> Vec<Handle<Image>> {
+        let queued: Vec<Handle<Image>> = (0..5).map(|_| app.world_mut().resource_mut::<Assets<Image>>().add(Image::default())).collect();
+        app.world_mut().insert_resource(letsgo_material::MipWork(queued.len(), queued.iter().map(Handle::id).collect()));
+        queued
+    }
+
+    /// BUG-24511ded: the queue of the whole game's pictures (418 old ground pictures at every start) held the first door in the dark.
+    #[test]
+    fn a_picture_no_node_of_the_room_draws_does_not_hold_the_darkness() {
+        let (_, up, waiting) = a_made_zone_s_signal_with("pallet", &|app| {
+            a_queue_of_five(app);
+        });
+        assert!(up, "another place's picture in the queue holds the room: {waiting:?}");
+        let (_, up, waiting) = a_made_zone_s_signal_with("pallet", &|app| {
+            let queued = a_queue_of_five(app);
+            let piece = a_piece(app);
+            node(app, Some(piece), queued[2].clone());
+        });
+        assert!(!up && waiting.iter().any(|w| w.contains("1 of the place's pictures' mip chains")), "its own picture without its chain holds it: {waiting:?}");
+    }
+
+    /// Each way of coming into a made place: its room is up whatever the queue holds. Doors, stairs, cave mouths and gate houses end in
+    /// the one move (`Simulation::place` and `went_through`), as `warp_to` does (the rope's and FLY's way); a whiteout has its own.
+    #[test]
+    fn no_kind_of_arrival_waits_for_the_whole_game_s_queue() {
+        let rows = [("a door", "home", false), ("a stair", "bedroom", false), ("a cave's mouth", "mt_moon_1f", false),
+            ("a gate house", "route2_gate_south", false), ("under the sky by warp_to", "pallet", false), ("a whiteout", "viridian_center", true)];
+        for (by, to, whiteout) in rows {
+            let up = std::cell::RefCell::new((false, Vec::new()));
+            a_made_zone_s_signal_with(to, &|app| {
+                a_queue_of_five(app);
+                app.world_mut().resource_scope(|w, mut field: Mut<field_screen::Field>| {
+                    w.resource_scope(|w, mut session: Mut<persistence::Session>| {
+                        w.resource_scope(|_, mut sim: Mut<Simulation>| {
+                            let spawn = sim.world.map(to).spawn;
+                            if whiteout {
+                                field.set_whiteout_to(to, spawn);
+                                field_screen::whiteout_arrives(&mut field, &mut sim);
+                            } else {
+                                field_screen::warp_to(&mut field, &mut session, &mut sim, to, spawn).unwrap();
+                            }
+                            assert!(sim.went_through, "{by}: the way through is made");
+                        });
+                    });
+                    field.take_in(to);
+                    field.entering_over();
+                });
+                for _ in 0..100 {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    app.update();
+                }
+                let loaded = app.world().resource::<SceneryLoaded>();
+                *up.borrow_mut() = (loaded.room_up(to), loaded.waiting.clone());
+            });
+            let (up, waiting) = up.into_inner();
+            assert!(up, "{by} into {to}: the room waits for another place's pictures: {waiting:?}");
+        }
+    }
+
+    #[test]
+    fn a_mesh_on_its_way_that_is_not_the_place_s_does_not_hold_it() {
+        for of_the_place in [false, true] {
+            let (_, up, waiting) = a_made_zone_s_signal_with("pallet", &|app| {
+                let slow: Handle<Image> = app.world().resource::<AssetServer>().load("slow.never");
+                let piece = of_the_place.then(|| a_piece(app));
+                node(app, piece, slow);
+            });
+            assert_eq!(up, !of_the_place, "under the place's piece: {of_the_place}: {waiting:?}");
+            assert_eq!(waiting.iter().any(|w| w.contains("picture still loading")), of_the_place, "{waiting:?}");
+        }
+    }
+
+    #[test]
+    fn a_piece_made_ahead_does_not_hold_the_place() {
+        for tag in [crate::zone_scene::AHEAD_TAG, presentation::map_tag("pallet")] {
+            let (_, _, waiting) = a_made_zone_s_signal_with("pallet", &|app| {
+                let late = app.world_mut().resource_mut::<Assets<Scene>>().reserve_handle();
+                app.world_mut().spawn((SceneRoot(late), crate::zone_scene::ZonePiece(tag)));
+            });
+            assert_eq!(waiting.iter().any(|w| w.contains("(not instanced)")), tag != crate::zone_scene::AHEAD_TAG, "{waiting:?}");
+        }
     }
 
     /// BUG-0b3ad30b: a made zone is drawn by its own model and pieces, none of the old kind: they are the place's scenery, loaded when

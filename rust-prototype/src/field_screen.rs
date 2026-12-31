@@ -120,6 +120,13 @@ fn after_whiteout_scene(field: &mut Field, simulation: &mut Simulation) {
     simulation.game.pending_script = Some((script, name));
 }
 
+#[cfg(test)]
+impl Field {
+    pub(super) fn set_whiteout_to(&mut self, map: &str, cell: firered_native_prototype::Cell) {
+        self.whiteout_to = Some((map.to_string(), cell));
+    }
+}
+
 /// The move of a whiteout, behind a black screen, once no line but the last (where he scurried to) is up.
 pub(super) fn whiteout_arrives(field: &mut Field, simulation: &mut Simulation) {
     if simulation.game.dialogue.as_ref().is_some_and(|(_, pages, at)| field.whiteout_to.is_some() && *at + 1 < pages.len()) {
