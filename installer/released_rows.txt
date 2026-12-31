@@ -1029,6 +1029,7 @@ letsgo_world/block-firs-on-their-ground
 letsgo_world/blue-beside-red
 letsgo_world/boat-clear-of-the-shore
 letsgo_world/bookcases-with-books
+letsgo_world/border-south
 letsgo_world/boulder-fields-in-rock
 letsgo_world/boulder-no-ground-band
 letsgo_world/boulders-and-lanes-stand
@@ -1050,6 +1051,7 @@ letsgo_world/can-on-its-bin
 letsgo_world/case-keeps-its-back
 letsgo_world/cave-apart-grounds
 letsgo_world/cave-boulders-by-wall
+letsgo_world/cave-floor-no-cut-scraps
 letsgo_world/cave-floor-no-leaves
 letsgo_world/cave-floor-one-soil-order
 letsgo_world/cave-floor-under-grass-on-a-top
@@ -1066,6 +1068,7 @@ letsgo_world/cave-mouth-black
 letsgo_world/cave-mouth-in-a-rock-face
 letsgo_world/cave-mouth-in-rock
 letsgo_world/cave-mouths-wear-what-leads-in
+letsgo_world/cave-rock-south
 letsgo_world/cave-rock-spots
 letsgo_world/cave-side-ways-cut
 letsgo_world/cave-wall-picture-own-size
@@ -1173,6 +1176,7 @@ letsgo_world/four-island-pond-depth
 letsgo_world/furniture-fits-own-size
 letsgo_world/furniture-own-size
 letsgo_world/furniture-under-small-things
+letsgo_world/game-corner-doorway-opens-with-the-switch
 letsgo_world/game-freak-fifth-desk
 letsgo_world/garden-room-wall
 letsgo_world/gate-wall-things-clear-of-columns
@@ -1214,6 +1218,7 @@ letsgo_world/ice-veins-light
 letsgo_world/icefall-growth
 letsgo_world/icefall-ice-boulders
 letsgo_world/icefall-pillar-caps
+letsgo_world/icefall-round-caps
 letsgo_world/icefall-snow-high-ground
 letsgo_world/island-shelf-stands-on-its-cell
 letsgo_world/item-behind-water
@@ -1269,6 +1274,7 @@ letsgo_world/lorelei-room
 letsgo_world/lorelei-sits
 letsgo_world/lost-cave-rocks-in-the-corner
 letsgo_world/lost-cave-side-niche
+letsgo_world/lost-cave-side-way
 letsgo_world/lost-cave-yellow-patch
 letsgo_world/low-house-before-a-door
 letsgo_world/low-wall-top-plain
@@ -1539,6 +1545,7 @@ letsgo_world/walls-share-one-line
 letsgo_world/warehouse-computer-desks
 letsgo_world/warehouse-crate-stacks
 letsgo_world/warehouse-scripted-arrows
+letsgo_world/warehouse-sitter-s-seat-stays
 letsgo_world/water-past-the-grid
 letsgo_world/water-plants-clear
 letsgo_world/waterfall-letsgo
