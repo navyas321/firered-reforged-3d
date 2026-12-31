@@ -544,3 +544,55 @@ def test_the_set_s_floor_is_not_laid_over_the_sand_out_of_doors(tmp_path, monkey
     monkeypatch.setattr(sinnoh_dress, 'first_floor', lambda world, name: [face(0), face(1), face(2)])
     zone = dict(kind='route', floor_kinds={'c': 'cave', 's': 'sand'}, floor=['csc'])
     assert sinnoh_dress.outdoor_floor(str(tmp_path), 'mt', zone) == [face(0), face(2)]
+
+
+def laid_cells(drawn):
+    return [tuple(int(sum(p[i] for p in m[1][k:k + 4]) // 4) for i in (0, 2)) for m in drawn for k in range(0, len(m[1]), 4)
+            if len({p[1] for p in m[1][k:k + 4]}) == 1]
+
+
+def test_a_pale_main_floor_is_laid_in_the_second_dress_as_in_the_first(tmp_path):
+    """BUG-5e1a7c22: the pale that is most of Ruby Path B4F was the set's brown."""
+    zone = dict(zone='z', kind='cave', width=5, height=5, origin=[0, 0], cells=['.....'] * 5, floor_kinds={'e': 'pale', 'c': 'cave'},
+                floor=['eeeee', 'eeeee', 'eccce', 'eeeee', 'eeeee'])
+    pale = {(x, z) for z, row in enumerate(zone['floor']) for x, c in enumerate(row) if c == 'e'}
+    plain = {(x, z) for x in range(5) for z in range(5)} - pale
+    assert sinnoh_dress.apart_cells(zone) == pale
+    drawn = sinnoh_dress.tiled(zone, [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)], MESHES.__getitem__)
+    laid = set(laid_cells(drawn))
+    assert not laid & pale and plain <= laid
+    flat_piece(tmp_path / 'pieces' / 'pale.glb', sorted(pale))
+    flat_piece(tmp_path / 'pieces' / 'plain.glb', sorted(plain))
+    rows = [dict(model='pieces/%s.glb' % n, at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress='floor') for n in ('plain', 'pale')]
+    listed = tmp_path / 'models' / 'z.json'
+    listed.parent.mkdir()
+    listed.write_text(json.dumps(dict(pieces=rows)), encoding='utf-8')
+    sinnoh_dress.undressed(str(tmp_path), 'z', shell=False, keep=sinnoh_dress.apart_cells(zone))
+    kept, = json.loads(listed.read_text(encoding='utf-8'))['pieces']
+    assert kept['model'] == 'pieces/pale.glb' and drawn_cells(str(tmp_path), kept) == pale
+
+
+def test_a_thing_s_cell_inside_a_ground_apart_has_one_floor_under_it(tmp_path):
+    """BUG-5e1a7c22: a shut plate's cell in a pale ring had no floor after the second dress."""
+    zone = dict(zone='z', kind='cave', width=5, height=5, origin=[0, 0], cells=['.....', '.....', '..#..', '.....', '.....'],
+                floor_kinds={'e': 'pale', 'c': 'cave'}, floor=['ccccc', 'ceeec', 'ce ec', 'ceeec', 'ccccc'])
+    things = {(2, 2)}
+    cells = sinnoh_dress.apart_cells(zone, things, things)
+    ring = {(x, z) for x in (1, 2, 3) for z in (1, 2, 3)}
+    assert cells == ring
+    drawn = sinnoh_dress.tiled(zone, [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)], MESHES.__getitem__, floored=things, things=things, apart=cells)
+    set_floor = laid_cells(drawn)
+    flat_piece(tmp_path / 'pieces' / 'pale.glb', sorted(ring))
+    kept = drawn_cells(str(tmp_path), sinnoh_dress.kept_part(str(tmp_path), dict(model='pieces/pale.glb', at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress='floor'), cells))
+    assert (2, 2) in kept and not set(set_floor) & kept
+    assert kept | set(set_floor) == {(x, z) for x in range(5) for z in range(5)}
+
+
+def test_the_gem_room_s_ring_is_kept_as_it_stands():
+    """BUG-5e1a7c22, a fence (it holds what is right): Ruby Path B5F's ring stays the pale ground apart and the ladder's cell is not in it."""
+    floor = ['            ', ' cccccccccc ', ' cccccccccc ', ' cccccccccc ', ' cceeeeeecc ', ' cceccccecc ', ' cceccccecc ', ' cceccccecc ',
+             ' cceccccecc ', ' cceccccecc ', ' cceeeeeecc ', ' cccccccccc ', ' cccccclccc ', ' cccccccccc ', '            ']
+    cells = ['############'] + ['#..........#'] * 13 + ['############']
+    zone = dict(zone='z', kind='cave', width=12, height=15, origin=[0, 0], cells=cells, floor_kinds={'c': 'cave', 'e': 'pale', 'l': 'ladder'}, floor=floor)
+    pale = {(x, z) for z, row in enumerate(floor) for x, c in enumerate(row) if c == 'e'}
+    assert sinnoh_dress.apart_cells(zone) == pale and len(pale) == 22

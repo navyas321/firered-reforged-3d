@@ -8175,3 +8175,141 @@ def test_the_rim_s_band_lies_inside_its_own_cells_toward_the_way(tmp_path, monke
     assert all(abs(v - (1 - made_land.MASK_SOIL)) < 1e-6 for p, v in rows if p[0] == 2.0), 'the soil whole on the outline'
     assert all(abs(v - (1 - made_land.MASK_GRASS)) < 1e-6 for p, v in rows if p[0] <= 2.0 - made_land.RIM_SOFT + 1e-6), 'the rock whole past the band'
 
+
+def cave_donors(tmp_path, monkeypatch):
+    """(entry, table) of ground_wear: a cave's floor of two grounds (a tunnel's sand its second) and a beach whose sand the table names."""
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=5, fmt=0, count=2)]
+    data = b''.join(struct.pack('<3f2f2f', x, 0, z, x / 100, z / 100, 0.1, 0.79) for x, z in ((100, 100), (200, 100), (100, 200)))
+    built = {}
+    for zone, name, slots in (('road001', 'greenblend01_com', (('GrassTex01', 'stone'), ('GrassTex02', 'stone2'), ('GroundTex01', 'tun'), ('GroundTex02', 'tun2'), ('BlendTex', 'holes'))),
+                              ('road020', 'cliff_sand', (('GroundTex01', 'sand01'), ('GroundTex02', 'sand02')))):
+        maps = [(s, i) for i, (s, _) in enumerate(slots)]
+        model = dict(textures=[p for _, p in slots], materials=[dict(name=name, shader='FieldGroundShader01', maps=maps, switches={}, values={'UV_tex02': 2}, colors={})],
+                     groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+        settings = [dict(name=name, shader='FieldGroundShader01', switches={}, values={'UV_tex02': 2}, colors={}, render={}, maps=[dict(slot=s, picture=p, sampler={}) for s, p in slots])]
+        tex = folder(tmp_path / zone, **{p: (90 + 10 * i, 90, 90, 255) for i, (_, p) in enumerate(slots)})
+        built[zone] = model, settings, tex
+        (tmp_path / 'zones').mkdir(exist_ok=True)
+        (tmp_path / 'zones' / (zone + '.json')).write_text(json.dumps(dict(zone=zone, origin=[0, 0], source=dict(pack=zone))))
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: built[source['pack']])
+    entry = {'from': 'road001', 'floor': 'greenblend01_com', 'rock': {'from': 'road001', 'material': 'none', 'top': 1.0, 'foot': 0}}
+    return entry, dict(ground_from=dict(sand={'from': 'road020', 'material': 'cliff_sand'}))
+
+
+def test_a_cave_s_sand_patch_wears_a_sand_of_its_own_never_the_plain_floor_s_ground(tmp_path, monkeypatch):
+    """BUG-5e1a7c2c: the sand's material was the plain floor's own."""
+    entry, table = cave_donors(tmp_path, monkeypatch)
+    roles = {role: (donor, w) for donor, wear in make_zone.ground_wear('romfs', str(tmp_path), str(tmp_path), entry, table) for role, w in wear.items()}
+    donor, (number, rows, _) = roles['apart_sand']
+    materials = donor[0]['materials']
+    said = lambda m: {slot: donor[0]['textures'][at] for slot, at in m['maps']}
+    floor = roles['ground'][1][0]
+    assert materials[number]['name'] != materials[floor]['name'] and materials[number]['name'].endswith('_sand')
+    sand, plain = said(materials[number]), said(materials[floor])
+    assert (sand['GroundTex01'], sand['GroundTex02']) == ('sand01', 'sand02') and not {'sand01', 'sand02'} & set(plain.values())
+    assert (sand['GrassTex01'], sand['GrassTex02']) == (plain['GrassTex01'], plain['GrassTex02'])
+    assert rows[5][1][2] == 1.0 - made_land.CAVE_BAND[1]
+    texdir = str(tmp_path / 'road001')
+    assert os.path.isfile(os.path.join(texdir, 'sand01.png')) and os.path.isfile(os.path.join(texdir, 'sand02.png'))
+    assert roles['apart_sand_own'][1][0] == floor
+
+
+def test_rock_tunnel_s_tiles_keep_the_floor_s_own_sand_and_every_other_cave_takes_the_table_s(tmp_path, monkeypatch):
+    """BUG-5e1a7c2c: FireRed has two sands in caves."""
+    zone = real_cave(['.....'] * 5, ['     '] * 5, ['ccccc', 'csssc', 'csssc', 'csssc', 'ccccc'], {'s': 'sand', 'c': 'cave'}, doors=[dict(cells=[[2, 4]], dir='south')])
+    wear = {role: role for role in ('cave', 'sand', 'apart_sand', 'apart_sand_own', 'wall', 'lid')}
+    for tileset, worn in (('cave', 'apart_sand'), ('rock_tunnel', 'apart_sand_own')):
+        drawn = []
+        monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, w, donor, rim=(), band=None: drawn.append((sorted(shapes), dict(w), set(rim), band)))
+        monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='piece'), set()))
+        monkeypatch.setattr(make_zone, 'clear_of_gates', lambda model, zone: model)
+        make_zone.ground_of_place(str(tmp_path), dict(zone, tileset=tileset), dict(ground=[(('floor',), wear)], sand_of='rock_tunnel'))
+        [(_, got, _, band)] = [d for d in drawn if 'sand' in d[0]]
+        assert (got['sand'], band) == (worn, made_land.CAVE_BAND), tileset
+
+
+def test_a_pale_floor_that_is_most_of_a_cave_is_the_floor_s_second_ground_banded_toward_the_plain_floor(tmp_path, monkeypatch):
+    """BUG-5e1a7c22: Ruby Path B4F's pale floor was a flat piece with knife edges."""
+    zone = real_cave(['.....'] * 5, ['     '] * 5, ['eeeee', 'eeeee', 'eccce', 'eeeee', 'eeeee'], {'e': 'pale', 'c': 'cave'},
+                     doors=[dict(cells=[[2, 4]], dir='south')])
+    [(roles, wear, rim, band)] = [d for d in apart_drawn(tmp_path, monkeypatch, zone) if 'pale' in d[0]]
+    assert roles == ['pale'] and wear['pale'] == 'apart_pale' and band == made_land.CAVE_BAND, (roles, wear, band)
+    ring = [(x, z) for x in range(5) for z in range(5) if zone['floor'][z][x] == 'e']
+    assert len(cell_sides(ring, rim)) == 8, sorted(cell_sides(ring, rim))
+
+
+def made_cave_in_both_dresses(tmp_path, monkeypatch, floor, kinds, cells, tileset):
+    """The piece lists of a made cave `floor`, Let's Go's and the second dress's, run through the maker's place step and sinnoh_dress.make."""
+    import sinnoh_dress
+    from test_sinnoh_dress import MESHES, piece
+    ground = (('GrassTex01', 'stone'), ('GrassTex02', 'stone2'), ('GroundTex01', 'tun'), ('GroundTex02', 'tun2'), ('BlendTex', 'holes'))
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=5, fmt=0, count=2)]
+    data = b''.join(struct.pack('<3f2f2f', x, 0, z, x / 100, z / 100, 0.1, 0.79) for x, z in ((100, 100), (200, 100), (100, 200)))
+    names = ('greenblend01_com', 'cliff001_01_x', 'cliff002_01_r020d01_grd004', 'ladder001_r023d01')
+    built = {}
+    for zone, materials, slots in (('r010d0101', names, ground), ('road020', ('cliff06_com_sand01_com',), (('GroundTex01', 'sand01'), ('GroundTex02', 'sand02')))):
+        pictures = [p for _, p in slots]
+        model = dict(textures=pictures, materials=[], groups=[], bones=[part()], meshes=[])
+        settings = []
+        for i, name in enumerate(materials):
+            wears = [(s, pictures.index(p)) for s, p in slots] if i == 0 else [('Texture01', 0)]
+            shader = 'FieldGroundShader01' if i == 0 else 'FieldObjectShader'
+            values = {'UV_tex02': 2} if i == 0 else {}
+            model['materials'].append(dict(name=name, shader=shader, maps=wears, switches={}, values=values, colors={}))
+            model['groups'].append(dict(bone=0, mesh=i))
+            model['meshes'].append(dict(polys=[dict(material=i, faces=[0, 1, 2])], attrs=attrs, data=data))
+            settings.append(dict(name=name, shader=shader, switches={}, values=values, colors={}, render={}, maps=[dict(slot=s, picture=pictures[k], sampler={}) for s, k in wears]))
+        built[zone] = model, settings, folder(tmp_path / ('tex_' + zone), **{p: (90 + 12 * k, 90, 70, 255) for k, p in enumerate(pictures)})
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: built[source['pack']])
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'layers').mkdir()
+    for zone in built:
+        (tmp_path / 'zones' / (zone + '.json')).write_text(json.dumps(dict(zone=zone, origin=[0, 0], width=4, height=4, source=dict(pack=zone))))
+    wide, deep = len(cells[0]), len(cells)
+    (tmp_path / 'zones' / 'cavern.json').write_text(json.dumps(dict(zone='cavern', kind='cave', tileset=tileset, origin=[0, 0], width=wide, height=deep,
+        cells=cells, walls=[''.join('r' if c == '#' else ' ' for c in row) for row in cells], heights=[[0] * wide] * deep, floor=floor, floor_kinds=kinds,
+        doors=[dict(cells=[[wide // 2, deep - 2]], dir='south')])))
+    (tmp_path / 'layers' / 'cavern.json').write_text(json.dumps(dict(dress2=dict(set='ruin_hall', grade='B'))))
+    said = []
+    assert 'cavern' in make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=said.append), said
+    first = json.loads((tmp_path / 'models' / 'cavern.json').read_text())['pieces']
+    monkeypatch.setattr(sinnoh_dress, 'EARTH', ())
+    scene = lambda bundle: ([piece('P_D_004_Floor_01_1F_02', 1)], MESHES.__getitem__, lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255)))
+    assert sinnoh_dress.make(str(tmp_path), 'cavern', scene, said.append), said
+    return first, json.loads((tmp_path / 'models' / 'cavern.json').read_text())['pieces'], said
+
+
+def apart_floor_pieces(tmp_path, pieces, suffix):
+    """[(row, the piece's ground slots' picture names, its cells)] of the floor rows of `pieces` that draw a material whose name ends `suffix`."""
+    from test_sinnoh_dress import drawn_cells
+    out = []
+    for row in pieces:
+        j = read((tmp_path / row['model']).read_bytes())[0]
+        for i in sorted({p['material'] for mesh_ in j['meshes'] for p in mesh_['primitives']}):
+            m = j['materials'][i]
+            maps = m.get('extras', {}).get('lg_world', {}).get('maps', [])
+            if m.get('name', '').split('|')[0].endswith(suffix) and maps:
+                out.append((row, {w['slot']: w['name'] for w in maps}, drawn_cells(str(tmp_path), row)))
+    return out
+
+
+def test_a_made_cave_with_a_sand_patch_is_made_to_its_end_in_both_dresses(tmp_path, monkeypatch):
+    """BUG-5e1a7c2c."""
+    floor = ['       ', ' ccccc ', ' csssc ', ' csssc ', ' csssc ', ' ccccc ', '       ']
+    cells = ['#######'] + ['#.....#'] * 5 + ['#######']
+    first, second, said = made_cave_in_both_dresses(tmp_path, monkeypatch, floor, {'c': 'cave', 's': 'sand'}, cells, 'cave')
+    for pieces, grass in ((first, 'stone'), (second, 'set_floor')):
+        [(_, slots, over)] = apart_floor_pieces(tmp_path, pieces, '_sand')
+        assert (slots['GroundTex01'], slots['GroundTex02'], slots['GrassTex01']) == ('sand01', 'sand02', grass), (slots, said)
+        assert {(x, z) for x in (2, 3, 4) for z in (2, 3, 4)} <= over
+
+
+def test_ruby_path_b4f_s_own_rows_are_made_to_their_end_in_both_dresses(tmp_path, monkeypatch):
+    """BUG-5e1a7c22: the pale that is most of the place is one second ground of the floor, whole under the plates, in both dresses."""
+    cells = ['#####', '#...#', '#.#.#', '#...#', '#####']
+    floor = ['     ', ' eee ', ' cec ', ' eee ', '     ']
+    first, second, said = made_cave_in_both_dresses(tmp_path, monkeypatch, floor, {'c': 'cave', 'e': 'pale'}, cells, 'cave')
+    for pieces in (first, second):
+        [(_, slots, over)] = apart_floor_pieces(tmp_path, pieces, '_pale')
+        assert slots['GroundTex01'] == 'pale_ground', (slots, said)
+        assert {(1, 1), (2, 1), (3, 1), (1, 3), (2, 3), (3, 3)} <= over

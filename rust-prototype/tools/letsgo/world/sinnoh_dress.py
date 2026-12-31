@@ -176,16 +176,10 @@ def state_floors(world, name, zone, pieces, mesh_of, picture_of):
     return out
 
 
-def tiled(zone, pieces, mesh_of, floored=(), things=(), first=(), log=print):
-    """Grade B: the set's floor picture under the plan's own open cells, the made ice where it is ice, the set's props on a room's free cells. No
-    wall and no top (D-1665: those are the first dress's). `floored`: the cells the first dress floored (floored_by): each keeps a floor,
-    a shut one too. `things`: the cells something stands on already (stood_by): floored, and given no second thing. `first`: the triangles of the
-    first dress's floor (first_floor): out of doors the set's floor is drawn on those very faces, so no spot the first one covered is left open
-    (laid again from the plan it left half cells of Mt. Ember bare). [(material, positions, normals, uvs, triangles)]; ValueError where the set has no floor
-    picture."""
-    worn = {'floor': floor_of(zone, pieces, mesh_of)}
-    cells = zone['cells']
-    # the first dress's ground (made_ground.laid): a cell furniture takes is floor, a stair down is open
+def laid_plan(zone, floored=(), things=(), free=()):
+    """The first dress's ground (made_ground.laid): a cell furniture takes is floor, a stair down is open, and the cells `floored` by the
+    first dress, the `things` stand on and the `free` ones a set's thing took are floor. dict(plan: the zone as given, zone: as laid,
+    outdoor, laid: its cells opened, floor: its floor rows, shut: its shut cells)."""
     wells = make_zone.stairwells(zone)
     plan, outdoor = zone, zone.get('kind') in ('town', 'route') and bool(zone.get('walls'))
     if zone.get('boulders') and 'heights' in zone:      # a boulder's cell lies level with the floor beside it, as the first dress lays it (BUG-5e1a7c08)
@@ -194,6 +188,36 @@ def tiled(zone, pieces, mesh_of, floored=(), things=(), first=(), log=print):
     cells = zone['cells']
     near = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '# '}
     shut = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#']
+    opened = set(free) | ((set(floored) | set(things)) & set(shut))
+    laid = [''.join('.' if (x, z) in opened else c for x, c in enumerate(row)) for z, row in enumerate(cells)]
+    floor = [list(row) for row in zone.get('floor', ())]
+    for x, z in opened if floor else ():      # a shut cell names no floor: the one around it, so ice stays ice under a rock
+        around = [floor[b][a] for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if (a, b) in near]
+        if around:
+            floor[z][x] = max(sorted(set(around)), key=around.count)
+    return dict(plan=plan, zone=zone, outdoor=outdoor, laid=laid, floor=floor, shut=shut)
+
+
+def plan_dict(plan):
+    """The zone made_ground.faces and surface read for a place whose walls are not drawn here: its open cells opened."""
+    floor = plan['floor']
+    return dict(plan['zone'], **({'floor': [''.join(row) for row in floor]} if floor else {}), cells=plan['laid'],
+                walls=[''.join('r' if c == '#' else ' ' for c in row) for row in plan['laid']])
+
+
+def tiled(zone, pieces, mesh_of, floored=(), things=(), first=(), log=print, apart=None):
+    """Grade B: the set's floor picture under the plan's own open cells, the made ice where it is ice, the set's props on a room's free cells. No
+    wall and no top (D-1665: those are the first dress's). `floored`: the cells the first dress floored (floored_by): each keeps a floor,
+    a shut one too. `things`: the cells something stands on already (stood_by): floored, and given no second thing. `first`: the triangles of the
+    first dress's floor (first_floor): out of doors the set's floor is drawn on those very faces, so no spot the first one covered is left open
+    (laid again from the plan it left half cells of Mt. Ember bare). [(material, positions, normals, uvs, triangles)]; ValueError where the set has no floor
+    picture."""
+    worn = {'floor': floor_of(zone, pieces, mesh_of)}
+    cells = zone['cells']
+    zone_given = zone
+    plan = laid_plan(zone, floored, things)
+    zone, outdoor, floor = plan['zone'], plan['outdoor'], plan['floor']
+    cells, shut = zone['cells'], plan['shut']
     out = []
     free = inside(cells, shut) - set(things)
     # where the first dress's rock stands (a cave, the open air) a prop would be buried in it: only a room's block gives way to one
@@ -202,25 +226,22 @@ def tiled(zone, pieces, mesh_of, floored=(), things=(), first=(), log=print):
         for n, (x, z) in enumerate(sorted(free, key=lambda c: (c[1], c[0]))):
             out += stood_on(own[n % len(own)], x, z, zone['heights'][z][x] / make_zone.UNITS if 'heights' in zone else 0.0)
     # the floor and the ice of the first dress's made ground (made_ground.py) in the set's picture; its walls and tops are Let's Go's own
-    opened = (free if own else set()) | ((set(floored) | set(things)) & set(shut))
-    laid = [''.join('.' if (x, z) in opened else c for x, c in enumerate(row)) for z, row in enumerate(cells)]
-    floor = [list(row) for row in zone.get('floor', ())]
-    for x, z in opened if floor else ():      # a shut cell names no floor: the one around it, so ice stays ice under a rock
-        around = [floor[b][a] for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if (a, b) in near]
-        if around:
-            floor[z][x] = max(sorted(set(around)), key=around.count)
+    if own:      # the cells a set's thing took are floored too
+        plan = laid_plan(zone_given, floored, things, free)
+        floor = plan['floor']
+    laid = plan['laid']
     if outdoor:      # the first dress's own rock under the kept walls: its letters and its kind's tops, or the floor floated over them (Mt. Ember)
         with open(make_zone.DRESS, encoding='utf-8') as f:
-            row = json.load(f)['kinds'].get(make_zone.dress_kind(plan)) or {}
+            row = json.load(f)['kinds'].get(make_zone.dress_kind(plan['plan'])) or {}
         shapes = made_ground.faces(zone, made_ground.tops_of(row))
     else:
-        shapes = made_ground.faces(dict(zone, **({'floor': [''.join(row) for row in floor]} if floor else {}), cells=laid, walls=[''.join('r' if c == '#' else ' ' for c in row) for row in laid]), {'r': 1.0})
+        shapes = made_ground.faces(plan_dict(plan), {'r': 1.0})
 
     stepped = {(x, z) for x, z in set(things) if 0 <= z < len(zone.get('floor', ())) and 0 <= x < len(zone['floor'][z])
                and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'stairs'}
     ice = [r for r in ('ice', 'thin_ice') if r in shapes]      # no set has a sheet of its own: the one made ice (made_ice.py), as the first dress
     lawn = ('grass',) if make_zone.lawned(zone) else ()      # the first dress's lawn under its tufts stays
-    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', 'frost', 'nose', 'waterfall', 'pit', 'growth', 'growth_edge', *apart_kinds(plan), *ice, *lawn)]), ('ice', ice),
+    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', 'frost', 'nose', 'waterfall', 'pit', 'growth', 'growth_edge', *ice, *lawn)]), ('ice', ice),
                         ('frost', [r for r in ('frost',) if r in shapes]),
                         ('growth', [r for r in ('growth',) if r in shapes]), ('growth_edge', [r for r in ('growth_edge',) if r in shapes])):
         if not roles:
@@ -236,7 +257,8 @@ def tiled(zone, pieces, mesh_of, floored=(), things=(), first=(), log=print):
             if not quads:
                 log('world: %s: the first dress has no floor face: the second draws none' % zone.get('zone'))
                 continue
-        kept = [q for q in quads if tuple(int(sum(p[i] for p in q) / len(q)) for i in (0, 2)) not in stepped]      # the flight's own steps stand there: the ground's ramp cut up between them as brown slabs (BUG-5e1a7bdb)
+        under = apart if apart is not None else apart_cells(plan['plan'], floored, things)
+        kept = [q for q in quads if tuple(int(sum(p[i] for p in q) / len(q)) for i in (0, 2)) not in (stepped | under if role == 'floor' else stepped)]      # the flight's own steps stand there: the ground's ramp cut up between them as brown slabs (BUG-5e1a7bdb)
         out.append((material, *laid_over(kept, repeat)))
     return out
 
@@ -291,7 +313,7 @@ def uv_rate(j, binary):
     return rates[len(rates) // 2] if rates else None
 
 
-def apart_floor(world, name, zone, pieces, mesh_of, picture_of):
+def apart_floor(world, name, zone, pieces, mesh_of, picture_of, cells=None):
     """{a first-dress floor row of a ground apart, as written: the row with the set's floor picture as its FIRST ground} of the zone `name`
     (design cave-floor-kinds G3): the apart piece's band then ends in the floor the set lays round it. Let's Go's ground material holds two
     grounds, the first in its GrassTex pictures; a piece that wears another material stays as it is, and a made ice is left alone."""
@@ -300,7 +322,7 @@ def apart_floor(world, name, zone, pieces, mesh_of, picture_of):
         return {}
     with open(listed, encoding='utf-8') as f:
         kept = json.load(f)
-    cells = apart_cells(zone)
+    cells = apart_cells(zone) if cells is None else cells
     rows = [part for p in kept.get('pieces', []) if p.get('dress') == make_zone.FLOOR and not state(p) for part in [kept_part(world, p, cells)] if part]
     if not rows:
         return {}
@@ -473,10 +495,11 @@ STONE = ('cave_seafoam', 'cave_navel')
 
 
 def apart_kinds(zone):
-    """The APART grounds that do lie apart here: a kind with fewer cells than the rest of the named floor. The sand of Mt. Ember's summit is
-    all the floor there is (BUG-5e1a7c5b)."""
+    """The APART grounds that do lie apart here: a kind with fewer cells than the rest of the named floor, or pale stone whatever its
+    share (make_zone.APART_ANY_SHARE, BUG-5e1a7c22). The sand of Mt. Ember's summit is all the floor there is (BUG-5e1a7c5b)."""
     kinds = [zone.get('floor_kinds', {}).get(c) for row in zone.get('floor', ()) for c in row if c != ' ']
-    return tuple(k for k in APART if k in zone.get('own_ground', ()) or 0 < kinds.count(k) < len(kinds) - kinds.count(k))
+    return tuple(k for k in APART if k in zone.get('own_ground', ()) or k in make_zone.APART_ANY_SHARE and k in kinds
+                 or 0 < kinds.count(k) < len(kinds) - kinds.count(k))
 
 
 def own_ground(world, name, zone):
@@ -496,9 +519,29 @@ def own_ground(world, name, zone):
     return tuple(out)
 
 
-def apart_cells(zone):
+def apart_cells(zone, floored=(), things=()):
+    """The cells of the grounds apart. In a cave they are read from the made ground itself as tiled() lays it, so a cell a thing stands on
+    (`floored`, `things`) and a ladder's cell go with the ground under them."""
     apart = apart_kinds(zone)
+    if apart and zone.get('kind') == 'cave':
+        plan = laid_plan(zone, floored, things)
+        half = made_ground.surface(plan_dict(plan), {'r': 1.0})
+        return {(i // 2, j // 2) for (i, j), (_, role) in half.items() if role in apart}
     return {(x, z) for z, row in enumerate(zone.get('floor', ())) for x, c in enumerate(row) if zone.get('floor_kinds', {}).get(c) in apart}
+
+
+def covered_cells(world, name, cells):
+    """The cells a kept face of the first dress's floor covers, `cells` the grounds apart (kept_part's own test of a face): the set's
+    floor lies on every other."""
+    listed = next((f for f in (os.path.join(world, 'models', name + end) for end in ('.letsgo.json', '.json')) if os.path.isfile(f)), None)
+    if not listed or not cells:
+        return set()
+    with open(listed, encoding='utf-8') as f:
+        kept = json.load(f)
+    import unseen
+    rows = [part for p in kept.get('pieces', []) if p.get('dress') == make_zone.FLOOR and not state(p) for part in [kept_part(world, p, cells)] if part]
+    return {(math.floor(sum(q[0] for q in t) / 3), math.floor(sum(q[2] for q in t) / 3)) for row in rows
+            for _, part in unseen.parts(os.path.join(world, row['model'])) if len(part) for t in unseen.stood(part, row)} & set(cells)
 
 
 def kept_part(world, row, cells):
@@ -699,25 +742,28 @@ def make(world, name, scene, log=print):
     pieces, mesh_of, picture_of = scene(bundle)
     zone = dict(zone, own_ground=own_ground(world, name, zone))
     facade, shell = None, False
+    floored, things = floored_by(world, name), stood_by(world, name, zone)
+    cells = apart_cells(zone, floored, things)      # one set for the floor the set lays, the piece that stays and the picture on it
+    covered = covered_cells(world, name, cells)
     if door:
         drawn, facade = front(zone, door, pieces, mesh_of)
     elif asked.get('grade', '').startswith('B'):      # the set's floor and wall on FireRed's own shape, never the room whole
-        drawn = tiled(zone, pieces, mesh_of, floored_by(world, name), stood_by(world, name, zone), outdoor_floor(world, name, zone), log=log)
+        drawn = tiled(zone, pieces, mesh_of, floored, things, outdoor_floor(world, name, zone), log=log, apart=covered)
     else:
         try:
             drawn = built(zone, pieces, mesh_of, log)
             shell = True
         except NoRoom as e:
             log('world: %s: the Sinnoh dress: %s' % (name, e))
-            drawn = tiled(zone, pieces, mesh_of, floored_by(world, name), stood_by(world, name, zone), outdoor_floor(world, name, zone), log=log)
+            drawn = tiled(zone, pieces, mesh_of, floored, things, outdoor_floor(world, name, zone), log=log, apart=covered)
     folder = tempfile.mkdtemp()
     try:
         model, settings = as_model(drawn, picture_of, folder)
         data, _ = make_zone.zone_glb(model, settings, make_zone.Pictures(world, folder), 'piece', {'piece': (0, 0, zone['width'], zone['height'])})
         make_zone.write(os.path.join(world, 'models', name + '.glb'), data)
         undressed(world, name, door, facade, shell, {} if door else dict(state_floors(world, name, zone, pieces, mesh_of, picture_of),
-                  **({} if shell else apart_floor(world, name, zone, pieces, mesh_of, picture_of))),
-                  keep=frozenset() if door or shell else apart_cells(zone))
+                  **({} if shell else apart_floor(world, name, zone, pieces, mesh_of, picture_of, cells))),
+                  keep=frozenset() if door or shell else cells)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     return True
