@@ -993,6 +993,19 @@ def test_a_square_card_that_goes_along_its_flight_keeps_facing_the_eye():
     assert draw((1.0, 8.0, 1.0)) == 'stretched'
 
 
+def test_a_square_or_wide_card_hung_along_its_flight_lies_along_it():
+    """BUG-5e1a7c53: FIRE PUNCH's and ICE PUNCH's burst. Its streaks (36 wide, 27 high) and flames (50 by 50) hang by 0.4 of
+    their height from their birth point, along their own height, and fly out from a circle. Stood to the eye, every one of them
+    hung above its point: a fan, with nothing under the fist. Laid along its flight, each hangs outward: a star."""
+    def draw(size, hang, speed):
+        return lg_particles.emitter('made', block(bytes_=[(0x8aa, 5)], floats=[(0xd4, hang), (0x964, speed)]
+                                                  + [(0x9c0 + 4 * i, v) for i, v in enumerate(size)])).get('draw')
+    assert draw((36.0, 27.0, 18.0), 0.8, 0.5) == 'stretched'
+    assert draw((50.0, 50.0, 50.0), 0.84, 0.5) == 'stretched'
+    assert draw((50.0, 50.0, 50.0), 0.0, 0.5) is None      # no hang: the flames seen right keep facing the eye
+    assert draw((50.0, 50.0, 50.0), 0.84, 0.0) is None     # it flies nowhere: no way to lie along
+
+
 def test_a_materials_picture_is_placed_as_its_scale_offset_and_wrap_say():
     """Unity's sampling: the point uv * scale + offset, up from the bottom, wrapped (0 repeat, 1 clamp, 2 mirror). A quarter of a
     round glow, twice over and mirrored, is the whole glow: laid as it is, its bright corner and two straight edges show (seen: a red

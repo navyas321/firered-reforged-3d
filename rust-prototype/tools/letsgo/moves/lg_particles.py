@@ -128,7 +128,9 @@ def _motion(block):
         e['spin_across'] = across
     size = _three(block, 0x9c0)
     stands = {**STANDS, **({3: 'own'} if 'own' in ON else {})}
-    if block[0x8aa] in stands and (stands[block[0x8aa]] != 'stretched' or size[1] > size[0]):
+    # (a card hung along its height and flying has a way of its own whatever its shape: the hang is along it, BUG-5e1a7c53)
+    hung = _f(block, 0xd4) and any(_f(block, at) for at in (0x964, 0x968, 0x97c))
+    if block[0x8aa] in stands and (stands[block[0x8aa]] != 'stretched' or size[1] > size[0] or hung):
         # (A square card along its flight keeps facing the eye: which way its sheet turns then is not read, and it was seen right so.)
         e['draw'] = stands[block[0x8aa]]
     if stands_by_yaw(block):
