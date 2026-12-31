@@ -1792,8 +1792,6 @@ mod tests {
         assert_eq!(with("wall_fourthwall"), 2, "the fourth wall's are not read");
     }
 
-    /// LORELEI's dolls stood on the floor behind the lockers: a doll of the wall row rests on the piece south of it, at its highest
-    /// point where the maker gives it no flat top; a wall is no furniture, and only a doll is moved to a neighbour.
     #[test]
     fn a_doll_stands_on_the_made_piece_in_its_cell_whether_the_cell_is_walked_or_not() {
         let dir = std::env::temp_dir().join(format!("fr3d-doll-top-{}", std::process::id()));
@@ -1808,6 +1806,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// LORELEI's dolls stood on the floor behind the lockers: a doll of the wall row rests on the piece south of it, at its highest
+    /// point where the maker gives it no flat top; a wall is no furniture, and only a doll is moved to a neighbour.
     #[test]
     fn a_thing_on_a_shut_cell_rests_on_the_made_piece_there_and_a_doll_in_the_wall_row_on_the_one_below() {
         let dir = std::env::temp_dir().join(format!("fr3d-rest-top-{}", std::process::id()));
