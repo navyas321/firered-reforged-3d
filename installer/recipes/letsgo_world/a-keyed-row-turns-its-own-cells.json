@@ -1,0 +1,1 @@
+{"id": "a-keyed-row-turns-its-own-cells", "areas": ["r023d0102"], "changes": "Victory Road 2F: the gates the first boulder switch opens wait for that switch again, not the second", "gains": "Victory Road can be walked through again: the first switch opens the way on", "at": "2.2.9"}
