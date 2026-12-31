@@ -33,3 +33,16 @@ def test_a_bed_that_ends_short_of_the_body_leaves_the_cell():
 
 def test_a_cell_the_collision_does_not_hold_is_not_asked():
     assert hidden_feet.cells(zone([]), [{'firered': 'x_house1'}], bed(1.38), VIEWS)[1] == []
+
+
+def test_a_cell_that_is_the_only_way_past_is_never_shut():
+    z = dict(zone([[1, 1]]), cells=['###', '...', '###'])
+    assert hidden_feet.cells(z, [{'firered': 'x_house1'}], bed(1.38), VIEWS)[1] == [], 'shut, the row would fall apart'
+
+
+def test_a_layer_s_own_wall_counts_as_no_way_round():
+    """The trees' cells of CELADON GYM: the way round through a cell a layer walls is none, so the cell stays (the leader was cut off)."""
+    z = dict(zone([[1, 1]]), cells=['###', '...', '...'])
+    layer = {'firered': 'x_house1', 'blocked': [{'cell': [1, 2], 'what': 'wall'}]}
+    assert hidden_feet.cells(z, [layer], bed(1.38), VIEWS)[1] == []
+    assert hidden_feet.cells(z, [{'firered': 'x_house1'}], bed(1.38), VIEWS)[1] == [(1, 1)]
