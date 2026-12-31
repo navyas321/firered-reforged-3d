@@ -2135,6 +2135,8 @@ impl Made {
         let mut now = Camera { from: None, to: None, k: 1., ease: 0, turn_from: [0.; 2], turn_to: [0.; 2], aim_from: None, aim_to: None, lift: [0.; 2], since: 0., turns: false, cut: false };
         // (the first frame of the last step that placed the view at once)
         let mut cut_at = None;
+        // (how high a user held in the air stood where a view of it was cut in)
+        let mut aloft = None;
         for s in self.steps.iter().filter(|s| s.at <= frame) {
             let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
             // A pan or an orbit turns whatever view stands, and holds until the next camera step.
@@ -2167,9 +2169,17 @@ impl Made {
             };
             // (a record laid beside a shot keeps what the shot was told from, its height too: WITHDRAW's shell left by the top)
             let kept_shot = s.what == "camera_pos" && now.to.is_some_and(|was| !was.own);
+            if s.to <= s.at && cut_at != Some(s.at) {
+                aloft = None;
+            }
+            // (stood in the air by a `move_pos`, not raised by a `move_to`: SURF's and WITHDRAW's pictures count no such rise)
+            let stood = self.steps.iter().filter(|f| matches!(f.what.as_str(), "move_pos" | "move_to" | "move_back") && f.who == 0 && f.at <= s.at).last().is_some_and(|f| f.what == "move_pos");
             let high = match to {
                 Some(_) if kept_shot => now.lift[1],
                 Some(t) if s.what == "camera_to" && t.who == 0 && matches!(t.node & !SIZE, 0 | 16) && !t.own => self.hop(s.at, t.look[1] < 0.),
+                // A shot placed by a user held in the air counts its height at every point, taken where the view is cut in and
+                // held while the body comes down (BUG-5e1a7bb2, FLY: Let's Go's horizon stands still through its sky shot).
+                Some(t) if s.what == "camera_to" && t.who == 0 && !t.own && stood => *aloft.get_or_insert_with(|| self.stage(s.at, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).offset[0][1].max(0.)),
                 Some(t) if s.what == "camera_to" && t.who == 1 && !t.own => self.carried(s.at),
                 _ => 0.,
             };
@@ -8927,6 +8937,29 @@ mod by_size_tests {
             let across = 1.03 * heap("ew091_in_ground.ptcl", battle) / one;
             assert!((across - 1.03 * battle).abs() < 1e-3, "{battle}: {across} m");
         }
+    }
+
+    /// BUG-5e1a7bb2, FLY: a shot placed by a user held in the air counts its height at every point, taken where the view is cut in
+    /// and held while the body comes down (Let's Go's horizon stands still through its sky shot, lookup 277).
+    #[test]
+    fn a_view_of_a_user_held_aloft_stands_at_its_height() {
+        let of = |float: u32| Made::parse(&format!(
+            r#"{{"format":1,"move":{{"game":"letsgo","rate":60,"end":200,"steps":[{{"at":0,"to":0,"do":"move_pos","who":0,"pos":[0,600,0]}},
+            {{"at":0,"to":0,"do":"float","who":0,"on":{float}}},{{"at":22,"to":22,"do":"camera_to","who":0,"node":15,"pos":[80,-150,500],"look":[0,-150,0]}},
+            {{"at":22,"to":45,"do":"camera_to","who":0,"node":15,"pos":[80,-50,500],"look":[0,0,0]}},{{"at":44,"to":108,"do":"move_pos","who":0,"pos":[0,100,-200]}},
+            {{"at":70,"to":114,"do":"camera_to","who":0,"node":15,"pos":[400,-50,200],"look":[0,0,0]}}]}},"files":{{}}}}"#
+        )).expect("reads");
+        for frame in [30., 50., 80., 120.] {
+            let lift = of(1).camera(frame).lift[1];
+            assert!((lift - 6.).abs() < 0.05, "frame {frame}: {lift}");
+        }
+        // SURF's rise is a `move_to`: not counted; nor is a height the user has come home from.
+        let other = |up: &str| Made::parse(&format!(
+            r#"{{"format":1,"move":{{"game":"letsgo","rate":60,"end":200,"steps":[{up},{{"at":0,"to":0,"do":"float","who":0,"on":1}},
+            {{"at":171,"to":171,"do":"camera_to","who":0,"node":15,"pos":[80,-150,500],"look":[0,-150,0]}}]}},"files":{{}}}}"#
+        )).expect("reads");
+        assert_eq!(other(r#"{"at":40,"to":95,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,150,-400]}"#).camera(175.).lift[1], 0.);
+        assert_eq!(other(r#"{"at":0,"to":0,"do":"move_pos","who":0,"pos":[0,600,0]},{"at":100,"to":100,"do":"move_back","who":0}"#).camera(175.).lift[1], 0.);
     }
 
     /// BUG-5e1a7bb2 (D-2347): what the file sizes by the body takes the shot's own measure, however large, its offset too.
