@@ -342,6 +342,18 @@ def running(piece):
     return {material: sorted(all_)[len(all_) // 2] for material, all_ in found.items()}
 
 
+def repeating(tris):
+    """The materials whose own faces in the room read their picture to its edge or past it, or nearly the whole of it: a picture that
+    repeats. The rest wear a part cut from a sheet (the Centers' window frames), which keeps its place in every cell."""
+    spans = {}
+    for material, tri in tris:
+        us = [c['TEXCOORD_0'][0] for c in tri if 'TEXCOORD_0' in c]
+        if us:
+            low, high = spans.get(material, (us[0], us[0]))
+            spans[material] = min(low, *us), max(high, *us)
+    return {material for material, (low, high) in spans.items() if low <= 0.01 or high >= 0.99 or high - low >= 0.9}
+
+
 def add(data, zone, door_tall=DOOR):
     """`data` (models/<zone>.glb) with the room's fourth wall, or as it is: no room or gate house, under the sky, water to the south, or no box
     (no black sheet, no wall to copy). The fourth wall is the plainest wall the room has: a plain cell of the west wall, of the east, of the
@@ -418,7 +430,8 @@ def add(data, zone, door_tall=DOOR):
     # the wall's face may stand behind its own line (a panel in its frame): the side walls and the south wall run that far past their
     # meeting, or each stops short of the other's face and a slit shows the dark up the corner
     over = max([c['POSITION'][2] for _, t in piece for c in t if all(v['NORMAL'][2] < -0.7 for v in t) and c['POSITION'][2] <= 0.1] + [0.0]) if source != 'whole' else 0.0      # (rough rock is thick and uneven: left as it was)
-    run = running(piece)
+    wraps = repeating(tris)
+    run = {material: du for material, du in running(piece).items() if material in wraps}
 
     def on(material, tri, k):
         """The piece's picture `k` cells further along the wall, so that the laid lengths show one run of it."""
