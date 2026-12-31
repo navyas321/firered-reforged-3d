@@ -70,6 +70,9 @@ impl Turned {
 #[serde(default)]
 pub struct Step {
     pub at: f32,
+    /// Set in play, on a child emitter's set: the frame its parent's particle bore it, from which its own movement keys count.
+    #[serde(skip)]
+    born_by: Option<f32>,
     pub to: f32,
     /// A particle step that started earlier than it is shown: nothing of it is drawn before this frame.
     pub from: f32,
@@ -521,6 +524,14 @@ pub struct Emitter {
     pub spin_drag: f32,
     /// Let's Go, a mesh: radians a frame it turns about x and about y, each with the width of its random part.
     pub spin_across: Option<[[f32; 2]; 2]>,
+    /// Brilliant Diamond: a turn over life by a curve, as shares of `spin` (of `spin_across`) at shares of the life, and the
+    /// lower curve's where it is between two; none: by the number all its life.
+    pub spin_keys: Vec<[f32; 2]>,
+    pub spin_keys_low: Vec<[f32; 2]>,
+    pub spin_across_keys: [Vec<[f32; 2]>; 2],
+    pub spin_across_keys_low: [Vec<[f32; 2]>; 2],
+    /// Let's Go: the program adds the second colour by the rim, `[from, to, power, strength]` (`rim_at`).
+    pub lit_rim: Option<[f32; 4]>,
     /// Radians at birth, and the share they may fall short.
     pub rotation: f32,
     pub rotation_random: f32,
@@ -1384,6 +1395,12 @@ pub fn near_fade_at([from, to]: [f32; 2], far: f32) -> f32 {
 pub fn view_fade_at([first, second]: [f32; 2], facing: f32) -> f32 {
     let t = ((facing - first) / (second - first)).clamp(0., 1.);
     t * t * (3. - 2. * t)
+}
+
+/// The share of the second colour a program adds by the rim (`Emitter::lit_rim`: from, to, power, strength), `facing` being how
+/// squarely the surface is to the eye: nothing face on, the whole strength edge on.
+pub fn rim_at([from, to, power, strength]: [f32; 4], facing: f32) -> f32 {
+    strength * (1. - view_fade_at([from, to], facing)).powf(power)
 }
 
 /// A number from 0 to 1 that is the same for the same particle every frame.
@@ -2949,7 +2966,8 @@ impl Made {
         let pace = mean_to(&e.speed_over, age / lives.max(1e-3));
         let (run, laid) = (run * pace, laid * pace);
         // Where the emitter itself has moved to: by the particle's birth, or by now where the particle goes with it.
-        let moved = along_path(&e.path, if follows { when } else { born } - s.at - e.delay);
+        // (a child's keys count from the frame its parent's particle bore it, BUG-5e1a7c2f)
+        let moved = along_path(&e.path, if follows { when } else { born } - s.born_by.unwrap_or(s.at + e.delay));
         // Blended toward a way of the particle's own, then toward straight out from the emitter's middle through where it was born.
         let toward = |from: [f32; 3], to: [f32; 3], share: f32| -> [f32; 3] { std::array::from_fn(|a| from[a] + (to[a] * e.speed - from[a]) * share) };
         if e.way_random > 0. {
@@ -3089,6 +3107,13 @@ impl Made {
             }
             let at = |when: f32| self.flight(s, grand, &gr, born, origin, when, frame);
             let there = |when: f32| (at(when.min(end)), origin(when.min(end)).1);
+            let by_parent;
+            let s = if parent.path.is_empty() {
+                s
+            } else {
+                by_parent = Step { born_by: Some(start), ..s.clone() };
+                &by_parent
+            };
             let mut held = births(parent, start, frame, until, keep);
             held.extend(trail(parent, start, frame, until, &at, keep));
             for particle in &mut held {
@@ -3161,10 +3186,18 @@ impl Made {
                 } else {
                     0.
                 };
-                let size = if takes("size") { at_keys(&parent.grow, t, 1, 1.) } else { 1. };
+                // (that particle's own size, its chance and all)
+                let size = if takes("size") { at_keys(&parent.grow, t, 1, 1.) * (1. - parent.size_random[0] * pr(7)) } else { 1. };
                 (colour, turn, size)
             };
-            self.particles(frame, s, n, e, fired, &there, &taken, alive, out);
+            let by_parent;
+            let of_its_own = if e.path.is_empty() {
+                s
+            } else {
+                by_parent = Step { born_by: Some(start), ..s.clone() };
+                &by_parent
+            };
+            self.particles(frame, of_its_own, n, e, fired, &there, &taken, alive, out);
         }
     }
 
@@ -3321,7 +3354,10 @@ impl Made {
                     cell % (q.across * q.down).max(1)
                 }
             });
-            let spin = e.spin + (r(11) - 0.5) * e.spin_random;
+            // A turn by a curve has gone the curve's mean so far of what its number would have (BUG-5e1a7c35).
+            let lived_share = age / life;
+            let turned_at = |keys: &[[f32; 2]], low: &[[f32; 2]]| if low.is_empty() { mean_to(keys, lived_share) } else { let l = mean_to(low, lived_share); l + (mean_to(keys, lived_share) - l) * r(44) };
+            let spin = (e.spin + (r(11) - 0.5) * e.spin_random) * turned_at(&e.spin_keys, &e.spin_keys_low);
             let way = if r(31) < e.spin_flip { -1. } else { 1. };
             let turn = e.turn_random * (r(9) - 0.5) + way * (e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0) + turned;
             // A card stretched along its flight stands by that flight: only a half turn at birth turns it, end for end.
@@ -3340,6 +3376,8 @@ impl Made {
                 // how the picture's numbers are stored, nothing else). Brilliant Diamond's files say their word.
                 _ => (Combine::Mix, e.mix || !self.screen || e.picture.as_ref().is_some_and(|p| p.linear)),
             };
+            // (a rim the program lights takes the second colour whatever the combine's word says, and the body is the first alone)
+            let used = used || e.lit_rim.is_some();
             let second = (used && !e.colour_2.is_empty())
                 .then(|| std::array::from_fn(|i| colour(&e.colour_2, &e.colour_2_low, i + 1) * bright * tinted_by[i] * over[i] * own_colour_2[i]))
                 .filter(|c: &[f32; 3]| iced || combine != Combine::Add || c.iter().any(|a| *a > 0.02));
@@ -3352,7 +3390,7 @@ impl Made {
         let second = second.map(|c| std::array::from_fn(|i| c[i] * tint[i]));
         // A colour that takes nothing from its pictures (`combine` colour, `_ColorTextureExpression` 0) is mixed with itself, so no picture's
         // own colour has a say: times the picture, TAKE DOWN's comet was black where its grey pictures are dark (BUG-5e1a7be6).
-        let (second, combine) = if e.combine == "colour" && combine == Combine::Product { (Some([rgba[0], rgba[1], rgba[2]]), Combine::Mix) } else { (second, combine) };
+        let (second, combine) = if e.combine == "colour" && combine == Combine::Product && e.lit_rim.is_none() { (Some([rgba[0], rgba[1], rgba[2]]), Combine::Mix) } else { (second, combine) };
         // (a wearing picture's fades multiply what is left of it, not how much is worn)
         let erode = match erode {
             Some([way, left]) if !iced => Some([way, left * faded]),
@@ -3375,7 +3413,7 @@ impl Made {
         let turn3 = (e.turn3.is_some() || e.spin_across.is_some()).then(|| {
             let [x, y]: [f32; 2] = std::array::from_fn(|a| {
                 let born = e.turn3.map_or(0., |t| t[a][0] * (1. - t[a][1] * r(16 + a as u32)));
-                born + e.spin_across.map_or(0., |s| (s[a][0] + (r(19 + a as u32) - 0.5) * s[a][1]) * travel(e.spin_drag, age).0)
+                born + e.spin_across.map_or(0., |s| (s[a][0] + (r(19 + a as u32) - 0.5) * s[a][1]) * travel(e.spin_drag, age).0 * turned_at(&e.spin_across_keys[a], &e.spin_across_keys_low[a]))
             });
             [x, -y, -turn]
         });
@@ -3384,7 +3422,7 @@ impl Made {
         let turn3 = if (e.draw == "stretched" || e.draw == "along") && e.mesh.is_some() {
             turn3.map(|_| {
                 let born = e.turn3.filter(|t| t[1][1] != 0.).map_or(0., |t| t[1][0] * (1. - t[1][1] * r(17)));
-                let spin = e.spin_across.map_or(0., |s| (s[1][0] + (r(20) - 0.5) * s[1][1]) * travel(e.spin_drag, age).0);
+                let spin = e.spin_across.map_or(0., |s| (s[1][0] + (r(20) - 0.5) * s[1][1]) * travel(e.spin_drag, age).0 * turned_at(&e.spin_across_keys[1], &e.spin_across_keys_low[1]));
                 let end = if e.turn3.is_some_and(|t| t[0][0].cos() < -0.999) { std::f32::consts::PI } else { 0. };
                 [end, -(born + spin), 0.]
             })
@@ -6829,6 +6867,124 @@ mod tests {
         let m = parent_and(r#"{"born_of":{"emitter":0,"at":1},"count":1,"every":50,"duration":20,"life":30,"size":[1,1,1]}"#);
         assert!(trail_at(&m, 19.).is_empty());
         assert_eq!(trail_at(&m, 30.), [2.]);
+    }
+
+    /// Two emitters of one set at rate 60, the second born of the first where its words say so.
+    fn of_two(parent: &str, child: &str) -> Made {
+        let text = r#"{"format":1,"move":{"rate":60,"end":90,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[PARENT,CHILD]}}"#;
+        Made::parse(&text.replace("PARENT", parent).replace("CHILD", child)).expect("the made-up move reads")
+    }
+
+    fn born_of(m: &Made, frame: f32, emitter: usize) -> Vec<Sprite> {
+        m.sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).into_iter().filter(|s| s.emitter == emitter).collect()
+    }
+
+    #[test]
+    fn a_child_that_fires_once_bears_one_particle_to_each_of_its_parents() {
+        let parent = r#"{"count":1,"every":2,"duration":6,"life":32,"size":[1,1,1]}"#;
+        let m = of_two(parent, r#"{"born_of":{"emitter":0,"at":0.1},"count":1,"every":2,"duration":2,"life":16,"size":[1,1,1]}"#);
+        assert_eq!(born_of(&m, 12., 1).len(), 3);
+        // (as long as its parent's life, which is what the maker wrote before: twelve)
+        let long = of_two(parent, r#"{"born_of":{"emitter":0,"at":0.1},"count":1,"every":2,"duration":32,"life":16,"size":[1,1,1]}"#);
+        assert_eq!(born_of(&long, 12., 1).len(), 12);
+    }
+
+    #[test]
+    fn a_child_born_at_its_parents_death_that_fires_once_fires_once() {
+        let m = of_two(r#"{"count":1,"every":2,"duration":6,"life":10,"size":[1,1,1]}"#, r#"{"born_of":{"emitter":0,"at":1},"count":1,"every":4,"duration":2,"life":30,"size":[1,1,1]}"#);
+        assert_eq!(born_of(&m, 25., 1).len(), 3);
+    }
+
+    /// BUG-5e1a7c2f: FIRE SPIN's glow is hung over its band by keys counted from the set's start.
+    #[test]
+    fn a_childs_own_movement_counts_from_the_childs_start() {
+        let m = of_two(r#"{"count":1,"every":20,"duration":22,"life":40,"size":[1,1,1]}"#,
+            r#"{"born_of":{"emitter":0,"at":0},"count":1,"every":2,"duration":2,"life":30,"size":[1,1,1],"follows":false,"path":[[0,0,5,0],[12,0,80,0]]}"#);
+        let over = born_of(&m, 25., 1).iter().map(|s| s.pos[1]).collect::<Vec<_>>();
+        assert_eq!(over.len(), 2);
+        assert!(over.iter().all(|y| (y - 0.05).abs() < 1e-4), "{over:?}");
+    }
+
+    #[test]
+    fn an_emitters_own_movement_counts_from_its_sets_start() {
+        let m = of_two(r#"{"count":1,"every":6,"duration":8,"delay":4,"life":30,"size":[1,1,1],"follows":false,"path":[[0,0,5,0],[12,0,80,0]]}"#,
+            r#"{"born_of":{"emitter":0,"at":0},"count":0,"life":1,"size":[1,1,1]}"#);
+        let y = born_of(&m, 12., 0).iter().map(|s| s.pos[1]).collect::<Vec<_>>();
+        assert!(y.iter().any(|y| (y - 0.425).abs() < 1e-3), "born at 10, six frames after the delay: {y:?}");
+    }
+
+    /// The widths of the parents' particles and of their children's, each set in order.
+    fn widths_taken(chance: f32) -> (Vec<f32>, Vec<f32>) {
+        let parent = format!(r#"{{"count":4,"duration":1,"life":30,"size":[10,10,10],"size_random":[{chance},{chance},{chance}]}}"#);
+        let m = of_two(&parent, r#"{"born_of":{"emitter":0,"at":0,"inherit":["size"]},"count":1,"every":2,"duration":2,"life":20,"size":[12,12,12]}"#);
+        let widths = |emitter| {
+            let mut w = born_of(&m, 1., emitter).iter().map(|s| s.size[0]).collect::<Vec<_>>();
+            w.sort_by(f32::total_cmp);
+            w
+        };
+        (widths(0), widths(1))
+    }
+
+    #[test]
+    fn a_child_that_takes_its_parents_size_takes_that_particles_own() {
+        let (parents, children) = widths_taken(0.5);
+        assert_eq!((parents.len(), children.len()), (4, 4));
+        assert!(parents.first() < parents.last(), "they differ: {parents:?}");
+        for (p, c) in parents.iter().zip(&children) {
+            assert!((c / p - 1.2).abs() < 1e-3, "{parents:?} {children:?}");
+        }
+    }
+
+    #[test]
+    fn a_child_of_a_parent_with_no_chance_size_is_as_today() {
+        let (_, children) = widths_taken(0.);
+        assert!(children.iter().all(|c| (c - 12. * UNIT).abs() < 1e-5), "{children:?}");
+    }
+
+    /// The turn about x (radians, turned back into the row's own sign) of each particle of a turning mesh at a frame.
+    fn turned(more: &str, count: u32, frame: f32) -> Vec<f32> {
+        let m = brilliant(&format!(r#"{{"count":{count},"duration":1,"life":60,"size":[1,1,1],"draw":"mesh","turn3":[[-2.9671,0],[0,0],[0,0]],"spin_across":[[0.0582,0],[0,0]]{more},"mesh":{{"pos":[[0,0,0],[1,0,0],[0,0,1]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}}}}"#));
+        m.sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).iter().map(|s| s.turn3.expect("a turn")[0]).collect()
+    }
+
+    const QUARTER: &str = r#","spin_across_keys":[[[0,1],[0.25,0]],[]]"#;
+
+    /// BUG-5e1a7c35: EARTH POWER's slabs turn for a quarter of their life and stand.
+    #[test]
+    fn a_turn_whose_curve_ends_at_a_quarter_of_the_life_turns_no_further() {
+        for frame in [15., 30., 59.] {
+            let x = turned(QUARTER, 1, frame)[0];
+            assert!((x + 2.5306).abs() < 1e-3, "at {frame}: {x}");
+        }
+    }
+
+    #[test]
+    fn a_turn_with_no_keys_turns_all_its_life() {
+        assert!((turned("", 1, 15.)[0] + 2.094).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_turn_about_z_by_a_curve_is_the_sum_of_its_curve() {
+        let turn = |frame: f32| brilliant(r#"{"count":1,"life":60,"size":[1,1,1],"spin":0.1,"spin_keys":[[0,1],[1,0]]}"#)
+            .sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. })[0].turn;
+        assert!((turn(59.) - turn(0.) - 3.).abs() < 0.01, "{}", turn(59.) - turn(0.));
+    }
+
+    #[test]
+    fn a_turn_between_two_curves_is_each_particles_own() {
+        let two = r#","spin_across_keys":[[[0,1],[0.25,0]],[]],"spin_across_keys_low":[[[0,0.5],[0.25,0]],[]]"#;
+        let turns = turned(two, 16, 59.);
+        assert_eq!(turns.len(), 16);
+        assert!(turns.iter().all(|x| (-2.9671 + 0.217..=-2.9671 + 0.438).contains(x)), "{turns:?}");
+        assert!(turns.iter().any(|x| (x - turns[0]).abs() > 0.01), "{turns:?}");
+    }
+
+    /// BUG-5e1a7c2f: the ring's white-hot edge.
+    #[test]
+    fn the_rim_is_nothing_face_on_and_its_whole_strength_edge_on() {
+        let rim = [0., 1., 1., 2.5];
+        assert_eq!([rim_at(rim, 1.), rim_at(rim, 0.), rim_at(rim, 0.5)], [0., 2.5, 1.25]);
+        assert_eq!(rim_at([0., 1., 2., 2.5], 0.5), 0.625);
     }
 
     #[test]
