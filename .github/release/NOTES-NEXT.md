@@ -27,8 +27,6 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 ### Report a problem
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
-- Cave exits are openings in the rock, seen from every side.
-- Little heaps of snow and sand no longer hang over the edge of a step.
 
 ### What's new in <version>: Cave stones and cliff edges as in Let's Go
 
@@ -37,6 +35,8 @@ The rock of caves and cliffs looks more like Let's Go's. The list below is every
 - In MT. MOON and other caves, the low rows of stones by the paths look like stone instead of flat dirt.
 - Cliff edges on the routes and in VIRIDIAN FOREST show their rock, as in Let's Go.
 - In the free walk, doors, stairs, ledges and boulders answer wherever you walk across them.
-- The SEAGALLOP's crossing shows real harbour water, and the S.S. ANNE has foam at her hull.
+- The S.S. ANNE has foam at her hull.
 - Moves: WRAP, DIG, SOLAR BEAM, HAMMER ARM and PSYBEAM look more like the games they come from, and no rock stands in the way of a move's view.
 - A legendary Pokemon stays in sight after you win or flee, until the screen has gone black.
+- Little heaps of snow and sand no longer hang over the edge of a step.
+- Cave gateways out of doors fade into the dark instead of standing flat black.

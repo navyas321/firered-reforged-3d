@@ -2832,8 +2832,8 @@ def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, rock_ways=No
             zone.setdefault('mouth_darks', []).append(round(at_z + size * far, 4))      # how far in the eye sees: our dark's back
             zone.setdefault('mouth_bodies', []).append([round(at_x + size * covers[0], 4), round(at_x + size * covers[2], 4), round(at_z + size * covers[1], 4),
                                                         round(at_z + size * arch, 4), size, x, z])      # the rock rises round it (made_ground)
-            dark = pieces.doorway(black=True)
-            if dark:      # inside it Let's Go's dark from the arch in, black: floor, walls and roof, where lawn and the rock's foot showed
+            dark = pieces.doorway(dim=MOUTH_LIT)
+            if dark:      # inside it Let's Go's dark from the arch in, at a cave mouth's shade: floor, walls and roof, where lawn and the rock's foot showed
                 rows.append(dict(model=dark[0], at=[round(x + 0.5 + middle * size + east, 4), round(height + (dark[2] * high / DARK_TALL + 0.02) * size, 4), round(z + 0.5 + south + (far + near) / 2 * size, 4)],
                                  turn=0, scale=[round(wide * size, 4), round(high / DARK_TALL * size, 4), round((near - far) / DARK_DEEP * size, 4)], way=door['id']))
                 files |= {dark[0], *dark[1]}
@@ -3030,6 +3030,58 @@ def cliff_profiles(romfs, world, work, asked):
     for source in sources.values():
         let_go(source)
     return [(donors[name], roles) for name, roles in wear.items()], {row: sorted(parts) for row, parts in rows.items()}
+
+
+def top_gain(want, floor, top):
+    """What a cave's top picture's tones are taken times, so that its mean over the floor picture's mean is `want`, FireRed's ratio for the
+    place (dress.json `cave_top_ratio`, BUG-5e1a7c4c). `floor`, `top`: the two pictures' mean colours; a black top is left as it is."""
+    dark = sum(top)
+    return want * sum(floor) / dark if dark else 1
+
+
+GROUNDS = ('GroundTex01', 'GroundTex02')      # the two pictures a ground or a cliff's top mixes
+
+
+def ground_mean(found):
+    """The mean colour of the ground pictures of the dress's row `found` ((donor, how it is worn)); None where it has none."""
+    (_, settings, pictures), worn = found
+    colours = []
+    for m in settings[worn[0]].get('maps', ()):
+        path = m.get('picture') and os.path.join(pictures.texdir, m['picture'] + '.png')
+        if m['slot'] in GROUNDS and path and os.path.isfile(path):
+            with Image.open(path) as picture:
+                colours.append(picture.convert('RGB').resize((1, 1), Image.BOX).getpixel((0, 0)))
+    return [sum(c) / len(colours) for c in zip(*colours)] if colours else None
+
+
+def lit_tops(zone, chosen, half):
+    """`chosen` with a cave's tops ('rock') wearing a copy of their material whose ground pictures are taken times top_gain: over the floor
+    most of the place wears they stand as FireRed's do (dress.json `cave_top_ratio`, BUG-5e1a7c4c). The donor's own pictures stay."""
+    with open(DRESS, encoding='utf-8') as f:
+        want = json.load(f)['cave_top_ratio'].get(zone.get('zone'))
+    if not want or 'rock' not in chosen:
+        return chosen
+    floors = collections.Counter(role for _, role in half.values() if role != 'rock' and wear_of(chosen, role))
+    if not floors:
+        return chosen
+    under, top = ground_mean(wear_of(chosen, floors.most_common(1)[0][0])), ground_mean(chosen['rock'])
+    if not under or not top:
+        return chosen
+    gain = top_gain(want, under, top)
+    (donor, settings, pictures), (number, *how) = chosen['rock']
+    textures, materials, told = donor['textures'], donor['materials'], settings
+    again = number
+    for slot in GROUNDS:
+        picture = next((m.get('picture') for m in told[again].get('maps', ()) if m['slot'] == slot), None)
+        path = picture and os.path.join(pictures.texdir, picture + '.png')
+        if not path or not os.path.isfile(path):
+            continue
+        name = '%s_tops%d' % (picture, round(gain * 100))
+        with Image.open(path) as theirs:
+            theirs.convert('RGBA').point([min(255, round(v * gain)) for _ in range(3) for v in range(256)] + list(range(256))).save(
+                os.path.join(pictures.texdir, name + '.png'))
+        textures, materials, told, again = made_gates.repictured(textures, materials, told, again, name, '_tops', (slot,))
+    return dict(chosen, rock=((dict(textures=textures, materials=materials), told, pictures), (again, *how)))
 
 
 def cliff_row(role, zone, sets):
@@ -5986,7 +6038,7 @@ def mound_door(zone, door, pieces, posts=True):
     x, z = door['cells'][0]
     height = zone['heights'][z][x] / UNITS if zone.get('heights') else 0.0
     rows, files, posted = [], set(), set()
-    dark = pieces.doorway(black=True)
+    dark = pieces.doorway(dim=MOUTH_LIT)
     if dark:
         rows.append(dict(model=dark[0], at=[x + 0.5, round(height + dark[2] * SLAB_TALL / DARK_TALL + 0.02, 4), z - 0.5], turn=0,
                          scale=[1.0, round(SLAB_TALL / DARK_TALL, 4), round(1 / DARK_DEEP, 4)], way=door['id']))
@@ -6267,6 +6319,8 @@ def ground_of_place(world, zone, dress, under=(), cut=None, beyond_=()):
         if 'sand' in apart and zone.get('tileset') == dress.get('sand_of') and 'apart_sand_own' in chosen:      # FireRed's sand here is Rock Tunnel's
             worn_as['sand'] = 'apart_sand_own'
         chosen.update({r: chosen[w] for r, w in worn_as.items()})
+    if zone.get('kind') == 'cave':
+        chosen = lit_tops(zone, chosen, half)
     beach = made_ground.beaches(half) if 'beach' in chosen else set()      # sand against lawn wears the lawn's leaf rim (BUG-5e1a7c26)
     shapes = made_ground.beach_faces(shapes, beach)
     way = {}
