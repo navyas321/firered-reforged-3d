@@ -80,6 +80,12 @@ def opened_of(place, field):
     return walks.opened(field, label, zone_form.fr_grid(place)[0]) if field and label in field["labels"] else {}
 
 
+def hidden_of(place, field):
+    """What the place's on-load script hides until a script shows it (walks.hidden_ways)."""
+    label = "%s_OnLoad" % place.get("source")
+    return walks.hidden_ways(field, label, {tuple(w["at"]) for w in place.get("warps", ())}) if field and label in field["labels"] else {}
+
+
 def as_planned(faults):
     """The plan's faults that the plan can say: whether a way is shut is judged on the finished layers, every wall and gate built
     (close.walked_round); said here it named ways the walls then shut."""
@@ -137,8 +143,8 @@ def rows_cut(file):
 
 
 def seated(rows, spots):
-    """The events a row seats on one of Let's Go's chairs with its "sits" switch on: they keep the seat. The game has no sitting pose yet
-    (D-2128), so without it one stands through the seat and is moved off it (anchors.off_furniture)."""
+    """The events a row seats on one of Let's Go's chairs with its "sits" switch on: they keep the seat (who FireRed seats keeps it by
+    seats.sitters). Without it one FireRed stands is moved off the seat (anchors.off_furniture)."""
     chairs = {s["id"] for s in spots if str(s.get("pose", "")).startswith("chair")}
     return {r.get("event") for r in rows if r.get("spot") in chairs and r.get("sits")}
 
@@ -374,7 +380,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
         gated, named = gates.lets_go(data[zone_id], puzzle, found_walks.tiles, laid.named)
         laid = walks.Laid(laid.walks, named, laid.faults)
     else:
-        gated = gates.started(gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field), watched=checks.watched(place, made.cells), kept=[(tuple(map(int, k.split(':')[1].split(','))), tuple(v)) for k, v in made.cells.items() if k.startswith('warp:')], said={**key_doors, **{tuple(r["door"]): r for r in file["rows"] if "door" in r}}), laid.named, walked)
+        gated = gates.started(gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field), hidden=hidden_of(place, field), watched=checks.watched(place, made.cells), kept=[(tuple(map(int, k.split(':')[1].split(','))), tuple(v)) for k, v in made.cells.items() if k.startswith('warp:')], said={**key_doors, **{tuple(r["door"]): r for r in file["rows"] if "door" in r}}), laid.named, walked)
     # a shut gate is a wall to a trainer too: FireRed's own door may lie further from him than the zone's does
     shut = [c for g in gated if g.get("shut") for c in g["cells"]]
     for ident in anchors.seeing(place, made.cells, zone["walked"], data[zone_id]["cells"], tuple(zone_from), held + shut, triggers, under=anchors.furnished(data[zone_id].get("furniture", ()))):

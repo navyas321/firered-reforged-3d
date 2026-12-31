@@ -184,6 +184,19 @@ def test_two_joined_places_meet_level_where_one_walks_across():
     assert added_cells.levelled(zones) == {'p'} and zones['p']['heights'][1] == [81, 50, 81, 81, 81], 'a pool goes up with its land'
 
 
+def test_a_rock_in_the_sea_stays_at_the_water_s_level_when_its_shore_is_lifted():
+    """BUG-5e1a7c4f: Green Path's great sea rock touches the cliff on land; the seam's lift took it up with the land, and a square of lawn
+    stood out of the water under it."""
+    a = {'cells': ['~~~~~', '~##~~', '~~#..'], 'heights': [[0] * 5, [0, 0, 0, 0, 0], [0, 0, 81, 31, 31]],
+         'joins': [{'to': 'b', 'side': 'east', 'offset': [5, 0]}], 'spots': []}
+    a['heights'][2][2] = 81      # the cliff at the shore
+    b = {'cells': ['..', '..', '..'], 'heights': [[81, 81]] * 3, 'joins': [], 'spots': []}
+    zones = {'a': a, 'b': b}
+    assert added_cells.levelled(zones) == {'a'}
+    assert zones['a']['heights'][1][1:3] == [0, 0], 'both rocks of the block stand in the water'
+    assert zones['a']['heights'][2][2:] == [131, 81, 81], 'the cliff and the walked land are lifted'
+
+
 def test_a_shut_pool_lies_at_one_height_a_bank_under_its_lowest_walk(monkeypatch):
     """A pool's cells are shut, so each took the highest walk beside it, as rock does: one pool at two heights, level with its floor."""
     monkeypatch.setattr(added_cells, '_walked_heights', lambda *a: {(0, 0): 100, (3, 0): 50})
@@ -307,6 +320,21 @@ def test_the_yellow_patch_of_the_lost_cave_s_reward_rooms_is_sand():
     assert [kind_of(got, x, 0) for x in range(11)] == ['cave'] + ['sand'] * 9 + ['cave']
 
 
+def test_altering_cave_s_sand_patch_is_fire_red_s_own_sand():
+    """BUG-5e1a7c2c: FireRed draws one patch of rippled sand in Altering Cave with the Rock Tunnel tiles; unnamed, it was plain floor and three
+    muddy rectangles of litter stood about where it lies."""
+    made = place(['.....'], {}, {(x, 0): (0x281, 0x2F4, 0x2FC, 0x300, 0x281)[x] for x in range(5)}, tilesets=('primary/general', 'secondary/rock_tunnel'))
+    got = added_cells.table(dict(made, id='altering_cave'), zone(['.....'], 'cave'))
+    assert [kind_of(got, x, 0) for x in range(5)] == ['cave', 'sand', 'sand', 'sand', 'cave']
+
+
+def test_icefall_s_growth_tiles_are_a_floor_kind_of_their_own():
+    """BUG-5e1a7c4b: FireRed draws a yellow-green growth on Icefall 1F's floor (Seafoam's tiles), walked as the rest: laid as plain ice it was lost."""
+    made = place(['.....'], {}, {(x, 0): (0x281, 0x2F3, 0x2FC, 0x305, 0x281)[x] for x in range(5)}, tilesets=('primary/general', 'secondary/seafoam_islands'))
+    got = added_cells.table(dict(made, id='icefall_cave_1f'), zone(['.....'], 'cave'))
+    assert [kind_of(got, x, 0) for x in range(5)] == ['cave', 'growth', 'growth', 'growth', 'cave']
+
+
 def test_the_middle_of_fire_red_s_path_block_is_the_path_and_no_pale_sand():
     """Three Isle Port: FireRed draws one sandy ground, ours was brown dirt beside pale sand with a stepped cut (BUG-5e1a7c26): 0xD9 is
     the middle of its path's three by three."""
@@ -420,3 +448,40 @@ def test_birth_island_s_stone_is_stone_to_its_tip_and_down_its_middle():
     place = dict(tilesets=['primary/general', 'secondary/sevii_islands_67'], behaviors=[0, 0, 0], cells=[0x359, 0x35A, 0x008])
     zone = dict(width=3, kind='route')
     assert [added_cells._ground(place, zone, x, 0) for x in range(3)] == ['greystone', 'greystone', 'grass']
+
+
+def test_tanoby_key_s_floor_is_the_sand_fire_red_draws_between_its_rock():
+    """BUG-5e1a7c34: Tanoby Key's walked floor (Diglett's Cave tiles 0x2FB, 0x2FC, 0x2FD, 0x304) is sand; named by no table it was plain floor."""
+    made = place(['......'], {}, {(x, 0): (0x281, 0x2FB, 0x2FC, 0x2FD, 0x304, 0x281)[x] for x in range(6)}, tilesets=('primary/general', 'secondary/digletts_cave'))
+    got = added_cells.table(dict(made, id='tanoby_key'), zone(['......'], 'cave'))
+    assert [kind_of(got, x, 0) for x in range(6)] == ['cave', 'sand', 'sand', 'sand', 'sand', 'cave']
+
+
+def test_ruby_path_s_half_round_pools_at_the_wall_s_foot_are_listed():
+    """BUG-5e1a7c34: FireRed draws a blue half-round pool in two tiles (0x2F6, 0x2F7) under the rock; ours was plain floor."""
+    rows = ['####', '....']
+    made = place(rows, {}, {(0, 1): 0x281, (1, 1): 0x2F6, (2, 1): 0x2F7, (3, 1): 0x281}, tilesets=('primary/general', 'secondary/mt_ember'))
+    got = added_cells.table(dict(made, id='mt_ember_ruby_path_b3f'), zone(rows, 'cave'))
+    assert got['wall_pools'] == [[1, 1]]
+
+
+def test_a_walk_reached_over_any_cells_alone_takes_the_ground_it_is_walked_from():
+    """Memorial Pillar's tip is elevation 3 (FireRed lays the walker behind it) among cells of elevation 0, on ground of 4 over a ledge:
+    no flight or ledge names it, so it lay a step down in a pit (BUG-5e1a7bc1)."""
+    levels = {(x, z): 4 for x in range(3) for z in range(3)}
+    levels.update({c: 0 for c in ((1, 0), (0, 1), (2, 1), (1, 2))})
+    levels[1, 1] = 3
+    fm = place(['   '] * 5, {(x, 3): DROP_SOUTH for x in range(3)}, elevations=levels)
+    got = added_cells.table(fm, zone(['...', '...', '...', 'vvv', '...']))
+    assert got['heights'][0][0] > got['heights'][4][0]      # the ledge holds: the north stands over the south
+    assert got['heights'][1] == [got['heights'][0][0]] * 3      # the pillar's tip is no pit
+
+
+def test_a_line_of_corner_tiles_is_written_as_a_slanting_wall():
+    """BUG-5e1a7bc1: two cut corner tiles on one diagonal (a second tileset's beside the first's) are one slanting line; a single one is
+    a mass's corner and stays square."""
+    tiles = ['......', '..XX.X', '.XX.X.', '......']
+    fm = place(['......'] * 4, {}, {(1, 2): 0x68, (2, 1): 0x68, (5, 1): 0x6A, (3, 3): 0x68, (4, 2): 0x35E, (2, 2): 0x71})
+    rows = ['......', '..#..#', '.##.#.', '...#..']
+    got = added_cells.applied(fm, dict(zone(rows), walls=[''.join('r' if c == '#' else ' ' for c in row) for row in rows]))
+    assert sorted(got['cuts']) == [[1, 2, 1], [2, 1, 1], [3, 3, 1], [4, 2, 1]], got.get('cuts')

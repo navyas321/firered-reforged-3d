@@ -12,6 +12,8 @@ import things
 import walks
 from test_walks import build, place
 
+WORLD = os.environ.get("FIRERED_MADE_WORLD")
+
 
 def tile(x, y, shut):
     return ("setmetatile", (2, x), (2, y), (2, 9), (2, shut))
@@ -76,6 +78,63 @@ def test_a_gate_is_not_set_on_cells_another_script_cell_has():
     assert [2, 2] not in got[0]["cells"]
 
 
+def test_a_stair_the_load_script_hides_stands_shut_over_its_doorway_until_the_script_shows_it():
+    """CELADON GAME CORNER (BUG-5e1a7c49): the on-load hides the stair (its warp's cell) until a flag, the poster's script shows it. FireRed's
+    walking says "shut" of the shown state (the stair's sides are solid), so the gate stood the wrong way round."""
+    field = build({
+        "Made_OnLoad": [("checkflag", (2, 0x26D)), ("call_if", (1, 0), (4, "Made_Hide")), ("end",)],
+        "Made_Hide": [tile(2, 2, 0), tile(3, 2, 0), tile(4, 2, 0), tile(3, 3, 1), ("return",)],
+        "Made_EventScript_Poster": [("call_if", (1, 0), (4, "Made_Show")), ("end",)],
+        "Made_Show": [tile(2, 2, 0), tile(3, 2, 1), tile(4, 2, 1), tile(3, 3, 1), ("return",)],
+    })
+    spot_of_the_warp = (2, 2)
+    walked = {(x, y) for x in range(8) for y in range(8)} - {(3, 2), (4, 2), (3, 3)}
+    stair = walks.hidden_ways(field, "Made_OnLoad", {spot_of_the_warp})
+    assert stair[(3, 2)] == stair[(4, 2)] == {"flag": 0x26D, "set": True}
+    found = walks.read(place(warps=[{"at": list(spot_of_the_warp), "map": "made_hideout"}]), field)
+    rows = ["########", "########", "#....###", "#...####", "#.....##", "########"]
+    named = [[2, 2, 2, 2], [3, 2, 1, 3], [4, 2, 2, 3], [3, 3, 1, 4]]
+    when = walks.opened(field, "Made_OnLoad", walked)
+    wall = {"id": "z:object:0", "kind": "object", "model": "made_wall01.gfbmdl", "cell": [2, 3], "at": [2.5, 0.0, 3.5]}
+    got = gates.started(gates.lay(found.tiles, named, {"spots": [wall], "cells": rows}, walked, when=when, hidden=stair), named, walked)
+    assert [(g["cells"], g["model"], g["opens"], g["shut"]) for g in got] == [([[1, 3], [2, 3], [3, 3]], "made_wall01.gfbmdl", [{"flag": 0x26D, "set": True}], True)]
+    # the game gives a gate to the save's flags only where no cell of it is a script's to set: named, the load script opened the doorway and the
+    # poster's script shut it behind the switch (the way to the hideout, BUG-5e1a7c49)
+    assert not [n for n in named if [n[2], n[3]] in got[0]["cells"]], named
+    assert [2, 2, 2, 2] in named, "the stair's own cell stays the script's"
+    assert got[0]["veils"] is True
+
+
+def test_a_tile_the_load_script_sets_away_from_any_warp_or_once_a_flag_is_set_hides_no_stair():
+    field = build({
+        "Made_OnLoad": [("checkflag", (2, 5)), ("call_if", (1, 0), (4, "Made_Away")), ("checkflag", (2, 6)), ("call_if", (1, 1), (4, "Made_Open")), ("end",)],
+        "Made_Away": [tile(5, 5, 0), ("return",)],
+        "Made_Open": [tile(2, 2, 0), ("return",)],
+    })
+    assert walks.hidden_ways(field, "Made_OnLoad", {(2, 2)}) == {}
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_every_gate_before_a_warp_a_script_shows_opens_with_that_warp():
+    data = os.path.join(WORLD, "..", "..", "..", "data")
+    _, maps, zones, layers = things.read(WORLD, data)
+    with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
+        field = json.load(f)
+    bad = []
+    for layer in layers:
+        place = maps.get(layer["firered"])
+        label = "%s_OnLoad" % place.get("source") if place else None
+        if label not in field["labels"]:
+            continue
+        stair = walks.hidden_ways(field, label, {tuple(w["at"]) for w in place.get("warps", [])})
+        named = {(n[2], n[3]) for n in layer.get("named", [])}
+        for flag in {o["flag"] for o in stair.values()}:
+            veils = [g for g in layer.get("gates", []) if {"flag": flag, "set": True} in g.get("opens", [])]
+            if not veils or any(not g.get("shut") or named & {tuple(c) for c in g["cells"]} for g in veils):
+                bad.append((layer["firered"], flag, veils))
+    assert not bad, bad
+
+
 def test_a_gate_says_what_is_true_when_it_is_open():
     walked = {(x, y) for x in range(8) for y in range(8)}
     when = {(1, 1): {"flag": 7, "set": True}, (2, 1): {"flag": 7, "set": True}, (5, 5): {"trainers": [3, 4]}}
@@ -136,7 +195,6 @@ def test_a_beam_shuts_the_whole_way_it_stands_in():
     assert got[0]["cells"] == [[1, 1], [2, 1], [3, 1], [4, 1], [5, 1]]
 
 
-WORLD = os.environ.get("FIRERED_MADE_WORLD")
 # each boulder switch and the landings FireRed presses it from (Victory Road)
 # 3F: the two ladders from 2F that FireRed can solve from; its ladders (39,17) and (37,10) lie in a pocket its own boulder (35,13) shuts
 # from inside too, and ours keeps that shape
@@ -223,6 +281,18 @@ def test_a_row_keys_a_gate_s_cells_as_another_gate_of_the_floor():
     table = alias.Table({}, {"z": {"rows": [{"keyed": [[8, 8], [8, 9]], "as": [5, 5]}]}}, {})
     close.keep_rowed([layer], table)
     assert [g["opens"] for g in layer["gates"]] == [one, two, two]
+
+
+def test_a_row_keys_its_own_cells_alone_and_the_rest_of_their_gate_keeps_its_switch():
+    """BUG-5e1a7c5f, Victory Road 2F: the widening lays all the cells it grows as one gate, so the row for (38,30..31) turned (11,18),
+    (17,23) and (16,24) with them: they waited for switch 2, which lies behind them. Nobody got past."""
+    one, two = [{"var": 1}], [{"var": 2}]
+    grown = {"cells": [[1, 1], [2, 2], [3, 3], [8, 8], [8, 9]], "model": None, "make": "barrier", "opens": one, "shut": True}
+    layer = {"zone": "z", "cells": {}, "gates": [{"cells": [[5, 5]], "opens": two}, grown]}
+    table = alias.Table({}, {"z": {"rows": [{"keyed": [[8, 8], [8, 9]], "as": [5, 5]}]}}, {})
+    close.keep_rowed([layer], table)
+    assert [(g["cells"], g["opens"]) for g in layer["gates"]] == [([[5, 5]], two), ([[1, 1], [2, 2], [3, 3]], one), ([[8, 8], [8, 9]], two)]
+    assert all((g["make"], g["shut"]) == ("barrier", True) for g in layer["gates"][1:])
 
 
 def test_a_slab_of_let_s_go_s_no_gate_wears_is_not_stood_across_a_walked_way():

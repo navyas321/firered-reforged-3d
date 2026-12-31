@@ -45,7 +45,7 @@ def _keys(b, where, wide):
 
 
 # how the picture is laid on what is behind it
-BLENDS = ('over', 'add', 'subtract', 'screen', 'multiply')
+BLENDS = ('over', 'add', 'subtract', 'multiply', 'screen')
 # the volume particles are born in, by its number (circle: the edge; disc: all of it; ball: a filled sphere; drum: a filled cylinder;
 # line_z: a line along the emitter's z, in equal parts (13) or by chance (12); its length, centre and parts are words of its own)
 SHAPES = ('point', 'circle', 'circle', 'disc', 'sphere', 'sphere', 'sphere', 'ball', 'cylinder', 'drum', 'box', 'block', 'line_z', 'line_z',
@@ -156,6 +156,12 @@ def _motion(block):
     return e
 
 
+def switched_off(block, k):
+    """Whether all three of picture `k`'s switches are off (slide 0xa51 + 0x10 k, turn 0xa52, size 0xa53): what it holds of times
+    and slide is then left over from a copied emitter, and the game lays it once and still (BUG-5e1a7bfe, DARK PULSE's comb)."""
+    return not any(block[0xa51 + 0x10 * k + i] for i in range(3))
+
+
 def _slide(block):
     """[[times across, times down, across a frame, down a frame]] of the first two pictures: how often a picture lies over what
     wears it and how it slides. The block holds a set 0x50 long for each picture from 0x2c0: the slide a frame at its start, the
@@ -163,7 +169,10 @@ def _slide(block):
     once.
     The programs read `uv x times - (start + slide x age)` and the player adds its step, so the step is the file's, taken away."""
     out = []
-    for at in (0x2e0, 0x330):
+    for k, at in enumerate((0x2e0, 0x330)):
+        if switched_off(block, k):
+            out.append([1.0, 1.0, 0.0, 0.0])
+            continue
         times = [_f(block, at + 4 * i) or 1.0 for i in range(2)]
         out.append(times + [0.0 - _f(block, at - 0x20 + 4 * i) for i in range(2)])     # as the player adds them
     return out if out != [[1.0, 1.0, 0.0, 0.0]] * 2 else []
@@ -187,6 +196,8 @@ def places_of(block):
             times = [t or 1.0 for t in times]       # a picture that says no times lies once
         if times != [1.0, 1.0]:
             one['times'] = times
+        if switched_off(block, k):
+            one = {key: part for key, part in one.items() if key == 'turn'}
         # A picture drawn twice (the slot's repeat) lies about the middle of its first copy (`made_move.rs`, `placed`).
         repeat = block[lg_particle.SLOT_REPEAT + lg_particle.SLOT_REPEAT_STEP * k]
         if one and 0 < repeat <= 3:
@@ -691,23 +702,37 @@ TURN = 0x788
 WORLD_PULL = 0x7f1
 
 
+def _player_turn(turn_of):
+    """The turn `turn_of` as the player's three angles [x, y, z]: it turns about z first, then x, then y."""
+    right, up, ahead = turn_of([1.0, 0.0, 0.0]), turn_of([0.0, 1.0, 0.0]), turn_of([0.0, 0.0, 1.0])
+    x = math.asin(max(-1.0, min(1.0, -ahead[1])))
+    if abs(ahead[1]) > 1 - 1e-6:
+        # Straight up or down, z and y turn about one line: y carries all of it.
+        y, z = math.atan2(-right[2], right[0]), 0.0
+    else:
+        y, z = math.atan2(ahead[0], ahead[2]), math.atan2(right[1], up[1])
+    return [round(math.pi if v < -math.pi + 1e-4 else v, 4) + 0.0 for v in (x, y, z)]
+
+
 def turned(e, block):
     """`e` turned as its emitter says: its push, its pull where the file says that is in the emitter's own axes (BUG-5e1a7c33: PAY
-    DAY's coins hung in the air, pulled aside), and as `tilt` the shape of birth and the speed out of it (the player's order: about z,
-    then x, then y; the order where two are said is a reading)."""
+    DAY's coins hung in the air, pulled aside), and as `tilt` the shape of birth and the speed out of it. The file turns about x, then
+    y, then z (a reading: the stat fall's rings run down in Let's Go, BUG-5e1a7ba6); `tilt` is that same turn said in the player's
+    order, about z, then x, then y."""
     turn = _three(block, TURN)
     if any(turn):
         a, b, c = turn
 
         def turn_of(v):
             x, y, z = v
-            x, y = x * math.cos(c) - y * math.sin(c), x * math.sin(c) + y * math.cos(c)
             y, z = y * math.cos(a) - z * math.sin(a), y * math.sin(a) + z * math.cos(a)
             x, z = x * math.cos(b) + z * math.sin(b), z * math.cos(b) - x * math.sin(b)
+            x, y = x * math.cos(c) - y * math.sin(c), x * math.sin(c) + y * math.cos(c)
             return [x, y, z]
 
         e['direction'] = [round(v, 3) + 0.0 for v in turn_of(e['direction'])]
-        e['tilt'] = turn
+        # (a turn about one axis, or about x and y alone, is the same in both orders)
+        e['tilt'] = _player_turn(turn_of) if c and (a or b) else turn
         if e.get('fall') and not block[WORLD_PULL]:
             e['fall'] = [round(v, 5) + 0.0 for v in turn_of(e['fall'])]
     return e
@@ -908,11 +933,13 @@ def spun(e, raw):
 
 
 def times_read(e, vertex):
-    """A picture's times that the mesh's own program never takes are not applied: that picture lies once. No program read: the
-    file's numbers as they stand."""
-    for slide, at in zip(e.get('slide') or (), (736, 816)):
+    """A picture's times or slide that the mesh's own program never takes are not applied: that picture lies once, or stands. No
+    program read: the file's numbers as they stand."""
+    for slide, at, speed in zip(e.get('slide') or (), (736, 816), (704, 784)):
         if vertex and not lg_program.reads_times(vertex, at):
             slide[0] = slide[1] = 1.0
+        if vertex and not lg_program.reads_slide(vertex, speed):
+            slide[2] = slide[3] = 0.0
 
 
 def born_together(emitters, blocks):
@@ -932,10 +959,15 @@ def born_together(emitters, blocks):
                 first[key] = i
 
 
-def guide(name):
-    """An emitter its makers placed to build an effect by (EARTHQUAKE's `pri_guid`: a plain red floor, four metres round, under the
-    cracked one), which the real game does not show (a reading, by films of it; the files hold one such)."""
-    return 'guid' in name.lower()
+DRAWN = 0x750
+
+
+def undrawn(made, block):
+    """An emitter its file says is not drawn (the byte at 0x750 is nothing: 34 of them, carriers of children, copies switched off, and
+    EARTHQUAKE's `pri_guid`) has no card and no trail; its children are born as before (BUG-5e1a7be6: TAKE DOWN's comet twice)."""
+    if not block[DRAWN]:
+        made['draw'] = 'none'
+        made.pop('trail', None)
 
 
 def program_says(made, block, vertex, fragment):
@@ -997,6 +1029,11 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                 slots = lg_program.squared_slots(programs[number][1], said(block))
                 if slots:
                     made['squared_slots'] = slots
+                # A picture whose colour alone the program squares; the first is squared whole already where `squared` says so.
+                whole = set(slots) | ({0} if made.get('squared') else set())
+                colour = [k for k in lg_program.colour_squared_slots(programs[number][1]) if k not in whole]
+                if colour:
+                    made['colour_squared'] = colour
             made.update(program_says(made, block, *(programs[number] if number < len(programs) else (None, None))))
             if not world:                   # (a world effect born on a mesh is left as it stands)
                 born_on(made, block, meshes)
@@ -1056,5 +1093,6 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
             number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
             out.append(framed(faces_eye(cards_stand(lies_level(own_turn(half_turned(born_turned(card_turn(made, block), block)), block), block)), block), block))
             strip_alone(out[-1], programs[number][0] if number < len(programs) else None)
+            undrawn(out[-1], block)
     born_together(out, own)
-    return [e for e in out if not guide(e['name'])]
+    return out

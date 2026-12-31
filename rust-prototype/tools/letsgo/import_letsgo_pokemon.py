@@ -200,6 +200,17 @@ def battle_m(heights, rows, dex, form):
     return round(heights[1] / 100, 2) if heights else None
 
 
+def battle_drawn_m(native_m, heights):
+    """How tall Let's Go's battle draws a body, metres: its model's height times its pack's second height over its first (a reading
+    held by pictures of five bodies, design/stat-fall-size-design-1230.md section 2); none without the heights."""
+    return round(native_m * heights[1] / heights[0], 3) if heights and heights[0] > 0 else None
+
+
+def battle_figures(heights, rows, dex, form, native_m):
+    """The two battle figures of a model's row."""
+    return dict(battle_m=battle_m(heights, rows, dex, form), battle_drawn_m=battle_drawn_m(native_m, heights))
+
+
 def pack_form(rel):
     """The form a pack's name says, as the battle's table counts them: 00 the kind, 51 its first Mega form and 61 the Alolan one (1)."""
     return {'00': 0, '52': 2}.get(rel.rsplit('_', 1)[-1].split('.')[0], 1)
@@ -369,7 +380,7 @@ def make_kind(job):
         sha256 = hashlib.sha256(open(dst, 'rb').read()).hexdigest()
         ops.append(('create', {'key': key, 'file': 'models/%s/%s.glb' % (key, key)}))
         ops.append(('update', dict(height=height, native_m=round(info['native_m'], 3), pokedex_m=k['height_m'], source='letsgo',
-                     battle_m=battle_m(pack_heights(files), battle_rows(romfs), k['dex'], pack_form(rel)),
+                     **battle_figures(pack_heights(files), battle_rows(romfs), k['dex'], pack_form(rel), info['native_m']),
                      idle_s=info['idle_s'], lift_m=info['lift_m'], float_m=info['float_m'], check_m=info['check_m'],
                      hidden_meshes=info['hidden'], unraised_m=info['unraised_m'], walk_low_m=info['walk_low_m'],
                      field_low_m=info['field_low_m'], walk_touch_m=info['walk_touch_m'],

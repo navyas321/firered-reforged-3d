@@ -9569,6 +9569,68 @@ pub(crate) mod trainer_battle_tests {
         assert!(view.translation.is_finite() && view.translation != Vec3::ZERO, "the camera was never placed: {view:?}");
     }
 
+    /// OWNER 12-30: the camera cuts abruptly in cutscenes. A thing shown close, and the way back from it, is moved over to by the
+    /// camera's own system, picture by picture: no picture's step is more than a small part of the whole way.
+    #[test]
+    fn a_thing_shown_close_is_moved_to_and_back_from_in_small_steps() {
+        use super::super::{exhibit, models, presentation, world_shots};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
+        let session = Session::open(Default::default(), false, &mut game, &world);
+        let mut field = Field::new(0).on(&world);
+        field.actors.load(&field.actor_data, "viridian_forest", &session.state, &[]).unwrap();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_micros(16_667)));
+        let server = app.world().resource::<AssetServer>().clone();
+        let at = Vec3::new(game.position.0 as f32, 0., game.position.1 as f32);
+        app.insert_resource(super::super::Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            displayed: at,
+            game,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(super::super::Preferences::load(Default::default()))
+        .insert_resource(field)
+        .insert_resource(models::Catalog::empty(server))
+        .init_resource::<models::Scenery>()
+        .init_resource::<presentation::WorldShift>()
+        .init_resource::<presentation::CameraClose>()
+        .init_resource::<world_shots::ViewOverride>()
+        .init_resource::<exhibit::View>()
+        .add_systems(Update, presentation::animate);
+        app.world_mut().resource_mut::<super::super::Preferences>().third_person = true;
+        let camera = app.world_mut().spawn((Transform::default(), Projection::default(), super::super::SceneCamera)).id();
+        for _ in 0..60 {
+            app.update();
+        }
+        let near = exhibit::Closeup { eye: at + Vec3::new(3., 1.5, 1.), target: at + Vec3::new(3., 0.5, -1.) };
+        for shown in [Some(near), None] {
+            let start = app.world().get::<Transform>(camera).unwrap().translation;
+            app.world_mut().resource_mut::<exhibit::View>().closeup = shown;
+            let (mut last, mut most) = (start, 0_f32);
+            for _ in 0..45 {
+                app.update();
+                let now = app.world().get::<Transform>(camera).unwrap().translation;
+                most = most.max(now.distance(last));
+                last = now;
+            }
+            let way = start.distance(last);
+            assert!(way > 2., "the case: the two views stand apart ({way})");
+            assert!(most < way / 10., "one picture moved {most} of {way}");
+        }
+    }
+
     /// The launcher's title stands over the newest save's game: a trainer there does not start on him behind it (his walk, his
     /// words and his battle would run under the menu). Once the title is gone, the same field sees him.
     #[test]
@@ -14019,7 +14081,46 @@ mod pc_back_out_tests {
     use super::*;
     use bevy::input::gamepad::GamepadButton as Gb;
     use super::super::team_screen::Team;
-    use firered_native_prototype::{core::{OtId, Pokemon}, Game, Input};
+    use firered_native_prototype::{core::{OtId, Pokemon}, Cell, Game, Input};
+
+    /// D-2156 (the owner: "I don't like how the camera is locked like let's go so revert it and open it up"): on a made zone the
+    /// turn is whole and stays where the player leaves it, in the middle of a zone, at its bare edge and in a room.
+    #[test]
+    fn a_made_zone_s_camera_stays_where_the_player_turns_it() {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        for (map, at) in [("pallet", Cell(10, 8)), ("pallet", Cell(0, 8)), ("viridian_center", Cell(7, 6))] {
+            let mut app = pc_app(&[]);
+            let mut world = app.world().resource::<Simulation>().world.clone();
+            let made = world.maps.iter_mut().find(|m| m.id == map).unwrap();
+            made.heights = vec![0.; made.width() * made.height()];
+            let mut game = Game::new(&world, map);
+            game.position = at;
+            {
+                let mut s = app.world_mut().resource_mut::<Simulation>();
+                (s.world, s.displayed) = (world, Vec3::new(at.0 as f32, 0., at.1 as f32));
+                (s.free, s.game) = (firered_native_prototype::free::Controller::new(&game), game);
+                let mut p = app.world_mut().resource_mut::<Preferences>();
+                (p.third_person, p.orbit) = (true, true);
+            }
+            // (he has turned it once: only then did the old arc take hold of it)
+            frame(&mut app, &[KeyCode::KeyE]);
+            for turn in [FRAC_PI_2, PI, 3. * FRAC_PI_2, -FRAC_PI_2] {
+                app.world_mut().resource_mut::<Preferences>().angle = turn;
+                // (two seconds with nothing pressed)
+                for _ in 0..120 {
+                    frame(&mut app, &[]);
+                }
+                assert_eq!(app.world().resource::<Preferences>().angle, turn, "{map} at {at:?}");
+            }
+            // And the keys take it all the way round.
+            app.world_mut().resource_mut::<Preferences>().angle = 0.;
+            for _ in 0..150 {
+                frame(&mut app, &[KeyCode::KeyE]);
+            }
+            let angle = app.world().resource::<Preferences>().angle;
+            assert!(angle > PI, "{map} at {at:?}: {angle}");
+        }
+    }
 
     /// The PC of the Viridian Center with one Pokemon on the team and `flags` set, its script (EventScript_PC) started, the screens
     /// the PC opens running in main.rs's order.

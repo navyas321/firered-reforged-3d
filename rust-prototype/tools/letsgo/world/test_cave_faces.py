@@ -172,7 +172,9 @@ def test_no_line_of_a_cave_s_side_bends(zone):
 
 
 def test_a_rock_half_cell_comes_down_to_the_next_level():
-    high = [side for side in _sides(_blocks(200)) if max(line[-1][1] - line[0][1] for line in side) > 1.5 + 1e-6]
+    leans = lambda line: abs(line[-1][0] - line[0][0]) > 1e-6 or abs(line[-1][2] - line[0][2]) > 1e-6
+    # the mass's slopes; an upright side (the step between the two floors) stands as tall as its two grounds lie apart
+    high = [side for side in _sides(_blocks(200)) if any(leans(line) and line[-1][1] - line[0][1] > 1.5 + 1e-6 for line in side)]
     assert not high, '%d sides climb over a course and a half; the first %s' % (len(high), high[0])
 
 
@@ -187,9 +189,11 @@ def test_the_fold_of_three_heights_is_whole_sides():
 def test_a_low_cave_side_wears_its_course_cut_from_the_crest():
     low = [q for q in _quads(_blocks(50)) if abs(max(p[1] for p, _ in q) - min(p[1] for p, _ in q) - 0.5) < 1e-3]
     assert low
-    for q in low:
-        foot, crest = min(p[1] for p, _ in q), max(p[1] for p, _ in q)
-        assert {round(t[1], 3) for p, t in q if abs(p[1] - foot) < 1e-3} == {0.5} and {round(t[1], 3) for p, t in q if abs(p[1] - crest) < 1e-3} == {1.0}, q
+    for q in low:      # each line that rises; a sliver's line that is a point is foot and crest at once
+        for x, z in {(round(p[0], 4), round(p[2], 4)) for p, _ in q}:
+            line = sorted(((p[1], round(t[1], 3)) for p, t in q if (round(p[0], 4), round(p[2], 4)) == (x, z)))
+            if line[-1][0] - line[0][0] > 1e-3:
+                assert {v for y, v in line if y - line[0][0] < 1e-3} == {0.5} and {v for y, v in line if line[-1][0] - y < 1e-3} == {1.0}, q
 
 
 def test_every_edge_of_a_cave_s_coursed_rock_is_shared(monkeypatch):

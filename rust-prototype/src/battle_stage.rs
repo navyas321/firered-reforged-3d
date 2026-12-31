@@ -185,6 +185,8 @@ pub(super) struct StageState {
     /// The colour past a cave arena's rock wall in this battle (`wall_colour`).
     behind: Option<Color>,
     spawned: bool,
+    /// The home view moves over when who stands changes, or a line begins or ends to be told (camera_glide, BUG-5e1a7c5a).
+    home_glide: super::camera_glide::Glide<HomeSubject>,
     /// The battle's place was settled (at its first frame): the world where the player stands (`world`) or the far stage (BS-1).
     decided: bool,
     /// The frame of the strip of the world the battle stands on; None on the far stage.
@@ -232,6 +234,8 @@ pub(super) struct StageState {
     drawn_hold: Vec<(f32, f32)>,
     /// The place the camera chose in place of a view a body spoils.
     kept: Held,
+    /// The view a move told from home is seen from, chosen at its look's first picture (`told_view`).
+    told: Option<(u32, (Vec3, Vec3))>,
     /// The bodies drawn this frame, in the world, each with the battler it is: what a move's own shot is asked about.
     pub(super) bodies: Vec<(Option<usize>, Stand)>,
     /// The arena's faces, for a view that takes the place of a move's own.
@@ -1249,10 +1253,33 @@ fn told_from_home(made: Option<&firered_native_prototype::made_move::Made>) -> b
     made.is_some_and(|m| !m.places_camera() && m.view.is_none())
 }
 
+/// What the home view is told from: whether something is told (still) or the battle waits (turning), each Pokemon's height while it
+/// stands, and how many are left.
+#[derive(PartialEq, Debug)]
+pub(super) struct HomeSubject(bool, [Option<i32>; 2], usize);
+
+fn home_subject(telling: bool, stood: [Option<battle_seen::Body>; 2], left: usize) -> HomeSubject {
+    HomeSubject(telling, stood.map(|b| b.map(|b| (b.top * 100.).round() as i32)), left)
+}
+
 /// Which of home's two views shows the moment: while something is told (a line that names an act, a falling bar) home as it
 /// stands, while the battle only waits the slow turn from it.
 fn from_home((still, turning): ((Vec3, Vec3), (Vec3, Vec3)), telling: bool) -> (Vec3, Vec3) {
     if telling { still } else { turning }
+}
+
+/// A question or a list stands over the battle (the team chooser, "Use next POKéMON?", a move to forget, the BAG): the view under
+/// it stands as it is (BUG-5e1a7c5a: a new angle every few seconds behind a standing YES/NO; Let's Go's list lies over the
+/// standing view and the same view stands when it closes).
+fn question_stands(screen: &battle_screen::Screen) -> bool {
+    screen.team.is_some() || screen.use_next.is_some() || !screen.learn.is_empty() || screen.bag.is_some()
+}
+
+/// A side of the battle has nobody left on the stage (`gone`: fainted or caught): from the faint to the next Pokemon, or to the
+/// end, the standing view holds (BUG-5e1a7c5a; Let's Go shows 'fainted!' and the Exp. from that one view). Not the Safari Game,
+/// which has no Pokemon of the player's at all.
+fn side_down(gone: &[bool; 4], count: usize, safari: bool) -> bool {
+    (usize::from(safari)..2).any(|side| (side..count).step_by(2).all(|b| gone[b]))
 }
 
 /// What the waiting clips are fitted by: the heights of all, who STANDS, and the battle's shape and window. A new key, a new fit.
@@ -1651,6 +1678,19 @@ pub(super) fn kept_held(held: &mut Held, dt: f32, eye: Vec3, look: Vec3, drawn: 
             view
         }
         None => over(eye, look, drawn),
+    }
+}
+
+/// One view for one move's look, from its first picture to its last: chosen at the first and held. Asked anew each picture of a
+/// body that turns, the choice went to and fro (BUG-5e1a7c54: RAPID SPIN, six jumps in 22 pictures).
+fn told_view(held: &mut Option<(u32, (Vec3, Vec3))>, serial: Option<u32>, choose: impl FnOnce() -> (Vec3, Vec3)) -> (Vec3, Vec3) {
+    match (serial, *held) {
+        (Some(now), Some((was, view))) if was == now => view,
+        _ => {
+            let view = choose();
+            *held = serial.map(|serial| (serial, view));
+            view
+        }
     }
 }
 
@@ -2429,6 +2469,7 @@ pub(super) fn camera(
     if !on {
         *latched = Default::default();
         state.wait = Default::default();
+        state.home_glide = Default::default();
         if let Some((part, seen)) = state.measure.end() {
             say_measured(&state, layout.double, &part, seen);
         }
@@ -2669,6 +2710,8 @@ pub(super) fn camera(
         // stand before it (the view inside the blades at 'Wild METAPOD fainted!', BUG-5e1a7c3b).
         let left: Vec<(Vec3, f32)> = (0..layout.count()).filter(|b| !director.player.gone[*b]).map(|b| (real.battler(b), heights[b])).collect();
         (eye, look) = home_of_those_left(state.outdoor.as_mut(), frame, (eye, look), home.0, &left, layout.count());
+        let subject = home_subject(!director.player.waiting_views_play(), stood.as_ref().map(|(near, far, ..)| [*near, *far]).unwrap_or_default(), left.len());
+        (eye, look, _) = state.home_glide.step(subject, (eye, look, battle_seen::HOME_FOV), dt, false);
     }
     if camera_measure::on() {
         let moving = director.player.look.as_ref().map(|l| l.move_id.as_str());
@@ -2687,7 +2730,7 @@ pub(super) fn camera(
     // A made move whose file places no camera is seen from the home view for its length (D-1725): a close waiting clip, or the
     // side view, would leave its pieces out of sight or across the lens.
     let held = director.player.look.as_ref().filter(|l| l.delay <= 0.).and_then(|l| firered_native_prototype::made_move::plays(&l.move_id, l.charging).map(|m| m.seen_by(l.side)));
-    if let (Some(((eye, look), _)), true) = (home, told_from_home(held)) {
+    if let (Some(_), true) = (home, told_from_home(held)) {
         let shown: Vec<(Vec3, f32)> = (0..layout.count()).filter(|b| !director.player.gone[*b]).map(|b| (real.battler(b), heights[b])).collect();
         let (eye, look) = home_on_field(state.outdoor.as_mut(), frame, (eye, look), &shown);
         *camera.0 = Transform::from_translation(world(over_lawn(eye, BATTLE_NEAR, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
@@ -2711,7 +2754,8 @@ pub(super) fn camera(
             }
         }
         let keep = to_keep(eye, look, &mons);
-        let (eye, look) = if state.outdoor.is_some() { (eye, look) } else { kept_held(&mut state.kept, time.delta_secs(), eye, look, &drawn, &keep, kept_cards.as_ref()) };
+        let serial = director.player.look.as_ref().map(|l| l.serial);
+        let (eye, look) = if state.outdoor.is_some() { (eye, look) } else { told_view(&mut state.told, serial, || kept_out(eye, look, &drawn, &keep, kept_cards.as_ref())) };
         *camera.0 = Transform::from_translation(world(over_lawn(eye, BATTLE_NEAR, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection { fov: FOV_Y_DEGREES.to_radians(), near: BATTLE_NEAR, far: 600., ..default() });
         return;
@@ -2730,8 +2774,9 @@ pub(super) fn camera(
         let StageState { wait, wait_clips, wait_ok, .. } = &mut *state;
         wait.spot = spot;
         // (and only while the battle waits: its clock stands while a turn is told)
-        let may = director.player.waiting_views_play();
-        // (home first, then the clips in turn)
+        let may = director.player.waiting_views_play() && !side_down(&director.player.gone, layout.count(), screen.battle.safari.is_some());
+        // (home first, then the clips in turn; under a question their clocks stand)
+        let dt = if question_stands(&screen) { 0. } else { dt };
         state.at_home = if may && !event { state.at_home + dt } else { 0. };
         let turn = layout.double || state.at_home >= HOME_FIRST_SECS;
         let StageState { wait, wait_clips, wait_ok, .. } = &mut *state;
@@ -4447,6 +4492,43 @@ pub(super) fn hud_style(
 
 #[cfg(test)]
 mod tests {
+    /// OWNER 12-30: at a battle's end the camera cuts. The foe fainting (it stands no longer), and a line beginning to be told,
+    /// are moved over to, not cut to.
+    #[test]
+    fn a_question_or_a_list_over_the_battle_holds_the_view() {
+        let mut screen = battle_screen::Screen::new(false);
+        assert!(!question_stands(&screen), "under the move buttons the waiting views play");
+        screen.bag = Some(Default::default());
+        assert!(question_stands(&screen));
+        screen.bag = None;
+        screen.use_next = Some(battle_screen::UseNext { cursor: 0, answer: None, first: 0, shift: false });
+        assert!(question_stands(&screen));
+    }
+
+    #[test]
+    fn after_a_faint_the_standing_view_holds() {
+        assert!(!side_down(&[false; 4], 2, false));
+        assert!(side_down(&[false, true, false, false], 2, false), "the wild one has fainted: no new angle through the Exp.");
+        assert!(side_down(&[true, false, false, false], 2, false), "and one's own, through the question");
+        assert!(!side_down(&[false, true, false, false], 4, false), "a double with one of two left goes on");
+        assert!(side_down(&[false, true, false, true], 4, false));
+        assert!(!side_down(&[true, false, false, false], 2, true), "the Safari Game has no Pokemon of the player's");
+    }
+
+    #[test]
+    fn home_is_moved_over_to_when_who_stands_changes() {
+        let body = |top: f32| super::battle_seen::Body { feet: [0.; 3], reach: 0.3, top };
+        let both = super::home_subject(false, [Some(body(0.7)), Some(body(1.4))], 2);
+        assert_ne!(both, super::home_subject(false, [Some(body(0.7)), None], 1), "a faint");
+        assert_ne!(both, super::home_subject(true, [Some(body(0.7)), Some(body(1.4))], 2), "a line begins to be told");
+        let mut glide = crate::camera_glide::Glide::default();
+        let (from, to) = (bevy::math::Vec3::new(1., 2., 4.), bevy::math::Vec3::new(-3., 1., 2.));
+        glide.step(both, (from, from, 0.7), 1. / 60., false);
+        let gone = super::home_subject(false, [Some(body(0.7)), None], 1);
+        let first = glide.step(gone, (to, to, 0.7), 1. / 60., false);
+        assert!(first.0.distance(from) < from.distance(to) / 15., "{first:?}");
+    }
+
     /// BUG-5e1a7bb6 (program 98): under the move buttons RED stood alone for three seconds. A waiting clip was judged from its eye told
     /// from the stage's origin against bodies standing in the world, 4000 m off: whichever way the clip looked decided it.
     #[test]
@@ -4592,6 +4674,24 @@ mod tests {
         let (leapt, _) = body_of(&bones(0.8), Vec3::ZERO, Some((0.7, 1.2)));
         assert!((leapt - 1.5).abs() < 0.001, "carried with its bones: {leapt}");
         assert_eq!(body_of(&bones(0.), Vec3::ZERO, None), (0.1 + SKIN, 0.8 + SKIN));
+    }
+
+    /// BUG-5e1a7c54: a body that turns reaches the eye on one picture and not on the next; the move's view stays where it was put.
+    #[test]
+    fn a_move_told_from_home_keeps_one_view_while_its_body_turns() {
+        use super::{kept_out, told_view, Drawn};
+        let (eye, look, subject) = (Vec3::new(0., 1.5, 4.), Vec3::new(0., 0.8, 0.), (Vec3::ZERO, 1.6));
+        // (the user at the eye: a leg out on the odd pictures, in on the even)
+        let turning = |picture: usize| [Drawn { feet: Vec3::new(0., 0., 3.), reach: if picture % 2 == 0 { 0.4 } else { 1.2 }, top: 1.7, stands_by: false }];
+        let asked_each_time: Vec<_> = (0..4).map(|n| kept_out(eye, look, &turning(n), &[subject], None)).collect();
+        assert_ne!(asked_each_time[0], asked_each_time[1], "the body must be one that spoils on some pictures only");
+        let mut held = None;
+        let first = told_view(&mut held, Some(7), || kept_out(eye, look, &turning(1), &[subject], None));
+        for picture in 0..22 {
+            assert_eq!(told_view(&mut held, Some(7), || kept_out(eye, look, &turning(picture), &[subject], None)), first, "picture {picture}");
+        }
+        // The next look chooses its own.
+        assert_eq!(told_view(&mut held, Some(8), || kept_out(eye, look, &turning(0), &[subject], None)), (eye, look));
     }
 
     /// Three Island's Bikers: the camera stood behind two of the onlookers, their backs across the picture.
@@ -4910,6 +5010,32 @@ mod tests {
         let tops = HashMap::from([(Cell(1, 0), 2.), (Cell(0, 0), 1.), (Cell(9, 0), 5.), (Cell(-4, 0), 1.2)]);
         // (9,0 is a neighbour's tree past the east edge, against the edge's floor; -4,0 is low ground of the west neighbour)
         assert_eq!(tall_cells(&map, &tops), std::collections::HashSet::from([(1, 0), (9, 0)]), "a wall and a neighbour's tree, not a counter");
+    }
+
+    /// BUG-5e1a7c47: a cell with only a ceiling light over it is free to a battle's stage; a wall's is not.
+    #[test]
+    fn a_cell_under_a_ceiling_light_is_free_to_a_battle_s_stage() {
+        use firered_native_prototype::Cell;
+        let mut map = firered_native_prototype::Map::empty("gym", vec!["...".into()], Cell(0, 0));
+        map.heights = vec![0., 0., 0.];
+        let level = |x: f32, y: f32| [[[x - 0.5, y, -0.5], [x - 0.5, y, 0.5], [x + 0.5, y, 0.5]], [[x - 0.5, y, -0.5], [x + 0.5, y, 0.5], [x + 0.5, y, -0.5]]];
+        let mut faces = level(1., 0.).to_vec();
+        faces.extend(level(1., 4.6)); // the light
+        faces.extend(level(2., 0.));
+        faces.push([[1.5, 0., 0.5], [2.5, 0., 0.5], [2.5, 4.6, 0.5]]); // the wall's front
+        faces.extend(level(2., 4.6));
+        let mut tops = HashMap::from([(Cell(1, 0), 4.6), (Cell(2, 0), 4.6)]);
+        firered_native_prototype::world_zone::unhang(&mut tops, &faces, |_| Some(0.));
+        assert_eq!(tall_cells(&map, &tops), std::collections::HashSet::from([(2, 0)]));
+        // two made cells of the standing world with only a hung thing over the floor: Saffron Gym (32,22), Viridian Gym (13,16)
+        for (from, to) in [(52., 54.), (1.96, 3.3)] {
+            let mut faces = level(1., 0.).to_vec();
+            faces.extend(level(1., from));
+            faces.extend(level(1., to));
+            let mut tops = HashMap::from([(Cell(1, 0), to)]);
+            firered_native_prototype::world_zone::unhang(&mut tops, &faces, |_| Some(0.));
+            assert!(tall_cells(&map, &tops).is_empty(), "hung from {from} to {to}");
+        }
     }
 
     /// A battle out of doors, wild or a trainer's (the place alone is asked), takes the arena with nothing set; the switch stands it on

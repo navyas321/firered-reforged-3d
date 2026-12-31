@@ -177,6 +177,8 @@ pub(super) struct Model {
     height: f32,
     /// What a move sizes by this Pokemon's body (the importer's `battle_m`, from Let's Go's own files; none without them).
     battle_m: Option<f32>,
+    /// How tall Let's Go's battle draws this Pokemon (the importer's `battle_drawn_m`; none without it).
+    battle_drawn_m: Option<f32>,
     /// "walk", "hop" (no walking clip: it gets around on its idle animation) or "static".
     moves: String,
     /// Pokédex number (0 for people).
@@ -370,6 +372,9 @@ impl Catalog {
     /// The kind's battle size in metres, where the import read one from Let's Go's files.
     pub(super) fn battle_size(&self, key: &str) -> Option<f32> {
         self.entry(key).and_then(|m| m.battle_m)
+    }
+    pub(super) fn battle_drawn(&self, key: &str) -> Option<f32> {
+        self.entry(key).and_then(|m| m.battle_drawn_m)
     }
     /// Length of the kind's Idle clip in seconds.
     pub(super) fn idle_seconds(&self, key: &str) -> f32 {
@@ -864,7 +869,7 @@ pub(super) struct Scenery {
     pub stands: HashMap<String, Vec<([f32; 4], f32)>>,
     /// The made zones' folder, and the top of the seat under each sitter asked about so far (`seat_top`; by map and local id).
     zone_folder: Option<std::path::PathBuf>,
-    seat_tops: std::sync::Mutex<HashMap<(String, u16), Option<f32>>>,
+    seat_tops: std::sync::Mutex<HashMap<(String, u16), Option<Seat>>>,
     /// V-1: a scene that is drawn only while a person of FireRed's is there: by map id and scene number, the map and picture of the
     /// object (Vermilion's S.S. ANNE is the object `OBJ_EVENT_GFX_SS_ANNE` of `ssanne_exterior`, gone when its hide flag is set).
     pub gone_with: HashMap<(String, usize), (String, String)>,
@@ -1334,12 +1339,13 @@ impl Scenery {
         self.stands.get(map).and_then(|v| v.iter().find(|(r, _)| x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3])).map_or(0., |s| s.1)
     }
     /// How high the top of the seat under the sitter `id` of `map` stands over its floor, read from the made models once.
-    fn seat_of(&self, map: &str, id: u16, x: f32, z: f32) -> Option<f32> {
+    fn seat_of(&self, map: &str, id: u16, x: f32, z: f32) -> Option<Seat> {
         let folder = self.zone_folder.as_deref()?;
         let mut kept = self.seat_tops.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         *kept.entry((map.to_string(), id)).or_insert_with(|| {
             let faces = firered_native_prototype::world_zone::solid_triangles(folder, &[(map.to_string(), Default::default())]);
-            seat_top(&faces, x, z, self.ground(true, map, x, z))
+            let floor = self.ground(true, map, x, z);
+            seat_top(&faces, x, z, floor).map(|top| Seat { top, front: seat_front(&faces, x, z, floor, top), middle: seat_middle(&faces, x, z, floor, top) })
         })
     }
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
@@ -2653,6 +2659,14 @@ fn seating(pokemon: bool, sits: bool) -> Seating {
 fn is_seated(seat: Option<f32>, laid: bool, standing: bool) -> bool {
     seat.is_some() || laid && standing
 }
+/// The seat under one the layer seats, as the made models have it: its top over the floor, the way it faces (none without a back)
+/// and where its middle lies from him.
+#[derive(Clone, Copy)]
+struct Seat {
+    top: f32,
+    front: Option<(i32, i32)>,
+    middle: Option<(f32, f32)>,
+}
 /// Let's Go's chair: its seat's top over the floor, and the height its chair loop holds the waist of one of common build (metres).
 const SEAT_TOP: f32 = 0.40;
 const SIT_WAIST: f32 = 0.58;
@@ -2667,6 +2681,34 @@ fn seat_top(faces: &[[[f32; 3]; 3]], x: f32, z: f32, floor: f32) -> Option<f32> 
         let v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / across;
         (u >= 0. && v >= 0. && u + v <= 1.).then(|| u * a[1] + v * b[1] + (1. - u - v) * c[1] - floor)
     }).filter(|h| (0.2..=0.65).contains(h)).reduce(f32::max)
+}
+/// Where the middle of the seat under a point lies from that point (cells, east and south): of the faces within half a cell that lie
+/// at the seat's top (`top`, over `floor`), each counted by its size; none where the point's own seat has no such face.
+fn seat_middle(faces: &[[[f32; 3]; 3]], x: f32, z: f32, floor: f32, top: f32) -> Option<(f32, f32)> {
+    let (mut dx, mut dz, mut all) = (0., 0., 0.);
+    for [a, b, c] in faces {
+        let [cx, cy, cz] = [0, 1, 2].map(|i| (a[i] + b[i] + c[i]) / 3.);
+        if (cy - floor - top).abs() <= 0.03 && (cx - x).abs() <= 0.5 && (cz - z).abs() <= 0.5 {
+            let size = ((b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0])).abs();
+            (dx, dz, all) = (dx + (cx - x) * size, dz + (cz - z) * size, all + size);
+        }
+    }
+    (all > 0.).then(|| (dx / all, dz / all))
+}
+/// The way one on a seat faces by the seat's own shape: away from its back, the faces standing well over the seat's top (`top`, over
+/// `floor`) within half a cell of the point (a table's top stands lower than that); none where it has no back (a stool).
+fn seat_front(faces: &[[[f32; 3]; 3]], x: f32, z: f32, floor: f32, top: f32) -> Option<(i32, i32)> {
+    let (mut dx, mut dz, mut all) = (0., 0., 0.);
+    for face in faces {
+        let [cx, cy, cz] = [0, 1, 2].map(|i| (face[0][i] + face[1][i] + face[2][i]) / 3.);
+        if cy - floor >= top + 0.35 && (cx - x).abs() <= 0.5 && (cz - z).abs() <= 0.5 {
+            (dx, dz, all) = (dx + cx - x, dz + cz - z, all + 1.);
+        }
+    }
+    if all == 0. || (dx / all).abs().max((dz / all).abs()) < 0.15 {
+        return None;
+    }
+    Some(if dx.abs() > dz.abs() { (-dx.signum() as i32, 0) } else { (0, -dz.signum() as i32) })
 }
 /// How far a sitter is raised from where his loop holds him: by what his seat's top stands over Let's Go's, and by how much higher or
 /// lower than the common one his own loop sits (`waist` 0: a model made before the importer said it).
@@ -2693,6 +2735,11 @@ const POSE: usize = 10;
 pub(super) struct AnimationPreview(Option<usize>);
 #[derive(Component)]
 pub(super) struct PreviewCamera;
+
+/// Where a person's feet are drawn: his floor, what he is walked over (D-2172) and his own lift.
+fn person_height(floor: f32, over: f32, lift: f32) -> f32 {
+    floor + over + lift
+}
 
 /// The model that draws a person or thing FireRed places, from the people table (people-models.json, BL-3109): the
 /// field draws the stand-in for a kind it has no row for, or whose model was not imported (`Catalog::has`).
@@ -2999,6 +3046,7 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         ride_top: entry["ride_top_m"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32,
         lift_m: entry["lift_m"].as_f64().filter(|l| l.is_finite()).unwrap_or(0.) as f32,
         battle_m: entry["battle_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).map(|l| l as f32),
+        battle_drawn_m: entry["battle_drawn_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).map(|l| l as f32),
         // (at the file's own size in the manifest)
         float_waist_m: (entry["float_waist_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).unwrap_or(0.) * entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.)) as f32,
         sit_waist_m: (entry["sit_waist_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).unwrap_or(0.) * entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.)) as f32,
@@ -3657,7 +3705,11 @@ pub(super) fn update(
         who.sort_unstable();      // (a switch only reorders them: the same cast)
         who.dedup();
         let made = || made_play::made_cameras(stage_local, &[0, 1].map(|side| cast(side)
-            .map(|m| (tall(m.form_key().map_or_else(|| m.kind_key(), |form| drawn_key(&form, &m.kind_key()))), m.moves.clone())).collect()));
+            .map(|m| {
+                let key = m.form_key().map_or_else(|| m.kind_key(), |form| drawn_key(&form, &m.kind_key()));
+                let grown = if catalog.has(&key) { made_play::body_beside(catalog.height(&key), catalog.battle_drawn(&key)) } else { 1. };
+                (tall(key), grown, m.moves.clone())
+            }).collect()));
         // Turned so that the foe the map shows lies ahead, as in the arena; else the way RED faces.
         let foe = talked.and_then(|id| field.actors.actors.iter().find(|a| a.object.local_id == id && a.present)).map(|a| (a.at.0 - red.0, a.at.1 - red.1)).filter(|w| *w != (0, 0));
         battle_onlookers::ring_held(&cells, red, foe.unwrap_or((s.game.facing.0 as i32, s.game.facing.1 as i32)), &view, &who, made)
@@ -3729,7 +3781,9 @@ pub(super) fn update(
                             _ => (at, facing),
                         };
                         let at = thing.map_or(at, |t| [at[0] + t.shift.x, at[1] + t.shift.y]);
-                        transform.translation = Vec3::new(at[0], thing.map_or(0.025, |t| firered_native_prototype::furniture_plan::thing_lift(t.rest)) + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
+                        let over = if thing.is_none() { firered_native_prototype::world_zone::over_at(s.world.map(&s.game.map), at[0], at[1]) } else { 0. };
+                        let lift = thing.map_or(0.025, |t| firered_native_prototype::furniture_plan::thing_lift(t.rest));
+                        transform.translation = Vec3::new(at[0], person_height(scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]), over, lift) + thing.map_or(0., |t| t.rest), at[1]);
                         // The boat floats: its water line (in the model) is the water's surface, not the sea's bed.
                         if root.key == firered_native_prototype::people_models::BOAT_KEY {
                             let sea = scenery.zones.get(&s.game.map).and_then(|m| firered_native_prototype::world_zone::float_level(m, at[0], at[1]));
@@ -3765,11 +3819,16 @@ pub(super) fn update(
                             let map = s.world.map(&s.game.map);
                             let way = map.npcs.iter().find(|n| n.local_id == id).map_or((0, 1), |n| faced(&n.movement));
                             match seating(thing.is_some(), sits) {
-                                Seating::OnTop => transform.translation.y += scenery.seat_of(&s.game.map, id, at[0], at[1]).unwrap_or(0.),
+                                Seating::OnTop => transform.translation.y += scenery.seat_of(&s.game.map, id, at[0], at[1]).map_or(0., |s| s.top),
                                 Seating::Sit => {
-                                    let top = scenery.seat_of(&s.game.map, id, at[0], at[1]);
-                                    transform.translation.y += sit_lift(top, catalog.0.get(&root.key).map_or(0., |m| m.sit_waist_m));
-                                    seat_way = Some(way);
+                                    let seat = scenery.seat_of(&s.game.map, id, at[0], at[1]);
+                                    transform.translation.y += sit_lift(seat.map(|s| s.top), catalog.0.get(&root.key).map_or(0., |m| m.sit_waist_m));
+                                    // (his back to the chair's back; a seat without one: as FireRed has him)
+                                    seat_way = Some(seat.and_then(|s| s.front).unwrap_or(way));
+                                    // (and over its seat, not beside it in the cell)
+                                    let (east, south) = seat.and_then(|s| s.middle).unwrap_or((0., 0.));
+                                    transform.translation.x += east;
+                                    transform.translation.z += south;
                                 }
                                 // (not before his model is read: till then nobody knows what motions it has)
                                 Seating::Beside if gltfs.get(&catalog.gltf(&root.key)).is_some() => {
@@ -5445,6 +5504,30 @@ mod seated_tests {
     }
 
     #[test]
+    fn a_sitter_s_back_is_to_his_chair_s_back() {
+        // the made-up chair's back stands north of the seat: he faces south
+        assert_eq!(seat_front(&chair(), 3., 5., 0., 0.45), Some((0, 1)));
+        let turned: Vec<_> = chair().into_iter().map(|f| f.map(|[x, y, z]| [3. + (5. - z), y, 5. + (x - 3.)])).collect();
+        assert_eq!(seat_front(&turned, 3., 5., 0., 0.45), Some((-1, 0)), "its back to the east: he faces west");
+        let stool: Vec<_> = chair().into_iter().filter(|f| f[0][1] < 0.5).collect();
+        assert_eq!(seat_front(&stool, 3., 5., 0., 0.45), None, "no back: FireRed's way stands");
+        // a table before him, its top a hand over the seat, is no back
+        let table = [[[2.6, 0.65, 5.4], [3.4, 0.65, 5.4], [3.4, 0.65, 5.5]]];
+        assert_eq!(seat_front(&[stool, table.to_vec()].concat(), 3., 5., 0., 0.45), None);
+    }
+
+    #[test]
+    fn a_sitter_s_hips_are_over_the_middle_of_his_seat() {
+        // the made-up chair's seat runs from z 4.7 to 5.4: its middle is 0.05 north of the point
+        let (east, south) = seat_middle(&chair(), 3., 5., 0., 0.45).unwrap();
+        assert!(east.abs() < 1e-5 && (south - 0.05).abs() < 1e-5, "{east} {south}");
+        // a point at the cell's east side: he moves back over the seat
+        let (east, _) = seat_middle(&chair(), 3.3, 5., 0., 0.45).unwrap();
+        assert!((east + 0.3).abs() < 1e-5, "{east}");
+        assert_eq!(seat_middle(&chair(), 8., 5., 0., 0.45), None);
+    }
+
+    #[test]
     fn one_without_a_chair_loop_stands_beside_his_seat() {
         assert_eq!(faced("MOVEMENT_TYPE_FACE_LEFT"), (-1, 0));
         assert_eq!(faced("MOVEMENT_TYPE_LOOK_AROUND"), (0, 1));
@@ -5500,6 +5583,13 @@ mod crossing_tests {
 
 #[cfg(test)]
 mod tests {
+    /// D-2172: a person walked over a tree stands that much over its floor.
+    #[test]
+    fn a_persons_height_is_the_floor_and_what_he_is_lifted_over() {
+        assert!((super::person_height(1.81, 3.0, 0.025) - 4.835).abs() < 1e-5);
+        assert!((super::person_height(1.81, 0., 0.025) - 1.835).abs() < 1e-5);
+    }
+
     /// BUG-5e1a7b4a: three onlookers stood in the versus shot, one without his head in the picture. None is drawn in any of its frames,
     /// and all are drawn again in the frame after it.
     /// BUG-c6de142b: the route's onlooker stood on EARTHQUAKE's own floor. Only the two sides stand on a move's stage.

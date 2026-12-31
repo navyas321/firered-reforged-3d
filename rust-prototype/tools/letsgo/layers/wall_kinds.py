@@ -38,7 +38,7 @@ LOOKED_AT = {('secondary/fuchsia_city', 0x304): 'b', ('secondary/sevii_islands_1
              **{('secondary/sevii_islands_67', m): 'r' for m in (0x31d, 0x31f)},
              **{('secondary/sevii_islands_45', m): 'r' for m in (0x307, 0x281)},
              **{('primary/general', m): 't' for m in (0x1b,)},
-             **{('secondary/sevii_islands_67', m): 't' for m in (0x363, 0x364, 0x365)},
+             **{('secondary/sevii_islands_67', m): 't' for m in (0x35b, 0x35d, 0x363, 0x364, 0x365)},
              **{('secondary/sevii_islands_123', m): 't' for m in (0x340, 0x343)},
              # shut cells no list named, drawn as bare lawn: tree crowns, fence posts, a stall's crate
              **{('secondary/fuchsia_city', m): 't' for m in (0x325, 0x31d)}, **{('secondary/sevii_islands_67', m): 't' for m in (0x300, 0x301, 0x302, 0x303, 0x30b, 0x35c, 0x360, 0x361, 0x362)},
@@ -142,6 +142,21 @@ def top_rows(place, cells, found):
     return [''.join('T' if c == '#' and _rock(place, z * width + x) in found else ' ' for x, c in enumerate(row)) for z, row in enumerate(cells)]
 
 
+# FireRed's south wall by tile, looked at in FireRed's pictures: the face, its corners, and on rock the wall's cut ends (BUG-5e1a7bc1)
+FACE_PICTURES = ({('primary/general', m) for m in (0x78, 0x79, 0x7a, 0x7b, 0x7c, 0x7d, 0x90, 0x92, 0xa8, 0xaa)}
+                 | {('secondary/sevii_islands_123', m) for m in (0x35b, 0x35c, 0x35d, 0x358, 0x359, 0x35a, 0x33e, 0x33f, 0x345, 0x347, 0x335, 0x334)})
+
+
+def face_rows(place, cells):
+    """Rows like the zone's `cells`: 'U' on a shut cell of one of FireRed's south-wall tiles, else ' '."""
+    tilesets, width = place.get('tilesets') or (), len(cells[0])
+
+    def key(index):
+        tile = place['cells'][index] & METATILE
+        return (tilesets[tile >= SECONDARY], tile) if len(tilesets) > (tile >= SECONDARY) else None
+    return [''.join('U' if c == '#' and key(z * width + x) in FACE_PICTURES else ' ' for x, c in enumerate(row)) for z, row in enumerate(cells)]
+
+
 def skied(place, zone):
     """`zone` with each shut cell FireRed draws as open sky outside it (' ' in its cells and walls): no floor and nothing standing there, so no
     mass of rock is raised where the place stands in the sky (open_sky.py)."""
@@ -187,10 +202,11 @@ def border(place, attributes):
 # The tiles FireRed draws a single boulder with (BUG-5e1a7bbb): one of a cell each, and a block two wide of rounded corners, its sides between
 # them where it is taller than two. A cliff's own corner or side run has no other half beside it.
 STONES = {('primary/general', m) for m in (0x9f, 0xaf, 0xb7)} | {('secondary/sevii_islands_123', m) for m in (0x344, 0x356, 0x357)} \
-    | {('secondary/sevii_islands_45', m) for m in (0x309, 0x30a)} | {('secondary/sevii_islands_67', 0x35b)} \
+    | {('secondary/sevii_islands_45', m) for m in (0x309, 0x30a)} \
     | {('secondary/' + t, m) for t in ('cave', 'navel_rock', 'rock_tunnel') for m in (0x282, 0x283)} \
     | {('secondary/seafoam_islands', m) for m in (0x282, 0x283, 0x33F, 0x342, 0x344, 0x347, 0x34F, 0x352, 0x354, 0x35C, 0x35E, 0x35F, 0x362,
                                                   0x363, 0x370, 0x371, 0x372, 0x373, 0x374)} \
+    | {('secondary/seafoam_islands', 0x29F)} \
     | {('secondary/mt_ember', m) for m in (0x282, 0x283, 0x29F, 0x2A7)} | {('secondary/navel_rock', 0x317)}      # a cave's boulder and its pebbles, Icefall's of ice
 # A thing FireRed draws on a cell of rock, looked at in its tiles: the two stone posts beside the Dotted Hole's door. No mass of rock is raised
 # over one (R15): it takes 'w', as a boulder's cell does.
@@ -231,6 +247,19 @@ def bouldered(place, cells, walls):
 def rubble(place, cells, found):
     """[[x, z]] of the boulders `found` (bouldered()) that FireRed draws as small rubble (tile 0x283), not one big rock (0x282)."""
     return [[x, z] for x, z, wide, _ in found if wide == 1 and place['cells'][z * len(cells[0]) + x] & METATILE == 0x283]
+
+
+# Navel Rock's slate (BUG-5e1a7c4c): its tiles FireRed paints with palette 12 and none of the white rock's palette 8, and 0x338, the
+# base's one dark tile of palette 6. Its boulders there are dark on purpose.
+SLATE = {0x2f2, 0x302, *range(0x30b, 0x30e), *range(0x310, 0x313), 0x314, 0x316, 0x317, 0x31a, 0x31b, *range(0x320, 0x33c), 0x340}
+
+
+def slate(place, cells):
+    """[[x, z]] of the shut cells FireRed draws slate (SLATE)."""
+    if 'secondary/navel_rock' not in (place.get('tilesets') or ()):
+        return []
+    width = len(cells[0])
+    return [[x, z] for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#' and place['cells'][z * width + x] & METATILE in SLATE]
 
 
 def of(place, cells):

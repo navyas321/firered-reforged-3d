@@ -64,6 +64,11 @@ def reads_times(vertex, at=736):
     return any('buf6[%d]' % (at + k) in (vertex or '') for k in (0, 4))
 
 
+def reads_slide(vertex, at=704):
+    """Whether an emitter's vertex program takes a picture's slide a frame (two numbers at byte `at` of the emitter's numbers)."""
+    return any('buf6[%d]' % (at + k) in (vertex or '') for k in (0, 4))
+
+
 def about_middle(vertex, at=736):
     """Whether an emitter's vertex program lays a picture about its middle: after it takes that picture's times (at byte `at` of
     the emitter's numbers, the next picture's 80 on) it takes half off the place, and puts half on after. Else from the corner."""
@@ -78,6 +83,39 @@ def about_middle(vertex, at=736):
 def squares(fragment):
     """Whether an emitter's fragment program takes its picture times itself: the colour mix and the alpha come from the square."""
     return bool(fragment and SQUARED.search(fragment.replace('\r', '')))
+
+def colour_squared_slots(fragment):
+    """The pictures (by slot) whose colour the emitter's fragment program takes times itself, whether it reads the picture whole
+    first or reads another between the sample and the product (BUG-5e1a7c3e: `squares` saw neither, and never a second picture)."""
+    handle, live, out = {}, {}, set()
+    for line in (fragment or '').replace('\r', '').split('\n'):
+        line = line.strip().rstrip(';')
+        named = re.match(r'LDC\.U64 (D\d+)\.x, buf14\[(\d+)\]', line)
+        if named:
+            handle[named[1]] = int(named[2]) // 8
+            continue
+        sample = re.match(r'TEX\S* (R\d+)(?:\.(\w+))?, \S+, handle\((D\d+)\.x\), 2D', line)
+        if sample:
+            for c in 'xyzw':
+                live.pop((sample[1], c), None)
+            for c in sample[2] or 'xyzw':
+                live[sample[1], c] = (handle.get(sample[3]), c)
+            continue
+        step = re.match(r'(\w+)\.\S+ (R\d+)(?:\.(\w+))?, (.*)', line)
+        if not step:
+            continue
+        mask = step[3] or 'xyzw'
+        args = [a.strip() for a in step[4].split(',')]
+        if step[1] in ('MUL', 'MAD') and len(args) > 1 and args[0] == args[1]:
+            register, _, swizzle = args[0].partition('.')
+            for c in mask:
+                slot, component = live.get((register, swizzle[min('xyzw'.index(c), len(swizzle) - 1)] if swizzle else c), (None, None))
+                if slot is not None and component in 'xyz':
+                    out.add(slot)
+        for c in mask:
+            live.pop((step[2], c), None)
+    return sorted(out)
+
 
 def squared_slots(fragment, words):
     """The pictures (by slot) whose alpha the emitter's fragment program takes times itself: the component each picture's alpha comes

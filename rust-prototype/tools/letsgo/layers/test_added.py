@@ -3,6 +3,7 @@ import glob
 import wall_kinds
 import json
 import os
+import sys
 
 import pytest
 
@@ -509,7 +510,7 @@ def test_fire_red_s_own_tiles_hold_the_case_s_pair_at_three_island_s_cell_alone(
 
 @pytest.mark.parametrize("name,kind,cells", [
     ("icefall_cave_1f", "snow_lumps", 1), ("mt_ember_ruby_path_b3f", "floor_crack", 10), ("mt_ember_ruby_path_b3f", "sand_dimples", 1),
-    ("birth_island_exterior", "gravel", 2), ("three_island_house1", "door_mat", 2), ("celadon_prize_room", "door_mat", 3),
+    ("three_island_house1", "door_mat", 2), ("celadon_prize_room", "door_mat", 3),
     ("route16_gate_1f", "door_mat", 12), ("route16_gate_1f", "blue_carpet", 33)])
 def test_a_mark_firered_draws_on_a_floor_or_a_rock_s_top_is_named_in_the_layer(name, kind, cells):
     """FireRed's snow lumps, cracks, dimples, gravel, exit mats and the gate's carpet had nothing of ours on their cells (R15)."""
@@ -521,9 +522,67 @@ def test_a_mark_s_tile_number_is_its_own_tileset_s():
     assert make.marks_of(dict(PLACE, tilesets=["primary/building", "secondary/trainer_tower"])) == []
 
 
+def test_a_tile_laid_as_ground_takes_no_mark():
+    """BUG-5e1a7c48: two tiles of Birth Island's grey ground were answered twice, as floor and as a mark lying on it."""
+    place = dict(PLACE, tilesets=["primary/general", "secondary/sevii_islands_67"], tiles=["...."], cells=[0x359, 0x35A, 0x332, 0x008])
+    assert make.marks_of(place) == []
+    assert make.marks_of(real("birth_island_exterior")) == []
+
+
+def test_no_mark_names_a_tile_a_ground_table_names():
+    from world import added_cells
+    bad = [(name, hex(m)) for name, marks in make.MARKS.items() for m in marks
+           if added_cells.ground_tile(["primary/" + name, "secondary/" + name], m)]
+    assert bad == []
+
+
+def test_lone_trees_and_who_stands_or_walks_on_their_cells():
+    """Told, not judged yet: a person or an event of the place on a lone tree's cells, beside the stem (Birth Island: DEOXYS)."""
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "world"))
+    import make_zone
+    for name in ("birth_island_exterior", "green_path", "safari_zone_center", "safari_zone_east", "safari_zone_north", "safari_zone_west", "water_path"):
+        place = real(name)
+        letters = make.wall_kinds.of(place, make.zone(place, {"floor": "lawn", "light": "day"})["cells"])
+        timber = {(x, z) for z, row in enumerate(letters) for x, c in enumerate(row) if c == "t"}
+        people = {tuple(e["at"]) for key in ("npcs", "coords", "signs") for e in place.get(key, []) or []}
+        with open(os.path.join(os.path.dirname(__file__), "..", "..", "..", "data", "field.json"), encoding="utf-8") as f:
+            field = json.load(f)
+        for walk in make.layer(place, make.zone(place, {"floor": "lawn", "light": "day"}), field)["walks"]:      # the cells a scene's walk crosses
+            for end in walk.get("ends", []):
+                (x0, z0), (x1, z1) = end["from"], end["to"]
+                people |= {(x, z0) for x in range(min(x0, x1), max(x0, x1) + 1)} | {(x1, z) for z in range(min(z0, z1), max(z0, z1) + 1)}
+        for cells, x, z in make_zone.lone_trees(timber):
+            print(name, "stem", (x, z), "tree cells", sorted(cells), "people and events on them", sorted(people & cells))
+        if name == "birth_island_exterior":      # D-2172: DEOXYS is walked down over the tip's tree, and stands behind it at its spot
+            made = make.zone(place, {"floor": "lawn", "light": "day"})
+            made = dict(made, cells=["".join("#" if c == "t" else d for c, d in zip(a, b)) for a, b in zip(letters, made["cells"])])
+            firs = [dict(at=[x, 0, z], scale=[0.6] * 3) for _, x, z in make_zone.lone_trees(timber)]
+            cone = [(0.0, 1.25), (4.15, 0.0)]      # (the fir the maker stands there: 0.75 wide to each side)
+            over = {(x, z) for x, z, _ in make_zone.walked_over(made, make.layer(place, made, field)["walks"], firs, cone)}
+            assert {(15, 4), (15, 5)} <= over and (15, 3) not in over, over
+
+
 def test_the_sides_of_birth_island_s_great_tree_are_tree():
     """BUG-5e1a7c48: metatiles 0x360 and 0x362 are the crown's two sides; unread they took no tree and the great tree was not whole."""
     assert [make.wall_kinds.LOOKED_AT.get(('secondary/sevii_islands_67', m)) for m in (0x360, 0x361, 0x362)] == ['t', 't', 't']
+
+
+SPECKS = {"mt_ember_ruby_path_1f": [(25, 8), (17, 10), (23, 15), (21, 17)], "mt_ember_ruby_path_b1f": [(1, 7), (3, 11), (6, 20)],
+          "mt_ember_ruby_path_b2f": [(13, 1), (7, 3)], "mt_ember_ruby_path_b3f": [(5, 5), (13, 5), (3, 14), (7, 14), (3, 18), (21, 18), (6, 19)],
+          "mt_ember_summit_path_1f": [(10, 2), (12, 3)], "mt_ember_summit_path_2f": [(40, 8), (28, 9), (25, 11), (13, 20), (16, 21), (15, 27), (11, 32), (7, 36), (9, 39)],
+          "mt_ember_summit_path_3f": [(12, 6), (10, 8)]}
+
+
+@pytest.mark.parametrize("name", sorted(SPECKS))
+def test_mt_ember_s_pale_speck_patches_have_a_mark(name):
+    """Metatiles 0x321 and 0x323, pale specks on the floor, had nothing of ours (R15)."""
+    assert sorted((x, z) for x, z, kind in make.marks_of(real(name)) if kind == "pale_specks") == sorted(SPECKS[name])
+
+
+def test_a_pale_speck_tile_is_marked_on_a_made_up_floor_of_mt_ember_alone():
+    made = dict(tilesets=["primary/general", "secondary/mt_ember"], tiles=["..."], cells=[0x321, 0x1, 0x323])
+    assert make.marks_of(made) == [[0, 0, "pale_specks"], [2, 0, "pale_specks"]]
+    assert make.marks_of(dict(made, tilesets=["primary/general", "secondary/cinnabar_island"])) == []
 
 
 def test_the_round_grey_marks_of_navel_rock_s_floor_are_named_wherever_firered_lays_their_four_tiles():
@@ -533,8 +592,35 @@ def test_the_round_grey_marks_of_navel_rock_s_floor_are_named_wherever_firered_l
     assert make.marks_of(place) == [[0, 0, "floor_blot"], [1, 0, "floor_blot"]]
 
 
+def test_the_round_marks_of_altering_cave_s_floor_are_named_as_navel_rock_s():
+    """BUG-5e1a7c4c: FireRed lays the same four tile numbers there, of the Rock Tunnel's own tileset: three blocks of two by two."""
+    cells = {(x, z) for x, z, mark in make.marks_of(real("altering_cave")) if mark == "floor_blot"}
+    assert cells == {(x + i, z + k) for x, z in ((17, 13), (20, 15), (18, 17)) for i in (0, 1) for k in (0, 1)}
+
+
+def test_the_shut_cells_firered_draws_slate_are_told():
+    """BUG-5e1a7c4c: Navel Rock's base is slate, palette 12; its boulders are dark there."""
+    cells = ['##.', '##.']
+    place = dict(tilesets=['primary/general', 'secondary/navel_rock'], cells=[0x317, 0x32d, 0x32c, 0x282, 0x291, 0x32c])
+    assert wall_kinds.slate(place, cells) == [[0, 0], [1, 0]]
+    assert wall_kinds.slate(dict(place, tilesets=['primary/general', 'secondary/cave']), cells) == []
+
+
 def test_firered_s_small_rubble_is_told_apart_from_its_boulder():
     place = real("dotted_hole_b2f")
     cells = ["#" * len(place["tiles"][0])] * len(place["tiles"])
     found = wall_kinds.bouldered(place, cells, cells)[1]
     assert wall_kinds.rubble(place, cells, found) == [[8, 3], [2, 7], [9, 8]]
+
+
+def test_the_small_ice_pebbles_of_icefall_cave_s_floor_are_named_on_every_cell_that_wears_them():
+    """BUG-5e1a7c34: a 2x2 block of small pebble heaps (tiles 0x2D5, 0x2D6 over 0x2DD, 0x2DE of the Seafoam set) had nothing of ours."""
+    tiles, seen = {0x2D5, 0x2D6, 0x2DD, 0x2DE}, []
+    for name in ("icefall_cave_entrance", "icefall_cave_1f", "icefall_cave_b1f", "icefall_cave_back", "seafoam_islands_1f", "seafoam_islands_b1f", "seafoam_islands_b2f", "seafoam_islands_b3f", "seafoam_islands_b4f"):
+        place = real(name)
+        assert place["tilesets"][1].endswith("/seafoam_islands"), name
+        w = len(place["tiles"][0])
+        worn = {(i % w, i // w) for i, c in enumerate(place["cells"]) if c & 0x3FF in tiles}
+        assert worn == {(x, z) for x, z, mark in make.marks_of(place) if mark == "pebble_heap"}, name
+        seen += [(name, c) for c in worn]
+    assert ("icefall_cave_entrance", (10, 22)) in seen and ("icefall_cave_b1f", (8, 9)) in seen
