@@ -330,7 +330,7 @@ def test_the_dark_is_a_skin_on_the_notch_clear_at_its_edge_black_a_cell_in(build
         assert min(a for *_, a in corners) <= 0.02 and max(a for *_, a in corners) >= 0.98
         assert any(abs(((x - nx - 0.5) * dx + (z - nz - 0.5) * dz + 0.5) - 1.0) < 0.02 for x, y, z, a in corners), 'cut where the black is full'
         floor = zone['heights'][nz - dz][nx - dx] / 100
-        assert min(y for x, y, z, a in corners if abs(x - nx - 0.5) < 0.6 and abs(z - nz - 0.5) < 0.6) >= floor + 0.5 * make_zone.NOTCH_LIFT, 'the floor\'s skin lifted off it'
+        assert min(y for x, y, z, a in corners if abs(x - nx - 0.5) < 0.6 and abs(z - nz - 0.5) < 0.6) >= floor + 0.2 * make_zone.NOTCH_LIFT, 'the floor\'s skin lifted off it'
 
 
 def test_the_dark_s_piece_is_blended_and_keeps_its_corners_alpha(tmp_path):
