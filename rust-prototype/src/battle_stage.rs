@@ -4277,7 +4277,10 @@ pub(super) fn hold_reveal(parts: Query<(&SceneRoot, Option<&bevy::scene::SceneIn
     // Nor do the files make the arena stand: its scene is put into the world, its leaves are given their material, the pipelines
     // are compiled, and each battler's model comes. A line was said over flat blue, then over bare trunks with nobody there.
     if late.is_empty() {
-        if !pipelines.is_none_or(|p| p.0) {
+        // A pipeline whose shader FILE will not come stays waiting for good (Bevy asks for it again every frame); one whose shader
+        // cannot be built is dropped from the waiting ones, so only the file is passed over here.
+        let lost = server.get_handle::<bevy::shader::Shader>(super::letsgo_material::FIELD_SHADER).is_some_and(|h| matches!(server.get_load_state(&h), Some(bevy::asset::LoadState::Failed(_))));
+        if !pipelines.is_none_or(|p| p.0) && !lost {
             late.push("the render pipelines".to_string());
         }
         if let Some(s) = spawner.as_ref() {

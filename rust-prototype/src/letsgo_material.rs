@@ -621,9 +621,12 @@ fn only_casts(descriptor: &mut bevy::render::render_resource::RenderPipelineDesc
     }
 }
 
+/// The one shader of the game's read from a file (every other is built in).
+pub(super) const FIELD_SHADER: &str = "shaders/letsgo_field.wgsl";
+
 impl MaterialExtension for LgExt {
     fn fragment_shader() -> ShaderRef {
-        "shaders/letsgo_field.wgsl".into()
+        FIELD_SHADER.into()
     }
 
     fn specialize(
