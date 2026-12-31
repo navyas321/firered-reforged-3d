@@ -1,0 +1,15 @@
+{
+  "id": "second-dress-stone-caves",
+  "areas": [
+    "dotted_hole_1f",
+    "dotted_hole_b1f",
+    "dotted_hole_b2f",
+    "dotted_hole_b3f",
+    "dotted_hole_b4f",
+    "dotted_hole_sapphire_room",
+    "navel_rock_summit"
+  ],
+  "changes": "Brilliant Diamond's earth floor is no longer laid in the pale caves; Let's Go's stone stays there",
+  "gains": "Dotted Hole and Navel Rock's summit keep their pale stone floors with Brilliant Diamond's files",
+  "at": "2.2.10"
+}

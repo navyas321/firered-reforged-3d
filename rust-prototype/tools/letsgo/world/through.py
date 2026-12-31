@@ -37,24 +37,33 @@ def _reached(cells, shut, needed, entries):
     return {c for c in needed if c in near}
 
 
-def clear(cells, boxes, needed=(), outline=(), entries=()):
+def _into(a, b):
+    """Whether the boxes (x, z, wide, deep) stand in each other: more than a sliver of ground is both's."""
+    return (max(0, min(a[0] + a[2] / 2, b[0] + b[2] / 2) - max(a[0] - a[2] / 2, b[0] - b[2] / 2))
+            * max(0, min(a[1] + a[3] / 2, b[1] + b[3] / 2) - max(a[1] - a[3] / 2, b[1] - b[3] / 2))) > 0.05
+
+
+def clear(cells, boxes, needed=(), outline=(), entries=(), stays=()):
     """For the things `boxes` [(x, z, wide, deep)] of a room of `cells`: ({index: (dx, dz)} the moves, the cells to shut, [(index, cells)] the
     things left standing in a walked cell). `needed`: cells FireRed's own events, doors and ways use; `outline`: the room's wall cells, which
-    take no thing; `entries`: where one comes in."""
+    take no thing; `entries`: where one comes in; `stays`: the things that are not moved (a seat under somebody). A thing is never moved into
+    another."""
     needed, outline = set(needed), set(outline)
     walked = lambda c: 0 <= c[1] < len(cells) and 0 <= c[0] < len(cells[c[1]]) and cells[c[1]][c[0]] == '.'
     free_cell = lambda c: 0 <= c[1] < len(cells) and 0 <= c[0] < len(cells[c[1]]) and cells[c[1]][c[0]] == '#' and c not in outline
     held = [stands_in(*box) for box in boxes]
+    now = list(boxes)
     moves, shut, left = {}, set(), []
     for i, (x, z, wide, deep) in enumerate(boxes):
         on = {c for c in held[i] if walked(c)}
-        if not on:
+        if not on or i in stays:
             continue
         others = set().union(*(h for j, h in enumerate(held) if j != i)) if len(held) > 1 else set()
         for dx, dz in _steps():
             there = stands_in(x + dx, z + dz, wide, deep)
-            if all(free_cell(c) and c not in others and c not in needed for c in there):
-                moves[i], held[i] = (dx, dz), there
+            moved = (x + dx, z + dz, wide, deep)
+            if all(free_cell(c) and c not in others and c not in needed for c in there) and not any(_into(moved, b) for j, b in enumerate(now) if j != i):
+                moves[i], held[i], now[i] = (dx, dz), there, moved
                 break
         else:
             entry = list(entries)

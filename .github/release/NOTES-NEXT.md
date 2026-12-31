@@ -45,3 +45,7 @@ Some fifty moves, THUNDERBOLT and HYPER BEAM among them, have their Let's Go eff
 - The Safari Zone's round trees show their leaves, and no dark gap runs through the ground before the house in the east.
 - One tree stands on Birth Island where a clump stood, and the bare ground widens from its tip.
 - Rock corners at the water on the Sevii Islands are rounded, with no low squares left beside them.
+- When you run from a wild Pokémon the camera holds its view to the black screen; it no longer flashes another view for a moment.
+- With the camera turned, the ground and rock of routes and caves reach on to the south; a place no longer ends in open air there.
+- Lost Cave's side passages are dark openings in the wall.
+- Cave floors no longer show brown scraps beside the rocks.
