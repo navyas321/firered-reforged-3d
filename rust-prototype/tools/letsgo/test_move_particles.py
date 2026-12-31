@@ -2588,3 +2588,15 @@ def test_superpower_s_chips_flicker_and_its_bolt_takes_none():
     held = real_emitters('ew276', 'ew276_muzzle_under.ptcl')
     assert held['tubu']['flicker']['size'] and held['tubu']['flicker']['depth'] == 0.8
     assert 'flicker' not in held['Electric_Cylinder']
+
+
+def test_fire_spins_glow_is_one_to_a_band():
+    """BUG-5e1a7c2f on Let's Go's own file."""
+    held = real_emitters('ew083', 'ew083_fire_storm_p.ptcl')
+    assert held['Emitter1']['duration'] == 2 and held['ring_wind']['duration'] == 42
+
+
+def test_digs_heap_stands_in_equal_parts():
+    """BUG-5e1a7c27 on Let's Go's own file."""
+    held = real_emitters('ew091', 'ew091_in_ground.ptcl')
+    assert held['rock_l_back2']['parts'] == 5 and held['rock_l_front2']['parts'] == 5

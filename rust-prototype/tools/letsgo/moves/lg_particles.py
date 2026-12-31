@@ -281,8 +281,8 @@ def emitter(name, block):
         e['slide'] = slide
     if _f(block, 0x97c):        # a speed out from the emitter's upright axis (its meaning a reading from the files' numbers)
         e['outward'] = _f(block, 0x97c)
-        if block[0x838] == 2 and _i(block, 0x880) > 1:      # in equal parts about the circle, so a burst's spikes fan evenly
-            e['parts'] = _i(block, 0x880)
+    if block[0x838] == 2 and _i(block, 0x880) > 1:      # in equal parts about the circle, so a burst stands one at each (BUG-5e1a7c27)
+        e['parts'] = _i(block, 0x880)
     if _f(block, 0xd8):         # the particle is drawn this far (game units) toward the eye: its program adds it to the view depth
         e['toward_eye'] = round(_f(block, 0xd8), 3)
     if 'card_hang' in ON and (_f(block, 0xd0) or _f(block, 0xd4)):    # the card hangs by half this share of its size
@@ -489,7 +489,8 @@ def child(e, block, parent, life, size, of=None):
         e['size'] = [round(v * _f(block, CHILD_RATE), 4) for v in size]
         e.pop('size_random', None)
         e['born_of']['inherit'].append('size')      # and it grows with the parent's as that stands at the birth
-    e['duration'] = life
+    if not block[ONCE]:             # marked once, it fires for its own Duration (BUG-5e1a7c2f: FIRE SPIN's bands bear one glow each)
+        e['duration'] = life
     e.pop('tilt_frame', None)
     for field, _ in ANIMATION.values():     # keys are by the emitter's frames, and a child's emitter is its parent's particle
         e.pop(field, None)

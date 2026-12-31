@@ -179,3 +179,38 @@ def test_a_field_magnet_is_read_with_its_point_and_axes():
     field = bytes([0, 1, 1, 0]) + struct.pack('<4f', 0.0035, 0.0, 400.0, 20.0) + bytes(8)
     assert lg_particles.magnet({}, field) == {'magnet': [0.0035, 0.0, 400.0, 20.0, 1, 1, 0]}
     assert lg_particles.magnet({}, bytes(28)) == {}
+
+
+def _child(once):
+    block = bytearray(lg_particles.BLOCK)
+    block[lg_particles.ONCE] = once
+    struct.pack_into('<i', block, 0x7fc, 2)
+    struct.pack_into('<i', block, 0x808, 1)
+    e = lg_particles.emitter('e', bytes(block))
+    lg_particles.child(e, bytes(block), 0, 32, [8, 6, 8])
+    return e
+
+
+def test_a_child_marked_once_fires_for_its_own_duration():
+    """BUG-5e1a7c2f (FIRE SPIN): one glow to a band, not fifteen: a child marked once keeps its own Duration."""
+    assert _child(1)['duration'] == 2
+
+
+def test_a_child_not_marked_once_goes_on_for_its_parents_life():
+    assert _child(0)['duration'] == 32
+
+
+def test_a_circle_in_equal_parts_says_its_parts_with_no_speed_out():
+    """BUG-5e1a7c27 (DIG's heap stood by chance): a circle in equal parts says so whether or not it flies out."""
+    def of(parts, out):
+        b = bytearray(lg_particles.BLOCK)
+        b[0x838] = 2
+        struct.pack_into('<i', b, 0x880, parts)
+        struct.pack_into('<f', b, 0x800, 1.0)
+        struct.pack_into('<f', b, 0x97c, out)
+        return lg_particles.emitter('e', bytes(b))
+    e = of(5, 0.0)
+    assert e['count'] == 5.0 and e.get('parts') == 5 and 'outward' not in e
+    e = of(5, 1.5)
+    assert e['parts'] == 5 and e['outward'] == 1.5
+    assert 'parts' not in of(1, 0.0) and 'parts' not in of(1, 1.5)
