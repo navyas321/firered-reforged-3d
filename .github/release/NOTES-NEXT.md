@@ -38,3 +38,7 @@ The light at a cave's way out, boulders, ledges and rock walls look as they shou
 - The Sevii Islands' rock walls have fewer pits and notches, beside stairs and under buildings too.
 - The sea round the S.S. Anne runs on when you turn the camera.
 - Going through a door, stairs, a ladder or a cave mouth, the game no longer takes your steps while the screen is black.
+- Slanting rock walls, as beside the Trainer Tower, run in one line, not in square steps.
+- On Cinnabar Gym's stage and Celadon Gym's paved way, RED stays in the picture.
+- Item balls no longer sit inside boxes and lockers.
+- At Birth Island's tip, whoever walks past the tree is drawn over it, not through its trunk.
