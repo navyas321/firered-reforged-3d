@@ -2153,7 +2153,7 @@ impl MeshHandover {
     /// Meshes the darkness still waits for: some of the drawn maps' are held back (`GpuUploads::held_back`, `give_meshes`), or the last
     /// ones handed over are not on the GPU yet.
     pub fn on_the_way(&self, uploads: &super::gpu_uploads::GpuUploads) -> bool {
-        uploads.held_back > 0 || self.given_at.is_some_and(|at| !uploads.done_since(at))
+        uploads.held_back > 0 || self.given_at.is_some_and(|at| !uploads.lifts_since(at))
     }
 }
 
