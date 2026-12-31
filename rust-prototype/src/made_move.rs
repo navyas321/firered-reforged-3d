@@ -1836,6 +1836,7 @@ impl Made {
         frame >= self.end || self.steps.iter().filter(|s| s.what == "field_fog" && s.at <= frame).last().is_none_or(|s| s.reset != 0 || s.visible != 0)
     }
 
+    /// A move of Let's Go's own files (Brilliant Diamond's are read as its screen's).
     pub fn lets_go(&self) -> bool {
         !self.screen
     }
@@ -1972,11 +1973,6 @@ impl Made {
 
     /// Whether the move's file places the camera anywhere (a `camera_reset` alone places nothing). One that never does is seen
     /// from the battle's home view for its length (D-1725).
-    /// A move of Let's Go's own files (Brilliant Diamond's are read as its screen's).
-    pub fn lets_go(&self) -> bool {
-        !self.screen
-    }
-
     pub fn places_camera(&self) -> bool {
         self.steps.iter().any(|s| matches!(s.what.as_str(), "camera_to" | "camera_spot" | "camera_pos" | "camera_pan" | "camera_orbit" | "camera_look_at"))
     }

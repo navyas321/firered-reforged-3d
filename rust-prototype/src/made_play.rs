@@ -256,6 +256,27 @@ fn shot_pose_beside(shot: Option<Shot>, anchor: impl Fn(usize, u32) -> Anchor, o
     })
 }
 
+/// How far from an arena's middle a move's eye may stand, metres over the ground plan: the outdoor and cave arenas' rocks and walls
+/// stand from 12.8 m out (read in their models).
+const ARENA_ROOM: f32 = 12.;
+
+/// A move's eye out among the arena's rim comes in along its own line of sight to `ARENA_ROOM`, and the lens (radians) widens so
+/// that what it looks at keeps its size in the picture. EXPLOSION's eye, 14.6 m out, stood 2 cm from a rock that filled the
+/// picture (BUG-5e1a7c36).
+fn within_arena(eye: Vec3, look: Vec3, lens: f32) -> (Vec3, f32) {
+    let flat = |v: Vec3| Vec2::new(v.x, v.z);
+    let (out, way) = (flat(eye - battle_strip::STAGE), flat(look - eye));
+    let (a, b, c) = (way.length_squared(), out.dot(way), out.length_squared() - ARENA_ROOM * ARENA_ROOM);
+    if c <= 0. || a < 1e-6 || b * b < a * c {
+        return (eye, lens);
+    }
+    let t = (-b - (b * b - a * c).sqrt()) / a;
+    if !(0. ..0.9).contains(&t) {
+        return (eye, lens);
+    }
+    (eye.lerp(look, t), 2. * ((lens / 2.).tan() / (1. - t)).atan())
+}
+
 /// The camera a move's own shot places: its eye keeps the arena's one floor (`battle_stage::over_lawn`, with what this camera sees
 /// near, read from it as it was made); its aim is as the file says.
 fn move_view(eye: Vec3, look: Vec3, near: f32, on_field: bool) -> Transform {
@@ -524,6 +545,21 @@ fn cut_taken(clip: Vec<View>, pair: Option<Vec<View>>, own: Stand, named: [Stand
 mod moves_stage_tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
+
+    /// BUG-5e1a7c36: EXPLOSION's far shot put the eye in the grass arena's rock.
+    #[test]
+    fn a_moves_eye_stands_inside_the_arenas_rim_and_frames_the_same() {
+        let stage = battle_strip::STAGE;
+        let (eye, look, lens) = (stage + Vec3::new(4., 0.5, -14.6), stage + Vec3::new(0., 2., 0.), 20_f32.to_radians());
+        let (near, wide) = within_arena(eye, look, lens);
+        let out = near - stage;
+        assert!((Vec2::new(out.x, out.z).length() - ARENA_ROOM).abs() < 0.01, "{out}");
+        assert!((near - eye).normalize().dot((look - eye).normalize()) > 0.999, "on its own line of sight");
+        let tall = |e: Vec3, l: f32| e.distance(look) * (l / 2.).tan();
+        assert!((tall(near, wide) - tall(eye, lens)).abs() < 0.01, "what it looks at keeps its size");
+        let close = stage + Vec3::new(1., 1., 6.);
+        assert_eq!(within_arena(close, look, lens), (close, lens), "an eye inside the rim stands");
+    }
 
     #[test]
     fn a_model_before_the_lens_stands_ahead_of_the_camera() {
@@ -1300,9 +1336,11 @@ pub(super) fn draw(
             Projection::Perspective(p) => p.near,
             _ => battle_stage::BATTLE_NEAR,
         };
-        *camera.0 = move_view(Vec3::from(stood) + shake, Vec3::from(sees) + shake, near, battle_strip::in_world());
+        let (stood, sees, wide) = (Vec3::from(stood), Vec3::from(sees), from.2 + (to.2 - from.2) * k);
+        let (stood, wide) = if battle_strip::in_world() { (stood, wide) } else { within_arena(stood, sees, wide) };
+        *camera.0 = move_view(stood + shake, sees + shake, near, battle_strip::in_world());
         if let Projection::Perspective(p) = &mut *camera.1 {
-            p.fov = from.2 + (to.2 - from.2) * k;
+            p.fov = wide;
         }
         // The move's roll, about the view axis of the camera just placed.
         camera.0.rotate_local_z(m.roll(frame).to_radians());

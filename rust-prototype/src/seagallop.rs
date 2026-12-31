@@ -91,7 +91,7 @@ pub fn sea_slide(east: bool, frame: u32) -> f32 {
 /// she is (`turn`, a turn about the upright; 0 is bow west), on the sea at height `sea`.
 pub fn wake(ship: [f32; 3], turn: f32, sea: f32) -> [crate::world_effects::Placed; 2] {
     use crate::ss_anne_scene::{sheen_effect, wake_effect};
-    [wake_effect(ship, turn, sea), sheen_effect(ship, turn, sea)].map(|mut p| {
+    [wake_effect(ship, turn, sea), sheen_effect(ship, turn)].map(|mut p| {
         p.at = [ship[0] + (p.at[0] - ship[0]) * SHIP_SCALE, sea + (p.at[1] - sea) * SHIP_SCALE, ship[2] + (p.at[2] - ship[2]) * SHIP_SCALE];
         p.scale = [SHIP_SCALE; 3];
         p
@@ -301,7 +301,7 @@ mod tests {
     fn the_wake_is_the_ships_own_water_at_the_ferrys_size() {
         let ship = [-4000., 0., 4000.];
         for turn in [0., std::f32::consts::PI] {
-            let full = [crate::ss_anne_scene::wake_effect(ship, turn, 0.), crate::ss_anne_scene::sheen_effect(ship, turn, 0.)];
+            let full = [crate::ss_anne_scene::wake_effect(ship, turn, 0.), crate::ss_anne_scene::sheen_effect(ship, turn)];
             for (half, full) in wake(ship, turn, 0.).iter().zip(&full) {
                 assert_eq!((&half.name, half.turn, half.part, half.scale), (&full.name, turn, full.part, [SHIP_SCALE; 3]));
                 for a in 0..3 {
