@@ -9512,6 +9512,68 @@ pub(crate) mod trainer_battle_tests {
         assert!(view.translation.is_finite() && view.translation != Vec3::ZERO, "the camera was never placed: {view:?}");
     }
 
+    /// OWNER 12-30: the camera cuts abruptly in cutscenes. A thing shown close, and the way back from it, is moved over to by the
+    /// camera's own system, picture by picture: no picture's step is more than a small part of the whole way.
+    #[test]
+    fn a_thing_shown_close_is_moved_to_and_back_from_in_small_steps() {
+        use super::super::{exhibit, models, presentation, world_shots};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
+        let session = Session::open(Default::default(), false, &mut game, &world);
+        let mut field = Field::new(0).on(&world);
+        field.actors.load(&field.actor_data, "viridian_forest", &session.state, &[]).unwrap();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_micros(16_667)));
+        let server = app.world().resource::<AssetServer>().clone();
+        let at = Vec3::new(game.position.0 as f32, 0., game.position.1 as f32);
+        app.insert_resource(super::super::Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            displayed: at,
+            game,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(super::super::Preferences::load(Default::default()))
+        .insert_resource(field)
+        .insert_resource(models::Catalog::empty(server))
+        .init_resource::<models::Scenery>()
+        .init_resource::<presentation::WorldShift>()
+        .init_resource::<presentation::CameraClose>()
+        .init_resource::<world_shots::ViewOverride>()
+        .init_resource::<exhibit::View>()
+        .add_systems(Update, presentation::animate);
+        app.world_mut().resource_mut::<super::super::Preferences>().third_person = true;
+        let camera = app.world_mut().spawn((Transform::default(), Projection::default(), super::super::SceneCamera)).id();
+        for _ in 0..60 {
+            app.update();
+        }
+        let near = exhibit::Closeup { eye: at + Vec3::new(3., 1.5, 1.), target: at + Vec3::new(3., 0.5, -1.) };
+        for shown in [Some(near), None] {
+            let start = app.world().get::<Transform>(camera).unwrap().translation;
+            app.world_mut().resource_mut::<exhibit::View>().closeup = shown;
+            let (mut last, mut most) = (start, 0_f32);
+            for _ in 0..45 {
+                app.update();
+                let now = app.world().get::<Transform>(camera).unwrap().translation;
+                most = most.max(now.distance(last));
+                last = now;
+            }
+            let way = start.distance(last);
+            assert!(way > 2., "the case: the two views stand apart ({way})");
+            assert!(most < way / 10., "one picture moved {most} of {way}");
+        }
+    }
+
     /// The launcher's title stands over the newest save's game: a trainer there does not start on him behind it (his walk, his
     /// words and his battle would run under the menu). Once the title is gone, the same field sees him.
     #[test]
