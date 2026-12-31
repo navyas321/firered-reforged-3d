@@ -4,8 +4,14 @@ import json
 import math
 import random
 
+import pytest
+
 import make_zone
 from world import made_gates, made_rooms
+
+def _glb_json(data):
+    return data[20:20 + int.from_bytes(data[12:16], 'little')].decode()
+
 
 #  a room two cells deep: walls round its floor
 ROOM = ['#####', '#...#', '#...#', '#####']
@@ -376,3 +382,51 @@ def test_the_gorgeous_houses_gold_pieces_are_yellow_and_take_no_shadow():
     for name in {m for m, _ in made_gates.parts('gilt_panel', 1)}:
         r, g, b, _ = made_gates.OWN[name]
         assert r >= g and b < 0.8 * g, (name, made_gates.OWN[name])
+
+
+def test_an_added_room_s_south_row_stands_as_its_side_walls_do(tmp_path):
+    """BUG-5e1a7c5d: a room was a box open to the south; turned round he saw the void. Its south wall stands south of the last floor row in the
+    room's own wall, its doorway open to door height and dark behind, black at wall height far south; the sill and the black under it stay."""
+    from test_make_zone import folder, part, mesh      # the made-up donor of the maker's own tests
+    model = dict(textures=['brick'], materials=[dict(name='wall01_t', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((0, 0), (100, 0), (0, 100)))])
+    settings = [dict(name='wall01_t', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='brick', sampler={})])]
+    donor = (dict(textures=model['textures'], materials=model['materials']), settings, make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', brick=(90, 60, 40, 255))))
+    cells = ['#####', '#...#', '#...#']
+    zone = dict(zone='made_house', kind='room', cells=cells, doors=[dict(id='d', cells=[[2, 2]], dir='south')])
+    pieces, files, _ = make_zone.room_walls(str(tmp_path), zone, dict(room_wall=(donor, 0, 1.0), edges=dict(r=dict(tall=2.0))), cells)
+    faces = []
+    for p in pieces:
+        for material, three in make_zone.made_triangles((tmp_path / p['model']).read_bytes(), fourth=True):
+            faces.append((material, three, p))
+    with_wall = [(m, t, p) for m, t, p in faces if p.get('fourth_wall')]
+    assert with_wall and {p['model'] for p in pieces} <= files
+    names = set()
+    for p in pieces:
+        if p.get('fourth_wall'):
+            names |= {m['name'] for m in json.loads(_glb_json((tmp_path / p['model']).read_bytes()))['materials']}
+    assert names == {'wall01_t_fourthwall', 'bm_combg_made_fourthwall'}
+    pts = [c for _, t, _ in with_wall for c in t]
+    south = [t for _, t, _ in with_wall if all(abs(c[2] - 3.0) < 1e-6 for c in t)]
+    assert south and max(c[1] for t in south for c in t) == 2.0 and {round(c[0]) for t in south for c in t} >= {1, 4}, 'whole height over the width'
+    for t in south:
+        if min(c[0] for c in t) >= 2 - 1e-6 and max(c[0] for c in t) <= 3 + 1e-6:
+            assert min(c[1] for c in t) >= 1.48 - 1e-6, 'the doorway is open to door height'
+    assert max(c[2] for c in pts) == pytest.approx(3 + 22) and {round(c[1], 3) for c in pts if c[2] > 4.5} == {2.0}, 'black at wall height far south'
+    assert any(abs(c[2] - 4.0) < 1e-6 and c[1] <= 1.48 + 1e-6 for c in pts), 'the dark behind the doorway, a cell deep'
+    lid = [c for _, t, p in faces if not p.get('fourth_wall') for c in t]
+    assert -0.3 in {round(c[1], 3) for c in lid}, 'the black under the floor is as it was'
+    assert make_zone.solid_of(str(tmp_path), zone, None, pieces) == make_zone.solid_of(str(tmp_path), zone, None, [p for p in pieces if not p.get('fourth_wall')])
+
+
+def test_no_fourth_wall_for_a_roof_or_a_room_whose_south_is_water():
+    assert made_rooms.fourth(['#...#', '#~~~#'], 2.0) == {}
+    assert made_rooms.fourth(['#...#', '#...#'], 2.0, sky=True) == {}
+
+
+def test_a_room_of_two_depths_has_two_straight_walls_and_the_short_one_between():
+    quads = made_rooms.fourth(['......', '......', '...###', '...###', '...###'], 2.0)['wall']
+    south = {(cell, corners[0][0][2]) for cell, _, corners, normal in quads if tuple(normal) == (0, 0, -1)}
+    assert {z for cell, z in south if cell[0] < 3} == {5} and {z for cell, z in south if cell[0] >= 3} == {2}
+    between = [c for _, _, c, n in quads if n[0]]
+    assert between and all(p[0] == 3 and 2 <= p[2] <= 5 for c in between for p, _ in c)
