@@ -3409,6 +3409,14 @@ impl Player {
     }
 }
 
+#[cfg(test)]
+impl Director {
+    /// The field's fade in after a battle, on or over (the field's own tests have no battle to play).
+    pub(super) fn set_returning(&mut self, on: bool) {
+        self.player.fading_in = on;
+    }
+}
+
 /// The game's director: the player plus what it last saw of the battle.
 #[derive(Resource, Default)]
 pub(super) struct Director {
