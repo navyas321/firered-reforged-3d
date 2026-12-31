@@ -39,5 +39,6 @@ The rock of caves and cliffs looks more like Let's Go's. The list below is every
 - In the free walk, doors, stairs, ledges and boulders answer wherever you walk across them.
 - The S.S. ANNE has foam at her hull.
 - Moves: WRAP, DIG, SOLAR BEAM, HAMMER ARM and PSYBEAM look more like the games they come from, and no rock stands in the way of a move's view.
+- A legendary Pokemon stays in sight after you win or flee, until the screen has gone black.
 - Little heaps of snow and sand no longer hang over the edge of a step.
 - Cave gateways out of doors fade into the dark instead of standing flat black.

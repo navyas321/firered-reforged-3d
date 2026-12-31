@@ -34,6 +34,16 @@ fn star_material(slot: &mut Option<Handle<StandardMaterial>>, materials: &mut As
     .clone()
 }
 
+/// A field mark's additive material is hazed in the black alone (BUG-5e1a7c86): there the haze takes it to nothing, as it takes what
+/// stands beside it; a coloured haze would add its own colour to it.
+pub(super) fn hazed_in_the_dark(materials: &mut Assets<StandardMaterial>, material: &Handle<StandardMaterial>, black: bool) {
+    if materials.get(material).is_some_and(|m| m.fog_enabled != black) {
+        if let Some(m) = materials.get_mut(material) {
+            m.fog_enabled = black;
+        }
+    }
+}
+
 /// The stars of the sparkle playing, for this frame: each place and size, the Pokemon's own height the unit (`shiny::stars_at`).
 fn battle_places(screen: &battle_screen::Screen, director: &battle_director::Director, catalog: &models::Catalog, right: Vec3) -> Vec<(Vec3, f32)> {
     let Some((mask, frame)) = director.player.sparkle else { return Vec::new() };
@@ -100,7 +110,11 @@ pub(super) fn field_stars(
     mut material: Local<Option<Handle<StandardMaterial>>>,
     camera: Query<&GlobalTransform, With<SceneCamera>>,
     mut stars: Query<(Entity, &FieldStar, &mut Transform, &mut Visibility)>,
+    fog: Option<Res<super::zone_scene::ZoneFog>>,
 ) {
+    if let Some(handle) = material.as_ref() {
+        hazed_in_the_dark(&mut materials, handle, fog.as_ref().is_some_and(|f| f.black()));
+    }
     let shiny_ids = roamers.shiny_ids();
     let have: Vec<u32> = stars.iter().map(|(_, star, ..)| star.0).collect();
     for id in &shiny_ids {
@@ -132,5 +146,24 @@ pub(super) fn field_stars(
         let swell = (k * std::f32::consts::PI).sin().max(0.05);
         *at = Transform::from_translation(Vec3::new(x, ground + height + 0.25 + 0.2 * k, z)).with_rotation(rotation).with_scale(Vec3::splat((0.18 + 0.1 * height).min(0.5) * swell));
         *visibility = Visibility::Inherited;
+    }
+}
+
+#[cfg(test)]
+mod haze_tests {
+    use super::*;
+
+    /// BUG-5e1a7c86: what stands 15 cells off in the black does not glow through it. Under the dark caves' haze (black from 8 cells,
+    /// whole at 17) a field mark takes the fog, so at 17 cells its colour is the haze's; in the light it takes none, as before.
+    #[test]
+    fn a_field_mark_is_hazed_in_the_black_alone() {
+        let mut materials = Assets::<StandardMaterial>::default();
+        let star = materials.add(StandardMaterial { unlit: true, alpha_mode: AlphaMode::Add, fog_enabled: false, ..default() });
+        for black in [true, true, false] {
+            hazed_in_the_dark(&mut materials, &star, black);
+            assert_eq!(materials.get(&star).unwrap().fog_enabled, black);
+        }
+        let fog: firered_native_prototype::world_zone::Fog = serde_json::from_str(r#"{"colour":[0,0,0],"near":8,"far":17,"box":{"at":[0,0,0],"half":[1,1,1]}}"#).unwrap();
+        assert!(super::super::zone_scene::ZoneFog(Some(fog)).black() && ((17. - fog.near) / (fog.far - fog.near) - 1.).abs() < 1e-6);
     }
 }

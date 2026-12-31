@@ -200,6 +200,46 @@ pub fn leaf_pose(keys: &[(f32, f32, [f32; 3])], length: f32, amount: f32) -> Lea
     at(last)
 }
 
+/// A door leaf as the maker stood it, seen from above, in the cells of its zone's file (cell (x, z) spans x to x + 1): `node` its own
+/// origin (the joint it turns about), `lo` and `hi` its box about that origin while shut, and what its motion does by the open end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LeafShape {
+    pub node: [f32; 2],
+    pub lo: [f32; 2],
+    pub hi: [f32; 2],
+    pub turn: f32,
+    pub shift: [f32; 2],
+}
+
+/// Half his width and half his depth, in cells (his cap, arms and bag).
+pub const BODY_HALF: [f32; 2] = [0.25, 0.2];
+
+/// Whether a leaf, `amount` open, lies in his box as he stands at `at`.
+pub fn leaf_meets(leaf: &LeafShape, at: [f32; 2], amount: f32) -> bool {
+    let origin = [0, 1].map(|i| leaf.node[i] + leaf.shift[i] * amount);
+    let (sin, cos) = (leaf.turn * amount).sin_cos();
+    (0..=8).any(|i| (0..=6).any(|k| {
+        let d = [at[0] + BODY_HALF[0] * (i as f32 / 4. - 1.) - origin[0], at[1] + BODY_HALF[1] * (k as f32 / 3. - 1.) - origin[1]];
+        // (turned back by the leaf's own turn about +y)
+        let own = [cos * d[0] - sin * d[1], sin * d[0] + cos * d[1]];
+        (0..2).all(|n| leaf.lo[n] < own[n] && own[n] < leaf.hi[n])
+    }))
+}
+
+/// Whether he stands on the step before the door instead of walking into it (D-2310: as Let's Go at a house door): a door of one leaf
+/// that turns is a house door; any other (the Center's two leaves, the Mart's panel) only where his step north from the middle of
+/// `step` would meet a leaf as it opens.
+pub fn he_stands(leaves: &[LeafShape], step: (i32, i32)) -> bool {
+    if matches!(leaves, [one] if one.turn != 0.) {
+        return true;
+    }
+    (0..=ANIMATION_FRAMES).any(|frame| {
+        let walked = (frame.min(16)) as f32 / 16.;
+        let at = [step.0 as f32 + 0.5, step.1 as f32 + 0.5 - walked];
+        leaves.iter().any(|leaf| leaf_meets(leaf, at, frame as f32 / ANIMATION_FRAMES as f32))
+    })
+}
+
 /// What the caller does in the frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -319,6 +359,30 @@ mod tests {
             }
         }
         panic!("the warp never completed: {events:?}");
+    }
+
+    /// BUG-5e1a7c6b (D-2310), on the numbers of the leaves' own files: RED never walks into a leaf. At a house door he stands on the
+    /// step, and the leaf, swinging inward, never comes into his box at any frame; the Center's two leaves part before him; the Mart's
+    /// panel stands in front of its cell edge at some doors, and only there does he stand.
+    #[test]
+    fn he_never_meets_a_leaf() {
+        let turning = |node: [f32; 2], lo: [f32; 2], hi: [f32; 2], degrees: f32| LeafShape { node, lo, hi, turn: degrees.to_radians(), shift: [0.; 2] };
+        // PALLET TOWN, RED's house: step cell (5, 6).
+        let house = [turning([5.88, 5.95], [-1.02, 0.], [0.02, 0.172], -75.)];
+        let center = [turning([14.5, 5.81], [-0.631, 0.355], [0., 0.74], -60.), turning([14.5, 5.81], [0., 0.355], [0.631, 0.74], 60.)];
+        let panel = |z: f32| [LeafShape { node: [49.0, z], lo: [-0.51, -0.033], hi: [0.51, 0.08], turn: 0., shift: [1.02, 0.] }];
+        assert!(he_stands(&house, (5, 6)));
+        assert!(!he_stands(&center, (14, 7)), "two leaves part before him");
+        assert!(he_stands(&panel(17.15), (48, 17)), "a panel in front of its edge");
+        assert!(!he_stands(&panel(16.65), (48, 17)), "a panel behind it");
+        for (leaves, step) in [(&house[..], (5, 6)), (&panel(17.15)[..], (48, 17))] {
+            let at = [step.0 as f32 + 0.5, step.1 as f32 + 0.5];
+            for frame in 0..=ANIMATION_FRAMES {
+                assert!(!leaves.iter().any(|l| leaf_meets(l, at, frame as f32 / ANIMATION_FRAMES as f32)), "{step:?}: frame {frame}");
+            }
+        }
+        // (the walk into the house's leaf, as it was: it met him)
+        assert!((0..=ANIMATION_FRAMES).any(|f| leaf_meets(&house[0], [5.5, 6.5 - f.min(16) as f32 / 16.], f as f32 / ANIMATION_FRAMES as f32)));
     }
 
     #[test]

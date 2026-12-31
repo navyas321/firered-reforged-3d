@@ -2,8 +2,8 @@
 //! The desk is two own objects (GF_REMAKER_DESK and _2, own-scenes.json: they block their two cells and say what lies on the desk); the
 //! people's update draws nothing for them (people-models.json: REMAKER_DESK is drawn "with its area"): the desk itself is the room's own.
 //! The egg is drawn here while the player is on the map, in an EGG CASE as the anime's (BUG-5e1a7c79): a yellow foot with two lights,
-//! a soft blanket, the egg with bright spots painted on its shell, a clear glass with bright rims, a yellow lid with a handle and a small
-//! POKe BALL. The egg has the shape of Let's Go's own egg (EGG BOMB's model, from the player's files), else the same by rule, and rocks
+//! a soft blanket, the egg with bright spots painted on its shell, a clear glass closed by a clear dome, and no more lid than a narrow
+//! yellow ring and a small cap with a POKe BALL, so that the egg is seen from the camera's height. The egg has the shape of Let's Go's own egg (EGG BOMB's model, from the player's files), else the same by rule, and rocks
 //! now and then. Its shapes and paint are `desk_egg_shape.rs`.
 use super::desk_egg_shape::*;
 use super::field_screen::Field;
@@ -30,8 +30,12 @@ pub(crate) const CASE_AT: [f32; 2] = [4.75, 22.18];
 pub(crate) const FOOT_RADIUS: f32 = 0.27;
 pub(crate) const GLASS_RADIUS: f32 = 0.25;
 const GLASS_FOOT: f32 = 0.09;
-const GLASS_TOP: f32 = 0.62;
-pub(crate) const CASE_TALL: f32 = 0.85;
+/// Where the glass cylinder ends and its dome begins, and the dome's height.
+const GLASS_TOP: f32 = 0.52;
+const DOME_TALL: f32 = 0.22;
+/// The lid's cap: no wider than a third of the egg.
+const CAP_RADIUS: f32 = 0.055;
+pub(crate) const CASE_TALL: f32 = 0.80;
 /// The egg's foot, in the blanket.
 const EGG_FOOT: f32 = 0.12;
 
@@ -87,7 +91,9 @@ pub(super) fn update(
         let waiting = egg.model.as_ref().is_some_and(|h| from_model.is_none() && !server.load_state(h).is_failed() && meshes.get(h).is_none());
         if !waiting {
             let (at, indices) = from_model.unwrap_or_else(rule_egg);
-            let shell = materials.add(StandardMaterial { base_color_texture: Some(images.add(shell_picture())), perceptual_roughness: 0.28, ..default() });
+            // (a little of its own light: under the room's and behind the glass the cream and the spots read pale)
+            let paint = images.add(shell_picture());
+            let shell = materials.add(StandardMaterial { base_color_texture: Some(paint.clone()), emissive_texture: Some(paint), emissive: LinearRgba::rgb(0.18, 0.18, 0.18), perceptual_roughness: 0.4, ..default() });
             let shape = meshes.add(shell_mesh(&at, &indices));
             c.spawn((Rocking, NotShadowCaster, Mesh3d(shape), MeshMaterial3d(shell), Transform::from_xyz(0., EGG_FOOT, 0.), ChildOf(root)));
             egg.laid = true;
@@ -116,14 +122,15 @@ fn case(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<Stan
     let red = paint(Color::srgb(0.90, 0.10, 0.12), 0.25, dark);
     let white = paint(Color::srgb(0.96, 0.96, 0.96), 0.25, dark);
     let black = paint(Color::srgb(0.06, 0.06, 0.07), 0.4, dark);
+    // (all but colourless: the shell's cream and spots are seen as painted through it)
     let glass = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.72, 0.90, 1.0, 0.13),
+        base_color: Color::srgba(0.96, 0.99, 1.0, 0.05),
         alpha_mode: AlphaMode::Blend,
-        perceptual_roughness: 0.06,
-        reflectance: 0.8,
+        perceptual_roughness: 0.08,
+        reflectance: 0.25,
         ..default()
     });
-    let shine = materials.add(StandardMaterial { base_color: Color::srgba(1.0, 1.0, 1.0, 0.45), alpha_mode: AlphaMode::Blend, unlit: true, ..default() });
+    let shine = materials.add(StandardMaterial { base_color: Color::srgba(1.0, 1.0, 1.0, 0.22), alpha_mode: AlphaMode::Blend, unlit: true, ..default() });
     let mut put = |mesh: Mesh, material: &Handle<StandardMaterial>, at: Transform| {
         c.spawn((NotShadowCaster, Mesh3d(meshes.add(mesh)), MeshMaterial3d(material.clone()), at, ChildOf(root)));
     };
@@ -137,25 +144,23 @@ fn case(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<Stan
     }
     put(Cylinder::new(0.21, 0.012).mesh().resolution(40).into(), &warm, up(GLASS_FOOT + 0.006));
     put(ring(0.125, 0.045), &blanket, up(EGG_FOOT + 0.015));
-    // The glass, its bright rims and the light down its side.
+    // The glass, a cylinder closed by a clear dome, its bright rim at the foot and the light down its side.
     put(lathe(&[(GLASS_RADIUS, GLASS_FOOT), (GLASS_RADIUS, GLASS_TOP)], 48), &glass, up(0.));
-    for y in [GLASS_FOOT + 0.022, GLASS_TOP - 0.006] {
-        put(ring(GLASS_RADIUS, 0.007), &rim, up(y));
-    }
+    let dome = |wide: f32, foot: f32, tall: f32| -> Vec<(f32, f32)> { (0..=12).map(|i| { let a = i as f32 / 12. * FRAC_PI_2; (wide * a.cos(), foot + tall * a.sin()) }).collect() };
+    put(lathe(&dome(GLASS_RADIUS, GLASS_TOP, DOME_TALL), 48), &glass, up(0.));
+    put(ring(GLASS_RADIUS, 0.007), &rim, up(GLASS_FOOT + 0.022));
     let side = -0.7f32;
-    put(Cuboid::new(0.018, 0.40, 0.004).into(), &shine, Transform::from_xyz((GLASS_RADIUS + 0.003) * side.sin(), 0.36, (GLASS_RADIUS + 0.003) * side.cos()).with_rotation(Quat::from_rotation_y(side)));
-    // The lid: its collar, the yellow dome, the handle and the little POKe BALL on it.
-    put(Cylinder::new(FOOT_RADIUS, 0.05).mesh().resolution(48).into(), &violet, up(GLASS_TOP + 0.025));
-    let collar = GLASS_TOP + 0.05;
-    let dome: Vec<(f32, f32)> = (0..=8).map(|i| { let a = i as f32 / 8. * FRAC_PI_2; (FOOT_RADIUS * 0.96 * a.cos(), collar + 0.09 * a.sin()) }).collect();
-    put(lathe(&dome, 48), &yellow, up(0.));
-    put(ring(0.062, 0.014), &yellow, Transform::from_xyz(0., collar + 0.075, 0.).with_rotation(Quat::from_rotation_x(FRAC_PI_2)));
-    let ball = Vec3::new(0., CASE_TALL - 0.036, 0.);
-    put(Sphere::new(0.035).into(), &white, Transform::from_translation(ball));
-    let cap: Vec<(f32, f32)> = (0..=8).map(|i| { let a = i as f32 / 8. * FRAC_PI_2; (0.036 * a.cos(), 0.036 * a.sin()) }).collect();
+    put(Cuboid::new(0.012, 0.32, 0.004).into(), &shine, Transform::from_xyz((GLASS_RADIUS + 0.003) * side.sin(), 0.32, (GLASS_RADIUS + 0.003) * side.cos()).with_rotation(Quat::from_rotation_y(side)));
+    // All the lid's yellow: a narrow ring where the dome begins, and a small cap on its top with the little POKe BALL.
+    put(ring(GLASS_RADIUS, 0.009), &yellow, up(GLASS_TOP));
+    let crown = GLASS_TOP + DOME_TALL;
+    put(lathe(&dome(CAP_RADIUS, crown - 0.006, 0.03), 32), &yellow, up(0.));
+    let ball = Vec3::new(0., CASE_TALL - 0.03, 0.);
+    put(Sphere::new(0.03).into(), &white, Transform::from_translation(ball));
+    let cap: Vec<(f32, f32)> = (0..=8).map(|i| { let a = i as f32 / 8. * FRAC_PI_2; (0.031 * a.cos(), 0.031 * a.sin()) }).collect();
     put(lathe(&cap, 24), &red, Transform::from_translation(ball));
-    put(ring(0.0355, 0.0045), &black, Transform::from_translation(ball));
-    put(Sphere::new(0.010).into(), &white, Transform::from_translation(ball + Vec3::Z * 0.034));
+    put(ring(0.0305, 0.004), &black, Transform::from_translation(ball));
+    put(Sphere::new(0.009).into(), &white, Transform::from_translation(ball + Vec3::Z * 0.029));
     root
 }
 
@@ -181,6 +186,66 @@ mod tests {
         assert!(line.contains("NAVYAS321") && line.contains("CLAUDE") && line.contains("3D REMAKER"));
     }
 
+    /// The case's parts that nothing is seen through, as triangles from the case's own foot.
+    fn opaque() -> Vec<[Vec3; 3]> {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        world.run_system_once(|mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>| {
+            case(&mut c, &mut meshes, &mut materials);
+        }).unwrap();
+        let mut parts = world.query::<(&Mesh3d, &MeshMaterial3d<StandardMaterial>, &Transform)>();
+        let mut out = Vec::new();
+        for (mesh, material, at) in parts.iter(&world) {
+            if world.resource::<Assets<StandardMaterial>>().get(&material.0).unwrap().alpha_mode != AlphaMode::Opaque {
+                continue;
+            }
+            let mesh = world.resource::<Assets<Mesh>>().get(&mesh.0).unwrap();
+            let Some(bevy::mesh::VertexAttributeValues::Float32x3(points)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!("no points") };
+            let indices: Vec<usize> = mesh.indices().unwrap().iter().collect();
+            out.extend(indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]].map(|i| at.transform_point(Vec3::from(points[i])))));
+        }
+        out
+    }
+
+    /// Whether the ray from `from` along `way` meets the triangle.
+    fn meets(from: Vec3, way: Vec3, [a, b, c]: [Vec3; 3]) -> bool {
+        let (e1, e2) = (b - a, c - a);
+        let p = way.cross(e2);
+        let det = e1.dot(p);
+        if det.abs() < 1e-10 {
+            return false;
+        }
+        let s = from - a;
+        let u = s.dot(p) / det;
+        let q = s.cross(e1);
+        let v = way.dot(q) / det;
+        u >= 0. && v >= 0. && u + v <= 1. && e2.dot(q) / det > 1e-4
+    }
+
+    /// THE OWNER's words seen from where the game is played (the camera high, to the south): the first case's lid, wider than the
+    /// egg, lay over its upper half. From any of a room's angles the egg's outline is all but clear of anything solid, and the yellow
+    /// above the egg is a small cap, no wider than a third of it.
+    #[test]
+    fn from_plays_eye_the_lid_leaves_the_egg_seen() {
+        let case = opaque();
+        let (at, _) = rule_egg();
+        for pitch in [35f32, 42., 49., 55.] {
+            let way = Vec3::new(0., pitch.to_radians().sin(), pitch.to_radians().cos());
+            // (the points of the shell that look at the eye)
+            let shown: Vec<Vec3> = at.iter().map(|p| Vec3::from(*p)).filter(|p| Vec3::new(p.x, (p.y - EGG_TALL / 2.) * 0.55, p.z).dot(way) > 0.01)
+                .map(|p| p + Vec3::Y * EGG_FOOT).collect();
+            let clear: Vec<&Vec3> = shown.iter().filter(|p| !case.iter().any(|t| meets(**p, way, *t))).collect();
+            let covered = 1. - clear.len() as f32 / shown.len() as f32;
+            assert!(covered < 0.25, "at {pitch} degrees {covered} of the egg is covered");
+            let rows: std::collections::BTreeSet<usize> = clear.iter().map(|p| (((p.y - EGG_FOOT) / EGG_TALL * 19.999) as usize).min(19)).collect();
+            assert!(rows.len() >= 15, "at {pitch} degrees {} of 20 rows of its height are seen", rows.len());
+        }
+        let wide = case.iter().flatten().filter(|p| p.y > EGG_FOOT + EGG_TALL).map(|p| p.x.hypot(p.z)).fold(0., f32::max);
+        assert!(wide <= EGG_HALF_WIDE / 3. + 1e-4, "the cap is {wide} to a side");
+    }
+
     /// OWNER 12-31: "make it bigger and more colorful and encased". The egg is 0.45 to 0.5 m in a case 0.75 to 0.85 m, whole on the
     /// desk's top, clear of the monitor and keyboard; the glass holds the egg even at the end of a rock.
     #[test]
@@ -191,7 +256,8 @@ mod tests {
         let (at, _) = rule_egg();
         for p in &at {
             let leaned = Quat::from_rotation_z(0.16) * Vec3::from(*p) + Vec3::Y * EGG_FOOT;
-            assert!(leaned.x.hypot(leaned.z) < GLASS_RADIUS && leaned.y < GLASS_TOP, "{leaned:?}");
+            let in_dome = (leaned.y - GLASS_TOP).max(0.) / DOME_TALL;
+            assert!(leaned.x.hypot(leaned.z) < GLASS_RADIUS * (1. - in_dome * in_dome).max(0.).sqrt(), "{leaned:?}");
         }
     }
 }

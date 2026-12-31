@@ -500,7 +500,19 @@ def shade_table_alone(m):
     return m['textures'][maps['LightTableTex']]
 
 
-def program_of(waza, source, material, out_dir, picture=None):
+def stored_format(waza, source, name):
+    """The format word of the picture `name` beside the effect model `source`; 0 where it does not read."""
+    import struct
+    import bntx
+    try:
+        with open(os.path.join(waza, 'model', os.path.dirname(source), name + '.bntx'), 'rb') as f:
+            found = list(bntx.textures(f.read()))
+        return next((t for t in found if t['name'] == name), found[0])['fmt']
+    except (OSError, ValueError, AssertionError, IndexError, struct.error):
+        return 0
+
+
+def program_of(waza, source, material, out_dir, picture=None, stored=stored_format):
     """The program of a part of `material` of the effect model `source` (`model_program.program_of`, its pictures written beside the
     move as their values are stored, each with how it wraps), or None: it has none that reads, or a picture of it does not."""
     from moves import model_program as mp
@@ -511,7 +523,11 @@ def program_of(waza, source, material, out_dir, picture=None):
     if not all(files):
         return None
     wraps = material.get('wraps', {})
-    got['pictures'], got['wraps'] = files, [list(wraps.get(sampler, (0, 0))) for sampler in handles[:len(files)]]
+    # (a picture stored as screen values is read by the program as light: the format word's low byte 6, the game's own)
+    screen = [at for at, name in enumerate(got['pictures']) if stored(waza, source, name) & 0xff == 6]
+    if screen:
+        got['screen'] = screen
+    got['pictures'], got['wraps'] = files, [list(wraps.get(sampler, (0, 0))) for sampler in (handles or [])[:len(files)]]
     return got
 
 
@@ -613,7 +629,7 @@ def looks_of(models, held, materials, animation=lambda name: None, table=lambda 
             if 'program' in look[m['name']]:
                 # Its own numbers that the animation moves, by their place among them.
                 moved = {str(at): [[round(f / moving['fps'], 3), round(v, 4)] for f, v in tracks[value]['keys']]
-                         for at, value in enumerate(m.get('values', {})) if value in tracks and not isinstance(tracks[value]['keys'][0][1], list)}
+                         for at, value in enumerate(m.get('values', {})) if at < 64 and value in tracks and not isinstance(tracks[value]['keys'][0][1], list)}
                 if moved:
                     look[m['name']]['program'] = dict(look[m['name']]['program'], tracks=moved)
                 # And its colours, by their place among the first eight (`model_program.program_of` keeps as many).
