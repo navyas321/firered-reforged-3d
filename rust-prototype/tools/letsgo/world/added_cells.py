@@ -69,6 +69,13 @@ BANK_FACES = (180, 181)      # primary/general: the middle of an earth bank's so
 SLANTS = {0x27A: 1, 0x27C: -1}      # primary/general: a cell half sea, half cliff, the edge at 45 degrees: its land lies east (1) or west
 
 
+def ground_tile(tilesets, metatile):
+    """The ground a tile table names for this tile whatever its behaviour ('greystone', 'path', 'plank', 'sand', 'rock', 'pale'), else None."""
+    tables = (('greystone', GREY_STONE), ('path', SAND_PATH), ('plank', PLANKS), ('sand', SAND_TILES), ('rock', BARE_ROCK), ('pale', PALE_GROUND),
+              ('sand', MOUNTAIN_SAND))
+    return next((kind for kind, table in tables if any(metatile in table.get(t, ()) for t in tilesets or ())), None)
+
+
 def _ground(place, zone, x, z):
     """The kind of ground on a walked cell: its behaviour first, then its metatile, else a path the zone already names, else the place's own."""
     at = z * zone['width'] + x

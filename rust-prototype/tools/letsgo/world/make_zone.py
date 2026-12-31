@@ -2844,15 +2844,28 @@ def rock_on_sides(zone, dress, edge, letter, letters, under):
     return out
 
 
-def great_trees(timber):
-    """The north-west cells of FireRed's great trees: three cells by two of wood with no wood beside them (Birth Island's tip, BUG-5e1a7c48:
-    four small trees stood in a clump)."""
-    out = []
-    for x, z in sorted(timber, key=lambda c: (c[1], c[0])):
-        six = {(x + i, z + k) for i in range(3) for k in range(2)}
-        beside = {(u + du, v + dv) for u, v in six for du, dv in ((1, 0), (-1, 0), (0, 1), (0, -1))} - six
-        if six <= set(timber) and not beside & set(timber):
-            out.append((x, z))
+def lone_trees(timber):
+    """[(cells, x, z)] of the lone groups of tree cells that are one tree of FireRed's (BUG-5e1a7c48: Birth Island's seven cells stood four
+    firs): joined by their sides, at most three columns and three rows, not a whole two-by-two or two-by-three (those are tree_blocks' and
+    tree_feet's). The fir stands at the middle of its columns, on the north edge of its south row (its middle, where it is one row deep)."""
+    out, left = [], set(timber)
+    for start in sorted(left, key=lambda c: (c[1], c[0])):
+        if start not in left:
+            continue
+        group, ahead = {start}, [start]
+        left.discard(start)
+        while ahead:
+            x, z = ahead.pop()
+            for c in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if c in left:
+                    left.discard(c)
+                    group.add(c)
+                    ahead.append(c)
+        xs, zs = sorted({x for x, _ in group}), sorted({z for _, z in group})
+        wide, deep = xs[-1] - xs[0] + 1, zs[-1] - zs[0] + 1
+        if len(group) < 2 or wide > 3 or deep > 3 or (wide == 2 and deep in (2, 3) and len(group) == wide * deep):
+            continue
+        out.append((frozenset(group), (xs[0] + xs[-1] + 1) / 2, float(zs[-1]) if deep > 1 else zs[0] + 0.5))
     return out
 
 
@@ -3409,10 +3422,10 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     low = {(x, z) for x, z in wood if dress.get('cover') and any((x + dx, z - k) in open_ for dx in (-1, 0, 1) for k in range(1, TREES_BACK + 1))}
     firs, saplings = forest_rooms(wood, max(map(len, cells), default=0), len(cells), low)
     timber = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if walls and c == '#' and walls[z][x] == 't' and 'wall_scale' in dress and zone.get('zone')} - wood - set(worn_as) - taken      # (the ring past an edge keeps its own)
-    greats = great_trees(timber)
-    great_cells = {(x + i, z + k) for x, z in greats for i in range(3) for k in range(2)}
-    timber -= great_cells
-    blocks, fours = tree_blocks(timber), set(great_cells)
+    lone = lone_trees(timber)
+    lone_cells = {c for cells_, _, _ in lone for c in cells_}
+    timber -= lone_cells
+    blocks, fours = tree_blocks(timber), set(lone_cells)
     feet = tree_feet(timber, blocks)
     for x, z in blocks:
         fours |= {(x + i, z + k) for i in (0, 1) for k in range(3 if (x, z) in feet else 2)}
@@ -3441,8 +3454,10 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
         return not any(hides([large], dress['wall_profile'], dress['pitch'], c, floor_at) and not hides([small], dress['wall_profile'], dress['pitch'], c, floor_at)
                        for c in near_by)
 
-    for x, z in greats:      # one tree as wide as its three cells (a block's is two)
-        fir(x + 1.5, min(height(x + i, z + 1) for i in range(3)), z + 1.0, 1.5)
+    for group, at_x, at_z in lone:      # one tree for one picture of FireRed's, the size a block's is
+        south = max(b for _, b in group)
+        near = any(max(abs(a - u), abs(b - v)) <= 2 for a, b in group for u, v in dark)
+        fir(at_x, min(height(a, b) for a, b in group if b == south), at_z, MOUTH if near else 1)
     fulls = set()      # the cells of the blocks whose fir is the full one: their rim wears the feet (design 3)
     for x, z in blocks:      # the firs at a way's mouth fill their two cells (BUG-5e1a7bc4)
         near = any(max(abs(x + i - a), abs(z + k - b)) <= 2 for i in (0, 1) for k in range(3 if (x, z) in feet else 2) for a, b in dark)
