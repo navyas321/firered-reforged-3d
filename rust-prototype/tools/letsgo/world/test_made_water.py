@@ -210,12 +210,12 @@ def test_a_fall_s_white_line_keeps_its_crest_downhill_under_the_bottom_read():
     zone = dict(zone='isle', kind='town', origin=[0, 0], cells=['~~~', '...', '...', '...', '~~~'], floor=['ggg', 'aaa', 'aaa', 'aaa', 'ggg'],
                 floor_kinds={'g': 'grass', 'a': 'waterfall'}, heights=[[300] * 3, [275] * 3, [250] * 3, [225] * 3, [200] * 3])
     _, band = made_water.shapes(zone, {(x, z) for z in range(5) for x in range(3)})
-    line = lambda z: [c for c in band if abs(c[0][2] - z) < 0.21 and c[0][2] >= z - 1e-6 and c[2] == made_water.BAND_ALPHA and c[1][1] in (0.15, 0.54, 0.85)
-                      and abs(c[0][1] - (3.0 - (c[0][2] - 1) / 3 - 0.0) - made_water.BAND_LIFT) < 1e-3]
+    line = lambda z: [c for c in band if abs(c[0][2] - z) < 0.35 and c[1][1] in (0.25, 0.5, 0.75)
+                      and abs(c[0][1] - (3.0 - (c[0][2] - 1) / 3) - made_water.BAND_LIFT) < 1e-3]
     for z in (1, 2, 3):
-        got = [c for c in line(z) if not (z == 3 and abs(c[0][2] - z) < 1e-6 and c[1][1] == 0.85)]      # (not the foot's own strip, which ends there)
+        got = line(z)
         assert {round(p[0]) for p, _, _ in got} >= {0, 1, 2, 3}, (z, got)
-        assert all(abs(p[2] - (z + 0.2)) <= made_water.WAVE + 1e-6 for p, (_, v), _ in got if v == 0.85), 'the crest lies downhill'
+        assert all(abs(p[2] - (z + 0.27)) <= made_water.WAVE + 1e-6 for p, (_, v), _ in got if v == 0.75), 'the crest lies downhill'
 
 
 def test_a_fall_s_row_band_bends_at_both_edges_and_thins_to_nothing_at_both():
@@ -246,7 +246,7 @@ def test_the_foot_s_foam_covers_the_fall_s_last_row_at_the_alpha_let_s_go_s_own_
     at = 3.0 - made_water.BAND_UP
     top = [a for p, (_, v), a in band if v == 0.85 and abs(p[2] - at) < 1e-3 and abs(p[1] - slope_at(at) - made_water.BAND_LIFT) < 1e-3]
     assert top and set(top) == {153}, set(top)
-    assert {a for _, _, a in band} == {0, 153}, 'a fall s foot and a shore wear one band; a fall s rows thin to nothing'
+    assert {a for _, _, a in band} == {0, made_water.FALL_ALPHA, 153}, 'a fall s foot and a shore wear one band; its rows their own, thinned to nothing'
 
 
 def test_the_band_at_a_fall_s_foot_stands_no_higher_than_a_shore_s(monkeypatch):
@@ -255,7 +255,7 @@ def test_the_band_at_a_fall_s_foot_stands_no_higher_than_a_shore_s(monkeypatch):
     zone, wet = _fall_water()
     _, band = made_water.shapes(zone, wet)
     slope_at = lambda z: 3.0 - (z - 1) / 2      # the fall's cells run from z 1 to the pool's line at z 3
-    third = [p for p, (_, v), _ in band if v == 0.85 and 1.0 < p[2] < 3.0 and min(abs(p[2] % 1 - into) for into in (0.2, 0.2 + made_water.FEATHER)) > 1e-3]      # (not the lines across the fall)
+    third = [p for p, (_, v), _ in band if v == 0.85 and 1.0 < p[2] < 3.0]
     assert third, 'the foot has its third row on the slope'
     for p in third:
         assert abs(p[2] - (3.0 - made_water.BAND_UP)) < 1e-3 and abs(p[1] - slope_at(p[2]) - made_water.BAND_LIFT) < 1e-3, p
@@ -347,3 +347,25 @@ def test_a_pool_s_rim_is_two_tenths_of_a_cell_wide_at_every_bank():
     area = sum(abs((b[0][0] - a[0][0]) * (c[0][2] - a[0][2]) - (c[0][0] - a[0][0]) * (b[0][2] - a[0][2])) / 2
                for a, b, c in zip(sheet[0::3], sheet[1::3], sheet[2::3]))
     assert area == pytest.approx(len(WET)), 'the whole water, no hole and nothing laid twice'
+
+
+def test_a_fall_s_band_comes_out_of_its_own_strength_not_the_shore_s():
+    """BUG-5e1a7bd0: with the foam drawn as added light, a fall's row bands came out near white strings at the shore's own strength. FireRed's
+    are pale blue-white and see-through, broad, light in the middle and paling out to both sides."""
+    zone = dict(zone='isle', kind='town', origin=[0, 0], cells=['~~~', '...', '...', '...', '~~~'], floor=['ggg', 'aaa', 'aaa', 'aaa', 'ggg'],
+                floor_kinds={'g': 'grass', 'a': 'waterfall'}, heights=[[300] * 3, [275] * 3, [250] * 3, [225] * 3, [200] * 3])
+    wet = {(x, z) for z in range(5) for x in range(3)}
+    _, band = made_water.shapes(zone, wet)
+    row = [c for c in band if abs(c[0][2] - 2.0) < 0.45 and 0 <= c[0][0] <= 3]
+    assert {a for _, _, a in row} == {0, made_water.FALL_ALPHA}, 'no corner of a row at a shore s strength'
+    assert made_water.FALL_ALPHA * 3 < made_water.BAND_ALPHA
+    columns = {}
+    for p, _, alpha in row:
+        columns.setdefault(p[0], []).append((p[2], alpha))
+    for got in columns.values():
+        got.sort()
+        assert got[0][1] == 0 == got[-1][1], 'paling out to both sides'
+        assert got[-1][0] - got[0][0] >= 0.28, 'broad'
+    data = made_water.model_of([(row, 0)], (dict(textures=[], materials=[{}]), [{}]))[0]['meshes'][0]['data']
+    colours = {struct.unpack_from('<4B', data, at + 32) for at in range(0, len(data), 36)}
+    assert all(r < g < b == 255 for r, g, b, a in colours), ('pale blue-white', colours)

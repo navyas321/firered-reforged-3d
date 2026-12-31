@@ -428,3 +428,14 @@ def test_a_dissolve_names_its_three_pictures_each_at_its_place(monkeypatch):
     assert (part['apart'][0], part['further'][0]) == ('cloud-read', 'flow-read') and {'cloud-read', 'flow-read'} <= set(images)
     assert part['places'] == [{}, {'times': [8.0, 1.0]}, {'times': [8.0, 1.0], 'slide': [0.0, -1.0]}] and part['places_by_life'] is True
     assert len(part['wraps']) == 3
+
+
+def test_a_clamped_part_picture_holds_its_edge_and_is_not_repeated():
+    from PIL import Image
+    from moves import bd_particles
+    picture = Image.new('RGBA', (4, 1), (255, 255, 255, 255))
+    picture.putpixel((3, 0), (255, 255, 255, 0))
+    clamped = bd_particles.part_picture(picture, 1.5, 1.0, 1, 1, 0.0, (1, 0))
+    assert [clamped.getpixel((x, 0))[3] for x in range(6)] == [255, 255, 255, 0, 0, 0]
+    repeated = bd_particles.part_picture(picture, 1.5, 1.0, 1, 1, 0.0, (0, 0))
+    assert [repeated.getpixel((x, 0))[3] for x in range(6)] == [255, 255, 255, 0, 255, 255]
