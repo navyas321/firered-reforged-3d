@@ -365,6 +365,10 @@ impl Catalog {
     pub(super) fn stride(&self, key: &str) -> [f32; 3] {
         self.entry(key).map_or([0.; 3], |m| m.stride)
     }
+    /// `second_special` for the kind's own row.
+    pub(super) fn asks_second_special(&self, key: &str, number: Option<u32>) -> bool {
+        self.entry(key).is_some_and(|m| second_special(number, &m.motions))
+    }
     /// Drawn height in metres (1 when unknown).
     pub(super) fn height(&self, key: &str) -> f32 {
         self.entry(key).map_or(1., |m| m.height)
@@ -5057,6 +5061,11 @@ fn asked_motion(number: u32, row: &[String]) -> (usize, Option<&str>) {
         Some(name) => (if name.starts_with("ba20") { 3 } else { 6 }, Some(name)),
         None => (made_move::attack_split(number), None),
     }
+}
+/// Whether the attack motion number a move's step asks of a Pokemon with this `row` is its second special clip (the one its second
+/// shoot locator goes with, BUG-5e1a7bb2). No step (Brilliant Diamond's files have none) or no row: not.
+pub(super) fn second_special(number: Option<u32>, row: &[String]) -> bool {
+    number.is_some_and(|n| asked_motion(n, row).1 == Some("ba21_tokusyu02"))
 }
 /// The longest an attack clip is given (they run 1.7 to 2.4 s), and a hurt clip (the Pokemon is held that long at most).
 const ATTACK_LIMIT_SECS: f32 = 4.0;
