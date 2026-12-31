@@ -188,6 +188,10 @@ pub(super) fn hold_look_files(screen: Res<battle_screen::Screen>, director: Res<
         for (file, clip) in made.motions_drawn() {
             scenes.1.entry(format!("{file}#{clip}")).or_insert_with(|| server.load(GltfAssetLabel::Animation(clip).from_asset(format!("letsgo_effects/{file}"))));
         }
+        // (held with the rest: the warmed model's own handles go with it, and a part is not drawn until its program's pictures are read)
+        for (file, wrap) in made.program_pictures() {
+            kit.external.entry(format!("made:program:{file}")).or_insert_with(|| made_play::program_picture(&server, file, wrap));
+        }
         for table in made.tables_drawn() {
             let path = format!("letsgo_effects/{table}");
             // (the tables are read as stored; a gloss is a picture of colours)

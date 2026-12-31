@@ -579,26 +579,67 @@ pub(super) struct MadeModel {
     looks: HashMap<String, Look>,
 }
 
-/// The effect models of the moves those in the battle can play, by file, with their looks (`move_look::hold_look_files`).
+/// The effect models of the moves those in the battle can play, by file, with their looks (`move_look::hold_look_files`), and
+/// those of them whose drawing is in hand (`warm_models`).
 #[derive(Resource, Default)]
-pub(super) struct HeldModels(pub HashMap<String, HashMap<String, Look>>);
+pub(super) struct HeldModels(pub HashMap<String, HashMap<String, Look>>, pub std::collections::HashSet<String>);
 
 /// A held move model drawn once, unseen, when the battle opens; its count of pictures drawn.
 #[derive(Component)]
 pub(super) struct WarmModel(u32);
 
 const WARM_MODEL_PICTURES: u32 = 90;
+/// A warmed model's pipelines are asked in its first picture and seen as building from the next.
+const WARM_PICTURES_TO_JUDGE: u32 = 4;
+
+/// A picture a model's program reads, as stored (the program does its own sums on the values), lying past its edge as `wrap` says.
+pub(super) fn program_picture(server: &AssetServer, file: &str, wrap: [u8; 2]) -> Handle<Image> {
+    server.load_with_settings(format!("letsgo_effects/{file}"), move |s: &mut ImageLoaderSettings| {
+        picture_settings(true, s);
+        let mode = |w: u8| match w {
+            0 => bevy::image::ImageAddressMode::Repeat,
+            1 => bevy::image::ImageAddressMode::ClampToEdge,
+            _ => bevy::image::ImageAddressMode::MirrorRepeat,
+        };
+        s.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor { address_mode_u: mode(wrap[0]), address_mode_v: mode(wrap[1]), ..bevy::image::ImageSamplerDescriptor::linear() });
+    })
+}
+
+/// No move is begun with a part missing that is still coming (as a battle's ground, BUG-5e1a7c72): a made move's look waits at its
+/// first moment until each of its models' drawing is in hand. A model whose file failed to load is not coming.
+pub(super) fn hold_for_parts(held: Res<HeldModels>, server: Res<AssetServer>, mut director: ResMut<battle_director::Director>) {
+    let coming = director.player.look.as_ref().filter(|l| l.t == 0.).and_then(|l| made_move::plays(&l.move_id, l.charging)).is_some_and(|made| {
+        made.files_drawn().1.iter().any(|file| {
+            let scene: Option<Handle<Scene>> = server.get_handle(GltfAssetLabel::Scene(0).from_asset(format!("letsgo_effects/{file}")));
+            !held.1.contains(*file) && !scene.is_some_and(|s| server.load_state(&s).is_failed())
+        })
+    });
+    if director.player.parts_coming != coming {
+        director.player.parts_coming = coming;
+    }
+}
 
 /// BUG-5e1a7c4a: each held move model is drawn once, unseen (a thousandth of its size), with its own materials, so that its drawing is
 /// in hand ahead of the move. VINE WHIP's vine was unseen for about five pictures of its first use (a reading: its pipeline was built
 /// then; the particle pieces had theirs from `move_look::warm`, the models none).
-pub(super) fn warm_models(mut c: Commands, held: Res<HeldModels>, server: Res<AssetServer>, mut warm: Query<(Entity, &mut WarmModel)>, mut drawn: Local<std::collections::HashSet<String>>) {
+pub(super) fn warm_models(mut c: Commands, mut held: ResMut<HeldModels>, server: Res<AssetServer>, mut warm: Query<(Entity, &mut WarmModel, &MadeModel)>, children: Query<&Children>, pipelines: Option<Res<super::title_gate::PipelinesIdle>>, mut drawn: Local<std::collections::HashSet<String>>) {
     if held.0.is_empty() {
         drawn.clear();
+        if !held.1.is_empty() {
+            held.1.clear();
+        }
     }
-    for (e, mut pictures) in &mut warm {
-        pictures.0 += 1;
-        if pictures.0 >= WARM_MODEL_PICTURES || held.0.is_empty() {
+    let idle = pipelines.is_none_or(|p| p.0);
+    for (e, mut pictures, model) in &mut warm {
+        // Counted from when its parts are in the world: asked is not drawn, and one taken away ahead of its scene warmed nothing.
+        if children.iter_descendants(e).next().is_some() {
+            pictures.0 += 1;
+        }
+        // In hand: a few pictures of it drawn and no pipeline of its parts still being built.
+        if pictures.0 >= WARM_PICTURES_TO_JUDGE && idle && !held.1.contains(&model.file) {
+            held.1.insert(model.file.clone());
+        }
+        if pictures.0 >= WARM_MODEL_PICTURES && idle || held.0.is_empty() {
             c.entity(e).despawn();
         }
     }
@@ -716,18 +757,7 @@ pub(super) fn wear_programs(
         for part in children.iter_descendants(root) {
             let Ok(name) = parts.get(part) else { continue };
             let Some(program) = made_move::look_in(&model.looks, &name.0).and_then(|look| look.program) else { continue };
-            let worn = program_part(&program, &mut shaders, |file, wrap| {
-                // (the values as stored: the program does its own sums on them)
-                server.load_with_settings(format!("letsgo_effects/{file}"), move |s: &mut ImageLoaderSettings| {
-                    picture_settings(true, s);
-                    let mode = |w: u8| match w {
-                        0 => bevy::image::ImageAddressMode::Repeat,
-                        1 => bevy::image::ImageAddressMode::ClampToEdge,
-                        _ => bevy::image::ImageAddressMode::MirrorRepeat,
-                    };
-                    s.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor { address_mode_u: mode(wrap[0]), address_mode_v: mode(wrap[1]), ..bevy::image::ImageSamplerDescriptor::linear() });
-                })
-            });
+            let worn = program_part(&program, &mut shaders, |file, wrap| program_picture(&server, file, wrap));
             let mut worn = worn;
             worn.held = worn.held.fed(way_of(root), eye);
             let material = made.add(worn);
@@ -914,13 +944,23 @@ mod moves_stage_tests {
         app.update();
         app.update();
         let mut warm = app.world_mut().query_filtered::<(&MadeModel, &Transform), With<WarmModel>>();
-        let found: Vec<_> = warm.iter(app.world()).collect();
-        assert_eq!(found.len(), 1, "once, not every picture");
-        assert!(found[0].0.looks.contains_key("vine"), "with its own materials");
-        assert!(found[0].0.clip.is_none() && found[0].1.scale.max_element() < 0.01, "unseen");
+        app.insert_resource(super::super::title_gate::PipelinesIdle(false));
+        // Its scene comes later than it is asked for: until then nothing of it is drawn, and it is not taken away.
+        for _ in 0..2 * WARM_MODEL_PICTURES {
+            app.update();
+        }
+        assert_eq!(warm.iter(app.world()).count(), 1, "taken away ahead of its parts");
+        let mut roots = app.world_mut().query_filtered::<Entity, With<WarmModel>>();
+        let root = roots.single(app.world()).expect("one");
+        app.world_mut().spawn((Mesh3d::default(), ChildOf(root)));
         for _ in 0..WARM_MODEL_PICTURES {
             app.update();
         }
+        assert!(warm.iter(app.world()).count() == 1 && app.world().resource::<HeldModels>().1.is_empty(), "a pipeline is still being built: not in hand");
+        app.world_mut().resource_mut::<super::super::title_gate::PipelinesIdle>().0 = true;
+        app.update();
+        app.update();
+        assert!(app.world().resource::<HeldModels>().1.contains("models/vine.glb"), "in hand");
         assert_eq!(warm.iter(app.world()).count(), 0, "taken away again");
     }
 

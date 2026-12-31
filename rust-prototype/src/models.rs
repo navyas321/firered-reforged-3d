@@ -222,6 +222,8 @@ pub(super) struct Model {
     /// Seconds into the physical and the special attack clip (the `Attack` and `Special` clips: the first of each kind the import holds)
     /// at which the attacker lets its move go (Let's Go's own mark: ButuriStart or EffectStart); 0 where the import has no mark.
     attack_release: [f32; 2],
+    /// Every attack clip of the import by its own name, with its own mark's seconds (0 without one).
+    attack_marks: Vec<(String, f32)>,
     /// RD-1: the importer found the kind rideable: its made model carries RideIdle and RideWalk and the player's made model its
     /// rider's motions (tools/letsgo/ride_rule.py). False for an import from before riding, and for everything that is not a kind.
     rideable: bool,
@@ -460,6 +462,10 @@ impl Catalog {
     /// Every kind's attack release (physical, special) in seconds, for the director: only the kinds that have a mark.
     pub(super) fn attack_releases(&self) -> HashMap<String, [f32; 2]> {
         self.0.iter().filter(|(_, m)| m.attack_release != [0.; 2]).map(|(k, m)| (k.clone(), m.attack_release)).collect()
+    }
+    /// Every kind's mark for the clip it plays at each attack number from 30 (`numbered_marks`), for the director.
+    pub(super) fn attack_marks(&self) -> HashMap<String, [f32; 13]> {
+        self.0.iter().filter(|(_, m)| m.attack_release != [0.; 2] || m.attack_marks.iter().any(|(_, s)| *s > 0.)).map(|(k, m)| (k.clone(), numbered_marks(m))).collect()
     }
     /// Pokédex number (0 for people).
     pub(super) fn dex(&self, key: &str) -> u16 {
@@ -3041,6 +3047,12 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         walk_low_m: entry["walk_low_m"].as_f64().map(|h| h.max(0.) as f32),
         throw_release: entry["throw_release"].as_f64().filter(|r| r.is_finite() && *r > 0.).map(|r| r as f32),
         attack_release: attack_release_of(entry),
+        attack_marks: entry["attacks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|a| (a["clip"].as_str().unwrap_or_default().to_owned(), a["hit_s"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32))
+            .collect(),
         extent: entry["extent"].as_f64().filter(|e| e.is_finite() && *e > 0.).unwrap_or(0.) as f32,
         size: match triple(&entry["size_m"]) { [x, y, z] if x > 0. && y > 0. && z > 0. => Vec3::new(x, y, z), _ => Vec3::ZERO },
         rideable: entry["rideable"].as_bool().unwrap_or(false),
@@ -5058,9 +5070,18 @@ pub(super) struct BattleCue {
 /// will hold the others by name (ML-16) and they are found here without a change anywhere else.
 const NAMED_CLIPS: [(&str, usize); 2] = [("Attack", 3), ("Special", 6)];
 
+/// For each attack motion number 30 to 42, the mark of the clip this kind plays for it (BUG-c6de142b): the clip its row names
+/// where the model holds it, else the class clip's (`asked_motion`, as the stage picks the clip).
+fn numbered_marks(m: &Model) -> [f32; 13] {
+    std::array::from_fn(|i| {
+        let (class_clip, name) = asked_motion(30 + i as u32, &m.motions);
+        name.and_then(|n| m.attack_marks.iter().find(|(clip, _)| clip == n)).map_or(m.attack_release[usize::from(class_clip == 6)], |(_, mark)| *mark)
+    })
+}
+
 /// ML-16: the clip a move's attacker plays: the move's own motion BY NAME (its row's `motion`, with the one chain of fall-backs
 /// of move-looks.json), and when the model has none of that chain's named motions, the clip of the move's class as today.
-fn attack_clip(move_id: &str, class_clip: usize) -> usize {
+pub(super) fn attack_clip(move_id: &str, class_clip: usize) -> usize {
     let looks = firered_native_prototype::move_looks::looks();
     let named = looks.row(move_id).and_then(|row| firered_native_prototype::move_looks::motion_clip(row, &|n| NAMED_CLIPS.iter().any(|(name, _)| *name == n)));
     named.and_then(|n| NAMED_CLIPS.iter().find(|(name, _)| *name == n).map(|(_, clip)| *clip)).unwrap_or(class_clip)
@@ -5104,6 +5125,10 @@ mod asked_clip_tests {
         let row = |slots: [usize; 13]| slots.map(|v| if v < 4 { format!("ba20_buturi{:02}", v + 1) } else { format!("ba21_tokusyu{:02}", v - 3) }).to_vec();
         let (pikachu, golem) = (row([1, 4, 1, 1, 0, 0, 1, 1, 4, 5, 4, 4, 4]), row([0, 4, 0, 0, 0, 0, 0, 0, 4, 4, 4, 4, 4]));
         assert_eq!(asked_motion(33, &pikachu), (3, Some("ba20_buturi02")));
+        // BUG-c6de142b: the mark is that clip's own, not the first physical one's.
+        let entry = serde_json::json!({"file": "a.glb", "motions": ["", "", "", "ba20_buturi02"], "attacks": [{"clip": "ba20_buturi01", "kind": "physical", "hit_s": 0.6}, {"clip": "ba20_buturi02", "kind": "physical", "hit_s": 0.9}]});
+        let marks = numbered_marks(&model_from_entry(&entry));
+        assert_eq!((marks[3], marks[0]), (0.9, 0.6));
         assert_eq!(asked_motion(39, &pikachu), (6, Some("ba21_tokusyu02")));
         assert_eq!(asked_motion(38, &golem), (6, Some("ba21_tokusyu01")), "EXPLOSION stays on its own ball");
         assert_eq!(asked_motion(33, &[]), (3, None), "no row: the split");

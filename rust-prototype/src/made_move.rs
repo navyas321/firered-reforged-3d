@@ -2201,12 +2201,17 @@ impl Made {
 
     /// When the user's own attack clip starts.
     pub fn attack_secs(&self, turn: u8) -> f32 {
+        self.attack_step(turn).unwrap_or(0.)
+    }
+
+    /// The moment of hit `turn`'s step that asks the user's attack, seconds into the look; None where no step asks one.
+    pub fn attack_step(&self, turn: u8) -> Option<f32> {
         let (from, to) = self.span(turn);
         let in_look = |s: &&Step| s.who == 0 && s.at >= from && s.at <= to;
         // Without an attack step, a clip asked by an attack's number (30 to 42, those the attack steps name) is the attack.
         let asked = self.steps.iter().filter(in_look).find(|s| s.what == "motion" && ATTACK_MOTIONS.contains(&s.motion));
         let slotted = self.steps.iter().filter(in_look).find(|s| s.what == "clip_slot");
-        self.steps.iter().filter(in_look).find(|s| s.what == "attack_motion").or(slotted).or(asked).map_or(0., |s| (s.at - from) / self.rate)
+        self.steps.iter().filter(in_look).find(|s| s.what == "attack_motion").or(slotted).or(asked).map(|s| (s.at - from) / self.rate)
     }
 
     /// Whether this turn names no clip for its user and either spins it a whole turn or more about the upright, or asks it at its
@@ -2507,6 +2512,13 @@ impl Made {
         let tables: std::collections::BTreeSet<&str> = self.looks.values().flat_map(HashMap::values).filter_map(|l| l.lit.as_ref())
             .flat_map(|l| l.shade_table.as_deref().into_iter().chain(l.gloss.as_deref()).chain([l.glint_table.as_str()])).collect();
         tables.into_iter().collect()
+    }
+
+    /// The pictures its models' own programs read, each with how it lies past its edge.
+    pub fn program_pictures(&self) -> Vec<(&str, [u8; 2])> {
+        let pictures: std::collections::BTreeMap<&str, [u8; 2]> = self.looks.values().flat_map(HashMap::values).filter_map(|l| l.program.as_ref())
+            .flat_map(|p| p.pictures.iter().enumerate().map(|(at, file)| (file.as_str(), p.wraps.get(at).copied().unwrap_or([0, 0])))).collect();
+        pictures.into_iter().collect()
     }
 
     /// Those of them that are a gloss: pictures of colours.
