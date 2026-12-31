@@ -1459,6 +1459,20 @@ mod moves_stage_tests {
         assert!(in_hand);
     }
 
+    /// BUG-5e1a7c13, EARTHQUAKE: the floor model's black dome stood over the lawn, trees and trainer for the pictures the stage
+    /// waited to be drawn. Until the arena has left, its models are drawn too small to be seen, ahead of the eye, so their drawing
+    /// is made ready; then both change in one picture.
+    #[test]
+    fn a_moves_own_stage_is_not_seen_until_the_arena_has_left() {
+        let camera = Transform::from_xyz(3., 2., 5.).looking_at(Vec3::new(0., 1., 0.), Vec3::Y);
+        let place = Transform::from_xyz(1., 0., 2.).with_scale(Vec3::splat(1.3));
+        assert_eq!(until_the_arena_leaves(place, true, true, &camera), place);
+        assert_eq!(until_the_arena_leaves(place, false, false, &camera), place, "no ground of its own: seen as ever");
+        let unseen = until_the_arena_leaves(place, true, false, &camera);
+        assert!((unseen.scale * 1000.).max_element() < 0.1, "{:?}", unseen.scale);
+        assert!((unseen.translation - camera.translation).normalize().dot(*camera.forward()) > 0.999, "in the view, where it is made ready");
+    }
+
     /// A stage that cannot be made whole (a picture that never comes) still takes the arena off at the end of its waiting.
     #[test]
     fn a_stage_that_never_stands_lets_the_arena_go_after_120_pictures_a_choice() {
