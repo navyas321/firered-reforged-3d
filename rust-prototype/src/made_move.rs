@@ -3246,7 +3246,7 @@ impl Made {
                 (far > 1e-8).then(|| (way.map(|v| v / far), far))
             }).flatten();
             let born_as: [f32; 3] = std::array::from_fn(|a| at_keys(&e.size_over, born - (s.at - s.ahead), a + 1, e.size[a]));
-            let flickered = e.flicker.as_ref().map_or(1., |f| f.at(age, r(41)));
+            let flickered = e.flicker.as_ref().map_or(1., |f| f.at(age, r(43)));
             let swells = if e.flicker.as_ref().is_some_and(|f| f.size) { flickered } else { 1. };
             let grown = |a: usize| born_as[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * born_size * scale[a] * UNIT * sized * swells;
             let bright = if e.bright > 0. { e.bright } else { 1. };
@@ -3282,12 +3282,13 @@ impl Made {
                 rgba[3] = worn;
                 [f32::from(e.alpha_erode), fade]
             }) };
-            let cell = e.picture.as_ref().map_or(0, |p| {
+            // The cell a sheet shows now, by its own words and the particle's `chance` number.
+            let cell_by = |p: &Picture, chance: u32| -> u32 {
                 let cells = (p.across * p.down).max(1);
                 // A quarter-turned sheet's cells count from the far end (a reading).
                 let counted = |cell: u32| if p.reversed { cells - 1 - cell } else { cell };
-                let any = (r(8) * cells as f32) as u32 % cells;
-                let from = p.first_random.map(|[low, high]| low + (high - low) * r(8));
+                let any = (r(chance) * cells as f32) as u32 % cells;
+                let from = p.first_random.map(|[low, high]| low + (high - low) * r(chance));
                 counted(if p.fps > 0. {
                     ((from.unwrap_or(0.) * cells as f32) + age * p.fps / 30.) as u32 % cells
                 } else if p.every > 0. && matches!(p.play.as_str(), "clamp" | "loop") {
@@ -3300,17 +3301,21 @@ impl Made {
                 } else {
                     match p.play.as_str() {
                         "held" => p.first % cells,
-                        "random" if p.among > 0 => (r(8) * p.among as f32) as u32 % p.among.min(cells),
+                        "random" if p.among > 0 => (r(chance) * p.among as f32) as u32 % p.among.min(cells),
                         "random" => any,
                         _ if p.frames > 1 => ((t * p.frames as f32) as u32).min(p.frames - 1) % cells,
                         _ => any,
                     }
                 })
-            });
-            // (a worn sheet goes by its own keys, else it shows the first's cell)
+            };
+            let cell = e.picture.as_ref().map_or(0, |p| cell_by(p, 8));
+            // (a worn sheet goes by its own words, with a chance number of its own, else it shows the first's cell)
             let worn_cell = e.picture.as_ref().and_then(|p| p.second.as_deref()).map_or(0, |q| {
-                let cells = (q.across * q.down).max(1);
-                if q.frames_at.is_empty() { cell % cells } else { (at_keys(&q.frames_at, t, 1, 0.).clamp(0., 0.9999) * cells as f32) as u32 }
+                if q.fps > 0. || q.every > 0. || !q.frames_at.is_empty() || q.first_random.is_some() || !q.play.is_empty() {
+                    cell_by(q, 42)
+                } else {
+                    cell % (q.across * q.down).max(1)
+                }
             });
             let spin = e.spin + (r(11) - 0.5) * e.spin_random;
             let way = if r(31) < e.spin_flip { -1. } else { 1. };
@@ -4609,6 +4614,19 @@ mod tests {
         let made = |animated: &str| Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":100,"steps":[{{"at":0,"to":90,"do":"model","handle":1,"file":"a.gfbmdl"}},{{"at":30,"do":"model_state","handle":1,"state":"swing"}},{{"at":50,"do":"model_state","handle":1,"state":"a"}}]}},"files":{{}},"models":{{"a.gfbmdl":"models/a.glb"}},{animated}"states":{{"a.gfbmdl":["a","swing"]}}}}"#)).expect("a made-up move");
         assert_eq!(made(r#""animated":["models/a.glb"],"#).motions_drawn(), [("models/a.glb", 0), ("models/a.glb", 1)]);
         assert!(made("").motions_drawn().is_empty(), "a model with no animation of its own asks for none");
+    }
+
+    /// BUG-5e1a7bf6 (SUPERPOWER's lightning): a second sheet showed the first's cell; it plays by its own words and its own chance.
+    #[test]
+    fn a_worn_sheet_plays_by_its_own_words() {
+        let sheet = |file: &str, more: &str| format!(r#""file":"{file}","across":8,"down":1,"frames":8{more}"#);
+        let loops = r#","play":"loop","every":4,"first_random":[0,1]"#;
+        let of = |second: &str, frame: f32| lone(&format!(r#"{{"count":64,"life":32,"size":[1,1,1],"picture":{{{},"second":{{{}}}}}}}"#, sheet("p", loops), sheet("q", second))).sprites(frame, anchor);
+        let (early, late) = (of(loops, 2.), of(loops, 6.));
+        assert_eq!(early.len(), 64);
+        assert!(early.iter().filter(|s| s.worn_cell != s.cell).count() > 32);
+        assert!(early.iter().zip(&late).all(|(a, b)| b.worn_cell == (a.worn_cell + 1) % 8));
+        assert!(of(r#","play":"held","first":5"#, 2.).iter().all(|s| s.worn_cell == 5));
     }
 
     #[test]

@@ -1214,6 +1214,22 @@ mod cut_tests {
         assert!(super::WGSL.contains("} else if (p.added.w > 0.5 && p.added.w < 1.5) {\n        alpha = clamp((p.first.a + t.a * in.color.a - 1.0) * 2.0, 0.0, 1.0);"));
     }
 
+    /// BUG-5e1a7bf6 (a guard for 92e145270): two grey pictures of one sheet each at its own cell do not meet: the alphas add and the
+    /// colours multiply, so where one alone shows the second colour stands, whole, and where both do the first.
+    #[test]
+    fn two_pictures_that_do_not_meet_show_the_second_colour() {
+        let shown = |one: (f32, f32), two: (f32, f32), first: Vec3, second: Vec3| {
+            let (colour, alpha) = (one.0 * two.0, (one.1 + two.1).min(1.));
+            (second.lerp(first, colour), alpha)
+        };
+        let (first, second) = (Vec3::new(1., 0.9, 0.2), Vec3::new(0.1, 0.1, 0.1));
+        assert_eq!(shown((1., 1.), (0., 0.), first, second), (second, 1.));
+        assert_eq!(shown((1., 1.), (1., 1.), first, second), (first, 1.));
+        assert!(super::WGSL.contains("var t = one * two;"));
+        assert!(super::WGSL.contains("} else if (p.join.x > 0.5) {\n        t.a = min(one.a + two.a, 1.0);"));
+        assert!(super::WGSL.contains("var colour = mix(p.second.rgb, p.first.rgb, t.rgb);"));
+    }
+
     #[test]
     fn a_cut_particle_loses_its_faint_texels_first() {
         assert!(super::WGSL.contains("if (p.added.w > 0.5) {\n        alpha = clamp((p.first.a + t.a - 1.0) * 2.0, 0.0, 1.0);"));

@@ -1353,7 +1353,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let count = ordered.entry((s.file.clone(), s.emitter)).or_default();
         let part = *count;
         *count += 1;
-        let own = s.screen || solid || strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || !emitter.sphere.is_empty() || emitter.mesh.is_some() && !emitter.ice.is_empty() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || emitter.cover || emitter.points_added || emitter.tone > 0. || emitter.signed || s.plus != [0.; 4] || emitter.alpha_ref.is_some() || stated || soft > 0. || s.water.is_some() || (s.screen || s.cut || emitter.alpha_test > 0. || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some() || cover.is_some() || lifted.is_some() || emitter.order != 0 || emitter.picture_power > 0.) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen)) || tied.is_some();
+        let own = s.screen || solid || strip && (second.is_some() || emitter.picture.as_ref().is_some_and(|p| p.second.is_some())) || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || !emitter.sphere.is_empty() || emitter.mesh.is_some() && !emitter.ice.is_empty() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || emitter.cover || emitter.points_added || emitter.tone > 0. || emitter.signed || s.plus != [0.; 4] || emitter.alpha_ref.is_some() || stated || soft > 0. || s.water.is_some() || (s.screen || s.cut || emitter.alpha_test > 0. || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some() || cover.is_some() || lifted.is_some() || emitter.order != 0 || emitter.picture_power > 0.) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen)) || tied.is_some();
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
@@ -2550,6 +2550,29 @@ mod tests {
     }
 
     /// JUMP KICK's crown wears a sheet of eight as its second picture: it is read in one cell, not whole.
+    /// BUG-5e1a7bf6: a strip's and a card's second sheet is read at its own cell, not baked or whole.
+    #[test]
+    fn a_strip_wears_its_second_picture_at_its_own_cell() {
+        use bevy::ecs::system::RunSystemOnce;
+        for strip in [true, false] {
+            let (mut app, depth) = lay_app();
+            app.world_mut().run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
+                mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
+                let picture: made_move::Picture = serde_json::from_str(r#"{"file":"p.png","across":8,"down":1,"frames":8,"second":{"file":"q.png","across":8,"down":1,"frames":8}}"#).unwrap();
+                let files = std::collections::HashMap::from([("bolt".to_string(), vec![made_move::Emitter { picture: Some(picture), ..Default::default() }])]);
+                let strip = if strip { vec![([0.; 3], [1.; 4]), ([0., -1., 0.], [1.; 4])] } else { Vec::new() };
+                let sprite = made_move::Sprite { strip_wide: Vec::new(), dissolve: None, water: None, file_place: None, turn_of: None, file: "bolt".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 2, worn_cell: 5, turn: 0., blend: Blend::Over,
+                    second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip, lie: Some([[1., 1., 0., 0.]; 2]), apart: None, bend: 1., plus: [0.; 4] };
+                let mut made = Made::default();
+                lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
+                    std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
+            }).unwrap();
+            let twos = app.world().resource::<Assets<TwoColour>>();
+            let worn: Vec<_> = twos.iter().map(|(_, m)| m.particle.over_cell).collect();
+            assert_eq!(worn, [Vec4::new(0.625, 0., 0.125, 1.)], "strip {strip}");
+        }
+    }
+
     #[test]
     fn a_worn_sheet_is_read_by_its_cell() {
         use bevy::ecs::system::RunSystemOnce;
