@@ -3753,7 +3753,7 @@ mod view_fade_tests {
         assert!(shader.contains("read_laid(picture, picture_sampler, turned(first, p.turn.x), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy"));
         assert!(shader.contains("var own = select(own_place, second, p.places.y > 0.5);"));
         // On a sheet of cells the game lays everything on the place in the whole sheet: the cell goes in ahead of the turn and the slide.
-        for said in ["fn turned(uv: vec2<f32>, angle: f32) -> vec2<f32> {\n    // places.w", "at = p.cell.xy + uv * p.cell.zw;", "sheet_place(uv, lie, wrap, read)"] {
+        for said in ["let c = vec2<f32>(at.x - 0.5, 0.5 - at.y);", "at = p.cell.xy + uv * p.cell.zw;", "sheet_place(uv, lie, wrap, read)"] {
             assert!(shader.contains(said), "{said}");
         }
         assert!(shader.contains("turned(own, p.turn.y), p.over, p.wrap.zw"));
