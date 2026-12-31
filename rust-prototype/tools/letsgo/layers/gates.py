@@ -474,7 +474,7 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watch
     changed = {c for c, bits in tiles.items() if c in to and any(bit in (0, 1) and bool(bit) != (c not in walked) for bit in bits)}
     ground = {(x, z) for z, row in enumerate(zone.get("cells", ())) for x, c in enumerate(row) if c in ".~"}
     doors = [tuple(s["cell"]) for s in zone["spots"] if s["kind"] == "object" and any(word in str(s.get("model")) for word in PIECES)]
-    out, worn = [], set()
+    out, worn, veiled = [], set(), set()
     while changed:
         piece = [min(changed)]
         changed.discard(piece[0])
@@ -526,6 +526,9 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watch
             gate["cells"] = [list(c) for c in across(cells, ground)]
         if len(piece) > 1 and not row:
             posts(tiles, named, piece, to, ground, walked)
+        if any(c in (hidden or {}) for c in piece):
+            veiled |= {tuple(c) for c in gate["cells"]}
+            gate["veils"] = True      # what it stands before is used only once it is open (test_reach.shut_in)
         opens = []
         for c in sorted(piece):
             if when.get(c) and when[c] not in opens:
@@ -533,4 +536,7 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watch
         if opens:
             gate["opens"] = opens
         out.append(gate)
+    # what stands before a hidden way is the save's to open (`Map::open_held`): a cell named there is the scripts' to set, and FireRed's load
+    # script lays floor where its switch lays the stair's sides, so the doorway stood open until the switch and shut with it
+    named[:] = [n for n in named if (n[2], n[3]) not in veiled]
     return sorted(out, key=lambda g: (g["cells"][0][1], g["cells"][0][0]))

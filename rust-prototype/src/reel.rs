@@ -1217,7 +1217,7 @@ pub(super) fn drive(
         let requests = sounds.sounds.requests();
         let new: Vec<u16> = requests.get(rs.door.seen..).unwrap_or(&[]).iter().filter_map(|r| if let firered_native_prototype::sound::Request::Effect(n) = r { Some(*n) } else { None }).collect();
         rs.door.seen = requests.len();
-        let door = s.game.door_warp.as_ref().map(|d| d.cell).or(s.game.door_exit.as_ref().map(|d| d.cell));
+        let door = s.game.door_warp.as_ref().map(|d| d.cell);
         let t = rs.t;
         for line in rs.door.frame(t, &s.game.map, door, &new) {
             eprintln!("[reel] {line}");
