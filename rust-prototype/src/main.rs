@@ -1935,6 +1935,7 @@ fn update_systems(app: &mut App) {
         .add_systems(Update, (item_balls::set_up, item_balls::draw_while_shown))
         .add_systems(Update, (portraits::update, portraits::box_feed, portraits::box_update))
         .add_systems(Update, cell_screen::seen_where_they_go.after(cell_screen::update))
+        .add_systems(Update, cell_screen::wall_behind_stage.after(cell_screen::update))
         .add_systems(Update, cell_screen::shift_moved.after(cell_screen::update))
         .add_systems(Update, cell_screen::find_players.before(cell_screen::update))
         .add_systems(Update, teleporter_screen::update.after(models::update))
