@@ -1878,7 +1878,14 @@ pub(super) fn program_source(text: &str, inputs: &std::collections::HashMap<Stri
         }
     }
     let (out, given) = if inputs.values().any(|kind| kind == "uv2") { (THIRD_OUT, "Third") } else { ("", "VertexOutput") };
-    format!("{PROGRAM_HEAD}{out}{body}\n@fragment\nfn fragment(in: {given}) -> @location(0) vec4<f32> {{\n    var a: array<vec4<f32>, 8>;\n{fill}    return program(a);\n}}\n")
+    // (a solid part is laid with no regard to what its program ends in: its alpha written whole, or the sky behind it comes through)
+    let solid = "#ifdef SOLID\n    if (true) { return vec4<f32>(program(a).rgb, 1.0); }\n#endif\n";
+    format!("{PROGRAM_HEAD}{out}{body}\n@fragment\nfn fragment(in: {given}) -> @location(0) vec4<f32> {{\n    var a: array<vec4<f32>, 8>;\n{fill}{solid}    return program(a);\n}}\n")
+}
+
+/// The shader defs a part's blend asks of its program's shader.
+pub(super) fn program_defs(blend: &str) -> &'static [&'static str] {
+    if blend == "solid" { &["SOLID"] } else { &[] }
 }
 
 /// The shader of one program text, one for each text: the same text gives the same handle.
@@ -2019,6 +2026,7 @@ impl Material for ProgramPart {
         }
         if let Some(fragment) = descriptor.fragment.as_mut() {
             fragment.shader = key.shader;
+            fragment.shader_defs.extend(program_defs(&key.blend).iter().map(|d| (*d).into()));
             if let Some(Some(target)) = fragment.targets.first_mut() {
                 target.blend = program_blend(&key.blend);
             }
@@ -2077,6 +2085,15 @@ mod program_tests {
         let source = program_source("fn program(a: array<vec4<f32>, 8>) -> vec4<f32> {\n    if (a[5].x != 0.0) { discard; }\n    return a[5];\n}\n", &inputs);
         assert!(source.contains("a[5] = vec4<f32>(in.uv2, in.uv2);") && source.contains("fn fragment(in: Third)") && source.contains("discard;"), "{source}");
         assert!(program_source(TEXT, &places()).contains("fn fragment(in: VertexOutput)"));
+    }
+
+    #[test]
+    fn a_solid_part_writes_alpha_one_whatever_its_program_ends_in() {
+        // CRABHAMMER's claw: its program ends in its picture's red (0.1 on the dark inside), and the day's sky showed through.
+        let source = program_source("fn program(a: array<vec4<f32>, 8>) -> vec4<f32> {\n    return vec4<f32>(0.5, 0.4, 0.3, 0.1);\n}\n", &places());
+        assert!(source.contains("#ifdef SOLID\n    if (true) { return vec4<f32>(program(a).rgb, 1.0); }\n#endif\n    return program(a);\n}\n"), "{source}");
+        assert_eq!(super::program_defs("solid"), ["SOLID"]);
+        assert!(super::program_defs("over").is_empty() && super::program_defs("premultiplied").is_empty());
     }
 
     #[test]
