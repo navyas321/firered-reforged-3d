@@ -481,6 +481,23 @@ def straight(model, placed, prefix, length, tall=1.2):
     return found[0] if found else None
 
 
+def even(model, placed, prefix, length):
+    """The fullest of straights() whose two ends have the same section (top, its crest's and its foot's z) and whose middle rises over neither:
+    laid cell beside cell it reads as one ledge (BUG-5e1a7c73). Where no length has such ends, straight()."""
+    for cut, (middle, low, line) in straights(model, placed, prefix, length, 200):
+        points = [p for f in faced(cut, placed, prefix) for p in f[6]]
+        ends = []
+        for x in (middle - length / 2, middle + length / 2):
+            here = [p for p in points if abs(p[0] - x) < 0.02]
+            if here:
+                top = max(p[1] for p in here)
+                ends.append((top, max(p[2] for p in here if p[1] >= top - 0.05), max(p[2] for p in here)))
+        if (len(ends) == 2 and all(abs(a - b) <= 0.02 for a, b in zip(*ends)) and max(p[1] for p in points) <= ends[0][0] + 0.05
+                and max(p[2] for p in points) <= ends[0][2] + 0.1):
+            return cut, (middle, low, line)
+    return straight(model, placed, prefix, length)
+
+
 def clump(model, placed, prefix):
     """(the model with only one whole clump of the materials whose names begin `prefix`, the middle (x, lowest y, z) it is stood by): the run
     of faces sharing corners with the most of them, and every run whose middle lies inside its box (leaf cards); None with no such face."""
