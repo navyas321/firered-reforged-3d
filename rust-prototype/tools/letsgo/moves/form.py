@@ -39,7 +39,7 @@ def shaken(at=0):
 
 
 def placed():
-    return [who(0), ('node', 'i', 1, 'node'), ('pos', '3', 2, 'pos'), ('rate', 'i', 5, 'rate'), ease(6), ('by_size', 'i', 7, None)]
+    return [who(0), ('node', 'i', 1, 'node'), ('pos', '3', 2, 'pos'), ('rate', 'i', 5, 'rate'), ('by_size', 'i', 7, None), ease(11)]
 
 
 KINDS = [
@@ -128,11 +128,11 @@ KINDS = [
     K('particle_shake', 0x4b, 'ParticleSpMoveShake', shaken()),
     K('particle_to_model', 0x3c, 'DprParticleMoveRelativeModel', [('model', 'i', 0, 'grpNo')], True),
     K('particle_follow_model', 0x44, 'DprParticleFollowModel', [('model', 'i', 0, 'grpNo'), ('on_pos', 'i', 9, 'isPos'), ('on_turn', 'i', 10, 'isRot'),
-                                                                ('on_scale', 'i', 11, 'isScl'), ('offset', '3', 12, 'pos')], True),
+                                                                ('on_scale', 'i', 11, 'isScl'), ('offset', '3', 12, 'pos'), ('turn', '3', 15, 'rot')], True),
     # A model that goes with another (ASSURANCE's hands with a point that is not drawn), and one sent to another's place
     # (GRASS KNOT's grass).
     K('model_follow_model', None, 'DprModelFollowModel', [('model', 'i', 0, 'grpNo'), ('on_pos', 'i', 9, 'isPos'), ('on_turn', 'i', 10, 'isRot'),
-                                                         ('on_scale', 'i', 11, 'isScl'), ('offset', '3', 12, 'pos')], True),
+                                                         ('on_scale', 'i', 11, 'isScl'), ('offset', '3', 12, 'pos'), ('turn', '3', 15, 'rot')], True),
     K('model_to_model', None, 'DprModelFollowModelMove', [('model', 'i', 0, 'grpNo')], True),
     # The screen's colours turned over (THROAT CHOP). Its other figures are read only where they change nothing (bd.py).
     K('screen_correct', None, 'EffColorCorrectionSet', [('inversion', 'f', 0, 'inversion')], True),

@@ -10,6 +10,7 @@ from PIL import Image, ImageChops, ImageDraw
 REPEAT = 0.25      # the sheet's picture over a cell: one picture over four
 FROST = 0.14       # cells: how wide the strip along the ice's edge
 SIZE = 256
+SNOWED = 'icefall_cave_'      # the places FireRed draws icy: snow on their high ground, a pale ice floor below (BUG-5e1a7c4b)
 # Let's Go's own numbers for the rim light of Lorelei's room's pillars, and the emission its cave crystals are drawn with
 RIM = dict(RimLight_Min=0.37, RimLight_Max=0.67, RimLight_Strength=0.4)
 RIM_COLOUR = (0.89, 0.89, 0.89, 1.0)
@@ -65,6 +66,18 @@ def snow_picture():
         draw.point((rng.randrange(SIZE), rng.randrange(SIZE)), fill=rng.randrange(120, 256))
     out = Image.composite(Image.new('RGB', drifts.size, (196, 216, 236)), Image.new('RGB', drifts.size, (232, 240, 248)), drifts)
     return Image.composite(Image.new('RGB', out.size, (255, 255, 255)), out, grain).convert('RGBA')
+
+
+def floor_picture():
+    """The floor of an ice cave as FireRed draws it: a pale lavender ice, small flecks, no streak, darker than the snow above it and less blue
+    than the thin sheet."""
+    rng = random.Random(19)
+    out = Image.new('RGB', (SIZE, SIZE), (188, 190, 226))
+    draw = ImageDraw.Draw(out)
+    for _ in range(520):
+        x, y, wide = rng.randrange(SIZE), rng.randrange(SIZE), rng.randrange(2, 5)
+        draw.ellipse((x, y, x + wide, y + wide), fill=rng.choice(((174, 178, 216), (180, 184, 220), (204, 206, 236))))
+    return out.convert('RGBA')
 
 
 def frost_picture():
@@ -153,8 +166,8 @@ def material(snow=False):
                _entry('ice_frost', [('Texture01', 'ice_frost')], cut=True)]
     pictures = dict(ice_made=sheet_picture(), ice_glow=glow_picture(), ice_frost=frost_picture())
     if snow:
-        entries.append(_entry('ice_snow', [('Texture01', 'ice_snow')]))
-        pictures['ice_snow'] = snow_picture()
+        entries += [_entry(name, [('Texture01', name)]) for name in ('ice_snow', 'ice_floor')]
+        pictures.update(ice_snow=snow_picture(), ice_floor=floor_picture())
     model, settings = _model(entries)
     return model, settings, pictures
 

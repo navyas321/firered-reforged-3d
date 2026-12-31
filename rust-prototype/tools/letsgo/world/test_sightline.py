@@ -228,17 +228,19 @@ def test_the_named_edge_cells_are_seen(name, cells, monkeypatch):
 
     import game_files
     import make_zone
+    import standing_world
     world = os.path.join(game_files.named('FIRERED_STANDING_WORLD'), 'assets', 'letsgo', 'world')
-    path = os.path.join(world, 'zones', name + '.json')
-    if not os.path.isfile(path):
-        pytest.skip('no standing world')
-    with open(path, encoding='utf-8') as f:
-        zone = json.load(f)
-    with open(os.path.join(world, 'models', name + '.json'), encoding='utf-8') as f:
-        placed = json.load(f)['pieces']
-    monkeypatch.setattr(make_zone, 'write', lambda *a: None)
-    out = make_zone.viewed_over_houses(world, name, zone, placed, lambda line: None)
-    drawn = sightline.Drawn(sightline.drawn_of(make_zone.drawn_around(world, name, zone, placed)))
+    with standing_world.reading(world):      # never halfway through a run's swap
+        path = os.path.join(world, 'zones', name + '.json')
+        if not os.path.isfile(path):
+            pytest.skip('no standing world')
+        with open(path, encoding='utf-8') as f:
+            zone = json.load(f)
+        with open(os.path.join(world, 'models', name + '.json'), encoding='utf-8') as f:
+            placed = json.load(f)['pieces']
+        monkeypatch.setattr(make_zone, 'write', lambda *a: None)
+        out = make_zone.viewed_over_houses(world, name, zone, placed, lambda line: None)
+        drawn = sightline.Drawn(sightline.drawn_of(make_zone.drawn_around(world, name, zone, placed)))
     for c in cells:
         feet = sightline.feet_of(c, zone.get('heights'))
         box = sightline.taken(out['cameras'], c)
