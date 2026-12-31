@@ -21,6 +21,11 @@ const MB_CAVE_DOOR: u16 = 0x60;
 /// The sound of the push (SE_M_STRENGTH).
 pub const PUSH_SOUND: &str = "SE_M_STRENGTH";
 
+/// The pace (cells a second) RED walks in place at while he pushes (Task_BumpBoulder: in place for as long as the thing walks); None else.
+pub fn push_pace(game: &Game) -> Option<f32> {
+    (game.pushing > 0).then(|| crate::gait::step_pace(1.0, u16::from(PUSH_FRAMES)))
+}
+
 impl Game {
     /// TryPushBoulder for the step `d` the player takes into the cell ahead: true, and the push begun (`pending_push` names the boulder's
     /// cell and the way; the player faces it and walks in place for PUSH_FRAMES), when STRENGTH is on, a boulder stands still there, and its

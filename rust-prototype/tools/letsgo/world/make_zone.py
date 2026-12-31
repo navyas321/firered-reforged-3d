@@ -2356,6 +2356,14 @@ def flat_ledges(zone, made):
             if c in ways and (x, z) not in held and not steps_down(zone, (x, z), HOPS[LEDGE_WAYS[ways[c]][1]][0])]
 
 
+def switch_piece(pieces, zone):
+    """FireRed's switch in the floor: Let's Go's own plate where the zone has one, ours where it has none; a place Let's Go lacks draws the
+    round mark FireRed does (BUG-5e1a7c76)."""
+    if not zone.get('source') and zone.get('floor'):      # its floor is FireRed's own, painted by us
+        return pieces.by_rule('round_mark')
+    return pieces.plate(zone['zone']) or pieces.by_rule('floor_switch')
+
+
 def ledged(zone, asked):
     """The zone's rows with a made ledge marked on each `ledges` row of its layer whose ground is flat (a step of Let's Go's own is its
     ledge already, and a cell that is not plain ground is left as it is)."""
@@ -7249,7 +7257,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
             made = pieces.by_rule('wall_screen')      # BUG-5e1a7bd8: Let's Go's own pane alone is a bare dark square
         elif behavior in made_furniture.MADE_BY_RULE:
             kind = made_furniture.MADE_BY_RULE[behavior]      # a switch where Let's Go has no plate is a copy of the zone's own plate
-            made = kind == 'floor_switch' and pieces.plate(zone['zone']) or pieces.by_rule(kind)
+            made = switch_piece(pieces, zone) if kind == 'floor_switch' else pieces.by_rule(kind)
         else:
             source = pair or made_furniture.source(behavior, (x, z), zone, furnished, bool(stands_at.get(((x, z), behavior), {}).get('hang')))
             if source is None and behavior == made_furniture.acts.COMPUTER:

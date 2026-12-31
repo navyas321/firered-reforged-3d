@@ -93,6 +93,20 @@ def pitch_of(room, walked, view, views):
             return at(step)
 
 
+def _faced(layers, walked):
+    """[{the cells a sign, a thing or an act of the layers is faced from}]; a warp and a trigger are stood on. A person nobody walks beside
+    stands behind a counter: he is talked to from two cells off (BUG-5e1a7b85's reach red: CELADON RESTAURANT's cook)."""
+    out = []
+    for layer in layers:
+        on = [(k, c, None) for k, c in layer.get('cells', {}).items() if not k.startswith(('warp:', 'trigger:'))]
+        for name, (x, z), behavior in on + [('', a['cell'], a.get('behavior')) for a in layer.get('acts', [])]:
+            sides = {(x, z + 1)} if behavior in stood.NORTH else {(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)}
+            if name.startswith('npc:') and not sides & walked:
+                sides = {(x + 2, z), (x - 2, z), (x, z + 2), (x, z - 2)}
+            out.append(sides)
+    return out
+
+
 def cells(zone, layers, drawn, views):
     """The cell rows of `zone` with those cells shut, and the cells. `drawn`: [(material, (n, 3, 3) triangles in the zone's cells)];
     `views`: dress.json's `views`; the zone's `middle_shut`: its walked cells whose middle Let's Go's collision holds."""
@@ -106,10 +120,13 @@ def cells(zone, layers, drawn, views):
     view = view_of(views, layers[0].get('firered', ''))
     pitch = pitch_of(room, sorted(walked), view, views)
     named = unseen.held(layers, zone) | {tuple(s['cell']) for s in zone.get('spots', [])}
+    faced = _faced(layers, walked)      # what A is pressed on keeps a cell to press it from: the layers are written already (R15)
     shut = []
     for x, z in asked:
         own = boxed(zone.get('cameras', []), x + .5, z + .5) or (pitch, view[1])
         if (x, z) in named or not all(room.covered((x, z), own[0], own[1], up) for up in (LOW, MIDDLE_LINE, TOP)):
+            continue
+        if any((x, z) in sides and not sides & (walked - {(x, z)}) for sides in faced):
             continue
         if stood._pieces(walked - {(x, z)}) > stood._pieces(walked):
             continue

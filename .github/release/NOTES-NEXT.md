@@ -40,3 +40,5 @@ Setup makes Icefall Cave's four floors to the end again, and rooms, the turned s
 - Altering Cave's rubble and boulders are pale, as FireRed draws them.
 - Walking into a house, the view no longer jumps across the town for a moment before the screen goes dark.
 - In the Rocket Warehouse the floor arrows the switch turns show one arrow each, turned the right way.
+- Battles on MT. EMBER's and NAVEL ROCK's summits are fought on rock under the sky, not on grass among trees.
+- By the S.S. ANNE the truck rolls as RED pushes it, starting slowly and coming to rest with a little dust, and the statue under it is there from the start.
