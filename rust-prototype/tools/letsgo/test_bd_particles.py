@@ -1,6 +1,11 @@
 """A field effect's part takes a colour picture: a flow map (`_n`) holds how the other pictures move, red and green only, and drawn as
 the colour it makes a yellow sheet."""
-from moves import bd_particles
+import json
+import os
+
+import pytest
+
+from moves import bd_particles, made
 
 
 def _tree(*names):
@@ -386,6 +391,48 @@ def test_a_noise_remap_is_said_and_its_field_still_drifts():
     assert 'noise' in made and 'noise remap' in made.get('unread', ()) and not bd_particles.holds('noise remap')
 
 
+
+
+def test_a_dissolve_on_a_sheet_reads_its_further_pictures_once_a_card(monkeypatch):
+    """FLAME WHEEL's `fire_plus` (BUG-5e1a7c56): the first picture is a sheet of 8 cells and the material draws the others 8 times
+    across. Unity's coordinates are the cell's there, so 8 times is once a card; read at the card's own they combed it into stripes."""
+    from types import SimpleNamespace
+    import bdsp_unity
+    from PIL import Image
+    go = dict(m_PathID=2)
+    xyzw = lambda x=0.0, y=0.0: dict(x=x, y=y, z=0.0, w=0.0)
+    envs = [['_Texture%d' % i, dict(m_Texture=dict(m_PathID=i + 1, name=n), m_Scale=dict(x=8 if i else 1, y=1))] for i, n in enumerate(('water', 'cloud', 'flow'))]
+    numbers = dict(_MultiTextureMode=6, _ColorTextureExpression=1)
+    obj = lambda i, tree: SimpleNamespace(path_id=i, tree=tree)
+    held = {'GameObject': [obj(2, dict(m_Name='fire_plus'))], 'Transform': [],
+            'MonoBehaviour': [obj(5, dict(m_GameObject=go, _UvRotation=[xyzw()] * 3, _UvScale0=[xyzw(1, 1), xyzw(8, 1), xyzw(8, 1)],
+                                          _UvScroll1=[xyzw(), xyzw(), xyzw(0, 1.0)]))],
+            'ParticleSystemRenderer': [obj(12, dict(m_GameObject=go, m_RenderMode=0, m_Materials=['worn']))],
+            'ParticleSystem': [obj(22, dict(m_GameObject=go, UVModule=dict(enabled=True, tilesX=8, tilesY=1)))]}
+    worn = obj(30, dict(m_ValidKeywords=['_COMBINER_DISSOLVE_TEX01_COL_MULTI'], m_SavedProperties=dict(m_TexEnvs=envs, m_Floats=numbers, m_Colors=[])))
+
+    class Bundles:
+        def __init__(self, files):
+            pass
+
+        def of_type(self, kind):
+            return held.get(kind, [])
+
+        def typetree(self, o):
+            return o.tree
+
+        def ref(self, holder, pointer):
+            if pointer == 'worn':
+                return worn
+            return SimpleNamespace(read=lambda: SimpleNamespace(m_Name=pointer['name'], image=Image.new('RGBA', (4, 4)), m_ColorSpace=1))
+
+    monkeypatch.setattr(bdsp_unity, 'Bundles', Bundles)
+    monkeypatch.setattr(bd_particles, 'emitter', lambda name, t, *rest: {'name': name, 'combine': 'dissolve'})
+    monkeypatch.setattr(bd_particles, 'fires', lambda made: True)
+    monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
+    images = {}
+    part = bd_particles.read(b'prefab', images=images)[0]
+    assert (part['apart'][0], part['further'][0]) == ('cloud-read', 'flow-read'), part
 def test_a_dissolve_names_its_three_pictures_each_at_its_place(monkeypatch):
     """`dissolve_tex01_col_multi` reads three pictures: the second's colours and the third's red as they are stored, each at its
     controller slot's place."""
@@ -428,3 +475,151 @@ def test_a_dissolve_names_its_three_pictures_each_at_its_place(monkeypatch):
     assert (part['apart'][0], part['further'][0]) == ('cloud-read', 'flow-read') and {'cloud-read', 'flow-read'} <= set(images)
     assert part['places'] == [{}, {'times': [8.0, 1.0]}, {'times': [8.0, 1.0], 'slide': [0.0, -1.0]}] and part['places_by_life'] is True
     assert len(part['wraps']) == 3
+
+
+@pytest.mark.parametrize('bound', [(0, 2), (0,), (1, 2), ()])
+def test_a_dissolving_part_with_a_picture_not_bound_reads_the_shaders_white(monkeypatch, bound):
+    """BUG-5e1a7c4e: GIGA IMPACT, MOONLIGHT, WEATHER BALL and THROAT CHOP were dropped whole. `FxSystem/Particle` says `white` for
+    each of `_Texture0` to `_Texture2` that its material leaves empty, so the part is drawn with white there."""
+    from types import SimpleNamespace
+    import bdsp_unity
+    from PIL import Image
+    go = dict(m_PathID=2)
+    xyzw = lambda x=0.0, y=0.0: dict(x=x, y=y, z=0.0, w=0.0)
+    envs = [['_Texture%d' % i, dict(m_Texture=dict(m_PathID=i + 1 if i in bound else 0, name=n), m_Scale=dict(x=1, y=1))]
+            for i, n in enumerate(('water', 'cloud', 'flow'))]
+    obj = lambda i, tree: SimpleNamespace(path_id=i, tree=tree)
+    held = {'GameObject': [obj(2, dict(m_Name='disolv_ring'))], 'Transform': [],
+            'MonoBehaviour': [obj(5, dict(m_GameObject=go, _UvRotation=[xyzw()] * 3, _UvScale0=[xyzw(1, 1)] * 3))],
+            'ParticleSystemRenderer': [obj(12, dict(m_GameObject=go, m_RenderMode=0, m_Materials=['worn']))],
+            'ParticleSystem': [obj(22, dict(m_GameObject=go))]}
+    worn = obj(30, dict(m_ValidKeywords=['_COMBINER_DISSOLVE_TEX01_COL_MULTI'],
+                        m_SavedProperties=dict(m_TexEnvs=envs, m_Floats=dict(_ColorTextureExpression=1), m_Colors=[])))
+
+    class Bundles:
+        def __init__(self, files):
+            pass
+
+        def of_type(self, kind):
+            return held.get(kind, [])
+
+        def typetree(self, o):
+            return o.tree
+
+        def ref(self, holder, pointer):
+            if pointer == 'worn':
+                return worn
+            assert pointer['m_PathID'], 'an empty slot names nothing to read'
+            return SimpleNamespace(read=lambda: SimpleNamespace(m_Name=pointer['name'], image=Image.new('RGBA', (4, 4)), m_ColorSpace=1))
+
+    monkeypatch.setattr(bdsp_unity, 'Bundles', Bundles)
+    monkeypatch.setattr(bd_particles, 'emitter', lambda name, t, *rest: {'name': name, 'combine': 'dissolve'})
+    monkeypatch.setattr(bd_particles, 'fires', lambda made: True)
+    monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
+    images = {}
+    part = bd_particles.read(b'prefab', images=images)[0]
+    assert 'unread' not in part
+    for slot, name in enumerate((part['texture'], part['apart'][0], part['further'][0])):
+        if slot in bound:
+            assert 'white' not in name
+        else:
+            assert images[name].convert('RGBA').getcolors() == [(images[name].width * images[name].height, (255, 255, 255, 255))]
+    assert len(part['wraps']) == 3
+
+
+@pytest.mark.skipif(not os.environ.get('FIRERED_BD_ROMFS'), reason='FIRERED_BD_ROMFS is not set')
+def test_the_four_moves_whose_rings_leave_a_picture_unbound_are_made(tmp_path):
+    """BUG-5e1a7c4e on Brilliant Diamond's own files: none of the four is left out."""
+    made.make_bd_from(os.environ['FIRERED_BD_ROMFS'], str(tmp_path), moves=(416, 236, 311, 675))
+    for number in (416, 236, 311, 675):
+        with open(tmp_path / 'made' / ('%d.json' % number), encoding='utf-8') as f:
+            held = json.load(f)
+        assert not [e['name'] for emitters in held['files'].values() for e in emitters if 'dissolve' in ''.join(e.get('unread', ()))], number
+
+
+def test_a_child_that_takes_its_parents_size_is_that_many_times_it():
+    """BUG-5e1a7c55 (PERISH SONG): Unity multiplies the child's start size by the parent's, in metres."""
+    parent = dict(name='note', size=[40.0, 40.0, 40.0])
+    for inherit, want in ((['colour', 'size'], [20.0, 20.0, 20.0]), (['colour'], [50.0, 50.0, 50.0])):
+        tree = dict(SubModule=dict(enabled=True, subEmitters=[dict(emitter=dict(m_PathID=2), type=0, properties=(1 if 'colour' in inherit else 0) | (2 if 'size' in inherit else 0))]))
+        child = dict(name='chip', size=[50.0, 50.0, 50.0], count=1)
+        bd_particles.children([(1, tree, dict(parent, count=1)), (2, {}, child)])
+        assert child['size'] == want and child['born_of']['inherit'] == inherit, child
+
+
+def _turning(**axes):
+    from test_move_particles import constant, system
+    t = system()
+    t['RotationModule'] = dict(enabled=True, separateAxes=True, curve=constant(0.0), x=constant(0.0), y=constant(0.0), **{})
+    t['RotationModule'].update(axes)
+    return bd_particles.emitter('made', t)
+
+
+def _by_curve(scalar, keys, low=None):
+    curve = lambda ks: {'m_Curve': [{'time': t, 'value': v} for t, v in ks]}
+    out = {'minMaxState': 2 if low else 1, 'scalar': scalar, 'minScalar': scalar, 'maxCurve': curve(keys)}
+    if low:
+        out['minCurve'] = curve(low)
+    return out
+
+
+def test_a_turn_over_life_by_a_curve_keeps_its_curve():
+    """BUG-5e1a7c35 (EARTH POWER's slabs turned all their life): the file's curve stops them at a quarter of it."""
+    e = _turning(x=_by_curve(1.74533, [(0, 1), (0.25, 0)]))
+    assert e['spin_across'][0] == [0.0582, 0.0]
+    x, y = e['spin_across_keys']
+    assert x[0] == [0, 1] and x[-1] == [0.25, 0] and not y and 'spin_keys' not in e
+
+
+def test_a_curve_that_is_nothing_turns_nothing():
+    e = _turning(y=_by_curve(5.0, [(0, 0), (1, 0)]))
+    assert 'spin_across' not in e and 'spin_across_keys' not in e
+
+
+def test_a_curve_under_nothing_turns_the_other_way():
+    e = _turning(curve=_by_curve(11.5, [(0, -1), (0.15, 0)]))
+    assert e['spin'] == round(11.5 / 30, 4) and e['spin_keys'][0] == [0, -1]
+
+
+def test_a_turn_between_two_curves_keeps_both():
+    e = _turning(x=_by_curve(5.236, [(0, 1), (0.25, 0)], low=[(0, 0.5), (0.25, 0)]))
+    assert e['spin_across_keys'][0] == [[0, 1], [0.25, 0]] and e['spin_across_keys_low'][0] == [[0, 0.5], [0.25, 0]]
+
+
+def test_a_turn_by_one_number_or_between_two_is_as_today():
+    for curve in ({'minMaxState': 0, 'scalar': 6.0, 'minScalar': 6.0}, {'minMaxState': 3, 'scalar': 6.0, 'minScalar': -6.0}):
+        e = _turning(x=curve)
+        assert 'spin_across_keys' not in e and 'spin_keys' not in e and e['spin_across'][0][0 if curve['minMaxState'] == 0 else 1] > 0
+
+
+def test_the_turns_keys_are_drawn_words():
+    words = {'spin_keys': [[0, 1]], 'spin_keys_low': [[0, 1]], 'spin_across_keys': [[[0, 1]], []], 'spin_across_keys_low': [[[0, 1]], []]}
+    assert made.lacks({'steps': [{'do': 'particle', 'file': 'f'}], 'unread': []}, {'f': [words]}, {}) == []
+
+
+def _circle(mode, bursts=(8,)):
+    from test_move_particles import constant, system
+    t = system()
+    t['EmissionModule']['m_Bursts'] = [{'time': 0.1 * i, 'countCurve': constant(float(n)), 'cycleCount': 1, 'repeatInterval': 0.1} for i, n in enumerate(bursts)]
+    t['ShapeModule'] = dict(enabled=True, type=10, radius={'value': 100.0}, arc={'value': 360.0, 'mode': mode}, m_Scale={'x': 1, 'y': 1, 'z': 1})
+    return bd_particles.emitter('made', t)
+
+
+def test_a_burst_spread_evenly_round_its_circle_says_its_parts():
+    """BUG-5e1a7c35: Unity's arc mode 3 (BurstSpread) stands a burst's particles at equal steps."""
+    assert _circle(3)['parts'] == 8 and _circle(3, (8, 8))['parts'] == 8
+    assert 'parts' not in _circle(0) and 'parts' not in _circle(3, (1,))
+    uneven = _circle(3, (8, 5))
+    assert 'parts' not in uneven and 'arc spread' in uneven['unread']
+    assert bd_particles.holds('arc spread') is False
+
+
+@pytest.mark.skipif(not os.environ.get('FIRERED_BD_ROMFS'), reason='FIRERED_BD_ROMFS is not set')
+def test_earth_powers_slabs_stand_evenly_and_stop_turning(tmp_path):
+    """BUG-5e1a7c35 on Brilliant Diamond's own files: eight and sixteen slabs in equal parts, their turn ended at a quarter."""
+    made.make_bd_from(os.environ['FIRERED_BD_ROMFS'], str(tmp_path), moves=(414,))
+    with open(tmp_path / 'made' / '414.json', encoding='utf-8') as f:
+        held = json.load(f)
+    rows = {e['name']: e for emitters in held['files'].values() for e in emitters}
+    assert (rows['gloundpillar']['parts'], rows['gloundpillar_Copy1']['parts']) == (8, 16)
+    assert rows['gloundpillar']['spin_across_keys'][0][-1] == [0.25, 0.0]

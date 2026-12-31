@@ -557,6 +557,7 @@ mod moves_stage_tests {
         world.run_system_once(pose).expect("it runs");
         assert_eq!(world.get::<Visibility>(root), Some(&Visibility::Hidden), "its movement is not read yet");
         world.resource_mut::<Assets<AnimationClip>>().insert(&handle, AnimationClip::default()).expect("the clip");
+        world.spawn(ChildOf(root));
         world.run_system_once(pose).expect("it runs");
         assert_eq!(world.get::<Visibility>(root), Some(&Visibility::Inherited));
     }
@@ -781,7 +782,9 @@ pub(super) fn pose(
         }
         let Some((graph, node, clip)) = &model.clip else { continue };
         // Never drawn without its movement: unposed, VINE WHIP's vine was a stiff stick (BUG-5e1a7b7e).
-        c.entity(root).try_insert(if clips.contains(clip) { Visibility::Inherited } else { Visibility::Hidden });
+        // Nor ahead of its nodes, which the scene brings after the pass that spawned it: this pass poses them as it shows them.
+        let posed = clips.contains(clip) && children.iter_descendants(root).next().is_some();
+        c.entity(root).try_insert(if posed { Visibility::Inherited } else { Visibility::Hidden });
         let secs = within(model.secs, clips.get(clip).map(|c| c.duration()));
         for part in children.iter_descendants(root) {
             let Ok((mut player, worn)) = players.get_mut(part) else { continue };
@@ -1426,7 +1429,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let count = ordered.entry((s.file.clone(), s.emitter)).or_default();
         let part = *count;
         *count += 1;
-        let own = s.screen || solid || strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || !emitter.sphere.is_empty() || emitter.mesh.is_some() && !emitter.ice.is_empty() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || emitter.cover || emitter.points_added || emitter.tone > 0. || emitter.signed || s.plus != [0.; 4] || emitter.alpha_ref.is_some() || stated || soft > 0. || s.water.is_some() || (s.screen || s.cut || emitter.alpha_test > 0. || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some() || cover.is_some() || lifted.is_some() || emitter.order != 0 || emitter.picture_power > 0.) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen)) || tied.is_some();
+        let own = s.screen || solid || strip && (second.is_some() || emitter.picture.as_ref().is_some_and(|p| p.second.is_some())) || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || !emitter.sphere.is_empty() || emitter.mesh.is_some() && !emitter.ice.is_empty() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || emitter.cover || emitter.points_added || emitter.tone > 0. || emitter.signed || s.plus != [0.; 4] || emitter.alpha_ref.is_some() || stated || soft > 0. || s.water.is_some() || (s.screen || s.cut || emitter.alpha_test > 0. || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some() || cover.is_some() || lifted.is_some() || emitter.order != 0 || emitter.picture_power > 0.) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen)) || tied.is_some();
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
@@ -1478,7 +1481,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let turn = Vec4::new(f32::from(stands[12]) / 64., f32::from(stands[13]) / 64., f32::from(stands[14]) / 64., f32::from(u8::from(card)));
                     let [across, down] = picture.third_wraps();
                     let third_wrap = under.map_or(Vec4::ZERO, |t| Vec4::new(across, down, t.joined(), past_one(t.joined_colour(), s.screen)));
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, s.dissolve.map_or_else(|| if worn_as[0] > 0 || emitter.ice.len() == 4 { f32::from(worn_as[1]) / 64. } else { 1. }, |d| d.1)), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if s.dissolve.is_some() { 5. } else if emitter.ice.len() == 4 { 4. } else if light.is_some() { 3. } else { f32::from(combine as u8) }, if s.screen { 2. } else { 0. }, emitter.alpha_ref.map_or_else(|| f32::from(worn_as[0].max(u8::from(s.cut))), |r| -r)), lie: one, over, wrap, join: Some(joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none()))).map(|j| Vec4::new(j.x, past_one(j.y, s.screen), j.z, j.w)).unwrap_or_default() + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), f32::from(u8::from(emitter.signed))), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), emitter.picture_power), places: at_second(places) + Vec4::new(0., 0., sphere_place(&emitter.sphere), 0.), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap, plus: Vec4::from(s.plus), kill: Vec4::new(emitter.alpha_test, f32::from(u8::from(emitter.points_added)), f32::from(u8::from(emitter.cover)), emitter.tone), norml: Vec4::new(emitter.rim[0], emitter.rim[1], f32::from(u8::from(emitter.normal)), 0.), dis: s.dissolve.map_or(Vec4::ZERO, |([j, k, m], _, own)| Vec4::new(j, k, m, own)), water_x: s.water.map_or(Vec4::ZERO, |w| w[0].into()), water_z: s.water.map_or(Vec4::ZERO, |w| w[1].into()), water_y: s.water.map_or(Vec4::ZERO, |w| w[2].into()), over_cell };
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, s.dissolve.map_or_else(|| if worn_as[0] > 0 || emitter.ice.len() == 4 { f32::from(worn_as[1]) / 64. } else { 1. }, |d| d.1)), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if s.dissolve.is_some() { 5. } else if emitter.ice.len() == 4 { 4. } else if light.is_some() { 3. } else { f32::from(combine as u8) }, if s.screen { 2. } else { 0. }, emitter.alpha_ref.map_or_else(|| f32::from(worn_as[0].max(u8::from(s.cut))), |r| -r)), lie: one, over, wrap, join: Some(joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none()))).map(|j| Vec4::new(j.x, past_one(j.y, s.screen), j.z, j.w)).unwrap_or_default() + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), f32::from(u8::from(emitter.signed))), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), emitter.picture_power), places: at_second(places) + Vec4::new(0., 0., sphere_place(&emitter.sphere), 0.), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap, plus: Vec4::from(s.plus), kill: Vec4::new(emitter.alpha_test, f32::from(u8::from(emitter.points_added)), f32::from(u8::from(emitter.cover)), emitter.tone), norml: Vec4::new(emitter.rim[0], emitter.rim[1], f32::from(u8::from(emitter.normal)), 0.), dis: s.dissolve.map_or(Vec4::ZERO, |([j, k, m], _, own)| Vec4::new(j, k, m, own)), water_x: s.water.map_or(Vec4::ZERO, |w| w[0].into()), water_z: s.water.map_or(Vec4::ZERO, |w| w[1].into()), water_y: s.water.map_or(Vec4::ZERO, |w| w[2].into()), over_cell, lit_rim: emitter.lit_rim.map_or(Vec4::ZERO, Vec4::from) };
                     TwoColour { particle, picture: image, worn, shine, last, through: s.through, blend: s.blend, depth: depth.clone(), order: 0. }
             };
             let over_its_set = ADDED_LAST && s.screen && matches!(s.blend, Blend::Add | Blend::Screen)
@@ -1935,6 +1938,43 @@ mod tests {
         assert_eq!(wide, [1., 2., 4.]);
     }
 
+    /// BUG-5e1a7b7e: the scene's nodes come after the pass that spawns the model, and the model showed one picture at its rest
+    /// pose (VINE WHIP's vine a stiff stick). It shows in the pass that first poses it, never ahead of it.
+    #[test]
+    fn a_models_first_picture_is_its_clips_pose_never_its_rest() {
+        use bevy::prelude::*;
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = bevy::ecs::world::World::new();
+        let mut clips = Assets::<AnimationClip>::default();
+        let mut clip = AnimationClip::default();
+        clip.set_duration(1.5);
+        let clip = clips.add(clip);
+        world.insert_resource(clips);
+        world.init_resource::<Assets<super::Glow>>();
+        let (graph, node) = AnimationGraph::from_clip(clip.clone());
+        let graph = Assets::<AnimationGraph>::default().add(graph);
+        let model = world.spawn(super::MadeModel { handle: 0, file: "vine.glb".into(), motion: 0, clip: Some((graph, node, clip)), secs: 0.25, looks: Default::default() }).id();
+        world.run_system_once(super::pose).expect("the system runs");
+        assert_eq!(world.get::<Visibility>(model), Some(&Visibility::Hidden), "its nodes are not in yet");
+        let part = world.spawn((AnimationPlayer::default(), ChildOf(model))).id();
+        world.run_system_once(super::pose).expect("the system runs");
+        assert_eq!(world.get::<Visibility>(model), Some(&Visibility::Inherited));
+        assert_eq!(world.get::<AnimationPlayer>(part).expect("its player").animation(node).expect("posed as it shows").seek_time(), 0.25);
+    }
+
+    /// The guard of the test above: a model with no clip waits for nothing and is shown at once.
+    #[test]
+    fn a_model_with_no_clip_is_shown_at_once() {
+        use bevy::prelude::*;
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = bevy::ecs::world::World::new();
+        world.insert_resource(Assets::<AnimationClip>::default());
+        world.init_resource::<Assets<super::Glow>>();
+        let model = world.spawn((super::MadeModel { handle: 0, file: "box.glb".into(), motion: 0, clip: None, secs: 0., looks: Default::default() }, Visibility::default())).id();
+        world.run_system_once(super::pose).expect("the system runs");
+        assert_eq!(world.get::<Visibility>(model), Some(&Visibility::Inherited));
+    }
+
     #[test]
     fn a_models_clip_holds_its_last_pose_past_its_end() {
         use bevy::prelude::*;
@@ -2144,6 +2184,30 @@ mod tests {
         one.along = Some([1., 0., 0.]);
         let t = drawn("flat", [0.; 3], false, &one, Quat::IDENTITY);
         assert!((t.rotation * Vec3::Y - Vec3::X).length() < 1e-4, "{:?}", t.rotation * Vec3::Y);
+    }
+
+    /// BUG-5e1a7c35: eight slabs spread evenly lean in over the middle and stand so once their curve has ended.
+    #[test]
+    fn eight_slabs_spread_evenly_lean_in_over_the_middle() {
+        use super::{made_move, mesh_turn, stood};
+        use bevy::prelude::{Quat, Vec3};
+        let text = r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+            {"count":8,"parts":8,"duration":1,"life":60,"speed":10,"drag":0.8,"shape":"circle","radius":[100,100,100],"size":[1,1,1],"draw":"mesh","stands":"way",
+             "turn3":[[-2.9671,0],[0,0],[0,0]],"spin_across":[[0.0582,0],[0,0]],"spin_across_keys":[[[0,1],[0.25,0]],[]],
+             "mesh":{"pos":[[0,0,0],[1,0,0],[0,0,10]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}}]}}"#;
+        let made = made_move::Made::parse(text).expect("the made-up move reads");
+        for frame in [40., 55.] {
+            let slabs = made.sprites(frame, |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. });
+            assert_eq!(slabs.len(), 8);
+            let mut round = slabs.iter().map(|s| s.pos[2].atan2(s.pos[0])).collect::<Vec<_>>();
+            round.sort_by(f32::total_cmp);
+            assert!(round.windows(2).all(|w| (w[1] - w[0] - std::f32::consts::FRAC_PI_4).abs() < 1e-3), "{round:?}");
+            for s in &slabs {
+                let long = stood("way", Quat::IDENTITY, mesh_turn("mesh", s, Quat::IDENTITY, Vec3::Z), s.along) * Vec3::Z;
+                let out = Vec3::new(s.pos[0], 0., s.pos[2]).normalize();
+                assert!(long.dot(out) < -0.5 && (0.565..0.644).contains(&long.y), "at {frame}: {long} {out}");
+            }
+        }
     }
 
     #[test]
@@ -2586,6 +2650,29 @@ mod tests {
     }
 
     /// JUMP KICK's crown wears a sheet of eight as its second picture: it is read in one cell, not whole.
+    /// BUG-5e1a7bf6: a strip's and a card's second sheet is read at its own cell, not baked or whole.
+    #[test]
+    fn a_strip_wears_its_second_picture_at_its_own_cell() {
+        use bevy::ecs::system::RunSystemOnce;
+        for strip in [true, false] {
+            let (mut app, depth) = lay_app();
+            app.world_mut().run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
+                mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
+                let picture: made_move::Picture = serde_json::from_str(r#"{"file":"p.png","across":8,"down":1,"frames":8,"second":{"file":"q.png","across":8,"down":1,"frames":8}}"#).unwrap();
+                let files = std::collections::HashMap::from([("bolt".to_string(), vec![made_move::Emitter { picture: Some(picture), ..Default::default() }])]);
+                let strip = if strip { vec![([0.; 3], [1.; 4]), ([0., -1., 0.], [1.; 4])] } else { Vec::new() };
+                let sprite = made_move::Sprite { strip_wide: Vec::new(), dissolve: None, water: None, file_place: None, turn_of: None, file: "bolt".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 2, worn_cell: 5, turn: 0., blend: Blend::Over,
+                    second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip, lie: Some([[1., 1., 0., 0.]; 2]), apart: None, bend: 1., plus: [0.; 4] };
+                let mut made = Made::default();
+                lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
+                    std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
+            }).unwrap();
+            let twos = app.world().resource::<Assets<TwoColour>>();
+            let worn: Vec<_> = twos.iter().map(|(_, m)| m.particle.over_cell).collect();
+            assert_eq!(worn, [Vec4::new(0.625, 0., 0.125, 1.)], "strip {strip}");
+        }
+    }
+
     #[test]
     fn a_worn_sheet_is_read_by_its_cell() {
         use bevy::ecs::system::RunSystemOnce;
