@@ -7488,6 +7488,7 @@ class Maker:
                     if tile:
                         ringed = set()      # the files the ring's own made rock wrote
                         out_there, sea = carried(zone, under, tile, zones, None if key else dress, () if key else housed, world, ringed)
+                        sea = [side for side in skirt.SIDES if side in {*sea, *skirt.water_sides(zone, zones)}]
                         used |= ringed
                         placed_, used = placed_ + out_there, used | (theirs if out_there else set())
                 shut_in = behind_houses(world, name, zone, placed_)      # D-1848: a house we placed hides no walked cell FireRed can do without

@@ -112,3 +112,16 @@ def test_a_cell_past_two_places_edges_is_laid_once_land_over_sea():
     assert (-1, -1) in b or (-1, -1) in a
     tie = [zone for zone, cells in (('l', a), ('s', b)) if (-1, -1) in cells]
     assert len(tie) == 1
+
+
+def test_every_side_whose_edge_is_water_is_a_sea_side_whatever_lies_behind_its_outermost_row():
+    """BUG-5e1a7c5e, Routes 13 and 18: the south ends in water behind a shut row, or the grid runs on blank past the water."""
+    shut = dict(kind='route', width=6, height=7, cells=['#.....', '#.....', '      ', '      ', '      ', '   ~~#', '   ###'])
+    assert skirt.water_sides(shut) == ['south']
+    blank = dict(kind='route', width=6, height=5, cells=['......', '......', '~~~~~#', '      ', '      '])
+    assert 'south' in skirt.water_sides(blank)
+    land = dict(kind='route', width=4, height=3, cells=['~~~~', '....', '....'])
+    assert skirt.water_sides(land) == ['north']
+    assert skirt.water_sides(dict(blank, kind='cave')) == []
+    joined = dict(blank, joins=[dict(side='south', to='other')])
+    assert 'south' not in skirt.water_sides(joined)

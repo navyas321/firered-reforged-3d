@@ -1,0 +1,1 @@
+{"id": "sea-past-water-edges", "areas": ["road010_2", "road012", "road013", "road018_1", "road019", "road021", "sevault_canyon", "town004", "town006", "town009", "two_island"], "changes": "every outdoor side whose edge is water is a sea side, so the water runs on past it", "gains": "The sea runs on past the edge of a route or town whose side is water", "at": "2.2.10"}

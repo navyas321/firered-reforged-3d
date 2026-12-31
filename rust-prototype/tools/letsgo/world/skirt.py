@@ -56,6 +56,36 @@ def beside(zone, zones):
     return out
 
 
+FRINGE = 2       # cells: how far behind the outermost open cell of a side a line may end and still be on that side's edge (a shut row, blanks)
+
+
+def water_sides(zone, zones=None):
+    """The sides of an outdoor zone whose edge is water, whatever its model covers past them (BUG-5e1a7c5e). A line's edge cell is its
+    outermost one that is neither blank nor shut: a route ends in a shut row, or its grid runs on blank past the water. Lines that end more
+    than FRINGE cells behind the side's outermost, and lines a neighbour lies beside, are not that side's edge."""
+    if zone.get('kind') not in OUTDOOR or not zone.get('cells'):
+        return []
+    cells, joined, out = zone['cells'], beside(zone, zones), []
+    for side in SIDES:
+        lines = []
+        for i, (x, z) in enumerate(edge_cells(zone, side)):
+            if i in joined.get(side, ()):
+                continue
+            step = {'north': (0, 1), 'south': (0, -1), 'west': (1, 0), 'east': (-1, 0)}[side]
+            d = 0
+            while 0 <= x < zone['width'] and 0 <= z < zone['height']:
+                if cells[z][x] not in ' #':
+                    lines.append((d, cells[z][x] == '~'))
+                    break
+                x, z, d = x + step[0], z + step[1], d + 1
+        if lines:
+            least = min(d for d, _ in lines)
+            edge = [wet for d, wet in lines if d <= least + FRINGE]
+            if sum(edge) * 2 > len(edge):
+                out.append(side)
+    return out
+
+
 def open_sides(zone, covered, zones=None):
     """The sides of an outdoor zone past which less than half of the near cells hold anything of `covered` (the cells its model's ground lies
     over, in the zone's own numbers) and no join leads."""
