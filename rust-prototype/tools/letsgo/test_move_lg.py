@@ -286,3 +286,11 @@ def test_a_pair_of_model_lights_is_not_marked_by_side():
     steps = [{'do': 'model_light', 'at': 30, 'handle': 11, 'variant': 20}, {'do': 'model_light', 'at': 30, 'handle': 11, 'variant': 21}]
     lg.by_side(steps)
     assert [s.get('variant') for s in steps] == [20, 21] and not any('user' in s for s in steps)
+
+
+def test_a_travelling_place_takes_its_easing_from_word_11():
+    """Words 6 and 11 of a place record (0x3a, 0x51) are isFlip and the travel's easing (Brilliant Diamond's names for the same record)."""
+    def place(flip, easing):
+        return (1, 5, f(0), f(10), f(0), 100, flip, 0, 1, 1, 0, easing, 1, 1, 1)
+    steps = lg.read(timeline(record(1, 30, 12, 0x3a, place(0, 9)), record(31, 60, 12, 0x3a, place(1, 0)), record(61, 90, 13, 0x51, place(1, 8))), 7)['steps']
+    assert [s['ease'] for s in steps] == [9, 0, 8]

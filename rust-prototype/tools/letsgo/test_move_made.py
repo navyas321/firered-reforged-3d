@@ -2782,3 +2782,23 @@ def test_a_row_with_a_lens_or_sized_by_its_body_is_left_as_the_file_has_it():
     move = {'steps': [dict(lens), camera(10, 20, 113, [280, 300, 660], [0, 0, 0])]}
     made.far_cameras(move)
     assert move['steps'] == [lens]
+
+
+def test_a_looping_sheet_runs_its_table_by_the_files_frames_a_cell():
+    """PatternAnimType 2 (each entry Frequency frames, then the last held) and 3 (round and round, from a chance start where
+    0xa57 is on): today the table runs once over the whole life."""
+    def of(kind, frequency, start):
+        b = bytearray(_sheet_block(kind, 0, 4))
+        struct.pack_into('<4I', b, lg_particle.SLOT_PATTERN + 0x10, 0, 1, 2, 3)
+        struct.pack_into('<f', b, lg_particle.SLOT_PATTERN + 4, frequency)
+        b[0xa57] = start
+        return lg_particle.slot_of(bytes(b), 0, {7: 'p'}, {'p': {'w': 64, 'h': 16}}).get('anim')
+    assert of(2, 2.0, 0) == ['clamp', 2]
+    assert of(3, 4.0, 1) == ['loop', 4, 1]
+    assert of(1, 4.0, 0) is None, 'the table once over the life stands'
+    records = {'made.ptcl': [{'name': 'a', 'size': [5, 5, 5]}]}
+    slot = {'slot': 0, 'picture': 'p', 'file': 'p', 'across': 4, 'down': 1, 'cells': 4, 'frames': 4}
+    move = {'steps': [{'at': 0, 'to': 9, 'do': 'particle', 'handle': 1, 'file': 'made.ptcl'}], 'end': 60}
+    manifest = {'made/made.ptcl': {'emitters': [{'name': 'a', 'slots': [dict(slot, anim=['loop', 4, 1])]}]}}
+    a = made.merge(move, records, manifest)['files']['made.ptcl'][0]
+    assert (a['picture']['play'], a['picture']['every'], a['picture']['first_random']) == ('loop', 4, [0.0, 1.0])

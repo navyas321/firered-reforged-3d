@@ -292,8 +292,9 @@ def test_a_floor_picture_with_see_through_texels_gives_only_its_whole_columns(tm
     assert struct.unpack_from('<8f', model['meshes'][0]['data'], 32)[6] == 2.0      # as large on the floor as before
 
 
-def test_icefall_s_floor_is_snow_and_its_thin_ice_a_bluer_sheet(tmp_path):
-    """FireRed draws Icefall's plain floor icy, though only its thin cells behave as ice: the set's dark floor left the cave with no ice at all."""
+def test_icefall_s_floor_is_a_pale_ice_and_its_thin_ice_a_bluer_sheet(tmp_path):
+    """FireRed draws Icefall's plain floor icy, though only its thin cells behave as ice: the set's dark floor left the cave with no ice at all.
+    His floor is the paler icy one and his snow lies on the high ground (BUG-5e1a7c4b)."""
     import made_ice
     (tmp_path / 'zones').mkdir()
     (tmp_path / 'layers').mkdir()
@@ -301,12 +302,12 @@ def test_icefall_s_floor_is_snow_and_its_thin_ice_a_bluer_sheet(tmp_path):
     pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)]
     drawn = sinnoh_dress.tiled(zone, pieces, MESHES.__getitem__)
     names = [m[0]['name'] for m in drawn]
-    assert 'ice_snow' in names and 'm_P_D_004_Floor_01_1F_02' not in names and 'ice_made' in names
+    assert 'ice_floor' in names and 'ice_snow' not in names and 'm_P_D_004_Floor_01_1F_02' not in names and 'ice_made' in names
     sinnoh_dress.as_model(drawn, lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255)), str(tmp_path))
     mean = lambda name: Image.open(tmp_path / name).convert('RGB').resize((1, 1)).getpixel((0, 0))
-    snow, sheet = mean('ice_snow.png'), mean('ice_made.png')
-    assert min(snow) > 200 and snow[2] >= snow[0]      # pale, never yellow
-    assert snow[0] - sheet[0] >= 30, 'the thin sheet is seen on the snow'
+    floor, sheet = mean('ice_floor.png'), mean('ice_made.png')
+    assert min(floor) > 160 and floor[2] >= floor[0]      # pale, never yellow
+    assert sum(abs(a - b) for a, b in zip(floor, sheet)) >= 30, 'the thin sheet is told from the floor'
 
 
 def test_a_place_the_set_cannot_dress_is_a_stopped_map(tmp_path, monkeypatch):

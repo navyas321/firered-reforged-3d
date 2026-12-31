@@ -28,9 +28,8 @@ def test_a_caves_side_ways_are_open_and_dark_in_the_rock(monkeypatch):
     turns = {side: turn for side, turn in made_edges.SIDES}
     assert dark['made_up:door:0']['at'][0] == 0.5 and dark['made_up:door:0']['turn'] == turns[(1, 0)], 'in the rock west, open to the room'
     assert dark['made_up:door:1']['at'][0] == 9.5 and dark['made_up:door:1']['turn'] == turns[(-1, 0)]
-    light = [r for r in rows if r['model'] == 'pieces/way_light.glb']
-    assert [(r['way'], r['at']) for r in light] == [('made_up:door:2', [4.5, 0.0, 3.0])], 'light on the floor at the wall\'s foot'
-    assert {'pieces/dark.glb', 'pieces/way_light.glb'} <= files and not taken
+    assert not [r for r in rows if r['model'] == 'pieces/way_light.glb'], 'no light lies on the floor of a south way'
+    assert 'pieces/dark.glb' in files and not taken
 
     cut = []
     monkeypatch.setattr(make_zone.made_edges, 'hollowed', lambda model, placed, boxes, grow=0.02: cut.extend(boxes) or model)
@@ -48,10 +47,12 @@ def test_a_caves_side_ways_are_open_and_dark_in_the_rock(monkeypatch):
         assert y1 <= 0.85 and z0 > 2.05 and z1 < 2.95, 'the cut is the opening\'s own: %s' % [x0, x1, y0, y1, z0, z1]
 
 
-def test_the_light_at_a_south_way_reaches_out_from_under_the_wall():
-    """The camera looks north over the south wall, which hides the floor's last quarter cell: a strip that lay only there was never seen."""
+def test_the_light_at_a_south_way_lies_on_the_wall_s_north_edge_where_firered_draws_it():
+    """FireRed draws the light spot on the wall's tile, never on the floor (Lost Cave 12)."""
+    assert make_zone.way_lights(room()) == [[4, 3, 'way_light']]
     [(_, (x0, x1, y0, y1, z0, z1))] = made_gates.parts('way_light', 1)
-    assert z0 <= -0.7 and z1 == 0.0 and x1 - x0 >= 0.8, (z0, z1)
+    (row,), _ = make_zone.ground_marks(room(), make_zone.way_lights(room()), {'r': 1.0}, Pieces())
+    assert row['at'][2] + z0 == 3.0 and z1 <= 0.0 and x1 - x0 >= 0.8 and row['at'][1] > 0.9, (row, z0, z1)
 
 
 def test_a_cave_way_with_firereds_stair_beyond_it_keeps_the_stair():

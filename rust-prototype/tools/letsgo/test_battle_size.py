@@ -4,8 +4,9 @@ import os
 import pytest
 
 import import_letsgo_pokemon as importer
+import game_files
 
-ROMFS = os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs')
+ROMFS = game_files.named('FIRERED_LG_ROMFS')
 
 
 def test_a_pokemons_battle_size_is_its_packs_second_height_or_the_battle_tables_row():

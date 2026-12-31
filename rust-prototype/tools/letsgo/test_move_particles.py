@@ -7,6 +7,8 @@ import struct
 import pytest
 
 from moves import bd_particles, lg_particles, lg_program
+import game_files
+import lg_particle
 
 
 def block(floats=(), ints=(), bytes_=()):
@@ -1885,7 +1887,7 @@ def test_an_emitter_marked_to_fade_at_a_stop_says_over_how_many_frames():
     marked = lg_particles.emitter('made', block(ints=[(0x768, 30)], bytes_=[(0x755, 1)]))
     assert marked['fade_out'] == 30
     assert 'fade_out' not in lg_particles.emitter('made', block(ints=[(0x768, 30)]))
-    waza = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'), 'bin', 'battle', 'waza', 'particle', 'ew093')
+    waza = os.path.join(game_files.named('FIRERED_LG_ROMFS'), 'bin', 'battle', 'waza', 'particle', 'ew093')
     if not os.path.isdir(waza):
         pytest.skip('no Let\'s Go files here')
     def emitters(name):
@@ -2004,7 +2006,7 @@ def test_a_line_by_chance_says_no_parts():
 
 
 def test_the_stat_changes_rings_say_their_lines():
-    waza = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'), 'bin', 'battle', 'waza', 'particle')
+    waza = os.path.join(game_files.named('FIRERED_LG_ROMFS'), 'bin', 'battle', 'waza', 'particle')
     if not os.path.isdir(os.path.join(waza, 'es008')):
         pytest.skip('no Let\'s Go files here')
 
@@ -2132,7 +2134,7 @@ def part(keys, switch=1, loop=0, third=0):
 
 
 def lg_file(*names, **how):
-    path = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'),
+    path = os.path.join(game_files.named('FIRERED_LG_ROMFS'),
                         'bin', 'battle', 'waza', 'particle', *names)
     if not os.path.isfile(path):
         pytest.skip('no Let\'s Go files here')
@@ -2248,7 +2250,7 @@ def test_a_child_keeps_none_of_the_lists():
 
 
 def test_solar_beams_rings_at_the_foe_say_their_sizes():
-    path = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'),
+    path = os.path.join(game_files.named('FIRERED_LG_ROMFS'),
                         'bin', 'battle', 'waza', 'particle', 'ew076', 'ew076_hitbeam.ptcl')
     if not os.path.isfile(path):
         pytest.skip('no Let\'s Go files here')
@@ -2278,7 +2280,7 @@ def test_a_half_turned_mesh_keeps_its_half_turn_and_its_chance():
 
 
 def test_the_stat_falls_cones_stand_up():
-    path = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'),
+    path = os.path.join(game_files.named('FIRERED_LG_ROMFS'),
                         'bin', 'battle', 'waza', 'particle', 'es009', 'es009_down.ptcl')
     if not os.path.isfile(path):
         pytest.skip("Let's Go's files are not here")
@@ -2358,7 +2360,7 @@ def test_an_emitter_whose_blending_is_off_is_a_solid_thing_lying_over():
     assert (off.get('solid'), off['blend']) == (True, 'over')
     on = lg_particles.emitter('made', block(bytes_=[(0x89e, 1)]))
     assert 'solid' not in on and on['blend'] == 'add'
-    stem = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'), 'bin', 'battle', 'waza', 'particle', 'ew606')
+    stem = os.path.join(game_files.named('FIRERED_LG_ROMFS'), 'bin', 'battle', 'waza', 'particle', 'ew606')
     path = os.path.join(stem, 'ew606_bg_uplight.ptcl')
     if not os.path.isfile(path):
         pytest.skip('no Let\'s Go files here')
@@ -2369,7 +2371,7 @@ def test_an_emitter_whose_blending_is_off_is_a_solid_thing_lying_over():
 
 
 def dark_pulse(name):
-    path = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'), 'bin', 'battle', 'waza', 'particle', 'ew399', name)
+    path = os.path.join(game_files.named('FIRERED_LG_ROMFS'), 'bin', 'battle', 'waza', 'particle', 'ew399', name)
     if not os.path.isfile(path):
         pytest.skip('no Let\'s Go files here')
     with open(path, 'rb') as f:
@@ -2395,11 +2397,24 @@ def test_point_alpha_in_the_signed_form_is_read():
 
 
 def real_emitters(move, name):
-    waza = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'), 'bin', 'battle', 'waza', 'particle', move)
+    waza = os.path.join(game_files.named('FIRERED_LG_ROMFS'), 'bin', 'battle', 'waza', 'particle', move)
     if not os.path.isdir(waza):
         pytest.skip('no Let\'s Go files here')
     with open(os.path.join(waza, name), 'rb') as f:
         return {e['name']: e for e in lg_particles.read(f.read())}
+
+
+def test_psychics_taking_card_is_read_as_its_file_says():
+    """PSYCHIC's violet is Let's Go's own card: it takes all the green and part of the blue from what stands behind (BUG-5e1a7be4).
+    Its dark red on a foe's shaded side is that shade, not a misread card: the card stays as the file lays it (a guard)."""
+    e = real_emitters('ew094', 'ew094_hit.ptcl')['ball_enb']
+    assert e['blend'] == 'subtract' and e['mix']
+    assert e['colour'] == [[0.0, 0.0, 1.0, 1.0]] and e['colour_2'] == [[0.0, 0.0, 1.0, 0.0]]
+    assert e['alpha'] == [[0.0, 0.0], [0.36, 0.5], [0.39, 0.5], [1.0, 0.0]]
+    assert e['shape'] == 'ball' and e['radius'] == [25.0, 25.0, 25.0] and e['arc'] == 3.1416 and e['arc_from'] == -1.5708
+    path = os.path.join(game_files.named('FIRERED_LG_ROMFS'), 'bin', 'battle', 'waza', 'particle', 'ew094', 'ew094_hit.ptcl')
+    with open(path, 'rb') as f:
+        assert [x['soft'] for x in lg_particle.read(f.read())['emitters'] if x['name'] == 'ball_enb'] == [0.15]
 
 
 def test_an_axis_switched_off_takes_no_turn():
