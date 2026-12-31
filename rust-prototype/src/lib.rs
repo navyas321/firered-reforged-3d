@@ -1764,7 +1764,7 @@ pub struct Game {
     pub door_warp: Option<DoorWarp>,
     pub door_hidden: bool,
     /// The door sequence of an arrival under way (a way out through a door that has a record in `door_cells`).
-    /// He has come out of a door and the screen is still dark: nobody moves until the picture comes back (BUG-24511ded, D-2173).
+    /// He has gone through a door, in or out, and the screen is still dark: nobody moves until the picture comes back (BUG-24511ded, D-2173).
     pub door_arrival: bool,
     /// The doors a script holds open (`opendoor` until `closedoor`), each by its map and its door's own cell.
     pub script_doors: Vec<(String, Cell)>,
@@ -2067,7 +2067,7 @@ impl Game {
             self.advance_motion(world);
         }
     }
-    /// Whether he is held at a door he has just come out of: until the screen's darkness starts to lift.
+    /// Whether he is held at a door he has just gone through, either way: until the screen's darkness starts to lift.
     pub(crate) fn door_held(&mut self) -> bool {
         self.door_arrival &= self.screen_held;
         self.door_arrival
@@ -4430,6 +4430,32 @@ mod tests {
             // D-2173: the warp comes in the frame his step ends, 16 frames with the key's
             assert_eq!((g.map.as_str(), ticks), (inside.as_str(), 15), "{inside}: the walk in ends in the room, 15 frames after the key's");
             assert_eq!(g.door_sounds, Vec::<door_anim::DoorSound>::new(), "{inside}: the sound is made once");
+        }
+    }
+    /// BUG-24511ded, walking in: a held direction takes no step in the room while the screen is dark. Without the hold RED walked into a house
+    /// and straight back out of it before the room was ever shown.
+    #[test]
+    fn a_direction_held_through_a_door_takes_no_step_until_the_room_comes_back() {
+        let w = world();
+        for (door, kind, inside, room) in saffron_doors(&w) {
+            let mut g = Game::new(&w, "saffron");
+            g.position = Cell(door.0, door.1 + 1);
+            g.elevation = w.map("saffron").elevation(g.position);
+            g.door_cells.entry("saffron".to_string()).or_default().push((door, kind));
+            g.facing = NORTH;
+            let mut ticks = 0;
+            while g.map == "saffron" && ticks < 100 {
+                g.tick(&w, Input { direction: Some(NORTH), run: false, interact: false });
+                ticks += 1;
+            }
+            assert_eq!((g.map.as_str(), g.position), (inside.as_str(), room), "the walk in ends in the room");
+            for _ in 0..40 {
+                g.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
+            }
+            assert_eq!((g.map.as_str(), g.position, g.motion.is_none()), (inside.as_str(), room, true), "{inside}: nobody moves in the dark");
+            g.screen_held = false;
+            g.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
+            assert!(g.motion.is_some() || g.turn_ticks > 0 || g.map != inside, "{inside}: his key is taken on the first frame of the light");
         }
     }
     /// D-2173 (BUG-24511ded), walking out: when the picture comes back he stands outside, facing out, the door shut behind him: no door and no
