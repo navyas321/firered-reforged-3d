@@ -1893,9 +1893,9 @@ pub(super) fn draw(
         _ => (42_f32.to_radians(), 16. / 9.),
     };
     // The effect models: one entity each while its step holds it, its own animation held by `pose`.
-    let standing = m.models_stood(frame, &held.placed, anchor);
+    let up_now = m.models_stood(frame, &held.placed, anchor);
     for (e, was, _) in &models_up {
-        if !standing.iter().any(|s| s.handle == was.handle && s.file == was.file) {
+        if !up_now.iter().any(|s| s.handle == was.handle && s.file == was.file) {
             c.entity(e).despawn();
         }
     }
@@ -1905,10 +1905,10 @@ pub(super) fn draw(
         let (graph, node) = AnimationGraph::from_clip(clip.clone());
         (graphs.add(graph), node, clip)
     };
-    let in_the_world = standing.iter().all(|s| models_up.iter().any(|(e, was, _)| was.handle == s.handle && was.file == s.file && parts.iter_descendants(e).any(|d| meshes_up.contains(d)) && dressed(e, &was.looks, &parts, &awaiting, &own, &glows, &images, &server)));
+    let in_the_world = up_now.iter().all(|s| models_up.iter().any(|(e, was, _)| was.handle == s.handle && was.file == s.file && parts.iter_descendants(e).any(|d| meshes_up.contains(d)) && dressed(e, &was.looks, &parts, &awaiting, &own, &glows, &images, &server)));
     let on_screen = stage_drawn(in_the_world, pipelines.is_none_or(|p| p.0), &mut in_since, card.as_deref().copied().unwrap_or_default());
     move_stage.0 = arena_leaves(stage.arena_gone, on_screen, &mut stage_waited, &mut left, look.serial);
-    for s in standing {
+    for s in up_now {
         let place = model_place(&s, &camera.0, fov);
         match models_up.iter_mut().find(|(_, was, _)| was.handle == s.handle && was.file == s.file) {
             Some((entity, mut was, mut transform)) => {
