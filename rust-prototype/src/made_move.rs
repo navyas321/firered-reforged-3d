@@ -1135,7 +1135,8 @@ pub struct Shot {
     pub eye: [f32; 3],
     pub look: [f32; 3],
     pub fov: f32,
-    /// `eye` and `look` are offsets from the battle's own camera, along the user's axes; `who` and `node` say nothing.
+    /// `eye` and `look` are offsets from the battle's own view, in that view's axes (x to its right, y up, z away from what it looks
+    /// at); `who` and `node` say nothing.
     pub own: bool,
 }
 
@@ -2027,7 +2028,10 @@ impl Made {
                 },
                 _ => continue,
             };
+            // (a record laid beside a shot keeps what the shot was told from, its height too: WITHDRAW's shell left by the top)
+            let kept_shot = s.what == "camera_pos" && now.to.is_some_and(|was| !was.own);
             let high = match to {
+                Some(_) if kept_shot => now.lift[1],
                 Some(t) if s.what == "camera_to" && t.who == 0 && matches!(t.node & !SIZE, 0 | 16) && !t.own => self.hop(s.at, t.look[1] < 0.),
                 _ => 0.,
             };

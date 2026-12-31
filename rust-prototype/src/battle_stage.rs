@@ -1249,9 +1249,10 @@ const FOV_Y_DEGREES: f32 = WIDE_SINGLE.lens;
 /// How long home is watched before Let's Go's clips take their turn (ours: no file says).
 const HOME_FIRST_SECS: f32 = 4.;
 
-/// A made move whose file places no camera (only `camera_reset`, or none) and brings no view of its own.
+/// A made move that brings no view of its own: it is told from home, its camera steps laid on that view (`made_play`), and none of
+/// the stage's own shots runs under it (BUG-5e1a7c58: the side view and the give-way swung under RAGE and BLIZZARD).
 fn told_from_home(made: Option<&firered_native_prototype::made_move::Made>) -> bool {
-    made.is_some_and(|m| !m.places_camera() && m.view.is_none())
+    made.is_some_and(|m| m.view.is_none())
 }
 
 /// What the drawn home view follows: whether something is told (still) or the battle waits (turning), and what it is told from (`told_from`).
