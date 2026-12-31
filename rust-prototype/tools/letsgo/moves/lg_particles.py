@@ -77,7 +77,7 @@ def said(block):
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`), 'bend' (a distortion emitter, 0x908 = 1: it paints nothing and bends what is behind it).
 # A kind that is not here is read and changes nothing (a distortion emitter then keeps its move from being made).
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'camera_ground', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'bd_push', 'stop_fade', 'converge', 'motion_12', 'rim_unseen', 'camera_file', 'stage_light_unseen', 'smoke_tone', 'light_norml', 'model_program', 'dissolve', 'sphere_parts'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'camera_ground', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'bd_push', 'stop_fade', 'converge', 'motion_12', 'rim_unseen', 'camera_file', 'stage_light_unseen', 'smoke_tone', 'light_norml', 'model_program', 'dissolve', 'sphere_parts', 'sphere_table'))
 # How far a distortion's shift reaches: the number its program adds to the projected place, in units of the game's world.
 BEND_REACH = 25.0
 
@@ -213,6 +213,33 @@ def read_places(where, vertex):
     return out if any(out) else None
 
 
+# The directions of a ball cut in equal parts, by the engine's table number: the values of the public descriptions of the engine
+# (2 the poles, 3 about a circle, then the corners of the tetrahedron, octahedron, cube, icosahedron, dodecahedron and the last two).
+SPHERE_PARTS = (
+    ((0, 1, 0), (0, -1, 0)),
+    ((0, 1, 0), (-0.707107, -0.707107, 0), (0.707107, -0.707107, 0)),
+    ((0, -1, 0), (0.471404, 0.333333, 0.816497), (0.471404, 0.333333, -0.816497), (-0.942809, 0.333333, 0)),
+    ((0, 0, 1), (0, 1, 0), (0, 0, -1), (0, -1, 0), (1, 0, 0), (-1, 0, 0)),
+    ((0.57735, 0.57735, -0.57735), (-0.57735, 0.57735, -0.57735), (-0.57735, 0.57735, 0.57735), (0.57735, 0.57735, 0.57735),
+     (0.57735, -0.57735, -0.57735), (-0.57735, -0.57735, -0.57735), (-0.57735, -0.57735, 0.57735), (0.57735, -0.57735, 0.57735)),
+    ((0.850651, 0, -0.525731), (0.850651, 0, 0.525731), (0.525731, -0.850651, 0), (0, -0.525731, 0.850651), (-0.525731, -0.850651, 0),
+     (0, -0.525731, -0.850651), (0, 0.525731, -0.850651), (0.525731, 0.850651, 0), (0, 0.525731, 0.850651), (-0.850651, 0, 0.525731),
+     (-0.525731, 0.850651, 0), (-0.850651, 0, -0.525731)),
+    ((0.934172, -0.356822, 0), (0.934172, 0.356822, 0), (0.356822, 0, -0.934172), (0.57735, 0.57735, -0.57735), (0.57735, -0.57735, -0.57735),
+     (0.356822, 0, 0.934172), (0.57735, -0.57735, 0.57735), (0.57735, 0.57735, 0.57735), (-0.934172, -0.356822, 0), (-0.934172, 0.356822, 0),
+     (-0.356822, 0, 0.934172), (-0.57735, -0.57735, 0.57735), (-0.57735, 0.57735, 0.57735), (-0.356822, 0, -0.934172), (-0.57735, 0.57735, -0.57735),
+     (-0.57735, -0.57735, -0.57735), (0, -0.934172, 0.356822), (0, 0.934172, 0.356822), (0, 0.934172, -0.356822), (0, -0.934172, -0.356822)),
+    ((0.188492, 0.914958, -0.356822), (-0.400983, 0.914958, 0.045431), (0.193493, 0.939234, 0.28355), (0.729968, 0.68197, 0.045431),
+     (-0.386986, 0.727076, -0.5671), (-0.223822, 0.68197, 0.696291), (0.642851, 0.514917, -0.567101), (0.475144, 0.537975, 0.696291),
+     (-0.861296, 0.448979, -0.237881), (0.092495, 0.448981, -0.888741), (-0.762436, 0.514917, 0.391857), (0.968623, 0.071996, -0.237879),
+     (0.903875, 0.171636, 0.391855), (-0.556309, 0.160992, -0.815231), (0.035359, 0.171639, 0.984525), (-0.574642, 0.071997, 0.815232),
+     (0.574642, -0.071997, -0.815232), (0.556309, -0.160992, 0.815231), (-0.903875, -0.171636, -0.391855), (-0.968623, -0.071996, 0.237879),
+     (-0.035359, -0.171639, -0.984525), (0.762436, -0.514917, -0.391857), (0.861296, -0.448979, 0.237881), (-0.475144, -0.537975, -0.696291),
+     (-0.092495, -0.448981, 0.888741), (-0.642851, -0.514917, 0.567101), (0.223822, -0.68197, -0.696291), (0.386986, -0.727076, 0.5671),
+     (-0.729968, -0.68197, -0.045431), (0.400983, -0.914958, -0.045431), (-0.193493, -0.939234, -0.28355), (-0.188492, -0.914958, 0.356822)),
+)
+
+
 def emitter(name, block):
     e = {'name': name, 'delay': _i(block, 0x7f4), 'duration': _i(block, 0x7fc), 'count': _f(block, 0x800), 'every': _i(block, 0x808) + 1,
          'life': _i(block, 0x8b8), 'life_random': round(_i(block, 0x8bc) / 100, 4),
@@ -309,6 +336,11 @@ def emitter(name, block):
             unread.add('combine')
     if unread:
         e['unread'] = sorted(unread)
+    if block[0x838] == 5 and 'sphere_table' in ON and block[0x83c] < len(SPHERE_PARTS):
+        # A ball in equal parts by a table (0x83c, a reading of the public descriptions of the engine's volume kinds): one particle
+        # at each of the table's points, flying out its way; the count word does not multiply it (EXPLOSION's 4, 4 and 6 rays).
+        ways = SPHERE_PARTS[block[0x83c]]
+        e.update(shape='points', points=[[*w, *w] for w in ways], count=float(len(ways)), sphere_parts=len(ways))
     return e
 
 
@@ -406,7 +438,7 @@ def strip_alone(e, vertex):
         e['draw'] = 'none'
 
 
-def child(e, block, parent, life, size):
+def child(e, block, parent, life, size, of=None):
     """Adds to the record of a child emitter whose particles bear it (`born_of`, moves/FORM.md): `parent` the parent's place in the
     file's list, `life` the frames that one's particles live, which is as long as the child goes on from each, `size` the parent's.
     With the byte at `CHILD_SCALED` the child is as large as its parent's particle times the rate at `CHILD_RATE`, and its own size
@@ -422,6 +454,18 @@ def child(e, block, parent, life, size):
     e.pop('tilt_frame', None)
     for field, _ in ANIMATION.values():     # keys are by the emitter's frames, and a child's emitter is its parent's particle
         e.pop(field, None)
+    borne_on_a_turning_mesh(e, of)
+
+
+def borne_on_a_turning_mesh(e, of):
+    """A child born on the points of a mesh that turns by the frame (`of`, its parent's record, with `tilt_frame`) is born on the
+    mesh as it stands: the parent's keys turn its birth points, its own tilt added (a reading: SURF's spray is born on the rolling
+    crest's own 2143 vertices, `ew057_base_wave04`, and lay at the rest pose, a white lump beside the foe, BUG-5e1a7c43). The keys
+    count from the effect's start, as the one parent particle's age does where it is born there."""
+    if not of or not of.get('tilt_frame') or 'mesh' not in of or e.get('shape') != 'points':
+        return
+    own = e.get('tilt') or [0.0, 0.0, 0.0]
+    e['tilt_over'] = [[k[0]] + [round(k[1 + a] + own[a], 4) for a in range(3)] for k in of['tilt_over']]
 
 
 def takes_colour(e, parent):
@@ -978,7 +1022,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                     made['lit'] = [_f(block, 0x680), _f(block, 0x684)]
             as_program(made, block, programs)
             if parents.get(e['at']) in placed:
-                child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'], out[placed[parents[e['at']]]]['size'])
+                child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'], out[placed[parents[e['at']]]]['size'], out[placed[parents[e['at']]]])
                 takes_colour(made, out[placed[parents[e['at']]]])
             if places:
                 where = places_of(block)

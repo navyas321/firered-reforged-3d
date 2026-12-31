@@ -240,6 +240,14 @@ def test_a_follow_record_names_its_pokemon():
     assert (step['do'], step['whom'], step['node'], step['offset']) == ('particle_follow', 1, 15, [0.0, 0.0, 5.0])
 
 
+def test_a_follow_of_a_model_brings_its_own_turn():
+    """Words 15 to 17 of 0x44 are the follower's own turn beside its model, in degrees (SOLAR BEAM's beam, 40 and -10); none is nothing."""
+    words = lambda *turn: (19,) + (0,) * 8 + (1, 1, 0, f(0), f(0), f(0)) + tuple(map(f, turn))
+    turned = lg.read(timeline(record(10, 10, 8, 0x44, words(40, -10, 0))), 76)['steps'][0]
+    assert (turned['do'], turned['model'], turned['on_turn'], turned['turn']) == ('particle_follow_model', 19, 1, [40.0, -10.0, 0.0])
+    assert 'turn' not in lg.read(timeline(record(10, 10, 8, 0x44, words(0, 0, 0))), 76)['steps'][0]
+
+
 def test_record_0x6e_shakes_a_model():
     move = lg.read(timeline(record(24, 39, 10, 0x6e, (f(150), f(150), f(0), f(0.5), 1))), 7)
     assert move['steps'] == [{'at': 24, 'to': 39, 'do': 'model_shake', 'handle': 10, 'srate': 150.0, 'erate': 150.0, 'sdec': 0.0,
@@ -278,3 +286,11 @@ def test_a_pair_of_model_lights_is_not_marked_by_side():
     steps = [{'do': 'model_light', 'at': 30, 'handle': 11, 'variant': 20}, {'do': 'model_light', 'at': 30, 'handle': 11, 'variant': 21}]
     lg.by_side(steps)
     assert [s.get('variant') for s in steps] == [20, 21] and not any('user' in s for s in steps)
+
+
+def test_a_travelling_place_takes_its_easing_from_word_11():
+    """Words 6 and 11 of a place record (0x3a, 0x51) are isFlip and the travel's easing (Brilliant Diamond's names for the same record)."""
+    def place(flip, easing):
+        return (1, 5, f(0), f(10), f(0), 100, flip, 0, 1, 1, 0, easing, 1, 1, 1)
+    steps = lg.read(timeline(record(1, 30, 12, 0x3a, place(0, 9)), record(31, 60, 12, 0x3a, place(1, 0)), record(61, 90, 13, 0x51, place(1, 8))), 7)['steps']
+    assert [s['ease'] for s in steps] == [9, 0, 8]

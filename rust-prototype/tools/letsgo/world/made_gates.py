@@ -7,11 +7,11 @@ import random
 import struct
 import tempfile
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 UNITS = 100.0
 BONE = dict(name='gate', parent=-1, scale=(1, 1, 1), rot=(0, 0, 0), trans=(0, 0, 0))
-OWN = {'face_blue': (64, 124, 172, 255), 'face_band': (48, 100, 150, 255), 'face_trim': (232, 240, 248, 255), 'face_shade': (136, 160, 176, 255), 'face_frame': (32, 68, 120, 255), 'face_pane': (96, 164, 232, 255), 'face_sky': (192, 224, 248, 255), 'face_glass': (112, 170, 248, 255), 'face_green': (188, 230, 168, 255), 'braille_dot': (255, 230, 65, 255), 'socket_side': (112, 108, 120, 255), 'socket_frame': (72, 66, 80, 255), 'socket_stone': (168, 174, 176, 255), 'socket_light': (236, 236, 218, 255), 'socket_hole': (62, 62, 60, 255), 'bm_combg_made': (0, 0, 0, 255), 'wall_cap': (238, 238, 232, 255), 'wall_counter': (222, 232, 244, 255), 'ice': (168, 214, 240, 255), 'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255), 'flap_face': (180, 180, 164, 255), 'flap_lip': (238, 238, 232, 255), 'flap_line': (205, 82, 65, 255), 'phone_body': (214, 196, 140, 255), 'phone_hand': (60, 62, 74, 255), 'screen_rim': (44, 48, 60, 255), 'switch_rim': (112, 104, 92, 255), 'switch_plate': (204, 168, 72, 255), 'stall_pole': (156, 116, 150, 255), 'awning_cloth': (240, 228, 72, 255), 'awning_edge': (224, 156, 0, 255), 'arrow_paint': (248, 208, 48, 255), 'ruby_stone': (216, 40, 72, 255), 'sapphire_stone': (40, 96, 216, 255), 'screen_light': (150, 232, 240, 255), 'rail_paint': (64, 140, 96, 255), 'metal': (168, 176, 188, 255), 'drape': (168, 44, 60, 255), 'plush': (232, 150, 160, 255), 'stone': (178, 180, 176, 255), 'rug_edge': (132, 48, 48, 255), 'rug_cloth': (186, 84, 72, 255), 'stud_ring': (78, 66, 104, 255), 'post_stone': (188, 200, 214, 255), 'post_band': (112, 116, 136, 255), 'post_cap': (234, 240, 248, 255), 'post_ring': (84, 84, 96, 255), 'post_foot': (196, 198, 204, 255), 'stud_blue': (80, 130, 184, 255), 'lamp_orange': (248, 112, 40, 255), 'temple_brick': (214, 194, 98, 255), 'temple_lattice': (72, 74, 100, 255), 'temple_ledge': (232, 222, 164, 255), 'temple_shaft': (226, 208, 122, 255), 'temple_foot': (124, 120, 132, 255), 'temple_step': (236, 228, 176, 255), 'way_light': (236, 222, 170, 255), 'gilt_head': (228, 204, 56, 255), 'gilt_side': (232, 204, 72, 255), 'gilt_frame': (204, 164, 48, 255), 'gilt_pale': (246, 232, 152, 255), 'box_grey': (140, 140, 156, 255), 'box_light': (192, 200, 224, 255), 'box_dark': (58, 58, 107, 255), 'box_slot': (99, 99, 123, 255), 'cage_orange': (232, 160, 72, 255), 'cage_bar': (112, 112, 140, 255), 'braille_plate': (205, 205, 180, 255), 'braille_lip': (230, 230, 205, 255), 'braille_shade': (164, 164, 148, 255), 'braille_edge': (123, 123, 106, 255), 'braille_side': (74, 65, 74, 255), 'snow': (240, 246, 252, 255), 'snow_shade': (168, 196, 232, 255), 'dimple': (226, 212, 180, 255), 'crack': (70, 40, 40, 255), 'gravel': (150, 146, 146, 255), 'carpet_edge': (232, 224, 160, 255), 'carpet_cloth': (96, 128, 184, 255)}
+OWN = {'face_blue': (64, 124, 172, 255), 'face_band': (48, 100, 150, 255), 'face_trim': (232, 240, 248, 255), 'face_shade': (136, 160, 176, 255), 'face_frame': (32, 68, 120, 255), 'face_pane': (96, 164, 232, 255), 'face_sky': (192, 224, 248, 255), 'face_glass': (112, 170, 248, 255), 'face_green': (188, 230, 168, 255), 'braille_dot': (255, 230, 65, 255), 'socket_side': (112, 108, 120, 255), 'socket_frame': (72, 66, 80, 255), 'socket_stone': (168, 174, 176, 255), 'socket_light': (236, 236, 218, 255), 'socket_hole': (62, 62, 60, 255), 'bm_combg_made': (0, 0, 0, 255), 'wall_cap': (238, 238, 232, 255), 'wall_counter': (222, 232, 244, 255), 'ice': (168, 214, 240, 255), 'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255), 'flap_face': (180, 180, 164, 255), 'flap_lip': (238, 238, 232, 255), 'flap_line': (205, 82, 65, 255), 'phone_body': (214, 196, 140, 255), 'phone_hand': (60, 62, 74, 255), 'screen_rim': (44, 48, 60, 255), 'switch_rim': (112, 104, 92, 255), 'switch_plate': (204, 168, 72, 255), 'stall_pole': (156, 116, 150, 255), 'awning_cloth': (240, 228, 72, 255), 'awning_edge': (224, 156, 0, 255), 'arrow_paint': (248, 208, 48, 255), 'ruby_stone': (216, 40, 72, 255), 'sapphire_stone': (40, 96, 216, 255), 'screen_light': (150, 232, 240, 255), 'rail_paint': (64, 140, 96, 255), 'metal': (168, 176, 188, 255), 'drape': (168, 44, 60, 255), 'plush': (232, 150, 160, 255), 'stone': (178, 180, 176, 255), 'rug_edge': (132, 48, 48, 255), 'rug_cloth': (186, 84, 72, 255), 'stud_ring': (78, 66, 104, 255), 'post_stone': (188, 200, 214, 255), 'post_band': (112, 116, 136, 255), 'post_cap': (234, 240, 248, 255), 'post_ring': (84, 84, 96, 255), 'post_foot': (196, 198, 204, 255), 'stud_blue': (80, 130, 184, 255), 'lamp_orange': (248, 112, 40, 255), 'temple_brick': (214, 194, 98, 255), 'temple_lattice': (72, 74, 100, 255), 'temple_ledge': (232, 222, 164, 255), 'temple_shaft': (226, 208, 122, 255), 'temple_foot': (124, 120, 132, 255), 'temple_step': (236, 228, 176, 255), 'way_light': (236, 222, 170, 255), 'blot_face': (164, 172, 170, 255), 'gilt_head': (228, 204, 56, 255), 'gilt_side': (232, 204, 72, 255), 'gilt_frame': (204, 164, 48, 255), 'gilt_pale': (246, 232, 152, 255), 'box_grey': (140, 140, 156, 255), 'box_light': (192, 200, 224, 255), 'box_dark': (58, 58, 107, 255), 'box_slot': (99, 99, 123, 255), 'cage_orange': (232, 160, 72, 255), 'cage_bar': (112, 112, 140, 255), 'braille_plate': (205, 205, 180, 255), 'braille_lip': (230, 230, 205, 255), 'braille_shade': (164, 164, 148, 255), 'braille_edge': (123, 123, 106, 255), 'braille_side': (74, 65, 74, 255), 'snow': (240, 246, 252, 255), 'snow_shade': (168, 196, 232, 255), 'dimple': (226, 212, 180, 255), 'crack': (70, 40, 40, 255), 'gravel': (150, 146, 146, 255), 'carpet_edge': (232, 224, 160, 255), 'carpet_cloth': (96, 128, 184, 255)}
 WORN = {'gym_barrier': 'pole', 'barrier': 'pole', 'counter': 'counter', 'floor_switch': 'switch'}      # a word in the zone's own material's name
 KINDS = ('electric_beam', 'gym_barrier', 'barrier', 'counter', 'flap')
 LONG = ('rail', 'handrail', 'counter')      # the furnishing kinds made as long as their cells
@@ -81,8 +81,8 @@ def parts(kind, length):
         return [('temple_foot', (-0.25, 0.25, 0.0, 0.5, -0.25, 0.25)), ('temple_shaft', (-0.25, 0.25, 0.5, 1.5, -0.25, 0.25))]
     if kind == 'temple_steps':      # three pale steps in the doorway, in the door cell's north part: its middle stays clear
         return [('temple_step', (-0.5, 0.5, y - 0.15, y, 0.0, deep)) for y, deep in ((0.15, 0.45), (0.3, 0.3), (0.45, 0.15))]
-    if kind == 'way_light':      # the light at the foot of a cave's south way: a flat strip just north of the way cell's edge (z 0)
-        return [('way_light', (-0.45, 0.45, 0.0, 0.02, -0.75, 0.0))]
+    if kind == 'way_light':      # the light of a cave's south way: a flat strip on the north edge of the wall's top south of it
+        return [('way_light', (-0.45, 0.45, 0.0, 0.02, -0.5, 0.0))]
     if kind == 'partition':      # a thin white wall along z on a counter's top, a cell long, on a grey foot
         return [('post_band', (-0.17, 0.17, 0.0, 0.12, -0.5, 0.5)), ('post_cap', (-0.15, 0.15, 0.12, 0.55, -0.5, 0.5))]
     if kind == 'floor_lamp':      # a round-enough orange lamp lying on a counter's top
@@ -172,6 +172,8 @@ def parts(kind, length):
                 ('stone', (-0.4, 0.4, 1.46, 1.6, -0.4, 0.4))]
     if kind == 'ball_mark':      # FireRed's Poke Ball painted on a floor: a flat square a cell wide whose picture is the round ball, cut to it
         return [('mark_face', (-0.49, 0.49, 0.0, 0.01, -0.49, 0.49))]
+    if kind == 'floor_blot':      # NavelRock's round grey blotches (BUG-5e1a7c4c): one flat face over its two by two cells, cut by its own alpha
+        return [('blot_face', (-0.5, 0.5, 0.008, 0.008, -0.5, 0.5))]
     if kind == 'snow_lumps':      # FireRed's two lumps of snow: two low mounds, each on its shade
         return [('snow_shade', (-0.36, 0.0, 0.0, 0.06, -0.1, 0.24)), ('snow', (-0.3, -0.06, 0.06, 0.16, -0.04, 0.18)),
                 ('snow_shade', (0.04, 0.34, 0.0, 0.05, -0.3, -0.02)), ('snow', (0.09, 0.29, 0.05, 0.12, -0.25, -0.07))]
@@ -350,6 +352,26 @@ SHADE_DEEP = 3.5      # cells: the shade over a way in between trees, from the d
 SHADE_DARK = 190      # of 255: its alpha where it is darkest
 
 
+# NavelRock's three blotches as its 2x2 tiles draw them: (middle across, down, half wide, half deep) in shares of the two cells
+BLOTS = ((0.39, 0.18, 0.11, 0.095), (0.74, 0.46, 0.145, 0.125), (0.375, 0.73, 0.25, 0.205))
+
+
+def blot_picture(size=128):
+    """FireRed's round grey blotches, each a grey middle in a darker rim, their edges soft and round (no square tile)."""
+    big = size * 4
+    out = Image.new('RGBA', (big, big), (132, 148, 138, 0))
+    alpha = Image.new('L', (big, big), 0)
+    colour = ImageDraw.Draw(out)
+    cover = ImageDraw.Draw(alpha)
+    for x, y, wide, deep in BLOTS:
+        box = lambda s: ((x - wide * s) * big, (y - deep * s) * big, (x + wide * s) * big, (y + deep * s) * big)
+        cover.ellipse(box(1.0), fill=255)
+        colour.ellipse(box(0.72), fill=(164, 172, 170, 0))
+    out = out.filter(ImageFilter.GaussianBlur(big / 90))
+    out.putalpha(alpha.filter(ImageFilter.GaussianBlur(big / 70)))
+    return out.resize((size, size), Image.LANCZOS)
+
+
 def shade_band(width=96, across=80, sides=0.3):
     """FireRed's shade between the trees of a way in: black, its left end the far end. From there it comes up from nothing over a cell, is
     SHADE_DARK to 2.25 cells, falls to 0.6 of it at the door row's far edge and to nothing half a cell further; and it comes up from nothing
@@ -371,12 +393,12 @@ def own(kind, length):
     folder = tempfile.mkdtemp()
     for name in names:
         picture = (north_picture('brick') if name == 'temple_brick' else north_picture('lattice') if name == 'temple_lattice' else
-                   hole_picture() if name == 'hole_soft' else ball_picture() if name == 'mark_face' else
+                   hole_picture() if name == 'hole_soft' else ball_picture() if name == 'mark_face' else blot_picture() if name == 'blot_face' else
                    shade_band(sides=1.5 / length) if name == 'way_shade' else Image.new('RGBA', (8, 8), OWN[name]))
         picture.save(os.path.join(folder, name + '.png'))
     # clear round the hole and the ball; the shade is laid over the ground by its own alpha (BlendMode 5)
     cut = lambda n: ((dict(DiscardEnable=True), dict(DiscardValuie=0.5)) if n in ('hole_soft', 'mark_face') else
-                     ({}, dict(BlendMode=5)) if n == 'way_shade' else
+                     ({}, dict(BlendMode=5)) if n in ('way_shade', 'blot_face') else
                      # a wall thing takes no shadow, as Let's Go's own: its head, further out than the rest, shaded all of it green
                      (dict(ReceiveShadow=False), {}) if n.startswith('gilt_') else ({}, {}))
     materials = [dict(name=n, shader='FieldObjectShader', maps=[('Texture01', i)], switches=cut(n)[0], values=cut(n)[1], colors={}) for i, n in enumerate(names)]

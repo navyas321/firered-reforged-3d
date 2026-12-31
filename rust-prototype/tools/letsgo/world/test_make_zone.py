@@ -7194,7 +7194,7 @@ def test_a_mark_lies_on_the_top_of_what_its_cell_is_drawn_with_and_a_run_of_mat_
 
 
 def test_every_mark_s_kind_is_a_shape_of_its_own_in_its_own_colours():
-    for kind in ('snow_lumps', 'sand_dimples', 'floor_crack', 'gravel', 'door_mat', 'blue_carpet'):
+    for kind in ('snow_lumps', 'sand_dimples', 'floor_crack', 'gravel', 'door_mat', 'blue_carpet', 'floor_blot'):
         shape = make_zone.made_gates.parts(kind, 1)
         assert shape and all(name in make_zone.made_gates.OWN and box[3] <= 0.3 and -0.5 <= box[0] < box[1] <= 0.5 for name, box in shape), kind
 
@@ -7333,3 +7333,47 @@ def test_sand_in_a_cave_is_the_floor_s_own_second_ground(tmp_path, monkeypatch):
     said = {slot: donor[0]['textures'][at] for slot, at in pale['maps']}
     assert pale['name'].endswith('_pale') and said['GroundTex01'] == said['GroundTex02'] == 'pale_ground' and said['GrassTex01'] == 'stone', said
     assert donor[1][number]['name'].endswith('_pale') and os.path.isfile(os.path.join(tex, 'pale_ground.png'))
+
+
+def test_navel_rock_s_round_marks_are_one_mark_over_their_two_by_two():
+    class Pieces:
+        low = {}
+
+        def by_rule(self, kind):
+            return 'pieces/%s.glb' % kind, [], 0, True
+
+    zone = dict(zone='hole', kind='cave', width=5, height=4, cells=['.....'] * 4)
+    marks = [[x, z, 'floor_blot'] for x in (1, 2) for z in (1, 2)]
+    (row,), _ = make_zone.ground_marks(zone, marks, {'r': 1.0}, Pieces())
+    assert (row['at'], row['scale']) == ([2.0, 0.004, 2.0], [2, 1, 2])
+    (name, _), = make_zone.made_gates.parts('floor_blot', 1)
+    alpha = make_zone.made_gates.blot_picture(128).getchannel('A')
+    assert name == 'blot_face' and {alpha.getpixel(p) for p in ((0, 0), (127, 0), (0, 127), (127, 127))} == {0}, 'round: clear at the corners'
+    assert alpha.getpixel((48, 94)) == 255 and sum(alpha.histogram()[20:236]) > 200, 'solid inside, its edge soft'
+
+
+def test_firered_s_white_lumps_stand_pale_the_boulder_as_one_stone_and_the_rubble_as_four_small_ones():
+    asked = []
+
+    class Pieces:
+        low = {}
+
+        def boulder(self, zone, which, skin=None, small=False):
+            asked.append((zone, skin, small))
+            return 'pieces/%s.glb' % ('small' if small else 'big'), [], 1.0, False
+
+        def part(self, zone, word):
+            return 'pieces/blue.glb', [], 1.0, False
+
+    cells = ['#######', '#.....#', '#.#.#.#', '#.....#', '#..#..#', '#.....#', '#######']
+    zone = dict(zone='dotted_hole_b2f', kind='cave', tileset='navel_rock', cells=cells, boulders=[[2, 2, 1, 1], [4, 2, 1, 1]], rubble=[[4, 2]])
+    rows, _, taken = make_zone.mounds(zone, 'cave_seafoam', Pieces(), lambda line: None)
+    at = lambda x, z: [r for r in rows if (int(r['at'][0]), int(r['at'][2])) == (x, z)]
+    assert [r['model'] for r in at(2, 2)] == ['pieces/big.glb'] and at(2, 2)[0]['scale'] == [1, 1, 1]
+    assert [r['model'] for r in at(4, 2)] == ['pieces/small.glb'] * 4 and max(r['scale'][0] for r in at(4, 2)) < 0.7
+    assert set(asked) == {('t004d0103', 'pale', False), ('t004d0103', 'pale', True)}
+    assert [r['model'] for r in at(3, 4)] == ['pieces/blue.glb'], 'a lone mound FireRed draws no lump on keeps the cave\'s own rock'
+    assert {(2, 2), (4, 2), (3, 4)} <= taken
+    asked.clear()
+    rows, _, _ = make_zone.mounds(dict(zone, zone='icefall_cave_1f', tileset='seafoam_islands'), 'cave_seafoam', Pieces(), lambda line: None)
+    assert not asked and {r['model'] for r in rows} == {'pieces/blue.glb'}, "Icefall's lumps stay its own"
