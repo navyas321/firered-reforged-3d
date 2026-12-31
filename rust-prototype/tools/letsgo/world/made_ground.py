@@ -510,6 +510,7 @@ def rock_field(zone):
     if zone.get('south_walls') is not None:
         tops = tiered(tops, rock, zone['south_walls'])
     face = rock - top
+    faced = zone.get('south_faces')      # FireRed's south-wall tiles (BUG-5e1a7bc1)
     stairs, falls, shut_stairs = flights(zone), flights(zone, 'waterfall'), shut_flights(zone)
     near = lambda x, z: ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))
 
@@ -549,10 +550,15 @@ def rock_field(zone):
         while todo:
             ring = {}
             for x, z in todo:
-                found = [f for n in near(x, z) if (f := out.get(n) if n in patch else source(*n))]
+                found = [(n, f) for n in near(x, z) if (f := out.get(n) if n in patch else source(*n))]
                 # FireRed draws a mass with top tiles and corner tiles: a cell that touches a top by a corner alone, rock between, is of it
-                found += [(tops[x + dx, z + dz], 'rock') for dx in (-1, 1) for dz in (-1, 1)
+                found += [((x + dx, z + dz), (tops[x + dx, z + dz], 'rock')) for dx in (-1, 1) for dz in (-1, 1)
                           if (x + dx, z + dz) in tops and (x + dx, z) in rock and (x, z + dz) in rock]
+                if faced and faced[z][x] == 'U':      # a south wall is the wall of the rock north or beside it, never of a top south of it
+                    south = [n for n, _ in found if n in tops and n[1] > z]
+                    if south and any(n in tops and n[1] <= z for n, _ in found):
+                        found = [(n, f) for n, f in found if n not in south]
+                found = [f for _, f in found]
                 if found:
                     ring[x, z] = max(found, key=lambda f: (f[0], f[1] == 'rock', f[1]))
             out.update(ring)
@@ -939,6 +945,27 @@ def one_level(half, wrote, up):
     return half
 
 
+def laid_cuts(zone, half):
+    """{(x, z): (height, ground)} of the zone's cut corner cells (`cuts`: [x, z, the side its rock lies on]) that are laid, with the ground
+    behind each: the walked ground on its outer sides (the lower), else that of the next cut cell of its line. A cell whose rock does not
+    stand half a course over it stays square. (BUG-5e1a7bc1; the walk's half cells alone are read, so laid and unlaid fields say the same.)"""
+    cells = zone['cells']
+    walked = lambda q: 0 <= q[1] // 2 < len(cells) and 0 <= q[0] // 2 < len(cells[0]) and cells[q[1] // 2][q[0] // 2] not in '#~ '
+    marked = {(x, z): side for x, z, side in zone.get('cuts', ())}
+    out, more = {}, True
+    while more:
+        more = False
+        for (x, z), side in marked.items():
+            inner = half.get((2 * x + (side > 0), 2 * z + 1))
+            if (x, z) in out or not inner:
+                continue
+            beside = [half[q] for q in ((2 * x - 1 if side > 0 else 2 * x + 2, 2 * z + 1), (2 * x + (side > 0), 2 * z - 1)) if q in half and walked(q)]
+            ground = min(beside) if beside else next((out[c] for c in ((x + side, z - 1), (x - side, z + 1)) if c in out and marked[c] == side), None)
+            if ground and inner[0] - ground[0] >= KERB - EDGE:
+                out[x, z], more = ground, True
+    return out
+
+
 def slanted(zone, half):
     """surface()'s half cells with each cell of a slanting coast (`slants`: [x, z, the side its land lies on]) laid as sea but for the quarter
     against the land behind, which takes that land's height; slant_points() carries its edge out to the cell's diagonal."""
@@ -951,6 +978,10 @@ def slanted(zone, half):
         if land and sea and land[1] != 'bed':
             half.update({(i, j): sea for i in (2 * x, 2 * x + 1) for j in (2 * z, 2 * z + 1)})
             half[2 * x + east, 2 * z + 1] = land
+    marked = {(x, z): side for x, z, side in zone.get('cuts', ())}
+    for (x, z), ground in laid_cuts(zone, half).items():      # a slanting inland wall: all but the quarter against the rock is the ground behind
+        inner = 2 * x + (marked[x, z] > 0), 2 * z + 1
+        half.update({(i, j): ground for i in (2 * x, 2 * x + 1) for j in (2 * z, 2 * z + 1) if (i, j) != inner})
     return half
 
 
@@ -968,6 +999,10 @@ def slant_points(zone, half):
             out[2 * x + 1 + side, 2 * z + 1] = out[2 * x + 1, 2 * z + 2] = move
     if zone.get('kind') not in ('town', 'route'):
         return out
+    marked = {(x, z): side for x, z, side in zone.get('cuts', ())}
+    for x, z in laid_cuts(zone, half):      # and so does a laid inland wall's
+        side = marked[x, z]
+        out[2 * x + 1 + side, 2 * z + 1] = out[2 * x + 1, 2 * z + 2] = -0.25 * side, -0.25
     # FireRed rounds the corner of a tall shut mass that stands out into water: it comes in a quarter on both lines (BUG-5e1a7c25)
     for (i, j), (high, role) in half.items():
         if role not in ('rock', 'lid') or zone['cells'][j // 2][i // 2] != '#':
