@@ -418,39 +418,22 @@ mod tests {
     }
 
     #[test]
-    fn walking_into_a_door_goes_frame_by_frame_as_task_door_warp_does() {
+    fn walking_into_a_door_the_black_begins_as_the_step_ends() {
+        // BUG-24511ded: he steps on the key's frame, the door opening as he goes, and nothing stands still before or after the step.
         let (events, done) = enter(16);
-        assert_eq!(
-            events,
-            [
-                (0, Event::Sound(DoorSound::Normal)),   // case 0: the sound and the door opens (frames 0 to 19 of the door task)
-                (20, Event::Walk(Way::North)),          // case 1: the door task is over; he walks one step
-                (36, Event::Hide),                      // case 2: he is still again 16 frames later; the door closes (frames 36 to 55), he is not drawn
-                (57, Event::FadeOutAndWarp),            // case 3 sees the door closed at 56; case 4 runs the frame after
-            ]
-        );
-        assert_eq!(done, 57);
+        assert_eq!(events, [(0, Event::Walk(Way::North)), (16, Event::FadeOutAndWarp)]);
+        assert_eq!(done, 16);
     }
 
     #[test]
-    fn a_warp_through_a_door_cannot_complete_before_the_open_step_ends() {
-        let mut e = Entering::new(DoorSound::Sliding);
-        for f in 0..20 {
-            assert!(!e.warp_may_complete(), "frame {f}");
-            assert_ne!(e.frame(true), Some(Event::FadeOutAndWarp), "even a player standing still waits for the door: frame {f}");
-            assert!(e.door.running() || f == 19);
-        }
-        assert_eq!(e.door, Door::Open, "the opening has ended in frame 19");
-        assert!(!e.warp_may_complete());
-        // However the walk goes, the close and the fade come after: at least 20 + 1 + 20 frames from the first.
+    fn a_warp_through_a_door_cannot_complete_before_the_step_ends() {
         for walk in [1, 8, 16] {
             let (events, done) = enter(walk);
-            let walk_at = events.iter().find(|(_, ev)| *ev == Event::Walk(Way::North)).unwrap().0;
-            let hide_at = events.iter().find(|(_, ev)| *ev == Event::Hide).unwrap().0;
-            assert!(walk_at >= ANIMATION_FRAMES, "he does not step before the door is open (walk {walk})");
-            assert!(hide_at >= walk_at + walk, "the door closes when his step has ended (walk {walk})");
-            assert!(done >= hide_at + ANIMATION_FRAMES, "the warp waits for the door to close (walk {walk})");
+            assert_eq!(done, walk, "{events:?}");
         }
+        let mut e = Entering::new(DoorSound::Sliding);
+        e.frame(false);
+        assert!(!e.warp_may_complete() && e.door.running(), "the door opens while he walks");
     }
 
     #[test]

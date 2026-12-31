@@ -4461,9 +4461,9 @@ mod tests {
                     ticks += 1;
                 }
                 assert_eq!((g.map.as_str(), g.position, g.door_warp.is_none(), g.door_hidden), (inside.as_str(), room, true, false));
-                // The plain step takes its 16 frames. A door's key frame is Task_DoorWarp's frame 0: frames 0 to 19 the door opens, 20 to 35 he walks,
-                // 36 to 55 it closes, 56 sees it shut, 57 fades and warps (door_anim.rs's Entering): 58 frames in all, the key's included.
-                assert_eq!(ticks, if opens { 58 } else { 16 }, "{inside}: the frames from the key to the arrival");
+                // The plain step takes its 16 frames. A door's step begins on the key's frame too, the door opening as he goes, and the warp is
+                // the frame after it has ended (BUG-24511ded): 17 frames, the key's included.
+                assert_eq!(ticks, if opens { 17 } else { 16 }, "{inside}: the frames from the key to the arrival");
             }
         }
     }
@@ -4481,15 +4481,14 @@ mod tests {
             g.tick(&w, Input { direction: Some(NORTH), run: false, interact: false });
             assert!(g.door_warp.is_some(), "{inside}: the sequence begins");
             assert_eq!(g.door_sounds, vec![kind], "{inside}: the door's sound on the key's frame (case 0 runs in the frame the task is made)");
-            assert_eq!(g.position, Cell(door.0, door.1 + 1), "{inside}: he has not begun to walk: the door opens first");
-            assert!(g.motion.is_none(), "{inside}");
+            assert!(g.motion.is_some(), "{inside}: his step begins with the key, the door opening as he goes");
             g.door_sounds.clear();
             let mut ticks = 0;
             while g.map == "saffron" && ticks < 600 {
                 g.tick(&w, Input::default());
                 ticks += 1;
             }
-            assert_eq!((g.map.as_str(), ticks), (inside.as_str(), 57), "{inside}: the walk in ends in the room, 57 frames after the key's");
+            assert_eq!((g.map.as_str(), ticks), (inside.as_str(), 16), "{inside}: the walk in ends in the room, 16 frames after the key's");
             assert_eq!(g.door_sounds, Vec::<door_anim::DoorSound>::new(), "{inside}: the sound is made once");
         }
     }
