@@ -6,7 +6,9 @@
                        "vermilion_gym": [20, 6.9], "ssanne_deck": [48, 13.7], "ssanne_1f_corridor": [20, 6.9]}},
   "ground_from": {"sand": {"from": "road020", "material": "cliff06_com_sand01_com"}, "plank": {"from": "town006", "material": "roadbrige01"}, "rock": {"from": "road022", "material": "cliff04_com_soil09_com"}, "ice": {"from": "r020d0101", "material": "cliff002", "sheet": true}, "pale": {"made": "pale"}, "greystone": {"from": "r010d0101", "material": "greenblend01_com"}},
   "made": ["room_tanoby", "room_lorelei", "cave", "room", "room_center", "room_mart", "room_gym", "room_tower", "route", "town", "safari", "room_harbor", "mountain", "cave_seafoam", "cave_dotted", "room_hideout", "forest", "cave_cerulean", "cave_moon", "cave_diglett", "cave_navel", "room_museum", "room_gate", "room_lodge", "room_corner", "room_warden"],
-  "skins": {"peach": [{"from": "t002pc01", "picture": "floor02_com_pc", "over": ["floor03_s001r01"]}], "tanoby": [
+  "skins": {
+    "stone_stair": [{"grey": [110, 245], "over": ["stairs01_03_area04"]}],
+    "peach": [{"from": "t002pc01", "picture": "floor02_com_pc", "over": ["floor03_s001r01"]}], "tanoby": [
     {"from": "road019", "picture": "rock01_com", "over": ["floor01_t005r03"]},
     {"from": "t004d0101", "picture": "grd009_03_t004d01", "gain": [0.71, 0.58, 0.62], "over": ["wall01_t005r03"]},
     {"from": "t004d0101", "picture": "grd009_03_t004d01", "gain": [1.19, 0.91, 0.88], "new": "walltop_tanoby"},
@@ -278,7 +280,7 @@
     "grass": {"whole": {"from": "road003", "material": "cliff03_com_grass01_com"}, "half": {"from": "road003", "material": "cliff01_com_grass01_com"}, "wall": {"from": "road025", "material": "cliff07_com_grass01_com"}},
     "bare": {"whole": {"from": "road003", "material": "cliff04_com_soil09_com"}, "half": {"from": "road003", "material": "cliff04_com_soil09_com"}, "wall": {"from": "road025", "material": "cliff07_com_grass01_com"}},
     "sand": {"half": {"from": "road020", "material": "cliff01_com_sand01_com"}, "wall": {"from": "road020", "material": "cliff06_com_sand01_com", "high": 1.85}}},
-    "stair": {"from": "town004", "material": "stairs01_03_area04"}},
+    "stair": {"from": "town004", "material": "stairs01_03_area04", "skin": "stone_stair"}},
   "cliff_sets": {"sevii_islands_67": "bare", "mt_ember_exterior": "bare"},
   "edges": {
     "r": {"from": "road003", "material": "cliff0", "length": 4, "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0},
