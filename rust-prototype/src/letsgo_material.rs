@@ -6610,7 +6610,7 @@ mod made_water_look_tests {
         // (a made zone's sheet is a piece, pieces/<hash>.glb, laid at the zone's origin: its root's `Stood` names the zone)
         let stood = |zone: &str, file: &str, x: f32, z: f32| {
             let at = firered_native_prototype::world_zone::placed([x, 0., z]);
-            let piece = firered_native_prototype::world_zone::Placed { file: file.into(), at, turn: 0., scale: [1.; 3] };
+            let piece = firered_native_prototype::world_zone::Placed { file: file.into(), at, turn: 0., scale: [1.; 3], shown_when: Vec::new() };
             super::super::zone_scene::stood_key(zone, &piece, firered_native_prototype::Cell::default())
         };
         note_zone_water(&mut made, &stood("rock", "pieces/aa.glb", 4., 7.), &sheet, KIND_WATER);
