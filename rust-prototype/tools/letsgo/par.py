@@ -451,7 +451,7 @@ class MemoryGate:
             self.begin = grows - self.still
             if (free_commit() if free is None else free) - grows < reserve() + self.extra:
                 return False
-            if not physical_holds(grows + others, told):
+            if running and not physical_holds(grows + others, told):      # one unit of its own always runs
                 return False
             return share is None or sum(nows) + grows <= share
         else:
@@ -469,7 +469,7 @@ class MemoryGate:
         # not theirs)
         most, nows = sorted(each, reverse=True), sorted(now for now, _ in held)
         taken = sum(max(0, f - now) for f, now in zip(most, nows)) + sum(most[len(nows):]) + begin * max(0, running - len(each))
-        if not physical_holds(taken + begin + others, told):
+        if running and not physical_holds(taken + begin + others, told):
             return False
         if share is not None and sum(now for now, _ in held) + still + begin > share:
             return False

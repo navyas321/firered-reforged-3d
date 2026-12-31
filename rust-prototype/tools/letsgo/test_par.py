@@ -139,3 +139,21 @@ def test_little_physical_memory_free_starts_no_further_unit_though_the_commit_is
     gate = par.MemoryGate()
     gate.measure(gb)
     assert not gate.may_start(2, idle, figure=gb, running_figures=[gb, gb]), 'two running units of 1 GB and one more do not fit 2.5 GB'
+
+
+def test_a_full_pc_never_stands_still_one_unit_of_this_importer_always_runs(tmp_path, monkeypatch):
+    """BUG-5e1a7c6a: with no physical memory free and another importer's claim open, the first unit starts by the commit's rule alone,
+    so Setup on a full PC makes its places one at a time and ends."""
+    import par
+    gb = 1 << 30
+    for name in ('FR3D_IMPORT_MEMORY', 'FR3D_IMPORT_MEMORY_FILE', 'FR3D_IMPORT_BESIDE', 'FR3D_IMPORT_KEEP_FREE_GB', 'FR3D_IMPORT_RESERVE_GB', 'FR3D_IMPORT_FIGURE_FILE'):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv('FR3D_IMPORT_CLAIMS', str(tmp_path))
+    (tmp_path / ('claim-%d.txt' % os.getppid())).write_text(str(gb))
+    monkeypatch.setattr(par, 'free_commit', lambda: 100 * gb)
+    monkeypatch.setattr(par, 'free_memory', lambda: gb // 8)
+    gate = par.MemoryGate()
+    gate.measure(gb)
+    assert gate.may_start(0, []), 'the first unit of this importer'
+    assert not gate.may_start(1, []), 'and no second one'
+
