@@ -51,15 +51,13 @@ fn take<T: Copy>(at: &mut [Option<T>; 16], by_name: &mut [bool; 16], name: &str,
     taken
 }
 
-/// Let's Go's number 2 is the model's shoot point, the point its moves' own files place their effects from: SNORLAX's HYPER BEAM
-/// gathers before his chest with his mouth shut, CHARMANDER's EMBER begins at its paws, and SHADOW BALL, which names a place up and
-/// ahead of the point, comes to the mouth (BUG-5e1a7bb2). Only where that point hangs over the mouth is it the mouth (PIKACHU's,
-/// over its head; a reading). Brilliant Diamond's moves take the shoot point.
-fn point_two(at: &mut [Option<Vec3>; 16], ways: &mut [Option<Vec3>; 16], lets_go: bool) {
-    if let (true, Some(mouth)) = (lets_go, at[8]) {
-        if at[2].is_none_or(|shoot| shoot.y > mouth.y) {
-            (at[2], ways[2]) = (at[8], ways[8]);
-        }
+/// Let's Go's and Brilliant Diamond's number 2 is the model's shoot locator, `EffShoot01_01` (`POINTS`): it hangs on the model's
+/// `Origin`, stands still before the body and rides no head (BUG-5e1a7bb2). Never the mouth, by no test of height: a file that wants
+/// the mouth names 8. While the clip the move's attack step asks of the user is its second special clip and the model names a
+/// second locator (`second`, its place and its forward), number 2 is that one.
+fn point_two(at: &mut [Option<Vec3>; 16], ways: &mut [Option<Vec3>; 16], lets_go: bool, user: bool, special: bool, second: Option<(Vec3, Vec3)>) {
+    if let (true, true, true, Some((place, way))) = (lets_go, user, special, second) {
+        (at[2], ways[2]) = (Some(place), Some(way));
     }
 }
 
@@ -1159,9 +1157,12 @@ pub(super) fn draw(
     // Beside each point the way its node faces (its own forward in the model's file).
     let mut ways = [[None; 16]; 2];
     let mut who = 0;
+    // (the user's own clip for the attack step says which of its shoot locators number 2 is)
+    let special = catalog.asks_second_special(&director.player.kind_on(sides[0], director.directing(), &screen.battle), m.attack_number());
     let points = sides.map(|b| {
         let (mut at, mut by_name) = ([None; 16], [false; 16]);
         let mut over = [None; 2];
+        let mut second = None;
         if let Some((root, _)) = pokemon.iter().find(|(_, ch)| ch.battle_side() == Some(b) && !ch.is_trainer()) {
             for (name, place) in parts.iter_descendants(root).filter_map(|e| bones.get(e).ok()) {
                 for n in take(&mut at, &mut by_name, name.as_str(), place.translation()) {
@@ -1170,9 +1171,12 @@ pub(super) fn draw(
                 if name.as_str() == "EffOverHead01" {
                     over = [Some(place.translation()), Some(place.rotation() * Vec3::Z)];
                 }
+                if name.as_str() == "EffShoot02_01" {
+                    second = Some((place.translation(), place.rotation() * Vec3::Z));
+                }
             }
         }
-        point_two(&mut at, &mut ways[who], m.lets_go());
+        point_two(&mut at, &mut ways[who], m.lets_go(), b == sides[0], special, second);
         over_head_for_4(&mut at, m.lets_go(), over[0]);
         over_head_for_4(&mut ways[who], m.lets_go(), over[1]);
         who += 1;
@@ -3568,31 +3572,107 @@ mod tests {
         assert!(at.distance(own) < 1e-6, "{at}");
     }
 
-    #[test]
-    fn lets_go_number_2_is_the_shoot_point_and_the_mouth_only_where_that_point_hangs_over_it() {
-        // (height up and way ahead, metres) of `EffShoot01_01` and `EffMouth01`; SNORLAX's and CHARMANDER's from their models
-        let taken = |shoot: f32, mouth: f32, lets_go| {
-            let (mut at, mut ways, mut by_name) = ([None; 16], [None; 16], [false; 16]);
-            for (name, place) in [("EffShoot01_01", Vec3::new(0., shoot, 0.9)), ("EffMouth01", Vec3::new(0., mouth, 0.5))] {
-                for n in take(&mut at, &mut by_name, name, place) {
-                    ways[n] = Some(Vec3::splat(place.y));
-                }
-            }
-            point_two(&mut at, &mut ways, lets_go);
-            (at[2].map(|p| p.y), ways[2].map(|w| w.y))
-        };
-        assert_eq!(taken(1.36, 1.64, true), (Some(1.36), Some(1.36)), "SNORLAX gathers HYPER BEAM before his chest, mouth shut");
-        assert_eq!(taken(0.29, 0.43, true), (Some(0.29), Some(0.29)), "CHARMANDER's EMBER begins at its paws");
-        assert_eq!(taken(0.8, 0.4, true), (Some(0.4), Some(0.4)), "PIKACHU's shoot point hangs over its head: the mouth");
-        assert_eq!(taken(1.36, 1.64, false), (Some(1.36), Some(1.36)), "Brilliant Diamond's moves");
-        // A model that names no mouth keeps what number 2 took.
+    /// A model's points as `take` names them: (height up, way ahead) of its shoot locator and its mouth, on side 0 at the field's
+    /// middle; each point's forward is told by its height, so the facing can be read back.
+    fn mouth_and_locator(shoot: Option<(f32, f32)>, mouth: Option<(f32, f32)>) -> ([Option<Vec3>; 16], [Option<Vec3>; 16]) {
         let (mut at, mut ways, mut by_name) = ([None; 16], [None; 16], [false; 16]);
-        take(&mut at, &mut by_name, "EffShoot01_01", Vec3::Y);
-        point_two(&mut at, &mut ways, true);
-        assert_eq!(at[2], Some(Vec3::Y));
+        for (name, place) in [("EffShoot01_01", shoot), ("EffMouth01", mouth)] {
+            let Some((up, ahead)) = place else { continue };
+            let place = Vec3::Y * up + battle_stage::facing(0) * Vec3::Z * ahead;
+            for n in take(&mut at, &mut by_name, name, place) {
+                ways[n] = Some(Vec3::splat(place.y));
+            }
+        }
+        (at, ways)
     }
 
-    /// BUG-5e1a7c27: DIG's earth, laid at the user's point 16, hung in the air at half its height.
+    fn two_of(shoot: Option<(f32, f32)>, mouth: Option<(f32, f32)>, lets_go: bool) -> Option<(f32, f32)> {
+        let (mut at, mut ways) = mouth_and_locator(shoot, mouth);
+        point_two(&mut at, &mut ways, lets_go, true, false, None);
+        assert_eq!(at[2].map(|p| p.y), ways[2].map(|w| w.y), "its facing is its own");
+        at[2].map(|p| (p.y, p.xz().length()))
+    }
+
+    #[test]
+    fn number_2_is_the_models_shoot_locator_wherever_its_mouth_stands() {
+        let near = |a: Option<(f32, f32)>, b: (f32, f32)| a.is_some_and(|a| (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3);
+        for lets_go in [true, false] {
+            assert!(near(two_of(Some((1.36, 0.90)), Some((1.64, 0.44)), lets_go), (1.36, 0.90)), "SNORLAX");
+            assert!(near(two_of(Some((0.29, 0.43)), Some((0.43, 0.20)), lets_go), (0.29, 0.43)), "CHARMANDER");
+            assert!(near(two_of(Some((0.67, 0.35)), Some((0.28, 0.18)), lets_go), (0.67, 0.35)), "PIKACHU: the point hangs over its mouth");
+            assert!(near(two_of(None, Some((0.43, 0.20)), lets_go), (0.43, 0.20)), "a mouth and no locator");
+            assert_eq!(two_of(None, None, lets_go), None);
+        }
+    }
+
+    #[test]
+    fn number_2_stands_still_while_the_mouth_moves() {
+        for mouth in [0.74, 1.59, 1.04] {
+            assert_eq!(two_of(Some((1.12, 1.23)), Some((mouth, 0.5)), true).map(|p| p.0), Some(1.12), "KADABRA with its mouth at {mouth}");
+        }
+    }
+
+    #[test]
+    fn a_moves_offset_is_counted_from_the_shoot_locator() {
+        // SHADOW BALL: the user's number 2, (0, 25, 35), times its body's number
+        let (mut at, mut ways) = mouth_and_locator(Some((1.36, 0.90)), Some((1.64, 0.44)));
+        point_two(&mut at, &mut ways, true, true, false, None);
+        for (k, up) in [(1., 1.61), (1.35, 1.70)] {
+            let ball = Vec3::from(anchor_at(Vec3::ZERO, 0, 2.02, 2, at[2]).place([0., 25. * k, 35. * k]));
+            assert!((ball.y - up).abs() < 0.01, "{ball:?} at {k}");
+            assert!((ball.xz().length() - (0.90 + 0.35 * k)).abs() < 0.01, "{ball:?} at {k}");
+            assert!((ball.y - 1.64).abs() < 0.1, "within a tenth of a metre of his mouth: {ball:?}");
+        }
+    }
+
+    #[test]
+    fn number_2_is_the_shoot_locator_of_the_special_clip_the_user_is_asked() {
+        use super::made_move::Made;
+        // PIKACHU's row, numbers 30 to 42, and its two locators
+        let row: Vec<String> = [1, 4, 1, 1, 0, 0, 1, 1, 4, 5, 4, 4, 4]
+            .map(|v| if v < 4 { format!("ba20_buturi{:02}", v + 1) } else { format!("ba21_tokusyu{:02}", v - 3) })
+            .to_vec();
+        let second = Some((Vec3::new(0., 0.17, -0.56), Vec3::splat(0.17)));
+        let asks = |game: &str, steps: &str| {
+            let text = format!(r#"{{"format":1,"move":{{"game":"{game}","rate":60,"end":200,"steps":[{steps}]}},"files":{{}}}}"#);
+            super::models::second_special(Made::parse(&text).expect("reads").attack_number(), &row)
+        };
+        let step = |n: u32| format!(r#"{{"at":90,"to":90,"do":"attack_motion","who":0,"motion":{n}}}"#);
+        let two = |user: bool, special: bool, second: Option<(Vec3, Vec3)>, lets_go: bool| {
+            let (mut at, mut ways) = mouth_and_locator(Some((0.67, 0.35)), Some((0.43, 0.18)));
+            point_two(&mut at, &mut ways, lets_go, user, special, second);
+            at[2].map(|p| p.y)
+        };
+        assert_eq!(two(true, asks("letsgo", &step(41)), second, true), Some(0.67), "41 asks the first special clip");
+        assert_eq!(two(true, asks("letsgo", &step(39)), second, true), Some(0.17), "39 asks the second");
+        assert_eq!(two(false, asks("letsgo", &step(39)), second, true), Some(0.67), "the target's number 2");
+        assert_eq!(two(true, asks("letsgo", ""), second, true), Some(0.67), "a move with no attack step");
+        assert_eq!(two(true, asks("letsgo", &step(39)), None, true), Some(0.67), "a model with no second locator");
+        assert_eq!(two(true, asks("bdsp", &step(39)), second, false), Some(0.67), "a Brilliant Diamond file");
+    }
+
+    #[test]
+    fn a_shot_placed_by_number_2_holds_the_body_whole() {
+        use super::{made_move::Shot, shot_pose_beside};
+        let (mut at, mut ways) = mouth_and_locator(Some((1.36, 0.90)), Some((1.64, 0.44)));
+        point_two(&mut at, &mut ways, true, true, false, None);
+        let mut held = HeldHead::default();
+        held.hold(1, [at, [None; 16]]);
+        let still = |who: usize, node: u32| still_at(&held, who, node, Vec3::ZERO, 0, 2.02);
+        assert_eq!(Vec3::from(still(0, 2).pos), Vec3::from(anchor_at(Vec3::ZERO, 0, 2.02, 2, at[2]).pos), "the shot's point is the ball's");
+        // HYPER BEAM's two rows on SNORLAX (his body's number 1.35): his ears, and his toes 0.40 ahead on the ground
+        for eye in [[120., 160., 200.], [120., 60., 300.]] {
+            let shot = Shot { who: 0, node: 2, eye, look: [0.; 3], fov: 30., own: false };
+            let (from, look, lens) = shot_pose_beside(Some(shot), still, (Vec3::ONE, Vec3::ZERO, 0.7), [1.35, 1.]);
+            let view = Transform::from_translation(from).looking_at(look, Vec3::Y).compute_affine().inverse();
+            for (what, point) in [("ears", Vec3::Y * 2.02), ("toes", battle_stage::facing(0) * Vec3::Z * 0.40)] {
+                let seen = view.transform_point3(point);
+                let down = (1. - (seen.y / -seen.z) / (lens / 2.).tan()) / 2. * 100.;
+                assert!((0. ..100.).contains(&down), "{what} stand {down:.0} hundredths from the top, the eye at {eye:?}");
+            }
+        }
+    }
+
     #[test]
     fn point_16_is_the_ground_where_a_pokemon_stands_as_point_0_is() {
         let spot = Vec3::new(1., 0., 2.);
