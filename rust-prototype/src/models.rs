@@ -3702,8 +3702,14 @@ pub(super) fn update(
         let theirs = sizes(battle.battle.mons.iter().skip(1).step_by(2).chain(&battle.battle.foe_bench)
             .map(|m| tall(m.form_key().map_or_else(|| m.kind_key(), |form| drawn_key(&form, &m.kind_key())))).collect());
         let shots = battle_stage::shot_views(layout, [&mine, &theirs]);
-        let body = (battle_stage::PERSON_RADIUS / layout.frame.scale, battle_stage::trainer_height(None));
-        let view = battle_onlookers::View { middle: Vec3::new(0., 0., -0.3), eye: stage_local.eye(), aim: stage_local.aim(), lens: stage_local.lens(), battlers: &battlers, shots: &shots, made: &[], body };
+        // Each by its own drawn box, never narrower than a person's (BUG-5e1a7c58); one not measured yet, a person's.
+        let measured = battle_onlookers::DRAWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let body: Vec<(f32, f32)> = people.iter().map(|p| {
+            let (reach, height) = measured.get(p.1).copied().unwrap_or((battle_stage::PERSON_RADIUS, battle_stage::trainer_height(None)));
+            (reach.max(battle_stage::PERSON_RADIUS) / layout.frame.scale, height)
+        }).collect();
+        drop(measured);
+        let view = battle_onlookers::View { middle: Vec3::new(0., 0., -0.3), eye: stage_local.eye(), aim: stage_local.aim(), lens: stage_local.lens(), battlers: &battlers, shots: &shots, made: &[], body: &body };
         // And to the cameras of the made moves the Pokemon of this battle know (BUG-5e1a7c0a).
         let cast = |side: usize| battle.battle.party_order[side].iter().chain(battle.battle.mons.iter().skip(side).step_by(2))
             .chain(battle.battle.foe_bench.iter().filter(move |_| side == 1));
@@ -5002,6 +5008,58 @@ pub(super) fn is_head_joint(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n.ends_with("head") && !n.contains("eff")
 }
+/// Measures each field person's model once, as it is posed after it has stood drawn a while (`battle_onlookers::DRAWN`): every point of
+/// its meshes through its bones, how far from the upright line through its feet and how high.
+pub(super) fn person_boxes(
+    roots: Query<(Entity, &Character, &GlobalTransform)>,
+    children: Query<&Children>,
+    drawn: Query<(&Mesh3d, &GlobalTransform, Option<&bevy::mesh::skinning::SkinnedMesh>)>,
+    joints: Query<&GlobalTransform>,
+    meshes: Res<Assets<Mesh>>,
+    binds: Res<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>,
+    mut stood: Local<HashMap<Entity, u8>>,
+) {
+    let mut measured = battle_onlookers::DRAWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (entity, root, place) in &roots {
+        if !matches!(root.role, Role::Npc(_)) || !root.ready || measured.contains_key(&root.key) {
+            continue;
+        }
+        // (its first pictures may still be the pose it was rigged in, arms out)
+        let waited = stood.entry(entity).or_insert(0);
+        if *waited < 60 {
+            *waited += 1;
+            continue;
+        }
+        let feet = place.translation();
+        let (mut reach, mut top) = (0_f32, 0_f32);
+        for part in children.iter_descendants(entity) {
+            let Ok((mesh, at, skin)) = drawn.get(part) else { continue };
+            let Some(mesh) = meshes.get(&mesh.0) else { continue };
+            let Some(points) = mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()) else { continue };
+            let bones: Option<Vec<Mat4>> = skin.and_then(|skin| {
+                let bind = binds.get(&skin.inverse_bindposes)?;
+                skin.joints.iter().zip(bind.iter()).map(|(joint, inverse)| Some(joints.get(*joint).ok()?.to_matrix() * *inverse)).collect()
+            });
+            let weighed = match (mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX), mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)) {
+                (Some(bevy::mesh::VertexAttributeValues::Uint16x4(index)), Some(bevy::mesh::VertexAttributeValues::Float32x4(weight))) => Some((index, weight)),
+                _ => None,
+            };
+            for (n, &point) in points.iter().enumerate() {
+                let point = Vec3::from(point);
+                let at = match (&bones, weighed) {
+                    (Some(bones), Some((index, weight))) => (0..4).map(|k| bones.get(usize::from(index[n][k])).map_or(Vec3::ZERO, |m| m.transform_point3(point) * weight[n][k])).sum(),
+                    _ => at.transform_point(point),
+                };
+                reach = reach.max((at.x - feet.x).hypot(at.z - feet.z));
+                top = top.max(at.y - feet.y);
+            }
+        }
+        if top > 0. {
+            measured.insert(root.key.clone(), (reach, top.clamp(0.5, 4.)));
+        }
+    }
+}
+
 /// Reads where each trainer on the stage holds its ball: the world place of the model's own ball locator (its hand bone
 /// where a pack has none), every frame (the stage's ball leaves from it).
 pub(super) fn hands(
