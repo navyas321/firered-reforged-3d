@@ -3211,11 +3211,13 @@ def viewed_over_walls(world, name, zone, log):
     if not os.path.isfile(path) or not os.path.isfile(model) or not zone.get('cells'):
         return zone
     with open(path, encoding='utf-8') as f:
-        bodies = json.load(f).get('bodies')
+        layer = json.load(f)
+    bodies = layer.get('bodies')
     if not bodies:
         return zone
     rows = room_views.of_room(zone['cameras'], zone['cells'], zone.get('heights'), bodies, sightline.drawn_of(unseen.parts(model)),
-                              log=lambda line: log('world: %s: %s' % (name, line)))
+                              log=lambda line: log('world: %s: %s' % (name, line)),
+                              people=[c for who, c in layer.get('cells', {}).items() if who.startswith('npc:')])
     new = [row for row in rows if row not in zone['cameras']]
     if not new:
         return zone
