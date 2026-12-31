@@ -279,6 +279,9 @@ def emitter(name, block):
     slide = _slide(block)
     if slide:
         e['slide'] = slide
+    if _f(block, 0x978) > 0 and e['push'] and any(e['direction']):
+        # the angle in degrees the speed along the direction is thrown by, about it (a reading: no program works a particle's speed)
+        e['spread'] = round(_f(block, 0x978), 3)
     if _f(block, 0x97c):        # a speed out from the emitter's upright axis (its meaning a reading from the files' numbers)
         e['outward'] = _f(block, 0x97c)
     if block[0x838] == 2 and _i(block, 0x880) > 1:      # in equal parts about the circle, so a burst stands one at each (BUG-5e1a7c27)
