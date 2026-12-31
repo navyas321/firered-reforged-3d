@@ -1403,7 +1403,7 @@ def sheets_into(sheets, out, work, wanted=None):
             for t in bntx.textures(sheet):
                 path = os.path.join(folder, t['name'] + '.png')
                 if t['name'] in wanted and t['fmt'] >> 8 in bntx.FMTS and not os.path.isfile(path):
-                    bntx.to_image(t).save(path + '.part', format='PNG')
+                    bntx.written(t).save(path + '.part', format='PNG')
                     os.replace(path + '.part', path)
         for name in os.listdir(folder):      # (copied, not linked: `out` is the caller's own to change)
             if wanted is None or name[:-len('.png')] in wanted:
