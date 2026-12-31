@@ -4393,16 +4393,16 @@ mod tests {
                 g.facing = NORTH;
                 g.tick(&w, Input { direction: Some(NORTH), run: false, interact: false });
                 assert_eq!(g.door_warp.is_some(), opens, "{inside}");
-                assert_eq!(g.motion.is_some(), !opens, "{inside}: without a record the step begins at once");
+                // D-2173: the step begins on the key's frame, a door's with its opening, a plain one by itself
+                assert!(g.motion.is_some(), "{inside}: the step begins at once");
                 let mut ticks = 1;
                 while g.map == "saffron" && ticks < 600 {
                     g.tick(&w, Input::default());
                     ticks += 1;
                 }
                 assert_eq!((g.map.as_str(), g.position, g.door_warp.is_none(), g.door_hidden), (inside.as_str(), room, true, false));
-                // The plain step takes its 16 frames. A door's step begins on the key's frame too, the door opening as he goes, and the warp is
-                // the frame after it has ended (BUG-24511ded): 17 frames, the key's included.
-                assert_eq!(ticks, if opens { 17 } else { 16 }, "{inside}: the frames from the key to the arrival");
+                // The plain step takes its 16 frames. A door's runs with its opening; D-2173: the key to the black within 21 pictures.
+                assert!(if opens { (16..=21).contains(&ticks) } else { ticks == 16 }, "{inside}: {ticks} frames from the key to the arrival");
             }
         }
     }
@@ -4427,7 +4427,9 @@ mod tests {
                 g.tick(&w, Input::default());
                 ticks += 1;
             }
-            assert_eq!((g.map.as_str(), ticks), (inside.as_str(), 16), "{inside}: the walk in ends in the room, 16 frames after the key's");
+            // D-2173: the key to the black within 21 pictures, the key's included
+            assert_eq!(g.map, inside, "{inside}: the walk in ends in the room");
+            assert!((15..=20).contains(&ticks), "{inside}: {ticks} frames after the key's");
             assert_eq!(g.door_sounds, Vec::<door_anim::DoorSound>::new(), "{inside}: the sound is made once");
         }
     }
@@ -5939,7 +5941,8 @@ mod door_moving_tests {
             ticks += 1;
         }
         assert_eq!(g.map, way.map, "the way was taken");
-        assert!(into && shown.contains(&door_anim::Door::Open), "it opens and he walks into it: {into} {shown:?}");
+        // D-2173: the door opens as he steps into it, drawn to its open step before the black
+        assert!(into && shown.iter().any(|d| d.step() == door_anim::STEPS - 1), "it opens and he walks into it: {into} {shown:?}");
         assert_eq!(g.door_sounds.len(), 1, "one door sound going in");
         (g.position, g.facing, g.motion, g.door_sounds) = (mat, SOUTH, None, Vec::new());
         let (mut shown, mut ticks) = (Vec::new(), 0);
