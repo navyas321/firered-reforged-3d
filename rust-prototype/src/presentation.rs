@@ -519,7 +519,9 @@ pub(super) fn setup(
     let mut textures = HashMap::new();
     // Only the ground pictures this install holds are asked for: the import makes one for some maps, and a request for the rest is a
     // "Path not found" line each (one run logged 216). A map without one draws the block ground, with no request.
-    let held = ground_pictures_held(simulation.world.maps.iter().map(|m| m.id.as_str()), &|id| super::models::asset_root().join(format!("textures/{id}_ground.png")).is_file());
+    // A made place's old ground picture is not asked (no ground is built for a made zone, `rebuild`): 418 of them were read at every
+    // start, decoded and queued for their mip chains, and the first door waited out the queue in the dark.
+    let held = ground_pictures_held(simulation.world.maps.iter(), &|id| super::models::asset_root().join(format!("textures/{id}_ground.png")).is_file());
     for name in held
         .into_iter()
         .chain(
@@ -7470,13 +7472,29 @@ pub(super) fn animate(
     }
 }
 
-/// The texture names (`<map>_ground`) of the maps whose ground picture the install holds, in map order.
-pub(super) fn ground_pictures_held<'a>(maps: impl Iterator<Item = &'a str>, installed: &dyn Fn(&str) -> bool) -> Vec<String> {
-    maps.filter(|id| installed(id)).map(|id| format!("{id}_ground")).collect()
+/// The texture names (`<map>_ground`) of the maps that draw their own ground from a picture (no heights of their own: not a made
+/// place) and whose picture the install holds, in map order.
+pub(super) fn ground_pictures_held<'a>(maps: impl Iterator<Item = &'a firered_native_prototype::Map>, installed: &dyn Fn(&str) -> bool) -> Vec<String> {
+    maps.filter(|m| m.heights.is_empty() && installed(&m.id)).map(|m| format!("{}_ground", m.id)).collect()
 }
 
 #[path = "one_sea.rs"]
 mod one_sea;
+
+#[cfg(test)]
+mod ground_picture_tests {
+    use super::*;
+
+    #[test]
+    fn a_made_place_s_old_ground_picture_is_not_asked() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let old = world.map("pallet").clone();
+        let mut made = world.map("route1").clone();
+        made.heights = vec![0.; made.width() * made.height()];
+        let held = ground_pictures_held([&old, &made].into_iter(), &|_| true);
+        assert_eq!(held, vec![format!("{}_ground", old.id)], "the made place's old picture is asked");
+    }
+}
 
 #[cfg(test)]
 mod fill_sea_look_tests {
