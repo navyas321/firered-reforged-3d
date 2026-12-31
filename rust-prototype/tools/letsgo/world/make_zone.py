@@ -4407,7 +4407,7 @@ def bordered(zone, tile, zones, dress, housed=(), world=None, files=None):
     edge = made_ground.summit_edge(zone)      # south of a summit's floor the flank falls (surface) and no ring stands on it
     cells = [c for c in skirt.past(zone, zones) if edge is None or c[1] <= edge]
     reach = skirt.BORDER_REACH
-    wide, deep = zone['width'] + 2 * reach, zone['height'] + reach + skirt.BORDER_REACH_SOUTH
+    wide, deep = zone['width'] + 2 * reach, zone['height'] + 2 * reach
     grid, walls, heights = [['~'] * wide for _ in range(deep)], [[' '] * wide for _ in range(deep)], [[0] * wide for _ in range(deep)]
     sea = set()
     tops_, faced = made_ground.rock_field(made_ground.laid(zone, housed)) if zone.get('kind') in OPEN else ({}, {})
@@ -5829,7 +5829,7 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
         if quads.get(kind):
             piece(quads[kind], worn, own)
     if not sky:      # a roof is open
-        piece(made_rooms.lid(rows, height, skirt.BORDER_REACH, skirt.BORDER_REACH_SOUTH, pitch, stood, stood_of(world, zone.get('zone')), counters), black, 'bm_combg_made')
+        piece(made_rooms.lid(rows, height, skirt.BORDER_REACH, made_rooms.BLACK_SOUTH, pitch, stood, stood_of(world, zone.get('zone')), counters), black, 'bm_combg_made')
     return out, files, found
 
 

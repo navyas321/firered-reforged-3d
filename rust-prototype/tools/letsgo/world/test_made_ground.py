@@ -213,6 +213,13 @@ def test_a_cave_s_top_is_carried_past_the_grid_and_a_town_s_is_not():
     assert max(p[0] for qs in town.values() for q in qs for p in q) == 7
 
 
+def test_a_cave_s_rock_is_carried_as_far_south_as_north():
+    cave = _cave('###', '#.#', '###')
+    got = made_ground.carried(cave)
+    assert (1, 2 + 22) in got and (1, -22) in got and (-22, 2 + 22) in got
+    assert (1, 3 + 22) not in got and (1, -23) not in got
+
+
 def test_south_of_a_summit_s_floor_the_mountain_s_flank_falls_away():
     """BUG-5e1a7bdb: Navel Rock's summit is a cave under the open sky; its mass stood south of the floor and cut RED off at the waist."""
     cells = ('#######', '##...##', '##...##', '#######', '#######', '#######')

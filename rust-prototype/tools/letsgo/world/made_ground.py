@@ -295,7 +295,7 @@ def carried(zone):
         return {}
     w, h = len(cells[0]), len(cells)
     out = {}
-    for z in range(-skirt.BORDER_REACH, h + skirt.BORDER_REACH_SOUTH):
+    for z in range(-skirt.BORDER_REACH, h + skirt.BORDER_REACH):
         for x in range(-skirt.BORDER_REACH, w + skirt.BORDER_REACH):
             cx, cz = min(max(x, 0), w - 1), min(max(z, 0), h - 1)
             if (x, z) != (cx, cz) and cells[cz][cx] == '#':
