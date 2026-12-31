@@ -337,7 +337,7 @@ class MemoryGate:
     those and of the peaks the workers have reached so far. Until one unit has been measured, one unit runs alone, unless a figure kept from an earlier run (below) or shipped with the importer
     (field_peaks.py, the field parts) stands in. Then another
     starts only when the commit free now (free_commit), less what the running workers may still take (each up to the figure, from
-    what it holds now), leaves the figure for it; and, when FR3D_IMPORT_MEMORY gives this importer a share of the PC (import_all.py
+    what it holds now), leaves the figure for it, and the physical memory free does too (physical_holds); and, when FR3D_IMPORT_MEMORY gives this importer a share of the PC (import_all.py
     runs stages at once), only when what the workers hold, may still take and the new one's figure stay within that share.
     A unit is always let start while none of this importer's runs: an importer never waits for memory other programs hold."""
 
@@ -409,12 +409,12 @@ class MemoryGate:
                 with claims_lock(folder):
                     others = other_claims(folder)
                     given = (free_commit() if free is None else free) - others
-                    ok = self._may_start(running, workers, given, figure, running_figures, paired, others=others)
+                    ok = self._may_start(running, workers, given, figure, running_figures, paired, others=others, told=free)
                     write_figure(claim_file(folder, os.getpid()), self.still + (self.begin if ok else 0))
                     return ok
             except OSError:
                 pass      # a folder that cannot be locked or read: this gate decides alone
-        return self._may_start(running, workers, free, figure, running_figures, paired)
+        return self._may_start(running, workers, free, figure, running_figures, paired, told=free)
 
     def release(self):
         """This process claims nothing more (its pass of units is over)."""
@@ -423,7 +423,7 @@ class MemoryGate:
             with contextlib.suppress(OSError):
                 os.remove(claim_file(folder, os.getpid()))
 
-    def _may_start(self, running, workers, free, figure, running_figures, paired, others=0):
+    def _may_start(self, running, workers, free, figure, running_figures, paired, others=0, told=None):
         """`running`: the units of work running now; `workers`: ProcessMemory of each worker process that may hold memory now
         (running a unit or idle between units). A running unit whose worker is not among them yet (a process just started)
         may still take the whole figure. `free`: the commit free now (default free_commit()).
@@ -451,7 +451,7 @@ class MemoryGate:
             self.begin = grows - self.still
             if (free_commit() if free is None else free) - grows < reserve() + self.extra:
                 return False
-            if keep_free() and free_memory() - grows < keep_free():
+            if not physical_holds(grows + others, told):
                 return False
             return share is None or sum(nows) + grows <= share
         else:
@@ -465,11 +465,23 @@ class MemoryGate:
         self.still, self.begin = still, begin
         if (free_commit() if free is None else free) - still < begin + reserve() + self.extra:
             return False
-        if keep_free() and free_memory() - still - begin < keep_free():
+        # and the physical memory, by what the running units may still take from the workers that hold least (an idle worker's kept memory is
+        # not theirs)
+        most, nows = sorted(each, reverse=True), sorted(now for now, _ in held)
+        taken = sum(max(0, f - now) for f, now in zip(most, nows)) + sum(most[len(nows):]) + begin * max(0, running - len(each))
+        if not physical_holds(taken + begin + others, told):
             return False
         if share is not None and sum(now for now, _ in held) + still + begin > share:
             return False
         return True
+
+
+def physical_holds(grows, given=None):
+    """Whether the physical memory free holds `grows` bytes more and leaves keep_free(). The commit says nothing of it: the page file adds to
+    the commit, and Setup's places filled 31.7 GB of memory while 30 GB of commit was still free (BUG-5e1a7c6a). Unread (0): it caps nothing.
+    `given`: the memory free a caller of may_start gave, which stands for both kinds; the developers' keep-free reads the PC all the same."""
+    free = free_memory() if given is None or keep_free() else given
+    return not free or free - grows >= keep_free()
 
 
 def beside_now():
