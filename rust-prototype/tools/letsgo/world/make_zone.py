@@ -469,6 +469,19 @@ def walk_of(zones, zone):
             for y, row in enumerate(z.get('cells', [])) for x, c in enumerate(row) if c not in '# '}
 
 
+def lip_over_water(corners, banks):
+    """Whether the whole triangle (zone cells) keeps within LIP of a side of its cell beyond which no bank is left out: a rock's lip that
+    leans over the water from beside it, which stays."""
+    cell = tuple(math.floor(sum(p[i] for p in corners) / 3) for i in (0, 2))
+    for n, axis in enumerate((0, 2)):
+        across = [p[axis] - cell[n] for p in corners]
+        for held, step in ((max(across) <= LIP + 1e-6, -1), (min(across) >= 1 - LIP - 1e-6, 1)):
+            beyond = (cell[0] + step, cell[1]) if n == 0 else (cell[0], cell[1] + step)
+            if held and beyond not in banks:
+                return True
+    return False
+
+
 def bank_cut(model, origin, banks):
     """(the ground triangles zone_glb leaves out over `banks`, those of ground it keeps), in the zone's cells."""
     cut, kept = [], []
@@ -477,7 +490,8 @@ def bank_cut(model, origin, banks):
             continue
         cell = tuple(math.floor(sum(p[i] for p in corners) / 3) for i in (0, 2))
         over = [(banks.get(cell), sum(p[1] for p in corners) / 3)] + [(banks[c], h) for c, h in heights_at(*corners, banks)]
-        (cut if any(water is not None and h - water > UNDER_BANK for water, h in over) else kept).append([tuple(p) for p in corners])
+        under = any(water is not None and h - water > UNDER_BANK for water, h in over) and not lip_over_water(corners, banks)
+        (cut if under else kept).append([tuple(p) for p in corners])
     return cut, kept
 
 
@@ -1141,7 +1155,7 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                     a_, b_, c_ = ((area[v][0] / UNITS - ox, area[v][1] / UNITS, area[v][2] / UNITS - oz) for v in tri)
                     cell_, high = middle_of(area, tri)
                     over = [(banks.get((cell_[0] - ox, cell_[1] - oz)), high / UNITS)] + [(banks[c], h) for c, h in heights_at(a_, b_, c_, banks)]
-                    if any(water is not None and h - water > UNDER_BANK for water, h in over):
+                    if any(water is not None and h - water > UNDER_BANK for water, h in over) and not lip_over_water((a_, b_, c_), banks):
                         continue
                 if floored_ and shader.startswith(GROUND_SHADERS):      # ground overhead of a walked cell hides who walks it
                     cell_, high = middle_of(area, tri)
