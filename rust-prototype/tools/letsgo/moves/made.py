@@ -1122,6 +1122,21 @@ def _edge(cell):
     return sum(v for v in points if v > 32) / (255 * len(points)) if points else 0.0
 
 
+def own_sheet(told):
+    """Whether a further picture of the emitter whose slots are `told` is a sheet with a cell of its own: another size, table or
+    pace than the first's, or a start by chance (BUG-5e1a7bf6: SUPERPOWER's lightning)."""
+    slots = {s['slot']: s for s in told.get('slots', ()) if s.get('file')}
+    play = lambda s: [s.get(k) for k in ('across', 'down', 'frames', 'rest', 'anim', 'table')]
+    for k in (1, 2):
+        s = slots.get(k)
+        if not s or 0 not in slots or (s.get('across') or 1) * (s.get('down') or 1) == 1:
+            continue
+        anim = s.get('anim') or ()
+        if play(s) != play(slots[0]) or len(anim) > 2 and anim[2]:
+            return True
+    return False
+
+
 def _apart_one(name, e, told, infos, out_dir):
     """The record of the card `e` (as it was before `lay`) with its two or three pictures kept apart, as the game draws it, or None
     where anything of it is not read or not drawn: a shift, a second or third sheet of cells, a blend the player's material cannot
@@ -1130,7 +1145,8 @@ def _apart_one(name, e, told, infos, out_dir):
     from . import bd_particles
     slots = {s['slot']: s for s in told.get('slots', ())}
     words, places = e.get('said'), e.get('places') or [{}, {}, {}]
-    if not e.get('picture') or 'mesh' in e or 'trail' in e or not words or e.get('shifted') or any(bd_particles.holds(n) for n in e.get('unread', ())):
+    sheets = own_sheet(told)      # such a sheet is worn apart on a strip too: baked onto the first it showed the first's cell
+    if not e.get('picture') or 'mesh' in e or 'trail' in e and not sheets or not words or e.get('shifted') or any(bd_particles.holds(n) for n in e.get('unread', ())):
         return None
     # The program samples the slots that hold a picture, each by its own slot's words and place (the waterfall's spray: 0 and 2).
     ks = [k for k in (0, 1, 2) if slots.get(k, {}).get('file')]
@@ -1142,7 +1158,7 @@ def _apart_one(name, e, told, infos, out_dir):
         return None
     if e.get('blend', 'over') not in ('over', 'add', 'screen') or e['picture'].get('drawn'):
         return None
-    if any((s.get('across') or 1, s.get('down') or 1) != (1, 1) for s in worn[1:]):
+    if not sheets and any((s.get('across') or 1, s.get('down') or 1) != (1, 1) for s in worn[1:]):
         return None
     wraps = []
     for s, one in zip(worn, places):
@@ -1162,7 +1178,11 @@ def _apart_one(name, e, told, infos, out_dir):
     picture['wrap'] = wraps
     further = list(zip(ks[1:], ('second', 'third'), worn[1:]))
     for k, key, slot in further:
-        picture[key] = {'file': 'pictures/%s.png' % slot['file'], 'across': 1, 'down': 1, 'frames': 1}
+        picture[key] = {'file': 'pictures/%s.png' % slot['file'], 'across': slot.get('across') or 1, 'down': slot.get('down') or 1,
+                        'frames': slot.get('frames') or 1}
+        rests({'picture': picture[key]}, [slot])      # its own cell and play, as the first's
+        if 'table' in slot:
+            in_step({'picture': picture[key]}, slot['table'])
         for join, word in (('colour_join', '_ColorTexture%dBlendType' % k), ('join', '_AlphaTexture%dBlendType' % k)):
             blend = words.get(word, 0)
             if blend > 2:
@@ -1282,8 +1302,11 @@ def apart(files, before, manifest, infos, out_dir, stood=()):
             r = None
             # (a card whose pictures the file gives their own places is laid so in any move: baked into one they were lost)
             placed = 'places' in lg_particles.ON and any(e.get('places') or ())
-            if (held or placed) and i < len(told) and told[i]['name'] == e.get('name'):
+            named = i < len(told) and told[i]['name'] == e.get('name')
+            if named and (held or placed or own_sheet(told[i])):
                 r = _apart_one(name, before[name][i], told[i], infos.get(name, {}), out_dir)
+                if r is not None and e.get('trail', {}).get('solid_edge'):     # read of the baked picture by `square_ends`
+                    r['trail']['solid_edge'] = True
             if r is not None:
                 emitters[i] = e = r
                 print('  card laid apart: %s %s; largest alpha at its left %.2f, right %.2f, top %.2f, bottom %.2f'

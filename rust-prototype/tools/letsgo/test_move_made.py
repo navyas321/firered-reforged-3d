@@ -2800,3 +2800,53 @@ def test_a_looping_sheet_runs_its_table_by_the_files_frames_a_cell():
     manifest = {'made/made.ptcl': {'emitters': [{'name': 'a', 'slots': [dict(slot, anim=['loop', 4, 1])]}]}}
     a = made.merge(move, records, manifest)['files']['made.ptcl'][0]
     assert (a['picture']['play'], a['picture']['every'], a['picture']['first_random']) == ('loop', 4, [0.0, 1.0])
+
+
+def _two_sheets(tmp_path, strip, second=8):
+    """A made-up move of one card or strip whose two pictures are sheets 8 by 1 that loop, 4 frames a cell, from a cell by chance."""
+    from PIL import Image
+    files, before, manifest, infos = _sky(tmp_path, places=[{}, {}, {}])
+    for name, cells in (('flow', 8), ('shut', second)):
+        Image.new('RGBA', (8 * cells, 8), (255, 255, 255, 255)).save(tmp_path / 'pictures' / ('%s.png' % name))
+    slots = manifest['f/f.ptcl']['emitters'][0]['slots']
+    slots[0].update(across=8, cells=8, frames=8, anim=['loop', 4, 1])
+    if second > 1:
+        slots[1].update(across=second, cells=second, frames=second, anim=['loop', 4, 1])
+    for records in (files, before):
+        e = records['f.ptcl'][0]
+        e['picture'].update(across=8, frames=8, play='loop', every=4, first_random=[0.0, 1.0])
+        e.pop('open_card', None)
+        if strip:
+            e['trail'] = {'life': 1.0, 'width': 1.0}
+    before['f.ptcl'][0]['said']['_AlphaTexture1BlendType'] = 1
+    before['f.ptcl'][0]['pictures'][1]['across'] = second
+    return copy.deepcopy(before), before, manifest, infos      # (`lay` reads each picture's words from the record)
+
+
+def _worn_apart(tmp_path, strip):
+    files, before, manifest, infos = _two_sheets(tmp_path, strip)
+    made.lay(files, infos, str(tmp_path))
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    picture = files['f.ptcl'][0]['picture']
+    assert picture['file'] == 'pictures/flow.png', 'the first picture alone: ' + picture['file']
+    second = picture['second']
+    assert (second['across'], second['down'], second['frames']) == (8, 1, 8)
+    assert (second['play'], second['every'], second['first_random'], second['join']) == ('loop', 4, [0.0, 1.0], 'add')
+    return files['f.ptcl'][0]
+
+
+def test_a_strips_second_sheet_is_worn_apart_with_its_own_play(tmp_path):
+    """BUG-5e1a7bf6 (SUPERPOWER's lightning): the second sheet was baked onto the first and showed the first's cell, so where the two
+    cells never met the bolt was black; each takes its own."""
+    assert _worn_apart(tmp_path, True)['trail']
+
+
+def test_a_cards_second_sheet_is_worn_apart_with_its_own_play(tmp_path):
+    _worn_apart(tmp_path, False)
+    files, before, manifest, infos = _two_sheets(tmp_path, False, second=1)
+    made.lay(files, infos, str(tmp_path))
+    was = copy.deepcopy(files)
+    for e in was['f.ptcl']:
+        e.pop('places', None)
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    assert 'second' not in files['f.ptcl'][0]['picture'] and files == was, 'a second picture of one cell stays baked'

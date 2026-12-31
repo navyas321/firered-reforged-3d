@@ -1,0 +1,7 @@
+{
+  "id": "moves-second-sheet-own-cell",
+  "areas": "all",
+  "changes": "A particle's second picture that is a sheet of cells keeps its own cell and play",
+  "gains": "SUPERPOWER's lightning, SOLAR BEAM's strip and particles of about 70 moves flicker as Let's Go draws them, without dark pieces",
+  "at": "2.2.10"
+}
