@@ -8354,9 +8354,16 @@ def test_ruby_path_b4f_s_own_rows_are_made_to_their_end_in_both_dresses(tmp_path
     cells = ['#####', '#...#', '#.#.#', '#...#', '#####']
     floor = ['     ', ' eee ', ' cec ', ' eee ', '     ']
     first, second, said = made_cave_in_both_dresses(tmp_path, monkeypatch, floor, {'c': 'cave', 'e': 'pale'}, cells, 'cave')
-    for pieces in (first, second):
-        [(_, slots, over)] = apart_floor_pieces(tmp_path, pieces, '_pale')
-        assert slots['GroundTex01'] == 'pale_ground', (slots, said)
+    import made_ice
+    band = make_zone.np.asarray(made_ice.pale_picture(made_ice.BAND).convert('RGBA'), float).reshape(-1, 4)[:, :3].mean()
+    for pieces, grass in ((first, 'band_ground'), (second, 'set_floor')):
+        [(row, slots, over)] = apart_floor_pieces(tmp_path, pieces, '_pale_band')
+        assert (slots['GroundTex01'], slots['GrassTex01']) == ('pale_ground', grass), (slots, said)
+        j = read((tmp_path / row['model']).read_bytes())[0]
+        [image] = [i for i in j['images'] if i.get('name') == grass]
+        under = make_zone.np.asarray(make_zone.Image.open(os.path.normpath(tmp_path / 'pieces' / image['uri'])) if image['uri'].endswith('.png')
+                                     else make_zone.Image.fromarray(make_zone.mips.rgba((tmp_path / 'pieces' / image['uri']).read_bytes())))
+        assert abs(under.reshape(-1, under.shape[-1]).mean(0)[:3].mean() - band) < 6, 'FireRed\'s darker band lies under the plates'
         assert {(1, 1), (2, 1), (3, 1), (1, 3), (2, 3), (3, 3)} <= over
 
 
