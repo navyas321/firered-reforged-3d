@@ -140,8 +140,8 @@ fn resting_picture_is_today_s(room: &Room) {
         let eye = eye_of(cell, 0.);
         for (n, face) in room.faces.iter().enumerate() {
             for p in points(face).filter(|p| p[2] < eye[2]) {
-                assert_eq!(seen(&table, eye, p, face), seen(&whole, eye, p, face), "RED on {cell:?}, face {n} at {p:?}");
-                assert!(!(face.fourth && seen(&table, eye, p, face)), "the fourth wall before the camera, RED on {cell:?} at {p:?}");
+                assert_eq!(seen(&table, eye, p, face), seen(&whole, eye, p, face), "the player on {cell:?}, face {n} at {p:?}");
+                assert!(!(face.fourth && seen(&table, eye, p, face)), "the fourth wall before the camera, the player on {cell:?} at {p:?}");
             }
         }
     }
@@ -160,7 +160,7 @@ fn no_drawn_face_stands_between_the_camera_and_red_at_four_turns() {
                 let red = [cell.0 as f32 + 0.5, high, cell.1 as f32 + 0.5];
                 for (n, face) in room.faces.iter().enumerate() {
                     if let Some(p) = meets(face, red, eye) {
-                        assert!(!seen(&table, eye, p, face), "turn {turn}, RED on {cell:?}: face {n} stands before him at {p:?}");
+                        assert!(!seen(&table, eye, p, face), "turn {turn}, the player on {cell:?}: face {n} stands before him at {p:?}");
                     }
                 }
             }
