@@ -4794,8 +4794,11 @@ pub(super) fn update(
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     mut script_music: ResMut<super::script_music::ScriptMusic>,
     mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
-    (scenery, up, mut start_menu, printer): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>, Option<ResMut<super::start_menu::StartMenu>>, Res<super::field_hud::BoxPrinter>),
+    (scenery, up, mut start_menu, printer, director): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>, Option<ResMut<super::start_menu::StartMenu>>, Res<super::field_hud::BoxPrinter>, Option<Res<super::battle_director::Director>>),
 ) {
+    // The field still fades in from a battle's black: a script the battle stood in goes on when the fade is over (field_fadetransition.c
+    // FieldCB_ContinueScript), so none of its words is typed in the dark.
+    let returning = director.is_some_and(|d| d.returning());
     // The quest log's recap is on: the field's own events wait for it (recap.rs).
     if session.recap.active() {
         return;
@@ -5734,7 +5737,7 @@ pub(super) fn update(
             field.actors.command(&mut session.state, "removeobject", id, &[])?;
             simulation.dirty = true;
         }
-        for _ in 0..128 {
+        for _ in 0..if returning { 0 } else { 128 } {
             // A person whose hide flag the script just cleared is made again at its template.
             if field.actors.spawn_cleared(&session.state) {
                 simulation.dirty = true;

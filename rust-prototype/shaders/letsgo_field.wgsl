@@ -82,6 +82,7 @@ struct LgParams {
     glass_top: vec4<f32>, // FieldWindowShader: rgb Color01 - Color02; w 1 marks the material (letsgo_material.rs `glass`)
     glass_edge: vec4<f32>, // x Min, y Max, z Intensity
     own_law: vec4<f32>, // the healing machine's ball (w 1: x glow strength) or screen pane (w 2: y streak level, z size)
+    fourth: f32, // 1 on a room's fourth wall (LgParams.fourth)
 }
 
 // TD-7: a field of stars over the dome, by direction (so they stand still in the world while the camera turns): one possible star
@@ -144,6 +145,39 @@ struct FadeData {
 @group(#{MATERIAL_BIND_GROUP}) @binding(115) var<storage, read> fade_data: FadeData;
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> lg: LgParams;
+// A room's open side follows the eye (near_side.rs, BUG-5e1a7c5d): four words (the grid's width, rows, whether the rule is on, one
+// spare), then one a cell, cell (x, z) at (x + 1) + (z + 1) * NEAR_SIDE: near_side::packed's bits.
+@group(#{MATERIAL_BIND_GROUP}) @binding(116) var<storage, read> near_table: array<u32>;
+const NEAR_HEAD: u32 = 4u;
+const NEAR_SIDE: i32 = 128;
+const NEAR_LOW: f32 = 0.25;
+
+// near_side::drawn, turned about: whether this point of a face is not drawn for the eye.
+fn near_cut(p: vec3<f32>, n: vec3<f32>, eye: vec3<f32>, fourth: bool) -> bool {
+    if (near_table[2] != 1u) {
+        return fourth;
+    }
+    if (fourth && eye.z > p.z) {
+        return true;
+    }
+    let grid = vec2<i32>(i32(near_table[0]), i32(near_table[1]));
+    let at = vec2<i32>(floor(p.xz - n.xz * 0.01 + vec2<f32>(0.5)));
+    let c = clamp(at, vec2<i32>(-1), grid);
+    let word = near_table[NEAR_HEAD + u32(c.x + 1 + (c.y + 1) * NEAR_SIDE)];
+    let xk = word & 3u;
+    let zk = (word >> 10u) & 1u;
+    if (xk == 0u && zk == 0u) {
+        return false;
+    }
+    if (p.y - (f32((word >> 19u) & 255u) - 64.0) / 16.0 <= NEAR_LOW) {
+        return false;
+    }
+    let e = eye.xz + vec2<f32>(0.5);
+    let xe = f32((word >> 2u) & 255u) - 2.0;
+    let ze = f32((word >> 11u) & 255u) - 2.0;
+    let across = xk == 0u || (xk == 1u && e.x < xe) || (xk == 2u && e.x > xe);
+    return across && (zk == 0u || e.y < ze);
+}
 // Water (KIND_WATER): t0..t3 = Let's Go's four wave pictures, t4 = its normal map (the sea's glints).
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var t0_tex: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var t0_smp: sampler;
@@ -1149,6 +1183,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
         // (What stands between the camera and the battlers, or in front of the lens, is hidden whole by battle_stage::clear_strip, by the piece's
         // bounds: a piece cut here by a distance would show a hard face.)
+    }
+    // A room's rim behind the eye is not drawn; RED, people, Pokemon and item balls are never cut.
+    if (lg.kind != KIND_CHAR && lg.kind != KIND_SKY && (lg.flags & F_SCENT_OBJECT) == 0u && near_cut(in.world_position.xyz, normalize(in.world_normal), fade_data.a.xyz, lg.fourth > 0.5)) {
+        discard;
     }
     // S-12: scenery on the line from the camera to the player (above his waist) is thinned to about 15 percent by a dither.
     // BUG-3d7a0fff (cutaway::fades): never water or its waves: RED surfs on it, his carrier standing on the ground under it, so the water

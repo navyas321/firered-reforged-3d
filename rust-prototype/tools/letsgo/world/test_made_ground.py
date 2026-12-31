@@ -3064,3 +3064,15 @@ def test_a_one_cell_flank_on_a_lawn_keeps_its_corners(monkeypatch):
     half = made_ground.surface(zone, TOPS)
     assert not made_ground.round_corners(zone, half, made_ground.sides(zone, TOPS, half))
 
+
+def test_a_ladder_s_cell_takes_the_ground_apart_round_it():
+    """BUG-5e1a7c22: Ruby Path B4F's ladder cells stood as bare brown squares where the floor is pale."""
+    zone = dict(zone='z', kind='cave', cells=['...', '...', '...'], walls=['   '] * 3, heights=[[0] * 3] * 3,
+                floor=['eee', 'eUe', 'eee'], floor_kinds={'e': 'pale', 'U': 'ladder_up', 'c': 'cave'})
+    up = made_ground.surface(zone, {'r': 1.0})
+    assert {up[i, j][1] for i in (2, 3) for j in (2, 3)} == {'pale'}
+    pit = dict(zone, cells=['...', '...', '.#.'], floor=['cec', 'eLc', 'c c'], floor_kinds={'e': 'pale', 'L': 'ladder', 'c': 'cave'})
+    down = made_ground.surface(pit, {'r': 1.0})      # pale on two sides, plain on one
+    assert {down[i, 2][1] for i in (2, 3)} == {'pit'} and {down[i, 3][1] for i in (2, 3)} == {'pale'}
+    tie = made_ground.surface(dict(pit, floor=['ccc', 'eLc', 'c c']), {'r': 1.0})      # one pale, one plain: as today
+    assert {tie[i, 3][1] for i in (2, 3)} == {'cave'}
