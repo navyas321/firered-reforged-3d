@@ -82,6 +82,45 @@ mod tests {
             c.tick(g, w, v, false, false);
         }
     }
+    /// Let's Go's ladders land him beside the ladder, so the arrows still held took him straight back up (BUG-5e1a7c7b): the way
+    /// back to the place he came from waits until the arrows have been let go or turned.
+    #[test]
+    fn the_arrows_still_held_from_a_ladder_do_not_take_him_back() {
+        let mut w = open();
+        // Two ladders: each lands him one cell south of the other.
+        for (id, at, to, land) in [("pallet", Cell(10, 8), "viridian", Cell(10, 11)), ("viridian", Cell(10, 10), "pallet", Cell(10, 9))] {
+            let m = w.maps.iter_mut().find(|m| m.id == id).unwrap();
+            let i = at.1 as usize * m.width() + at.0 as usize;
+            m.behaviors[i] = 0x61;
+            m.warps.push(crate::Warp { at, map: to.into(), to: land, source_index: 0, to_indoor: None });
+        }
+        let start = || {
+            let mut g = Game::new(&w, "pallet");
+            g.position = Cell(10, 10);
+            let mut c = Controller::new(&g);
+            c.warp_ready = true;
+            let mut ticks = 0;
+            while g.map == "pallet" && ticks < 200 {
+                advance(&mut c, &mut g, &w, [0., -1.], 1);
+                ticks += 1;
+            }
+            assert_eq!((g.map.as_str(), g.position), ("viridian", Cell(10, 11)));
+            (g, c)
+        };
+        let (mut g, mut c) = start();
+        advance(&mut c, &mut g, &w, [0., -1.], 60);
+        assert_eq!(g.map, "viridian", "held on, he walks over the ladder");
+        assert!(g.position.1 < 10, "{:?}", g.position);
+        advance(&mut c, &mut g, &w, [0., 0.], 2);
+        advance(&mut c, &mut g, &w, [0., 1.], 60);
+        assert_eq!(g.map, "pallet", "let go and come again, it takes him");
+        let (mut g, mut c) = start();
+        advance(&mut c, &mut g, &w, [0., -1.], 16);
+        assert_eq!(g.position, Cell(10, 10), "standing on the way back");
+        advance(&mut c, &mut g, &w, [1., 0.], 4);
+        assert_eq!(g.map, "viridian", "turned while on it, it takes nothing: he has not left it");
+    }
+
     /// The owner's free movement (12-20, "doors do not play the opening animation or sound"): walking into a warp door that has a record starts
     /// Task_DoorWarp (the door's sound as it opens, the door shut behind him before the map changes), as the grid's step does; a door with no record
     /// (a cave mouth, stairs and every other warp are none) takes the warp at once as it always did.
