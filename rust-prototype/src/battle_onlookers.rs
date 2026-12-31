@@ -193,6 +193,27 @@ mod tests {
         assert!(moved.iter().all(|o| share(eye, made[0].1, 34.5, o.at, (0.35, 1.7)) <= ONLOOKER_SHARE && o.at.distance(at) > 0.1), "{moved:?}");
     }
 
+    /// BUG-5e1a7c0a: the camera's give-way turns a move's shot about the one it is placed by, and a turned view had an onlooker's
+    /// back in it that the shot as it stands never sees.
+    #[test]
+    fn a_place_a_give_way_turn_of_a_move_s_shot_would_fill_is_not_used() {
+        let people = [(0, -3)];
+        let at = ring(&people, (0, 0), (0, -1), &view())[0].at;
+        // the turned view: 3.8 m short of him at head height, so that his back takes 0.12 of it
+        let toward = Vec3::new(MIDDLE.x - at.x, 0., MIDDLE.z - at.z).normalize();
+        let turned = (at + toward * 3.8 + Vec3::Y * 1.2, at + Vec3::Y * 0.8, 34.5);
+        let takes = |v: (Vec3, Vec3, f32), feet: Vec3| share(v.0, v.1, v.2, feet, (0.35, 1.7));
+        assert!((0.10..0.14).contains(&takes(turned, at)), "{}", takes(turned, at));
+        // the shot as the file has it: that view turned back 40 degrees, which does not see him
+        let seen = crate::battle_sight::View { eye: turned.0, look: turned.1, lens: turned.2 };
+        let file = crate::battle_sight::turned(&[seen], MIDDLE, -40.)[0];
+        let shot = (file.eye, file.look, file.lens);
+        assert!(takes(shot, at) <= ONLOOKER_SHARE);
+        let made = crate::made_play::give_way(shot, MIDDLE, 1.);
+        let moved = ring(&people, (0, 0), (0, -1), &View { made: &made, ..view() });
+        assert!(!moved.is_empty() && moved.iter().all(|o| takes(turned, o.at) <= ONLOOKER_SHARE), "{moved:?}");
+    }
+
     #[test]
     fn the_foe_s_own_figure_never_stands_among_the_onlookers() {
         let (blue, young) = ("tr0023_00_green", "tr0001_00_youngster");

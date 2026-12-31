@@ -38,6 +38,18 @@ pub(super) struct Fade {
     placed_at: Option<u64>,
     /// The "Loading" word on the darkness, while a made zone's model is slow to come.
     word: Option<Entity>,
+    /// The darkness's age when each of `WAITS` last held it (s).
+    waited: [f32; WAITS.len()],
+}
+
+/// What the darkness can wait for, as the `[fade]` line names them.
+const WAITS: [&str; 5] = ["people", "scene_files", "meshes", "placing", "zone"];
+
+/// One `[fade]` line when the darkness starts to lift: how long the screen was dark and the age at which each wait last held it
+/// (0 = it never did; what is left of `dark` after the largest is the two calm frames).
+fn dark_line(dark: f32, waited: [f32; WAITS.len()]) -> String {
+    let waited: String = WAITS.iter().zip(waited).map(|(name, at)| format!(" {name}={at:.2}")).collect();
+    format!("[fade] dark={dark:.2} s, held until:{waited}")
 }
 
 impl Fade {
@@ -65,6 +77,8 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
         fade.lift = None;
         fade.calm = 0;
         fade.placed_at = None;
+        fade.waited = [0.; WAITS.len()];
+        super::crossing_log::arm(&s.game.map);
         fade.white = field.fade.take_white();
         fade.fresh = true;
         if let Some(root) = fade.root {
@@ -111,7 +125,13 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
                 let word = c.spawn((ChildOf(root), Text::new("Loading"), font, TextColor(ink))).id();
                 fade.word = Some(word);
             }
+            for (i, left) in [people_left, scenes, meshes, placing, usize::from(hold)].into_iter().enumerate() {
+                if left > 0 {
+                    fade.waited[i] = fade.dark;
+                }
+            }
             if !hold && lifts(fade.calm, fade.dark, waiting) {
+                eprintln!("{}", dark_line(fade.dark, fade.waited));
                 if let Some(word) = fade.word.take() {
                     c.entity(word).try_despawn();
                 }
@@ -150,7 +170,7 @@ pub(super) fn update_after_every_warp() -> bevy::ecs::schedule::ScheduleConfigs<
     update.after(super::advance).after(super::field_screen::update)
 }
 
-/// What the game is told of the screen each frame: a player just out of a door is held (`Game::door_held`), its frames waiting while the
+/// What the game is told of the screen each frame: a player just through any warp is held (`Game::door_held`), its frames waiting while the
 /// screen is dark for the new place (a way through begun, or its darkness full and held), and its last step waits for the screen to be lit
 /// (FieldFadeTransitionBackgroundEffectIsFinished).
 pub(super) fn tell_the_game(fade: Res<Fade>, mut s: ResMut<super::Simulation>) {
@@ -237,6 +257,11 @@ pub(super) fn zone_holds(dark: f32, zone_left: usize, room_up: bool) -> (bool, b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_dark_line_names_each_wait_and_when_it_last_held() {
+        assert_eq!(dark_line(0.9, [0.0, 0.0, 0.25, 0.8, 0.0]), "[fade] dark=0.90 s, held until: people=0.00 scene_files=0.00 meshes=0.25 placing=0.80 zone=0.00");
+    }
 
     /// A made zone without its model is black: the darkness holds for it past the people's two seconds, and says it is loading.
     #[test]
