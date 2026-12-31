@@ -2702,3 +2702,19 @@ def test_the_ring_of_fire_spin_says_its_rim():
     held = real_emitters('ew083', 'ew083_fire_storm_p.ptcl')
     assert held['ring_wind']['lit_rim'] == [0.0, 1.0, 1.0, 2.5] and held['ring_wind']['combine'] == 'colour'
     assert 'lit_rim' not in held['Emitter1']
+
+
+def test_a_flat_ring_mesh_that_stands_byte_0_faces_the_view():
+    """BUG-5e1a7c8c: LEECH LIFE's broad ring stood on edge. The game's vertex program turns a byte-0 mesh's points by the view's
+    billboard matrix (buf5[192..224]), as it turns a card's corners."""
+    ring = lambda pos: {'mesh': {'pos': pos}, 'turn3': [[1.0, 0.5], [0.0, 0.0], [3.1416, 3.1416]]}
+    standing = [[-1, -1, 0], [1, -1, 0], [0, 1, 0]]
+    got = lg_particles.faces_eye(ring(standing), block(bytes_=[(0x8aa, 0)]))
+    assert got['stands'] == 'view' and got['turn3'] == [[0.0, 0.0], [0.0, 0.0], [3.1416, 3.1416]], got
+    for pos in ([[-1, 0, -1], [1, 0, -1], [0, 0, 1]], [[-1, -1, 0], [1, -1, 0.5], [0, 1, 0]]):
+        assert 'stands' not in lg_particles.faces_eye(ring(pos), block(bytes_=[(0x8aa, 0)])), 'a mesh on the ground, or one with depth'
+    assert 'stands' not in lg_particles.faces_eye(ring(standing), block(bytes_=[(0x8aa, 2)]))
+
+
+def test_leech_lifes_broad_ring_faces_the_view():
+    assert real_emitters('ew141', 'ew141_at_end_center.ptcl')['roll']['stands'] == 'view'
