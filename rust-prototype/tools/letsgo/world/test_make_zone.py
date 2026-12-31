@@ -3124,6 +3124,21 @@ def test_the_safari_houses_have_fire_red_s_furniture():
     assert sum(r['model'] == 'pc01_' for r in rows) == 2 and {(3, 5), (9, 5), (0, 9), (12, 5)} <= taken and not said
 
 
+def test_no_computer_hangs_in_the_air_every_one_has_its_desk_under_it():
+    """BUG-5e1a7c51: Let's Go's computer alone is screen, keys and tower at desk height; a row that stands it must stand its desk too (in
+    the same part, or by another row on the same cells)."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        rooms = json.load(f)['furnished']
+    bare = []
+    for name, rows in rooms.items():
+        if not isinstance(rows, list):
+            continue
+        desks = {tuple(r['cells']) for r in rows if 'desk' in r.get('part', '')}
+        bare += [(name, r['cells']) for r in rows
+                 if str(r.get('part', '')).startswith('pc01_') and 'desk' not in r['part'] and tuple(r['cells']) not in desks and not r.get('on')]
+    assert not bare, bare
+
+
 def test_fire_red_s_ice_spikes_stand_as_made_cones_in_seafoam_s_rock(tmp_path, monkeypatch):
     """Icefall's pointed ice (metatile 0x2a7: 1F (5,9), (5,10), (14,9); B1F (21,3), (21,5)): Let's Go has no icicle, so one is made by rule
     and wears Seafoam's wall material; no rock of the mounds' rule stands in it."""
