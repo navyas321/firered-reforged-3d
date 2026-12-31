@@ -667,6 +667,8 @@ pub struct Emitter {
     pub through: bool,
     /// Brilliant Diamond: a mesh that shows its inside alone, the faces toward the eye cut (moves/FORM.md, `inside`).
     pub inside: bool,
+    /// Brilliant Diamond: a mesh that draws its near faces alone, the faces turned from the eye cut (moves/FORM.md, `near`).
+    pub near: bool,
     /// Let's Go: how many units nearer the eye than it stands the particle is drawn (moves/FORM.md, `toward_eye`).
     pub toward_eye: f32,
     /// Brilliant Diamond: what the finished colour and alpha are multiplied by over a life (nothing: white).
@@ -724,6 +726,9 @@ pub struct Emitter {
     pub speed_over: Vec<[f32; 2]>,
     /// Brilliant Diamond: what a particle's size is times by when in the emitter's run it is born [share of the run, times].
     pub size_birth: Vec<[f32; 2]>,
+    /// Brilliant Diamond: where the start size is between two curves, the lower one's [share of the run, times]; each particle's
+    /// own place between the two is its size's chance number.
+    pub size_birth_low: Vec<[f32; 2]>,
     /// Let's Go: the emitter's own size keys [its frame, x, y, z]: a particle born at one has that size in place of `size`.
     pub size_over: Vec<[f32; 4]>,
     /// Let's Go, the emitter's other animation parts, keys by its frames since its effect began (moves/FORM.md, one line each).
@@ -3604,7 +3609,14 @@ impl Made {
             let lived = if pace > 1. { ((frame / pace).floor() * pace - born).max(0.) } else { age.floor() };
             let t = if e.endless { (lived / life).fract() } else { (lived / life).min(1.) };
             let run = (born - (s.at - s.ahead + e.delay)) / e.duration.max(1.);
-            let born_size = at_keys(&e.size_birth, if e.again { run.rem_euclid(1.) } else { run }, 1, 1.);
+            let born_in = if e.again { run.rem_euclid(1.) } else { run };
+            let born_size = at_keys(&e.size_birth, born_in, 1, 1.);
+            let born_size = if e.size_birth_low.is_empty() {
+                born_size
+            } else {
+                let low = at_keys(&e.size_birth_low, born_in, 1, 1.);
+                low + (born_size - low) * r(7)
+            };
             let (over, turned, sized) = taken(born);
             let place = |age: f32| self.flight(s, e, &r, born, origin, born + age, frame);
             let pos = place(age);
@@ -9278,5 +9290,23 @@ mod along_own_step_tests {
         let of = |n: usize| sprites.iter().find(|s| s.emitter == n).expect("both are drawn").pos;
         let got: [f32; 3] = std::array::from_fn(|i| of(1)[i] - of(0)[i]);
         assert!(near(got, [0., 0.268, 0.225], 0.005), "{got:?}");
+    }
+}
+
+#[cfg(test)]
+mod born_between_two_sizes_tests {
+    use super::*;
+
+    /// BUG-5e1a7bea: RAPID SPIN's ribbons were all one size; Diamond's file says each between two curves.
+    #[test]
+    fn a_particle_born_between_two_size_curves_keeps_its_own_size() {
+        let text = |low: &str| format!(r#"{{"format":1,"move":{{"rate":30,"end":60,"steps":[{{"at":0,"to":30,"do":"particle","handle":1,"file":"w"}}]}},
+            "files":{{"w":[{{"count":8,"life":50,"size":[100,100,100],"size_birth":[[0,1],[1,1]]{low},"shape":"point","draw":"flat","blend":"add"}}]}}}}"#);
+        let sizes = |low: &str, frame: f32| Made::parse(&text(low)).expect("the made-up move reads").sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).into_iter().map(|s| s.size[0]).collect::<Vec<_>>();
+        let whole = sizes("", 4.)[0];
+        let between = sizes(r#","size_birth_low":[[0,0.6],[1,0.6]]"#, 4.);
+        assert!(between.iter().all(|s| *s >= 0.6 * whole - 1e-4 && *s <= whole + 1e-4), "{between:?}");
+        assert!(between.iter().any(|s| (s - between[0]).abs() > 0.01 * whole), "each its own: {between:?}");
+        assert_eq!(between, sizes(r#","size_birth_low":[[0,0.6],[1,0.6]]"#, 20.), "and keeps it");
     }
 }

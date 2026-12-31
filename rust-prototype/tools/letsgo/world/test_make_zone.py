@@ -7829,7 +7829,8 @@ def test_navel_rock_s_round_marks_are_one_mark_over_their_two_by_two():
     (name, _), = make_zone.made_gates.parts('floor_blot', 1)
     alpha = make_zone.made_gates.blot_picture(128).getchannel('A')
     assert name == 'blot_face' and {alpha.getpixel(p) for p in ((0, 0), (127, 0), (0, 127), (127, 127))} == {0}, 'round: clear at the corners'
-    assert alpha.getpixel((48, 94)) == 255 and sum(alpha.histogram()[20:236]) > 200, 'solid inside, its edge soft'
+    # a shade over the floor, not a solid colour (BUG-5e1a7c4c): inside it stands at its own strength, its edge soft
+    assert alpha.getpixel((48, 94)) == make_zone.made_gates.BLOT_MIDDLE and sum(alpha.histogram()[20:90]) > 200, 'even inside, its edge soft'
 
 
 def test_firered_s_white_lumps_stand_pale_the_boulder_as_one_stone_and_the_rubble_as_four_small_ones():
