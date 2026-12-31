@@ -5,7 +5,6 @@ pub const RADIUS: f32 = 0.22;
 /// A warp tile fires when the body is within 0.30 of its centre; it fires again only once the body has been this far from
 /// every warp's centre (a little past that), so the stairs' landing, which is itself a warp tile (BL-3256), re-arms at once
 /// when the player walks on towards the stairs a cell away.
-const WARP_REARM: f32 = 0.35;
 /// How far a solid body claims around its cell's centre: a mover's centre stays this far from it (the player's radius and
 /// the width of a person's own body).
 pub const CLAIM: f32 = RADIUS + 0.32;
@@ -634,6 +633,12 @@ pub fn cell(p: [f32; 2]) -> Cell {
 fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
 }
+/// How far `p` stands from the middle of cell `at` along whichever way is farther: under half a cell, `p` is in it.
+fn off(p: [f32; 2], at: Cell) -> f32 {
+    (p[0] - at.0 as f32).abs().max((p[1] - at.1 as f32).abs())
+}
+/// How far into a warp's cell he is when it takes him, wherever across it he walks in.
+const WARP_IN: f32 = 0.45;
 fn facing(v: [f32; 2]) -> Cell {
     if v[0].abs() > v[1].abs() {
         Cell(v[0].signum() as i32, 0)
@@ -717,12 +722,12 @@ impl Controller {
     /// The body presses against the edge of the cell `d` from `game.position` (within the body's radius of its border and across the cell
     /// within the lane of its middle): what the jump onto land and the push of a boulder wait for, as the ledge's jump does.
     fn at_edge(&self, game: &Game, axis: usize, d: Cell) -> bool {
-        let (along, edge, lateral) = if axis == 0 {
-            (self.position[0], game.position.0 as f32 + d.0 as f32 * 0.5, self.position[1] - game.position.1 as f32)
+        let (along, edge) = if axis == 0 {
+            (self.position[0], game.position.0 as f32 + d.0 as f32 * 0.5)
         } else {
-            (self.position[1], game.position.1 as f32 + d.1 as f32 * 0.5, self.position[0] - game.position.0 as f32)
+            (self.position[1], game.position.1 as f32 + d.1 as f32 * 0.5)
         };
-        (along - edge).abs() < RADIUS + 0.06 && lateral.abs() < 0.30
+        (along - edge).abs() < RADIUS + 0.06
     }
     /// North on a made place's arrow warp before a door: the door's own sequence, as the grid's step has it (`Game::try_laid_door`), never
     /// the warp at once (BUG-5e1a7c6b).
@@ -900,7 +905,8 @@ impl Controller {
         // stick held its way takes its warp at once, whatever lies beyond it, as the key does on the grid (Game::step). A warp lands him on
         // a mat (`arrival_cell`), its way behind him: pushed back that way, he goes out without a step off it first.
         if game.sky.is_none()
-            && distance(self.position, [game.position.0 as f32, game.position.1 as f32]) < 0.30
+            && cell(self.position) == game.position
+            && (self.position[0] - game.position.0 as f32) * game.facing.0 as f32 + (self.position[1] - game.position.1 as f32) * game.facing.1 as f32 >= -0.30
             && m.stair_warp(game.position, game.facing).is_some()
         {
             if self.laid_door(game, world) {
@@ -963,7 +969,7 @@ impl Controller {
                 if axis == 1 && amount < 0. && vector[1] < -0.5 && self.warp_ready {
                     if let Some(w) = m.warps.iter().find(|w| {
                         m.behavior(w.at) == 0x69
-                            && (next[0] - w.at.0 as f32).abs() < 0.30
+                            && (next[0] - w.at.0 as f32).abs() < 0.5
                             && self.position[1] > w.at.1 as f32 + 0.5
                             && next[1] <= w.at.1 as f32 + 0.75
                     }) {
@@ -997,12 +1003,7 @@ impl Controller {
                     } else {
                         game.position.1 as f32 + d.1 as f32 * 0.5
                     };
-                    let lateral = if axis == 0 {
-                        self.position[1] - game.position.1 as f32
-                    } else {
-                        self.position[0] - game.position.0 as f32
-                    };
-                    if (along - edge).abs() < RADIUS + 0.06 && lateral.abs() < 0.30 {
+                    if (along - edge).abs() < RADIUS + 0.06 {
                         if let Some((id, to)) = world
                             .destination(&game.map, game.position.offset(Cell(d.0 * 2, d.1 * 2)))
                         {
@@ -1084,7 +1085,7 @@ impl Controller {
                 // it is a tile he walks over.
                 let taken = |w: &&crate::Warp| m.fires(w) && m.warp_way(w).is_none_or(|way| way == game.facing);
                 if let Some(at) = m.warps.iter().filter(taken).map(|w| w.at).filter(|at| m.behavior(*at) != 0x69).chain(m.dynamic_warps.iter().copied()).find(|at| {
-                    distance(self.position, [at.0 as f32, at.1 as f32]) < 0.30
+                    off(self.position, *at) < WARP_IN
                 }) {
                     if at == game.position && self.laid_door(game, world) {
                         return;
@@ -1092,7 +1093,7 @@ impl Controller {
                     self.warp(game, world, at);
                     return;
                 }
-            } else if doors.into_iter().all(|at| distance(self.position, [at.0 as f32, at.1 as f32]) > WARP_REARM) {
+            } else if doors.into_iter().all(|at| off(self.position, at) > 0.5) {
                 self.warp_ready = true;
             }
         }
@@ -1107,9 +1108,9 @@ impl Controller {
 }
 
 #[cfg(test)]
-#[path = "free_press_test.rs"]
-mod press_test;
-
-#[cfg(test)]
 #[path = "free_talk_test.rs"]
 mod talk_test;
+
+#[cfg(test)]
+#[path = "free_press_test.rs"]
+mod press_test;
