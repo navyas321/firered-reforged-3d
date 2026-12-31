@@ -910,10 +910,13 @@ def test_the_maker_writes_no_blend_or_cut_the_game_answers_otherwise(tmp_path):
 
 
 def test_the_game_reads_the_maker_s_sides_and_shadows_and_answers_neither_again(tmp_path):
-    """Two more answers with one place each. Both sides: the maker's (the game reads doubleSided off the file and sets none). Shadows: the
+    """Two more answers with one place each. Both sides: the maker's (the game reads doubleSided off the file and sets none, but for a room's own shell). Shadows: the
     maker's switches, each of which the game reads."""
     drawn = game_source('letsgo_material.rs')
-    assert not re.search(r'\.double_sided\s*=[^=]|cull_mode\s*=[^=]', drawn)
+    # The one answer of the game's own: a room's own shell is drawn from behind too, in the picture alone (the owner: "Stay solid")
+    shell = re.search(r'fn back_drawn\(.*?\n\}', drawn, re.S)
+    assert shell and len(re.findall(r'cull_mode\s*=[^=]', shell[0])) == 1 and 'PREPASS_PIPELINE' in shell[0]
+    assert not re.search(r'\.double_sided\s*=[^=]|cull_mode\s*=[^=]', drawn.replace(shell[0], ''))
     switched = game_source('world_material.rs')
     assert 'v["lg"]["no_cast"]' in switched and 'v["lg"]["no_receive"]' in switched and 'lg["caster"]' in drawn
 
