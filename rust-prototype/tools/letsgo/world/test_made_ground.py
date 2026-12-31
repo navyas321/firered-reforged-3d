@@ -2626,3 +2626,94 @@ def test_after_the_rock_field_no_free_rock_cell_has_three_higher_sides():
                 up = [stands((tops, faces), c) for c in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))]
                 over = [u is not None and u >= high + 0.5 for u in up]
                 assert not (sum(over) >= 3 or over[0] and over[1] or over[2] and over[3]), (n, x, z, high, up)
+
+
+TANOBY_ROWS = {      # tanoby_ruins, x 112..126, z 5..15
+    'kind': 'route',
+    'cells': [
+        '~~~..#######..#',
+        '~~..#########..',
+        '~~.###########.',
+        '~~.###########.',
+        '~~.###########.',
+        '~~.###.#.#.###.',
+        '~~.####...####.',
+        '~~..###...###..',
+        '~~~..##...##..~',
+        '~~~~..........~',
+        '~~~~~......~~~~',
+    ],
+    'walls': [
+        '     rrrrrrr  w',
+        '    rrrrrrrrr  ',
+        '   rrgrrrrrgrr ',
+        '   rrgrrrrrgrr ',
+        '   rrgrrrrrgrr ',
+        '   rrr r r rrr ',
+        '   rrrr   rrrr ',
+        '    rrr   rrr  ',
+        '     rr   rr   ',
+        '               ',
+        '               ',
+    ],
+    'tops': [
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+    ],
+    'floor': [
+        'gggss       ss ',
+        'ggss         ss',
+        'ggs           s',
+        'ggs           s',
+        'ggs           s',
+        'ggs   s s s   s',
+        'ggs    sss    s',
+        'ggss   xxx   ss',
+        'gggss  xxx  ssg',
+        'ggggssssssssssg',
+        'gggggssssssgggg',
+    ],
+    'south_walls': [
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+    ],
+    'heights': [
+        [0, 0, 0, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 0],
+        [0, 0, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31],
+        [0, 0, 31, 31, 31, 31, 31, 31, 131, 31, 31, 31, 31, 31, 31],
+        [0, 0, 31, 31, 31, 131, 131, 131, 131, 131, 131, 131, 31, 31, 31],
+        [0, 0, 31, 31, 31, 131, 131, 131, 131, 131, 131, 131, 31, 31, 31],
+        [0, 0, 31, 31, 31, 131, 131, 131, 131, 131, 131, 131, 31, 31, 31],
+        [0, 0, 31, 31, 31, 131, 131, 131, 131, 131, 131, 131, 31, 31, 31],
+        [0, 0, 31, 31, 31, 106, 106, 106, 106, 106, 106, 106, 31, 31, 31],
+        [0, 0, 0, 31, 31, 31, 56, 56, 56, 56, 56, 31, 31, 31, 0],
+        [0, 0, 0, 0, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 0],
+        [0, 0, 0, 0, 0, 31, 31, 31, 31, 31, 31, 0, 0, 0, 0],
+    ],
+    'floor_kinds': {'g': 'grass', 's': 'sand', 'x': 'stairs'},
+    'spots': [{'cell': [9, 6]}, {'cell': [13, 0]}],
+    'doors': [{'cells': [[8, 5]]}],
+}
+
+
+def test_a_flight_s_cheek_stands_at_its_head_from_head_to_foot():
+    field = rows_field(TANOBY_ROWS, under=[(7, 5), (9, 5)])
+    assert [stands(field, c) for c in ((6, 7), (6, 8), (10, 7), (10, 8))] == [1.31] * 4

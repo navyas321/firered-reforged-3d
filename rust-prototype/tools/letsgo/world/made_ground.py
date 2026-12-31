@@ -522,16 +522,14 @@ def rock_field(zone):
             return round(heights[z][x] / 100 + abs(stairs[x, z][1]) / 2, 4), ground
         if not (0 <= z < len(cells) and 0 <= x < len(cells[z])) or cells[z][x] in '#~ ' or (x, z) in falls:
             return None
-        if (x, z) in stairs:      # a flight hands on its top level: its middle stood a step beside it that neither end of it has
-            top = heights[z][x] / 100 + abs(stairs[x, z][1]) / 2
-            # its middle is written in hundredths: beside the walk at its head, that walk's height is the flight's top
-            head = [heights[n][x] / 100 for n in (z - 1, z + 1) if 0 <= n < len(cells) and cells[n][x] not in '#~ ' and (x, n) not in stairs]
-            # and wears the ground of the walk at its head: lawn beside a flight that leaves rock was green shelves across it
+        if (x, z) in stairs:      # a flight hands on the level of the walk at its head, from head to foot: its cheeks stand upright
             z0 = z
             while (x, z0 - 1) in stairs:
                 z0 -= 1
-            led = z0 - 1 >= 0 and floor and cells[z0 - 1][x] not in '#~ '
-            return round(next((h for h in head if abs(h - top) < 0.02), top), 4), kinds.get(floor[z0 - 1][x], plain) if led else plain
+            led = z0 - 1 >= 0 and cells[z0 - 1][x] not in '#~ '
+            high = heights[z0 - 1][x] / 100 if led else heights[z0][x] / 100 + abs(stairs[x, z0][1]) / 2
+            # and wears the ground of the walk at its head: lawn beside a flight that leaves rock was green shelves across it
+            return round(high, 4), kinds.get(floor[z0 - 1][x], plain) if led and floor else plain
         return round(heights[z][x] / 100, 4), plain if not floor else kinds.get(floor[z][x], plain)
 
     def water(x, z):      # the height of the water's land beside, which keeps a patch from being a lump of one height
