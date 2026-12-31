@@ -46,6 +46,8 @@ The truck by the S.S. ANNE rolls as you push it, house doors open as you walk in
 - Stairs that showed as a black block are whole.
 - Cliffs on the Sevii Islands and in Navel Rock have closed sides, and Six Island's low ledge is one piece.
 - Altering Cave's walls and stones have FireRed's colours, and Tanoby Key's switches are round marks in the sand again.
+- In Icefall Cave, Ruby Path and other caves on the islands, walls no longer end in thin points, and the rocks behind ladders are round rocks.
+- In Pokemon Mansion's basement and in Erika's room, RED no longer stands in the foot of a bed.
 - The path at Mt. Ember's spa is pale sand, as in FireRed.
 - WILL-O-WISP and other flying moves keep their trail of flames or sparks the whole way.
 - Setup leaves more memory free for your other programs on a first install.
