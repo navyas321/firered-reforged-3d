@@ -3223,7 +3223,11 @@ impl Made {
             *alive += 1;
             // (what a particle shows over its life is read by the whole steps it has lived, so that the first picture of it, which
             // falls up to a step after its birth, shows its birth: a large one is seen at its size. A reading of the engine's steps)
-            let t = if e.endless { (age.floor() / life).fract() } else { (age.floor() / life).min(1.) };
+            // (Let's Go draws 30 pictures a second and counts its moves in 60ths: a particle there has lived whole pictures, two frames
+            // each. BUG-5e1a7bf6: read by frames, SUPERPOWER's ring showed a hard green that stands in none of the game's pictures)
+            let pace = self.rate / 30.;   // frames to one picture
+            let lived = if pace > 1. { ((frame / pace).floor() * pace - born).max(0.) } else { age.floor() };
+            let t = if e.endless { (lived / life).fract() } else { (lived / life).min(1.) };
             let run = (born - (s.at - s.ahead + e.delay)) / e.duration.max(1.);
             let born_size = at_keys(&e.size_birth, if e.again { run.rem_euclid(1.) } else { run }, 1, 1.);
             let scale: [f32; 3] = if follows { now } else { self.emitter_scale(s, born, frame) };
@@ -3487,7 +3491,7 @@ impl Made {
                         let (was, is) = (origin(from).0, origin(if follows { frame } else { born }).0);
                         point = std::array::from_fn(|a| point[a] + is[a] - was[a]);
                     }
-                    let aged = (age / life.max(f32::EPSILON)).clamp(0., 1.);
+                    let aged = (if pace > 1. { lived } else { age } / life.max(f32::EPSILON)).clamp(0., 1.);
                     let colour = |a: usize| at_keys(&trail.colour, u, a, 1.) * at_keys(&trail.over_life.colour, aged, a, 1.);
                     (point, [colour(1), colour(2), colour(3), at_keys(&trail.alpha, u, 1, 1.) * at_keys(&trail.over_life.alpha, aged, 1, 1.)])
                 })
@@ -7125,6 +7129,40 @@ mod tests {
     }
 
     /// The trail's own colour over its particle's life, over the colour along it: a fade in and out of the whole strip.
+    /// BUG-5e1a7bf6 (SUPERPOWER's ring, green for two frames): Let's Go's tables over a particle's life stand by whole pictures of
+    /// two frames; its way goes by every frame, and Brilliant Diamond's tables by its own steps.
+    #[test]
+    fn a_lets_go_particles_tables_go_by_the_games_pictures() {
+        let of = |game: &str, rate: u32, more: &str| Made::parse(&format!(r#"{{"format":1,"move":{{"game":"{game}","rate":{rate},"end":100,"steps":[{{"at":2,"to":50,"do":"particle","handle":1,"file":"f"}},
+            {{"at":2,"to":2,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}}]}},"files":{{"f":[{{"count":1,"delay":4,"duration":2,"every":22,"life":8,"size":[1,1,1]{more},"colour":[[0.12,0.197,1,1],[0.35,0.177,1,0.066],[0.67,0.01,0.202,1]],"alpha":[[0,0],[0.18,1],[0.63,1],[1,0]]}}]}}}}"#)).expect("the made-up move reads");
+        let ring = of("letsgo", 60, "");
+        let shown = |frame: f32| ring.sprites(frame, anchor)[0].rgba;
+        let near = |frame: f32, want: [f32; 4]| assert!(shown(frame).iter().zip(want).all(|(a, b)| (a - b).abs() < 0.01), "{:?} at {frame} for {want:?}", shown(frame));
+        for frame in [8., 9.] { near(frame, [0.186, 1., 0.472, 1.]); }
+        for frame in [10., 11.] { near(frame, [0.099, 0.626, 0.504, 1.]); }
+        for frame in [12., 13.] { near(frame, [0.01, 0.202, 1., 0.68]); }
+        assert!(shown(6.)[3] < 0.01 && shown(7.)[3] < 0.01);
+        assert!((24..56).map(|q| shown(q as f32 / 4.)).all(|c| c[3] < 0.01 || !(c[1] > 0.9 && c[2] < 0.3)), "no hard green");
+        // (a guard: the way goes by every frame, and at 30 a second the tables go by the frame as before)
+        let flies = of("letsgo", 60, r#","speed":5,"direction":[0,1,0]"#);
+        let at = |frame: f32| flies.sprites(frame, anchor)[0].pos;
+        assert!(at(8.) != at(9.), "{:?}", at(8.));
+        let other = of("bdsp", 30, "");
+        for (frame, want) in [(10., [0.099, 0.626, 0.504]), (10.5, [0.099, 0.626, 0.504]), (11., [0.034, 0.314, 0.869])] {
+            let c = other.sprites(frame, anchor)[0].rgba;
+            assert!(c[..3].iter().zip(want).all(|(a, b)| (a - b).abs() < 0.01), "{c:?} at {frame}");
+        }
+    }
+
+    #[test]
+    fn a_strips_colours_over_its_life_go_by_the_games_pictures() {
+        let made = Made::parse(r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":100,"steps":[{"at":0,"to":50,"do":"particle","handle":1,"file":"f"},
+            {"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}]},"files":{"f":[{"count":1,"life":8,"size":[1,1,1],"direction":[0,0,1],"push":0.5,"draw":"none","trail":{"life":0.5,"width":2,"world":true,"over_life":{"colour":[[0,0,0,0],[0.25,0,0,0],[0.5,1,1,1]]}}}]}}"#).expect("the made-up move reads");
+        let worn = |frame: f32| made.sprites(frame, anchor).into_iter().find(|s| !s.strip.is_empty()).expect("its strip").strip[0].1[0];
+        assert!(worn(3.) < 0.01, "{}", worn(3.));
+        assert!(worn(5.) > 0.99, "{}", worn(5.));
+    }
+
     #[test]
     fn a_trails_colour_over_life_is_the_whole_strips_at_the_particles_age() {
         let made = brilliant(r#"{"count":1,"life":20,"size":[1,1,1],"direction":[0,0,1],"push":0.5,"trail":{"life":0.5,"width":2,"world":true,"alpha":[[0,1],[1,0]],"over_life":{"alpha":[[0,0],[0.5,1],[1,0]]}}}"#);
