@@ -1065,6 +1065,10 @@ impl Stood {
         self
     }
 
+    /// The throw of the use in hand: every chance its particles take is new at another use and the same through one (D-2327).
+    /// None said (tests, a standing scene): the one throw.
+    pub fn thrown_for(&mut self, _serial: u32, _turn: u32) {}
+
     pub fn grow(&mut self, grown: [f32; 2]) {
         self.beside = Some(grown);
     }
@@ -9060,5 +9064,33 @@ mod program_tests {
         assert_eq!((program.pictures.len(), program.inputs["3"].as_str(), program.cull), (1, "uv0", 0));
         assert_eq!(program.numbers_at(0.5), vec![1., 3.]);
         assert_eq!(serde_json::from_str::<super::Look>(r#"{"rim":[0,0,0],"power":1}"#).expect("one without").program, None);
+    }
+}
+
+#[cfg(test)]
+mod use_throw_tests {
+    use super::*;
+
+    /// BUG-5e1a7c36: EXPLOSION threw its clouds the same at every use, one unlucky throw with the left of the foot bare.
+    #[test]
+    fn two_uses_throw_apart_and_one_use_holds_its_throw() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":30,"do":"particle","handle":1,"file":"w"}]},
+              "files":{"w":[{"count":20,"life":50,"size":[10,10,10],"size_random":[0.5,0.5,0.5],"shape":"sphere","radius":[100,100,100],"draw":"flat","blend":"add"}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let at = |serial: Option<u32>, frame: f32| {
+            let mut stood = Stood::default();
+            if let Some(serial) = serial {
+                stood.thrown_for(serial, 0);
+            }
+            m.sprites_stood(frame, &stood, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).into_iter().map(|s| (s.pos, s.size[0])).collect::<Vec<_>>()
+        };
+        let (first, second) = (at(Some(1), 10.), at(Some(2), 10.));
+        assert_eq!((first.len(), second.len()), (20, 20), "as many at every use");
+        assert_ne!(first, second, "another use, another throw");
+        assert_eq!(first, at(Some(1), 10.), "one use, one throw");
+        assert_eq!(first.iter().map(|p| p.1).collect::<Vec<_>>(), at(Some(1), 20.).iter().map(|p| p.1).collect::<Vec<_>>(), "each particle its own through the use");
+        assert_eq!(at(None, 10.), at(None, 10.), "none said: the one throw");
     }
 }

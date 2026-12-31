@@ -414,6 +414,14 @@ fn sheet() -> StandardMaterial {
 /// is about a hundred thousandth of the distance, far less than the ground's veil is lifted.
 const VEIL_FIRST: f32 = -100.;
 
+/// A tint of the whole view lies over everything the move draws: it is drawn after every blended part (D-2327).
+const VEIL_LAST: f32 = 100.;
+
+/// The bias of a tint's sheet by its kind.
+fn veil_bias(_on_backdrop: bool) -> f32 {
+    VEIL_FIRST
+}
+
 /// The two meshes of a darkening, one colour: the quad in front of the view (or behind it, where no ground shows) and the one laid
 /// over the ground and up (`darkening`). One of them shows at a time.
 fn spawn_tint(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
@@ -1363,5 +1371,16 @@ mod tests {
         assert!(at > 200. && at < 600. && !ground, "farther than any part of a move (125 m sheet) and short of the camera's far plane: {at} {ground}");
         assert_eq!(super::tint_place(true, false, &battlers, 1.), (super::tint_distance(true, &battlers, 1.), true), "with the arena, as before");
         assert_eq!(super::tint_place(false, true, &battlers, 1.), (super::tint_distance(false, &battlers, 1.), false), "a flash stays before the lens");
+    }
+}
+
+#[cfg(test)]
+mod veil_order_tests {
+    use super::{veil_bias, VEIL_FIRST, VEIL_LAST};
+
+    /// BUG-5e1a7c36: EXPLOSION's closing white was drawn ahead of its clouds and flames, which were painted over it.
+    #[test]
+    fn a_tint_of_the_whole_view_is_drawn_last_and_a_backdrops_veil_first() {
+        assert_eq!((veil_bias(true), veil_bias(false)), (VEIL_FIRST, VEIL_LAST));
     }
 }
