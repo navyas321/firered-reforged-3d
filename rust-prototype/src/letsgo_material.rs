@@ -1426,6 +1426,10 @@ pub(super) fn swap(
         }
         let (mode, colour_added_whole, unknown) = built_blend(lg, kind, blend5, std.alpha_mode);
         std.alpha_mode = mode;
+        if fog_sheet(kind, material_name.map_or("", |n| n.0.as_str())) {
+            std.alpha_mode = AlphaMode::Blend;
+            flags |= F_FOG_SHEET;
+        }
         std.depth_bias += soil_bias(kind, std.alpha_mode);
         std.depth_bias += object_bias(kind, lg["blend5"].as_bool().unwrap_or(false), std.alpha_mode);
         if colour_added_whole {
@@ -2231,6 +2235,22 @@ pub(super) fn band_light(c1: [f32; 3], a1: f32, c2: [f32; 3], a2: f32, vertex: [
 pub(crate) fn band_blend(kind: u32, mode: AlphaMode) -> AlphaMode {
     if kind == KIND_WAVE && matches!(mode, AlphaMode::Blend | AlphaMode::Mask(_)) { AlphaMode::Premultiplied } else { mode }
 }
+
+/// An arena's fog sheet (`fog01_*`, Let's Go's FieldWaterShader02 as its surf's white band is, BUG-5e1a7c7a): mixed over what lies
+/// behind, never added: summed as the band it washed the Mansion's arena out to white, where Let's Go's own is dim.
+pub(crate) fn fog_sheet(kind: u32, name: &str) -> bool {
+    kind == KIND_WAVE && name.starts_with("fog")
+}
+
+/// The fog sheet's colour and cover: its two layers' means, times the vertex's (the shader's `foam_surface`, the sheet's arm).
+#[allow(dead_code)]
+pub(super) fn fog_light(c1: [f32; 3], a1: f32, c2: [f32; 3], a2: f32, vertex: [f32; 4]) -> [f32; 4] {
+    let colour: [f32; 3] = std::array::from_fn(|i| (c1[i] + c2[i]) * 0.5 * vertex[i]);
+    [colour[0], colour[1], colour[2], (a1 + a2) * 0.5 * vertex[3]]
+}
+
+/// A fog sheet's own bit: a band has no water of its own, so the water's is free on it.
+const F_FOG_SHEET: u32 = F_OWN_WATER;
 
 /// Picture widths a second the white band slides along its strip: Let's Go's own clips of it move Tex01 and Tex02_Translate_U by 0.25.
 const BAND_RATE: f32 = 0.25;
@@ -3877,6 +3897,25 @@ mod tests {
         for kind in [KIND_WATER, KIND_FIRE] {
             assert_eq!(built_blend(&lg, kind, true, AlphaMode::Blend).0, AlphaMode::Blend, "kind {kind}");
         }
+    }
+
+    /// BUG-5e1a7c7a: the Mansion's battle arena was washed out nearly white: its fog sheets were summed and added as the surf's white
+    /// band is. A fog sheet is mixed over, its colour never above its picture's; the band itself stays added.
+    #[test]
+    fn an_arena_s_fog_sheet_is_mixed_over_and_not_added() {
+        use super::{band_light, fog_light, fog_sheet, KIND_WAVE, KIND_WATER};
+        assert!(fog_sheet(KIND_WAVE, "fog01_btl_house|fog01_btl_house") && fog_sheet(KIND_WAVE, "fog01_btl_grave|fog01_btl_cave"));
+        assert!(!fog_sheet(KIND_WAVE, "wave01_btl_sea|wave01_btl_sea") && !fog_sheet(KIND_WATER, "fog01"));
+        // the house's own figures: its picture and its outer ring's vertices
+        let (c, a, vertex) = ([0.85, 0.80, 0.68], 0.29, [1., 0.95, 0.95, 0.24]);
+        let [r, g, b, cover] = fog_light(c, a, c, a, vertex);
+        assert!(r <= c[0] && g <= c[1] && b <= c[2], "no brighter than its picture: {r} {g} {b}");
+        assert!(cover > 0.03 && cover < 0.12, "a faint haze: {cover}");
+        assert!(band_light(c, a, c, a, vertex)[0] > 3. * r * cover, "as a band it added three times as much and more");
+        let code = include_str!("letsgo_material.rs").replace("\r\n", "\n");
+        assert!(code.contains("flags |= F_FOG_SHEET;"), "where the material is built");
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("(one.rgb + two.rgb) * 0.5 * vc.rgb, (one.a + two.a) * 0.5 * vc.a"), "the shader mixes as fog_light does");
     }
 
     /// BUG-5e1a7bd0: a made rock ring's material: added, its four offsets carried, its pictures not turned by the family's flip (the flip

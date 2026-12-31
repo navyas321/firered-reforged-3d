@@ -27,7 +27,7 @@ pub(super) fn draw(
     mut c: Commands,
     s: Res<Simulation>,
     zones: Option<Res<ZoneScenes>>,
-    (screen, ship): (Res<super::battle_screen::Screen>, Option<Res<super::ss_anne_screen::ShipDraw>>),
+    (screen, ship, ferry): (Res<super::battle_screen::Screen>, Option<Res<super::ss_anne_screen::ShipDraw>>, Option<Res<super::ferry_screen::FerryDraw>>),
     time: Res<Time>,
     mut kit: ResMut<super::move_kit::Kit>,
     server: Res<AssetServer>,
@@ -74,7 +74,10 @@ pub(super) fn draw(
     // (the S.S. ANNE's smoke moves with her: not a zone's row)
     let ship = ship.as_ref().filter(|_| !screen.active);
     let smoke = ship.and_then(|ship| ship.smoke.as_ref()).into_iter().chain(ship.and_then(|ship| ship.water.as_ref())).chain(ship.and_then(|ship| ship.sheen.as_ref()));
-    let age = ship.map_or(0., |ship| ship.age);
+    // (the crossing's water, never at once with the S.S. ANNE's)
+    let ferry = ferry.as_ref().filter(|f| !screen.active && !f.wake.is_empty());
+    let age = ferry.map_or_else(|| ship.map_or(0., |ship| ship.age), |f| f.age);
+    let smoke = smoke.chain(ferry.into_iter().flat_map(|f| f.wake.iter()));
     let timed = world_effects::timed(state.placed.iter().filter(near), smoke, state.secs, age);
     let sprites = timed.filter_map(|(p, secs)| Some((p, secs, state.effects.get(&p.name)?))).flat_map(|(p, secs, effect)| {
         world_effects::sprites(effect, secs, p).into_iter().map(move |sprite| (sprite, &effect.files))

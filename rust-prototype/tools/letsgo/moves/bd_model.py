@@ -57,6 +57,13 @@ def own_look(tree):
     return colour, look
 
 
+def drawn_solid(tree):
+    """Whether a material's own blend lays nothing under it through: the source whole, what stands behind not at all, its depth
+    written."""
+    floats = dict(tree['m_SavedProperties']['m_Floats'])
+    return floats.get('_SrcBlend') == 1 and floats.get('_DstBlend', 0) == 0 and floats.get('_ZWrite') == 1
+
+
 #: A lit look names a highlight's table; a part with no highlight wears this black one.
 NO_GLINT = 'made/pictures/bd-no-glint.png'
 #: A ramp of so many flat steps, read across by half the surface's facing to the light plus a half.
@@ -91,7 +98,7 @@ def glb(nodes, meshes, tracks=None):
     """The .glb of a model, as bytes, from Unity's own values.
     nodes: [{name, parent (an index or None), t, q, s}], a parent before its children; one or more without a parent.
     meshes: [{name, node, pos, uv (Unity's, up from the bottom), tris, png (bytes or None), bones (node indices) or None, joints,
-    weights, ibm (4x4 row-major, one a bone), colour (linear RGBA, for one without a picture)}]: a mesh with bones hangs on them, one without stands on its node.
+    weights, ibm (4x4 row-major, one a bone), colour (linear RGBA, for one without a picture), solid (`drawn_solid`)}]: a mesh with bones hangs on them, one without stands on its node.
     tracks: None, or (times, {node: {'translation' | 'rotation' | 'scale': [value a time]}}) already in glTF's space."""
     g = br.Glb()
     for i, n in enumerate(nodes):
@@ -101,7 +108,7 @@ def glb(nodes, meshes, tracks=None):
             node['children'] = kids
         g.j['nodes'].append(node)
     for mesh in meshes:
-        material = dict(name=mesh['name'], doubleSided=True, alphaMode='BLEND', extensions={'KHR_materials_unlit': {}},
+        material = dict(name=mesh['name'], doubleSided=True, alphaMode='OPAQUE' if mesh.get('solid') else 'BLEND', extensions={'KHR_materials_unlit': {}},
                         pbrMetallicRoughness=dict(metallicFactor=0.0, roughnessFactor=1.0))
         if mesh['png']:
             tex = g.texture(mesh['name'], mesh['png'], mesh['name'], (br.GL_REPEAT, br.GL_REPEAT))
@@ -172,6 +179,7 @@ def read(data, shared=()):
             h = MeshHandler(source.read())
             h.process()
             png = colour = look = None
+            solid = False
             material = next((m for m in (bundles.ref(renderer, p) for p in t['m_Materials']) if m), None)
             if material:
                 main = bd_particles.main_texture(bundles.typetree(material))
@@ -181,7 +189,9 @@ def read(data, shared=()):
                     texture.read().image.save(buffer, 'PNG')
                     png = buffer.getvalue()
                 else:
-                    colour, look = own_look(bundles.typetree(material))
+                    tree = bundles.typetree(material)
+                    colour, look = own_look(tree)
+                    solid = drawn_solid(tree)
             step = 2 if h.m_Use16BitIndices else 4
             tris = []
             for sm in source.read().m_SubMeshes:
@@ -189,7 +199,7 @@ def read(data, shared=()):
                 idx = [h.m_IndexBuffer[first + k] + sm.baseVertex for k in range(sm.indexCount)]
                 tris += [(idx[k], idx[k + 1], idx[k + 2]) for k in range(0, len(idx) - 2, 3)]
             mesh = dict(name='%s_%d' % (nodes[node_of_go[go]]['name'], len(meshes)), node=node_of_go[go], pos=list(h.m_Vertices),
-                        uv=[(u[0], u[1]) for u in h.m_UV0], tris=tris, png=png, bones=None, colour=colour)
+                        uv=[(u[0], u[1]) for u in h.m_UV0], tris=tris, png=png, bones=None, colour=colour, solid=solid)
             if look:
                 looks[mesh['name']] = look
             if kind == 'SkinnedMeshRenderer' and t['m_Bones'] and h.m_BoneIndices:
