@@ -1027,8 +1027,13 @@ pub(super) fn ask_zones_ahead(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>
     let mut seen = std::collections::HashSet::new();
     let beyond: Vec<(String, Cell)> = shown(next, laid, Cell::default()).into_iter().filter(|s| !stands.contains(&s.0) && seen.insert(s.clone())).collect();
     let form = next.layout_showing().map(str::to_owned);      // (the task outlives the borrow of the game)
+    // (every zone of the view he walks to, the standing ones too: its things rest on their faces, which the crossing must not read)
+    let things: Vec<String> = shown(next, laid, Cell::default()).into_iter().map(|(zone, _)| zone).collect();
     let (folder, name) = (folder.clone(), name.clone());
     ahead.reading = Some(bevy::tasks::AsyncComputeTaskPool::get().spawn(async move {
+        for zone in &things {
+            firered_native_prototype::world_zone::warm_faces(&folder, zone);
+        }
         let files = fresh.iter().flat_map(|zone| drawing(&folder, zone, Cell::default()).unwrap_or_default()).map(|p| format!("{name}/{}", p.file)).collect();
         let mut pieces = Vec::new();
         for (zone, offset) in beyond {

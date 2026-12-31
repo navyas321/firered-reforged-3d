@@ -49,8 +49,11 @@ TYPE_MIN_MOVES = 2         # a picture counts for a type only when at least this
 STATUS_SEQUENCES = tuple('es%03d' % n for n in range(1, 8))
 # Let's Go's own effects of a stat's change, one each for every stat: es008 a rise, es009 a fall (read and made as a status's).
 STAT_SEQUENCES = ('es008', 'es009')
-# The ball's light (moves/events.py): the two sides' send-outs, the one of mid battle, the recall and the faint.
-EVENT_SEQUENCES = ('ee410', 'ee420', 'ee630', 'ee610', 'ee620')
+# The ball's light (moves/events.py): the two sides' send-outs, the one of mid battle, the recall and the faint. And the engine's
+# own effect of a level up, `ee002`.
+EVENT_SEQUENCES = ('ee410', 'ee420', 'ee630', 'ee610', 'ee620', 'ee002')
+# Let's Go's own effect of HP coming back: its sound, a green dome and sparkles (`ee016` holds the sound alone).
+HEAL_SEQUENCES = ('es010',)
 
 
 def shipped_moves():
@@ -85,7 +88,7 @@ def read_timelines(romfs):
 
 
 def read_status_timelines(romfs, not_read):
-    return read_sequence_timelines(romfs, STATUS_SEQUENCES + STAT_SEQUENCES, not_read)
+    return read_sequence_timelines(romfs, STATUS_SEQUENCES + STAT_SEQUENCES + HEAL_SEQUENCES, not_read)
 
 
 def read_sequence_timelines(romfs, stems, not_read):
@@ -264,6 +267,7 @@ def convert_model(romfs, model_rel, anim_rel, out_path):
     import gfbmdl
     import gfpak
     import char2glb
+    from moves import lg_particles, model_program
     folder = os.path.join(romfs, WAZA, 'model', os.path.dirname(model_rel))
     parts = [(os.path.basename(model_rel), open(os.path.join(romfs, WAZA, 'model', model_rel), 'rb').read())]
     for f in sorted(os.listdir(folder)):
@@ -282,7 +286,15 @@ def convert_model(romfs, model_rel, anim_rel, out_path):
     for name in state_anims(os.listdir(motions) if os.path.isdir(motions) else [], stem, main):
         with open(os.path.join(motions, name + '.gfbanm'), 'rb') as fh:
             clips[name] = gfbanm.load(fh.read())
-    named = set(gfbmdl.load(parts[0][1])['textures'])
+    read = gfbmdl.load(parts[0][1])
+    named = set(read['textures'])
+    # A part whose material's program the player can play keeps its mesh's colours and second coordinates, and nothing is baked.
+    programs = {}
+    if 'model_program' in lg_particles.ON:
+        for m in read['materials']:
+            got, _ = model_program.of_folder(folder, m, read['textures'])
+            if got:
+                programs[m['name']] = got['blend']
     gaps = []
     for _n, blob in parts[1:]:
         for t in bntx.textures(blob):
@@ -293,7 +305,7 @@ def convert_model(romfs, model_rel, anim_rel, out_path):
     gfpak.read = lambda path: [(i, d) for i, (_n, d) in enumerate(parts)]
     try:
         with tempfile.TemporaryDirectory() as tex:
-            return char2glb.convert(f'effects/{stem}.gfpak', out_path, texdir=os.path.join(tex, stem), clips=clips, ride=True), gaps
+            return char2glb.convert(f'effects/{stem}.gfpak', out_path, texdir=os.path.join(tex, stem), clips=clips, ride=True, programs=programs), gaps
     finally:
         gfpak.read = original
 
@@ -381,6 +393,7 @@ def build(romfs, out_dir):
             for md in s['models']:
                 wanted_models.setdefault(os.path.splitext(os.path.basename(md['file']))[0], md)
     made_models, not_made = make_models(romfs, out_dir, wanted_models)
+    from moves import made
     for number, kind, parts in wanted_moves + wanted_statuses:
         entry = dict(type=kind, parts={}) if kind else dict(parts={})
         pics = set()
@@ -400,7 +413,7 @@ def build(romfs, out_dir):
                 stem = os.path.splitext(os.path.basename(md['file']))[0]
                 if stem in made_models:
                     models.setdefault(stem, made_models[stem])
-                elif stem not in failed_models:
+                elif stem not in failed_models and not made.points_only(stem):
                     failed_models.append(stem)
                     print('  model not made:', stem, not_made[stem])
             for k, v in s['skipped'].items():

@@ -1,0 +1,7 @@
+{
+  "id": "effects-sky-and-rays",
+  "areas": "all",
+  "changes": "SOLAR BEAM's beam breaks out of its ball toward the foe with its end rings tipped, and balls of rays in move effects send them all round",
+  "gains": "SOLAR BEAM looks up into open sky; EXPLOSION's and other bursts send their rays all round",
+  "at": "2.2.9"
+}

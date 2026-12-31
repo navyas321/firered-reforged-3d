@@ -3,7 +3,7 @@ usage: python -I tools/letsgo/test_lg_effects.py
 
 The byte tests need no game file: each proved record is built by hand and read back. The real-timeline tests (EMBER ew052, WATER GUN
 ew055, VINE WHIP ew022; expected values written below from the decoded examples of the earlier research, not from this reader's
-output) run when Let's Go's RomFS is on the machine (env LETSGO_ROMFS, else the planning folder's lg-work/romfs) and are skipped
+output) run when Let's Go's RomFS is on the machine (env FIRERED_LG_ROMFS) and are skipped
 otherwise. CI does not have the game files, so there they are skipped; a developer's machine runs them and they fail on a wrong
 value. The pure tests (everything but TheRealFiles) run in CI."""
 import json
@@ -16,11 +16,12 @@ import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import game_files
 import lg_particle as P
 import lg_timeline as T
 import import_letsgo_effects as E
 
-ROMFS = os.environ.get('LETSGO_ROMFS') or r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'
+ROMFS = game_files.named('FIRERED_LG_ROMFS')
 HAVE_GAME = os.path.isdir(os.path.join(ROMFS, 'bin', 'battle', 'waza', 'sequence'))
 
 
@@ -444,7 +445,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(M.text(M.table()), open(os.path.join(HERE, 'effects-moves.json'), encoding='utf-8').read())
 
 
-@unittest.skipUnless(HAVE_GAME, "Let's Go's files are not on this machine (set LETSGO_ROMFS)")
+@unittest.skipUnless(HAVE_GAME, "Let's Go's files are not on this machine (set FIRERED_LG_ROMFS)")
 class TheRealFiles(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -541,7 +542,7 @@ class TheRealFiles(unittest.TestCase):
         finally:
             m.close()
 
-@unittest.skipUnless(HAVE_GAME, "Let's Go's files are not on this machine (set LETSGO_ROMFS)")
+@unittest.skipUnless(HAVE_GAME, "Let's Go's files are not on this machine (set FIRERED_LG_ROMFS)")
 def test_no_made_card_says_its_emitter_s_turn_twice(tmp_path):
     """The world's and the moves' own files: a card with a `plane` holds in its `turn3` no turn equal to that plane's about x and y
     (BUG-5e1a7bb5: the leaving ship's stern sheet stood upright, its emitter's turn laid twice)."""
@@ -591,3 +592,21 @@ def test_superpower_s_strips_draw_no_card():
     with open(os.path.join(ROMFS, 'bin', 'battle', 'waza', 'particle', 'ew276', 'ew276_muzzle_under.ptcl'), 'rb') as f:
         made, = [e for e in lg_particles.read(f.read()) if e['name'] == 'Electric_Cylinder']
     assert made['draw'] == 'none' and made['trail']
+
+
+def test_a_piece_that_only_carries_points_is_not_reported_as_a_model_not_made(tmp_path, monkeypatch, capsys):
+    import import_letsgo_effects as fx
+    def record(stem):
+        return dict(file='model/%s.gfbmdl' % stem, animation=None, start=0, end=1)
+    stems = ('made_locator00', 'made_locator', 'made_null_move01', 'made_ball')
+    part = dict(first=0, last=1, hit=False, particles=[], models=[record(s) for s in stems], cameras=[], skipped={})
+    monkeypatch.setattr(fx, 'shipped_moves', lambda: {1: 'normal'})
+    monkeypatch.setattr(fx, 'read_timelines', lambda romfs: ({1: {'attack': part}}, []))
+    monkeypatch.setattr(fx, 'read_status_timelines', lambda romfs, not_read: {})
+    monkeypatch.setattr(fx, 'read_sequence_timelines', lambda romfs, names, not_read: {})
+    monkeypatch.setattr(fx, 'make_models', lambda romfs, out, wanted: ({}, {s: 'picture is L' for s in wanted}))
+    manifest = fx.build(str(tmp_path), str(tmp_path / 'out'))[0]
+    said = capsys.readouterr().out
+    assert manifest['models_not_made'] == ['made_ball']
+    assert 'made_ball' in said
+    assert 'locator' not in said and '_null' not in said

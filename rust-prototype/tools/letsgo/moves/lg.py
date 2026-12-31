@@ -54,6 +54,9 @@ READINGS = {
 CONFIRMED = (0x69, 0x1b)
 
 
+HEARD = 0x78
+
+
 def step(record):
     """The step of one record, or None when it has no name."""
     base = {'at': record.start, 'to': record.end}
@@ -96,6 +99,8 @@ def step(record):
             base['ahead'] = _int(words[68])
     else:
         base.update(_values(kind, timeline.words(record.params)))
+        if base.get('turn') == [0.0] * 3:       # a follower's own turn (words 15 to 17): none is not said
+            del base['turn']
     if kind.do == 'particle_follow_model' and base.get('model', -1) >= 0:     # words 1 to 8: the point of the model, by name
         point = b''.join(struct.pack('<I', w) for w in timeline.words(record.params)[1:9]).split(b'\0')[0].decode('latin1')
         if point:
@@ -116,7 +121,7 @@ CHAIN = 0xbc
 
 def by_side(steps):
     """Marks each pair of steps numbered 20 and 21 with the side of the user it plays for; a step with no partner plays for both."""
-    for second in [s for s in steps if s.get('variant') == 21]:
+    for second in [s for s in steps if s.get('variant') == 21 and s.get('do') != 'model_light']:      # (the player takes the light's 21)
         first = next((s for s in steps if s.get('variant') == 20
                       and all(s.get(k) == second.get(k) for k in ('do', 'at', 'handle'))), None)
         if first:
@@ -129,6 +134,14 @@ def read(data, number):
     """The move of a timeline's bytes. lg_timeline.TimelineError when the file does not read."""
     _, last, records = timeline.parse(data)
     steps, unread, hits = [], [], []
+    # 0x78 beside a sound's cue, on its frame and track: its second word is whom the sound is heard from (`heard`: 0 the user,
+    # 1 the target; a reading: the side of the particle placed at that frame in 143 of 144 cases).
+    heard = {}
+    for record in records:
+        if record.op == HEARD:
+            words = timeline.words(record.params)
+            if len(words) > 1 and words[1] in (0, 1):
+                heard[record.start, record.track] = words[1]
     for record in records:
         if record.op in (timeline.LABEL, 0x00):
             continue
@@ -139,6 +152,8 @@ def read(data, number):
             hits = [[words[i], words[i + 1]] for i in range(0, len(words) - 1, 2) if words[i + 1] > 0]
             continue
         made = step(record)
+        if made and made['do'] == 'sound' and (record.start, record.track) in heard:
+            made['heard'] = heard[record.start, record.track]
         if made is None:
             unread.append(('0x%02x' % record.op, record.start))
         else:

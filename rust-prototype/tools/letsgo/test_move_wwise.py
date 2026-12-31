@@ -57,6 +57,21 @@ def test_an_event_that_is_not_one_sound_an_action_is_not_read():
     assert table.waves('nobody') is None
 
 
+def switch(oid, default, groups):
+    """A switch container: node words, then the switch's group and default, the children, and each switch's own children."""
+    children = [k for items in groups.values() for k in items]
+    body = bytes(6) + struct.pack('<IIBI%dII' % len(children), 77, default, 0, len(children), *children, len(groups))
+    for value, items in groups.items():
+        body += struct.pack('<II%dI' % len(items), value, len(items), *items)
+    return obj(6, oid, body + bytes(30))
+
+
+def test_a_switch_the_game_leaves_alone_plays_its_default():
+    """SACRED FIRE's event plays a switch of two: unset, Wwise plays the default's sounds."""
+    table = wwise.Banks([bank(event('pick', 10), action(10, 30), switch(30, 2, {1: [20], 2: [21]}), sound(20, 7), sound(21, 8))])
+    assert table.waves('pick') == [8]
+
+
 def test_a_waves_bytes_are_the_loose_files_and_else_the_banks():
     table = wwise.Banks([bank(media=[(7, b'short'), (8, b'inside')])], loose=lambda wid: b'whole' if wid == 7 else None)
     assert (table.wave(7), table.wave(8), table.wave(9)) == (b'whole', b'inside', None)

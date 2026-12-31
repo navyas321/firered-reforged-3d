@@ -2,7 +2,7 @@
 usage: python -I tools/letsgo/test_lg_trade.py
 
 The byte tests need no game file. The real-file test (the scene's three cameras join up end to start, which the game's own cut needs)
-runs when Let's Go's RomFS is on the machine (env LETSGO_ROMFS, else the planning folder's lg-work/romfs) and is skipped otherwise; CI
+runs when Let's Go's RomFS is on the machine (env FIRERED_LG_ROMFS) and is skipped otherwise; CI
 has no game files."""
 import os
 import struct
@@ -12,9 +12,10 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import game_files
 import import_letsgo_trade as T
 
-ROMFS = os.environ.get('LETSGO_ROMFS') or r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'
+ROMFS = game_files.named('FIRERED_LG_ROMFS')
 HAVE_GAME = os.path.isfile(os.path.join(ROMFS, 'bin', 'demo', 'sequence', 'sd9130_trade.bseq'))
 
 
