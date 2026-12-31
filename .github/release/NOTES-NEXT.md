@@ -53,6 +53,7 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - On Birth Island, Cape Brink and two other shores, a slanting coast is one slanting cliff, not a flight of square corners.
 - Where the camera climbs to see over rocks or a house, it now does so for the last step and the corners of the walk too.
 - The Game Corner's poster wall stands on the very spot that stops RED.
+- The rocks that shut Victory Road's ways stand in the gap of the wall.
 - No ridge of rock stands on a way where the ground falls away beside it.
 - The display case in Three Island's lab holds a rock, as FireRed's does.
 - The stone ground on Birth Island reaches its tip, with no grass down its middle.
