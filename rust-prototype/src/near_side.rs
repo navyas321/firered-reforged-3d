@@ -246,7 +246,7 @@ pub fn packed(table: &Table) -> Vec<u32> {
             };
         }
         let floor = table.floor.get(&(x, z)).copied().unwrap_or(0.);
-        word |= ((floor * 16.).round() as i32 + 64).clamp(0, 255) as u32 << 19;
+        word |= (((floor * 16.).round() as i32 + 64).clamp(0, 255) as u32) << 19;
         out[HEAD + i + j * SIDE] = word;
     }
     out
