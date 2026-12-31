@@ -28,11 +28,13 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: Cave stones and cliff edges as in Let's Go
+### What's new in <version>: Curved cave walls and new cave exits
 
 The rock of caves and cliffs looks more like Let's Go's. The list below is everything that changed since the last release.
 
 - In MT. MOON and other caves, the low rows of stones by the paths look like stone instead of flat dirt.
+- The caves of the SEVII ISLANDS have walls that turn in curves, with whole rock edges beside the paths and the water.
+- The dark ways out of those caves are rounded openings in the rock, not flat black shapes.
 - Cliff edges on the routes and in VIRIDIAN FOREST show their rock, as in Let's Go.
 - In the free walk, doors, stairs, ledges and boulders answer wherever you walk across them.
 - The S.S. ANNE has foam at her hull.
