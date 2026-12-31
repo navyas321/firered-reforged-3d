@@ -16,7 +16,6 @@ COURSES = (1, 2, 2, 3)      # D-1665: how many courses a cave's rock stands, by 
 TOP = 1.0      # cells: how far a mass of rock's flat top stands over the highest walk beside it (one whole course)
 GATE_ROCK, GATE_DEEP = 2.25, 4     # cells: how high the rock stands by a cave's gate (its lid's top: 2.35 over the walk), and how many rows north of its door it reaches
 LID, GATE_OVER, LID_FREE = 2.37, 2.5, 1.45
-MOUTH_ROCK = 2.0      # cells over the door's floor: the rock round a cave's mouth, two whole courses (cave-mouth-design-1226, "raise the wall to at least 2.0")
 MOUND_OVER = 1.56      # cells over the door's floor: the rock behind a mound's door (its slab and dark are 1.48 tall)      # a gate's lid; the one sheet over its rear; how far behind the arch that begins (Let's Go's own gates)
 BAND_REACH = 6      # cells: how far along its row a band's top is looked for (rule X)
 KERB = 0.5      # cells: rock with one height all round it and no top stands half a course over that ground
@@ -910,8 +909,10 @@ def flat_hole(zone, x, z):
 
 
 def doorways(zone):
-    """The cells of a place's doors: a cave's wall stands upright beside one. A hole in the floor is a door and no mouth in a wall."""
-    return {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', []) if not flat_hole(zone, *c)}
+    """The cells of a place's doors: a cave's wall stands upright beside one. A hole in the floor is a door and no mouth in a wall, and
+    a way out that is a gap in the wall (`notches`) is none either: its walls lean and turn round as every wall's."""
+    gaps = {(n[6], n[7]) for n in zone.get('notches', ())}
+    return {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', []) if not flat_hole(zone, *c) and tuple(c) not in gaps}
 
 
 def flank(zone, way, dx):
@@ -1079,20 +1080,43 @@ def surface(zone, tops):
                 for i in (2 * x, 2 * x + 1):
                     out[i, 2 * z + half] = round(high, 4), role
     out = sea_past(zone, slanted(zone, walk_seen(zone, seen_over(zone, out, wrote, up))))
+    for notch in zone.get('notches', ()) if cave and up else ():
+        lower_round(zone, out, wrote, notch)
     half = one_level(out, wrote, up) if cave and up else out
-    # A CAVE'S MOUTH (`mound_doors`: the maker's dark in the cell north of the door): two whole courses of rock stand beside it, over it
-    # and behind it, so the dark, 1.48 tall, lies inside the rock and is seen through the mouth alone (stood_behind_mouths does this
-    # for a town's rock only: a cave's mass stayed low and the dark stood out of it, a black hexagon; BUG-5e1a7c82)
-    mouths = [(x, z, [(u, v) for u in (x - 1, x, x + 1) for v in (z - 2, z - 1, z) if (u, v) != (x, z)]) for x, z in zone.get('mound_doors', ())]
-    mouths += [(x, z, [(x + a * dx, z + b) for a in (1, 2) for b in (-1, 0, 1)]) for x, z, dx in zone.get('side_mouths', ())]      # (`dx`: into the rock)
-    for x, z, round_it in mouths if cave else ():
-        over = round(heights[z][x] / 100 + MOUTH_ROCK, 4)
-        for u, v in round_it:
-            if 0 <= v < len(cells) and 0 <= u < len(cells[v]) and cells[v][u] == '#' and (not walls or walls[v][u] in 'r '):
-                for q in ((2 * u + a, 2 * v + b) for a in (0, 1) for b in (0, 1)):
-                    if q in half:
-                        half[q] = max(over, half[q][0]), 'lid'
     return half
+
+
+def rock_at(zone, x, z):
+    """Whether (x, z) is a shut cell of a cave's own rock."""
+    cells, walls = zone['cells'], zone.get('walls')
+    return 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#' and (not walls or walls[z][x] in 'r ')
+
+
+def notch_top(zone, half, notch):
+    """The one level of the rock round a way out (`notch`, a row of the zone's `notches`): the lower of the rock cells beside its gap as
+    `half` (surface()'s) lays them; None where neither side is rock."""
+    x, z, dx, dz = notch[:4]
+    sides = [(x - dz * s, z + dx * s) for s in (1, -1)]
+    found = [half[2 * u + a, 2 * v + b][0] for u, v in sides if rock_at(zone, u, v) for a in (0, 1) for b in (0, 1) if (2 * u + a, 2 * v + b) in half]
+    return min(found) if found else None
+
+
+def lower_round(zone, half, wrote, notch):
+    """The rock round a way out brought down to one level, never raised (design cave-way-out-anew, W3): two cells to each side of the gap's
+    cell and two behind it, so nothing stands over the gap and the mass further back climbs from there (one_level)."""
+    x, z, dx, dz = notch[:4]
+    high = notch_top(zone, half, notch)
+    if high is None:
+        return
+    for a in range(-2, 3):
+        for b in range(3):
+            u, v = x - dz * a + dx * b, z + dx * a + dz * b
+            if (a, b) == (0, 0) or not rock_at(zone, u, v):
+                continue
+            for q in ((2 * u + i, 2 * v + j) for i in (0, 1) for j in (0, 1)):
+                if q in half and half[q][0] >= high:
+                    half[q] = high, half[q][1]
+                    wrote[q] = high
 
 
 def one_level(half, wrote, up):
