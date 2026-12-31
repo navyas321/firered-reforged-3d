@@ -295,21 +295,25 @@ fn made_out(made: &firered_native_prototype::made_move::Made, frame: f32, sides:
         out.pose = [move_tasks::Pose::GONE; move_tasks::SIDES];
     }
     out.boxes_hidden = [!stage.other_boxes; move_tasks::SIDES];
+    // Diamond's tint multiplies the Pokemon and lays nothing over it (BUG-5e1a7c55: PERISH SONG's bodies stayed grey in the
+    // dark); only a white, which no multiply can show, is laid flat (fully from 0.9 in its least channel, not at all under 0.7).
+    // Let's Go's lays its colour by its power.
+    let wash = stage.wash.map(|w| if made.lets_go() { w } else { [w[0], w[1], w[2], w[3] * ((w[0].min(w[1]).min(w[2]) - 0.7) / 0.2).clamp(0., 1.)] });
     // The user last: a look on itself is the user's.
     for who in [1, 0] {
         let visible = if stage.visible[who] { 1. } else { 0. };
         let [_, yaw, roll] = stage.turn[who];
         out.pose[sides[who]] = move_tasks::Pose { offset: stage.offset[who], scale: stage.scale[who], yaw, roll, visible };
-        out.battler_tint[sides[who]] = made_wash(stage.wash[who]);
-        out.battler_shade[sides[who]] = made_shade(stage.wash[who]);
+        out.battler_tint[sides[who]] = made_wash(wash[who]);
+        out.battler_shade[sides[who]] = made_shade(wash[who]);
         out.boxes_hidden[sides[who]] = !stage.boxes[who];
     }
     // A move at its user that tints both its bodies at once (PERISH SONG: the song is for all): its file's second body is
     // everyone else, not the user a second time.
     if sides[0] == sides[1] && made.tints_two() {
         for b in (0..move_tasks::SIDES).filter(|b| *b != sides[0]) {
-            out.battler_tint[b] = made_wash(stage.wash[1]);
-            out.battler_shade[b] = made_shade(stage.wash[1]);
+            out.battler_tint[b] = made_wash(wash[1]);
+            out.battler_shade[b] = made_shade(wash[1]);
         }
     }
     out
@@ -707,7 +711,9 @@ fn washed(c: [f32; 4], shade: [f32; 3], base: Color) -> (Color, LinearRgba, f32)
     (
         Color::LinearRgba(LinearRgba::new(mix(b.red, from.red), mix(b.green, from.green), mix(b.blue, from.blue), b.alpha)),
         LinearRgba::new(tint.red * a, tint.green * a, tint.blue * a, 1.),
-        1. - ((a - 0.65) / 0.35).max(0.) * (1. - c[0].max(c[1]).max(c[2]).clamp(0., 1.)),
+        // (and a multiply takes the shine down with the colour, by the channel it keeps most of: Let's Go's program multiplies
+        // its finished colour, and Diamond's dark bodies kept a grey gloss)
+        (1. - ((a - 0.65) / 0.35).max(0.) * (1. - c[0].max(c[1]).max(c[2]).clamp(0., 1.))) * (1. - shade[0].min(shade[1]).min(shade[2])),
     )
 }
 
