@@ -6507,6 +6507,12 @@ def model_bounds(world):
     return bounds
 
 
+def ledge_corner(cells, x, z):
+    """Whether a ledge turns at (x, z): a ledge facing a side runs into it from above or below, one facing up or down from the side."""
+    at = lambda a, b: cells[b][a] if 0 <= b < len(cells) and 0 <= a < len(cells[b]) else ' '
+    return any(at(x, z + d) in '<>' for d in (-1, 1)) and any(at(x + d, z) in '^v' for d in (-1, 1))
+
+
 def made_blocked(rows, zone, pieces, log, hops=None, under=()):
     """(pieces, files) for the layers' `blocked` rows: nothing blocks unseen. In a town or on a route a tree is the town's tree and a fence, rock,
     bush or wall Let's Go's own length of it, joined in runs; in a room or a cave each is that kind's wall block (a fence keeps its own length).
@@ -6561,6 +6567,8 @@ def made_blocked(rows, zone, pieces, log, hops=None, under=()):
     for row in rows:
         (x, z), what = row['cell'], row['what']
         if what == QUIZ_DESK_ROW:
+            continue
+        if what == 'wall' and zone.get('kind') == 'cave' and ledge_corner(cells, x, z):      # the ledge draws its own end (BUG-5e1a7c67)
             continue
         # FireRed's rock that the unseen pass stands up is never the town's hedge (BUG-5e1a7bbb): a ledge's corner and side run are the ledge,
         # which the ground draws; only rock the ground lays flat takes a rock
