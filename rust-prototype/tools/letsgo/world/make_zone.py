@@ -4573,6 +4573,9 @@ def forest_cover(romfs, world, work, asked):
         return None, set()
     model, settings, texdir = source[:3]
     x0, z0, n = asked['window']
+    with open(os.path.join(world, 'zones', asked['from'] + '.json'), encoding='utf-8') as f:
+        ox, oz = json.load(f).get('origin') or (0, 0)      # the window is in the zone's own cells; the model's lie at its origin
+    x0, z0 = x0 + ox, z0 + oz
     pictures, cells, files = Pictures(world, texdir), {}, set()
     for material in asked['materials']:
         index = next((i for i, m in enumerate(model['materials']) if m['name'] == material), None)
