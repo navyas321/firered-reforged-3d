@@ -210,6 +210,7 @@ letsgo_effects/moves-arena-floor-left-out
 letsgo_effects/moves-bd-emitters-own-place
 letsgo_effects/moves-bd-goes-with
 letsgo_effects/moves-bd-mesh-turns
+letsgo_effects/moves-blend-bytes
 letsgo_effects/moves-borrowed-shapes
 letsgo_effects/moves-camera-roll
 letsgo_effects/moves-camera-spot
@@ -234,6 +235,7 @@ letsgo_effects/moves-guillotine-claws
 letsgo_effects/moves-hang-and-trainers
 letsgo_effects/moves-held-by-one-part
 letsgo_effects/moves-held-join
+letsgo_effects/moves-held-loop-clamp
 letsgo_effects/moves-join-kind
 letsgo_effects/moves-laid-about-the-middle
 letsgo_effects/moves-leaf-own-shape
@@ -284,6 +286,7 @@ letsgo_effects/moves-sparkles-over-the-body
 letsgo_effects/moves-speed-from-axis
 letsgo_effects/moves-spin-field
 letsgo_effects/moves-splash-hops
+letsgo_effects/moves-squared-colour
 letsgo_effects/moves-squared-pictures
 letsgo_effects/moves-surf-and-explosion
 letsgo_effects/moves-sword-flames
@@ -301,6 +304,7 @@ letsgo_effects/moves-two-colour-streak
 letsgo_effects/moves-two-picture-places
 letsgo_effects/moves-two-tone-pieces
 letsgo_effects/moves-two-turns
+letsgo_effects/moves-undrawn-emitters
 letsgo_effects/moves-unnamed-command-left-out
 letsgo_effects/moves-view-fade
 letsgo_effects/moves-worn-picture-own-cell
@@ -981,6 +985,7 @@ letsgo_scenery/water-one-sea
 letsgo_scenery/water-under-a-roof-is-water
 letsgo_scenery/wet-cut-leaves-standing-pieces
 letsgo_scenery/wet-cut-past-the-edge-and-floor-under-water
+letsgo_world/a-hidden-stair-s-doorway-is-shut-until-shown
 letsgo_world/a-house-pokemons-iris-pictures
 letsgo_world/a-keyed-row-turns-its-own-cells
 letsgo_world/added-caves-rock-box
@@ -1255,6 +1260,7 @@ letsgo_world/lobby-flap-wears-the-counter
 letsgo_world/lobby-partition-on-the-counter
 letsgo_world/lobby-statue
 letsgo_world/lone-pale-tile-is-floor
+letsgo_world/lone-tree-once
 letsgo_world/loose-rocks
 letsgo_world/lorelei-house-and-ball-marks
 letsgo_world/lorelei-house-orange-floor
@@ -1285,6 +1291,7 @@ letsgo_world/maps-and-boards-own-size
 letsgo_world/maps-clear-of-shelves
 letsgo_world/mart-poster-of-its-own
 letsgo_world/meeting-fir-on-its-row
+letsgo_world/memorial-pillar-no-pit
 letsgo_world/meshes-slide-their-way
 letsgo_world/mist-faded-name
 letsgo_world/mist-seen
@@ -1294,6 +1301,7 @@ letsgo_world/mists-cover-by-program
 letsgo_world/mists-fade-by-depth
 letsgo_world/moored-ship
 letsgo_world/mound-door-under-its-mound
+letsgo_world/mt-ember-two-shut-cells-show-why
 letsgo_world/navel-rock-stone
 letsgo_world/no-black-sheet-on-navel-rocks-floor
 letsgo_world/no-hedge-through-a-deck
@@ -1349,6 +1357,7 @@ letsgo_world/prize-room-counter
 letsgo_world/prize-room-walls
 letsgo_world/quiz-machines-read-from-below
 letsgo_world/quiz-trainer-seen
+letsgo_world/raised-ground-corners-at-water
 letsgo_world/rest-house-counter-end
 letsgo_world/rest-house-counters
 letsgo_world/rest-house-stools
@@ -1381,12 +1390,14 @@ letsgo_world/rows-boulders-and-the-aide
 letsgo_world/ruby-pools-tanoby-sand
 letsgo_world/ruin-valley-notch
 letsgo_world/safari-and-forest-way-sand
+letsgo_world/safari-round-trees-leaves
 letsgo_world/saffron-doorsteps-cerulean-seam
 letsgo_world/saffron-gym-rooms
 letsgo_world/saffron-rockets-apart
 letsgo_world/sand-edges-are-sand
 letsgo_world/sand-one-ground-and-rimmed
 letsgo_world/sand-past-an-edge-no-bushes
+letsgo_world/sand-stays-under-the-second-dress
 letsgo_world/sand-way-by-tile
 letsgo_world/sea-cliff-one-body
 letsgo_world/sea-cliff-tiers
@@ -1403,6 +1414,7 @@ letsgo_world/seat-never-shuts-a-way
 letsgo_world/seats-apart
 letsgo_world/second-dress-floor-on-the-first-s-faces
 letsgo_world/second-dress-floor-under-the-whole-floor
+letsgo_world/second-dress-stone-caves
 letsgo_world/second-walk
 letsgo_world/secret-house-desks
 letsgo_world/secret-house-stools
