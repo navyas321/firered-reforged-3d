@@ -3712,7 +3712,11 @@ impl Made {
             // (a ball's parts stand on an even spiral: the height by the part's number, the turn by the golden share; the engine's own
             // table of points is not in the files, a reading)
             // (and in equal parts by a table, `points`: the particle takes its own point of it)
-            let ball = (e.sphere_parts > 0 && matches!(e.shape.as_str(), "sphere" | "points")).then(|| index % e.sphere_parts);
+            let ball = (e.sphere_parts > 0 && matches!(e.shape.as_str(), "sphere" | "points")).then(|| if e.parts_pick == "chance" {
+                ((roll(s.handle ^ s.toss, turner(45), index, 45) * e.sphere_parts as f32) as u32).min(e.sphere_parts - 1)
+            } else {
+                index % e.sphere_parts
+            });
             let r = |d: u32| match ball {
                 Some(k) if d == 1 => (k as f32 + 0.5) / e.sphere_parts as f32,
                 Some(k) if d == 2 => (k as f32 * 0.618_034).fract(),

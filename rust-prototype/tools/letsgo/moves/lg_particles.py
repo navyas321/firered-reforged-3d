@@ -275,7 +275,13 @@ def emitter(name, block, every=True):
     if block[0x838] == 6 and 'sphere_parts' in ON and block[0x83d] > 1:
         # A ball in equal parts, their number at 0x83d: one emission bears one particle at each, the count word does not multiply it
         # (a reading: JUMP KICK's twenty rays; Brilliant Diamond's twins: the byte in 49 of 110 pairs, the count word in 25).
-        e['count'], e['sphere_parts'] = float(block[0x83d]), block[0x83d]
+        # (the word at 0x874 says where a burst is born, as on a line, D-2342: 0 one at every part; 1 the count alone, each at a
+        # part by chance; 2 the count alone, each at the next; BUG-5e1a7c59: WRAP's marks, 3 a burst, were 16)
+        e['sphere_parts'] = block[0x83d]
+        if not _i(block, DEALT):
+            e['count'] = float(block[0x83d])
+        elif _i(block, DEALT) == 1:
+            e['parts_pick'] = 'chance'
     e.update(_motion(block))
     if block[0x838] in (12, 13):
         # A line has words of its own, its length and its centre (-1: from the node on, 0: about it, 1: up to it); the radius is
