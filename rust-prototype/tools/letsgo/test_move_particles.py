@@ -102,6 +102,29 @@ def test_a_brilliant_diamond_system_gives_the_same_record_in_its_own_frames():
     assert e['size'] == [120.0, 100.0, 80.0] and e['speed'] == 2.0 and e['follows'] is True and 'loop' not in e
 
 
+def test_a_fixed_gradient_steps_and_does_not_glide():
+    """BUG-5e1a7c4e (GIGA IMPACT's clouds at half their cover): a gradient of mode 1 holds each key's value back to the key
+    before it, colour and alpha alike."""
+    white, red = {'r': 1.0, 'g': 1.0, 'b': 1.0, 'a': 0.0}, {'r': 1.0, 'g': 0.0, 'b': 0.0, 'a': 1.0}
+    gradient = {'m_Mode': 1, 'm_NumColorKeys': 2, 'm_NumAlphaKeys': 2, 'key0': white, 'key1': red,
+                'ctime0': int(0.2 * 65535), 'ctime1': 65535, 'atime0': int(0.2 * 65535), 'atime1': 65535}
+
+    def at(keys, when):
+        if when <= keys[0][0]:
+            return keys[0][1:]
+        for a, b in zip(keys, keys[1:]):
+            if a[0] <= when <= b[0] and b[0] > a[0]:
+                k = (when - a[0]) / (b[0] - a[0])
+                return [x + (y - x) * k for x, y in zip(a[1:], b[1:])]
+        return keys[-1][1:]
+
+    colour, alpha = bd_particles._keys(gradient)
+    assert at(alpha, 0.1) == [0.0] and at(alpha, 0.6) == [1.0]
+    assert at(colour, 0.1) == [1.0, 1.0, 1.0] and at(colour, 0.6) == [1.0, 0.0, 0.0]
+    colour, alpha = bd_particles._keys(dict(gradient, m_Mode=0))
+    assert abs(at(alpha, 0.6)[0] - 0.5) < 0.01 and abs(at(colour, 0.6)[1] - 0.5) < 0.01
+
+
 def test_local_space_goes_with_its_system():
     assert bd_particles.emitter('made', system(moveWithTransform=0))['follows'] is True
     assert bd_particles.emitter('made', system(moveWithTransform=1))['follows'] is False
