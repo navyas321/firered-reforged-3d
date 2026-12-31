@@ -33,20 +33,7 @@ def test_a_caves_side_ways_are_open_and_dark_in_the_rock(monkeypatch):
     assert not [r for r in rows if r['model'] == 'pieces/way_light.glb'], 'no light lies on the floor of a south way'
     assert 'pieces/side_niche.glb' in files and not taken
 
-    cut = []
-    monkeypatch.setattr(make_zone.made_edges, 'hollowed', lambda model, placed, boxes, grow=0.02: cut.extend(boxes) or model)
-    make_zone.clear_of_gates({}, zone)
-    west, east = sorted(cut)
-    assert west[0] == 0.0 and 1.0 < west[1] <= 1.5 and 2.0 < west[4] < west[5] < 3.0, west
-    assert 8.5 <= east[0] < 9.0 and east[1] == 10.0, east
-    # BUG-5e1a7c11, the second look: a hole IN the wall's face, not a board over it. The wall's first course is one cell high: the black
-    # ends under it, with rock left over it and beside it, inside the way's own cell
-    shape = [box for _, box in made_gates.parts('side_niche', 1)]
-    for way in dark.values():
-        assert way['scale'] == [1, 1, 1] and way['at'][1] + max(b[3] for b in shape) <= 0.85, 'the dark ends at the wall\'s upper edge'
-    assert min(b[0] for b in shape) >= -0.425 and max(b[1] for b in shape) <= 0.425, 'rock stands at both sides of the opening'
-    for x0, x1, y0, y1, z0, z1 in (west, east):
-        assert y1 <= 0.85 and z0 > 2.05 and z1 < 2.95, 'the cut is the opening\'s own: %s' % [x0, x1, y0, y1, z0, z1]
+    assert 'side_boxes' not in zone, 'the rock is not cut: the opening lies in the wall\'s own face'
 
 
 def test_a_south_way_wears_let_s_go_s_light_lying_on_its_floor_and_nothing_hangs():
@@ -76,15 +63,22 @@ def test_a_cave_way_with_firereds_stair_beyond_it_keeps_the_stair():
     assert not any(r.get('way') == 'made_up:door:0' for r in rows)
 
 
-def test_a_side_way_is_a_dark_opening_set_in_the_wall_not_a_black_cut_out():
-    """BUG-5e1a7c50, Lost Cave: Let's Go's doorway drawn black in every corner read as a flat black figure with a step and a long point. By
-    rule: a dark back, sides, floor and roof shaded apart from it, an even rectangle, nothing that reaches out along the floor."""
-    shape = made_gates.parts('side_niche', 1)
-    names = {name for name, _ in shape}
-    assert names == {'niche_back', 'niche_side', 'niche_floor', 'niche_roof'}
-    bright = {name: sum(made_gates.OWN[name][:3]) for name in names}
-    assert bright['niche_back'] < bright['niche_roof'] < bright['niche_side'] < bright['niche_floor'] < 150, 'dark toward the back'
-    assert all(-0.425 <= box[0] < box[1] <= 0.425 and 0.0 <= box[2] < box[3] <= 0.8 and -0.5 <= box[4] < box[5] <= 0.5 for _, box in shape)
+def test_a_side_way_is_four_even_sides_of_one_black_lying_in_the_wall_s_face():
+    """BUG-5e1a7c50 (12-31): the niche set in a box on the leaning wall showed six sides, a second face running to a point at the floor.
+    FireRed's: a small dark opening, rock above and beside it, its foot level at the floor. One patch of the wall's own face, one black."""
+    blocks = made_gates.parts('side_niche', 1)
+    assert [name for name, _ in blocks] == ['niche_back'], 'one black, no second face'
+    quads = blocks[0][1].quads
+    corners = [c for _, four in quads for c in four]
+    assert {round(c[0], 4) for c in corners} == {-0.3, 0.3}, 'two even upright sides'
+    assert min(c[1] for c in corners) == -0.02 and 0.5 <= max(c[1] for c in corners) <= 0.75, 'its foot at the floor, its top under the wall\'s'
+    # the made cave's wall runs back from its line (z 0.5 here, the room to +z): 0.2 at 0.37 up, 0.39 at 0.9, 0.5 at 1.0
+    face = lambda y: 0.5 - (0.2 * y / 0.37 if y < 0.37 else 0.2 + 0.19 * (y - 0.37) / 0.53)
+    for normals, four in quads:
+        assert all(n[0] == 0 and n[2] > 0 for n in normals), 'every face looks into the room'
+        for _, y, z in four:
+            assert abs(z - face(max(y, 0.0)) - 0.025) < 1e-6, (y, z)
+    assert made_gates.own('side_niche', 1)[0]['meshes'][0]['polys'], 'the step to its end: the piece is made'
 
 
 def test_every_picture_a_pale_rock_wears_is_one_the_skin_paints():

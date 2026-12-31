@@ -2387,3 +2387,14 @@ def _covers(tri, x, z):
     """The point lies in the triangle or on its edge, seen from straight above."""
     turns = [(tri[(n + 1) % 3][0] - tri[n][0]) * (z - tri[n][2]) - (tri[(n + 1) % 3][2] - tri[n][2]) * (x - tri[n][0]) for n in range(3)]
     return all(t >= -1e-9 for t in turns) or all(t <= 1e-9 for t in turns)
+
+
+def test_a_small_mound_of_snow_has_no_raised_spine():
+    """BUG-5e1a7c4b: south of 1F's pillars the white mound had a course one cell wide standing out of it, bare rock in the white."""
+    cells = ['.......', '.###...', '.###...', '.###...', '.###...', '.###...', '.......']
+    tops = lambda zone: {made_ground.surface(zone, {'r': 1.0})[i, j][0] for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#' for i in (2 * x, 2 * x + 1) for j in (2 * z, 2 * z + 1)}
+    assert tops(dict(_cave(*cells), zone='icefall_cave_1f')) == {1.0}
+    assert tops(dict(_cave(*cells), zone='other_cave')) == {1.0, 2.0}, 'a cave that wears no snow keeps its courses'
+    wide = ['########'] * 8
+    deep = made_ground.surface(dict(_cave(*(['.' * 8] + wide + ['.' * 8])), zone='icefall_cave_1f'), {'r': 1.0})
+    assert deep[8, 10][0] > 1.0, 'a wide mass still rises in courses'
