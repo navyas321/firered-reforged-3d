@@ -8184,6 +8184,9 @@ class Maker:
                 count()
             return made
         for name in left:
+            # said as it begins, by the worker itself (`log` is told at the unit's end): a place that never ends is named by it
+            # (BUG-5e1a7c95)
+            print('world: %s begun %s (process %d)' % (name, time.strftime('%H:%M:%S'), os.getpid()), flush=True)
             shut_rows, ice_rows, on_town, bank_sides, held_back = None, [], None, [], []
             try:
                 forget_kept(world, name)
