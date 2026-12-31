@@ -6582,7 +6582,7 @@ mod tests {
     /// about the middle stay as born (by the parts' own programs). It was played as word 0.
     #[test]
     fn a_part_that_takes_the_place_alone_keeps_its_turn_and_offset_as_born() {
-        let made = |more: &str, changed: bool| {
+        let made = |more: &str, push: u8, changed: bool| {
             let then = if changed {
                 r#",{"at":10,"to":10,"do":"particle_scale","handle":1,"scale":[3,3,3]},{"at":10,"to":10,"do":"particle_turn","handle":1,"rot":[90,0,0]},{"at":10,"to":10,"do":"particle_move","handle":1,"pos":[300,0,0],"relative":1}"#
             } else {
@@ -6592,17 +6592,17 @@ mod tests {
                 r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[
                 {{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}},
                 {{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]}}{then}]}},
-              "files":{{"f":[{{"count":1,"every":100,"duration":1,"life":60,"size":[50,50,50],"follows":true,"direction":[0,0,1],"push":5,"draw":"own","plane":[0.3,0,0]{more}}}]}}}}"#
+              "files":{{"f":[{{"count":1,"every":100,"duration":1,"life":60,"size":[50,50,50],"follows":true,"direction":[0,0,1],"push":{push},"draw":"own","plane":[0.3,0,0]{more}}}]}}}}"#
             ))
             .expect("the made-up move reads")
         };
-        let one = |more: &str, changed: bool| made(more, changed).sprites(20., anchor)[0].clone();
-        let (born, now) = (one(r#","place_only":true"#, false), one(r#","place_only":true"#, true));
-        let middle = |changed: bool| made(r#","push":0"#, changed).sprites(20., anchor)[0].pos;
-        let (before, after) = (middle(false), made(r#","place_only":true"#, true));
-        let _ = after;
+        let one = |more: &str, changed: bool| made(more, 5, changed).sprites(20., anchor)[0].clone();
+        let alone = r#","place_only":true"#;
+        let (born, now) = (one(alone, false), one(alone, true));
+        // (a part with no speed of its own stands at its set's middle)
+        let middle = |changed: bool| made("", 0, changed).sprites(20., anchor)[0].pos;
         let moved: [f32; 3] = std::array::from_fn(|a| now.pos[a] - born.pos[a]);
-        let set: [f32; 3] = std::array::from_fn(|a| middle(true)[a] - before[a]);
+        let set: [f32; 3] = std::array::from_fn(|a| middle(true)[a] - middle(false)[a]);
         assert!(set.iter().map(|v| v.abs()).sum::<f32>() > 1., "the set moved: {set:?}");
         assert!((0..3).all(|a| (moved[a] - set[a]).abs() < 1e-4), "its middle with the set, its offset as born: {moved:?} {set:?}");
         assert!((now.size[0] - 3. * born.size[0]).abs() < 1e-5, "as large as the set is now");
