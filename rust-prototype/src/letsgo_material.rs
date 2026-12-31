@@ -1421,7 +1421,7 @@ pub(super) fn swap(
         if turn { flags |= F_V_TURNED; }
         std.uv_transform = turned_uv_transform(turn, std.uv_transform);
         std.depth_bias += priority_bias(lg) + band_bias(kind) + sea_bias(kind, flags);
-        if eye {
+        if eye || material_name.is_some_and(|n| answers_no_light(&n.0)) {
             std.reflectance = 0.;
         }
         std.fog_enabled &= takes_haze(kind);
@@ -6200,6 +6200,24 @@ mod flame_mask_tests {
     fn the_shader_holds_f_t4_with_rusts_value() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         assert!(shader.contains(&format!("const F_T4: u32 = {}u;", F_T4)));
+    }
+}
+
+/// The black skin of a cave's way out (the maker's `made_gates.dark_skin`).
+fn answers_no_light(material: &str) -> bool {
+    material == "shadow_way"
+}
+
+#[cfg(test)]
+mod way_skin_tests {
+    /// BUG-5e1a7c82, LOST CAVE: the skin is black paint and was drawn as any surface, so the light's sheen lay on it: from one side the
+    /// floor under it stayed lit to the gap's back foot and stopped at a hard line; from the other it faded into the dark.
+    #[test]
+    fn the_black_skin_of_a_way_out_answers_no_light() {
+        assert!(super::answers_no_light("shadow_way"));
+        assert!(!super::answers_no_light("M_D_004_Floor_01_1F_01") && !super::answers_no_light("edge_cliff001_01_r010d01_grd004_02"));
+        let code = include_str!("letsgo_material.rs");
+        assert!(code.lines().any(|l| l.trim() == "if eye || material_name.is_some_and(|n| answers_no_light(&n.0)) {"), "and the built material takes the rule");
     }
 }
 
