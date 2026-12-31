@@ -26,7 +26,3 @@ There is nothing to delete first: Setup goes on from what the stopped run had ma
 ## Which versions get fixes
 
 Only the newest stable version gets fixes. A fault found after a stable release is fixed in a later release. Beta versions, published as prereleases, are for trying what comes next and get no separate fixes: report against the newest stable one when you can.
-
-## Known problems
-
-Look through the [open reports](https://github.com/navyas321/firered-reforged-3d/issues) before you send a new one.
