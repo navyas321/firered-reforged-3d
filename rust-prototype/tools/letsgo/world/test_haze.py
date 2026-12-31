@@ -55,10 +55,11 @@ def test_the_forest_s_veil_adds_no_red():
 
 
 def test_the_dark_caves_go_black_with_depth():
-    """BUG-5e1a7c86 (design/cave-fog-and-level-design-1231.md): Let's Go's dark caves lose light with depth; black from 8 to 17 cells."""
+    """BUG-5e1a7c86 (design/cave-fog-and-level-design-1231.md): Let's Go's dark caves lose light with depth; black from 8 to 19 cells
+    (D-2352: by the stills' cameras the picture's top edge is at 18.0, not 15.7)."""
     for zone in ('r004d0101', 'r004d0102', 'r004d0103', 'r010d0101', 'r010d0102', 'r023d0101', 'r023d0102', 'r023d0103'):
         fog = haze.zone_fog(None, zone, 40, 30, haze.rows())
-        assert fog and fog['colour'] == [0, 0, 0] and fog['near'] == 8.0 and abs(fog['far'] - 17.0) < 0.01, zone
+        assert fog and fog['colour'] == [0, 0, 0] and fog['near'] == 8.0 and abs(fog['far'] - 19.0) < 0.01, zone
         assert fog['box'] == {'at': [20.0, 0.0, 15.0], 'half': [20.0, 1000.0, 15.0]}, zone
 
 
@@ -78,3 +79,5 @@ def test_diglett_s_cave_has_its_pale_sand_haze():
     red, green, blue = fog['colour']
     assert 0.4 < red and red > green > blue, fog
     assert fog['near'] < 11 < fog['far']
+    share = (18.0 - fog['near']) / (fog['far'] - fog['near'])
+    assert abs(share - 0.5) < 0.01, 'half at the picture\'s top, at 18.0 cells: %s' % share
