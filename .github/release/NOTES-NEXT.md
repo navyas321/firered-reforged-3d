@@ -64,3 +64,4 @@ The light at a cave's way out, boulders, ledges and rock walls look as they shou
 - Turn the camera round in a room and the near side opens up, so walls no longer hide you.
 - While the screen is black between places, the menu, the party, quick save and the ride key wait as well.
 - The first door, stair or cave after starting the game no longer keeps the screen black for seconds: the game waits only for the place you are entering.
+- Sparks and dust that Let's Go throws out as a spray now leave as a spray, not along one line: PSYBEAM's and SIGNAL BEAM's white burst opens toward the attacker.
