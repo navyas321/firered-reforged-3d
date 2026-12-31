@@ -120,6 +120,13 @@ fn after_whiteout_scene(field: &mut Field, simulation: &mut Simulation) {
     simulation.game.pending_script = Some((script, name));
 }
 
+#[cfg(test)]
+impl Field {
+    pub(super) fn set_whiteout_to(&mut self, map: &str, cell: firered_native_prototype::Cell) {
+        self.whiteout_to = Some((map.to_string(), cell));
+    }
+}
+
 /// The move of a whiteout, behind a black screen, once no line but the last (where he scurried to) is up.
 pub(super) fn whiteout_arrives(field: &mut Field, simulation: &mut Simulation) {
     if simulation.game.dialogue.as_ref().is_some_and(|(_, pages, at)| field.whiteout_to.is_some() && *at + 1 < pages.len()) {
@@ -4823,8 +4830,11 @@ pub(super) fn update(
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     mut script_music: ResMut<super::script_music::ScriptMusic>,
     mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
-    (scenery, up, mut start_menu, printer): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>, Option<ResMut<super::start_menu::StartMenu>>, Res<super::field_hud::BoxPrinter>),
+    (scenery, up, mut start_menu, printer, director): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>, Option<ResMut<super::start_menu::StartMenu>>, Res<super::field_hud::BoxPrinter>, Option<Res<super::battle_director::Director>>),
 ) {
+    // The field still fades in from a battle's black: a script the battle stood in goes on when the fade is over (field_fadetransition.c
+    // FieldCB_ContinueScript), so none of its words is typed in the dark.
+    let returning = director.is_some_and(|d| d.returning());
     // The quest log's recap is on: the field's own events wait for it (recap.rs).
     if session.recap.active() {
         return;
@@ -5763,7 +5773,7 @@ pub(super) fn update(
             field.actors.command(&mut session.state, "removeobject", id, &[])?;
             simulation.dirty = true;
         }
-        for _ in 0..128 {
+        for _ in 0..if returning { 0 } else { 128 } {
             // A person whose hide flag the script just cleared is made again at its template.
             if field.actors.spawn_cleared(&session.state) {
                 simulation.dirty = true;
@@ -13274,6 +13284,32 @@ mod no_save_tests {
         tick(&mut rig.app, false);
         let after = left(&rig);
         assert!(after < before || !matches!(rig.app.world().resource::<Field>().waiting, Some(Host::Delay(_))), "after the help the delay runs on from where it was");
+    }
+
+    /// Under a warp's black F5 writes nothing, as no key does; a quit during the black still writes the save, at the place he arrives at
+    /// (BUG-5e1a7c68).
+    #[test]
+    fn f5_waits_for_the_light_after_a_warp_and_a_quit_in_the_black_still_saves() {
+        let mut rig = waiting(Case::Free);
+        rig.app.world_mut().resource_mut::<Simulation>().game.screen_held = true;
+        press(&mut rig.app, KeyCode::F5);
+        assert_eq!(std::fs::read(&rig.file).unwrap(), rig.before, "F5 in the black wrote the save");
+        let arrived = {
+            let mut sim = rig.app.world_mut().resource_mut::<Simulation>();
+            sim.game.position = firered_native_prototype::Cell(sim.game.position.0, sim.game.position.1 + 1);
+            sim.game.position
+        };
+        super::super::persistence::finish_writing(&rig.recovery).unwrap();
+        let _ = std::fs::remove_file(&rig.recovery);
+        rig.app.world_mut().write_message(AppExit::Success);
+        rig.app.update();
+        super::super::persistence::finish_writing(&rig.recovery).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&rig.recovery).expect("a quit in the black saved nothing")).unwrap();
+        assert_eq!(saved["exploration_fixture"]["cell"], serde_json::to_value(arrived).unwrap(), "the save is at the place he arrives at");
+        rig.app.world_mut().resource_mut::<Simulation>().game.screen_held = false;
+        press(&mut rig.app, KeyCode::F5);
+        assert_ne!(std::fs::read(&rig.file).unwrap(), rig.before, "as the light begins F5 saves");
+        let _ = std::fs::remove_dir_all(rig.file.parent().unwrap());
     }
 
     #[test]

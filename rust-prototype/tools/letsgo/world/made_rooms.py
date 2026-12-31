@@ -93,6 +93,84 @@ def posts(found, repeat=1.0, band=False):
     return out
 
 
+DOORWAY = 1.48      # cells: how high the dark doorway in a fourth wall stands (make_zone.SLAB_TALL)
+ROUND = 22      # how far the black behind a fourth wall goes south, west and east (skirt.BORDER_REACH)
+
+
+def south_lines(cells):
+    """{column: the row edge its fourth wall stands on}: south of the column's last floor row, one straight line over columns whose last rows
+    differ by one at most (the southmost decides). {} where a floor's south edge is water."""
+    wide = max((len(row) for row in cells), default=0)
+    last = {x: z for z, row in enumerate(cells) for x, c in enumerate(row) if c in '.~'}
+    if not last or any(x < len(cells[z]) and cells[z][x] == '~' for x, z in last.items()):
+        return {}
+    stretches = []
+    for x in range(wide):
+        if x not in last:
+            continue
+        if stretches and abs(last[x] - last[stretches[-1][-1]]) <= 1:
+            stretches[-1].append(x)
+        else:
+            stretches.append([x])
+    lines = {x: max(last[n] for n in run) + 1 for run in stretches for x in run}
+    for x in range(min(lines), max(lines) + 1):      # a column shut all the way goes on as its neighbour
+        lines.setdefault(x, lines.get(x - 1))
+    return lines
+
+
+def fourth(cells, height, repeat=1.0, bands=(), doors=(), sky=False):
+    """{'wall' | 'black': walls()'s rows} of the side a room lacks (BUG-5e1a7c5d): the wall south of its floor, looking north, in the room's
+    own wall (`height`, `bands`, `repeat` as its side walls); `doors`: the cells of its ways out to the south, each open to DOORWAY and dark
+    one cell behind; and the black above and behind at the wall's height. No face of it looks south. {}: a roof, or water to the south."""
+    lines = {} if sky else south_lines(cells)
+    if not lines:
+        return {}
+    walls_, black = [], []
+
+    def upright(cell, ends, low, normal):
+        """The faces from `low` to the wall's height along `ends`, one a band."""
+        u = (ends[0][0] * normal[2] - ends[0][1] * normal[0]) * repeat
+        pieces, foot = [], low
+        for top, v in bands:
+            to = height if top is None else min(height, top)
+            if to > foot:
+                pieces.append((foot, to, v))
+                foot = to
+        for foot, to, v in pieces or [(low, height, 0.0)]:
+            corners = [((ends[0][0], foot, ends[0][1]), (u, v + foot * repeat)), ((ends[1][0], foot, ends[1][1]), (u + repeat, v + foot * repeat)),
+                       ((ends[1][0], to, ends[1][1]), (u + repeat, v + to * repeat)), ((ends[0][0], to, ends[0][1]), (u, v + to * repeat))]
+            walls_.append((cell, 'wall', corners, normal))
+
+    def dark(cell, points, normal):
+        black.append((cell, 'black', [(p, (p[0], p[2])) for p in points], normal))
+
+    doors = {(x, z) for x, z in doors if lines.get(x) == z + 1}
+    first, end = min(lines), max(lines)
+    for x in range(first, end + 1):
+        z = lines[x]
+        way = (x, z - 1) in doors
+        upright((x, z), ((x + 1, z), (x, z)), DOORWAY if way and height > DOORWAY else 0.0, (0, 0, -1))
+        if way:
+            dark((x, z), [(x + 1, 0.0, z + 1), (x, 0.0, z + 1), (x, DOORWAY, z + 1), (x + 1, DOORWAY, z + 1)], (0, 0, -1))
+            dark((x, z), [(x, DOORWAY, z), (x + 1, DOORWAY, z), (x + 1, DOORWAY, z + 1), (x, DOORWAY, z + 1)], (0, -1, 0))
+            if (x - 1, z - 1) not in doors:
+                dark((x, z), [(x, 0.0, z + 1), (x, 0.0, z), (x, DOORWAY, z), (x, DOORWAY, z + 1)], (1, 0, 0))
+            if (x + 1, z - 1) not in doors:
+                dark((x, z), [(x + 1, 0.0, z), (x + 1, 0.0, z + 1), (x + 1, DOORWAY, z + 1), (x + 1, DOORWAY, z)], (-1, 0, 0))
+        if x > first and lines[x - 1] != z:      # two depths: the short wall between, looking into the deeper part
+            a, b = sorted((lines[x - 1], z))
+            way_ = 1 if z > lines[x - 1] else -1
+            for k in range(a, b):
+                ends = ((x, k + 1), (x, k)) if way_ == 1 else ((x, k), (x, k + 1))
+                upright((x, k), ends, 0.0, (way_, 0, 0))
+    for x in range(first - ROUND, end + ROUND + 1):
+        z = lines[min(max(x, first), end)]
+        for k in range(z, z + ROUND):
+            out = [(x, height, k + 1), (x + 1, height, k + 1), (x + 1, height, k), (x, height, k)]
+            black.append(((x, k), 'black', [(p, (p[0], p[2])) for p in out], (0, 1, 0)))
+    return {'wall': walls_, 'black': black}
+
+
 def wells(cells, depth):
     """walls()'s rows closing the well of a stair that goes down: a face up from `depth` under the floor on every side the well has no more
     of itself, and a bottom."""

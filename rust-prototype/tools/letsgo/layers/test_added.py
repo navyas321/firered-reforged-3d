@@ -606,6 +606,26 @@ def test_the_shut_cells_firered_draws_slate_are_told():
     assert wall_kinds.slate(dict(place, tilesets=['primary/general', 'secondary/cave']), cells) == []
 
 
+def test_firered_s_snow_lumps_on_an_ice_cave_s_floor_are_told_from_his_capped_rocks():
+    """BUG-5e1a7c4b: a capped rock and a white lump with a blue foot are two things FireRed draws."""
+    cells = ['####']
+    place = dict(tilesets=['primary/general', 'secondary/seafoam_islands'], cells=[0x282, 0x283, 0x33F, 0x35F])
+    found = [[x, 0, 1, 1] for x in range(4)]
+    assert wall_kinds.snow_lumps(place, cells, found) == [[1, 0], [2, 0]]
+    assert wall_kinds.snow_lumps(dict(place, tilesets=['primary/general', 'secondary/navel_rock']), cells, found) == []
+
+
+def test_firered_s_rubble_is_told_by_its_tileset_and_not_by_a_number():
+    """BUG-5e1a7c4c, rule R1: Seafoam's 0x283 is one lump of snow, and Navel Rock's 0x317 is a heap of pebbles."""
+    cells = ['####']
+    place = lambda t, tiles: dict(tilesets=['primary/general', 'secondary/' + t], cells=tiles)
+    found = [[x, 0, 1, 1] for x in range(4)]
+    assert wall_kinds.rubble(place('navel_rock', [0x282, 0x283, 0x317, 0x291]), cells, found) == [[1, 0], [2, 0]]
+    assert wall_kinds.rubble(place('seafoam_islands', [0x282, 0x283, 0x33F, 0x291]), cells, found) == []
+    for t in ('rock_tunnel', 'cave', 'mt_ember'):
+        assert wall_kinds.rubble(place(t, [0x282, 0x283, 0x291, 0x291]), cells, found) == [[1, 0]], t
+
+
 def test_firered_s_small_rubble_is_told_apart_from_its_boulder():
     place = real("dotted_hole_b2f")
     cells = ["#" * len(place["tiles"][0])] * len(place["tiles"])

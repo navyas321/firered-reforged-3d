@@ -310,6 +310,8 @@ pub(super) struct LgParams {
     /// pane's streak level and size (x there 1: the streak's picture read from the top, OUR READING), w 1 the ball, 2 the pane; zero on
     /// every other material.
     own_law: Vec4,
+    /// 1 on a room's fourth wall (`near_side::FOURTH`), else 0.
+    fourth: f32,
 }
 
 /// S-12: the fade's line, in ONE buffer every field material reads (a = eye and strength, b = head and radius): the system
@@ -354,7 +356,23 @@ fn fade_bytes(params: FadeParams) -> Vec<u8> {
 }
 
 #[derive(Resource, Clone, bevy::render::extract_resource::ExtractResource)]
-pub(super) struct FadeBuffer(pub Handle<bevy::render::storage::ShaderStorageBuffer>);
+pub(super) struct FadeBuffer(pub Handle<bevy::render::storage::ShaderStorageBuffer>, pub Handle<bevy::render::storage::ShaderStorageBuffer>);
+
+/// The table of the room come into (`near_side::packed`), for the shader; empty until a place with heights is entered.
+#[derive(Resource, Clone, Default, bevy::render::extract_resource::ExtractResource)]
+pub(super) struct NearTable(pub std::sync::Arc<Vec<u32>>);
+
+impl NearTable {
+    /// Whether a room's rim gives way here.
+    pub(super) fn on(&self) -> bool {
+        self.0.get(2) == Some(&1)
+    }
+}
+
+/// A material of a room's fourth wall.
+fn is_fourth(material: Option<&str>) -> bool {
+    material.is_some_and(|n| n.ends_with(firered_native_prototype::near_side::FOURTH))
+}
 
 impl FromWorld for FadeBuffer {
     fn from_world(world: &mut bevy::ecs::world::World) -> Self {
@@ -365,7 +383,9 @@ impl FromWorld for FadeBuffer {
         // GPU buffer (Bevy 0.17.3 bevy_render storage.rs prepare_asset: create_buffer_with_data on every change), and a material's
         // bind group keeps the buffer it was made with, so the shader would never see the new values.
         buffer.buffer_description.usage = bevy::render::render_resource::BufferUsages::STORAGE | bevy::render::render_resource::BufferUsages::COPY_DST;
-        FadeBuffer(buffers.add(buffer))
+        let mut near = bevy::render::storage::ShaderStorageBuffer::from(firered_native_prototype::near_side::packed(&Default::default()));
+        near.buffer_description.usage = bevy::render::render_resource::BufferUsages::STORAGE | bevy::render::render_resource::BufferUsages::COPY_DST;
+        FadeBuffer(buffers.add(buffer), buffers.add(near))
     }
 }
 
@@ -381,11 +401,29 @@ pub(super) struct FadeUpload;
 impl Plugin for FadeUpload {
     fn build(&self, app: &mut App) {
         use bevy::render::extract_resource::ExtractResourcePlugin;
-        app.init_resource::<FadeLine>()
-            .add_plugins((ExtractResourcePlugin::<FadeLine>::default(), ExtractResourcePlugin::<FadeBuffer>::default()));
+        app.init_resource::<FadeLine>().init_resource::<NearTable>()
+            .add_plugins((ExtractResourcePlugin::<FadeLine>::default(), ExtractResourcePlugin::<FadeBuffer>::default(), ExtractResourcePlugin::<NearTable>::default()));
         if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
-            render.add_systems(bevy::render::Render, upload_fade.in_set(bevy::render::RenderSystems::Prepare));
+            render.add_systems(bevy::render::Render, (upload_fade, upload_near).in_set(bevy::render::RenderSystems::Prepare));
         }
+    }
+}
+
+/// The room's table into its one GPU buffer, when it is another than the one there.
+fn upload_near(
+    table: Option<Res<NearTable>>,
+    buffer: Option<Res<FadeBuffer>>,
+    gpu: Res<bevy::render::render_asset::RenderAssets<bevy::render::storage::GpuShaderStorageBuffer>>,
+    queue: Res<bevy::render::renderer::RenderQueue>,
+    mut written: Local<Option<std::sync::Arc<Vec<u32>>>>,
+) {
+    let (Some(table), Some(buffer)) = (table, buffer) else { return };
+    if table.0.is_empty() || written.as_ref().is_some_and(|w| std::sync::Arc::ptr_eq(w, &table.0)) {
+        return;
+    }
+    if let Some(on_gpu) = gpu.get(&buffer.1) {
+        queue.write_buffer(&on_gpu.buffer, 0, &table.0.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>());
+        *written = Some(table.0.clone());
     }
 }
 
@@ -442,6 +480,9 @@ pub(super) struct LgExt {
     cloud: Option<Handle<Image>>,
     #[storage(115, read_only)]
     fade: Handle<bevy::render::storage::ShaderStorageBuffer>,
+    /// The room's table (`near_side::packed`), one for every material.
+    #[storage(116, read_only)]
+    near: Handle<bevy::render::storage::ShaderStorageBuffer>,
 }
 
 /// What a field material's pipeline depends on beyond its shader: whether it is an overlay decal (`is_overlay_decal`).
@@ -1248,6 +1289,9 @@ pub(super) fn swap(
     for (entity, material, extras, material_name) in &meshes {
         // A piece's material is shared by every zone that places it, under a roof or not: one field material for each.
         let sky = std::iter::successors(Some(entity), |e| parents.get(*e).ok().map(ChildOf::parent)).take(65).any(|e| under.contains(e));
+        if is_fourth(material_name.map(|n| n.0.as_str())) {
+            c.entity(entity).try_insert(bevy::light::NotShadowCaster);
+        }
         if let Some((handle, kind, flags)) = cache.get(&(material.0.id(), sky)) {
             put_field_material(&mut c, entity, handle.clone());
             card_shadow(&mut c, entity, *flags);
@@ -1441,6 +1485,7 @@ pub(super) fn swap(
                     glass_top: pane(&json).map_or(Vec4::ZERO, |(top, _)| Vec3::from(top).extend(1.)),
                     glass_edge: pane(&json).map_or(Vec4::new(0., 0., 0., if sea_placed(kind, lg, sky) { 1. } else { 0. }), |(_, [min, max, intensity])| Vec4::new(min, max, intensity, 0.)),
                     own_law: own_law(lg),
+                    fourth: f32::from(u8::from(is_fourth(material_name.map(|n| n.0.as_str())))),
                 },
                 t0: tex[0].clone(),
                 t1: tex[1].clone(),
@@ -1450,6 +1495,7 @@ pub(super) fn swap(
                 t5: tex[5].clone(),
                 cloud,
                 fade: fade_buffer.0.clone(),
+                near: fade_buffer.1.clone(),
             },
         });
         if kind == KIND_CHAR {
@@ -1495,7 +1541,7 @@ pub(super) fn fade_made_rock(
     mut cache: Local<HashMap<AssetId<StandardMaterial>, Handle<FieldMaterial>>>,
 ) {
     for (entity, material, name, mesh) in &meshes {
-        if !is_made_rock(&name.0) && !firered_native_prototype::cutaway::made_roof(&name.0) && !firered_native_prototype::cutaway::made_dark(&name.0) {
+        if !is_made_rock(&name.0) && !is_fourth(Some(&name.0)) && !firered_native_prototype::cutaway::made_roof(&name.0) && !firered_native_prototype::cutaway::made_dark(&name.0) {
             continue;
         }
         // (a file made before the row carries no ground: its rock is thinned as before)
@@ -1541,8 +1587,10 @@ pub(super) fn fade_made_rock(
                             glass_top: Vec4::ZERO,
                             glass_edge: Vec4::ZERO,
                             own_law: Vec4::ZERO,
+                            fourth: f32::from(u8::from(is_fourth(Some(&name.0)))),
                         },
                         fade: fade_buffer.0.clone(),
+                        near: fade_buffer.1.clone(),
                         ..default()
                     },
                 });
@@ -1551,6 +1599,9 @@ pub(super) fn fade_made_rock(
             }
         };
         put_field_material(&mut c, entity, handle);
+        if is_fourth(Some(&name.0)) {
+            c.entity(entity).try_insert(bevy::light::NotShadowCaster);
+        }
     }
 }
 
@@ -1843,6 +1894,7 @@ pub(super) fn pool_water(
                         glass_top: Vec4::ZERO,
                         glass_edge: Vec4::ZERO,
                         own_law: Vec4::ZERO,
+                        fourth: 0.,
                     },
                     t0: None,
                     t1: None,
@@ -1852,6 +1904,7 @@ pub(super) fn pool_water(
                     t5: None,
                     cloud: None,
                     fade: fade_buffer.0.clone(),
+                    near: fade_buffer.1.clone(),
                 },
             })
         });
@@ -2634,6 +2687,7 @@ pub(super) fn fade(
     battle: Res<battle_screen::Screen>,
     scenery: Res<super::models::Scenery>,
     field: Option<Res<field_screen::Field>>,
+    near: Option<Res<NearTable>>,
     mut line: ResMut<FadeLine>,
     mut strength: Local<f32>,
     mut last: Local<Option<FadeParams>>,
@@ -2654,7 +2708,9 @@ pub(super) fn fade(
     *strength = if *strength < goal { (*strength + step).min(goal) } else { (*strength - step).max(goal) };
     // Idle: nothing to fade now and nothing was the frame before (indoors, in a battle, off): no work at all.
     let clearing = !made && battle.active && super::battle_stage::world_battle();
-    if *strength == 0. && before == 0. && !clearing && last.is_none_or(|l| l.a.w == 0. && l.d.w == 0.) {
+    // (but a room's rim is cut by the eye this line holds: it is written there too)
+    let tabled = near.is_some_and(|n| n.on());
+    if *strength == 0. && before == 0. && !clearing && !tabled && last.is_none_or(|l| l.a.w == 0. && l.d.w == 0.) {
         return;
     }
     let Some(eye) = camera.iter().next().map(|t| t.translation()) else { return };
@@ -2707,7 +2763,7 @@ pub(super) fn plain(base: &StandardMaterial, fade: &FadeBuffer, object: bool) ->
     let flags = if object { F_SCENT_OBJECT } else { 0 };
     FieldMaterial {
         base: base.clone(),
-        extension: LgExt { p: LgParams { light_ref: LIGHT_REF, tune: TUNE, flags, ..Default::default() }, fade: fade.0.clone(), ..Default::default() },
+        extension: LgExt { p: LgParams { light_ref: LIGHT_REF, tune: TUNE, flags, ..Default::default() }, fade: fade.0.clone(), near: fade.1.clone(), ..Default::default() },
     }
 }
 
@@ -2780,9 +2836,10 @@ pub(super) struct MipJob {
 /// While a texture's job runs its image has no pixels: nothing may `get_mut` a file texture in that time (the render world would be
 /// given an empty texture, drawn black until the chain is given back). The clamp loop below skips images with a job for that reason.
 const MIP_JOBS: usize = 2;
-/// How many textures have a mip chain waiting or being built (the place is not as it will be drawn while any does: `scenery_loaded`).
+/// How many textures have a mip chain waiting or being built, and which (the place is not as it will be drawn while one a node of
+/// its own binds does: `scenery_loaded`).
 #[derive(Resource, Default)]
-pub(super) struct MipWork(pub usize);
+pub(super) struct MipWork(pub usize, pub std::collections::HashSet<AssetId<Image>>);
 const MIP_APPLY_BYTES: usize = 8 << 20;
 
 /// The filtering a texture with its mip chain is drawn with: linear within and between levels, 8x anisotropic; the wrap is the texture's own.
@@ -3006,6 +3063,8 @@ pub(super) fn images(
     }
     if let Some(mut work) = work {
         work.0 = queued.len() + jobs.len();
+        work.1.clear();
+        work.1.extend(queued.iter().copied().chain(jobs.iter().map(|j| j.id)));
     }
     let anew = std::mem::replace(&mut *last, anew);
     if !anew.is_empty() {
@@ -4599,6 +4658,26 @@ mod card_tests {
         }
     }
 
+    /// BUG-5e1a7c5d: the shader reads the room's table as near_side::packed lays it.
+    #[test]
+    fn the_shader_reads_the_table_as_the_game_packs_it() {
+        use firered_native_prototype::near_side;
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        for want in [format!("const NEAR_HEAD: u32 = {}u;", near_side::HEAD), format!("const NEAR_SIDE: i32 = {};", near_side::SIDE),
+            format!("const NEAR_LOW: f32 = {};", near_side::LOW), "@binding(116) var<storage, read> near_table: array<u32>;".into(),
+            "word & 3u".into(), "(word >> 2u) & 255u".into(), "(word >> 10u) & 1u".into(), "(word >> 11u) & 255u".into(), "((word >> 19u) & 255u) - 64.0) / 16.0".into()] {
+            assert!(shader.contains(&want), "{want}");
+        }
+        let mut table = near_side::Table { wide: 5, rows: 4, ..Default::default() };
+        table.lines.insert((0, 2), vec![near_side::Line { axis: 0, side: -1, edge: 1 }, near_side::Line { axis: 1, side: -1, edge: 3 }]);
+        table.floor.insert((0, 2), 0.5);
+        let words = near_side::packed(&table);
+        assert_eq!(words.len(), near_side::HEAD + near_side::SIDE * near_side::SIDE);
+        assert_eq!(&words[..3], [5, 4, 1]);
+        let word = words[near_side::HEAD + 1 + 3 * near_side::SIDE];
+        assert_eq!((word & 3, (word >> 2) & 255, (word >> 10) & 1, (word >> 11) & 255, (word >> 19) & 255), (1, 3, 1, 5, 72));
+    }
+
     #[test]
     fn the_shader_lights_a_card_by_its_own_normal() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
@@ -5928,7 +6007,7 @@ mod made_rock_tests {
             assert!(!super::is_made_rock(other), "{other:?}");
         }
         let mut app = App::new();
-        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Mesh>>().insert_resource(FadeBuffer(Handle::default()));
+        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Mesh>>().insert_resource(FadeBuffer(Handle::default(), Handle::default()));
         let picture: Handle<Image> = Handle::default();
         let top = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial { base_color_texture: Some(picture.clone()), ..default() });
         let floor = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
@@ -5954,7 +6033,7 @@ mod made_rock_tests {
     fn a_ways_dark_inside_is_black_under_any_light() {
         use bevy::gltf::GltfMaterialName;
         let mut app = App::new();
-        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Mesh>>().insert_resource(FadeBuffer(Handle::default()));
+        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Mesh>>().insert_resource(FadeBuffer(Handle::default(), Handle::default()));
         let file = StandardMaterial { base_color: Color::linear_rgb(0.02, 0.02, 0.02), perceptual_roughness: 1., double_sided: true, ..default() };
         let dark = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(file);
         let e = app.world_mut().spawn((MeshMaterial3d(dark), GltfMaterialName("dark_inside".into()))).id();
@@ -6017,7 +6096,7 @@ mod made_rock_tests {
     fn made_rock_with_its_ground_is_lowered_never_thinned() {
         use bevy::gltf::GltfMaterialName;
         let mut app = App::new();
-        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Mesh>>().insert_resource(FadeBuffer(Handle::default()));
+        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Mesh>>().insert_resource(FadeBuffer(Handle::default(), Handle::default()));
         let wall = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
         let mesh = Mesh::from(Rectangle::new(1., 1.)).with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, vec![[0.0f32, 0.0]; 4]);
         let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);

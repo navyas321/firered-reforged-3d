@@ -2340,15 +2340,121 @@ def test_the_face_of_a_dirt_top_that_looks_at_the_camera_wears_no_grass_fringe()
     assert face and all(round(p[10], 3) == -0.05 for p in face), {round(p[10], 2) for p in face}
 
 
-def test_a_tall_rock_corner_that_stands_out_into_water_comes_in():
-    """FireRed draws the raised ground's corner at the water round; ours stood square (BUG-5e1a7c25)."""
-    zone = dict(kind='route', cells=['~~~', '~##', '~##'], heights=[[0] * 3, [0, 81, 81], [0, 81, 81]], walls=['   ', ' rr', ' rr'],
-                floor=['   '] * 3, floor_kinds={})
-    half = made_ground.surface(zone, {})
-    assert half[2, 2][1] in ('rock', 'lid') and half[1, 1][1] == 'bed', (half[2, 2], half[1, 1])
-    assert made_ground.slant_points(zone, half) == {(2, 2): (0.25, 0.25)}
-    walked = dict(zone, cells=['~~~', '~..', '~..'])
-    assert not made_ground.slant_points(walked, made_ground.surface(walked, {})), 'a walked cell keeps its corner'
+def sea_zone(cells, high=81, floor=None, **more):
+    """A route of the cells `cells` ('~' the sea, '#' a shut raised ground at `high`, '.' a way at 81)."""
+    heights = [[0 if c == '~' else 81 if c != '#' else high for c in r] for r in cells]
+    return dict(kind='route', cells=cells, heights=heights, walls=[''.join('r' if c == '#' else ' ' for c in r) for r in cells],
+                floor=floor or [''.join('p' if c == '.' else ' ' for c in r) for r in cells], floor_kinds={'p': 'path', 'g': 'grass', 's': 'sand'}, **more)
+
+
+SEA_MASS = ['~~~~~~', '~~~~~~', '~~####', '~~####', '~~####', '~~####']
+
+
+def bare(role):
+    return 'bare' if role == 'rock' else 'sand' if role == 'sand' else 'grass'
+
+
+def corner_sides(zone, x0, z0):
+    """The coursed sides that stand in water within the corner cell (x0, z0) and half a cell round it."""
+    sides = [s for role, ss in made_ground.faces(zone, TOPS, bare).items() if role.startswith('course_') for s in ss]
+    return [s for s in sides if all(x0 - 0.3 <= p[0] <= x0 + 1.01 and z0 - 0.3 <= p[2] <= z0 + 1.01 for line in s for p in line)
+            and min(p[1] for line in s for p in line) < 0]
+
+
+def test_a_raised_ground_s_corner_at_water_is_one_slanting_face():
+    """BUG-5e1a7c25 (rule K2): one corner point a quarter in stood two spurs and two cheeks; the corner is cut across by one point law."""
+    near_ = corner_sides(sea_zone(SEA_MASS), 2, 2)
+    assert near_
+    assert not [s for s in near_ if s[0][0] == s[1][0]], 'a cheek on one foot'
+    west = sorted({(round(line[-1][0], 4), round(line[-1][2], 4)) for s in near_ for line in s if line[0][0] < 1.95 and line[-1][2] >= 2.5 - 1e-6})
+    assert len({x for x, _ in west}) == 1, ('the west crest is not one line', west)
+    crest = {(round(line[-1][0], 4), round(line[-1][2], 4)) for s in near_ for line in s}
+    foot = {(round(line[0][0], 4), round(line[0][2], 4)) for s in near_ for line in s}
+    lean = west[0][0] - 2.0
+    assert (round(2.0 + lean, 4), round(2.0 + lean, 4)) not in crest, ('the crest keeps its square corner', sorted(crest))
+    assert (1.8, 1.8) not in foot and (2.05, 2.05) not in foot, ('the foot keeps its square corner or the moved point', sorted(foot))
+    mid = lambda a, b: (round((a[0] + b[0]) / 2, 4), round((a[1] + b[1]) / 2, 4))
+    assert mid((2.0 + lean, 2.5), (2.5, 2.0 + lean)) in crest and mid((1.8, 2.5), (2.5, 1.8)) in foot, (sorted(crest), sorted(foot))
+
+
+def test_a_cut_corner_at_water_shares_every_edge_and_stands_no_tall_piece_on_one_foot():
+    for cells in (SEA_MASS, ['~~~~~~', '~~~~~~', '~~##~~', '~~##~~', '~~~~~~', '~~~~~~'], ['~~~~~', '~~#~~', '~~~~~', '~~~~~'],
+                  ['~~~~~~', '~####~', '~####~', '~~##~~', '~~##~~', '~~~~~~']):
+        for high in (81, 131, 250):
+            zone = sea_zone(cells, high=high)
+            for row in (None, bare):
+                left = holes(zone, (0.3, 0.3, len(cells[0]) - 0.3, len(cells) - 0.3), row)
+                assert not left, (cells, high, left[:3])
+            assert not tall_on_one_foot(zone), (cells, high)
+
+
+def test_a_walked_corner_at_water_keeps_its_corner():
+    walked = sea_zone(['~~~~', '~~..', '~~..'])
+    tops = made_ground.faces(walked, TOPS, bare).get('path', [])
+    assert any(abs(p[0] - 2.0) < 1e-6 and abs(p[2] - 1.0) < 1e-6 for q in tops for p in q), 'a walked cell keeps its corner'
+
+
+def test_a_cut_corner_over_water_by_a_way_wears_the_rim_s_rock():
+    """BUG-5e1a7c25 (rules K1, B1): the cut cell's land quarter is the rim's rock, not the way's tan."""
+    cells = ['~~~~~', '~#...', '~#...', '~#...']
+    zone = made_ground.laid(made_water.under_rocks(sea_zone(cells, slants=[[1, 1, 1]])))
+    half = made_ground.surface(zone, TOPS)
+    assert half[3, 3][1] == 'rock', ('the cut cell\'s land quarter wears', half[3, 3])
+    assert all(half[q][1] == 'bed' for q in ((2, 2), (3, 2), (2, 3)))
+    assert not holes(zone, (0.3, 0.3, 4.7, 3.7), bare)
+    plain = made_ground.surface(made_ground.laid(made_water.under_rocks(sea_zone(cells))), TOPS)
+    assert all(half[q] == plain[q] for q in half if cells[q[1] // 2][q[0] // 2] == '.'), 'no walked half cell changes'
+
+
+RIM_WAY = ['~~~~~', '~#...', '~#...', '~###.', '~~~#.', '~~~#.']
+
+
+def test_the_rim_of_a_raised_way_runs_unbroken_round_its_corners():
+    """Safari Zone East's corner: the corner cells are rock like the lips beside them (rule B1)."""
+    zone = sea_zone(RIM_WAY)
+    _, faces = made_ground.rock_field(zone)
+    assert {faces[c][1] for c in faces} == {'rock'}, faces
+    half = made_ground.surface(zone, TOPS)
+    assert all(half[q] == (0.81, 'path') for q in half if RIM_WAY[q[1] // 2][q[0] // 2] == '.'), 'the walked cells stay the way'
+    worn = {role for role, ss in made_ground.faces(zone, TOPS, bare).items() if role.startswith('course_') for left, right in ss
+            if all(p[0] < 2.0 + 1e-6 and p[2] > 2.0 - 1e-6 or p[2] > 4.0 - 1e-6 and p[0] < 4.0 + 1e-6 for p in list(left) + list(right))}
+    assert worn == {'course_bare'}, ('the rim\'s faces round its corner wear', sorted(worn))
+
+
+def test_a_cell_with_no_rock_lip_beside_it_keeps_its_ground():
+    zone = dict(zone='x', kind='route', width=5, height=4, cells=['.....', '###..', '###..', '###..'], walls=['     ', 'rrr  ', 'rrr  ', 'rrr  '],
+                floor=['sssss', '   ss', '   ss', '   ss'], floor_kinds={'s': 'sand'}, heights=[[81] * 5] + [[31] * 5 for _ in range(3)])
+    assert made_ground.rock_field(zone)[1][2, 1] == (0.81, 'sand'), 'a sand-faced cell with no lip beside it keeps its sand'
+    lawn = sea_zone(['~~~~~', '~#...', '~#...', '~###.', '~~~#.'], floor=['     ', '  ggg', '  ggg', '    g', '    g'])
+    faces = made_ground.rock_field(lawn)[1]
+    assert {g for _, g in faces.values()} <= {'grass', 'rock'} and faces[1, 3][1] == 'grass', 'a lawn\'s bank keeps its lawn'
+
+
+def lip_points(zone, crest_z):
+    """The points of the banded mesh that lie past the crest and level with it: the turned-out lip alone."""
+    def ridged(high):      # a top band thin enough to be turned out (LIP_BAND)
+        ups = (0.0, 0.2, 0.4, 0.6, 0.85, 1.0)
+        rows = [dict(up=u, back=0.0, up_value=u * high, fringe=(0.5, 0.9) if u in (0.0, 0.2, 0.85, 1.0) else None,
+                     colour=(9, 9, 9, 255) if u in (0.0, 0.2, 0.85, 1.0) else (1, 1, 1, 255)) for u in ups]
+        return dict(high=high, rate=0.5, rows=rows, material=0)
+    courses = {r: s for r, s in made_ground.faces(zone, TOPS, lambda role: 'grass').items() if r.startswith('course_')}
+    donor = dict(textures=[], materials=[dict(name='cliff03')])
+    wear = {r: (None, dict(whole=dict(ridged(1.0), material=0), half=dict(ridged(0.5), material=0)), 1.0) for r in courses}
+    mesh = made_ground.model_of(courses, wear, donor)['meshes'][0]
+    return [p for p in struct.iter_unpack('<12f4B', mesh['data']) if p[2] / 100 < crest_z - 0.04 and p[1] / 100 > 0.74]
+
+
+def test_no_lip_lies_out_over_water_from_a_bare_ground():
+    """BUG-5e1a7c25 (rule L): three short dark lips stood out over the water at the raised ground's edge."""
+    out = lip_points(sea_zone(['~~~', '~~~', '...', '...']), 2.0)
+    assert not out, ('a lip lies out over the water', [(round(p[0] / 100, 2), round(p[1] / 100, 2), round(p[2] / 100, 2)) for p in out[:4]])
+
+
+def test_the_lip_over_land_and_a_lawn_s_lip_over_water_stay():
+    land = dict(kind='route', cells=['...', '...'], heights=[[31] * 3, [81] * 3], walls=['   '] * 2, floor=['ggg', 'ppp'], floor_kinds=dict(g='grass', p='path'))
+    out = lip_points(land, 1.0)
+    assert out and all(round(p[10], 3) == -0.05 for p in out), 'over land the bare lip stays, with no fringe'
+    assert lip_points(sea_zone(['~~~', '~~~', '...', '...'], floor=['   ', '   ', 'ggg', 'ggg']), 2.0), 'a lawn keeps its lip over water'
 
 
 def test_a_cave_side_lower_than_a_course_stands_on_the_floor_s_edge():
@@ -2902,3 +3008,71 @@ def test_a_pit_s_and_a_pool_s_sides_wear_the_walls_stone_at_the_walls_measure(ro
         for p, c in zip(side, corners[4 * k:4 * k + 4]):
             along = p[0] if len({q[2] for q in side}) == 1 else p[2]
             assert (round(c[6], 4), round(c[7], 4)) == (round(along * 0.5, 4), round(1.0 - (high - p[1]), 4)), (p, c[6], c[7])
+
+
+# BUG-5e1a7c69 (rule H, design/raised-ground-rim-corner-design-1231.md): between two rock tops a flank one cell long is no face of its own
+JOG = ['.......', '.......', '...###.', '..####.', '..####.', '..####.', '.......']
+
+
+def two_tops(monkeypatch, rows, high=2.5, low=1.0, lawn=False):
+    """A field of rock tops, `high` where `rows` has '#' and `low` elsewhere (a lawn at `low` with `lawn`); its surface patched."""
+    half = {}
+    for z, row in enumerate(rows):
+        for x, c in enumerate(row):
+            h, role = (high, 'rock') if c == '#' else (low, 'grass' if lawn else 'rock')
+            for i in (2 * x, 2 * x + 1):
+                half[i, 2 * z] = half[i, 2 * z + 1] = (h, role)
+    up = lambda c: c == '#' or not lawn
+    zone = dict(kind='route', cells=[''.join('#' if up(c) else '.' for c in r) for r in rows], walls=[''.join('r' if up(c) else ' ' for c in r) for r in rows],
+                floor=[''.join(' ' if up(c) else 'g' for c in r) for r in rows], floor_kinds={'g': 'grass'},
+                heights=[[round(100 * (high if c == '#' else low)) for c in r] for r in rows])
+    monkeypatch.setattr(made_ground, 'surface', lambda z, t: dict(half))
+    return zone
+
+
+def line_points(zone, end):
+    faces = made_ground.faces(zone, TOPS, lambda role: 'grass')
+    return {(round(line[end][0], 3), round(line[end][2], 3)) for role, ss in faces.items() if role.startswith('course_') for s in ss for line in s}
+
+
+def test_a_rock_flank_one_cell_long_is_one_slanting_face_with_its_two_corners(monkeypatch):
+    zone = two_tops(monkeypatch, JOG)
+    feet, crests = line_points(zone, 0), line_points(zone, -1)
+    assert (3.0, 3.0) not in feet, 'the flank one cell long still stands in its inner corner'
+    between = lambda points: sorted(c for c in points if 2.5 <= c[0] <= 3.5 and 2.5 <= c[1] <= 3.5)
+    for points, on in ((crests, 6.0), (feet, 5.5)):
+        got = between(points)
+        assert len(got) == 3 and all(abs(c[0] + c[1] - on) < 1e-3 for c in got), ('the face does not run straight from flank to flank', on, got)
+
+
+def test_a_slanting_shoulder_shares_every_edge_and_a_square_mass_keeps_its_corners(monkeypatch):
+    for rows in (JOG, ['.......', '.......', '.###...', '.####..', '.####..', '.......'],
+                 ['.......', '.#####.', '.#####.', '.##.##.', '.......'], ['.......', '..####.', '..####.', '..####.', '.......']):
+        for high, low in ((2.5, 1.0), (2.0, 1.0), (1.5, 1.0), (4.0, 1.0)):
+            zone = two_tops(monkeypatch, rows, high, low)
+            for row in (None, lambda role: 'grass'):
+                left = holes(zone, (0.3, 0.3, len(rows[0]) - 0.3, len(rows) - 0.3), row)
+                assert not left, (rows, high, left[:3])
+            assert not tall_on_one_foot(zone), (rows, high)
+    square = two_tops(monkeypatch, ['.......', '..####.', '..####.', '..####.', '.......'])
+    half = made_ground.surface(square, TOPS)
+    assert not made_ground.round_corners(square, half, made_ground.sides(square, TOPS, half))
+
+
+def test_a_one_cell_flank_on_a_lawn_keeps_its_corners(monkeypatch):
+    zone = two_tops(monkeypatch, JOG, lawn=True)
+    half = made_ground.surface(zone, TOPS)
+    assert not made_ground.round_corners(zone, half, made_ground.sides(zone, TOPS, half))
+
+
+def test_a_ladder_s_cell_takes_the_ground_apart_round_it():
+    """BUG-5e1a7c22: Ruby Path B4F's ladder cells stood as bare brown squares where the floor is pale."""
+    zone = dict(zone='z', kind='cave', cells=['...', '...', '...'], walls=['   '] * 3, heights=[[0] * 3] * 3,
+                floor=['eee', 'eUe', 'eee'], floor_kinds={'e': 'pale', 'U': 'ladder_up', 'c': 'cave'})
+    up = made_ground.surface(zone, {'r': 1.0})
+    assert {up[i, j][1] for i in (2, 3) for j in (2, 3)} == {'pale'}
+    pit = dict(zone, cells=['...', '...', '.#.'], floor=['cec', 'eLc', 'c c'], floor_kinds={'e': 'pale', 'L': 'ladder', 'c': 'cave'})
+    down = made_ground.surface(pit, {'r': 1.0})      # pale on two sides, plain on one
+    assert {down[i, 2][1] for i in (2, 3)} == {'pit'} and {down[i, 3][1] for i in (2, 3)} == {'pale'}
+    tie = made_ground.surface(dict(pit, floor=['ccc', 'eLc', 'c c']), {'r': 1.0})      # one pale, one plain: as today
+    assert {tie[i, 3][1] for i in (2, 3)} == {'cave'}

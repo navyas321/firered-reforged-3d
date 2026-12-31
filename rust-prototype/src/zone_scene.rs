@@ -272,11 +272,18 @@ const ROOTS_A_FRAME: usize = 8;
 
 /// The frame's share of the waiting pieces (design crossing-pause, card C): a walk over a border asks no frame for a whole map's scenes.
 /// The zones' own models first (the ground), then what stands nearest him.
-pub(super) fn give_zone_scenes(mut c: Commands, waiting: Query<(Entity, &ZoneLater, &Transform)>, s: Res<Simulation>) {
+/// Under the full darkness nobody sees a long frame: every waiting piece is given at once.
+pub(super) fn give_zone_scenes(mut c: Commands, waiting: Query<(Entity, &ZoneLater, &Transform)>, s: Res<Simulation>, fade: Option<Res<super::fade::Fade>>) {
     let him = Vec2::new(s.game.position.0 as f32 + 0.5, s.game.position.1 as f32 + 0.5);
     let mut order: Vec<_> = waiting.iter().map(|(e, later, at)| (!later.1, at.translation.xz().distance(him), e, later)).collect();
     order.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-    let share = if order.first().is_some_and(|first| !first.0) { 1 } else { ROOTS_A_FRAME };
+    let share = if fade.is_some_and(|f| f.alpha() >= 1.) {
+        order.len()
+    } else if order.first().is_some_and(|first| !first.0) {
+        1
+    } else {
+        ROOTS_A_FRAME
+    };
     for (_, _, e, later) in order.into_iter().take(share) {
         c.entity(e).try_insert(SceneRoot(later.0.clone())).remove::<ZoneLater>();
     }
@@ -787,7 +794,7 @@ pub(super) fn count_piece(event: On<bevy::scene::SceneInstanceReady>, pieces: Qu
     }
 }
 
-pub(super) fn zone_solid(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut solid: ResMut<ZoneSolid>) {
+pub(super) fn zone_solid(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut solid: ResMut<ZoneSolid>, near: Option<ResMut<super::letsgo_material::NearTable>>) {
     let _slow = super::presentation::Slow::new("zone_solid");
     let map = s.world.map(&s.game.map);
     let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path()).filter(|_| !map.heights.is_empty());
@@ -815,7 +822,31 @@ pub(super) fn zone_solid(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut
         firered_native_prototype::world_zone::unhang(&mut solid.beside, &firered_native_prototype::world_zone::solid_triangles(folder, &about(&map.joined, own)), floor);
     }
     solid.room = folder.filter(|_| map.indoor).map(|folder| room_view(folder, &s.world, map).0);
+    if let Some(mut near) = near {
+        // a room's or a cave's table (near_side.rs, BUG-5e1a7c5d); out of doors an empty one, which cuts nothing
+        let room = folder.filter(|_| map.indoor && !map.on_the_sea() || map.closed_over());
+        let table = room.map_or_else(Default::default, |_| near_table(map, &solid.tops, solid.room));
+        near.0 = std::sync::Arc::new(firered_native_prototype::near_side::packed(&table));
+    }
     solid.read = place;
+}
+
+/// The table of the room or cave `map`: its cells, what is solid on them and how far behind RED the resting eye stands on each (a
+/// room's one angle `pitch`, inside one of Let's Go's camera boxes the box's own).
+fn near_table(map: &firered_native_prototype::Map, tops: &std::collections::HashMap<Cell, f32>, pitch: Option<f32>) -> firered_native_prototype::near_side::Table {
+    use firered_native_prototype::riding;
+    let view = riding::view_on(&map.id, Some(map.indoor), map.under_rock()).expect("a made place has a view");
+    let flat = view.boom * pitch.unwrap_or(view.pitch).cos();
+    let floor = |x: i32, z: i32| {
+        let c = Cell(x, z);
+        (map.terrain_walkable(c) || map.water(c)).then(|| map.heights[z as usize * map.width() + x as usize])
+    };
+    firered_native_prototype::near_side::table(map.width() as i32, map.height() as i32, floor, tops, |x, z| {
+        riding::camera_in(&map.cameras, Cell(x, z)).map_or(flat, |c| {
+            let seen = c.seen(z as f32 + 0.5).view();
+            seen.boom * seen.pitch.cos()
+        })
+    })
 }
 
 /// The way the drawn zone's light travels, where the player stands on a made zone.
@@ -1024,7 +1055,7 @@ pub(super) struct Waiting {
 pub(super) struct MadeAhead;
 
 /// The `ZonePiece` tag of a piece made ahead: no place's, so no door's fade waits for it.
-const AHEAD_TAG: u64 = u64::MAX;
+pub(super) const AHEAD_TAG: u64 = u64::MAX;
 
 /// Which of a zone's drawn things this is, wherever the zone lies from the player's place (`Stood`).
 pub(super) fn stood_key(zone: &str, p: &firered_native_prototype::world_zone::Placed, offset: Cell) -> String {
@@ -1304,6 +1335,24 @@ mod tests {
 
     #[derive(Resource)]
     struct HeldStill;
+
+    /// BUG-5e1a7c5d: a room come into has the table its rim gives way by; out of doors there is none.
+    #[test]
+    fn a_room_come_into_has_its_table_and_a_route_has_none() {
+        for indoor in [true, false] {
+            // Pallet's sea taken out: indoors with FireRed's ocean water a map lies on the sea, under the open sky (`Map::on_the_sea`)
+            let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |map, _| {
+                map.indoor = indoor;
+                map.behaviors.iter_mut().filter(|b| **b == 0x15).for_each(|b| *b = 0);
+            });
+            app.init_resource::<super::ZoneSolid>().init_resource::<crate::letsgo_material::NearTable>().add_systems(Update, super::zone_solid);
+            app.update();
+            let near = app.world().resource::<crate::letsgo_material::NearTable>();
+            let map = app.world().resource::<crate::Simulation>().world.map("pallet");
+            assert_eq!(near.on(), indoor, "indoor {indoor}");
+            assert_eq!((near.0[0], near.0[1]), if indoor { (map.width() as u32, map.height() as u32) } else { (0, 0) }, "indoor {indoor}");
+        }
+    }
 
     /// The game's own drawing systems on Pallet as a zone, run five frames with a redraw asked for in each.
     fn five_frames_of_pallet_as_a_zone(scenery: super::super::models::Scenery) -> (App, firered_native_prototype::TestPath) {
@@ -2194,6 +2243,60 @@ mod tests {
                 assert_eq!(left, 0, "nothing waits for what was given up");
             }
         }
+    }
+
+    /// Under the full darkness nobody sees a long frame: every piece that waits gets its scene at once. In the light the ground's model
+    /// goes alone, then eight a frame.
+    #[test]
+    fn under_the_darkness_every_waiting_piece_gets_its_scene_at_once() {
+        use crate::fade::Fade;
+        use bevy::ecs::system::RunSystemOnce;
+        let (mut app, _dir) = five_frames_of_pallet_as_a_zone(Default::default());
+        let waiting = |app: &mut App| app.world_mut().query::<&ZoneLater>().iter(app.world()).count();
+        let stand = |app: &mut App| {
+            let old: Vec<Entity> = app.world_mut().query_filtered::<Entity, With<ZoneLater>>().iter(app.world()).collect();
+            old.into_iter().for_each(|e| {
+                app.world_mut().despawn(e);
+            });
+            let scene = app.world_mut().resource_mut::<Assets<Scene>>().reserve_handle();
+            for i in 0..21 {
+                app.world_mut().spawn((ZoneLater(scene.clone(), i == 0), Transform::from_xyz(i as f32, 0., 0.)));
+            }
+        };
+        stand(&mut app);
+        app.insert_resource(Fade::full());
+        app.world_mut().run_system_once(give_zone_scenes).unwrap();
+        assert_eq!(waiting(&mut app), 0, "in the dark every piece is given at once");
+        stand(&mut app);
+        app.insert_resource(Fade::default());
+        app.world_mut().run_system_once(give_zone_scenes).unwrap();
+        assert_eq!(waiting(&mut app), 20, "in the light the ground's model is alone in its frame");
+        app.world_mut().run_system_once(give_zone_scenes).unwrap();
+        assert_eq!(waiting(&mut app), 12, "then eight a frame");
+    }
+
+    /// A made zone that is drawn lifts at once: it is not asked for two frames at a normal pace, which a busy PC never gives.
+    #[test]
+    fn a_made_zone_lifts_when_it_is_drawn_without_calm_frames() {
+        use crate::{Simulation, fade, gpu_uploads, models};
+        let (mut app, _dir) = five_frames_of_pallet_as_a_zone(Default::default());
+        app.insert_resource(HeldStill).init_resource::<models::MeshHandover>().init_resource::<gpu_uploads::GpuUploads>();
+        let stood: Vec<Entity> = app.world_mut().query_filtered::<Entity, Or<(With<ZonePiece>, With<models::Character>)>>().iter(app.world()).collect();
+        for e in stood {
+            app.world_mut().despawn(e);
+        }
+        let ready = app.world_mut().resource_mut::<Assets<Scene>>().add(Scene::new(World::new()));
+        app.world_mut().spawn((SceneRoot(ready), ZonePiece(crate::presentation::map_tag("pallet"))));
+        for _ in 0..3 {
+            app.update();
+        }
+        app.add_systems(Update, fade::update).insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(100)));
+        app.world_mut().resource_mut::<Simulation>().went_through = true;
+        for _ in 0..4 {
+            app.update();
+        }
+        let dark = app.world().resource::<fade::Fade>().alpha();
+        assert!(dark < 1., "the room is drawn and the screen stays dark: {dark}");
     }
 
     /// The door's darkness counts a made zone's model and pieces as the arriving place's scenery: it holds while they are not placed (the

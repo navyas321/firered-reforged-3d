@@ -37,8 +37,6 @@ pub const WAKE_EFFECT: &str = "ev0440_WaterSplash";
 
 /// The demo stands the effect at y 0 and its sea at -0.5 (metres).
 pub const WAKE_OVER_SEA: f32 = 0.5;
-/// The demo's ship has its own place 0.5 over its keel, and the effect at that height.
-pub const SHEEN_OVER_KEEL: f32 = 0.5;
 
 /// The side shot of her leaving (`ev0440_ship.bseq`): the effect stands still while she slides 3.55 through it; from her middle, toward
 /// her bow (cells).
@@ -59,11 +57,12 @@ pub fn wake_effect(ship: [f32; 3], turn: f32, sea: f32) -> crate::world_effects:
     along_her(ship, turn, WAKE_ALONG, sea + WAKE_OVER_SEA, crate::world_effects::Part::Flowing)
 }
 
-/// What of that effect stands for good (the sheets): it dresses her hull, so it goes with her keel (`ship[1]`), not the sea. In the demo
-/// the two heights are one; in our harbour she lies deeper. A reading. It is placed where the file first stands it against her, the side
-/// shot's first frame, not at the middle of a shot she slides through: there its sheets end at her stern (BUG-5e1a7bb5).
-pub fn sheen_effect(ship: [f32; 3], turn: f32) -> crate::world_effects::Placed {
-    along_her(ship, turn, SIDE_SHOT_FIRST, ship[1] + SHEEN_OVER_KEEL, crate::world_effects::Part::Standing)
+/// What of that effect stands for good (the sheets), at the file's one height over the sea, as what flows is: each sheet fades upward by
+/// the mask its own program multiplies in, so the sea must cut it where the file's does; on her keel, deeper in our harbour, nothing of
+/// it was left to see (a reading). It is placed where the file first stands it against her, the side shot's first frame, not at the
+/// middle of a shot she slides through: there its sheets end at her stern (BUG-5e1a7bb5).
+pub fn sheen_effect(ship: [f32; 3], turn: f32, sea: f32) -> crate::world_effects::Placed {
+    along_her(ship, turn, SIDE_SHOT_FIRST, sea + WAKE_OVER_SEA, crate::world_effects::Part::Standing)
 }
 
 /// Task_SSAnneFinish's wait, in frames.
@@ -273,19 +272,40 @@ mod tests {
         assert!((WAKE_ALONG - (-8.56 - 5.01) / 2.).abs() < 1e-4, "at its middle: {WAKE_ALONG}");
     }
 
+    /// The effect's place is the file's height over the sea, so the sea cuts each sheet where the file's does (BUG-5e1a7bb5): a side
+    /// sheet has 0.524 of its height under it.
+    #[test]
+    fn our_sea_cuts_her_sheets_where_the_file_s_sea_cuts_them() {
+        let (ship, sea) = ([41., -1.5, 25.], -0.5);
+        for (turn, way) in [(0., 1.0_f32), (std::f32::consts::PI, -1.)] {
+            let sheen = sheen_effect(ship, turn, sea);
+            assert!((sheen.at[1] - (sea + 0.5)).abs() < 1e-4, "{}", sheen.at[1]);
+            let (lean, card) = (0.6109_f32, 5.0_f32);
+            let middle = made_at(&sheen, [10.5, -0.6, -3.8])[1];
+            let (half, under) = (card / 2. * lean.cos(), sea - (middle - card / 2. * lean.cos()));
+            assert!((under / (2. * half) - 0.524).abs() < 0.005, "under the sea: {}", under / (2. * half));
+            assert!((middle + half - (sea + 1.95)).abs() < 0.01, "its top: {}", middle + half);
+            let (lean, stern) = (0.6632_f32, made_at(&sheen, [21.2, -0.6, 0.]));
+            let out = (stern[0] - ship[0]) * way;
+            assert!((out - 12.64).abs() < 0.01, "at her stern's plates: {out}");
+            let crosses = out + lean.tan() * (sea - stern[1]);
+            assert!((crosses - 12.72).abs() < 0.02 && (crosses - 12.5).abs() < 0.3, "crosses the sea at her stern: {crosses}");
+            assert!((stern[1] + card / 2. * lean.cos() - (sea + 1.87)).abs() < 0.01, "its top edge");
+        }
+    }
+
     /// The sheets stand against her plates: the card 5 high, leaning 0.6109 out, its place (10.5, -0.6, -3.8) from the effect's.
     #[test]
     fn her_sheets_stand_against_her_plates_no_higher_than_her_round_windows() {
         let (ship, sea) = ([41., -1.5, 25.], -0.5);
-        let sheen = sheen_effect(ship, 0.);
+        let sheen = sheen_effect(ship, 0., sea);
         assert_eq!(sheen.part, crate::world_effects::Part::Standing);
         let (lean, card) = (0.6109_f32, 5.0_f32);
         let place = made_at(&sheen, [10.5, -0.6, -3.8]);
         let top = place[1] + card / 2. * lean.cos();
-        assert!((top - (sea + 0.95)).abs() < 0.01, "its top edge: {top}");
-        assert!(top < ship[1] + 1.94 + 0.05, "under the round windows' rim: {top}");
+        assert!((top - (sea + 1.95)).abs() < 0.01, "its top edge: {top}");
         let crosses = 3.8 + lean.tan() * (sea - place[1]).abs();
-        assert!((crosses - 4.57).abs() < 0.01 && crosses > 4.0, "outside her hull at the sea line: {crosses}");
+        assert!((crosses - 3.87).abs() < 0.01, "at the sea line: {crosses}");
         let forward = sheen.at[0] - ship[0];
         assert!((forward - (-8.56)).abs() < 1e-3, "its forward end: {forward}");
         assert!((forward + 21.0 - 12.44).abs() < 0.05, "its after end: {}", forward + 21.0);
@@ -297,7 +317,7 @@ mod tests {
     fn her_sheets_end_at_her_stern_and_none_stands_in_open_water_behind_her() {
         let (ship, sea) = ([41., -1.5, 25.], -0.5);
         for (turn, way) in [(0., 1.0_f32), (std::f32::consts::PI, -1.)] {
-            let sheen = sheen_effect(ship, turn);
+            let sheen = sheen_effect(ship, turn, sea);
             let along = (sheen.at[0] - ship[0]) * way;
             assert!((along - (-8.56)).abs() < 1e-3, "the side shot's first frame: {along}");
             assert!(along + 21.0 <= 12.5, "the side sheets end at her stern: {}", along + 21.0);
@@ -307,9 +327,9 @@ mod tests {
             let out = (place[0] - ship[0]) * way;
             assert!((out - 12.64).abs() < 0.01, "at her stern's plates: {out}");
             let crosses = out + lean.tan() * (sea - place[1]);
-            assert!((crosses - 13.50).abs() < 0.02 && (crosses - 13.02).abs() < 0.6, "crosses the sea close behind her: {crosses}");
+            assert!((crosses - 12.72).abs() < 0.02 && (crosses - 13.02).abs() < 0.6, "crosses the sea at her stern: {crosses}");
             let top = place[1] + card / 2. * lean.cos();
-            assert!((top - (sea + 0.87)).abs() < 0.01, "its top edge: {top}");
+            assert!((top - (sea + 1.87)).abs() < 0.01, "its top edge: {top}");
             let wake = wake_effect(ship, turn, sea);
             assert!(((wake.at[0] - ship[0]) * way - (-6.785)).abs() < 1e-3, "what flows keeps the shot's middle: {:?}", wake.at);
         }

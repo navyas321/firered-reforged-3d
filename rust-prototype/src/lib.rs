@@ -87,6 +87,7 @@ pub mod crash_log;
 pub mod size;
 pub mod ai_smart;
 pub mod foe_ai;
+pub mod near_side;
 pub mod sleep_look;
 pub mod league;
 pub mod battle;
@@ -2024,7 +2025,7 @@ impl Game {
     }
     /// Task_DoorWarp on a laid zone's door: its arrow warp stands on the cell before the door (`Map::warp_doors`), so north from
     /// there opens the door tile ahead and walks him into it, as FireRed does from the same cell.
-    fn try_laid_door(&mut self, world: &World) -> bool {
+    pub(crate) fn try_laid_door(&mut self, world: &World) -> bool {
         let m = world.map(&self.map);
         let tile = self.position.offset(NORTH);
         if !m.in_bounds(tile) || !m.warp_doors.contains(&self.position) || m.stair_warp(self.position, NORTH).is_none() {
@@ -6031,6 +6032,41 @@ mod door_moving_tests {
         assert_eq!((g.map.as_str(), g.position, g.door_hidden, g.facing), ("pallet", step, false, SOUTH), "out, before the door");
         assert!(shown.iter().all(|d| *d == door_anim::Door::Closed), "shut behind him when the picture comes back: {shown:?}");
         assert_eq!(g.door_sounds.len(), 1, "one door sound coming out");
+    }
+    /// The free walk, which a player has, goes into a laid door as the grid's step does (BUG-5e1a7c6b, D-2158): the leaf opens as he steps in, the door is
+    /// heard once, and the warp comes with the step's end, none ahead of it.
+    #[test]
+    fn a_free_body_walking_up_to_a_laid_door_opens_it_and_is_warped_as_the_step_ends() {
+        let mut world = World::load(&game_data("world.json")).unwrap();
+        let tile = Cell(6, 7);
+        let step = tile.offset(SOUTH);
+        let way = world.map("pallet").warps.iter().find(|w| w.at == tile).unwrap().clone();
+        let town = world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        let i = step.1 as usize * town.width() + step.0 as usize;
+        town.behaviors[i] = 0x64;
+        town.warps.push(Warp { at: step, map: way.map.clone(), to: way.to, source_index: town.warps.len(), to_indoor: None });
+        town.door_faces.push(SOUTH);
+        town.warp_doors.push(step);
+        let has = |c: Cell| c == step;
+        let mut g = Game::new(&world, "pallet");
+        (g.position, g.facing) = (step.offset(SOUTH), NORTH);
+        g.elevation = world.map("pallet").elevation(g.position);
+        let mut c = crate::free::Controller::new(&g);
+        c.warp_ready = true;
+        let (mut frames, mut shown, mut into) = (0, Vec::new(), false);
+        while g.map == "pallet" && frames < 200 {
+            c.tick(&mut g, &world, [0., -1.], false, false);
+            frames += 1;
+            if g.map == "pallet" && g.door_moving(&has) != door_anim::Door::Closed || !shown.is_empty() {
+                shown.push(g.door_moving(&has));
+            }
+            into |= g.map == "pallet" && g.position == tile;
+        }
+        assert_eq!(g.map, way.map, "he gets in");
+        assert!(matches!(shown.first(), Some(door_anim::Door::Opening(_))), "the leaf opens as he steps in: {shown:?}");
+        assert!(into, "he walks into the doorway, and no warp takes him ahead of it");
+        assert!(shown.len() <= 21, "black within 0.35 s of the door's first frame: {} pictures", shown.len());
+        assert_eq!(g.door_sounds.len(), 1, "one door sound going in");
     }
 }
 

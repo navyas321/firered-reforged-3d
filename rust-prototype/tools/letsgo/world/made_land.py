@@ -70,6 +70,10 @@ RIM_WIDE = 0.2      # cells: the leaf band inside a path's outline, a hand wide:
 
 
 PATH_BAND = (RIM, MASK_SOIL, RIM_WIDE, MASK_ALONG, MASK_GRASS)      # (row on the outline, row inside, cells wide, width a cell, row past it)
+# the cliff's rim beside a way (BUG-5e1a7c25, rule B2): the way's soil on the outline, the lawn layer, which wears the rock's ground there,
+# RIM_SOFT cells inside
+RIM_SOFT = 0.3
+SOFT_BAND = (MASK_SOIL, MASK_GRASS, RIM_SOFT, MASK_ALONG, MASK_SOIL)
 # a cave's ground laid apart is the second ground of the floor's own material (Rock Tunnel's rippled sand lies in it): Let's Go's own three
 # numbers, the stone whole on the outline, the sand whole half a cell inside, the picture 0.39 of its width a cell along (BUG-5e1a7c2c)
 CAVE_BAND = (0.99, 0.84, 0.5, 0.39, 0.99)

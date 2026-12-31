@@ -10,6 +10,7 @@ import math
 import struct
 import shutil
 
+import numpy as np
 import pytest
 from PIL import Image
 
@@ -17,6 +18,7 @@ import make_materials
 import made_buildings
 import gf2glb
 import made_ground
+import made_water
 import make_zone
 import made_land
 import made_gates
@@ -1076,7 +1078,7 @@ def test_an_added_room_town_and_safari_each_wear_their_own_let_s_go_zone(tmp_pat
     (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone=name, kind=kind, origin=[0, 0], width=3, height=3, cells=['###', '#.#', '###'])))
     assert name in make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None)
     pieces = json.loads((tmp_path / 'models' / (name + '.json')).read_text())['pieces']
-    assert {tuple(box_of(tmp_path / p['model'])[1]) for p in pieces} - {('bm_combg_made',), ('wall_cap',)} == {(floor,), tuple(sorted(rest))}      # (a room's black lid and the cap on its sill)
+    assert {tuple(box_of(tmp_path / p['model'])[1]) for p in pieces if not p.get('fourth_wall')} - {('bm_combg_made',), ('wall_cap',)} == {(floor,), tuple(sorted(rest))}      # (a room's black lid and the cap on its sill; its south wall apart)
 
 
 def test_an_added_town_s_door_gets_a_let_s_go_building_of_its_kind_and_no_tree_stands_in_it(tmp_path, monkeypatch):
@@ -2709,15 +2711,15 @@ def test_a_lone_mound_of_icefall_wears_a_seafoam_rock_on_the_floor(tmp_path):
             self.low[uri] = 0.5
             return uri, set(), 2.0, False
 
-        def by_rule(self, kind):
-            return kind, [], 0, True
+        def snowed(self, uri, deep, scale):
+            return 'snow of ' + uri, [], 0, True
 
         def triangles(self, uri):
             return [[(-0.4, 0.0, -0.4), (0.4, 1.2, 0.0), (-0.4, 0.0, 0.4)]]
     cells = ['#####', '#...#', '#.#.#', '#...#', '#####']
     zone = dict(zone='icefall_cave_1f', cells=cells)
     rows, files, taken = make_zone.mounds(zone, 'cave_seafoam', Pieces(), lambda line: None)
-    assert [r['model'] for r in rows[1:]] == ['snow_cap']      # Icefall's rocks wear snow (BUG-5e1a7c4b)
+    assert [r['model'] for r in rows[1:]] == ['snow of ' + rows[0]['model']]      # Icefall's rocks wear snow (BUG-5e1a7c4b)
     rows = rows[:1]
     assert taken == {(2, 2)} and len(rows) == 1 and rows[0]['model'] in files
     assert rows[0]['at'] == [2.5, -0.25, 2.5] and rows[0]['scale'] == [0.5, 0.5, 0.5]
@@ -5556,7 +5558,7 @@ def test_a_white_boulder_s_picture_is_paler_than_the_floor_it_stands_on(tmp_path
         rock = light(at('cliff002_%02d_t004d01' % n))
         assert rock >= 217.7 and rock >= 1.125 * max(ground), (n, rock, max(ground))
     at = painted('pale', 'grey')      # the slate boulders and the walls
-    assert at('cliff002_03_t004d01') == at('cliff001_01_t004d01') == (114, 117, 122, 255)
+    assert at('cliff002_03_t004d01') == (114, 117, 122, 255) and at('cliff001_01_t004d01') == (176, 176, 167, 255)
     # every place that names a skin for a boulder is of FireRed's Navel Rock tiles
     for kind, dress in table['kinds'].items():
         if dress.get('lone', {}).get('skin') in ('white', 'pale'):
@@ -5603,7 +5605,7 @@ def test_navel_rock_wears_the_cave_s_pieces_under_a_grey_stone_s_picture(tmp_pat
         table = json.load(f)
     kind, cerulean = table['kinds']['cave_navel'], table['kinds']['cave_cerulean']
     assert kind['skin'] == kind['rock']['skin'] == kind['lone']['slate'] == 'pale' and kind['lone']['skin'] == 'white'
-    assert {k: v for k, v in kind['rock'].items() if k != 'skin'} == cerulean['rock']
+    assert {k: v for k, v in kind['rock'].items() if k not in ('skin', 'slate')} == cerulean['rock']
     for d in ('world/zones', 'cave', 'grey'):
         (tmp_path / d).mkdir(parents=True)
     (tmp_path / 'world/zones/town003.json').write_text(json.dumps(dict(source=dict(pack='a/town003'))))
@@ -7150,6 +7152,51 @@ def test_the_rim_of_a_wood_wears_the_ledge_s_clumps_and_no_walked_cell_does():
     assert not [r for r in make_zone.dressed(single, dress, ground=False) if r['model'] == 'clump'], 'a tree alone wears none'
 
 
+# BUG-5e1a7c00 (design/fir-wood-first-row-design-1231.md): a wood's fir stands with its boughs to the ground
+def test_a_kind_s_dress_says_how_far_over_its_foot_a_tree_s_crown_begins(tmp_path, monkeypatch):
+    dress = _route_dress(tmp_path, monkeypatch)[0]
+    assert dress.get('wall_bare') == 1.0, dress.get('wall_bare')
+
+
+BARE = dict(FIR, wall_bare=1.0)      # FIR's lift says the piece's lowest point is 3.0; its crown begins 1.0 over it
+
+
+def _bough(row, ground):
+    """How far over the ground the lowest bough of a fir stands."""
+    return row['at'][1] + (3.0 + 1.0) * row['scale'][0] - ground
+
+
+def test_a_wood_s_fir_stands_with_its_boughs_to_the_ground():
+    wood = _block_wood(['        ', 'tttt    ', 'tttt    ', 'tttt    ', 'tttt    ', '        '], heights=[[40] * 8] * 6)
+    firs = [r for r in make_zone.dressed(wood, BARE, ground=False) if r['model'] == 'w']
+    assert len(firs) == 4
+    for r in firs:
+        assert abs(_bough(r, 0.40) - 0.125) < 1e-3, ('the crown begins %.3f over the ground' % _bough(r, 0.40), r['at'])
+    mouth = {(r['at'][0], r['at'][2]): r for r in make_zone.dressed(make_zone.way_open(gap_map()), BARE, ground=False) if r['model'] == 'w'}
+    for at in ((3.0, 4.5), (7.0, 4.5), (5.0, 2.5)):
+        assert abs(_bough(mouth[at], 0.0) - 0.125) < 1e-3, ('the crown begins %.3f over the ground' % _bough(mouth[at], 0.0), at)
+
+
+def test_only_the_height_of_a_wood_s_fir_changes_and_a_tree_alone_stands_on_its_foot():
+    field = _block_wood(['        ', 'tttt  t ', 'tttt    ', 'ttttt   ', '        ', ' ttt    ', ' ttt    ', '        '], heights=[[40] * 8] * 8)
+    for zone, ground in ((make_zone.way_open(gap_map()), 0.0), (field, 0.40)):
+        rows = lambda dress, z: [r for r in make_zone.dressed(z, dress, ground=False) if r['model'] == 'w']
+        was, now = rows(FIR, zone), rows(BARE, zone)
+        assert [(r['at'][0], r['at'][2], r['scale']) for r in was] == [(r['at'][0], r['at'][2], r['scale']) for r in now]
+        alone = [n for n, r in enumerate(now) if (r['at'][0], r['at'][2]) == (2.5, 6.0)] if zone is field else []
+        for n, (a, b) in enumerate(zip(was, now)):
+            if n in alone:
+                assert b['at'][1] == a['at'][1], 'a tree alone stands on its foot'
+            else:
+                assert a['at'][1] - b['at'][1] > 0.2, ('fir %s is lower by %.3f, its crown %.2f up' % (b['at'], a['at'][1] - b['at'][1], _bough(a, ground)))
+                assert _bough(b, ground) <= 0.125 + 1e-3, (b['at'], _bough(b, ground))
+        if zone is field:
+            assert alone and len(now) == 5, "two block firs, two single cells of the wood, the tree alone"
+    nameless = {k: v for k, v in field.items() if k != 'zone'}      # the ring past an edge is laid of a field with no name and no way
+    rows = lambda dress: [r for r in make_zone.dressed(nameless, dress, ground=False) if r['model'] == 'w']
+    assert rows(BARE) == rows(FIR), 'the ring past an edge stands as it did'
+
+
 def test_the_route_and_the_town_name_route_1_s_clumps():
     with open(make_zone.DRESS, encoding='utf-8') as f:
         kinds = json.load(f)['kinds']
@@ -7575,6 +7622,50 @@ def test_a_mark_at_a_rock_s_rim_is_shrunk_onto_the_level_top():
     assert _off_level(zone, [[1, 1, 'sand_dimples'], [2, 2, 'gravel'], [3, 1, 'snow_lumps']], {'r': 1.0}) == []
 
 
+def test_a_mark_stands_in_from_every_edge_of_its_level_top():
+    """BUG-5e1a7c4b: a lump of snow filled its top's level box side to side, its foot at the brink and drawn against the wall above."""
+    zone = dict(zone='z', kind='cave', width=5, height=4, cells=['.....', '.###.', '.###.', '.....'],
+                walls=['     ', ' rrr ', ' rrr ', '     '], heights=[[0] * 5] * 4)
+
+    class Pieces:
+        def by_rule(self, kind):
+            return kind, [], 0, True
+
+    made_gates = make_zone.made_gates
+    faces = [f for fs in make_zone.made_ground.faces(zone, {'r': 1.0}).values() for f in fs]
+    wider = make_zone.MARK_IN - 0.005
+    for cell in ((2, 1), (3, 1), (2, 2)):
+        row, = make_zone.ground_marks(zone, [[*cell, 'snow_lumps']], {'r': 1.0}, Pieces())[0]
+        top = row['at'][1] - 0.004
+        for _, box in made_gates.parts('snow_lumps', 1):
+            x0, x1, _, _, z0, z1 = box
+            cx, cz = row['at'][0] + (x0 + x1) / 2 * row['scale'][0], row['at'][2] + (z0 + z1) / 2 * row['scale'][2]
+            out = (x1 - x0) / 2 * row['scale'][0] + wider
+            for k in range(32):
+                px, pz = cx + out * math.cos(k * math.pi / 16), cz + out * math.sin(k * math.pi / 16)
+                assert make_zone.level_at(faces, px, pz, top), (cell, box, px, pz)
+    flat, = make_zone.ground_marks(zone, [[2, 1, 'sand_dimples']], {'r': 1.0}, Pieces())[0]
+    assert (flat['at'][0], flat['at'][2], flat['scale'][0]) == (2.5, 1.75, 0.5556), 'a flat mark is not drawn in'
+
+
+def test_a_lump_of_snow_stands_in_a_collar_of_firered_s_outline_and_on_no_flat_disc():
+    """BUG-5e1a7c4b: white heaps on white snow, told only by a ring 0.02 wide."""
+    made_gates = make_zone.made_gates
+    parts = made_gates.parts('snow_lumps', 1)
+    assert len(parts) == 4 and all(isinstance(b, made_gates.Heap) for _, b in parts)
+    bodies, collars = [b for n, b in parts if n == 'snow'], [b for n, b in parts if n == 'snow_rim']
+    middle = lambda b: ((b[0] + b[1]) / 2, (b[4] + b[5]) / 2)
+    for body, collar in zip(bodies, collars):
+        assert middle(collar) == pytest.approx(middle(body)) and collar[1] - collar[0] == pytest.approx(1.3 * (body[1] - body[0]))
+        assert collar[3] - collar[2] <= 0.5 * (body[3] - body[2])
+    for low, high in ((0, 1), (4, 5)):
+        assert -min(b[low] for _, b in parts) == pytest.approx(max(b[high] for _, b in parts), abs=0.005), 'about its own middle'
+    _, settings, folder = made_gates.own('snow_lumps', 1)
+    assert {s['name'] for s in settings} == {'snow', 'snow_rim'}
+    assert Image.open(os.path.join(folder, 'snow_rim.png')).convert('RGB').getpixel((0, 0)) == (123, 180, 230)
+    shutil.rmtree(folder)
+
+
 @pytest.mark.parametrize('mark', ['sand_dimples', 'gravel', 'pale_specks'])
 def test_a_flat_mark_is_one_cut_face(mark):
     parts = make_zone.made_gates.parts(mark, 1)
@@ -7586,7 +7677,7 @@ def test_a_flat_mark_is_one_cut_face(mark):
 
 
 def test_a_heap_s_shade_is_one_flat_cut_disc():
-    shades = [b for n, b in make_zone.made_gates.parts('snow_lumps', 1) if n == 'snow_shade']
+    shades = [b for n, b in make_zone.made_gates.parts('pebble_heap', 1) if n == 'snow_shade']
     assert shades and all(not isinstance(b, make_zone.made_gates.Heap) and b[2] == b[3] for b in shades)
     disc = make_zone.made_gates.SOFT['snow_shade']()
     assert disc.getpixel((0, 0))[3] == 0 and disc.getpixel((disc.width // 2, disc.height // 2))[3] == 255
@@ -7748,6 +7839,9 @@ def test_firered_s_white_lumps_stand_pale_the_boulder_as_one_stone_and_the_rubbl
         def by_rule(self, kind):
             return kind, [], 0, True
 
+        def snowed(self, uri, deep, scale):
+            return 'snow of ' + uri, [], 0, True
+
         def triangles(self, uri):
             return [[(-0.4, 0.0, -0.4), (0.4, 1.2, 0.0), (-0.4, 0.0, 0.4)]]
 
@@ -7762,7 +7856,7 @@ def test_firered_s_white_lumps_stand_pale_the_boulder_as_one_stone_and_the_rubbl
     assert {(2, 2), (4, 2), (3, 4)} <= taken
     asked.clear()
     rows, _, _ = make_zone.mounds(dict(zone, zone='icefall_cave_1f', tileset='seafoam_islands'), 'cave_seafoam', Pieces(), lambda line: None)
-    assert not asked and {r['model'] for r in rows} == {'pieces/blue.glb', 'snow_cap'}, "Icefall's lumps stay its own"
+    assert not asked and {r['model'] for r in rows} == {'pieces/blue.glb', 'snow of pieces/blue.glb'}, "Icefall's lumps stay its own"
 
 
 def test_a_cave_s_way_up_the_wall_with_the_dark_on_its_cell_wears_a_mouth():
@@ -7791,16 +7885,17 @@ def test_an_icefall_rock_wears_a_snow_cap_on_its_top(monkeypatch):
             return 'rock', [], 1.0, 0
         def part(self, zone, word):
             return 'rock', [], 1.0, 0
-        def by_rule(self, kind):
-            return kind, [], 0, True
+        def snowed(self, uri, deep, scale):
+            return 'snow of ' + uri, [], 0, True
         def triangles(self, uri):
             return [[(-0.4, 0.0, -0.4), (0.4, 1.2, 0.0), (-0.4, 0.0, 0.4)]]
     monkeypatch.setattr(make_zone, 'land_boulder', lambda zone: 'z')
     zone = dict(zone='icefall_cave_1f', kind='cave', cells=['...', '.#.', '...'], boulders=[[1, 1, 1, 1]], tileset='seafoam_islands')
     rows, _, _ = make_zone.mounds(zone, 'cave_seafoam', Pieces(), print)
-    caps = [r for r in rows if r['model'] == 'snow_cap']
-    assert len(caps) == 1 and caps[0]['at'][0] == 1.5 and caps[0]['at'][2] == 1.5 and 0.9 < caps[0]['at'][1] < 1.2, rows
-    assert not [r for r in make_zone.mounds(dict(zone, zone='navel_rock_1f'), 'cave_seafoam', Pieces(), print)[0] if r['model'] == 'snow_cap']
+    caps = [r for r in rows if r['model'] == 'snow of rock']
+    rock, = [r for r in rows if r['model'] == 'rock']
+    assert len(caps) == 1 and (caps[0]['at'], caps[0]['turn'], caps[0]['scale']) == (rock['at'], rock['turn'], rock['scale']), rows
+    assert not [r for r in make_zone.mounds(dict(zone, zone='navel_rock_1f'), 'cave_seafoam', Pieces(), print)[0] if r['model'] == 'snow of rock']
 
 
 def test_icefall_s_pointed_ice_is_a_smooth_pale_pillar_not_square_blocks():
@@ -7917,31 +8012,110 @@ def test_icefall_s_ice_pebbles_stand_as_five_round_heaps_over_their_two_by_two_c
     assert all(name in make_zone.made_gates.OWN for name, _ in parts)
 
 
-def test_a_rock_of_icefall_wears_one_round_cap_no_wider_than_itself():
-    """BUG-5e1a7c4b: the caps were stacks of crossed blocks, as wide on every rock."""
-    parts = make_zone.made_gates.parts('snow_cap', 1)
-    assert parts and all(isinstance(box, make_zone.made_gates.Heap) and name == 'snow' for name, box in parts)
-    x0, x1, y0, y1, z0, z1 = parts[0][1]
-    assert x1 - x0 == pytest.approx(z1 - z0) and y1 - y0 <= 0.2
+def _ring(cx, cz, radius, y):
+    return [(cx + radius * math.cos(k * math.pi / 4), y, cz + radius * math.sin(k * math.pi / 4)) for k in range(8)]
+
+
+def _made_up_rock():
+    """An eight-sided rock: a foot, a shoulder, and a head that stands off its middle."""
+    rings = [_ring(0, 0, 0.5, 0.0), _ring(0, 0, 0.34, 0.5), _ring(-0.1, -0.08, 0.12, 0.9)]
+    out = []
+    for low, high in zip(rings, rings[1:]):
+        for k in range(8):
+            j = (k + 1) % 8
+            out += [(low[k], high[k], high[j]), (low[k], high[j], low[j])]
+    out += [(rings[-1][k], (-0.1, 1.0, -0.08), rings[-1][(k + 1) % 8]) for k in range(8)]
+    return out
+
+
+def _from_triangle(p, t):
+    """The distance from the point `p` to the triangle `t`."""
+    a, b, c = (np.array(v, float) for v in t)
+    p = np.array(p, float)
+    n = np.cross(b - a, c - a)
+    n /= np.linalg.norm(n)
+    q = p - n * np.dot(p - a, n)
+    if all(np.dot(np.cross(v - u, q - u), n) >= -1e-9 for u, v in ((a, b), (b, c), (c, a))):
+        return float(np.linalg.norm(p - q))
+    return min(float(np.linalg.norm(p - u - (v - u) * max(0.0, min(1.0, np.dot(p - u, v - u) / np.dot(v - u, v - u))))) for u, v in ((a, b), (b, c), (c, a)))
+
+
+def _stands_over(p, t):
+    """Whether the point `p` stands over the triangle `t`, seen from above."""
+    signs = [(b[0] - a[0]) * (p[2] - a[2]) - (b[2] - a[2]) * (p[0] - a[0]) for a, b in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0]))]
+    area = (t[1][0] - t[0][0]) * (t[2][2] - t[0][2]) - (t[1][2] - t[0][2]) * (t[2][0] - t[0][0])
+    return abs(area) > 1e-9 and (all(v >= -1e-6 for v in signs) or all(v <= 1e-6 for v in signs))
+
+
+def test_the_snow_on_an_icefall_rock_lies_on_the_rock_all_round(tmp_path):
+    """BUG-5e1a7c4b: the snow was one dome for every rock, its rim standing past the rock with air under it: a plate."""
+    rock = _made_up_rock()
+
+    class Pieces(make_zone.Pieces):
+        def part(self, zone, word):
+            return 'pieces/rock.glb', set(), 1.0, False
+
+        def triangles(self, uri):
+            return [np.array(rock, float)] if uri == 'pieces/rock.glb' else super().triangles(uri)
+
+    pieces = Pieces(None, str(tmp_path), None)
+    zone = dict(zone='icefall_cave_1f', kind='cave', cells=['...', '.#.', '...'], boulders=[[1, 1, 1, 1]], tileset='seafoam_islands')
+
+    def stood(zone):
+        rows, _, _ = make_zone.mounds(zone, 'cave_seafoam', pieces, print)
+        on = [r for r in rows if r['model'] == 'pieces/rock.glb']
+        snow = [r for r in rows if r['model'] != 'pieces/rock.glb']
+        assert len(on) == len(snow) == 1 and (snow[0]['at'], snow[0]['turn'], snow[0]['scale']) == (on[0]['at'], on[0]['turn'], on[0]['scale']), rows
+        corners = [p for t in pieces.triangles(snow[0]['model']) for p in make_zone.unseen.stood(t, snow[0]).reshape(-1, 3)]
+        return make_zone.unseen.stood(np.array(rock, float), on[0]), corners, on[0]['at'][1]
+
+    under, corners, floor = stood(zone)
+    far = max(min(_from_triangle(p, t) for t in under) for p in corners)
+    assert far <= make_zone.made_gates.SNOW_THICK + 0.005, far
+    rim = min(p[1] for p in corners)
+    assert all(min(_from_triangle(p, t) for t in under) <= 0.005 for p in corners if p[1] < rim + 0.001), 'the rim lies on the rock'
+    assert all(any(_stands_over(p, t) for t in under) for p in corners), 'nothing stands over nothing'
+    assert max(p[1] for p in corners) > under[..., 1].max()
+    assert rim - floor > 0.6
+    _, lower, floor = stood(dict(zone, snow_lumps_on_floor=[[1, 1]]))
+    assert min(p[1] for p in lower) - floor < 0.35
+
+
+def test_a_rock_on_icefall_s_high_ground_wears_snow_down_to_its_foot():
+    """BUG-5e1a7c4b: the rocks on the high ground stood bare."""
+    asked = []
 
     class Pieces:
         low = {}
 
         def part(self, zone, word):
-            self.low['pieces/rock.glb'] = 0.0
-            return 'pieces/rock.glb', set(), 1.0, False
+            return 'pieces/%s.glb' % word[-10:], set(), 2.0, False
 
-        def by_rule(self, kind):
-            return kind, [], 0, True
+        def snowed(self, uri, deep, scale):
+            asked.append(deep)
+            return 'snow of ' + uri, set(), 0, True
 
-        def triangles(self, uri):
-            return [[(-0.14, 0.8, 0.0), (0.0, 1.0, 0.0), (0.14, 0.8, 0.0)]]
-    cells = ['#####', '#...#', '#.#.#', '#...#', '#####']
-    rows, _, _ = make_zone.mounds(dict(zone='icefall_cave_1f', cells=cells), 'cave_seafoam', Pieces(), lambda line: None)
-    cap = rows[-1]
-    assert cap['model'] == 'snow_cap'
-    across = (x1 - x0) * cap['scale'][0]
-    assert cap['scale'][0] == cap['scale'][2] and across <= 2 * 0.14 + 1e-3, 'none hangs over its rock'
+    zone = dict(zone='icefall_cave_x', kind='cave', cells=['.' + '#' * 11] + ['#' * 12] * 11)
+    rows, _ = make_zone.top_rocks(zone, 'cave_seafoam', Pieces(), {'r': 1.0}, set())
+    rocks = [r for r in rows if not r['model'].startswith('snow of ')]
+    snow = [r for r in rows if r['model'].startswith('snow of ')]
+    assert rocks and len(snow) == len(rocks) and set(asked) == {'lump'}
+    assert [(r['model'][8:], r['at'], r['turn'], r['scale']) for r in snow] == [(r['model'], r['at'], r['turn'], r['scale']) for r in rocks]
+    assert not [r for r in make_zone.top_rocks(dict(zone, zone='z'), 'cave_seafoam', Pieces(), {'r': 1.0}, set())[0] if r['model'].startswith('snow of ')]
+
+
+def test_no_rock_of_ours_stands_on_a_cell_firered_draws_a_thing_on():
+    """BUG-5e1a7c4b: a rock of ours stood among FireRed's lumps of snow, and on his sand's dimples."""
+    class Pieces:
+        low = {}
+
+        def part(self, zone, word):
+            return 'pieces/%s.glb' % word[-10:], set(), 2.0, False
+
+    zone = dict(zone='z', kind='cave', cells=['.' + '#' * 11] + ['#' * 12] * 11)
+    stood = lambda **more: {(int(r['at'][0]), int(r['at'][2])) for r in make_zone.top_rocks(zone, 'cave_seafoam', Pieces(), {'r': 1.0}, set(), **more)[0]}
+    free = stood()
+    assert (4, 4) in free and stood(marks=[[4, 4, 'sand_dimples']]) == free - {(4, 4)}
 
 
 def test_a_sitter_s_seat_stays_under_him_and_no_seat_is_moved_into_the_table(tmp_path):
@@ -7962,6 +8136,21 @@ def test_a_sitter_s_seat_stays_under_him_and_no_seat_is_moved_into_the_table(tmp
     assert abs(x - desk[0]) >= (0.77 + 1.76) / 2 - 0.05 or abs(z - desk[2]) >= (0.91 + 0.94) / 2 - 0.05, ('a seat in the table', (x, z), rows)
 
 
+def test_the_mountain_s_sand_wears_the_lawn_s_leaf_rim_and_the_second_dress_keeps_it(tmp_path, monkeypatch):
+    """BUG-5e1a7c39: the mountain's dress named no sand-under-lawn, so sand and lawn met in one ruled line; and a piece that wears the lawn's
+    rim is no floor the second dress takes out."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        kinds = json.load(f)['kinds']
+    assert kinds['mountain'].get('beach') == kinds['route']['beach']
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor, rim=(): dict(meshes=[], roles=sorted(shapes)))
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model=' '.join(model['roles'])), set()))
+    monkeypatch.setattr(make_zone, 'clear_of_gates', lambda model, zone: model)
+    zone = dict(kind='route', cells=['..', '..'], floor=['gg', 'ss'], floor_kinds={'g': 'grass', 's': 'sand'}, heights=[[150, 150], [150, 150]])
+    dress = dict(ground=[(('floor',), dict(grass='g', sand='s')), (('road',), dict(beach='b'))])
+    pieces, _ = make_zone.ground_of_place(str(tmp_path), zone, dress)
+    assert {p['model']: p['dress'] for p in pieces}['beach'] is True, pieces
+
+
 def test_a_ledge_s_end_tile_lays_no_rock():
     """BUG-5e1a7c67: where a ledge turns (Dotted Hole 1F (11,7)) a block of another cave's rock stood on the corner the ledge itself draws."""
     with open(make_zone.DRESS, encoding='utf-8') as f:
@@ -7977,3 +8166,307 @@ def test_a_ledge_s_end_tile_lays_no_rock():
     zone = dict(zone='dotted_hole_1f', kind='cave', cells=['.<..', '.#vv', '....', '...#'])
     out, _ = make_zone.made_blocked([dict(cell=[1, 1], what='wall'), dict(cell=[3, 3], what='wall')], zone, Pieces(), print)
     assert [p['at'] for p in out] == [[3.5, 0.0, 3.5]], out
+
+
+# BUG-5e1a7c25 (rule B2): the rim beside a way is the way's own material with the rock top's ground pictures for its lawn, banded soft
+def test_a_raised_way_s_rim_wears_the_way_s_material_with_the_rock_s_ground(tmp_path, monkeypatch):
+    way_maps = ('GrassTex01', 'GrassTex02', 'GroundTex01', 'GroundTex02', 'BlendTex')
+    way = dict(textures=list('abcde'), materials=[dict(name='greenblend01_com', maps=[(slot, n) for n, slot in enumerate(way_maps)], values={'UV_tex02': 2})])
+    way_said = [dict(name='greenblend01_com', maps=[dict(slot=slot, picture=p) for slot, p in zip(way_maps, 'abcde')])]
+    stone = dict(textures=['soil09_com', 'soil10_com'], materials=[dict(name='cliff04_com_soil09_com', maps=[('GroundTex01', 0), ('GroundTex02', 1)])])
+    stone_said = [dict(name='cliff04_com_soil09_com', maps=[dict(slot='GroundTex01', picture='soil09_com'), dict(slot='GroundTex02', picture='soil10_com')])]
+    way_tex, stone_tex = folder(tmp_path / 'way'), folder(tmp_path / 'stone', soil09_com=(120, 90, 60, 255), soil10_com=(110, 80, 50, 255))
+    rows = {3: 'uv', 5: 'band', 7: ()}
+    out = [((way, way_said, make_zone.Pictures(str(tmp_path), way_tex)), {'path': (0, rows, 0.5)}),
+           ((stone, stone_said, make_zone.Pictures(str(tmp_path), stone_tex)), {'rock': (0, None, 1.0)})]
+    got = {role: (donor, worn) for donor, wear in make_zone.rim_wear(out) for role, worn in wear.items()}
+    assert sorted(got) == ['rim_way'], sorted(got)
+    donor, (number, theirs, repeat) = got['rim_way']
+    said = {slot: donor[0]['textures'][at] for slot, at in donor[0]['materials'][number]['maps']}
+    assert (said['GrassTex01'], said['GrassTex02'], said['GroundTex01'], said['BlendTex']) == ('soil09_com', 'soil10_com', 'c', 'e'), said
+    assert [m['picture'] for m in donor[1][number]['maps']][:2] == ['soil09_com', 'soil10_com'] and theirs == rows and repeat == 0.5
+    assert os.path.isfile(os.path.join(way_tex, 'soil09_com.png')) and os.path.isfile(os.path.join(way_tex, 'soil10_com.png'))
+    assert way['materials'][0]['maps'][0] == ('GrassTex01', 0) and len(way['materials']) == 1, 'the way keeps its own material'
+
+
+def test_the_rim_s_band_lies_inside_its_own_cells_toward_the_way(tmp_path, monkeypatch):
+    cells = ['~~~~~', '~#...', '~#...', '~###.', '~~~#.', '~~~#.']
+    zone = dict(zone='x', kind='route', cells=cells, heights=[[0 if c == '~' else 81 for c in r] for r in cells],
+                walls=[''.join('r' if c == '#' else ' ' for c in r) for r in cells], floor=[''.join('p' if c == '.' else ' ' for c in r) for r in cells],
+                floor_kinds={'p': 'path'})
+    drawn = []
+
+    def model_of(shapes, wear, donor, rim=(), band=None, own=None):
+        drawn.append((shapes, own or {}))
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', model_of)
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='piece'), set()))
+    monkeypatch.setattr(make_zone, 'clear_of_gates', lambda model, zone: model)
+    wear = {role: role for role in ('ground', 'path', 'rock', 'rim_way')}
+    make_zone.ground_of_place(str(tmp_path), zone, dict(ground=[(('floor',), wear)]))
+    [(shapes, own)] = [d for d in drawn if 'rim_way' in d[0]]
+    way = {}
+    made_ground.rock_field(made_ground.laid(made_water.under_rocks(zone)), way)
+    assert way and set(way.values()) == {'path'}
+    cell = lambda q: (int(sum(p[0] for p in q) // len(q)), int(sum(p[2] for p in q) // len(q)))
+    assert {cell(q) for q in shapes['rim_way']} <= set(way) and not {cell(q) for q in shapes.get('rock', ())} & set(way), 'the rim leaves the rock role'
+    points, band = own['rim_way']
+    assert band == made_land.SOFT_BAND and points
+    walked = lambda x, z: 0 <= int(z) < len(cells) and 0 <= int(x) < len(cells[0]) and cells[int(z)][int(x)] == '.'
+    assert all(any(walked(x + a, z + b) for a in (-0.01, 0.01) for b in (-0.01, 0.01)) for x, z in points), sorted(points)
+    q = [(1.0, 0.81, 1.0), (2.0, 0.81, 1.0), (2.0, 0.81, 2.0), (1.0, 0.81, 2.0)]
+    edged = [False, True, True, False]      # the way lies east
+    rows = [(p, v) for piece, vs in made_ground.rim_pieces(q, edged, band=made_land.SOFT_BAND) for p, v in zip(piece, vs)]
+    assert all(1.0 <= p[0] <= 2.0 and 1.0 <= p[2] <= 2.0 for p, _ in rows), 'inside the rim\'s cell'
+    assert all(abs(v - (1 - made_land.MASK_SOIL)) < 1e-6 for p, v in rows if p[0] == 2.0), 'the soil whole on the outline'
+    assert all(abs(v - (1 - made_land.MASK_GRASS)) < 1e-6 for p, v in rows if p[0] <= 2.0 - made_land.RIM_SOFT + 1e-6), 'the rock whole past the band'
+
+
+def cave_donors(tmp_path, monkeypatch):
+    """(entry, table) of ground_wear: a cave's floor of two grounds (a tunnel's sand its second) and a beach whose sand the table names."""
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=5, fmt=0, count=2)]
+    data = b''.join(struct.pack('<3f2f2f', x, 0, z, x / 100, z / 100, 0.1, 0.79) for x, z in ((100, 100), (200, 100), (100, 200)))
+    built = {}
+    for zone, name, slots in (('road001', 'greenblend01_com', (('GrassTex01', 'stone'), ('GrassTex02', 'stone2'), ('GroundTex01', 'tun'), ('GroundTex02', 'tun2'), ('BlendTex', 'holes'))),
+                              ('road020', 'cliff_sand', (('GroundTex01', 'sand01'), ('GroundTex02', 'sand02')))):
+        maps = [(s, i) for i, (s, _) in enumerate(slots)]
+        model = dict(textures=[p for _, p in slots], materials=[dict(name=name, shader='FieldGroundShader01', maps=maps, switches={}, values={'UV_tex02': 2}, colors={})],
+                     groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+        settings = [dict(name=name, shader='FieldGroundShader01', switches={}, values={'UV_tex02': 2}, colors={}, render={}, maps=[dict(slot=s, picture=p, sampler={}) for s, p in slots])]
+        tex = folder(tmp_path / zone, **{p: (90 + 10 * i, 90, 90, 255) for i, (_, p) in enumerate(slots)})
+        built[zone] = model, settings, tex
+        (tmp_path / 'zones').mkdir(exist_ok=True)
+        (tmp_path / 'zones' / (zone + '.json')).write_text(json.dumps(dict(zone=zone, origin=[0, 0], source=dict(pack=zone))))
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: built[source['pack']])
+    entry = {'from': 'road001', 'floor': 'greenblend01_com', 'rock': {'from': 'road001', 'material': 'none', 'top': 1.0, 'foot': 0}}
+    return entry, dict(ground_from=dict(sand={'from': 'road020', 'material': 'cliff_sand'}))
+
+
+def test_a_cave_s_sand_patch_wears_a_sand_of_its_own_never_the_plain_floor_s_ground(tmp_path, monkeypatch):
+    """BUG-5e1a7c2c: the sand's material was the plain floor's own."""
+    entry, table = cave_donors(tmp_path, monkeypatch)
+    roles = {role: (donor, w) for donor, wear in make_zone.ground_wear('romfs', str(tmp_path), str(tmp_path), entry, table) for role, w in wear.items()}
+    donor, (number, rows, _) = roles['apart_sand']
+    materials = donor[0]['materials']
+    said = lambda m: {slot: donor[0]['textures'][at] for slot, at in m['maps']}
+    floor = roles['ground'][1][0]
+    assert materials[number]['name'] != materials[floor]['name'] and materials[number]['name'].endswith('_sand')
+    sand, plain = said(materials[number]), said(materials[floor])
+    assert (sand['GroundTex01'], sand['GroundTex02']) == ('sand01', 'sand02') and not {'sand01', 'sand02'} & set(plain.values())
+    assert (sand['GrassTex01'], sand['GrassTex02']) == (plain['GrassTex01'], plain['GrassTex02'])
+    assert rows[5][1][2] == 1.0 - made_land.CAVE_BAND[1]
+    texdir = str(tmp_path / 'road001')
+    assert os.path.isfile(os.path.join(texdir, 'sand01.png')) and os.path.isfile(os.path.join(texdir, 'sand02.png'))
+    assert roles['apart_sand_own'][1][0] == floor
+
+
+def test_rock_tunnel_s_tiles_keep_the_floor_s_own_sand_and_every_other_cave_takes_the_table_s(tmp_path, monkeypatch):
+    """BUG-5e1a7c2c: FireRed has two sands in caves."""
+    zone = real_cave(['.....'] * 5, ['     '] * 5, ['ccccc', 'csssc', 'csssc', 'csssc', 'ccccc'], {'s': 'sand', 'c': 'cave'}, doors=[dict(cells=[[2, 4]], dir='south')])
+    wear = {role: role for role in ('cave', 'sand', 'apart_sand', 'apart_sand_own', 'wall', 'lid')}
+    for tileset, worn in (('cave', 'apart_sand'), ('rock_tunnel', 'apart_sand_own')):
+        drawn = []
+        monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, w, donor, rim=(), band=None: drawn.append((sorted(shapes), dict(w), set(rim), band)))
+        monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='piece'), set()))
+        monkeypatch.setattr(make_zone, 'clear_of_gates', lambda model, zone: model)
+        make_zone.ground_of_place(str(tmp_path), dict(zone, tileset=tileset), dict(ground=[(('floor',), wear)], sand_of='rock_tunnel'))
+        [(_, got, _, band)] = [d for d in drawn if 'sand' in d[0]]
+        assert (got['sand'], band) == (worn, made_land.CAVE_BAND), tileset
+
+
+def test_a_pale_floor_that_is_most_of_a_cave_is_the_floor_s_second_ground_banded_toward_the_plain_floor(tmp_path, monkeypatch):
+    """BUG-5e1a7c22: Ruby Path B4F's pale floor was a flat piece with knife edges."""
+    zone = real_cave(['.....'] * 5, ['     '] * 5, ['eeeee', 'eeeee', 'eccce', 'eeeee', 'eeeee'], {'e': 'pale', 'c': 'cave'},
+                     doors=[dict(cells=[[2, 4]], dir='south')])
+    [(roles, wear, rim, band)] = [d for d in apart_drawn(tmp_path, monkeypatch, zone) if 'pale' in d[0]]
+    assert roles == ['pale'] and wear['pale'] == 'apart_pale' and band == made_land.CAVE_BAND, (roles, wear, band)
+    ring = [(x, z) for x in range(5) for z in range(5) if zone['floor'][z][x] == 'e']
+    assert len(cell_sides(ring, rim)) == 8, sorted(cell_sides(ring, rim))
+
+
+def made_cave_in_both_dresses(tmp_path, monkeypatch, floor, kinds, cells, tileset):
+    """The piece lists of a made cave `floor`, Let's Go's and the second dress's, run through the maker's place step and sinnoh_dress.make."""
+    import sinnoh_dress
+    from test_sinnoh_dress import MESHES, piece
+    ground = (('GrassTex01', 'stone'), ('GrassTex02', 'stone2'), ('GroundTex01', 'tun'), ('GroundTex02', 'tun2'), ('BlendTex', 'holes'))
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=5, fmt=0, count=2)]
+    data = b''.join(struct.pack('<3f2f2f', x, 0, z, x / 100, z / 100, 0.1, 0.79) for x, z in ((100, 100), (200, 100), (100, 200)))
+    names = ('greenblend01_com', 'cliff001_01_x', 'cliff002_01_r020d01_grd004', 'ladder001_r023d01')
+    built = {}
+    for zone, materials, slots in (('r010d0101', names, ground), ('road020', ('cliff06_com_sand01_com',), (('GroundTex01', 'sand01'), ('GroundTex02', 'sand02')))):
+        pictures = [p for _, p in slots]
+        model = dict(textures=pictures, materials=[], groups=[], bones=[part()], meshes=[])
+        settings = []
+        for i, name in enumerate(materials):
+            wears = [(s, pictures.index(p)) for s, p in slots] if i == 0 else [('Texture01', 0)]
+            shader = 'FieldGroundShader01' if i == 0 else 'FieldObjectShader'
+            values = {'UV_tex02': 2} if i == 0 else {}
+            model['materials'].append(dict(name=name, shader=shader, maps=wears, switches={}, values=values, colors={}))
+            model['groups'].append(dict(bone=0, mesh=i))
+            model['meshes'].append(dict(polys=[dict(material=i, faces=[0, 1, 2])], attrs=attrs, data=data))
+            settings.append(dict(name=name, shader=shader, switches={}, values=values, colors={}, render={}, maps=[dict(slot=s, picture=pictures[k], sampler={}) for s, k in wears]))
+        built[zone] = model, settings, folder(tmp_path / ('tex_' + zone), **{p: (90 + 12 * k, 90, 70, 255) for k, p in enumerate(pictures)})
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: built[source['pack']])
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'layers').mkdir()
+    for zone in built:
+        (tmp_path / 'zones' / (zone + '.json')).write_text(json.dumps(dict(zone=zone, origin=[0, 0], width=4, height=4, source=dict(pack=zone))))
+    wide, deep = len(cells[0]), len(cells)
+    (tmp_path / 'zones' / 'cavern.json').write_text(json.dumps(dict(zone='cavern', kind='cave', tileset=tileset, origin=[0, 0], width=wide, height=deep,
+        cells=cells, walls=[''.join('r' if c == '#' else ' ' for c in row) for row in cells], heights=[[0] * wide] * deep, floor=floor, floor_kinds=kinds,
+        doors=[dict(cells=[[wide // 2, deep - 2]], dir='south')])))
+    (tmp_path / 'layers' / 'cavern.json').write_text(json.dumps(dict(dress2=dict(set='ruin_hall', grade='B'))))
+    said = []
+    assert 'cavern' in make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=said.append), said
+    first = json.loads((tmp_path / 'models' / 'cavern.json').read_text())['pieces']
+    monkeypatch.setattr(sinnoh_dress, 'EARTH', ())
+    scene = lambda bundle: ([piece('P_D_004_Floor_01_1F_02', 1)], MESHES.__getitem__, lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255)))
+    assert sinnoh_dress.make(str(tmp_path), 'cavern', scene, said.append), said
+    return first, json.loads((tmp_path / 'models' / 'cavern.json').read_text())['pieces'], said
+
+
+def apart_floor_pieces(tmp_path, pieces, suffix):
+    """[(row, the piece's ground slots' picture names, its cells)] of the floor rows of `pieces` that draw a material whose name ends `suffix`."""
+    from test_sinnoh_dress import drawn_cells
+    out = []
+    for row in pieces:
+        j = read((tmp_path / row['model']).read_bytes())[0]
+        for i in sorted({p['material'] for mesh_ in j['meshes'] for p in mesh_['primitives']}):
+            m = j['materials'][i]
+            maps = m.get('extras', {}).get('lg_world', {}).get('maps', [])
+            if m.get('name', '').split('|')[0].endswith(suffix) and maps:
+                out.append((row, {w['slot']: w['name'] for w in maps}, drawn_cells(str(tmp_path), row)))
+    return out
+
+
+def test_a_made_cave_with_a_sand_patch_is_made_to_its_end_in_both_dresses(tmp_path, monkeypatch):
+    """BUG-5e1a7c2c."""
+    floor = ['       ', ' ccccc ', ' csssc ', ' csssc ', ' csssc ', ' ccccc ', '       ']
+    cells = ['#######'] + ['#.....#'] * 5 + ['#######']
+    first, second, said = made_cave_in_both_dresses(tmp_path, monkeypatch, floor, {'c': 'cave', 's': 'sand'}, cells, 'cave')
+    for pieces, grass in ((first, 'stone'), (second, 'set_floor')):
+        [(_, slots, over)] = apart_floor_pieces(tmp_path, pieces, '_sand')
+        assert (slots['GroundTex01'], slots['GroundTex02'], slots['GrassTex01']) == ('sand01', 'sand02', grass), (slots, said)
+        assert {(x, z) for x in (2, 3, 4) for z in (2, 3, 4)} <= over
+
+
+def test_ruby_path_b4f_s_own_rows_are_made_to_their_end_in_both_dresses(tmp_path, monkeypatch):
+    """BUG-5e1a7c22: the pale that is most of the place is one second ground of the floor, whole under the plates, in both dresses."""
+    cells = ['#####', '#...#', '#.#.#', '#...#', '#####']
+    floor = ['     ', ' eee ', ' cec ', ' eee ', '     ']
+    first, second, said = made_cave_in_both_dresses(tmp_path, monkeypatch, floor, {'c': 'cave', 'e': 'pale'}, cells, 'cave')
+    for pieces in (first, second):
+        [(_, slots, over)] = apart_floor_pieces(tmp_path, pieces, '_pale')
+        assert slots['GroundTex01'] == 'pale_ground', (slots, said)
+        assert {(1, 1), (2, 1), (3, 1), (1, 3), (2, 3), (3, 3)} <= over
+
+
+def test_no_lone_rock_stands_where_a_cave_s_ledge_turns():
+    """BUG-5e1a7c67, Dotted Hole 1F (11,7): a ledge's cells count as open, so its end cell was a lone mound and wore a rock."""
+    class Pieces:
+        low = {}
+
+        def boulder(self, zone, which, skin=None, small=False):
+            return 'pieces/rock.glb', [], 1.0, False
+
+        def part(self, zone, word):
+            return 'pieces/rock.glb', [], 1.0, False
+
+    mounds = lambda cells, **more: make_zone.mounds(dict(zone='dotted_hole_1f', kind='cave', cells=cells, **more), 'cave', Pieces(), lambda line: None)
+    rows, _, taken = mounds(['.<..', '.#vv', '....'])
+    assert rows == [] and taken == set()
+    assert len(mounds(['....', '.#..', '....'])[0]) == 1, 'a lone mound with no ledge keeps its rock'
+    assert len(mounds(['.<..', '.#vv', '....'], boulders=[[1, 1, 1, 1]])[0]) == 1, "FireRed's own boulder stands"
+
+
+def test_navel_rock_s_wall_face_is_as_light_as_its_floor(tmp_path, monkeypatch):
+    """BUG-5e1a7c4c: the walls wore Pewter's cliff with no gain, 0.69 of their floor; FireRed's white face is 0.99 of its floor."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    kind = table['kinds']['cave_navel']
+    named = kind['rock']['skin']
+    (tmp_path / 'world/zones').mkdir(parents=True)
+    (tmp_path / 'world/zones/town003.json').write_text(json.dumps(dict(source=dict(pack='a/town003'))))
+    donor = folder(tmp_path / 'pewter', cliff01_01_area03=(114, 117, 122, 255), rock01_02_area03=(113, 113, 113, 255))
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (None, None, donor))
+    over = [name for row in table['skins'][named] for name in row['over']]
+    cave = folder(tmp_path / 'cave', **{name: (10, 20, 60, 255) for name in over})
+    make_zone.skinned('romfs', str(tmp_path / 'world'), str(tmp_path), cave, named)
+    at = lambda name: make_zone.Image.open(os.path.join(cave, name + '.png')).getpixel((0, 0))
+    light = lambda name: (lambda c: 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2])(at(name))
+    ground = [n for n in over if not n.startswith('cliff')]
+    for n in (1, 2, 3):
+        wall = light('cliff001_%02d_t004d01' % n)
+        assert all(0.94 * light(g) <= wall <= 1.05 * light(g) for g in ground), (n, wall, [light(g) for g in ground])
+    assert at('cliff002_03_t004d01') == (114, 117, 122, 255)
+    assert at(kind['rock']['slate']) == (114, 117, 122, 255)
+    white = folder(tmp_path / 'white', cliff002_03_t004d01=(10, 20, 60, 255))
+    make_zone.skinned('romfs', str(tmp_path / 'world'), str(tmp_path), white, kind['lone']['skin'])
+    assert make_zone.Image.open(os.path.join(white, 'cliff002_03_t004d01.png')).getpixel((0, 0))[0] > at('cliff001_01_t004d01')[0]
+
+
+def test_a_wall_s_materials_have_a_twin_for_firered_s_slate(monkeypatch):
+    """BUG-5e1a7c4c, rule W3: every material of the rock's donor that reads the wall's picture is written once more with the slate's."""
+    names = ('cliff_a', 'cliff_b', 'top')
+    pictures = ('wall', 'wall', 'grass')
+    materials = [dict(name=n, maps=[('CliffTex01', i), ('GroundTex01', 2)]) for i, n in enumerate(names)]
+    settings = [dict(name=n, maps=[dict(slot='CliffTex01', picture=p), dict(slot='GroundTex01', picture='grass')]) for n, p in zip(names, pictures)]
+    donor = (dict(textures=list(pictures), materials=materials), settings, 'pictures')
+    monkeypatch.setattr(make_zone, 'edge_source', lambda r, w, k, asked: ({}, settings, 'textures', None) if 'material' in asked and asked['material'] == 'cliff' else None)
+    monkeypatch.setattr(make_zone, 'material_of', lambda model, name: 0)
+    monkeypatch.setattr(make_zone, 'worn_of', lambda world, model, settings, texdir, found: (donor, 0, 1.0))
+    monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [])
+    monkeypatch.setattr(make_zone, 'let_go', lambda source: None)
+    monkeypatch.setattr(make_zone.made_land, 'sample', lambda model, wanted: None)
+    monkeypatch.setattr(make_zone.made_edges, 'profile', lambda *a, **k: None)
+    monkeypatch.setattr(make_zone, 'top_of', lambda model, name: None)
+    model = dict(materials=materials)
+    monkeypatch.setattr(make_zone, 'edge_source', lambda r, w, k, asked: (model, settings, 'textures', None) if asked.get('material') == 'cliff' else None)
+    rock = {'from': 'x', 'material': 'cliff', 'slate': 'cliff_slate'}
+    entry = {'from': 'a', 'floor': 'f', 'rock': rock}
+    (worn_donor, wear), = [(d, w) for d, w in make_zone.ground_wear('r', 'w', 'k', entry, {}) if 'wall' in w]
+    twins = wear['slate_twins'][0]
+    assert sorted(twins) == [0, 1], twins
+    again, told = worn_donor[0], worn_donor[1]
+    for own, number in twins.items():
+        assert told[number]['name'] == names[own] + '_slate'
+        said = {m['slot']: m['picture'] for m in told[number]['maps']}
+        assert said == {'CliffTex01': 'cliff_slate', 'GroundTex01': 'grass'}
+        assert again['textures'][dict(again['materials'][number]['maps'])['CliffTex01']] == 'cliff_slate'
+    plain = dict(entry, rock={'from': 'x', 'material': 'cliff'})
+    assert not [w for _, w in make_zone.ground_wear('r', 'w', 'k', plain, {}) if 'slate_twins' in w]
+
+
+def test_firered_s_rubble_is_four_small_stones_of_the_place_s_own_rock():
+    """BUG-5e1a7c4c, rule R: only the Dotted Hole's dress laid four stones; every other rubble cell stood as one big boulder."""
+    asked = []
+
+    class Pieces:
+        low = {}
+
+        def boulder(self, zone, which, skin=None, small=False):
+            asked.append((zone, skin, small))
+            return 'pieces/rock.glb', [], 1.0, False
+
+        def part(self, zone, word):
+            return 'pieces/rock.glb', [], 1.0, False
+
+    cells = ['#######', '#.....#', '#.#.#.#', '#.....#', '#.#...#', '#.....#', '#######']
+    for kind, tileset in (('cave_navel', 'navel_rock'), ('cave', 'rock_tunnel'), ('mountain', 'mt_ember')):
+        asked.clear()
+        zone = dict(zone='made', kind='cave', tileset=tileset, cells=cells, boulders=[[2, 2, 1, 1], [4, 2, 1, 1], [2, 4, 1, 1]],
+                    rubble=[[4, 2], [2, 4]], slate=[[2, 4]])
+        rows, _, _ = make_zone.mounds(zone, kind, Pieces(), lambda line: None)
+        per = {}
+        for r in rows:
+            cell = (int(r['at'][0]), int(r['at'][2]))
+            per[cell] = per.get(cell, 0) + 1
+            assert cell == (2, 2) or r['scale'][0] <= 0.7, r
+        assert per == {(2, 2): 1, (4, 2): 4, (2, 4): 4}, (kind, per)
+        small = [a for a in asked if a[2]]
+        with open(make_zone.DRESS, encoding='utf-8') as f:
+            donor = json.load(f)['kinds'][kind]['lone']['from']
+        if kind == 'cave_navel':
+            assert set(small) == {(donor, 'white', True), (donor, 'pale', True)}, small
+        else:
+            assert set(small) == {(donor, None, True)}, small
+        assert len(small) == 8, small

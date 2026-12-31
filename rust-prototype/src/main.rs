@@ -2223,8 +2223,9 @@ fn input(
         ..Default::default()
     };
     // F5 saves while exploring (V3-8): this game's own current save, with no menu and no question; with no save
-    // of its own yet, SAVE's menu opens. A test run's own file is saved as before.
-    if keys.just_pressed(KeyCode::F5) && !p.menu && field_screen::may_save(&field, &s.game, battle.active, director.returning()) {
+    // of its own yet, SAVE's menu opens. A test run's own file is saved as before. Not under a warp's black, where no key acts
+    // (the save made on quitting is not held).
+    if keys.just_pressed(KeyCode::F5) && !p.menu && !s.game.screen_held && field_screen::may_save(&field, &s.game, battle.active, director.returning()) {
         if start_menu::quick_save_direct(&session) {
             let saved = session.save_now(&s.game);
             session.say_saved(&saved);
@@ -3521,6 +3522,27 @@ mod tick_frame_tests {
             dirty: false,
         };
         (s, to)
+    }
+
+    /// A walk over a map's edge starts no darkness (#2169): only a way through does.
+    #[test]
+    fn a_walk_over_a_border_starts_no_darkness() {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let north = firered_native_prototype::Cell(0, -1);
+        let x = (0..world.map("pallet").width() as i32)
+            .find(|x| collision(&world, "pallet", Cell(*x, 0), 0, north) == Collision::None)
+            .expect("Pallet's north edge is open somewhere");
+        let (mut s, _) = route_1_ending_a_step(40.5, 1);
+        s.game = Game::new(&world, "pallet");
+        s.game.position = Cell(x, 0);
+        s.game.facing = north;
+        s.free = firered_native_prototype::free::Controller::new(&s.game);
+        s.world = world;
+        s.controls = Input { direction: Some(north), run: false, interact: false };
+        let mut s = Box::new(s);
+        run_ticks(&mut s, |_| false, |_| {});
+        assert_ne!(s.game.map, "pallet", "he walked over the edge");
+        assert!(!s.went_through, "a walk over a border is no way through");
     }
 
     /// What the step-events hook saw: where he stood and how many ticks the game had run, when it was called.
