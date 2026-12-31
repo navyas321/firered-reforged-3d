@@ -413,6 +413,31 @@ pub struct Ground {
     pub world: bool,
 }
 
+/// An emitter's flicker of size and alpha (moves/FORM.md, `flicker`).
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct Flicker {
+    pub depth: f32,
+    pub cycle: f32,
+    pub chance: f32,
+    pub start: f32,
+    pub wave: String,
+    pub size: bool,
+    pub alpha: bool,
+}
+
+impl Flicker {
+    /// The factor a particle of chance number `roll` shows at `age` frames.
+    fn at(&self, age: f32, roll: f32) -> f32 {
+        let part = ((age + self.start) / self.cycle.max(1e-4) + roll * self.chance).rem_euclid(1.);
+        match self.wave.as_str() {
+            "saw" => (1. - self.depth * part).abs(),
+            "square" => if part < 0.5 { (1. - self.depth).abs() } else { 1. },
+            _ => 1. - self.depth * (0.5 + 0.5 * (std::f32::consts::TAU * part).cos()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
 pub struct Emitter {
@@ -454,6 +479,8 @@ pub struct Emitter {
     pub converge: f32,
     /// Let's Go, a field magnet: [power, the point x, y, z, then 1 for each axis it pulls on] (power 0: none).
     pub magnet: [f32; 7],
+    /// Let's Go: the emitter's own flicker (none: every particle stands whole).
+    pub flicker: Option<Flicker>,
     /// The emitter's own program works the fall out, over the frames as a whole (`fall_whole`), not frame by frame.
     #[serde(default)]
     pub fall_whole: bool,
@@ -3219,7 +3246,9 @@ impl Made {
                 (far > 1e-8).then(|| (way.map(|v| v / far), far))
             }).flatten();
             let born_as: [f32; 3] = std::array::from_fn(|a| at_keys(&e.size_over, born - (s.at - s.ahead), a + 1, e.size[a]));
-            let grown = |a: usize| born_as[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * born_size * scale[a] * UNIT * sized;
+            let flickered = e.flicker.as_ref().map_or(1., |f| f.at(age, r(41)));
+            let swells = if e.flicker.as_ref().is_some_and(|f| f.size) { flickered } else { 1. };
+            let grown = |a: usize| born_as[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * born_size * scale[a] * UNIT * sized * swells;
             let bright = if e.bright > 0. { e.bright } else { 1. };
             // Where in its keys a particle reads its colours, and its share between the two ends of a colour said as two.
             let (at, share) = (if e.colour_pick { r(14) } else { t }, r(13));
@@ -3397,6 +3426,9 @@ impl Made {
         let mut rgba = rgba;
         if let Some(fade) = e.view_fade.filter(|_| e.mesh.is_none() && e.draw.is_empty()) {
             rgba[3] *= view_fade_at(fade, 1.);
+        }
+        if e.flicker.as_ref().is_some_and(|f| f.alpha) {
+            rgba[3] *= flickered;
         }
         let view_fade = e.view_fade.filter(|_| e.mesh.is_some());
         // A dissolve's two alphas are inside its sum, the particle's own apart from them: every fade is that one's.
@@ -4522,6 +4554,30 @@ mod tests {
 
     /// A move whose one particle file holds `emitter`, started on the user at frame 0.
     /// `converge`: each frame a particle covers that share of its way to its emitter's middle (PSYCHIC's ball_fly flies in).
+    /// SUPERPOWER's chips swell and shrink (BUG-5e1a7bf6): the word's three waves, on size, on alpha, and each particle on its own beat.
+    #[test]
+    fn a_size_flicker_swells_and_shrinks_each_particle() {
+        let of = |more: &str, wave: &str| lone(&format!(r#"{{"count":1,"life":30,"size":[10,10,10],"flicker":{{"depth":0.8,"cycle":6,"chance":0,"start":0,"wave":"{wave}"{more}}}}}"#));
+        let whole = lone(r#"{"count":1,"life":30,"size":[10,10,10]}"#).sprites(0., anchor)[0].size[0];
+        let size = |m: &Made, frame: f32| m.sprites(frame, anchor)[0].size[0] / whole * 10.;
+        let near = |m: &Made, frame: f32, want: f32| assert!((size(m, frame) - want).abs() < 0.01, "{} at {frame} for {want}", size(m, frame));
+        let cosine = of(r#","size":true"#, "cosine");
+        for (frame, want) in [(0., 2.), (1.5, 6.), (3., 10.), (6., 2.)] {
+            near(&cosine, frame, want);
+        }
+        let saw = of(r#","size":true"#, "saw");
+        near(&saw, 0., 10.);
+        near(&saw, 3., 6.);
+        let square = of(r#","size":true"#, "square");
+        near(&square, 1., 2.);
+        near(&square, 4., 10.);
+        let (plain, faint) = (of("", "cosine"), of(r#","alpha":true"#, "cosine"));
+        near(&faint, 0., 10.);
+        assert!((faint.sprites(0., anchor)[0].rgba[3] / plain.sprites(0., anchor)[0].rgba[3] - 0.2).abs() < 0.01);
+        let two = lone(r#"{"count":2,"life":30,"size":[10,10,10],"flicker":{"depth":0.8,"cycle":6,"chance":1,"start":0,"wave":"cosine","size":true}}"#).sprites(1., anchor);
+        assert!((two[0].size[0] - two[1].size[0]).abs() > 1e-4, "each on its own beat");
+    }
+
     #[test]
     fn a_converging_particle_is_drawn_to_its_emitters_middle() {
         let m = lone(r#"{"count":1,"life":50,"size":[5,5,5],"shape":"ball","radius":[100,100,100],"converge":0.1}"#);
