@@ -3652,7 +3652,12 @@ impl Made {
         // A flat mesh born turned holds that turn over its lay, its spin about the upright: WRAP's tubes, turned a quarter, stand
         // on their axes again and their swirls run round level (BUG-5e1a7c59: laid alone, they hung as upright arcs). Its turn
         // about x is its own, ahead of the turn by chance about the upright: after it, a tube came up in any direction.
-        let born_mesh = (e.draw == "flat" && e.mesh.is_some()).then_some(e.turn3).flatten().and(turn3).map(|[x, ny, _]| {
+        // One modelled in the upright plane is laid down born turned or not: WITHDRAW's ring stood round the shell (stand byte 4).
+        let upright = e.mesh.as_ref().is_some_and(|m| {
+            let (low, high) = m.pos.iter().fold((f32::MAX, f32::MIN), |(low, high), p| (low.min(p[2]), high.max(p[2])));
+            !m.pos.is_empty() && high - low < 1e-3
+        });
+        let born_mesh = (e.draw == "flat" && e.mesh.is_some()).then(|| if upright { turn3.or(Some([0.; 3])) } else { e.turn3.and(turn3) }).flatten().map(|[x, ny, _]| {
             move |v: [f32; 3]| tilted(tilted(tilted(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.]), [x, 0., 0.]), [0., -ny, 0.]), [0., turn, 0.])
         });
         // A mesh lying flat in a set tipped out of the level takes the set's turn as a mesh of its own plane does (SOLAR BEAM's
@@ -6356,6 +6361,27 @@ mod tests {
             tilted(tilted(tilted([0., 1., 0.], [0., 0., z]), [x, 0., 0.]), [0., y, 0.])
         }).collect();
         assert!(faces.len() == 2 && (0..3).all(|i| (faces[0][i] - faces[1][i]).abs() < 1e-3), "the rings face {faces:?}");
+    }
+
+    /// WITHDRAW's ring (BUG-5e1a7c8d): a flat mesh modelled in the upright plane, stand byte 4, not born turned, lies flat; one
+    /// modelled in the ground's plane lies as it is.
+    #[test]
+    fn a_flat_mesh_modelled_upright_is_laid_down_born_turned_or_not() {
+        let made = |pos: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[
+                {{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}},
+                {{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]}}]}},
+              "files":{{"f":[{{"count":1,"every":100,"duration":1,"life":60,"size":[100,100,100],"draw":"flat",
+                "mesh":{{"pos":{pos},"uv":[[0,0],[1,0],[1,1],[0,1]],"tris":[0,1,2,0,2,3]}}}}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let [x, y, z] = made("[[50,0,0],[0,50,0],[-50,0,0],[0,-50,0]]").sprites(2., anchor)[0].turn3.expect("laid");
+        let face = tilted(tilted(tilted([0., 0., 1.], [0., 0., z]), [x, 0., 0.]), [0., y, 0.]);
+        assert!(face[1].abs() > 0.999, "the ring faces {face:?}");
+        let level = made("[[50,0,0],[0,0,50],[-50,0,0],[0,0,-50]]").sprites(2., anchor)[0].turn3;
+        assert!(level.is_none_or(|[x, _, z]| x == 0. && z == 0.), "{level:?}");
     }
 
     /// WRAP's swirls (BUG-5e1a7c59): a flat mesh born a quarter turned about x stands on its own axis, level, not laid on edge.
