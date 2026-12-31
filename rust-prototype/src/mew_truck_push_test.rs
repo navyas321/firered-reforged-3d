@@ -28,6 +28,8 @@ fn the_truck_rolls_for_a_second_and_a_half_red_pushing_all_the_way_and_then_stan
         pushed += u32::from(crate::strength::push_pace(&game).is_some());
     }
     assert!((80..=100).contains(&rolled), "40 to 50 pictures at 30 a second: {rolled} ticks");
-    assert!(pushed + 1 >= rolled, "he pushes for as long as it rolls: {pushed} of {rolled}");
+    assert!((15..=30).contains(&pushed), "he pushes while it is in his hands, then stands: {pushed} of {rolled}");
+    // His hands reach half a cell ahead of where he is drawn; the plinth's front face stands a cell less its half depth from his cell.
+    assert!(0.5 + crate::mew_truck::HANDS <= 1. - crate::mew_truck::PLINTH_FRONT, "hands short of the statue");
     assert!(game.pushing == 0 && game.motion.is_none() && game.position == Cell(54, 3), "no key held: he stands");
 }

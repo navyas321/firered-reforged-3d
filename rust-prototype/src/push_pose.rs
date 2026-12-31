@@ -10,7 +10,7 @@ const FORE: Vec3 = Vec3::new(0., 0.05, 1.);
 /// (the bone, the bone at its far end, the way it reaches): the upper arms first, so that the forearms are read from where those now point.
 const ARMS: [(&str, &str, Vec3); 4] = [("LArm", "LForeArm", UPPER), ("RArm", "RForeArm", UPPER), ("LForeArm", "LHand", FORE), ("RForeArm", "RHand", FORE)];
 /// How far he goes on after what rolls away from him (cells).
-pub const FOLLOW: f32 = 0.35;
+pub const FOLLOW: f32 = firered_native_prototype::mew_truck::HANDS;
 
 /// A bone's own turn that points it (its far end lies at `child` in its frame) along `want` in the world, its parent turned `parent` in
 /// the world: `weight` of the way from the turn it has.
@@ -39,12 +39,19 @@ pub(super) fn update(
     names: Query<&Name>,
     mut transforms: Query<&mut Transform>,
     mut held: Local<(f32, f32)>,
+    mut stood: Local<Option<firered_native_prototype::Cell>>,
 ) {
     let pushing = firered_native_prototype::strength::push_pace(&s.game).is_some();
-    let rolled = firered_native_prototype::mew_truck::rolling(&field.actors).filter(|_| pushing && field.actors.map == s.game.map);
+    let rolled = firered_native_prototype::mew_truck::rolling(&field.actors).filter(|_| field.actors.map == s.game.map);
+    if rolled.is_some() {
+        *stood = Some(s.game.position);
+    }
+    // Where the push left him he stays until he walks away: never drawn sliding back.
+    let stays = *stood == Some(s.game.position) && s.game.motion.is_none();
     let ease = 1. - (-12. * time.delta_secs()).exp();
     held.0 += (f32::from(u8::from(pushing)) - held.0) * ease;
-    held.1 += (rolled.map_or(0., follow) - held.1) * ease;
+    let target = rolled.map_or(if stays { held.1 } else { 0. }, |r| follow(r).max(held.1));
+    held.1 += (target - held.1) * ease;
     let (weight, ahead) = *held;
     if weight < 0.001 && ahead < 0.001 {
         return;

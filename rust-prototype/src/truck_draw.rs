@@ -127,7 +127,12 @@ pub(super) fn update(
             *transform = stood;
         }
     }
+    let shows = firered_native_prototype::mew_truck::statue_shows(&field.actors);
+    let seen = |statue: bool| if statue && !shows { Visibility::Hidden } else { Visibility::Inherited };
     for (entity, part, mut transform) in &mut parts {
+        if let Some(w) = wanted.iter().find(|w| w.0 == part.id) {
+            c.entity(entity).insert(seen(w.1 == STATUE.as_slice()));
+        }
         match wanted.iter().find(|w| w.0 == part.id) {
             Some(w) => *transform = Transform { translation: w.2, rotation: Quat::from_rotation_y(w.3), scale: transform.scale },
             None => c.entity(entity).despawn(),
@@ -197,7 +202,7 @@ pub(super) fn update(
             let size = firered_native_prototype::mew_truck::STATUE_HIGH / high;
             let scene: Handle<Scene> = server.load(bevy::gltf::GltfAssetLabel::Scene(0).from_asset(file));
             let at = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw)).with_scale(Vec3::splat(size));
-            c.spawn((DockPart { id }, crate::presentation::geo(), SceneRoot(scene), at, Visibility::default())).with_children(|p| {
+            c.spawn((DockPart { id }, crate::presentation::geo(), SceneRoot(scene), at, seen(true))).with_children(|p| {
                 let place = Transform::from_translation(Vec3::from(knob)).with_scale(Vec3::from(knob_size));
                 p.spawn((Switch(pressed), Mesh3d(cube.clone()), MeshMaterial3d(materials.add(painted(knob_colour))), place));
             });

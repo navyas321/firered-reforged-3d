@@ -31,7 +31,9 @@ pub const PUSH_SOUND: &str = "SE_M_STRENGTH";
 
 /// The pace (cells a second) RED walks in place at while he pushes (Task_BumpBoulder: in place for as long as the thing walks); None else.
 pub fn push_pace(game: &Game) -> Option<f32> {
-    (game.pushing > 0).then(|| crate::gait::step_pace(1.0, u16::from(PUSH_FRAMES)))
+    // The dock's truck rolls on out of his hands: there the push is over for him, with the truck still on its way.
+    let gone = game.map == crate::mew_truck::DOCK && crate::mew_truck::roll(f32::from(TRUCK_PUSH_FRAMES.saturating_sub(game.pushing)) / f32::from(TRUCK_PUSH_FRAMES)) > crate::mew_truck::HANDS;
+    (game.pushing > 0 && !gone).then(|| crate::gait::step_pace(1.0, u16::from(PUSH_FRAMES)))
 }
 
 impl Game {

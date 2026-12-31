@@ -75,6 +75,20 @@ pub fn statue_turn(facing: (i32, i32)) -> f32 {
     (-facing.0 as f32).atan2(-facing.1 as f32)
 }
 
+/// How far (cells) the truck rolls with RED's hands still on it: he goes this far after it and no further, so that no arm of his reaches
+/// the statue (BUG-5e1a7c71).
+pub const HANDS: f32 = 0.15;
+/// How far the truck has rolled when the statue is first drawn: its back edge is then over the plinth's near face, so the statue comes
+/// into the picture under the truck and nothing of it shows between the wheels before the push.
+pub const STATUE_SHOWS: f32 = 0.25;
+
+/// Whether the statue is seen: not while the truck has yet to roll off its near face.
+pub fn statue_shows(actors: &Actors) -> bool {
+    let Some(truck) = actors.actors.iter().find(|a| a.present && a.object.script == TRUCK_SCRIPT) else { return true };
+    let at = truck.object.at;
+    drawn(actors).iter().find(|d| d.0 == truck.object.local_id).is_none_or(|d| (d.2[0] - at.0 as f32).abs() + (d.2[1] - at.1 as f32).abs() >= STATUE_SHOWS)
+}
+
 /// The truck that was pushed and stands still is taken off the map and MOVED_FLAG is set; true when that happened now.
 pub fn settle(actors: &mut Actors, state: &mut State) -> bool {
     let done = actors.take_pushed(TRUCK_SCRIPT);
@@ -297,8 +311,14 @@ mod tests {
             assert_eq!(of(&actors, "MEW_SWITCH"), Some((statue, [55.0, 3.0])), "the statue is never gone from its cell");
             assert_eq!(answers(&actors), settled, "it answers only once the truck rests");
             let x = of(&actors, "MEW_TRUCK").unwrap().1[0];
-            if x > *xs.last().unwrap() && x < 56.0 {
-                assert!(crate::strength::push_pace(&game).is_some(), "RED pushes while the truck rolls, at {x}");
+            if x > *xs.last().unwrap() && x - 55.0 < HANDS - 0.02 {
+                assert!(crate::strength::push_pace(&game).is_some(), "RED pushes while the truck is in his hands, at {x}");
+            }
+            if x - 55.0 > HANDS + 0.02 {
+                assert!(crate::strength::push_pace(&game).is_none(), "his push ends when the truck has left his hands, at {x}");
+            }
+            if !settled {
+                assert_eq!(statue_shows(&actors), x - 55.0 >= STATUE_SHOWS, "the statue shows only once the truck has rolled off its near face, at {x}");
             }
             xs.push(x);
         }
