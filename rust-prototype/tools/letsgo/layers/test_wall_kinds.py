@@ -163,3 +163,8 @@ def test_the_nine_tiles_of_birth_island_s_tree_are_tree_and_none_is_a_stone():
     walls = wall_kinds.of(place, cells)
     assert [walls[z][1:4] for z in (1, 2, 3)] == ['ttt', 'ttt', 'ttt']
     assert wall_kinds.bouldered(place, cells, walls) == (walls, [])
+
+
+def test_the_ice_rock_with_the_pillar_under_it_is_a_boulder_in_seafoam_s_tiles():
+    """BUG-5e1a7c4b, Icefall 1F (5,8): tile 0x29F, a rock with the pillar's white tip below it, was in no list: no boulder stood there."""
+    assert ('secondary/seafoam_islands', 0x29F) in wall_kinds.STONES

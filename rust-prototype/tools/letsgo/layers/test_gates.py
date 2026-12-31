@@ -225,6 +225,18 @@ def test_a_row_keys_a_gate_s_cells_as_another_gate_of_the_floor():
     assert [g["opens"] for g in layer["gates"]] == [one, two, two]
 
 
+def test_a_row_keys_its_own_cells_alone_and_the_rest_of_their_gate_keeps_its_switch():
+    """BUG-5e1a7c5f, Victory Road 2F: the widening lays all the cells it grows as one gate, so the row for (38,30..31) turned (11,18),
+    (17,23) and (16,24) with them: they waited for switch 2, which lies behind them. Nobody got past."""
+    one, two = [{"var": 1}], [{"var": 2}]
+    grown = {"cells": [[1, 1], [2, 2], [3, 3], [8, 8], [8, 9]], "model": None, "make": "barrier", "opens": one, "shut": True}
+    layer = {"zone": "z", "cells": {}, "gates": [{"cells": [[5, 5]], "opens": two}, grown]}
+    table = alias.Table({}, {"z": {"rows": [{"keyed": [[8, 8], [8, 9]], "as": [5, 5]}]}}, {})
+    close.keep_rowed([layer], table)
+    assert [(g["cells"], g["opens"]) for g in layer["gates"]] == [([[5, 5]], two), ([[1, 1], [2, 2], [3, 3]], one), ([[8, 8], [8, 9]], two)]
+    assert all((g["make"], g["shut"]) == ("barrier", True) for g in layer["gates"][1:])
+
+
 def test_a_slab_of_let_s_go_s_no_gate_wears_is_not_stood_across_a_walked_way():
     """Victory Road 2F (35,31) and (15,24): Let's Go's walls stood for good over cells that are walked, so one went through stone."""
     slab = lambda n, x, z: {"id": "z:object:%d" % n, "kind": "object", "cell": [x, z], "model": "kairiki_wall.gfbmdl", "turn": 90.0}
