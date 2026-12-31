@@ -792,6 +792,68 @@ pub(super) fn warm_models(mut c: Commands, mut held: ResMut<HeldModels>, server:
     }
 }
 
+/// A particle part of a held made move drawn once, unseen, when the battle opens; its count of pictures drawn.
+#[derive(Component, Clone)]
+pub(super) struct WarmPiece(u32);
+
+/// One sprite of each particle part a made move lays, the first it bears, a thousandth of a metre at `spot`: enough for each
+/// part's material and pipeline to be built.
+fn warm_sprites(made: &made_move::Made, spot: Vec3) -> Vec<made_move::Sprite> {
+    let anchor = |who: usize, _: u32| made_move::Anchor { pos: [spot.x, spot.y, spot.z + if who == 0 { 1. } else { -1. }], yaw: 0. };
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for frame in (0..=made.end as u32).step_by(4) {
+        for mut s in made.sprites(frame as f32, anchor) {
+            if seen.insert((s.file.clone(), s.emitter)) {
+                (s.pos, s.size, s.deep) = (spot.to_array(), s.size.map(|v| v.signum() * 0.001), 0.001);
+                s.rgba[3] = 1.;
+                s.strip.clear();
+                s.strip_wide.clear();
+                out.push(s);
+            }
+        }
+    }
+    out
+}
+
+/// BUG-5e1a7ca1: each held made move's particle parts are drawn once, unseen, one move a picture, when the battle opens and its
+/// pictures are in. Nothing drew them ahead: SURF's sea came six pictures late on its first use (a reading: its mesh parts'
+/// pipelines were built then).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn warm_particles(mut c: Commands, screen: Res<battle_screen::Screen>, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>, mut pieces: Query<(Entity, &mut WarmPiece)>,
+    pipelines: Option<Res<super::title_gate::PipelinesIdle>>, depth: Option<Res<super::scene_depth::SceneDepth>>, mut done: Local<std::collections::HashSet<(String, bool)>>, mut made: Local<Made>) {
+    let idle = pipelines.is_none_or(|p| p.0);
+    for (e, mut pictures) in &mut pieces {
+        pictures.0 += 1;
+        if pictures.0 >= WARM_PICTURES_TO_JUDGE && idle || pictures.0 >= WARM_MODEL_PICTURES || !screen.active {
+            c.entity(e).despawn();
+        }
+    }
+    if !screen.active {
+        done.clear();
+        *made = Made::default();
+        return;
+    }
+    let next = screen.battle.mons.iter().flat_map(|m| &m.moves).flat_map(|id| [(id, false), (id, true)])
+        .filter(|(id, charging)| !done.contains(&((*id).clone(), *charging)))
+        .find_map(|(id, charging)| Some((id, charging, made_move::plays(id, charging)?)));
+    let Some((id, charging, move_made)) = next else { return };
+    // Once its pictures are in: a material whose picture is still coming is not drawn and builds nothing.
+    let coming = move_made.files_drawn().0.into_iter().any(|picture| {
+        let held = image_of(&mut kit, &server, "letsgo_effects", picture);
+        !server.is_loaded(&held) && !server.load_state(&held).is_failed()
+    });
+    if coming {
+        return;
+    }
+    done.insert((id.clone(), charging));
+    let sprites = warm_sprites(move_made, battle_stage::STAGE + Vec3::new(0., 0.6, 0.));
+    let depth = depth.map(|d| d.0.clone()).unwrap_or_default();
+    lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", sprites.into_iter().map(|s| (s, &move_made.files)),
+        &Transform::IDENTITY, std::iter::empty(), std::iter::empty(), std::iter::empty(), WarmPiece(0), (&depth, MOVES_FADE, false));
+}
+
 /// Gives an effect model's unshaded materials their own drawing, ahead of the swap that would light them as a Pokemon's
 /// (the model's parts come with its scene, a few frames after it).
 /// A part whose alpha follows its look's keys, from the alpha its own material had.
@@ -1215,6 +1277,17 @@ mod moves_stage_tests {
         assert!(!still_coming(&held, "models/wing.glb", true), "failed: not coming");
         held.1.insert("models/wing.glb".into());
         assert!(!still_coming(&held, "models/wing.glb", false), "in hand");
+    }
+
+    #[test]
+    fn each_particle_part_of_a_move_is_warmed_once_and_unseen() {
+        let made = made_move::Made::parse(r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":50,"do":"particle","handle":1,"file":"f"}]},
+            "files":{"f":[{"count":3,"every":5,"duration":20,"life":20,"size":[100,100,100]},{"count":1,"delay":30,"duration":1,"life":10,"size":[50,50,50]}]}}"#).expect("a made-up move");
+        let warm = warm_sprites(&made, Vec3::new(1., 2., 3.));
+        let mut parts: Vec<usize> = warm.iter().map(|s| s.emitter).collect();
+        parts.sort_unstable();
+        assert_eq!(parts, [0, 1], "one of each, the later one too");
+        assert!(warm.iter().all(|s| s.pos == [1., 2., 3.] && s.size.iter().all(|v| v.abs() <= 0.001) && s.rgba[3] == 1.));
     }
 
     #[test]
@@ -1857,12 +1930,12 @@ pub(super) fn draw(
     mut materials: ResMut<Assets<StandardMaterial>>,
     (mut made, scene_depth, mut held, standing, mut cut, mut move_stage, mut moved): (Local<Made>, Option<Res<super::scene_depth::SceneDepth>>, Local<HeldHead>, Option<Res<battle_stage::StageState>>, Local<Cut<([usize; 2], Option<Shot>, Option<Shot>)>>, ResMut<battle_stage::MoveStage>, Local<CameraKept>),
     mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<MadeModel>)>,
-    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<InWorld>)>,
+    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<InWorld>, Without<WarmPiece>)>,
     // In pairs: a system takes sixteen at most.
     (mut twos, mut bends): (ResMut<Assets<TwoColour>>, ResMut<Assets<Bend>>),
     (mut live_two, mut live_bend): (
-        Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>, Without<InWorld>)>,
-        Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, Without<InWorld>)>,
+        Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>, Without<InWorld>, Without<WarmPiece>)>,
+        Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, Without<InWorld>, Without<WarmPiece>)>,
     ),
     mut models_up: Query<(Entity, &mut MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<WarmModel>)>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
