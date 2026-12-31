@@ -121,7 +121,23 @@ def blocked(eye, points, triangles):
     return out
 
 
-def rested(tops, cells, heights, cell, kind, doll, shown=None):
+def drawn_at(triangles, x, z, low, high):
+    """The height of the highest face drawn under (x, z) between `low` and `high`; `high` where no face at all is drawn under it."""
+    a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
+    d = (b[:, 2] - c[:, 2]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (a[:, 2] - c[:, 2])
+    flat = np.abs(d) < 1e-9
+    d = np.where(flat, 1, d)
+    u = ((b[:, 2] - c[:, 2]) * (x - c[:, 0]) + (c[:, 0] - b[:, 0]) * (z - c[:, 2])) / d
+    v = ((c[:, 2] - a[:, 2]) * (x - c[:, 0]) + (a[:, 0] - c[:, 0]) * (z - c[:, 2])) / d
+    inside = ~flat & (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6)
+    if not inside.any():
+        return high
+    y = (u * a[:, 1] + v * b[:, 1] + (1 - u - v) * c[:, 1])[inside]
+    y = y[(y > low) & (y <= high + 0.01)]
+    return float(y.max()) if len(y) else None
+
+
+def rested(tops, cells, heights, cell, kind, doll, shown=None, triangles=None):
     """Where a thing that is no person is drawn: the layer's own `shown` point; else, on a shut made cell, the top of what stands
     there (a doll also of what stands south of it: world_zone.rs `rest_top`); else on the floor. A person stands on the floor."""
     x, z = cell
@@ -130,10 +146,14 @@ def rested(tops, cells, heights, cell, kind, doll, shown=None):
         return (x + 0.5, floor, z + 0.5)
     if shown:
         return tuple(shown)
-    if cells[z][x] == '#':
-        for c, most in [((x, z), FURNITURE_MOST), ((x, z + 1), SHELF_MOST)][:2 if doll else 1]:
+    # (world_zone.rs `doll_top`: a doll on a walked cell too, and on what is drawn under the cell's middle, BUG-5e1a7c31)
+    faces = doll and triangles is not None
+    if faces or cells[z][x] == '#':
+        for c, most in [((x, z), FURNITURE_MOST), ((x, z + 1), SHELF_MOST)][:2 if doll and cells[z][x] == '#' else 1]:
             for key in ('tops', 'solid'):
                 top = next((row[2] / 100 for row in tops.get(key) or () if (row[0], row[1]) == c), None)
+                if top is not None and top - floor <= most and faces:
+                    top = drawn_at(triangles, c[0] + 0.5, c[1] + 0.5, floor + 0.05, top)
                 if top is not None and top - floor <= most:
                     return (c[0] + 0.5, top, c[1] + 0.5)
     return (x + 0.5, floor, z + 0.5)
