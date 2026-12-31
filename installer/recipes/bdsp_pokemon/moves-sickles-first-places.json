@@ -1,0 +1,9 @@
+{
+  "id": "moves-sickles-first-places",
+  "areas": [
+    "moves"
+  ],
+  "changes": "A Let's Go move's ring reads its picture at the places its program names",
+  "gains": "WRAP's swirls are broad sickles again",
+  "at": "2.3.2"
+}

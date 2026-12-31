@@ -6769,6 +6769,18 @@ mod made_water_look_tests {
         std::fs::remove_dir_all(&folder).ok();
     }
 
+    /// BUG-5e1a7c7d: the crossing wears the water of the harbour it leaves, which is that room's own sheet: a made sea under the sky, at
+    /// the zone's zero.
+    #[test]
+    fn a_harbour_room_s_sea_is_recorded_under_the_room_s_name() {
+        assert!(sea_placed(KIND_WATER, &serde_json::json!({"water_own": 1}), true));
+        let piece = firered_native_prototype::world_zone::Placed { file: "pieces/aa.glb".into(), at: firered_native_prototype::world_zone::placed([0.; 3]), turn: 0., scale: [1.; 3], shown_when: Vec::new() };
+        let sheet = Assets::<FieldMaterial>::default().add(look(None));
+        let mut made = MadeWater::default();
+        note_zone_water(&mut made, &super::super::zone_scene::stood_key("two_island_harbor", &piece, firered_native_prototype::Cell::default()), &sheet, KIND_WATER);
+        assert_eq!(made.sea_of("two_island_harbor"), Some(&sheet));
+    }
+
     /// Six Island and Birth Island: the sea changed colour along the zone's edge. Inside it the sheet lies over the made bed, past it over
     /// nothing, because a made zone records its sheet and no bed (BUG-5e1a7bcd).
     #[test]
