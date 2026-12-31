@@ -20,6 +20,7 @@ KERB = 0.5      # cells: rock with one height all round it and no top stands hal
 LEAN = 0.5      # cells: how far back from its foot a cave's wall runs
 PIT = 1.0      # cells: how deep the pit of a ladder down lies
 BED = 0.4      # cells: how far under the water's height its bed lies
+CAP = 0.2      # cells: the half of the level top on a cave wall one cell wide
 COURSED = ("course_", "bank_")      # roles whose sides are banded as Let's Go's courses
 WALL_OUT = 0.2      # cells: how far out from its line a town's or a route's side in water stands: the land runs out to the upright wall there
 TALL = 1.5         # cells: a ground with a top this much over it at a corner point stands its corner on the corner line (no cap leans there)
@@ -1665,6 +1666,48 @@ def faces(zone, tops, row=None):
             run = [run[0]] + [p for _, p in sorted(set(between))] + [run[1]]
         return run[::-1] if not swapped else run
 
+    capped = cave and row and row('lid') == 'cave'
+
+    @cache
+    def ridge(vi, vj):
+        """By axis, whether the slopes of a wall one cell wide would meet in a ridge at the lattice point: the four half cells round it
+        are the mass's at one height, and each comes down on its own far side."""
+        four = quarters((vi, vj))
+        if not capped or any(q not in half or half[q][1] != 'lid' for q in four):
+            return False, False
+        h = high_of(four[0], (vi, vj))
+        if any(abs(high_of(q, (vi, vj)) - h) >= EDGE for q in four):
+            return False, False
+        x = vi % 2 == 1 and all(high_of(q, (vi + (1 if q[0] == vi else -1), vj)) < h - EDGE for q in four)
+        z = vj % 2 == 1 and all(high_of(q, (vi, vj + (1 if q[1] == vj else -1))) < h - EDGE for q in four)
+        return x, z
+
+    def cap_point(q, v):
+        """`point`, moved to `q`'s own side of a ridge: the slopes end CAP short of the cell's middle and the top between them is
+        level, as FireRed draws the top of such a wall (BUG-5e1a7c44: two sharp points beside Navel Rock's stair)."""
+        p = point(q, v)
+        x, z = ridge(*v)
+        return (round(p[0] + (CAP if q[0] == v[0] else -CAP) * x, 4), p[1], round(p[2] + (CAP if q[1] == v[1] else -CAP) * z, 4))
+
+    def cap(a, b, v, w):
+        """What lies between the half cells `a` and `b` along their shared edge from `v` to `w`, where a ridge parted them: level,
+        or the slope at the wall's end. `a` is the west one of a north-south edge, the north one of a west-east edge."""
+        va, wa, vb, wb = cap_point(a, v), cap_point(a, w), cap_point(b, v), cap_point(b, w)
+        if va == vb and wa == wb:
+            return
+        along_z = a[0] != b[0]
+        low, high = high_of(a, v), high_of(a, w)
+        if abs(low - high) < EDGE:
+            ring_ = [va, wa, wb, vb] if along_z else [va, vb, wb, wa]
+            ring_ = [p for n, p in enumerate(ring_) if p != ring_[n - 1]]
+            add('lid', *(ring_ if len(ring_) == 4 else ring_ + ring_[-1:]))
+            return
+        if along_z:      # the end looks north or south: left and right as seen from before it
+            left, right = ([vb, wb], [va, wa]) if low < high else ([wa, va], [wb, vb])
+        else:
+            left, right = ([va, wa], [vb, wb]) if low < high else ([wb, vb], [wa, va])
+        out.setdefault('course_cave', []).append((left, right))
+
     for x, z in sorted({(i // 2, j // 2) for i, j in half}, key=lambda c: (c[1], c[0])):
         own = [(i, j) for j in (2 * z, 2 * z + 1) for i in (2 * x, 2 * x + 1) if (i, j) in half]
         level_ = len({h for q in own for h in heights[q]}) == 1
@@ -1673,8 +1716,17 @@ def faces(zone, tops, row=None):
             h, role = heights[own[0]][0], half[own[0]][1]
             add(role, (x, h, z), (x, h, z + 1), (x + 1, h, z + 1), (x + 1, h, z))
             continue
+        if capped and len(own) == 4:
+            for j in (2 * z, 2 * z + 1):
+                cap((2 * x, j), (2 * x + 1, j), (2 * x + 1, j), (2 * x + 1, j + 1))
+            for i in (2 * x, 2 * x + 1):
+                cap((i, 2 * z), (i, 2 * z + 1), (i, 2 * z + 1), (i + 1, 2 * z + 1))
+            middle = [cap_point(q, (2 * x + 1, 2 * z + 1)) for q in
+                      ((2 * x, 2 * z), (2 * x, 2 * z + 1), (2 * x + 1, 2 * z + 1), (2 * x + 1, 2 * z))]
+            if len(set(middle)) == 4:
+                add('lid', *middle)
         for q in own:
-            corners = [flat_point(q, *v) for v in ring(*q)]
+            corners = [cap_point(q, v) for v in ring(*q)]
             ys = [p[1] for p in corners]
             sloped = half[q][1] == 'lid' and max(ys) - min(ys) > EDGE
             coursed = slope_sides(corners) if sloped and cave and row and row('lid') == 'cave' else None
