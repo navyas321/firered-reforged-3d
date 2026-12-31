@@ -1561,8 +1561,8 @@ pub(super) fn fade_made_rock(
 pub(super) struct MadeWater {
     sea: HashMap<String, Handle<FieldMaterial>>,
     bed: HashMap<String, Handle<StandardMaterial>>,
-    /// the height a zone's own sheet lies at, and the cells of the zone its sheet covers (`cells_under`)
-    level: HashMap<String, f32>,
+    /// the area of a zone's own sheet at each height (hundredths of a cell), and the cells of the zone its sheet covers (`cells_under`)
+    level: HashMap<String, std::collections::BTreeMap<i32, f32>>,
     reach: HashMap<String, std::collections::HashSet<(i32, i32)>>,
     /// the foam strip's material of a map's made `<map>_foam.glb` (water-edge-unmade-maps: a pond of a map with no made files wears its donor's)
     foam: HashMap<String, Handle<FieldMaterial>>,
@@ -1577,14 +1577,26 @@ impl MadeWater {
     pub(super) fn bed_of(&self, map: &str) -> Option<&Handle<StandardMaterial>> {
         self.bed.get(map)
     }
+    /// The height most of a zone's water stands at (of two with one area, the lower).
     pub(super) fn level_of(&self, map: &str) -> Option<f32> {
-        self.level.get(map).copied()
+        let most = self.level.get(map)?.iter().rev().max_by(|a, b| a.1.total_cmp(b.1))?;
+        Some(*most.0 as f32 / 100.)
     }
 }
-/// Notes the height of a zone's own sheet: the lowest it is seen at.
-fn note_zone_level(made: &mut MadeWater, zone: &str, y: f32) {
-    let level = made.level.entry(zone.to_string()).or_insert(y);
-    *level = level.min(y);
+/// Notes the flat faces of a zone's own sheet, each with its area seen from above: the sea past the edge lies at the height most of the
+/// water stands at. The lowest the sheet is seen at was Route 13's little river, half a cell under its sea: a ruled line where the two
+/// met (BUG-5e1a7c5e).
+pub(super) fn note_zone_level(made: &mut MadeWater, zone: &str, points: &[Vec3], triangles: &[u32]) {
+    let heights = made.level.entry(zone.to_string()).or_default();
+    for t in triangles.chunks_exact(3) {
+        let Some(p) = t.iter().map(|&i| points.get(i as usize).copied()).collect::<Option<Vec<_>>>() else { continue };
+        let (low, high) = (p[0].y.min(p[1].y).min(p[2].y), p[0].y.max(p[1].y).max(p[2].y));
+        if high - low > 0.01 {
+            continue;      // the slope from one water to another is neither
+        }
+        let area = ((p[1].x - p[0].x) * (p[2].z - p[0].z) - (p[2].x - p[0].x) * (p[1].z - p[0].z)).abs() / 2.;
+        *heights.entry((low * 100.).round() as i32).or_default() += area;
+    }
 }
 
 /// The cells (cell x, z spans x to x + 1) whose middle lies in one of the triangles, seen from above. A middle on an edge two
@@ -1678,12 +1690,10 @@ pub(super) fn record_made_water(
                 && let (Some(shape), Some(points), Ok(seen), Ok(root)) = (shape, points, places.get(entity), places.get(at))
             {
                 let world: Vec<Vec3> = points.iter().map(|p| seen.transform_point(Vec3::from(*p))).collect();
-                if let Some(low) = world.iter().map(|p| p.y).reduce(f32::min) {
-                    note_zone_level(&mut made, name, low);
-                }
                 let file = root.affine().inverse();
                 let own: Vec<[f32; 3]> = world.iter().map(|p| file.transform_point3(*p).to_array()).collect();
                 let triangles: Vec<u32> = shape.indices().map_or_else(|| (0..own.len() as u32).collect(), |i| i.iter().map(|i| i as u32).collect());
+                note_zone_level(&mut made, name, &world, &triangles);
                 made.reach.entry(name.to_string()).or_default().extend(cells_under(&own, &triangles));
             }
         }
@@ -6055,6 +6065,17 @@ mod made_water_tests {
         assert!(!bed_takes_no_shadow("letsgo/fuchsia_water.glb"), "the sheet takes none by its kind");
         assert!(!bed_takes_no_shadow("letsgo/fuchsia_0.glb"), "the ground keeps its shadows");
         assert!(!bed_takes_no_shadow("letsgo/fuchsia_bank.glb"));
+    }
+
+    /// BUG-5e1a7c5e, Route 13: a big sea half a cell over a little river: the sea past the edge is at the sea's height, whichever is seen first.
+    #[test]
+    fn a_zone_s_water_lies_at_the_height_most_of_it_stands_at() {
+        let flat = |x: f32, y: f32, w: f32| [Vec3::new(x, y, 0.), Vec3::new(x + w, y, 0.), Vec3::new(x, y, w)];
+        let points: Vec<Vec3> = [flat(0., -1., 2.), flat(10., -0.5, 8.), [Vec3::new(2., -1., 0.), Vec3::new(3., -0.5, 0.), Vec3::new(2., -1., 40.)]].concat();
+        let mut made = MadeWater::default();
+        note_zone_level(&mut made, "road013", &points, &(0..9).collect::<Vec<u32>>());
+        assert_eq!(made.level_of("road013"), Some(-0.5));
+        assert_eq!(made.level_of("road014"), None);
     }
 
     #[test]
