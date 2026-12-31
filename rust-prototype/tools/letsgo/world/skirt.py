@@ -101,10 +101,21 @@ def open_sides(zone, covered, zones=None):
     return out
 
 
+def _behind(zone, side, x, z):
+    """The first cell inward from the edge cell (x, z) of `side` that is neither blank nor shut."""
+    dx, dz = {'north': (0, 1), 'south': (0, -1), 'west': (1, 0), 'east': (-1, 0)}[side]
+    while 0 <= x < zone['width'] and 0 <= z < zone['height']:
+        if zone['cells'][z][x] not in ' #':
+            return zone['cells'][z][x]
+        x, z = x + dx, z + dz
+    return None
+
+
 def skirt(zone, sides, reach=REACH, zones=None):
     """([(x, z, y)] of the ground carried out past `sides`, the sides that are water)."""
     cells, out, sea = zone.get('cells', []), [], []
     joined = beside(zone, zones)
+    watery = water_sides(zone, zones) if sides else []
     for side in sides:
         edge = edge_cells(zone, side)
         wet = sum(cells[z][x] == '~' for x, z in edge)
@@ -112,6 +123,9 @@ def skirt(zone, sides, reach=REACH, zones=None):
             sea.append(side)
         for i, (x, z) in enumerate(edge):
             if cells[z][x] in '~ ' or i in joined.get(side, ()):
+                continue
+            # (the shut row or column past a sea side's water is that water's frame: ground carried from it stood on the far sea, BUG-5e1a7c5e)
+            if side in watery and cells[z][x] == '#' and _behind(zone, side, x, z) in ('~', None):
                 continue
             top = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
             out += [(*outside(zone, side, i, d), round(top - DROP * d, 4)) for d in range(1, reach + 1)]
