@@ -1624,6 +1624,17 @@ def stack(high, whole, half):
     return [whole] * full + ([half] if rest >= 0.25 - 1e-6 or not full else [])
 
 
+def courses_for(high, whole, half):
+    """The courses of an open-air side `high` cells: `stack`'s where the height is within a tenth of a count of half courses; else the
+    courses of the next count up, each at its own height, the lowest cut by the ground. No course is drawn out to fit (BUG-5e1a7bc1:
+    FOUR ISLAND's spike was a half course at one and a half of its size)."""
+    under = int(high * 2 + 1e-6) / 2.0
+    if not (whole and half) or high - under < 0.1 + 1e-6:
+        return stack(high, whole, half)
+    made = stack(under + 0.5, whole, half)
+    return [on_its_foot(cut_wall(made[0], round(made[0]['high'] - (under + 0.5 - high), 4)))] + made[1:]
+
+
 def shared_whole(sides_):
     """The upright lines (as tuples) that two or more of `sides_` [(left line, right line)] stand on whole, and no side on a part or a bend of:
     there alone a course may leave the straight line by its own shape, for the sides there leave it alike. Elsewhere a row that left the
@@ -2318,7 +2329,7 @@ def course_mesh(courses, wear):
         if role.startswith('bank'):
             wall = courses_wear[role]['wall']
             return [cut_wall(wall, round(high, 4)) if EDGE < high < wall['high'] - EDGE else wall]
-        return stack(high, courses_wear[role].get('whole'), courses_wear[role].get('half'))
+        return courses_for(high, courses_wear[role].get('whole'), courses_wear[role].get('half'))
     courses_wear = {role: wear[role][1] for role in courses}
     heights_of = {}      # a straight stretch of an upright line -> the row heights of each side that stands on it (a cap's line bends)
     for role, sides_ in courses.items():
