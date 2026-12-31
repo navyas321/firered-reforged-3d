@@ -79,3 +79,4 @@ The game waits less in the black between places, the battle camera holds still w
 - FIRE SPIN's bands glow white-hot at their edges, with no thin wires hanging above them.
 - Many moves are drawn closer to Let's Go's.
 - With Let's Go's files, the S.S. Anne no longer leaves behind a hard white net; the water sheets at her waterline fade upward from the sea.
+- Walking into a house on the grid, its door opens before you go in.
