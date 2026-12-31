@@ -328,3 +328,17 @@ def test_the_import_names_the_wait_folder_beside_the_kept_figures(tmp_path, monk
     romfs.mkdir(parents=True)
     import_all.wait_folder([str(romfs)])
     assert os.environ[par.WAIT_ENV] == os.path.join(str(tmp_path), 'game', '.setup-cache', 'memory')
+
+
+def test_diamonds_importer_names_the_same_wait_folder(tmp_path, monkeypatch):
+    """Owner 12-31 "Yes": an install with Diamond's files is covered too; its models go into the install's assets, or beside into .setup-cache."""
+    import bdsp_import, par
+    install = tmp_path / 'game'
+    monkeypatch.setenv(par.WAIT_ENV, '')
+    bdsp_import.wait_beside(str(install / 'assets'))
+    assert os.environ[par.WAIT_ENV] == '', 'no .setup-cache: nothing is named'
+    (install / '.setup-cache').mkdir(parents=True)
+    for assets in (install / 'assets', install / '.setup-cache' / 'bdsp-made' / 'assets'):
+        monkeypatch.setenv(par.WAIT_ENV, '')
+        bdsp_import.wait_beside(str(assets))
+        assert os.environ[par.WAIT_ENV] == str(install / '.setup-cache' / 'memory')
