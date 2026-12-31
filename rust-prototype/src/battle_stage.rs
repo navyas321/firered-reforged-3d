@@ -185,6 +185,8 @@ pub(super) struct StageState {
     /// The colour past a cave arena's rock wall in this battle (`wall_colour`).
     behind: Option<Color>,
     spawned: bool,
+    /// The home view moves over when who stands changes, or a line begins or ends to be told (camera_glide, BUG-5e1a7c5a).
+    home_glide: super::camera_glide::Glide<HomeSubject>,
     /// The battle's place was settled (at its first frame): the world where the player stands (`world`) or the far stage (BS-1).
     decided: bool,
     /// The frame of the strip of the world the battle stands on; None on the far stage.
@@ -1249,10 +1251,33 @@ fn told_from_home(made: Option<&firered_native_prototype::made_move::Made>) -> b
     made.is_some_and(|m| !m.places_camera() && m.view.is_none())
 }
 
+/// What the home view is told from: whether something is told (still) or the battle waits (turning), each Pokemon's height while it
+/// stands, and how many are left.
+#[derive(PartialEq, Debug)]
+pub(super) struct HomeSubject(bool, [Option<i32>; 2], usize);
+
+fn home_subject(telling: bool, stood: [Option<battle_seen::Body>; 2], left: usize) -> HomeSubject {
+    HomeSubject(telling, stood.map(|b| b.map(|b| (b.top * 100.).round() as i32)), left)
+}
+
 /// Which of home's two views shows the moment: while something is told (a line that names an act, a falling bar) home as it
 /// stands, while the battle only waits the slow turn from it.
 fn from_home((still, turning): ((Vec3, Vec3), (Vec3, Vec3)), telling: bool) -> (Vec3, Vec3) {
     if telling { still } else { turning }
+}
+
+/// A question or a list stands over the battle (the team chooser, "Use next POKéMON?", a move to forget, the BAG): the view under
+/// it stands as it is (BUG-5e1a7c5a: a new angle every few seconds behind a standing YES/NO; Let's Go's list lies over the
+/// standing view and the same view stands when it closes).
+fn question_stands(screen: &battle_screen::Screen) -> bool {
+    screen.team.is_some() || screen.use_next.is_some() || !screen.learn.is_empty() || screen.bag.is_some()
+}
+
+/// A side of the battle has nobody left on the stage (`gone`: fainted or caught): from the faint to the next Pokemon, or to the
+/// end, the standing view holds (BUG-5e1a7c5a; Let's Go shows 'fainted!' and the Exp. from that one view). Not the Safari Game,
+/// which has no Pokemon of the player's at all.
+fn side_down(gone: &[bool; 4], count: usize, safari: bool) -> bool {
+    (usize::from(safari)..2).any(|side| (side..count).step_by(2).all(|b| gone[b]))
 }
 
 /// What the waiting clips are fitted by: the heights of all, who STANDS, and the battle's shape and window. A new key, a new fit.
@@ -2429,6 +2454,7 @@ pub(super) fn camera(
     if !on {
         *latched = Default::default();
         state.wait = Default::default();
+        state.home_glide = Default::default();
         if let Some((part, seen)) = state.measure.end() {
             say_measured(&state, layout.double, &part, seen);
         }
@@ -2669,6 +2695,14 @@ pub(super) fn camera(
         // stand before it (the view inside the blades at 'Wild METAPOD fainted!', BUG-5e1a7c3b).
         let left: Vec<(Vec3, f32)> = (0..layout.count()).filter(|b| !director.player.gone[*b]).map(|b| (real.battler(b), heights[b])).collect();
         (eye, look) = home_of_those_left(state.outdoor.as_mut(), frame, (eye, look), home.0, &left, layout.count());
+        let subject = home_subject(!director.player.waiting_views_play(), stood.as_ref().map(|(near, far, ..)| [*near, *far]).unwrap_or_default(), left.len());
+        (eye, look, _) = state.home_glide.step(subject, (eye, look, battle_seen::HOME_FOV), dt, false);
+        // The way over is not the view that was tried for tall grass: what stands before the winner from here is not drawn.
+        if left.len() < layout.count() {
+            if let Some(o) = state.outdoor.as_mut() {
+                o.clear_before(frame, eye, &left);
+            }
+        }
     }
     if camera_measure::on() {
         let moving = director.player.look.as_ref().map(|l| l.move_id.as_str());
@@ -2687,7 +2721,7 @@ pub(super) fn camera(
     // A made move whose file places no camera is seen from the home view for its length (D-1725): a close waiting clip, or the
     // side view, would leave its pieces out of sight or across the lens.
     let held = director.player.look.as_ref().filter(|l| l.delay <= 0.).and_then(|l| firered_native_prototype::made_move::plays(&l.move_id, l.charging).map(|m| m.seen_by(l.side)));
-    if let (Some(((eye, look), _)), true) = (home, told_from_home(held)) {
+    if let (Some(_), true) = (home, told_from_home(held)) {
         let shown: Vec<(Vec3, f32)> = (0..layout.count()).filter(|b| !director.player.gone[*b]).map(|b| (real.battler(b), heights[b])).collect();
         let (eye, look) = home_on_field(state.outdoor.as_mut(), frame, (eye, look), &shown);
         *camera.0 = Transform::from_translation(world(over_lawn(eye, BATTLE_NEAR, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
@@ -2730,8 +2764,9 @@ pub(super) fn camera(
         let StageState { wait, wait_clips, wait_ok, .. } = &mut *state;
         wait.spot = spot;
         // (and only while the battle waits: its clock stands while a turn is told)
-        let may = director.player.waiting_views_play();
-        // (home first, then the clips in turn)
+        let may = director.player.waiting_views_play() && !side_down(&director.player.gone, layout.count(), screen.battle.safari.is_some());
+        // (home first, then the clips in turn; under a question their clocks stand)
+        let dt = if question_stands(&screen) { 0. } else { dt };
         state.at_home = if may && !event { state.at_home + dt } else { 0. };
         let turn = layout.double || state.at_home >= HOME_FIRST_SECS;
         let StageState { wait, wait_clips, wait_ok, .. } = &mut *state;
@@ -3561,6 +3596,31 @@ impl Outdoor {
         found
     }
 
+    /// The tall grass between `eye` (the stage's own frame) and each of `shown` (feet in the world, height) is not drawn: a view
+    /// on its way from one place to another passes where none was tried (BUG-5e1a7c3b). Only where the line to the middle of the
+    /// body runs low enough for blades to stand in it.
+    fn clear_before(&mut self, frame: Frame, eye: Vec3, shown: &[(Vec3, f32)]) {
+        let from = frame.from_stage(eye);
+        let mut cells = Vec::new();
+        for (feet, height) in shown {
+            let to = *feet + Vec3::Y * (height * 0.5);
+            let steps = (from.distance(to) * 32.).ceil().max(1.) as u32;
+            for i in 0..=steps {
+                let p = from.lerp(to, i as f32 / steps as f32);
+                if p.y - feet.y < GRASS_HIGH {
+                    cells.push((p.x.round() as i32, p.z.round() as i32));
+                }
+            }
+        }
+        cells.sort_unstable();
+        cells.dedup();
+        for at in self.sight.grass_on(&cells) {
+            if !self.cleared.contains(&at) {
+                self.cleared.push(at);
+            }
+        }
+    }
+
     /// The view `k` of the way through an ease (`blend`, in the stage's own frame). It plays only if every step of it passes the
     /// one test for each of `shown`; else the camera cuts at its middle.
     fn eased(&mut self, frame: Frame, k: f32, shown: &[(Vec3, f32)], blend: &dyn Fn(f32) -> (Vec3, Vec3)) -> (Vec3, Vec3) {
@@ -3683,6 +3743,9 @@ fn home_of_those_left(outdoor: Option<&mut Outdoor>, frame: Frame, view: (Vec3, 
     }
     home_on_field(outdoor, frame, still, left)
 }
+
+/// No blade of the tall grass stands higher than this over the ground, in cells.
+const GRASS_HIGH: f32 = 1.5;
 
 /// The faces a battle out of doors is asked against: every zone's model and every piece as it stands, none ever taken away, and
 /// each tuft of tall grass as a block on its cell.
@@ -4447,6 +4510,43 @@ pub(super) fn hud_style(
 
 #[cfg(test)]
 mod tests {
+    /// OWNER 12-30: at a battle's end the camera cuts. The foe fainting (it stands no longer), and a line beginning to be told,
+    /// are moved over to, not cut to.
+    #[test]
+    fn a_question_or_a_list_over_the_battle_holds_the_view() {
+        let mut screen = battle_screen::Screen::new(false);
+        assert!(!question_stands(&screen), "under the move buttons the waiting views play");
+        screen.bag = Some(Default::default());
+        assert!(question_stands(&screen));
+        screen.bag = None;
+        screen.use_next = Some(battle_screen::UseNext { cursor: 0, answer: None, first: 0, shift: false });
+        assert!(question_stands(&screen));
+    }
+
+    #[test]
+    fn after_a_faint_the_standing_view_holds() {
+        assert!(!side_down(&[false; 4], 2, false));
+        assert!(side_down(&[false, true, false, false], 2, false), "the wild one has fainted: no new angle through the Exp.");
+        assert!(side_down(&[true, false, false, false], 2, false), "and one's own, through the question");
+        assert!(!side_down(&[false, true, false, false], 4, false), "a double with one of two left goes on");
+        assert!(side_down(&[false, true, false, true], 4, false));
+        assert!(!side_down(&[true, false, false, false], 2, true), "the Safari Game has no Pokemon of the player's");
+    }
+
+    #[test]
+    fn home_is_moved_over_to_when_who_stands_changes() {
+        let body = |top: f32| super::battle_seen::Body { feet: [0.; 3], reach: 0.3, top };
+        let both = super::home_subject(false, [Some(body(0.7)), Some(body(1.4))], 2);
+        assert_ne!(both, super::home_subject(false, [Some(body(0.7)), None], 1), "a faint");
+        assert_ne!(both, super::home_subject(true, [Some(body(0.7)), Some(body(1.4))], 2), "a line begins to be told");
+        let mut glide = crate::camera_glide::Glide::default();
+        let (from, to) = (bevy::math::Vec3::new(1., 2., 4.), bevy::math::Vec3::new(-3., 1., 2.));
+        glide.step(both, (from, from, 0.7), 1. / 60., false);
+        let gone = super::home_subject(false, [Some(body(0.7)), None], 1);
+        let first = glide.step(gone, (to, to, 0.7), 1. / 60., false);
+        assert!(first.0.distance(from) < from.distance(to) / 15., "{first:?}");
+    }
+
     /// BUG-5e1a7bb6 (program 98): under the move buttons RED stood alone for three seconds. A waiting clip was judged from its eye told
     /// from the stage's origin against bodies standing in the world, 4000 m off: whichever way the clip looked decided it.
     #[test]
@@ -5606,6 +5706,33 @@ mod tests {
         assert!(o.sight.sees(eye, &stands, &[], &[], o.floor, &[]), "seen from {eye}");
         assert_eq!(home_of_those_left(Some(&mut o), Frame::STAGE, still, still, &[winner[0], winner[0]], 2), still, "both stand: the view as it was");
         assert_eq!(home_of_those_left(None, Frame::STAGE, still, still, &winner, 2), still, "the arena keeps its view");
+    }
+
+    /// BUG-5e1a7c3b with the view's way over (BUG-5e1a7c5a): the grass is tried for the view it ends on, not for the way there,
+    /// and after a faint the view passed through blades. At every step no tuft stands uncleared before the winner.
+    #[test]
+    fn no_grass_stands_before_the_winner_while_the_view_moves_over() {
+        use super::{Frame, Outdoor, Sight, STAGE};
+        let mut sight = Sight::default();
+        let tufts: Vec<Vec3> = (-4..=4).flat_map(|x| (1..=4).map(move |z| STAGE + Vec3::new(x as f32, 0., z as f32))).collect();
+        for at in &tufts {
+            let v = |dx: f32, y: f32| [at.x + dx, STAGE.y + y, at.z];
+            sight.add_grass(&[[v(-0.5, 0.), v(0.5, 0.), v(0.5, 1.4)], [v(-0.5, 0.), v(0.5, 1.4), v(-0.5, 1.4)]], *at, STAGE);
+        }
+        let mut o = Outdoor { tall: [0.7; 2], watching: Vec::new(), eases: Default::default(), sight, floor: STAGE.y, seen: Default::default(), cleared: Vec::new() };
+        let winner = [(STAGE, 1.)];
+        let (from, to) = (STAGE + Vec3::new(-4., 0.8, 5.), STAGE + Vec3::new(4., 0.8, 5.));
+        for i in 0..=30 {
+            let eye = from.lerp(to, i as f32 / 30.);
+            o.clear_before(Frame::STAGE, eye, &winner);
+            let line = STAGE + Vec3::Y * 0.5;
+            for k in 1..40 {
+                let p = eye.lerp(line, k as f32 / 40.);
+                let on = tufts.iter().find(|t| (t.x.round(), t.z.round()) == (p.x.round(), p.z.round()));
+                assert!(on.is_none_or(|t| o.cleared.contains(t)), "a tuft at {on:?} before him from {eye}");
+            }
+        }
+        assert!(o.cleared.len() < tufts.len(), "not the whole field");
     }
 
     /// A battle on four grass cells: their tufts are not drawn while it lasts and all are drawn again after it.
