@@ -85,6 +85,12 @@ def wear(e, slots):
     stretch(slide, two)
     if slide != [[1.0, 1.0, 0.0, 0.0]] * 2:
         e['slide'] = slide
+    laid(e, slide, two, places, middle)
+
+
+def laid(e, slide, two, places, middle):
+    """Where each of a mesh's two pictures (`two`, their slots) begins and how far by chance: `places` and `middle` in the same
+    order as they are, `slide` their times and slides."""
     # About the middle: the reading starts half of what the times add before the corner, in the exported picture's own measure.
     at, chance = [[0.0, 0.0], [0.0, 0.0]], [[0.0, 0.0], [0.0, 0.0]]
     for i, (k, s) in enumerate(zip(slide, two)):
@@ -285,6 +291,10 @@ def shifted(e, seen, map_, slots=(), unnamed=()):
     slide = [list(k) for k in e.get('slide') or [[1.0, 1.0, 0.0, 0.0]] * 2][::-1]
     stretch(slide, (seen, map_))
     e['slide'] = slide
+    if 'mesh' in e:
+        # (a picture's start, chance and middle go with it as the two change places: BUG-5e1a7bfe, D-2360 B)
+        turned = lambda pair, none: [*pair, none, none][:2][::-1]
+        laid(e, slide, (seen, map_), turned(e.get('places') or [], {}), turned(e.get('middle') or [], False))
     third = next((s for s in slots if s.get('slot') == 2), None)
     if third is None and not any(k == 2 for k, _id in unnamed):
         return
