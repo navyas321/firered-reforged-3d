@@ -82,10 +82,10 @@ pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32, own: Op
     Anchor { pos: at.to_array(), yaw }
 }
 
-/// What a move's set or model sized by a body is times: the Pokemon's battle size where its file says one, else the height it is
-/// drawn at, and no more than 1.
+/// A body's size for a move's set or model sized by it: the Pokemon's battle size where its file says one, else the height it is
+/// drawn at. Whole: made_move.rs holds it to 1 but for DIG's earth (`effect_size`).
 fn effect_measure(height: f32, battle: Option<f32>) -> f32 {
-    battle.unwrap_or(height).min(1.)
+    battle.unwrap_or(height)
 }
 
 /// How many times larger we draw a body than Let's Go's battle does (`battle_drawn`, none without it).
@@ -2510,8 +2510,8 @@ mod tests {
         assert_eq!(body_beside(0.63, None), 1.);
     }
         assert_eq!(effect_measure(0.63, Some(0.81)), 0.81);
-        assert_eq!(effect_measure(1.37, Some(1.19)), 1.0);
-        assert_eq!(effect_measure(2.2, Some(2.8)), 1.0);
+        assert_eq!(effect_measure(1.37, Some(1.19)), 1.19);
+        assert_eq!(effect_measure(2.2, Some(2.8)), 2.8);
         assert_eq!(effect_measure(0.63, None), 0.63);
         // the camera's measure stays the drawn height
         assert_eq!((body_measure(0.63), body_measure(1.37)), (0.63, 1.37));

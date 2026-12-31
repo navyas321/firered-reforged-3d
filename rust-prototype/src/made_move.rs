@@ -1115,6 +1115,10 @@ pub fn body_size(anchor: &dyn Fn(usize, u32) -> Anchor, who: usize) -> f32 {
 fn effect_size(anchor: &dyn Fn(usize, u32) -> Anchor, who: usize) -> f32 {
     anchor(who.min(1), SIZE | BATTLE).pos[1].min(1.)
 }
+/// DIG's own earth sets (move 91): they follow the whole battle size, up as well as down, where `effect_size` holds every other
+/// set to 1. No word of the file tells them apart, so they are named. Real frames: Let's Go's heap is about 1.4 times GOLEM's
+/// width and about 1.5 of CLEFAIRY's heights (D-2298).
+const DIGS_EARTH: &str = "ew091_";
 /// The game's number for the mouth.
 const MOUTH: u32 = 2;
 /// A trainer's waist, in the game's units (Brilliant Diamond places the far point of the ball's light at 120).
@@ -2811,7 +2815,9 @@ impl Made {
     /// What a place record's set or model and its offset are times. By its body where the file says so (`effect_size`); else, in a
     /// Let's Go file, by how much larger we draw the body than Let's Go's battle does, its metres being for that one (BUG-5e1a7ba6).
     fn measure(&self, p: &Step, stood: &Stood, anchor: &dyn Fn(usize, u32) -> Anchor) -> f32 {
-        if p.by_size != 0 {
+        if p.by_size != 0 && self.steps.iter().any(|s| s.what == "particle" && s.handle == p.handle && s.file.starts_with(DIGS_EARTH)) {
+            anchor(p.who.min(1), SIZE | BATTLE).pos[1]
+        } else if p.by_size != 0 {
             effect_size(anchor, p.who)
         } else {
             stood.beside.filter(|_| self.lets_go()).map_or(1., |b| b[p.who.min(1)])
@@ -8120,6 +8126,28 @@ mod by_size_tests {
         let (plain, sized) = (of(0), of(1));
         assert!((sized.size[0] - plain.size[0] * 0.5).abs() < 1e-4, "{} of {}", sized.size[0], plain.size[0]);
         assert!((plain.pos[2] - 8.).abs() < 1e-4 && (sized.pos[2] - 7.).abs() < 1e-4, "{} {}", plain.pos[2], sized.pos[2]);
+    }
+
+    /// DIG's heap (BUG-5e1a7c27) is as large as its digger: CLEFAIRY's, GOLEM's and RHYDON's battle sizes are 0.74, 1.30 and 1.46.
+    /// At size 1 the heap is 1.03 m across (a ring of radius 0.30 m of rocks 0.43 m wide), so theirs are 0.76, 1.34 and 1.50 m.
+    #[test]
+    fn digs_earth_follows_a_large_body_as_well_as_a_small_one() {
+        let heap = |file: &str, battle: f32| {
+            let m = Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":60,"end":60,"steps":[{{"at":0,"to":60,"do":"particle","handle":1,"file":"{file}"}},
+                {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":16,"pos":[0,0,0],"by_size":1}},
+                {{"at":0,"to":0,"do":"particle_scale","handle":1,"scale":[2,2,2]}}]}},
+                "files":{{"{file}":[{{"count":1,"every":100,"duration":1,"life":100,"size":[20,20,20]}}]}}}}"#
+            ))
+            .expect("the made-up move reads");
+            m.sprites(10., move |who, node| if node & SIZE != 0 { Anchor { pos: [0., battle, 0.], yaw: 0. } } else { anchor(who, node) }).remove(0).size[0]
+        };
+        let one = heap("ew091_in_ground.ptcl", 1.);
+        for battle in [0.74_f32, 1.30, 1.46] {
+            let across = 1.03 * heap("ew091_in_ground.ptcl", battle) / one;
+            assert!((across - 1.03 * battle).abs() < 1e-3, "{battle}: {across} m");
+        }
+        assert!((heap("ew094_hit.ptcl", 1.46) - heap("ew094_hit.ptcl", 1.)).abs() < 1e-4, "another move's set keeps the hold of 1");
     }
 
     /// Where the file sizes a set by the body, a small body shrinks it and a large one does not enlarge it: the factor is the dex
