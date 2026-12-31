@@ -1087,21 +1087,24 @@ def _u_at(points, x, y, z):
 
 
 def test_a_cave_s_picture_reads_one_value_where_two_faces_meet():
-    """u goes by each point's own place along its side's level edge, counted from its crest (design cave-corners 12-28): a hip's two
-    faces read one value at each of its points, so the picture runs on over an outer turn; an inside corner's faces, which start at one
-    point, still differ; a straight wall rises by its own cells."""
-    shapes, points = _meshed(*(['.' * 6] * 2 + ['..##..'] * 2 + ['.' * 6] * 2))
+    """u goes by each point's own place along its side's level edge (design cave-corners 12-28). The turns run round (rule R, D-2312:
+    this test demanded the square hip and the valley's two sides until then): an outer turn's upright lines each read one value, so
+    the picture runs on round it and into the straight wall on both sides; an inner turn's fan runs CHORDS pieces and each still reads
+    two values or more; a straight wall rises by its own cells."""
+    shapes, points = _meshed(*(['.' * 8] * 2 + ['..####..'] * 4 + ['.' * 8] * 2))
     sides = shapes['course_cave']
-    assert len(sides) == 16 and sum(len({left[-1], right[-1]}) == 1 for left, right in sides) == 8
-    for foot, crest in (((2, 0, 2), (2.5, 1, 2.5)), ((4, 0, 2), (3.5, 1, 2.5)), ((2, 0, 4), (2.5, 1, 3.5)), ((4, 0, 4), (3.5, 1, 3.5))):
-        hips = [s for s in sides for line in s if tuple(line[0]) == foot and tuple(line[-1]) == crest]
-        assert len(hips) == 2, foot
-        ends = [_u_at(points, *foot), _u_at(points, *crest)]
-        assert len(ends[0]) == 1 and ends[0] != ends[1], (foot, ends)
+    for x, z, cx, cz in ((2, 2, 3, 3), (6, 2, 5, 3), (2, 6, 3, 5), (6, 6, 5, 5)):
+        turn = [s for s in sides if all(min(x, cx) - 1e-3 <= p[0] <= max(x, cx) + 1e-3 and min(z, cz) - 1e-3 <= p[2] <= max(z, cz) + 1e-3
+                                        for line in s for p in line)]
+        assert len(turn) == made_ground.CHORDS, (x, z, turn)
+        for side in turn:
+            for line in side:
+                ends = [_u_at(points, *line[0]), _u_at(points, *line[-1])]
+                assert len(ends[0]) == 1 and len(ends[1]) == 1, (line, ends)
     shapes, points = _meshed('######', '######', '##..##', '##..##', '######', '######')
     for x, z in ((2, 2), (4, 2), (2, 4), (4, 4)):
         fan = [s for s in shapes['course_cave'] if tuple(s[0][0]) == (x, 0, z) == tuple(s[1][0])]
-        assert len(fan) == 2, (x, z)      # each of their triangles holds two values or more: below
+        assert len(fan) == made_ground.CHORDS, (x, z)      # each of their triangles holds two values or more: below
     for quad in zip(*[iter(points)] * 4):
         if len({p[:3] for p in quad}) == 3:
             for corners in (quad[:3], (quad[0], quad[2], quad[3])):
@@ -1259,7 +1262,10 @@ def test_a_cave_wall_stepping_one_cell_across_and_one_down_has_one_level_top_and
             if all(t >= -1e-9 for t in turns) or all(t <= 1e-9 for t in turns):
                 return True
         return False
-    cells = ((1.5, 1.5), (2.5, 1.5), (2.5, 2.5), (3.5, 2.5), (3.5, 3.5), (4.5, 3.5), (4.5, 4.5), (5.5, 4.5), (5.5, 5.5), (6.5, 5.5))
+    # each step is a bend that runs round (rule R, design 2.4, D-2312): its top lies 0.3 to 0.7 from the cell's inner corner, so the
+    # point asked is the top's middle there, 0.5 from that corner, no longer the cell's middle (0.71 from it)
+    r = 0.5 * math.sqrt(0.5)
+    cells = ((1.5, 1.5), (2 + r, 2 - r), (3 - r, 2 + r), (3 + r, 3 - r), (4 - r, 3 + r), (4 + r, 4 - r), (5 - r, 4 + r), (5 + r, 5 - r), (6 - r, 5 + r), (6.5, 5.5))
     assert not [c for c in cells if not covers(*c)]
 
 def test_three_heights_meeting_at_a_corner_leave_no_hole_in_the_low_rock(monkeypatch):
