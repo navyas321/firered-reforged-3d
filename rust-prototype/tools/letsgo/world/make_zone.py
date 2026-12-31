@@ -3903,7 +3903,10 @@ def seated(zone, room, solid, world, name, log):
     needed |= {(x, z) for x0, z0, x1, z1 in layer.get('named', []) for x in range(x0, x1 + 1) for z in range(z0, z1 + 1)}
     order = sorted(solid)
     boxes = [(room[i]['at'][0], room[i]['at'][2], *solid[i]) for i in order]
-    moves, shut, left = through.clear(cells, boxes, needed, outline(cells), doors)
+    # who FireRed seats keeps his seat under him: moved off his walked cell it stood in the table and he sat in the air (BUG-5e1a7c51)
+    sat = {tuple(t['cell']) for t in zone.get('spots', []) if t.get('event') in layer.get('sits', ())}
+    stays = {k for k, (x, z, _, _) in enumerate(boxes) if (math.floor(x), math.floor(z)) in sat}
+    moves, shut, left = through.clear(cells, boxes, needed, outline(cells), doors, stays)
     room, floored_ = list(room), set()
     for k, (dx, dz) in moves.items():
         i = order[k]
