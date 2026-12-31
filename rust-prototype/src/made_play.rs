@@ -472,6 +472,12 @@ fn stage_drawn(in_world: bool, pipelines_idle: bool, since: &mut Option<u64>, ca
     pipelines_idle && card.done_since(*since.get_or_insert(card.extracts))
 }
 
+/// Whether a shot told as an offset on the battle's view loses the one who acts, whom that view holds whole. The offsets are Let's
+/// Go's, whose view stands farther back: from ours 2 m forward put the eye in the user's own shell (BUG-5e1a7c58: RAGE, BLIZZARD).
+fn offset_loses_user(home: View, moved: View, user: Stand) -> bool {
+    battle_sight::holds_whole(home, user) && !battle_sight::holds_whole(moved, user)
+}
+
 /// The views a move's cut is judged by: where it starts and where it ends; from the battle's own view (`from_home`) by its end
 /// alone. That start is not the move's to choose, and the user large before it refused every step that goes to the foe past him
 /// (SUPER FANG's bite seen from behind RATICATE, BUG-5e1a7c3c).
@@ -483,6 +489,25 @@ fn judged(from_home: bool, from: View, to: View) -> Vec<View> {
 mod moves_stage_tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
+
+    #[test]
+    fn a_model_before_the_lens_stands_ahead_of_the_camera() {
+        let camera = Transform::from_xyz(3., 2., 5.).looking_at(Vec3::new(3., 2., 0.), Vec3::Y);
+        let fang = || made_move::Model { handle: 9, file: "t".into(), pos: [0., 0., 0.1], rot: [0., std::f32::consts::PI, 0.], scale: [1.; 3], clip: 0, secs: None, light: None, lens: true };
+        assert!(model_place(&fang(), &camera).translation.distance(Vec3::new(3., 2., 4.9)) < 1e-4);
+        assert_eq!(model_place(&made_move::Model { lens: false, ..fang() }, &camera).translation, Vec3::new(0., 0., 0.1));
+    }
+
+    /// BUG-5e1a7c58: BLIZZARD's offset (50 cm up, 2 m on) from our nearer view ran the eye into LAPRAS.
+    #[test]
+    fn an_offset_shot_that_loses_the_one_who_acts_is_not_taken() {
+        let user = Stand { feet: Vec3::ZERO, height: 2.5, radius: 1. };
+        let home = View { eye: Vec3::new(0., 2., 6.), look: Vec3::new(0., 1.2, 0.), lens: 40. };
+        let on = |by: f32| View { eye: home.eye + Vec3::new(0., 0.5, -by), look: home.look, lens: 30. };
+        assert!(battle_sight::holds_whole(home, user), "the user is whole in the battle's own view");
+        assert!(offset_loses_user(home, on(4.), user), "4 m on, into it");
+        assert!(!offset_loses_user(home, View { lens: 40., ..home }, user), "the view itself");
+    }
     use bevy::ecs::world::World;
 
     #[test]
@@ -820,6 +845,17 @@ fn laid_along(way: Vec3) -> Quat {
     Quat::from_mat3(&Mat3::from_cols(side, way, side.cross(way)))
 }
 
+/// Where an effect model stands: in the world, or before the lens (as `through_lens` puts a screen particle), turned with the camera.
+fn model_place(m: &made_move::Model, camera: &Transform) -> Transform {
+    let turn = Quat::from_euler(EulerRot::YXZ, m.rot[1], m.rot[0], m.rot[2]);
+    let [x, y, z] = m.pos;
+    let (translation, rotation) = match m.lens {
+        true => (camera.translation + camera.rotation * Vec3::new(x, y, -z), camera.rotation * Quat::from_rotation_y(std::f32::consts::PI) * turn),
+        false => (Vec3::from(m.pos), turn),
+    };
+    Transform { translation, rotation, scale: Vec3::from(m.scale) }
+}
+
 fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye: Quat) -> Transform {
     let [wide, long] = s.size;
     let back = eye * Vec3::Z;
@@ -1074,10 +1110,20 @@ pub(super) fn draw(
     let pose = |shot: Option<Shot>| shot_pose(shot, &still, (eye, eye + forward * AHEAD_M, lens));
     // With no shot of its own, a shake moves the battle's camera (both ends of the lerp are that one).
     if m.holds_camera(frame) {
-        let (mut from, mut to) = (pose(at.from), pose(at.to));
+        let lifted = |(eye, look, lens): (Vec3, Vec3, f32), high: f32| (eye + Vec3::Y * high, look + Vec3::Y * high, lens);
+        let (mut from, mut to) = (lifted(pose(at.from), at.lift[0]), lifted(pose(at.to), at.lift[1]));
         // A shot with a nearer body across it gives way: the file's other camera, the shot turned about whom it is placed by,
         // the battle's own view; each of the first two is also asked of the faces about the battle. Chosen once, at the cut.
         let mut turn = None;
+        // (an offset on the battle's own view is not turned: where it would lose the one who acts, the view stands as it is)
+        if let (Some(stage), Some(shot)) = (standing.as_deref(), at.to.filter(|s| s.own)) {
+            if let Some((_, user)) = stage.bodies.iter().find(|(n, _)| *n == Some(sides[shot.who.min(1)])) {
+                let view = |(eye, look, lens): (Vec3, Vec3, f32)| View { eye, look, lens: lens.to_degrees() };
+                if cut.hold((sides, at.from, at.to), || if offset_loses_user(view(pose(None)), view(to), *user) { Taken::Home } else { Taken::Stands }) == Taken::Home {
+                    (from, to) = (pose(None), pose(None));
+                }
+            }
+        }
         if let (Some(stage), Some(shot)) = (standing.as_deref(), at.to.filter(|s| !s.own)) {
             let named = if shot.who < 2 { [sides[shot.who]; 2] } else { sides };
             let of = |b: usize| stage.bodies.iter().find(|(n, _)| *n == Some(b)).map(|(_, s)| *s);
@@ -1090,7 +1136,7 @@ pub(super) fn draw(
                     let others: Vec<Stand> = stage.bodies.iter().filter(|(n, _)| n.is_none_or(|n| !named.contains(&n))).map(|(_, s)| *s).collect();
                     let bodies: Vec<Stand> = stage.bodies.iter().map(|(_, s)| *s).collect();
                     let clip = judged(at.from.is_none(), view(from), view(to));
-                    let pair = other(at.to).map(|o| judged(at.from.is_none(), view(pose(other(at.from).or(Some(o)))), view(pose(Some(o)))));
+                    let pair = other(at.to).map(|o| judged(at.from.is_none(), view(lifted(pose(other(at.from).or(Some(o))), at.lift[0])), view(lifted(pose(Some(o)), at.lift[1]))));
                     // (whom the file's own view has whole, another view must have whole and unhidden too)
                     let cast: Vec<Stand> = [a, b].into_iter().filter(|one| clip.iter().all(|v| battle_sight::holds_whole(*v, *one))).collect();
                     let open = battle_sight::Sight::default();
@@ -1105,7 +1151,7 @@ pub(super) fn draw(
                     Taken::Stands => {}
                     Taken::Pair => {
                         if let Some(o) = other(at.to) {
-                            (from, to) = (pose(other(at.from).or(Some(o))), pose(Some(o)));
+                            (from, to) = (lifted(pose(other(at.from).or(Some(o))), at.lift[0]), lifted(pose(Some(o)), at.lift[1]));
                         }
                     }
                     // (from the battle's own view the turn grows with the glide: its start stands)
@@ -1163,7 +1209,7 @@ pub(super) fn draw(
     let on_screen = stage_drawn(in_the_world, pipelines.is_none_or(|p| p.0), &mut in_since, card.as_deref().copied().unwrap_or_default());
     move_stage.0 = arena_leaves(stage.arena_gone, on_screen, &mut left, look.serial);
     for s in standing {
-        let place = Transform { translation: Vec3::from(s.pos), rotation: Quat::from_euler(EulerRot::YXZ, s.rot[1], s.rot[0], s.rot[2]), scale: Vec3::from(s.scale) };
+        let place = model_place(&s, &camera.0);
         match models_up.iter_mut().find(|(_, was, _)| was.handle == s.handle && was.file == s.file) {
             Some((entity, mut was, mut transform)) => {
                 c.entity(entity).try_insert(made_light::Lit(s.light));
