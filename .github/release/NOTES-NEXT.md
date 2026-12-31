@@ -56,3 +56,4 @@ The light at a cave's way out, boulders, ledges and rock walls look as they shou
 - People watching a battle keep out of a move's view.
 - With the camera turned, the sea meets in one piece: no line across the water, no sea bed showing through and no sky at its corner.
 - Going into a house, its door opens as you step in.
+- After a battle, nobody starts talking until the field has lit up again.
