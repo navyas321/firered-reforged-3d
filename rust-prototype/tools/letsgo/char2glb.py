@@ -539,9 +539,10 @@ def pose_locals(bones, bind, anim, frame):
 
 def world_matrices(bones, locs):
     """Every joint's world matrix from its local (translation, rotation, scale), the way Let's Go's rigs are authored
-    (Maya's segment scale compensate, which Let's Go's joints use: a joint's scale is not handed down to its children's
-    own size). A joint's linear part is its parent's turn (without any scale) times its own turn times its own scale;
-    a child's offset from its parent is scaled by the parent's scale (BL-3241). With no scale on any joint this is
+    (Maya's segment scale compensate, which Let's Go's joints use: a joint's scale is not handed down to the own size of a
+    child that holds it back). Such a child's linear part is its parent's without the parent's own scale, times its own
+    turn times its own scale; a child that does not (`own_scale` False, BUG-5e1a7c13) takes the parent's whole. A child's
+    offset from its parent is scaled by the parent's scale either way (BL-3241). With no scale on any joint this is
     the plain product of the local matrices."""
     n = len(bones)
     done = {}
@@ -551,9 +552,9 @@ def world_matrices(bones, locs):
             turn = trs_matrix((0, 0, 0), q, (1, 1, 1))[:3, :3]
             par = bones[i]['parent']
             if 0 <= par < n and par != i:
-                lin_p, turn_p, pos_p = w(par)
+                lin_p, base_p, pos_p = w(par)
                 pos = pos_p + lin_p @ np.array(t, dtype=float)
-                turn = turn_p @ turn
+                turn = (base_p if bones[i].get('own_scale', True) else lin_p) @ turn
             else:
                 pos = np.array(t, dtype=float)
             done[i] = (turn * np.array(s, dtype=float)[None, :], turn, pos)
@@ -1439,7 +1440,7 @@ def rest_as_standing(materials, standing):
 
 def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, flip_v=True, size_rule=None, walk_floor_pct=None,
             stand=False, battle_clips=None, shiny=False, max_raise_m=0.10, files=None, shiny_out=None, measured=None, travels=False, hide=(),
-            ride=False, programs=None):
+            ride=False, programs=None, hand_down=False):
     """stand: a person or a thing (the people's import, PM-2): the model is raised or lowered so its usual lowest point in
     its standing clip (Idle; the bind pose for a thing with no clip) is on the floor, when it is more than
     STAND_TOLERANCE_M off it (D-318). Not used for a Pokemon (MR-8), whose floor is set by the height rules below."""
@@ -1455,7 +1456,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     lift}), for the call that writes the shiny one: taken when the shiny model is of the same shape, else it is measured itself."""
     global CURRENT_PACK, CURRENT_EYE_STEPS, CURRENT_EYE_CLOSED, CURRENT_SLIDE, CURRENT_FLIP_V
     given = dict(scale=scale, texdir=texdir, clips=clips, target_height=target_height, flip_v=flip_v, size_rule=size_rule,
-                 walk_floor_pct=walk_floor_pct, stand=stand, battle_clips=battle_clips, max_raise_m=max_raise_m, hide=hide, ride=ride)
+                 walk_floor_pct=walk_floor_pct, stand=stand, battle_clips=battle_clips, max_raise_m=max_raise_m, hide=hide, ride=ride,
+                 hand_down=hand_down)
     CURRENT_PACK = os.path.basename(pack)[:-6]
     # files: the pack's files when the caller has read them already (a kind's three conversions read its pack once); read here otherwise
     files = gfpak.read(pack) if files is None else files
@@ -1487,6 +1489,10 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
         clips.pop('Throw', None)
     g = GLB()
     bones = m['bones']
+    # A move's model gets its scales as its file says, joint by joint. A Pokemon's and a person's joints all hold them back,
+    # as they are drawn today: their unflagged ones are places that effects are tied to.
+    if not hand_down:
+        bones = [dict(b, own_scale=True) for b in bones]
     bind = []
     for b in bones:
         q = quat_xyz(*b['rot'])
@@ -1513,7 +1519,11 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     for i, b in enumerate(bones):
         p = b['parent']
         if 0 <= p < len(bones) and p != i and p in scaled:
-            g.j['nodes'][i]['translation'] = [float(s) * float(v) for s, v in zip(bones[p]['scale'], b['trans'])]
+            if b.get('own_scale', True):
+                g.j['nodes'][i]['translation'] = [float(s) * float(v) for s, v in zip(bones[p]['scale'], b['trans'])]
+            else:       # it takes the scale: it hangs from the node that has it
+                g.j['nodes'][p]['children'].remove(i)
+                g.j['nodes'][helper[p]].setdefault('children', []).append(i)
     ibm = [np.linalg.inv(x) for x in world_matrices(bones, bind)]
     flat = [v for mtx in ibm for v in mtx.T.flatten()]   # column-major
     ibm_view = g.view(struct.pack('<%df' % len(flat), *flat))
@@ -1871,7 +1881,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
         names = list(a['bones'])
         for i, b in enumerate(bones):
             p = b['parent']
-            if b['name'] not in a['bones'] and 0 <= p < len(bones) and p != i and p in scaled and (a['bones'].get(bones[p]['name']) or {}).get('scale'):
+            if b['name'] not in a['bones'] and b.get('own_scale', True) and 0 <= p < len(bones) and p != i and p in scaled and (a['bones'].get(bones[p]['name']) or {}).get('scale'):
                 names.append(b['name'])
         for bname in names:
             if bname not in index: continue
@@ -1883,7 +1893,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 target = helper[ni] if (path == 'scale' and ni in helper) else ni
                 if path == 'translation' and bname == 'Origin' and keys and not travels:   # a scene's own motion says where its person goes
                     keys = [(f, (0.0, v[1], 0.0)) for f, v in keys]   # in-place locomotion
-                if path == 'translation' and par in scaled and 0 <= par < len(bones) and par != ni:
+                if path == 'translation' and bones[ni].get('own_scale', True) and par in scaled and 0 <= par < len(bones) and par != ni:
                     # The offset is scaled by the parent's scale (its track, else its bind scale), every frame.
                     pb = bones[par]
                     if psc:
