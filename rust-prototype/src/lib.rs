@@ -5064,7 +5064,8 @@ mod tests {
             let there = start.offset(way_in);
             for (map, at, b, to_map, to) in [("pallet", there, behavior, "route1", start), ("route1", start, back_behavior, "pallet", there)] {
                 let m = w.maps.iter_mut().find(|m| m.id == map).unwrap();
-                m.behaviors[(at.1 * m.width + at.0) as usize] = b;
+                let i = m.index(at);
+                m.behaviors[i] = b;
                 m.warps.push(Warp { at, map: to_map.to_string(), to, source_index: 0, to_indoor: None });
             }
             let mut g = Game::new(&w, "pallet");
