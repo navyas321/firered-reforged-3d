@@ -21,6 +21,7 @@ import made_ground
 import made_ice
 import made_tiled
 import made_water
+import mips
 import make_zone
 
 # a set of dress2 -> its bundle (the zone table, plan-bdsp section 7); turnback: the room shape Turnback Cave repeats
@@ -367,6 +368,68 @@ def apart_floor(world, name, zone, pieces, mesh_of, picture_of, cells=None):
     return out
 
 
+def lit_walls(world, name, zone, pieces, mesh_of, picture_of):
+    """{a first-dress wall row, as written: the row with its wall picture lifted} of the zone `name`, where the set's floor leaves the walls
+    under FireRed's own wall-over-floor ratio of the place's tileset (dress.json `wall_over_floor`) by more than a tenth: Tanoby Key's stood
+    at 0.65 of its second floor where FireRed's is 0.96 (BUG-5e1a7c6d). No pixel goes past 255."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        want = json.load(f)['wall_over_floor'].get(zone.get('tileset'))
+    listed = next((f for f in (os.path.join(world, 'models', name + end) for end in ('.letsgo.json', '.json')) if os.path.isfile(f)), None)
+    if not want or zone.get('kind') != 'cave' or not listed:
+        return {}
+    with open(listed, encoding='utf-8') as f:
+        rows = [p for p in json.load(f).get('pieces', []) if p.get('dress') == 'wall' and not state(p)]
+    if not rows:
+        return {}
+    material, _ = floor_of(zone, pieces, mesh_of)
+    light = lambda rgb: 0.2126 * rgb[..., 0].mean() + 0.7152 * rgb[..., 1].mean() + 0.0722 * rgb[..., 2].mean()
+    floor = light(numpy.asarray(shown(dict(material, ground=True), picture_of)[0].convert('RGB'), float))
+    out = {}
+    for row in rows:
+        with open(os.path.join(world, row['model']), 'rb') as f:
+            data = f.read()
+        length = struct.unpack_from('<I', data, 12)[0]
+        j, rest = json.loads(data[20:20 + length]), data[20 + length:]
+        slots = [w for m in j.get('materials', []) for w in m.get('extras', {}).get('lg_world', {}).get('maps', ())
+                 if w['slot'] == 'CliffTex01' and w.get('texture', -1) >= 0]
+        changed = {}      # texture -> the lifted picture's image
+        for w in slots:
+            texture = j['textures'][w['texture']]
+            if w['texture'] in changed:
+                continue
+            source = texture.get('source', next(iter(texture.get('extensions', {}).values()), {}).get('source'))
+            with open(os.path.normpath(os.path.join(world, 'pieces', j['images'][source]['uri'])), 'rb') as f:
+                pixels = mips.rgba(f.read()).astype(float)
+            now = light(pixels) / floor
+            if now >= want - 0.1:
+                continue
+            gain = min(want * floor / light(pixels), 255 / pixels[..., :3].max())
+            pixels[..., :3] *= gain
+            folder = tempfile.mkdtemp()
+            try:
+                Image.fromarray(numpy.round(pixels).clip(0, 255).astype(numpy.uint8), 'RGBA').save(os.path.join(folder, 'lit_wall.png'))
+                uri = make_zone.Pictures(world, folder).uri('lit_wall', j['samplers'][texture['sampler']])
+            finally:
+                shutil.rmtree(folder, ignore_errors=True)
+            changed[w['texture']] = len(j['images'])
+            j['images'].append(dict(uri='../' + uri, mimeType=j['images'][source]['mimeType'], name='lit_wall'))
+        if not changed:
+            continue
+        for number, image in changed.items():
+            texture = j['textures'][number]
+            if 'source' in texture:
+                texture['source'] = image
+            for extension in texture.get('extensions', {}).values():
+                extension['source'] = image
+        head = json.dumps(j, separators=(',', ':')).encode()
+        head += b' ' * (-len(head) % 4)
+        data = data[:8] + struct.pack('<I', 20 + len(head) + len(rest)) + struct.pack('<I', len(head)) + data[16:20] + head + rest
+        model = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+        make_zone.write(os.path.join(world, model), data)
+        out[json.dumps(row, sort_keys=True)] = dict(row, model=model)
+    return out
+
+
 def as_model(drawn, picture_of, folder):
     """(model, settings) as gfbmdl.load and make_materials.settings give them, of `built`'s surfaces; its pictures written into `folder`."""
     names = list(dict.fromkeys(m['name'] for m, *_ in drawn))
@@ -491,7 +554,7 @@ APART = ('sand', 'plank', 'pale')
 # the sets whose one floor is brown earth, and the first dresses whose floor is stone: no such set lays its floor there (design
 # cave-floor-kinds G3; D-2137: else Let's Go's). FireRed draws no earth in a pale or blue cave
 EARTH = ('ruin_hall', 'turnback', 'stark', 'spear_pillar')
-STONE = ('cave_seafoam', 'cave_navel')
+STONE = ('cave_seafoam', 'cave_navel', 'cave_dotted')
 
 
 def apart_kinds(zone):
@@ -762,7 +825,8 @@ def make(world, name, scene, log=print):
         data, _ = make_zone.zone_glb(model, settings, make_zone.Pictures(world, folder), 'piece', {'piece': (0, 0, zone['width'], zone['height'])})
         make_zone.write(os.path.join(world, 'models', name + '.glb'), data)
         undressed(world, name, door, facade, shell, {} if door else dict(state_floors(world, name, zone, pieces, mesh_of, picture_of),
-                  **({} if shell else apart_floor(world, name, zone, pieces, mesh_of, picture_of, cells))),
+                  **({} if shell else dict(apart_floor(world, name, zone, pieces, mesh_of, picture_of, cells),
+                                                      **lit_walls(world, name, zone, pieces, mesh_of, picture_of)))),
                   keep=frozenset() if door or shell else cells)
     finally:
         shutil.rmtree(folder, ignore_errors=True)

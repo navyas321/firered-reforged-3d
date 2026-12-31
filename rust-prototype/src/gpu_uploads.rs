@@ -82,6 +82,18 @@ impl GpuUploads {
         !self.render_side || (self.extracts >= since + 2 && !self.busy && self.unprepared == 0 && self.unmade == 0 && self.held_back == 0)
     }
 
+    /// What a way through's darkness waits for: what a player's game waits for. `unprepared` and `unmade` are counted by a test run's
+    /// watch alone (a player's game has them 0): there they are printed (`upload_words`) and hold no darkness, so a film's black is a
+    /// player's black. A still still waits for them (`done_since`).
+    pub fn lifts_since(&self, since: u64) -> bool {
+        !self.render_side || (self.extracts >= since + 2 && !self.busy && self.held_back == 0)
+    }
+
+    /// The report's counters as the darkness's log line names them, when nothing else of the place is waited for.
+    pub fn upload_words(&self) -> String {
+        format!("upload: unmade {}, held_back {}{}", self.unmade, self.held_back, if self.busy { ", busy" } else { "" })
+    }
+
     /// `done_since`, and nothing shown is still loading: what a smoke's step waits for after a key (the key is read by the frame it was
     /// pressed in, so the report two extracts later has seen what it did).
     pub fn settled_since(&self, since: u64) -> bool {
@@ -420,6 +432,13 @@ mod tests {
         assert!(!GpuUploads { render_side: true, extracts: 12, held_back: 5, ..default() }.done_since(10), "meshes still held back");
         // A shown mesh whose pipeline is not made was not drawn: the frame is not the picture.
         assert!(!GpuUploads { render_side: true, extracts: 12, unmade: 1, ..default() }.done_since(10), "a pipeline not made yet");
+        // The darkness does not wait for what only a test run's watch counts: with the watch on it answers as a player's game.
+        let watched = GpuUploads { render_side: true, extracts: 12, unmade: 4, unprepared: 3, loading: 2, ..default() };
+        assert!(watched.lifts_since(10) && !watched.done_since(10), "the watch holds no lift, and a still still waits");
+        assert!(!at(11, false).lifts_since(10) && !at(12, true).lifts_since(10), "extracted and prepared, as a player's");
+        assert!(!GpuUploads { render_side: true, extracts: 12, held_back: 5, ..default() }.lifts_since(10));
+        assert_eq!(watched.upload_words(), "upload: unmade 4, held_back 0");
+        assert_eq!(GpuUploads { busy: true, held_back: 5, ..watched }.upload_words(), "upload: unmade 4, held_back 5, busy");
         // A step after a key also waits for what is still loading; a still does not (its own wait is the uploads').
         let loading = GpuUploads { render_side: true, extracts: 12, loading: 2, ..default() };
         assert!(loading.done_since(10) && !loading.settled_since(10), "a picture of the screen not loaded yet");

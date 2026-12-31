@@ -4857,7 +4857,7 @@ def test_dotted_hole_stands_pale_as_fire_red_s_does():
     """FireRed draws it in Navel Rock's tiles but in pale grey stone: by the tiles' cave set its floor was Cerulean Cave's dark blue-green."""
     for floor in ('1f', 'b1f', 'b4f', 'sapphire_room'):
         zone = dict(kind='cave', zone='dotted_hole_' + floor, tileset='navel_rock')
-        assert make_zone.dress_kind(zone) == 'cave_seafoam', floor
+        assert make_zone.dress_kind(zone) == 'cave_dotted', floor
     assert make_zone.dress_kind(dict(kind='cave', zone='navel_rock_1f', tileset='navel_rock')) == 'cave_navel'
 
 
@@ -8470,6 +8470,31 @@ def test_firered_s_rubble_is_four_small_stones_of_the_place_s_own_rock():
         else:
             assert set(small) == {(donor, None, True)}, small
         assert len(small) == 8, small
+
+
+
+@pytest.mark.parametrize('kind, donor, wall, wall_mean, brightest, floor_light, tileset', [
+    ('cave_seafoam', 'r020d0101', 'cliff001_01_r020d01', (68, 111, 130), 183, 184.1, 'seafoam_islands'),      # Icefall
+    ('cave_dotted', 't004d0103', 'cliff001_01_t004d01', (90, 90, 90), 0, 184.1, 'navel_rock')])      # the Dotted Hole, on Seafoam's floor
+def test_an_added_cave_s_wall_is_within_a_tenth_of_fire_red_s_own_ratio(tmp_path, monkeypatch, kind, donor, wall, wall_mean, brightest, floor_light, tileset):
+    """BUG-5e1a7c6d: the Dotted Hole's and Icefall's walls stood at 0.56 of their floor where FireRed's white wall is 0.99 and 0.79."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    rock = table['kinds'][kind]['rock']
+    pewter = (114, 117, 122)
+    assert rock['material'] == 'cliff001_01' and rock['from'] == donor
+    (tmp_path / 'world/zones').mkdir(parents=True)
+    for name in ('town003', 'r020d0101'):
+        (tmp_path / 'world/zones' / (name + '.json')).write_text(json.dumps(dict(source=dict(pack='a/' + name))))
+    theirs = folder(tmp_path / 'theirs', cliff01_01_area03=(*pewter, 255), rock01_02_area03=(113, 113, 113, 255), **{wall: (*wall_mean, 255)})
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (None, None, theirs))
+    cave = folder(tmp_path / 'cave', **{wall: (*wall_mean, 255)})
+    make_zone.skinned('romfs', str(tmp_path / 'world'), str(tmp_path), cave, rock['skin'])
+    r, g, b = make_zone.Image.open(os.path.join(cave, wall + '.png')).getpixel((0, 0))[:3]
+    ratio = (0.2126 * r + 0.7152 * g + 0.0722 * b) / floor_light
+    assert ratio == pytest.approx(table['wall_over_floor'][tileset], abs=0.1), ratio
+    if brightest:      # no pixel of the donor's own picture is clipped
+        assert all(row['gain'] * brightest <= 255 for row in table['skins'][rock['skin']])
 
 
 def test_a_worn_patch_is_one_ragged_mark_two_cells_wide_with_a_soft_edge_and_no_hole():

@@ -152,7 +152,9 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
                     "placing" if not_placed > 0 => format!("{not_placed} pieces not placed"),
                     "zone" if !room_up && !lines.is_empty() => lines,
                     "zone" if zone_left > 0 => format!("{zone_left} pieces not placed"),
-                    _ => String::new(),
+                    "scene_files" => String::new(),
+                    // (nothing of the place left to name: the render side's report)
+                    _ => uploads.upload_words(),
                 };
                 fade.last = Some((i, what));
             }
@@ -249,7 +251,7 @@ fn placed_and_up(not_placed: usize, placed_at: &mut Option<u64>, uploads: &super
         return false;
     }
     let at = *placed_at.get_or_insert(uploads.extracts);
-    uploads.done_since(at)
+    uploads.lifts_since(at)
 }
 
 /// The end of the frame that started the darkness: it has been drawn, the new place may be built in the next frame.
