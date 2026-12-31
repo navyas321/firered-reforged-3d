@@ -71,5 +71,68 @@ fn the_reveal_waits_until_the_arena_and_the_battlers_stand() {
     assert!(!held(&mut app, 0.1), "it all stands");
     app.world_mut().get_mut::<Character>(foe).expect("the foe").ready = false;
     assert!(held(&mut app, 0.1));
-    assert!(!held(&mut app, FIELD_HOLD_MAX), "a battle never waits for good");
+    assert!(held(&mut app, FIELD_HOLD_MAX + 2.), "a model still coming is waited for, however long");
+    app.world_mut().get_mut::<Character>(foe).expect("the foe").failed = true;
+    assert!(!held(&mut app, 0.1), "one that has failed is passed over");
+}
+
+/// BUG-5e1a7c72: the lawn's pipelines were still being made when ten seconds had passed, and a whole turn was played over a
+/// battle with no ground. No time lifts the cover over a piece that is still coming.
+#[test]
+fn a_ground_that_comes_after_twelve_seconds_is_not_revealed_ahead_of_it() {
+    let mut app = App::new();
+    app.add_plugins(bevy::asset::AssetPlugin::default()).init_asset::<Scene>().init_resource::<Director>().init_resource::<super::super::title_gate::PipelinesIdle>()
+        .init_resource::<Time<Real>>().add_systems(Update, hold_reveal);
+    let ready = app.world_mut().resource_mut::<Assets<Scene>>().add(Scene::new(bevy::ecs::world::World::new()));
+    app.world_mut().spawn((StagePart, SceneRoot(ready)));
+    let held = |app: &mut App, seconds: f32| {
+        app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs_f32(seconds));
+        app.update();
+        app.world().resource::<Director>().player.hold_reveal
+    };
+    for second in 0..12 {
+        assert!(held(&mut app, 1.), "second {second}");
+    }
+    app.world_mut().resource_mut::<super::super::title_gate::PipelinesIdle>().0 = true;
+    assert!(!held(&mut app, 0.1), "the ground has come");
+}
+
+#[test]
+fn a_ground_that_failed_to_load_is_revealed_and_named() {
+    use bevy::asset::LoadState;
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default(), bevy::scene::ScenePlugin)).init_resource::<Director>().add_systems(Update, hold_reveal);
+    let gone: Handle<Scene> = app.world().resource::<AssetServer>().load("no-such-arena.scn.ron");
+    app.world_mut().spawn((StagePart, SceneRoot(gone.clone())));
+    for _ in 0..600 {
+        app.update();
+        if matches!(app.world().resource::<AssetServer>().load_state(&gone), LoadState::Failed(_)) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(matches!(app.world().resource::<AssetServer>().load_state(&gone), LoadState::Failed(_)), "the made-up file fails");
+    app.update();
+    assert!(!app.world().resource::<Director>().player.hold_reveal, "a file that will not come is not waited for");
+    let line = late_line(&["letsgo/battle/btl_N_grass.glb".to_string(), "the render pipelines".to_string()], 3.2);
+    assert!(line.contains("3 s") && line.contains("btl_N_grass") && line.contains("render pipelines"), "{line}");
+}
+
+/// The arena's pictures are read beside its scene, not as part of it: a ground whose picture is on its way is not drawn.
+#[test]
+fn a_ground_whose_picture_is_still_loading_is_not_revealed() {
+    use super::super::letsgo_material::{FieldMaterial, LgExt, LgSeen};
+    use bevy::ecs::system::RunSystemOnce;
+    let mut app = App::new();
+    app.add_plugins(bevy::asset::AssetPlugin::default()).init_asset::<Scene>().init_asset::<Image>().init_asset::<FieldMaterial>().init_resource::<Director>();
+    let ready = app.world_mut().resource_mut::<Assets<Scene>>().add(Scene::new(bevy::ecs::world::World::new()));
+    let arena = app.world_mut().spawn((StagePart, SceneRoot(ready))).id();
+    // asked for, and no update has run to answer it
+    let coming: Handle<Image> = app.world().resource::<AssetServer>().load("fx/the-lawn.png");
+    let mut lawn = FieldMaterial { base: StandardMaterial::default(), extension: LgExt::default() };
+    lawn.base.base_color_texture = Some(coming);
+    let lawn = app.world_mut().resource_mut::<Assets<FieldMaterial>>().add(lawn);
+    app.world_mut().spawn((MeshMaterial3d(lawn), LgSeen, ChildOf(arena)));
+    app.world_mut().run_system_once(hold_reveal).expect("the hold runs");
+    assert!(app.world().resource::<Director>().player.hold_reveal);
 }

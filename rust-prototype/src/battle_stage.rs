@@ -4238,6 +4238,11 @@ type OwnField = (With<super::zone_scene::ZonePiece>, Without<super::zone_scene::
 /// The longest the reveal waits for a field or an arena whose files are in and that still is not on the screen (seconds).
 const FIELD_HOLD_MAX: f32 = 10.;
 
+/// Stub.
+fn late_line(_late: &[String], _waited: f32) -> String {
+    String::new()
+}
+
 /// Holds the reveal of the stage until every scene of it, and of the field it stands on, is in (or has failed: a battle never
 /// waits for a file that will not come). A battle begun as the game started showed its first line over plain sky for six seconds.
 #[allow(clippy::too_many_arguments)]
