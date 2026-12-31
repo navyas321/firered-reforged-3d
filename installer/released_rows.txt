@@ -196,6 +196,7 @@ letsgo_effects/effects-sky-and-rays
 letsgo_effects/effects-soft-distance
 letsgo_effects/effects-status-conditions
 letsgo_effects/effects-strips-draw-no-card
+letsgo_effects/effects-switched-off-pictures
 letsgo_effects/letsgo_effects-1
 letsgo_effects/letsgo_effects-2
 letsgo_effects/meltan-and-melmetal-cry
@@ -981,6 +982,7 @@ letsgo_scenery/water-under-a-roof-is-water
 letsgo_scenery/wet-cut-leaves-standing-pieces
 letsgo_scenery/wet-cut-past-the-edge-and-floor-under-water
 letsgo_world/a-house-pokemons-iris-pictures
+letsgo_world/a-keyed-row-turns-its-own-cells
 letsgo_world/added-caves-rock-box
 letsgo_world/added-caves-rock-whole
 letsgo_world/added-cliffs
@@ -1001,6 +1003,7 @@ letsgo_world/added-stairs-whole-climb
 letsgo_world/added-step-sounds
 letsgo_world/added-tops-no-stray-corner
 letsgo_world/added-water-rocks
+letsgo_world/altering-sand-patch
 letsgo_world/arrow-floor-met
 letsgo_world/badge-lines-at-posts
 letsgo_world/ball-seen-whole
@@ -1040,6 +1043,7 @@ letsgo_world/camera-reads-reds-back
 letsgo_world/camera-slides
 letsgo_world/can-on-its-bin
 letsgo_world/case-keeps-its-back
+letsgo_world/cave-apart-grounds
 letsgo_world/cave-boulders-by-wall
 letsgo_world/cave-floor-no-leaves
 letsgo_world/cave-floor-one-soil-order
@@ -1061,8 +1065,12 @@ letsgo_world/cave-rock-spots
 letsgo_world/cave-side-ways-cut
 letsgo_world/cave-wall-picture-own-size
 letsgo_world/cave-walls-are-rock
+letsgo_world/cave-walls-foot-on-the-floor
+letsgo_world/cave-walls-one-cell-flat-top
 letsgo_world/cave-walls-whole-courses
+letsgo_world/cave-way-out-light
 letsgo_world/cave-way-south-leans
+letsgo_world/cave-way-up-mouth
 letsgo_world/caves-only-way
 letsgo_world/center-front-clear
 letsgo_world/center-journal-read
@@ -1119,6 +1127,7 @@ letsgo_world/ember-stair-lies
 letsgo_world/ember-terrace
 letsgo_world/even-side-beside-ways
 letsgo_world/everyone-shows
+letsgo_world/exit-mat-clear-of-the-wall
 letsgo_world/faces-last
 letsgo_world/fall-foam-and-ripple
 letsgo_world/fall-foot-flat
@@ -1129,6 +1138,7 @@ letsgo_world/fall-water
 letsgo_world/falls-band-bent
 letsgo_world/falls-foam-soft
 letsgo_world/falls-reach-their-sides
+letsgo_world/ferns-stand-at-a-wood-s-feet
 letsgo_world/ferry-deck-every-run
 letsgo_world/ferry-house-deck
 letsgo_world/ferry-roof-low
@@ -1164,6 +1174,7 @@ letsgo_world/gate-wall-things-clear-of-columns
 letsgo_world/gates-and-walks-off-hidden-items
 letsgo_world/gates-off-walked-ways
 letsgo_world/gates-past-who-stands
+letsgo_world/gates-shut-where-lets-go-s-stone-lies
 letsgo_world/gates-stand-on-the-cells-they-shut
 letsgo_world/gem-stone-is-a-flat-socket
 letsgo_world/gem-stone-stands-in-its-room
@@ -1195,7 +1206,9 @@ letsgo_world/hung-clear-of-shelves
 letsgo_world/hung-over-counters
 letsgo_world/ice-toward-eye
 letsgo_world/ice-veins-light
+letsgo_world/icefall-growth
 letsgo_world/icefall-ice-boulders
+letsgo_world/icefall-pillar-caps
 letsgo_world/icefall-snow-high-ground
 letsgo_world/island-shelf-stands-on-its-cell
 letsgo_world/item-behind-water
@@ -1249,6 +1262,7 @@ letsgo_world/lorelei-house-peach-tiles
 letsgo_world/lorelei-room
 letsgo_world/lorelei-sits
 letsgo_world/lost-cave-rocks-in-the-corner
+letsgo_world/lost-cave-side-niche
 letsgo_world/lost-cave-yellow-patch
 letsgo_world/low-house-before-a-door
 letsgo_world/low-wall-top-plain
@@ -1364,6 +1378,7 @@ letsgo_world/route19-swimmers-open-water
 letsgo_world/route19-trainer-order
 letsgo_world/route20-people-keep-their-side
 letsgo_world/rows-boulders-and-the-aide
+letsgo_world/ruby-pools-tanoby-sand
 letsgo_world/ruin-valley-notch
 letsgo_world/safari-and-forest-way-sand
 letsgo_world/saffron-doorsteps-cerulean-seam
@@ -1376,6 +1391,8 @@ letsgo_world/sand-way-by-tile
 letsgo_world/sea-cliff-one-body
 letsgo_world/sea-cliff-tiers
 letsgo_world/sea-one-level-at-edges
+letsgo_world/sea-past-water-edges
+letsgo_world/sea-rocks-afloat
 letsgo_world/sea-rocks-in-water
 letsgo_world/sea-rocks-whole
 letsgo_world/seafoam-current-rate
@@ -1413,7 +1430,9 @@ letsgo_world/silph-door-step
 letsgo_world/silph-president
 letsgo_world/slanting-coast
 letsgo_world/sliding-card-pictures
+letsgo_world/small-things-on-level-ground
 letsgo_world/snorlax-in-let-s-go-s-place
+letsgo_world/snow-heaps
 letsgo_world/soft-holes
 letsgo_world/soft-soil-cards
 letsgo_world/stair-edges
@@ -1424,6 +1443,7 @@ letsgo_world/still-models-joined
 letsgo_world/story-ways-open
 letsgo_world/straight-walls
 letsgo_world/summit-flank-falls
+letsgo_world/summit-floor
 letsgo_world/summit-open-sky
 letsgo_world/summit-rock-ring
 letsgo_world/summit-stair-lies
@@ -1436,6 +1456,7 @@ letsgo_world/switch-is-plate
 letsgo_world/tall-corner-caps
 letsgo_world/tall-corner-one-edge
 letsgo_world/tall-corners-shore
+letsgo_world/tall-corners-square
 letsgo_world/tanoby-cave-arena
 letsgo_world/tanoby-chambers-lit
 letsgo_world/tanoby-chambers-stone
@@ -1503,7 +1524,9 @@ letsgo_world/walled-mansion-3f
 letsgo_world/walls-in-one-run
 letsgo_world/walls-seen
 letsgo_world/walls-share-one-line
+letsgo_world/warehouse-computer-desks
 letsgo_world/warehouse-crate-stacks
+letsgo_world/warehouse-scripted-arrows
 letsgo_world/water-past-the-grid
 letsgo_world/water-plants-clear
 letsgo_world/waterfall-letsgo
@@ -1514,6 +1537,7 @@ letsgo_world/way-out-clear
 letsgo_world/ways-out-stand-open
 letsgo_world/ways-run-on
 letsgo_world/where-firered-has-them
+letsgo_world/who-firered-seats-sits
 letsgo_world/whole-posters
 letsgo_world/whole-trees-and-wood-feet
 letsgo_world/wind-head-not-drawn
