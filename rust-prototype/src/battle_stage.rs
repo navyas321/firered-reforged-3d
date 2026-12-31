@@ -1249,9 +1249,15 @@ const FOV_Y_DEGREES: f32 = WIDE_SINGLE.lens;
 /// How long home is watched before Let's Go's clips take their turn (ours: no file says).
 const HOME_FIRST_SECS: f32 = 4.;
 
-/// A made move whose file places no camera (only `camera_reset`, or none) and brings no view of its own.
+/// A made move that brings no view of its own: it is told from home, its camera steps laid on that view (`made_play`), and none of
+/// the stage's own shots runs under it (BUG-5e1a7c58: the side view and the give-way swung under RAGE and BLIZZARD).
 fn told_from_home(made: Option<&firered_native_prototype::made_move::Made>) -> bool {
-    made.is_some_and(|m| !m.places_camera() && m.view.is_none())
+    made.is_some_and(|m| m.view.is_none())
+}
+
+/// Under a made move told from home none of the stage's own shots runs, nor stands waiting for the move's end.
+fn shots_stand_down(side_k: &mut f32, move_k: &mut f32) {
+    (*side_k, *move_k) = (0., 0.);
 }
 
 /// What the drawn home view follows: whether something is told (still) or the battle waits (turning), and what it is told from (`told_from`).
@@ -2853,7 +2859,12 @@ pub(super) fn camera(
     // A made move whose file places no camera is seen from the home view for its length (D-1725): a close waiting clip, or the
     // side view, would leave its pieces out of sight or across the lens.
     let held = director.player.look.as_ref().filter(|l| l.delay <= 0.).and_then(|l| firered_native_prototype::made_move::plays(&l.move_id, l.charging).map(|m| m.seen_by(l.side)));
-    if let (Some(_), true) = (home, told_from_home(held)) {
+    let told = told_from_home(held);
+    if told {
+        let StageState { side_k, path, .. } = &mut *state;
+        shots_stand_down(side_k, &mut path.move_k);
+    }
+    if let (Some(_), true) = (home, told) {
         *camera.0 = Transform::from_translation(world(over_lawn(eye, BATTLE_NEAR, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection { fov: home_lens.unwrap_or(battle_seen::HOME_FOV), near: BATTLE_NEAR, far: 600., ..default() });
         return;
@@ -4942,6 +4953,32 @@ mod tests {
         one_view_to_the_end(then(fall(0), &["SNORLAX fainted!", "PLAYER is out of\nusable POKéMON!"], Beat::Return), None, "lost");
     }
 
+    /// BUG-5e1a7c3b's two cases the films still owe, on the beats a turn's events make: two falls one after the other, both of one
+    /// turn, and one's own last faint. One view from the first of the choice to the leaving.
+    #[test]
+    fn two_of_a_trainer_s_fall_one_after_the_other_and_no_view_starts_at_either_fall() {
+        use super::super::battle_director::turn_beats;
+        use firered_native_prototype::show::ShowEvent;
+        let faint = |side| ShowEvent::FaintAnimation { side };
+        let next = ShowEvent::SwitchInAnim { side: 1, name: "ZUBAT".into(), species: "ZUBAT".into(), level: 10, hp: 20, max: 20, status: 0, ball: 4, form: None };
+        one_view_to_the_end(turn_beats(&[faint(1), next, faint(1)], true, "", true), None, "two of a trainer's");
+    }
+
+    #[test]
+    fn both_fall_in_one_turn_and_the_view_that_stood_is_kept() {
+        use super::super::battle_director::turn_beats;
+        use firered_native_prototype::show::ShowEvent;
+        let faint = |side| ShowEvent::FaintAnimation { side };
+        one_view_to_the_end(turn_beats(&[faint(1), faint(0)], true, "", true), None, "the foe, then one's own");
+    }
+
+    #[test]
+    fn one_s_own_last_falls_and_the_view_stands_to_the_leaving() {
+        use super::super::battle_director::turn_beats;
+        use firered_native_prototype::show::ShowEvent;
+        one_view_to_the_end(turn_beats(&[ShowEvent::FaintAnimation { side: 0 }], true, "", true), None, "one's own last");
+    }
+
     #[test]
     fn fled_the_view_stands_from_got_away_to_the_black() {
         use super::super::battle_director::Beat;
@@ -4976,6 +5013,18 @@ mod tests {
         assert!(!super::battle_seen::waiting_may_show(away, false, Some(near), None, None, &[], super::home_safe()), "no Pokemon stands in it");
     }
 
+    /// BUG-5e1a7c58: RAGE's records place the camera and are told from home all the same; a move that brings a view of its own is not.
+    #[test]
+    fn a_made_move_that_places_the_camera_is_told_from_home_too() {
+        use firered_native_prototype::made_move::Made;
+        let made = || Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":160,"steps":[
+            {{"at":0,"to":0,"do":"camera_reset"}},{{"at":25,"to":74,"do":"camera_pos","relative":1,"pos":[0,50,80],"look":[0,0,0],"fov":30}}]}},"files":{{}}}}"#)).unwrap();
+        assert!(super::told_from_home(Some(&made())));
+        let mut brought = made();
+        brought.view = Some(Default::default());
+        assert!(!super::told_from_home(Some(&brought)));
+    }
+
     /// Design 12-28 test 4: a made move with only `camera_reset`, and a bar's beat, are shown from home as it stands.
     #[test]
     fn a_move_with_no_camera_and_a_falling_bar_are_seen_from_home() {
@@ -4984,7 +5033,7 @@ mod tests {
         let reset = made(r#"{"at":0,"to":0,"do":"camera_reset"}"#);
         assert!(super::told_from_home(Some(&reset)), "a reset places no camera");
         let placed = made(r#"{"at":0,"to":0,"do":"camera_to","who":1,"node":5,"pos":[0,0,100],"look":[0,0,0]}"#);
-        assert!(!super::told_from_home(Some(&placed)));
+        assert!(super::told_from_home(Some(&placed)), "a made move that places the camera starts and ends at home too");
         let still = (bevy::math::Vec3::X, bevy::math::Vec3::Y);
         let turning = (bevy::math::Vec3::Z, bevy::math::Vec3::Y);
         assert_eq!(super::from_home((still, turning), true), still, "a bar falls in home as it stands");
@@ -6942,6 +6991,51 @@ mod model_piece_view_tests {
     use bevy::prelude::{Transform, Vec3};
 
     /// BONE CLUB's bone as its file places it (0.8 up, 2.5 m ahead of the target) stands inside the home view. The view a move's
+    /// BUG-5e1a7c0a (design/move-camera-carried-off-design-1231.md, rule 2): a wild GEODUDE's TACKLE. At the reset that ends the
+    /// BUG-5e1a7c54 (design/move-camera-carried-off-design-1231.md, rule 2): HARDEN's and SUCKER PUNCH's own resets showed the
+    /// battle's side view, two pictures at the start and a lurch and glide at the end.
+    #[test]
+    fn harden_s_first_picture_and_sucker_punch_s_end_are_home() {
+        use firered_native_prototype::made_move::Made;
+        let made = |end: u32, steps: &str| Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":{end},"steps":[{steps}]}},"files":{{}}}}"#)).unwrap();
+        let harden = made(130, r#"{"at":0,"to":0,"do":"camera_reset"},{"at":8,"to":8,"do":"camera_to","who":0,"node":15,"pos":[180,30,240],"look":[0,10,0],"by_size":1},{"at":130,"to":130,"do":"camera_reset"}"#);
+        let punch = made(99, r#"{"at":0,"to":0,"do":"camera_reset"},{"at":0,"to":0,"do":"camera_to","who":0,"node":15,"pos":[350,80,150],"look":[20,10,0],"by_size":1},{"at":26,"to":47,"do":"camera_to","who":1,"node":5,"pos":[250,20,350],"look":[20,10,0],"ease":7,"by_size":1},{"at":99,"to":99,"do":"camera_reset"}"#);
+        assert!(super::told_from_home(Some(&harden)) && super::told_from_home(Some(&punch)), "none of the stage's own shots runs under them");
+        let first = harden.camera(0.);
+        assert!(first.from.is_none() && first.to.is_none(), "the eye of the first picture is home's");
+        let last = punch.camera(99.);
+        assert!(last.to.is_none() && last.k == 1., "and at its end");
+    }
+
+    /// The side view that swung before a made move does not stand waiting and come back after it.
+    #[test]
+    fn a_shot_of_the_stage_s_own_does_not_outlast_a_made_move_told_from_home() {
+        let (mut side_k, mut move_k) = (0.8, 0.5);
+        super::shots_stand_down(&mut side_k, &mut move_k);
+        assert_eq!((side_k, move_k), (0., 0.));
+    }
+
+    /// target's shot the battle's side view, run under the move, showed through: RED's side from behind a HIKER, for two pictures.
+    #[test]
+    fn tackle_s_reset_shows_no_view_but_home() {
+        use firered_native_prototype::made_move::Made;
+        let m = Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":129,"steps":[
+            {{"at":20,"to":20,"do":"camera_reset"}},{{"at":20,"to":20,"do":"camera_to","who":0,"node":5,"pos":[230,80,-250],"look":[0,50,50],"fov":35,"ease":8,"by_size":1}},
+            {{"at":28,"to":41,"do":"move_to","who":0,"toward":0,"node":16,"offset":[0,0,50],"rate":100}},
+            {{"at":46,"to":70,"do":"camera_to","who":1,"node":5,"pos":[150,80,280],"look":[0,50,50],"ease":7,"by_size":1}},
+            {{"at":50,"to":61,"do":"move_to","who":0,"toward":0,"node":16,"offset":[0,0,100],"rate":100}},
+            {{"at":56,"to":56,"do":"attack_motion","who":0,"motion":32}},{{"at":64,"to":75,"do":"move_back","who":0}},
+            {{"at":120,"to":129,"do":"move_back","who":0}},{{"at":124,"to":124,"do":"camera_reset","ease":8}}]}},"files":{{}}}}"#)).unwrap();
+        assert!(super::told_from_home(Some(&m)), "none of the stage's own shots runs under it");
+        let target = m.camera(70.).to;
+        assert!(target.is_some());
+        for frame in 140..=258 {
+            let at = m.camera(frame as f32 / 2.);
+            let shown = if frame < 248 { at.to == target } else { at.to.is_none() && at.k == 1. };
+            assert!(shown, "frame {}: the target's shot until the reset, then home at once", frame as f32 / 2.);
+        }
+    }
+
     /// model piece is lost in is a close one by one Pokemon, not this one.
     #[test]
     fn the_home_view_holds_where_bone_club_stands_its_bone() {

@@ -1,6 +1,9 @@
 """A walked cell of a room whose middle lies in Let's Go's collision AND where play's camera shows nothing of the player is shut: Let's Go
 lets nobody stand at its middle, and RED standing there is gone behind the wall. The camera is the game's (dress.json `views`, which a test
-of the game's holds to its constants). A cell a door, a spot or a layer names, or one a way needs, stays."""
+of the game's holds to its constants). A cell a door, a spot or a layer names, or one a way needs, stays.
+
+So is one over whose middle a drawn thing lies at the body's height, though the camera still sees him: the foot of a bed, a counter or a
+kitchen drawn into the cell would stand round his legs (BUG-5e1a7c77)."""
 import json
 import math
 from pathlib import Path
@@ -13,6 +16,36 @@ import unseen
 # over the floor: what a line is drawn from to the eye (his middle, the point looked at, his cap); sight.py reads these names
 LOW, MIDDLE_LINE, TOP = json.loads((Path(__file__).parent / 'dress.json').read_text(encoding='utf-8'))['views']['lines']
 UNDRAWN = ('water', 'light', 'shadow', 'effect', 'mist')
+BODY = 0.2      # half a body's width: a thing drawn this near a cell's middle stands in whoever stands there
+STEPPED = 0.15      # what lies no higher over the floor than this is walked on: a carpet, a plate, a sill
+
+
+def _kept(polygon, height, over):
+    """The part of the polygon over (over=1) or under (-1) `height`."""
+    out = []
+    for n, p in enumerate(polygon):
+        q = polygon[(n + 1) % len(polygon)]
+        a, b = over * (p[1] - height), over * (q[1] - height)
+        if a >= 0:
+            out.append(p)
+        if a * b < 0:
+            out.append(p + (q - p) * (a / (a - b)))
+    return out
+
+
+def _off(polygon, x, z):
+    """How far (x, z) lies from the flat polygon: 0 inside it. A face seen edge on is a line."""
+    sides, least = [], math.inf
+    for n, (ax, az) in enumerate(polygon):
+        bx, bz = polygon[(n + 1) % len(polygon)]
+        dx, dz = bx - ax, bz - az
+        long = dx * dx + dz * dz
+        along = max(0.0, min(1.0, ((x - ax) * dx + (z - az) * dz) / long)) if long else 0.0
+        least = min(least, math.hypot(x - ax - along * dx, z - az - along * dz))
+        sides.append(dx * (z - az) - dz * (x - ax))
+    area = sum(polygon[n][0] * polygon[(n + 1) % len(polygon)][1] - polygon[(n + 1) % len(polygon)][0] * polygon[n][1] for n in range(len(polygon)))
+    inside = abs(area) > 1e-9 and (all(s >= 0 for s in sides) or all(s <= 0 for s in sides))
+    return 0.0 if inside else least
 
 
 def view_of(views, place):
@@ -48,6 +81,21 @@ class Room:
         self.x0, self.x1, self.z1 = t[:, :, 0].min(1), t[:, :, 0].max(1), t[:, :, 2].max(1)
         self.y0, self.y1, self.z0 = t[:, :, 1].min(1), t[:, :, 1].max(1), t[:, :, 2].min(1)
         self.near = {}
+
+    def stands_in(self, cell):
+        """Whether a face lies within BODY of the cell's middle somewhere between the floor it walks on and the top of a body."""
+        x, z = cell
+        heights = self.zone.get('heights')
+        floor = heights[z][x] / 100 if heights else 0.0
+        low, high, cx, cz = floor + STEPPED, floor + TOP, x + 0.5, z + 0.5
+        near = ((self.x0 <= cx + BODY) & (self.x1 >= cx - BODY) & (self.z0 <= cz + BODY) & (self.z1 >= cz - BODY)
+                & (self.y0 < high) & (self.y1 > low))
+        for k in np.nonzero(near)[0]:
+            face = [self.a[k], self.a[k] + self.e1[k], self.a[k] + self.e2[k]]
+            face = _kept(_kept(face, low, 1), high, -1)
+            if face and _off([(p[0], p[2]) for p in face], cx, cz) <= BODY:
+                return True
+        return False
 
     def covered(self, cell, pitch, boom, up):
         """Whether the line from `up` over the cell's floor to the eye goes through a face."""
@@ -121,14 +169,20 @@ def cells(zone, layers, drawn, views):
     pitch = pitch_of(room, sorted(walked), view, views)
     named = unseen.held(layers, zone) | {tuple(s['cell']) for s in zone.get('spots', [])}
     faced = _faced(layers, walked)      # what A is pressed on keeps a cell to press it from: the layers are written already (R15)
+    # a person is walked round, so no way past one may be shut either; a tree to cut or a boulder (`things`) goes and is walked through
+    people = {tuple(c) for layer in layers for k, c in layer.get('cells', {}).items() if k.startswith('npc:') and k not in layer.get('things', [])}
+    # and what a layer opens, lands on or gates is walked too: a way through one of them counts as a way
+    opened = {tuple(c) for layer in layers for key in ('open', 'land') for c in layer.get(key, [])}
+    opened |= {tuple(c) for layer in layers for gate in layer.get('gates', []) for c in gate['cells']}
+    barred = {tuple(b['cell']) for layer in layers for b in layer.get('blocked', [])} - opened      # a layer's own wall is no way
     shut = []
     for x, z in asked:
         own = boxed(zone.get('cameras', []), x + .5, z + .5) or (pitch, view[1])
-        if (x, z) in named or not all(room.covered((x, z), own[0], own[1], up) for up in (LOW, MIDDLE_LINE, TOP)):
+        if (x, z) in named or not (room.stands_in((x, z)) or all(room.covered((x, z), own[0], own[1], up) for up in (LOW, MIDDLE_LINE, TOP))):
             continue
         if any((x, z) in sides and not sides & (walked - {(x, z)}) for sides in faced):
             continue
-        if stood._pieces(walked - {(x, z)}) > stood._pieces(walked):
+        if any(stood._pieces(on - {(x, z)}) > stood._pieces(on) for on in ((walked | opened) - barred, (walked | opened) - barred - people)):
             continue
         walked.discard((x, z))
         rows[z][x] = '#'
