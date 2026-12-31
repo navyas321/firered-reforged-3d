@@ -1389,14 +1389,31 @@ STANDING_WAITS = ('fi01_wait', 'ba10_waitA', 'ba10_wait')
 FACE_KEYS = ('ColorUVTranslateU', 'ColorUVTranslateV')
 
 
-def part_extras(name, hidden, worn_off, field, battle):
+def part_shows(name, hidden, clips):
+    """{clip: [[seconds, shown]]}: where any clip shows or hides the part `name` otherwise than it stands (hidden where it is in
+    `hidden`), every clip that names it says so: a key where it changes, the first at the clip's start (what a part stands as differs
+    with the place: field, battle). A clip that names no such part leaves it as it stands."""
+    out, stands = {}, name not in hidden
+    for clip, (a, _) in (clips or {}).items():
+        keys = (a.get('shows') or {}).get(name) or ([(0, a['visible'][name])] if name in a.get('visible', {}) else [])
+        changes = [[round(f / float(a['fps']), 4), bool(shown)] for i, (f, shown) in enumerate(keys) if not i or shown != keys[i - 1][1]]
+        if changes:
+            out[clip] = changes
+    return out if any(shown != stands for changes in out.values() for _, shown in changes) else {}
+
+
+def part_extras(name, hidden, worn_off, field, battle, clips=None):
     """A mesh node's extras. hidden: the parts not drawn by default; worn_off: parts never drawn; field / battle: the visibility
-    {part: shown} of the FieldIdle / BattleIdle clip, None where the model has none."""
+    {part: shown} of the FieldIdle / BattleIdle clip, None where the model has none; clips: {name: (clip, speed)} the model holds,
+    whose own showing and hiding of the part is written as lg_shows (part_shows)."""
     out = dict(lg_hidden=True) if name in hidden else {}
     if name not in worn_off:
         for key, shown in (('lg_hidden_field', field), ('lg_hidden_battle', battle)):
             if shown is not None and (shown.get(name, True) is False) != (name in hidden):
                 out[key] = name not in hidden
+        shows = part_shows(name, hidden, clips)
+        if shows:
+            out['lg_shows'] = shows
     return out
 
 
@@ -1682,7 +1699,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             prims.append(dict(attributes=pa, indices=g.acc(poly['faces'], 'SCALAR', comp=5125, target=34963), material=mid))
         g.j['meshes'].append(dict(name=bones[grp['bone']]['name'], primitives=prims))
         node = dict(name='mesh_' + bones[grp['bone']]['name'], mesh=len(g.j['meshes']) - 1)
-        extras = part_extras(bones[grp['bone']]['name'], hidden, set(hide), field, battle)
+        extras = part_extras(bones[grp['bone']]['name'], hidden, set(hide), field, battle, clips)
         if extras:
             node['extras'] = extras
         if 'JOINTS_0' in attrs: node['skin'] = 0

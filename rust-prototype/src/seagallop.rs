@@ -87,11 +87,22 @@ pub fn sea_slide(east: bool, frame: u32) -> f32 {
     -course * WATER_PX as f32 * frame as f32 / 16.
 }
 
-/// The water the ferry throws: Let's Go's own of the S.S. ANNE (its churned water and its foam sheets), at the ferry's size, turned as
-/// she is (`turn`, a turn about the upright; 0 is bow west), on the sea at height `sea`.
-pub fn wake(ship: [f32; 3], turn: f32, sea: f32) -> [crate::world_effects::Placed; 2] {
-    use crate::ss_anne_scene::{sheen_effect, wake_effect};
-    [wake_effect(ship, turn, sea), sheen_effect(ship, turn)].map(|mut p| {
+/// Where the eye is along the course at frame `frame`: the sea lies still and the eye and the boat go, the sea passing as
+/// [`sea_slide`] says (its water reads its picture by its place in the world: a sheet that slid kept its picture still, BUG-5e1a7c7d).
+pub fn eye_along(east: bool, frame: u32) -> f32 {
+    -sea_slide(east, frame)
+}
+
+/// Where the boat is along the course: the eye's place and the ferry's own on the screen.
+pub fn boat_along(east: bool, frame: u32) -> Option<f32> {
+    ferry_x(east, frame).map(|x| (x - SCREEN_PX / 2) as f32 / 16. + eye_along(east, frame))
+}
+
+/// The water the ferry throws: Let's Go's own of the S.S. ANNE, its churned water and soft rings, at the ferry's size, turned as she is
+/// (`turn`, a turn about the upright; 0 is bow west), on the sea at height `sea`. Her two standing sheets are not thrown: cards made to
+/// be seen low from the quay, a white rectangle and a white line from this eye (BUG-5e1a7c7d).
+pub fn wake(ship: [f32; 3], turn: f32, sea: f32) -> [crate::world_effects::Placed; 1] {
+    [crate::ss_anne_scene::wake_effect(ship, turn, sea)].map(|mut p| {
         p.at = [ship[0] + (p.at[0] - ship[0]) * SHIP_SCALE, sea + (p.at[1] - sea) * SHIP_SCALE, ship[2] + (p.at[2] - ship[2]) * SHIP_SCALE];
         p.scale = [SHIP_SCALE; 3];
         p
@@ -295,13 +306,40 @@ mod tests {
         }
     }
 
-    /// The wake is Let's Go's water of the S.S. ANNE at the ferry's size: two effects of hers, their places and size halved, turned as
-    /// the ferry is.
+    /// BUG-5e1a7c7d: the harbour's water reads its picture by its place in the world, so the sheet lies still and the eye and the boat go:
+    /// on the screen nothing changes place, and the eye never reaches the sheet's end.
+    #[test]
+    fn the_sea_lies_still_and_the_picture_is_the_same() {
+        for east in [true, false] {
+            for frame in 1..TOTAL_FRAMES {
+                let eye = eye_along(east, frame);
+                assert!((eye + sea_slide(east, frame)).abs() < 1e-4, "frame {frame}: {eye}");
+                assert_eq!(boat_along(east, frame).is_some(), ferry_x(east, frame).is_some());
+                if let (Some(boat), Some(x)) = (boat_along(east, frame), ferry_x(east, frame)) {
+                    assert!((boat - eye - (x - SCREEN_PX / 2) as f32 / 16.).abs() < 1e-4, "frame {frame}: {boat} {eye}");
+                }
+                assert!(eye.abs() + 7.5 < SEA_HALF[0] as f32, "frame {frame}: the sheet runs out");
+            }
+        }
+    }
+
+    /// BUG-5e1a7c7d: her standing sheets, made to be seen low from the quay, were a white rectangle and a white line from the
+    /// crossing's high eye.
+    #[test]
+    fn the_crossings_wake_holds_nothing_that_stands() {
+        for turn in [0., std::f32::consts::PI] {
+            let placed = wake([-4000., 0., 4000.], turn, 0.);
+            assert!(!placed.is_empty() && placed.iter().all(|p| p.part == crate::world_effects::Part::Flowing), "{placed:?}");
+        }
+    }
+
+    /// The wake is Let's Go's water of the S.S. ANNE at the ferry's size: the flowing effect of hers, its places and size halved, turned
+    /// as the ferry is. (Not her standing one: it was the thing seen wrong on the crossing, BUG-5e1a7c7d.)
     #[test]
     fn the_wake_is_the_ships_own_water_at_the_ferrys_size() {
         let ship = [-4000., 0., 4000.];
         for turn in [0., std::f32::consts::PI] {
-            let full = [crate::ss_anne_scene::wake_effect(ship, turn, 0.), crate::ss_anne_scene::sheen_effect(ship, turn)];
+            let full = [crate::ss_anne_scene::wake_effect(ship, turn, 0.)];
             for (half, full) in wake(ship, turn, 0.).iter().zip(&full) {
                 assert_eq!((&half.name, half.turn, half.part, half.scale), (&full.name, turn, full.part, [SHIP_SCALE; 3]));
                 for a in 0..3 {
