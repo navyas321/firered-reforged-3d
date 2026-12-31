@@ -636,7 +636,7 @@ def test_a_clamped_part_picture_holds_its_edge_and_is_not_repeated():
     assert [repeated.getpixel((x, 0))[3] for x in range(6)] == [255, 255, 255, 0, 255, 255]
 
 
-def _steered(monkeypatch, controller, mode=0, envs=('cloud', 'grain'), wraps=(0, 2), floats=(), pictures=None):
+def _steered(monkeypatch, controller, mode=0, envs=('cloud', 'grain'), wraps=(0, 2), floats=(), pictures=None, system=()):
     """A made-up mesh-less part whose controller says `controller`'s lists, its material binding one picture per name of `envs`."""
     from types import SimpleNamespace
     import bdsp_unity
@@ -647,7 +647,7 @@ def _steered(monkeypatch, controller, mode=0, envs=('cloud', 'grain'), wraps=(0,
     held = {'GameObject': [obj(2, dict(m_Name='wall'))], 'Transform': [],
             'MonoBehaviour': [obj(5, dict(m_GameObject=go, **controller))],
             'ParticleSystemRenderer': [obj(12, dict(m_GameObject=go, m_RenderMode=mode, m_Materials=['worn']))],
-            'ParticleSystem': [obj(22, dict(m_GameObject=go))]}
+            'ParticleSystem': [obj(22, dict(m_GameObject=go, **dict(system)))]}
     worn = obj(30, dict(m_SavedProperties=dict(m_TexEnvs=slots, m_Floats=dict(_MultiTextureMode=2 if len(envs) > 1 else 0, **dict(floats)), m_Colors=[])))
     pictures = pictures or {}
 
@@ -700,6 +700,15 @@ def test_a_part_s_picture_starts_and_slides_as_its_controller_says(monkeypatch):
     # A part whose slot says times alone is baked still, as before.
     still = _steered(monkeypatch, _controller(start=(0.0, 0.0), slide=(0.0, 0.0)), envs=('cloud',))[0][0]
     assert '-part1.5,1' in still['texture'] and 'places' not in still
+
+
+def test_a_part_on_a_sheet_of_cells_slides_as_its_controller_says(monkeypatch):
+    """The game's program lays the start, the slide, the times and the turn on the place in the whole sheet, the cell already in it."""
+    sheet = dict(UVModule=dict(enabled=True, tilesX=1, tilesY=8, animationType=1, cycles=1.0))
+    part = _steered(monkeypatch, _controller(), envs=('cloud',), system=sheet)[0][0]
+    assert part['places'] == [{'times': [1.5, 1.0], 'at': [0.77, 0.0], 'slide': [-2.5, 0.0]}]
+    assert part['places_on_sheet'] is True and 'picture scroll' not in part.get('unread', ())
+    assert 'places_on_sheet' not in _steered(monkeypatch, _controller(), envs=('cloud',))[0][0]
 
 
 def test_a_further_picture_rides_with_the_first_or_lies_apart(monkeypatch):
