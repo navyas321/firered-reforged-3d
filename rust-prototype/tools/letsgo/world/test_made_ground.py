@@ -1100,7 +1100,8 @@ def test_a_cave_s_picture_reads_one_value_where_two_faces_meet():
         for side in turn:
             for line in side:
                 ends = [_u_at(points, *line[0]), _u_at(points, *line[-1])]
-                assert len(ends[0]) == 1 and len(ends[1]) == 1, (line, ends)
+                # (rule U, D-2317: where a round meets itself the line reads two places a whole count of pictures apart, one picture)
+                assert all(len({round(u % 1, 3) % 1 for u in end}) == 1 for end in ends), (line, ends)
     shapes, points = _meshed('######', '######', '##..##', '##..##', '######', '######')
     for x, z in ((2, 2), (4, 2), (2, 4), (4, 4)):
         fan = [s for s in shapes['course_cave'] if tuple(s[0][0]) == (x, 0, z) == tuple(s[1][0])]
@@ -1165,7 +1166,9 @@ def test_a_cave_s_rim_is_laid_where_z_is_past_x():
     crest = [c for c in corners if abs(c[9] - 1.0) < 1e-6]
     assert [c for c in crest if abs(c[0] / made_ground.UNITS - 1) < 1e-3 and abs(c[2] / made_ground.UNITS - 8.5) < 1e-3]
     assert all(c[10] > -0.04 for c in crest)
-    assert all(abs(c[8] - (c[0] - c[2]) / made_ground.UNITS * 0.5) < 2 for c in corners)
+    # (rule U, D-2317: the place is the wall's own length walked, no longer x less z; this wall looks south, so it grows eastward)
+    straight = [c for c in crest if abs(c[2] / made_ground.UNITS - 8.5) < 1e-3 and -1e-3 < c[0] / made_ground.UNITS < 2.001]
+    assert len(straight) > 2 and all(abs((c[8] - straight[0][8]) - (c[0] - straight[0][0]) / made_ground.UNITS * 0.5) < 1e-4 for c in straight)
 
 
 def test_a_cave_s_band_wears_its_row_s_material():
@@ -2705,9 +2708,10 @@ FOUR_ROWS = {      # four_island, x 34..46, z 7..18
         [0, 0, 0, 0, 0, 0, 0, 31, 31, 31, 31, 31, 31],
     ],
     'floor_kinds': {'g': 'grass'},
-    'gate_floors': [[2, 4, 31, 'g'], [2, 5, 31, 'g'], [3, 4, 31, 'g'], [3, 5, 31, 'g'], [4, 4, 31, 'g'], [4, 5, 31, 'g'], [5, 4, 31, 'g'], [5, 5, 31, 'g'], [6, 4, 31, 'g'], [6, 5, 31, 'g']],
+    'gate_floors': [[3, 4, 31, 'g'], [3, 5, 31, 'g'], [4, 4, 31, 'g'], [4, 5, 31, 'g'], [5, 4, 31, 'g'], [5, 5, 31, 'g']],
     'mouths': [[4, 5]],
-    'mouth_bodies': [[2.840299999999999, 7.159700000000001, 2.3398000000000003, 4.2486999999999995, 1, 4, 5]],
+    'mouth_bodies': [[2.3403, 6.6597, 1.8398, 4.2487, 1, 4, 5]],
+    'gate_legs': [[2, 4, 31], [2, 5, 31], [6, 4, 31], [6, 5, 31]],
     'mouth_boxes': [[3.6148000000000025, 5.3851999999999975, 0.31, 2.1008, 2.0, 4.2486999999999995]],
     'mouth_darks': [3.1999999999999993],
     'mounds': [None],
@@ -2795,13 +2799,17 @@ NAVEL_ROWS = {      # navel_rock_exterior, x 0..18, z 0..12
     ],
     'floor_kinds': {'g': 'grass', 'p': 'path', 'x': 'stairs', 'k': 'plank'},
     'boulders': [[5, 4, 1, 1], [13, 4, 1, 1], [5, 7, 1, 1], [12, 8, 1, 1]],
-    'gate_floors': [[7, 7, 81, 'g'], [7, 8, 81, 'g'], [8, 7, 81, 'g'], [8, 8, 81, 'g'], [9, 7, 81, 'g'], [9, 8, 81, 'g'], [10, 7, 81, 'g'], [10, 8, 81, 'g'], [11, 7, 81, 'g'], [11, 8, 81, 'g']],
+    'gate_floors': [[8, 7, 81, 'g'], [8, 8, 81, 'g'], [9, 7, 81, 'g'], [9, 8, 81, 'g'], [10, 7, 81, 'g'], [10, 8, 81, 'g']],
+    'gate_legs': [[7, 7, 81], [7, 8, 81], [11, 7, 81], [11, 8, 81]],
     'mouths': [[9, 8]],
-    'mouth_bodies': [[7.8403, 12.1597, 5.3398, 7.2487, 1, 9, 8]],
+    'mouth_bodies': [[7.3403, 11.6597, 4.8398, 7.2487, 1, 9, 8]],
     'mouth_boxes': [[8.6148, 10.3852, 0.81, 2.6008, 5.0, 7.2487]],
     'mouth_darks': [6.2],
     'mounds': [None],
     'doors': [{'cells': [[9, 8]]}],
+    'band_faces': ['                   ', '                   ', '                   ', '   W           E   ', '  WWE  W   E  WEE  ', '  WWE WW   EE WEE  ', '  WWE W     E WEE  ', '  WWE         WEE  ', '  WW           EE  ', '  W             E  ', '                   ', '                   ', '                   '],
+    'south_faces': ['                   ', '                   ', '     UUUUUUUUU     ', '    UU       UU    ', '                   ', '                   ', '       UU UU       ', '      UUUUUUU      ', '       UU UU       ', '   UU         UU   ', '  UUUUU     UUUUU  ', '   UUUUU   UUUUU   ', '                   '],
+    'cuts': [[7, 3, 1], [11, 3, -1], [6, 4, 1], [12, 4, -1], [5, 8, -1], [13, 8, 1], [6, 9, -1], [12, 9, 1]],
 }
 
 

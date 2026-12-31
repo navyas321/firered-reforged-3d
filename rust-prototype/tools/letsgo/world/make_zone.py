@@ -1629,7 +1629,16 @@ def pool_rock(zone, dress, housed):
     return {(i // 2, j // 2): h for (i, j), (h, role) in surface.items() if role == 'lid'}
 
 
-def water_piece(romfs, world, work, zone, cells, lakes, log, lies=None, rock=None):
+def pool_turns(zone, dress, housed):
+    """{cell: (a, b)} of a made cave's rock corners that turn round in water (rule W), for the water's part of them; else None."""
+    if not coursed_cave(zone, dress):
+        return None
+    found = {}
+    made_ground.faces(made_ground.laid(made_water.under_rocks(zone), housed), made_ground.tops_of(dress), lambda role: 'cave', found)
+    return found
+
+
+def water_piece(romfs, world, work, zone, cells, lakes, log, lies=None, rock=None, turns=None):
     """(piece, its files) of the sheet and band made for the water cells `cells` of `zone` (made_water), in Let's Go's materials for the zone's
     kind of water, or None where they cannot be had (named in a line: the game keeps its own sheet)."""
     kind = zone.get('water_kind') if zone.get('water_kind') in made_water.FROM else 'sea'
@@ -1639,7 +1648,7 @@ def water_piece(romfs, world, work, zone, cells, lakes, log, lies=None, rock=Non
         if sheet is None:
             raise ValueError('its model has no water sheet')
         falling = []
-        pools, bank = made_water.shapes(zone, cells, lies, rock, fall=falling)
+        pools, bank = made_water.shapes(zone, cells, lies, rock, fall=falling, turns=turns)
         if falling and band is None:
             log('world: the fall of %s wears no foam: its water s model has no %s' % (zone.get('zone'), made_water.BAND))
         parts = [(pools, sheet), (bank, band)]
@@ -2814,12 +2823,15 @@ def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, rock_ways=No
         under_it = [[a, b, zone['heights'][z][x] if zone.get('heights') else None, letter] for a, b in sorted(stands)]
         if not cave:
             zone.setdefault('gate_floors', []).extend(under_it)
+            zone.setdefault('lot_rock', []).extend(made_buildings.bare_by_rock(zone, stands))
         if cave:
             # its back stands in the rock, as Let's Go's gate stands in its cliff: only its front two rows are free of it
             stands = {c for c in stands if c[1] >= z - 1}
             zone.setdefault('mouths', []).append([x, z])      # the rock behind and beside it stands as tall (made_ground)
             zone.setdefault('mounds', []).append(sorted(mound) if mound else None)
-            zone.setdefault('gate_floors', []).extend([c for c in under_it if (c[0], c[1]) in stands])
+            way = {c for c in stands if abs(c[0] - x) <= 1.5 * size}      # its floor is as wide as Let's Go cuts it: the way through
+            zone.setdefault('gate_legs', []).extend(sorted([a, b, zone['heights'][z][x] if zone.get('heights') else 0] for a, b in stands - way))
+            zone.setdefault('gate_floors', []).extend([c for c in under_it if (c[0], c[1]) in way])
             middle, wide, high, far, near = GATE_MOUTH
             read = getattr(pieces, 'triangles', None)
             found = made_buildings.passage(read(uri), (middle, high / 2, (far + near) / 2)) if read else None
@@ -2830,7 +2842,7 @@ def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, rock_ways=No
             at_x, at_z = row['at'][0], row['at'][2]
             zone.setdefault('mouth_boxes', []).append([round(v, 4) for v in (at_x + size * x0, at_x + size * x1, height, height + size * tall, at_z + size * back, at_z + size * arch)])
             zone.setdefault('mouth_darks', []).append(round(at_z + size * far, 4))      # how far in the eye sees: our dark's back
-            zone.setdefault('mouth_bodies', []).append([round(at_x + size * covers[0], 4), round(at_x + size * covers[2], 4), round(at_z + size * covers[1], 4),
+            zone.setdefault('mouth_bodies', []).append([round(at_x + size * (covers[0] - 0.5), 4), round(at_x + size * (covers[2] - 0.5), 4), round(at_z + size * (covers[1] - 0.5), 4),
                                                         round(at_z + size * arch, 4), size, x, z])      # the rock rises round it (made_ground)
             dark = pieces.doorway(dim=MOUTH_LIT)
             if dark:      # inside it Let's Go's dark from the arch in, at a cave mouth's shade: floor, walls and roof, where lawn and the rock's foot showed
@@ -8338,7 +8350,8 @@ class Maker:
                 wet |= set(made_water.falls_of(run)) if run.get('cells') else set()      # a fall is the zone's water too
                 if wet:
                     missing = wet - (made_water.covered(whole, placed, zone['origin']) if key else set())
-                    piece = water_piece(romfs, world, work, run, missing, lakes, log, rock=pool_rock(run, dress, housed) if not key and made_water.falls_of(run) else None) if missing else None
+                    piece = water_piece(romfs, world, work, run, missing, lakes, log, rock=None if key else pool_rock(run, dress, housed),
+                                        turns=None if key else pool_turns(run, dress, housed)) if missing else None
                     if piece:
                         placed_, used = placed_ + [dict(model=piece[0], at=[0, 0, 0], turn=0, scale=[1, 1, 1])], used | piece[1]
                     water = 1 if piece or not missing else None

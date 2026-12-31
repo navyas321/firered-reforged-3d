@@ -401,6 +401,10 @@ def _behind_faces(place, width, height, rows, heights):
             if tile not in (LEDGE_WEST_FACE, LEDGE_WEST_CORNER) or rows[z][x] != '#':
                 continue
             past = next((i for i in range(x + 1, width) if rows[z][i] != '#'), None)
+            if past is not None and rows[z][past] in '~ ':      # a ledge's upper ground is walked: the sea past a whole mountain is none (rule D)
+                past = None
+                if tile != LEDGE_WEST_CORNER:
+                    continue
             if tile == LEDGE_WEST_CORNER:      # its own row is the south face: it takes what the face above it took
                 top, past = out.get((x, z - 1)), x + 1
             else:

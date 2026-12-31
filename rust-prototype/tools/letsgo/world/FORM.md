@@ -123,6 +123,12 @@ stands it on each. A thing Let's Go stands only while a condition of its own hol
 source gives them. `facing` is left out where the source gives none. `<n>` counts from 0 within a zone and kind, in the source's row order, so
 an id stays the same from one making to the next. `cell` of a spot may be blocked (a person behind a counter, a sign).
 
+Two lists of cells tell the made ground what a building leaves to the rock:
+
+- `gate_legs` `[x, z, height]`: the cells a cave gate's piece covers beside its way. FireRed's rock stays on them, under the gate's legs, no lower
+  than a kerb over the door's floor (`height`, in hundredths of a metre). The floor (`gate_floors`) is the way alone, as wide as Let's Go cuts it.
+- `lot_rock` `[x, z]`: the cells FireRed draws a building on that its piece leaves bare in a corner of the rock: rock, taking the rock's height.
+
 ## lights.json
 `{"format": 1, "sets": {"<name>": {"ambient": [[r, g, b], x4], "directed": [{"color": [r, g, b], "toward": [x, y, z]}, x4],
 "shadow": {"color": [r, g, b], "toward": [x, y, z]}}}}`. `toward` is the way the light travels, a unit vector in the zone's
