@@ -6220,6 +6220,23 @@ mod sky_haze_tests {
 }
 
 #[cfg(test)]
+mod cliff_rim_tests {
+    /// BUG-5e1a7c85: a yellow band on every rock's feet and sides. The programs' line between the file's edges, the three files' edges.
+    #[test]
+    fn a_rocks_rim_lies_between_the_files_edges_inside_the_shade() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("edge_of = saturate((1.0 - ndv - lg.rim.x) / max(max(lg.rim.x, lg.rim.y) - lg.rim.x, 1e-4));"));
+        assert!(shader.contains("edge = rim * mix(lg.shadow.rgb, vec3<f32>(1.0), char_light(pbr_input).open);"));
+        assert!(shader.contains("edge = edge * in.color.rgb;"));
+        let share = |turned: f32, min: f32, max: f32| ((turned - min) / (max.max(min) - min).max(1e-4)).clamp(0.0, 1.0);
+        // (1 - V.N 0.6, a face well turned: the cliff file's 0.63 adds nothing, where pow 3 added 0.216)
+        assert_eq!(share(0.6, 0.63, 1.0), 0.0);
+        assert!((share(0.6, 0.33, 1.0) - 0.403).abs() < 0.001 && (share(0.6, 0.5, 1.0) - 0.2).abs() < 1e-6);
+        assert_eq!(share(1.0, 0.63, 1.0), 1.0);
+    }
+}
+
+#[cfg(test)]
 mod made_rock_tests {
     use super::*;
 
