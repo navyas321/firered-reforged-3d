@@ -381,9 +381,14 @@ def lit_walls(world, name, zone, pieces, mesh_of, picture_of):
         rows = [p for p in json.load(f).get('pieces', []) if p.get('dress') == 'wall' and not state(p)]
     if not rows:
         return {}
-    material, _ = floor_of(zone, pieces, mesh_of)
+    try:
+        material, _ = floor_of(zone, pieces, mesh_of)
+    except ValueError:      # no floor to measure the walls against: they stay (never a stop)
+        return {}
     light = lambda rgb: 0.2126 * rgb[..., 0].mean() + 0.7152 * rgb[..., 1].mean() + 0.0722 * rgb[..., 2].mean()
-    floor = light(numpy.asarray(shown(dict(material, ground=True), picture_of)[0].convert('RGB'), float))
+    # the made ice of a snowed place names no picture of a set's: its own picture is read (BUG-5e1a7c6f: it stopped Icefall's four places)
+    worn = made_ice.floor_picture() if material.get('made_ice') else shown(dict(material, ground=True), picture_of)[0]
+    floor = light(numpy.asarray(worn.convert('RGB'), float))
     out = {}
     for row in rows:
         with open(os.path.join(world, row['model']), 'rb') as f:
@@ -823,11 +828,12 @@ def make(world, name, scene, log=print):
     try:
         model, settings = as_model(drawn, picture_of, folder)
         data, _ = make_zone.zone_glb(model, settings, make_zone.Pictures(world, folder), 'piece', {'piece': (0, 0, zone['width'], zone['height'])})
+        # all that reads the set is made before the place's model is written: a stop leaves the place in its first dress whole (BUG-5e1a7c6f)
+        restated = {} if door else dict(state_floors(world, name, zone, pieces, mesh_of, picture_of),
+                                        **({} if shell else dict(apart_floor(world, name, zone, pieces, mesh_of, picture_of, cells),
+                                                                 **lit_walls(world, name, zone, pieces, mesh_of, picture_of))))
         make_zone.write(os.path.join(world, 'models', name + '.glb'), data)
-        undressed(world, name, door, facade, shell, {} if door else dict(state_floors(world, name, zone, pieces, mesh_of, picture_of),
-                  **({} if shell else dict(apart_floor(world, name, zone, pieces, mesh_of, picture_of, cells),
-                                                      **lit_walls(world, name, zone, pieces, mesh_of, picture_of)))),
-                  keep=frozenset() if door or shell else cells)
+        undressed(world, name, door, facade, shell, restated, keep=frozenset() if door or shell else cells)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     return True
