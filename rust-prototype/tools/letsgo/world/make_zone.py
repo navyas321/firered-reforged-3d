@@ -2646,13 +2646,18 @@ def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, rock_ways=No
         rows.append(row)
         files |= {uri, *pictures}
         stands = made_buildings.covered((x + east, z + south), [v * size for v in covers])
+        # the floor under it lies at its door's height, in the door's ground (made_ground.gate_floored: only its shut cells): FireRed's rock
+        # north of a tower's base lies at 0 in the file and was a pit beside the floor (BUG-5e1a7bc1)
+        letter = zone['floor'][z][x] if zone.get('floor') else ' '
+        under_it = [[a, b, zone['heights'][z][x] if zone.get('heights') else None, letter] for a, b in sorted(stands)]
+        if not cave:
+            zone.setdefault('gate_floors', []).extend(under_it)
         if cave:
             # its back stands in the rock, as Let's Go's gate stands in its cliff: only its front two rows are free of it
             stands = {c for c in stands if c[1] >= z - 1}
             zone.setdefault('mouths', []).append([x, z])      # the rock behind and beside it stands as tall (made_ground)
             zone.setdefault('mounds', []).append(sorted(mound) if mound else None)
-            letter = zone['floor'][z][x] if zone.get('floor') else ' '
-            zone.setdefault('gate_floors', []).extend([a, b, zone['heights'][z][x] if zone.get('heights') else None, letter] for a, b in sorted(stands))
+            zone.setdefault('gate_floors', []).extend([c for c in under_it if (c[0], c[1]) in stands])
             middle, wide, high, far, near = GATE_MOUTH
             read = getattr(pieces, 'triangles', None)
             found = made_buildings.passage(read(uri), (middle, high / 2, (far + near) / 2)) if read else None
@@ -4196,9 +4201,13 @@ def mounds(zone, kind, pieces, log):
             taken.add((x, z))
     if zone.get('zone', '').startswith(made_ice.SNOWED):      # FireRed's rocks there wear snow (BUG-5e1a7c4b)
         for row in out[first_rock:]:
-            top = max(float(unseen.stood(t, row)[..., 1].max()) for t in pieces.triangles(row['model']) if len(t))
+            stood = [unseen.stood(t, row).reshape(-1, 3) for t in pieces.triangles(row['model']) if len(t)]
+            top = max(float(t[:, 1].max()) for t in stood)
+            # no wider than the rock is where the rim lies: a cap over a narrow head hung in the air
+            reach = max(max(abs(x - row['at'][0]), abs(z - row['at'][2])) for t in stood for x, y, z in t if y >= top - 0.2)
+            wide = round(min(1.0, max(0.45, float(reach) / 0.26)), 4)
             cap, used, _, _ = pieces.by_rule('snow_cap')
-            out.append(dict(model=cap, at=[row['at'][0], round(top - 0.1, 4), row['at'][2]], turn=0, scale=[1, 1, 1]))
+            out.append(dict(model=cap, at=[row['at'][0], round(top - 0.1, 4), row['at'][2]], turn=0, scale=[wide, 1, wide]))
             files |= {cap, *used}
     return out, files, taken
 

@@ -16,10 +16,6 @@ pub const STEP_FRAMES: u32 = 4 + 1;
 pub const STEPS: u32 = 4;
 /// So an opening or a closing takes this many game frames, the door task being active all of them.
 pub const ANIMATION_FRAMES: u32 = STEP_FRAMES * STEPS;
-/// Task_ExitDoor case 6 (field_fadetransition.c 342-349): the door opens when this many frames have counted after the fade-in began.
-pub const EXIT_OPEN_AFTER: u32 = 25;
-/// Task_ExitDoor case 8 (field_fadetransition.c 359-366): the door closes when this many frames have counted since he began to walk out.
-pub const EXIT_CLOSE_AFTER: u32 = 14;
 /// The only metatile behavior whose door is animated (MetatileBehavior_IsWarpDoor_2, metatile_behavior.c 118-124; MB_WARP_DOOR,
 /// metatile_behaviors.h 81). MB_CAVE_DOOR (0x60, MetatileBehavior_IsNonAnimDoor) and every other warp are not.
 pub const MB_WARP_DOOR: u16 = 0x69;
@@ -207,41 +203,31 @@ pub fn leaf_pose(keys: &[(f32, f32, [f32; 3])], length: f32, amount: f32) -> Lea
 /// What the caller does in the frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// PlaySE of the door's sound.
-    Sound(DoorSound),
-    /// ObjectEventSetHeldMovement: he walks one step this way (north into the door, south out of it).
+    /// ObjectEventSetHeldMovement: he walks one step this way (into the door).
     Walk(Way),
-    /// SetPlayerVisibility(FALSE) / (TRUE).
-    Hide,
-    Show,
     /// WarpFadeOutScreen and the hand-over to the warp itself (Task_Teleport2Warp): the door's part is over, the map may change.
     FadeOutAndWarp,
-    /// UnfreezeObjectEvents, UnlockPlayerFieldControls: the arrival is over.
-    Release,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
     North,
-    South,
 }
 
-/// Task_DoorWarp: walking into a warp door. (case 0) the objects freeze, the sound plays and the door opens; (1) when it has opened he walks
-/// one step north; (2) when he stands still again the door closes behind him and he is not drawn; (3) when it has closed, (4) the screen
-/// fades out and the warp begins.
+/// Task_DoorWarp: walking into a warp door. He walks one step north as the door opens (its sound played by the caller as the task is made),
+/// and the screen fades out and the warp begins when he stands still.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entering {
     pub door: Door,
     case: u8,
-    sound: DoorSound,
     done: bool,
 }
 
 impl Entering {
-    pub fn new(sound: DoorSound) -> Self {
-        Entering { door: Door::Closed, case: 0, sound, done: false }
+    pub fn new() -> Self {
+        Entering { door: Door::Closed, case: 0, done: false }
     }
-    /// Whether the warp may complete: only after the door has opened, he has walked in and the door has closed (case 4 ran).
+    /// Whether the warp may complete: once his step has ended.
     pub fn warp_may_complete(&self) -> bool {
         self.done
     }
@@ -250,99 +236,21 @@ impl Entering {
         let mut out = None;
         // The warp task first (priority 10) ...
         match self.case {
+            // BUG-24511ded (the delay between maps): the step begins with the key and the warp with the step's end; FireRed waited for the
+            // door to open before the step and to close after it.
             0 => {
                 self.door = Door::Opening(0);
-                out = Some(Event::Sound(self.sound));
+                out = Some(Event::Walk(Way::North));
                 self.case = 1;
             }
-            1 if !self.door.running() => {
-                out = Some(Event::Walk(Way::North));
-                self.case = 2;
-            }
-            2 if still => {
-                self.door = Door::Closing(0);
-                out = Some(Event::Hide);
-                self.case = 3;
-            }
-            3 if !self.door.running() => self.case = 4,
-            4 => {
+            1 if still => {
                 out = Some(Event::FadeOutAndWarp);
                 self.done = true;
-                self.case = 5;
+                self.case = 2;
             }
             _ => {}
         }
         // ... then the door task (80), which a task created this frame also gets.
-        if self.door.running() {
-            self.door.tick();
-        }
-        out
-    }
-}
-
-/// Task_ExitDoor (cases 5 to 9): arriving through a warp door. The player is hidden and the screen fades in; 25 frames later the door
-/// opens; when it has opened he is shown and walks one step south; 14 frames after that the door closes; when the fade, his walk and the
-/// door are all over the objects unfreeze.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Exiting {
-    pub door: Door,
-    case: u8,
-    sound: DoorSound,
-    opened_after: u32,
-    closed_after: u32,
-    done: bool,
-}
-
-impl Exiting {
-    pub fn new(sound: DoorSound) -> Self {
-        Exiting { door: Door::Closed, case: 5, sound, opened_after: 0, closed_after: 0, done: false }
-    }
-    /// Whether the field is his again (the Release event came).
-    pub fn released(&self) -> bool {
-        self.done
-    }
-    /// One game frame. `fade_done`: FieldFadeTransitionBackgroundEffectIsFinished; `still`: walkrun_is_standing_still.
-    /// The events of the frame, in the order the task does them (he is shown and walks out in one frame).
-    pub fn frame(&mut self, fade_done: bool, still: bool) -> Vec<Event> {
-        let mut out = Vec::new();
-        match self.case {
-            5 => {
-                out.push(Event::Hide);
-                self.case = 6;
-            }
-            6 => {
-                self.opened_after += 1;
-                if self.opened_after == EXIT_OPEN_AFTER {
-                    self.door = Door::Opening(0);
-                    out.push(Event::Sound(self.sound));
-                    self.case = 7;
-                }
-            }
-            7 if !self.door.running() => {
-                out.push(Event::Show);
-                out.push(Event::Walk(Way::South));
-                self.case = 8;
-            }
-            8 => {
-                // The count of case 8 starts the frame after he is shown.
-                self.closed_after += 1;
-                if self.closed_after == EXIT_CLOSE_AFTER {
-                    self.door = Door::Closing(0);
-                    self.case = 9;
-                }
-            }
-            9 if fade_done && still && !self.door.running() => {
-                // The case only hands on (field_fadetransition.c 369-374): the field is his in the next frame's case 4.
-                self.case = 4;
-            }
-            4 => {
-                // UnfreezeObjectEvents, UnlockPlayerFieldControls, DestroyTask (field_fadetransition.c 397-400).
-                out.push(Event::Release);
-                self.done = true;
-                self.case = 10;
-            }
-            _ => {}
-        }
         if self.door.running() {
             self.door.tick();
         }
@@ -395,7 +303,7 @@ mod tests {
     /// Runs Task_DoorWarp with a walk of `walk` frames (held movement set in a frame; he is still again `walk` frames later) and
     /// returns (frame of each event, frame the warp may complete).
     fn enter(walk: u32) -> (Vec<(u32, Event)>, u32) {
-        let mut e = Entering::new(DoorSound::Normal);
+        let mut e = Entering::new();
         let mut events = Vec::new();
         let mut walking_since: Option<u32> = None;
         for f in 0..400 {
@@ -414,76 +322,24 @@ mod tests {
     }
 
     #[test]
-    fn walking_into_a_door_goes_frame_by_frame_as_task_door_warp_does() {
+    fn walking_into_a_door_the_black_begins_as_the_step_ends() {
+        // BUG-24511ded: he steps on the key's frame, the door opening as he goes, and nothing stands still before or after the step.
         let (events, done) = enter(16);
-        assert_eq!(
-            events,
-            [
-                (0, Event::Sound(DoorSound::Normal)),   // case 0: the sound and the door opens (frames 0 to 19 of the door task)
-                (20, Event::Walk(Way::North)),          // case 1: the door task is over; he walks one step
-                (36, Event::Hide),                      // case 2: he is still again 16 frames later; the door closes (frames 36 to 55), he is not drawn
-                (57, Event::FadeOutAndWarp),            // case 3 sees the door closed at 56; case 4 runs the frame after
-            ]
-        );
-        assert_eq!(done, 57);
+        assert_eq!(events, [(0, Event::Walk(Way::North)), (16, Event::FadeOutAndWarp)]);
+        assert_eq!(done, 16);
     }
 
     #[test]
-    fn a_warp_through_a_door_cannot_complete_before_the_open_step_ends() {
-        let mut e = Entering::new(DoorSound::Sliding);
-        for f in 0..20 {
-            assert!(!e.warp_may_complete(), "frame {f}");
-            assert_ne!(e.frame(true), Some(Event::FadeOutAndWarp), "even a player standing still waits for the door: frame {f}");
-            assert!(e.door.running() || f == 19);
-        }
-        assert_eq!(e.door, Door::Open, "the opening has ended in frame 19");
-        assert!(!e.warp_may_complete());
-        // However the walk goes, the close and the fade come after: at least 20 + 1 + 20 frames from the first.
+    fn a_warp_through_a_door_cannot_complete_before_the_step_ends() {
         for walk in [1, 8, 16] {
             let (events, done) = enter(walk);
-            let walk_at = events.iter().find(|(_, ev)| *ev == Event::Walk(Way::North)).unwrap().0;
-            let hide_at = events.iter().find(|(_, ev)| *ev == Event::Hide).unwrap().0;
-            assert!(walk_at >= ANIMATION_FRAMES, "he does not step before the door is open (walk {walk})");
-            assert!(hide_at >= walk_at + walk, "the door closes when his step has ended (walk {walk})");
-            assert!(done >= hide_at + ANIMATION_FRAMES, "the warp waits for the door to close (walk {walk})");
+            assert_eq!(done, walk, "{events:?}");
         }
+        let mut e = Entering::new();
+        e.frame(false);
+        assert!(!e.warp_may_complete() && e.door.running(), "the door opens while he walks");
     }
 
-    #[test]
-    fn arriving_through_a_door_goes_frame_by_frame_as_task_exit_door_does() {
-        let mut x = Exiting::new(DoorSound::Normal);
-        let mut events = Vec::new();
-        let mut walking_since: Option<u32> = None;
-        let mut f = 0;
-        while !x.released() {
-            let still = match walking_since {
-                Some(w) => f >= w + 16,
-                None => true,
-            };
-            for ev in x.frame(true, still) {
-                if ev == Event::Walk(Way::South) {
-                    walking_since = Some(f);
-                }
-                events.push((f, ev));
-            }
-            f += 1;
-            assert!(f < 400, "never released: {events:?}");
-        }
-        assert_eq!(
-            events,
-            [
-                (0, Event::Hide),                       // case 5
-                (25, Event::Sound(DoorSound::Normal)),  // case 6: the 25th count opens the door (frames 25 to 44)
-                (45, Event::Show),                      // case 7: the door task is over: he is shown and walks one step south
-                (45, Event::Walk(Way::South)),
-                (80, Event::Release),                   // case 8 counts from frame 46: the 14th count (frame 59) closes the door (59 to 78); case 9 sees it shut at 79 and case 4 frees him at 80
-            ]
-        );
-    }
-
-    /// Task_ExitDoor case 9 also waits for `!FuncIsActiveTask(Task_BarnDoorWipe)` (field_fadetransition.c 369): case 5 starts the outward wipe
-    /// (DoOutwardBarnDoorWipe, field_screen_effect.c 241-245) on the frame 0. Its frames, by the decomp's own numbers, are over long before the door
-    /// is shut (frame 79), so the wait never holds the task: the test counts them.
     #[test]
     fn the_barn_door_wipe_of_the_arrival_is_over_before_case_9_can_pass() {
         // Task_BarnDoorWipe (field_screen_effect.c 275-310): frame 0 state 0, frame 1 state 1 makes the child, the child runs from that frame
