@@ -596,3 +596,35 @@ def test_the_gem_room_s_ring_is_kept_as_it_stands():
     zone = dict(zone='z', kind='cave', width=12, height=15, origin=[0, 0], cells=cells, floor_kinds={'c': 'cave', 'e': 'pale', 'l': 'ladder'}, floor=floor)
     pale = {(x, z) for z, row in enumerate(floor) for x, c in enumerate(row) if c == 'e'}
     assert sinnoh_dress.apart_cells(zone) == pale and len(pale) == 22
+
+
+def test_a_cave_s_walls_under_fire_red_s_ratio_of_its_second_floor_are_lifted(tmp_path):
+    """BUG-5e1a7c6d: Tanoby Key's walls stood at 0.65 of the second dress's floor; FireRed's are 0.96 of its own."""
+    import numpy
+    (tmp_path / 'pieces').mkdir()
+    (tmp_path / 'models').mkdir()
+
+    def wall(name, grey):
+        (tmp_path / 'pictures').mkdir(exist_ok=True)
+        folder = tmp_path / name
+        folder.mkdir()
+        Image.new('RGBA', (8, 8), (grey, grey, grey, 255)).save(folder / 'w.png')
+        uri = sinnoh_dress.make_zone.Pictures(str(tmp_path), str(folder)).uri('w', {})
+        j = dict(textures=[dict(source=0, sampler=0)], samplers=[{}], images=[dict(uri='../' + uri, mimeType='image/ktx2')],
+                 materials=[dict(extras=dict(lg_world=dict(maps=[dict(slot='CliffTex01', texture=0)])))])
+        head = json.dumps(j).encode()
+        head += b' ' * (-len(head) % 4)
+        (tmp_path / 'pieces' / (name + '.glb')).write_bytes(struct.pack('<4sII', b'glTF', 2, 20 + len(head)) + struct.pack('<I4s', len(head), b'JSON') + head)
+        return dict(model='pieces/%s.glb' % name, at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress='wall')
+    dark, light = wall('dark', 80), wall('light', 130)
+    (tmp_path / 'models' / 'room.json').write_text(json.dumps(dict(pieces=[dark, light])), encoding='utf-8')
+    zone = dict(zone='room', kind='cave', tileset='digletts_cave', width=3, height=3)
+    floor = lambda p: Image.new('RGBA', (8, 8), (130, 130, 130, 255))
+    out = sinnoh_dress.lit_walls(str(tmp_path), 'room', zone, [piece('P_D_004_Floor_01_1F_02', 1)], MESHES.__getitem__, floor)
+    assert list(out) == [json.dumps(dark, sort_keys=True)], 'the wall already near the floor is left'
+    data = (tmp_path / out[json.dumps(dark, sort_keys=True)]['model']).read_bytes()
+    j = json.loads(data[20:20 + struct.unpack_from('<I', data, 12)[0]])
+    with open(tmp_path / 'pieces' / j['images'][j['textures'][0]['source']]['uri'], 'rb') as f:
+        got = float(sinnoh_dress.mips.rgba(f.read())[..., 0].mean())
+    assert abs(got / 130 - 0.963) < 0.05, got
+    assert sinnoh_dress.lit_walls(str(tmp_path), 'room', dict(zone, tileset='none'), [], None, None) == {}
