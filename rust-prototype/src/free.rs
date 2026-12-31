@@ -730,6 +730,9 @@ pub struct Controller {
     /// played at (gait.rs).
     pub pace: f32,
     pub(crate) warp_ready: bool,
+    /// The way the arrows were held as a warp took him, and the place he left: until they are let go or turned, no warp leads him
+    /// back there (BUG-5e1a7c7b: Let's Go lands him beside a ladder, and the arrows still held walked him onto it again).
+    back: Option<(Cell, String)>,
     jump_from: [f32; 2],
 }
 impl Controller {
@@ -741,6 +744,7 @@ impl Controller {
             moving: false,
             pace: 0.,
             warp_ready: false,
+            back: None,
             jump_from: [0., 0.],
         }
     }
@@ -778,10 +782,16 @@ impl Controller {
     }
     fn warp(&mut self, game: &mut Game, world: &World, at: Cell) {
         game.position = at;
+        let (left, way) = (game.map.clone(), game.facing);
         // A warp taken is Task_ExitDoor's where he lands on a door that has a record (SetUpWarpExitTask looks at the landing cell only).
         game.arrive_at(world, true);
         self.position = [game.position.0 as f32, game.position.1 as f32];
         self.warp_ready = false;
+        self.back = (game.map != left).then_some((way, left));
+    }
+    /// A warp to `map` would take him back where he has just come from, the arrows still held as they were.
+    fn leads_back(&self, map: &str) -> bool {
+        self.back.as_ref().is_some_and(|(_, left)| left == map)
     }
     /// A in the free walk asks what the grid's A asks (`Game::interact`, GetInteractionScript): the cell ahead of the cell he stands in,
     /// wherever in it he stands, a person two off across a counter, then the water. Never a distance, never a cell beside or behind.
@@ -862,6 +872,10 @@ impl Controller {
     ) {
         self.moving = false;
         self.pace = 0.;
+        // (let go or turned: the way back is a way like any other again)
+        if self.back.as_ref().is_some_and(|(way, _)| vector[0].hypot(vector[1]) < 0.0001 || facing(vector) != *way) {
+            self.back = None;
+        }
         // Through a warp and still dark (Game::door_held).
         if game.door_held() {
             return;
@@ -945,7 +959,7 @@ impl Controller {
         if game.sky.is_none()
             && cell(self.position) == game.position
             && (self.position[0] - game.position.0 as f32) * game.facing.0 as f32 + (self.position[1] - game.position.1 as f32) * game.facing.1 as f32 >= -0.30
-            && m.stair_warp(game.position, game.facing).is_some()
+            && m.stair_warp(game.position, game.facing).is_some_and(|w| !self.leads_back(&w.map))
         {
             if self.laid_door(game, world) {
                 return;
@@ -1007,6 +1021,7 @@ impl Controller {
                 if axis == 1 && amount < 0. && vector[1] < -0.5 && self.warp_ready {
                     if let Some(w) = m.warps.iter().find(|w| {
                         m.behavior(w.at) == 0x69
+                            && !self.leads_back(&w.map)
                             && (next[0] - w.at.0 as f32).abs() < 0.5
                             && self.position[1] > w.at.1 as f32 + 0.5
                             && next[1] <= w.at.1 as f32 + 0.75
@@ -1121,7 +1136,7 @@ impl Controller {
             if self.warp_ready {
                 // A directional stairs or an arrow warp only going its own way (BUG-d65a974e, BUG-04b7f29b, `Map::warp_way`): any other way
                 // it is a tile he walks over.
-                let taken = |w: &&crate::Warp| m.fires(w) && m.warp_way(w).is_none_or(|way| way == game.facing);
+                let taken = |w: &&crate::Warp| m.fires(w) && !self.leads_back(&w.map) && m.warp_way(w).is_none_or(|way| way == game.facing);
                 if let Some(at) = m.warps.iter().filter(taken).map(|w| w.at).filter(|at| m.behavior(*at) != 0x69).chain(m.dynamic_warps.iter().copied()).find(|at| {
                     off(self.position, *at) < WARP_IN
                 }) {
@@ -1130,6 +1145,10 @@ impl Controller {
                     }
                     self.warp(game, world, at);
                     return;
+                }
+                // (on the way back with the arrows still held: he has to leave the cell and come again)
+                if m.warps.iter().any(|w| m.fires(w) && self.leads_back(&w.map) && off(self.position, w.at) < WARP_IN) {
+                    self.warp_ready = false;
                 }
             } else if doors.into_iter().all(|at| off(self.position, at) > 0.5) {
                 self.warp_ready = true;
