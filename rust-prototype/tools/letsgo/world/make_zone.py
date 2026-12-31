@@ -4090,6 +4090,7 @@ def top_rocks(zone, kind, pieces, tops, taken):
 
 
 STRETCHED_MARKS = ('door_mat', 'blue_carpet', 'floor_blot')      # one piece over a run of cells; every other mark is one a cell
+ON_WALL = ('way_light',)      # laid on the wall north of its cell's edge, not on the cell's floor: never fitted into a level face
 
 
 def marks_of(world, name):
@@ -4199,7 +4200,7 @@ def ground_marks(zone, marks, tops, pieces):
             x, z, w, d = min(xs), min(zs), max(xs) - min(xs) + 1, max(zs) - min(zs) + 1
             top = max((half[i, j][0] for cx, cz in run for i in (2 * cx, 2 * cx + 1) for j in (2 * cz, 2 * cz + 1) if (i, j) in half), default=0.0)
             at, scale = [x + w / 2, round(top + 0.004, 4), z + d / 2], [w, 1, d]
-            if mark not in STRETCHED_MARKS:      # S3: never hanging over a rim: shrunk evenly into the level part of its own cells
+            if mark not in STRETCHED_MARKS + ON_WALL:      # S3: never hanging over a rim: shrunk evenly into the level part of its own cells
                 boxes = [b for _, b in made_gates.parts(mark, 1)]
                 half_w = w * max(abs(v) for b in boxes for v in b[:2])
                 half_d = d * max(abs(v) for b in boxes for v in b[4:])

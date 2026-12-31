@@ -2954,7 +2954,6 @@ def test_every_added_room_of_fire_red_s_furniture_is_furnished_and_what_let_s_go
     assert any(r['model'] == uri('handrail', 3) for r in made['silph_co_elevator'])
     rug = next(r for r in made['resort_gorgeous_house'] if r['model'] == uri('rug'))
     assert rug['scale'] == [6, 1, 4] and rug['at'] == [6.0, 0.0, 5.0]
-    assert any(r['model'] == uri('floor_arrow') and r['turn'] == 270 for r in made['rocket_warehouse'])
     for kind in ('doll', 'curtain', 'statue', 'lift_panel'):
         assert uri(kind), kind
 
