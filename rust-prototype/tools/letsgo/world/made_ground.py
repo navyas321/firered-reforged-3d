@@ -16,6 +16,7 @@ COURSES = (1, 2, 2, 3)      # D-1665: how many courses a cave's rock stands, by 
 TOP = 1.0      # cells: how far a mass of rock's flat top stands over the highest walk beside it (one whole course)
 GATE_ROCK, GATE_DEEP = 2.25, 4     # cells: how high the rock stands by a cave's gate (its lid's top: 2.35 over the walk), and how many rows north of its door it reaches
 LID, GATE_OVER, LID_FREE = 2.37, 2.5, 1.45
+MOUTH_ROCK = 2.0      # cells over the door's floor: the rock round a cave's mouth, two whole courses (cave-mouth-design-1226, "raise the wall to at least 2.0")
 MOUND_OVER = 1.56      # cells over the door's floor: the rock behind a mound's door (its slab and dark are 1.48 tall)      # a gate's lid; the one sheet over its rear; how far behind the arch that begins (Let's Go's own gates)
 BAND_REACH = 6      # cells: how far along its row a band's top is looked for (rule X)
 KERB = 0.5      # cells: rock with one height all round it and no top stands half a course over that ground
@@ -1061,7 +1062,20 @@ def surface(zone, tops):
                 for i in (2 * x, 2 * x + 1):
                     out[i, 2 * z + half] = round(high, 4), role
     out = sea_past(zone, slanted(zone, walk_seen(zone, seen_over(zone, out, wrote, up))))
-    return one_level(out, wrote, up) if cave and up else out
+    half = one_level(out, wrote, up) if cave and up else out
+    # A CAVE'S MOUTH (`mound_doors`: the maker's dark in the cell north of the door): two whole courses of rock stand beside it, over it
+    # and behind it, so the dark, 1.48 tall, lies inside the rock and is seen through the mouth alone (stood_behind_mouths does this
+    # for a town's rock only: a cave's mass stayed low and the dark stood out of it, a black hexagon; BUG-5e1a7c82)
+    mouths = [(x, z, [(u, v) for u in (x - 1, x, x + 1) for v in (z - 2, z - 1, z) if (u, v) != (x, z)]) for x, z in zone.get('mound_doors', ())]
+    mouths += [(x, z, [(x + a * dx, z + b) for a in (1, 2) for b in (-1, 0, 1)]) for x, z, dx in zone.get('side_mouths', ())]      # (`dx`: into the rock)
+    for x, z, round_it in mouths if cave else ():
+        over = round(heights[z][x] / 100 + MOUTH_ROCK, 4)
+        for u, v in round_it:
+            if 0 <= v < len(cells) and 0 <= u < len(cells[v]) and cells[v][u] == '#' and (not walls or walls[v][u] in 'r '):
+                for q in ((2 * u + a, 2 * v + b) for a in (0, 1) for b in (0, 1)):
+                    if q in half:
+                        half[q] = max(over, half[q][0]), 'lid'
+    return half
 
 
 def one_level(half, wrote, up):

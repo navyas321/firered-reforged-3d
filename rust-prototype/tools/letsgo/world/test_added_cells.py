@@ -509,3 +509,11 @@ def test_a_worn_patch_of_three_by_two_tiles_is_sand_with_the_patch_listed_and_no
     got = added_cells.table(dict(made, id='tanoby_key'), zone(['.....', '.....', '.vvv.', '.....', '.....'], 'cave'))
     assert got['worn_patches'] == [[1, 3]]
     assert {kind_of(got, x, z) for x in range(5) for z in range(5)} == {'sand'}
+
+
+def test_a_round_mark_lies_in_the_ground_about_it_and_not_on_a_square_of_the_cave_s_floor():
+    """BUG-5e1a7c76: TANOBY KEY's seven marks (FireRed's strength button, 0x20) stood on squares of brown cave floor cut into the sand."""
+    marks = {(1, 1): 0x20, (3, 2): 0x20}
+    fm = place(['....', '....', '....'], {**{(x, z): SAND for x in range(3) for z in range(3)}, **marks})
+    got = added_cells.table(fm, zone(['....'] * 3, 'cave'))
+    assert [kind_of(got, *c) for c in marks] == ['sand', 'cave']      # one with plain floor about it stays on plain floor
