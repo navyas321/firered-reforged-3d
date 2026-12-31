@@ -511,7 +511,8 @@ def keepers_off(place, cells, spot_of, spots):
 
 OBSTACLES = ("CUT_TREE", "PUSHABLE_BOULDER", "ROCK_SMASH_ROCK", "SS_ANNE")
 def workable(place, cells, walked, entrance, held=(), keep=()):
-    """A boulder stands where it is pushed every way FireRed's is (ground behind and ahead), a cut tree and a smash rock on ground (D-1579):
+    """A boulder stands where it is pushed every way FireRed's is (ground behind and ahead), a cut tree and a smash rock on ground (D-1579)
+    with the two sides FireRed walks walked here too, in a narrow way of ours where one is near (BUG-5e1a7c96: a tree under a bank):
     the nearest free walked cell that serves and shuts nothing off. Moves `cells`; -> the events moved."""
     tiles = place.get("tiles") or []
     width, height = len(tiles[0]) if tiles else 0, len(tiles)
@@ -525,9 +526,12 @@ def workable(place, cells, walked, entrance, held=(), keep=()):
         if here is None or ident in keep or not look.endswith(("CUT_TREE", "PUSHABLE_BOULDER", "ROCK_SMASH_ROCK")):
             continue
         x, y = n["at"]
-        ways = [(dx, dy) for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0)) if look.endswith("BOULDER")
-                and free_there(x - dx, y - dy) and free_there(x + dx, y + dy) and (x + dx, y + dy) not in things]
-        serves = lambda c: c in walked and all((c[0] - dx, c[1] - dy) in walked and (c[0] + dx, c[1] + dy) in walked for dx, dy in ways)
+        ways = [(dx, dy) for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0))
+                if free_there(x - dx, y - dy) and free_there(x + dx, y + dy) and (x + dx, y + dy) not in things]
+        through = lambda c, a: (c[0] - a[0], c[1] - a[1]) in walked and (c[0] + a[0], c[1] + a[1]) in walked
+        boulder = look.endswith("BOULDER")
+        axes = [a for a in ((0, 1), (1, 0)) if a in ways]      # a boulder is pushed every way; a tree or a rock is walked through one
+        serves = lambda c: c in walked and ((all if boulder or not axes else any)(through(c, a) for a in axes))
         if serves(tuple(here)):
             continue
         taken = {tuple(c) for i, c in cells.items() if i != ident} | {tuple(c) for c in held} | {tuple(entrance)}
@@ -539,7 +543,13 @@ def workable(place, cells, walked, entrance, held=(), keep=()):
 
         was = parted(tuple(here)) - parted(None)  # one that parts something off stays parting it
         reached = set(distances(walked - taken, entrance))
-        near = sorted((c for c in walked - taken if serves(c)), key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
+        # a tree or a rock in the open is walked round: a way one cell wide, both sides of it shut, is worth eight cells further; and one
+        # that walks two cells on each side worth sixteen (cut down under a bank, the next step was the bank all the same)
+        clear = lambda c: boulder or any(through(c, a) and through(c, (2 * a[0], 2 * a[1])) for a in axes)
+        narrow = lambda c: not boulder and any(through(c, (dx, dy)) and (c[0] - dy, c[1] - dx) not in walked and (c[0] + dy, c[1] + dx) not in walked
+                                               for dx, dy in axes)
+        near = sorted((c for c in walked - taken if serves(c)),
+                      key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]) - 8 * narrow(c) + 16 * (not clear(c)), c[1], c[0]))
         cell = next((c for c in near if (parted(c) - parted(None) == was if was else len(set(distances(walked - taken - {c}, entrance))) >= len(reached) - 1)), None)
         if cell is not None:
             cells[ident] = cell
