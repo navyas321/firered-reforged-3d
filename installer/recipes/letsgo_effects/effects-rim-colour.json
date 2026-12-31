@@ -1,0 +1,7 @@
+{
+  "id": "effects-rim-colour",
+  "areas": "all",
+  "changes": "A part whose own program lights its rim is lit at its rim",
+  "gains": "FIRE SPIN's bands are white-hot where they turn edge on",
+  "at": "2.2.13"
+}

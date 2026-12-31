@@ -33,7 +33,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 The light at a cave's way out, boulders, ledges and rock walls look as they should. The list below is everything that changed since the last release.
 
 - The light at a cave's way out lies flat on the floor, with nothing standing up at its corners.
-- Navel Rock's and the Dotted Hole's boulders are white, as in FireRed.
+- Navel Rock's walls and boulders and the Dotted Hole's boulders are white, as in FireRed, and loose rubble in caves is small stones.
 - In caves the walls' tops stay level to where they join the rock, and ledges and the sides of pits and pools show real stone in place of smeared stripes.
 - The Sevii Islands' rock walls have fewer pits and notches, beside stairs and under buildings too.
 - The sea round the S.S. Anne runs on when you turn the camera.
@@ -48,19 +48,19 @@ The light at a cave's way out, boulders, ledges and rock walls look as they shou
 - In Icefall Cave the snow lies on the rocks' own tops, on the high ground too, and heaps of snow have an outline.
 - Lost Cave's sand patches are yellow, and Ruby Path's lowest floors have their pale ground with Brilliant Diamond's look.
 - Setup keeps more memory free while it makes the maps, so your PC should stay easier to use meanwhile.
-- Past Routes 12 and 13 and Cerulean City, no strips of brown ground run out over the sea.
+- Past Route 12 and Cerulean City, no strips of brown ground run out over the sea.
 - On Cinnabar Gym's stage and Celadon Gym's paved way, RED stays in the picture.
 - Item balls no longer sit inside boxes and lockers.
 - At Birth Island's tip, whoever walks past the tree is drawn over it, not through its trunk.
 - LEECH LIFE shows its fangs, and in WITHDRAW the Pokémon jumps into its shell.
 - When a stat goes down, the rings sink through the curtain, and effects fit the Pokémon they are on.
-- A big or small Pokémon fills as much of a move's close view as in Let's Go.
 - What glows in a move, like HYDRO PUMP's ball, fades out softly.
 - People watching a battle keep out of a move's view.
 - With the camera turned, no line runs across the sea at Route 13, and Route 18 shows no sky at the sea's corner.
 - Going into a house, its door opens as you step in.
 - After a battle, nobody starts talking until the field has lit up again.
 - After a Pokémon faints the camera keeps its view; it no longer pulls far back or sinks into the tall grass.
-- Turn the camera round in a room and the near side opens up, so walls no longer hide you.
+- Turn the camera round in a room and the near side opens up, so walls no longer hide you; rooms now have all four walls.
 - While the screen is black between places, the menu, the party, quick save and the ride key wait as well.
 - The first door, stair or cave after starting the game no longer keeps the screen black for seconds: the game waits only for the place you are entering.
+- Sparks and dust that Let's Go throws out as a spray now leave as a spray, not along one line: PSYBEAM's and SIGNAL BEAM's white burst opens toward the attacker.

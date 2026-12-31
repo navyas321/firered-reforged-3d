@@ -2319,9 +2319,9 @@ impl Player {
                     || firered_native_prototype::move_looks::is_status_look(&move_id)
                     || (move_id == "MOVE_ABSORB" && matches!(class, AttackClass::Status));
                 // A made move says when its user's clip starts (made_move.rs); every other look starts it at once.
-                // (nor one its own move spins around with no clip named: the clip's step forward swung round with it)
-                let spun = firered_native_prototype::made_move::plays(&move_id, charging).is_some_and(|m| m.spins_its_user_unasked(turn));
-                let attack = (!own && !spun).then(|| Act::Attack { side, class, at_self, move_id: move_id.clone() });
+                // (nor one its own move spins around or asks to idle with no clip named: the clip's step forward carried it off)
+                let idle = firered_native_prototype::made_move::plays(&move_id, charging).is_some_and(|m| m.keeps_its_user_idle(turn));
+                let attack = (!own && !idle).then(|| Act::Attack { side, class, at_self, move_id: move_id.clone() });
                 let attack_secs = firered_native_prototype::made_move::plays(&move_id, charging).map_or(0., |m| m.attack_secs(turn));
                 let late = match attack {
                     Some(act) if attack_secs > 0. => Some(act),
