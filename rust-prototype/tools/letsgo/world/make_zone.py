@@ -2847,7 +2847,7 @@ def rock_on_sides(zone, dress, edge, letter, letters, under):
 def lone_trees(timber):
     """[(cells, x, z)] of the lone groups of tree cells that are one tree of FireRed's (BUG-5e1a7c48: Birth Island's seven cells stood four
     firs): joined by their sides, at most three columns and three rows, not a whole two-by-two or two-by-three (those are tree_blocks' and
-    tree_feet's). The fir stands at the middle of its columns, on the north edge of its south row (its middle, where it is one row deep)."""
+    tree_feet's). At least two rows deep, as FireRed's picture is; the fir stands at the middle of its columns, on the north edge of its south row."""
     out, left = [], set(timber)
     for start in sorted(left, key=lambda c: (c[1], c[0])):
         if start not in left:
@@ -2863,9 +2863,9 @@ def lone_trees(timber):
                     ahead.append(c)
         xs, zs = sorted({x for x, _ in group}), sorted({z for _, z in group})
         wide, deep = xs[-1] - xs[0] + 1, zs[-1] - zs[0] + 1
-        if len(group) < 2 or wide > 3 or deep > 3 or (wide == 2 and deep in (2, 3) and len(group) == wide * deep):
+        if deep < 2 or wide > 3 or deep > 3 or (wide == 2 and len(group) == wide * deep):      # a line one deep is not FireRed's two-cell-high picture
             continue
-        out.append((frozenset(group), (xs[0] + xs[-1] + 1) / 2, float(zs[-1]) if deep > 1 else zs[0] + 0.5))
+        out.append((frozenset(group), (xs[0] + xs[-1] + 1) / 2, float(zs[-1])))
     return out
 
 
