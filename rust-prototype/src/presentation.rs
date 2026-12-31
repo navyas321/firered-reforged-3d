@@ -5669,6 +5669,16 @@ fn walker_after(walker: Option<u16>, viewed: &mut bool, framed: bool, active: bo
     walker.filter(|_| !*viewed)
 }
 
+/// What the field camera's picture is told from (camera_glide): a change of it is no cut.
+#[derive(PartialEq)]
+pub(super) enum Subject {
+    /// The camera that follows RED: whom a talk or a sighting frames with him, the trainer alone, a script's camera object, a boat.
+    Rig { framed: Option<u16>, alone: bool, scripted: bool, boat: Option<u16> },
+    /// A thing looked at closely (exhibit.rs).
+    Thing,
+    /// The S.S. ANNE leaving.
+    Ship,
+}
 /// The boat a script's camera holds: `(id, its line was up)`. A boat a script moves is looked at from its first step until the message
 /// that follows it closes (Cinnabar: BILL speaks of the boat, which lies out of the picture); a script's end lets go of it too.
 /// `sailing`: the boat walking now.
@@ -7026,7 +7036,7 @@ pub(super) fn animate(
     time: Res<Time>,
     // The last: what one of Let's Go's own cameras adds to the place's view (`box_adds`), eased.
     // (the seventh: the boat a script's camera holds, `boat_look`)
-    mut rig: Local<(Option<Vec3>, f32, String, f32, f32, [f32; 6], Option<(u16, bool)>, Option<(f32, f32)>, [f32; 6])>,
+    mut held: Local<((Option<Vec3>, f32, String, f32, f32, [f32; 6], Option<(u16, bool)>, Option<(f32, f32)>, [f32; 6]), super::camera_glide::Glide<Subject>)>,
     // TS-4: the trainer of the sighting under way, and whether it was out of the picture when it saw the player.
     mut look: Local<(Option<u16>, bool)>,
     shift: Res<WorldShift>,
@@ -7036,6 +7046,8 @@ pub(super) fn animate(
     exhibit: Res<super::exhibit::View>,
     (catalog, solid, mut viewed): (Res<models::Catalog>, Option<Res<super::zone_scene::ZoneSolid>>, Local<bool>),
 ) {
+    // (the nine of the rig, and the glide beside them: a tuple of ten has no default)
+    let (rig, glide) = &mut *held;
     // A script's turn of the camera (world_shots::ViewOverride::cut): taken this frame, with no easing.
     let cut = std::mem::take(&mut view.cut);
     // Riding (R6): the look-at height and the longest boom come from the mount's measured top, by one function (riding::framing);
@@ -7057,6 +7069,7 @@ pub(super) fn animate(
     let frame_boom = firered_native_prototype::riding::camera_boom(frame_boom, row);
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
+        glide.shifted(shift.0);
         if let Some(t) = rig.0.as_mut() {
             *t += shift.0;
         }
@@ -7137,15 +7150,17 @@ pub(super) fn animate(
     // A close look at a thing (exhibit.rs): the camera frames it while FireRed's script shows its picture, and is the world's own
     // again the frame after (nothing is kept).
     if let Some(look) = exhibit.closeup.or(exhibit.framed) {
-        *camera.0 = Transform::from_translation(look.eye).looking_at(look.target, Vec3::Y);
-        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: super::exhibit::FOV, near: 0.05, ..default() });
+        let (eye, target, fov) = glide.step(Subject::Thing, (look.eye, look.target, super::exhibit::FOV), time.delta_secs().min(0.1), cut);
+        *camera.0 = Transform::from_translation(eye).looking_at(target, Vec3::Y);
+        *camera.1 = Projection::Perspective(PerspectiveProjection { fov, near: 0.05, ..default() });
         return;
     }
     // S10: while the S.S. ANNE leaves, the eye stands on the gangway north of the player and looks south over him at the hull.
     if let Some(ship) = super::ss_anne_screen::camera_ship(&scenery, &field, &s.game.map) {
         let (eye, target) = firered_native_prototype::ss_anne_scene::departure_framing((s.displayed.x, s.displayed.z), ship);
-        *camera.0 = Transform::from_xyz(eye.0, eye.1, eye.2).looking_at(Vec3::new(target.0, target.1, target.2), Vec3::Y);
-        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: super::exhibit::FOV, near: 0.05, ..default() });
+        let (eye, target, fov) = glide.step(Subject::Ship, (Vec3::from(eye), Vec3::from(target), super::exhibit::FOV), time.delta_secs().min(0.1), cut);
+        *camera.0 = Transform::from_translation(eye).looking_at(target, Vec3::Y);
+        *camera.1 = Projection::Perspective(PerspectiveProjection { fov, near: 0.05, ..default() });
         return;
     }
     let m = s.world.map(&s.game.map);
@@ -7265,7 +7280,10 @@ pub(super) fn animate(
         }
         // The lift's ride shakes the picture a pixel up and down (Task_ElevatorShake's SetCameraPanning).
         let shake = Vec3::Y * field.lift_shake();
-        *camera.0 = Transform::from_translation(eye + shake).looking_at(target + shake, Vec3::Y);
+        // Whom the picture is told from: a change of it (a talk begins or ends, a script's camera comes or goes) is moved over to.
+        let subject = Subject::Rig { framed: pair.and(look.0), alone: trainer.is_some(), scripted: scripted.is_some(), boat: rig.6.map(|b| b.0) };
+        let (eye, look_at, fov) = glide.step(subject, (eye + shake, target + shake, fov), dt, snap);
+        *camera.0 = Transform::from_translation(eye).looking_at(look_at, Vec3::Y);
         let (pan_x, pan_y) = field.legend_pan();
         let right = camera.0.right();
         camera.0.translation += right * pan_x - Vec3::Y * pan_y;
@@ -7277,7 +7295,7 @@ pub(super) fn animate(
         // What this frame drew with, for a tour still's camera record (world_shots): the real transform, the boom used and the one asked for.
         view.seen = Some(super::world_shots::SeenCamera::of(
             &camera.0,
-            target + shake,
+            look_at,
             fov,
             (boom, view.boom.unwrap_or(frame_boom)),
             (pitch + rig.3, pitch),
