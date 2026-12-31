@@ -4516,7 +4516,7 @@ def largest_face(faces, x, z):
     return box, (round(float(a), 3), round(float(b), 3)), float(a * (box[0] + box[2]) / 2 + b * (box[1] + box[3]) / 2 + c + max(0.0, lift))
 
 
-def ground_marks(zone, marks, tops, pieces):
+def ground_marks(zone, marks, tops, pieces, drawn=None):
     """(pieces, files) of the marks `marks`, each on the top of what its cell is drawn with (a rock's top or the floor): made by rule, walked
     over, in FireRed's own colours (R15). A mat a furnished rug already covers a cell of is that rug."""
     covered = {(cx, cz) for row in furniture_rows(zone) if row.get('rule') in ('rug', 'ball_mark')
@@ -4556,10 +4556,13 @@ def ground_marks(zone, marks, tops, pieces):
                 boxes = [b for _, b in made_gates.parts(mark, 1)]
                 half_w = w * max(abs(v) for b in boxes for v in b[:2])
                 half_d = d * max(abs(v) for b in boxes for v in b[4:])
-                box = level_box(faces, x, z, w, d, top, half_w, half_d)
+                on = faces      # `drawn`: the triangles of the ground as drawn, whose courses lean over what the made faces call level
+                if drawn:
+                    on = [f for f in drawn if min(p[0] for p in f) < x + w and max(p[0] for p in f) > x and min(p[2] for p in f) < z + d and max(p[2] for p in f) > z]
+                box = level_box(on, x, z, w, d, top, half_w, half_d)
                 if box:
                     raised = any(isinstance(b, made_gates.Heap) for b in boxes)      # a lump stands in from the edge; a flat mark fills
-                    x0, z0, x1, z1 = drawn_in(faces, box, top) if raised else box
+                    x0, z0, x1, z1 = drawn_in(on, box, top) if raised else box
                     shrink = min(1.0, (x1 - x0) / (2 * half_w), (z1 - z0) / (2 * half_d))
                     if shrink < 1 or raised and (x0, z0, x1, z1) != (x, z, x + w, z + d):
                         at = [round((x0 + x1) / 2, 4), at[1], round((z0 + z1) / 2, 4)]
@@ -8111,8 +8114,6 @@ class Maker:
                     placed_, worn_dress = placed_ + far, worn_dress | far_files
                     sea, sea_files = sea_rocks(zone, dress, pieces, log)
                     placed_, worn_dress = placed_ + sea, worn_dress | sea_files
-                    flat, flat_files = ground_marks(zone, marks_of(world, name), made_ground.tops_of(dress), pieces)
-                    placed_, worn_dress = placed_ + flat, worn_dress | flat_files
                     lights, light_files = way_sheets(zone, pieces, log)
                     placed_, worn_dress = placed_ + lights, worn_dress | light_files
                     shades, shade_files = way_shades(zone, pieces)
@@ -8146,19 +8147,24 @@ class Maker:
                         lamps, their_lamps = tower_lamps(world, zone, tiles)
                         stood = base + walls_ + lamps + dressed(laid, dress, set(taken) | walled, busy, ground=not base, under=housed)
                         return sand_lit(world, laid, stood), theirs | their_walls | their_lamps
+                    def marked(rows):      # the layer's marks, laid on the ground as these rows draw it
+                        ground = [t for r in rows if r.get('dress') and 'shown_when' not in r for t in pieces.triangles(r['model'])]
+                        return ground_marks(zone, marks_of(world, name), made_ground.tops_of(dress), pieces, drawn=ground)
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
                         of_form, theirs = whole(other['cells'], tiles_of_form.get(form, ()))
                         of_form = [r for r in of_form if 'shown_when' not in r]      # (the open state's pieces are in the place's `shown`)
-                        files |= theirs
-                        of_form = of_form + placed_
+                        flat, flat_files = marked(of_form)
+                        files |= theirs | flat_files
+                        of_form = of_form + flat + placed_
                         solid = solid_of(world, dict(zone, cells=other['cells']), None, of_form)
                         write(os.path.join(world, 'models', '%s@%s.json' % (name, form)), json.dumps(dict(pieces=of_form, **({'solid': solid} if solid else {}))).encode())
                         files.add('models/%s@%s.json' % (name, form))
                     of_place, theirs = whole(zone['cells'], tiles)
                     held_back += [r for r in of_place if 'shown_when' in r]      # the ground of a shut way's open state
                     of_place = [r for r in of_place if 'shown_when' not in r]
+                    flat, flat_files = marked(of_place)
                     cell_pieces, ice_rows, cell_files = cell_things(zone, pieces)
-                    placed_, used = of_place + cell_pieces + placed_, used | worn_dress | theirs | cell_files
+                    placed_, used = of_place + cell_pieces + placed_ + flat, used | worn_dress | theirs | cell_files | flat_files
                 water = None      # every water cell under a sheet, Let's Go's or one made in its form: the game lays none of its own
                 run = made_water.under_rocks(halls_wet(zone))
                 wet = {(x, z) for z, row in enumerate(run.get('cells', ())) for x, c in enumerate(row) if c == '~'}

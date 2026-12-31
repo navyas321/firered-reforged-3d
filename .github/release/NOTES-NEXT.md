@@ -47,3 +47,5 @@ The truck by the S.S. ANNE rolls as you push it, house doors open as you walk in
 - Cliffs on the Sevii Islands and in Navel Rock have closed sides, and Six Island's low ledge is one piece.
 - Altering Cave's walls and stones have FireRed's colours, and Tanoby Key's switches are round marks in the sand again.
 - Setup leaves more memory free for your other programs on a first install.
+- Cave exits are openings in the rock, seen from every side.
+- Little heaps of snow and sand no longer hang over the edge of a step.

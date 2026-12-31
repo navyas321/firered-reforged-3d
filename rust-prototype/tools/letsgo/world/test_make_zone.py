@@ -8714,3 +8714,14 @@ def test_altering_cave_s_stones_are_as_light_on_the_screen_as_fire_red_s():
     for mine, was in zip(theirs, white):
         assert np.allclose(np.ravel(mine['gain']) / np.ravel(was['gain']), 0.55, atol=0.02), mine
     assert 'cave_altering' in table['made']
+
+
+def test_a_heap_beside_a_course_keeps_to_the_ground_that_is_drawn():
+    """BUG-5e1a7c4b, Icefall 1F (10,1): the made faces call the whole cell level, the drawn course's slope takes half of it: the small heap
+    stood out over the slope. The footprint is taken from the triangles of the ground as drawn."""
+    zone = dict(zone='z', kind='cave', cells=['...'] * 3, floor=['ccc'] * 3, floor_kinds={'c': 'cave'}, heights=[[0] * 3 for _ in range(3)])
+    drawn = [[(x0, 0.0, 1.0), (x0, 0.0, 2.0), (x1, 0.0, 2.0)] for x0, x1 in ((1.0, 1.5),)] + [[(1.0, 0.0, 1.0), (1.5, 0.0, 2.0), (1.5, 0.0, 1.0)]]
+    out, = make_zone.ground_marks(zone, [[1, 1, 'snow_lumps']], {'r': 1.0}, _Marks(), drawn=drawn)[0]
+    boxes = [b for _, b in make_zone.made_gates.parts('snow_lumps', 1)]
+    (x, _, _), (sx, _, _) = out['at'], out['scale']
+    assert 1.0 - 1e-3 <= x + sx * min(b[0] for b in boxes) and x + sx * max(b[1] for b in boxes) <= 1.5 + 1e-3, (x, sx)
