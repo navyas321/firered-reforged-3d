@@ -98,6 +98,11 @@ def test_a_stair_the_load_script_hides_stands_shut_over_its_doorway_until_the_sc
     wall = {"id": "z:object:0", "kind": "object", "model": "made_wall01.gfbmdl", "cell": [2, 3], "at": [2.5, 0.0, 3.5]}
     got = gates.started(gates.lay(found.tiles, named, {"spots": [wall], "cells": rows}, walked, when=when, hidden=stair), named, walked)
     assert [(g["cells"], g["model"], g["opens"], g["shut"]) for g in got] == [([[1, 3], [2, 3], [3, 3]], "made_wall01.gfbmdl", [{"flag": 0x26D, "set": True}], True)]
+    # the game gives a gate to the save's flags only where no cell of it is a script's to set: named, the load script opened the doorway and the
+    # poster's script shut it behind the switch (the way to the hideout, BUG-5e1a7c49)
+    assert not [n for n in named if [n[2], n[3]] in got[0]["cells"]], named
+    assert [2, 2, 2, 2] in named, "the stair's own cell stays the script's"
+    assert got[0]["veils"] is True
 
 
 def test_a_tile_the_load_script_sets_away_from_any_warp_or_once_a_flag_is_set_hides_no_stair():
@@ -122,12 +127,11 @@ def test_every_gate_before_a_warp_a_script_shows_opens_with_that_warp():
         if label not in field["labels"]:
             continue
         stair = walks.hidden_ways(field, label, {tuple(w["at"]) for w in place.get("warps", [])})
-        back = {(n[2], n[3]): (n[0], n[1]) for n in layer.get("named", [])}
-        for g in layer.get("gates", []):
-            for c in (back[tuple(c)] for c in g["cells"] if back.get(tuple(c)) in stair):
-                if g.get("opens") != [stair[c]] or not g.get("shut"):
-                    bad.append((layer["firered"], g["cells"], g.get("opens"), g.get("shut")))
-                break
+        named = {(n[2], n[3]) for n in layer.get("named", [])}
+        for flag in {o["flag"] for o in stair.values()}:
+            veils = [g for g in layer.get("gates", []) if {"flag": flag, "set": True} in g.get("opens", [])]
+            if not veils or any(not g.get("shut") or named & {tuple(c) for c in g["cells"]} for g in veils):
+                bad.append((layer["firered"], flag, veils))
     assert not bad, bad
 
 
