@@ -260,10 +260,10 @@ pub(super) fn talk(
         return;
     }
     let game = &s.game;
-    if game.busy() || game.dialogue.is_some() || game.script_locked || s.free_active || field.active() {
+    if game.busy() || game.dialogue.is_some() || game.script_locked || field.active() {
         return;
     }
-    let ahead = game.position.offset(game.facing);
+    let ahead = if s.free_active { s.free.ahead() } else { game.position.offset(game.facing) };
     let at = follow.trail.at();
     if (at[0].round() as i32, at[1].round() as i32) != (ahead.0, ahead.1) || field.actors.occupies(ahead) {
         return;
