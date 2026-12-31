@@ -3632,9 +3632,9 @@ mod glare_tests {
     /// BUG-5e1a7c02: HYDRO PUMP's ball had no halo. The glow's strength is the file's luminance.
     #[test]
     fn a_glare_sets_the_glow_by_its_luminance() {
-        for (share, luminance, want) in [(1., 20., 0.114), (0.5, 20., 0.057), (1., 50., 0.285), (1., 0.5, 0.00285)] {
-            let got = glow_set(&standing(), share, luminance, 0.8);
-            assert!((got.intensity - want).abs() < 0.001, "{share} of {luminance}: {}", got.intensity);
+        for (share, luminance, want, within) in [(1., 20., 0.0252, 0.0005), (0.5, 20., 0.0126, 0.0005), (1., 50., 0.063, 0.0005), (1., 0.5, 0.00063, 0.0001)] {
+            let got = glow_set(&standing(), share, luminance, 0.);
+            assert!((got.intensity - want).abs() < within, "{share} of {luminance}: {}", got.intensity);
             assert!(matches!(got.composite_mode, BloomCompositeMode::Additive));
         }
     }
@@ -3644,18 +3644,19 @@ mod glare_tests {
     fn a_glare_gliding_in_keeps_its_threshold() {
         let got = glow_set(&standing(), 0.1, 20., 0.8);
         assert_eq!((got.prefilter.threshold, got.prefilter.threshold_softness), (0.8, 0.));
-        assert!((got.intensity - 0.0114).abs() < 0.001, "{}", got.intensity);
+        assert!((got.intensity - 0.0054).abs() < 0.0003, "{}", got.intensity);
     }
 
-    /// The halo of the real ball is wide.
+    /// The soft fall round the real ball lies in the blurs a few hundredths of the picture across.
     #[test]
-    fn a_glare_weighs_each_wider_octave_one_and_three_tenths() {
-        for (luminance, strength) in [(20., 0.114), (50., 0.285), (200., 1.14)] {
-            let b = glow_set(&standing(), 1., luminance, 0.8);
+    fn a_glare_puts_its_light_in_the_middle_octaves() {
+        for (luminance, strength) in [(20., 0.0252), (50., 0.063), (200., 0.252)] {
+            let b = glow_set(&standing(), 1., luminance, 0.);
             assert!((weight(&b, 0.) - strength).abs() < 0.001, "{luminance}: {}", weight(&b, 0.));
-            assert!((1.24..=1.30).contains(&weight(&b, 1.)), "{luminance}: {}", weight(&b, 1.));
-            for mip in 2..=7 {
-                assert!((weight(&b, mip as f32) - 1.3).abs() < 0.01, "{luminance}, octave {mip}: {}", weight(&b, mip as f32));
+            assert!((2.85..=2.88).contains(&weight(&b, 1.)), "{luminance}: {}", weight(&b, 1.));
+            assert!((2.99..=3.00).contains(&weight(&b, 2.)), "{luminance}: {}", weight(&b, 2.));
+            for (mip, want) in [(3., 2.786), (4., 1.714), (5., 0.643), (6., 0.), (7., 0.)] {
+                assert!((weight(&b, mip) - want).abs() < 0.01, "{luminance}, octave {mip}: {}", weight(&b, mip));
             }
         }
     }
@@ -3667,6 +3668,95 @@ mod glare_tests {
             let got = whole_picture_gain(&glow_set(&standing(), 1., luminance, 0.));
             assert!((least..=most).contains(&got), "{luminance}: {got}");
         }
+    }
+
+    /// What is brighter than a threshold glows as if the whole of it passed; nothing is taken past 0.8.
+    #[test]
+    fn a_glare_over_a_threshold_glows_as_if_white_passed_whole() {
+        for (threshold, want) in [(0., 0.0252), (0.4, 0.0344), (0.8, 0.0540), (1.1, 0.0540)] {
+            let got = glow_set(&standing(), 1., 20., threshold).intensity;
+            assert!((got - want).abs() < 0.0005, "{threshold}: {got}");
+        }
+    }
+
+    /// A square picture's value at (`x`, `y`) in texels (a texel's middle at its number and a half), between texels, edges held.
+    fn at(picture: &[f32], side: usize, x: f32, y: f32) -> f32 {
+        let (x, y) = (x - 0.5, y - 0.5);
+        let (left, top, tx, ty) = (x.floor(), y.floor(), x - x.floor(), y - y.floor());
+        let texel = |i: f32, j: f32| picture[(j.max(0.) as usize).min(side - 1) * side + (i.max(0.) as usize).min(side - 1)];
+        let row = |j: f32| texel(left, j) * (1. - tx) + texel(left + 1., j) * tx;
+        row(top) * (1. - ty) + row(top + 1.) * ty
+    }
+
+    /// bloom.wgsl's 3 by 3 tent.
+    fn tent(picture: &[f32], side: usize, x: f32, y: f32) -> f32 {
+        let mut sum = 0.;
+        for (dy, wy) in [(-1., 0.25), (0., 0.5), (1., 0.25)] {
+            for (dx, wx) in [(-1., 0.25), (0., 0.5), (1., 0.25)] {
+                sum += wx * wy * at(picture, side, x + dx, y + dy);
+            }
+        }
+        sum
+    }
+
+    /// Bevy's bloom (bevy_post_process 0.17.3, bloom.wgsl) on one grey channel of a square picture, its eight pictures from the
+    /// picture's own size down.
+    fn glowed(picture: &[f32], side: usize, bloom: &Bloom) -> Vec<f32> {
+        let taps = |src: &[f32], s: usize, x: f32, y: f32| -> [f32; 13] {
+            [(-2., 2.), (0., 2.), (2., 2.), (-2., 0.), (0., 0.), (2., 0.), (-2., -2.), (0., -2.), (2., -2.), (-1., 1.), (1., 1.), (-1., -1.), (1., -1.)]
+                .map(|(dx, dy): (f32, f32)| at(src, s, x + dx, y + dy))
+        };
+        let karis = |v: f32| v / (1. + v.powf(1. / 2.2) / 4.);
+        let mut first = vec![0.; side * side];
+        for j in 0..side {
+            for i in 0..side {
+                let [a, b, c, d, e, f, g, h, k, l, m, n, o] = taps(picture, side, i as f32 + 0.5, j as f32 + 0.5);
+                let groups = [(a + b + d + e) / 32., (b + c + e + f) / 32., (d + e + g + h) / 32., (e + f + h + k) / 32., (l + m + n + o) / 8.];
+                let v: f32 = groups.into_iter().map(karis).sum::<f32>().max(0.0001);
+                first[j * side + i] = v * (v - bloom.prefilter.threshold).max(0.) / v;
+            }
+        }
+        let mut mips = vec![(side, first)];
+        for _ in 1..8 {
+            let (s, src) = mips.last().unwrap();
+            let half = s / 2;
+            let mut next = vec![0.; half * half];
+            for j in 0..half {
+                for i in 0..half {
+                    let [a, b, c, d, e, f, g, h, k, l, m, n, o] = taps(src, *s, (i as f32 + 0.5) * 2., (j as f32 + 0.5) * 2.);
+                    next[j * half + i] = (a + c + g + k) * 0.03125 + (b + d + f + h) * 0.0625 + (e + l + m + n + o) * 0.125;
+                }
+            }
+            mips.push((half, next));
+        }
+        for n in (1..8).rev() {
+            let (small_side, small) = mips.pop().unwrap();
+            let (s, big) = &mut mips[n - 1];
+            for j in 0..*s {
+                for i in 0..*s {
+                    big[j * *s + i] += weight(bloom, n as f32) * tent(&small, small_side, (i as f32 + 0.5) / 2., (j as f32 + 0.5) / 2.);
+                }
+            }
+        }
+        let glow = &mips[0].1;
+        (0..side * side).map(|p| picture[p] + weight(bloom, 0.) * tent(glow, side, (p % side) as f32 + 0.5, (p / side) as f32 + 0.5)).collect()
+    }
+
+    /// BUG-5e1a7c02: the ball's own hard rim showed. Let's Go's falls off softly, about as far on the screen at every size.
+    #[test]
+    fn a_white_ball_under_a_glare_fades_out_softly() {
+        const SIDE: usize = 512;
+        let picture: Vec<f32> = (0..SIDE * SIDE).map(|p| if ((p % SIDE) as f32 - 256.).hypot((p / SIDE) as f32 - 256.) <= 100. { 1.5 } else { 0.15 }).collect();
+        let out = glowed(&picture, SIDE, &glow_set(&standing(), 1., 20., 0.8));
+        let seen = |x: usize| out[256 * SIDE + x];
+        let row = || format!("{:?}", [361, 366, 371, 376, 386, 406, 456, 506].map(|x| (x, seen(x))));
+        assert!(seen(361) >= 0.80, "{}", row());
+        assert!((0.45..=0.70).contains(&seen(371)) && (0.24..=0.40).contains(&seen(386)), "{}", row());
+        assert!([361, 366, 371, 376, 386, 406].windows(2).all(|w| seen(w[1]) < seen(w[0])), "{}", row());
+        assert!(seen(456) <= 0.17 && seen(506) <= 0.16, "the far arena: {}", row());
+        assert!(seen(256) >= 1.5, "the ball: {}", seen(256));
+        let soft = (256..=456).filter(|&x| (0.5..0.9).contains(&((seen(x).min(1.) - 0.15) / 0.85))).count();
+        assert!(soft >= 6, "the fall takes {soft} pixels: {}", row());
     }
 }
 
