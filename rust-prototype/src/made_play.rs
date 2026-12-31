@@ -2862,7 +2862,7 @@ mod tests {
                 let files = std::collections::HashMap::from([("bolt".to_string(), vec![made_move::Emitter { picture: Some(picture), ..Default::default() }])]);
                 let strip = if strip { vec![([0.; 3], [1.; 4]), ([0., -1., 0.], [1.; 4])] } else { Vec::new() };
                 let sprite = made_move::Sprite { strip_wide: Vec::new(), dissolve: None, water: None, file_place: None, turn_of: None, file: "bolt".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 2, worn_cell: 5, turn: 0., blend: Blend::Over,
-                    second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip, lie: Some([[1., 1., 0., 0.]; 2]), apart: None, bend: 1., plus: [0.; 4] };
+                    second: None, combine: Combine::Product, screen: false, along: None, across: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip, lie: Some([[1., 1., 0., 0.]; 2]), apart: None, bend: 1., plus: [0.; 4] };
                 let mut made = Made::default();
                 lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
                     std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
