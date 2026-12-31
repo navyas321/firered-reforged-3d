@@ -37,7 +37,7 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - The window of the Route 16 gate house stands clear of the red pillar in the wall.
 - The cliff at a coast's corner ends on one edge from the water to the top.
 - The snow lumps, floor cracks, sand, door mats, the Route 16 gate's carpet and loose rocks FireRed draws are there again.
-- The Dotted Hole has the round grey marks on its floors again, and its rocks and rubble are white.
+- The Dotted Hole has the round grey marks on its floors again, and its rubble.
 - In caves, the light at a way out to the south is on the wall, not a pale square on the floor.
 - More tall cliff corners end on one edge, with no thin leaning piece beside them.
 - Braille messages on the way to the Ruby, in the Dotted Hole and in the Sapphire Room show as pale plates with yellow dots, not as rock.
@@ -52,7 +52,9 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - Behind a house or a rock the camera now rises far enough to show RED and his bag.
 - On Birth Island, Cape Brink and two other shores, a slanting coast is one slanting cliff, not a flight of square corners.
 - Where the camera climbs to see over rocks or a house, it now does so for the last step and the corners of the walk too.
+- Walking into a town or onto a route pauses less: the people you are about to see are made while you are still walking to the edge.
 - The Game Corner's poster wall stands on the very spot that stops RED.
+- The rocks that shut Victory Road's ways stand in the gap of the wall.
 - No ridge of rock stands on a way where the ground falls away beside it.
 - The display case in Three Island's lab holds a rock, as FireRed's does.
 - The stone ground on Birth Island reaches its tip, with no grass down its middle.
@@ -66,7 +68,7 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - No black slab hangs over a counter in the Trainer Tower and a few other rooms.
 - The Safari Zone's raised ways have no pale band along their edges.
 - The odd white square on the floor beside the Ember Spa pool is gone.
-- The foam on sea rocks, shores and the feet of waterfalls is now drawn by Let's Go's own sum: whiter.
+- The foam on shores and at the feet of waterfalls is now drawn by Let's Go's own sum: whiter.
 - The white water beside the S.S. ANNE is now placed against her hull as she leaves.
 - The mist and foam at a waterfall's foot now spread to the pool's width and thin down into the water.
 - LORELEI's PIDGEOT and FEAROW sit on top of her shelves, where they were hidden behind them.
@@ -112,7 +114,7 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - SOLAR BEAM looks up into open sky: the ball of light stands inside its rings, and the beam breaks out of it down across the picture toward you.
 - PSYBEAM's and SIGNAL BEAM's hit lights show over the beam's head.
 - WATERFALL's water and drops are painted over its rock wall.
-- EXPLOSION's rays go out all round, and its user stays on the ground.
+- EXPLOSION's rays go out all round, and it no longer lifts its user off its own ball.
 - SUPER FANG: the view goes to the foe for the bite.
 - SURF's water covers the field, and its spray rides the wave.
 - After a wild Pokemon faints, the view steps clear of tall grass, bushes and tree crowns.
