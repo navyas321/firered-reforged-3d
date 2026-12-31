@@ -1019,7 +1019,8 @@ pub struct Model {
     /// The move's own light on it: the ways the main and the second light travel in the world (all nothing: that one is off).
     /// `None`: the scene's light, as on every model.
     pub light: Option<[[f32; 3]; 2]>,
-    /// Its place is the lens's own, as a screen particle's is (x right, y up, z ahead of the camera).
+    /// Its place is the lens's own, as a screen particle's is (x right, y up, z ahead of the camera), seen through the screen
+    /// lens of 30 degrees whatever the shot's.
     pub lens: bool,
 }
 
@@ -1412,7 +1413,8 @@ pub struct Sprite {
     pub bend: f32,
     /// Added to the finished colour (r, g, b) and alpha.
     pub plus: [f32; 4],
-    /// Its places are the lens's own (x right, y up, z ahead of the camera), not the world's (`before_lens`).
+    /// Its places are the lens's own (x right, y up, z ahead of the camera), not the world's (`before_lens`), seen through the
+    /// screen lens of 30 degrees whatever the shot's (a `view` card keeps its share by itself).
     pub lens: bool,
     /// A card of Brilliant Diamond's screen: its places and sizes are a view 200 cm tall, the middle at 0, not metres of a space.
     pub view: bool,

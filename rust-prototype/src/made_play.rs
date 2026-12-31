@@ -148,7 +148,8 @@ const HEIGHT_M: f32 = 0.7;
 const AHEAD_M: f32 = 4.;
 
 /// Let's Go's own lens, the height of its view: what a record that says none means. Read from pictures of its field (one lens everywhere);
-/// its battle's is taken to be the same.
+/// its battle's is taken to be the same (GLARE's frame: CLEFAIRY in such a shot at 34 to 35.3). What is hung on the camera has a
+/// lens of its own (`SCREEN_LENS`).
 const GAME_LENS_DEGREES: f32 = 34.5;
 
 /// `view` as it stands and at every turn about `about` the camera's give-way may take (`battle_sight::taken`), each turn times `k`.
@@ -1286,22 +1287,36 @@ fn laid_along(way: Vec3, axes: Option<[[f32; 3]; 2]>) -> Quat {
 const SCREEN_LENS: f32 = 0.523599;
 
 /// What a thing hung on the camera is times across and up under a shot of `lens` (radians).
-fn paste_measure(_lens: f32) -> f32 {
-    1.
+fn paste_measure(lens: f32) -> f32 {
+    (lens * 0.5).tan() / (SCREEN_LENS * 0.5).tan()
 }
 
 /// A screen particle's place and size in the lens's own space under a shot of `lens`; a screen card (`view`) keeps its share already.
-fn paste(_s: &mut made_move::Sprite, _lens: f32) {}
+fn paste(s: &mut made_move::Sprite, lens: f32) {
+    if !s.lens || s.view {
+        return;
+    }
+    let k = paste_measure(lens);
+    let across = |p: &mut [f32; 3]| (p[0], p[1]) = (p[0] * k, p[1] * k);
+    across(&mut s.pos);
+    s.along.iter_mut().for_each(across);
+    s.strip.iter_mut().for_each(|point| across(&mut point.0));
+    s.size = s.size.map(|v| v * k);
+    s.deep *= k;
+}
 
 /// Where an effect model stands: in the world, or before the lens (as `through_lens` puts a screen particle), turned with the camera.
-fn model_place(m: &made_move::Model, camera: &Transform, _lens: f32) -> Transform {
+fn model_place(m: &made_move::Model, camera: &Transform, lens: f32) -> Transform {
     let turn = Quat::from_euler(EulerRot::YXZ, m.rot[1], m.rot[0], m.rot[2]);
     let [x, y, z] = m.pos;
+    // (one hung on the camera is seen through the screen lens; the scale's two sides are the picture's for a model with no tilt on
+    // the lens, only a turn about the view or about its own up by half turns: none of the 566 moves tilts one)
+    let k = if m.lens { paste_measure(lens) } else { 1. };
     let (translation, rotation) = match m.lens {
-        true => (camera.translation + camera.rotation * Vec3::new(x, y, -z), camera.rotation * Quat::from_rotation_y(std::f32::consts::PI) * turn),
+        true => (camera.translation + camera.rotation * Vec3::new(x * k, y * k, -z), camera.rotation * Quat::from_rotation_y(std::f32::consts::PI) * turn),
         false => (Vec3::from(m.pos), turn),
     };
-    Transform { translation, rotation, scale: Vec3::from(m.scale) }
+    Transform { translation, rotation, scale: Vec3::from(m.scale) * Vec3::new(k, k, 1.) }
 }
 
 fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye: Quat) -> Transform {
@@ -1623,6 +1638,11 @@ pub(super) fn draw(
         moved.saw(look.serial, pose(None));
     }
 
+    // The lens and shape of this picture, as the camera above was written.
+    let (fov, aspect) = match &*camera.1 {
+        Projection::Perspective(p) => (p.fov, p.aspect_ratio),
+        _ => (42_f32.to_radians(), 16. / 9.),
+    };
     // The effect models: one entity each while its step holds it, its own animation held by `pose`.
     let standing = m.models_stood(frame, &held.placed, anchor);
     for (e, was, _) in &models_up {
@@ -1640,7 +1660,7 @@ pub(super) fn draw(
     let on_screen = stage_drawn(in_the_world, pipelines.is_none_or(|p| p.0), &mut in_since, card.as_deref().copied().unwrap_or_default());
     move_stage.0 = arena_leaves(stage.arena_gone, on_screen, &mut stage_waited, &mut left, look.serial);
     for s in standing {
-        let place = model_place(&s, &camera.0, SCREEN_LENS);
+        let place = model_place(&s, &camera.0, fov);
         match models_up.iter_mut().find(|(_, was, _)| was.handle == s.handle && was.file == s.file) {
             Some((entity, mut was, mut transform)) => {
                 c.entity(entity).try_insert(made_light::Lit(s.light));
@@ -1662,10 +1682,6 @@ pub(super) fn draw(
     }
 
     // The particles, on the entities of the frame before as far as they go.
-    let (fov, aspect) = match &*camera.1 {
-        Projection::Perspective(p) => (p.fov, p.aspect_ratio),
-        _ => (42_f32.to_radians(), 16. / 9.),
-    };
     // Behind the Pokemon: just before the plane the back colour lies on.
     let behind = {
         let (eye, forward) = (camera.0.translation, *camera.0.forward());
@@ -1678,6 +1694,7 @@ pub(super) fn draw(
             in_view(&mut s, fov, aspect, depth);
         }
         if s.lens {
+            paste(&mut s, fov);
             through_lens(&mut s.pos, &mut s.along, &mut s.strip, &camera.0);
             s.across = s.across.map(|axes| axes.map(|[x, y, z]| (camera.0.rotation * Vec3::new(x, y, -z)).to_array()));
         }
