@@ -412,9 +412,22 @@ fn place_arena(stages: &Stages, id: &str, map: Option<&firered_native_prototype:
 }
 
 /// Every file a battle of this place may put on the screen: what the warm-up draws ahead.
-fn place_scenes(_stages: &Stages, _id: &str, _map: Option<&firered_native_prototype::Map>, _cell: usize, _surfing: bool) -> Vec<String> {
-    Vec::new()
+fn place_scenes(stages: &Stages, id: &str, map: Option<&firered_native_prototype::Map>, cell: usize, surfing: bool) -> Vec<String> {
+    let set = map.map_or(FarSet::Outdoor, far_set);
+    let mut files: Vec<String> = place_arena(stages, id, map, cell, surfing).iter().flat_map(|name| stage_scenes(stages, name, set).cloned()).collect();
+    // (on the world of a made place only the ground kind's far ring stands round the spot)
+    if let Some(map) = map.filter(|map| !map.heights.is_empty() && set == FarSet::Outdoor) {
+        if let Some(ring) = made_arena(map, cell, false, |n| stages.far.contains_key(n)).and_then(|name| stages.far.get(&name)) {
+            if !files.contains(ring) {
+                files.push(ring.clone());
+            }
+        }
+    }
+    files
 }
+
+#[path = "arena_warm.rs"]
+pub(super) mod arena_warm;
 
 pub(super) fn enabled(p: &Preferences, stages: &Stages) -> bool {
     p.battle_3d && !stages.files.is_empty()
@@ -4269,11 +4282,27 @@ fn late_line(late: &[String], waited: f32) -> String {
     format!("[battle] the cover has waited {waited:.0} s for: {}", late.join(", "))
 }
 
+/// What a late part is called in the line of the cover's lift: a file by its name would fill the line.
+fn held_for(late: &str) -> &str {
+    if late.ends_with("(not in the world yet)") {
+        "scenes not in the world yet"
+    } else if late == "a battler's model" {
+        late
+    } else {
+        late.strip_prefix("the ").unwrap_or("files")
+    }
+}
+
+/// The log's line when the cover lifts: how long it held and for what, so a plain start tells the figure.
+fn held_line(secs: f32, kinds: &[String]) -> String {
+    format!("[battle] the cover held {secs:.1} s: {}", kinds.join(", "))
+}
+
 /// Holds the reveal of the stage until every scene of it, and of the field it stands on, is in, made, given its materials and able
 /// to be drawn. Only a piece that has FAILED is passed over, and the log names it: a battle never waits for a file that will not
 /// come. (A limit of ten seconds lifted the cover over a lawn whose pipelines were still being made, and a turn was played on it.)
 #[allow(clippy::too_many_arguments)]
-pub(super) fn hold_reveal(parts: Query<(&SceneRoot, Option<&bevy::scene::SceneInstance>), With<StagePart>>, field: Query<(&SceneRoot, Option<&bevy::scene::SceneInstance>), OwnField>, server: Res<AssetServer>, scenes: Res<Assets<Scene>>, drawn: Option<Res<super::scenery_loaded::SceneryLoaded>>, time: Option<Res<Time<Real>>>, mut waited: Local<f32>, mut said: Local<bool>, mut failed_said: Local<Vec<AssetId<Scene>>>, mut director: ResMut<super::battle_director::Director>,
+pub(super) fn hold_reveal(parts: Query<(&SceneRoot, Option<&bevy::scene::SceneInstance>), With<StagePart>>, field: Query<(&SceneRoot, Option<&bevy::scene::SceneInstance>), OwnField>, server: Res<AssetServer>, scenes: Res<Assets<Scene>>, drawn: Option<Res<super::scenery_loaded::SceneryLoaded>>, time: Option<Res<Time<Real>>>, mut waited: Local<f32>, mut said: Local<bool>, mut failed_said: Local<Vec<AssetId<Scene>>>, mut held: Local<(f32, Vec<String>)>, mut director: ResMut<super::battle_director::Director>,
     (plain, parents, stage): (super::scenery_loaded::UnswappedMeshes, Query<&ChildOf>, Query<(), With<StagePart>>), battlers: Query<&super::models::Character>,
     (spawner, pipelines): (Option<Res<bevy::scene::SceneSpawner>>, Option<Res<super::title_gate::PipelinesIdle>>),
     (dressed, fields, images): (Query<(Entity, &MeshMaterial3d<super::letsgo_material::FieldMaterial>)>, Option<Res<Assets<super::letsgo_material::FieldMaterial>>>, Option<Res<Assets<Image>>>)) {
@@ -4322,6 +4351,17 @@ pub(super) fn hold_reveal(parts: Query<(&SceneRoot, Option<&bevy::scene::SceneIn
     let room = late.is_empty() && drawn.is_some_and(|d| !d.room_up(&d.map));
     *waited = if room || !late.is_empty() { *waited + time.map_or(0., |t| t.delta_secs()) } else { 0. };
     let hold = !late.is_empty() || room && *waited < FIELD_HOLD_MAX;
+    if hold && director.player.under_its_cover() {
+        held.0 += time.as_ref().map_or(0., |t| t.delta_secs());
+        for kind in late.iter().map(|l| held_for(l)).chain(room.then_some("place")) {
+            if !held.1.iter().any(|k| k == kind) {
+                held.1.push(kind.to_string());
+            }
+        }
+    } else if !held.1.is_empty() {
+        info!("{}", held_line(held.0, &held.1));
+        *held = Default::default();
+    }
     if !hold {
         *said = false;
     } else if !*said && *waited >= FIELD_HOLD_SAID && director.player.under_its_cover() {
@@ -7066,6 +7106,13 @@ mod field_hold_tests;
 #[cfg(test)]
 mod arena_warm_list_tests {
     use super::*;
+
+    #[test]
+    fn the_cover_s_line_says_the_seconds_and_what_for() {
+        let kinds: Vec<String> = ["the render pipelines", "letsgo/battle/btl_N_cave.glb#Scene0", "a battler's model"].iter().map(|l| held_for(l).to_string()).collect();
+        assert_eq!(held_line(1.42, &kinds), "[battle] the cover held 1.4 s: render pipelines, files, a battler's model");
+        assert_eq!(held_for("x.glb (not in the world yet)"), "scenes not in the world yet");
+    }
 
     /// MEW's battle stood about five seconds behind the cover for its pipelines: whatever arena a place's battle stands in, each
     /// of its files is one the warm-up draws while RED walks.

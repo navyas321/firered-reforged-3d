@@ -1905,6 +1905,7 @@ fn update_systems(app: &mut App) {
         .add_systems(Update, heal_screen::update.after(models::update))
         .add_systems(Update, move_look::hold_look_files.before(move_look::warm))
         .add_systems(Update, move_look::warm)
+        .add_systems(Update, battle_stage::arena_warm::warm_arena.after(battle_stage::update))
         .add_systems(Update, made_play::warm_models.after(move_look::hold_look_files))
         .add_systems(Update, made_play::hold_for_parts.after(made_play::warm_models))
         .add_systems(Update, move_look::widen_grey_pictures)
