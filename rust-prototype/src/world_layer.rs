@@ -2447,6 +2447,33 @@ mod tests {
         }
     }
 
+    /// CELADON GAME CORNER (BUG-5e1a7c49): the doorway before the stair behind the poster. FireRed's load script lays floor on the
+    /// stair's cells and its switch lays the stair's sides there; a gate cell named for one of them was the scripts' to set, so the
+    /// doorway stood open until the switch and shut with it. No cell of the gate is named: the save's flag holds and opens it.
+    #[test]
+    fn the_game_corner_s_doorway_is_shut_until_the_switch_and_open_after_it() {
+        let (_, mut layers, present) = made();
+        let zones = ZonePlaces(vec![zone("mt", &["#####", "##..#", "#...#", "....."])]).world(&|_, _| true).unwrap();
+        layers.truncate(1);
+        layers[0] = serde_json::from_value(json!({"zone": "mt", "firered": "town", "named": [[8, 0, 3, 1]], "gates": [
+            {"cells": [[1, 2], [2, 2], [3, 2]], "model": null, "make": "barrier", "opens": [{"flag": 621, "set": true}]}]})).unwrap();
+        let mut world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).expect("laid");
+        // FireRed's cells under the gate (8, 0 is the stair's own): the scripts' setmetatile finds none of them, on load or at the switch
+        for theirs in [Cell(7, 0), Cell(6, 0)] {
+            assert_eq!(world.script_cell("town", theirs), None, "{theirs:?}");
+        }
+        let town = world.maps.iter_mut().find(|m| m.id == "town").unwrap();
+        let doorway = |m: &Map| [Cell(1, 2), Cell(2, 2), Cell(3, 2)].map(|c| m.terrain_walkable(c));
+        let mut events = crate::core::Events::default();
+        town.open_held(&events);
+        assert_eq!(doorway(town), [false; 3], "shut before the switch");
+        events.flag_set(621);
+        town.open_held(&events);
+        assert_eq!(doorway(town), [true; 3], "open after it, and the stair is reached");
+        town.open_held(&events);
+        assert_eq!(doorway(town), [true; 3], "and on entering again");
+    }
+
     /// FORM.md's `gates` with no model: the maker stands what `make` names and says no `at`; the layer is read all the same.
     #[test]
     fn a_gate_with_no_model_is_read_without_a_place_to_stand_it() {
