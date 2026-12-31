@@ -28,10 +28,16 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: Rocks stand still, A works while you walk freely, rooms are tidier
+### What's new in <version>: The Mew truck and its statue, doors that open, rocks that stand still
 
-Things you press A on answer as they should, chairs, stairs and room corners are mended, and cliffs are closed. The list below is everything that changed since the last release.
+The truck by the S.S. ANNE rolls as you push it, house doors open as you walk in, and things you press A on answer as they should. The list below is everything that changed since the last release.
 
+- The truck by the S.S. ANNE rolls as RED pushes it, throwing up dust, and uncovers the statue under it.
+- MEW answers when you press A on her in the Mansion's cellar.
+- A house's door opens as you walk into it, step by step too.
+- A battle no longer opens before its ground is there.
+- A room's own walls stay solid from every turn of the camera.
+- At a cave's way out no dark lines blink along the light.
 - Boulders, smashable rocks and small trees no longer turn round like people when you use them.
 - When you walk freely, A works on whatever is ahead of you.
 - The cook in Celadon's restaurant answers from behind the counter.
@@ -40,4 +46,8 @@ Things you press A on answer as they should, chairs, stairs and room corners are
 - Stairs that showed as a black block are whole.
 - Cliffs on the Sevii Islands and in Navel Rock have closed sides, and Six Island's low ledge is one piece.
 - Altering Cave's walls and stones have FireRed's colours, and Tanoby Key's switches are round marks in the sand again.
+- In Icefall Cave, Ruby Path and other caves on the islands, walls no longer end in thin points, and the rocks behind ladders are round rocks.
+- In Pokemon Mansion's basement and in Erika's room, RED no longer stands in the foot of a bed.
+- The path at Mt. Ember's spa is pale sand, as in FireRed.
+- WILL-O-WISP and other flying moves keep their trail of flames or sparks the whole way.
 - Setup leaves more memory free for your other programs on a first install.

@@ -1441,6 +1441,11 @@ impl Map {
         }
         way(w.at)
     }
+    /// A laid zone's door seen from the cell before it (`warp_doors`: its arrow warp leads north, the door tile ahead). A step onto it takes
+    /// nothing: the key held north from it opens the door (`Game::try_laid_door`), the free walk's way and the grid's (BUG-5e1a7c6b).
+    pub fn door_step(&self, c: Cell) -> bool {
+        self.in_bounds(c.offset(NORTH)) && self.warp_doors.contains(&c) && self.stair_warp(c, NORTH).is_some()
+    }
     /// Whether the step onto the warp `w` of this map takes it (`warp_taken_at`).
     pub fn fires(&self, w: &Warp) -> bool {
         self.fires_by(w, |c| self.behavior(c))
@@ -1991,9 +1996,14 @@ impl Game {
             self.position = m.to;
             self.step_ended_at = self.ticks;
             self.settle_elevation(world);
-            // The warp of a door waits for the door (Task_DoorWarp case 4 begins it).
+            // The warp of a door waits for the door (Task_DoorWarp case 4 begins it); a step north onto the cell before a laid door
+            // takes nothing either, its door opens to the key held from there.
             if self.door_warp.is_none() {
-                self.arrive_at(world, true);
+                if self.facing == NORTH && world.map(&self.map).door_step(self.position) {
+                    self.entered_cell(world);
+                } else {
+                    self.arrive_at(world, true);
+                }
             }
         }
     }
@@ -2026,11 +2036,10 @@ impl Game {
     /// Task_DoorWarp on a laid zone's door: its arrow warp stands on the cell before the door (`Map::warp_doors`), so north from
     /// there opens the door tile ahead and walks him into it, as FireRed does from the same cell.
     pub(crate) fn try_laid_door(&mut self, world: &World) -> bool {
-        let m = world.map(&self.map);
-        let tile = self.position.offset(NORTH);
-        if !m.in_bounds(tile) || !m.warp_doors.contains(&self.position) || m.stair_warp(self.position, NORTH).is_none() {
+        if !world.map(&self.map).door_step(self.position) {
             return false;
         }
+        let tile = self.position.offset(NORTH);
         self.door_sounds.push(door_anim::DoorSound::Normal);
         self.door_warp = Some(DoorWarp { cell: tile, entering: door_anim::Entering::new(), walked: false });
         self.door_frame(world);
@@ -5985,6 +5994,67 @@ mod door_moving_tests {
         assert_eq!(g.door_moving(&|_| false), door_anim::Door::Closed, "another door");
         assert!(g.script_door(&world, false, door));
         assert_eq!(g.door_moving(&has), door_anim::Door::Closed);
+    }
+
+    /// A laid zone's Pallet door for the two tests below: the arrow warp on the cell before the door, north its way.
+    fn laid_pallet() -> (World, Cell, String) {
+        let mut world = World::load(&game_data("world.json")).unwrap();
+        let tile = Cell(6, 7);
+        let step = tile.offset(SOUTH);
+        let way = world.map("pallet").warps.iter().find(|w| w.at == tile).unwrap().clone();
+        let town = world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        let i = step.1 as usize * town.width() + step.0 as usize;
+        town.behaviors[i] = 0x64;
+        town.warps.push(Warp { at: step, map: way.map.clone(), to: way.to, source_index: town.warps.len(), to_indoor: None });
+        town.door_faces.push(SOUTH);
+        town.warp_doors.push(step);
+        (world, step, way.map)
+    }
+
+    /// BUG-5e1a7c6b: the grid's walk from further back arrives on the cell before a laid door without taking its warp (TryArrowWarp wants
+    /// the key held on him standing there, and the door's own sequence answers it): the leaf opens as he steps in, whether he was facing it
+    /// or turned to it, and a walk that ends on that cell stays outside.
+    #[test]
+    fn a_grid_walk_up_to_a_laid_door_opens_it_too() {
+        let (world, step, inside) = laid_pallet();
+        let has = |c: Cell| c == step;
+        let walk = |g: &mut Game, key: Option<Cell>| g.tick(&world, Input { direction: key, run: false, interact: false });
+        for facing in [NORTH, SOUTH] {
+            let mut g = Game::new(&world, "pallet");
+            (g.position, g.facing) = (step.offset(SOUTH), facing);
+            g.elevation = world.map("pallet").elevation(g.position);
+            let (mut shown, mut frames) = (Vec::new(), 0);
+            while g.map == "pallet" && frames < 200 {
+                walk(&mut g, Some(NORTH));
+                frames += 1;
+                if g.map == "pallet" && g.door_moving(&has) != door_anim::Door::Closed {
+                    shown.push(g.door_moving(&has));
+                }
+            }
+            assert_eq!(g.map, inside, "{facing:?}: he gets in");
+            assert!(shown.first().is_some_and(|d| matches!(d, door_anim::Door::Opening(_))) && shown.last().is_some_and(|d| d.step() == door_anim::STEPS - 1), "{facing:?}: the leaf opens as he steps in: {shown:?}");
+            assert_eq!(g.door_sounds.len(), 1, "{facing:?}: one door sound going in");
+        }
+        let mut g = Game::new(&world, "pallet");
+        (g.position, g.facing) = (step.offset(SOUTH), NORTH);
+        g.elevation = world.map("pallet").elevation(g.position);
+        walk(&mut g, Some(NORTH));
+        for _ in 0..60 {
+            walk(&mut g, None);
+        }
+        assert_eq!((g.map.as_str(), g.position), ("pallet", step), "the key let go: he stands before the door");
+    }
+
+    /// The planner (the story bot's, the smokes') walks the same way the game does: onto the cell before a laid door he stays, the next
+    /// step north takes him in.
+    #[test]
+    fn a_planned_way_up_to_a_laid_door_goes_in_on_the_second_step_north() {
+        let (world, step, inside) = laid_pallet();
+        let from = step.offset(SOUTH);
+        let start = route::At { map: "pallet".into(), cell: from, elevation: world.map("pallet").elevation(from) };
+        let before = route::step(&world, &start, NORTH).expect("a step up to the door");
+        assert_eq!((before.map.as_str(), before.cell), ("pallet", step));
+        assert_eq!(route::step(&world, &before, NORTH).expect("in through the door").map, inside);
     }
 
     /// A laid zone has its door as an arrow warp on the cell before it: the same two sequences run there, the door tile north of him.

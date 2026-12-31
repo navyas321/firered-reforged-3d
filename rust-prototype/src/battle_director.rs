@@ -1866,6 +1866,11 @@ impl Player {
     }
     /// Whether Let's Go's waiting views may play: while the battle opens or waits for the player. A turn being told is seen from the
     /// view that holds both sides: a waiting view is often by one Pokemon alone, and stood on it while the other's HP bar fell.
+    /// The reveal's covered frame stands, waiting (`hold_reveal`).
+    pub fn under_its_cover(&self) -> bool {
+        self.hold_reveal && self.t == 0. && matches!(self.current, Some(Beat::Fx(Fx::Wipe | Fx::WhiteFade)))
+    }
+
     /// Battler `b` is away between a two-turn move's turns (FLY, DIG, DIVE, BOUNCE) and no look of its own side is playing (the release's
     /// shows it coming back): its model is drawn in no view, whatever the other side's move looks at (BUG-5e1a7bf5).
     pub fn away_unseen(&self, b: usize) -> bool {
