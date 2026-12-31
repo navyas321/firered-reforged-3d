@@ -467,7 +467,7 @@ def test_a_plan_of_named_zones_lays_them_and_the_other_ends_of_their_ways_as_the
 
 @pytest.mark.parametrize("sits", (True, False))
 def test_one_a_row_seats_on_let_s_go_s_chair_stays_on_it_only_with_its_switch(tmp_path, sits):
-    """LORELEI: her row puts her on Let's Go's seat. With its "sits" switch she keeps it; without, the game has no sitting pose and she
+    """One a row puts on Let's Go's seat. With its "sits" switch she keeps it; without, FireRed stands her there and she
     stands free beside it (D-2128)."""
     got = world(tmp_path, house={"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_LORELEI"},
                 furniture=[{"name": "bm_chair01", "cells": [[2, 1]]}], rows=[{"event": "npc:1", "spot": "made002:person:0", "why": "made", "sits": sits}],
