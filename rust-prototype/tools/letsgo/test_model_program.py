@@ -258,3 +258,89 @@ def test_a_moving_colour_of_a_program_is_carried(monkeypatch):
     moving = {'fps': 30, 'materials': {'m': {'ConstantColor01': {'kind': 3, 'keys': [[0, [0.0, 0.0, 0.0]], [30, [1.0, 1.0, 1.0]]]}}}}
     out = made.looks_of({'a.gfbmdl': 'a.glb'}, {'a': {'source': 'a'}}, lambda source: [material], lambda name: moving)
     assert out['a.glb']['m']['program']['colour_tracks'] == {'0': [[0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 1.0, 1.0]]}
+
+
+CUT = 'SHORT TEMP HC;\nSLE.F32 R0.x, R0.y, R0;\nTRUNC.U.CC HC.x, R0;\nMOV.F R1.w, R0.y;\nIF NE.x;\nMOV.U.CC RC.x, {1, 0, 0, 0};\nKIL NE.x;\nENDIF;\n'
+
+
+def test_the_cut_is_read():
+    """BUG-5e1a7bb2: CRABHAMMER's water ends its program with a cut; unread, the part lost its program and every track of it."""
+    cut = FRAGMENT.replace('END\n', CUT + 'END\n')
+    shader = mp.shader_of(cut)
+    assert shader is not None and shader.count('discard;') == 1 and 'if ((r0).x != 0.0) { discard; }' in shader, shader
+    values = [9.0, 0.5] + [0.0] * 6
+    colours = [(0, 0, 0, 1), (2.0, 3.0, 4.0, 1.0)]
+    assert mp.worked(cut, values, colours, picture, {3: (0.25, 0.75, 0, 0)}) is None, 'a cut point draws nothing'
+    assert mp.worked(cut.replace('SLE.F32 R0.x', 'SGT.F32 R0.x'), values, colours, picture, {3: (0.25, 0.75, 0, 0)}) is not None
+
+
+def test_a_material_with_many_numbers_hands_on_what_its_program_reads():
+    values = {'BlendMode': 0}
+    values.update({'v%d' % i: float(i) for i in range(1, 66)})
+    mat = dict(values=values, colors={}, maps=[], switches={})
+    text = 'LDC.F32 R0.x, buf0[144];\nMOV.F result_color0, R0;\n'
+    assert len(mp.program_of(mat, [], text, '', [])['numbers']) == 64
+    assert mp.program_of(mat, [], text.replace('144', '260'), '', []) is None
+
+
+def test_a_sampler_named_texture_and_a_program_with_no_picture_are_read():
+    names = ['SpecularTexture', 'Tex01WRAP']
+    assert mp.handles(resources(names, [1, 0])) == ['Tex01WRAP', 'SpecularTexture']
+    mat = dict(values={'BlendMode': 0}, colors={}, maps=[], switches={})
+    assert mp.program_of(mat, [], 'LDC.F32 R0.x, buf0[0];\nMOV.F result_color0, {1, 0, 0, 1};\n', '', None)['pictures'] == []
+
+
+def test_a_picture_stored_as_screen_values_is_named(tmp_path):
+    from moves import made
+    waza = tmp_path / 'waza'
+    (waza / 'model' / 'x').mkdir(parents=True)
+    (waza / 'model' / 'x' / 'm.bnsh_fsh').write_bytes(resources(['ATex', 'BTex'], [0, 1]) + b'!!NVfp5.0\nLDC.F32 R0.x, buf0[0];\nLDC.U64 D0.x, buf14[0];\nTEX.F R1, fragment.attrib[3], handle(D0.x), 2D;\nLDC.U64 D0.x, buf14[8];\nTEX.F result_color0, fragment.attrib[3], handle(D0.x), 2D;\nEND\n\x00')
+    (waza / 'model' / 'x' / 'm.bnsh_vsh').write_bytes(b'!!NVvp5.0\nEND\n\x00')
+    material = dict(name='m', values={'BlendMode': 0}, colors={}, switches={}, maps=[('ATex', 0), ('BTex', 1)], textures=['screen', 'plain'], wraps={})
+    got = made.program_of(str(waza), 'x/x.gfbmdl', material, str(tmp_path), picture=lambda w, s, name, o: name, stored=lambda w, s, name: {'screen': 0x1a06, 'plain': 0x0201}[name])
+    assert got['screen'] == [0]
+
+
+def test_an_input_taken_from_the_eye_is_the_place():
+    vertex = 'MOV.F R6.xyz, vertex.attrib[1];\nDP3.F32 R7.w, R6, R6;\nMUL.F32 R7, vertex.attrib[0].y, R7;\nMOV.F result.attrib[2].xyz, R7;\n'
+    assert mp.inputs(vertex) == {2: 'place'}, 'a length kept in one place marks no other'
+    both = 'ADD.F32 result.attrib[2], vertex.attrib[0], vertex.attrib[1];\nMOV.F result.attrib[1], vertex.attrib[1];\n'
+    assert mp.inputs(both) == {1: 'normal', 2: 'normal'}
+    seen = 'LDC.F32X4 R2.xyz, buf2[0];\nADD.F32 R0.yzw, R2.xxyz, -fragment.attrib[2].xxyz;\n'
+    assert mp.inputs(both, 'LDC.F32 R0.x, buf0[0];\n' + seen) == {1: 'normal', 2: 'place'}
+
+
+def test_a_third_set_of_places_is_named():
+    assert mp.inputs('MOV.F result.attrib[5].xy, vertex.attrib[5];\n') == {5: 'uv2'}
+
+
+@pytest.mark.skipif(not os.path.isdir(MODELS), reason="Let's Go's files are not here")
+def test_crabhammers_water_and_licks_tongue_are_read(tmp_path):
+    from moves import made
+    waza = os.path.dirname(MODELS)
+    def program(source, name):
+        material = next(m for m in made.materials_of(waza, source) if m['name'] == name)
+        if name == 'M_water':
+            assert list(material['values']).index('Dissovle_Fade_Alpha') == 28
+        return made.program_of(waza, source, material, str(tmp_path))
+    crab = 'ew152_crab/ew152_crab.gfbmdl'
+    for name in ('M_water', 'M_water_kiseki'):
+        assert program(crab, name), name
+    claw = program(crab, 'M_crab')
+    assert claw['pictures'].index('pictures/lit_fxmt_ew152_crab_m.png') in claw['screen'], claw
+    assert program('ew122_tanM/ew122_tanM.gfbmdl', 'M_tan')['inputs'] == {1: 'normal', 2: 'place'}
+
+
+@pytest.mark.skipif(not os.path.isdir(MODELS), reason="Let's Go's files are not here")
+def test_a_part_with_a_program_keeps_its_third_set_of_places(tmp_path):
+    """CRABHAMMER's water: its program reads a mask at a third set of places."""
+    import import_letsgo_effects as imp
+    romfs = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(MODELS))))
+    out = str(tmp_path / 'crab.glb')
+    imp.convert_model(romfs, 'ew152_crab/ew152_crab.gfbmdl', None, out)
+    with open(out, 'rb') as f:
+        head = f.read(20)
+        j = json.loads(f.read(struct.unpack_from('<I', head, 12)[0]))
+    prims = {j['materials'][p['material']]['name']: p for mesh in j['meshes'] for p in mesh['primitives']}
+    for name in ('M_water', 'M_water_kiseki'):
+        assert {'_UV2', 'TEXCOORD_1', 'COLOR_0'} <= set(prims[name]['attributes']), name

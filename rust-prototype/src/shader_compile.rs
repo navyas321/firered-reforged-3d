@@ -167,6 +167,13 @@ fn every_shader_of_the_game_compiles_as_the_game_compiles_it() {
     let all = [&forward[..], &["VERTEX_UVS_A", "VERTEX_UVS_B", "VERTEX_COLORS"]].concat();
     cases.push(("made_program.wgsl".to_string(), &program, "made_program.wgsl".to_string(), defs(&all)));
     cases.push(("made_program.wgsl (bare mesh)".to_string(), &program, "made_program.wgsl".to_string(), defs(&forward_no_uv)));
+    // A program that reads a third set of places has its own vertex stage, and a fragment stage that takes what that gives.
+    let third = crate::made_material::third_source();
+    let third_defs = [&all[..], &["THIRD_SET"]].concat();
+    cases.push(("made_program_third.wgsl".to_string(), &third, "made_program_third.wgsl".to_string(), defs(&third_defs)));
+    let reads_it = [("0".to_string(), "uv2".to_string())].into_iter().collect();
+    let by_third = crate::made_material::program_source("fn program(a: array<vec4<f32>, 8>) -> vec4<f32> {\n    return a[0];\n}\n", &reads_it);
+    cases.push(("made_program.wgsl (third set)".to_string(), &by_third, "made_program.wgsl".to_string(), defs(&third_defs)));
 
     // Made rock carries a second UV set (the ground under it): its field fragment stage and its own vertex stage, as each pass builds them.
     let rock = [&forward[..], &["VERTEX_UVS_B"]].concat();

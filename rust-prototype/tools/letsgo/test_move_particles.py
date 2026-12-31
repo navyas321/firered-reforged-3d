@@ -406,6 +406,25 @@ def test_a_lets_go_trail_fired_by_the_way_not_marked_once_goes_on_along_the_whol
     assert 'loop' not in of(1) and of(1)['duration'] == 6
 
 
+def test_a_move_s_part_that_never_dies_is_read_so():
+    """BUG-5e1a7c38: WATERFALL's rock and water hold 1 at 0x8a8 and went at their life of 100 in a set that runs 135 frames."""
+    def of(endless, once=1):
+        part = block(bytes_=[(lg_particles.ENDLESS, endless), (lg_particles.ONCE, once)], floats=[(0x800, 1.0)], ints=[(0x8b8, 100)])
+        return lg_particles.read(vfxb(part, block()), goes_on=True)[0]
+    assert of(1)['endless'] is True and of(1)['life'] == 100 and 'endless' not in of(0)
+    # (born once: one that fires again and never dies would pile up)
+    assert of(1, once=0)['endless'] is True and 'loop' not in of(1, once=0) and of(0, once=0)['loop'] is True
+
+
+def test_waterfall_s_rock_and_water_never_die_in_let_s_go_s_file():
+    path = os.path.join(game_files.named('FIRERED_LG_ROMFS'), 'bin', 'battle', 'waza', 'particle', 'ew127', 'ew127_waterfall.ptcl')
+    if not os.path.isfile(path):
+        pytest.skip('no Let\'s Go files here')
+    with open(path, 'rb') as f:
+        got = {e['name']: e.get('endless') for e in lg_particles.read(f.read(), goes_on=True)}
+    assert got == {'wall': True, 'base_Color': True, 'shibuki': True, 'highlight': True, 'tubu': None}
+
+
 def test_lets_gos_follow_byte_says_all_none_or_the_place():
     # 1 is what nearly every emitter that leaves a trail has: its particles stay where they were born (a reading).
     assert [lg_particles.emitter('made', block(bytes_=[(0x753, n)]))['follows'] for n in (0, 1, 2)] == [True, False, True]
@@ -1310,12 +1329,38 @@ def test_a_lets_go_mesh_turns_at_birth_about_its_own_axes():
 
 
 def test_a_circle_cut_in_equal_parts_throws_one_particle_to_each():
-    """Shape 2 is the circle in equal parts, its number at 0x880: a burst is that many particles (Crunch's ring of spikes was one)."""
+    """Shape 2 is the circle in equal parts, its number at 0x880: a burst is that many particles (Crunch's ring of spikes was one),
+    where the mode at 0x874 is 0."""
     of = lambda shape, parts: lg_particles.emitter('made', block(bytes_=[(0x838, shape)], floats=[(0x800, 2.0)], ints=[(0x880, parts)]))['count']
     assert of(2, 8) == 16.0
     assert of(2, 0) == of(2, 1) == 2.0
     assert of(1, 8) == of(0, 8) == 2.0, 'the plain circle and the point have no parts'
 
+
+
+def test_a_circle_whose_parts_are_taken_by_chance_or_in_turn_bears_its_count():
+    """BUG-5e1a7bf6 (SUPERPOWER's bolts read as broad blades): the word at 0x874 says how a burst is dealt to the parts."""
+    of = lambda mode: block(bytes_=[(0x838, 2)], floats=[(0x800, 2.0)], ints=[(0x880, 8), (0x874, mode)])
+    reads = [lg_particles.emitter('made', of(m)) for m in (0, 1, 2)]
+    assert [(e['count'], e['parts'], e.get('parts_pick')) for e in reads] == [(16.0, 8, None), (2.0, 8, 'chance'), (2.0, 8, 'next')]
+    keys = bytes([1, 0, 0, 0]) + struct.pack('<II', 1, 0) + struct.pack('<4f', 3.0, 0.0, 0.0, 0.0)
+    for mode, born in ((0, 24.0), (1, 3.0)):
+        e = {}
+        lg_particles.keyed(e, 'EATR', keys, of(mode))
+        assert e['count_over'][0][1] == born, mode
+
+
+def test_a_circles_start_by_chance_and_its_scatter_are_read():
+    of = lambda arc, start, scatter: lg_particles.emitter('made', block(bytes_=[(0x838, 2), (0x839, start)], floats=[(0x800, 1.0), (0x840, arc), (0x84c, scatter)], ints=[(0x880, 3)]))
+    assert of(6.2832, 1, 0.7854)['parts_start'] == 'chance' and of(6.2832, 1, 0.7854)['parts_scatter'] == 0.7854
+    assert 'parts_start' not in of(1.57, 1, 0.0) and 'parts_start' not in of(6.2832, 0, 0.0) and 'parts_scatter' not in of(6.2832, 0, 0.0)
+
+
+def test_superpowers_bolts_are_dealt_as_their_file_says():
+    e = real_emitters('ew276', 'ew276_muzzle_under.ptcl')['Electric_Cylinder']
+    assert (e['count'], e['parts'], e['parts_pick'], e['parts_start'], e['parts_scatter']) == (3.0, 3, 'chance', 'chance', 0.7854)
+    plus = real_emitters('ew007', 'ew007_hit.ptcl')['srash_plus03']
+    assert plus['count'] == 40.0 and 'parts_pick' not in plus
 
 
 def test_thunderbolts_kinds_of_word_are_read():
@@ -2736,3 +2781,19 @@ def test_the_ring_of_fire_spin_says_its_rim():
     held = real_emitters('ew083', 'ew083_fire_storm_p.ptcl')
     assert held['ring_wind']['lit_rim'] == [0.0, 1.0, 1.0, 2.5] and held['ring_wind']['combine'] == 'colour'
     assert 'lit_rim' not in held['Emitter1']
+
+
+def test_a_flat_ring_mesh_that_stands_byte_0_faces_the_view():
+    """BUG-5e1a7c8c: LEECH LIFE's broad ring stood on edge. The game's vertex program turns a byte-0 mesh's points by the view's
+    billboard matrix (buf5[192..224]), as it turns a card's corners."""
+    ring = lambda pos: {'mesh': {'pos': pos}, 'turn3': [[1.0, 0.5], [0.0, 0.0], [3.1416, 3.1416]]}
+    standing = [[-1, -1, 0], [1, -1, 0], [0, 1, 0]]
+    got = lg_particles.faces_eye(ring(standing), block(bytes_=[(0x8aa, 0)]))
+    assert got['stands'] == 'view' and got['turn3'] == [[0.0, 0.0], [0.0, 0.0], [3.1416, 3.1416]], got
+    for pos in ([[-1, 0, -1], [1, 0, -1], [0, 0, 1]], [[-1, -1, 0], [1, -1, 0.5], [0, 1, 0]]):
+        assert 'stands' not in lg_particles.faces_eye(ring(pos), block(bytes_=[(0x8aa, 0)])), 'a mesh on the ground, or one with depth'
+    assert 'stands' not in lg_particles.faces_eye(ring(standing), block(bytes_=[(0x8aa, 2)]))
+
+
+def test_leech_lifes_broad_ring_faces_the_view():
+    assert real_emitters('ew141', 'ew141_at_end_center.ptcl')['roll']['stands'] == 'view'

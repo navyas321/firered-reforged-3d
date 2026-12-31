@@ -392,7 +392,7 @@ pub(super) fn fog_layer(
         if !(weather.fog.shown() && !battle.active) {
             return;
         }
-        let level = firered_native_prototype::daynight::place_level(zone.as_ref().and_then(|z| z.2), indoors.is_some_and(|i| i.0), false);
+        let level = firered_native_prototype::daynight::place_level(zone.as_ref().and_then(|z| z.2), indoors.is_some_and(|i| i.0), false, false);
         lay_sheet(&mut c, level, &s, &server, &mut weather, &mut meshes, &mut sheets, &mut moved);
         return;
     }

@@ -4,7 +4,7 @@ switches' names (reports: held features 2, part 5).
 
 The program reads the material's numbers from one buffer (in the file's own order, four bytes each), its colours from the next
 (sixteen bytes each) and its pictures by their handles in buffer 14 (eight bytes each). Programs that branch, or use an
-instruction not listed here, are left alone."""
+instruction not listed here, are left alone. The one run read with an `IF` in it is the cut: under its alpha, draw nothing."""
 import math
 import os
 import re
@@ -24,7 +24,10 @@ UNARY = {'MOV': (lambda x: x, '{0}'), 'I2F': (lambda x: x, '{0}'), 'TRUNC': (lam
 WGSL_SCALAR = {'SIN': 'sin({0}.x)', 'COS': 'cos({0}.x)', 'RCP': '1.0 / {0}.x', 'RSQ': 'inverseSqrt({0}.x)'}
 PLACES = 'xyzw'
 # The vertex's attributes by the mesh's types, the first that fits naming what a fragment's input holds.
-ATTRIBUTES = ((7, 'colour'), (4, 'uv1'), (3, 'uv0'), (1, 'normal'), (0, 'place'))
+ATTRIBUTES = ((7, 'colour'), (5, 'uv2'), (4, 'uv1'), (3, 'uv0'), (1, 'normal'), (0, 'place'))
+# The cut as a program writes it, its lines stripped: under the register's test nothing is drawn. Other sums may stand between the
+# test and the branch that takes it.
+CUT = re.compile(r'TRUNC\.U\.CC HC\.x, ([^;\n]+);\n((?:(?!IF|KIL|ENDIF)[^\n]*\n)*?)IF NE\.x;\nMOV\.U\.CC RC\.x, \{1, 0, 0, 0\};\nKIL NE\.x;\nENDIF;')
 
 
 def text_of(data):
@@ -61,14 +64,21 @@ def parse(text):
     """[(op, saturated, (register, mask), [sources], extra)] of a fragment program; None where it holds a branch or an instruction
     or operand not read."""
     out, handles = [], {}
+    text = CUT.sub(lambda m: 'CUT %s;\n%s' % (m.group(1), m.group(2)), '\n'.join(line.strip() for line in text.splitlines()))
     for line in text.splitlines():
         line = line.strip().rstrip(';').strip()
-        if not line or line.startswith(('!!', 'OPTION', 'CBUFFER', 'ATTRIB', 'TEMP', 'LONG TEMP', 'OUTPUT', '#')) or line == 'END':
+        if not line or line.startswith(('!!', 'OPTION', 'CBUFFER', 'ATTRIB', 'TEMP', 'LONG TEMP', 'SHORT TEMP', 'OUTPUT', '#')) or line == 'END':
             continue
         word, _, rest = line.partition(' ')
         parts = word.split('.')
         op, saturated = parts[0], 'SAT' in parts
         words = _operands(rest)
+        if op == 'CUT':
+            source = _source(words[0])
+            if source is None:
+                return None
+            out.append(('CUT', False, (None, ''), [source], None))
+            continue
         dest, _, mask = words[0].partition('.')
         if op == 'LDC':
             m = re.fullmatch(r'buf(\d+)\[(\d+)\]', words[1])
@@ -142,7 +152,7 @@ def feeds(text):
 
 def worked(text, values, colours, picture, attributes):
     """The four numbers a fragment program writes, with `values` in its numbers' buffer, `colours` in the next, `picture(slot, u,
-    v)` for its pictures and `attributes` {place: four numbers} as its inputs."""
+    v)` for its pictures and `attributes` {place: four numbers} as its inputs; None for a point the program cuts."""
     instructions = parse(text)
     numbers, coloured, _ = buffers(text)
     registers = {}
@@ -159,6 +169,10 @@ def worked(text, values, colours, picture, attributes):
 
     for op, saturated, (dest, mask), sources, extra in instructions:
         got = [read(s) for s in sources]
+        if op == 'CUT':
+            if got[0][0] != 0.0:
+                return None
+            continue
         if op == 'LDC':
             value = [values[extra[1] // 4]] * 4
         elif op == 'LDC4':
@@ -208,12 +222,15 @@ def shader_of(text):
     if instructions is None or held is None or fed is None:
         return None
     name = lambda register: 'colour0' if register == 'result_color0' else 'r' + register[1:]
-    used = sorted({i[2][0] for i in instructions} | {s[1] for i in instructions for s in i[3] if s[0] == 'register'},
+    used = sorted({i[2][0] for i in instructions if i[2][0]} | {s[1] for i in instructions for s in i[3] if s[0] == 'register'},
                   key=lambda r: -1 if r == 'result_color0' else int(r[1:]))
     lines = ['fn program(a: array<vec4<f32>, 8>) -> vec4<f32> {']
     lines += ['    var %s = vec4<f32>(0.0);' % name(r) for r in used]
     for op, saturated, (dest, mask), sources, extra in instructions:
         got = [_wgsl(s) for s in sources]
+        if op == 'CUT':
+            lines.append('    if ((%s).x != 0.0) { discard; }' % got[0])
+            continue
         if op == 'LDC':
             value = 'vec4<f32>(numbers[%d][%d])' % (extra[1] // 16, extra[1] % 16 // 4)
         elif op == 'LDC4':
@@ -246,32 +263,70 @@ def shader_of(text):
     return '\n'.join(lines)
 
 
-def inputs(vertex):
-    """{a fragment input's place: what it is worked from, 'colour', 'uv0', 'uv1', 'normal' or 'place'} of a vertex program, each
-    register followed back to the vertex's attributes it was made of."""
-    registers, out = {}, {}
+# The instructions whose every place is made from several places of their sources, and those made from the first alone.
+ACROSS = ('DP3', 'DP4', 'DPH', 'NRM', 'TEX', 'XPD')
+FIRST = ('RCP', 'RSQ', 'SIN', 'COS', 'EX2', 'LG2', 'POW')
+
+
+def _made_of(word, at, op, registers):
+    """The vertex's attributes the place `at` of an instruction `op` takes from its source `word`."""
+    out = set()
+    for kind, which, swizzle in re.findall(r'(vertex\.attrib\[|\bR)(\d+)\]?(?:\.([xyzw]+))?', word):
+        swizzle = swizzle or PLACES
+        swizzle = swizzle * 4 if len(swizzle) == 1 else swizzle
+        if op in ACROSS:
+            read = set(swizzle[:3 if op == 'DP3' else 4])
+        elif op in FIRST:
+            read = {swizzle[0]}
+        else:
+            read = {swizzle[min(at, len(swizzle) - 1)]}
+        if kind == 'R':
+            for place in read:
+                out |= registers.get(('R' + which, place), set())
+        else:
+            out.add(int(which))
+    return out
+
+
+def eyes(fragment):
+    """The inputs a fragment program takes from the eye's place (`feeds`)."""
+    fed = feeds(fragment) if fragment else None
+    out, lines = set(), [line.strip() for line in (fragment or '').split(chr(10))]
+    for at, line in enumerate(lines):
+        read = re.match(r'LDC\.F32X4 (R\d+)[.\w]*, buf(\d+)\[(\d+)\];', line)
+        if read and (fed or {}).get(int(read.group(2)), {}).get(int(read.group(3))) == 'eye':
+            use = next((l for l in lines[at + 1:] if re.search(r'[ -]%s\b' % read.group(1), l.split(',', 1)[-1])), '')
+            out |= {int(k) for k in re.findall(r'fragment\.attrib\[(\d+)\]', use)}
+    return out
+
+
+def inputs(vertex, fragment=''):
+    """{a fragment input's place: what it is worked from, 'colour', 'uv0', 'uv1', 'uv2', 'normal' or 'place'} of a vertex program,
+    each register followed back, place by place, to the vertex's attributes it was made of; one the fragment program takes from
+    the eye's place is 'place'."""
+    registers, branched = {}, 0
     for line in vertex.splitlines():
         line = line.strip().rstrip(';').strip()
         word, _, rest = line.partition(' ')
-        if not rest or word in ('OPTION', 'CBUFFER', 'ATTRIB', 'TEMP', 'LONG', 'OUTPUT'):
+        branched += word.startswith(('IF', 'REP')) - word.startswith(('ENDIF', 'ENDREP'))
+        if not rest or word in ('OPTION', 'CBUFFER', 'ATTRIB', 'TEMP', 'LONG', 'SHORT', 'OUTPUT'):
             continue
         words = _operands(rest)
         m = re.fullmatch(r'(R\d+|result\.attrib\[\d+\]|result\.\w+)(?:\.([xyzw]+))?', words[0])
         if not m:
             continue
         dest, mask = m.groups()
-        made = set()
-        for w in words[1:]:
-            made |= {int(k) for k in re.findall(r'vertex\.attrib\[(\d+)\]', w)}
-            for r in re.findall(r'\bR\d+\b', w):
-                made |= registers.get(r, set())
-        registers[dest] = registers.get(dest, set()) | made if mask else made
-    for dest, made in registers.items():
+        op = word.split('.')[0]
+        made = {c: set().union(*[_made_of(w, PLACES.index(c), op, registers) for w in words[1:]]) for c in mask or PLACES}
+        for c, of in made.items():
+            registers[dest, c] = of | registers.get((dest, c), set()) if branched else of
+    held = {}
+    for (dest, _), of in registers.items():
         m = re.fullmatch(r'result\.attrib\[(\d+)\]', dest)
-        kind = next((name for attribute, name in ATTRIBUTES if attribute in made), None)
-        if m and kind:
-            out[int(m.group(1))] = kind
-    return out
+        if m:
+            held.setdefault(int(m.group(1)), set()).update(of)
+    out = {at: next(name for attribute, name in ATTRIBUTES if attribute in of) for at, of in held.items() if any(a in of for a, _ in ATTRIBUTES)}
+    return {**out, **{at: 'place' for at in eyes(fragment)}}
 
 
 def handles(data):
@@ -289,7 +344,7 @@ def handles(data):
     for ptr in range(16, len(data) - 44, 8):
         dic = struct.unpack_from('<Q', data, ptr)[0]
         samplers = names(dic) if 0 < dic < len(data) - 8 else None
-        if not samplers or not all(n.endswith(('WRAP', 'CLAMP', 'MIRROR', 'Tex')) for n in samplers):
+        if not samplers or not all(n.endswith(('WRAP', 'CLAMP', 'MIRROR', 'Tex', 'Texture')) for n in samplers):
             continue
         ahead = [names(struct.unpack_from('<Q', data, ptr - back)[0]) for back in (16, 8)]
         if any(a is None for a in ahead):
@@ -322,14 +377,17 @@ def program_of(material, textures, fragment, vertex, samplers):
     blended and culled. None where the program is not read, it reads a buffer of the scene, or the material says no blend."""
     values, blend = material['values'], material['values'].get('BlendMode')
     shader = shader_of(fragment) if fragment else None
-    if shader is None or blend not in (0, 5) or len(values) > 64:
+    # (the player holds 64 numbers: a material with more is drawn where its program reads none past them)
+    past = [int(n) for n in re.findall(r'LDC\.F32 [^,]*, buf\d+\[(\d+)\]', fragment or '') if int(n) >= 4 * 64]
+    if shader is None or blend not in (0, 5) or past:
         return None
     named = {sampler: textures[i] for sampler, i in material['maps'] if 0 <= i < len(textures)}
     slots = [int(n) for n in re.findall(r'picture(\d)', shader)]
-    if not samplers or any(name not in named for name in samplers) or max(slots, default=-1) >= min(len(samplers), 6):
+    samplers = samplers or []
+    if any(name not in named for name in samplers) or max(slots, default=-1) >= min(len(samplers), 6):
         return None
-    return dict(shader=shader, numbers=list(values.values()), colours=[[*c[:3], 1.0] for c in material['colors'].values()][:8],
-                pictures=[named[name] for name in samplers][:6], samplers=[re.sub('(WRAP|CLAMP|MIRROR|Tex)$', '', n) for n in samplers][:6], inputs=inputs(vertex or ''),
+    return dict(shader=shader, numbers=list(values.values())[:64], colours=[[*c[:3], 1.0] for c in material['colors'].values()][:8],
+                pictures=[named[name] for name in samplers][:6], samplers=[re.sub('(WRAP|CLAMP|MIRROR|Tex)$', '', n) for n in samplers][:6], inputs=inputs(vertex or '', fragment),
                 blend='solid' if blend == 0 else 'premultiplied' if values.get('PreMultiplieMode') == 1 else 'over',
                 cull=int(values.get('CullMode', 0)), through=not material['switches'].get('DepthTest', True),
                 depth=bool(material['switches'].get('DepthWrite', True)))

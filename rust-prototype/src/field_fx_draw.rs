@@ -75,7 +75,7 @@ pub(super) fn update(
         state.serial += 1;
         let id = state.serial;
         for k in 0..count {
-            let material = materials.add(StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.), unlit: true, alpha_mode: AlphaMode::Blend, fog_enabled: false, ..default() });
+            let material = materials.add(StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.), unlit: true, alpha_mode: AlphaMode::Blend, ..default() });
             c.spawn((FxPiece { burst: id, k }, Mesh3d(shape.clone()), MeshMaterial3d(material), Transform::from_translation(centre).with_scale(Vec3::ZERO), Visibility::Hidden));
         }
         state.live.push(Live { id, kind, count, centre, started: now });

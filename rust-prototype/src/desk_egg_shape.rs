@@ -10,14 +10,15 @@ pub(crate) const EGG_TALL: f32 = 0.47;
 /// Its widest half: three quarters as wide as tall.
 pub(crate) const EGG_HALF_WIDE: f32 = 0.175;
 /// The shell's cream.
-pub(crate) const CREAM: [u8; 3] = [250, 238, 204];
+pub(crate) const CREAM: [u8; 3] = [255, 232, 174];
 /// The bright spot colours: green (the games' own), orange, pink, blue, violet.
 pub(crate) const SPOT_COLOURS: [[u8; 3]; 5] = [[74, 186, 84], [245, 137, 36], [236, 82, 150], [52, 150, 232], [152, 92, 214]];
 /// (height as a share of the egg's, turn as a share of a whole one, half-width in metres, colour).
-const SPOTS: [(f32, f32, f32, usize); 12] = [
+const SPOTS: [(f32, f32, f32, usize); 18] = [
     (0.42, 0.25, 0.082, 0), (0.70, 0.13, 0.052, 1), (0.64, 0.38, 0.046, 2), (0.20, 0.10, 0.050, 3),
     (0.17, 0.39, 0.042, 4), (0.45, 0.52, 0.062, 1), (0.78, 0.62, 0.044, 3), (0.28, 0.69, 0.070, 2),
     (0.58, 0.82, 0.075, 4), (0.20, 0.90, 0.040, 0), (0.45, 0.00, 0.048, 2), (0.90, 0.30, 0.030, 3),
+    (0.58, 0.20, 0.040, 4), (0.32, 0.17, 0.034, 1), (0.82, 0.90, 0.032, 0), (0.36, 0.80, 0.036, 3), (0.66, 0.70, 0.038, 1), (0.12, 0.62, 0.032, 0),
 ];
 /// The painted picture's size.
 pub(crate) const PICTURE: (u32, u32) = (256, 256);

@@ -37,7 +37,8 @@ pub(super) struct Looks {
     blue: Option<Set>,
 }
 
-/// A lit-by-nothing additive material of `rgb` with `opacity`, wearing `picture` when it has one (no fog, seen from both sides).
+/// A lit-by-nothing additive material of `rgb` with `opacity`, wearing `picture` when it has one (no fog but the black haze's,
+/// shiny_sparkle::hazed_in_the_dark; seen from both sides).
 fn glow(rgb: [f32; 3], opacity: f32, picture: Option<Handle<Image>>, both_sides: bool) -> StandardMaterial {
     let mut material = StandardMaterial {
         base_color: Color::srgba(rgb[0], rgb[1], rgb[2], opacity),
@@ -111,7 +112,14 @@ pub(super) fn field_auras(
     mut looks: Local<Looks>,
     camera: Query<&GlobalTransform, With<SceneCamera>>,
     mut parts: Query<(Entity, &AuraPart, &mut Transform, &mut Visibility)>,
+    fog: Option<Res<super::zone_scene::ZoneFog>>,
 ) {
+    let black = fog.as_ref().is_some_and(|f| f.black());
+    for set in [&looks.red, &looks.blue].into_iter().flatten() {
+        for material in [&set.shell, &set.glow, &set.spark] {
+            super::shiny_sparkle::hazed_in_the_dark(&mut materials, material, black);
+        }
+    }
     let auras = roamers.auras();
     let have: HashSet<(u32, u8)> = parts.iter().map(|(_, a, ..)| (a.id, a.part)).collect();
     for (id, aura) in &auras {

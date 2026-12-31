@@ -1589,6 +1589,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 extra = dict(attrs, TEXCOORD_0=g.acc([(u[0], u[1]) for u in cols.get(3, [(0, 0)] * n)], 'VEC2'))
                 if 4 in cols:
                     extra['TEXCOORD_1'] = g.acc([(u[0], u[1]) for u in cols[4]], 'VEC2')
+                if 5 in cols:       # a third set of places (a mask's): the loader takes it by this name (made_material.rs)
+                    extra['_UV2'] = g.acc([(u[0], u[1]) for u in cols[5]], 'VEC2')
                 if 7 in cols:
                     extra['COLOR_0'] = g.acc([tuple(x / 255.0 for x in c[:4]) for c in cols[7]], 'VEC4')
                 mid = g.material(mat['name'], None, False, True, None, char_extras(g, m, mat, texdir, None))

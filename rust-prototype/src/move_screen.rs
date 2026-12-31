@@ -304,6 +304,14 @@ fn made_out(made: &firered_native_prototype::made_move::Made, frame: f32, sides:
         out.battler_shade[sides[who]] = made_shade(stage.wash[who]);
         out.boxes_hidden[sides[who]] = !stage.boxes[who];
     }
+    // A move at its user that tints both its bodies at once (PERISH SONG: the song is for all): its file's second body is
+    // everyone else, not the user a second time.
+    if sides[0] == sides[1] && made.tints_two() {
+        for b in (0..move_tasks::SIDES).filter(|b| *b != sides[0]) {
+            out.battler_tint[b] = made_wash(stage.wash[1]);
+            out.battler_shade[b] = made_shade(stage.wash[1]);
+        }
+    }
     out
 }
 
@@ -853,6 +861,21 @@ fn restore(
 
 #[cfg(test)]
 mod tests {
+    /// BUG-5e1a7c55: PERISH SONG dims its user and its foe by one word each (`tint`, `who` 0 and 1); aimed at its user, both
+    /// bodies were the user's and the foe stayed lit.
+    #[test]
+    fn a_move_at_its_user_that_tints_two_bodies_tints_the_others() {
+        use bevy::prelude::Vec3;
+        let tint = |who: u8| format!(r#"{{"at":0,"to":10,"do":"tint","who":{who},"colour_from":[1,1,1],"power_from":0,"colour_to":[0.1,0.1,0.1],"power_to":1}}"#);
+        let made = |steps: String| firered_native_prototype::made_move::Made::parse(&format!(r#"{{"format":1,"move":{{"rate":30,"end":40,"steps":[{steps}]}},"files":{{}}}}"#)).expect("the made-up move reads");
+        let out = |steps: String| super::made_out(&made(steps), 10., [0, 0], [1.; super::move_tasks::SIDES], &[Vec3::ZERO; 4], false);
+        let all = out(format!("{},{}", tint(0), tint(1)));
+        assert_eq!((all.battler_tint[1], all.battler_shade[1]), (all.battler_tint[0], all.battler_shade[0]));
+        assert_ne!(all.battler_tint[1], super::move_tasks::Out::REST.battler_tint[1]);
+        let own = out(tint(1));
+        assert_eq!(own.battler_tint[1], super::move_tasks::Out::REST.battler_tint[1], "a file that tints one body alone means the user");
+    }
+
     /// A falling tint's veil: whole at the view's top, gone 0.6 of the way down it.
     #[test]
     fn a_falling_veil_is_whole_at_the_top_of_the_view_and_gone_at_the_walls() {
