@@ -150,12 +150,13 @@ def seated(rows, spots):
     return {r.get("event") for r in rows if r.get("spot") in chairs and r.get("sits")}
 
 
-def unseated(cells, spot_of, zone):
-    """Of the events anchored to a spot of Let's Go's, those with no seat: not a chair pose, and no chair, stool, sofa or bench of the zone on
-    their cell. Who has no seat stands (BUG-5e1a7c80)."""
-    seat = {tuple(c) for f in zone.get("furniture", []) if seats.SEAT.search(f.get("name", "")) for c in f.get("cells", [])}
-    standing = {s["id"] for s in zone.get("spots", []) if not str(s.get("pose", "")).startswith("chair")}
-    return sorted(e for e, s in spot_of.items() if s in standing and tuple(cells.get(e, ())) not in seat)
+def unseated(cells, spot_of, zone, sitters=(), chairs=()):
+    """Of the events anchored to a spot of Let's Go's and FireRed's sitters, those with no seat: not a chair pose, and no chair, stool,
+    sofa or bench on their cell (the zone's own, or `chairs`: an added room's). Who has no seat stands (BUG-5e1a7c80)."""
+    seat = {tuple(c) for f in zone.get("furniture", []) if seats.SEAT.search(f.get("name", "")) for c in f.get("cells", [])} | set(chairs)
+    posed = {s["id"]: str(s.get("pose", "")).startswith("chair") for s in zone.get("spots", [])}
+    asked = set(sitters) | {e for e, s in spot_of.items() if s in posed}
+    return sorted(e for e in asked if e in cells and not posed.get(spot_of.get(e)) and tuple(cells[e]) not in seat)
 
 
 def _lay(key, place, table, zone_id, data, firered, field):
@@ -429,7 +430,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
                  still,
                  off=anchors.keepers_off(place, made.cells, made.spot_of, data[zone_id]["spots"]),
                  reach=checks.reach(place, zone, made.cells, made.spot_of, turned, walked), things=things, hand=hand_placed, lifted=gates.lifted(data[zone_id], gated), sitters=seats.sitters(place),
-                 unseated=unseated(made.cells, made.spot_of, data[zone_id]))
+                 unseated=unseated(made.cells, made.spot_of, data[zone_id], seats.sitters(place), seats.seat_cells(seats.rows_of(name), None)))
 
 
 LEDGE = {">": (1, 0), "<": (-1, 0), "v": (0, 1), "^": (0, -1)}
