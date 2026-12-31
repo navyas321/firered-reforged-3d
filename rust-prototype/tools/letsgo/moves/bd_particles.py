@@ -130,8 +130,15 @@ def _at(keys, t):
 
 
 def _times(a, b):
-    """Two runs of keys multiplied, at every time either has one."""
-    return [[t] + [_n(x * y) for x, y in zip(_at(a, t), _at(b, t))] for t in sorted({k[0] for k in a} | {k[0] for k in b})]
+    """Two runs of keys multiplied, at every time either has one; where either steps (two keys at one moment), both sides."""
+    out = []
+    for t in sorted({k[0] for k in a} | {k[0] for k in b}):
+        out.append([t] + [_n(x * y) for x, y in zip(_at(a, t), _at(b, t))])
+        at = [[k for k in keys if k[0] == t] for keys in (a, b)]
+        if any(len(own) > 1 for own in at):
+            after = [own[-1][1:] if own else _at(keys, t) for own, keys in zip(at, (a, b))]
+            out.append([t] + [_n(x * y) for x, y in zip(*after)])
+    return out
 
 
 WHITE = ([[0.0, 1.0, 1.0, 1.0]], [[0.0, 1.0]], None, False)
@@ -960,6 +967,15 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     born_by = {}
 
     def sized(curve):
+        if curve['minMaxState'] == 2:                   # two curves: each particle's own between them, by when it is born
+            both = [curve.get(k, {}).get('m_Curve') or [] for k in ('maxCurve', 'minCurve')]
+            tops = [max((k['value'] for k in keys), default=0.0) for keys in both]
+            top = max(tops)
+            if all(both) and top > 0:
+                high = 0 if (tops[0], sum(k['value'] for k in both[0])) >= (tops[1], sum(k['value'] for k in both[1])) else 1
+                for name, keys in (('keys', both[high]), ('low', both[1 - high])):
+                    born_by.setdefault(name, [(at, _n(v / top)) for at, v in _curve({'scalar': 1.0, 'maxCurve': {'m_Curve': keys}})])
+                return curve['scalar'] * top, 0.0
         if curve['minMaxState'] not in (1, 2):
             return _ends(curve)
         keys = curve.get('maxCurve', {}).get('m_Curve') or []
@@ -992,6 +1008,8 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
          'speed': _n(_ends(start['startSpeed'])[0] * UNIT / RATE), 'follows': t['moveWithTransform'] == 0, 'unread': unread}
     if born_by:
         e['size_birth'] = born_by['keys']
+    if 'low' in born_by:
+        e['size_birth_low'] = born_by['low']
     if by_speed:
         e['size_by_speed'] = by_speed
     damp = damps(t.get('ClampVelocityModule') or {})
@@ -1032,6 +1050,8 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
         # Unity's cull word 1 cuts the faces toward the eye: a mesh shows its inside alone.
         if material.get('_Cull') == 1 and (renderer or {}).get('m_RenderMode') == 4:
             e['inside'] = True
+        if material.get('_Cull') == 2 and (renderer or {}).get('m_RenderMode') == 4:
+            e['near'] = True      # the faces turned from the eye are cut
         pair = (int(material.get('_SrcColor', 5)), int(material.get('_DestColor', 10)), int(material.get('_BlendOpColor', 0)))
         if pair in BLENDS:
             e['blend'], also = BLENDS[pair]

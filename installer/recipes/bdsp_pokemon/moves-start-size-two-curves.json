@@ -1,0 +1,9 @@
+{
+  "id": "moves-start-size-two-curves",
+  "areas": [
+    "moves"
+  ],
+  "changes": "A Brilliant Diamond particle's start size between two curves is read",
+  "gains": "RAPID SPIN's ribbons and others are of many sizes",
+  "at": "2.3.2"
+}
