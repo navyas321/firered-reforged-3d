@@ -1,0 +1,1 @@
+{"id": "cave-courses-not-half", "areas": ["icefall_cave_entrance", "kindle_road_ember_spa", "mt_ember_ruby_path_b3f", "mt_ember_summit", "mt_ember_summit_path_2f", "navel_rock_fork", "navel_rock_summit", "r004d0103"], "changes": "A step of a cave's wall is never half a cell wide", "gains": "No points of rock stand up behind the player", "at": "2.3.1"}

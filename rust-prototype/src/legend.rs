@@ -464,6 +464,27 @@ mod tests {
         }
     }
 
+    /// MEW behind the truck's switch (the owner's R15: what this game adds still works): the basement is drawn from FireRed's own cells, and
+    /// MEW's is reached on them from the stairs, with the Mansion's gates as a save that never touched a statue has them.
+    #[test]
+    fn mew_is_reached_from_the_basements_stairs() {
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
+        let map = world.map("pokemon_mansion_b1f");
+        let mew = crate::own_scenes::file().people.iter().find(|p| p.id == "LEGEND_MEW").unwrap();
+        let stairs = map.warps.iter().find(|w| w.map == "pokemon_mansion_1f").expect("the stairs up").at;
+        let (mut seen, mut next) = (std::collections::HashSet::from([(stairs.0, stairs.1)]), vec![stairs]);
+        while let Some(from) = next.pop() {
+            for way in [crate::NORTH, crate::SOUTH, crate::EAST, crate::WEST] {
+                let c = from.offset(way);
+                if map.terrain_walkable(c) && seen.insert((c.0, c.1)) {
+                    next.push(c);
+                }
+            }
+        }
+        assert!(seen.contains(&(mew.at.0, mew.at.1)), "MEW's cell {:?}", mew.at);
+        assert!(seen.contains(&(mew.at.0, mew.at.1 + 1)), "and the cell it is talked to from");
+    }
+
     /// Where the first six are, and when: only under Modern (and Custom), Hoenn linked (FLAG_SYS_CAN_LINK_WITH_RS), the three golems also with the Tanoby
     /// Key solved (FLAG_SYS_UNLOCKED_TANOBY_RUINS), and never once gone for good.
     #[test]

@@ -70,6 +70,14 @@ def test_an_alpha_the_block_says_is_one_value_is_that_value_whatever_its_table_h
     assert lg_particles.emitter('made', block(floats=[(0x440, 1.0)], ints=[(0x64, 1)]))['alpha'] == [[0.0, 1.0]], 'no one value: as read'
 
 
+def test_a_cut_emitter_whose_one_alpha_is_nothing_keeps_it_the_shape_being_its_pictures():
+    # HYPER BEAM's `tubu`: alpha expression 2 (the cut sum), one value 0, a table of one key that says 1
+    said = [(0x8f9, 2)]
+    cut = lg_particles.emitter('made', block(floats=[(0x440, 1.0)], ints=[(0x64, 1)], bytes_=said))
+    assert cut['alpha'] == [[0.0, 0.0]]
+    assert lg_particles.emitter('made', block(floats=[(0x440, 1.0)], ints=[(0x64, 1)]))['alpha'] == [[0.0, 1.0]], 'no cut: as read'
+
+
 def constant(v):
     return {'minMaxState': 0, 'scalar': v, 'minScalar': v}
 
@@ -363,6 +371,16 @@ def test_a_lets_go_emitter_that_fires_as_it_travels_has_its_spacing_and_no_burst
     assert e['travels'] is True and e['per_unit'] == 0.25 and 'count' not in e and 'every' not in e
     still = lg_particles.emitter('made', block(floats=[(0x800, 3.0), (0x824, 4.0)]))
     assert still['count'] == 3.0 and 'per_unit' not in still
+
+
+def test_a_lets_go_trail_fired_by_the_way_not_marked_once_goes_on_along_the_whole_way():
+    """BUG-c6de142b (WILL-O-WISP's flame trails): an emitter that fires as it travels holds no count, so `goes_on` passed it
+    over and its trail ended with its first 6 frames, before the fire had left the user."""
+    def of(once):
+        trail = block(bytes_=[(0x7f2, 1), (lg_particles.ONCE, once)], floats=[(0x800, 1.0), (0x824, 30.0)], ints=[(0x7fc, 6), (0x808, 2)])
+        return lg_particles.read(vfxb(trail, block()), goes_on=True)[0]
+    assert of(0).get('loop') is True and of(0)['per_unit'] == round(1 / 30, 6) and 'count' not in of(0)
+    assert 'loop' not in of(1) and of(1)['duration'] == 6
 
 
 def test_lets_gos_follow_byte_says_all_none_or_the_place():

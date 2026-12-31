@@ -4,6 +4,8 @@ front, 'm' 'o' 'n' 'i' a market stall's crates, pots, flower tub and poles, 'w' 
 
 LISTS = (('t', 'tree_metatiles'), ('b', 'bush_metatiles'), ('f', 'fence_metatiles'), ('s', 'sign_metatiles'), ('r', 'stone_metatiles'))
 METATILE = 0x3FF      # of a cell's word; the rest is collision and elevation
+# a Center's and a Mart's own tiles, four wide: a building's, though FireRed's list of stone holds some of them (BUG-5e1a7c73)
+BUILDING = {('primary/general', row + i) for row in (0x30, 0x38, 0x40, 0x48) for i in range(4)}
 # in no list, told by what the tile does: a signpost, a warp's door (a building's front, 'h'), a rock in water
 BEHAVES = {0x84: 's', 0x69: 'h', 0x10: 'w', 0x11: 'w', 0x12: 'w', 0x15: 'w'}
 # in no list and doing nothing: looked at in FireRed's own tiles, by the second tileset and the number
@@ -221,11 +223,15 @@ STONES = {('primary/general', m) for m in (0x9f, 0xaf, 0xb7)} | {('secondary/sev
     | {('secondary/seafoam_islands', m) for m in (0x282, 0x283, 0x33F, 0x342, 0x344, 0x347, 0x34F, 0x352, 0x354, 0x35C, 0x35E, 0x35F, 0x362,
                                                   0x363, 0x370, 0x371, 0x372, 0x373, 0x374)} \
     | {('secondary/seafoam_islands', 0x29F)} \
-    | {('secondary/mt_ember', m) for m in (0x282, 0x283, 0x29F, 0x2A7)} | {('secondary/navel_rock', 0x317)}      # a cave's boulder and its pebbles, Icefall's of ice
+    | {('secondary/mt_ember', m) for m in (0x282, 0x283, 0x29F, 0x2A7)} | {('secondary/navel_rock', 0x317)} \
+    | {('secondary/' + t, 0x28E) for t in ('cave', 'navel_rock', 'mt_ember', 'seafoam_islands')}      # a cave's boulder and its pebbles, Icefall's of ice; 0x28E: the rock under a ladder's head (BUG-5e1a7c44)
 # A thing FireRed draws on a cell of rock, looked at in its tiles: the two stone posts beside the Dotted Hole's door. No mass of rock is raised
 # over one (R15): it takes 'w', as a boulder's cell does.
 POSTS = {('secondary/sevii_islands_67', m) for m in (0x32e, 0x367)}
 BLOCKS = [((0x98, 0x9a), (0xa0, 0xa2), (0xa8, 0xaa)), ((0x68, 0x6a), (0x70, 0x72), (0x78, 0x7a)), ((0x80, 0x82), (0x88, 0x8a), (0x90, 0x92))]
+# A boulder FireRed draws as a block of two by two in one set's own tiles, its head's two and its foot's: Icefall Cave's great peak (BUG-5e1a7c44).
+# Every cell of it is the one boulder's: none is a small stone of its own.
+PEAKS = {'secondary/seafoam_islands': ((0x348, 0x349), (0x374, 0x29A))}
 
 
 def bouldered(place, cells, walls):
@@ -236,10 +242,14 @@ def bouldered(place, cells, walls):
     def tile(x, z):
         return place['cells'][z * width + x] & METATILE if 0 <= x < width and 0 <= z < len(cells) and cells[z][x] == '#' else None
     found = []
+    peaks = [(x, z) for z, row in enumerate(cells) for x, _ in enumerate(row) for t in tilesets if t in PEAKS
+             and (tile(x, z), tile(x + 1, z)) == PEAKS[t][0] and (tile(x, z + 1), tile(x + 1, z + 1)) == PEAKS[t][1]]
+    found += [[x, z, 2, 2] for x, z in peaks]
+    peaked = {(x + a, z + b) for x, z in peaks for a in (0, 1) for b in (0, 1)}
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
             top = (tile(x, z), tile(x + 1, z))
-            if any((t, top[0]) in STONES for t in tilesets):
+            if (x, z) not in peaked and any((t, top[0]) in STONES for t in tilesets):
                 found.append([x, z, 1, 1])
             for head, side, foot in BLOCKS:
                 if top != head:
@@ -318,7 +328,7 @@ def of(place, cells):
                 continue
             mid = place['cells'][y * width + x] & METATILE
             behaviors, tilesets = place.get('behaviors') or (), place.get('tilesets') or ()
-            kind = next((k for k, key in LISTS if mid in (place.get(key) or ())), None) \
+            kind = next(('h' for t in tilesets if (t, mid) in BUILDING), None) or next((k for k, key in LISTS if mid in (place.get(key) or ())), None) \
                 or (BEHAVES.get(behaviors[y * width + x]) if behaviors else None) or next((LOOKED_AT[t, mid] for t in tilesets if (t, mid) in LOOKED_AT), None)
             wet = any(0 <= y + b < len(cells) and 0 <= x + a < width and cells[y + b][x + a] == '~' for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)))
             # sand by its tile: FireRed's path on a blocked cell is the path's end, seen on past a way out (BUG-5e1a7bc4)

@@ -703,6 +703,10 @@ impl Controller {
             jump_from: [0., 0.],
         }
     }
+    /// The cell ahead of the cell he stands in, the way he faces.
+    pub fn ahead(&self) -> Cell {
+        cell(self.position).offset(facing([self.yaw.sin(), self.yaw.cos()]))
+    }
     pub fn reset(&mut self, game: &Game) {
         *self = Self::new(game);
     }
@@ -738,90 +742,13 @@ impl Controller {
         self.position = [game.position.0 as f32, game.position.1 as f32];
         self.warp_ready = false;
     }
+    /// A in the free walk asks what the grid's A asks (`Game::interact`, GetInteractionScript): the cell ahead of the cell he stands in,
+    /// wherever in it he stands, a person two off across a counter, then the water. Never a distance, never a cell beside or behind.
     fn interact(&self, game: &mut Game, world: &World) {
-        if game.dialogue.is_some() {
-            game.interact(world);
-            return;
+        if game.dialogue.is_none() {
+            game.facing = facing([self.yaw.sin(), self.yaw.cos()]);
         }
-        let m = world.map(&game.map);
-        let forward = [self.yaw.sin(), self.yaw.cos()];
-        let mut candidates: Vec<Cell> = m
-            .npcs
-            .iter()
-            .map(|n| n.at)
-            .chain(m.signs.iter().map(|s| s.at))
-            .chain(m.hidden.iter().map(|h| h.at))
-            .collect();
-        candidates.extend(crate::beds(world, &game.map));
-        // Everything `Game::interact_at` answers at is a candidate here too: people, signs, hidden items, and the cells
-        // whose own tile answers A (field_control_avatar.c GetInteractedMetatileScript, metatile_scripts.rs): a PC, a bookshelf, a television.
-        let by_people_and_events = candidates.clone();
-        let here = cell(self.position);
-        for dy in -2..=2 {
-            for dx in -2..=2 {
-                let q = Cell(here.0 + dx, here.1 + dy);
-                if crate::metatile_scripts::script(m.behavior(q), NORTH).is_some() {
-                    candidates.push(q);
-                }
-            }
-        }
-        candidates.sort_by(|a, b| {
-            distance(self.position, [a.0 as f32, a.1 as f32])
-                .total_cmp(&distance(self.position, [b.0 as f32, b.1 as f32]))
-        });
-        for q in candidates {
-            let target = [q.0 as f32, q.1 as f32];
-            let dist = distance(self.position, target);
-            // Across a counter (a nurse, a clerk) the person is one tile further away.
-            if dist > 2.3 || dist < 0.01 {
-                continue;
-            }
-            let delta = [
-                (target[0] - self.position[0]) / dist,
-                (target[1] - self.position[1]) / dist,
-            ];
-            if delta[0] * forward[0] + delta[1] * forward[1] < 0.45 {
-                continue;
-            }
-            // A cell that only its tile answers is answered by the tile's behaviour and the way he faces it, toward it (a PC always; the others with the
-            // story's scripts on: GetInteractedMetatileScript, metatile_scripts.rs); a tile that does not answer for him is not a target.
-            let toward = facing(delta);
-            let tile = !by_people_and_events.contains(&q);
-            if tile {
-                let b = m.behavior(q);
-                if !(b == crate::MB_PC || (game.field_scripts && crate::metatile_scripts::script(b, toward).is_some())) {
-                    continue;
-                }
-            }
-            let mut visible = true;
-            let mut across_counter = false;
-            for i in 1..=20 {
-                let t = i as f32 / 20.;
-                let sample = cell([
-                    self.position[0] + (target[0] - self.position[0]) * t,
-                    self.position[1] + (target[1] - self.position[1]) * t,
-                ]);
-                if sample != q && m.behavior(sample) == crate::MB_COUNTER {
-                    across_counter = true;
-                    continue;
-                }
-                if sample != q
-                    && (!m.terrain_walkable(sample) || m.npcs.iter().any(|n| n.at == sample))
-                {
-                    visible = false;
-                    break;
-                }
-            }
-            if visible && (dist <= 1.3 || across_counter) {
-                if tile {
-                    game.facing = toward;
-                }
-                game.interact_at(world, q);
-                return;
-            }
-        }
-        // Nothing of any cell around answered: the water in front of him (GetInteractedWaterScript comes last).
-        game.interact_water(world);
+        game.interact(world);
     }
     /// The slope's step (Game::slope_step) for the free walk: the keys are the stick's cardinal direction and B. True when the slope took
     /// the tick (a step began, or the keys were spent on it).
@@ -1178,3 +1105,11 @@ impl Controller {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "free_press_test.rs"]
+mod press_test;
+
+#[cfg(test)]
+#[path = "free_talk_test.rs"]
+mod talk_test;
