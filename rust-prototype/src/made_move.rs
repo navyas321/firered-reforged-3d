@@ -4736,7 +4736,9 @@ mod tests {
             let from = at(r#""push":0,"direction":[0,0,1]"#)[0].pos;
             let gone = |push: &str| -> Vec<[f32; 3]> { at(push).iter().map(|s| std::array::from_fn(|i| s.pos[i] - from[i])).collect() };
             let long = |v: &[f32; 3]| v.iter().map(|a| a * a).sum::<f32>().sqrt();
-            let ahead = gone(r#""push":0.5,"direction":[0,0,1]"#)[0];
+            // The axis is the way with no spread: with one, every particle of a set is thrown, the first one too.
+            let axis = lone(&format!(r#"{{"count":40,"life":50,"size":[5,5,5],"push":0.5,"direction":[0,0,1]}}"#)).sprites(10., anchor)[0].pos;
+            let ahead: [f32; 3] = std::array::from_fn(|i| axis[i] - from[i]);
             let ahead = (ahead.map(|a| a / long(&ahead)), long(&ahead));
             (gone(r#""push":0.5,"direction":[0,0,0.001]"#), ahead, long)
         };
