@@ -4401,8 +4401,8 @@ mod tests {
                     ticks += 1;
                 }
                 assert_eq!((g.map.as_str(), g.position, g.door_warp.is_none(), g.door_hidden), (inside.as_str(), room, true, false));
-                // The plain step takes its 16 frames. A door's runs with its opening; D-2173: the key to the black within 21 pictures.
-                assert!(if opens { (16..=21).contains(&ticks) } else { ticks == 16 }, "{inside}: {ticks} frames from the key to the arrival");
+                // The step is 16 frames, the key's included, and the warp comes in the frame it ends: a door's as a plain one (D-2173).
+                assert_eq!(ticks, 16, "{inside}: the frames from the key to the arrival");
             }
         }
     }
@@ -4427,9 +4427,8 @@ mod tests {
                 g.tick(&w, Input::default());
                 ticks += 1;
             }
-            // D-2173: the key to the black within 21 pictures, the key's included
-            assert_eq!(g.map, inside, "{inside}: the walk in ends in the room");
-            assert!((15..=20).contains(&ticks), "{inside}: {ticks} frames after the key's");
+            // D-2173: the warp comes in the frame his step ends, 16 frames with the key's
+            assert_eq!((g.map.as_str(), ticks), (inside.as_str(), 15), "{inside}: the walk in ends in the room, 15 frames after the key's");
             assert_eq!(g.door_sounds, Vec::<door_anim::DoorSound>::new(), "{inside}: the sound is made once");
         }
     }
@@ -5941,8 +5940,9 @@ mod door_moving_tests {
             ticks += 1;
         }
         assert_eq!(g.map, way.map, "the way was taken");
-        // D-2173: the door opens as he steps into it, drawn to its open step before the black
-        assert!(into && shown.iter().any(|d| d.step() == door_anim::STEPS - 1), "it opens and he walks into it: {into} {shown:?}");
+        // D-2173: the door is opening in every frame of his step, drawn to its open step as the black begins
+        let walk = &shown[..shown.len() - 1];      // (the last frame is the warp's)
+        assert!(into && walk.iter().all(|d| matches!(d, door_anim::Door::Opening(_))) && walk.last().is_some_and(|d| d.step() == door_anim::STEPS - 1), "it opens and he walks into it: {into} {shown:?}");
         assert_eq!(g.door_sounds.len(), 1, "one door sound going in");
         (g.position, g.facing, g.motion, g.door_sounds) = (mat, SOUTH, None, Vec::new());
         let (mut shown, mut ticks) = (Vec::new(), 0);
