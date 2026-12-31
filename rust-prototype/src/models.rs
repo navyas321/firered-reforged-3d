@@ -3201,8 +3201,13 @@ fn scene_ready(
         }
         // Parts Let's Go shows only in special moves (the importer marks them, D-36) start hidden, by the standing clip of where the
         // model stands.
-        if extras.get(child).is_ok_and(|x| part_hidden(&x.value, root.role)) {
+        let hidden = extras.get(child).is_ok_and(|x| part_hidden(&x.value, root.role));
+        if hidden {
             c.entity(child).try_insert(Visibility::Hidden);
+        }
+        // A part a motion shows and hides (GOLEM's plates) is told so, to follow the motion that plays (BUG-5e1a7c91).
+        if let Some(shows) = extras.get(child).ok().zip(gltfs.get(&catalog.gltf(&root.key))).and_then(|(x, gltf)| part_shows::of(&x.value, event.entity, hidden, gltf)) {
+            c.entity(child).try_insert(shows);
         }
     }
     let mode = idle_mode(root.role, &root.key, &catalog);
@@ -5223,6 +5228,8 @@ fn sleep_motion(has: impl Fn(usize) -> bool) -> usize {
 
 mod faces;
 mod iris;
+mod part_shows;
+pub(super) use part_shows::part_shows;
 pub(super) use iris::{iris_play, iris_scan};
 pub(super) use faces::{cry_listen, face_play, face_scan, film_faces, CryHeard, FaceClip};
 
