@@ -81,3 +81,4 @@ The light at a cave's way out, boulders, ledges and rock walls look as they shou
 - DIG's heap of earth is evenly round.
 - With Brilliant Diamond's files, EARTH POWER's slabs stand round evenly, lean in and stop turning.
 - With Let's Go's files, the S.S. Anne no longer leaves behind a hard white net; the water sheets at her waterline fade upward from the sea.
+- With Let's Go's files, the worn earth on Tanoby Key's sand is one ragged patch and no longer a brown slab with a square of sand in it.
