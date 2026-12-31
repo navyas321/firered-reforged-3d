@@ -55,39 +55,19 @@ pub fn stand(lo: [f32; 3], hi: [f32; 3], at: [f32; 2], facing: (i32, i32)) -> (f
     (turn, size, [middle[0] - own[0], -lo[1] * size, middle[1] - own[1]])
 }
 
-/// How tall the statue under the truck stands.
-pub const STATUE_HIGH: f32 = 1.0;
-/// The Mansion statue's plinth, in the piece's own measure: its front face (+z) and the height the switch sits at.
-pub const PLINTH_FRONT: f32 = 0.243;
-const SWITCH_UP: f32 = 0.62;
-
-/// The switch on the plinth's front, in the statue piece's own measure: its middle, size and colour. It lies on the face, never off it:
-/// red and standing out until it is pressed, green and nearly flush after.
-pub fn switch(pressed: bool) -> ([f32; 3], [f32; 3], [f32; 3]) {
-    let deep = if pressed { 0.02 } else { 0.10 };
-    let colour = if pressed { [0.25, 0.80, 0.30] } else { [0.85, 0.15, 0.12] };
-    ([0., SWITCH_UP, PLINTH_FRONT + deep / 2.], [0.20, 0.20, deep], colour)
+/// The switch let into the road where the truck stood: its plate, then its cap, each (middle, size, colour), in metres about the object's
+/// cell (design/mew-truck-reveal-design-1231.md): flat, so the truck's body passes over it and its tyre rolls off it; red until pressed,
+/// then green and level with the plate.
+pub fn switch(pressed: bool) -> [([f32; 3], [f32; 3], [f32; 3]); 2] {
+    let part = |across: f32, top: f32, colour| ([0., top / 2., 0.], [across, top, across], colour);
+    let (top, colour) = if pressed { (0.006, [0.25, 0.80, 0.30]) } else { (0.012, [0.85, 0.15, 0.12]) };
+    [part(0.56, 0.006, [0.30, 0.31, 0.33]), part(0.24, top, colour)]
 }
 
-/// The turn of the statue for its object facing `facing` (the way the truck faces): its front, and the switch, look back the other way,
-/// at the player who pushed the truck off it.
-pub fn statue_turn(facing: (i32, i32)) -> f32 {
-    (-facing.0 as f32).atan2(-facing.1 as f32)
-}
-
-/// How far (cells) the truck rolls with RED's hands still on it: he goes this far after it and no further, so that no arm of his reaches
-/// the statue (BUG-5e1a7c71).
-pub const HANDS: f32 = 0.15;
-/// How far the truck has rolled when the statue is first drawn: it has started to roll. The statue is then wholly inside the truck's
-/// body, which uncovers it bit by bit; before the push it is hidden, so nothing of it shows between the wheels.
-pub const STATUE_SHOWS: f32 = 0.001;
-
-/// Whether the statue is seen: not while the truck has yet to roll off its near face.
-pub fn statue_shows(actors: &Actors) -> bool {
-    let Some(truck) = actors.actors.iter().find(|a| a.present && a.object.script == TRUCK_SCRIPT) else { return true };
-    let at = truck.object.at;
-    drawn(actors).iter().find(|d| d.0 == truck.object.local_id).is_none_or(|d| (d.2[0] - at.0 as f32).abs() + (d.2[1] - at.1 as f32).abs() >= STATUE_SHOWS)
-}
+/// How far (cells) the truck rolls with RED's hands still on it: the whole strain; there it gives, and it leaves them (BUG-5e1a7c71).
+pub const HANDS: f32 = 0.25;
+/// The share of the push's time the strain takes.
+const GIVES: f32 = 0.4;
 
 /// The truck that was pushed and stands still is taken off the map and MOVED_FLAG is set; true when that happened now.
 pub fn settle(actors: &mut Actors, state: &mut State) -> bool {
@@ -98,10 +78,15 @@ pub fn settle(actors: &mut Actors, state: &mut State) -> bool {
     done
 }
 
-/// The truck starts slowly, rolls and comes to rest: the share of its way at the share `t` of the push's time.
+/// The truck strains, gives and rolls out: the share of its way at the share `t` of the push's time. It barely moves till it gives at
+/// `GIVES`, is never faster after than at that moment, and slows evenly to rest.
 pub fn roll(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
-    t * t * (3. - 2. * t)
+    if t <= GIVES {
+        return HANDS * (t / GIVES).powi(4);
+    }
+    let s = t - GIVES;
+    HANDS + 2.5 * s - 2.5 * s * s / 1.2
 }
 
 /// The share of its way the truck has rolled, eased as it is drawn; None while it stands.
@@ -109,7 +94,7 @@ pub fn rolling(actors: &Actors) -> Option<f32> {
     actors.actors.iter().find(|a| a.present && a.object.script == TRUCK_SCRIPT)?.own_step().map(|(_, _, share)| roll(share))
 }
 
-/// What of the dock is drawn now (truck_draw.rs): the truck, the statue and the gate, each where it is this frame: its id, kind, place and facing.
+/// What of the dock is drawn now (truck_draw.rs): the truck, the switch and the gate, each where it is this frame: its id, kind, place and facing.
 pub fn drawn(actors: &Actors) -> Vec<(u16, &'static str, [f32; 2], Cell)> {
     let table = crate::people_models::table();
     let kind = |g: &str| ["MEW_TRUCK", "MEW_SWITCH", "MEW_GATE"].into_iter().find(|k| *k == table.kind(g));
@@ -278,11 +263,11 @@ mod tests {
         assert!(!waits(&state), "MEW is there once");
     }
 
-    /// BUG-5e1a7c71 (owner 12-31: "the moving truck and statue appearing still looks janky"): the statue is drawn under the truck from
+    /// BUG-5e1a7c71 (owner 12-31: "the moving truck and statue appearing still looks janky"): the switch is drawn under the truck from
     /// the start and is uncovered as it rolls, never gone for a frame; it answers only once the truck has come to rest; RED walks into
-    /// the push for as long as the truck rolls; the truck starts slowly and comes to rest.
+    /// the push for as long as the truck is in his hands; the truck strains, gives and comes to rest.
     #[test]
-    fn the_statue_is_under_the_truck_all_along_and_red_pushes_while_it_rolls() {
+    fn the_switch_is_drawn_from_the_first_picture_and_never_hidden() {
         let (data, scripts, core) = (Data::source(), Scripts::source(), Core::source());
         let mut world = World::load(&crate::game_data("world.json")).unwrap();
         let mut state = State::new(&core, 5, 6);
@@ -292,7 +277,7 @@ mod tests {
         actors.load(&data, DOCK, &state, &[]).unwrap();
         actors.sync(&mut world, &state);
         let of = |actors: &Actors, kind: &str| drawn(actors).into_iter().find(|d| d.1 == kind).map(|d| (d.0, d.2));
-        let (statue, at) = of(&actors, "MEW_SWITCH").expect("the statue stands under the truck before the push");
+        let (statue, at) = of(&actors, "MEW_SWITCH").expect("the switch lies under the truck before the push");
         assert_eq!(at, [55.0, 3.0]);
         let mut game = Game::new(&world, DOCK);
         (game.position, game.facing, game.strength) = (Cell(54, 3), EAST, true);
@@ -301,8 +286,8 @@ mod tests {
         assert!(actors.push_boulder(from, way));
         let answers = |actors: &Actors| actors.actors.iter().any(|a| a.present && a.object.script == "OwnScene_MewSwitch");
         let (mut xs, mut settled) = (vec![of(&actors, "MEW_TRUCK").unwrap().1[0]], false);
-        assert!(!statue_shows(&actors), "hidden ahead of the push");
-        let mut shown = false;
+        // (nothing says whether it shows: it is drawn wherever the object is)
+        assert!(!include_str!("truck_draw.rs").contains("Visibility::Hidden"));
         for _ in 0..crate::strength::TRUCK_PUSH_FRAMES + 2 {
             game.tick(&world, Input::default());
             actors.tick(&scripts, &mut game, &Around { world: &world, frozen: false, selected: 0 }).unwrap();
@@ -310,7 +295,7 @@ mod tests {
                 settled = true;
                 actors.spawn_cleared(&state);
             }
-            assert_eq!(of(&actors, "MEW_SWITCH"), Some((statue, [55.0, 3.0])), "the statue is never gone from its cell");
+            assert_eq!(of(&actors, "MEW_SWITCH"), Some((statue, [55.0, 3.0])), "the switch is never gone from its cell");
             assert_eq!(answers(&actors), settled, "it answers only once the truck rests");
             let x = of(&actors, "MEW_TRUCK").unwrap().1[0];
             if x > *xs.last().unwrap() && x - 55.0 < HANDS - 0.02 {
@@ -318,11 +303,6 @@ mod tests {
             }
             if x - 55.0 > HANDS + 0.02 {
                 assert!(crate::strength::push_pace(&game).is_none(), "his push ends when the truck has left his hands, at {x}");
-            }
-            assert!(!shown || statue_shows(&actors), "once shown it is never undrawn, at {x}");
-            shown |= statue_shows(&actors);
-            if !settled {
-                assert_eq!(statue_shows(&actors), x - 55.0 >= STATUE_SHOWS, "the statue shows only once the truck has rolled off its near face, at {x}");
             }
             xs.push(x);
         }
@@ -364,22 +344,40 @@ mod tests {
 }
 
 #[cfg(test)]
-mod statue_tests {
+mod switch_tests {
     use super::*;
 
-    /// BUG-5e1a7bbc: the switch floated beside a grey box, on the side away from the player, and pressing it showed nothing.
+    fn top((middle, size, _): ([f32; 3], [f32; 3], [f32; 3])) -> f32 {
+        middle[1] + size[1] / 2.
+    }
+
+    /// BUG-5e1a7c71: the statue came through the truck's closed back door. The harbour truck's back bumper hangs 0.17 m off the road
+    /// (measured on its own triangles, design section 2): what lies under it stays far lower.
     #[test]
-    fn the_switch_lies_on_the_plinth_s_face_toward_the_player_and_is_seen_to_go_in() {
-        // (the plinth's front face as the piece holds it at the switch's height; the piece's box is wider, by the figure's wings)
-        assert!((PLINTH_FRONT - 0.243).abs() < 1e-5, "the face the switch lies on is the plinth's own: {PLINTH_FRONT}");
-        let ((out, size, red), (sunk, thin, green)) = (switch(false), switch(true));
-        for (middle, size) in [(out, size), (sunk, thin)] {
-            assert!((middle[2] - size[2] / 2. - PLINTH_FRONT).abs() < 1e-5, "its back on the face: {middle:?} {size:?}");
+    fn nothing_of_the_switch_is_higher_than_the_room_under_the_bumper() {
+        const BUMPER: f32 = 0.17;
+        for part in switch(false).into_iter().chain(switch(true)) {
+            assert!(top(part) <= 0.05 && top(part) < BUMPER - 0.1 && part.0[1] - part.1[1] / 2. >= 0., "{part:?}");
         }
-        assert!(sunk[2] + thin[2] / 2. < out[2] + size[2] / 2. - 0.05 && red != green);
-        // The object faces east, as the truck does: the player is west of it, and so is the front (+z turned).
-        let turn = statue_turn((1, 0));
-        assert!((turn.sin() + 1.).abs() < 1e-5 && turn.cos().abs() < 1e-5, "{turn}");
+    }
+
+    #[test]
+    fn the_switch_goes_in_when_pressed() {
+        let ([plate, out], [_, sunk]) = (switch(false), switch(true));
+        assert!((top(plate) - 0.006).abs() < 1e-6 && (top(out) - 0.012).abs() < 1e-6 && (top(sunk) - 0.006).abs() < 1e-6);
+        assert_eq!((out.2, sunk.2), ([0.85, 0.15, 0.12], [0.25, 0.80, 0.30]));
+        assert_eq!((plate.1[0], out.1[0]), (0.56, 0.24));
+        for cap in [out, sunk] {
+            assert_eq!((cap.0[0], cap.0[2]), (plate.0[0], plate.0[2]), "on the plate's middle");
+        }
+    }
+
+    #[test]
+    fn the_truck_strains_gives_and_rolls_out() {
+        assert!(roll(0.2) < 0.02 && (roll(0.4) - HANDS).abs() < 1e-6 && (roll(1.) - 1.).abs() < 1e-6);
+        let step = |f: u32| roll(f as f32 / 90.) - roll((f - 1) as f32 / 90.);
+        assert!((2..=36).all(|f| step(f) > step(f - 1)), "faster to the give");
+        assert!((38..=90).all(|f| step(f) < step(f - 1) && step(f) <= step(36) + 1e-6), "slower from it");
     }
 }
 
