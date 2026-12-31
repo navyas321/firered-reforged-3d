@@ -4184,6 +4184,11 @@ def mounds(zone, kind, pieces, log):
         out.append(dict(model=uri, at=[x + wide / 2, floor, z + 0.5], turn=0, scale=[1, 1, 1]))
         files |= {uri, *used}
         taken |= {(x + i, z) for i in range(wide)}
+    for x, z in zone.get('worn_patches', ()):      # FireRed's worn earth on the sand: the middle of its three by two cells (BUG-5e1a7c34)
+        uri, used, _, _ = pieces.by_rule('worn_patch')
+        floor = zone['heights'][z + 1][x + 1] / 100 if 'heights' in zone else 0.0
+        out.append(dict(model=uri, at=[x + 1.5, floor, z + 1.25], turn=0, scale=[1, 1, 1]))
+        files |= {uri, *used}
     for x, z in zone.get('wall_pools', ()):      # Ruby Path's half-round pools, their straight side on the wall north of them (BUG-5e1a7c34)
         uri, used, _, _ = pieces.by_rule('wall_pool')
         floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
