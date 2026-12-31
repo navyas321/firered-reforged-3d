@@ -24,6 +24,10 @@ def block(floats=(), ints=(), bytes_=()):
     return bytes(b)
 
 
+# Each picture's slide switch and size switch on (0xa51 and 0xa53 + 0x10 k): what a block holds of times and slide is read.
+SWITCHED_ON = [(at + 0x10 * k, 1) for k in range(3) for at in (0xa51, 0xa53)]
+
+
 def test_when_how_many_and_how_long_a_lets_go_emitter_fires():
     e = lg_particles.emitter('made', block(floats=[(0x800, 5.0)], ints=[(0x7f4, 12), (0x7fc, 40), (0x808, 3), (0x8b8, 24), (0x8bc, 50)]))
     assert (e['name'], e['delay'], e['duration'], e['count'], e['every'], e['life'], e['life_random']) == ('made', 12, 40, 5.0, 4, 24, 0.5)
@@ -1061,7 +1065,7 @@ def test_a_fragment_fresnel_fades_the_part_between_its_two_numbers_by_the_view_a
 def test_a_pictures_repeat_and_slide_are_read_for_its_first_two_pictures():
     # Tail Whip, Sand Attack, String Shot, Confusion: a mesh wears a picture laid several times over it, sliding, and the second
     # picture moves on its own. Per picture: times across and down, then how far across and down it slides a frame.
-    e = lg_particles.emitter('made', block(floats=[(0x2e0, 1.0), (0x2e4, 3.0), (0x330, 2.0), (0x334, 1.0), (0x310, -0.005), (0x314, -0.025)]))
+    e = lg_particles.emitter('made', block(floats=[(0x2e0, 1.0), (0x2e4, 3.0), (0x330, 2.0), (0x334, 1.0), (0x310, -0.005), (0x314, -0.025)], bytes_=SWITCHED_ON))
     assert e['slide'] == [[1.0, 3.0, 0.0, 0.0], [2.0, 1.0, 0.005, 0.025]]
     plain = [(0x2e0, 1.0), (0x2e4, 1.0), (0x330, 1.0), (0x334, 1.0)]
     assert 'slide' not in lg_particles.emitter('made', block(floats=plain))
@@ -1463,20 +1467,20 @@ def test_each_picture_of_a_lets_go_emitter_slides_by_its_own_sets_numbers():
     """The block holds a set for each picture, 0x50 long from 0x2c0: its slide a frame at its start, its times 0x20 on. The next
     picture's slide is not this one's."""
     e = lg_particles.emitter('made', block(floats=[(0x2c0, 0.0), (0x2c4, 0.5), (0x2e0, 5.0), (0x2e4, 1.0), (0x310, 0.25), (0x330, 3.0),
-                                                   (0x334, 2.0), (0x360, 0.75)]))
+                                                   (0x334, 2.0), (0x360, 0.75)], bytes_=SWITCHED_ON))
     assert e['slide'] == [[5.0, 1.0, 0.0, -0.5], [3.0, 2.0, -0.25, 0.0]]
 
 
 def test_each_pictures_place_is_read_from_its_own_set():
     # A picture's set is at 0x2c0 + 0x50 k: slide a frame, place at start, place by chance, times' change, times, times by chance, turn.
     b = block(floats=[(0x2c4, -0.036), (0x2d0, 1.0), (0x2d4, 1.0), (0x2e0, 1.0), (0x2e4, 1.0),
-                      (0x310, 0.25), (0x318, 0.5), (0x330, 2.0), (0x334, 1.0), (0x340, 0.5)])
+                      (0x310, 0.25), (0x318, 0.5), (0x330, 2.0), (0x334, 1.0), (0x340, 0.5)], bytes_=SWITCHED_ON)
     assert lg_particles.places_of(b) == [{'slide': [0.0, -0.036], 'chance': [1.0, 1.0]},
                                          {'slide': [0.25, 0.0], 'at': [0.5, 0.0], 'times': [2.0, 1.0], 'turn': [0.5, 0.0, 0.0]}, {}]
 
 
 def test_the_third_pictures_set_is_read_at_0x360():
-    b = block(floats=[(0x360, 0.125), (0x394, 1.5707964)])
+    b = block(floats=[(0x360, 0.125), (0x394, 1.5707964)], bytes_=SWITCHED_ON)
     assert lg_particles.places_of(b) == [{}, {}, {'slide': [0.125, 0.0], 'turn': [0.0, 1.5708, 0.0]}]
 
 
@@ -1663,8 +1667,8 @@ def test_the_reader_asks_which_parts_are_born_together(monkeypatch):
 def test_times_a_parts_own_program_never_reads_are_not_applied():
     """A mesh's program takes each picture's times from that picture's own set; a set it never takes lays its picture once."""
     slide = lambda: {'slide': [[2.0, 1.0, 0.0, 0.0], [3.0, 2.0, 0.25, 0.0]]}
-    second = 'LDC.F32X4 R0, buf6[768];\nLDC.F32X4 R4, buf6[816];\n'
-    first = 'LDC.F32 R4.y, buf6[740];\n'
+    second = 'LDC.F32X4 R0, buf6[768];\nLDC.F32X4 R4, buf6[816];\nLDC.F32X2 R8, buf6[784];\n'
+    first = 'LDC.F32 R4.y, buf6[740];\nLDC.F32X2 R6, buf6[784];\n'
     assert [lg_program.reads_times(second, at) for at in (736, 816)] == [False, True]
     assert lg_program.reads_times(first) and not lg_program.reads_times(first, 816)
     for vertex, left in ((second, [[1.0, 1.0, 0.0, 0.0], [3.0, 2.0, 0.25, 0.0]]), (first, [[2.0, 1.0, 0.0, 0.0], [1.0, 1.0, 0.25, 0.0]]),
@@ -1774,7 +1778,7 @@ def test_a_meshs_picture_slides_the_way_its_program_takes_it():
     """The program reads a picture at `uv x times - (start + slide x age)`; the player adds its own step, so the made step is the
     file's, taken away. A mesh whose foot reads 1 and top 0 (a flame, a fountain's jet) and says -0.025 down then shows each
     feature higher every frame: it rises."""
-    e = lg_particles.emitter('made', block(floats=[(0x2e0, 1.0), (0x2e4, 1.0), (0x314, -0.025), (0x330, 1.0), (0x334, 1.0)]))
+    e = lg_particles.emitter('made', block(floats=[(0x2e0, 1.0), (0x2e4, 1.0), (0x314, -0.025), (0x330, 1.0), (0x334, 1.0)], bytes_=SWITCHED_ON))
     step = e['slide'][1][3]
     feature = 0.8                                   # a place in the picture
     seen = [feature - step * age for age in (0, 10)]      # the mesh place that reads it: place + step x age = feature
@@ -1797,9 +1801,9 @@ def test_a_field_that_draws_particles_to_the_middle_is_read():
 def test_a_cards_place_names_its_pictures_copies():
     """A slot's repeat byte 3 draws the picture twice each way: the card's place says so, so that it is laid about the first
     copy's middle (the faint's white square)."""
-    e = lg_particles.places_of(block(floats=[(0x2e0, 0.1), (0x2e4, 0.1)], bytes_=[(0xa54, 3)]))
+    e = lg_particles.places_of(block(floats=[(0x2e0, 0.1), (0x2e4, 0.1)], bytes_=[(0xa54, 3), (0xa53, 1)]))
     assert e[0]['copies'] == [2, 2] and e[1:] == [{}, {}]
-    assert 'copies' not in lg_particles.places_of(block(floats=[(0x2e0, 0.1), (0x2e4, 0.1)]))[0]
+    assert 'copies' not in lg_particles.places_of(block(floats=[(0x2e0, 0.1), (0x2e4, 0.1)], bytes_=[(0xa53, 1)]))[0]
     assert lg_particles.places_of(block(bytes_=[(0xa54, 3)])) is None, 'a picture that stands whole needs no place'
 
 
@@ -2461,6 +2465,53 @@ def test_superpowers_bands_lie_as_modelled_round_the_feet():
     found = real_emitters('ew276', 'ew276_muzzle_under.ptcl')
     for name in ('zimen_Copy1', 'zimen_Copy1_Copy1', 'zimen_Copy1_Copy2'):
         assert 'turn_random' not in found[name] and not any(v for v, _ in found[name].get('turn3', [])), name
+
+
+def test_a_picture_whose_size_switch_is_off_lies_once():
+    """BUG-5e1a7bfe: numbers left over from a copied emitter, under three switches that are off."""
+    floats = [(0x2e0, 4.0), (0x2e4, 2.0)]
+    b = block(floats=floats)
+    assert lg_particles._slide(b) == [] and lg_particles.places_of(b) is None
+    b = block(floats=floats, bytes_=[(0xa53, 1)])
+    assert lg_particles._slide(b)[0][:2] == [4.0, 2.0] and lg_particles.places_of(b)[0]['times'] == [4.0, 2.0]
+
+
+def test_a_picture_whose_slide_switch_is_off_stands():
+    floats = [(0x2c4, -0.01), (0x2cc, 0.25)]
+    b = block(floats=floats)
+    assert lg_particles._slide(b) == [] and lg_particles.places_of(b) is None
+    b = block(floats=floats, bytes_=[(0xa51, 1)])
+    assert lg_particles._slide(b)[0][2:] == [0.0, 0.01] and lg_particles.places_of(b)[0] == {'slide': [0.0, -0.01], 'at': [0.0, 0.25]}
+
+
+def test_each_picture_goes_by_its_own_switches():
+    b = block(floats=[(0x2e0, 4.0), (0x2e4, 2.0), (0x2c4, -0.01), (0x330, 3.0), (0x334, 1.0), (0x314, -0.02)], bytes_=[(0xa61, 1), (0xa63, 1)])
+    slide = lg_particles._slide(b)
+    assert [[round(v, 4) for v in row] for row in slide] == [[1.0, 1.0, 0.0, 0.0], [3.0, 1.0, 0.0, 0.02]]
+    assert lg_particles.places_of(b)[0] == {} and lg_particles.places_of(b)[1]['times'] == [3.0, 1.0]
+
+
+def test_a_picture_with_one_switch_on_is_read_as_before():
+    b = block(floats=[(0x2e0, 4.0), (0x2e4, 2.0)], bytes_=[(0xa51, 1)])
+    assert lg_particles._slide(b)[0][:2] == [4.0, 2.0] and lg_particles.places_of(b)[0]['times'] == [4.0, 2.0]
+
+
+def test_dark_pulses_toothed_band_lays_its_comb_once_and_still():
+    under = dark_pulse('ew399_muzzle_under.ptcl')
+    rounded = lambda name: [[round(v, 4) for v in row] for row in under[name]['slide']]
+    assert rounded('Up_under_ring2_p') == [[1, 1, 0, 0], [3, 1, 0, 0.02]]
+    assert rounded('Up_under_ring_p')[0] == [4, 2, 0, 0.01]
+
+
+def test_a_slide_its_program_never_loads_is_not_read():
+    e = {'slide': [[2.0, 2.0, 0.0, 0.1], [1.0, 1.0, 0.0, 0.2]]}
+    lg_particles.times_read(e, 'ADD buf6[736] buf6[816] buf6[784]')
+    assert e['slide'] == [[2.0, 2.0, 0.0, 0.0], [1.0, 1.0, 0.0, 0.2]]
+
+
+def test_hyper_beams_white_core_does_not_slide():
+    core = real_emitters('ew063', 'ew063_beam.ptcl')['main_white_add']
+    assert not core.get('slide') or core['slide'][0][2:] == [0.0, 0.0], core.get('slide')
 
 
 def test_a_child_born_on_a_turning_meshs_points_turns_with_it():

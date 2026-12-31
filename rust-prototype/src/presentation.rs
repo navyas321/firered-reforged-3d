@@ -4252,7 +4252,94 @@ pub(super) fn build_ahead(
     }
 }
 /// How many people's models one frame makes ahead of a border (each is a whole glTF scene: skin, clips, materials).
-const PEOPLE_AHEAD_PER_FRAME: usize = 2;
+const PEOPLE_AHEAD_PER_FRAME: usize = 4;
+/// The neighbours' people made each frame after a crossing; its own frame makes none (design/DESIGN-CROSSING-PAUSE-1222.md, B(3)).
+const LATE_PEOPLE_PER_FRAME: usize = PEOPLE_AHEAD_PER_FRAME;
+
+/// A neighbour map's person still to be made: where she stands, and how far from the player (squared tiles).
+#[derive(Clone, Debug)]
+pub(super) struct LatePerson {
+    key: PersonKey,
+    graphics: String,
+    at: Vec3,
+    y: f32,
+    far: f32,
+}
+
+/// The neighbours' people a crossing left to the frames after it, nearest first.
+#[derive(Resource, Default)]
+pub(super) struct LatePeople {
+    waiting: std::collections::VecDeque<LatePerson>,
+    /// The list was held this frame, the crossing's own: the first asking after it gives nobody.
+    crossing: bool,
+}
+
+impl LatePeople {
+    /// Takes the whole list of a crossing's rebuild (the list before it goes).
+    fn hold(&mut self, mut people: Vec<LatePerson>) {
+        people.sort_by(|a, b| a.far.total_cmp(&b.far));
+        self.waiting = people.into();
+        self.crossing = true;
+    }
+
+    /// The `most` nearest still waiting; none on the frame the list was held.
+    fn take(&mut self, most: usize) -> Vec<LatePerson> {
+        if std::mem::take(&mut self.crossing) {
+            return Vec::new();
+        }
+        let count = most.min(self.waiting.len());
+        self.waiting.drain(..count).collect()
+    }
+
+    /// Nobody waits: every one was made at once.
+    fn clear(&mut self) {
+        self.waiting.clear();
+        self.crossing = false;
+    }
+}
+
+/// Makes a neighbour's person: her model where Let's Go has one, over the plain figure.
+fn make_neighbour(c: &mut Commands, a: &Art, catalog: &models::Catalog, p: &LatePerson) {
+    let model = models::npc_key(&p.graphics).filter(|key| catalog.has(key)).map(|key| {
+        let entity = models::spawn(c, catalog, key, models::Role::Npc(0), Vec3::new(p.at.x, p.y, p.at.z));
+        c.entity(entity).try_insert((Geometry, PersonModel(p.key)));
+        entity
+    });
+    character(c, a, p.at, false, 0, model);
+}
+
+/// The frames after a crossing: the next nearest of the neighbours' people.
+pub(super) fn make_late_people(mut c: Commands, a: Option<Res<Art>>, catalog: Res<models::Catalog>, mut late: ResMut<LatePeople>) {
+    let Some(a) = a else { return };
+    for p in late.take(LATE_PEOPLE_PER_FRAME) {
+        make_neighbour(&mut c, &a, &catalog, &p);
+    }
+}
+
+#[cfg(test)]
+mod late_people_tests {
+    use super::*;
+
+    /// BUG-24511ded (design B(3)): a crossing's frame makes none of the neighbours' people; they follow, nearest first.
+    #[test]
+    fn a_crossing_s_frame_makes_no_person_and_the_nearest_stand_first() {
+        let person = |far: f32| LatePerson { key: (1, far as u16), graphics: String::new(), at: Vec3::ZERO, y: 0., far };
+        let ids = |list: Vec<LatePerson>| list.iter().map(|p| p.key.1).collect::<Vec<_>>();
+        let mut late = LatePeople::default();
+        late.hold([9., 1., 7., 3., 5., 8., 2.].map(person).into());
+        assert_eq!(ids(late.take(3)), [0u16; 0], "the crossing's own frame makes none");
+        assert_eq!((ids(late.take(3)), ids(late.take(3)), ids(late.take(3)), ids(late.take(3))), (vec![1, 2, 3], vec![5, 7, 8], vec![9], vec![]));
+        late.hold([4., 6.].map(person).into());
+        late.hold([2.].map(person).into());
+        assert_eq!((ids(late.take(3)), ids(late.take(3))), (vec![], vec![2]), "the list before goes with its rebuild");
+        // FireRed's maps: within 30 tiles of a crossing cell at most four newly shown people, so they all stand on the first
+        // frame after; the most a crossing brings is 22 (Route 18 into Fuchsia City; Route 10 into Lavender Town): six frames
+        late.hold((0..22).map(|i| person(if i < 4 { i as f32 } else { 1000. + i as f32 })).collect());
+        let frames: Vec<Vec<u16>> = (0..8).map(|_| ids(late.take(LATE_PEOPLE_PER_FRAME))).collect();
+        assert_eq!(frames.iter().map(Vec::len).collect::<Vec<_>>(), [0, 4, 4, 4, 4, 4, 2, 0]);
+        assert_eq!(frames[1], [0, 1, 2, 3], "those within the reach first");
+    }
+}
 /// Whether a crossing carries a person's model over: its map is still drawn (the people of the map the player was on and of the one
 /// he is on now are the same models, in the other part: `carry_person`); at a crossing only.
 fn person_kept(key: PersonKey, crossing: bool, wanted: &[u64]) -> bool {
@@ -4388,21 +4475,33 @@ struct AheadPersonSpec {
     map: String,
     cell: (i32, i32),
 }
-/// The people (with a model) of the planned maps, standing at their places in the frame of the map the player is on (`frame`, the
+/// The maps whose people a crossing from `map` over a border to one of `vias` would newly show: those bordering that neighbour
+/// (world_fill::people_in_view) that do not border `map`, whose people stand already (design B(3), D-2151: she is made on the walk).
+fn people_shown_by(world: &firered_native_prototype::World, map: &str, vias: &[String]) -> Vec<String> {
+    let standing = neighbourhood(world, map, 1);
+    let mut out: Vec<String> = Vec::new();
+    for via in vias {
+        for (id, _) in neighbourhood(world, via, 1) {
+            if !standing.iter().any(|(near, _)| *near == id) && !world.map(&id).indoor && !out.contains(&id) {
+                out.push(id);
+            }
+        }
+    }
+    out
+}
+/// The people (with a model) of `maps` (`people_shown_by`), standing at their places in the frame of the map the player is on (`frame`, the
 /// offsets of every map in it). `seen(map, person)`: whether the person is drawn from outside its map (`actors::seen_from_outside`);
 /// `model(graphics)`: whether there is a model for it.
 fn people_ahead(
     world: &firered_native_prototype::World,
-    plan: &[(String, String)],
+    maps: &[String],
     frame: &[(String, Vec3)],
     seen: &dyn Fn(&str, &firered_native_prototype::Npc) -> bool,
     model: &dyn Fn(&str) -> bool,
 ) -> Vec<AheadPersonSpec> {
     let table = firered_native_prototype::people_models::table();
     let mut out = Vec::new();
-    // `frame` starts at the player's map: only one that borders it stands its people (world_fill::people_in_view).
-    let borders = frame.first().map(|(cur, _)| neighbourhood(world, cur, 1)).unwrap_or_default();
-    for (id, _) in plan.iter().filter(|(id, _)| borders.iter().any(|(near, _)| near == id)) {
+    for id in maps {
         let Some((_, o)) = frame.iter().find(|(k, _)| k == id) else { continue };
         for n in world.map(id).npcs.iter().filter(|n| !n.invisible && seen(id.as_str(), *n) && table.is_person(&n.graphics) && model(n.graphics.as_str())) {
             out.push(AheadPersonSpec {
@@ -4533,15 +4632,17 @@ pub(super) fn build_ahead_scenery(
         }
         ahead.maps.push(tag);
     }
-    // The people.
-    if plan.is_empty() && ahead.people.is_empty() {
+    // The people: of the maps a crossing over a border in reach would newly show, whether or not their ground is in view already.
+    let vias = if world.map(&cur).indoor || !kit.ready { Vec::new() } else { borders_near(world, &cur, at, ahead_limit(held, pace.0)) };
+    let shows = people_shown_by(world, &cur, &vias);
+    if shows.is_empty() && ahead.people.is_empty() {
         return;
     }
     let flag = |f: u16| session.state.events.flag_get(f);
     let scenes = preferences.actor_scenes && preferences.field_scripts;
     let seen = |map: &str, n: &firered_native_prototype::Npc| field.actor_data.seen_from_outside(map, n, scenes.then_some(&flag as &dyn Fn(u16) -> bool));
     let frame = neighbourhood(world, &cur, usize::MAX);
-    let want = people_ahead(world, &plan, &frame, &seen, &|g| models::npc_key(g).is_some_and(|k| catalog.has(k)));
+    let want = people_ahead(world, &shows, &frame, &seen, &|g| models::npc_key(g).is_some_and(|k| catalog.has(k)));
     let keys: Vec<PersonKey> = ahead.people.iter().map(|p| p.0).collect();
     let spots: Vec<(PersonKey, Vec3)> = want.iter().map(|w| (w.key, w.at)).collect();
     let moves = tree_plan(&keys, &spots, s.displayed, PEOPLE_AHEAD_PER_FRAME);
@@ -5568,6 +5669,16 @@ fn walker_after(walker: Option<u16>, viewed: &mut bool, framed: bool, active: bo
     walker.filter(|_| !*viewed)
 }
 
+/// What the field camera's picture is told from (camera_glide): a change of it is no cut.
+#[derive(PartialEq)]
+pub(super) enum Subject {
+    /// The camera that follows RED: whom a talk or a sighting frames with him, the trainer alone, a script's camera object, a boat.
+    Rig { framed: Option<u16>, alone: bool, scripted: bool, boat: Option<u16> },
+    /// A thing looked at closely (exhibit.rs).
+    Thing,
+    /// The S.S. ANNE leaving.
+    Ship,
+}
 /// The boat a script's camera holds: `(id, its line was up)`. A boat a script moves is looked at from its first step until the message
 /// that follows it closes (Cinnabar: BILL speaks of the boat, which lies out of the picture); a script's end lets go of it too.
 /// `sailing`: the boat walking now.
@@ -6427,7 +6538,7 @@ pub(super) fn rebuild(
     mut s: ResMut<Simulation>,
     a: Res<Art>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut old: Query<(Entity, Option<&MapPiece>, Option<&PersonModel>, &mut Transform), (With<Geometry>, Without<LetsGoScene>, Without<super::zone_scene::Stood>)>,
+    mut old: Query<(Entity, Option<&MapPiece>, Option<&PersonModel>, &mut Transform), (With<Geometry>, Without<LetsGoScene>, Without<super::zone_scene::Stood>, Without<super::zone_scene::Leaving>)>,
     mut last_settings: Local<(Option<(bool, bool)>, Option<(String, Cell)>)>,
     preferences: Res<Preferences>,
     catalog: Res<models::Catalog>,
@@ -6438,7 +6549,7 @@ pub(super) fn rebuild(
     (mut clear, mut sun, mut roles, look): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>, Query<&mut models::Character>, Res<super::daynight_scene::DayLook>),
     (field, session, residency, zones, server, stood): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, Option<Res<super::zone_scene::ZoneScenes>>, Res<AssetServer>, Query<(Entity, &super::zone_scene::Stood, Has<super::zone_scene::MadeAhead>)>),
     mut sea_line: Option<ResMut<super::letsgo_material::FadeLine>>,
-    (mut trees, fade, mut ahead, mut scene_ahead, mut border_ahead): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>, ResMut<BorderAhead>),
+    (mut trees, fade, mut ahead, mut scene_ahead, mut border_ahead, mut late): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>, ResMut<BorderAhead>, Option<ResMut<LatePeople>>),
 ) {
     let _slow = Slow::new("rebuild");
     // A door between the two grids of a place that stand apart draws the other one (world_layer.rs `about`).
@@ -6744,7 +6855,12 @@ pub(super) fn rebuild(
         super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref(), &mut standing, &ahead, s.game.position);
     }
     for e in standing.into_values().flatten() {
-        c.entity(e).despawn();
+        // (a walk over a border only hides them: the despawn is a budget a frame after, BUG-24511ded)
+        if crossing {
+            super::zone_scene::leave(&mut c, e);
+        } else {
+            c.entity(e).despawn();
+        }
     }
     // RC-14: no sky outside an indoor map, built room or not: black outside it (the map's own indoor mark decides,
     // FireRed's MAP_TYPE_INDOOR). No outdoor sun colour there, nor under the ground (MC-7).
@@ -6767,6 +6883,8 @@ pub(super) fn rebuild(
     let scenes = preferences.actor_scenes && preferences.field_scripts;
     let seen = |map: &str, n: &firered_native_prototype::Npc| field.actor_data.seen_from_outside(map, n, scenes.then_some(&flag as &dyn Fn(u16) -> bool));
     let mut claimed: Vec<Entity> = Vec::new();
+    // (the neighbours' people not yet standing: on a crossing the nearest are made in this frame and the rest follow, BUG-24511ded)
+    let mut unmade: Vec<LatePerson> = Vec::new();
     for p in super::world_fill::people_in_view(&s.world, &m.id, &maps, &seen).into_iter().filter(|p| p.map != m.id) {
         let at = Vec3::new(p.at.0 as f32, 0., p.at.1 as f32);
         let o = maps.iter().find(|(id, _)| *id == p.map).map_or(Vec3::ZERO, |(_, o)| *o);
@@ -6792,16 +6910,21 @@ pub(super) fn rebuild(
             character(&mut c, &a, at, false, 0, Some(entity));
             continue;
         }
-        sp.people_made += 1;
         if std::env::var_os("FR3D_LOG_DRAWN").is_some() {
             eprintln!("neighbour person: {} {} {} at {},{}", p.map, p.local_id, p.graphics, at.x, at.z);
         }
-        let model = models::npc_key(&p.graphics).filter(|key| catalog.has(key)).map(|key| {
-            let entity = timed!(sp.models, { let y = models::ahead_swim_y(&s.world, &scenery, preferences.letsgo_scenery, &p.map, at.x - o.x, at.z - o.z, key, &catalog, 0.025 + lift); models::spawn(&mut c, &catalog, key, models::Role::Npc(0), Vec3::new(at.x, y, at.z)) });
-            c.entity(entity).try_insert((Geometry, PersonModel(pkey)));
-            entity
-        });
-        character(&mut c, &a, at, false, 0, model);
+        let y = models::npc_key(&p.graphics).map_or(0.025 + lift, |key| models::ahead_swim_y(&s.world, &scenery, preferences.letsgo_scenery, &p.map, at.x - o.x, at.z - o.z, key, &catalog, 0.025 + lift));
+        let from_him = Vec2::new(at.x - s.game.position.0 as f32, at.z - s.game.position.1 as f32).length_squared();
+        unmade.push(LatePerson { key: pkey, graphics: p.graphics.clone(), at, y, far: from_him });
+    }
+    if let Some(late) = late.as_mut().filter(|_| crossing) {
+        late.hold(std::mem::take(&mut unmade));
+    } else if let Some(late) = late.as_mut() {
+        late.clear();      // (under a door's darkness every one is made at once)
+    }
+    for p in unmade {
+        sp.people_made += 1;
+        timed!(sp.models, make_neighbour(&mut c, &a, &catalog, &p));
     }
     // BL-3184: what a thing rests on is the furniture on its cell: the built room's piece at its measured top, else a table's height.
     let plan = m.indoor.then(|| firered_native_prototype::furniture_plan::plan(m));
@@ -6918,7 +7041,7 @@ pub(super) fn animate(
     time: Res<Time>,
     // The last: what one of Let's Go's own cameras adds to the place's view (`box_adds`), eased.
     // (the seventh: the boat a script's camera holds, `boat_look`)
-    mut rig: Local<(Option<Vec3>, f32, String, f32, f32, [f32; 6], Option<(u16, bool)>, Option<(f32, f32)>, [f32; 6])>,
+    mut held: Local<((Option<Vec3>, f32, String, f32, f32, [f32; 6], Option<(u16, bool)>, Option<(f32, f32)>, [f32; 6]), super::camera_glide::Glide<Subject>)>,
     // TS-4: the trainer of the sighting under way, and whether it was out of the picture when it saw the player.
     mut look: Local<(Option<u16>, bool)>,
     shift: Res<WorldShift>,
@@ -6928,6 +7051,8 @@ pub(super) fn animate(
     exhibit: Res<super::exhibit::View>,
     (catalog, solid, mut viewed): (Res<models::Catalog>, Option<Res<super::zone_scene::ZoneSolid>>, Local<bool>),
 ) {
+    // (the nine of the rig, and the glide beside them: a tuple of ten has no default)
+    let (rig, glide) = &mut *held;
     // A script's turn of the camera (world_shots::ViewOverride::cut): taken this frame, with no easing.
     let cut = std::mem::take(&mut view.cut);
     // Riding (R6): the look-at height and the longest boom come from the mount's measured top, by one function (riding::framing);
@@ -6949,6 +7074,7 @@ pub(super) fn animate(
     let frame_boom = firered_native_prototype::riding::camera_boom(frame_boom, row);
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
+        glide.shifted(shift.0);
         if let Some(t) = rig.0.as_mut() {
             *t += shift.0;
         }
@@ -7029,15 +7155,17 @@ pub(super) fn animate(
     // A close look at a thing (exhibit.rs): the camera frames it while FireRed's script shows its picture, and is the world's own
     // again the frame after (nothing is kept).
     if let Some(look) = exhibit.closeup.or(exhibit.framed) {
-        *camera.0 = Transform::from_translation(look.eye).looking_at(look.target, Vec3::Y);
-        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: super::exhibit::FOV, near: 0.05, ..default() });
+        let (eye, target, fov) = glide.step(Subject::Thing, (look.eye, look.target, super::exhibit::FOV), time.delta_secs().min(0.1), cut);
+        *camera.0 = Transform::from_translation(eye).looking_at(target, Vec3::Y);
+        *camera.1 = Projection::Perspective(PerspectiveProjection { fov, near: 0.05, ..default() });
         return;
     }
     // S10: while the S.S. ANNE leaves, the eye stands on the gangway north of the player and looks south over him at the hull.
     if let Some(ship) = super::ss_anne_screen::camera_ship(&scenery, &field, &s.game.map) {
         let (eye, target) = firered_native_prototype::ss_anne_scene::departure_framing((s.displayed.x, s.displayed.z), ship);
-        *camera.0 = Transform::from_xyz(eye.0, eye.1, eye.2).looking_at(Vec3::new(target.0, target.1, target.2), Vec3::Y);
-        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: super::exhibit::FOV, near: 0.05, ..default() });
+        let (eye, target, fov) = glide.step(Subject::Ship, (Vec3::from(eye), Vec3::from(target), super::exhibit::FOV), time.delta_secs().min(0.1), cut);
+        *camera.0 = Transform::from_translation(eye).looking_at(target, Vec3::Y);
+        *camera.1 = Projection::Perspective(PerspectiveProjection { fov, near: 0.05, ..default() });
         return;
     }
     let m = s.world.map(&s.game.map);
@@ -7157,7 +7285,10 @@ pub(super) fn animate(
         }
         // The lift's ride shakes the picture a pixel up and down (Task_ElevatorShake's SetCameraPanning).
         let shake = Vec3::Y * field.lift_shake();
-        *camera.0 = Transform::from_translation(eye + shake).looking_at(target + shake, Vec3::Y);
+        // Whom the picture is told from: a change of it (a talk begins or ends, a script's camera comes or goes) is moved over to.
+        let subject = Subject::Rig { framed: pair.and(look.0), alone: trainer.is_some(), scripted: scripted.is_some(), boat: rig.6.map(|b| b.0) };
+        let (eye, look_at, fov) = glide.step(subject, (eye + shake, target + shake, fov), dt, snap);
+        *camera.0 = Transform::from_translation(eye).looking_at(look_at, Vec3::Y);
         let (pan_x, pan_y) = field.legend_pan();
         let right = camera.0.right();
         camera.0.translation += right * pan_x - Vec3::Y * pan_y;
@@ -7169,7 +7300,7 @@ pub(super) fn animate(
         // What this frame drew with, for a tour still's camera record (world_shots): the real transform, the boom used and the one asked for.
         view.seen = Some(super::world_shots::SeenCamera::of(
             &camera.0,
-            target + shake,
+            look_at,
             fov,
             (boom, view.boom.unwrap_or(frame_boom)),
             (pitch + rig.3, pitch),
@@ -7251,15 +7382,61 @@ mod tests {
             for p in crate::world_fill::people_in_view(&world, &start.id, &drawn, &seen) {
                 assert!(near.contains(&p.map), "{}: {} {} is drawn around it", start.id, p.map, p.local_id);
             }
-            let plan: Vec<(String, String)> = drawn.iter().map(|(id, _)| (id.clone(), start.id.clone())).collect();
             let frame = super::neighbourhood(&world, &start.id, usize::MAX);
-            for p in super::people_ahead(&world, &plan, &frame, &seen, &|_| true) {
-                assert!(near.contains(&p.map), "{}: {} is made ahead", start.id, p.map);
+            let shows = super::people_shown_by(&world, &start.id, &near[1..]);
+            for p in super::people_ahead(&world, &shows, &frame, &seen, &|_| true) {
+                assert!(!near.contains(&p.map), "{}: {} stands already", start.id, p.map);
+                assert!(near[1..].iter().any(|via| super::neighbourhood(&world, via, 1).iter().any(|(id, _)| *id == p.map)), "{}: {} is made ahead", start.id, p.map);
             }
         }
         assert!(further > 0, "the case: a drawn map with people that does not border the player's");
     }
 
+
+    /// BUG-24511ded, D-2151: whoever a crossing would newly show is made on the walk to the border, no more than the count a frame.
+    #[test]
+    fn who_a_crossing_newly_shows_is_made_on_the_walk_to_the_border() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let seen = |_: &str, _: &firered_native_prototype::Npc| true;
+        let table = firered_native_prototype::people_models::table();
+        let mut crossings = 0;
+        for start in world.maps.iter().filter(|m| !m.indoor) {
+            let standing: Vec<String> = super::neighbourhood(&world, &start.id, 1).into_iter().map(|(id, _)| id).collect();
+            let frame = super::neighbourhood(&world, &start.id, usize::MAX);
+            let (w, h) = (start.width() as i32, start.height() as i32);
+            for border in start.connections.iter().filter(|c| !world.map(&c.map).indoor) {
+                let drawn = super::in_view(&world, &border.map).0;
+                let new: Vec<_> = crate::world_fill::people_in_view(&world, &border.map, &drawn, &seen).into_iter()
+                    .filter(|p| !standing.contains(&p.map) && table.is_person(&p.graphics)).map(|p| (super::map_tag(&p.map), p.local_id)).collect();
+                if new.is_empty() {
+                    continue;
+                }
+                crossings += 1;
+                let mut held = Vec::new();
+                // the last cells to that border, one frame each (a walked tile is sixteen)
+                for gap in (0..=8).rev() {
+                    let at = match border.direction.as_str() {
+                        "up" => (w / 2, gap),
+                        "down" => (w / 2, h - 1 - gap),
+                        "left" => (gap, h / 2),
+                        _ => (w - 1 - gap, h / 2),
+                    };
+                    let shows = super::people_shown_by(&world, &start.id, &super::borders_near(&world, &start.id, at, 8));
+                    let want = super::people_ahead(&world, &shows, &frame, &seen, &|_| true);
+                    let spots: Vec<_> = want.iter().map(|p| (p.key, p.at)).collect();
+                    let moves = super::tree_plan(&held, &spots, bevy::math::Vec3::new(at.0 as f32, 0., at.1 as f32), super::PEOPLE_AHEAD_PER_FRAME);
+                    assert!(moves.make.len() <= super::PEOPLE_AHEAD_PER_FRAME);
+                    let mut next: Vec<_> = moves.keep.iter().map(|(n, _)| held[*n]).collect();
+                    next.extend(moves.make.iter().map(|i| spots[*i].0));
+                    held = next;
+                }
+                for p in &new {
+                    assert!(held.contains(p), "{} -> {}: {p:?} is not standing at the border", start.id, border.map);
+                }
+            }
+        }
+        assert!(crossings >= 32, "{crossings}");
+    }
 
     /// berry-pond-flat-2: a pond's sheet is made as the made maps' water is: the sea's picture scale (`sea_uv`), and the made water of a map with one; the ten maps with a
     /// pond and no made water of their own wear a donor's.

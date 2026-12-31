@@ -237,6 +237,16 @@ fn drawn_blend(lg: &serde_json::Value, own: AlphaMode) -> (AlphaMode, bool, Opti
     }
 }
 
+/// The blend `swap` builds a Let's Go material with: from its data, its kind and its standard material's own. With whether its colour is
+/// added whole, and what of its data was not understood.
+fn built_blend(lg: &serde_json::Value, kind: u32, blend5: bool, own: AlphaMode) -> (AlphaMode, bool, Option<String>) {
+    let mut mode = band_blend(kind, whole_water(kind, own));
+    if blend5 {
+        mode = band_blend(kind, AlphaMode::Blend);
+    }
+    drawn_blend(lg, mode)
+}
+
 /// The one place both paths of `swap` (made and cached) give a card's entity its missing shadow.
 fn card_shadow(c: &mut Commands, entity: Entity, flags: u32) {
     if casts_no_shadow(flags) {
@@ -1365,15 +1375,11 @@ pub(super) fn swap(
         let turn = picture_turn(shader, kind, material_name.map_or("", |n| n.0.as_str()), &path.to_string(), upright());
         if turn { flags |= F_V_TURNED; }
         std.uv_transform = turned_uv_transform(turn, std.uv_transform);
-        std.alpha_mode = band_blend(kind, whole_water(kind, std.alpha_mode));
         std.depth_bias += priority_bias(lg) + band_bias(kind) + sea_bias(kind, flags);
         if eye {
             std.reflectance = 0.;
         }
-        if blend5 {
-            std.alpha_mode = AlphaMode::Blend;
-        }
-        let (mode, colour_added_whole, unknown) = drawn_blend(lg, std.alpha_mode);
+        let (mode, colour_added_whole, unknown) = built_blend(lg, kind, blend5, std.alpha_mode);
         std.alpha_mode = mode;
         std.depth_bias += soil_bias(kind, std.alpha_mode);
         if colour_added_whole {
@@ -3602,6 +3608,18 @@ mod tests {
         assert!(branch.contains("* lg.tune.z, 0.0);"), "alpha 0 is written: {branch}");
     }
 
+    /// BUG-5e1a7bd0: the foam's material says blend5, which set ordinary blending over its added light: at alpha 0 nothing was drawn.
+    #[test]
+    fn a_wave_with_blend_five_is_still_added_light() {
+        use super::{built_blend, KIND_FIRE, KIND_WATER, KIND_WAVE};
+        use bevy::prelude::AlphaMode;
+        let lg = serde_json::json!({"kind": 6, "blend5": true, "alphaMode": "BLEND"});
+        assert_eq!(built_blend(&lg, KIND_WAVE, true, AlphaMode::Blend).0, AlphaMode::Premultiplied);
+        for kind in [KIND_WATER, KIND_FIRE] {
+            assert_eq!(built_blend(&lg, kind, true, AlphaMode::Blend).0, AlphaMode::Blend, "kind {kind}");
+        }
+    }
+
     /// BUG-5e1a7bd0: a made rock ring's material: added, its four offsets carried, its pictures not turned by the family's flip (the flip
     /// is the band's own read), and not cut where its alpha is low.
     #[test]
@@ -3616,7 +3634,7 @@ mod tests {
         let code = include_str!("letsgo_material.rs");
         // (whole lines of the code, which this test's own quoting of them is not)
         let lines: Vec<&str> = code.lines().map(str::trim).collect();
-        assert!(lines.contains(&"std.alpha_mode = band_blend(kind, whole_water(kind, std.alpha_mode));"), "where the material is built");
+        assert!(lines.contains(&"let (mode, colour_added_whole, unknown) = built_blend(lg, kind, blend5, std.alpha_mode);"), "where the material is built");
         assert!(lines.iter().any(|l| l.starts_with("let discard = if kind == KIND_WATER || kind == KIND_WAVE { 0. }")), "no cut in a band: the program has none");
     }
 

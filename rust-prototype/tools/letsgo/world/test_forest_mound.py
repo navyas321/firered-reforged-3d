@@ -31,5 +31,7 @@ def test_the_forest_s_cover_lays_no_shapeless_clump(tmp_path, monkeypatch):
     monkeypatch.setattr(make_zone, 'zone_glb', lambda cut, *a, **k: ([shaped, flat][cut], []))
     monkeypatch.setattr(make_zone, 'worn', lambda data: set())
     monkeypatch.setattr(make_zone, 'let_go', lambda source: None)
-    made, files = make_zone.forest_cover('r', str(tmp_path), str(tmp_path), dict(materials=['grass'], window=[0, 0, 4], low=1.2))
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'z.json').write_text('{}')
+    made, files = make_zone.forest_cover('r', str(tmp_path), str(tmp_path), {'from': 'z', 'materials': ['grass'], 'window': [0, 0, 4], 'low': 1.2})
     assert sum(len(v) for v in made['cells'].values()) == 1 and len(files) == 1

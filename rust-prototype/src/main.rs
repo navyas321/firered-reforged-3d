@@ -6,6 +6,7 @@ extern crate fr3d_app_base;
 mod asset_read;
 mod zone_effects;
 mod battle_weather;
+mod camera_glide;
 mod cell_screen;
 mod zone_scene;
 mod bag_draw;
@@ -1660,6 +1661,7 @@ fn main() {
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<weather_screen::WeatherMaterial>::default())
         .add_systems(Startup, weather_screen::setup)
         .init_resource::<zone_scene::ZonesAhead>()
+        .init_resource::<presentation::LatePeople>()
         .add_observer(zone_scene::count_piece)
         .init_resource::<zone_scene::ZoneSolid>()
         .init_resource::<zone_scene::ZoneFog>()
@@ -1858,8 +1860,11 @@ fn update_systems(app: &mut App) {
         .add_systems(Update, zone_scene::play_machines.after(field_screen::update))
         .add_systems(Update, zone_scene::retry_failed_zone_files.after(field_screen::update))
         .add_systems(Update, zone_scene::ask_zones_ahead.after(presentation::rebuild))
+        // (before the rebuild: what a crossing leaves behind is not despawned in the crossing's own frame)
+        .add_systems(Update, zone_scene::let_leaving_go.before(presentation::rebuild))
         .add_systems(Update, zone_scene::give_zone_scenes.after(presentation::rebuild))
         .add_systems(Update, zone_scene::make_zones_ahead.after(zone_scene::ask_zones_ahead))
+        .add_systems(Update, presentation::make_late_people.after(presentation::rebuild))
         .add_systems(Update, zone_scene::zone_solid.after(field_screen::update))
         .add_systems(Update, zone_scene::zone_fog.after(zone_scene::zone_sun).after(daynight_scene::haze).after(presentation::effects))
         .add_systems(Update, zone_scene::zone_sun.after(field_screen::update).before(daynight_scene::shine))
@@ -2031,9 +2036,8 @@ fn input(
     director: Res<battle_director::Director>,
     (team, mut menu, bag, card, town_map, dex, evo, boxes, mut report_screen, hall_of_fame): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<town_map_screen::TownMapScreen>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>, Res<hall_of_fame_screen::HallOfFameScreen>),
     (mut title_screen, mut welcome, fame, picker, printer): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>, Res<ride_field::SelectPicker>, Res<field_hud::BoxPrinter>),
-    // Seconds since the player last turned the camera; none while he never has (a picture run's own angle stands).
     // (the catalog is optional: the screens' own tests run this system with none)
-    (mut rested, catalog): (Local<Option<f32>>, Option<Res<models::Catalog>>),
+    catalog: Option<Res<models::Catalog>>,
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
     if let Some(launcher::Act::Title { save }) = title_screen.pending {
@@ -2190,9 +2194,7 @@ fn input(
     } else {
         CursorGrabMode::None
     };
-    let mut turning = false;
     if grab && p.orbit {
-        turning = mouse.delta.x != 0.;
         p.angle -= mouse.delta.x * 0.003;
         p.pitch = (p.pitch + mouse.delta.y * 0.003).clamp(0.05, 1.2);
     }
@@ -2531,7 +2533,6 @@ fn input(
         let turn = u8::from(keys.pressed(KeyCode::KeyE)) as f32
             - u8::from(keys.pressed(KeyCode::KeyQ)) as f32;
         p.angle += turn * time.delta_secs() * 1.6;
-        turning |= turn != 0. || (p.third_person && pad.look.x != 0.);
         // Right stick looks around like the mouse (same signs), no cursor capture needed.
         if p.third_person && pad.look != Vec2::ZERO {
             p.angle -= pad.look.x * time.delta_secs() * 2.4;
@@ -2540,23 +2541,6 @@ fn input(
         if keys.just_pressed(KeyCode::KeyR) {
             p.angle = 0.;
             p.pitch = firered_native_prototype::riding::CAMERA_PITCH;
-        }
-    }
-    if turning {
-        *rested = Some(0.);
-    } else if let Some(rest) = rested.as_mut() {
-        *rest += time.delta_secs();
-    }
-    // A made zone holds the turn to an arc about Let's Go's direction (riding::made_turn).
-    if let Some(rest) = *rested {
-        if p.third_person && !s.world.map(&s.game.map).heights.is_empty() {
-            p.angle = firered_native_prototype::riding::made_turn(p.angle, rest, time.delta_secs().min(0.1));
-            // Out of doors, a side with no neighbour narrows the turn toward it as the player nears its edge (riding::turn_to_open_sides).
-            let map = s.world.map(&s.game.map);
-            if !map.indoor {
-                let joined = map.connections.iter().map(|c| c.direction.as_str());
-                p.angle = firered_native_prototype::riding::turn_beside_edges(p.angle, joined, s.displayed.x, map.width() as usize);
-            }
         }
     }
     // text.c: A while a line prints only speeds the printing up; the page turns on a press once the line is all on the box.

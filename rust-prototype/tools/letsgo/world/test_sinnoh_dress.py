@@ -362,3 +362,30 @@ def test_a_dressed_place_draws_as_many_grounds_as_its_zone_names(tmp_path, monke
     listed.write_text(json.dumps(dict(pieces=rows)), encoding='utf-8')
     sinnoh_dress.undressed(str(tmp_path), 'room', shell=False, keep=sinnoh_dress.apart_cells(zone))
     assert json.loads(listed.read_text(encoding='utf-8'))['pieces'] == rows[1:]
+
+
+def test_the_second_dress_keeps_icefall_s_growth_and_its_edge(tmp_path):
+    """BUG-5e1a7c4b: under the second dress too the growth is its own pale green, not the set's floor nor the plain ice."""
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'layers').mkdir()
+    zone = dict(zone='icefall_cave_1f', kind='cave', width=3, height=1, origin=[0, 0], cells=['...'], floor_kinds={'c': 'cave', 'm': 'growth'}, floor=['cmc'])
+    pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)]
+    drawn = sinnoh_dress.tiled(zone, pieces, MESHES.__getitem__)
+    names = [m[0]['name'] for m in drawn]
+    assert {'ice_floor', 'ice_growth', 'ice_growth_edge'} <= set(names), names
+    sinnoh_dress.as_model(drawn, lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255)), str(tmp_path))
+    r, g, b = Image.open(tmp_path / 'ice_growth.png').convert('RGB').resize((1, 1)).getpixel((0, 0))
+    assert g > r and g > b
+
+
+def test_a_sand_floor_that_is_the_whole_place_is_floored_like_any_floor():
+    """BUG-5e1a7c5b, Mt. Ember's summit: all but one walked cell is sand. Taken for a ground apart, the set drew no floor there, and no
+    joined piece of Let's Go's floor lay on sand alone, so 89 walked cells had nothing under them."""
+    cells = ['.....'] * 3
+    zone = dict(zone='mt_ember_summit', kind='cave', width=5, height=3, origin=[0, 0], cells=cells, floor_kinds={'c': 'cave', 's': 'sand'},
+                floor=['sssss', 'sscss', 'sssss'])
+    drawn = sinnoh_dress.tiled(zone, [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)], MESHES.__getitem__)
+    laid = {tuple(int(sum(p[i] for p in m[1][k:k + 4]) // 4) for i in (0, 2)) for m in drawn for k in range(0, len(m[1]), 4)
+            if len({p[1] for p in m[1][k:k + 4]}) == 1}
+    assert laid >= {(x, z) for z in range(3) for x in range(5)}, 'every walked cell has a floor'
+    assert sinnoh_dress.apart_cells(zone) == set(), 'and no piece of the first dress is owed for it'
