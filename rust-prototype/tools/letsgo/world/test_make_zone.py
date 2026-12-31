@@ -7403,3 +7403,21 @@ def test_firered_s_white_lumps_stand_pale_the_boulder_as_one_stone_and_the_rubbl
     asked.clear()
     rows, _, _ = make_zone.mounds(dict(zone, zone='icefall_cave_1f', tileset='seafoam_islands'), 'cave_seafoam', Pieces(), lambda line: None)
     assert not asked and {r['model'] for r in rows} == {'pieces/blue.glb'}, "Icefall's lumps stay its own"
+
+
+def test_a_cave_s_way_up_the_wall_with_the_dark_on_its_cell_wears_a_mouth():
+    """BUG-5e1a7c5c, Icefall Cave (10,21): FireRed draws a black opening in the wall over a warp of the same cave; ours had a notch with
+    plain floor running into bare rock."""
+    class Pieces:
+        def doorway(self, black=False):
+            return 'dark', ['p'], -0.0
+    def cave(floor, north='#'):
+        return dict(zone='z', kind='cave', floor_kinds={'c': 'cave', 'l': 'ladder'}, floor=['ccc', 'c%sc' % floor, 'ccc'],
+                    cells=['.%s.' % north, '...', '...'], heights=[[0] * 3 for _ in range(3)],
+                    doors=[dict(id='z:door:1', cells=[[1, 1]], dir=None, to='z2', face='north')])
+    zone = cave('c')
+    rows, files, _ = make_zone.cave_ways(zone, Pieces())
+    assert [(r['model'], r['at'][0], r['at'][2], r['way']) for r in rows] == [('dark', 1.5, 0.5, 'z:door:1')] and 'dark' in files
+    assert zone['mound_doors'] == [[1, 1]] and zone['mouth_boxes'][0][:2] == [1.0, 2.0], 'the rock is cut and stands round it'
+    for other in (cave('l'), cave('c', '.')):      # a ladder, or open floor north of the warp: no mouth
+        assert make_zone.cave_ways(other, Pieces())[0] == [] and 'mound_doors' not in other

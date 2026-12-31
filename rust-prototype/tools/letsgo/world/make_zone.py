@@ -2389,6 +2389,14 @@ WAY_IN = 0.25      # cells: the cut of a cave's side way reaches this far into t
 SIDE_HIGH, SIDE_WIDE = 0.8, 0.8      # cells: a side way's opening, under the top of the wall's first course and with rock at both sides
 
 
+def dark_on_the_way(zone, door):
+    """Whether FireRed draws a warp of a cave as a black opening in the wall behind it: a way up (`face` north) on plain cave floor with a
+    shut cell north of it (BUG-5e1a7c5c: Icefall Cave (10,21), Lost Cave's rooms, the summit path's; a ladder or a pit is no such way)."""
+    x, z = door['cells'][0]
+    floor = zone.get('floor')
+    return bool(door.get('face') == 'north' and floor and z > 0 and zone.get('floor_kinds', {}).get(floor[z][x]) == 'cave' and zone['cells'][z - 1][x] == '#')
+
+
 def cave_ways(zone, pieces, log=print):
     """(rows, files, no cells) of a cave room's ways out through its west, east and south sides, which the room's rock hid (BUG-5e1a7c11):
     at a side way Let's Go's dark doorway in the rock cell beyond, open to the room, the zone saying the box the rock is cut by (`side_boxes`);
@@ -2397,6 +2405,10 @@ def cave_ways(zone, pieces, log=print):
     heights = zone.get('heights')
     for door in zone.get('doors', []):
         way = door.get('dir')
+        if way is None and door.get('cells') and dark_on_the_way(zone, door):
+            more, theirs, _ = mound_door(zone, door, pieces, posts=False)
+            rows, files = rows + more, files | theirs
+            continue
         if way not in ('west', 'east', 'south') or not door.get('cells'):
             continue
         dx, dz = WAYS[way]
@@ -2404,17 +2416,12 @@ def cave_ways(zone, pieces, log=print):
             continue      # FireRed's stair runs on there
         if way == 'south':
             continue      # FireRed draws its light on the wall: way_lights() lays it there with the place's other marks
-        found = pieces.doorway(black=True)
-        if not found:
-            log('world: %s: no doorway is cut: the way through %s stands bare' % (zone['zone'], door['id']))
-            continue
-        uri, pictures, lift = found[:3]
+        uri, pictures = pieces.by_rule('side_niche')[:2]      # our own niche: Let's Go's doorway drawn black read as a cut-out (BUG-5e1a7c50)
         files |= {uri, *pictures}
         for x, z in door['cells']:
             height = heights[z][x] / UNITS if heights else 0.0
             turn = next(t for side, t in made_edges.SIDES if side == (-dx, -dz))
-            rows.append(dict(model=uri, at=[x + 0.5 + dx, round(height + lift * SIDE_HIGH / DARK_TALL + 0.02, 4), z + 0.5], turn=turn,
-                             scale=[SIDE_WIDE, round(SIDE_HIGH / DARK_TALL, 4), round(1 / DARK_DEEP, 4)], way=door['id']))
+            rows.append(dict(model=uri, at=[x + 0.5 + dx, round(height + 0.02, 4), z + 0.5], turn=turn, scale=[1, 1, 1], way=door['id']))
             face = x if dx < 0 else x + 1
             low, high = sorted((face + dx, face - dx * WAY_IN))
             jamb = (1 - SIDE_WIDE) / 2
