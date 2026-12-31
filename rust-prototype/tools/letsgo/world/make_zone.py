@@ -2634,8 +2634,29 @@ def cut_off(polygon, side):
 def way_darks(zone, tops, triangles):
     """[(the door's id, [triangles of corners (x, y, z, alpha) in cells])] of the dark of each way out of `zone` (laid; its `notches`): a
     black copy of every face of the made ground's `triangles` in the gap's cell widened a cell on its three rock sides and below the rock
-    beside it, lifted off the face, clear at the gap's open edge and full a cell in (design cave-way-out-anew, W5)."""
+    beside it, lifted off the face, clear at the gap's open edge and full a cell in (design cave-way-out-anew, W5). Past half a cell
+    beyond the gap's sides it fades out, gone where the copy ends; a corner two faces share is lifted once, by one normal for both, so
+    they do not part."""
     half = made_ground.surface(zone, tops) if zone.get('notches') else {}
+    faces, turned, at = [], {}, lambda p: tuple(round(v, 4) for v in p)
+    for triangle in triangles if zone.get('notches') else ():
+        corners = [tuple(float(v) for v in p) for p in triangle]
+        u, v = [corners[1][i] - corners[0][i] for i in range(3)], [corners[2][i] - corners[0][i] for i in range(3)]
+        normal = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+        length = math.sqrt(sum(n * n for n in normal))
+        if length < 1e-9:
+            continue
+        normal = tuple(n / length for n in normal)
+        faces.append((corners, normal))
+        for p in corners:      # one say a direction: a level quad is two triangles looking one way
+            turned.setdefault(at(p), {})[tuple(round(n, 2) for n in normal)] = normal
+
+    def lifted(p, own):
+        total = [sum(n[i] for n in turned[at(p)].values()) for i in range(3)]
+        length = math.sqrt(sum(t * t for t in total))
+        by = [t / length for t in total] if length > 1e-6 else own
+        return tuple(p[i] + NOTCH_LIFT * by[i] for i in range(3))
+    faces = [[lifted(p, normal) for p in corners] for corners, normal in faces]
     out = []
     for notch in zone.get('notches', ()):
         x, z, dx, dz, way = notch[:5]
@@ -2644,21 +2665,20 @@ def way_darks(zone, tops, triangles):
             continue
         into = lambda p: (p[0] - x - 0.5) * dx + (p[2] - z - 0.5) * dz + 0.5
         across = lambda p: (p[2] - z - 0.5) * dx - (p[0] - x - 0.5) * dz
-        sides = (lambda p: 2.0 - into(p), lambda p: 1.5 - across(p), lambda p: 1.5 + across(p), lambda p: high - 0.001 - p[1])
+        cuts = (into, lambda p: 2.0 - into(p), lambda p: 1.5 - across(p), lambda p: 1.5 + across(p), lambda p: high - 0.001 - p[1])
+        # (the alpha bends at a cell in and half a cell beyond a side: the faces are cut there)
+        bands = [(lambda p: 1.0 - into(p),), (lambda p: into(p) - 1.0,)]
+        lanes = [(lambda p: -1.0 - across(p),), (lambda p: across(p) + 1.0, lambda p: 1.0 - across(p)), (lambda p: across(p) - 1.0,)]
+        shade = lambda p: min(max(into(p), 0.0), 1.0) * min(max((1.5 - abs(across(p))) / 0.5, 0.0), 1.0)
         skin = []
-        for triangle in triangles:
-            corners = [tuple(float(v) for v in p) for p in triangle]
-            u, v = [corners[1][i] - corners[0][i] for i in range(3)], [corners[2][i] - corners[0][i] for i in range(3)]
-            normal = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
-            length = math.sqrt(sum(n * n for n in normal))
-            if length < 1e-9:
-                continue
-            for part in (cut_off(cut_off(corners, into), lambda p: 1.0 - into(p)), cut_off(corners, lambda p: into(p) - 1.0)):
-                for side in sides:
-                    part = cut_off(part, side)
-                laid = [(*(p[i] + NOTCH_LIFT * normal[i] / length for i in range(3)), min(max(into(p), 0.0), 1.0)) for p in part]
-                laid = [(px, min(py, high - 0.001), pz, a) for px, py, pz, a in laid]
-                skin += [(laid[0], laid[n], laid[n + 1]) for n in range(1, len(laid) - 1)]
+        for corners in faces:
+            for band in bands:
+                for lane in lanes:
+                    part = corners
+                    for side in (*cuts, *band, *lane):
+                        part = cut_off(part, side)
+                    laid = [(*p[:3], shade(p)) for p in part]
+                    skin += [(laid[0], laid[n], laid[n + 1]) for n in range(1, len(laid) - 1)]
         out.append((way, skin))
     return out
 
@@ -4395,22 +4415,11 @@ def plate_cells(zone):
     return [{(x + i, z) for i in range(wide)} for x, z, wide in zone.get('slabs', ())]
 
 
-def ladder_backs(zone):
-    """The cells of a cave that hold one of FireRed's rocks just behind a way up: each stays wall for Let's Go's ladder to lean on, and
-    the rock stands on it (ICEFALL CAVE B1F: the ladder leaned on a rock half a cell high on open floor)."""
-    cells, floor, kinds = zone.get('cells', []), zone.get('floor', []), zone.get('floor_kinds', {})
-    if zone.get('kind') != 'cave':
-        return set()
-    up = lambda x, z: 0 <= z < len(floor) and x < len(floor[z]) and kinds.get(floor[z][x]) == 'ladder_up' and cells[z][x] not in '# ~'
-    return {(x, z) for x, z, wide, deep in zone.get('boulders', ()) if wide == deep == 1 and cells[z][x] == '#' and up(x, z + 1)}
-
-
 def under_boulders(zone):
     """The zone's `floor` with a lone boulder's cells wearing the floor beside it: their own letter is FireRed's rock, laid as lawn."""
     cells, floor = zone.get('cells', []), [list(row) for row in zone.get('floor', [])]
     laid = set()
-    backs = ladder_backs(zone)
-    for group in [g for g, _, _, _ in boulder_blocks(zone) if not g & backs] + plate_cells(zone):
+    for group in [g for g, _, _, _ in boulder_blocks(zone)] + plate_cells(zone):
         beside = sorted(n for x, z in group for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if n not in group)
         worn = [floor[z][x] for x, z in beside if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and (cells[z][x] not in '# ~' or (x, z) in laid)]
         for x, z in group if worn else ():
@@ -4425,8 +4434,7 @@ def boulder_heights(zone):
     if not heights:
         return heights
     laid = set()
-    backs = ladder_backs(zone)
-    for group in [g for g, _, _, _ in boulder_blocks(zone) if not g & backs] + plate_cells(zone):
+    for group in [g for g, _, _, _ in boulder_blocks(zone)] + plate_cells(zone):
         high = max((heights[z + b][x + a] for x, z in group for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))
                     if 0 <= z + b < len(cells) and 0 <= x + a < len(cells[z + b]) and (cells[z + b][x + a] not in '# ~' or (x + a, z + b) in laid)),
                    default=None)
@@ -4492,7 +4500,6 @@ def mounds(zone, kind, pieces, log):
     open_at = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '# ~'
     stones = {(b[1], b[2]): b for b in boulder_blocks(zone)} if lone and zone.get('kind') == 'cave' else {}
     first_rock = len(out)
-    backs = ladder_backs(zone)
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
             if (x, z) in taken or c != '#' or (x, z) not in stones and not all(open_at(x + dx, z + dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
@@ -4502,8 +4509,6 @@ def mounds(zone, kind, pieces, log):
             small = (x, z) in rubble
             if (x, z) in drawn or small and lone.get('boulder'):      # FireRed's rubble is four small stones of the place's own rock (R2)
                 floor = boulder_heights(zone)[z][x] / 100 if 'heights' in zone else 0.0
-                if (x, z) in backs:
-                    floor = zone['heights'][z + 1][x] / 100 + 1.0 if 'heights' in zone else 1.0
                 donor, skin = (stone['from'], [stone.get('skin')]) if (x, z) in drawn else (lone['from'], rock_skin(lone, (x, z) in slate))
                 for k, (across, down, size) in enumerate(RUBBLE if small else ((0.5, 0.5, 1),)):
                     made = pieces.boulder(donor, x + z + k, *skin, small=small)
@@ -4514,8 +4519,7 @@ def mounds(zone, kind, pieces, log):
                     scale = round(min(1, size / wide), 4) if wide else size
                     out.append(dict(model=uri, at=[x + across, round(floor - pieces.low.get(uri, 0) * scale, 4), z + down], turn=(x + z + k) % 4 * 90, scale=[scale] * 3))
                     files |= {uri, *used}
-                    if (x, z) not in backs:
-                        taken.add((x, z))
+                    taken.add((x, z))
                 continue
             group, side = stones[x, z][0::3] if (x, z) in stones else ({(x, z)}, 1)      # a block of two by two is one rock (BUG-5e1a7c44)
             word = 'boulder' if lone.get('boulder') else lone['parts'][(x + z) % len(lone['parts'])]
@@ -4528,11 +4532,9 @@ def mounds(zone, kind, pieces, log):
             uri, used, wide, _ = made
             scale = min(side, round(side / wide, 4)) if wide else side
             floor = boulder_heights(zone)[z][x] / 100 if 'heights' in zone else 0.0
-            if (x, z) in backs:      # on the wall behind a way up, a course over the floor before it
-                floor = zone['heights'][z + 1][x] / 100 + 1.0 if 'heights' in zone else 1.0
             out.append(dict(model=uri, at=[x + side / 2, round(floor - pieces.low.get(uri, 0) * scale, 4), z + side / 2], turn=0, scale=[scale, scale, scale]))
             files |= {uri, *used}
-            taken |= set() if (x, z) in backs else group
+            taken |= group
     lumps = {tuple(c) for c in zone.get('snow_lumps_on_floor', ())}
     snow, snow_files = snow_on(zone, out[first_rock:], pieces, lumps)
     out += snow

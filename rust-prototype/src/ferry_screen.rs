@@ -19,8 +19,6 @@ use std::collections::HashMap;
 
 /// Where the stage lies: far from every map and from the battle's stage (4000, 4000).
 const STAGE: Vec3 = Vec3::new(-4000., 0., 4000.);
-/// A tile is 16 GBA pixels; the screen is 240 by 160 of them (15 by 10 tiles), the band shown 240 by 112.
-const TILE: f32 = 16.;
 /// The camera: above and a little behind the middle of the band, looking down at the sea.
 const EYE: Vec3 = Vec3::new(0., 9., 7.5);
 const LOOK: Vec3 = Vec3::new(0., 0.3, 0.);
@@ -65,7 +63,7 @@ pub(super) fn update(
     mut placed: Query<(&mut Transform, &mut Visibility), (With<FerryPart>, Without<SceneCamera>)>,
     mut camera: Query<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<FerryPart>)>,
     mut fades: Query<&mut BackgroundColor>,
-    (scenery, s, server): (Res<models::Scenery>, Res<Simulation>, Res<AssetServer>),
+    (scenery, s, server, zones): (Res<models::Scenery>, Res<Simulation>, Res<AssetServer>, Option<Res<super::zone_scene::ZoneScenes>>),
 ) {
     draw.wake.clear();
     if field.ferry_frames == 0 {
@@ -84,7 +82,9 @@ pub(super) fn update(
         let cube = meshes.add(Cuboid::new(1., 1., 1.));
         // The sea: the harbours' own made water (the sheet and its bed, as past a map's edge), its look given once the donor's files
         // are read (outer_water_look); the plain water colour until then.
-        let donor = super::presentation::zone_water_donor(&s.game.map, &scenery.scenes).to_owned();
+        let folder = zones.as_ref().and_then(|zones| zones.0.as_ref()).map(|(folder, _)| folder);
+        let holds = folder.is_some_and(|f| firered_native_prototype::world_zone::holds_water(f, &s.game.map, s.world.map(&s.game.map).layout_showing()));
+        let donor = super::presentation::crossing_sea(&s.game.map, holds, &scenery.scenes).to_owned();
         let (pos, local, idx) = super::presentation::pond_sheet_points(0., &sea::sea_cells());
         let (sheet, under) = super::presentation::made_water_meshes(pos, &local, idx, super::presentation::SEA_FLOOR_UNDER);
         let mut lay = |mesh: Mesh, material: Handle<StandardMaterial>, bed: bool| {
@@ -141,10 +141,10 @@ pub(super) fn update(
     // The frame of the scene: the first tick is frame 1.
     let frame = sea::TOTAL_FRAMES - field.ferry_frames + 1;
     let east = field.ferry_east;
-    // A point of the 240-pixel screen, in the stage's tiles from its middle.
-    let along = |pixel: i32| (pixel - sea::SCREEN_PX / 2) as f32 / TILE;
+    // The sea lies still: the eye and the boat go along it, and on the screen it passes the other way.
+    let gone = Vec3::new(sea::eye_along(east, frame), 0., 0.);
     if let Ok((mut t, mut p)) = camera.single_mut() {
-        *t = Transform::from_translation(STAGE + EYE).looking_at(STAGE + LOOK, Vec3::Y);
+        *t = Transform::from_translation(STAGE + gone + EYE).looking_at(STAGE + gone + LOOK, Vec3::Y);
         *p = Projection::Perspective(PerspectiveProjection { fov: FOV_DEGREES.to_radians(), near: 0.1, far: 400., ..default() });
     }
     let mut place = |e: Entity, at: Vec3, scale: Option<Vec3>, turn: Option<Quat>, shown: bool| {
@@ -159,20 +159,18 @@ pub(super) fn update(
             *v = if shown { Visibility::Inherited } else { Visibility::Hidden };
         }
     };
-    // The sea passes the other way to the boat.
-    let slide = Vec3::new(sea::sea_slide(east, frame), 0., 0.);
-    place(water, STAGE + slide, None, None, true);
-    place(bed, STAGE + slide, None, None, true);
-    let ferry = sea::ferry_x(east, frame);
+    place(water, STAGE, None, None, true);
+    place(bed, STAGE, None, None, true);
+    let ferry = sea::boat_along(east, frame).map(|x| STAGE + Vec3::new(x, 0., 0.));
     // The bow points the way the boat goes: the model's bow is to the west.
     let turn = Quat::from_rotation_y(if east { std::f32::consts::PI } else { 0. });
     match ferry {
-        Some(x) => place(ship, STAGE + Vec3::new(along(x), 0., 0.), None, Some(turn), true),
+        Some(at) => place(ship, at, None, Some(turn), true),
         None => place(ship, STAGE, None, None, false),
     }
     // The water off her, where she is (Let's Go's own, as the S.S. ANNE leaves).
-    if let Some(x) = ferry {
-        draw.wake = sea::wake((STAGE + Vec3::new(along(x), 0., 0.)).to_array(), if east { std::f32::consts::PI } else { 0. }, STAGE.y).to_vec();
+    if let Some(at) = ferry {
+        draw.wake = sea::wake(at.to_array(), if east { std::f32::consts::PI } else { 0. }, STAGE.y).to_vec();
         draw.age = frame as f32 / 60.;
     }
     if let Ok(mut black) = fades.get_mut(fade) {

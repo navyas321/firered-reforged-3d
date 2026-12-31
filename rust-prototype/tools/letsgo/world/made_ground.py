@@ -908,11 +908,17 @@ def flat_hole(zone, x, z):
     return bool(floor) and 0 <= z < len(floor) and 0 <= x < len(floor[z]) and zone.get('floor_kinds', {}).get(floor[z][x]) == 'pit'
 
 
+def way_up(zone, x, z):
+    """Whether the cell (x, z) holds a ladder up: Let's Go's stands free before a wall, no mouth in it (design/ladder-pocket-design-1231.md)."""
+    floor = zone.get('floor', [])
+    return 0 <= z < len(floor) and 0 <= x < len(floor[z]) and zone.get('floor_kinds', {}).get(floor[z][x]) == 'ladder_up'
+
+
 def doorways(zone):
     """The cells of a place's doors: a cave's wall stands upright beside one. A hole in the floor is a door and no mouth in a wall, and
     a way out that is a gap in the wall (`notches`) is none either: its walls lean and turn round as every wall's."""
     gaps = {(n[6], n[7]) for n in zone.get('notches', ())}
-    return {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', []) if not flat_hole(zone, *c) and tuple(c) not in gaps}
+    return {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', []) if not flat_hole(zone, *c) and tuple(c) not in gaps and not way_up(zone, *c)}
 
 
 def flank(zone, way, dx):
@@ -2174,7 +2180,8 @@ def faces(zone, tops, row=None, in_water=None):
         whose whole corner cell arcs() makes round. A point is read only where the four half cells round it meet at one height."""
         if not capped:
             return {}
-        # (a ladder down is a way and no mouth in a wall: only its pit's half, which is no plain half, keeps a wall square; second reader 12-31)
+        # (a ladder down is a way and no mouth in a wall: only its pit's half, which is no plain half, keeps a wall square; a way up is no doorway;
+        # second reader 12-31, design/ladder-pocket-design-1231.md L2)
         holes = {(x, z) for x, z in upright if zone.get('floor') and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'ladder'}
         # (rule W, design 12-31: a bed is read too; a corner whose lower neighbours are not one height, rock with water on one side and
         # floor on the other or two crests, has no one height to turn on and stays square)
