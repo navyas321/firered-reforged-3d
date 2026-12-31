@@ -4235,37 +4235,77 @@ pub(super) fn made_arena(map: &firered_native_prototype::Map, cell: usize, surfi
 /// A made zone's own pieces where the battle stands: not the neighbours, nor what is loaded ahead, nor one given up on.
 type OwnField = (With<super::zone_scene::ZonePiece>, Without<super::zone_scene::Neighbour>, Without<super::zone_scene::MadeAhead>, Without<super::zone_scene::GivenUp>);
 
-/// The longest the reveal waits for a field or an arena whose files are in and that still is not on the screen (seconds).
+/// The longest the reveal waits for the PLACE to say it is on the screen (`SceneryLoaded::room_up`, which also waits for things that
+/// are no piece of it) (seconds). No time lifts the cover over a piece of the stage that is still coming (BUG-5e1a7c72).
 const FIELD_HOLD_MAX: f32 = 10.;
 
-/// Stub.
-fn late_line(_late: &[String], _waited: f32) -> String {
-    String::new()
+/// The wait past which the log names what the reveal is still waiting for (seconds).
+const FIELD_HOLD_SAID: f32 = 3.;
+
+/// What the log says of a cover held past `FIELD_HOLD_SAID`.
+fn late_line(late: &[String], waited: f32) -> String {
+    format!("[battle] the cover has waited {waited:.0} s for: {}", late.join(", "))
 }
 
-/// Holds the reveal of the stage until every scene of it, and of the field it stands on, is in (or has failed: a battle never
-/// waits for a file that will not come). A battle begun as the game started showed its first line over plain sky for six seconds.
+/// Holds the reveal of the stage until every scene of it, and of the field it stands on, is in, made, given its materials and able
+/// to be drawn. Only a piece that has FAILED is passed over, and the log names it: a battle never waits for a file that will not
+/// come. (A limit of ten seconds lifted the cover over a lawn whose pipelines were still being made, and a turn was played on it.)
 #[allow(clippy::too_many_arguments)]
-pub(super) fn hold_reveal(parts: Query<(&SceneRoot, Option<&bevy::scene::SceneInstance>), With<StagePart>>, field: Query<&SceneRoot, OwnField>, server: Res<AssetServer>, scenes: Res<Assets<Scene>>, drawn: Option<Res<super::scenery_loaded::SceneryLoaded>>, time: Option<Res<Time<Real>>>, mut waited: Local<f32>, mut director: ResMut<super::battle_director::Director>,
+pub(super) fn hold_reveal(parts: Query<(&SceneRoot, Option<&bevy::scene::SceneInstance>), With<StagePart>>, field: Query<(&SceneRoot, Option<&bevy::scene::SceneInstance>), OwnField>, server: Res<AssetServer>, scenes: Res<Assets<Scene>>, drawn: Option<Res<super::scenery_loaded::SceneryLoaded>>, time: Option<Res<Time<Real>>>, mut waited: Local<f32>, mut said: Local<bool>, mut failed_said: Local<Vec<AssetId<Scene>>>, mut director: ResMut<super::battle_director::Director>,
     (plain, parents, stage): (super::scenery_loaded::UnswappedMeshes, Query<&ChildOf>, Query<(), With<StagePart>>), battlers: Query<&super::models::Character>,
-    (spawner, pipelines): (Option<Res<bevy::scene::SceneSpawner>>, Option<Res<super::title_gate::PipelinesIdle>>)) {
+    (spawner, pipelines): (Option<Res<bevy::scene::SceneSpawner>>, Option<Res<super::title_gate::PipelinesIdle>>),
+    (dressed, fields, images): (Query<(Entity, &MeshMaterial3d<super::letsgo_material::FieldMaterial>)>, Option<Res<Assets<super::letsgo_material::FieldMaterial>>>, Option<Res<Assets<Image>>>)) {
+    use super::scenery_loaded::{in_flight, standard_pictures};
     use bevy::asset::RecursiveDependencyLoadState::Failed;
-    let coming = parts.iter().map(|(root, _)| root).chain(field.iter()).any(|root| {
+    let failed = |id: AssetId<Scene>| matches!(server.get_recursive_dependency_load_state(id), Some(Failed(_)));
+    let name = |id: AssetId<Scene>| server.get_path(id).map_or_else(|| "a scene".to_string(), |p| p.to_string());
+    let roots = || parts.iter().chain(field.iter());
+    for id in roots().map(|(root, _)| root.0.id()).filter(|id| failed(*id)) {
+        if !failed_said.contains(&id) {
+            failed_said.push(id);
+            warn!("[battle] {} failed to load: the battle is shown without it", name(id));
+        }
+    }
+    // What is still coming, by name.
+    let mut late: Vec<String> = roots().filter(|(root, _)| {
         let id = root.0.id();
         // A scene the server never loaded (made in code) is in once the store holds it.
         let made = server.get_load_state(id).is_none() && scenes.contains(id);
-        !(made || server.is_loaded_with_dependencies(id) || matches!(server.get_recursive_dependency_load_state(id), Some(Failed(_))))
-    });
+        !(made || server.is_loaded_with_dependencies(id) || failed(id))
+    }).map(|(root, _)| name(root.0.id())).collect();
     // The files are in; the field is on the screen only once the card has drawn it (flat blue stood under the first printed line).
     // Nor do the files make the arena stand: its scene is put into the world, its leaves are given their material, the pipelines
     // are compiled, and each battler's model comes. A line was said over flat blue, then over bare trunks with nobody there.
-    let standing = pipelines.is_none_or(|p| p.0)
-        && spawner.is_none_or(|s| parts.iter().all(|(_, instance)| super::scenery_loaded::made(instance, &s)))
-        && !plain.iter().any(|(e, ..)| parents.iter_ancestors(e).any(|a| stage.contains(a)))
-        && !battlers.iter().any(|ch| ch.battle_side().is_some() && !ch.is_trainer() && !ch.ready && !ch.failed);
-    let undrawn = !coming && (!standing || drawn.is_some_and(|d| !d.room_up(&d.map)));
-    *waited = if undrawn { *waited + time.map_or(0., |t| t.delta_secs()) } else { 0. };
-    let hold = coming || undrawn && *waited < FIELD_HOLD_MAX;
+    if late.is_empty() {
+        if !pipelines.is_none_or(|p| p.0) {
+            late.push("the render pipelines".to_string());
+        }
+        if let Some(s) = spawner.as_ref() {
+            late.extend(roots().filter(|(root, instance)| !failed(root.0.id()) && !super::scenery_loaded::made(*instance, s)).map(|(root, _)| format!("{} (not in the world yet)", name(root.0.id()))));
+        }
+        let on_stage = |e| parents.iter_ancestors(e).any(|a| stage.contains(a));
+        if plain.iter().any(|(e, _, m)| !matches!(server.load_state(&m.0), bevy::asset::LoadState::Failed(_)) && on_stage(e)) {
+            late.push("the stage's materials".to_string());
+        }
+        if let (Some(fields), Some(images)) = (fields.as_ref(), images.as_ref()) {
+            if dressed.iter().any(|(e, m)| on_stage(e) && fields.get(&m.0).is_some_and(|m| standard_pictures(&m.base).chain(m.extension.pictures()).any(|h| in_flight(images, &server, h)))) {
+                late.push("the stage's pictures".to_string());
+            }
+        }
+        late.extend(battlers.iter().filter(|ch| ch.battle_side().is_some() && !ch.is_trainer() && !ch.ready && !ch.failed).map(|_| "a battler's model".to_string()));
+    }
+    let room = late.is_empty() && drawn.is_some_and(|d| !d.room_up(&d.map));
+    *waited = if room || !late.is_empty() { *waited + time.map_or(0., |t| t.delta_secs()) } else { 0. };
+    let hold = !late.is_empty() || room && *waited < FIELD_HOLD_MAX;
+    if !hold {
+        *said = false;
+    } else if !*said && *waited >= FIELD_HOLD_SAID && director.player.under_its_cover() {
+        *said = true;
+        if room {
+            late.push("the place".to_string());
+        }
+        warn!("{}", late_line(&late, *waited));
+    }
     if director.player.hold_reveal != hold {
         director.player.hold_reveal = hold;
     }
