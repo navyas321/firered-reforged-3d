@@ -33,18 +33,16 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 Setup makes Icefall Cave's four floors to the end again, and rooms, the turned sea and moves that gather a beam or a ball are tidied. The list below is everything that changed since the last release.
 
 - With Brilliant Diamond's files, Setup makes Icefall Cave's four floors in that game's look and no longer names them as not finished.
-- In rooms, the wall by the door stands on the room's own edge and meets the side walls, and its pattern runs on without seams.
+- In rooms, the wall by the door stands on the room's own edge, with no dark trench before it.
 - With the camera turned, the sea bed no longer shows over the water at Route 13, Cape Brink and Route 10.
 - A beam or ball a Pokémon gathers starts where Let's Go starts it: before SNORLAX's chest in HYPER BEAM, at CHARMANDER's paws in EMBER, clear of BLASTOISE's snout.
-- Tanoby Key's worn earth is one ragged patch with a soft edge on its sand.
-- Altering Cave's rubble and boulders are pale, as FireRed draws them.
+- Altering Cave's rubble and boulders are no longer dark.
 - Walking into a house, the view no longer jumps across the town for a moment before the screen goes dark.
 - In the Rocket Warehouse the floor arrows the switch turns show one arrow each, turned the right way.
-- Battles on MT. EMBER's and NAVEL ROCK's summits are fought on rock under the sky, not on grass among trees.
-- By the S.S. ANNE the truck rolls as RED pushes it, starting slowly and coming to rest with a little dust, and the statue under it is there from the start.
+- Battles on MT. EMBER's and NAVEL ROCK's summits are fought on Let's Go's mountain field, not on its grass field.
+- By the S.S. ANNE the truck rolls evenly as RED pushes it, and the statue under it is there from the start.
 - Outdoor rock beside some boulders keeps its height, with no sunk path beside it.
 - In Icefall Cave the snow lies level and its small heaps stand on it, without the green-blue plates.
 - In several caves, low walls behind people stand a whole step high with level tops.
 - Bookshelves, paintings and signs in some houses that could not be read can be read again.
-- The boat to the Sevii Islands sails over a rippling sea and leaves a foam wake.
 - Outdoor rock stairs are pale grey stone, as FireRed draws them, not blue.
