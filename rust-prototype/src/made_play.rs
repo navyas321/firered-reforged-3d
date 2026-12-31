@@ -345,11 +345,13 @@ fn reckoned(kept: &mut CameraKept, serial: u32, turn: u32, at: &made_move::Camer
         if kept.step != Some((turn, at.since)) {
             (kept.step, kept.from) = (Some((turn, at.since)), Some(kept.last.unwrap_or(home)));
         }
-        let from = kept.from.unwrap_or(home);
-        let to = give.map_or(to, |(degrees, about)| {
-            let v = battle_sight::turned(&[View { eye: to.0, look: to.1, lens: 0. }], about, degrees)[0];
-            (v.eye, v.look, to.2)
+        let aside = |view: CameraView| give.map_or(view, |(degrees, about)| {
+            let v = battle_sight::turned(&[View { eye: view.0, look: view.1, lens: 0. }], about, degrees)[0];
+            (v.eye, v.look, view.2)
         });
+        // (a cut on the step's own first frame was never drawn: the glide starts from its view, turned aside as the end is)
+        let from = if at.cut { aside(from) } else { kept.from.unwrap_or(home) };
+        let to = aside(to);
         let view = (from.0.lerp(to.0, k), from.1.lerp(to.1, k), from.2 + (to.2 - from.2) * k);
         kept.last = Some(view);
         return view;
@@ -463,6 +465,51 @@ fn the_shell_stays_in_the_middle_to_the_cut() {
         let half = (lens * 0.5).tan() * to.dot(ahead);
         let (x, y) = (to.dot(right) / (half * 16. / 9.), to.dot(up) / half);
         assert!(x.abs() < 1. / 3. && y.abs() < 1. / 3., "frame {frame}: the shell at {x} {y}");
+    }
+}
+
+/// BUG-5e1a7c58, HYPER BEAM: the file cuts to the user's front at frame 0 and glides from there on the same frame; the glide started
+/// from the view last drawn, and the cut had never been drawn: it swung round from the battle's view.
+#[test]
+fn a_glide_that_begins_with_a_cut_starts_from_the_cuts_view() {
+    let home = (Vec3::new(1., 1.6, 5.), Vec3::new(0., 0.8, -2.), 0.6);
+    let m = steps(r#"{"at":10,"to":10,"do":"camera_to","who":0,"node":0,"pos":[0,100,-400],"look":[0,50,0]},
+        {"at":10,"to":50,"do":"camera_to","who":0,"node":0,"pos":[300,100,400],"look":[0,50,0]}"#);
+    let anchor = |_: usize, node: u32| Anchor { pos: if node & made_move::SIZE != 0 { [0., 1., 0.] } else { [0.; 3] }, yaw: std::f32::consts::PI };
+    let cut = shot_pose(m.camera(10.).from, anchor, home);
+    let views = played(&m, 30., home, |_| None);
+    assert!(view_at(&views, 10.).0.distance(cut.0) < 0.001, "{:?} not the cut's {:?}", view_at(&views, 10.).0, cut.0);
+    // A give-way turns the cut's view aside as it does the end's.
+    let turned = played(&m, 30., home, |at| at.to.is_some().then(|| (16., Vec3::Y)));
+    let (first, plain) = (view_at(&turned, 10.), view_at(&views, 10.));
+    let aside = Quat::from_rotation_y(16f32.to_radians());
+    assert!(first.0.distance(Vec3::Y + aside * (plain.0 - Vec3::Y)) < 0.001 || first.0.distance(Vec3::Y + aside.inverse() * (plain.0 - Vec3::Y)) < 0.001, "{:?} {:?}", first.0, plain.0);
+}
+
+/// The same at a move's own frames: SOLAR BEAM (76) cuts at 190 from the sky to the foe from above and glides on from there, and a
+/// Diamond move places its view at once and moves it beside from the same frame. Neither cut is ever drawn on its own.
+#[test]
+fn solar_beam_s_and_a_diamond_move_s_cut_and_glide_start_at_the_cut() {
+    let home = (Vec3::new(1., 1.6, 5.), Vec3::new(0., 0.8, -2.), 0.6);
+    let anchor = |who: usize, node: u32| {
+        let z = if who == 0 { 0. } else { -4. };
+        let pos = if node & made_move::SIZE != 0 { [0., 1., 0.] } else if node & 0xff == 5 { [0., 0.5, z] } else { [0., 0., z] };
+        Anchor { pos, yaw: if who == 0 { std::f32::consts::PI } else { 0. } }
+    };
+    for (rate, at, to, rows) in [
+        (60, 190., 277., r#"{"at":100,"to":100,"do":"camera_to","who":0,"node":0,"pos":[0,100,400],"look":[0,600,0]},
+            {"at":190,"to":190,"do":"camera_to","who":1,"node":15,"pos":[200,200,350],"look":[0,0,0]},
+            {"at":190,"to":277,"do":"camera_to","who":1,"node":15,"pos":[100,100,500],"look":[0,0,0]}"#),
+        (30, 40., 60., r#"{"at":10,"to":10,"do":"camera_spot","spot":0,"node":0,"pos":[0,100,400],"look":[0,50,0]},
+            {"at":40,"to":40,"do":"camera_spot","spot":1,"node":0,"pos":[200,200,300],"look":[0,0,0]},
+            {"at":40,"to":60,"do":"camera_pos","relative":1,"pos":[150,0,0],"look":[0,0,0]}"#),
+    ] {
+        let m = made_move::Made::parse(&format!(r#"{{"format":1,"move":{{"rate":{rate},"end":400,"steps":[{rows}]}},"files":{{}}}}"#)).expect("the made-up move reads");
+        let cut = shot_pose(m.camera(at).from, anchor, home);
+        let views = played(&m, to, home, |_| None);
+        let first = view_at(&views, at);
+        assert!(first.0.distance(cut.0) < 0.001 && first.1.distance(cut.1) < 0.001, "rate {rate}: {:?} not the cut's {:?}", first.0, cut.0);
+        assert!(view_at(&views, at - 0.5).0.distance(first.0) > 0.5, "rate {rate}: a cut, not the view before");
     }
 }
 
