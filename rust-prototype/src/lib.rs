@@ -5047,6 +5047,46 @@ mod tests {
         }
         w
     }
+    /// BUG-24511ded: whatever the way (cave mouth, ladder, mat, stairs, escalator), a key held through a warp takes no step while the screen
+    /// is dark for the new place, and the key back the way he came does not carry him there unseen.
+    #[test]
+    fn a_direction_held_through_any_warp_takes_no_step_until_the_picture_comes_back() {
+        for (kind, way_in, behavior, back_behavior, way_back) in [
+            ("cave mouth", NORTH, 0x60, 0x60, SOUTH),
+            ("ladder", NORTH, 0x61, 0x61, SOUTH),
+            ("mat", SOUTH, 0x65, 0x64, NORTH),
+            ("stairs", EAST, 0x6C, 0x6D, WEST),
+            ("escalator", NORTH, 0x6A, 0x6B, SOUTH),
+        ] {
+            let mut w = open_world();
+            let start = Cell(10, 10);
+            let there = start.offset(way_in);
+            for (map, at, b, to_map, to) in [("pallet", there, behavior, "route1", start), ("route1", start, back_behavior, "pallet", there)] {
+                let m = w.maps.iter_mut().find(|m| m.id == map).unwrap();
+                m.behaviors[(at.1 * m.width + at.0) as usize] = b;
+                m.warps.push(Warp { at, map: to_map.to_string(), to, source_index: 0, to_indoor: None });
+            }
+            let mut g = Game::new(&w, "pallet");
+            g.position = start;
+            g.facing = way_in;
+            let mut ticks = 0;
+            while g.map == "pallet" && ticks < 100 {
+                g.tick(&w, Input { direction: Some(way_in), run: false, interact: false });
+                ticks += 1;
+            }
+            assert_eq!(g.map, "route1", "{kind}: the walk ends through the warp");
+            let arrived = g.position;
+            // the front end's word from the warp's own frame (fade.rs tell_the_game)
+            g.screen_held = true;
+            for _ in 0..40 {
+                g.tick(&w, Input { direction: Some(way_back), run: false, interact: false });
+            }
+            assert_eq!((g.map.as_str(), g.position, g.motion.is_none()), ("route1", arrived, true), "{kind}: nobody moves in the dark");
+            g.screen_held = false;
+            g.tick(&w, Input { direction: Some(way_back), run: false, interact: false });
+            assert!(g.motion.is_some() || g.turn_ticks > 0 || g.map != "route1", "{kind}: his key is taken on the first frame of the light");
+        }
+    }
     #[test]
     fn diagonal_speed_and_original_mode() {
         let w = open_world();
