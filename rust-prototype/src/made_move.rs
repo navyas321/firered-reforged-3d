@@ -2018,6 +2018,16 @@ impl Made {
         self.steps.iter().filter_map(|s| Some((of(s)?, self.pair.iter().find(|o| o.what == s.what && o.at == s.at).and_then(&of)))).collect()
     }
 
+    /// The camera on the way of each step that moves it, a quarter at a time, the last a hair ahead of the step's end (where the
+    /// next may already stand): a place beside, a pan, an orbit and a look make views no shot of `cuts` names. With each, how far
+    /// along its step it is.
+    pub fn camera_ways(&self) -> Vec<(Camera, f32)> {
+        const MOVES: [&str; 6] = ["camera_to", "camera_spot", "camera_pos", "camera_pan", "camera_orbit", "camera_look_at"];
+        self.steps.iter().filter(|s| MOVES.contains(&s.what.as_str()))
+            .flat_map(|s| [0.25_f32, 0.5, 0.75, 1.].map(|k| (self.camera(if s.to > s.at { s.at + (s.to - s.at) * k.min(0.999) } else { s.at }), k)))
+            .collect()
+    }
+
     /// The camera at a frame: a step that takes no time is a cut.
     pub fn camera(&self, frame: f32) -> Camera {
         let mut now = Camera { from: None, to: None, k: 1., ease: 0, turn_from: [0.; 2], turn_to: [0.; 2], aim_from: None, aim_to: None, lift: [0.; 2], since: 0., turns: false };
@@ -2392,15 +2402,30 @@ impl Made {
                 _ => {}
             }
         }
-        for s in self.steps.iter().filter(|s| s.what == "shake" && s.at <= frame && frame < s.to) {
+        for s in self.steps.iter().filter(|s| s.what == "shake" && s.at <= frame) {
             let who = s.who.min(1);
+            // A wave that ends off its own place holds there (JUMP KICK's leap: a quarter turn up, the next shake brings it down)
+            // until the body's next step of place; a step that puts it back brings it down over its own frames.
+            let mut kept = 1.;
+            if frame >= s.to {
+                if s.to <= s.at || (s.sdec == 0. && s.edec == 0.) || swung(s, s.to).abs() < 1e-3 {
+                    continue;
+                }
+                let next = self.steps.iter().filter(|p| p.at >= s.to && p.at <= frame && (p.what == "move_back_all" || (p.who.min(1) == who && matches!(p.what.as_str(), "shake" | "move_back" | "move_to" | "move_pos")))).min_by(|a, b| a.at.total_cmp(&b.at));
+                if let Some(p) = next {
+                    if p.what == "shake" || p.to <= p.at || frame >= p.to {
+                        continue;
+                    }
+                    kept = 1. - (frame - p.at) / (p.to - p.at);
+                }
+            }
             // A shake that gives its own wave is the body's motion (DOUBLE TEAM's darts and hops): by its axes and its sizes, and
             // its way down is a second hop, a body does not sink into its ground. One that gives none is the small jitter.
             let way = if s.sdec == 0. && s.edec == 0. {
                 [SHAKE_M / UNIT * side_of(s, frame), 0., 0.]
             } else {
-                let [x, y, z] = swing(s.axis, swung(s, frame), [1., 0., 0.]);
-                [x, y.abs(), z]
+                let [x, y, z] = swing(s.axis, swung(s, frame.min(s.to)), [1., 0., 0.]);
+                [x * kept, y.abs() * kept, z * kept]
             };
             let side = Anchor { pos: [0.; 3], yaw: anchor(who, 0).yaw }.place(way);
             out.offset[who] = std::array::from_fn(|i| out.offset[who][i] + side[i]);

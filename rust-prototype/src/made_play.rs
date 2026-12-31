@@ -190,6 +190,21 @@ pub(super) fn camera_views(layout: battle_stage::Layout, made: &made_move::Made,
         turned.extend(own.into_iter().zip(WAY).flat_map(|(v, k)| give_way(v, about, k).into_iter().skip(1)));
         views.extend(other.map(&way).into_iter().flatten());
     }
+    // What the camera draws on the way of each step, as `reckoned` draws it: a place beside the shot before, a pan, an orbit and a
+    // look are views of their own, and those who watch yield to them as to a shot (BUG-5e1a7c0a).
+    let pose = |shot| shot_pose_beside(shot, anchor, home, if made.lets_go() { grown } else { [1.; 2] });
+    for (at, along) in made.camera_ways() {
+        let (from, to) = (lifted(pose(at.from), at.lift[0]), lifted(pose(at.to), at.lift[1]));
+        let mut kept = CameraKept { look: Some(1), last: Some(from), ..CameraKept::default() };
+        let (eye, look, lens) = reckoned(&mut kept, 1, 0, &at, home, from, to, None, anchor(1, 0).pos, [anchor(0, 5).pos, anchor(1, 5).pos]);
+        let view = (eye, look, lens.to_degrees());
+        views.push(view);
+        if let Some(shot) = at.to.filter(|s| !s.own) {
+            let named = if shot.who < 2 { [shot.who; 2] } else { [0, 1] };
+            let feet = (layout.battler(sides[named[0]]) + layout.battler(sides[named[1]])) / 2.;
+            turned.extend(give_way(view, feet + Vec3::Y * heights[named[0]].max(heights[named[1]]) / 2., along).into_iter().skip(1));
+        }
+    }
     views.extend(turned);
     views
 }

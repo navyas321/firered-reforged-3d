@@ -2855,8 +2855,8 @@ fn battle_outcome(battle: &firered_native_prototype::battle::Battle) -> u16 {
 }
 
 /// Whether the map's OnResume takes the static Pokemon out as the battle gives the screen back (`outcome`: `battle_outcome`).
-fn static_gone(outcome: u16, _map_source: &str) -> bool {
-    outcome != 2
+fn static_gone(outcome: u16, map_source: &str) -> bool {
+    outcome == 7 || (outcome != 2 && matches!(map_source, "Route12" | "Route16"))
 }
 
 /// The legendaries stay standing after a win or a flight, until their script's own fade takes them (EventScript_RemoveStaticMon,
@@ -5363,10 +5363,10 @@ pub(super) fn update(
             // still holding the player, goes on with it.
             let outcome = battle.battle.winner;
             field.battle_outcome = battle_outcome(&battle.battle);
-            // The map's OnResume script (Route12_OnResume, Route16_OnResume: battle-return, field_control and the static Pokemon's maps
-            // all the same): with FLAG_SYS_SPECIAL_WILD_BATTLE set it takes the object the player talked to out of the map
-            // (`removeobject VAR_LAST_TALKED`), which also sets that object's own hide flag. A whiteout leaves the map instead.
-            if outcome != Some(1) && session.state.events.flag_get(FLAG_SYS_SPECIAL_WILD_BATTLE) {
+            // The map's OnResume script: with FLAG_SYS_SPECIAL_WILD_BATTLE set it takes the object the player talked to out of the map
+            // (`removeobject VAR_LAST_TALKED`), which also sets that object's own hide flag: the SNORLAX's maps at any end, a
+            // legendary's only when it was caught (`static_gone`). A whiteout leaves the map instead.
+            if static_gone(field.battle_outcome, &simulation.world.map(&simulation.game.map).source) && session.state.events.flag_get(FLAG_SYS_SPECIAL_WILD_BATTLE) {
                 let last = field.selected;
                 field.actors.remove(last, &mut session.state);
             }
