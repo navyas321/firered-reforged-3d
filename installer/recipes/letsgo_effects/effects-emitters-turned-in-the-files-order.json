@@ -1,0 +1,7 @@
+{
+  "id": "effects-emitters-turned-in-the-files-order",
+  "areas": "all",
+  "changes": "An emitter of a move turned about two axes is turned in the order Let's Go turns it",
+  "gains": "The rings of a stat going down sink through the curtain",
+  "at": "2.2.10"
+}

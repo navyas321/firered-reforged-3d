@@ -691,23 +691,37 @@ TURN = 0x788
 WORLD_PULL = 0x7f1
 
 
+def _player_turn(turn_of):
+    """The turn `turn_of` as the player's three angles [x, y, z]: it turns about z first, then x, then y."""
+    right, up, ahead = turn_of([1.0, 0.0, 0.0]), turn_of([0.0, 1.0, 0.0]), turn_of([0.0, 0.0, 1.0])
+    x = math.asin(max(-1.0, min(1.0, -ahead[1])))
+    if abs(ahead[1]) > 1 - 1e-6:
+        # Straight up or down, z and y turn about one line: y carries all of it.
+        y, z = math.atan2(-right[2], right[0]), 0.0
+    else:
+        y, z = math.atan2(ahead[0], ahead[2]), math.atan2(right[1], up[1])
+    return [round(math.pi if v < -math.pi + 1e-4 else v, 4) + 0.0 for v in (x, y, z)]
+
+
 def turned(e, block):
     """`e` turned as its emitter says: its push, its pull where the file says that is in the emitter's own axes (BUG-5e1a7c33: PAY
-    DAY's coins hung in the air, pulled aside), and as `tilt` the shape of birth and the speed out of it (the player's order: about z,
-    then x, then y; the order where two are said is a reading)."""
+    DAY's coins hung in the air, pulled aside), and as `tilt` the shape of birth and the speed out of it. The file turns about x, then
+    y, then z (a reading: the stat fall's rings run down in Let's Go, BUG-5e1a7ba6); `tilt` is that same turn said in the player's
+    order, about z, then x, then y."""
     turn = _three(block, TURN)
     if any(turn):
         a, b, c = turn
 
         def turn_of(v):
             x, y, z = v
-            x, y = x * math.cos(c) - y * math.sin(c), x * math.sin(c) + y * math.cos(c)
             y, z = y * math.cos(a) - z * math.sin(a), y * math.sin(a) + z * math.cos(a)
             x, z = x * math.cos(b) + z * math.sin(b), z * math.cos(b) - x * math.sin(b)
+            x, y = x * math.cos(c) - y * math.sin(c), x * math.sin(c) + y * math.cos(c)
             return [x, y, z]
 
         e['direction'] = [round(v, 3) + 0.0 for v in turn_of(e['direction'])]
-        e['tilt'] = turn
+        # (a turn about one axis, or about x and y alone, is the same in both orders)
+        e['tilt'] = _player_turn(turn_of) if c and (a or b) else turn
         if e.get('fall') and not block[WORLD_PULL]:
             e['fall'] = [round(v, 5) + 0.0 for v in turn_of(e['fall'])]
     return e

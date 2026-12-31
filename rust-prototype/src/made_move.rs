@@ -4330,6 +4330,20 @@ mod tests {
         assert_eq!(born_number(70_003, 2), 3);
     }
 
+    /// The stat fall's ring as the maker writes it: its emitter turned over, each part born under the last.
+    #[test]
+    fn a_line_whose_emitter_is_turned_over_bears_each_part_under_the_last() {
+        let emitter = r#"{"count":2,"every":6,"duration":30,"life":60,"size":[1,1,1],"shape":"line_z","line":[100,-1],"line_parts":10,"tilt":[1.5708,3.1416,0]}"#;
+        let node = anchor(0, 2).pos[1];
+        let born = lone(emitter).sprites(31., anchor);
+        let mut down: Vec<f32> = born.iter().map(|s| node - s.pos[1]).collect();
+        down.sort_by(f32::total_cmp);
+        assert_eq!(down.len(), 10);
+        for (k, y) in down.iter().enumerate() {
+            assert!((y - k as f32 / 9.).abs() < 1e-3, "{k}: {down:?}");
+        }
+    }
+
     /// HARDEN's stars are 1.84 times as large at birth and shrink at once: the first picture of one, up to a whole step of the
     /// game's after it was born, shows it as it was born.
     #[test]
