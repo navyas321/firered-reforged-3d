@@ -1,6 +1,7 @@
 """FireRed's events on a zone's spots (design 2.0.0, section 4, "Anchors"): every FireRed cell an event stands on gets a cell of the zone.
 The rule, in turn: a hand row of the zone's rows file; a spot of the event's own kind, in the order met walking from the place's entrance (a door: the door to
 the same place); what is left over stands as it stood by the nearest anchored event; what that does not place is left for a hand row."""
+import centre
 import itertools
 import json
 import math
@@ -177,6 +178,19 @@ def door_of(place, zone, at, to, alias):
     return next((tuple(spot["cell"]) for i, spot in pairs.items() if any(tuple(e["at"]) == tuple(at) for e in doors[i])), None)
 
 
+def sided(place, cells):
+    """fits(event, cell) of a Center (BUG-5e1a7c9d): who stands left of the nurse in FireRed stands left of her, right of her right, and
+    nobody on the counter's talking cells before her. Anywhere else, and with no nurse laid yet, every cell fits."""
+    nurse = next((n for n in place.get("npcs", []) if n.get("graphics") == "OBJ_EVENT_GFX_NURSE"), None)
+    ident = nurse and "npc:%d" % nurse["local_id"]
+    if ident not in cells:
+        return lambda event, cell: True
+    x, y = cells[ident]
+    before = {(x, y + 1), (x, y + 2)}
+    east = {"npc:%d" % n["local_id"]: n["at"][0] - nurse["at"][0] for n in place.get("npcs", []) if n is not nurse and "at" in n}
+    return lambda event, cell: event not in east or tuple(cell) not in before and (not east[event] or (cell[0] - x) * east[event] > 0)
+
+
 def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=None, fr_ledges=None):
     """`zone`: {"walked": set of cells, "spots": [{id, kind, cell, to}]}. `alias`: FireRed place -> its zone or zones. `rows`: {"event", "spot"} or {"event", "cell"}."""
     all_events = events(place)
@@ -193,6 +207,10 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
             cells[ident] = spots[row["spot"]]["cell"]
         else:
             cells[ident] = tuple(row["cell"])
+    kept = centre.keeper(place, zone)      # a Center's nurse first: the others keep FireRed's side of her (sided)
+    if kept and kept[0] not in cells:
+        cells[kept[0]], spot_of[kept[0]] = tuple(kept[1]["cell"]), kept[1]["id"]
+    fits = sided(place, cells) if kept else lambda event, cell: True
     used = set(spot_of.values())
     here = distances(fr_walked, tuple(fr_entrance), fr_ledges)
     there = distances(zone["walked"] | zone.get("water", set()), tuple(zone_entrance), zone.get("ledges"))
@@ -236,7 +254,8 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
 
     for e in open_events:
         if e["kind"] != "warp":
-            spot = next((s for s in free if s["kind"] == e["kind"] and s["id"] not in used and s["cell"] not in held and not another_door(e, s["cell"])), None)
+            spot = next((s for s in free if s["kind"] == e["kind"] and s["id"] not in used and s["cell"] not in held and not another_door(e, s["cell"])
+                         and fits(e["id"], s["cell"])), None)
             if spot:
                 held.add(spot["cell"])
                 used.add(spot["id"])
@@ -260,7 +279,12 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
         if e["id"] in cells:
             continue
         cell = None
-        if (e["kind"] != "warp" or e.get("arrival")) and landmarks:  # a door is a real door of the zone, or a hand row
+        if kept and e["kind"] in ("person", "trainer"):      # in a Center: by his own FireRed place, on his side of the nurse
+            nurse = next(o for o in all_events if o["id"] == kept[0])
+            want = (cells[kept[0]][0] + e["at"][0] - nurse["at"][0], cells[kept[0]][1] + e["at"][1] - nurse["at"][1])
+            ok = {c for c in zone["walked"] if fits(e["id"], c)}
+            cell = _free(ok & side(e["at"]), taken, want) or _free(ok, taken, want)
+        if cell is None and (e["kind"] != "warp" or e.get("arrival")) and landmarks:  # a door is a real door of the zone, or a hand row
             by = min(landmarks, key=lambda o: abs(o["at"][0] - e["at"][0]) + abs(o["at"][1] - e["at"][1]))
             want = (cells[by["id"]][0] + e["at"][0] - by["at"][0], cells[by["id"]][1] + e["at"][1] - by["at"][1])
             cell = _free(zone["walked"] & side(e["at"]), taken, want) or _free(zone["walked"], taken, want)
