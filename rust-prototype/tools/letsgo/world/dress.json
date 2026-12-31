@@ -109,7 +109,7 @@
       {"cells": [15, 9, 1, 1], "from": "r025r0101", "part": "chair08_1"},
       {"cells": [16, 9, 1, 1], "from": "r025r0101", "part": "chair08_1"},
       {"cells": [17, 9, 1, 1], "from": "r025r0101", "part": "chair08_1"},
-      {"cells": [0, 4, 2, 3], "from": "t007r0801", "part": "stairs_01_02_002"}],
+      {"cells": [0, 4, 2, 3], "from": "t007r0801", "part": "stairs_01_02_001|stairs_01_02_003"}],
     "one_island_harbor": [
       {"cells": [3, 1, 1, 0], "from": "t004r0101", "part": "window05_01", "turn": 270, "wall": true},
       {"cells": [5, 1, 1, 0], "from": "t004r0101", "part": "window05_01", "turn": 270, "wall": true},
@@ -271,7 +271,7 @@
       {"cells": [18, 4, 1, 1], "from": "r025r0101", "part": "chair08_1"},
       {"cells": [25, 11, 1, 1], "from": "r025r0101", "part": "chair08_1"}],
     "route16_gate_1f": [
-      {"cells": [10, 15, 2, 3], "from": "t007r0801", "part": "stairs_01_02_002", "turn": 270},
+      {"cells": [10, 15, 2, 3], "from": "t007r0801", "part": "stairs_01_02_001|stairs_01_02_003", "turn": 270},
       {"cells": [3, 1, 2, 0], "from": "t004r0101", "part": "window05_01", "turn": 270, "wall": true},
       {"cells": [8, 1, 2, 0], "from": "t004r0101", "part": "window05_01", "turn": 270, "wall": true}]
   },

@@ -84,13 +84,14 @@ def test_a_length_of_the_side_wall_with_its_rail_alone_is_no_stretch():
 
 
 def test_the_way_out_is_open_to_door_height_and_dark_behind():
+    # (the way out stands open to a tenth under this wall's own 2.0, over RED's cap: test_door_clear.py; it was 1.48 and cut him)
     got = _fourth(fourth_wall.add(_model(), _zone(doors=[(2, 4), (3, 4)])))
     south = [p for n, p, normal in got if n == 'wall01_fourthwall' and normal[2] < -0.9]
     for p in south:
         if min(c[0] for c in p) >= 2 - 1e-4 and max(c[0] for c in p) <= 4 + 1e-4:
             assert min(c[1] for c in p) >= 1.48 - 1e-4, p
     assert any(min(c[0] for c in p) >= 2 and max(c[0] for c in p) <= 4 for p in south), 'the wall goes on above'
-    dark = [(p, normal) for n, p, normal in got if n == 'bm_combg01_01_fourthwall' and max(c[1] for c in p) <= 1.48 + 1e-4]
+    dark = [(p, normal) for n, p, normal in got if n == 'bm_combg01_01_fourthwall' and max(c[1] for c in p) <= 1.9 + 1e-4]
     assert len(dark) == 16 - 4      # a back and a top for each of the two cells, one cheek each side: six quads
     assert {(n[0], n[1], n[2]) for _, n in dark} == {(0, 0, -1), (0, -1, 0), (1, 0, 0), (-1, 0, 0)}
     assert max(c[2] for p, _ in dark for c in p) == 6.0
@@ -209,7 +210,7 @@ def test_a_room_whose_only_wall_is_rough_rock_gets_that_wall_whole_turned_half_r
     for n, p, normal in way:
         if n == 'wall09_fourthwall' and min(c[0] for c in p) >= 3 - 1e-4 and max(c[0] for c in p) <= 4 + 1e-4 and min(c[2] for c in p) >= 5 - 1e-4:
             assert min(c[1] for c in p) >= 1.48 - 1e-4, p
-    assert any(n == 'bm_combg01_01_fourthwall' and max(c[1] for c in p) <= 1.48 + 1e-4 for n, p, _ in way)
+    assert any(n == 'bm_combg01_01_fourthwall' and max(c[1] for c in p) <= fourth_wall.DOOR + 1e-4 for n, p, _ in way)      # (a taller wall: the whole DOOR)
 
 
 def test_a_model_with_no_black_sheet_gets_no_wall():
@@ -233,7 +234,7 @@ def test_the_wall_stands_on_the_low_wall_s_line_though_the_way_out_s_mat_sticks_
     for p in south:
         if min(c[0] for c in p) >= 3 - 1e-4 and max(c[0] for c in p) <= 5 + 1e-4:
             assert min(c[1] for c in p) >= 1.48 - 1e-4, 'both cells of the mat are open'
-    dark = [p for n, p, normal in got if n == 'bm_combg01_01_fourthwall' and max(c[1] for c in p) <= 1.48 + 1e-4]
+    dark = [p for n, p, normal in got if n == 'bm_combg01_01_fourthwall' and max(c[1] for c in p) <= 1.9 + 1e-4]
     assert dark and max(c[2] for p in dark for c in p) == 6.0 and min(c[0] for p in dark for c in p) == 3.0 and max(c[0] for p in dark for c in p) == 5.0
 
 
