@@ -2848,6 +2848,13 @@ def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, rock_ways=No
     return rows, files, cells
 
 
+def boards_on_fronts(zone, asked):
+    """The building cells ('h' in the zone's walls) where a sign's board is stood: no hedge grows on them (BUG-5e1a7c73)."""
+    walls = zone.get('walls') or []
+    signs = [a for what, a in asked if what == 'act' and a['behavior'] in made_furniture.SIGNS]
+    return {(x, z) for (x, z), _ in made_furniture.lacking(signs, zone) if z < len(walls) and x < len(walls[z]) and walls[z][x] == 'h'}
+
+
 def busy_of(world, zone):
     """The cells of an added place where FireRed's own things are: every event layers/<zone>.json lays, and what it asks to stand."""
     path = os.path.join(world, 'layers', zone + '.json')
@@ -6435,7 +6442,7 @@ def edge_piece(romfs, world, work, asked):
     (made_edges.straight), its middle at the piece's own; None where the world or the model has none."""
     source = edge_source(romfs, world, work, asked)
     found = source and (made_edges.clump(source[0], source[3], asked['material']) if asked.get('whole')      # a round bush is not cut
-                        else made_edges.straight(source[0], source[3], asked['material'], asked['length']))
+                        else (made_edges.even if asked.get('even') else made_edges.straight)(source[0], source[3], asked['material'], asked['length']))
     if not found:
         let_go(source)
         return None
@@ -8143,7 +8150,7 @@ class Maker:
                                                              {tuple(a['cell']) for what, a in asked[name] if what == 'act' and a['behavior'] == COUNTER_BEHAVIOUR} | here['counters'],
                                                              here['posts'], stairwells(zone))
                         lamps, their_lamps = tower_lamps(world, zone, tiles)
-                        stood = base + walls_ + lamps + dressed(laid, dress, set(taken) | walled, busy, ground=not base, under=housed)
+                        stood = base + walls_ + lamps + dressed(laid, dress, set(taken) | walled | boards_on_fronts(zone, asked[name]), busy, ground=not base, under=housed)
                         return sand_lit(world, laid, stood), theirs | their_walls | their_lamps
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
                         of_form, theirs = whole(other['cells'], tiles_of_form.get(form, ()))
