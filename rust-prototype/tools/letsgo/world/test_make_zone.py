@@ -7652,7 +7652,7 @@ def test_a_lump_of_snow_stands_in_a_collar_of_firered_s_outline_and_on_no_flat_d
     """BUG-5e1a7c4b: white heaps on white snow, told only by a ring 0.02 wide."""
     made_gates = make_zone.made_gates
     parts = made_gates.parts('snow_lumps', 1)
-    assert len(parts) == 4 and all(isinstance(b, made_gates.Heap) for _, b in parts)
+    assert len(parts) == 6 and all(isinstance(b, made_gates.Heap) for _, b in parts)      # FireRed's three lumps (tiles 0x2CF, 0x2D7)
     bodies, collars = [b for n, b in parts if n == 'snow'], [b for n, b in parts if n == 'snow_rim']
     middle = lambda b: ((b[0] + b[1]) / 2, (b[4] + b[5]) / 2)
     for body, collar in zip(bodies, collars):
