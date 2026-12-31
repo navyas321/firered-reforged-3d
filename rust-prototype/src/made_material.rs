@@ -1196,6 +1196,8 @@ mod arm_sums_tests {
 
 #[cfg(test)]
 mod cut_tests {
+    use bevy::prelude::Vec3;
+
     /// ComboAMinusOneMinusA0MulTwo, as Let's Go's own program has it: twice what the particle's and the picture's alpha pass one.
     /// A sliding mesh whose file adds the second picture's alpha, or takes it away, is not multiplied by it.
     #[test]
