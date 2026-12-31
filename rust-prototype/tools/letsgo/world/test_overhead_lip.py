@@ -33,3 +33,17 @@ def test_a_lip_beside_a_walked_cell_is_not_ground_overhead(tmp_path, lip, kept):
     j, rows = read(make_zone.zone_glb(model, settings, pictures, 'A', {'A': (0, 0, 4, 4)}, walk={(1, 1): 0})[0])
     high = [p for mesh in j['meshes'] for prim in mesh['primitives'] for p in rows(prim['attributes']['POSITION']) if p[1] > 0.5]
     assert bool(high) == kept, high
+
+
+@pytest.mark.parametrize('face, kept', [
+    (((1.0, 1.0, 0.1), (1.0, 1.0, 0.9), (1.2, 1.0, 0.5)), True),       # a lip from the land west of the water cell (1, 0)
+    (((1.8, 1.0, 0.5), (2.0, 1.0, 0.9), (2.0, 1.0, 0.1)), True),       # from the land east of it
+    (((1.0, 1.0, 0.1), (1.0, 1.0, 0.9), (1.6, 1.0, 0.5)), False),      # out over the water
+    (((1.1, 1.0, 0.1), (1.5, 1.0, 0.9), (1.9, 1.0, 0.1)), False),
+])
+def test_a_rock_s_lip_beside_land_is_no_bank_over_the_water(face, kept):
+    """The bank left out over water a way needs (BUG-1f017983) took a land rock's lip with it: a face that keeps to the quarter of the
+    water cell along a side with no bank beyond stays."""
+    pts = [tuple(p) for p in face]
+    assert make_zone.lip_over_water(pts, {(1, 0): 0.0}) == kept
+    assert not make_zone.lip_over_water(pts, {(0, 0): 0.0, (1, 0): 0.0, (2, 0): 0.0}), "water banked on both sides: it is the bank"
