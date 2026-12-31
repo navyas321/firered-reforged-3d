@@ -2791,7 +2791,7 @@ fn tick(app: &mut App, input: Input) {
     let sim = &mut *app.world_mut().resource_mut::<Simulation>();
     // (no fade runs in the rig: the screen a way through darkened is lit again, or Task_ExitDoor waits for ever and he stands in the
     // wall the door's sequence starts him on: the Hideout's lift, B4F, 12-25)
-    if sim.game.screen_held || sim.game.door_exit.is_some() {
+    if sim.game.screen_held || sim.game.door_arrival {
         (sim.game.screen_held, sim.game.fade_done) = (false, true);
     }
     sim.game.tick(&sim.world, input);
