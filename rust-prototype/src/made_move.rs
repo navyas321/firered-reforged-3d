@@ -552,10 +552,14 @@ pub struct Emitter {
     pub points_added: bool,
     /// Let's Go: the emitter of this file whose turns by chance are this one's too (born together: our grouping).
     pub turns_with: Option<u32>,
+    /// Let's Go: the emitter of this file whose chance numbers, all of them, are this one's (block byte 0x757, a reading).
+    pub shares: Option<u32>,
     /// Let's Go, a card of two pictures kept apart: where each lies (`placed`); empty: the pictures of `slide`.
     pub places: Vec<Place>,
     /// Brilliant Diamond: `places`' steps are a life's, not a frame's.
     pub places_by_life: bool,
+    /// Brilliant Diamond, a sheet of cells: `places` are laid on the place in the whole sheet, the cell already in it.
+    pub places_on_sheet: bool,
     /// Let's Go, a shifting card: where its third picture lies (its first two lie by `slide`).
     pub mask: Option<Place>,
     /// Brilliant Diamond: particles a frame where it fires steadily, bursts after the first (`[frame, count]`), and whether it
@@ -2271,6 +2275,17 @@ impl Made {
         self.shaking(frame).map_or(0, |s| s.axis)
     }
 
+    /// The frame from which the two bodies stand on one ground line: both lifted by a `move_pos` straight up or down in that
+    /// frame, both let off the ground in it, the arena off by then.
+    fn one_ground_line(&self) -> Option<f32> {
+        let upright = |who: usize, at: f32| {
+            self.steps.iter().any(|s| s.what == "move_pos" && s.who.min(1) == who && s.at == at && s.pos[0] == 0. && s.pos[2] == 0.)
+                && self.steps.iter().any(|s| s.what == "float" && s.who.min(1) == who && s.at == at && s.on != 0)
+        };
+        let dark = |at: f32| self.steps.iter().rev().find(|s| s.what == "background" && s.at <= at).is_some_and(|s| s.visible == 0);
+        self.steps.iter().find(|s| s.what == "move_pos" && upright(0, s.at) && upright(1, s.at) && dark(s.at)).map(|s| s.at)
+    }
+
     /// The screen and the two Pokemon at a frame. `anchor` as in `sprites`.
     pub fn stage(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Stage {
         let mut out = Stage { own_stage: false, arena_gone: false, under: [0.; 4], tint: [0.; 4], on_backdrop: false, falls: false, wash: [[1., 1., 1., 0.]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], turn: [[0.; 3]; 2], trainers: true, trainer_seen: [true; 2], boxes: [true; 2], other_boxes: true, others: true };
@@ -2278,6 +2293,10 @@ impl Made {
         let mut arena = true;
         // Let off the ground (`float`), a Pokemon moves in height too.
         let mut aloft = [false; 2];
+        // WATERFALL's ride (BUG-5e1a7c38): where the file lifts both bodies straight up or down in one frame, the arena off, the
+        // two stand on one ground line, the user under the foe, and the user rises past it (Let's Go's film, 620.0 to 621.0). Our
+        // two spots are 5.4 m apart, and the eye placed beside the foe had the user behind it. No other made move says both.
+        let ride_from = self.one_ground_line();
         // A colour given in parts of 255 (Brilliant Diamond's fades) or of 1.
         let share = |v: f32| if v > 1. { v / 255. } else { v };
         for s in self.steps.iter().filter(|s| s.at <= frame) {
@@ -2342,8 +2361,16 @@ impl Made {
                     let part = if s.rate > 0. { s.rate / 100. } else { 1. };
                     // Along the ground, unless it is let off it; a `move_to` over the ground point that says a height jumps there
                     // (a reading of Let's Go's film of WITHDRAW, whose user jumps with no `float`).
-                    let up = if aloft[who] { (dest[1] - home[1]) * part } else if s.what == "move_to" && on_ground_node(s.node) { s.offset[1] * UNIT * part } else { 0. };
-                    let to = [(dest[0] - home[0]) * part, up, (dest[2] - home[2]) * part];
+                    // (a `float` of the step's own frame holds for it, wherever it is listed there: WATERFALL lists its foe's rise
+                    // ahead of the `float` that lets it, and neither body left the ground, BUG-5e1a7c38)
+                    let lifted = aloft[who] || self.steps.iter().any(|f| f.what == "float" && f.who.min(1) == who && f.at == s.at && f.on != 0);
+                    let up = if lifted { (dest[1] - home[1]) * part } else if s.what == "move_to" && on_ground_node(s.node) { s.offset[1] * UNIT * part } else { 0. };
+                    let mut to = [(dest[0] - home[0]) * part, up, (dest[2] - home[2]) * part];
+                    // On the one ground line, the user's own spot is the foe's ground point.
+                    if who == 0 && ride_from.is_some_and(|at| s.at >= at) && (s.what == "move_pos" || s.toward.min(1) == 0) {
+                        let foe = anchor(1, 0).pos;
+                        (to[0], to[2]) = (to[0] + foe[0] - home[0], to[2] + foe[2] - home[2]);
+                    }
                     // An axis it does not go along keeps where the body has got to (another step may be moving it there).
                     let mut next = mixed(out.offset[who], to);
                     for (i, on) in s.axes.unwrap_or([1.; 3]).iter().enumerate() {
@@ -3224,7 +3251,7 @@ impl Made {
         let mut first = births(grand, s.at - s.ahead + grand.delay, frame, last, keep);
         first.extend(trail(grand, s.at - s.ahead + grand.delay, frame, last, &|f| origin(f).0, keep));
         for (index, born) in first {
-            let gr = |d: u32| roll(s.handle, g.emitter as u32, index, d);
+            let gr = |d: u32| roll(s.handle, grand.shares.unwrap_or(g.emitter as u32), index, d);
             let life = grand.life_at(born - (s.at - s.ahead)) * (1. - grand.life_random * gr(0));
             let (start, end) = (born + life * g.at + parent.delay, born + life);
             let until = if g.at < 1. { end } else { f32::INFINITY };
@@ -3272,7 +3299,7 @@ impl Made {
     #[allow(clippy::too_many_arguments)]
     fn bear(&self, frame: f32, s: &Step, n: usize, e: &Emitter, of: &BornOf, parent: &Emitter, held: Vec<(u32, f32)>, origin: &dyn Fn(f32) -> ([f32; 3], f32), alive: &mut usize, out: &mut Vec<Sprite>) {
         for (index, born) in held {
-            let pr = |d: u32| roll(s.handle, of.emitter as u32, index, d);
+            let pr = |d: u32| roll(s.handle, parent.shares.unwrap_or(of.emitter as u32), index, d);
             let life = parent.life_at(born - (s.at - s.ahead)) * (1. - parent.life_random * pr(0));
             let hit = self.lands(s, parent, &pr, born, frame, life);
             if of.hit && hit.is_none() {
@@ -3344,7 +3371,7 @@ impl Made {
         // Over the guard's count the emitter is thinned over all its ages: cut at the count, the oldest alone were kept, and no
         // particle was seen young.
         let since = |f: f32| f - (s.at - s.ahead);
-        let living = fired.iter().filter(|(index, born)| e.endless || frame - born < e.life_at(since(*born)) * (1. - e.life_random * roll(s.handle, n as u32, *index, 0)) * e.stays()).count();
+        let living = fired.iter().filter(|(index, born)| e.endless || frame - born < e.life_at(since(*born)) * (1. - e.life_random * roll(s.handle, e.shares.unwrap_or(n as u32), *index, 0)) * e.stays()).count();
         // The emitter's own colours and alphas, as they are now: every living particle takes them.
         let own_colour: [f32; 3] = std::array::from_fn(|i| at_keys(&e.own_colour, since(frame), i + 1, 1.));
         let own_colour_2: [f32; 3] = std::array::from_fn(|i| at_keys(&e.own_colour_2, since(frame), i + 1, 1.));
@@ -3357,7 +3384,7 @@ impl Made {
         for (index, born) in fired {
             // (the second chance is the turn about the shape: in equal parts, each particle takes the next)
             // (9, 11, 12, 16 to 18 and 20 are the turns: a part born with another takes that one's)
-            let turner = |d: u32| e.turns_with.filter(|_| matches!(d, 9 | 11 | 12 | 16..=18 | 20)).unwrap_or(n as u32);
+            let turner = |d: u32| e.turns_with.filter(|_| matches!(d, 9 | 11 | 12 | 16..=18 | 20)).or(e.shares).unwrap_or(n as u32);
             // (a ball's parts stand on an even spiral: the height by the part's number, the turn by the golden share; the engine's own
             // table of points is not in the files, a reading)
             // (and in equal parts by a table, `points`: the particle takes its own point of it)
@@ -4924,6 +4951,16 @@ mod tests {
         assert!(down(true) < 0. && (down(false) / down(true) - 60.).abs() < 0.01, "{} {}", down(false), down(true));
     }
 
+    /// RAPID SPIN's streaks (BUG-5e1a7bea): a strip two and a half pictures long in its life runs off its end, a whole picture by two
+    /// fifths of the life.
+    #[test]
+    fn a_strip_s_picture_runs_off_its_end_over_its_life() {
+        let one = Place { times: [1.5, 1.], at: [0.77, 0.], slide: [-2.5, 0.], ..Default::default() };
+        let from = |t: f32| placed(&[one], t, 0.5, [2.; 6]).0[0][2];
+        let (born, later) = (from(0.), from(0.4));
+        assert!((later - born - 1.).abs() < 1e-5 && (0. ..2.).contains(&born) && (0. ..2.).contains(&later), "{born} {later}");
+    }
+
     /// A guard: a Brilliant Diamond mesh is pushed and laid as a card is (no check of the mesh stands in the way).
     #[test]
     fn a_mesh_with_places_and_a_shift_lies_by_them() {
@@ -5057,6 +5094,20 @@ mod tests {
         let [first, second] = turns(r#","turns_with":0"#);
         assert_eq!((first.len(), &first), (3, &second));
         let [first, second] = turns("");
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn a_row_that_shares_its_sets_chance_numbers_is_born_where_the_first_is() {
+        let part = |more: &str| format!(r#"{{"count":3,"life":50,"size":[5,5,5],"shape":"sphere","radius":[30,30,30]{more}}}"#);
+        let places = |more: &str| {
+            let m = lone(&format!("{},{}", part(""), part(more)));
+            let of = m.sprites(1., |_, _| Anchor { pos: [0.; 3], yaw: 0. });
+            [0, 1].map(|n| of.iter().filter(|s| s.emitter == n).map(|s| s.pos).collect::<Vec<[f32; 3]>>())
+        };
+        let [first, second] = places(r#","shares":0"#);
+        assert_eq!((first.len(), &first), (3, &second));
+        let [first, second] = places("");
         assert_ne!(first, second);
     }
 
@@ -6341,6 +6392,42 @@ mod tests {
         assert_eq!(lift(150., -100., 50.), lift(150., -100., 100.), "the view does not ride the body down");
         assert_eq!(lift(150., 90., 50.), 0., "aimed over the point: from the ground, as told");
         assert_eq!(lift(-100., -100., 50.), 0., "a body that sinks takes no view with it");
+    }
+
+    /// BUG-5e1a7c38: WATERFALL's frame 25 lists the foe's `move_pos` up ahead of its `float`, and the foe stayed on the ground.
+    #[test]
+    fn a_float_of_the_same_frame_lifts_a_move_listed_ahead_of_it() {
+        let m = Made::parse(r#"{"format":1,"move":{"rate":30,"end":40,"steps":[{"at":10,"to":10,"do":"move_pos","who":1,"pos":[0,500,0]},
+            {"at":10,"to":10,"do":"float","who":1,"on":1},{"at":20,"to":20,"do":"move_pos","who":0,"pos":[0,500,0]},
+            {"at":30,"to":30,"do":"float","who":0,"on":1}]},"files":{}}"#).expect("reads");
+        let stand = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
+        let stage = m.stage(35., stand);
+        assert!(stage.offset[1][1] > 1., "the foe rose: {:?}", stage.offset[1]);
+        assert_eq!(stage.offset[0][1], 0., "a later float does not reach back");
+    }
+
+    /// BUG-5e1a7c38: in WATERFALL's black scene the user rises from under the foe, on the foe's ground point, and goes home at
+    /// the end; a move that lifts one body only leaves each on its own spot.
+    #[test]
+    fn a_move_that_lifts_both_bodies_in_the_dark_stands_the_user_under_the_foe() {
+        let made = |steps: &str| Made::parse(&format!(r#"{{"format":1,"move":{{"rate":30,"end":200,"steps":[{steps}]}},"files":{{}}}}"#)).expect("reads");
+        let stand = |who: usize, _: u32| Anchor { pos: [0., 0., [1.6, -3.8][who.min(1)]], yaw: 0. };
+        let m = made(
+            r#"{"at":25,"to":25,"do":"move_pos","who":0,"pos":[0,-200,0]},{"at":25,"to":25,"do":"float","who":0,"on":1},
+            {"at":25,"to":25,"do":"move_pos","who":1,"pos":[0,500,0]},{"at":25,"to":25,"do":"float","who":1,"on":1},
+            {"at":25,"to":25,"do":"background","visible":0},
+            {"at":26,"to":122,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,1400,0]},
+            {"at":154,"to":154,"do":"move_back","who":0},{"at":154,"to":154,"do":"float","who":0,"on":0}"#,
+        );
+        for frame in [25., 60., 122.] {
+            let [x, _, z] = m.stage(frame, stand).offset[0];
+            assert!(x.abs() < 1e-4 && (z + 5.4).abs() < 1e-4, "on the foe's ground point at {frame}: {x} {z}");
+        }
+        assert!(m.stage(25., stand).offset[0][1] < -1.9 && m.stage(122., stand).offset[0][1] > 10., "under the foe, then past it");
+        assert!(m.stage(25., stand).offset[1][2].abs() < 1e-4, "the foe keeps its spot");
+        assert_eq!(m.stage(160., stand).offset[0], [0.; 3], "home again");
+        let one = made(r#"{"at":25,"to":25,"do":"move_pos","who":0,"pos":[0,-200,0]},{"at":25,"to":25,"do":"float","who":0,"on":1},{"at":25,"to":25,"do":"background","visible":0}"#);
+        assert!(one.stage(30., stand).offset[0][2].abs() < 1e-4, "one body lifted stays on its own spot");
     }
 
     /// A user that jumps over something with no `float`, and the view placed at the top of the jump is that much higher.

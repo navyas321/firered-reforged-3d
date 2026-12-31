@@ -634,3 +634,152 @@ def test_a_clamped_part_picture_holds_its_edge_and_is_not_repeated():
     assert [clamped.getpixel((x, 0))[3] for x in range(6)] == [255, 255, 255, 0, 0, 0]
     repeated = bd_particles.part_picture(picture, 1.5, 1.0, 1, 1, 0.0, (0, 0))
     assert [repeated.getpixel((x, 0))[3] for x in range(6)] == [255, 255, 255, 0, 255, 255]
+
+
+def _steered(monkeypatch, controller, mode=0, envs=('cloud', 'grain'), wraps=(0, 2), floats=(), pictures=None, system=()):
+    """A made-up mesh-less part whose controller says `controller`'s lists, its material binding one picture per name of `envs`."""
+    from types import SimpleNamespace
+    import bdsp_unity
+    from PIL import Image
+    go = dict(m_PathID=2)
+    slots = [['_Texture%d' % i, dict(m_Texture=dict(m_PathID=i + 1, name=n), m_Scale=dict(x=1, y=1))] for i, n in enumerate(envs)]
+    obj = lambda i, tree: SimpleNamespace(path_id=i, tree=tree)
+    held = {'GameObject': [obj(2, dict(m_Name='wall'))], 'Transform': [],
+            'MonoBehaviour': [obj(5, dict(m_GameObject=go, **controller))],
+            'ParticleSystemRenderer': [obj(12, dict(m_GameObject=go, m_RenderMode=mode, m_Materials=['worn']))],
+            'ParticleSystem': [obj(22, dict(m_GameObject=go, **dict(system)))]}
+    worn = obj(30, dict(m_SavedProperties=dict(m_TexEnvs=slots, m_Floats=dict(_MultiTextureMode=2 if len(envs) > 1 else 0, **dict(floats)), m_Colors=[])))
+    pictures = pictures or {}
+
+    class Bundles:
+        def __init__(self, files):
+            pass
+
+        def of_type(self, kind):
+            return held.get(kind, [])
+
+        def typetree(self, o):
+            return o.tree
+
+        def ref(self, holder, pointer):
+            if pointer == 'worn':
+                return worn
+            image = pictures.get(pointer['name'], Image.new('RGBA', (8, 8), (255, 255, 255, 255)))
+            settings = SimpleNamespace(m_WrapU=wraps[0], m_WrapV=wraps[1])
+            return SimpleNamespace(read=lambda: SimpleNamespace(m_Name=pointer['name'], image=image, m_ColorSpace=1, m_TextureSettings=settings))
+
+    monkeypatch.setattr(bdsp_unity, 'Bundles', Bundles)
+    monkeypatch.setattr(bd_particles, 'emitter', lambda name, t, *rest: {'name': name})
+    monkeypatch.setattr(bd_particles, 'fires', lambda made: True)
+    monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
+
+    def system(stem, images):
+        return bd_particles.read(b'prefab', images=images)
+
+    images = {}
+    return bd_particles.read(b'prefab', images=images), images, system
+
+
+def _xyzw(x=0.0, y=0.0, z=0.0, w=0.0):
+    return dict(x=x, y=y, z=z, w=w)
+
+
+def _controller(times=(1.5, 1.0), start=(0.77, 0.0), slide=(-2.5, 0.0), second=None):
+    second = second or (start, slide)
+    return dict(_UvRotation=[_xyzw()] * 3, _UvScale0=[_xyzw(*times), _xyzw(*times), _xyzw(1, 1)],
+                _UvScroll0=[_xyzw(*start), _xyzw(*second[0]), _xyzw()], _UvScroll1=[_xyzw(*slide), _xyzw(*second[1]), _xyzw()])
+
+
+def test_a_part_s_picture_starts_and_slides_as_its_controller_says(monkeypatch):
+    """BUG-5e1a7bea: RAPID SPIN's streaks are drawn as filled walls when the controller's start and slide are dropped."""
+    parts, images, _system = _steered(monkeypatch, _controller(), envs=('cloud',))
+    part = parts[0]
+    assert part['places'][0] == {'times': [1.5, 1.0], 'at': [0.77, 0.0], 'slide': [-2.5, 0.0]}
+    assert part['places_by_life'] is True and part['wraps'] == [['repeat', 'mirror']]
+    assert '-part' not in part['texture'] and part['texture'] in images
+    # A part whose slot says times alone is baked still, as before.
+    still = _steered(monkeypatch, _controller(start=(0.0, 0.0), slide=(0.0, 0.0)), envs=('cloud',))[0][0]
+    assert '-part1.5,1' in still['texture'] and 'places' not in still
+
+
+def test_a_part_on_a_sheet_of_cells_slides_as_its_controller_says(monkeypatch):
+    """The game's program lays the start, the slide, the times and the turn on the place in the whole sheet, the cell already in it."""
+    sheet = dict(UVModule=dict(enabled=True, tilesX=1, tilesY=8, animationType=1, cycles=1.0))
+    part = _steered(monkeypatch, _controller(), envs=('cloud',), system=sheet)[0][0]
+    assert part['places'] == [{'times': [1.5, 1.0], 'at': [0.77, 0.0], 'slide': [-2.5, 0.0]}]
+    assert part['places_on_sheet'] is True and 'picture scroll' not in part.get('unread', ())
+    assert 'places_on_sheet' not in _steered(monkeypatch, _controller(), envs=('cloud',))[0][0]
+
+
+def test_a_further_picture_rides_with_the_first_or_lies_apart(monkeypatch):
+    from PIL import Image
+    grain = Image.new('RGBA', (8, 8), (0, 0, 0, 0))
+    grain.putpixel((0, 0), (255, 255, 255, 255))
+    pictures = {'grain': grain}
+    # The same slide, the second started a quarter down: one picture, the second shifted by that start.
+    rides, images, _ = _steered(monkeypatch, _controller(start=(0.0, 0.0), second=((0.0, -0.25), (-2.5, 0.0))), pictures=pictures)
+    part = rides[0]
+    assert 'apart' not in part and len(part['places']) == 1 and len(part['wraps']) == 1
+    joined = images[part['texture']]
+    assert joined.getpixel((0, 2))[3] == 255 and joined.getpixel((0, 0))[3] == 0
+    # Another slide: the second lies by itself.
+    apart, images, _ = _steered(monkeypatch, _controller(second=((0.0, 0.0), (0.0, 1.0))), pictures=pictures)
+    part = apart[0]
+    assert part['apart'][0] in images and part['places'][1]['slide'] == [0.0, -1.0] and len(part['places']) == len(part['wraps']) == 2
+
+
+def test_a_sliding_mesh_s_places_reach_the_written_move(monkeypatch, tmp_path):
+    import json
+    from moves import made
+    _parts, _images, system = _steered(monkeypatch, _controller(), envs=('cloud',), mode=0)
+    command = {'Macro': {'Name': 'ParticleCreate', 'Values': [{'Name': 'file', 'Values': ['a/wall.ptcl']}]},
+               'IsActive': True, 'StartFrame': 2, 'EndFrame': 20, 'group': 1}
+    assert made.make_bd(lambda n: [command], system, str(tmp_path), moves=(5,)) == [5]
+    out = json.load(open(tmp_path / 'made' / '5.json'))['files']['wall.ptcl'][0]
+    assert out['places'] == [{'times': [1.5, 1.0], 'at': [0.77, 0.0], 'slide': [-2.5, 0.0]}]
+    assert out['places_by_life'] is True and out['picture']['wrap'] == [['repeat', 'mirror']] and '-part' not in out['picture']['file']
+
+
+@pytest.mark.skipif(not os.environ.get('FIRERED_BD_ROMFS'), reason='FIRERED_BD_ROMFS is not set')
+def test_rapid_spin_s_pictures_run(tmp_path):
+    """BUG-5e1a7bea, on the game's own files: the streaks run, and no band ends in a drawn edge."""
+    import json
+    from PIL import Image
+    from moves import made
+    made.make_bd_from(os.environ['FIRERED_BD_ROMFS'], str(tmp_path), moves=(229,))
+    with open(tmp_path / 'made' / '229.json', encoding='utf-8') as f:
+        rows = {e['name']: e for e in json.load(f)['files']['ew229_spin.ptcl']}
+    wrapped = lambda x, how: min(max(x, 0.0), 0.999999) if how == 'clamp' else x % 1 if how == 'repeat' else 1 - abs((x / 2 % 1) * 2 - 1)
+
+    def drawn(name):
+        """(share of the life, the mesh's point) -> its drawn alpha, the picture's times the point's own."""
+        e = rows[name]
+        place, wrap, mesh = e['places'][0], e['picture']['wrap'][0], e['mesh']
+        image = Image.open(tmp_path / e['picture']['file']).convert('RGBA')
+        times, at, slide = (place.get(k, plain) for k, plain in (('times', (1, 1)), ('at', (0, 0)), ('slide', (0, 0))))
+        alpha = mesh.get('alpha') or [1.0] * len(mesh['uv'])
+        points = []
+        for tri in zip(*[iter(mesh['tris'])] * 3):
+            for a in range(5):
+                for b in range(5 - a):
+                    parts = (a / 4, b / 4, (4 - a - b) / 4)
+                    points.append(([sum(p * mesh['uv'][i][n] for p, i in zip(parts, tri)) for n in (0, 1)],
+                                   sum(p * alpha[i] for p, i in zip(parts, tri))))
+
+        def at_age(age, uv, own):
+            x, y = (wrapped(uv[n] * times[n] + 0.5 - 0.5 * times[n] - (at[n] + slide[n] * age), wrap[n]) for n in (0, 1))
+            return image.getpixel((int(x * image.width) % image.width, int(y * image.height) % image.height))[3] * own
+
+        return points, at_age
+
+    for name in ('up_wind', 'spinLine_prim', 'spin_prim1', 'spin_prim1_Copy1'):
+        assert any(rows[name]['places'][0].get('slide', (0, 0))), name
+        points, alpha = drawn(name)
+        ends = (min(u for (u, _v), _a in points), max(u for (u, _v), _a in points))
+        for step in range(rows[name]['life'] + 1):
+            age = step / rows[name]['life']
+            assert max(alpha(age, uv, own) for uv, own in points if any(abs(uv[0] - end) < 1e-6 for end in ends)) == 0, (name, step)
+    points, alpha = drawn('up_wind')
+    assert max(alpha(0.0, uv, own) for uv, own in points) == 0
+    assert max(alpha(0.69, uv, own) for uv, own in points) > 250
+    assert abs(abs(rows['spinLine_prim']['places'][0]['slide'][0]) / rows['spinLine_prim']['life'] - 0.1) < 1e-6

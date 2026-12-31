@@ -579,6 +579,39 @@ pub(super) struct MadeModel {
     looks: HashMap<String, Look>,
 }
 
+/// The effect models of the moves those in the battle can play, by file, with their looks (`move_look::hold_look_files`).
+#[derive(Resource, Default)]
+pub(super) struct HeldModels(pub HashMap<String, HashMap<String, Look>>);
+
+/// A held move model drawn once, unseen, when the battle opens; its count of pictures drawn.
+#[derive(Component)]
+pub(super) struct WarmModel(u32);
+
+const WARM_MODEL_PICTURES: u32 = 90;
+
+/// BUG-5e1a7c4a: each held move model is drawn once, unseen (a thousandth of its size), with its own materials, so that its drawing is
+/// in hand ahead of the move. VINE WHIP's vine was unseen for about five pictures of its first use (a reading: its pipeline was built
+/// then; the particle pieces had theirs from `move_look::warm`, the models none).
+pub(super) fn warm_models(mut c: Commands, held: Res<HeldModels>, server: Res<AssetServer>, mut warm: Query<(Entity, &mut WarmModel)>, mut drawn: Local<std::collections::HashSet<String>>) {
+    if held.0.is_empty() {
+        drawn.clear();
+    }
+    for (e, mut pictures) in &mut warm {
+        pictures.0 += 1;
+        if pictures.0 >= WARM_MODEL_PICTURES || held.0.is_empty() {
+            c.entity(e).despawn();
+        }
+    }
+    for (file, looks) in &held.0 {
+        if drawn.insert(file.clone()) {
+            let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("letsgo_effects/{file}")));
+            let at = Transform::from_translation(battle_stage::STAGE + Vec3::new(0., 0.6, 0.)).with_scale(Vec3::splat(0.001));
+            let model = MadeModel { handle: u32::MAX, file: file.clone(), motion: 0, clip: None, secs: 0., looks: looks.clone() };
+            c.spawn((model, WarmModel(0), SceneRoot(scene), at));
+        }
+    }
+}
+
 /// Gives an effect model's unshaded materials their own drawing, ahead of the swap that would light them as a Pokemon's
 /// (the model's parts come with its scene, a few frames after it).
 /// A part whose alpha follows its look's keys, from the alpha its own material had.
@@ -870,6 +903,44 @@ mod moves_stage_tests {
         let mut card = made_move::Sprite { view: true, ..sprite(0.04) };
         paste(&mut card, 45_f32.to_radians());
         assert_eq!(card, made_move::Sprite { view: true, ..sprite(0.04) });
+    }
+
+    #[test]
+    fn a_held_move_model_is_drawn_once_unseen_when_the_battle_opens() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        app.init_asset::<Scene>().init_resource::<HeldModels>().add_systems(Update, warm_models);
+        app.world_mut().resource_mut::<HeldModels>().0.insert("models/vine.glb".into(), HashMap::from([("vine".to_string(), Look::default())]));
+        app.update();
+        app.update();
+        let mut warm = app.world_mut().query_filtered::<(&MadeModel, &Transform), With<WarmModel>>();
+        let found: Vec<_> = warm.iter(app.world()).collect();
+        assert_eq!(found.len(), 1, "once, not every picture");
+        assert!(found[0].0.looks.contains_key("vine"), "with its own materials");
+        assert!(found[0].0.clip.is_none() && found[0].1.scale.max_element() < 0.01, "unseen");
+        for _ in 0..WARM_MODEL_PICTURES {
+            app.update();
+        }
+        assert_eq!(warm.iter(app.world()).count(), 0, "taken away again");
+    }
+
+    /// BUG-5e1a7c64: JUMP KICK's foot was unseen for its whole life at its first use (a reading of the film's log: two views short
+    /// of a pipeline through the hit, none ahead of the move or after it). The move's model is among those warmed.
+    #[test]
+    fn jump_kick_s_foot_is_among_the_models_warmed() {
+        let made = made_move::Made::parse(r#"{"format":1,"move":{"rate":60,"end":133,"steps":[{"at":25,"to":84,"do":"model","handle":11,"file":"ew026_foot_u.gfbmdl"}]},
+            "files":{},"models":{"ew026_foot_u.gfbmdl":"models/ew026_foot_u.glb"}}"#).expect("a made-up move");
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        app.init_asset::<Scene>().init_resource::<HeldModels>().add_systems(Update, warm_models);
+        // (as `move_look::hold_look_files` fills it from the moves of those in the battle)
+        for file in made.files_drawn().1 {
+            app.world_mut().resource_mut::<HeldModels>().0.insert(file.to_string(), made.looks(file));
+        }
+        app.update();
+        app.update();
+        let mut warm = app.world_mut().query_filtered::<&MadeModel, With<WarmModel>>();
+        assert!(warm.iter(app.world()).any(|m| m.file == "models/ew026_foot_u.glb"), "the foot is warmed");
     }
 
     #[test]
@@ -1458,7 +1529,7 @@ pub(super) fn draw(
         Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>, Without<InWorld>)>,
         Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, Without<InWorld>)>,
     ),
-    mut models_up: Query<(Entity, &mut MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>)>,
+    mut models_up: Query<(Entity, &mut MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<WarmModel>)>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     // The Pokemon, and their models' own points by name.
     (mut pokemon, parts, bones, meshes_up, mut left, mut stage_waited, pipelines, card, mut in_since, awaiting, own, glows, images): (Query<(Entity, &mut models::Character)>, Query<&Children>, Query<(&Name, &GlobalTransform)>, Query<(), With<Mesh3d>>, Local<Option<u32>>, Local<u32>, Option<Res<super::title_gate::PipelinesIdle>>, Option<Res<GpuUploads>>, Local<Option<u64>>, Awaiting, Query<&MeshMaterial3d<Glow>>, Res<Assets<Glow>>, Res<Assets<Image>>),
@@ -1899,7 +1970,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                 (v * 64.).round() as i16
             });
             let card = !strip && emitter.mesh.is_none();
-            let state: TwoState = (picture.file.clone(), [s.cell, s.worn_cell], step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through) + 16 * u8::from(world) + 32 * u8::from(card) + 64 * u8::from(emitter.alpha_ref.is_some()) + 128 * u8::from(emitter.alpha_test > 0.), worn_as, stands, picture.second.as_ref().map_or(0, |p| p.joined() as u8 + 4 * p.joined_colour() as u8) + 16 * (at_second(places).x as u8 + 2 * at_second(places).y as u8), ((soft * 100.).round() as u16, s.view_fade.map(|f| f.map(f32::to_bits)), s.water.map(|w| w.map(|r| r.map(f32::to_bits))), light.map(|l| (l.file.clone(), emitter.shine.as_ref().map(|s| s.file.clone()))), push.map(|v| (v * 256.).round() as i16), emitter.points_added, emitter.cover, emitter.tone.to_bits(), s.dissolve.map(|([j, k, m], second, own)| [j, k, m, second, own].map(f32::to_bits))));
+            let state: TwoState = (picture.file.clone(), [s.cell, s.worn_cell], step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through) + 16 * u8::from(world) + 32 * u8::from(card) + 64 * u8::from(emitter.alpha_ref.is_some()) + 128 * u8::from(emitter.alpha_test > 0.), worn_as, stands, picture.second.as_ref().map_or(0, |p| p.joined() as u8 + 4 * p.joined_colour() as u8) + 16 * (at_second(places).x as u8 + 2 * at_second(places).y as u8) + 64 * u8::from(emitter.places_on_sheet), ((soft * 100.).round() as u16, s.view_fade.map(|f| f.map(f32::to_bits)), s.water.map(|w| w.map(|r| r.map(f32::to_bits))), light.map(|l| (l.file.clone(), emitter.shine.as_ref().map(|s| s.file.clone()))), push.map(|v| (v * 256.).round() as i16), emitter.points_added, emitter.cover, emitter.tone.to_bits(), s.dissolve.map(|([j, k, m], second, own)| [j, k, m, second, own].map(f32::to_bits))));
             let mut build = || {
                     let image = image_of(kit, server, root, picture);
                     let (size, corner) = cell_of(picture, s.cell);
@@ -1922,7 +1993,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let turn = Vec4::new(f32::from(stands[12]) / 64., f32::from(stands[13]) / 64., f32::from(stands[14]) / 64., f32::from(u8::from(card)));
                     let [across, down] = picture.third_wraps();
                     let third_wrap = under.map_or(Vec4::ZERO, |t| Vec4::new(across, down, t.joined(), past_one(t.joined_colour(), s.screen)));
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, s.dissolve.map_or_else(|| if worn_as[0] > 0 || emitter.ice.len() == 4 { f32::from(worn_as[1]) / 64. } else { 1. }, |d| d.1)), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if s.dissolve.is_some() { 5. } else if emitter.ice.len() == 4 { 4. } else if light.is_some() { 3. } else { f32::from(combine as u8) }, if s.screen { 2. } else { 0. }, emitter.alpha_ref.map_or_else(|| f32::from(worn_as[0].max(u8::from(s.cut))), |r| -r)), lie: one, over, wrap, join: Some(joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none()))).map(|j| Vec4::new(j.x, past_one(j.y, s.screen), j.z, j.w)).unwrap_or_default() + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), f32::from(u8::from(emitter.signed))), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), emitter.picture_power), places: at_second(places) + Vec4::new(0., 0., sphere_place(&emitter.sphere), 0.), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap, plus: Vec4::from(s.plus), kill: Vec4::new(emitter.alpha_test, f32::from(u8::from(emitter.points_added)), f32::from(u8::from(emitter.cover)), emitter.tone), norml: Vec4::new(emitter.rim[0], emitter.rim[1], f32::from(u8::from(emitter.normal)), 0.), dis: s.dissolve.map_or(Vec4::ZERO, |([j, k, m], _, own)| Vec4::new(j, k, m, own)), water_x: s.water.map_or(Vec4::ZERO, |w| w[0].into()), water_z: s.water.map_or(Vec4::ZERO, |w| w[1].into()), water_y: s.water.map_or(Vec4::ZERO, |w| w[2].into()), over_cell, lit_rim: emitter.lit_rim.map_or(Vec4::ZERO, Vec4::from) };
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, s.dissolve.map_or_else(|| if worn_as[0] > 0 || emitter.ice.len() == 4 { f32::from(worn_as[1]) / 64. } else { 1. }, |d| d.1)), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if s.dissolve.is_some() { 5. } else if emitter.ice.len() == 4 { 4. } else if light.is_some() { 3. } else { f32::from(combine as u8) }, if s.screen { 2. } else { 0. }, emitter.alpha_ref.map_or_else(|| f32::from(worn_as[0].max(u8::from(s.cut))), |r| -r)), lie: one, over, wrap, join: Some(joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none()))).map(|j| Vec4::new(j.x, past_one(j.y, s.screen), j.z, j.w)).unwrap_or_default() + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), f32::from(u8::from(emitter.signed))), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), emitter.picture_power), places: at_second(places) + Vec4::new(0., 0., sphere_place(&emitter.sphere), f32::from(u8::from(emitter.places_on_sheet))), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap, plus: Vec4::from(s.plus), kill: Vec4::new(emitter.alpha_test, f32::from(u8::from(emitter.points_added)), f32::from(u8::from(emitter.cover)), emitter.tone), norml: Vec4::new(emitter.rim[0], emitter.rim[1], f32::from(u8::from(emitter.normal)), 0.), dis: s.dissolve.map_or(Vec4::ZERO, |([j, k, m], _, own)| Vec4::new(j, k, m, own)), water_x: s.water.map_or(Vec4::ZERO, |w| w[0].into()), water_z: s.water.map_or(Vec4::ZERO, |w| w[1].into()), water_y: s.water.map_or(Vec4::ZERO, |w| w[2].into()), over_cell, lit_rim: emitter.lit_rim.map_or(Vec4::ZERO, Vec4::from) };
                     TwoColour { particle, picture: image, worn, shine, last, through: s.through, blend: s.blend, depth: depth.clone(), order: 0. }
             };
             let over_its_set = ADDED_LAST && s.screen && matches!(s.blend, Blend::Add | Blend::Screen)
@@ -4203,6 +4274,10 @@ mod view_fade_tests {
         assert!(shader.contains("var first = select(own_place, second, p.places.x > 0.5);"));
         assert!(shader.contains("read_laid(picture, picture_sampler, turned(first, p.turn.x), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy"));
         assert!(shader.contains("var own = select(own_place, second, p.places.y > 0.5);"));
+        // On a sheet of cells the game lays everything on the place in the whole sheet: the cell goes in ahead of the turn and the slide.
+        for said in ["let c = vec2<f32>(at.x - 0.5, 0.5 - at.y);", "at = p.cell.xy + uv * p.cell.zw;", "sheet_place(uv, lie, wrap, of_cell)"] {
+            assert!(shader.contains(said), "{said}");
+        }
         assert!(shader.contains("turned(own, p.turn.y), p.over, p.wrap.zw"));
         // The third joins what the first two made, after them.
         let joins = |text: &str| shader.find(text).unwrap_or_else(|| panic!("{text}"));
