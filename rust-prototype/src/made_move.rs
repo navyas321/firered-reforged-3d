@@ -2499,8 +2499,17 @@ impl Made {
                     let lifted = aloft[who] || self.steps.iter().any(|f| f.what == "float" && f.who.min(1) == who && f.at == s.at && f.on != 0);
                     let up = if lifted { (dest[1] - home[1]) * part } else if s.what == "move_to" && on_ground_node(s.node) { s.offset[1] * UNIT * part } else { 0. };
                     let mut to = [(dest[0] - home[0]) * part, up, (dest[2] - home[2]) * part];
+                    // A body moved toward itself goes that far from where it stands, not from its own spot (D-2350: TAIL WHIP's
+                    // +30, +5, -35 ended 35 cm under the ground; a step after one to the foe goes on from there).
+                    let own = s.what == "move_to" && s.toward.min(1) == who && s.node == 0;
+                    if own {
+                        let by = Anchor { pos: [0.; 3], yaw: anchor(who, 0).yaw }.place(s.offset);
+                        let rises = lifted || on_ground_node(s.node);
+                        to = std::array::from_fn(|i| out.offset[who][i] + if i != 1 || rises { by[i] * part } else { 0. });
+                    }
                     // On the one ground line, the user's own spot is the foe's ground point.
-                    if who == 0 && ride_from.is_some_and(|at| s.at >= at) && (s.what == "move_pos" || s.toward.min(1) == 0) {
+                    // (a step from where the body stands has that line in it already)
+                    if !own && who == 0 && ride_from.is_some_and(|at| s.at >= at) && (s.what == "move_pos" || s.toward.min(1) == 0) {
                         let foe = anchor(1, 0).pos;
                         (to[0], to[2]) = (to[0] + foe[0] - home[0], to[2] + foe[2] - home[2]);
                     }
@@ -6488,6 +6497,40 @@ mod tests {
         assert_eq!(m.run(0, 100.), Some((0, 0.7)));
         // It is no hurt and no wait.
         assert_eq!(m.clips(0, 100.), [None, None]);
+    }
+
+    /// BUG (films-tailwhip-rattata-125.jpg, D-2350): TAIL WHIP's up, up and down sum to nothing, each from where the body is.
+    #[test]
+    fn a_body_moved_toward_itself_goes_from_where_it_stands() {
+        let m = Made::parse(r#"{"format":1,"move":{"rate":60,"end":90,"steps":[
+            {"at":6,"to":20,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,30,0]},
+            {"at":21,"to":27,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,5,0]},
+            {"at":34,"to":50,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,-35,0]}]},"files":{}}"#)
+            .expect("the made-up move reads");
+        let anchor = |who: usize, _: u32| Anchor { pos: [0., 0., if who == 0 { 1. } else { -2. }], yaw: 0. };
+        for frame in 0..90 {
+            let up = m.stage(frame as f32, anchor).offset[0][1];
+            assert!((-1e-4..=0.3501).contains(&up), "frame {frame}: {up}");
+        }
+        assert!((m.stage(30., anchor).offset[0][1] - 0.35).abs() < 1e-4);
+        assert!(m.stage(60., anchor).offset[0][1].abs() < 1e-4);
+    }
+
+    /// BODY SLAM's steps: up, onto the foe, and up again from there (D-2350).
+    #[test]
+    fn a_step_of_its_own_after_one_to_the_foe_goes_on_from_the_foe() {
+        let m = Made::parse(r#"{"format":1,"move":{"rate":60,"end":181,"steps":[
+            {"at":34,"to":34,"do":"float","who":0,"on":1},
+            {"at":34,"to":49,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,800,0]},
+            {"at":51,"to":77,"do":"move_to","who":0,"toward":1,"node":0,"offset":[0,0,0]},
+            {"at":132,"to":146,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,400,0]},
+            {"at":181,"to":181,"do":"move_back","who":0}]},"files":{}}"#)
+            .expect("the made-up move reads");
+        let anchor = |who: usize, _: u32| Anchor { pos: [0., 0., if who == 0 { 1. } else { -2. }], yaw: 0. };
+        assert!((m.stage(49., anchor).offset[0][1] - 8.).abs() < 1e-3);
+        let at = m.stage(146., anchor).offset[0];
+        assert!((at[1] - 4.).abs() < 1e-3 && (at[2] + 3.).abs() < 1e-3, "over the foe, {at:?}");
+        assert_eq!(m.stage(181., anchor).offset[0], [0.; 3]);
     }
 
     #[test]
