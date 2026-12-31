@@ -1203,7 +1203,8 @@ mod cut_tests {
     /// A sliding mesh whose file adds the second picture's alpha, or takes it away, is not multiplied by it.
     #[test]
     fn a_second_pictures_alpha_is_added_where_the_file_says_so() {
-        assert!(super::WGSL.contains("if (p.join.x > 1.5) {\n        t.a = clamp(one.a - two.a, 0.0, 1.0);\n    } else if (p.join.x > 0.5) {\n        t.a = min(one.a + two.a, 1.0);"));
+        assert!(super::WGSL.contains("if (p.join.x > 1.5) {\n        t.a = clamp(one.a - two.a, 0.0, 1.0);\n    } else if (p.join.x > 0.5) {\n"));
+        assert!(super::WGSL.contains("t.a = min(one.a + two.a, select(1.0, 2.0, p.added.w > 0.5 && p.added.w < 1.5));"));
         let said = |join: &str| serde_json::from_str::<firered_native_prototype::made_move::Picture>(&format!(r#"{{"file":"p","across":1,"down":1,"frames":1{join}}}"#)).unwrap().joined();
         assert_eq!([said(""), said(r#","join":"add""#), said(r#","join":"subtract""#)], [0., 1., 2.]);
         // Its colour the same way, said by itself.
