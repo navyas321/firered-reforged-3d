@@ -1,0 +1,1 @@
+{"id": "moves-one-target-track", "areas": "all", "changes": "A move whose file holds a camera for one target plays that camera and its own effects alone", "gains": "SURF, SWIFT and ROCK SLIDE cut to the foe as Let's Go does, and SURF's wave comes at it from your side", "at": "2.2.9"}

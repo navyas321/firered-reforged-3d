@@ -2245,9 +2245,15 @@ def far_cameras(move):
     """The file gives many moves two whole tracks, numbered 110 and 111 or 112 and 113, and the game plays one. Of each pair the move
     holds both numbers of, the lower number's records stay, every kind and every frame, and the higher's go: the "far camera" of
     D-2062 and D-2063 was the lower track in each film, and where the two differ (SOLAR BEAM's sky shot, frame 92) the lower is what
-    the game shows (design solar-beam-sky-design-1228.md, rule A: a reading). The player then finds no pair."""
+    the game shows (design solar-beam-sky-design-1228.md, rule A: a reading). The player then finds no pair.
+
+    A move that holds a track numbered 10 (one target; 13 and 113 are its farther standing places, 112 and 114 more of the same
+    choice) plays that track whole: every record numbered 13, 112, 113 or 114 goes (design surf-foam-shot-design-1230.md, rule T:
+    SURF's cut to the foe is given three times and Let's Go's frames show 10; a reading of the numbers)."""
     numbers = {s.get('variant') for s in move['steps']}
     gone = {low + 1 for low in (110, 112) if {low, low + 1} <= numbers}
+    if 10 in numbers:
+        gone |= {13, 112, 113, 114}
     move['steps'] = [s for s in move['steps'] if s.get('variant') not in gone]
 
 
