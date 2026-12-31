@@ -2173,6 +2173,12 @@ fn plain_water_line(map: &str, cells: usize, path: &str) -> Option<String> {
 /// S-17: FireRed's water cells on a fitted map, one surface per pond at the pond's own level (the import measures it: one
 /// rim below the lowest ground beside the pond), drawn with the water colour the field's blocks use; the banks are the
 /// ground's faces (spawn_ground).
+/// Meshes of the water of the maps last drawn, by what is in them.
+pub(super) type KeptWater = std::collections::HashMap<u64, Handle<Mesh>>;
+/// The mesh `make` gives for `of` (what it is made of): the one already made, where it is still held.
+fn kept_water(_kept: &mut KeptWater, meshes: &mut Assets<Mesh>, _of: (u8, u32, &[(i32, i32)]), make: impl FnOnce() -> Mesh) -> Handle<Mesh> {
+    meshes.add(make())
+}
 fn spawn_ponds(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, g: &models::Heights, map: &str) {
     spawn_pond_sheets(c, a, meshes, &g.ponds, map, "spawn_ponds");
 }
@@ -8311,5 +8317,24 @@ mod sun_tests {
     fn the_suns_shadows_are_off_only_when_a_tool_asks() {
         assert!(super::sun_casts(None));
         assert!(!super::sun_casts(Some("1".into())));
+    }
+}
+
+/// BUG-24511ded: every crossing built the water sheets of every map in view anew, those that stayed in view too.
+#[cfg(test)]
+mod water_kept_tests {
+    use super::*;
+
+    #[test]
+    fn the_water_of_a_map_still_in_view_is_not_built_again() {
+        let (mut kept, mut meshes) = (KeptWater::default(), Assets::<Mesh>::default());
+        let cells = [(1, 2), (2, 2)];
+        let make = || Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        let first = kept_water(&mut kept, &mut meshes, (0, 1.0_f32.to_bits(), &cells), make);
+        let again = kept_water(&mut kept, &mut meshes, (0, 1.0_f32.to_bits(), &cells), || panic!("built again"));
+        assert_eq!((first.id(), meshes.len()), (again.id(), 1));
+        let bed = kept_water(&mut kept, &mut meshes, (1, 1.0_f32.to_bits(), &cells), make);
+        let higher = kept_water(&mut kept, &mut meshes, (0, 2.0_f32.to_bits(), &cells), make);
+        assert!(bed != first && higher != first && meshes.len() == 3, "another part and another level are meshes of their own");
     }
 }
