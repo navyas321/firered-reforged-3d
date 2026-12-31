@@ -1819,6 +1819,23 @@ class Pieces:
                     self.low[uri] = low
         return self.made[key]
 
+    def added(self, uri):
+        """The piece `uri` again with every material's colour added over what lies behind it (the game's `lg.blend` "add")."""
+        with open(os.path.join(self.world, uri), 'rb') as f:
+            data = f.read()
+        size = struct.unpack_from('<I', data, 12)[0]
+        j = json.loads(data[20:20 + size])
+        for m in j.get('materials', ()):
+            m.setdefault('extras', {}).setdefault('lg', {})['blend'] = 'add'
+        text = json.dumps(j, separators=(',', ':')).encode()
+        text += b' ' * (-len(text) % 4)
+        rest = data[20 + size:]
+        out = struct.pack('<4sII', b'glTF', 2, 20 + len(text) + len(rest)) + struct.pack('<I4s', len(text), b'JSON') + text + rest
+        made = 'pieces/%s.glb' % hashlib.sha256(out).hexdigest()[:24]
+        write(os.path.join(self.world, made), out)
+        self.low[made] = self.low.get(uri, 0)
+        return made
+
     def way_sheet(self):
         """(uri, pictures, wide, deep in cells) of the floor of the light Let's Go lays at a cave's way out (material `bm_comlight`, Mt.
         Moon's), its height in `low`; None where the world or the model holds none. The faces that climb are a skin on Mt. Moon's own mouth
@@ -2551,13 +2568,18 @@ def way_sheets(zone, pieces, log=print):
             log('world: %s: no light lies at its way out: Let\'s Go\'s sheet is not in the world' % zone['zone'])
         return [], set()
     uri, used, wide, deep = made
-    rows = []
+    rows, models = [], set()
     for run in runs:
         x, z = run[0]      # the wall's cell; the way's own is north of it
         floor = zone['heights'][z - 1][x] / UNITS if zone.get('heights') else 0.0
-        rows.append(dict(model=uri, at=[x + len(run) / 2, round(floor - pieces.low.get(uri, 0) + 0.01, 4), round(z - 2 + deep / 2, 4)], turn=0,
-                         scale=[round(len(run) / wide, 4), 1, 1]))
-    return rows, {uri, *used}
+        # FireRed's worn earth (made_gates 'worn_patch', x+0.4..x+2.6 by z+0.45..z+2.05 at 0.012 above the floor) is seen through the light
+        worn = any(px + 0.4 < x + len(run) and px + 2.6 > x and pz + 2.05 > z - 2 and pz + 0.45 < z - 2 + deep
+                   for px, pz in zone.get('worn_patches', ()))
+        model = pieces.added(uri) if worn else uri
+        models.add(model)
+        rows.append(dict(model=model, at=[x + len(run) / 2, round(floor - pieces.low.get(model, 0) + (0.02 if worn else 0.01), 4),
+                                          round(z - 2 + deep / 2, 4)], turn=0, scale=[round(len(run) / wide, 4), 1, 1]))
+    return rows, {*models, *used}
 
 
 def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, rock_ways=None):
