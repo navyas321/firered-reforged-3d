@@ -101,12 +101,14 @@ def front(pc, cells, floor, held, things=()):
 def front_world(world):
     """front over every written layer with a PC: the passes after the plan move people too. -> [report line]."""
     folder, out = os.path.join(world, "layers"), []
-    for name in sorted(os.listdir(folder)):
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
         if not name.endswith(".json"):
             continue
         with open(os.path.join(folder, name), encoding="utf-8") as f:
-            data = json.load(f)
-        lines = []
+            text = f.read()
+        if '"pc"' not in text:
+            continue
+        data, lines = json.loads(text), []
         for layer in [data] + data.get("also", []):
             pc, path = layer.get("pc"), os.path.join(world, "zones", "%s.json" % layer.get("zone"))
             if not pc or not pc.get("from") or not os.path.exists(path):
