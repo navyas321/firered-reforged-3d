@@ -37,4 +37,5 @@ Setup makes Icefall Cave's four floors to the end again, and rooms, the turned s
 - With the camera turned, the sea bed no longer shows over the water at Route 13, Cape Brink and Route 10.
 - A beam or ball a Pokémon gathers starts where Let's Go starts it: before SNORLAX's chest in HYPER BEAM, at CHARMANDER's paws in EMBER, clear of BLASTOISE's snout.
 - Tanoby Key's worn earth is one ragged patch with a soft edge on its sand.
+- Altering Cave's rubble and boulders are pale, as FireRed draws them.
 - Walking into a house, the view no longer jumps across the town for a moment before the screen goes dark.

@@ -5559,12 +5559,12 @@ def test_a_white_boulder_s_picture_is_paler_than_the_floor_it_stands_on(tmp_path
         assert rock >= 217.7 and rock >= 1.125 * max(ground), (n, rock, max(ground))
     at = painted('pale', 'grey')      # the slate boulders and the walls
     assert at('cliff002_03_t004d01') == (114, 117, 122, 255) and at('cliff001_01_t004d01') == (176, 176, 167, 255)
-    # every place that names a skin for a boulder is of FireRed's Navel Rock tiles
+    # every place that names a skin for a boulder is of tiles FireRed draws pale: Navel Rock's, and Rock Tunnel's in Altering Cave
     for kind, dress in table['kinds'].items():
         if dress.get('lone', {}).get('skin') in ('white', 'pale'):
             assert kind == table['cave_sets']['navel_rock']
         if dress.get('stone', {}).get('skin') in ('white', 'pale'):
-            assert dress['stone']['sets'] == ['navel_rock']
+            assert dress['stone']['sets'] == (['rock_tunnel'] if kind == 'cave' else ['navel_rock'])      # and Altering Cave's, pale too
 
 
 def test_a_boulder_on_firered_s_slate_keeps_its_grey_and_every_other_goes_white():
@@ -8458,7 +8458,7 @@ def test_firered_s_rubble_is_four_small_stones_of_the_place_s_own_rock():
             return 'pieces/rock.glb', [], 1.0, False
 
     cells = ['#######', '#.....#', '#.#.#.#', '#.....#', '#.#...#', '#.....#', '#######']
-    for kind, tileset in (('cave_navel', 'navel_rock'), ('cave', 'rock_tunnel'), ('mountain', 'mt_ember')):
+    for kind, tileset in (('cave_navel', 'navel_rock'), ('cave', 'cave'), ('mountain', 'mt_ember')):
         asked.clear()
         zone = dict(zone='made', kind='cave', tileset=tileset, cells=cells, boulders=[[2, 2, 1, 1], [4, 2, 1, 1], [2, 4, 1, 1]],
                     rubble=[[4, 2], [2, 4]], slate=[[2, 4]])
@@ -8643,3 +8643,22 @@ def test_a_sand_floored_cave_s_walls_stand_at_fire_red_s_ratio_of_its_sand(tmp_p
     assert abs(got / 200 - 0.794) < 0.02, got
     assert make_zone.sand_lit(str(tmp_path), dict(zone, floor=['ccc', 'ccs']), [wall, sand]) == [wall, sand], 'a floor that is no sand'
     assert make_zone.sand_lit(str(tmp_path), dict(zone, tileset='mt_ember'), [wall, sand]) == [wall, sand], 'no figure of its own'
+
+
+def test_a_cave_of_rock_tunnel_s_stones_wears_them_pale_as_fire_red_draws_them():
+    """BUG-5e1a7c4c: Altering Cave's rubble and boulders are near black where FireRed draws them as light as its floor (its tiles
+    0x282 and 0x283 of secondary/rock_tunnel, 0.93 and 0.97 of the floor's light); a cave of another tileset keeps its own dark rock."""
+    class Pieces:
+        low = {}
+
+        def __init__(self):
+            self.asked = []
+
+        def boulder(self, donor, k, *skin, small=False):
+            self.asked.append((donor, *skin))
+            return 'pieces/x.glb', [], 1.0, None
+    cells = ['#####', '#...#', '#.#.#', '#...#', '#####']
+    for tileset, want in (('rock_tunnel', ('t004d0103', 'white')), ('cave', ('r010d0101',))):
+        pieces = Pieces()
+        make_zone.mounds(dict(zone='a_cave', kind='cave', tileset=tileset, cells=cells, boulders=[[2, 2, 1, 1]], rubble=[[2, 2]]), 'cave', pieces, print)
+        assert set(pieces.asked) == {want}, tileset
