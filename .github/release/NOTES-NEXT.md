@@ -28,10 +28,14 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: caves and rock walls are tidier
+### What's new in <version>: quicker doors, a steadier battle camera, tidier caves
 
-The light at a cave's way out, boulders, ledges and rock walls look as they should. The list below is everything that changed since the last release.
+The game waits less in the black between places, the battle camera holds still while nobody acts, and caves, rock walls and some twenty moves look as they should. The list below is everything that changed since the last release.
 
+- The first door, stair or cave after starting the game no longer keeps the screen black for seconds: the game waits only for the place you are entering.
+- In battle the camera no longer switches between a near and a far view while nobody is acting.
+- After a Pokémon faints the camera keeps its view; it no longer pulls far back or sinks into the tall grass.
+- Turn the camera round in a room and the near side opens up, so walls no longer hide you; rooms now have all four walls.
 - The light at a cave's way out lies flat on the floor, with nothing standing up at its corners.
 - Navel Rock's walls and boulders and the Dotted Hole's boulders are white, as in FireRed, and loose rubble in caves is small stones.
 - The Dotted Hole's, Icefall Cave's and Tanoby Key's rock walls are lighter, close to FireRed's.
@@ -59,11 +63,7 @@ The light at a cave's way out, boulders, ledges and rock walls look as they shou
 - With the camera turned, Route 18 shows no sky at the sea's corner.
 - Going into a house, its door opens as you step in.
 - After a battle, nobody starts talking until the field has lit up again.
-- In battle the camera no longer switches between a near and a far view while nobody is acting.
-- After a Pokémon faints the camera keeps its view; it no longer pulls far back or sinks into the tall grass.
-- Turn the camera round in a room and the near side opens up, so walls no longer hide you; rooms now have all four walls.
 - While the screen is black between places, the menu, the party, quick save and the ride key wait as well.
-- The first door, stair or cave after starting the game no longer keeps the screen black for seconds: the game waits only for the place you are entering.
 - Sparks and dust fly out as a spray, not along one line; PSYBEAM's and SIGNAL BEAM's white burst opens toward the attacker.
 - With Brilliant Diamond's files, GIGA IMPACT, MOONLIGHT, WEATHER BALL and THROAT CHOP show their own effects again.
 - VINE WHIP's vine and other things a move brings no longer flash up stiff before they move.
