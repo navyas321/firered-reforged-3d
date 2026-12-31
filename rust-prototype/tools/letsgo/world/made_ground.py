@@ -1711,6 +1711,18 @@ def faces(zone, tops, row=None):
                                                ((-1, 0), (x, z, x + wide, z + 1)), ((1, 0), (x + 1 - wide, z, x + 1, z + 1))):
                 if not iced(x + dx, z + dz):
                     add('frost', (x0, up, z0), (x0, up, z1), (x1, up, z1), (x1, up, z0))
+    # the growth's ragged edge, thrown onto the floor cell beside it at its own height (BUG-5e1a7c4b)
+    grown = lambda x, z: 0 <= x < across and 0 <= z < down and half.get((2 * x, 2 * z), (0, 'out'))[1]
+    for z in range(down):
+        for x in range(across):
+            if grown(x, z) != 'growth':
+                continue
+            high = half[2 * x, 2 * z][0]
+            up = round(high + 0.005, 4)
+            for (dx, dz), (x0, z0, x1, z1) in (((0, -1), (x, z - wide, x + 1, z)), ((0, 1), (x, z + 1, x + 1, z + 1 + wide)),
+                                               ((-1, 0), (x - wide, z, x, z + 1)), ((1, 0), (x + 1, z, x + 1 + wide, z + 1))):
+                if grown(x + dx, z + dz) == 'cave' and half[2 * (x + dx), 2 * (z + dz)][0] == high:
+                    add('growth_edge', (x0, up, z0), (x0, up, z1), (x1, up, z1), (x1, up, z0))
 
     none = (0.0, 'out')
 

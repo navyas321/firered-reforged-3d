@@ -2260,3 +2260,14 @@ def test_an_apart_ground_runs_whole_to_a_wall_a_drop_and_a_hole():
         assert side and all(near(c[3], SAND) for c in side), side[:3]      # toward the drop, the wall, the hole
     floor = [c for c in corners if near(c[1], 5.0) and 2.5 <= c[0] <= 4.5]
     assert floor and all(near(c[3], STONE) for c in floor), floor
+
+
+def test_icefall_s_growth_has_a_ragged_strip_on_the_floor_beside_it():
+    """BUG-5e1a7c4b: the growth's edge is a strip laid on the floor cell beside it, none toward a shut cell or past the growth itself."""
+    import made_ice
+    zone = dict(zone='icefall_cave_1f', kind='cave', width=4, height=1, cells=['...#'], walls=['   r'], floor=['cmm '], floor_kinds={'c': 'cave', 'm': 'growth'},
+                heights=[[0, 0, 0, 0]])
+    faces = made_ground.faces(zone, {'r': 1.0})
+    wide = made_ice.FROST
+    spans = sorted((min(p[0] for p in q), max(p[0] for p in q)) for q in faces['growth_edge'])
+    assert spans == [(1 - wide, 1)], spans

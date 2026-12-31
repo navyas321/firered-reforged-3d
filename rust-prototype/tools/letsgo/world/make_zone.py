@@ -5310,7 +5310,7 @@ def wear_of(chosen, role):
         return wear_of(chosen, 'bed')
     if role == 'pit':
         return chosen.get('wall')
-    return None if role in ('wall', 'lid', 'shore', 'frost') else chosen.get('ground')
+    return None if role in ('wall', 'lid', 'shore', 'frost', 'growth_edge') else chosen.get('ground')
 
 
 SLAB_TALL = 1.48      # cells: the height of the slab (Let's Go's kairiki_wall, one cell wide) that shuts a door in its mound
@@ -5426,7 +5426,9 @@ def snowed(world, zone, chosen):
     folder = made_ice.saved(pictures)
     donor = (model, settings, Pictures(world, folder))
     at = {m['name']: n for n, m in enumerate(model['materials'])}
-    return dict(chosen, lid=(donor, (at['ice_snow'], None, made_ice.REPEAT)), cave=(donor, (at['ice_floor'], None, made_ice.REPEAT))), folder
+    wear = {role: (donor, (at[name], None, made_ice.REPEAT)) for role, name in (('lid', 'ice_snow'), ('cave', 'ice_floor'), ('growth', 'ice_growth'))}
+    wear['growth_edge'] = donor, (at['ice_growth_edge'], None, 1.0)
+    return dict(chosen, **wear), folder
 
 
 def ground_of_place(world, zone, dress, under=(), cut=None, beyond_=()):

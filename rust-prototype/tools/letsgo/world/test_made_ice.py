@@ -202,3 +202,19 @@ def covered(triangle):
             turns = [(b[0] - a[0]) * (pz - a[2]) - (b[2] - a[2]) * (px - a[0]) for a, b in zip(triangle, triangle[1:] + triangle[:1])]
             if all(t >= -1e-9 for t in turns) or all(t <= 1e-9 for t in turns):
                 yield x, z
+
+
+def test_icefall_s_growth_is_a_pale_green_floor_with_a_ragged_edge_on_the_ice_beside_it():
+    """BUG-5e1a7c4b: the growth FireRed draws stands in Seafoam's pale green, both dresses' materials, a ragged strip of it on the floor beside."""
+    model, _, pictures = made_ice.material(snow=True)
+    assert {'ice_growth', 'ice_growth_edge'} <= {m['name'] for m in model['materials']}
+    mean = pictures['ice_growth'].convert('RGB').resize((1, 1)).getpixel((0, 0))
+    assert mean[1] - mean[0] >= 20 and mean[1] - mean[2] >= 10, mean
+    alpha = pictures['ice_growth_edge'].getchannel('A')
+    assert alpha.getpixel((made_ice.SIZE // 2, made_ice.SIZE // 2)) == 0 and alpha.getpixel((made_ice.SIZE // 2, 1)) == 255
+    zone = dict(zone='icefall_cave_1f')
+    chosen, folder = make_zone.snowed('world', zone, {})
+    donor, (number, rows, repeat) = chosen['growth']
+    assert donor[0]['materials'][number]['name'] == 'ice_growth'
+    donor, (number, rows, repeat) = chosen['growth_edge']
+    assert donor[0]['materials'][number]['name'] == 'ice_growth_edge'

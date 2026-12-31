@@ -80,6 +80,25 @@ def floor_picture():
     return out.convert('RGBA')
 
 
+def growth_picture():
+    """The growth FireRed draws on an icy cave's floor, in the pale greens of Let's Go's Seafoam grass: small leaf strokes, no streak."""
+    rng = random.Random(23)
+    out = Image.new('RGB', (SIZE, SIZE), (178, 214, 160))
+    draw = ImageDraw.Draw(out)
+    for _ in range(1100):
+        x, y, long = rng.randrange(SIZE), rng.randrange(SIZE), rng.randrange(3, 9)
+        _around(draw, [(x, y), (x + long, y - rng.randrange(-long, long + 1))], rng.choice(((150, 196, 140), (164, 206, 148), (204, 232, 186))), 2)
+    return out.convert('RGBA')
+
+
+def growth_edge_picture():
+    """A cell's frame in the growth's own picture, ragged toward the middle and clear inside, as frost_picture(): the strip the growth
+    throws onto the floor beside it."""
+    out = growth_picture()
+    out.putalpha(frost_picture().getchannel('A'))
+    return out
+
+
 def frost_picture():
     """A cell's frame, white along every side with a ragged inner edge and clear inside: the strip on any side reads its own edge of it."""
     rng = random.Random(11)
@@ -166,8 +185,9 @@ def material(snow=False):
                _entry('ice_frost', [('Texture01', 'ice_frost')], cut=True)]
     pictures = dict(ice_made=sheet_picture(), ice_glow=glow_picture(), ice_frost=frost_picture())
     if snow:
-        entries += [_entry(name, [('Texture01', name)]) for name in ('ice_snow', 'ice_floor')]
-        pictures.update(ice_snow=snow_picture(), ice_floor=floor_picture())
+        entries += [_entry(name, [('Texture01', name)]) for name in ('ice_snow', 'ice_floor', 'ice_growth')]
+        entries += [_entry('ice_growth_edge', [('Texture01', 'ice_growth_edge')], cut=True)]
+        pictures.update(ice_snow=snow_picture(), ice_floor=floor_picture(), ice_growth=growth_picture(), ice_growth_edge=growth_edge_picture())
     model, settings = _model(entries)
     return model, settings, pictures
 

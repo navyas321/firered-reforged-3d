@@ -184,6 +184,19 @@ def test_two_joined_places_meet_level_where_one_walks_across():
     assert added_cells.levelled(zones) == {'p'} and zones['p']['heights'][1] == [81, 50, 81, 81, 81], 'a pool goes up with its land'
 
 
+def test_a_rock_in_the_sea_stays_at_the_water_s_level_when_its_shore_is_lifted():
+    """BUG-5e1a7c4f: Green Path's great sea rock touches the cliff on land; the seam's lift took it up with the land, and a square of lawn
+    stood out of the water under it."""
+    a = {'cells': ['~~~~~', '~##~~', '~~#..'], 'heights': [[0] * 5, [0, 0, 0, 0, 0], [0, 0, 81, 31, 31]],
+         'joins': [{'to': 'b', 'side': 'east', 'offset': [5, 0]}], 'spots': []}
+    a['heights'][2][2] = 81      # the cliff at the shore
+    b = {'cells': ['..', '..', '..'], 'heights': [[81, 81]] * 3, 'joins': [], 'spots': []}
+    zones = {'a': a, 'b': b}
+    assert added_cells.levelled(zones) == {'a'}
+    assert zones['a']['heights'][1][1:3] == [0, 0], 'both rocks of the block stand in the water'
+    assert zones['a']['heights'][2][2:] == [131, 81, 81], 'the cliff and the walked land are lifted'
+
+
 def test_a_shut_pool_lies_at_one_height_a_bank_under_its_lowest_walk(monkeypatch):
     """A pool's cells are shut, so each took the highest walk beside it, as rock does: one pool at two heights, level with its floor."""
     monkeypatch.setattr(added_cells, '_walked_heights', lambda *a: {(0, 0): 100, (3, 0): 50})
@@ -305,6 +318,13 @@ def test_the_yellow_patch_of_the_lost_cave_s_reward_rooms_is_sand():
     made = place(['.' * 11], {}, {(x, 0): (0x2D9, *block, 0x2D9)[x] for x in range(11)}, tilesets=('primary/general', 'secondary/cave'))
     got = added_cells.table(dict(made, id='lost_cave_room13'), zone(['.' * 11], 'cave'))
     assert [kind_of(got, x, 0) for x in range(11)] == ['cave'] + ['sand'] * 9 + ['cave']
+
+
+def test_icefall_s_growth_tiles_are_a_floor_kind_of_their_own():
+    """BUG-5e1a7c4b: FireRed draws a yellow-green growth on Icefall 1F's floor (Seafoam's tiles), walked as the rest: laid as plain ice it was lost."""
+    made = place(['.....'], {}, {(x, 0): (0x281, 0x2F3, 0x2FC, 0x305, 0x281)[x] for x in range(5)}, tilesets=('primary/general', 'secondary/seafoam_islands'))
+    got = added_cells.table(dict(made, id='icefall_cave_1f'), zone(['.....'], 'cave'))
+    assert [kind_of(got, x, 0) for x in range(5)] == ['cave', 'growth', 'growth', 'growth', 'cave']
 
 
 def test_the_middle_of_fire_red_s_path_block_is_the_path_and_no_pale_sand():
