@@ -33,6 +33,8 @@ def _files(folder):
 # 12-26: a walk's end a later pass shut goes where the game stops the walker: OAK's two walks to the lab's desk, that layer only.
 # 12-26: a step's own line is not a thing reached by it (held.leaks): Pewter's line loses its stray cell, that layer only.
 # 12-28: a layer says who stands on a seat's tile ("seat_sitters", added/seats.py): that key only.
+# 12-31 (BUG-5e1a7c80): one sits only where a seat stands under him; the made floors hold no chair, so RED's mother and the Viridian Center's
+# gentleman stand: the "sits" key of those two layers only.
 def test_the_kept_small_world_is_what_the_script_writes(tmp_path):
     with open(os.path.join(KEPT, "made-from.json"), encoding="utf-8") as f:
         if json.load(f) != small_world.made_from():
