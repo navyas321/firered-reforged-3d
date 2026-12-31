@@ -1377,7 +1377,11 @@ pub(super) fn shows_nothing(alpha: f32, erode: Option<[f32; 2]>, near: f32) -> b
 }
 
 /// Whether a sprite has nothing to draw, told by the picture it wears.
-pub(super) fn sprite_shows_nothing(alpha: f32, erode: Option<[f32; 2]>, near: f32, _cut: bool, _second: Option<&made_move::Picture>) -> bool {
+pub(super) fn sprite_shows_nothing(alpha: f32, erode: Option<[f32; 2]>, near: f32, cut: bool, second: Option<&made_move::Picture>) -> bool {
+    // Under the cut two added pictures pass one together, so a particle of no alpha still draws where they do (made_material's shader).
+    if cut && erode.is_none() && second.is_some_and(|s| s.joined() == 1.) {
+        return near <= 0.;
+    }
     shows_nothing(alpha, erode, near)
 }
 

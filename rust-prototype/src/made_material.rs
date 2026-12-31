@@ -183,7 +183,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (p.join.x > 1.5) {
         t.a = clamp(one.a - two.a, 0.0, 1.0);
     } else if (p.join.x > 0.5) {
-        t.a = min(one.a + two.a, 1.0);
+        // (under the cut the program adds them as they are, and the particle's alpha joins before it is held to one)
+        t.a = min(one.a + two.a, select(1.0, 2.0, p.added.w > 0.5 && p.added.w < 1.5));
     }
     // y: the colour's own join, the same three ways.
     if (p.join.y > 2.5) {
