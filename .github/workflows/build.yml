@@ -101,10 +101,8 @@ jobs:
           C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils
           if ($LASTEXITCODE) { throw 'pacman install failed' }
           C:\msys64\mingw64\bin\gcc.exe --version
-          # The runtime DLLs that ship with the game must be the recorded versions (see the file).
-          $want = Get-Content ../installer/mingw-runtime.txt | Where-Object { $_ -and -not $_.StartsWith('#') }
-          $have = C:\msys64\usr\bin\pacman.exe -Q mingw-w64-x86_64-libgcc mingw-w64-x86_64-libstdc++ mingw-w64-x86_64-libwinpthread
-          if (Compare-Object $want $have) { throw "MinGW runtime changed: now '$($have -join ', ')'. Test it, then update installer/mingw-runtime.txt." }
+          # The runtime DLLs that ship with the game: their versions are printed, never compared (owner 12-25, D-1824: no version lock in the build).
+          C:\msys64\usr\bin\pacman.exe -Q mingw-w64-x86_64-libgcc mingw-w64-x86_64-libstdc++ mingw-w64-x86_64-libwinpthread
 
       - name: Rust toolchain (stable GNU, project-local)
         if: ${{ steps.tested.outputs.run == '' }}
