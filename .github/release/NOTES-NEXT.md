@@ -43,3 +43,5 @@ The game pauses less when you walk into a town or onto a route. The list below i
 - Ferns and grass grow at the foot of the woods beside the way.
 - With the camera turned, the sea runs on past the edges of the coastal routes and towns.
 - The rocks that shut Victory Road's ways stand in the gap of the wall.
+- DARK PULSE's ring of teeth stands once round the pool.
+- People on chairs sit in the middle of the seat with their backs to the chair's back.
