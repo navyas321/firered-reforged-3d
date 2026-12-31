@@ -556,6 +556,8 @@ pub struct Emitter {
     pub places: Vec<Place>,
     /// Brilliant Diamond: `places`' steps are a life's, not a frame's.
     pub places_by_life: bool,
+    /// Brilliant Diamond, a sheet of cells: `places` are laid on the place in the whole sheet, the cell already in it.
+    pub places_on_sheet: bool,
     /// Let's Go, a shifting card: where its third picture lies (its first two lie by `slide`).
     pub mask: Option<Place>,
     /// Brilliant Diamond: particles a frame where it fires steadily, bursts after the first (`[frame, count]`), and whether it

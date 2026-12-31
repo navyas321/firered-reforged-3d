@@ -56,10 +56,16 @@ fn water_share(at: vec3<f32>) -> f32 {
 
 // The card's corner turned by minus `angle` about its middle, before a picture is laid on it.
 fn turned(uv: vec2<f32>, angle: f32) -> vec2<f32> {
-    if (angle == 0.0) {
-        return uv;
+    // places.w: a sheet of cells whose game lays the pictures' turn, times and slide on the place in the whole sheet, the cell already
+    // in it (Brilliant Diamond's particle program): the card's place goes into the cell first, and `read_laid` reads one cell.
+    var at = uv;
+    if (p.places.w > 0.5) {
+        at = p.cell.xy + uv * p.cell.zw;
     }
-    let c = vec2<f32>(uv.x - 0.5, 0.5 - uv.y);
+    if (angle == 0.0) {
+        return at;
+    }
+    let c = vec2<f32>(at.x - 0.5, 0.5 - at.y);
     let t = vec2<f32>(cos(angle) * c.x + sin(angle) * c.y, cos(angle) * c.y - sin(angle) * c.x);
     return vec2<f32>(0.5 + t.x, 0.5 - t.y);
 }
@@ -98,7 +104,11 @@ fn sheet_place(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>, cell: vec4<f32>) 
 // jump ask for the picture's smallest level.
 fn read_laid(t: texture_2d<f32>, s: sampler, uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>, cell: vec4<f32>) -> vec4<f32> {
     let at = uv * lie.xy + lie.zw;
-    return textureSampleGrad(t, s, sheet_place(uv, lie, wrap, cell), dpdx(at) * cell.zw, dpdy(at) * cell.zw);
+    var read = cell;
+    if (p.places.w > 0.5) {
+        read = vec4<f32>(0.0, 0.0, 1.0, 1.0);
+    }
+    return textureSampleGrad(t, s, sheet_place(uv, lie, wrap, read), dpdx(at) * read.zw, dpdy(at) * read.zw);
 }
 
 // A card's own place, held inside the card: at its edge a pixel whose centre lies outside the triangle reads a place past 0 to 1,

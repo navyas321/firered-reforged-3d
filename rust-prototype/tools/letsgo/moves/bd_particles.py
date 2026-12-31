@@ -1466,8 +1466,6 @@ def moving_forms(bundles, material, tree, floats, steers, first, name, wrap, apa
     said = places_of(steers)
     if not any(said[k].get(a) for k in (0, *joined, *held) for a in MOVES_PICTURE):
         return None
-    if (sheet.get('enabled') and (sheet.get('tilesX', 1), sheet.get('tilesY', 1)) != (1, 1)):
-        return 'unread'                                     # the player lays a sheet's pictures over the whole sheet, not its cell
     rides = all(said[k].get(a) == said[0].get(a) for k in joined for a in RIDES)
     wraps_of = lambda k: [WRAP_WORDS[w] for w in placing(envs['_Texture%d' % k], bundles.ref(material, envs['_Texture%d' % k]['m_Texture']).read())[2]]
     if rides:
@@ -1488,6 +1486,10 @@ def moving_forms(bundles, material, tree, floats, steers, first, name, wrap, apa
             return 'unread'
         others, slots = joined, joined
     out = {'texture': (name, first), 'places': [said[0]] + [said[k] for k in slots], 'wraps': [[WRAP_WORDS[w] for w in wrap]] + [wraps_of(k) for k in slots], 'apart': []}
+    # On a sheet of cells the game's program lays all of it on the place in the whole sheet, the cell already in that place
+    # (FxSystem/Particle, the vertex program): the pictures' places are not the cell's own.
+    if sheet.get('enabled') and (sheet.get('tilesX', 1), sheet.get('tilesY', 1)) != (1, 1):
+        out['on_sheet'] = True
     for k in slots:
         one = apart_of(bundles, material, tree, floats, k)
         if not one:
@@ -1973,6 +1975,8 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             made['places_by_life'] = True
         if picture and moving and moving != 'unread' and fires(made):
             made['places'], made['wraps'], made['places_by_life'] = moving['places'], moving['wraps'], True
+            if moving.get('on_sheet'):
+                made['places_on_sheet'] = True
         if picture and t['m_GameObject']['m_PathID'] in pushes:
             made.update(pushes[t['m_GameObject']['m_PathID']])
             made['unread'] = [u for u in made.get('unread', ()) if u != 'picture scroll']
