@@ -8654,8 +8654,12 @@ mod map_load_tests {
             free_prev: None,
             world: world.clone(),
             game,
-            accumulator: 0.,
+            displayed: Default::default(),
             blend: false,
+            ticks: 0,
+            accumulator: 0.,
+            controls: Default::default(),
+            moving: false,
             dirty: false,
         };
         simulation.game.map = place.clone();
