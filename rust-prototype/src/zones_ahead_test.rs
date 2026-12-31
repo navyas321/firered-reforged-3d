@@ -90,3 +90,42 @@ fn a_zone_read_on_the_walk_up_is_not_read_again_on_the_crossing() {
     assert_eq!(kept.placed.len(), 1, "read again on the crossing");
     assert!(take_read(&mut reads, &dir, "next", Default::default(), None).is_some_and(|r| r.placed.is_empty()), "taken once; then read from disk");
 }
+
+/// BUG-24511ded, the black through a door: the people of the room behind it were first asked under the black, and the darkness held for
+/// their models (up to 2 s). Their files are asked on the walk up, with the room's.
+#[test]
+fn the_people_behind_a_door_are_among_what_is_asked_on_the_walk_up() {
+    let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+    let door = world.map("pallet").warps.iter().find(|w| w.to_indoor == Some(true) && !world.map(&w.map).npcs.is_empty()).expect("a house with people").clone();
+    let keys = people_keys(&world, &door.map);
+    assert!(!keys.is_empty(), "nobody's model is asked for {}", door.map);
+}
+
+/// (a warp's own frames: what was asked stands until the arrival is drawn)
+#[test]
+fn what_was_asked_ahead_is_not_let_go_while_the_new_place_is_not_drawn() {
+    let dir = firered_native_prototype::TestPath::new(format!("zone-dirty-{}", firered_native_prototype::test_run_id()));
+    std::fs::create_dir_all(dir.join("world").join("models")).unwrap();
+    let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+    let door = world.map("pallet").warps.iter().find(|w| w.to_indoor == Some(true)).expect("a house in Pallet").clone();
+    for zone in ["pallet", door.map.as_str()] {
+        std::fs::write(dir.join("world").join("models").join(format!("{zone}.glb")), b"fixture").unwrap();
+    }
+    for map in world.maps.iter_mut().filter(|m| m.id == "pallet" || m.id == door.map) {
+        map.heights = vec![0.; map.width() * map.height()];
+    }
+    let (mut app, _dir) = five_frames_of(world, "pallet", Default::default(), dir);
+    app.init_resource::<ZonesAhead>().add_systems(Update, ask_zones_ahead);
+    app.world_mut().resource_mut::<crate::Simulation>().game.position = firered_native_prototype::Cell(door.at.0, door.at.1 + 2);
+    let asked = (0..2000).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        app.update();
+        !app.world().resource::<ZonesAhead>().held.is_empty()
+    });
+    assert!(asked);
+    let mut sim = app.world_mut().resource_mut::<crate::Simulation>();
+    sim.game.position = firered_native_prototype::Cell(0, 0);
+    sim.dirty = true;
+    app.update();
+    assert!(!app.world().resource::<ZonesAhead>().held.is_empty(), "let go before the rebuild took it");
+}
