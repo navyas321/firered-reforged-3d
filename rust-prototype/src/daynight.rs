@@ -599,9 +599,9 @@ mod room_light_tests {
 /// The share of full light a cave is drawn at: measured on Let's Go's own captures of Mt. Moon 1F and B2F (no file of its gives it).
 pub const CAVE_LEVEL: f32 = 0.3;
 
-/// The level of a dim cave under its black haze (haze.json: clear to 8 cells from the eye, black at 17): the haze takes a third at
-/// RED's depth, 11 cells, so 0.3 x (17 - 8) / (17 - 11) leaves him lit as CAVE_LEVEL lit him, the floor before him lighter and the
-/// floor behind him darker, as Let's Go's caves are (BUG-5e1a7c86).
+/// The level of a dim cave under its black haze (haze.json: clear to 8 cells of depth, black at 19, the picture's top edge at
+/// 18): the haze takes a third at RED's depth, 11.8 cells, so he is lit 0.295, as CAVE_LEVEL lit him, the floor before him lighter
+/// and the floor behind him darker, as Let's Go's caves are (BUG-5e1a7c86, D-2352).
 pub const CAVE_CLEAR: f32 = 0.45;
 
 /// The share of full light of a place: `said` is its zone file's `light_level`, which marks a dim place (the amount is the game's),
@@ -625,9 +625,9 @@ mod place_tests {
         use super::{place_level, CAVE_CLEAR, CAVE_LEVEL};
         assert_eq!(place_level(Some(0.3), true, false, false), CAVE_LEVEL);
         assert_eq!(place_level(Some(0.05), true, false, false), CAVE_LEVEL);      // the file's amount is not used
-        // (under the black haze the light at RED's depth, 11 cells, is still CAVE_LEVEL's: the haze runs from 8 to 17)
+        // (under the black haze the light at RED's depth along the view, 11.8 cells, is as good as CAVE_LEVEL's: the haze runs from 8 to 19)
         assert_eq!(place_level(Some(0.3), true, false, true), CAVE_CLEAR);
-        assert!((CAVE_CLEAR * (17.0 - 11.0) / (17.0 - 8.0) - CAVE_LEVEL).abs() < 0.005);
+        assert!((CAVE_CLEAR * (19.0 - 11.8) / (19.0 - 8.0) - 0.295).abs() < 0.001 && (0.295 - CAVE_LEVEL).abs() < 0.01);
         for hazed in [false, true] {
             assert_eq!([place_level(Some(0.3), false, false, hazed), place_level(None, true, false, hazed), place_level(Some(1.0), true, false, hazed), place_level(Some(0.3), true, true, hazed)], [1.0; 4]);
         }

@@ -94,6 +94,28 @@ mod tests {
         w
     }
 
+    /// BUG-5e1a7c7b: north to VIRIDIAN's PC from the west half of its cell, he stopped on the counter's corner and A said nothing. One
+    /// arrow held against a corner that covers less than half of him takes him round it; a wall before his own middle does not.
+    #[test]
+    fn a_corner_that_covers_less_than_half_of_him_is_walked_round() {
+        let mut w = open();
+        for m in w.maps.iter_mut().filter(|m| m.id == "pallet") {
+            let i = m.index(Cell(10, 9));
+            m.cells[i] = 0x3400;
+        }
+        let walk = |x: f32, cell: i32| {
+            let mut g = Game::new(&w, "pallet");
+            g.position = Cell(cell, 10);
+            let mut c = Controller::new(&g);
+            c.position = [x, 10.];
+            advance(&mut c, &mut g, &w, [0., -1.], 60);
+            c.position
+        };
+        let round = walk(10.625, 11);
+        assert!(round[1] < 8.9 && (10.7..=11.01).contains(&round[0]), "{round:?}");
+        let held = walk(10.4, 10);
+        assert!(held[1] > 9.6 && held[0] == 10.4, "the wall is before his middle: {held:?}");
+    }
     /// The grid's step has the free walk's rule: a frame without the arrow is its release.
     #[test]
     fn on_the_grid_the_arrow_still_held_from_a_ladder_does_not_take_him_back() {
@@ -714,6 +736,27 @@ fn facing(v: [f32; 2]) -> Cell {
     }
 }
 
+/// A corner that covers less than half of him (his own lane goes on) is walked round with the one arrow held, as in Let's Go
+/// (BUG-5e1a7c7b): where he stands this sub-step, drawn toward the lane's middle. `axis`, `amount`: the step the corner stopped.
+fn round_corner(world: &World, map: &str, p: [f32; 2], axis: usize, v: [f32; 2], amount: f32, elevation: u8) -> Option<[f32; 2]> {
+    let side = 1 - axis;
+    let lane = cell(p);
+    let mut d = [0; 2];
+    d[axis] = amount.signum() as i32;
+    let mut to = p;
+    to[side] += ([lane.0, lane.1][side] as f32 - p[side]).clamp(-amount.abs(), amount.abs());
+    let mut middle = p;
+    middle[side] = [lane.0, lane.1][side] as f32;
+    let mut on = middle;
+    on[axis] += amount;
+    (v[side].abs() <= v[axis].abs() * 0.4
+        && to != p
+        && collision(world, map, lane, elevation, Cell(d[0], d[1])) == Collision::None
+        && clear(world, map, middle, on, elevation)
+        && clear(world, map, p, to, elevation))
+    .then_some(to)
+}
+
 /// Circle against original solid cells and static NPCs, including neighbouring maps.
 pub fn clear(world: &World, map: &str, from: [f32; 2], p: [f32; 2], elevation: u8) -> bool {
     let center = cell(p);
@@ -1136,8 +1179,13 @@ impl Controller {
                         continue;
                     }
                 }
-                if !clear(world, &game.map, self.position, next, if skim { 0 } else { game.collision_elevation(world) }) {
-                    blocked |= facing(vector) == d;
+                let at = if skim { 0 } else { game.collision_elevation(world) };
+                if !clear(world, &game.map, self.position, next, at) {
+                    if let Some(round) = round_corner(world, &game.map, self.position, axis, vector, amount, at) {
+                        self.position = round;
+                    } else {
+                        blocked |= facing(vector) == d;
+                    }
                     continue;
                 }
                 if let Some((id, q)) = world.destination(&game.map, next_cell) {

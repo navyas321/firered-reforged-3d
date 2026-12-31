@@ -1180,8 +1180,9 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
                         .unwrap_or(1)
                 };
                 // BattleScriptFirstChargingTurn prints an empty string, then plays, then says its line: the box is empty for the play
-                // (BUG-5e1a7c0e: SANDSLASH dug under the line of the turn ahead of it).
-                if *charging && *plays {
+                // (BUG-5e1a7c0e: SANDSLASH dug under the line of the turn ahead of it). BIDE's first turn is not that script: its
+                // own line stands while it plays.
+                if *charging && *plays && move_id != "MOVE_BIDE" {
                     beats.push(Beat::Line(String::new()));
                 }
                 beats.push(Beat::MoveLook {
@@ -7187,6 +7188,9 @@ RATTATA") } else { name.to_string() };
         let beats = play(true);
         assert!(matches!((&beats[0], &beats[1]), (Beat::Line(l), Beat::MoveLook { charging: true, .. }) if l.is_empty()), "{beats:?}");
         assert!(!play(false).iter().any(|b| matches!(b, Beat::Line(_))), "the second turn keeps the line of the move");
+        let bide = ShowEvent::AttackAnimation { side: 0, target: 1, move_id: "MOVE_BIDE".into(), class: AttackClass::Physical, at_self: true, plays: true, charging: true, turn: 0 };
+        let beats = turn_beats(&[bide], false, "", true);
+        assert!(!beats.iter().any(|b| matches!(b, Beat::Line(_))), "BattleScript_EffectBide clears no box: {beats:?}");
     }
 
     /// WS-3: each kind of event becomes the beat its rule names; a miss or a move with no effect shows no clip.

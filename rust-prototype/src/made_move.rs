@@ -1133,7 +1133,12 @@ impl Stood {
     }
 
     fn of(&self, s: &Step) -> Option<Anchor> {
-        self.at.get(&(s.at.to_bits(), s.who, s.node)).copied()
+        self.held_at(s.at, s.who, s.node)
+    }
+
+    /// The place a record of `frame` took for the Pokemon's point, if one did.
+    pub fn held_at(&self, frame: f32, who: usize, node: u32) -> Option<Anchor> {
+        self.at.get(&(frame.to_bits(), who, node)).copied()
     }
 }
 
@@ -1171,16 +1176,11 @@ pub fn shot_size(anchor: &dyn Fn(usize, u32) -> Anchor, who: usize) -> f32 {
     anchor(who.min(1), SIZE | SHOT).pos[1]
 }
 
-/// What a particle set or a model is times where the file sizes it by the body (`by_size`): the Pokemon's battle size, no more than 1
-/// (D-2066's cap, over the file's own measure: a small body shrinks an effect, a large one does not enlarge it). The camera takes the
-/// drawn height, whole.
+/// What a particle set or a model is times where the file sizes it by the body (`by_size`): the same figure as a sized shot's
+/// (`made_play::shot_measure`), however large (D-2347: one figure for shot and effect puts Let's Go's SWORDS DANCE where it is).
 fn effect_size(anchor: &dyn Fn(usize, u32) -> Anchor, who: usize) -> f32 {
-    anchor(who.min(1), SIZE | BATTLE).pos[1].min(1.)
+    anchor(who.min(1), SIZE | BATTLE).pos[1]
 }
-/// DIG's own earth sets (move 91): they follow the whole battle size, up as well as down, where `effect_size` holds every other
-/// set to 1. No word of the file tells them apart, so they are named. Real frames: Let's Go's heap is about 1.4 times GOLEM's
-/// width and about 1.5 of CLEFAIRY's heights (D-2298).
-const DIGS_EARTH: &str = "ew091_";
 /// The game's number for the mouth.
 const MOUTH: u32 = 2;
 /// A trainer's waist, in the game's units (Brilliant Diamond places the far point of the ball's light at 120).
@@ -1197,6 +1197,9 @@ pub struct Shot {
     /// `eye` and `look` are offsets from the battle's own view, in that view's axes (x to its right, y up, z away from what it looks
     /// at); `who` and `node` say nothing.
     pub own: bool,
+    /// The frame of this shot where a place record names the same Pokemon and point in it: the two hang on the one place taken
+    /// then (D-2347, `made_play::hung`).
+    pub twin: Option<f32>,
 }
 
 /// Let's Go's thin dark tint behind the Pokemon falls from the sky: SWORDS DANCE's red is near black at the top and leaves the walls
@@ -2128,11 +2131,16 @@ impl Made {
     /// Each camera the file places by a Pokemon or a standing place, with the other camera of its pair.
     pub fn cuts(&self) -> Vec<(Shot, Option<Shot>)> {
         let of = |s: &Step| match s.what.as_str() {
-            "camera_to" => Some(Shot { who: s.who, node: if s.by_size != 0 { s.node | SIZE } else { s.node }, eye: s.pos, look: s.look, fov: s.fov, own: false }),
-            "camera_spot" => Some(Shot { who: s.spot.min(2) as usize, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false }),
+            "camera_to" => Some(Shot { who: s.who, node: if s.by_size != 0 { s.node | SIZE } else { s.node }, eye: s.pos, look: s.look, fov: s.fov, own: false, twin: self.twin(s) }),
+            "camera_spot" => Some(Shot { who: s.spot.min(2) as usize, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false, twin: None }),
             _ => None,
         };
         self.steps.iter().filter_map(|s| Some((of(s)?, self.pair.iter().find(|o| o.what == s.what && o.at == s.at).and_then(&of)))).collect()
+    }
+
+    /// The frame of the shot `s` where a place record names the same Pokemon and point in it (`Shot::twin`).
+    fn twin(&self, s: &Step) -> Option<f32> {
+        self.steps.iter().any(|p| p.what.ends_with("_place") && (p.who, p.node, p.at) == (s.who, s.node, s.at)).then_some(s.at)
     }
 
     /// The metres the target stands raised at `frame` while the move lets it off the ground: a view or a model placed by it then is
@@ -2140,8 +2148,7 @@ impl Made {
     /// globe: from the ground it was at the eye's height, and out of the picture.
     fn carried(&self, frame: f32) -> f32 {
         let off = self.steps.iter().filter(|s| s.what == "float" && s.who == 1 && s.at <= frame).last().is_some_and(|s| s.on != 0);
-        // Two bodies on one ground line (WATERFALL) keep their view and their models on the ground (design/seismic-toss-design-1231.md B4).
-        if !off || self.one_ground_line().is_some() {
+        if !off {
             return 0.;
         }
         self.stage(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).offset[1][1].max(0.)
@@ -2176,9 +2183,9 @@ impl Made {
                 continue;
             }
             let to = match s.what.as_str() {
-                "camera_to" => Some(Shot { who: s.who, node: if s.by_size != 0 { s.node | SIZE } else { s.node }, eye: s.pos, look: s.look, fov: s.fov, own: false }),
+                "camera_to" => Some(Shot { who: s.who, node: if s.by_size != 0 { s.node | SIZE } else { s.node }, eye: s.pos, look: s.look, fov: s.fov, own: false, twin: self.twin(s) }),
                 // From a standing place: the user's (0), the target's (1), between them (2), by the place's own node.
-                "camera_spot" => Some(Shot { who: s.spot.min(2) as usize, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false }),
+                "camera_spot" => Some(Shot { who: s.spot.min(2) as usize, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false, twin: None }),
                 "camera_reset" => None,
                 // Beside (or instead of) the camera before it. With none before it, a place beside is beside the battle's own (a
                 // reading: the axes taken are the user's); a place instead of it says nothing we can place.
@@ -2187,7 +2194,7 @@ impl Made {
                         let beside = |a: [f32; 3], b: [f32; 3]| if s.relative != 0 { std::array::from_fn(|i| a[i] + b[i]) } else { b };
                         Some(Shot { eye: beside(was.eye, s.pos), look: beside(was.look, s.look), fov: if s.fov > 0. { s.fov } else { was.fov }, ..was })
                     }
-                    None if s.relative != 0 => Some(Shot { who: 0, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: true }),
+                    None if s.relative != 0 => Some(Shot { who: 0, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: true, twin: None }),
                     None => continue,
                 },
                 _ => continue,
@@ -2527,8 +2534,17 @@ impl Made {
                     let lifted = aloft[who] || self.steps.iter().any(|f| f.what == "float" && f.who.min(1) == who && f.at == s.at && f.on != 0);
                     let up = if lifted { (dest[1] - home[1]) * part } else if s.what == "move_to" && on_ground_node(s.node) { s.offset[1] * UNIT * part } else { 0. };
                     let mut to = [(dest[0] - home[0]) * part, up, (dest[2] - home[2]) * part];
+                    // A body moved toward itself goes that far from where it stands, not from its own spot (D-2350: TAIL WHIP's
+                    // +30, +5, -35 ended 35 cm under the ground; a step after one to the foe goes on from there).
+                    let own = s.what == "move_to" && s.toward.min(1) == who && s.node == 0;
+                    if own {
+                        let by = Anchor { pos: [0.; 3], yaw: anchor(who, 0).yaw }.place(s.offset);
+                        let rises = lifted || on_ground_node(s.node);
+                        to = std::array::from_fn(|i| out.offset[who][i] + if i != 1 || rises { by[i] * part } else { 0. });
+                    }
                     // On the one ground line, the user's own spot is the foe's ground point.
-                    if who == 0 && ride_from.is_some_and(|at| s.at >= at) && (s.what == "move_pos" || s.toward.min(1) == 0) {
+                    // (a step from where the body stands has that line in it already)
+                    if !own && who == 0 && ride_from.is_some_and(|at| s.at >= at) && (s.what == "move_pos" || s.toward.min(1) == 0) {
                         let foe = anchor(1, 0).pos;
                         (to[0], to[2]) = (to[0] + foe[0] - home[0], to[2] + foe[2] - home[2]);
                     }
@@ -3114,9 +3130,7 @@ impl Made {
     /// What a place record's set or model and its offset are times. By its body where the file says so (`effect_size`); else, in a
     /// Let's Go file, by how much larger we draw the body than Let's Go's battle does, its metres being for that one (BUG-5e1a7ba6).
     fn measure(&self, p: &Step, stood: &Stood, anchor: &dyn Fn(usize, u32) -> Anchor) -> f32 {
-        if p.by_size != 0 && self.steps.iter().any(|s| s.what == "particle" && s.handle == p.handle && s.file.starts_with(DIGS_EARTH)) {
-            anchor(p.who.min(1), SIZE | BATTLE).pos[1]
-        } else if p.by_size != 0 {
+        if p.by_size != 0 {
             effect_size(anchor, p.who)
         } else {
             stood.beside.filter(|_| self.lets_go()).map_or(1., |b| b[p.who.min(1)])
@@ -6610,6 +6624,40 @@ mod tests {
         assert_eq!(m.clips(0, 100.), [None, None]);
     }
 
+    /// BUG (films-tailwhip-rattata-125.jpg, D-2350): TAIL WHIP's up, up and down sum to nothing, each from where the body is.
+    #[test]
+    fn a_body_moved_toward_itself_goes_from_where_it_stands() {
+        let m = Made::parse(r#"{"format":1,"move":{"rate":60,"end":90,"steps":[
+            {"at":6,"to":20,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,30,0]},
+            {"at":21,"to":27,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,5,0]},
+            {"at":34,"to":50,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,-35,0]}]},"files":{}}"#)
+            .expect("the made-up move reads");
+        let anchor = |who: usize, _: u32| Anchor { pos: [0., 0., if who == 0 { 1. } else { -2. }], yaw: 0. };
+        for frame in 0..90 {
+            let up = m.stage(frame as f32, anchor).offset[0][1];
+            assert!((-1e-4..=0.3501).contains(&up), "frame {frame}: {up}");
+        }
+        assert!((m.stage(30., anchor).offset[0][1] - 0.35).abs() < 1e-4);
+        assert!(m.stage(60., anchor).offset[0][1].abs() < 1e-4);
+    }
+
+    /// BODY SLAM's steps: up, onto the foe, and up again from there (D-2350).
+    #[test]
+    fn a_step_of_its_own_after_one_to_the_foe_goes_on_from_the_foe() {
+        let m = Made::parse(r#"{"format":1,"move":{"rate":60,"end":181,"steps":[
+            {"at":34,"to":34,"do":"float","who":0,"on":1},
+            {"at":34,"to":49,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,800,0]},
+            {"at":51,"to":77,"do":"move_to","who":0,"toward":1,"node":0,"offset":[0,0,0]},
+            {"at":132,"to":146,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,400,0]},
+            {"at":181,"to":181,"do":"move_back","who":0}]},"files":{}}"#)
+            .expect("the made-up move reads");
+        let anchor = |who: usize, _: u32| Anchor { pos: [0., 0., if who == 0 { 1. } else { -2. }], yaw: 0. };
+        assert!((m.stage(49., anchor).offset[0][1] - 8.).abs() < 1e-3);
+        let at = m.stage(146., anchor).offset[0];
+        assert!((at[1] - 4.).abs() < 1e-3 && (at[2] + 3.).abs() < 1e-3, "over the foe, {at:?}");
+        assert_eq!(m.stage(181., anchor).offset[0], [0.; 3]);
+    }
+
     #[test]
     fn two_moves_of_one_body_each_go_along_their_own_axes() {
         // A jump: one step along the ground, one up, at once. The second leaves the first's way alone.
@@ -7146,9 +7194,10 @@ mod tests {
         assert!((high(120.) - high(140.) - 3.5).abs() < 0.05, "{} {}", high(120.), high(140.));
     }
 
-    /// WATERFALL says the same words as SEISMIC TOSS, but its two bodies stand on one ground line: its view stays on the ground.
+    /// WATERFALL says the same words as SEISMIC TOSS, and its eye rises with the foe it lifts, though its two bodies stand on one
+    /// ground line (BUG-5e1a7c38, D-2341): on the ground, the eye saw the foe at the picture's top.
     #[test]
-    fn a_move_of_one_ground_line_keeps_its_view_on_the_ground() {
+    fn a_move_of_one_ground_line_lifts_its_view_with_the_foe() {
         let m = Made::parse(
             r#"{"format":1,"move":{"rate":60,"end":60,"steps":[
                 {"at":2,"to":2,"do":"background","visible":0},
@@ -7159,7 +7208,7 @@ mod tests {
                 {"at":25,"to":40,"do":"camera_to","who":1,"node":4,"pos":[0,300,300],"look":[0,0,0]}]},"files":{}}"#,
         )
         .expect("the made-up move reads");
-        assert_eq!(m.camera(30.).lift, [0., 0.]);
+        assert!((m.camera(30.).lift[1] - 5.).abs() < 0.05, "{:?}", m.camera(30.).lift);
     }
 
     /// Diamond's enableElem on a set's place: EARTH POWER's rocks take the foe's place across and along, not its height.
@@ -9172,24 +9221,21 @@ mod by_size_tests {
             let across = 1.03 * heap("ew091_in_ground.ptcl", battle) / one;
             assert!((across - 1.03 * battle).abs() < 1e-3, "{battle}: {across} m");
         }
-        assert!((heap("ew094_hit.ptcl", 1.46) - heap("ew094_hit.ptcl", 1.)).abs() < 1e-4, "another move's set keeps the hold of 1");
     }
 
-    /// Where the file sizes a set by the body, a small body shrinks it and a large one does not enlarge it: the factor is the dex
-    /// height, no more than 1 (D-2066, a READING from four measured cases: DARK PULSE's pool on PERSIAN-ALOLA 1.1 m and GENGAR 1.5 m,
-    /// HARDEN's stars on METAPOD 0.7 m and KINGLER 1.3 m; 102 steps in 52 moves set it on a particle set, 34 in 12 on a model).
+    /// BUG-5e1a7bb2 (D-2347): what the file sizes by the body takes the shot's own measure, however large, its offset too.
     #[test]
-    fn a_large_body_does_not_enlarge_a_part_and_a_small_one_shrinks_it() {
-        let of = |tall: f32, flag: u32| {
+    fn a_large_body_enlarges_a_sized_part() {
+        let of = |measure: f32, flag: u32| {
             made(&format!(r#"{{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":5,"pos":[0,0,200],"by_size":{flag}}}"#))
-                .sprites(10., move |who, node| if node & SIZE != 0 { Anchor { pos: [0., tall, 0.], yaw: 0. } } else { anchor(who, node) })
+                .sprites(10., move |who, node| if node & SIZE != 0 { Anchor { pos: [0., measure, 0.], yaw: 0. } } else { anchor(who, node) })
                 .remove(0)
         };
         let plain = of(1.5, 0);
-        for (tall, factor) in [(1.5, 1.0), (1.3, 1.0), (0.7, 0.7)] {
-            let sized = of(tall, 1);
-            assert!((sized.size[0] - plain.size[0] * factor).abs() < 1e-4, "{tall}: {} of {}", sized.size[0], plain.size[0]);
-            assert!((sized.pos[2] - (6. + 2. * factor)).abs() < 1e-4, "{tall}: {}", sized.pos[2]);
+        for measure in [1.75_f32, 1.30, 0.53] {
+            let sized = of(measure, 1);
+            assert!((sized.size[0] - plain.size[0] * measure).abs() < 1e-4, "{measure}: {} of {}", sized.size[0], plain.size[0]);
+            assert!((sized.pos[2] - (6. + 2. * measure)).abs() < 1e-4, "{measure}: {}", sized.pos[2]);
         }
     }
 
