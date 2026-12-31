@@ -402,6 +402,33 @@ fn stage_scenes<'a>(stages: &'a Stages, name: &str, set: FarSet) -> impl Iterato
         .chain(stages.sky.iter().filter(move |_| outdoor))
 }
 
+/// The arena a battle of this place stands in: a made zone's by its ground, an old map's by battle.json; None: the far set.
+fn place_arena(stages: &Stages, id: &str, map: Option<&firered_native_prototype::Map>, cell: usize, surfing: bool) -> Option<String> {
+    match map {
+        Some(map) if !map.heights.is_empty() => made_arena(map, cell, surfing, |n| stages.files.contains_key(n)),
+        _ if map.map_or(FarSet::Outdoor, far_set) != FarSet::Outdoor => None,
+        _ => Some(stages.by_map.get(id).cloned().unwrap_or_else(|| "btl_N_grass".into())),
+    }
+}
+
+/// Every file a battle of this place may put on the screen: what the warm-up draws ahead.
+fn place_scenes(stages: &Stages, id: &str, map: Option<&firered_native_prototype::Map>, cell: usize, surfing: bool) -> Vec<String> {
+    let set = map.map_or(FarSet::Outdoor, far_set);
+    let mut files: Vec<String> = place_arena(stages, id, map, cell, surfing).iter().flat_map(|name| stage_scenes(stages, name, set).cloned()).collect();
+    // (on the world of a made place only the ground kind's far ring stands round the spot)
+    if let Some(map) = map.filter(|map| !map.heights.is_empty() && set == FarSet::Outdoor) {
+        if let Some(ring) = made_arena(map, cell, false, |n| stages.far.contains_key(n)).and_then(|name| stages.far.get(&name)) {
+            if !files.contains(ring) {
+                files.push(ring.clone());
+            }
+        }
+    }
+    files
+}
+
+#[path = "arena_warm.rs"]
+pub(super) mod arena_warm;
+
 pub(super) fn enabled(p: &Preferences, stages: &Stages) -> bool {
     p.battle_3d && !stages.files.is_empty()
 }
@@ -1048,11 +1075,8 @@ pub(super) fn update(
         let map = s.world.maps.iter().find(|m| m.id == s.game.map);
         let set = if screen.film.is_some() { FarSet::Outdoor } else { map.map_or(FarSet::Outdoor, far_set) };
         // A made zone's arena is chosen by the place, an old map's by battle.json; None: the far set.
-        let arena = match map {
-            Some(map) if !map.heights.is_empty() => made_arena(map, s.game.position.1 as usize * map.width() + s.game.position.0 as usize, s.game.surf.is_some(), |n| stages.files.contains_key(n)),
-            _ if set != FarSet::Outdoor => None,
-            _ => Some(stages.by_map.get(&s.game.map).cloned().unwrap_or_else(|| "btl_N_grass".into())),
-        };
+        let here = map.map_or(0, |map| s.game.position.1 as usize * map.width() + s.game.position.0 as usize);
+        let arena = place_arena(&stages, &s.game.map, map, here, s.game.surf.is_some());
         let arena = arena_named(screen.film.is_some(), arena);
         state.behind = arena.as_ref().filter(|name| set == FarSet::Cave && name.starts_with("btl_N_cave")).and_then(|name| stages.far.get(name))
             .and_then(|file| std::fs::read(super::models::asset_root().join(file)).ok()).and_then(|bytes| wall_colour(&bytes));
@@ -4258,11 +4282,27 @@ fn late_line(late: &[String], waited: f32) -> String {
     format!("[battle] the cover has waited {waited:.0} s for: {}", late.join(", "))
 }
 
+/// What a late part is called in the line of the cover's lift: a file by its name would fill the line.
+fn held_for(late: &str) -> &str {
+    if late.ends_with("(not in the world yet)") {
+        "scenes not in the world yet"
+    } else if late == "a battler's model" {
+        late
+    } else {
+        late.strip_prefix("the ").unwrap_or("files")
+    }
+}
+
+/// The log's line when the cover lifts: how long it held and for what, so a plain start tells the figure.
+fn held_line(secs: f32, kinds: &[String]) -> String {
+    format!("[battle] the cover held {secs:.1} s: {}", kinds.join(", "))
+}
+
 /// Holds the reveal of the stage until every scene of it, and of the field it stands on, is in, made, given its materials and able
 /// to be drawn. Only a piece that has FAILED is passed over, and the log names it: a battle never waits for a file that will not
 /// come. (A limit of ten seconds lifted the cover over a lawn whose pipelines were still being made, and a turn was played on it.)
 #[allow(clippy::too_many_arguments)]
-pub(super) fn hold_reveal(parts: Query<(&SceneRoot, Option<&bevy::scene::SceneInstance>), With<StagePart>>, field: Query<(&SceneRoot, Option<&bevy::scene::SceneInstance>), OwnField>, server: Res<AssetServer>, scenes: Res<Assets<Scene>>, drawn: Option<Res<super::scenery_loaded::SceneryLoaded>>, time: Option<Res<Time<Real>>>, mut waited: Local<f32>, mut said: Local<bool>, mut failed_said: Local<Vec<AssetId<Scene>>>, mut director: ResMut<super::battle_director::Director>,
+pub(super) fn hold_reveal(parts: Query<(&SceneRoot, Option<&bevy::scene::SceneInstance>), With<StagePart>>, field: Query<(&SceneRoot, Option<&bevy::scene::SceneInstance>), OwnField>, server: Res<AssetServer>, scenes: Res<Assets<Scene>>, drawn: Option<Res<super::scenery_loaded::SceneryLoaded>>, time: Option<Res<Time<Real>>>, mut waited: Local<f32>, mut said: Local<bool>, mut failed_said: Local<Vec<AssetId<Scene>>>, mut held: Local<(f32, Vec<String>)>, mut director: ResMut<super::battle_director::Director>,
     (plain, parents, stage): (super::scenery_loaded::UnswappedMeshes, Query<&ChildOf>, Query<(), With<StagePart>>), battlers: Query<&super::models::Character>,
     (spawner, pipelines): (Option<Res<bevy::scene::SceneSpawner>>, Option<Res<super::title_gate::PipelinesIdle>>),
     (dressed, fields, images): (Query<(Entity, &MeshMaterial3d<super::letsgo_material::FieldMaterial>)>, Option<Res<Assets<super::letsgo_material::FieldMaterial>>>, Option<Res<Assets<Image>>>)) {
@@ -4309,8 +4349,19 @@ pub(super) fn hold_reveal(parts: Query<(&SceneRoot, Option<&bevy::scene::SceneIn
         late.extend(battlers.iter().filter(|ch| ch.battle_side().is_some() && !ch.is_trainer() && !ch.ready && !ch.failed).map(|_| "a battler's model".to_string()));
     }
     let room = late.is_empty() && drawn.is_some_and(|d| !d.room_up(&d.map));
-    *waited = if room || !late.is_empty() { *waited + time.map_or(0., |t| t.delta_secs()) } else { 0. };
+    *waited = if room || !late.is_empty() { *waited + time.as_ref().map_or(0., |t| t.delta_secs()) } else { 0. };
     let hold = !late.is_empty() || room && *waited < FIELD_HOLD_MAX;
+    if hold && director.player.under_its_cover() {
+        held.0 += time.as_ref().map_or(0., |t| t.delta_secs());
+        for kind in late.iter().map(|l| held_for(l)).chain(room.then_some("place")) {
+            if !held.1.iter().any(|k| k == kind) {
+                held.1.push(kind.to_string());
+            }
+        }
+    } else if !held.1.is_empty() {
+        info!("{}", held_line(held.0, &held.1));
+        *held = Default::default();
+    }
     if !hold {
         *said = false;
     } else if !*said && *waited >= FIELD_HOLD_SAID && director.player.under_its_cover() {
@@ -7051,3 +7102,31 @@ mod model_piece_view_tests {
 #[cfg(test)]
 #[path = "battle_stage_field_hold_tests.rs"]
 mod field_hold_tests;
+
+#[cfg(test)]
+mod arena_warm_list_tests {
+    use super::*;
+
+    #[test]
+    fn the_cover_s_line_says_the_seconds_and_what_for() {
+        let kinds: Vec<String> = ["the render pipelines", "letsgo/battle/btl_N_cave.glb#Scene0", "a battler's model"].iter().map(|l| held_for(l).to_string()).collect();
+        assert_eq!(held_line(1.42, &kinds), "[battle] the cover held 1.4 s: render pipelines, files, a battler's model");
+        assert_eq!(held_for("x.glb (not in the world yet)"), "scenes not in the world yet");
+    }
+
+    /// MEW's battle stood about five seconds behind the cover for its pipelines: whatever arena a place's battle stands in, each
+    /// of its files is one the warm-up draws while RED walks.
+    #[test]
+    fn every_arena_of_a_place_is_in_the_warm_up_s_list() {
+        let stages = read_stages(&serde_json::json!({ "btl_sky": { "path": "sky.glb" }, "btl_N_grass": { "path": "grass.glb", "far": "ring.glb" },
+            "btl_N_cave": { "path": "cave.glb", "far": "wall.glb" }, "btl_N_indoorB": { "path": "room.glb" } }));
+        for (kind, name, set) in [("MAP_TYPE_ROUTE", "btl_N_grass", FarSet::Outdoor), ("MAP_TYPE_UNDERGROUND", "btl_N_cave", FarSet::Cave), ("MAP_TYPE_INDOOR", "btl_N_indoorB", FarSet::Room)] {
+            let mut map = firered_native_prototype::Map::empty("place", vec![".".into()], firered_native_prototype::Cell(0, 0));
+            (map.map_type, map.indoor, map.heights) = (kind.into(), kind == "MAP_TYPE_INDOOR", vec![0.]);
+            map.arenas = firered_native_prototype::Arenas { names: vec![String::new()], cells: vec![0], water: None, other: Some(name.into()) };
+            let listed = place_scenes(&stages, "place", Some(&map), 0, false);
+            let drawn: Vec<_> = stage_scenes(&stages, name, set).collect();
+            assert!(!drawn.is_empty() && drawn.iter().all(|file| listed.contains(*file)), "{name}: {listed:?}");
+        }
+    }
+}

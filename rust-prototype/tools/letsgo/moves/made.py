@@ -9,6 +9,7 @@ import json
 import multiprocessing
 import math
 import os
+import pathlib
 import re
 import shutil
 import time
@@ -243,6 +244,8 @@ def shifted(e, seen, map_, slots=(), unnamed=()):
     named = lambda s: {'file': 'pictures/%s.png' % s['file'], 'across': s.get('across') or 1, 'down': s.get('down') or 1, 'frames': s.get('frames') or 1}
     e['picture'] = named(seen)
     e['picture']['second'] = named(map_)
+    if e.get('second_places'):      # its program numbers its own slots, and the card's two pictures have just changed places
+        e['second_places'] = sorted(1 - k for k in e['second_places'])
     if all(s.get('wrap') and None not in s['wrap'] for s in (seen, map_)):
         e['picture']['wrap'] = [wraps_of(seen), wraps_of(map_)]
     slide = [list(k) for k in e.get('slide') or [[1.0, 1.0, 0.0, 0.0]] * 2][::-1]
@@ -2384,6 +2387,7 @@ def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
                                  lambda animation: animation_of(waza, animation), lambda source, name: table_picture(waza, source, name, out_dir),
                                  lambda source, material: program_of(waza, source, material, out_dir))
         made['states'] = states_of(made['models'], manifest.get('models', {}))
+        points.turns(made['move'], {name: path.read_bytes() for name, rel in made['models'].items() if (path := pathlib.Path(out_dir, rel)).is_file()}, made['states'])
         before, told = copy.deepcopy(made['files']), with_further(manifest['particles'], further)
         lay(made['files'], infos, out_dir)
         square_ends(made['files'], out_dir)

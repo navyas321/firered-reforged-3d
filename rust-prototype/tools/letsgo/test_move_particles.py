@@ -102,6 +102,33 @@ def test_a_brilliant_diamond_system_gives_the_same_record_in_its_own_frames():
     assert e['size'] == [120.0, 100.0, 80.0] and e['speed'] == 2.0 and e['follows'] is True and 'loop' not in e
 
 
+def test_a_start_size_between_two_curves_is_read():
+    """BUG-5e1a7bea (RAPID SPIN's ribbons all 60): each particle's size is between the two curves, by when it is born; which
+    curve is the higher is read from its values, not its name."""
+    def curve(*keys):
+        return {'m_Curve': [{'time': t, 'value': v} for t, v in keys]}
+    high = curve((0.0, 0.001), (0.07, 0.002), (0.2, 0.006), (0.3, 0.01))
+    low = curve((0.0, 0.001), (0.07, 0.001), (0.2, 0.004), (0.3, 0.006))
+    for first, second in ((high, low), (low, high)):
+        t = system()
+        t['InitialModule'].update(startSize={'minMaxState': 2, 'scalar': 100.0, 'maxCurve': first, 'minCurve': second}, size3D=False)
+        e = bd_particles.emitter('made', t)
+        assert e['size'] == [100.0, 100.0, 100.0] and e['size_random'] == [0.0, 0.0, 0.0]
+        assert [list(k) for k in e['size_birth']] == [[0.0, 0.1], [0.07, 0.2], [0.2, 0.6], [0.3, 1.0]]
+        assert [list(k) for k in e['size_birth_low']] == [[0.0, 0.1], [0.07, 0.1], [0.2, 0.4], [0.3, 0.6]]
+        assert 'start size curve' not in e.get('unread', [])
+
+
+def test_a_mesh_that_cuts_the_faces_turned_from_the_eye_says_so():
+    """BUG-5e1a7bea: `_Cull` 2 draws the near faces alone (RAPID SPIN's far half was drawn twice)."""
+    def of(cull):
+        return bd_particles.emitter('made', system(), material={'_Cull': cull}, renderer={'m_RenderMode': 4})
+    assert of(2.0).get('near') is True and 'inside' not in of(2.0)
+    assert of(1.0).get('inside') is True and 'near' not in of(1.0)
+    assert 'near' not in of(0.0)
+    assert 'near' not in bd_particles.emitter('made', system(), material={'_Cull': 2.0}, renderer={'m_RenderMode': 0})
+
+
 def test_a_fixed_gradient_steps_and_does_not_glide():
     """BUG-5e1a7c4e (GIGA IMPACT's clouds at half their cover): a gradient of mode 1 holds each key's value back to the key
     before it, colour and alpha alike."""
@@ -387,6 +414,14 @@ def test_a_lets_go_emitters_one_second_colour_is_read_where_it_says_something(mo
     e = lg_particles.emitter('made', block(floats=[(0x9b0, 1.0), (0x9b4, 0.25)]))
     assert e['colour_2'] == [[0.0, 1.0, 0.25, 0.0]]
     assert 'colour_2' not in lg_particles.emitter('made', block(floats=[(0x9b0, 1.0), (0x9b4, 1.0), (0x9b8, 1.0)]))     # white: the usual
+
+
+def test_a_lets_go_emitter_that_fires_as_it_travels_says_the_least_and_the_most_way_of_a_frame():
+    """BUG-5e1a7be6, D-2332: TAKE DOWN's hoops, one each 3 units with at most 5 units of way counted a frame."""
+    e = lg_particles.emitter('made', block(bytes_=[(0x7f2, 1)], floats=[(0x824, 3.0), (0x828, 1.0), (0x82c, 5.0)]))
+    assert e['way'] == [1.0, 5.0]
+    assert 'way' not in lg_particles.emitter('made', block(bytes_=[(0x7f2, 1)], floats=[(0x824, 3.0)]))
+    assert 'way' not in lg_particles.emitter('made', block(floats=[(0x828, 1.0), (0x82c, 5.0)]))
 
 
 def test_a_lets_go_emitter_that_fires_as_it_travels_has_its_spacing_and_no_bursts():
