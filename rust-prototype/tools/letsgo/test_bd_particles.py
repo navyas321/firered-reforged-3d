@@ -607,6 +607,21 @@ def test_the_turns_keys_are_drawn_words():
     assert made.lacks({'steps': [{'do': 'particle', 'file': 'f'}], 'unread': []}, {'f': [words]}, {}) == []
 
 
+def test_an_uneven_sphere_is_turned_as_its_shape_is():
+    """BUG-5e1a7c55, PERISH SONG's notes: a sphere sized long in its own y and turned a quarter about x is long ahead, not up."""
+    from test_move_particles import system
+
+    def ball(scale, turn):
+        t = system()
+        t['ShapeModule'] = dict(enabled=True, type=0, radius={'value': 15.0}, radiusThickness=0.15, m_Scale=dict(zip('xyz', scale)), m_Rotation=dict(zip('xyz', turn)))
+        return bd_particles.emitter('made', t)
+
+    e = ball((0.06, 0.3, 0.06), (90.0, 0.0, 0.0))
+    assert (e['shape'], e['radius'], e['tilt']) == ('sphere', [90.0, 450.0, 90.0], [1.5708, 0.0, 0.0])
+    # (a sphere alike in every way is the same however it is turned)
+    assert 'tilt' not in ball((1.0, 1.0, 1.0), (90.0, 0.0, 0.0)) and 'tilt' not in ball((0.06, 0.3, 0.06), (0.0, 0.0, 0.0))
+
+
 def _circle(mode, bursts=(8,)):
     from test_move_particles import constant, system
     t = system()
