@@ -310,7 +310,7 @@ pub(super) struct LgParams {
     /// pane's streak level and size (x there 1: the streak's picture read from the top, OUR READING), w 1 the ball, 2 the pane; zero on
     /// every other material.
     own_law: Vec4,
-    /// 1 on a room's fourth wall (`near_side::FOURTH`), else 0.
+    /// `near_mark`: 1 on the wall the maker adds to a room (`near_side::FOURTH`), 2 on a room's own shell, else 0.
     fourth: f32,
 }
 
@@ -356,17 +356,32 @@ fn fade_bytes(params: FadeParams) -> Vec<u8> {
 }
 
 #[derive(Resource, Clone, bevy::render::extract_resource::ExtractResource)]
-pub(super) struct FadeBuffer(pub Handle<bevy::render::storage::ShaderStorageBuffer>, pub Handle<bevy::render::storage::ShaderStorageBuffer>);
+pub(super) struct FadeBuffer(pub Handle<bevy::render::storage::ShaderStorageBuffer>);
 
-/// The table of the room come into (`near_side::packed`), for the shader; empty until a place with heights is entered.
-#[derive(Resource, Clone, Default, bevy::render::extract_resource::ExtractResource)]
-pub(super) struct NearTable(pub std::sync::Arc<Vec<u32>>);
+/// Whether the player stands in a made room or cave: its added wall goes by where the eye is (`near_side::drawn`), so the eye is
+/// written to the shader there though nothing fades.
+#[derive(Resource, Clone, Copy, Default)]
+pub(super) struct InRoom(pub bool);
 
-impl NearTable {
-    /// Whether a room's rim gives way here.
-    pub(super) fn on(&self) -> bool {
-        self.0.get(2) == Some(&1)
+/// A room's own wall is drawn from behind too, dark there (the owner: "Stay solid"; letsgo_field.wgsl): in the picture only, so that
+/// its shadows and depth are as they were.
+fn back_drawn(descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor) {
+    if !descriptor.vertex.shader_defs.contains(&"PREPASS_PIPELINE".into()) {
+        descriptor.primitive.cull_mode = None;
     }
+}
+
+/// The material's mark (`LgParams.fourth`): 1 the wall the maker adds, 2 a room's own shell, 0 the rest.
+fn near_mark(material: Option<&str>) -> f32 {
+    if is_fourth(material) {
+        return 1.;
+    }
+    // Let's Go's own names of a room's shell: the kind, then its number (`frame01_t011r04`, `wall01_com_fs`, `base_frame01_t008r01`);
+    // furniture is `bm_...`
+    let shell = material.is_some_and(|n| ["wall", "frame", "base", "window", "wood"].iter().any(|kind| {
+        n.strip_prefix(kind).is_some_and(|r| r.trim_start_matches(|c: char| c.is_ascii_lowercase() || c == '_').starts_with(|c: char| c.is_ascii_digit()))
+    }));
+    if shell { 2. } else { 0. }
 }
 
 /// A material of a room's fourth wall.
@@ -383,9 +398,7 @@ impl FromWorld for FadeBuffer {
         // GPU buffer (Bevy 0.17.3 bevy_render storage.rs prepare_asset: create_buffer_with_data on every change), and a material's
         // bind group keeps the buffer it was made with, so the shader would never see the new values.
         buffer.buffer_description.usage = bevy::render::render_resource::BufferUsages::STORAGE | bevy::render::render_resource::BufferUsages::COPY_DST;
-        let mut near = bevy::render::storage::ShaderStorageBuffer::from(firered_native_prototype::near_side::packed(&Default::default()));
-        near.buffer_description.usage = bevy::render::render_resource::BufferUsages::STORAGE | bevy::render::render_resource::BufferUsages::COPY_DST;
-        FadeBuffer(buffers.add(buffer), buffers.add(near))
+        FadeBuffer(buffers.add(buffer))
     }
 }
 
@@ -401,29 +414,12 @@ pub(super) struct FadeUpload;
 impl Plugin for FadeUpload {
     fn build(&self, app: &mut App) {
         use bevy::render::extract_resource::ExtractResourcePlugin;
-        app.init_resource::<FadeLine>().init_resource::<NearTable>()
-            .add_plugins((ExtractResourcePlugin::<FadeLine>::default(), ExtractResourcePlugin::<FadeBuffer>::default(), ExtractResourcePlugin::<NearTable>::default()));
+        app.init_resource::<FadeLine>().init_resource::<InRoom>()
+            .add_plugins((ExtractResourcePlugin::<FadeLine>::default(), ExtractResourcePlugin::<FadeBuffer>::default()));
         if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
-            render.add_systems(bevy::render::Render, (upload_fade, upload_near).in_set(bevy::render::RenderSystems::Prepare));
+            render.add_systems(bevy::render::Render, upload_fade.in_set(bevy::render::RenderSystems::Prepare));
+            render.add_systems(bevy::render::Render, steady_see_through.after(bevy::render::RenderSystems::Queue).before(bevy::render::RenderSystems::PhaseSort));
         }
-    }
-}
-
-/// The room's table into its one GPU buffer, when it is another than the one there.
-fn upload_near(
-    table: Option<Res<NearTable>>,
-    buffer: Option<Res<FadeBuffer>>,
-    gpu: Res<bevy::render::render_asset::RenderAssets<bevy::render::storage::GpuShaderStorageBuffer>>,
-    queue: Res<bevy::render::renderer::RenderQueue>,
-    mut written: Local<Option<std::sync::Arc<Vec<u32>>>>,
-) {
-    let (Some(table), Some(buffer)) = (table, buffer) else { return };
-    if table.0.is_empty() || written.as_ref().is_some_and(|w| std::sync::Arc::ptr_eq(w, &table.0)) {
-        return;
-    }
-    if let Some(on_gpu) = gpu.get(&buffer.1) {
-        queue.write_buffer(&on_gpu.buffer, 0, &table.0.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>());
-        *written = Some(table.0.clone());
     }
 }
 
@@ -480,9 +476,6 @@ pub(super) struct LgExt {
     cloud: Option<Handle<Image>>,
     #[storage(115, read_only)]
     fade: Handle<bevy::render::storage::ShaderStorageBuffer>,
-    /// The room's table (`near_side::packed`), one for every material.
-    #[storage(116, read_only)]
-    near: Handle<bevy::render::storage::ShaderStorageBuffer>,
 }
 
 /// What a field material's pipeline depends on beyond its shader: whether it is an overlay decal (`is_overlay_decal`).
@@ -492,11 +485,13 @@ pub(super) struct LgKey {
     lowered: bool,
     caster: bool,
     sea: bool,
+    /// A room's own wall (`near_mark` 2).
+    shell: bool,
 }
 
 impl From<&LgExt> for LgKey {
     fn from(e: &LgExt) -> Self {
-        LgKey { decal: e.p.flags & F_DECAL != 0, lowered: e.p.flags & F_LOWERED != 0, caster: e.caster, sea: sea_bias(e.p.kind, e.p.flags) != 0. }
+        LgKey { decal: e.p.flags & F_DECAL != 0, lowered: e.p.flags & F_LOWERED != 0, caster: e.caster, sea: sea_bias(e.p.kind, e.p.flags) != 0., shell: e.p.fourth == 2. }
     }
 }
 
@@ -621,9 +616,12 @@ fn only_casts(descriptor: &mut bevy::render::render_resource::RenderPipelineDesc
     }
 }
 
+/// The one shader of the game's read from a file (every other is built in).
+pub(super) const FIELD_SHADER: &str = "shaders/letsgo_field.wgsl";
+
 impl MaterialExtension for LgExt {
     fn fragment_shader() -> ShaderRef {
-        "shaders/letsgo_field.wgsl".into()
+        FIELD_SHADER.into()
     }
 
     fn specialize(
@@ -641,6 +639,9 @@ impl MaterialExtension for LgExt {
         }
         if key.bind_group_data.sea {
             sea_writes_depth(descriptor);
+        }
+        if key.bind_group_data.shell {
+            back_drawn(descriptor);
         }
         if let Some(depth) = descriptor.depth_stencil.as_mut() {
             depth.bias.constant = own_offset(depth.bias.constant);
@@ -1430,6 +1431,7 @@ pub(super) fn swap(
             flags |= F_FOG_SHEET;
         }
         std.depth_bias += soil_bias(kind, std.alpha_mode);
+        std.depth_bias += object_bias(kind, lg["blend5"].as_bool().unwrap_or(false), std.alpha_mode);
         if colour_added_whole {
             std.base_color.set_alpha(0.);
         }
@@ -1457,6 +1459,8 @@ pub(super) fn swap(
         if let Some(e) = ball_emission(lg) {
             std.emissive = e;
         }
+        // (a shell drawn from both sides by its file shows its own back)
+        let mark = Some(near_mark(material_name.map(|n| n.0.as_str()))).filter(|mark| *mark != 2. || std.cull_mode.is_some()).unwrap_or(0.);
         let handle = field.add(FieldMaterial {
             base: std,
             extension: LgExt {
@@ -1489,7 +1493,7 @@ pub(super) fn swap(
                     glass_top: pane(&json).map_or(Vec4::ZERO, |(top, _)| Vec3::from(top).extend(1.)),
                     glass_edge: pane(&json).map_or(Vec4::new(0., 0., 0., if sea_placed(kind, lg, sky) { 1. } else { 0. }), |(_, [min, max, intensity])| Vec4::new(min, max, intensity, 0.)),
                     own_law: own_law(lg),
-                    fourth: f32::from(u8::from(is_fourth(material_name.map(|n| n.0.as_str())))),
+                    fourth: mark,
                 },
                 t0: tex[0].clone(),
                 t1: tex[1].clone(),
@@ -1499,7 +1503,6 @@ pub(super) fn swap(
                 t5: tex[5].clone(),
                 cloud,
                 fade: fade_buffer.0.clone(),
-                near: fade_buffer.1.clone(),
             },
         });
         if kind == KIND_CHAR {
@@ -1591,10 +1594,9 @@ pub(super) fn fade_made_rock(
                             glass_top: Vec4::ZERO,
                             glass_edge: Vec4::ZERO,
                             own_law: Vec4::ZERO,
-                            fourth: f32::from(u8::from(is_fourth(Some(&name.0)))),
+                            fourth: near_mark(Some(&name.0)),
                         },
                         fade: fade_buffer.0.clone(),
-                        near: fade_buffer.1.clone(),
                         ..default()
                     },
                 });
@@ -2023,7 +2025,6 @@ pub(super) fn pool_water(
                     t5: None,
                     cloud: None,
                     fade: fade_buffer.0.clone(),
-                    near: fade_buffer.1.clone(),
                 },
             })
         });
@@ -2414,6 +2415,65 @@ const SOIL_FIRST: f32 = -1000.;
 
 fn soil_bias(kind: u32, mode: AlphaMode) -> f32 {
     if kind == 1 && matches!(mode, AlphaMode::Blend) { SOIL_FIRST } else { 0. }
+}
+
+/// BUG-5e1a7c70: a see-through object laid on the ground (a cave mouth's light) is drawn after the ground's own see-through bands:
+/// a band drawn over it showed its dark edge as a line. Under 1, so the polygon offset is as it was.
+const OBJECT_OVER_GROUND: f32 = 0.5;
+fn object_bias(kind: u32, blend5: bool, mode: AlphaMode) -> f32 {
+    if kind == 0 && matches!(mode, AlphaMode::Blend) && is_overlay_decal(kind, blend5, mode) { OBJECT_OVER_GROUND } else { 0. }
+}
+
+/// BUG-5e1a7c70: every piece of a made place loads at one point, so its see-through pieces have one sort distance; the engine's sort is
+/// stable and keeps the order it was handed, which the visibility threads change from picture to picture. Equal ones are put in one order
+/// (by entity) ahead of it.
+fn ties_in_order<T>(items: &mut [T], of: impl Fn(&T) -> u64) {
+    items.sort_by_key(of);
+}
+
+fn steady_see_through(mut phases: ResMut<bevy::render::render_phase::ViewSortedRenderPhases<bevy::core_pipeline::core_3d::Transparent3d>>) {
+    use bevy::render::render_phase::PhaseItem;
+    for phase in phases.values_mut() {
+        ties_in_order(&mut phase.items, |item| item.main_entity().id().to_bits());
+    }
+}
+
+#[cfg(test)]
+mod steady_order_tests {
+    use super::*;
+
+    /// BUG-5e1a7c70: the light's floor and the cliff's edge bands of a cave's mouth have one sort distance (every piece of a place
+    /// loads at one point) and were drawn in the order they were handed, which changes from picture to picture.
+    #[test]
+    fn see_through_pieces_at_one_depth_keep_one_order_over_a_hundred_frames_with_the_eye_still() {
+        let pieces = [(-9.5f32, 11u64), (-9.5, 4), (-9.5, 7), (-20., 30), (-9.5, 2)];
+        let drawn = |frame: usize| {
+            let mut handed = pieces.to_vec();
+            handed.rotate_left(frame % pieces.len());
+            if frame % 3 == 0 {
+                handed.reverse();
+            }
+            ties_in_order(&mut handed, |p| p.1);
+            handed.sort_by(|a, b| a.0.total_cmp(&b.0)); // the engine's own sort: by distance, stable
+            handed.iter().map(|p| p.1).collect::<Vec<_>>()
+        };
+        let first = drawn(0);
+        assert_eq!(first[0], 30, "distance still says the order");
+        for frame in 1..100 {
+            assert_eq!(drawn(frame), first, "frame {frame}");
+        }
+        let lines: Vec<&str> = include_str!("letsgo_material.rs").lines().map(str::trim).collect();
+        assert!(lines.contains(&"render.add_systems(bevy::render::Render, steady_see_through.after(bevy::render::RenderSystems::Queue).before(bevy::render::RenderSystems::PhaseSort));"), "and the game's own frame puts them in order");
+    }
+
+    #[test]
+    fn a_light_laid_on_the_floor_is_drawn_after_the_ground_s_see_through_bands() {
+        assert!(object_bias(0, true, AlphaMode::Blend) > soil_bias(2, AlphaMode::Blend) + priority_bias(&serde_json::json!({})), "the cave mouth's light");
+        assert!(object_bias(0, true, AlphaMode::Blend) < band_bias(KIND_WAVE), "and still under the bank's band");
+        for (kind, blend5, mode) in [(2, false, AlphaMode::Blend), (0, false, AlphaMode::Blend), (KIND_WATER, true, AlphaMode::Blend), (0, true, AlphaMode::Mask(0.5))] {
+            assert_eq!(object_bias(kind, blend5, mode), 0., "kind {kind} blend5 {blend5} {mode:?}");
+        }
+    }
 }
 
 /// `depth_bias` is also a polygon offset in the pipeline, which would push such a layer behind the ground it lies on: none for it.
@@ -2822,7 +2882,7 @@ pub(super) fn fade(
     battle: Res<battle_screen::Screen>,
     scenery: Res<super::models::Scenery>,
     field: Option<Res<field_screen::Field>>,
-    near: Option<Res<NearTable>>,
+    near: Option<Res<InRoom>>,
     mut line: ResMut<FadeLine>,
     mut strength: Local<f32>,
     mut last: Local<Option<FadeParams>>,
@@ -2844,7 +2904,7 @@ pub(super) fn fade(
     // Idle: nothing to fade now and nothing was the frame before (indoors, in a battle, off): no work at all.
     let clearing = !made && battle.active && super::battle_stage::world_battle();
     // (but a room's rim is cut by the eye this line holds: it is written there too)
-    let tabled = near.is_some_and(|n| n.on());
+    let tabled = near.is_some_and(|n| n.0);
     if *strength == 0. && before == 0. && !clearing && !tabled && last.is_none_or(|l| l.a.w == 0. && l.d.w == 0.) {
         return;
     }
@@ -2898,7 +2958,7 @@ pub(super) fn plain(base: &StandardMaterial, fade: &FadeBuffer, object: bool) ->
     let flags = if object { F_SCENT_OBJECT } else { 0 };
     FieldMaterial {
         base: base.clone(),
-        extension: LgExt { p: LgParams { light_ref: LIGHT_REF, tune: TUNE, flags, ..Default::default() }, fade: fade.0.clone(), near: fade.1.clone(), ..Default::default() },
+        extension: LgExt { p: LgParams { light_ref: LIGHT_REF, tune: TUNE, flags, ..Default::default() }, fade: fade.0.clone(), ..Default::default() },
     }
 }
 
@@ -4812,24 +4872,18 @@ mod card_tests {
         }
     }
 
-    /// BUG-5e1a7c5d: the shader reads the room's table as near_side::packed lays it.
+    /// BUG-5e1a7c5d, the owner's "Stay solid": a room's own wall seen from behind is a dark wall, never a hole.
     #[test]
-    fn the_shader_reads_the_table_as_the_game_packs_it() {
-        use firered_native_prototype::near_side;
-        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        for want in [format!("const NEAR_HEAD: u32 = {}u;", near_side::HEAD), format!("const NEAR_SIDE: i32 = {};", near_side::SIDE),
-            format!("const NEAR_LOW: f32 = {};", near_side::LOW), "@binding(116) var<storage, read> near_table: array<u32>;".into(),
-            "word & 3u".into(), "(word >> 2u) & 255u".into(), "(word >> 10u) & 1u".into(), "(word >> 11u) & 255u".into(), "((word >> 19u) & 255u) - 64.0) / 16.0".into()] {
-            assert!(shader.contains(&want), "{want}");
+    fn a_room_s_own_wall_is_solid_from_behind() {
+        for shell in ["wall01_t004r05", "frame01_t008r04", "base02_t001r02", "window01_t011r04", "wood01_t008r04_2", "wall01_com_fs", "base_frame01_t008r01", "frame02_r025r01"] {
+            assert_eq!(super::near_mark(Some(shell)), 2., "{shell}");
         }
-        let mut table = near_side::Table { wide: 5, rows: 4, ..Default::default() };
-        table.lines.insert((0, 2), vec![near_side::Line { axis: 0, side: -1, edge: 1 }, near_side::Line { axis: 1, side: -1, edge: 3 }]);
-        table.floor.insert((0, 2), 0.5);
-        let words = near_side::packed(&table);
-        assert_eq!(words.len(), near_side::HEAD + near_side::SIDE * near_side::SIDE);
-        assert_eq!(&words[..3], [5, 4, 1]);
-        let word = words[near_side::HEAD + 1 + 3 * near_side::SIDE];
-        assert_eq!((word & 3, (word >> 2) & 255, (word >> 10) & 1, (word >> 11) & 255, (word >> 19) & 255), (1, 3, 1, 5, 72));
+        for other in ["bm_shelf01_t001r02", "bm_wall01", "combg01_01", "floor01_t001r02"] {
+            assert_eq!(super::near_mark(Some(other)), 0., "{other}");
+        }
+        assert_eq!(super::near_mark(Some("wall01_t004r05_fourthwall")), 1.);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("if (lg.fourth > 1.5 && !is_front) {"), "its back is drawn dark");
     }
 
     #[test]
@@ -6161,7 +6215,7 @@ mod made_rock_tests {
             assert!(!super::is_made_rock(other), "{other:?}");
         }
         let mut app = App::new();
-        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Mesh>>().insert_resource(FadeBuffer(Handle::default(), Handle::default()));
+        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Mesh>>().insert_resource(FadeBuffer(Handle::default()));
         let picture: Handle<Image> = Handle::default();
         let top = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial { base_color_texture: Some(picture.clone()), ..default() });
         let floor = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
@@ -6187,7 +6241,7 @@ mod made_rock_tests {
     fn a_ways_dark_inside_is_black_under_any_light() {
         use bevy::gltf::GltfMaterialName;
         let mut app = App::new();
-        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Mesh>>().insert_resource(FadeBuffer(Handle::default(), Handle::default()));
+        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Mesh>>().insert_resource(FadeBuffer(Handle::default()));
         let file = StandardMaterial { base_color: Color::linear_rgb(0.02, 0.02, 0.02), perceptual_roughness: 1., double_sided: true, ..default() };
         let dark = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(file);
         let e = app.world_mut().spawn((MeshMaterial3d(dark), GltfMaterialName("dark_inside".into()))).id();
@@ -6250,7 +6304,7 @@ mod made_rock_tests {
     fn made_rock_with_its_ground_is_lowered_never_thinned() {
         use bevy::gltf::GltfMaterialName;
         let mut app = App::new();
-        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Mesh>>().insert_resource(FadeBuffer(Handle::default(), Handle::default()));
+        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Mesh>>().insert_resource(FadeBuffer(Handle::default()));
         let wall = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
         let mesh = Mesh::from(Rectangle::new(1., 1.)).with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, vec![[0.0f32, 0.0]; 4]);
         let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);

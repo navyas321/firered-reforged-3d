@@ -89,7 +89,7 @@ def maker_code(root=None):
     named, todo = {}, []
     for base, _, names in os.walk(root):
         for n in names:
-            if not n.endswith('.py') or n.startswith('test_') or n == 'conftest.py':
+            if not n.endswith('.py') or n.startswith('test_') or n in ('conftest.py', 'par.py'):      # par.py: the queue, no made file
                 continue
             path = os.path.join(base, n)
             stem = os.path.basename(base) if n == '__init__.py' else n[:-3]

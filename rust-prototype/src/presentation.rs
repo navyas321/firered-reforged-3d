@@ -7139,7 +7139,7 @@ pub(super) fn rebuild(
                     let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path());
                     let walked = m.terrain_walkable(n.at);
                     if n.is_doll() {
-                        if let Some((top, on)) = folder.filter(|_| !walked).and_then(|f| firered_native_prototype::world_zone::rest_top(f, made, cell, ground, true)) {
+                        if let Some((top, on)) = folder.and_then(|f| firered_native_prototype::world_zone::doll_top(f, made, cell, ground, walked)) {
                             // (a doll in the wall row is drawn on the piece south of it)
                             let drawn = Cell(n.at.0 + on.0 - cell.0, n.at.1 + on.1 - cell.1);
                             ground = scenery.ground(preferences.letsgo_scenery, &m.id, drawn.0 as f32, drawn.1 as f32);

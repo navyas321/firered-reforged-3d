@@ -14,6 +14,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FOLDERS, FILES = ('zones',), ('index.json', 'lights.json')
+QUEUE = ('par.py',)      # the run's queue and its memory figures: it changes no made file, so it is in no key
 FORM, KEEPINGS = 2, 3      # the form of a keeping: raised when what is kept or how changes
 _opened = None      # {(listed, path)} while a watch is on
 _before = set()      # the modules loaded when the watch began
@@ -69,7 +70,7 @@ def _closure(roots):
     seen, todo = set(), [os.path.join(HERE, *r.split('/')) for r in roots]
     while todo:
         path = os.path.abspath(todo.pop())
-        if path in seen or not os.path.isfile(path):
+        if path in seen or not os.path.isfile(path) or os.path.basename(path) in QUEUE:
             continue
         seen.add(path)
         with open(path, 'rb') as f:
@@ -119,7 +120,7 @@ def keep(cache, world, data, romfs, roots=READ, say=None):
         for root, folder in folders.items():
             if path == folder or path.startswith(folder + os.sep):
                 rel = os.path.relpath(path, folder).replace(os.sep, '/')
-                if not any(_passing(part) for part in rel.split('/')) and rel != 'read_cache.py':
+                if not any(_passing(part) for part in rel.split('/')) and rel not in ('read_cache.py',) + QUEUE:
                     inputs.append([root, rel, listed, _digest(path, listed)])
     there = os.path.join(cache, 'read-' + hashlib.sha1(json.dumps([romfs, inputs]).encode()).hexdigest()[:12])
     # written beside and given its name when whole: another run's keeping or taking never finds half of one (tools/world_run.py side by side)
