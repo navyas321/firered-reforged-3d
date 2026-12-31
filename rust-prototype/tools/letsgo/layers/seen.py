@@ -178,7 +178,8 @@ def drawn(world, zone):
         with open(listed, encoding='utf-8') as f:
             for p in json.load(f).get('pieces', []):
                 parts += [(m, unseen.stood(t, p)) for m, t in unseen.parts(os.path.join(world, p['model']))]
-    parts = [(m, t) for m, t in parts if len(t) and not any(w in m.lower() for w in ('shadow', '_sha', 'light', 'effect', 'mist'))]
+    # (nor the fourth wall: the game draws none of it for an eye beyond it, near_side.rs `FOURTH`, so it hides nothing from the south)
+    parts = [(m, t) for m, t in parts if len(t) and not any(w in m.lower() for w in ('shadow', '_sha', 'light', 'effect', 'mist', '_fourthwall'))]
     if not parts:
         return np.zeros((0, 3, 3)), []
     return np.concatenate([t for _, t in parts]).astype(float), [m for m, t in parts for _ in range(len(t))]
