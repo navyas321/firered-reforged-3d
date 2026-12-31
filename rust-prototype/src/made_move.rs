@@ -3112,9 +3112,6 @@ impl Made {
             let speed = (out_of[a] * keeps + direction[a] * push_now) * kept + outward[a];
             start[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + velocity[a] * keeps * laid + from_middle[a] / far * e.radial * laid
         });
-        if orbit != [0.; 3] {
-            own = tilted(own, orbit.map(|v| v * age));
-        }
         if e.magnet[0] != 0. {
             // Frame by frame: the way by the speed, then the speed by its drag, its fall and the pull toward the point.
             let [power, x, y, z, on @ ..] = e.magnet;
@@ -3133,6 +3130,11 @@ impl Made {
             }
             // (the pull is the whole of the flight: what else was laid on above is kept out)
             own = place;
+        }
+        // The way round the emitter's axis turns whatever flight stands, a magnet's too (BUG-5e1a7c81: AURORA BEAM's rays flew straight).
+        // With the magnet's point on that axis, as in every move that has both, this is the same as turning at each frame.
+        if orbit != [0.; 3] {
+            own = tilted(own, orbit.map(|v| v * age));
         }
         if e.converge > 0. {
             let left = (1. - e.converge.min(1.)).powf(age.max(0.));
@@ -7591,6 +7593,19 @@ mod tests {
         let m = brilliant(r#"{"count":1,"life":40,"size":[1,1,1],"velocity":[0,10,0],"orbit":[0.15708,0,0]}"#);
         let p = m.sprites(10., |_, _| Anchor { pos: [0.; 3], yaw: 0. })[0].pos;
         assert!(p[1].abs() < 1e-3 && (p[2].abs() - 1.).abs() < 1e-3, "{p:?}");
+    }
+
+    /// BUG-5e1a7c81 (AURORA BEAM): a magnet's flight threw the orbit away. The part is as far from the axis as without the orbit, and
+    /// turned about it by the orbit's share of each frame.
+    #[test]
+    fn a_magnet_keeps_the_orbit() {
+        let at = |more: &str| brilliant(&format!(r#"{{"count":1,"life":40,"size":[1,1,1],"shape":"ball","radius":[100,100,100],"magnet":[0.01,0,0,0,1,1,0]{more}}}"#)).sprites(10., |_, _| Anchor { pos: [0.; 3], yaw: 0. })[0].pos;
+        let (plain, round) = (at(""), at(r#","orbit":[0,0,0.1]"#));
+        let flat = |p: [f32; 3]| (p[0] * p[0] + p[1] * p[1]).sqrt();
+        assert!(flat(plain) > 0.05, "off the axis: {plain:?}");
+        assert!((flat(plain) - flat(round)).abs() < 1e-4 && (plain[2] - round[2]).abs() < 1e-4, "{plain:?} {round:?}");
+        let turned = ((plain[0] * round[0] + plain[1] * round[1]) / (flat(plain) * flat(round))).acos();
+        assert!((turned - 1.).abs() < 0.05, "ten frames of 0.1: {turned} {plain:?} {round:?}");
     }
 
     /// The strip is laid with its emitter's second colour and combine, as the head is (Let's Go's program adds it to the picture).
