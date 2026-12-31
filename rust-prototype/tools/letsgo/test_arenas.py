@@ -165,7 +165,7 @@ def test_a_safe_floor_fights_where_its_own_kind_does_and_sea_water_in_a_room_is_
 def test_a_cave_under_the_open_sky_is_not_fought_on_the_caves_ground(tmp_path):
     zone(tmp_path, 'navel_rock_summit', kind='cave', sky=True, floor_kinds={'f': 'a_piece'}, floor=['f'], cells=['.'])
     zone(tmp_path, 'navel_rock_1f', kind='cave', sky=False, floor_kinds={'f': 'a_piece'}, floor=['f'], cells=['.'])
-    arenas.name_zones(str(tmp_path), dict(TABLE, mountain='btl_N_mountain'))
+    arenas.name_zones(str(tmp_path), dict(TABLE, ground='btl_N_mountain'))      # the rock arena is the table's col_ground
     assert read(tmp_path, 'navel_rock_summit')['arena'] == 'btl_N_mountain' and read(tmp_path, 'navel_rock_1f')['arena'] == 'btl_N_cave'
 
 
