@@ -5926,7 +5926,7 @@ mod talk_view_tests {
     /// BUG-5e1a7c7f: the NURSE, two cells straight ahead over her counter, in a Center's resting view (15 degrees down, 5.5 off):
     /// RED covers her chest, her face stands over his cap: she is not hidden and the view stays. One whose face is behind him is.
     #[test]
-    fn a_speaker_whose_face_shows_over_red_is_not_hidden() {
+    fn a_speaker_over_the_counter_shows_her_face_in_the_resting_view() {
         let red = Vec3::Y * HEAD_POINT;
         let eye = red + boom_direction(0., 15_f32.to_radians()) * 5.5;
         let view = super::super::battle_sight::View { eye, look: red, lens: 34.5 };
