@@ -6408,7 +6408,7 @@ mod tests {
         )
         .expect("the made-up move reads");
         assert!((m.camera(60.).lift[1] - 3.5).abs() < 0.05, "{:?}", m.camera(60.).lift);
-        assert_eq!(m.camera(140.).lift[1], 0., "put back on the ground");
+        assert_eq!(m.camera(140.).lift[1], 0., "set down on the ground again");
         let high = |frame: f32| m.models(frame, anchor)[0].pos[1];
         assert!((high(60.) - high(140.) - 3.5).abs() < 0.05, "{} {}", high(60.), high(140.));
     }
