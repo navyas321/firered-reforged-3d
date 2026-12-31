@@ -39,3 +39,4 @@ Setup makes Icefall Cave's four floors to the end again, and rooms, the turned s
 - Tanoby Key's worn earth is one ragged patch with a soft edge on its sand.
 - Altering Cave's rubble and boulders are pale, as FireRed draws them.
 - Walking into a house, the view no longer jumps across the town for a moment before the screen goes dark.
+- In the Rocket Warehouse the floor arrows the switch turns show one arrow each, turned the right way.
