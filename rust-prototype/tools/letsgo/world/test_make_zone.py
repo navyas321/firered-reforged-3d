@@ -8358,3 +8358,21 @@ def test_ruby_path_b4f_s_own_rows_are_made_to_their_end_in_both_dresses(tmp_path
         [(_, slots, over)] = apart_floor_pieces(tmp_path, pieces, '_pale')
         assert slots['GroundTex01'] == 'pale_ground', (slots, said)
         assert {(1, 1), (2, 1), (3, 1), (1, 3), (2, 3), (3, 3)} <= over
+
+
+def test_no_lone_rock_stands_where_a_cave_s_ledge_turns():
+    """BUG-5e1a7c67, Dotted Hole 1F (11,7): a ledge's cells count as open, so its end cell was a lone mound and wore a rock."""
+    class Pieces:
+        low = {}
+
+        def boulder(self, zone, which, skin=None, small=False):
+            return 'pieces/rock.glb', [], 1.0, False
+
+        def part(self, zone, word):
+            return 'pieces/rock.glb', [], 1.0, False
+
+    mounds = lambda cells, **more: make_zone.mounds(dict(zone='dotted_hole_1f', kind='cave', cells=cells, **more), 'cave', Pieces(), lambda line: None)
+    rows, _, taken = mounds(['.<..', '.#vv', '....'])
+    assert rows == [] and taken == set()
+    assert len(mounds(['....', '.#..', '....'])[0]) == 1, 'a lone mound with no ledge keeps its rock'
+    assert len(mounds(['.<..', '.#vv', '....'], boulders=[[1, 1, 1, 1]])[0]) == 1, "FireRed's own boulder stands"
