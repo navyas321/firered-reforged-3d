@@ -945,12 +945,27 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
 
     size = sized(start['startSize'])
     sizes = [size] + [sized(start[k]) if start.get('size3D') else size for k in ('startSizeY', 'startSizeZ')]
+    # Unity multiplies a particle's size by the size-by-speed number too, at every speed where it is one number or two
+    # (BUG-5e1a7c4e: a hundred times on GIGA IMPACT's clouds, a hundredth on SOLAR BEAM's mesh).
+    faster, by_speed = t.get('SizeBySpeedModule') or {}, None
+    if faster.get('enabled'):
+        apart = faster.get('separateAxes')
+        axes = [faster['curve']] + [(apart and faster.get(k)) or faster['curve'] for k in ('y', 'z')]
+        if any(c['minMaxState'] in (1, 2) for c in axes):     # a curve by the particle's speed: the player has none yet
+            unread.add('size by speed')
+            speeds = faster.get('range') or {}
+            by_speed = {'range': [_n(speeds.get(k, d) * UNIT / RATE) for k, d in (('x', 0.0), ('y', 1.0))],
+                        'keys': [[at, v] for at, v in _curve(axes[0])]}
+        else:
+            sizes = [(size * by, _n(1 - (1 - short) * (1 - less))) for (size, short), (by, less) in zip(sizes, map(_ends, axes))]
     e = {'name': name, 'delay': round(_ends(t['startDelay'])[0] * RATE), 'duration': round(t['lengthInSec'] * RATE),
          'life': round(life * RATE), 'life_random': life_random,
          'size': [_n(s * UNIT) for s, _ in sizes], 'size_random': [r for _, r in sizes],
          'speed': _n(_ends(start['startSpeed'])[0] * UNIT / RATE), 'follows': t['moveWithTransform'] == 0, 'unread': unread}
     if born_by:
         e['size_birth'] = born_by['keys']
+    if by_speed:
+        e['size_by_speed'] = by_speed
     damp = damps(t.get('ClampVelocityModule') or {})
     if damp:
         e['drag'], e['damps_all'] = damp, True
@@ -986,6 +1001,9 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
         e['blend'] = 'add' if material.get('_DestColor') == 1.0 else 'over'
         if material.get('_ZTest') == 0:          # Unity's depth test switched off: laid over whatever stands before it
             e['through'] = True
+        # Unity's cull word 1 cuts the faces toward the eye: a mesh shows its inside alone.
+        if material.get('_Cull') == 1 and (renderer or {}).get('m_RenderMode') == 4:
+            e['inside'] = True
         pair = (int(material.get('_SrcColor', 5)), int(material.get('_DestColor', 10)), int(material.get('_BlendOpColor', 0)))
         if pair in BLENDS:
             e['blend'], also = BLENDS[pair]

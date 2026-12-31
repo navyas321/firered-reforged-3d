@@ -532,11 +532,22 @@ pub(super) fn soft_fade(behind: f32, distance: f32) -> f32 {
     if distance > 0. { (behind / distance).clamp(0., 1.) } else { 1. }
 }
 
+/// The side of a mesh particle that is not drawn: none, or for one that shows its inside alone (`_Cull` 1) the faces toward the eye.
+fn culled(inside: bool) -> Option<bevy::render::render_resource::Face> {
+    inside.then_some(bevy::render::render_resource::Face::Front)
+}
+
+#[test]
+fn a_mesh_shown_from_inside_loses_its_near_faces_alone() {
+    assert_eq!((culled(false), culled(true)), (None, Some(bevy::render::render_resource::Face::Front)));
+}
+
 /// What a two-colour particle's pipeline depends on: whether it is laid over everything.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct TwoKey {
     screen: bool,
     through: bool,
+    inside: bool,
     takes: bool,
     floors: bool,
     blend: Blend,
@@ -544,7 +555,7 @@ pub(super) struct TwoKey {
 
 impl From<&TwoColour> for TwoKey {
     fn from(m: &TwoColour) -> Self {
-        TwoKey { screen: m.particle.added.z > 1.5, through: m.through, takes: m.particle.added.x > 4.5 && m.particle.added.x < 5.5, floors: m.particle.added.x > 5.5, blend: m.blend }
+        TwoKey { screen: m.particle.added.z > 1.5, through: m.through, inside: m.inside, takes: m.particle.added.x > 4.5 && m.particle.added.x < 5.5, floors: m.particle.added.x > 5.5, blend: m.blend }
     }
 }
 
@@ -569,6 +580,8 @@ pub(super) struct TwoColour {
     pub last: Option<Handle<Image>>,
     /// No depth test.
     pub through: bool,
+    /// A mesh that shows its inside alone.
+    pub inside: bool,
     /// The part's blend: the pipeline's own where the file states one (`file_blend`).
     pub blend: Blend,
     /// The scene's depth (`scene_depth`), read by a soft particle alone.
@@ -604,8 +617,8 @@ impl Material for TwoColour {
     }
 
     fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
-        // A mesh particle is seen from both sides.
-        descriptor.primitive.cull_mode = None;
+        // A mesh particle is seen from both sides, but for one whose file cuts its near faces.
+        descriptor.primitive.cull_mode = culled(key.bind_group_data.inside);
         if key.bind_group_data.through && let Some(depth) = descriptor.depth_stencil.as_mut() {
             depth.depth_compare = bevy::render::render_resource::CompareFunction::Always;
         }
