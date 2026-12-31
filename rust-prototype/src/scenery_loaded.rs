@@ -1335,6 +1335,8 @@ mod tests {
                                 field_screen::warp_to(&mut field, &mut session, &mut sim, to, spawn).unwrap();
                             }
                             assert!(sim.went_through, "{by}: the way through is made");
+                            // (the darkness takes it up, as `fade::update` does: the place is built under it)
+                            sim.went_through = false;
                         });
                     });
                     field.take_in(to);
