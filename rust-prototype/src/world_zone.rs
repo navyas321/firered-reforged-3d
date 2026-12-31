@@ -1434,6 +1434,10 @@ fn model_triangles(glb: &[u8]) -> Option<Vec<(u64, [[f32; 3]; 3])>> {
             p
         };
         for primitive in json["meshes"][mesh as usize]["primitives"].as_array().into_iter().flatten() {
+            // (a room's fourth wall is no solid face: read by the resting camera it would raise it in every room, BUG-5e1a7c5d)
+            if primitive["material"].as_u64().and_then(|m| json["materials"][m as usize]["name"].as_str()).is_some_and(|n| n.ends_with(crate::near_side::FOURTH)) {
+                continue;
+            }
             let kind = primitive["material"].as_u64().and_then(|m| json["materials"][m as usize]["extras"]["lg"]["kind"].as_u64()).unwrap_or(0);
             let (from, apart, count, _) = values(&primitive["attributes"]["POSITION"], 12)?;
             let points = (0..count).map(|i| Some(stood([float(from + i * apart)?, float(from + i * apart + 4)?, float(from + i * apart + 8)?]))).collect::<Option<Vec<_>>>()?;
@@ -1761,6 +1765,34 @@ mod tests {
         let file = std::env::temp_dir().join(format!("fr3d-glb-{}.glb", crate::test_run_id()));
         std::fs::write(&file, glb).unwrap();
         file
+    }
+
+    /// BUG-5e1a7c5d: the fourth wall is no solid face, so the resting camera reads a room as it did before it had one.
+    #[test]
+    fn the_fourth_wall_is_no_solid_face() {
+        let points: [[f32; 3]; 8] = [[0., 0., 0.], [2., 0., 0.], [2., 0., 2.], [0., 0., 2.], [0., 0., 3.], [2., 0., 3.], [2., 3., 3.], [0., 3., 3.]];
+        let with = |name: &str| {
+            let file = made_glb(&points, [0, 0], serde_json::json!({}));
+            let mut glb = std::fs::read(&file).unwrap();
+            std::fs::remove_file(&file).unwrap();
+            // the second material takes a name, the JSON chunk padded back to its length
+            let long = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+            let mut json: serde_json::Value = serde_json::from_slice(&glb[20..20 + long]).unwrap();
+            json["materials"][1]["name"] = name.into();
+            let mut text = serde_json::to_vec(&json).unwrap();
+            while text.len() % 4 != 0 {
+                text.push(b' ');
+            }
+            let rest = glb.split_off(20 + long);
+            glb.truncate(12);
+            glb.extend((text.len() as u32).to_le_bytes());
+            glb.extend(0x4E4F_534Au32.to_le_bytes());
+            glb.extend(text);
+            glb.extend(rest);
+            super::model_triangles(&glb).expect("read").len()
+        };
+        assert_eq!(with("wall"), 4, "a wall's faces are solid");
+        assert_eq!(with("wall_fourthwall"), 2, "the fourth wall's are not read");
     }
 
     /// LORELEI's dolls stood on the floor behind the lockers: a doll of the wall row rests on the piece south of it, at its highest
