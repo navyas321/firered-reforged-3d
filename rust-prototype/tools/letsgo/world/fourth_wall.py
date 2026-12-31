@@ -83,86 +83,211 @@ def fan(corners):
 
 
 def side_wall(zone, west):
-    """The wall row of the side wall's south end (zones' `wall_faces`), the southmost on the west (or east) half; None where the file has none."""
+    """The wall row of the side wall's south end (zones' `wall_faces`), the southmost on the west (or east) half; None where the file has none.
+    It says only how far out the wall goes."""
     half = zone['width'] / 2
     ends = [r for r in zone.get('wall_faces', ()) if r['to'] - r['from'] <= THIN and r['top'] >= TALL and ((r['from'] + r['to']) / 2 < half) == west]
     return max(ends, key=lambda r: r['z']) if ends else None
 
 
-def wall_named(names):
-    """The materials a room's walls wear: those Let's Go names `wall`; every one where it names none so."""
-    return {i for i, n in enumerate(names) if 'wall' in n} or set(range(len(names)))
+# A side of a room in its own frame: u along the wall, y up, d out of the room from the wall's face at `at`. `w` and `n` are turns about the
+# upright; `e` is a mirror, so its triangles are wound the other way round.
+FRAME = dict(w=lambda x, y, z, at: (z, y, at - x), e=lambda x, y, z, at: (z, y, x - at), n=lambda x, y, z, at: (-x, y, at - z))
+FACE = dict(w=lambda x, y, z: (z, y, -x), e=lambda x, y, z: (z, y, x), n=lambda x, y, z: (-x, y, -z))
+INTO = dict(w=(0, 1), e=(0, -1), n=(2, 1))      # the axis and sign of the normal of a face that looks into the room from that side
 
 
-def side_face(zone, tris, names, west):
-    """The side wall as the model draws it: the plane of the side's tall faces that look into the room (of the big ones the outermost), from a
-    cell behind it; None where the model has none on that side. The zone file's `wall_faces` end row lies on the wall's cap, short of its face
-    in a house, and a gate house has none."""
-    half, sign, walls = zone['width'] / 2, 1 if west else -1, wall_named(names)
-    planes = {}
+def framed(tri, side, at):
+    out = [dict(c, POSITION=FRAME[side](*c['POSITION'], at), NORMAL=FACE[side](*c['NORMAL'])) for c in tri]
+    return out[::-1] if side == 'e' else out
+
+
+def usable(names, material, tri):
+    return material is not None and BLACK not in names[material] and max(c['POSITION'][1] for c in tri) > 0.05
+
+
+def area(tri):
+    a, b, c = (q['POSITION'] for q in tri)
+    u, v = [b[k] - a[k] for k in range(3)], [c[k] - a[k] for k in range(3)]
+    return math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2
+
+
+def plane(tris, names, side, edge):
+    """The wall of a side by its shape: of the planes within reach of the walked floor's `edge` that hold tall faces looking into the room, the
+    one with the most of them; {at, top, lo, hi} (lo..hi: its run along the wall), None where there is none."""
+    axis, sign = INTO[side]
+    near, far = (edge - 3.5, edge + 0.5) if side in 'wn' else (edge - 0.5, edge + 3.5)
+    found = {}
     for material, t in tris:
-        if material not in walls or BLACK in names[material] or not all(sign * c['NORMAL'][0] > 0.9 for c in t):
+        if not usable(names, material, t) or not all(sign * c['NORMAL'][axis] > 0.9 for c in t) or max(c['POSITION'][1] for c in t) < TALL:
             continue
-        xs, ys, zs = ([c['POSITION'][i] for c in t] for i in range(3))
-        if (xs[0] < half) != west or max(ys) < TALL:
+        at = t[0]['POSITION'][axis]
+        if not near <= at <= far or max(abs(c['POSITION'][axis] - at) for c in t) > 0.05:
             continue
-        found = planes.setdefault(round(xs[0], 1), [0.0, 0.0, 0.0, xs[0]])
-        found[0] += (max(zs) - min(zs)) * (max(ys) - min(ys))
-        found[1], found[2] = max(found[1], max(zs)), max(found[2], max(ys))
-    if not planes:
-        return None
-    most = max(p[0] for p in planes.values())
-    _, z, top, x = sorted((p for p in planes.values() if p[0] >= most / 2), key=lambda p: sign * p[3])[0]
-    return {'z': z, 'top': top, 'from': x - 1.0, 'to': x} if west else {'z': z, 'top': top, 'from': x, 'to': x + 1.0}
+        along = [c['POSITION'][2 - axis] for c in t]
+        one = found.setdefault(round(at, 1), dict(area=0.0, at=at, top=0.0, lo=along[0], hi=along[0]))
+        one['area'] += area(t)
+        one['top'] = max(one['top'], max(c['POSITION'][1] for c in t))
+        one['lo'], one['hi'] = min(one['lo'], min(along)), max(one['hi'], max(along))
+    return max(found.values(), key=lambda p: p['area']) if found else None
 
 
-def stretch(tris, names, row, west):
-    """(the stretch's triangles in its own frame, the row) of a side wall: u along the wall 0..1, y up, d out of the room from its inner face;
-    of the one-cell lengths north of the row's end the one with the fewest materials (no window), the southmost of those. Frame of an east
-    wall's stretch is mirrored, so its triangles are wound the other way round."""
-    lo, hi, top = row['from'], row['to'], row['top'] + ABOVE
-    inner, sign = (hi, 1) if west else (lo, -1)
-    best = None
-    for k in range(0, 24):
-        z1 = row['z'] - k
-        z0 = z1 - 1.0
-        found = []
-        for material, corners in tris:
-            if material is None or BLACK in names[material] or max(c['POSITION'][1] for c in corners) <= 0.05:
-                continue
-            part = corners
-            # (its rail and skirting stand a little proud of its face)
-            for axis, at, keep in ((0, lo - (EPS if west else PROUD), 1), (0, hi + (PROUD if west else EPS), -1), (2, z0, 1), (2, z1, -1), (1, top, -1)):
-                part = clipped(part, axis, at, keep)
-                if len(part) < 3:
-                    break
-            if len(part) < 3:
-                continue
-            for tri in fan(part):
-                if all(sign * c['NORMAL'][0] < -0.5 for c in tri):      # its outer face would look south once turned
-                    continue
-                if abs(sum(c['NORMAL'][2] for c in tri) / 3) > 0.9 and max(abs(c['POSITION'][2] - z1) for c in tri) < 1e-4:
-                    continue      # the wall's own end: between two cells of the stretch it is not seen
-                out = []
-                for c in tri:
-                    x, y, z = c['POSITION']
-                    n = c['NORMAL']
-                    out.append(dict(c, POSITION=(z - z0, y, sign * (inner - x)), NORMAL=(sign * n[0], n[1], n[2])))
-                found.append((material, out if west else out[::-1]))
-        face = [c['POSITION'][1] for m, t in found if m in wall_named(names) and all(c['NORMAL'][0] > 0.7 for c in t) for c in t]
-        if not face or max(face) < row['top'] - 0.3 or min(face) > 1.0:      # the rail or cap alone is no wall
-            if best is not None:
+def covered(faces, top):
+    """The share of one cell's length by `top` that the faces fill."""
+    wide, tall = 10, max(1, int(round(top / 0.1)))
+    seen = set()
+    for tri in faces:
+        (ax, ay), (bx, by), (cx, cy) = ((c['POSITION'][0] * wide, c['POSITION'][1] / top * tall) for c in tri)
+        det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+        if abs(det) < 1e-9:
+            continue
+        for i in range(max(0, int(min(ax, bx, cx))), min(wide, int(max(ax, bx, cx)) + 1)):
+            for k in range(max(0, int(min(ay, by, cy))), min(tall, int(max(ay, by, cy)) + 1)):
+                x, y = i + 0.5, k + 0.5
+                p = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / det
+                q = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / det
+                if p >= -1e-6 and q >= -1e-6 and p + q <= 1 + 1e-6:
+                    seen.add((i, k))
+    return len(seen) / (wide * tall)
+
+
+def outline(tris, u):
+    """The points, on a grid of 0.05, where the cut at `u` goes through the triangles."""
+    out = set()
+    for tri in tris:
+        ends = []
+        for i in range(3):
+            a, b = tri[i]['POSITION'], tri[(i + 1) % 3]['POSITION']
+            if (a[0] - u) * (b[0] - u) < 0:
+                t = (u - a[0]) / (b[0] - a[0])
+                ends.append((a[2] + (b[2] - a[2]) * t, a[1] + (b[1] - a[1]) * t))
+        if len(ends) == 2:
+            (d0, y0), (d1, y1) = ends
+            n = int(math.hypot(d1 - d0, y1 - y0) / 0.025) + 1
+            out.update((round((d0 + (d1 - d0) * k / n) / 0.05), round((y0 + (y1 - y0) * k / n) / 0.05)) for k in range(n + 1))
+    return out
+
+
+def cell(facing, names, start, top, thick):
+    """The cell [start, start + 1] of a wall as [(material, triangle)] with u from 0 to 1, None where it is not plain: its face fills it, only
+    what runs from end to end of it in the wall's thickness and no more than PROUD into the room is taken (a material reaching further, or
+    not running the cell's length, is a thing and is left out whole), and its two cut ends are alike."""
+    part, things = [], set()
+    for material, tri in facing:
+        us = [c['POSITION'][0] - start for c in tri]
+        if max(us) <= 1e-4 or min(us) >= 1 - 1e-4:
+            continue
+        poly = [dict(c, POSITION=(c['POSITION'][0] - start,) + tuple(c['POSITION'][1:])) for c in tri]
+        for axis, at, keep in ((0, 0.0, 1), (0, 1.0, -1), (1, top + ABOVE, -1)):
+            poly = clipped(poly, axis, at, keep)
+            if len(poly) < 3:
                 break
+        if len(poly) < 3 or not fan(poly):
             continue
-        kinds = len({m for m, _ in found})
-        if best is None or kinds < best[0]:
-            best = kinds, found
+        if min(c['POSITION'][2] for c in poly) < -PROUD - EPS:
+            things.add(material)
+        part.append((material, poly))
+    # what does not run from end to end of the cell (a picture, a pot on a shelf) is a thing on the wall too
+    for material in {m for m, _ in part}:
+        us = [c['POSITION'][0] for m, poly in part if m == material for c in poly]
+        if min(us) > 0.01 or max(us) < 0.99:
+            things.add(material)
+    found = []
+    for material, poly in part:
+        if material in things:
+            continue
+        for axis, at, keep in ((2, -PROUD - EPS, 1), (2, thick + EPS, -1)):
+            poly = clipped(poly, axis, at, keep)
+            if len(poly) < 3:
+                break
+        for tri in fan(poly) if len(poly) >= 3 else ():
+            if all(c['NORMAL'][2] > 0.5 for c in tri):      # its outer face would look south once placed
+                continue
+            if all(abs(c['NORMAL'][0]) > 0.9 for c in tri) and any(all(abs(c['POSITION'][0] - end) < 1e-4 for c in tri) for end in (0.0, 1.0)):
+                continue      # the wall's own end: between two cells it is not seen
+            found.append((material, tri))
+    face = [t for _, t in found if all(c['NORMAL'][2] < -0.7 for c in t) and max(c['POSITION'][2] for c in t) <= 0.1]
+    if not face or covered(face, top) < 0.9:
+        return None
+    triangles_ = [t for _, t in found]
+    first, last = outline(triangles_, 0.001), outline(triangles_, 0.999)
+    if len(first & last) < 0.9 * len(first | last):
+        return None
+    return found
+
+
+def plain(tris, names, side, wall, thick):
+    """The plain cell of a side's wall to lay: the fewest materials (no window), then the southmost (on the north wall: nearest a corner);
+    None where no cell is plain."""
+    if side == 'n':
+        starts = [(min(x - wall['lo'], wall['hi'] - x - 1), -x - 1.0) for x in range(math.floor(wall['lo'] + 0.01), math.ceil(wall['hi'] - 0.01))]
+    else:
+        starts = [(k, wall['hi'] - k - 1) for k in range(24) if wall['hi'] - k - 1 > wall['lo'] - 0.5]
+    facing = []
+    for material, t in tris:
+        if not usable(names, material, t):
+            continue
+        t = framed(t, side, wall['at'])
+        ds = [c['POSITION'][2] for c in t]
+        if max(ds) >= -PROUD - EPS and min(ds) <= thick + EPS:
+            facing.append((material, t))
+    best = None
+    for order, start in starts:
+        found = cell(facing, names, start, wall['top'], thick)
+        if found:
+            key = len({m for m, _ in found}), order
+            if best is None or key < best[0]:
+                best = key, found
     return best and best[1]
 
 
+def whole(tris, names, side, edge):
+    """A wall with no plain cell, taken whole: the materials that make a quarter or more of its face, with what lies in its thickness along
+    three quarters or more of its run, what stands in front left out; (triangles in the wall's frame with u from 0, length, top), None where
+    there is no wall. Turned half round about the middle of its run it looks north (a side wall: a quarter)."""
+    axis, sign = INTO[side]
+    near, far = (edge - 3.5, edge + 0.5) if side in 'wn' else (edge - 0.5, edge + 3.5)
+
+    def inside(t):
+        return all(near - 1e-4 <= c['POSITION'][axis] <= far + 1e-4 for c in t)
+
+    weight = {}
+    for material, t in tris:
+        if usable(names, material, t) and inside(t) and max(c['POSITION'][1] for c in t) >= TALL and sum(sign * c['NORMAL'][axis] for c in t) > 1.5:
+            weight[material] = weight.get(material, 0.0) + area(t)
+    mine = {m for m, a in weight.items() if a >= sum(weight.values()) / 4}
+    if not mine:
+        return None
+    part = [(m, t) for m, t in tris if m in mine and inside(t)]
+    deep = [c['POSITION'][axis] for _, t in part for c in t]
+    along = [c['POSITION'][2 - axis] for _, t in part for c in t]
+    back, front = (min(deep), max(deep)) if sign > 0 else (max(deep), min(deep))
+    low, high = min(along), max(along)
+    reach = sorted((back, front + sign * PROUD))
+    others = {}
+    for m, t in tris:
+        if m not in mine and usable(names, m, t) and all(reach[0] - 1e-4 <= c['POSITION'][axis] <= reach[1] + 1e-4 for c in t):
+            if all(low - 1e-4 <= c['POSITION'][2 - axis] <= high + 1e-4 for c in t):
+                others.setdefault(m, []).append(t)
+    for m, found in others.items():
+        spans, got, past = sorted((min(c['POSITION'][2 - axis] for c in t), max(c['POSITION'][2 - axis] for c in t)) for t in found), 0.0, low
+        for a, b in spans:
+            got, past = got + max(0.0, b - max(a, past)), max(past, b)
+        if got >= 0.75 * (high - low):
+            part += [(m, t) for t in found]
+    out, start = [], -high if side == 'n' else low
+    for m, t in part:
+        t = framed(t, side, front)
+        if all(c['NORMAL'][2] > 0.5 for c in t):
+            continue
+        out.append((m, [dict(c, POSITION=(c['POSITION'][0] - start,) + tuple(c['POSITION'][1:])) for c in t]))
+    return out, high - low, max(c['POSITION'][1] for _, t in out for c in t)
+
+
 def add(data, zone, door_tall=made_rooms.DOORWAY):
-    """`data` (models/<zone>.glb) with the room's fourth wall, or as it is: no room or gate house, under the sky, water to the south, or no
-    side wall to copy."""
+    """`data` (models/<zone>.glb) with the room's fourth wall, or as it is: no room or gate house, under the sky, water to the south, or no box
+    (no black sheet, no wall to copy). The fourth wall is the plainest wall the room has: a plain cell of the west wall, of the east, of the
+    north turned half round; where no cell is plain, the north wall whole (a room with none: the longer side wall)."""
     if zone.get('kind') not in ('room', 'gate') or zone.get('sky'):
         return data
     cells = zone.get('cells') or []
@@ -172,55 +297,113 @@ def add(data, zone, door_tall=made_rooms.DOORWAY):
     j, binary = read(data)
     names = [m.get('name', '') for m in j.get('materials', [])]
     black = next((i for i, n in enumerate(names) if BLACK in n), None)
+    if black is None:
+        return data
     tris = triangles(j, binary)
-    walls = {}
-    for west in (True, False):
-        face, end = side_face(zone, tris, names, west), side_wall(zone, west)
-        if face and end:      # the end row says how far the wall runs and how far out it goes
-            face.update(z=end['z'], **({'from': min(end['from'], face['from'])} if west else {'to': max(end['to'], face['to'])}))
-        walls[west] = face or end
-    source = True if walls[True] else False
-    if walls[source] is None or black is None:
-        return data
-    part = stretch(tris, names, walls[source], source)
-    if not part:
-        return data
-    height = max(walls[source]['top'], max((c['POSITION'][1] for m, t in tris if m == black for c in t), default=0))
     first, last = min(lines), max(lines)
+    top_row = min(z for z, row in enumerate(cells) for c in row if c in '.~')
+    edges = dict(w=first, e=last + 1, n=top_row)
+    walls = {side: plane(tris, names, side, edges[side]) for side in 'wen'}
+    source = piece = None
+    for side in 'wen':
+        wall = walls[side]
+        if not wall:
+            continue
+        thick = 1.0
+        row = None if side == 'n' else side_wall(zone, side == 'w')
+        if row and abs(row['z'] - wall['hi']) <= 0.5:
+            thick = max(0.0, wall['at'] - row['from'] if side == 'w' else row['to'] - wall['at'])
+        piece = plain(tris, names, side, wall, thick)
+        if piece:
+            source, length, high = side, 1.0, wall['top']
+            break
+    if source is None:
+        found = whole(tris, names, 'n', top_row)
+        if not found:
+            sides = [(f[1], side, f) for side in 'we' for f in [whole(tris, names, side, edges[side])] if f]
+            found = max(sides, key=lambda s: s[0])[2] if sides else None
+        if not found:
+            return data
+        source = 'whole'
+        piece, length, high = found
+    height = max(high, max((c['POSITION'][1] for m, t in tris if m == black for c in t), default=0))
+    left = walls['w']['at'] if walls['w'] else float(first)
+    right = walls['e']['at'] if walls['e'] else float(last + 1)
     new = {}      # material -> triangles
 
     def lay(material, corners):
         new.setdefault(material, []).append(corners)
 
-    def move(tri, place, turn, mirror):
-        out = [dict(c, POSITION=place(*c['POSITION']), NORMAL=turn(*c['NORMAL'])) for c in tri]
-        return out[::-1] if mirror else out
+    def line_of(column):
+        return lines[min(max(column, first), last)]
 
     doors = {(x, z) for d in zone.get('doors', []) if d.get('dir') == 'south' for x, z in d['cells'] if lines.get(x) == z + 1}
-    # the south wall: each column's cell of the stretch, turned a quarter to look north
-    for x in range(first, last + 1):
-        line, way = lines[x], (x, lines[x] - 1) in doors
-        for material, tri in part:
-            poly = clipped(tri, 1, door_tall, 1) if way else tri
-            for t in fan(poly) if way else [poly]:
-                lay(material, move(t, lambda u, y, d, x=x, line=line: (x + u, y, line + d), lambda nu, ny, nz: (nz, ny, -nu), False))
-    # the side walls carried on to it
-    for west in (True, False):
-        row = walls[west] or walls[source]
-        edge = 'from' if west else 'to'
-        if walls[west]:
-            end, inner = row['z'], row['to'] if west else row['from']
-        else:      # the file has no such end: the source wall's, mirrored about the room's middle
-            end, inner = row['z'], zone['width'] - (row['to'] if source else row['from'])
-        line = lines[first if west else last]
-        z = end
+
+    def south(material, tri, line):
+        """A triangle of the wall in place, cut open to door height over the ways out."""
+        parts = [(tri, False)]
+        for x, z in sorted(doors):
+            if z + 1 != line:
+                continue
+            cut = []
+            for t, done in parts:
+                xs = [c['POSITION'][0] for c in t]
+                if done or max(xs) <= x + 1e-4 or min(xs) >= x + 1 - 1e-4:
+                    cut.append((t, done))
+                    continue
+                middle = clipped(clipped(t, 0, x, 1), 0, x + 1, -1)
+                for out, inner in ((clipped(t, 0, x, -1), False), (clipped(t, 0, x + 1, 1), False), (clipped(middle, 1, door_tall, 1), True)):
+                    cut += [(f, inner) for f in fan(out)] if len(out) >= 3 else []
+            parts = cut
+        for t, _ in parts:
+            lay(material, t)
+
+    def placed(tri, offset, line):
+        return [dict(c, POSITION=(offset + c['POSITION'][0], c['POSITION'][1], line + c['POSITION'][2])) for c in tri]
+
+    if source == 'whole':
+        # the run keeps its own place; a side wall begins at the west face and is begun again where the south is longer
+        xs = [c['POSITION'][0] for _, t in piece for c in t]
+        own = found_low = None
+        north = walls['n'] is not None or whole(tris, names, 'n', top_row) is not None
+        if north:
+            found_low = min(c['POSITION'][0] for m, t in tris for c in t if usable(names, m, t) and m in {p[0] for p in piece} and top_row - 3.5 - 1e-4 <= c['POSITION'][2] <= top_row + 0.5)
+            offsets = [found_low - min(xs)]
+        else:
+            offsets = [left + k * length for k in range(max(1, math.ceil((right - left) / length - 1e-6)))]
+        for offset in offsets:
+            line = line_of(math.floor(offset + length / 2))
+            for material, tri in piece:
+                t = placed(tri, offset, line)
+                if not north:
+                    poly = clipped(t, 0, right, -1)
+                    for f in fan(poly) if len(poly) >= 3 else ():
+                        south(material, f, line)
+                else:
+                    south(material, t, line)
+    else:
+        for x in range(math.floor(left + 1e-4), math.ceil(right - 1e-4)):
+            line = line_of(x)
+            for material, tri in piece:
+                poly = clipped(clipped(placed(tri, x, line), 0, left, 1), 0, right, -1)
+                for t in fan(poly) if len(poly) >= 3 else ():
+                    south(material, t, line)
+    # a side wall that stops short of the south line is carried on to it with a length of the south wall's own piece
+    for side in 'we':
+        wall = walls[side]
+        if not wall:
+            continue
+        line = lines[first if side == 'w' else last]
+        z, sign, at = wall['hi'], 1 if side == 'w' else -1, wall['at']
         while z < line - 1e-6:
-            length = min(1.0, line - z)
-            for material, tri in part:
-                sign = 1 if west else -1
-                for t in fan(clipped(tri, 0, length, -1)):
-                    lay(material, move(t, lambda u, y, d, z=z, inner=inner, sign=sign: (inner - sign * d, y, z + u), lambda nu, ny, nz, sign=sign: (sign * nu, ny, nz), not west))
-            z += 1.0
+            step = min(1.0, length, line - z)
+            for material, tri in piece:
+                poly = clipped(tri, 0, step, -1)
+                for t in fan(poly) if len(poly) >= 3 else ():
+                    out = [dict(c, POSITION=(at - sign * c['POSITION'][2], c['POSITION'][1], z + c['POSITION'][0]),
+                                NORMAL=(-sign * c['NORMAL'][2], c['NORMAL'][1], c['NORMAL'][0])) for c in t]
+                    lay(material, out if side == 'w' else out[::-1])
+            z += step
 
     def quad(corners, normal):
         four = [dict(POSITION=p, NORMAL=normal, TEXCOORD_0=(0.0, 0.0), COLOR_0=(1.0, 1.0, 1.0, 1.0)) for p in corners]
@@ -235,8 +418,8 @@ def add(data, zone, door_tall=made_rooms.DOORWAY):
             quad([(x, 0, line + 1), (x, 0, line), (x, tall, line), (x, tall, line + 1)], (1, 0, 0))
         if (x + 1, z) not in doors:
             quad([(x + 1, 0, line), (x + 1, 0, line + 1), (x + 1, tall, line + 1), (x + 1, tall, line)], (-1, 0, 0))
-    for x in range(first - made_rooms.ROUND, last + made_rooms.ROUND + 1):
-        z = lines[min(max(x, first), last)]
+    for x in range(math.floor(left + 1e-4) - made_rooms.ROUND, math.ceil(right - 1e-4) + made_rooms.ROUND):
+        z = line_of(x)
         quad([(x, height, z + made_rooms.ROUND), (x + 1, height, z + made_rooms.ROUND), (x + 1, height, z), (x, height, z)], (0, 1, 0))
     return append(j, binary, new)
 
