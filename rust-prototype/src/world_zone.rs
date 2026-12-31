@@ -1005,7 +1005,7 @@ pub fn rest_top(folder: &Path, zone: &str, cell: Cell, floor: f32, doll: bool) -
 
 /// Where a doll on `cell` rests, and the cell it is drawn on: `rest_top`, and `walked` is whether FireRed walks that cell.
 pub fn doll_top(folder: &Path, zone: &str, cell: Cell, floor: f32, walked: bool) -> Option<(f32, Cell)> {
-    if walked { None } else { rest_top(folder, zone, cell, floor, true) }
+    rest_top(folder, zone, cell, floor, !walked)
 }
 
 /// Reads `zone`'s faces for `face_under` now: asked on a task while the player walks to the zone, so that the frame that crosses
