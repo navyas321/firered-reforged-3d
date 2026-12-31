@@ -6907,6 +6907,28 @@ mod model_piece_view_tests {
     use bevy::prelude::{Transform, Vec3};
 
     /// BONE CLUB's bone as its file places it (0.8 up, 2.5 m ahead of the target) stands inside the home view. The view a move's
+    /// BUG-5e1a7c0a (design/move-camera-carried-off-design-1231.md, rule 2): a wild GEODUDE's TACKLE. At the reset that ends the
+    /// target's shot the battle's side view, run under the move, showed through: RED's side from behind a HIKER, for two pictures.
+    #[test]
+    fn tackle_s_reset_shows_no_view_but_home() {
+        use firered_native_prototype::made_move::Made;
+        let m = Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":129,"steps":[
+            {{"at":20,"to":20,"do":"camera_reset"}},{{"at":20,"to":20,"do":"camera_to","who":0,"node":5,"pos":[230,80,-250],"look":[0,50,50],"fov":35,"ease":8,"by_size":1}},
+            {{"at":28,"to":41,"do":"move_to","who":0,"toward":0,"node":16,"offset":[0,0,50],"rate":100}},
+            {{"at":46,"to":70,"do":"camera_to","who":1,"node":5,"pos":[150,80,280],"look":[0,50,50],"ease":7,"by_size":1}},
+            {{"at":50,"to":61,"do":"move_to","who":0,"toward":0,"node":16,"offset":[0,0,100],"rate":100}},
+            {{"at":56,"to":56,"do":"attack_motion","who":0,"motion":32}},{{"at":64,"to":75,"do":"move_back","who":0}},
+            {{"at":120,"to":129,"do":"move_back","who":0}},{{"at":124,"to":124,"do":"camera_reset","ease":8}}]}},"files":{{}}}}"#)).unwrap();
+        assert!(super::told_from_home(Some(&m)), "none of the stage's own shots runs under it");
+        let target = m.camera(70.).to;
+        assert!(target.is_some());
+        for frame in 140..=258 {
+            let at = m.camera(frame as f32 / 2.);
+            let shown = if frame < 248 { at.to == target } else { at.to.is_none() && at.k == 1. };
+            assert!(shown, "frame {}: the target's shot until the reset, then home at once", frame as f32 / 2.);
+        }
+    }
+
     /// model piece is lost in is a close one by one Pokemon, not this one.
     #[test]
     fn the_home_view_holds_where_bone_club_stands_its_bone() {
