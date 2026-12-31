@@ -129,10 +129,10 @@ def test_ice_beside_a_turn_keeps_its_square():
 
 
 def test_a_wall_one_cell_wide_keeps_its_level_top():
-    """Rule T's top is not rule R's: every point of the thin walls' tops stands where the half-cell lattice and CAP put it."""
-    tops = {(round(p[0], 4), round(p[2], 4)) for q in _shapes(THIN)['lid'] for p in q}
-    cap = made_ground.CAP
-    assert all(any(abs((2 * c) % 1 - d) < 1e-4 or abs((2 * c) % 1 - (1 - d)) < 1e-4 for d in (0.0, 2 * cap, 1 - 2 * cap)) for p in tops for c in p), sorted(tops)
+    """The straight stretches keep their top: CAP to each side of the middle line (the ends and bends run round: the tests below)."""
+    shapes, cap = _shapes(('.......', '.#####.', '.......')), made_ground.CAP
+    straight = [p for q in shapes['lid'] for p in q if 2 - 1e-6 <= p[0] <= 5 + 1e-6]
+    assert straight and {round(p[2], 4) for p in straight} == {round(1.5 - cap, 4), round(1.5 + cap, 4)}
 
 
 def test_no_rock_of_the_dress_stands_on_an_outer_turn_s_corner_cell():
@@ -173,3 +173,56 @@ def test_the_second_dress_keeps_the_ground_at_a_round_turn(monkeypatch, tmp_path
     drawn = sinnoh_dress.tiled(zone, pieces, MESHES.__getitem__, first=first)
     points = {(round(p[0], 3), round(p[2], 3)) for _, at, *_ in drawn for p in at}
     assert (0.9, 1.0) in points and (1.0, 0.9) in points, sorted(points)
+
+
+BEND = ('.....', '.###.', '...#.', '.....')      # a wall one cell wide with two ends and one bend
+
+
+def _circle(shapes, y, box, centre, radius):
+    edges = _edges(shapes, y, box)
+    points = {p for e in edges for p in e}
+    assert edges and all(abs(math.hypot(p[0] - centre[0], p[1] - centre[1]) - radius) < 2e-4 for p in points), (y, radius, sorted(points))
+    return edges
+
+
+def test_an_end_of_a_wall_one_cell_wide_is_half_a_round_cone():
+    """Step 6 (design 2.4): about the end cell's middle, foot radius 0.5, top radius CAP, 2 x CHORDS chords."""
+    shapes = _shapes(BEND)
+    for y, r in ((0.0, 0.5), (1.0, made_ground.CAP)):
+        edges = _circle(shapes, y, (1, 1, 1.5, 2), (1.5, 1.5), r)
+        assert len(edges) == 2 * made_ground.CHORDS, sorted(map(sorted, edges))
+        assert max(_bends(edges)) <= 22.5 + 0.1
+
+
+def test_a_bend_of_a_wall_one_cell_wide_runs_about_its_inner_corner():
+    """Step 6 (design 2.4): about the bend cell's inner corner, the outer foot 1.0, the top's edges 0.5 + CAP and 0.5 - CAP, the inner
+    foot the corner itself."""
+    shapes, cap = _shapes(BEND), made_ground.CAP
+    _circle(shapes, 0.0, (3, 1, 4, 2), (3.0, 2.0), 1.0)
+    edges = _edges(shapes, 1.0, (3, 1, 4, 2))
+    for r in (0.5 + cap, 0.5 - cap):
+        assert sum(all(abs(math.hypot(p[0] - 3, p[1] - 2) - r) < 2e-4 for p in e) for e in edges) == made_ground.CHORDS, r
+    feet = [left[0] for left, right in shapes['course_cave'] if left[0] == right[0] and tuple(left[0]) == (3, 0.0, 2)]
+    assert len(feet) == made_ground.CHORDS
+
+
+@pytest.mark.parametrize('cells', [BEND, ('......', '..#...', '..##..', '......'), ('.....', '.###.', '.#...', '.....'), ('.....', '...#.', '.###.', '.....')])
+def test_thin_walls_round_without_a_gap_a_stretched_picture_or_a_face_looking_down(cells):
+    from test_cave_faces import MOST, _faces, _straight, _stretch
+    test_the_ground_and_the_top_follow_the_turn_without_a_gap(cells)
+    test_no_walked_cell_loses_ground_and_no_rock_stands_in_one(cells)
+    shapes = _shapes(cells)
+    for role, items in shapes.items():
+        for it in items:
+            if role.startswith(made_ground.COURSED):
+                (a, b), (c, d) = it[0], it[1]
+                tris = [(a, c, b), (b, c, d)]
+            else:
+                tris = [(it[0], it[1], it[2]), (it[0], it[2], it[3])]
+            for p, q, r in tris:
+                up = (q[2] - p[2]) * (r[0] - p[0]) - (q[0] - p[0]) * (r[2] - p[2])
+                assert up > -1e-6, (role, p, q, r, up)
+    straight = _straight()
+    faces = _faces(_cave(cells))
+    bad = [(round(_stretch(at, uv, straight), 1), at) for at, uv in faces if _stretch(at, uv, straight) > MOST + 1e-3]
+    assert faces and not bad, '%d of %d faces; the worst %s' % (len(bad), len(faces), max(bad))

@@ -2141,6 +2141,48 @@ def faces(zone, tops, row=None):
     inner, outer = {}, {}
     slant = {**slant, **turns()}
 
+    def thin_walls():
+        """Rule R on a wall one cell wide (design 2.4): [(cell, a, b, ground role, height, foot, bend)] of its ends and bends. A cell is
+        read where its four half cells are its top at one height and the open cells round it are bare floor at one height under it: an end
+        (one rock cell beside it, toward (a, b)), or a bend (two, toward (a, 0) and (0, b), the cell between them open). Roots, crossings and
+        cells of a straight wall are left as they are."""
+        if not capped:
+            return []
+        def four(x, z):
+            return [(i, j) for j in (2 * z, 2 * z + 1) for i in (2 * x, 2 * x + 1)]
+        def level(x, z):      # the height of the cell's half cells where all four are plain, flat ground at one height, else None
+            qs = four(x, z)
+            if (x, z) in slopes or (x, z) in upright or (x, z) in blank or any(q not in half or half[q][1] in ('pit', 'waterfall', 'bed') for q in qs):
+                return None
+            hs = [high_of(q, (i, j)) for q in qs for i in (q[0], q[0] + 1) for j in (q[1], q[1] + 1)]
+            return hs[0] if max(hs) - min(hs) < EDGE else None
+        out = []
+        for x, z in sorted({(i // 2, j // 2) for i, j in half}, key=lambda c: (c[1], c[0])):
+            if any(q not in half or half[q][1] != 'lid' for q in four(x, z)):
+                continue
+            h = max(half[q][0] for q in four(x, z))
+            sides = ((0, -1), (-1, 0), (0, 1), (1, 0))
+            rock = [(a, b) for a, b in sides if all(q in half and half[q][1] == 'lid' for q in four(x + a, z + b))]
+            floor = [(a, b) for a, b in sides if (a, b) not in rock]
+            if len(rock) == 1:
+                (a, b), = rock
+                across = [(-a + b * k, -b + a * k) for k in (-1, 1)]      # the two cells beyond the end's corners
+                lows = floor + across
+                bend = False
+            elif len(rock) == 2 and rock[0][0] + rock[1][0] and rock[0][1] + rock[1][1]:
+                a, b = rock[0][0] + rock[1][0], rock[0][1] + rock[1][1]
+                lows = floor + [(a, b), (-a, -b)]      # open inside the bend, and beyond its outer corner
+                bend = True
+            else:
+                continue
+            hs = [level(x + i, z + j) for i, j in lows]
+            if any(v is None for v in hs) or max(hs) - min(hs) >= EDGE or not EDGE < h - hs[0] < 1.0 + EDGE:
+                continue
+            ground = {half[q][1] for i, j in lows for q in four(x + i, z + j)} - {'lid'}
+            plain_ = added_cells.PLAIN.get(zone.get('kind'), 'ground')
+            out.append(((x, z), a, b, ground.pop() if len(ground) == 1 and ground <= {plain_, 'sand', 'pale'} else plain_, h, hs[0], bend))
+        return out
+
     for x, z in sorted({(i // 2, j // 2) for i, j in half}, key=lambda c: (c[1], c[0])):
         own = [(i, j) for j in (2 * z, 2 * z + 1) for i in (2 * x, 2 * x + 1) if (i, j) in half]
         level_ = len({h for q in own for h in heights[q]}) == 1
@@ -2304,7 +2346,7 @@ def faces(zone, tops, row=None):
                 out.setdefault('course_' + ('bare' if name == 'sand' else name), []).append((left, right))
             else:
                 add(role, ring_[0], c, d, d)
-    return arcs(out, inner, outer)
+    return arcs(thin_arcs(out, thin_walls()), inner, outer)
 
 
 class Turned(tuple):
@@ -2318,6 +2360,87 @@ class Turned(tuple):
 
 
 CHORDS = 4      # how many chords a cave wall's quarter turn runs (Let's Go's inner crest: four or five)
+
+
+def thin_arcs(shapes, turns_):
+    """`shapes` with the ends and bends of walls one cell wide run round (rule R, design 2.4; `turns_`: faces()'s thin_walls()).
+    An end: half a round cone about the cell's middle, its foot's radius 0.5 and its top's CAP, 2 x CHORDS chords, over the half of the
+    cell away from the wall. A bend: about the cell's inner corner, the outer foot 1.0, the top's edges 0.5 + CAP and 0.5 - CAP, the inner
+    foot the corner itself. The ground is laid up to the outer foot's arc."""
+    if not turns_:
+        return shapes
+    boxes, new = [], {}
+    def add(role, piece):
+        new.setdefault(role, []).append(piece)
+    def up(piece):
+        p, q, r = piece[:3]
+        if (q[2] - p[2]) * (r[0] - p[0]) - (q[0] - p[0]) * (r[2] - p[2]) > 0:
+            return piece
+        return (piece[0], piece[2], piece[1], piece[1]) if piece[2] == piece[3] else (piece[0], piece[3], piece[2], piece[1])
+    tri = lambda p, q, r: up((p, q, r, r))
+    for (x, z), a, b, ground, high, low, bend in turns_:
+        # the way at angle t: north, west, south, east as t grows (a side's left is the earlier one, seen from outside the arc)
+        way = lambda n: (-math.sin(n * math.pi / 2 / CHORDS), -math.cos(n * math.pi / 2 / CHORDS))
+        def arc(centre, first, count, r, h):
+            return [(round(centre[0] + r * way(first + n)[0], 4), h, round(centre[1] + r * way(first + n)[1], 4)) for n in range(count + 1)]
+        value = lambda p: p[0] - p[2]      # what cave_along gives a straight wall's line that stands at the crest point p
+        if not bend:
+            centre = (x + 0.5, z + 0.5)
+            out_ = (-a, -b)      # the way the end points
+            middle = next(n for n in range(0, 4 * CHORDS, CHORDS) if all(abs(way(n)[k] - out_[k]) < EDGE for k in (0, 1)))
+            first, count = middle - CHORDS, 2 * CHORDS
+            foot, crest = arc(centre, first, count, 0.5, low), arc(centre, first, count, CAP, high)
+            boxes.append((x + (0.5 if a < 0 else 0), z + (0.5 if b < 0 else 0), x + (0.5 if a > 0 else 1), z + (0.5 if b > 0 else 1)))
+            # the two faces read 2 x CAP apart at the end: the picture runs out from the one for 3 chords, 0.11 a chord, and back to the
+            # other over the rest, so no face is pressed or drawn out 2 to 1 against the straight wall (its foot's chord 0.2, its top's 0.08)
+            start, end = value(crest[0]), value(crest[-1])
+            turn, step, sign = count // 2 - 1, 0.11, 1 if start >= end else -1
+            back = (turn * step + abs(start - end)) / (count - turn)
+            us = [start + sign * step * n if n <= turn else end + sign * back * (count - n) for n in range(count + 1)]
+        else:
+            centre = (x + (1 if a > 0 else 0), z + (1 if b > 0 else 0))      # the cell's inner corner
+            diagonal = (-a, -b)
+            first = next(n for n in range(0, 4 * CHORDS, CHORDS) if all(abs(way(n)[k] + way(n + CHORDS)[k] - diagonal[k]) < EDGE for k in (0, 1)))
+            count = CHORDS
+            foot, crest = arc(centre, first, count, 1.0, low), arc(centre, first, count, 0.5 + CAP, high)
+            boxes.append((x, z, x + 1, z + 1))
+            run = lambda ring_: (value(ring_[0]), value(ring_[-1]))
+            def spread(ring_):
+                start, end = run(ring_)
+                if abs(end - start) > EDGE:
+                    return [start + (end - start) * n / CHORDS for n in range(CHORDS + 1)]
+                return [start + min(n, CHORDS - n) / CHORDS for n in range(CHORDS + 1)]
+            us = spread(crest)
+            inside = arc(centre, first, count, 0.5 - CAP, high)
+            inner_us = spread(inside)
+            point = (centre[0], low, centre[1])
+            for n in range(CHORDS):      # the inner face comes to the corner; seen from inside the arc, its left is the later way
+                left, right = n + 1, n
+                chord = (inner_us[left] + inner_us[right]) / 2
+                add('course_cave', Turned(([point, inside[left]], [point, inside[right]])).worn(((chord, inner_us[left]), (chord, inner_us[right]))))
+                add('lid', up((inside[n], crest[n], crest[n + 1], inside[n + 1])))
+        for n in range(count):
+            add('course_cave', Turned(([foot[n], crest[n]], [foot[n + 1], crest[n + 1]])).worn(((us[n], us[n]), (us[n + 1], us[n + 1]))))
+            if not bend:
+                add('lid', tri((centre[0], high, centre[1]), crest[n], crest[n + 1]))
+        for start in range(0, count, CHORDS):      # the ground between each old corner and its quarter of the foot's arc
+            d = (way(first + start)[0] + way(first + start + CHORDS)[0], way(first + start)[1] + way(first + start + CHORDS)[1])
+            size = 1.0 if bend else 0.5
+            corner = (round(centre[0] + size * d[0], 4), low, round(centre[1] + size * d[1], 4))
+            for n in range(start, start + CHORDS):
+                add(ground, tri(corner, foot[n], foot[n + 1]))
+
+    def gone(points):      # a piece of the old end or bend: all of it in the box, its middle inside
+        middle = [sum(p[k] for p in set(points)) / len(set(points)) for k in (0, 2)]
+        return any(all(x0 - EDGE <= p[0] <= x1 + EDGE and z0 - EDGE <= p[2] <= z1 + EDGE for p in points)
+                   and x0 - EDGE < middle[0] < x1 + EDGE and z0 - EDGE < middle[1] < z1 + EDGE and any(p[1] > 0 for p in points)
+                   for x0, z0, x1, z1 in boxes)
+    out = {}
+    for role, pieces in shapes.items():
+        out[role] = [it for it in pieces if not gone([p for line in it for p in line] if role.startswith(COURSED) else list(it))]
+    for role, pieces in new.items():
+        out.setdefault(role, []).extend(pieces)
+    return out
 
 
 def arcs(shapes, inner, outer):

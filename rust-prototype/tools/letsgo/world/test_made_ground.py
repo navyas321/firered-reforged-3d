@@ -1235,7 +1235,10 @@ def test_a_cave_wall_stepping_one_cell_across_and_one_down_has_one_level_top_and
             if all(t >= -1e-9 for t in turns) or all(t <= 1e-9 for t in turns):
                 return True
         return False
-    cells = ((1.5, 1.5), (2.5, 1.5), (2.5, 2.5), (3.5, 2.5), (3.5, 3.5), (4.5, 3.5), (4.5, 4.5), (5.5, 4.5), (5.5, 5.5), (6.5, 5.5))
+    # each step is a bend that runs round (rule R, design 2.4, D-2312): its top lies 0.3 to 0.7 from the cell's inner corner, so the
+    # point asked is the top's middle there, 0.5 from that corner, no longer the cell's middle (0.71 from it)
+    r = 0.5 * math.sqrt(0.5)
+    cells = ((1.5, 1.5), (2 + r, 2 - r), (3 - r, 2 + r), (3 + r, 3 - r), (4 - r, 3 + r), (4 + r, 4 - r), (5 - r, 4 + r), (5 + r, 5 - r), (6 - r, 5 + r), (6.5, 5.5))
     assert not [c for c in cells if not covers(*c)]
 
 def test_three_heights_meeting_at_a_corner_leave_no_hole_in_the_low_rock(monkeypatch):
