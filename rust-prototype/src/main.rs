@@ -1859,6 +1859,8 @@ fn update_systems(app: &mut App) {
         .add_systems(Update, zone_scene::play_machines.after(field_screen::update))
         .add_systems(Update, zone_scene::retry_failed_zone_files.after(field_screen::update))
         .add_systems(Update, zone_scene::ask_zones_ahead.after(presentation::rebuild))
+        // (before the rebuild: what a crossing leaves behind is not despawned in the crossing's own frame)
+        .add_systems(Update, zone_scene::let_leaving_go.before(presentation::rebuild))
         .add_systems(Update, zone_scene::give_zone_scenes.after(presentation::rebuild))
         .add_systems(Update, zone_scene::make_zones_ahead.after(zone_scene::ask_zones_ahead))
         .add_systems(Update, presentation::make_late_people.after(presentation::rebuild))

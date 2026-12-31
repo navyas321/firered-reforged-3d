@@ -6528,7 +6528,7 @@ pub(super) fn rebuild(
     mut s: ResMut<Simulation>,
     a: Res<Art>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut old: Query<(Entity, Option<&MapPiece>, Option<&PersonModel>, &mut Transform), (With<Geometry>, Without<LetsGoScene>, Without<super::zone_scene::Stood>)>,
+    mut old: Query<(Entity, Option<&MapPiece>, Option<&PersonModel>, &mut Transform), (With<Geometry>, Without<LetsGoScene>, Without<super::zone_scene::Stood>, Without<super::zone_scene::Leaving>)>,
     mut last_settings: Local<(Option<(bool, bool)>, Option<(String, Cell)>)>,
     preferences: Res<Preferences>,
     catalog: Res<models::Catalog>,
@@ -6845,7 +6845,12 @@ pub(super) fn rebuild(
         super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref(), &mut standing, &ahead, s.game.position);
     }
     for e in standing.into_values().flatten() {
-        c.entity(e).despawn();
+        // (a walk over a border only hides them: the despawn is a budget a frame after, BUG-24511ded)
+        if crossing {
+            super::zone_scene::leave(&mut c, e);
+        } else {
+            c.entity(e).despawn();
+        }
     }
     // RC-14: no sky outside an indoor map, built room or not: black outside it (the map's own indoor mark decides,
     // FireRed's MAP_TYPE_INDOOR). No outdoor sun colour there, nor under the ground (MC-7).
