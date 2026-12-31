@@ -1431,6 +1431,9 @@ pub(super) struct BallView {
     pub clip: Option<(BallClip, f32)>,
 }
 
+/// Seconds of play a look waits at its first moment for models still coming.
+const PARTS_WAIT: f32 = 2.;
+
 /// The queue and the beat being played. Pure: `step` is driven by the Bevy system and by the tests.
 #[derive(Default)]
 pub(super) struct Player {
@@ -1492,6 +1495,8 @@ pub(super) struct Player {
     pub attack_release: std::collections::HashMap<String, [f32; 2]>,
     /// The look's own models are still on their way (`made_play::hold_for_parts`): its clock and its sounds wait at its first moment.
     pub parts_coming: bool,
+    /// Seconds of play the look on now has waited for them, `PARTS_WAIT` at most (D-2343).
+    parts_waited: f32,
     /// The same marks for the clip each kind plays at each attack motion number from 30 (`Catalog::attack_marks`).
     pub attack_marks: std::collections::HashMap<String, [f32; 13]>,
     /// A made-up made move that stands in for the installed one.
@@ -2650,7 +2655,14 @@ impl Player {
         }
         // A held button never changes a beat's pace (D-462, BL-3236): in FireRed a held A or B only prints text faster (the printer, below),
         // and a press passes a waiting line. The run button held in the field, or A or B held through the text, hurries nothing here.
-        let held_for_parts = self.parts_coming && self.look.as_ref().is_some_and(|l| l.delay <= 0. && l.t == 0.);
+        // The wait has an end: after `PARTS_WAIT` the move begins with what is there.
+        if !self.look.as_ref().is_some_and(|l| l.t == 0.) {
+            self.parts_waited = 0.;
+        }
+        let held_for_parts = self.parts_coming && self.parts_waited < PARTS_WAIT && self.look.as_ref().is_some_and(|l| l.delay <= 0. && l.t == 0.);
+        if held_for_parts {
+            self.parts_waited += dt;
+        }
         for (left, ask) in std::mem::take(&mut self.later) {
             if held_for_parts {
                 self.later.push((left, ask));
@@ -4666,27 +4678,39 @@ fainted!".into(), id: None },
         }
     }
 
-    /// A move is not begun with a part of it still coming: while its models are on their way the look stands at its first moment,
-    /// its sounds with it, and runs from there once they are in hand.
+    /// A move is begun as soon as its models are in hand, and no later than two seconds on without them (D-2343): a model that
+    /// never comes must not stop the battle.
     #[test]
-    fn a_move_waits_at_its_first_moment_for_the_models_still_coming() {
-        let mut p = player_with_boxes();
-        let event = ShowEvent::AttackAnimation { side: 0, target: 1, move_id: "MOVE_POUND".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0 };
-        for _ in 0..3000 {
-            if p.choosing() {
-                break;
+    fn the_wait_for_a_move_s_models_ends_with_them_or_after_two_seconds() {
+        for comes in [true, false] {
+            let mut p = player_with_boxes();
+            let event = ShowEvent::AttackAnimation { side: 0, target: 1, move_id: "MOVE_POUND".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0 };
+            for _ in 0..3000 {
+                if p.choosing() {
+                    break;
+                }
+                p.step(1. / 60., false, false);
             }
-            p.step(1. / 60., false, false);
+            p.chosen(turn_beats(&[event], false, "", true));
+            p.parts_coming = true;
+            let mut held = 0;
+            while p.look.as_ref().is_none_or(|l| l.t == 0.) {
+                p.step(1. / 60., false, false);
+                held += p.look.as_ref().is_some_and(|l| l.delay <= 0. && l.t == 0.) as u32;
+                assert!(held <= 130, "still held after {held} pictures");
+                if comes && held == 30 {
+                    p.parts_coming = false;
+                }
+            }
+            assert!(if comes { held == 30 } else { held >= 118 }, "comes {comes}: held {held} pictures");
+            for _ in 0..3000 {
+                if p.choosing() {
+                    break;
+                }
+                p.step(1. / 60., false, false);
+            }
+            assert!(p.choosing(), "comes {comes}: the turn ends");
         }
-        p.chosen(turn_beats(&[event], false, "", true));
-        p.parts_coming = true;
-        for _ in 0..180 {
-            p.step(1. / 60., false, false);
-        }
-        assert_eq!(p.look.as_ref().map(|l| l.t), Some(0.), "three seconds on, it has not begun");
-        p.parts_coming = false;
-        p.step(1. / 60., false, false);
-        assert!(p.look.as_ref().is_some_and(|l| l.t > 0.), "in hand: it runs");
     }
 
     /// A stat stage change shows its look on the Pokemon whose stat moved, in the line's place (before the line, which waits for it);

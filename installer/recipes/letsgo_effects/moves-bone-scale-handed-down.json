@@ -1,0 +1,1 @@
+{"id": "moves-bone-scale-handed-down", "areas": "all", "changes": "A scale of a move model's joint did not reach the parts under it that its file says take it", "gains": "SEISMIC TOSS's yellow pillar falls whole, and the models of a dozen other moves grow and shrink as Let's Go's do", "at": "2.3.2"}

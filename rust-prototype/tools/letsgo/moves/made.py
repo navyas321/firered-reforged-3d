@@ -2330,6 +2330,11 @@ def far_cameras(move):
 FITTED = {'ew026_foot_u.gfbmdl': {'of_body': 2.6, 'tall': 1.66}}
 
 
+# A line's particle file whose bursts are left as they were: GUILLOTINE's smoke rings, five to a burst on a line of two parts, which
+# one at each part would thin (D-2342, not settled).
+LINES_AS_THEY_WERE = ('ew012_smoke.ptcl',)
+
+
 def fitted(move):
     """`move` with each model step of a file the game sizes by its foe told so (`FITTED`)."""
     for step in move['steps']:
@@ -2362,7 +2367,7 @@ def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
                 rel = next(r for r in manifest['particles'] if r.replace('\\', '/').rsplit('/', 1)[-1] == step['file'])
                 with open(os.path.join(waza, 'particle', rel), 'rb') as f:
                     data = f.read()
-                records[step['file']] = lg_particles.read(data, spins=True, places=True, goes_on=True)
+                records[step['file']] = lg_particles.read(data, spins=True, places=True, goes_on=True, every=step['file'] not in LINES_AS_THEY_WERE)
                 reading = lg_particle.read(data)
                 infos[step['file']] = dict(reading['pictures'])
                 steps[step['file']] = tables(data, reading)

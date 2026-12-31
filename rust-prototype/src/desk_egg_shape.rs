@@ -64,6 +64,66 @@ pub(crate) fn lathe(profile: &[(f32, f32)], sides: usize) -> Mesh {
         .with_inserted_indices(Indices::U32(indices))
 }
 
+/// A round rod of `radius` along `path`, `sides` round it, its faces outward and smooth. Its ends are open: each stands in another part.
+pub(crate) fn tube(path: &[Vec3], radius: f32, sides: usize) -> Mesh {
+    let (mut at, mut normals, mut uvs, mut indices) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut out = Vec3::ZERO;
+    for (i, &p) in path.iter().enumerate() {
+        let along = (path[(i + 1).min(path.len() - 1)] - path[i.saturating_sub(1)]).normalize_or_zero();
+        // (the way out is carried from the ring before, so the rod does not twist)
+        out = (out - along * out.dot(along)).try_normalize().unwrap_or_else(|| along.any_orthonormal_vector());
+        let other = along.cross(out);
+        for s in 0..=sides {
+            let (sin, cos) = (s as f32 / sides as f32 * TAU).sin_cos();
+            let n = out * cos + other * sin;
+            at.push((p + n * radius).to_array());
+            normals.push(n.to_array());
+            uvs.push([s as f32 / sides as f32, i as f32 / (path.len() - 1).max(1) as f32]);
+        }
+    }
+    let ring = sides as u32 + 1;
+    for i in 0..path.len() as u32 - 1 {
+        for s in 0..sides as u32 {
+            let a = i * ring + s;
+            indices.extend([a, a + 1, a + ring + 1, a, a + ring + 1, a + ring]);
+        }
+    }
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_indices(Indices::U32(indices))
+}
+
+/// `lathe`'s rows over part of a turn: from `from` to `to` (radians round y, 0 toward +z) in `steps`.
+pub(crate) fn patch(profile: &[(f32, f32)], from: f32, to: f32, steps: usize) -> Mesh {
+    let (mut at, mut normals, mut uvs, mut indices) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (i, &(r, y)) in profile.iter().enumerate() {
+        let before = profile[i.saturating_sub(1)];
+        let after = profile[(i + 1).min(profile.len() - 1)];
+        let n = Vec2::new(after.1 - before.1, before.0 - after.0).normalize_or_zero();
+        for s in 0..=steps {
+            let u = s as f32 / steps as f32;
+            let (sin, cos) = (from + (to - from) * u).sin_cos();
+            at.push([r * sin, y, r * cos]);
+            normals.push([n.x * sin, n.y, n.x * cos]);
+            uvs.push([u, i as f32 / (profile.len() - 1).max(1) as f32]);
+        }
+    }
+    let ring = steps as u32 + 1;
+    for i in 0..profile.len() as u32 - 1 {
+        for s in 0..steps as u32 {
+            let a = i * ring + s;
+            indices.extend([a, a + 1, a + ring + 1, a, a + ring + 1, a + ring]);
+        }
+    }
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_indices(Indices::U32(indices))
+}
+
 /// The egg by rule: its foot at y 0, its tip at `EGG_TALL`.
 pub(crate) fn rule_egg() -> (Vec<[f32; 3]>, Vec<u32>) {
     const RINGS: usize = 32;

@@ -99,6 +99,7 @@ def load(d):
     for t in root.tables(9):
         bones.append(dict(name=t.string(0), type=t.scalar(1, 'I'), parent=t.scalar(2, 'i', -1),
                           scale=t.struct_(5, 'fff') or (1, 1, 1), rot=t.struct_(6, 'fff') or (0, 0, 0),
-                          trans=t.struct_(7, 'fff') or (0, 0, 0), rigid=t.off(10) != 0))
+                          trans=t.struct_(7, 'fff') or (0, 0, 0), rigid=t.off(10) != 0,
+                          own_scale=t.scalar(4, 'B') != 0))
     m['bones'] = bones
     return m
