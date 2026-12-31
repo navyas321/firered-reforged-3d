@@ -365,6 +365,24 @@ pub(super) fn shown(m: &firered_native_prototype::Map, laid: Option<&firered_nat
 
 /// A zone's own drawing: its model and pieces, and those of the zones that meet it. `presentation::rebuild` asks for it in place of
 /// everything it builds from FireRed's cells, after it has cleared what stood before.
+/// What `spawn` reads of one zone lying at one offset.
+pub(super) struct ZoneRead {
+    model: String,
+    placed: Vec<firered_native_prototype::world_zone::Placed>,
+}
+
+/// The reads of the zones of the next view, by (zone, offset, shown layout), done on the walk up.
+type Reads = std::collections::HashMap<(String, Cell, Option<String>), ZoneRead>;
+
+fn read_zone(folder: &std::path::Path, zone: &str, offset: Cell, _form: Option<&str>) -> Option<ZoneRead> {
+    Some(ZoneRead { model: format!("models/{zone}.glb"), placed: drawing(folder, zone, offset).ok()? })
+}
+
+/// The read of a zone: the one done on the walk up, else done now.
+fn take_read(_reads: &mut Reads, folder: &std::path::Path, zone: &str, offset: Cell, form: Option<&str>) -> Option<ZoneRead> {
+    read_zone(folder, zone, offset, form)
+}
+
 pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>,
     standing: &mut std::collections::HashMap<String, Vec<Entity>>, ahead: &std::collections::HashSet<Entity>, at: Cell) {
     let Some((folder, name)) = &zones.0 else { return };
@@ -903,6 +921,8 @@ fn swing(player: &mut AnimationPlayer, node: AnimationNodeIndex, open: bool, end
 pub(super) struct ZonesAhead {
     of: Option<(String, String)>,
     held: Vec<Handle<Scene>>,
+    /// The reads of the next view's zones, for the crossing's `spawn`.
+    pub(super) reads: Reads,
     /// The next view's pieces that can be made before they are seen, nearest first.
     waiting: Vec<Waiting>,
     /// The next view's files being read on a background task: what stands made ahead is left as it is until they are.

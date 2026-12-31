@@ -76,3 +76,17 @@ fn the_room_behind_a_door_is_asked_for_as_red_walks_up_to_it() {
     assert!(held, "two cells before the door of {} and its model is not asked", door.map);
     assert!(app.world().resource::<ZonesAhead>().waiting.is_empty(), "a room's pieces are not stood in the open ahead");
 }
+
+/// BUG-24511ded: the crossing's picture read every drawn zone's files again (6 to 11 ms of it on the walks of record).
+#[test]
+fn a_zone_read_on_the_walk_up_is_not_read_again_on_the_crossing() {
+    let dir = firered_native_prototype::TestPath::new(format!("zone-reads-{}", firered_native_prototype::test_run_id()));
+    std::fs::create_dir_all(dir.join("models")).unwrap();
+    std::fs::write(dir.join("models/next.json"), r#"{"pieces": [{"model": "pieces/a.glb", "at": [1, 0, 1]}]}"#).unwrap();
+    let mut reads = Reads::default();
+    reads.insert(("next".to_string(), Default::default(), None), read_zone(&dir, "next", Default::default(), None).expect("read"));
+    std::fs::remove_file(dir.join("models/next.json")).unwrap();
+    let kept = take_read(&mut reads, &dir, "next", Default::default(), None).expect("held");
+    assert_eq!(kept.placed.len(), 1, "read again on the crossing");
+    assert!(take_read(&mut reads, &dir, "next", Default::default(), None).is_some_and(|r| r.placed.is_empty()), "taken once; then read from disk");
+}
