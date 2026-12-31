@@ -745,6 +745,8 @@ impl Controller {
         }
         let m = world.map(&game.map);
         let forward = [self.yaw.sin(), self.yaw.cos()];
+        // The cell ahead of the one he stands in, as FireRed's A has it (BUG-5e1a7c78: MEW did not answer from the near edge of the cell below her).
+        let ahead = cell(self.position).offset(facing(forward));
         let mut candidates: Vec<Cell> = m
             .npcs
             .iter()
@@ -812,7 +814,7 @@ impl Controller {
                     break;
                 }
             }
-            if visible && (dist <= 1.3 || across_counter) {
+            if visible && (dist <= 1.3 || across_counter || q == ahead) {
                 if tile {
                     game.facing = toward;
                 }
@@ -1178,3 +1180,7 @@ impl Controller {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "free_talk_test.rs"]
+mod talk_test;
