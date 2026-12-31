@@ -2455,10 +2455,6 @@ def behind_closed(world, name, zone, hid):
 GATE_MOUTH = (-0.5, 1.74, 1.76, -2.3, -1.25)
 GATE_EAST = -GATE_MOUTH[0]      # cells, at size 1: what puts the gate's mouth on its door cell (BUG-5e1a7bc5)
 DARK_TALL, DARK_DEEP = 1.8, 1.02      # cells: Let's Go's dark doorway, one wide
-WAY_IN = 0.25      # cells: the cut of a cave's side way reaches this far into the way's own cell
-SIDE_HIGH, SIDE_WIDE = 0.8, 0.8      # cells: a side way's opening, under the top of the wall's first course and with rock at both sides
-
-
 def dark_on_the_way(zone, door):
     """Whether FireRed draws a warp of a cave as a black opening in the wall behind it: a way up (`face` north) on plain cave floor with a
     shut cell north of it (BUG-5e1a7c5c: Icefall Cave (10,21), Lost Cave's rooms, the summit path's; a ladder or a pit is no such way)."""
@@ -2469,7 +2465,7 @@ def dark_on_the_way(zone, door):
 
 def cave_ways(zone, pieces, log=print):
     """(rows, files, no cells) of a cave room's ways out through its west, east and south sides, which the room's rock hid (BUG-5e1a7c11):
-    at a side way Let's Go's dark doorway in the rock cell beyond, open to the room, the zone saying the box the rock is cut by (`side_boxes`);
+    at a side way a black opening lying in the face of the rock cell beyond (made_gates.Opening), the rock not cut;
     a south way, which the camera looks away from, takes Let's Go's light on its floor (way_sheets)."""
     rows, files = [], set()
     heights = zone.get('heights')
@@ -2492,10 +2488,6 @@ def cave_ways(zone, pieces, log=print):
             height = heights[z][x] / UNITS if heights else 0.0
             turn = next(t for side, t in made_edges.SIDES if side == (-dx, -dz))
             rows.append(dict(model=uri, at=[x + 0.5 + dx, round(height + 0.02, 4), z + 0.5], turn=turn, scale=[1, 1, 1], way=door['id']))
-            face = x if dx < 0 else x + 1
-            low, high = sorted((face + dx, face - dx * WAY_IN))
-            jamb = (1 - SIDE_WIDE) / 2
-            zone.setdefault('side_boxes', []).append([float(low), float(high), height, round(height + SIDE_HIGH, 4), round(z + jamb + 0.02, 4), round(z + 1 - jamb, 4)])
     return rows, files, set()
 
 
@@ -3678,9 +3670,9 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
 
 
 def litter(zone, pieces, open_, kept, height):
-    """A cave's litter (dress.json `litter`), placed by a fixed number of the cell, so the same every run: `spot` (piece, lift) on some open
-    cells beside the rock, `patch` (piece, lift, its (width, depth) in cells) on some inner floor its whole footprint is free on. Flat on the
-    ground; no cell's walking changes."""
+    """A cave's litter (dress.json `litter`), placed by a fixed number of the cell, so the same every run: `patch` (piece, lift, its (width,
+    depth) in cells) on some inner floor its whole footprint is free on. Flat on the ground; no cell's walking changes. (Let's Go's floor-rock
+    spot is not laid: it is a cut-out card whose picture is half a mark, scraps with a knife-straight edge, BUG-5e1a7c2c.)"""
     cells, out = zone['cells'], []
     shut = lambda c: any(0 <= c[1] + dz < len(cells) and 0 <= c[0] + dx < len(cells[0]) and cells[c[1] + dz][c[0] + dx] == '#'
                          for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))
@@ -3693,9 +3685,6 @@ def litter(zone, pieces, open_, kept, height):
     for x, z in sorted(open_ - kept, key=lambda c: (c[1], c[0])):
         n = number(x, z)
         if shut((x, z)):
-            if n % 4 == 0:
-                uri, lift = pieces['spot']
-                out.append(dict(model=uri, at=[x + 0.5, round(height(x, z) + lift, 4), z + 0.5], turn=n // 4 % 4 * 90, scale=[1, 1, 1], dress=FLOOR))
             continue
         uri, lift, (wide, deep) = pieces['patch']
         x0, z0 = x - wide // 2, z - deep // 2
@@ -3707,8 +3696,8 @@ def litter(zone, pieces, open_, kept, height):
 
 
 def litter_pieces(romfs, world, work, asked):
-    """(dress.json `litter` as dressed() takes it, its files): one of Let's Go's own floor-rock spots and one of its floor patches, each the
-    smallest of its material in the named zone's model; (None, set()) where the world or the model lacks one."""
+    """(dress.json `litter` as dressed() takes it, its files): one of Let's Go's own floor patches, the smallest of its material in the
+    named zone's model; (None, set()) where the world or the model lacks one."""
     path = os.path.join(world, 'zones', asked['from'] + '.json')
     if not os.path.isfile(path):
         return None, set()
@@ -3718,21 +3707,17 @@ def litter_pieces(romfs, world, work, asked):
         return None, set()
     model, settings, texdir = read_source(romfs, source, work)
     pictures, made, files = Pictures(world, texdir), {}, set()
-    for part in ('spot', 'patch'):
-        found = one_piece(model, asked[part])
-        if not found:
-            return None, set()
-        cut, (mx, mz), low = found
-        data, _ = zone_glb(cut, settings, pictures, 'piece', {'piece': (mx, mz, 1, 1)})
-        uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
-        write(os.path.join(world, uri), data)
-        lift = round(0.012 - low, 4)      # its foot a hair above the floor piece
-        if part == 'spot':
-            made[part] = uri, lift
-        else:
-            points = [c for _, corners, _ in triangles(cut, (0, 0)) for c in corners]
-            made[part] = uri, lift, tuple(math.ceil(round(max(p[i] for p in points) - min(p[i] for p in points), 2)) for i in (0, 2))
-        files |= {uri, *worn(data)}
+    found = one_piece(model, asked['patch'])
+    if not found:
+        return None, set()
+    cut, (mx, mz), low = found
+    data, _ = zone_glb(cut, settings, pictures, 'piece', {'piece': (mx, mz, 1, 1)})
+    uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+    write(os.path.join(world, uri), data)
+    points = [c for _, corners, _ in triangles(cut, (0, 0)) for c in corners]
+    wide, deep = (math.ceil(round(max(p[i] for p in points) - min(p[i] for p in points), 2)) for i in (0, 2))
+    made['patch'] = uri, round(0.012 - low, 4), (wide, deep)      # its foot a hair above the floor piece
+    files |= {uri, *worn(data)}
     return made, files
 
 
@@ -3918,7 +3903,10 @@ def seated(zone, room, solid, world, name, log):
     needed |= {(x, z) for x0, z0, x1, z1 in layer.get('named', []) for x in range(x0, x1 + 1) for z in range(z0, z1 + 1)}
     order = sorted(solid)
     boxes = [(room[i]['at'][0], room[i]['at'][2], *solid[i]) for i in order]
-    moves, shut, left = through.clear(cells, boxes, needed, outline(cells), doors)
+    # who FireRed seats keeps his seat under him: moved off his walked cell it stood in the table and he sat in the air (BUG-5e1a7c51)
+    sat = {tuple(t['cell']) for t in zone.get('spots', []) if t.get('event') in layer.get('sits', ())}
+    stays = {k for k, (x, z, _, _) in enumerate(boxes) if (math.floor(x), math.floor(z)) in sat}
+    moves, shut, left = through.clear(cells, boxes, needed, outline(cells), doors, stays)
     room, floored_ = list(room), set()
     for k, (dx, dz) in moves.items():
         i = order[k]
@@ -4208,9 +4196,13 @@ def mounds(zone, kind, pieces, log):
             taken.add((x, z))
     if zone.get('zone', '').startswith(made_ice.SNOWED):      # FireRed's rocks there wear snow (BUG-5e1a7c4b)
         for row in out[first_rock:]:
-            top = max(float(unseen.stood(t, row)[..., 1].max()) for t in pieces.triangles(row['model']) if len(t))
+            stood = [unseen.stood(t, row).reshape(-1, 3) for t in pieces.triangles(row['model']) if len(t)]
+            top = max(float(t[:, 1].max()) for t in stood)
+            # no wider than the rock is where the rim lies: a cap over a narrow head hung in the air
+            reach = max(max(abs(x - row['at'][0]), abs(z - row['at'][2])) for t in stood for x, y, z in t if y >= top - 0.2)
+            wide = round(min(1.0, max(0.45, float(reach) / 0.26)), 4)
             cap, used, _, _ = pieces.by_rule('snow_cap')
-            out.append(dict(model=cap, at=[row['at'][0], round(top - 0.1, 4), row['at'][2]], turn=0, scale=[1, 1, 1]))
+            out.append(dict(model=cap, at=[row['at'][0], round(top - 0.1, 4), row['at'][2]], turn=0, scale=[wide, 1, wide]))
             files |= {cap, *used}
     return out, files, taken
 
@@ -4463,7 +4455,7 @@ def bordered(zone, tile, zones, dress, housed=(), world=None, files=None):
     edge = made_ground.summit_edge(zone)      # south of a summit's floor the flank falls (surface) and no ring stands on it
     cells = [c for c in skirt.past(zone, zones) if edge is None or c[1] <= edge]
     reach = skirt.BORDER_REACH
-    wide, deep = zone['width'] + 2 * reach, zone['height'] + reach + skirt.BORDER_REACH_SOUTH
+    wide, deep = zone['width'] + 2 * reach, zone['height'] + 2 * reach
     grid, walls, heights = [['~'] * wide for _ in range(deep)], [[' '] * wide for _ in range(deep)], [[0] * wide for _ in range(deep)]
     sea = set()
     tops_, faced = made_ground.rock_field(made_ground.laid(zone, housed)) if zone.get('kind') in OPEN else ({}, {})
@@ -5560,9 +5552,8 @@ def made_piece(world, model, donor, zone):
 
 
 def clear_of_gates(model, zone):
-    """The ground's `model` with nothing in a cave gate's own way through (the zone's `mouth_boxes`) or a cave room's side way (its
-    `side_boxes`, both from buildings())."""
-    boxes = [*zone.get('mouth_boxes', ()), *zone.get('side_boxes', ())]
+    """The ground's `model` with nothing in a cave gate's own way through (the zone's `mouth_boxes`, from buildings())."""
+    boxes = zone.get('mouth_boxes', ())
     if not boxes:
         return model
     return made_edges.hollowed(model, lambda bone, point, normal=False: list(point) if normal else [v / made_ground.UNITS for v in point], boxes)
@@ -5889,7 +5880,7 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
         if quads.get(kind):
             piece(quads[kind], worn, own)
     if not sky:      # a roof is open
-        piece(made_rooms.lid(rows, height, skirt.BORDER_REACH, skirt.BORDER_REACH_SOUTH, pitch, stood, stood_of(world, zone.get('zone')), counters), black, 'bm_combg_made')
+        piece(made_rooms.lid(rows, height, skirt.BORDER_REACH, made_rooms.BLACK_SOUTH, pitch, stood, stood_of(world, zone.get('zone')), counters), black, 'bm_combg_made')
     return out, files, found
 
 

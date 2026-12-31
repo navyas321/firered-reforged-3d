@@ -295,7 +295,7 @@ def carried(zone):
         return {}
     w, h = len(cells[0]), len(cells)
     out = {}
-    for z in range(-skirt.BORDER_REACH, h + skirt.BORDER_REACH_SOUTH):
+    for z in range(-skirt.BORDER_REACH, h + skirt.BORDER_REACH):
         for x in range(-skirt.BORDER_REACH, w + skirt.BORDER_REACH):
             cx, cz = min(max(x, 0), w - 1), min(max(z, 0), h - 1)
             if (x, z) != (cx, cz) and cells[cz][cx] == '#':
@@ -324,6 +324,14 @@ def steps(zone, past):
             out.update({cell: 1 for cell in corner if cell not in out})
         edge = new
     return out
+
+
+def no_spine(far):
+    """`far` (steps()) with a raised course one cell wide laid level with the mass about it: in the snow it stood out of a small white mound
+    as bare rock (BUG-5e1a7c4b). A course stays where its cell lies in a two by two of raised cells."""
+    raised = lambda x, z: far.get((x, z), 0) >= 2
+    block = lambda x, z: any(all(raised(x + dx * i, z + dz * j) for i in (0, 1) for j in (0, 1)) for dx in (-1, 1) for dz in (-1, 1))
+    return {(x, z): 1 if n >= 2 and not block(x, z) else n for (x, z), n in far.items()}
 
 
 def components(cells):
@@ -820,6 +828,8 @@ def surface(zone, tops):
     stairs, falls = flights(zone), flights(zone, 'waterfall')
     past = carried(zone)
     far = steps(zone, past) if cave else {}
+    if zone.get('zone', '').startswith(made_ice.SNOWED):
+        far = no_spine(far)
     course = lambda cell: COURSES[min(far.get(cell, len(COURSES)), len(COURSES)) - 1]
     edge = summit_edge(zone)
     fall = lambda cell: -1 if edge is not None and cell[1] > edge else 1
