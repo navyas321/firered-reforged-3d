@@ -4200,6 +4200,8 @@ def mounds(zone, kind, pieces, log):
         for x, c in enumerate(row):
             if (x, z) in taken or c != '#' or (x, z) not in stones and not all(open_at(x + dx, z + dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
                 continue
+            if zone.get('kind') == 'cave' and (x, z) not in stones and ledge_corner(cells, x, z):      # the ledge draws its own end (BUG-5e1a7c67)
+                continue
             if (x, z) in drawn:
                 floor = boulder_heights(zone)[z][x] / 100 if 'heights' in zone else 0.0
                 small = (x, z) in rubble
