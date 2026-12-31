@@ -8650,3 +8650,21 @@ mod program_tests {
         assert_eq!(serde_json::from_str::<super::Look>(r#"{"rim":[0,0,0],"power":1}"#).expect("one without").program, None);
     }
 }
+
+#[cfg(test)]
+mod born_between_two_sizes_tests {
+    use super::*;
+
+    /// BUG-5e1a7bea: RAPID SPIN's ribbons were all one size; Diamond's file says each between two curves.
+    #[test]
+    fn a_particle_born_between_two_size_curves_keeps_its_own_size() {
+        let text = |low: &str| format!(r#"{{"format":1,"move":{{"rate":30,"end":60,"steps":[{{"at":0,"to":30,"do":"particle","handle":1,"file":"w"}}]}},
+            "files":{{"w":[{{"count":8,"life":50,"size":[100,100,100],"size_birth":[[0,1],[1,1]]{low},"shape":"point","draw":"flat","blend":"add"}}]}}}}"#);
+        let sizes = |low: &str, frame: f32| Made::parse(&text(low)).expect("the made-up move reads").sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).into_iter().map(|s| s.size[0]).collect::<Vec<_>>();
+        let whole = sizes("", 4.)[0];
+        let between = sizes(r#","size_birth_low":[[0,0.6],[1,0.6]]"#, 4.);
+        assert!(between.iter().all(|s| *s >= 0.6 * whole - 1e-4 && *s <= whole + 1e-4), "{between:?}");
+        assert!(between.iter().any(|s| (s - between[0]).abs() > 0.01 * whole), "each its own: {between:?}");
+        assert_eq!(between, sizes(r#","size_birth_low":[[0,0.6],[1,0.6]]"#, 20.), "and keeps it");
+    }
+}

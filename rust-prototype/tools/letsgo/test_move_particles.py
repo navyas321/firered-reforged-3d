@@ -102,6 +102,23 @@ def test_a_brilliant_diamond_system_gives_the_same_record_in_its_own_frames():
     assert e['size'] == [120.0, 100.0, 80.0] and e['speed'] == 2.0 and e['follows'] is True and 'loop' not in e
 
 
+def test_a_start_size_between_two_curves_is_read():
+    """BUG-5e1a7bea (RAPID SPIN's ribbons all 60): each particle's size is between the two curves, by when it is born; which
+    curve is the higher is read from its values, not its name."""
+    def curve(*keys):
+        return {'m_Curve': [{'time': t, 'value': v} for t, v in keys]}
+    high = curve((0.0, 0.001), (0.07, 0.002), (0.2, 0.006), (0.3, 0.01))
+    low = curve((0.0, 0.001), (0.07, 0.001), (0.2, 0.004), (0.3, 0.006))
+    for first, second in ((high, low), (low, high)):
+        t = system()
+        t['InitialModule'].update(startSize={'minMaxState': 2, 'scalar': 100.0, 'maxCurve': first, 'minCurve': second}, size3D=False)
+        e = bd_particles.emitter('made', t)
+        assert e['size'] == [100.0, 100.0, 100.0] and e['size_random'] == [0.0, 0.0, 0.0]
+        assert [list(k) for k in e['size_birth']] == [[0.0, 0.1], [0.07, 0.2], [0.2, 0.6], [0.3, 1.0]]
+        assert [list(k) for k in e['size_birth_low']] == [[0.0, 0.1], [0.07, 0.1], [0.2, 0.4], [0.3, 0.6]]
+        assert 'start size curve' not in e['unread']
+
+
 def test_local_space_goes_with_its_system():
     assert bd_particles.emitter('made', system(moveWithTransform=0))['follows'] is True
     assert bd_particles.emitter('made', system(moveWithTransform=1))['follows'] is False
