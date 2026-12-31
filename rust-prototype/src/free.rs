@@ -883,7 +883,7 @@ impl Controller {
     ) {
         self.moving = false;
         self.pace = 0.;
-        // Just out of a door and still dark (Game::door_held).
+        // Through a warp and still dark (Game::door_held).
         if game.door_held() {
             return;
         }

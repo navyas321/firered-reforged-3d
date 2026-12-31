@@ -2726,6 +2726,80 @@ def test_a_flight_s_cheek_stands_at_its_head_from_head_to_foot():
     assert [stands(field, c) for c in ((6, 7), (6, 8), (10, 7), (10, 8))] == [1.31] * 4
 
 
+def inland_cut(cuts):
+    """A lawn north and west of a mass of rock whose north-west edge is one diagonal, its tops inside."""
+    cells = ['.......', '...####', '..#####', '.######', '.######']
+    heights = [[81] * 7 for row in cells]
+    tops = ['       ', '       ', '    TTT', '   TTTT', '  TTTTT']
+    return dict(rock_zone(cells, heights, tops), width=7, height=5, cuts=cuts)
+
+
+@pytest.mark.parametrize('row', (None, lambda role: 'cliff'))
+def test_a_slanting_inland_wall_stands_on_its_cells_diagonal(row):
+    zone = inland_cut([[3, 1, 1], [2, 2, 1], [1, 3, 1]])
+    faces = made_ground.faces(zone, {}, row)
+    steep = [t for t in triangles(faces) if max(p[1] for p in t) - min(p[1] for p in t) > 1e-6]
+    feet = {(p[0], p[2]) for t in steep for p in t if abs(p[1] - 0.81) < 1e-6 and 1.05 < p[2] < 3.95 and 1.05 < p[0] < 3.95}
+    assert feet and all(abs(x + z - 5) < 1e-6 for x, z in feet), sorted(feet)
+    assert not unshared(triangles(faces), (0.5, 0.5, 6.5, 4.5))
+
+
+def test_a_cut_cell_between_rock_takes_the_ground_of_its_line():
+    """The wall's end has rock on both outer sides: it takes the ground of the next cell of its line; one level with its walk stays square."""
+    zone = dict(kind='route', cells=['######', '..####', '..####', '.#####'], cuts=[[2, 2, 1], [3, 1, 1], [1, 3, 1]])
+    lawn, rock = (1.81, 'grass'), (2.81, 'rock')
+    half = {(i, j): lawn if zone['cells'][j // 2][i // 2] == '.' else rock for i in range(12) for j in range(8)}
+    half.update({(i, j): lawn for i in (2, 3) for j in (6, 7)})      # (1, 3) stands level with the lawn beside it
+    got = made_ground.slanted(zone, dict(half))
+    for x, z in ((3, 1), (2, 2)):
+        assert [got[q] for q in ((2 * x, 2 * z), (2 * x + 1, 2 * z), (2 * x, 2 * z + 1))] == [lawn] * 3, (x, z)
+        assert got[2 * x + 1, 2 * z + 1] == rock
+    assert all(got[i, j] == half[i, j] for i in (2, 3) for j in (6, 7))
+    assert set(made_ground.slant_points(zone, got)) == {(8, 3), (7, 4), (6, 5), (5, 6)}
+
+
+def test_a_slanting_wall_leaves_every_walked_half_cell():
+    zone = inland_cut([[3, 1, 1], [2, 2, 1], [1, 3, 1]])
+    with_, without = made_ground.surface(zone, {}), made_ground.surface(inland_cut([]), {})
+    assert with_ != without
+    walked = [(i, j) for j in range(10) for i in range(14) if zone['cells'][j // 2][i // 2] == '.']
+    assert walked and [with_[q] for q in walked] == [without[q] for q in walked]
+
+
+@pytest.mark.parametrize('height', (1.0, 2.5, 4.0))
+def test_a_slanting_wall_shares_every_edge_and_stands_no_tall_piece_on_one_foot(height):
+    cells = ['.......', '.#####.', '.#####.', '.#####.', '.#####.', '.#####.', '.......']
+    heights = [[81] * 7 for row in cells]
+    tops = ['       ', '       ', '  TTT  ', '  TTT  ', '  TTT  ', '       ', '       ']
+    zone = dict(rock_zone(cells, heights, tops), width=7, height=7, cuts=[[1, 2, 1], [2, 1, 1], [4, 1, -1], [5, 2, -1]])
+    assert made_ground.laid_cuts(zone, made_ground.surface(zone, {}))
+    assert not unshared(triangles(made_ground.faces(zone, {}, lambda role: 'grass')), (0.5, 0.5, 6.5, 6.5))
+    for left, right in [c for role, items in made_ground.faces(zone, {}, lambda role: 'grass').items() if role.startswith(made_ground.COURSED) for c in items]:
+        a, b, c = left[0], left[-1], right[-1]
+        u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+        area = sum((u[i - 2] * v[i - 1] - u[i - 1] * v[i - 2]) ** 2 for i in range(3))
+        assert not (max(b[1], c[1]) - a[1] >= 1.5 - 1e-3 and (area > 1e-8 or len(left) > 2 or len(right) > 2)), (left, right)
+
+
+def south_wall_field(north_top):
+    cells = ['.....', '#####', '#####', '#####', '#####', '#####', '.....']
+    heights = [[150] * 5, [0] * 5, [150] * 5, [0] * 5, [300] * 5, [0] * 5, [300] * 5]
+    tops = ['     ', '     ', 'TTTTT' if north_top else '     ', '     ', 'TTTTT', '     ', '     ']
+    return dict(rock_zone(cells, heights, tops), width=5, height=7, south_faces=['     '] * 3 + [' UUU '] + ['     '] * 3)
+
+
+def test_a_south_wall_between_two_tops_stands_with_the_rock_north_of_it():
+    _, faces = made_ground.rock_field(south_wall_field(True))
+    _, plain = made_ground.rock_field(dict(south_wall_field(True), south_faces=None))
+    assert [faces[x, 3][0] for x in (1, 2, 3)] == [2.5] * 3, faces
+    assert {c: f for c, f in faces.items() if c[1] != 3} == {c: f for c, f in plain.items() if c[1] != 3}
+
+
+def test_a_south_wall_with_one_top_beside_it_stands_as_it_did():
+    _, faces = made_ground.rock_field(south_wall_field(False))
+    assert [faces[x, 3][0] for x in (1, 2, 3)] == [4.0] * 3, faces
+
+
 def test_a_small_mound_of_snow_has_no_raised_spine():
     """BUG-5e1a7c4b: south of 1F's pillars the white mound had a course one cell wide standing out of it, bare rock in the white."""
     cells = ['.......', '.###...', '.###...', '.###...', '.###...', '.###...', '.......']
