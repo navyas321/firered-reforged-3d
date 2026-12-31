@@ -323,6 +323,24 @@ struct SpeedBadgeText;
 #[derive(Resource)]
 struct TextBoxShown(bool);
 
+/// What a film's bot run keeps of a player's own game, each by its flag and off without it: `--free-move` (free movement, a player's
+/// default, in place of the grid) and `--roaming` (wild Pokémon in the grass and walking about). Arrows move him smoothly under
+/// `--free-move`: `walk <way> <n>` counts the cells entered, `walkto <x> <y>` arrives at a cell.
+fn film_flags(args: &[String], prefs: &mut Preferences) {
+    let has = |flag: &str| args.iter().any(|a| a == flag);
+    if !has("--bot") {
+        return;
+    }
+    if has("--free-move") {
+        prefs.free_move = true;
+        prefs.third_person = true;
+    }
+    if has("--roaming") {
+        prefs.wild_encounters = true;
+        prefs.roaming = true;
+    }
+}
+
 /// MOVE FREELY walks the player by `free::Controller`: only with the third-person camera. One place says it; the walking and OPTION both ask here.
 pub(crate) fn free_walk_active(free_move: bool, third_person: bool) -> bool {
     free_move && third_person
@@ -1228,6 +1246,7 @@ fn main() {
         prefs.third_person = true;
         prefs.diagonal = true;
     }
+    film_flags(&args, &mut prefs);
     if args.iter().any(|a| a == "--plain-art") {
         prefs.source_art = false;
     }
@@ -3741,5 +3760,25 @@ mod window_tests {
         // The optional header's Subsystem: 2 a window program, 3 a console one.
         assert_eq!(u16::from_le_bytes(exe[header + 92..header + 94].try_into().expect("two")), 3);
         assert!(include_str!("main.rs").starts_with("#![cfg_attr(not(test), windows_subsystem = \"windows\")]"), "the game stays a window program");
+    }
+}
+
+#[cfg(test)]
+mod film_flags_tests {
+    use super::{Preferences, film_flags};
+
+    /// A film's bot walks on the grid with nobody in the grass; a player's default is free movement. Each is asked for by its own flag.
+    #[test]
+    fn a_film_keeps_free_movement_and_the_walking_pokemon_only_when_asked() {
+        let made = |args: &[&str]| {
+            let mut p = Preferences::load(std::path::PathBuf::from("no-such-config.ini"));
+            (p.free_move, p.third_person, p.wild_encounters, p.roaming) = (false, false, false, false);
+            film_flags(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &mut p);
+            (p.free_move, p.third_person, p.wild_encounters, p.roaming)
+        };
+        assert_eq!(made(&["game", "--bot", "walk.txt"]), (false, false, false, false), "a standing film script plays as before");
+        assert_eq!(made(&["--bot", "w", "--free-move"]), (true, true, false, false));
+        assert_eq!(made(&["--bot", "w", "--roaming"]), (false, false, true, true));
+        assert_eq!(made(&["--capture", "x.png", "--free-move"]), (false, false, false, false), "the flags are the film program's");
     }
 }
