@@ -55,7 +55,8 @@ MOUNTAIN_SAND = {'primary/general': frozenset((0x207,)),
                  'secondary/sevii_islands_67': frozenset((*range(0x340, 0x347), *range(0x348, 0x34B), *range(0x350, 0x353)))}
 # FireRed's pale ground in a cave, by the tileset that draws it (the ring round the gems' stones, its pale patches): a paler floor than
 # the rest (BUG-5e1a7c22). The Dotted Hole's floors and its Sapphire Room wear their cave's dry pale stone (ice there read as rain).
-PALE_GROUND = {'secondary/mt_ember': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2F8, 0x2F9, 0x2FB, 0x2FC, 0x2FD, 0x300, 0x301, 0x303, 0x304, 0x305)),
+PALE_GROUND = {'secondary/mt_ember': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2F8, 0x2F9, 0x2FB, 0x2FC, 0x2FD, 0x300, 0x301, 0x303, 0x304, 0x305,
+                                               0x320, 0x322, 0x32C, 0x32D)),      # (the last four: the Ember Spa's speckled walk)
                'secondary/navel_rock': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2FB, 0x2FD, 0x303, 0x304, 0x305, 0x341, 0x343, 0x345, 0x346, 0x348,
                                                   0x349, 0x34A, 0x34B, 0x34C, 0x34D, 0x34E, 0x34F))}
 # The rim tile of a plateau FireRed also draws round a mountain's sand way: the sand way's edge only where the map's own tileset draws such a
