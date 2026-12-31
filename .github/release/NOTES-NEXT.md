@@ -47,3 +47,4 @@ Setup makes Icefall Cave's four floors to the end again, and rooms, the turned s
 - In several caves, low walls behind people stand a whole step high with level tops.
 - Bookshelves, paintings and signs in some houses that could not be read can be read again.
 - The boat to the Sevii Islands sails over a rippling sea and leaves a foam wake.
+- Outdoor rock stairs are pale grey stone, as FireRed draws them, not blue.
