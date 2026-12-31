@@ -49,9 +49,8 @@ fn amount(s: &Simulation, held: &Option<(String, Cell, u32)>, map: &str, cells: 
         }
     }
     let shown = |d: door_anim::Door| if motion { d.motion_amount() } else { d.open_amount() };
-    match (&s.game.door_warp, &s.game.door_exit) {
-        (Some(w), _) if s.game.map == map && has(&w.cell) => shown(w.entering.door),
-        (_, Some(x)) if x.map == map && has(&x.cell) => shown(x.exiting.door),
+    match &s.game.door_warp {
+        Some(w) if s.game.map == map && has(&w.cell) => shown(w.entering.door),
         _ => 0.0,
     }
 }

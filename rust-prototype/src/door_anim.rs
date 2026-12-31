@@ -16,10 +16,6 @@ pub const STEP_FRAMES: u32 = 4 + 1;
 pub const STEPS: u32 = 4;
 /// So an opening or a closing takes this many game frames, the door task being active all of them.
 pub const ANIMATION_FRAMES: u32 = STEP_FRAMES * STEPS;
-/// Task_ExitDoor case 6 (field_fadetransition.c 342-349): the door opens when this many frames have counted after the fade-in began.
-pub const EXIT_OPEN_AFTER: u32 = 25;
-/// Task_ExitDoor case 8 (field_fadetransition.c 359-366): the door closes when this many frames have counted since he began to walk out.
-pub const EXIT_CLOSE_AFTER: u32 = 14;
 /// The only metatile behavior whose door is animated (MetatileBehavior_IsWarpDoor_2, metatile_behavior.c 118-124; MB_WARP_DOOR,
 /// metatile_behaviors.h 81). MB_CAVE_DOOR (0x60, MetatileBehavior_IsNonAnimDoor) and every other warp are not.
 pub const MB_WARP_DOOR: u16 = 0x69;
@@ -270,80 +266,6 @@ impl Entering {
     }
 }
 
-/// Task_ExitDoor (cases 5 to 9): arriving through a warp door. The player is hidden and the screen fades in; 25 frames later the door
-/// opens; when it has opened he is shown and walks one step south; 14 frames after that the door closes; when the fade, his walk and the
-/// door are all over the objects unfreeze.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Exiting {
-    pub door: Door,
-    case: u8,
-    sound: DoorSound,
-    opened_after: u32,
-    closed_after: u32,
-    done: bool,
-}
-
-impl Exiting {
-    pub fn new(sound: DoorSound) -> Self {
-        Exiting { door: Door::Closed, case: 5, sound, opened_after: 0, closed_after: 0, done: false }
-    }
-    /// Whether he has been shown and set walking out: what is left is the door.
-    pub fn walked_out(&self) -> bool {
-        self.case >= 8 || self.done
-    }
-    /// Whether the field is his again (the Release event came).
-    pub fn released(&self) -> bool {
-        self.done
-    }
-    /// One game frame. `fade_done`: FieldFadeTransitionBackgroundEffectIsFinished; `still`: walkrun_is_standing_still.
-    /// The events of the frame, in the order the task does them (he is shown and walks out in one frame).
-    pub fn frame(&mut self, fade_done: bool, still: bool) -> Vec<Event> {
-        let mut out = Vec::new();
-        match self.case {
-            5 => {
-                out.push(Event::Hide);
-                self.case = 6;
-            }
-            6 => {
-                self.opened_after += 1;
-                if self.opened_after == EXIT_OPEN_AFTER {
-                    self.door = Door::Opening(0);
-                    out.push(Event::Sound(self.sound));
-                    self.case = 7;
-                }
-            }
-            7 if !self.door.running() => {
-                out.push(Event::Show);
-                out.push(Event::Walk(Way::South));
-                self.case = 8;
-            }
-            8 => {
-                // The count of case 8 starts the frame after he is shown.
-                self.closed_after += 1;
-                if self.closed_after == EXIT_CLOSE_AFTER {
-                    self.door = Door::Closing(0);
-                    self.case = 9;
-                }
-            }
-            9 if fade_done && still && !self.door.running() => {
-                // The case only hands on (field_fadetransition.c 369-374): the field is his in the next frame's case 4.
-                self.case = 4;
-            }
-            4 => {
-                // UnfreezeObjectEvents, UnlockPlayerFieldControls, DestroyTask (field_fadetransition.c 397-400).
-                out.push(Event::Release);
-                self.done = true;
-                self.case = 10;
-            }
-            _ => {}
-        }
-        if self.door.running() {
-            self.door.tick();
-        }
-        out
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -426,41 +348,6 @@ mod tests {
         assert!(!e.warp_may_complete() && e.door.running(), "the door opens while he walks");
     }
 
-    #[test]
-    fn arriving_through_a_door_goes_frame_by_frame_as_task_exit_door_does() {
-        let mut x = Exiting::new(DoorSound::Normal);
-        let mut events = Vec::new();
-        let mut walking_since: Option<u32> = None;
-        let mut f = 0;
-        while !x.released() {
-            let still = match walking_since {
-                Some(w) => f >= w + 16,
-                None => true,
-            };
-            for ev in x.frame(true, still) {
-                if ev == Event::Walk(Way::South) {
-                    walking_since = Some(f);
-                }
-                events.push((f, ev));
-            }
-            f += 1;
-            assert!(f < 400, "never released: {events:?}");
-        }
-        assert_eq!(
-            events,
-            [
-                (0, Event::Hide),                       // case 5
-                (25, Event::Sound(DoorSound::Normal)),  // case 6: the 25th count opens the door (frames 25 to 44)
-                (45, Event::Show),                      // case 7: the door task is over: he is shown and walks one step south
-                (45, Event::Walk(Way::South)),
-                (80, Event::Release),                   // case 8 counts from frame 46: the 14th count (frame 59) closes the door (59 to 78); case 9 sees it shut at 79 and case 4 frees him at 80
-            ]
-        );
-    }
-
-    /// Task_ExitDoor case 9 also waits for `!FuncIsActiveTask(Task_BarnDoorWipe)` (field_fadetransition.c 369): case 5 starts the outward wipe
-    /// (DoOutwardBarnDoorWipe, field_screen_effect.c 241-245) on the frame 0. Its frames, by the decomp's own numbers, are over long before the door
-    /// is shut (frame 79), so the wait never holds the task: the test counts them.
     #[test]
     fn the_barn_door_wipe_of_the_arrival_is_over_before_case_9_can_pass() {
         // Task_BarnDoorWipe (field_screen_effect.c 275-310): frame 0 state 0, frame 1 state 1 makes the child, the child runs from that frame

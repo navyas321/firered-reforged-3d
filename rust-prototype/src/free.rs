@@ -135,7 +135,7 @@ mod tests {
             sounds.extend(g.door_sounds.drain(..));
             hidden |= g.door_hidden;
             g.screen_held = false; // the field lights the screen once the new map is up (the warp's fade, not under test)
-            if g.map == "saffron" && g.door_exit.is_none() {
+            if g.map == "saffron" && !g.door_arrival {
                 break;
             }
         }
@@ -875,15 +875,8 @@ impl Controller {
     ) {
         self.moving = false;
         self.pace = 0.;
-        // Task_ExitDoor (Game::exit_frame): he comes out of the door he arrived at, step by step as the grid does it.
-        if game.door_exit.is_some() {
-            let walking = game.motion.is_some();
-            game.tick(world, Input::default());
-            if !walking && game.motion.is_some() {
-                self.begin_motion();
-            }
-            self.follow_motion(game);
-            self.moving = game.motion.is_some();
+        // Just out of a door and still dark (Game::door_held).
+        if game.door_held() {
             return;
         }
         // Task_DoorWarp (Game::door_frame): the door opens, he steps in, it closes and the screen fades before the warp.
@@ -925,7 +918,6 @@ impl Controller {
         }
         game.ticks += 1;
         game.sky_tick();
-        game.close_door_behind();
         if interact {
             // FL-11: nothing on the ground happens to a high flyer: no one is talked to from the air.
             if game.sky.is_none() || game.dialogue.is_some() {
