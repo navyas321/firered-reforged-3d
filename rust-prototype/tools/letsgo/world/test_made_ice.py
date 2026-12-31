@@ -218,3 +218,9 @@ def test_icefall_s_growth_is_a_pale_green_floor_with_a_ragged_edge_on_the_ice_be
     assert donor[0]['materials'][number]['name'] == 'ice_growth'
     donor, (number, rows, repeat) = chosen['growth_edge']
     assert donor[0]['materials'][number]['name'] == 'ice_growth_edge'
+
+
+def test_the_cave_floor_is_a_grey_blue_ice_not_violet():
+    """BUG-5e1a7c4b: (188,190,226) read strong violet under the cave's light; FireRed's floor is a pale grey-blue with a breath of lilac."""
+    r, g, b = made_ice.floor_picture().convert('RGB').resize((1, 1)).getpixel((0, 0))
+    assert b > g > r and b - r <= 34 and g - r >= 8, (r, g, b)

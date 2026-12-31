@@ -28,6 +28,11 @@ SAND_TILES = {'primary/general': frozenset((0x1E5, 0x1E6, 0x1E7)),
               'secondary/cave': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2FB, 0x2FC, 0x2FD, 0x303, 0x304, 0x305)),      # Lost Cave's yellow patch
               # Altering Cave's patch of rippled sand, in Rock Tunnel's tiles (BUG-5e1a7c2c)
               'secondary/rock_tunnel': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2F8, 0x2F9, 0x2FB, 0x2FC, 0x2FD, 0x300, 0x303, 0x304, 0x305))}
+# Tanoby Key's floor is sand in Diglett's Cave's tiles, the plain patch and its edges to the dirt (BUG-5e1a7c34); Diglett's Cave's two
+# entrances draw a few too.
+SAND_TILES['secondary/digletts_cave'] = frozenset((0x2F3, 0x2F4, 0x2F5, 0x2FB, 0x2FC, 0x2FD, 0x303, 0x304, 0x305))
+# A half-round blue pool at a wall's foot, two tiles wide, west then east: Ruby Path's (BUG-5e1a7c34).
+WALL_POOLS = {'secondary/mt_ember': (0x2F6, 0x2F7)}
 # The yellow-green growth FireRed draws on an icy cave's floor, in Seafoam's tiles: walked and met as the floor, another ground to the eye
 # (BUG-5e1a7c4b).
 GROWTH_TILES = {'secondary/seafoam_islands': frozenset((0x2F3, 0x2F8, 0x2FB, 0x2FC, 0x2FD, 0x300, 0x303, 0x304, 0x305))}
@@ -516,6 +521,12 @@ def table(place, zone):
     if bath:
         out['bath'] = [list(c) for c in bath]
     lying_plates, hung_plates = _plates(place, zone, walked)
+    for tileset in place.get('tilesets') or ():
+        if tileset in WALL_POOLS:
+            west, east = WALL_POOLS[tileset]
+            tile = lambda x, z: place['cells'][z * width + x] & METATILE
+            if pools_at := [[x, z] for z in range(height) for x in range(width - 1) if tile(x, z) == west and tile(x + 1, z) == east]:
+                out['wall_pools'] = pools_at
     if lying_plates:
         out['slabs'] = lying_plates
     if hung_plates:

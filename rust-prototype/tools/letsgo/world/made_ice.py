@@ -69,14 +69,14 @@ def snow_picture():
 
 
 def floor_picture():
-    """The floor of an ice cave as FireRed draws it: a pale lavender ice, small flecks, no streak, darker than the snow above it and less blue
-    than the thin sheet."""
+    """The floor of an ice cave as FireRed draws it: a pale grey-blue ice with a breath of lilac, small flecks, no streak, darker than the snow
+    above it and less blue than the thin sheet (BUG-5e1a7c4b: a lavender read violet under the cave's light)."""
     rng = random.Random(19)
-    out = Image.new('RGB', (SIZE, SIZE), (188, 190, 226))
+    out = Image.new('RGB', (SIZE, SIZE), (184, 198, 214))
     draw = ImageDraw.Draw(out)
     for _ in range(520):
         x, y, wide = rng.randrange(SIZE), rng.randrange(SIZE), rng.randrange(2, 5)
-        draw.ellipse((x, y, x + wide, y + wide), fill=rng.choice(((174, 178, 216), (180, 184, 220), (204, 206, 236))))
+        draw.ellipse((x, y, x + wide, y + wide), fill=rng.choice(((170, 184, 202), (176, 190, 208), (200, 212, 226))))
     return out.convert('RGBA')
 
 

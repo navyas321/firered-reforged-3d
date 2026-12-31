@@ -7421,3 +7421,57 @@ def test_a_cave_s_way_up_the_wall_with_the_dark_on_its_cell_wears_a_mouth():
     assert zone['mound_doors'] == [[1, 1]] and zone['mouth_boxes'][0][:2] == [1.0, 2.0], 'the rock is cut and stands round it'
     for other in (cave('l'), cave('c', '.')):      # a ladder, or open floor north of the warp: no mouth
         assert make_zone.cave_ways(other, Pieces())[0] == [] and 'mound_doors' not in other
+
+
+def test_an_icefall_rock_wears_a_snow_cap_on_its_top(monkeypatch):
+    """BUG-5e1a7c4b: FireRed's rocks in Icefall wear snow caps; ours were bare. No other place's rocks do."""
+    class Pieces:
+        low = {}
+        def boulder(self, zone, n, skin=None, small=False):
+            return 'rock', [], 1.0, 0
+        def part(self, zone, word):
+            return 'rock', [], 1.0, 0
+        def by_rule(self, kind):
+            return kind, [], 0, True
+        def triangles(self, uri):
+            return [[(-0.4, 0.0, -0.4), (0.4, 1.2, 0.0), (-0.4, 0.0, 0.4)]]
+    monkeypatch.setattr(make_zone, 'land_boulder', lambda zone: 'z')
+    zone = dict(zone='icefall_cave_1f', kind='cave', cells=['...', '.#.', '...'], boulders=[[1, 1, 1, 1]], tileset='seafoam_islands')
+    rows, _, _ = make_zone.mounds(zone, 'cave_seafoam', Pieces(), print)
+    caps = [r for r in rows if r['model'] == 'snow_cap']
+    assert len(caps) == 1 and caps[0]['at'][0] == 1.5 and caps[0]['at'][2] == 1.5 and 0.9 < caps[0]['at'][1] < 1.2, rows
+    assert not [r for r in make_zone.mounds(dict(zone, zone='navel_rock_1f'), 'cave_seafoam', Pieces(), print)[0] if r['model'] == 'snow_cap']
+
+
+def test_icefall_s_pointed_ice_is_a_smooth_pale_pillar_not_square_blocks():
+    """BUG-5e1a7c4b: three stacks of square blocks in Seafoam's dark rock read as torn shards; FireRed's (0x2A7) is one rounded ice pillar."""
+    made = make_zone.made_gates.parts('ice_spike', 1)
+    assert {n for n, _ in made} == {'ice', 'snow'}
+    normals = [n for _, b in made for ns, _ in b.quads for n in ns]
+    assert len({(round(n[0], 2), round(n[2], 2)) for n in normals}) >= 8, 'round about'
+    assert any(len(set(ns)) > 1 for _, b in made for ns, _ in b.quads), 'smooth: a facet turns between its corners'
+    assert 1.2 <= max(b[3] for _, b in made) <= 1.6 and max(b[1] - b[0] for _, b in made) < 0.8
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        furnished = json.load(f)['furnished']
+    rows = [r for z in furnished.values() for r in z if r.get('rule') == 'ice_spike']
+    assert rows and not [r for r in rows if 'of' in r]
+    model, _, _ = make_zone.made_gates.own('ice_spike', 1)
+    assert sum(len(p['faces']) for p in model['meshes'][0]['polys']) == 6 * sum(len(b.quads) for _, b in made)
+
+
+def test_a_wall_pool_lies_half_round_at_the_wall_with_its_thread_of_water_up_it():
+    """BUG-5e1a7c34: Ruby Path's pools: two cells wide, the straight side on the wall (the cells' north edge), water running down above."""
+    parts = make_zone.made_gates.parts('wall_pool', 1)
+    assert {n for n, _ in parts} == {'pool', 'pool_light'}
+    flat = [b for _, b in parts if b[3] <= 0.03]
+    assert min(b[0] for b in flat) <= -0.9 and max(b[1] for b in flat) >= 0.9 and min(b[4] for b in flat) >= 0 and max(b[5] for b in flat) <= 0.6
+    widths = [b[1] - b[0] for b in sorted(flat, key=lambda b: b[4]) if b[2] == 0.0]
+    assert widths == sorted(widths, reverse=True) and widths[0] > 2 * widths[-1], 'half round: widest at the wall'
+    assert [b for _, b in parts if b[3] >= 0.9 and b[5] <= 0.1], 'the thread on the wall'
+    class Pieces:
+        low = {}
+        def by_rule(self, kind, length=1):
+            return kind, [], 0, True
+    zone = dict(zone='mt_ember_ruby_path_b3f', kind='cave', cells=['####', '....'], wall_pools=[[1, 1]])
+    rows, _, _ = make_zone.mounds(zone, 'none', Pieces(), print)
+    assert [(r['model'], r['at']) for r in rows] == [('wall_pool', [2.0, 0.0, 1.0])]

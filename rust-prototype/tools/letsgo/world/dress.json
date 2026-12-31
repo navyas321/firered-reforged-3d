@@ -45,12 +45,12 @@
     "memorial_pillar": [
       {"cells": [8, 41, 2, 3], "rule": "pillar", "of": ["road019", "searock02_com"]}],
     "icefall_cave_1f": [
-      {"cells": [5, 9, 1, 1], "rule": "ice_spike", "of": ["r020d0101", "cliff002_01_r020d01_grd001"]},
-      {"cells": [5, 10, 1, 1], "rule": "ice_spike", "of": ["r020d0101", "cliff002_01_r020d01_grd001"]},
-      {"cells": [14, 9, 1, 1], "rule": "ice_spike", "of": ["r020d0101", "cliff002_01_r020d01_grd001"]}],
+      {"cells": [5, 9, 1, 1], "rule": "ice_spike"},
+      {"cells": [5, 10, 1, 1], "rule": "ice_spike"},
+      {"cells": [14, 9, 1, 1], "rule": "ice_spike"}],
     "icefall_cave_b1f": [
-      {"cells": [21, 3, 1, 1], "rule": "ice_spike", "of": ["r020d0101", "cliff002_01_r020d01_grd001"]},
-      {"cells": [21, 5, 1, 1], "rule": "ice_spike", "of": ["r020d0101", "cliff002_01_r020d01_grd001"]}],
+      {"cells": [21, 3, 1, 1], "rule": "ice_spike"},
+      {"cells": [21, 5, 1, 1], "rule": "ice_spike"}],
     "safari_secret_house": [
       {"cells": [0, 1, 1, 1], "from": "r025r0101", "part": "plant01"},
       {"cells": [12, 1, 1, 1], "from": "r025r0101", "part": "plant01"},

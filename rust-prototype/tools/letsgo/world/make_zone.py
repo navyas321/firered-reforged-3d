@@ -4008,6 +4008,11 @@ def mounds(zone, kind, pieces, log):
         out.append(dict(model=uri, at=[x + wide / 2, floor, z + 0.5], turn=0, scale=[1, 1, 1]))
         files |= {uri, *used}
         taken |= {(x + i, z) for i in range(wide)}
+    for x, z in zone.get('wall_pools', ()):      # Ruby Path's half-round pools, their straight side on the wall north of them (BUG-5e1a7c34)
+        uri, used, _, _ = pieces.by_rule('wall_pool')
+        floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
+        out.append(dict(model=uri, at=[x + 1.0, floor, float(z)], turn=0, scale=[1, 1, 1]))
+        files |= {uri, *used}
     for x, z, wide in zone.get('wall_slabs', ()):      # and on a wall's face, at its foot; the wall stays
         uri, used, _, _ = pieces.by_rule('wall_braille' + ('_sapphire' if zone.get('zone') == 'dotted_hole_sapphire_room' else ''), wide)
         floor = zone['heights'][z + 1][x] / 100 if 'heights' in zone else 0.0
@@ -4021,6 +4026,7 @@ def mounds(zone, kind, pieces, log):
     cells = zone.get('cells', []) if lone else []
     open_at = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '# ~'
     stones = {(b[1], b[2]) for b in boulder_blocks(zone)} if lone and zone.get('kind') == 'cave' else set()
+    first_rock = len(out)
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
             if (x, z) in taken or c != '#' or (x, z) not in stones and not all(open_at(x + dx, z + dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
@@ -4050,6 +4056,12 @@ def mounds(zone, kind, pieces, log):
             out.append(dict(model=uri, at=[x + 0.5, round(floor - pieces.low.get(uri, 0) * scale, 4), z + 0.5], turn=0, scale=[scale, scale, scale]))
             files |= {uri, *used}
             taken.add((x, z))
+    if zone.get('zone', '').startswith(made_ice.SNOWED):      # FireRed's rocks there wear snow (BUG-5e1a7c4b)
+        for row in out[first_rock:]:
+            top = max(float(unseen.stood(t, row)[..., 1].max()) for t in pieces.triangles(row['model']) if len(t))
+            cap, used, _, _ = pieces.by_rule('snow_cap')
+            out.append(dict(model=cap, at=[row['at'][0], round(top - 0.1, 4), row['at'][2]], turn=0, scale=[1, 1, 1]))
+            files |= {cap, *used}
     return out, files, taken
 
 

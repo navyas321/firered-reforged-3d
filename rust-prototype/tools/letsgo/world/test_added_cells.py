@@ -448,3 +448,18 @@ def test_birth_island_s_stone_is_stone_to_its_tip_and_down_its_middle():
     place = dict(tilesets=['primary/general', 'secondary/sevii_islands_67'], behaviors=[0, 0, 0], cells=[0x359, 0x35A, 0x008])
     zone = dict(width=3, kind='route')
     assert [added_cells._ground(place, zone, x, 0) for x in range(3)] == ['greystone', 'greystone', 'grass']
+
+
+def test_tanoby_key_s_floor_is_the_sand_fire_red_draws_between_its_rock():
+    """BUG-5e1a7c34: Tanoby Key's walked floor (Diglett's Cave tiles 0x2FB, 0x2FC, 0x2FD, 0x304) is sand; named by no table it was plain floor."""
+    made = place(['......'], {}, {(x, 0): (0x281, 0x2FB, 0x2FC, 0x2FD, 0x304, 0x281)[x] for x in range(6)}, tilesets=('primary/general', 'secondary/digletts_cave'))
+    got = added_cells.table(dict(made, id='tanoby_key'), zone(['......'], 'cave'))
+    assert [kind_of(got, x, 0) for x in range(6)] == ['cave', 'sand', 'sand', 'sand', 'sand', 'cave']
+
+
+def test_ruby_path_s_half_round_pools_at_the_wall_s_foot_are_listed():
+    """BUG-5e1a7c34: FireRed draws a blue half-round pool in two tiles (0x2F6, 0x2F7) under the rock; ours was plain floor."""
+    rows = ['####', '....']
+    made = place(rows, {}, {(0, 1): 0x281, (1, 1): 0x2F6, (2, 1): 0x2F7, (3, 1): 0x281}, tilesets=('primary/general', 'secondary/mt_ember'))
+    got = added_cells.table(dict(made, id='mt_ember_ruby_path_b3f'), zone(rows, 'cave'))
+    assert got['wall_pools'] == [[1, 1]]
