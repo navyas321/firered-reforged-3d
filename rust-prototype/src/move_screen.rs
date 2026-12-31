@@ -654,9 +654,10 @@ fn made_wash(w: [f32; 4]) -> [f32; 4] {
 /// The colour of a made move's `tint` also multiplies the Pokemon's own, and its power then lays the colour flat over it: with no
 /// power (SUPERPOWER's gold, BULK UP's red) that is all it does. (A reading: those files give a colour and no power at either end.)
 fn made_shade(w: [f32; 4]) -> [f32; 3] {
-    let c = Color::srgb(w[0], w[1], w[2]).to_linear();
+    // The file's numbers are light's own: Let's Go's body program multiplies its finished colour by them as they stand
+    // (BUG-5e1a7bf6: turned from screen values, SUPERPOWER's gold made the body dark brown).
     let left = 1. - w[3].clamp(0., 1.);
-    [(1. - c.red).clamp(0., 1.) * left, (1. - c.green).clamp(0., 1.) * left, (1. - c.blue).clamp(0., 1.) * left]
+    [0, 1, 2].map(|i| (1. - w[i]).clamp(0., 1.) * left)
 }
 
 /// (the colour, the light to add, and the share of its own light and shine the material keeps: all of it up to the bound, none
@@ -1012,7 +1013,8 @@ mod tests {
         let grey = Color::srgb(0.6, 0.6, 0.6);
         let (own, light, _) = washed(made_wash([1., 0.6, 0.3, 0.]), made_shade([1., 0.6, 0.3, 0.]), grey);
         let (own, was) = (own.to_linear(), grey.to_linear());
-        assert!((own.red - was.red).abs() < 1e-4 && own.green < was.green * 0.5 && own.blue < was.blue * 0.2, "{own:?}");
+        assert!([(own.red, was.red, 1.), (own.green, was.green, 0.6), (own.blue, was.blue, 0.3)].iter().all(|(o, w, k)| (o - w * k).abs() < 0.001), "{own:?} of {was:?}");
+        assert!(made_shade([1., 0.6, 0.3, 0.]).iter().zip([0., 0.4, 0.7]).all(|(a, b)| (a - b).abs() < 1e-6));
         assert_eq!(light, LinearRgba::new(0., 0., 0., 1.));
         assert_eq!(made_shade([1., 1., 1., 0.]), [0.; 3]);
     }

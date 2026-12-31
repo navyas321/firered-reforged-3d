@@ -2486,3 +2486,29 @@ def test_a_child_born_on_a_turning_meshs_points_turns_with_it():
     for e, of in ((dict(shape='circle'), crest), (dict(shape='points'), {'mesh': {}, 'tilt_over': crest['tilt_over']}), (dict(shape='points'), None)):
         lg_particles.child(e, block(), 0, 300, [1.0, 1.0, 1.0], of)
         assert 'tilt_over' not in e, e
+
+
+def test_a_strip_whose_program_lays_its_picture_across_says_so():
+    """BUG-5e1a7bf6 (SUPERPOWER): an EP02 strip's own program takes the picture's across from the strip's side and its along from
+    the place along the strip; laid the other way each lightning cell lay sideways, a black needle."""
+    body = struct.pack('<8f', 0.0, 0.0, 0.0, 0.0, 0.0, 30.0, 0.0, 1.0) + bytes(16)
+    made_up = with_part(vfxb(block(), block()), b'EP02', body)
+    read = lg_particles.read(made_up)
+    assert read[0].get('trail') and 'lay' not in read[0]['trail']
+    across, along = 'SGT.F32 R1.x, vertex.attrib[0].w, {0, 0, 0, 0};\n', 'MOV.F R2.y, -vertex.attrib[1].w;\n'
+    for text, want in ((across + along, 'across'), (across, None), (along, None), (None, None), ('', None)):
+        e = {'trail': {'life': 1.0}}
+        lg_particles.lies_across(e, text)
+        assert e['trail'].get('lay') == want, text
+    e = {}
+    lg_particles.lies_across(e, across + along)
+    assert e == {}
+
+
+def test_superpower_s_and_karate_chop_s_strips_lie_along_their_pictures():
+    """BUG-5e1a7bf6 on Let's Go's own files."""
+    bolt = real_emitters('ew276', 'ew276_muzzle_under.ptcl')['Electric_Cylinder']
+    assert bolt['trail'].get('lay') == 'across' and bolt['draw'] == 'none'
+    chop = [e for f in ('ew002',) for name in sorted(os.listdir(os.path.join(game_files.named('FIRERED_LG_ROMFS'), 'bin', 'battle', 'waza', 'particle', f)))
+            for e in real_emitters(f, name).values() if e['name'] == 'tail']
+    assert chop and all(e['trail'].get('lay') == 'across' for e in chop)

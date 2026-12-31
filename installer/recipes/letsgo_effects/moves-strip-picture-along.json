@@ -1,0 +1,7 @@
+{
+  "id": "moves-strip-picture-along",
+  "areas": "all",
+  "changes": "A move's strip of the first kind lays its picture along itself, as Let's Go's own program does",
+  "gains": "SUPERPOWER's lightning is thin jagged bolts, not straight black needles; the tails of 13 more moves lie as drawn",
+  "at": "2.2.10"
+}

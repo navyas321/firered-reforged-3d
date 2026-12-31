@@ -440,6 +440,17 @@ def strip_alone(e, vertex):
         e['draw'] = 'none'
 
 
+# A strip program's lines that take the picture's across from the strip's side and its along from the place along the strip
+STRIP_ACROSS = (re.compile(r'SGT\.F32 R\d+\.?\w*, vertex\.attrib\[0\]\.w, \{0, 0, 0, 0\}'), re.compile(r'MOV\.F R\d+\.?\w*, -vertex\.attrib\[1\]'))
+
+
+def lies_across(e, vertex):
+    """A strip lies as its own program lays it (BUG-5e1a7bf6: every one of Let's Go's battle `EP02` programs takes the picture's
+    across from the strip's side and its along from the place along it; laid the other way SUPERPOWER's lightning lay sideways)."""
+    if 'trail' in e and vertex and 'lay' in ON and all(line.search(vertex) for line in STRIP_ACROSS):
+        e['trail']['lay'] = 'across'
+
+
 def child(e, block, parent, life, size, of=None):
     """Adds to the record of a child emitter whose particles bear it (`born_of`, moves/FORM.md): `parent` the parent's place in the
     file's list, `life` the frames that one's particles live, which is as long as the child goes on from each, `size` the parent's.
@@ -1072,5 +1083,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
             number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
             out.append(framed(faces_eye(cards_stand(lies_level(own_turn(half_turned(born_turned(card_turn(made, block), block)), block), block)), block), block))
             strip_alone(out[-1], programs[number][0] if number < len(programs) else None)
+            if not world:
+                lies_across(out[-1], programs[number][0] if number < len(programs) else None)
     born_together(out, own)
     return [e for e in out if not guide(e['name'])]
