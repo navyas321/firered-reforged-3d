@@ -814,6 +814,8 @@ impl Controller {
     fn warp(&mut self, game: &mut Game, world: &World, at: Cell) {
         game.position = at;
         let (left, way) = (game.map.clone(), game.facing);
+        // (the free walk keeps the way back itself: the grid's own note would outlive its release here)
+        game.back = None;
         // A warp taken is Task_ExitDoor's where he lands on a door that has a record (SetUpWarpExitTask looks at the landing cell only).
         game.arrive_at(world, true);
         self.position = [game.position.0 as f32, game.position.1 as f32];
