@@ -1818,10 +1818,12 @@ class OverWater(DirtTop):
     """A banded side of bare ground that stands in water: no lip is turned out past its crest (rule L; Let's Go's islet ends in one outline)."""
 
 
-def faces(zone, tops, row=None):
+def faces(zone, tops, row=None, in_water=None):
     """{role: [four corners (x, y, z) in cells, round the face, its front the way they turn]}: the ground's roles, 'wall' and 'shore' (a wall
     that stands in water). With `row` (a high side's ground role -> its cliff row), a town's or a route's sides are not walls: they are
-    'course_<row>' and, under water's land, 'bank_<row>', each side as its two upright lines (banded()). A mass of rock's flat top is 'rock'."""
+    'course_<row>' and, under water's land, 'bank_<row>', each side as its two upright lines (banded()). A mass of rock's flat top is 'rock'.
+    `in_water`, a dict, is given {cell: (a, b) toward its inner corner} of each outer turn that stands on a bed (rule W): the water's
+    part of it is made_water.shapes()'s."""
     half = surface(zone, tops)
     out = {}
 
@@ -2150,7 +2152,9 @@ def faces(zone, tops, row=None):
             return {}
         # (a ladder down is a way and no mouth in a wall: only its pit's half, which is no plain half, keeps a wall square; second reader 12-31)
         holes = {(x, z) for x, z in upright if zone.get('floor') and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'ladder'}
-        plain = lambda q: (q in half and half[q][1] not in ('pit', 'waterfall', 'bed') and (q[0] // 2, q[1] // 2) not in slopes
+        # (rule W, design 12-31: a bed is read too; a corner whose lower neighbours are not one height, rock with water on one side and
+        # floor on the other or two crests, has no one height to turn on and stays square)
+        plain = lambda q: (q in half and half[q][1] not in ('pit', 'waterfall') and (q[0] // 2, q[1] // 2) not in slopes
                            and (q[0] // 2, q[1] // 2) not in upright - holes and (q[0] // 2, q[1] // 2) not in blank)
         level_at = {}
         for v in {(q[0] + dx, q[1] + dz) for q in half for dx in (0, 1) for dz in (0, 1)}:
@@ -2191,7 +2195,9 @@ def faces(zone, tops, row=None):
                 # the ground laid in to the foot's arc: the one bare ground the walk wears round the corner, the top where a higher course's
                 # foot turns on rock, else the place's plain floor (ice, thin ice and growth end on their own cells)
                 ground, floor_ = {half[q][1] for q in quarters(corner)} - {'lid'}, added_cells.PLAIN.get(zone.get('kind'), 'ground')
-                outer[v] = ((a, b), near[-a, -b], h, 'lid' if not ground else ground.pop() if len(ground) == 1 and ground <= {floor_, 'sand', 'pale'} else floor_)
+                outer[v] = ((a, b), near[-a, -b], h, 'lid' if not ground else ground.pop() if len(ground) == 1 and ground <= {floor_, 'sand', 'pale', 'bed'} else floor_)
+                if in_water is not None and outer[v][3] == 'bed':
+                    in_water[(v[0] - 1) // 2, (v[1] - 1) // 2] = (a, b)
         return out
     inner, outer = {}, {}
     slant = {**slant, **turns()}
