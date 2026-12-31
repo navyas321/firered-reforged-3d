@@ -554,7 +554,10 @@ def workable(place, cells, walked, entrance, held=(), keep=()):
                 if free_there(x - dx, y - dy) and free_there(x + dx, y + dy) and (x + dx, y + dy) not in things]
         through = lambda c, a: (c[0] - a[0], c[1] - a[1]) in walked and (c[0] + a[0], c[1] + a[1]) in walked
         boulder = look.endswith("BOULDER")
-        axes = [a for a in ((0, 1), (1, 0)) if a in ways]      # a boulder is pushed every way; a tree or a rock is walked through one
+        # indoors a tree stays by the walls FireRed set it in: what is narrow of ours there is a strip behind a wall, and one moved
+        # into it kept that strip open and shut CELADON's Gym at ERIKA
+        room = not boulder and place.get("map_type") == "MAP_TYPE_INDOOR"
+        axes = [a for a in ((0, 1), (1, 0)) if a in ways and not room]      # a boulder is pushed every way; a tree or a rock is walked through one
         serves = lambda c: c in walked and ((all if boulder or not axes else any)(through(c, a) for a in axes))
         if serves(tuple(here)):
             continue
@@ -569,8 +572,8 @@ def workable(place, cells, walked, entrance, held=(), keep=()):
         reached = set(distances(walked - taken, entrance))
         # a tree or a rock in the open is walked round: a way one cell wide, both sides of it shut, is worth eight cells further; and one
         # that walks two cells on each side worth sixteen (cut down under a bank, the next step was the bank all the same)
-        clear = lambda c: boulder or any(through(c, a) and through(c, (2 * a[0], 2 * a[1])) for a in axes)
-        narrow = lambda c: not boulder and any(through(c, (dx, dy)) and (c[0] - dy, c[1] - dx) not in walked and (c[0] + dy, c[1] + dx) not in walked
+        clear = lambda c: boulder or room or any(through(c, a) and through(c, (2 * a[0], 2 * a[1])) for a in axes)
+        narrow = lambda c: not boulder and not room and any(through(c, (dx, dy)) and (c[0] - dy, c[1] - dx) not in walked and (c[0] + dy, c[1] + dx) not in walked
                                                for dx, dy in axes)
         near = sorted((c for c in walked - taken if serves(c)),
                       key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]) - 8 * narrow(c) + 16 * (not clear(c)), c[1], c[0]))

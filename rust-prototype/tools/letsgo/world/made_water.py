@@ -158,7 +158,10 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None, turns=None):
         beside = [(rx - a, rz), (rx, rz - b)]
         if not all(c in cells for c in beside) or (rx, rz) not in (rock or {}):
             continue
-        level, foot = lies[beside[0]], bed_under(*beside[0])
+        still = next((c for c in beside if c in lies), None)      # beside a fall only the still water has a level (BUG-5e1a7c83)
+        if still is None:
+            continue
+        level, foot = lies[still], bed_under(*still)
         top = rock[rx, rz]
         r = 1.0 - lean * min(1.0, max(0.0, (level - foot) / (top - foot))) if top > foot else 1.0
         centre = (rx + (1 if a > 0 else 0), rz + (1 if b > 0 else 0))
@@ -301,7 +304,7 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None, turns=None):
                 band += [a, c, b, a, d, c]
     up = lambda p, q, r: (q[0][2] - p[0][2]) * (r[0][0] - p[0][0]) - (q[0][0] - p[0][0]) * (r[0][2] - p[0][2]) > 0
     for (rx, rz), a, b, beside, (px, pz), r, level, centre, top, floor_ in rounds:
-        pond_ = beside[0] in pond
+        pond_ = any(c in pond for c in beside)
         uv = lambda x, z: ((ox + x) / PICTURE_CELLS, -(oz + z) / PICTURE_CELLS)
         # the arc from the face along the z line (west or east) to the face along the x line
         angles = [n * math.pi / 2 / made_ground.CHORDS for n in range(made_ground.CHORDS + 1)]
