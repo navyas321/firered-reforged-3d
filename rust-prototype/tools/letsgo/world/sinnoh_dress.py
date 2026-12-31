@@ -13,6 +13,8 @@ import shutil
 import struct
 import tempfile
 
+from PIL import Image
+
 import made_buildings
 import made_gates
 import made_ground
@@ -218,15 +220,13 @@ def tiled(zone, pieces, mesh_of, floored=(), things=(), first=(), log=print):
                and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'stairs'}
     ice = [r for r in ('ice', 'thin_ice') if r in shapes]      # no set has a sheet of its own: the one made ice (made_ice.py), as the first dress
     lawn = ('grass',) if make_zone.lawned(zone) else ()      # the first dress's lawn under its tufts stays
-    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', 'frost', 'nose', 'waterfall', 'pit', 'pale', 'growth', 'growth_edge', *apart_kinds(plan), *ice, *lawn)]), ('ice', ice),
-                        ('frost', [r for r in ('frost',) if r in shapes]), ('pale', [r for r in ('pale',) if r in shapes]),
+    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', 'frost', 'nose', 'waterfall', 'pit', 'growth', 'growth_edge', *apart_kinds(plan), *ice, *lawn)]), ('ice', ice),
+                        ('frost', [r for r in ('frost',) if r in shapes]),
                         ('growth', [r for r in ('growth',) if r in shapes]), ('growth_edge', [r for r in ('growth_edge',) if r in shapes])):
         if not roles:
             continue
         material, repeat = (dict(name='ice_made', made_ice=True), made_ice.REPEAT) if role == 'ice' else (
             (dict(name='ice_frost', made_ice=True), 1.0) if role == 'frost' else
-            # the pale stone our own rules lay for FireRed's sake (a gem's ring, a platform, Ruby Path's ground): no set holds it
-            (dict(name='stone_pale', ground=True, made_pale=True), made_ice.REPEAT) if role == 'pale' else
             (dict(name='ice_' + role, made_ice=True), made_ice.REPEAT if role == 'growth' else 1.0) if role.startswith('growth') else worn[role])
         if role == 'floor' and not material.get('made_ice'):      # ground, not an object: a cast shadow darkened it all the way (BUG-5e1a7c07)
             material = dict(material, ground=True)
@@ -261,6 +261,90 @@ def whole_columns(picture):
     return best if picture.width // 4 <= best[1] - best[0] < picture.width else None
 
 
+def shown(material, picture_of):
+    """(a set's picture as it is laid, how many times over u, whether it goes twice over v) of the material `material`."""
+    picture, times = picture_of(pictured(material)), 1
+    panel = whole_columns(picture) if material.get('ground') else None
+    if panel:      # as large on the floor as before: the picture goes over more cells less often
+        times = picture.width / (panel[1] - panel[0])
+        picture = picture.crop((panel[0], 0, panel[1], picture.height))
+    if not atlas(picture):
+        return picture, times, False
+    return picture.crop((0, picture.height // 2, picture.width, picture.height)), times, True      # its straight courses alone, the lower half
+
+
+def uv_rate(j, binary):
+    """How many times over a cell the first pictures of a glb's first faces go (|du| / |dx| along its level edges); None where not said."""
+    def read(i):
+        a = j['accessors'][i]
+        view = j['bufferViews'][a['bufferView']]
+        n, code = dict(SCALAR=1, VEC2=2, VEC3=3, VEC4=4)[a['type']], {5121: 'B', 5123: 'H', 5125: 'I', 5126: 'f'}[a['componentType']]
+        stride = view.get('byteStride') or n * struct.calcsize(code)
+        first = view.get('byteOffset', 0) + a.get('byteOffset', 0)
+        return [struct.unpack_from('<%d%s' % (n, code), binary, first + k * stride) for k in range(a['count'])]
+    part = j['meshes'][0]['primitives'][0]
+    points, uvs = read(part['attributes']['POSITION']), read(part['attributes']['TEXCOORD_0'])
+    order = [i[0] for i in read(part['indices'])]
+    rates = sorted(abs(uvs[b][0] - uvs[a][0]) / abs(points[b][0] - points[a][0]) for k in range(0, len(order), 3)
+                   for a, b in ((order[k], order[k + 1]), (order[k + 1], order[k + 2]), (order[k + 2], order[k]))
+                   if abs(points[b][0] - points[a][0]) > 0.05 and abs(points[b][2] - points[a][2]) < 1e-3)
+    return rates[len(rates) // 2] if rates else None
+
+
+def apart_floor(world, name, zone, pieces, mesh_of, picture_of):
+    """{a first-dress floor row of a ground apart, as written: the row with the set's floor picture as its FIRST ground} of the zone `name`
+    (design cave-floor-kinds G3): the apart piece's band then ends in the floor the set lays round it. Let's Go's ground material holds two
+    grounds, the first in its GrassTex pictures; a piece that wears another material stays as it is, and a made ice is left alone."""
+    listed = next((f for f in (os.path.join(world, 'models', name + end) for end in ('.letsgo.json', '.json')) if os.path.isfile(f)), None)
+    if not listed:
+        return {}
+    with open(listed, encoding='utf-8') as f:
+        kept = json.load(f)
+    cells = apart_cells(zone)
+    rows = [part for p in kept.get('pieces', []) if p.get('dress') == make_zone.FLOOR and not state(p) for part in [kept_part(world, p, cells)] if part]
+    if not rows:
+        return {}
+    material, repeat = floor_of(zone, pieces, mesh_of)
+    if material.get('made_ice'):
+        return {}
+    picture, over_u, over_v = shown(dict(material, ground=True), picture_of)
+    out = {}
+    for row in rows:
+        with open(os.path.join(world, row['model']), 'rb') as f:
+            data = f.read()
+        length = struct.unpack_from('<I', data, 12)[0]
+        j, rest = json.loads(data[20:20 + length]), data[20 + length:]
+        slots = [w for m in j.get('materials', []) if m.get('extras', {}).get('lg', {}).get('shader') == 'FieldGroundShader01'
+                 for w in m['extras']['lg_world']['maps'] if w['slot'] in ('GrassTex01', 'GrassTex02')]
+        if not slots:
+            continue
+        rate = uv_rate(j, rest[8:])
+        # the piece keeps its own picture places: the set's picture is repeated within one picture till it goes as often as round it
+        tiles = [max(1, round(repeat * over / rate)) if rate else 1 for over in (over_u, 2 if over_v else 1)]
+        big = Image.new(picture.mode, (picture.width * tiles[0], picture.height * tiles[1]))
+        for x in range(tiles[0]):
+            for y in range(tiles[1]):
+                big.paste(picture, (x * picture.width, y * picture.height))
+        folder = tempfile.mkdtemp()
+        try:
+            big.save(os.path.join(folder, 'set_floor.png'))
+            sampler = j['samplers'][j['textures'][slots[0]['texture']]['sampler']]
+            uri = make_zone.Pictures(world, folder).uri('set_floor', sampler)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        source = len(j['images'])
+        j['images'].append(dict(uri='../' + uri, mimeType=j['images'][0]['mimeType'], name='set_floor'))
+        for w in slots:
+            j['textures'][w['texture']]['source'], w['name'] = source, 'set_floor'
+        head = json.dumps(j, separators=(',', ':')).encode()
+        head += b' ' * (-len(head) % 4)
+        data = data[:8] + struct.pack('<I', 20 + len(head) + len(rest)) + struct.pack('<I', len(head)) + data[16:20] + head + rest
+        model = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+        make_zone.write(os.path.join(world, model), data)
+        out[json.dumps(row, sort_keys=True)] = dict(row, model=model)
+    return out
+
+
 def as_model(drawn, picture_of, folder):
     """(model, settings) as gfbmdl.load and make_materials.settings give them, of `built`'s surfaces; its pictures written into `folder`."""
     names = list(dict.fromkeys(m['name'] for m, *_ in drawn))
@@ -272,14 +356,8 @@ def as_model(drawn, picture_of, folder):
     for name in names:
         if of[name].get('made_ice'):
             continue
-        ours = of[name].get('made_pale')
-        picture = made_ice.pale_picture() if ours else picture_of(pictured(of[name]))
-        panel = whole_columns(picture) if of[name].get('ground') and not ours else None
-        if panel:      # as large on the floor as before: the picture goes over more cells less often
-            narrowed[name] = picture.width / (panel[1] - panel[0])
-            picture = picture.crop((panel[0], 0, panel[1], picture.height))
-        if not ours and atlas(picture):      # its straight courses alone, the lower half
-            picture = picture.crop((0, picture.height // 2, picture.width, picture.height))
+        picture, narrowed[name], half = shown(of[name], picture_of)
+        if half:
             cropped.add(name)
         picture.save(os.path.join(folder, name + '.png'))
     # the set's own pictures on the plain shader; the made ice as made_ice.py says it, its pictures after theirs
@@ -387,7 +465,11 @@ def state(row):
 
 
 # the grounds FireRed draws apart from the floor round them that no set holds a piece of: Let's Go's own stays under the second dress (D-2137)
-APART = ('sand', 'plank')
+APART = ('sand', 'plank', 'pale')
+# the sets whose one floor is brown earth, and the first dresses whose floor is stone: no such set lays its floor there (design
+# cave-floor-kinds G3; D-2137: else Let's Go's). FireRed draws no earth in a pale or blue cave
+EARTH = ('ruin_hall', 'turnback', 'stark', 'spear_pillar')
+STONE = ('cave_seafoam', 'cave_navel')
 
 
 def apart_kinds(zone):
@@ -568,6 +650,18 @@ def _recorded(world, name, file):
         make_zone.write(record, json.dumps(kept).encode())
 
 
+def put_back(world, name):
+    """The zone's piece lists as they were kept (<zone>[@form].letsgo.json) and no model of the set's: what an older Setup dressed here."""
+    models = os.path.join(world, 'models')
+    kept = [f for f in (os.listdir(models) if os.path.isdir(models) else []) if f.endswith('.letsgo.json') and f[:-len('.letsgo.json')].split('@')[0] == name]
+    for file in kept:
+        stem = file[:-len('.letsgo.json')]
+        shutil.copyfile(os.path.join(models, file), os.path.join(models, stem + '.json'))
+        _recorded(world, name, 'models/%s.json' % stem)
+    if kept and os.path.isfile(os.path.join(models, name + '.glb')):
+        os.remove(os.path.join(models, name + '.glb'))
+
+
 def make(world, name, scene, log=print):
     """models/<name>.sinnoh.glb; False where the zone has no set made here. A set that cannot dress it raises ValueError (the caller names the map).
     `scene(bundle)` -> (bdsp_place.pieces, mesh id -> surfaces, picture id -> PIL image)."""
@@ -580,6 +674,10 @@ def make(world, name, scene, log=print):
     if not bundle:
         return False
     if zone.get('source'):      # Let's Go's own model: no second dress is made for such a place
+        return False
+    if asked.get('set') in EARTH and zone.get('kind') == 'cave' and make_zone.dress_kind(zone) in STONE:
+        put_back(world, name)
+        log('world: %s: the Sinnoh dress: %s lays brown earth, and FireRed draws stone here: Let\'s Go\'s floor stays' % (name, asked['set']))
         return False
     pieces, mesh_of, picture_of = scene(bundle)
     facade, shell = None, False
@@ -599,7 +697,8 @@ def make(world, name, scene, log=print):
         model, settings = as_model(drawn, picture_of, folder)
         data, _ = make_zone.zone_glb(model, settings, make_zone.Pictures(world, folder), 'piece', {'piece': (0, 0, zone['width'], zone['height'])})
         make_zone.write(os.path.join(world, 'models', name + '.glb'), data)
-        undressed(world, name, door, facade, shell, {} if door else state_floors(world, name, zone, pieces, mesh_of, picture_of),
+        undressed(world, name, door, facade, shell, {} if door else dict(state_floors(world, name, zone, pieces, mesh_of, picture_of),
+                  **({} if shell else apart_floor(world, name, zone, pieces, mesh_of, picture_of))),
                   keep=frozenset() if door or shell else apart_cells(zone))
     finally:
         shutil.rmtree(folder, ignore_errors=True)

@@ -463,3 +463,15 @@ def test_ruby_path_s_half_round_pools_at_the_wall_s_foot_are_listed():
     made = place(rows, {}, {(0, 1): 0x281, (1, 1): 0x2F6, (2, 1): 0x2F7, (3, 1): 0x281}, tilesets=('primary/general', 'secondary/mt_ember'))
     got = added_cells.table(dict(made, id='mt_ember_ruby_path_b3f'), zone(rows, 'cave'))
     assert got['wall_pools'] == [[1, 1]]
+
+
+def test_a_walk_reached_over_any_cells_alone_takes_the_ground_it_is_walked_from():
+    """Memorial Pillar's tip is elevation 3 (FireRed lays the walker behind it) among cells of elevation 0, on ground of 4 over a ledge:
+    no flight or ledge names it, so it lay a step down in a pit (BUG-5e1a7bc1)."""
+    levels = {(x, z): 4 for x in range(3) for z in range(3)}
+    levels.update({c: 0 for c in ((1, 0), (0, 1), (2, 1), (1, 2))})
+    levels[1, 1] = 3
+    fm = place(['   '] * 5, {(x, 3): DROP_SOUTH for x in range(3)}, elevations=levels)
+    got = added_cells.table(fm, zone(['...', '...', '...', 'vvv', '...']))
+    assert got['heights'][0][0] > got['heights'][4][0]      # the ledge holds: the north stands over the south
+    assert got['heights'][1] == [got['heights'][0][0]] * 3      # the pillar's tip is no pit
