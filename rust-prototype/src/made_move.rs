@@ -443,6 +443,8 @@ pub struct Emitter {
     /// The share of a particle's way that is straight out from the emitter's middle, and the share that is a way of its own.
     pub way_out: f32,
     pub way_random: f32,
+    /// Let's Go: degrees by which the speed along `direction` is thrown about it (`spread_about`).
+    pub spread: f32,
     pub turn_random: f32,
     pub follows: bool,
     pub blend: Blend,
@@ -1489,6 +1491,26 @@ fn cone(arc: f32, angle: f32, hollow: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) 
     let (sin, cos) = turn.sin_cos();
     let (lean_sin, lean_cos) = (angle * out).sin_cos();
     ([cos * out, sin * out, 0.], [cos * lean_sin, sin * lean_sin, lean_cos])
+}
+
+/// A way of length one inside the cap about `way`: its cosine uniform from 1 - `angle` / 90 to 1 (90 a half ball, 180 every way),
+/// its turn about `way` by chance (the law of the engine's family, a reading). No way, none.
+fn spread_about(way: [f32; 3], angle: f32, chance: [f32; 2]) -> [f32; 3] {
+    let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let one = |v: [f32; 3]| {
+        let long = v.iter().map(|a| a * a).sum::<f32>().sqrt();
+        v.map(|a| if long > 0. { a / long } else { 0. })
+    };
+    let ahead = one(way);
+    if ahead == [0.; 3] {
+        return way;
+    }
+    let side = one(cross(ahead, if ahead[0].abs() < 0.9 { [1., 0., 0.] } else { [0., 1., 0.] }));
+    let third = cross(ahead, side);
+    let cos = 1. - chance[0] * (angle / 90.).min(2.);
+    let sin = (1. - cos * cos).max(0.).sqrt();
+    let (s, c) = (chance[1] * std::f32::consts::TAU).sin_cos();
+    std::array::from_fn(|i| ahead[i] * cos + (side[i] * c + third[i] * s) * sin)
 }
 
 /// `v` turned about z, then x, then y (radians), as Unity turns a shape.
@@ -2896,6 +2918,7 @@ impl Made {
             (start, out_of, outward) = (tilted(start, tilt), tilted(out_of, tilt), tilted(outward, tilt));
         }
         let direction = if e.tilt_over.is_empty() { e.direction } else { tilted(e.direction, tilt) };
+        let direction = if e.spread > 0. { spread_about(direction, e.spread, [r(28), r(29)]) } else { direction };
         // The share of its speed this particle keeps, and the way straight out from the emitter.
         let keeps = e.speed_share.map_or(1., |low| low + (1. - low) * r(15));
         let kept = 1. - e.speed_random * r(22);
