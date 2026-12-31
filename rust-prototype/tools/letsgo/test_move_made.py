@@ -2109,6 +2109,20 @@ def test_a_worn_third_picture_is_squared_and_joined_colours_add_without_a_clip(t
     assert laid()['picture']['second']['colour_join'] == 'add'
 
 
+def test_a_shifted_pictures_colour_is_squared_where_its_program_squares_it(tmp_path):
+    """DARK PULSE's haze (BUG-5e1a7bfe): slot 0 only shifts where slot 1 is read, and the program takes slot 1 times itself. The shift's
+    branch laid both as stored."""
+    from PIL import Image
+    (tmp_path / 'pictures').mkdir()
+    Image.new('RGBA', (4, 4), (128, 128, 128, 128)).save(tmp_path / 'pictures' / 'flow.png')
+    one = lambda: {'file': 'pictures/flow.png', 'across': 1, 'down': 1, 'frames': 1}
+    e = {'name': 'a', 'mesh': {}, 'shift': [0.05, 0.05], 'colour_squared': [1], 'picture': {**one(), 'second': one()}}
+    made.lay({'f.ptcl': [e]}, {'f.ptcl': {}}, str(tmp_path))
+    with Image.open(tmp_path / e['picture']['second']['file']) as img:
+        assert img.convert('RGBA').getpixel((0, 0)) == (64, 64, 64, 128)
+    assert e['picture']['file'] == 'pictures/flow.png', 'the shift is read as stored'
+
+
 def test_a_card_laid_apart_adds_its_colours_without_a_clip_too(tmp_path):
     from PIL import Image
     files, before, manifest, infos = _sky(tmp_path)
@@ -2689,7 +2703,7 @@ def test_a_squared_parts_worn_picture_is_squared_ahead_of_its_word(tmp_path):
         Image.new('RGBA', (8, 16), (128, 128, 128, 255)).save(tmp_path / 'pictures' / (name + '.png'))
     infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in 'pq'}
     one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1}
-    e = {'name': 'a', 'mesh': {}, 'squared': True, 'said': {'_ColorTexture1BlendType': 0, '_AlphaTexture1Channel': 4},
+    e = {'name': 'a', 'mesh': {}, 'squared': True, 'colour_squared': [1], 'said': {'_ColorTexture1BlendType': 0, '_AlphaTexture1Channel': 4},
          'picture': {**one('p'), 'frames': 1, 'second': one('q'), 'wrap': [['repeat', 'clamp'], ['repeat', 'repeat']]},
          'pictures': {1: one('q')}}
     made.lay({'f.ptcl': [e]}, {'f.ptcl': infos}, str(tmp_path))
@@ -2758,6 +2772,52 @@ def test_surfs_water_sheets_do_not_turn():
                 seen.append(e['name'])
                 assert not {'spin', 'spin_random', 'spin_across'} & set(e), (e['name'], {k: e[k] for k in e if 'spin' in k})
     assert len(seen) == 7, seen
+
+
+# Two forms of a program that squares a picture's colour and SQUARED does not see (BUG-5e1a7c3e), as two emitters hold them.
+WHOLE_READ = ('LDC.U64 D1.x, buf14[8];\nTEX.F R1, fragment.attrib[2].zwzw, handle(D1.x), 2D;\nLDC.U64 D0.x, buf14[0];\n'       # ew009_hit kona_plus02
+              'TEX.F R0, fragment.attrib[2], handle(D0.x), 2D;\nMUL.F32 R0.w, R0, R1;\nMUL.F32 R0.xyz, R0, R0;\nMUL.F32 R1.xyz, R1, R1;\n')
+READ_BETWEEN = ('LDC.U64 D0.x, buf14[0];\nLDC.U64 D1.x, buf14[8];\nTEX.F R1.xyz, fragment.attrib[2], handle(D0.x), 2D;\n'        # ew008_hit kona_plus02
+                'TEX.F R0, fragment.attrib[2].zwzw, handle(D1.x), 2D;\nMUL.F32 R1.xyz, R1, R1;\nMUL.F32 R0.w, R1.x, R0;\n')
+
+
+def test_a_program_says_whose_colour_it_takes_times_itself():
+    from moves import lg_program
+    assert lg_program.colour_squared_slots(WHOLE_READ) == [0, 1]
+    assert lg_program.colour_squared_slots(READ_BETWEEN) == [0]
+    assert lg_program.colour_squared_slots(READ_BETWEEN.replace('MUL.F32 R1.xyz, R1, R1;', 'MUL.F32 R1.xyz, R1, R0;')) == []
+    assert lg_program.colour_squared_slots(None) == []
+
+
+def test_a_picture_whose_colour_the_program_squares_keeps_its_alpha(tmp_path):
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for name in ('p', 'q'):
+        Image.new('RGBA', (2, 1), (128, 128, 128, 128)).save(tmp_path / 'pictures' / (name + '.png'))
+    one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1, 'frames': 1}
+    files = {'f.ptcl': [{'name': 'a', 'colour_squared': [0], 'picture': one('p')}, {'name': 'b', 'picture': one('q')}]}
+    made.lay(files, {}, str(tmp_path))
+    a, b = files['f.ptcl']
+    assert 'colour_squared' not in a and b['picture']['file'] == 'pictures/q.png'
+    assert Image.open(tmp_path / a['picture']['file']).convert('RGBA').getpixel((0, 0)) == (64, 64, 64, 128)
+
+
+def test_a_second_picture_is_squared_only_where_its_own_program_squares_it(tmp_path):
+    """Where the program squares the first picture and only reads the second, the second stays as it is."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for name in ('p', 'q'):
+        Image.new('RGBA', (2, 1), (128, 128, 128, 128)).save(tmp_path / 'pictures' / (name + '.png'))
+    one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1, 'frames': 1, 'wrap': ['repeat', 'repeat']}
+
+    def lay(**flags):
+        e = dict({'name': 'a', 'mesh': {}, 'picture': dict(one('p'), second=one('q')), 'pictures': {1: one('q')},
+                  'said': {'_ColorTexture1BlendType': 1}}, **flags)
+        made.lay({'f.ptcl': [e]}, {}, str(tmp_path))
+        return Image.open(tmp_path / e['picture']['second']['file']).convert('RGBA').getpixel((0, 0))
+
+    assert lay(squared=True) == (128, 128, 128, 128)
+    assert lay(colour_squared=[1]) == (64, 64, 64, 128)
 
 
 def test_a_far_ground_row_goes_with_its_higher_track():
