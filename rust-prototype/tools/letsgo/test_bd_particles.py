@@ -545,3 +545,70 @@ def test_a_child_that_takes_its_parents_size_is_that_many_times_it():
         child = dict(name='chip', size=[50.0, 50.0, 50.0], count=1)
         bd_particles.children([(1, tree, dict(parent, count=1)), (2, {}, child)])
         assert child['size'] == want and child['born_of']['inherit'] == inherit, child
+
+
+def _turning(**axes):
+    from test_move_particles import constant, system
+    t = system()
+    t['RotationModule'] = dict(enabled=True, separateAxes=True, curve=constant(0.0), x=constant(0.0), y=constant(0.0), **{})
+    t['RotationModule'].update(axes)
+    return bd_particles.emitter('made', t)
+
+
+def _by_curve(scalar, keys, low=None):
+    curve = lambda ks: {'m_Curve': [{'time': t, 'value': v} for t, v in ks]}
+    out = {'minMaxState': 2 if low else 1, 'scalar': scalar, 'minScalar': scalar, 'maxCurve': curve(keys)}
+    if low:
+        out['minCurve'] = curve(low)
+    return out
+
+
+def test_a_turn_over_life_by_a_curve_keeps_its_curve():
+    """BUG-5e1a7c35 (EARTH POWER's slabs turned all their life): the file's curve stops them at a quarter of it."""
+    e = _turning(x=_by_curve(1.74533, [(0, 1), (0.25, 0)]))
+    assert e['spin_across'][0] == [0.0582, 0.0]
+    x, y = e['spin_across_keys']
+    assert x[0] == [0, 1] and x[-1] == [0.25, 0] and not y and 'spin_keys' not in e
+
+
+def test_a_curve_that_is_nothing_turns_nothing():
+    e = _turning(y=_by_curve(5.0, [(0, 0), (1, 0)]))
+    assert 'spin_across' not in e and 'spin_across_keys' not in e
+
+
+def test_a_curve_under_nothing_turns_the_other_way():
+    e = _turning(curve=_by_curve(11.5, [(0, -1), (0.15, 0)]))
+    assert e['spin'] == round(11.5 / 30, 4) and e['spin_keys'][0] == [0, -1]
+
+
+def test_a_turn_between_two_curves_keeps_both():
+    e = _turning(x=_by_curve(5.236, [(0, 1), (0.25, 0)], low=[(0, 0.5), (0.25, 0)]))
+    assert e['spin_across_keys'][0] == [[0, 1], [0.25, 0]] and e['spin_across_keys_low'][0] == [[0, 0.5], [0.25, 0]]
+
+
+def test_a_turn_by_one_number_or_between_two_is_as_today():
+    for curve in ({'minMaxState': 0, 'scalar': 6.0, 'minScalar': 6.0}, {'minMaxState': 3, 'scalar': 6.0, 'minScalar': -6.0}):
+        e = _turning(x=curve)
+        assert 'spin_across_keys' not in e and 'spin_keys' not in e and e['spin_across'][0][0 if curve['minMaxState'] == 0 else 1] > 0
+
+
+def test_the_turns_keys_are_drawn_words():
+    words = {'spin_keys': [[0, 1]], 'spin_keys_low': [[0, 1]], 'spin_across_keys': [[[0, 1]], []], 'spin_across_keys_low': [[[0, 1]], []]}
+    assert made.lacks({'steps': [{'do': 'particle', 'file': 'f'}], 'unread': []}, {'f': [words]}, {}) == []
+
+
+def _circle(mode, bursts=(8,)):
+    from test_move_particles import constant, system
+    t = system()
+    t['EmissionModule']['m_Bursts'] = [{'time': 0.1 * i, 'countCurve': constant(float(n)), 'cycleCount': 1, 'repeatInterval': 0.1} for i, n in enumerate(bursts)]
+    t['ShapeModule'] = dict(enabled=True, type=10, radius={'value': 100.0}, arc={'value': 360.0, 'mode': mode}, m_Scale={'x': 1, 'y': 1, 'z': 1})
+    return bd_particles.emitter('made', t)
+
+
+def test_a_burst_spread_evenly_round_its_circle_says_its_parts():
+    """BUG-5e1a7c35: Unity's arc mode 3 (BurstSpread) stands a burst's particles at equal steps."""
+    assert _circle(3)['parts'] == 8 and _circle(3, (8, 8))['parts'] == 8
+    assert 'parts' not in _circle(0) and 'parts' not in _circle(3, (1,))
+    uneven = _circle(3, (8, 5))
+    assert 'parts' not in uneven and 'arc spread' in uneven['unread']
+    assert bd_particles.holds('arc spread') is False

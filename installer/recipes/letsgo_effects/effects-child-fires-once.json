@@ -1,0 +1,7 @@
+{
+  "id": "effects-child-fires-once",
+  "areas": "all",
+  "changes": "A part of a move's effect that its parent bears once is born once",
+  "gains": "FIRE SPIN's bands each carry one glow, and no wires hang over the foe",
+  "at": "2.2.10"
+}

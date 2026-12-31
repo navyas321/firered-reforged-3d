@@ -163,7 +163,7 @@ not give, or the reader does not know in that game, is left out.
 | `life_over` | Let's Go: a particle's life by those frames, `[[frame, life]]`, at birth |
 | `speed` | units a frame outward from its shape |
 | `push`, `direction` | Let's Go: units a frame along `direction` |
-| `parts` | Let's Go: the circle in this many equal parts, a particle to each in turn (said with `outward`) |
+| `parts` | the circle in this many equal parts, a particle to each in turn (Let's Go: its circle in equal parts; Brilliant Diamond: arc mode 3, BurstSpread) |
 | `outward` | Let's Go: units a frame out from the emitter's upright axis, before its tilt, worn by the drag (a reading) |
 | `fall` | `[x, y, z]` units a frame added to the speed each frame (falling, or rising) |
 | `fall_whole` | the emitter's own program works the fall out: over the frames as a whole (g t^2/2; with drag its integral), not frame by frame |
@@ -171,7 +171,8 @@ not give, or the reader does not know in that game, is left out.
 | `drag` | the share of its speed a particle keeps each frame (Let's Go; Brilliant Diamond: its limit of nothing, `1 - dampen`) |
 | `damps_all` | Brilliant Diamond: `drag` is of the speed laid on over the life (`velocity`, `radial`) too |
 | `spin`, `spin_random`, `spin_drag` | Let's Go: radians a frame, the width of the random part about it, the share kept each frame |
-| `spin_across` | a mesh's spin about x and y, `[[a frame, by chance], [the same]]` (read; the player does not turn by it yet) |
+| `spin_across` | a mesh's spin about x and y, `[[a frame, by chance], [the same]]` |
+| `spin_keys`, `spin_across_keys`, `..._low` | Brilliant Diamond: a turn over life given as a curve: `[[share of life, share of the spin], ...]` (across: one list for x, one for y, empty where that axis has none); the turn so far is the sum of spin times the curve. `_low`: the lower of two curves, each particle between by its dice |
 | `blend` | how the picture is laid on: `over`, `add`, `subtract`, `screen`, `multiply` |
 | `bright` | the colour is multiplied by this (Let's Go: likely) |
 | `order` | Brilliant Diamond: the renderer's sorting number; of one file's parts the lower one is drawn over; left out at 0 |
