@@ -30,6 +30,8 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 ### What's new in <version>: shorter pauses where maps meet
 
+The game pauses less when you walk into a town or onto a route. The list below is everything that changed since the last release.
+
 - Walking into a town or onto a route pauses less: the people you are about to see are made as you walk up to the edge.
 - Mt. Ember's summit has a floor under your feet again with Brilliant Diamond's look.
 - The rocks that shut Victory Road's ways stand in the gap of the wall.
