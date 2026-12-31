@@ -4279,6 +4279,7 @@ def top_rocks(zone, kind, pieces, tops, taken, marks=()):
     edge = made_ground.summit_edge(zone)
     slate = {tuple(c) for c in zone.get('slate', ())}
     out, files = [], set()
+    snowy = zone.get('zone', '').startswith(made_ice.SNOWED)
     taken = set(taken) | {(x, z) for x, z, _ in marks}
     taken |= {tuple(c) for c in zone.get('fall_shut', ())}      # a fall's shut cells are water: a rock hung in it (BUG-5e1a7be2)
     for z, row in enumerate(cells):
@@ -4287,6 +4288,10 @@ def top_rocks(zone, kind, pieces, tops, taken, marks=()):
                 continue
             steps = min((abs(x - a) + abs(z - b) for a, b in walked), default=0)
             if steps < 3 or (x + z) % 2 or (steps > 3 and x % 2):
+                continue
+            own = half[2 * x, 2 * z][0]
+            # in the snow a lump stands on a whole top: the slope to lower ground beside takes half the cell, and the lump hung in the air
+            if snowy and any(half.get((2 * a, 2 * b), (own,))[0] < own for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))):
                 continue
             made = pieces.boulder(lone['from'], len(out), *rock_skin(lone, (x, z) in slate)) if lone.get('boulder') else pieces.part(lone['from'], lone['parts'][len(out) % len(lone['parts'])])
             if not made:

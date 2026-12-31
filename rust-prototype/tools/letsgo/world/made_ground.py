@@ -335,6 +335,18 @@ def no_spine(far):
     return {(x, z): 1 if n >= 2 and not block(x, z) else n for (x, z), n in far.items()}
 
 
+def under_the_snow(zone, past, far):
+    """`far` (steps()) of a place FireRed draws icy: a shut cell it draws white (`snow_white`) stands two courses at most, and past the edge
+    the mass stands no course over its edge cell. A third course in open snow stood as flat teal plates of bare wall where FireRed draws
+    none (BUG-5e1a7c4b)."""
+    white = {tuple(c) for c in zone.get('snow_white', ())}
+    out = {c: min(n, 2) if c in white else n for c, n in far.items()}
+    for c, edge in past.items():
+        if c in out and edge in out:
+            out[c] = min(out[c], out[edge])
+    return out
+
+
 def components(cells):
     """The patches of `cells` joined side by side, each a set."""
     left, out = set(cells), []
@@ -885,7 +897,7 @@ def surface(zone, tops):
     past = carried(zone)
     far = steps(zone, past) if cave else {}
     if zone.get('zone', '').startswith(made_ice.SNOWED):
-        far = no_spine(far)
+        far = under_the_snow(zone, past, no_spine(far))
     course = lambda cell: COURSES[min(far.get(cell, len(COURSES)), len(COURSES)) - 1]
     edge = summit_edge(zone)
     fall = lambda cell: -1 if edge is not None and cell[1] > edge else 1

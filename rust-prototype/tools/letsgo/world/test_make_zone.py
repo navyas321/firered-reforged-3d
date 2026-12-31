@@ -8495,3 +8495,51 @@ def test_an_added_cave_s_wall_is_within_a_tenth_of_fire_red_s_own_ratio(tmp_path
     assert ratio == pytest.approx(table['wall_over_floor'][tileset], abs=0.1), ratio
     if brightest:      # no pixel of the donor's own picture is clipped
         assert all(row['gain'] * brightest <= 255 for row in table['skins'][rock['skin']])
+
+
+def test_open_snow_stands_no_third_course_over_the_edge_of_a_cave():
+    """BUG-5e1a7c4b: where FireRed draws its open snow, and past the map's edge, a third course stood as flat teal plates of bare wall."""
+    made = make_zone.made_ground
+    cells = ['.' * 9] + ['#' * 9] * 8
+    zone = dict(zone='icefall_cave_made', kind='cave', width=9, height=9, cells=cells, heights=[[0] * 9] * 9, walls=['r' * 9] * 9)
+    white = [[x, z] for z in range(5, 9) for x in range(9)]
+    high = lambda z, at: made.surface(z, {'r': 1.0})[2 * at[0], 2 * at[1]][0]
+    assert high(zone, (4, 6)) == 3.0, 'a course FireRed draws a wall on stays'
+    snowy = dict(zone, snow_white=white)
+    assert high(snowy, (4, 6)) == 2.0 and high(snowy, (4, 8)) == 2.0, 'white: two courses at most'
+    half = made.surface(snowy, {'r': 1.0})
+    assert max(half[i, 18 + k][0] for i in range(18) for k in (0, 1) if (i, 18 + k) in half) <= high(snowy, (4, 8)), 'past the edge, no step up'
+    assert high(dict(zone, zone='made', snow_white=white), (4, 6)) == 3.0, 'no snow, no rule'
+
+
+def test_a_lump_in_the_snow_stands_on_a_whole_top_never_over_lower_ground():
+    """BUG-5e1a7c4b: a lump on a cell with lower ground beside it hung in the air, a flat grey oval its shadow (ICEFALL 1F (11,1))."""
+    class Pieces:
+        low = {}
+
+        def boulder(self, source, n, skin=None, small=False):
+            return 'pieces/b.glb', set(), 2.0, False
+
+        def part(self, source, name):
+            return 'pieces/b.glb', set(), 2.0, False
+
+        def snowed(self, uri, deep, scale):
+            return 'pieces/s.glb', [], 0, True
+    zone = dict(zone='icefall_cave_made', kind='cave', cells=['.' * 14] + ['.' + '#' * 12 + '.'] * 12 + ['.' * 14])
+    rows, _ = make_zone.top_rocks(zone, 'cave', Pieces(), {'r': 1.0}, set())
+    half = make_zone.made_ground.surface(zone, {'r': 1.0})
+    stands = {(int(r['at'][0]), int(r['at'][2])) for r in rows}
+    assert stands, 'the whole tops keep their lumps'
+    for x, z in stands:
+        own = half[2 * x, 2 * z][0]
+        assert all(half[2 * a, 2 * b][0] >= own for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))), (x, z)
+
+
+def test_fire_red_s_heaps_on_the_ice_are_three_lumps_leaning_together():
+    """BUG-5e1a7c4b: tiles 0x2CF and 0x2D7 draw three lumps, a big one over a second and a small one."""
+    bodies = [box for name, box in make_zone.made_gates.parts('snow_lumps', 1) if name == 'snow']
+    assert len(bodies) == 3
+    for k, a in enumerate(bodies):
+        for b in bodies[k + 1:]:      # each touches its neighbour or all but
+            d = math.hypot((a[0] + a[1] - b[0] - b[1]) / 2, (a[4] + a[5] - b[4] - b[5]) / 2)
+            assert d <= ((a[1] - a[0]) + (b[1] - b[0])) / 2 * 1.2
