@@ -61,7 +61,6 @@ The game waits less in the black between places, the battle camera holds still w
 - When a stat goes down, the curtain and its sinking rings are as big as the Pokémon they are on.
 - HYDRO PUMP's ball and other glowing things in moves fade out softly at their edges.
 - With the camera turned, Route 18 shows no sky at the sea's corner.
-- Going into a house, its door opens as you step in.
 - After a battle, nobody starts talking until the field has lit up again.
 - While the screen is black between places, the menu, the party, quick save and the ride key wait as well.
 - Sparks and dust fly out as a spray, not along one line; PSYBEAM's and SIGNAL BEAM's white burst opens toward the attacker.
