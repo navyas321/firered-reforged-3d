@@ -1823,7 +1823,8 @@ class Pieces:
         """(uri, pictures, wide, deep in cells) of the floor of the light Let's Go lays at a cave's way out (material `bm_comlight`, Mt.
         Moon's), its height in `low`; None where the world or the model holds none. The faces that climb are a skin on Mt. Moon's own mouth
         rock and are left out: pressed into one cell of a flat floor they stood as torn curls (BUG-5e1a7c4c). `wide` is the floor's at its
-        far edge, between the walls' feet at the way itself; its two tips at the inner end run out past that and fade to nothing."""
+        far edge, between the walls' feet at the way itself; the floor is cut there on both sides, for the points Let's Go runs out past it at
+        the inner end are the foot of a lit wall, and lay on an open floor as barbs (design cave-light-rocks-2, L5)."""
         key = ('way sheet',)
         if key not in self.made:
             self.made[key] = None
@@ -1844,7 +1845,10 @@ class Pieces:
                     corners = [p for n in flat for p in faces[n][3]]
                     rim = [p[0] for p in corners if p[2] >= max(q[2] for q in corners) - 0.2]
                 if rim and max(rim) > min(rim):
-                    cut, (mx, mz), low = alone(model, faces, flat)
+                    cut, (_, mz), low = alone(model, faces, flat)
+                    west, east, mx = min(rim), max(rim), round((min(rim) + max(rim)) / 2, 4)
+                    in_cells = lambda bone, point, normal=False: list(point) if normal else [v / UNITS for v in placed(cut['bones'], bone, point)]
+                    cut = made_edges.clipped(cut, made_edges.faced(cut, in_cells, ''), (0, 2), ((0, west, True), (0, east, False)))
                     data, _ = zone_glb(cut, materials, Pictures(self.world, texdir), 'piece', {'piece': (mx, mz, 1, 1)})
                     uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
                     write(os.path.join(self.world, uri), data)
@@ -4206,13 +4210,14 @@ def mounds(zone, kind, pieces, log):
                 continue
             if zone.get('kind') == 'cave' and (x, z) not in stones and ledge_corner(cells, x, z):      # the ledge draws its own end (BUG-5e1a7c67)
                 continue
-            if (x, z) in drawn:
+            small = (x, z) in rubble
+            if (x, z) in drawn or small and lone.get('boulder'):      # FireRed's rubble is four small stones of the place's own rock (R2)
                 floor = boulder_heights(zone)[z][x] / 100 if 'heights' in zone else 0.0
-                small = (x, z) in rubble
+                donor, skin = (stone['from'], [stone.get('skin')]) if (x, z) in drawn else (lone['from'], rock_skin(lone, (x, z) in slate))
                 for k, (across, down, size) in enumerate(RUBBLE if small else ((0.5, 0.5, 1),)):
-                    made = pieces.boulder(stone['from'], x + z + k, stone.get('skin'), small=small)
+                    made = pieces.boulder(donor, x + z + k, *skin, small=small)
                     if not made:
-                        log('world: %s: no boulder of %s, the lump at %s stays wall' % (zone['zone'], stone['from'], [x, z]))
+                        log('world: %s: no boulder of %s, the lump at %s stays wall' % (zone['zone'], donor, [x, z]))
                         break
                     uri, used, wide, _ = made
                     scale = round(min(1, size / wide), 4) if wide else size
@@ -5576,6 +5581,14 @@ def ground_wear(romfs, world, work, entry, table):
                     roles['course_cave'] = None, {'whole': dict(got, material=found, donor=asked.get('from', entry['from']))}, 1.0
                 else:
                     print('world: no whole cut of the course in %s: the walls of its kind stay as they are' % asked.get('from', entry['from']))
+            if rock and rock.get('slate'):      # the wall's materials once more, reading the slate picture (rule W3)
+                reads = lambda number: {m['slot']: m.get('picture') for m in donor[1][number].get('maps', ())}.get('CliffTex01')
+                wall, twins = reads(found), {}
+                for number in [n for n in range(len(donor[0]['materials'])) if wall and reads(n) == wall]:
+                    textures, materials, told, twins[number] = made_gates.repictured(donor[0]['textures'], donor[0]['materials'], donor[1],
+                                                                                     number, rock['slate'], '_slate', ('CliffTex01',))
+                    donor[0]['textures'], donor[0]['materials'], donor[1][:] = textures, materials, told      # in place: the roles keep this donor
+                roles['slate_twins'] = twins, None, 1.0
             out.append((donor, roles))
         let_go(source)
     out += kind_ground(romfs, world, work, entry, table)
@@ -5770,6 +5783,40 @@ def temple_front(zone, door, pillars, pieces):
     return rows, files, posted
 
 
+def on_slate(model, twins, cells):
+    """`model` with each upright face of a material of `twins` {number: its twin} whose rock cell is in `cells` laid in the twin: its rock
+    cell is the one a quarter of a cell behind the face's middle, against its normal (design cave-light-rocks-2, W3)."""
+    in_cells = lambda bone, point, normal=False: list(point) if normal else [v / made_ground.UNITS for v in point]
+    moved = {}      # (mesh, poly) -> the faces that go to the twin
+    for mesh, poly, face, middle, _, _, (a, b, c), said in made_edges.faced(model, in_cells, ''):
+        if model['meshes'][mesh]['polys'][poly]['material'] not in twins:
+            continue
+        u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+        n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+        if not any(n):      # a quad's first three corners in one line: what it stores says where it looks
+            n = list(said)
+        elif sum(x * y for x, y in zip(n, said)) < 0:
+            n = [-x for x in n]
+        level = math.hypot(n[0], n[2])
+        if not level or n[1] > 0.9 * math.hypot(*n):
+            continue
+        if (math.floor(middle[0] - 0.25 * n[0] / level), math.floor(middle[2] - 0.25 * n[2] / level)) in cells:
+            moved.setdefault((mesh, poly), []).append(face)
+    meshes = []
+    for i, mesh in enumerate(model['meshes']):
+        polys = []
+        for k, p in enumerate(mesh['polys']):
+            gone = moved.get((i, k))
+            if not gone:
+                polys.append(p)
+                continue
+            left = [p['faces'][t:t + 3] for t in range(0, len(p['faces']) - 2, 3)]
+            left = [n for face in left if list(face) not in gone for n in face]
+            polys += ([dict(p, faces=left)] if left else []) + [dict(p, material=twins[p['material']], faces=[n for face in gone for n in face])]
+        meshes.append(dict(mesh, polys=polys))
+    return dict(model, meshes=meshes)
+
+
 def within(model, rect):
     """`model` cut to the cells `rect` (x0, x1, z0, z1)."""
     x0, x1, z0, z1 = rect
@@ -5894,6 +5941,9 @@ def ground_of_place(world, zone, dress, under=(), cut=None, beyond_=()):
                 continue
             model = clear_of_gates(made_ground.model_of({role: shapes[role] for role in part}, part, donor[0], rim, **band,
                                                       **({'own': soft} if soft else {})), zone)
+            slate = chosen.get('slate_twins')
+            if slate and donor is slate[0] and zone.get('slate'):
+                model = on_slate(model, slate[1][0], {tuple(c) for c in zone['slate']})
             if cut or beyond_:
                 model = within(model, cut) if cut else model
                 for box in beyond_:
