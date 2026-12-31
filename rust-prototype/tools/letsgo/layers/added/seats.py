@@ -9,8 +9,8 @@ import anchors
 DRESS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "world", "dress.json")
 SEAT, TABLE = re.compile("chair|stool|sofa|bench"), re.compile("table|desk")
 # FireRed has no seated movement: one sits when the metatile under him is a seat's (seat_metatiles.json). The layers say who (`seat_sitters`);
-# SITS turns it on once the game sits them ("sits", and they keep their seats). Off: they stand beside (D-2128).
-SITS = False
+# SITS: the game sits them by their chair loop ("sits" in the layer), and they keep their seats. Off, they stood beside (D-2128).
+SITS = True
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "seat_metatiles.json"), encoding="utf-8") as _f:
     SEAT_TILES = {name: frozenset(ids) for name, ids in json.load(_f)["seats"].items()}
 WAYS = {"LEFT": (-1, 0), "RIGHT": (1, 0), "UP": (0, -1), "DOWN": (0, 1)}

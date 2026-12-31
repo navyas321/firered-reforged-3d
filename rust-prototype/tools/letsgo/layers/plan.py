@@ -137,8 +137,8 @@ def rows_cut(file):
 
 
 def seated(rows, spots):
-    """The events a row seats on one of Let's Go's chairs with its "sits" switch on: they keep the seat. The game has no sitting pose yet
-    (D-2128), so without it one stands through the seat and is moved off it (anchors.off_furniture)."""
+    """The events a row seats on one of Let's Go's chairs with its "sits" switch on: they keep the seat (who FireRed seats keeps it by
+    seats.sitters). Without it one FireRed stands is moved off the seat (anchors.off_furniture)."""
     chairs = {s["id"] for s in spots if str(s.get("pose", "")).startswith("chair")}
     return {r.get("event") for r in rows if r.get("spot") in chairs and r.get("sits")}
 

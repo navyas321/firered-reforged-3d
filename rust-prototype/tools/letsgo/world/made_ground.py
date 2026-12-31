@@ -987,6 +987,28 @@ def path_rim(half, beach=()):
     return out
 
 
+APART_ENDS = ('lid', 'rock', 'pit', 'waterfall', 'bed', 'stairs', 'ladder', 'ladder_up', 'nose', 'wall')      # a ground apart runs whole to these
+
+
+def apart_rim(half, roles, shut=frozenset()):
+    """path_rim() for a cave's ground laid apart (the roles `roles`): the corner points and side middles where such a half cell meets another
+    walked ground at its own height; none toward a wall, a drop, a hole, a ladder or a stair (BUG-5e1a7c22, BUG-5e1a7c2c). `shut`: the
+    cells of holes, ladders and stairs, whose half cells are drawn as the floor's."""
+    out = set()
+    for (i, j), (high, role) in half.items():
+        if role not in roles:
+            continue
+        meets = lambda n: n in half and half[n][0] == high and half[n][1] != role and half[n][1] not in APART_ENDS and (n[0] // 2, n[1] // 2) not in shut
+        for a in (i, i + 1):
+            for b in (j, j + 1):
+                if any(meets(n) for n in ((a - 1, b - 1), (a, b - 1), (a - 1, b), (a, b))):
+                    out.add((a / 2, b / 2))
+        for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            if meets((i + di, j + dj)):
+                out.add(((i + 0.5 + di / 2) / 2, (j + 0.5 + dj / 2) / 2))
+    return out
+
+
 def rim_sides(q, rim):
     """For each side n -> n + 1 of the face `q`, whether it lies on the outline `rim` (path_rim)."""
     out = []
@@ -998,7 +1020,7 @@ def rim_sides(q, rim):
     return out
 
 
-def rim_pieces(q, edged, sided=None):
+def rim_pieces(q, edged, sided=None, band=made_land.PATH_BAND):
     """A level path face `q` with outline corners (`edged`) as [(four corners, the blend picture's row at each)]: the leaf band made_land.RIM_WIDE
     wide inside the outline, clear soil beyond it (BUG-5e1a7c21). With three outline corners the lawn's corner is rounded (made_land.PATH_ROUND), and
     the lawn whole beyond it: nothing stands at the rim's own half-seen row but the outline."""
@@ -1024,19 +1046,20 @@ def rim_pieces(q, edged, sided=None):
             return min([round_] + points(p))
     else:
         far = lambda p: min([off(p, a, b) for a, b in sides] + points(p))
+    outline, inside, wide, along, past = band
     cuts = []
     for end in (q[1], q[3]):
         length = math.dist(q[0], end)
         w = min(made_land.RIM_WIDE / length, 0.5)
         ends, fine = sorted({0.0, w, 1.0 - w, 1.0}), [0.0]
-        for low, high in zip(ends, ends[1:]):      # no piece wider than the band
+        for low, high in zip(ends, ends[1:]):      # no piece wider than a path's band: a wider one's round corner reads square
             n = max(1, math.ceil((high - low) / w - 1e-9))
             fine += [low + (high - low) * k / n for k in range(1, n + 1)]
         cuts.append(fine)
     at = lambda a, b: tuple(q[0][i] + a * (q[1][i] - q[0][i]) + b * (q[3][i] - q[0][i]) + a * b * (q[0][i] - q[1][i] + q[2][i] - q[3][i]) for i in range(3))
-    out_wide = (made_land.MASK_GRASS - made_land.RIM) / made_land.MASK_ALONG      # the rows past the rim, at the same scale
-    row = lambda p: 1.0 - made_land.RIM + ((made_land.RIM - made_land.MASK_SOIL) * min(1.0, far(p) / made_land.RIM_WIDE) if far(p) >= 0 else
-                                          (made_land.MASK_GRASS - made_land.RIM) * max(-1.0, far(p) / out_wide))
+    out_wide = (past - outline) / along      # the rows past the outline, at the same scale
+    row = lambda p: 1.0 - outline - ((inside - outline) * min(1.0, far(p) / wide) if far(p) >= 0 else
+                                     (past - outline) * min(1.0, -far(p) / out_wide) if out_wide else 0.0)
     out = []
     for a0, a1 in zip(cuts[0], cuts[0][1:]):
         for b0, b1 in zip(cuts[1], cuts[1][1:]):
@@ -1747,6 +1770,18 @@ def faces(zone, tops, row=None):
                                                ((-1, 0), (x, z, x + wide, z + 1)), ((1, 0), (x + 1 - wide, z, x + 1, z + 1))):
                 if not iced(x + dx, z + dz):
                     add('frost', (x0, up, z0), (x0, up, z1), (x1, up, z1), (x1, up, z0))
+    # the growth's ragged edge, thrown onto the floor cell beside it at its own height (BUG-5e1a7c4b)
+    grown = lambda x, z: 0 <= x < across and 0 <= z < down and half.get((2 * x, 2 * z), (0, 'out'))[1]
+    for z in range(down):
+        for x in range(across):
+            if grown(x, z) != 'growth':
+                continue
+            high = half[2 * x, 2 * z][0]
+            up = round(high + 0.005, 4)
+            for (dx, dz), (x0, z0, x1, z1) in (((0, -1), (x, z - wide, x + 1, z)), ((0, 1), (x, z + 1, x + 1, z + 1 + wide)),
+                                               ((-1, 0), (x - wide, z, x, z + 1)), ((1, 0), (x + 1, z, x + 1 + wide, z + 1))):
+                if grown(x + dx, z + dz) == 'cave' and half[2 * (x + dx), 2 * (z + dz)][0] == high:
+                    add('growth_edge', (x0, up, z0), (x0, up, z1), (x1, up, z1), (x1, up, z0))
 
     none = (0.0, 'out')
 
@@ -2060,12 +2095,12 @@ def cut_faces(cut, kept, level):
     return quads
 
 
-def model_of(shapes, wear, donor, rim=()):
+def model_of(shapes, wear, donor, rim=(), band=made_land.PATH_BAND):
     """A model (as gfbmdl.load gives one) of `shapes` (faces(), or some of its roles) wearing `wear` {role: (the number of a material of the
     donor model, {attribute: its two picture rows} for a flat face, or None, and the picture's repeat over a cell)}. A role of courses
     (`course_<row>`, `bank_<row>`) holds sides as their two upright lines, and is worn by the profiles of its row ({'whole', 'half'} or
     {'wall'}) in place of the picture rows. `rim` (path_rim): the corners where a road of the floor's own soil stores Let's Go's rim row; a face
-    of them wears a leaf band a hand wide inside them (rim_pieces)."""
+    of them wears a leaf band a hand wide inside them (rim_pieces). `band`: its rows and width (made_land.PATH_BAND, a cave's CAVE_BAND)."""
     courses = {role: shapes[role] for role in shapes if role.startswith(COURSED)}
     shapes = {role: quads for role, quads in shapes.items() if role not in courses}
     kinds = sorted({kind for role in shapes for kind in (wear[role][1] or {}) if kind != 7} | {3})
@@ -2077,8 +2112,8 @@ def model_of(shapes, wear, donor, rim=()):
         faced = []      # (a face's corners, the blend picture's row at each where it has the leaf band)
         for q in quads:
             edged = [soiled and max(p[1] for p in q) - min(p[1] for p in q) < EDGE and (p[0], p[2]) in rim for p in q]
-            faced += rim_pieces(q, edged, [soiled and edged[n] and edged[(n + 1) % 4] and on for n, on in enumerate(rim_sides(q, rim))]) if any(edged) else [(q, None)]
-        for q, band in faced:
+            faced += rim_pieces(q, edged, [soiled and edged[n] and edged[(n + 1) % 4] and on for n, on in enumerate(rim_sides(q, rim))], band) if any(edged) else [(q, None)]
+        for q, rows_at in faced:
             u, v = [q[1][i] - q[0][i] for i in range(3)], [q[2][i] - q[0][i] for i in range(3)]
             normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
             if not any(normal):      # the first three corners in one line: the quad's two diagonals say where it looks
@@ -2100,8 +2135,8 @@ def model_of(shapes, wear, donor, rim=()):
                         values += [-0.05, 0.0]
                     elif not flat:
                         values += [p[along] * repeat, (high - p[1]) * repeat]
-                    elif band and kind == 5:      # one run of the picture's column over the whole map, never a sweep inside a piece
-                        values += [(p[0] + p[2]) * made_land.MASK_ALONG, band[n]]
+                    elif rows_at and kind == 5:      # one run of the picture's column over the whole map, never a sweep inside a piece
+                        values += [(p[0] + p[2]) * band[3], rows_at[n]]
                     elif rows:
                         row = rows.get(kind) or next(iter(rows.values()))
                         values += [r[0] * p[0] + r[1] * p[2] + r[2] for r in row]
