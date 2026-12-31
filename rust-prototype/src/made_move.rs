@@ -992,9 +992,20 @@ pub struct Anchor {
 pub struct Stood {
     look: Option<(u32, u8)>,
     at: HashMap<(u32, usize, u32), Anchor>,
+    /// The user's and the target's drawn height over the height Let's Go's battle draws them at (BUG-5e1a7ba6); none said: 1.
+    beside: Option<[f32; 2]>,
 }
 
 impl Stood {
+    pub fn beside(mut self, grown: [f32; 2]) -> Stood {
+        self.beside = Some(grown);
+        self
+    }
+
+    pub fn grow(&mut self, grown: [f32; 2]) {
+        self.beside = Some(grown);
+    }
+
     /// Holds every place record reached by `frame` that is not held yet. `look`: the move's look and its turn; a new one starts afresh.
     pub fn take(&mut self, look: (u32, u8), made: &Made, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) {
         if self.look != Some(look) {
@@ -2421,7 +2432,7 @@ impl Made {
                 pos,
                 rot: [tip + x, yaw + y, z],
                 scale: {
-                    let size = self.sized_by("model_place", s.handle, frame, &anchor);
+                    let size = self.sized_by("model_place", s.handle, frame, stood, &anchor);
                     self.along("model_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]).map(|v| v * size * fit)
                 },
                 clip,
@@ -2446,7 +2457,7 @@ impl Made {
                 Some("_place") => {
                     let beside = stood.of(s).filter(|_| !follows).unwrap_or_else(|| anchor(s.who, s.node));
                     yaw = beside.yaw;
-                    let size = if s.by_size != 0 { effect_size(anchor, s.who) } else { 1. };
+                    let size = self.measure(s, stood, anchor);
                     beside.place(s.pos.map(|v| v * size))
                 }
                 Some("_move") if s.relative != 0 => Anchor { pos: now.unwrap_or(user.pos), yaw }.place(s.pos),
@@ -2560,7 +2571,7 @@ impl Made {
         let mut out = Vec::new();
         for (step, s) in self.steps.iter().enumerate().filter(|(_, s)| s.what == "particle" && s.at <= frame && s.from <= frame && (frame <= s.to.max(s.at) || self.outlives && !self.lets_go())) {
             let Some(emitters) = self.files.get(&s.file) else { continue };
-            let s = &Step { sized: self.sized_by("particle_place", s.handle, frame, &anchor), floor_at: anchor(1, 0).pos[1], ..s.clone() };
+            let s = &Step { sized: self.sized_by("particle_place", s.handle, frame, stood, &anchor), floor_at: anchor(1, 0).pos[1], ..s.clone() };
             let lens = self.before_lens(s, frame);
             let middle = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
             let origin = |f: f32| {
@@ -2655,9 +2666,19 @@ impl Made {
     }
 
     /// What a handle's scale is times at `frame`: the size of the body its latest place stands on, where that place says so.
-    fn sized_by(&self, place: &str, handle: u32, frame: f32, anchor: &dyn Fn(usize, u32) -> Anchor) -> f32 {
+    fn sized_by(&self, place: &str, handle: u32, frame: f32, stood: &Stood, anchor: &dyn Fn(usize, u32) -> Anchor) -> f32 {
         let latest = self.steps.iter().rev().find(|p| p.what == place && p.handle == handle && p.at <= frame);
-        latest.filter(|p| p.by_size != 0).map_or(1., |p| effect_size(anchor, p.who))
+        latest.map_or(1., |p| self.measure(p, stood, anchor))
+    }
+
+    /// What a place record's set or model and its offset are times. By its body where the file says so (`effect_size`); else, in a
+    /// Let's Go file, by how much larger we draw the body than Let's Go's battle does, its metres being for that one (BUG-5e1a7ba6).
+    fn measure(&self, p: &Step, stood: &Stood, anchor: &dyn Fn(usize, u32) -> Anchor) -> f32 {
+        if p.by_size != 0 {
+            effect_size(anchor, p.who)
+        } else {
+            stood.beside.filter(|_| self.lets_go()).map_or(1., |b| b[p.who.min(1)])
+        }
     }
 
     /// Whether nothing but a follow record says where the particle handle stands.
@@ -7424,6 +7445,61 @@ mod by_size_tests {
             r#"{{"format":1,"move":{{"rate":60,"end":60,"steps":[{{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}},{steps}]}},"files":{{"f":[{{"count":1,"every":100,"duration":1,"life":100,"size":[100,100,100]}}]}}}}"#
         );
         Made::parse(&text).expect("the made-up move reads")
+    }
+
+    /// BUG-5e1a7ba6: the stat fall's set on SNORLAX, drawn 1.35 times Let's Go's, and on RATTATA, 0.93 times.
+    #[test]
+    fn a_set_hung_on_a_body_keeps_its_share_of_a_tall_body_and_of_a_small_one() {
+        let m = made(r#"{"at":0,"to":0,"do":"particle_scale","handle":1,"scale":[0.9,0.9,0.9]},{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":15,"pos":[0,20,0]}"#);
+        for (grown, point) in [(1.35, 0.90), (0.93, 0.19)] {
+            let body = move |_: usize, node: u32| Anchor { pos: [0., if node == 15 { point } else { 0. }, 0.], yaw: 0. };
+            let of = |b: f32| m.sprites_stood(10., &Stood::default().beside([1., b]), body).remove(0);
+            let (one, two) = (of(1.), of(grown));
+            assert!((two.size[0] / one.size[0] - grown).abs() < 1e-3, "{:?} {:?}", one.size, two.size);
+            assert!((two.pos[1] - (point + 0.2 * grown)).abs() < 1e-3, "{:?}", two.pos);
+        }
+    }
+
+    #[test]
+    fn a_set_sized_by_its_body_takes_no_second_measure() {
+        let m = made(r#"{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":5,"pos":[0,0,0],"by_size":1}"#);
+        let body = |_: usize, n: u32| Anchor { pos: [0., if n & 0x200 != 0 { 0.81 } else { 0. }, 0.], yaw: 0. };
+        let of = |b: f32| m.sprites_stood(10., &Stood::default().beside([1., b]), body).remove(0).size[0];
+        assert!((of(1.35) - of(1.)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_brilliant_diamond_set_keeps_its_own_metres() {
+        let text = r#"{"format":1,"move":{"game":"bdsp","rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"},{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":5,"pos":[0,0,0]}]},"files":{"f":[{"count":1,"every":100,"duration":1,"life":100,"size":[100,100,100]}]}}"#;
+        let m = Made::parse(text).expect("reads");
+        let of = |b: f32| m.sprites_stood(10., &Stood::default().beside([1., b]), anchor).remove(0).size[0];
+        assert!((of(1.35) - of(1.)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_model_hung_on_a_body_keeps_its_share_of_the_body() {
+        let m = Made::parse(r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"model","handle":3,"file":"m"},{"at":0,"to":0,"do":"model_place","handle":3,"who":1,"node":5,"pos":[0,60,0]}]},"files":{},"models":{"m":"models/m.glb"}}"#).expect("reads");
+        let at = |b: f32| m.models_stood(10., &Stood::default().beside([1., b]), anchor).remove(0);
+        let (one, two) = (at(1.), at(1.35));
+        assert!((two.scale[0] / one.scale[0] - 1.35).abs() < 1e-3, "{:?}", two.scale);
+        assert!((two.pos[1] - (1. + 0.6 * 1.35)).abs() < 1e-3, "{:?}", two.pos);
+    }
+
+    #[test]
+    fn the_stat_falls_cone_clears_a_wide_body_and_keeps_to_a_small_one() {
+        let dir = std::env::temp_dir().join(format!("made-fall-size-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
+        let fall = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"},{"at":0,"to":0,"do":"particle_scale","handle":1,"scale":[0.9,1.0,0.9]},{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":15,"pos":[0,20,0]}]},"files":{"f":[{"count":1,"every":100,"duration":1,"life":100,"size":[80,80,80],"shape":"points","points":[[0,0,-60,0]]}]}}"#;
+        std::fs::write(dir.join("letsgo_effects/made/es009.json"), fall).expect("file");
+        let found = read(&dir);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        let born = |grown: f32, point: f32| {
+            let body = move |_: usize, node: u32| Anchor { pos: [0., if node == 15 { point } else { 0. }, 0.], yaw: 0. };
+            made_for(&found, "STAT_DOWN_DEF").expect("the fall").sprites_stood(10., &Stood::default().beside([grown, 1.]), body).remove(0)
+        };
+        let (tall, small) = (born(1.35, 0.90), born(0.93, 0.19));
+        assert!((tall.size[0] / small.size[0] - 1.35 / 0.93).abs() < 1e-3, "{:?} {:?}", tall.size, small.size);
+        assert!((tall.pos[1] - (0.90 - 0.4 * 1.35)).abs() < 0.02 && (small.pos[1] - (0.19 - 0.4 * 0.93)).abs() < 0.02, "{} {}", tall.pos[1], small.pos[1]);
     }
 
     #[test]

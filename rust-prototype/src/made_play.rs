@@ -86,6 +86,11 @@ fn effect_measure(height: f32, battle: Option<f32>) -> f32 {
     battle.unwrap_or(height).min(1.)
 }
 
+/// How many times larger we draw a body than Let's Go's battle does (`battle_drawn`, none without it).
+fn body_beside(drawn: f32, battle_drawn: Option<f32>) -> f32 {
+    battle_drawn.map_or(1., |m| drawn / m)
+}
+
 /// What a camera sized by a body is times: the body's height in metres (a reading that one picture of the real game fits).
 fn body_measure(height: f32) -> f32 {
     height
@@ -925,7 +930,8 @@ fn beside(look: Option<&battle_director::Look>, director: &battle_director::Dire
     let (height, float) = if catalog.has(&key) { (catalog.height(&key), catalog.float_height(&key)) } else { (HEIGHT_M, 0.) };
     let spot = battle_stage::Layout::of(screen).battler(side);
     let battle = catalog.battle_size(&key);
-    made.sprites(at, move |_, node| match node & made_move::BATTLE {
+    let grown = body_beside(height, catalog.battle_drawn(&key));
+    made.sprites_stood(at, &made_move::Stood::default().beside([grown; 2]), move |_, node| match node & made_move::BATTLE {
         0 => anchor_at(hovering(spot, float, node), side, height, node, None),
         _ => Anchor { pos: [0., effect_measure(height, battle), 0.], yaw: 0. },
     }).into_iter().map(|s| (s, &made.files)).collect()
@@ -997,6 +1003,7 @@ pub(super) fn draw(
         if catalog.has(&key) { catalog.float_height(&key) } else { 0. }
     });
     let battle_sizes = sides.map(|b| catalog.battle_size(&director.player.kind_on(b, director.directing(), &screen.battle)));
+    let drawn_over = sides.map(|b| catalog.battle_drawn(&director.player.kind_on(b, director.directing(), &screen.battle)));
     // Beside each point the way its node faces (its own forward in the model's file).
     let mut ways = [[None; 16]; 2];
     let mut who = 0;
@@ -1039,6 +1046,7 @@ pub(super) fn draw(
     };
     // A camera is placed by the points that hold still: one that rode a head's idle motion would sway. A model's own points
     // are taken as they stood at the look's first frame.
+    held.placed.grow(std::array::from_fn(|who| body_beside(heights[who], drawn_over[who])));
     held.placed.take((look.serial, look.turn), m, frame, anchor);
     held.hold(look.serial, [points[0], points[1].map(|own| unpushed(own, by))]);
     let still = |who: usize, node: u32| {
@@ -2161,7 +2169,14 @@ mod tests {
     /// floats, so its head is inside the lens (30 degrees) of HYPER BEAM's first shot.
     #[test]
     fn an_effects_measure_is_the_bodys_battle_size_and_no_more_than_1() {
-        use super::{body_measure, effect_measure};
+        use super::{body_beside, body_measure, effect_measure};
+
+    #[test]
+    fn a_body_beside_lets_gos_is_its_drawn_height_over_its_battle_height() {
+        assert!((body_beside(2.02, Some(1.496)) - 1.35).abs() < 1e-3);
+        assert!((body_beside(0.60, Some(0.642)) - 0.935).abs() < 1e-3);
+        assert_eq!(body_beside(0.63, None), 1.);
+    }
         assert_eq!(effect_measure(0.63, Some(0.81)), 0.81);
         assert_eq!(effect_measure(1.37, Some(1.19)), 1.0);
         assert_eq!(effect_measure(2.2, Some(2.8)), 1.0);

@@ -177,6 +177,8 @@ pub(super) struct Model {
     height: f32,
     /// What a move sizes by this Pokemon's body (the importer's `battle_m`, from Let's Go's own files; none without them).
     battle_m: Option<f32>,
+    /// How tall Let's Go's battle draws this Pokemon (the importer's `battle_drawn_m`; none without it).
+    battle_drawn_m: Option<f32>,
     /// "walk", "hop" (no walking clip: it gets around on its idle animation) or "static".
     moves: String,
     /// Pokédex number (0 for people).
@@ -370,6 +372,9 @@ impl Catalog {
     /// The kind's battle size in metres, where the import read one from Let's Go's files.
     pub(super) fn battle_size(&self, key: &str) -> Option<f32> {
         self.entry(key).and_then(|m| m.battle_m)
+    }
+    pub(super) fn battle_drawn(&self, key: &str) -> Option<f32> {
+        self.entry(key).and_then(|m| m.battle_drawn_m)
     }
     /// Length of the kind's Idle clip in seconds.
     pub(super) fn idle_seconds(&self, key: &str) -> f32 {
@@ -2999,6 +3004,7 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         ride_top: entry["ride_top_m"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32,
         lift_m: entry["lift_m"].as_f64().filter(|l| l.is_finite()).unwrap_or(0.) as f32,
         battle_m: entry["battle_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).map(|l| l as f32),
+        battle_drawn_m: entry["battle_drawn_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).map(|l| l as f32),
         // (at the file's own size in the manifest)
         float_waist_m: (entry["float_waist_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).unwrap_or(0.) * entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.)) as f32,
         sit_waist_m: (entry["sit_waist_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).unwrap_or(0.) * entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.)) as f32,
