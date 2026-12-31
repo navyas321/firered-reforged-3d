@@ -362,6 +362,13 @@ struct Stride {
     remaining: u16,
     duration: u16,
 }
+impl Actor {
+    /// The step a standing person's own walk has under way: from, to, and the share of its time gone.
+    pub(crate) fn own_step(&self) -> Option<(Cell, Cell, f32)> {
+        let s = self.walk.step.as_ref().filter(|_| self.task.is_none())?;
+        Some((s.from, s.to, 1. - f32::from(s.remaining) / f32::from(s.duration)))
+    }
+}
 impl Walk {
     pub fn stepping(&self) -> bool {
         self.step.is_some()
