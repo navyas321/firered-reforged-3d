@@ -195,6 +195,31 @@ pub(super) fn held_back() -> ZoneLater {
     ZoneLater(Handle::default(), false)
 }
 
+/// A thing of a view he has walked out of: hidden, no zone's any longer, despawned a budget a frame (`let_leaving_go`).
+#[derive(Component)]
+pub(super) struct Leaving;
+
+/// The nodes one frame despawns of what was left behind (the first thing always goes).
+const LEAVING_NODES_A_FRAME: usize = 500;
+
+/// Takes a thing out of the picture and out of every system that reads zones, for `let_leaving_go` to despawn (BUG-24511ded: a
+/// walk over a border despawned some four thousand nodes in its own frame).
+pub(super) fn leave(c: &mut Commands, e: Entity) {
+    c.entity(e).insert((Leaving, Visibility::Hidden))
+        .remove::<(Stood, ZonePiece, MadeAhead, ZoneLater, ZoneThing, ZoneAppears, ZoneGate, ZoneLeaf, ZoneHeal, ZoneShip)>();
+}
+
+pub(super) fn let_leaving_go(mut c: Commands, leaving: Query<Entity, With<Leaving>>, children: Query<&Children>) {
+    let mut nodes = 0;
+    for e in &leaving {
+        nodes += 1 + children.iter_descendants(e).count();
+        c.entity(e).despawn();
+        if nodes >= LEAVING_NODES_A_FRAME {
+            break;
+        }
+    }
+}
+
 /// The pieces one frame gives their scenes; a zone's own model is the only thing in its frame.
 const ROOTS_A_FRAME: usize = 8;
 
@@ -1212,6 +1237,44 @@ mod tests {
             app.update();
         }
         (app, dir)
+    }
+
+    /// The crossing's pause (BUG-24511ded): what left view is hidden in the crossing's picture and goes a node budget a frame after it.
+    #[test]
+    fn what_a_walk_leaves_behind_goes_a_budget_a_frame_after_it() {
+        let dir = firered_native_prototype::TestPath::new(format!("zone-leave-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(dir.join("world").join("models")).unwrap();
+        for zone in ["pallet", "route1"] {
+            std::fs::write(dir.join("world").join("models").join(format!("{zone}.glb")), b"fixture").unwrap();
+        }
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for map in world.maps.iter_mut().filter(|m| m.id == "pallet" || m.id == "route1") {
+            map.heights = vec![0.; map.width() * map.height()];
+        }
+        let height = world.map("route1").height() as i32;
+        let (mut app, _dir) = five_frames_of(world, "pallet", Default::default(), dir);
+        app.add_systems(Update, let_leaving_go.before(crate::presentation::rebuild));
+        // forty things of a view he walks away from, a hundred nodes each
+        let left: Vec<Entity> = (0..40).map(|i| {
+            let e = app.world_mut().spawn((crate::presentation::geo(), ZonePiece(0), Stood(format!("gone {i}")), Transform::default(), Visibility::default())).id();
+            for _ in 0..99 {
+                app.world_mut().spawn(ChildOf(e));
+            }
+            e
+        }).collect();
+        let mut sim = app.world_mut().resource_mut::<crate::Simulation>();
+        sim.game.map = "route1".to_string();
+        sim.game.position = firered_native_prototype::Cell(12, height - 1);
+        app.update();
+        let alive = |app: &App| left.iter().filter(|e| app.world().get_entity(**e).is_ok()).count();
+        assert_eq!(alive(&app), 40, "the crossing's own picture despawns none of them");
+        assert!(left.iter().all(|e| app.world().get::<Visibility>(*e) == Some(&Visibility::Hidden)), "they are gone from the picture");
+        app.update();
+        assert_eq!(alive(&app), 35, "500 nodes a frame: five of a hundred");
+        for _ in 0..10 {
+            app.update();
+        }
+        assert_eq!(alive(&app), 0, "and all of them in the end");
     }
 
     /// The crossing's pause: the next zone's model is not first asked on the frame he steps over.
