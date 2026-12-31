@@ -481,6 +481,12 @@ fn turned(uv: [f32; 2], angle: f32) -> [f32; 2] {
 #[cfg(test)]
 mod turn_tests {
     #[test]
+    fn a_half_turn_lays_a_picture_s_first_row_at_its_bottom() {
+        let [u, v] = super::turned([0.5, 0.0], 3.1416);
+        assert!((u - 0.5).abs() < 1e-3 && (v - 1.0).abs() < 1e-3, "{u} {v}");
+    }
+
+    #[test]
     fn a_quarter_turn_lays_the_pictures_across_along_the_cards_down() {
         for down in [0.1, 0.5, 0.9] {
             let [across, _] = super::turned([0.3, down], std::f32::consts::FRAC_PI_2);
