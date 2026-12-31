@@ -25,6 +25,7 @@ A reader passes over keys and kinds it does not know.
 `{"at": frame, "to": frame, "do": kind, ...}`. `at` = `to`: it happens at once; else it runs that long.
 
 - `who`: 0 the user, 1 its target; other numbers as the game has them.
+- `user`: 0 or 1, the step plays only when the player's side (0) or the foe's (1) uses the move; none: always. Brilliant Diamond's group option 1 (values 1 and 2; others are not read).
 - `ease`: the game's own number of how a change runs from `at` to `to` (0 at once or even; which curve the others are is not known).
 - `node`: the game's own number of the place on a Pokemon (the player takes the model's own point for 2 its shoot locator, never the mouth (the second locator while the move asks the user's second special clip), 3 the waist, 4
   the head (Let's Go: the point over the head, `EffOverHead01`, where the model names one), 5 its front, 7 the eyes, 8 the mouth, 9 to 14 horn, tail, hands and feet, 15 its middle: Brilliant Diamond's `SEQ_DEF_NODE`
