@@ -112,7 +112,7 @@ Cages, braille plates and floors are back where FireRed draws them, and Let's Go
 - SOLAR BEAM looks up into open sky: the ball of light stands inside its rings, and the beam breaks out of it down across the picture toward you.
 - PSYBEAM's and SIGNAL BEAM's hit lights show over the beam's head.
 - WATERFALL's water and drops are painted over its rock wall.
-- EXPLOSION's rays go out all round, and its user no longer rises out of the burst.
+- EXPLOSION's rays go out all round, and it no longer lifts its user off its own ball.
 - SUPER FANG: the view goes to the foe for the bite.
 - SURF's water covers the field, and its spray rides the wave.
 - After a wild Pokemon faints, the view steps clear of tall grass, bushes and tree crowns.
